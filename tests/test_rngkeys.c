@@ -30,6 +30,9 @@ void log_msg(int priority, const char *fmt, ...) {
 // The TRNG reads and the trng check's verdict.
 static bool trng_reads;                 // the raw TRNG gives bits
 static int trng_fail_reads;             // ...but not the next this many
+static bool fallback_reads;             // pico_rand gives bits
+static bool reseed_condemns;            // a failed reseed gives the master up (DRBG_FAILED)
+static bool condemned;
 static bool trng_check_passes;
 static int trng_runs, reseeds;
 
@@ -74,20 +77,34 @@ static bool fake_trng(uint8_t *out, size_t len) {
     return true;
 }
 static bool fake_fallback(uint8_t *out, size_t len) {
+    if (!fallback_reads)
+        return false;
     memset(out, 0x22, len);
     return true;
 }
-static int fake_instantiate(void) { return ask_seed() ? 0 : -1; }
+// As wolfCrypt: a master given up, freed, or not made refuses until made again.
+static int fake_instantiate(void) {
+    condemned = !ask_seed();
+    return condemned ? -1 : 0;
+}
 static int fake_reseed(void) {
     reseeds++;
-    return ask_seed() ? 0 : -1;
+    if (condemned)
+        return -1;
+    if (ask_seed())
+        return 0;
+    if (reseed_condemns)
+        condemned = true;
+    return -1;
 }
 static int fake_generate(uint8_t *out, size_t len) {
+    if (condemned)
+        return -1;
     memset(out, 0xaa, len);
     return 0;
 }
-static void fake_release(void) {}
-static bool fake_usable(void) { return true; }
+static void fake_release(void) { condemned = true; }
+static bool fake_usable(void) { return !condemned; }
 static bool fake_trng_failing(void) { return health_failing("trng"); }     // as the board's
 static bool fake_main_thread(void) { return true; }
 
@@ -103,8 +120,10 @@ static const char *trng_text(void) {
 // A boot as main() runs it: the boot tier, in which a real trng check seeds the master.
 static void boot(bool trng_ok) {
     clock_now = 1000000;
-    trng_reads = true;
+    trng_reads = fallback_reads = true;
     trng_fail_reads = 0;
+    reseed_condemns = false;
+    condemned = true;
     trng_check_passes = trng_ok;
     rngmaster_init(&ops);
     health_init(checks, sizeof(checks) / sizeof(checks[0]), fake_clock);
@@ -176,6 +195,51 @@ TEST(keys_ready_while_a_job_runs) {
         ;
 }
 
+// The key's reseed gives the master up and neither source can make it again: lost. trng shows it
+// as FAIL (health and smoke see it, the gate shuts), kept while lost; once the hourly step makes
+// the master again, trng runs again and KEYS opens.
+TEST(lost_shows_as_a_trng_fail_until_made_again) {
+    boot(true);
+    trng_reads = fallback_reads = false;
+    reseed_condemns = true;
+    const char *held = health_keys_ready(HEALTH_GATE_KEYS);
+    CHECK(held && !strcmp(held, "trng"));
+    CHECK(rngmaster_lost());
+    CHECK(!strcmp(trng_text(), "master DRBG lost: no random numbers (see dmesg)"));
+    CHECK(health_gate(HEALTH_GATE_KEYS) != NULL);
+    CHECK_EQ(trng_runs, 0);                     // nothing to test: no DRBG at all
+    uint8_t b[16];
+    CHECK(!rngmaster_hook(b, sizeof(b)));       // every seed refused
+    advance_s(300);
+    CHECK_EQ(rngkeys_poll(), RNGMASTER_RESEED_FAILED);
+    advance_s(300);
+    CHECK_EQ(rngkeys_poll(), RNGMASTER_RESEED_FAILED);
+    advance_s(300);
+    CHECK_EQ(rngkeys_poll(), RNGMASTER_CHECK_TRNG);     // the third: but lost, so no trng run
+    CHECK_EQ(trng_runs, 0);
+    CHECK(!strcmp(trng_text(), "master DRBG lost: no random numbers (see dmesg)"));
+    trng_reads = fallback_reads = true;
+    advance_s(300);
+    CHECK_EQ(rngkeys_poll(), RNGMASTER_RESEEDED);
+    CHECK(!rngmaster_lost());
+    CHECK_EQ(trng_runs, 1);
+    CHECK(health_gate(HEALTH_GATE_KEYS) == NULL);
+    CHECK(health_keys_ready(HEALTH_GATE_KEYS) == NULL);
+}
+
+// Lost inside a draw (not through a key): the next main-loop step shows it.
+TEST(lost_in_a_draw_shows_at_the_next_step) {
+    boot(true);
+    trng_reads = fallback_reads = false;
+    reseed_condemns = true;
+    CHECK(!rngmaster_reseed());                 // as a backstop inside a draw would
+    CHECK(rngmaster_lost());
+    CHECK(!health_failing("trng"));
+    CHECK_EQ(rngkeys_poll(), RNGMASTER_IDLE);
+    CHECK(health_failing("trng"));
+    CHECK(!strcmp(trng_text(), "master DRBG lost: no random numbers (see dmesg)"));
+}
+
 // --- rngkeys_poll() ------------------------------------------------------------------------------
 
 TEST(poll_runs_trng_on_the_third_failure_in_a_row) {
@@ -240,6 +304,8 @@ TEST_MAIN(
     RUN(keys_ready_when_both_reseeds_fail);
     RUN(keys_ready_when_the_check_fails);
     RUN(keys_ready_while_a_job_runs);
+    RUN(lost_shows_as_a_trng_fail_until_made_again);
+    RUN(lost_in_a_draw_shows_at_the_next_step);
     RUN(poll_runs_trng_on_the_third_failure_in_a_row);
     RUN(a_working_reseed_judges_an_injected_fail_again);
     RUN(a_failing_check_stays_failing_after_reseeds);

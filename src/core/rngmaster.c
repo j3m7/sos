@@ -101,15 +101,19 @@ rngmaster_source_t rngmaster_seed(bool trng_ok) {
 }
 
 // wolfCrypt has given the master up (a failed reseed, inside a draw or not, left its status off
-// DRBG_OK): free it and make it again, from the TRNG (on the fallback while the trng check is
-// FAIL), else from pico_rand. If both fail it is lost: every seed is refused, and
-// rngmaster_poll() tries again every RNGMASTER_RETRY_US.
-static bool remake(void) {
+// DRBG_OK), or it is lost and this is a retry: free it and make it again, from the TRNG (on the
+// fallback while the trng check is FAIL, unless `trusted`: the check has just passed, though its
+// record doesn't say so yet), else from pico_rand. If both fail it is lost: every seed is
+// refused, and rngmaster_poll() tries again every RNGMASTER_RETRY_US. A retry while lost logs
+// at debug only: the first failure was logged as an error.
+static bool remake(bool trusted) {
+    int level = lost ? SOS_LOG_DEBUG : SOS_LOG_ERR;
     remade++;
-    log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "rng: wolfCrypt gave the master DRBG up after a failed "
-            "reseed: making it again");
+    log_msg(SOS_LOG_KERN | level, lost ? "rng: making the lost master DRBG again"
+                                       : "rng: wolfCrypt gave the master DRBG up after a failed "
+                                         "reseed: making it again");
     if (make(FROM_TRNG)) {
-        if (ops->trng_failing())
+        if (!trusted && ops->trng_failing())
             on_fallback(RNGMASTER_WHY_CHECK);
         else
             on_trng();
@@ -121,8 +125,8 @@ static bool remake(void) {
         why = RNGMASTER_WHY_NONE;
         lost = true;
         next_us = ops->now_us() + RNGMASTER_RETRY_US;
-        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "rng: making the master DRBG again failed: no "
-                "random numbers until it is made (tried every 5 min)");
+        log_msg(SOS_LOG_KERN | level, "rng: making the master DRBG again failed: no random "
+                "numbers until it is made (tried every 5 min)");
         return false;
     }
     lost = false;
@@ -143,7 +147,7 @@ static bool reseed(bool trusted) {
         log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "rng: reseeding the master from the TRNG failed "
                 "(%d); it keeps its %s seed", rc, rngmaster_source_name(source));
         if (!ops->usable())
-            remake();
+            remake(trusted);
         return false;
     }
     if (source == RNGMASTER_FALLBACK && !trusted && ops->trng_failing()) {
@@ -177,7 +181,7 @@ void rngmaster_force_due(void) {
 rngmaster_poll_t rngmaster_poll(void) {
     if ((source == RNGMASTER_UNSEEDED && !lost) || ops->now_us() < next_us)
         return RNGMASTER_IDLE;
-    if (lost ? remake() : rngmaster_reseed())
+    if (lost ? remake(false) : rngmaster_reseed())
         return RNGMASTER_RESEEDED;
     failed_in_row++;
     next_us = ops->now_us() + RNGMASTER_RETRY_US;
@@ -222,7 +226,7 @@ bool rngmaster_hook(uint8_t *out, size_t len) {
     in_master = false;
     // A draw whose backstop reseed failed leaves the master given up: make it again, and draw
     // once more from the new one.
-    if (rc != 0 && !ops->usable() && remake()) {
+    if (rc != 0 && !ops->usable() && remake(false)) {
         in_master = true;
         from = FROM_TRNG_ELSE_FALLBACK;
         rc = ops->generate(out, len);

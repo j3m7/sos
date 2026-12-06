@@ -18,6 +18,9 @@
 //   - a reseed worked while the check is FAIL: a FAIL that a failed reseed set (or a passing
 //     TRNG the check misjudged once) is judged again, rather than holding KEYS shut until a run
 //     by hand. A TRNG that really fails fails again.
+// While the master is lost (rngmaster_lost()), trng instead shows it as FAIL ("master DRBG lost:
+// no random numbers"), kept until the master is made again: `health` shows it, not only dmesg,
+// and KEYS is shut. health_keys_ready() does the same when a key's reseed loses it.
 // Returns what rngmaster_poll() did.
 rngmaster_poll_t rngkeys_poll(void);
 

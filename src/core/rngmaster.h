@@ -46,8 +46,11 @@ typedef struct {
 typedef enum {
     RNGMASTER_UNSEEDED,                 // not yet, or lost (see rngmaster_lost())
     RNGMASTER_FALLBACK,                 // not on a seed the trng check stands behind: made
-                                        // from pico_rand, or the check is FAIL (why: below)
-    RNGMASTER_TRNG,                     // seeded or reseeded from the raw TRNG, the check not FAIL
+                                        // from pico_rand, or made or moved off the fallback
+                                        // while the check is FAIL (why: below)
+    RNGMASTER_TRNG,                     // made from the raw TRNG while the check wasn't FAIL;
+                                        // a later FAIL doesn't change it (the KEYS gate shuts
+                                        // key making then)
 } rngmaster_source_t;
 
 // Why the master is on the fallback (RNGMASTER_FALLBACK).

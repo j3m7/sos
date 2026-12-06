@@ -29,6 +29,7 @@ static bool reseed_condemns;            // a failed reseed leaves the master giv
                                         // failed mandatory reseed does in wolfCrypt)
 static bool condemned;                  // the master's status isn't DRBG_OK
 static bool check_failing;              // the trng check's latest result is FAIL
+static bool second_draw_fails;          // a child's draw made after a remake fails too
 static int trng_calls, fallback_calls, generate_calls, release_calls;
 static uint8_t last_seed;               // the first byte of the master's last seed
 static uint64_t clock_now;
@@ -83,6 +84,8 @@ static int fake_generate(uint8_t *out, size_t len) {
     generate_calls++;
     if (condemned)
         return -1;
+    if (second_draw_fails && generate_calls == 2)
+        return -1;
     if (backstop_next) {                // WC_RESEED_INTERVAL reached: reseed first
         backstop_next = false;
         if (ask_seed() != 0) {
@@ -110,15 +113,24 @@ static const rngmaster_ops_t ops = {
 };
 
 static char logged[16][192];
+static int logged_level[16];
 static int log_count;
 void log_msg(int priority, const char *fmt, ...) {
-    (void)priority;
     if (log_count >= 16)
         return;
+    logged_level[log_count] = priority & SOS_LOG_LEVEL_MASK;
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(logged[log_count++], sizeof(logged[0]), fmt, ap);
     va_end(ap);
+}
+
+// The level of the last message containing `s`, or -1.
+static int logged_level_of(const char *s) {
+    for (int i = log_count - 1; i >= 0; i--)
+        if (strstr(logged[i], s))
+            return logged_level[i];
+    return -1;
 }
 
 static bool logged_has(const char *s) {
@@ -130,7 +142,7 @@ static bool logged_has(const char *s) {
 
 static void setup(void) {
     trng_works = fallback_works = on_main_thread = true;
-    backstop_next = trng_fail_once = reseed_condemns = check_failing = false;
+    backstop_next = trng_fail_once = reseed_condemns = check_failing = second_draw_fails = false;
     condemned = true;                   // not made yet
     trng_calls = fallback_calls = generate_calls = release_calls = 0;
     last_seed = 0;
@@ -454,19 +466,54 @@ TEST(lost_then_made_again_by_the_poll) {
     CHECK(rngmaster_lost());
     CHECK_EQ(rngmaster_source(), RNGMASTER_UNSEEDED);
     CHECK(logged_has("making the master DRBG again failed"));
+    CHECK_EQ(logged_level_of("making the master DRBG again failed"), SOS_LOG_ERR);
     CHECK(!child_seed(b, sizeof(b)));
     CHECK_EQ(rngmaster_early(), 0u);
     CHECK_EQ(rngmaster_seed(true), RNGMASTER_UNSEEDED);  // the boot's seed doesn't run again
     advance_s(299);
     CHECK_EQ(rngmaster_poll(), RNGMASTER_IDLE);
     advance_s(1);
-    CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEED_FAILED); // still failing
+    log_count = 0;
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEED_FAILED); // still failing: at debug only
+    CHECK_EQ(logged_level_of("making the lost master DRBG again"), SOS_LOG_DEBUG);
+    CHECK_EQ(logged_level_of("making the master DRBG again failed"), SOS_LOG_DEBUG);
     trng_works = true;
     advance_s(300);
     CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEEDED);
     CHECK(!rngmaster_lost());
     CHECK_EQ(rngmaster_source(), RNGMASTER_TRNG);
     CHECK(child_seed(b, sizeof(b)));
+}
+
+// The hook draws once more from a remade master; if that draw fails too, the seed is refused
+// (no third try, no loop).
+TEST(the_hooks_single_retry_failing_refuses) {
+    setup();
+    rngmaster_seed(true);
+    trng_works = false;                         // the remake lands on the fallback
+    second_draw_fails = true;
+    backstop_next = true;
+    uint8_t b[16];
+    CHECK(!child_seed(b, sizeof(b)));
+    CHECK_EQ(generate_calls, 2);
+    CHECK_EQ(rngmaster_remade(), 1u);
+    CHECK_EQ(rngmaster_source(), RNGMASTER_FALLBACK);
+    CHECK(!rngmaster_lost());
+    CHECK(child_seed(b, sizeof(b)));            // the next draw works
+}
+
+// The trng check passes, but its record still reads FAIL while its step runs: a reseed there
+// that condemns the master remakes it on the TRNG, trusted, not on the fallback "check failed".
+TEST(a_remake_inside_a_trng_pass_is_trusted) {
+    setup();
+    rngmaster_seed(false);
+    check_failing = true;                       // the stale record
+    reseed_condemns = true;
+    trng_fail_once = true;
+    CHECK(rngmaster_trng_passed());
+    CHECK_EQ(rngmaster_remade(), 1u);
+    CHECK_EQ(rngmaster_source(), RNGMASTER_TRNG);
+    CHECK_EQ(rngmaster_fallback_why(), RNGMASTER_WHY_NONE);
 }
 
 // --- the fallback and the trng check (#1072 review) ----------------------------------------------
@@ -527,6 +574,8 @@ TEST_MAIN(
     RUN(a_reseed_that_condemns_makes_the_master_again);
     RUN(made_again_while_the_check_fails_is_on_the_fallback);
     RUN(lost_then_made_again_by_the_poll);
+    RUN(the_hooks_single_retry_failing_refuses);
+    RUN(a_remake_inside_a_trng_pass_is_trusted);
     RUN(the_fallback_stays_while_the_check_fails);
     RUN(on_the_trng_a_failing_check_keeps_the_label);
     RUN(source_names);

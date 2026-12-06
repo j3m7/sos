@@ -5,7 +5,20 @@
 
 #include "core/rngkeys.h"
 
+#include <string.h>
+
 #include "core/health.h"
+
+// The master is lost (wolfCrypt gave it up and neither source could make it again): no random
+// numbers at all. Shown as trng's FAIL, so `health` (and smoke) shows it, not only dmesg, and the
+// KEYS gate is shut by the check that owns it; rngkeys_poll() runs trng again once it is made.
+#define LOST_TEXT "master DRBG lost: no random numbers (see dmesg)"
+
+static void show_lost(void) {
+    const health_entry_t *e = health_entry((unsigned)health_find("trng"));
+    if (e && !(e->result.status == HEALTH_FAIL && !strcmp(e->result.text, LOST_TEXT)))
+        health_inject("trng", HEALTH_FAIL, LOST_TEXT);
+}
 
 const char *health_keys_ready(uint32_t gates) {
     const char *held = health_gate(gates);
@@ -13,6 +26,10 @@ const char *health_keys_ready(uint32_t gates) {
         return held;
     if (rngmaster_reseed())
         return NULL;
+    if (rngmaster_lost()) {
+        show_lost();
+        return "trng";
+    }
     // The reseed failed: test the TRNG now, and if it passes, try once more. A reseed failing
     // even then is the TRNG's failure all the same: recorded as the check's, so the gate stays
     // shut and a caller that asks again once the gate is open (hostkey.c) doesn't ask on every
@@ -36,6 +53,10 @@ const char *health_keys_ready(uint32_t gates) {
 
 rngmaster_poll_t rngkeys_poll(void) {
     rngmaster_poll_t r = rngmaster_poll();
+    if (rngmaster_lost()) {             // lost here or in a draw: shown, and kept while lost (a
+        show_lost();                    // trng run would only pass over it)
+        return r;
+    }
     if (r == RNGMASTER_CHECK_TRNG || (r == RNGMASTER_RESEEDED && health_failing("trng")))
         health_run_now("trng");
     return r;

@@ -2734,9 +2734,12 @@ other sources: the noise the `trng` check tests was not what the keys rested on.
   (`wc_RNG_DRBG_Reseed_Nonce()`'s "designed exit is wc_FreeRng()/wc_InitRng()", wolfSSL 5.9.4).
   Without more, every DRBG made afterwards (TLS, SSH, NTS, mail) would fail until a reboot. So
   the master is freed and made again: from the TRNG (on the fallback while `trng` is FAIL), else
-  from pico_rand; a child's draw that found it given up is then served from the new one. If
-  both fail it is **lost**: every seed is refused, `health` says so, and the hourly step tries
-  to make it every 5 minutes.
+  from pico_rand (on the TRNG even while the record says FAIL when this happens inside a `trng`
+  pass, whose result isn't recorded yet); a child's draw that found it given up is then served
+  from the new one, once. If both fail it is **lost**: every seed is refused, `trng` is set to
+  FAIL ("master DRBG lost: no random numbers"), kept while lost, so `health` and smoke show it,
+  and the hourly step tries to make it every 5 minutes (the first failure logged as an error,
+  the retries at debug). Once made, `trng` runs again.
 
 Measurements (Release, dev-1): see PR 2's description; the master's seed time is logged at boot
 ("rng: master seeded from the TRNG in N us").
