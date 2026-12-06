@@ -9,6 +9,15 @@
 // writing only what its channel takes without waiting. So a slow or stalled client can't hold
 // up the sender or anyone else: it falls behind, and if the ring overtakes it, it's told how
 // many messages it missed.
+//
+// The ring is heap (HEAP_CHAT, about 5.6 KB) only while chat is in use (#1059): taken at the
+// first wall, chat join or script wall, given back by chat_poll() CHAT_KEEP_S after nobody is
+// in the room, no line waits to be posted and every peer has had every message. If it can't be
+// taken (the heap's reserve, core/heaptag.h), wall, chat and sos.wall refuse. The peer table
+// stays static: every login is registered in it, and `who` must never fail for memory.
+// Lifetime: pointers into the ring exist only inside chat.c's own calls, never across them.
+// Callers (shells, SSH sessions, jobs, the Lua host) hold peers and copies, never a message,
+// and chat.c runs on core 0's main loop only, so chat_poll() frees it with none outstanding.
 
 #ifndef SOS_CHAT_H
 #define SOS_CHAT_H
@@ -23,7 +32,9 @@
 #define CHAT_MAX_PEERS 4        // the console and SOS_SSH_MAX_SESSIONS (3) SSH sessions
 #endif
 #define CHAT_RING 16            // messages kept
-#define CHAT_HISTORY 5          // chat lines shown on joining
+#define CHAT_HISTORY 5          // chat lines shown on joining, while the ring is still held
+#define CHAT_KEEP_S 60          // the ring is kept this long once nothing needs it, then given
+                                // back (the history with it)
 #define CHAT_PER_SEC 10                 // wall and chat lines a peer may send each second (#538)
 #define CHAT_WAIT_US 2000000    // longest a sender waits for a slow reader before overwriting
 #define CHAT_NAME_MAX 47        // display name, including a "/<slot>" suffix
@@ -53,6 +64,10 @@ void chat_unregister(shell_t *sh);
 // Print what's new for this shell, as much as its channel takes now. Call after shell_poll().
 void chat_deliver(shell_t *sh);
 
+// Gives the ring back once nothing has needed it for CHAT_KEEP_S (at once without a clock in
+// chat_hooks_t). Every main-loop pass, outside any chat call; cheap when the ring isn't held.
+void chat_poll(void);
+
 // The commands; `args` is NULL without arguments (as shell_execute() splits them).
 void chat_cmd_wall(shell_t *sh, char *args);
 void chat_cmd_chat(shell_t *sh, char *args);
@@ -63,7 +78,8 @@ const char *chat_name(const shell_t *sh);
 
 // A wall from something that isn't a shell (a Lua script): `name` is shown as the sender. It's
 // posted at once or not at all: -1 if the ring is full of messages someone hasn't had yet (try
-// again shortly), else the number of shells it goes to (0: nobody is logged in; nothing posted).
+// again shortly), -2 if there's no memory for the ring (chat_poll()), else the number of shells
+// it goes to (0: nobody is logged in; nothing posted).
 int chat_wall_from(const char *name, const char *text);
 
 // Who is logged in, as `who` lists them (in slot order), into out (at most max); returns the
@@ -86,6 +102,7 @@ static inline bool chat_register(shell_t *sh, unsigned slot, const char *name, c
 }
 static inline void chat_unregister(shell_t *sh) { (void)sh; }
 static inline void chat_deliver(shell_t *sh) { (void)sh; }
+static inline void chat_poll(void) {}
 static inline const char *chat_name(const shell_t *sh) { (void)sh; return NULL; }
 #endif
 

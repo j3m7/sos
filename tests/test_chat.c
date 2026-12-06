@@ -12,6 +12,7 @@
 #include "shell/shell.h"
 #include "shell/words.h"
 #include "shell/login.h"
+#include "core/heap.h"
 #include "core/heaptag.h"
 #include "ssh/sshd.h"
 #include "test.h"
@@ -102,6 +103,15 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     return true;
 }
 
+// The heap's free bytes as heap_alloc_reserved() sees them (core/heap.c's on the board, weak in
+// heaptag.c): plenty, unless a test makes the ring's allocation fail.
+static size_t fake_free = (size_t)1 << 30;
+size_t heap_free(void) {
+    return fake_free;
+}
+
+#define RING_BYTES (CHAT_RING * sizeof(char[300]))     // at least: 16 messages of 257+ bytes
+
 static uint64_t fake_now;
 static unsigned stamps;
 static uint64_t now_us(void) { return fake_now; }
@@ -115,6 +125,8 @@ static shell_t sh[N];
 
 static void setup(void) {
     chat_init(&hooks);
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);      // chat_init() gives a held ring back
+    fake_free = (size_t)1 << 30;
     stamps = 0;
     fake_now = 0;
     for (int i = 0; i < N; i++) {
@@ -152,6 +164,7 @@ static void pass(void) {
         shell_poll(&sh[i]);
     for (int i = 0; i < N; i++)
         chat_deliver(&sh[i]);
+    chat_poll();
 }
 
 // Is shell i's line being typed exactly `s`? (The buffer isn't terminated.)
@@ -234,6 +247,210 @@ TEST(wall_from_a_script) {
     CHECK_EQ(chat_wall_from("lua -e", "one too many"), -1);
     fake_now += CHAT_WAIT_US;
     CHECK_EQ(chat_wall_from("lua -e", "now"), 2);
+}
+
+// The ring is heap only while chat is in use (#1059): taken at the first wall, kept while
+// someone hasn't had a message, given back CHAT_KEEP_S after that.
+TEST(ring_taken_while_in_use_and_given_back) {
+    setup();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    pass();
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);      // logins and who take nothing
+    type(1, "who\r");
+    pass();
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);
+    type(1, "wall hi\r");
+    pass();
+    CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
+    CHECK(has(0, "[wall t1 alice/1] hi\n"));
+    fake_now += (uint64_t)CHAT_KEEP_S * 1000000 - 1;
+    pass();
+    CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);   // kept a while after the last reader
+    fake_now += 1;
+    pass();
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);
+    // A new ring: walls go on as before.
+    clear(0);
+    type(1, "wall again\r");
+    pass();
+    CHECK(has(0, "[wall t2 alice/1] again\n"));
+    CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
+}
+
+// A reader that hasn't had a message, or a sender waiting for room, holds the ring however long
+// it takes; so does anyone in the room.
+TEST(ring_held_by_readers_and_the_room) {
+    setup();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    fk[0].space = 0;                            // the console's client stalls
+    type(1, "wall one\r");
+    pass();
+    fake_now += 10ull * CHAT_KEEP_S * 1000000;
+    pass();
+    CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
+    fk[0].space = 4096;
+    pass();
+    CHECK(has(0, "] one\n"));
+    fake_now += (uint64_t)CHAT_KEEP_S * 1000000;
+    pass();
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);
+    // The room: held while anyone is in it, even with nothing said.
+    type(1, "chat\r");
+    pass();
+    CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
+    fake_now += 10ull * CHAT_KEEP_S * 1000000;
+    pass();
+    CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
+    // A ring full of lines a stalled reader in the room hasn't had: the sender waits.
+    type(0, "chat\r");
+    pass();
+    fk[0].space = 0;
+    for (int k = 0; k < CHAT_RING + 1; k++)
+        type(1, "w\r");
+    pass_until_waiting(1);
+    CHECK(shell_job_running(&sh[1]));
+    type(1, "\x03");                            // drops the line and leaves the room
+    pass();
+    CHECK(has(1, "(left the chat)"));
+    type(0, "/quit\r");
+    pass();
+    fake_now += 10ull * CHAT_KEEP_S * 1000000;
+    pass();
+    CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);   // the console hasn't had its messages
+    fk[0].space = 4096;
+    for (int k = 0; k < 8; k++)
+        pass();
+    CHECK(has(0, "(left the chat)"));
+    CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);   // nothing needs it: kept CHAT_KEEP_S
+    fake_now += (uint64_t)CHAT_KEEP_S * 1000000;
+    pass();
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);
+    // Without a clock to time CHAT_KEEP_S with, it goes back as soon as nothing needs it.
+    static const chat_hooks_t no_clock = { NULL, NULL, 1000 };
+    chat_init(&no_clock);
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    type(1, "wall hi\r");
+    pass();
+    CHECK(has(0, "hi\n"));
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);
+}
+
+// Joining after the ring was given back shows no history: the lines went with it. Within
+// CHAT_KEEP_S of the room emptying, they're still shown.
+TEST(history_kept_for_a_while_after_the_room_empties) {
+    setup();
+    chat_register(&sh[1], 1, "alice", "a");
+    chat_register(&sh[2], 2, "bob", "b");
+    type(1, "chat\r");
+    pass();
+    type(1, "said before\r");
+    type(1, "/quit\r");
+    pass();
+    pass();
+    fake_now += (uint64_t)CHAT_KEEP_S * 1000000 - 1;
+    clear(2);
+    type(2, "chat\r");
+    pass();
+    CHECK(has(2, "alice/1: said before\n"));
+    type(2, "/quit\r");
+    pass();
+    pass();
+    fake_now += (uint64_t)CHAT_KEEP_S * 1000000;
+    pass();
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);
+    clear(2);
+    type(2, "chat\r");
+    pass();
+    CHECK(!has(2, "said before"));
+    CHECK(has(2, "in the chat: bob (you)"));
+}
+
+// A shell that isn't delivered to (the console while locked: main.c skips its chat_deliver())
+// holds the ring only for a message meant for it, not for a room it isn't in.
+TEST(undelivered_shell_holds_only_its_own_messages) {
+    setup();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    chat_register(&sh[2], 2, "bob", "b");
+    type(1, "chat\r");
+    type(2, "chat\r");
+    for (int k = 0; k < 3; k++) {
+        shell_poll(&sh[1]);
+        shell_poll(&sh[2]);
+        chat_deliver(&sh[1]);
+        chat_deliver(&sh[2]);
+        chat_poll();
+    }
+    type(1, "hello\r");
+    shell_poll(&sh[1]);
+    chat_deliver(&sh[2]);
+    type(1, "/quit\r");
+    type(2, "/quit\r");
+    for (int k = 0; k < 4; k++) {
+        shell_poll(&sh[1]);
+        shell_poll(&sh[2]);
+        chat_deliver(&sh[1]);
+        chat_deliver(&sh[2]);
+        chat_poll();
+    }
+    CHECK(has(2, "alice/1: hello\n"));
+    fake_now += (uint64_t)CHAT_KEEP_S * 1000000;
+    chat_poll();
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);      // nothing in it was for the console
+    // A wall is: it holds the ring until the console has it.
+    type(1, "wall hi\r");
+    shell_poll(&sh[1]);
+    chat_deliver(&sh[2]);
+    fake_now += 10ull * CHAT_KEEP_S * 1000000;
+    chat_poll();
+    chat_poll();
+    CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
+    clear(0);
+    chat_deliver(&sh[0]);                       // unlocked
+    CHECK(has(0, "alice/1] hi\n"));
+    CHECK(!has(0, "hello"));
+}
+
+// No room for the ring under the heap's reserve: wall, chat and a script's wall refuse, and
+// nothing is half done; with room again they work.
+TEST(no_memory_for_the_ring) {
+    setup();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    fake_free = heap_reserve() + 1024;          // under the reserve with the ring taken
+    for (int i = 0; i < N; i++)
+        clear(i);
+    type(1, "wall hi\r");
+    pass();
+    CHECK(has(1, "wall: not enough free memory for the messages (6 KB); not sent\n"));
+    CHECK(!has(1, "sent to"));
+    CHECK_EQ(fk[0].out_len, 0);
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);
+    clear(1);
+    type(1, "chat\r");
+    pass();
+    CHECK(has(1, "chat: not enough free memory for the messages (6 KB); can't join\n"));
+    CHECK(!has(1, "chat> "));
+    chat_peer_t p[CHAT_MAX_PEERS];
+    CHECK_EQ(chat_peers(p, CHAT_MAX_PEERS), 2);
+    CHECK(!p[0].in_chat && !p[1].in_chat);
+    CHECK_EQ(chat_wall_from("/autorun.lua", "x"), -2);
+    CHECK_EQ(fk[0].out_len, 0);
+    // `who` needs no ring.
+    clear(1);
+    type(1, "who\r");
+    pass();
+    CHECK(has(1, "* 1  alice"));
+    // Room again.
+    fake_free = (size_t)1 << 30;
+    type(1, "wall hi\r");
+    pass();
+    CHECK(has(1, "sent to 1 shell\n"));
+    CHECK(has(0, "[wall t1 alice/1] hi\n"));
+    CHECK_EQ(chat_wall_from("/autorun.lua", "x"), 2);
 }
 
 TEST(peers_listed_as_who_shows_them) {
@@ -727,6 +944,11 @@ TEST_MAIN(
     RUN(wall_reaches_everyone_else);
     RUN(wall_alone_and_usage);
     RUN(wall_from_a_script);
+    RUN(ring_taken_while_in_use_and_given_back);
+    RUN(ring_held_by_readers_and_the_room);
+    RUN(history_kept_for_a_while_after_the_room_empties);
+    RUN(undelivered_shell_holds_only_its_own_messages);
+    RUN(no_memory_for_the_ring);
     RUN(peers_listed_as_who_shows_them);
     RUN(chat_only_reaches_the_room);
     RUN(chat_slash_lines);

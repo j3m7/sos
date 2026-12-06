@@ -401,6 +401,7 @@ int main(void) {
         locked_was = login_locked();
         if (!login_locked())            // a locked console shows nothing
             chat_deliver(&console_shell);   // wall and chat messages from SSH sessions
+        chat_poll();                    // the message ring back to the heap once it's unused
 #if SOS_HAVE_SSH
         sshd_poll();
 #endif

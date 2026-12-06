@@ -32,6 +32,7 @@ typedef enum {
                     // (shell/script.h)
     HEAP_MAIL,      // a mail command's session: the IMAP parser and buffers (src/mail/)
     HEAP_DIRTABLE,  // the directory tables (files/dirtable.h): a cache, given back under pressure
+    HEAP_CHAT,      // wall and chat's message ring, while chat is in use (chat/chat.h)
     HEAP_TAGS
 } heap_tag_t;
 
