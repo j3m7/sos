@@ -747,6 +747,140 @@ static bool m_build(uint32_t end) {
     return kept;
 }
 
+// ---------------------------------------------------------------- the cluster map (§4.7)
+
+static uint32_t clu_of(uint32_t i) { return i ? 5000 + 37 * i : 100; }
+
+// A build of 40 sets of 3 entries in directory 100, fed `ncl` clusters.
+static bool build_mapped(uint32_t ncl) {
+    if (!dirtable_build_begin(1, 100, 120)) return false;
+    for (uint32_t i = 0; i < ncl; i++) dirtable_build_cluster(i, clu_of(i));
+    for (uint32_t i = 0; i < 40; i++) dirtable_build_set(key_of(i), i * 3, 3);
+    bool kept = dirtable_build_end(120, 64);
+    dirtable_leave(DT_LEAVE_OK);
+    return kept;
+}
+
+TEST(the_map_gives_the_nearest_known_cluster) {
+    setup();
+    CHECK(build_mapped(5));
+    CHECK_EQ(dirtable_stats().maps, 1);
+    uint32_t at = 0, c = 0;
+    CHECK(!dirtable_cluster(1, 100, 0, &at, &c));          // the start needs no map
+    CHECK(dirtable_cluster(1, 100, 3, &at, &c));
+    CHECK_EQ(at, 3);
+    CHECK_EQ(c, clu_of(3));
+    CHECK(dirtable_cluster(1, 100, 99, &at, &c));          // past the known ones: the last
+    CHECK_EQ(at, 4);
+    CHECK_EQ(c, clu_of(4));
+    CHECK(!dirtable_cluster(1, 101, 3, &at, &c));          // another directory
+    CHECK(!dirtable_cluster(2, 100, 3, &at, &c));          // another mount
+    teardown();
+}
+
+TEST(one_cluster_makes_no_map_and_the_map_counts_in_the_budget) {
+    setup();
+    CHECK(build_mapped(1));
+    size_t without = dirtable_stats().bytes;
+    uint32_t at, c;
+    CHECK(!dirtable_cluster(1, 100, 1, &at, &c));
+    CHECK_EQ(dirtable_stats().maps, 0);
+    dirtable_drop_all();
+    CHECK(build_mapped(2));
+    CHECK_EQ(dirtable_stats().bytes, without + DT_CHUNK + DT_ALLOC_COST);
+    teardown();
+}
+
+TEST(a_full_map_doubles_its_stride) {
+    setup();
+    CHECK(build_mapped(1000));                             // 128 slots: stride 8
+    uint32_t at, c;
+    for (uint32_t i = 1; i < 1000; i++) {
+        CHECK(dirtable_cluster(1, 100, i, &at, &c) == (i >= 8));
+        if (i < 8) continue;
+        CHECK(at <= i && i - at < 8);
+        CHECK_EQ(c, clu_of(at));
+    }
+    teardown();
+}
+
+TEST(clusters_out_of_sequence_leave_no_map) {
+    setup();
+    CHECK(dirtable_build_begin(1, 100, 120));
+    dirtable_build_cluster(0, 100);
+    dirtable_build_cluster(1, clu_of(1));
+    dirtable_build_cluster(3, clu_of(3));                  // 2 skipped
+    for (uint32_t i = 0; i < 40; i++) dirtable_build_set(key_of(i), i * 3, 3);
+    CHECK(dirtable_build_end(120, 64));
+    dirtable_leave(DT_LEAVE_OK);
+    uint32_t at, c;
+    CHECK(!dirtable_cluster(1, 100, 1, &at, &c));
+    CHECK_EQ(dirtable_stats().maps, 0);
+    dirtable_grew(1, 100, 4, clu_of(4));                   // and none later
+    CHECK(!dirtable_cluster(1, 100, 4, &at, &c));
+    dirtable_drop_all();
+    CHECK(dirtable_build_begin(1, 100, 120));
+    dirtable_build_cluster(0, 999);                        // not the start cluster
+    dirtable_build_cluster(1, clu_of(1));
+    for (uint32_t i = 0; i < 40; i++) dirtable_build_set(key_of(i), i * 3, 3);
+    CHECK(dirtable_build_end(120, 64));
+    dirtable_leave(DT_LEAVE_OK);
+    CHECK(!dirtable_cluster(1, 100, 1, &at, &c));
+    teardown();
+}
+
+TEST(a_stretch_extends_the_map_only_at_its_end) {
+    setup();
+    CHECK(build_mapped(3));
+    uint32_t at, c;
+    dirtable_grew(1, 100, 3, clu_of(3));                   // the next one: recorded
+    CHECK(dirtable_cluster(1, 100, 3, &at, &c));
+    CHECK_EQ(at, 3);
+    CHECK_EQ(c, clu_of(3));
+    dirtable_grew(1, 100, 6, clu_of(6));                   // past unknown ones: the prefix stays
+    CHECK(dirtable_cluster(1, 100, 6, &at, &c));
+    CHECK_EQ(at, 3);
+    dirtable_grew(1, 100, 4, clu_of(4));                   // still the next: recorded
+    CHECK(dirtable_cluster(1, 100, 9, &at, &c));
+    CHECK_EQ(at, 4);
+    dirtable_grew(1, 100, 2, 77);                          // inside the chain: the table goes
+    CHECK_EQ(dirtable_stats().tables, 0);
+    dirtable_drop_all();
+    CHECK(build_mapped(1));                                // a one-cluster table grows a map
+    dirtable_grew(1, 100, 1, clu_of(1));
+    CHECK(dirtable_cluster(1, 100, 1, &at, &c));
+    CHECK_EQ(c, clu_of(1));
+    CHECK_EQ(dirtable_stats().maps, 1);
+    teardown();
+}
+
+TEST(a_stretch_ends_a_build_of_the_directory) {
+    setup();
+    CHECK(dirtable_build_begin(1, 100, 120));
+    dirtable_build_cluster(0, 100);
+    dirtable_grew(1, 100, 1, clu_of(1));
+    CHECK(!dirtable_building());
+    dirtable_leave(DT_LEAVE_OK);
+    teardown();
+}
+
+TEST(a_refused_map_chunk_keeps_the_table_without_a_map) {
+    setup();
+    CHECK(dirtable_build_begin(1, 100, 120));
+    dirtable_build_cluster(0, 100);
+    fake.fail_at = fake.allocs + 1;                        // the map's chunk
+    dirtable_build_cluster(1, clu_of(1));
+    dirtable_build_cluster(2, clu_of(2));
+    for (uint32_t i = 0; i < 40; i++) dirtable_build_set(key_of(i), i * 3, 3);
+    CHECK(dirtable_build_end(120, 64));
+    dirtable_leave(DT_LEAVE_OK);
+    uint32_t at, c;
+    CHECK(!dirtable_cluster(1, 100, 2, &at, &c));
+    CHECK_EQ(dirtable_stats().tables, 1);
+    CHECK_EQ(dirtable_stats().marks, 0);
+    teardown();
+}
+
 TEST(random_operations_agree_with_a_naive_model) {
     setup();
     dirtable_set_budget(12 * 1024);
@@ -1065,6 +1199,13 @@ TEST_MAIN(
     RUN(drop_all_while_a_table_is_in_use_is_deferred_and_reported);
     RUN(leave_drops_on_errors_and_on_denied_after_a_write);
     RUN(marks_offspec_forget_and_the_oldest_replaced);
+    RUN(the_map_gives_the_nearest_known_cluster);
+    RUN(one_cluster_makes_no_map_and_the_map_counts_in_the_budget);
+    RUN(a_full_map_doubles_its_stride);
+    RUN(clusters_out_of_sequence_leave_no_map);
+    RUN(a_stretch_extends_the_map_only_at_its_end);
+    RUN(a_stretch_ends_a_build_of_the_directory);
+    RUN(a_refused_map_chunk_keeps_the_table_without_a_map);
     RUN(random_operations_agree_with_a_naive_model);
     RUN(random_events_on_several_directories_agree_with_a_model);
 )

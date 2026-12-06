@@ -12,6 +12,7 @@
 
 #define REC_SIZE 5
 #define NO_HIT   UINT32_MAX
+#define MAP_SLOTS (DT_CHUNK / 4)
 
 // One directory's table. Record chunks fill chunk[0..nrc-1] and bitmap chunks
 // chunk[DT_CHUNKS-1] downwards (chunk[DT_CHUNKS-1-j] is bitmap chunk j), so one fixed array
@@ -26,6 +27,13 @@ typedef struct {
     uint32_t used_ms;       // time of the last use: idle release
     uint8_t nrc, nbc;       // record chunks, bitmap chunks
     uint8_t *chunk[DT_CHUNKS];
+    // The cluster map (§4.7): map[j] is the number of cluster index j << shift; ncl clusters are
+    // known in sequence from the start (map[0] = sclust). No map: map NULL; map_off: none will be
+    // made (it couldn't be had, or the scan fed clusters out of sequence).
+    uint32_t *map;
+    uint32_t ncl;
+    uint8_t shift;
+    bool map_off;
 } table_t;
 
 typedef enum { MARK_NONE, MARK_TOO_BIG, MARK_NO_MEMORY, MARK_OFF_SPEC } mark_kind_t;
@@ -164,7 +172,16 @@ static size_t bytes_for(uint32_t records, uint32_t entries) {
     return HDR_COST + (rc + bc) * CHUNK_COST;
 }
 
+static void free_map(table_t *t) {
+    if (t->map) {
+        dt.env->release(t->map);
+        dt.used -= CHUNK_COST;
+        t->map = NULL;
+    }
+}
+
 static void free_table(table_t *t) {
+    free_map(t);
     for (unsigned i = 0; i < DT_CHUNKS; i++)
         if (t->chunk[i]) {
             dt.env->release(t->chunk[i]);
@@ -231,6 +248,44 @@ static take_t cover_bits(table_t *t, uint32_t pos) {
         t->chunk[DT_CHUNKS - 1 - t->nbc++] = p;
     }
     return TAKE_OK;
+}
+
+// ---------------------------------------------------------------- the cluster map (§4.7)
+
+// Cluster idx of the directory is clust; idx must be t->ncl. A map is made when the second
+// cluster arrives (one cluster has nothing to walk); without one only ncl counts.
+static void map_put(table_t *t, uint32_t idx, uint32_t clust) {
+    if (t->map_off) return;
+    if (idx == 0) {
+        if (clust != t->sclust) t->map_off = true;
+        else t->ncl = 1;
+        return;
+    }
+    if (!t->map) {
+        void *p;
+        if (take(DT_CHUNK, t, &p) != TAKE_OK) {
+            t->map_off = true;          // the table works without it
+            return;
+        }
+        t->map = p;
+        t->map[0] = t->sclust;
+        t->shift = 0;
+    }
+    if ((idx & ((1u << t->shift) - 1)) == 0) {
+        uint32_t j = idx >> t->shift;
+        if (j >= MAP_SLOTS) {           // full: keep every other slot, twice the stride
+            for (uint32_t k = 0; k < MAP_SLOTS / 2; k++) t->map[k] = t->map[2 * k];
+            t->shift++;
+            j = idx >> t->shift;
+        }
+        t->map[j] = clust;
+    }
+    t->ncl = idx + 1;
+}
+
+static void map_discard(table_t *t) {
+    free_map(t);
+    t->map_off = true;
 }
 
 // ---------------------------------------------------------------- marks
@@ -594,6 +649,38 @@ void dirtable_build_abort(void) {
     build_free();
 }
 
+void dirtable_build_cluster(uint32_t idx, uint32_t clust) {
+    table_t *t = dt.build;
+    if (!t || t->map_off) return;
+    if (idx != t->ncl) map_discard(t);  // out of sequence: no map (the scan is sequential)
+    else map_put(t, idx, clust);
+}
+
+void dirtable_grew(uint16_t fsid, uint32_t sclust, uint32_t idx, uint32_t clust) {
+    abort_build_of(fsid, sclust);
+    table_t *t = find(fsid, sclust);
+    if (!t || t->map_off || t->ncl == 0) return;
+    if (idx < t->ncl) {                 // a stretch inside the known chain: the map is wrong
+        remove_table(t);
+        dt.st.drops++;
+        return;
+    }
+    if (idx == t->ncl) map_put(t, idx, clust);
+    // past it: the map stays the prefix it is
+}
+
+bool dirtable_cluster(uint16_t fsid, uint32_t sclust, uint32_t idx, uint32_t *at,
+                      uint32_t *clust) {
+    const table_t *t = find(fsid, sclust);
+    if (!t || !t->map || t->ncl < 2 || idx == 0) return false;
+    uint32_t last = idx < t->ncl ? idx : t->ncl - 1;
+    uint32_t j = last >> t->shift, slots = ((t->ncl - 1) >> t->shift) + 1;
+    if (j == 0 || j >= slots || t->map[0] != sclust) return false;
+    *at = j << t->shift;
+    *clust = t->map[j];
+    return true;
+}
+
 bool dirtable_fits(uint32_t entries) {
     return bytes_for(entries / 3, entries) <= dt.budget;
 }
@@ -696,10 +783,12 @@ dirtable_stats_t dirtable_stats(void) {
     dirtable_stats_t s = dt.st;
     s.tables = 0;
     s.records = 0;
+    s.maps = 0;
     for (int i = 0; i < DT_MAX; i++)
         if (dt.t[i]) {
             s.tables++;
             s.records += dt.t[i]->nrec;
+            s.maps += dt.t[i]->map != NULL;
         }
     s.marks = 0;
     for (unsigned i = 0; i < DT_MARKS; i++) s.marks += dt.mark[i].kind != MARK_NONE;

@@ -131,6 +131,18 @@ void dirtable_build_abort(void);
 // each) and a bitmap for all its entries fit the budget. The size check before a build on a hit.
 bool dirtable_fits(uint32_t entries);
 
+// ---- The cluster map (§4.7) ----
+// The build's scan entered cluster idx of the directory (0: the start cluster), number clust.
+// In increasing order from 0; anything else leaves the table without a map.
+void dirtable_build_cluster(uint32_t idx, uint32_t clust);
+// A stretch added cluster idx, number clust (hook 9). Extends the map if idx is the next one it
+// lacks; a stretch inside the known chain drops the table.
+void dirtable_grew(uint16_t fsid, uint32_t sclust, uint32_t idx, uint32_t clust);
+// The known cluster nearest at or before index idx (idx >= 1): true with *at (1..idx) and its
+// number. False: no map, or nothing past the start cluster to offer.
+bool dirtable_cluster(uint16_t fsid, uint32_t sclust, uint32_t idx, uint32_t *at,
+                      uint32_t *clust);
+
 // ---- Dropping ----
 // The directory's table didn't match the card (§4.2 step 4): drop it.
 void dirtable_drop(uint16_t fsid, uint32_t sclust);
@@ -169,7 +181,7 @@ void dirtable_pressure(void);
 void dirtable_poll(void);
 
 typedef struct {
-    unsigned tables, marks;
+    unsigned tables, marks, maps;
     size_t bytes;                       // counted against the budget, overheads included
     uint32_t records;
     uint32_t builds, kept, evictions, drops, busy_drops;
