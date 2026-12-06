@@ -596,18 +596,30 @@ unsigned long get_rand_32(void);
 #define CUSTOM_RAND_GENERATE get_rand_32
 #endif
 
-/* wolfCrypt's Hash-DRBG (SP 800-90A, SHA-256), seeded from the SDK's generator (pico_rand:
- * the RP2350's hardware TRNG and other sources, mixed into each value). Keys and nonces then
- * come from a cryptographic generator instead of straight from pico_rand's 128-bit state, so
- * a weakness in that mixing doesn't show in what goes on the wire. So does every other random
- * value SOS sends: an NTS request's fields (src/time/nts.c, through core/random.h) and lwIP's
- * ids and ports (LWIP_RAND, a keystream keyed from the DRBG: src/net/netrand.h). Only this
- * seed reads pico_rand. */
+/* wolfCrypt's Hash-DRBG (SP 800-90A, SHA-256) for every WC_RNG: keys and nonces come from a
+ * cryptographic generator, and so does every other random value SOS sends: an NTS request's
+ * fields (src/time/nts.c, through core/random.h) and lwIP's ids and ports (LWIP_RAND, a
+ * keystream keyed from a DRBG: src/net/netrand.h).
+ *
+ * Their seeds (#936): wolfCrypt asks sos_rng_seed() (src/core/rngmaster_board.c) for a seed
+ * whenever a WC_RNG is made or reseeded. One master DRBG on core 0 is seeded from the RP2350's
+ * raw TRNG samples (src/core/trng_raw.h), the noise the boot's trng check tests, and every other
+ * DRBG draws its seed from the master; core/rngmaster.h has the rules. pico_rand (which mixes
+ * the TRNG with other sources) seeds the master only when the trng check fails at boot, and
+ * then no key is made until a TRNG reseed works.
+ *
+ * ENTROPY_SCALE_FACTOR 4: a seed of 4 bits per bit of security, 128 bytes (plus the nonce) for
+ * the DRBG's 256 bits. Raw ring-oscillator samples carry less than one bit of entropy each;
+ * the factor asks for at least 0.25 bit per sample, and the trng check (and the entropy
+ * measurement, docs/design/health.md) is what says that holds. */
 #undef WC_NO_HASHDRBG
 #undef CUSTOM_RAND_GENERATE_BLOCK
 #undef HAVE_HASHDRBG
 #define HAVE_HASHDRBG
-#define CUSTOM_RAND_GENERATE_SEED wc_pico_rng_gen_block
+#undef ENTROPY_SCALE_FACTOR
+#define ENTROPY_SCALE_FACTOR 4
+int sos_rng_seed(unsigned char *output, unsigned int sz);
+#define CUSTOM_RAND_GENERATE_SEED sos_rng_seed
 
 
 /* ------------------------------------------------------------------------- */

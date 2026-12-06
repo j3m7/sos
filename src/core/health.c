@@ -334,6 +334,22 @@ void health_poll(void) {
         busy = pick;
 }
 
+const char *health_run_now(const char *name) {
+    int i = health_find(name);
+    if (i < 0)
+        return "no such check";
+    if (job.active)
+        return "checks are already running";
+    if (busy == i) {
+        cancel((unsigned)i);
+        busy = -1;
+    }
+    if (step_once((unsigned)i))
+        return NULL;
+    cancel((unsigned)i);
+    return "it needs more than one step";
+}
+
 // --- jobs ------------------------------------------------------------------------------------
 
 static bool in_job(unsigned i) {

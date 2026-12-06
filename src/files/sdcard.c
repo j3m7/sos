@@ -1216,7 +1216,7 @@ static bool start_encrypted(shell_t *sh) {
     uint8_t wrap[CARDKEY_LEN];
     // A new card id and data key are random numbers, and the card is encrypted under them:
     // refused, before anything is written, while a check holding either gate fails.
-    const char *held = health_gate(HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO);
+    const char *held = health_keys_ready(HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO);
     if (held) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: encrypted format refused: health check %s "
                 "failed", held);

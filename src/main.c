@@ -31,6 +31,7 @@
 #include "core/log.h"
 #include "core/logfile.h"
 #include "core/failflash.h"
+#include "core/rngmaster.h"
 #include "core/rootsource.h"
 #include "core/consoleonly.h"
 #include "core/cryptoheap.h"
@@ -245,19 +246,27 @@ int main(void) {
     // Nothing works without these: a panic, whose record names why (core/fault.c), rather than
     // returning from main(), which the SDK turns into a breakpoint, a hard fault with no reason
     // and a reboot (#546, audit F208).
+    rngmaster_board_init();             // wolfCrypt's seed source, unseeded until health_boot()
     if (wolfCrypt_Init() != 0)
         panic("crypto init failed (wolfCrypt)");
-#if SOS_HAVE_NET
-    if (!net_rand_init())               // lwIP's random numbers: before lwip_init() asks for any
-        panic("crypto init failed (network random numbers)");
-#endif
 #if SOS_HAVE_SSH
     if (wolfSSH_Init() != WS_SUCCESS)
         panic("crypto init failed (wolfSSH)");
 #endif
     // Self-checks (core/health.h), before anything below can make a key: a failed check closes
-    // the gates that the root secret, the owner secret and the host key ask first.
+    // the gates that the root secret, the owner secret and the host key ask first. The trng check
+    // seeds the master DRBG (core/rngmaster.h), and no random number may be asked for before it:
+    // the master refuses such a seed, and this stops the boot on one, so a boot-order mistake
+    // shows on the first boot instead of seeding something from nothing.
     health_boot();
+    if (rngmaster_source() == RNGMASTER_UNSEEDED)
+        panic("crypto init failed (random numbers: no seed)");
+    if (rngmaster_early())
+        panic("random numbers asked for before their seed (boot order)");
+#if SOS_HAVE_NET
+    if (!net_rand_init())               // lwIP's random numbers: before lwip_init() asks for any
+        panic("crypto init failed (network random numbers)");
+#endif
 
     // The root secret, then configuration and host key: all three may write flash, which is
     // simplest before Wi-Fi. Nothing derives a key from the root secret yet.
@@ -365,6 +374,8 @@ int main(void) {
 #endif
         sensors_poll();                 // before glitchdet_poll, which keeps the latest readings
         health_poll();                  // one step of a background check, when one is due
+        if (rngmaster_poll() == RNGMASTER_CHECK_TRNG)   // the hourly reseed: failing in a row,
+            health_run_now("trng");                     // test the TRNG
         glitchdet_poll();
         timesync_poll();
 #if SOS_HAVE_NTS

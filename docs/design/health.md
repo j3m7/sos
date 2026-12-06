@@ -468,8 +468,10 @@ check runs one test per step. A passing run's text, and an info line in the log,
 per group: `9 known answers in 22 ms: sha 0.5 gcm 1.0 xts 0.4 ed-pub 20` and `4 known answers
 in 190 ms: ed-sign 20 ed-verify 110 x25519 60`.
 
-**`trng`.** wolfCrypt is seeded from pico_rand, which mixes the TRNG with other sources, so a
-test of its output would test the mixing. The check reads the TRNG block itself:
+**`trng`.** The check reads the TRNG block itself, not pico_rand (which mixes the TRNG with
+other sources, so a test of its output would test the mixing). Since #936 these raw samples, in
+the same setup, are also what seeds wolfCrypt (§9.11), and a boot run of this check seeds the
+master DRBG:
 
 - **What it samples:** the ring oscillator's raw bits, one sample every 256 clk_sys cycles,
   the shortest inverter chain, the von Neumann corrector bypassed (the datasheet's minimum
@@ -2652,6 +2654,63 @@ hooks count for a failed init's lines.
 reset (`uptime` keeps counting; `uptime history` has no new watchdog boot); a minute later the
 log writer's quiet retry runs alone (another few seconds, no reset). `sd speed 25` mounts again.
 Then the rest of the plan: `sd fault read 1` with a `cat` and a remount, the flood ping.
+
+### 9.11 The master DRBG (#936)
+
+Every WC_RNG is a Hash-DRBG (SP 800-90A, SHA-256). Before #936 each one took its seed from
+pico_rand (`wc_pico_rng_gen_block`), which mixes the TRNG with the ring oscillator, the timer and
+other sources: the noise the `trng` check tests was not what the keys rested on. Now:
+
+- **One master DRBG** on core 0 (`core/rngmaster.{h,c}`, the rules; `rngmaster_board.c`, the
+  WC_RNG and the sources). wolfCrypt's seed source (`CUSTOM_RAND_GENERATE_SEED`,
+  `sos_rng_seed()`) answers the master's own seeds (making it, reseeding it, wolfCrypt's
+  reseed backstop inside one of its draws) from the **raw TRNG** in the `trng` check's setup
+  (`core/trng_raw.h`), and every other DRBG's seed with a **draw from the master**: SOS's own
+  (`core/random.c`, `net/netrand.c`, the root secret, the card key, the console password's
+  salt, the owner secret, the self-tests), wolfSSL's per connection, wolfSSH's per session and
+  the host key's.
+- **`ENTROPY_SCALE_FACTOR` 4:** a seed of 4 bits per bit of security: 128 bytes for 256 bits,
+  plus a nonce of half that and wolfCrypt's test block: about 200 bytes (1,600 raw samples) to
+  make a DRBG, about 140 to reseed one. That asks the raw bits
+  for at least 0.25 bit of entropy each. PR 3 measures it (SP 800-90B's `ea_non_iid` over 10^6
+  samples); under 0.5 bit per sample changes the factor and this check's cutoffs.
+- **Reads:** 4 blocks (768 samples, about 1.3 ms at 150 MHz) at a time, interrupts off for each
+  read, as for the check (pico_rand's spin lock). A read that gives fewer blocks than asked for
+  (the TRNG stalled, or its CRNGT threw away more than 8 blocks) fails the seed. wolfCrypt then
+  runs its own repetition and proportion tests over the seed bytes.
+- **Boot order:** `rngmaster_board_init()` before `wolfCrypt_Init()`; the boot run of `trng`
+  seeds the master, from the TRNG unless the check failed, from pico_rand then (logged: "master
+  seeded from pico_rand, not the TRNG"). `crypto`, right after, is the first DRBG made from it.
+  `net_rand_init()` (lwIP's keystream key) moved from before `health_boot()` to after it. A
+  seed asked for before the master is seeded is refused, and `main()` stops the boot on one
+  ("random numbers asked for before their seed (boot order)"), so a mistake in the order shows
+  on the first boot.
+- **Refusals:** a seed asked for off core 0's main thread (core 1, or an interrupt) is refused:
+  the master has no lock. Nothing does so today: core 1 runs only Lua (`lua_core1.c`), whose
+  `sos.random` is served on core 0 (`lua_host.c`), and whose other crypto (`lua_hash.c`) is
+  hashes and HMACs only; lwIP's callbacks in interrupt context make no TLS or SSH objects
+  (`server.c` makes the wolfSSH session in thread context).
+- **Reseeds:**
+  - Before every key or secret: `health_keys_ready()` (§6's gate, then a reseed from the TRNG)
+    at the six places that ask `HEALTH_GATE_KEYS`: the root secret in flash
+    (`rootflash.c`) and in OTP (`rootburn_board.c`), the console password's salt and the owner
+    secret (`settings.c`), the host key (`hostkey.c`) and the card key (`sdcard.c`). The key's
+    own DRBG is then seeded from fresh TRNG bits, whatever the master ran on. A reseed that
+    fails runs `trng` at once; if that passes, the reseed is tried once more, and if it fails
+    again `trng` is set to FAIL ("passed, but reseeding the master DRBG from the TRNG failed"),
+    which shuts the gate until a run of the check passes.
+  - So a master on its pico_rand seed (a boot-time `trng` FAIL) never serves a key: a later
+    `trng` PASS reseeds it from the TRNG, and so does each key's reseed.
+  - Hourly, from the main loop (`rngmaster_poll()`): about 140 bytes from the TRNG. A failure
+    keeps the master's state, is logged, and is retried in 5 minutes; the third failure in a
+    row (and every third after) runs `trng` (`health_run_now()`), whose FAIL shuts the gate. A
+    failed hourly reseed alone doesn't (decided on #936).
+- **TLS and SSH still run on a master seeded from pico_rand** when `trng` failed at boot
+  (decided on #936): connections' keys then rest on pico_rand, as before #936; long-term keys
+  don't.
+
+Measurements (Release, dev-2): see PR 2's description; the master's seed time is logged at boot
+("rng: master seeded from the TRNG in N us").
 
 ## 10. Phases
 
