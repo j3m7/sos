@@ -106,6 +106,10 @@ static uint64_t fake_now_us;
 uint64_t shell_now_us(void) {
     return fake_now_us;
 }
+// What each poll through type_n()/feed() moves that clock on by: 0 (start()) keeps it where a
+// test puts it; 5000 is a pass of the main loop with its 5 ms sleep, for the console's width
+// wait, a time since a hurried pass is short (#1079).
+static uint64_t pass_us;
 static int n_executed;
 
 // "job": starts a job that prints "step N" for job_steps steps (without a final newline when
@@ -119,6 +123,25 @@ static int piped_seen = -1;                 // shell_output_piped() in the last 
 static int job_space;                       // shell_write_space() its last step saw
 static int pending_seen = -1;               // shell_question_pending(fake_answer) in the last step
 static void fake_answer(shell_t *sh, char *answer, void *arg);
+
+// #1079: a job with items ready (each step does one and asks for no sleep while more are left),
+// and one that only waits (as ping or a network read does): it never asks.
+static int hurry_left, wait_left;
+
+static bool hurry_step(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel || hurry_left == 0)
+        return false;
+    if (--hurry_left == 0)
+        return false;
+    shell_hurry(sh);
+    return true;
+}
+
+static bool wait_step(shell_t *sh, void *arg, bool cancel) {
+    (void)sh, (void)arg;
+    return !cancel && --wait_left > 0;
+}
 
 static bool fake_job(shell_t *sh, void *arg, bool cancel) {
     CHECK(arg == &job_arg_token);
@@ -836,6 +859,16 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_run_job(sh, fake_job, &job_arg_token);
         return true;
     }
+    if (!strcmp(cmd, "hurryjob")) {         // three items, ready one after another (#1079)
+        hurry_left = 3;
+        shell_run_job(sh, hurry_step, NULL);
+        return true;
+    }
+    if (!strcmp(cmd, "waitjob")) {          // three steps that only wait (#1079)
+        wait_left = 3;
+        shell_run_job(sh, wait_step, NULL);
+        return true;
+    }
     if (!strcmp(cmd, "job") || !strcmp(argv[0], "jobg")) {  // jobg: job, its words expanded
         job_calls = job_cancels = 0;
         shell_run_job(sh, fake_job, &job_arg_token);
@@ -1058,6 +1091,7 @@ static shell_t sh;
 static void start(const shell_io_t *io) {
     memset(&fake, 0, sizeof(fake));
     fake_cols = 0;
+    pass_us = 0;
     n_executed = 0;
     fake_now_us = 0;
     no_tables = false;
@@ -1080,6 +1114,7 @@ static void type_n(const char *s, size_t n) {
     fake.in_len = n;
     fake.in_pos = 0;
     shell_poll(&sh);
+    fake_now_us += pass_us;
     CHECK_EQ(fake.in_pos, n);   // shell_poll() drains everything available
 }
 #define type(s) type_n((s), sizeof(s) - 1)
@@ -1090,6 +1125,7 @@ static void feed(const char *s) {
     fake.in_len = strlen(s);
     fake.in_pos = 0;
     shell_poll(&sh);
+    fake_now_us += pass_us;
 }
 
 static void clear_out(void) {
@@ -3920,6 +3956,44 @@ TEST(raw_job_gets_rest_of_command_read) {
     CHECK_EQ(raw_keys_got[2], KEY_DOWN);
 }
 
+// #1079: the main loop's sleep is skipped after a pass in which a step asked; the flag is the
+// pass's (taking it clears it).
+TEST(hurry_is_cleared_by_taking_it) {
+    start(&io_plain);
+    (void)shell_hurry_take();
+    CHECK(!shell_hurry_take());
+    shell_hurry(&sh);
+    CHECK(shell_hurry_take());
+    CHECK(!shell_hurry_take());                         // the next pass sleeps again
+}
+
+// Polls until the job ends, taking the flag after each pass as the main loop does: how many
+// passes asked for no sleep.
+static int hurried_passes(void) {
+    int hurried = shell_hurry_take();                   // the pass that started it
+    for (int i = 0; i < 20 && shell_job_running(&sh); i++) {
+        feed("");
+        hurried += shell_hurry_take();
+    }
+    CHECK(!shell_job_running(&sh));
+    return hurried;
+}
+
+TEST(a_job_with_items_ready_hurries_until_its_last_step) {
+    start(&io_plain);
+    (void)shell_hurry_take();
+    type("hurryjob\r");
+    CHECK_EQ(hurried_passes(), 2);                      // three items: no sleep after 1 and 2
+    CHECK(!shell_hurry_take());                         // the job has ended: sleep again
+}
+
+TEST(a_waiting_job_never_hurries) {
+    start(&io_plain);
+    (void)shell_hurry_take();
+    type("waitjob\r");
+    CHECK_EQ(hurried_passes(), 0);
+}
+
 TEST(raw_input_is_bounded_per_pass) {
     static char lots[600];
     memset(lots, 'z', sizeof(lots));
@@ -5324,6 +5398,7 @@ TEST(console_asks_its_width_once_when_needed) {
     CHECK(!sent_query());                           // once per session
     start(&io_console);
     type_n(a, 70);
+    pass_us = 5000;                                 // passes with their sleep: 70 x 5 ms
     for (int i = 0; i < 70; i++)                    // no answer within the wait
         type("");
     type("\x1b[24;100R");                           // late: just the bytes of a key
@@ -5431,6 +5506,7 @@ TEST(console_ctrl_l_without_an_answer_keeps_the_last_width) {
     type("xyz");
     clear_out();
     type("\x0c");
+    pass_us = 5000;                                 // passes with their sleep: 70 x 5 ms
     for (int i = 0; i < 70; i++)                    // no answer within the wait
         type("");
     CHECK(!sh.redraw_held);
@@ -5439,6 +5515,30 @@ TEST(console_ctrl_l_without_an_answer_keeps_the_last_width) {
     type("\x1b[24;50R");                            // late: dropped, never typed
     CHECK_EQ(sh.console_cols, 100);
     CHECK(line_is("xyz"));
+}
+
+// #1079: a job that hurries the main loop makes its passes short; the wait is a time, so the
+// answer still counts after many of them.
+TEST(console_width_wait_is_a_time_not_passes) {
+    char a[70];
+    memset(a, 'a', sizeof(a));
+    start(&io_console);
+    type_n(a, 70);
+    CHECK(sent_query());
+    pass_us = 0;                                    // hurried passes, no sleep between
+    for (int i = 0; i < 200; i++)
+        type("");
+    type("\x1b[24;100R");                           // still within 320 ms: counted
+    CHECK_EQ(sh.console_cols, 100);
+    start(&io_console);
+    type("\x0c");
+    pass_us = 0;
+    for (int i = 0; i < 200; i++)
+        type("");
+    CHECK(sh.redraw_held);                          // Ctrl-L still holds its drawing
+    fake_now_us += 320000;
+    type("");
+    CHECK(!sh.redraw_held);                         // and gives up once the time is out
 }
 
 TEST(console_ctrl_l_wait_ends_early_for_enter) {
@@ -8008,6 +8108,7 @@ TEST_MAIN(
     RUN(ctrl_l_t_r_do_nothing_without_a_terminal);
     RUN(console_ctrl_l_asks_its_width_and_draws_once_answered);
     RUN(console_ctrl_l_without_an_answer_keeps_the_last_width);
+    RUN(console_width_wait_is_a_time_not_passes);
     RUN(console_ctrl_l_wait_ends_early_for_enter);
     RUN(ctrl_t_through_the_shell);
     RUN(ctrl_r_finds_newest_first_then_older);
@@ -8184,6 +8285,9 @@ TEST_MAIN(
     RUN(raw_enter_is_cr);
     RUN(raw_job_ends_with_its_step);
     RUN(raw_job_gets_rest_of_command_read);
+    RUN(hurry_is_cleared_by_taking_it);
+    RUN(a_job_with_items_ready_hurries_until_its_last_step);
+    RUN(a_waiting_job_never_hurries);
     RUN(raw_input_is_bounded_per_pass);
     RUN(shell_end_cancels_raw_job);
     RUN(raw_mode_and_redraw);

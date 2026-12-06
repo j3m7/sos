@@ -12,13 +12,14 @@ DESCRIPTION
         pass:    6.1 ms avg, 48 ms max, 9832 passes (last minute); now ...
 
     Core 0 runs everything but Lua as one loop of passes, each ending in a
-    short sleep: its figures are the share of time spent outside that sleep,
-    averaged over the last 1, 5 and 15 minutes (as Unix load averages are
-    smoothed, but these are percentages of one core, not a count of waiting
-    processes: the board has no scheduler). Core 1 runs Lua: it counts as
-    busy while a script runs and isn't waiting for core 0, for room for its
-    output, for a line at the prompt, or in sos.sleep or a timer's wait; it
-    is sampled once per pass of core 0.
+    short sleep (skipped while a job such as rm -r, tar or mail list has its
+    next item ready): its figures are the share of time spent outside that
+    sleep, averaged over the last 1, 5 and 15 minutes (as Unix load averages
+    are smoothed, but these are percentages of one core, not a count of
+    waiting processes: the board has no scheduler). Core 1 runs Lua: it
+    counts as busy while a script runs and isn't waiting for core 0, for room
+    for its output, for a line at the prompt, or in sos.sleep or a timer's
+    wait; it is sampled once per pass of core 0.
 
     The 'pass' line is about responsiveness: the longest pass is what makes
     SSH typing lag, delays Wi-Fi handling and, past 8 seconds, resets the
