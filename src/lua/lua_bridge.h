@@ -93,7 +93,12 @@ typedef enum {
     LR_TIME,                        // -> result: seconds since 1970 (0 if the clock isn't set)
     LR_READ,                        // path, offset -> data/len (len 0: end of file)
     LR_WRITE,                       // path, data/len, offset: LR_WRITE_* (below)
-    LR_LIST,                        // path, offset (entries to skip) -> data: entries, count
+    LR_LIST,                        // path, offset: the place to go on from (0: the start),
+                                    // arg: the directory's identity (0: none) -> data: entries,
+                                    // result: count, offset: the next place, arg: the identity
+                                    // (lua_held_list(), #990)
+    LR_DIR_CLOSE,                   // path: a sos.dir loop over it has ended: let go of it if
+                                    // it is what core 0 holds (nothing else is let go)
     LR_REMOVE,                      // path, offset: 1 cleaning up after a failed write (below)
     LR_MKDIR,                       // path
     LR_RENAME,                      // path: from, data: to (NUL-terminated), offset:
@@ -179,7 +184,8 @@ typedef struct {
 } lua_stat_t;
 
 // LR_LIST packs entries into data as: uint32 size, uint8 is_dir, name, NUL; result = count,
-// len = bytes used. A listing that doesn't fit continues with offset = entries already returned.
+// len = bytes used. A listing that doesn't fit continues with the offset and arg the last answer
+// gave: a place in the directory, not a count, so deleting entries between pages skips none.
 
 // LR_HTTP_REQUEST packs the headers into data as http_resp_t stores them: "name:value\n" each,
 // names in lower case.

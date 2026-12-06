@@ -39,6 +39,7 @@
 #include "lua/lua_hash.h"
 #include "lua/lua_headers.h"
 #include "lua/lua_json.h"
+#include "lua/lua_dir.h"
 #include "lua/lua_stdin.h"
 #include "lua/lua_health.h"
 #include "lua/lua_info.h"
@@ -561,38 +562,48 @@ static int l_exists(lua_State *L) {
 static int l_write(lua_State *L) { return write_file(L, false); }
 static int l_append(lua_State *L) { return write_file(L, true); }
 
+// sos.dir's and sos.list's pages (lua_dir.h): one LR_LIST each, after the place *resume.
+static const char *list_page(lua_State *L, const char *path, uint32_t *resume, uint32_t *id,
+                             const uint8_t **data, uint32_t *len, int64_t *count) {
+    if (lua_job.cancel)
+        interrupt(L);                           // raises
+    if (path != lua_req.path)
+        strcpy(lua_req.path, path);             // resolved already, shorter than LUA_PATH_MAX
+    lua_req.type = LR_LIST;
+    lua_req.offset = *resume;
+    lua_req.arg = *id;
+    request();
+    if (lua_req.result < 0)
+        return lua_req.error;
+    *resume = lua_req.offset;
+    *id = lua_req.arg;
+    *data = lua_req.data;
+    *len = lua_req.len;
+    *count = lua_req.result;
+    return NULL;
+}
+
+// A sos.dir loop ended early: core 0 lets go of its directory now.
+static void list_close(lua_State *L, const char *path) {
+    (void)L;
+    strcpy(lua_req.path, path);
+    lua_req.type = LR_DIR_CLOSE;
+    request();
+}
+
+// sos.list([path]): every entry in one table (lua_dir.h). sos.dir([path]): an iterator.
 static int l_list(lua_State *L) {
     if (lua_gettop(L) == 0)
         lua_pushstring(L, ".");
     set_path(L, 1);
-    lua_newtable(L);
-    int n = 0;
-    for (;;) {
-        lua_req.type = LR_LIST;
-        lua_req.offset = (uint32_t)n;
-        request();
-        if (lua_req.result < 0)
-            return fail(L);
-        if (lua_req.result == 0)
-            break;
-        const uint8_t *p = lua_req.data;
-        for (int64_t i = 0; i < lua_req.result; i++) {
-            uint32_t size;
-            memcpy(&size, p, 4);
-            bool dir = p[4];
-            const char *name = (const char *)p + 5;
-            lua_createtable(L, 0, 3);
-            lua_pushstring(L, name);
-            lua_setfield(L, -2, "name");
-            lua_pushinteger(L, size);
-            lua_setfield(L, -2, "size");
-            lua_pushboolean(L, dir);
-            lua_setfield(L, -2, "dir");
-            lua_rawseti(L, -2, ++n);
-            p += 5 + strlen(name) + 1;
-        }
-    }
-    return 1;
+    return lua_dir_list(L, lua_req.path);
+}
+
+static int l_dir(lua_State *L) {
+    if (lua_gettop(L) == 0)
+        lua_pushstring(L, ".");
+    set_path(L, 1);
+    return lua_dir_open(L, lua_req.path);
 }
 
 static int simple(lua_State *L, lua_req_type_t type) {
@@ -1487,6 +1498,7 @@ static int l_features(lua_State *L) {
 static const luaL_Reg sos_lib[] = {
     {"log", l_log},       {"time", l_time},     {"uptime", l_uptime}, {"sleep", l_sleep},
     {"read", l_read},     {"write", l_write},   {"append", l_append}, {"list", l_list},
+    {"dir", l_dir},
     {"remove", l_remove}, {"mkdir", l_mkdir},   {"every", l_every},   {"after", l_after},
     {"cancel", l_cancel}, {"sensors", l_sensors}, {"mem", l_mem},     {"version", l_version},
     {"reset_reason", l_reset_reason},           {"glitch", l_glitch}, {"dmesg", l_dmesg},
@@ -1676,6 +1688,7 @@ static int l_stdin_read(lua_State *L) {
 }
 
 static int open_sos(lua_State *L) {
+    lua_dir_init(L, list_page, list_close);
     luaL_newlib(L, sos_lib);
     lua_stdin_push(L, l_stdin_read);
     lua_setfield(L, -2, "stdin");
