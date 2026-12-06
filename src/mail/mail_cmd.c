@@ -1430,9 +1430,11 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
         err = mailkey_open(&j->a, j->pw, sizeof(j->pw));
     if (!err && folder && strlen(folder) > IMAP_TOKEN_MAX)
         err = "the folder name is too long";
-    // What a sync holds at once (email-sync.md §3), and the TLS connection still to come.
+    // What a sync holds at once (email-sync.md §3), and the TLS connection still to come; plus the
+    // room promised to other TLS connections still opening (#914, the user's decision D5).
     size_t need = sizeof(sync_work_t) + sizeof(folders_t) + sizeof(pick_work_t) +
-                  mail_sync_size(j->a.cap) + TLS_HEAP_NEEDED + MAIL_HEAP_KEEP;
+                  mail_sync_size(j->a.cap) + TLS_HEAP_NEEDED + MAIL_HEAP_KEEP +
+                  heap_reserve_opening_share();
     char why[96];
     if (!err && heap_free() < need) {
         snprintf(why, sizeof(why), "not enough free memory for a sync (%u KB needed, %u KB free)",
