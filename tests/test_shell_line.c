@@ -6608,6 +6608,31 @@ TEST(a_script_stops_at_the_first_failed_line) {
     shell_end(&sh);
 }
 
+// #879: a chain refused before it starts (a command that asks, or one unknown at run time) is a
+// failed line, as the same command alone is: the script stops there, and `&` ends "failed". (A
+// script's `nosuch | rd` doesn't get that far: the script's check refuses it before it runs.)
+TEST(a_chain_refused_before_it_starts_is_a_failed_line) {
+    script_run(&io_plain, "say a\nask | rd\nsay b\n");
+    CHECK_HAS("ask: not in a pipeline");
+    CHECK_HAS("sh: x.sh:2: ask failed; stopped");
+    CHECK_LACKS("<say b>");
+    shell_end(&sh);
+    static const char *const lines[] = {"ask | rd &\r", "nosuch | rd &\r"};
+    static const char *const notices[] = {"[1] failed: ask | rd\n", "[1] failed: nosuch | rd\n"};
+    for (size_t i = 0; i < 2; i++) {
+        start(&io_plain);
+        job_steps = 3;
+        job_partial = false;
+        job_ask_step = 0;
+        type_n(lines[i], strlen(lines[i]));
+        idle(5);
+        CHECK_HAS(notices[i]);
+        CHECK_LACKS("done");
+        CHECK_EQ(bg_used(&sh), 0);
+        shell_end(&sh);
+    }
+}
+
 // A line starting with '-' may fail; the script goes on, and doesn't fail for it.
 TEST(a_dash_line_may_fail) {
     script_run(&io_plain, "-fails\n  -  fails\nsay after\n");
@@ -7349,6 +7374,7 @@ TEST_MAIN(
     RUN(attach_with_background_jobs_asks_twice);
     RUN(a_script_runs_its_lines_in_order);
     RUN(a_script_stops_at_the_first_failed_line);
+    RUN(a_chain_refused_before_it_starts_is_a_failed_line);
     RUN(a_dash_line_may_fail);
     RUN(a_script_is_checked_before_anything_runs);
     RUN(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch);

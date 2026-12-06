@@ -219,11 +219,12 @@ static void on_ask(shell_t *s, char *answer, void *arg) {
 }
 
 static const shell_cmd_t commands[] = {
-    {"job", NULL, NULL, NULL, 0}, {"logout", NULL, NULL, NULL, 0}, {"talk", NULL, NULL, NULL, 0},
+    {"job", NULL, NULL, NULL, 0}, {"logout", NULL, NULL, NULL, SHELL_SCREEN},   // as shell.c
+    {"talk", NULL, NULL, NULL, 0},
     {"chatter", NULL, NULL, NULL, 0}, {"short", NULL, NULL, NULL, 0}, {"fs", NULL, NULL, NULL, 0}, {"ask", NULL, NULL, NULL, 0},
     {"sink", NULL, NULL, NULL, SHELL_STDIN},            // sink: reads a pipe until cancelled
     {"sh", NULL, NULL, NULL, SHELL_HIDDEN},
-    {"fgx", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},     // stands for fg, jobs, logout
+    {"fgx", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},     // stands for fg and jobs
     {"say", NULL, NULL, NULL, SHELL_HIDDEN},
     {"passwd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN},
     {0}};
@@ -1369,6 +1370,28 @@ TEST(auto_lock_drops_a_pending_question) {
     CHECK(!login_locked());
 }
 
+// #880: Ctrl-D on an empty line at an open question that doesn't take end of input is a logout,
+// which locks the console: the question's callback hears NULL first, as at the idle lock, and the
+// last command line's copy is wiped. The next login's password is never taken as its answer.
+TEST(ctrl_d_at_a_question_drops_it_before_the_lock) {
+    open_console();
+    answers = cancels = 0;
+    snprintf(sh.pipe.name, sizeof(sh.pipe.name), "ask secret-arg-on-the-line");
+    shell_ask(&sh, "Continue? ", false, on_answer, NULL);
+    type("\x04");
+    run_ms(50);
+    CHECK(shown("console locked\n"));
+    CHECK(login_locked());
+    CHECK_EQ(cancels, 1);
+    CHECK_EQ(answers, 0);
+    CHECK(sh.pipe.name[0] == '\0');
+    answer_and_wait("open sesame\r", 100);
+    CHECK(!login_locked());
+    CHECK_EQ(answers, 0);
+    CHECK_EQ(cancels, 1);
+    CHECK(sh.pipe.name[0] == '\0');
+}
+
 // Nothing to lock with: no password set. And a locked console isn't locked again.
 TEST(no_auto_lock_without_a_password_or_when_locked) {
     boot(NULL);
@@ -1722,6 +1745,85 @@ TEST(logout_in_a_pipeline_is_refused) {
     CHECK(login_locked());
 }
 
+// #887: `logout &` is refused before it starts, because `logout` runs only in the foreground
+// (SHELL_SCREEN, as shell.c registers it): the login never asks from a background entry. Nothing
+// is left in the background, also within a wrong answer's delay, and `logout` alone still locks.
+static int bg_count_of(const shell_t *s) {
+    int n = 0;
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        n += s->bg[i].state != SHELL_BG_FREE;
+    return n;
+}
+
+TEST(logout_in_the_background_is_refused) {
+    open_console();
+    type("logout &\r");
+    run_ms(200);
+    CHECK(shown("&: logout runs only in the foreground"));
+    CHECK(!login_locked());
+    CHECK(!shown("console locked"));
+    CHECK_EQ(bg_count_of(&sh), 0);
+    shell_end(&sh);
+    open_with_a_delay();
+    type("logout &\r");
+    run_ms(200);
+    CHECK(shown("&: logout runs only in the foreground"));
+    CHECK(!login_locked());
+    CHECK_EQ(bg_count_of(&sh), 0);
+    clear_out();
+    type("logout\r");
+    run_ms(50);
+    CHECK(shown("console locked\n"));
+    CHECK(login_locked());
+}
+
+// The table above stands for shell.c's: `logout`'s flags there (read from the source) are the
+// ones it has here, so the test above sees the board's refusal (#887 came from a gap here).
+static const struct {
+    const char *name;
+    unsigned flag;
+} flag_names[] = {
+    {"SHELL_ADMIN", SHELL_ADMIN}, {"SHELL_HIDDEN", SHELL_HIDDEN}, {"SHELL_PATH", SHELL_PATH},
+    {"SHELL_DIR", SHELL_DIR}, {"SHELL_STDIN", SHELL_STDIN}, {"SHELL_NOSPACE", SHELL_NOSPACE},
+    {"SHELL_VALUES", SHELL_VALUES}, {"SHELL_SCREEN", SHELL_SCREEN},
+};
+
+TEST(logout_has_shell_c_flags) {
+    FILE *f = fopen(SHELL_C, "r");
+    CHECK(f != NULL);
+    if (!f)
+        return;
+    char line[512];
+    bool found = false;
+    unsigned want = 0;
+    while (!found && fgets(line, sizeof(line), f)) {
+        const char *at = strstr(line, "{\"logout\",");
+        if (!at)
+            continue;
+        found = true;
+        const char *end = strchr(at, '}');
+        for (const char *p = at; end && (p = strstr(p, "SHELL_")) && p < end;) {
+            size_t n = strspn(p, "ABCDEFGHIJKLMNOPQRSTUVWXYZ_");
+            bool known = false;
+            for (size_t i = 0; i < sizeof(flag_names) / sizeof(flag_names[0]); i++)
+                if (strlen(flag_names[i].name) == n && !strncmp(p, flag_names[i].name, n)) {
+                    want |= flag_names[i].flag;
+                    known = true;
+                }
+            CHECK(known);                       // a flag this test doesn't know yet: add it
+            p += n;
+        }
+    }
+    fclose(f);
+    CHECK(found);
+    unsigned have = 0;
+    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++)
+        if (commands[i].name && !strcmp(commands[i].name, "logout"))
+            have = commands[i].flags;
+    CHECK_EQ(have, want);
+    CHECK(want & SHELL_SCREEN);
+}
+
 // The question gone from a locked console with nothing running: put back at the next poll, and
 // what is typed meanwhile is never shown.
 TEST(a_dropped_question_is_put_back) {
@@ -1967,6 +2069,8 @@ TEST_MAIN(
     RUN(logout_within_the_delay_holds_the_question);
     RUN(ctrl_d_within_the_delay_holds_the_question);
     RUN(logout_in_a_pipeline_is_refused);
+    RUN(logout_in_the_background_is_refused);
+    RUN(logout_has_shell_c_flags);
     RUN(a_dropped_question_is_put_back);
     RUN(auto_lock_within_the_delay_holds_the_question);
     RUN(gate_within_the_delay_holds_the_question);
@@ -1992,6 +2096,7 @@ TEST_MAIN(
     RUN(auto_lock_discards_input_and_ends_a_job);
     RUN(background_jobs_go_on_behind_the_lock);
     RUN(auto_lock_drops_a_pending_question);
+    RUN(ctrl_d_at_a_question_drops_it_before_the_lock);
     RUN(no_auto_lock_without_a_password_or_when_locked);
     RUN(kept_count_is_written_before_the_check);
     RUN(reset_during_a_check_counts_and_delays);
