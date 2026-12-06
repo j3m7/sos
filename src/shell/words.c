@@ -27,6 +27,9 @@ static size_t take_operator(const char *in, words_t *w, int i) {
 }
 
 const char *words_split(char *line, words_t *w) {
+    w->v = w->own_v;
+    w->kind = w->own_kind;
+    w->cap = SHELL_WORDS_MAX;
     w->n = 0;
     w->v[0] = NULL;
     const char *in = line;      // reads ahead of `out`, which writes the de-quoted words
@@ -51,10 +54,15 @@ const char *words_split(char *line, words_t *w) {
             if (c == '\\') {
                 if (!*in)
                     return "line ends in \\";
+                if (*in == '*' || *in == '?')
+                    w->kind[i] |= WORD_GLOB_QUOTED;
                 *out++ = *in++;
             } else if (c == '\'') {
-                while (*in && *in != '\'')
+                while (*in && *in != '\'') {
+                    if (*in == '*' || *in == '?')
+                        w->kind[i] |= WORD_GLOB_QUOTED;
                     *out++ = *in++;
+                }
                 if (!*in)
                     return "unmatched quote";
                 in++;
@@ -62,12 +70,16 @@ const char *words_split(char *line, words_t *w) {
                 while (*in && *in != '"') {
                     if (dq_escape(in))
                         in++;
+                    else if (*in == '*' || *in == '?')
+                        w->kind[i] |= WORD_GLOB_QUOTED;
                     *out++ = *in++;
                 }
                 if (!*in)
                     return "unmatched quote";
                 in++;
             } else {
+                if (c == '*' || c == '?')
+                    w->kind[i] |= WORD_GLOB;
                 *out++ = c;
             }
         }

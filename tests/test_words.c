@@ -117,6 +117,64 @@ TEST(thirty_two_words_and_no_more) {
     CHECK(!strcmp(split(line), "!too many words"));
 }
 
+// Each plain word's wildcard marks: WORD_GLOB for an unquoted, unescaped * or ?, which leaves the
+// word's text as it is; WORD_GLOB_QUOTED for one inside quotes or after \. "G" is WORD_GLOB,
+// "Q" WORD_GLOB_QUOTED, "-" neither, one letter per word; operators are "|" and ">".
+static const char *marks(const char *line) {
+    static char buf[300], out[64];
+    snprintf(buf, sizeof(buf), "%s", line);
+    words_t w;
+    if (words_split(buf, &w))
+        return "!";
+    int n = 0;
+    for (int i = 0; i < w.n; i++) {
+        unsigned char k = w.kind[i];
+        if (word_kind(&w, i) != WORD_PLAIN) {
+            CHECK(!(k & ~WORD_KIND_MASK));          // operators carry no marks
+            out[n++] = word_kind(&w, i) == WORD_PIPE ? '|' : '>';
+            continue;
+        }
+        bool g = k & WORD_GLOB, q = k & WORD_GLOB_QUOTED;
+        out[n++] = g && q ? 'B' : g ? 'G' : q ? 'Q' : '-';
+    }
+    out[n] = '\0';
+    return out;
+}
+
+TEST(wildcards_are_marked) {
+    static const struct {
+        const char *line, *want, *words;
+    } cases[] = {
+        {"cat *.log", "-G", "[cat][*.log]"},
+        {"ls b?t x", "-G-", "[ls][b?t][x]"},
+        {"cat '*.log'", "-Q", "[cat][*.log]"},
+        {"cat \"a?\"", "-Q", "[cat][a?]"},
+        {"cat a\\*", "-Q", "[cat][a*]"},
+        {"echo \"*\"*", "-B", "[echo][**]"},        // both: the expander refuses it (§3.4)
+        {"cat a*'b c'", "-G", "[cat][a*b c]"},      // quotes elsewhere in the word don't matter
+        {"cat \"a\\\\\"*", "-G", "[cat][a\\*]"},  // "a\\" then *: an unquoted *
+        {"a*|grep b?", "G|-G", "[a*]<|>[grep][b?]"}, // marked everywhere; the expander decides
+        {"x > *.txt", "->G", "[x]<>>[*.txt]"},
+        {"echo plain", "--", "[echo][plain]"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const char *got = marks(cases[i].line);
+        if (strcmp(got, cases[i].want))
+            printf("  %s: %s, wanted %s\n", cases[i].line, got, cases[i].want);
+        CHECK(!strcmp(got, cases[i].want));
+        CHECK(!strcmp(split(cases[i].line), cases[i].words));
+    }
+}
+
+// words_split() gives the words its own storage, and room for SHELL_WORDS_MAX of them.
+TEST(storage_and_capacity) {
+    char line[] = "a b | c";
+    words_t w;
+    CHECK(words_split(line, &w) == NULL);
+    CHECK(w.v == w.own_v && w.kind == w.own_kind && w.cap == SHELL_WORDS_MAX);
+    CHECK(w.n == 4 && w.v[4] == NULL);
+}
+
 // The output is written over the input and is never longer.
 TEST(splits_in_place) {
     char line[] = "x \"a b\"|y";
@@ -254,6 +312,8 @@ TEST(at_agrees_with_split) {
 TEST_MAIN(
     RUN(splits_every_rule);
     RUN(thirty_two_words_and_no_more);
+    RUN(wildcards_are_marked);
+    RUN(storage_and_capacity);
     RUN(splits_in_place);
     RUN(join_gives_the_arguments_single_spaced);
     RUN(at_reports_the_word_at_the_cursor);

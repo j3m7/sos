@@ -120,9 +120,11 @@ This is §8, 1. POSIX expands every unquoted word of every command, which would 
   can't). If the mount fails, the line fails. Nothing could be matched or opened anyway.
 - A directory that doesn't exist or can't be read (`logs*/x` where `logs` is a file) gives no
   matches from that branch. If the whole pattern ends up with none, it is passed on as above.
-- A word with both an unquoted wildcard and a quoted one (`"a*"*`) is an error from
-  `words_split()`: `mixes a quoted * or ? with a wildcard`. The quoted one could only match a
-  literal `*`, which no name contains, and refusing it keeps the in-place split (§4.1) simple.
+- A word in a globbing position with both an unquoted wildcard and a quoted one (`"a*"*`)
+  refuses the line: `mixes a quoted * or ? with a wildcard: <word>`. After the in-place split
+  (§4.1) the two can't be told apart, and the quoted one could only match a literal `*`, which
+  no name contains. Elsewhere such a word is plain text, as today (`echo "*"*` prints `**`), so
+  the split itself never refuses it.
 - Reaching a limit (§6) refuses the whole line, naming the limit and the pattern:
   `too many matches: /sys/log/* (more than GLOB_WORDS_MAX words)`. So does running out of memory
   for the expansion (§6).
@@ -133,12 +135,12 @@ This is §8, 1. POSIX expands every unquoted word of every command, which would 
 
 `words_split()` adds a `WORD_GLOB` bit to `kind[i]` (a flag alongside `WORD_PLAIN`; `kind` is
 already `unsigned char`) when it copies an unquoted, unescaped `*` or `?`. A wildcard copied from
-inside quotes or after `\` sets a second, local "quoted wildcard" mark; having both is the error
-in §3.4. The split is still in place, still without heap, and still fuzzed (`tests/fuzz`).
-`words_at()` doesn't change.
+inside quotes or after `\` sets a second bit, `WORD_GLOB_QUOTED`. The expander refuses a word
+with both in a globbing position (§3.4), and ignores the marks elsewhere. The split is still in
+place, still without heap, and still fuzzed (`tests/fuzz`). `words_at()` doesn't change.
 
-Everything that tests `kind[i] == WORD_PLAIN` either masks the bit off or goes through a helper,
-`word_kind(w, i)`. There are three such tests: `complete.c` (one) and `shell_core.c` (two).
+Everything that tests `kind[i] == WORD_PLAIN` goes through a helper, `word_kind(w, i)`, which
+masks the bits off (`WORD_KIND_MASK`). There are three such tests: `complete.c` (one) and `shell_core.c` (two).
 The assignments of `WORD_PLAIN` in `fileform.c` stay correct as they are. `WORD_GLOB` is a bit
 above the enum's values (`word_kind_t` runs 0..3), and no `switch` on `kind[i]` exists today.
 Tests against the operators (`== WORD_PIPE` and so on, in `cron.c` too) are unaffected, because
@@ -174,10 +176,12 @@ function is a parameter, so the host tests use a plain ASCII fold and the board 
 ### 4.4 Word storage and its lifetime
 
 `words_t` changes from fixed arrays to pointers with a capacity: `char **v; unsigned char *kind;
-int n, cap;`, with the inline storage for `SHELL_WORDS_MAX` words in a `words_buf_t` that
-callers declare alongside. Users index `w->v[i]` and `w->kind[i]` as now, so only the
-declarations change (about eight sites). `words_t` is never copied by value today; that has to
-stay true and should be checked when this is built.
+int n, cap;`, plus its own storage for `SHELL_WORDS_MAX` words (`own_v`, `own_kind`).
+`words_split()` points `v` and `kind` at that storage and sets `cap`; the expander points them
+at a bigger array. Users index `w->v[i]` and `w->kind[i]` as before, and no declaration changes
+(every `words_t` is filled by `words_split()`). The pointers into its own storage mean a
+`words_t` must never be copied by value; none is (checked in phase 1, all eight sites are
+locals passed by pointer).
 
 The expansion (`glob_buf_t`: the word array and the names) is one `HEAP_EDIT` block owned by the
 line's job context, a new `shell_ctx_t.glob` field. That means:
