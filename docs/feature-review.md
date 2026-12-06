@@ -511,6 +511,15 @@ Keep one SSH session open beside the console.
    counting the selected bytes; Ctrl-K takes them out ("cut ... bytes"), Ctrl-U puts them at the
    end; the first Ctrl-Z takes the paste out again ("undid the paste"), the second puts it back
    ("pasted again"). The copied word appears at the end of its line. Nothing stops on Ctrl-Z.
+8. **[ssh]** `edit /review/notes.txt` again. Ctrl-Home, then Ctrl-R, type a word that appears
+   at least three times, Enter, type another word, Enter. Press Y, then N, then A, then N, then
+   Ctrl-C. Ctrl-Z, Ctrl-Z. Then Ctrl-R, Enter (the same word), Enter, A, Y. Quit without saving.
+   You should see (#959): `Replace: ` and then `With: ` on the bottom line; the first match in
+   reverse video with "replace? Y yes, N no, A all, Ctrl-C stop". Y replaces it and highlights
+   the next; N leaves that one; A asks "replace all N? It can't be undone. Y/N" and N goes back
+   to the question; Ctrl-C ends with "replaced 1, skipped 1". The first Ctrl-Z puts the word
+   back ("undid the replacement"), the second replaces it again. The second run's A, Y
+   replaces every match left and says how many; Ctrl-Z then says "nothing to undo".
 
 ## 11. File transfer (SFTP, scp)
 
