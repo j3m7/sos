@@ -97,7 +97,7 @@ cp -r "$clean" "$tmp/mixed"; cp "$tmp/plain.img" "$tmp/mixed/sos-v0.1.0-rc.8-pic
 expect 1 "files of two releases are refused" "$tmp/mixed"
 mkdir -p "$tmp/one"
 cp "$tmp/plain.img" "$tmp/one/sos-$T-provision.conf.example"
-cp "$tmp/plain.img" "$tmp/one/sos-$T-tz.bundle"
+gzip -c "$tmp/plain.img" > "$tmp/one/sos-$T-tz.bundle.gz"
 tar -czf "$tmp/one/sos-$T-licenses.tar.gz" -C "$tmp" plain.img
 expect 0 "every other published name passes" "$tmp/one"
 

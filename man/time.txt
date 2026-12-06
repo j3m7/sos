@@ -122,11 +122,12 @@ TIME ZONES
     starting with <prefix> if one is given; 'time zone list europe/ | more'
     pages them.
 
-    'time zone install' downloads tz/zones.bundle from the SOS repository on
-    GitHub, at the commit this firmware was built from (a newer tzdata comes
-    with a newer firmware, or with --from), into /sys/tz (the board needs
-    the network),
-    checks every line of it, and says whether the saved zone's rule changed.
+    'time zone install' downloads tz/zones.bundle.gz from the SOS repository
+    on GitHub, at the commit this firmware was built from (a newer tzdata
+    comes with a newer firmware, or with --from; the board needs the
+    network). It refuses a download whose SHA-256 isn't the one the firmware
+    carries, unpacks it into /sys/tz, checks every line of it, and says
+    whether the saved zone's rule changed.
     It works from any shell, SSH included, on purpose: the source is a fixed
     URL in the firmware, so the caller can't choose what is written, and
     only 'time zone <name>' on the console changes the setting. The bundle
@@ -134,7 +135,8 @@ TIME ZONES
 
     'time zone install --from <file>' (console only: it names the source of
     the bundle) installs a bundle that is already on the card, such as
-    /var/inbox/zones.bundle: it is checked as a download is, put in
+    /var/inbox/zones.bundle, plain or gzipped (zones.bundle.gz): it is
+    checked as a download is (but not against the firmware's SHA-256), put in
     /sys/tz/zones.bundle, and the file is removed. From a computer,
     tools/tz-install.sh <host> copies the bundle over SFTP to
     /var/inbox/zones.bundle; then, on the console:
