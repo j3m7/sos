@@ -63,8 +63,9 @@ pr-ready: ready
 
 - **main merged:** `origin/main` (fetched first) must be in the branch. It isn't merged for you.
 - **just test** and **just lint**, always.
-- **clang-tidy** on the C sources the branch changes (`tools/tidy-changed.sh`), and on all of
-  them when it changes a header or the tidy setup. Skipped when no C source changed.
+- **clang-tidy** on the C sources the branch changes and those that include a header it changes
+  (`tools/tidy-changed.sh`), and on all of them when it changes the tidy setup or a CMake file.
+  Skipped when no C source or header changed.
 - **features-fast**, when the branch changes firmware (`src/`, `config/`, CMake files, `lib/`).
   It waits for another run's lock. `just pr-ready --quick` skips it.
 - **man archive**, when `man/` changed.
@@ -900,8 +901,14 @@ is missing, and configures one again when a CMake file it read has changed since
 worktree older than a new generated header still finds it. A full run takes about five minutes; `just tidy src/files/path.c` checks named
 files only. It exits 1 if anything is reported, and 2 if clang-tidy couldn't do its job (not
 installed, a crash, no ARM toolchain), showing its errors: it never says "no findings" then.
-`tools/tidy-changed.sh <base>` checks the C files a branch changes, and everything when a header,
-the tidy setup, a CMake file, `CMakePresets.json` or anything under `lib/` changes.
+`tools/tidy-changed.sh <base>` checks the C files a branch changes, and the sources that include
+a header it changes (under `src/`, `tools/host/`, `config/` or `tests/`), directly or not:
+`tools/tidy.sh --including <header>` asks `clang-scan-deps` (clang's own dependency scanner,
+about 2 s for the three databases) with each database's own commands, so an include behind an
+`#if` counts as clang-tidy sees it. A header nothing includes is named and checks nothing. If the
+scan fails, every source is checked, and the log says `scan failed: full check`. Everything is
+checked when a header is removed or renamed, or the tidy setup, a CMake file,
+`CMakePresets.json`, another file under `config/` or anything under `lib/` changes (#1068).
 Both take `--shard I/N` (first) for the Ith of N parts of that work, as CI splits it (#1068): the
 work is a list of (database, file) pairs, sorted, and pair k goes to part (k mod N) + 1.
 `tools/tidy.sh --list` prints the pairs instead of checking them, and
@@ -929,8 +936,8 @@ fails here fails locally too. Its jobs, side by side:
   dependency (a CMake warning locally) fails the job, and so does any compiler warning
   (`warning:` in the log, counted as `tools/features.sh` counts them; no `-Werror`, #195).
 - **clang-tidy 1/6 to 6/6, then clang-tidy:** on a pull request, `tools/tidy-changed.sh` checks
-  the C sources the PR changes, and all of them if it changes a header, `.clang-tidy`,
-  `tools/tidy.sh` or a CMake file. On `main` and in the nightly run, every source
+  the C sources the PR changes and those that include a header it changes, and all of them if it
+  removes a header or changes `.clang-tidy`, the tidy scripts or a CMake file. On `main` and in the nightly run, every source
   (`tools/tidy.sh`). The work is split over six jobs (`--shard I/6`, #1068); part 1 also runs
   `tools/tidy-shard-check.sh`. The job **clang-tidy** after them passes only when every part
   did, and lists each part's result: it is the check branch protection requires, not the parts.
