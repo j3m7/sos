@@ -7717,6 +7717,31 @@ TEST(time_through_background_and_ctrl_z) {
     shell_end(&sh);
 }
 
+// A dropped connection detaches the shell (ssh-detach.md): the line goes on timing there, and
+// its time line is in what the next attach replays, once.
+static const shell_io_t io_gone = {         // a detached SSH shell's channel
+    .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = true,
+    .columns = no_terminal, .detached = true,
+};
+TEST(time_goes_on_while_detached) {
+    start(&io_crlf);
+    job_steps = 100;
+    job_partial = false;
+    fake_now_us = 1000000;
+    type("time job\r");
+    idle(2);
+    shell_rebind(&sh, &io_gone, &fake);         // the connection drops
+    fake_now_us += 20000000;
+    job_steps = 0;                              // ends at its next step, while detached
+    idle(5);
+    CHECK_HAS("time: 20.000 s\r\n");
+    shell_rebind(&sh, &io_crlf, &fake);         // attached again
+    shell_attached(&sh);
+    idle(2);
+    CHECK_EQ(count_in_out("time: "), 1);
+    shell_end(&sh);
+}
+
 // Tab after `time` completes a command, then that command's words.
 TEST(time_tab_completes_the_command) {
     start(&io_plain);
@@ -8074,5 +8099,6 @@ TEST_MAIN(
     RUN(time_is_only_the_unquoted_first_word);
     RUN(time_keeps_the_commands_rights);
     RUN(time_through_background_and_ctrl_z);
+    RUN(time_goes_on_while_detached);
     RUN(time_tab_completes_the_command);
 )
