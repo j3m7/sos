@@ -146,11 +146,11 @@ be made to write something the caller chose:
   compiled into the firmware, fetched over TLS against the trust store. Neither install command
   takes an argument (`man install`, `time zone install`). Both URLs are the repository at the
   firmware's own commit (`repo_url()`, `src/core/repo_url.c`): `man/pages.tar.gz` and
-  `tz/zones.bundle`. Nothing else is tried: no fallback to `main` on a 404, and a firmware
+  `tz/zones.bundle.gz`. Nothing else is tried: no fallback to `main` on a 404, and a firmware
   that isn't a commit (a changed tree) downloads nothing (#498). That makes the source fixed
   in content as well as in place. Since #991 the image also carries the SHA-256 of the page
   archive at its commit (`cmake/bundle_hashes.cmake`), and `man install` refuses a download
-  that differs.
+  that differs; since #994 the same holds for the zone bundle and `time zone install`.
 - **The logger** writes caller-influenced text (`logger <msg>`) into files whose names the
   caller doesn't choose. That's fine: it is log content, not a file the caller names.
 - **A `/sys` writer never takes a source the caller supplies** (a URL, a path, a card file) from

@@ -293,13 +293,14 @@ Still UTC, and saying so:
   release), it says so, and `time zone <name>` again takes the card's rule.
 - **`time zone list [<prefix>]`** lists the card's zones with their rules. `time zone list
   europe/ | more` pages them.
-- **`time zone install`** downloads `tz/zones.bundle` from this repository on GitHub at the
-  firmware's own commit, and nowhere else (#498: a push to `main` can't change what a board
-  installs). A newer tzdata comes with a newer firmware, or from a computer with
+- **`time zone install`** downloads `tz/zones.bundle.gz` (the bundle gzipped, about 5 KB) from
+  this repository on GitHub at the firmware's own commit, and nowhere else (#498: a push to
+  `main` can't change what a board installs). The firmware carries that file's SHA-256 and
+  refuses a download that differs (#994). A newer tzdata comes with a newer firmware, or from a computer with
   `time zone install --from <file>` on the console. A firmware built from a commit that isn't on
   GitHub gets nothing to download and says so. It
-  stages it in `/sys/tmp`, checks that every line is a zone with a rule the board can use, then
-  moves it into place, so a failed download, or a power cut at any point, leaves the old bundle. It then says whether
+  inflates it into `/sys/tmp` (the card keeps the plain bundle, at most 64 KB), checks that
+  every line is a zone with a rule the board can use, then moves it into place, so a failed download, or a power cut at any point, leaves the old bundle. It then says whether
   the saved zone's rule changed. It works from any shell, SSH included, although `/sys` is
   otherwise changed only on the console: the source is a fixed URL in the firmware, so the
   caller can't choose what is written, and only `time zone <name>` on the console changes the
@@ -308,7 +309,9 @@ Still UTC, and saying so:
   about 0.8 s in all. Each pass over the bundle (the check here, or a `time zone` lookup) is
   about 100 ms, done in one go.
 - **`time zone install --from <file>`** (console only) installs a bundle that is already on
-  the card, such as `/var/inbox/zones.bundle`. It is checked as a download is, put in
+  the card, such as `/var/inbox/zones.bundle`: plain, or gzipped like the download (a release's
+  `sos-<tag>-tz.bundle.gz`), told apart by its first bytes. It isn't checked against the
+  firmware's SHA-256 (the console's user chose it); otherwise it is checked as a download is, put in
   `/sys/tz/zones.bundle`, and the file given is removed. Over SSH it says `time zone install
   --from: console only (it names the source of the bundle)`.
 - **`tools/tz-install.sh [user@]<host>`** copies the repository's `tz/zones.bundle` over SFTP
