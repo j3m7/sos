@@ -341,6 +341,13 @@ void shell_printf(shell_t *sh, const char *fmt, ...) __attribute__((format(print
 // sequences, invisible and invalid characters show as '.' (termtext.h). shell_printf() too.
 void shell_write(shell_t *sh, const char *buf, size_t len);
 
+// A file form's producer (files.c's `cat-files`, fileform.h): the file `name` starts, or (NULL)
+// ends, in the pipeline shell_write() writes into now (pipe_file()); nothing when the output
+// goes to the terminal. shell_file_skip(): that pipeline's first stage wants no more of the
+// file (head has its lines), so the producer goes on to the next.
+void shell_file_mark(shell_t *sh, const char *name, bool many);
+bool shell_file_skip(shell_t *sh);
+
 // Control bytes sent on purpose (a progress line's "\r\x1b[K", the bell, "\b \b"): straight to
 // the terminal, unfiltered. Nothing when the output goes into a pipeline or a file: a control
 // sequence has no place there. Pass constants, never text from outside.

@@ -28,6 +28,7 @@
 #include "files/samepath.h"
 #include "files/sdcard.h"
 #include "shell/complete.h"
+#include "shell/fileform.h"
 #include "time/tzshow.h"
 
 #define PATH_LEN     256        // FatFs long names are up to 255 characters
@@ -334,12 +335,74 @@ bool files_being_written(const FILINFO *fi) {
     return !(fi->fattrib & AM_DIR) && !fi->fdate;  // month 0: not yet written out
 }
 
+// The paths one after another (#986): a file's line, or a directory's listing, under a
+// `<path>:` heading when there are several (GNU ls's). A path that can't be listed is reported
+// and the rest still listed; the job then ends as failed.
 typedef struct {
     DIR dir;
+    bool open;                  // dir is names[next]'s listing
+    bool shown;                 // something was listed: a blank line before a heading
+    bool after_dir;             // a listing just ended: a blank line before a file's line
+    int next, n;                // names[next] is listed next, of n
+    char **names;               // as typed, copied (files_copy_names())
     unsigned files, dirs;
     uint64_t bytes;
     files_hold_t hold;          // the files hold (files.h), given back at the end
 } ls_job_t;
+
+// One path's line (a file, after `before`), or its error. NOT_FILE for a directory, which the
+// caller lists.
+typedef enum { LS_SHOWN, LS_FAILED, LS_NOT_FILE } ls_file_t;
+static ls_file_t ls_file(shell_t *sh, const char *arg, const char *path, const char *before) {
+    if (is_dir(path))
+        return LS_NOT_FILE;
+    FILINFO fi;
+    FRESULT fr = f_stat(path, &fi);
+    if (fr != FR_OK) {
+        files_say(sh, true, "ls: ", arg, ": ", files_error(fr), NULL);
+        shell_job_failed(sh);
+        return LS_FAILED;
+    }
+    char head[32];
+    snprintf(head, sizeof(head), "%12llu  ", (unsigned long long)fi.fsize);
+    files_say(sh, false, before, head, printable(fi.fname), NULL);
+    return LS_SHOWN;
+}
+
+// names[next]: open it to list (a heading first when there are several, after a blank line
+// when something was shown, as GNU ls), or show a file's line, or say why not and go past it.
+// One path a call, so each takes one of ls_step()'s entries, with room checked for it.
+static void ls_open_next(shell_t *sh, ls_job_t *j) {
+    const char *arg = j->names[j->next];
+    char path[PATH_LEN];
+    if (!path_resolve(sh->cwd, arg, path, PATH_LEN)) {
+        files_say(sh, true, "ls: ", arg, ": path too long", NULL);
+        shell_job_failed(sh);
+        j->next++;
+        return;
+    }
+    ls_file_t r = ls_file(sh, arg, path, j->after_dir ? "\n" : "");
+    if (r != LS_NOT_FILE) {
+        if (r == LS_SHOWN)
+            j->shown = true, j->after_dir = false;
+        j->next++;
+        return;
+    }
+    FRESULT fr = f_opendir(&j->dir, path);
+    if (fr != FR_OK) {
+        files_say(sh, true, "ls: ", arg, ": ", files_error(fr), NULL);
+        shell_job_failed(sh);
+        j->next++;
+        return;
+    }
+    if (j->n > 1)
+        files_say(sh, false, j->shown ? "\n" : "", arg, ":", NULL);
+    j->shown = true;
+    j->after_dir = false;
+    j->open = true;
+    j->files = j->dirs = 0;
+    j->bytes = 0;
+}
 
 static bool ls_step(shell_t *sh, void *arg, bool cancel) {
     ls_job_t *j = arg;
@@ -347,18 +410,28 @@ static bool ls_step(shell_t *sh, void *arg, bool cancel) {
     for (int i = 0; !finished && i < 16; i++) {     // up to 16 entries per pass
         if (shell_write_space(sh) < LS_LINE_MAX)
             return true;                            // wait for the client to read
+        if (!j->open) {
+            if (j->next >= j->n)
+                finished = true;
+            else
+                ls_open_next(sh, j);
+            continue;
+        }
         FILINFO fi;
         FRESULT fr = f_readdir(&j->dir, &fi);
         if (fr != FR_OK || !fi.fname[0]) {
             if (fr != FR_OK) {                      // a cut listing has no summary
-                shell_eprintf(sh, "ls: %s\n", files_error(fr));
+                files_say(sh, true, "ls: ", j->names[j->next], ": ", files_error(fr), NULL);
                 shell_job_failed(sh);
             } else {
                 shell_printf(sh, "%u files, %u directories, %llu bytes\n", j->files, j->dirs,
                              (unsigned long long)j->bytes);
             }
-            finished = true;
-            break;
+            f_closedir(&j->dir);
+            j->open = false;
+            j->after_dir = true;
+            j->next++;
+            continue;
         }
         char date[TZSHOW_LEN];
         if (!fi.fdate)      // month 0: an entry not yet written out (files_sync_if_due())
@@ -380,40 +453,32 @@ static bool ls_step(shell_t *sh, void *arg, bool cancel) {
     }
     if (!finished)
         return true;
-    f_closedir(&j->dir);
+    if (j->open)                                    // cancelled
+        f_closedir(&j->dir);
+    heap_release(HEAP_FILES, (void *)j->names);
     return job_done(j, j->hold);
 }
 
-static void cmd_ls(shell_t *sh, const char *arg) {
-    char path[PATH_LEN];
-    if (!resolve(sh, arg, path))
+// ls over n paths (none: the working directory).
+static void cmd_ls(shell_t *sh, int n, const char *const *paths) {
+    static const char *const here[] = {""};
+    if (!sdcard_mount(sh))                  // says why, and fails the command
         return;
-    if (!is_dir(path)) {
-        FILINFO fi;
-        FRESULT fr = f_stat(path, &fi);
-        if (fr != FR_OK) {
-            files_say(sh, true, "ls: ", arg, ": ", files_error(fr), NULL);
-            shell_job_failed(sh);
-        } else {
-            char head[32];
-            snprintf(head, sizeof(head), "%12llu  ", (unsigned long long)fi.fsize);
-            files_say(sh, false, head, printable(fi.fname), NULL);
-        }
-        return;
+    if (n == 1) {                           // a file alone: its line, no job (as before)
+        char path[PATH_LEN];
+        if (!resolve(sh, paths[0], path) || ls_file(sh, paths[0], path, "") != LS_NOT_FILE)
+            return;
     }
     ls_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
-    if (!j) {
+    char **copy = j ? files_copy_names(n ? n : 1, n ? paths : here) : NULL;
+    if (!copy) {
         shell_eprintf(sh, "ls: out of memory\n");
-        shell_job_failed(sh);
-        return;
-    }
-    FRESULT fr = f_opendir(&j->dir, path);
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "ls: %s\n", files_error(fr));
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         return;
     }
+    j->names = copy;
+    j->n = n ? n : 1;
     job_start(sh, ls_step, j, &j->hold);
 }
 
@@ -557,17 +622,85 @@ const char *pipe_file_close(pipe_file_t *pf) {
 
 // --- cat ---------------------------------------------------------------------------------------
 
+char **files_copy_names(int n, const char *const *names) {
+    size_t bytes = (size_t)(n + 1) * sizeof(char *);
+    for (int i = 0; i < n; i++)
+        bytes += strlen(names[i]) + 1;
+    // Line-sized work, reserved (#541): after globbing (#970) a line's names can reach tens of KB.
+    char **copy = (char **)heap_alloc_reserved(HEAP_FILES, bytes);
+    if (!copy)
+        return NULL;
+    char *p = (char *)(copy + n + 1);
+    for (int i = 0; i < n; i++) {
+        size_t len = strlen(names[i]) + 1;
+        memcpy(p, names[i], len);
+        copy[i] = p;
+        p += len;
+    }
+    copy[n] = NULL;
+    return copy;
+}
+
+// The files one after another, one open at a time. A file that can't be opened or read is
+// reported and the rest still printed; the job then ends as failed (shell_job_failed()), as
+// POSIX cat does. A file form's (`marks`) tells the line's first stage where each file starts
+// and ends (shell_file_mark()), and moves on when that stage wants no more of one.
 typedef struct {
     FIL f;
+    bool open;                  // f is a file of names[], names[next]
+    bool marks;                 // a file form's: shell_file_mark() around each file
+    int next, n;                // names[next] is the file printed or opened next, of n
+    const char *who;            // the command named in messages (cat, or the file form's filter)
+    char **names;               // as typed, copied (files_copy_names())
     char buf[512];
     files_hold_t hold;          // the files hold (files.h), given back at the end
 } cat_job_t;
+
+// Open names[next], or say why not and go past it. One name a call: a run of names that can't
+// be opened takes a step each (cat_step()), not a burst of messages in one.
+static void cat_open_next(shell_t *sh, cat_job_t *j) {
+    const char *arg = j->names[j->next];
+    char path[PATH_LEN];
+    FRESULT fr = FR_INVALID_NAME;
+    if (!path_resolve(sh->cwd, arg, path, PATH_LEN))
+        files_say(sh, true, j->who, ": ", arg, ": path too long", NULL);
+    else if ((fr = f_open(&j->f, path, FA_READ)) != FR_OK)
+        files_say(sh, true, j->who, ": ", arg, ": ", files_error(fr), NULL);
+    if (fr == FR_OK) {
+        j->open = true;
+        if (j->marks)
+            shell_file_mark(sh, arg, j->n > 1);
+        return;
+    }
+    shell_job_failed(sh);
+    j->next++;
+}
+
+static void cat_close(shell_t *sh, cat_job_t *j) {
+    f_close(&j->f);
+    j->open = false;
+    if (j->marks)
+        shell_file_mark(sh, NULL, j->n > 1);
+    j->next++;
+}
 
 static bool cat_step(shell_t *sh, void *arg, bool cancel) {
     cat_job_t *j = arg;
     bool finished = cancel;
     uint64_t t0 = time_us_64();
     while (!finished && time_us_64() - t0 < STEP_US) {
+        if (!j->open) {
+            if (j->next >= j->n) {
+                if (j->marks)                       // the files' end (pipe.h)
+                    shell_file_mark(sh, NULL, j->n > 1);
+                finished = true;
+                break;
+            }
+            cat_open_next(sh, j);
+            if (!j->open)
+                return true;                        // said why: one such message a step
+            continue;
+        }
         int space = shell_write_space(sh) / 2;      // room for "\n" -> "\r\n"
         if (space < 64)
             return true;                            // wait for the client to read
@@ -575,40 +708,48 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
         UINT br;
         FRESULT fr = f_read(&j->f, j->buf, n, &br);
         if (fr != FR_OK) {
-            shell_eprintf(sh, "\ncat: %s\n", files_error(fr));
+            if (j->n > 1)                           // which file, when there are several
+                files_say(sh, true, "\n", j->who, ": ", j->names[j->next], ": ",
+                          files_error(fr), NULL);
+            else
+                shell_eprintf(sh, "\n%s: %s\n", j->who, files_error(fr));
             shell_job_failed(sh);
         }
-        if (fr != FR_OK || br == 0)
-            finished = true;                        // error or end of file
-        else
+        if (fr == FR_OK && br > 0)
             shell_write(sh, j->buf, br);
+        if (fr != FR_OK || br == 0 || (j->marks && shell_file_skip(sh)))
+            cat_close(sh, j);                       // error, end of file, or enough of it
     }
     if (!finished)
         return true;
-    f_close(&j->f);
+    if (j->open)                                    // cancelled
+        f_close(&j->f);
+    heap_release(HEAP_FILES, (void *)j->names);
     return job_done(j, j->hold);
 }
 
-void files_cat(shell_t *sh, const char *who, const char *arg) {
-    char path[PATH_LEN];
-    if (!resolve(sh, arg, path)) {
-        shell_job_failed(sh);
+// `cat`'s job over n names (copied here); `marks` as in cat_job_t.
+static void cat_start(shell_t *sh, const char *who, int n, const char *const *names,
+                      bool marks) {
+    if (!sdcard_mount(sh))                  // says why, and fails the command
         return;
-    }
-    cat_job_t *j = heap_alloc(HEAP_FILES, sizeof(*j));
-    if (!j) {
+    cat_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    char **copy = j ? files_copy_names(n, names) : NULL;
+    if (!copy) {
         shell_eprintf(sh, "%s: out of memory\n", who);
-        shell_job_failed(sh);
-        return;
-    }
-    FRESULT fr = f_open(&j->f, path, FA_READ);
-    if (fr != FR_OK) {
-        files_say(sh, true, who, ": ", arg, ": ", files_error(fr), NULL);
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         return;
     }
+    j->who = who;
+    j->names = copy;
+    j->n = n;
+    j->marks = marks;
     job_start(sh, cat_step, j, &j->hold);
+}
+
+void files_cat(shell_t *sh, const char *who, const char *arg) {
+    cat_start(sh, who, 1, &arg, false);
 }
 
 // --- cp ----------------------------------------------------------------------------------------
@@ -785,8 +926,8 @@ complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn
 
 // The path commands take their words (shell.h: runv), each path one word.
 static void run_ls(shell_t *sh, int argc, char **argv) {
-    if (path_args(sh, argc, argv, 0, 1, "ls [path]"))
-        cmd_ls(sh, argv[1]);
+    if (path_args(sh, argc, argv, 0, argc - 1, "ls [path...]"))
+        cmd_ls(sh, argc - 1, (const char *const *)argv + 1);
 }
 
 static void run_cd(shell_t *sh, int argc, char **argv) {
@@ -795,8 +936,20 @@ static void run_cd(shell_t *sh, int argc, char **argv) {
 }
 
 static void run_cat(shell_t *sh, int argc, char **argv) {
-    if (path_args(sh, argc, argv, 1, 1, "cat <file>"))
-        files_cat(sh, "cat", argv[1]);
+    if (path_args(sh, argc, argv, 1, argc - 1, "cat <file>..."))
+        cat_start(sh, "cat", argc - 1, (const char *const *)argv + 1, false);
+}
+
+// `cat-files <filter> <file>...`: what fileform_rewrite() makes of a filter's file form
+// (`grep x a b` runs as `cat-files grep a b | grep x`). cat over the files, its messages named
+// for the filter, the file marks on (cat_job_t). Hidden: never offered, nothing to type.
+static void run_cat_files(shell_t *sh, int argc, char **argv) {
+    if (argc < 3) {
+        shell_eprintf(sh, "usage: cat-files <filter> <file>...\n");
+        shell_job_failed(sh);
+        return;
+    }
+    cat_start(sh, argv[1], argc - 2, (const char *const *)argv + 2, true);
 }
 
 static void run_mkdir(shell_t *sh, int argc, char **argv) {
@@ -811,6 +964,7 @@ const shell_cmd_t files_commands[] = {
     {"cd", NULL, run_cd, NULL, SHELL_PATH | SHELL_DIR},
     {"pwd", run_pwd, NULL, NULL, 0},
     {"cat", NULL, run_cat, NULL, SHELL_PATH},
+    {FILEFORM_CAT, NULL, run_cat_files, NULL, SHELL_HIDDEN},
     {"cp", NULL, cmd_cp, NULL, SHELL_PATH},
     {"mv", NULL, cmd_mv, NULL, SHELL_PATH},
     {"mkdir", NULL, run_mkdir, NULL, SHELL_PATH | SHELL_DIR},
@@ -819,9 +973,9 @@ const shell_cmd_t files_commands[] = {
 };
 
 void files_help(shell_t *sh) {
-    shell_printf(sh, "ls [path]         list a directory on the SD card\n");
+    shell_printf(sh, "ls [path...]      list directories (and files) on the SD card\n");
     shell_printf(sh, "cd [dir], pwd     change / show the working directory\n");
-    shell_printf(sh, "cat <file>        print a file (Ctrl-C stops)\n");
+    shell_printf(sh, "cat <file>...     print files, one after another (Ctrl-C stops)\n");
     shell_printf(sh, "cp <from> <to>    copy a file (Ctrl-C stops)\n");
     shell_printf(sh, "mv <from> <to>    move or rename\n");
     shell_printf(sh, "rm [-r] <path>    delete a file or an empty directory; -r a whole tree\n");
