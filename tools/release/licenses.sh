@@ -2,17 +2,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# The license texts a release's images must ship with: SOS's LICENSE and THIRD_PARTY.md, and
-# the license of each library linked into a published image (BSD, MIT, Apache-2.0, zlib and
+# The license texts an image built from a release must ship with: SOS's LICENSE and
+# THIRD_PARTY.md, and the license of each library an image links (BSD, MIT, Apache-2.0, zlib and
 # FatFs's terms ask for their notice to go with a binary; wolfSSL's GPL with the source offer).
-# Not the Wi-Fi driver's: no published image holds it (THIRD_PARTY.md).
-# Run where the images were built (.github/workflows/release.yml, the offline job), like
-# tools/release/deps.sh: the Pico SDK at $PICO_SDK_PATH, the submodules in lib/ unless
+# Not the Wi-Fi driver's: a release publishes no image, and the driver's terms are THIRD_PARTY.md's
+# subject (docs/design/build-targets.md §6). Published with every release, for anyone who builds
+# and passes an image on. Run with the SDK the release builds with (.github/workflows/release.yml,
+# the deps job), like tools/release/deps.sh: the Pico SDK at $PICO_SDK_PATH, the submodules in lib/ unless
 # WOLFSSL_ROOT, WOLFSSH_ROOT, SDCARD_ROOT, LUA_ROOT or ZLIB_ROOT name other trees, and the C
 # library's license at $NEWLIB_LICENSE (default: the Arch package's, as in the release
 # container). OUTDIR is relative to the repository's top.
-# The list follows what the offline and pico2 images link (their link maps): the SDK is BSD-3
-# but for three files under other terms, whose own notices are taken from their headers.
+# The list follows what the release preset's image links (its link map, 2026-12-06: the others
+# link less): the SDK is BSD-3 but for three files under other terms, whose own notices are taken
+# from their headers, and the Wi-Fi driver.
 #
 #   tools/release/licenses.sh TAG OUTDIR
 #

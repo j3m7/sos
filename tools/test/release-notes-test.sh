@@ -28,7 +28,7 @@ repo=$tmp/repo
 mkdir -p "$repo/tools/release" "$repo/keys" "$repo/src/core"
 cp "$root/tools/release/notes.sh" "$repo/tools/release/"
 cp "$root/keys/release-signing.pub" "$repo/keys/"
-echo "| a | b |" >"$tmp/deps.md"
+printf '| Library | Version | Commit |\n|---|---|---|\n| Pico SDK | 2.3.1 | 0123456789ab |\n' >"$tmp/deps.md"
 q git init -q "$repo"
 # shellcheck disable=SC2329 # called through q
 g() { git -C "$repo" "$@"; }
@@ -45,7 +45,7 @@ facts() {
     local what=$1 tag=$2
     shift 2
     "$repo/tools/release/notes.sh" "$tag" "$tag" "$tmp/deps.md" 2>&1 |
-        sed -n '/^### Upgrade facts$/,/^### Images$/p' | grep '^- ' >"$tmp/got"
+        sed -n '/^### Upgrade facts$/,/^### What this release holds$/p' | grep '^- ' >"$tmp/got"
     printf '%s\n' "$@" >"$tmp/want"
     if ! diff -u "$tmp/want" "$tmp/got" >"$tmp/diff"; then
         echo "FAIL: $what:"
@@ -75,6 +75,40 @@ release 13 v0.2.0
 facts "a release after its candidates (#776)" v0.2.0 "$(writes 13)" "$(lost v0.1.0 12)"
 release 13 v0.2.1
 facts "a patch release, same schema" v0.2.1 "$(writes 13)" "$(same v0.2.0)"
+# No image (build-targets.md §7 phase 2): the notes say how to build each target, with the Pico
+# SDK's commit from the dependency table, and refuse a table without it.
+notes=$("$repo/tools/release/notes.sh" v0.2.1 v0.2.1 "$tmp/deps.md" 2>&1)
+# shellcheck disable=SC2016 # backquotes as the notes print them
+for want in '**No firmware image.**' 'git -C pico-sdk checkout -q 0123456789ab' \
+            'tools/release/build.sh release v0.2.1 dist --describe v0.2.1' \
+            'tools/release/build.sh pico2 v0.2.1 dist --describe v0.2.1' '`sos-v0.2.1-source.tar.gz`'; do
+    if ! grep -qF -- "$want" <<<"$notes"; then
+        echo "FAIL: the notes lack: $want"
+        failed=$((failed + 1))
+    fi
+done
+if grep -qE 'sos-v0\.2\.1-[a-z0-9]+\.(uf2|bin|elf)`' <<<"$(sed '/^### Building$/,$d' <<<"$notes")"; then
+    echo "FAIL: the notes list an image among the release's files"
+    failed=$((failed + 1))
+fi
+# Every target the release workflow builds is one build.sh takes and one the notes say how to
+# build, and the other way round (release-dev is build.sh's, for testing, never a target).
+matrix=$(sed -nE 's/^ *preset: \[(.*)\]$/\1/p' "$root/.github/workflows/release.yml" | tr -d ' ' |
+         tr ',' '\n' | sort)
+# shellcheck disable=SC2016 # build.sh's line as written
+takes=$(sed -nE 's/^ *echo "build: \$preset is not a release preset \((.*)\)" >&2$/\1/p' \
+            "$root/tools/release/build.sh" | tr -d ' ' | tr ',' '\n' | grep -vx release-dev | sort)
+told=$(grep -oE 'tools/release/build\.sh [a-z0-9-]+ v0\.2\.1' <<<"$notes" | awk '{print $2}' | sort)
+if [[ -z $matrix || $matrix != "$takes" || $matrix != "$told" ]]; then
+    echo "FAIL: the workflow builds [${matrix//$'\n'/ }], build.sh takes [${takes//$'\n'/ }]," \
+         "the notes tell [${told//$'\n'/ }]: one list"
+    failed=$((failed + 1))
+fi
+echo "| a | b |" >"$tmp/nosdk.md"
+if "$repo/tools/release/notes.sh" v0.2.1 v0.2.1 "$tmp/nosdk.md" >/dev/null 2>&1; then
+    echo "FAIL: the notes take a dependency table without the Pico SDK's commit"
+    failed=$((failed + 1))
+fi
 
 # The download check the notes print, run as a reader would (the clone of GitHub replaced by one
 # of the scratch repository, gh by a stub that verifies a file only when --source-digest is the

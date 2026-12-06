@@ -111,25 +111,29 @@ archive is made by a seeded script, kept outside the repository with the measure
 
 ### Release images and Wi-Fi
 
-A release publishes only the images built without the Wi-Fi driver: `offline` (a Pico 2 W
-without networking) and `pico2` (the plain Pico 2). The CYW43439 driver and the firmware blob
-it loads are licensed for redistribution only with Raspberry Pi chips, or only for
-non-commercial use, which may conflict with the GPL (THIRD_PARTY.md). Building one for your own
-board is not affected. `.github/workflows/release.yml` builds only those two presets, and
-`tools/release/no-wifi-check.py` refuses any file with the driver, both when packaging and
-right before publishing.
+A release publishes no firmware image: its source with the submodules, the license texts, the
+man and time zone bundles, `provision.conf.example` and the notes (the user, 2026-12-06;
+[design/build-targets.md](design/build-targets.md) §6). An SOS image with networking links the
+Pico SDK's CYW43439 Wi-Fi driver, and in SDK 2.3.1 the driver and the firmware blob it loads are
+licensed for redistribution only with Raspberry Pi chips, or only for non-commercial use, which
+may conflict with the GPL (THIRD_PARTY.md). The driver is MIT since v2.0.0; once a Pico SDK
+release carries it, the user decides whether releases publish images again. Building an image
+for your own board is not affected.
 
-For an image with Wi-Fi, build it yourself from the release's tag, the same way CI builds the
-published ones:
+`.github/workflows/release.yml` builds every target as a check, without uploading the images,
+and `tools/release/no-image-check.py` refuses an image in anything the workflow uploads. Build
+your target from the release's tag, the same way CI does; the release notes give the Pico SDK
+commit and the command for each target:
 
 ```sh
-git checkout --detach v0.1.0          # the release
-tools/release/build.sh release v0.1.0 dist --describe v0.1.0
+git clone --recurse-submodules --branch v0.2.0 https://github.com/j3m7/sos && cd sos
+tools/release/build.sh release v0.2.0 dist --describe v0.2.0
 ```
 
-`dist/sos-v0.1.0-release.unsealed.elf` is then the image to seal with your key
-([releasing.md](releasing.md#seal-a-release-for-your-board)); `minsize` and `headless` build the
-same way. Without secure boot, flash `dist/sos-v0.1.0-release.uf2` as it is.
+`release` is the Pico 2 W with everything; `minsize`, `headless`, `offline` and `pico2` build
+the same way ([Build features](#build-features)). `dist/sos-v0.2.0-release.unsealed.elf` is
+then the image to seal with your key ([releasing.md](releasing.md#seal-a-release-for-your-board)).
+Without secure boot, flash `dist/sos-v0.2.0-release.uf2` as it is.
 
 ### Versions
 

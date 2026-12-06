@@ -62,8 +62,8 @@ combos=(
     "release:--preset release"
     "minsize:--preset minsize"
     # The other release images as tools/release/build.sh makes them (Release, with the features
-    # their CMakePresets.json preset sets): offline and pico2, which release.yml publishes, and
-    # headless, which people build for themselves (no Wi-Fi image is published, THIRD_PARTY.md).
+    # their CMakePresets.json preset sets): offline, pico2 and headless, which release.yml builds
+    # as a check and people build for themselves (no image is published, THIRD_PARTY.md).
     # So a warning only -O2 shows fails the PR that causes it, not the release (#662). "--features-of <preset>" stands for that preset's
     # SOS_FEATURE_* and PICO_BOARD values, read from CMakePresets.json at each run (the -U below
     # would drop them if the preset itself were used), so they can't drift from the preset.

@@ -11,9 +11,10 @@
 #     release's that isn't a candidate (and, for a candidate, the candidate before it): a
 #     downgrade past a schema bump loses the configuration. A board's
 #     minimum image is the machine's (boards.conf, docs/development.md), not the release's.
-#   - Which image is which, and how to check them: the tag's signature (against main's
-#     keys/allowed_signers, as the gate takes them), then every file's attestation, pinned to
-#     the release workflow at the tag and to the commit the signed tag names.
+#   - What the release holds (no image: THIRD_PARTY.md), how to build each target from the tag,
+#     with the Pico SDK commit from DEPS, and how to check the files: the tag's signature
+#     (against main's keys/allowed_signers, as the gate takes them), then every file's
+#     attestation, pinned to the release workflow at the tag and to the commit the tag names.
 #   - The dependency table (tools/release/deps.sh's output, DEPS).
 #
 #   tools/release/notes.sh TAG COMMIT DEPS > notes.md
@@ -41,6 +42,14 @@ repo=${GITHUB_REPOSITORY:-j3m7/sos}
 # The release signing key's fingerprint, for the tag check the notes print.
 fpr=$(ssh-keygen -lf keys/release-signing.pub | awk '{print $2}')
 [[ $fpr == SHA256:* ]] || { echo "notes: no fingerprint for keys/release-signing.pub" >&2; exit 1; }
+
+# The Pico SDK's version and commit, from the dependency table (tools/release/deps.sh's first
+# row): the source archive leaves the SDK out, so the notes say which to clone.
+sdk_row=$(grep -m1 '^| Pico SDK |' "$deps" || true)
+sdk_v=$(awk -F' *[|] *' '{print $3}' <<<"$sdk_row")
+sdk_c=$(awk -F' *[|] *' '{print $4}' <<<"$sdk_row")
+[[ $sdk_v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $sdk_c =~ ^[0-9a-f]{12,40}$ ]] ||
+    { echo "notes: no Pico SDK version and commit in $deps" >&2; exit 1; }
 
 # schema <rev>: the config schema the firmware at <rev> writes (src/core/config.h, the normal
 # build's, not the test bump's); empty before the define existed.
@@ -86,22 +95,48 @@ for prev in "${prevs[@]}"; do
     fi
 done
 echo
-echo "### Images"
+echo "### What this release holds"
 echo
-echo "- \`sos-$tag-offline.*\` (Pico 2 W without networking) and \`sos-$tag-pico2.*\` (plain Pico 2):"
-echo "  \`.uf2\`, \`.bin\`, \`.elf\`, optimised (Release, \`-O2\`) and **unsigned**. A board with secure"
-echo "  boot runs only an image signed with its key: seal one for your board from its"
-echo "  \`.unsealed.elf\` with \`tools/release/seal.sh\` in the tools tarball, which needs picotool"
-echo "  2.3.1 and the arm-none-eabi binutils on your machine (docs/releasing.md, \"Seal a release for"
-echo "  your board\"). The \`.elf\` keeps the symbols for addr2line against a fault record."
-echo "- **No image with Wi-Fi is published.** The Wi-Fi driver's licenses allow redistribution only"
-echo "  with Raspberry Pi chips, or only for non-commercial use, which may conflict with the GPL"
-echo "  (THIRD_PARTY.md). Build one yourself from this tag: \`tools/release/build.sh release $tag dist\`"
-echo "  (docs/building.md)."
-echo "- \`sos-$tag-man.tar.gz\`, \`sos-$tag-tz.bundle\`: \`man install --from\`, \`time zone install --from\`."
-echo "- \`sos-$tag-tools.tar.gz\`: flash.sh, provision.sh, seal.sh, tools/board/ and tools/host/."
-echo "- \`sos-$tag-licenses.tar.gz\`: SOS's license, THIRD_PARTY.md and the license of each library"
-echo "  the images are built from. They come with the images: keep them with any copy you pass on."
+echo "**No firmware image.** An SOS image with networking links the Pico SDK's Wi-Fi driver, and in"
+echo "the SDK this release builds with, the driver's terms allow redistribution only with Raspberry Pi"
+echo "chips, or only for non-commercial use, which may conflict with the GPL. The driver is MIT since"
+echo "v2.0.0, but no Pico SDK release carries that yet: until one does, releases publish no image"
+echo "(THIRD_PARTY.md). Build the image"
+echo "for your board from this tag, as below."
+echo
+echo "- \`sos-$tag-source.tar.gz\`: this tag's source with the libraries it takes as submodules, at"
+echo "  their commits. Not the Pico SDK: clone it as below."
+echo "- \`sos-$tag-licenses.tar.gz\`: SOS's license, THIRD_PARTY.md and the license of each library an"
+echo "  image built from this tag links. Keep them with any image you pass on."
+echo "- \`sos-$tag-man.tar.gz\`, \`sos-$tag-tz.bundle.gz\`: \`man install --from\`, \`time zone install --from\`."
+echo "- \`sos-$tag-provision.conf.example\`: the board settings file \`tools/provision.sh\` reads."
+echo
+echo "### Building"
+echo
+echo "The Pico SDK $sdk_v at commit \`$sdk_c\`, and this tag with its submodules (docs/building.md lists"
+echo "the toolchain):"
+echo
+echo '```sh'
+echo "git clone -q https://github.com/raspberrypi/pico-sdk && git -C pico-sdk checkout -q $sdk_c &&"
+echo "    git -C pico-sdk submodule update -q --init"
+echo "git clone -q --recurse-submodules --branch $tag https://github.com/$repo sos && cd sos"
+echo "export PICO_SDK_PATH=\$PWD/../pico-sdk"
+echo '```'
+echo
+echo "Then one target, as the release workflow builds each (Release, unsigned, the tag in the image):"
+echo
+echo "| Target | Command |"
+echo "|---|---|"
+echo "| Pico 2 W, everything | \`tools/release/build.sh release $tag dist --describe $tag\` |"
+echo "| Pico 2 W, everything, built for size (\`-Os\`) | \`tools/release/build.sh minsize $tag dist --describe $tag\` |"
+echo "| Pico 2 W: SSH, SFTP, time and HTTPS; no Lua, editor, man pages, chat or tar | \`tools/release/build.sh headless $tag dist --describe $tag\` |"
+echo "| Pico 2 W without networking (no Wi-Fi driver) | \`tools/release/build.sh offline $tag dist --describe $tag\` |"
+echo "| plain Pico 2 (no Wi-Fi chip) | \`tools/release/build.sh pico2 $tag dist --describe $tag\` |"
+echo
+echo "Each writes \`dist/sos-$tag-<target>.uf2\`, \`.bin\`, \`.elf\` and \`.unsealed.elf\`. Without secure"
+echo "boot, flash the \`.uf2\` as it is. A board with secure boot runs only an image signed with its key:"
+echo "seal the \`.unsealed.elf\` with \`tools/release/seal.sh\` (docs/releasing.md, \"Seal a release for your"
+echo "board\"). The \`.elf\` keeps the symbols for addr2line against a fault record."
 echo
 echo "Check what you downloaded, in the directory with the files. First the tag: it is signed with"
 echo "the release key, and it names the commit this release was built from. With a clone of the"
@@ -142,13 +177,9 @@ echo "signed tag's commit: don't use it."
 echo
 echo "### Dependencies"
 echo
-echo "The libraries the release was built from; each image links the ones its features use."
+echo "The libraries this tag builds with; each image links the ones its target uses."
 echo
 cat "$deps"
 echo
-echo "The source of these images: this tag with its submodules at the commits above (their URLs are"
-echo "in \`.gitmodules\`), and the Pico SDK from <https://github.com/raspberrypi/pico-sdk> at the commit"
-echo "above. GitHub's \"Source code\" archives below leave the submodules out; get it all with"
-echo "\`git clone --recurse-submodules --branch $tag https://github.com/$repo\` and"
-echo "\`git clone --recurse-submodules https://github.com/raspberrypi/pico-sdk\` at that commit. The"
+echo "The SDK's own libraries (lwIP, TinyUSB, the Wi-Fi driver) are at the SDK's commit. The"
 echo "license texts are in \`sos-$tag-licenses.tar.gz\`."

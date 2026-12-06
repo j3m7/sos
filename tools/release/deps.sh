@@ -3,8 +3,8 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # The release notes' dependency table (issue #658): each library a release image is built from,
-# with the version its own headers state and the commit it was taken at. Run where the image was
-# built (.github/workflows/release.yml, the release job): the Pico SDK at $PICO_SDK_PATH, the
+# with the version its own headers state and the commit it was taken at. Run with the SDK and
+# libraries the release builds with (.github/workflows/release.yml, the deps job): the Pico SDK at $PICO_SDK_PATH, the
 # others as the build takes them, the submodules in lib/ unless WOLFSSL_ROOT, WOLFSSH_ROOT,
 # SDCARD_ROOT, LUA_ROOT or ZLIB_ROOT name other trees (local.cmake's overrides, given in the
 # environment).

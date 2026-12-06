@@ -245,12 +245,12 @@ reported upstream unless an item says so.
 | newlib (the toolchain's C library, `arm-none-eabi-newlib`) | the compiler's | BSD-style, several (`COPYING.NEWLIB`) |
 | cyw43-driver (via Pico SDK) | `pico-sdk/lib/cyw43-driver` | Restricted, see below |
 
-A release ships these texts with its images as `sos-<tag>-licenses.tar.gz` (`tools/release/licenses.sh`): this file, SOS's `LICENSE`, and the license of each component above but the cyw43-driver's. The list follows what the published images link (their link maps); lwIP and wolfSSH are in it although `offline` and `pico2` don't link them.
+A release ships these texts as `sos-<tag>-licenses.tar.gz` (`tools/release/licenses.sh`): this file, SOS's `LICENSE`, and the license of each component above but the cyw43-driver's, for anyone who builds an image from the tag and passes it on. The list follows what the `release` preset's image links (its link map, checked 2026-12-06; the other presets link less): the rest of the SDK it links is BSD-3-Clause (the SDK's `LICENSE.TXT`), lwIP or TinyUSB.
 
-### cyw43-driver license: not in releases
+### cyw43-driver: no images in releases
 
-The CYW43439 Wi-Fi driver and the firmware blob it loads are offered under two licenses, neither
-of them a free software license:
+The CYW43439 Wi-Fi driver in Pico SDK 2.3.1, which SOS builds with, and the firmware blob it
+loads are offered under two licenses, neither of them a free software license:
 
 - `LICENSE.RP`: use and redistribution only with Raspberry Pi semiconductor devices.
 - `LICENSE`: redistribution and use only for personal, non-commercial purposes.
@@ -259,12 +259,29 @@ Both add restrictions beyond those GPLv3 permits, which may conflict with distri
 firmware binaries under GPL-3.0-or-later; wolfSSL and wolfSSH, also in those images, are
 GPL-3.0 from their own authors. Building and running SOS for yourself is not affected.
 
-Decision (the user, 2026-12-02): releases publish only the images built without the driver,
-`offline` and `pico2`. `.github/workflows/release.yml` builds only those, and
-`tools/release/no-wifi-check.py` refuses any file holding the driver or its blob, and any file
-not named as a release file, when packaging and again right before publishing. Build an image with Wi-Fi yourself
-([docs/building.md](docs/building.md#release-images-and-wi-fi)). v0.1.0-rc.1 was published with
-Wi-Fi images before this decision; they were removed from it.
+Upstream since then ([docs/design/build-targets.md](docs/design/build-targets.md) §6):
+
+- **cyw43-driver v2.0.0 is MIT** (commit 1828b5ad, released 2026-09-09).
+- **The Pico SDK doesn't carry it yet.** SDK 2.3.1 pins the driver before that change; pico-sdk
+  PR #3211, which updates it, is merged into `develop` for 2.3.2, which has no release date.
+  Pinning a `develop` commit was considered and not chosen: every board pass made on 2.3.1 would
+  have to be repeated on an unreleased SDK.
+- **The firmware blob is Infineon's**, and the driver's repository states no license of its own
+  for it. Others ship the same blobs under a "Permissive Binary License" (redistribution in
+  binary form without modification); whether a blob under such terms can go inside a GPL image
+  is the question once the SDK carries v2.0.0. This is not a legal opinion.
+
+Decision (the user, 2026-12-06, replacing the 2026-12-02 rule that published only `offline` and
+`pico2`): **releases publish no firmware image until the Pico SDK carries cyw43-driver v2.0.0**;
+then the user decides whether to publish images. A release is the tag, its source with the
+submodules, the license texts, the man and time zone bundles, `provision.conf.example` and the
+notes, which say how to build each target from the tag
+([docs/building.md](docs/building.md#release-images-and-wi-fi)). `.github/workflows/release.yml`
+builds every target as a check and uploads only the logs; `tools/release/no-image-check.py`
+refuses an image (by name or content, inside archives too) in any file the workflow uploads, as
+an artifact or to the release, and runs again on the published files right before publishing.
+v0.1.0-rc.1 was published with Wi-Fi images before the first rule; they were removed from it.
+v0.1.0 published the `offline` and `pico2` images, which hold no driver.
 
 ## Data
 

@@ -169,7 +169,8 @@ its subsystem works. The manual pages are written in [`man/`](man/README.md).
 
 SOS is licensed under the GNU General Public License v3.0 or later; see [`LICENSE`](LICENSE).
 Code copied from other projects, the libraries linked into the firmware and their licenses are
-listed in [`THIRD_PARTY.md`](THIRD_PARTY.md). The Wi-Fi driver's licenses allow redistribution
-only with Raspberry Pi chips, or only for non-commercial use, which may conflict with the GPL; so
-releases publish only images built without it (offline, pico2). Build an image with Wi-Fi
-yourself ([docs/building.md](docs/building.md)).
+listed in [`THIRD_PARTY.md`](THIRD_PARTY.md). The Wi-Fi driver's licenses, in the Pico SDK SOS
+builds with, allow redistribution only with Raspberry Pi chips, or only for non-commercial use,
+which may conflict with the GPL; so releases publish the source and no image until the SDK
+carries the driver's MIT release. Build the image for your board from a release's tag
+([docs/building.md](docs/building.md#release-images-and-wi-fi)).
