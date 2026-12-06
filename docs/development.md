@@ -600,6 +600,44 @@ returns `SD_BLOCK_DEVICE_ERROR_CRC` to its caller without reaching the driver, l
 `sd: fault: reading N sectors at S failed on purpose`. A read changes nothing on the card, so
 there is nothing to repair afterwards; FatFs reports the error to the command that read.
 
+## Test build: FatFs removal trace
+
+`-DSOS_FSOPS_LOG=ON` (with `-DSOS_TEST_COMMANDS=ON`; off by default) adds a trace of every removal
+FatFs makes ([src/files/fsops.h](../src/files/fsops.h)). It is for soaks such as
+[the directory tables' soak](dirtable-soak.md). Each `f_unlink()`, `f_rename()`, and `f_open()` that
+overwrites a file records:
+
+- the entry set its lookup read and the path it was given;
+- the set `dir_remove()` is about to clear, read from the card just before;
+- the cluster chain `remove_chain()` frees;
+- the context: the poller in the main loop and the command line running.
+
+The records stay in RAM (the last 128). The main loop appends them to `/sys/log/fsops.log` at
+most once a second, up to 16 MB and with no rotation, since a rotation would itself remove files.
+
+The trace also checks every removal against its lookup. A removal fails the check (a MISMATCH)
+when:
+
+- `dir_remove()` is about to clear another place than the lookup found;
+- the set on the card differs from the one the lookup read;
+- `remove_chain()` frees another chain than the object's, or more than one;
+- a rename frees a chain at all.
+
+The call then returns `FR_INT_ERR`: `dir_remove()` clears nothing, and `remove_chain()` frees
+nothing (an overwrite has already reset the file's entry by then). A `fsops: MISMATCH` line is
+logged, and the card takes no writes from then on: every later card write fails as
+write-protected, without the card-failure handling. The card keeps its state for reading. The
+records stay in RAM: the latch stops them reaching the file.
+
+| Command | What it shows |
+|---|---|
+| `sd fsops` | The counters (unlinks, renames, overwrites, removals, chains freed; mismatches, refusals, the latch; records made, written, lost) and the last 20 records. Works whatever the card's state. |
+| `sd fsops all` | The counters and every record still in RAM. |
+
+The host tests build FatFs with the trace on, so every FatFs test checks each of its removals.
+`tests/test_fsops.c` tests the records and each check. The trace costs about 22 KB of RAM and
+the extra reads of each removal, so it doesn't belong in an image for normal use.
+
 ## Test commands: SD card read timing
 
 The test image also has `sd rbench`, which times card reads (#1005, used for #357's

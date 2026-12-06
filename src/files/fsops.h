@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The FatFs removal trace's board side (SOS_FSOPS_LOG, test builds only; files/fsops_ff.h is
+// what is recorded and checked): the records go to /sys/log/fsops.log from the main loop, a
+// MISMATCH is logged at once and latches the card read-only (files/sdcard.c refuses every
+// write), and `sd fsops` prints the counters and the records still in RAM.
+//
+// FSOPS_OWNER() and FSOPS_LINE() say who calls FatFs next: the main loop names each poller,
+// the shell its command line. Without SOS_HAVE_FSOPS they compile to nothing.
+
+#ifndef SOS_FSOPS_H
+#define SOS_FSOPS_H
+
+#if defined(SOS_HAVE_FSOPS) && SOS_HAVE_FSOPS   // host builds of shell and cron: none
+
+#include <stdbool.h>
+
+#include "files/fsops_ff.h"
+#include "shell/shell.h"
+
+#define FSOPS_OWNER(o) fsops_owner(o)
+#define FSOPS_LINE(l) fsops_line(l)
+
+// The main loop: new records to /sys/log/fsops.log, at most once a second.
+void fsops_poll(void);
+// `sd fsops [all]`: the counters and the last 20 records (all: every one still in RAM).
+void fsops_command(shell_t *sh, const char *arg);
+
+#else
+
+#define FSOPS_OWNER(o) ((void)0)
+#define FSOPS_LINE(l) ((void)0)
+
+#endif
+
+#endif

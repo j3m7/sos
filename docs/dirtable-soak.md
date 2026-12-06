@@ -23,6 +23,7 @@ The soak passes when all of these hold at the end:
 - `sd check` is clean, before and after;
 - the tables' heap (`HEAP_DIRTABLE`) peaked at no more than 32 KB, and it was 0 after the
   15-minute idle;
+- with the removal trace: `sd fsops` shows 0 mismatches, 0 refused, not latched;
 - memory shows no trend: `heap_used` in the CSV at the end is about where it was after the first
   hour, give or take one table's size.
 
@@ -50,6 +51,13 @@ across a fix.
    ```
 
    Expect the flash to finish with the board rebooting. Wait for the console prompt.
+
+   For a run that should also name every removal FatFs makes, add the removal trace
+   (`-DSOS_FSOPS_LOG=ON`, [development.md](development.md#test-build-fatfs-removal-trace)).
+   The script finds it (`sd fsops` answers) and then reads its counters at each sample and
+   comparison. It fails at once on a MISMATCH, which leaves the card read-only, and it compares
+   the main directory every 500 creates during the `--big-files` fill. Every command line sent,
+   with the start of its answer, goes to `<state>.cmdlog` either way.
 
 3. At the console, check the image and save the baselines in your notes:
 

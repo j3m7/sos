@@ -9,6 +9,12 @@
 # whole listing is compared with it. Every 10 minutes it records memory, the tables' counters,
 # load, uptime and the self-check lines in a CSV. The runbook is docs/dirtable-soak.md.
 #
+# Every command line sent and the start of its answer go to <state>.cmdlog (UTC time, seconds
+# taken), fsynced before the model changes, kept across resumes. On an image with the FatFs
+# removal trace (SOS_FSOPS_LOG: `sd fsops` answers), each sample and each comparison reads its
+# counters and fails at once on a MISMATCH (the image has then made the card read-only), and the
+# fill of --big-files compares the main directory's listing every 500 creates.
+#
 #   tools/board/dirtable-soak.py --who NAME [--board B] [--host sos] [--dir /soak] [--files 2000]
 #                                [--big-files N] [--hours 24] [--state FILE] [--csv FILE]
 #
@@ -39,6 +45,8 @@ BIG = "over"                                     # --big-files: too large for a 
 BIG_PREFIX = "b"                                 # short names: three entries, as many as fit
 SAMPLE_S = 600
 OUT_CAP = 300                                    # characters of board output in a message
+CMDLOG_CAP = 200                                 # characters of each answer in the cmdlog
+BIG_CHECK_EVERY = 500                            # big creates between checks during that fill
 
 
 def cap(text):
@@ -61,6 +69,8 @@ class Soak:
         self.st = None
         self.journal = a.state + ".journal"
         self.jf = None
+        self.cmdlog = open(a.state + ".cmdlog", "a")
+        self.fsops = None                       # does the image answer `sd fsops`? (connect())
 
     # --- state ----------------------------------------------------------------------------
 
@@ -100,13 +110,37 @@ class Soak:
             self.ssh.close()
         self.ssh = boardio.Ssh(self.a.host, self.a.user)
         self.ssh.login()
+        if self.fsops is None:
+            self.fsops = self.send("sd fsops").startswith("fsops:")
+            print(f"removal trace (sd fsops): {'yes' if self.fsops else 'not in this image'}",
+                  flush=True)
+
+    def note(self, text):
+        self.cmdlog.write(text + "\n")
+        self.cmdlog.flush()
+        os.fsync(self.cmdlog.fileno())
+
+    def send(self, line, timeout=60.0):
+        """One command over the session, in the cmdlog: the line when sent, then the time it
+        took and the start of the answer (or the error)."""
+        t0 = time.time()
+        self.note(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t0))} > {line}")
+        try:
+            out = self.ssh.run(line, timeout=timeout)
+        except boardio.Error as e:
+            self.note(f"  ! {time.time() - t0:.2f} s: {e}")
+            raise
+        flat = out.replace("\n", " | ")
+        self.note(f"  < {time.time() - t0:.2f} s: {flat[:CMDLOG_CAP]}"
+                  f"{'...' if len(flat) > CMDLOG_CAP else ''}")
+        return out
 
     def run(self, line, timeout=60.0, change=False):
         """One command line. When the session drops (Wi-Fi), reconnects, fails if the board
         reset meanwhile, then sends a read again; a change may or may not have happened, so
         the card settles it and Settled is raised instead."""
         try:
-            return self.ssh.run(line, timeout=timeout)
+            return self.send(line, timeout=timeout)
         except boardio.Error as e:
             print(f"session lost ({e}); reconnecting", flush=True)
         for attempt in range(6):
@@ -122,10 +156,10 @@ class Soak:
             self.settle()
             self.count("settled")
             raise Settled()
-        return self.ssh.run(line, timeout=timeout)
+        return self.send(line, timeout=timeout)
 
     def check_uptime(self):
-        out = self.ssh.run("uptime")
+        out = self.send("uptime")
         m = re.search(r"up (\d+)d (\d+):(\d+):(\d+)", out)
         up = (int(m.group(1)) * 86400 + int(m.group(2)) * 3600 + int(m.group(3)) * 60 +
               int(m.group(4))) if m else None
@@ -209,6 +243,8 @@ class Soak:
                     self.op_big_create()
                 except Settled:
                     pass
+                if i % BIG_CHECK_EVERY == BIG_CHECK_EVERY - 1:
+                    self.fill_check()
                 if i % 1000 == 999:
                     print(f"  {i + 1}", flush=True)
                     self.save()
@@ -266,6 +302,31 @@ class Soak:
                 names.add(m.group(1))
         return names
 
+    def fill_check(self):
+        """During the big fill, which used to go hours with no look at the main directory: its
+        listing against the model, and the removal trace's counters."""
+        got, want = self.listing(), set(self.st["files"])
+        if got != want:
+            extra, lost = sorted(got - want)[:5], sorted(want - got)[:5]
+            raise Fail(f"during the big fill ({len(self.st['over'])} made), listing of files: "
+                       f"{len(got)} names, the model has {len(want)}; not in the model {extra}, "
+                       f"missing {lost}")
+        self.fsops_check()
+        self.count("fill-check")
+
+    def fsops_check(self):
+        """The removal trace's counters ({} without it); a MISMATCH fails at once."""
+        if not self.fsops:
+            return {}
+        out = self.run("sd fsops")
+        c = {"removes": _num(r"removes (\d+)", out), "chains": _num(r"chains (\d+)", out),
+             "mismatches": _num(r"mismatches (\d+)", out), "refused": _num(r"refused (\d+)", out),
+             "lost": _num(r"lost (\d+)", out), "latched": "latched YES" in out}
+        if c["latched"] or (c["mismatches"] or 0) > 0 or (c["refused"] or 0) > 0:
+            raise Fail(f"fsops: MISMATCH (the card is now read-only; leave the board as it is "
+                       f"and read `sd fsops all`): {cap(out)}")
+        return c
+
     def compare(self):
         places = (("files", None), ("moved", SUB)) + ((("over", BIG),) if self.a.big_files else ())
         for where, sub in places:
@@ -276,6 +337,7 @@ class Soak:
                            f"not in the model {extra}, missing {lost}")
         for name in self.rng.sample(sorted(self.st["files"]), min(5, len(self.st["files"]))):
             self.expect_content(name)
+        self.fsops_check()
         self.count("compare")
 
     # --- operations -----------------------------------------------------------------------
@@ -459,6 +521,7 @@ class Soak:
         log = self.run("cat /sys/log/daemon.log | grep dirtable", timeout=120)
         checks = [l for l in log.split("\n") if "self-check" in l]
         busy_lines = [l for l in log.split("\n") if "dropped while one was in use" in l]
+        fo = self.fsops_check()
         row = {
             "time": time.strftime("%Y-%m-%d %H:%M:%S"),
             "hours": round(self.st["elapsed"] / 3600, 3),
@@ -478,6 +541,9 @@ class Soak:
             "checked": _num(r"self-check: (\d+) answers", stats),
             "mismatches": _num(r"answers checked, (\d+) mismatches", stats),
             "selfcheck_lines": len(checks),
+            "fsops_removes": fo.get("removes"),
+            "fsops_chains": fo.get("chains"),
+            "fsops_lost": fo.get("lost"),
             "load": load.strip()[:80],
             "counts": " ".join(f"{k}={v}" for k, v in sorted(self.st["counts"].items())),
         }
@@ -553,7 +619,8 @@ class Soak:
 FIELDS = ["time", "hours", "ops", "files", "uptime_s", "heap_used", "heap_largest_free",
           "dirtable_now", "dirtable_peak", "tables", "builds", "evictions", "busy_drops", "lookups",
           "stale",
-          "checked", "mismatches", "selfcheck_lines", "load", "counts"]
+          "checked", "mismatches", "selfcheck_lines", "fsops_removes", "fsops_chains", "fsops_lost",
+          "load", "counts"]
 
 
 def _num(rx, text):

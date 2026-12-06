@@ -917,6 +917,24 @@ if (SOS_TEST_COMMANDS)
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
+# The FatFs removal trace (src/files/fsops.h), for the directory tables' soak: every removal is
+# recorded with the name it looked up, the set it clears and the command behind it, to
+# /sys/log/fsops.log and `sd fsops`; a removal of another set than the one looked up (a MISMATCH)
+# is refused and latches the card read-only. TEST ONLY: about 22 KB of RAM, and the extra reads
+# of every removal.
+option(SOS_FSOPS_LOG "TEST ONLY: trace FatFs removals (needs SOS_TEST_COMMANDS)" OFF)
+if (SOS_FSOPS_LOG)
+    if (NOT SOS_TEST_COMMANDS)
+        message(FATAL_ERROR "SOS_FSOPS_LOG needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    target_sources(sos PRIVATE src/files/fsops.c src/files/fsops_ff.c)
+    set_source_files_properties(src/files/fsops.c src/files/fsops_ff.c
+        PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+    target_compile_definitions(sos PRIVATE SOS_HAVE_FSOPS=1)
+    message(WARNING "SOS: TEST BUILD: this image traces FatFs removals (SOS_FSOPS_LOG)")
+else()
+    target_compile_definitions(sos PRIVATE SOS_HAVE_FSOPS=0)
+endif()
 # Test builds only: -DSOS_TEST_MAIL_SYNC_LIMIT_S=<seconds> shortens `mail sync`'s time limit
 # (MAIL_SYNC_TIME_LIMIT_MS, 15 minutes), so a board run can see a sync stop on it. Allowed in
 # Release builds, which board runs use, but only with SOS_TEST_COMMANDS.
@@ -1001,6 +1019,7 @@ if (SOS_STACK_PROTECTOR)
         ${SOS_VERSION_C}
         src/ssh/sftp_wolf.c
         src/core/memhold.c src/files/sdfault.c                  # SOS_TEST_COMMANDS
+        src/files/fsops.c src/files/fsops_ff.c                  # SOS_FSOPS_LOG
         src/core/rootburn.c src/core/rootburn_board.c           # SOS_BURN_IMAGE
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c
