@@ -11,6 +11,13 @@
 #                                these side by side (#1068)
 #   tools/tidy.sh --list [--shard I/N] [file...]
 #                                the work, one "<database> <file>" line each, without checking
+#   tools/tidy.sh --including <header> [--including <header>...] [file...]
+#                                also (or only, with no file named) the sources that include one
+#                                of those headers, directly or not, in each database: what
+#                                clang-scan-deps finds with that database's own commands, so
+#                                conditional includes and generated headers count as clang-tidy
+#                                sees them. If the scan fails, every source is checked, and the
+#                                log says why ("scan failed: full check").
 #
 # The work is a list of (database, file) pairs, a firmware source the host tests also build
 # being read in both: sorted (build-tests, build, build-tidy; then the path), and pair k goes
@@ -35,6 +42,7 @@ cd "$(dirname "$0")/.."
 root=$PWD
 
 shard=1 shards=1 list=false
+including=()
 while [[ $# -gt 0 ]]; do
     case $1 in
         --shard)
@@ -49,6 +57,10 @@ while [[ $# -gt 0 ]]; do
         --list)
             list=true
             shift ;;
+        --including)
+            [[ -n ${2:-} ]] || { echo "usage: $0 ... --including <header> ..." >&2; exit 2; }
+            including+=("$(realpath -m "$2")")
+            shift 2 ;;
         *)
             break ;;
     esac
@@ -91,11 +103,30 @@ else
 fi
 [[ -f build-tidy/generated/sos_version.c ]] || cmake --build build-tidy >/dev/null
 
+# newlib's headers for clang reading the firmware's sources (see the firmware batch below).
+arm_sys_inc() {
+    local sys_inc libgcc
+    sys_inc=$(arm-none-eabi-gcc -print-sysroot 2>/dev/null)/include
+    if [[ ! -d $sys_inc ]]; then
+        libgcc=$(arm-none-eabi-gcc -print-libgcc-file-name)
+        sys_inc=$(dirname "$libgcc")/../../../../arm-none-eabi/include
+    fi
+    echo "$sys_inc"
+}
+
 # Which database each source is read from: the host's when the tests build it.
-mapfile -t lists < <(python3 - "$root" "$shard" "$shards" "$@" <<'EOF'
-import json, os, sys
+# The scan's firmware commands get the target and headers clang-tidy's do (below).
+arm_scan=()
+if command -v arm-none-eabi-gcc >/dev/null; then
+    arm_scan=("--target=arm-none-eabi" "-mcpu=cortex-m33" "-isystem$(arm_sys_inc)")
+fi
+inc_list=$(printf '%s\n' "${including[@]}")
+mapfile -t lists < <(INCLUDING="$inc_list" ARM_SCAN="${arm_scan[*]}" \
+    python3 - "$root" "$shard" "$shards" "$@" <<'EOF'
+import json, os, subprocess, sys, tempfile
 root, shard, shards = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 wanted = {os.path.abspath(f) for f in sys.argv[4:]}
+including = {h for h in os.environ["INCLUDING"].split("\n") if h}
 def ours(f):
     rel = os.path.relpath(f, root)
     return (rel.startswith(("src/", "tools/host/")) and rel.endswith(".c")
@@ -106,7 +137,62 @@ def files(db):
 host = files("build-tests")
 fw = files("build")
 opt = files("build-tidy") - fw         # built only with the options on
-if wanted:
+
+def users(db, srcs, extra):
+    """The sources of srcs that include a header of `including` in database db; None if the
+    scan failed (it says why on stderr)."""
+    entries = [e for e in json.load(open(f"{root}/{db}/compile_commands.json")) if e["file"] in srcs]
+    for e in entries:
+        if "arguments" in e:
+            e["arguments"] = e["arguments"] + extra
+        else:
+            e["command"] = e["command"] + "".join(" " + a for a in extra)
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(f"{tmp}/compile_commands.json", "w") as f:
+            json.dump(entries, f)
+        try:
+            r = subprocess.run(["clang-scan-deps", "-compilation-database", f"{tmp}/compile_commands.json",
+                                "-format", "make", "-j", str(os.cpu_count() or 4)],
+                               capture_output=True, text=True)
+        except OSError as e:
+            print(f"tidy: clang-scan-deps didn't run ({e})", file=sys.stderr)
+            return None
+    if r.returncode:
+        print(f"tidy: clang-scan-deps failed on {db}:\n{r.stderr[-2000:]}", file=sys.stderr)
+        return None
+    found, seen = set(), set()
+    for rule in r.stdout.replace("\\\n", " ").splitlines():
+        if ":" not in rule:
+            continue
+        deps = [os.path.realpath(d) for d in rule.split(":", 1)[1].split()]
+        if not deps:
+            continue
+        src = deps[0]
+        seen.add(src)
+        hit = including.intersection(deps[1:])
+        if hit:
+            found.add(src)
+            used.update(hit)
+    missing = {os.path.realpath(s) for s in srcs} - seen
+    if missing:
+        print(f"tidy: clang-scan-deps gave no dependencies for {len(missing)} source(s) in {db}, "
+              f"e.g. {os.path.relpath(min(missing), root)}", file=sys.stderr)
+        return None
+    real = {os.path.realpath(s): s for s in srcs}
+    return {real[f] for f in found}
+
+used = set()      # the headers of `including` some source includes
+if including:
+    arm = os.environ["ARM_SCAN"].split()
+    got = [users("build-tests", host, []), users("build", fw, arm), users("build-tidy", opt, arm)]
+    if None in got:
+        print("tidy: scan failed: full check", file=sys.stderr)
+    else:
+        for h in sorted(including - used):
+            print(f"tidy: no source includes {os.path.relpath(h, root)}: nothing to check for it",
+                  file=sys.stderr)
+        host, fw, opt = (got[0] | (host & wanted), got[1] | (fw & wanted), got[2] | (opt & wanted))
+elif wanted:
     host, fw, opt = host & wanted, fw & wanted, opt & wanted
 # The pairs in their one order, then this part's: every Nth from the Ith.
 pairs = [(db, f) for db, fs in ((0, host), (1, fw), (2, opt)) for f in sorted(fs)]
@@ -120,7 +206,7 @@ read -ra host <<<"${lists[0]:-}"
 read -ra fw <<<"${lists[1]:-}"
 read -ra opt <<<"${lists[2]:-}"
 total=${lists[3]:-0}
-if [[ $# -gt 0 && $total -eq 0 ]]; then
+if [[ $# -gt 0 && ${#including[@]} -eq 0 && $total -eq 0 ]]; then
     echo "tidy: none of those files is one of SOS's sources in a compile database" >&2
     exit 2
 fi
@@ -168,13 +254,8 @@ if [[ ${#fw[@]} -gt 0 || ${#opt[@]} -gt 0 ]]; then
     # (the toolchain's sysroot). Not GCC's own include directory: its stdatomic.h and the like
     # are written for GCC's builtins, and clang rejects them (the Pico SDK's stdatomic.h
     # include_next's into it: heaptag.c's atomics); clang's own built-in headers stand in.
-    sys_inc=$(arm-none-eabi-gcc -print-sysroot 2>/dev/null)/include
-    if [[ ! -d $sys_inc ]]; then
-        libgcc=$(arm-none-eabi-gcc -print-libgcc-file-name)
-        sys_inc=$(dirname "$libgcc")/../../../../arm-none-eabi/include
-    fi
     arm=(--extra-arg=--target=arm-none-eabi --extra-arg=-mcpu=cortex-m33
-         "--extra-arg=-isystem$sys_inc")
+         "--extra-arg=-isystem$(arm_sys_inc)")
     [[ ${#fw[@]} -eq 0 ]] || batch build "${arm[@]}" < <(printf '%s\0' "${fw[@]}")
     [[ ${#opt[@]} -eq 0 ]] || batch build-tidy "${arm[@]}" < <(printf '%s\0' "${opt[@]}")
 fi
