@@ -950,6 +950,7 @@ const shell_cmd_t pipe_stage_table[] = {
     {"grep", NULL, NULL, grep_options, 0},
     {"head", NULL, NULL, NULL, 0},
 #if SOS_HAVE_PAGER
+    {"less", NULL, NULL, NULL, 0},          // `| less` is `| more` (#989): for Tab
     {"more", NULL, NULL, NULL, 0},
 #endif
     {"tail", NULL, NULL, NULL, 0},

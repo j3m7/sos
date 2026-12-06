@@ -1101,6 +1101,13 @@ static void capture_unask(shell_t *sh) {
     sh->pipe.capturing = capturing;
 }
 
+void shell_words_alias(words_t *w) {
+    for (int i = 0; i < w->n; i++)
+        if ((i == 0 || word_kind(w, i - 1) == WORD_PIPE) && word_kind(w, i) == WORD_PLAIN
+                && w->v[i] && !strcmp(w->v[i], "less"))
+            memcpy(w->v[i], "more", 4);         // the same length: the word's own bytes
+}
+
 const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     pipeline_t *p = &sh->pipe;
     if (p->first || p->sink != PIPE_SINK_TERMINAL || p->buf || sh->chain)
@@ -1110,6 +1117,7 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     const char *why = words_split(line, &w);
     if (why)
         return why;
+    shell_words_alias(&w);
     int argc = 0;
     while (argc < w.n && w.v[argc])
         argc++;
@@ -1604,6 +1612,8 @@ static void run_line(shell_t *sh, char *cmd) {
         w.v[--w.n] = NULL;
     }
     bool timed = !why && time_prefix(sh, time_typed, &w);
+    if (!why)
+        shell_words_alias(&w);
     if (timed && (!w.v[0] || (word_kind(&w, 0) == WORD_PLAIN && !strcmp(w.v[0], "time")))) {
         shell_eprintf(sh, "usage: time <command line>\n");    // `time | x`, `time time x`
         return;
@@ -2933,6 +2943,7 @@ const char *shell_sub_check_as(bool admin, const char *line, char *why, size_t s
     const char *bad = words_split(text, &w);
     if (bad)
         return bad;
+    shell_words_alias(&w);
     if (amp && w.n > 0 && word_kind(&w, w.n - 1) == WORD_PLAIN && w.v[w.n - 1] &&
         !strcmp(w.v[w.n - 1], "&")) {
         snprintf(why, size, "& runs a line in the background only at the prompt (run the "
@@ -3036,6 +3047,8 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
              s->line);
     words_t w;
     const char *why = words_split(s->line, &w);
+    if (!why)
+        shell_words_alias(&w);
     int argc = 0;
     while (!why && argc < w.n && w.v[argc])
         argc++;

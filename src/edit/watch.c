@@ -206,6 +206,7 @@ static const char *check_line(shell_t *sh, const char *line) {
     const char *why = words_split(copy, &w);
     if (why)
         return why;
+    shell_words_alias(&w);
     int argc = 0;
     while (argc < w.n && w.v[argc])
         argc++;

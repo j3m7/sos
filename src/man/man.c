@@ -1456,5 +1456,5 @@ void man_command(shell_t *sh, char *args) {
         install_usage(sh);
         return;
     }
-    show_page(sh, args);
+    show_page(sh, strcmp(args, "less") ? args : "more");     // `less` is `more` (#989)
 }
