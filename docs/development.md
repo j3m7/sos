@@ -275,16 +275,25 @@ min-image   = v0.3.0         # images must contain this commit or tag (default: 
 development = yes            # a public development key is expected here (default no)
 key         = <64 hex digits>    # an accepted key's hash, one line per key
 key         = <64 hex digits>
+host        = sos            # its SSH address, for the board scripts (default: sos)
 
 [FEDCBA9876543210]
 name = breadboard
 open = yes                   # takes any image: no key check
+host = sos2
 ```
 
 A key's hash is the SHA-256 of a public key, what `bootkey` prints on a board and what a
 board's OTP holds; the file holds no private key. Raise a shared board's `min-image`, and tell
 the people who share it, when a change makes older firmware unsafe on it.
 `tools/board/boards.sh list` prints what the file says.
+
+**The board's address.** The board scripts (`smoke.py`, `mail-test.py`, `echo-latency.py`) take
+the board as `--board` (default: the one shared board) and reach it over SSH at its `host`. A
+`--host` that differs from the board's own `host` is refused, so a run whose slot was checked on
+one board can't go to another. With no `host` the address is `sos`, but only when the file
+lists one board or the board is its one shared board; any other board needs its `host` (or a
+`--host` each time), since guessing `sos` could send one board's run to another.
 
 **The slot.** A shared board is used by one person or session at a time, for a slot: from
 flashing a branch's image to putting current main's image back. `tools/board/lock.sh` keeps the
@@ -307,7 +316,10 @@ Every worktree of one clone sees the same slots: they live in the clone's git co
 so set `SOS_BOARD_SLOTS` to one directory in both (`export SOS_BOARD_SLOTS=~/board-slots`) and
 every `tools/board/lock.sh` call, and the scripts that check the slot, use that directory
 instead. Without `--board`, `lock.sh` works on the one board `boards.conf` lists as shared;
-with none or several, name it.
+with none or several, name it. `status`, `queue` and `history` are the exception: when the file
+lists several boards, without `--board` they show every board, one block each in the file's
+order, and a board that isn't shared gets one line, `dev-2: not shared (no slot)`. `status` then
+exits 3 when any board is held. With one board listed they show it as before.
 
 ```sh
 tools/board/lock.sh status          # the holder, the queue, the last releases
