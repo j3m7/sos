@@ -26,6 +26,10 @@ void files_help(shell_t *sh);
 // directory); messages start with `who` (the calling command's name).
 void files_cat(shell_t *sh, const char *who, const char *arg);
 
+// A job's own copy of names (argv lives only as long as the command's line): one HEAP_FILES
+// block, names[n] NULL, freed with heap_release(HEAP_FILES, ...). NULL when out of memory.
+char **files_copy_names(int n, const char *const *names);
+
 // The card a job works on and the holds on open files: files/holds.h.
 
 // The single place deciding whether a path on the card may be changed: called with the

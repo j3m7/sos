@@ -319,6 +319,18 @@ void shell_job_failed(shell_t *s) {
     failed_calls++;
 }
 
+// files.c's cat-files (a file form's producer): nothing here has stages to tell.
+void shell_file_mark(shell_t *s, const char *name, bool many) {
+    (void)s;
+    (void)name;
+    (void)many;
+}
+
+bool shell_file_skip(shell_t *s) {
+    (void)s;
+    return false;
+}
+
 static void pipe_in(const void *data, size_t len, bool fails) {
     in_data = data;
     in_len = len;

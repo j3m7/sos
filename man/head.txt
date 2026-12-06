@@ -2,7 +2,7 @@ NAME
     head - the first lines of a file or a command's output, then stop it
 
 SYNOPSIS
-    head [<n>] <file>
+    head [<n>] <file>...
     <command> | head [<n>]
 
 DESCRIPTION
@@ -16,7 +16,9 @@ DESCRIPTION
     five lines.
 
     With a file, 'head 5 <file>' is 'cat <file> | head 5': the file is read
-    until the lines are there. A word of digits alone is the count, not a
+    until the lines are there. With several files, each file's first n lines
+    come after a '==> <file> <==' line, a blank line between files; the
+    rest of each file isn't read. A word of digits alone is the count, not a
     file ('head 5' without a file says how to use it).
 
 NOTES

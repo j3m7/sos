@@ -6,7 +6,8 @@
 // output, nothing is ever piped in, and a failure is forgotten. A test that cares defines its
 // own (strong) versions. Include once per test program, in the file with the fake shell; a file
 // that defines its own messages and failures (shell_ewrite, shell_eprintf, shell_job_failed)
-// defines SHELL_PIPE_STUB_OWN_MESSAGES before including it.
+// defines SHELL_PIPE_STUB_OWN_MESSAGES before including it (and SHELL_PIPE_STUB_OWN_FILE_MARKS
+// for shell_file_mark and shell_file_skip).
 
 #ifndef SOS_TESTS_SHELL_PIPE_STUB_H
 #define SOS_TESTS_SHELL_PIPE_STUB_H
@@ -33,6 +34,21 @@ __attribute__((weak)) void shell_eprintf(shell_t *s, const char *fmt, ...) {
 
 __attribute__((weak)) void shell_job_failed(shell_t *s) {
     (void)s;
+}
+#endif
+
+// A file form's marks (shell.h): no stages here to tell. A file with its own defines
+// SHELL_PIPE_STUB_OWN_FILE_MARKS.
+#ifndef SHELL_PIPE_STUB_OWN_FILE_MARKS
+__attribute__((weak)) void shell_file_mark(shell_t *s, const char *name, bool many) {
+    (void)s;
+    (void)name;
+    (void)many;
+}
+
+__attribute__((weak)) bool shell_file_skip(shell_t *s) {
+    (void)s;
+    return false;
 }
 #endif
 

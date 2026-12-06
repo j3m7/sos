@@ -73,6 +73,12 @@ void pipe_write(pipeline_t *p, const char *buf, size_t len) {
         p->out(p->sh, buf, len);
 }
 
+void pipe_file(pipeline_t *p, const char *name, bool many) {
+    p->file_skip = false;
+    if (!p->done && !p->discard && p->first && p->first->f->file)
+        p->first->f->file(p->first, name, many);
+}
+
 static void close_all(pipeline_t *p) {
     pipe_stage_t *st = p->first;
     p->first = NULL;
@@ -156,11 +162,18 @@ typedef struct {
     pipe_stage_t st;
     bool invert, nocase, number;
     bool cont;                  // the piece being read continues a line cut at PIPE_LINE_MAX
-    unsigned long line;         // the number of the line being read (for -n)
+    uint64_t line;              // the number of the line being read (for -n; 64 bits, #899)
     size_t plen, len;
     char pattern[PIPE_PATTERN_MAX];
     char buf[PIPE_LINE_MAX];
+    // A file form's file, before each line, when it names several ("" otherwise). A copy: the
+    // job that names the files can end, and free the names, before the line's end() flushes a
+    // held last line (`grep -v x /a /b | head 1` cancels it with the line still going).
+    char label[PIPE_LABEL_MAX];
 } grep_t;
+// The stage is the first member, and stages come from malloc (8-byte aligned), so the uint64_t
+// count's alignment holds: the cast through void * says so to -Wcast-align.
+static grep_t *grep_of(pipe_stage_t *st) { return (grep_t *)(void *)st; }
 
 static const pipe_filter_t grep_filter;
 
@@ -188,9 +201,13 @@ static void grep_line(grep_t *g) {
     if (!g->cont)
         g->line++;
     if (contains(g) != g->invert) {
+        if (g->label[0]) {
+            pipe_emit(&g->st, g->label, strlen(g->label));
+            pipe_emit(&g->st, ":", 1);
+        }
         if (g->number) {
-            char num[16];
-            int n = snprintf(num, sizeof(num), "%lu:", g->line);
+            char num[24];
+            int n = snprintf(num, sizeof(num), "%llu:", (unsigned long long)g->line);
             pipe_emit(&g->st, num, (size_t)n);
         }
         pipe_emit(&g->st, g->buf, g->len);
@@ -200,7 +217,7 @@ static void grep_line(grep_t *g) {
 }
 
 static void grep_write(pipe_stage_t *st, const char *buf, size_t len) {
-    grep_t *g = (grep_t *)st;
+    grep_t *g = grep_of(st);
     for (size_t i = 0; i < len; i++) {
         if (buf[i] == '\n') {
             if (!g->cont || g->len)         // not the empty rest of a line cut at a piece's end
@@ -217,9 +234,24 @@ static void grep_write(pipe_stage_t *st, const char *buf, size_t len) {
 }
 
 static void grep_end(pipe_stage_t *st) {
-    grep_t *g = (grep_t *)st;
+    grep_t *g = grep_of(st);
     if (g->len)                             // a last line without a newline
         grep_line(g);
+}
+
+// A file form's files: each one's lines counted from 1, its last line ended with it, and
+// `<file>:` before each line when there are several (GNU grep's prefix).
+static void grep_file(pipe_stage_t *st, const char *name, bool many) {
+    grep_t *g = grep_of(st);
+    if (name) {
+        snprintf(g->label, sizeof(g->label), "%s", many ? name : "");
+        g->line = 0;
+    } else {
+        grep_end(st);
+        g->label[0] = '\0';
+    }
+    g->cont = false;
+    g->len = 0;
 }
 
 static pipe_stage_t *grep_open(shell_t *sh, int argc, char **argv) {
@@ -260,13 +292,16 @@ static pipe_stage_t *grep_open(shell_t *sh, int argc, char **argv) {
 }
 
 static const pipe_filter_t grep_filter = {"grep", grep_open, grep_write, grep_end, stage_free,
-                                         NULL};
+                                         NULL, grep_file};
 
 // --- head [<n>] ------------------------------------------------------------------------------
 
 typedef struct {
     pipe_stage_t st;
     unsigned long left;         // lines still to pass
+    unsigned long n;            // lines per file (a file form's)
+    bool files;                 // a file form's first stage: at n lines, on to the next file
+    bool started;               // a file has been shown: a blank line before the next header
 } head_t;
 
 static const pipe_filter_t head_filter;
@@ -280,8 +315,30 @@ static void head_write(pipe_stage_t *st, const char *buf, size_t len) {
         if (buf[n++] == '\n')
             h->left--;
     pipe_emit(st, buf, n);
-    if (!h->left)
+    if (h->left)
+        return;
+    if (h->files)
+        st->pipe->file_skip = true;         // the rest of this file isn't wanted, the next is
+    else
         pipe_shut(st);
+}
+
+// A file form's files: each one's first n lines, after a `==> <file> <==` header when there
+// are several (GNU head's).
+static void head_file(pipe_stage_t *st, const char *name, bool many) {
+    head_t *h = (head_t *)st;
+    h->files = true;
+    if (!name)
+        return;
+    h->left = h->n;
+    if (many) {
+        if (h->started)
+            pipe_emit(st, "\n", 1);
+        pipe_emit(st, "==> ", 4);
+        pipe_emit(st, name, strlen(name));
+        pipe_emit(st, " <==\n", 5);
+    }
+    h->started = true;
 }
 
 static pipe_stage_t *head_open(shell_t *sh, int argc, char **argv) {
@@ -292,12 +349,12 @@ static pipe_stage_t *head_open(shell_t *sh, int argc, char **argv) {
     }
     head_t *h = stage_new(sh, &head_filter, sizeof(head_t));
     if (h)
-        h->left = n;
+        h->left = h->n = n;
     return h ? &h->st : NULL;
 }
 
 static const pipe_filter_t head_filter = {"head", head_open, head_write, end_nothing, stage_free,
-                                         NULL};
+                                         NULL, head_file};
 
 // --- tail [<n>] ------------------------------------------------------------------------------
 
@@ -368,20 +425,27 @@ static pipe_stage_t *tail_open(shell_t *sh, int argc, char **argv) {
 }
 
 static const pipe_filter_t tail_filter = {"tail", tail_open, tail_write, tail_end, stage_free,
-                                         NULL};
+                                         NULL, NULL};
 
 // --- wc --------------------------------------------------------------------------------------
 
 typedef struct {
     pipe_stage_t st;
-    unsigned long lines, words, bytes;
+    uint64_t lines, words, bytes;   // 64 bits: a 4 GiB stream would wrap 32 (#899)
     bool in_word;
+    bool many;                  // a file form's several files: a line each, then the total
+    // ... the one being read: used only at its end mark, which comes while the job that named
+    // it still holds the names (wc_end() never reads it).
+    const char *name;
+    uint64_t total[3];          // lines, words, bytes of the files counted so far
 } wc_t;
+// As grep_of(): malloc's block is 8-byte aligned for the uint64_t counts.
+static wc_t *wc_of(pipe_stage_t *st) { return (wc_t *)(void *)st; }
 
 static const pipe_filter_t wc_filter;
 
 static void wc_write(pipe_stage_t *st, const char *buf, size_t len) {
-    wc_t *w = (wc_t *)st;
+    wc_t *w = wc_of(st);
     for (size_t i = 0; i < len; i++) {
         char c = buf[i];
         bool space = c == ' ' || (c >= '\t' && c <= '\r');     // as isspace() in the C locale
@@ -394,11 +458,49 @@ static void wc_write(pipe_stage_t *st, const char *buf, size_t len) {
     w->bytes += len;
 }
 
-static void wc_end(pipe_stage_t *st) {
-    wc_t *w = (wc_t *)st;
-    char out[48];
-    int n = snprintf(out, sizeof(out), "%lu %lu %lu\n", w->lines, w->words, w->bytes);
+// "<lines> <words> <bytes>", then " <label>" when there is one, and a newline.
+static void wc_line(pipe_stage_t *st, uint64_t lines, uint64_t words, uint64_t bytes,
+                    const char *label) {
+    char out[72];
+    int n = snprintf(out, sizeof(out), "%llu %llu %llu", (unsigned long long)lines,
+                     (unsigned long long)words, (unsigned long long)bytes);
     pipe_emit(st, out, (size_t)n);
+    if (label) {
+        pipe_emit(st, " ", 1);
+        pipe_emit(st, label, strlen(label));
+    }
+    pipe_emit(st, "\n", 1);
+}
+
+static void wc_end(pipe_stage_t *st) {
+    wc_t *w = wc_of(st);
+    if (w->many)
+        wc_line(st, w->total[0], w->total[1], w->total[2], "total");
+    else
+        wc_line(st, w->lines, w->words, w->bytes, NULL);
+}
+
+// A file form's files: with several, each one's counts on a line with its name, then the total
+// (GNU wc's). With one, the counts as for a pipe.
+static void wc_file(pipe_stage_t *st, const char *name, bool many) {
+    wc_t *w = wc_of(st);
+    if (name) {
+        w->many = many;
+        w->name = name;
+        w->lines = w->words = w->bytes = 0;
+        w->in_word = false;
+    } else {
+        if (w->name && w->many) {
+            wc_line(st, w->lines, w->words, w->bytes, w->name);
+            w->total[0] += w->lines;
+            w->total[1] += w->words;
+            w->total[2] += w->bytes;
+        }
+        // The job's last mark, after its files, comes with no file open: with several named
+        // and none readable, the total still shows (`0 0 0 total`, as GNU wc).
+        w->many = w->many || many;
+        w->name = NULL;
+    }
 }
 
 static pipe_stage_t *wc_open(shell_t *sh, int argc, char **argv) {
@@ -411,7 +513,8 @@ static pipe_stage_t *wc_open(shell_t *sh, int argc, char **argv) {
     return w ? &w->st : NULL;
 }
 
-static const pipe_filter_t wc_filter = {"wc", wc_open, wc_write, wc_end, stage_free, NULL};
+static const pipe_filter_t wc_filter = {"wc", wc_open, wc_write, wc_end, stage_free, NULL,
+                                       wc_file};
 
 // --- tee [-a] <path> ------------------------------------------------------------------------
 
@@ -598,7 +701,7 @@ static pipe_stage_t *tee_open(shell_t *sh, int argc, char **argv) {
 }
 
 static const pipe_filter_t tee_filter = {"tee", tee_open, tee_write, tee_end, tee_close,
-                                        tee_tick};
+                                        tee_tick, NULL};
 
 // --- parsing ---------------------------------------------------------------------------------
 
