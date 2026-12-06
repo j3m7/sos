@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The temporary name a writer fills before putting a file in place (#556): "<path>.part". FatFs
-// allows a name of 255 UTF-16 units (FF_MAX_LFN), so for a last component of 251-255 units the
-// ".part" wouldn't fit: that component is cut to 250 units first, on a character boundary (never
-// inside a UTF-8 sequence; a character outside the BMP is 2 units and is kept or cut whole), and
-// the temporary goes beside the file all the same. Every writer (cp, gzip/gunzip, tar x, tar c's
-// archive, fetch, sos.http.download) takes its name from here and keeps it for its cleanup, and
-// opens it with FA_CREATE_NEW: one already there, a long name's cut one too, is someone's file.
-// The name an existing file is moved aside to while the new one takes its place, "<path>.old",
-// is cut the same way (old_name(), #883).
+// The temporary name a writer fills before putting a file in place (#556): "<path>.part". The
+// temporary must be one SOS can still address, so `rm` and `mv` can deal with one left behind
+// (#882, the user's decision of 2026-12-05). Its last component is cut, on a character boundary
+// (never inside a UTF-8 sequence; a character outside the BMP is 2 units and is kept or cut
+// whole), until all three hold:
+// - the name with ".part" is at most 255 UTF-16 units (FatFs's FF_MAX_LFN);
+// - ...and at most 255 bytes of UTF-8, what f_readdir returns whole (FF_LFN_BUF; a longer one
+//   lists as "?");
+// - the whole path with ".part" is at most 255 bytes (PATH_LEN 256 with its '\0', in files.c,
+//   rm.c and walk.c: path_resolve() refuses a longer one).
+// When the directory's path leaves no room for even one character of the name, there is no such
+// temporary: false, and the write is refused up front ("path too long"). Every writer (cp,
+// gzip/gunzip, tar x, tar c's archive, fetch, sos.http.download) takes its name from here and
+// keeps it for its cleanup, and opens it with FA_CREATE_NEW: one already there, a long name's
+// cut one too, is someone's file. The name an existing file is moved aside to while the new one
+// takes its place, "<path>.old", is cut the same way (old_name(), #883).
 // Header-only: no FatFs, so it builds wherever its writers do.
 
 #ifndef SOS_PARTNAME_H
@@ -21,6 +28,7 @@
 
 #define PARTNAME_SUFFIX ".part"
 #define PARTNAME_UNITS  255     // FatFs's longest name, in UTF-16 units (FF_MAX_LFN)
+#define PARTNAME_BYTES  255     // the longest path SOS addresses, and name f_readdir returns whole
 
 // Bytes in the UTF-8 sequence starting with `c` (1 for a stray continuation or invalid byte).
 static inline size_t partname_seq(unsigned char c) {
@@ -28,25 +36,35 @@ static inline size_t partname_seq(unsigned char c) {
 }
 
 // `path` with `suffix` after it into out[cap], its last component first cut on a character
-// boundary to `room` units if longer. False if it doesn't fit.
+// boundary so that the name with the suffix is at most `room` units and at most PARTNAME_BYTES -
+// `less` bytes, and the whole path at most PARTNAME_BYTES - `less` bytes. False if not even one
+// character of the name fits, or the result doesn't fit in `cap`.
 static inline bool partname_with(char *out, size_t cap, const char *path, const char *suffix,
-                                 size_t room) {
+                                 size_t room, size_t less) {
     const char *slash = strrchr(path, '/');
     const char *base = slash ? slash + 1 : path;
-    size_t units = 0, keep = strlen(path), slen = strlen(suffix);
+    size_t slen = strlen(suffix), dir = (size_t)(base - path);
+    if (dir + slen + less >= PARTNAME_BYTES)
+        return false;                       // no byte left for the name
+    size_t bytes_room = PARTNAME_BYTES - less - dir - slen;     // also within the name's 255
+    size_t units = 0, bytes = 0, keep = strlen(path);
     const char *cut = NULL;
     for (const char *p = base; *p;) {
         size_t n = partname_seq((unsigned char)*p), k = 1;
         while (k < n && p[k])
             k++;                            // a sequence cut short by the end: what is there
         size_t u = n == 4 ? 2 : 1;          // outside the BMP: a surrogate pair
-        if (!cut && units + u > room)
+        if (!cut && (units + u > room || bytes + k > bytes_room))
             cut = p;                        // the first character that wouldn't fit
         units += u;
+        bytes += k;
         p += k;
     }
-    if (units > room)
+    if (cut) {
+        if (cut == base)
+            return false;                   // not one character of the name fits
         keep = (size_t)(cut - path);
+    }
     if (keep + slen + 1 > cap)
         return false;
     memcpy(out, path, keep);
@@ -69,17 +87,18 @@ static inline bool partname_same(const char *a, const char *b) {
     }
 }
 
-// `path` + `suffix`, cut to fit in FatFs's 255 units. A cut name can come out as `path` itself
-// (a 255-unit name ending in the suffix): then it is cut one unit more, which makes it shorter
-// than `path` and so a different name.
+// `path` + `suffix`, cut as partname_with() says. A cut name can come out as `path` itself (a
+// name at the limit ending in the suffix): then one character more is cut (one unit and one byte
+// less room, whichever bound cut it), which makes it shorter than `path` and so a different name.
 static inline bool partname_side(char *out, size_t cap, const char *path, const char *suffix) {
     size_t room = PARTNAME_UNITS - strlen(suffix);
-    if (!partname_with(out, cap, path, suffix, room))
+    if (!partname_with(out, cap, path, suffix, room, 0))
         return false;
-    return !partname_same(out, path) || partname_with(out, cap, path, suffix, room - 1);
+    return !partname_same(out, path) || partname_with(out, cap, path, suffix, room - 1, 1);
 }
 
-// The temporary name for `path` into out[cap]: false if it doesn't fit.
+// The temporary name for `path` into out[cap]: false if there is none SOS can address, or it
+// doesn't fit in `cap`.
 static inline bool part_name(char *out, size_t cap, const char *path) {
     return partname_side(out, cap, path, PARTNAME_SUFFIX);
 }
