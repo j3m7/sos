@@ -11,9 +11,7 @@
 
 #include "shell/charwidth.h"
 #include "shell/termtext.h"
-#if SOS_HAVE_SSH
 #include "ssh/sshd.h"
-#endif
 
 enum { MSG_WALL, MSG_CHAT, MSG_JOIN, MSG_LEAVE };
 
@@ -537,9 +535,7 @@ void chat_cmd_who(shell_t *sh, char *args) {
                          p->name, p->from, p->in_room ? "chat" : "", t);
         }
     }
-#if SOS_HAVE_SSH
     sshd_who_detached(sh);              // detached SSH shells aren't in the table
-#endif
 }
 
 int chat_wall_from(const char *name, const char *text) {

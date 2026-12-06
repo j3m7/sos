@@ -30,16 +30,16 @@ build-in dir *cmake_args:
     cmake --preset debug -B {{ quote(dir) }} {{ cmake_args }}
     cmake --build {{ quote(dir) }}
 
-# Docs: docs/design/build-features.md §8; `just features offline pico2` builds only those two.
+# Docs: docs/design/build-features.md §8; `just features no-lua plus2w` builds only those two.
 # Build every feature combination (build-features/<name>) and show sizes; a warning fails
 features *names:
     tools/features.sh {{ names }}
 
-# Five feature combinations for a check before a PR: everything on, minimal, offline, the plain
-# Pico 2, and everything with the test commands (code only they compile, as `health fault`);
-# CI builds them all (`just features`, the same lock)
+# Five feature combinations for a check before a PR: everything on, Lua off, mail off, the
+# Pico Plus 2 W, and everything with the test commands (code only they compile, as `health
+# fault`); CI builds them all (`just features`, the same lock)
 features-fast:
-    tools/features.sh full minimal offline pico2 full-test
+    tools/features.sh full no-lua no-mail plus2w full-test
 
 # Host unit tests, built with Ninja and run in parallel; extra arguments go to ctest, e.g.
 # `just test -R config` (`just test -j1` runs them one at a time)

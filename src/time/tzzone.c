@@ -25,10 +25,8 @@
 #if SOS_HAVE_ARCHIVE
 #include "files/gz.h"
 #endif
-#if SOS_HAVE_HTTP
 #include "net/http.h"
-#endif
-#if SOS_HAVE_HTTP && SOS_HAVE_ARCHIVE
+#if SOS_HAVE_ARCHIVE
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
@@ -693,7 +691,7 @@ static void install_from(shell_t *sh, const char *arg) {
     shell_run_job(sh, from_step, c);
 }
 
-#if SOS_HAVE_HTTP && SOS_HAVE_ARCHIVE
+#if SOS_HAVE_ARCHIVE
 
 typedef struct {
     http_req_t *req;
@@ -876,12 +874,11 @@ static void install(shell_t *sh) {
     shell_run_job(sh, install_step, j);
 }
 #else
-// No HTTP client or no gzip in this image (SOS_FEATURE_HTTP or SOS_FEATURE_ARCHIVE off): the
-// bundle comes from a computer.
+// No gzip in this image (SOS_FEATURE_ARCHIVE off): the bundle comes from a computer.
 static void install(shell_t *sh) {
-    shell_eprintf(sh, "time zone install: not in this build (no %s); put the bundle "
+    shell_eprintf(sh, "time zone install: not in this build (no gzip); put the bundle "
                       "on the card (tools/tz-install.sh) and run 'time zone install --from "
-                      "<file>' on the console\n", SOS_HAVE_HTTP ? "gzip" : "HTTP client");
+                      "<file>' on the console\n");
     shell_job_failed(sh);
 }
 #endif
@@ -900,7 +897,7 @@ static void tab_name(const char *name, void *arg) {
 
 void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     fn("list", NULL, arg);
-    if ((SOS_HAVE_HTTP && SOS_HAVE_ARCHIVE) || sh->io->admin)  // else only the console's --from
+    if (SOS_HAVE_ARCHIVE || sh->io->admin)  // else only the console's --from
         fn("install", NULL, arg);
     if (!sh->io->admin)                     // setting a zone is console only
         return;
