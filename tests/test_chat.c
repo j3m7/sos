@@ -278,8 +278,8 @@ TEST(ring_taken_while_in_use_and_given_back) {
     CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
 }
 
-// A reader that hasn't had a message holds the ring up to CHAT_UNREAD_KEEP_S; anyone in the room,
-// or a sender waiting for room, however long it takes.
+// A reader that hasn't had a message, anyone in the room, or a sender waiting for room holds the
+// ring however long it takes.
 TEST(ring_held_by_readers_and_the_room) {
     setup();
     chat_register(&sh[0], 0, "console", "console");
@@ -287,7 +287,7 @@ TEST(ring_held_by_readers_and_the_room) {
     fk[0].space = 0;                            // the console's client stalls
     type(1, "wall one\r");
     pass();
-    fake_now += (uint64_t)CHAT_UNREAD_KEEP_S * 1000000 - 1;
+    fake_now += 1000ull * CHAT_KEEP_S * 1000000;
     pass();
     CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
     fk[0].space = 4096;
@@ -300,7 +300,7 @@ TEST(ring_held_by_readers_and_the_room) {
     type(1, "chat\r");
     pass();
     CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
-    fake_now += 10ull * CHAT_UNREAD_KEEP_S * 1000000;
+    fake_now += 1000ull * CHAT_KEEP_S * 1000000;
     pass();
     CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
     // A ring full of lines a stalled reader in the room hasn't had: the sender waits.
@@ -315,20 +315,24 @@ TEST(ring_held_by_readers_and_the_room) {
     pass();
     CHECK(has(1, "(left the chat)"));
     // The console leaves unread: room lines are no longer for it (chat_deliver() would skip
-    // them too), so they don't hold the ring past CHAT_KEEP_S.
+    // them too), but what the ring overwrote for it is still to be told: that holds the ring.
     type(0, "/quit\r");
     pass();
     CHECK(has(0, "(left the chat)"));
+    fake_now += 1000ull * CHAT_KEEP_S * 1000000;
+    pass();
+    CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
+    fk[0].space = 4096;
+    clear(0);
+    pass();
+    CHECK(has(0, "missed)\n"));
+    CHECK(!has(0, "] w\n"));
     fake_now += (uint64_t)CHAT_KEEP_S * 1000000 - 1;
     pass();
     CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
     fake_now += 1;
     pass();
     CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);
-    fk[0].space = 4096;
-    clear(0);
-    pass();
-    CHECK(!has(0, "] w\n"));
     // Without a clock to time CHAT_KEEP_S with, it goes back as soon as nothing needs it.
     static const chat_hooks_t no_clock = { NULL, NULL, 1000 };
     chat_init(&no_clock);
@@ -402,41 +406,27 @@ TEST(undelivered_shell_holds_only_its_own_messages) {
     fake_now += (uint64_t)CHAT_KEEP_S * 1000000;
     chat_poll();
     CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);      // nothing in it was for the console
-    // A wall is: it holds the ring up to CHAT_UNREAD_KEEP_S for the console.
+    // A wall is: it holds the ring until the console has it, however long it stays locked.
     type(1, "wall hi\r");
     shell_poll(&sh[1]);
     chat_deliver(&sh[2]);
     chat_poll();
-    fake_now += (uint64_t)CHAT_UNREAD_KEEP_S * 1000000 - 1;
+    fake_now += 1000ull * CHAT_KEEP_S * 1000000;
+    chat_poll();
     chat_poll();
     CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
     clear(0);
-    chat_deliver(&sh[0]);                       // unlocked in time: the wall itself
+    chat_deliver(&sh[0]);                       // unlocked: the wall itself
     CHECK(has(0, "alice/1] hi\n"));
     CHECK(!has(0, "hello"));
     CHECK(!has(0, "missed"));
-    // Locked longer: past CHAT_UNREAD_KEEP_S the ring goes, and what the console hadn't had is
-    // its missed count; the others' new messages work as before.
-    type(1, "wall one\r");
-    shell_poll(&sh[1]);
-    type(1, "wall two\r");
-    shell_poll(&sh[1]);
-    chat_deliver(&sh[2]);
     chat_poll();
-    fake_now += (uint64_t)CHAT_UNREAD_KEEP_S * 1000000;
+    fake_now += (uint64_t)CHAT_KEEP_S * 1000000 - 1;
     chat_poll();
-    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);
-    clear(0);
-    chat_deliver(&sh[0]);                       // unlocked
-    CHECK(has(0, "(2 messages missed)\n"));
-    CHECK(!has(0, "one") && !has(0, "two"));
-    clear(0);
-    chat_deliver(&sh[0]);
-    CHECK_EQ(fk[0].out_len, 0);                 // told once
-    type(1, "wall three\r");
-    shell_poll(&sh[1]);
-    chat_deliver(&sh[0]);
-    CHECK(has(0, "alice/1] three\n"));
+    CHECK(heap_tag_used(HEAP_CHAT) >= RING_BYTES);
+    fake_now += 1;
+    chat_poll();
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);      // CHAT_KEEP_S after it was read
 }
 
 // No room for the ring under the heap's reserve: wall, chat and a script's wall refuse, and

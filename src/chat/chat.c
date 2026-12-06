@@ -136,22 +136,25 @@ static bool ring_take(void) {
     return true;
 }
 
-// Someone is in the room or waiting to post: the ring can't go, however long that lasts.
-static bool ring_held(void) {
-    for (unsigned i = 0; i < CHAT_MAX_PEERS; i++)
-        if (peers[i].sh && (peers[i].in_room || peers[i].waiting))
+// A message in the ring for this peer that it hasn't had. Those not for it (a room it isn't in)
+// don't count. At most CHAT_RING looked at: post() moves a peer past what it overwrites.
+static bool pending(const peer_t *p) {
+    for (uint32_t s = p->next; s != head; s++)
+        if (ring[s % CHAT_RING].seq == s && for_peer(&ring[s % CHAT_RING], p))
             return true;
     return false;
 }
 
-// Messages in the ring for this peer that it hasn't had. Those not for it (a room it isn't in)
-// don't count. At most CHAT_RING: post() moves a peer past what it overwrites.
-static uint32_t pending(const peer_t *p) {
-    uint32_t n = 0;
-    for (uint32_t s = p->next; s != head; s++)
-        if (ring[s % CHAT_RING].seq == s && for_peer(&ring[s % CHAT_RING], p))
-            n++;
-    return n;
+// The ring can't go, however long that lasts: someone is in the room or waiting to post, or
+// hasn't had a message meant for it, or hasn't been told what it missed. A locked console (no
+// delivery) or a client that has stopped reading holds it so until it reads (chat.h).
+static bool ring_held(void) {
+    for (unsigned i = 0; i < CHAT_MAX_PEERS; i++) {
+        const peer_t *p = &peers[i];
+        if (p->sh && (p->in_room || p->waiting || p->missed || pending(p)))
+            return true;
+    }
+    return false;
 }
 
 void chat_poll(void) {
@@ -167,21 +170,8 @@ void chat_poll(void) {
         idle_since_us = now_us();
         return;
     }
-    bool unread = false;
-    for (unsigned i = 0; i < CHAT_MAX_PEERS && !unread; i++)
-        unread = peers[i].sh && pending(&peers[i]);
-    uint64_t keep = (uint64_t)(unread ? CHAT_UNREAD_KEEP_S : CHAT_KEEP_S) * 1000000u;
-    if (clock && now_us() - idle_since_us < keep)
+    if (clock && now_us() - idle_since_us < (uint64_t)CHAT_KEEP_S * 1000000u)
         return;
-    // What a peer still hadn't had becomes its missed count (static): a reader that isn't
-    // reading (a locked console, a stalled client) is told "(N messages missed)" when it is.
-    for (unsigned i = 0; i < CHAT_MAX_PEERS; i++) {
-        peer_t *p = &peers[i];
-        if (p->sh) {
-            p->missed += pending(p);
-            p->next = head;
-        }
-    }
     heap_release(HEAP_CHAT, ring);      // no pointer into it is held between calls (chat.h)
     ring = NULL;
     idle = false;
@@ -314,7 +304,7 @@ void chat_deliver(shell_t *sh) {
     peer_t *p = find(sh);
     if (!p || (!p->missed && p->next == head))
         return;
-    if (!ring)                  // given back: what was for it is in `missed` (chat_poll())
+    if (!ring)                  // given back: nothing in it was for this peer (ring_held())
         p->next = head;
     if (shell_screen_held(sh))  // a full-screen program owns the screen, or `| more` is
         return;                 // capturing a command's output: messages wait

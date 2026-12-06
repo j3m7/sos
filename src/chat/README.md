@@ -78,15 +78,17 @@ The ring (5.6 KB) is heap, tag `chat` in `mem`, and only while chat is in use (#
   `not enough free memory for the messages (6 KB)` and `sos.wall` returns `nil` and the same
   reason. Nothing else posts without the ring held: a chat line or a leave comes from a peer in
   the room, and a sender waiting for room is held (`peer_t.waiting`). `post()` asserts it.
-- **Held** while anyone is in the room or waiting to post (`ring_held()`), however long.
-- **Given back** by `chat_poll()` (each main-loop pass) once it isn't held: `CHAT_KEEP_S` (60 s)
-  after the last message, or `CHAT_UNREAD_KEEP_S` (10 min) if a peer still hasn't had a message
-  meant for it (`pending()`). Messages a peer would never get (a room it isn't in) don't count.
-  When it goes, what each peer hadn't had is added to its `missed` count, which lives in the
-  static peer, and `chat_deliver()` prints `(N messages missed)` when that peer reads. This is
-  for the console, which gets nothing while locked (its idle lock is on by default), and for a
-  stalled client: without it, one wall would pin the ring until the console is unlocked, which
-  can be days. A reader back within 10 minutes gets the messages themselves, as before.
+- **Held** (`ring_held()`), however long, while anyone is in the room or waiting to post, or
+  a peer hasn't had a message meant for it (`pending()`) or been told what it missed. Messages a
+  peer would never get (a room it isn't in, or left) don't count.
+- **Given back** by `chat_poll()` (each main-loop pass) `CHAT_KEEP_S` (60 s) after it stopped
+  being held, and after the last message.
+- **The cost of keeping unread messages.** A peer that doesn't read holds the ring until it
+  does, so nothing is lost (the user's choice, 2026-12-06). The console gets nothing while
+  locked, and its idle lock is on by default: after any wall from SSH or a script, the 5.6 KB
+  stay taken until someone unlocks the console, which can be days. A client that has stopped
+  reading holds it the same way (until its session ends, or the ring overwrites what it hasn't
+  had and it reads the missed count).
 - **History.** The 60 s keep lets someone who just left come back, or the next person join, and
   still see the room's last lines. After that they're gone with the ring: an empty room shows
   no history. A fresh ring starts empty, and every peer's read position starts at its head.

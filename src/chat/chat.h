@@ -11,10 +11,12 @@
 // many messages it missed.
 //
 // The ring is heap (HEAP_CHAT, about 5.6 KB) only while chat is in use (#1059): taken at the
-// first wall, chat join or script wall, given back by chat_poll() once nobody is in the room and
-// no line waits to be posted: CHAT_KEEP_S after the last message, or CHAT_UNREAD_KEEP_S if a
-// peer still hasn't had one meant for it (a locked console, a stalled client), whose missed
-// count (static) then takes it over: "(N messages missed)" when it reads. If it can't be
+// first wall, chat join or script wall, given back by chat_poll() CHAT_KEEP_S after nothing holds
+// it: nobody in the room, no line waiting to be posted, and every peer has had every message
+// meant for it (and been told what it missed). The cost: a peer that doesn't read holds it until
+// it does. The console gets nothing while locked, and its idle lock is on by default, so after
+// any wall from SSH or a script the ring (about 5.6 KB) stays until the console is unlocked;
+// a client that has stopped reading holds it the same way. If it can't be
 // taken (the heap's reserve, core/heaptag.h), wall, chat and sos.wall refuse. The peer table
 // stays static: every login is registered in it, and `who` must never fail for memory.
 // Lifetime: pointers into the ring exist only inside chat.c's own calls, never across them.
@@ -35,10 +37,8 @@
 #endif
 #define CHAT_RING 16            // messages kept
 #define CHAT_HISTORY 5          // chat lines shown on joining, while the ring is still held
-#define CHAT_KEEP_S 60          // the ring is kept this long after the last message once
-                                // nobody is in the room, then given back (history with it)
-#define CHAT_UNREAD_KEEP_S 600  // ... or this long if someone hasn't had a message for it yet
-                                // (a locked console): then it's counted as missed
+#define CHAT_KEEP_S 60          // the ring is kept this long once nothing holds it (and after
+                                // the last message), then given back (history with it)
 #define CHAT_PER_SEC 10                 // wall and chat lines a peer may send each second (#538)
 #define CHAT_WAIT_US 2000000    // longest a sender waits for a slow reader before overwriting
 #define CHAT_NAME_MAX 47        // display name, including a "/<slot>" suffix
@@ -68,10 +68,9 @@ void chat_unregister(shell_t *sh);
 // Print what's new for this shell, as much as its channel takes now. Call after shell_poll().
 void chat_deliver(shell_t *sh);
 
-// Gives the ring back CHAT_KEEP_S after the last message once nobody is in the room or waiting
-// to post, or CHAT_UNREAD_KEEP_S if some peer hasn't had a message for it (that becomes its
-// missed count); at once without a clock in chat_hooks_t. Every main-loop pass, outside any
-// chat call; cheap when the ring isn't held.
+// Gives the ring back once nothing has held it for CHAT_KEEP_S (see above; at once without a
+// clock in chat_hooks_t). Every main-loop pass, outside any chat call; cheap when the ring
+// isn't held.
 void chat_poll(void);
 
 // The commands; `args` is NULL without arguments (as shell_execute() splits them).
