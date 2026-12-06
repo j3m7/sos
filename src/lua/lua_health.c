@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/time.h>
 
+#include "hardware/structs/sysinfo.h"
 #if SOS_HAVE_NET
 #include "pico/cyw43_arch.h"
 #endif
@@ -146,7 +147,8 @@ static void mem_table(lua_info_t *w) {
 static void version_table(lua_info_t *w) {
     char serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1], chip[64];
     pico_get_unique_board_id_string(serial, sizeof(serial));
-    chipinfo_format(chip, sizeof(chip), rp2350_chip_version(), rp2350_rom_version());
+    chipinfo_format(chip, sizeof(chip), rp2350_chip_version(), rp2350_rom_version(),
+                    sysinfo_hw->package_sel);
     lua_info_str(w, "firmware", sos_version);
     // The release (issue #658): describe whole, then its tag and the commits past it; no tag
     // before the first release.

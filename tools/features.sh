@@ -62,14 +62,18 @@ combos=(
     "release:--preset release"
     "minsize:--preset minsize"
     # The other release images as tools/release/build.sh makes them (Release, with the features
-    # their CMakePresets.json preset sets): offline and pico2, which release.yml publishes, and
-    # headless, which people build for themselves (no Wi-Fi image is published, THIRD_PARTY.md).
+    # their CMakePresets.json preset sets): offline, pico2 and headless, which release.yml builds
+    # as a check and people build for themselves (no image is published, THIRD_PARTY.md).
     # So a warning only -O2 shows fails the PR that causes it, not the release (#662). "--features-of <preset>" stands for that preset's
     # SOS_FEATURE_* and PICO_BOARD values, read from CMakePresets.json at each run (the -U below
     # would drop them if the preset itself were used), so they can't drift from the preset.
     "offline-release:--preset release --features-of offline"
     "pico2-release:--preset release --features-of pico2"
     "headless-release:--preset release --features-of headless"
+    # The Pimoroni Pico Plus 2 W (docs/design/board-plus2w.md §8.2): its presets, Debug and the
+    # Release image its board passes run.
+    "plus2w:--features-of plus2w"
+    "plus2w-release:--preset release --features-of plus2w"
     # The directory tables (#1008), off by default until the soak passes: Debug (the self-check
     # in), with the test commands (sd dirtable), and Release (the fast path, no self-check).
     "dirtable:-DSOS_FEATURE_DIRTABLE=ON"
@@ -194,7 +198,20 @@ cache_check() {
         return 1
     fi
     rm -rf "$dir"
-    printf '%-14s ok: NET off then on brings SSH back; SSH=ON with NET=OFF is refused\n' cache
+    # A board cmake/board.cmake doesn't list (one the SDK knows) is refused at configure time.
+    # shellcheck disable=SC2086
+    if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} \
+            -DPICO_BOARD=pimoroni_pico_plus2_rp2350 >>"$log" 2>&1; then
+        printf '%-14s PICO_BOARD=pimoroni_pico_plus2_rp2350 configured instead of failing: %s\n' \
+            cache "$log"
+        return 1
+    fi
+    if ! grep -q "SOS doesn't support this board" "$log"; then
+        printf '%-14s an unknown PICO_BOARD failed, but not at the board table: %s\n' cache "$log"
+        return 1
+    fi
+    rm -rf "$dir"
+    printf '%-14s ok: NET off then on brings SSH back; SSH=ON with NET=OFF and an unknown board are refused\n' cache
 }
 
 if ((${#want[@]} == 0)) || [[ " ${want[*]} " == *" cache "* ]]; then

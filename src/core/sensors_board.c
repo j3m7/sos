@@ -19,6 +19,13 @@
 // pin only while the chip is deselected, and USB power is the chip's pin. The plain Pico 2 has
 // both on its own pins (PICO_VBUS_PIN, PICO_VSYS_PIN), read without a lock
 // (docs/design/build-features.md §4.8).
+//
+// The Pimoroni Pico Plus 2 W (SOS_BOARD_PLUS2) has VSYS on a pin of its own, GPIO43 (ADC3),
+// through the same 1/3 divider and a FET that is always on (its schematic, p. 2), so it is read
+// without the Wi-Fi driver's lock, and with or without the Wi-Fi chip. Its SDK header sets
+// CYW43_USES_VSYS_PIN as the Pico 2 W's does, but the chip's clock is GP29 there, not the VSYS
+// pin. USB power comes from the Wi-Fi chip's GPIO 2, as on the Pico 2 W: only while the chip runs
+// (docs/design/board-plus2w.md §3.3).
 
 #include "core/sensors.h"
 #include "core/board.h"
@@ -81,7 +88,28 @@ int sensors_read_temp(void) {
 }
 
 int sensors_read_vsys(void) {
-#if SOS_HAVE_NET && defined(PICO_VSYS_PIN) && defined(CYW43_WL_GPIO_VBUS_PIN)
+#if SOS_BOARD_PLUS2 && defined(PICO_VSYS_PIN)
+#if SOS_HAVE_NET && defined(CYW43_WL_GPIO_VBUS_PIN)
+    if (board_radio_ok()) {
+        cyw43_thread_enter();
+        usb = cyw43_arch_gpio_get(CYW43_WL_GPIO_VBUS_PIN) ? 1 : 0;
+        cyw43_thread_exit();
+    } else {
+        usb = -1;
+    }
+#else
+    usb = -1;
+#endif
+    adc_gpio_init(PICO_VSYS_PIN);
+    adc_select_input(PICO_VSYS_PIN - ADC_BASE_PIN);
+    for (unsigned i = 0; i < SENSORS_VSYS_DISCARD; i++)
+        (void)adc_read();
+    uint32_t sum = sum_conversions();
+    int mv = sensors_vsys_mv(sum, SENSORS_SAMPLES, SENSORS_VREF_UV, SENSORS_VSYS_DIVIDER);
+    sensors_stats_add(&vsys_stats, mv, uptime_s());
+    sensors_window_add(&vsys_window, mv);
+    return mv;
+#elif SOS_HAVE_NET && defined(PICO_VSYS_PIN) && defined(CYW43_WL_GPIO_VBUS_PIN)
     // Without the Wi-Fi chip's driver (#546) there is no reading: USB power comes from the chip,
     // and the VSYS divider is only switched onto the shared pin while the driver holds the chip's
     // select line high (unswitched, the pin reads about 0.06 V).

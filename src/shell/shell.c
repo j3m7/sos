@@ -17,6 +17,7 @@
 
 #include "hardware/regs/powman.h"
 #include "hardware/structs/powman.h"
+#include "hardware/structs/sysinfo.h"
 #if SOS_HAVE_NET
 #include "pico/cyw43_arch.h"
 #endif
@@ -176,7 +177,8 @@ void shell_save_settings(shell_t *sh) {
 static void cmd_version(shell_t *sh) {
     char serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1], chip[64];
     pico_get_unique_board_id_string(serial, sizeof(serial));
-    chipinfo_format(chip, sizeof(chip), rp2350_chip_version(), rp2350_rom_version());
+    chipinfo_format(chip, sizeof(chip), rp2350_chip_version(), rp2350_rom_version(),
+                    sysinfo_hw->package_sel);
     char name[VERSION_NAME_MAX];
     version_name(name, sizeof name, sos_describe, sos_version);
     shell_printf(sh, "SOS %s\n", name);
@@ -198,7 +200,7 @@ static void cmd_version(shell_t *sh) {
     shell_printf(sh, "THIS IS THE BURN IMAGE: it can write OTP (`rootsecret burn`). Not for "
                      "everyday use.\n");
 #endif
-    shell_printf(sh, "board: serial %s\n", serial);
+    shell_printf(sh, "board: serial %s (%s)\n", serial, SOS_BOARD_NAME);
     shell_printf(sh, "chip: %s\n", chip);
     otpread_status_t otp;
     otpread_status(&otp);

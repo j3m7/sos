@@ -68,6 +68,9 @@ pico_sdk_init()
 # SOS_FEATURE_<NAME> options: cmake/features.cmake lists them and checks what each needs. The
 # presets in CMakePresets.json name the usual combinations; `just features` builds them all.
 include(cmake/features.cmake)
+# The supported boards and their families (docs/design/board-plus2w.md §3.1): any other PICO_BOARD
+# is refused here.
+include(cmake/board.cmake)
 
 # --- wolfSSL / wolfSSH ---------------------------------------------------------
 # Git submodules under lib/ by default. To use checkouts elsewhere, set WOLFSSL_ROOT and
@@ -612,6 +615,7 @@ add_executable(sos ${SOS_SOURCES}
 )
 add_dependencies(sos sos_version)
 sos_features_apply(sos)
+sos_board_apply(sos)
 # The directory tables' self-check in Debug images (docs/design/dir-table.md §9.4, §12 decision
 # 10): every table answer repeated with a scan. Release images are the fast ones.
 if (SOS_FEATURE_DIRTABLE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
