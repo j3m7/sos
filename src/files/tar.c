@@ -102,7 +102,6 @@ typedef struct {
     bool replace;                   // and it may replace an existing file at its end
     bool said_strip, said_seen;     // "removing leading /" and the hashes' limit said once
     FIL in, out;
-    const char *arg;                // the archive as typed
     char arc[PATH_LEN];             // the archive, absolute
     char target[PATH_LEN];          // -C, or the working directory
     char dest[PATH_LEN];            // the current entry's path
@@ -974,7 +973,6 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         j->list = list;
         j->force = force;
         j->verbose = verbose;
-        j->arg = "-";
         strcpy(j->target, target);
         tar_init(&j->tar);
         j->hold = files_hold();
@@ -1016,7 +1014,6 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     j->list = list;
     j->force = force;
     j->verbose = verbose;
-    j->arg = argv[2];
     j->arc_read = br;
     j->arc_size = f_size(&j->in);
     strcpy(j->arc, arc);
@@ -1027,7 +1024,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
 }
 
 const shell_cmd_t tar_commands[] = {
-    {"tar", NULL, run_tar, NULL, SHELL_PATH | SHELL_STDIN},
+    {"tar", NULL, run_tar, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN},
     {0},
 };
 

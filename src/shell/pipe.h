@@ -199,6 +199,10 @@ bool pipe_writes_file(const pipeline_t *p);
 // doesn't read a pipe, or too many.
 int pipe_find_commands(shell_t *sh, const words_t *w, int start, int *at);
 
+// Is `name`, after a '|', a filter stage (grep, head, tail, wc, tee) or the sink `more`, rather
+// than a command?
+bool pipe_is_stage(const char *name);
+
 // A ring between two commands: the writer's output, the reader's input. Offers PIPE_RING bytes
 // of room; a writer that writes more (a command that isn't a job writes all of it before the
 // reader runs) grows it, up to SHELL_PIPE_MAX, past which it is `over`.

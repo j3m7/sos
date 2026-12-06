@@ -92,6 +92,12 @@ STEPS = [
                       [r"^==> /smoke-pipes/t\.txt <==$", r"nosuch: no such file", r"^==> /smoke-pipes/h\.txt <==$"])),
     ("grep several", lines_all_match("grep -n sshd /smoke-pipes/t.txt /smoke-pipes/t.txt", r"^/smoke-pipes/t\.txt:\d+:.*sshd")),
     ("ls several", ("ls /smoke-pipes/ /", [r"^/smoke-pipes/:$", r"^/:$"])),
+    # #970: patterns expanded into the names that match, sorted.
+    ("glob wc", ("wc /smoke-pipes/*.TXT",
+                 [r"^\d+ \d+ \d+ /smoke-pipes/h\.txt\n\d+ \d+ \d+ /smoke-pipes/t\.txt\n\d+ \d+ \d+ total$"])),
+    ("glob dirs", ("ls /smoke-pip*/", [r"\bt\.txt\b", r"\bh\.txt\b"])),
+    ("glob no match", ("cat /smoke-pipes/*.none", [r"\*\.none: invalid name"])),
+    ("glob ambiguous", ("help > /smoke-pipes/*.txt", [r"ambiguous redirect: /smoke-pipes/\*\.txt"])),
     ("binary to terminal", ("dmesg | gzip", [r"compressed data not written to the terminal"])),
     ("pager", ("help | more", [r"\bhelp\b", r"q quits"], {"keys": "q"})),
 ]

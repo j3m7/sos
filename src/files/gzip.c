@@ -569,7 +569,7 @@ static void run_zcat(shell_t *sh, int argc, char **argv) {
 
 const shell_cmd_t gzip_commands[] = {
     {"gunzip", NULL, run_gunzip, NULL, SHELL_PATH | SHELL_STDIN},
-    {"zcat", NULL, run_zcat, NULL, SHELL_PATH | SHELL_STDIN},
+    {"zcat", NULL, run_zcat, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN},
     {"gzip", NULL, run_gzip, NULL, SHELL_PATH | SHELL_STDIN},
     {0},
 };

@@ -65,6 +65,10 @@ static int own_words(char **v, int n) {
     return 0;
 }
 
+int fileform_grep_text(int argc, char **argv) {
+    return grep_options(argv, argc);
+}
+
 int fileform_files(int argc, char **argv) {
     int own = own_words(argv, argc);
     return own && argc > own ? argc - own : 0;

@@ -188,38 +188,13 @@ static bool watch_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 // The line to watch from the words after the options: one word is the line itself (quoted, it
-// may hold '|' and '>': watch 'dmesg | tail 5'); several are joined, each quoted again if it
-// holds a space, a quote or an operator, so the inner line splits into the same words.
-static bool join_line(int argc, char **argv, char *out, size_t size) {
+// may hold '|' and '>': watch 'dmesg | tail 5'); several are joined, each quoted again where it
+// was typed quoted, so the inner line splits into the same words and a bare `*.log` is a
+// pattern again, expanded at each run (shell_args_line(), #970).
+static bool join_line(shell_t *sh, int argc, char **argv, char *out, size_t size) {
     if (argc == 1)
         return snprintf(out, size, "%s", argv[0]) < (int)size;
-    size_t n = 0;
-    for (int i = 0; i < argc; i++) {
-        const char *a = argv[i];
-        bool quote = !*a || strpbrk(a, " '\"\\|>") != NULL;
-        if (i && n + 1 < size)
-            out[n++] = ' ';
-        if (quote && n + 1 < size)
-            out[n++] = '\'';
-        for (const char *c = a; *c; c++) {
-            if (*c == '\'') {                   // ' -> '\''
-                if (n + 4 >= size)
-                    return false;
-                memcpy(out + n, "'\\''", 4);
-                n += 4;
-            } else if (n + 1 < size) {
-                out[n++] = *c;
-            } else {
-                return false;
-            }
-        }
-        if (quote && n + 1 < size)
-            out[n++] = '\'';
-        if (n + 1 >= size)
-            return false;
-    }
-    out[n] = '\0';
-    return true;
+    return shell_args_line(sh, argc, argv, out, size);
 }
 
 // Check the line before the screen is taken: its words, that it isn't watch again, and that its
@@ -284,7 +259,7 @@ void watch_command(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
-    if (!join_line(argc - i, argv + i, w->line, sizeof(w->line))) {
+    if (!join_line(sh, argc - i, argv + i, w->line, sizeof(w->line))) {
         shell_eprintf(sh, "watch: the line is too long\n");
         shell_job_failed(sh);
         heap_release(HEAP_EDIT, w);

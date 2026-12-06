@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "core/heap.h"
 #include "core/heaptag.h"
 #include "files/bigjob.h"
 #include "files/partname.h"
@@ -20,6 +21,7 @@
 #include "test.h"
 #include "vt_model.h"
 #include "script_fake_fs.h"
+#include "stub_glob_fs.h"
 
 // --- fake channel ----------------------------------------------------------------------------
 
@@ -628,6 +630,15 @@ static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
 
 // The command as the fake sees it: its name, then words_join()'s text (as shell.c's handlers
 // get it), e.g. "echo a   b" for `echo "a   b"`.
+// The fake commands flagged SHELL_GLOB (t_files below).
+static bool globbed(const char *name) {
+    static const char *const names[] = {"cat", "head", "grep", "wc", "tar", "jobg", NULL};
+    for (int i = 0; names[i]; i++)
+        if (!strcmp(name, names[i]))
+            return true;
+    return false;
+}
+
 static int fake_held = -1;             // heldq: shell_output_held() when it ran
 static int fake_attaches;              // attach went on (shell_jobs_warn() let it)
 bool shell_execute(shell_t *sh, int argc, char **argv) {
@@ -691,7 +702,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     if (!strcmp(argv[0], FILEFORM_CAT) && argc >= 3) {  // files.c's: each file marked (#986)
         size_t len = 0;                     // logged without words_join(), which would clobber
         cmd[0] = '\0';                      // the names: a runv command's words stay as they are
-        for (int i = 0; i < argc; i++)
+        for (int i = 0; i < argc && len < sizeof(cmd) - 1; i++)    // cut to fit (#970: 40 names)
             len += (size_t)snprintf(cmd + len, sizeof(cmd) - len, i ? " %s" : "%s", argv[i]);
         if (n_executed < 16)
             strcpy(executed[n_executed], cmd);
@@ -703,8 +714,25 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         }
         return true;
     }
-    const char *args = words_join(argc, argv);
-    snprintf(cmd, sizeof(cmd), args ? "%s %s" : "%s", argv[0], args);
+    if (!strcmp(argv[0], "rejoin") || !strcmp(argv[0], "rejoing")) {  // watch's join (#970)
+        char line[SHELL_LINE_MAX + 1];
+        if (shell_args_line(sh, argc - 1, argv + 1, line, sizeof(line)))
+            shell_printf(sh, "[%s]\n", line);
+        else
+            shell_printf(sh, "too long\n");
+        return true;
+    }
+    const char *args;
+    if (globbed(argv[0])) {             // runv commands: expanded words can't be joined in place
+        size_t len = 0;
+        cmd[0] = '\0';
+        for (int i = 0; i < argc && len < sizeof(cmd) - 1; i++)
+            len += (size_t)snprintf(cmd + len, sizeof(cmd) - len, i ? " %s" : "%s", argv[i]);
+        args = argc > 1 ? cmd + strlen(argv[0]) + 1 : NULL;
+    } else {
+        args = words_join(argc, argv);
+        snprintf(cmd, sizeof(cmd), args ? "%s %s" : "%s", argv[0], args);
+    }
     if (!strcmp(argv[0], "nosuch"))        // no such command: shell.c's returns false
         return false;
     if (n_executed < 16)
@@ -801,7 +829,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_run_job(sh, fake_job, &job_arg_token);
         return true;
     }
-    if (!strcmp(cmd, "job")) {
+    if (!strcmp(cmd, "job") || !strcmp(argv[0], "jobg")) {  // jobg: job, its words expanded
         job_calls = job_cancels = 0;
         shell_run_job(sh, fake_job, &job_arg_token);
         return true;
@@ -919,7 +947,13 @@ static const shell_cmd_t t_commands[] = {
 static const shell_word_t t_lua[] = {{"-b", NULL, SHELL_PATH}, W("ps"), {0}};
 static const shell_cmd_t t_files[] = {
     C("ls"), {"lua", NULL, NULL, t_lua, SHELL_PATH}, {"log", NULL, NULL, t_log, 0},
-    {"cat", NULL, NULL, NULL, SHELL_PATH}, {FILEFORM_CAT, NULL, NULL, NULL, SHELL_HIDDEN},
+    {"cat", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB},
+    {FILEFORM_CAT, NULL, NULL, NULL, SHELL_HIDDEN},
+    // The commands whose words are expanded (globbing.md §3.1), hidden from Tab's tests.
+    {"head", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
+    {"grep", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
+    {"wc", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
+    {"tar", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN | SHELL_HIDDEN},
     {"cd", NULL, NULL, NULL, SHELL_PATH | SHELL_DIR},
     {"echo", NULL, NULL, NULL, 0}, {"edit", NULL, NULL, NULL, SHELL_PATH | SHELL_SCREEN | SHELL_HIDDEN},
     {"chat", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
@@ -937,6 +971,8 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 static const shell_cmd_t t_script[] = {
     H("sh"), H("say"), H("fails"), H("ask"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("probe"), H("ctl"), H("src"),
+    {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
+    H("rejoin"), {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"),
     {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, t_script, NULL};
@@ -1020,6 +1056,7 @@ static void start(const shell_io_t *io) {
     tee_full_at = 0;
     gp_reset();
     job_silent = 0;
+    stub_glob_fs_set(NULL);
     shell_init(&sh, io, &fake);
     fake.out_len = 0;
     fake.out[0] = '\0';
@@ -3118,6 +3155,326 @@ TEST(filters_with_several_files_mark_each_file) {
     clear_out();
     type("grep t /a /b | wc\r");             // the prefix is part of the lines counted
     CHECK_OUT("grep t /a /b | wc\n4 4 32\nsos> ");
+}
+
+// --- globbing (docs/design/globbing.md, #970 phase 2) ----------------------------------------
+
+// The heap's free bytes as heap_alloc_reserved() sees them (core/heap.c's, weak in host builds):
+// plenty, unless a test sets glob_heap_left (bytes past the reserve).
+static long glob_heap_left = -1;
+size_t heap_free(void) {
+    return glob_heap_left < 0 ? (size_t)1 << 30 : heap_reserve() + (size_t)glob_heap_left;
+}
+
+static const char *const glob_logs[] = {"/a.log", "/B.log", "/c.txt", "/logs/", "/logs/x.log",
+                                        "/logs/old/", "/logs/old/y.log", NULL};
+
+// §5, §7.1: patterns are expanded before the file-form rewrite, so grep and head get the files.
+// The other way round, cat-files would get `*.log` (it has no SHELL_GLOB) and fail on it.
+TEST(glob_expands_before_the_file_form) {
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    type("grep o *.log | wc\r");
+    CHECK(!strcmp(executed[0], FILEFORM_CAT " grep a.log B.log"));
+    CHECK_OUT("grep o *.log | wc\n6 6 62\nsos> ");    // with the file prefixes
+    clear_out();
+    type("head 1 *.log\r");
+    CHECK(!strcmp(executed[1], FILEFORM_CAT " head a.log B.log"));
+    CHECK_OUT("head 1 *.log\n==> a.log <==\none\n\n==> B.log <==\none\nsos> ");
+    clear_out();
+    type("cat /logs/*/*.log logs/*.LOG\r");     // wildcards in a directory; case folded
+    CHECK(!strcmp(executed[2], "cat /logs/old/y.log logs/x.log"));
+}
+
+// §4.6: a line can grow past SHELL_WORDS_MAX words; the rewrite tests the array's capacity.
+TEST(glob_line_past_the_typed_word_limit_still_rewrites) {
+    static char names[40][16];
+    static const char *card[41];
+    for (int i = 0; i < 40; i++) {
+        snprintf(names[i], sizeof(names[i]), "/f%02d.log", i);
+        card[i] = names[i];
+    }
+    card[40] = NULL;
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    type("wc *.log\r");
+    CHECK(!strncmp(executed[0], FILEFORM_CAT " wc f00.log f01.log", 27));
+    CHECK(strstr(fake.out, "4 4 19 f39.log\n160 160 760 total\n") != NULL);
+}
+
+// §3.1: the words that name one file refuse several matches, take one, pass none on.
+TEST(glob_words_that_name_one_file) {
+    static const char *const card[] = {"/o1", "/o2", "/a.tar", "/b.tar", "/d1/", "/d2/", NULL};
+    static const char *const one[] = {"/a.tar", "/d1/", NULL};
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    type("cat /x > o*\r");
+    CHECK_OUT("cat /x > o*\nambiguous redirect: o*\nsos> ");
+    clear_out();
+    type("cat /x | tee -a o*\r");
+    CHECK_OUT("cat /x | tee -a o*\nambiguous redirect: o*\nsos> ");
+    clear_out();
+    type("tar xf *.tar\r");
+    CHECK_OUT("tar xf *.tar\nambiguous archive: *.tar\nsos> ");
+    clear_out();
+    type("tar cf new.tar -C d* x\r");
+    CHECK_OUT("tar cf new.tar -C d* x\nambiguous directory: d*\nsos> ");
+    CHECK_EQ(n_executed, 0);
+    stub_glob_fs_set(one);
+    type("tar xf *.tar -C d*\r");
+    CHECK(!strcmp(executed[0], "tar xf a.tar -C d1"));
+    type("tar tf *.zip\r");                     // none: as typed, for tar to refuse
+    CHECK(!strcmp(executed[1], "tar tf *.zip"));
+    type("tar cf b*.tar a*\r");                 // a new archive's name; the paths expand
+    CHECK(!strcmp(executed[2], "tar cf b*.tar a.tar"));
+}
+
+// §3.3: a relative match that reads as an option or a count gets ./ in front; sorted by name.
+TEST(glob_option_and_count_names_get_dot_slash) {
+    static const char *const card[] = {"/a", "/-r", "/10", "/-", "/sub/", "/sub/-x", NULL};
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    type("cat *\r");
+    CHECK(!strcmp(executed[0], "cat ./- ./-r ./10 a sub"));
+    type("cat /*\r");                           // absolute: already safe
+    CHECK(!strcmp(executed[1], "cat /- /-r /10 /a /sub"));
+    type("cat sub/*\r");                        // under a directory: already safe
+    CHECK(!strcmp(executed[2], "cat sub/-x"));
+    type("cat */\r");                           // a trailing '/': directories only
+    CHECK(!strcmp(executed[3], "cat sub/"));
+}
+
+// §3.4: no match passes the word on; the rest of the line runs. Mixed quoting refuses.
+TEST(glob_no_match_and_mixed_quotes) {
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    type("cat /a *.none /b\r");
+    CHECK(!strcmp(executed[0], "cat /a *.none /b"));
+    clear_out();
+    type("cat \"a*\"*\r");
+    CHECK_OUT("cat \"a*\"*\nmixes a quoted * or ? with a wildcard: a**\nsos> ");
+    type("cat 'a*'\r");                         // quoted only: text
+    CHECK(!strcmp(executed[1], "cat a*"));
+    CHECK_EQ(n_executed, 2);
+}
+
+// §3.1: never the text of grep, an option, a stage's words or a command without SHELL_GLOB; a
+// line with no pattern where one expands reads nothing.
+TEST(glob_only_where_a_path_is_expected) {
+    static const char *const card[] = {"/a1", "/-n", "/x.log", NULL};
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    type("cat /a\r");
+    type("echo a* ?\r");
+    type("cat /x | grep a*\r");
+    type("cat -* /x\r");
+    CHECK_EQ(stub_glob_fs_opens(), 0);
+    CHECK(!strcmp(executed[1], "echo a* ?"));
+    CHECK(!strcmp(executed[3], "cat -* /x"));
+    type("grep -n a* *.log\r");
+    CHECK(!strcmp(executed[4], FILEFORM_CAT " grep x.log"));
+}
+
+// §3.4, §6: a limit refuses the whole line; so does a card that can't be mounted.
+TEST(glob_limits_refuse_the_line) {
+    static char names[1100][64];
+    static const char *card[1101];
+    card[0] = "/big/";
+    for (int i = 1; i < 1100; i++) {
+        snprintf(names[i], sizeof(names[i]), "/big/%04d", i);
+        card[i] = names[i];
+    }
+    card[1100] = NULL;
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    type("cat /big/x*\r");                      // matches none, but reads all 1,099
+    CHECK_OUT("cat /big/x*\ntoo many names to read: /big/x* (1024 directory entries in a line "
+              "at most)\nsos> ");
+    clear_out();
+    type("cat /big/x*/y\r");                    // the message names the whole pattern
+    CHECK_OUT("cat /big/x*/y\ntoo many names to read: /big/x*/y (1024 directory entries in a "
+              "line at most)\nsos> ");
+    clear_out();
+    card[300] = NULL;                           // 299 names: past the words
+    type("cat /big/*\r");
+    CHECK_OUT("cat /big/*\ntoo many matches: /big/* (256 words in a line at most)\nsos> ");
+    clear_out();
+    card[256] = NULL;                           // 255 names: 256 words with cat, no more
+    type("cat /big/* a b c\r");
+    CHECK_OUT("cat /big/* a b c\ntoo many words once expanded (256 in a line at most)\nsos> ");
+    clear_out();
+    CHECK_EQ(n_executed, 0);
+    type("cat /big/*\r");
+    CHECK_EQ(n_executed, 1);
+    n_executed = 0;
+    clear_out();
+    for (int i = 1; i < 200; i++)               // 199 names of 46 bytes: past the bytes
+        snprintf(names[i], sizeof(names[i]), "/big/%040d", i);
+    card[200] = NULL;
+    type("cat /big/*\r");
+    CHECK_OUT("cat /big/*\ntoo many matches: /big/* (8 KB of names in a line at most)\nsos> ");
+    CHECK_EQ(n_executed, 0);
+    clear_out();
+    stub_glob_fs_fail(true);
+    type("cat *\r");
+    CHECK_OUT("cat *\nno card\nsos> ");
+    CHECK_EQ(n_executed, 0);
+    stub_glob_fs_fail(false);
+    clear_out();
+    glob_heap_left = 0;                         // no room at all: the first block
+    type("cat /big/*\r");
+    CHECK_OUT("cat /big/*\nnot enough free memory to expand the line's patterns\nsos> ");
+    clear_out();
+    glob_heap_left = 2000;                      // room to start, not to grow
+    type("cat /big/*\r");
+    CHECK_OUT("cat /big/*\nnot enough free memory to expand /big/*\nsos> ");
+    glob_heap_left = -1;
+    CHECK_EQ(n_executed, 0);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);      // nothing kept from a refused line
+}
+
+static void idle(int passes);
+
+// watch's line from several words (shell_args_line()): quoted again where typed quoted, so a
+// bare pattern is a pattern again at each run and a quoted one stays text; an expanded word
+// (here, as a SHELL_GLOB command gets it) is a name; outside a handler's start every word is
+// taken as quoted, and nothing keeps the line's words once it has ended.
+TEST(args_line_quotes_what_was_quoted) {
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    type("rejoin cat *.log '*.txt' a\\?b \"x y\" '' it\\'s \"a*\"*\r");
+    CHECK_OUT("rejoin cat *.log '*.txt' a\\?b \"x y\" '' it\\'s \"a*\"*\n"
+              "[cat *.log '*.txt' 'a?b' 'x y' '' 'it'\\''s' 'a**']\nsos> ");
+    clear_out();
+    type("rejoing *.log *.none\r");             // expanded names, and a pattern with no match
+    CHECK_OUT("rejoing *.log *.none\n[a.log B.log *.none]\nsos> ");
+    CHECK(sh.words == NULL);
+    type("cat /x > o*\r");                      // refused, and unknown: nothing left either
+    type("nosuch *\r");
+    CHECK(sh.words == NULL);
+    char a[] = "a*", b[] = "b";
+    char *v[] = {a, b, NULL};
+    char line[16];
+    CHECK(shell_args_line(&sh, 2, v, line, sizeof(line)) && !strcmp(line, "'a*' b"));
+    CHECK(!shell_args_line(&sh, 2, v, line, 4));
+}
+
+// §4.4: the block lives as long as the line's words: gone once a foreground line is done, kept
+// while a line sent to the background runs until the next line is typed, gone with the shell.
+TEST(glob_block_lives_with_the_line) {
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    type("cat *.log\r");
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    job_steps = 1000;
+    job_silent = 1000;
+    type("jobg *.log &\r");
+    CHECK(heap_tag_used(HEAP_EDIT) > 0);        // its words, while it runs
+    idle(3);
+    CHECK(heap_tag_used(HEAP_EDIT) > 0);
+    type("cat /a\r");                           // the next line: `line` is its now
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    type("jobg *.log\r");                       // a foreground job: kept while it runs
+    CHECK(heap_tag_used(HEAP_EDIT) > 0);
+    shell_end(&sh);
+    shell_forget(&sh);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    job_steps = job_silent = 0;
+}
+
+// §4.5: a directory that can't be read refuses the line, never a partial list or a pattern
+// passed on as if nothing matched.
+TEST(glob_read_errors_refuse_the_line) {
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    stub_glob_fs_bad("/logs/", -1);
+    type("cat /logs/*\r");
+    CHECK_OUT("cat /logs/*\ncan't read: disk error\nsos> ");
+    clear_out();
+    stub_glob_fs_bad("/logs/", 1);              // part way through
+    type("cat /logs/*\r");
+    CHECK_OUT("cat /logs/*\ncan't read: disk error\nsos> ");
+    CHECK_EQ(n_executed, 0);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// §4.5: what the walk makes FatFs read is counted: the entries, and each directory opened past
+// the first at a fixed price (16); a part without wildcards is read for, not stat()ed.
+TEST(glob_counts_what_the_walk_reads) {
+    static char names[600][16];
+    static const char *card[602];
+    int n = 0;
+    card[n++] = "/m/";
+    for (int d = 0; d < 50; d++) {
+        snprintf(names[n], sizeof(names[n]), "/m/d%02d/", d);
+        card[n] = names[n];
+        n++;
+        for (int f = 0; f < 10; f++) {
+            snprintf(names[n], sizeof(names[n]), "/m/d%02d/%c", d, f ? 'a' + f : 'x');
+            card[n] = names[n];
+            n++;
+        }
+    }
+    card[n] = NULL;
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    // 50 + 50 x (16 + 10) entries: past 1024, though only 550 are listed.
+    type("cat /m/*/x\r");
+    CHECK_OUT("cat /m/*/x\ntoo many names to read: /m/*/x (1024 directory entries in a line at "
+              "most)\nsos> ");
+    type("cat /m/d0*/x\r");                     // 50 + 10 x (16 + 10)
+    CHECK(!strncmp(executed[0], "cat /m/d00/x /m/d01/x", 21));
+    CHECK(strstr(executed[0], "/m/d09/x") != NULL);
+}
+
+// Partial paths don't count as words: 10 directories of 25 logs give 250 words, though the walk
+// holds 260 paths at its peak.
+TEST(glob_partial_paths_are_not_words) {
+    static char names[300][16];
+    static const char *card[300];
+    int n = 0;
+    for (int d = 0; d < 10; d++) {
+        snprintf(names[n], sizeof(names[n]), "/d%d/", d);
+        card[n] = names[n];
+        n++;
+        for (int f = 0; f < 25; f++) {
+            snprintf(names[n], sizeof(names[n]), "/d%d/%02d.log", d, f);
+            card[n] = names[n];
+            n++;
+        }
+    }
+    card[n] = NULL;
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    type("cat */*.log\r");
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strncmp(executed[0], "cat d0/00.log d0/01.log", 23));
+}
+
+// §5: a script's line and watch's line expand too; a refused script line fails the script.
+TEST(glob_in_script_and_capture_lines) {
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    ff_reset();
+    ff_put("/s", "cat *.log\ncat /x > *.log\nsay not-reached\n");
+    type("sh /s\r");
+    idle(10);
+    bool ran = false;
+    for (int i = 0; i < n_executed && i < 16; i++)
+        ran |= !strcmp(executed[i], "cat a.log B.log");
+    CHECK(ran);
+    CHECK(strstr(fake.out, "ambiguous redirect: *.log") != NULL);
+    CHECK(strstr(fake.out, "not-reached") == NULL);
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK_EQ(capture("head 1 *.log", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(text && memmem(text, len, "==> B.log <==", 13) != NULL);
+    heap_release(HEAP_EDIT, text);
+    CHECK_EQ(capture("cat > *.log", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && !strcmp(why, "ambiguous redirect: *.log"));
 }
 
 // #986 review: the job naming the files can end, its names freed, with grep holding a piece of a
@@ -7322,6 +7679,19 @@ TEST_MAIN(
     RUN(full_screen_job_gets_ctrl_z_and_shift_keys);
     RUN(filters_with_a_file_run_cat_through_them);
     RUN(filters_with_several_files_mark_each_file);
+    RUN(glob_expands_before_the_file_form);
+    RUN(glob_line_past_the_typed_word_limit_still_rewrites);
+    RUN(glob_words_that_name_one_file);
+    RUN(glob_option_and_count_names_get_dot_slash);
+    RUN(glob_no_match_and_mixed_quotes);
+    RUN(glob_only_where_a_path_is_expected);
+    RUN(glob_limits_refuse_the_line);
+    RUN(glob_in_script_and_capture_lines);
+    RUN(glob_block_lives_with_the_line);
+    RUN(glob_read_errors_refuse_the_line);
+    RUN(glob_counts_what_the_walk_reads);
+    RUN(glob_partial_paths_are_not_words);
+    RUN(args_line_quotes_what_was_quoted);
     RUN(grep_keeps_its_file_name_past_the_job);
     RUN(pipe_with_a_filter_lets_a_question_and_raw_mode_through);
     RUN(pipe_messages_from_outside_skip_the_filters);

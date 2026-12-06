@@ -22,6 +22,8 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "files/bigjob.h"
+#include "files/glob_fs.h"
+#include "shell/globexp.h"
 
 // --- pipelines: `<command> | grep x | more` (pipe.h) --------------------------------------------
 
@@ -32,6 +34,85 @@ static bool routed(const shell_t *sh);
 static void route_out(shell_t *sh, const char *buf, size_t len, bool msg);
 static void sub_enter(shell_t *sh, shell_sub_t *s);
 static void sub_leave(shell_t *sh, shell_sub_t *s);
+static unsigned cmd_flags(shell_t *sh, const char *name);
+
+// --- globbing: `cat *.log` (docs/design/globbing.md) -------------------------------------------
+
+static unsigned glob_what(void *ctx, const char *name, bool after_pipe) {
+    if (after_pipe && pipe_is_stage(name))
+        return GLOBEXP_STAGE;
+    return cmd_flags(ctx, name);
+}
+
+// The split line's patterns expanded (§4.3), before the file-form rewrite: `grep x *.log` must
+// reach it as `grep x a.log b.log`. NULL, or why the line can't run ("" when that was said
+// already); *argc is recounted. *block gets the expansion, for glob_release() once the line's
+// words are done with; it stays NULL for a line with no pattern where one expands, which reads
+// nothing and allocates nothing.
+static const char *line_expand(shell_t *sh, words_t *w, int *argc, void **block) {
+    *block = NULL;
+    unsigned char role[SHELL_WORDS_MAX];    // a split line has SHELL_WORDS_MAX words at most
+    globexp_roles(w, glob_what, sh, role);
+    if (!globexp_any(w, role))
+        return NULL;
+    const char *why;
+    glob_fs_t *fs = glob_fs_begin(sh, &why);
+    if (!fs)
+        return why;
+    why = globexp_run(w, role, fs, block);
+    glob_fs_end(fs);
+    for (*argc = 0; !why && *argc < w->n && w->v[*argc];)
+        ++*argc;
+    return why;
+}
+
+// argv[i]'s kind as typed: found by its pointer among the starting line's words (expanded words
+// are there too, plain), or, not found or outside a start, WORD_GLOB_QUOTED: taken as literal.
+static unsigned char arg_kind(const shell_t *sh, char **argv, int i) {
+    const words_t *w = sh->words;
+    for (int j = 0; w && j < w->n; j++)
+        if (w->v[j] && w->v[j] == argv[i])
+            return w->kind[j];
+    return WORD_PLAIN | WORD_GLOB_QUOTED;
+}
+
+bool shell_args_line(shell_t *sh, int argc, char **argv, char *out, size_t size) {
+    size_t n = 0;
+    for (int i = 0; i < argc; i++) {
+        const char *a = argv[i];
+        unsigned char k = arg_kind(sh, argv, i);
+        bool bare = (k & WORD_GLOB) && !(k & WORD_GLOB_QUOTED);     // its wildcards were bare
+        bool quote = !*a || strpbrk(a, " '\"\\|>") || (!bare && strpbrk(a, "*?"));
+        if (i && n + 1 < size)
+            out[n++] = ' ';
+        if (quote && n + 1 < size)
+            out[n++] = '\'';
+        for (const char *c = a; *c; c++) {
+            if (*c == '\'' && quote) {          // ' -> '\''
+                if (n + 4 >= size)
+                    return false;
+                memcpy(out + n, "'\\''", 4);
+                n += 4;
+            } else if (n + 1 < size) {
+                out[n++] = *c;
+            } else {
+                return false;
+            }
+        }
+        if (quote && n + 1 < size)
+            out[n++] = '\'';
+        if (n + 1 >= size)
+            return false;
+    }
+    out[n] = '\0';
+    return true;
+}
+
+static void glob_release(void **block) {
+    heap_release(HEAP_EDIT, *block);
+    *block = NULL;
+}
+
 #define WIDTH_FALLBACK  80      // columns assumed when the terminal's width isn't known
 #define WIDTH_ASK_AT    72      // the console asks for its width when a line reaches this
 #define WIDTH_WAIT      64      // main-loop passes (~5 ms each) the console waits for an answer
@@ -1029,18 +1110,28 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
         return "nothing to run";
     if (amp && w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))  // run_line() isn't asked: no
         return "a line ending in '&' can't be watched: it runs in the foreground";  // background
+    // Expanded at each run, as the files are then (globbing.md §5); kept until the capture ends.
+    glob_release(&sh->glob_capture);
+    why = line_expand(sh, &w, &argc, &sh->glob_capture);
+    if (why)
+        return *why ? why : "its patterns can't be expanded";
     // `watch head 5 <file>`, as on the line (#715, #986); after the '&' check, as run_line()
     // takes the '&' off first: else `grep x a &` would read '&' as a second file.
     fileform_rewrite(&w, &argc);
     why = shell_capture_refused(sh, &w);
-    if (why)
+    if (why) {
+        glob_release(&sh->glob_capture);
         return why;
+    }
     if (argc < w.n) {                       // its stages; a message goes to the terminal
-        if (!pipe_open(sh, p, &w, argc))
+        if (!pipe_open(sh, p, &w, argc)) {
+            glob_release(&sh->glob_capture);
             return "its stages don't parse";
+        }
         if (p->sink == PIPE_SINK_PAGER) {
             pipe_close(p);
             pipe_reset(p);
+            glob_release(&sh->glob_capture);
             return "'| more' can't be watched";
         }
     }
@@ -1048,6 +1139,7 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     if (!p->buf) {
         pipe_close(p);
         pipe_reset(p);
+        glob_release(&sh->glob_capture);
         return "not enough free memory for its output";
     }
     p->cap = cap;
@@ -1062,8 +1154,11 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     sh->job = NULL;
     sh->job_arg = NULL;
     sh->key = NULL;
+    const words_t *outer = sh->words;
+    sh->words = &w;
     if (!shell_execute(sh, argc, w.v))
         shell_printf(sh, "%s: unknown command (try 'help')\n", w.v[0]);
+    sh->words = outer;
     shell_job_fn inner = sh->job;
     void *inner_arg = sh->job_arg;
     bool raw = sh->key != NULL;
@@ -1078,6 +1173,7 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
         if (sh->answer)
             capture_unask(sh);
         pipe_drop(sh);
+        glob_release(&sh->glob_capture);
         return why;
     }
     p->capturing = false;
@@ -1110,6 +1206,7 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
     p->capturing = false;
     if (cancel) {
         pipe_drop(sh);
+        glob_release(&sh->glob_capture);
         return SHELL_CAPTURE_GONE;
     }
     if (sh->answer) {                       // it asks: end it, and the question with it
@@ -1117,11 +1214,13 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
             step(sh, arg, true);
         capture_unask(sh);
         pipe_drop(sh);
+        glob_release(&sh->glob_capture);
         *why = "it asks a question";
         return SHELL_CAPTURE_GONE;
     }
     if (more)
         return SHELL_CAPTURE_MORE;
+    glob_release(&sh->glob_capture);        // the command has ended: its words are done with
     p->capturing = true;                    // what the filters hold (tail, wc) is the command's
     pipe_end(p);
     p->capturing = false;
@@ -1408,6 +1507,7 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line);
 static bool run_words(shell_t *sh, words_t *w, int argc);
 
 static void run_line(shell_t *sh, char *cmd) {
+    glob_release(&sh->glob_line);           // the last line's words: `line` is the new one's
     // Leading spaces, and zero-width characters (a mark typed after a space): the history keeps
     // the line editor's rule that a line never starts with one (#495).
     for (;;) {
@@ -1459,8 +1559,11 @@ static void run_line(shell_t *sh, char *cmd) {
     int argc = 0;                           // the command: the words before the first operator
     while (!why && argc < w.n && w.v[argc])
         argc++;
+    if (!why)
+        why = line_expand(sh, &w, &argc, &sh->glob_line);
     if (why) {                              // nothing runs
-        shell_printf(sh, "%s\n", why);
+        if (*why)
+            shell_printf(sh, "%s\n", why);
         return;
     }
     fileform_rewrite(&w, &argc);            // `head 5 <file>`: `cat <file> | head 5` (#715)
@@ -1475,13 +1578,27 @@ static void run_line(shell_t *sh, char *cmd) {
     } else {
         sh->owner = 0;                      // a new line: a new owner (shell_job_owner())
         run_words(sh, &w, argc);
+        if (!sh->job && !sh->chain)         // nothing runs on: its words are done with
+            glob_release(&sh->glob_line);
     }
 }
 
 // The split line's command (w->v[0 .. argc)) and what follows it: stages, a redirect, more
 // commands. False when nothing ran (an unknown command, a stage that doesn't parse, a chain
 // refused before it started), after saying why.
+static bool run_words_in(shell_t *sh, words_t *w, int argc);
+
+// The words are known to shell_args_line() while the handlers start, and only then: put back
+// as they were after (a handler may run a line of its own, as watch's capture does).
 static bool run_words(shell_t *sh, words_t *w, int argc) {
+    const words_t *outer = sh->words;
+    sh->words = w;
+    bool ran = run_words_in(sh, w, argc);
+    sh->words = outer;
+    return ran;
+}
+
+static bool run_words_in(shell_t *sh, words_t *w, int argc) {
     if (argc == w->n) {                     // no stages
         if (shell_execute(sh, argc, w->v))
             return true;
@@ -1523,6 +1640,8 @@ static void shells_add(shell_t *sh) {
 }
 
 void shell_forget(shell_t *sh) {
+    glob_release(&sh->glob_line);
+    glob_release(&sh->glob_capture);
     for (int i = 0; i < SHELL_MAX_SHELLS; i++)
         if (shells[i] == sh)
             shells[i] = NULL;
@@ -1539,6 +1658,8 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     shells_add(sh);
     sh->io = io;
     sh->ctx = ctx;
+    sh->glob_line = sh->glob_capture = NULL;    // a new session (shell_forget() released any)
+    sh->words = NULL;
     lineedit_wipe(&sh->le);
     pend_drop(sh);
     shown_forget(sh);
@@ -2832,11 +2953,16 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
     while (!why && argc < w.n && w.v[argc])
         argc++;
     bool ran = false;
-    if (!why)
-        fileform_rewrite(&w, &argc);
-    if (why)                            // can't be: the line was checked
-        shell_eprintf(sh, "%s\n", why);
-    else if (!argc)
+    s->glob = NULL;                     // the last line's was released as it ended
+    if (!why) {
+        why = line_expand(sh, &w, &argc, &s->glob);
+        if (!why)
+            fileform_rewrite(&w, &argc);
+    }
+    if (why) {                          // a pattern's limit (the split's can't be: checked)
+        if (*why)                       // "": the mount said why
+            shell_eprintf(sh, "%s\n", why);
+    } else if (!argc)
         shell_eprintf(sh, "no command before the first | or >\n");
     else
         ran = run_words(sh, &w, argc);
@@ -2844,6 +2970,8 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
         sh->job_failed = true;
     shell_sub_result_t r = sub_settle(sh, true);
     sub_leave(sh, s);
+    if (r != SHELL_SUB_RUNS)
+        glob_release(&s->glob);
     return r;
 }
 
@@ -2874,6 +3002,8 @@ shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel) {
         r = sub_settle(sh, more);
     }
     sub_leave(sh, s);
+    if (r != SHELL_SUB_RUNS)
+        glob_release(&s->glob);
     return r;
 }
 
