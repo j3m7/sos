@@ -563,6 +563,7 @@ adds a `held:` line.
 | `mem release` | Frees all of it. |
 | `mem largest` | The largest free block as `mem` reads it from malloc's lists (`heap_largest_free()`, #687) and how long that took, beside the largest block a search with real `malloc` calls finds. The first must never be more than the second. |
 | `mem release first [<seconds>]` | Frees the block held first, now or that many seconds later: memory comes back while a command waits for an answer (the console can't take `mem release` then). |
+| `mem stack reset` | Not about the heap: paints core 0's unused stack again, as at boot, so `mem`'s `stack:` peak counts from now (#918: one peak per scenario, without a reboot). Prints the peak before. |
 
 Each prints what it holds, the bytes left unallocated and the largest block that still fits
 (found by trying allocations). Sizes may have a fraction (`7.5`). The commands work on the
