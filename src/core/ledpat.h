@@ -39,7 +39,7 @@ typedef enum {
 // What the pattern is picked from.
 typedef struct {
     bool card_ok;               // a card is mounted
-    bool net_ok;                // associated, with an address (true in a build without NET)
+    bool net_ok;                // associated, with an address
     bool clock_ok;              // the clock is set and nothing asks for it to be checked
     bool lua_running;           // a Lua script is running on core 1
 } ledpat_state_t;

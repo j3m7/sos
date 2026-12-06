@@ -28,7 +28,7 @@
 #define HISTORY_VERSION 1
 #define HISTORY_CARRY_BOOTS 16          // boot records copied back when the sector is erased
 #define HISTORY_NONE    0xffffffffu     // an uptime or a time not known
-#define HISTORY_RTC_BY_HAND 1u          // an RTC record's uptime_s: set by `time set`, not a sync
+#define HISTORY_RTC_BY_HAND 1u          // an RTC record's uptime_s: set by `timectl set`, not a sync
 
 typedef enum {
     HISTORY_KIND_BOOT = 1,
@@ -42,7 +42,7 @@ typedef enum {
 
 // One record. Bytes on flash: 0 kind (0xff free); 1 reason (boot: resetwhy_t) or the RTC
 // calibration's steps (int8); 2-3 the boot number (wraps); 4-7 the uptime before the reset, s
-// (RTC: 0, or HISTORY_RTC_BY_HAND for `time set`; NTS: 0);
+// (RTC: 0, or HISTORY_RTC_BY_HAND for `timectl set`; NTS: 0);
 // 8-11 the wall time (boot: at boot; RTC: what was written to it), Unix s; 12 extra (boot: the
 // glitch detectors fired; RTC: the crystal load in force, RTC_LOAD_* in tenths of a pF, 0 in the
 // records of firmware before #275, which wrote 0 there and never read it); 13 0xff, programmed to
@@ -140,7 +140,7 @@ const uint8_t *history_sector(void);
 int history_rtc_begin(uint32_t t, int cal_steps, uint8_t load);
 void history_rtc_done(int slot);
 
-// `time set` wrote `t` into the RTC: an RTC record marked HISTORY_RTC_BY_HAND and never
+// `timectl set` wrote `t` into the RTC: an RTC record marked HISTORY_RTC_BY_HAND and never
 // confirmed, so it ends the drift baseline (a time typed by hand measures nothing).
 void history_rtc_by_hand(uint32_t t, int cal_steps, uint8_t load);
 

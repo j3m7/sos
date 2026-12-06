@@ -10,7 +10,6 @@
 #
 #   PICO_BOARD                      family  name (`version`)
 #   pico2_w                         pico2   Pico 2 W
-#   pico2                           pico2   Pico 2
 #   pimoroni_pico_plus2_w_rp2350    plus2   Pico Plus 2 W
 #
 # Included after pico_sdk_init(), next to features.cmake.
@@ -18,15 +17,12 @@
 if (PICO_BOARD STREQUAL "pico2_w")
     set(SOS_BOARD_FAMILY pico2)
     set(SOS_BOARD_NAME "Pico 2 W")
-elseif (PICO_BOARD STREQUAL "pico2")
-    set(SOS_BOARD_FAMILY pico2)
-    set(SOS_BOARD_NAME "Pico 2")
 elseif (PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
     set(SOS_BOARD_FAMILY plus2)
     set(SOS_BOARD_NAME "Pico Plus 2 W")
 else()
     message(FATAL_ERROR "PICO_BOARD=${PICO_BOARD}: SOS doesn't support this board. It builds for "
-        "pico2_w, pico2 and pimoroni_pico_plus2_w_rp2350 (cmake/board.cmake, "
+        "pico2_w and pimoroni_pico_plus2_w_rp2350 (cmake/board.cmake, "
         "docs/design/board-plus2w.md §3.1)")
 endif()
 message(STATUS "SOS board: ${SOS_BOARD_NAME} (PICO_BOARD=${PICO_BOARD}, family ${SOS_BOARD_FAMILY})")

@@ -79,13 +79,13 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.sd.info()` | what `sd info` shows: `{mounted=, card=, card_bytes=, encrypted=, fs=, total=, free=, cluster=}` (bytes; `mounted` false and nothing else without a card). Once a card has started since boot, also `errors = {failed_reads=, failed_writes=, crc=, cmd=, write=, timeouts=}` since its last start (what the `sd-bus` health check judges) and `spi_khz`. |
 | `sos.time()`, `sos.uptime()` | seconds since 1970 (UTC), seconds since boot |
 | `sos.date([format [, t]])`, `sos.time(table)` | dates, as Lua's `os.date` and `os.time` but in UTC (see [Dates and the clock](#dates-and-the-clock)) |
-| `sos.localdate([format [, t]])`, `sos.localtime(table)`, `sos.zone()` | the same in the board's time zone (`time zone`), and that zone's name and rule (the same section) |
+| `sos.localdate([format [, t]])`, `sos.localtime(table)`, `sos.zone()` | the same in the board's time zone (`timectl zone`), and that zone's name and rule (the same section) |
 | `sos.clock()` | the clock's state: set or not, the last sync, the RTC (the same section) |
-| `sos.clock_sync()` | start an NTS sync, as `time sync` does: `true`, or `nil` and why (one is already running, or a script started one less than 5 minutes ago). `sos.clock()` shows the result |
-| `sos.who()` | who is logged in, as `who` lists them: `{ {slot=, name=, from=, seconds=, chat=}, ... }`. Only in images built with CHAT, which needs SSH |
+| `sos.clock_sync()` | start an NTS sync, as `timectl sync` does: `true`, or `nil` and why (one is already running, or a script started one less than 5 minutes ago). `sos.clock()` shows the result |
+| `sos.who()` | who is logged in, as `who` lists them: `{ {slot=, name=, from=, seconds=, chat=}, ... }`. Only in images built with CHAT |
 | `sos.ssh.status()` | what `ssh` shows (`detached` is the number of detached shells, see `attach`): `{running=, key_type=, fingerprint=, max_sessions=, logins=, refused_busy=, refused_penalty=, dropped_stale=, detached=, sessions = { {slot=, login=, address=, state=, sftp=, seconds=}, ... }}` |
 | `sos.tls.roots()` | the roots TLS trusts, as `tls roots` shows them: `{builtin = {names...}, file = {path=, state=, used=, count=, why=}}` |
-| `sos.wall(msg)` | send `msg` to every shell, with the script's path as the sender; returns how many (0 if nobody is logged in), or `nil` and why: other shells haven't read the last 16 messages yet (try again shortly), or more than 10 a second (the limit `sos.log` shares). Only in images built with CHAT, which needs SSH |
+| `sos.wall(msg)` | send `msg` to every shell, with the script's path as the sender; returns how many (0 if nobody is logged in), or `nil` and why: other shells haven't read the last 16 messages yet (try again shortly), not enough free memory for the messages (about 6 KB, taken while chat is in use), or more than 10 a second (the limit `sos.log` shares). Only in images built with CHAT |
 | `sos.stdin.read([n])` | after a `\|` (`<command> \| lua <file>`): up to `n` bytes (1 to 4096, 4096 by default) of what the command before wrote, as soon as there are any; `nil` at the end, and at once when nothing is piped in or the script runs in the background; `nil, "input failed"` when the command before failed or was stopped (#336) |
 | `sos.stdin.lines()` | an iterator over the lines piped in, each without its `"\n"` (a `"\r"` before it is kept); a last line without `"\n"` counts. A failed input raises `input failed` as an error, so a loop never ends as if the data were complete |
 | `sos.random(n)` | `n` random bytes (up to 128 KB, a script's memory) from the chip's random number generator, through wolfCrypt's DRBG on core 0 |
@@ -256,7 +256,7 @@ print(next3 - now)
 ### Local time
 
 `sos.localdate([format [, t]])` and `sos.localtime(table)` are `sos.date` and `sos.time(table)`
-in the board's time zone, the one `time zone` sets (see
+in the board's time zone, the one `timectl zone` sets (see
 [Time zones](time.md#time-zones)). Without a zone they are the same as the UTC ones.
 
 - `sos.localdate`'s fields are local time; `%Z` is the zone's abbreviation (`CET`), `%z` its
@@ -270,7 +270,7 @@ in the board's time zone, the one `time zone` sets (see
 - `sos.zone()` returns the zone's name and POSIX rule (`"Europe/Madrid"`,
   `"CET-1CEST,M3.5.0,M10.5.0/3"`), or `"UTC"` and `nil` when none is set.
 
-A script uses the zone the board had when it started: changing it with `time zone` while the
+A script uses the zone the board had when it started: changing it with `timectl zone` while the
 script runs changes nothing for that script.
 
 ```lua
@@ -283,15 +283,15 @@ if t <= now then t = sos.localtime{year = d.year, month = d.month, day = d.day +
 print(t - now)
 ```
 
-`sos.clock()` returns what `time` shows:
+`sos.clock()` returns what `timectl` shows:
 
 | Field | |
 |---|---|
 | `set` | whether the clock has a time |
-| `source` | where it came from: `"nts"` (authenticated, the only verified one), `"sntp"`, `"rtc"` (the battery-backed clock at boot), `"console"` (`time set`), or `nil` |
+| `source` | where it came from: `"nts"` (authenticated, the only verified one), `"sntp"`, `"rtc"` (the battery-backed clock at boot), `"console"` (`timectl set`), or `nil` |
 | `time` | seconds since 1970, when set |
 | `server`, `server_default` | the NTS server, and whether it's the build's default |
-| `auto_hours` | how often it syncs (`time auto`), 0 for never |
+| `auto_hours` | how often it syncs (`timectl auto`), 0 for never |
 | `syncing`, `syncing_sntp` | the server of a sync running now, and whether it's plain SNTP |
 | `last_sync` | `{ago=, step_ms=, delay_ms=}`: seconds since the last sync, how far it moved the clock (`nil` if it set an unset clock) and its round trip (NTS) |
 | `last_failure` | `{ago=, why=, retry_in=}` after a failed sync |

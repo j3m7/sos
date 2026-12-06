@@ -22,7 +22,7 @@ fi
 
 scripts=()
 while IFS= read -r -d '' f; do
-    [[ -f $f ]] && head -n1 "$f" | grep -qE '^#!.*(/|env )(ba)?sh\b' && scripts+=("$f")
+    [[ -f $f ]] && grep -qE '^#!.*(/|env )(ba)?sh\b' < <(head -n1 "$f") && scripts+=("$f")
 done < <(if git rev-parse --git-dir >/dev/null 2>&1; then git ls-files -z; else find . -type f -print0; fi)
 
 [[ ${#scripts[@]} -eq 0 ]] && exit 0

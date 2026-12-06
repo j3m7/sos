@@ -110,7 +110,7 @@ find "$t" -exec touch -h -d '2026-03-04 05:06:07 UTC' {} +
 
 gnutar=(tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='2026-03-04 05:06:07 UTC'
         -C "$t")
-if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+if grep -q 'GNU tar' < <(tar --version 2>/dev/null); then
     "${gnutar[@]}" --format=ustar -cf "$tout/ustar.tar" dir
     "${gnutar[@]}" --format=gnu -cf "$tout/gnu.tar" dir long
     "${gnutar[@]}" --format=pax --pax-option=delete=atime,delete=ctime -cf "$tout/pax.tar" dir long

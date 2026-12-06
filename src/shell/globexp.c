@@ -23,12 +23,13 @@ static bool tar_has_f(const char *mode) {
     return strchr(mode, 'f') != NULL;
 }
 
-// The arguments [s + 1, e) of a SHELL_GLOB command named w->v[s].
-static void command_roles(const words_t *w, int s, int e, unsigned char *role) {
+// The arguments [s + 1, e) of a SHELL_GLOB command named w->v[s], with table flags f.
+static void command_roles(const words_t *w, int s, int e, unsigned f, unsigned char *role) {
     const char *name = w->v[s];
     bool tar = !strcmp(name, "tar");
     int text = !strcmp(name, "grep") ? s + fileform_grep_text(e - s, &w->v[s]) : -1;
     int archive = tar && s + 1 < e && tar_has_f(w->v[s + 1]) ? s + 2 : -1;
+    int last = -1;                          // the last path word
     for (int j = s + 1; j < e; j++) {
         if (j == text || (tar && j == s + 1))
             continue;                       // grep's text, tar's mode word
@@ -38,7 +39,12 @@ static void command_roles(const words_t *w, int s, int e, unsigned char *role) {
             continue;
         }
         role[j] = j == archive ? GLOB_ROLE_ARCHIVE : GLOB_ROLE_MANY;
+        last = j;
     }
+    // cp's and mv's destination, even as the only path word: `cp *.txt` with two matches would
+    // otherwise copy one over the other.
+    if ((f & SHELL_GLOB_DEST) && last >= 0)
+        role[last] = GLOB_ROLE_DEST;
 }
 
 void globexp_roles(const words_t *w, globexp_what_fn what, void *ctx, unsigned char *role) {
@@ -63,7 +69,7 @@ void globexp_roles(const words_t *w, globexp_what_fn what, void *ctx, unsigned c
                         role[j] = GLOB_ROLE_REDIRECT;
                 }
             } else if (f & SHELL_GLOB) {
-                command_roles(w, i, e, role);
+                command_roles(w, i, e, f, role);
             }
         }
         if (e >= w->n)
@@ -332,8 +338,10 @@ static bool expand(run_t *r, char *pat, int first) {
 }
 
 static const char *noun(unsigned char role) {
-    return role == GLOB_ROLE_ARCHIVE ? "archive" : role == GLOB_ROLE_DIRECTORY ? "directory"
-                                                                                : "redirect";
+    return role == GLOB_ROLE_ARCHIVE     ? "archive"
+           : role == GLOB_ROLE_DIRECTORY ? "directory"
+           : role == GLOB_ROLE_DEST      ? "destination"
+                                         : "redirect";
 }
 
 const char *globexp_run(words_t *w, const unsigned char *role, glob_fs_t *fs, void **block) {

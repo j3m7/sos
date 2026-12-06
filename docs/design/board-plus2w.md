@@ -127,17 +127,17 @@ knows the boards SOS supports and refuses any other `PICO_BOARD` at configure ti
 
 | `PICO_BOARD` | Family |
 |---|---|
-| `pico2_w`, `pico2` | `pico2` |
+| `pico2_w` | `pico2` |
 | `pimoroni_pico_plus2_w_rp2350` | `plus2` |
 
 It defines `SOS_BOARD_PLUS2` (0 or 1) on every source of the target, tested with `#if` as the
 features are (build-features.md decision 4). This is not a feature: there is no
-`SOS_FEATURE_PLUS2` (§4.8 there). The family decides the pin table and the sensor reads. Phase 1 adds no
-SD-slot column: that comes with §5.4, if the small switch is chosen.
+`SOS_FEATURE_PLUS2` (§4.8 there). The family decides the pin table and the sensor reads. Phase 1
+adds no SD-slot column: that comes with §5.4, if the small switch is chosen.
 
-The plain Pimoroni Pico Plus 2 (no W, `pimoroni_pico_plus2_rp2350`) would be the same family
-with NET off, as the plain Pico 2 is to the Pico 2 W. It is left out of the table until someone
-has one.
+Since build-targets phase 3 (build-targets.md §7) the network is always built, so every board has
+the Wi-Fi chip: the plain Pico 2 left the table then, and the plain Pimoroni Pico Plus 2 (no W)
+isn't a candidate.
 
 ### 3.2 Pins
 

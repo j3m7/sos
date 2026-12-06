@@ -58,9 +58,16 @@ runs:
           sleep 30
         done
         # archlinux:latest moves: the versions in every run's log, so that a sudden red can be
-        # traced to an image change.
+        # traced to an image change. One line, outside any group, so a changed version shows
+        # without opening anything (clang-tidy and clang-format come with clang); the group
+        # below has the rest.
+        tools=(shellcheck clang gcc python cmake)
+        if [[ "${{ inputs.firmware }}" == true ]]; then
+          tools+=(arm-none-eabi-gcc)
+        fi
+        echo "tool versions: $(pacman -Q "${tools[@]}" 2>/dev/null | tr '\n' ' ')"
         echo "::group::tool versions"
-        pacman -Q gcc clang cmake ninja ccache openssl shellcheck just 2>/dev/null
+        pacman -Q gcc clang cmake ninja ccache openssl shellcheck just python 2>/dev/null
         if [[ "${{ inputs.firmware }}" == true ]]; then
           pacman -Q arm-none-eabi-gcc arm-none-eabi-newlib
         fi

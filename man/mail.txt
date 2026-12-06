@@ -235,7 +235,7 @@ ERRORS
     password, or IMAP turned off in the account's settings. A certificate
     the board can't check names the root to add with 'tls roots add'.
     Before the clock is set, logins are refused ("the clock isn't set...",
-    run 'time sync'): the server's certificate dates can't be checked
+    run 'timectl sync'): the server's certificate dates can't be checked
     without it, and an app password isn't sent until they can. A login has
     60 s to finish. Only one mail command runs at a time on the board.
 

@@ -100,9 +100,9 @@ TEST(rule_parsed_only_when_it_changes) {
     CHECK_STR(show(t, TZSHOW_TIME), "13:00 CET");
     const tzrule_t *r = tzshow_rule();
     CHECK(!strcmp(r->std, "CET"));
-    snprintf(text, sizeof(text), "EST5EDT,M3.2.0,M11.1.0"); // changed in place (`time zone`)
+    snprintf(text, sizeof(text), "EST5EDT,M3.2.0,M11.1.0"); // changed in place (`timectl zone`)
     CHECK_STR(show(t, TZSHOW_TIME), "07:00 EST");
-    text[0] = '\0';                                         // `time zone utc`
+    text[0] = '\0';                                         // `timectl zone utc`
     CHECK_STR(show(t, TZSHOW_TIME), "12:00 UTC");
     snprintf(text, sizeof(text), "not a rule");             // falls back to UTC, named UTC
     CHECK_STR(show(t, TZSHOW_TIME), "12:00 UTC");

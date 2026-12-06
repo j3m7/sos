@@ -20,8 +20,8 @@
 #   open        = yes       # instead of keys: takes any image, nothing checked
 #   host        = sos2      # its SSH address, for the board scripts (tools/board/boardio.py);
 #                           #   needed when the file lists several boards (default: sos)
-#   board       = pico2_w   # its PICO_BOARD (cmake/board.cmake): pico2_w (the default), pico2
-#                           #   or pimoroni_pico_plus2_w_rp2350. An image built for another
+#   board       = pico2_w   # its PICO_BOARD (cmake/board.cmake): pico2_w (the default) or
+#                           #   pimoroni_pico_plus2_w_rp2350. An image built for another
 #                           #   board is refused, and provision.sh takes the flash size from it
 #
 # No file: no key check, no lock, no floor; a fresh clone needs nothing. With a file, every
@@ -123,7 +123,7 @@ boards_load() {
             board_host[$s]=$v ;;
         board)
             board_flash_bytes "$v" >/dev/null ||
-                boards_bad $n "board: pico2_w, pico2 or pimoroni_pico_plus2_w_rp2350 (cmake/board.cmake)"
+                boards_bad $n "board: pico2_w or pimoroni_pico_plus2_w_rp2350 (cmake/board.cmake)"
             board_type[$s]=$v ;;
         *) boards_bad $n "unknown field '$k' (name, shared, min-image, development, key, open, host, board)" ;;
         esac
@@ -145,7 +145,7 @@ boards_present() { boards_load; [[ -e $boards_conf ]]; }
 # for a type that isn't one.
 board_flash_bytes() {
     case $1 in
-    pico2_w | pico2) echo $((4 * 1024 * 1024)) ;;
+    pico2_w) echo $((4 * 1024 * 1024)) ;;
     pimoroni_pico_plus2_w_rp2350) echo $((16 * 1024 * 1024)) ;;
     *) return 1 ;;
     esac
