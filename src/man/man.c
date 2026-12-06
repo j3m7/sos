@@ -690,7 +690,8 @@ static void skip(shell_t *sh, install_job_t *j, const tar_entry_t *e, const char
 static void entry_start(shell_t *sh, install_job_t *j) {
     unpack_t *u = j->u;
     const tar_entry_t *e = &u->tar.entry;
-    char topic[MAN_TOPIC_MAX + 1], kind[24];
+    char topic[MAN_TOPIC_MAX + 1] = "";     // filled by page_entry() when it returns NULL
+    char kind[24];
     u->page = false;
     const char *why = page_entry(u, e, topic, sizeof(topic), kind, sizeof(kind));
     if (why) {
