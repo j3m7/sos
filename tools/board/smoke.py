@@ -7,7 +7,7 @@
 # /smoke, and prints PASS or FAIL for each, with the image's commit, the glitch detector's reset
 # count and any health WARN. About 90 s with every module. docs/development.md, "Board smoke run".
 #
-#   SOS_CONSOLE_PASSWORD=... tools/board/smoke.py --who NAME [--host sos] [--port PATH]
+#   SOS_CONSOLE_PASSWORD=... tools/board/smoke.py --who NAME [--board B] [--host sos] [--port PATH]
 #   tools/board/smoke.py --who NAME --no-console        (SSH only: no password needed)
 #   tools/board/smoke.py --who NAME --only pipes,lua    (only those modules; `core` names the
 #                                                        built-in steps)
@@ -388,7 +388,8 @@ def main():
     ap.add_argument("--who", help="your name in the board slot (tools/board/lock.sh)")
     ap.add_argument("--board", help="the board's name in boards.conf (default: its one shared "
                     "board)")
-    ap.add_argument("--host", default="sos", help="the board's SSH address (default sos)")
+    ap.add_argument("--host", help="the board's SSH address (default: its `host` in boards.conf, "
+                    "else sos when the file lists at most one board)")
     ap.add_argument("--user", default=None, help="SSH user (default: ssh's own choice)")
     ap.add_argument("--port", help="the console's serial port (default: the board's, by its "
                     "serial in boards.conf)")
@@ -418,11 +419,10 @@ def main():
             for step_name, _ in mod.STEPS:
                 print(f"  ssh      {step_name}")
         return 0
-    board, why = boardio.pick_board(args.board)
+    board, args.host, why = boardio.pick_target(args.board, args.host)
     if why:
         print(f"smoke: {why}", file=sys.stderr)
         return 2
-    board = board or {"name": "the board", "shared": False, "min_image": ""}
     args.port = args.port or boardio.console_port(board)
     if board["shared"]:
         if not args.who:

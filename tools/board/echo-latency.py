@@ -9,12 +9,13 @@
 # chip's own counters (`wifi stats chip`), read before and after over a separate `ssh -T`
 # session, the chip's deltas by name. Optionally a ping at typing pace first.
 #
-#   tools/board/echo-latency.py [--host sos] [--count 200] [--runs 1] [--ping 1000]
+#   tools/board/echo-latency.py [--board B] [--host sos] [--count 200] [--runs 1] [--ping 1000]
 #                               [--ssh-opt ObscureKeystrokeTiming=no] [--json out.json]
 #
 # Read-only: it changes nothing on the board (the typed characters are erased with Ctrl-U, never
 # run). A shared board's slot should be yours (tools/board/lock.sh) so others' traffic doesn't
-# mix in. Exits 0 when it measured, 2 when it couldn't.
+# mix in. The board is --board, or boards.conf's one shared board; its SSH address is its `host`
+# there (tools/board/boardio.py pick_target()). Exits 0 when it measured, 2 when it couldn't.
 
 import argparse
 import json
@@ -26,6 +27,9 @@ import select
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import boardio  # noqa: E402
 
 # The chip's counters (`wifi stats chip`, version 10): Broadcom/Infineon's wl_cnt_t v10
 # (wl_cnt_ver_ten_t in Infineon's whd_wlioctl.h, NFIFO 6), numbered as the board prints them: 0
@@ -206,7 +210,10 @@ def fmt_pct(p):
 def main():
     ap = argparse.ArgumentParser(description="SSH keystroke echo latency and packet loss "
                                              "on a board (#750)")
-    ap.add_argument("--host", default="sos")
+    ap.add_argument("--board", help="the board's name in boards.conf (default: its one shared "
+                    "board)")
+    ap.add_argument("--host", help="the board's SSH address (default: its `host` in boards.conf, "
+                    "else sos when the file lists at most one board)")
     ap.add_argument("--count", type=int, default=200, help="characters typed per run")
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--ping", type=int, default=0, help="first, a ping of N at 0.15 s")
@@ -215,6 +222,9 @@ def main():
                          "ObscureKeystrokeTiming=no")
     ap.add_argument("--json", help="write every figure, raw outputs included, to this file")
     a = ap.parse_args()
+    _, a.host, why = boardio.pick_target(a.board, a.host)
+    if why:
+        die(why)
 
     result = {"host": a.host, "ssh_opts": a.ssh_opt, "runs": []}
     ver = board_lines(a.host, ["version"])

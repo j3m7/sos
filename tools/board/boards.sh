@@ -18,6 +18,8 @@
 #   key         = <hash>    # an accepted key: the SHA-256 `bootkey` prints, 64 hex digits;
 #   key         = <hash>    #   one line per key
 #   open        = yes       # instead of keys: takes any image, nothing checked
+#   host        = sos2      # its SSH address, for the board scripts (tools/board/boardio.py);
+#                           #   needed when the file lists several boards (default: sos)
 #
 # No file: no key check, no lock, no floor; a fresh clone needs nothing. With a file, every
 # board flashed must have a section, and its keys (or `open`) say what it accepts.
@@ -42,7 +44,8 @@
 #                                   ($board_took=1: the caller releases it with board_release)
 #
 # As a command:
-#   tools/board/boards.sh list             serial, name, shared, development, min-image (tabs)
+#   tools/board/boards.sh list             serial, name, shared, development, min-image, host
+#                                          (tabs)
 #   tools/board/boards.sh default          the name of the one shared board; exit 3 if not one
 #   tools/board/boards.sh serial <name>    a board's serial by name (or serial); exit 3 if unlisted
 #
@@ -58,6 +61,7 @@
 boards_conf=${SOS_BOARDS_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/sos/boards.conf}
 boards_serials=()
 declare -A board_name=() board_shared=() board_dev=() board_min=() board_keys=() board_open=()
+declare -A board_host=()
 boards_loaded='' board_serial='' board_took=''
 
 # A mistake in the file: nothing in it is trusted.
@@ -82,7 +86,7 @@ boards_load() {
             [[ -z ${board_name[$s]+x} ]] || boards_bad $n "board $s has a second section"
             boards_serials+=("$s")
             board_name[$s]=$s board_shared[$s]=no board_dev[$s]=no board_min[$s]=''
-            board_keys[$s]='' board_open[$s]=no
+            board_keys[$s]='' board_open[$s]=no board_host[$s]=''
             continue
         fi
         [[ $line =~ ^[[:space:]]*([a-z-]+)[[:space:]]*=[[:space:]]*([^[:space:]]+)[[:space:]]*$ ]] ||
@@ -106,7 +110,11 @@ boards_load() {
         key)
             [[ $v =~ ^[0-9a-fA-F]{64}$ ]] || boards_bad $n "key: a key hash, 64 hex digits"
             board_keys[$s]+="${v,,} " ;;
-        *) boards_bad $n "unknown field '$k' (name, shared, min-image, development, key, open)" ;;
+        host)
+            [[ $v =~ ^[A-Za-z0-9._@:-]+$ ]] ||
+                boards_bad $n "host: an SSH address (host, user@host or an IP address)"
+            board_host[$s]=$v ;;
+        *) boards_bad $n "unknown field '$k' (name, shared, min-image, development, key, open, host)" ;;
         esac
     done < "$boards_conf"
     for s in "${boards_serials[@]}"; do
@@ -384,8 +392,8 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     case ${1:-} in
     list)
         for s in "${boards_serials[@]}"; do
-            printf '%s\t%s\t%s\t%s\t%s\n' "$s" "${board_name[$s]}" "${board_shared[$s]}" \
-                "${board_dev[$s]}" "${board_min[$s]}"
+            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "${board_name[$s]}" "${board_shared[$s]}" \
+                "${board_dev[$s]}" "${board_min[$s]}" "${board_host[$s]}"
         done ;;
     default)
         shared=()
@@ -398,7 +406,8 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
         [[ -n ${2:-} ]] || { echo "usage: $0 serial <name>" >&2; exit 2; }
         boards_find "$2" || exit 3 ;;
     *)
-        sed -n '38,41p' "$0" | sed 's/^# \{0,1\}//' >&2
+        sed -n '/^#   tools\/board\/boards.sh list/,/^#   tools\/board\/boards.sh serial/p' "$0" |
+            sed 's/^# \{0,1\}//' >&2
         exit 2 ;;
     esac
 fi
