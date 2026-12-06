@@ -100,6 +100,7 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
 void shell_job_failed(shell_t *sh) {
     (void)sh;
     failed_calls++;
+    fsck_disk_reads_left = -1;          // a card that failed a read answers again for the cleanup
 }
 
 #define SHELL_PIPE_STUB_OWN_MESSAGES
@@ -144,8 +145,9 @@ const char *files_error(int fr) {
     snprintf(text, sizeof(text), "FatFs error %d", fr);
     return text;
 }
-files_hold_t files_hold(void) { return (files_hold_t){0}; }
-void files_release(files_hold_t hold) { (void)hold; }
+static int holds;                       // files_hold()s not yet given back
+files_hold_t files_hold(void) { holds++; return (files_hold_t){0}; }
+void files_release(files_hold_t hold) { (void)hold; holds--; }
 bool files_card_changed(files_hold_t hold) { (void)hold; return false; }
 
 int files_make_dirs(const char *path, bool self) {
@@ -323,6 +325,8 @@ static void finish(void) {
     CHECK_EQ(staged_left(), 0);
     CHECK_EQ(heap_tag_used(HEAP_FILES), 0);              // every block given back
     CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
+    CHECK_EQ(holds, 0);                                 // every files hold given back
+    fsck_disk_reads_left = -1;
     fsck_disk_unmount();
     fsck_disk_free(disk);
 }
@@ -654,7 +658,62 @@ static void ctrl_c_at_every_step(bool from) {
         installs += in;
         finish();
     }
-    CHECK(installs >= 1 && installs <= 2);              // only a cut after the commit installs
+    CHECK_EQ(installs, 1);              // only a cut at the last step (the report), after the commit
+}
+
+// A read error part way through the check ends it early (f_gets() returns NULL as at the end):
+// it must not count as the whole file checked. Nothing installed, nothing left staged.
+static int fail_reads_at;
+static void fail_reads(int step) {
+    if (step == fail_reads_at)
+        fsck_disk_reads_left = 0;
+}
+
+TEST(a_read_error_during_the_check_installs_nothing) {
+    for (int from = 0; from < 2; from++) {
+        start();
+        clock_tick = 10000;
+        answer_chunk = 2048;
+        if (from)
+            write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+        tz(from ? "install --from " CARD_INBOX "/zones.bundle" : "install");
+        int total = steps_run;
+        finish();
+        start();
+        clock_tick = 10000;
+        answer_chunk = 2048;
+        if (from)
+            write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+        fail_reads_at = total - 8;                      // inside the scan: it ends 3 steps early
+        before_step = fail_reads;
+        tz(from ? "install --from " CARD_INBOX "/zones.bundle" : "install");
+        nothing_installed("reading the staged bundle: FatFs error 1; the card's is unchanged");
+        if (from)
+            CHECK(exists(CARD_INBOX "/zones.bundle"));
+        finish();
+    }
+}
+
+// The commit refused (the card's bundle open elsewhere: another shell's `time zone list` holds
+// it): said, the card's bundle as it was, nothing staged.
+TEST(a_refused_commit_installs_nothing) {
+    start();
+    files_make_dirs(TZZONE_DIR, true);
+    write_file(TZZONE_BUNDLE, "old\n", 4);
+    FIL busy;
+    CHECK(f_open(&busy, TZZONE_BUNDLE, FA_READ) == FR_OK);
+    write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+    tz("install --from " CARD_INBOX "/zones.bundle");
+    char want[64];
+    snprintf(want, sizeof(want), TZZONE_BUNDLE ": FatFs error %d", FR_LOCKED);
+    CHECK(strstr(out, want) != NULL);
+    CHECK_EQ(failed_calls, 1);
+    CHECK(strstr(out, "zones, in") == NULL);
+    f_close(&busy);
+    FILINFO fi;
+    CHECK(f_stat(TZZONE_BUNDLE, &fi) == FR_OK && fi.fsize == 4);
+    CHECK(exists(CARD_INBOX "/zones.bundle"));
+    finish();
 }
 
 TEST(ctrl_c_at_every_step_installs_all_or_nothing) {
@@ -731,6 +790,8 @@ TEST_MAIN(
     RUN(the_check_reads_a_bounded_number_of_lines_per_step);
     RUN(a_64_kb_bundle_installs_in_steps);
     RUN(ctrl_c_at_every_step_installs_all_or_nothing);
+    RUN(a_read_error_during_the_check_installs_nothing);
+    RUN(a_refused_commit_installs_nothing);
     RUN(the_report_on_the_saved_zone);
     free(bundle.data);
     free(bundle_gz.data);

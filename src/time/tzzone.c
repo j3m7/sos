@@ -290,10 +290,14 @@ static void list(shell_t *sh, const char *prefix) {
 // it, whatever its size up to TZZONE_SIZE_MAX:
 //   SCAN    the staged copy read line by line (TZZONE_SCAN_LINES between looks at the clock),
 //           counting zones and other lines, and noting the saved zone's line;
-//   COMMIT  stage_commit(), an atomic rename, then the committed file's size checked against
-//           the staged one's. The scan has already read every line of those very bytes, so the
-//           size is what is left to catch (a short write); nothing reads the bundle a second time;
+//           It must end at the file's end with no read error (f_gets() can't tell an early stop
+//           from the end): then every byte of the staged copy has been checked;
+//   COMMIT  stage_commit(), an atomic rename of that very file: the whole-file read above is
+//           what stands in for reading the bundle back, so nothing reads it a second time;
 //   REPORT  the version and zone count, and the saved zone's rule in the new bundle.
+// Each phase ends its pass: the last of the scan, the commit (a dozen FatFs operations) and the
+// report each have one. A single line longer than the read buffer is read to its end by f_gets()
+// in one pass (at most TZZONE_SIZE_MAX bytes: far under the watchdog), as before.
 // A failure, or Ctrl-C before COMMIT, removes the staged copy: the card's bundle is as it was,
 // as it is after a power cut at any point. From COMMIT on the new bundle is in place.
 // place_t lives here while the zone install is its only user; the man install's check, stage and
@@ -378,14 +382,21 @@ static void place_report_zone(shell_t *sh, const place_t *p) {
 // One step of the place: PLACE_MORE until it is done (PLACE_DONE) or has failed (said).
 static place_result_t place_step(shell_t *sh, place_t *p) {
     uint64_t t0 = time_us_64();
-    while (p->phase == PLACE_SCAN) {
+    if (p->phase == PLACE_SCAN) {
+      for (;;) {
         if (tzbundle_scan_lines(&p->scan, TZZONE_SCAN_LINES, false)) {
             if (time_us_64() - t0 >= TZZONE_STEP_US)
                 return PLACE_MORE;
             continue;
         }
+        bool whole = !f_error(&p->f) && f_tell(&p->f) == p->size;
         f_close(&p->f);
         p->f_open = false;
+        if (!whole) {                       // a read error ended the scan, not the file's end
+            shell_eprintf(sh, "time zone install: reading the staged bundle: %s; the card's is "
+                              "unchanged\n", files_error(FR_DISK_ERR));
+            return place_failed(sh, p);
+        }
         if (p->found.skipped || !p->found.zones) {
             shell_eprintf(sh, "time zone install: what came isn't a zone bundle (%u zones, %u "
                               "other lines); the card's is unchanged\n", p->found.zones,
@@ -393,6 +404,8 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
             return place_failed(sh, p);
         }
         p->phase = PLACE_COMMIT;
+        return PLACE_MORE;                  // the commit next pass
+      }
     }
     if (p->phase == PLACE_COMMIT) {
         FRESULT fr = (FRESULT)files_make_dirs(TZZONE_DIR, true);
@@ -408,15 +421,6 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
             return PLACE_FAILED;
         }
         p->active = false;                  // in place: nothing staged is left to remove
-        FILINFO fi;
-        fr = f_stat(TZZONE_BUNDLE, &fi);
-        if (fr != FR_OK || fi.fsize != p->size) {
-            shell_eprintf(sh, "time zone install: " TZZONE_BUNDLE " is %lu bytes, not the %lu "
-                              "checked: 'time zone install' again\n",
-                          fr == FR_OK ? (unsigned long)fi.fsize : 0ul, (unsigned long)p->size);
-            shell_job_failed(sh);
-            return PLACE_FAILED;
-        }
         p->phase = PLACE_REPORT;
         return PLACE_MORE;                  // the report next pass: the commit had this one
     }
@@ -499,7 +503,7 @@ static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_
 }
 #endif
 
-typedef enum { FROM_COPY, FROM_PLACE } from_phase_t;
+typedef enum { FROM_COPY, FROM_BEGIN, FROM_PLACE } from_phase_t;
 
 typedef struct {
     FIL in;                                 // the file given
@@ -590,7 +594,11 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
             return true;
         f_close(&c->in);
         c->in_open = false;
-        c->phase = FROM_PLACE;
+        c->phase = FROM_BEGIN;
+        return true;                        // the check from the next pass
+    }
+    if (c->phase == FROM_BEGIN) {
+        c->phase = FROM_PLACE;              // from_end() cleans up through the place from here
         if (!place_begin(sh, &c->place, &c->out, c->saved))
             return from_end(c);
         return true;
@@ -693,6 +701,7 @@ typedef struct {
     uint8_t *body;                          // the download: TZZONE_GZ_MAX + 1 bytes (one more
     size_t got;                             // tells a download past the cap)
     stage_t st;                             // the bundle, inflated into /sys/tmp
+    bool inflated;                          // the stage complete; the place not begun yet
     place_t *place;                         // inflated: the check and commit, taken once the
                                             // connection and the download's buffer are gone
     char saved[CONFIG_TZ_NAME_MAX + 1];     // the saved zone when the install began
@@ -702,6 +711,8 @@ typedef struct {
 static bool install_end(install_job_t *j) {
     if (j->place)
         place_cancel(j->place);             // nothing if it is done
+    else if (j->inflated)
+        stage_abort(&j->st);                // complete, not yet checked
     heap_release(HEAP_FILES, j->place);
     http_close(j->req);
     heap_release(HEAP_FILES, j->body);
@@ -748,12 +759,17 @@ static bool install_done(shell_t *sh, install_job_t *j) {
     }
     heap_release(HEAP_FILES, j->body);      // not needed for the check
     j->body = NULL;
+    j->inflated = true;
+    return true;                            // the check from the next pass
+}
+
+// The inflate is done (the step before): take the place and begin the check.
+static bool install_place(shell_t *sh, install_job_t *j) {
     j->place = heap_alloc(HEAP_FILES, sizeof(*j->place));
     if (!j->place) {
         shell_eprintf(sh, "time zone install: out of memory\n");
         shell_job_failed(sh);
-        stage_abort(&j->st);
-        return install_end(j);
+        return install_end(j);              // which removes the staged copy
     }
     if (!place_begin(sh, j->place, &j->st, j->saved))
         return install_end(j);              // said, and the staged copy removed
@@ -766,6 +782,8 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
         return install_end(j);
     if (j->place)
         return place_step(sh, j->place) == PLACE_MORE ? true : install_end(j);
+    if (j->inflated)
+        return install_place(sh, j);
     uint64_t t0 = time_us_64();
     while (time_us_64() - t0 < TZZONE_STEP_US) {
         http_state_t s = http_poll(j->req);
