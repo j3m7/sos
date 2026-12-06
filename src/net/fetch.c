@@ -30,15 +30,16 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
-#include "ff.h"
-
 #include "core/heaptag.h"
 #include "files/bigjob.h"
+#include "files/sha256hw.h"
+#if SOS_HAVE_FILES                  // with no card, only `fetch <url> -`
+#include "ff.h"
 #include "files/files.h"
 #include "files/partname.h"
 #include "files/path.h"
 #include "files/sdcard.h"
-#include "files/sha256hw.h"
+#endif
 #include "net/fetchline.h"
 #include "net/http.h"
 #include "shell/progline.h"
@@ -51,7 +52,9 @@
 #define WAIT_SAY_US   2000000       // nothing yet after this long: say what it waits for
 #define TYPE_MAX      64            // a longer Content-Type isn't shown in the status line
 #define ERROR_BODY    256           // body bytes shown after a status that isn't 2xx
+#if SOS_HAVE_FILES
 #define NAME_MAX_UTF8 (FF_MAX_LFN * 3 + 1)
+#endif
 #define PLAIN_WARNING "http: not encrypted; check its hash\n"
 
 typedef enum {
@@ -66,16 +69,19 @@ typedef struct {
     bool force;
     bool to_out;                    // `-`: the body is the command's output, not a file
     bool waited;                    // the "connecting"/"waiting" line has been said
+#if SOS_HAVE_FILES
     bool open;                      // f is open
     bool created;                   // this job created the .part (and still owns it)
     bool kept;                      // install() kept the .part and said where it is
-    unsigned hops;                  // redirects reported
     FIL f;
+    char path[PATH_LEN];
+    char part[PATH_LEN];
+    files_hold_t hold;              // the files hold (files.h), given back at the end
+#endif
+    unsigned hops;                  // redirects reported
     wc_Sha256 sha;
     bool sha_ok;                    // sha initialised
     bool sha_hw;                    // hashing on the SHA-256 block instead (held until the end)
-    char path[PATH_LEN];
-    char part[PATH_LEN];
     uint64_t start_us, body_us, synced_at;
     progline_t line;                // the progress line (shell/progline.h)
     fetchline_rate_t rate;          // its recent rate
@@ -86,10 +92,11 @@ typedef struct {
         _Alignas(4) uint8_t buf[BUF_SIZE];  // the block takes aligned data a word at a time
         struct {                    // before the job starts: the URL and the name it gives
             http_url_t url;
+#if SOS_HAVE_FILES
             char name[NAME_MAX_UTF8];
+#endif
         } setup;
     } u;
-    files_hold_t hold;              // the files hold (files.h), given back at the end
     const void *big;                // its bigjob owner (shell_job_owner() at its start)
 } fetch_job_t;
 
@@ -199,6 +206,7 @@ static void put_out(shell_t *sh, fetch_job_t *j, size_t n) {
     j->written += n;
 }
 
+#if SOS_HAVE_FILES
 // Write the gathered body to the .part, hashing it. FR_OK, or why not.
 static FRESULT flush(fetch_job_t *j) {
     if (!j->buf_len)
@@ -229,6 +237,7 @@ static const char *install(shell_t *sh, fetch_job_t *j) {
     }
     return r == FILES_INSTALLED ? NULL : why;
 }
+#endif
 
 static void print_summary(shell_t *sh, fetch_job_t *j) {
     uint64_t us = time_us_64() - j->body_us;
@@ -246,10 +255,12 @@ static void print_summary(shell_t *sh, fetch_job_t *j) {
         shell_eprintf(sh, "fetched %llu bytes in %llu.%01llu s (%u KB/s)\n",
                       (unsigned long long)j->written, (unsigned long long)(us / 1000000),
                       (unsigned long long)(us / 100000 % 10), progline_rate_kbs(j->written, us));
+#if SOS_HAVE_FILES
     else
         shell_eprintf(sh, "saved %s: %llu bytes in %llu.%01llu s (%u KB/s)\n", j->path,
                       (unsigned long long)j->written, (unsigned long long)(us / 1000000),
                       (unsigned long long)(us / 100000 % 10), progline_rate_kbs(j->written, us));
+#endif
     shell_eprintf(sh, "sha256: %s\n", hex);
     // Plain http without a length ended at the TCP close: a cut connection looks the same.
     if (http_plain(j->req) && http_response(j->req)->ended_by_close)
@@ -268,6 +279,7 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
     progline_clear(&j->line, sh);
     if (how == END_DONE && j->to_out) {
         print_summary(sh, j);
+#if SOS_HAVE_FILES
     } else if (how == END_DONE) {
         FRESULT fr = flush(j);
         FRESULT cr = f_close(&j->f);
@@ -281,11 +293,13 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
         } else {
             print_summary(sh, j);
         }
+#endif
     } else if (how == END_FAILED) {
         shell_eprintf(sh, "fetch: %s\n", why);
         if (j->phase == F_HEADERS)
             tls_hint(sh, j);
     }
+#if SOS_HAVE_FILES
     if (j->open) {
         f_close(&j->f);
         j->open = false;
@@ -293,7 +307,11 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
     if (how != END_DONE && j->created && !files_card_changed(j->hold))
         f_unlink(j->part);                      // a cut download never looks finished (unless
                                                 // the name is on another card now, #446)
-    if (how != END_DONE && j->phase == F_BODY && !j->kept) {
+    bool kept = j->kept;
+#else
+    bool kept = false;
+#endif
+    if (how != END_DONE && j->phase == F_BODY && !kept) {
         shell_eprintf(sh, "fetch: %s after %llu bytes%s\n",
                       how == END_STOPPED ? "stopped" : "failed", (unsigned long long)j->received,
                       j->to_out ? "" : "; nothing saved");
@@ -307,7 +325,9 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
     if (j->sha_ok)
         wc_Sha256Free(&j->sha);
     http_close(j->req);
+#if SOS_HAVE_FILES
     files_release(j->hold);
+#endif
     const void *big = j->big;
     heap_release(HEAP_FILES, j);
     bigjob_end(big);
@@ -326,6 +346,7 @@ static bool headers_in(shell_t *sh, fetch_job_t *j) {
         j->phase = F_ERROR_BODY;
         return true;
     }
+#if SOS_HAVE_FILES
     if (!j->to_out) {
         // A new file only: a .part already there is someone's file, not ours to truncate or
         // remove (#556).
@@ -340,6 +361,7 @@ static bool headers_in(shell_t *sh, fetch_job_t *j) {
         }
         j->open = j->created = true;
     }
+#endif
     j->sha_hw = sha256hw_begin();
     if (!j->sha_hw) {
         if (wc_InitSha256(&j->sha) != 0) {
@@ -383,10 +405,12 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
     fetch_job_t *j = arg;
     if (cancel)
         return finish(sh, j, END_STOPPED, NULL);
+#if SOS_HAVE_FILES
     // A card pulled and put back since the start: the .part and <file> are names on another card
     // (#446). `fetch -` never touches the card.
     if (!j->to_out && files_card_changed(j->hold))
         return finish(sh, j, END_FAILED, FILES_CARD_CHANGED);
+#endif
     uint64_t t0 = time_us_64();
     while (time_us_64() - t0 < STEP_US) {
         if (j->phase == F_HEADERS) {
@@ -426,12 +450,14 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
             put_out(sh, j, (size_t)n);
             continue;
         }
+#if SOS_HAVE_FILES
         j->buf_len += (size_t)n;
         if (j->buf_len == sizeof(j->u.buf)) {
             FRESULT fr = flush(j);
             if (fr != FR_OK)
                 return finish(sh, j, END_FAILED, files_error(fr));
         }
+#endif
     }
     draw_progress(sh, j);
     return true;
@@ -439,10 +465,15 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
 
 static void usage(shell_t *sh) {
     shell_job_failed(sh);                       // nothing comes: a pipe after it isn't fed
+#if SOS_HAVE_FILES
     shell_eprintf(sh, "usage: fetch [-f] [-k] <url> [<file>]\n"
                       "       fetch [-k] <url> - | <command>\n");
+#else
+    shell_eprintf(sh, "usage: fetch [-k] <url> - | <command>  (no card on this board: no files)\n");
+#endif
 }
 
+#if SOS_HAVE_FILES
 // Where the body goes: <file>, the URL's name inside <file> if it's a directory, or the URL's
 // name in the working directory. Fills j->path and j->part; false after saying why.
 static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
@@ -491,6 +522,7 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
     }
     return true;
 }
+#endif
 
 void fetch_command(shell_t *sh, int argc, char **argv) {
     bool force = false, downgrade = false;
@@ -512,6 +544,12 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
     }
     const char *url = argv[i], *file = argv[i + 1];
     bool to_out = file && !strcmp(file, "-");
+#if !SOS_HAVE_FILES
+    if (!to_out) {
+        usage(sh);
+        return;
+    }
+#endif
 
     const char *other = bigjob_try_begin("fetch", shell_job_owner(sh));
     if (other) {
@@ -534,8 +572,10 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
         shell_eprintf(sh, "fetch: %s\n", err);
         goto fail;
     }
+#if SOS_HAVE_FILES
     if (!to_out && !destination(sh, j, file))
         goto fail;
+#endif
     http_opts_t o = {
         .method = "GET",
         .url = url,
@@ -556,7 +596,9 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
         shell_eprintf(sh, PLAIN_WARNING);
     j->start_us = time_us_64();
     j->buf_len = 0;                             // the setup data is done with
+#if SOS_HAVE_FILES
     j->hold = files_hold();
+#endif
     shell_run_job(sh, fetch_step, j);
     return;
 fail:

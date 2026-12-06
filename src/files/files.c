@@ -714,11 +714,6 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
     job_start(sh, mv_step, j, &j->hold);
 }
 
-// echo <text>: prints it. `echo <text> > file` is the shell's redirect (shell/pipe.h).
-static void cmd_echo(shell_t *sh, char *args) {
-    shell_printf(sh, "%s\n", args ? args : "");
-}
-
 // --- tee (a pipeline stage, shell/pipe.h) -----------------------------------------------------
 
 struct pipe_file {
@@ -1262,7 +1257,6 @@ const shell_cmd_t files_commands[] = {
     {"cp", NULL, cmd_cp, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST},
     {"mv", NULL, cmd_mv, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST},
     {"mkdir", NULL, run_mkdir, NULL, SHELL_PATH | SHELL_GLOB | SHELL_DIR},
-    {"echo", cmd_echo, NULL, NULL, 0},
     {0},
 };
 

@@ -75,6 +75,10 @@ int fileform_files(int argc, char **argv) {
 }
 
 bool fileform_rewrite(words_t *w, int *argc) {
+#if !SOS_HAVE_FILES
+    (void)w, (void)argc;                    // no card: no files to read, nothing to rewrite
+    return false;
+#endif
     int n = *argc;
     int own = own_words(w->v, n);
     int files = fileform_files(n, w->v);

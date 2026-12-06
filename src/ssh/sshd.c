@@ -25,7 +25,9 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/settings.h"
+#if SOS_HAVE_FILES
 #include "files/sdcard.h"
+#endif
 #include "ssh/detach.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_host.h"
@@ -523,7 +525,9 @@ void sshd_poll(void) {
             if (session_ids[i] != ss->session_id) {
                 session_end(i);             // the slot's earlier login, if it had a shell
                 session_ids[i] = ss->session_id;
+#if SOS_HAVE_FILES
                 sdcard_mount(NULL);         // SFTP works on the SD card
+#endif
             }
             continue;
         }
