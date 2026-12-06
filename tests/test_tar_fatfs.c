@@ -21,6 +21,7 @@
 #include "core/heap.h"
 #include "core/log.h"
 #include "files/bigjob.h"
+#include "files/partname.h"
 #include "files/sdcard.h"
 #include "files/tar.h"
 #include "fsck_disk.h"
@@ -294,6 +295,20 @@ static void long_name_round_trip(BYTE fmt) {
     run(line);
     CHECK(strstr(out, "0 skipped") != NULL);
     CHECK(f_unlink(name) == FR_OK);
+    // Its temporary there already, someone's: skipped, both names whole on the line (#886: the
+    // reason was cut at 256 bytes).
+    char temp[300], want[700];
+    CHECK(part_name(temp, sizeof(temp), name));
+    CHECK(f_open(&f, temp, FA_WRITE | FA_CREATE_NEW) == FR_OK);
+    CHECK(f_close(&f) == FR_OK);
+    run("tar xf /a.tar");
+    snprintf(want, sizeof(want), "tar: %s: %s exists (move or remove it)\n", name + 1, temp + 1);
+    CHECK(strstr(out, want) != NULL);
+    if (!strstr(out, want))
+        fprintf(stderr, "  output: \"%s\"\n", out);
+    CHECK(strstr(out, "1 skipped") != NULL);
+    CHECK(f_unlink(temp) == FR_OK);
+    failed_calls = 0;
     run("tar xf /a.tar");
     CHECK(strstr(out, "1 files, 0 directories, 0 skipped") != NULL);
     if (!strstr(out, "0 skipped"))

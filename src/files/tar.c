@@ -141,16 +141,26 @@ static void add(tarjob_t *j, size_t *len, const char *s, bool name) {
     j->line[*len] = '\0';
 }
 
-// "tar: <name>: <why>\n", the name in full (shell_printf() cuts at 255 bytes).
-static void say(shell_t *sh, tarjob_t *j, const char *name, const char *why) {
+// "tar: <name>: [<other> ]<why>\n", the names in full (shell_printf() cuts at 255 bytes; LINE_MAX
+// holds two). `other`, a second name (a .part's), may be NULL.
+static void say_with(shell_t *sh, tarjob_t *j, const char *name, const char *other,
+                     const char *why) {
     size_t len = 0;
     add(j, &len, "tar: ", false);
     add(j, &len, name, true);
     add(j, &len, ": ", false);
+    if (other) {
+        add(j, &len, other, true);
+        add(j, &len, " ", false);
+    }
     add(j, &len, why, false);
     add(j, &len, "\n", false);
     progline_clear(&j->prog, sh);
     shell_ewrite(sh, j->line, len);         // a message: never into a pipe or a > file
+}
+
+static void say(shell_t *sh, tarjob_t *j, const char *name, const char *why) {
+    say_with(sh, j, name, NULL, why);
 }
 
 static void skip(shell_t *sh, tarjob_t *j, const char *name, const char *why) {
@@ -458,11 +468,13 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     // FA_CREATE_NEW: never someone's .part (#556).
     FRESULT fr = f_open(&j->out, j->part, FA_WRITE | FA_CREATE_NEW);
     if (fr != FR_OK) {
-        if (fr == FR_EXIST)                 // named: a long name's is cut (partname.h)
-            snprintf(j->work, sizeof(j->work), "%s exists (move or remove it)",
-                     path_basename(j->part));
-        skip(sh, j, name, fr == FR_EXIST ? j->work
-                                         : files_error_at((int)fr, FILES_CREATE, j->part));
+        if (fr == FR_EXIST) {               // named, whole (#886): a long name's is cut (partname.h)
+            say_with(sh, j, name[0] ? name : "(a name too long to show)", path_basename(j->part),
+                     "exists (move or remove it)");
+            j->skipped++;
+        } else {
+            skip(sh, j, name, files_error_at((int)fr, FILES_CREATE, j->part));
+        }
         return;
     }
     j->out_open = true;
