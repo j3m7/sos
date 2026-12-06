@@ -21,7 +21,7 @@
 #define CARD_SYS            "/sys"
 #define CARD_LOG_DIR        CARD_SYS "/log"         // syslog, kern.log, ... (core/logfile.h)
 #define CARD_MAN_DIR        CARD_SYS "/man"         // <topic>.txt (man/man.c)
-#define CARD_MAN_BUNDLE     CARD_SYS "/man.bundle"  // the last complete install's bundle (#979)
+#define CARD_MAN_ARCHIVE    CARD_SYS "/man.tgz"     // the last complete install's archive (#979)
 #define CARD_TZ_DIR         CARD_SYS "/tz"          // zones.bundle (time/tzzone.h)
 #define CARD_SYS_TMP        CARD_SYS "/tmp"         // staging for /sys
 #define CARD_SD_TEST_FILE   CARD_SYS_TMP "/sd-test" // `sd test`'s file (files/sdcard.c)

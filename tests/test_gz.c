@@ -297,6 +297,54 @@ TEST(magic_split_across_calls_and_a_cut_magic) {
     free(want.data);
 }
 
+// Feed all of `in` to `g` into one big buffer, then finish: true and *len if it decoded.
+static bool decode_all(gz_t *g, const blob_t *in, uint8_t *out, size_t cap, size_t *len) {
+    const uint8_t *p = in->data;
+    size_t left = in->len;
+    *len = 0;
+    size_t made;
+    do {
+        if (!gz_feed(g, &p, &left, out + *len, cap - *len, &made))
+            return false;
+        *len += made;
+    } while (left || gz_pending(g));
+    return gz_finish(g);
+}
+
+// gz_reset() (#991's second pass): the same decoder decodes the file again from its start, after
+// a whole decode and after one stopped midway, with the same output and counts; a decoder never
+// started isn't reset.
+TEST(a_reset_decodes_the_same_again) {
+    blob_t in = load("multi.gz"), want = load("text.txt");
+    size_t cap = want.len + 64, len = 0;      // text.txt in 3 members
+    uint8_t *out = malloc(cap);
+    gz_t g;
+    CHECK(gz_init(&g));
+    CHECK(decode_all(&g, &in, out, cap, &len));
+    CHECK_EQ(len, want.len);
+    unsigned members = g.members;
+    for (int stop_midway = 0; stop_midway < 2; stop_midway++) {
+        if (stop_midway) {                      // half the input, then start over
+            const uint8_t *p = in.data;
+            size_t left = in.len / 2, made;
+            CHECK(gz_feed(&g, &p, &left, out, cap, &made));
+        }
+        CHECK(gz_reset(&g));
+        CHECK(g.state == GZ_MAGIC && g.out_total == 0 && g.members == 0 && !g.error);
+        memset(out, 0, cap);
+        CHECK(decode_all(&g, &in, out, cap, &len));
+        CHECK_EQ(len, want.len);
+        CHECK_EQ(g.members, members);
+        CHECK(!memcmp(out, want.data, want.len));
+    }
+    gz_end(&g);
+    gz_t never = {0};
+    CHECK(!gz_reset(&never));
+    free(out);
+    free(in.data);
+    free(want.data);
+}
+
 TEST(output_names_follow_gnu_gunzip) {
     char out[16];
     CHECK(gz_output_name("a.gz", out, sizeof(out)) && !strcmp(out, "a"));
@@ -327,5 +375,6 @@ TEST_MAIN(
     RUN(a_small_bomb_is_decoded_a_buffer_at_a_time);
     RUN(after_an_error_nothing_more_is_decoded);
     RUN(magic_split_across_calls_and_a_cut_magic);
+    RUN(a_reset_decodes_the_same_again);
     RUN(output_names_follow_gnu_gunzip);
 )
