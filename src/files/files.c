@@ -13,6 +13,7 @@
 #include "files/freecount.h"
 #include "files/partname.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,7 +100,7 @@ bool files_write_allowed(const shell_t *sh, const char *path) {
 static bool may_write(shell_t *sh, const char *cmd, const char *path) {
     if (files_write_allowed(sh, path))
         return true;
-    shell_eprintf(sh, "%s: %s: not allowed to change this path\n", cmd, path);
+    files_say(sh, true, cmd, ": ", path, ": not allowed to change this path", NULL);
     shell_job_failed(sh);
     return false;
 }
@@ -157,10 +158,18 @@ const char *files_error_at(int fr, files_op_t op, const char *path) {
     return "its directory can't take another entry";
 }
 
+void files_say(shell_t *sh, bool err, ...) {
+    void (*put)(shell_t *, const char *, size_t) = err ? shell_ewrite : shell_write;
+    va_list ap;
+    va_start(ap, err);
+    for (const char *p; (p = va_arg(ap, const char *));)
+        put(sh, p, strlen(p));
+    va_end(ap);
+    put(sh, "\n", 1);
+}
+
 void files_part_exists(shell_t *sh, const char *cmd, const char *part) {
-    shell_eprintf(sh, "%s: ", cmd);
-    shell_ewrite(sh, part, strlen(part));
-    shell_eprintf(sh, ": exists (move or remove it)\n");
+    files_say(sh, true, cmd, ": ", part, ": exists (move or remove it)", NULL);
 }
 
 // Resolve an argument against the shell's working directory and make sure the card is mounted.
@@ -294,9 +303,9 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
         }
         fr = f_rename(dest, old);
         if (fr != FR_OK) {
-            shell_eprintf(sh, "%s: %s: can't move it aside to %s: %s\n", cmd, dest, old,
-                         files_error_at((int)fr, FILES_CREATE, old));
-            shell_eprintf(sh, "%s: the %s is in %s\n", cmd, what, part);
+            files_say(sh, true, cmd, ": ", dest, ": can't move it aside to ", old, ": ",
+                      files_error_at((int)fr, FILES_CREATE, old), NULL);
+            files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
             *why = "not replaced";
             return FILES_KEPT;
         }
@@ -306,15 +315,15 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
     if (fr != FR_OK) {
         *why = files_error_at((int)fr, FILES_CREATE, dest);
         if (aside && f_rename(old, dest) != FR_OK) {
-            shell_eprintf(sh, "%s: the old file is in %s\n", cmd, old);
-            shell_eprintf(sh, "%s: the %s is in %s\n", cmd, what, part);
+            files_say(sh, true, cmd, ": the old file is in ", old, NULL);
+            files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
             return FILES_KEPT;
         }
         return FILES_NOT_INSTALLED;
     }
     if (aside && (fr = f_unlink(old)) != FR_OK)
-        shell_eprintf(sh, "%s: %s: %s (the old file; remove it by hand)\n", cmd, old,
-                     files_error_at((int)fr, FILES_DELETE, old));
+        files_say(sh, true, cmd, ": ", old, ": ", files_error_at((int)fr, FILES_DELETE, old),
+                  " (the old file; remove it by hand)", NULL);
     *why = NULL;
     return FILES_INSTALLED;
 }
@@ -357,12 +366,14 @@ static bool ls_step(shell_t *sh, void *arg, bool cancel) {
                      files_being_written(&fi) ? "being written" : "");
         else                // the card keeps UTC; shown in the saved zone (#672)
             tzshow_fat(fi.fdate, fi.ftime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
+        char head[16 + TZSHOW_LEN];     // size and date; the name after it, whole (#884)
         if (fi.fattrib & AM_DIR) {
-            shell_printf(sh, "%12s  %s  %s/\n", "<dir>", date, printable(fi.fname));
+            snprintf(head, sizeof(head), "%12s  %s  ", "<dir>", date);
+            files_say(sh, false, head, printable(fi.fname), "/", NULL);
             j->dirs++;
         } else {
-            shell_printf(sh, "%12llu  %s  %s\n", (unsigned long long)fi.fsize, date,
-                         printable(fi.fname));
+            snprintf(head, sizeof(head), "%12llu  %s  ", (unsigned long long)fi.fsize, date);
+            files_say(sh, false, head, printable(fi.fname), NULL);
             j->files++;
             j->bytes += fi.fsize;
         }
@@ -381,10 +392,13 @@ static void cmd_ls(shell_t *sh, const char *arg) {
         FILINFO fi;
         FRESULT fr = f_stat(path, &fi);
         if (fr != FR_OK) {
-            shell_eprintf(sh, "ls: %s: %s\n", arg, files_error(fr));
+            files_say(sh, true, "ls: ", arg, ": ", files_error(fr), NULL);
             shell_job_failed(sh);
-        } else
-            shell_printf(sh, "%12llu  %s\n", (unsigned long long)fi.fsize, printable(fi.fname));
+        } else {
+            char head[16];
+            snprintf(head, sizeof(head), "%12llu  ", (unsigned long long)fi.fsize);
+            files_say(sh, false, head, printable(fi.fname), NULL);
+        }
         return;
     }
     ls_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
@@ -429,7 +443,7 @@ static void cmd_mkdir(shell_t *sh, const char *arg) {
         return;
     FRESULT fr = f_mkdir(path);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "mkdir: %s: %s\n", arg, files_error_at(fr, FILES_CREATE, path));
+        files_say(sh, true, "mkdir: ", arg, ": ", files_error_at(fr, FILES_CREATE, path), NULL);
         shell_job_failed(sh);
     }
 }
@@ -445,19 +459,16 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
     // FatFs would move a directory into itself and lose it (#492).
     const char *refused = samepath_refusal(samepath_move(src, dst));
     if (refused) {
-        shell_eprintf(sh, "mv: %s: %s\n", a, refused);
+        files_say(sh, true, "mv: ", a, ": ", refused, NULL);
         shell_job_failed(sh);
         return;
     }
     FRESULT fr = f_rename(src, dst);
     if (fr != FR_OK) {
         // Both sides: a missing source and a taken destination fail here alike; dst is
-        // resolved, so a move into a directory shows the name it would have taken. Written in
-        // pieces: shell_eprintf() cuts at 256 bytes, and two long paths would cut off the why.
-        const char *why = files_error_at(fr, FILES_CREATE, dst);
-        const char *part[] = {"mv: ", a, " to ", dst, ": ", why, "\n"};
-        for (size_t i = 0; i < sizeof part / sizeof part[0]; i++)
-            shell_ewrite(sh, part[i], strlen(part[i]));
+        // resolved, so a move into a directory shows the name it would have taken.
+        files_say(sh, true, "mv: ", a, " to ", dst, ": ", files_error_at(fr, FILES_CREATE, dst),
+                  NULL);
         shell_job_failed(sh);
     }
 }
@@ -592,7 +603,7 @@ void files_cat(shell_t *sh, const char *who, const char *arg) {
     }
     FRESULT fr = f_open(&j->f, path, FA_READ);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "%s: %s: %s\n", who, arg, files_error(fr));
+        files_say(sh, true, who, ": ", arg, ": ", files_error(fr), NULL);
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         return;
@@ -664,7 +675,7 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
         if (r != FILES_INSTALLED) {
             if (r == FILES_NOT_INSTALLED)
                 f_unlink(j->part_path);
-            shell_eprintf(sh, "cp: %s: %s\n", j->dst_path, why);
+            files_say(sh, true, "cp: ", j->dst_path, ": ", why, NULL);
             shell_job_failed(sh);
             return job_done(j, j->hold);
         }
@@ -709,13 +720,13 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
     }
     FRESULT fr = f_open(&j->src, src, FA_READ);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "cp: %s: %s\n", a, files_error(fr));
+        files_say(sh, true, "cp: ", a, ": ", files_error(fr), NULL);
         shell_job_failed(sh);
         goto fail;
     }
     FILINFO dfi;
     if (f_stat(j->dst_path, &dfi) == FR_OK && (dfi.fattrib & AM_DIR)) {
-        shell_eprintf(sh, "cp: %s: is a directory\n", b);
+        files_say(sh, true, "cp: ", b, ": is a directory", NULL);
         shell_job_failed(sh);
         f_close(&j->src);
         goto fail;
@@ -726,7 +737,8 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
         if (fr == FR_EXIST)
             files_part_exists(sh, "cp", path_basename(j->part_path));
         else
-            shell_eprintf(sh, "cp: %s: %s\n", b, files_error_at(fr, FILES_CREATE, j->part_path));
+            files_say(sh, true, "cp: ", b, ": ", files_error_at(fr, FILES_CREATE, j->part_path),
+                      NULL);
         shell_job_failed(sh);
         f_close(&j->src);
         goto fail;

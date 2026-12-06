@@ -1057,6 +1057,44 @@ TEST(cp_to_a_254_character_name) {
     cp_long_name(FM_EXFAT);
 }
 
+// Lines that carry a long name are written in pieces, so neither the name nor what follows it is
+// cut at shell_printf()'s 256 bytes (#884): ls's lines (also into a pipe or a file), a refusal
+// naming a typed path.
+static void long_name_lines(BYTE fmt) {
+    card(fmt);
+    char file[300] = "/", sub[300] = "/", arg[300] = "/", line[600], want[1024];
+    memset(file + 1, 'f', 254);             // 254 characters: the longest under "/"
+    memset(sub + 1, 'e', 254);
+    memset(arg + 1, 'a', 250);              // a typed path: `mkdir ` + 250 fills a line
+    put(file);
+    dir(sub);
+    run("ls /");
+    snprintf(want, sizeof(want), "  %s/\n", sub + 1);
+    CHECK_HAS(want);
+    snprintf(want, sizeof(want), "  %s\n", file + 1);
+    CHECK_HAS(want);
+    CHECK_HAS("1 files, 1 directories, 100 bytes\n");
+    snprintf(line, sizeof(line), "ls %s", file);     // a file named: size and name
+    run(line);
+    snprintf(want, sizeof(want), "%12d  %s\n", 100, file + 1);
+    CHECK_OUT(want);
+
+    dir(arg);
+    snprintf(line, sizeof(line), "mkdir %s", arg);
+    run(line);
+    snprintf(want, sizeof(want), "mkdir: %s: already exists\n", arg);
+    CHECK_OUT(want);                        // the why survives
+    snprintf(line, sizeof(line), "cp %sx /y", arg);
+    run(line);
+    snprintf(want, sizeof(want), "cp: %sx: no such file\n", arg);
+    CHECK_OUT(want);
+    card_end();
+}
+
+TEST(long_names_are_never_cut_from_a_line) {
+    long_name_lines(FM_EXFAT);
+}
+
 // A refused create on a 64 GB card whose free count FatFs doesn't keep (exFAT after a mount): the
 // bitmap is short, so it is counted and the cause is named.
 static void unknown_count_is_not_scanned(BYTE fmt) {
@@ -1082,6 +1120,7 @@ TEST(a_refused_create_never_counts_a_whole_fat) {
 TEST_MAIN(
     RUN(walk_visits_each_entry_once);
     RUN(cp_to_a_254_character_name);
+    RUN(long_names_are_never_cut_from_a_line);
     RUN(a_refused_create_never_counts_a_whole_fat);
     RUN(rm_r_deletes_a_tree);
     RUN(rm_r_a_directory_bigger_than_a_step);
