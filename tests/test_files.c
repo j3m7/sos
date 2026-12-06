@@ -653,7 +653,7 @@ TEST(cp_into_a_directory_with_a_space) {
     CHECK(card_find("/new dir/my file") >= 0);
 }
 
-TEST(mkdir_cd_and_rm_take_one_word) {
+TEST(cd_and_rm_take_one_word) {
     setup();
     run("mkdir 'new dir'");
     CHECK_OUT("");
@@ -674,10 +674,34 @@ TEST(mkdir_cd_and_rm_take_one_word) {
     run("rm");
     CHECK_OUT("usage: rm [-r [-v]] <path>\n");
     run("mkdir");
-    CHECK_OUT("usage: mkdir <dir>\n");
-    run("mkdir a b");
-    CHECK_OUT("usage: mkdir <dir>\n");
-    CHECK(card_find("/a") < 0 && card_find("/b") < 0);
+    CHECK_OUT("usage: mkdir <dir>...\n");
+    run("mkdir a ''");
+    CHECK_OUT("usage: mkdir <dir>...\n");
+    CHECK(card_find("/a") < 0);
+}
+
+// #987: several directories, a job; one that fails is reported and the rest are still made.
+TEST(mkdir_makes_each_directory) {
+    setup();
+    failed_calls = 0;
+    run("mkdir a 'b c' d e f g");
+    CHECK_OUT("");
+    CHECK_EQ(failed_calls, 0);
+    const char *made[] = {"/a", "/b c", "/d", "/e", "/f", "/g"};
+    for (size_t i = 0; i < sizeof(made) / sizeof(made[0]); i++)
+        CHECK(card_find(made[i]) >= 0 && card[card_find(made[i])].dir);
+    CHECK(job_steps >= 2);                      // MKDIR_STEP a step
+    run("mkdir h a i");                         // a is there: said, then i still made
+    CHECK(strstr(out, "mkdir: a: ") != NULL);
+    CHECK(card_find("/h") >= 0 && card_find("/i") >= 0);
+    CHECK_EQ(failed_calls, 1);
+    failed_calls = 0;
+    sh.io = &io_ssh_files;
+    run("mkdir j /sys/x k");                    // a protected path among them, from SSH
+    sh.io = &io_console;
+    CHECK(strstr(out, "mkdir: /sys/x: not allowed to change this path\n") != NULL);
+    CHECK(card_find("/j") >= 0 && card_find("/k") >= 0 && card_find("/sys/x") < 0);
+    CHECK_EQ(failed_calls, 1);
 }
 
 TEST(ls_takes_paths) {
@@ -1174,7 +1198,8 @@ TEST_MAIN(
     RUN(file_forms_over_several_files);
     RUN(cp_and_mv_take_two_words_with_spaces);
     RUN(cp_into_a_directory_with_a_space);
-    RUN(mkdir_cd_and_rm_take_one_word);
+    RUN(cd_and_rm_take_one_word);
+    RUN(mkdir_makes_each_directory);
     RUN(ls_takes_paths);
     RUN(ls_lists_several_paths);
     RUN(missing_names_take_a_step_each);

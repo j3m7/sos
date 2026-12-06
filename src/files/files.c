@@ -502,15 +502,52 @@ static void cmd_cd(shell_t *sh, const char *arg) {
     strcpy(sh->cwd, path);
 }
 
-static void cmd_mkdir(shell_t *sh, const char *arg) {
+// mkdir <dir>...: a job, MKDIR_STEP directories a step. One f_mkdir() in a large directory is a
+// scan, a cluster taken and that cluster cleared: a line of 256 of them (globbing, #987) mustn't
+// hold the main loop past the watchdog. A directory that can't be made is reported and the rest
+// still made; the command then fails, as POSIX mkdir does. Ctrl-C stops between directories.
+#define MKDIR_STEP 4
+
+typedef struct {
+    char **names;               // as typed, copied (files_copy_names(), globbing.md §4.6)
+    int n, next;
+    files_hold_t hold;          // the files hold (files.h), given back at the end
+} mkdir_job_t;
+
+static void mkdir_one(shell_t *sh, const char *arg) {
     char path[PATH_LEN];
-    if (!resolve(sh, arg, path) || !may_write(sh, "mkdir", path))
+    if (!path_resolve(sh->cwd, arg, path, sizeof(path))) {
+        files_say(sh, true, "mkdir: ", arg, ": path too long", NULL);
+        shell_job_failed(sh);
+        return;
+    }
+    if (!may_write(sh, "mkdir", path))
         return;
     FRESULT fr = f_mkdir(path);
     if (fr != FR_OK) {
         files_say(sh, true, "mkdir: ", arg, ": ", files_error_at(fr, FILES_CREATE, path), NULL);
         shell_job_failed(sh);
     }
+}
+
+static bool mkdir_step(shell_t *sh, void *arg, bool cancel) {
+    mkdir_job_t *j = arg;
+    bool gone = !cancel && files_card_changed(j->hold);
+    if (gone) {
+        shell_eprintf(sh, "mkdir: stopped: " FILES_CARD_CHANGED "\n");
+        shell_job_failed(sh);
+    }
+    uint64_t t0 = time_us_64();
+    for (int k = 0; !cancel && !gone && j->next < j->n && k < MKDIR_STEP &&
+                    time_us_64() - t0 < STEP_US; k++) {
+        if (shell_write_space(sh) < 2 * PATH_LEN)
+            return true;                    // wait for the client to read
+        mkdir_one(sh, j->names[j->next++]);
+    }
+    if (!cancel && !gone && j->next < j->n)
+        return true;
+    heap_release(HEAP_FILES, (void *)j->names);
+    return job_done(j, j->hold);
 }
 
 static void cmd_mv(shell_t *sh, int argc, char **argv) {
@@ -953,8 +990,21 @@ static void run_cat_files(shell_t *sh, int argc, char **argv) {
 }
 
 static void run_mkdir(shell_t *sh, int argc, char **argv) {
-    if (path_args(sh, argc, argv, 1, 1, "mkdir <dir>"))
-        cmd_mkdir(sh, argv[1]);
+    if (!path_args(sh, argc, argv, 1, argc - 1, "mkdir <dir>..."))
+        return;
+    if (!sdcard_mount(sh))                  // says why, and fails the command
+        return;
+    mkdir_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    char **copy = j ? files_copy_names(argc - 1, (const char *const *)argv + 1) : NULL;
+    if (!copy) {
+        shell_eprintf(sh, "mkdir: out of memory\n");
+        shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
+        return;
+    }
+    j->names = copy;
+    j->n = argc - 1;
+    job_start(sh, mkdir_step, j, &j->hold);
 }
 
 static void run_pwd(shell_t *sh, char *args) { (void)args; shell_printf(sh, "%s\n", sh->cwd); }
@@ -967,7 +1017,7 @@ const shell_cmd_t files_commands[] = {
     {FILEFORM_CAT, NULL, run_cat_files, NULL, SHELL_HIDDEN},
     {"cp", NULL, cmd_cp, NULL, SHELL_PATH},
     {"mv", NULL, cmd_mv, NULL, SHELL_PATH},
-    {"mkdir", NULL, run_mkdir, NULL, SHELL_PATH | SHELL_DIR},
+    {"mkdir", NULL, run_mkdir, NULL, SHELL_PATH | SHELL_GLOB | SHELL_DIR},
     {"echo", cmd_echo, NULL, NULL, 0},
     {0},
 };
@@ -979,7 +1029,7 @@ void files_help(shell_t *sh) {
     shell_printf(sh, "cp <from> <to>    copy a file (Ctrl-C stops)\n");
     shell_printf(sh, "mv <from> <to>    move or rename\n");
     shell_printf(sh, "rm [-r] <path>    delete a file or an empty directory; -r a whole tree\n");
-    shell_printf(sh, "mkdir <dir>       create a directory\n");
+    shell_printf(sh, "mkdir <dir>...    create directories\n");
     shell_printf(sh, "du [-s] [path]    sizes of directory trees: bytes, space on the card\n");
     shell_printf(sh, "echo <text>       print the text (> file, >> file: into a file)\n");
     shell_printf(sh, "sh <file>         run a file of command lines (stops at a failed one)\n");
