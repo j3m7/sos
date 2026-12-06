@@ -761,13 +761,15 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
         ${WOLFSSL_ROOT})
     target_compile_options(wolfcrypt_host PRIVATE -w)     # third-party code: its warnings aren't ours
 
-    # cmake/bundle_hashes.cmake: the SHA-256 the firmware embeds for `man install`'s download is
-    # man/pages.tar.gz's as committed (#991). The same header serves test_man_install's build.
+    # cmake/bundle_hashes.cmake: the SHA-256s the firmware embeds for the downloads of
+    # `man install` and `time zone install` are man/pages.tar.gz's and tz/zones.bundle.gz's as
+    # committed (#991, #994). The same header serves the install tests' builds.
     include(${SOS_ROOT}/cmake/bundle_hashes.cmake)
     sos_bundle_hashes(${SOS_ROOT} ${CMAKE_CURRENT_BINARY_DIR}/generated)
     add_executable(test_bundle_hashes test_bundle_hashes.c)
     target_include_directories(test_bundle_hashes PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
-    target_compile_definitions(test_bundle_hashes PRIVATE MAN_ARCHIVE="${SOS_ROOT}/man/pages.tar.gz")
+    target_compile_definitions(test_bundle_hashes PRIVATE MAN_ARCHIVE="${SOS_ROOT}/man/pages.tar.gz"
+        TZ_BUNDLE_GZ="${SOS_ROOT}/tz/zones.bundle.gz")
     target_link_libraries(test_bundle_hashes PRIVATE wolfcrypt_host)
     add_test(NAME bundle_hashes COMMAND test_bundle_hashes)
 
@@ -1441,6 +1443,25 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         target_link_libraries(test_man_install PRIVATE fatfs_host zlib_host wolfcrypt_host)
         add_test(NAME man_install COMMAND test_man_install)
     endif()
+    # src/time/tzzone.c's install on real FatFs, with a scripted HTTP client (#994): the commit's
+    # tz/zones.bundle.gz downloaded whole, checked against the embedded SHA-256, inflated onto the
+    # card; caps, heap checks, damaged and hostile files, Ctrl-C, and --from plain or gzipped.
+    if (TARGET wolfcrypt_host)
+        add_executable(test_tz_install test_tz_install.c fsck_disk.c
+            ${SOS_ROOT}/src/time/tzzone.c ${SOS_ROOT}/src/time/tzbundle.c
+            ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
+            ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
+            ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
+            ${SOS_ROOT}/src/files/gz.c)
+        target_include_directories(test_tz_install BEFORE PRIVATE ${FATFS_DIR}
+            ${SDCARD_ROOT}/src/include)
+        target_include_directories(test_tz_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
+        target_compile_definitions(test_tz_install PRIVATE
+            TZ_BUNDLE="${SOS_ROOT}/tz/zones.bundle" TZ_BUNDLE_GZ="${SOS_ROOT}/tz/zones.bundle.gz")
+        target_link_libraries(test_tz_install PRIVATE fatfs_host zlib_host wolfcrypt_host)
+        add_test(NAME tz_install COMMAND test_tz_install)
+    endif()
     # src/files/rm.c and walk.c on real FatFs (#675): rm -r deletes a tree while reading it,
     # deeper than the walk keeps open and wider than a step; refusals delete nothing (a working
     # directory however spelled, another shell's, another rm -r's tree); what can't go stays with
@@ -1585,7 +1606,8 @@ add_test(NAME man_topic COMMAND test_man_topic)
 # man/: the pages are well formed and man/pages.tar.gz is what tools/man-bundle.sh builds from them.
 add_test(NAME man-bundle COMMAND bash ${SOS_ROOT}/tools/man-bundle.sh --check)
 
-# tz/: tz/zones.bundle names the release in tz/VERSION and every line fits (tools/tz-bundle.sh).
+# tz/: tz/zones.bundle names the release in tz/VERSION and every line fits, and tz/zones.bundle.gz
+# inflates to it (tools/tz-bundle.sh).
 add_test(NAME tz-bundle COMMAND bash ${SOS_ROOT}/tools/tz-bundle.sh --check)
 
 # Fuzz targets (tests/fuzz/): parsers of what the network, the card, the flash and terminals
