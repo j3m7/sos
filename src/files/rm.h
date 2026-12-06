@@ -15,6 +15,11 @@ extern const shell_cmd_t rm_commands[];
 // Why the directory `path` (resolved) mustn't go or move, or NULL: it is "/", this shell's
 // working directory or above it, or holds another shell's, a running script's or a Lua
 // script's (*who: whose). rm and mv ask before deleting or moving a directory.
+// (rm_cwd.c, not rm.c: files.c's mv asks too.)
 const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who);
+
+// Is `path` `top` itself or below it, as the card names them (another case, a trailing dot:
+// samepath.h)? A path too long to compare counts as inside.
+bool rm_cwd_within(const char *top, const char *path);
 
 #endif

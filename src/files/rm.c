@@ -63,13 +63,6 @@ static void say(shell_t *sh, bool err, ...) {
     (err ? shell_ewrite : shell_write)(sh, "\n", 1);
 }
 
-// Is `path` `top` itself or below it, as the card names them (another case, a trailing dot:
-// samepath.h)? A path too long to compare counts as inside.
-static bool within(const char *top, const char *path) {
-    samepath_t r = samepath_move(top, path);
-    return r != SAMEPATH_APART;
-}
-
 // --- rm -r: the job ----------------------------------------------------------------------------
 
 typedef struct {
@@ -212,46 +205,12 @@ static bool tree_step(shell_t *sh, rmr_job_t *j) {
 
 // --- the command ---------------------------------------------------------------------------------
 
-const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who) {
-    *who = NULL;
-    if (!strcmp(path, "/") || within(path, sh->cwd))
-        return "is the current directory or above it";
-    for (unsigned i = 0;; i++) {            // a directory another session is in
-        const shell_t *other = shell_nth(i);
-        if (!other)
-            break;
-        if (other != sh && within(path, other->cwd)) {
-            *who = other->io ? other->io->name : "?";
-            return "another shell's working directory is in it";
-        }
-    }
-    for (unsigned i = 0;; i++) {            // a directory a script works in (#784)
-        const shell_t *owner;
-        const char *cwd = script_cwd_nth(i, &owner);
-        if (!cwd)
-            break;
-        if (within(path, cwd)) {
-            *who = owner && owner->io ? owner->io->name : "?";
-            return "a running script's working directory is in it";
-        }
-    }
-#if SOS_HAVE_LUA
-    const shell_t *lua_owner;               // and a Lua script's, kept apart the same way (#881)
-    const char *lua_cwd = lua_host_cwd(&lua_owner);
-    if (lua_cwd && within(path, lua_cwd)) {
-        *who = lua_owner && lua_owner->io ? lua_owner->io->name : "lua -b";
-        return "a running Lua script's working directory is in it";
-    }
-#endif
-    return NULL;
-}
-
 // Why `path` (resolved; `dir`: a directory) may not be deleted, or NULL. Checked before
 // anything of it is. The working directories are the live ones, this shell's included.
 static const char *refusal(shell_t *sh, const char *path, bool recursive, bool dir,
                            const char **who) {
     *who = NULL;
-    if (!strcmp(path, "/") || within(path, sh->cwd))
+    if (!strcmp(path, "/") || rm_cwd_within(path, sh->cwd))
         return "is the current directory or above it";
     if (!files_write_allowed(sh, path))
         return "not allowed to change this path";
@@ -263,7 +222,7 @@ static const char *refusal(shell_t *sh, const char *path, bool recursive, bool d
     if (why)
         return why;
     for (int i = 0; i < RM_RUNNING_MAX; i++)
-        if (running[i] && (within(path, running[i]->top) || within(running[i]->top, path)))
+        if (running[i] && (rm_cwd_within(path, running[i]->top) || rm_cwd_within(running[i]->top, path)))
             return "another rm -r is deleting it, or a tree around it";
     return NULL;
 }

@@ -618,18 +618,6 @@ static bool sources_fit(shell_t *sh, const char *cmd, int argc, char **argv) {
     return true;
 }
 
-// rm.c's (rm.h) where it is linked, as in the firmware: this shell's working directory, other
-// shells', scripts'. This default, for test programs built without rm.c, checks this shell's
-// own only.
-__attribute__((weak)) const char *rm_cwd_refusal(shell_t *sh, const char *path,
-                                                 const char **who) {
-    *who = NULL;
-    samepath_t r = samepath_move(path, sh->cwd);
-    if (!strcmp(path, "/") || r != SAMEPATH_APART)
-        return "is the current directory or above it";
-    return NULL;
-}
-
 typedef struct {
     char **names;               // the sources, then the destination word: copied
     char dir[SHELL_PATH_MAX];   // the working directory it started in: later names resolve
