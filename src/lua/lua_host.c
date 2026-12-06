@@ -437,7 +437,9 @@ static void serve_wall(void) {
         return;
     }
     int n = chat_wall_from(job_tag, (const char *)lua_req.data);
-    if (n < 0)
+    if (n == -2)
+        req_error("not enough free memory for the messages");
+    else if (n < 0)
         req_error("other shells haven't read the last messages yet: try again");
     else
         lua_req.result = n;

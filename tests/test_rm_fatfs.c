@@ -24,6 +24,7 @@
 #include "f_util.h"
 #include "pico/stdlib.h"
 
+#include "files/dirtable_ff.h"
 #include "files/files.h"
 #include "files/rm.h"
 #include "files/sdcard.h"
@@ -465,6 +466,81 @@ static void plain_rm(BYTE fmt) {
     CHECK_OUT("rm: /ro: read-only\n");
     CHECK(exists("/ro"));
     card_end();
+}
+
+// --- reads in a large directory (#1011) ----------------------------------------------------------
+
+#define BIG_N 2000
+
+static uint64_t n_reads;
+static void count_read(LBA_t sector) {
+    (void)sector;
+    n_reads++;
+}
+
+typedef struct {
+    uint64_t hit, rm, rm_missing;
+} rm_reads_t;
+
+// Reads of one f_stat() hit on the last entry, of `rm` of it, and of `rm` of a missing name,
+// from a fresh mount, with the tables on or off.
+static void rm_measure(bool tables, int last, rm_reads_t *r) {
+    char name[64];
+    FILINFO fi;
+    dirtable_ff_enable(0, tables);
+    dirtable_ff_verify(0);                      // a check scans: not what's measured
+    fsck_disk_unmount();
+    CHECK(fsck_disk_mount(disk));
+    f_stat("/big/prime", &fi);                  // the table's build (one whole scan), if on
+    snprintf(name, sizeof(name), "/big/f%04d", last);
+    fsck_disk_on_read = count_read;
+    n_reads = 0;
+    CHECK_EQ(f_stat(name, &fi), FR_OK);
+    r->hit = n_reads;
+    char line[80];
+    snprintf(line, sizeof(line), "rm %s", name);
+    n_reads = 0;
+    run(line);
+    r->rm = n_reads;
+    CHECK_OUT("");
+    CHECK(!exists(name));
+    n_reads = 0;
+    run("rm /big/nosuch");
+    r->rm_missing = n_reads;
+    CHECK_OUT("rm: /big/nosuch: no such file\n");
+    fsck_disk_on_read = NULL;
+    dirtable_ff_verify(1);
+    dirtable_ff_enable(0, 1);
+}
+
+static void rm_in_a_large_directory(BYTE fmt) {
+    card(fmt);
+    dir("/big");
+    char name[64];
+    for (int i = 0; i < BIG_N; i++) {
+        FIL f;
+        snprintf(name, sizeof(name), "/big/f%04d", i);
+        CHECK(f_open(&f, name, FA_CREATE_NEW | FA_WRITE) == FR_OK);
+        CHECK(f_close(&f) == FR_OK);
+    }
+    rm_reads_t off, on;
+    rm_measure(false, BIG_N - 1, &off);
+    rm_measure(true, BIG_N - 2, &on);
+    printf("  reads in a %d-file directory, tables off / on:\n", BIG_N);
+    printf("    f_stat hit (last) %llu / %llu, rm of it %llu / %llu, rm of a missing name "
+           "%llu / %llu\n", (unsigned long long)off.hit, (unsigned long long)on.hit,
+           (unsigned long long)off.rm, (unsigned long long)on.rm,
+           (unsigned long long)off.rm_missing, (unsigned long long)on.rm_missing);
+    // Tables off: one look at the path (samepath_move_stat()), then f_unlink()'s own: two
+    // scans, with a few reads to spare (it used to be four: f_stat(), within()'s two, and
+    // f_unlink()'s).
+    CHECK(off.hit > 50);                        // the directory is large enough to tell
+    CHECK(off.rm <= 2 * off.hit + 16);
+    card_end();
+}
+
+TEST(rm_reads_a_large_directory_twice) {
+    rm_in_a_large_directory(FM_EXFAT);
 }
 
 TEST(plain_rm_says_why) {
@@ -1479,6 +1555,7 @@ TEST(a_refused_create_never_counts_a_whole_fat) {
 
 TEST_MAIN(
     RUN(walk_visits_each_entry_once);
+    RUN(rm_reads_a_large_directory_twice);
     RUN(cp_to_a_254_character_name);
     RUN(long_names_are_never_cut_from_a_line);
     RUN(a_refused_create_never_counts_a_whole_fat);

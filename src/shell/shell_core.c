@@ -123,6 +123,7 @@ enum { WQ_NONE, WQ_ASKED, WQ_DONE };
 static size_t text_columns(const char *text, size_t len);
 static unsigned edit_width(shell_t *sh);
 static void shown_forget(shell_t *sh);
+static bool no_terminal(shell_t *sh);
 static void edit_flush(shell_t *sh);
 static void edit_to_end(shell_t *sh);
 static void edit_draw(shell_t *sh, lineedit_emit_fn emit);
@@ -653,6 +654,7 @@ void shell_discard_input(shell_t *sh) {
     shown_forget(sh);
     shell_clear_history(sh);
     sh->ahead_len = 0;
+    sh->ahead_lost = false;
     sh->last_was_cr = false;
     sh->keys = (keys_t)KEYS_INIT;
     sh->tab_pressed = false;
@@ -939,6 +941,7 @@ static void page_early(shell_t *sh) {
     p->paging = true;                       // from here the pager's output reaches the screen
     wipe(sh->ahead, sh->ahead_len);
     sh->ahead_len = 0;
+    sh->ahead_lost = false;
     if (shell_page_growing(sh, p->name, p->buf, p->len))
         return;
     p->paging = false;                      // it said why; the producer runs on, captured
@@ -1731,6 +1734,7 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->key = NULL;
     pipe_drop(sh);
     sh->ahead_len = 0;
+    sh->ahead_lost = false;
     strcpy(sh->cwd, "/");
     shell_clear_history(sh);    // a new session doesn't see the last one's commands
 }
@@ -1957,6 +1961,7 @@ static void end_session(shell_t *sh, const char *why, bool all) {
     wipe(sh->line, sizeof(sh->line));
     wipe(sh->ahead, sizeof(sh->ahead));
     sh->ahead_len = 0;
+    sh->ahead_lost = false;
     pend_drop(sh);
 }
 
@@ -2726,6 +2731,7 @@ static bool fg_stop(shell_t *sh) {
         shown_forget(sh);
         wipe(sh->ahead, sizeof(sh->ahead));
         sh->ahead_len = 0;
+        sh->ahead_lost = false;
         sh->answer = NULL;
         sh->secret = sh->ask_eof = false;
         sh->ask_complete = NULL;
@@ -3120,15 +3126,37 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line, 
     bg_leave(sh, e);
 }
 
+// Input arrived with no room left in `ahead` and was dropped (#1067): remember where, the first
+// time. What comes after it can only join a line that lost its middle.
+static void ahead_lost(shell_t *sh) {
+    if (sh->ahead_lost)
+        return;
+    sh->ahead_lost = true;
+    sh->ahead_lost_at = sh->ahead_len;
+}
+
+// The job has ended and the typed-ahead input is being replayed, up to where input was dropped:
+// say so (whole lines may have gone with it), and refuse the line open there, whatever completes
+// it (#1067).
+static void input_lost(shell_t *sh) {
+    shell_hide_input(sh);
+    shell_eprintf(sh, "input over %d bytes while a job ran; some lost\n", SHELL_LINE_MAX);
+    shell_show_input(sh);
+    sh->le.lost = true;
+}
+
 // While a job runs: only Ctrl-C counts; then one step.
 // Keep input that arrives while a job runs, to process once it's done. Beyond the buffer it is
 // dropped (poll_job(): Ctrl-C must still be seen).
 static void stash(shell_t *sh, const char *buf, size_t n) {
     size_t room = sizeof(sh->ahead) - sh->ahead_len;
-    if (n > room)
+    bool cut = n > room;
+    if (cut)
         n = room;               // only when a single read brought more than the buffer holds
     memcpy(sh->ahead + sh->ahead_len, buf, n);
     sh->ahead_len += n;
+    if (cut)
+        ahead_lost(sh);
 }
 
 // --- UTF-8 in the line ----------------------------------------------------------------------------
@@ -3187,8 +3215,13 @@ static size_t pend_feed(shell_t *sh, unsigned char c) {
 static void line_add(shell_t *sh, unsigned char c) {
     size_t n = pend_feed(sh, c);
     // A paste may start with marks the line can't begin with: those alone are left out.
+    bool lost = sh->le.lost;
     if (n && lineedit_insert(&sh->le, (const char *)sh->pend, n))
         history_edited(sh);
+    else if (!lost && sh->le.lost && !no_terminal(sh)) {
+        edit_flush(sh);                     // after what did fit is on the screen
+        shell_term_ctl(sh, "\a");          // once a line: the rest of it isn't there (#1067)
+    }
     if (n)
         pend_drop(sh);
 }
@@ -3894,6 +3927,22 @@ static bool edit_key(shell_t *sh, int k) {
 #define LINES_PER_PASS 4
 static unsigned lines_this_pass;
 
+// Enter on a line that lost some of its bytes (lineedit_t.lost): none of it runs, as a script
+// refuses a line over SHELL_LINE_MAX. An answer is not used: the question is cancelled as Ctrl-C
+// would, not asked again, since the next line of piped input would be taken for it. Nothing of
+// either is shown (an answer may be a secret) or kept in the history.
+static void line_lost(shell_t *sh) {
+    bool answer = sh->answer != NULL;
+    if (answer)
+        lineedit_wipe_kill(&sh->le);
+    lineedit_clear(&sh->le);
+    shown_forget(sh);
+    shell_eprintf(sh, answer ? "answer over %d bytes; not used\n" : "line over %d bytes; not run\n",
+                  SHELL_LINE_MAX);
+    shell_job_failed(sh);
+    answer_question(sh, NULL);
+}
+
 static void process_input(shell_t *sh, const char *buf, size_t n) {
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
@@ -3955,6 +4004,15 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             edit_to_end(sh);                    // the cursor below the whole line
             shell_printf(sh, "\n");
             pend_drop(sh);                      // a character cut short: not part of the line
+            if (sh->le.lost) {
+                line_lost(sh);
+                if (sh->job) {          // the cancelled question's caller started a job
+                    stash(sh, buf + i + 1, n - (i + 1));
+                    return;
+                }
+                prompt(sh);
+                continue;
+            }
             memcpy(sh->line, sh->le.text, sh->le.len);
             sh->line[sh->le.len] = '\0';
             lineedit_clear(&sh->le);
@@ -4043,6 +4101,7 @@ static void poll_raw(shell_t *sh) {
     if (sh->ahead_len) {        // typed after the command that started the job, in the same read
         size_t len = sh->ahead_len;
         sh->ahead_len = 0;
+        sh->ahead_lost = false;
         raw_keys(sh, sh->ahead, len);
         wipe(sh->ahead, len);   // it may have held a password's bytes (the login's job, #667)
     }
@@ -4102,6 +4161,8 @@ static void poll_job(shell_t *sh) {
                 stop = true;
             else if (sh->ahead_len < sizeof(sh->ahead))
                 stash(sh, &buf[i], 1);
+            else
+                ahead_lost(sh);             // dropped: the line it was part of is refused
         }
     }
     wipe(buf, sizeof(buf));                 // it may have held a password's bytes
@@ -4114,9 +4175,11 @@ static void poll_job(shell_t *sh) {
         // never join into one line or one answer.
         wipe(sh->ahead, sizeof(sh->ahead));
         sh->ahead_len = 0;
+        sh->ahead_lost = false;
     }
     if (cancel) {
         sh->ahead_len = 0;
+        sh->ahead_lost = false;
         sh->time_cancel = sh->timed;
         const char *mark = sh->at_line_start ? "^C\n" : "\n^C\n";
         if (sh->pipe.pending) {             // a pipeline: ^C first, straight to the terminal,
@@ -4142,8 +4205,10 @@ static void poll_job(shell_t *sh) {
             if (sh->answer) {               // unless the job left a question: not piped
                 pipe_release(sh);
             } else {
-                if (sh->pipe.sink == PIPE_SINK_PAGER)
+                if (sh->pipe.sink == PIPE_SINK_PAGER) {
                     sh->ahead_len = 0;      // typed meanwhile: not keys for the pager
+                    sh->ahead_lost = false;
+                }
                 pipe_finish(sh);
                 if (sh->job)
                     return;
@@ -4176,12 +4241,25 @@ static void poll_fg(shell_t *sh) {
     if (sh->ahead_len) {        // input typed during the last job
         char ahead[sizeof(sh->ahead)];
         size_t len = sh->ahead_len;
+        bool lost = sh->ahead_lost;
+        size_t at = lost ? sh->ahead_lost_at : len;
         memcpy(ahead, sh->ahead, len);
         sh->ahead_len = 0;
+        sh->ahead_lost = false;
         // Typed-ahead input can be a password (typed while a check was running): don't leave
         // copies of it behind.
         memset(sh->ahead, 0, len);
-        process_input(sh, ahead, len);
+        process_input(sh, ahead, at);
+        if (lost && (sh->job || sh->ahead_len)) {
+            // A line before the loss started a job, or the pass ran its lines: the rest waits
+            // again, the loss still where it was (it came from `ahead`, so it fits).
+            sh->ahead_lost = true;
+            sh->ahead_lost_at = sh->ahead_len;
+            stash(sh, ahead + at, len - at);
+        } else if (lost) {
+            input_lost(sh);
+            process_input(sh, ahead + at, len - at);
+        }
         volatile char *v = ahead;
         for (size_t i = 0; i < len; i++)
             v[i] = 0;

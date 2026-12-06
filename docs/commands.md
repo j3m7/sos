@@ -19,8 +19,14 @@ Typing a line: Enter runs it, Backspace deletes, Up and Down recall the commands
 session (kept in RAM only, never answers such as passwords; Down past the newest gives back what
 you were typing). Ctrl-C discards the line, cancels a question (setup, wifi set, ...) or stops a
 running job (ls, cat, cp, a Lua script). Ctrl-D on an empty line logs out. Commands typed while a
-job runs are kept and run after it. A line ending in '&' runs in the background instead, its output
-held until it ends ('jobs', 'kill'); Ctrl-Z stops a running job ('bg', 'fg').
+job runs are kept and run after it, up to 256 bytes of them. A line takes 256 bytes. Typed or
+pasted past that, the rest isn't taken (the terminal beeps once), and Enter refuses the line: 'line
+over 256 bytes; not run'. None of it runs, with or without a terminal. An answer to a question that
+long cancels the question: 'answer over 256 bytes; not used'. Input past the 256 bytes kept while a
+job runs is dropped: when the job ends, 'input over 256 bytes while a job ran; some lost' says so,
+and the line it cut is refused. If the loss came right at a line's end, the next line is refused
+too, even if it arrived whole. A line ending in '&' runs in the background instead, its output held
+until it ends ('jobs', 'kill'); Ctrl-Z stops a running job ('bg', 'fg').
 
 Editing the line (as in bash), on the console and over SSH with a terminal:
 
