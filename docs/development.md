@@ -276,6 +276,8 @@ development = yes            # a public development key is expected here (defaul
 key         = <64 hex digits>    # an accepted key's hash, one line per key
 key         = <64 hex digits>
 host        = sos            # its SSH address, for the board scripts (default: sos)
+board       = pico2_w        # its PICO_BOARD (default pico2_w; also pico2,
+                             #   pimoroni_pico_plus2_w_rp2350)
 
 [FEDCBA9876543210]
 name = breadboard
@@ -287,6 +289,18 @@ A key's hash is the SHA-256 of a public key, what `bootkey` prints on a board an
 board's OTP holds; the file holds no private key. Raise a shared board's `min-image`, and tell
 the people who share it, when a change makes older firmware unsafe on it.
 `tools/board/boards.sh list` prints what the file says.
+
+**The board's type.** `board` names the board as `PICO_BOARD` does (`cmake/board.cmake`):
+`pico2_w` when absent, `pico2`, or `pimoroni_pico_plus2_w_rp2350` for the Pimoroni Pico Plus 2 W.
+`flash.sh` reads the board an image was built for from its binary info (`picotool info -l`,
+`pico_board`) and refuses one built for another type, or one whose board can't be read: a Pico
+2 W image on a Plus 2 W would look for its configuration and root secret at the 4 MB mark and
+make a second root secret there (docs/design/board-plus2w.md §6.2). It also refuses an `.elf`
+or `.uf2` given in place of the `.bin`. `provision.sh` takes the flash size from the type
+(4 MB, or 16 MB on the Plus 2 W) and refuses a `-f` that disagrees; `just provision <serial>
+<file> <build dir>` provisions from the board's own build (`build-plus2w-release` for the Plus).
+Older checkouts' `boards.sh` refuse the `board` field: add it to a section only once every
+checkout that flashes that board has it.
 
 **The board's address.** The board scripts (`smoke.py`, `mail-test.py`, `echo-latency.py`) take
 the board as `--board` (default: the one shared board) and reach it over SSH at its `host`. A
@@ -425,6 +439,14 @@ checks the same, and refuses a test-account file others can read (chmod 600).
   site, `sos.hashfile`, `sos.stdin`, a background script, Ctrl-C). Each runs over SSH in a
   directory of its own (`/smoke-pipes`, `/smoke-lua`), removed at the end.
 
+**A board without a card** (the Plus 2 W in phase 1, docs/design/board-plus2w.md §8.3):
+`--no-card` leaves out `sd`, `log`, `man`, `time zone`, the `/smoke` round trip, the console's
+`health run card`, and every module that needs the card; instead it checks that `log` says `no
+card mounted` and that the `card` health check is a SKIP. A module needs the card unless it says
+`NEEDS_CARD = False` (then it reads and writes no file, and no `DIR` is made for it on a
+card-less run): `load` and `jobs` do. `--only` naming a module that needs the card, with
+`--no-card`, is refused.
+
 `--only pipes,lua` runs only those modules (`core` names the steps above). A PR that adds or
 changes a feature adds or extends its module, instead of a scratch script for its board run:
 
@@ -433,6 +455,7 @@ changes a feature adds or extends its module, instead of a scratch script for it
 SECTION = "12"                     # its docs/feature-review.md section
 DIR = "/smoke-<feature>"           # made before the steps, removed after
 FILES = ["a.txt"]                  # what the steps may leave in DIR
+# NEEDS_CARD = False               # only if no step reads or writes a file (--no-card runs it)
 STEPS = [
     ("name", ("command", [r"regex the output must match", ...])),
     ("name", ("help | more", [r"q quits"], {"keys": "q"})),   # keys typed 2 s later

@@ -114,6 +114,28 @@ run 0 "would load" "the shared board attached, another named" SOS_USB_DEVICES="$
     -- -s $other
 run 3 "Nobody holds bench's slot" "named, free slot" -- -s $bench
 
+# The flash size follows the board's type (board =, docs/design/board-plus2w.md §6.2): the
+# record goes in the three sectors below the end, 0x103fd000 on 4 MB, 0x10ffd000 on 16 MB.
+plus=DDDDDDDDDDDDDDDD
+cp "$tmp/boards.conf" "$tmp/boards-types.conf"
+printf '[%s]\nname = plus\nboard = pimoroni_pico_plus2_w_rp2350\n' "$plus" >> "$tmp/boards-types.conf"
+T=SOS_BOARDS_CONF=$tmp/boards-types.conf
+run 0 "at 0x10ffd000" "a Plus 2 W: 16 MB from its type" "$T" -- -s $plus
+run 0 "pimoroni_pico_plus2_w_rp2350, 16777216 bytes" "... and says so" "$T" -- -s $plus
+run 0 "at 0x10ffd000" "a Plus 2 W, -f agreeing" "$T" -- -s $plus -f 16777216
+run 3 "whose flash is 16777216 bytes" "a Plus 2 W, a 4 MB -f (build/'s ninja provision)" "$T" \
+    -- -s $plus -f 4194304
+run 0 "at 0x103fd000" "another board without board =: pico2_w, 4 MB" "$T" -- -s $other
+run 0 "at 0x103fd000" "no boards.conf: the default 4 MB" SOS_BOARDS_CONF="$tmp/absent" --
+run 0 "at 0x10ffd000" "no boards.conf: -f as given" SOS_BOARDS_CONF="$tmp/absent" -- -f 16777216
+"$root/tools/board/lock.sh" take --board bench --who tester --expect 5 >/dev/null
+run 3 "this board is pico2_w" "the shared board (pico2_w), a 16 MB -f" "$T" \
+    -- -s $bench -f 16777216
+"$root/tools/board/lock.sh" release --board bench --who tester >/dev/null
+printf '[%s]\nboard = pico_w\n' "$plus" > "$tmp/boards-bad.conf"
+run 1 "board: pico2_w, pico2 or pimoroni_pico_plus2_w_rp2350" "a board type SOS doesn't build" \
+    SOS_BOARDS_CONF="$tmp/boards-bad.conf" -- -s $plus
+
 if [[ $failed -eq 0 ]]; then
     echo "provision guard: all checks passed"
 fi

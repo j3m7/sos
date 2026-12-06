@@ -154,12 +154,16 @@ printf '[AAAAAAAAAAAAAAAA]\nname = one\nshared = yes\nopen = yes\nhost = sos\n[B
     > "$conf2"
 listed=$(SOS_BOARDS_CONF=$conf2 "$root/tools/board/boards.sh" list | cut -f2,6 | tr '\t\n' ':,')
 [[ $listed == "one:sos,two:user@sos2,three:," ]] || fail "boards.sh list hosts: $listed"
+printf '[DDDDDDDDDDDDDDDD]\nname = four\nopen = yes\nboard = pimoroni_pico_plus2_w_rp2350\n' >> "$conf2"
+listed=$(SOS_BOARDS_CONF=$conf2 "$root/tools/board/boards.sh" list | cut -f2,7 | tr '\t\n' ':,')
+[[ $listed == "one:pico2_w,two:pico2_w,three:pico2_w,four:pimoroni_pico_plus2_w_rp2350," ]] ||
+    fail "boards.sh list board types: $listed"
 printf '[AAAAAAAAAAAAAAAA]\nhost = a host\n' > "$tmp/bad.conf"
 out=$(SOS_BOARDS_CONF=$tmp/bad.conf "$root/tools/board/boards.sh" list 2>&1)
 [[ $out == *"line 2:"* ]] || fail "a host with a space taken: $out"
 printf '[AAAAAAAAAAAAAAAA]\nhots = sos\n' > "$tmp/bad.conf"
 out=$(SOS_BOARDS_CONF=$tmp/bad.conf "$root/tools/board/boards.sh" list 2>&1)
-[[ $out == *"unknown field 'hots'"*"host)"* ]] || fail "unknown field message: $out"
+[[ $out == *"unknown field 'hots'"*"host, board)"* ]] || fail "unknown field message: $out"
 
 # target <conf> [board] [host]: pick_target()'s "board address" or "refused: why".
 target() {

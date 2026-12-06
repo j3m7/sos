@@ -34,7 +34,10 @@
 #       $SOS_FLASH_SERIAL, the variable `ninja flash` uses. Without one: the one board
 #       boards.conf lists that is attached; with a boards.conf and none of its boards attached,
 #       refused. With no boards.conf, picotool takes the board that is attached
-#   -f  flash size in bytes (default 4194304, the Pico 2 W)
+#   -f  flash size in bytes. A board listed in boards.conf has its size from its type (board =,
+#       tools/board/boards.sh: 4 MB for pico2_w and pico2, 16 MB for the Plus 2 W), and a -f that
+#       differs is refused (docs/design/board-plus2w.md §6.2). Otherwise default 4194304, the
+#       Pico 2 W
 #   -w  where to put the tool and the image (default: a temporary directory)
 #   provision.conf  default: $SOS_PROVISION_FILE, or provision.conf in the source tree
 #                   (see provision.conf.example)
@@ -44,13 +47,13 @@
 set -euo pipefail
 umask 077           # the tool, the record and -w's directory: the record holds the passwords
 root=$(cd "$(dirname "$0")/.." && pwd)
-dry='' flash=$((4 * 1024 * 1024)) work=''
+dry='' flash=$((4 * 1024 * 1024)) flash_given='' work=''
 serial=${SOS_FLASH_SERIAL:-}
 while getopts "ns:f:w:" opt; do
     case $opt in
     n) dry=1 ;;
     s) serial=$OPTARG ;;
-    f) flash=$OPTARG ;;
+    f) flash=$OPTARG flash_given=1 ;;
     w) work=$OPTARG ;;
     *) sed -n '7p' "$0" >&2; exit 2 ;;
     esac
@@ -90,6 +93,17 @@ fi
 # before anything is built. A slot taken here for a person is given back on the way out.
 if [[ -n $serial && -n ${board_name[$serial]+x} ]]; then
     nm=${board_name[$serial]}
+    # Where the record goes follows the board's flash size, from its type: a 4 MB record on a
+    # 16 MB board would land mid-flash, unread (#565, board-plus2w.md §6.2).
+    type_flash=$(board_flash_bytes "${board_type[$serial]}")
+    if [[ -n $flash_given && $flash != "$type_flash" ]]; then
+        echo "$nm: REFUSED. -f $flash, but this board is ${board_type[$serial]} (board in" >&2
+        echo "  $boards_conf), whose flash is $type_flash bytes. A build for another board?" >&2
+        echo "  \`ninja provision\` passes its build's size: use the build for this board." >&2
+        exit 3
+    fi
+    flash=$type_flash
+    echo "$nm: ${board_type[$serial]}, $flash bytes of flash"
     if [[ -n ${board_min[$serial]} ]]; then
         if ! head=$(git -C "${SOS_FLASH_GIT:-$root}" rev-parse --verify -q 'HEAD^{commit}'); then
             echo "$nm: REFUSED. $root is not a git checkout, so whether it contains" >&2

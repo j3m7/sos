@@ -33,6 +33,9 @@
 # It guards this script only. `picotool load` typed by hand goes around it.
 #
 # Per board, from its section:
+#   - board = <PICO_BOARD> (default pico2_w): the image must be built for it. Its pico_board
+#     (the SDK's binary info, `picotool info -l`) is compared with the board's type, and an image
+#     whose board can't be read is refused (docs/design/board-plus2w.md §6.2).
 #   - min-image = <commit or tag>: the image must be built from a commit that contains it
 #     (older images can't read the board's saved configuration). On such a board a release
 #     image (its SOS-VERSION a release tag exactly, issue #658) must also be what it says: the
@@ -84,6 +87,18 @@ src=$image
 image=$work/image.bin
 cp -- "$src" "$image"
 img_hash=$(sha256sum < "$image")
+# A .bin is loaded as it is, at the start of flash: an ELF or a UF2 file would be written as raw
+# bytes and never start. The build's sos.bin sits next to its sos.elf and sos.uf2.
+case $(head -c 4 "$image" | od -An -tx1 | tr -d ' \n') in
+7f454c46) kind='an ELF' ;;
+5546320a) kind='a UF2' ;;
+*) kind='' ;;
+esac
+if [[ -n $kind ]]; then
+    echo "flash guard: REFUSED. $src is $kind file; this loads a .bin (the build's sos.bin," >&2
+    echo "  next to its sos.elf and sos.uf2)." >&2
+    exit 3
+fi
 # A release image says so: its SOS-VERSION record (cmake/version.cmake) is the tag exactly.
 # (Between tags, "v0.1.0-3-g<commit>", or -dirty, it isn't one.)
 release=$(grep -aoE 'SOS-VERSION=[[:alnum:].+-]+' "$image" | head -1 || true)
