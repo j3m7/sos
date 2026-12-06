@@ -23,11 +23,24 @@ function(sos_feature name doc default)
     set(SOS_FEATURES ${SOS_FEATURES} ${name} PARENT_SCOPE)
 endfunction()
 
+# MAIL and DIRTABLE keep their data on the card: on by default with one (SOS_HAVE_FILES, from
+# the carrier in cmake/board.cmake), off without, and refused on there.
+if (SOS_HAVE_FILES)
+    set(sos_files_default ON)
+else()
+    set(sos_files_default OFF)
+endif()
 sos_feature(LUA      "Lua scripts on core 1: lua" ON)
-sos_feature(MAIL     "Mail over IMAP: mail" ON)
+sos_feature(MAIL     "Mail over IMAP: mail" ${sos_files_default})
 # On by default since 2026-12-06 (docs/design/dir-table.md §11 phase 5): -DSOS_FEATURE_DIRTABLE=OFF
 # builds without them, and `sd dirtable off` (test builds) turns them off at run time.
-sos_feature(DIRTABLE "In-RAM tables of large directories (#1008)" ON)
+sos_feature(DIRTABLE "In-RAM tables of large directories (#1008)" ${sos_files_default})
+foreach(f MAIL DIRTABLE)
+    if (SOS_FEATURE_${f} AND NOT SOS_HAVE_FILES)
+        message(FATAL_ERROR "SOS_FEATURE_${f}=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
+            "none: configure with -DSOS_FEATURE_${f}=OFF (docs/design/build-targets.md §4)")
+    endif()
+endforeach()
 
 # Define SOS_HAVE_<NAME> on <target> and SOS_FEATURE_LIST (the features line: what's in, then
 # what's out).

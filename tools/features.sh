@@ -52,11 +52,15 @@ combos=(
     # Release image its board passes run.
     "plus2w:--features-of plus2w"
     "plus2w-release:--preset release --features-of plus2w"
-    # Each board with no carrier (docs/design/build-targets.md §3), Debug and Release.
+    # Each board with no carrier (docs/design/build-targets.md §3), Debug and Release: no card
+    # code, MAIL and DIRTABLE off. Then the joints of no card with Lua off and with the test
+    # commands.
     "pico2w-none:--features-of pico2w-none"
     "pico2w-none-release:--preset release --features-of pico2w-none"
     "plus2w-none:--features-of plus2w-none"
     "plus2w-none-release:--preset release --features-of plus2w-none"
+    "pico2w-none-no-lua:--features-of pico2w-none -DSOS_FEATURE_LUA=OFF"
+    "pico2w-none-test:--features-of pico2w-none -DSOS_TEST_COMMANDS=ON"
     # The directory tables (#1008) are on by default, so full, full-test and release build them
     # (Debug with the self-check, the test commands' sd dirtable, Release without the
     # self-check). These two keep the build without them: alone, and with the test commands.
@@ -152,7 +156,8 @@ PY
 failed=0
 tools/build-dir.sh build-features
 
-# The refusal check: a board cmake/board.cmake doesn't list is refused at configure time. Only
+# The refusal check: a board or carrier cmake/board.cmake doesn't list is refused at configure
+# time, and so are MAIL and DIRTABLE with no carrier (no card to keep their data on). Only
 # configures. Runs with every full run, or alone as `tools/features.sh cache`.
 cache_check() {
     local dir=build-features/cache log=build-features/cache.log
@@ -163,35 +168,52 @@ cache_check() {
     # shellcheck disable=SC2086
     if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} \
             -DPICO_BOARD=pimoroni_pico_plus2_rp2350 >>"$log" 2>&1; then
-        printf '%-14s PICO_BOARD=pimoroni_pico_plus2_rp2350 configured instead of failing: %s\n' \
+        printf '%-20s PICO_BOARD=pimoroni_pico_plus2_rp2350 configured instead of failing: %s\n' \
             cache "$log"
         return 1
     fi
     if ! grep -q "SOS doesn't support this board" "$log"; then
-        printf '%-14s an unknown PICO_BOARD failed, but not at the board table: %s\n' cache "$log"
+        printf '%-20s an unknown PICO_BOARD failed, but not at the board table: %s\n' cache "$log"
         return 1
     fi
     rm -rf "$dir"
     # shellcheck disable=SC2086
     if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_CARRIER=featherwing \
             >>"$log" 2>&1; then
-        printf '%-14s SOS_CARRIER=featherwing configured instead of failing: %s\n' cache "$log"
+        printf '%-20s SOS_CARRIER=featherwing configured instead of failing: %s\n' cache "$log"
         return 1
     fi
     if ! grep -q "SOS doesn't support this carrier" "$log"; then
-        printf '%-14s an unknown SOS_CARRIER failed, but not at the carrier table: %s\n' \
+        printf '%-20s an unknown SOS_CARRIER failed, but not at the carrier table: %s\n' \
             cache "$log"
         return 1
     fi
     rm -rf "$dir"
-    printf '%-14s ok: an unknown board and an unknown carrier are refused\n' cache
+    local f
+    for f in MAIL DIRTABLE; do
+        # shellcheck disable=SC2086
+        if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_CARRIER=none \
+                -DSOS_FEATURE_$f=ON >>"$log" 2>&1; then
+            printf '%-20s SOS_FEATURE_%s=ON with no carrier configured instead of failing: %s\n' \
+                cache "$f" "$log"
+            return 1
+        fi
+        if ! grep -q "SOS_FEATURE_$f=ON needs a card" "$log"; then
+            printf '%-20s %s=ON with no carrier failed, but not at the check: %s\n' \
+                cache "$f" "$log"
+            return 1
+        fi
+        rm -rf "$dir"
+    done
+    printf '%-20s ok: unknown boards and carriers, and MAIL or DIRTABLE with none, are refused\n' \
+        cache
 }
 
 if ((${#want[@]} == 0)) || [[ " ${want[*]} " == *" cache "* ]]; then
     cache_check || failed=1
 fi
 
-printf '%-14s %10s %8s  %s\n' combination text bss features
+printf '%-20s %10s %8s  %s\n' combination text bss features
 for entry in "${combos[@]}"; do
     name=${entry%%:*}
     flags=${entry#*:}
@@ -207,7 +229,7 @@ for entry in "${combos[@]}"; do
     fi
     if [[ $flags =~ ^--features-of[[:space:]]+([A-Za-z0-9_-]+)[[:space:]]*(.*)$ ]]; then
         if ! of=$(preset_features "${BASH_REMATCH[1]}"); then
-            printf '%-14s no preset %s in CMakePresets.json\n' "$name" "${BASH_REMATCH[1]}"
+            printf '%-20s no preset %s in CMakePresets.json\n' "$name" "${BASH_REMATCH[1]}"
             failed=1
             continue
         fi
@@ -216,21 +238,21 @@ for entry in "${combos[@]}"; do
     # shellcheck disable=SC2086  # flags and SOS_CMAKE_ARGS are word lists
     if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER ${SOS_CMAKE_ARGS:-} \
             $flags >"$log" 2>&1; then
-        printf '%-14s configure failed: %s\n' "$name" "$log"
+        printf '%-20s configure failed: %s\n' "$name" "$log"
         failed=1
         continue
     fi
     features=$(sed -n 's/^-- SOS features: //p' "$log" | tail -1)
     if ! cmake --build "$dir" --target sos >>"$log" 2>&1; then
-        printf '%-14s build failed: %s\n' "$name" "$log"
+        printf '%-20s build failed: %s\n' "$name" "$log"
         failed=1
         continue
     fi
     warnings=$(grep -c 'warning:' "$log" || true)
     read -r text _ bss _ < <(arm-none-eabi-size "$dir/sos.elf" | tail -1)
-    printf '%-14s %10s %8s  %s\n' "$name" "$text" "$bss" "$features"
+    printf '%-20s %10s %8s  %s\n' "$name" "$text" "$bss" "$features"
     if ((warnings)); then
-        printf '%-14s %d warnings: %s\n' "" "$warnings" "$log"
+        printf '%-20s %d warnings: %s\n' "" "$warnings" "$log"
         failed=1
     elif [[ ${SOS_FEATURES_KEEP:-} != 1 ]]; then
         rm -rf "$dir"

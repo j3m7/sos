@@ -40,9 +40,13 @@ else()
     message(FATAL_ERROR "SOS_CARRIER=${SOS_CARRIER}: SOS doesn't support this carrier. It builds "
         "for adalogger and none (cmake/board.cmake, docs/design/build-targets.md §3)")
 endif()
-# The card code follows the carrier from build-targets phase 5b on; until then every target
-# builds it (a bare board finds no card).
-set(SOS_HAVE_FILES 1)
+# The card code (FILES: the card, its file system, and what needs files) follows the carrier
+# (build-targets.md decision 5): a bare board has no card to keep it on.
+if (SOS_CARRIER STREQUAL "adalogger")
+    set(SOS_HAVE_FILES 1)
+else()
+    set(SOS_HAVE_FILES 0)
+endif()
 message(STATUS "SOS board: ${SOS_BOARD_NAME} (PICO_BOARD=${PICO_BOARD}, "
     "family ${SOS_BOARD_FAMILY}), carrier ${SOS_CARRIER}")
 
