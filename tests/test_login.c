@@ -1369,6 +1369,28 @@ TEST(auto_lock_drops_a_pending_question) {
     CHECK(!login_locked());
 }
 
+// #880: Ctrl-D on an empty line at an open question that doesn't take end of input is a logout,
+// which locks the console: the question's callback hears NULL first, as at the idle lock, and the
+// last command line's copy is wiped. The next login's password is never taken as its answer.
+TEST(ctrl_d_at_a_question_drops_it_before_the_lock) {
+    open_console();
+    answers = cancels = 0;
+    snprintf(sh.pipe.name, sizeof(sh.pipe.name), "ask secret-arg-on-the-line");
+    shell_ask(&sh, "Continue? ", false, on_answer, NULL);
+    type("\x04");
+    run_ms(50);
+    CHECK(shown("console locked\n"));
+    CHECK(login_locked());
+    CHECK_EQ(cancels, 1);
+    CHECK_EQ(answers, 0);
+    CHECK(sh.pipe.name[0] == '\0');
+    answer_and_wait("open sesame\r", 100);
+    CHECK(!login_locked());
+    CHECK_EQ(answers, 0);
+    CHECK_EQ(cancels, 1);
+    CHECK(sh.pipe.name[0] == '\0');
+}
+
 // Nothing to lock with: no password set. And a locked console isn't locked again.
 TEST(no_auto_lock_without_a_password_or_when_locked) {
     boot(NULL);
@@ -2026,6 +2048,7 @@ TEST_MAIN(
     RUN(auto_lock_discards_input_and_ends_a_job);
     RUN(background_jobs_go_on_behind_the_lock);
     RUN(auto_lock_drops_a_pending_question);
+    RUN(ctrl_d_at_a_question_drops_it_before_the_lock);
     RUN(no_auto_lock_without_a_password_or_when_locked);
     RUN(kept_count_is_written_before_the_check);
     RUN(reset_during_a_check_counts_and_delays);
