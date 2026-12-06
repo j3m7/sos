@@ -59,9 +59,7 @@
 
 _Static_assert(DRAFT_RCPT_MAX <= SMTP_RCPT_MAX, "every recipient a draft holds fits the engine");
 
-#if SOS_HAVE_EDITOR
 #include "edit/edit.h"
-#endif
 
 #define CONNECT_TIMEOUT_MS 20000
 #define HEAP_KEEP          (32u << 10)      // left free for everything else meanwhile
@@ -292,13 +290,9 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
     heap_release(HEAP_MAIL, w);
     if (!ok)
         return;
-#if SOS_HAVE_EDITOR
     char cmd[] = "edit";
     char *argv[] = {cmd, path, NULL};
     edit_command(sh, 2, argv);
-#else
-    shell_printf(sh, "(this build has no editor: edit the draft over SFTP)\n");
-#endif
 }
 
 // --- mail drafts ---------------------------------------------------------------------------------
@@ -1265,7 +1259,6 @@ static bool reply_finish(shell_t *sh, reply_job_t *j, bool cut) {
     if (unmarked)
         shell_eprintf(sh, "mail reply: the original won't be marked answered (%s)\n", unmarked);
     shell_printf(sh, "send it with: mail send %s %s\n", j->account, j->name);
-#if SOS_HAVE_EDITOR
     char path[OUTBOX_PATH_MAX];
     memcpy(path, j->path, sizeof(path));
     reply_free(j);
@@ -1275,11 +1268,6 @@ static bool reply_finish(shell_t *sh, reply_job_t *j, bool cut) {
     char *argv[] = {cmd, path, NULL};
     edit_command(sh, 2, argv);
     return sh->job != job || sh->job_arg != job_arg;
-#else
-    reply_free(j);
-    shell_printf(sh, "(this build has no editor: edit the draft over SFTP)\n");
-    return false;
-#endif
 }
 
 // The quote, REPLY_STEP_BYTES of the view file per step; then the stage committed.

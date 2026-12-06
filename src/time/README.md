@@ -132,7 +132,7 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
     the card into the same temporary file (a job: the copy in steps, a gzipped one inflated in
     one), checks it as a download is, puts it in place and
     removes the file given. `tools/tz-install.sh` uploads one to `/var/inbox/zones.bundle` over
-    SFTP for it. Without `SOS_FEATURE_ARCHIVE`, `timectl zone install` says to do that instead.
+    SFTP for it.
   - Tab after `timectl zone` (`tzzone_tab()`) offers `list` and `install`, and on the console `utc`
     and the bundle's zone names (read whole each time, about 100 ms; nothing without a mounted
     card).

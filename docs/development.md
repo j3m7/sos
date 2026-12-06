@@ -936,7 +936,7 @@ fails here fails locally too. Its jobs, side by side:
   did, and lists each part's result: it is the check branch protection requires, not the parts.
   `tools/tidy-changed.sh origin/main` does the PR check locally.
 - **features 1/6 to 6/6:** `tools/features.sh --shard I/6`, together every `just features`
-  combination and the cache check: the debug preset in its feature combinations, plus the
+  combination and the cache check: the debug preset with each option off, plus the
   `release` and `minsize` presets (the optimised builds, whose warnings and `-DNDEBUG` differ),
   the Pimoroni Pico Plus 2 W as Debug and Release (`plus2w`, `plus2w-release`, as
   `tools/release/build.sh` builds it, #662) and the burn image (`SOS_BURN_IMAGE=ON`, built only). Any warning fails a shard. They are signed with the public development key

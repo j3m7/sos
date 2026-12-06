@@ -9,13 +9,16 @@
 // (docs/design/globbing.md §3.2, #970).
 
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "ff.h"
 #include "pico/stdlib.h"
+#include "core/heap.h"
 #include "core/heaptag.h"
 
+#include "files/dirtable.h"
 #include "files/files.h"
 #include "files/glob_fs.h"
 #include "files/sdcard.h"
@@ -46,11 +49,26 @@ bool sdcard_mount(shell_t *sh) {
     return mount_ok;
 }
 
+// The heap as heaptag.c reads it (a weak reference there): no limit, or with `tight` set, only
+// `room` above the reserve while any directory table is held: the tables are what stands
+// between the line and its memory (#1081).
+// short_edit is what the expander held the last time it was short.
+static bool tight;
+static size_t room, short_edit;
+size_t heap_free(void) {
+    if (tight && dirtable_stats().tables) {
+        short_edit = heap_tag_used(HEAP_EDIT);
+        return HEAP_RESERVE + room;
+    }
+    return SIZE_MAX;
+}
+
 // --- helpers --------------------------------------------------------------------------------
 
 static shell_t sh;
 static fsck_disk_t *disk;
-static char out[1024];
+static char out[8192];
+static bool tight_after_open;               // expand() sets `tight` once the reader is made
 
 static void touch(const char *path) {
     FIL f;
@@ -69,6 +87,8 @@ static const char *expand(const char *typed) {
         role[i] = i ? GLOB_ROLE_MANY : GLOB_ROLE_NONE;
     const char *why;
     glob_fs_t *fs = glob_fs_begin(&sh, &why);
+    if (tight_after_open)
+        tight = true;
     if (!fs) {
         snprintf(out, sizeof(out), "error: %s", why);
         return out;
@@ -200,6 +220,73 @@ TEST(a_read_error_refuses_the_line) {
     card_end();
 }
 
+// The tables are on (dirtable_ff.c's host build starts them at the first call).
+// /big: enough names for a directory table (DT_MIN_SECTORS), built by a lookup of one that
+// isn't there; "file-01*" matches 100 of them, more than the first 512 bytes of names hold.
+static void big_dir(void) {
+    CHECK(f_mkdir("/big") == FR_OK);
+    char path[40];
+    for (unsigned i = 0; i < 600; i++) {
+        snprintf(path, sizeof(path), "/big/file-%04u.dat", i);
+        touch(path);
+    }
+}
+
+static void big_table(void) {
+    FILINFO fi;
+    CHECK(f_stat("/big/not-there", &fi) == FR_NO_FILE);
+    CHECK(dirtable_stats().tables >= 1);
+}
+
+static void untight(void) {
+    tight = tight_after_open = false;
+}
+
+// The tables hold the memory the line needs: the reader's allocation is refused, the tables give
+// theirs back, and the line expands as it would have (#1081).
+TEST(the_tables_give_memory_back_for_the_reader) {
+    card();
+    big_dir();
+    static char wanted[sizeof(out)];
+    snprintf(wanted, sizeof(wanted), "%s", expand("ls /big/file-00*"));
+    CHECK(!strncmp(wanted, "ls /big/file-0000.dat /big/file-0001.dat ", 41));
+    big_table();
+    uint32_t drops = dirtable_stats().drops;
+    tight = true;
+    room = 0;                               // not even the reader fits while a table is held
+    short_edit = 1;
+    CHECK_EXPANDS("ls /big/file-00*", wanted);
+    CHECK_EQ(short_edit, 0);                // short before the names' block
+    CHECK_EQ(dirtable_stats().tables, 0);
+    CHECK_EQ(dirtable_stats().drops, drops + 1);
+    untight();
+    card_end();
+}
+
+// The names outgrow their first block while the reader has /big open, and /big's table is the
+// one dropped then: the reading goes on from where it was and finds the same names (§5.4: a DIR
+// doesn't use the table).
+TEST(the_tables_go_while_the_reader_has_their_directory_open) {
+    card();
+    big_dir();
+    static char wanted[sizeof(out)];
+    snprintf(wanted, sizeof(wanted), "%s", expand("ls /big/file-01*"));
+    CHECK(strlen(wanted) == 3 + 100 * 19 - 1);      // "ls" and 100 names of 18 bytes
+    big_table();
+    uint32_t drops = dirtable_stats().drops;
+    tight_after_open = true;
+    // The first block of names (1552 bytes: 1040 of offsets and counts, 512 of names) fits, its
+    // growth to 1024 bytes of names (2064) doesn't: short only once the reader is in /big.
+    room = 1800;
+    short_edit = 0;
+    CHECK_EXPANDS("ls /big/file-01*", wanted);
+    CHECK(short_edit >= 1552);
+    CHECK_EQ(dirtable_stats().tables, 0);
+    CHECK_EQ(dirtable_stats().drops, drops + 1);
+    untight();
+    card_end();
+}
+
 TEST(no_card) {
     card();
     mount_ok = false;
@@ -214,5 +301,7 @@ TEST_MAIN(
     RUN(a_name_too_long_for_fatfs_is_skipped);
     RUN(a_slow_card_refuses_the_line);
     RUN(a_read_error_refuses_the_line);
+    RUN(the_tables_give_memory_back_for_the_reader);
+    RUN(the_tables_go_while_the_reader_has_their_directory_open);
     RUN(no_card);
 )

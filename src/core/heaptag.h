@@ -17,8 +17,7 @@ typedef enum {
                     // wolfCrypt's hooks don't say who asks, so its other users count here too,
                     // network or not: card encryption, sealed records, passwords, the RNG
     HEAP_LUA,       // the script's state, its source and core 1's stack
-    HEAP_EDIT,      // the editor's text, the pager's, and the shell's pipeline buffers.
-                    // Named "editor", or "pipes" in a build with neither editor nor pager
+    HEAP_EDIT,      // the editor's text, the pager's, and the shell's pipeline buffers
     HEAP_FILES,     // ls, cat, cp, format, sd check, sha256sum, gunzip's buffers
     HEAP_HTTP,      // http requests
     HEAP_TIME,      // NTS time sync
@@ -69,6 +68,11 @@ void heap_reclaim(void);
 // An admission's test: true if heap_free() is at least `need`; if it isn't, heap_reclaim() and
 // look again. True in a host build without core/heap.c. Core 0's main loop only, as above.
 bool heap_admits(size_t need);
+// heap_alloc_reserved() and heap_realloc_reserved() for a caller on core 0's main loop, between
+// FatFs calls: when refused, heap_reclaim() and try once more, so the directory tables are never
+// the reason it fails (#1081). A refused realloc leaves p as it was.
+void *heap_alloc_or_reclaim(heap_tag_t tag, size_t n);
+void *heap_realloc_or_reclaim(heap_tag_t tag, void *p, size_t n);
 char *heap_strdup(heap_tag_t tag, const char *s);
 
 const char *heap_tag_name(heap_tag_t tag);

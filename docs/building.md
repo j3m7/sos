@@ -172,30 +172,21 @@ Which number a release bumps:
 
 ### Build features
 
-Parts of SOS can be left out of the image at compile time
-([design note](design/build-features.md)). Each is a CMake option, on by default. The network
-(Wi-Fi, TLS, HTTP, NTS, SSH) is always built ([design/build-targets.md](design/build-targets.md)).
+Three parts of SOS can be left out of the image at compile time
+([design/build-targets.md](design/build-targets.md) §4). Each is a plain CMake option, on by
+default:
 
-| Option | What it is | Needs |
-|---|---|---|
-| `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua` | |
-| `SOS_FEATURE_CHAT` | `who`, `wall`, `chat`; `sos.who`, `sos.wall` | |
-| `SOS_FEATURE_PAGER` | `more`, `<command> \| more` | |
-| `SOS_FEATURE_EDITOR` | `edit` | PAGER |
-| `SOS_FEATURE_MAN` | `man` | PAGER |
-| `SOS_FEATURE_FSCK` | `sd check`, the `sd-check` health check | |
-| `SOS_FEATURE_ARCHIVE` | `gzip`, `gunzip`, `zcat`, `tar` (and zlib) | |
-| `SOS_FEATURE_MAIL` | `mail` (IMAP and SMTP) | |
-| `SOS_FEATURE_DIRTABLE` | in-RAM tables of large directories (#1008) | |
+| Option | What it is |
+|---|---|
+| `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua` |
+| `SOS_FEATURE_MAIL` | `mail` (IMAP and SMTP) |
+| `SOS_FEATURE_DIRTABLE` | in-RAM tables of large directories (#1008) |
 
-The security core (root secret, sealed configuration, console password, health checks,
-watchdog) and the SD card's file commands are always built. Turning on a feature whose dependency is off stops the configure
-with a message saying what to turn off too; a feature left unset follows its dependencies, so
-`-DSOS_FEATURE_PAGER=OFF` also leaves out EDITOR and MAN. Each option is `AUTO` (the
-default), `ON` or `OFF`, and a build directory remembers only what it was given, so turning PAGER
-back on there brings the others back. A build directory configured before the options became
-`AUTO`/`ON`/`OFF` has them stored as plain `ON`/`OFF`, which now count as asked for: configure a
-fresh directory, or clear them once with `cmake -B build -U 'SOS_FEATURE_*'`.
+Everything else is always built: the security core (root secret, sealed configuration, console
+password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
+commands, `who`/`wall`/`chat`, the pager, the editor, `man`, `sd check`, and `gzip`/`tar`.
+Nothing needs another option, so any mix configures. A build directory configured before the
+options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 
 Presets besides `debug`, `release` and `minsize`, each in its own build directory:
 
@@ -211,14 +202,14 @@ VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just buil
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
-On the board, `version` and `health` show the features line (`features: LUA CHAT PAGER EDITOR MAN
-FSCK ARCHIVE MAIL DIRTABLE`), and Lua scripts read it with `sos.features()`. `help` and Tab list only what the
-image has; a command left out answers as any unknown command does, and `<command> | more`
-without the pager says `more: not in this build`.
+On the board, `version` and `health` show the features line (`features: LUA MAIL DIRTABLE`), and
+Lua scripts read it with `sos.features()`. `help` and Tab list only what the image has; a command
+left out answers as any unknown command does.
 
 `just features` builds every combination worth checking into `build-features/<name>` and prints
-the sizes; any warning fails it. Besides the feature combinations on the debug preset, it builds
-`release` and `minsize` (those presets, everything on) and `burn` (the burn image, built only). `just features-fast` builds five of them (`full`, `no-lua`,
+the sizes; any warning fails it. Besides each option off on the debug preset, it builds `release` and
+`minsize` (those presets, everything on), the Plus 2 W's two presets, and `burn` (the burn image,
+built only). `just features-fast` builds five of them (`full`, `no-lua`,
 `no-mail`, `plus2w`, and `full-test` for the code only the test commands compile) in under two
 minutes: run it before review on a change that adds an `#if SOS_HAVE_<NAME>` or touches the
 test commands. CI builds every combination on each pull request

@@ -7,6 +7,13 @@
 // each step, then the two images byte for byte and `sd check`'s checker on the result. The host
 // FatFs runs with SOS_DIRTABLE_VERIFY, so each table answer is also checked against a scan.
 //
+// Names include non-ASCII ones (Latin-1, Latin Extended-A, Greek, Cyrillic, and characters that
+// are their own upper case), looked up in other case; the model folds names with FatFs's own
+// ff_wtoupper, so a name it holds must be found (and refused as new) in any case. Now and then
+// both volumes f_chdir() and the operations go through relative paths. A fifth seed has 512 B
+// clusters: maps of many entries whose stride doubles. A second test cuts the power during
+// directory writes with the tables on and checks the volume against the tables-off one (#1035).
+//
 // Built twice. test_dirtable_diff links the patched FatFs (fatfs_host); dirtable_diff_plain
 // (DT_DIFF_PLAIN) links FatFs without the patch (fatfs_host_plain), runs the same seeds on one
 // volume and writes each final image's digest to the file it's given. test_dirtable_diff, given
@@ -26,7 +33,7 @@
 #include "files/fsck.h"
 #endif
 
-#define SEEDS     4
+#define SEEDS     5
 #define STEPS     3000
 #define NDIRS     4             // /a /b /c /d; /b grows large, /c holds subdirectories
 #define MAXN      2200          // names per directory in the model
@@ -48,16 +55,120 @@ static unsigned rnd(unsigned n) {
     return (rng >> 8) % n;
 }
 
+// The current directory both volumes were f_chdir()'d to (#1035): -1 none (absolute paths),
+// NDIRS the root, else one of dname. Paths to a name then go relative from it, in rel_style:
+// 0 "name", 1 "./name"; another directory's stay absolute, since exFAT directories have no ".."
+// entry for FatFs to follow. Never rnd() here: the plain build makes fewer calls, and the two
+// must draw the same numbers.
+static int cwd_dir = -1, rel_style;
+static unsigned chdirs;                 // into a directory, relative paths from there
+
 static void path_of(char *out, size_t cap, int vol, int d, const char *name) {
-    if (name) snprintf(out, cap, "%d:/%s/%s", vol, dname[d], name);
-    else snprintf(out, cap, "%d:/%s", vol, dname[d]);
+    if (!name) snprintf(out, cap, "%d:/%s", vol, dname[d]);
+    else if (cwd_dir < 0) snprintf(out, cap, "%d:/%s/%s", vol, dname[d], name);
+    else if (cwd_dir == NDIRS) snprintf(out, cap, "%d:%s%s/%s", vol, rel_style ? "./" : "", dname[d], name);
+    else if (cwd_dir == d) snprintf(out, cap, "%d:%s%s", vol, rel_style ? "./" : "", name);
+    else snprintf(out, cap, "%d:/%s/%s", vol, dname[d], name);
+}
+
+// ---------------------------------------------------------------- UTF-8, and case as FatFs sees it
+
+static unsigned utf8_next(const char **s) {
+    const unsigned char *p = (const unsigned char *)*s;
+    unsigned c = *p++;
+    if (c >= 0xF0) {
+        c = (c & 7) << 18 | (p[0] & 0x3Fu) << 12 | (p[1] & 0x3Fu) << 6 | (p[2] & 0x3Fu);
+        p += 3;
+    } else if (c >= 0xE0) {
+        c = (c & 15) << 12 | (p[0] & 0x3Fu) << 6 | (p[1] & 0x3Fu);
+        p += 2;
+    } else if (c >= 0xC0) {
+        c = (c & 31) << 6 | (p[0] & 0x3Fu);
+        p += 1;
+    }
+    *s = (const char *)p;
+    return c;
+}
+
+// At most 3 bytes: gen_char() and other_case_of() stay below U+10000.
+static size_t utf8_put(char *o, unsigned c) {
+    if (c < 0x80) {
+        o[0] = (char)c;
+        return 1;
+    }
+    if (c < 0x800) {
+        o[0] = (char)(0xC0 | c >> 6);
+        o[1] = (char)(0x80 | (c & 0x3F));
+        return 2;
+    }
+    o[0] = (char)(0xE0 | c >> 12);
+    o[1] = (char)(0x80 | (c >> 6 & 0x3F));
+    o[2] = (char)(0x80 | (c & 0x3F));
+    return 3;
+}
+
+// The same name to FatFs: each character equal once up-cased by ff_wtoupper (exFAT's up-case
+// table is made from it).
+static bool same_name(const char *a, const char *b) {
+    while (*a && *b)
+        if (ff_wtoupper(utf8_next(&a)) != ff_wtoupper(utf8_next(&b))) return false;
+    return !*a && !*b;
+}
+
+// The character in its other case, as ff_wtoupper sees it: its upper case, or a lower case that
+// up-cases to it (the usual offsets of Latin, Greek and Cyrillic), or itself.
+static unsigned other_case_of(unsigned c) {
+    unsigned u = (unsigned)ff_wtoupper(c);
+    if (u != c) return u;
+    static const unsigned delta[] = {0x20, 0x50, 1};
+    for (unsigned i = 0; i < sizeof delta / sizeof delta[0]; i++)
+        if ((unsigned)ff_wtoupper(c + delta[i]) == c) return c + delta[i];
+    return c;
 }
 
 // ---------------------------------------------------------------- names
 
+// One character of a non-ASCII name: ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic, or one
+// that is its own upper case (ß, digits, CJK, kana).
+static unsigned gen_char(void) {
+    unsigned c;
+    switch (rnd(7)) {
+    case 0: return 'a' + rnd(26);
+    case 1:
+        c = 0xC0 + rnd(0x40);
+        return c == 0xD7 || c == 0xF7 ? 0xE9 : c;      // not × or ÷
+    case 2: return 0x100 + rnd(0x80);
+    case 3:
+        c = 0x391 + rnd(0x39);
+        return c == 0x3A2 ? 0x3A3 : c;                  // 0x3A2 is unassigned
+    case 4: return 0x410 + rnd(0x40);
+    case 5: return rnd(2) ? 0x400 + rnd(0x10) : 0x450 + rnd(0x10);
+    default: {
+        static const unsigned self[] = {0xDF, '0', '7', 0x4E2D, 0x6587, 0x3042, 0x30AB};
+        return self[rnd(sizeof self / sizeof self[0])];
+    }
+    }
+}
+
+static unsigned non_ascii_names;
+// The 512 B seed: names up to 210 characters, 16 entries, one cluster. FatFs R0.15's
+// dir_register() adds one cluster to an exFAT directory's size however many dir_alloc() added,
+// and a set of 17 to 19 entries can need two 512 B clusters: the directory's size then ends
+// before its last entries, which sd check reports (plain FatFs does it too; #1083). Lift the
+// cap once #1083 is fixed in FatFs.
+static int small_clusters;
+
 static void gen_name(char *out, unsigned seq) {
     static const char al[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.";
-    switch (rnd(6)) {
+    switch (rnd(7)) {
+    case 6: {                   // non-ASCII, now and then with a counter (shared NameHash values)
+        size_t n = 0;
+        for (unsigned i = 0, len = 2 + rnd(30); i < len; i++) n += utf8_put(out + n, gen_char());
+        if (rnd(2)) n += (size_t)snprintf(out + n, 16, "%u", seq);
+        out[n] = 0;
+        non_ascii_names++;
+        break;
+    }
     case 0:                     // one counter: many shared NameHash values (§6)
         snprintf(out, NAMEMAX, "file%06u.txt", seq);
         break;
@@ -71,8 +182,8 @@ static void gen_name(char *out, unsigned seq) {
         if (out[len - 1] == '.') out[len - 1] = 'x';
         break;
     }
-    case 3: {                   // long, now and then the longest
-        unsigned len = rnd(8) ? 30 + rnd(40) : 200 + rnd(56);
+    case 3: {                   // long, now and then the longest (see small_clusters)
+        unsigned len = rnd(8) ? 30 + rnd(40) : small_clusters ? 200 + rnd(11) : 200 + rnd(56);
         for (unsigned i = 0; i < len; i++) out[i] = al[rnd(52)];
         out[len] = 0;
         break;
@@ -83,20 +194,26 @@ static void gen_name(char *out, unsigned seq) {
     }
 }
 
-// The same name in other case, as a lookup may spell it.
+// The same name in other case, as a lookup may spell it: each character flipped or not.
+static unsigned other_case_non_ascii;      // non-ASCII characters flipped to a different one
+
 static void other_case(char *out, const char *in) {
-    size_t i = 0;
-    for (; in[i]; i++) {
-        char c = in[i];
-        if (rnd(2)) c = (char)(c >= 'a' && c <= 'z' ? c - 32 : c >= 'A' && c <= 'Z' ? c + 32 : c);
-        out[i] = c;
+    size_t n = 0;
+    while (*in) {
+        unsigned c = utf8_next(&in);
+        if (rnd(2)) {
+            unsigned o = other_case_of(c);
+            other_case_non_ascii += o != c && c >= 0x80;
+            c = o;
+        }
+        n += utf8_put(out + n, c);
     }
-    out[i] = 0;
+    out[n] = 0;
 }
 
 static int find_name(int d, const char *name) {
     for (unsigned i = 0; i < md[d].n; i++)
-        if (!strcasecmp(md[d].name[i], name)) return (int)i;
+        if (same_name(md[d].name[i], name)) return (int)i;
     return -1;
 }
 
@@ -201,13 +318,14 @@ static FRESULT op_mkdir(int d, const char *name) {
     return res0;
 }
 
-// A listing of directory d on every volume, entry by entry.
+// A listing of directory d on every volume, entry by entry ("." when it is the current one).
 static void op_list(int d) {
     DIR dir[2];
     FRESULT r[2];
     for (int v = 0; v < nvol; v++) {
         char p[300];
-        path_of(p, sizeof p, v, d, NULL);
+        if (cwd_dir == d) snprintf(p, sizeof p, "%d:.", v);
+        else path_of(p, sizeof p, v, d, NULL);
         r[v] = f_opendir(&dir[v], p);
         same(r[v], v, "opendir", dname[d]);
     }
@@ -271,8 +389,24 @@ static void allocate_after(DWORD c) {
     if (nvol == 2) fsck_disk_fs1()->last_clst = c;
 }
 
+// Both volumes into directory c (NDIRS: the root); -1: the root, and absolute paths again.
+static void change_dir(int c, int style) {
+    for (int v = 0; v < nvol; v++) {
+        char p[32];
+        if (c >= 0 && c < NDIRS) path_of(p, sizeof p, v, c, NULL);
+        else snprintf(p, sizeof p, "%d:/", v);
+        same(f_chdir(p), v, "chdir", c >= 0 && c < NDIRS ? dname[c] : "/");
+    }
+    if (res0 == FR_OK) {
+        cwd_dir = c;
+        rel_style = style;
+        chdirs += c >= 0;
+    }
+}
+
 // Directory d emptied, deleted (hook 6) and made again with its first cluster after `near`.
 static void remake(int d, DWORD near) {
+    if (cwd_dir == d) change_dir(NDIRS, rel_style);    // FatFs won't delete the current one
     while (md[d].n) {
         char nm[NAMEMAX];
         snprintf(nm, sizeof nm, "%s", md[d].name[0]);
@@ -348,6 +482,7 @@ static fsck_disk_t *disk[2];
 static void mount_all(void) {
     CHECK(fsck_disk_mount(disk[0]));
     if (nvol == 2) CHECK(fsck_disk_mount1(disk[1]));
+    cwd_dir = -1;                       // a mount starts at the root
 }
 
 static void unmount_all(void) {
@@ -372,15 +507,22 @@ static void one_step(unsigned step) {
     bool grow = (step / 400) % 3 != 2;                  // two phases of growth, one of shrinking
     if (op < (grow ? 40u : 15u)) {                      // create a new name
         gen_name(name, step_seq++);
-        if (op_create(d, name, FA_CREATE_NEW, rnd(100)) == FR_OK) model_add(d, name, 0);
+        int had = find_name(d, name);
+        FRESULT r = op_create(d, name, FA_CREATE_NEW, rnd(100));
+        if (r == FR_OK) model_add(d, name, 0);
+        // FatFs and the model agree on which names are the same (up-cased by ff_wtoupper).
+        if (had >= 0) CHECK_EQ(r, md[d].is_dir[had] ? FR_DENIED : FR_EXIST);
+        else if (md[d].n < MAXN) CHECK(r != FR_EXIST);
     } else if (op < 45 && md[d].n) {                    // create over an existing name
         int i = (int)rnd(md[d].n);
         other_case(other, md[d].name[i]);
-        op_create(d, other, rnd(2) ? FA_CREATE_NEW : FA_CREATE_ALWAYS, rnd(60));
+        BYTE mode = rnd(2) ? FA_CREATE_NEW : FA_CREATE_ALWAYS;
+        FRESULT r = op_create(d, other, mode, rnd(60));
+        if (mode == FA_CREATE_NEW) CHECK_EQ(r, md[d].is_dir[i] ? FR_DENIED : FR_EXIST);
     } else if (op < 60) {                               // stat: present (any case) or missing
         if (md[d].n && rnd(2)) {
             other_case(other, md[d].name[rnd(md[d].n)]);
-            op_stat(d, other);
+            CHECK_EQ(op_stat(d, other), FR_OK);
         } else {
             gen_name(name, 100000 + rnd(100000));
             op_stat(d, name);
@@ -431,6 +573,8 @@ static void one_step(unsigned step) {
     } else if (op < 98) {                               // unmount and mount (hook 7)
         unmount_all();
         mount_all();
+    } else if (op < 99) {                               // f_chdir: relative paths from here on
+        change_dir((int)rnd(NDIRS + 2) - 1, (int)rnd(2));
     }
     if (step == STEPS / 3) remake_d();
     if (step == STEPS * 2 / 3) remake_b();
@@ -454,22 +598,32 @@ static const char *plain_file;
 
 static uint64_t digests[SEEDS][2];
 
+#ifndef DT_DIFF_PLAIN
+// sd check's problem lines, so a failure says what it found.
+static void fsck_line(void *ctx, const char *line) {
+    (void)ctx;
+    if (strncmp(line, "note: ", 6)) fprintf(stderr, "sd check: %s\n", line);
+}
+#endif
+
 static void run_seed(unsigned seed) {
     rng = seed * 2654435761u;
     fill_seq = step_seq = 0;
+    cwd_dir = -1;
     model_clear();
 #ifndef DT_DIFF_PLAIN
     dirtable_init(&env);
-    static const size_t budgets[SEEDS] = {DT_BUDGET, 6 * 1024, 12 * 1024, DT_BUDGET};
+    static const size_t budgets[SEEDS] = {DT_BUDGET, 6 * 1024, 12 * 1024, DT_BUDGET, DT_BUDGET};
 #endif
-    // 4 KB clusters (FatFs's default at this size), and 32 KB as on dev-1's card: maps of many
-    // entries (the stride doubling) and of few.
-    static const DWORD au[SEEDS] = {0, 32768, 0, 32768};
+    // 4 KB clusters (FatFs's default at this size), 32 KB as on dev-1's card, and 512 B: maps of
+    // many entries (the stride doubling) and of few.
+    static const DWORD au[SEEDS] = {0, 32768, 0, 32768, 512};
 #ifndef DT_DIFF_PLAIN
     dirtable_set_budget(budgets[seed % SEEDS]);
     dirtable_ff_enable(0, 1);
     dirtable_ff_enable(1, 0);
 #endif
+    small_clusters = au[seed % SEEDS] == 512;
     for (int v = 0; v < nvol; v++) {
         disk[v] = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, au[seed % SEEDS]);
         CHECK(disk[v] != NULL);
@@ -497,7 +651,7 @@ static void run_seed(unsigned seed) {
     CHECK(fsck_disk_equal(disk[0], disk[1]));
     // sd check's checker on the result: no problems.
     static uint8_t mem[64 * 1024];
-    fsck_io_t io = {fsck_disk_read, NULL, NULL, disk[0], fsck_disk_sectors(disk[0]), ff_wtoupper};
+    fsck_io_t io = {fsck_disk_read, fsck_line, NULL, disk[0], fsck_disk_sectors(disk[0]), ff_wtoupper};
     fsck_t *f = fsck_new(&io, mem, sizeof mem);
     CHECK(f != NULL);
     int st = FSCK_MORE;
@@ -516,6 +670,7 @@ static void run_seed(unsigned seed) {
 static void differential(int verify) {
     dirtable_ff_verify(verify);
     mismatches = same_cluster = conversions = regrowths = 0;
+    non_ascii_names = other_case_non_ascii = chdirs = 0;
     dirtable_ff_stats_t before = dirtable_ff_stats();
     dirtable_stats_t mod = {0};
     for (unsigned s = 0; s < SEEDS; s++) {
@@ -534,6 +689,11 @@ static void differential(int verify) {
     printf("cluster maps: %u jumps; /b remade at its old cluster %u of %u times; /d contiguous with "
            "a map %u times, then FAT-chained %u times\n",
            st.seeks - before.seeks, same_cluster, SEEDS, regrowths, conversions);
+    printf("names: %u non-ASCII made, %u non-ASCII characters looked up in other case; %u chdirs "
+           "(relative paths)\n", non_ascii_names, other_case_non_ascii, chdirs);
+    CHECK(non_ascii_names > 500);
+    CHECK(other_case_non_ascii > 500);
+    CHECK(chdirs > 20);
     CHECK_EQ(mismatches, 0);
     if (verify)
         CHECK(st.verified - before.verified > 1000);
@@ -622,6 +782,118 @@ TEST(switching_the_tables_off_and_on_drops_them) {
     dirtable_ff_verify(1);
 }
 
+// ---------------------------------------------------------------- power cuts (#1035)
+
+#define CUT_FILES 600
+#define CUT_OPS   30
+
+// The directory writes cut: creates, renames and deletes in /b, which has a table by then.
+static void cut_ops(void) {
+    char p[80], q[80];
+    for (unsigned i = 0; i < CUT_OPS; i++) {
+        FIL f;
+        switch (i % 3) {
+        case 0:
+            snprintf(p, sizeof p, "/b/cut-%02u-with-a-longer-name", i);
+            if (f_open(&f, p, FA_CREATE_NEW | FA_WRITE) == FR_OK) {
+                UINT bw;
+                f_write(&f, "twenty bytes of text", 20, &bw);
+                f_close(&f);
+            }
+            break;
+        case 1:
+            snprintf(p, sizeof p, "/b/file-%04u-with-a-longer-name", i * 7);
+            snprintf(q, sizeof q, "/b/renamed-%02u", i);
+            f_rename(p, q);
+            break;
+        default:
+            snprintf(p, sizeof p, "/b/file-%04u-with-a-longer-name", i * 11 + 1);
+            f_unlink(p);
+            break;
+        }
+    }
+}
+
+// What the volume answers after the cut: every name the run touched, and a new create.
+static void after_cut(FRESULT *out) {
+    char p[80];
+    FILINFO fi;
+    unsigned n = 0;
+    for (unsigned i = 0; i < CUT_OPS; i++) {
+        snprintf(p, sizeof p, "/b/cut-%02u-with-a-longer-name", i);
+        out[n++] = f_stat(p, &fi);
+        snprintf(p, sizeof p, "/b/renamed-%02u", i);
+        out[n++] = f_stat(p, &fi);
+        snprintf(p, sizeof p, "/B/FILE-%04u-WITH-A-LONGER-NAME", i * 7);
+        out[n++] = f_stat(p, &fi);
+        snprintf(p, sizeof p, "/b/file-%04u-with-a-longer-name", i * 11 + 1);
+        out[n++] = f_stat(p, &fi);
+    }
+    FIL f;
+    out[n] = f_open(&f, "/b/after-the-cut", FA_CREATE_NEW | FA_WRITE);
+    if (out[n] == FR_OK) f_close(&f);
+}
+
+// One run on a copy of `base`: the tables on or off, the power cut after `cut` sectors written
+// (-1: no cut), then a mount, which must have no table, and the answers.
+static fsck_disk_t *cut_run(const fsck_disk_t *base, int on, int64_t cut, FRESULT *answers) {
+    fsck_disk_t *dk = fsck_disk_copy(base);
+    dirtable_ff_enable(0, on);
+    CHECK(fsck_disk_mount(dk));
+    FILINFO fi;
+    CHECK_EQ(f_stat("/b/not-there", &fi), FR_NO_FILE);  // builds /b's table, when on
+    CHECK_EQ(dirtable_stats().tables, (unsigned)on);
+    fsck_disk_writes = 0;
+    fsck_disk_cut_after = cut;
+    cut_ops();
+    fsck_disk_cut_after = -1;
+    fsck_disk_unmount();                                // the power is gone: nothing more written
+    CHECK(fsck_disk_mount(dk));
+    CHECK_EQ(dirtable_stats().tables, 0);               // no table survives the remount
+    after_cut(answers);
+    fsck_disk_unmount();
+    return dk;
+}
+
+// A power cut between a directory write and its sync, with the tables on (their own answers,
+// no self-check), must leave the volume the tables-off run leaves when cut at the same sector,
+// and the volume must answer the same afterwards.
+TEST(a_power_cut_with_the_tables_on_leaves_what_it_leaves_without) {
+    dirtable_init(&env);
+    dirtable_set_budget(DT_BUDGET);
+    fsck_disk_t *base = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(base != NULL);
+    CHECK(fsck_disk_mount(base));
+    CHECK_EQ(f_mkdir("/b"), FR_OK);
+    char p[80];
+    for (unsigned i = 0; i < CUT_FILES; i++) {
+        snprintf(p, sizeof p, "/b/file-%04u-with-a-longer-name", i);
+        CHECK(fsck_disk_put_file(p, i % 3 ? 0 : 100, i));
+    }
+    fsck_disk_unmount();
+    // The writes the whole run makes, uncut.
+    static FRESULT a_on[4 * CUT_OPS + 1], a_off[4 * CUT_OPS + 1];
+    fsck_disk_t *dk = cut_run(base, 0, -1, a_off);
+    uint32_t writes = fsck_disk_writes;
+    fsck_disk_free(dk);
+    CHECK(writes > CUT_OPS);
+    dirtable_ff_verify(0);
+    unsigned cuts = 0;
+    for (uint32_t cut = 0; cut <= writes; cut += writes / 60 ? writes / 60 : 1, cuts++) {
+        fsck_disk_t *on = cut_run(base, 1, cut, a_on);
+        fsck_disk_t *off = cut_run(base, 0, cut, a_off);
+        CHECK(fsck_disk_equal(on, off));
+        CHECK(!memcmp(a_on, a_off, sizeof a_on));
+        fsck_disk_free(on);
+        fsck_disk_free(off);
+    }
+    printf("power cuts: %u, of %u sectors written uncut\n", cuts, writes);
+    CHECK(cuts > 30);
+    dirtable_ff_verify(1);
+    dirtable_ff_enable(0, 1);
+    fsck_disk_free(base);
+}
+
 int main(int argc, char **argv) {
     nvol = 2;
     if (argc > 2 && !strcmp(argv[1], "--plain")) {
@@ -633,6 +905,7 @@ int main(int argc, char **argv) {
     test_argv = argv;
     RUN(every_result_falls_in_a_group_of_hook_8);
     RUN(switching_the_tables_off_and_on_drops_them);
+    RUN(a_power_cut_with_the_tables_on_leaves_what_it_leaves_without);
     RUN(the_tables_answer_as_plain_fatfs_does);
     RUN(the_tables_answer_alone_as_plain_fatfs_does);
     printf("%d checks, %d failed\n", test_checks, test_failures);
