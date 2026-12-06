@@ -410,6 +410,7 @@ set(SOS_SOURCES
     src/cron/cron_sched.c
     src/cron/cron_board.c
     src/files/rm.c
+    src/files/rm_cwd.c
     src/files/du.c
     src/files/tail.c
     src/files/glob_fs.c
