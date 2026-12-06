@@ -429,6 +429,11 @@ add_executable(test_partname test_partname.c)
 target_include_directories(test_partname PRIVATE ${SOS_ROOT}/src)
 add_test(NAME partname COMMAND test_partname)
 
+# src/core/uptimereg.h: the uptime kept across resets, 32 bits vouched for by REG_COUNT (#898).
+add_executable(test_uptimereg test_uptimereg.c)
+target_include_directories(test_uptimereg PRIVATE ${SOS_ROOT}/src)
+add_test(NAME uptimereg COMMAND test_uptimereg)
+
 # src/core/utf8cut.h: UTF-8 cut to fit on a character boundary, from the start or the end (#886).
 add_executable(test_utf8cut test_utf8cut.c)
 target_include_directories(test_utf8cut PRIVATE ${SOS_ROOT}/src)
