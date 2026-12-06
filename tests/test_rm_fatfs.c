@@ -1055,6 +1055,125 @@ TEST(cp_several_into_a_directory) {
     card_end();
 }
 
+// A job keeps the directory it started in (jobs.md §3): a `cd` while it runs (a background job,
+// or Ctrl-Z, cd, fg) mustn't send its later names to the new directory. The hook cds to /b
+// before the second path.
+static void cd_to_b(int ask) {
+    if (ask == 2)
+        strcpy(sh.cwd, "/b");
+}
+
+TEST(jobs_resolve_names_where_they_started) {
+    card(FM_EXFAT);
+    dir("/a");
+    dir("/b");
+    put("/a/x");
+    put("/a/y");
+    put("/b/y");
+    strcpy(sh.cwd, "/a");
+    hook = cd_to_b;
+    run("rm x y");
+    CHECK_OUT("");
+    CHECK(!exists("/a/x") && !exists("/a/y") && exists("/b/y"));
+    strcpy(sh.cwd, "/a");
+    run("mkdir m n");
+    CHECK(exists("/a/m") && exists("/a/n") && !exists("/b/n"));
+    put("/a/x");
+    put("/a/y");
+    strcpy(sh.cwd, "/a");
+    run("cp x y m");
+    CHECK(exists("/a/m/x") && exists("/a/m/y") && !exists("/b/m"));
+    strcpy(sh.cwd, "/a");
+    run("mv x y n");
+    CHECK_OUT("");
+    CHECK(exists("/a/n/x") && exists("/a/n/y") && exists("/b/y") && !exists("/b/n"));
+    strcpy(sh.cwd, "/a");
+    run("cat n/x n/y");                     // /b has no n/: names from /b would fail
+    CHECK(strstr(out, "no such") == NULL);
+    CHECK_EQ(failed_calls, 0);
+    strcpy(sh.cwd, "/a");
+    run("ls n/x n/y");
+    CHECK(strstr(out, "no such") == NULL);
+    CHECK_EQ(failed_calls, 0);
+    hook = NULL;
+    card_end();
+}
+
+// Two sources with one name: the second mustn't replace the copy the first just made. A file
+// that was there before is replaced, as always.
+TEST(cp_wont_overwrite_its_own_copy) {
+    card(FM_EXFAT);
+    dir("/p");
+    dir("/q");
+    dir("/d");
+    put("/p/same");
+    put("/q/same");
+    run("cp /p/same /q/same /d");
+    CHECK_HAS("/p/same: copied 100 bytes");
+    CHECK_HAS("cp: /q/same: will not overwrite just-created /d/same\n");
+    CHECK_EQ(failed_calls, 1);
+    put("/p/other");
+    run("cp /q/same /p/other /d");          // /d/same from an earlier cp: replaced
+    CHECK_HAS("/q/same: copied 100 bytes");
+    CHECK_EQ(failed_calls, 0);
+    card_end();
+}
+
+// An empty directory another shell works in can't go without -r either (`rm *` reaches them).
+TEST(rm_an_empty_directory_someone_is_in) {
+    card(FM_EXFAT);
+    dir("/e");
+    put("/f");
+    static shell_t other;
+    memset(&other, 0, sizeof(other));
+    other.io = &io_ssh;
+    strcpy(other.cwd, "/e");
+    others[0] = &other;
+    run("rm /e /f");
+    CHECK_OUT("rm: /e: another shell's working directory is in it (ssh)\n");
+    CHECK(exists("/e") && !exists("/f"));
+    others[0] = NULL;
+    script_cwd = "/e";
+    script_sh = &sh;
+    run("rm /e");
+    CHECK_HAS("a running script's working directory is in it");
+    script_cwd = NULL;
+    run("rm /e");
+    CHECK_OUT("");
+    CHECK(!exists("/e"));
+    card_end();
+}
+
+// mv refuses a directory someone works in, per source: this shell's working directory or above
+// it (`mv ../* /x` from /a/b), another shell's.
+TEST(mv_refuses_a_working_directory) {
+    card(FM_EXFAT);
+    dir("/a");
+    dir("/a/b");
+    put("/a/f");
+    dir("/x");
+    dir("/m");
+    strcpy(sh.cwd, "/a/b");
+    run("mv /a/b /a/f /x");
+    CHECK_OUT("mv: /a/b: is the current directory or above it\n");
+    CHECK(exists("/a/b") && exists("/x/f"));
+    run("mv /a /x");
+    CHECK_OUT("mv: /a: is the current directory or above it\n");
+    strcpy(sh.cwd, "/");
+    static shell_t other;
+    memset(&other, 0, sizeof(other));
+    other.io = &io_ssh;
+    strcpy(other.cwd, "/m");
+    others[0] = &other;
+    run("mv /m /x");
+    CHECK_OUT("mv: /m: another shell's working directory is in it (ssh)\n");
+    CHECK(exists("/m"));
+    others[0] = NULL;
+    run("mv /m /x");
+    CHECK(exists("/x/m"));
+    card_end();
+}
+
 // Several entries kept in each of 8 levels, before and after its subdirectory, so levels closed
 // for deeper ones are opened again past entries that are still there.
 static void kept_in_reopened(BYTE fmt) {
@@ -1388,6 +1507,10 @@ TEST_MAIN(
     RUN(mv_refuses_a_directory_into_itself_and_goes_on);
     RUN(mv_a_source_gone_and_ctrl_c);
     RUN(cp_several_into_a_directory);
+    RUN(jobs_resolve_names_where_they_started);
+    RUN(cp_wont_overwrite_its_own_copy);
+    RUN(rm_an_empty_directory_someone_is_in);
+    RUN(mv_refuses_a_working_directory);
     RUN(rm_r_reopened_levels_keep_their_place);
     RUN(rm_r_long_lines_are_whole);
     RUN(fr_denied_says_which_cause);

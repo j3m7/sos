@@ -87,6 +87,8 @@ typedef struct {
     int n, next;
     bool recursive, verbose;
     rmr_job_t *tree;            // NULL between paths
+    char dir[SHELL_PATH_MAX];   // the working directory it started in: names resolve against
+                                // it, never the shell's current one (jobs.md §3)
     files_hold_t hold;          // the files hold (files.h), given back at the end
 } rm_job_t;
 
@@ -210,15 +212,10 @@ static bool tree_step(shell_t *sh, rmr_job_t *j) {
 
 // --- the command ---------------------------------------------------------------------------------
 
-// Why `path` (resolved) may not be deleted, or NULL. Checked before anything is.
-static const char *refusal(shell_t *sh, const char *path, bool recursive, const char **who) {
+const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who) {
     *who = NULL;
     if (!strcmp(path, "/") || within(path, sh->cwd))
         return "is the current directory or above it";
-    if (!files_write_allowed(sh, path))
-        return "not allowed to change this path";
-    if (!recursive)
-        return NULL;                        // FatFs refuses a directory with anything in it
     for (unsigned i = 0;; i++) {            // a directory another session is in
         const shell_t *other = shell_nth(i);
         if (!other)
@@ -246,6 +243,25 @@ static const char *refusal(shell_t *sh, const char *path, bool recursive, const 
         return "a running Lua script's working directory is in it";
     }
 #endif
+    return NULL;
+}
+
+// Why `path` (resolved; `dir`: a directory) may not be deleted, or NULL. Checked before
+// anything of it is. The working directories are the live ones, this shell's included.
+static const char *refusal(shell_t *sh, const char *path, bool recursive, bool dir,
+                           const char **who) {
+    *who = NULL;
+    if (!strcmp(path, "/") || within(path, sh->cwd))
+        return "is the current directory or above it";
+    if (!files_write_allowed(sh, path))
+        return "not allowed to change this path";
+    if (!recursive && !dir)
+        return NULL;                        // a file: no one works in it
+    // A directory, even an empty one without -r (`rm *` reaches every one): not one another
+    // session or script works in, nor one another rm -r's walk has open.
+    const char *why = rm_cwd_refusal(sh, path, who);
+    if (why)
+        return why;
     for (int i = 0; i < RM_RUNNING_MAX; i++)
         if (running[i] && (within(path, running[i]->top) || within(running[i]->top, path)))
             return "another rm -r is deleting it, or a tree around it";
@@ -255,21 +271,21 @@ static const char *refusal(shell_t *sh, const char *path, bool recursive, const 
 // One path: deleted now, or (-r, a directory) its tree started in j->tree.
 static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
     char path[PATH_LEN];
-    if (!path_resolve(sh->cwd, arg, path, sizeof(path))) {
+    if (!path_resolve(rj->dir, arg, path, sizeof(path))) {
         say(sh, true, "rm: ", arg, ": path too long", NULL);
         shell_job_failed(sh);
         return;
     }
+    FILINFO fi;
+    FRESULT fr = f_stat(path, &fi);
     const char *who;
-    const char *why = refusal(sh, path, rj->recursive, &who);
+    const char *why = refusal(sh, path, rj->recursive, fr == FR_OK && (fi.fattrib & AM_DIR), &who);
     if (why) {
         say(sh, true, "rm: ", arg, ": ", why, who ? " (" : "", who ? who : "", who ? ")" : "",
             NULL);
         shell_job_failed(sh);
         return;
     }
-    FILINFO fi;
-    FRESULT fr = f_stat(path, &fi);
     if (fr == FR_OK && (fi.fattrib & AM_DIR) && rj->recursive) {
         int slot = -1;
         for (int i = 0; i < RM_RUNNING_MAX && slot < 0; i++)
@@ -333,12 +349,14 @@ static bool rm_step(shell_t *sh, void *arg, bool cancel) {
     if (files_card_changed(j->hold))
         return rm_stop(sh, j, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();             // paths until one starts a tree
-    for (int k = 0; j->next < j->n && !j->tree && k < RM_STEP && time_us_64() - t0 < STEP_US;
-         k++) {
+    int k = 0;
+    for (; j->next < j->n && !j->tree && k < RM_STEP && time_us_64() - t0 < STEP_US; k++) {
         if (shell_write_space(sh) < LINE_MAX)
             return true;                    // wait for the client to read
         rm_path(sh, j, j->names[j->next++]);
     }
+    if (j->tree && k > 1)
+        return true;                        // paths took this step: the tree starts next one
     if (j->tree) {                          // the tree: a step's work, from its first step
         if (tree_step(sh, j->tree))
             return true;
@@ -387,6 +405,7 @@ static void run_rm(shell_t *sh, int argc, char **argv) {
     }
     j->names = copy;
     j->n = argc - i;
+    snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     j->recursive = recursive;
     j->verbose = verbose;
     j->hold = files_hold();

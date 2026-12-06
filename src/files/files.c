@@ -25,6 +25,7 @@
 
 #include "core/heaptag.h"
 #include "files/path.h"
+#include "files/rm.h"
 #include "files/samepath.h"
 #include "files/sdcard.h"
 #include "shell/complete.h"
@@ -34,6 +35,7 @@
 #define PATH_LEN     256        // FatFs long names are up to 255 characters
 #define STEP_US      20000      // work per job step before letting the main loop run
 #define COPY_CHUNK   4096
+#define CP_MADE_MAX  256        // sources of one cp at most: a line's words (GLOB_WORDS_MAX)
 #define LS_LINE_MAX  (PATH_LEN + TZSHOW_LEN + 24)  // size, date, name, "/"
 #define TAB_DIR_MAX  256        // directory entries Tab reads at most (it blocks the main loop)
 #define SYNC_US      1000000    // a file being written is synced at most this often (files.h)
@@ -345,6 +347,8 @@ typedef struct {
     bool after_dir;             // a listing just ended: a blank line before a file's line
     int next, n;                // names[next] is listed next, of n
     char **names;               // as typed, copied (files_copy_names())
+    char cwd[SHELL_PATH_MAX];   // the working directory it started in: later names resolve
+                                // against it, never the shell's current one (jobs.md §3)
     unsigned files, dirs;
     uint64_t bytes;
     files_hold_t hold;          // the files hold (files.h), given back at the end
@@ -375,7 +379,7 @@ static ls_file_t ls_file(shell_t *sh, const char *arg, const char *path, const c
 static void ls_open_next(shell_t *sh, ls_job_t *j) {
     const char *arg = j->names[j->next];
     char path[PATH_LEN];
-    if (!path_resolve(sh->cwd, arg, path, PATH_LEN)) {
+    if (!path_resolve(j->cwd, arg, path, PATH_LEN)) {
         files_say(sh, true, "ls: ", arg, ": path too long", NULL);
         shell_job_failed(sh);
         j->next++;
@@ -479,6 +483,7 @@ static void cmd_ls(shell_t *sh, int n, const char *const *paths) {
     }
     j->names = copy;
     j->n = n ? n : 1;
+    snprintf(j->cwd, sizeof(j->cwd), "%s", sh->cwd);
     job_start(sh, ls_step, j, &j->hold);
 }
 
@@ -502,6 +507,16 @@ static void cmd_cd(shell_t *sh, const char *arg) {
     strcpy(sh->cwd, path);
 }
 
+// "cp: stopped (Ctrl-C): 3 sources not reached"
+static void not_reached(shell_t *sh, const char *cmd, const char *why, int rest,
+                        const char *one, const char *many) {
+    if (rest <= 0)
+        return;
+    char c[48];
+    snprintf(c, sizeof(c), "%d %s", rest, rest == 1 ? one : many);
+    files_say(sh, true, cmd, ": stopped (", why, "): ", c, " not reached", NULL);
+}
+
 // mkdir <dir>...: a job, MKDIR_STEP directories a step. One f_mkdir() in a large directory is a
 // scan, a cluster taken and that cluster cleared: a line of 256 of them (globbing, #987) mustn't
 // hold the main loop past the watchdog. A directory that can't be made is reported and the rest
@@ -510,13 +525,15 @@ static void cmd_cd(shell_t *sh, const char *arg) {
 
 typedef struct {
     char **names;               // as typed, copied (files_copy_names(), globbing.md §4.6)
+    char dir[SHELL_PATH_MAX];   // the working directory it started in: later names resolve
+                                // against it, never the shell's current one (jobs.md §3)
     int n, next;
     files_hold_t hold;          // the files hold (files.h), given back at the end
 } mkdir_job_t;
 
-static void mkdir_one(shell_t *sh, const char *arg) {
+static void mkdir_one(shell_t *sh, const char *dir, const char *arg) {
     char path[PATH_LEN];
-    if (!path_resolve(sh->cwd, arg, path, sizeof(path))) {
+    if (!path_resolve(dir, arg, path, sizeof(path))) {
         files_say(sh, true, "mkdir: ", arg, ": path too long", NULL);
         shell_job_failed(sh);
         return;
@@ -532,20 +549,21 @@ static void mkdir_one(shell_t *sh, const char *arg) {
 
 static bool mkdir_step(shell_t *sh, void *arg, bool cancel) {
     mkdir_job_t *j = arg;
-    bool gone = !cancel && files_card_changed(j->hold);
-    if (gone) {
-        shell_eprintf(sh, "mkdir: stopped: " FILES_CARD_CHANGED "\n");
-        shell_job_failed(sh);
-    }
+    const char *stop = cancel ? shell_stop_reason(sh)
+                       : files_card_changed(j->hold) ? FILES_CARD_CHANGED : NULL;
     uint64_t t0 = time_us_64();
-    for (int k = 0; !cancel && !gone && j->next < j->n && k < MKDIR_STEP &&
-                    time_us_64() - t0 < STEP_US; k++) {
+    for (int k = 0; !stop && j->next < j->n && k < MKDIR_STEP && time_us_64() - t0 < STEP_US;
+         k++) {
         if (shell_write_space(sh) < 2 * PATH_LEN)
             return true;                    // wait for the client to read
-        mkdir_one(sh, j->names[j->next++]);
+        mkdir_one(sh, j->dir, j->names[j->next++]);
     }
-    if (!cancel && !gone && j->next < j->n)
+    if (stop) {
+        not_reached(sh, "mkdir", stop, j->n - j->next, "directory", "directories");
+        shell_job_failed(sh);
+    } else if (j->next < j->n) {
         return true;
+    }
     heap_release(HEAP_FILES, (void *)j->names);
     return job_done(j, j->hold);
 }
@@ -559,9 +577,9 @@ static bool mkdir_step(shell_t *sh, void *arg, bool cancel) {
 
 // The destination for `src` (resolved), from the destination word `to`: `many` sources, always
 // <dir>/<src's name>; one, into_dir()'s rule. False (said) if it can't be.
-static bool dest_for(shell_t *sh, const char *cmd, const char *src, const char *to, bool many,
-                     char *dst) {
-    if (!path_resolve(sh->cwd, to, dst, PATH_LEN)) {
+static bool dest_for(shell_t *sh, const char *cmd, const char *cwd, const char *src,
+                     const char *to, bool many, char *dst) {
+    if (!path_resolve(cwd, to, dst, PATH_LEN)) {
         files_say(sh, true, cmd, ": ", to, ": path too long", NULL);
         shell_job_failed(sh);
         return false;
@@ -600,20 +618,34 @@ static bool sources_fit(shell_t *sh, const char *cmd, int argc, char **argv) {
     return true;
 }
 
+// rm.c's (rm.h) where it is linked, as in the firmware: this shell's working directory, other
+// shells', scripts'. This default, for test programs built without rm.c, checks this shell's
+// own only.
+__attribute__((weak)) const char *rm_cwd_refusal(shell_t *sh, const char *path,
+                                                 const char **who) {
+    *who = NULL;
+    samepath_t r = samepath_move(path, sh->cwd);
+    if (!strcmp(path, "/") || r != SAMEPATH_APART)
+        return "is the current directory or above it";
+    return NULL;
+}
+
 typedef struct {
     char **names;               // the sources, then the destination word: copied
+    char dir[SHELL_PATH_MAX];   // the working directory it started in: later names resolve
+                                // against it, never the shell's current one (jobs.md §3)
     int n, next;                // sources names[0 .. n), the destination names[n]
     files_hold_t hold;          // the files hold (files.h), given back at the end
 } mv_job_t;
 
-static void mv_one(shell_t *sh, const char *a, const char *b, bool many) {
+static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, bool many) {
     char src[PATH_LEN], dst[PATH_LEN];
-    if (!path_resolve(sh->cwd, a, src, sizeof(src))) {
+    if (!path_resolve(cwd, a, src, sizeof(src))) {
         files_say(sh, true, "mv: ", a, ": path too long", NULL);
         shell_job_failed(sh);
         return;
     }
-    if (!dest_for(sh, "mv", src, b, many, dst) || !may_write(sh, "mv", src) ||
+    if (!dest_for(sh, "mv", cwd, src, b, many, dst) || !may_write(sh, "mv", src) ||
         !may_write(sh, "mv", dst))
         return;
     // FatFs would move a directory into itself and lose it (#492): `mv * d` with d among the
@@ -621,6 +653,17 @@ static void mv_one(shell_t *sh, const char *a, const char *b, bool many) {
     const char *refused = samepath_refusal(samepath_move(src, dst));
     if (refused) {
         files_say(sh, true, "mv: ", a, ": ", refused, NULL);
+        shell_job_failed(sh);
+        return;
+    }
+    // A directory someone works in, as rm refuses it: this shell's working directory or one
+    // above it (`mv ../* /x` from /a/b), another shell's, a running script's.
+    FILINFO fi;
+    const char *who = NULL;
+    if (f_stat(src, &fi) == FR_OK && (fi.fattrib & AM_DIR) &&
+        (refused = rm_cwd_refusal(sh, src, &who)) != NULL) {
+        files_say(sh, true, "mv: ", a, ": ", refused, who ? " (" : "", who ? who : "",
+                  who ? ")" : "", NULL);
         shell_job_failed(sh);
         return;
     }
@@ -634,15 +677,6 @@ static void mv_one(shell_t *sh, const char *a, const char *b, bool many) {
     }
 }
 
-// "cp: stopped (Ctrl-C): 3 files not reached"
-static void not_reached(shell_t *sh, const char *cmd, const char *why, int rest) {
-    if (rest <= 0)
-        return;
-    char c[48];
-    snprintf(c, sizeof(c), "%d %s", rest, rest == 1 ? "source" : "sources");
-    files_say(sh, true, cmd, ": stopped (", why, "): ", c, " not reached", NULL);
-}
-
 static bool mv_step(shell_t *sh, void *arg, bool cancel) {
     mv_job_t *j = arg;
     const char *stop = cancel ? shell_stop_reason(sh)
@@ -652,10 +686,10 @@ static bool mv_step(shell_t *sh, void *arg, bool cancel) {
         if (shell_write_space(sh) < 3 * PATH_LEN)
             return true;                    // wait for the client to read
         const char *a = j->names[j->next++];
-        mv_one(sh, a, j->names[j->n], j->n > 1);
+        mv_one(sh, j->dir, a, j->names[j->n], j->n > 1);
     }
     if (stop) {
-        not_reached(sh, "mv", stop, j->n - j->next);
+        not_reached(sh, "mv", stop, j->n - j->next, "source", "sources");
         shell_job_failed(sh);
     } else if (j->next < j->n) {
         return true;
@@ -678,6 +712,7 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
     }
     j->names = copy;
     j->n = argc - 2;
+    snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     job_start(sh, mv_step, j, &j->hold);
 }
 
@@ -795,6 +830,8 @@ typedef struct {
     int next, n;                // names[next] is the file printed or opened next, of n
     const char *who;            // the command named in messages (cat, or the file form's filter)
     char **names;               // as typed, copied (files_copy_names())
+    char dir[SHELL_PATH_MAX];   // the working directory it started in: later names resolve
+                                // against it, never the shell's current one (jobs.md §3)
     char buf[512];
     files_hold_t hold;          // the files hold (files.h), given back at the end
 } cat_job_t;
@@ -805,7 +842,7 @@ static void cat_open_next(shell_t *sh, cat_job_t *j) {
     const char *arg = j->names[j->next];
     char path[PATH_LEN];
     FRESULT fr = FR_INVALID_NAME;
-    if (!path_resolve(sh->cwd, arg, path, PATH_LEN))
+    if (!path_resolve(j->dir, arg, path, PATH_LEN))
         files_say(sh, true, j->who, ": ", arg, ": path too long", NULL);
     else if ((fr = f_open(&j->f, path, FA_READ)) != FR_OK)
         files_say(sh, true, j->who, ": ", arg, ": ", files_error(fr), NULL);
@@ -888,6 +925,7 @@ static void cat_start(shell_t *sh, const char *who, int n, const char *const *na
     j->names = copy;
     j->n = n;
     j->marks = marks;
+    snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     job_start(sh, cat_step, j, &j->hold);
 }
 
@@ -906,21 +944,46 @@ typedef struct {
     uint8_t buf[COPY_CHUNK];
     files_hold_t hold;          // the files hold (files.h), given back at the end
     char **names;               // the sources, then the destination word: copied
+    char dir[SHELL_PATH_MAX];   // the working directory it started in: later names resolve
+                                // against it, never the shell's current one (jobs.md §3)
     int n, next;                // sources names[0 .. n), the destination names[n]
     bool open;                  // copying names[next - 1] (src) to part_path (dst)
+    // The files this job made (several sources), as hashes of their stored paths: two sources
+    // with one name (`cp */config /backup`) mustn't have the second replace the first. A hash
+    // collision would only refuse a copy.
+    uint32_t made[CP_MADE_MAX];
+    int n_made;
 } cp_job_t;
+
+// A path as the card names it (samepath_stored()), hashed (FNV-1a); 0 if it can't be.
+static uint32_t stored_hash(const char *path) {
+    char stored[PATH_LEN];
+    if (!samepath_stored(path, stored, sizeof(stored)))
+        return 0;
+    uint32_t h = 2166136261u;
+    for (const char *p = stored; *p; p++)
+        h = (h ^ (uint8_t)*p) * 16777619u;
+    return h ? h : 1;
+}
+
+static bool cp_made(const cp_job_t *j, uint32_t h) {
+    for (int i = 0; h && i < j->n_made; i++)
+        if (j->made[i] == h)
+            return true;
+    return false;
+}
 
 // Open the next source and its <to>.part. False (said, the command failed) if it can't be.
 static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
     const char *b = j->names[j->n];
     bool many = j->n > 1;
     char src[PATH_LEN];
-    if (!path_resolve(sh->cwd, a, src, sizeof(src))) {
+    if (!path_resolve(j->dir, a, src, sizeof(src))) {
         files_say(sh, true, "cp: ", a, ": path too long", NULL);
         shell_job_failed(sh);
         return false;
     }
-    if (!dest_for(sh, "cp", src, b, many, j->dst_path) || !may_write(sh, "cp", j->dst_path))
+    if (!dest_for(sh, "cp", j->dir, src, b, many, j->dst_path) || !may_write(sh, "cp", j->dst_path))
         return false;
     // The copy goes to <to>.part (part_name(): a name too long for it cut first) and replaces
     // <to> only once whole (files_install_part()): an abort or a full card leaves the old <to>
@@ -954,8 +1017,15 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
         return false;
     }
     FILINFO dfi;
-    if (f_stat(j->dst_path, &dfi) == FR_OK && (dfi.fattrib & AM_DIR)) {
+    bool there = f_stat(j->dst_path, &dfi) == FR_OK;
+    if (there && (dfi.fattrib & AM_DIR)) {
         files_say(sh, true, "cp: ", many ? j->dst_path : b, ": is a directory", NULL);
+        shell_job_failed(sh);
+        f_close(&j->src);
+        return false;
+    }
+    if (there && many && cp_made(j, stored_hash(j->dst_path))) {
+        files_say(sh, true, "cp: ", a, ": will not overwrite just-created ", j->dst_path, NULL);
         shell_job_failed(sh);
         f_close(&j->src);
         return false;
@@ -1020,6 +1090,8 @@ static void cp_close(shell_t *sh, cp_job_t *j, FRESULT fr, bool cancel, bool gon
         snprintf(line, sizeof(line), "copied %llu bytes in %llu ms (%llu KB/s)",
                  (unsigned long long)j->done, (unsigned long long)(us / 1000),
                  (unsigned long long)(us ? j->done * 1000000 / 1024 / us : 0));
+        if (many && j->n_made < CP_MADE_MAX)
+            j->made[j->n_made++] = stored_hash(j->dst_path);
         if (many)
             files_say(sh, true, a, ": ", line, NULL);
         else
@@ -1067,7 +1139,7 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
             shell_job_failed(sh);
         }
         not_reached(sh, "cp", cancel ? shell_stop_reason(sh) : FILES_CARD_CHANGED,
-                    j->n - j->next);
+                    j->n - j->next, "source", "sources");
     } else if (j->open) {
         FRESULT fr = files_sync_if_due(&j->dst, &j->synced_at);
         if (fr != FR_OK)
@@ -1094,6 +1166,7 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
     }
     j->names = copy;
     j->n = argc - 2;
+    snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     job_start(sh, cp_step, j, &j->hold);
 }
 
@@ -1170,6 +1243,7 @@ static void run_mkdir(shell_t *sh, int argc, char **argv) {
     }
     j->names = copy;
     j->n = argc - 1;
+    snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     job_start(sh, mkdir_step, j, &j->hold);
 }
 
