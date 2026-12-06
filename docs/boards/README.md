@@ -32,3 +32,9 @@ schematic is in [pimoroni_pico_plus2/](pimoroni_pico_plus2/).
   has no pull-up; SOS uses the RP2350's). The firmware can't tell an open SJ1 from an empty
   socket, so card detect is a per-board setting (#191, `man sd`). A board with SJ1 closed
   keeps GP15 for it: nothing else (Lua's planned GPIO access, #40) may use the pin.
+
+## Checking a Pimoroni Pico Plus 2 W
+
+[tools/hwcheck/](../../tools/hwcheck/README.md) checks a Pico Plus 2 W's hardware before SOS
+runs on it: the chip, all 16 MB of flash, the 8 MB PSRAM and the RM2 Wi-Fi (#1051). It runs from
+RAM and **erases the whole flash**.

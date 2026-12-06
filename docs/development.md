@@ -916,38 +916,43 @@ Known reports in third-party code (two in FatFs, benign) are in `tests/msan.supp
 reason; a new report is a bug to fix, not a line to add there.
 
 A third, `.github/workflows/release.yml`, makes a release from a tag `v*` (issue #658;
-docs/releasing.md has the whole process). It runs in four jobs:
+docs/releasing.md has the whole process). It runs in five jobs:
 
 1. **gate:** `tools/release/gate.sh`. The tag must be a release name (`vMAJOR.MINOR.PATCH` or
    `-rc.N`), annotated, signed by a key in `main`'s `keys/allowed_signers` and with a message.
    It must name a commit on `main` (or, for a patch release, on a protected `release/vX.Y`
    descending from `vX.Y.0`), and that commit's checks must be green: the 9 in `REQUIRED`,
    every check above.
-2. **build:** `tools/release/build.sh` builds the published presets, `offline` and `pico2`, from
-   scratch, unsigned, without ccache and without a warning, as Release. It uses no Actions
-   cache (the setup action's `caches: "false"`): the Pico SDK is cloned at its pinned commit and
-   picotool built in the job's own pinned container, and no ccache directory is restored. The
-   SDK tree must match its commit, and `tools/release/deps.sh` refuses a library tree with
-   changes.
-   Only images without the Wi-Fi driver are built or published: its licenses may conflict with
-   the GPL (THIRD_PARTY.md, [building.md](building.md#release-images-and-wi-fi)). `just features` (and CI's feature
-   shards) builds offline, pico2 and headless both ways, with the debug preset's `-Og` and as
-   Release (`*-release`, #662), so a warning only `-O2` shows fails the PR that causes it, not
-   the release. Each image's `SOS-COMMIT` must be the tagged commit and its `SOS-VERSION` the
-   tag.
-3. **package:** `tools/release/package.sh` adds the man and time zone bundles,
-   `provision.conf.example`, a tools tarball, the license texts the images ship with
-   (`sos-<tag>-licenses.tar.gz`, made by `tools/release/licenses.sh` in the offline build job;
-   refused without every text) and `SHA256SUMS`, then refuses the lot if
-   `tools/release/no-wifi-check.py` finds the Wi-Fi driver or its blob in any file (tarballs and
-   `.gz` files opened, nested ones too), or a file whose name isn't one package.sh makes (another
-   preset, another container or format, another tag). `tools/release/notes.sh` writes
-   the curated notes: the tag's message, the config schema against the previous release's,
-   dev-1's minimum image, and the dependency table from `tools/release/deps.sh`.
-4. **publish:** runs `tools/release/no-wifi-check.py` again on exactly the files it uploads,
-   attests their build provenance and creates the GitHub Release, a pre-release for `v0.x` and
-   candidates. It runs in the `release` environment, so it starts only after the user approves
-   the deployment on GitHub.
+2. **build:** `tools/release/build.sh` builds every target (`release`, `minsize`, `headless`,
+   `offline`, `pico2`, `plus2w`) from scratch, unsigned, without ccache and without a warning, as Release,
+   as a check: the images are deleted and only the build log is uploaded. No image leaves the
+   workflow until the Pico SDK carries cyw43-driver v2.0.0 (THIRD_PARTY.md,
+   [building.md](building.md#release-images-and-wi-fi)). It uses no Actions cache (the setup
+   action's `caches: "false"`): the Pico SDK is cloned at its pinned commit and picotool built
+   in the job's own pinned container, and no ccache directory is restored. The SDK tree must
+   match its commit. `just features` (and CI's feature shards) builds offline, pico2 and
+   headless both ways, with the debug preset's `-Og` and as Release (`*-release`, #662), so a
+   warning only `-O2` shows fails the PR that causes it, not the release. Each image's
+   `SOS-COMMIT` must be the tagged commit and its `SOS-VERSION` the tag.
+3. **deps:** in the same container and checkout, `tools/release/deps.sh` writes the dependency
+   table (refusing a library tree with changes), `tools/release/licenses.sh` the license texts
+   (`sos-<tag>-licenses.tar.gz`, refused without every text) and `tools/release/source.sh` the
+   source archive (`sos-<tag>-source.tar.gz`: the tree and its submodules at their pins, not
+   the Pico SDK).
+4. **package:** `tools/release/package.sh` adds the man and time zone bundles,
+   `provision.conf.example` and `SHA256SUMS` to the deps job's files, then refuses the lot if
+   `tools/release/no-image-check.py --release` finds an image (by name, or by content: an ELF's
+   or UF2's magic anywhere, an RP2350 image's block marker, Intel HEX; gzip and tar opened by
+   their magic and nested ones too, a tar read to its end, other compressed formats refused; but
+   for an exact list of test files in the source, each up to a size), the Wi-Fi blob,
+   `local.cmake`, or a file whose name isn't one package.sh makes. `tools/release/notes.sh` writes the curated notes: the tag's message, the
+   config schema against the previous release's, how to build each target (with the Pico SDK's
+   commit), and the dependency table. Every job runs `no-image-check.py` on what it uploads as
+   an artifact, before uploading.
+5. **publish:** runs `tools/release/no-image-check.py --release` again on exactly the files it
+   uploads, attests their build provenance and creates the GitHub Release, a pre-release for
+   `v0.x` and candidates. It runs in the `release` environment, so it starts only after the user
+   approves the deployment on GitHub.
 
 The release container is pinned by digest, and its packages come from the Arch Linux Archive of
 the same day (the setup action's `archive-date`), so a release can be rebuilt with the same
@@ -955,8 +960,10 @@ tools. Move both together, by hand, between releases.
 
 A pull request that changes the release tooling runs the workflow as a dry run under a
 stand-in tag, `v0.0.1-rc.1`, and so does a workflow_dispatch. The gate checks the newest `main`
-commit in the branch (a check still running there isn't judged), and every build, the packaging and the notes run. The result is kept as a
-workflow artifact for 7 days. A dry run makes no tag, attestation or Release.
+commit in the branch (a check still running there isn't judged), and every build, the deps
+job, the packaging and the notes run. The release files and the logs are kept as workflow
+artifacts for 7 days, with no image among them. A dry run skips the publish job, the only one
+with the `release` environment and write permissions: it makes no tag, attestation or Release.
 
 To see locally what a release would hold, from a clean checkout:
 

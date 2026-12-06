@@ -161,7 +161,7 @@ the shortcuts for building, flashing, provisioning and testing. Plain CMake work
 | [Lua scripts](docs/lua.md) | running scripts, autorun, the `sos` library, modules, HTTPS from Lua |
 | [Logging, watchdog, temperature and memory](docs/system.md) | the system log and log files, the watchdog and crash reports, health checks, chip temperature, memory layout and what runs together in the heap |
 | [Feature review runbook](docs/feature-review.md) | a hands-on walk through every feature on a board, for a human review |
-| [Releasing](docs/releasing.md) | the release runbook: candidate, review, signed tag, CI's images and notes; sealing a release for your board |
+| [Releasing](docs/releasing.md) | the release runbook: candidate, review, signed tag, CI's source archive and notes (no images); building and sealing a release for your board |
 | [Securing a board](docs/security/README.md) | the root secret in OTP and secure boot: design, decisions, runbooks |
 | [Development environment](docs/development.md) | dependencies outside the repository, VMs, SWD debugging, signed builds, the flash guard |
 | [Reference documentation](docs/README.md) | datasheets and manuals for the hardware and SDK |
@@ -174,7 +174,8 @@ its subsystem works. The manual pages are written in [`man/`](man/README.md).
 
 SOS is licensed under the GNU General Public License v3.0 or later; see [`LICENSE`](LICENSE).
 Code copied from other projects, the libraries linked into the firmware and their licenses are
-listed in [`THIRD_PARTY.md`](THIRD_PARTY.md). The Wi-Fi driver's licenses allow redistribution
-only with Raspberry Pi chips, or only for non-commercial use, which may conflict with the GPL; so
-releases publish only images built without it (offline, pico2). Build an image with Wi-Fi
-yourself ([docs/building.md](docs/building.md)).
+listed in [`THIRD_PARTY.md`](THIRD_PARTY.md). The Wi-Fi driver's licenses, in the Pico SDK SOS
+builds with, allow redistribution only with Raspberry Pi chips, or only for non-commercial use,
+which may conflict with the GPL; so releases publish the source and no image until the SDK
+carries the driver's MIT release. Build the image for your board from a release's tag
+([docs/building.md](docs/building.md#release-images-and-wi-fi)).
