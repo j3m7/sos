@@ -123,6 +123,10 @@ size_t heap_reserve(void) {
     return (size_t)HEAP_RESERVE * (1 + opening);
 }
 
+size_t heap_reserve_opening_share(void) {
+    return (size_t)HEAP_RESERVE * opening;
+}
+
 // n more bytes leave heap_reserve() free.
 static bool room_for(size_t n) {
     if (!heap_free)

@@ -62,7 +62,9 @@
 #define ABS_LEN     (PATH_LEN + TAR_NAME_MAX)   // -C's directory, '/', and a stored name
 #define STEP_US     20000           // work per job step before letting the main loop run
 #define BUF         4096            // a file's data read, and deflate's output
-#define HEAP_KEEP   (64u * 1024u)   // heap left free while a job runs (a TLS handshake)
+// Heap left free while a job runs: heap_reserve(), 64 KB and 64 KB more for each TLS connection
+// still opening, whose handshake tls_admit() promised that room (#914, the user's decision D5).
+#define HEAP_KEEP   ((unsigned)heap_reserve())
 #define LEVELS      16              // directories deep the walk goes
 #define DIRS_OPEN   4               // and how many of them it keeps open at a time
 #define LINE_MAX    (TAR_NAME_MAX + 96)
