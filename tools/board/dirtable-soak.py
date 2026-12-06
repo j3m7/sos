@@ -17,7 +17,8 @@
 # prealloc`). The fill of --big-files compares the main directory's listing every 500 creates.
 #
 #   tools/board/dirtable-soak.py --who NAME [--board B] [--host sos] [--dir /soak] [--files 2000]
-#                                [--big-files N] [--hours 24] [--state FILE] [--csv FILE]
+#                                [--big-files N [--big-share 0.10]] [--hours 24] [--state FILE]
+#                                [--csv FILE]
 #
 # Resumable: the model, the random state and the counts are saved in --state after every
 # comparison; run the same command again and it goes on where it stopped (an operation cut
@@ -48,6 +49,9 @@ SAMPLE_S = 600
 OUT_CAP = 300                                    # characters of board output in a message
 CMDLOG_CAP = 200                                 # characters of each answer in the cmdlog
 BIG_CHECK_EVERY = 500                            # big creates between checks during that fill
+BIG_SHARE = 0.10        # operations in the big directory: half create or delete, so at about
+                        # 2,100 operations an hour a 12 h run makes 1,000+ big creates and deletes
+OLD_BIG_SHARE = 1 / 25  # the share before --big-share (a resumed state without one keeps it)
 LOG_READY = "log /sys/log/fsops.log: ready"     # `sd fsops`: the trace's file takes records
 
 
@@ -497,7 +501,7 @@ class Soak:
             self.done("big-miss")
 
     def step(self):
-        if self.a.big_files and self.rng.random() < 1 / 25:
+        if self.a.big_files and self.rng.random() < self.st["big_share"]:
             return self.big_step()
         files = self.st["files"]
         target = self.a.files
@@ -591,6 +595,12 @@ class Soak:
         resumed = self.load()
         if resumed and self.st.get("big_made") and not self.a.big_files:
             self.a.big_files = len(self.st["over"]) or 1     # keep it in the run
+        # The share of operations in the big directory: --big-share, else what the run started
+        # with; a state from before the option keeps that run's 1 in 25.
+        if self.a.big_share is not None:
+            self.st["big_share"] = self.a.big_share
+        elif "big_share" not in self.st:
+            self.st["big_share"] = OLD_BIG_SHARE if resumed else BIG_SHARE
         self.connect()
         if resumed:
             print(f"resuming: {self.st['ops']} ops, {self.st['elapsed'] / 3600:.2f} h done",
@@ -689,8 +699,11 @@ def main():
     ap.add_argument("--files", type=int, default=2000, help="its size (default 2000)")
     ap.add_argument("--hours", type=float, default=24.0)
     ap.add_argument("--big-files", type=int, default=0, help="also a directory of this many "
-                    "short-named files beside --dir (<dir>-over), too large for a table; one "
-                    "operation in 25 goes there (default 0: none)")
+                    "short-named files beside --dir (<dir>-over), too large for a table; a "
+                    "share of the operations (--big-share) goes there (default 0: none)")
+    ap.add_argument("--big-share", type=float, default=None, help="the share of operations in "
+                    f"the big directory, above 0 and below 1 (default {BIG_SHARE}; a resumed run "
+                    "keeps its own; 0.04 is the first runs' 1 in 25)")
     ap.add_argument("--compare-every", type=int, default=300, help="operations between "
                     "comparisons of the whole listing (default 300)")
     ap.add_argument("--seed", type=int, default=1008)
@@ -698,6 +711,9 @@ def main():
     ap.add_argument("--csv", default="dirtable-soak.csv")
     ap.add_argument("--report", action="store_true", help="print the counts and exit")
     a = ap.parse_args()
+    if a.big_share is not None and not 0 < a.big_share < 1:
+        print("--big-share is a share: above 0 and below 1", file=sys.stderr)
+        return 2
     if a.report:
         return report(a)
     board, a.host, why = boardio.pick_target(a.board, a.host)
