@@ -527,8 +527,11 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
 #define SEARCH_PROMPT_MAX (sizeof("(failed reverse-i-search)'") - 1 + SHELL_SEARCH_MAX + \
                            sizeof("': "))
 
+static void time_done(shell_t *sh);
+
 static void prompt(shell_t *sh) {
     shell_term_flush(sh);       // a command that ended on half a character
+    time_done(sh);              // `time <line>`: the line has ended (#1001)
     const char *p = sh->answer ? sh->ask_prompt : SHELL_PROMPT;
     if (sh->search.on) {        // written straight out: no copy of the query in a printf buffer
         char sp[SEARCH_PROMPT_MAX];
@@ -1503,8 +1506,44 @@ static bool run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
 // A line with stages (`<command> | grep x | more`) or a redirect (`<command> > file`) runs the
 // command with its output going through them: to the terminal, into the file, or captured and
 // then paged with `more` last.
-static void run_background(shell_t *sh, words_t *w, int argc, const char *line);
+static void run_background(shell_t *sh, words_t *w, int argc, const char *line, bool timed);
 static bool run_words(shell_t *sh, words_t *w, int argc);
+
+// --- time <line> (#1001) ----------------------------------------------------------------------
+
+// "time: 1.234 s", and how the line ended: on stderr, so not into a pipe or a `>` file.
+static void time_line(shell_t *sh, uint64_t us, const char *how) {
+    uint64_t ms = us / 1000;
+    shell_eprintf(sh, "time: %llu.%03u s%s\n", (unsigned long long)(ms / 1000),
+                  (unsigned)(ms % 1000), how);
+}
+
+// The foreground's timed line has ended when the prompt comes back with nothing of it left:
+// no job, question or chain (a stopped or backgrounded line took `timed` along: ctx_take()).
+static void time_done(shell_t *sh) {
+    if (!sh->timed || sh->job || sh->answer || sh->chain || sh->cur)
+        return;
+    sh->timed = false;
+    time_line(sh, shell_now_us() - sh->time_from_us,
+              sh->time_cancel ? " (stopped by Ctrl-C)"
+              : sh->job_failed || sh->pipe.failed ? " (failed)" : "");
+    sh->time_cancel = false;
+}
+
+// `time` typed as the line's first word, unquoted, and a SHELL_PREFIX command: dropped from the
+// words, which run as the line. Only as typed: `typed` says the raw line starts with it, read
+// before words_split() de-quotes the line in place (so not 'time', "time" or ti\me, nor a word
+// that expands to it: this is before any expansion).
+static bool time_prefix(shell_t *sh, bool typed, words_t *w) {
+    if (!typed || w->n < 2 || !w->v[0] ||
+        w->kind[0] != WORD_PLAIN || strcmp(w->v[0], "time") ||
+        !(cmd_flags(sh, "time") & SHELL_PREFIX))
+        return false;
+    memmove(w->v, w->v + 1, (size_t)w->n * sizeof(w->v[0]));   // v[n] (NULL) too
+    memmove(w->kind, w->kind + 1, (size_t)(w->n - 1));
+    w->n--;
+    return true;
+}
 
 static void run_line(shell_t *sh, char *cmd) {
     glob_release(&sh->glob_line);           // the last line's words: `line` is the new one's
@@ -1524,6 +1563,7 @@ static void run_line(shell_t *sh, char *cmd) {
     if (!*cmd)
         return;
     sh->lines++;                            // for logout's "again, in a row"
+    sh->timed = sh->time_cancel = false;    // `time` sets it below (#1001)
     sh->job_failed = false;                 // the line's own, from here (a job it starts and
     sh->pipe.failed = false;                // Ctrl-Z sends to the background takes them along;
                                             // a line without stages leaves pipe.failed set)
@@ -1548,6 +1588,7 @@ static void run_line(shell_t *sh, char *cmd) {
             n--;
         snprintf(line, sizeof(line), "%.*s", (int)n, cmd);
     }
+    bool time_typed = !strncmp(cmd, "time", 4) && (cmd[4] == ' ' || !cmd[4]);
     words_t w;
     const char *why = words_split(cmd, &w);
     bool background = false;
@@ -1555,6 +1596,11 @@ static void run_line(shell_t *sh, char *cmd) {
         !strcmp(w.v[w.n - 1], "&")) {
         background = true;
         w.v[--w.n] = NULL;
+    }
+    bool timed = !why && time_prefix(sh, time_typed, &w);
+    if (timed && (!w.v[0] || (word_kind(&w, 0) == WORD_PLAIN && !strcmp(w.v[0], "time")))) {
+        shell_eprintf(sh, "usage: time <command line>\n");    // `time | x`, `time time x`
+        return;
     }
     int argc = 0;                           // the command: the words before the first operator
     while (!why && argc < w.n && w.v[argc])
@@ -1574,10 +1620,14 @@ static void run_line(shell_t *sh, char *cmd) {
         return;
     }
     if (background) {
-        run_background(sh, &w, argc, line);
+        run_background(sh, &w, argc, line, timed);
     } else {
         sh->owner = 0;                      // a new line: a new owner (shell_job_owner())
-        run_words(sh, &w, argc);
+        sh->timed = timed;
+        sh->time_cancel = false;
+        sh->time_from_us = shell_now_us();
+        if (!run_words(sh, &w, argc))       // nothing ran (an unknown command): nothing timed
+            sh->timed = false;
         if (!sh->job && !sh->chain)         // nothing runs on: its words are done with
             glob_release(&sh->glob_line);
     }
@@ -1893,6 +1943,7 @@ static void end_session(shell_t *sh, const char *why, bool all) {
         bg_end_all(sh);
     sh->ending = false;
     sh->end_why = NULL;
+    sh->timed = sh->time_cancel = false;    // a timed line the session ended: nothing to say
     sh->answer = NULL;
     sh->secret = false;
     sh->ask_eof = false;
@@ -2021,6 +2072,8 @@ static void ctx_take(shell_t *sh, shell_ctx_t *c) {
     c->key = sh->key;
     c->chain = sh->chain;
     c->failed = sh->job_failed;
+    c->timed = sh->timed;
+    c->time_from_us = sh->time_from_us;
     c->route = sh->route;
     c->owner = sh->owner;
     pipe_move(&c->pipe, &sh->pipe);
@@ -2029,6 +2082,7 @@ static void ctx_take(shell_t *sh, shell_ctx_t *c) {
     sh->key = NULL;
     sh->chain = NULL;
     sh->job_failed = false;
+    sh->timed = sh->time_cancel = false;
     sh->route = NULL;
     sh->owner = 0;
     sh->pipe.first = NULL;              // the stages are c's now
@@ -2041,6 +2095,9 @@ static void ctx_give(shell_t *sh, const shell_ctx_t *c) {
     sh->key = c->key;
     sh->chain = c->chain;
     sh->job_failed = c->failed;
+    sh->timed = c->timed;
+    sh->time_from_us = c->time_from_us;
+    sh->time_cancel = false;
     sh->route = c->route;
     sh->owner = c->owner;
     pipe_move(&sh->pipe, &c->pipe);
@@ -2128,6 +2185,11 @@ static void bg_settle(shell_t *sh, shell_bg_t *e, bool more, bool cancel) {
     }
     sh->pipe.first = NULL;              // closed above, or never opened
     pipe_reset(&sh->pipe);
+    if (sh->timed) {                    // `time ... &` (#1001): its time goes with its notice
+        e->timed = true;
+        e->took_us = shell_now_us() - sh->time_from_us;
+        sh->timed = false;
+    }
     e->state = SHELL_BG_DONE;
 }
 
@@ -2358,6 +2420,11 @@ static void notice_start(shell_t *sh, shell_bg_t *e) {
     else
         shell_printf(sh, "[%u] %s: %s\n", e->id, e->why ? e->why : e->failed ? "failed" : "done",
                      e->line);
+    if (e->timed) {
+        e->timed = false;
+        time_line(sh, e->took_us, e->why && !strcmp(e->why, "killed") ? " (killed)"
+                                  : e->failed ? " (failed)" : "");
+    }
     if (!e->held.len && !e->held.dropped) {
         bg_free(e);
         return;
@@ -2618,9 +2685,12 @@ static bool fg_stop(shell_t *sh) {
     // A command that runs only in the foreground (SHELL_SCREEN: chat's room, the job commands)
     // isn't stopped either: its name is the line's first word.
     char name[24];
-    size_t n = strcspn(sh->pipe.name, " ");
+    const char *first = sh->pipe.name;
+    if (sh->timed && !strncmp(first, "time ", 5))   // `time chat`: the command is chat (#1001)
+        first += strspn(first + 5, " ") + 5;
+    size_t n = strcspn(first, " ");
     snprintf(name, sizeof(name), "%.*s", (int)(n < sizeof(name) - 1 ? n : sizeof(name) - 1),
-             sh->pipe.name);
+             first);
     if (cmd_flags(sh, name) & SHELL_SCREEN) {
         shell_eprintf(sh, "%s^Z: %s can't be stopped\n", sh->at_line_start ? "" : "\n", name);
         return false;
@@ -2859,6 +2929,13 @@ const char *shell_sub_check_as(bool admin, const char *line, char *why, size_t s
                             "script with &)");
         return why;
     }
+    // `time <line>` (#1001) is for a line typed at the prompt: a script's lines aren't timed,
+    // and its check must see the command that would run, not the prefix.
+    if (!strncmp(line + strspn(line, " "), "time ", 5) && w.n > 1 && w.v[0] &&
+        w.kind[0] == WORD_PLAIN && !strcmp(w.v[0], "time")) {
+        snprintf(why, size, "time works only at the prompt, not in a script");
+        return why;
+    }
     int argc = 0;
     while (argc < w.n && w.v[argc])
         argc++;
@@ -3010,7 +3087,7 @@ shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel) {
 // `<line> &` (§3.1, §3.4): refused for a full-screen program anywhere in the line (a command
 // flagged SHELL_SCREEN, or the sink `more`); else started in a new entry, its output held from
 // the first byte.
-static void run_background(shell_t *sh, words_t *w, int argc, const char *line) {
+static void run_background(shell_t *sh, words_t *w, int argc, const char *line, bool timed) {
     for (int i = 0; i < w->n; i++) {
         if (i && w->kind[i - 1] != WORD_PIPE)
             continue;
@@ -3032,8 +3109,12 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line) 
     bg_enter(sh, e, &fg);
     sh->owner = 0;                          // a new line: a new owner (shell_job_owner())
     memcpy(sh->pipe.name, e->line, sizeof(e->line));
-    if (!run_words(sh, w, argc))
+    sh->timed = timed;                      // the job's context: it goes with the entry
+    sh->time_from_us = shell_now_us();
+    if (!run_words(sh, w, argc)) {
         e->failed = true;               // it didn't run: an unknown command, a bad stage
+        sh->timed = false;              // nothing timed
+    }
     bg_settle(sh, e, sh->job != NULL, false);
     bg_leave(sh, e);
 }
@@ -3904,6 +3985,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             lineedit_clear(&sh->le);
             pend_drop(sh);
             shown_forget(sh);
+            sh->time_cancel = sh->timed && sh->answer;
             answer_question(sh, NULL);
             if (sh->job) {                      // the answer started a job (the console's
                 stash(sh, buf + i + 1, n - (i + 1));    // login holding its question back,
@@ -4034,6 +4116,7 @@ static void poll_job(shell_t *sh) {
     }
     if (cancel) {
         sh->ahead_len = 0;
+        sh->time_cancel = sh->timed;
         const char *mark = sh->at_line_start ? "^C\n" : "\n^C\n";
         if (sh->pipe.pending) {             // a pipeline: ^C first, straight to the terminal,
             term_out(sh, mark, strlen(mark));   // then held and captured output goes (and a

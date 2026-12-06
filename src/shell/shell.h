@@ -67,6 +67,10 @@ typedef struct shell shell_t;
                                // and not stopped by Ctrl-Z (docs/design/jobs.md §3.1, §3.4)
 #define SHELL_GLOB     0x100   // its argument words are paths: a pattern in one is expanded into
                                // the names that match (docs/design/globbing.md §3.1)
+#define SHELL_PREFIX   0x400   // a word in front of a command line, not a command: `time` (#1001).
+                               // Typed unquoted as the line's first word, the shell drops it and
+                               // runs the rest as the line; Tab completes the next word as a
+                               // command. Its handler runs only for a quoted or lone word.
 
 // A word that may follow a command or another word, e.g. "sync" after "timectl". `words` are the
 // words that may follow this one (NULL: none, or free text Tab can't guess). Arrays of them end
@@ -163,6 +167,8 @@ typedef struct {
     pipeline_t pipe;
     struct chain *chain;
     bool failed;                // it called shell_job_failed()
+    bool timed;                 // `time <line>` (#1001): report how long it took when it ends
+    uint64_t time_from_us;      // shell_now_us() when the timed line started
     struct shell_sub *route;    // it runs as a script's line: where its terminal output goes
     uint32_t owner;             // the line's identity for what it holds board-wide (bigjob)
 } shell_ctx_t;
@@ -200,6 +206,8 @@ typedef struct {
     shell_question_t ask;       // the question it asked, posed by `fg`
     holdbuf_t held;             // its terminal output not yet shown; buf NULL until the first byte
     uint64_t started_us;
+    bool timed;                 // DONE, and it was a `time` line: took_us goes with its notice
+    uint64_t took_us;
     uint32_t touched;           // when last started or stopped (a count): `fg` and `bg` take the
                                 // latest
     char line[SHELL_JOB_LINE];  // its command line, cut to fit
@@ -254,6 +262,10 @@ struct shell {
     void *job_arg;
     shell_key_fn key;           // raw input mode (shell_run_raw): every key goes to the job
     bool job_failed;            // the line running now called shell_job_failed()
+    // `time <line>` (#1001): the running line is timed from time_from_us; time_cancel: Ctrl-C
+    // stopped it. Moved with the line's context (Ctrl-Z, fg, &: shell_ctx_t).
+    bool timed, time_cancel;
+    uint64_t time_from_us;
     // The line running now is a script's (shell_sub_start()): what it would print on the terminal
     // goes where the script's own output goes (route->outer), and it has no terminal. NULL else.
     struct shell_sub *route;

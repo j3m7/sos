@@ -100,6 +100,12 @@ static const shell_io_t io_admin = {        // the console: its lock (login_gate
 // --- fake command module ---------------------------------------------------------------------
 
 static char executed[16][SHELL_LINE_MAX + 1];
+
+// The shell's clock (weak in shell_core.c): `time <line>` reads it (#1001).
+static uint64_t fake_now_us;
+uint64_t shell_now_us(void) {
+    return fake_now_us;
+}
 static int n_executed;
 
 // "job": starts a job that prints "step N" for job_steps steps (without a final newline when
@@ -940,7 +946,7 @@ static const shell_values_t t_keys = SHELL_VALUES_INIT(t_key_numbers);
 static const shell_word_t t_key[] = {{"del", SHELL_VALUES_OF(t_keys), 0}, {0}};
 static const shell_word_t t_log[] = {{"console", t_levels, 0}, {"history", t_levels, 0}, {0}};
 static const shell_cmd_t t_commands[] = {
-    C("help"), C("hostname"), {"time", NULL, NULL, t_time, 0},
+    C("help"), C("hostname"), {"timectl", NULL, NULL, t_time, 0},
     {"setup", NULL, NULL, NULL, SHELL_ADMIN}, {"?", NULL, NULL, NULL, SHELL_HIDDEN},
     {"web", NULL, NULL, t_http, 0},
     {"key", NULL, NULL, t_key, 0}, {0}};
@@ -974,6 +980,7 @@ static const shell_cmd_t t_script[] = {
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("rejoin"), {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"),
+    {"time", NULL, NULL, NULL, SHELL_PREFIX | SHELL_HIDDEN},
     {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, t_script, NULL};
 static bool no_tables;          // as on a locked console
@@ -1048,6 +1055,7 @@ static void start(const shell_io_t *io) {
     memset(&fake, 0, sizeof(fake));
     fake_cols = 0;
     n_executed = 0;
+    fake_now_us = 0;
     no_tables = false;
     no_card = false;
     tee_len = 0;
@@ -4160,11 +4168,11 @@ TEST(history_on_a_crlf_channel) {
 TEST(tab_completes_a_unique_command_and_adds_a_space) {
     start(&io_plain);
     type("ti\t");
-    CHECK_OUT("time ");
-    CHECK(line_is("time "));
+    CHECK_OUT("timectl ");
+    CHECK(line_is("timectl "));
     type("\r");
     CHECK_EQ(n_executed, 1);
-    CHECK(!strcmp(executed[0], "time"));
+    CHECK(!strcmp(executed[0], "timectl"));
 }
 
 TEST(tab_completes_from_both_tables) {
@@ -4175,14 +4183,14 @@ TEST(tab_completes_from_both_tables) {
 
 TEST(tab_extends_to_what_the_matches_share) {
     start(&io_plain);
-    type("time st\t");                               // stats, status
-    CHECK_OUT("time stat");                          // no space: not a whole word yet
-    CHECK(line_is("time stat"));
+    type("timectl st\t");                            // stats, status
+    CHECK_OUT("timectl stat");                       // no space: not a whole word yet
+    CHECK(line_is("timectl stat"));
     clear_out();
     type("\t");                                      // can't go further: the bell, not a list
     CHECK_OUT("\a");
     type("u\t");
-    CHECK(line_is("time status "));
+    CHECK(line_is("timectl status "));
 }
 
 TEST(tab_rings_then_lists_when_it_cant_extend) {
@@ -4209,11 +4217,11 @@ TEST(tab_on_an_empty_line_lists_the_commands) {
     start(&io_plain);
     type("\t\t");
     // Not setup (admin only), not ? (hidden).
-    CHECK_OUT("\a\nhelp      hostname  time      web       key       ls        lua       log\n"
+    CHECK_OUT("\a\nhelp      hostname  timectl   web       key       ls        lua       log\n"
               "cat       cd        echo\nsos> ");
     start(&io_admin);
     type("\t\t");
-    CHECK_OUT("\a\nhelp      hostname  time      setup     web       key       ls        lua\n"
+    CHECK_OUT("\a\nhelp      hostname  timectl   setup     web       key       ls        lua\n"
               "log       cat       cd        echo\nsos> ");
 }
 
@@ -4225,10 +4233,10 @@ TEST(tab_list_wraps_rows_on_a_crlf_channel) {
 
 TEST(tab_completes_subcommands) {
     start(&io_plain);
-    type("time s\t");
-    CHECK(line_is("time s"));                        // sync, server
+    type("timectl s\t");
+    CHECK(line_is("timectl s"));                     // sync, server
     type("y\t");
-    CHECK(line_is("time sync "));
+    CHECK(line_is("timectl sync "));
     start(&io_plain);
     type("log c\t");
     CHECK(line_is("log console "));
@@ -4251,8 +4259,8 @@ TEST(tab_completes_pipeline_stages_and_their_options) {
     type("fox | w\t");
     CHECK(line_is("cat docs/x | grep -v fox | wc "));
     start(&io_plain);
-    type("time sync|m\t");                          // no space needed after the '|'
-    CHECK(line_is("time sync|more "));
+    type("timectl sync|m\t");                       // no space needed after the '|'
+    CHECK(line_is("timectl sync|more "));
     start(&io_plain);
     type("ls | head \t");                           // a count: nothing to offer
     CHECK(line_is("ls | head "));
@@ -4276,26 +4284,26 @@ TEST(tab_completes_tee_and_its_paths) {
 
 TEST(tab_lists_subcommands_without_hidden_ones) {
     start(&io_plain);
-    type("time \t");                                 // all four start with s
-    CHECK_OUT("time s");
+    type("timectl \t");                              // all four start with s
+    CHECK_OUT("timectl s");
     clear_out();
     type("\t\t");
-    CHECK_OUT("\a\nsync    server  stats   status\nsos> time s");
+    CHECK_OUT("\a\nsync    server  stats   status\nsos> timectl s");
 }
 
 TEST(tab_admin_words_only_on_an_admin_channel) {
     start(&io_plain);
     type("se\t");
     CHECK_OUT("se\a");
-    type("\x7f\x7f" "time sync \t");
-    CHECK(line_is("time sync "));
+    type("\x7f\x7f" "timectl sync \t");
+    CHECK(line_is("timectl sync "));
     CHECK(fake.out[fake.out_len - 1] == '\a');
     start(&io_admin);
     type("se\t");
     CHECK(line_is("setup "));
     start(&io_admin);
-    type("time sync \t");
-    CHECK(line_is("time sync sntp "));
+    type("timectl sync \t");
+    CHECK(line_is("timectl sync sntp "));
 }
 
 TEST(tab_nothing_after_unknown_words_or_free_text) {
@@ -4306,8 +4314,8 @@ TEST(tab_nothing_after_unknown_words_or_free_text) {
     type("help x\t");                                // help takes no words
     CHECK_OUT("help x\a");
     start(&io_plain);
-    type("time server default \t");                  // nothing after default
-    CHECK_OUT("time server default \a");
+    type("timectl server default \t");               // nothing after default
+    CHECK_OUT("timectl server default \a");
     start(&io_plain);
     type("ls \t");                                   // file names: not (yet)
     CHECK_OUT("ls \a");
@@ -4316,23 +4324,23 @@ TEST(tab_nothing_after_unknown_words_or_free_text) {
 TEST(tab_spaces_before_and_between_words) {
     start(&io_plain);
     type("  ti\t");
-    CHECK(line_is("  time "));
+    CHECK(line_is("  timectl "));
     type(" sy\t");
-    CHECK(line_is("  time  sync "));
+    CHECK(line_is("  timectl  sync "));
 }
 
 TEST(tab_does_not_overflow_the_line) {
     char in[SHELL_LINE_MAX];
     start(&io_plain);
     memset(in, ' ', SHELL_LINE_MAX - 4);
-    memcpy(in + SHELL_LINE_MAX - 4, "ti\t", 3);      // 254 bytes, "me " would make 257
+    memcpy(in + SHELL_LINE_MAX - 4, "ti\t", 3);      // 254 bytes, "mectl " would make 260
     type_n(in, SHELL_LINE_MAX - 1);
     CHECK_EQ(sh.le.len, SHELL_LINE_MAX - 2);
     CHECK(fake.out[fake.out_len - 1] == '\a');
     start(&io_plain);
-    memset(in, ' ', SHELL_LINE_MAX - 5);
-    memcpy(in + SHELL_LINE_MAX - 5, "ti\t", 3);      // exactly fills it
-    type_n(in, SHELL_LINE_MAX - 2);
+    memset(in, ' ', SHELL_LINE_MAX - 8);
+    memcpy(in + SHELL_LINE_MAX - 8, "ti\t", 3);      // exactly fills it
+    type_n(in, SHELL_LINE_MAX - 5);
     CHECK_EQ(sh.le.len, SHELL_LINE_MAX);
 }
 
@@ -4361,12 +4369,12 @@ TEST(tab_does_nothing_without_tables) {
 
 TEST(tab_completion_after_up_is_a_new_command) {
     start(&io_plain);
-    type("ls\r" "time sy\r" UP);
-    CHECK(line_is("time sy"));
+    type("ls\r" "timectl sy\r" UP);
+    CHECK(line_is("timectl sy"));
     type("\t");
-    CHECK(line_is("time sync "));
+    CHECK(line_is("timectl sync "));
     type(UP);                                        // an edit: Up starts again from the newest
-    CHECK(line_is("time sy"));
+    CHECK(line_is("timectl sy"));
 }
 
 TEST(tab_completes_a_file_name) {
@@ -4478,8 +4486,8 @@ TEST(tab_commands_stay_case_sensitive) {
     type("TI\t");
     CHECK_OUT("TI\a");
     start(&io_plain);
-    type("time SY\t");
-    CHECK_OUT("time SY\a");
+    type("timectl SY\t");
+    CHECK_OUT("timectl SY\a");
 }
 
 TEST(tab_completes_the_file_after_echo_redirect) {
@@ -4684,7 +4692,7 @@ TEST(tab_question_completer_ends_with_the_question) {
     type("\x03");                                    // cancelled
     CHECK(sh.ask_complete == NULL);
     type("ti\t");                                    // a command line again: the tables
-    CHECK(line_is("time "));
+    CHECK(line_is("timectl "));
     start_ask(&io_plain);
     shell_ask_complete(&sh, t_ssids);                // no question pending: ignored
     CHECK(sh.ask_complete == NULL);
@@ -4846,14 +4854,14 @@ TEST(tab_redirect_and_pipe_only_when_unquoted) {
 
 TEST(tab_matches_earlier_words_de_quoted) {
     start(&io_plain);
-    type("\"time\" sy\t");
-    CHECK(line_is("\"time\" sync "));
+    type("\"timectl\" sy\t");
+    CHECK(line_is("\"timectl\" sync "));
     start(&io_plain);
-    type("'time' st\t");
-    CHECK(line_is("'time' stat"));
+    type("'timectl' st\t");
+    CHECK(line_is("'timectl' stat"));
     start(&io_plain);
-    type("ti\\me s\"y\"\t");                         // the word at the cursor too
-    CHECK(line_is("ti\\me s\"y\"nc "));
+    type("ti\\mectl s\"y\"\t");                      // the word at the cursor too
+    CHECK(line_is("ti\\mectl s\"y\"nc "));
     start(&io_plain);
     type("ls | \"grep\" -\t\t");
     CHECK(strstr(fake.out, "-i  -n  -v") != NULL);
@@ -7233,18 +7241,18 @@ TEST(a_script_has_the_rights_of_its_shell) {
     CHECK_HAS("sh: x.sh:2: admincmd: only on the serial console; nothing ran");
     CHECK_EQ(n_executed, 0);
     shell_end(&sh);
-    script_run(&io_noterm, "say a\ntime sync sntp\n");
-    CHECK_HAS("sh: x.sh:2: time sync sntp: only on the serial console; nothing ran");
+    script_run(&io_noterm, "say a\ntimectl sync sntp\n");
+    CHECK_HAS("sh: x.sh:2: timectl sync sntp: only on the serial console; nothing ran");
     shell_end(&sh);
-    script_run(&io_user, "time sync\nneedadmin\nsay never\n");    // not flagged: refused by
-    CHECK_HAS("<time sync>");                                        // the command itself
+    script_run(&io_user, "timectl sync\nneedadmin\nsay never\n"); // not flagged: refused by
+    CHECK_HAS("<timectl sync>");                                     // the command itself
     CHECK_HAS("configuration can only be changed on the serial console\n"
               "sh: x.sh:2: needadmin failed; stopped");
     CHECK_LACKS("<say never>");
     shell_end(&sh);
-    script_run(&io_admin, "admincmd x\ntime sync sntp\nneedadmin\n");  // the console: all run
+    script_run(&io_admin, "admincmd x\ntimectl sync sntp\nneedadmin\n");  // the console: all run
     CHECK_HAS("<admincmd x>\n");
-    CHECK_HAS("<time sync sntp>");
+    CHECK_HAS("<timectl sync sntp>");
     CHECK_HAS("changed");
     CHECK_LACKS("sh: ");
     shell_end(&sh);
@@ -7539,6 +7547,187 @@ TEST(a_script_line_holding_the_big_job_slot_is_the_script_s) {
     type("bigj 2\r");
     idle(4);
     CHECK_LACKS("busy");
+    shell_end(&sh);
+}
+
+// --- time <line> (#1001) ----------------------------------------------------------------------
+
+// The line runs as typed without the word, and when it ends, one line on stderr says how long
+// it took: from the start to the prompt, a job's steps included.
+TEST(time_reports_how_long_a_line_took) {
+    start(&io_plain);
+    fake_now_us = 5000000;
+    type("time quiet\r");                      // no job: it ends at once
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strcmp(executed[0], "quiet"));
+    CHECK_HAS("time: 0.000 s\nsos> ");
+    clear_out();
+    job_steps = 3;
+    job_partial = false;
+    type("time job\r");
+    fake_now_us += 1234567;                     // the clock moves while it runs
+    idle(5);
+    CHECK_HAS("step 3\ntime: 1.234 s\nsos> ");
+    CHECK_EQ(count_in_out("time: "), 1);
+    clear_out();
+    fake_now_us += 75012000;
+    type("time job\r");
+    fake_now_us += 75012000;                    // past a minute: still seconds
+    idle(5);
+    CHECK_HAS("time: 75.012 s\n");
+    shell_end(&sh);
+}
+
+// How it ended: failed, stopped by Ctrl-C; nothing for a line that didn't run.
+TEST(time_says_how_the_line_ended) {
+    start(&io_plain);
+    type("time fails\r");
+    CHECK_HAS("fails: no\ntime: 0.000 s (failed)\n");
+    clear_out();
+    job_steps = 100;
+    type("time job\r");
+    idle(2);
+    fake_now_us += 2500000;
+    type("\x03");
+    CHECK_HAS("^C\n");
+    CHECK_HAS("time: 2.500 s (stopped by Ctrl-C)\nsos> ");
+    clear_out();
+    type("time nosuch\r");                     // nothing ran: nothing timed
+    CHECK_HAS("nosuch: unknown command");
+    CHECK_LACKS("time: ");
+    clear_out();
+    type("time ask\r");                        // a question: the line ends with its answer
+    CHECK_LACKS("time: ");
+    fake_now_us += 1000;
+    type("yes\r");
+    CHECK_HAS("time: 0.001 s\n");
+    clear_out();
+    type("time ask\r");
+    type("\x03");                               // Ctrl-C at its question
+    CHECK_HAS("(stopped by Ctrl-C)");
+    shell_end(&sh);
+}
+
+// The time line is the terminal's: not down a pipe, and with `| more` after the pager.
+TEST(time_line_goes_to_the_terminal) {
+    start(&io_plain);
+    job_steps = 3;
+    job_partial = false;
+    type("time job | rdecho\r");
+    idle(6);
+    CHECK_HAS("time: 0.000 s\n");
+    CHECK_EQ(count_in_out("time: "), 1);
+    shell_end(&sh);
+}
+
+// `time` alone or quoted isn't the prefix: the command (its usage); `time time x` and a line
+// with no command after it are refused. A word that only becomes "time" isn't the prefix either.
+TEST(time_is_only_the_unquoted_first_word) {
+    start(&io_plain);
+    type("time\r");
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strcmp(executed[0], "time"));
+    CHECK_LACKS("time: ");
+    start(&io_plain);
+    type("'time' quiet\r");
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strcmp(executed[0], "time quiet"));      // the handler, with its argument
+    CHECK_LACKS("time: ");
+    start(&io_plain);
+    type("\"time\" quiet\r");
+    CHECK(!strcmp(executed[0], "time quiet"));
+    CHECK_LACKS("time: ");
+    start(&io_plain);
+    type("ti\\me quiet\r");
+    CHECK(!strcmp(executed[0], "time quiet"));
+    CHECK_LACKS("time: ");
+    start(&io_plain);
+    type("time time quiet\r");
+    CHECK_HAS("usage: time <command line>\n");
+    CHECK_EQ(n_executed, 0);
+    type("time | rdecho\r");
+    CHECK_EQ(count_in_out("usage: time <command line>\n"), 2);
+    CHECK_EQ(n_executed, 0);
+    shell_end(&sh);
+}
+
+// The prefix never changes who may run what: the command sees the same words, so it refuses as
+// it does bare, and the line failed. Then the one time line, which is true of it.
+TEST(time_keeps_the_commands_rights) {
+    start(&io_user);
+    type("needadmin\r");
+    CHECK_HAS("configuration can only be changed on the serial console\nsos> ");
+    clear_out();
+    type("time needadmin\r");                  // the same command runs, and refuses
+    CHECK_HAS("configuration can only be changed on the serial console\ntime: 0.000 s "
+              "(failed)\nsos> ");
+    CHECK_EQ(count_in_out("serial console"), 1);
+    CHECK_LACKS("changed\n" "time");
+    shell_end(&sh);
+    // A script checks the command that would run: `time` isn't one there.
+    script_run(&io_noterm, "time admincmd x\n");
+    CHECK_HAS("time works only at the prompt, not in a script");
+    CHECK_EQ(n_executed, 0);
+    shell_end(&sh);
+    // The locked console refuses it as any line.
+    start(&io_admin);
+    no_tables = true;
+    type("time quiet\r");
+    CHECK_HAS("locked: time quiet\n");
+    CHECK_EQ(n_executed, 0);
+    CHECK_LACKS("time: ");
+    shell_end(&sh);
+}
+
+// In the background the time goes with the job's notice; Ctrl-Z and fg keep one clock, the
+// time stopped included.
+TEST(time_through_background_and_ctrl_z) {
+    start(&io_plain);
+    job_steps = 4;
+    job_partial = false;
+    fake_now_us = 1000000;
+    type("time job &\r");
+    CHECK_HAS("[1] time job\n");
+    CHECK_LACKS("time: ");
+    fake_now_us += 3000000;
+    idle(20);
+    CHECK_HAS("[1] done: time job\ntime: 3.000 s\n");
+    CHECK_EQ(count_in_out("time: "), 1);
+    clear_out();
+    job_steps = 100;
+    type("time job\r");
+    idle(2);
+    type("\x1a");                              // Ctrl-Z
+    CHECK_HAS("[1] stopped: time job\n");
+    CHECK_LACKS("time: ");
+    fake_now_us += 60000000;                    // a minute stopped
+    clear_out();
+    job_steps = 0;                              // ends at its next step
+    type("fg\r");
+    idle(5);
+    CHECK_HAS("time: 60.000 s\n");
+    CHECK_EQ(count_in_out("time: "), 1);
+    clear_out();
+    job_steps = 100;
+    type("time job &\r");
+    fake_now_us += 500000;
+    type("kill %1\r");
+    idle(5);
+    CHECK_HAS("time: 0.500 s (killed)\n");
+    shell_end(&sh);
+}
+
+// Tab after `time` completes a command, then that command's words.
+TEST(time_tab_completes_the_command) {
+    start(&io_plain);
+    type("time hostn\t");
+    CHECK(line_is("time hostname "));
+    start(&io_plain);
+    type("time timectl sy\t");
+    CHECK(line_is("time timectl sync "));
+    start(&io_plain);
+    type("time time \t\t");                    // only once
+    CHECK_LACKS("hostname");
     shell_end(&sh);
 }
 
@@ -7879,4 +8068,11 @@ TEST_MAIN(
     RUN(a_message_during_a_script_line_is_the_terminal_s);
     RUN(a_failed_line_does_not_fail_the_next_job);
     RUN(a_script_line_holding_the_big_job_slot_is_the_script_s);
+    RUN(time_reports_how_long_a_line_took);
+    RUN(time_says_how_the_line_ended);
+    RUN(time_line_goes_to_the_terminal);
+    RUN(time_is_only_the_unquoted_first_word);
+    RUN(time_keeps_the_commands_rights);
+    RUN(time_through_background_and_ctrl_z);
+    RUN(time_tab_completes_the_command);
 )
