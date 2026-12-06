@@ -154,8 +154,8 @@ together (#357, #1007).
 ## `dirtable.c`, `dirtable_ff.c`, `dirtable_board.c`: directory tables (#1008, `SOS_FEATURE_DIRTABLE`)
 
 An in-RAM index of large directories, so FatFs finds a name or a free run of entries without
-scanning the directory ([design](../../docs/design/dir-table.md)). **Off by default** until the
-board runs and the 24 h soak pass (§11 phase 5): built with `-DSOS_FEATURE_DIRTABLE=ON`.
+scanning the directory ([design](../../docs/design/dir-table.md)). **On by default** since
+2026-12-06 (§11 phase 5); `-DSOS_FEATURE_DIRTABLE=OFF` builds without them.
 
 - **`dirtable.c`** (pure C, host tested): one table per large directory (at most 4, 32 KB in all,
   512-byte chunks): sorted 16-bit name keys (`namehash.c`'s FNV-1a, folded), a used-entry bitmap,
