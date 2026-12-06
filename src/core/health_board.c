@@ -40,6 +40,7 @@
 #include "core/hwtest.h"
 #include "core/load.h"
 #include "core/log.h"
+#include "core/rngmaster.h"
 #include "core/selftest.h"
 #include "core/sensors.h"
 #include "core/stackguard.h"
@@ -212,6 +213,14 @@ static health_step_t check_trng(void **state, bool cancel, health_result_t *out)
     trng_run(&trng_check_cfg, TRNG_TIMEOUT_US, HWTEST_TRNG_CRNGT_MAX, &t);
     t.guard_fallback = !stackguard_from_trng();
     hwtest_judge_trng(&t, out);
+    // The master DRBG (core/rngmaster.h). At boot it is seeded here, from the TRNG unless this
+    // failed, as the crypto check right after makes a DRBG. A later pass while it runs on the
+    // fallback reseeds it from the TRNG and moves it onto the TRNG.
+    bool trng_ok = out->status != HEALTH_FAIL;
+    if (rngmaster_source() == RNGMASTER_UNSEEDED)
+        rngmaster_seed(trng_ok);
+    else if (trng_ok)
+        rngmaster_trng_passed();
     return HEALTH_DONE;
 }
 

@@ -37,6 +37,7 @@
 #include "core/glitchdet.h"
 #include "core/resetwhy.h"
 #include "core/health.h"
+#include "core/rngkeys.h"
 #include "core/load.h"
 #include "core/statecheck.h"
 #include "core/heap.h"
@@ -2141,6 +2142,17 @@ static void cmd_health(shell_t *sh, char *args) {
         for (unsigned i = 0; i < health_count(); i++)
             health_print_row(sh, i);
         shell_printf(sh, "boot checks: %u ms\n", (unsigned)health_boot_ms());
+        // A trng FAIL at boot leaves the master DRBG on pico_rand (#936): said here as well as
+        // in the log, so a later PASS isn't read as "seeded from the TRNG" until it reseeds.
+        if (rngmaster_source() == RNGMASTER_FALLBACK)
+            shell_printf(sh, "random: the master DRBG isn't on a TRNG seed the trng check stands "
+                             "behind (%s); no key is made until a TRNG reseed after a trng pass\n",
+                         rngmaster_fallback_why() == RNGMASTER_WHY_READ
+                             ? "reading the TRNG for its seed failed" : "trng failed");
+        else if (rngmaster_lost())
+            shell_printf(sh, "random: the master DRBG is lost (wolfCrypt gave it up and making it "
+                             "again failed): no random numbers until it is made, tried every "
+                             "5 min\n");
         return;
     }
     char *w1 = strtok(args, " "), *w2 = strtok(NULL, " "), *w3 = strtok(NULL, " ");
@@ -2150,6 +2162,7 @@ static void cmd_health(shell_t *sh, char *args) {
     bool inject = w1 && !strcmp(w1, "inject") && !w4;
     bool times = w1 && !strcmp(w1, "crypto-times") && !w2;
     bool diag = w1 && !strcmp(w1, "trng-diag") && !w2;
+    bool reseed = w1 && !strcmp(w1, "reseed") && !w2;
     // What the checks of stored state and of the background tier read (docs/design/health.md
     // §9.3, §9.5). It only reads and prints no secret, so any shell may: the console may be
     // locked at its password prompt.
@@ -2168,10 +2181,15 @@ static void cmd_health(shell_t *sh, char *args) {
     bool fault = w1 && !strcmp(w1, "fault") && w2 && (!w4 || fault_wifi);
 #else
     bool inject = false, times = false, diag = false, walk = false, fill = false, fault = false;
+    bool reseed = false;
     (void)w4;
 #endif
-    if (!run && !full && !inject && !times && !diag && !walk && !fill && !fault) {
+    if (!run && !full && !inject && !times && !diag && !walk && !fill && !fault && !reseed) {
+#ifdef SOS_TEST_COMMANDS
+        shell_eprintf(sh, "usage: health [run [<name>] | full | reseed]\n");
+#else
         shell_eprintf(sh, "usage: health [run [<name>] | full]\n");
+#endif
         shell_job_failed(sh);
         return;
     }
@@ -2198,6 +2216,20 @@ static void cmd_health(shell_t *sh, char *args) {
                               "health fault wifi timeout|bus <n>\n");
             shell_job_failed(sh);
         }
+        return;
+    }
+    // The master DRBG's hourly reseed, now (§9.11, #936): made due and run as the main loop
+    // runs it, timed, for a board run's figures.
+    if (reseed) {
+        rngmaster_force_due();
+        uint64_t t0 = time_us_64();
+        rngmaster_poll_t r = rngkeys_poll();
+        unsigned us = (unsigned)(time_us_64() - t0);
+        shell_printf(sh, "reseed: %s in %u us; the master is on %s\n",
+                     r == RNGMASTER_RESEEDED ? "done" : "failed", us,
+                     rngmaster_source_name(rngmaster_source()));
+        if (r != RNGMASTER_RESEEDED)
+            shell_job_failed(sh);
         return;
     }
     // Measurements for a board run (docs/design/health.md §9.2): they hold the loop a moment.

@@ -495,6 +495,20 @@ add_executable(test_health test_health.c ${SOS_ROOT}/src/core/health.c
 target_include_directories(test_health PRIVATE ${SOS_ROOT}/src)
 add_test(NAME health COMMAND test_health)
 
+# src/core/rngmaster.c: the master DRBG's rules (#936): which source each seed comes from, the
+# refusals, and the hourly reseed on a fake clock, with wolfCrypt, the TRNG and the log stood in.
+add_executable(test_rngmaster test_rngmaster.c ${SOS_ROOT}/src/core/rngmaster.c)
+target_include_directories(test_rngmaster PRIVATE ${SOS_ROOT}/src)
+add_test(NAME rngmaster COMMAND test_rngmaster)
+
+# src/core/rngkeys.c: the reseed before every key (health_keys_ready) and the hourly reseed's step
+# in the main loop (#936), over the real health framework and master DRBG rules, with a stand-in
+# trng check, TRNG, wolfCrypt and log.
+add_executable(test_rngkeys test_rngkeys.c ${SOS_ROOT}/src/core/rngkeys.c
+    ${SOS_ROOT}/src/core/rngmaster.c ${SOS_ROOT}/src/core/health.c)
+target_include_directories(test_rngkeys PRIVATE ${SOS_ROOT}/src)
+add_test(NAME rngkeys COMMAND test_rngkeys)
+
 # src/core/hwtest.c: the boot tier's hardware checks, the pure half: the TRNG's startup tests
 # (SP 800-90B repetition count and adaptive proportion) over made-up streams, and the judging of
 # the trng, clocks and flash checks.
