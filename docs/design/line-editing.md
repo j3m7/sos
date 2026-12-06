@@ -49,6 +49,13 @@ cursor                           a byte offset on a character boundary
 kill[SHELL_LINE_MAX], kill_len   one-entry kill buffer (Ctrl-W/U/K, Alt-D/Alt-Backspace; Ctrl-Y)
 ```
 
+- **A line that lost bytes is refused** (#1067). `lost` is set when typed bytes don't fit
+  (`lineedit_insert()`) or `lineedit_set()` cuts, and cleared with the line. Enter then runs
+  nothing: `line over 256 bytes; not run`, or for an answer `answer over 256 bytes; not used`
+  and the question cancelled. Input dropped from the typed-ahead buffer while a job runs marks
+  the line open at the loss the same way (`shell_t.ahead_lost`, `ahead_lost_at`), and the
+  replay says `input over 256 bytes while a job ran; some lost`. Before this, the part that fit
+  ran: over `ssh -T` a cut `mkdir` path made a directory named after half of it.
 - **Edits** are byte operations on whole characters: insert at the cursor, delete a range, move
   by one character or one word. A character still arriving byte by byte (UTF-8) is held aside
   until complete, so the cursor never lands inside one, and inserted only if `line_add()`'s

@@ -134,6 +134,8 @@ static void remove_range(lineedit_t *le, size_t from, size_t to) {
     le->len -= to - from;
     wipe(le->text + le->len, to - from);
     le->cursor = from;
+    if (!le->len)
+        le->lost = false;               // all of it deleted: what's typed next is whole
 }
 
 static bool kill_range(lineedit_t *le, size_t from, size_t to) {
@@ -149,6 +151,7 @@ static bool kill_range(lineedit_t *le, size_t from, size_t to) {
 void lineedit_clear(lineedit_t *le) {
     wipe(le->text, le->len);
     le->len = le->cursor = 0;
+    le->lost = false;
 }
 
 size_t lineedit_lead_skip(const char *text, size_t n) {
@@ -164,6 +167,7 @@ size_t lineedit_set(lineedit_t *le, const char *text, size_t n) {
         n = LINEEDIT_MAX;
         while (n > 0 && is_cont((unsigned char)text[n]))
             n--;                            // don't cut a character
+        le->lost = true;
     }
     size_t skip = lineedit_lead_skip(text, n);  // never a zero-width character first (insert)
     memcpy(le->text, text + skip, n - skip);
@@ -181,7 +185,15 @@ void lineedit_set_cursor(lineedit_t *le, size_t at) {
     le->cursor = at;
 }
 
+static bool insert(lineedit_t *le, const char *s, size_t n, bool typed);
+
 bool lineedit_insert(lineedit_t *le, const char *s, size_t n) {
+    return insert(le, s, n, true);
+}
+
+// `typed`: bytes that are gone if they don't fit, so the line is marked lost. A yank that doesn't
+// fit loses nothing: the kill buffer still holds it.
+static bool insert(lineedit_t *le, const char *s, size_t n, bool typed) {
     // A zero-width character first in the line would join the prompt's last cell on the terminal,
     // where nothing redrawing the line can erase it (found by test_lineedit_render): at the start
     // of the line, leading ones are left out (a paste of "\xcc\x81abc" inserts "abc").
@@ -196,8 +208,11 @@ bool lineedit_insert(lineedit_t *le, const char *s, size_t n) {
     }
     if (n == 0)
         return true;
-    if (n > LINEEDIT_MAX - le->len)
+    if (n > LINEEDIT_MAX - le->len) {
+        if (typed)
+            le->lost = true;
         return false;
+    }
     memmove(le->text + le->cursor + n, le->text + le->cursor, le->len - le->cursor);
     memcpy(le->text + le->cursor, s, n);
     le->len += n;
@@ -309,7 +324,7 @@ bool lineedit_kill_to_end(lineedit_t *le) {
 bool lineedit_yank(lineedit_t *le) {
     if (!le->kill_len)
         return false;
-    return lineedit_insert(le, le->kill, le->kill_len);
+    return insert(le, le->kill, le->kill_len, false);
 }
 
 void lineedit_wipe_kill(lineedit_t *le) {

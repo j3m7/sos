@@ -1218,6 +1218,9 @@ TEST(init_prints_greeting_and_prompt) {
     CHECK_EQ(sh.le.len, 0);
 }
 
+static bool line_is(const char *text);
+static int count_in_out(const char *what);
+
 TEST(command_is_echoed_and_executed) {
     start(&io_plain);
     type("help\r");
@@ -1228,7 +1231,7 @@ TEST(command_is_echoed_and_executed) {
 
 // The longest temporary a writer leaves (files/partname.h, #882: "/" + 254 characters gives 253
 // bytes) can be removed at the prompt: `rm <it>` is 256 bytes, all the line takes, and reaches
-// the command whole; a byte more is not taken.
+// the command whole. A byte more and the line is refused, never run cut (#1067).
 TEST(rm_of_the_longest_temporary_can_be_typed) {
     char name[300] = "/", temp[300], line[400];
     memset(name + 1, 'c', 254);
@@ -1236,12 +1239,17 @@ TEST(rm_of_the_longest_temporary_can_be_typed) {
     CHECK(part_name(temp, sizeof(temp), name));
     CHECK_EQ(strlen(temp), PARTNAME_PATH_BYTES);
     start(&io_plain);
-    int n = snprintf(line, sizeof(line), "rm %sx\r", temp);   // "x": one byte past the limit
+    int n = snprintf(line, sizeof(line), "rm %s\r", temp);
+    CHECK_EQ(n - 1, SHELL_LINE_MAX);
     type_n(line, (size_t)n);
     CHECK_EQ(n_executed, 1);
-    snprintf(line, sizeof(line), "rm %s", temp);
-    CHECK_EQ(strlen(line), SHELL_LINE_MAX);
+    line[n - 1] = '\0';
     CHECK(!strcmp(executed[0], line));
+    start(&io_plain);
+    n = snprintf(line, sizeof(line), "rm %sx\r", temp);      // "x": one byte past the limit
+    type_n(line, (size_t)n);
+    CHECK_EQ(n_executed, 0);
+    CHECK(strstr(fake.out, "line over 256 bytes; not run\n"));
 }
 
 TEST(line_endings) {
@@ -1337,6 +1345,9 @@ TEST(logout_uses_channel) {
     CHECK_OUT("");
 }
 
+// A line takes SHELL_LINE_MAX bytes; typed past that, the rest isn't taken (nor echoed), and
+// Enter refuses the line rather than run the part that fit (#1067). The bell says so at the first
+// byte that didn't fit, once.
 TEST(line_length_is_limited) {
     char in[SHELL_LINE_MAX + 21], want[SHELL_LINE_MAX + 1];
     memset(in, 'x', SHELL_LINE_MAX + 20);
@@ -1344,11 +1355,19 @@ TEST(line_length_is_limited) {
     memset(want, 'x', SHELL_LINE_MAX);
     want[SHELL_LINE_MAX] = '\0';
     start(&io_plain);
-    type_n(in, sizeof(in));
-    CHECK_EQ(n_executed, 1);
-    CHECK(!strcmp(executed[0], want));                      // first SHELL_LINE_MAX characters
+    type_n(in, sizeof(in) - 1);
     CHECK(!strncmp(fake.out, want, SHELL_LINE_MAX));        // extra characters not echoed
-    CHECK(fake.out[SHELL_LINE_MAX] == '\n');
+    CHECK(fake.out[SHELL_LINE_MAX] == '\a');                // the bell, once
+    CHECK_EQ(count_in_out("\a"), 1);
+    type("\r");
+    CHECK_EQ(n_executed, 0);
+    CHECK(strstr(fake.out, "\nline over 256 bytes; not run\nsos> "));
+    type("\x1b[A");                                         // nor kept for Up: no history
+    CHECK(line_is(""));
+    type("\x03");
+    clear_out();
+    type("help\r");                                         // the next line is whole again
+    CHECK_EQ(n_executed, 1);
 }
 
 // Without a terminal (no pty) the editing keys stay ignored, as before line editing.
@@ -4084,8 +4103,15 @@ TEST(utf8_character_must_fit_the_line) {
     memcpy(in + SHELL_LINE_MAX - 1, "\xc3\xb6\r", 3);         // one byte of room: ö doesn't fit
     start(&io_plain);
     type_n(in, SHELL_LINE_MAX + 2);
-    CHECK_EQ(n_executed, 1);
-    CHECK_EQ(strlen(executed[0]), SHELL_LINE_MAX - 1);
+    CHECK_EQ(n_executed, 0);                                // the ö was lost: refused
+    CHECK(strstr(fake.out, "line over 256 bytes; not run\n"));
+    // A loss in the middle: the ö doesn't fit, a 1-byte x after it does. Still refused.
+    start(&io_plain);
+    memset(in, 'x', SHELL_LINE_MAX - 1);
+    memcpy(in + SHELL_LINE_MAX - 1, "\xc3\xb6" "x\r", 4);
+    type_n(in, SHELL_LINE_MAX + 3);
+    CHECK_EQ(n_executed, 0);
+    CHECK(strstr(fake.out, "line over 256 bytes; not run\n"));
 }
 
 // --- command history (Up/Down) ---------------------------------------------------------------
@@ -7706,6 +7732,133 @@ TEST(a_script_line_holding_the_big_job_slot_is_the_script_s) {
     shell_end(&sh);
 }
 
+// --- a line that lost bytes is refused (#1067) ----------------------------------------------
+
+// Over ssh -T (no terminal): the 700-byte mkdir that once ran cut (it made 22 directories and a
+// "m") runs nothing, and no bell goes out.
+TEST(an_over_long_line_runs_nothing_without_a_terminal) {
+    char line[800];
+    size_t len = (size_t)snprintf(line, sizeof(line), "mkdir");
+    for (int i = 1; i <= 64; i++)
+        len += (size_t)snprintf(line + len, sizeof(line) - len, " /t1053/m%02d", i);
+    len += (size_t)snprintf(line + len, sizeof(line) - len, "\rquiet\r");
+    start(&io_noterm);
+    type_n(line, len);
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strcmp(executed[0], "quiet"));            // the next line runs
+    CHECK_HAS("line over 256 bytes; not run\r\n");
+    CHECK_LACKS("\a");
+    shell_end(&sh);
+}
+
+// An answer that lost bytes isn't used: the question is cancelled as Ctrl-C would, never asked
+// again (the next piped line would be taken for it), and nothing of it is shown.
+TEST(an_over_long_answer_cancels_the_question) {
+    char in[400];
+    memset(in, 'k', 300);
+    memcpy(in + 300, "\rquiet\r", 7);
+    start(&io_noterm);
+    type("asksecret\r");
+    fake_answer_cancels = 0;
+    type_n(in, 307);
+    CHECK_HAS("answer over 256 bytes; not used\r\nanswered <(cancelled)>\r\n");
+    CHECK_EQ(fake_answer_cancels, 1);
+    CHECK_LACKS("kkkk");
+    CHECK_EQ(n_executed, 2);
+    CHECK(!strcmp(executed[1], "quiet"));            // a command, not an answer
+    shell_end(&sh);
+}
+
+// Typed ahead while a job runs, `ahead` full: the rest is dropped, whole lines with it. When the
+// job ends, the lines before the loss run, the loss is said once, the line open at the loss is
+// refused whatever completes it, and the lines after it run.
+TEST(input_lost_while_a_job_ran_is_said_and_its_line_refused) {
+    char first[SHELL_LINE_MAX];
+    memcpy(first, "ok1\r", 4);
+    memset(first + 4, 'y', sizeof(first) - 4);       // the open line: its start
+    start(&io_noterm);
+    job_steps = 100;
+    job_partial = false;
+    type("job\r");
+    type_n(first, sizeof(first));                    // fills `ahead` exactly
+    feed("zz\rlost1\rlost2\r");                      // dropped: two whole lines among it
+    job_steps = 0;
+    idle(3);
+    CHECK_HAS("input over 256 bytes while a job ran; some lost\r\n");
+    CHECK_EQ(n_executed, 2);
+    CHECK(!strcmp(executed[1], "ok1"));
+    type("end\rok3\r");
+    CHECK_HAS("line over 256 bytes; not run\r\n");
+    CHECK_EQ(n_executed, 3);
+    CHECK(!strcmp(executed[2], "ok3"));
+    CHECK_LACKS("lost1");
+    CHECK_EQ(count_in_out("some lost"), 1);
+    shell_end(&sh);
+}
+
+// The loss falls just after a newline: the next line is the one refused, and only it.
+TEST(input_lost_after_a_newline_refuses_only_the_next_line) {
+    char first[SHELL_LINE_MAX];
+    memcpy(first, "ok1\r", 4);
+    memset(first + 4, 'p', sizeof(first) - 5);
+    first[sizeof(first) - 1] = '\r';                 // a whole (unknown) command, then the loss
+    start(&io_noterm);
+    job_steps = 100;
+    job_partial = false;
+    type("job\r");
+    type_n(first, sizeof(first));
+    feed("lost\r");
+    job_steps = 0;
+    idle(3);
+    CHECK_HAS("some lost");
+    type("ok3\rok4\r");
+    CHECK_EQ(count_in_out("not run"), 1);
+    CHECK(!strcmp(executed[n_executed - 1], "ok4"));
+    CHECK_LACKS("ok3: ");
+    shell_end(&sh);
+}
+
+// A line before the loss starts another job: the loss waits with the rest, and is said when that
+// job ends, not before.
+TEST(input_lost_waits_for_a_job_started_before_it) {
+    char first[SHELL_LINE_MAX];
+    memcpy(first, "job\r", 4);
+    memset(first + 4, 'y', sizeof(first) - 4);
+    start(&io_noterm);
+    job_steps = 100;
+    job_partial = false;
+    type("job\r");
+    type_n(first, sizeof(first));
+    feed("zz\r");
+    job_steps = 1000;                                // the second one runs on
+    job_calls = 1000;                                // the first ends at its next step
+    idle(2);
+    CHECK_EQ(n_executed, 2);                         // job, job
+    CHECK_LACKS("some lost");
+    job_steps = 0;
+    idle(3);
+    CHECK_HAS("input over 256 bytes while a job ran; some lost\r\n");
+    type("end\rok3\r");
+    CHECK_EQ(count_in_out("not run"), 1);
+    CHECK(!strcmp(executed[n_executed - 1], "ok3"));
+    shell_end(&sh);
+}
+
+// At a terminal: Ctrl-U back to the start, or Ctrl-C, and the line is whole again.
+TEST(an_emptied_line_is_whole_again) {
+    char in[SHELL_LINE_MAX + 10];
+    memset(in, 'x', sizeof(in));
+    start(&io_plain);
+    type_n(in, sizeof(in));
+    type("\x15" "quiet\r");                          // Ctrl-U
+    CHECK_EQ(n_executed, 1);
+    type_n(in, sizeof(in));
+    type("\x03" "quiet\r");
+    CHECK_EQ(n_executed, 2);
+    CHECK_LACKS("not run");
+    shell_end(&sh);
+}
+
 TEST_MAIN(
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
     RUN(editing_moves_and_inserts);
@@ -7768,6 +7921,12 @@ TEST_MAIN(
     RUN(ctrl_d_on_console_explains);
     RUN(logout_uses_channel);
     RUN(line_length_is_limited);
+    RUN(an_over_long_line_runs_nothing_without_a_terminal);
+    RUN(an_over_long_answer_cancels_the_question);
+    RUN(input_lost_while_a_job_ran_is_said_and_its_line_refused);
+    RUN(input_lost_after_a_newline_refuses_only_the_next_line);
+    RUN(input_lost_waits_for_a_job_started_before_it);
+    RUN(an_emptied_line_is_whole_again);
     RUN(control_and_high_bytes_are_ignored);
     RUN(byte_at_a_time_matches_bulk);
     RUN(arrow_keys_are_ignored_without_a_terminal);
