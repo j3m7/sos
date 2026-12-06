@@ -495,6 +495,20 @@ add_executable(test_health test_health.c ${SOS_ROOT}/src/core/health.c
 target_include_directories(test_health PRIVATE ${SOS_ROOT}/src)
 add_test(NAME health COMMAND test_health)
 
+# src/core/rngmaster.c: the master DRBG's rules (#936): which source each seed comes from, the
+# refusals, and the hourly reseed on a fake clock, with wolfCrypt, the TRNG and the log stood in.
+add_executable(test_rngmaster test_rngmaster.c ${SOS_ROOT}/src/core/rngmaster.c)
+target_include_directories(test_rngmaster PRIVATE ${SOS_ROOT}/src)
+add_test(NAME rngmaster COMMAND test_rngmaster)
+
+# src/core/rngkeys.c: the reseed before every key (health_keys_ready) and the hourly reseed's step
+# in the main loop (#936), over the real health framework and master DRBG rules, with a stand-in
+# trng check, TRNG, wolfCrypt and log.
+add_executable(test_rngkeys test_rngkeys.c ${SOS_ROOT}/src/core/rngkeys.c
+    ${SOS_ROOT}/src/core/rngmaster.c ${SOS_ROOT}/src/core/health.c)
+target_include_directories(test_rngkeys PRIVATE ${SOS_ROOT}/src)
+add_test(NAME rngkeys COMMAND test_rngkeys)
+
 # src/core/hwtest.c: the boot tier's hardware checks, the pure half: the TRNG's startup tests
 # (SP 800-90B repetition count and adaptive proportion) over made-up streams, and the judging of
 # the trng, clocks and flash checks.
@@ -1176,12 +1190,15 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # The directory tables (#1008) on every volume, each answer checked against a scan
     # (SOS_DIRTABLE_VERIFY, design §9.4): every FatFs test below runs through them. SOS's side
     # is its own library, so it is warned about as SOS's code.
+    # The removal trace (SOS_FSOPS_LOG, src/files/fsops_ff.h) is on too: every removal in every
+    # FatFs test is checked against its lookup, so a false MISMATCH fails them.
     add_library(dirtable_host STATIC ${SOS_ROOT}/src/files/dirtable_ff.c
-        ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c dirtable_mismatch.c)
+        ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c
+        ${SOS_ROOT}/src/files/fsops_ff.c dirtable_mismatch.c)
     target_include_directories(dirtable_host PUBLIC ${SOS_ROOT}/src ${SOS_ROOT}/config/fatfs
         ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
     target_compile_definitions(dirtable_host PRIVATE SOS_DIRTABLE_VERIFY=1 SOS_DIRTABLE_HOST_ENV=1)
-    target_compile_definitions(fatfs_host PRIVATE SOS_HAVE_DIRTABLE=1)
+    target_compile_definitions(fatfs_host PRIVATE SOS_HAVE_DIRTABLE=1 SOS_HAVE_FSOPS=1)
     target_link_libraries(fatfs_host PUBLIC dirtable_host)
     target_link_libraries(dirtable_host PUBLIC fatfs_host)
     # FatFs as it was before the tables, for the differential test (tests/test_dirtable_diff.c).
@@ -1310,6 +1327,12 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
         -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
     add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
+    # The removal trace's hooks and checks (src/files/fsops_ff.h): what each removal records, and
+    # the MISMATCH latch for a removal that isn't the one looked up.
+    add_executable(test_fsops test_fsops.c fsck_disk.c)
+    target_include_directories(test_fsops PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_fsops PRIVATE fatfs_host)
+    add_test(NAME fsops COMMAND test_fsops)
 
 
     # src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on

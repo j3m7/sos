@@ -469,6 +469,58 @@ TEST(job_cancels_a_background_check_part_way) {
     CHECK_EQ(status_of("walk"), HEALTH_NONE);
 }
 
+// health_run_now(): one check, at once, its result kept as a run's (#936: the master DRBG's failed
+// reseeds run `trng` this way).
+TEST(run_now_records_and_moves_the_gate) {
+    setup();
+    fakes[0].status = HEALTH_FAIL;
+    health_run_boot();
+    CHECK(health_gate(HEALTH_GATE_KEYS) != NULL);
+    fakes[0].status = HEALTH_PASS;
+    CHECK(health_run_now("trng") == NULL);
+    CHECK_EQ(fakes[0].calls, 2);
+    CHECK_EQ(status_of("trng"), HEALTH_PASS);
+    CHECK(health_gate(HEALTH_GATE_KEYS) == NULL);
+    CHECK(!health_entry((unsigned)health_find("trng"))->at_boot);
+    CHECK_EQ(health_entry((unsigned)health_find("trng"))->runs, 2u);
+}
+
+TEST(run_now_refusals) {
+    setup();
+    CHECK(health_run_now("nope") != NULL);
+    fakes[5].steps = 2;                         // more than one step: cancelled, no result
+    CHECK(health_run_now("ram") != NULL);
+    CHECK_EQ(fakes[5].cancels, 1);
+    CHECK_EQ(fakes[5].frees, 1);
+    CHECK_EQ(status_of("ram"), HEALTH_NONE);
+    CHECK(health_job_start(HEALTH_JOB_FULL, NULL, NULL, NULL) == NULL);
+    CHECK(health_run_now("trng") != NULL);      // a job runs the checks
+    CHECK_EQ(fakes[0].calls, 0);
+    while (health_job_step(0, false))
+        ;
+}
+
+TEST(run_now_restarts_a_background_check) {
+    setup();
+    advance_s(5);
+    fakes[4].steps = 3;
+    health_poll();                              // walk starts
+    fakes[4].steps = 1;
+    CHECK(health_run_now("walk") == NULL);      // cancelled, then run in one step
+    CHECK_EQ(fakes[4].cancels, 1);
+    CHECK_EQ(status_of("walk"), HEALTH_PASS);
+    int calls = fakes[4].calls;
+    advance_s(59);                              // its next run is a period (60 s) away
+    health_poll();
+    health_poll();
+    CHECK_EQ(fakes[4].calls, calls);
+    advance_s(1);
+    health_poll();
+    health_poll();
+    health_poll();
+    CHECK_EQ(fakes[4].calls, calls + 1);
+}
+
 // --- text and Lua --------------------------------------------------------------------------------
 
 TEST(text_table) {
@@ -664,6 +716,9 @@ TEST_MAIN(
     RUN(nothing_polls_while_a_job_runs);
     RUN(cancel_frees_state_and_keeps_results);
     RUN(job_cancels_a_background_check_part_way);
+    RUN(run_now_records_and_moves_the_gate);
+    RUN(run_now_refusals);
+    RUN(run_now_restarts_a_background_check);
     RUN(text_table);
     RUN(lua_record);
     RUN(judge_glitch);

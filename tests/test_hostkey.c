@@ -114,6 +114,10 @@ static const char *keys_held_by;
 const char *health_gate(uint32_t gate) {
     return (gate & HEALTH_GATE_KEYS) ? keys_held_by : NULL;
 }
+// The gate, then the master DRBG's reseed (core/health_board.c), which doesn't fail here.
+const char *health_keys_ready(uint32_t gates) {
+    return health_gate(gates);
+}
 
 static char last_log[512];
 void log_msg(int level, const char *fmt, ...) {

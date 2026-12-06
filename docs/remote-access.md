@@ -41,9 +41,11 @@ ssh <device-ip>
   successful logins don't count. Up to 16 addresses are tracked, and an address that has been
   refused keeps its place, so rotating through addresses doesn't free one. `ssh` shows how
   often either happened.
-- Keys and nonces come from wolfCrypt's Hash-DRBG, seeded from the RP2350's hardware random
-  number generator through the SDK. So do the other random values the board sends: NTS
-  requests' fields, and lwIP's DNS and DHCP ids and its ports (a keystream keyed from the DRBG).
+- Keys and nonces come from wolfCrypt's Hash-DRBG. Each one is seeded from a master DRBG,
+  which is seeded from the RP2350's hardware random number generator (its raw samples, the ones
+  the boot's `trng` check tests) and reseeded from it hourly and before every long-term key
+  (docs/design/health.md §9.11). So do the other random values the board sends: NTS requests'
+  fields, and lwIP's DNS and DHCP ids and its ports (a keystream keyed from a DRBG).
 - `help` lists commands; `ssh` shows the active sessions (yours marked `*`) and `who` who is
   logged in; `logout` or Ctrl-D ends the session.
 
