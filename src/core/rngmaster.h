@@ -71,6 +71,10 @@ typedef enum {
 // The hourly reseed, from the main loop.
 rngmaster_poll_t rngmaster_poll(void);
 
+// Make the hourly reseed due now: the next rngmaster_poll() runs it (`health reseed`, a test
+// command, to time it on a board).
+void rngmaster_force_due(void);
+
 // wolfCrypt's seed source (see above). True with `len` bytes in `out`.
 bool rngmaster_hook(uint8_t *out, size_t len);
 

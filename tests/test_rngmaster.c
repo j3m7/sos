@@ -289,6 +289,47 @@ TEST(failed_hourly_reseeds_retry_then_check_the_trng) {
     CHECK_EQ(rngmaster_poll(), RNGMASTER_IDLE); // back to hourly
 }
 
+// The count is of failures in a row: a success between them starts it again, so two failures,
+// a success and two more failures run no trng check (#936, Reviewer's case).
+TEST(a_success_between_failed_reseeds_starts_the_count_again) {
+    setup();
+    rngmaster_seed(true);
+    trng_works = false;
+    advance_s(3600);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEED_FAILED);
+    advance_s(300);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEED_FAILED);           // two: no check
+    CHECK_EQ(rngmaster_failed_in_row(), 2u);
+    trng_works = true;
+    advance_s(300);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEEDED);
+    CHECK_EQ(rngmaster_failed_in_row(), 0u);
+    trng_works = false;
+    advance_s(3600);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEED_FAILED);
+    advance_s(300);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEED_FAILED);           // two again: still no check
+    CHECK_EQ(rngmaster_failed_in_row(), 2u);
+    advance_s(300);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_CHECK_TRNG);              // the third in this row
+}
+
+// `health reseed` (a test command): the hourly reseed made due at once, then hourly again.
+TEST(forced_due_runs_the_hourly_reseed) {
+    setup();
+    rngmaster_seed(true);
+    advance_s(10);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_IDLE);
+    int before = trng_calls;
+    rngmaster_force_due();
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEEDED);
+    CHECK(trng_calls > before);
+    advance_s(3599);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_IDLE);
+    advance_s(1);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEEDED);
+}
+
 TEST(a_key_reseed_puts_off_the_hourly_one) {
     setup();
     rngmaster_seed(true);
@@ -327,6 +368,8 @@ TEST_MAIN(
     RUN(failed_reseed_keeps_the_state);
     RUN(hourly_reseed);
     RUN(failed_hourly_reseeds_retry_then_check_the_trng);
+    RUN(a_success_between_failed_reseeds_starts_the_count_again);
+    RUN(forced_due_runs_the_hourly_reseed);
     RUN(a_key_reseed_puts_off_the_hourly_one);
     RUN(unseeded_never_polls);
     RUN(source_names);

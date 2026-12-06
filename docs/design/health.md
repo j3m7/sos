@@ -124,9 +124,11 @@ scheduling state (§9.1).
 
 ## 4. Tiers and scheduling
 
-**Boot.** `health_boot()` runs in `main()` right after `wolfCrypt_Init()`, before
-`consoleonly_init()` and `rootsource_init()`. That way the TRNG and crypto tests have run before
-the root secret, the owner secret or the host key can be made. Rules for boot checks:
+**Boot.** `health_boot()` runs in `main()` right after `wolfCrypt_Init()` and `wolfSSH_Init()`
+(neither makes a DRBG), before `net_rand_init()`, `consoleonly_init()` and `rootsource_init()`.
+That way the TRNG and crypto tests have run before the root secret, the owner secret or the
+host key can be made, and the boot run of `trng` seeds the master DRBG before anything asks for
+a random number (§9.11). Rules for boot checks:
 
 - Each one finishes in one call (HEALTH_MORE isn't allowed at boot). The whole tier finishes in
   **100 ms**, measured and reported by `health`.
@@ -143,6 +145,12 @@ an SSH work step is measured in the same tens of milliseconds (see `ssh`, "longe
 with longer work splits it with HEALTH_MORE, as the heap walk and RAM test will. A check's first
 run is `period_s` after boot, unless it sets a shorter first delay. Background checks run
 whether anyone is logged in or not.
+
+**The master DRBG's hourly reseed** (§9.11) runs from the same loop, right after
+`health_poll()` (`rngmaster_poll()`), but isn't a check. A failed reseed keeps the master's
+state, is logged, and is retried in 5 minutes. The **third failure in a row**, and every third
+after, runs `trng` at once (`health_run_now()`): the check owns the KEYS gate, so its FAIL
+shuts it; a failed reseed alone doesn't. A successful reseed sets the count back to 0.
 
 **Full.** Run only by `health full`, as a shell job (`shell_run_job()`, like `sd check`). It runs
 every check of every tier in table order, stepping each with a budget per job call (the same
@@ -2705,11 +2713,13 @@ other sources: the noise the `trng` check tests was not what the keys rested on.
     keeps the master's state, is logged, and is retried in 5 minutes; the third failure in a
     row (and every third after) runs `trng` (`health_run_now()`), whose FAIL shuts the gate. A
     failed hourly reseed alone doesn't (decided on #936).
+  - `health reseed` (a test command, `SOS_TEST_COMMANDS`) makes the hourly reseed due and runs
+    it as the main loop would, printing its time and the master's source, for a board run.
 - **TLS and SSH still run on a master seeded from pico_rand** when `trng` failed at boot
   (decided on #936): connections' keys then rest on pico_rand, as before #936; long-term keys
   don't.
 
-Measurements (Release, dev-2): see PR 2's description; the master's seed time is logged at boot
+Measurements (Release, dev-1): see PR 2's description; the master's seed time is logged at boot
 ("rng: master seeded from the TRNG in N us").
 
 ## 10. Phases

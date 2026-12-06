@@ -98,6 +98,10 @@ bool rngmaster_reseed(void) {
     return true;
 }
 
+void rngmaster_force_due(void) {
+    next_us = 0;
+}
+
 rngmaster_poll_t rngmaster_poll(void) {
     if (source == RNGMASTER_UNSEEDED || ops->now_us() < next_us)
         return RNGMASTER_IDLE;
