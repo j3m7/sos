@@ -19,7 +19,6 @@
 #include "fuzz.h"
 
 #define NDIRS 3
-#define SECTORS (1u << 15)              // 16 MB
 
 static const char *const dname[NDIRS] = {"a", "b", "c"};
 
@@ -148,12 +147,17 @@ static void both_remake(int d, int at_old) {
 
 static void run(const uint8_t *data, size_t size) {
     static const DWORD au[3] = {512, 4096, 32768};
+    // Images about as small as each cluster size allows, 2.5 MB for 512 B and 4 KB (exFAT's
+    // smallest is just over 2 MB) and 16 MB for 32 KB: about 600 to 5,000 clusters. Formatting and
+    // comparing the images is most of an input's time. 64-sector alignment, as `sd format`'s
+    // 8192 would leave no room for the data.
+    static const uint64_t sectors[3] = {5120, 5120, 1u << 15};
     static const size_t budget[3] = {DT_BUDGET, 6 * 1024, 4 * 1024};
     uint8_t setup = fuzz_byte(&data, &size);
     dirtable_init(&env);                                // a fresh module for every input
     dirtable_set_budget(budget[setup / 3 % 3]);
     for (int v = 0; v < 2; v++) {
-        disk[v] = fsck_disk_format(SECTORS, FM_EXFAT, 1, au[setup % 3]);
+        disk[v] = fsck_disk_format_aligned(sectors[setup % 3], FM_EXFAT, 1, au[setup % 3], 64);
         if (!disk[v]) abort();
     }
     if (!fsck_disk_mount(disk[0]) || !fsck_disk_mount1(disk[1])) abort();

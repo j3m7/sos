@@ -1691,8 +1691,31 @@ if (TARGET fatfs_host)
     sos_fuzz_use(mail_push INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
     # Directory tables (#1008 §9.3): two volumes, tables on and off, compared op by op and image
     # against image, with the self-check on; cluster sizes 512 B, 4 KB and 32 KB.
+    # The libFuzzer program links its own copies of FatFs and the tables, built for coverage, so
+    # the fuzzer steers by the paths taken inside them, not only by fuzz_dirtable.c's own. The
+    # tables get all of it (-fsanitize=fuzzer-no-link); ff.c only the edge counters, as tracing its
+    # scans' comparisons made each input 5 times slower.
     sos_fuzz(dirtable ${CMAKE_CURRENT_SOURCE_DIR}/fsck_disk.c)
-    sos_fuzz_use(dirtable INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
+    target_include_directories(replay_dirtable BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(replay_dirtable PRIVATE fatfs_host)
+    if (SOS_FUZZ)
+        add_library(fatfs_fuzz STATIC ${SOS_FATFS_FF_C} ${FATFS_DIR}/ffunicode.c)
+        target_include_directories(fatfs_fuzz PUBLIC ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
+            ${SDCARD_ROOT}/src/include ${SOS_ROOT}/src)
+        target_compile_options(fatfs_fuzz PRIVATE -w -fsanitize-coverage=inline-8bit-counters,pc-table)
+        target_compile_definitions(fatfs_fuzz PRIVATE SOS_HAVE_DIRTABLE=1)
+        add_library(dirtable_fuzz STATIC ${SOS_ROOT}/src/files/dirtable_ff.c
+            ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c dirtable_mismatch.c)
+        target_include_directories(dirtable_fuzz PUBLIC ${SOS_ROOT}/src ${SOS_ROOT}/config/fatfs
+            ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
+        target_compile_options(dirtable_fuzz PRIVATE -fsanitize=fuzzer-no-link)
+        target_compile_definitions(dirtable_fuzz PRIVATE SOS_DIRTABLE_VERIFY=1
+            SOS_DIRTABLE_HOST_ENV=1)
+        target_link_libraries(fatfs_fuzz PUBLIC dirtable_fuzz)
+        target_link_libraries(dirtable_fuzz PUBLIC fatfs_fuzz)
+        target_include_directories(fuzz_dirtable BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_link_libraries(fuzz_dirtable PRIVATE fatfs_fuzz)
+    endif()
 endif()
 sos_fuzz(mime_enc ${SOS_ROOT}/src/mail/mime_enc.c)
 # 4b's encoders read back by 3a's decoders: encode then decode is the input.

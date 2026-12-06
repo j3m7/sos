@@ -390,9 +390,14 @@ FATFS *fsck_disk_fs1(void) {
 static uint8_t work[32768];         // f_mkfs's work area, as `sd format` gives it (32 KB)
 
 fsck_disk_t *fsck_disk_format(uint64_t sectors, BYTE fmt, BYTE n_fat, DWORD au) {
+    return fsck_disk_format_aligned(sectors, fmt, n_fat, au, FSCK_DISK_ALIGN);
+}
+
+fsck_disk_t *fsck_disk_format_aligned(uint64_t sectors, BYTE fmt, BYTE n_fat, DWORD au,
+                                      UINT align) {
     fsck_disk_t *d = fsck_disk_new(sectors);
     fsck_disk_attach(d);
-    MKFS_PARM opt = {.fmt = fmt, .n_fat = n_fat, .align = FSCK_DISK_ALIGN, .au_size = au};
+    MKFS_PARM opt = {.fmt = fmt, .n_fat = n_fat, .align = align, .au_size = au};
     FRESULT fr = f_mkfs("0:", &opt, work, sizeof(work));
     fsck_disk_attach(NULL);
     if (fr != FR_OK) {
