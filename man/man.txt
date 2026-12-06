@@ -84,7 +84,8 @@ DESCRIPTION
     Unpacking takes about 50 KB of memory, after the download has given back
     what it used; with less free, the install stops and installs nothing.
     Only one archive job (tar, gzip, gunzip, fetch, man install) runs at a
-    time across the shells.
+    time across the shells: while another runs, 'man install' is refused
+    and says which ('man install: busy: tar is running in another shell').
 
 YOUR OWN PAGES
     Pages you write go in /var/man/<topic>.txt (make the directory with
