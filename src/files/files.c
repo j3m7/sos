@@ -366,7 +366,7 @@ static bool ls_step(shell_t *sh, void *arg, bool cancel) {
                      files_being_written(&fi) ? "being written" : "");
         else                // the card keeps UTC; shown in the saved zone (#672)
             tzshow_fat(fi.fdate, fi.ftime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
-        char head[16 + TZSHOW_LEN];     // size and date; the name after it, whole (#884)
+        char head[32 + TZSHOW_LEN];     // size and date; the name after it, whole (#884)
         if (fi.fattrib & AM_DIR) {
             snprintf(head, sizeof(head), "%12s  %s  ", "<dir>", date);
             files_say(sh, false, head, printable(fi.fname), "/", NULL);
@@ -395,7 +395,7 @@ static void cmd_ls(shell_t *sh, const char *arg) {
             files_say(sh, true, "ls: ", arg, ": ", files_error(fr), NULL);
             shell_job_failed(sh);
         } else {
-            char head[16];
+            char head[32];
             snprintf(head, sizeof(head), "%12llu  ", (unsigned long long)fi.fsize);
             files_say(sh, false, head, printable(fi.fname), NULL);
         }
