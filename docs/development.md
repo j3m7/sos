@@ -907,8 +907,9 @@ a header it changes (under `src/`, `tools/host/`, `config/` or `tests/`), direct
 about 2 s for the three databases) with each database's own commands, so an include behind an
 `#if` counts as clang-tidy sees it. A header nothing includes is named and checks nothing. If the
 scan fails, every source is checked, and the log says `scan failed: full check`. Everything is
-checked when a header is removed or renamed, or the tidy setup, a CMake file,
-`CMakePresets.json`, another file under `config/` or anything under `lib/` changes (#1068).
+checked when a header is removed, renamed or outside those folders, or when the tidy setup, a
+CMake file, `CMakePresets.json`, another file under `config/` or anything under `lib/` changes
+(#1068).
 Both take `--shard I/N` (first) for the Ith of N parts of that work, as CI splits it (#1068): the
 work is a list of (database, file) pairs, sorted, and pair k goes to part (k mod N) + 1.
 `tools/tidy.sh --list` prints the pairs instead of checking them, and
