@@ -763,7 +763,10 @@ and on `src/`.
 It's committed, so nobody needs to build it except whoever updates the release.
 
 - **To update:** write the new release (for example `2026g`) in `tz/VERSION` and run
-  `tools/tz-bundle.sh`, then commit both files. The diff shows which zones changed.
+  `tools/tz-bundle.sh`, then commit `tz/VERSION`, `tz/zones.bundle` and `tz/zones.bundle.gz`
+  (the bundle gzipped with `gzip -9n`: what `time zone install` downloads, #994; its SHA-256
+  is compiled into the firmware by `cmake/bundle_hashes.cmake`). `tools/tz-bundle.sh --gzip`
+  writes the `.gz` alone from the committed bundle. The diff shows which zones changed.
 - **What the script does:** it downloads `tzdata` and `tzcode` for that release from
   `data.iana.org` and checks both detached signatures against `tz/maintainers.asc`. That is the
   TZ Coordinator's key, and its fingerprint is pinned in the script. It then builds `zic` from the
@@ -774,8 +777,10 @@ It's committed, so nobody needs to build it except whoever updates the release.
   why before changing the pinned fingerprint.
 
 The pre-commit hook and the host test `tz-bundle` run `tools/tz-bundle.sh --check`, which needs
-no network. It checks that the header names `tz/VERSION` and that every name and rule fits the
-board's config fields (39 and 63 characters).
+no network. It checks that the header names `tz/VERSION`, that every name and rule fits the
+board's config fields (39 and 63 characters), and that `tz/zones.bundle.gz` inflates to
+`tz/zones.bundle` (the inflated bytes are compared, not the gzip bytes, which another gzip may
+make differently).
 
 ## Static analysis
 

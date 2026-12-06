@@ -8,7 +8,14 @@
 #
 #   tools/tz-bundle.sh          build the bundle from the release named in tz/VERSION
 #   tools/tz-bundle.sh --check  check the committed bundle: its header names tz/VERSION and
-#                               every line is well formed and fits (a host test; no network)
+#                               every line is well formed and fits, and tz/zones.bundle.gz
+#                               inflates to it (a host test; no network)
+#   tools/tz-bundle.sh --gzip   write tz/zones.bundle.gz from the committed bundle (no network)
+#
+# tz/zones.bundle.gz is the bundle gzipped (gzip -9n), what `time zone install` downloads (#994):
+# 5 KB instead of 17. The board inflates it and keeps the plain table. --check compares the
+# inflated bytes, not the gzip bytes: another gzip version may compress the same bundle
+# differently.
 #
 # Building needs gpg, a C compiler and make (zic is built from the release's own tzcode) and
 # access to data.iana.org. It downloads tzdata<v> and tzcode<v> with their detached signatures,
@@ -54,9 +61,23 @@ check_bundle() {
         END { if (n == 0) bad("no zones"); if (!failed) print n; exit failed }' "$1"
 }
 
+write_gz() {
+    gzip -9n < tz/zones.bundle > tz/zones.bundle.gz.tmp
+    mv tz/zones.bundle.gz.tmp tz/zones.bundle.gz
+}
 if [[ ${1:-} == --check ]]; then
     n=$(check_bundle tz/zones.bundle) || { echo "tz/zones.bundle: run tools/tz-bundle.sh and commit it" >&2; exit 1; }
-    echo "tz: $n zones from tzdata $version, bundle well formed"
+    if [[ ! -e tz/zones.bundle.gz ]] || ! gzip -dc tz/zones.bundle.gz 2>/dev/null | cmp -s - tz/zones.bundle; then
+        echo "tz/zones.bundle.gz isn't tz/zones.bundle gzipped: run tools/tz-bundle.sh --gzip and commit it" >&2
+        exit 1
+    fi
+    echo "tz: $n zones from tzdata $version, bundle well formed, .gz current"
+    exit 0
+fi
+if [[ ${1:-} == --gzip ]]; then
+    check_bundle tz/zones.bundle >/dev/null || { echo "tz/zones.bundle: run tools/tz-bundle.sh first" >&2; exit 1; }
+    write_gz
+    echo "tz/zones.bundle.gz: $(wc -c < tz/zones.bundle.gz) bytes"
     exit 0
 fi
 
@@ -105,4 +126,5 @@ data=(africa antarctica asia australasia europe northamerica southamerica etcete
 
 n=$(check_bundle "$work/zones.bundle") || { echo "tz-bundle: not written" >&2; exit 1; }
 mv "$work/zones.bundle" tz/zones.bundle
-echo "tz/zones.bundle: $n zones from tzdata $version"
+write_gz
+echo "tz/zones.bundle: $n zones from tzdata $version; tz/zones.bundle.gz: $(wc -c < tz/zones.bundle.gz) bytes"

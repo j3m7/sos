@@ -46,7 +46,7 @@ TAG = r"v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?"
 PUBLISHED = re.compile(
     r"SHA256SUMS|sos-(?P<tag>" + TAG + r")-(?:"
     r"(?:" + "|".join(PUBLISHED_PRESETS) + r")\.(?:uf2|bin|elf|unsealed\.elf)"
-    r"|man\.tar\.gz|tz\.bundle|provision\.conf\.example|licenses\.tar\.gz|tools\.tar\.gz)")
+    r"|man\.tar\.gz|tz\.bundle\.gz|provision\.conf\.example|licenses\.tar\.gz|tools\.tar\.gz)")
 UNREADABLE = (".zip", ".xz", ".bz2", ".zst", ".7z", ".lz", ".lzma", ".z")
 MAX_DEPTH = 4
 UF2_MAGIC = (0x0A324655, 0x9E5D5157)

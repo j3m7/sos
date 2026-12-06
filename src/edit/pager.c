@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "core/heaptag.h"
+#include "core/utf8cut.h"
 #include "shell/keys.h"
 
 #define CTRL(c) ((c) & 0x1f)
@@ -236,7 +237,7 @@ static void changed(pager_t *p) {
 }
 
 void pager_message(pager_t *p, const char *msg) {
-    snprintf(p->msg, sizeof(p->msg), "%s", msg);
+    utf8_copy(p->msg, sizeof(p->msg), msg);
     changed(p);
 }
 
@@ -258,7 +259,8 @@ bool pager_init(pager_t *p, const char *name, pager_source_t src, size_t window)
     if (nl < sizeof(p->name))
         snprintf(p->name, sizeof(p->name), "%s", name);
     else
-        snprintf(p->name, sizeof(p->name), "...%s", name + nl - (sizeof(p->name) - 4));
+        snprintf(p->name, sizeof(p->name), "...%s",       // from a character's start (#886)
+                 name + utf8_tail(name, nl, sizeof(p->name) - 4));
     p->src = src;
     p->lines = -1;
     p->end_top = NO_POS;

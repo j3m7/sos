@@ -215,6 +215,36 @@ TEST(long_file_name_shows_its_end) {
     editor_free(&ed);
 }
 
+
+// Whole UTF-8 sequences only (the lead byte's length, then continuation bytes).
+static bool whole_utf8(const char *s) {
+    for (const unsigned char *p = (const unsigned char *)s; *p;) {
+        int n = *p < 0x80 ? 1 : *p >= 0xf0 ? 4 : *p >= 0xe0 ? 3 : *p >= 0xc0 ? 2 : 0;
+        if (!n)
+            return false;
+        for (int k = 1; k < n; k++)
+            if ((p[k] & 0xc0) != 0x80)
+                return false;
+        p += n;
+    }
+    return true;
+}
+
+// The end shown starts on a character, not inside one (#886): 100 three-byte characters and
+// "x", 301 bytes, whose last 60 would start inside one.
+TEST(long_file_name_end_starts_on_a_character) {
+    char name[400] = "";
+    for (int i = 0; i < 100; i++)
+        strcat(name, "\xe4\xb8\xad");
+    strcat(name, "x");
+    CHECK(editor_init(&ed, name, "", 0));
+    CHECK(!strncmp(ed.name, "...", 3) && whole_utf8(ed.name));
+    CHECK_EQ(strlen(ed.name), 3 + 19 * 3 + 1);      // 19 whole characters and "x"
+    editor_message(&ed, name);                      // a message too long for its line
+    CHECK(whole_utf8(ed.msg) && strlen(ed.msg) == 93);    // 31 characters of 95 bytes' room
+    editor_free(&ed);
+}
+
 TEST(long_lines_scroll_sideways) {
     char text[300];
     for (int i = 0; i < 100; i++)
@@ -1053,6 +1083,7 @@ TEST_MAIN(
     RUN(scrolls_down_and_up);
     RUN(full_width_row_keeps_its_last_character);
     RUN(long_file_name_shows_its_end);
+    RUN(long_file_name_end_starts_on_a_character);
     RUN(long_lines_scroll_sideways);
     RUN(only_changed_rows_are_redrawn);
     RUN(drawing_fits_the_space_given);
