@@ -9,6 +9,8 @@
 // - after repair, no problem of a repaired kind is left (unless the plan said it is skipped),
 //   no new problem appears, every file reads the same bytes as before the repair, files the
 //   damage didn't touch read as before the damage, and host FatFs writes a new file;
+// - a file of size 0 that keeps its first cluster (#983) is left alone, stopped part way or
+//   not: its File and stream entries are never changed and the clusters it owns keep their bits;
 // - stopped after any write (cut, failed write, failed read), the volume is no worse: every
 //   file reads the same, and a check reports a subset of the first check's problems (lost and
 //   reached-but-free clusters counted one by one), plus lost clusters that are tails of chains
@@ -299,6 +301,10 @@ static void predict(case_t *c) {
                 p->trim_clusters += f->value[0] - f->value[1];
             }
             break;
+        case DAMAGE_X_EMPTY_CHAIN:
+            p->empty_chains++;              // left alone (#983)
+            p->lost_clusters += f->value[0];    // a NoFatChain run past its first cluster
+            break;
         default:                        // DAMAGE_X_SIZE_LARGER: nothing to repair
             break;
         }
@@ -412,12 +418,40 @@ static bool subset(const case_t *c, const chk_t *now, bool allow_tails, FILE *ou
     return true;
 }
 
+// #983: after a repair (stopped part way or not), a size-0 file's File and stream entries hold
+// what the damage left (their sectors may be written for other entries), and the clusters it
+// still owns are still set in the bitmap.
+static bool empty_chains_kept(const fsck_disk_t *d, const case_t *c, FILE *out) {
+    for (unsigned i = 0; i < c->dm.n; i++) {
+        const damage_fault_t *f = &c->dm.f[i];
+        if (f->kind != &damage_exfat_kinds[DAMAGE_X_EMPTY_CHAIN])
+            continue;
+        for (unsigned k = 0; k < 2; k++) {
+            uint8_t s[SECTOR];
+            fsck_disk_get(d, f->entry_lba[k], s);
+            if (memcmp(s + f->entry_off[k], f->entry[k], 32)) {
+                say(out, c, "the size-0 file's %s entry (sector %" PRIu64 ") was changed",
+                    k ? "stream" : "File", f->entry_lba[k]);
+                return false;
+            }
+        }
+        for (uint32_t k = 0; k < f->n_clusters; k++)
+            if (!damage_bit_get(d, &c->xg, f->clusters[k])) {
+                say(out, c, "cluster %" PRIu32 " of a size-0 file was freed", f->clusters[k]);
+                return false;
+            }
+    }
+    return true;
+}
+
 // §10.2: after a repair stopped part way.
 static bool no_worse(fsck_disk_t *d, void *ctx, FILE *out) {
     case_t *c = ctx;
     uint64_t lba;
     if (fsck_disk_changed(d, &lba, 1) == 0)
         return true;                    // nothing written: the image as it was
+    if (!empty_chains_kept(d, c, out))
+        return false;
     if (c->rep.status == FSCK_FAILED && c->rep.failed_in == FSCK_PHASE_CHECK) {
         say(out, c, "%s", "the first check failed, yet something was written");
         return false;
@@ -440,6 +474,8 @@ static bool clean(fsck_disk_t *d, void *ctx, FILE *out) {
     if (c->clean_known && h == c->clean_hash)
         return true;                    // the same image as one found clean
     const rep_t *r = &c->rep;
+    if (!empty_chains_kept(d, c, out))
+        return false;
     if (r->status != FSCK_DONE) {
         say(out, c, "%s", "repair didn't finish");
         return false;
@@ -487,7 +523,8 @@ static bool plan_is(const case_t *c, const fsck_plan_t *p) {
     const fsck_plan_t *w = &c->want;
     return p->lost_clusters == w->lost_clusters && p->reached_free == w->reached_free &&
            p->trims == w->trims && p->trim_clusters == w->trim_clusters &&
-           p->cross_links == w->cross_links && p->unread == w->unread && !p->empty_chains;
+           p->cross_links == w->cross_links && p->unread == w->unread &&
+           p->empty_chains == w->empty_chains;
 }
 
 // Repair once to the end and hold it to the properties; then, with `faults`, every fault (with
@@ -670,7 +707,7 @@ TEST(new_refuses) {
 // The exFAT kinds, alone, on both exFAT images; on the first, then through every fault.
 TEST(exfat_damage_catalogue) {
     static case_t c;
-    unsigned cases = 0, chained = 0, contig = 0;
+    unsigned cases = 0, chained = 0, contig = 0, empty[2] = {0};
     for (int k = XBASE; k < XBASE + XBASES; k++) {
         for (size_t i = 0; i < base_cat[k].n; i++) {
             const damage_entry_t *e = &base_cat[k].e[i];
@@ -687,6 +724,8 @@ TEST(exfat_damage_catalogue) {
                 c.dm.n = 1;
                 CHECK(damage_apply(c.d, &base_cat[k], &damage_exfat_kinds[kind], c.seed,
                                    &c.dm.f[0]));
+                if (kind == DAMAGE_X_EMPTY_CHAIN)
+                    empty[c.dm.f[0].value[1]]++;
                 case_setup(&c, &base_cat[k], &base_fp[k]);
                 if (kind == DAMAGE_X_OVERLONG_XLINK) {
                     // §10.4: the trim is skipped, and both files read the same.
@@ -703,13 +742,14 @@ TEST(exfat_damage_catalogue) {
         }
     }
     CHECK(chained >= 2 * 6 && contig > 2 * 30);     // both kinds of file on both images
+    CHECK(empty[0] && empty[1]);        // a FAT-chained and a NoFatChain size-0 file
     CHECK_EQ(cases, XBASES * 2 * DAMAGE_EXFAT_KINDS);
 }
 
 // One to four faults of every kind, the first repairable, over many seeds.
 TEST(exfat_random_damage) {
     static case_t c;
-    unsigned kinds_seen[DAMAGE_EXFAT_KINDS] = {0};
+    unsigned kinds_seen[DAMAGE_EXFAT_KINDS] = {0}, empty[2] = {0}, empty_faulted = 0;
     uint32_t runs0 = fault_runs, cases0 = fault_cases, cuts0 = cut_points, mid0 = mid_cuts;
     for (uint64_t seed = 1; seed <= XSEEDS; seed++) {
         int k = XBASE + (int)(seed % XBASES);
@@ -719,8 +759,13 @@ TEST(exfat_random_damage) {
         c.d = fsck_disk_copy(base[k]);
         CHECK(damage_random(c.d, &base_cat[k], damage_exfat_kinds, DAMAGE_EXFAT_KINDS, seed,
                             &c.dm));
-        for (unsigned i = 0; i < c.dm.n; i++)
+        for (unsigned i = 0; i < c.dm.n; i++) {
             kinds_seen[c.dm.f[i].kind - damage_exfat_kinds]++;
+            if (c.dm.f[i].kind == &damage_exfat_kinds[DAMAGE_X_EMPTY_CHAIN]) {
+                empty[c.dm.f[i].value[1]]++;
+                empty_faulted += seed <= XFAULT_SEEDS;
+            }
+        }
         case_setup(&c, &base_cat[k], &base_fp[k]);
         repair_case(&c, seed <= XFAULT_SEEDS, seed <= XMID_SEEDS);
         case_free(&c);
@@ -728,6 +773,7 @@ TEST(exfat_random_damage) {
     }
     for (unsigned kind = 0; kind < DAMAGE_EXFAT_KINDS; kind++)
         CHECK(kinds_seen[kind] > 0);
+    CHECK(empty[0] && empty[1] && empty_faulted);   // both size-0 files; one through the faults
     uint32_t runs = fault_runs - runs0, cuts = cut_points - cuts0, mid = mid_cuts - mid0;
     uint32_t cases = fault_cases - cases0 - (2 * mid - XMID_SEEDS);    // WINDOW_MID's apart
     printf("exFAT random damage: %u seeds, %u through every fault; fault runs: %" PRIu32
