@@ -201,7 +201,7 @@ something else fails:
   - a failed `heap_alloc_reserved()` or `heap_realloc_reserved()` from anyone but the tables:
     the heap code raises the flag for any tag except `HEAP_DIRTABLE`;
   - TLS admission refusing a connection for heap (`tls_admit_setup()` in
-    `src/tls/tls_admit.c`, from `tls.c`);
+    `src/tls/tls_admit.c`, from `tls.c`), which also polls at once (admissions, below);
   - a Lua script refused memory on core 1. Lua's allocator checks the heap itself
     (`may_grow()` in `src/lua/lua_mem.c`: `heap_free()` against `heap_reserve()`), not through
     `heap_alloc_reserved()`, so its refusal sets the flag directly; the flag is an atomic store,
@@ -218,9 +218,24 @@ something else fails:
   and if it was set drops every table (not the marks: a "too big" mark cleared by pressure would
   let its directory retry the build, and evict the other tables, as soon as memory came back).
   Never from inside a FatFs hook, and never
-  inside a FatFs call (§5.4's rule). The refused request isn't retried for its caller; the next
-  one finds the memory. This is part of the design, not an option: without it, a table could be
-  the reason a script or a connection fails.
+  inside a FatFs call (§5.4's rule). A request refused through the flag isn't retried for its
+  caller; the next one finds the memory.
+- **Admissions give the tables back first, at once.** Jobs that judge the heap themselves before
+  they start (`heap_free()` against what they need) don't go through `heap_alloc_reserved()`, so
+  the flag alone would leave the tables as the only reason for a refusal for as long as they are
+  in use: a cron script every 10 minutes refused for 24 hours while the soak keeps `/soak`'s
+  table alive. On core 0's main loop, outside FatFs calls, each such admission asks first:
+  `heap_admits(need)` (`core/heaptag.c`) returns true if `heap_free()` is enough. Otherwise it
+  calls `heap_reclaim()`, which raises the flag and polls at once (`dirtable_reclaim()`: the
+  tables freed, the marks kept), and then looks again. The ones that do this:
+  - `tar` (x and c, the gzip decoder), `gzip`/`gunzip`, `man install`, `time zone install`;
+  - `mail sync`, `mail send`;
+  - a Lua script's start (`lua_mem_start_admit()`, core 1's stack and the first block);
+  - the editor's room for a file;
+  - TLS admission refusing for heap: it reclaims, then judges the connection again.
+
+  Lua's allocator on core 1 only raises the flag, as above. This is part of the design, not an
+  option: without it, a table could be the reason a script or a connection fails.
 - Together with the budget, which holds during builds too (§4.6), this bounds the cost to the
   rest of SOS at 32 KB of heap, taken only while 16 KB more than the reserve stays free, and
   given back as soon as anything else is short. §12, decision 5.

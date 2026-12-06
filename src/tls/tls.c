@@ -846,10 +846,19 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
                                     c->rx_window);
     if (!refused)
         refused = tls_admit_setup(opening, plain, setup, free_heap, largest);
+    if (tls_admit_for_memory(refused)) {
+        // The directory tables give theirs back, then the heap is judged again (#1008); c's own
+        // block counted back in, as free_heap was read before it.
+        heap_reclaim();
+        free_heap = heap_free() + sizeof(*c);
+        largest = heap_largest_free();
+        refused = tls_admit(open, open_user, opening, use, plain, free_heap, largest,
+                            c->rx_window);
+        if (!refused)
+            refused = tls_admit_setup(opening, plain, setup, free_heap, largest);
+    }
     if (refused)
         slot = TLS_MAX_CONNS;
-    if (tls_admit_for_memory(refused))
-        heap_pressure();                    // the directory tables give theirs back (#1008)
     if (slot < TLS_MAX_CONNS) {
         c->id = next_id++;
         conns[slot] = c;

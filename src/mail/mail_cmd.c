@@ -1434,7 +1434,7 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     size_t need = sizeof(sync_work_t) + sizeof(folders_t) + sizeof(pick_work_t) +
                   mail_sync_size(j->a.cap) + TLS_HEAP_NEEDED + MAIL_HEAP_KEEP;
     char why[96];
-    if (!err && heap_free() < need) {
+    if (!err && !heap_admits(need)) {               // the directory tables give way (#1008)
         snprintf(why, sizeof(why), "not enough free memory for a sync (%u KB needed, %u KB free)",
                  (unsigned)(need >> 10), (unsigned)(heap_free() >> 10));
         err = why;

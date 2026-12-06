@@ -1141,7 +1141,8 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
     if (lua_job.state != LJ_IDLE)
         return "a script is already running (one at a time; see 'lua ps')";
     // Room for core 1's stack (if parked), the block and a state, above the reserve (#710).
-    const char *no_room = lua_mem_start_check(lua_core1_up(), heap_free(), heap_largest_free());
+    // The directory tables give way first (#1008).
+    const char *no_room = lua_mem_start_admit(lua_core1_up());
     if (no_room)
         return no_room;
     bool launch = !lua_core1_up();

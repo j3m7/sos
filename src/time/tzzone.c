@@ -333,8 +333,9 @@ static __attribute__((noinline)) bool put_new_in_place(shell_t *sh, stage_t *st)
 // isn't the memory, `what` isn't gzip or is damaged, it inflates past the cap, or a write fails.
 static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_t len,
                          stage_t *st) {
+    bool room = heap_admits(GZ_HEAP + HEAP_RESERVE);    // the directory tables give way (#1008)
     size_t free_now = heap_free();
-    if (free_now < GZ_HEAP + HEAP_RESERVE) {
+    if (!room) {
         shell_eprintf(sh, "time zone install: not enough memory to unpack: needs %u KB and keeps "
                           "%u KB free; %u KB free\n", (unsigned)(GZ_HEAP / 1024),
                       (unsigned)(HEAP_RESERVE / 1024), (unsigned)(free_now / 1024));

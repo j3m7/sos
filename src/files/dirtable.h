@@ -180,6 +180,10 @@ bool dirtable_leave(dt_leave_t kind);
 // Memory ran short elsewhere: a refused heap_alloc_reserved() of another tag, TLS admission,
 // a Lua script refused memory. Safe from any core and from interrupts: one atomic store.
 void dirtable_pressure(void);
+// An admission found too little memory (heap_reclaim(), core/heaptag.h): pressure, and the poll
+// at once, so the tables are freed before it looks again. Core 0's main loop, never inside a
+// FatFs call (dirtable_poll() keeps it for later if it is); nothing before dirtable_init().
+void dirtable_reclaim(void);
 // From the main loop (sdcard_poll()), never inside a FatFs call: drops the tables if pressure
 // was raised since the last poll, frees tables unused for DT_IDLE_MS, and clears "no memory"
 // marks when the heap has room again or they are DT_IDLE_MS old.

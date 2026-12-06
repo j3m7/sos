@@ -195,14 +195,15 @@ static bool init_coder(gzjob_t *j) {
 static bool start_coder(shell_t *sh, gzjob_t *j) {
     if (!j->coder_ready) {
         size_t need = j->gzip ? GZW_HEAP : GZ_HEAP;
+        bool room = heap_admits(need + HEAP_KEEP);      // the directory tables give way (#1008)
         size_t free_now = heap_free();
         char why[96];
         snprintf(why, sizeof(why), "not enough memory: needs %u KB and keeps %u KB free; %u KB "
                  "free", (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
-        bool ok = free_now >= need + HEAP_KEEP && init_coder(j);
+        bool ok = room && init_coder(j);
         if (!ok) {
             j->open = true;
-            file_failed(sh, j, free_now < need + HEAP_KEEP ? why
+            file_failed(sh, j, !room ? why
                                : j->gzip ? j->gzw.error : j->gz.error);
             return false;
         }
@@ -460,8 +461,9 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
         return;
     }
     size_t need = sizeof(gzjob_t) + (gzip ? GZW_HEAP : GZ_HEAP);
+    bool room = heap_admits(need + HEAP_KEEP);          // the directory tables give way (#1008)
     size_t free_now = heap_free();
-    if (free_now < need + HEAP_KEEP) {
+    if (!room) {
         shell_eprintf(sh, "%s: not enough memory: needs %u KB and keeps %u KB free; %u KB free\n",
                       cmd, (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
         shell_job_failed(sh);

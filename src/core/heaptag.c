@@ -142,6 +142,21 @@ void heap_pressure(void) {
         dirtable_pressure();
 }
 
+#pragma weak dirtable_reclaim
+void dirtable_reclaim(void);
+
+void heap_reclaim(void) {
+    if (dirtable_reclaim)
+        dirtable_reclaim();
+}
+
+bool heap_admits(size_t need) {
+    if (!heap_free || heap_free() >= need)
+        return true;
+    heap_reclaim();
+    return heap_free() >= need;
+}
+
 // A refusal for another tag tells the tables to give their memory back; theirs doesn't (a table
 // that can't grow just isn't made, files/dirtable.h).
 static bool room_for_tag(heap_tag_t tag, size_t n) {

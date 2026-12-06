@@ -1032,7 +1032,7 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
         drop_pending();
         return;
     }
-    if (heap_free() < TLS_HEAP_NEEDED + HEAP_KEEP + sizeof(smtp_t)) {
+    if (!heap_admits(TLS_HEAP_NEEDED + HEAP_KEEP + sizeof(smtp_t))) {     // tables give way (#1008)
         fail(sh, "mail send", NULL, "not enough free memory for a connection (not sent)");
         mail_lock_release();
         drop_pending();

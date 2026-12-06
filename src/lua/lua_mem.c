@@ -12,6 +12,7 @@
 
 // heap_free() is core/heap.c's on the board; a host build without heap.c has no reserve to keep.
 #pragma weak heap_free
+#pragma weak heap_largest_free
 
 void lua_mem_begin(lua_mem_t *m, uint32_t limit) {
     *m = (lua_mem_t){.limit = limit};
@@ -75,4 +76,19 @@ const char *lua_mem_start_check(bool core1_up, size_t heap_free_now, size_t larg
         need += LUA_CORE1_STACK;
     }
     return heap_free_now >= need ? NULL : LUA_START_REFUSED;
+}
+
+static const char *start_check_now(bool core1_up) {
+    if (!heap_free || !heap_largest_free)
+        return NULL;
+    return lua_mem_start_check(core1_up, heap_free(), heap_largest_free());
+}
+
+const char *lua_mem_start_admit(bool core1_up) {
+    const char *no_room = start_check_now(core1_up);
+    if (no_room) {
+        heap_reclaim();
+        no_room = start_check_now(core1_up);
+    }
+    return no_room;
 }

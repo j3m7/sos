@@ -248,6 +248,17 @@ size_t heap_free(void) {
     return heap_free_now;
 }
 
+// The directory tables giving their memory back for an admission (core/heaptag.c's heap_reclaim()):
+// `reclaimable` more bytes free.
+void dirtable_reclaim(void);
+static size_t reclaimable;
+static unsigned reclaims;
+void dirtable_reclaim(void) {
+    reclaims++;
+    heap_free_now += reclaimable;
+    reclaimable = 0;
+}
+
 // --- a shell ------------------------------------------------------------------------------------
 
 static char *out;
@@ -895,9 +906,19 @@ TEST(gzip_memory_protection_and_usage) {
     setup();
     card_put("/a", "text.txt");
     heap_free_now = 120 * 1024;             // gunzip would fit; gzip needs more
+    reclaims = 0;
     run("gzip a");
     CHECK_HAS("gzip: not enough memory: needs ");
     CHECK(card_find("/a") >= 0 && card_find("/a.gz") < 0);
+    CHECK(reclaims > 0);                    // the directory tables were asked first (#1008)
+    // With the tables' 32 KB the same gzip fits: given back, it runs.
+    heap_free_now = 120 * 1024;
+    reclaimable = 300 * 1024 - 120 * 1024;
+    run("gzip a");
+    CHECK(card_find("/a.gz") >= 0);
+    run("gunzip a.gz");
+    CHECK(card_find("/a") >= 0 && card_find("/a.gz") < 0);
+    reclaimable = 0;
     heap_free_now = 300 * 1024;
     CHECK(bigjob_try_begin("tar", NULL) == NULL);
     run("gzip a");

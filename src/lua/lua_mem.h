@@ -48,5 +48,9 @@ void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize);
 // `heap_free_now`; plus, when core 1 is parked (`core1_up` false), its stack (LUA_CORE1_STACK), which is one
 // allocation and so must also fit in `largest_free` (heap_largest_free()).
 const char *lua_mem_start_check(bool core1_up, size_t heap_free_now, size_t largest_free);
+// lua_mem_start_check() on the heap as it is now; when it refuses, the directory tables give
+// their memory back (heap_reclaim()) and it looks again, so they are never the reason a script
+// can't start (#1008). Core 0's main loop.
+const char *lua_mem_start_admit(bool core1_up);
 
 #endif
