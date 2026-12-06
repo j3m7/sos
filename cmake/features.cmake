@@ -14,7 +14,8 @@ set(SOS_FEATURES "")
 # sos_feature(<NAME> "<what it is>" <ON|OFF>): the option, with that default.
 function(sos_feature name doc default)
     # A build directory configured before options were plain ON/OFF holds AUTO, which if()
-    # reads as false: that becomes the default instead of turning the part off unasked.
+    # reads as false: that becomes the default instead of turning the part off unasked. Drop
+    # this after v0.2.0: by then every build directory has been reconfigured.
     if ("$CACHE{SOS_FEATURE_${name}}" STREQUAL "AUTO")
         set(SOS_FEATURE_${name} ${default} CACHE BOOL "${doc}" FORCE)
     endif()
