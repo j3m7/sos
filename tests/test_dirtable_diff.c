@@ -90,6 +90,7 @@ static unsigned utf8_next(const char **s) {
     return c;
 }
 
+// At most 3 bytes: gen_char() and other_case_of() stay below U+10000.
 static size_t utf8_put(char *o, unsigned c) {
     if (c < 0x80) {
         o[0] = (char)c;
@@ -153,7 +154,8 @@ static unsigned non_ascii_names;
 // The 512 B seed: names up to 210 characters, 16 entries, one cluster. FatFs R0.15's
 // dir_register() adds one cluster to an exFAT directory's size however many dir_alloc() added,
 // and a set of 17 to 19 entries can need two 512 B clusters: the directory's size then ends
-// before its last entries, which sd check reports (plain FatFs does it too; #1083).
+// before its last entries, which sd check reports (plain FatFs does it too; #1083). Lift the
+// cap once #1083 is fixed in FatFs.
 static int small_clusters;
 
 static void gen_name(char *out, unsigned seq) {
