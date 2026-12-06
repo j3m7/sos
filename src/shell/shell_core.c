@@ -22,6 +22,7 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "files/bigjob.h"
+#include "files/fsops.h"
 #include "files/glob_fs.h"
 #include "shell/globexp.h"
 
@@ -1581,6 +1582,7 @@ static void run_line(shell_t *sh, char *cmd) {
     history_add(sh, cmd);
     pipeline_t *p = &sh->pipe;
     snprintf(p->name, sizeof(p->name), "%.*s", (int)sizeof(p->name) - 1, cmd);  // cut to fit
+    FSOPS_LINE(cmd);                        // the removal trace's context (test builds)
     // `<line> &` (jobs.md §3.4): `&` is the line's last word, unquoted. Its own word: the line
     // ends in " &" (or is "&"), and the split's last word is "&" (`\ &` is the word " &").
     size_t len = strlen(cmd);
@@ -2303,6 +2305,7 @@ static void bg_poll(shell_t *sh) {
         // Not while `fg` shows what it held: it would add as fast as that drains.
         if (sh->bg[k].state == SHELL_BG_RUNNING && sh->bg[k].showing != SHOW_FG) {
             sh->bg_turn = (unsigned char)((k + 1) % SHELL_BG_MAX);
+            FSOPS_LINE(sh->bg[k].line);
             bg_step(sh, &sh->bg[k], false);
             return;
         }
@@ -4278,6 +4281,7 @@ static void poll_fg(shell_t *sh) {
 }
 
 void shell_poll(shell_t *sh) {
+    FSOPS_LINE(sh->job ? sh->pipe.name : "");  // the running line, if any (test builds)
     poll_fg(sh);
     bg_poll(sh);                        // one background step (jobs.md §3.2)
     bg_notice(sh);                      // at the prompt: a finished job's notice and output
