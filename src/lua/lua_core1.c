@@ -1455,16 +1455,14 @@ static const luaL_Reg wifi_lib[] = {
 
 // sos.features(): what this image was built with (docs/design/build-features.md §7), as
 // {LUA=true, MAIL=false, ...}, and its features line as `line`. No request: it's the build's.
-// The network is always built and has no entry (docs/design/build-targets.md §4).
+// What is always built (the network, chat, the pager...) has no entry (build-targets.md §4).
 static int l_features(lua_State *L) {
     static const struct {
         const char *name;
         bool on;
     } f[] = {
-        {"LUA", SOS_HAVE_LUA},         {"CHAT", 1},
-        {"PAGER", 1},     {"EDITOR", 1},
-        {"MAN", 1},         {"FSCK", 1},
-        {"ARCHIVE", 1}, {"MAIL", SOS_HAVE_MAIL},
+        {"LUA", SOS_HAVE_LUA},
+        {"MAIL", SOS_HAVE_MAIL},
         {"DIRTABLE", SOS_HAVE_DIRTABLE},
     };
     lua_createtable(L, 0, (int)(sizeof(f) / sizeof(f[0])) + 1);

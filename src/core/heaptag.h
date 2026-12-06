@@ -17,8 +17,7 @@ typedef enum {
                     // wolfCrypt's hooks don't say who asks, so its other users count here too,
                     // network or not: card encryption, sealed records, passwords, the RNG
     HEAP_LUA,       // the script's state, its source and core 1's stack
-    HEAP_EDIT,      // the editor's text, the pager's, and the shell's pipeline buffers.
-                    // Named "editor", or "pipes" in a build with neither editor nor pager
+    HEAP_EDIT,      // the editor's text, the pager's, and the shell's pipeline buffers
     HEAP_FILES,     // ls, cat, cp, format, sd check, sha256sum, gunzip's buffers
     HEAP_HTTP,      // http requests
     HEAP_TIME,      // NTS time sync

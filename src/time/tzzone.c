@@ -653,10 +653,6 @@ static void install_from(shell_t *sh, const char *arg) {
     if (fr != FR_OK) {
         shell_eprintf(sh, "timectl zone install: %s: %s\n", src, files_error(fr));
         shell_job_failed(sh);
-    } else if (gzipped && !1) {
-        shell_eprintf(sh, "timectl zone install: %s is gzipped, and this build has no gzip: gunzip "
-                          "it on a computer, or copy tz/zones.bundle instead\n", src);
-        shell_job_failed(sh);
     } else if (gzipped && fi.fsize > TZZONE_GZ_MAX) {
         shell_eprintf(sh, "timectl zone install: %s: over %u KB gzipped: not a zone bundle\n", src,
                       TZZONE_GZ_MAX / 1024);
@@ -878,8 +874,7 @@ static void tab_name(const char *name, void *arg) {
 
 void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     fn("list", NULL, arg);
-    if (1 || sh->io->admin)  // else only the console's --from
-        fn("install", NULL, arg);
+    fn("install", NULL, arg);
     if (!sh->io->admin)                     // setting a zone is console only
         return;
     fn("utc", NULL, arg);

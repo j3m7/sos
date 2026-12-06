@@ -1354,9 +1354,7 @@ static void man_tab_entry(const char *name, bool is_dir, void *arg) {
 }
 
 void man_tab_topics(shell_t *sh, shell_value_fn fn, void *arg) {
-    // Without ARCHIVE nothing installs.
-    if (1)
-        fn("install", NULL, arg);
+    fn("install", NULL, arg);
     man_tab_t t = {fn, arg};
     shell_list_dir(sh, MAN_DIR, man_tab_entry, &t);
     shell_list_dir(sh, MAN_USER_DIR, man_tab_entry, &t);

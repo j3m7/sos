@@ -49,11 +49,11 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_PING] = true,
     [HEAP_WIFI] = true,
     [HEAP_HEALTH] = true,
-    [HEAP_ZLIB] = 1,
+    [HEAP_ZLIB] = true,
     [HEAP_SHELL] = true,                // the console's held command too (shell/console_hold.h)
     [HEAP_MAIL] = SOS_HAVE_MAIL,
     [HEAP_DIRTABLE] = SOS_HAVE_DIRTABLE,
-    [HEAP_CHAT] = 1,
+    [HEAP_CHAT] = true,
 };
 
 static void grew(heap_tag_t tag, size_t n) {

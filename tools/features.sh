@@ -34,8 +34,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD                       # the checkout's top, whatever the caller's directory was
 
-# name : CMake flags (features left unset follow their defaults: off when a need is off;
-# "--preset <name>" in place of the debug preset)
+# name : CMake flags (options left unset follow their defaults; "--preset <name>" in place of
+# the debug preset)
 combos=(
     "full:"
     "no-lua:-DSOS_FEATURE_LUA=OFF"
