@@ -24,6 +24,7 @@
 #include "files/sdcard.h"
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
+#include "files/dirtable_ff.h"
 #include "fsck_disk.h"
 #include "test.h"
 
@@ -262,6 +263,133 @@ static void sftp_rename(BYTE fmt) {
     fsck_disk_free(d);
 }
 
+// samepath_move_stat() answers as samepath_move() does, and what it hands back is what f_stat()
+// says (#1011): the caller may use it instead of looking the path up again.
+static void stat_as_lookup(const char *path, const samepath_stat_t *st) {
+    if (!strcmp(path, "/")) {
+        CHECK(st->found && (st->fi.fattrib & AM_DIR));
+        return;
+    }
+    FILINFO fi;
+    bool there = f_stat(path, &fi) == FR_OK;
+    CHECK_EQ(st->found, there);
+    if (there && st->found) {
+        CHECK(!strcmp(st->fi.fname, fi.fname));
+        CHECK_EQ(st->fi.fattrib, fi.fattrib);
+        CHECK(st->fi.fsize == fi.fsize);
+    }
+}
+
+static void stat_cases(BYTE fmt) {
+    fsck_disk_t *d = card(fmt);
+    static const char *const paths[] = {
+        "/", "/a", "/A", "/a.", "/a/x", "/a/x/f", "/A/X/F", "/a/x/f/g", "/a/nosuch",
+        "/nosuch", "/nosuch/x", "/docs/n.txt", "/DOCS/N.TXT", "/d", "/other", "/ab",
+        "/LongDirectoryName", "/longdirectoryname/F",
+    };
+    size_t n = sizeof(paths) / sizeof(paths[0]);
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = 0; j < n; j++) {
+            samepath_stat_t ss, ds;
+            samepath_t r = samepath_move_stat(paths[i], paths[j], &ss, &ds);
+            CHECK_EQ(r, samepath_move(paths[i], paths[j]));
+            stat_as_lookup(paths[i], &ss);
+            stat_as_lookup(paths[j], &ds);
+            CHECK_EQ(samepath_move_stat(paths[i], paths[j], NULL, &ds), r);
+            CHECK_EQ(samepath_move_stat(paths[i], paths[j], &ss, NULL), r);
+        }
+    char longp[300] = "/a/";
+    memset(longp + 3, 'z', sizeof(longp) - 4);
+    longp[sizeof(longp) - 1] = '\0';
+    samepath_stat_t ss, ds;
+    CHECK_EQ(samepath_move_stat("/a", longp, &ss, &ds), SAMEPATH_TOO_LONG);
+    CHECK(!ss.found && !ds.found);
+    CHECK(tree_intact());
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+// --- reads in a large directory (#1011) ----------------------------------------------------------
+
+#define BIG_N 2000
+
+static uint64_t n_reads;
+static void count_read(LBA_t sector) {
+    (void)sector;
+    n_reads++;
+}
+
+// Reads `fn` makes, with the tables on or off, from a fresh mount.
+typedef struct {
+    uint64_t miss, hit, move_hit_miss, move_hit_hit, mv;
+} big_reads_t;
+
+static void big_measure(fsck_disk_t *d, bool tables, big_reads_t *r) {
+    char name[64];
+    FILINFO fi;
+    dirtable_ff_enable(0, tables);
+    dirtable_ff_verify(0);                      // a check scans: not what's measured
+    fsck_disk_unmount();
+    CHECK(fsck_disk_mount(d));
+    f_stat("/big/prime", &fi);                 // the table's build (one whole scan), if on
+    fsck_disk_on_read = count_read;
+#define READS(stmt) (n_reads = 0, (stmt), n_reads)
+    r->miss = READS(f_stat("/big/nosuch", &fi));
+    snprintf(name, sizeof(name), "/big/f%04d", BIG_N - 1);
+    r->hit = READS(f_stat(name, &fi));          // the last entry: a whole scan
+    r->move_hit_miss = READS(samepath_move(name, "/big/new"));
+    r->move_hit_hit = READS(samepath_move(name, "/big/f0000"));
+    r->mv = READS(run("mv", "/big", name + 5, "new"));
+    CHECK(!strcmp(out, ""));
+    CHECK(exists("/big/new"));
+    CHECK_EQ(f_rename("/big/new", name), FR_OK);
+#undef READS
+    fsck_disk_on_read = NULL;
+    dirtable_ff_verify(1);
+    dirtable_ff_enable(0, 1);
+}
+
+static void big_directory_reads(void) {
+    fsck_disk_t *d = card(FM_EXFAT);
+    CHECK(f_mkdir("/big") == FR_OK);
+    char name[64];
+    for (int i = 0; i < BIG_N; i++) {
+        FIL f;
+        snprintf(name, sizeof(name), "/big/f%04d", i);
+        CHECK(f_open(&f, name, FA_CREATE_NEW | FA_WRITE) == FR_OK);
+        CHECK(f_close(&f) == FR_OK);
+    }
+    big_reads_t off, on;
+    big_measure(d, false, &off);
+    big_measure(d, true, &on);
+    printf("  reads in a %d-file directory, tables off / on:\n", BIG_N);
+    printf("    f_stat miss %llu / %llu, hit (last) %llu / %llu\n",
+           (unsigned long long)off.miss, (unsigned long long)on.miss,
+           (unsigned long long)off.hit, (unsigned long long)on.hit);
+    printf("    samepath_move hit+miss %llu / %llu, hit+hit %llu / %llu\n",
+           (unsigned long long)off.move_hit_miss, (unsigned long long)on.move_hit_miss,
+           (unsigned long long)off.move_hit_hit, (unsigned long long)on.move_hit_hit);
+    printf("    mv f%04d new %llu / %llu\n", BIG_N - 1, (unsigned long long)off.mv,
+           (unsigned long long)on.mv);
+    // Tables off: samepath_move() looks each path up once, the source's last entry and the
+    // destination's: a scan each (it used to look the source up twice: 3 scans), with a few
+    // reads of the root to spare.
+    uint64_t scan = off.miss > off.hit ? off.miss : off.hit;
+    CHECK(scan > 50);                           // the directory is large enough to tell
+    CHECK(off.move_hit_miss <= 2 * scan + 8);
+    CHECK(off.move_hit_hit <= 2 * scan + 8);
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+TEST(stat_is_what_lookup_says) {
+    stat_cases(FM_EXFAT);
+}
+
+TEST(fewer_reads_in_a_large_directory) {
+    big_directory_reads();
+}
+
 TEST(fatfs_itself_loses_the_tree) {
     fatfs_loses_the_tree(FM_EXFAT);
 }
@@ -283,4 +411,6 @@ TEST_MAIN(
     RUN(paths_compared_as_stored);
     RUN(mv_and_cp);
     RUN(sftp_rename_refuses_into_itself);
+    RUN(stat_is_what_lookup_says);
+    RUN(fewer_reads_in_a_large_directory);
 )
