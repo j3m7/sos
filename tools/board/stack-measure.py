@@ -147,8 +147,8 @@ SCENARIOS = [
              timeout=90, expect=r"\b(200|301|302)\b"),
     Scenario("tar czf and tar cf of the man pages",
              [f"tar czf {TMP}/m.tgz {MAN}", f"tar cf {TMP}/t2.tar {MAN}"], timeout=180),
-    Scenario("time zone install (download)", ["time zone install"], timeout=120,
-             expect=r"time zone install: tzdata"),
+    Scenario("timectl zone install (download)", ["timectl zone install"], timeout=120,
+             expect=r"timectl zone install: tzdata"),
     Scenario("scripts nested 4 deep", timeout=120, prep=prep_nested),
     Scenario("cron run", where="console", timeout=60, prep=prep_cron, post=post_cron),
 ]
