@@ -94,7 +94,7 @@ else
     note SKIP "features-fast" "no firmware change"
 fi
 if $man; then
-    step "man bundle" tools/man-bundle.sh --check
+    step "man archive" tools/man-bundle.sh --check
 fi
 
 # 3. What it still needs.
