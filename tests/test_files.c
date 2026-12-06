@@ -632,16 +632,16 @@ TEST(cp_and_mv_take_two_words_with_spaces) {
     CHECK_OUT("");
     CHECK(card_find("/copy of it") < 0);
     CHECK(card_find("/moved here") >= 0);
-    run("cp a b c");
-    CHECK_OUT("usage: cp <from> <to>\n");
     run("cp plain");
-    CHECK_OUT("usage: cp <from> <to>\n");
+    CHECK_OUT("usage: cp <from> <to>, cp <from>... <dir>\n");
     run("cp plain ''");
-    CHECK_OUT("usage: cp <from> <to>\n");
+    CHECK_OUT("usage: cp <from> <to>, cp <from>... <dir>\n");
     run("mv 'my file'");
-    CHECK_OUT("usage: mv <from> <to>\n");
+    CHECK_OUT("usage: mv <from> <to>, mv <from>... <dir>\n");
+    run("cp a b c");                // several sources: c must be a directory (#987)
+    CHECK_OUT("cp: c: not a directory (several sources go into one)\n");
     run("mv a b c");
-    CHECK_OUT("usage: mv <from> <to>\n");
+    CHECK_OUT("mv: c: not a directory (several sources go into one)\n");
 }
 
 TEST(cp_into_a_directory_with_a_space) {

@@ -550,15 +550,74 @@ static bool mkdir_step(shell_t *sh, void *arg, bool cancel) {
     return job_done(j, j->hold);
 }
 
-static void cmd_mv(shell_t *sh, int argc, char **argv) {
+// cp and mv: `<from> <to>`, or `<from>... <dir>` (#987, POSIX): with several sources the last
+// path must be a directory already there, or nothing is done, and each source keeps its name in
+// it. Either way the paths are copied (globbing.md §4.6) and taken one at a time by a job; a
+// source that fails (gone since it was matched, refused, a directory moved into itself) is
+// reported, the rest still go, and the command fails. Ctrl-C stops between sources.
+#define MV_STEP 4               // renames in one job step at most
+
+// The destination for `src` (resolved), from the destination word `to`: `many` sources, always
+// <dir>/<src's name>; one, into_dir()'s rule. False (said) if it can't be.
+static bool dest_for(shell_t *sh, const char *cmd, const char *src, const char *to, bool many,
+                     char *dst) {
+    if (!path_resolve(sh->cwd, to, dst, PATH_LEN)) {
+        files_say(sh, true, cmd, ": ", to, ": path too long", NULL);
+        shell_job_failed(sh);
+        return false;
+    }
+    if (!many)
+        return into_dir(sh, src, dst);
+    char dir[PATH_LEN];
+    strcpy(dir, dst);
+    if (!path_join(dir, path_basename(src), dst, PATH_LEN)) {
+        files_say(sh, true, cmd, ": ", src, ": path too long", NULL);
+        shell_job_failed(sh);
+        return false;
+    }
+    return true;
+}
+
+// `<from>... <dir>`: the destination is a directory, or nothing is done. Mounts the card first.
+static bool sources_fit(shell_t *sh, const char *cmd, int argc, char **argv) {
+    if (!sdcard_mount(sh))                  // says why, and fails the command
+        return false;
+    if (argc <= 3)
+        return true;
+    char dir[PATH_LEN];
+    const char *to = argv[argc - 1];
+    if (!path_resolve(sh->cwd, to, dir, sizeof(dir))) {
+        files_say(sh, true, cmd, ": ", to, ": path too long", NULL);
+        shell_job_failed(sh);
+        return false;
+    }
+    if (!is_dir(dir)) {
+        files_say(sh, true, cmd, ": ", to, ": not a directory (several sources go into one)",
+                  NULL);
+        shell_job_failed(sh);
+        return false;
+    }
+    return true;
+}
+
+typedef struct {
+    char **names;               // the sources, then the destination word: copied
+    int n, next;                // sources names[0 .. n), the destination names[n]
+    files_hold_t hold;          // the files hold (files.h), given back at the end
+} mv_job_t;
+
+static void mv_one(shell_t *sh, const char *a, const char *b, bool many) {
     char src[PATH_LEN], dst[PATH_LEN];
-    if (!path_args(sh, argc, argv, 2, 2, "mv <from> <to>"))
+    if (!path_resolve(sh->cwd, a, src, sizeof(src))) {
+        files_say(sh, true, "mv: ", a, ": path too long", NULL);
+        shell_job_failed(sh);
         return;
-    const char *a = argv[1], *b = argv[2];
-    if (!resolve(sh, a, src) || !resolve(sh, b, dst) || !into_dir(sh, src, dst) ||
-        !may_write(sh, "mv", src) || !may_write(sh, "mv", dst))
+    }
+    if (!dest_for(sh, "mv", src, b, many, dst) || !may_write(sh, "mv", src) ||
+        !may_write(sh, "mv", dst))
         return;
-    // FatFs would move a directory into itself and lose it (#492).
+    // FatFs would move a directory into itself and lose it (#492): `mv * d` with d among the
+    // sources, or d/sub into d/sub/x, is refused for that source.
     const char *refused = samepath_refusal(samepath_move(src, dst));
     if (refused) {
         files_say(sh, true, "mv: ", a, ": ", refused, NULL);
@@ -573,6 +632,53 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
                   NULL);
         shell_job_failed(sh);
     }
+}
+
+// "cp: stopped (Ctrl-C): 3 files not reached"
+static void not_reached(shell_t *sh, const char *cmd, const char *why, int rest) {
+    if (rest <= 0)
+        return;
+    char c[48];
+    snprintf(c, sizeof(c), "%d %s", rest, rest == 1 ? "source" : "sources");
+    files_say(sh, true, cmd, ": stopped (", why, "): ", c, " not reached", NULL);
+}
+
+static bool mv_step(shell_t *sh, void *arg, bool cancel) {
+    mv_job_t *j = arg;
+    const char *stop = cancel ? shell_stop_reason(sh)
+                       : files_card_changed(j->hold) ? FILES_CARD_CHANGED : NULL;
+    uint64_t t0 = time_us_64();
+    for (int k = 0; !stop && j->next < j->n && k < MV_STEP && time_us_64() - t0 < STEP_US; k++) {
+        if (shell_write_space(sh) < 3 * PATH_LEN)
+            return true;                    // wait for the client to read
+        const char *a = j->names[j->next++];
+        mv_one(sh, a, j->names[j->n], j->n > 1);
+    }
+    if (stop) {
+        not_reached(sh, "mv", stop, j->n - j->next);
+        shell_job_failed(sh);
+    } else if (j->next < j->n) {
+        return true;
+    }
+    heap_release(HEAP_FILES, (void *)j->names);
+    return job_done(j, j->hold);
+}
+
+static void cmd_mv(shell_t *sh, int argc, char **argv) {
+    if (!path_args(sh, argc, argv, 2, argc - 1, "mv <from> <to>, mv <from>... <dir>") ||
+        !sources_fit(sh, "mv", argc, argv))
+        return;
+    mv_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    char **copy = j ? files_copy_names(argc - 1, (const char *const *)argv + 1) : NULL;
+    if (!copy) {
+        shell_eprintf(sh, "mv: out of memory\n");
+        shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
+        return;
+    }
+    j->names = copy;
+    j->n = argc - 2;
+    job_start(sh, mv_step, j, &j->hold);
 }
 
 // echo <text>: prints it. `echo <text> > file` is the shell's redirect (shell/pipe.h).
@@ -799,49 +905,101 @@ typedef struct {
     uint64_t synced_at;             // opened or last synced (files_sync_if_due())
     uint8_t buf[COPY_CHUNK];
     files_hold_t hold;          // the files hold (files.h), given back at the end
+    char **names;               // the sources, then the destination word: copied
+    int n, next;                // sources names[0 .. n), the destination names[n]
+    bool open;                  // copying names[next - 1] (src) to part_path (dst)
 } cp_job_t;
 
-static bool cp_step(shell_t *sh, void *arg, bool cancel) {
-    cp_job_t *j = arg;
-    FRESULT fr = FR_OK;
-    bool finished = false;
-    uint64_t done0 = j->done;
-    uint64_t t0 = time_us_64();
-    // A card pulled and put back since the start (#446): the files are gone with the old mount,
-    // and the destination's name is another card's: stop, deleting nothing.
-    bool gone = files_card_changed(j->hold);
-    while (!cancel && !gone && time_us_64() - t0 < STEP_US) {
-        UINT br, bw;
-        fr = f_read(&j->src, j->buf, sizeof(j->buf), &br);
-        if (fr != FR_OK)
-            break;
-        if (br == 0) {
-            finished = true;
-            break;
-        }
-        fr = f_write(&j->dst, j->buf, br, &bw);
-        if (fr == FR_OK && bw != br)
-            fr = FILES_FULL;                        // card full
-        if (fr != FR_OK)
-            break;
-        j->done += br;
+// Open the next source and its <to>.part. False (said, the command failed) if it can't be.
+static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
+    const char *b = j->names[j->n];
+    bool many = j->n > 1;
+    char src[PATH_LEN];
+    if (!path_resolve(sh->cwd, a, src, sizeof(src))) {
+        files_say(sh, true, "cp: ", a, ": path too long", NULL);
+        shell_job_failed(sh);
+        return false;
     }
-    if (!cancel && !gone && !finished && fr == FR_OK && j->done != done0)   // more to come
-        fr = files_sync_if_due(&j->dst, &j->synced_at);
-    if (!cancel && !gone && !finished && fr == FR_OK)
-        return true;
+    if (!dest_for(sh, "cp", src, b, many, j->dst_path) || !may_write(sh, "cp", j->dst_path))
+        return false;
+    // The copy goes to <to>.part (part_name(): a name too long for it cut first) and replaces
+    // <to> only once whole (files_install_part()): an abort or a full card leaves the old <to>
+    // as it was (#556).
+    if (!part_name(j->part_path, sizeof(j->part_path), j->dst_path)) {
+        files_say(sh, true, "cp: ", a, ": path too long", NULL);
+        shell_job_failed(sh);
+        return false;
+    }
+    if (!may_write(sh, "cp", j->part_path))
+        return false;
+    samepath_t same = samepath_move(src, j->dst_path);     // also under another spelling
+    if (same == SAMEPATH_SAME || same == SAMEPATH_RESPELLED) {
+        if (many)
+            files_say(sh, true, "cp: ", a, ": source and destination are the same", NULL);
+        else
+            shell_eprintf(sh, "cp: source and destination are the same\n");
+        shell_job_failed(sh);
+        return false;
+    }
+    FILINFO sfi;
+    if (strcmp(src, "/") == 0 || (f_stat(src, &sfi) == FR_OK && (sfi.fattrib & AM_DIR))) {
+        files_say(sh, true, "cp: ", a, ": is a directory (cp copies files)", NULL);
+        shell_job_failed(sh);
+        return false;
+    }
+    FRESULT fr = f_open(&j->src, src, FA_READ);
+    if (fr != FR_OK) {
+        files_say(sh, true, "cp: ", a, ": ", files_error(fr), NULL);
+        shell_job_failed(sh);
+        return false;
+    }
+    FILINFO dfi;
+    if (f_stat(j->dst_path, &dfi) == FR_OK && (dfi.fattrib & AM_DIR)) {
+        files_say(sh, true, "cp: ", many ? j->dst_path : b, ": is a directory", NULL);
+        shell_job_failed(sh);
+        f_close(&j->src);
+        return false;
+    }
+    // A new file only: a <to>.part already there is someone's, not ours to overwrite.
+    fr = f_open(&j->dst, j->part_path, FA_WRITE | FA_CREATE_NEW);
+    if (fr != FR_OK) {
+        if (fr == FR_EXIST)
+            files_part_exists(sh, "cp", path_basename(j->part_path));
+        else
+            files_say(sh, true, "cp: ", many ? j->dst_path : b, ": ",
+                      files_error_at(fr, FILES_CREATE, j->part_path), NULL);
+        shell_job_failed(sh);
+        f_close(&j->src);
+        return false;
+    }
+    j->done = 0;
+    j->size = f_size(&j->src);
+    j->t0 = time_us_64();
+    j->synced_at = j->t0;
+    j->open = true;
+    return true;
+}
 
+// The open copy ends: whole (fr FR_OK, not cancelled or gone: installed over <to>), or not.
+static void cp_close(shell_t *sh, cp_job_t *j, FRESULT fr, bool cancel, bool gone) {
+    j->open = false;
     f_close(&j->src);
     FRESULT cr = f_close(&j->dst);
     if (fr == FR_OK)
         fr = cr;
+    const char *a = j->names[j->next - 1];
+    bool many = j->n > 1;
     if (gone) {
+        // The files are gone with the old mount, and the destination's name is another card's:
+        // stop, deleting nothing (#446).
         shell_eprintf(sh, "cp: stopped after %llu of %llu bytes: " FILES_CARD_CHANGED "\n",
                      (unsigned long long)j->done, (unsigned long long)j->size);
         shell_job_failed(sh);
     } else if (cancel || fr != FR_OK) {
         f_unlink(j->part_path);                     // ours: the destination is untouched
-        if (!cancel)
+        if (!cancel && many)
+            files_say(sh, true, "cp: ", a, ": ", files_error(fr), NULL);
+        else if (!cancel)
             shell_eprintf(sh, "cp: %s\n", files_error(fr));
         shell_eprintf(sh, "cp: stopped after %llu of %llu bytes; partial copy removed\n",
                      (unsigned long long)j->done, (unsigned long long)j->size);
@@ -855,80 +1013,88 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
                 f_unlink(j->part_path);
             files_say(sh, true, "cp: ", j->dst_path, ": ", why, NULL);
             shell_job_failed(sh);
-            return job_done(j, j->hold);
+            return;
         }
         uint64_t us = time_us_64() - j->t0;
-        shell_eprintf(sh, "copied %llu bytes in %llu ms (%llu KB/s)\n", (unsigned long long)j->done,
-                     (unsigned long long)(us / 1000),
-                     (unsigned long long)(us ? j->done * 1000000 / 1024 / us : 0));
+        char line[96];
+        snprintf(line, sizeof(line), "copied %llu bytes in %llu ms (%llu KB/s)",
+                 (unsigned long long)j->done, (unsigned long long)(us / 1000),
+                 (unsigned long long)(us ? j->done * 1000000 / 1024 / us : 0));
+        if (many)
+            files_say(sh, true, a, ": ", line, NULL);
+        else
+            files_say(sh, true, line, NULL);
     }
+}
+
+static bool cp_step(shell_t *sh, void *arg, bool cancel) {
+    cp_job_t *j = arg;
+    // A card pulled and put back since the start (#446): stop.
+    bool gone = !cancel && files_card_changed(j->hold);
+    uint64_t t0 = time_us_64();
+    while (!cancel && !gone && time_us_64() - t0 < STEP_US) {
+        if (!j->open) {
+            if (j->next == j->n)
+                break;
+            if (shell_write_space(sh) < 3 * PATH_LEN)
+                return true;                        // wait for the client to read
+            cp_open(sh, j, j->names[j->next++]);
+            continue;
+        }
+        UINT br, bw;
+        FRESULT fr = f_read(&j->src, j->buf, sizeof(j->buf), &br);
+        if (fr == FR_OK && br == 0) {
+            cp_close(sh, j, FR_OK, false, false);   // whole: installed
+            continue;
+        }
+        if (fr == FR_OK) {
+            fr = f_write(&j->dst, j->buf, br, &bw);
+            if (fr == FR_OK && bw != br)
+                fr = FILES_FULL;                    // card full
+        }
+        if (fr != FR_OK) {
+            cp_close(sh, j, fr, false, false);
+            continue;
+        }
+        j->done += br;
+    }
+    if (cancel || gone) {
+        if (j->open) {
+            cp_close(sh, j, FR_OK, cancel, gone);   // (it says so and fails the command)
+        } else {
+            if (gone)
+                shell_eprintf(sh, "cp: stopped: " FILES_CARD_CHANGED "\n");
+            shell_job_failed(sh);
+        }
+        not_reached(sh, "cp", cancel ? shell_stop_reason(sh) : FILES_CARD_CHANGED,
+                    j->n - j->next);
+    } else if (j->open) {
+        FRESULT fr = files_sync_if_due(&j->dst, &j->synced_at);
+        if (fr != FR_OK)
+            cp_close(sh, j, fr, false, false);
+        return true;
+    } else if (j->next < j->n) {
+        return true;
+    }
+    heap_release(HEAP_FILES, (void *)j->names);
     return job_done(j, j->hold);
 }
 
 static void cmd_cp(shell_t *sh, int argc, char **argv) {
-    char src[PATH_LEN];
-    if (!path_args(sh, argc, argv, 2, 2, "cp <from> <to>"))
+    if (!path_args(sh, argc, argv, 2, argc - 1, "cp <from> <to>, cp <from>... <dir>") ||
+        !sources_fit(sh, "cp", argc, argv))
         return;
-    const char *a = argv[1], *b = argv[2];
-    cp_job_t *j = heap_alloc(HEAP_FILES, sizeof(*j));
-    if (!j) {
+    cp_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    char **copy = j ? files_copy_names(argc - 1, (const char *const *)argv + 1) : NULL;
+    if (!copy) {
         shell_eprintf(sh, "cp: out of memory\n");
         shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
         return;
     }
-    if (!resolve(sh, a, src) || !resolve(sh, b, j->dst_path) || !into_dir(sh, src, j->dst_path))
-        goto fail;
-    if (!may_write(sh, "cp", j->dst_path))
-        goto fail;
-    // The copy goes to <to>.part (part_name(): a name too long for it cut first) and replaces
-    // <to> only once whole (files_install_part()): an abort or a full card leaves the old <to>
-    // as it was (#556).
-    if (!part_name(j->part_path, sizeof(j->part_path), j->dst_path)) {
-        shell_eprintf(sh, "cp: path too long\n");
-        shell_job_failed(sh);
-        goto fail;
-    }
-    if (!may_write(sh, "cp", j->part_path))
-        goto fail;
-    samepath_t same = samepath_move(src, j->dst_path);     // also under another spelling
-    if (same == SAMEPATH_SAME || same == SAMEPATH_RESPELLED) {
-        shell_eprintf(sh, "cp: source and destination are the same\n");
-        shell_job_failed(sh);
-        goto fail;
-    }
-    FRESULT fr = f_open(&j->src, src, FA_READ);
-    if (fr != FR_OK) {
-        files_say(sh, true, "cp: ", a, ": ", files_error(fr), NULL);
-        shell_job_failed(sh);
-        goto fail;
-    }
-    FILINFO dfi;
-    if (f_stat(j->dst_path, &dfi) == FR_OK && (dfi.fattrib & AM_DIR)) {
-        files_say(sh, true, "cp: ", b, ": is a directory", NULL);
-        shell_job_failed(sh);
-        f_close(&j->src);
-        goto fail;
-    }
-    // A new file only: a <to>.part already there is someone's, not ours to overwrite.
-    fr = f_open(&j->dst, j->part_path, FA_WRITE | FA_CREATE_NEW);
-    if (fr != FR_OK) {
-        if (fr == FR_EXIST)
-            files_part_exists(sh, "cp", path_basename(j->part_path));
-        else
-            files_say(sh, true, "cp: ", b, ": ", files_error_at(fr, FILES_CREATE, j->part_path),
-                      NULL);
-        shell_job_failed(sh);
-        f_close(&j->src);
-        goto fail;
-    }
-    j->done = 0;
-    j->size = f_size(&j->src);
-    j->t0 = time_us_64();
-    j->synced_at = j->t0;
+    j->names = copy;
+    j->n = argc - 2;
     job_start(sh, cp_step, j, &j->hold);
-    return;
-fail:
-    heap_release(HEAP_FILES, j);
 }
 
 // --- dispatch ----------------------------------------------------------------------------------
@@ -1015,8 +1181,8 @@ const shell_cmd_t files_commands[] = {
     {"pwd", run_pwd, NULL, NULL, 0},
     {"cat", NULL, run_cat, NULL, SHELL_PATH | SHELL_GLOB},
     {FILEFORM_CAT, NULL, run_cat_files, NULL, SHELL_HIDDEN},
-    {"cp", NULL, cmd_cp, NULL, SHELL_PATH},
-    {"mv", NULL, cmd_mv, NULL, SHELL_PATH},
+    {"cp", NULL, cmd_cp, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST},
+    {"mv", NULL, cmd_mv, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST},
     {"mkdir", NULL, run_mkdir, NULL, SHELL_PATH | SHELL_GLOB | SHELL_DIR},
     {"echo", cmd_echo, NULL, NULL, 0},
     {0},
@@ -1026,8 +1192,8 @@ void files_help(shell_t *sh) {
     shell_printf(sh, "ls [path...]      list directories (and files) on the SD card\n");
     shell_printf(sh, "cd [dir], pwd     change / show the working directory\n");
     shell_printf(sh, "cat <file>...     print files, one after another (Ctrl-C stops)\n");
-    shell_printf(sh, "cp <from> <to>    copy a file (Ctrl-C stops)\n");
-    shell_printf(sh, "mv <from> <to>    move or rename\n");
+    shell_printf(sh, "cp <from> <to>    copy a file (Ctrl-C stops); cp <from>... <dir>\n");
+    shell_printf(sh, "mv <from> <to>    move or rename; mv <from>... <dir>\n");
     shell_printf(sh, "rm [-r] <path>... delete files or empty directories; -r whole trees\n");
     shell_printf(sh, "mkdir <dir>...    create directories\n");
     shell_printf(sh, "du [-s] [path]    sizes of directory trees: bytes, space on the card\n");

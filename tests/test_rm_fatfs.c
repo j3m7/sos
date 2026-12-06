@@ -962,6 +962,99 @@ TEST(rm_many_paths_take_several_steps) {
     card_end();
 }
 
+// mv <from>... <dir>: each source keeps its name in the directory.
+TEST(mv_several_into_a_directory) {
+    card(FM_EXFAT);
+    put("/a");
+    put("/b");
+    dir("/d");
+    put("/f");
+    run("mv /a /b /f");                     // the last isn't a directory: nothing moves
+    CHECK_OUT("mv: /f: not a directory (several sources go into one)\n");
+    run("mv /a /b /nosuch");
+    CHECK_OUT("mv: /nosuch: not a directory (several sources go into one)\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/a") && exists("/b"));
+    run("mv /a /b /d");
+    CHECK_OUT("");
+    CHECK(exists("/d/a") && exists("/d/b") && !exists("/a") && !exists("/b"));
+    card_end();
+}
+
+// `mv * d` with d among the sources, and d/sub into d/sub/x: that source is refused (FatFs would
+// lose the tree, #492), the rest move.
+TEST(mv_refuses_a_directory_into_itself_and_goes_on) {
+    card(FM_EXFAT);
+    put("/a");
+    dir("/d");
+    dir("/d/sub");
+    dir("/d/sub/x");
+    put("/y");
+    run("mv /a /d /d");
+    CHECK_OUT("mv: /d: can't move a directory into itself\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/d/a") && exists("/d/sub/x"));
+    run("mv /d/sub /y /d/sub/x");
+    CHECK_OUT("mv: /d/sub: can't move a directory into itself\n");
+    CHECK(exists("/d/sub/x/y") && exists("/d/sub"));
+    card_end();
+}
+
+// A source gone by its turn is said; the rest move. Ctrl-C: the sources not reached stay.
+TEST(mv_a_source_gone_and_ctrl_c) {
+    card(FM_EXFAT);
+    put("/a");
+    put("/c");
+    dir("/d");
+    run("mv /a /gone /c /d");
+    CHECK_OUT("mv: /gone to /d/gone: no such file\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/d/a") && exists("/d/c"));
+    put("/e");
+    put("/g");
+    cancel_at = 1;
+    run("mv /e /g /d");
+    CHECK_OUT("mv: stopped (Ctrl-C): 2 sources not reached\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/e") && exists("/g"));
+    cancel_at = 0;
+    card_end();
+}
+
+// cp <from>... <dir>: each copied by name; a directory, the same file, a gone source are said
+// and skipped.
+TEST(cp_several_into_a_directory) {
+    card(FM_EXFAT);
+    put("/a");
+    put("/b");
+    dir("/d");
+    dir("/e");
+    put("/d/in");
+    put("/f");
+    run("cp /a /b /f");
+    CHECK_OUT("cp: /f: not a directory (several sources go into one)\n");
+    CHECK(!exists("/f/a"));
+    run("cp /a /e /gone /d/in /b /d");
+    CHECK_HAS("/a: copied 100 bytes");
+    CHECK_HAS("cp: /e: is a directory (cp copies files)\n");
+    CHECK_HAS("cp: /gone: no such file\n");
+    CHECK_HAS("cp: /d/in: source and destination are the same\n");
+    CHECK_HAS("/b: copied 100 bytes");
+    CHECK_EQ(failed_calls, 3);
+    CHECK(exists("/d/a") && exists("/d/b") && exists("/a") && !exists("/d/e"));
+    run("cp /d/in /d");                     // two paths: as before
+    CHECK_OUT("cp: source and destination are the same\n");
+    run("cp /d /e");
+    CHECK_OUT("cp: /d: is a directory (cp copies files)\n");
+    cancel_at = 1;
+    run("cp /a /b /e");
+    CHECK_OUT("cp: stopped (Ctrl-C): 2 sources not reached\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!exists("/e/a"));
+    cancel_at = 0;
+    card_end();
+}
+
 // Several entries kept in each of 8 levels, before and after its subdirectory, so levels closed
 // for deeper ones are opened again past entries that are still there.
 static void kept_in_reopened(BYTE fmt) {
@@ -1291,6 +1384,10 @@ TEST_MAIN(
     RUN(rm_refuses_path_by_path);
     RUN(rm_stops_between_paths);
     RUN(rm_many_paths_take_several_steps);
+    RUN(mv_several_into_a_directory);
+    RUN(mv_refuses_a_directory_into_itself_and_goes_on);
+    RUN(mv_a_source_gone_and_ctrl_c);
+    RUN(cp_several_into_a_directory);
     RUN(rm_r_reopened_levels_keep_their_place);
     RUN(rm_r_long_lines_are_whole);
     RUN(fr_denied_says_which_cause);
