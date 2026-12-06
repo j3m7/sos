@@ -23,19 +23,25 @@ typedef struct {
     char path[GLOB_PATH_LEN];
 } reader_t;
 
+// The reader a glob_fs_t pointer came from (its first member): through void *, since reader_t
+// is the more aligned (its DIR), and every glob_fs_t here is one of glob_fs_begin()'s.
+static reader_t *reader_of(glob_fs_t *fs) {
+    return (reader_t *)(void *)fs;
+}
+
 static bool resolve(reader_t *r, const char *path) {
     return path_resolve(r->sh->cwd, path, r->path, sizeof(r->path));
 }
 
 static bool fs_open(glob_fs_t *fs, const char *path) {
-    reader_t *r = (reader_t *)fs;
+    reader_t *r = reader_of(fs);
     r->open = resolve(r, path) && f_opendir(&r->dir, r->path) == FR_OK;
     return r->open;
 }
 
 // Long names only (fname, never altname: §3.2).
 static const char *fs_next(glob_fs_t *fs, bool *dir) {
-    reader_t *r = (reader_t *)fs;
+    reader_t *r = reader_of(fs);
     if (f_readdir(&r->dir, &r->fi) != FR_OK || !r->fi.fname[0])
         return NULL;
     *dir = (r->fi.fattrib & AM_DIR) != 0;
@@ -43,14 +49,14 @@ static const char *fs_next(glob_fs_t *fs, bool *dir) {
 }
 
 static void fs_close(glob_fs_t *fs) {
-    reader_t *r = (reader_t *)fs;
+    reader_t *r = reader_of(fs);
     if (r->open)
         f_closedir(&r->dir);
     r->open = false;
 }
 
 static glob_type_t fs_type(glob_fs_t *fs, const char *path) {
-    reader_t *r = (reader_t *)fs;
+    reader_t *r = reader_of(fs);
     if (!resolve(r, path))
         return GLOB_TYPE_NONE;
     if (!strcmp(r->path, "/"))
