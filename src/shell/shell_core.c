@@ -1275,16 +1275,17 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
 // Start a line of `n` commands: the first is w->v[0 .. argc), the others start after the '|'s at
 // at[]. Each command's filters are opened first, then the commands start from the last to the
 // first (so the readers' checks run before anything is produced); if one refuses, those started
-// are stopped without a word and the line has done nothing.
+// are stopped without a word and the line has done nothing. False then: a failed line, for
+// scripts, cron and `&` as for a single command that doesn't run (#879).
 static void bg_unask(shell_t *sh, shell_bg_t *e);
 
-static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
+static bool run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
     if (n < 2 || n > PIPE_CMDS_MAX)         // pipe_find_commands() keeps it in range
-        return;
+        return false;
     chain_t *c = heap_zalloc(HEAP_EDIT, sizeof(*c));
     if (!c) {
         shell_eprintf(sh, "out of memory\n");
-        return;
+        return false;
     }
     c->n = n;
     c->cur = -1;
@@ -1330,7 +1331,7 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
     if (!ok) {
         sh->chain = c;
         chain_free(sh);
-        return;
+        return false;
     }
     sh->chain = c;
     for (int k = n - 1; k >= 0 && ok; k--) {
@@ -1367,12 +1368,13 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
             stop_quietly(sh, c, k, false);
         pipe_drop(sh);
         chain_free(sh);
-        return;
+        return false;
     }
     if (!c->cmd[0].running)                 // a command that isn't a job: its output is in
         cmd_ended(sh, c, 0);                // the ring already
     shell_run_job(sh, chain_step, c);
     line_started(sh);
+    return true;
 }
 
 // Trim spaces, split the line into words (words.h) and hand the command to the command module.
@@ -1454,8 +1456,8 @@ static void run_line(shell_t *sh, char *cmd) {
 }
 
 // The split line's command (w->v[0 .. argc)) and what follows it: stages, a redirect, more
-// commands. False when nothing ran (an unknown command, a stage that doesn't parse), after
-// saying why.
+// commands. False when nothing ran (an unknown command, a stage that doesn't parse, a chain
+// refused before it started), after saying why.
 static bool run_words(shell_t *sh, words_t *w, int argc) {
     if (argc == w->n) {                     // no stages
         if (shell_execute(sh, argc, w->v))
@@ -1467,10 +1469,8 @@ static bool run_words(shell_t *sh, words_t *w, int argc) {
     int more_cmds = pipe_find_commands(sh, w, argc, at);
     if (more_cmds < 0)                      // a command after '|' that doesn't read a pipe
         return false;
-    if (more_cmds > 0) {
-        run_chain(sh, w, argc, at, more_cmds + 1);
-        return true;
-    }
+    if (more_cmds > 0)                      // false: refused before it started
+        return run_chain(sh, w, argc, at, more_cmds + 1);
     if (!line_pipe_open(sh, w, argc))       // a stage doesn't parse: why, and nothing runs
         return false;
     if (!shell_execute(sh, argc, w->v)) {   // no such command: no stage runs (a redirect's file
