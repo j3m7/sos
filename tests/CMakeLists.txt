@@ -216,6 +216,7 @@ add_executable(test_login test_login.c stub_version.c ${SOS_ROOT}/src/core/versi
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_login PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_login PRIVATE SHELL_C="${SOS_ROOT}/src/shell/shell.c")
 add_test(NAME login COMMAND test_login)
 
 # src/net/wifi_pick.c: which saved Wi-Fi network to try.
