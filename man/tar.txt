@@ -57,8 +57,11 @@ WRITING
     interrupted extraction leaves no half-written file under a real name.
     A '<name>.part' already there is someone's file: that entry is skipped
     ('<name>.part exists (move or remove it)') and the .part left as it was.
-    A name too long to take '.part' (FatFs allows 255 characters) is
-    written to its name cut to 250 characters + '.part', beside it.
+    A name too long to take '.part' is written to its name cut short +
+    '.part', beside it, so that the .part's whole path stays within 253
+    bytes (a typed 'rm <path>' line can remove a left-over one).
+    With no room for even one character of the name, the entry is skipped
+    ('name too long').
     Directories are made as needed. Files and directories get the date
     stored in the archive; modes and owners are ignored.
 
