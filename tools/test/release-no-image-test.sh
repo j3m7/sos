@@ -222,11 +222,23 @@ inside 1 "the bootkey seed's path holding 5 KB is refused" tests/fuzz/corpus/boo
 # The build job's step that keeps only the log (release.yml, id logs), run as the workflow runs
 # it: the images deleted, the log checked, nothing to check when the build wrote nothing.
 step=$tmp/logs-step.sh
+# Plain text, not a YAML library (CI's container has none): the block scalar after the step's
+# "run: |", to the first line indented less than its own lines.
 python3 - "$root/.github/workflows/release.yml" "$step" <<'PY'
-import sys, yaml
-jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-run = next(s["run"] for s in jobs["build"]["steps"] if s.get("id") == "logs")
-open(sys.argv[2], "w").write(run)
+import re, sys
+lines = open(sys.argv[1]).read().split("\n")
+start = next(i for i, l in enumerate(lines) if re.fullmatch(r" *- id: logs", l))
+run = next(i for i in range(start, len(lines)) if re.fullmatch(r" *run: \|", lines[i]))
+body, indent = [], None
+for l in lines[run + 1:]:
+    if l.strip() and indent is None:
+        indent = len(l) - len(l.lstrip())
+    if l.strip() and len(l) - len(l.lstrip()) < indent:
+        break
+    body.append(l[indent:] if l.strip() else "")
+open(sys.argv[2], "w").write("\n".join(body).rstrip() + "\n")
+if "no-image-check.py" not in body[-1] and not any("no-image-check.py" in b for b in body):
+    sys.exit("the logs step runs no no-image-check.py")
 PY
 logstep() {                             # logstep <want> <description>: in $tmp/job, its dist/
     local got
