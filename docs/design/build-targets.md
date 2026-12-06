@@ -1,18 +1,19 @@
 # Build targets: boards, carriers, and options for Lua and mail only
 
-Status (2026-12-06): draft, work in progress; not to be merged until the user says so. Nothing is
-built. Supersedes the option model of [build-features.md](build-features.md): its decisions 1, 2
-and 9, §3, §6, §8 and phases 6-7. That note stays as the record of how the `#if SOS_HAVE_` seams
-were built, and its decisions 3-8 and 10 still hold.
+Status (2026-12-06): for review (the user took it out of draft). Not to be merged until the user
+says so. Nothing is built. Supersedes the option model of [build-features.md](build-features.md):
+its decisions 1 and 9, §3, §6, §8 and phase 7; phase 6 (FILES) returns in another form, following
+the carrier. That note stays as the record of how the `#if SOS_HAVE_` seams were built, and its
+decisions 2-8 and 10 still hold.
 
 Question (the user's, 2026-12-06): the 14 feature options cost too much to build and test (31
 `just features` combinations, six CI shards), and builds are better thought of as **a board and
 a carrier board**. What does SOS look like built that way?
 
-Short answer: **two hardware axes, chosen together as a target, and an option only for Lua and
-for mail.** Everything else is always built, the network included, since both boards have the
-Wi-Fi chip. Releases ship source only until the Pico SDK carries the relicensed Wi-Fi driver;
-then the user decides whether to publish images (§6).
+Short answer: **two hardware axes, chosen together as a target, and an option only for Lua and for
+mail.** FILES follows the carrier. Everything else is always built, the network included, since both
+boards have the Wi-Fi chip. Releases ship source only until the Pico SDK carries the relicensed
+Wi-Fi driver; then the user decides whether to publish images (§6).
 
 ## 1. Decisions (the user, 2026-12-06)
 
@@ -28,6 +29,9 @@ then the user decides whether to publish images (§6).
 4. **Releases publish no images until the Pico SDK carries cyw43-driver v2.0.0** (§6). They keep
    the tag, the source, the notes and the license texts. This replaces the 2026-12-02 rule
    (publish only `offline` and `pico2`), which needs the network to be optional.
+5. **FILES follows the carrier.** A bare board (carrier `none`) has no SD card reader, so its
+   build leaves out the card code and everything that needs it (§3.1). FILES is not an option
+   anyone sets: it is on with the Adalogger and off with no carrier.
 
 ## 2. Why
 
@@ -47,7 +51,7 @@ the cached-AUTO trap in phase 3.
 | Releases without the driver (THIRD_PARTY.md, 2026-12-02) | the driver is MIT since v2.0.0; the firmware blob's terms are still open (§6) |
 | RAM: 56 KB of lwIP buffers, SSH's heap per session | cost accepted: the Pico 2 W has no PSRAM, and the Plus's is unusable until board-plus2w.md phase 4 |
 | Attack surface: no radio code at all | `wifi off` leaves the code in but unreachable; weaker, accepted |
-| SOS as a base for other projects (phases 6-7) | never started; dropped |
+| SOS as a base for other projects (phase 7, the app hook) | never started; dropped |
 
 ## 3. Targets
 
@@ -65,22 +69,49 @@ refuses any other at configure time:
 - **The board decides** the pin table, flash size, the sensors (VSYS on GPIO29 or GPIO43) and the
   LED (board-plus2w.md §3). The plain Pico 2's row and code (`core/board.c`'s
   `PICO_DEFAULT_LED_PIN` branch, `core/sensors_board.c`'s GPIO 24/29 branch) leave in phase 3.
-- **The carrier decides** whether there is an SD slot and an RTC, and so which pins SOS reserves.
-  `SOS_CARRIER_ADALOGGER` is defined 0 or 1 on every source, tested with `#if` (build-features.md
-  decision 4); it replaces board-plus2w.md §5.4's `SOS_BOARD_SD_SLOT`. With `none`, the card code
-  stays in the image and says "this board has no SD card slot" without touching SPI0, the mount
-  retry stops, `card`, `sd-bus` and `sd-check` SKIP, and GP4/5 and GP16-19 are free for `pin`
-  (board-plus2w.md §5.4's "small switch", and §10.1 answer 8). The RTC needs nothing:
-  `rtc_init()` already finds none in about 100 µs.
+- **The carrier decides** whether there is an SD slot and an RTC, and so whether FILES is built
+  (decision 5, §3.1) and which pins SOS reserves. `SOS_CARRIER_ADALOGGER` and `SOS_HAVE_FILES` are
+  defined 0 or 1 on every source, tested with `#if` (build-features.md decision 4); they replace
+  board-plus2w.md §5.4's `SOS_BOARD_SD_SLOT`. With `none`, GP4/5 and GP16-19 are free for `pin`
+  (board-plus2w.md §10.1 answer 8). The RTC needs nothing: `rtc_init()` already finds none in
+  about 100 µs.
 - A carrier is not a feature: there is no `SOS_FEATURE_ADALOGGER`, as there is no
-  `SOS_FEATURE_PLUS2`. FILES does not become an option (decision 2), which settles
-  board-plus2w.md §5.4's open choice for the small switch (see §8 for the RAM argument that
-  favoured FILES).
+  `SOS_FEATURE_PLUS2`, and no `SOS_FEATURE_FILES` a builder sets. This settles board-plus2w.md
+  §5.4's open choice: FILES compiled out by the carrier, not the "small switch" that kept the
+  card code in the image.
 - The stored formats don't change with the target (build-features.md decision 5): a board can
   move between carriers without losing its configuration.
 - **A new carrier is a new row.** The carrier in `~/slop/sos-board` (RV-8803 RTC, SD power and
   card detect, INA228, W5500) would be a third value, with its drivers under its own `#if`.
   Out of scope here.
+
+### 3.1 What a bare board leaves out
+
+FILES is the card, FatFs, the SD driver and the file commands (`src/files`, 53 files). On main
+66ba32d2 code in `core`, `cron`, `edit`, `lua`, `mail`, `man`, `net`, `shell`, `ssh`, `time` and `tls`
+includes from it. With FILES off (carrier `none`), as build-features.md §4.7 listed:
+
+| Goes | Stays |
+|---|---|
+| `sd`, `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `du`, `head`, `tail`, `wc`, `grep` on files, `sh <file>`, `sha*sum <file>` | the shell, pipes, `\| more` (PAGER) |
+| `/var/log` files | the RAM log: `log`, `dmesg`, `log history` |
+| EDITOR, MAN (and `man install`), ARCHIVE, FSCK: they read or write files | CHAT, PAGER |
+| `>` and `tee` to a file, `fetch` to a file, SFTP | `fetch` and `http` to the screen, SSH logins |
+| TLS roots approved on the card (`certstore`) | the two built-in roots |
+| `time zone <name>` and `time zone list` (the database is on the card) | a zone already saved, and local time (`tzrule.c` is core) |
+| cron (its table is on the card) | |
+| MAIL (accounts and mailboxes live on the card) | |
+| Lua scripts from files, `sos.sd`, the file functions | `lua -e`, the other `sos.*` tables |
+| the `card`, `sd-bus` and `sd-check` health checks | every core check |
+| | the card key's derivation (`cardkey_init()`): cheap, and keeps the boot order the same |
+
+So the parts §4 calls always built are always built **on a target that has the card**; on a bare
+board the ones needing files follow FILES. `MAIL` stays an option, and is off on a bare board
+whatever it is set to: asking for `-DSOS_FEATURE_MAIL=ON` with carrier `none` is a configure error
+(build-features.md decision 2), and its default there is off.
+
+How well each of these copes with FILES off has not been checked: that inventory is the first
+step of phase 5.
 
 `PICO_BOARD` stays the board's name, so the SDK's own board header is used as it is today. The
 default target stays the Pico 2 W with an Adalogger until the Plus becomes the default
@@ -220,7 +251,9 @@ Reviewer on its own.
    configure-refusal check through this phase (an option needing another still exists until it
    ends).
 5. **The carrier axis**: `SOS_CARRIER`, the target table in `cmake/board.cmake`, the `-none`
-   presets, the no-slot behaviour and the freed pins (§3). This is board-plus2w.md §5.4's step
+   presets, FILES following the carrier with everything in §3.1, and the freed pins (§3). It
+   starts with an inventory of each part in §3.1 with FILES off, and is the largest phase: the
+   cascade build-features.md §4.7 left for last. This is board-plus2w.md §5.4's step
    2b; it goes to whichever session owns the Plus port then. Board passes: dev-1 or dev-2 card
    out with `pico2w-none`, dev-3 with `plus2w-none`.
 6. **The SDK with driver v2.0.0** (2.3.2, when it is released): move the pin; re-run the board
@@ -237,10 +270,6 @@ Reviewer on its own.
    presets, whose runtime treats the bare Plus as an Adalogger with an empty socket
    (board-plus2w.md §5.1). Whether the Plus's plain preset should mean card-less instead is
    board-plus2w.md question 3, still open.
-3. **FILES and RAM.** board-plus2w.md §10.1 answer 2 made the card-less Plus a supported
-   configuration, and that note argued FILES as an option would then be worth it for RAM.
-   Decision 2 keeps FILES built; if the card-less targets turn out short of RAM, this is the
-   place to revisit.
 
 ## 9. What this changes in other notes
 
@@ -248,6 +277,7 @@ board-plus2w.md (merged) is superseded in these places; it is changed when phase
 them, not by this note:
 
 - §3.1: the `pico2` row of the board table, and its references to build-features.md decision 9.
-- §5.4: the choice between the small switch and FILES as an option (settled for the switch, §3),
-  and `SOS_BOARD_SD_SLOT` (now `SOS_CARRIER_ADALOGGER`).
+- §5.4: the choice between the small switch and FILES as an option (settled: FILES follows the
+  carrier, decision 5), and `SOS_BOARD_SD_SLOT` (now `SOS_CARRIER_ADALOGGER` and
+  `SOS_HAVE_FILES`).
 - §8.2: `plus2w-minimal`, and "A Plus image with Wi-Fi is never published" (open until phase 6).
