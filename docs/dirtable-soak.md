@@ -35,10 +35,11 @@ across a fix.
 1. Take dev-1 for the whole run, 26 hours with the setup and the end:
 
    ```
-   tools/board/lock.sh take --who <you> --expect 26h --pr <phase 4's PR> --note "dirtable soak"
+   tools/board/lock.sh take --board dev-1 --who <you> --expect 26h --pr <phase 4's PR> --note "dirtable soak"
    ```
 
-   Expect `took dev-1`. If it's held, wait (`--wait`) or ask its holder; never take it over.
+   Name the board in every `lock.sh` call and in the script (`--board dev-1`): once more than one
+   board is shared, the tools refuse without it. Expect `took dev-1`. If it's held, wait (`--wait`) or ask its holder; never take it over.
 
 2. Build the soak image from a committed tree (main, with phase 4 merged): Debug, the tables in,
    the test commands for `sd dirtable` and `sd rbench`:
@@ -104,7 +105,7 @@ across a fix.
 
    ```
    cd ~/sos-soak    # any directory; the state and CSV files go here
-   nohup tools/board/dirtable-soak.py --who <you> --host sos > soak.out 2>&1 &
+   nohup tools/board/dirtable-soak.py --board dev-1 --who <you> --host sos > soak.out 2>&1 &
    ```
 
    It first fills `/soak` with 2,000 files (about 20 minutes), compares the listing, and prints
@@ -140,7 +141,7 @@ across a fix.
    with the size:
 
    ```
-   nohup tools/board/dirtable-soak.py --who <you> --host sos --big-files 7000 >> soak.out 2>&1 &
+   nohup tools/board/dirtable-soak.py --board dev-1 --who <you> --host sos --big-files 7000 >> soak.out 2>&1 &
    ```
 
    It fills `/soak-over` first (each create scans it; this takes a while), then goes on. One
@@ -243,5 +244,5 @@ across a fix.
     flash (tools/board/lock.sh, [development](development.md)):
 
     ```
-    tools/board/lock.sh release --who <you>
+    tools/board/lock.sh release --board dev-1 --who <you>
     ```
