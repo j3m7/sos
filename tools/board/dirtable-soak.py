@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import boardio  # noqa: E402
 
 PREFIX = "soak-"
-SUFFIX = "-a-longer-name-like-mail.txt"         # 37 to 40 characters: three entries each
+SUFFIX = "-a-longer-name-like-mail.txt"         # 39 characters: five entries each (as mail)
 SUB = "moved"                                    # a small directory beside the big one
 BIG = "over"                                     # --big-files: too large for a table (§3.3)
 BIG_PREFIX = "b"                                 # short names: three entries, as many as fit
@@ -59,6 +59,8 @@ class Soak:
         self.a = a
         self.ssh = None
         self.st = None
+        self.journal = a.state + ".journal"
+        self.jf = None
 
     # --- state ----------------------------------------------------------------------------
 
@@ -68,11 +70,15 @@ class Soak:
                 self.st = json.load(f)
             self.rng = random.Random()
             self.rng.setstate(_tuplify(self.st["rng"]))
+            self.st.setdefault("over", {})
+            self.replay()
+            self.jf = open(self.journal, "a")
             return True
         self.rng = random.Random(self.a.seed)
         self.st = {"dir": self.a.dir, "files": {}, "moved": {}, "over": {}, "next": 0, "ops": 0,
                    "counts": {}, "elapsed": 0.0, "pending": None, "uptime": None,
                    "resets": 0, "selfcheck": 0, "rng": None, "started": time.time()}
+        self.jf = open(self.journal, "w")
         return False
 
     def save(self):
@@ -80,7 +86,12 @@ class Soak:
         tmp = self.a.state + ".new"
         with open(tmp, "w") as f:
             json.dump(self.st, f)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, self.a.state)
+        if self.jf:                                 # the snapshot has it all now
+            self.jf.close()
+            self.jf = open(self.journal, "w")
 
     # --- the board ------------------------------------------------------------------------
 
@@ -154,22 +165,28 @@ class Soak:
     # --- setup and settling ---------------------------------------------------------------
 
     def setup(self):
+        """The directory and its fill; a resumed run that was stopped during it goes on."""
         d = self.st["dir"]
-        out = self.run(f"ls {d}")
-        if "no such file" not in out and out.strip():
-            raise Fail(f"{d} exists and isn't empty: remove it first, or pass --dir")
-        if "no such file" in out:
-            self.expect_quiet(f"mkdir {d}", "mkdir")
-        self.expect_quiet(f"mkdir {d}/{SUB}", "mkdir")
-        print(f"filling {d} with {self.a.files} files...", flush=True)
-        for i in range(self.a.files):
+        if not self.st.get("made"):
+            out = self.run(f"ls {d}")
+            if "no such file" not in out and out.strip():
+                raise Fail(f"{d} exists and isn't empty: remove it first, or pass --dir")
+            if "no such file" in out:
+                self.expect_quiet(f"mkdir {d}", "mkdir")
+            self.expect_quiet(f"mkdir {d}/{SUB}", "mkdir")
+            self.st["made"] = True
+            self.save()
+        print(f"filling {d} to {self.a.files} files...", flush=True)
+        while len(self.st["files"]) < self.a.files:
             try:
                 self.op_create()
             except Settled:
                 pass
-            if i % 500 == 499:
-                print(f"  {i + 1}", flush=True)
+            if len(self.st["files"]) % 500 == 0:
+                print(f"  {len(self.st['files'])}", flush=True)
                 self.save()
+        self.st["filled"] = True
+        self.save()
         self.setup_big()
         self.compare()
 
@@ -234,6 +251,7 @@ class Soak:
                 self.st["files"].pop(a, None)
         self.st["pending"] = None
         print(f"settled the {kind} cut off by the stop", flush=True)
+        self.save()
 
     def listing(self, sub=None):
         d = self.st["dir"] + {None: "", SUB: f"/{SUB}", BIG: f"-{BIG}"}[sub]
@@ -264,68 +282,116 @@ class Soak:
         c = self.st["counts"]
         c[kind] = c.get(kind, 0) + 1
 
-    def begin(self, kind, **kw):
-        self.st["pending"] = {"kind": kind, **kw}
+    # Each change is journalled before it is sent ({"p": ...}) and when it is done ({"d": 1}), and
+    # each read when it is done ({"c": kind}), fsynced; a snapshot (save()) empties the journal.
+    # A resume replays the journal onto the snapshot, so a kill or a reboot loses nothing; a change
+    # sent but not done is settled from the card (settle()).
 
-    def done(self, kind):
+    def log(self, entry):
+        self.jf.write(json.dumps(entry) + "\n")
+        self.jf.flush()
+        os.fsync(self.jf.fileno())
+
+    def begin(self, kind, **kw):
+        p = {"kind": kind, "next": self.st["next"], **kw}
+        self.st["pending"] = p
+        self.log({"p": p})
+        return p
+
+    def apply(self, p):
+        f, m, o = self.st["files"], self.st["moved"], self.st["over"]
+        k, a = p["kind"], p.get("a")
+        if k in ("create", "overwrite"):
+            f[a] = p["text"]
+        elif k == "rename":
+            f[p["b"]] = f.pop(a)
+        elif k == "move-out":
+            m[a] = f.pop(a)
+        elif k == "move-back":
+            f[a] = m.pop(a)
+        elif k == "delete":
+            del f[a]
+        elif k == "big-create":
+            o[a] = p["text"]
+        elif k == "big-delete":
+            del o[a]
+
+    def change(self, p, line, what):
+        """Sends a change and, when the board says nothing back, puts it in the model."""
+        self.expect_quiet(line, what)
+        self.apply(p)
         self.st["pending"] = None
         self.st["ops"] += 1
+        self.count(p["kind"])
+        self.log({"d": 1})
+
+    def done(self, kind):
+        """A read (or miss) that matched the model."""
+        self.st["ops"] += 1
         self.count(kind)
+        self.log({"c": kind})
+
+    def replay(self):
+        if not os.path.exists(self.journal):
+            return
+        pend = None
+        with open(self.journal) as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    break                           # the last line, cut off by the stop
+                if "p" in e:
+                    pend = e["p"]
+                    self.st["next"] = max(self.st["next"], pend["next"])
+                elif "d" in e and pend:
+                    self.apply(pend)
+                    self.st["ops"] += 1
+                    self.count(pend["kind"])
+                    pend = None
+                elif "c" in e:
+                    self.st["ops"] += 1
+                    self.count(e["c"])
+        self.st["pending"] = pend
 
     def op_create(self):
         name = self.new_name()
         text = f"t{self.st['next']}"
-        self.begin("create", a=name, text=text)
-        self.expect_quiet(f"echo {text} > {self.path(name)}", "create")
-        self.st["files"][name] = text
-        self.done("create")
+        p = self.begin("create", a=name, text=text)
+        self.change(p, f"echo {text} > {self.path(name)}", "create")
 
     def op_overwrite(self, name):
         text = f"w{self.st['ops']}"
-        self.begin("overwrite", a=name)
-        self.expect_quiet(f"echo {text} > {self.path(name)}", "overwrite")
-        self.st["files"][name] = text
-        self.done("overwrite")
+        p = self.begin("overwrite", a=name, text=text)
+        self.change(p, f"echo {text} > {self.path(name)}", "overwrite")
 
     def op_rename(self, name):
         new = self.new_name()
-        self.begin("rename", a=name, b=new)
-        self.expect_quiet(f"mv {self.path(name)} {self.path(new)}", "rename")
-        self.st["files"][new] = self.st["files"].pop(name)
-        self.done("rename")
+        p = self.begin("rename", a=name, b=new)
+        self.change(p, f"mv {self.path(name)} {self.path(new)}", "rename")
 
     def op_move_out(self, name):
-        self.begin("move-out", a=name)
-        self.expect_quiet(f"mv {self.path(name)} {self.path(name, 'moved')}", "move")
-        self.st["moved"][name] = self.st["files"].pop(name)
-        self.done("move-out")
+        p = self.begin("move-out", a=name)
+        self.change(p, f"mv {self.path(name)} {self.path(name, 'moved')}", "move")
 
     def op_move_back(self, name):
-        self.begin("move-back", a=name)
-        self.expect_quiet(f"mv {self.path(name, 'moved')} {self.path(name)}", "move back")
-        self.st["files"][name] = self.st["moved"].pop(name)
-        self.done("move-back")
+        p = self.begin("move-back", a=name)
+        self.change(p, f"mv {self.path(name, 'moved')} {self.path(name)}", "move back")
 
     def op_delete(self, name):
-        self.begin("delete", a=name)
-        self.expect_quiet(f"rm {self.path(name)}", "delete")
-        del self.st["files"][name]
-        self.done("delete")
+        p = self.begin("delete", a=name)
+        self.change(p, f"rm {self.path(name)}", "delete")
 
     def op_big_create(self):
         n = self.st["next"]
         self.st["next"] += 1
         name, text = f"{BIG_PREFIX}{n:07d}.t", f"b{n}"
-        self.begin("big-create", a=name, text=text)
-        self.expect_quiet(f"echo {text} > {self.path(name, 'over')}", "create in the big one")
-        self.st["over"][name] = text
-        self.done("big-create")
+        p = self.begin("big-create", a=name, text=text)
+        self.change(p, f"echo {text} > {self.path(name, 'over')}", "create in the big one")
 
     def op_big_delete(self, name):
-        self.begin("big-delete", a=name)
-        self.expect_quiet(f"rm {self.path(name, 'over')}", "delete in the big one")
-        del self.st["over"][name]
-        self.done("big-delete")
+        p = self.begin("big-delete", a=name)
+        self.change(p, f"rm {self.path(name, 'over')}", "delete in the big one")
 
     def big_step(self):
         """One operation in the directory too large for a table: every scan is a full one."""
@@ -390,6 +456,7 @@ class Soak:
         load = self.run("load").split("\n")[0]
         log = self.run("cat /sys/log/daemon.log | grep dirtable", timeout=120)
         checks = [l for l in log.split("\n") if "self-check" in l]
+        busy_lines = [l for l in log.split("\n") if "dropped while one was in use" in l]
         row = {
             "time": time.strftime("%Y-%m-%d %H:%M:%S"),
             "hours": round(self.st["elapsed"] / 3600, 3),
@@ -403,6 +470,7 @@ class Soak:
             "tables": _num(r"tables (\d+)", stats),
             "builds": _num(r"builds (\d+)", stats),
             "evictions": _num(r"evictions (\d+)", stats),
+            "busy_drops": _num(r"busy drops (\d+)", stats),
             "lookups": _num(r"lookups (\d+)", stats),
             "stale": _num(r"stale (\d+)", stats),
             "checked": _num(r"self-check: (\d+) answers", stats),
@@ -420,6 +488,9 @@ class Soak:
             self.st["selfcheck"] = len(checks)
             raise Fail(f"self-check: {len(checks)} line(s) in daemon.log, mismatches "
                        f"{row['mismatches']}: {cap(checks[0] if checks else stats)}")
+        if busy_lines or (row["busy_drops"] or 0) > 0:
+            raise Fail(f"tables dropped while one was in use (§5.4: no path does this): "
+                       f"busy drops {row['busy_drops']}, {len(busy_lines)} line(s) in daemon.log")
         if row["dirtable_peak"] is not None and row["dirtable_peak"] > 32 * 1024:
             raise Fail(f"HEAP_DIRTABLE peak {row['dirtable_peak']} is over 32 KB")
 
@@ -434,7 +505,9 @@ class Soak:
             print(f"resuming: {self.st['ops']} ops, {self.st['elapsed'] / 3600:.2f} h done",
                   flush=True)
             self.settle()
-            if self.a.big_files and not self.st.get("big_made"):
+            if not self.st.get("filled"):
+                self.setup()
+            elif self.a.big_files and not self.st.get("big_made"):
                 self.setup_big()
             self.compare()
         else:
@@ -476,7 +549,8 @@ class Soak:
 
 
 FIELDS = ["time", "hours", "ops", "files", "uptime_s", "heap_used", "heap_largest_free",
-          "dirtable_now", "dirtable_peak", "tables", "builds", "evictions", "lookups", "stale",
+          "dirtable_now", "dirtable_peak", "tables", "builds", "evictions", "busy_drops", "lookups",
+          "stale",
           "checked", "mismatches", "selfcheck_lines", "load", "counts"]
 
 

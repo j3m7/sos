@@ -60,6 +60,16 @@ across a fix.
    health
    ```
 
+   Then look for lines a run before this one left in the log:
+
+   ```
+   cat /sys/log/daemon.log | grep dirtable
+   ```
+
+   It should print nothing. If it prints anything, start a new log with `log rotate`. The script
+   reads only the current `daemon.log` and stops at the first `self-check` or `dropped while one
+   was in use` line it finds there.
+
    `version` must name the commit you built, with no `-dirty`. `sd dirtable stats` must print
    four lines, the last `self-check: 0 answers checked, 0 mismatches`. If it says the command is
    unknown, the image hasn't got the tables or the test commands: stop and rebuild.
@@ -75,8 +85,8 @@ across a fix.
    The check must end with no problems; lines starting `note:` aren't problems. Stop if it finds
    any: the soak can't tell old damage from new.
 
-5. Set up the background use the board normally has. Leave the mail sync timer and the cron
-   entries dev-1 already has. Add two cron entries for the soak, and note their numbers from
+5. Set up the background use the board normally has. Leave the cron entries dev-1 already has;
+   its mail sync is one of them. Add two cron entries for the soak, and note their numbers from
    `cron`:
 
    ```
@@ -106,8 +116,9 @@ across a fix.
 
    Only the loop's time counts toward the 24 hours, not the fill or any pause.
 
-7. Size the directory that is too large for a table. A create in it scans it about 7 times, and
-   7 scans must take under about 4 seconds. At the console, with the fill done:
+7. Size the directory that is too large for a table. In it, the script's create is a lookup
+   miss plus a search for free entries: 2 full scans. A delete or a read is at most 2. With 3
+   for margin, 3 scans must take under about 4 seconds. At the console, with the fill done:
 
    ```
    sd dirtable off
@@ -115,11 +126,12 @@ across a fix.
    sd dirtable on
    ```
 
-   `sd rbench dir` prints one scan's time for the 2,000 files, T ms. The script's names are long
-   (5 entries each); the big directory's are short (3 entries), so one of its files costs about
-   0.6 × T / 2000 ms. The largest size that fits is N = 4000 / (7 × 0.6 × T / 2000). The
-   table's ceiling is about 6,000 files (§3.3, decision 6), so the big directory needs about
-   7,000.
+   `sd rbench dir` prints lines starting `dir scan 1:`, `dir scan 2:` and so on. T is the time
+   in ms on the `dir scan 1:` line, the cold scan of the 2,000 files. The script's names are long
+   (5 entries each) and the big directory's are short (3 entries), so one of its files costs
+   about 0.6 × T / 2000 ms. The largest size that fits is N = 4000 / (3 × 0.6 × T / 2000). The
+   table's ceiling is 64 chunks of 102 records, about 6,500 files whatever their names (§3.2,
+   decision 6), so the big directory needs 7,000. With #1007's T = 352 ms, N is about 12,600.
    - If N is 7,000 or more, use `--big-files 7000`.
    - If N is less than 7,000, stop and tell Reviewer the measured T. The big directory can't be
      both over the ceiling and under the time limit, and someone has to decide what to do.
@@ -137,8 +149,15 @@ across a fix.
 ## During
 
 8. Read `soak.out` now and then. Each 10-minute line must show `mismatches 0`, and `tables`
-   must stay at or under 32768 B. The script stops by itself on a mismatch, a reset, a
-   self-check line or a peak over 32 KB, with a `FAIL` line: then go to "Pass and fail".
+   must stay at or under 32768 B. The script stops by itself, with a `FAIL` line, on any of:
+   - a mismatch;
+   - a reset;
+   - a self-check line;
+   - tables dropped while one was in use (`busy drops` in `sd dirtable stats`, which §5.4 says
+     no path does);
+   - a peak over 32 KB.
+
+   Then go to "Pass and fail".
 
 9. Once, after the first few hours, unmount and mount the card. This tests that every table is
    dropped and rebuilt:
@@ -153,11 +172,19 @@ across a fix.
 
    `sd check` must be clean. Start the script again with the same command as in step 7.
 
-10. Once, idle for 15 minutes. Stop the script and touch nothing for 15 minutes, then at the
-    console:
+10. Once, idle for 15 minutes. Stop the script and pause cron, so nothing touches a large
+    directory. A mail sync reads its maildir and would build a table of its own:
+
+    ```
+    kill %1                 # on the workstation
+    cron off                # at the console
+    ```
+
+    Touch nothing for 15 minutes, then at the console:
 
     ```
     sd dirtable stats
+    cron on
     ```
 
     Expect `tables 0` and `heap now 0`: an unused table is freed after 10 minutes (decision 4).
