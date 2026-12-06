@@ -99,6 +99,32 @@ NO_CARD_STEPS = [
     ("health: card", boardio.health_step("card", [r"^card +SKIP +.*no card mounted"]), None),
 ]
 
+# Instead, on an image built for no carrier (`version`: "..., no carrier)"; build-targets.md §3):
+# there is no card code at all. Its commands, log files and health rows aren't there, and Lua's
+# file functions answer "no card on this board" (lua_bridge.h, LUA_NO_CARD).
+NO_CARRIER_TEXT = "no card on this board"
+
+
+def absent(cmd, pattern):
+    """A check that `cmd`'s output has no line matching `pattern`."""
+    def check(ssh):
+        out = ssh.run(cmd, timeout=60)
+        hit = [l for l in out.splitlines() if re.search(pattern, l)]
+        return (not hit), "" if not hit else f"unexpected: {hit[0]!r}"
+    return check
+
+
+NO_CARRIER_STEPS = [
+    ("log: no files", absent("log", r"^files:"), None),
+    ("health: no card rows", absent("health", r"^(card|sd-bus|sd-check) "), None),
+    ("sd: not a command", "sd", [r"unknown command"]),
+    ("lua: no card", "lua -e 'print(sos.features().FILES, sos.read(\"/x\"))'",
+     [r"^false\tnil\t" + NO_CARRIER_TEXT + "$"]),
+    ("lua: require", "lua -e 'print(pcall(require, \"nosuch\"))'", [NO_CARRIER_TEXT]),
+    ("fetch: no file", "fetch https://letsencrypt.org/robots.txt", [r"usage: fetch .*no card"]),
+    ("fetch -", "fetch https://letsencrypt.org/robots.txt - | wc", [r"^[1-9]\d* \d+ \d+$"]),
+]
+
 # The files /smoke may hold after a run, removed before and after.
 SMOKE_FILES = ["a.txt", "r.txt", "d.log", "d.log.gz", "s.tgz", "u.bin"]
 
@@ -174,10 +200,11 @@ def ssh_steps_named(run, ssh, names):
     ssh_steps(run, ssh, names)
 
 
-def ssh_steps(run, ssh, only=None, no_card=False):
+def ssh_steps(run, ssh, only=None, no_card=False, no_carrier=False):
     steps = SSH_STEPS
     if no_card:
-        steps = [s for s in SSH_STEPS if s[0] not in CARD_STEPS] + NO_CARD_STEPS
+        steps = [s for s in SSH_STEPS if s[0] not in CARD_STEPS] + \
+            (NO_CARRIER_STEPS if no_carrier else NO_CARD_STEPS)
     for name, cmd, patterns in steps:
         if only and name not in only:
             continue
@@ -458,6 +485,8 @@ def main():
             print(f"  console  {name}")
         print("  card: " + ", ".join(sorted(CARD_STEPS)) + " and the /smoke steps; with "
               "--no-card instead: " + ", ".join(n for n, _, _ in NO_CARD_STEPS))
+        print("  an image for no carrier (needs --no-card), instead of those: " +
+              ", ".join(n for n, _, _ in NO_CARRIER_STEPS))
         for name, mod in mods.items():
             card = "needs the card" if needs_card(mod) else "runs without a card"
             print(f"{name} (docs/feature-review.md section {mod.SECTION}, in {mod.DIR}; {card}):")
@@ -523,8 +552,13 @@ def main():
     try:
         if not run.step("ssh login", lambda: (ssh.login(), (True, ""))[1]):
             return 1
+        no_carrier = ", no carrier)" in ssh.run("version", timeout=30)
+        if no_carrier and not args.no_card:
+            print("smoke: the image is built for no carrier (no card code): run with --no-card",
+                  file=sys.stderr)
+            return 2
         if "core" in wanted:
-            ssh_steps(run, ssh, no_card=args.no_card)
+            ssh_steps(run, ssh, no_card=args.no_card, no_carrier=no_carrier)
             if not args.no_card:
                 file_steps(run, ssh, args.host, args.user)
         else:
