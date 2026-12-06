@@ -59,5 +59,6 @@ function(sos_board_apply target)
     else()
         target_compile_definitions(${target} PRIVATE SOS_CARRIER_ADALOGGER=0)
     endif()
-    target_compile_definitions(${target} PRIVATE SOS_HAVE_FILES=${SOS_HAVE_FILES})
+    target_compile_definitions(${target} PRIVATE SOS_HAVE_FILES=${SOS_HAVE_FILES}
+        "SOS_CARRIER_NAME=\"${SOS_CARRIER_NAME}\"")
 endfunction()
