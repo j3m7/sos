@@ -168,6 +168,9 @@ typedef struct {
     char pattern[PIPE_PATTERN_MAX];
     char buf[PIPE_LINE_MAX];
 } grep_t;
+// The stage is the first member, and stages come from malloc (8-byte aligned), so the uint64_t
+// count's alignment holds: the cast through void * says so to -Wcast-align.
+static grep_t *grep_of(pipe_stage_t *st) { return (grep_t *)(void *)st; }
 
 static const pipe_filter_t grep_filter;
 
@@ -211,7 +214,7 @@ static void grep_line(grep_t *g) {
 }
 
 static void grep_write(pipe_stage_t *st, const char *buf, size_t len) {
-    grep_t *g = (grep_t *)st;
+    grep_t *g = grep_of(st);
     for (size_t i = 0; i < len; i++) {
         if (buf[i] == '\n') {
             if (!g->cont || g->len)         // not the empty rest of a line cut at a piece's end
@@ -228,7 +231,7 @@ static void grep_write(pipe_stage_t *st, const char *buf, size_t len) {
 }
 
 static void grep_end(pipe_stage_t *st) {
-    grep_t *g = (grep_t *)st;
+    grep_t *g = grep_of(st);
     if (g->len)                             // a last line without a newline
         grep_line(g);
 }
@@ -236,7 +239,7 @@ static void grep_end(pipe_stage_t *st) {
 // A file form's files: each one's lines counted from 1, its last line ended with it, and
 // `<file>:` before each line when there are several (GNU grep's prefix).
 static void grep_file(pipe_stage_t *st, const char *name, bool many) {
-    grep_t *g = (grep_t *)st;
+    grep_t *g = grep_of(st);
     if (name) {
         g->label = many ? name : NULL;
         g->line = 0;
@@ -431,11 +434,13 @@ typedef struct {
     const char *name;           // ... the one being read
     uint64_t total[3];          // lines, words, bytes of the files counted so far
 } wc_t;
+// As grep_of(): malloc's block is 8-byte aligned for the uint64_t counts.
+static wc_t *wc_of(pipe_stage_t *st) { return (wc_t *)(void *)st; }
 
 static const pipe_filter_t wc_filter;
 
 static void wc_write(pipe_stage_t *st, const char *buf, size_t len) {
-    wc_t *w = (wc_t *)st;
+    wc_t *w = wc_of(st);
     for (size_t i = 0; i < len; i++) {
         char c = buf[i];
         bool space = c == ' ' || (c >= '\t' && c <= '\r');     // as isspace() in the C locale
@@ -463,7 +468,7 @@ static void wc_line(pipe_stage_t *st, uint64_t lines, uint64_t words, uint64_t b
 }
 
 static void wc_end(pipe_stage_t *st) {
-    wc_t *w = (wc_t *)st;
+    wc_t *w = wc_of(st);
     if (w->many)
         wc_line(st, w->total[0], w->total[1], w->total[2], "total");
     else
@@ -473,7 +478,7 @@ static void wc_end(pipe_stage_t *st) {
 // A file form's files: with several, each one's counts on a line with its name, then the total
 // (GNU wc's). With one, the counts as for a pipe.
 static void wc_file(pipe_stage_t *st, const char *name, bool many) {
-    wc_t *w = (wc_t *)st;
+    wc_t *w = wc_of(st);
     if (name) {
         w->many = many;
         w->name = name;

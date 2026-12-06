@@ -602,7 +602,7 @@ char **files_copy_names(int n, const char *const *names) {
     size_t bytes = (size_t)(n + 1) * sizeof(char *);
     for (int i = 0; i < n; i++)
         bytes += strlen(names[i]) + 1;
-    char **copy = heap_alloc(HEAP_FILES, bytes);
+    char **copy = (char **)heap_alloc(HEAP_FILES, bytes);
     if (!copy)
         return NULL;
     char *p = (char *)(copy + n + 1);
