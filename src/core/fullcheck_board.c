@@ -169,7 +169,9 @@ static void ram_second(ram_state_t *st) {
 }
 
 static void ram_heap_step(ram_state_t *st) {
-    if (heap_free() < FULLCHECK_RAM_RESERVE + FULLCHECK_RAM_BLOCK + MALLOC_OVERHEAD ||
+    // The room promised to TLS connections still opening stays free too (#914, the user's D5).
+    if (heap_free() < FULLCHECK_RAM_RESERVE + heap_reserve_opening_share() + FULLCHECK_RAM_BLOCK +
+                          MALLOC_OVERHEAD ||
         st->n == st->cap) {
         st->phase = RAM_DONE;
         return;

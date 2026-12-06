@@ -52,6 +52,9 @@ void *heap_realloc_reserved(heap_tag_t tag, void *p, size_t n);
 // layer (tls.c) whenever a connection opens, gets through its handshake or closes.
 void heap_reserve_opening(unsigned n);
 size_t heap_reserve(void);
+// The part of heap_reserve() for those connections (0 with none opening): what an admission
+// with a keep of its own adds to it, so it doesn't take their room either (#914).
+size_t heap_reserve_opening_share(void);
 void heap_release(heap_tag_t tag, void *p);
 // Memory was refused somewhere: the directory tables give theirs back at the next main-loop poll
 // (docs/design/dir-table.md §3.5). heap_alloc_reserved() and heap_realloc_reserved() call it for

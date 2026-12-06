@@ -237,6 +237,17 @@ TEST(start_check_against_the_board) {
     CHECK(lua_mem_start_check(true, HEAP_RESERVE + 8000, 8000) != NULL);
 }
 
+// A connection still opening was promised HEAP_RESERVE for its handshake (tls_admit), so a
+// script waits for it to be through rather than start in that room (#914, D5).
+TEST(start_check_keeps_the_room_of_connections_opening) {
+    size_t need = BLOCK + LUA_START_MIN + HEAP_RESERVE;
+    heap_reserve_opening(1);
+    CHECK(lua_mem_start_check(true, need, 0) != NULL);
+    CHECK(lua_mem_start_check(true, need + HEAP_RESERVE, 0) == NULL);
+    heap_reserve_opening(0);
+    CHECK(lua_mem_start_check(true, need, 0) == NULL);
+}
+
 // While TLS connections are opening, the reserve is HEAP_RESERVE more for each of them (#763),
 // for a script and for a shell's buffers alike; back to HEAP_RESERVE once they're through.
 TEST(connections_opening_raise_the_reserve) {
@@ -321,5 +332,6 @@ TEST_MAIN(
     RUN(start_check_with_core1_up);
     RUN(start_check_with_core1_parked);
     RUN(start_check_against_the_board);
+    RUN(start_check_keeps_the_room_of_connections_opening);
     RUN(connections_opening_raise_the_reserve);
 )

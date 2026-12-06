@@ -733,6 +733,21 @@ TEST(memory_and_one_at_a_time) {
     check_released();
 }
 
+// A TLS connection still opening was promised 64 KB for its handshake (tls_admit): a job started
+// meanwhile keeps that free too, and once the connection is through it doesn't (#914, D5).
+TEST(connections_opening_raise_the_keep) {
+    setup();
+    card_put("/a.gz", "text.txt.gz");
+    heap_free_now = 150 * 1024;
+    heap_reserve_opening(1);
+    run("zcat a.gz");
+    CHECK_HAS(" KB and keeps 128 KB free; 150 KB free\n");
+    heap_reserve_opening(0);
+    run("zcat a.gz");
+    CHECK_HAS("6000\n");
+    check_released();
+}
+
 TEST(protected_paths_and_usage) {
     setup();
     card_put("/sys/r.gz", "text.txt.gz");
@@ -1162,6 +1177,7 @@ TEST_MAIN(
     RUN(zcat_prints_paced_by_the_terminal);
     RUN(zlib_heap_is_taken_at_the_start);
     RUN(memory_and_one_at_a_time);
+    RUN(connections_opening_raise_the_keep);
     RUN(protected_paths_and_usage);
     RUN(gzip_replaces_x_with_x_gz);
     RUN(gzip_levels_and_k);

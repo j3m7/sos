@@ -57,14 +57,27 @@ static bool read_fil(void *ctx, char *buf, size_t cap) {
     return f_gets(buf, (int)cap, ctx) != NULL;
 }
 
-// Look name up in the bundle at path (the card mounted). FR_OK unless the file can't be opened.
+// A file bigger than any bundle install takes isn't one: it is never read, so a few MB put on the
+// card can't hold core 0 past the watchdog in one synchronous pass (#896). Every read bounded by
+// it reads at most TZZONE_SIZE_MAX bytes, a line with no newline included.
+static bool too_big(FIL *f) {
+    return f_size(f) > TZZONE_SIZE_MAX;
+}
+
+// Look name up in the bundle at path (the card mounted). FR_OK unless the file can't be opened;
+// one too big for a bundle is TZBUNDLE_NOT_A_BUNDLE.
 static FRESULT look_up(const char *path, const char *name, tzbundle_result_t *res,
                        tzbundle_find_t *out) {
     FIL f;
     FRESULT fr = f_open(&f, path, FA_READ);
     if (fr != FR_OK)
         return fr;
-    *res = tzbundle_find(read_fil, &f, name, out);
+    if (too_big(&f)) {
+        memset(out, 0, sizeof(*out));       // nothing read: no zones, no lines
+        *res = TZBUNDLE_NOT_A_BUNDLE;
+    } else {
+        *res = tzbundle_find(read_fil, &f, name, out);
+    }
     f_close(&f);
     return FR_OK;
 }
@@ -255,7 +268,7 @@ static void list(shell_t *sh, const char *prefix) {
     if (fr != FR_OK) {
         shell_eprintf(sh, "no zone bundle on the card ('time zone install' downloads it)\n");
         shell_job_failed(sh);
-    } else if (!tzbundle_next_line(&j->lines, j->line, &too_long) || too_long ||
+    } else if (too_big(&j->f) || !tzbundle_next_line(&j->lines, j->line, &too_long) || too_long ||
                !tzbundle_version(j->line, version)) {
         shell_eprintf(sh, TZZONE_BUNDLE " isn't a zone bundle ('time zone install' replaces it)\n");
         shell_job_failed(sh);
@@ -704,7 +717,8 @@ void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     if (!sdcard_mounted() || f_open(&f, TZZONE_BUNDLE, FA_READ) != FR_OK)
         return;
     tab_t t = {fn, arg};
-    tzbundle_names(read_fil, &f, tab_name, &t);
+    if (!too_big(&f))
+        tzbundle_names(read_fil, &f, tab_name, &t);
     f_close(&f);
 }
 

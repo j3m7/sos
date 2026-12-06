@@ -79,7 +79,9 @@ _Static_assert(FF_USE_CHMOD == 1,
 #define PATH_LEN    256             // FatFs long names are up to 255 characters
 #define STEP_US     20000           // work per job step before letting the main loop run
 #define BUF         4096            // the read buffer, and gzip's output buffer
-#define HEAP_KEEP   (64u * 1024u)   // heap left free while a job runs (a TLS handshake)
+// Heap left free while a job runs: heap_reserve(), 64 KB and 64 KB more for each TLS connection
+// still opening, whose handshake tls_admit() promised that room (#914, the user's decision D5).
+#define HEAP_KEEP   ((unsigned)heap_reserve())
 #define SEEN_BLOCK  512             // hashes of created paths per block (4 KB), each block
                                     // allocated when needed and never moved (#687)
 #define SEEN_BLOCKS 8               // and the most blocks: 4096 hashes, 32 KB: the heap is
