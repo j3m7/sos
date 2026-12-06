@@ -130,6 +130,8 @@ void log_msg(int priority, const char *fmt, ...) {
 static int steps;
 static int cancel_at;           // the step that gets Ctrl-C (0: none)
 
+void shell_hurry(shell_t *sh) { (void)sh; }   // the main loop's sleep (#1079): none here
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (steps = 1;; steps++) {
         bool cancel = cancel_at && steps == cancel_at;

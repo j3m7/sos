@@ -312,6 +312,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
         num += (j->st.r[i].state & MAIL_REC_STORED) != 0;
     size_t got = read_head(j, r);
     list_line(sh, j, r, num, got);
+    shell_hurry(sh);                        // the next message is ready: no sleep (#1079)
     return true;
 }
 

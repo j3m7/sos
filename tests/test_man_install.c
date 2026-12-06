@@ -140,6 +140,8 @@ static bool stop_now(int steps) {
     return !cancel_by_card && said_long_enough();
 }
 
+void shell_hurry(shell_t *sh) { (void)sh; }   // the main loop's sleep (#1079): none here
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (int steps = 1; step(sh, arg, stop_now(steps)); steps++)
         if (steps >= 100000) {

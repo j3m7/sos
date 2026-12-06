@@ -123,6 +123,8 @@ void shell_job_failed(shell_t *sh) {
     W.failed++;
 }
 
+void shell_hurry(shell_t *sh) { (void)sh; }   // the main loop's sleep (#1079): none here
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     sh->job = step;
     sh->job_arg = arg;
