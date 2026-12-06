@@ -3,16 +3,22 @@
 //
 // src/shell/words.c: a line typed at the shell (or pasted, or sent over SSH), split into words
 // in place, then each command or stage segment joined as shell_execute() joins it; and the word
-// Tab would complete at its end.
+// Tab would complete at its end. Each plain word's wildcard marks, and the glob matcher on the
+// words (src/shell/glob.c).
 
 #include <stdlib.h>
 #include <string.h>
 
 #include "fuzz.h"
+#include "shell/glob.h"
 #include "shell/words.h"
 
 // Checked in every build (NDEBUG or not).
 #define MUST(x) do { if (!(x)) abort(); } while (0)
+
+static uint32_t fold(uint32_t c) {
+    return c >= 'a' && c <= 'z' ? c - 32 : c;
+}
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     char line[1024];
@@ -40,18 +46,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     if (words_split(line, &w))
         return 0;
-    MUST(w.n >= 0 && w.n <= SHELL_WORDS_MAX);
+    MUST(w.n >= 0 && w.n <= SHELL_WORDS_MAX && w.cap == SHELL_WORDS_MAX);
+    MUST(w.v == w.own_v && w.kind == w.own_kind);
     MUST(w.v[w.n] == NULL);
     const char *prev_end = line;            // the words lie in order, without overlapping
     size_t out = 0;
     for (int i = 0; i < w.n; i++) {
-        if (w.kind[i] != WORD_PLAIN) {
+        if (word_kind(&w, i) != WORD_PLAIN) {
             MUST(w.kind[i] == WORD_PIPE || w.kind[i] == WORD_REDIRECT ||
-                   w.kind[i] == WORD_APPEND);
+                   w.kind[i] == WORD_APPEND);       // operators carry no marks
             MUST(w.v[i] == NULL);
             continue;
         }
         MUST(w.v[i] != NULL);
+        MUST(!(w.kind[i] & ~(WORD_KIND_MASK | WORD_GLOB | WORD_GLOB_QUOTED)));
+        // A mark is set only when the word holds a wildcard, and a wildcard always sets one.
+        MUST(glob_has_wildcard(w.v[i]) == !!(w.kind[i] & (WORD_GLOB | WORD_GLOB_QUOTED)));
         MUST(w.v[i] >= prev_end && w.v[i] <= line + len);
         const char *nul = memchr(w.v[i], '\0', (size_t)(line + len + 1 - w.v[i]));
         MUST(nul != NULL);                // NUL-terminated inside the buffer
@@ -59,6 +69,20 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         out += (size_t)(nul - w.v[i]) + 1;
     }
     MUST(out <= len + 1);                 // the output is never longer than the input
+    // The matcher on the words: any pattern against any name ends (no recursion, so nothing for
+    // a long pattern to exhaust). A word without wildcards matches itself and, unless it's a
+    // dot name, `*` matches it; ordering is a total order.
+    for (int i = 0; i + 1 < w.n; i++) {
+        const char *a = w.v[i], *b = w.v[i + 1];
+        if (!a || !b)
+            continue;
+        (void)glob_match(a, b, fold);
+        if (!glob_has_wildcard(a))
+            MUST(glob_match(a, a, fold));
+        MUST(glob_match("*", a, fold) == (a[0] != '.'));
+        int ab = glob_compare(a, b, fold), ba = glob_compare(b, a, fold);
+        MUST((ab < 0) == (ba > 0) && (ab == 0) == (strcmp(a, b) == 0));
+    }
     // Join each segment, as shell_execute() does for its command.
     for (int i = 0; i < w.n;) {
         int n = 0;

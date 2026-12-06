@@ -193,6 +193,12 @@ add_executable(test_words test_words.c ${SOS_ROOT}/src/shell/words.c)
 target_include_directories(test_words PRIVATE ${SOS_ROOT}/src)
 add_test(NAME words COMMAND test_words)
 
+# src/shell/glob.c: a pattern component against a name (* and ?, case folded, UTF-8), and the
+# order of matches (docs/design/globbing.md, #970).
+add_executable(test_glob test_glob.c ${SOS_ROOT}/src/shell/glob.c)
+target_include_directories(test_glob PRIVATE ${SOS_ROOT}/src)
+add_test(NAME glob COMMAND test_glob)
+
 # src/shell/pipe.c: the pipeline stages (grep, head, tail, wc, tee), the line's grammar after
 # the command, and the redirect.
 add_executable(test_pipe test_pipe.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
@@ -1598,7 +1604,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         target_link_libraries(fuzz_json PRIVATE lua_host)
     endif()
 endif()
-sos_fuzz(words ${SOS_ROOT}/src/shell/words.c)
+sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 if (EXISTS ${FATFS_DIR}/ffunicode.c)
     sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
