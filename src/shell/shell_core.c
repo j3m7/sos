@@ -1539,7 +1539,8 @@ static bool time_prefix(shell_t *sh, bool typed, words_t *w) {
         w->kind[0] != WORD_PLAIN || strcmp(w->v[0], "time") ||
         !(cmd_flags(sh, "time") & SHELL_PREFIX))
         return false;
-    memmove(w->v, w->v + 1, (size_t)w->n * sizeof(w->v[0]));   // v[n] (NULL) too
+    for (int i = 0; i < w->n; i++)    // v[n] (NULL) too
+        w->v[i] = w->v[i + 1];
     memmove(w->kind, w->kind + 1, (size_t)(w->n - 1));
     w->n--;
     return true;
