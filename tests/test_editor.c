@@ -1059,8 +1059,442 @@ TEST(clipboard_is_wiped_when_replaced) {
     CHECK(ed.clip == NULL && ed.clip_cap == 0);
 }
 
+// --- find and replace (#959) ---------------------------------------------------------------------
+
+// Ctrl-R, the search text, Enter, the replacement, Enter: the first question asked.
+static void replace(const char *what, const char *with) {
+    key(CTRL_KEY('R'));
+    while (ed.find_len)                     // drop the last search offered
+        key(0x7f);
+    keys(what);
+    keys("\r");
+    keys(with);
+    keys("\r");
+}
+
+#define CHECK_ASKING(from, to) CHECK(ed.replacing == EDITOR_REP_EACH && ed.selecting &&      \
+                                     ed.mark == (from) && ed.cursor == (to) &&             \
+                                     strstr(ed.msg, "replace? Y yes") != NULL)
+
+TEST(replace_asks_for_each_match) {
+    open_text("cat dog cat", 6, 40);
+    key(CTRL_KEY('R'));
+    keys("cat");
+    draw();
+    CHECK_LINE(5, "Replace: cat");
+    CHECK_EQ(t_col, 12);
+    keys("\rco");
+    draw();
+    CHECK_LINE(5, "With: co");
+    CHECK_EQ(t_col, 8);
+    keys("w\r");
+    CHECK_ASKING(0, 3);                     // the match highlighted, the cursor at its end
+    CHECK(!ed.modified);
+    keys("x");                              // any other key asks again, the text left alone
+    CHECK_ASKING(0, 3);
+    text_is("cat dog cat");
+    keys("y");
+    text_is("cow dog cat");
+    CHECK_ASKING(8, 11);
+    keys("Y");
+    text_is("cow dog cow");
+    CHECK(ed.replacing == EDITOR_REP_NONE && !ed.selecting);
+    CHECK_MSG("replaced 2");
+    CHECK_EQ(ed.cursor, 11);                // after the last replacement
+    CHECK(ed.modified);
+    editor_free(&ed);
+}
+
+TEST(replace_no_skips_and_ctrl_c_stops) {
+    open_text("a1 a2 a3 a4", 6, 40);
+    replace("a", "b");
+    keys("n");
+    CHECK_ASKING(3, 4);
+    keys("y");
+    CHECK_ASKING(6, 7);
+    keys("N");
+    key(CTRL_KEY('C'));
+    text_is("a1 b2 a3 a4");
+    CHECK(ed.replacing == EDITOR_REP_NONE && !ed.selecting);
+    CHECK_MSG("replaced 1, skipped 2");
+    CHECK_EQ(ed.cursor, 4);
+    // Stopped before any replacement: the cursor goes back where it was.
+    key(KEY_CTRL_END);
+    replace("a", "b");
+    CHECK_ASKING(0, 1);                     // from the end it wraps to the start
+    key(CTRL_KEY('G'));
+    CHECK_EQ(ed.cursor, 11);
+    CHECK_MSG("nothing replaced");
+    replace("a", "b");
+    key(CTRL_KEY('Q'));
+    CHECK(ed.replacing == EDITOR_REP_NONE);
+    text_is("a1 b2 a3 a4");
+    editor_free(&ed);
+}
+
+TEST(replace_prompts_cancel) {
+    open_text("abc", 6, 40);
+    int cancels[] = {CTRL_KEY('C'), CTRL_KEY('G'), CTRL_KEY('Q'), CTRL_KEY('R')};
+    for (int i = 0; i < 4; i++) {
+        key(CTRL_KEY('R'));                 // at "Replace:"
+        keys("b");
+        key(cancels[i]);
+        CHECK(ed.replacing == EDITOR_REP_NONE);
+        key(CTRL_KEY('R'));                 // at "With:"
+        while (ed.find_len)
+            key(0x7f);
+        keys("b\rx");
+        key(cancels[i]);
+        CHECK(ed.replacing == EDITOR_REP_NONE);
+    }
+    key(CTRL_KEY('R'));                     // Enter on an empty search cancels too
+    while (ed.find_len)
+        key(0x7f);
+    keys("\r");
+    CHECK(ed.replacing == EDITOR_REP_NONE);
+    keys("z");                              // and the keys after it edit as usual
+    text_is("zabc");
+    CHECK_EQ(ed.cursor, 1);
+    editor_free(&ed);
+}
+
+TEST(replace_offers_the_last_search) {
+    open_text("cat dog\nbird dog", 6, 40);
+    keys("\x06" "dog\r");                   // Ctrl-F dog
+    key(CTRL_KEY('R'));
+    draw();
+    CHECK_LINE(5, "Replace: dog");
+    keys("\rcow\r");
+    CHECK_ASKING(4, 7);                     // from the cursor, at the match Ctrl-F found
+    keys("ay");
+    text_is("cat cow\nbird cow");
+    CHECK_MSG("replaced 2");
+    keys("\x06\r");                         // and the replace's search is the last search now
+    CHECK(strcmp(ed.last_find, "dog") == 0);
+    editor_free(&ed);
+}
+
+TEST(replace_with_empty_longer_and_shorter_text) {
+    open_text("one, two, three", 6, 40);
+    replace(", ", "");                      // an empty replacement deletes the matches
+    keys("yy");
+    text_is("onetwothree");
+    CHECK_MSG("replaced 2");
+    key(KEY_CTRL_HOME);
+    replace("two", "TWO-AND-A-HALF");
+    keys("y");
+    text_is("oneTWO-AND-A-HALFthree");
+    CHECK_EQ(ed.cursor, 17);
+    key(KEY_CTRL_HOME);
+    replace("TWO-AND-A-HALF", "2");
+    keys("y");
+    text_is("one2three");
+    CHECK_EQ(ed.cursor, 4);
+    key(KEY_CTRL_HOME);
+    replace("zebra", "x");
+    CHECK(ed.replacing == EDITOR_REP_NONE);
+    CHECK_MSG("not found");
+    CHECK_EQ(ed.cursor, 0);
+    editor_free(&ed);
+}
+
+TEST(replace_wraps_around_once) {
+    open_text("ab ab ab", 6, 40);
+    key(KEY_RIGHT);
+    key(KEY_RIGHT);
+    key(KEY_RIGHT);                         // at the second "ab"
+    replace("ab", "XYZ");
+    CHECK_ASKING(3, 5);
+    keys("y");
+    CHECK_ASKING(7, 9);
+    keys("y");
+    CHECK_ASKING(0, 2);                     // around to the start
+    keys("y");
+    text_is("XYZ XYZ XYZ");                 // and it stops where it began, which moved by one
+    CHECK_MSG("replaced 3");
+    CHECK_EQ(ed.cursor, 3);
+    // A match the starting point is inside of is left: the replace begins after it and stops
+    // before it.
+    key(KEY_CTRL_HOME);
+    key(KEY_RIGHT);
+    replace("XYZ", "q");
+    keys("yy");
+    text_is("XYZ q q");
+    CHECK_MSG("replaced 2");
+    editor_free(&ed);
+}
+
+TEST(replace_adjacent_and_overlapping_matches) {
+    open_text("aaa", 6, 40);
+    replace("aa", "b");
+    keys("y");
+    text_is("ba");                          // the second "aa" overlapped the first: gone with it
+    CHECK_MSG("replaced 1");
+    editor_free(&ed);
+    open_text("aaaa", 6, 40);
+    replace("aa", "b");
+    keys("n");
+    CHECK_ASKING(2, 4);                     // after a skip, the search goes on past the match
+    keys("y");
+    text_is("aab");
+    editor_free(&ed);
+    open_text("abab", 6, 40);
+    replace("ab", "");
+    keys("yy");
+    text_is("");
+    CHECK_MSG("replaced 2");
+    editor_free(&ed);
+}
+
+TEST(replacement_containing_the_search_is_not_searched_again) {
+    open_text("a a", 6, 40);
+    key(KEY_END);
+    key(KEY_LEFT);                          // between the two
+    replace("a", "aa");
+    keys("y");
+    text_is("a aa");
+    CHECK_ASKING(0, 1);
+    keys("y");
+    text_is("aa aa");
+    CHECK(ed.replacing == EDITOR_REP_NONE);
+    CHECK_MSG("replaced 2");
+    editor_free(&ed);
+    open_text("x x x", 6, 40);
+    replace("x", "xx");
+    keys("a");
+    CHECK_MSG("replace all 3?");
+    keys("y");
+    text_is("xx xx xx");
+    CHECK_MSG("replaced 3");
+    editor_free(&ed);
+}
+
+TEST(replace_utf8_and_crlf) {
+    open_text("caf\xc3\xa9 na\xc3\xafve caf\xc3\xa9", 6, 40);
+    replace("\xc3\xa9", "e");
+    keys("yy");
+    text_is("cafe na\xc3\xafve cafe");
+    key(KEY_CTRL_HOME);
+    replace("cafe", "\xe2\x98\x95");        // a 3-byte character in place of 4 bytes
+    keys("a");
+    keys("y");
+    text_is("\xe2\x98\x95 na\xc3\xafve \xe2\x98\x95");
+    CHECK_EQ(ed.cursor, strlen("\xe2\x98\x95 na\xc3\xafve \xe2\x98\x95"));
+    editor_free(&ed);
+
+    open_text("a\r\nb\r\na\r\n", 6, 40);
+    CHECK(ed.crlf);
+    replace("a", "line");
+    keys("yy");
+    CHECK(!strcmp(saved(), "line\r\nb\r\nline\r\n"));
+    editor_free(&ed);
+}
+
+static void open_limited(const char *text, size_t limit) {
+    char *fill = editor_open(&ed, "t", strlen(text), limit);
+    memcpy(fill, text, strlen(text));
+    editor_opened(&ed);
+    t_reset(6, 60);
+    editor_resize(&ed, 6, 60);
+}
+
+TEST(replace_all_asks_once_more_and_counts_whats_left) {
+    open_text("x1 x2 x3 x4 x5", 6, 60);
+    replace("x", "y");
+    keys("yn");                             // one replaced, one skipped: three left
+    keys("a");
+    CHECK(ed.replacing == EDITOR_REP_ALL);
+    CHECK_MSG("replace all 3? It can't be undone. Y/N");
+    text_is("y1 x2 x3 x4 x5");
+    keys("n");                              // back to this match's question
+    CHECK_ASKING(6, 7);
+    keys("a");
+    key(CTRL_KEY('C'));                     // Ctrl-C too
+    CHECK_ASKING(6, 7);
+    keys("A");
+    keys("z");                              // other keys are ignored
+    CHECK(ed.replacing == EDITOR_REP_ALL);
+    keys("Y");
+    text_is("y1 x2 y3 y4 y5");
+    CHECK(ed.replacing == EDITOR_REP_NONE && !ed.selecting);
+    CHECK_MSG("replaced 4, skipped 1");
+    CHECK_EQ(ed.cursor, 13);
+    key(CTRL_KEY('Z'));                     // replace-all left nothing to undo
+    CHECK_MSG("nothing to undo");
+    text_is("y1 x2 y3 y4 y5");
+    editor_free(&ed);
+}
+
+// The prompts take whole characters only: at 63 bytes a 2-byte character is refused, lead byte
+// and all, so neither the search nor the replacement ends in a cut character.
+TEST(replace_prompts_keep_whole_characters) {
+    char text[128];
+    memset(text, 'a', 63);
+    strcpy(text + 63, "\xc3\xa9 end");
+    open_text(text, 6, 100);
+    key(CTRL_KEY('R'));
+    keys(text);                             // 63 a's, then é's two bytes refused, then " end"
+    CHECK_EQ(ed.find_len, 64);              // ... of which one space fits
+    CHECK(!memcmp(ed.find, text, 63) && ed.find[63] == ' ');
+    keys("\r");
+    char with[128];
+    memset(with, 'b', 63);
+    strcpy(with + 63, "\xc3\xa9");
+    keys(with);
+    CHECK_EQ(ed.find_len, 63);              // é doesn't fit after 63 b's
+    keys("\r");
+    CHECK_MSG("not found");                 // "aaa... " isn't in the text: nothing changed
+    text_is(text);
+    // At 62 it fits, and the replacement is whole.
+    key(KEY_CTRL_HOME);
+    key(CTRL_KEY('R'));
+    while (ed.find_len)
+        key(0x7f);
+    keys("a\xc3\xa9");
+    keys("\r");
+    keys(with + 1);                         // 62 b's and é: 64 bytes
+    CHECK_EQ(ed.find_len, 64);
+    keys("\ry");
+    char want[256];
+    memset(want, 'a', 62);
+    memcpy(want + 62, with + 1, 64);
+    strcpy(want + 126, " end");
+    text_is(want);
+    // A byte of a character with no start before it isn't taken either.
+    key(CTRL_KEY('R'));
+    while (ed.find_len)
+        key(0x7f);
+    keys("\xa9x");
+    CHECK(!strcmp(ed.find, "x"));
+    key(CTRL_KEY('C'));
+    editor_free(&ed);
+}
+
+// Replace-all across the wrap with a length change: the place it stops at moves with the
+// replacements before it, so every match comes once. From the start and from the end of the text.
+TEST(replace_all_across_the_wrap_and_from_either_end) {
+    open_text("ab ab ab ab", 6, 40);
+    key(KEY_RIGHT);
+    key(KEY_RIGHT);
+    key(KEY_RIGHT);
+    key(KEY_RIGHT);                         // inside the second "ab": it is left
+    replace("ab", "XYZW");
+    keys("a");
+    CHECK_MSG("replace all 3?");            // the third and the fourth, then the first
+    keys("y");
+    text_is("XYZW ab XYZW XYZW");
+    CHECK_MSG("replaced 3");
+    editor_free(&ed);
+    open_text("ab ab ab", 6, 40);
+    replace("ab", "");                      // from 0: no wrap needed
+    keys("ay");
+    text_is("  ");
+    CHECK_MSG("replaced 3");
+    CHECK_EQ(ed.cursor, 2);
+    editor_free(&ed);
+    open_text("ab ab ab", 6, 40);
+    key(KEY_CTRL_END);
+    replace("ab", "abab");                  // from the end: all of them after the wrap
+    keys("a");
+    CHECK_MSG("replace all 3?");
+    keys("y");
+    text_is("abab abab abab");
+    CHECK_MSG("replaced 3");
+    CHECK_EQ(ed.cursor, 14);
+    editor_free(&ed);
+}
+
+TEST(replace_all_over_the_limit_is_refused_whole) {
+    open_limited("aaaa", 8);                // a -> bb: 4 more, room for exactly 4
+    replace("a", "bb");
+    keys("ay");
+    text_is("bbbbbbbb");
+    CHECK_MSG("replaced 4");
+    editor_free(&ed);
+
+    open_limited("aaaa", 7);                // one byte short: nothing replaced
+    replace("a", "bb");
+    keys("y");                              // the first fits
+    keys("a");
+    CHECK(ed.replacing == EDITOR_REP_NONE);
+    CHECK(!strcmp(ed.msg, "can't replace all 3: no room past 7 bytes (replaced 1)"));
+    text_is("bbaaa");
+    editor_free(&ed);
+
+    open_limited("aaaa", 6);                // one at a time, until one doesn't fit
+    replace("a", "bb");
+    keys("yy");
+    text_is("bbbbaa");
+    keys("y");
+    CHECK(ed.replacing == EDITOR_REP_NONE && !ed.selecting);
+    CHECK(!strcmp(ed.msg, "can't replace: no room past 6 bytes (replaced 2)"));
+    text_is("bbbbaa");
+    CHECK_EQ(ed.cursor, 4);
+    key(CTRL_KEY('Z'));                     // the last one that was made is still undoable
+    text_is("bbaaa");
+    editor_free(&ed);
+}
+
+TEST(undo_and_redo_a_replacement) {
+    open_text("red, red, red", 6, 40);
+    replace("red", "green");
+    keys("yy");
+    key(CTRL_KEY('C'));
+    text_is("green, green, red");
+    key(CTRL_KEY('Z'));                     // only the last replacement
+    text_is("green, red, red");
+    CHECK_MSG("undid the replacement");
+    CHECK_EQ(ed.cursor, 10);
+    key(CTRL_KEY('Z'));
+    text_is("green, green, red");
+    CHECK_MSG("replaced again");
+    CHECK_EQ(ed.cursor, 12);
+    keys("!");                              // an edit loses it, as for a cut
+    key(CTRL_KEY('Z'));
+    CHECK_MSG("nothing to undo");
+    editor_free(&ed);
+    // An empty replacement undone puts the match back.
+    open_text("x-y", 6, 40);
+    replace("-", "");
+    keys("y");
+    text_is("xy");
+    key(CTRL_KEY('Z'));
+    text_is("x-y");
+    editor_free(&ed);
+}
+
+// Like undo_that_no_longer_fits_is_refused_whole: through keys the room is always there, so the
+// guard is checked by hand.
+TEST(undo_of_a_replacement_that_no_longer_fits_is_refused_whole) {
+    open_limited("abcd", 4);
+    replace("abc", "x");
+    keys("y");
+    text_is("xd");
+    strcpy(ed.undo_old, "abcdef");          // as if more had to go back than there is room for
+    key(CTRL_KEY('Z'));
+    CHECK_MSG("can't undo the replacement: 5 bytes more doesn't fit the editor's 4 bytes");
+    text_is("xd");
+    CHECK(ed.undo_kind == EDITOR_UNDO_REPLACE && !ed.undo_done);
+    editor_free(&ed);
+}
+
 TEST_MAIN(
     RUN(clipboard_is_wiped_when_replaced);
+    RUN(replace_asks_for_each_match);
+    RUN(replace_no_skips_and_ctrl_c_stops);
+    RUN(replace_prompts_cancel);
+    RUN(replace_offers_the_last_search);
+    RUN(replace_with_empty_longer_and_shorter_text);
+    RUN(replace_wraps_around_once);
+    RUN(replace_adjacent_and_overlapping_matches);
+    RUN(replacement_containing_the_search_is_not_searched_again);
+    RUN(replace_utf8_and_crlf);
+    RUN(replace_all_asks_once_more_and_counts_whats_left);
+    RUN(replace_prompts_keep_whole_characters);
+    RUN(replace_all_across_the_wrap_and_from_either_end);
+    RUN(replace_all_over_the_limit_is_refused_whole);
+    RUN(undo_and_redo_a_replacement);
+    RUN(undo_of_a_replacement_that_no_longer_fits_is_refused_whole);
     RUN(shift_selects_both_ways_and_copies);
     RUN(mark_selects_with_plain_movement);
     RUN(cut_a_line_or_a_selection_and_paste);

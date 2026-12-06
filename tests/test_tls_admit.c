@@ -183,6 +183,18 @@ TEST(the_roots_file_counts_at_setup) {
     CHECK(why && strstr(why, "not enough free memory for a TLS connection"));
 }
 
+// The context and the built-in roots are allocated first and may come out of the largest block,
+// so the file needs its margin in that block too: a block just the file's size is refused up
+// front, not left to fail as "out of memory" after DNS and connect (#916).
+TEST(the_roots_file_and_its_margin_share_the_largest_block) {
+    size_t big = 60 * 1024, need = big + TLS_SETUP_MARGIN;
+    const char *why = tls_admit_setup(0, false, big, PLENTY, big + 1024);   // the issue's case
+    CHECK(why && !strcmp(why, TLS_NO_BLOCK));
+    why = tls_admit_setup(0, false, big, PLENTY, need - 1);
+    CHECK(why && !strcmp(why, TLS_NO_BLOCK));
+    CHECK(tls_admit_setup(0, false, big, PLENTY, need) == NULL);
+}
+
 // What counts as still opening (#763): a TLS connection before it is ready, up to its deadline.
 // Past it (a stopped job doesn't poll its connection, so it isn't failed yet) it no longer holds
 // the heap's reserve up; nor does a plain connection, or one that is ready.
@@ -211,6 +223,7 @@ TEST(only_memory_refusals_count_as_memory) {
 
 TEST_MAIN(
     RUN(the_roots_file_counts_at_setup);
+    RUN(the_roots_file_and_its_margin_share_the_largest_block);
     RUN(holes_refuse_what_the_total_admits);
     RUN(a_piece_that_fits_either_block_but_not_both_is_refused);
     RUN(plain_connections_need_their_ring_only);

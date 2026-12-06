@@ -1,8 +1,10 @@
 # Globbing: design note
 
-Status (2026-12-05): design only, nothing built. Issue #970. The user made the decisions in §8
+Status (2026-12-05): phase 1 is built (#1020: the split's marks, the matcher, the `words_t`
+capacity), and so is the multi-file change it waits on (#986, PR #1026). Phase 2 (the expander and
+its wiring) is planned in §7.1 and not started. Issue #970. The user made the decisions in §8
 on 2026-12-04 and 2026-12-05; every rule below that depends on one is marked with its number.
-Three points are still open (§9) and marked **pending** where they apply.
+One point is open (§9).
 
 Goal: `cat /sys/log/*.log`, `rm *.tmp`, `sha256sum backup/*` and so on. The shell expands `*` and
 `?` in a word into the names on the SD card that match. Today a word is only text
@@ -59,13 +61,28 @@ expanded only where a path is expected:
     phase 2 (§8, 7). Their one- and two-path forms already run, so a wildcard given to them
     earlier would act on whatever one or two names matched: `rm x*` with one match deletes it,
     and `cp *.bak` with exactly two matches copies one over the other.
-  - **pending (§9, D1):** `gzip` and `gunzip` delete each input once it is written, unless `-k`
-    (`src/files/gzip.c`). Phase 2, or with the commands of #987.
-  - **pending (§9, D2):** what `tar`'s archive word does when it matches several names.
+  - `gzip` and `gunzip` get `SHELL_GLOB` in #987 too, with `rm`, `cp`, `mv` and `mkdir`
+    (§8, 10): they delete each input once it is written, unless `-k` (`src/files/gzip.c`), so
+    `gzip *` replaces every file. `zcat` only reads and is in phase 2's set.
+  - `zcat` takes one file (`usage: zcat <file>`). A pattern with several matches gives it
+    several words, and it prints its usage and fails, as `cd`, `edit` and `more` do
+    (`path_args()` refuses the extra words).
 - `grep`'s text word is never expanded. `fileform.c` already finds it (`grep_options()`); that
   function becomes public so the expander can skip that word.
-- The path of `| tee [-a] <path>` and of `> <path>` / `>> <path>`. These must expand to exactly
-  one name; otherwise the line fails with `ambiguous redirect: <pattern>`.
+- **Words that name one file** expand like any path word, but must come out as exactly one
+  name. A pattern with several matches there refuses the line before anything runs; a pattern
+  with one match gives that name; one with none is passed on as typed (§3.4). The words are:
+  - the path of `| tee [-a] <path>` and of `> <path>` / `>> <path>`:
+    `ambiguous redirect: <pattern>`;
+  - `tar`'s archive word, the word after a mode word that has `f` (`tar xf *.tar`,
+    `tar czf b*.tar.gz dir`): `ambiguous archive: <pattern>` (§8, 11). An archive being
+    created usually doesn't exist yet, so its pattern matches nothing and reaches `tar` as typed,
+    which refuses it as an invalid name;
+  - from #987, the destination of `cp` and `mv`, their last word: `ambiguous destination:
+    <pattern>` (§8, 12). Without it, `cp *.txt` with two matches copies one over the other, and
+    `mv *` moves everything into the last directory. A pattern earlier on the line can have any
+    number of matches, and `cp a* d` with `d` typed is unaffected.
+  - **open (§9):** `tar`'s `-C <dir>`.
 - Never the command name or a stage name, never a word starting with `-` (an option), and never
   a pattern in a filter stage's own words (`| grep a*` is text).
 
@@ -194,6 +211,11 @@ line's job context, a new `shell_ctx_t.glob` field. That means:
 So any pointer a command keeps into its `argv` lasts as long as it does today, for typed words
 and expanded ones alike.
 
+Which words name one file is the expander's own table, next to its `grep` text-word rule
+(§3.1): the redirect and `tee` paths from the operators, `tar`'s second word when its first has
+an `f`, and (#987) the last word of `cp` and `mv`. Each entry carries the word for its message.
+The expander checks the count when it has a pattern's matches, before it builds the new array.
+
 ### 4.5 Blocking
 
 Expansion runs synchronously, inside the handling of the line, like Tab's directory read. It is
@@ -211,8 +233,8 @@ This is the interface #986 and #987 build on:
   and needs no change to accept expanded words: only to take several paths.
 - `argc` can reach `GLOB_WORDS_MAX` (256) after expansion, and the line's words up to
   `GLOB_WORDS_MAX` in all, operators included. Nothing below the shell may assume
-  `SHELL_WORDS_MAX`; `fileform_rewrite()`'s `w->n + 2 > SHELL_WORDS_MAX` becomes a test against
-  the array's capacity.
+  `SHELL_WORDS_MAX`. `fileform_rewrite()` already tests against the array's capacity
+  (`w->n + 3 > w->cap`, since #986).
 - Operators stay where they were: an expansion only replaces a plain word with plain words. The
   stage and redirect parsing (`pipe.c`) sees the same shape of line.
 - Every `argv` word lives until the line's job ends (§4.4), so a job that steps through its
@@ -274,14 +296,47 @@ background jobs. No board-wide cap is planned.
    350 lines. Needs a board run (dev-1) for timing on a large directory (§4.5). It lands after
    #879 (a line refused at its start must count as failed: a line refused at a glob limit
    takes that path) and #884 (names cut at 256 bytes: expanded names go through the same
-   output).
+   output). Both are closed. §7.1 has the plan.
+
+### 7.1 Phase 2 plan
+
+Phase 2 wires everything in §3.1 except the commands left to #987: the expander (§4.3), the
+helper at the three places a line runs, `shell_ctx_t.glob` (§4.4), the one-name words (§4.4's
+end), `SHELL_GLOB` on phase 2's set (`zcat` included), the docs of §5 and a smoke case. Host tests,
+beyond the matcher's from phase 1:
+
+- **Expansion comes before the file-form rewrite.** The test runs `grep x *.log | wc` and
+  `head 1 *.log` through the real line runner on a FatFs RAM image (as `test_tail_fatfs.c`
+  does), with `a.log` and `b.log`, and checks both files' markers in the output (`a.log:`,
+  `==> b.log <==`). Reversed, the rewrite would move `*.log` into `cat-files`, which has no
+  `SHELL_GLOB`, and the output would be `*.log`'s missing-file error. A second case gives a line
+  that expands past `SHELL_WORDS_MAX` words (40 matches) to a filter, and checks it still
+  rewrites: the rewrite tests the expanded array's `cap`, not the typed limit.
+- **The one-name words:** `> o*` and `| tee o*` with two matches refuse the line
+  (`ambiguous redirect: o*`), and with one match write to it. `tar xf *.tar` with two archives
+  refuses (`ambiguous archive: *.tar`) and with one extracts it. `tar tf *.tar` with none
+  reaches `tar` as typed. Each refusal starts nothing and counts as a failed line (#879), so a
+  script stops on it.
+- The rest from §3: `./` in front of `-r`, `-` and an all-digit match (§3.3); a pattern with no
+  match in the middle of a line (§3.4); the mixed-quote refusal; each limit's refusal and the
+  out-of-memory path; `grep`'s text word and option words left alone; a backgrounded line
+  keeping its expanded `argv` (§4.4).
+
+The board run (dev-1, Release image) times one full `GLOB_SCAN_MAX` scan of a 1,024-entry
+directory (§4.5; over 0.5 s lowers the limit, §8, 9), and runs the smoke case.
+
+#987 adds `SHELL_GLOB` to `rm`, `cp`, `mv`, `mkdir`, `gzip` and `gunzip`, the destination entry
+in the one-name table, and its tests: `cp *.txt` and `mv *` with several matches refuse
+(`ambiguous destination`), `cp a* d` runs, and `cp x* d*` with one match each runs. `rm *`
+doesn't ask (§8, 12).
 
 About two days in all. The order across the related changes (§8, 6):
 1. [exfat-only.md](exfat-only.md) phase 1: refuse FAT32 cards at mount;
 2. multi-file `cat`, `ls` and the filters' file forms (#986); globbing phase 1 can be built
    alongside, since nothing uses it yet;
 3. globbing phase 2 (#970);
-4. multi-file `rm`, `mkdir`, `cp` and `mv`, with their `SHELL_GLOB` (#987).
+4. multi-file `rm`, `mkdir`, `cp` and `mv`, with their `SHELL_GLOB`, and `SHELL_GLOB` for `gzip`
+   and `gunzip` (#987).
 
 exfat-only.md's phase 2 (deleting the FAT32 code) can come anywhere after step 1. (Both
 exfat-only.md phases are done: #973, then #981 and #984.) Step 2 gives
@@ -310,14 +365,20 @@ Added 2026-12-05 (the user, #970's comments):
 9. **The scan limit stays at 1,024 entries; the board timing decides.** Over 0.5 s for a full
    scan on dev-1, it is lowered before phase 2 merges (§4.5, §6).
 
-## 9. Pending (sent to the user, 2026-12-05)
+Added 2026-12-05 (the user, on #970 and #987; §9's earlier questions D1-D3):
 
-- **D1:** do `gzip` and `gunzip` get `SHELL_GLOB` in phase 2, or with #987's commands? Both
-  delete their inputs once written (unless `-k`), so `gzip *` replaces every file. `zcat` only
-  reads and stays in phase 2.
-- **D2:** `tar`'s archive word (`tar cf b*.tar dir`, `tar xf *.tar`) matching several names:
-  refuse unless it matches exactly one, like `>` and `tee` (§3.1); never expand it, like
-  `grep`'s text word; or expand it as any path word.
-- **D3 (#987):** a `cp` or `mv` destination that comes out of a pattern with several matches
-  (`cp *.txt` with two matches copies one over the other; `mv *` moves everything into the last
-  directory): refuse the line, or let it run as POSIX does.
+10. **`gzip` and `gunzip` get `SHELL_GLOB` in #987**, with `rm`, `cp`, `mv` and `mkdir`, since
+    they delete their inputs. `zcat` gets it in phase 2 (§3.1).
+11. **`tar`'s archive word must match exactly one name**, otherwise the line is refused:
+    `ambiguous archive: <pattern>` (§3.1).
+12. **A `cp` or `mv` destination that came from a pattern with more than one match refuses the
+    line; a pattern with exactly one match is allowed** (#987, §3.1). `rm` doesn't ask before
+    deleting many matches.
+
+## 9. Open
+
+- **`tar`'s `-C <dir>`** with a pattern that has several matches. `tar xf a.tar -C d*` then
+  gets an extra word and prints its usage, which is safe. But `tar cf a.tar -C d* x` takes the
+  first match as the directory and puts the others into the archive as members, with no
+  message. Proposed: make it a one-name word too (`ambiguous directory: <pattern>`), like the
+  archive word. Not yet put to the user.

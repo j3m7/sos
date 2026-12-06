@@ -3,13 +3,12 @@
 ## Editor
 
 `edit <file>` opens a file of up to 128 KB (less while memory is short) in a full-screen editor,
-on the console or over SSH
-(a VT100/xterm-compatible terminal; it uses the alternate screen, so the shell's output is back
-afterwards). Ctrl-S saves, Ctrl-Q quits (twice with unsaved changes), Ctrl-F finds, Ctrl-L
-redraws and asks the terminal for its size again. Over SSH the screen follows the window when it
-is resized (`edit` and `more` ask the size again once a burst of window changes stops); the
-console has no such signal, so there resize and press Ctrl-L. UTF-8 is fine, wide characters take two
-columns, and CRLF line ends are kept.
+on the console or over SSH (a VT100/xterm-compatible terminal; it uses the alternate screen, so
+the shell's output is back afterwards). Ctrl-S saves, Ctrl-Q quits (twice with unsaved changes),
+Ctrl-F finds, Ctrl-R replaces, Ctrl-L redraws and asks the terminal for its size again. Over SSH
+the screen follows the window when it is resized (`edit` and `more` ask the size again once a
+burst of window changes stops); the console has no such signal, so there resize and press
+Ctrl-L. UTF-8 is fine, wide characters take two columns, and CRLF line ends are kept.
 
 - **Select, copy, cut, paste** (#748, nano's keys): Shift+arrows (and Shift+Home/End,
   Shift+PgUp/PgDn, Shift+Ctrl-Left/Right) select from the cursor, shown in reverse video; a
@@ -19,10 +18,18 @@ columns, and CRLF line ends are kept.
   clipboard holds up to 32 KB (taken at the first copy, leaving the heap's reserve, and freed
   when the editor closes); a paste that doesn't fit is refused whole. A selection never splits
   a character: both ends move by character, as the cursor does.
-- **Undo** (#749): Ctrl-Z undoes the last cut or paste and a second Ctrl-Z redoes it. One step
-  only, kept until the next edit or copy (the cut's text is the clipboard's, so a copy ends
-  it). In the editor Ctrl-Z is its key: the shell's job control doesn't see it (a full-screen
-  program isn't stopped by Ctrl-Z).
+- **Find and replace** (#959): Ctrl-R asks for the text to find (the last search offered,
+  Enter keeps it) and the text to put in its place (empty deletes the matches). Each match from
+  the cursor on is highlighted with a question on the message line: Y replaces it, N skips it,
+  A replaces it and all that are left (after one more Y/N, since replace-all can't be undone),
+  Ctrl-C stops. It runs to the end of the text, then from the start to where it began, once;
+  what it put in is never searched again. Replace-all is checked against the file's room first
+  and refused whole if it wouldn't fit; a single replacement that doesn't fit ends the replace.
+  The status line says how many were replaced and skipped.
+- **Undo** (#749): Ctrl-Z undoes the last cut, paste or single replacement and a second Ctrl-Z
+  redoes it. One step only, kept until the next edit or copy (the cut's text is the clipboard's,
+  so a copy ends it). In the editor Ctrl-Z is its key: the shell's job control doesn't see it (a
+  full-screen program isn't stopped by Ctrl-Z).
 - **Keys:** the terminal's Shift+movement codes (xterm `ESC [ 1 ; 2 C` and the like, rxvt
   `ESC [ c`) are decoded as `KEY_SHIFT_*` (shell/keys.h); the shell's line editor and the pager
   take them as the plain key (`keys_unshift()`), so Shift+Up still recalls history.

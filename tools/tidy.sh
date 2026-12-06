@@ -12,8 +12,11 @@
 # toolchain's headers, for every firmware source, those the host tests also build included (they
 # have firmware-only #if branches and 32-bit integers the host build doesn't see); and
 # build-tidy/, the debug preset with the burn image, the test commands, the TLS profile and the
-# directory tables (SOS_FEATURE_DIRTABLE, off by default) on, for the sources only those build. Each is configured here if it doesn't exist yet; the
-# firmware ones also need one build for their generated files.
+# directory tables (SOS_FEATURE_DIRTABLE, off by default) on, for the sources only those options
+# build. Each is configured here if it doesn't exist yet, and configured again if a CMakeLists.txt
+# or cmake/ file changed since (#1025: a worktree older than a new configure-time header,
+# sos_bundle_hashes.h, failed tidy with "file not found"); the firmware ones also need one build
+# for their generated files.
 #
 # Exits 1 if there are findings, 2 if clang-tidy couldn't do its job (not installed, crashed, a
 # toolchain missing): its errors are shown, and "no findings" is never said then.
@@ -27,16 +30,33 @@ command -v clang-tidy >/dev/null || { echo "tidy: clang-tidy isn't installed" >&
 command -v arm-none-eabi-gcc >/dev/null ||
     { echo "tidy: arm-none-eabi-gcc isn't installed (the firmware's headers)" >&2; exit 2; }
 
-[[ -f build-tests/compile_commands.json ]] ||
-    cmake -S tests -B build-tests -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null
-if [[ ! -f build/compile_commands.json ]]; then
+# An existing build directory: Ninja's own build.ninja target runs cmake again only when one of
+# the files configure read (every CMakeLists.txt, cmake/*.cmake, the presets) is newer, and does
+# nothing otherwise. A directory made with another generator is left to its own owner (just test).
+reconfigure() {      # reconfigure <dir>
+    [[ ! -f $1/build.ninja ]] || cmake --build "$1" --target build.ninja >/dev/null ||
+        { echo "tidy: configuring $1 again failed (its errors above)" >&2; exit 2; }
+}
+
+if [[ -f build-tests/compile_commands.json ]]; then
+    reconfigure build-tests
+else
+    # Ninja, as `just test` makes it: with another generator its next run starts over.
+    cmake -G Ninja -S tests -B build-tests -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null
+fi
+if [[ -f build/compile_commands.json ]]; then
+    reconfigure build
+else
     cmake --preset debug >/dev/null
 fi
 [[ -f build/generated/sos_version.c ]] || cmake --build build >/dev/null
 # The option-gated sources (CMakeLists.txt: SOS_BURN_IMAGE, SOS_TEST_COMMANDS, SOS_TLS_PROFILE,
-# SOS_FEATURE_DIRTABLE). A build-tidy/ configured before DIRTABLE was added lacks its sources:
-# delete it once (it is made again here).
-if [[ ! -f build-tidy/compile_commands.json ]]; then
+# SOS_FEATURE_DIRTABLE). A build-tidy/ configured before DIRTABLE was added is configured again
+# with it.
+if [[ -f build-tidy/compile_commands.json ]] &&
+        grep -q '^SOS_FEATURE_DIRTABLE:BOOL=ON' build-tidy/CMakeCache.txt; then
+    reconfigure build-tidy
+else
     cmake --preset debug -B build-tidy -DSOS_BURN_IMAGE=ON -DSOS_TEST_COMMANDS=ON \
         -DSOS_TLS_PROFILE=ON -DSOS_FEATURE_DIRTABLE=ON -DSOS_SIGN_KEY=none >/dev/null 2>&1
 fi
