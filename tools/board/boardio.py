@@ -21,17 +21,18 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 
 def boards():
     """This machine's boards.conf (tools/board/boards.sh reads it; docs/development.md, "Boards
-    and board slots"): a list of dicts with serial, name, shared, development and min_image.
-    Empty with no file. Raises RuntimeError on a mistake in the file."""
+    and board slots"): a list of dicts with serial, name, shared, development, min_image and
+    host (its SSH address, "" when not given). Empty with no file. Raises RuntimeError on a
+    mistake in the file."""
     p = subprocess.run([os.path.join(_HERE, "boards.sh"), "list"], capture_output=True,
                        text=True)
     if p.returncode != 0:
         raise RuntimeError(p.stderr.strip() or "boards.sh list failed")
     out = []
     for line in p.stdout.splitlines():
-        serial, name, shared, dev, min_image = line.split("\t")
+        serial, name, shared, dev, min_image, host = line.split("\t")
         out.append({"serial": serial, "name": name, "shared": shared == "yes",
-                    "development": dev == "yes", "min_image": min_image})
+                    "development": dev == "yes", "min_image": min_image, "host": host})
     return out
 
 
@@ -49,7 +50,7 @@ def pick_board(name=None):
                 return b, None
         if not listed:
             return {"serial": None, "name": name, "shared": False, "development": False,
-                    "min_image": ""}, None
+                    "min_image": "", "host": ""}, None
         return None, f"no board {name!r} in boards.conf"
     shared = [b for b in listed if b["shared"]]
     if len(shared) == 1:
@@ -59,6 +60,54 @@ def pick_board(name=None):
     if not listed:
         return None, None
     return None, "boards.conf lists several boards: name one with --board"
+
+
+DEFAULT_HOST = "sos"
+
+
+def board_host(board, host=None, guess=True):
+    """The SSH address a script uses for `board`: its `host` in boards.conf, or `host` (--host)
+    when the file gives none. Returns (address, None) or (None, why not):
+    - --host differing from the board's own host is refused, not followed: the slot check is
+      made for the board named, so the commands must go to that board too;
+    - with no host either way, DEFAULT_HOST ("sos") when `guess` (pick_target(): boards.conf lists
+      at most one board, or this is its one shared board); otherwise refused, since guessing
+      could send one board's run to another."""
+    own = (board or {}).get("host") or ""
+    name = (board or {}).get("name") or "the board"
+    if host and own and host != own:
+        return None, (f"--host {host}, but boards.conf gives {name} host = {own}: drop --host, "
+                      f"or name the board that is {host} with --board")
+    if host or own:
+        return host or own, None
+    if not guess:
+        return None, (f"no SSH address for {name}: add `host = <address>` to its section in "
+                      "boards.conf, or pass --host")
+    return DEFAULT_HOST, None
+
+
+def pick_target(name=None, host=None):
+    """pick_board() and board_host() together, for a script's --board and --host: returns
+    (board dict, address, None) or (None, None, why not). With no boards.conf the board is a
+    stand-in named "the board" and the address --host, else DEFAULT_HOST. A board without `host`
+    gets DEFAULT_HOST only when the file lists one board or it is the file's one shared board
+    (the board scripts' default before `host` existed); any other needs its `host` or --host."""
+    board, why = pick_board(name)
+    if why:
+        return None, None, why
+    try:
+        listed = boards()
+    except RuntimeError as e:
+        return None, None, str(e)
+    shared = [b for b in listed if b["shared"]]
+    guess = len(listed) <= 1 or (board is not None and len(shared) == 1 and
+                                 shared[0]["serial"] == board["serial"])
+    board = board or {"serial": None, "name": "the board", "shared": False,
+                      "development": False, "min_image": "", "host": ""}
+    address, why = board_host(board, host, guess)
+    if why:
+        return None, None, why
+    return board, address, None
 
 
 def console_port(board):
