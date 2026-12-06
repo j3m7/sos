@@ -23,6 +23,10 @@ void man_tab_topics(shell_t *sh, shell_value_fn fn, void *arg);
 // as it is read: f_write(). Weak, so a host test can make it fail partway through an archive.
 FRESULT man_kept_write(FIL *f, const void *buf, UINT n, UINT *wrote);
 
+// Reads a chunk of the archive, in both passes: f_read(). Weak, so a host test can make a read
+// fail.
+FRESULT man_src_read(FIL *f, void *buf, UINT n, UINT *got);
+
 // The SHA-256 (32 bytes) a download must have: man/pages.tar.gz at the firmware's own commit,
 // embedded at build time (cmake/bundle_hashes.cmake, #991). Weak, so a host test can serve
 // archives of its own.

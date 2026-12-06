@@ -82,6 +82,7 @@
 #define MAN_ARCHIVE_MAX (256u * 1024)
 #define MAN_PAGE_MAX    (64u * 1024)            // one page (the longest, mail.txt, is 13.6 KB)
 #define MAN_INFLATED_MAX (1024u * 1024)         // the tar inflated (~270 KB today): no zip bomb
+#define MAN_SKIPS_SHOWN 8               // refused entries named; the rest are counted
 #define MAN_STEP_US     20000           // most of a main-loop pass the install job takes
 #define MAN_KEEP_MAX    192             // pages an archive may have (74 today)
 #define MAN_GONE_TEXT   160             // the names `removed N old pages:` lists
@@ -301,6 +302,10 @@ static void write_text(shell_t *sh, install_job_t *j, const uint8_t *s, size_t n
 
 __attribute__((weak)) FRESULT man_kept_write(FIL *f, const void *buf, UINT n, UINT *wrote) {
     return f_write(f, buf, n, wrote);
+}
+
+__attribute__((weak)) FRESULT man_src_read(FIL *f, void *buf, UINT n, UINT *got) {
+    return f_read(f, buf, n, got);
 }
 
 // Open the stage of MAN_KEPT. For --from, a failure only means nothing is kept (the pages come
@@ -588,6 +593,10 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
         finish_page(sh, j);
     else
         drop_page(j);                       // cut short: the pages before it stay whole
+    if (!ok && j->phase == PHASE_WRITE && j->pages)     // a card error, a re-read gone bad, Ctrl-C
+        shell_eprintf(sh, "man install: %u page%s installed before it stopped; the others are the "
+                          "old ones ('man install' again installs them all)\n", j->pages,
+                      j->pages == 1 ? "" : "s");
 #if SOS_HAVE_HTTP
     http_close(j->req);
     j->req = NULL;
@@ -672,7 +681,8 @@ static const char *page_entry(const unpack_t *u, const tar_entry_t *e, char *top
 // An entry skipped, its name as the archive gives it (filtered for the terminal, cut short), or
 // where it starts when the parser couldn't take its name.
 static void skip(shell_t *sh, install_job_t *j, const tar_entry_t *e, const char *why) {
-    j->skipped++;
+    if (++j->skipped > MAN_SKIPS_SHOWN)
+        return;                             // counted: pass_end() says how many more
     if (!e->name[0]) {
         shell_eprintf(sh, "man install: the entry at byte %llu: %s\n",
                       (unsigned long long)e->offset, why);
@@ -758,7 +768,7 @@ static int refill(shell_t *sh, install_job_t *j) {
         return 0;
     }
     UINT br = 0;
-    FRESULT fr = f_read(&j->src, j->buf, sizeof(j->buf), &br);
+    FRESULT fr = man_src_read(&j->src, j->buf, sizeof(j->buf), &br);
     if (fr != FR_OK) {
         shell_eprintf(sh, "man install: %s: %s\n", archive_name(j), files_error(fr));
         shell_job_failed(sh);
@@ -790,6 +800,9 @@ static bool pass_end(shell_t *sh, install_job_t *j) {
     if (j->phase == PHASE_WRITE)
         return install_end(sh, j, !j->failed);
     if (j->skipped) {
+        if (j->skipped > MAN_SKIPS_SHOWN)
+            shell_eprintf(sh, "man install: ... and %u more refused\n",
+                          j->skipped - MAN_SKIPS_SHOWN);
         shell_eprintf(sh, "man install: %s: %u entr%s refused: nothing installed\n",
                       archive_name(j), j->skipped, j->skipped == 1 ? "y" : "ies");
         shell_job_failed(sh);
@@ -938,6 +951,17 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
         return;
     }
     j->src_open = true;
+    // The cap a download has, for the same reason: gzip may be endless zeros or empty members,
+    // which inflate to nothing and would stream into the stage of MAN_KEPT for as long as it
+    // lasts.
+    if (f_size(&j->src) > MAN_ARCHIVE_MAX) {
+        shell_eprintf(sh, "man install: %s: over %u KB: not a page archive: nothing installed\n",
+                      j->src_path, MAN_ARCHIVE_MAX / 1024);
+        shell_job_failed(sh);
+        f_close(&j->src);
+        job_free(j);
+        return;
+    }
     if (!unpack_begin(sh, j)) {
         f_close(&j->src);
         job_free(j);

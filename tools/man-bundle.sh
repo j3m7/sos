@@ -50,6 +50,23 @@ for f in man/*.txt; do
 done
 n=${#names[@]}
 
+# `man install` tells pages apart by a 32-bit FNV-1a hash of the topic (topic_hash() in
+# src/man/man.c): two topics with one hash would make every install refuse the second as a copy.
+if ((n)) && ! python3 -I -c '
+import sys
+seen = {}
+for name in sys.argv[1:]:
+    t = name[:-4]
+    h = 2166136261
+    for c in t.encode():
+        h = ((h ^ c) * 16777619) & 0xFFFFFFFF
+    if h in seen:
+        sys.exit(f"man/{seen[h]}.txt and man/{t}.txt have the same topic hash: rename one")
+    seen[h] = t
+' "${names[@]}"; then
+    status=1
+fi
+
 # The tar, the same bytes for the same pages (the names are already in byte order).
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0644 --format=ustar \
     -cf "$tmp/pages.tar" -C man "${names[@]}"

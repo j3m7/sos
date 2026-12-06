@@ -220,6 +220,18 @@ FRESULT man_kept_write(FIL *f, const void *buf, UINT n, UINT *wrote) {
     return f_write(f, buf, n, wrote);
 }
 
+// The archive's reads (man.c's weak man_src_read()): once the write pass has started ("pages
+// checked" said), the src_reads_ok'th read and later fail (-1: none fail).
+static int src_reads_ok = -1, src_reads;
+
+FRESULT man_src_read(FIL *f, void *buf, UINT n, UINT *got) {
+    if (src_reads_ok >= 0 && strstr(out, "pages checked") && src_reads++ >= src_reads_ok) {
+        *got = 0;
+        return FR_DISK_ERR;
+    }
+    return f_read(f, buf, n, got);
+}
+
 // --- a scripted HTTP client (net/http.h) -------------------------------------------------------------
 
 struct http_req {
@@ -297,6 +309,8 @@ static void start(void) {
     heap_free_now = 1024 * 1024;
     kept_writes_ok = -1;
     kept_writes = 0;
+    src_reads_ok = -1;
+    src_reads = 0;
     ask_prompt = NULL;
     ask_fn = NULL;
     ask_arg = NULL;
@@ -1153,16 +1167,79 @@ TEST(a_stop_while_the_pages_are_written) {
     cancel_after = "3 pages checked; installing\n";
     cancel_after_steps = 1;                             // one step of the write pass runs
     man("install --clean");
-    CHECK(strstr(out, "pages installed") == NULL);
+    CHECK(strstr(out, "pages installed in") == NULL);
     CHECK(!strcmp(file_text(CARD_MAN_DIR "/ls.txt"), ls_page));
     CHECK(!strcmp(file_text(CARD_MAN_DIR "/cat.txt"), cat_page));
     CHECK(!exists(CARD_MAN_DIR "/long.txt"));           // under way: dropped
+    CHECK(strstr(out, "man install: 2 pages installed before it stopped; the others are the old "
+                      "ones ('man install' again installs them all)\n") != NULL);
     CHECK(!exists(CARD_MAN_ARCHIVE) && staged_left() == 0 && asks == 0);
     CHECK(strstr(out, "not in this archive") == NULL);
     CHECK_EQ(failed_calls, 0);                          // Ctrl-C isn't a failure
     finish();
     free(arc.data);
     free(text);
+}
+
+// A card read error while the pages are written: the same, said, and a failure.
+TEST(a_card_error_while_the_pages_are_written) {
+    char *text = noise(60 * 1024, 7);
+    blob_t arc = TGZ(LS, CAT, {"long.txt", '0', text, 0});
+    start();
+    old_pages();
+    serve(arc);
+    src_reads_ok = 3;                                   // the write pass's 4th read fails
+    man("install --clean");
+    CHECK(strstr(out, "FatFs error 1") != NULL);         // FR_DISK_ERR, named
+    CHECK(strstr(out, "man install: 2 pages installed before it stopped") != NULL);
+    CHECK(!strcmp(file_text(CARD_MAN_DIR "/ls.txt"), ls_page));
+    CHECK(!exists(CARD_MAN_DIR "/long.txt"));
+    CHECK(!exists(CARD_MAN_ARCHIVE) && staged_left() == 0 && asks == 0);
+    CHECK(strstr(out, "not in this archive") == NULL);
+    CHECK_EQ(failed_calls, 1);
+    finish();
+    free(arc.data);
+    free(text);
+}
+
+// --from has the download's cap: a file over it isn't read at all (gzip may be endless zeros).
+TEST(a_from_file_past_the_cap_is_refused) {
+    start();
+    size_t big = 256 * 1024 + 1;
+    uint8_t *body = calloc(1, big);
+    memcpy(body, pages.data, pages.len);
+    put_file(CARD_INBOX "/big.tgz", (blob_t){body, big});
+    man("install --from " CARD_INBOX "/big.tgz");
+    CHECK(strstr(out, CARD_INBOX "/big.tgz: over 256 KB: not a page archive: nothing installed")
+          != NULL);
+    CHECK(strstr(out, "checking") == NULL);
+    CHECK(!exists(CARD_MAN_DIR) && !exists(CARD_MAN_ARCHIVE));
+    CHECK_EQ(staged_left(), 0);
+    CHECK_EQ(failed_calls, 1);
+    free(body);
+    finish();
+}
+
+// Many refused entries: the first 8 are named, the rest counted, so a crafted archive can't
+// flood the terminal.
+TEST(many_refused_entries_are_counted) {
+    start();
+    entry_t es[21] = {LS};
+    static char names[20][16];
+    for (int i = 0; i < 20; i++) {
+        snprintf(names[i], sizeof(names[i]), "d%02d/", i);
+        es[i + 1] = (entry_t){names[i], '5', NULL, 0};
+    }
+    blob_t arc = tgz_of(es, 21);
+    serve(arc);
+    man("install");
+    CHECK(strstr(out, "d07/: directory skipped") != NULL);
+    CHECK(strstr(out, "d08/") == NULL);
+    CHECK(strstr(out, "man install: ... and 12 more refused\n") != NULL);
+    CHECK(strstr(out, "20 entries refused: nothing installed") != NULL);
+    CHECK(!exists(CARD_MAN_DIR));
+    free(arc.data);
+    finish();
 }
 
 // After 'yes', Ctrl-C or a card change during the removal: it stops there, with what went named
@@ -1233,6 +1310,9 @@ TEST_MAIN(
     RUN(many_old_pages_over_two_questions);
     RUN(a_stop_or_card_change_before_the_pages_installs_nothing);
     RUN(a_stop_while_the_pages_are_written);
+    RUN(a_card_error_while_the_pages_are_written);
+    RUN(a_from_file_past_the_cap_is_refused);
+    RUN(many_refused_entries_are_counted);
     RUN(a_stop_or_card_change_stops_the_removal);
     RUN(user_pages_in_var_man);
     free(pages.data);
