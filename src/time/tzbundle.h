@@ -74,6 +74,27 @@ typedef struct {
 tzbundle_result_t tzbundle_find(tzbundle_read_fn read, void *ctx, const char *name,
                                 tzbundle_find_t *out);
 
+// tzbundle_find() in steps, for a job that reads a bounded number of lines per main-loop pass
+// (the zone install's check, #1033). begin reads the header; lines() reads up to `max` lines,
+// counting zones and skipped lines in *out and noting `name`'s line (or the closest names); it
+// doesn't stop at the match unless `stop_at_match`, so a check can read every line. False from
+// begin: not a bundle (*out zeroed but for nothing read). False from lines(): nothing more to
+// read (the end, or the match when stopping at it). `name` is the caller's, kept for the scan.
+typedef struct {
+    tzbundle_lines_t lines;
+    char line[TZBUNDLE_READ_MAX];
+    unsigned dist[TZBUNDLE_NEAR];
+    const char *name;
+    tzbundle_find_t *out;
+    bool found;
+} tzbundle_scan_t;
+
+bool tzbundle_scan_begin(tzbundle_scan_t *s, tzbundle_read_fn read, void *ctx, const char *name,
+                         tzbundle_find_t *out);
+bool tzbundle_scan_lines(tzbundle_scan_t *s, unsigned max, bool stop_at_match);
+// FOUND or NOT_FOUND, once begin has said it is a bundle.
+tzbundle_result_t tzbundle_scan_result(const tzbundle_scan_t *s);
+
 // Each zone's name, in the bundle's order, to fn (the name is only valid during the call);
 // lines that aren't zones are skipped, rules aren't parsed. False, with no call, if it isn't a
 // bundle. For Tab after `time zone`.

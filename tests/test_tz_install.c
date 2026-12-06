@@ -54,10 +54,10 @@ const char *const sos_version = version;
 static char out[8192];
 static size_t out_len;
 static int failed_calls;
-static uint64_t clock_us;
+static uint64_t clock_us, clock_tick = 1000;     // each look at the clock moves it on
 
 uint64_t time_us_64(void) {
-    return clock_us += 1000;
+    return clock_us += clock_tick;
 }
 
 void shell_write(shell_t *sh, const char *buf, size_t len) {
@@ -100,6 +100,7 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
 void shell_job_failed(shell_t *sh) {
     (void)sh;
     failed_calls++;
+    fsck_disk_reads_left = -1;          // a card that failed a read answers again for the cleanup
 }
 
 #define SHELL_PIPE_STUB_OWN_MESSAGES
@@ -111,13 +112,17 @@ int shell_write_space(shell_t *sh) { (void)sh; return 4096; }
 static size_t heap_free_now;
 size_t heap_free(void) { return heap_free_now; }
 
-// A job is stopped (Ctrl-C) at its step cancel_at (0: never).
+// A job is stopped (Ctrl-C) at its step cancel_at (0: never). before_step, if set, runs before
+// each step with its number (from 1).
 static int cancel_at, steps_run;
+static void (*before_step)(int step);
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
-    for (int steps = 1; step(sh, arg, cancel_at && steps >= cancel_at); steps++) {
+    steps_run = 1;
+    for (int steps = 1; (before_step ? before_step(steps) : (void)0),
+                        step(sh, arg, cancel_at && steps >= cancel_at); steps++) {
         steps_run = steps + 1;
-        if (steps >= 100000) {
+        if (steps >= 20000) {
             CHECK(!"the job never ended");
             return;
         }
@@ -140,8 +145,9 @@ const char *files_error(int fr) {
     snprintf(text, sizeof(text), "FatFs error %d", fr);
     return text;
 }
-files_hold_t files_hold(void) { return (files_hold_t){0}; }
-void files_release(files_hold_t hold) { (void)hold; }
+static int holds;                       // files_hold()s not yet given back
+files_hold_t files_hold(void) { holds++; return (files_hold_t){0}; }
+void files_release(files_hold_t hold) { (void)hold; holds--; }
 bool files_card_changed(files_hold_t hold) { (void)hold; return false; }
 
 int files_make_dirs(const char *path, bool self) {
@@ -296,6 +302,8 @@ static void start(void) {
     answer_chunk = 1024;
     serve(bundle_gz.data, bundle_gz.len);
     cancel_at = steps_run = 0;
+    before_step = NULL;
+    clock_tick = 1000;
     heap_free_now = 1024 * 1024;
     memset(&config, 0, sizeof(config));
     snprintf(version, sizeof(version), "0123456789ab");
@@ -317,6 +325,8 @@ static void finish(void) {
     CHECK_EQ(staged_left(), 0);
     CHECK_EQ(heap_tag_used(HEAP_FILES), 0);              // every block given back
     CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
+    CHECK_EQ(holds, 0);                                 // every files hold given back
+    fsck_disk_reads_left = -1;
     fsck_disk_unmount();
     fsck_disk_free(disk);
 }
@@ -570,6 +580,197 @@ TEST(from_a_file_that_is_not_a_bundle_installs_nothing) {
     finish();
 }
 
+// --- the check and commit in steps (#1033) -------------------------------------------------------
+
+// Each look at the clock half a step's time: a step reads twice TZZONE_SCAN_LINES lines (16) and
+// stops, so the 598 zones take about 19 steps; none reads the bundle whole.
+TEST(the_check_reads_a_bounded_number_of_lines_per_step) {
+    start();
+    clock_tick = 10000;                                 // half of tzzone.c's TZZONE_STEP_US
+    write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+    tz("install --from " CARD_INBOX "/zones.bundle");
+    CHECK(installed());
+    CHECK(steps_run >= 598 / 32);
+    CHECK_EQ(failed_calls, 0);
+    finish();
+    start();                                            // the download's check too
+    clock_tick = 10000;
+    answer_chunk = GZ_CAP;
+    tz("install");
+    CHECK(installed());
+    CHECK(steps_run >= 598 / 32);
+    finish();
+}
+
+// The largest bundle allowed, 64 KB of zones, installs from a plain file, in steps.
+TEST(a_64_kb_bundle_installs_in_steps) {
+    start();
+    char *big = malloc(SIZE_CAP + 1);
+    size_t n = (size_t)snprintf(big, SIZE_CAP, "# tzdata 2099z: synthetic\n");
+    unsigned zones = 0;
+    for (;;) {
+        char line[96];
+        int k = snprintf(line, sizeof(line), "Test/Zone_%05u CET-1CEST,M3.5.0,M10.5.0/3\n", zones);
+        if (n + (size_t)k > SIZE_CAP)
+            break;
+        memcpy(big + n, line, (size_t)k);
+        n += (size_t)k;
+        zones++;
+    }
+    write_file(CARD_INBOX "/big.bundle", big, n);
+    tz("install --from " CARD_INBOX "/big.bundle");
+    char want[96];
+    snprintf(want, sizeof(want), "tzdata 2099z, %u zones, in " TZZONE_BUNDLE "\n", zones);
+    CHECK(strstr(out, want) != NULL);
+    FILINFO fi;
+    CHECK(f_stat(TZZONE_BUNDLE, &fi) == FR_OK && fi.fsize == n);
+    CHECK(steps_run > 3);
+    CHECK_EQ(failed_calls, 0);
+    finish();
+    free(big);
+}
+
+// Ctrl-C at every step of an install: before the commit nothing is installed and the file given
+// is kept; after it the new bundle is whole. Never anything left staged (finish() checks).
+static void ctrl_c_at_every_step(bool from) {
+    start();
+    if (from)
+        write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+    clock_tick = 10000;
+    answer_chunk = 2048;
+    tz(from ? "install --from " CARD_INBOX "/zones.bundle" : "install");
+    int total = steps_run;
+    CHECK(installed() && total > 10);
+    finish();
+    int installs = 0;
+    for (int k = 1; k <= total; k++) {
+        start();
+        if (from)
+            write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+        clock_tick = 10000;
+        answer_chunk = 2048;
+        cancel_at = k;
+        tz(from ? "install --from " CARD_INBOX "/zones.bundle" : "install");
+        bool in = exists(TZZONE_BUNDLE);
+        CHECK(!in || installed());                      // never part of one
+        if (from)
+            CHECK(exists(CARD_INBOX "/zones.bundle") || installed());
+        installs += in;
+        finish();
+    }
+    CHECK_EQ(installs, 1);              // only a cut at the last step (the report), after the commit
+}
+
+// A read error part way through the check ends it early (f_gets() returns NULL as at the end):
+// it must not count as the whole file checked. Nothing installed, nothing left staged.
+static int fail_reads_at;
+static void fail_reads(int step) {
+    if (step == fail_reads_at)
+        fsck_disk_reads_left = 0;
+}
+
+TEST(a_read_error_during_the_check_installs_nothing) {
+    for (int from = 0; from < 2; from++) {
+        start();
+        clock_tick = 10000;
+        answer_chunk = 2048;
+        if (from)
+            write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+        tz(from ? "install --from " CARD_INBOX "/zones.bundle" : "install");
+        int total = steps_run;
+        finish();
+        start();
+        clock_tick = 10000;
+        answer_chunk = 2048;
+        if (from)
+            write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+        fail_reads_at = total - 8;                      // inside the scan: it ends 3 steps early
+        before_step = fail_reads;
+        tz(from ? "install --from " CARD_INBOX "/zones.bundle" : "install");
+        nothing_installed("reading the staged bundle: FatFs error 1; the card's is unchanged");
+        if (from)
+            CHECK(exists(CARD_INBOX "/zones.bundle"));
+        finish();
+    }
+}
+
+// The commit refused (the card's bundle open elsewhere: another shell's `time zone list` holds
+// it): said, the card's bundle as it was, nothing staged.
+TEST(a_refused_commit_installs_nothing) {
+    start();
+    files_make_dirs(TZZONE_DIR, true);
+    write_file(TZZONE_BUNDLE, "old\n", 4);
+    FIL busy;
+    CHECK(f_open(&busy, TZZONE_BUNDLE, FA_READ) == FR_OK);
+    write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+    tz("install --from " CARD_INBOX "/zones.bundle");
+    char want[64];
+    snprintf(want, sizeof(want), TZZONE_BUNDLE ": FatFs error %d", FR_LOCKED);
+    CHECK(strstr(out, want) != NULL);
+    CHECK_EQ(failed_calls, 1);
+    CHECK(strstr(out, "zones, in") == NULL);
+    f_close(&busy);
+    FILINFO fi;
+    CHECK(f_stat(TZZONE_BUNDLE, &fi) == FR_OK && fi.fsize == 4);
+    CHECK(exists(CARD_INBOX "/zones.bundle"));
+    finish();
+}
+
+TEST(ctrl_c_at_every_step_installs_all_or_nothing) {
+    ctrl_c_at_every_step(true);
+    ctrl_c_at_every_step(false);
+}
+
+// What the new bundle means for the saved zone: the same words as before the steps.
+static const char *madrid = "CET-1CEST,M3.5.0,M10.5.0/3";
+
+static void install_with_saved(const char *name, const char *rule) {
+    start();
+    snprintf(config.tz_name, sizeof(config.tz_name), "%s", name);
+    snprintf(config.tz_rule, sizeof(config.tz_rule), "%s", rule);
+    write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+    tz("install --from " CARD_INBOX "/zones.bundle");
+    CHECK(installed());
+    CHECK(strstr(out, "time zone install: tzdata 2026f, 598 zones, in " TZZONE_BUNDLE "\n") !=
+          NULL);
+}
+
+static void set_zone_at_step_3(int step) {
+    if (step == 3)
+        snprintf(config.tz_name, sizeof(config.tz_name), "Europe/Paris");
+}
+
+TEST(the_report_on_the_saved_zone) {
+    install_with_saved("", "");
+    CHECK(strstr(out, "'time zone list' lists them, 'time zone <name>' sets one\n") != NULL);
+    finish();
+    install_with_saved("Europe/Madrid", madrid);
+    CHECK(strstr(out, "the rule for Europe/Madrid is unchanged\n") != NULL);
+    finish();
+    install_with_saved("europe/madrid", madrid);         // as saved: the bundle's match ignores case
+    CHECK(strstr(out, "the rule for europe/madrid is unchanged\n") != NULL);
+    finish();
+    install_with_saved("Europe/Madrid", "CET-1");
+    CHECK(strstr(out, "the rule for Europe/Madrid is now CET-1CEST,M3.5.0,M10.5.0/3 (saved: "
+                      "CET-1); 'time zone Europe/Madrid' on the console takes it\n") != NULL);
+    finish();
+    install_with_saved("Nowhere/Land", "UTC0");
+    CHECK(strstr(out, "it has no zone Nowhere/Land; the saved rule stays in use\n") != NULL);
+    finish();
+    // Set while the install runs: not compared against the zone looked up.
+    start();
+    snprintf(config.tz_name, sizeof(config.tz_name), "Europe/Madrid");
+    snprintf(config.tz_rule, sizeof(config.tz_rule), "%s", madrid);
+    clock_tick = 10000;
+    before_step = set_zone_at_step_3;
+    write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+    tz("install --from " CARD_INBOX "/zones.bundle");
+    CHECK(installed());
+    CHECK(strstr(out, "the zone was changed during the install; 'time zone' shows it\n") != NULL);
+    CHECK(strstr(out, "unchanged") == NULL);
+    finish();
+}
+
 TEST_MAIN(
     bundle = read_host(TZ_BUNDLE);
     bundle_gz = read_host(TZ_BUNDLE_GZ);
@@ -586,6 +787,12 @@ TEST_MAIN(
     RUN(from_a_plain_or_gzipped_file);
     RUN(from_a_bad_gzipped_file_installs_nothing_and_keeps_it);
     RUN(from_a_file_that_is_not_a_bundle_installs_nothing);
+    RUN(the_check_reads_a_bounded_number_of_lines_per_step);
+    RUN(a_64_kb_bundle_installs_in_steps);
+    RUN(ctrl_c_at_every_step_installs_all_or_nothing);
+    RUN(a_read_error_during_the_check_installs_nothing);
+    RUN(a_refused_commit_installs_nothing);
+    RUN(the_report_on_the_saved_zone);
     free(bundle.data);
     free(bundle_gz.data);
 )
