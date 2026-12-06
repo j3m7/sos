@@ -1,10 +1,10 @@
 # Globbing: design note
 
-Status (2026-12-05): phase 1 is built (#1020: the split's marks, the matcher, the `words_t`
-capacity), and so is the multi-file change it waits on (#986, PR #1026). Phase 2 (the expander and
-its wiring) is planned in §7.1 and not started. Issue #970. The user made the decisions in §8
-on 2026-12-04 and 2026-12-05; every rule below that depends on one is marked with its number.
-One point is open (§9).
+Status (2026-12-05): phases 1 (#1020: the split's marks, the matcher, the `words_t` capacity)
+and 2 (the expander and its wiring, §7.1) are built, after the multi-file change they wait on
+(#986, PR #1026). #987 adds the destructive commands. Issue #970. The user made the decisions in
+§8 on 2026-12-04 and 2026-12-05; every rule below that depends on one is marked with its number.
+Nothing is open (§9).
 
 Goal: `cat /sys/log/*.log`, `rm *.tmp`, `sha256sum backup/*` and so on. The shell expands `*` and
 `?` in a word into the names on the SD card that match. Today a word is only text
@@ -82,7 +82,9 @@ expanded only where a path is expected:
     <pattern>` (§8, 12). Without it, `cp *.txt` with two matches copies one over the other, and
     `mv *` moves everything into the last directory. A pattern earlier on the line can have any
     number of matches, and `cp a* d` with `d` typed is unaffected.
-  - **open (§9):** `tar`'s `-C <dir>`.
+  - `tar`'s `-C <dir>`: `ambiguous directory: <pattern>` (§8, 13). Without it,
+    `tar cf a.tar -C d* x` would take the first match as the directory and put the others in
+    the archive.
 - Never the command name or a stage name, never a word starting with `-` (an option), and never
   a pattern in a filter stage's own words (`| grep a*` is text).
 
@@ -170,13 +172,19 @@ UTF-8 aware, with the usual star-backtracking loop (no recursion: the stack is s
 function is a parameter, so the host tests use a plain ASCII fold and the board build uses
 `ff_wtoupper()`. It gets unit tests and joins the words fuzz target.
 
-### 4.3 The expander: `src/files/glob_fs.c`
+### 4.3 The expander: `src/shell/globexp.c`, over `src/files/glob_fs.c`
 
-`const char *glob_expand(shell_t *sh, words_t *w, int argc, glob_buf_t **out)` runs after
-`words_split()` and before `fileform_rewrite()`:
+The expander is pure C over a directory reader, `glob_fs_t` (open, next, close, type and the
+fold). `src/files/glob_fs.c` is the card's: it mounts, resolves paths against `sh->cwd`, reads
+with `f_readdir()` (long names) and folds with `ff_wtoupper()`. The host tests give a fake
+(`tests/stub_glob_fs.c`), so the expander runs through the real line runner there, and
+`tests/test_glob_fatfs.c` runs the two together on an exFAT RAM image. In `shell_core.c`,
+`line_expand()` runs after `words_split()` and before `fileform_rewrite()`, at the three places
+a line runs:
 
-1. If no word in a globbing position (§3.1) has `WORD_GLOB`, it returns at once, allocating
-   nothing. This is the common case, and nothing else about the line changes.
+1. `globexp_roles()` marks each word's role from the command tables (`SHELL_GLOB`) and the
+   stage names (`pipe_is_stage()`): text, a path, or a word that names one file. If no word
+   that may expand has `WORD_GLOB`, it returns at once, reading and allocating nothing. This is the common case, and nothing else about the line changes.
 2. Otherwise it mounts the card and, for each pattern word, walks its components. A component
    without wildcards is joined on. A component with wildcards opens the directory built so far
    (`path_resolve()` against `sh->cwd`), reads it with `f_readdir()`, and keeps the names
@@ -187,8 +195,8 @@ function is a parameter, so the host tests use a plain ASCII fold and the board 
    pattern with no matches isn't a failure: it stays in the array as typed. On failure the
    expander frees everything.
 
-`files/` owns it because it reads the card; `shell/` sees only the function, as it does with
-`shell_list_dir()`.
+The reader is the only part in `files/`, because it reads the card; `shell/` sees only
+`glob_fs_begin()` and `glob_fs_end()`, as it does with `shell_list_dir()`.
 
 ### 4.4 Word storage and its lifetime
 
@@ -200,16 +208,25 @@ at a bigger array. Users index `w->v[i]` and `w->kind[i]` as before, and no decl
 `words_t` must never be copied by value; none is (checked in phase 1, all eight sites are
 locals passed by pointer).
 
-The expansion (`glob_buf_t`: the word array and the names) is one `HEAP_EDIT` block owned by the
-line's job context, a new `shell_ctx_t.glob` field. That means:
+The expansion (the names, then the new word arrays) is one `HEAP_EDIT` block that lives as long
+as the buffer the line was typed into holds its words, so an expanded word lasts exactly as long
+as a typed one:
 
-- it moves with the job on Ctrl-Z, `&`, `fg` and `bg`, as `pipe` and `chain` do;
-- it is freed where the context is cleared when the job ends, or at the end of `run_words()` if
-  the line started no job;
-- a script's inner line keeps its own in `shell_sub_t.inner`.
+- a typed line's (`shell_t.glob_line`) until the next line is taken into `sh->line`, or the
+  shell is forgotten; a line that leaves no job running releases it at once, so the common case
+  holds nothing after the prompt comes back;
+- watch's captured line's (`shell_t.glob_capture`) until the capture ends;
+- a script's or cron task's inner line's (`shell_sub_t.glob`) until the line ends.
 
-So any pointer a command keeps into its `argv` lasts as long as it does today, for typed words
-and expanded ones alike.
+That is the lifetime typed words already have: `sh->line` is overwritten by the next line while
+a job sent to the background still runs, so a command that keeps a name past its handler
+copies it (`files_copy_names()`, tar's and gzip's copies), and none keeps `argv` itself. The
+design first gave the block to the job's context (`shell_ctx_t`), to move with Ctrl-Z, `&`,
+`fg` and `bg`; that would have given expanded words a longer life than typed ones, which no
+command can use.
+
+Expanded words aren't in the line's buffer, so `words_join()` can't join them: only `runv`
+commands may have `SHELL_GLOB`, and `shell_tables_check()` enforces it.
 
 Which words name one file is the expander's own table, next to its `grep` text-word rule
 (§3.1): the redirect and `tee` paths from the operators, `tar`'s second word when its first has
@@ -258,7 +275,7 @@ This is the interface #986 and #987 build on:
 - **The inner-line check** (`shell_core.c:2690`) doesn't expand: it checks commands, not paths.
 - **Protected paths** (`/sys`, `/var/conf`): expansion only reads names, which `ls` already shows
   any session. `rm /sys/log/*` from SSH is refused per file by `rm`'s own check, unchanged. I
-  found no per-session *read* restriction in `src/files`; if one is added, `glob_expand()` must
+  found no per-session *read* restriction in `src/files`; if one is added, the reader (`glob_fs.c`) must
   apply it too.
 - **Tab** on a pattern word offers nothing, as today.
 - **Help and docs**: `help`'s pipes text in `shell.c`, `docs/commands.md`, the `sh` and file
@@ -276,11 +293,12 @@ This is the interface #986 and #987 build on:
 All three refuse the line when reached (§3.4). The numbers are §8, 5.
 
 Memory is taken only when it's needed. A line with no pattern in a globbing position allocates
-nothing; the only standing cost is the `shell_ctx_t.glob` pointer in each job context. A line with
-a pattern gets one `HEAP_EDIT` block sized to what matched, and the block grows with the matches
-up to the limits above. It is taken with `heap_alloc_reserved()`, which leaves `HEAP_RESERVE` free
+nothing; the only standing cost is three pointers (two in each shell, one in each inner line).
+A line with a pattern gets one `HEAP_EDIT` block sized to what matched, and the block grows with
+the matches up to the limits above. It is taken with `heap_alloc_reserved()`, which leaves `HEAP_RESERVE` free
 (#541), so running short refuses the line rather than starving TLS or SSH. It is freed when the
-line ends (§4.4).
+line's words are done with (§4.4). The reader (a `DIR`, a `FILINFO` and a path) is a
+`HEAP_FILES` block of about 1 KB, held only while the line is expanded.
 
 At these limits, one line's worst case is about 9.5 KB: 8 KB of names, 1 KB of word pointers and
 256 bytes of kinds. A `DIR` and a `FILINFO` are used while a directory is read. Board-wide, only
@@ -292,7 +310,7 @@ background jobs. No board-wide cap is planned.
 1. **Split and matcher** (`words.c` `WORD_GLOB`, `glob.c`, `words_t` capacity): pure C, host
    tested and fuzzed, nothing user-visible yet. About 250 lines, half of them tests.
 2. **Expander and wiring** (`glob_fs.c`, `SHELL_GLOB` on the commands of §3.1, the helper at
-   the three places a line runs, `shell_ctx_t.glob`, docs, a `tools/board/smoke.d` case): about
+   the three places a line runs, the block's lifetime, docs, a `tools/board/smoke.d` case): about
    350 lines. Needs a board run (dev-1) for timing on a large directory (§4.5). It lands after
    #879 (a line refused at its start must count as failed: a line refused at a glob limit
    takes that path) and #884 (names cut at 256 bytes: expanded names go through the same
@@ -301,7 +319,7 @@ background jobs. No board-wide cap is planned.
 ### 7.1 Phase 2 plan
 
 Phase 2 wires everything in §3.1 except the commands left to #987: the expander (§4.3), the
-helper at the three places a line runs, `shell_ctx_t.glob` (§4.4), the one-name words (§4.4's
+helper at the three places a line runs, the block's lifetime (§4.4), the one-name words (§4.4's
 end), `SHELL_GLOB` on phase 2's set (`zcat` included), the docs of §5 and a smoke case. Host tests,
 beyond the matcher's from phase 1:
 
@@ -374,11 +392,9 @@ Added 2026-12-05 (the user, on #970 and #987; §9's earlier questions D1-D3):
 12. **A `cp` or `mv` destination that came from a pattern with more than one match refuses the
     line; a pattern with exactly one match is allowed** (#987, §3.1). `rm` doesn't ask before
     deleting many matches.
+13. **`tar`'s `-C <dir>` is a word that names one file too**: several matches refuse the line,
+    `ambiguous directory: <pattern>` (§3.1).
 
 ## 9. Open
 
-- **`tar`'s `-C <dir>`** with a pattern that has several matches. `tar xf a.tar -C d*` then
-  gets an extra word and prints its usage, which is safe. But `tar cf a.tar -C d* x` takes the
-  first match as the directory and puts the others into the archive as members, with no
-  message. Proposed: make it a one-name word too (`ambiguous directory: <pattern>`), like the
-  archive word. Not yet put to the user.
+Nothing.

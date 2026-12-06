@@ -960,10 +960,10 @@ static void run_mkdir(shell_t *sh, int argc, char **argv) {
 static void run_pwd(shell_t *sh, char *args) { (void)args; shell_printf(sh, "%s\n", sh->cwd); }
 
 const shell_cmd_t files_commands[] = {
-    {"ls", NULL, run_ls, NULL, SHELL_PATH},
-    {"cd", NULL, run_cd, NULL, SHELL_PATH | SHELL_DIR},
+    {"ls", NULL, run_ls, NULL, SHELL_PATH | SHELL_GLOB},
+    {"cd", NULL, run_cd, NULL, SHELL_PATH | SHELL_GLOB | SHELL_DIR},
     {"pwd", run_pwd, NULL, NULL, 0},
-    {"cat", NULL, run_cat, NULL, SHELL_PATH},
+    {"cat", NULL, run_cat, NULL, SHELL_PATH | SHELL_GLOB},
     {FILEFORM_CAT, NULL, run_cat_files, NULL, SHELL_HIDDEN},
     {"cp", NULL, cmd_cp, NULL, SHELL_PATH},
     {"mv", NULL, cmd_mv, NULL, SHELL_PATH},

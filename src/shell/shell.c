@@ -427,6 +427,7 @@ static void cmd_help(shell_t *sh) {
 #else
     shell_printf(sh, "                  stages chain: dmesg | grep wifi | tail 5\n");
 #endif
+    shell_printf(sh, "* and ? in a path   the names that match: cat /sys/log/*.log (man intro)\n");
 #if SOS_HAVE_MAN
     shell_printf(sh, "man [<topic>]     the manual: list pages or read one (man install fetches them)\n");
 #endif
@@ -2474,10 +2475,10 @@ static const shell_cmd_t commands[] = {
     {"lua", NULL, lua_command, lua_words, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_EDITOR
-    {"edit", NULL, edit_command, NULL, SHELL_PATH | SHELL_SCREEN},
+    {"edit", NULL, edit_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
 #endif
 #if SOS_HAVE_PAGER
-    {"more", NULL, view_command, NULL, SHELL_PATH | SHELL_SCREEN},
+    {"more", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
     {"watch", NULL, watch_command, NULL, SHELL_SCREEN},
 #endif
 #if SOS_HAVE_MAN
@@ -2494,10 +2495,10 @@ static const shell_cmd_t commands[] = {
     {"clear", clear_command, NULL, NULL, 0},
     {"exit", run_logout, NULL, NULL, SHELL_SCREEN},
     {"crash", run_crash, NULL, crash_words, SHELL_ADMIN | SHELL_HIDDEN},
-    {"grep", NULL, run_grep, NULL, SHELL_PATH},       // also stages: Tab offers them after "| "
-    {"head", NULL, run_head, NULL, SHELL_PATH},
+    {"grep", NULL, run_grep, NULL, SHELL_PATH | SHELL_GLOB},       // also stages: Tab offers them after "| "
+    {"head", NULL, run_head, NULL, SHELL_PATH | SHELL_GLOB},
     {"tee", run_tee, NULL, NULL, SHELL_HIDDEN},
-    {"wc", NULL, run_wc, NULL, SHELL_PATH},
+    {"wc", NULL, run_wc, NULL, SHELL_PATH | SHELL_GLOB},
     {"reboot", run_reboot, NULL, NULL, 0},
     END};
 #undef W
@@ -2521,7 +2522,7 @@ static void check_tables(void) {
     const shell_cmd_t *bad = shell_tables_check(command_tables);
     if (bad)
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "shell: command `%s` breaks the table rule (one of "
-                "run and runv; runv for SHELL_PATH)", bad->name);
+                "run and runv; runv for SHELL_PATH and SHELL_GLOB)", bad->name);
 #endif
 }
 

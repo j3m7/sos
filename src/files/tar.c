@@ -1025,7 +1025,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
 }
 
 const shell_cmd_t tar_commands[] = {
-    {"tar", NULL, run_tar, NULL, SHELL_PATH | SHELL_STDIN},
+    {"tar", NULL, run_tar, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN},
     {0},
 };
 

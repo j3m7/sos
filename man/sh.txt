@@ -9,6 +9,8 @@ DESCRIPTION
     the prompt: the same commands, quotes, pipes ('|') and '>' files. A
     script is a plain list of lines; it has no variables, conditions,
     loops or arguments (Lua is for logic, and Lua doesn't run commands).
+    A pattern ('cat /sys/log/*.log', man intro) is expanded when its line
+    runs, into the files there then.
 
         # /var/conf/refresh.sh: refresh the manual and the time zones
         man install

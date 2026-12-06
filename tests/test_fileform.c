@@ -128,6 +128,20 @@ TEST(files_counted_for_the_no_room_message) {
     CHECK(files_of("tail /a") == 0);
 }
 
+// #970: the word the expander leaves alone.
+static int text_of(const char *in) {
+    snprintf(line, sizeof(line), "%s", in);
+    CHECK(words_split(line, &w) == NULL);
+    return fileform_grep_text(w.n, w.v);
+}
+
+TEST(grep_text_word_found) {
+    CHECK(text_of("grep a* *.log") == 1);
+    CHECK(text_of("grep -v -in a* *.log") == 3);
+    CHECK(text_of("grep -vx a") == 1);      // not an option word: the text
+    CHECK(text_of("grep -n") == 2);         // none
+}
+
 TEST(no_room_no_rewrite) {
     // 30 words: three more don't fit in SHELL_WORDS_MAX (32).
     char in[256] = "grep x /a /b";
@@ -152,4 +166,5 @@ TEST_MAIN(
     RUN(no_file_no_rewrite);
     RUN(files_counted_for_the_no_room_message);
     RUN(no_room_no_rewrite);
+    RUN(grep_text_word_found);
 )

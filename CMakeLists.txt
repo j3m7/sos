@@ -379,6 +379,8 @@ set(SOS_SOURCES
     src/shell/script.c
     src/shell/pipe.c
     src/shell/words.c
+    src/shell/glob.c
+    src/shell/globexp.c
     src/shell/cmdcheck.c
     src/shell/complete.c
     src/shell/console_hold.c
@@ -406,6 +408,7 @@ set(SOS_SOURCES
     src/files/rm.c
     src/files/du.c
     src/files/tail.c
+    src/files/glob_fs.c
     src/files/walk.c
     src/files/stage.c
     src/files/path.c

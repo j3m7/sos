@@ -72,8 +72,10 @@ Rules, a subset of POSIX sh word splitting with nothing that SOS has no use for:
   stage segment is a NULL-terminated slice of `v` that can be passed as `argv` without copying.
 - Quotes may open and close inside a word: `a"b c"d` is the one word `ab cd`. `""` and `''` are
   a word that is the empty string.
-- No variables, globbing, tilde, `#` comments, `;`, `&`, `<`, `2>`, backquotes or `$(...)`.
-  Those characters are ordinary.
+- No variables, tilde, `#` comments, `;`, `&`, `<`, `2>`, backquotes or `$(...)`. Those
+  characters are ordinary. `*` and `?` are copied as they are, and an unquoted one marks its
+  word as a pattern, which the shell expands where a path is expected
+  ([globbing.md](globbing.md), #970).
 - An unmatched quote or a line ending in an unescaped backslash is an error and nothing runs
   (there is no multi-line input to continue into). The 33rd word is an error.
 

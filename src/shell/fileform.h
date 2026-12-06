@@ -32,4 +32,8 @@ bool fileform_rewrite(words_t *w, int *argc);
 // command: the filter reached as a command with files was a line too long to rewrite.
 int fileform_files(int argc, char **argv);
 
+// grep's text word: the index in argv[0..argc-1] of the first word after its options (-v, -i,
+// -n and their letters together); argc when there is none. The expander never expands it.
+int fileform_grep_text(int argc, char **argv);
+
 #endif
