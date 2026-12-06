@@ -167,12 +167,13 @@ PATTERNS
     escape one to keep it as it is: 'cat "*"'.
 
     A pattern that matches nothing is passed on as typed, and the command
-    says the file isn't there. A match that starts with '-' or is all digits
-    gets './' in front, so it is never taken as an option or a count. The
-    file of '>', '>>' and '| tee', tar's archive and tar's '-C' directory
-    must match one name; several refuse the line ('ambiguous redirect: o*').
-    A line reads at most 1024 directory entries, and expands to at most 256
-    words and 8 KB of names: past that it is refused, never cut short.
+    refuses it: 'cat: *.log: invalid name'. A match that starts with '-' or
+    is all digits gets './' in front, so it is never taken as an option or a
+    count. The file of '>', '>>' and '| tee', tar's archive and tar's '-C'
+    directory must match one name; several refuse the line ('ambiguous
+    redirect: o*'). A line reads at most 1024 directory entries, and expands
+    to at most 256 words and 8 KB of names: past that it is refused, never
+    cut short.
 
 SEE ALSO
     help, man, logout, passwd, setup, edit, more, grep

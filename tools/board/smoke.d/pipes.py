@@ -96,7 +96,7 @@ STEPS = [
     ("glob wc", ("wc /smoke-pipes/*.TXT",
                  [r"^\d+ \d+ \d+ /smoke-pipes/h\.txt\n\d+ \d+ \d+ /smoke-pipes/t\.txt\n\d+ \d+ \d+ total$"])),
     ("glob dirs", ("ls /smoke-pip*/", [r"\bt\.txt\b", r"\bh\.txt\b"])),
-    ("glob no match", ("cat /smoke-pipes/*.none", [r"\*\.none: no such file"])),
+    ("glob no match", ("cat /smoke-pipes/*.none", [r"\*\.none: invalid name"])),
     ("glob ambiguous", ("help > /smoke-pipes/*.txt", [r"ambiguous redirect: /smoke-pipes/\*\.txt"])),
     ("binary to terminal", ("dmesg | gzip", [r"compressed data not written to the terminal"])),
     ("pager", ("help | more", [r"\bhelp\b", r"q quits"], {"keys": "q"})),
