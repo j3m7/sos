@@ -306,8 +306,10 @@ Still UTC, and saying so:
   caller can't choose what is written, and only `time zone <name>` on the console changes the
   setting. It
   isn't available while `sd check` has the card. On dev-1 (an encrypted exFAT card) it took
-  about 0.8 s in all. Each pass over the bundle (the check here, or a `time zone` lookup) is
-  about 100 ms, done in one go.
+  about 0.8 s in all. The check reads the staged copy once, a few lines per main-loop pass
+  (#1033), notes the saved zone's line as it goes, and after the move only compares the file's
+  size, so an install holds no pass for more than about 20 ms of reading. A `time zone` lookup
+  or Tab still reads the bundle in one go, about 100 ms.
 - **`time zone install --from <file>`** (console only) installs a bundle that is already on
   the card, such as `/var/inbox/zones.bundle`: plain, or gzipped like the download (a release's
   `sos-<tag>-tz.bundle.gz`), told apart by its first bytes. It isn't checked against the
