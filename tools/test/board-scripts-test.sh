@@ -72,7 +72,11 @@ print(why or (b and b["name"] + " " + str(boardio.console_port(b))) or "none")' 
 [[ $(SOS_BOARDS_CONF=$tmp/absent pick) == none ]] || fail "pick_board, no file: $(SOS_BOARDS_CONF=$tmp/absent pick)"
 printf '[DDDDDDDDDDDDDDDD]\nname = two\nshared = yes\nopen = yes\n' >> "$SOS_BOARDS_CONF"
 [[ $(pick) == *"several boards"* ]] || fail "pick_board, two shared: $(pick)"
-"$lock" status >/dev/null 2>&1; [[ $? -eq 2 ]] || fail "lock.sh with two shared boards and no --board"
+out=$("$lock" status 2>&1) st=$?           # reading: every board (tools/test/board-lock-test.sh)
+[[ $st -eq 3 && $out == "bench: held by Alice"*"two: free"* ]] ||      # Alice holds bench
+    fail "lock.sh status with two shared boards: status $st, output: $out"
+"$lock" take --who A --expect 5 >/dev/null 2>&1; [[ $? -eq 2 ]] ||
+    fail "lock.sh take with two shared boards and no --board"
 [[ $("$lock" status --board two) == "two: free" ]] || fail "lock.sh --board two"
 SOS_BOARDS_CONF=$tmp/absent "$lock" status >/dev/null 2>&1
 [[ $? -eq 2 ]] || fail "lock.sh with no boards.conf and no --board"
@@ -138,6 +142,68 @@ print("\n".join(bad) if bad else "ok")
 PY
 )
 [[ $out == *ok ]] || fail "mail-test.py refusals: $out"
+
+# Each board's SSH address (boards.conf `host`): boards.sh reads it, and boardio.pick_target()
+# takes the address from the board named, refuses a --host that isn't that board's, and guesses
+# "sos" only when the file lists at most one board. smoke.py and echo-latency.py refuse a
+# mismatch before reaching any board.
+one=$tmp/one.conf
+printf '[CCCCCCCCCCCCCCCC]\nname = bench\nshared = yes\nopen = yes\n' > "$one"
+conf2=$tmp/boards2.conf
+printf '[AAAAAAAAAAAAAAAA]\nname = one\nshared = yes\nopen = yes\nhost = sos\n[BBBBBBBBBBBBBBBB]\nname = two\nopen = yes\nhost = user@sos2\n[CCCCCCCCCCCCCCCC]\nname = three\nopen = yes\n' \
+    > "$conf2"
+listed=$(SOS_BOARDS_CONF=$conf2 "$root/tools/board/boards.sh" list | cut -f2,6 | tr '\t\n' ':,')
+[[ $listed == "one:sos,two:user@sos2,three:," ]] || fail "boards.sh list hosts: $listed"
+printf '[AAAAAAAAAAAAAAAA]\nhost = a host\n' > "$tmp/bad.conf"
+out=$(SOS_BOARDS_CONF=$tmp/bad.conf "$root/tools/board/boards.sh" list 2>&1)
+[[ $out == *"line 2:"* ]] || fail "a host with a space taken: $out"
+printf '[AAAAAAAAAAAAAAAA]\nhots = sos\n' > "$tmp/bad.conf"
+out=$(SOS_BOARDS_CONF=$tmp/bad.conf "$root/tools/board/boards.sh" list 2>&1)
+[[ $out == *"unknown field 'hots'"*"host)"* ]] || fail "unknown field message: $out"
+
+# target <conf> [board] [host]: pick_target()'s "board address" or "refused: why".
+target() {
+    SOS_BOARDS_CONF=$1 python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import boardio
+b, h, why = boardio.pick_target(sys.argv[2] or None, sys.argv[3] or None)
+print(f"refused: {why}" if why else b["name"] + " " + h)' "$root/tools/board" "${2:-}" "${3:-}"
+}
+want_target() {     # want_target <what> <expected> <target args...>
+    local what=$1 want=$2 got
+    shift 2
+    got=$(target "$@")
+    # shellcheck disable=SC2053  # $want is a pattern: a refusal's text ends in *
+    [[ $got == $want ]] || fail "$what: got '$got', want '$want'"
+}
+want_target "one board, no host" "bench sos" "$one"
+want_target "one board, --host" "bench 10.0.0.9" "$one" "" 10.0.0.9
+want_target "no boards.conf" "the board sos" "$tmp/none.conf"
+want_target "no boards.conf, --host" "the board h" "$tmp/none.conf" "" h
+want_target "default board's host" "one sos" "$conf2"
+want_target "named board's host" "two user@sos2" "$conf2" two
+want_target "by serial" "two user@sos2" "$conf2" BBBBBBBBBBBBBBBB
+want_target "--host the same as the board's" "two user@sos2" "$conf2" two user@sos2
+want_target "--host another board's" "refused: --host sos, but boards.conf gives two host = user@sos2*" \
+    "$conf2" two sos
+want_target "several boards, none for this one" "refused: no SSH address for three*" "$conf2" three
+want_target "several boards, --host for one without" "three 10.0.0.3" "$conf2" three 10.0.0.3
+# The one shared board without `host` (dev-1 before boards.conf had hosts): still "sos"; another
+# board without one is refused, and with two shared boards neither is guessed.
+printf '[AAAAAAAAAAAAAAAA]\nname = one\nshared = yes\nopen = yes\n[BBBBBBBBBBBBBBBB]\nname = two\nopen = yes\n' \
+    > "$tmp/nohost.conf"
+want_target "the one shared board, no host" "one sos" "$tmp/nohost.conf"
+want_target "the one shared board by name, no host" "one sos" "$tmp/nohost.conf" one
+want_target "an unshared board, no host" "refused: no SSH address for two*" "$tmp/nohost.conf" two
+want_target "an unshared board, --host" "two sos2" "$tmp/nohost.conf" two sos2
+sed -i 's/^name = two$/name = two\nshared = yes/' "$tmp/nohost.conf"
+want_target "two shared, no host" "refused: no SSH address for one*" "$tmp/nohost.conf" one
+out=$(SOS_BOARDS_CONF=$conf2 SOS_BOARD_SLOTS=$tmp/slots2 timeout 30 \
+    python3 "$root/tools/board/smoke.py" --board two --host sos --no-console 2>&1) st=$?
+[[ $st -eq 2 && $out == *"boards.conf gives two host = user@sos2"* ]] ||
+    fail "smoke.py --board two --host sos: status $st, output: $out"
+out=$(SOS_BOARDS_CONF=$conf2 timeout 30 python3 "$root/tools/board/echo-latency.py" --board two \
+    --host sos 2>&1) st=$?
+[[ $st -eq 2 && $out == *"boards.conf gives two host = user@sos2"* ]] ||
+    fail "echo-latency.py --board two --host sos: status $st, output: $out"
 
 if [[ $failed -eq 0 ]]; then
     echo "board scripts: all passed"
