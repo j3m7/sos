@@ -86,8 +86,12 @@ bool globexp_any(const words_t *w, const unsigned char *role) {
 
 // The block: the names, as NUL-terminated strings found by their offsets, then (once the line
 // is built) the new word arrays. Offsets rather than pointers while it grows, since it moves.
+// Offsets: the matches so far, and a pattern's partial paths while it is walked, so room for
+// two lines' worth: a generation of directories and the names found in them (`*/*.log`).
+#define GLOB_OFFS_MAX (2 * GLOB_WORDS_MAX)
+
 typedef struct {
-    uint16_t off[GLOB_WORDS_MAX];   // each match's (or partial path's) start in names
+    uint16_t off[GLOB_OFFS_MAX];    // each match's (or partial path's) start in names
     size_t len;                     // bytes of names used
     size_t cap;                     // bytes of names allocated
     char names[];
@@ -99,7 +103,10 @@ typedef struct {
     gbuf_t *b;
     glob_fs_t *fs;
     const char *pat;                // the pattern being expanded, for messages
-    unsigned scanned;               // directory entries read so far (the line's)
+    char *cut;                      // the '/' made a NUL in pat while a part is matched
+    unsigned scanned;               // directory entries counted so far (the line's)
+    unsigned charge;                // counted for each directory opened at this level
+    unsigned level_max;             // the most entries one directory of this level held
     int n;                          // offsets in use
     const char *why;
 } run_t;
@@ -108,7 +115,11 @@ static char why_buf[96 + SHELL_LINE_MAX];
 
 // r->why: `before`, the word, `after`.
 static void say(run_t *r, const char *before, const char *word, const char *after) {
+    if (r->cut && word == r->pat)
+        *r->cut = '/';                      // the whole pattern
     snprintf(why_buf, sizeof(why_buf), "%s%s%s", before, word, after);
+    if (r->cut && word == r->pat)
+        *r->cut = '\0';
     r->why = why_buf;
 }
 
@@ -143,7 +154,7 @@ static bool push(run_t *r, int prefix, const char *name, size_t nlen, const char
     size_t plen = prefix >= 0 ? strlen(r->b->names + prefix) : 0;
     bool slash = plen && nlen && r->b->names[prefix + (int)plen - 1] != '/';
     size_t tlen = strlen(tail);
-    if (r->n >= GLOB_WORDS_MAX) {
+    if (r->n >= GLOB_OFFS_MAX) {
         say(r, "too many matches: ", r->pat, " (256 words in a line at most)");
         return false;
     }
@@ -201,26 +212,48 @@ static bool dot_slash(run_t *r, int g) {
     return true;
 }
 
+// Count n directory entries read; false (r->why set) past GLOB_SCAN_MAX.
+static bool counted(run_t *r, unsigned n) {
+    r->scanned += n;
+    if (r->scanned <= GLOB_SCAN_MAX)
+        return true;
+    say(r, "too many names to read: ", r->pat, " (1024 directory entries in a line at most)");
+    return false;
+}
+
 // Read the directory at offset `dir` for the names matching `comp` (NUL-terminated), pushed
-// after it. `dirs`: directories only; `slash`: with a '/' after them.
+// after it. `dirs`: directories only; `slash`: with a '/' after them. Opening it is counted as
+// r->charge entries: FatFs finds it by reading its parent, which a level up held that many.
 static bool read_dir(run_t *r, int dir, const char *comp, bool dirs, bool slash) {
     glob_fs_t *fs = r->fs;
-    if (!fs->open(fs, r->b->names + r->b->off[dir]))
+    if (!counted(r, r->charge))
+        return false;
+    glob_open_t o = fs->open(fs, r->b->names + r->b->off[dir]);
+    if (o == GLOB_OPEN_FAILED) {
+        say(r, "", fs->why, "");
+        return false;
+    }
+    if (o == GLOB_OPEN_NONE)
         return true;                        // no such directory: no matches from it (§3.4)
     bool ok = true, is_dir = false;
+    unsigned n = 0;
     const char *name;
     while (ok && (name = fs->next(fs, &is_dir)) != NULL) {
-        if (++r->scanned > GLOB_SCAN_MAX) {
-            say(r, "too many names to read: ", r->pat,
-                " (1024 directory entries in a line at most)");
+        n++;
+        if (!counted(r, 1))
             ok = false;
-        } else if (!strcmp(name, "?") || !strcmp(name, ".") || !strcmp(name, "..")) {
+        else if (!strcmp(name, "?") || !strcmp(name, ".") || !strcmp(name, ".."))
             continue;                       // "?": a name too long for FatFs to return (§3.2)
-        } else if ((!dirs || is_dir) && glob_match(comp, name, fs->fold)) {
+        else if ((!dirs || is_dir) && glob_match(comp, name, fs->fold))
             ok = push(r, r->b->off[dir], name, strlen(name), slash ? "/" : "");
-        }
+    }
+    if (ok && fs->why) {                    // a read error: never a partial list
+        say(r, "", fs->why, "");
+        ok = false;
     }
     fs->close(fs);
+    if (n > r->level_max)
+        r->level_max = n;
     return ok;
 }
 
@@ -237,55 +270,59 @@ static void sort(run_t *r, int first) {
 }
 
 // Expand the pattern `pat` (a word of the line, written to but put back): its matches are the
-// offsets [first, r->n), sorted. False (r->why set) at a limit.
+// offsets [first, r->n), sorted. False (r->why set) at a limit or a read error.
+//
+// The parts before the first wildcard are joined as typed: opening that path costs what any
+// command's open does. From the first wildcard on, every part is matched by reading its
+// directory, a part without wildcards too (case folded, as an open would find it), so every
+// directory entry the walk makes FatFs read counts toward GLOB_SCAN_MAX (§4.5): the ones read,
+// and for each directory opened below the first level, its parent's entries as counted a level
+// up (FatFs reads the parent to find it). That bounds the time spent under the watchdog;
+// glob_fs.c also stops a walk that takes too long (entries FatFs skips, deleted ones, aren't
+// seen here).
 static bool expand(run_t *r, char *pat, int first) {
     r->pat = pat;
+    r->cut = NULL;
     bool dir_only = pat[strlen(pat) - 1] == '/';
     if (!push(r, -1, pat[0] == '/' ? "/" : "", pat[0] == '/', ""))
         return false;
     char *p = pat;
     while (*p == '/')
         p++;
-    bool wild = false, literal_tail = false;
+    bool wild = false;
+    unsigned above = 0;                     // the most entries a directory a level up held
     while (*p) {
         char *end = strchr(p, '/');
         char *next = end ? end : p + strlen(p);
         while (*next == '/')
             next++;
         bool last = !*next;
-        char saved = end ? *end : '\0';
-        if (end)
-            *end = '\0';                    // the component, NUL-terminated for the matcher
+        if (end) {
+            *end = '\0';                    // the part, NUL-terminated for the matcher
+            r->cut = end;
+        }
         int from = r->n;
         bool ok = true;
-        if (glob_has_wildcard(p)) {
-            wild = true;
-            literal_tail = false;
+        wild = wild || glob_has_wildcard(p);
+        if (wild) {
+            r->charge = above;
+            r->level_max = 0;
             for (int g = first; ok && g < from; g++)
                 ok = read_dir(r, g, p, !last || dir_only, last && dir_only);
+            above = r->level_max;
         } else {
-            literal_tail = true;
             for (int g = first; ok && g < from; g++)
                 ok = push(r, r->b->off[g], p, strlen(p), "");
         }
         if (end)
-            *end = saved;
+            *end = '/';
+        r->cut = NULL;
         if (!ok)
             return false;
         replace(r, first, from);
         if (r->n == first)
             return true;                    // nothing left to follow
         p = next;
-    }
-    if (wild && literal_tail) {             // `*/notes.txt`: only the ones that are there
-        int from = r->n;
-        for (int g = first; g < from; g++) {
-            glob_type_t t = r->fs->type(r->fs, r->b->names + r->b->off[g]);
-            if (t == GLOB_TYPE_DIR || (t == GLOB_TYPE_FILE && !dir_only))
-                if (!push(r, r->b->off[g], "", 0, dir_only ? "/" : ""))
-                    return false;
-        }
-        replace(r, first, from);
     }
     sort(r, first);                         // by the names, before any ./ (§3.3)
     // A relative match that reads as an option or a count: ./ in front (§3.3).
@@ -338,11 +375,10 @@ const char *globexp_run(words_t *w, const unsigned char *role, glob_fs_t *fs, vo
             matched++;
         }
         total += m ? m : 1;                 // no match: the word as typed (§3.4)
-    }
-    if (!r.why && total > GLOB_WORDS_MAX) {
-        snprintf(why_buf, sizeof(why_buf), "too many matches: %d words in a line at most",
-                 GLOB_WORDS_MAX);
-        r.why = why_buf;
+        if (total > GLOB_WORDS_MAX) {
+            say(&r, "too many matches: ", w->v[i], " (256 words in a line at most)");
+            break;
+        }
     }
     if (r.why || !matched) {
         heap_release(HEAP_EDIT, r.b);

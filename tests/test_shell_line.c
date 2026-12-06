@@ -632,7 +632,7 @@ static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
 // get it), e.g. "echo a   b" for `echo "a   b"`.
 // The fake commands flagged SHELL_GLOB (t_files below).
 static bool globbed(const char *name) {
-    static const char *const names[] = {"cat", "head", "grep", "wc", "tar", NULL};
+    static const char *const names[] = {"cat", "head", "grep", "wc", "tar", "jobg", NULL};
     for (int i = 0; names[i]; i++)
         if (!strcmp(name, names[i]))
             return true;
@@ -821,7 +821,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_run_job(sh, fake_job, &job_arg_token);
         return true;
     }
-    if (!strcmp(cmd, "job")) {
+    if (!strcmp(cmd, "job") || !strcmp(argv[0], "jobg")) {  // jobg: job, its words expanded
         job_calls = job_cancels = 0;
         shell_run_job(sh, fake_job, &job_arg_token);
         return true;
@@ -963,6 +963,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 static const shell_cmd_t t_script[] = {
     H("sh"), H("say"), H("fails"), H("ask"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("probe"), H("ctl"), H("src"),
+    {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"),
     {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, t_script, NULL};
@@ -3281,6 +3282,10 @@ TEST(glob_limits_refuse_the_line) {
     CHECK_OUT("cat /big/x*\ntoo many names to read: /big/x* (1024 directory entries in a line "
               "at most)\nsos> ");
     clear_out();
+    type("cat /big/x*/y\r");                    // the message names the whole pattern
+    CHECK_OUT("cat /big/x*/y\ntoo many names to read: /big/x*/y (1024 directory entries in a "
+              "line at most)\nsos> ");
+    clear_out();
     card[300] = NULL;                           // 299 names: past the words
     type("cat /big/*\r");
     CHECK_OUT("cat /big/*\ntoo many matches: /big/* (256 words in a line at most)\nsos> ");
@@ -3311,6 +3316,99 @@ TEST(glob_limits_refuse_the_line) {
 }
 
 static void idle(int passes);
+
+// §4.4: the block lives as long as the line's words: gone once a foreground line is done, kept
+// while a line sent to the background runs until the next line is typed, gone with the shell.
+TEST(glob_block_lives_with_the_line) {
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    type("cat *.log\r");
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    job_steps = 1000;
+    job_silent = 1000;
+    type("jobg *.log &\r");
+    CHECK(heap_tag_used(HEAP_EDIT) > 0);        // its words, while it runs
+    idle(3);
+    CHECK(heap_tag_used(HEAP_EDIT) > 0);
+    type("cat /a\r");                           // the next line: `line` is its now
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    type("jobg *.log\r");                       // a foreground job: kept while it runs
+    CHECK(heap_tag_used(HEAP_EDIT) > 0);
+    shell_end(&sh);
+    shell_forget(&sh);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    job_steps = job_silent = 0;
+}
+
+// §4.5: a directory that can't be read refuses the line, never a partial list or a pattern
+// passed on as if nothing matched.
+TEST(glob_read_errors_refuse_the_line) {
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    stub_glob_fs_bad("/logs/", -1);
+    type("cat /logs/*\r");
+    CHECK_OUT("cat /logs/*\ncan't read: disk error\nsos> ");
+    clear_out();
+    stub_glob_fs_bad("/logs/", 1);              // part way through
+    type("cat /logs/*\r");
+    CHECK_OUT("cat /logs/*\ncan't read: disk error\nsos> ");
+    CHECK_EQ(n_executed, 0);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// §4.5: what the walk makes FatFs read is counted: below the first level, each directory opened
+// costs its parent's entries, and a part without wildcards is read for, not stat()ed.
+TEST(glob_counts_what_the_walk_reads) {
+    static char names[600][16];
+    static const char *card[602];
+    int n = 0;
+    card[n++] = "/m/";
+    for (int d = 0; d < 50; d++) {
+        snprintf(names[n], sizeof(names[n]), "/m/d%02d/", d);
+        card[n] = names[n];
+        n++;
+        for (int f = 0; f < 10; f++) {
+            snprintf(names[n], sizeof(names[n]), "/m/d%02d/%c", d, f ? 'a' + f : 'x');
+            card[n] = names[n];
+            n++;
+        }
+    }
+    card[n] = NULL;
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    // 50 + 50 x (50 + 10) entries: past 1024, though only 550 are listed.
+    type("cat /m/*/x\r");
+    CHECK_OUT("cat /m/*/x\ntoo many names to read: /m/*/x (1024 directory entries in a line at "
+              "most)\nsos> ");
+    type("cat /m/d0*/x\r");                     // 50 + 10 x (50 + 10)
+    CHECK(!strncmp(executed[0], "cat /m/d00/x /m/d01/x", 21));
+    CHECK(strstr(executed[0], "/m/d09/x") != NULL);
+}
+
+// Partial paths don't count as words: 10 directories of 25 logs give 250 words, though the walk
+// holds 260 paths at its peak.
+TEST(glob_partial_paths_are_not_words) {
+    static char names[300][16];
+    static const char *card[300];
+    int n = 0;
+    for (int d = 0; d < 10; d++) {
+        snprintf(names[n], sizeof(names[n]), "/d%d/", d);
+        card[n] = names[n];
+        n++;
+        for (int f = 0; f < 25; f++) {
+            snprintf(names[n], sizeof(names[n]), "/d%d/%02d.log", d, f);
+            card[n] = names[n];
+            n++;
+        }
+    }
+    card[n] = NULL;
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    type("cat */*.log\r");
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strncmp(executed[0], "cat d0/00.log d0/01.log", 23));
+}
 
 // §5: a script's line and watch's line expand too; a refused script line fails the script.
 TEST(glob_in_script_and_capture_lines) {
@@ -7547,6 +7645,10 @@ TEST_MAIN(
     RUN(glob_only_where_a_path_is_expected);
     RUN(glob_limits_refuse_the_line);
     RUN(glob_in_script_and_capture_lines);
+    RUN(glob_block_lives_with_the_line);
+    RUN(glob_read_errors_refuse_the_line);
+    RUN(glob_counts_what_the_walk_reads);
+    RUN(glob_partial_paths_are_not_words);
     RUN(grep_keeps_its_file_name_past_the_job);
     RUN(pipe_with_a_filter_lets_a_question_and_raw_mode_through);
     RUN(pipe_messages_from_outside_skip_the_filters);

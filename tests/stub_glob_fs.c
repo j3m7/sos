@@ -17,11 +17,19 @@
 static const char *const *card;     // NULL-terminated; a trailing '/' marks a directory
 static bool card_fails;             // the mount fails ("" said)
 static int opens;
+static const char *bad_dir;         // a directory that can't be read (absolute, ending in '/')
+static int bad_after;               // -1: its open fails; n: its read fails after n entries
 
 void stub_glob_fs_set(const char *const *paths) {
     card = paths;
     card_fails = false;
     opens = 0;
+    bad_dir = NULL;
+}
+
+void stub_glob_fs_bad(const char *dir, int after) {
+    bad_dir = dir;
+    bad_after = after;
 }
 
 void stub_glob_fs_fail(bool fail) {
@@ -36,6 +44,8 @@ typedef struct {
     glob_fs_t fs;
     char dir[512];                  // the directory read, absolute, ending in '/'
     int at;                         // the next card entry to look at
+    int given;                      // entries given from this directory
+    bool bad;                       // it is bad_dir
     char name[256];
 } fake_t;
 
@@ -48,21 +58,30 @@ static void absolute(const char *path, char *out, size_t n) {
         strcpy(out, "/");
 }
 
-static bool fake_open(glob_fs_t *fs, const char *path) {
-    fake_t *f = (fake_t *)fs;
+static glob_open_t fake_open(glob_fs_t *fs, const char *path) {
+    fake_t *f = (fake_t *)(void *)fs;
     absolute(path, f->dir, sizeof(f->dir));
-    f->at = 0;
+    f->at = f->given = 0;
     opens++;
+    f->bad = bad_dir && !strcasecmp(bad_dir, f->dir);
+    if (f->bad && bad_after < 0) {
+        fs->why = "can't read: disk error";
+        return GLOB_OPEN_FAILED;
+    }
     if (!strcmp(f->dir, "/"))
-        return true;
+        return GLOB_OPEN_OK;
     for (int i = 0; card && card[i]; i++)
         if (!strcasecmp(card[i], f->dir))
-            return true;
-    return false;
+            return GLOB_OPEN_OK;
+    return GLOB_OPEN_NONE;
 }
 
 static const char *fake_next(glob_fs_t *fs, bool *dir) {
-    fake_t *f = (fake_t *)fs;
+    fake_t *f = (fake_t *)(void *)fs;
+    if (f->bad && f->given == bad_after) {
+        fs->why = "can't read: disk error";
+        return NULL;
+    }
     size_t dlen = strlen(f->dir);
     for (; card && card[f->at]; f->at++) {
         const char *p = card[f->at];
@@ -77,6 +96,7 @@ static const char *fake_next(glob_fs_t *fs, bool *dir) {
         f->name[n] = '\0';
         *dir = slash != NULL;
         f->at++;
+        f->given++;
         return f->name;
     }
     return NULL;
@@ -84,22 +104,6 @@ static const char *fake_next(glob_fs_t *fs, bool *dir) {
 
 static void fake_close(glob_fs_t *fs) {
     (void)fs;
-}
-
-static glob_type_t fake_type(glob_fs_t *fs, const char *path) {
-    (void)fs;
-    char abs[512];
-    absolute(path, abs, sizeof(abs));
-    if (!strcmp(abs, "/"))
-        return GLOB_TYPE_DIR;
-    for (int i = 0; card && card[i]; i++) {
-        size_t n = strlen(card[i]);
-        if (!strcasecmp(card[i], abs))
-            return GLOB_TYPE_DIR;
-        if (n + 1 == strlen(abs) && !strncasecmp(card[i], abs, n))
-            return GLOB_TYPE_FILE;
-    }
-    return GLOB_TYPE_NONE;
 }
 
 static uint32_t fold(uint32_t c) {
@@ -114,7 +118,7 @@ glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
         return NULL;
     }
     fake_t *f = calloc(1, sizeof(*f));
-    f->fs = (glob_fs_t){fake_open, fake_next, fake_close, fake_type, fold};
+    f->fs = (glob_fs_t){fake_open, fake_next, fake_close, fold, NULL};
     return &f->fs;
 }
 

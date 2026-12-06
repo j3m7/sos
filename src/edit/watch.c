@@ -189,14 +189,15 @@ static bool watch_step(shell_t *sh, void *arg, bool cancel) {
 
 // The line to watch from the words after the options: one word is the line itself (quoted, it
 // may hold '|' and '>': watch 'dmesg | tail 5'); several are joined, each quoted again if it
-// holds a space, a quote or an operator, so the inner line splits into the same words.
+// holds a space, a quote, an operator or a wildcard, so the inner line splits into the same words
+// (a word that came as `*.log` stays one: the outer line isn't expanded, #970).
 static bool join_line(int argc, char **argv, char *out, size_t size) {
     if (argc == 1)
         return snprintf(out, size, "%s", argv[0]) < (int)size;
     size_t n = 0;
     for (int i = 0; i < argc; i++) {
         const char *a = argv[i];
-        bool quote = !*a || strpbrk(a, " '\"\\|>") != NULL;
+        bool quote = !*a || strpbrk(a, " '\"\\|>*?") != NULL;
         if (i && n + 1 < size)
             out[n++] = ' ';
         if (quote && n + 1 < size)

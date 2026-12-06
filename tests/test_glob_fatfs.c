@@ -13,8 +13,10 @@
 #include <string.h>
 
 #include "ff.h"
+#include "pico/stdlib.h"
 #include "core/heaptag.h"
 
+#include "files/files.h"
 #include "files/glob_fs.h"
 #include "files/sdcard.h"
 #include "fsck_disk.h"
@@ -26,6 +28,18 @@
 // --- what glob_fs.c needs around it ---------------------------------------------------------
 
 static bool mount_ok = true;
+
+static uint64_t now_us, step_us;            // the clock moves step_us at each read
+
+uint64_t time_us_64(void) {
+    return now_us += step_us;
+}
+
+const char *files_error(int fr) {
+    static char buf[32];
+    snprintf(buf, sizeof(buf), "FatFs error %d", fr);
+    return buf;
+}
 
 bool sdcard_mount(shell_t *sh) {
     (void)sh;
@@ -91,6 +105,7 @@ static void card(void) {
     memset(&sh, 0, sizeof(sh));
     strcpy(sh.cwd, "/");
     mount_ok = true;
+    step_us = 0;
     CHECK(f_mkdir("/logs") == FR_OK);
     CHECK(f_mkdir("/logs/sub") == FR_OK);
     touch("/logs/a.log");
@@ -144,6 +159,26 @@ TEST(a_name_too_long_for_fatfs_is_skipped) {
     card_end();
 }
 
+// A walk past 2 s is stopped, whatever it has counted (FatFs skips deleted entries unseen).
+TEST(a_slow_card_refuses_the_line) {
+    card();
+    step_us = 400000;
+    CHECK_EXPANDS("cat /logs/*", "error: too slow reading /logs for the patterns (2 s at most)");
+    card_end();
+}
+
+// A read error is a refusal, never "no match" or a partial list.
+TEST(a_read_error_refuses_the_line) {
+    card();
+    fsck_disk_unmount();
+    CHECK(fsck_disk_mount(disk));               // nothing cached
+    fsck_disk_reads_left = 0;
+    const char *got = expand("cat /logs/sub/*");
+    fsck_disk_reads_left = -1;
+    CHECK(!strncmp(got, "error: can't read /logs/sub: ", 29));
+    card_end();
+}
+
 TEST(no_card) {
     card();
     mount_ok = false;
@@ -155,5 +190,7 @@ TEST_MAIN(
     RUN(matches_long_names_case_folded);
     RUN(directories_and_the_working_directory);
     RUN(a_name_too_long_for_fatfs_is_skipped);
+    RUN(a_slow_card_refuses_the_line);
+    RUN(a_read_error_refuses_the_line);
     RUN(no_card);
 )

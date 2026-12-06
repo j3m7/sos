@@ -174,8 +174,8 @@ function is a parameter, so the host tests use a plain ASCII fold and the board 
 
 ### 4.3 The expander: `src/shell/globexp.c`, over `src/files/glob_fs.c`
 
-The expander is pure C over a directory reader, `glob_fs_t` (open, next, close, type and the
-fold). `src/files/glob_fs.c` is the card's: it mounts, resolves paths against `sh->cwd`, reads
+The expander is pure C over a directory reader, `glob_fs_t` (open, next, close and the fold;
+a read error refuses the line, §4.5). `src/files/glob_fs.c` is the card's: it mounts, resolves paths against `sh->cwd`, reads
 with `f_readdir()` (long names) and folds with `ff_wtoupper()`. The host tests give a fake
 (`tests/stub_glob_fs.c`), so the expander runs through the real line runner there, and
 `tests/test_glob_fatfs.c` runs the two together on an exFAT RAM image. In `shell_core.c`,
@@ -242,6 +242,18 @@ entries, so 1,024 names are about 190-380 sectors: **0.2-0.4 s** at 1.1 ms a sec
 ([email-sync.md](email-sync.md)). Phase 2's board run times a full 1,024-entry scan on dev-1;
 over 0.5 s, `GLOB_SCAN_MAX` is lowered before it merges (§8, 9).
 
+What counts: every entry the walk reads, and for each directory it opens below the first
+level, the entries of its parent as counted a level up, since FatFs reads the parent to find
+it. From the first wildcard on, a part without wildcards is matched by reading its directory
+too (`*/notes.txt` reads each directory for `notes.txt`), never with an uncounted `f_stat()`.
+The typed prefix before the first wildcard is opened as any command opens a path. FatFs skips
+deleted entries without returning them, so the reader (`glob_fs.c`) also stops a line whose
+reading passes 2 s, well inside the 8 s watchdog: `too slow reading <dir> for the patterns`.
+
+A directory that can't be read (an `f_opendir()` error other than "no such path", or an
+`f_readdir()` error part way) refuses the line, `can't read <dir>: <why>`: a partial list, or a
+pattern passed on as if it had matched nothing, could make a command act on the wrong files.
+
 ### 4.6 What a command sees
 
 This is the interface #986 and #987 build on:
@@ -254,8 +266,12 @@ This is the interface #986 and #987 build on:
   (`w->n + 3 > w->cap`, since #986).
 - Operators stay where they were: an expansion only replaces a plain word with plain words. The
   stage and redirect parsing (`pipe.c`) sees the same shape of line.
-- Every `argv` word lives until the line's job ends (§4.4), so a job that steps through its
-  files (`cat a b c`, `rm -r x y`) can keep `argv` pointers rather than copy the names.
+- **A command copies what it keeps.** An `argv` word, typed or expanded, lasts only until the
+  handler returns as far as a job can tell (§4.4): the next typed line replaces both while a
+  job sent to the background with `&` or Ctrl-Z still runs. So a job that steps through its
+  files (`cat a b c`, `rm -r x y`) copies the names it needs into its own memory
+  (`files_copy_names()`) before the handler returns, as the multi-file commands of #986 do and
+  those of #987 must.
 - A pattern with no match reaches the command as the typed word (§3.4), so each multi-path
   command already reports it through its normal missing-file path, and goes on with the rest.
 

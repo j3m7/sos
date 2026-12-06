@@ -41,20 +41,24 @@ void globexp_roles(const words_t *w, globexp_what_fn what, void *ctx, unsigned c
 // line is run as it is: nothing is read and nothing allocated.
 bool globexp_any(const words_t *w, const unsigned char *role);
 
-typedef enum { GLOB_TYPE_NONE, GLOB_TYPE_FILE, GLOB_TYPE_DIR } glob_type_t;
+// What opening a directory gave.
+typedef enum {
+    GLOB_OPEN_OK,
+    GLOB_OPEN_NONE,             // no such directory (or not one): no matches from it (§3.4)
+    GLOB_OPEN_FAILED,           // it couldn't be read: the line is refused, fs->why says why
+} glob_open_t;
 
 // A directory reader. Paths are as typed: relative to the working directory ("" is it), or
-// absolute.
+// absolute. A failure to read refuses the line, never a partial list: a command that deletes
+// mustn't get one (§3.4).
 typedef struct glob_fs {
-    // Start reading the directory `path`; false if it doesn't exist or can't be read.
-    bool (*open)(struct glob_fs *fs, const char *path);
+    glob_open_t (*open)(struct glob_fs *fs, const char *path);
     // The next entry's name (valid until the next call) and whether it is a directory; NULL at
-    // the end, or on a read error.
+    // the end, or with fs->why set when the read failed.
     const char *(*next)(struct glob_fs *fs, bool *dir);
     void (*close)(struct glob_fs *fs);
-    // What `path` is.
-    glob_type_t (*type)(struct glob_fs *fs, const char *path);
     glob_fold_fn fold;
+    const char *why;            // why a read failed: set by open and next
 } glob_fs_t;
 
 // Expand the patterns of w's words that role[] lets expand (§3.2-§3.4). On success w->v and
