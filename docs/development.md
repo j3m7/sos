@@ -912,7 +912,8 @@ checked when a header is removed or renamed, or the tidy setup, a CMake file,
 Both take `--shard I/N` (first) for the Ith of N parts of that work, as CI splits it (#1068): the
 work is a list of (database, file) pairs, sorted, and pair k goes to part (k mod N) + 1.
 `tools/tidy.sh --list` prints the pairs instead of checking them, and
-`tools/tidy-shard-check.sh N` checks that N parts cover every pair exactly once. A change of a
+`tools/tidy-shard-check.sh N` checks that N parts cover every pair exactly once. `tools/tidy-including-check.sh`
+checks `--including` against direct `#include` lines and its fallbacks. A change of a
 few sources (up to 12) isn't split: part 1 checks them all.
 
 `.clang-tidy` says which checks are on and, for each one turned off, why. For a finding that is
@@ -939,7 +940,7 @@ fails here fails locally too. Its jobs, side by side:
   the C sources the PR changes and those that include a header it changes, and all of them if it
   removes a header or changes `.clang-tidy`, the tidy scripts or a CMake file. On `main` and in the nightly run, every source
   (`tools/tidy.sh`). The work is split over six jobs (`--shard I/6`, #1068); part 1 also runs
-  `tools/tidy-shard-check.sh`. The job **clang-tidy** after them passes only when every part
+  `tools/tidy-shard-check.sh` and `tools/tidy-including-check.sh`. The job **clang-tidy** after them passes only when every part
   did, and lists each part's result: it is the check branch protection requires, not the parts.
   `tools/tidy-changed.sh origin/main` does the PR check locally.
 - **features 1/6 to 6/6:** `tools/features.sh --shard I/6`, together every `just features`
