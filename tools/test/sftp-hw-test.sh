@@ -153,7 +153,7 @@ for i in 1 2 3 4 5 6; do
     sleep 2.5
     # Over SSH `sd unmount` says "files are open" while any are, and otherwise that it's a
     # console command (it never unmounts from here).
-    if shell "sd unmount" | grep -q "serial console"; then
+    if grep -q "serial console" < <(shell "sd unmount"); then
         released=$((i * 5 / 2))
         break
     fi
