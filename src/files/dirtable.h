@@ -81,7 +81,7 @@ void dirtable_lookup_end(void);
 
 // ---- Allocation (§4.3) ----
 // The position of the first run of n free entries (not in use, or at or past the end), as a
-// scan from entry 0 would find it. False: no table.
+// scan from entry 0 would find it. False: no table (or n is 0).
 bool dirtable_hint(uint16_t fsid, uint32_t sclust, uint32_t n, uint32_t *pos);
 
 typedef enum {
@@ -98,6 +98,8 @@ dt_entry_t dirtable_entry(uint16_t fsid, uint32_t sclust, uint32_t pos);
 // `entries` is the directory's size in entries (objsize / 32), for a "too big" mark's test.
 // A set of n entries at pos was registered (after create_xdir()). With no table, only a "too
 // big" mark's count changes. A table that can't grow is dropped (and the directory marked).
+// These, dirtable_drop() and dirtable_mark_offspec() also end a build of the same directory,
+// which could otherwise miss the change.
 void dirtable_insert(uint16_t fsid, uint32_t sclust, uint16_t key, uint32_t pos, uint32_t n,
                      uint32_t entries);
 // The set of n entries at pos was removed. Found by position, not by name. A table that has no

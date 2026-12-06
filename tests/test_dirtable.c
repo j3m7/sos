@@ -405,16 +405,82 @@ TEST(fits_is_the_size_check_before_a_build_on_a_hit) {
 
 // ---------------------------------------------------------------- memory
 
-TEST(a_chunk_needs_the_reserve_plus_the_margin_free) {
+TEST(a_block_needs_the_reserve_plus_the_margin_free_after_it) {
     setup();
+    CHECK(build(1, 100, 102, 3));         // record chunk 0 full: the next insert takes a chunk
     fake.largest = fake.reserve + DT_MARGIN + DT_CHUNK - 1;
-    CHECK(!dirtable_build_begin(1, 100, 100));
+    dirtable_insert(1, 100, 1, 400, 3, 1000);
+    CHECK_EQ(dirtable_stats().tables, 0);
     CHECK(dirtable_marked(1, 100));
-    CHECK_EQ(fake.blocks, 0);
     dirtable_drop_all();
+    fake.largest = PLENTY;
+    CHECK(build(1, 100, 102, 3));
     fake.largest = fake.reserve + DT_MARGIN + DT_CHUNK;
-    CHECK(dirtable_build_begin(1, 100, 100));
-    dirtable_build_abort();
+    dirtable_insert(1, 100, 1, 400, 3, 1000);
+    CHECK_EQ(dirtable_stats().tables, 1);
+    CHECK_EQ(dirtable_stats().records, 103);
+    // A build's first block is its header: with less than the margin free, not even that.
+    fake.largest = fake.reserve + DT_MARGIN - 1;
+    CHECK(!dirtable_build_begin(1, 200, 100));
+    CHECK(dirtable_marked(1, 200));
+    teardown();
+}
+
+// A change to the directory being built ends the build: the scan may have passed the change.
+static void start_build(void) {
+    CHECK(dirtable_build_begin(1, 100, 1000));
+    for (uint32_t i = 0; i < 100; i++) dirtable_build_set(key_of(i), i * 3, 3);
+}
+
+static void check_no_table_kept(void) {
+    CHECK(!dirtable_building());
+    CHECK(!dirtable_build_end(300, DT_MIN_SECTORS));
+    dirtable_leave(DT_LEAVE_OK);
+    CHECK_EQ(dirtable_entry(1, 100, 0), DT_ENTRY_NO_TABLE);
+}
+
+TEST(a_change_to_the_directory_being_built_ends_the_build) {
+    setup();
+    start_build();
+    dirtable_insert(1, 100, 77, 10, 3, 1000);   // behind the scan: the table would miss it
+    check_no_table_kept();
+    CHECK(!dirtable_marked(1, 100));            // the next miss builds again
+    start_build();
+    dirtable_remove(1, 100, 0, 3, 1000);
+    check_no_table_kept();
+    start_build();
+    dirtable_drop(1, 100);
+    check_no_table_kept();
+    start_build();
+    dirtable_mark_offspec(1, 100);
+    check_no_table_kept();
+    CHECK(dirtable_marked(1, 100));             // a mark and no table, never both
+    dirtable_drop_all();
+    start_build();
+    dirtable_forget(1, 100);
+    check_no_table_kept();
+    // A change elsewhere doesn't.
+    start_build();
+    dirtable_insert(1, 101, 77, 10, 3, 1000);
+    dirtable_remove(1, 101, 0, 3, 1000);
+    dirtable_drop(1, 101);
+    dirtable_mark_offspec(1, 101);
+    dirtable_insert(2, 100, 77, 10, 3, 1000);   // same cluster, another mount
+    CHECK(dirtable_building());
+    CHECK(dirtable_build_end(300, DT_MIN_SECTORS));
+    dirtable_leave(DT_LEAVE_OK);
+    teardown();
+}
+
+TEST(lookup_and_hint_edges) {
+    setup();
+    CHECK(build(1, 100, 10, 3));
+    uint32_t pos = 7;
+    CHECK_EQ(dirtable_candidate(1, 100, key_of(1), false, DT_MAX_POS, &pos), DT_NONE);
+    CHECK_EQ(dirtable_candidate(1, 100, key_of(1), false, UINT32_MAX, &pos), DT_NONE);
+    CHECK_EQ(pos, 7);
+    dirtable_lookup_end();
+    CHECK(!dirtable_hint(1, 100, 0, &pos));
     teardown();
 }
 
@@ -759,6 +825,216 @@ TEST(random_operations_agree_with_a_naive_model) {
     teardown();
 }
 
+
+// ---------------------------------------------------------------- several directories, all events
+
+#define MD 5                    // directories
+#define MS 400                  // sets per directory at most
+#define ME 3000                 // entries per directory at most
+
+typedef struct { uint16_t key; uint32_t pos, len; } mset_t;
+static struct {
+    mset_t s[MS];
+    unsigned n, cap;
+    uint8_t used[ME];           // in use: a set's entry, or a stray (build_used)
+    uint8_t stray[ME];
+    uint32_t end;
+} md[MD];
+
+static uint32_t cl(unsigned d) { return 500 + d; }
+
+static bool has_table(unsigned d) { return dirtable_entry(1, cl(d), 0) != DT_ENTRY_NO_TABLE; }
+
+static uint32_t md_fit(unsigned d, uint32_t n) {
+    uint32_t run = 0;
+    for (uint32_t p = 0;; p++) {
+        if (p < ME && md[d].used[p]) run = 0;
+        else if (++run == n) return p + 1 - n;
+    }
+}
+
+static void md_add(unsigned d, uint16_t key, uint32_t pos, uint32_t len) {
+    md[d].s[md[d].n++] = (mset_t){key, pos, len};
+    for (uint32_t i = 0; i < len; i++) md[d].used[pos + i] = 1;
+    if (pos + len > md[d].end) md[d].end = pos + len;
+}
+
+static void md_del(unsigned d, unsigned i) {
+    for (uint32_t j = 0; j < md[d].s[i].len; j++) md[d].used[md[d].s[i].pos + j] = 0;
+    md[d].s[i] = md[d].s[--md[d].n];
+}
+
+// Walks the candidates of key until want, as dir_find() does before f_unlink() or f_rename();
+// want UINT32_MAX: a name not in the directory (other names may share its key).
+static void md_lookup(unsigned d, uint16_t key, uint32_t want) {
+    uint32_t pos;
+    dt_find_t r = dirtable_candidate(1, cl(d), key, true, 0, &pos);
+    while (r == DT_FOUND && pos != want) r = dirtable_candidate(1, cl(d), key, false, pos, &pos);
+    if (want != UINT32_MAX) CHECK(r == DT_FOUND || r == DT_NO_TABLE);   // a present name is found
+    dirtable_lookup_end();
+}
+
+// A scan of directory d feeding a build; one time in 15 a change to d lands mid-scan.
+static void md_build(unsigned d) {
+    if (has_table(d)) return;
+    bool marked = dirtable_marked(1, cl(d));
+    bool began = dirtable_build_begin(1, cl(d), md[d].end);
+    if (!began) {
+        CHECK(marked || dirtable_marked(1, cl(d)));
+        return;
+    }
+    CHECK(!marked);
+    static int at[ME];
+    for (uint32_t p = 0; p < md[d].end; p++) at[p] = -1;
+    for (unsigned i = 0; i < md[d].n; i++) at[md[d].s[i].pos] = (int)i;
+    uint32_t cut = rand() % 15 == 0 ? (uint32_t)rand() % (md[d].end + 1) : UINT32_MAX;
+    for (uint32_t p = 0; p < md[d].end && dirtable_building(); p++) {
+        if (p == cut && md[d].n < MS) {
+            uint32_t f = md_fit(d, 3);
+            if (f + 3 < ME) {
+                dirtable_insert(1, cl(d), 9999 & 0xFFFF, f, 3, ME);
+                md_add(d, 9999 & 0xFFFF, f, 3);
+                CHECK(!dirtable_building());
+            }
+        }
+        if (at[p] >= 0) dirtable_build_set(md[d].s[at[p]].key, p, md[d].s[at[p]].len);
+        else if (md[d].stray[p]) dirtable_build_used(p);
+    }
+    dirtable_build_end(md[d].end, 64);
+    dirtable_leave(DT_LEAVE_OK);
+}
+
+static int cmp_set(const void *a, const void *b) {
+    const mset_t *x = a, *y = b;
+    if (x->key != y->key) return x->key < y->key ? -1 : 1;
+    return x->pos < y->pos ? -1 : x->pos > y->pos;
+}
+
+// Every present table answers exactly the model: each key's candidates, the bitmap and the end.
+static void md_verify(bool bits) {
+    uint32_t records = 0;
+    for (unsigned d = 0; d < MD; d++) {
+        if (!has_table(d)) continue;
+        records += md[d].n;
+        static mset_t sorted[MS];
+        memcpy(sorted, md[d].s, md[d].n * sizeof sorted[0]);
+        qsort(sorted, md[d].n, sizeof sorted[0], cmp_set);
+        for (unsigned i = 0; i < md[d].n;) {
+            uint32_t pos;
+            dt_find_t r = dirtable_candidate(1, cl(d), sorted[i].key, true, 0, &pos);
+            unsigned j = i;
+            for (; j < md[d].n && sorted[j].key == sorted[i].key; j++) {
+                if (r != DT_FOUND || pos != sorted[j].pos) {
+                    CHECK_EQ(r, DT_FOUND);
+                    CHECK_EQ(pos, sorted[j].pos);
+                    dirtable_lookup_end();
+                    return;
+                }
+                r = dirtable_candidate(1, cl(d), sorted[i].key, false, pos, &pos);
+            }
+            CHECK_EQ(r, DT_NONE);
+            i = j;
+        }
+        dirtable_lookup_end();
+        if (bits)
+            for (uint32_t p = 0; p < md[d].end + 8; p++) {
+                dt_entry_t w = p >= md[d].end ? DT_ENTRY_PAST_END
+                               : md[d].used[p] ? DT_ENTRY_USED : DT_ENTRY_FREE;
+                dt_entry_t e = dirtable_entry(1, cl(d), p);
+                if (e != w) {
+                    CHECK_EQ(e, w);
+                    return;
+                }
+            }
+    }
+    CHECK_EQ(dirtable_stats().records, records);
+}
+
+TEST(random_events_on_several_directories_agree_with_a_model) {
+    unsigned evictions = 0, refusals = 0, renames = 0, kept = 0, aborted = 0;
+    int failures0 = test_failures;
+    for (unsigned seed = 1; seed <= 3; seed++) {
+        setup();
+        srand(seed * 7919);
+        memset(md, 0, sizeof md);
+        dirtable_set_budget(3 * 1024 + (unsigned)rand() % (9 * 1024));
+        for (unsigned d = 0; d < MD; d++) {
+            md[d].cap = 50 + (unsigned)rand() % (MS - 50);
+            for (unsigned k = 0; k < 3; k++) {         // a few strays near the front
+                uint32_t p = (uint32_t)rand() % 40;
+                md[d].stray[p] = md[d].used[p] = 1;
+                if (p + 1 > md[d].end) md[d].end = p + 1;
+            }
+        }
+        for (unsigned step = 0; step < 10000; step++) {
+            unsigned d = (unsigned)rand() % MD;
+            int op = rand() % 100;
+            bool grow = (step / 1500) % 2 == 0;
+            if (rand() % 25 == 0) fake.fail_all = true;
+            else if (rand() % 25 == 0) fake.largest = fake.reserve + DT_MARGIN + (unsigned)rand() % 1100;
+            if (op < 12) {
+                uint32_t b0 = dirtable_stats().kept, e0 = dirtable_stats().builds;
+                md_build(d);
+                kept += dirtable_stats().kept - b0;
+                aborted += (dirtable_stats().builds - e0) - (dirtable_stats().kept - b0);
+            } else if (op < (grow ? 50 : 30) && md[d].n < md[d].cap) {      // create
+                uint32_t len = 3 + (uint32_t)(rand() % 4), pos;
+                uint16_t key = (uint16_t)(rand() % 300);
+                uint32_t f = md_fit(d, len);
+                if (dirtable_hint(1, cl(d), len, &pos)) CHECK_EQ(pos, f);
+                if (f + len < ME) {
+                    dirtable_insert(1, cl(d), key, f, len, ME);
+                    md_add(d, key, f, len);
+                }
+            } else if (op < 62 && md[d].n) {                                // delete
+                unsigned i = (unsigned)rand() % md[d].n;
+                if (rand() % 4) md_lookup(d, md[d].s[i].key, md[d].s[i].pos);
+                dirtable_remove(1, cl(d), md[d].s[i].pos, md[d].s[i].len, ME);
+                md_del(d, i);
+            } else if (op < 78 && md[d].n) {                                // rename
+                unsigned to = rand() % 2 ? d : (unsigned)rand() % MD, i = (unsigned)rand() % md[d].n;
+                mset_t old = md[d].s[i];
+                uint32_t len = 3 + (uint32_t)(rand() % 4), f = md_fit(to, len);
+                uint16_t key = (uint16_t)(rand() % 300);
+                if (md[to].n >= MS || f + len >= ME) continue;
+                md_lookup(d, old.key, old.pos);             // the old name found
+                md_lookup(to, key, UINT32_MAX);             // the new name absent
+                dirtable_insert(1, cl(to), key, f, len, ME);
+                md_add(to, key, f, len);
+                dirtable_remove(1, cl(d), old.pos, old.len, ME);
+                for (unsigned k = 0; k < md[d].n; k++)
+                    if (md[d].s[k].pos == old.pos) { md_del(d, k); break; }
+                renames++;
+            } else if (op < 82) {
+                dirtable_pressure();
+                dirtable_poll();
+            } else if (op < 85) {
+                fake.now += (uint32_t)rand() % (15u * 60u * 1000u);
+                dirtable_poll();
+            } else if (op < 86) {
+                dirtable_drop_all();
+            } else if (op < 87) {
+                dirtable_set_budget(3 * 1024 + (unsigned)rand() % (9 * 1024));
+            } else {
+                dirtable_poll();
+            }
+            fake.fail_all = false;
+            fake.largest = PLENTY;
+            CHECK(dirtable_stats().bytes <= 12 * 1024);
+            md_verify(step % 8 == 0);
+            if (test_failures > failures0) break;
+        }
+        evictions += dirtable_stats().evictions;
+        refusals += (unsigned)dirtable_stats().drops;
+        teardown();
+    }
+    printf("several dirs: %u kept, %u builds ended without a table, %u evictions, %u drops, "
+           "%u renames\n", kept, aborted, evictions, refusals, renames);
+    CHECK(evictions > 50);
+    CHECK(kept > 100);
+    CHECK(aborted > 20);
+}
+
 TEST_MAIN(
     RUN(the_key_is_the_name_hash_folded);
     RUN(a_build_answers_lookups_in_position_order);
@@ -776,7 +1052,9 @@ TEST_MAIN(
     RUN(a_build_too_big_for_the_budget_marks_the_directory_with_its_count);
     RUN(an_insert_at_a_full_budget_evicts_others_then_marks_too_big);
     RUN(fits_is_the_size_check_before_a_build_on_a_hit);
-    RUN(a_chunk_needs_the_reserve_plus_the_margin_free);
+    RUN(a_block_needs_the_reserve_plus_the_margin_free_after_it);
+    RUN(a_change_to_the_directory_being_built_ends_the_build);
+    RUN(lookup_and_hint_edges);
     RUN(a_refused_chunk_marks_no_memory_until_the_heap_has_room);
     RUN(a_no_memory_mark_goes_after_ten_minutes_anyway);
     RUN(every_allocation_failing_in_turn_leaves_no_table_and_no_leak);
@@ -788,4 +1066,5 @@ TEST_MAIN(
     RUN(leave_drops_on_errors_and_on_denied_after_a_write);
     RUN(marks_offspec_forget_and_the_oldest_replaced);
     RUN(random_operations_agree_with_a_naive_model);
+    RUN(random_events_on_several_directories_agree_with_a_model);
 )

@@ -143,7 +143,7 @@ take 4 entries: the records are the same, the bitmap a fifth smaller.
     `dir_remove()` in that directory (hook 5: a delete, or a rename out of it) lowers the count by
     one, and each `dir_register()` there (hook 4) raises it. The mark goes at the next mount, or
     when the count's records plus a bitmap for `objsize` / 32 entries fit in three quarters of the
-    budget (about 4,300 files in a directory that was never larger). So a delete-then-miss cycle
+    budget (about 4,000 files of 37 characters, 24,000 entries; `tests/test_dirtable.c`). So a delete-then-miss cycle
     in a directory too big for the budget (`rm` then `ls x`, an expunge then a check for a missing
     name) doesn't retry the build, and evict every other table, on every delete: a retry comes
     only after about a quarter of the budget's worth of deletes, and if it fails again, the new
@@ -157,7 +157,7 @@ take 4 entries: the records are the same, the bitmap a fifth smaller.
   - **off-spec:** an in-use entry after the end-of-directory entry (§4.3). Goes at the next mount
     (`sd check fix` unmounts, so a repaired card starts clean).
 
-  Up to 8 marks (~16 B each), the oldest replaced; losing one costs at most a build attempt,
+  Up to 8 marks (24 B each), the oldest replaced; losing one costs at most a build attempt,
   which §4.6 bounds. §12, decision 2.
 - `mem` and the health checks show the tables on their own line (`HEAP_DIRTABLE`), so the cache
   is never mistaken for `ls`'s or `cat`'s buffers (§12, decision 1).
@@ -503,8 +503,10 @@ remounts or rewrites the card passes there, FatFs's own remount included: `mount
 `disk_initialize()` → `init_layer()` → `detect()` → `crypt_off()`. So `dirtable_drop_all()` can
 run inside a FatFs call, and the rule is: **it may run inside a FatFs call only while no table is
 in use.** `mount_volume()` runs at the start of every API function, before any lookup, so that
-holds there. The module keeps a "busy" flag from the start of a hook or build to its end; a drop
-that arrives while it is set is deferred to `dirtable_leave()` (and is an assertion failure in
+holds there. The module counts a table as busy while a build is going on or a lookup's candidates are
+being tried (between them FatFs reads the card); that suffices, because the hint, an insert and a
+remove each finish inside one module call, with no disk I/O in them. A drop
+that arrives while a table is busy is deferred to `dirtable_leave()` (and is an assertion failure in
 host and Debug builds, since no such path exists today). The drops for memory pressure (§3.5)
 run only from the main loop.
 
@@ -870,7 +872,7 @@ the issue comments use them.
 
 1. **Heap tag: a tag of its own, `HEAP_DIRTABLE`; the budget stays 32 KB** (§3.3, §3.5). `mem`
    and the health checks show the cache apart from the files commands' buffers.
-2. **A "too big" mark clears at three quarters of the budget** (about 4,300 files; §3.3). A
+2. **A "too big" mark clears at three quarters of the budget** (about 4,000 files; §3.3). A
    retry, with the evictions it costs, comes only after a quarter of the budget's worth of
    deletes.
 3. **Build on a hit, as proposed** (§4.6: size-checked, at most ~0.93 s once). Without it, work

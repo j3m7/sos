@@ -51,7 +51,6 @@ static struct {
     table_t *t[DT_MAX];
     table_t *build;             // the table being built (not in t[]), or NULL
     uint32_t build_entries;
-    bool build_dead;            // the build failed: its table is gone and the directory marked
     bool lookup;                // a candidate loop is open
     bool wrote, drop_deferred;
     uint32_t tick, mark_seq;
@@ -200,13 +199,12 @@ static bool evict_lru(const table_t *keep) {
     return true;
 }
 
-// n bytes (at most DT_CHUNK) for `self` (a table, or the build's): within the budget (evicting
-// other tables) and only while the heap keeps its reserve + DT_MARGIN afterwards (§3.5).
+// n bytes for `self` (a table, or the build's): within the budget (evicting other tables) and
+// only while the heap keeps its reserve + DT_MARGIN after taking them (§3.5).
 static take_t take(size_t n, const table_t *self, void **out) {
     while (dt.used + n + DT_ALLOC_COST > dt.budget)
         if (!evict_lru(self)) return TAKE_TOO_BIG;
-    // One test for the header and the chunks: 512 B is the most either takes (§3.5).
-    if (dt.env->largest_free() < dt.env->reserve() + DT_MARGIN + DT_CHUNK) return TAKE_NO_MEMORY;
+    if (dt.env->largest_free() < dt.env->reserve() + DT_MARGIN + n) return TAKE_NO_MEMORY;
     void *p = dt.env->alloc(n);
     if (!p) return TAKE_NO_MEMORY;
     dt.used += n + DT_ALLOC_COST;
@@ -300,6 +298,15 @@ static void drop_tables(void) {
         }
 }
 
+static void build_free(void);
+
+// A change to the directory being built: the scan that feeds the build may have passed the
+// change's position already, so the table would miss it (a false "absent"). The build ends
+// without a table; the next miss builds again.
+static void abort_build_of(uint16_t fsid, uint32_t sclust) {
+    if (dt.build && dt.build->fsid == fsid && dt.build->sclust == sclust) build_free();
+}
+
 // ---------------------------------------------------------------- public: setup
 
 void dirtable_init(const dirtable_env_t *env) {
@@ -321,6 +328,7 @@ dt_find_t dirtable_candidate(uint16_t fsid, uint32_t sclust, uint16_t key, bool 
     table_t *t = use(fsid, sclust);
     if (!t) return DT_NO_TABLE;
     dt.lookup = true;
+    if (!first && after >= DT_MAX_POS) return DT_NONE;     // nothing can come after it
     uint32_t i = lower_bound(t, first ? rec_of(key, 0) : rec_of(key, after) + 1);
     if (i >= t->nrec || rec_key(rec_get(t, i)) != key) return DT_NONE;
     t->last_hit = i;
@@ -336,7 +344,7 @@ void dirtable_lookup_end(void) {
 
 bool dirtable_hint(uint16_t fsid, uint32_t sclust, uint32_t n, uint32_t *pos) {
     table_t *t = use(fsid, sclust);
-    if (!t) return false;
+    if (!t || n == 0) return false;     // no set has 0 entries: let FatFs scan
     uint32_t run = 0, limit = t->nbc * DT_BITS_PER_CHUNK;
     for (uint32_t p = 0; p < limit; p++) {
         if (p % 8 == 0 && run == 0 && p + 8 <= limit &&
@@ -365,6 +373,7 @@ dt_entry_t dirtable_entry(uint16_t fsid, uint32_t sclust, uint32_t pos) {
 
 void dirtable_insert(uint16_t fsid, uint32_t sclust, uint16_t key, uint32_t pos, uint32_t n,
                      uint32_t entries) {
+    abort_build_of(fsid, sclust);
     mark_t *m = find_mark(fsid, sclust);
     if (m && m->kind == MARK_TOO_BIG) {
         m->count++;
@@ -395,6 +404,7 @@ void dirtable_insert(uint16_t fsid, uint32_t sclust, uint16_t key, uint32_t pos,
 }
 
 void dirtable_remove(uint16_t fsid, uint32_t sclust, uint32_t pos, uint32_t n, uint32_t entries) {
+    abort_build_of(fsid, sclust);
     mark_t *m = find_mark(fsid, sclust);
     if (m && m->kind == MARK_TOO_BIG) {
         if (m->count) m->count--;
@@ -446,7 +456,6 @@ static void build_fail(take_t why) {
     uint16_t fsid = b->fsid;
     uint32_t sclust = b->sclust, count = b->nrec + (why == TAKE_TOO_BIG);
     build_free();
-    dt.build_dead = true;
     set_mark(fsid, sclust, why == TAKE_TOO_BIG ? MARK_TOO_BIG : MARK_NO_MEMORY, count,
              dt.build_entries);
 }
@@ -467,7 +476,6 @@ bool dirtable_build_begin(uint16_t fsid, uint32_t sclust, uint32_t entries) {
     t->last_hit = NO_HIT;
     dt.build = t;
     dt.build_entries = entries;
-    dt.build_dead = false;
     dt.st.builds++;
     r = add_rec_chunk(t);
     if (r == TAKE_OK) r = cover_bits(t, 0);
@@ -552,11 +560,12 @@ static void heapsort(table_t *t) {
 
 bool dirtable_build_end(uint32_t end, uint32_t sectors) {
     table_t *t = dt.build;
-    dt.build_dead = false;
     if (!t) return false;
-    if (sectors < DT_MIN_SECTORS || end > DT_MAX_POS + 1 || end < t->end) {
+    if (sectors < DT_MIN_SECTORS || end > DT_MAX_POS + 1 || end < t->end ||
+        find_mark(t->fsid, t->sclust)) {
         // Small, or the scan's end contradicts what it fed (an in-use entry past it: §4.3's
-        // off-spec case, which dir_alloc() marks when it meets it).
+        // off-spec case, which dir_alloc() marks when it meets it), or the directory was marked
+        // meanwhile (no path does that today: a change to it ends the build first).
         build_free();
         return false;
     }
@@ -579,7 +588,6 @@ bool dirtable_build_end(uint32_t end, uint32_t sectors) {
 
 void dirtable_build_abort(void) {
     build_free();
-    dt.build_dead = false;
 }
 
 bool dirtable_fits(uint32_t entries) {
@@ -589,6 +597,7 @@ bool dirtable_fits(uint32_t entries) {
 // ---------------------------------------------------------------- public: dropping
 
 void dirtable_drop(uint16_t fsid, uint32_t sclust) {
+    abort_build_of(fsid, sclust);
     table_t *t = find(fsid, sclust);
     if (t) {
         remove_table(t);
@@ -597,20 +606,18 @@ void dirtable_drop(uint16_t fsid, uint32_t sclust) {
 }
 
 void dirtable_mark_offspec(uint16_t fsid, uint32_t sclust) {
-    dirtable_drop(fsid, sclust);
+    dirtable_drop(fsid, sclust);            // and a build of it
     set_mark(fsid, sclust, MARK_OFF_SPEC, 0, 0);
 }
 
 void dirtable_forget(uint16_t fsid, uint32_t sclust) {
-    dirtable_drop(fsid, sclust);
-    if (dt.build && dt.build->fsid == fsid && dt.build->sclust == sclust) dirtable_build_abort();
+    dirtable_drop(fsid, sclust);            // and a build of it
     mark_t *m = find_mark(fsid, sclust);
     if (m) m->kind = MARK_NONE;
 }
 
 static void drop_everything(void) {
     build_free();
-    dt.build_dead = false;
     drop_tables();
     for (unsigned i = 0; i < DT_MARKS; i++) dt.mark[i].kind = MARK_NONE;
 }
