@@ -62,6 +62,19 @@ static int l_remove(lua_State *L) {
     FRESULT fr = f_unlink(path);
     if (fr != FR_OK)
         return luaL_error(L, "remove %s: %d", path, (int)fr);
+    lua_held_removed(&held, path);
+    return 0;
+}
+
+// write(path): sos.write as core 0 serves it (serve_write()): the file itself, or an entry made
+// in the held directory, lets go of what is held first. keep_on_write skips that, to show why.
+static bool keep_on_write;
+static int l_write(lua_State *L) {
+    const char *path = luaL_checkstring(L, 1);
+    if (!keep_on_write && (!strcmp(held.path, path) || lua_held_is_child(&held, path)))
+        lua_held_release(&held);
+    if (!fsck_disk_put_file(path, 100, 1))
+        return luaL_error(L, "write %s failed", path);
     return 0;
 }
 
@@ -114,6 +127,7 @@ static lua_State *new_state(void) {
     lua_setfield(L, -2, "list");
     lua_setglobal(L, "sos");
     lua_register(L, "remove", l_remove);
+    lua_register(L, "write", l_write);
     lua_register(L, "other", l_other);
     lua_register(L, "replace", l_replace);
     return L;
@@ -269,6 +283,49 @@ TEST(a_loop_that_removes_what_it_is_given) {
     finish();
 }
 
+// A loop that writes a file per entry into the directory it lists, from a fresh small one: its
+// entries contiguous, with no FAT chain (obj.stat 2). Each write lets go of the directory, so the
+// growth is seen when it opens again by its place: every original once, no error. Kept open, the
+// DIR would go by the size it opened with and fail past it (FR_INT_ERR).
+TEST(a_loop_that_writes_into_its_directory) {
+    for (int w = 0; w < 2; w++) {
+        start();
+        keep_on_write = w == 1;
+        CHECK_EQ(f_mkdir("/c"), FR_OK);
+        for (int i = 0; i < 200; i++) {
+            char p[96];
+            snprintf(p, sizeof(p), "/c/a-mail-like-file-name-%05d.eml", i);
+            CHECK(fsck_disk_put_file(p, 0, (uint32_t)i));
+        }
+        DIR d;
+        CHECK_EQ(f_opendir(&d, "/c"), FR_OK);
+        CHECK_EQ(d.obj.stat, 2);
+        f_closedir(&d);
+        lua_State *L = new_state();
+        lua_Integer n = 0;
+        const char *e = run(L, "local n, seen = 0, {}\n"
+                               "for e in sos.dir('/c') do\n"
+                               "  if e.size == 0 then                   -- not a .bak\n"
+                               "    assert(not seen[e.name], e.name); seen[e.name] = true\n"
+                               "    write('/c/' .. e.name .. '.bak'); n = n + 1\n"
+                               "  end\n"
+                               "end\n"
+                               "return n", &n);
+        if (w == 0) {
+            if (e)
+                fprintf(stderr, "  %s\n", e);
+            CHECK(e == NULL);
+            CHECK_EQ(n, 200);
+            CHECK_EQ(left_in("/c"), 400);
+        } else {
+            CHECK(e != NULL || n != 200);               // the bug this guards against
+        }
+        lua_close(L);
+        keep_on_write = false;
+        finish();
+    }
+}
+
 // A loop that ends early, by break or by an error in its body, lets go of the directory at once
 // (it can then be renamed); one that runs to its end sends nothing.
 TEST(an_early_end_lets_go_of_the_directory) {
@@ -375,6 +432,7 @@ TEST(sos_list_gives_every_entry) {
 TEST_MAIN(
     RUN(sos_dir_reads_thousands_in_fixed_memory);
     RUN(a_loop_that_removes_what_it_is_given);
+    RUN(a_loop_that_writes_into_its_directory);
     RUN(an_early_end_lets_go_of_the_directory);
     RUN(failures_raise);
     RUN(nested_loops_keep_their_places);

@@ -177,8 +177,11 @@ static void serve_write(void) {
     UINT n = 0;
     if (!req_path(path) || !req_may_write(path))
         return;
-    if (held.kind != LUA_HELD_NONE && !strcmp(held.path, path))
-        lua_held_release(&held);                // not locked against its own script
+    // Not locked against its own script; and a file made in the held directory may grow it past
+    // what the open DIR knows of (a one-cluster exFAT directory has no FAT chain: the DIR goes by
+    // the size it opened with), so that is let go of too (#990).
+    if ((held.kind != LUA_HELD_NONE && !strcmp(held.path, path)) || lua_held_is_child(&held, path))
+        lua_held_release(&held);
     if (lua_req.offset == LR_WRITE_MORE) {
         if (files_card_changed(write_card)) {
             req_error(FILES_CARD_CHANGED);
@@ -239,6 +242,13 @@ static void serve_list(void) {
 static bool removes_held_child(void) {
     char path[LUA_PATH_MAX];
     return path_resolve("/", lua_req.path, path, sizeof(path)) && lua_held_is_child(&held, path);
+}
+
+// An entry of the held directory was removed: the entry read for its next page may be it.
+static void removed_held_child(void) {
+    char path[LUA_PATH_MAX];
+    if (path_resolve("/", lua_req.path, path, sizeof(path)))
+        lua_held_removed(&held, path);
 }
 
 // sos.dir's loop ended (a break, an error, Ctrl-C): let go of its directory now, not after
@@ -644,13 +654,20 @@ static void serve(bool main_loop) {
 #if !SOS_HAVE_HTTP && !SOS_HAVE_NET
     (void)main_loop;                    // only the network's requests wait for the main loop
 #endif
-    // The script has moved on from what it read. Not a write: sos.copy writes each chunk it
-    // reads, and the file it reads stays held across them (a write to that file itself lets
-    // go of it first, in serve_write()). Not the removal of an entry of the directory held: a
-    // sos.dir loop that deletes what it is given keeps its directory open (#990). Not
-    // LR_DIR_CLOSE, which lets go only of its own directory.
+    // The script has moved on from what it read, so what is held is let go of, except for:
+    // - LR_READ, LR_LIST: the reads that use it (another path lets go in lua_held.c);
+    // - LR_WRITE: sos.copy writes each chunk it reads, and the file it reads stays held across
+    //   them; a write to that file, or one that makes an entry in the held directory, lets go
+    //   first, in serve_write();
+    // - LR_REMOVE of an entry of the held directory: a sos.dir loop that deletes what it is given
+    //   keeps its directory open (#990); removing never grows a directory;
+    // - LR_DIR_CLOSE, which lets go only of its own directory.
+    // Everything else lets go, so nothing that can make or grow an entry in a held directory
+    // runs while it is open (LR_MKDIR, LR_RENAME either side, and the rest): an open exFAT DIR
+    // doesn't see entries past the size it opened with (#990).
+    bool kept_for_remove = lua_req.type == LR_REMOVE && removes_held_child();
     if (lua_req.type != LR_READ && lua_req.type != LR_LIST && lua_req.type != LR_WRITE &&
-        lua_req.type != LR_DIR_CLOSE && !(lua_req.type == LR_REMOVE && removes_held_child()))
+        lua_req.type != LR_DIR_CLOSE && !kept_for_remove)
         lua_held_release(&held);
     if (lua_req.type == LR_STDIN) {
         // Answered from lua_step(), the script's own step, which can read the pipe; here only
@@ -710,6 +727,8 @@ static void serve(bool main_loop) {
                 req_error(FILES_CARD_CHANGED);  // the name is another card's now (#446)
             else
                 serve_change(do_unlink);
+            if (kept_for_remove && !lua_req.error[0])
+                removed_held_child();
             break;
         case LR_MKDIR:  serve_change(do_mkdir); break;
         case LR_RENAME: serve_rename(); break;

@@ -471,9 +471,11 @@ TEST(deleting_entries_not_given_yet_skips_no_other) {
 }
 
 // Entries made between two pages: one in a slot freed before the place isn't seen; one past it
-// (a name too long for any freed slot goes after the last entry) is. Opened again or not.
+// (a name too long for any freed slot goes after the last entry) is. Making an entry in the held
+// directory lets go of it (lua_host.c), so it is opened again by its place: let go at once, or
+// closed while idle (a shell or SFTP made the entries).
 TEST(entries_made_between_pages) {
-    static const between_t hows[] = {KEEP, RELEASE};
+    static const between_t hows[] = {IDLE, RELEASE};
     for (int w = 0; w < 2; w++) {
         fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
         CHECK(disk && fsck_disk_mount(disk));
@@ -506,38 +508,48 @@ TEST(entries_made_between_pages) {
     }
 }
 
-// A directory that grows between pages past its first cluster (a contiguous directory turned
-// into a FAT chain, a file right after it) keeps its identity: the listing goes on, and every
-// new entry comes. Kept open, or opened again by its place.
+// A directory that grows between pages past its first cluster keeps its identity: the listing
+// goes on, and every new entry comes. Made into a FAT chain (a file right after it), or still
+// contiguous with no chain (obj.stat 2): an open DIR of that one goes by the size it opened with
+// and misses what grows past it, which is why core 0 lets go of a directory an entry is made in
+// (lua_host.c). Here it is let go of, or closed while idle, and opened again by its place.
 TEST(a_directory_that_grows_between_pages_goes_on) {
-    for (int w = 0; w < 2; w++) {
+    for (int w = 0; w < 4; w++) {
+        bool contiguous = w >= 2;
         fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
         CHECK(disk && fsck_disk_mount(disk));
-        make_entries("/d", 50, 0);
-        CHECK(fsck_disk_put_file("/after", 4096, 3));
+        int first = contiguous ? 10 : 50;
+        CHECK_EQ(f_mkdir("/d"), FR_OK);
+        for (int i = 0; i < first; i++) {
+            char p[96];
+            snprintf(p, sizeof(p), "/d/entry-with-a-long-name-%04d.txt", i);
+            CHECK(fsck_disk_put_file(p, contiguous ? 0 : 3, (uint32_t)i));
+        }
+        if (!contiguous)
+            CHECK(fsck_disk_put_file("/after", 4096, 3));
         memset(&h, 0, sizeof(h));
         static uint8_t small[256];
         uint32_t resume = 0, id = 0, used;
         int64_t count;
         CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
                                &count), FR_OK);
-        CHECK(count > 0 && count < 50);
+        CHECK(count > 0 && count < first);
+        CHECK(h.open);
+        CHECK_EQ(h.d.obj.stat == 2, contiguous);        // the case each pass is for
         uint32_t first_id = id;
-        DIR d0;
-        CHECK_EQ(f_opendir(&d0, "/d"), FR_OK);
-        FSIZE_t size_before = d0.obj.objsize;
-        f_closedir(&d0);
-        for (int i = 50; i < 1550; i++) {               // 5 slots each: well past one cluster
+        FSIZE_t size_before = h.d.obj.objsize;
+        for (int i = first; i < first + 1500; i++) {    // 4 slots each: well past one cluster
             char p[96];
             snprintf(p, sizeof(p), "/d/entry-with-a-long-name-%04d.txt", i);
-            CHECK(fsck_disk_put_file(p, 1, (uint32_t)i));
+            CHECK(fsck_disk_put_file(p, 1, (uint32_t)i));   // data clusters between: a chain
         }
+        DIR d0;
         CHECK_EQ(f_opendir(&d0, "/d"), FR_OK);
         CHECK(d0.obj.objsize > size_before);            // it did grow
         CHECK_EQ(d0.obj.sclust, first_id);
         f_closedir(&d0);
-        if (w)
-            lua_held_release(&h);
+        between(w % 2 ? RELEASE : IDLE);
+        int total = first + 1500;
         static char names[300][80];
         static bool seen[1550];
         memset(seen, 0, sizeof(seen));
@@ -546,17 +558,75 @@ TEST(a_directory_that_grows_between_pages_goes_on) {
         while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
             for (int i = 0; i < n; i++) {
                 int k = index_of(names[i]);
-                CHECK(k >= 0 && k < 1550 && !seen[k]);
-                if (k >= 0 && k < 1550)
+                CHECK(k >= 0 && k < total && !seen[k]);
+                if (k >= 0 && k < total)
                     seen[k] = true;
             }
             got += n;
         }
         CHECK_EQ(fr, FR_OK);
         CHECK_EQ(id, first_id);
-        CHECK_EQ(got, 1550);
-        for (int k = 50; k < 1550; k++)
+        CHECK_EQ(got, total);
+        for (int k = first; k < total; k++)
             CHECK(seen[k]);
+        lua_held_release(&h);
+        fsck_disk_unmount();
+        fsck_disk_free(disk);
+    }
+}
+
+// The entry read for the next page (the carry) removed before that page: it doesn't come. Its
+// name as given, or in another ASCII case with a trailing dot (FatFs's own matching), drops it
+// from the open directory; a name that can't be compared here (another case of a non-ASCII
+// letter) closes the directory, to be opened again by its place; removing another entry (one of
+// the first page) keeps the carry.
+TEST(a_removed_carry_doesnt_come) {
+    for (int w = 0; w < 4; w++) {
+        fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+        CHECK(disk && fsck_disk_mount(disk));
+        CHECK_EQ(f_mkdir("/d"), FR_OK);
+        for (int i = 0; i < 40; i++) {
+            char p[96];
+            snprintf(p, sizeof(p), w == 3 ? "/d/\xc3\xa9ntry-%04d" : "/d/entry-%04d", i);
+            CHECK(fsck_disk_put_file(p, 1, (uint32_t)i));
+        }
+        memset(&h, 0, sizeof(h));
+        static uint8_t small[256];
+        uint32_t resume = 0, id = 0, used;
+        int64_t count;
+        CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
+                               &count), FR_OK);
+        CHECK(h.has_carry);
+        char carry[300], gone[300], p[320];
+        snprintf(carry, sizeof(carry), "%s", h.carry.fname);
+        if (w == 1) {                                   // another spelling of it
+            for (char *c = carry; *c; c++)
+                if (*c >= 'a' && *c <= 'z')
+                    *c = (char)(*c - 'a' + 'A');
+            strcat(carry, ".");
+        }
+        if (w == 3)                                     // É for é: the same to FatFs
+            carry[1] = (char)0x89;
+        if (w == 2)                                     // another entry, from the first page
+            snprintf(carry, sizeof(carry), "%s", (const char *)small + 5);
+        snprintf(p, sizeof(p), "/d/%s", carry);
+        CHECK_EQ(f_unlink(p), FR_OK);
+        snprintf(gone, sizeof(gone), "%s", w == 2 ? carry : h.carry.fname);
+        lua_held_removed(&h, p);
+        CHECK_EQ(h.open, w != 3);
+        CHECK_EQ(h.has_carry, w == 2);
+        static char names[300][80];
+        int got = (int)count, n;
+        bool came = false;
+        FRESULT fr;
+        while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
+            for (int i = 0; i < n; i++)
+                came |= !strcmp(names[i], gone);
+            got += n;
+        }
+        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(got, w == 2 ? 40 : 39);                // every other entry, once
+        CHECK(!came);
         lua_held_release(&h);
         fsck_disk_unmount();
         fsck_disk_free(disk);
@@ -659,6 +729,7 @@ TEST_MAIN(
     RUN(deleting_entries_not_given_yet_skips_no_other);
     RUN(entries_made_between_pages);
     RUN(a_directory_that_grows_between_pages_goes_on);
+    RUN(a_removed_carry_doesnt_come);
     RUN(a_replaced_directory_is_refused);
     RUN(two_listings_in_turn_keep_their_places);
     RUN(a_child_of_the_held_directory);

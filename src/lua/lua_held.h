@@ -73,6 +73,14 @@ void lua_held_release(lua_held_t *h);
 // for the held directory itself.
 bool lua_held_is_child(const lua_held_t *h, const char *path);
 
+// `path`, an entry of the held directory, was removed. The entry read for the next page (the
+// carry) is dropped if it was that one, or, when the names can't be compared here (not ASCII),
+// the directory is closed to be reopened at its place.
+void lua_held_removed(lua_held_t *h, const char *path);
+
+// Close an open handle now, keeping the place: the next request opens it again there.
+void lua_held_suspend(lua_held_t *h);
+
 // Close an open handle that no request has used since `now_us` - LUA_HELD_IDLE_US, keeping the
 // place (core 0, every pass).
 void lua_held_idle(lua_held_t *h, uint64_t now_us);
