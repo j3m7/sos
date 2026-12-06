@@ -511,7 +511,12 @@ TEST(table_check_finds_the_entry_that_breaks_the_rule) {
     const shell_cmd_t *const t_both[] = {good, both, NULL};
     const shell_cmd_t *const t_none[] = {none, good, NULL};
     const shell_cmd_t *const t_flat[] = {good, flat_path, NULL};
+    static const shell_cmd_t lone_dest[] = {
+        {"cp", NULL, t_runv, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST},
+        {"dest", NULL, t_runv, NULL, SHELL_PATH | SHELL_GLOB_DEST}, {0}};
     const shell_cmd_t *const t_empty[] = {NULL};
+    const shell_cmd_t *const t_dest[] = {good, lone_dest, NULL};
+    CHECK(shell_tables_check(t_dest) == &lone_dest[1]);   // a destination with no SHELL_GLOB
     CHECK(shell_tables_check(t_good) == NULL);
     CHECK(shell_tables_check(t_both) == &both[1]);
     CHECK(shell_tables_check(t_none) == &none[0]);
@@ -627,16 +632,16 @@ TEST(cp_and_mv_take_two_words_with_spaces) {
     CHECK_OUT("");
     CHECK(card_find("/copy of it") < 0);
     CHECK(card_find("/moved here") >= 0);
-    run("cp a b c");
-    CHECK_OUT("usage: cp <from> <to>\n");
     run("cp plain");
-    CHECK_OUT("usage: cp <from> <to>\n");
+    CHECK_OUT("usage: cp <from> <to>, cp <from>... <dir>\n");
     run("cp plain ''");
-    CHECK_OUT("usage: cp <from> <to>\n");
+    CHECK_OUT("usage: cp <from> <to>, cp <from>... <dir>\n");
     run("mv 'my file'");
-    CHECK_OUT("usage: mv <from> <to>\n");
+    CHECK_OUT("usage: mv <from> <to>, mv <from>... <dir>\n");
+    run("cp a b c");                // several sources: c must be a directory (#987)
+    CHECK_OUT("cp: c: not a directory (several sources go into one)\n");
     run("mv a b c");
-    CHECK_OUT("usage: mv <from> <to>\n");
+    CHECK_OUT("mv: c: not a directory (several sources go into one)\n");
 }
 
 TEST(cp_into_a_directory_with_a_space) {
@@ -648,7 +653,7 @@ TEST(cp_into_a_directory_with_a_space) {
     CHECK(card_find("/new dir/my file") >= 0);
 }
 
-TEST(mkdir_cd_and_rm_take_one_word) {
+TEST(cd_takes_one_word) {
     setup();
     run("mkdir 'new dir'");
     CHECK_OUT("");
@@ -664,15 +669,37 @@ TEST(mkdir_cd_and_rm_take_one_word) {
     run("rm 'my file'");
     CHECK_OUT("");
     CHECK(card_find("/my file") < 0);
-    run("rm a b");
-    CHECK_OUT("usage: rm [-r [-v]] <path>\n");
     run("rm");
-    CHECK_OUT("usage: rm [-r [-v]] <path>\n");
+    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
     run("mkdir");
-    CHECK_OUT("usage: mkdir <dir>\n");
-    run("mkdir a b");
-    CHECK_OUT("usage: mkdir <dir>\n");
-    CHECK(card_find("/a") < 0 && card_find("/b") < 0);
+    CHECK_OUT("usage: mkdir <dir>...\n");
+    run("mkdir a ''");
+    CHECK_OUT("usage: mkdir <dir>...\n");
+    CHECK(card_find("/a") < 0);
+}
+
+// #987: several directories, a job; one that fails is reported and the rest are still made.
+TEST(mkdir_makes_each_directory) {
+    setup();
+    failed_calls = 0;
+    run("mkdir a 'b c' d e f g");
+    CHECK_OUT("");
+    CHECK_EQ(failed_calls, 0);
+    const char *made[] = {"/a", "/b c", "/d", "/e", "/f", "/g"};
+    for (size_t i = 0; i < sizeof(made) / sizeof(made[0]); i++)
+        CHECK(card_find(made[i]) >= 0 && card[card_find(made[i])].dir);
+    CHECK(job_steps >= 2);                      // MKDIR_STEP a step
+    run("mkdir h a i");                         // a is there: said, then i still made
+    CHECK(strstr(out, "mkdir: a: ") != NULL);
+    CHECK(card_find("/h") >= 0 && card_find("/i") >= 0);
+    CHECK_EQ(failed_calls, 1);
+    failed_calls = 0;
+    sh.io = &io_ssh_files;
+    run("mkdir j /sys/x k");                    // a protected path among them, from SSH
+    sh.io = &io_console;
+    CHECK(strstr(out, "mkdir: /sys/x: not allowed to change this path\n") != NULL);
+    CHECK(card_find("/j") >= 0 && card_find("/k") >= 0 && card_find("/sys/x") < 0);
+    CHECK_EQ(failed_calls, 1);
 }
 
 TEST(ls_takes_paths) {
@@ -1169,7 +1196,8 @@ TEST_MAIN(
     RUN(file_forms_over_several_files);
     RUN(cp_and_mv_take_two_words_with_spaces);
     RUN(cp_into_a_directory_with_a_space);
-    RUN(mkdir_cd_and_rm_take_one_word);
+    RUN(cd_takes_one_word);
+    RUN(mkdir_makes_each_directory);
     RUN(ls_takes_paths);
     RUN(ls_lists_several_paths);
     RUN(missing_names_take_a_step_each);

@@ -26,6 +26,8 @@ SOURCES=(
     sdk/LICENSE.TXT
     sdk/lib/lwip/COPYING
     sdk/lib/tinyusb/LICENSE
+    sdk/lib/cyw43-driver/LICENSE
+    sdk/lib/cyw43-driver/LICENSE.RP
     sdk/src/rp2_common/pico_printf/printf.c
     sdk/src/rp2_common/pico_stdio_usb/stdio_usb_descriptors.c
     sdk/src/rp2_common/cmsis/stub/CMSIS/Device/RP2350/Source/system_RP2350.c
@@ -43,6 +45,7 @@ SOURCES=(
 ENTRIES=(
     LICENSE THIRD_PARTY.md
     licenses/pico-sdk.txt licenses/lwip.txt licenses/tinyusb.txt
+    licenses/cyw43-driver.txt licenses/cyw43-driver-raspberry-pi.txt
     licenses/pico-sdk-printf-mit.txt licenses/pico-sdk-usb-descriptors-mit.txt
     licenses/cmsis-apache-2.0.txt licenses/newlib.txt licenses/wolfssl-gpl-3.0.txt
     licenses/wolfssl.txt licenses/wolfssh.txt licenses/sd-card-library.txt licenses/fatfs.txt
@@ -111,10 +114,12 @@ if [[ $got == 0 && -s $tmp/out/$bundle ]]; then
     else
         fail "lua.txt: $(cat "$d/lua.txt")"
     fi
-    if ! grep -rqi cyw43 "$d"; then
-        ok "no cyw43 license in licenses/ (THIRD_PARTY.md names it: not shipped)"
+    # The Wi-Fi driver's two licenses ship too: a text, not the driver (build-targets.md §6).
+    if cmp -s "$d/cyw43-driver.txt" "$tmp/src/sdk/lib/cyw43-driver/LICENSE" &&
+       cmp -s "$d/cyw43-driver-raspberry-pi.txt" "$tmp/src/sdk/lib/cyw43-driver/LICENSE.RP"; then
+        ok "the cyw43-driver's two licenses are its own texts"
     else
-        fail "licenses/ names cyw43"
+        fail "the cyw43-driver's licenses aren't its LICENSE and LICENSE.RP"
     fi
 else
     fail "all texts there: exit $got"; echo "$out" | sed 's/^/  /'

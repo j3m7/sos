@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The hashes the firmware embeds for the files `man install` and `time zone install` download
+// The hashes the firmware embeds for the files `man install` and `timectl zone install` download
 // (#991, #994): the header cmake/bundle_hashes.cmake generates must hold the SHA-256 of
 // man/pages.tar.gz and tz/zones.bundle.gz as committed, or every download would be refused (or a
 // stale one accepted). Generated here by the same CMake function the firmware build uses, then

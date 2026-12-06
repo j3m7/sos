@@ -5,18 +5,14 @@
 #include <time.h>
 
 #include "hardware/sync.h"
-#if SOS_HAVE_NET
 #include "pico/cyw43_arch.h"
-#endif
 #include "pico/stdio/driver.h"
 #include "pico/stdlib.h"
 #include "tusb.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/wc_port.h>
-#if SOS_HAVE_SSH
 #include <wolfssh/ssh.h>
-#endif
 
 #include "chat/chat.h"
 #include "core/board.h"
@@ -53,26 +49,18 @@
 #include "lua/lua_bridge.h"
 #include "lua/lua_host.h"
 #endif
-#if SOS_HAVE_NET
 #include "net/netrand.h"
 #include "net/wifi.h"
-#endif
 #include "shell/console_hold.h"
 #include "shell/login.h"
 #include "shell/pin_cmd.h"
 #include "shell/shell.h"
-#if SOS_HAVE_SSH
 #include "ssh/hostkey.h"
 #include "ssh/sshd.h"
-#endif
-#if SOS_HAVE_NTS
 #include "time/nts.h"
-#endif
 #include "time/timesync.h"
 #include "time/tzshow.h"
-#if SOS_HAVE_TLS
 #include "tls/tls.h"
-#endif
 
 // Minutes without a key typed after which an open console locks itself. 0: never. A CMake
 // setting (-DSOS_CONSOLE_IDLE_LOCK_MIN=..., or local.cmake).
@@ -173,7 +161,7 @@ _Static_assert(CHAT_STAMP_MAX >= 6 + TZRULE_ABBR_MAX, "a chat stamp holds any zo
 _Static_assert(TZSHOW_RULE_MAX >= CONFIG_TZ_RULE_MAX, "tzshow keeps the whole saved rule");
 
 // The saved zone's rule for times shown on screen (time/tzshow.h): "" with none set. A rule
-// without a name isn't a zone (`time zone utc` clears both), as Lua's sos.zone() reads it.
+// without a name isn't a zone (`timectl zone utc` clears both), as Lua's sos.zone() reads it.
 static const char *saved_tz_rule(void) {
     const sos_config_t *c = settings();
     return c->tz_name[0] ? c->tz_rule : "";
@@ -239,22 +227,16 @@ int main(void) {
     history_boot();                     // this boot's record, with the time if the RTC had it
 
     cryptoheap_init();                  // wolfSSL heap accounting, before any allocation
-#if SOS_HAVE_TLS
     tls_init();                         // and TLS connections' peaks from it
-#endif
     // Nothing works without these: a panic, whose record names why (core/fault.c), rather than
     // returning from main(), which the SDK turns into a breakpoint, a hard fault with no reason
     // and a reboot (#546, audit F208).
     if (wolfCrypt_Init() != 0)
         panic("crypto init failed (wolfCrypt)");
-#if SOS_HAVE_NET
     if (!net_rand_init())               // lwIP's random numbers: before lwip_init() asks for any
         panic("crypto init failed (network random numbers)");
-#endif
-#if SOS_HAVE_SSH
     if (wolfSSH_Init() != WS_SUCCESS)
         panic("crypto init failed (wolfSSH)");
-#endif
     // Self-checks (core/health.h), before anything below can make a key: a failed check closes
     // the gates that the root secret, the owner secret and the host key ask first.
     health_boot();
@@ -271,18 +253,15 @@ int main(void) {
     glitchdet_start(config_glitch_mode(settings()->glitch_detector));   // armed unless set otherwise
     timesync_apply_cal();               // the RTC's calibration is a setting
     sdcard_detect_setup((int)settings()->sd_card_detect - 1);   // #191: -1 when not wired
-#if SOS_HAVE_SSH
     const uint8_t *hostkey;
     uint32_t hostkey_len;
     hostkey_init();
     hostkey_get(&hostkey, &hostkey_len);    // now, before Wi-Fi; none yet on a board not set up
-#endif
     cardkey_init();                     // the base of the key for encrypted SD cards
 #if SOS_HAVE_MAIL
     mailkey_init();                     // the base of the key mail passwords are sealed with
 #endif
 
-#if SOS_HAVE_NET
     // The Wi-Fi chip's driver. If it doesn't start, SOS boots on without the network (#546,
     // audit F208): returning from main() rebooted the board forever with no console to say
     // why. Everything that would take the driver's lock checks board_radio_ok() first.
@@ -299,8 +278,6 @@ int main(void) {
     else
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "cyw43 init failed: no Wi-Fi until a reset; the "
                 "console works");
-#endif
-    board_led_init();
     board_led_set(true);                // steady while booting, until the loop's first pattern
     pin_board_init();                   // `pin`'s hardware (shell/pin_cmd.h)
 
@@ -317,29 +294,24 @@ int main(void) {
     log_set_deferred(true);
     logfile_start();                    // and written to /sys/log on the SD card, when there's one
 
-#if SOS_HAVE_SSH
     // A failed start is tried again, waiting 5 s, then twice as long each time up to a minute:
     // right after sshd_stop() (`config reset`) the old connections sit in TIME_WAIT for
     // 2 x TCP_MSL (2 min) and the port can't be bound until they're gone; memory may be short
     // for a moment (#485, audit F108). Never for good: nothing else would start it again.
     uint32_t sshd_retry_ms = 0;
     absolute_time_t sshd_retry_at = nil_time;
-#endif
     bool usb_was = stdio_usb_connected();
     uint32_t link_was = usb_link_events;
     bool locked_was = login_locked();
     absolute_time_t next_blink = get_absolute_time();
-    bool led = true;                    // on since board_led_init()
+    bool led = true;                    // on since the boot set it
     ledpat_player_t led_player;
     ledpat_start(&led_player);
     load_init(&sos_load, time_us_64());
     for (;;) {
         wdog_feed();
         load_pass_begin(&sos_load, time_us_64());
-#if SOS_HAVE_NET
         wifi_poll();
-#endif
-#if SOS_HAVE_SSH
         // Serve SSH once there's a network and someone to let in (keys may be added later).
         if (!sshd_running() && wifi_up() && settings()->key_count &&
             time_reached(sshd_retry_at)) {
@@ -356,23 +328,16 @@ int main(void) {
                 sshd_retry_ms = 0;
             }
         }
-#endif
-#if SOS_HAVE_NET
         // Without the Wi-Fi chip or a network to join, no boot check of the RTC will come.
         timesync_network_possible(board_radio_ok() && settings()->wifi[0].ssid[0] != '\0');
         if (wifi_up())
             timesync_network_up();      // starts an NTS sync when one is due (SNTP: on request only)
-#endif
         sensors_poll();                 // before glitchdet_poll, which keeps the latest readings
         health_poll();                  // one step of a background check, when one is due
         glitchdet_poll();
         timesync_poll();
-#if SOS_HAVE_NTS
         nts_poll();
-#endif
-#if SOS_HAVE_TLS
         tls_tick();                     // connections still opening, for the heap's reserve
-#endif
         shell_poll(&console_shell);
         console_hold_poll();            // the password shell, while a command is held (#701)
         // The console locks itself when the USB terminal goes away (for a second: shorter drops
@@ -402,9 +367,7 @@ int main(void) {
         if (!login_locked())            // a locked console shows nothing
             chat_deliver(&console_shell);   // wall and chat messages from SSH sessions
         chat_poll();                    // the message ring back to the heap once it's unused
-#if SOS_HAVE_SSH
         sshd_poll();
-#endif
 #if SOS_HAVE_LUA
         lua_host_poll(true);            // requests from a Lua script on core 1
 #endif
@@ -421,12 +384,9 @@ int main(void) {
             bool on;
             ledpat_state_t st = {
                 .card_ok = sdcard_mounted(),
-                .net_ok = true,                 // a build without NET expects no network
+                .net_ok = wifi_up(),
                 .clock_ok = timesync_clock_checked(),
             };
-#if SOS_HAVE_NET
-            st.net_ok = wifi_up();
-#endif
 #if SOS_HAVE_LUA
             st.lua_running = lua_job.state == LJ_START || lua_job.state == LJ_RUNNING;
 #endif

@@ -31,9 +31,7 @@ DESCRIPTION
     messages arrive, how names and long lines are shown, and what happens to a
     reader who falls behind.
 
-    Only in images built with chat, which needs the SSH server: without it
-    the console is the only shell, so an image without SSH (such as an
-    offline or plain Pico 2 build) has no who, wall or chat.
+    Only in images built with chat.
 
 SEE ALSO
     wall, who

@@ -29,84 +29,21 @@
       }
     },
     {
-      "name": "offline",
-      "displayName": "Pico 2 W, nothing over the air (no Wi-Fi, TLS, HTTP, NTS, SSH, chat)",
+      "name": "plus2w",
+      "displayName": "Pimoroni Pico Plus 2 W (Debug)",
       "inherits": "debug",
-      "binaryDir": "${sourceDir}/build-offline",
+      "binaryDir": "${sourceDir}/build-plus2w",
       "cacheVariables": {
-        "SOS_FEATURE_NET": "OFF",
-        "SOS_FEATURE_TLS": "OFF",
-        "SOS_FEATURE_HTTP": "OFF",
-        "SOS_FEATURE_NTS": "OFF",
-        "SOS_FEATURE_SSH": "OFF"
+        "PICO_BOARD": "pimoroni_pico_plus2_w_rp2350"
       }
     },
     {
-      "name": "pico2",
-      "displayName": "Plain Pico 2 (no Wi-Fi chip)",
-      "inherits": "debug",
-      "binaryDir": "${sourceDir}/build-pico2",
+      "name": "plus2w-release",
+      "displayName": "Pimoroni Pico Plus 2 W (Release)",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build-plus2w-release",
       "cacheVariables": {
-        "SOS_FEATURE_NET": "OFF",
-        "SOS_FEATURE_TLS": "OFF",
-        "SOS_FEATURE_HTTP": "OFF",
-        "SOS_FEATURE_NTS": "OFF",
-        "SOS_FEATURE_SSH": "OFF",
-        "PICO_BOARD": "pico2"
-      }
-    },
-    {
-      "name": "minimal",
-      "displayName": "Pico 2 W, the security core, the shell and the card",
-      "inherits": "debug",
-      "binaryDir": "${sourceDir}/build-minimal",
-      "cacheVariables": {
-        "SOS_FEATURE_NET": "OFF",
-        "SOS_FEATURE_TLS": "OFF",
-        "SOS_FEATURE_HTTP": "OFF",
-        "SOS_FEATURE_NTS": "OFF",
-        "SOS_FEATURE_SSH": "OFF",
-        "SOS_FEATURE_LUA": "OFF",
-        "SOS_FEATURE_CHAT": "OFF",
-        "SOS_FEATURE_PAGER": "OFF",
-        "SOS_FEATURE_EDITOR": "OFF",
-        "SOS_FEATURE_MAN": "OFF",
-        "SOS_FEATURE_FSCK": "OFF",
-        "SOS_FEATURE_ARCHIVE": "OFF"
-      }
-    },
-    {
-      "name": "headless",
-      "displayName": "Pico 2 W network appliance: SSH, SFTP, time, HTTPS; no Lua, editor, man, chat, archives",
-      "inherits": "debug",
-      "binaryDir": "${sourceDir}/build-headless",
-      "cacheVariables": {
-        "SOS_FEATURE_LUA": "OFF",
-        "SOS_FEATURE_EDITOR": "OFF",
-        "SOS_FEATURE_MAN": "OFF",
-        "SOS_FEATURE_CHAT": "OFF",
-        "SOS_FEATURE_ARCHIVE": "OFF"
-      }
-    },
-    {
-      "name": "pico2-minimal",
-      "displayName": "Plain Pico 2, the security core, the shell and the card",
-      "inherits": "debug",
-      "binaryDir": "${sourceDir}/build-pico2-minimal",
-      "cacheVariables": {
-        "SOS_FEATURE_NET": "OFF",
-        "SOS_FEATURE_TLS": "OFF",
-        "SOS_FEATURE_HTTP": "OFF",
-        "SOS_FEATURE_NTS": "OFF",
-        "SOS_FEATURE_SSH": "OFF",
-        "PICO_BOARD": "pico2",
-        "SOS_FEATURE_LUA": "OFF",
-        "SOS_FEATURE_CHAT": "OFF",
-        "SOS_FEATURE_PAGER": "OFF",
-        "SOS_FEATURE_EDITOR": "OFF",
-        "SOS_FEATURE_MAN": "OFF",
-        "SOS_FEATURE_FSCK": "OFF",
-        "SOS_FEATURE_ARCHIVE": "OFF"
+        "PICO_BOARD": "pimoroni_pico_plus2_w_rp2350"
       }
     }
   ],
@@ -124,24 +61,12 @@
       "configurePreset": "minsize"
     },
     {
-      "name": "offline",
-      "configurePreset": "offline"
+      "name": "plus2w",
+      "configurePreset": "plus2w"
     },
     {
-      "name": "pico2",
-      "configurePreset": "pico2"
-    },
-    {
-      "name": "minimal",
-      "configurePreset": "minimal"
-    },
-    {
-      "name": "headless",
-      "configurePreset": "headless"
-    },
-    {
-      "name": "pico2-minimal",
-      "configurePreset": "pico2-minimal"
+      "name": "plus2w-release",
+      "configurePreset": "plus2w-release"
     }
   ]
 }

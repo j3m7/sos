@@ -14,8 +14,9 @@ included, and each shell has its own working directory:
 | `ls [path]`, `cd [dir]`, `pwd` | list, change and show the working directory |
 | `cat <file>` | print a file |
 | `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; to the same name in another case, as `mv docs Docs`: renames in place). A directory can't be moved into itself (`mv /a /a/b` is refused) |
-| `rm <path>`, `mkdir <dir>` | delete a file or an empty directory, create a directory |
-| `rm -r [-v] <path>` | delete a directory and everything in it, a step at a time (Ctrl-C stops it); an entry that can't go (open, read-only) is reported and kept with its parents, the rest still goes (`man rm`) |
+| `cp <from>... <dir>`, `mv <from>... <dir>` | copy or move several into a directory already there, each by its name; one that fails is reported and the rest still go |
+| `rm <path>...`, `mkdir <dir>...` | delete files or empty directories, create directories; each path in turn, a failed one reported and the rest still done |
+| `rm -r [-v] <path>...` | delete directories and everything in them, a step at a time (Ctrl-C stops it); an entry that can't go (open, read-only) is reported and kept with its parents, the rest still goes (`man rm`) |
 | `du [-s] [-b] [<path>...]` | the size of directory trees: the bytes in the files and the space they take on the card (whole clusters, directories included), a line per directory or one per path with `-s`; read-only, Ctrl-C stops it with the total so far (`man du`) |
 | `fetch [-f] [-k] <url> [<file>]` | download a file over HTTPS (or plain HTTP), with its SHA-256 ([TLS and HTTPS](tls.md#downloading-files)) |
 | `echo <text>` | print the text; `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |
@@ -105,13 +106,13 @@ SOS keeps its own data in two trees; everything else on the card is yours
 |---|---|
 | `/sys/log/` | the log files ([System](system.md)) |
 | `/sys/man/` | the manual pages (`man install`) |
-| `/sys/tz/zones.bundle` | the time zone bundle (`time zone install`) |
+| `/sys/tz/zones.bundle` | the time zone bundle (`timectl zone install`) |
 | `/sys/tmp/` | `sd test`'s file, `sd-test` |
 | `/var/conf/tls/roots.pem` | extra trusted roots ([TLS](tls.md#trusted-root-certificates)) |
 | `/var/conf/mail/<name>` | mail accounts |
 | `/var/mail/<account>/` | mail (Maildir++); sync state in `/var/mail/_state/<account>/` |
 | `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot ([Lua](lua.md)) |
-| `/var/inbox/` | files uploaded for a console install (`man install --from`, `time zone install --from`) |
+| `/var/inbox/` | files uploaded for a console install (`man install --from`, `timectl zone install --from`) |
 
 Each writer makes the directories it needs, so a card that has never had a log line has no
 `/sys/log`.
@@ -128,7 +129,7 @@ console. Anyone may read all of it. A refused change says `<command>: <path>: no
 change this path`. The check reads paths as FatFs does, so case, `\`, `..` and trailing dots
 don't get past it (`/SYS.`, `\var\conf`, `/x/../sys`). SOS's own commands still write `/sys`
 from any shell, but only from sources the caller can't choose: the logger, and `man install`
-and `time zone install`, which download from fixed URLs.
+and `timectl zone install`, which download from fixed URLs.
 
 ## Checksums
 

@@ -12,12 +12,18 @@
 #   tools/board/smoke.py --who NAME --only pipes,lua    (only those modules; `core` names the
 #                                                        built-in steps)
 #   tools/board/smoke.py --list                         (the steps, without a board)
+#   tools/board/smoke.py --who NAME --no-card           (a board without a card: the card's
+#                                                        steps are left out, and the board is
+#                                                        checked to say it has none)
 #
 # Modules: tools/board/smoke.d/<feature>.py, each a feature's checks from docs/feature-review.md
 # (SECTION), run over SSH in a scratch directory of its own (DIR, with the FILES it may leave,
 # removed at the end): STEPS = [(name, (command, [patterns], {options})) or (name, check)], where
 # a check takes the SSH channel and returns (passed, detail). A PR adding a feature adds or
 # extends its module instead of a scratch script (docs/development.md, "Board smoke run").
+# A module needs the card unless it says NEEDS_CARD = False (then it uses no file, and its DIR
+# isn't made on a run with --no-card): a new module is left out of a card-less run until it
+# says it can run there.
 #
 # It changes nothing but /smoke on the card (made, then removed) and the log: no settings, no
 # clock, no OTP, no flashing. The board is --board, or the one boards.conf lists as shared
@@ -60,8 +66,8 @@ SSH_STEPS = [
                     r"dns: +\d+\.\d+\.\d+\.\d+.* \(dhcp\)", r"\d+ hits, \d+ misses"]),
     ("temp", "temp", [r"chip temperature: -?[\d.]+ C"]),
     ("power", "power", [r"supply \(VSYS\): [\d.]+ V"]),
-    ("time", "time", [r"^time: +\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC", r"^rtc: "]),
-    ("time zone", "time zone", [r"^bundle: tzdata \w+"]),
+    ("timectl", "timectl", [r"^time: +\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC", r"^rtc: "]),
+    ("timectl zone", "timectl zone", [r"^bundle: tzdata \w+"]),
     ("tls roots", "tls roots", [r"^built-in: .*ISRG Root X1"]),
     ("wifi", "wifi", [r"^wifi state: +connected"]),
     ("ping", "ping 1.1.1.1 3", [r"\d+ sent, [1-9]\d* received"]),
@@ -80,6 +86,17 @@ SSH_STEPS = [
      [r"^ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad$"]),
     ("lua https", "lua -e 'local r = sos.http.get(\"https://letsencrypt.org/robots.txt\") "
      "print(r.status, #r.body)'", [r"^200\t[1-9]\d*$"]),
+]
+
+# The core steps that need a card, left out with --no-card (docs/design/board-plus2w.md §8.3):
+# the volume, the log files, the manual pages, the time zone bundle. The /smoke round trip
+# (files, fetch to a file, gzip, tar, sftp) is left out whole.
+CARD_STEPS = {"sd", "log", "man", "timectl zone"}
+
+# Instead, with --no-card: the board says it has no card, and its card check doesn't fault.
+NO_CARD_STEPS = [
+    ("log: no card", "log", [r"^files: +no card mounted"]),
+    ("health: card", "health", [r"^card +SKIP +.*no card mounted"]),
 ]
 
 # The files /smoke may hold after a run, removed before and after.
@@ -157,8 +174,11 @@ def ssh_steps_named(run, ssh, names):
     ssh_steps(run, ssh, names)
 
 
-def ssh_steps(run, ssh, only=None):
-    for name, cmd, patterns in SSH_STEPS:
+def ssh_steps(run, ssh, only=None, no_card=False):
+    steps = SSH_STEPS
+    if no_card:
+        steps = [s for s in SSH_STEPS if s[0] not in CARD_STEPS] + NO_CARD_STEPS
+    for name, cmd, patterns in steps:
         if only and name not in only:
             continue
         def one(cmd=cmd, patterns=patterns, name=name):
@@ -354,15 +374,15 @@ def load_modules():
     return mods
 
 
-def module_steps(run, ssh, name, mod):
-    """A module's steps in its scratch directory, which is made first and removed after."""
-    def clear():
-        for f in getattr(mod, "FILES", []):
-            ssh.run(f"rm {mod.DIR}/{f}", timeout=20)
-        ssh.run(f"rm {mod.DIR}", timeout=20)
-    clear()
-    ssh.run(f"mkdir {mod.DIR}")
-    try:
+def needs_card(mod):
+    """Whether a smoke.d module needs the card: yes unless it says NEEDS_CARD = False."""
+    return getattr(mod, "NEEDS_CARD", True) is not False
+
+
+def module_steps(run, ssh, name, mod, no_card=False):
+    """A module's steps in its scratch directory, which is made first and removed after. On a
+    board without a card (a module with NEEDS_CARD = False), there is no scratch directory."""
+    def steps():
         for step_name, spec in mod.STEPS:
             if callable(spec):
                 fn = spec
@@ -374,6 +394,19 @@ def module_steps(run, ssh, name, mod):
                     return expect(ssh.run(cmd, timeout=opts.get("timeout", 60),
                                           keys=opts.get("keys")), patterns)
             run.step(f"{name}: {step_name}", lambda fn=fn: fn(ssh))
+
+    if no_card:
+        steps()
+        return
+
+    def clear():
+        for f in getattr(mod, "FILES", []):
+            ssh.run(f"rm {mod.DIR}/{f}", timeout=20)
+        ssh.run(f"rm {mod.DIR}", timeout=20)
+    clear()
+    ssh.run(f"mkdir {mod.DIR}")
+    try:
+        steps()
     finally:
         def cleanup():
             clear()
@@ -394,6 +427,8 @@ def main():
     ap.add_argument("--port", help="the console's serial port (default: the board's, by its "
                     "serial in boards.conf)")
     ap.add_argument("--no-console", action="store_true", help="SSH steps only")
+    ap.add_argument("--no-card", action="store_true", help="a board without a card: leave out "
+                    "the card's steps and the modules that need it, and check it says it has none")
     ap.add_argument("--only", help="comma-separated modules (smoke.d/), and `core` for the "
                     "built-in steps; default: all")
     ap.add_argument("--list", action="store_true", help="list the steps and exit")
@@ -405,6 +440,11 @@ def main():
     unknown = wanted - {"core", *mods}
     if unknown:
         ap.error(f"no module {', '.join(sorted(unknown))} (modules: {', '.join(mods)})")
+    carded = sorted(m for m in wanted - {"core"} if needs_card(mods[m]))
+    if args.no_card and args.only and carded:
+        ap.error(f"--no-card: {', '.join(carded)} need(s) the card (NEEDS_CARD)")
+    if args.no_card:
+        wanted -= set(carded)
     if args.list:
         print("core (built in):")
         for name, cmd, _ in SSH_STEPS:
@@ -414,8 +454,11 @@ def main():
         print("  console  card check refreshed (first, with the fs module: health run card)")
         for name in ("console login", "console version", "console help", "wall"):
             print(f"  console  {name}")
+        print("  card: " + ", ".join(sorted(CARD_STEPS)) + " and the /smoke steps; with "
+              "--no-card instead: " + ", ".join(n for n, _, _ in NO_CARD_STEPS))
         for name, mod in mods.items():
-            print(f"{name} (docs/feature-review.md section {mod.SECTION}, in {mod.DIR}):")
+            card = "needs the card" if needs_card(mod) else "runs without a card"
+            print(f"{name} (docs/feature-review.md section {mod.SECTION}, in {mod.DIR}; {card}):")
             for step_name, _ in mod.STEPS:
                 print(f"  ssh      {step_name}")
         return 0
@@ -447,7 +490,8 @@ def main():
     run = Run(args.verbose)
     t0 = time.monotonic()
     now = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
-    print(f"smoke run on {board['name']} ({args.host}), {now}")
+    print(f"smoke run on {board['name']} ({args.host}), {now}"
+          f"{', no card: card steps left out' if args.no_card else ''}")
     where = ssh_address(args.host, args.user)
     if where is None:
         print(f"{args.host} goes through a ProxyCommand or ProxyJump: not waiting for sshd")
@@ -471,21 +515,22 @@ def main():
         if subprocess.run(["fuser", "-s", args.port]).returncode == 0:
             print(f"smoke: {args.port} is open in another program (picocom?)", file=sys.stderr)
             return 2
-    if not args.no_console and "fs" in wanted:
+    if not args.no_console and "fs" in wanted and not args.no_card:
         refresh_card_check(run, args.port, password)
     ssh = boardio.Ssh(args.host, args.user)
     try:
         if not run.step("ssh login", lambda: (ssh.login(), (True, ""))[1]):
             return 1
         if "core" in wanted:
-            ssh_steps(run, ssh)
-            file_steps(run, ssh, args.host, args.user)
+            ssh_steps(run, ssh, no_card=args.no_card)
+            if not args.no_card:
+                file_steps(run, ssh, args.host, args.user)
         else:
             # The image's commit and the glitch count for the report, whatever runs.
             ssh_steps_named(run, ssh, ("version", "glitch"))
         for name, mod in mods.items():
             if name in wanted:
-                module_steps(run, ssh, name, mod)
+                module_steps(run, ssh, name, mod, no_card=args.no_card)
         if "core" in wanted and not args.no_console:
             console_steps(run, args.port, password, ssh)
     finally:

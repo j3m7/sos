@@ -1,10 +1,10 @@
 # Globbing: design note
 
-Status (2026-12-05): phases 1 (#1020: the split's marks, the matcher, the `words_t` capacity)
-and 2 (the expander and its wiring, §7.1) are built, after the multi-file change they wait on
-(#986, PR #1026). #987 adds the destructive commands. Issue #970. The user made the decisions in
-§8 on 2026-12-04 and 2026-12-05; every rule below that depends on one is marked with its number.
-Nothing is open (§9).
+Status (2026-12-06): phases 1 (#1020: the split's marks, the matcher, the `words_t` capacity)
+and 2 (the expander and its wiring, §7.1, #1049) are built, after the multi-file change they
+wait on (#986, PR #1026). #987 adds the commands that change the card (§4.7). Issue #970. The
+user made the decisions in §8 on 2026-12-04 and 2026-12-05; every rule below that depends on one
+is marked with its number. Nothing is open (§9).
 
 Goal: `cat /sys/log/*.log`, `rm *.tmp`, `sha256sum backup/*` and so on. The shell expands `*` and
 `?` in a word into the names on the SD card that match. Today a word is only text
@@ -58,9 +58,10 @@ expanded only where a path is expected:
   phase 2 wires: `cat`, `cd`, `du`, `edit`, `head`, `ls`, `more`, `sha1sum`, `sha256sum`,
   `sha512sum`, `tail`, `tar`, `wc`, `zcat`, and `grep` except its text word (below).
   - `rm`, `cp`, `mv` and `mkdir` get `SHELL_GLOB` in #987, when they take several paths, not in
-    phase 2 (§8, 7). Their one- and two-path forms already run, so a wildcard given to them
-    earlier would act on whatever one or two names matched: `rm x*` with one match deletes it,
-    and `cp *.bak` with exactly two matches copies one over the other.
+    phase 2 (§8, 7). Their one- and two-path forms already ran, so a wildcard given to them
+    earlier would have acted on whatever one or two names matched: `rm x*` with one match
+    deletes it, and `cp *.bak` with exactly two matches copies one over the other. §4.7 says
+    how they take several.
   - `gzip` and `gunzip` get `SHELL_GLOB` in #987 too, with `rm`, `cp`, `mv` and `mkdir`
     (§8, 10): they delete each input once it is written, unless `-k` (`src/files/gzip.c`), so
     `gzip *` replaces every file. `zcat` only reads and is in phase 2's set.
@@ -78,10 +79,12 @@ expanded only where a path is expected:
     `tar czf b*.tar.gz dir`): `ambiguous archive: <pattern>` (§8, 11). An archive being
     created usually doesn't exist yet, so its pattern matches nothing and reaches `tar` as typed,
     which refuses it as an invalid name;
-  - from #987, the destination of `cp` and `mv`, their last word: `ambiguous destination:
-    <pattern>` (§8, 12). Without it, `cp *.txt` with two matches copies one over the other, and
-    `mv *` moves everything into the last directory. A pattern earlier on the line can have any
-    number of matches, and `cp a* d` with `d` typed is unaffected.
+  - from #987, the destination of `cp` and `mv`, their last path word, even when it is the only
+    one: `ambiguous destination: <pattern>` (§8, 12). The table flag `SHELL_GLOB_DEST` marks
+    it (`shell_tables_check()` requires `SHELL_GLOB` with it). Without it, `cp *.txt` with two
+    matches copies one over the other, and `mv *` moves everything into the last directory. A
+    pattern earlier on the line can have any number of matches, and `cp a* d` with `d` typed is
+    unaffected.
   - `tar`'s `-C <dir>`: `ambiguous directory: <pattern>` (§8, 13). Without it,
     `tar cf a.tar -C d* x` would take the first match as the directory and put the others in
     the archive.
@@ -280,6 +283,55 @@ This is the interface #986 and #987 build on:
 - A pattern with no match reaches the command as the typed word (§3.4), so each multi-path
   command already reports it through its normal missing-file path, and goes on with the rest.
 
+### 4.7 Commands that change the card (#987)
+
+`rm`, `mkdir`, `cp` and `mv` take several paths, and `gzip` and `gunzip` already did. What they
+share:
+
+- **Nothing runs on a partial list.** A read error, a limit (1024 entries read, 256 words,
+  8 KB) or running out of memory refuses the whole line in the shell, before the command's
+  handler is called (§3.4, §6): `rm a /logs/*` with `/logs` unreadable deletes nothing, not even
+  `a`. `test_shell_line`'s `glob_refused_changes_never_start` checks that rm, cp and mv never
+  run then.
+- **A job over copied names** (§4.6): each is a shell job holding `files_copy_names()`'s copy,
+  doing a bounded amount a step (rm eight paths or a tree's 64 entries, mkdir four, mv four,
+  cp one file's chunks), so 256 names keep the main loop and the watchdog going. One `f_mkdir()`
+  in a big directory scans it and clears a cluster; mkdir is a job for that reason.
+- **Names resolve where the command started.** Each job keeps the working directory it started
+  in and resolves every later name against it, never against the shell's current one
+  ([jobs.md](jobs.md) §3): `rm -r tree *.tmp &` then `cd /b`, or Ctrl-Z, `cd`, `fg`, must
+  not delete `/b`'s `.tmp` files. The same holds for `ls` and `cat` (from phase 2). The
+  refusals below still check the live working directories.
+- **Each path in turn, as POSIX does.** A path that is refused or fails is reported and the rest
+  still go; the command then fails (`shell_job_failed()`), and a script stops after it. The
+  refusals are each command's own, checked per path: for rm, `/`, the working directory or
+  above it (so `.` and `..`), protected paths, and for a directory (an empty one without `-r`
+  too: `rm *` reaches every one) another shell's, script's or Lua script's working directory,
+  or another `rm -r`'s tree. mv refuses a directory someone works in the same way
+  (`rm_cwd_refusal()`): `mv ../* /x` from `/a/b` would move `/a/b`.
+- **A match gone by its turn** (deleted by another session, cron, or an earlier path of the
+  same line, as in `rm -r d* d1/x`) is reported as the file layer says it ("no such file", or
+  "no such directory" when a parent went first); the rest go on. A name created since the line
+  was expanded isn't seen: the list is the card at expansion time.
+- **`rm -r` and directories.** A pattern that matches a directory gives rm its name, so `rm -r`
+  deletes the tree exactly as typing the name would; without `-r` only an empty directory goes.
+  `rm -r *` therefore deletes every file and tree in the working directory, and doesn't ask
+  (§8, 12). `*` never matches a dot name (§3.2), so `rm -r *` leaves them; `.*` matches them
+  and never `.` or `..`: exFAT stores no such entries, and the walk joins `.` and `..` only
+  where they are typed (`test_glob_fatfs`'s `dot_names_and_rm`). rm refuses `.` and `..`
+  anyway, as the working directory or above it.
+- **cp and mv with several sources** (`<from>... <dir>`, POSIX): the last path must be a
+  directory already there, or the line does nothing ("not a directory (several sources go into
+  one)"); each source keeps its name in it. A source that is the destination, or contains it,
+  is refused for itself: mv asks `samepath_move()` (INSIDE: "can't move a directory into
+  itself", so `mv * d` with `d` among the matches, or `d/sub` into `d/sub/x`, #492); cp refuses
+  a directory source ("is a directory (cp copies files)": it copies files only), the same
+  file ("source and destination are the same"), and a second source with the name of one it
+  just copied (`cp */config /backup`: "will not overwrite just-created <name>"; the job keeps a
+  hash of each stored path it made). With two paths both behave as before.
+- **Ctrl-C** stops between entries. What is done stays done; a cp in progress removes its
+  `.part`; the sources not reached are counted ("rm: stopped (Ctrl-C): 12 paths not reached").
+
 ## 5. Interactions
 
 - **File forms** (`fileform.c`): expansion comes first, so `grep x *.log` reaches
@@ -364,8 +416,8 @@ beyond the matcher's from phase 1:
 The board run (dev-1, Release image) times one full `GLOB_SCAN_MAX` scan of a 1,024-entry
 directory (§4.5; over 0.5 s lowers the limit, §8, 9), and runs the smoke case.
 
-#987 adds `SHELL_GLOB` to `rm`, `cp`, `mv`, `mkdir`, `gzip` and `gunzip`, the destination entry
-in the one-name table, and its tests: `cp *.txt` and `mv *` with several matches refuse
+#987 (built, §4.7) adds `SHELL_GLOB` to `rm`, `cp`, `mv`, `mkdir`, `gzip` and `gunzip`, the
+destination entry in the one-name table, and its tests: `cp *.txt` and `mv *` with several matches refuse
 (`ambiguous destination`), `cp a* d` runs, and `cp x* d*` with one match each runs. `rm *`
 doesn't ask (§8, 12).
 

@@ -7,6 +7,7 @@
 SECTION = "3"
 DIR = "/smoke-load"
 FILES = []
+NEEDS_CARD = False      # reads only: runs on a board without a card
 
 STEPS = [
     ("load: the cores", ("load", [r"^core 0: +\d+ % +\d+ % +\d+ % +\(1, 5, 15 min\)",

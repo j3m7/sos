@@ -81,7 +81,7 @@ which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
   older one (imap.gmail.com: GTS Root R4 issued by GlobalSign Root CA) verifies with either
   root. `note_untrusted()` names the root to add from the highest certificate sent.
 - **Clock not set:** a `TLS_USER` connection isn't started (`tls_admit_clock()`: "the clock
-  isn't set, so certificates can't be checked; run 'time sync'"). The `TLS_SYSTEM` one, NTS-KE,
+  isn't set, so certificates can't be checked; run 'timectl sync'"). The `TLS_SYSTEM` one, NTS-KE,
   which sets the clock, goes ahead: `verify_cb()` accepts a chain whose only fault is its dates
   (`tls_dates_waived()`), roots load without checking their own dates (`tls_load_root()`), and
   `stats.dates_unchecked` is set; NTS logs `certificate dates not checked` and drops those keys
@@ -135,8 +135,7 @@ Each connection's context loads two sets of roots:
   certificate says and whether one issued another (signature, dates, path length), and the new
   `/var/conf/tls/roots.pem` with one more root, read back before it's used.
 - **`certadd.c`** is the command, `tls roots add <host>[:port] [<root-url>]` (console only,
-  docs/design/tls-roots-add.md). It is built with `SOS_FEATURE_HTTP`, since it fetches issuer
-  certificates; without it `certstore.c` says so. It refuses to start while the clock isn't set
+  docs/design/tls-roots-add.md). It refuses to start while the clock isn't set
   (the checks compare dates), or when the card file can't be built on (there but not approved,
   changed since, or no card: `certstore_add_base()`). Then a shell job, a step per pass:
   - **capture:** a connection with the roots trusted now, keeping the chain the server sends
@@ -165,7 +164,7 @@ Each connection's context loads two sets of roots:
 
 ## `tls_profile.c`: handshake profiling (`SOS_TLS_PROFILE` builds only)
 
-Configured with `-DSOS_TLS_PROFILE=ON` (off by default; #219, needs `SOS_FEATURE_TLS`), the
+Configured with `-DSOS_TLS_PROFILE=ON` (off by default; #219), the
 linker's `--wrap` sends wolfCrypt's slow entry points (X25519 and P-256 key shares and shared
 secrets, ECDSA, RSA and RSA-PSS verification, certificate parsing; the list is in
 `CMakeLists.txt`) to wrappers here. Each adds its call's time to the table `tls_prof_current`

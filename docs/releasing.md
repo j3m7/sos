@@ -1,7 +1,7 @@
 # Releasing SOS: runbook
 
-How a commit on `main` becomes a release: a signed tag, the images and files CI builds from
-it, and the notes. Each step gives a command, what you should see, and when to stop. Why the
+How a commit on `main` becomes a release: a signed tag, the files CI makes from it, and the
+notes. Each step gives a command, what you should see, and when to stop. Why the
 process is this way is in issue #658. How versions are numbered and stamped into an image is in
 [building.md](building.md#versions). What the release workflow does is in
 [development.md](development.md#ci).
@@ -12,6 +12,16 @@ process is this way is in issue #658. How versions are numbered and stamped into
 - Run from the top of a worktree of your own (`just new-worktree release-<version>`), never from
   the main checkout.
 - Expect half a day: most of it is the feature review in step 3.
+
+**What a release holds.** No firmware image (the user, 2026-12-06): every image with
+networking links the Wi-Fi driver, whose terms in the Pico SDK SOS builds with may conflict with
+the GPL, so releases publish none until the SDK carries cyw43-driver v2.0.0
+([design/build-targets.md](design/build-targets.md) §6, THIRD_PARTY.md). A release is
+`sos-<tag>-source.tar.gz` (the tree and its submodules), `sos-<tag>-licenses.tar.gz`, the man
+and time zone bundles, `sos-<tag>-provision.conf.example`, `SHA256SUMS` and the notes, which
+say how to build each target from the tag. There is no tools tarball any more (the user,
+2026-12-06): everyone builds from the tag, and its checkout has the tools. The workflow still
+builds every target, as a check, and uploads only the build logs.
 
 ## 0. Bring the documented sizes up to date (before choosing the commit)
 
@@ -122,11 +132,10 @@ never the publish job. So `v0.1.0-rc.1` is the first time the attestation and
 tools/release/build.sh release-dev "$V" dist
 ```
 
-You should see `build: release-dev: SOS-COMMIT=<first 12 digits of $C>`, then three files,
-`dist/sos-$V-release-dev-INSECURE.{bin,elf,uf2}`. This is the release preset, with Wi-Fi, signed
-with the public development key that dev-1 trusts: the image you test, not one that is published
-(a release publishes only `offline` and `pico2`, without the Wi-Fi driver:
-[building.md](building.md#release-images-and-wi-fi)). Keep `dist/` local: never upload it
+You should see `build: release-dev: SOS-COMMIT=<first 12 digits of $C>`, then four files,
+`dist/sos-$V-release-dev-INSECURE.{bin,elf,uf2,unsealed.elf}`. This is the release preset, with Wi-Fi, signed
+with the public development key that dev-1 trusts: the image you test (a release publishes no
+image: [building.md](building.md#release-images-and-wi-fi)). Keep `dist/` local: never upload it
 anywhere. `SOS-VERSION` is still the bare commit or the previous tag: the tag doesn't exist yet.
 
 **Stop** if it says `FAILED` or `warning`: the commit isn't releasable as it is.
@@ -221,8 +230,8 @@ contain them), and its merge is the new `$C`:
 ### Then: the message
 
 The tag's message is the release notes' first section: the upgrade notes and known issues. CI
-adds the rest (the schema facts, the images, the dependency table and the list of pull
-requests). Write it to a file:
+adds the rest (the schema facts, how to build each target, the dependency table and the list
+of pull requests). Write it to a file:
 
 ```text
 SOS v0.1.0
@@ -287,12 +296,14 @@ signing"` lets GitHub mark the tags it signs as verified. A new key means a new
 gh run watch "$(gh run list --workflow release.yml --event push --limit 1 --json databaseId -q '.[0].databaseId')"
 ```
 
-You should see the gate, two builds (offline and pico2) and the package job finish green. The
+You should see the gate, three builds (release, minsize, plus2w), the deps
+job (dependency table, license texts, source archive) and the package job finish green. The
 publish job then waits in the `release` environment: the run shows "Waiting for review". The
 user approves it in the web UI (the run's page, "Review deployments", tick `release`, "Approve
 and deploy"); only the user approves it; no agent or session does. Then publish finishes green
 too, in about 15 minutes in all. The package and publish logs each end with
-`no-wifi-check: ok: N files, none with the Wi-Fi driver`. The gate's log lists what it checked
+`no-image-check: ok: N files, no image`; each build uploads only its log, and the deps job's
+log shows the same check on its files. The gate's log lists what it checked
 (`gate: ok: ...`). Until a release has gone through, the publish job (attestation and
 `gh release create`) has never run: read its log.
 
@@ -302,7 +313,10 @@ or move a pushed tag yourself.
 
 Never "Re-run" a release run of an older tag, or `gh workflow run release.yml --ref` one: the
 workflow comes from that ref, and the v0.1.0-rc.1 tag's builds the Wi-Fi and dev-key-signed
-images again, into workflow artifacts any signed-in user can download.
+images again, into workflow artifacts any signed-in user can download. Any ref from before #1060
+(an older tag, a branch whose pull request still carries the old `release.yml`, a
+workflow_dispatch on one) still uploads its `image-offline` and `image-pico2` artifacts, kept 7
+days: images without the Wi-Fi driver, as the old rule published, but images all the same.
 
 ## 9. Check what was published
 
@@ -323,8 +337,8 @@ else for f in rel/sos-"$V"-*; do
     then echo "verified: $f"; else echo "NOT VERIFIED: $f"; fail=1; fi
 done; fi
 [ $fail = 0 ] && echo 'all files verified'
-grep -aoE 'SOS-(COMMIT|VERSION)=[[:alnum:].+-]+' "rel/sos-$V-offline.bin"
-tools/release/no-wifi-check.py rel
+gzip -dc "rel/sos-$V-source.tar.gz" | git get-tar-commit-id
+tools/release/no-image-check.py --release rel
 ```
 
 You should see:
@@ -340,29 +354,27 @@ You should see:
   commit, or added by hand, prints `NOT VERIFIED`. `SHA256SUMS` is only the list of hashes, not
   signed, so its `OK` lines alone don't prove where a file came from. The release notes print
   the same checks for anyone who downloads;
-- `SOS-COMMIT=<first 12 digits of $C>` and `SOS-VERSION=$V`.
-- `no-wifi-check: ok`: only `offline` and `pico2` images, none with the Wi-Fi driver.
+- `$C` in full again: the source archive is of the tagged commit;
+- `no-image-check: ok: 6 files, no image`: the release's files, and no image in any of them.
 
-Then put a published image itself on dev-1. It is built from the same commit as the one you
-tested in steps 2 to 4, but by CI's toolchain and with the tag in it, so it is not the same
-bytes. dev-1 runs only signed images, so seal the published `offline` image with the public
-development key it trusts, then flash it in a slot of your own (step 2's commands). Fetch the
-tag first, so that `tools/flash.sh` can check the image is the release it says it is:
+Then build from the tag, as the notes tell everyone to, and put that image on dev-1. It is the
+commit you tested in steps 2 to 4, but now with the tag in it. dev-1 runs only signed images, so
+build `release-dev`, signed with the public development key it trusts, in a slot of your own
+(step 2's commands):
 
 ```sh
-git fetch -q origin --tags
-tools/release/seal.sh "rel/sos-$V-offline.unsealed.elf" keys/dev-INSECURE-1.pem rel/sealed
-SOS_BOARD_WHO="<your name>" tools/flash.sh "rel/sealed/sos-$V-offline.bin"
+git checkout -q --detach "$V"
+tools/release/build.sh release-dev "$V" dist-tag --describe "$V"
+SOS_BOARD_WHO="<your name>" tools/flash.sh "dist-tag/sos-$V-release-dev-INSECURE.bin"
 ```
 
-You should see `seal: ... hash verified, signature verified`, then
-`image: rel/sealed/sos-$V-offline.bin, release $V` and `dev-1: ... is release $V, on main`. The
-offline image has no networking, so check it on the console: `version` says
-`SOS $V (<commit>)` and `health` shows no FAIL. Then flash current `main` back (step 5): smoke
-needs SSH, which the offline image doesn't have.
+You should see `build: release-dev: SOS-COMMIT=<first 12 digits of $C> SOS-VERSION=$V`, then
+the flash guard accept the image and `dev-1: ... is release $V, on main`. On the console,
+`version` says `SOS $V (<commit>)` and `health` shows no FAIL. Run smoke on it as in step 4,
+then give the board back (step 5).
 
-**Stop** if a hash or any file's attestation doesn't verify: tell the user, and don't announce
-the release.
+**Stop** if a hash or any file's attestation doesn't verify, or the build from the tag fails:
+tell the user, and don't announce the release.
 
 ## 10. Check the notes
 
@@ -370,7 +382,8 @@ Open the release on GitHub (`gh release view "$V" --web`). You should see:
 
 - your tag message at the top;
 - the upgrade facts, saying the same schema story as your message;
-- the images and the dependency table;
+- what the release holds (no image), how to build each target with the Pico SDK's commit, and
+  the dependency table;
 - the generated list of pull requests since the previous release.
 
 It is a pre-release for any `v0.x` and every candidate. Fix wording with
@@ -381,21 +394,21 @@ tag a new candidate (step 1).
 
 ## Seal a release for your board
 
-The published images (`offline` and `pico2`) are unsigned. For an image with Wi-Fi, build it
-yourself from the tag ([building.md](building.md#release-images-and-wi-fi)) and seal its
-`.unsealed.elf` the same way. A board with secure boot runs only images signed with a key whose
-hash is in its OTP, so you seal a release for it yourself, with your own key. Nothing about
-that key ever goes to CI.
+A release publishes no image: build yours from the tag (the release notes, or
+[building.md](building.md#release-images-and-wi-fi)). `tools/release/build.sh` builds it
+unsigned. A board with secure boot runs only images signed with a key whose hash is in its OTP,
+so you seal it for that board yourself, with your own key. Nothing about that key ever goes to
+CI.
 
-Seal from the ELF as linked, `sos-$V-<preset>.unsealed.elf`, never from the published `.elf`:
-every image is already sealed with its hash, and sealing a sealed image appends a second
-signed block instead of replacing the first (#333). `tools/release/seal.sh`, in the tools
-tarball, takes the steps the build takes when it seals again (`tools/seal-check.sh`): seal with
-hash and signature, make the `.bin` and `.uf2` from the sealed ELF, and verify all three.
+Seal from the ELF as linked, `dist/sos-$V-<target>.unsealed.elf`, never from the `.elf` beside
+it: every image is already sealed with its hash, and sealing a sealed image appends a second
+signed block instead of replacing the first (#333). `tools/release/seal.sh` takes the steps the
+build takes when it seals again (`tools/seal-check.sh`): seal with hash and signature, make the
+`.bin` and `.uf2` from the sealed ELF, and verify all three. From the top of the tag's checkout:
 
 ```sh
-tar -xzf "sos-$V-tools.tar.gz"
-"sos-$V-tools/tools/release/seal.sh" "sos-$V-release.unsealed.elf" <keys-dir>/sos-sign.pem sealed
+tools/release/build.sh release "$V" dist --describe "$V"
+tools/release/seal.sh "dist/sos-$V-release.unsealed.elf" <keys-dir>/sos-sign.pem sealed
 ```
 
 It needs `picotool` 2.3.1 and the arm-none-eabi binutils on your machine, for
@@ -404,8 +417,8 @@ another, and `PICOTOOL` for another picotool). You should see `seal: sealed/sos-
 hash verified, signature verified`. Check which key it is signed with and flash it:
 
 ```sh
-"sos-$V-tools/tools/flash.sh" -n sealed/sos-$V-release.bin      # prints the key's hash
-"sos-$V-tools/tools/flash.sh" sealed/sos-$V-release.bin
+tools/flash.sh -n sealed/sos-$V-release.bin      # prints the key's hash
+tools/flash.sh sealed/sos-$V-release.bin
 ```
 
 **Stop** if the key hash isn't the one your board's OTP holds: a board with secure boot won't

@@ -20,7 +20,7 @@ int64_t cron_port_now(void);
 int32_t cron_port_offset(int64_t t);
 // t (UTC) as shown to a person, "2026-12-03 03:15 CET", into buf.
 void cron_port_show(int64_t t, char *buf, unsigned len);
-// The saved zone's rule as a number that changes when the rule does (`time zone`, `config
+// The saved zone's rule as a number that changes when the rule does (`timectl zone`, `config
 // reset`): a new rule restarts the tick (cron_tick()), as a clock step does.
 uint32_t cron_port_zone(void);
 

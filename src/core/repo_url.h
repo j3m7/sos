@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Where the installs that write /sys from any shell fetch their content (`man install`,
-// `time zone install`): the SOS repository on GitHub at the commit this firmware was built from,
+// `timectl zone install`): the SOS repository on GitHub at the commit this firmware was built from,
 // nothing else (#498, docs/design/fs-layout.md §3.1). A fixed source in content as well as in
 // place: a push to main changes nothing a board installs. A build that isn't a pushed commit
 // installs from a file on the console (`--from`).

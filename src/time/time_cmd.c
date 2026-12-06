@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 
-// The `time` and `nts` commands (moved from shell/shell.c, docs/design/build-features.md §4.1).
+// The `timectl` and `nts` commands (moved from shell/shell.c, docs/design/build-features.md §4.1).
 
 #include "time/time_cmd.h"
 #include "core/board.h"
@@ -25,10 +25,10 @@ static void show_ntp_sync_hours(shell_t *sh) {
     if (h)
         shell_printf(sh, "ntp sync: every %u h\n", h);
     else
-        shell_printf(sh, "ntp sync: off (RTC only; 'time sync' syncs once)\n");
+        shell_printf(sh, "ntp sync: off (RTC only; 'timectl sync' syncs once)\n");
 }
 
-// `time auto [off | <hours>]`: periodic NTS sync (a setting, so console only to change).
+// `timectl auto [off | <hours>]`: periodic NTS sync (a setting, so console only to change).
 static void cmd_time_auto(shell_t *sh, const char *value) {
     while (*value == ' ')
         value++;
@@ -58,7 +58,7 @@ static void cmd_time_auto(shell_t *sh, const char *value) {
     show_ntp_sync_hours(sh);
 }
 
-// `time cal [off | <ppm>]`: RTC calibration (a setting, so console only to change). The value is
+// `timectl cal [off | <ppm>]`: RTC calibration (a setting, so console only to change). The value is
 // how fast the RTC runs, in ppm (negative: slow); the RTC is then slowed, or sped up, by the
 // nearest amount its offset register can do.
 static void cmd_time_cal(shell_t *sh, const char *value) {
@@ -100,7 +100,7 @@ static void show_ntp_server(shell_t *sh) {
         shell_printf(sh, "nts server: %s (build default)\n", SOS_NTS_SERVER);
 }
 
-// `time server [<name> | default]`: NTS server (a setting, so console only to change). Its
+// `timectl server [<name> | default]`: NTS server (a setting, so console only to change). Its
 // certificate chain must end at a built-in root (src/tls/tls_roots.c).
 static void cmd_time_server(shell_t *sh, const char *value) {
     while (*value == ' ')
@@ -127,18 +127,18 @@ static void cmd_time_server(shell_t *sh, const char *value) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: nts server set to '%s'",
             c->ntp_server[0] ? c->ntp_server : SOS_NTS_SERVER);
     show_ntp_server(sh);
-    shell_eprintf(sh, "used from the next sync ('time sync' to sync now)\n");
+    shell_eprintf(sh, "used from the next sync ('timectl sync' to sync now)\n");
 }
 
 #define TIME_SET_FORMS "YYYY-MM-DD HH:MM[:SS] (UTC) or Unix seconds"
 
-// `time set <YYYY-MM-DD HH:MM[:SS] | unix s>` (console only): the last resort when no sync works
+// `timectl set <YYYY-MM-DD HH:MM[:SS] | unix s>` (console only): the last resort when no sync works
 // (docs/design/time-trust.md §3.6). The clock and the RTC take it, unverified.
 static void cmd_time_set(shell_t *sh, const char *value) {
     while (*value == ' ')
         value++;
     if (!*value) {
-        shell_eprintf(sh, "usage: time set <" TIME_SET_FORMS ">\n");
+        shell_eprintf(sh, "usage: timectl set <" TIME_SET_FORMS ">\n");
         shell_job_failed(sh);
         return;
     }
@@ -157,7 +157,7 @@ static void cmd_time_set(shell_t *sh, const char *value) {
         shell_job_failed(sh);
         return;
     case TIMESYNC_SET_BUSY:
-        shell_eprintf(sh, "not set: a sync is running ('time' shows it); try again when it ends\n");
+        shell_eprintf(sh, "not set: a sync is running ('timectl' shows it); try again when it ends\n");
         shell_job_failed(sh);
         return;
     case TIMESYNC_SET_NO_RTC:
@@ -177,7 +177,7 @@ static void cmd_time_set(shell_t *sh, const char *value) {
 }
 
 #ifdef SOS_TEST_COMMANDS
-// `time rtc-set <time>` (test builds, console only): write the RTC alone, for the board run of
+// `timectl rtc-set <time>` (test builds, console only): write the RTC alone, for the board run of
 // docs/design/time-trust.md §5; the next boot reads it.
 static void cmd_time_rtc_set(shell_t *sh, const char *value) {
     while (*value == ' ')
@@ -186,7 +186,7 @@ static void cmd_time_rtc_set(shell_t *sh, const char *value) {
         return;
     int64_t t;
     if (!timetrust_parse(value, &t)) {
-        shell_eprintf(sh, "usage: time rtc-set <" TIME_SET_FORMS ">\n");
+        shell_eprintf(sh, "usage: timectl rtc-set <" TIME_SET_FORMS ">\n");
         shell_job_failed(sh);
         return;
     }
@@ -200,7 +200,7 @@ static void cmd_time_rtc_set(shell_t *sh, const char *value) {
     shell_eprintf(sh, "rtc:    %s UTC (the clock is unchanged; reboot to read it)\n", buf);
 }
 
-// `time load [7 | 12.5]` (test builds): the RTC crystal's load capacitance (CAP_SEL), set until
+// `timectl load [7 | 12.5]` (test builds): the RTC crystal's load capacitance (CAP_SEL), set until
 // the next boot puts the build's (SOS_RTC_LOAD_PF) back. Not a setting: the configuration is
 // left alone.
 static void cmd_time_load(shell_t *sh, const char *value) {
@@ -213,7 +213,7 @@ static void cmd_time_load(shell_t *sh, const char *value) {
         uint8_t want = !strcmp(value, "7") ? RTC_LOAD_7PF
                        : !strcmp(value, "12.5") ? RTC_LOAD_12_5PF : 0;
         if (!want) {
-            shell_eprintf(sh, "usage: time load [7 | 12.5]\n");
+            shell_eprintf(sh, "usage: timectl load [7 | 12.5]\n");
             shell_job_failed(sh);
             return;
         }
@@ -234,12 +234,12 @@ static void cmd_time_load(shell_t *sh, const char *value) {
 #endif
 
 // Clock sync is allowed from SSH too: it can't lock anyone out, and the RTC drifts.
-void time_command(shell_t *sh, char *args) {
+void timectl_command(shell_t *sh, char *args) {
     if (!args)
         timesync_status(sh);
     else if (!strcmp(args, "sync"))
         shell_eprintf(sh, timesync_request_nts()
-                      ? "nts: sync started; 'time' shows the result\n"
+                      ? "nts: sync started; 'timectl' shows the result\n"
                       : "nts: a sync is already running\n");
     else if (!strcmp(args, "sync sntp")) {
         // Unauthenticated: whoever answers sets the clock, which TLS checks certificate dates
@@ -253,7 +253,7 @@ void time_command(shell_t *sh, char *args) {
         }
         shell_eprintf(sh, timesync_request_sntp()
                       ? "sntp: unauthenticated sync from " SOS_NTP_SERVER
-                        " started; 'time' shows the result\n"
+                        " started; 'timectl' shows the result\n"
                       : "a sync is already running\n");
     } else if (!strncmp(args, "auto", 4) && (args[4] == ' ' || !args[4]))
         cmd_time_auto(sh, args + 4);
@@ -272,7 +272,7 @@ void time_command(shell_t *sh, char *args) {
         cmd_time_rtc_set(sh, args + 7);
 #endif
     else {
-        shell_eprintf(sh, "usage: time [sync [sntp] | set <time> | auto [off | <hours>] | "
+        shell_eprintf(sh, "usage: timectl [sync [sntp] | set <time> | auto [off | <hours>] | "
                           "server [<name> | default] | cal [off | <ppm>] | "
                           "zone [<name> | utc | list [<prefix>] | install]]\n");
         shell_job_failed(sh);
@@ -317,15 +317,15 @@ void nts_command(shell_t *sh, char *args) {
                   : "nts: a key exchange or query is already running\n");
 }
 
-// NTS servers the board knows: the build's default and the one set with `time server`.
+// NTS servers the board knows: the build's default and the one set with `timectl server`.
 void time_nts_servers(shell_value_fn fn, void *arg) {
     const char *set = settings()->ntp_server;
     fn(NTS_DEFAULT_SERVER, "default", arg);
     if (set[0] && strcmp(set, NTS_DEFAULT_SERVER))
-        fn(set, "set with 'time server'", arg);
+        fn(set, "set with 'timectl server'", arg);
 }
 
-// `nts ke <host>` and `time server <name>`: those servers; console only, as another host is.
+// `nts ke <host>` and `timectl server <name>`: those servers; console only, as another host is.
 static void tab_nts_hosts(shell_t *sh, shell_value_fn fn, void *arg) {
     if (sh->io->admin)
         time_nts_servers(fn, arg);
@@ -345,7 +345,7 @@ static const shell_values_t time_zones = SHELL_VALUES_INIT(tzzone_tab);
 // The words Tab offers (shell.h).
 #define END {0}
 #define W(name) {name, NULL, 0}
-const shell_word_t time_words[] = {
+const shell_word_t timectl_words[] = {
     {"sync", (const shell_word_t[]){{"sntp", NULL, SHELL_ADMIN}, END}, 0},
     {"set", NULL, SHELL_ADMIN},
     {"auto", (const shell_word_t[]){{"off", NULL, SHELL_ADMIN}, END}, 0},

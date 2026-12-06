@@ -14,7 +14,7 @@ DESCRIPTION
 
         # /var/conf/refresh.sh: refresh the manual and the time zones
         man install
-        time zone install
+        timectl zone install
         -rm /tmp/old.log
         ls /sys/man | wc
 
