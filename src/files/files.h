@@ -100,6 +100,11 @@ typedef enum {
 // Core 0, the card mounted.
 const char *files_error_at(int fr, files_op_t op, const char *path);
 
+// A line of pieces (strings, then NULL), with a newline added: to the messages (err) or the
+// output. In pieces, so a long name isn't cut at shell_printf()'s 256 bytes (#884); a line
+// that carries a name or a typed word goes this way.
+void files_say(shell_t *sh, bool err, ...) __attribute__((sentinel));
+
 // "<cmd>: <part>: exists (move or remove it)", for a writer whose temporary name (files/
 // partname.h) is already taken: someone's file, never written over. In pieces, so a long name
 // isn't cut at shell_eprintf()'s 256 bytes.
