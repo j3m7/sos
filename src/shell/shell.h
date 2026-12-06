@@ -266,6 +266,10 @@ struct shell {
     termtext_t tt;              // the terminal filter's state: half a UTF-8 character held
     char ahead[SHELL_LINE_MAX]; // input typed while a job ran, processed when it ends
     size_t ahead_len;
+    // Input that arrived with `ahead` full was dropped, after ahead[0..ahead_lost_at): when the
+    // job ends, the line open at that point is refused, not run without its middle (#1067).
+    bool ahead_lost;
+    size_t ahead_lost_at;
     char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
     // Command history for Up/Down: the commands run in this session, oldest first, each ending
     // in '\0'. Only commands: never answers to questions (passwords). Wiped when a session
