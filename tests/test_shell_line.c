@@ -67,13 +67,6 @@ static int fake_columns(void *ctx) {
     (void)ctx;
     return fake_cols;
 }
-// shell_now_us(): each poll through type_n()/feed() moves it on by pass_us, a pass of the main
-// loop with its 5 ms sleep; 0 is a hurried pass (#1079).
-static uint64_t fake_now_us, pass_us = 5000;
-uint64_t shell_now_us(void) {
-    return fake_now_us;
-}
-
 static int no_terminal(void *ctx) {         // an SSH session without a pty
     (void)ctx;
     return -1;
@@ -113,6 +106,10 @@ static uint64_t fake_now_us;
 uint64_t shell_now_us(void) {
     return fake_now_us;
 }
+// What each poll through type_n()/feed() moves that clock on by: 0 (start()) keeps it where a
+// test puts it; 5000 is a pass of the main loop with its 5 ms sleep, for the console's width
+// wait, a time since a hurried pass is short (#1079).
+static uint64_t pass_us;
 static int n_executed;
 
 // "job": starts a job that prints "step N" for job_steps steps (without a final newline when
@@ -1094,7 +1091,7 @@ static shell_t sh;
 static void start(const shell_io_t *io) {
     memset(&fake, 0, sizeof(fake));
     fake_cols = 0;
-    pass_us = 5000;
+    pass_us = 0;
     n_executed = 0;
     fake_now_us = 0;
     no_tables = false;
@@ -5401,6 +5398,7 @@ TEST(console_asks_its_width_once_when_needed) {
     CHECK(!sent_query());                           // once per session
     start(&io_console);
     type_n(a, 70);
+    pass_us = 5000;                                 // passes with their sleep: 70 x 5 ms
     for (int i = 0; i < 70; i++)                    // no answer within the wait
         type("");
     type("\x1b[24;100R");                           // late: just the bytes of a key
@@ -5508,6 +5506,7 @@ TEST(console_ctrl_l_without_an_answer_keeps_the_last_width) {
     type("xyz");
     clear_out();
     type("\x0c");
+    pass_us = 5000;                                 // passes with their sleep: 70 x 5 ms
     for (int i = 0; i < 70; i++)                    // no answer within the wait
         type("");
     CHECK(!sh.redraw_held);
