@@ -78,7 +78,7 @@ expect 3 "of 1 h 30 min expected) - second" "the note and expected time are refr
 start=$(sed -n 's/^since_s=//p' "$SOS_BOARD_SLOTS/dev-1")
 SOS_BOARD_LOCK_NOW=$((start + 100 * 60)) expect 3 "(1 h 40 min of 1 h 30 min expected) OVERDUE by 10 min" \
     "overdue" -- status
-SOS_BOARD_LOCK_NOW=$((start + 30 * 60)) "$lock" status | grep -q OVERDUE && fail "not overdue at 30 min"
+grep -q OVERDUE < <(SOS_BOARD_LOCK_NOW=$((start + 30 * 60)) "$lock" status) && fail "not overdue at 30 min"
 expect 4 "not yours" "B can't release it" -- release --who B
 expect 0 "dev-2: free" "another board is separate" -- status --board dev-2
 expect 2 "release takes no --note" "release refuses --note" -- release --who A --note x
@@ -88,14 +88,14 @@ expect 2 "bad board name" "a board name with a slash" -- status --board ../x
 
 # History: one line per release, every way a slot ends.
 expect 0 "released" "history after a release" -- history
-"$lock" history | grep -qE '^A +#12 .* 1 h 30 min +0 min +released +second$' ||
+grep -qE '^A +#12 .* 1 h 30 min +0 min +released +second$' < <("$lock" history) ||
     fail "history line for A: $("$lock" history)"
 "$lock" take --who C --expect 5 >/dev/null
 expect 0 "released by D" "--force releases another's slot" -- release --who D --force
-"$lock" history | grep -qE '^C .* forced ' || fail "a forced release is logged as forced"
+grep -qE '^C .* forced ' < <("$lock" history) || fail "a forced release is logged as forced"
 expect 7 "released by B" "run returns the command's status and releases" -- \
     run --who B --expect 5 -- sh -c 'exit 7'
-"$lock" history | tail -1 | grep -qE '^B .* released ' || fail "run's release is logged"
+grep -qE '^B .* released ' < <("$lock" history | tail -1) || fail "run's release is logged"
 "$lock" run --who H --expect 5 -- sleep 1 >/dev/null 2>&1 &
 pid=$!
 until_holder H
@@ -104,7 +104,7 @@ wait "$pid"
 status=$?
 [[ $status -eq 130 ]] || fail "run after HUP: status $status (want 130)"
 expect 0 "dev-1: free" "HUP during run releases the slot" -- status
-"$lock" history | tail -1 | grep -qE '^H .* signal ' || fail "a signal's release is logged as signal"
+grep -qE '^H .* signal ' < <("$lock" history | tail -1) || fail "a signal's release is logged as signal"
 expect 0 "recent:" "status lists recent releases" -- status
 [[ $("$lock" history -n 2 | wc -l) -eq 3 ]] || fail "history -n 2: a header and two lines"
 
@@ -211,7 +211,7 @@ expect 4 "only the holder extends" "F can't extend E's slot" -- extend --who F -
 expect 2 "needs --expect TIME" "extend needs a time" -- extend --who E
 SOS_BOARD_LOCK_NOW=$((start + 30 * 60)) expect 0 "(30 min of 45 min expected) - batch" \
     "E extends by 15 min from now: 45 in all, note kept" -- extend --who E --expect 15
-SOS_BOARD_LOCK_NOW=$((start + 30 * 60)) "$lock" status | grep -q OVERDUE && fail "still overdue after extend"
+grep -q OVERDUE < <(SOS_BOARD_LOCK_NOW=$((start + 30 * 60)) "$lock" status) && fail "still overdue after extend"
 SOS_BOARD_LOCK_NOW=$((start + 31 * 60)) expect 0 "two more PRs" "a new note" \
     -- extend --who E --expect 30 --note "two more PRs"
 expect 0 "extended" "history records the extension" -- history -n 3
