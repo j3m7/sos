@@ -31,6 +31,7 @@ typedef enum {
                     // behind its lock (shell/console_hold.h), and a running script's state
                     // (shell/script.h)
     HEAP_MAIL,      // a mail command's session: the IMAP parser and buffers (src/mail/)
+    HEAP_DIRTABLE,  // the directory tables (files/dirtable.h): a cache, given back under pressure
     HEAP_TAGS
 } heap_tag_t;
 
@@ -52,6 +53,11 @@ void *heap_realloc_reserved(heap_tag_t tag, void *p, size_t n);
 void heap_reserve_opening(unsigned n);
 size_t heap_reserve(void);
 void heap_release(heap_tag_t tag, void *p);
+// Memory was refused somewhere: the directory tables give theirs back at the next main-loop poll
+// (docs/design/dir-table.md §3.5). heap_alloc_reserved() and heap_realloc_reserved() call it for
+// every tag but HEAP_DIRTABLE; TLS admission and Lua's allocator call it themselves. One atomic
+// store, safe from either core and from interrupts; nothing in a build without the tables.
+void heap_pressure(void);
 char *heap_strdup(heap_tag_t tag, const char *s);
 
 const char *heap_tag_name(heap_tag_t tag);

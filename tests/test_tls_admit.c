@@ -194,6 +194,21 @@ TEST(an_opening_connection_past_its_deadline_doesnt_count) {
     CHECK(!tls_counts_as_opening(false, false, 1000, 5000));
 }
 
+// Memory refusals raise heap_pressure() (the directory tables, #1008 §3.5); the others don't.
+TEST(only_memory_refusals_count_as_memory) {
+    CHECK(tls_admit_for_memory(tls_admit(0, 0, 0, TLS_USER, false, 1000, PLENTY, 0)));
+    CHECK(tls_admit_for_memory(tls_admit(0, 0, 0, TLS_USER, true, 1000, PLENTY, 0)));
+    CHECK(tls_admit_for_memory(tls_admit(0, 0, 0, TLS_USER, false, PLENTY, 1000, 0)));
+    CHECK(tls_admit_for_memory(tls_admit(0, 0, 0, TLS_USER, true, PLENTY, 100, 4096)));
+    CHECK(tls_admit_for_memory(tls_admit_setup(0, false, 40000, 1000, PLENTY)));
+    CHECK(tls_admit_for_memory(tls_admit_setup(0, false, 40000, PLENTY, 1000)));
+    CHECK(!tls_admit_for_memory(tls_admit(TLS_MAX_CONNS, 0, 0, TLS_SYSTEM, false, PLENTY, PLENTY, 0)));
+    CHECK(!tls_admit_for_memory(tls_admit(TLS_MAX_USER_CONNS, TLS_MAX_USER_CONNS, 0, TLS_USER, false,
+                                          PLENTY, PLENTY, 0)));
+    CHECK(!tls_admit_for_memory(tls_admit_clock(TLS_USER, false, false)));
+    CHECK(!tls_admit_for_memory(NULL));
+}
+
 TEST_MAIN(
     RUN(the_roots_file_counts_at_setup);
     RUN(holes_refuse_what_the_total_admits);
@@ -213,4 +228,5 @@ TEST_MAIN(
     RUN(clock_not_set);
     RUN(ip_literal_hosts);
     RUN(an_opening_connection_past_its_deadline_doesnt_count);
+    RUN(only_memory_refusals_count_as_memory);
 )

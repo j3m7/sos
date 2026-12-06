@@ -848,6 +848,8 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         refused = tls_admit_setup(opening, plain, setup, free_heap, largest);
     if (refused)
         slot = TLS_MAX_CONNS;
+    if (tls_admit_for_memory(refused))
+        heap_pressure();                    // the directory tables give theirs back (#1008)
     if (slot < TLS_MAX_CONNS) {
         c->id = next_id++;
         conns[slot] = c;

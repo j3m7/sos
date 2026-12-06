@@ -33,6 +33,13 @@ size_t heap_free(void) {
     return f;
 }
 
+// The directory tables' pressure flag (files/dirtable.c in the firmware; weak in heaptag.c).
+void dirtable_pressure(void);
+static unsigned pressured;
+void dirtable_pressure(void) {
+    pressured++;
+}
+
 static void fake_heap(size_t size) {
     heap_size = size;
     least_free = (size_t)-1;
@@ -241,8 +248,37 @@ TEST(connections_opening_raise_the_reserve) {
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 }
 
+// Refusals tell the directory tables to give their memory back (#1008, dir-table.md §3.5):
+// Lua's, and heap_alloc_reserved()'s for any tag but the tables' own.
+TEST(refusals_raise_the_directory_tables_pressure) {
+    lua_mem_t m;
+    lua_mem_begin(&m, 128 * 1024);
+    fake_heap(HEAP_RESERVE + 10000);
+    pressured = 0;
+    char *a = lua_mem_alloc(&m, NULL, 0, 8000);
+    CHECK(a != NULL);
+    CHECK_EQ(pressured, 0);
+    CHECK(lua_mem_alloc(&m, NULL, 0, 4000) == NULL);
+    CHECK_EQ(pressured, 1);
+    CHECK(heap_alloc_reserved(HEAP_FILES, 4000) == NULL);
+    CHECK_EQ(pressured, 2);
+    char *f = NULL;
+    CHECK(heap_realloc_reserved(HEAP_FILES, f, 4000) == NULL);
+    CHECK_EQ(pressured, 3);
+    CHECK(heap_alloc_reserved(HEAP_DIRTABLE, 4000) == NULL);    // the tables' own: no
+    CHECK_EQ(pressured, 3);
+    void *ok = heap_alloc_reserved(HEAP_FILES, 100);            // granted: no
+    CHECK(ok != NULL);
+    CHECK_EQ(pressured, 3);
+    heap_release(HEAP_FILES, ok);
+    heap_pressure();
+    CHECK_EQ(pressured, 4);
+    lua_mem_alloc(&m, a, 8000, 0);
+}
+
 TEST_MAIN(
     RUN(growth_past_the_reserve_is_refused_shrinking_is_not);
+    RUN(refusals_raise_the_directory_tables_pressure);
     RUN(a_growing_block_is_counted_at_its_whole_new_size);
     RUN(the_scripts_own_limit_still_holds);
     RUN(the_heap_is_looked_at_again_after_some_growth);

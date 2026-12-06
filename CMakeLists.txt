@@ -531,6 +531,14 @@ set(SOS_SOURCES_ARCHIVE
     src/files/tar_parse.c
     src/files/tar_write.c
 )
+# DIRTABLE: the directory tables (docs/design/dir-table.md): the module, its FatFs glue (the
+# hooks themselves are in the patched ff.c, #if SOS_HAVE_DIRTABLE) and SOS's side of it.
+set(SOS_SOURCES_DIRTABLE
+    src/files/dirtable.c
+    src/files/dirtable_board.c
+    src/files/dirtable_ff.c
+    src/files/namehash.c
+)
 # MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
 set(SOS_SOURCES_MAIL
     src/mail/account.c
@@ -567,7 +575,7 @@ set(SOS_SOURCES_MAIL
     src/mail/store.c
     src/mail/sync.c
 )
-foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL)
+foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL DIRTABLE)
     if (SOS_FEATURE_${f})
         list(APPEND SOS_SOURCES ${SOS_SOURCES_${f}})
     endif()
@@ -598,6 +606,12 @@ add_executable(sos ${SOS_SOURCES}
 )
 add_dependencies(sos sos_version)
 sos_features_apply(sos)
+# The directory tables' self-check in Debug images (docs/design/dir-table.md §9.4, §12 decision
+# 10): every table answer repeated with a scan. Release images are the fast ones.
+if (SOS_FEATURE_DIRTABLE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set_property(SOURCE src/files/dirtable_ff.c src/files/dirtable_board.c APPEND PROPERTY
+        COMPILE_DEFINITIONS SOS_DIRTABLE_VERIFY=1)
+endif()
 if (SOS_FEATURE_SSH)
     # wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
     # (third-party warnings)

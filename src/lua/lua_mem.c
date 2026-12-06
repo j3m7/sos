@@ -31,6 +31,7 @@ static bool may_grow(lua_mem_t *m, size_t n) {
     size_t avail = free_now > keep ? free_now - keep : 0;
     if (n > avail) {
         m->room = 0;
+        heap_pressure();                        // the directory tables give theirs back (#1008)
         return false;
     }
     avail -= n;

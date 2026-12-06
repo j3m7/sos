@@ -47,6 +47,9 @@
 #include "files/fsck_plan.h"
 #include "files/fsck_repair.h"
 #include "files/readahead.h"
+#if SOS_HAVE_DIRTABLE
+#include "files/dirtable_board.h"
+#endif
 #include "files/stage.h"
 #include "files/sdcrypt.h"
 #ifdef SOS_TEST_COMMANDS
@@ -324,6 +327,9 @@ static void ra_mounted(void) {
 
 static void crypt_off(void) {
     ra_off();
+#if SOS_HAVE_DIRTABLE
+    dirtable_board_card_off();          // §5.4: every path that remounts or rewrites passes here
+#endif
     crypt_free();
     card_kind = KIND_UNKNOWN;
     repair_header = false;
@@ -602,6 +608,9 @@ static bool driver_init(void) {
         card.get_num_sectors = get_num_sectors_layer;
         lib_init = card.init;
         card.init = init_layer;
+#if SOS_HAVE_DIRTABLE
+        dirtable_board_init();
+#endif
         ready = true;
     }
     return ready;
@@ -1048,6 +1057,9 @@ void sdcard_detect_setup(int gpio) {
 }
 
 void sdcard_poll(void) {
+#if SOS_HAVE_DIRTABLE
+    dirtable_board_poll();              // between FatFs calls: pressure, idle release (§3.5)
+#endif
     settle_lost();
     if (detect_gpio < 0 || checking || formatting)
         return;
@@ -2136,7 +2148,11 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: %s armed at card write %lu (test command)",
             what, (unsigned long)n);
 }
+#if SOS_HAVE_DIRTABLE
+#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|off]|rbench [N|dir PATH]|dirtable [on|off|stats]"
+#else
 #define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|off]|rbench [N|dir PATH]"
+#endif
 
 // --- `sd rbench`: where a directory sector's read time goes (#357 option 1), test builds only ---
 //
@@ -2406,6 +2422,10 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_fault(sh, arg, arg2);
     else if (!strcmp(sub, "rbench"))
         cmd_rbench(sh, arg, arg2);
+#if SOS_HAVE_DIRTABLE
+    else if (!strcmp(sub, "dirtable"))
+        dirtable_board_command(sh, arg);
+#endif
 #endif
     else if (!strcmp(sub, "mount")) {
         // The way back after `sd unmount` (#766): only a person at the device asks for it.
