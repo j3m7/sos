@@ -366,6 +366,7 @@ int main(void) {
         locked_was = login_locked();
         if (!login_locked())            // a locked console shows nothing
             chat_deliver(&console_shell);   // wall and chat messages from SSH sessions
+        chat_poll();                    // the message ring back to the heap once it's unused
         sshd_poll();
 #if SOS_HAVE_LUA
         lua_host_poll(true);            // requests from a Lua script on core 1
