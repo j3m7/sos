@@ -155,8 +155,11 @@ has one.
   so the new rows (all above 29) never change a host tool's answer.
 - The SD and RTC pins are free on the card-less image (`SOS_BOARD_SD_SLOT=OFF`): GP4/5 and
   GP16-19 are not reserved, so `pin`, Lua and the Qw/ST connector can use them (user decision,
-  §10, question 8). An image with the slot (phase 3) reserves them as on the Pico 2 W; a saved
-  `pin` setting on those pins is refused at boot on such an image, as for any reserved pin.
+  §10, question 8). An image with the slot (phase 3) reserves them as on the Pico 2 W. Two
+  points for the implementation, not decided here: what a saved `pin` setting on those pins
+  does when a slot image boots, and the RTC probe on GP4/5 (`rtc.c:71-85`), which runs at boot
+  on the card-less image too and must neither disturb nor be fooled by whatever the user wired
+  there.
 
 ### 3.3 Sensors
 
@@ -477,7 +480,7 @@ owner.
    system (for `/var/conf`, cron, logs) wanted later, or is "no card, no files" the rule?
 7. **Sharing dev-3**: it is `shared = no` now. Will other sessions run board passes on it
    (then `shared = yes` and the slot lock)?
-8. **Free pins on the card-less image**: keep GP4/5 and GP16-19 reserved (this note's choice,
+8. **Free pins on the card-less image**: keep GP4/5 and GP16-19 reserved (this note's first choice,
    §3.2), or free them while there's no Adalogger, for `pin` and the Qw/ST connector?
 
 ### 10.1 Answers (user, 2026-12-06)
