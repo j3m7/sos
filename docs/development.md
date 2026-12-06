@@ -576,6 +576,20 @@ returns `SD_BLOCK_DEVICE_ERROR_CRC` to its caller without reaching the driver, l
 `sd: fault: reading N sectors at S failed on purpose`. A read changes nothing on the card, so
 there is nothing to repair afterwards; FatFs reports the error to the command that read.
 
+## Test commands: SD card read timing
+
+The test image also has `sd rbench`, which times card reads (#1005, used for #357's
+large-directory numbers). It only reads, and works on the console only.
+
+| Command | What it does |
+|---|---|
+| `sd rbench [N]` | Reads N sectors (a multiple of 64 up to 4096; default 256) from the root directory's start, 1 to 64 sectors per card command, and prints ms per sector on the card alone and decrypted, then decryption alone. The decrypted row reads past the read-ahead (#1007), so it measures the card and decryption only. |
+| `sd rbench dir <path>` | Times two full lookup scans of `<path>` (an `f_stat` of a name that isn't there): sectors read, card reads, ms. This goes through FatFs and the read-ahead, as a real lookup does. |
+
+A scan is one FatFs call that can't feed the watchdog, so `<path>` must be small enough to
+scan within `SOS_WATCHDOG_MS`: a few thousand entries is fine, a maildir near #357's limit
+(~24,000 entries) is not.
+
 ## Test commands: a stack canary that fails
 
 The test image also has `crash canary` (#295), for seeing the stack canaries work on a board

@@ -186,7 +186,7 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
     if (words_split(before, &ws))               // too many words: nothing to offer
         return 0;
     int first = ws.n;
-    while (first > 0 && ws.kind[first - 1] == WORD_PLAIN)
+    while (first > 0 && word_kind(&ws, first - 1) == WORD_PLAIN)
         first--;
     if (first > 0 && ws.kind[first - 1] != WORD_PIPE)   // past a redirect's path: the line ends
         return 0;

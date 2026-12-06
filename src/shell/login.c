@@ -295,6 +295,11 @@ void login_lock(shell_t *console) {
         return;
     }
     if (!locked) {
+        // Ctrl-D at an open question (shell_core.c): its owner hears NULL and frees what it holds,
+        // as at the idle lock, and the last line's copy goes with it (#731, #814; #880). ask()
+        // below would otherwise replace the question unheard.
+        if (console->answer)
+            shell_end_foreground_because(console, "the console locked");
         shell_printf(console, "console locked\n");
         if (hooks->auto_locked)         // the log says how each session ended, this way too
             hooks->auto_locked("logout");
