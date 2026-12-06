@@ -299,14 +299,17 @@ class Soak:
 
     def listing(self, sub=None):
         d = self.st["dir"] + {None: "", SUB: f"/{SUB}", BIG: f"-{BIG}"}[sub]
-        prefix = BIG_PREFIX if sub == BIG else PREFIX
+        # The whole name, never a prefix: the big directory's "b" also starts ls's total line
+        # ("7000 files, 0 directories, 42000 bytes").
+        name = re.compile(re.escape(BIG_PREFIX) + r"\d{7}\.t" if sub == BIG
+                          else re.escape(PREFIX) + r"\S+")
         out = self.run(f"ls {d}", timeout=300)
         names = set()
         # A file's line: its size, date, time, zone and name ("3  2026-12-05 20:52 PST  name");
         # a directory's starts "<dir>". The names here have no spaces.
         for line in out.split("\n"):
             m = re.match(r"^\s*\d+\s.*\s(\S+)\s*$", line)
-            if m and m.group(1).startswith(prefix):
+            if m and name.fullmatch(m.group(1)):
                 names.add(m.group(1))
         return names
 
