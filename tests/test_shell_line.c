@@ -714,6 +714,14 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         }
         return true;
     }
+    if (!strcmp(argv[0], "rejoin") || !strcmp(argv[0], "rejoing")) {  // watch's join (#970)
+        char line[SHELL_LINE_MAX + 1];
+        if (shell_args_line(sh, argc - 1, argv + 1, line, sizeof(line)))
+            shell_printf(sh, "[%s]\n", line);
+        else
+            shell_printf(sh, "too long\n");
+        return true;
+    }
     const char *args;
     if (globbed(argv[0])) {             // runv commands: expanded words can't be joined in place
         size_t len = 0;
@@ -964,6 +972,7 @@ static const shell_cmd_t t_script[] = {
     H("sh"), H("say"), H("fails"), H("ask"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("probe"), H("ctl"), H("src"),
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
+    H("rejoin"), {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"),
     {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, t_script, NULL};
@@ -3316,6 +3325,30 @@ TEST(glob_limits_refuse_the_line) {
 }
 
 static void idle(int passes);
+
+// watch's line from several words (shell_args_line()): quoted again where typed quoted, so a
+// bare pattern is a pattern again at each run and a quoted one stays text; an expanded word
+// (here, as a SHELL_GLOB command gets it) is a name; outside a handler's start every word is
+// taken as quoted, and nothing keeps the line's words once it has ended.
+TEST(args_line_quotes_what_was_quoted) {
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    type("rejoin cat *.log '*.txt' a\\?b \"x y\" '' it\\'s \"a*\"*\r");
+    CHECK_OUT("rejoin cat *.log '*.txt' a\\?b \"x y\" '' it\\'s \"a*\"*\n"
+              "[cat *.log '*.txt' 'a?b' 'x y' '' 'it'\\''s' 'a**']\nsos> ");
+    clear_out();
+    type("rejoing *.log *.none\r");             // expanded names, and a pattern with no match
+    CHECK_OUT("rejoing *.log *.none\n[a.log B.log *.none]\nsos> ");
+    CHECK(sh.words == NULL);
+    type("cat /x > o*\r");                      // refused, and unknown: nothing left either
+    type("nosuch *\r");
+    CHECK(sh.words == NULL);
+    char a[] = "a*", b[] = "b";
+    char *v[] = {a, b, NULL};
+    char line[16];
+    CHECK(shell_args_line(&sh, 2, v, line, sizeof(line)) && !strcmp(line, "'a*' b"));
+    CHECK(!shell_args_line(&sh, 2, v, line, 4));
+}
 
 // §4.4: the block lives as long as the line's words: gone once a foreground line is done, kept
 // while a line sent to the background runs until the next line is typed, gone with the shell.
@@ -7649,6 +7682,7 @@ TEST_MAIN(
     RUN(glob_read_errors_refuse_the_line);
     RUN(glob_counts_what_the_walk_reads);
     RUN(glob_partial_paths_are_not_words);
+    RUN(args_line_quotes_what_was_quoted);
     RUN(grep_keeps_its_file_name_past_the_job);
     RUN(pipe_with_a_filter_lets_a_question_and_raw_mode_through);
     RUN(pipe_messages_from_outside_skip_the_filters);

@@ -217,6 +217,9 @@ struct shell {
     // when the line left no job), and the same for watch's captured line. NULL: none.
     void *glob_line;
     void *glob_capture;
+    // The words of the line whose command is starting, while its handler runs (shell_args_line()),
+    // else NULL: they die with the line.
+    const words_t *words;
     unsigned char pend[4];      // a UTF-8 character still arriving, byte by byte
     unsigned char pend_len;
     // What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's
@@ -417,6 +420,15 @@ bool shell_line_amp(const char *text);
 // editor, logout, attach, chat). Not refused: `more` and `man`, which print their text when it
 // is captured, and a plain `jobs`, which only reads the table.
 const char *shell_capture_refused(shell_t *sh, const words_t *w);
+
+// The arguments argv[0 .. argc) of the command now starting, as one line that splits back into
+// the same words (watch's line, #970): a word is put in '...' if it is empty or holds a space, a
+// quote, '\', '|' or '>', or a * or ? that wasn't typed bare (quoted, escaped, or a word the
+// shell can't place). A * or ? typed bare stays bare, so a pattern is a pattern again when the
+// line is run. Only during a handler's synchronous start, from its argv: never from a job's later
+// step, when the line's words are gone (every word is then taken as quoted). False if the line
+// doesn't fit in `size`.
+bool shell_args_line(shell_t *sh, int argc, char **argv, char *out, size_t size);
 
 typedef enum {
     SHELL_CAPTURE_MORE,         // the command still runs

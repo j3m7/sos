@@ -17,9 +17,7 @@ DESCRIPTION
     shows as '?'. A line with a '|' or '>' is quoted as a whole, so that it
     is watch's line and not a pipe of watch's own output: watch 'dmesg |
     tail 5'. Several words without quotes are taken as they are. A pattern
-    (man intro) is expanded at each run only in a line quoted as a whole:
-    watch 'head 1 /sys/log/*.log'; given as a word of its own, it reaches
-    the command as typed.
+    (man intro) is expanded at each run: watch head 1 /sys/log/*.log.
 
     What the command says, an error or a usage line, is part of the frame
     with its output, even past a filter: 'watch cat /nosuch' shows why.

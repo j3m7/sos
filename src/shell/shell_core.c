@@ -66,6 +66,48 @@ static const char *line_expand(shell_t *sh, words_t *w, int *argc, void **block)
     return why;
 }
 
+// argv[i]'s kind as typed: found by its pointer among the starting line's words (expanded words
+// are there too, plain), or, not found or outside a start, WORD_GLOB_QUOTED: taken as literal.
+static unsigned char arg_kind(const shell_t *sh, char **argv, int i) {
+    const words_t *w = sh->words;
+    for (int j = 0; w && j < w->n; j++)
+        if (w->v[j] && w->v[j] == argv[i])
+            return w->kind[j];
+    return WORD_PLAIN | WORD_GLOB_QUOTED;
+}
+
+bool shell_args_line(shell_t *sh, int argc, char **argv, char *out, size_t size) {
+    size_t n = 0;
+    for (int i = 0; i < argc; i++) {
+        const char *a = argv[i];
+        unsigned char k = arg_kind(sh, argv, i);
+        bool bare = (k & WORD_GLOB) && !(k & WORD_GLOB_QUOTED);     // its wildcards were bare
+        bool quote = !*a || strpbrk(a, " '\"\\|>") || (!bare && strpbrk(a, "*?"));
+        if (i && n + 1 < size)
+            out[n++] = ' ';
+        if (quote && n + 1 < size)
+            out[n++] = '\'';
+        for (const char *c = a; *c; c++) {
+            if (*c == '\'' && quote) {          // ' -> '\''
+                if (n + 4 >= size)
+                    return false;
+                memcpy(out + n, "'\\''", 4);
+                n += 4;
+            } else if (n + 1 < size) {
+                out[n++] = *c;
+            } else {
+                return false;
+            }
+        }
+        if (quote && n + 1 < size)
+            out[n++] = '\'';
+        if (n + 1 >= size)
+            return false;
+    }
+    out[n] = '\0';
+    return true;
+}
+
 static void glob_release(void **block) {
     heap_release(HEAP_EDIT, *block);
     *block = NULL;
@@ -1112,8 +1154,11 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     sh->job = NULL;
     sh->job_arg = NULL;
     sh->key = NULL;
+    const words_t *outer = sh->words;
+    sh->words = &w;
     if (!shell_execute(sh, argc, w.v))
         shell_printf(sh, "%s: unknown command (try 'help')\n", w.v[0]);
+    sh->words = outer;
     shell_job_fn inner = sh->job;
     void *inner_arg = sh->job_arg;
     bool raw = sh->key != NULL;
@@ -1541,7 +1586,19 @@ static void run_line(shell_t *sh, char *cmd) {
 // The split line's command (w->v[0 .. argc)) and what follows it: stages, a redirect, more
 // commands. False when nothing ran (an unknown command, a stage that doesn't parse, a chain
 // refused before it started), after saying why.
+static bool run_words_in(shell_t *sh, words_t *w, int argc);
+
+// The words are known to shell_args_line() while the handlers start, and only then: put back
+// as they were after (a handler may run a line of its own, as watch's capture does).
 static bool run_words(shell_t *sh, words_t *w, int argc) {
+    const words_t *outer = sh->words;
+    sh->words = w;
+    bool ran = run_words_in(sh, w, argc);
+    sh->words = outer;
+    return ran;
+}
+
+static bool run_words_in(shell_t *sh, words_t *w, int argc) {
     if (argc == w->n) {                     // no stages
         if (shell_execute(sh, argc, w->v))
             return true;
@@ -1602,6 +1659,7 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->io = io;
     sh->ctx = ctx;
     sh->glob_line = sh->glob_capture = NULL;    // a new session (shell_forget() released any)
+    sh->words = NULL;
     lineedit_wipe(&sh->le);
     pend_drop(sh);
     shown_forget(sh);
