@@ -67,9 +67,7 @@ extern "C"
    smallest (no callback is ever set, so nothing goes through it); the software backend
    (WOLFSSL_ASYNC_CRYPT_SW) doesn't link under WOLFSSL_RSA_PUBLIC_ONLY. async.c's thread and
    sleep helpers are POSIX-only and unused. Cost (debug build): ~7 KB of code, and a 36-152 B
-   async context in each wolfCrypt object (WOLFSSL +160 B, Aes +112, Hmac +152, SHA-256 +36).
-   Only with TLS (as SP RSA below): without it there is nothing to split. */
-#if !defined(SOS_HAVE_TLS) || SOS_HAVE_TLS
+   async context in each wolfCrypt object (WOLFSSL +160 B, Aes +112, Hmac +152, SHA-256 +36). */
 #define WOLFSSL_ASYNC_CRYPT
 #define WOLFSSL_ASYNC_CERT_YIELD
 #define WC_ASYNC_NO_CRYPT
@@ -79,7 +77,6 @@ extern "C"
 #define WC_NO_ASYNC_THREADING
 #define WC_NO_ASYNC_SLEEP
 #define NO_ECC_CACHE_CURVE      /* WOLFSSL_ASYNC_CRYPT would turn it on: keep the curves as before */
-#endif
 /* Lookup tables in SRAM for the files CMakeLists.txt marks (sha256.c). AES uses wolfSSL's Thumb-2
    assembly (CMakeLists.txt), whose tables are fine in flash; the C AES's were not. */
 #ifdef SOS_WOLFCRYPT_TABLES_IN_RAM
@@ -191,15 +188,10 @@ extern time_t ssh_server_my_time(time_t *);
    WOLFSSL_HAVE_SP_DH is here only because sp_cortexm.c doesn't build without it under
    WOLFSSL_RSA_PUBLIC_ONLY with WOLFSSL_SP_4096: the 4096-bit multiply uses sp_2048_mask_64,
    which is built only for DH or RSA private keys. NO_DH stays: nothing calls the DH code, and
-   the linker drops it (no byte of it is in the image).
-   Only with TLS (SOS_HAVE_TLS, cmake/features.cmake; undefined outside the firmware build):
-   without it nothing verifies RSA, but wolfSSH's ECDSA logins go through wc_SignatureVerifyHash,
-   whose RSA branch would keep 33 KB of SP RSA code in the image. */
-#if !defined(SOS_HAVE_TLS) || SOS_HAVE_TLS
+   the linker drops it (no byte of it is in the image). */
 #define WOLFSSL_HAVE_SP_RSA
 #define WOLFSSL_HAVE_SP_DH
 #define WOLFSSL_SP_4096 /* RSA-4096 (RSA-2048 and -3072 come with WOLFSSL_HAVE_SP_RSA) */
-#endif
 #define WOLFSSL_HAVE_SP_ECC
 #define WOLFSSL_SP_384 /* ECC 384-bit SECP384R1 support (TLS certificate chains) */
 

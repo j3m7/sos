@@ -6,6 +6,8 @@
 
 #include "tls/tls_admit.h"
 
+#include <string.h>
+
 #define STR_(x) #x
 #define STR(x) STR_(x)
 
@@ -43,6 +45,10 @@ const char *tls_admit_setup(unsigned opening, bool plain, size_t setup, size_t h
     if (heap_largest < setup + TLS_SETUP_MARGIN)
         return TLS_NO_BLOCK;
     return 0;
+}
+
+bool tls_admit_for_memory(const char *refused) {
+    return refused && strstr(refused, "free memory");
 }
 
 const char *tls_admit_clock(tls_use_t use, bool plain, bool clock_set) {

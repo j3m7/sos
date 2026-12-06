@@ -605,8 +605,8 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
 }
 
 const shell_cmd_t sums_commands[] = {
-    {"sha1sum", NULL, sums_command, NULL, SHELL_PATH | SHELL_STDIN},
-    {"sha256sum", NULL, sums_command, NULL, SHELL_PATH | SHELL_STDIN},
-    {"sha512sum", NULL, sums_command, NULL, SHELL_PATH | SHELL_STDIN},
+    {"sha1sum", NULL, sums_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN},
+    {"sha256sum", NULL, sums_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN},
+    {"sha512sum", NULL, sums_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN},
     {0},
 };

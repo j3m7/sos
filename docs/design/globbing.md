@@ -1,10 +1,10 @@
 # Globbing: design note
 
-Status (2026-12-05): phase 1 is built (#1020: the split's marks, the matcher, the `words_t`
-capacity), and so is the multi-file change it waits on (#986, PR #1026). Phase 2 (the expander and
-its wiring) is planned in §7.1 and not started. Issue #970. The user made the decisions in §8
-on 2026-12-04 and 2026-12-05; every rule below that depends on one is marked with its number.
-One point is open (§9).
+Status (2026-12-06): phases 1 (#1020: the split's marks, the matcher, the `words_t` capacity)
+and 2 (the expander and its wiring, §7.1, #1049) are built, after the multi-file change they
+wait on (#986, PR #1026). #987 adds the commands that change the card (§4.7). Issue #970. The
+user made the decisions in §8 on 2026-12-04 and 2026-12-05; every rule below that depends on one
+is marked with its number. Nothing is open (§9).
 
 Goal: `cat /sys/log/*.log`, `rm *.tmp`, `sha256sum backup/*` and so on. The shell expands `*` and
 `?` in a word into the names on the SD card that match. Today a word is only text
@@ -58,9 +58,10 @@ expanded only where a path is expected:
   phase 2 wires: `cat`, `cd`, `du`, `edit`, `head`, `ls`, `more`, `sha1sum`, `sha256sum`,
   `sha512sum`, `tail`, `tar`, `wc`, `zcat`, and `grep` except its text word (below).
   - `rm`, `cp`, `mv` and `mkdir` get `SHELL_GLOB` in #987, when they take several paths, not in
-    phase 2 (§8, 7). Their one- and two-path forms already run, so a wildcard given to them
-    earlier would act on whatever one or two names matched: `rm x*` with one match deletes it,
-    and `cp *.bak` with exactly two matches copies one over the other.
+    phase 2 (§8, 7). Their one- and two-path forms already ran, so a wildcard given to them
+    earlier would have acted on whatever one or two names matched: `rm x*` with one match
+    deletes it, and `cp *.bak` with exactly two matches copies one over the other. §4.7 says
+    how they take several.
   - `gzip` and `gunzip` get `SHELL_GLOB` in #987 too, with `rm`, `cp`, `mv` and `mkdir`
     (§8, 10): they delete each input once it is written, unless `-k` (`src/files/gzip.c`), so
     `gzip *` replaces every file. `zcat` only reads and is in phase 2's set.
@@ -78,11 +79,15 @@ expanded only where a path is expected:
     `tar czf b*.tar.gz dir`): `ambiguous archive: <pattern>` (§8, 11). An archive being
     created usually doesn't exist yet, so its pattern matches nothing and reaches `tar` as typed,
     which refuses it as an invalid name;
-  - from #987, the destination of `cp` and `mv`, their last word: `ambiguous destination:
-    <pattern>` (§8, 12). Without it, `cp *.txt` with two matches copies one over the other, and
-    `mv *` moves everything into the last directory. A pattern earlier on the line can have any
-    number of matches, and `cp a* d` with `d` typed is unaffected.
-  - **open (§9):** `tar`'s `-C <dir>`.
+  - from #987, the destination of `cp` and `mv`, their last path word, even when it is the only
+    one: `ambiguous destination: <pattern>` (§8, 12). The table flag `SHELL_GLOB_DEST` marks
+    it (`shell_tables_check()` requires `SHELL_GLOB` with it). Without it, `cp *.txt` with two
+    matches copies one over the other, and `mv *` moves everything into the last directory. A
+    pattern earlier on the line can have any number of matches, and `cp a* d` with `d` typed is
+    unaffected.
+  - `tar`'s `-C <dir>`: `ambiguous directory: <pattern>` (§8, 13). Without it,
+    `tar cf a.tar -C d* x` would take the first match as the directory and put the others in
+    the archive.
 - Never the command name or a stage name, never a word starting with `-` (an option), and never
   a pattern in a filter stage's own words (`| grep a*` is text).
 
@@ -128,9 +133,9 @@ This is §8, 1. POSIX expands every unquoted word of every command, which would 
 ### 3.4 No match, and errors (§8, 2)
 
 - **A pattern that matches nothing is passed on unchanged, as a plain word, as POSIX `sh`
-  does.** The rest of the line runs. No name can contain `*` or `?`, so the command reports it as
-  a missing file and fails as it would for any missing file (`shell_job_failed()`):
-  `rm *.tmp` with no `.tmp` files gives `rm`'s own error for `*.tmp`, and `cat a.txt *.log`
+  does.** The rest of the line runs. No name can contain `*` or `?`, so the file layer refuses it
+  as an invalid name and the command fails as it would for any name it can't open
+  (`shell_job_failed()`): `cat *.log` says `cat: *.log: invalid name`, and `cat a.txt *.log`
   prints `a.txt`, then the error for `*.log`. A redirect or `tee` path that matches nothing
   reaches the file layer as typed, which refuses it as an invalid name.
 - No SD card: the expander mounts it, as the file commands do (`sdcard_mount()` says why it
@@ -170,13 +175,19 @@ UTF-8 aware, with the usual star-backtracking loop (no recursion: the stack is s
 function is a parameter, so the host tests use a plain ASCII fold and the board build uses
 `ff_wtoupper()`. It gets unit tests and joins the words fuzz target.
 
-### 4.3 The expander: `src/files/glob_fs.c`
+### 4.3 The expander: `src/shell/globexp.c`, over `src/files/glob_fs.c`
 
-`const char *glob_expand(shell_t *sh, words_t *w, int argc, glob_buf_t **out)` runs after
-`words_split()` and before `fileform_rewrite()`:
+The expander is pure C over a directory reader, `glob_fs_t` (open, next, close and the fold;
+a read error refuses the line, §4.5). `src/files/glob_fs.c` is the card's: it mounts, resolves paths against `sh->cwd`, reads
+with `f_readdir()` (long names) and folds with `ff_wtoupper()`. The host tests give a fake
+(`tests/stub_glob_fs.c`), so the expander runs through the real line runner there, and
+`tests/test_glob_fatfs.c` runs the two together on an exFAT RAM image. In `shell_core.c`,
+`line_expand()` runs after `words_split()` and before `fileform_rewrite()`, at the three places
+a line runs:
 
-1. If no word in a globbing position (§3.1) has `WORD_GLOB`, it returns at once, allocating
-   nothing. This is the common case, and nothing else about the line changes.
+1. `globexp_roles()` marks each word's role from the command tables (`SHELL_GLOB`) and the
+   stage names (`pipe_is_stage()`): text, a path, or a word that names one file. If no word
+   that may expand has `WORD_GLOB`, it returns at once, reading and allocating nothing. This is the common case, and nothing else about the line changes.
 2. Otherwise it mounts the card and, for each pattern word, walks its components. A component
    without wildcards is joined on. A component with wildcards opens the directory built so far
    (`path_resolve()` against `sh->cwd`), reads it with `f_readdir()`, and keeps the names
@@ -187,8 +198,8 @@ function is a parameter, so the host tests use a plain ASCII fold and the board 
    pattern with no matches isn't a failure: it stays in the array as typed. On failure the
    expander frees everything.
 
-`files/` owns it because it reads the card; `shell/` sees only the function, as it does with
-`shell_list_dir()`.
+The reader is the only part in `files/`, because it reads the card; `shell/` sees only
+`glob_fs_begin()` and `glob_fs_end()`, as it does with `shell_list_dir()`.
 
 ### 4.4 Word storage and its lifetime
 
@@ -200,16 +211,25 @@ at a bigger array. Users index `w->v[i]` and `w->kind[i]` as before, and no decl
 `words_t` must never be copied by value; none is (checked in phase 1, all eight sites are
 locals passed by pointer).
 
-The expansion (`glob_buf_t`: the word array and the names) is one `HEAP_EDIT` block owned by the
-line's job context, a new `shell_ctx_t.glob` field. That means:
+The expansion (the names, then the new word arrays) is one `HEAP_EDIT` block that lives as long
+as the buffer the line was typed into holds its words, so an expanded word lasts exactly as long
+as a typed one:
 
-- it moves with the job on Ctrl-Z, `&`, `fg` and `bg`, as `pipe` and `chain` do;
-- it is freed where the context is cleared when the job ends, or at the end of `run_words()` if
-  the line started no job;
-- a script's inner line keeps its own in `shell_sub_t.inner`.
+- a typed line's (`shell_t.glob_line`) until the next line is taken into `sh->line`, or the
+  shell is forgotten; a line that leaves no job running releases it at once, so the common case
+  holds nothing after the prompt comes back;
+- watch's captured line's (`shell_t.glob_capture`) until the capture ends;
+- a script's or cron task's inner line's (`shell_sub_t.glob`) until the line ends.
 
-So any pointer a command keeps into its `argv` lasts as long as it does today, for typed words
-and expanded ones alike.
+That is the lifetime typed words already have: `sh->line` is overwritten by the next line while
+a job sent to the background still runs, so a command that keeps a name past its handler
+copies it (`files_copy_names()`, tar's and gzip's copies), and none keeps `argv` itself. The
+design first gave the block to the job's context (`shell_ctx_t`), to move with Ctrl-Z, `&`,
+`fg` and `bg`; that would have given expanded words a longer life than typed ones, which no
+command can use.
+
+Expanded words aren't in the line's buffer, so `words_join()` can't join them: only `runv`
+commands may have `SHELL_GLOB`, and `shell_tables_check()` enforces it.
 
 Which words name one file is the expander's own table, next to its `grep` text-word rule
 (§3.1): the redirect and `tee` paths from the operators, `tar`'s second word when its first has
@@ -225,6 +245,23 @@ entries, so 1,024 names are about 190-380 sectors: **0.2-0.4 s** at 1.1 ms a sec
 ([email-sync.md](email-sync.md)). Phase 2's board run times a full 1,024-entry scan on dev-1;
 over 0.5 s, `GLOB_SCAN_MAX` is lowered before it merges (§8, 9).
 
+What counts: every entry the walk reads, and each directory it opens past the first at a fixed
+price of 16 entries. From the first wildcard on, a part without wildcards is matched by reading
+its directory too (`*/notes.txt` reads each directory for `notes.txt`), never with an uncounted
+`f_stat()`; `.` and `..` are joined as typed (exFAT has no entries for them). A part with a
+trailing dot or space, which FatFs drops when it opens a name, doesn't match after a wildcard.
+
+The count is not the bound on time. FatFs finds each directory again from the root, reading its
+ancestors (and the typed prefix) without the walk seeing them, and it skips deleted entries
+without returning them, so `*/*/*` over a deep or untidy tree can make it read far more than it
+counts. The bound is the reader's (`glob_fs.c`): a line whose reading passes 2 s is refused, well
+inside the 8 s watchdog, with `too slow reading <dir> for the patterns`. `GLOB_SCAN_MAX` keeps
+the ordinary case predictable and is what the board timing checks.
+
+A directory that can't be read (an `f_opendir()` error other than "no such path", or an
+`f_readdir()` error part way) refuses the line, `can't read <dir>: <why>`: a partial list, or a
+pattern passed on as if it had matched nothing, could make a command act on the wrong files.
+
 ### 4.6 What a command sees
 
 This is the interface #986 and #987 build on:
@@ -237,10 +274,63 @@ This is the interface #986 and #987 build on:
   (`w->n + 3 > w->cap`, since #986).
 - Operators stay where they were: an expansion only replaces a plain word with plain words. The
   stage and redirect parsing (`pipe.c`) sees the same shape of line.
-- Every `argv` word lives until the line's job ends (§4.4), so a job that steps through its
-  files (`cat a b c`, `rm -r x y`) can keep `argv` pointers rather than copy the names.
+- **A command copies what it keeps.** An `argv` word, typed or expanded, lasts only until the
+  handler returns as far as a job can tell (§4.4): the next typed line replaces both while a
+  job sent to the background with `&` or Ctrl-Z still runs. So a job that steps through its
+  files (`cat a b c`, `rm -r x y`) copies the names it needs into its own memory
+  (`files_copy_names()`) before the handler returns, as the multi-file commands of #986 do and
+  those of #987 must.
 - A pattern with no match reaches the command as the typed word (§3.4), so each multi-path
   command already reports it through its normal missing-file path, and goes on with the rest.
+
+### 4.7 Commands that change the card (#987)
+
+`rm`, `mkdir`, `cp` and `mv` take several paths, and `gzip` and `gunzip` already did. What they
+share:
+
+- **Nothing runs on a partial list.** A read error, a limit (1024 entries read, 256 words,
+  8 KB) or running out of memory refuses the whole line in the shell, before the command's
+  handler is called (§3.4, §6): `rm a /logs/*` with `/logs` unreadable deletes nothing, not even
+  `a`. `test_shell_line`'s `glob_refused_changes_never_start` checks that rm, cp and mv never
+  run then.
+- **A job over copied names** (§4.6): each is a shell job holding `files_copy_names()`'s copy,
+  doing a bounded amount a step (rm eight paths or a tree's 64 entries, mkdir four, mv four,
+  cp one file's chunks), so 256 names keep the main loop and the watchdog going. One `f_mkdir()`
+  in a big directory scans it and clears a cluster; mkdir is a job for that reason.
+- **Names resolve where the command started.** Each job keeps the working directory it started
+  in and resolves every later name against it, never against the shell's current one
+  ([jobs.md](jobs.md) §3): `rm -r tree *.tmp &` then `cd /b`, or Ctrl-Z, `cd`, `fg`, must
+  not delete `/b`'s `.tmp` files. The same holds for `ls` and `cat` (from phase 2). The
+  refusals below still check the live working directories.
+- **Each path in turn, as POSIX does.** A path that is refused or fails is reported and the rest
+  still go; the command then fails (`shell_job_failed()`), and a script stops after it. The
+  refusals are each command's own, checked per path: for rm, `/`, the working directory or
+  above it (so `.` and `..`), protected paths, and for a directory (an empty one without `-r`
+  too: `rm *` reaches every one) another shell's, script's or Lua script's working directory,
+  or another `rm -r`'s tree. mv refuses a directory someone works in the same way
+  (`rm_cwd_refusal()`): `mv ../* /x` from `/a/b` would move `/a/b`.
+- **A match gone by its turn** (deleted by another session, cron, or an earlier path of the
+  same line, as in `rm -r d* d1/x`) is reported as the file layer says it ("no such file", or
+  "no such directory" when a parent went first); the rest go on. A name created since the line
+  was expanded isn't seen: the list is the card at expansion time.
+- **`rm -r` and directories.** A pattern that matches a directory gives rm its name, so `rm -r`
+  deletes the tree exactly as typing the name would; without `-r` only an empty directory goes.
+  `rm -r *` therefore deletes every file and tree in the working directory, and doesn't ask
+  (§8, 12). `*` never matches a dot name (§3.2), so `rm -r *` leaves them; `.*` matches them
+  and never `.` or `..`: exFAT stores no such entries, and the walk joins `.` and `..` only
+  where they are typed (`test_glob_fatfs`'s `dot_names_and_rm`). rm refuses `.` and `..`
+  anyway, as the working directory or above it.
+- **cp and mv with several sources** (`<from>... <dir>`, POSIX): the last path must be a
+  directory already there, or the line does nothing ("not a directory (several sources go into
+  one)"); each source keeps its name in it. A source that is the destination, or contains it,
+  is refused for itself: mv asks `samepath_move()` (INSIDE: "can't move a directory into
+  itself", so `mv * d` with `d` among the matches, or `d/sub` into `d/sub/x`, #492); cp refuses
+  a directory source ("is a directory (cp copies files)": it copies files only), the same
+  file ("source and destination are the same"), and a second source with the name of one it
+  just copied (`cp */config /backup`: "will not overwrite just-created <name>"; the job keeps a
+  hash of each stored path it made). With two paths both behave as before.
+- **Ctrl-C** stops between entries. What is done stays done; a cp in progress removes its
+  `.part`; the sources not reached are counted ("rm: stopped (Ctrl-C): 12 paths not reached").
 
 ## 5. Interactions
 
@@ -258,7 +348,7 @@ This is the interface #986 and #987 build on:
 - **The inner-line check** (`shell_core.c:2690`) doesn't expand: it checks commands, not paths.
 - **Protected paths** (`/sys`, `/var/conf`): expansion only reads names, which `ls` already shows
   any session. `rm /sys/log/*` from SSH is refused per file by `rm`'s own check, unchanged. I
-  found no per-session *read* restriction in `src/files`; if one is added, `glob_expand()` must
+  found no per-session *read* restriction in `src/files`; if one is added, the reader (`glob_fs.c`) must
   apply it too.
 - **Tab** on a pattern word offers nothing, as today.
 - **Help and docs**: `help`'s pipes text in `shell.c`, `docs/commands.md`, the `sh` and file
@@ -276,11 +366,12 @@ This is the interface #986 and #987 build on:
 All three refuse the line when reached (§3.4). The numbers are §8, 5.
 
 Memory is taken only when it's needed. A line with no pattern in a globbing position allocates
-nothing; the only standing cost is the `shell_ctx_t.glob` pointer in each job context. A line with
-a pattern gets one `HEAP_EDIT` block sized to what matched, and the block grows with the matches
-up to the limits above. It is taken with `heap_alloc_reserved()`, which leaves `HEAP_RESERVE` free
+nothing; the only standing cost is three pointers (two in each shell, one in each inner line).
+A line with a pattern gets one `HEAP_EDIT` block sized to what matched, and the block grows with
+the matches up to the limits above. It is taken with `heap_alloc_reserved()`, which leaves `HEAP_RESERVE` free
 (#541), so running short refuses the line rather than starving TLS or SSH. It is freed when the
-line ends (§4.4).
+line's words are done with (§4.4). The reader (a `DIR`, a `FILINFO` and a path) is a
+`HEAP_FILES` block of about 1 KB, held only while the line is expanded.
 
 At these limits, one line's worst case is about 9.5 KB: 8 KB of names, 1 KB of word pointers and
 256 bytes of kinds. A `DIR` and a `FILINFO` are used while a directory is read. Board-wide, only
@@ -292,7 +383,7 @@ background jobs. No board-wide cap is planned.
 1. **Split and matcher** (`words.c` `WORD_GLOB`, `glob.c`, `words_t` capacity): pure C, host
    tested and fuzzed, nothing user-visible yet. About 250 lines, half of them tests.
 2. **Expander and wiring** (`glob_fs.c`, `SHELL_GLOB` on the commands of §3.1, the helper at
-   the three places a line runs, `shell_ctx_t.glob`, docs, a `tools/board/smoke.d` case): about
+   the three places a line runs, the block's lifetime, docs, a `tools/board/smoke.d` case): about
    350 lines. Needs a board run (dev-1) for timing on a large directory (§4.5). It lands after
    #879 (a line refused at its start must count as failed: a line refused at a glob limit
    takes that path) and #884 (names cut at 256 bytes: expanded names go through the same
@@ -301,7 +392,7 @@ background jobs. No board-wide cap is planned.
 ### 7.1 Phase 2 plan
 
 Phase 2 wires everything in §3.1 except the commands left to #987: the expander (§4.3), the
-helper at the three places a line runs, `shell_ctx_t.glob` (§4.4), the one-name words (§4.4's
+helper at the three places a line runs, the block's lifetime (§4.4), the one-name words (§4.4's
 end), `SHELL_GLOB` on phase 2's set (`zcat` included), the docs of §5 and a smoke case. Host tests,
 beyond the matcher's from phase 1:
 
@@ -325,8 +416,8 @@ beyond the matcher's from phase 1:
 The board run (dev-1, Release image) times one full `GLOB_SCAN_MAX` scan of a 1,024-entry
 directory (§4.5; over 0.5 s lowers the limit, §8, 9), and runs the smoke case.
 
-#987 adds `SHELL_GLOB` to `rm`, `cp`, `mv`, `mkdir`, `gzip` and `gunzip`, the destination entry
-in the one-name table, and its tests: `cp *.txt` and `mv *` with several matches refuse
+#987 (built, §4.7) adds `SHELL_GLOB` to `rm`, `cp`, `mv`, `mkdir`, `gzip` and `gunzip`, the
+destination entry in the one-name table, and its tests: `cp *.txt` and `mv *` with several matches refuse
 (`ambiguous destination`), `cp a* d` runs, and `cp x* d*` with one match each runs. `rm *`
 doesn't ask (§8, 12).
 
@@ -348,8 +439,8 @@ by the read-only commands first.
 1. **Where patterns expand: path arguments only.** That means the arguments of `SHELL_GLOB`
    commands (`grep`'s text word excepted), plus `tee`'s and redirect paths (§3.1). Not POSIX's
    every word.
-2. **No match: pass the word on, as POSIX `sh` does** (§3.4). The command reports it as a
-   missing file. Not zsh's refusal of the line.
+2. **No match: pass the word on, as POSIX `sh` does** (§3.4). The command reports it as an
+   invalid name. Not zsh's refusal of the line.
 3. **Case: ignored**, folded the way FatFs folds when it opens a name (§3.2).
 4. **Wildcards in directory components: allowed anywhere** (§3.2).
 5. **Limits: 1024 directory entries read, 256 words and 8 KB of names per line** (§6). Memory is
@@ -374,11 +465,9 @@ Added 2026-12-05 (the user, on #970 and #987; §9's earlier questions D1-D3):
 12. **A `cp` or `mv` destination that came from a pattern with more than one match refuses the
     line; a pattern with exactly one match is allowed** (#987, §3.1). `rm` doesn't ask before
     deleting many matches.
+13. **`tar`'s `-C <dir>` is a word that names one file too**: several matches refuse the line,
+    `ambiguous directory: <pattern>` (§3.1).
 
 ## 9. Open
 
-- **`tar`'s `-C <dir>`** with a pattern that has several matches. `tar xf a.tar -C d*` then
-  gets an extra word and prints its usage, which is safe. But `tar cf a.tar -C d* x` takes the
-  first match as the directory and puts the others into the archive as members, with no
-  message. Proposed: make it a one-name word too (`ambiguous directory: <pattern>`), like the
-  archive word. Not yet put to the user.
+Nothing.

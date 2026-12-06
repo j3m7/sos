@@ -310,6 +310,6 @@ static void run_du(shell_t *sh, int argc, char **argv) {
 }
 
 const shell_cmd_t du_commands[] = {
-    {"du", NULL, run_du, NULL, SHELL_PATH},
+    {"du", NULL, run_du, NULL, SHELL_PATH | SHELL_GLOB},
     {0},
 };

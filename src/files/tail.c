@@ -272,6 +272,6 @@ static void run_tail(shell_t *sh, int argc, char **argv) {
 }
 
 const shell_cmd_t tail_commands[] = {
-    {"tail", NULL, run_tail, NULL, SHELL_PATH},
+    {"tail", NULL, run_tail, NULL, SHELL_PATH | SHELL_GLOB},
     {0},
 };

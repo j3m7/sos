@@ -852,6 +852,10 @@ static const shell_cmd_t *find_command(const char *name) {
     return NULL;
 }
 
+bool pipe_is_stage(const char *name) {
+    return find_filter(name) || !strcmp(name, sink_more);
+}
+
 int pipe_find_commands(shell_t *sh, const words_t *w, int start, int *at) {
     int n = 0;
     for (int i = start; i < w->n; i++) {

@@ -123,13 +123,16 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
   - `time zone list [<prefix>]` lists the card's zones, and `time zone install` downloads the
     bundle from the repository's main branch on GitHub (`TZZONE_URL`), both as jobs. The download
     goes to a temporary file, must read back as a bundle with no unusable lines, and then
-    replaces the old one, which is moved aside until the new one is in place. It writes
+    replaces the old one, which is moved aside until the new one is in place. The check, the
+    move and the report run as job phases (`place_t`, #1033): the staged copy is read a few
+    lines per pass, once, and the committed file's size is compared with it. It writes
     `/sys/tz` directly from any shell, since the source is fixed (docs/design/fs-layout.md
     §3.1).
   - `time zone install --from <file>` (console only: it names the source) copies a bundle on
-    the card into the same temporary file, checks it as a download is, puts it in place and
+    the card into the same temporary file (a job: the copy in steps, a gzipped one inflated in
+    one), checks it as a download is, puts it in place and
     removes the file given. `tools/tz-install.sh` uploads one to `/var/inbox/zones.bundle` over
-    SFTP for it. Without `SOS_FEATURE_HTTP`, `time zone install` says to do that instead.
+    SFTP for it. Without `SOS_FEATURE_ARCHIVE`, `time zone install` says to do that instead.
   - Tab after `time zone` (`tzzone_tab()`) offers `list` and `install`, and on the console `utc`
     and the bundle's zone names (read whole each time, about 100 ms; nothing without a mounted
     card).

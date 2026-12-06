@@ -20,13 +20,9 @@ static struct {
 } tags[HEAP_TAGS];
 
 static const char *const names[HEAP_TAGS] = {
-    // wolfSSL's and wolfCrypt's allocations (core/cryptoheap.c) are SSH's and TLS's in a build
-    // with them; without both, only the core's own crypto is left (build-features.md §4.2).
-#if SOS_HAVE_SSH || SOS_HAVE_TLS
+    // wolfSSL's and wolfCrypt's allocations (core/cryptoheap.c): SSH's and TLS's, and the
+    // core's own crypto (heaptag.h).
     [HEAP_NET] = "ssh/tls",
-#else
-    [HEAP_NET] = "crypto",
-#endif
     [HEAP_LUA] = "lua",
 #if SOS_HAVE_EDITOR || SOS_HAVE_PAGER
     [HEAP_EDIT] = "editor",
@@ -42,6 +38,7 @@ static const char *const names[HEAP_TAGS] = {
     [HEAP_ZLIB] = "zlib",
     [HEAP_SHELL] = "shell",
     [HEAP_MAIL] = "mail",
+    [HEAP_DIRTABLE] = "dirtable",
 };
 
 // The tags whose only users are a feature's own files (CMakeLists.txt, SOS_SOURCES_<NAME>).
@@ -50,14 +47,15 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_LUA] = SOS_HAVE_LUA,
     [HEAP_EDIT] = true,
     [HEAP_FILES] = true,
-    [HEAP_HTTP] = SOS_HAVE_HTTP,
-    [HEAP_TIME] = SOS_HAVE_NTS,
-    [HEAP_PING] = SOS_HAVE_NET,
-    [HEAP_WIFI] = SOS_HAVE_NET,
+    [HEAP_HTTP] = true,
+    [HEAP_TIME] = true,
+    [HEAP_PING] = true,
+    [HEAP_WIFI] = true,
     [HEAP_HEALTH] = true,
     [HEAP_ZLIB] = SOS_HAVE_ARCHIVE,
     [HEAP_SHELL] = true,                // the console's held command too (shell/console_hold.h)
     [HEAP_MAIL] = SOS_HAVE_MAIL,
+    [HEAP_DIRTABLE] = SOS_HAVE_DIRTABLE,
 };
 
 static void grew(heap_tag_t tag, size_t n) {
@@ -135,15 +133,49 @@ static bool room_for(size_t n) {
     return free_now >= n && free_now - n >= keep;
 }
 
+// files/dirtable.c's, in a build with the tables; weak, so builds and host tests without them link.
+#pragma weak dirtable_pressure
+void dirtable_pressure(void);
+
+void heap_pressure(void) {
+    if (dirtable_pressure)
+        dirtable_pressure();
+}
+
+#pragma weak dirtable_reclaim
+void dirtable_reclaim(void);
+
+void heap_reclaim(void) {
+    if (dirtable_reclaim)
+        dirtable_reclaim();
+}
+
+bool heap_admits(size_t need) {
+    if (!heap_free || heap_free() >= need)
+        return true;
+    heap_reclaim();
+    return heap_free() >= need;
+}
+
+// A refusal for another tag tells the tables to give their memory back; theirs doesn't (a table
+// that can't grow just isn't made, files/dirtable.h).
+static bool room_for_tag(heap_tag_t tag, size_t n) {
+    if (room_for(n))
+        return true;
+    if (tag != HEAP_DIRTABLE)
+        heap_pressure();
+    return false;
+}
+
 void *heap_alloc_reserved(heap_tag_t tag, size_t n) {
-    return room_for(n) ? heap_alloc(tag, n) : NULL;
+    return room_for_tag(tag, n) ? heap_alloc(tag, n) : NULL;
 }
 
 void *heap_realloc_reserved(heap_tag_t tag, void *p, size_t n) {
     // A block that grows may move: realloc then holds the old and the new block together until
     // it has copied, so the room asked for is all of n, not n - old (as lua_mem.c counts).
     size_t old = p ? malloc_usable_size(p) : 0;
-    if (n > old && !room_for(n))
+    if (n > old && !room_for_tag(tag, n))
         return NULL;
     return heap_realloc(tag, p, n);
 }

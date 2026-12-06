@@ -282,6 +282,10 @@ static bool read_file(shell_t *sh, edit_t *e, const char *path, size_t size) {
         return false;
     }
     if (most < size + MIN_ROOM) {
+        heap_reclaim();                     // the directory tables give way (#1008)
+        most = text_limit();
+    }
+    if (most < size + MIN_ROOM) {
         shell_printf(sh, "edit: %s: not enough free memory to edit it (%s, %s free for the "
                      "editor)\n", e->path, size_text(a, sizeof(a), size), size_text(b, sizeof(b), most));
         return false;

@@ -102,7 +102,6 @@ typedef struct {
     bool replace;                   // and it may replace an existing file at its end
     bool said_strip, said_seen;     // "removing leading /" and the hashes' limit said once
     FIL in, out;
-    const char *arg;                // the archive as typed
     char arc[PATH_LEN];             // the archive, absolute
     char target[PATH_LEN];          // -C, or the working directory
     char dest[PATH_LEN];            // the current entry's path
@@ -687,8 +686,7 @@ static bool sniff(shell_t *sh, tarjob_t *j) {
     j->gz = j->in_len >= 2 && j->in_buf[0] == 0x1f && j->in_buf[1] == 0x8b;
     j->eof = j->in_len < 2;                 // a 0- or 1-byte input: the parser says what's wrong
     if (j->gz) {
-        size_t free_now = heap_free();
-        if (free_now < GZ_HEAP + HEAP_KEEP || !gz_init(&j->gzs)) {
+        if (!heap_admits(GZ_HEAP + HEAP_KEEP) || !gz_init(&j->gzs)) {   // tables give way (#1008)
             j->gz = false;
             gz_end(&j->gzs);
             return finish(sh, j, "not enough memory for gzip");
@@ -947,8 +945,10 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     }
     // From a pipe, gzipped or not is known only once bytes arrive: check the worst case now, so
     // that a line that can't fit fails before anything runs (binary-pipes.md §2).
-    size_t need = sizeof(tarjob_t) + (from_pipe ? GZ_HEAP : 0), free_now = heap_free();
-    if (free_now < need + HEAP_KEEP) {
+    size_t need = sizeof(tarjob_t) + (from_pipe ? GZ_HEAP : 0);
+    bool room = heap_admits(need + HEAP_KEEP);          // the directory tables give way (#1008)
+    size_t free_now = heap_free();
+    if (!room) {
         shell_eprintf(sh, "tar: not enough memory: needs %u KB and keeps %u KB free; %u KB free\n",
                      (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
         shell_job_failed(sh);
@@ -973,7 +973,6 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         j->list = list;
         j->force = force;
         j->verbose = verbose;
-        j->arg = "-";
         strcpy(j->target, target);
         tar_init(&j->tar);
         j->hold = files_hold();
@@ -992,8 +991,9 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         return;
     }
     j->gz = br >= 2 && j->in_buf[0] == 0x1f && j->in_buf[1] == 0x8b;
+    room = !j->gz || heap_admits(GZ_HEAP + HEAP_KEEP);  // the directory tables give way (#1008)
     free_now = heap_free();
-    if (j->gz && (free_now < GZ_HEAP + HEAP_KEEP || !gz_init(&j->gzs))) {
+    if (j->gz && (!room || !gz_init(&j->gzs))) {
         shell_eprintf(sh, "tar: not enough memory: gzip needs %u KB more and keeps %u KB free; "
                          "%u KB free\n", GZ_HEAP / 1024, HEAP_KEEP / 1024,
                      (unsigned)(free_now / 1024));
@@ -1014,7 +1014,6 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     j->list = list;
     j->force = force;
     j->verbose = verbose;
-    j->arg = argv[2];
     j->arc_read = br;
     j->arc_size = f_size(&j->in);
     strcpy(j->arc, arc);
@@ -1025,7 +1024,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
 }
 
 const shell_cmd_t tar_commands[] = {
-    {"tar", NULL, run_tar, NULL, SHELL_PATH | SHELL_STDIN},
+    {"tar", NULL, run_tar, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN},
     {0},
 };
 

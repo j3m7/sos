@@ -1,25 +1,39 @@
 NAME
-    cp - copy a file
+    cp - copy files
 
 SYNOPSIS
     cp <from> <to>
+    cp <from>... <dir>
 
 DESCRIPTION
-    Copies a file. Copying to a directory keeps the name. The copy goes to
-    <to>.part and takes the name <to> only when it is whole (an existing <to>
-    is moved aside to <to>.old for the swap, then removed). A job: Ctrl-C
-    stops it and removes the .part, as does the console locking itself; an
-    existing <to> stays as it was. A <to>.part already there is someone's
-    file: cp refuses ('exists (move or remove it)') and leaves it. A <to>
-    whose name is too long to take '.part' is copied to its name cut short
-    + '.part', beside it, so that the .part's whole path stays within 253
-    bytes (a typed 'rm <path>' line can remove a left-over one);
-    with no room for even one character, cp says 'path too long'. About
-    580 KB/s on an unencrypted card, roughly half on an encrypted one. Files a
-    running command has open can't be deleted or renamed meanwhile, and the
-    card can't be unmounted or formatted. A long copy is synced to the card
-    about once a second, so 'ls' shows how far it has got. If the card
-    fills, cp says 'the card is full' and removes the .part.
+    Copies a file. Copying to a directory keeps the name. With several
+    sources the last path must be a directory already there, or nothing is
+    copied ('not a directory'); each file goes into it by its name, one
+    after another. A source that can't be copied is reported and the rest
+    still are; the command then fails: a directory ('is a directory (cp
+    copies files)'), the destination itself ('source and destination are the
+    same'), one deleted since the line was typed ('no such file'), a second
+    source with the name of one just copied ('will not overwrite
+    just-created <name>'). Ctrl-C stops between files too, and the sources
+    not reached are counted. Patterns work in every path (man intro,
+    PATTERNS); the last must match one name ('ambiguous destination'). A
+    pattern that matches one source gives the two-path form: 'cp *.cfg new'
+    with one match copies it to the name new, and with several needs new to
+    be a directory. The copy goes to <to>.part and takes the name <to> only
+    when it is whole (an existing <to> is moved aside to <to>.old for the
+    swap, then removed). A job: Ctrl-C stops it and removes the .part, as
+    does the console locking itself; an existing <to> stays as it was. A
+    <to>.part already there is someone's file: cp refuses ('exists (move or
+    remove it)') and leaves it. A <to> whose name is too long to take
+    '.part' is copied to its name cut short + '.part', beside it, so that
+    the .part's whole path stays within 253 bytes (a typed 'rm <path>' line
+    can remove a left-over one); with no room for even one character, cp
+    says 'path too long'. About 580 KB/s on an unencrypted card, roughly
+    half on an encrypted one. Files a running command has open can't be
+    deleted or renamed meanwhile, and the card can't be unmounted or
+    formatted. A long copy is synced to the card about once a second, so
+    'ls' shows how far it has got. If the card fills, cp says 'the card is
+    full' and removes the .part.
 
 SEE ALSO
     mv, rm, ls

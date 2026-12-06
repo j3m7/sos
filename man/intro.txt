@@ -135,7 +135,7 @@ QUOTING
     it is ('a\ b' is one word). The quotes themselves don't reach the
     command: 'echo "a   b"' prints "a   b". The commands that take paths (ls,
     cd, cat, cp, mv, rm, mkdir, edit, more, lua) get each word whole, so a
-    quoted path is one argument however many spaces it holds, and 'cat a b'
+    quoted path is one argument however many spaces it holds, and 'cd a b'
     is two (a usage error).
 
     '|', '>' and '>>' are always the shell's (a pipe, a redirect) unless they
@@ -149,7 +149,32 @@ QUOTING
 
     Unquoted, 'wall don't' says "unmatched quote" and runs nothing, and a '>'
     in Lua code or an '->' in a message would write a file. Nothing else is
-    special: no variables, wildcards, ~, ;, & or #.
+    special but wildcards (PATTERNS): no variables, ~, ;, & or #.
+
+PATTERNS
+    In a path, '*' matches any run of characters (none too) and '?' one
+    character, within one part of the path: 'cat /sys/log/*.log',
+    'sha256sum backup/*', 'ls */'. The shell replaces the word with the names
+    on the card that match, sorted, before the command runs. Case doesn't
+    matter, as when a name is opened, and a name starting with '.' matches
+    only a pattern starting with '.'. A pattern ending in '/' matches only
+    directories.
+
+    Patterns are expanded only where a path is expected: the paths of cat, cd,
+    cp, du, edit, grep, gunzip, gzip, head, ls, mkdir, more, mv, rm, sha1sum,
+    sha256sum, sha512sum, tail, tar, wc and zcat, and the file of '>', '>>'
+    and '| tee'. Elsewhere '*' and '?'
+    are text: 'echo what?', a URL, Lua code, grep's text, an option. Quote or
+    escape one to keep it as it is: 'cat "*"'.
+
+    A pattern that matches nothing is passed on as typed, and the command
+    refuses it: 'cat: *.log: invalid name'. A match that starts with '-' or
+    is all digits gets './' in front, so it is never taken as an option or a
+    count. The file of '>', '>>' and '| tee', tar's archive, tar's '-C'
+    directory and the last path of cp and mv must match one name; several
+    refuse the line ('ambiguous redirect: o*'). 'rm *' doesn't ask. A line
+    reads at most 1024 directory entries, and expands to at most 256 words
+    and 8 KB of names: past that it is refused, never cut short.
 
 SEE ALSO
     help, man, logout, passwd, setup, edit, more, grep

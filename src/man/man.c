@@ -53,10 +53,8 @@
 #include "files/tar_parse.h"
 #endif
 #include "man/man_topic.h"
-#if SOS_HAVE_HTTP
 #include "net/http.h"
-#endif
-#if SOS_HAVE_HTTP && SOS_HAVE_ARCHIVE
+#if SOS_HAVE_ARCHIVE
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
@@ -95,14 +93,10 @@
 #define MAN_HOW_TO_INSTALL                                                                     \
     "no manual pages on the card (this image can't unpack them: 'man install' needs the\n"     \
     "ARCHIVE feature)\n"
-#elif SOS_HAVE_HTTP
+#else
 #define MAN_HOW_TO_INSTALL                                                                     \
     "no manual pages on the card: 'man install' downloads them from GitHub (the board needs\n" \
     "the network); or " MAN_FROM_INBOX
-#else
-#define MAN_HOW_TO_INSTALL                                                                     \
-    "no manual pages on the card (this image has no HTTP client for 'man install'):\n"        \
-    MAN_FROM_INBOX
 #endif
 
 
@@ -163,14 +157,12 @@ typedef enum { PHASE_DOWNLOAD, PHASE_VERIFY, PHASE_WRITE, PHASE_SCAN } install_p
 
 typedef struct {
     install_phase_t phase;
-#if SOS_HAVE_HTTP
     http_req_t *req;
     bool shown;                             // the status line was handled
     char url[128];
     uint32_t got;                           // bytes downloaded (MAN_ARCHIVE_MAX)
     wc_Sha256 sha;                          // of the download, as it is written
     bool sha_on;                            // sha initialised, not yet freed
-#endif
     FIL src;                                // what the passes read: --from's file, or the download
     bool src_open;
     char src_path[256];
@@ -216,7 +208,6 @@ static bool topic_kept(const install_job_t *j, const char *topic) {
     return false;
 }
 
-#if SOS_HAVE_HTTP
 // Where the archive is fetched from: the commit this firmware was built from, and only that
 // (#498: no fallback to main, a moving target). False for a build that isn't a commit.
 static bool archive_url(char *url, size_t url_cap) {
@@ -231,7 +222,6 @@ static void no_pages_for_this_build(shell_t *sh) {
     shell_eprintf(sh, MAN_FROM_INBOX);
     shell_job_failed(sh);
 }
-#endif
 
 // The page being written is cut short (the install failed or was stopped): dropped.
 static void drop_page(install_job_t *j) {
@@ -597,13 +587,11 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
         shell_eprintf(sh, "man install: %u page%s installed before it stopped; the others are the "
                           "old ones ('man install' again installs them all)\n", j->pages,
                       j->pages == 1 ? "" : "s");
-#if SOS_HAVE_HTTP
     http_close(j->req);
     j->req = NULL;
     if (j->sha_on)
         wc_Sha256Free(&j->sha);
     j->sha_on = false;
-#endif
     if (j->src_open)
         f_close(&j->src);                   // --from's file stays on the card (#979)
     j->src_open = false;
@@ -716,10 +704,8 @@ static void entry_start(shell_t *sh, install_job_t *j) {
 
 // The archive, as messages name it: the URL it came from (not its staged name), or --from's file.
 static const char *archive_name(const install_job_t *j) {
-#if SOS_HAVE_HTTP
     if (j->url[0])
         return j->url;
-#endif
     return j->src_path;
 }
 
@@ -874,8 +860,10 @@ static bool unpack_step(shell_t *sh, install_job_t *j) {
 // it would leave less than HEAP_RESERVE free, as tar does (files/tar.c checks the total free, not
 // the largest block; so does this).
 static bool unpack_begin(shell_t *sh, install_job_t *j) {
-    size_t need = sizeof(unpack_t) + GZ_HEAP, free_now = heap_free();
-    if (free_now < need + HEAP_RESERVE) {
+    size_t need = sizeof(unpack_t) + GZ_HEAP;
+    bool room = heap_admits(need + HEAP_RESERVE);       // the directory tables give way (#1008)
+    size_t free_now = heap_free();
+    if (!room) {
         shell_eprintf(sh, "man install: not enough memory to unpack: needs %u KB and keeps %u KB "
                           "free; %u KB free\n", (unsigned)(need / 1024),
                       (unsigned)(HEAP_RESERVE / 1024), (unsigned)(free_now / 1024));
@@ -976,7 +964,6 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     shell_run_job(sh, install_file_step, j);
 }
 
-#if SOS_HAVE_HTTP
 // The SHA-256 of man/pages.tar.gz at the commit this firmware was built from, which is where the
 // download comes from (cmake/bundle_hashes.cmake). Weak, so a host test can serve archives of
 // its own.
@@ -1154,19 +1141,6 @@ static void offer_install(shell_t *sh) {
     shell_eprintf(sh, "No manual pages on the card. Download them from GitHub?\n  %s\n", url);
     shell_ask(sh, "Download now? [y/N] ", false, on_install_answer, NULL);
 }
-#else
-// No HTTP client in this image (SOS_FEATURE_HTTP off): the pages come over SFTP or by hand.
-static void install(shell_t *sh, bool clean) {
-    (void)clean;
-    shell_eprintf(sh, "man install: not in this build (no HTTP client); " MAN_HOW_TO_INSTALL);
-    shell_job_failed(sh);
-}
-
-static void offer_install(shell_t *sh) {
-    shell_eprintf(sh, MAN_HOW_TO_INSTALL);
-    shell_job_failed(sh);
-}
-#endif
 
 #else
 // No gzip or tar in this image (SOS_FEATURE_ARCHIVE off): nothing can unpack the archive.
@@ -1410,8 +1384,8 @@ static void man_tab_entry(const char *name, bool is_dir, void *arg) {
 }
 
 void man_tab_topics(shell_t *sh, shell_value_fn fn, void *arg) {
-    // Without ARCHIVE nothing installs; without HTTP, only the console's --from does.
-    if (SOS_HAVE_ARCHIVE && (SOS_HAVE_HTTP || sh->io->admin))
+    // Without ARCHIVE nothing installs.
+    if (SOS_HAVE_ARCHIVE)
         fn("install", NULL, arg);
     man_tab_t t = {fn, arg};
     shell_list_dir(sh, MAN_DIR, man_tab_entry, &t);

@@ -25,10 +25,8 @@
 #if SOS_HAVE_ARCHIVE
 #include "files/gz.h"
 #endif
-#if SOS_HAVE_HTTP
 #include "net/http.h"
-#endif
-#if SOS_HAVE_HTTP && SOS_HAVE_ARCHIVE
+#if SOS_HAVE_ARCHIVE
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
@@ -284,58 +282,155 @@ static void list(shell_t *sh, const char *prefix) {
 
 // --- installing ---------------------------------------------------------------------------------
 
-// A complete bundle is staged in `st` (a download, or a copy of a file given with --from;
-// files/stage.h): check it is a bundle, every line of it a zone, and put it in place. Then say
-// what it means for the zone set. False (said, and the staged copy removed) if it isn't put in
-// place: the card's bundle is then as it was, as it is after a power cut at any point.
-// noinline: without HTTP, install_from() is its only caller, and an optimised build inlines it,
-// putting its tzbundle_find_t on the same frame as install_from()'s (1720 bytes, over the
-// -Wstack-usage limit in the Release offline and pico2 builds, #658).
-static __attribute__((noinline)) bool put_new_in_place(shell_t *sh, stage_t *st) {
-    tzbundle_find_t f;
-    tzbundle_result_t res = TZBUNDLE_NOT_A_BUNDLE;
+// A complete bundle is staged (a download, or a copy of a file given with --from; files/stage.h):
+// check it is a bundle, every line of it a zone, put it in place, and say what it means for the
+// zone set. In job phases (#1033), so no main-loop pass reads more than about TZZONE_STEP_US of
+// it, whatever its size up to TZZONE_SIZE_MAX:
+//   SCAN    the staged copy read line by line (TZZONE_SCAN_LINES between looks at the clock),
+//           counting zones and other lines, and noting the saved zone's line;
+//           It must end at the file's end with no read error (f_gets() can't tell an early stop
+//           from the end): then every byte of the staged copy has been checked;
+//   COMMIT  stage_commit(), an atomic rename of that very file: the whole-file read above is
+//           what stands in for reading the bundle back, so nothing reads it a second time;
+//   REPORT  the version and zone count, and the saved zone's rule in the new bundle.
+// Each phase ends its pass: the last of the scan, the commit (a dozen FatFs operations) and the
+// report each have one. A single line longer than the read buffer is read to its end by f_gets()
+// in one pass (at most TZZONE_SIZE_MAX bytes: far under the watchdog), as before.
+// A failure, or Ctrl-C before COMMIT, removes the staged copy: the card's bundle is as it was,
+// as it is after a power cut at any point. From COMMIT on the new bundle is in place.
+// place_t lives here while the zone install is its only user; the man install's check, stage and
+// commit (#1024) would be the second, the point to move it to files/.
+#define TZZONE_SCAN_LINES 16
+
+typedef enum { PLACE_SCAN, PLACE_COMMIT, PLACE_REPORT } place_phase_t;
+typedef enum { PLACE_MORE, PLACE_DONE, PLACE_FAILED } place_result_t;
+
+typedef struct {
+    stage_t *st;                            // the job's stage, closed: complete, not committed
+    FIL f;                                  // the staged copy, open while scanning
+    bool f_open;
+    bool active;                            // begun, and not yet done, failed or cancelled
+    place_phase_t phase;
+    FSIZE_t size;                           // the staged copy's
+    tzbundle_scan_t scan;
+    tzbundle_find_t found;
+    char saved[CONFIG_TZ_NAME_MAX + 1];     // the saved zone when the install began ("": none)
+} place_t;
+
+// Leave the place: the staged copy closed, and removed unless committed. Once only.
+static void place_stop(place_t *p, bool committed) {
+    if (p->f_open)
+        f_close(&p->f);
+    p->f_open = false;
+    if (p->active && !committed)
+        stage_abort(p->st);
+    p->active = false;
+}
+
+static place_result_t place_failed(shell_t *sh, place_t *p) {
+    shell_job_failed(sh);
+    place_stop(p, false);
+    return PLACE_FAILED;
+}
+
+// Start the check of the bundle complete in `st` (open). `saved`: the saved zone when the install
+// began. False (said, and the staged copy removed) if it can't be read or isn't a bundle at all.
+static bool place_begin(shell_t *sh, place_t *p, stage_t *st, const char *saved) {
+    memset(p, 0, sizeof(*p));
+    p->st = st;
+    p->active = true;
+    snprintf(p->saved, sizeof(p->saved), "%s", saved);
     char staged[STAGE_PATH_MAX];
     FRESULT fr = stage_close(st);
     stage_new_path(st, staged, sizeof(staged));
-    if (fr == FR_OK)
-        fr = look_up(staged, "", &res, &f);         // no zone is called "": reads it all
-    if (fr != FR_OK || res == TZBUNDLE_NOT_A_BUNDLE || f.skipped || !f.zones) {
-        if (fr != FR_OK) {
-            shell_eprintf(sh, "time zone install: %s: %s\n", staged, files_error(fr));
-            shell_job_failed(sh);
-        } else {
-            shell_eprintf(sh, "time zone install: what came isn't a zone bundle (%u zones, %u "
-                              "other lines); the card's is unchanged\n", f.zones, f.skipped);
-            shell_job_failed(sh);
-        }
-        stage_abort(st);
-        return false;
-    }
-    if ((fr = (FRESULT)files_make_dirs(TZZONE_DIR, true)) == FR_OK)
-        fr = stage_commit(st);
+    if (fr == FR_OK && (fr = f_open(&p->f, staged, FA_READ)) == FR_OK)
+        p->f_open = true;
     if (fr != FR_OK) {
-        shell_eprintf(sh, "time zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
-        shell_job_failed(sh);
-        stage_abort(st);
+        shell_eprintf(sh, "time zone install: %s: %s\n", staged, files_error(fr));
+        place_failed(sh, p);
         return false;
     }
-    shell_eprintf(sh, "time zone install: tzdata %s, %u zones, in " TZZONE_BUNDLE "\n", f.version,
-                  f.zones);
+    p->size = f_size(&p->f);
+    if (too_big(&p->f) || !tzbundle_scan_begin(&p->scan, read_fil, &p->f, p->saved, &p->found)) {
+        shell_eprintf(sh, "time zone install: what came isn't a zone bundle (0 zones, 0 other "
+                          "lines); the card's is unchanged\n");
+        place_failed(sh, p);
+        return false;
+    }
+    return true;
+}
+
+// What the new bundle means for the saved zone (the last of REPORT).
+static void place_report_zone(shell_t *sh, const place_t *p) {
     const sos_config_t *c = settings();
-    if (!c->tz_name[0]) {
+    if (!p->saved[0] && !c->tz_name[0]) {
         shell_eprintf(sh, "'time zone list' lists them, 'time zone <name>' sets one\n");
-    } else if (look_up(TZZONE_BUNDLE, c->tz_name, &res, &f) != FR_OK ||
-               res == TZBUNDLE_NOT_A_BUNDLE) {
-        shell_eprintf(sh, "couldn't read it back to check %s's rule\n", c->tz_name);
-    } else if (res == TZBUNDLE_NOT_FOUND) {
+    } else if (strcmp(p->saved, c->tz_name)) {          // set (or cleared) during the install
+        shell_eprintf(sh, "the zone was changed during the install; 'time zone' shows it\n");
+    } else if (tzbundle_scan_result(&p->scan) == TZBUNDLE_NOT_FOUND) {
         shell_eprintf(sh, "it has no zone %s; the saved rule stays in use\n", c->tz_name);
-    } else if (!strcmp(f.rule, c->tz_rule)) {
+    } else if (!strcmp(p->found.rule, c->tz_rule)) {
         shell_eprintf(sh, "the rule for %s is unchanged\n", c->tz_name);
     } else {
         shell_eprintf(sh, "the rule for %s is now %s (saved: %s); 'time zone %s' on the console "
-                          "takes it\n", c->tz_name, f.rule, c->tz_rule, c->tz_name);
+                          "takes it\n", c->tz_name, p->found.rule, c->tz_rule, c->tz_name);
     }
-    return true;
+}
+
+// One step of the place: PLACE_MORE until it is done (PLACE_DONE) or has failed (said).
+static place_result_t place_step(shell_t *sh, place_t *p) {
+    uint64_t t0 = time_us_64();
+    if (p->phase == PLACE_SCAN) {
+      for (;;) {
+        if (tzbundle_scan_lines(&p->scan, TZZONE_SCAN_LINES, false)) {
+            if (time_us_64() - t0 >= TZZONE_STEP_US)
+                return PLACE_MORE;
+            continue;
+        }
+        bool whole = !f_error(&p->f) && f_tell(&p->f) == p->size;
+        f_close(&p->f);
+        p->f_open = false;
+        if (!whole) {                       // a read error ended the scan, not the file's end
+            shell_eprintf(sh, "time zone install: reading the staged bundle: %s; the card's is "
+                              "unchanged\n", files_error(FR_DISK_ERR));
+            return place_failed(sh, p);
+        }
+        if (p->found.skipped || !p->found.zones) {
+            shell_eprintf(sh, "time zone install: what came isn't a zone bundle (%u zones, %u "
+                              "other lines); the card's is unchanged\n", p->found.zones,
+                          p->found.skipped);
+            return place_failed(sh, p);
+        }
+        p->phase = PLACE_COMMIT;
+        return PLACE_MORE;                  // the commit next pass
+      }
+    }
+    if (p->phase == PLACE_COMMIT) {
+        FRESULT fr = (FRESULT)files_make_dirs(TZZONE_DIR, true);
+        if (fr != FR_OK) {
+            shell_eprintf(sh, "time zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
+            return place_failed(sh, p);
+        }
+        fr = stage_commit(p->st);
+        if (fr != FR_OK) {                  // the target as it was, the staged copy removed
+            shell_eprintf(sh, "time zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
+            p->active = false;
+            shell_job_failed(sh);
+            return PLACE_FAILED;
+        }
+        p->active = false;                  // in place: nothing staged is left to remove
+        p->phase = PLACE_REPORT;
+        return PLACE_MORE;                  // the report next pass: the commit had this one
+    }
+    shell_eprintf(sh, "time zone install: tzdata %s, %u zones, in " TZZONE_BUNDLE "\n",
+                  p->found.version, p->found.zones);
+    place_report_zone(sh, p);
+    return PLACE_DONE;
+}
+
+// Ctrl-C, or the job ending another way: before COMMIT the staged copy is removed.
+static void place_cancel(place_t *p) {
+    place_stop(p, false);
 }
 
 #if SOS_HAVE_ARCHIVE
@@ -346,8 +441,9 @@ static __attribute__((noinline)) bool put_new_in_place(shell_t *sh, stage_t *st)
 // isn't the memory, `what` isn't gzip or is damaged, it inflates past the cap, or a write fails.
 static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_t len,
                          stage_t *st) {
+    bool room = heap_admits(GZ_HEAP + HEAP_RESERVE);    // the directory tables give way (#1008)
     size_t free_now = heap_free();
-    if (free_now < GZ_HEAP + HEAP_RESERVE) {
+    if (!room) {
         shell_eprintf(sh, "time zone install: not enough memory to unpack: needs %u KB and keeps "
                           "%u KB free; %u KB free\n", (unsigned)(GZ_HEAP / 1024),
                       (unsigned)(HEAP_RESERVE / 1024), (unsigned)(free_now / 1024));
@@ -406,6 +502,114 @@ static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_
 }
 #endif
 
+typedef enum { FROM_COPY, FROM_BEGIN, FROM_PLACE } from_phase_t;
+
+typedef struct {
+    FIL in;                                 // the file given
+    bool in_open;
+    stage_t out;                            // the bundle, staged in /sys/tmp
+    char buf[1024];
+    UINT got;                               // read into buf, not yet written
+    bool gzipped;
+    FSIZE_t size;                           // the file given's
+    char src[256];
+    char saved[CONFIG_TZ_NAME_MAX + 1];     // the saved zone when the install began
+    from_phase_t phase;
+    place_t place;
+    files_hold_t hold;                      // the files hold (files.h), given back at the end
+} from_job_t;
+
+static bool from_end(from_job_t *c) {
+    if (c->in_open)
+        f_close(&c->in);
+    if (c->phase == FROM_PLACE)
+        place_cancel(&c->place);            // nothing if it is done
+    else
+        stage_abort(&c->out);
+    files_release(c->hold);
+    heap_release(HEAP_FILES, c);
+    return false;
+}
+
+// The copy, or the inflate (in one step: at most TZZONE_GZ_MAX in, TZZONE_SIZE_MAX out), into the
+// stage. False (said, the job ended) if it fails; true when the stage is complete, or still not.
+static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
+    FRESULT fr = FR_OK;
+    *complete = false;
+#if SOS_HAVE_ARCHIVE
+    if (c->gzipped) {
+        // The whole file in memory, then inflated as a download is.
+        uint8_t *gz = heap_alloc_reserved(HEAP_FILES, (size_t)c->size);
+        UINT more = 0;
+        bool ok = false;
+        if (!gz) {
+            shell_eprintf(sh, "time zone install: out of memory\n");
+            shell_job_failed(sh);
+        } else {
+            memcpy(gz, c->buf, c->got);
+            if (c->got < c->size)
+                fr = f_read(&c->in, gz + c->got, (UINT)c->size - c->got, &more);
+            if (fr != FR_OK) {
+                shell_eprintf(sh, "time zone install: %s: %s\n", c->src, files_error(fr));
+                shell_job_failed(sh);
+            } else {
+                ok = inflate_into(sh, c->src, gz, c->got + more, &c->out);
+            }
+        }
+        heap_release(HEAP_FILES, gz);
+        *complete = ok;
+        return ok;
+    }
+#endif
+    uint64_t t0 = time_us_64();
+    while (c->got) {                        // a plain bundle: copied, its first block read already
+        UINT wrote = 0;
+        fr = f_write(&c->out.f, c->buf, c->got, &wrote);
+        if (fr == FR_OK && wrote != c->got)
+            fr = FILES_FULL;                // card full
+        if (fr == FR_OK)
+            fr = f_read(&c->in, c->buf, sizeof(c->buf), &c->got);
+        if (fr != FR_OK) {
+            shell_eprintf(sh, "time zone install: copying %s: %s\n", c->src, files_error(fr));
+            shell_job_failed(sh);
+            return false;
+        }
+        if (c->got && time_us_64() - t0 >= TZZONE_STEP_US)
+            return true;                    // more next pass
+    }
+    *complete = true;
+    return true;
+}
+
+static bool from_step(shell_t *sh, void *arg, bool cancel) {
+    from_job_t *c = arg;
+    if (cancel)
+        return from_end(c);
+    if (c->phase == FROM_COPY) {
+        bool complete;
+        if (!from_copy(sh, c, &complete))
+            return from_end(c);
+        if (!complete)
+            return true;
+        f_close(&c->in);
+        c->in_open = false;
+        c->phase = FROM_BEGIN;
+        return true;                        // the check from the next pass
+    }
+    if (c->phase == FROM_BEGIN) {
+        c->phase = FROM_PLACE;              // from_end() cleans up through the place from here
+        if (!place_begin(sh, &c->place, &c->out, c->saved))
+            return from_end(c);
+        return true;
+    }
+    place_result_t r = place_step(sh, &c->place);
+    if (r == PLACE_MORE)
+        return true;
+    if (r == PLACE_DONE && strcasecmp(c->src, TZZONE_BUNDLE) != 0 && f_unlink(c->src) == FR_OK)
+        shell_eprintf(sh, "removed %s\n", c->src);
+    return from_end(c);
+}
+
 // `time zone install --from <file>` (console only: the only shell that may name the source of a
 // /sys file, docs/design/fs-layout.md §3.1): a bundle someone put on the card, as
 // tools/tz-install.sh does into /var/inbox, plain or gzipped (zones.bundle.gz, what the download
@@ -437,26 +641,23 @@ static void install_from(shell_t *sh, const char *arg) {
         shell_job_failed(sh);
         return;
     }
-    // On the heap, not the stack: the FIL, the stage and the buffer are over the frame limit.
-    struct {
-        FIL in;
-        stage_t out;
-        char buf[1024];
-    } *c = fr == FR_OK ? heap_alloc(HEAP_FILES, sizeof(*c)) : NULL;
+    // On the heap, not the stack: the FIL, the stage, the buffer and the place are over the
+    // frame limit. A job from here: the copy and the check run in steps (#1033).
+    from_job_t *c = fr == FR_OK ? heap_zalloc(HEAP_FILES, sizeof(*c)) : NULL;
     if (fr == FR_OK && !c) {
         shell_eprintf(sh, "time zone install: out of memory\n");
         shell_job_failed(sh);
         return;
     }
-    bool in_open = false, staged = false;
-    UINT got = 0;
     if (fr == FR_OK && (fr = f_open(&c->in, src, FA_READ)) == FR_OK) {
-        in_open = true;
-        fr = f_read(&c->in, c->buf, sizeof(c->buf), &got);
+        c->in_open = true;
+        fr = f_read(&c->in, c->buf, sizeof(c->buf), &c->got);
     }
     // gzip's first two bytes. A plain bundle never starts with 0x1f: its first line is its
     // version line ("# tzdata ...", time/tzbundle.h).
-    bool gzipped = got >= 2 && (uint8_t)c->buf[0] == 0x1f && (uint8_t)c->buf[1] == 0x8b;
+    bool gzipped = fr == FR_OK && c->got >= 2 && (uint8_t)c->buf[0] == 0x1f &&
+                   (uint8_t)c->buf[1] == 0x8b;
+    bool staged = false;
     if (fr != FR_OK) {
         shell_eprintf(sh, "time zone install: %s: %s\n", src, files_error(fr));
         shell_job_failed(sh);
@@ -464,73 +665,33 @@ static void install_from(shell_t *sh, const char *arg) {
         shell_eprintf(sh, "time zone install: %s is gzipped, and this build has no gzip: gunzip "
                           "it on a computer, or copy tz/zones.bundle instead\n", src);
         shell_job_failed(sh);
-        fr = FR_INVALID_OBJECT;
     } else if (gzipped && fi.fsize > TZZONE_GZ_MAX) {
         shell_eprintf(sh, "time zone install: %s: over %u KB gzipped: not a zone bundle\n", src,
                       TZZONE_GZ_MAX / 1024);
         shell_job_failed(sh);
-        fr = FR_INVALID_OBJECT;
     } else if ((fr = stage_open(&c->out, TZZONE_BUNDLE)) != FR_OK) {
         shell_eprintf(sh, "time zone install: staging " TZZONE_BUNDLE ": %s\n", files_error(fr));
         shell_job_failed(sh);
     } else {
         staged = true;
     }
-#if SOS_HAVE_ARCHIVE
-    if (staged && gzipped) {
-        // The whole file in memory, then inflated as a download is: it is at most TZZONE_GZ_MAX.
-        uint8_t *gz = heap_alloc_reserved(HEAP_FILES, (size_t)fi.fsize);
-        UINT more = 0;
-        if (!gz) {
-            shell_eprintf(sh, "time zone install: out of memory\n");
-            shell_job_failed(sh);
-            fr = FR_NOT_ENOUGH_CORE;
-        } else {
-            memcpy(gz, c->buf, got);
-            if (got < fi.fsize)
-                fr = f_read(&c->in, gz + got, (UINT)fi.fsize - got, &more);
-            if (fr != FR_OK) {
-                shell_eprintf(sh, "time zone install: %s: %s\n", src, files_error(fr));
-                shell_job_failed(sh);
-            } else if (!inflate_into(sh, src, gz, got + more, &c->out)) {
-                fr = FR_INVALID_OBJECT;
-            }
+    if (!staged) {
+        if (c) {
+            if (c->in_open)
+                f_close(&c->in);
+            heap_release(HEAP_FILES, c);
         }
-        heap_release(HEAP_FILES, gz);
-        if (fr != FR_OK)
-            stage_abort(&c->out);
-        staged = false;
+        return;
     }
-#endif
-    if (staged) {
-        for (;;) {                          // a plain bundle: copied, its first block read already
-            UINT wrote = 0;
-            if (!got)
-                break;
-            fr = f_write(&c->out.f, c->buf, got, &wrote);
-            if (fr == FR_OK && wrote != got)
-                fr = FILES_FULL;            // card full
-            if (fr == FR_OK)
-                fr = f_read(&c->in, c->buf, sizeof(c->buf), &got);
-            if (fr != FR_OK)
-                break;
-        }
-        if (fr != FR_OK) {
-            shell_eprintf(sh, "time zone install: copying %s: %s\n", src, files_error(fr));
-            shell_job_failed(sh);
-            stage_abort(&c->out);
-        }
-    }
-    if (in_open)
-        f_close(&c->in);
-    bool placed = fr == FR_OK && put_new_in_place(sh, &c->out);
-    if (c)
-        heap_release(HEAP_FILES, c);
-    if (placed && strcasecmp(src, TZZONE_BUNDLE) != 0 && f_unlink(src) == FR_OK)
-        shell_eprintf(sh, "removed %s\n", src);
+    strcpy(c->src, src);
+    snprintf(c->saved, sizeof(c->saved), "%s", settings()->tz_name);
+    c->gzipped = gzipped;
+    c->size = fi.fsize;
+    c->hold = files_hold();
+    shell_run_job(sh, from_step, c);
 }
 
-#if SOS_HAVE_HTTP && SOS_HAVE_ARCHIVE
+#if SOS_HAVE_ARCHIVE
 
 typedef struct {
     http_req_t *req;
@@ -539,10 +700,19 @@ typedef struct {
     uint8_t *body;                          // the download: TZZONE_GZ_MAX + 1 bytes (one more
     size_t got;                             // tells a download past the cap)
     stage_t st;                             // the bundle, inflated into /sys/tmp
+    bool inflated;                          // the stage complete; the place not begun yet
+    place_t *place;                         // inflated: the check and commit, taken once the
+                                            // connection and the download's buffer are gone
+    char saved[CONFIG_TZ_NAME_MAX + 1];     // the saved zone when the install began
     files_hold_t hold;              // the files hold (files.h), given back at the end
 } install_job_t;
 
 static bool install_end(install_job_t *j) {
+    if (j->place)
+        place_cancel(j->place);             // nothing if it is done
+    else if (j->inflated)
+        stage_abort(&j->st);                // complete, not yet checked
+    heap_release(HEAP_FILES, j->place);
     http_close(j->req);
     heap_release(HEAP_FILES, j->body);
     files_release(j->hold);
@@ -558,8 +728,8 @@ __attribute__((weak)) const uint8_t *tzzone_bundle_sha256(void) {
 }
 
 // The download is complete, and the connection closed (its TLS memory given back): check it is
-// the commit's bundle, inflate it into the stage and put it in place (put_new_in_place()). All
-// in this step: the inflate takes about 17 KB of writes today.
+// the commit's bundle and inflate it into the stage, in this step (the inflate takes about 17 KB
+// of writes today); the check and commit (place_step()) run in the steps after.
 static bool install_done(shell_t *sh, install_job_t *j) {
     http_close(j->req);
     j->req = NULL;
@@ -582,17 +752,37 @@ static bool install_done(shell_t *sh, install_job_t *j) {
         shell_job_failed(sh);
         return install_end(j);
     }
-    if (inflate_into(sh, j->url, j->body, j->got, &j->st))
-        put_new_in_place(sh, &j->st);       // commits it or removes it
-    else
+    if (!inflate_into(sh, j->url, j->body, j->got, &j->st)) {
         stage_abort(&j->st);
-    return install_end(j);
+        return install_end(j);
+    }
+    heap_release(HEAP_FILES, j->body);      // not needed for the check
+    j->body = NULL;
+    j->inflated = true;
+    return true;                            // the check from the next pass
+}
+
+// The inflate is done (the step before): take the place and begin the check.
+static bool install_place(shell_t *sh, install_job_t *j) {
+    j->place = heap_alloc(HEAP_FILES, sizeof(*j->place));
+    if (!j->place) {
+        shell_eprintf(sh, "time zone install: out of memory\n");
+        shell_job_failed(sh);
+        return install_end(j);              // which removes the staged copy
+    }
+    if (!place_begin(sh, j->place, &j->st, j->saved))
+        return install_end(j);              // said, and the staged copy removed
+    return true;
 }
 
 static bool install_step(shell_t *sh, void *arg, bool cancel) {
     install_job_t *j = arg;
     if (cancel)
         return install_end(j);
+    if (j->place)
+        return place_step(sh, j->place) == PLACE_MORE ? true : install_end(j);
+    if (j->inflated)
+        return install_place(sh, j);
     uint64_t t0 = time_us_64();
     while (time_us_64() - t0 < TZZONE_STEP_US) {
         http_state_t s = http_poll(j->req);
@@ -679,16 +869,16 @@ static void install(shell_t *sh) {
         heap_release(HEAP_FILES, j);
         return;
     }
+    snprintf(j->saved, sizeof(j->saved), "%s", settings()->tz_name);
     j->hold = files_hold();
     shell_run_job(sh, install_step, j);
 }
 #else
-// No HTTP client or no gzip in this image (SOS_FEATURE_HTTP or SOS_FEATURE_ARCHIVE off): the
-// bundle comes from a computer.
+// No gzip in this image (SOS_FEATURE_ARCHIVE off): the bundle comes from a computer.
 static void install(shell_t *sh) {
-    shell_eprintf(sh, "time zone install: not in this build (no %s); put the bundle "
+    shell_eprintf(sh, "time zone install: not in this build (no gzip); put the bundle "
                       "on the card (tools/tz-install.sh) and run 'time zone install --from "
-                      "<file>' on the console\n", SOS_HAVE_HTTP ? "gzip" : "HTTP client");
+                      "<file>' on the console\n");
     shell_job_failed(sh);
 }
 #endif
@@ -707,7 +897,7 @@ static void tab_name(const char *name, void *arg) {
 
 void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     fn("list", NULL, arg);
-    if ((SOS_HAVE_HTTP && SOS_HAVE_ARCHIVE) || sh->io->admin)  // else only the console's --from
+    if (SOS_HAVE_ARCHIVE || sh->io->admin)  // else only the console's --from
         fn("install", NULL, arg);
     if (!sh->io->admin)                     // setting a zone is console only
         return;

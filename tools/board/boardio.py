@@ -21,8 +21,8 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 
 def boards():
     """This machine's boards.conf (tools/board/boards.sh reads it; docs/development.md, "Boards
-    and board slots"): a list of dicts with serial, name, shared, development, min_image and
-    host (its SSH address, "" when not given). Empty with no file. Raises RuntimeError on a
+    and board slots"): a list of dicts with serial, name, shared, development, min_image,
+    host (its SSH address, "" when not given) and board (its PICO_BOARD, pico2_w by default). Empty with no file. Raises RuntimeError on a
     mistake in the file."""
     p = subprocess.run([os.path.join(_HERE, "boards.sh"), "list"], capture_output=True,
                        text=True)
@@ -30,9 +30,10 @@ def boards():
         raise RuntimeError(p.stderr.strip() or "boards.sh list failed")
     out = []
     for line in p.stdout.splitlines():
-        serial, name, shared, dev, min_image, host = line.split("\t")
+        serial, name, shared, dev, min_image, host, board = line.split("\t")
         out.append({"serial": serial, "name": name, "shared": shared == "yes",
-                    "development": dev == "yes", "min_image": min_image, "host": host})
+                    "development": dev == "yes", "min_image": min_image, "host": host,
+                    "board": board})
     return out
 
 

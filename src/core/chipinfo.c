@@ -18,11 +18,18 @@ const char *chipinfo_revision_name(unsigned chip_revision, unsigned rom_version)
     return NULL;
 }
 
-void chipinfo_format(char *out, size_t out_size, unsigned chip_revision, unsigned rom_version) {
+const char *chipinfo_package_name(unsigned package_sel) {
+    return package_sel & 1 ? "QFN60" : "QFN80";
+}
+
+void chipinfo_format(char *out, size_t out_size, unsigned chip_revision, unsigned rom_version,
+                     unsigned package_sel) {
     const char *name = chipinfo_revision_name(chip_revision, rom_version);
+    const char *package = chipinfo_package_name(package_sel);
     if (name)
-        snprintf(out, out_size, "RP2350 %s (revision %u, ROM %u)", name, chip_revision, rom_version);
+        snprintf(out, out_size, "RP2350 %s (revision %u, ROM %u), %s", name, chip_revision,
+                 rom_version, package);
     else
-        snprintf(out, out_size, "RP2350, unknown revision (revision %u, ROM %u)", chip_revision,
-                 rom_version);
+        snprintf(out, out_size, "RP2350, unknown revision (revision %u, ROM %u), %s",
+                 chip_revision, rom_version, package);
 }

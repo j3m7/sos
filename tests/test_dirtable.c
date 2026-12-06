@@ -666,6 +666,26 @@ TEST(pressure_during_a_build_waits_for_a_poll_outside_it) {
     teardown();
 }
 
+// An admission short of memory (heap_reclaim() in core/heaptag.c): the tables go at once, marks
+// stay; inside a FatFs call it waits for the next poll as pressure does.
+TEST(a_reclaim_drops_the_tables_at_once_but_keeps_marks) {
+    setup();
+    CHECK(build(1, 100, 300, 3));
+    dirtable_mark_offspec(1, 300);
+    dirtable_reclaim();
+    CHECK_EQ(dirtable_stats().tables, 0);
+    CHECK(dirtable_marked(1, 300));
+    CHECK_EQ(fake.blocks, 0);
+    CHECK(build(1, 100, 300, 3));
+    CHECK(dirtable_build_begin(1, 200, 1000));
+    dirtable_reclaim();                   // inside a FatFs call: kept for later
+    CHECK_EQ(dirtable_stats().tables, 1);
+    dirtable_leave(DT_LEAVE_OK);
+    dirtable_poll();
+    CHECK_EQ(dirtable_stats().tables, 0);
+    teardown();
+}
+
 TEST(an_idle_table_goes_after_ten_minutes) {
     setup();
     CHECK(build(1, 100, 300, 3));
@@ -1265,6 +1285,7 @@ TEST_MAIN(
     RUN(the_tables_own_failures_do_not_raise_the_pressure_flag);
     RUN(pressure_from_another_core_drops_the_tables_at_the_next_poll_but_keeps_marks);
     RUN(pressure_during_a_build_waits_for_a_poll_outside_it);
+    RUN(a_reclaim_drops_the_tables_at_once_but_keeps_marks);
     RUN(an_idle_table_goes_after_ten_minutes);
     RUN(drop_all_while_a_table_is_in_use_is_deferred_and_reported);
     RUN(leave_drops_on_errors_and_on_denied_after_a_write);

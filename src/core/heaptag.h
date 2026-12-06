@@ -13,7 +13,7 @@
 // header; malloc's own bookkeeping per block isn't counted. Pure C, safe from both cores.
 typedef enum {
     HEAP_NET,       // SSH and TLS: all of wolfSSL/wolfSSH, session buffers, certificates, SFTP files.
-                    // Named "ssh/tls", or "crypto" in a build with neither (heaptag.c).
+                    // Named "ssh/tls".
                     // wolfCrypt's hooks don't say who asks, so its other users count here too,
                     // network or not: card encryption, sealed records, passwords, the RNG
     HEAP_LUA,       // the script's state, its source and core 1's stack
@@ -31,6 +31,7 @@ typedef enum {
                     // behind its lock (shell/console_hold.h), and a running script's state
                     // (shell/script.h)
     HEAP_MAIL,      // a mail command's session: the IMAP parser and buffers (src/mail/)
+    HEAP_DIRTABLE,  // the directory tables (files/dirtable.h): a cache, given back under pressure
     HEAP_TAGS
 } heap_tag_t;
 
@@ -55,6 +56,18 @@ size_t heap_reserve(void);
 // with a keep of its own adds to it, so it doesn't take their room either (#914).
 size_t heap_reserve_opening_share(void);
 void heap_release(heap_tag_t tag, void *p);
+// Memory was refused somewhere: the directory tables give theirs back at the next main-loop poll
+// (docs/design/dir-table.md §3.5). heap_alloc_reserved() and heap_realloc_reserved() call it for
+// every tag but HEAP_DIRTABLE; Lua's allocator calls it itself (core 1). One atomic
+// store, safe from either core and from interrupts; nothing in a build without the tables.
+void heap_pressure(void);
+// For an admission, on core 0's main loop and never inside a FatFs call: the directory tables give
+// their memory back now rather than at the next poll, so they are never the reason a job is
+// refused (docs/design/dir-table.md §3.5). Nothing in a build without the tables.
+void heap_reclaim(void);
+// An admission's test: true if heap_free() is at least `need`; if it isn't, heap_reclaim() and
+// look again. True in a host build without core/heap.c. Core 0's main loop only, as above.
+bool heap_admits(size_t need);
 char *heap_strdup(heap_tag_t tag, const char *s);
 
 const char *heap_tag_name(heap_tag_t tag);
