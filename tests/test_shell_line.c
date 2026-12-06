@@ -3153,6 +3153,9 @@ TEST(grep_keeps_its_file_name_past_the_job) {
     CHECK(endless_cancels == 1);
     CHECK(len >= 11 && !memcmp(text, "/endless:x\n", 11) && !memmem(text, len, "ZZ", 2));
     heap_release(HEAP_EDIT, text);
+    // A trailing '&' is refused before the file form: it isn't read as a second file.
+    CHECK_EQ(capture("grep x /a &", 40, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && strstr(why, "can't be watched") != NULL);
 }
 
 TEST(pipe_with_a_filter_lets_a_question_and_raw_mode_through) {

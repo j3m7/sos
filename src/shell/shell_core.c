@@ -1025,11 +1025,13 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     int argc = 0;
     while (argc < w.n && w.v[argc])
         argc++;
-    fileform_rewrite(&w, &argc);            // `watch head 5 <file>`, as on the line (#715, #986)
     if (!argc)
         return "nothing to run";
     if (amp && w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))  // run_line() isn't asked: no
         return "a line ending in '&' can't be watched: it runs in the foreground";  // background
+    // `watch head 5 <file>`, as on the line (#715, #986); after the '&' check, as run_line()
+    // takes the '&' off first: else `grep x a &` would read '&' as a second file.
+    fileform_rewrite(&w, &argc);
     why = shell_capture_refused(sh, &w);
     if (why)
         return why;
