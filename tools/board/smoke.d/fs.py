@@ -9,6 +9,8 @@
 
 import re
 
+import boardio          # tools/board, on smoke.py's path
+
 SECTION = "8"
 DIR = "/smoke-fs"
 FILES = []
@@ -41,14 +43,12 @@ STALE_SKIPS = ("card unmounted by hand", "sd check running", "card being formatt
 
 
 def card_health(ssh):
-    """The card check names /sys/log, once it has run with the card mounted."""
-    out = ssh.run("health")
-    m = re.search(r"^card\s+(\S+)\s.*$", out, re.M)
-    if not m:
-        return False, "no card line in health"
-    line = m.group(0)
-    if "never" in line:
-        return True, "the card check hasn't run yet (just after boot)"
+    """The card check names /sys/log, once it has run with the card mounted. Just after a boot it
+    hasn't run yet (its first run is 90 s after boot): health_row() waits for it (#1066)."""
+    line, why = boardio.health_row(ssh, "card")
+    if why:
+        return False, why
+    m = re.match(r"^card\s+(\S+)\s", line)
     if m.group(1) == "SKIP":
         stale = next((r for r in STALE_SKIPS if r in line), None)
         if stale:
