@@ -72,7 +72,12 @@ static FRESULT look_up(const char *path, const char *name, tzbundle_result_t *re
     FRESULT fr = f_open(&f, path, FA_READ);
     if (fr != FR_OK)
         return fr;
-    *res = too_big(&f) ? TZBUNDLE_NOT_A_BUNDLE : tzbundle_find(read_fil, &f, name, out);
+    if (too_big(&f)) {
+        memset(out, 0, sizeof(*out));       // nothing read: no zones, no lines
+        *res = TZBUNDLE_NOT_A_BUNDLE;
+    } else {
+        *res = tzbundle_find(read_fil, &f, name, out);
+    }
     f_close(&f);
     return FR_OK;
 }
