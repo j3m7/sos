@@ -41,7 +41,11 @@
 # queue: the waiters in order, each with an estimated start. history: the last N (10) slots.
 #
 # --board: a board's name in this machine's boards.conf (tools/board/boards.sh). Without it, the
-# one board that file lists as shared; with none or several, --board is needed.
+# one board that file lists as shared; with none or several, --board is needed. Except for
+# status, queue and history when the file lists several boards: without --board they show every
+# board, one block each in the file's order, and a board that isn't shared gets one line, "<name>:
+# not shared (no slot)"; status then exits 3 when any of them is held. With one board listed,
+# nothing changes.
 #
 # Files, in <git common dir>/board-slots/ or $SOS_BOARD_SLOTS: <board> (the slot),
 # <board>.queue, <board>.log (one line per release, trimmed to the last 500). A flock on the
@@ -78,6 +82,30 @@ while [[ $# -gt 0 ]]; do
         *) usage ;;
     esac
 done
+# Reading commands with no --board and several boards listed: each board in turn (see above).
+if [[ -z $board && $cmd =~ ^(status|queue|history)$ ]]; then
+    listed=$("$(dirname "$0")/boards.sh" list) || exit 2
+    if (($(grep -c . <<<"$listed") > 1)); then
+        rc=0
+        while IFS=$'\t' read -r _ name shared _; do
+            if [[ $shared != yes ]]; then
+                echo "$name: not shared (no slot)"
+                continue
+            fi
+            case $cmd in
+            status)
+                "$0" status --board "$name" || { r=$?; ((r == 3)) || exit "$r"; rc=3; } ;;
+            queue)
+                echo "$name:"
+                "$0" queue --board "$name" | sed 's/^/  /' ;;
+            history)
+                echo "$name:"
+                "$0" history --board "$name" -n "$count" | sed 's/^/  /' ;;
+            esac
+        done <<<"$listed"
+        exit "$rc"
+    fi
+fi
 if [[ -z $board ]] && ! board=$("$(dirname "$0")/boards.sh" default); then
     echo "lock: name the board: --board <name>. This machine's boards.conf (docs/development.md," >&2
     echo "  \"Boards and board slots\") doesn't list exactly one shared board." >&2

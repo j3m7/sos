@@ -226,6 +226,40 @@ wait
 won=$(grep -lx 0 "$tmp"/X "$tmp"/Y "$tmp"/Z | wc -l)
 [[ $won -eq 1 ]] || fail "$won of 3 simultaneous takers got the slot"
 
+# Several boards listed: status, queue and history without --board show each board, in the
+# file's order, and one that isn't shared gets one line; the commands that change a slot still
+# need --board when several are shared. With one board listed (everything above), as before.
+"$lock" release --who nobody --force >/dev/null 2>&1
+single=$SOS_BOARDS_CONF
+export SOS_BOARDS_CONF=$tmp/boards2.conf
+printf '[0123456789ABCDEF]\nname = dev-1\nshared = yes\nopen = yes\n[FEDCBA9876543210]\nname = dev-2\nopen = yes\n' \
+    > "$SOS_BOARDS_CONF"
+out=$("$lock" status 2>&1) st=$?
+[[ $st -eq 0 && $out == "dev-1: free"*$'\n'"dev-2: not shared (no slot)" ]] ||
+    fail "two boards, one shared, both free: status $st, output: $out"
+"$lock" take --who A --expect 5 >/dev/null            # dev-1 is still the default to take
+out=$("$lock" status 2>&1) st=$?
+[[ $st -eq 3 && $out == "dev-1: held by A"*"dev-2: not shared (no slot)" ]] ||
+    fail "dev-1 held: status $st, output: $out"
+expect 0 $'dev-1:\n  queue: empty\ndev-2: not shared (no slot)' "queue of two boards" -- queue
+out=$("$lock" history 2>&1)
+[[ $out == "dev-1:"$'\n'"  who "*"dev-2: not shared (no slot)" ]] || fail "history of two boards: $out"
+expect 3 "dev-1: held by A" "status --board on two boards" -- status --board dev-1
+printf '[0123456789ABCDEF]\nname = dev-1\nshared = yes\nopen = yes\n[FEDCBA9876543210]\nname = dev-2\nshared = yes\nopen = yes\n' \
+    > "$SOS_BOARDS_CONF"
+out=$("$lock" status 2>&1) st=$?
+[[ $st -eq 3 && $out == "dev-1: held by A"*"dev-2: free"* ]] || fail "two shared, one held: status $st, output: $out"
+expect 2 "name the board" "take with two shared boards and no --board" -- take --who B --expect 5
+expect 2 "name the board" "holder with two shared boards and no --board" -- holder
+expect 2 "name the board" "release with two shared boards and no --board" -- release --who A
+expect 0 "" "take dev-2 by name" -- take --who B --expect 5 --board dev-2
+expect 0 "" "release dev-1 by name" -- release --who A --board dev-1
+out=$("$lock" status 2>&1) st=$?
+[[ $st -eq 3 && $out == "dev-1: free"*"dev-2: held by B"* ]] || fail "dev-2 held: status $st, output: $out"
+expect 0 "" "release dev-2 by name" -- release --who B --board dev-2
+expect 0 "dev-2: free" "both free" -- status
+export SOS_BOARDS_CONF=$single
+
 if [[ $failed -gt 0 ]]; then
     echo "$failed failed"
     exit 1
