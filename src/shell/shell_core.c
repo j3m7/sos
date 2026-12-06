@@ -667,7 +667,7 @@ void shell_logout(shell_t *sh) {
         shell_job_failed(sh);
         return;
     }
-    if (sh->cur) {                      // `logout &`: the console's login would ask from the
+    if (shell_in_background(sh)) {      // `logout &`: the console's login would ask from the
         shell_eprintf(sh, "logout: not in the background\n");  // job's entry, a stopped job
         shell_job_failed(sh);           // that outlives the next login (#887)
         return;
