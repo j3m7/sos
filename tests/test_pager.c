@@ -992,6 +992,38 @@ TEST(a_scan_stops_on_ctrl_c_and_q_quits) {
     free(text);
 }
 
+// Whole UTF-8 sequences only (the lead byte's length, then continuation bytes).
+static bool whole_utf8(const char *s) {
+    for (const unsigned char *p = (const unsigned char *)s; *p;) {
+        int n = *p < 0x80 ? 1 : *p >= 0xf0 ? 4 : *p >= 0xe0 ? 3 : *p >= 0xc0 ? 2 : 0;
+        if (!n)
+            return false;
+        for (int k = 1; k < n; k++)
+            if ((p[k] & 0xc0) != 0x80)
+                return false;
+        p += n;
+    }
+    return true;
+}
+
+// A long name's end, and a message too long for its line, are cut on a character boundary
+// (#886): 100 three-byte characters and "x", 301 bytes.
+TEST(long_names_and_messages_keep_whole_characters) {
+    char name[400] = "";
+    for (int i = 0; i < 100; i++)
+        strcat(name, "\xe4\xb8\xad");
+    strcat(name, "x");
+    static const char text[] = "one\n";
+    source = (src_t){ .text = text, .len = strlen(text) };
+    pager_source_t src = { .read = src_read, .ctx = &source, .size = source.len };
+    CHECK(pager_init(&pg, name, src, 0));
+    CHECK(!strncmp(pg.name, "...", 3) && whole_utf8(pg.name));
+    CHECK_EQ(strlen(pg.name), 3 + 19 * 3 + 1);      // 19 whole characters and "x"
+    pager_message(&pg, name);
+    CHECK(whole_utf8(pg.msg) && strlen(pg.msg) == 126);   // 42 characters of 127 bytes' room
+    pager_free(&pg);
+}
+
 // The pager's window leaves HEAP_RESERVE free for TLS (#541): refused when it wouldn't, opened
 // when it would.
 TEST(the_window_leaves_the_heap_reserve) {
@@ -1295,6 +1327,7 @@ TEST_MAIN(
     RUN(a_search_on_a_big_text_runs_in_steps);
     RUN(a_scan_stops_on_ctrl_c_and_q_quits);
     RUN(the_window_leaves_the_heap_reserve);
+    RUN(long_names_and_messages_keep_whole_characters);
     RUN(a_long_run_without_newlines_reads_a_bounded_amount_a_key);
     RUN(split_lines_walk_and_count_as_the_rule_says);
     RUN(growth_counts_split_lines_as_the_rule_says);

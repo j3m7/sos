@@ -240,6 +240,16 @@ static void last_lines(BYTE fmt) {
     CHECK(!strncmp(out, "line ", 5));
     CHECK(out_len % 10 == 0 && out_len <= TAIL_FILE_READ && out_len >= TAIL_FILE_READ - 10);
     CHECK(!strcmp(out + out_len - 10, "line 5000\n"));
+    // A last line longer than the read, with no newline in it: its end, from a character's
+    // start (#886). "a" and 2000 three-byte characters: the read starts at 1905, inside one.
+    static char wide[1 + 2000 * 3 + 1] = "a";
+    for (int i = 0; i < 2000; i++)
+        memcpy(wide + 1 + 3 * i, "\xe4\xb8\xad", 3);
+    write_file("/wide.txt", wide);
+    run("tail /wide.txt");
+    while (step(0)) {}
+    CHECK_EQ(out_len, 6001 - 1906);
+    CHECK((unsigned char)out[0] == 0xe4 && !memcmp(out, wide + 1906, out_len));
     card_end();
 }
 

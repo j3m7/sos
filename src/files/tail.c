@@ -15,6 +15,7 @@
 #include "ff.h"
 
 #include "core/heaptag.h"
+#include "core/utf8cut.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
@@ -113,6 +114,10 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
         const char *nl = memchr(j->buf, '\n', got);
         if (nl && (size_t)(nl - j->buf) + 1 < got)
             start = (size_t)(nl - j->buf) + 1;
+        else {                              // a line longer than the read: from a character's
+            while (start < got && utf8_continuation(j->buf[start]))    // start (#886)
+                start++;
+        }
     }
     j->off = start + last_lines(j->buf + start, got - start, j->want);
     j->len = got;
