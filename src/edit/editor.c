@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "core/heaptag.h"
+#include "core/utf8cut.h"
 #include "shell/keys.h"
 
 #define CTRL(c) ((c) & 0x1f)
@@ -199,7 +200,7 @@ static void changed(editor_t *ed) {
 }
 
 void editor_message(editor_t *ed, const char *msg) {
-    snprintf(ed->msg, sizeof(ed->msg), "%s", msg);
+    utf8_copy(ed->msg, sizeof(ed->msg), msg);     // a long name's message: whole characters
     changed(ed);
 }
 
@@ -213,7 +214,8 @@ char *editor_open(editor_t *ed, const char *name, size_t len, size_t limit) {
     if (nl < sizeof(ed->name))
         snprintf(ed->name, sizeof(ed->name), "%s", name);
     else
-        snprintf(ed->name, sizeof(ed->name), "...%s", name + nl - (sizeof(ed->name) - 4));
+        snprintf(ed->name, sizeof(ed->name), "...%s",     // from a character's start (#886)
+                 name + utf8_tail(name, nl, sizeof(ed->name) - 4));
     screen_init(&ed->scr, begin_frame, render_row, cursor_at, ed);
     ed->limit = limit > EDITOR_MAX_TEXT ? EDITOR_MAX_TEXT : limit;
     if (len > ed->limit)
