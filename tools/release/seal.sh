@@ -50,7 +50,7 @@ if [[ $name != *.unsealed.elf ]]; then
 fi
 name=${name%.unsealed.elf}
 # The ELF as linked has no hash yet; a sealed one does. picotool says which.
-if "$picotool" info -b "$in" 2>/dev/null | grep -Eq '^ *(hash|signature):'; then
+if grep -Eq '^ *(hash|signature):' < <("$picotool" info -b "$in" 2>/dev/null); then
     echo "seal: $in is already sealed: use the release's .unsealed.elf (#333)" >&2
     exit 1
 fi
