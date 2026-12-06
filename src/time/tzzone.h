@@ -11,8 +11,9 @@
 //   time zone <name>             look the name up on the card and save it (console only)
 //   time zone utc                clear it (console only)
 //   time zone list [<prefix>]    the card's zones (a job)
-//   time zone install            download tz/zones.bundle from the repository's main branch
-//                                (a job); tools/tz-install.sh copies it over SFTP instead
+//   time zone install            download tz/zones.bundle.gz at the firmware's own commit (a
+//                                job), check its SHA-256 and inflate it onto the card;
+//                                tools/tz-install.sh copies the plain bundle over SFTP instead
 
 #ifndef SOS_TZZONE_H
 #define SOS_TZZONE_H
@@ -36,5 +37,10 @@ void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg);
 
 // `time zone ...`: args is what follows "zone" (may start with spaces, may be empty).
 void tzzone_command(shell_t *sh, const char *args);
+
+// The SHA-256 (32 bytes) a download must have: tz/zones.bundle.gz at the firmware's own commit,
+// embedded at build time (cmake/bundle_hashes.cmake, #994). Weak, so a host test can serve
+// bundles of its own.
+const uint8_t *tzzone_bundle_sha256(void);
 
 #endif

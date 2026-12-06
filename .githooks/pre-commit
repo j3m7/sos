@@ -50,7 +50,7 @@ if grep -qE '^(tz/|tools/tz-bundle\.sh$)' <<<"$staged"; then
         echo "$out" >&2
         echo >&2
         echo "pre-commit: tz/zones.bundle doesn't match tz/VERSION or isn't well formed." >&2
-        echo "Run tools/tz-bundle.sh, then git add tz/zones.bundle." >&2
+        echo "Run tools/tz-bundle.sh (or --gzip), then git add tz/zones.bundle tz/zones.bundle.gz." >&2
         exit 1
     fi
 fi
