@@ -25,7 +25,17 @@ static const struct {
     {PINS_BOARD_23, "board (Wi-Fi power; Pico 2: regulator mode)"},
     {PINS_BOARD_24, "board (Wi-Fi data; Pico 2: USB sense)"},
     {PINS_BOARD_25, "board (Wi-Fi select; Pico 2: LED)"},
+#if SOS_BOARD_PLUS2
+    {PINS_BOARD_29, "board (Wi-Fi clock)"},
+    {PINS_PLUS2_GP26_ADC, "board (header GP26 through 1k)"},
+    {PINS_PLUS2_GP27_ADC, "board (header GP27 through 1k)"},
+    {PINS_PLUS2_GP28_ADC, "board (header GP28 through 1k)"},
+    {PINS_PLUS2_VSYS, "board (VSYS sense)"},
+    {PINS_PLUS2_BUTTON, "board (user/BOOTSEL button)"},
+    {PINS_PLUS2_PSRAM_CS, "board (PSRAM select)"},
+#else
     {PINS_BOARD_29, "board (Wi-Fi clock, VSYS sense)"},
+#endif
 };
 
 static const char *claimed[PINS_MAX];

@@ -296,7 +296,7 @@ signing"` lets GitHub mark the tags it signs as verified. A new key means a new
 gh run watch "$(gh run list --workflow release.yml --event push --limit 1 --json databaseId -q '.[0].databaseId')"
 ```
 
-You should see the gate, five builds (release, minsize, headless, offline, pico2), the deps
+You should see the gate, six builds (release, minsize, headless, offline, pico2, plus2w), the deps
 job (dependency table, license texts, source archive) and the package job finish green. The
 publish job then waits in the `release` environment: the run shows "Waiting for review". The
 user approves it in the web UI (the run's page, "Review deployments", tick `release`, "Approve

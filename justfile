@@ -14,11 +14,12 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list --unsorted
 
-# Configure (if needed) and build the firmware; preset: debug, release or minsize
+# Configure (if needed) and build the firmware; preset: any in CMakePresets.json (debug, release,
+# minsize, plus2w-release, ...), built in that preset's own binaryDir
 build preset="debug":
     #!/usr/bin/env bash
     set -euo pipefail
-    dir={{ if preset == "release" { "build-release" } else if preset == "minsize" { "build-minsize" } else { "build" } }}
+    dir=$(tools/preset-dir.py {{ quote(preset) }})
     tools/build-dir.sh "$dir"
     [[ -f $dir/build.ninja ]] || cmake --preset {{ quote(preset) }}
     cmake --build --preset {{ quote(preset) }}
@@ -130,17 +131,18 @@ flash serial="" dir="build":
 provision-check serial="" file="":
     tools/provision.sh -n {{ if serial != "" { "-s " + quote(serial) } else { "" } }} {{ quote(file) }}
 
-# Show where it goes, ask, then replace a board's configuration (serial: default $SOS_FLASH_SERIAL; file: provision.conf)
-provision serial="" file="":
+# Show where it goes, ask, then replace a board's configuration (serial: default $SOS_FLASH_SERIAL; file: provision.conf; dir: the board's build, e.g. build-plus2w-release)
+provision serial="" file="" dir="build":
     #!/usr/bin/env bash
     set -euo pipefail
     [[ -z {{ quote(serial) }} ]] || export SOS_FLASH_SERIAL={{ quote(serial) }}
     [[ -z {{ quote(file) }} ]] || export SOS_PROVISION_FILE={{ quote(file) }}
-    # The same command for both (the build's flash size): the preview is what is written.
-    cmake --build build --target provision-check
+    # The same command for both (the build's flash size, which a listed board's type must
+    # match): the preview is what is written.
+    cmake --build {{ quote(dir) }} --target provision-check
     read -rp "Replace that board's saved configuration? [y/N] " answer
     [[ $answer =~ ^([yY]|[yY][eE][sS])$ ]] || { echo "not provisioned"; exit 1; }
-    cmake --build build --target provision
+    cmake --build {{ quote(dir) }} --target provision
 
 # SSH hardware test, e.g. `just hw-ssh 192.168.1.20 -u me -q`
 hw-ssh host *opts:

@@ -9,7 +9,7 @@ Wi-Fi. You log in with SSH, and from the shell you can:
 - run Lua scripts.
 
 It needs no operating system underneath and has no screen or keyboard. Everything runs on the
-RP2350's 520 KB of RAM and 4 MB of flash.
+RP2350's 520 KB of RAM and the board's 4 MB of flash (16 MB on the Pico Plus 2 W).
 
 The first release candidate, `v0.1.0-rc.1`, was tagged on 2026-12-02. One development board
 runs SOS day to day, with secure boot on.
@@ -71,7 +71,7 @@ runs SOS day to day, with secure boot on.
   - Secrets leave the board in the clear only on the USB serial console.
   - Changes to configuration and system files are allowed only from the console, not over SSH.
 - **Small:**
-  - The firmware image takes 1.5 to 1.7 MB of the 4 MB flash, depending on the build.
+  - The firmware image takes 1.5 to 1.7 MB of the Pico 2 W's 4 MB flash, depending on the build.
   - The shared heap is about 380 KB. Each subsystem's share is shown by `mem` and documented in
     [system.md](docs/system.md).
   - Large data lives on the card.
@@ -108,6 +108,11 @@ runs SOS day to day, with secure boot on.
 - Adafruit [PiCowbell Adalogger](https://www.adafruit.com/product/5703) (RTC and microSD slot)
 
 A plain Pico 2, without Wi-Fi, gets an offline build (no networking).
+
+The Pimoroni Pico Plus 2 W (RP2350B, 16 MB flash, 8 MB PSRAM) builds with the `plus2w` and
+`plus2w-release` presets. For now it runs without an Adalogger: no card and no RTC (the time comes
+from NTS at each boot), and its PSRAM isn't used
+([docs/design/board-plus2w.md](docs/design/board-plus2w.md)).
 
 ## Quick start
 

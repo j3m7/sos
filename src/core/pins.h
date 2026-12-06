@@ -8,11 +8,14 @@
 // Two kinds of owner:
 //   - reserved: SOS's fixed pins (pins_reserved, a static table): the UART console, the RTC's
 //     I2C, the SD card's SPI, and the board's own (the Pico 2 W's Wi-Fi chip; the plain Pico 2's
-//     regulator mode, USB sense, LED and VSYS sense, on the same pins). The numbers below are
-//     the ones the drivers use (files/sdcard.c, time/rtc.c).
+//     regulator mode, USB sense, LED and VSYS sense, on the same pins; on the Pico Plus 2 W the
+//     Wi-Fi chip on the same pins, plus GPIO40-43, 45 and 47). The numbers below are the ones
+//     the drivers use (files/sdcard.c, time/rtc.c).
 //   - claimed: pins a setting or a feature takes at run time (pins_claim): the card-detect pin,
 //     Lua hardware access (#40).
-// Pure C, no SDK: the firmware, the host tests and tools/host (mkconfig) all use it.
+// Pure C, no SDK: the firmware, the host tests and tools/host (mkconfig) all use it. The board
+// family comes from SOS_BOARD_PLUS2 (0 or 1, cmake/board.cmake), which every build that compiles
+// pins.c must define: the host builds define 0 (docs/design/board-plus2w.md §3.2).
 
 #ifndef SOS_PINS_H
 #define SOS_PINS_H
@@ -33,6 +36,26 @@
 #define PINS_BOARD_24 24        // board header at build time)
 #define PINS_BOARD_25 25
 #define PINS_BOARD_29 29
+
+#ifndef SOS_BOARD_PLUS2
+#error "core/pins.h: SOS_BOARD_PLUS2 isn't defined (cmake/board.cmake; host builds define 0)"
+#endif
+
+// The Pimoroni Pico Plus 2 W's own pins, off the header (its schematic; board-plus2w.md §1.3).
+#define PINS_PLUS2_GP26_ADC 40  // GPIO40-42: the header's GP26-28 through 1k (resistor array
+#define PINS_PLUS2_GP27_ADC 41  // RN2), for the RP2350B's ADC0-2
+#define PINS_PLUS2_GP28_ADC 42
+#define PINS_PLUS2_VSYS     43  // VSYS sense (ADC3)
+#define PINS_PLUS2_BUTTON   45  // the user switch, also BOOTSEL
+#define PINS_PLUS2_PSRAM_CS 47  // the PSRAM's chip select (QMI CS1)
+
+// The VSYS sense pin: GP29 on the Pico 2 family (shared with the Wi-Fi clock on the Pico 2 W),
+// GPIO43 on the Pico Plus 2 W.
+#if SOS_BOARD_PLUS2
+#define PINS_BOARD_VSYS PINS_PLUS2_VSYS
+#else
+#define PINS_BOARD_VSYS PINS_BOARD_29
+#endif
 
 // The owner of one of SOS's fixed pins ("SD card (SPI MISO)"), or NULL: free for a setting or
 // for `pin`, or out of range.

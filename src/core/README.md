@@ -524,7 +524,10 @@ Who uses each GPIO pin (#442), in one place: `pin` (`shell/pin_cmd.c`) shows eac
 and refuses to change an owned one, and a setting that names a pin (the SD card-detect pin, #191)
 refuses SOS's own. `pins_reserved()` is a static table of SOS's fixed pins: the UART console
 (GP0-1), the RTC's I2C (GP4-5), the SD card's SPI (GP16-19) and the board's own (GP23-25, GP29:
-the Pico 2 W's Wi-Fi chip, or the plain Pico 2's regulator mode, USB sense, LED and VSYS sense).
+the Pico 2 W's Wi-Fi chip, or the plain Pico 2's regulator mode, USB sense, LED and VSYS sense;
+on the Pimoroni Pico Plus 2 W also GPIO40-42, the header's GP26-28 through 1k, GPIO43 VSYS
+sense, GPIO45 the BOOTSEL button and GPIO47 the PSRAM select, under `SOS_BOARD_PLUS2` from
+`cmake/board.cmake`).
 `files/sdcard.c` and `time/rtc.c` take their pins from its `PINS_*` numbers, and
 `shell/pin_board.c` checks the board's at build time against the SDK's board header.
 `pins_claim()` is for pins taken at run time (the card-detect pin once it is set, Lua hardware
