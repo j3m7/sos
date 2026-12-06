@@ -1,6 +1,6 @@
 # Directory table: design note for an in-RAM index of large exFAT directories
 
-Status (2026-12-05): design only, nothing built. Issue #1008 (#357 option 2). It assumes the
+Status (2026-12-05): phase 2 (the module, `src/files/dirtable.c`, §11) in review; nothing in FatFs yet. Issue #1008 (#357 option 2). It assumes the
 read-ahead change #1007 (#357 option 1) lands first; §7 and §8 give figures with and without it.
 The open questions were answered by the user on 2026-12-05; §12 records the decisions.
 
@@ -143,7 +143,7 @@ take 4 entries: the records are the same, the bitmap a fifth smaller.
     `dir_remove()` in that directory (hook 5: a delete, or a rename out of it) lowers the count by
     one, and each `dir_register()` there (hook 4) raises it. The mark goes at the next mount, or
     when the count's records plus a bitmap for `objsize` / 32 entries fit in three quarters of the
-    budget (about 4,300 files in a directory that was never larger). So a delete-then-miss cycle
+    budget (about 4,000 files of 37 characters, 24,000 entries; `tests/test_dirtable.c`). So a delete-then-miss cycle
     in a directory too big for the budget (`rm` then `ls x`, an expunge then a check for a missing
     name) doesn't retry the build, and evict every other table, on every delete: a retry comes
     only after about a quarter of the budget's worth of deletes, and if it fails again, the new
@@ -157,7 +157,7 @@ take 4 entries: the records are the same, the bitmap a fifth smaller.
   - **off-spec:** an in-use entry after the end-of-directory entry (§4.3). Goes at the next mount
     (`sd check fix` unmounts, so a repaired card starts clean).
 
-  Up to 8 marks (~16 B each), the oldest replaced; losing one costs at most a build attempt,
+  Up to 8 marks (24 B each), the oldest replaced; losing one costs at most a build attempt,
   which §4.6 bounds. §12, decision 2.
 - `mem` and the health checks show the tables on their own line (`HEAP_DIRTABLE`), so the cache
   is never mistaken for `ls`'s or `cat`'s buffers (§12, decision 1).
@@ -188,10 +188,10 @@ Dropping a table is always safe: every operation falls back to today's scan.
 The tables are a cache that the rest of SOS can't see, so they must never be the reason
 something else fails:
 - **A chunk is taken only if the heap keeps its reserve plus a 16 KB margin afterwards** (§12,
-  decision 5), so the tables stop growing before anything else feels the pressure. The tables
-  allocate through their own entry point, `dirtable_chunk_alloc()`, which takes a chunk only if
-  `heap_largest_free()` is at least `heap_reserve()` + 16 KB + 512 B before taking it, and then
-  calls `heap_alloc_reserved(HEAP_DIRTABLE, 512)`. The one check covers both measures: total free
+  decision 5), so the tables stop growing before anything else feels the pressure. Before every block
+  it takes (a chunk, or a table's header, under 512 B on the board), the module checks that
+  `heap_largest_free()` is at least `heap_reserve()` + 16 KB + 512 B, and then calls the allocator
+  SOS gives it (`dirtable_env_t`: `heap_alloc_reserved(HEAP_DIRTABLE, n)`). The one check covers both measures: total free
   is never less than the largest free block, so after the chunk both the largest block (what a
   TLS handshake needs) and total free (what `heap_alloc_reserved()` and Lua's `may_grow()`
   check) stay at least the reserve + 16 KB. `heap_largest_free()` costs a few microseconds; a
@@ -214,7 +214,9 @@ something else fails:
 
   The main loop (`sdcard_poll()`) reads and clears the flag with one atomic exchange
   (`atomic_exchange()` from `<stdatomic.h>`), so a flag raised on core 1 meanwhile is never lost,
-  and if it was set calls `dirtable_drop_all()`. Never from inside a FatFs hook, and never
+  and if it was set drops every table (not the marks: a "too big" mark cleared by pressure would
+  let its directory retry the build, and evict the other tables, as soon as memory came back).
+  Never from inside a FatFs hook, and never
   inside a FatFs call (§5.4's rule). The refused request isn't retried for its caller; the next
   one finds the memory. This is part of the design, not an option: without it, a table could be
   the reason a script or a connection fails.
@@ -336,8 +338,8 @@ Finding the record: a remove nearly always follows a lookup of the same set in t
 position first; in `f_rename()` an insert came in between, which moves it by at most one, so the
 record next to it is checked too. Otherwise a linear search over the positions: at 5,000 records
 about 25 KB read from RAM, ~0.3 ms. If no record has that position, or a bitmap bit of the set was
-already clear, the table didn't match the card: drop it. A delete in a directory with a mark
-(§3.3) clears the mark, with or without a table.
+already clear, the table didn't match the card: drop it. A delete in a directory with a "too big"
+mark lowers the mark's count, with or without a table (§3.3); it leaves the other marks alone.
 
 ### 4.6 Building a table
 
@@ -362,8 +364,9 @@ A table is built from a full scan of the directory:
     per entry with the chunks' overhead) can't fit in the budget, there is no build and the hit
     returns as today. The check costs nothing (`objsize` is in `dp->obj`), so it sets no mark: a
     later miss, whose scan is paid for anyway, may still build the table. The check also caps the
-    extra scan: a directory that passes it is at most ~569 KB (~17,800 entries, ~1,110 sectors), so
-    ~0.94 s of extra reading at 0.85 ms per sector, once. It is pessimistic (a 5,000-file directory
+    extra scan: a directory that passes it is at most ~545 KB (~17,400 entries, ~1,090 sectors, by
+    the module's count of headers and 520-byte chunks on the board; `dirtable_fits()`), so ~0.93 s
+    of extra reading at 0.85 ms per sector, once. It is pessimistic (a 5,000-file directory
     of 37-character names, ~800 KB, fails it), which is why misses still build.
   - **Then the rest of the scan**, on a copy of the `DIR`, feeding the build as above. If a chunk
     can't be had with nothing left to evict, the extra scan stops at once and the directory is
@@ -388,7 +391,7 @@ A table is built from a full scan of the directory:
   every case.
 
 **`objsize` never shrinks.** FatFs never truncates a directory, so a directory that once grew
-past ~569 KB (about 3,600 files of 37 characters, or 4,400 mail names) and was emptied to 100
+past ~545 KB (about 3,500 files of 37 characters, or 4,350 mail names) and was emptied to 100
 files still fails the size check: from then on only misses build its table, and a hit-only
 workload there (`rm -r`, many `cat`s) gets none. Recreating the directory resets it.
 
@@ -500,8 +503,10 @@ remounts or rewrites the card passes there, FatFs's own remount included: `mount
 `disk_initialize()` → `init_layer()` → `detect()` → `crypt_off()`. So `dirtable_drop_all()` can
 run inside a FatFs call, and the rule is: **it may run inside a FatFs call only while no table is
 in use.** `mount_volume()` runs at the start of every API function, before any lookup, so that
-holds there. The module keeps a "busy" flag from the start of a hook or build to its end; a drop
-that arrives while it is set is deferred to `dirtable_leave()` (and is an assertion failure in
+holds there. The module counts a table as busy while a build is going on or a lookup's candidates are
+being tried (between them FatFs reads the card); that suffices, because the hint, an insert and a
+remove each finish inside one module call, with no disk I/O in them. A drop
+that arrives while a table is busy is deferred to `dirtable_leave()` (and is an assertion failure in
 host and Debug builds, since no such path exists today). The drops for memory pressure (§3.5)
 run only from the main loop.
 
@@ -556,7 +561,8 @@ Consequences:
   ~1.3.
 
 **Decision: the table keys on its own 16-bit hash of the up-cased name** (FNV-1a over the
-`ff_wtoupper()` UTF-16 units, folded to 16 bits). Completeness (§5) holds for any function of the
+`ff_wtoupper()` UTF-16 units, folded to 16 bits; the 32-bit hash is `src/files/namehash.c`,
+shared with `sd check`'s repeated-name check, #999). Completeness (§5) holds for any function of the
 up-cased units, because the scan's match implies equal up-cased units. NameHash is still tested
 on the hit path, as the scan tests it. The key costs CPU: about 37 `ff_wtoupper()` calls per
 name, during the build (tens of ms at 5,000 files, against a 1.36 s scan) and once per lookup.
@@ -590,7 +596,7 @@ bracket those figures: where the ceiling is depends on the command and on where 
 
 - **With a table, the worst pass is the build:** one scan, once per mount or eviction. Every
   later pass is a few sectors per lookup. A build started by a hit adds the rest of the scan to
-  that hit, at most ~0.94 s (§4.6's size check), once.
+  that hit, at most ~0.93 s (§4.6's size check), once.
 - **But the budget comes first:** 32 KB holds a table for about 5,700 files (5.7 B each, §3.2).
   A larger directory gets no table and keeps today's limits (the first two rows). It must also
   cost no more than today: without the mark and the size check of §4.6, every hit there would
@@ -845,9 +851,13 @@ self-check's error line; there must be none. Times from that run are not compare
    pressure drop in `sdcard_poll()`, the `HEAP_DIRTABLE` tag, the pressure flag in
    `heap_alloc_reserved()`, `tls.c` and `lua_mem.c`), `src/files/README.md`, then the board runs of
    §9.5 (Release, then Debug with the self-check). Needs #1007 merged for the combined figures.
-5. **On by default** once the board runs of §9.5 and a soak on dev-1 pass (§12, decision 9); #357,
+5. **On by default** once the board runs of §9.5 and a soak on dev-1 pass (§12, decisions 9 and
+   13: 24 h of normal use plus a scripted create/mv/rm loop in a 2,000-file directory); #357,
    [email-sync.md](email-sync.md)'s cost text (§5: "a rename takes about 0.7 s") and the mail cap's
-   reasoning updated.
+   reasoning updated (the cap itself stays at 2,000 for v0.2.0, revisited with the soak's data).
+   If the soak isn't done when v0.2.0 is released, v0.2.0 ships with `SOS_FEATURE_DIRTABLE` built
+   but off (decision 14). Phase 4 adds a test-builds-only `sd dirtable on|off|stats` for A/B
+   timing on the board (decision 15).
 
 Carrying the patch: ~80 lines in about ten places of ff.c, inside `#if SOS_HAVE_DIRTABLE`. A
 FatFs update (R0.16, say) means making the patch again (the file's lines end in CR LF, as the
@@ -862,10 +872,10 @@ the issue comments use them.
 
 1. **Heap tag: a tag of its own, `HEAP_DIRTABLE`; the budget stays 32 KB** (§3.3, §3.5). `mem`
    and the health checks show the cache apart from the files commands' buffers.
-2. **A "too big" mark clears at three quarters of the budget** (about 4,300 files; §3.3). A
+2. **A "too big" mark clears at three quarters of the budget** (about 4,000 files; §3.3). A
    retry, with the evictions it costs, comes only after a quarter of the budget's worth of
    deletes.
-3. **Build on a hit, as proposed** (§4.6: size-checked, at most ~0.94 s once). Without it, work
+3. **Build on a hit, as proposed** (§4.6: size-checked, at most ~0.93 s once). Without it, work
    made only of finds (`rm -r`, many `cat`s) never gets a table: `rm -r` of 2,000 files would
    stay at ~565 s instead of ~26 s.
 4. **Idle timeout: a table unused for 10 minutes is freed** (§3.3). Heap held by a directory
@@ -893,3 +903,13 @@ the issue comments use them.
 12. **Fewer lookups in `mv` and `rm`: yes, as its own issue,
     [#1011](https://github.com/j3m7/sos/issues/1011)** (§10). It divides today's cost by a
     constant whether or not the table lands.
+
+Added by the user on 2026-12-05, after phase 2's decision scan (#1008 comment):
+
+13. **The soak: 24 h on dev-1** with normal use plus a scripted create/mv/rm loop in a 2,000-file
+    directory. Shorter than the 72 h proposed, since dev-1 is the only shared board; if it finds
+    anything, the soak is extended after the fix.
+14. **v0.2.0 doesn't wait for phase 5:** if the soak isn't done at release time, v0.2.0 ships with
+    `SOS_FEATURE_DIRTABLE` built but off.
+15. **A switch in test builds only:** `sd dirtable on|off|stats` (`SOS_TEST_COMMANDS`), for A/B
+    timing and debugging. No setting in Release images unless the soak finds a reason for one.

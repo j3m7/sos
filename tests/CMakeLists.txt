@@ -178,6 +178,20 @@ add_executable(test_readahead test_readahead.c ${SOS_ROOT}/src/files/readahead.c
 target_include_directories(test_readahead PRIVATE ${SOS_ROOT}/src)
 add_test(NAME readahead COMMAND test_readahead)
 
+# src/files/namehash.c: the FNV-1a hash of an up-cased exFAT name (the dir tables' key, #1008;
+# sd check's repeated names, #999).
+add_executable(test_namehash test_namehash.c ${SOS_ROOT}/src/files/namehash.c)
+target_include_directories(test_namehash PRIVATE ${SOS_ROOT}/src)
+add_test(NAME namehash COMMAND test_namehash)
+
+# src/files/dirtable.c (#1008): the directory tables' data structure alone (design §9.1), with a
+# fake heap and clock, and a random comparison against a naive model.
+find_package(Threads REQUIRED)
+add_executable(test_dirtable test_dirtable.c ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c)
+target_include_directories(test_dirtable PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_dirtable PRIVATE Threads::Threads)
+add_test(NAME dirtable COMMAND test_dirtable)
+
 # src/core/decimal.c: command-line decimals without the C library's floats (#512).
 add_executable(test_decimal test_decimal.c ${SOS_ROOT}/src/core/decimal.c)
 target_include_directories(test_decimal PRIVATE ${SOS_ROOT}/src)
