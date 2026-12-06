@@ -233,6 +233,12 @@ leave), and over SSH a second session is the way to watch and type at once.
   Only a dropped connection detaches. A job paused at its held-output limit doesn't count as
   busy, so a detached shell holding only such jobs expires after 30 minutes and ends them
   (logged). The console's `logout` locks it and ends nothing.
+- **`time <line>` (#1001)** is a prefix word that `run_line()` drops (`SHELL_PREFIX`). Whether
+  the line is timed, and since when, are part of the line's context (`shell_ctx_t.timed`,
+  `time_from_us`), so Ctrl-Z, `fg`, `&` and a detach carry them with the job like its pipe.
+  The foreground reports when the prompt comes back with nothing of the line left
+  (`time_done()`); a background job's time is taken when it ends (`bg_settle()`) and printed
+  after its notice line.
 
 ### 3.5 Pipelines per job
 

@@ -314,6 +314,7 @@ uint64_t shell_now_us(void) {
 static void cmd_help(shell_t *sh) {
     shell_printf(sh, "help              this list\n");
     shell_printf(sh, "uptime [history]  time since boot, and why it last reset; recorded boots\n");
+    shell_printf(sh, "time <line>       run a command line and say how long it took\n");
     shell_printf(sh, "load              how busy the two cores are, and the main loop's pass time\n");
     shell_printf(sh, "<command> &       run a command in the background (its output held)\n");
     shell_printf(sh, "jobs [-o %%<n>]    background jobs [show one's held output now]\n");
@@ -1907,6 +1908,14 @@ static void cmd_uptime_history(shell_t *sh) {
                  s.damaged || s.stray ? "; some damaged (see health)" : "");
 }
 
+// `time <command line>` (#1001) is the shell's: shell_core.c drops the word and times the line.
+// This runs only for `time` alone, or a quoted 'time' (not the prefix).
+static void run_time(shell_t *sh, char *args) {
+    (void)args;
+    shell_eprintf(sh, "usage: time <command line>\n");
+    shell_job_failed(sh);
+}
+
 static void run_uptime(shell_t *sh, char *args) {
     if (args && !strcmp(args, "history"))
         cmd_uptime_history(sh);
@@ -2348,6 +2357,7 @@ static const shell_cmd_t commands[] = {
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},
     {"timectl", timectl_command, NULL, timectl_words, 0},
+    {"time", run_time, NULL, NULL, SHELL_PREFIX},
     {"tls", tls_command, NULL, tls_words, 0},
     {"nts", nts_command, NULL, nts_words, 0},
 #ifdef SOS_TEST_COMMANDS
