@@ -67,7 +67,7 @@ void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
 }
 
 const char *lua_mem_start_check(bool core1_up, size_t heap_free_now, size_t largest_free) {
-    size_t need = (size_t)LUA_REQ_DATA + LUA_OUT_SIZE + LUA_START_MIN + HEAP_RESERVE;
+    size_t need = (size_t)LUA_REQ_DATA + LUA_OUT_SIZE + LUA_START_MIN + heap_reserve();
     if (!core1_up) {
         if (largest_free < LUA_CORE1_STACK)
             return LUA_START_REFUSED;
