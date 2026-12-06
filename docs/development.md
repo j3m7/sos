@@ -440,6 +440,11 @@ checks the same, and refuses a test-account file others can read (chmod 600).
   the pager) and `lua` (section 15: JSON, `require`, `sos.http` redirects and an untrusted
   site, `sos.hashfile`, `sos.stdin`, a background script, Ctrl-C). Each runs over SSH in a
   directory of its own (`/smoke-pipes`, `/smoke-lua`), removed at the end.
+- **Right after a boot or a flash**, a background health check that a step reads (`card`,
+  `load`) hasn't run yet: its first run is up to 2 minutes after boot. The step reads `health`
+  again every 5 s until the check has run, for up to 3 minutes (`boardio.health_row()`), then
+  judges the result; a check that hasn't run by then fails ("not run after N s"). The run only
+  reads: it never starts a check with `health run`, apart from the card refresh above.
 
 **A board without a card** (the Plus 2 W in phase 1, docs/design/board-plus2w.md §8.3):
 `--no-card` leaves out `sd`, `log`, `man`, `timectl zone`, the `/smoke` round trip, the console's
@@ -847,6 +852,11 @@ files only. It exits 1 if anything is reported, and 2 if clang-tidy couldn't do 
 installed, a crash, no ARM toolchain), showing its errors: it never says "no findings" then.
 `tools/tidy-changed.sh <base>` checks the C files a branch changes, and everything when a header,
 the tidy setup, a CMake file, `CMakePresets.json` or anything under `lib/` changes.
+Both take `--shard I/N` (first) for the Ith of N parts of that work, as CI splits it (#1068): the
+work is a list of (database, file) pairs, sorted, and pair k goes to part (k mod N) + 1.
+`tools/tidy.sh --list` prints the pairs instead of checking them, and
+`tools/tidy-shard-check.sh N` checks that N parts cover every pair exactly once. A change of a
+few sources (up to 12) isn't split: part 1 checks them all.
 
 `.clang-tidy` says which checks are on and, for each one turned off, why. For a finding that is
 wrong in one place, prefer a change the analyzer can follow (an explicit terminator, a zeroed
@@ -868,10 +878,13 @@ fails here fails locally too. Its jobs, side by side:
 - **host tests and lint:** `just test` and `just lint`. A host suite skipped for a missing
   dependency (a CMake warning locally) fails the job, and so does any compiler warning
   (`warning:` in the log, counted as `tools/features.sh` counts them; no `-Werror`, #195).
-- **clang-tidy:** on a pull request, `tools/tidy-changed.sh` checks the C sources the PR changes,
-  and all of them if it changes a header, `.clang-tidy`, `tools/tidy.sh` or a CMake file. On
-  `main` and in the nightly run, the full `just tidy`. `tools/tidy-changed.sh origin/main` does
-  the PR check locally.
+- **clang-tidy 1/6 to 6/6, then clang-tidy:** on a pull request, `tools/tidy-changed.sh` checks
+  the C sources the PR changes, and all of them if it changes a header, `.clang-tidy`,
+  `tools/tidy.sh` or a CMake file. On `main` and in the nightly run, every source
+  (`tools/tidy.sh`). The work is split over six jobs (`--shard I/6`, #1068); part 1 also runs
+  `tools/tidy-shard-check.sh`. The job **clang-tidy** after them passes only when every part
+  did, and lists each part's result: it is the check branch protection requires, not the parts.
+  `tools/tidy-changed.sh origin/main` does the PR check locally.
 - **features 1/6 to 6/6:** `tools/features.sh --shard I/6`, together every `just features`
   combination and the cache check: the debug preset in its feature combinations, plus the
   `release` and `minsize` presets (the optimised builds, whose warnings and `-DNDEBUG` differ),
