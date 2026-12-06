@@ -26,8 +26,6 @@
 
 #include "hardware/clocks.h"
 #include "hardware/flash.h"
-#include "hardware/resets.h"
-#include "hardware/structs/trng.h"
 #include "hardware/sync.h"
 #include "pico/flash.h"
 #include "pico/stdlib.h"
@@ -47,6 +45,7 @@
 #include "core/stackguard.h"
 #include "core/stackmon.h"
 #include "core/statecheck.h"
+#include "core/trng_raw.h"
 #include "files/card_check.h"
 #if SOS_HAVE_FSCK
 #include "files/fsck_check.h"
@@ -197,76 +196,15 @@ static health_step_t check_flash(void **state, bool cancel, health_result_t *out
 //     (#242), so SP 800-90B's tests over the raw bits are the check, with the block's CRNGT;
 //   - 16 blocks of 192 bits: about 5.3 ms at 150 MHz; interrupts are off for at most
 //     TRNG_TIMEOUT_US, the bound if the TRNG stalls.
-// pico_rand reads the same block (on either core, under PICO_SPINLOCK_ID_RAND, with all checks
-// bypassed and one sample per cycle): this takes the same lock, which also keeps interrupts off,
-// resets the block before and after, and so leaves it as pico_rand finds it after a reset. Its
-// next refill sets every register it relies on.
-typedef struct {
-    uint32_t sample;                    // clk_sys cycles between samples (SAMPLE_CNT1)
-    bool autocorr;                      // the block's autocorrelation test on
-    bool vn;                            // the von Neumann corrector on
-} trng_cfg_t;
-
-static const trng_cfg_t trng_check_cfg = {256, false, false};
+// The reader (core/trng_raw.c) takes pico_rand's lock and leaves the block as pico_rand finds
+// it; the setup is trng_check_cfg there.
 #define TRNG_TIMEOUT_US 20000           // 16 blocks take about 5.3 ms
-
-// Collect up to HWTEST_TRNG_BLOCKS blocks into words, stopping at the timeout, an
-// autocorrelation error, or more than err_max CRNGT and von Neumann errors together.
-static void trng_collect(const trng_cfg_t *cfg, uint32_t timeout_us, unsigned err_max,
-                         hwtest_trng_t *t, uint32_t *words) {
-    spin_lock_t *lock = spin_lock_instance(PICO_SPINLOCK_ID_RAND);
-    uint32_t save = spin_lock_blocking(lock);
-    reset_unreset_block_num_wait_blocking(RESET_TRNG);
-    trng_hw->trng_config = 0;
-    trng_hw->sample_cnt1 = cfg->sample;
-    uint32_t bypass = 0;
-    if (!cfg->vn)
-        bypass |= TRNG_TRNG_DEBUG_CONTROL_VNC_BYPASS_BITS;
-    if (!cfg->autocorr)
-        bypass |= TRNG_TRNG_DEBUG_CONTROL_AUTO_CORRELATE_BYPASS_BITS;
-    trng_hw->trng_debug_control = bypass;
-    trng_hw->rng_icr = TRNG_RNG_ICR_BITS;
-    trng_hw->rnd_source_enable = TRNG_RND_SOURCE_ENABLE_RND_SRC_EN_BITS;
-    uint64_t t0 = time_us_64();
-    while (t->blocks < HWTEST_TRNG_BLOCKS && time_us_64() - t0 < timeout_us) {
-        uint32_t isr = trng_hw->rng_isr;
-        if (isr & TRNG_RNG_ISR_AUTOCORR_ERR_BITS) {
-            t->autocorr_error = true;   // stopped until a reset
-            break;
-        }
-        if (isr & (TRNG_RNG_ISR_CRNGT_ERR_BITS | TRNG_RNG_ISR_VN_ERR_BITS)) {
-            // The block is thrown away: start the next one.
-            if (isr & TRNG_RNG_ISR_CRNGT_ERR_BITS)
-                t->crngt_errors++;
-            if (isr & TRNG_RNG_ISR_VN_ERR_BITS)
-                t->vn_errors++;
-            if (t->crngt_errors + t->vn_errors > err_max)
-                break;
-            trng_hw->rng_icr = TRNG_RNG_ICR_CRNGT_ERR_BITS | TRNG_RNG_ICR_VN_ERR_BITS;
-            trng_hw->rnd_source_enable = 0;
-            trng_hw->rnd_source_enable = TRNG_RND_SOURCE_ENABLE_RND_SRC_EN_BITS;
-            continue;
-        }
-        if (isr & TRNG_RNG_ISR_EHR_VALID_BITS) {
-            // Reading the last word clears the block and starts the next.
-            uint32_t *w = words + t->blocks * HWTEST_TRNG_BLOCK_WORDS;
-            for (unsigned i = 0; i < HWTEST_TRNG_BLOCK_WORDS; i++)
-                w[i] = trng_hw->ehr_data[i];
-            trng_hw->rng_icr = TRNG_RNG_ICR_EHR_VALID_BITS;
-            t->blocks++;
-        }
-    }
-    t->us = (uint32_t)(time_us_64() - t0);
-    trng_hw->rnd_source_enable = 0;
-    reset_unreset_block_num_wait_blocking(RESET_TRNG);
-    spin_unlock(lock, save);
-}
 
 static void trng_run(const trng_cfg_t *cfg, uint32_t timeout_us, unsigned err_max,
                      hwtest_trng_t *t) {
     uint32_t words[HWTEST_TRNG_WORDS];
     memset(t, 0, sizeof(*t));
-    trng_collect(cfg, timeout_us, err_max, t, words);
+    trng_raw_collect(cfg, HWTEST_TRNG_BLOCKS, timeout_us, err_max, t, words);
     hwtest_trng_stats(words, t->blocks * HWTEST_TRNG_BLOCK_WORDS, &t->stats);
 }
 

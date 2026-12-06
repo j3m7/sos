@@ -347,6 +347,7 @@ set(SOS_SOURCES
     src/core/sensors_board.c
     src/core/health.c
     src/core/health_board.c
+    src/core/trng_raw.c
     src/core/hwtest.c
     src/core/statecheck.c
     src/core/statecheck_board.c
