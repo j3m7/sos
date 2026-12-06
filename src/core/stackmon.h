@@ -17,4 +17,11 @@ size_t stackmon_size(void);
 // still need its share of it). SIZE_MAX when called on another stack (core 1's).
 size_t stackmon_room(void);
 
+#ifdef SOS_TEST_COMMANDS
+// Test builds (`mem stack reset`, #918): paint again the unused stack below the caller, as at
+// boot, so that stackmon_peak() then reports the deepest point reached from here on. Returns the
+// peak before. Interrupts are off while it paints.
+size_t stackmon_repaint(void);
+#endif
+
 #endif
