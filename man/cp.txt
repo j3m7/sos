@@ -1,11 +1,21 @@
 NAME
-    cp - copy a file
+    cp - copy files
 
 SYNOPSIS
     cp <from> <to>
+    cp <from>... <dir>
 
 DESCRIPTION
-    Copies a file. Copying to a directory keeps the name. The copy goes to
+    Copies a file. Copying to a directory keeps the name. With several
+    sources the last path must be a directory already there, or nothing is
+    copied ('not a directory'); each file goes into it by its name, one
+    after another. A source that can't be copied is reported and the rest
+    still are; the command then fails: a directory ('is a directory (cp
+    copies files)'), the destination itself ('source and destination are
+    the same'), one deleted since the line was typed ('no such file').
+    Ctrl-C stops between files too, and the sources not reached are
+    counted. Patterns work in every path (man intro, PATTERNS); the last
+    must match one name ('ambiguous destination'). The copy goes to
     <to>.part and takes the name <to> only when it is whole (an existing <to>
     is moved aside to <to>.old for the swap, then removed). A job: Ctrl-C
     stops it and removes the .part, as does the console locking itself; an

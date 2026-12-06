@@ -1,25 +1,32 @@
 NAME
-    rm - delete a file, an empty directory, or with -r a directory tree
+    rm - delete files, empty directories, or with -r directory trees
 
 SYNOPSIS
-    rm <path>
-    rm -r [-v] <path>
+    rm [-v] <path>...
+    rm -r [-v] <path>...
 
 DESCRIPTION
-    Deletes the file, or the directory if it is empty. A directory with
-    something in it is refused ("directory not empty"); 'rm -r' deletes it
-    and everything in it, depth first, without asking (as on Unix). On a
-    file, 'rm -r' is plain rm. -v prints each entry as it is deleted.
-    Plain rm says why it can't: 'directory not empty', 'read-only' (a file
-    or directory with the read-only attribute, set elsewhere), or 'in use
-    by another command'.
+    Deletes each path in turn: the file, or the directory if it is empty. A
+    directory with something in it is refused ("directory not empty"); with
+    -r it goes with everything in it, depth first, without asking (as on
+    Unix). On a file, 'rm -r' is plain rm. -v prints each entry as it is
+    deleted. Plain rm says why it can't: 'directory not empty', 'read-only'
+    (a file or directory with the read-only attribute, set elsewhere), or
+    'in use by another command'.
 
-    'rm -r' ends with a summary:
+    A path that is refused or can't go is reported and the rest are still
+    deleted; the command then fails. A path deleted before rm reaches it
+    (by another session, cron, or an earlier path of the same line, as in
+    'rm -r logs logs/old') says 'no such file' or 'no such directory'.
+
+    Each tree of 'rm -r' ends with a summary:
         rm: /review: 3 directories, 120 files deleted
     It runs a step at a time, so the console, SSH sessions and the
-    watchdog keep going while a big tree goes, and Ctrl-C stops it between
-    entries: what is deleted stays deleted, and the summary says how far
-    it got. One line per 'rm -r' goes to the log (user facility).
+    watchdog keep going while a big tree or a long list goes, and Ctrl-C
+    stops it between entries: what is deleted stays deleted, the summary
+    says how far the tree got, and the paths not reached are counted
+    ('rm: stopped (Ctrl-C): 12 paths not reached'). One line per tree goes
+    to the log (user facility).
 
     An entry that can't go is reported with its path and why, and the rest
     is still deleted: a file a running command has open ("in use by
@@ -27,12 +34,26 @@ DESCRIPTION
     255 characters. The directories above it stay, the summary says how
     many entries are left, and the command fails.
 
-    Refused, before anything is deleted: /, the working directory and
-    anything above it (in any case or spelling),
-    paths only the console may change (anything under /sys or /var/conf,
-    or /var itself), with -r a tree holding another session's working
-    directory or a running script's (sh or Lua), or overlapping another
-    'rm -r', and anything while 'sd check' has the card.
+    Refused, each path before anything of it is deleted (the other paths
+    still go):
+        /, the working directory and anything above it, in any case or
+          spelling ('.', '..');
+        paths only the console may change: anything under /sys or
+          /var/conf, or /var itself;
+        with -r, a tree holding another session's working directory or a
+          running script's (sh or Lua), or overlapping another 'rm -r'.
+    And anything while 'sd check' has the card.
+
+PATTERNS
+    'rm *.tmp' deletes every match (man intro, PATTERNS) and doesn't ask.
+    A pattern that matches a directory deletes it as its name would: with
+    -r the whole tree, so 'rm -r *' in a directory deletes every file and
+    every tree in it; without -r only an empty directory goes. '*' never
+    matches a name starting with '.', so 'rm -r *' leaves .files; '.*'
+    matches them, and never '.' or '..', in any directory. A line whose
+    patterns can't all be read, or that passes 1024 directory entries or
+    256 words, is refused before anything is deleted: rm never works from
+    a partial list.
 
     A command reading a directory in the tree as it goes (ls, 'tar c', an
     SFTP listing) isn't stopped: it sees the directory vanish and fails.

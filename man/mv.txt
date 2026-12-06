@@ -1,11 +1,20 @@
 NAME
-    mv - move or rename a file or directory
+    mv - move or rename files and directories
 
 SYNOPSIS
     mv <from> <to>
+    mv <from>... <dir>
 
 DESCRIPTION
-    Moves or renames. Moving to a directory keeps the name. A directory
+    Moves or renames. Moving to a directory keeps the name. With several
+    sources the last path must be a directory already there, or nothing
+    moves ('not a directory'); each goes into it by its name. A source that
+    can't move is reported and the rest still do; the command then fails.
+    'mv * d' with d among the matches moves everything else and refuses d
+    ('can't move a directory into itself'). Ctrl-C stops between sources,
+    and the ones not reached are counted. Patterns work in every path (man
+    intro, PATTERNS); the last must match one name ('ambiguous
+    destination'). A directory
     can't be moved into itself or below itself (mv /a /a/b is refused).
     Names ignore case, so mv docs Docs renames docs in place to Docs; mv d d
     is refused. A file a running command has open can't be moved. Only the
