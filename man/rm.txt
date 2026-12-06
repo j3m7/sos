@@ -40,8 +40,9 @@ DESCRIPTION
           spelling ('.', '..');
         paths only the console may change: anything under /sys or
           /var/conf, or /var itself;
-        with -r, a tree holding another session's working directory or a
-          running script's (sh or Lua), or overlapping another 'rm -r'.
+        a directory (with -r, a tree) holding another session's working
+          directory or a running script's (sh or Lua), or overlapping
+          another 'rm -r'.
     And anything while 'sd check' has the card.
 
 PATTERNS

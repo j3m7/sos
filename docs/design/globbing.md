@@ -297,11 +297,18 @@ share:
   doing a bounded amount a step (rm eight paths or a tree's 64 entries, mkdir four, mv four,
   cp one file's chunks), so 256 names keep the main loop and the watchdog going. One `f_mkdir()`
   in a big directory scans it and clears a cluster; mkdir is a job for that reason.
+- **Names resolve where the command started.** Each job keeps the working directory it started
+  in and resolves every later name against it, never against the shell's current one
+  ([jobs.md](jobs.md) §3): `rm -r tree *.tmp &` then `cd /b`, or Ctrl-Z, `cd`, `fg`, must
+  not delete `/b`'s `.tmp` files. The same holds for `ls` and `cat` (from phase 2). The
+  refusals below still check the live working directories.
 - **Each path in turn, as POSIX does.** A path that is refused or fails is reported and the rest
   still go; the command then fails (`shell_job_failed()`), and a script stops after it. The
   refusals are each command's own, checked per path: for rm, `/`, the working directory or
-  above it (so `.` and `..`), protected paths, with `-r` another shell's, script's or Lua
-  script's working directory, or another `rm -r`'s tree.
+  above it (so `.` and `..`), protected paths, and for a directory (an empty one without `-r`
+  too: `rm *` reaches every one) another shell's, script's or Lua script's working directory,
+  or another `rm -r`'s tree. mv refuses a directory someone works in the same way
+  (`rm_cwd_refusal()`): `mv ../* /x` from `/a/b` would move `/a/b`.
 - **A match gone by its turn** (deleted by another session, cron, or an earlier path of the
   same line, as in `rm -r d* d1/x`) is reported as the file layer says it ("no such file", or
   "no such directory" when a parent went first); the rest go on. A name created since the line
@@ -318,8 +325,10 @@ share:
   one)"); each source keeps its name in it. A source that is the destination, or contains it,
   is refused for itself: mv asks `samepath_move()` (INSIDE: "can't move a directory into
   itself", so `mv * d` with `d` among the matches, or `d/sub` into `d/sub/x`, #492); cp refuses
-  a directory source ("is a directory (cp copies files)": it copies files only) and the same
-  file ("source and destination are the same"). With two paths both behave as before.
+  a directory source ("is a directory (cp copies files)": it copies files only), the same
+  file ("source and destination are the same"), and a second source with the name of one it
+  just copied (`cp */config /backup`: "will not overwrite just-created <name>"; the job keeps a
+  hash of each stored path it made). With two paths both behave as before.
 - **Ctrl-C** stops between entries. What is done stays done; a cp in progress removes its
   `.part`; the sources not reached are counted ("rm: stopped (Ctrl-C): 12 paths not reached").
 
