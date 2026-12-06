@@ -110,14 +110,14 @@ jobs:
   # exactly one part. The required check is the job after them, "clang-tidy", alone: branch
   # protection names it, not the parts.
   tidy-shard:
-    name: clang-tidy ${{ matrix.shard }}/6
+    name: clang-tidy ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4]
     steps:
       - name: git (for the checkout's submodules)
         run: |
@@ -137,15 +137,15 @@ jobs:
         run: tools/tidy.sh --list > /dev/null
       - name: the parts cover the whole (tools/tidy-shard-check.sh)
         if: matrix.shard == 1
-        run: tools/tidy-shard-check.sh 6
+        run: tools/tidy-shard-check.sh 4
       # A pull request: the sources it changes (all of them when a header or the tidy setup
       # changes; a few aren't split). main and the nightly run: every source.
-      - name: clang-tidy (changed sources, part ${{ matrix.shard }}/6)
+      - name: clang-tidy (changed sources, part ${{ matrix.shard }}/4)
         if: github.event_name == 'pull_request'
-        run: tools/tidy-changed.sh --shard ${{ matrix.shard }}/6 HEAD^1
-      - name: clang-tidy (all sources, part ${{ matrix.shard }}/6)
+        run: tools/tidy-changed.sh --shard ${{ matrix.shard }}/4 HEAD^1
+      - name: clang-tidy (all sources, part ${{ matrix.shard }}/4)
         if: github.event_name != 'pull_request'
-        run: tools/tidy.sh --shard ${{ matrix.shard }}/6
+        run: tools/tidy.sh --shard ${{ matrix.shard }}/4
 
   tidy:
     name: clang-tidy
@@ -169,7 +169,7 @@ jobs:
               echo "(the parts' results couldn't be read)"
           echo "parts together: $RESULT"
           if [[ $RESULT != success ]]; then
-            echo "::error::clang-tidy: the parts' result is $RESULT (each part's log: the clang-tidy N/6 checks)"
+            echo "::error::clang-tidy: the parts' result is $RESULT (each part's log: the clang-tidy N/4 checks)"
             exit 1
           fi
 
