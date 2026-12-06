@@ -14,7 +14,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
 ## `lua_bridge.h`: the shared state
 
 - **One request mailbox** (`lua_req`): core 1 fills in the request (`LR_LOG`, `LR_TIME`,
-  `LR_READ`, `LR_WRITE`, `LR_LIST`, `LR_REMOVE`, `LR_MKDIR`, and `LR_HTTP_REQUEST`,
+  `LR_READ`, `LR_WRITE`, `LR_LIST` (and `LR_DIR_CLOSE`), `LR_REMOVE`, `LR_MKDIR`, and `LR_HTTP_REQUEST`,
   `LR_HTTP_READ`, `LR_HTTP_CLOSE` for `sos.http`), sets a flag, and waits. Core 0 answers, then
   clears the flag.
 - **A 2 KB output ring buffer** for the script's output.
@@ -145,6 +145,15 @@ refuses the rest, and a cleanup remove after a failed write (`LR_REMOVE_CLEANUP`
 changed, so a write never continues on a card put back in its place (#446; the host's file
 service, not a Lua permission, #415). `sos.sd.info` is a health table (`LH_SD`) from
 `sdcard_info()`.
+
+`sos.list` and `sos.dir` (#990) are built by **`lua_dir.c`** (pure Lua C API, tested on the host
+over `lua_held.c` on a FatFs image: `tests/test_lua_dir.c`) on a page function `lua_core1.c`
+gives it: one `LR_LIST` each. A page goes on from a *place* in the directory (where the last
+entry's set sits, `lua_held_list()`), carried by core 1 with the directory's identity, so a loop
+that removes entries skips none and nested loops each keep their own. `sos.dir`'s iterator is
+the `for`'s to-be-closed value: a loop ended early sends `LR_DIR_CLOSE`, which closes core 0's
+directory if it is that one. Core 0 keeps the directory open across an `LR_REMOVE` of one of its
+entries (`lua_held_is_child()`).
 
 ## Pipes: `sos.stdin`, `lua_stdin.c`
 

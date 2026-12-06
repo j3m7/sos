@@ -43,12 +43,15 @@ typedef struct {
     uint64_t used_us;       // when a request last used it
     char path[LUA_PATH_MAX];
     uint32_t card;          // the card it was opened on (files_card())
-    uint64_t pos;           // FILE: the next byte; DIR: entries handed out so far
-    uint32_t id;            // FILE: its first cluster when opened (lua_held_read_id())
+    uint64_t pos;           // FILE: the next byte; DIR: the place after the last entry handed
+                            // out (lua_held_list(): 0 at the start)
+    uint32_t id;            // its first cluster when opened (lua_held_read_id(),
+                            // lua_held_list(); a directory's is 0 for the root)
     FIL f;
     DIR d;
     FILINFO carry;          // DIR: an entry read that didn't fit in the last page
     bool has_carry;
+    uint32_t carry_place;   // DIR: carry's place in the directory
     uint32_t opens;         // f_open/f_opendir calls since boot (for the tests)
     uint32_t hold;          // the files hold while f or d is open (files/holds.h, #849)
 } lua_held_t;
@@ -63,6 +66,20 @@ typedef struct {
 
 // Close whatever is held (no-op if nothing).
 void lua_held_release(lua_held_t *h);
+
+// Is `path` (resolved) an entry of the directory held? Removing it then leaves the open
+// directory valid (FatFs frees the entry's slots in place, as walk.h relies on), so a loop that
+// deletes what it is given needn't open the directory again for every page (#990). Never true
+// for the held directory itself.
+bool lua_held_is_child(const lua_held_t *h, const char *path);
+
+// `path`, an entry of the held directory, was removed. The entry read for the next page (the
+// carry) is dropped if it was that one, or, when the names can't be compared here (not ASCII),
+// the directory is closed to be reopened at its place.
+void lua_held_removed(lua_held_t *h, const char *path);
+
+// Close an open handle now, keeping the place: the next request opens it again there.
+void lua_held_suspend(lua_held_t *h);
 
 // Close an open handle that no request has used since `now_us` - LUA_HELD_IDLE_US, keeping the
 // place (core 0, every pass).
@@ -82,11 +99,20 @@ FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint3
                          uint64_t now_us, uint32_t expect, void *buf, UINT cap, UINT *got,
                          uint32_t *id);
 
-// One page of `path`'s entries, from entry `offset` on, packed as sos.list's answer (lua_bridge.h:
-// for each, its size (4 bytes, capped), 1 if a directory, the name and a NUL) into buf: *used
-// bytes, *count entries; *count 0 at the end. Not FR_OK: nothing is held afterwards.
-FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t offset, uint32_t card,
-                      uint64_t now_us, uint8_t *buf, uint32_t cap, uint32_t *used,
-                      int64_t *count);
+// One page of `path`'s entries, packed as sos.list's answer (lua_bridge.h: for each, its size
+// (4 bytes, capped), 1 if a directory, the name and a NUL) into buf: *used bytes, *count
+// entries; *count 0 at the end. Not FR_OK: nothing is held afterwards.
+//
+// The page starts after the place *resume (0: the start; else what the last page set it to),
+// and *resume is set to the place after this page's last entry. A place is where an entry sits in
+// the directory, not how many came before it (#990): a script that deletes entries between pages,
+// the one just given or any other, gets every remaining entry once, whether the directory stays
+// open or is opened again (idle, another request, another directory's loop) and the place found
+// again by skipping what lies before it. *id is the directory's identity, its first cluster: with
+// *id not 0 (what an earlier page gave), a directory that isn't that one any more (removed and
+// made again, renamed over) gives LUA_HELD_FILE_CHANGED and nothing; *id is set to this one's.
+FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
+                      uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
+                      uint32_t *used, int64_t *count);
 
 #endif
