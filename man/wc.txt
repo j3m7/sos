@@ -2,7 +2,7 @@ NAME
     wc - count the lines, words and bytes of a command's output
 
 SYNOPSIS
-    wc <file>
+    wc <file>...
     <command> | wc
 
 DESCRIPTION
@@ -13,7 +13,11 @@ DESCRIPTION
     runs drops the count.
 
 NOTES
-    'wc <file>' is 'cat <file> | wc'. More about pipes in 'man more'.
+    'wc <file>' is 'cat <file> | wc'. With several files, each file gets a
+    line of its three numbers and its name, and a last line the sums and
+    'total'; a file that can't be read is reported, the others are still
+    counted, and the command then counts as failed. The counts go up to
+    2^64. More about pipes in 'man more'.
 
 SEE ALSO
     grep, head, tail, more

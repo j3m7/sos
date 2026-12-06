@@ -142,7 +142,7 @@ static void pipe_reset(pipeline_t *p) {
     p->buf = NULL;
     p->len = p->cap = 0;
     p->cut = p->oom = p->pending = p->done = p->aside = p->failed = false;
-    p->file_before = p->discard = p->drain = false;
+    p->file_before = p->discard = p->drain = p->file_skip = false;
     p->paging = p->capturing = p->released = p->page_later = false;
     p->prod = NULL;
     p->prod_arg = NULL;
@@ -327,6 +327,26 @@ static void write_out(shell_t *sh, const char *buf, size_t len) {
         pipe_write(&sh->pipe, buf, len);
     else
         term_out(sh, buf, len);
+}
+
+// The pipeline write_out() writes into now, or NULL for the terminal (or nowhere).
+static pipeline_t *out_pipe(shell_t *sh) {
+    if (sh->chain && sh->chain->muted && chain_cur(sh))
+        return NULL;
+    if (to_ring(sh))
+        return &sh->chain->seg[sh->chain->cur];
+    return to_pipe(sh) ? &sh->pipe : NULL;
+}
+
+void shell_file_mark(shell_t *sh, const char *name, bool many) {
+    pipeline_t *p = out_pipe(sh);
+    if (p)
+        pipe_file(p, name, many);
+}
+
+bool shell_file_skip(shell_t *sh) {
+    const pipeline_t *p = out_pipe(sh);
+    return p && p->file_skip;
 }
 
 // The sink of a chain's inner segment: ring[cur]. A ring that can't take it (past
@@ -1009,6 +1029,9 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
         return "nothing to run";
     if (amp && w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))  // run_line() isn't asked: no
         return "a line ending in '&' can't be watched: it runs in the foreground";  // background
+    // `watch head 5 <file>`, as on the line (#715, #986); after the '&' check, as run_line()
+    // takes the '&' off first: else `grep x a &` would read '&' as a second file.
+    fileform_rewrite(&w, &argc);
     why = shell_capture_refused(sh, &w);
     if (why)
         return why;
