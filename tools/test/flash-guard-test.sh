@@ -598,6 +598,23 @@ run 0 "flash guard: off" "no file: the type isn't checked" "$N" \
 conf "[$board]" "board = pico_w"
 run 1 "board: pico2_w, pico2 or pimoroni_pico_plus2_w_rp2350" "a board type SOS doesn't build" \
     "$C" -- "$tmp/key1.bin"
+# For real (no -n): a type refusal loads nothing.
+rm -f "$tmp/load-args"
+conf "[$plus]" "name = plus" "board = pimoroni_pico_plus2_w_rp2350" "key = $hash1"
+out=$(env -u SOS_FLASH_UNGUARDED XDG_CONFIG_HOME="$tmp/noconfig" SOS_FLASH_SERIAL=$plus \
+      SOS_FLASH_PICOTOOL="$fakepico" PATH="$tmp/bin:$PATH" "$C" \
+      "$flash" -w "$tmp/work" "$tmp/key1.bin" 2>&1 < /dev/null)
+check 3 "is built for pico2_w, and this board is" "for real: a type refusal" "$out" "$?"
+[[ ! -e $tmp/load-args ]] || { echo "FAIL: a type refusal loaded: $(cat "$tmp/load-args")"
+                               failed=$((failed + 1)); }
+out=$(env -u SOS_FLASH_UNGUARDED XDG_CONFIG_HOME="$tmp/noconfig" SOS_FLASH_SERIAL=$plus \
+      SOS_FLASH_PICOTOOL="$fakepico" PATH="$tmp/bin:$PATH" "$C" FAKE_BOARD=pimoroni_pico_plus2_w_rp2350 \
+      "$flash" -w "$tmp/work" "$tmp/key1.bin" 2>&1 < /dev/null)
+check 0 "image built for pimoroni_pico_plus2_w_rp2350" "for real: the right type loads" "$out" "$?"
+[[ $(cat "$tmp/load-args" 2>/dev/null) == *"--ser $plus"* ]] ||
+    { echo "FAIL: the right type didn't load: $(cat "$tmp/load-args" 2>/dev/null)"; failed=$((failed + 1)); }
+rm -f "$tmp/load-args"
+
 # An ELF or a UF2 file is not a .bin: refused before anything is checked or loaded.
 conf "[$board]" "key = $hash1"
 { printf '\177ELF'; cat "$tmp/key1.bin"; } > "$tmp/image.elf"

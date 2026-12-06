@@ -299,7 +299,9 @@ make a second root secret there (docs/design/board-plus2w.md §6.2). It also ref
 or `.uf2` given in place of the `.bin`. `provision.sh` takes the flash size from the type
 (4 MB, or 16 MB on the Plus 2 W) and refuses a `-f` that disagrees; `just provision <serial>
 <file> <build dir>` provisions from the board's own build (`build-plus2w-release` for the Plus).
-Older checkouts' `boards.sh` refuse the `board` field: add it to a section only once every
+`just flash-check-all` checks every build directory against the board found, so on a
+`pico2_w` board the `build-plus2w*` directories fail it, as they should. Older checkouts'
+`boards.sh` refuse the `board` field: add it to a section only once every
 checkout that flashes that board has it.
 
 **The board's address.** The board scripts (`smoke.py`, `mail-test.py`, `echo-latency.py`) take

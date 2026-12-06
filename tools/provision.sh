@@ -61,10 +61,13 @@ done
 shift $((OPTIND - 1))
 # The flash size decides where the record goes (the three sectors below the end): a whole
 # number of 4 KB sectors, 4 KB to 16 MB, as the RP2350's flash can be (#565).
-if [[ ! $flash =~ ^[0-9]+$ ]] || ((flash < 4096 || flash > 16 * 1024 * 1024 || flash % 4096)); then
+# Decimal digits only (no 0x), read as base 10 (a leading 0 isn't octal), and compared as numbers.
+if [[ ! $flash =~ ^[0-9]{1,9}$ ]] || ((10#$flash < 4096 || 10#$flash > 16 * 1024 * 1024 ||
+                                       10#$flash % 4096)); then
     echo "provision: -f $flash: the flash size in bytes, a multiple of 4096 from 4096 to 16777216" >&2
     exit 2
 fi
+flash=$((10#$flash))
 conf=${1:-${SOS_PROVISION_FILE:-$root/provision.conf}}
 [[ -r $conf ]] || { echo "no provisioning file: $conf (copy provision.conf.example)" >&2; exit 1; }
 # Upper case, as the board reports it.
@@ -96,7 +99,7 @@ if [[ -n $serial && -n ${board_name[$serial]+x} ]]; then
     # Where the record goes follows the board's flash size, from its type: a 4 MB record on a
     # 16 MB board would land mid-flash, unread (#565, board-plus2w.md §6.2).
     type_flash=$(board_flash_bytes "${board_type[$serial]}")
-    if [[ -n $flash_given && $flash != "$type_flash" ]]; then
+    if [[ -n $flash_given ]] && ((flash != type_flash)); then
         echo "$nm: REFUSED. -f $flash, but this board is ${board_type[$serial]} (board in" >&2
         echo "  $boards_conf), whose flash is $type_flash bytes. A build for another board?" >&2
         echo "  \`ninja provision\` passes its build's size: use the build for this board." >&2

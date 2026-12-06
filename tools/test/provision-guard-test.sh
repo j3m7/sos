@@ -123,6 +123,9 @@ T=SOS_BOARDS_CONF=$tmp/boards-types.conf
 run 0 "at 0x10ffd000" "a Plus 2 W: 16 MB from its type" "$T" -- -s $plus
 run 0 "pimoroni_pico_plus2_w_rp2350, 16777216 bytes" "... and says so" "$T" -- -s $plus
 run 0 "at 0x10ffd000" "a Plus 2 W, -f agreeing" "$T" -- -s $plus -f 16777216
+run 0 "at 0x10ffd000" "a Plus 2 W, -f agreeing with a leading 0 (not octal)" "$T" \
+    -- -s $plus -f 016777216
+run 2 "the flash size in bytes" "-f in hex: refused" "$T" -- -s $plus -f 0x1000000
 run 3 "whose flash is 16777216 bytes" "a Plus 2 W, a 4 MB -f (build/'s ninja provision)" "$T" \
     -- -s $plus -f 4194304
 run 0 "at 0x103fd000" "another board without board =: pico2_w, 4 MB" "$T" -- -s $other
