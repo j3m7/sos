@@ -3,10 +3,10 @@
 One plain-text page per command, `man/<topic>.txt`, read on the board with `man <topic>`
 (`man` alone lists them), and rendered into [`docs/commands.md`](../docs/commands.md) as the
 command reference, so each command is documented once. The firmware holds no page: they live on the SD card in `/sys/man`, put
-there by `man install` on the board, which downloads `man/pages.bundle` from this repository
-on GitHub (the commit the firmware was built from, or `main`), or by `tools/man-install.sh
-<host>`, which copies the bundle over SFTP to `/var/inbox/man.bundle` for
-`man install --from /var/inbox/man.bundle` on the console.
+there by `man install` on the board, which downloads `man/pages.tar.gz` from this repository
+on GitHub (the commit the firmware was built from, and nothing else), or by
+`tools/man-install.sh <host>`, which copies the archive over SFTP to `/var/inbox/man.tgz` for
+`man install --from /var/inbox/man.tgz` on the console.
 
 ## Writing a page
 
@@ -31,7 +31,7 @@ SEE ALSO
 - The topic is the command's name: lower-case letters, digits, `-` and `_`. The file starts
   with `NAME` and then `    <topic> - <one-line description>`; the listing prints that line.
 - Plain text, UTF-8 if needed, indented 4 spaces under section headings in capitals, at most 80
-  columns, no tabs, and no line starting with `@@` (the bundle's page marker). The pager shows
+  columns, and no tabs. The pager shows
   the page as it is: no markup is interpreted.
 - Say what the command does, its forms, which are console only, what it changes and where that
   is saved, and the pitfalls; point to related pages under SEE ALSO. The pages are the one place
@@ -44,15 +44,19 @@ SEE ALSO
 - Every line below a heading is indented four spaces; a line that isn't is a heading, in
   capitals (the generator stops on anything else).
 - After adding or changing a page, run `tools/man-bundle.sh` (bash and python3): it checks the
-  pages and rebuilds `man/pages.bundle` and `docs/commands.md` (`tools/man-docs.py`), both
+  pages and rebuilds `man/pages.tar.gz` and `docs/commands.md` (`tools/man-docs.py`), both
   committed. The host tests (`just test`) fail while either is out of date or a page breaks a
-  rule above.
+  rule above. The archive is a reproducible gzipped ustar of the pages (`tar tzf` lists it); the
+  check compares its tar, not its gzip bytes, so another gzip version doesn't make it fail.
 
 ## On the board
 
-`man install` stages each page in `/sys/tmp` and moves it into place when it is complete, so a download that fails midway leaves the earlier pages whole; it says how many pages
-it installed. It works from any shell: `/sys` is otherwise changed only on the console, but the
+`man install` downloads the archive to the card first, then checks all of it (gzip's check
+sum, the tar, each entry: a plain file `<topic>.txt` at the top level) before it writes a
+page, so a failed download or a bad archive installs nothing (#991). Then it stages each page
+in `/sys/tmp` and moves it into place when it is complete, and says how many pages it
+installed. It works from any shell: `/sys` is otherwise changed only on the console, but the
 source is fixed in the firmware. `man install --from <file>` (console only, since it names the
-source) reads the bundle from a file on the card instead, and removes the file when done.
+source) reads the archive from a file on the card instead, and leaves the file there.
 `man <topic>` pages the file through `more`'s pager (`src/edit/view.c`), so a page
 can't send the terminal a sequence. See `src/man/man.c`.

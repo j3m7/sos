@@ -63,10 +63,11 @@ has its lines. Their pages are [grep](../man/grep.txt), [head](../man/head.txt),
 written in [`man/`](../man/README.md) and kept on the SD card as `/sys/man/<topic>.txt`. A board
 without them is offered a download: `man install` fetches them from this repository on GitHub over
 HTTPS, matching the firmware's commit, from any shell. Without the network,
-`tools/man-install.sh <host>` copies the bundle over SFTP to `/var/inbox/man.bundle`, and
-`man install --from /var/inbox/man.bundle` on the console installs it. A complete install keeps
-its bundle as `/sys/man.bundle` and removes no page: it counts the pages its bundle no longer has
-(a command removed or renamed), and `man install --clean` on the console lists them and removes
-them after you type `yes`. Your own pages go in `/var/man/<topic>.txt`: `man <topic>` looks there
+`tools/man-install.sh <host>` copies the archive over SFTP to `/var/inbox/man.tgz`, and
+`man install --from /var/inbox/man.tgz` on the console installs it. The archive is checked whole
+before any page is written, so a failed download or a bad archive installs nothing (#991). A
+complete install keeps its archive as `/sys/man.tgz` and removes no page: it counts the pages its
+archive no longer has (a command removed or renamed), and `man install --clean` on the console
+lists them and removes them after you type `yes`. Your own pages go in `/var/man/<topic>.txt`: `man <topic>` looks there
 after `/sys/man`, `man` lists them as local pages, and no install touches them. See
 [man/README.md](../man/README.md) and [man/man.txt](../man/man.txt).

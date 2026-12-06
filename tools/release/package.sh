@@ -12,7 +12,7 @@
 #   sos-TAG-<preset>.uf2/.bin/.elf     the published presets, offline and pico2, unsigned: no
 #                                      image with the Wi-Fi driver is published (THIRD_PARTY.md)
 #   sos-TAG-<preset>.unsealed.elf      the same ELF before any seal, for tools/release/seal.sh
-#   sos-TAG-man.bundle                 man/pages.bundle (`man install --from`)
+#   sos-TAG-man.tar.gz                 man/pages.tar.gz (`man install --from`, #991)
 #   sos-TAG-tz.bundle                  tz/zones.bundle (`time zone install --from`)
 #   sos-TAG-provision.conf.example     provision.conf.example
 #   sos-TAG-licenses.tar.gz            the license texts the images ship with (from the build job:
@@ -70,7 +70,7 @@ for want in LICENSE THIRD_PARTY.md licenses/pico-sdk.txt licenses/lwip.txt licen
 done
 
 # The bundles and the example configuration, as committed.
-cp man/pages.bundle "$out/sos-$tag-man.bundle"
+cp man/pages.tar.gz "$out/sos-$tag-man.tar.gz"
 cp tz/zones.bundle "$out/sos-$tag-tz.bundle"
 cp provision.conf.example "$out/sos-$tag-provision.conf.example"
 

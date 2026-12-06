@@ -97,6 +97,19 @@ void gz_end(gz_t *g) {
     g->window_lent = false;
 }
 
+bool gz_reset(gz_t *g) {
+    if (!g->inited)
+        return false;
+    inflateReset(&g->z);                    // keeps the window (lent or not) and the state
+    g->state = GZ_MAGIC;
+    g->magic_len = 0;
+    g->trailing_zeros = false;
+    g->members = 0;
+    g->in_total = g->out_total = 0;
+    g->error = NULL;
+    return true;
+}
+
 static void take(gz_t *g, const uint8_t **in, size_t *in_len, size_t n) {
     *in += n;
     *in_len -= n;

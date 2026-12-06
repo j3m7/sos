@@ -202,7 +202,7 @@ the memory spots step 0 lists: the heap's total, a fresh boot (`in use`), each S
 Update each figure, or mark it with its date if it isn't re-measured.
 
 If nothing changed, go on to the message. If a figure changed, it goes to `main` in a
-docs-only pull request (the man pages ship in the release's `man.bundle`, so the tag must
+docs-only pull request (the man pages ship in the release's `man.tar.gz`, so the tag must
 contain them), and its merge is the new `$C`:
 
 1. Set `C` to the merge and check its 9 CI checks ("Before you start").

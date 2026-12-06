@@ -67,7 +67,7 @@ pr-ready: ready
   them when it changes a header or the tidy setup. Skipped when no C source changed.
 - **features-fast**, when the branch changes firmware (`src/`, `config/`, CMake files, `lib/`).
   It waits for another run's lock. `just pr-ready --quick` skips it.
-- **man bundle**, when `man/` changed.
+- **man archive**, when `man/` changed.
 - **needs:** a dev-1 run when firmware or flash tooling (`tools/flash.sh`, `tools/board/`, the
   seal and provisioning scripts) changed, with the slot, flash, smoke and release steps; review
   only otherwise. Then the PR text rule (`Fixes #N` only to close an issue, else `Part of #N`).
@@ -696,8 +696,8 @@ compile database exists.
 ## Git hooks
 
 `.githooks/pre-commit` refuses a commit whose generated files are stale: the manual pages
-(`man/pages.bundle` and `docs/commands.md`, built from `man/*.txt` by `tools/man-bundle.sh`; `man
-install` downloads the bundle from GitHub as committed) and the time zone bundle (see "Time zone
+(`man/pages.tar.gz` and `docs/commands.md`, built from `man/*.txt` by `tools/man-bundle.sh`; `man
+install` downloads the archive from GitHub as committed) and the time zone bundle (see "Time zone
 bundle" below). Turn it on once per clone (every worktree of the clone shares the setting):
 
 ```sh
@@ -706,9 +706,9 @@ git config core.hooksPath .githooks
 
 It runs `tools/man-bundle.sh --check` on the staged files, not the working tree, and only when
 the commit touches `man/`, `docs/commands.md` or the two scripts. If it refuses, run
-`tools/man-bundle.sh` and stage `man/pages.bundle` and `docs/commands.md`. After merging a branch
+`tools/man-bundle.sh` and stage `man/pages.tar.gz` and `docs/commands.md`. After merging a branch
 that also changed the pages, regenerate the two files instead of resolving their conflicts by
-hand. `git commit --no-verify` skips the hook. Nothing checks this on GitHub; the host test
+hand (git can't merge the archive: it is binary). `git commit --no-verify` skips the hook. Nothing checks this on GitHub; the host test
 `man-bundle` (`ctest`) runs the same check.
 
 The hook also runs [shellcheck](https://www.shellcheck.net/) on the staged shell scripts when
