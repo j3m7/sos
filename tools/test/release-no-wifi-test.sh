@@ -51,7 +51,8 @@ for p in offline pico2; do
     for ext in bin elf unsealed.elf; do cp "$tmp/plain.img" "$clean/sos-$T-$p.$ext"; done
     uf2 "$clean/sos-$T-$p.uf2" "$tmp/plain.img"
 done
-echo "pages" > "$clean/sos-$T-man.bundle"
+mkdir -p "$tmp/man"; echo "NAME" > "$tmp/man/ls.txt"
+tar -czf "$clean/sos-$T-man.tar.gz" -C "$tmp/man" ls.txt
 mkdir -p "$tmp/tools/src"; echo "/* talks to the cyw43 chip */" > "$tmp/tools/src/pins.c"
 tar -czf "$clean/sos-$T-tools.tar.gz" -C "$tmp" tools
 (cd "$clean" && sha256sum -- * > SHA256SUMS)

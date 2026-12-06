@@ -4,6 +4,8 @@
 #ifndef SOS_MAN_H
 #define SOS_MAN_H
 
+#include <stdint.h>
+
 #include "ff.h"
 
 #include "shell/shell.h"
@@ -17,8 +19,17 @@ void man_command(shell_t *sh, char *args);
 // card.
 void man_tab_topics(shell_t *sh, shell_value_fn fn, void *arg);
 
-// Writes a chunk of the bundle's kept copy (/sys/man.bundle, #979): f_write(). Weak, so a host
-// test can make it fail partway through a bundle.
+// Writes a chunk of the archive's kept copy (/sys/man.tgz, #979): the download, or --from's file
+// as it is read: f_write(). Weak, so a host test can make it fail partway through an archive.
 FRESULT man_kept_write(FIL *f, const void *buf, UINT n, UINT *wrote);
+
+// Reads a chunk of the archive, in both passes: f_read(). Weak, so a host test can make a read
+// fail.
+FRESULT man_src_read(FIL *f, void *buf, UINT n, UINT *got);
+
+// The SHA-256 (32 bytes) a download must have: man/pages.tar.gz at the firmware's own commit,
+// embedded at build time (cmake/bundle_hashes.cmake, #991). Weak, so a host test can serve
+// archives of its own.
+const uint8_t *man_archive_sha256(void);
 
 #endif

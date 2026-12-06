@@ -589,6 +589,10 @@ add_custom_target(sos_version
     BYPRODUCTS ${SOS_VERSION_C}
     COMMENT "Recording the commit hash"
 )
+# The SHA-256 of the archive `man install` downloads, from this commit (#991): generated/
+# sos_bundle_hashes.h.
+include(cmake/bundle_hashes.cmake)
+sos_bundle_hashes(${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/generated)
 add_executable(sos ${SOS_SOURCES}
     ${SOS_VERSION_C}
 )
@@ -636,7 +640,7 @@ target_include_directories(sos PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src             # "subsystem/header.h"
     ${LUA_ROOT}
     ${CMAKE_CURRENT_SOURCE_DIR}/config          # lwipopts.h, user_settings.h
-    ${CMAKE_CURRENT_BINARY_DIR}/generated       # sos_config.h
+    ${CMAKE_CURRENT_BINARY_DIR}/generated       # sos_config.h, sos_bundle_hashes.h
 )
 
 # Core 0 stack: the two 4K scratch banks, SCRATCH_X and SCRATCH_Y (config/ld/*.incl, #787), so

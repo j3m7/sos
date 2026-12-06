@@ -179,7 +179,7 @@ TEST(var_data_is_writable) {
     CHECK(!path_is_protected("/var/mail/_state/work/INBOX.state"));
     CHECK(!path_is_protected("/var/lua/autorun.lua"));
     CHECK(!path_is_protected("/var/lua/lib/json.lua"));
-    CHECK(!path_is_protected("/var/inbox/man.bundle"));
+    CHECK(!path_is_protected("/var/inbox/man.tgz"));
     CHECK(!path_is_protected("/var/tmp/x"));
     CHECK(path_is_protected("/var/conf/mail/work"));        // the accounts are settings
     CHECK(path_is_protected("/var/mail/../conf/mail/work"));
