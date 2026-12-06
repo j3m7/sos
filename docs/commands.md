@@ -24,8 +24,9 @@ pasted past that, the rest isn't taken (the terminal beeps once), and Enter refu
 over 256 bytes; not run'. None of it runs, with or without a terminal. An answer to a question that
 long cancels the question: 'answer over 256 bytes; not used'. Input past the 256 bytes kept while a
 job runs is dropped: when the job ends, 'input over 256 bytes while a job ran; some lost' says so,
-and the line it cut is refused. A line ending in '&' runs in the background instead, its output
-held until it ends ('jobs', 'kill'); Ctrl-Z stops a running job ('bg', 'fg').
+and the line it cut is refused. If the loss came right at a line's end, the next line is refused
+too, even if it arrived whole. A line ending in '&' runs in the background instead, its output held
+until it ends ('jobs', 'kill'); Ctrl-Z stops a running job ('bg', 'fg').
 
 Editing the line (as in bash), on the console and over SSH with a terminal:
 
