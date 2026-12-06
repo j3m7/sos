@@ -10,20 +10,14 @@
 
 #include "hardware/sync.h"
 #include "pico/aon_timer.h"
-#if SOS_HAVE_NET
 #include "pico/cyw43_arch.h"
-#endif
 #include "pico/time.h"
-#if SOS_HAVE_NET
 #include "lwip/apps/sntp.h"
-#endif
 
 #include "core/history.h"
 #include "core/log.h"
 #include "core/settings.h"
-#if SOS_HAVE_NTS
 #include "time/nts.h"
-#endif
 #include "time/rtc.h"
 #include "time/timeconv.h"
 #include "time/timetrust.h"
@@ -65,15 +59,11 @@ static bool by_hand;                    // `time set` since the last accepted sy
 static bool nts_running;
 static sync_reason_t nts_reason;
 static bool nts_cancelled;              // periodic sync turned off while running: ignore result
-#if SOS_HAVE_NTS
 static bool nts_relaxed;                // the running sync is the retry with dates unchecked
-#endif
 static uint64_t nts_started_us;
 static char nts_server_used[CONFIG_NTP_SERVER_MAX + 1];
 static uint64_t retry_at_us;            // boot timer; 0 = no retry delay pending
-#if SOS_HAVE_NTS
 static uint32_t retry_delay_ms;         // nts_done()'s
-#endif
 static uint64_t failed_us;              // boot timer, last failed sync (0 = none since success)
 static char failed_why[128];
 
@@ -92,9 +82,7 @@ static int64_t synced_delay_us;         // round trip of the NTS sample used
 #define SNTP_DELAY_MS 50                // SNTP gives no round trip: take a typical one
 static timeconv_drift_t drift;
 static bool drift_measured;             // a sync since boot filled `drift`
-#if SOS_HAVE_NTS || SOS_HAVE_NET
 static uint32_t last_delay_ms;          // the round trip of the sync before
-#endif
 
 // SNTP, only on `time sync sntp`.
 static bool sntp_running;
@@ -150,7 +138,6 @@ static int64_t floor_now(void) {
     return floor_t;
 }
 
-#if SOS_HAVE_NTS
 // A strict NTS sync verified `t`: the floor moves to it, and a record is written when it moved a
 // day or more past the stored one.
 static void floor_advance(int64_t t) {
@@ -161,7 +148,6 @@ static void floor_advance(int64_t t) {
         && history_nts_floor((uint32_t)t))
         floor_stored = t;
 }
-#endif
 
 // "2026-11-30": the date of t (UTC).
 static void format_date(int64_t t, char *buf, unsigned len) {
@@ -197,7 +183,6 @@ static bool rtc_baseline(history_rec_t *rec) {
     return history_list(history_sector(), HISTORY_KIND_RTC, rec, 1) == 1 && rec->confirmed;
 }
 
-#if SOS_HAVE_NTS || SOS_HAVE_NET
 // A sync to apply: NTS, or SNTP on request (none in an image without either).
 // The RTC's drift since its baseline, read at the second `next` (Unix s) that the RTC is about to
 // be set to; the XOSC's since the sync before, if that was in this uptime.
@@ -285,17 +270,12 @@ static void apply_time(int64_t t_us, time_source_t src) {
     log_msg(SOS_LOG_DAEMON | (rtc_ok ? SOS_LOG_NOTICE : SOS_LOG_WARNING), "%s: %s UTC, %s, rtc %s",
             src == SRC_NTS ? "nts" : "sntp", buf, step, rtc_ok ? "updated" : "not updated");
 }
-#endif
 
 // --- NTS -----------------------------------------------------------------------------------------
 
 // Without NTS (SOS_FEATURE_NTS off) nothing can sync the clock but SNTP on request: the RTC
 // keeps the time (docs/design/build-features.md §3).
 static bool start_nts(sync_reason_t reason) {
-#if !SOS_HAVE_NTS
-    (void)reason;
-    return false;
-#else
     snprintf(nts_server_used, sizeof(nts_server_used), "%s", configured_server());
     if (!nts_sync_start(nts_server_used, false))   // strict first (§3.2)
         return false;                           // busy (e.g. an `nts ke` in progress)
@@ -309,11 +289,9 @@ static bool start_nts(sync_reason_t reason) {
             reason == WHY_PERIODIC ? " (periodic sync)"
             : reason == WHY_RTC_CHECK ? " (checking the RTC)" : "");
     return true;
-#endif
 }
 
 static void nts_done(void) {
-#if SOS_HAVE_NTS
     int64_t offset_us = 0, delay_us = 0;
     const char *err = NULL;
     unsigned flags = 0;
@@ -383,12 +361,9 @@ static void nts_done(void) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
                 "nts: sync with %s failed: %s", nts_server_used, failed_why);
     }
-#endif
 }
 
 // --- SNTP (only on request) ----------------------------------------------------------------------
-
-#if SOS_HAVE_NET
 
 // lwIP SNTP hooks (lwipopts.h); lwIP context.
 void sos_sntp_set_time(unsigned int sec, unsigned int us) {
@@ -457,7 +432,6 @@ static void sntp_done(void) {
     sntp_end();
     apply_time(t_us, SRC_SNTP);
 }
-#endif
 
 // --- public --------------------------------------------------------------------------------------
 
@@ -593,7 +567,7 @@ bool timesync_clock_checked(void) {
     timetrust_clock_t c = {
         .set = source != SRC_NONE,
         .from_rtc = source == SRC_RTC,
-        .have_nts = SOS_HAVE_NTS,
+        .have_nts = true,
         .boot_checked = boot_checked,
         .check_owed = rtc_check,
         .network_possible = network_possible,
@@ -609,7 +583,7 @@ void timesync_network_possible(bool possible) {
 // after timesync_boot()): an RTC time before the floor, or more than the window after it, asks
 // for an NTS sync, retried until one is accepted. A healthy board's RTC is inside the window.
 static void boot_check(void) {
-    if (!SOS_HAVE_NTS || source != SRC_RTC || synced_us)
+    if (source != SRC_RTC || synced_us)
         return;
     unsigned hours = settings()->ntp_sync_hours;
     int64_t fl = floor_now();
@@ -672,14 +646,10 @@ bool timesync_request_nts(void) {
 }
 
 bool timesync_request_sntp(void) {
-#if SOS_HAVE_NET
     if (nts_running || sntp_running || !board_radio_ok())  // no lwIP without the chip (#546)
         return false;
     sntp_begin();
     return true;
-#else
-    return false;                               // no network to ask
-#endif
 }
 
 int64_t timesync_floor(void) {
@@ -733,10 +703,8 @@ void timesync_poll(void) {
             nts_cancelled = true;
         nts_done();
     }
-#if SOS_HAVE_NET
     if (sntp_running)
         sntp_done();
-#endif
 }
 
 static void print_duration(shell_t *sh, uint64_t us) {
@@ -880,7 +848,6 @@ void timesync_status(shell_t *sh) {
         }
         shell_printf(sh, "\n");
     }
-#if SOS_HAVE_NTS
     shell_printf(sh, "server: %s (NTS)%s\n", configured_server(),
                  settings()->ntp_server[0] ? "" : ", build default");
 
@@ -896,5 +863,4 @@ void timesync_status(shell_t *sh) {
         }
         shell_printf(sh, "\n");
     }
-#endif
 }

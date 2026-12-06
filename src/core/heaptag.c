@@ -22,11 +22,7 @@ static struct {
 static const char *const names[HEAP_TAGS] = {
     // wolfSSL's and wolfCrypt's allocations (core/cryptoheap.c) are SSH's and TLS's in a build
     // with them; without both, only the core's own crypto is left (build-features.md §4.2).
-#if SOS_HAVE_SSH || SOS_HAVE_TLS
     [HEAP_NET] = "ssh/tls",
-#else
-    [HEAP_NET] = "crypto",
-#endif
     [HEAP_LUA] = "lua",
 #if SOS_HAVE_EDITOR || SOS_HAVE_PAGER
     [HEAP_EDIT] = "editor",
@@ -51,10 +47,10 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_LUA] = SOS_HAVE_LUA,
     [HEAP_EDIT] = true,
     [HEAP_FILES] = true,
-    [HEAP_HTTP] = SOS_HAVE_HTTP,
-    [HEAP_TIME] = SOS_HAVE_NTS,
-    [HEAP_PING] = SOS_HAVE_NET,
-    [HEAP_WIFI] = SOS_HAVE_NET,
+    [HEAP_HTTP] = true,
+    [HEAP_TIME] = true,
+    [HEAP_PING] = true,
+    [HEAP_WIFI] = true,
     [HEAP_HEALTH] = true,
     [HEAP_ZLIB] = SOS_HAVE_ARCHIVE,
     [HEAP_SHELL] = true,                // the console's held command too (shell/console_hold.h)

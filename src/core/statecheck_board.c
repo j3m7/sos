@@ -41,9 +41,7 @@
 #include "core/rootsource.h"
 #include "core/settings.h"
 #include "files/card_check.h"
-#if SOS_HAVE_SSH
 #include "ssh/hostkey_check.h"
-#endif
 
 _Static_assert(STATECHECK_CRIT1_ROW == OTP_DATA_CRIT1_ROW &&
                STATECHECK_CRIT1_ROW + STATECHECK_CRIT1_COPIES - 1 == OTP_DATA_CRIT1_R7_ROW &&
@@ -300,9 +298,7 @@ void statecheck_board_dump(health_print_fn print, void *arg) {
     static const char *const retired[] = {"erased", "zeroed", "HOLDS DATA"};
     dump(print, arg, "keys: retired page 1 (old SD device key, #409): %s",
          retired[keysector_retired_state()]);
-#if SOS_HAVE_SSH
     hostkey_check_dump(print, arg);
-#endif
     card_check_dump(print, arg);
 }
 #endif

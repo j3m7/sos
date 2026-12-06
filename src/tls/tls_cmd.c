@@ -28,9 +28,7 @@ void tls_command(shell_t *sh, char *args) {
 #define W(name) {name, NULL, 0}
 const shell_word_t tls_words[] = {
     {"roots", (const shell_word_t[]){{"approve", NULL, SHELL_ADMIN}, {"forget", NULL, SHELL_ADMIN},
-#if SOS_HAVE_HTTP
                                      {"add", NULL, SHELL_ADMIN},
-#endif
                                      END}, 0},
     END};
 #undef W
