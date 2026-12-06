@@ -111,7 +111,10 @@ USB bus while you load or flash.**
 
    Expect the banner `PARK IMAGE, in flash`, a pass with `info: flash write test not run`, and
    `RESULT: PASS`. From then on the board starts hwcheck_park at every power-up and may stay
-   plugged in. `run.py --flash` runs its flash write test (1 MB to 16 MB, the image kept).
+   plugged in. `run.py --flash` runs its flash write test (1 MB to 16 MB, the image kept). Run
+   `--flash` only on a board whose RAM-only pass (step 3) found all 16 MB with no aliasing: on a
+   smaller part that wraps, that test's erases and markers would land on the first MB and
+   destroy the park image, leaving the board in BOOTSEL.
 
 To run the full 16 MB test again later, go back to step 2 with the board in BOOTSEL
 (`picotool reboot -u -f --ser <serial>`, one BOOTSEL device on the bus), and park it again after.
