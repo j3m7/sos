@@ -5,9 +5,9 @@
 # The license texts an image built from a release must ship with: SOS's LICENSE and
 # THIRD_PARTY.md, and the license of each library an image links (BSD, MIT, Apache-2.0, zlib and
 # FatFs's terms ask for their notice to go with a binary; wolfSSL's GPL with the source offer).
-# Not the Wi-Fi driver's: a release publishes no image, and the driver's terms are THIRD_PARTY.md's
-# subject (docs/design/build-targets.md §6). Published with every release, for anyone who builds
-# and passes an image on. Run with the SDK the release builds with (.github/workflows/release.yml,
+# The Wi-Fi driver's two licenses are among them: every target with networking links it, and a
+# license text is not the driver (a release publishes no image, docs/design/build-targets.md §6).
+# Published with every release, for anyone who builds and passes an image on. Run with the SDK the release builds with (.github/workflows/release.yml,
 # the deps job), like tools/release/deps.sh: the Pico SDK at $PICO_SDK_PATH, the submodules in lib/ unless
 # WOLFSSL_ROOT, WOLFSSH_ROOT, SDCARD_ROOT, LUA_ROOT or ZLIB_ROOT name other trees, and the C
 # library's license at $NEWLIB_LICENSE (default: the Arch package's, as in the release
@@ -54,6 +54,8 @@ cp LICENSE THIRD_PARTY.md "$dir/"
 take "$sdk/LICENSE.TXT" pico-sdk                    # also covers the copied pico-examples files
 take "$sdk/lib/lwip/COPYING" lwip
 take "$sdk/lib/tinyusb/LICENSE" tinyusb
+take "$sdk/lib/cyw43-driver/LICENSE" cyw43-driver                # non-commercial use only
+take "$sdk/lib/cyw43-driver/LICENSE.RP" cyw43-driver-raspberry-pi  # with Raspberry Pi chips only
 # header <file> <name>: a source file's leading comment (its notice), up to its first code line.
 header() {
     [[ -s $1 ]] || { echo "licenses: no $1" >&2; exit 1; }
@@ -79,7 +81,10 @@ sed -n '/^\* Copyright (C) [0-9-]* Lua\.org/,/^\*\//p' "$lua/lua.h" > "$dir/lice
 grep -q 'Permission is hereby granted' "$dir/licenses/lua.txt" ||
     { echo "licenses: no license text at the end of $lua/lua.h" >&2; exit 1; }
 
+# The same bytes from the same texts: fixed modes, owner, order and times, and no gzip time.
+find "$work/$name" -type d -exec chmod 755 {} + && find "$work/$name" -type f -exec chmod 644 {} +
 mkdir -p "$out"
-tar -czf "$out/$name.tar.gz" -C "$work" "$name"
+tar -c --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$work" "$name" |
+    gzip -n -9 > "$out/$name.tar.gz"
 echo "licenses: $out/$name.tar.gz:"
 tar -tzf "$out/$name.tar.gz" | sed 's/^/  /'

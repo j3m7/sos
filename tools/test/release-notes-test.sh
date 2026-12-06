@@ -28,7 +28,7 @@ repo=$tmp/repo
 mkdir -p "$repo/tools/release" "$repo/keys" "$repo/src/core"
 cp "$root/tools/release/notes.sh" "$repo/tools/release/"
 cp "$root/keys/release-signing.pub" "$repo/keys/"
-printf '| Library | Version | Commit |\n|---|---|---|\n| Pico SDK | 2.3.1 | 0123456789ab |\n' >"$tmp/deps.md"
+printf '| Library | Version | Commit |\n|---|---|---|\n| Pico SDK | 2.3.1 | 0123456789abcdef0123456789abcdef01234567 |\n' >"$tmp/deps.md"
 q git init -q "$repo"
 # shellcheck disable=SC2329 # called through q
 g() { git -C "$repo" "$@"; }
@@ -79,7 +79,7 @@ facts "a patch release, same schema" v0.2.1 "$(writes 13)" "$(same v0.2.0)"
 # SDK's commit from the dependency table, and refuse a table without it.
 notes=$("$repo/tools/release/notes.sh" v0.2.1 v0.2.1 "$tmp/deps.md" 2>&1)
 # shellcheck disable=SC2016 # backquotes as the notes print them
-for want in '**No firmware image.**' 'git -C pico-sdk checkout -q 0123456789ab' \
+for want in '**No firmware image.**' 'git -C pico-sdk checkout -q 0123456789abcdef0123456789abcdef01234567' \
             'tools/release/build.sh release v0.2.1 dist --describe v0.2.1' \
             'tools/release/build.sh pico2 v0.2.1 dist --describe v0.2.1' '`sos-v0.2.1-source.tar.gz`'; do
     if ! grep -qF -- "$want" <<<"$notes"; then

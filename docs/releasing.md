@@ -132,8 +132,8 @@ never the publish job. So `v0.1.0-rc.1` is the first time the attestation and
 tools/release/build.sh release-dev "$V" dist
 ```
 
-You should see `build: release-dev: SOS-COMMIT=<first 12 digits of $C>`, then three files,
-`dist/sos-$V-release-dev-INSECURE.{bin,elf,uf2}`. This is the release preset, with Wi-Fi, signed
+You should see `build: release-dev: SOS-COMMIT=<first 12 digits of $C>`, then four files,
+`dist/sos-$V-release-dev-INSECURE.{bin,elf,uf2,unsealed.elf}`. This is the release preset, with Wi-Fi, signed
 with the public development key that dev-1 trusts: the image you test (a release publishes no
 image: [building.md](building.md#release-images-and-wi-fi)). Keep `dist/` local: never upload it
 anywhere. `SOS-VERSION` is still the bare commit or the previous tag: the tag doesn't exist yet.
@@ -313,7 +313,10 @@ or move a pushed tag yourself.
 
 Never "Re-run" a release run of an older tag, or `gh workflow run release.yml --ref` one: the
 workflow comes from that ref, and the v0.1.0-rc.1 tag's builds the Wi-Fi and dev-key-signed
-images again, into workflow artifacts any signed-in user can download.
+images again, into workflow artifacts any signed-in user can download. Any ref from before #1060
+(an older tag, a branch whose pull request still carries the old `release.yml`, a
+workflow_dispatch on one) still uploads its `image-offline` and `image-pico2` artifacts, kept 7
+days: images without the Wi-Fi driver, as the old rule published, but images all the same.
 
 ## 9. Check what was published
 

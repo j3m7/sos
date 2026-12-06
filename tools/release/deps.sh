@@ -32,7 +32,8 @@ define() {
     [[ -n $v ]] || { echo "deps: no $2 in $1" >&2; exit 1; }
     echo "$v"
 }
-# commit <dir>: the commit a tree is checked out at, 12 digits. Exits 1 if the tree has changes:
+# commit <dir>: the commit a tree is checked out at, all 40 digits (the release notes pin the
+# Pico SDK with it). Exits 1 if the tree has changes:
 # the table names commits, and a changed tree is not one.
 # Each tree must be a checkout of its own: a plain copy would give the enclosing repository's
 # commit (git walks up to it).
@@ -46,7 +47,7 @@ commit() {
     fi
     # Stat everything again, so that a file marked assume-unchanged is compared too.
     git -C "$1" update-index -q --really-refresh >/dev/null 2>&1 || true
-    c=$(git -C "$1" describe --always --dirty --abbrev=12 --exclude='*' 2>/dev/null) ||
+    c=$(git -C "$1" describe --always --dirty --abbrev=40 --exclude='*' 2>/dev/null) ||
         { echo "deps: $1 is not a git checkout" >&2; exit 1; }
     [[ $c != *-dirty ]] || { echo "deps: $1 has changes from commit ${c%-dirty}" >&2; exit 1; }
     echo "$c"

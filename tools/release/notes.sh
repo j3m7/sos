@@ -48,7 +48,7 @@ fpr=$(ssh-keygen -lf keys/release-signing.pub | awk '{print $2}')
 sdk_row=$(grep -m1 '^| Pico SDK |' "$deps" || true)
 sdk_v=$(awk -F' *[|] *' '{print $3}' <<<"$sdk_row")
 sdk_c=$(awk -F' *[|] *' '{print $4}' <<<"$sdk_row")
-[[ $sdk_v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $sdk_c =~ ^[0-9a-f]{12,40}$ ]] ||
+[[ $sdk_v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $sdk_c =~ ^[0-9a-f]{40}$ ]] ||
     { echo "notes: no Pico SDK version and commit in $deps" >&2; exit 1; }
 
 # schema <rev>: the config schema the firmware at <rev> writes (src/core/config.h, the normal
@@ -105,9 +105,12 @@ echo "(THIRD_PARTY.md). Build the image"
 echo "for your board from this tag, as below."
 echo
 echo "- \`sos-$tag-source.tar.gz\`: this tag's source with the libraries it takes as submodules, at"
-echo "  their commits. Not the Pico SDK: clone it as below."
+echo "  their commits. Not the Pico SDK: clone it as below. It has no \`.git\`: an image built from it"
+echo "  says its version is \`unknown\`, and \`tools/release/build.sh\` refuses it. Build from a clone"
+echo "  of the tag."
 echo "- \`sos-$tag-licenses.tar.gz\`: SOS's license, THIRD_PARTY.md and the license of each library an"
-echo "  image built from this tag links. Keep them with any image you pass on."
+echo "  image built from this tag links, the Wi-Fi driver's two among them. Keep them with any image"
+echo "  you pass on."
 echo "- \`sos-$tag-man.tar.gz\`, \`sos-$tag-tz.bundle.gz\`: \`man install --from\`, \`time zone install --from\`."
 echo "- \`sos-$tag-provision.conf.example\`: the board settings file \`tools/provision.sh\` reads."
 echo

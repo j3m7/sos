@@ -152,7 +152,106 @@ tar -czf "$rel/sos-$T-man.tar.gz" -C "$tmp/m" tests
 inside 1 "an allowed path outside the source archive is refused" docs/ok.txt "$tmp/plain"
 tar -czf "$rel/sos-$T-man.tar.gz" -C "$tmp/man" ls.txt
 
+# Archives and compressed files found by their magic numbers, under any name, the top included
+# (#1060 review).
+raw=$tmp/raw.img
+{ head -c 100 /dev/zero; printf '\xd3\xde\xff\xff'; head -c 300 /dev/zero; } > "$raw"
+top() {                                 # top <description> <file name> <maker of its bytes...>
+    rm -rf "$tmp/c"; mkdir -p "$tmp/c"; "${@:3}" > "$tmp/c/$2"
+    expect 1 "$1" "$tmp/c"
+}
+top "a gzipped raw image named build-release.log is refused" build-release.log gzip -c "$raw"
+mkdir -p "$tmp/tt/d"; cp "$tmp/img.uf2" "$tmp/tt/d/fw.dat"; tar -cf "$tmp/tt.tar" -C "$tmp/tt" d
+top "a gzipped tar holding a UF2, named build-release.log, is refused" build-release.log \
+    gzip -c "$tmp/tt.tar"
+top "data.gz holding a tar holding a UF2 is refused" data.gz gzip -c "$tmp/tt.tar"
+top "a tar named build-release.log holding a UF2 is refused" build-release.log cat "$tmp/tt.tar"
+# Only opening the tar finds this one: a gzipped raw image, as a member of a plain tar.
+mkdir -p "$tmp/tg/d"; gzip -c "$raw" > "$tmp/tg/d/fw.dat"; tar -cf "$tmp/tg.tar" -C "$tmp/tg" d
+top "a tar named build-release.log holding a gzipped raw image is refused" build-release.log \
+    cat "$tmp/tg.tar"
+python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED); z.writestr("sos.elf", b"\x7fELF" + bytes(500)); z.close()' "$tmp/images.zip"
+top "a deflated zip holding an ELF is refused" images.zip cat "$tmp/images.zip"
+top "the same zip named build-release.log is refused" build-release.log cat "$tmp/images.zip"
+top "an image in xz named sos.txz is refused" sos.txz xz -c "$raw"
+top "an xz file named notes.txt is refused" notes.txt xz -c "$raw"
+top "a zstd file is refused (by its magic)" notes.txt printf '\x28\xb5\x2f\xfdxxxx'
+top "a bzip2 file is refused (by its magic)" notes.txt printf 'BZh91AY&SY'
+top "a 7z file is refused (by its magic)" notes.txt printf '7z\xbc\xaf\x27\x1cxxxx'
+mkdir -p "$tmp/tb/d"; cp "$raw" "$tmp/tb/d/x.bin"; tar -czf "$tmp/tb.tgz" -C "$tmp/tb" d
+inside 1 "a raw image named .bin in a .tgz in the source archive is refused" tests/data/x.tgz "$tmp/tb.tgz"
+cp "$tmp/tb.tgz" "$tmp/tb.dat"
+inside 1 "the same .tgz under another name in the source archive is refused" tests/data/x.dat "$tmp/tb.dat"
+
+# A tar is read to its end: a corrupt header that tarfile stops at, and GNU tar skips, with an
+# image behind it (#1060 review).
+mkdir -p "$tmp/ff"; echo "hello" > "$tmp/ff/a.txt"; cp "$tmp/img.uf2" "$tmp/ff/sos.uf2"
+tar -cf "$tmp/ff1.tar" -C "$tmp/ff" a.txt; tar -cf "$tmp/ff2.tar" -C "$tmp/ff" sos.uf2
+python3 - "$tmp/ff1.tar" "$tmp/ff2.tar" "$tmp/ff.tar" <<'PY'
+import sys
+a, b = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+first = a[:1024]                                    # a.txt's header and its one data block
+open(sys.argv[3], "wb").write(first + b"\xff" * 512 + b)
+PY
+if ! grep -q 'sos\.uf2' <<<"$(tar -tvf "$tmp/ff.tar" 2>/dev/null || true)"; then
+    echo "FAIL: the test's corrupt tar doesn't hide sos.uf2 from tarfile the way it should"
+    failed=$((failed + 1))
+fi
+top "a tar.gz with a 0xFF block before sos.uf2 is refused" build.tar.gz gzip -c "$tmp/ff.tar"
+inside 1 "the same tar in the source archive is refused" tests/data/x.tar "$tmp/ff.tar"
+head -c 1024 "$tmp/ff1.tar" > "$tmp/junkend.tar"; printf 'junk' >> "$tmp/junkend.tar"
+top "a tar with anything but zeros past its last member is refused" x.tar cat "$tmp/junkend.tar"
+
+# Intel HEX by content, and ELF and UF2 magic anywhere in a file (#1060 review).
+printf ':020000041000EA\n:10000000D3DEFFFF4201011000000000000000000A\n:00000001FF\n' > "$tmp/fw.hex"
+top "Intel HEX named .txt is refused" fw.txt cat "$tmp/fw.hex"
+mkdir -p "$tmp/th"; cp "$tmp/fw.hex" "$tmp/th/fw.dat"; tar -cf "$tmp/th.tar" -C "$tmp/th" fw.dat
+inside 1 "Intel HEX in a tar under any name is refused" tests/data/th.tar "$tmp/th.tar"
+printf ':notes for later\nnothing else\n' > "$tmp/colon.txt"
+rm -rf "$tmp/c"; mkdir -p "$tmp/c"; cp "$tmp/colon.txt" "$tmp/c/notes.txt"
+expect 0 "a text file starting with a colon passes" "$tmp/c"
+top "an ELF's magic past the start of a log is refused" build-release.log \
+    sh -c "head -c 100 /dev/zero | tr '\0' x; printf '\177ELF'; head -c 100 /dev/zero"
+top "a UF2 after a log's text is refused" build-release.log \
+    sh -c "echo 'build: ok'; cat '$tmp/img.uf2'"
+
+# An allowed path only up to its size: an image put there later still fails (#1060 review).
+{ printf '\xd3\xde\xff\xff'; head -c 5000 /dev/zero; } > "$tmp/bigseed"
+inside 1 "the bootkey seed's path holding 5 KB is refused" tests/fuzz/corpus/bootkey/seed-sealed "$tmp/bigseed"
+
+# The build job's step that keeps only the log (release.yml, id logs), run as the workflow runs
+# it: the images deleted, the log checked, nothing to check when the build wrote nothing.
+step=$tmp/logs-step.sh
+python3 - "$root/.github/workflows/release.yml" "$step" <<'PY'
+import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+run = next(s["run"] for s in jobs["build"]["steps"] if s.get("id") == "logs")
+open(sys.argv[2], "w").write(run)
+PY
+logstep() {                             # logstep <want> <description>: in $tmp/job, its dist/
+    local got
+    ln -sfn "$root/tools" "$tmp/job/tools"
+    (cd "$tmp/job" && bash -eo pipefail "$step") >"$tmp/out" 2>&1
+    got=$?
+    if [[ $got == "$1" ]]; then echo "ok: $2"
+    else echo "FAIL: $2: exit $got, want $1"; sed 's/^/  /' "$tmp/out"; failed=$((failed + 1)); fi
+}
+rm -rf "$tmp/job"; mkdir -p "$tmp/job/dist"
+cp "$tmp/img.uf2" "$tmp/job/dist/sos-$T-release.uf2"; cp "$raw" "$tmp/job/dist/sos-$T-release.bin"
+echo "build: ok" > "$tmp/job/dist/build-release.log"
+logstep 0 "the build step keeps only the log"
+left=$(find "$tmp/job/dist" -type f -printf '%f ')
+if [[ $left != "build-release.log " ]]; then
+    echo "FAIL: the build step left $left"
+    failed=$((failed + 1))
+fi
+rm -rf "$tmp/job"; mkdir -p "$tmp/job"
+logstep 0 "the build step with no dist/ at all has nothing to check"
+rm -rf "$tmp/job"; mkdir -p "$tmp/job/dist"; gzip -c "$raw" > "$tmp/job/dist/build-release.log"
+logstep 1 "the build step refuses a log that is a gzipped image"
+
 # Release names (--release): package.sh's, one tag.
+rm -f "$rel/$S.tar.gz"; source_tar "$src"; (cd "$rel" && sha256sum -- sos-* > SHA256SUMS)
 for n in sos-$T-tools.tar.gz sos-$T-images.zip notes.md sos-$T-offline.txt sos-v0.1-source.tar.gz; do
     cp "$tmp/plain" "$rel/$n"
     expect 1 "a release file named $n is refused" --release "$rel"

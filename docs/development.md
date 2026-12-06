@@ -916,10 +916,11 @@ docs/releasing.md has the whole process). It runs in five jobs:
    the Pico SDK).
 4. **package:** `tools/release/package.sh` adds the man and time zone bundles,
    `provision.conf.example` and `SHA256SUMS` to the deps job's files, then refuses the lot if
-   `tools/release/no-image-check.py --release` finds an image (by name, or by content: ELF, UF2
-   or an RP2350 image's block marker, in archives and nested ones too, but for an exact list of
-   test files in the source), the Wi-Fi blob, `local.cmake`, or a file whose name isn't one
-   package.sh makes. `tools/release/notes.sh` writes the curated notes: the tag's message, the
+   `tools/release/no-image-check.py --release` finds an image (by name, or by content: an ELF's
+   or UF2's magic anywhere, an RP2350 image's block marker, Intel HEX; gzip and tar opened by
+   their magic and nested ones too, a tar read to its end, other compressed formats refused; but
+   for an exact list of test files in the source, each up to a size), the Wi-Fi blob,
+   `local.cmake`, or a file whose name isn't one package.sh makes. `tools/release/notes.sh` writes the curated notes: the tag's message, the
    config schema against the previous release's, how to build each target (with the Pico SDK's
    commit), and the dependency table. Every job runs `no-image-check.py` on what it uploads as
    an artifact, before uploading.

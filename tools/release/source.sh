@@ -42,7 +42,7 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-git archive --format=tar --prefix="$name/" -o "$work/all.tar" HEAD
+git -c tar.umask=0022 archive --format=tar --prefix="$name/" -o "$work/all.tar" HEAD
 
 for s in "${subs[@]}"; do
     var=${override[$s]}
@@ -65,7 +65,7 @@ for s in "${subs[@]}"; do
         echo "source: $dir has changes from ${pin:0:12}" >&2
         exit 1
     fi
-    git -C "$dir" archive --format=tar --prefix="$name/lib/$s/" -o "$work/$s.tar" "$pin"
+    git -C "$dir" -c tar.umask=0022 archive --format=tar --prefix="$name/lib/$s/" -o "$work/$s.tar" "$pin"
     tar -Af "$work/all.tar" "$work/$s.tar"
 done
 

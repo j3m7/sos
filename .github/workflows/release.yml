@@ -148,7 +148,7 @@ jobs:
         run: |
           mkdir -p dist
           find dist -type f ! -name 'build-*.log' -print -delete
-          find dist -type f | grep -q . || exit 0
+          compgen -G 'dist/build-*.log' >/dev/null || exit 0
           tools/release/no-image-check.py dist
       - name: build log
         if: always() && steps.logs.outcome == 'success'

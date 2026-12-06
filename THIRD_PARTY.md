@@ -245,7 +245,7 @@ reported upstream unless an item says so.
 | newlib (the toolchain's C library, `arm-none-eabi-newlib`) | the compiler's | BSD-style, several (`COPYING.NEWLIB`) |
 | cyw43-driver (via Pico SDK) | `pico-sdk/lib/cyw43-driver` | Restricted, see below |
 
-A release ships these texts as `sos-<tag>-licenses.tar.gz` (`tools/release/licenses.sh`): this file, SOS's `LICENSE`, and the license of each component above but the cyw43-driver's, for anyone who builds an image from the tag and passes it on. The list follows what the `release` preset's image links (its link map, checked 2026-12-06; the other presets link less): the rest of the SDK it links is BSD-3-Clause (the SDK's `LICENSE.TXT`), lwIP or TinyUSB.
+A release ships these texts as `sos-<tag>-licenses.tar.gz` (`tools/release/licenses.sh`): this file, SOS's `LICENSE`, and the license of each component above, for anyone who builds an image from the tag and passes it on. The cyw43-driver's two licenses (`LICENSE`, `LICENSE.RP`) are among them since #1060: a license text is not the driver, and every target with networking links it. The list follows what the `release` preset's image links (its link map, checked 2026-12-06; the other presets link less): the rest of the SDK it links is BSD-3-Clause (the SDK's `LICENSE.TXT`), lwIP or TinyUSB.
 
 ### cyw43-driver: no images in releases
 
