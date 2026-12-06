@@ -152,10 +152,11 @@ static void start_build(DIR *dp) {
     if (dirtable_marked(fs->id, dp->obj.sclust)) return;
     // The scan is followed even if no build began: a build that waited for room learns from the
     // scan's progress whether the directory is large (dirtable_build_progress()).
-    dirtable_build_begin(fs->id, dp->obj.sclust, entries_of(dp));
+    bool began = dirtable_build_begin(fs->id, dp->obj.sclust, entries_of(dp));
     build_dp = dp;
     build_hi = 0;
     build_end = NO_END;
+    if (began) dirtable_build_cluster(0, dp->obj.sclust);
 }
 
 // Reads the set the table says is at pos, as the scan would read it (§4.2 step 3). False: it
@@ -282,6 +283,51 @@ FRESULT dirtable_ff_scan_end(DIR *dp, FRESULT res, WORD hash) {
     FRESULT back = ffx_dir_sdi(dp, blk);
     if (back == FR_OK) back = ffx_dir_read_file(dp);
     return back;
+}
+
+// ---------------------------------------------------------------- hook 9: the cluster map
+
+_Static_assert(FF_MIN_SS == FF_MAX_SS, "a fixed sector size: clusters are csize * FF_MAX_SS");
+
+static DWORD cluster_bytes(const FATFS *fs) {
+    return (DWORD)fs->csize * FF_MAX_SS;
+}
+
+void dirtable_ff_seek(DIR *dp, DWORD *clst, DWORD *ofs, DWORD csz) {
+    FATFS *fs = dp->obj.fs;
+    DWORD scl = dp->obj.sclust;
+    // Root (no table), a contiguous directory (its walk reads no FAT), or nothing to skip.
+    if (*ofs < csz || scl == 0 || *clst != scl || dp->obj.stat == 2 || !active(fs)) return;
+    uint32_t idx = *ofs / csz, at = 0, c = 0;
+    if (!dirtable_cluster(fs->id, scl, idx, &at, &c)) return;
+    if (at == 0 || at > idx || c < 2 || c >= fs->n_fatent) return;     // checked in every build
+#ifdef SOS_DIRTABLE_VERIFY
+    if (!verify_off) {
+        DWORD w = scl;
+        for (uint32_t i = 0; i < at && w >= 2 && w < fs->n_fatent; i++)
+            w = ffx_get_fat(&dp->obj, w);
+        if (w == 0xFFFFFFFF) return;            // a disk error: FatFs's own walk meets it
+        st.verified++;
+        if (w != c) {
+            check_failed("cluster map", fs);
+            return;
+        }
+    }
+#endif
+    st.seeks++;
+    *clst = c;
+    *ofs -= at * csz;
+}
+
+void dirtable_ff_cluster(const DIR *dp, DWORD ofs) {
+    if (dp != build_dp || !dirtable_building()) return;
+    dirtable_build_cluster(ofs / cluster_bytes(dp->obj.fs), dp->clust);
+}
+
+void dirtable_ff_grew(const DIR *dp, DWORD ofs, DWORD clst) {
+    FATFS *fs = dp->obj.fs;
+    if (!active(fs) || dp->obj.sclust == 0) return;
+    dirtable_grew(fs->id, dp->obj.sclust, ofs / cluster_bytes(fs), clst);
 }
 
 // ---------------------------------------------------------------- hook 3: allocation

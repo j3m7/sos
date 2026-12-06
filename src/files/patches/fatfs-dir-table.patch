@@ -13,8 +13,10 @@ calls it, at the points of the design's table:
 - hook 7, mount_volume(), f_mount(), f_mkfs(): every table and mark dropped;
 - hook 8, LEAVE_FF: the end of every call, and "this call wrote" from put_fat(),
   change_bitmap(), dir_clear() and store_xdir();
+- hook 9, dir_sdi(): jump to a cluster by the table's cluster map (§4.7); dir_next(): a build's
+  scan enters a cluster, or a stretch adds one;
 
-and exports five of ff.c's static functions to dirtable_ff.c (ffx_*). After a FatFs update, make
+and exports six of ff.c's static functions to dirtable_ff.c (ffx_*). After a FatFs update, make
 the patch again and run tests/test_dirtable_diff.c, which compares FatFs with and without the
 tables. The file's lines end in CR LF, so the patch's do too.
 
@@ -70,7 +72,30 @@ tables. The file's lines end in CR LF, so the patch's do too.
  	if (sync_window(fs) != FR_OK) return FR_DISK_ERR;	/* Flush disk access window */
  	sect = clst2sect(fs, clst);		/* Top of the cluster */
  	fs->winsect = sect;				/* Set window to top of the cluster */
-@@ -1814,12 +1827,23 @@
+@@ -1720,6 +1733,7 @@
+ 
+ 	} else {			/* Dynamic table (sub-directory or root-directory on the FAT32/exFAT volume) */
+ 		csz = (DWORD)fs->csize * SS(fs);	/* Bytes per cluster */
++		SOS_DT(dirtable_ff_seek(dp, &clst, &ofs, csz));	/* SOS: hook 9, jump by the cluster map */
+ 		while (ofs >= csz) {				/* Follow cluster chain */
+ 			clst = get_fat(&dp->obj, clst);				/* Get next cluster */
+ 			if (clst == 0xFFFFFFFF) return FR_DISK_ERR;	/* Disk error */
+@@ -1780,12 +1794,14 @@
+ 					if (clst == 0xFFFFFFFF) return FR_DISK_ERR;	/* Disk error */
+ 					if (dir_clear(fs, clst) != FR_OK) return FR_DISK_ERR;	/* Clean up the stretched table */
+ 					if (FF_FS_EXFAT) dp->obj.stat |= 4;			/* exFAT: The directory has been stretched */
++					SOS_DT(dirtable_ff_grew(dp, ofs, clst));	/* SOS: hook 9, the map gains the cluster */
+ #else
+ 					if (!stretch) dp->sect = 0;					/* (this line is to suppress compiler warning) */
+ 					dp->sect = 0; return FR_NO_FILE;			/* Report EOT */
+ #endif
+ 				}
+ 				dp->clust = clst;		/* Initialize data for new cluster */
++				SOS_DT(dirtable_ff_cluster(dp, ofs));	/* SOS: hook 9, a build's scan enters a cluster */
+ 				dp->sect = clst2sect(fs, clst);
+ 			}
+ 		}
+@@ -1814,12 +1830,23 @@
  	FATFS *fs = dp->obj.fs;
  
  
@@ -94,7 +119,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  #if FF_FS_EXFAT
  			if ((fs->fs_type == FS_EXFAT) ? (int)((dp->dir[XDIR_Type] & 0x80) == 0) : (int)(dp->dir[DIR_Name] == DDEM || dp->dir[DIR_Name] == 0)) {	/* Is the entry free? */
  #else
-@@ -2234,6 +2258,8 @@
+@@ -2234,6 +2261,8 @@
  	UINT nent;
  	BYTE *dirb = dp->obj.fs->dirbuf;	/* Pointer to the directory entry block 85+C0+C1s */
  
@@ -103,7 +128,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  	/* Create set sum */
  	st_word(dirb + XDIR_SetSum, xdir_sum(dirb));
  	nent = dirb[XDIR_NumSec] + 1;
-@@ -2320,6 +2346,7 @@
+@@ -2320,6 +2349,7 @@
  		res = move_window(fs, dp->sect);
  		if (res != FR_OK) break;
  		b = dp->dir[DIR_Name];	/* Test for the entry type */
@@ -111,7 +136,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  		if (b == 0) {
  			res = FR_NO_FILE; break; /* Reached to end of the directory */
  		}
-@@ -2401,7 +2428,11 @@
+@@ -2401,7 +2431,11 @@
  		UINT di, ni;
  		WORD hash = xname_sum(fs->lfnbuf);		/* Hash value of the name to find */
  
@@ -123,7 +148,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  #if FF_MAX_LFN < 255
  			if (fs->dirbuf[XDIR_NumName] > FF_MAX_LFN) continue;		/* Skip comparison if inaccessible object name */
  #endif
-@@ -2412,6 +2443,9 @@
+@@ -2412,6 +2446,9 @@
  			}
  			if (nc == 0 && !fs->lfnbuf[ni]) break;	/* Name matched? */
  		}
@@ -133,7 +158,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  		return res;
  	}
  #endif
-@@ -2458,6 +2492,15 @@
+@@ -2458,6 +2495,16 @@
  
  
  
@@ -143,13 +168,14 @@ tables. The file's lines end in CR LF, so the patch's do too.
 +FRESULT ffx_dir_read_file (DIR* dp) { return DIR_READ_FILE(dp); }
 +FRESULT ffx_move_window (FATFS* fs, LBA_t sect) { return move_window(fs, sect); }
 +WORD ffx_xname_sum (const WCHAR* name) { return xname_sum(name); }
++DWORD ffx_get_fat (FFOBJID* obj, DWORD clst) { return get_fat(obj, clst); }
 +#endif
 +
 +
  #if !FF_FS_READONLY
  /*-----------------------------------------------------------------------*/
  /* Register an object to the directory                                   */
-@@ -2505,6 +2548,7 @@
+@@ -2505,6 +2552,7 @@
  		}
  
  		create_xdir(fs->dirbuf, fs->lfnbuf);	/* Create on-memory directory block to be written later */
@@ -157,7 +183,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  		return FR_OK;
  	}
  #endif
-@@ -2593,6 +2637,7 @@
+@@ -2593,6 +2641,7 @@
  			res = dir_next(dp, 0);	/* Next entry */
  		} while (res == FR_OK);
  		if (res == FR_NO_FILE) res = FR_INT_ERR;
@@ -165,7 +191,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  	}
  #else			/* Non LFN configuration */
  
-@@ -3426,6 +3471,7 @@
+@@ -3426,6 +3475,7 @@
  	/* Following code attempts to mount the volume. (find an FAT volume, analyze the BPB and initialize the filesystem object) */
  
  	fs->fs_type = 0;					/* Invalidate the filesystem object */
@@ -173,7 +199,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  	stat = disk_initialize(fs->pdrv);	/* Initialize the volume hosting physical drive */
  	if (stat & STA_NOINIT) { 			/* Check if the initialization succeeded */
  		return FR_NOT_READY;			/* Failed to initialize due to no medium or hard error */
-@@ -3671,6 +3717,7 @@
+@@ -3671,6 +3721,7 @@
  	/* Get volume ID (logical drive number) */
  	vol = get_ldnumber(&rp);
  	if (vol < 0) return FR_INVALID_DRIVE;
@@ -181,7 +207,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  	cfs = FatFs[vol];			/* Pointer to the filesystem object of the volume */
  
  	if (cfs) {					/* Unregister current filesystem object if regsitered */
-@@ -5032,6 +5079,7 @@
+@@ -5032,6 +5083,7 @@
  			}
  			if (res == FR_OK) {
  				res = dir_remove(&dj);			/* Remove the directory entry */
@@ -189,7 +215,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  				if (res == FR_OK && dclst != 0) {	/* Remove the cluster chain if exist */
  #if FF_FS_EXFAT
  					res = remove_chain(&obj, dclst, 0);
-@@ -5079,6 +5127,7 @@
+@@ -5079,6 +5131,7 @@
  		if (res == FR_NO_FILE) {				/* It is clear to create a new directory */
  			sobj.fs = fs;						/* New object id to create a new chain */
  			dcl = create_chain(&sobj, 0);		/* Allocate a cluster for the new directory */
@@ -197,7 +223,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  			res = FR_OK;
  			if (dcl == 0) res = FR_DENIED;		/* No space to allocate a new cluster? */
  			if (dcl == 1) res = FR_INT_ERR;		/* Any insanity? */
-@@ -5909,6 +5958,7 @@
+@@ -5909,6 +5962,7 @@
  	vol = get_ldnumber(&path);					/* Get target logical drive */
  	if (vol < 0) return FR_INVALID_DRIVE;
  	if (FatFs[vol]) FatFs[vol]->fs_type = 0;	/* Clear the fs object if mounted */

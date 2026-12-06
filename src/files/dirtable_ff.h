@@ -21,8 +21,17 @@ FRESULT ffx_dir_next(DIR *dp, int stretch);
 FRESULT ffx_dir_read_file(DIR *dp);          // DIR_READ_FILE()
 FRESULT ffx_move_window(FATFS *fs, LBA_t sect);
 WORD ffx_xname_sum(const WCHAR *name);
+DWORD ffx_get_fat(FFOBJID *obj, DWORD clst);
 
 // ---- Called from ff.c's hooks ----
+// Hook 9 (§4.7). dir_sdi(), before it follows the chain from *clst (the start cluster) for *ofs
+// bytes of csz-byte clusters: moves both to the nearest cluster the table's map knows, after
+// checking it (and, with SOS_DIRTABLE_VERIFY, comparing it with a walk); else leaves them.
+void dirtable_ff_seek(DIR *dp, DWORD *clst, DWORD *ofs, DWORD csz);
+// dir_next() entered the cluster holding byte ofs of the directory: a build's scan feeds the map.
+void dirtable_ff_cluster(const DIR *dp, DWORD ofs);
+// dir_next() stretched the directory by clst, which holds byte ofs (after dir_clear()).
+void dirtable_ff_grew(const DIR *dp, DWORD ofs, DWORD clst);
 // Hook 1, dir_find()'s exFAT branch after the name's hash. True: answered by the table (*res is
 // the answer, dp as the scan would leave it); false: scan (a build may start, fed by the hooks
 // below).
@@ -68,6 +77,7 @@ void dirtable_ff_mismatch(const char *what, const WCHAR *name);
 
 typedef struct {
     uint32_t lookups, absent, hits, stale, collisions, hints, verified;
+    uint32_t seeks;                     // dir_sdi() jumps by a cluster map (hook 9)
 } dirtable_ff_stats_t;
 dirtable_ff_stats_t dirtable_ff_stats(void);
 
