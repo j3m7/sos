@@ -11,21 +11,21 @@
 
 #include "core/sensors.h"
 #include "core/log.h"
+#include "core/uptimereg.h"
 
 // POWMAN scratch registers 0 to 4 (general purpose; the boot ROM uses POWMAN's BOOT0-3, not
 // these). The other scratch registers: 5 is cron's crash marker (cron/cron_board.c, #673); 6 and
 // 7 belong to the SDK's pico_low_power, which SOS doesn't link. The upper half of each of 0-4 is
-// a marker, so that whatever was there at power-on isn't taken for a value.
+// a marker, so that whatever was there at power-on isn't taken for a value; but for the uptime,
+// whose 32 bits are all seconds and which REG_COUNT's marker vouches for (core/uptimereg.h, #898).
 #define REG_COUNT   (powman_hw->scratch[0])     // detector resets since power-on
 #define REG_STREAK  (powman_hw->scratch[1])     // ... in a row, each soon after boot
-#define REG_UPTIME  (powman_hw->scratch[2])     // seconds up, written about once a second
+#define REG_UPTIME  (powman_hw->scratch[2])     // seconds up, written about once a second (all 32)
 #define REG_TEMP    (powman_hw->scratch[3])     // the latest chip temperature (sensors_pack)
 #define REG_VSYS    (powman_hw->scratch[4])     // the latest supply voltage (sensors_pack)
-#define MAGIC_COUNT  0x474c0000u                // "GL"
+#define MAGIC_COUNT  UPTIMEREG_MAGIC_COUNT      // "GL"
 #define MAGIC_STREAK 0x47530000u                // "GS"
-#define MAGIC_UPTIME 0x47000000u                // "G", 24 bits of seconds
 #define LOW16        0x0000ffffu
-#define LOW24        0x00ffffffu
 
 // SENSITIVITY register: 0xde in the top byte means "use this register, not the OTP default";
 // each detector's two bits must come with their inverse or the default is used.
@@ -35,7 +35,7 @@
 
 static bool caused_reset, guard_tripped, stable_marked;
 static uint32_t triggers, last_uptime;
-static uint32_t prev_uptime = UINT32_MAX;   // the run before this one, any reset; MAX unknown
+static uint32_t prev_uptime = UPTIMEREG_UNKNOWN;    // the run before this one, any reset
 static int last_temp = SENSORS_NONE;    // the readings before the detector reset
 static int last_vsys = SENSORS_NONE;
 static int armed = -1, watching = -1;
@@ -59,13 +59,11 @@ void glitchdet_boot(void) {
     triggers = glitch_detector_hw->trig_status & 0xf;
     glitch_detector_hw->trig_status = 0xf;      // write 1 to clear: don't carry them into this run
     uint32_t count = get16(REG_COUNT, MAGIC_COUNT), streak = get16(REG_STREAK, MAGIC_STREAK);
-    // Kept across every reset but a power-on, a brownout and the reset pin, which clear the
-    // POWMAN scratch registers (and with them the marker).
-    if ((REG_UPTIME & ~LOW24) == MAGIC_UPTIME)
-        prev_uptime = REG_UPTIME & LOW24;
+    // Read before this boot writes either register (core/uptimereg.h).
+    prev_uptime = uptimereg_read(REG_COUNT, REG_UPTIME);
     if (caused_reset) {
-        if ((REG_UPTIME & ~LOW24) == MAGIC_UPTIME)
-            last_uptime = REG_UPTIME & LOW24;
+        if (prev_uptime != UPTIMEREG_UNKNOWN)
+            last_uptime = prev_uptime;
         last_temp = sensors_unpack(REG_TEMP, SENSORS_MARK_TEMP);
         last_vsys = sensors_unpack(REG_VSYS, SENSORS_MARK_VSYS);
         count = (count + 1) & LOW16;
@@ -75,9 +73,9 @@ void glitchdet_boot(void) {
     } else {
         streak = 0;                     // any other reset (power, watchdog, reboot) ends the row
     }
+    REG_UPTIME = 0;                     // first: a reset before the count's marker leaves 0
     REG_COUNT = MAGIC_COUNT | count;
     REG_STREAK = MAGIC_STREAK | streak;
-    REG_UPTIME = MAGIC_UPTIME;
     REG_TEMP = sensors_pack(SENSORS_NONE, SENSORS_MARK_TEMP);   // until this run has readings
     REG_VSYS = sensors_pack(SENSORS_NONE, SENSORS_MARK_VSYS);
 }
@@ -181,8 +179,8 @@ void glitchdet_poll(void) {
     if (now < next_uptime_us)
         return;
     next_uptime_us = now + 1000000;
-    uint32_t up = (uint32_t)(now / 1000000);
-    REG_UPTIME = MAGIC_UPTIME | (up & LOW24);
+    uint32_t up = uptimereg_value(now);
+    REG_UPTIME = up;
     if (!stable_marked && up >= GLITCHDET_STABLE_S) {
         stable_marked = true;
         REG_STREAK = MAGIC_STREAK;      // up long enough: the next detector reset starts a new row
