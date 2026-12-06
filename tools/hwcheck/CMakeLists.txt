@@ -42,6 +42,9 @@ function(hwcheck_image name binary_type park)
         # The PSRAM is set up by hwcheck_psram.c, step by step with the SDK's own functions, so
         # each step can be reported; the SDK's runtime setup would do it silently before main().
         PICO_RUNTIME_SKIP_INIT_PSRAM=1
+        # The flash's unique id (9Fh/4Bh): the SDK leaves flash_get_unique_id() out of a
+        # no_flash image (it panics) unless asked to keep it.
+        PICO_ALWAYS_INCLUDE_FLASH_ID_FUNCTIONS=1
         PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=0
     )
     target_link_libraries(${name}
