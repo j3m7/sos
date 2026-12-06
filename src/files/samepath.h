@@ -16,6 +16,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "ff.h"
+
 typedef enum {
     SAMEPATH_APART,         // another entry, not below the source (or the source doesn't exist)
     SAMEPATH_RESPELLED,     // the source itself under another spelling: a rename in place
@@ -26,6 +28,20 @@ typedef enum {
 
 // What renaming src to dst would be.
 samepath_t samepath_move(const char *src, const char *dst);
+
+// What the lookups of a path found (#1011): in a large directory each lookup scans it, so a
+// caller that would look the same path up again takes this instead.
+typedef struct {
+    bool found;                 // every component exists: fi is the entry's (the root: AM_DIR)
+    FILINFO fi;
+} samepath_stat_t;
+
+// samepath_move(), and what it found of src (ss) and dst (ds), either may be NULL: no lookup
+// beyond the ones samepath_move() makes. Both are filled whatever the answer; nothing is found
+// on SAMEPATH_TOO_LONG. They are the caller's copies: samepath.c's own scratch (the stored
+// names) is used only inside one call, and no pointer into it is ever returned.
+samepath_t samepath_move_stat(const char *src, const char *dst, samepath_stat_t *ss,
+                              samepath_stat_t *ds);
 
 // `path` as the card identifies its entries: each existing component replaced by its name as
 // stored (exFAT keeps one name an entry, matched in any case); components from the first
