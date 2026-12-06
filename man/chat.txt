@@ -22,12 +22,13 @@ DESCRIPTION
     the room (a name with a space in it isn't offered).
 
     Messages are kept only in memory (the last 16), never in the log or on the
-    card, and only while chat is in use: a minute after the room empties and
-    everyone has had every message they're given back, history with them. If
-    there isn't enough free memory for them (about 6 KB), chat refuses. At
-    most 10 lines a second are sent (with walls); more are refused. See 'wall'
-    for how messages arrive, how names and long lines are shown, and what
-    happens to a reader who falls behind.
+    card, and only while chat is in use: a minute after the room empties
+    they're given back, history with them; a shell that hasn't read a message
+    for it (a locked console) keeps them up to 10 minutes, after which it is
+    told how many it missed. If there isn't enough free memory for them (about
+    6 KB), chat refuses. At most 10 lines a second are sent (with walls); more
+    are refused. See 'wall' for how messages arrive, how names and long lines
+    are shown, and what happens to a reader who falls behind.
 
     Only in images built with chat, which needs the SSH server: without it
     the console is the only shell, so an image without SSH (such as an

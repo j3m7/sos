@@ -77,12 +77,16 @@ The ring (5.6 KB) is heap, tag `chat` in `mem`, and only while chat is in use (#
   the 64 KB a TLS handshake needs (core/heap.h). Without room, `wall` and `chat` refuse with
   `not enough free memory for the messages (6 KB)` and `sos.wall` returns `nil` and the same
   reason. Nothing else posts without the ring held: a chat line or a leave comes from a peer in
-  the room, and a sender waiting for room has an unread message ahead of it.
-- **Given back** by `chat_poll()` (each main-loop pass) once `ring_idle()` has been true for
-  `CHAT_KEEP_S` (60 s): nobody in the room, nobody waiting to post, and no peer with a message
-  still to come to it or a missed count to be told. Messages a peer would never get (a room it
-  isn't in) don't count, so the console, which gets nothing while locked, holds the ring only
-  for a wall it hasn't seen yet.
+  the room, and a sender waiting for room is held (`peer_t.waiting`). `post()` asserts it.
+- **Held** while anyone is in the room or waiting to post (`ring_held()`), however long.
+- **Given back** by `chat_poll()` (each main-loop pass) once it isn't held: `CHAT_KEEP_S` (60 s)
+  after the last message, or `CHAT_UNREAD_KEEP_S` (10 min) if a peer still hasn't had a message
+  meant for it (`pending()`). Messages a peer would never get (a room it isn't in) don't count.
+  When it goes, what each peer hadn't had is added to its `missed` count, which lives in the
+  static peer, and `chat_deliver()` prints `(N messages missed)` when that peer reads. This is
+  for the console, which gets nothing while locked (its idle lock is on by default), and for a
+  stalled client: without it, one wall would pin the ring until the console is unlocked, which
+  can be days. A reader back within 10 minutes gets the messages themselves, as before.
 - **History.** The 60 s keep lets someone who just left come back, or the next person join, and
   still see the room's last lines. After that they're gone with the ring: an empty room shows
   no history. A fresh ring starts empty, and every peer's read position starts at its head.

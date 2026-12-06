@@ -22,10 +22,11 @@ DESCRIPTION
     messages until it quits.
 
     Messages are kept only in memory (the last 16), never in the log or on the
-    card, and only while chat is in use (see 'chat'); without about 6 KB of
-    free memory for them, wall refuses. A reader whose client has stopped
-    reading doesn't hold the sender up for more than 2 seconds; after that it
-    misses messages and is told how many.
+    card, and only while chat is in use (see 'chat'): a shell that doesn't
+    read its messages within 10 minutes (a locked console) is told how many it
+    missed instead. Without about 6 KB of free memory for them, wall refuses.
+    A reader whose client has stopped reading doesn't hold the sender up for
+    more than 2 seconds; after that it misses messages and is told how many.
 
     Quote a message that holds an apostrophe, a '|' or '>' or repeated spaces:
     wall "don't reboot" (QUOTING in 'man intro').
