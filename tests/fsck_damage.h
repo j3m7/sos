@@ -86,6 +86,10 @@ typedef struct {
     uint32_t clusters[DAMAGE_CLUSTERS_MAX];   // see each kind
     uint32_t n_clusters;
     uint32_t value[2];      // see each kind
+    // DAMAGE_X_EMPTY_CHAIN: its File and stream entries, where they are and what they hold.
+    uint64_t entry_lba[2];
+    uint16_t entry_off[2];
+    uint8_t entry[2][32];
     char what[200];         // one line, for failure reports
 } damage_fault_t;
 
@@ -134,6 +138,11 @@ enum {
                               // in the walk, both FAT-chained and intact; clusters: A's last,
                               // B's cluster; value: A's needed, the extra clusters A's chain
                               // now has
+    DAMAGE_X_EMPTY_CHAIN,   // #983: file[0] (broken) given size 0 (DataLength and
+                            // ValidDataLength), its FirstCluster and NoFatChain kept; clusters:
+                            // those its entry still owns (a FAT-chained file's whole chain, a
+                            // NoFatChain file's first cluster); value: the clusters now lost
+                            // (the rest of a NoFatChain run), 1 if NoFatChain; entry_*
     DAMAGE_EXFAT_KINDS
 };
 extern const damage_kind_t damage_exfat_kinds[DAMAGE_EXFAT_KINDS];
