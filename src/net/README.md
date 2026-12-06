@@ -174,8 +174,8 @@ the driver, and `wifi_poll()` sees an ordinary link loss, counts it and reconnec
 ### The health checks' reads: `net_check.c`
 
 `wifi_check_step()` and `pools_check_step()` are the `wifi` and `net-pools` health checks'
-steps (docs/design/health.md §9.9; `core/health_board.c` lists them, only with
-`SOS_HAVE_NET`; moved here from `core/` by #287). Both run in the background every 10 minutes,
+steps (docs/design/health.md §9.9; `core/health_board.c` lists them; moved here from `core/`
+by #287). Both run in the background every 10 minutes,
 read counters already in RAM and hand them to `core/countcheck.c` to judge, in microseconds:
 no ioctl to the chip, no gate held.
 

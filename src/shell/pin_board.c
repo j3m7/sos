@@ -19,24 +19,11 @@ _Static_assert(NUM_BANK0_GPIOS <= 64, "pin_cmd.c keeps one bit per pin in 64");
 _Static_assert(PICO_DEFAULT_UART_TX_PIN == PINS_UART_TX && PICO_DEFAULT_UART_RX_PIN == PINS_UART_RX,
                "core/pins.h: the UART console's pins");
 #endif
-#if defined(CYW43_DEFAULT_PIN_WL_REG_ON)
 _Static_assert(CYW43_DEFAULT_PIN_WL_REG_ON == PINS_BOARD_23 &&
                CYW43_DEFAULT_PIN_WL_DATA_OUT == PINS_BOARD_24 &&
                CYW43_DEFAULT_PIN_WL_CS == PINS_BOARD_25 && CYW43_DEFAULT_PIN_WL_CLOCK == PINS_BOARD_29,
                "core/pins.h: the Wi-Fi chip's pins");
-#endif
-#if defined(PICO_SMPS_MODE_PIN)
-_Static_assert(PICO_SMPS_MODE_PIN == PINS_BOARD_23, "core/pins.h: the regulator's mode pin");
-#endif
-#if defined(PICO_VBUS_PIN)
-_Static_assert(PICO_VBUS_PIN == PINS_BOARD_24, "core/pins.h: the USB sense pin");
-#endif
-#if defined(PICO_DEFAULT_LED_PIN)
-_Static_assert(PICO_DEFAULT_LED_PIN == PINS_BOARD_25, "core/pins.h: the LED");
-#endif
-#if defined(PICO_VSYS_PIN)
 _Static_assert(PICO_VSYS_PIN == PINS_BOARD_VSYS, "core/pins.h: the VSYS sense pin");
-#endif
 #if defined(PICO_PSRAM_CS_PIN)
 _Static_assert(SOS_BOARD_PLUS2 && PICO_PSRAM_CS_PIN == PINS_PLUS2_PSRAM_CS,
                "core/pins.h: the PSRAM's select pin (a board with PSRAM that isn't the Plus 2 W?)");

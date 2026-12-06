@@ -5,7 +5,6 @@
 
 #include "core/board.h"
 
-#include "pico/stdlib.h"
 #include "pico/cyw43_arch.h"
 
 static bool radio_ok;
@@ -18,17 +17,7 @@ void board_radio_set(bool ok) {
     radio_ok = ok;
 }
 
-void board_led_init(void) {
-#if defined(CYW43_WL_GPIO_LED_PIN)
-    // The Wi-Fi chip's pin: nothing to set up beyond the chip itself.
-#endif
-}
-
 void board_led_set(bool on) {
-#if defined(CYW43_WL_GPIO_LED_PIN)
     if (radio_ok)                       // the LED is the Wi-Fi chip's: none without it
         cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on);
-#else
-    (void)on;                           // a Pico 2 W built without the Wi-Fi chip: no LED
-#endif
 }

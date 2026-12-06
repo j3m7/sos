@@ -278,7 +278,6 @@ int main(void) {
     else
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "cyw43 init failed: no Wi-Fi until a reset; the "
                 "console works");
-    board_led_init();
     board_led_set(true);                // steady while booting, until the loop's first pattern
     pin_board_init();                   // `pin`'s hardware (shell/pin_cmd.h)
 
@@ -305,7 +304,7 @@ int main(void) {
     uint32_t link_was = usb_link_events;
     bool locked_was = login_locked();
     absolute_time_t next_blink = get_absolute_time();
-    bool led = true;                    // on since board_led_init()
+    bool led = true;                    // on since the boot set it
     ledpat_player_t led_player;
     ledpat_start(&led_player);
     load_init(&sos_load, time_us_64());
@@ -384,10 +383,9 @@ int main(void) {
             bool on;
             ledpat_state_t st = {
                 .card_ok = sdcard_mounted(),
-                .net_ok = true,                 // a build without NET expects no network
+                .net_ok = wifi_up(),
                 .clock_ok = timesync_clock_checked(),
             };
-            st.net_ok = wifi_up();
 #if SOS_HAVE_LUA
             st.lua_running = lua_job.state == LJ_START || lua_job.state == LJ_RUNNING;
 #endif

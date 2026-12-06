@@ -16,9 +16,7 @@ DESCRIPTION
     A shell kept after its SSH connection dropped is listed as 'd1 <name>
     (detached 12m)'. 'attach' gets it back.
 
-    Only in images built with chat, which needs the SSH server: without it
-    the console is the only shell, so an image without SSH (such as an
-    offline or plain Pico 2 build) has no who, wall or chat.
+    Only in images built with chat.
 
 SEE ALSO
     wall, chat, ssh, attach

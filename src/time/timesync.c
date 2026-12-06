@@ -183,7 +183,7 @@ static bool rtc_baseline(history_rec_t *rec) {
     return history_list(history_sector(), HISTORY_KIND_RTC, rec, 1) == 1 && rec->confirmed;
 }
 
-// A sync to apply: NTS, or SNTP on request (none in an image without either).
+// A sync to apply: NTS, or SNTP on request.
 // The RTC's drift since its baseline, read at the second `next` (Unix s) that the RTC is about to
 // be set to; the XOSC's since the sync before, if that was in this uptime.
 static void measure(int64_t next, int64_t step, uint64_t prev_sync_us, bool prev_set,
@@ -273,8 +273,6 @@ static void apply_time(int64_t t_us, time_source_t src) {
 
 // --- NTS -----------------------------------------------------------------------------------------
 
-// Without NTS (SOS_FEATURE_NTS off) nothing can sync the clock but SNTP on request: the RTC
-// keeps the time (docs/design/build-features.md §3).
 static bool start_nts(sync_reason_t reason) {
     snprintf(nts_server_used, sizeof(nts_server_used), "%s", configured_server());
     if (!nts_sync_start(nts_server_used, false))   // strict first (§3.2)
@@ -567,7 +565,6 @@ bool timesync_clock_checked(void) {
     timetrust_clock_t c = {
         .set = source != SRC_NONE,
         .from_rtc = source == SRC_RTC,
-        .have_nts = true,
         .boot_checked = boot_checked,
         .check_owed = rtc_check,
         .network_possible = network_possible,

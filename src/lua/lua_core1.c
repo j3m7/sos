@@ -1458,16 +1458,18 @@ static const luaL_Reg wifi_lib[] = {
 };
 
 // sos.features(): what this image was built with (docs/design/build-features.md §7), as
-// {NET=true, SSH=false, ...}, and its features line as `line`. No request: it's the build's.
+// {LUA=true, MAIL=false, ...}, and its features line as `line`. No request: it's the build's.
+// The network is always built and has no entry (docs/design/build-targets.md §4).
 static int l_features(lua_State *L) {
     static const struct {
         const char *name;
         bool on;
     } f[] = {
-        {"NET", true}, {"TLS", true}, {"HTTP", true},
-        {"NTS", true}, {"SSH", true}, {"LUA", SOS_HAVE_LUA},
-        {"CHAT", SOS_HAVE_CHAT}, {"PAGER", SOS_HAVE_PAGER}, {"EDITOR", SOS_HAVE_EDITOR},
-        {"MAN", SOS_HAVE_MAN}, {"FSCK", SOS_HAVE_FSCK}, {"ARCHIVE", SOS_HAVE_ARCHIVE},
+        {"LUA", SOS_HAVE_LUA},         {"CHAT", SOS_HAVE_CHAT},
+        {"PAGER", SOS_HAVE_PAGER},     {"EDITOR", SOS_HAVE_EDITOR},
+        {"MAN", SOS_HAVE_MAN},         {"FSCK", SOS_HAVE_FSCK},
+        {"ARCHIVE", SOS_HAVE_ARCHIVE}, {"MAIL", SOS_HAVE_MAIL},
+        {"DIRTABLE", SOS_HAVE_DIRTABLE},
     };
     lua_createtable(L, 0, (int)(sizeof(f) / sizeof(f[0])) + 1);
     for (unsigned i = 0; i < sizeof(f) / sizeof(f[0]); i++) {
