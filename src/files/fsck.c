@@ -44,11 +44,11 @@
 #define DIR_ENTRIES_MAX_EX (0x10000000u / DIRENT) // ff.c's MAX_DIR_EX (256 MB) in entries
 #define BITMAP_PER_SEC    (SECTOR * 8u) // clusters an allocation bitmap sector covers
 
-// The repeated-name check (#999, docs/design/sd-check.md §5.3), per directory in pass 1: each
-// name's namehash() (32 bits), one range of hashes at a time. A name whose bit in DUP_BITS is
-// already set is a candidate; the next read of the directory counts how many names have each
-// candidate's hash, and a hash counted twice is confirmed by comparing the names.
-// tests/CMakeLists.txt builds test_fsck again with tiny sizes (FSCK_DUP_SMALL), so that its
+// The repeated-name check (#999; docs/design/sd-check.md §5, "Repeated names"), per directory
+// in pass 1: each name's namehash() (32 bits), one range of hashes at a time. A name whose bit
+// in the bitmap is already set is a candidate; the next read of the directory counts how many
+// names have each candidate's hash, and a hash counted twice is confirmed by comparing the
+// names. tests/CMakeLists.txt builds test_fsck again with tiny sizes (FSCK_DUP_SMALL), so that its
 // small directories take many ranges.
 #ifdef FSCK_DUP_SMALL
 #define DUP_BITS_LOG2     6u

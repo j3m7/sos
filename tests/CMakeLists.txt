@@ -192,7 +192,8 @@ add_test(NAME namehash COMMAND test_namehash)
 # src/files/dirtable.c (#1008): the directory tables' data structure alone (design §9.1), with a
 # fake heap and clock, and a random comparison against a naive model.
 find_package(Threads REQUIRED)
-add_executable(test_dirtable test_dirtable.c ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c)
+add_executable(test_dirtable test_dirtable.c ${SOS_ROOT}/src/files/dirtable.c
+${SOS_ROOT}/src/files/namehash.c)
 target_include_directories(test_dirtable PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_dirtable PRIVATE Threads::Threads)
 add_test(NAME dirtable COMMAND test_dirtable)
@@ -1240,7 +1241,8 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # tables on and off, compared step by step; dirtable_diff_plain runs the same seeds on FatFs
     # without the patch and writes each image's digest, which test_dirtable_diff checks.
     add_executable(test_dirtable_diff test_dirtable_diff.c fsck_disk.c
-        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c)
+        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+        ${SOS_ROOT}/src/files/namehash.c)
     target_include_directories(test_dirtable_diff PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_dirtable_diff PRIVATE fatfs_host)
     add_executable(dirtable_diff_plain test_dirtable_diff.c fsck_disk.c)
@@ -1378,7 +1380,8 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
         ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
-        ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
+        ${SOS_ROOT}/src/files/fsck_exfat.c
+        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_sync PRIVATE fatfs_host)
     add_test(NAME mail_sync COMMAND test_mail_sync)
@@ -1389,7 +1392,8 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
         ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
-        ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
+        ${SOS_ROOT}/src/files/fsck_exfat.c
+        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_mail_change PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_change PRIVATE fatfs_host)
     add_test(NAME mail_change COMMAND test_mail_change)
@@ -1399,7 +1403,8 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
         ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
         ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
-        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
+        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_mail_outbox PRIVATE ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test_mail_outbox PRIVATE fatfs_host wolfcrypt_host)
     add_test(NAME mail_outbox COMMAND test_mail_outbox)
@@ -1417,7 +1422,8 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         mail_fake_server.c fsck_disk.c
         ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c
         ${SOS_ROOT}/src/files/stage.c
-        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+        ${SOS_ROOT}/src/files/namehash.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c)
     target_include_directories(test_mail_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
         ${CMAKE_CURRENT_SOURCE_DIR})
@@ -1450,14 +1456,16 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     add_test(NAME mail_save COMMAND test_mail_save)
     add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
-        ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
+        ${SOS_ROOT}/src/files/fsck_exfat.c
+        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_stage PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_stage PRIVATE fatfs_host)
     add_test(NAME stage COMMAND test_stage)
 
     # src/files/fsck_repair.c: sd check fix's repairs, through the harness above.
     add_executable(test_fsck_repair test_fsck_repair.c fsck_disk.c fsck_faults.c fsck_damage.c
-        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c
+        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+        ${SOS_ROOT}/src/files/namehash.c
         ${SOS_ROOT}/src/files/fsck_repair.c)
     target_include_directories(test_fsck_repair PRIVATE ${SOS_ROOT}/src)
     target_compile_definitions(test_fsck_repair PRIVATE
@@ -1785,7 +1793,8 @@ if (TARGET fatfs_host)
         ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
         ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
-        ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
+        ${SOS_ROOT}/src/files/fsck_exfat.c
+        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
     sos_fuzz_use(mail_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
     # src/mail/change.c and sync.c's push (phase 2d): local changes cut at every card step,
     # pushed against a hostile server.
@@ -1794,7 +1803,8 @@ if (TARGET fatfs_host)
         ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c
         ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c
         ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
-        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c
+        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+        ${SOS_ROOT}/src/files/namehash.c
         ${SOS_ROOT}/src/core/heaptag.c)
     sos_fuzz_use(mail_push INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
     # Directory tables (#1008 §9.3): two volumes, tables on and off, compared op by op and image
@@ -1858,7 +1868,8 @@ sos_fuzz(lineedit_render ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/
 sos_fuzz(tzrule ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(tzbundle ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/time/timeconv.c)
-sos_fuzz(fsck ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c
+sos_fuzz(fsck ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+${SOS_ROOT}/src/files/namehash.c
     ${SOS_ROOT}/src/files/fsck_repair.c)
 sos_fuzz(fsck_exfat ${SOS_ROOT}/src/files/fsck_exfat.c)
 sos_fuzz(sums ${SOS_ROOT}/src/files/sums_parse.c)

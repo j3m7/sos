@@ -73,7 +73,18 @@ DESCRIPTION
     longer than its file, a stale free count, the volume flagged dirty or
     as having had a disk error (left by a PC or camera; also in the
     summary), FAT entry 0 not matching the media byte, an up-case table
-    unlike FatFs's. A card that can't be checked at all ends with 'not
+    unlike FatFs's.
+
+    Names repeated in a directory ('<path>: name repeated in the
+    directory') are found as FatFs compares names, ignoring case. A big
+    directory takes more reads for this: about one more read of it for
+    2,000 names, six for 25,000 (a mail folder). A directory that would
+    take more than 16 more reads (about 70,000 names, or a damaged one)
+    isn't checked for repeats: a note names it ('<dir>: repeated names
+    not checked ...'), and the summary ends '; 1 directory not checked
+    for repeated names' ('no problems found; ...' when there are none).
+
+    A card that can't be checked at all ends with 'not
     checked: <why>' (no card, no volume, a boot sector FatFs would refuse).
     Before the summary, 'fragments: <n> files in more than one piece' (or
     'fragments: none') says how many files' clusters aren't consecutive; on
