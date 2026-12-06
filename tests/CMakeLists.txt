@@ -154,7 +154,8 @@ add_test(NAME version COMMAND test_version)
 # command tables' rule.
 add_executable(test_files test_files.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c)
+    ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/fileform.c)
 target_include_directories(test_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME files COMMAND test_files)
 
@@ -433,6 +434,11 @@ add_test(NAME partname COMMAND test_partname)
 add_executable(test_utf8cut test_utf8cut.c)
 target_include_directories(test_utf8cut PRIVATE ${SOS_ROOT}/src)
 add_test(NAME utf8cut COMMAND test_utf8cut)
+
+# src/lua/lua_sleep.h: sos.sleep(ms)'s deadline, any length honoured (#897).
+add_executable(test_lua_sleep test_lua_sleep.c)
+target_include_directories(test_lua_sleep PRIVATE ${SOS_ROOT}/src)
+add_test(NAME lua_sleep COMMAND test_lua_sleep)
 
 # src/files/bigjob.c: one archive job (fetch, gunzip, tar...) at a time across all shells.
 add_executable(test_bigjob test_bigjob.c ${SOS_ROOT}/src/files/bigjob.c)

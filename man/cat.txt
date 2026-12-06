@@ -1,13 +1,16 @@
 NAME
-    cat - print a file
+    cat - print files
 
 SYNOPSIS
-    cat <file>
+    cat <file>...
 
 DESCRIPTION
-    Prints the file. A job: Ctrl-C stops it, and a slow SSH client slows it
-    down instead of losing output (about 130 KB/s over SSH). For reading a
-    long file a screen at a time, with search, use 'more'.
+    Prints the files, one after another, with nothing between them. A file
+    that can't be read is reported ('cat: <file>: no such file') and the
+    others are still printed; the command then counts as failed. A job: Ctrl-C
+    stops it, and a slow SSH client slows it down instead of losing output
+    (about 130 KB/s over SSH). For reading a long file a screen at a time,
+    with search, use 'more'.
 
     On the terminal the file shows as text: controls and escape sequences,
     invalid UTF-8 and invisible or bidi characters show as '.', so nothing in

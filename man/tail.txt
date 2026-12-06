@@ -2,7 +2,7 @@ NAME
     tail - the last lines of a file or a command's output; follow a file
 
 SYNOPSIS
-    tail [<n>] <file>
+    tail [<n>] <file>...
     tail -f [<n>] <file>
     <command> | tail [<n>]
 
@@ -14,9 +14,12 @@ DESCRIPTION
     about it. A single line longer than 4 KB shows its end. A last line
     without a newline is counted as a line, as it came. A file is read from
     its last 4 KB only, so 'tail /sys/log/daemon.log' is quick whatever the
-    file's size.
+    file's size. With several files, each file's last n lines come after a
+    '==> <file> <==' line, a blank line between files; a file that can't be
+    read is reported, the others are still shown, and the command then
+    counts as failed.
 
-    -f follows the file: after the last lines it looks at the file every
+    -f follows one file: after the last lines it looks at the file every
     half second and prints what was added, until Ctrl-C ('tail -f
     /sys/log/daemon.log'). It never keeps the file open between looks, so
     the log files go on being written, and the file can be renamed or

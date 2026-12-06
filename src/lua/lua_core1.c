@@ -44,6 +44,7 @@
 #include "lua/lua_health.h"
 #include "lua/lua_info.h"
 #include "lua/lua_mem.h"
+#include "lua/lua_sleep.h"
 #if SOS_HAVE_HTTP
 #include "net/http.h"
 #endif
@@ -293,10 +294,9 @@ static int l_uptime(lua_State *L) {
 }
 
 static int l_sleep(lua_State *L) {
-    lua_Integer ms = luaL_checkinteger(L, 1);
-    absolute_time_t until = make_timeout_time_ms((uint32_t)(ms > 0 ? ms : 0));
+    uint64_t until = lua_sleep_until(time_us_64(), (int64_t)luaL_checkinteger(L, 1));
     lua_beat.waiting = LUA_WAIT_SLEEP;          // not busy: the load accounting (core/load.h)
-    while (!time_reached(until)) {
+    while (time_us_64() < until) {              // in 5 ms pieces, however long (#897)
         if (lua_job.cancel) {
             lua_beat.waiting = LUA_WAIT_NONE;
             return interrupt(L);

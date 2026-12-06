@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `tail [-f] [<n>] <file>` (#715, docs/design/jobs.md §4.2): a file's last n lines (10 by
-// default), read from its last TAIL_FILE_READ bytes only, as `| tail` keeps (pipe.h's TAIL_MAX);
-// with -f, then what is added to it, polled every TAIL_POLL_US until Ctrl-C.
+// `tail [-f] [<n>] <file>...` (#715, #986, docs/design/jobs.md §4.2): each file's last n lines
+// (10 by default), read from its last TAIL_FILE_READ bytes only, as `| tail` keeps (pipe.h's
+// TAIL_MAX); with several files, each after a `==> <file> <==` header (GNU tail's), and a file
+// that can't be read is reported and the rest shown (the job then fails). With -f (one file
+// only), then what is added to it, polled every TAIL_POLL_US until Ctrl-C.
 //
 // -f never holds the file open between polls: each poll stats it, and opens, reads the new bytes
 // and closes it within one step. The log writer opens its files to append on every flush, and
