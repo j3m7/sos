@@ -21,8 +21,8 @@
 # --mail names a mail account already on the board, its INBOX synced, whose message 1 the test
 # account sent itself (tools/board/mail-test.py's runs leave such messages): the reply scenario
 # writes a draft and drops it, the send scenario sends one reply, to the test account itself.
-# Without --mail the mail scenarios are skipped. --cert-host names a host whose chain ends in an
-# RSA-4096 root, for `tls roots add` (added as pending and forgotten, never approved). Prints one
+# Without --mail the mail scenarios are skipped. --cert-host names a host whose chain has RSA-4096
+# keys (www.microsoft.com), for `tls roots add` (answered "no": never added). Prints one
 # line per scenario and a table at the end; exits 1 when a scenario fails to run (its peak is not
 # reported then).
 
@@ -45,7 +45,8 @@ MAN = "/sys/man"            # CARD_MAN_DIR: the man pages, about 74 small files
 
 class Scenario:
     """One measurement. prep(ctx) runs before the reset and returns the command lines (else
-    `lines` are used); post(ctx, output) runs after the peak is read, to clean up."""
+    `lines` are used); post(ctx, output) runs after the peak is read, to clean up. A line may be
+    (command, question regex, answer): the command asks a question, which gets that answer."""
 
     def __init__(self, name, lines=None, where="ssh", needs=None, keys=None, timeout=120,
                  expect=None, prep=None, post=None, card_quiet=False):
@@ -92,7 +93,8 @@ def prep_send(c):
 
 
 def prep_cron(c):
-    out = boardio.clean(c.ssh.run(f"cron add every 24h -- tar tf {TMP}/t.tar", timeout=20))
+    # cron's configuration changes only on the console
+    out = boardio.clean(c.con.run(f"cron add every 24h -- tar tf {TMP}/t.tar", timeout=20))
     m = re.search(r"cron: entry (\d+) added", out)
     if not m:
         raise boardio.Error("cron add: " + out.strip())
@@ -102,16 +104,17 @@ def prep_cron(c):
 
 def post_cron(c, out):
     if "cron" in c.state:
-        c.ssh.run(f"cron del {c.state.pop('cron')}", timeout=20)
+        c.con.run(f"cron del {c.state.pop('cron')}", timeout=20)
 
 
 def prep_roots(c):
     c.state["roots"] = boardio.clean(c.con.run("tls roots", timeout=20)).strip()
-    return [f"tls roots add {c.a.cert_host}", "tls roots forget"]
+    # Answered "no": not added, and the pending root is dropped (certadd.c on_answer)
+    return [(f"tls roots add {c.a.cert_host}", r"Type 'yes': $", "no")]
 
 
 def post_roots(c, out):
-    """`tls roots` as before: the root was only pending, and forgotten (never approved)."""
+    """`tls roots` as before: the root was only pending, and declined (never approved)."""
     after = boardio.clean(c.con.run("tls roots", timeout=20)).strip()
     same = after == c.state.pop("roots", None)
     print(f"   tls roots {'unchanged' if same else 'CHANGED: ' + after!r}")
@@ -137,17 +140,18 @@ SCENARIOS = [
     Scenario("mail check (a TLS login)", needs="mail", timeout=90,
              prep=lambda c: [f"mail check {c.a.mail}"]),
     Scenario("mail sync", needs="mail", timeout=180, prep=lambda c: [f"mail sync {c.a.mail}"]),
-    Scenario("tls roots add, an RSA-4096 chain (pending, then forgotten)", where="console",
-             needs="cert_host", timeout=90, prep=prep_roots, post=post_roots),
+    Scenario("tls roots add, an RSA-4096 chain (pending, then declined)", where="console",
+             needs="cert_host", timeout=90, prep=prep_roots, post=post_roots,
+             expect=r"not added"),
     Scenario("Lua sos.http.get",
-             ["lua -e 'local r = sos.http.get(\"https://www.google.com/\") print(r and r.status)'"],
+             ["lua -e 'local r = sos.http.get(\"https://letsencrypt.org/\") print(r and r.status)'"],
              timeout=90, expect=r"\b(200|301|302)\b"),
     Scenario("tar czf and tar cf of the man pages",
              [f"tar czf {TMP}/m.tgz {MAN}", f"tar cf {TMP}/t2.tar {MAN}"], timeout=180),
     Scenario("time zone install (download)", ["time zone install"], timeout=120,
              expect=r"time zone install: tzdata"),
     Scenario("scripts nested 4 deep", timeout=120, prep=prep_nested),
-    Scenario("cron run", timeout=60, prep=prep_cron, post=post_cron),
+    Scenario("cron run", where="console", timeout=60, prep=prep_cron, post=post_cron),
 ]
 
 
@@ -289,7 +293,14 @@ def main():
                 reset(con)
                 for n, line in enumerate(lines):
                     keys = s.keys if n == len(lines) - 1 else None
-                    out += ch.run(line, timeout=s.timeout, keys=keys)
+                    if isinstance(line, tuple):     # a command that asks: (line, question, answer)
+                        command, question, answer = line
+                        ch.drain(quiet=0.2, limit=2.0)
+                        ch.write(command + "\r")
+                        out += ch.wait_for(question, s.timeout)
+                        out += ch.run(answer, timeout=s.timeout)
+                    else:
+                        out += ch.run(line, timeout=s.timeout, keys=keys)
                 got, size = peak(con)
             except boardio.Error as e:
                 print(f"{i:2} {s.name}: FAILED to run: {e}")
