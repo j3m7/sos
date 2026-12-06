@@ -214,13 +214,13 @@ static health_step_t check_trng(void **state, bool cancel, health_result_t *out)
     t.guard_fallback = !stackguard_from_trng();
     hwtest_judge_trng(&t, out);
     // The master DRBG (core/rngmaster.h). At boot it is seeded here, from the TRNG unless this
-    // failed, as the crypto check right after makes a DRBG. A later pass while it runs on its
-    // pico_rand seed moves it onto the TRNG.
+    // failed, as the crypto check right after makes a DRBG. A later pass while it runs on the
+    // fallback reseeds it from the TRNG and moves it onto the TRNG.
     bool trng_ok = out->status != HEALTH_FAIL;
     if (rngmaster_source() == RNGMASTER_UNSEEDED)
         rngmaster_seed(trng_ok);
-    else if (trng_ok && rngmaster_source() == RNGMASTER_FALLBACK)
-        rngmaster_reseed();
+    else if (trng_ok)
+        rngmaster_trng_passed();
     return HEALTH_DONE;
 }
 
@@ -382,25 +382,6 @@ void health_boot(void) {
     booting = true;
     health_run_boot();
     booting = false;
-}
-
-const char *health_keys_ready(uint32_t gates) {
-    const char *held = health_gate(gates);
-    if (held)
-        return held;
-    if (rngmaster_reseed())
-        return NULL;
-    // The reseed failed: test the TRNG now, and if it passes, try once more. A reseed failing
-    // even then is the TRNG's failure all the same: recorded as the check's, so the gate stays
-    // shut until a run of the check passes, and a caller that asks again once the gate is open
-    // (hostkey.c) doesn't ask on every pass of the main loop.
-    if (!health_run_now("trng") && !health_gate(gates) && rngmaster_reseed())
-        return NULL;
-    if (!health_gate(HEALTH_GATE_KEYS))
-        health_inject("trng", HEALTH_FAIL, "passed, but reseeding the master DRBG from the TRNG "
-                      "failed (see dmesg)");
-    held = health_gate(gates);
-    return held ? held : "trng";
 }
 
 #ifdef SOS_TEST_COMMANDS

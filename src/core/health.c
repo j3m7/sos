@@ -206,6 +206,11 @@ bool health_inject(const char *name, health_status_t status, const char *text) {
 
 // --- gates -----------------------------------------------------------------------------------
 
+bool health_failing(const char *name) {
+    int i = health_find(name);
+    return i >= 0 && entries[i].result.status == HEALTH_FAIL;
+}
+
 const char *health_gate(uint32_t gate) {
     for (unsigned i = 0; i < count; i++)
         if ((entries[i].check->gates & gate) && entries[i].result.status == HEALTH_FAIL)

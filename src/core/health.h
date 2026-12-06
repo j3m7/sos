@@ -158,6 +158,9 @@ const char *health_tier_name(health_tier_t t);
 // health_keys_ready()). The change is logged as any other. False if there is no such check.
 bool health_inject(const char *name, health_status_t status, const char *text);
 
+// Whether the check named `name` exists and its latest result is FAIL.
+bool health_failing(const char *name);
+
 // --- text: the `health` command's table ----------------------------------------------------------
 
 #define HEALTH_ROW_MAX (HEALTH_TEXT_MAX + 40)
@@ -221,7 +224,8 @@ void health_boot(void);
 // from fresh TRNG bits whatever the master ran on. NULL when both are fine; otherwise the name
 // of the check that refuses, for the caller's "health check %s failed": the gate's, or `trng`.
 // A failed reseed runs `trng` at once; if it passes and a second reseed fails too, `trng` is
-// set to FAIL, so the gate is shut until a run of the check passes.
+// set to FAIL, so the gate is shut until a run of the check passes (rngkeys_poll() runs it again
+// after a reseed that works). In core/rngkeys.c (pure, host-tested).
 const char *health_keys_ready(uint32_t gates);
 
 #ifdef SOS_TEST_COMMANDS

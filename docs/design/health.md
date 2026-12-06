@@ -150,7 +150,9 @@ whether anyone is logged in or not.
 `health_poll()` (`rngmaster_poll()`), but isn't a check. A failed reseed keeps the master's
 state, is logged, and is retried in 5 minutes. The **third failure in a row**, and every third
 after, runs `trng` at once (`health_run_now()`): the check owns the KEYS gate, so its FAIL
-shuts it; a failed reseed alone doesn't. A successful reseed sets the count back to 0.
+shuts it; a failed reseed alone doesn't. A successful reseed sets the count back to 0, and if
+`trng` is FAIL then, runs it again, so a FAIL a failed reseed set (or a misjudged pass) doesn't
+hold KEYS shut until a run by hand. The step is `rngkeys_poll()` (`core/rngkeys.c`).
 
 **Full.** Run only by `health full`, as a shell job (`shell_run_job()`, like `sd check`). It runs
 every check of every tier in table order, stepping each with a budget per job call (the same
@@ -2705,8 +2707,10 @@ other sources: the noise the `trng` check tests was not what the keys rested on.
     secret (`settings.c`), the host key (`hostkey.c`) and the card key (`sdcard.c`). The key's
     own DRBG is then seeded from fresh TRNG bits, whatever the master ran on. A reseed that
     fails runs `trng` at once; if that passes, the reseed is tried once more, and if it fails
-    again `trng` is set to FAIL ("passed, but reseeding the master DRBG from the TRNG failed"),
-    which shuts the gate until a run of the check passes.
+    again `trng` is set to FAIL ("passed; reseeding the master DRBG from it failed"),
+    which shuts the gate until the check passes again: `rngkeys_poll()` runs it after the next
+    reseed that works. While a job holds the checks, `trng` is set to FAIL ("not run (busy)")
+    instead, with no verdict claimed. This logic is `core/rngkeys.c`, pure and host-tested.
   - So a master on its pico_rand seed (a boot-time `trng` FAIL) never serves a key: a later
     `trng` PASS reseeds it from the TRNG, and so does each key's reseed.
   - Hourly, from the main loop (`rngmaster_poll()`): about 140 bytes from the TRNG. A failure
@@ -2715,9 +2719,24 @@ other sources: the noise the `trng` check tests was not what the keys rested on.
     failed hourly reseed alone doesn't (decided on #936).
   - `health reseed` (a test command, `SOS_TEST_COMMANDS`) makes the hourly reseed due and runs
     it as the main loop would, printing its time and the master's source, for a board run.
-- **TLS and SSH still run on a master seeded from pico_rand** when `trng` failed at boot
-  (decided on #936): connections' keys then rest on pico_rand, as before #936; long-term keys
-  don't.
+- **The fallback.** The master is on the fallback (`RNGMASTER_FALLBACK`) when it was made from
+  pico_rand, or while `trng` is FAIL: a reseed from the TRNG then doesn't move it onto the TRNG
+  (those are bits the check doesn't stand behind); a `trng` pass does
+  (`rngmaster_trng_passed()`). `health` says so under its table, with the reason ("trng
+  failed", or "reading the TRNG for its seed failed" when the check passed but the seed's read
+  didn't), as the log does.
+- **TLS and SSH still run on a master on the fallback** (decided on #936): connections' keys
+  then rest on pico_rand, as before #936; long-term keys don't, as each reseeds from the TRNG
+  first.
+- **A master wolfCrypt gives up.** A reseed that fails (the backstop inside a draw, or one of
+  ours) can leave the master's status off `DRBG_OK` (`DRBG_FAILED`, `DRBG_CONT_FAILED`). wolfCrypt
+  then refuses every later reseed and draw of it until it is freed and made again
+  (`wc_RNG_DRBG_Reseed_Nonce()`'s "designed exit is wc_FreeRng()/wc_InitRng()", wolfSSL 5.9.4).
+  Without more, every DRBG made afterwards (TLS, SSH, NTS, mail) would fail until a reboot. So
+  the master is freed and made again: from the TRNG (on the fallback while `trng` is FAIL), else
+  from pico_rand; a child's draw that found it given up is then served from the new one. If
+  both fail it is **lost**: every seed is refused, `health` says so, and the hourly step tries
+  to make it every 5 minutes.
 
 Measurements (Release, dev-1): see PR 2's description; the master's seed time is logged at boot
 ("rng: master seeded from the TRNG in N us").

@@ -24,12 +24,21 @@
 #define MASTER_BYTE   0xaa
 
 static bool trng_works, fallback_works, on_main_thread, backstop_next;
-static int trng_calls, fallback_calls, generate_calls;
+static bool trng_fail_once;             // the next TRNG read fails, later ones as trng_works says
+static bool reseed_condemns;            // a failed reseed leaves the master given up (as a
+                                        // failed mandatory reseed does in wolfCrypt)
+static bool condemned;                  // the master's status isn't DRBG_OK
+static bool check_failing;              // the trng check's latest result is FAIL
+static int trng_calls, fallback_calls, generate_calls, release_calls;
 static uint8_t last_seed;               // the first byte of the master's last seed
 static uint64_t clock_now;
 
 static bool fake_trng(uint8_t *out, size_t len) {
     trng_calls++;
+    if (trng_fail_once) {
+        trng_fail_once = false;
+        return false;
+    }
     if (!trng_works)
         return false;
     memset(out, TRNG_BYTE, len);
@@ -53,26 +62,51 @@ static int ask_seed(void) {
     return 0;
 }
 
-static int fake_instantiate(void) { return ask_seed(); }
-static int fake_reseed(void) { return ask_seed(); }
+// As wolfCrypt: a master that failed to instantiate, or was given up, or freed, refuses every
+// reseed and draw until it is made again.
+static int fake_instantiate(void) {
+    int rc = ask_seed();
+    condemned = rc != 0;
+    return rc;
+}
+
+static int fake_reseed(void) {
+    if (condemned)
+        return -1;
+    int rc = ask_seed();
+    if (rc != 0 && reseed_condemns)
+        condemned = true;
+    return rc;
+}
 
 static int fake_generate(uint8_t *out, size_t len) {
     generate_calls++;
+    if (condemned)
+        return -1;
     if (backstop_next) {                // WC_RESEED_INTERVAL reached: reseed first
         backstop_next = false;
-        if (ask_seed() != 0)
+        if (ask_seed() != 0) {
+            condemned = true;           // wolfCrypt: a failed mandatory reseed: DRBG_FAILED
             return -1;
+        }
     }
     memset(out, MASTER_BYTE, len);
     return 0;
 }
 
+static void fake_release(void) {
+    release_calls++;
+    condemned = true;                   // DRBG_NOT_INIT until made again
+}
+
+static bool fake_usable(void) { return !condemned; }
+static bool fake_trng_failing(void) { return check_failing; }
 static bool fake_main_thread(void) { return on_main_thread; }
 static uint64_t fake_now(void) { return clock_now; }
 
 static const rngmaster_ops_t ops = {
-    fake_trng, fake_fallback, fake_instantiate, fake_reseed, fake_generate, fake_main_thread,
-    fake_now,
+    fake_trng, fake_fallback, fake_instantiate, fake_reseed, fake_generate, fake_release,
+    fake_usable, fake_trng_failing, fake_main_thread, fake_now,
 };
 
 static char logged[16][192];
@@ -96,8 +130,9 @@ static bool logged_has(const char *s) {
 
 static void setup(void) {
     trng_works = fallback_works = on_main_thread = true;
-    backstop_next = false;
-    trng_calls = fallback_calls = generate_calls = 0;
+    backstop_next = trng_fail_once = reseed_condemns = check_failing = false;
+    condemned = true;                   // not made yet
+    trng_calls = fallback_calls = generate_calls = release_calls = 0;
     last_seed = 0;
     clock_now = 2000000;
     log_count = 0;
@@ -144,7 +179,8 @@ TEST(trng_failing_falls_back_to_pico_rand) {
     CHECK_EQ(trng_calls, 1);
     CHECK_EQ(last_seed, FALLBACK_BYTE);
     CHECK(logged_has("from the TRNG failed"));
-    CHECK(logged_has("from pico_rand, not the TRNG"));
+    CHECK(logged_has("from pico_rand, not the TRNG (reading the TRNG failed)"));
+    CHECK_EQ(rngmaster_fallback_why(), RNGMASTER_WHY_READ);
 }
 
 TEST(failed_check_seeds_from_pico_rand_without_the_trng) {
@@ -152,6 +188,8 @@ TEST(failed_check_seeds_from_pico_rand_without_the_trng) {
     CHECK_EQ(rngmaster_seed(false), RNGMASTER_FALLBACK);
     CHECK_EQ(trng_calls, 0);
     CHECK_EQ(last_seed, FALLBACK_BYTE);
+    CHECK_EQ(rngmaster_fallback_why(), RNGMASTER_WHY_CHECK);
+    CHECK(logged_has("(the trng check failed)"));
 }
 
 TEST(both_failing_leaves_it_unseeded) {
@@ -190,14 +228,20 @@ TEST(backstop_reseeds_the_master_from_the_trng) {
 }
 
 TEST(backstop_without_the_trng) {
-    // On the TRNG: a backstop the TRNG can't serve fails the draw (no silent pico_rand).
+    // On the TRNG: a backstop the TRNG can't serve never takes pico_rand for the master's
+    // reseed. wolfCrypt gives the master up; it is made again, from pico_rand as the TRNG still
+    // fails (logged, and on the fallback: no key until a TRNG reseed), and the draw is served.
     setup();
     rngmaster_seed(true);
     trng_works = false;
     backstop_next = true;
     uint8_t b[32];
-    CHECK(!child_seed(b, sizeof(b)));
-    CHECK_EQ(fallback_calls, 0);
+    CHECK(child_seed(b, sizeof(b)));
+    CHECK_EQ(rngmaster_remade(), 1u);
+    CHECK_EQ(rngmaster_source(), RNGMASTER_FALLBACK);
+    CHECK_EQ(rngmaster_fallback_why(), RNGMASTER_WHY_READ);
+    CHECK_EQ(fallback_calls, 1);                // the new master's seed, not the reseed
+    CHECK(logged_has("gave the master DRBG up"));
     // On the fallback already: pico_rand serves it.
     setup();
     trng_works = false;
@@ -230,7 +274,7 @@ TEST(reseed_moves_off_the_fallback) {
     CHECK(rngmaster_reseed());
     CHECK_EQ(rngmaster_source(), RNGMASTER_TRNG);
     CHECK_EQ(last_seed, TRNG_BYTE);
-    CHECK(logged_has("off pico_rand"));
+    CHECK(logged_has("off the fallback"));
 }
 
 TEST(failed_reseed_keeps_the_state) {
@@ -242,7 +286,8 @@ TEST(failed_reseed_keeps_the_state) {
     CHECK_EQ(rngmaster_source(), RNGMASTER_FALLBACK);
     CHECK_EQ(fallback_calls, 1);                // the reseed didn't fall back
     CHECK_EQ(last_seed, 0);
-    CHECK(logged_has("keeps its pico_rand seed"));
+    CHECK(logged_has("keeps its fallback seed"));
+    CHECK_EQ(rngmaster_remade(), 0u);           // a failed reseed that leaves it usable
 }
 
 TEST(hourly_reseed) {
@@ -348,9 +393,115 @@ TEST(unseeded_never_polls) {
     CHECK_EQ(trng_calls, 0);
 }
 
+// --- a master wolfCrypt gave up (#1072 review) ---------------------------------------------------
+
+// A backstop reseed that fails once, inside a child's draw: the master (DRBG_FAILED in wolfCrypt,
+// refusing every later reseed and draw) is freed and made again from the TRNG, and the draw is
+// served; without this every DRBG made afterwards would fail until a reboot.
+TEST(backstop_failure_makes_the_master_again) {
+    setup();
+    rngmaster_seed(true);
+    int releases = release_calls;
+    trng_fail_once = true;
+    backstop_next = true;
+    uint8_t b[32];
+    CHECK(child_seed(b, sizeof(b)));
+    CHECK_EQ(b[0], MASTER_BYTE);
+    CHECK_EQ(rngmaster_remade(), 1u);
+    CHECK_EQ(release_calls, releases + 1);
+    CHECK_EQ(rngmaster_source(), RNGMASTER_TRNG);
+    CHECK_EQ(last_seed, TRNG_BYTE);
+    CHECK(child_seed(b, sizeof(b)));            // and after
+    CHECK(rngmaster_reseed());
+}
+
+TEST(a_reseed_that_condemns_makes_the_master_again) {
+    setup();
+    rngmaster_seed(true);
+    reseed_condemns = true;
+    trng_fail_once = true;
+    CHECK(!rngmaster_reseed());                 // this reseed failed...
+    CHECK_EQ(rngmaster_remade(), 1u);           // ...but the master was made again
+    CHECK_EQ(rngmaster_source(), RNGMASTER_TRNG);
+    uint8_t b[16];
+    CHECK(child_seed(b, sizeof(b)));
+    CHECK(rngmaster_reseed());
+}
+
+// Making it again on the TRNG while the trng check is FAIL: on the fallback all the same.
+TEST(made_again_while_the_check_fails_is_on_the_fallback) {
+    setup();
+    rngmaster_seed(true);
+    check_failing = true;
+    trng_fail_once = true;
+    backstop_next = true;
+    uint8_t b[16];
+    CHECK(child_seed(b, sizeof(b)));
+    CHECK_EQ(last_seed, TRNG_BYTE);
+    CHECK_EQ(rngmaster_source(), RNGMASTER_FALLBACK);
+    CHECK_EQ(rngmaster_fallback_why(), RNGMASTER_WHY_CHECK);
+}
+
+// Neither source can make it again: lost. Every seed is refused (not counted as early: that
+// stops the boot), and the poll tries again every 5 minutes.
+TEST(lost_then_made_again_by_the_poll) {
+    setup();
+    rngmaster_seed(true);
+    trng_works = fallback_works = false;
+    backstop_next = true;
+    uint8_t b[16];
+    CHECK(!child_seed(b, sizeof(b)));
+    CHECK(rngmaster_lost());
+    CHECK_EQ(rngmaster_source(), RNGMASTER_UNSEEDED);
+    CHECK(logged_has("making the master DRBG again failed"));
+    CHECK(!child_seed(b, sizeof(b)));
+    CHECK_EQ(rngmaster_early(), 0u);
+    CHECK_EQ(rngmaster_seed(true), RNGMASTER_UNSEEDED);  // the boot's seed doesn't run again
+    advance_s(299);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_IDLE);
+    advance_s(1);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEED_FAILED); // still failing
+    trng_works = true;
+    advance_s(300);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEEDED);
+    CHECK(!rngmaster_lost());
+    CHECK_EQ(rngmaster_source(), RNGMASTER_TRNG);
+    CHECK(child_seed(b, sizeof(b)));
+}
+
+// --- the fallback and the trng check (#1072 review) ----------------------------------------------
+
+// A reseed from the TRNG while the check is FAIL (bad statistics, not a stall) doesn't move the
+// master off the fallback: those are bits the check doesn't stand behind. A pass does.
+TEST(the_fallback_stays_while_the_check_fails) {
+    setup();
+    rngmaster_seed(false);
+    check_failing = true;
+    CHECK(rngmaster_reseed());
+    CHECK_EQ(last_seed, TRNG_BYTE);
+    CHECK_EQ(rngmaster_source(), RNGMASTER_FALLBACK);
+    CHECK_EQ(rngmaster_fallback_why(), RNGMASTER_WHY_CHECK);
+    advance_s(3600);
+    CHECK_EQ(rngmaster_poll(), RNGMASTER_RESEEDED);
+    CHECK_EQ(rngmaster_source(), RNGMASTER_FALLBACK);
+    CHECK(rngmaster_trng_passed());             // the check passed (still FAIL in its record
+    CHECK_EQ(rngmaster_source(), RNGMASTER_TRNG);  // until the step returns): trusted
+    CHECK_EQ(rngmaster_fallback_why(), RNGMASTER_WHY_NONE);
+}
+
+// On the TRNG already, a check FAIL doesn't move it to the fallback: the gate shuts keys.
+TEST(on_the_trng_a_failing_check_keeps_the_label) {
+    setup();
+    rngmaster_seed(true);
+    check_failing = true;
+    CHECK(rngmaster_reseed());
+    CHECK_EQ(rngmaster_source(), RNGMASTER_TRNG);
+    CHECK(rngmaster_trng_passed());             // and a pass on the TRNG reseeds nothing
+}
+
 TEST(source_names) {
     CHECK(!strcmp(rngmaster_source_name(RNGMASTER_TRNG), "trng"));
-    CHECK(!strcmp(rngmaster_source_name(RNGMASTER_FALLBACK), "pico_rand"));
+    CHECK(!strcmp(rngmaster_source_name(RNGMASTER_FALLBACK), "fallback"));
     CHECK(!strcmp(rngmaster_source_name(RNGMASTER_UNSEEDED), "none"));
 }
 
@@ -372,5 +523,11 @@ TEST_MAIN(
     RUN(forced_due_runs_the_hourly_reseed);
     RUN(a_key_reseed_puts_off_the_hourly_one);
     RUN(unseeded_never_polls);
+    RUN(backstop_failure_makes_the_master_again);
+    RUN(a_reseed_that_condemns_makes_the_master_again);
+    RUN(made_again_while_the_check_fails_is_on_the_fallback);
+    RUN(lost_then_made_again_by_the_poll);
+    RUN(the_fallback_stays_while_the_check_fails);
+    RUN(on_the_trng_a_failing_check_keeps_the_label);
     RUN(source_names);
 )

@@ -27,7 +27,7 @@
 #include "core/log.h"
 #include "core/logfile.h"
 #include "core/failflash.h"
-#include "core/rngmaster.h"
+#include "core/rngkeys.h"
 #include "core/rootsource.h"
 #include "core/consoleonly.h"
 #include "core/cryptoheap.h"
@@ -343,8 +343,7 @@ int main(void) {
             timesync_network_up();      // starts an NTS sync when one is due (SNTP: on request only)
         sensors_poll();                 // before glitchdet_poll, which keeps the latest readings
         health_poll();                  // one step of a background check, when one is due
-        if (rngmaster_poll() == RNGMASTER_CHECK_TRNG)   // the hourly reseed: failing in a row,
-            health_run_now("trng");                     // test the TRNG
+        rngkeys_poll();                 // the master DRBG's hourly reseed (and trng after it)
         glitchdet_poll();
         timesync_poll();
         nts_poll();

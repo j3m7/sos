@@ -37,7 +37,7 @@
 #include "core/glitchdet.h"
 #include "core/resetwhy.h"
 #include "core/health.h"
-#include "core/rngmaster.h"
+#include "core/rngkeys.h"
 #include "core/load.h"
 #include "core/statecheck.h"
 #include "core/heap.h"
@@ -2139,8 +2139,14 @@ static void cmd_health(shell_t *sh, char *args) {
         // A trng FAIL at boot leaves the master DRBG on pico_rand (#936): said here as well as
         // in the log, so a later PASS isn't read as "seeded from the TRNG" until it reseeds.
         if (rngmaster_source() == RNGMASTER_FALLBACK)
-            shell_printf(sh, "random: the master DRBG runs on pico_rand, not the TRNG (trng failed "
-                             "at boot); no key is made until a trng pass reseeds it\n");
+            shell_printf(sh, "random: the master DRBG isn't on a TRNG seed the trng check stands "
+                             "behind (%s); no key is made until a TRNG reseed after a trng pass\n",
+                         rngmaster_fallback_why() == RNGMASTER_WHY_READ
+                             ? "reading the TRNG for its seed failed" : "trng failed");
+        else if (rngmaster_lost())
+            shell_printf(sh, "random: the master DRBG is lost (wolfCrypt gave it up and making it "
+                             "again failed): no random numbers until it is made, tried every "
+                             "5 min\n");
         return;
     }
     char *w1 = strtok(args, " "), *w2 = strtok(NULL, " "), *w3 = strtok(NULL, " ");
@@ -2173,7 +2179,11 @@ static void cmd_health(shell_t *sh, char *args) {
     (void)w4;
 #endif
     if (!run && !full && !inject && !times && !diag && !walk && !fill && !fault && !reseed) {
+#ifdef SOS_TEST_COMMANDS
+        shell_eprintf(sh, "usage: health [run [<name>] | full | reseed]\n");
+#else
         shell_eprintf(sh, "usage: health [run [<name>] | full]\n");
+#endif
         shell_job_failed(sh);
         return;
     }
@@ -2207,13 +2217,11 @@ static void cmd_health(shell_t *sh, char *args) {
     if (reseed) {
         rngmaster_force_due();
         uint64_t t0 = time_us_64();
-        rngmaster_poll_t r = rngmaster_poll();
+        rngmaster_poll_t r = rngkeys_poll();
         unsigned us = (unsigned)(time_us_64() - t0);
         shell_printf(sh, "reseed: %s in %u us; the master is on %s\n",
                      r == RNGMASTER_RESEEDED ? "done" : "failed", us,
                      rngmaster_source_name(rngmaster_source()));
-        if (r == RNGMASTER_CHECK_TRNG)
-            health_run_now("trng");
         if (r != RNGMASTER_RESEEDED)
             shell_job_failed(sh);
         return;
