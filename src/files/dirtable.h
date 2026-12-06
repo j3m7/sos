@@ -58,6 +58,9 @@ typedef struct {
 // Calling it again forgets everything without freeing: for tests, after dirtable_drop_all().
 void dirtable_init(const dirtable_env_t *env);
 
+// Whether dirtable_init() has run: until then FatFs's hooks do nothing.
+bool dirtable_ready(void);
+
 // The budget, for tests (the differential test uses a small one). Tables over it are evicted.
 void dirtable_set_budget(size_t bytes);
 

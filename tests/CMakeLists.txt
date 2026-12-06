@@ -1131,8 +1131,24 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     add_library(fatfs_host STATIC ${SOS_FATFS_FF_C} ${FATFS_DIR}/ffunicode.c)
     # config/fatfs first, as in the firmware (FF_USE_CHMOD 1: f_utime(), FILINFO's layout).
     target_include_directories(fatfs_host PUBLIC ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
-        ${SDCARD_ROOT}/src/include)
+        ${SDCARD_ROOT}/src/include ${SOS_ROOT}/src)
     target_compile_options(fatfs_host PRIVATE -w)     # the library's code, not ours to warn about
+    # The directory tables (#1008) on every volume, each answer checked against a scan
+    # (SOS_DIRTABLE_VERIFY, design §9.4): every FatFs test below runs through them. SOS's side
+    # is its own library, so it is warned about as SOS's code.
+    add_library(dirtable_host STATIC ${SOS_ROOT}/src/files/dirtable_ff.c
+        ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c dirtable_mismatch.c)
+    target_include_directories(dirtable_host PUBLIC ${SOS_ROOT}/src ${SOS_ROOT}/config/fatfs
+        ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
+    target_compile_definitions(dirtable_host PRIVATE SOS_DIRTABLE_VERIFY=1 SOS_DIRTABLE_HOST_ENV=1)
+    target_compile_definitions(fatfs_host PRIVATE SOS_HAVE_DIRTABLE=1)
+    target_link_libraries(fatfs_host PUBLIC dirtable_host)
+    target_link_libraries(dirtable_host PUBLIC fatfs_host)
+    # FatFs as it was before the tables, for the differential test (tests/test_dirtable_diff.c).
+    add_library(fatfs_host_plain STATIC ${SOS_FATFS_FF_C_PLAIN} ${FATFS_DIR}/ffunicode.c)
+    target_include_directories(fatfs_host_plain PUBLIC ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
+    target_compile_options(fatfs_host_plain PRIVATE -w)
     add_executable(test_fsck test_fsck.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c)
     target_include_directories(test_fsck PRIVATE ${SOS_ROOT}/src)
@@ -1156,6 +1172,30 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_include_directories(test_fsck_faults PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_fsck_faults PRIVATE fatfs_host)
     add_test(NAME fsck_faults COMMAND test_fsck_faults)
+
+    # The directory tables against FatFs without them (#1008, design §9.3): two volumes at once,
+    # tables on and off, compared step by step; dirtable_diff_plain runs the same seeds on FatFs
+    # without the patch and writes each image's digest, which test_dirtable_diff checks.
+    add_executable(test_dirtable_diff test_dirtable_diff.c fsck_disk.c
+        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c)
+    target_include_directories(test_dirtable_diff PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_dirtable_diff PRIVATE fatfs_host)
+    add_executable(dirtable_diff_plain test_dirtable_diff.c fsck_disk.c)
+    target_include_directories(dirtable_diff_plain PRIVATE ${SOS_ROOT}/src)
+    target_compile_definitions(dirtable_diff_plain PRIVATE DT_DIFF_PLAIN=1)
+    target_link_libraries(dirtable_diff_plain PRIVATE fatfs_host_plain)
+    add_test(NAME dirtable_diff_plain
+        COMMAND dirtable_diff_plain ${CMAKE_CURRENT_BINARY_DIR}/dirtable_diff_plain.txt)
+    set_tests_properties(dirtable_diff_plain PROPERTIES FIXTURES_SETUP dirtable_plain)
+    add_test(NAME dirtable_diff
+        COMMAND test_dirtable_diff --plain ${CMAKE_CURRENT_BINARY_DIR}/dirtable_diff_plain.txt)
+    set_tests_properties(dirtable_diff PROPERTIES FIXTURES_REQUIRED dirtable_plain)
+
+    # The directory tables' sector counts per operation (design §9.2): a tool run by hand, not a
+    # ctest (results on #1008).
+    add_executable(maildir_bench maildir_bench.c fsck_disk.c)
+    target_include_directories(maildir_bench PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(maildir_bench PRIVATE fatfs_host)
 
     # src/files/path.c: the protected directories on a real exFAT image, by the name FatFs keeps
     # for them, and no non-ASCII respelling opens one.

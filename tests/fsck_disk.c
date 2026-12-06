@@ -245,21 +245,34 @@ size_t fsck_disk_changed(const fsck_disk_t *d, uint64_t *out, size_t max) {
 static fsck_disk_t *cur;            // the disk FatFs sees as drive 0
 static FATFS fs;
 static bool mounted;
+static fsck_disk_t *cur1;           // drive 1, for tests that mount two volumes (#1008)
+static FATFS fs1;
+static bool mounted1;
+uint64_t fsck_disk_sectors_read[2];
+
+static fsck_disk_t *disk_of(BYTE pdrv) {
+    return pdrv == 0 ? cur : pdrv == 1 ? cur1 : NULL;
+}
 
 DSTATUS disk_initialize(BYTE pdrv) {
-    return pdrv == 0 && cur ? 0 : STA_NOINIT;
+    return disk_of(pdrv) ? 0 : STA_NOINIT;
 }
 
 DSTATUS disk_status(BYTE pdrv) {
-    return pdrv == 0 && cur ? 0 : STA_NOINIT;
+    return disk_of(pdrv) ? 0 : STA_NOINIT;
 }
 
 int64_t fsck_disk_reads_left = -1;
 void (*fsck_disk_on_read)(LBA_t sector);
 
 DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
+    if (pdrv == 1 && cur1) {
+        fsck_disk_sectors_read[1] += count;
+        return fsck_disk_read(cur1, sector, count, buff) ? RES_OK : RES_PARERR;
+    }
     if (pdrv || !cur)
         return RES_PARERR;
+    fsck_disk_sectors_read[0] += count;
     if (fsck_disk_reads_left == 0)
         return RES_ERROR;                   // the card stopped answering reads
     if (fsck_disk_reads_left > 0)
@@ -274,6 +287,12 @@ int64_t fsck_disk_cut_after = -1;
 uint32_t fsck_disk_writes;
 
 DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
+    if (pdrv == 1 && cur1) {
+        for (UINT i = 0; i < count; i++)
+            if (!fsck_disk_write(cur1, sector + i, 1, buff + (size_t)i * SECTOR))
+                return RES_PARERR;
+        return RES_OK;
+    }
     if (pdrv || !cur)
         return RES_PARERR;
     // A power cut: sectors past the armed count are dropped, reported written (the card lost
@@ -291,13 +310,14 @@ DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
 bool fsck_disk_sync_fails;
 
 DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff) {
-    if (pdrv || !cur)
+    fsck_disk_t *d = disk_of(pdrv);
+    if (!d)
         return RES_PARERR;
     switch (cmd) {
     case CTRL_SYNC:
-        return fsck_disk_sync_fails ? RES_ERROR : RES_OK;
+        return pdrv == 0 && fsck_disk_sync_fails ? RES_ERROR : RES_OK;
     case GET_SECTOR_COUNT:
-        *(LBA_t *)buff = cur->sectors;
+        *(LBA_t *)buff = d->sectors;
         return RES_OK;
     case GET_BLOCK_SIZE:
         *(DWORD *)buff = 1;
@@ -341,6 +361,28 @@ void fsck_disk_unmount(void) {
 
 FATFS *fsck_disk_fs(void) {
     return mounted ? &fs : NULL;
+}
+
+bool fsck_disk_mount1(fsck_disk_t *d) {
+    if (mounted1)
+        fsck_disk_unmount1();
+    cur1 = d;
+    mounted1 = f_mount(&fs1, "1:", 1) == FR_OK;
+    if (!mounted1) {
+        f_mount(NULL, "1:", 0);
+        cur1 = NULL;
+    }
+    return mounted1;
+}
+
+void fsck_disk_unmount1(void) {
+    f_mount(NULL, "1:", 0);
+    mounted1 = false;
+    cur1 = NULL;
+}
+
+FATFS *fsck_disk_fs1(void) {
+    return mounted1 ? &fs1 : NULL;
 }
 
 // --- the builder ----------------------------------------------------------------------------

@@ -10,18 +10,30 @@
 # once its FatFs is R0.16 patch 2 or later.
 set(SOS_FATFS_UPSTREAM_SHA256 cd849b935e2c41f294e1f5420754a61df92a96044fd885d0346cf33c4a755ef8)
 set(SOS_FATFS_PATCH ${CMAKE_CURRENT_LIST_DIR}/../src/files/patches/fatfs-mount-checks.patch)
+# The directory tables' hooks (#1008), all inside #ifdef SOS_HAVE_DIRTABLE: without it the
+# patched file compiles to the same code.
+set(SOS_FATFS_DIRTABLE_PATCH ${CMAKE_CURRENT_LIST_DIR}/../src/files/patches/fatfs-dir-table.patch)
 
 include(${CMAKE_CURRENT_LIST_DIR}/patch_copy.cmake)
 
 # Sets SOS_FATFS_FF_C (in the caller's scope) to the patched copy of
-# ${root}/src/ff15/source/ff.c.
+# ${root}/src/ff15/source/ff.c, and SOS_FATFS_FF_C_PLAIN to a copy with the mount checks only
+# (the host tests' fatfs_host_plain: FatFs as it was before the directory tables).
 function(sos_fatfs_patched root)
+    sos_patch_copy(${root}/src/ff15/source/ff.c ${CMAKE_BINARY_DIR}/fatfs_patched_plain/ff.c
+        ${SOS_FATFS_UPSTREAM_SHA256} cmake/fatfs_patch.cmake plain ${SOS_FATFS_PATCH})
+    set(SOS_FATFS_FF_C_PLAIN ${plain} PARENT_SCOPE)
     sos_patch_copy(${root}/src/ff15/source/ff.c ${CMAKE_BINARY_DIR}/fatfs_patched/ff.c
-        ${SOS_FATFS_UPSTREAM_SHA256} cmake/fatfs_patch.cmake out ${SOS_FATFS_PATCH})
+        ${SOS_FATFS_UPSTREAM_SHA256} cmake/fatfs_patch.cmake out ${SOS_FATFS_PATCH}
+        ${SOS_FATFS_DIRTABLE_PATCH})
     file(READ ${out} patched)
     if (NOT patched MATCHES "nclst < MIN_EXFAT" OR NOT patched MATCHES "fasize >= 0x200000")
         message(FATAL_ERROR "${SOS_FATFS_PATCH} didn't add the mount checks to "
             "${root}/src/ff15/source/ff.c")
+    endif()
+    if (NOT patched MATCHES "dirtable_ff_find")
+        message(FATAL_ERROR "${SOS_FATFS_DIRTABLE_PATCH} didn't add the directory tables' hooks "
+            "to ${root}/src/ff15/source/ff.c")
     endif()
     set(SOS_FATFS_FF_C ${out} PARENT_SCOPE)
 endfunction()

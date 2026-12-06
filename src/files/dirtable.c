@@ -316,6 +316,10 @@ void dirtable_init(const dirtable_env_t *env) {
     atomic_store(&pressure, false);
 }
 
+bool dirtable_ready(void) {
+    return dt.env != NULL;
+}
+
 void dirtable_set_budget(size_t bytes) {
     dt.budget = bytes;
     while (dt.used > dt.budget && evict_lru(dt.build)) {}

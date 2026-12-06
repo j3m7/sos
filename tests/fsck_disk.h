@@ -73,6 +73,14 @@ extern void (*fsck_disk_on_read)(LBA_t sector);
 void fsck_disk_unmount(void);
 FATFS *fsck_disk_fs(void);
 
+// Drive "1:", for a test that mounts two volumes at once (tests/test_dirtable_diff.c, #1008).
+// No faults on it: the fault switches above are drive 0's.
+bool fsck_disk_mount1(fsck_disk_t *d);
+void fsck_disk_unmount1(void);
+FATFS *fsck_disk_fs1(void);
+// Sectors FatFs has read from drive 0 and drive 1 (a test zeroes them when it likes).
+extern uint64_t fsck_disk_sectors_read[2];
+
 // --- the builder ----------------------------------------------------------------------------
 
 // f_mkfs on a new disk with `sd format`'s MKFS_PARM (on_format_confirm() in src/files/sdcard.c:
