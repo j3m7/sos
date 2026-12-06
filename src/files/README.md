@@ -151,6 +151,33 @@ together (#357, #1007).
 - **Tests:** `tests/test_readahead.c` against a fake card: commands per scan, the volume's end,
   failures, and random reads and writes checked against the card's contents.
 
+## `dirtable.c`, `dirtable_ff.c`, `dirtable_board.c`: directory tables (#1008, `SOS_FEATURE_DIRTABLE`)
+
+An in-RAM index of large directories, so FatFs finds a name or a free run of entries without
+scanning the directory ([design](../../docs/design/dir-table.md)). **Off by default** until the
+board runs and the 24 h soak pass (§11 phase 5): built with `-DSOS_FEATURE_DIRTABLE=ON`.
+
+- **`dirtable.c`** (pure C, host tested): one table per large directory (at most 4, 32 KB in all,
+  512-byte chunks): sorted 16-bit name keys (`namehash.c`'s FNV-1a, folded), a used-entry bitmap,
+  and a map of the directory's cluster numbers (§4.7), so a seek skips the FAT. Marks for
+  directories too big or out of memory, eviction, the idle release, the pressure flag.
+- **`dirtable_ff.c`**: the hooks' side in FatFs (`patches/fatfs-dir-table.patch` calls it from
+  `dir_find()`, `dir_alloc()`, `dir_register()`, `dir_remove()`, `dir_sdi()`, `dir_next()` and
+  `LEAVE_FF`). With `SOS_DIRTABLE_VERIFY` (Debug images and host tests) every table answer, hint
+  and cluster jump is repeated with a scan; a difference logs "dirtable self-check: ..." (error),
+  drops every table and uses the scan's answer.
+- **`dirtable_board.c`**: SOS's side. Memory comes from `HEAP_DIRTABLE` (`mem` lists it) through
+  `heap_alloc_reserved`, and only while the largest free block keeps the reserve + 16 KB.
+  `crypt_off()` drops every table (unmount, card lost, format); `sdcard_poll()` runs the pressure
+  drop and the 10-minute idle release. Memory refused anywhere else (`heap_alloc_reserved` for
+  another tag, TLS admission, a Lua script) raises the pressure flag (`heap_pressure()`), and the
+  next poll gives the tables back.
+- **`sd dirtable on|off|stats`** (test builds): tables on or off (off drops them), and the counters
+  (tables, maps, bytes against the budget, lookups, hints, jumps, self-check mismatches).
+- **Tests:** `tests/test_dirtable.c` (the module against a model), `tests/test_dirtable_diff.c`
+  (FatFs with and without tables, two volumes, image against image), `fuzz_dirtable`, and
+  `tests/maildir_bench.c` (sector counts, by hand).
+
 ## `files.c`: the file commands
 
 `ls`, `cd`, `pwd`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `echo`, in any shell (`> file` is the

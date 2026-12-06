@@ -1,7 +1,8 @@
 SOS's directory tables in FatFs R0.15 w/patch1 (#1008, docs/design/dir-table.md §4), applied by
 cmake/fatfs_patch.cmake after fatfs-mount-checks.patch. Every change is inside
-#ifdef SOS_HAVE_DIRTABLE (SOS_DT() is empty without it), so a build without the option compiles
-the same code as before. The logic is SOS's own, in src/files/dirtable_ff.c; this patch only
+#if SOS_HAVE_DIRTABLE (SOS_DT() is empty without it), so a build without the option compiles
+the same code as before. #if, not #ifdef: the firmware defines every SOS_HAVE_<feature> to 0 or
+1 (cmake/features.cmake), and ff.c is compiled with the firmware's definitions. The logic is SOS's own, in src/files/dirtable_ff.c; this patch only
 calls it, at the points of the design's table:
 
 - hook 1, dir_find()'s exFAT branch: the table answers, or the scan feeds a build and ends it;
@@ -26,7 +27,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  #include <string.h>
  #include "ff.h"			/* Declarations of FatFs API */
  #include "diskio.h"		/* Declarations of device I/O functions */
-+#ifdef SOS_HAVE_DIRTABLE	/* SOS: directory tables, #1008 (src/files/patches/fatfs-dir-table.patch) */
++#if SOS_HAVE_DIRTABLE	/* SOS: directory tables, #1008 (src/files/patches/fatfs-dir-table.patch) */
 +#include "files/dirtable_ff.h"
 +#define SOS_DT(x)	x
 +#else
@@ -39,7 +40,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  #endif
  #define LEAVE_FF(fs, res)	{ unlock_volume(fs, res); return res; }
  #else
-+#ifdef SOS_HAVE_DIRTABLE
++#if SOS_HAVE_DIRTABLE
 +#define LEAVE_FF(fs, res)	return dirtable_ff_leave(res)	/* SOS: hook 8, the end of every call */
 +#else
  #define LEAVE_FF(fs, res)	return res
@@ -99,7 +100,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  	FATFS *fs = dp->obj.fs;
  
  
-+#ifdef SOS_HAVE_DIRTABLE
++#if SOS_HAVE_DIRTABLE
 +	res = dir_sdi(dp, dirtable_ff_alloc_start(dp, n_ent));	/* SOS: hook 3, start at the table's hint */
 +	if (res != FR_OK && dp->dptr != 0) res = dir_sdi(dp, 0);
 +#else
@@ -110,7 +111,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  		do {
  			res = move_window(fs, dp->sect);
  			if (res != FR_OK) break;
-+#ifdef SOS_HAVE_DIRTABLE
++#if SOS_HAVE_DIRTABLE
 +			if (!dirtable_ff_alloc_check(dp, fs->fs_type == FS_EXFAT && (dp->dir[XDIR_Type] & 0x80) == 0)) {	/* SOS: hook 3, the table disagreed */
 +				res = dir_sdi(dp, 0); n = 0;	/* Start again from entry 0, as without the table */
 +				continue;
@@ -140,7 +141,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  		UINT di, ni;
  		WORD hash = xname_sum(fs->lfnbuf);		/* Hash value of the name to find */
  
-+#ifdef SOS_HAVE_DIRTABLE
++#if SOS_HAVE_DIRTABLE
 +		if (dirtable_ff_find(dp, hash, &res)) return res;	/* SOS: hook 1, answered by the table */
 +#endif
  		while ((res = DIR_READ_FILE(dp)) == FR_OK) {	/* Read an item */
@@ -152,7 +153,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  			}
  			if (nc == 0 && !fs->lfnbuf[ni]) break;	/* Name matched? */
  		}
-+#ifdef SOS_HAVE_DIRTABLE
++#if SOS_HAVE_DIRTABLE
 +		res = dirtable_ff_scan_end(dp, res, hash);	/* SOS: hook 1, ends a build or carries it on */
 +#endif
  		return res;
@@ -162,7 +163,7 @@ tables. The file's lines end in CR LF, so the patch's do too.
  
  
  
-+#ifdef SOS_HAVE_DIRTABLE	/* SOS: ff.c's internals for src/files/dirtable_ff.c (fatfs-dir-table.patch) */
++#if SOS_HAVE_DIRTABLE	/* SOS: ff.c's internals for src/files/dirtable_ff.c (fatfs-dir-table.patch) */
 +FRESULT ffx_dir_sdi (DIR* dp, DWORD ofs) { return dir_sdi(dp, ofs); }
 +FRESULT ffx_dir_next (DIR* dp, int stretch) { return dir_next(dp, stretch); }
 +FRESULT ffx_dir_read_file (DIR* dp) { return DIR_READ_FILE(dp); }

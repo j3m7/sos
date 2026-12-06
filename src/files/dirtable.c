@@ -832,6 +832,12 @@ void dirtable_pressure(void) {
     atomic_store(&pressure, true);
 }
 
+void dirtable_reclaim(void) {
+    if (!dirtable_ready()) return;
+    dirtable_pressure();
+    dirtable_poll();
+}
+
 void dirtable_poll(void) {
     bool pressed = atomic_exchange(&pressure, false);
     if (dt.build || dt.lookup) {            // never inside a FatFs call: keep it for next time
@@ -845,10 +851,14 @@ void dirtable_poll(void) {
             remove_table(dt.t[i]);
             dt.st.drops++;
         }
-    bool room = !pressed && dt.env->largest_free() >= dt.env->reserve() + DT_CLEAR_MARGIN;
+    // The heap is looked at (a walk of its free list) only when a "no memory" mark is there.
+    int room = -1;                          // -1: not looked at yet
     for (unsigned i = 0; i < DT_MARKS; i++) {
         mark_t *m = &dt.mark[i];
-        if (m->kind == MARK_NO_MEMORY && (room || now - m->set_ms >= DT_IDLE_MS))
+        if (m->kind != MARK_NO_MEMORY) continue;
+        if (room < 0)
+            room = !pressed && dt.env->largest_free() >= dt.env->reserve() + DT_CLEAR_MARGIN;
+        if (room || now - m->set_ms >= DT_IDLE_MS)
             m->kind = MARK_NONE;
     }
 }

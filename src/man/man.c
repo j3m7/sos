@@ -874,8 +874,10 @@ static bool unpack_step(shell_t *sh, install_job_t *j) {
 // it would leave less than HEAP_RESERVE free, as tar does (files/tar.c checks the total free, not
 // the largest block; so does this).
 static bool unpack_begin(shell_t *sh, install_job_t *j) {
-    size_t need = sizeof(unpack_t) + GZ_HEAP, free_now = heap_free();
-    if (free_now < need + HEAP_RESERVE) {
+    size_t need = sizeof(unpack_t) + GZ_HEAP;
+    bool room = heap_admits(need + HEAP_RESERVE);       // the directory tables give way (#1008)
+    size_t free_now = heap_free();
+    if (!room) {
         shell_eprintf(sh, "man install: not enough memory to unpack: needs %u KB and keeps %u KB "
                           "free; %u KB free\n", (unsigned)(need / 1024),
                       (unsigned)(HEAP_RESERVE / 1024), (unsigned)(free_now / 1024));

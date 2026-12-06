@@ -1032,8 +1032,9 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
         drop_pending();
         return;
     }
-    // Plus the room promised to other TLS connections still opening (#914, the user's decision D5).
-    if (heap_free() < TLS_HEAP_NEEDED + HEAP_KEEP + sizeof(smtp_t) + heap_reserve_opening_share()) {
+    // Plus the room promised to other TLS connections still opening (#914, the user's decision D5);
+    // the directory tables give way first (#1008).
+    if (!heap_admits(TLS_HEAP_NEEDED + HEAP_KEEP + sizeof(smtp_t) + heap_reserve_opening_share())) {
         fail(sh, "mail send", NULL, "not enough free memory for a connection (not sent)");
         mail_lock_release();
         drop_pending();

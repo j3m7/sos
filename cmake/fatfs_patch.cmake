@@ -10,7 +10,7 @@
 # once its FatFs is R0.16 patch 2 or later.
 set(SOS_FATFS_UPSTREAM_SHA256 cd849b935e2c41f294e1f5420754a61df92a96044fd885d0346cf33c4a755ef8)
 set(SOS_FATFS_PATCH ${CMAKE_CURRENT_LIST_DIR}/../src/files/patches/fatfs-mount-checks.patch)
-# The directory tables' hooks (#1008), all inside #ifdef SOS_HAVE_DIRTABLE: without it the
+# The directory tables' hooks (#1008), all inside #if SOS_HAVE_DIRTABLE: without it the
 # patched file compiles to the same code.
 set(SOS_FATFS_DIRTABLE_PATCH ${CMAKE_CURRENT_LIST_DIR}/../src/files/patches/fatfs-dir-table.patch)
 
