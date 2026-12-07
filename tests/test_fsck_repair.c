@@ -44,7 +44,7 @@
 
 // --- running a repair -----------------------------------------------------------------------
 
-static uint8_t mem[32768];
+static uint8_t mem[49152];           // state (about 18 KB since #999) + a 16 KB window
 static uint32_t step_violations;    // a step past its budget, or a write of several sectors
 
 // A check's result and report lines.
@@ -156,7 +156,7 @@ static void chk_report(void *ctx, const char *line) {
 }
 
 static void check_disk(fsck_disk_t *d, chk_t *c) {
-    static uint8_t cmem[32768];
+    static uint8_t cmem[49152];
     c->disk = d;
     c->n = 0;
     fsck_io_t io = {.read = chk_read, .report = chk_report, .ctx = c,

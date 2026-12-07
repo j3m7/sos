@@ -125,7 +125,8 @@ static void glob_release(void **block) {
 
 #define WIDTH_FALLBACK  80      // columns assumed when the terminal's width isn't known
 #define WIDTH_ASK_AT    72      // the console asks for its width when a line reaches this
-#define WIDTH_WAIT      64      // main-loop passes (~5 ms each) the console waits for an answer
+#define WIDTH_WAIT_US   320000  // how long the console waits for an answer (time, not passes:
+                                // a pass is shorter when a job hurries the loop, #1079)
 
 enum { WQ_NONE, WQ_ASKED, WQ_DONE };
 
@@ -1800,6 +1801,19 @@ void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
     prompt(sh);
 }
 
+static bool hurry;                          // a step asked for no sleep this pass (#1079)
+
+void shell_hurry(shell_t *sh) {
+    (void)sh;
+    hurry = true;
+}
+
+bool shell_hurry_take(void) {
+    bool h = hurry;
+    hurry = false;
+    return h;
+}
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     chain_t *c = sh->chain;
     if (c && c->starting && c->cur >= 0) {  // a command of a chain starts: its job is the line's
@@ -3323,12 +3337,12 @@ static void raw_emit(void *ctx, lineedit_kind_t kind, const char *s, size_t n) {
 }
 
 // The console asks for its width once, when a line nears the assumed 80 columns: save the cursor,
-// ask from the far corner, restore. Only an answer within WIDTH_WAIT passes counts (shell_poll).
+// ask from the far corner, restore. Only an answer within WIDTH_WAIT_US counts (shell_poll).
 static void width_send(shell_t *sh) {
     shell_term_flush(sh);
     sh->io->write(sh->ctx, "\x1b" "7\x1b[999;999H\x1b[6n\x1b" "8", 18);
     sh->width_query = WQ_ASKED;
-    sh->width_passes = 0;
+    sh->width_asked_us = shell_now_us();
 }
 
 static void width_ask(shell_t *sh) {
@@ -4288,7 +4302,7 @@ static void poll_fg(shell_t *sh) {
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0)
         process_input(sh, buf, (size_t)n);
     wipe(buf, sizeof(buf));             // it may have held a password's bytes
-    if (sh->width_query == WQ_ASKED && ++sh->width_passes >= WIDTH_WAIT)
+    if (sh->width_query == WQ_ASKED && shell_now_us() - sh->width_asked_us >= WIDTH_WAIT_US)
         sh->width_query = WQ_DONE;      // no answer: 80 columns for this session
     edit_flush(sh);                     // this pass's input in one render (and a new width)
 }

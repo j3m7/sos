@@ -66,6 +66,9 @@ typedef struct {
     // From heap_free()'s call `short_from_call` on (1: the first; 0: never), the same: each
     // heap_alloc_reserved() asks once, so this fails one allocation after another in turn.
     unsigned short_from_call, free_calls;
+    // shell_write_space()'s answer (stub_reset(): 4096); 0 is a full ring or a slow client.
+    int write_space;
+    unsigned hurries;               // shell_hurry() calls (#1079)
 } stub_world_t;
 
 extern stub_world_t W;

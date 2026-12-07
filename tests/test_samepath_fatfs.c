@@ -89,6 +89,8 @@ void shell_job_failed(shell_t *sh) {
 
 int shell_write_space(shell_t *sh) { (void)sh; return 1024; }
 
+void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (int steps = 1; step(sh, arg, false); steps++)
         if (steps >= 100000) {

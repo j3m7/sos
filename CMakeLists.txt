@@ -481,6 +481,7 @@ set(SOS_SOURCES_FILES
     src/files/fsck_check_board.c
     src/files/fsck_exfat.c
     src/files/fsck_plan.c
+    src/files/namehash.c            # the repeated-name check's key (#999); the dir tables use it too
     src/files/fsck_repair.c
     src/files/gz.c
     src/files/gzip.c
@@ -531,7 +532,6 @@ set(SOS_SOURCES_DIRTABLE
     src/files/dirtable.c
     src/files/dirtable_board.c
     src/files/dirtable_ff.c
-    src/files/namehash.c
 )
 # MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
 set(SOS_SOURCES_MAIL

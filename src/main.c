@@ -457,6 +457,10 @@ int main(void) {
         core1_busy = lua_job.state == LJ_RUNNING && lua_beat.waiting == LUA_WAIT_NONE;
 #endif
         load_pass_end(&sos_load, time_us_64(), core1_busy);
-        sleep_ms(5);
+        // No sleep after a pass in which a job step had more card or CPU work ready
+        // (shell_hurry, #1079): the next pass runs at once, every poll above in its turn. An idle
+        // board, or one whose jobs only wait, still sleeps.
+        if (!shell_hurry_take())
+            sleep_ms(5);
     }
 }
