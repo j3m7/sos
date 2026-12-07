@@ -46,7 +46,8 @@ static uint32_t h_now(void) {
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
-static const dirtable_env_t host_env = {h_alloc, h_release, h_largest, h_reserve, h_now, NULL};
+static const dirtable_env_t host_env = {h_alloc, h_release, h_largest, h_reserve, h_now, NULL,
+                                        false};
 #endif
 
 static int active(const FATFS *fs) {

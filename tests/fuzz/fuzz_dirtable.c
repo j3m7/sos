@@ -29,7 +29,7 @@ static size_t e_largest(void) { return (size_t)1 << 30; }
 static size_t e_reserve(void) { return 0; }
 static uint32_t now;
 static uint32_t e_now(void) { return now += 1000; }    // the idle release runs now and then
-static const dirtable_env_t env = {e_alloc, e_release, e_largest, e_reserve, e_now, NULL};
+static const dirtable_env_t env = {e_alloc, e_release, e_largest, e_reserve, e_now, NULL, false};
 static fsck_disk_t *disk[2];
 
 static void path_of(char *out, size_t cap, int vol, int d, const char *name) {

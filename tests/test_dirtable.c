@@ -46,7 +46,8 @@ static size_t f_reserve(void) { return fake.reserve; }
 static uint32_t f_now(void) { return fake.now; }
 static void f_busy(void) { fake.busy_drops++; }
 
-static const dirtable_env_t env = {f_alloc, f_release, f_largest, f_reserve, f_now, f_busy};
+static const dirtable_env_t env = {f_alloc, f_release, f_largest, f_reserve, f_now, f_busy,
+                                   false};
 
 #define PLENTY (1u << 20)
 
@@ -667,6 +668,38 @@ TEST(pressure_during_a_build_waits_for_a_poll_outside_it) {
     dirtable_leave(DT_LEAVE_OK);
     dirtable_poll();
     CHECK_EQ(dirtable_stats().tables, 0);
+    teardown();
+}
+
+// In a pool of their own (the PSRAM pool, dirtable_board.c, #1111 phase 2): SRAM's pressure and
+// reclaims don't drop them, since that would free no SRAM; the idle timeout, the budget and a
+// card change still do. With no reserve, they fit as long as the pool keeps DT_MARGIN.
+TEST(in_their_own_pool_sram_pressure_leaves_the_tables) {
+    static const dirtable_env_t own = {f_alloc, f_release, f_largest, f_reserve, f_now, f_busy,
+                                       true};
+    memset(&fake, 0, sizeof fake);
+    fake.largest = DT_MARGIN + 64 * 1024;   // no reserve: the margin and the table are enough
+    fake.now = 1000;
+    dirtable_init(&own);
+    CHECK(build(1, 100, 300, 3));
+    CHECK(build(1, 101, 300, 3));
+    dirtable_pressure();
+    dirtable_poll();
+    CHECK_EQ(dirtable_stats().tables, 2);
+    dirtable_reclaim();
+    CHECK_EQ(dirtable_stats().tables, 2);
+    pthread_t th;
+    CHECK_EQ(pthread_create(&th, NULL, raise_pressure, NULL), 0);
+    pthread_join(th, NULL);
+    dirtable_poll();
+    CHECK_EQ(dirtable_stats().tables, 2);
+    fake.now += DT_IDLE_MS;                 // unused long enough: freed as ever
+    dirtable_poll();
+    CHECK_EQ(dirtable_stats().tables, 0);
+    CHECK_EQ(fake.blocks, 0);
+    fake.largest = DT_MARGIN;               // the pool short: not made, nothing taken
+    CHECK(!build(1, 100, 300, 3));
+    CHECK_EQ(fake.blocks, 0);
     teardown();
 }
 
@@ -1371,6 +1404,7 @@ TEST_MAIN(
     RUN(every_allocation_failing_in_turn_leaves_no_table_and_no_leak);
     RUN(the_tables_own_failures_do_not_raise_the_pressure_flag);
     RUN(pressure_from_another_core_drops_the_tables_at_the_next_poll_but_keeps_marks);
+    RUN(in_their_own_pool_sram_pressure_leaves_the_tables);
     RUN(pressure_during_a_build_waits_for_a_poll_outside_it);
     RUN(a_reclaim_drops_the_tables_at_once_but_keeps_marks);
     RUN(an_idle_table_goes_after_ten_minutes);
