@@ -340,7 +340,22 @@ reviewed before phase 1 starts.
 (§2), the PSRAM allocator (§4.6), `heap_alloc_in` and family, per-pool counters, `mem` and
 `sos.mem()` columns, the policy, the tag split of §4.5, the `psram` health check (§9). No caller
 uses `HEAP_BULK` yet, except the test commands. Host tests and a fuzz target for the pool
-through the API.
+through the API. And the tunable limits below, for the experiments of phases 2-5.
+
+**Tunable limits in test builds** (user, 2026-12-06). The limits are raised by experiment (§5),
+so a test build lets them change without a rebuild or a reflash:
+
+- `mem limit` lists each program's limit; `mem limit <program> <bytes>` sets one
+  (`-DSOS_TEST_COMMANDS=ON` only). A release build keeps the compiled constants.
+- **In RAM only:** never saved, no configuration field, no flash write. A reboot restores the
+  defaults, so a forgotten experiment doesn't outlive the session.
+- **Taken at the next start:** a running script, tar or table keeps the limit it started with.
+- **Between today's figure and a compiled ceiling.** Limits that size a fixed array
+  (`DT_CHUNKS`'s 64 chunk pointers in the directory tables, tar's `SEEN_BLOCKS`) have the array
+  sized for the ceiling in test builds. Lua's limit (`lua_job.mem_limit`) and gzip's settings
+  (`deflateInit2()`'s arguments) are already chosen per run.
+- `mem` marks a changed limit (`lua limit 512 KB (test)`), so a measurement's output records
+  the limits it ran under.
 
 **Phase 2: the four big, simple moves.** Lua's state (§6), zlib (`gz.c`'s `zalloc` chooses
 `HEAP_BULK` for the window and the deflate tables, by size), tar's remembered paths, the
