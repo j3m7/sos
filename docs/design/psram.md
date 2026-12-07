@@ -1,8 +1,8 @@
 # PSRAM on the Pico Plus 2 W: design note
 
 Status (2026-12-06): draft for review. Nothing is built. This is phase 4 of the Plus 2 W port
-(docs/design/board-plus2w.md §7, §9), which promised a design of its own. The open questions are
-in §10.
+(docs/design/board-plus2w.md §7, §9), which promised a design of its own. The user's answers to §10's
+questions are in §10.1.
 
 Goal: use the Plus 2 W's 8 MB of PSRAM for the large, long-held buffers that crowd the 378 KB
 SRAM heap today, so that SSH logins, TLS connections and `mail sync` stop being refused while
@@ -206,8 +206,10 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
 
 - **The 64 KB reserve protects SRAM** for SSH and TLS, which never move. A `HEAP_BULK`
   allocation placed in PSRAM doesn't count against it; that is most of the gain.
-- **PSRAM has its own small reserve** (`HEAP_BULK_RESERVE`, proposed 256 KB) so that one
-  runaway buffer can't take the whole pool from the others.
+- **PSRAM has no reserve of its own** (user, 2026-12-06): nothing that must always get memory
+  lives there. Each program's limit (§5, §7's tunable limits) keeps one user from taking the
+  pool, and a request that falls back to SRAM keeps SRAM's reserve, so a full pool is at worst
+  today's behaviour. One is added only if the measurements show a need.
 - **Fallback:** a `HEAP_BULK` request the PSRAM pool can't meet goes to SRAM under the rules of
   the function called (`_reserved` keeps the 64 KB reserve, plain doesn't), and counts a
   fallback in `mem`. On the `pico2` family that is every `HEAP_BULK` request, which is why the
@@ -264,9 +266,16 @@ Candidates:
 | o1heap | MIT | O(1), small, built for hard real time | rounds every block up to a power of two (up to 2x waste), no largest-free query |
 | umm_malloc | MIT | small, used in embedded | 15-bit block indices: a pool of 256 KB at its default block size, too small without changes |
 
-Proposal: **TLSF**, under `lib/tlsf`, behind a small `core/psheap.c` that adds the lock (a
-recursive mutex like `heap.c`'s), the per-pool counters and the exact largest-free walk for
-`health`. To be confirmed by the user (§10).
+Decision (user, 2026-12-06): **TLSF**, under `lib/tlsf`, behind a small `core/psheap.c` that adds
+the lock (a recursive mutex like `heap.c`'s), the per-pool counters and the exact largest-free
+walk for `health`. Its control block (the bitmaps and class heads, about 3 KB) is in SRAM and
+only the pool is in PSRAM (`tlsf_create()` then `tlsf_add_pool()`), so a call touches PSRAM
+only at the block headers it uses. Each call takes a fixed number of steps and walks no list,
+which matters in PSRAM, where every block header touched is likely a cache miss, under a lock
+core 0 and core 1 share. The largest free block's class comes from the bitmaps' highest set bit;
+its lower bound never says more than the truth, as `heap_largest_free()` promises. The costs:
+rounding up to a class wastes up to about 3% of a block, and the upstream is quiet, so SOS keeps
+its copy.
 
 ## 5. What can move
 
@@ -319,7 +328,7 @@ or the other. With the state in PSRAM:
 - **The limit** (`LUA_MEM_LIMIT`, 128 KB) becomes a per-pool constant: 128 KB in SRAM, and in
   PSRAM 128 KB at first, raised step by step with M5 rerun at each step to see what it costs
   (§5, §10.1).
-- **Growth** checks the PSRAM pool's reserve instead of SRAM's (`LUA_MEM_LOOK` stays).
+- **Growth** checks the PSRAM pool's room instead of SRAM's reserve (`LUA_MEM_LOOK` stays).
 - **Speed** is the risk: the garbage collector chases pointers. M5 measures a benchmark set with
   the state in each pool. If scripts get much slower, the state could start in SRAM and only large
   strings and tables' arrays go to PSRAM; that needs a size test inside `lua_Alloc` and is not
@@ -428,8 +437,8 @@ split of §6 is needed.
   RAM test does its blocks).
 - **Board, every phase:** smoke on dev-3 and dev-1 (Pico 2 W unchanged), `mem` before and
   after, the phase's scenario (§7), `uptime`'s flash-write figures.
-- **Out of memory:** `mem hold` learns a pool, so the fallback and the PSRAM reserve can be
-  made to happen on the board.
+- **Out of memory:** `mem hold` learns a pool, so a full PSRAM pool and the fallback to SRAM can
+  be made to happen on the board.
 
 ## 10. Questions for the user
 
@@ -444,12 +453,12 @@ split of §6 is needed.
 ### 10.1 Answers (user, 2026-12-06)
 
 1. Plaintext from encrypted cards in PSRAM: **accepted** (§3.3). PSRAM can't be encrypted.
+2. The PSRAM allocator: **TLSF** (§4.6).
 3. Limits: **by experiment**, for every program: each starts in PSRAM at today's figure and is
    raised in steps, measuring the cost at each (§5, §6).
+4. The PSRAM reserve: **none**; per-program limits and SRAM's reserve on fallback cover it (§4.3).
 5. Order: **phase 0 alone first**, with a small tool that runs the tests and prints the results on
    the console (§7, §8).
-
-Questions 2 (the allocator) and 4 (the PSRAM reserve) are still open.
 
 ## 11. Risks
 
