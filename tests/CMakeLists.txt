@@ -198,6 +198,19 @@ add_executable(test_dirtable test_dirtable.c ${SOS_ROOT}/src/files/dirtable.c ${
 target_include_directories(test_dirtable PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_dirtable PRIVATE Threads::Threads)
 add_test(NAME dirtable COMMAND test_dirtable)
+# The same as a test build sees it (DT_CHUNKS 255, `mem limit dirtable`, #1111 phase 1c). Four
+# tests are left out: they fill the default budget to the byte with the release build's table
+# header, which a test build's 255 chunk pointers make ~760 B larger.
+add_executable(test_dirtable_big test_dirtable.c ${SOS_ROOT}/src/files/dirtable.c
+    ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/memlimit.c)
+target_include_directories(test_dirtable_big PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_dirtable_big PRIVATE SOS_TEST_COMMANDS=1)
+target_link_libraries(test_dirtable_big PRIVATE Threads::Threads)
+add_test(NAME dirtable_big COMMAND test_dirtable_big --except
+    a_small_directorys_build_never_evicts_a_large_table
+    a_large_directory_that_waited_evicts_on_its_next_build
+    a_build_past_the_minimum_evicts_in_the_same_scan
+    a_build_too_big_for_the_budget_marks_the_directory_with_its_count)
 
 # src/core/decimal.c: command-line decimals without the C library's floats (#512).
 add_executable(test_decimal test_decimal.c ${SOS_ROOT}/src/core/decimal.c)
@@ -1785,6 +1798,20 @@ target_include_directories(test_tar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${
 target_compile_definitions(test_tar PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
 target_link_libraries(test_tar PRIVATE zlib_host)
 add_test(NAME tar COMMAND test_tar)
+# tar x at other `mem limit tar` counts (test builds only, #1111 phase 1c).
+add_executable(test_tar_limits test_tar.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
+    ${SOS_ROOT}/src/files/fattime.c
+    ${SOS_ROOT}/src/files/tar_parse.c
+    ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
+    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
+    ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/memlimit.c)
+target_include_directories(test_tar_limits PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_tar_limits PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}"
+    SOS_TEST_COMMANDS=1)
+target_link_libraries(test_tar_limits PRIVATE zlib_host)
+add_test(NAME tar_limits COMMAND test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 
 # src/man/man_topic.c: manual page topics, and the topic a file in /sys/man holds (Tab after `man`).
 add_executable(test_man_topic test_man_topic.c ${SOS_ROOT}/src/man/man_topic.c)
@@ -2137,8 +2164,9 @@ endforeach()
 # program that links files.c without either fails to build.
 foreach(t test_du_fatfs test_gzip test_logreaders_cmds test_samepath_fatfs test_sftp_empty_path
           test_sftp_fs test_sftp_setstat_fatfs test_sshd_authlog test_sshd_write_wait
-          test_tail_fatfs test_tar test_tar_fatfs test_wolfssh_host replay_sftp_fs fuzz_sftp_fs
-          replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp replay_ssh fuzz_ssh
+          test_tail_fatfs test_tar test_tar_limits test_tar_fatfs test_wolfssh_host replay_sftp_fs
+          fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
+          replay_ssh fuzz_ssh
           sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sshd_drain
           test_sshd_lifecycle test_sshd_rings)
     if (TARGET ${t})

@@ -8,7 +8,8 @@
 //
 // Memory decides the settings: a 4 KB window (windowBits 12) and memLevel 6 take ~54 KB, where
 // zlib's defaults take ~262 KB, most of the heap. A test build's `mem limit gzip-window` and
-// `mem limit gzip-mem` set others (core/memlimit.h), taken by each encoder when it starts. The output is one standard gzip member that
+// `mem limit gzip-mem` set others (core/memlimit.h), taken by each encoder when it starts: for
+// `gzip` of several files, each file's. The output is one standard gzip member that
 // any gunzip reads; its header holds no name and the date 0, as `gzip -n` writes it. Input can
 // come in pieces of any size and output is made into the caller's buffer, never more than it
 // holds per call.
@@ -25,12 +26,10 @@
 
 #define GZW_LEVEL       6           // gzip's default level
 
-// deflate's windowBits: log2 of the window (`mem limit gzip-window`, a power of two).
+// deflate's windowBits: log2 of the window (`mem limit gzip-window`, a power of two, 512 to
+// 32768).
 static inline int gzw_window_bits(void) {
-    int bits = 0;
-    for (uint32_t w = memlimit_get(MEMLIMIT_GZIP_WINDOW); w > 1; w >>= 1)
-        bits++;
-    return bits;
+    return 31 - __builtin_clz(memlimit_get(MEMLIMIT_GZIP_WINDOW));
 }
 
 static inline int gzw_mem_level(void) {
@@ -42,9 +41,13 @@ static inline int gzw_mem_level(void) {
 // GZW_HEAP, 56 KB (measured by tests/test_gzw.c, which checks this bound). The caller's buffers
 // come on top. The 8 KB over zlib's two tables covers its state (~5.8 KB) and the allocator.
 #define GZW_HEAP (56u * 1024u)
+#define GZW_HEAP_FOR(window_bits, mem_level) \
+    (((size_t)1 << ((window_bits) + 2)) + ((size_t)1 << ((mem_level) + 9)) + 8u * 1024u)
+_Static_assert(MEMLIMIT_GZIP_WINDOW_DEFAULT == 1u << 12 &&
+               GZW_HEAP_FOR(12, MEMLIMIT_GZIP_MEM_DEFAULT) == GZW_HEAP,
+               "gzw_heap() at the default settings is GZW_HEAP");
 static inline size_t gzw_heap(void) {
-    return ((size_t)1 << (gzw_window_bits() + 2)) + ((size_t)1 << (gzw_mem_level() + 9)) +
-           8u * 1024u;
+    return GZW_HEAP_FOR(gzw_window_bits(), gzw_mem_level());
 }
 
 typedef struct {

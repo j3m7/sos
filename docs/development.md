@@ -588,6 +588,11 @@ The limits `mem limit` sets, each between a floor and a ceiling:
 (test; default 131072)`), so a measurement's output records the limits it ran under. Raising a
 limit doesn't give it the memory: what's over the heap's room is refused as before.
 
+A test build at the default limits isn't quite the release build: its directory tables' header
+holds 255 chunk pointers instead of 64, about 760 B more a table (a budget-sized table gets 60
+chunks instead of 62, and four headers take about 4.3 KB of the 32 KB), and tar's job holds 128
+block pointers instead of 8. Compare against a test build at the defaults, not a release one.
+
 Each prints what it holds, the bytes left unallocated and the largest block that still fits
 (found by trying allocations). Sizes may have a fraction (`7.5`). The commands work on the
 console only, like configuration changes.

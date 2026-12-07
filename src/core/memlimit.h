@@ -9,9 +9,9 @@
 // deflate settings. A release build uses the defaults below as compiled constants (memlimit_get()
 // is inline and folds to them). A test build (-DSOS_TEST_COMMANDS=ON) can change them at run
 // time with `mem limit` (memlimit.c): in RAM only, never saved, back to the defaults at the next
-// boot. Each user reads its limit when it starts (a script, a tar, a gzip), so a running one
-// keeps the limit it started with; the directory tables apply a new budget at once (the shell
-// calls dirtable_set_budget()).
+// boot. Each user reads its limit when it starts (a script, a tar, gzip's encoder for each file
+// it compresses), so a running one keeps the limit it started with; the directory tables apply
+// a new budget at once (the shell calls dirtable_set_budget()).
 //
 // A limit that sizes a fixed array (tar's hash blocks, the directory tables' chunk pointers) has
 // the array sized for the _MAX in a test build and for the default otherwise.
@@ -76,6 +76,12 @@ const memlimit_info_t *memlimit_info(memlimit_t id);
 // a value out of range or off its steps. "default" as the value isn't handled here: pass
 // memlimit_info()'s def.
 bool memlimit_set(const char *name, uint32_t value, memlimit_t *id, const char **why);
+
+// `mem limit`'s value: digits, with K or M for KiB or MiB. MEMLIMIT_PARSED with *out set;
+// MEMLIMIT_TOO_LARGE for a number past every limit's range (more than 8 MiB, whatever its
+// digits); MEMLIMIT_NOT_A_NUMBER otherwise (NULL, empty, other characters).
+typedef enum { MEMLIMIT_PARSED, MEMLIMIT_NOT_A_NUMBER, MEMLIMIT_TOO_LARGE } memlimit_parse_t;
+memlimit_parse_t memlimit_parse(const char *s, uint32_t *out);
 
 // Whether a limit differs from its default (`mem` marks those).
 bool memlimit_changed(memlimit_t id);

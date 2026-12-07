@@ -65,14 +65,17 @@ typedef struct {
     void (*busy_drop)(void);
 } dirtable_env_t;
 
-// Starts with no tables and no marks, the budget at DT_BUDGET. env must outlive the module.
+// Starts with no tables and no marks, the budget at memlimit_get(MEMLIMIT_DIRTABLE): DT_BUDGET,
+// or what a test build's `mem limit dirtable` set before. env must outlive the module.
 // Calling it again forgets everything without freeing: for tests, after dirtable_drop_all().
 void dirtable_init(const dirtable_env_t *env);
 
 // Whether dirtable_init() has run: until then FatFs's hooks do nothing.
 bool dirtable_ready(void);
 
-// The budget, for tests (the differential test uses a small one). Tables over it are evicted.
+// The budget: for tests (the differential test uses a small one) and a test build's `mem limit
+// dirtable`. Tables over it are evicted at once; a raise judges the "too big" marks again (a
+// directory that fits three quarters of the new budget may build).
 void dirtable_set_budget(size_t bytes);
 
 // ---- The name key (§6) ----

@@ -83,10 +83,45 @@ TEST(defaults_are_in_range_and_on_steps) {
     memlimit_reset();
 }
 
+TEST(values_as_typed) {
+    uint32_t v = 0;
+    CHECK_EQ(memlimit_parse("131072", &v), MEMLIMIT_PARSED);
+    CHECK_EQ(v, 131072);
+    CHECK_EQ(memlimit_parse("512K", &v), MEMLIMIT_PARSED);
+    CHECK_EQ(v, 512 * 1024);
+    CHECK_EQ(memlimit_parse("512k", &v), MEMLIMIT_PARSED);
+    CHECK_EQ(memlimit_parse("8M", &v), MEMLIMIT_PARSED);
+    CHECK_EQ(v, 8 * 1024 * 1024);
+    CHECK_EQ(memlimit_parse("8388608", &v), MEMLIMIT_PARSED);   // the largest range's end
+    CHECK_EQ(memlimit_parse("0009", &v), MEMLIMIT_PARSED);      // leading zeros: not "too large"
+    CHECK_EQ(v, 9);
+    CHECK_EQ(memlimit_parse("00000000009", &v), MEMLIMIT_PARSED);
+    // Too large: past every range, whatever the digits; no wrap.
+    CHECK_EQ(memlimit_parse("8388609", &v), MEMLIMIT_TOO_LARGE);
+    CHECK_EQ(memlimit_parse("9M", &v), MEMLIMIT_TOO_LARGE);
+    CHECK_EQ(memlimit_parse("8193K", &v), MEMLIMIT_TOO_LARGE);
+    CHECK_EQ(memlimit_parse("12345678", &v), MEMLIMIT_TOO_LARGE);
+    CHECK_EQ(memlimit_parse("99999999999999999999", &v), MEMLIMIT_TOO_LARGE);
+    CHECK_EQ(memlimit_parse("4294967296", &v), MEMLIMIT_TOO_LARGE);
+    CHECK_EQ(memlimit_parse("4096M", &v), MEMLIMIT_TOO_LARGE);   // 2^32: would wrap to 0
+    // Not numbers.
+    v = 77;
+    CHECK_EQ(memlimit_parse(NULL, &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("K", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("12KB", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("-1", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("1.5M", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("12 ", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("default", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(v, 77);                                            // untouched on a refusal
+}
+
 TEST_MAIN(
     RUN(defaults_until_set);
     RUN(set_by_name_within_range);
     RUN(steps);
     RUN(back_to_the_default_is_unchanged);
     RUN(defaults_are_in_range_and_on_steps);
+    RUN(values_as_typed);
 )

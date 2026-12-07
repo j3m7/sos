@@ -61,6 +61,30 @@ bool memlimit_set(const char *name, uint32_t value, memlimit_t *id, const char *
     return false;
 }
 
+memlimit_parse_t memlimit_parse(const char *s, uint32_t *out) {
+    size_t len = s ? strlen(s) : 0, digits = s ? strspn(s, "0123456789") : 0;
+    uint32_t unit = 1;
+    if (digits && digits + 1 == len && (s[digits] == 'K' || s[digits] == 'k'))
+        unit = 1024;
+    else if (digits && digits + 1 == len && (s[digits] == 'M' || s[digits] == 'm'))
+        unit = 1024 * 1024;
+    else if (!digits || digits != len)
+        return MEMLIMIT_NOT_A_NUMBER;
+    while (digits > 1 && *s == '0') {           // leading zeros don't count toward the length
+        s++;
+        digits--;
+    }
+    if (digits > 7)                             // past 9,999,999: past every range
+        return MEMLIMIT_TOO_LARGE;
+    uint32_t v = 0;
+    for (size_t i = 0; i < digits; i++)
+        v = v * 10 + (uint32_t)(s[i] - '0');
+    if (v > MEMLIMIT_LUA_MAX / unit)            // the largest of the ranges
+        return MEMLIMIT_TOO_LARGE;
+    *out = v * unit;
+    return MEMLIMIT_PARSED;
+}
+
 bool memlimit_changed(memlimit_t id) {
     return (unsigned)id < MEMLIMIT_COUNT && now[id] != 0;
 }

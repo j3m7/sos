@@ -748,25 +748,6 @@ static void mem_psram_summary(shell_t *sh) {
                  memhold_count_in(HEAP_POOL_PSRAM), (unsigned)p.free, (unsigned)p.largest);
 }
 
-// `mem limit`'s value: digits, with K or M for KiB or MiB; at most 8 MiB.
-static bool limit_arg(const char *s, uint32_t *out) {
-    size_t len = s ? strlen(s) : 0, digits = strspn(s ? s : "", "0123456789");
-    uint32_t unit = 1;
-    if (digits && digits + 1 == len && (s[digits] == 'K' || s[digits] == 'k'))
-        unit = 1024;
-    else if (digits && digits + 1 == len && (s[digits] == 'M' || s[digits] == 'm'))
-        unit = 1024 * 1024;
-    else if (!digits || digits != len)
-        return false;
-    if (digits > 7)
-        return false;
-    uint32_t v = (uint32_t)strtoul(s, NULL, 10);
-    if (v > MEMLIMIT_LUA_MAX / unit)                    // the largest of the limits' ranges
-        return false;
-    *out = v * unit;
-    return true;
-}
-
 // The directory tables take a new budget at once (tables over it are freed); the others when
 // their next run starts.
 static void limit_apply(memlimit_t id) {
@@ -805,14 +786,20 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
     for (unsigned i = 0; i < MEMLIMIT_COUNT && !in; i++)
         if (!strcmp(memlimit_info((memlimit_t)i)->name, name))
             in = memlimit_info((memlimit_t)i);
+    memlimit_parse_t parsed = MEMLIMIT_PARSED;
     if (in && value && !strcmp(value, "default"))
         v = in->def;
-    else if (!limit_arg(value, &v))
-        in = NULL;
-    memlimit_t id;
-    const char *why = "usage";
-    if (!in || extra || !memlimit_set(name, v, &id, &why)) {
-        if (in && strcmp(why, "usage"))
+    else
+        parsed = memlimit_parse(value, &v);
+    memlimit_t id = MEMLIMIT_COUNT;
+    const char *why = NULL;                             // NULL: the usage
+    bool ok = false;
+    if (in && !extra && parsed == MEMLIMIT_TOO_LARGE)
+        why = "out of range";
+    else if (in && !extra && parsed == MEMLIMIT_PARSED)
+        ok = memlimit_set(name, v, &id, &why);          // or why: its range or its steps
+    if (!ok) {
+        if (why)
             shell_eprintf(sh, "mem limit %s: %s (%u to %u %s)\n", name, why, (unsigned)in->min,
                           (unsigned)in->max, in->unit);
         else
@@ -931,7 +918,7 @@ static void cmd_mem_test(shell_t *sh, char *args) {
     shell_eprintf(sh, "usage: mem hold <KB> | mem hold leave <KB> | mem hold holes <count> <KB> "
                       "| mem hold psram <KB> | mem hold psram leave <KB>\n");
     shell_eprintf(sh, "       mem release [first [<seconds>]] | mem largest | mem stack reset "
-                      "| mem limit [<name> <value> | reset]\n");
+                      "| mem limit [<name> <value> | <name> default | reset]\n");
     shell_job_failed(sh);
 }
 #endif
