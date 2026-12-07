@@ -136,10 +136,11 @@ package and under its glitch detector and debug lock (docs/security/). So:
   secrets: everything `cryptoheap.c` allocates), keys made or loaded by SOS, passwords, mail
   account credentials, NTS cookies and keys, the configuration and its sealing buffers, the
   root secret and anything derived from it.
-- **A question for the user (§10):** files read from an **encrypted card** are plaintext once
-  read. Moving file, editor, mail or tar buffers to PSRAM puts that plaintext on an external
-  chip. Either that is acceptable, or those buffers stay `HEAP_FAST` while an encrypted card is
-  mounted, or bulk buffers are wiped on free (costing time).
+- **Plaintext from encrypted cards is accepted in PSRAM** (user, 2026-12-06, §10.1): files read
+  from an encrypted card are plaintext once read, and file, editor, mail and tar buffers in PSRAM
+  put it on an external chip. The RP2350 can't encrypt PSRAM: its only encryption is encrypted
+  boot, which decrypts an image into SRAM (datasheet §10.1.2); there is no AES hardware for
+  encrypting it in software at speed.
 - Freed PSRAM blocks keep their contents, as SRAM's do today.
 
 ### 3.4 Speed
@@ -302,7 +303,8 @@ What that buys, on dev-1's measured scenarios:
 - **`mail sync`:** about 80-100 KB of its 146 KB check is work state that moves; its TLS
   connection stays.
 
-Limits that can then rise, each its own decision after measurement: Lua's 128 KB, the directory
+Limits that can then rise, each by experiment (user, 2026-12-06): every program's limit starts in
+PSRAM at today's figure and is raised in steps, measuring the cost at each. The limits: Lua's 128 KB, the directory
 tables' 32 KB budget (about 5,700 files; 1 MB would cover about 180,000), tar's 4,096 remembered
 paths, gzip's compression settings (zlib's defaults take about 262 KB; `gzw.h` uses a 4 KB window
 for SRAM's sake), the editor's and pager's file sizes, the mail index caps.
@@ -314,8 +316,9 @@ or the other. With the state in PSRAM:
 
 - **The start check** (`lua_mem_start_check`) needs SRAM for core 1's stack and the 6 KB block,
   above the 64 KB reserve as now, and PSRAM for `LUA_START_MIN` (24 KB).
-- **The limit** (`LUA_MEM_LIMIT`, 128 KB) becomes a per-pool constant: 128 KB in SRAM, a larger
-  figure in PSRAM set from M5's measurements and the user's decision (§10).
+- **The limit** (`LUA_MEM_LIMIT`, 128 KB) becomes a per-pool constant: 128 KB in SRAM, and in
+  PSRAM 128 KB at first, raised step by step with M5 rerun at each step to see what it costs
+  (§5, §10.1).
 - **Growth** checks the PSRAM pool's reserve instead of SRAM's (`LUA_MEM_LOOK` stays).
 - **Speed** is the risk: the garbage collector chases pointers. M5 measures a benchmark set with
   the state in each pool. If scripts get much slower, the state could start in SRAM and only large
@@ -328,9 +331,10 @@ Each phase is a PR (or two), reviewed by the Reviewer, board-tested on dev-3 and
 owner. Every phase leaves the Pico 2 W's image behaving as before; its CI builds and host tests
 cover that.
 
-**Phase 0: measurements** (a test-build command set, `-DSOS_TEST_COMMANDS=ON`, `plus2` only; no
-allocator, no caller moves). PSRAM is set up and test commands use fixed regions of it. Each
-measurement has a stop condition; the figures go into this note (§8) before phase 1 starts.
+**Phase 0: measurements, alone** (user, 2026-12-06). A small test tool that runs the tests and
+prints the results on the console (§8); no allocator, no caller moves. It uses fixed regions of
+PSRAM. Each measurement has a stop condition; the figures go into this note (§8) and are
+reviewed before phase 1 starts.
 
 **Phase 1: the pool and the API.** `hardware_psram` linked for `plus2` with size detection
 (§2), the PSRAM allocator (§4.6), `heap_alloc_in` and family, per-pool counters, `mem` and
@@ -361,6 +365,12 @@ and driver state, which stay in SRAM.
 
 Run on dev-3 (it has a card and an RTC since 2026-12-06), Release image, the board reserved
 through the Reviewer. Each result recorded here with the image's commit.
+
+**The tool:** a test-build command (`-DSOS_TEST_COMMANDS=ON`, `plus2` only), `psram test
+<m1|m2|m3|m4|all>`, that runs on the USB console and prints one line per figure. It lives in
+SOS, not in a separate image like `tools/hwcheck/`, because M2 needs the SD driver and FatFs as
+SOS configures them, M3 needs `flashop_run()` and the real stores, and M4 needs SSH and the main
+loop. It links `hardware_psram` in the test build only.
 
 **M1. Speed.** Sequential read and write (memcpy SRAM→PSRAM, PSRAM→SRAM, PSRAM→PSRAM, 64 KB to
 1 MB), random 4-byte reads over 1 MB and over 8 MB, through the cached and the uncached window;
@@ -415,6 +425,16 @@ split of §6 is needed.
 4. **The PSRAM reserve** (§4.3): 256 KB as proposed?
 5. **Order:** phase 0 alone first, its figures reviewed, then phase 1 (as proposed); or phases 0
    and 1 together?
+
+### 10.1 Answers (user, 2026-12-06)
+
+1. Plaintext from encrypted cards in PSRAM: **accepted** (§3.3). PSRAM can't be encrypted.
+3. Limits: **by experiment**, for every program: each starts in PSRAM at today's figure and is
+   raised in steps, measuring the cost at each (§5, §6).
+5. Order: **phase 0 alone first**, with a small tool that runs the tests and prints the results on
+   the console (§7, §8).
+
+Questions 2 (the allocator) and 4 (the PSRAM reserve) are still open.
 
 ## 11. Risks
 
