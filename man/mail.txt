@@ -94,7 +94,11 @@ DESCRIPTION
     CET'), the sender and the subject. Mail sent has a Date: in that zone too,
     with its offset ('+0100'): the same instant, as mail programs write it.
     It reads only the card, so it works offline. Encoded words in names
-    and subjects (=?UTF-8?...?=) are decoded. 'mail read <name> <n>
+    and subjects (=?UTF-8?...?=) are decoded. It reads each folder's index,
+    which 'mail sync' keeps beside its state; a message the index lacks is
+    read from its file. A message whose file was removed by hand keeps its
+    line until the next sync downloads it again; one with neither shows
+    '(not on the card)'. 'mail read <name> <n>
     [<folder>]' shows message n of that list in the pager: its Date, From,
     To, Cc and Subject, decoded, then its text, decoded from the way it was
     sent (quoted-printable, base64, its character set). An HTML-only message
