@@ -18,6 +18,12 @@
 
 static void *b_alloc(size_t n) { return heap_alloc_reserved(HEAP_DIRTABLE, n); }
 static void b_release(void *p) { heap_release(HEAP_DIRTABLE, p); }
+// On a board with a PSRAM pool the tables are all there (psram.md §7 phase 2): from that pool
+// only, never SRAM (a table it can't hold isn't made, as when SRAM is short today), with no
+// reserve (the pool has none, §4.3) and deaf to SRAM's pressure (own_pool).
+static void *ps_alloc(size_t n) { return heap_alloc_from(HEAP_DIRTABLE, HEAP_POOL_PSRAM, n); }
+static size_t ps_largest(void) { return heap_pool_largest_free(HEAP_POOL_PSRAM); }
+static size_t ps_reserve(void) { return 0; }
 static uint32_t b_now(void) { return to_ms_since_boot(get_absolute_time()); }
 
 // dirtable_drop_all() while a table is in use: crypt_off() inside a FatFs call, which §5.4 says
@@ -28,13 +34,15 @@ static void b_busy(void) {
 }
 
 static const dirtable_env_t env = {b_alloc, b_release, heap_largest_free, heap_reserve, b_now,
-                                   b_busy};
+                                   b_busy, false};
+static const dirtable_env_t env_psram = {ps_alloc, b_release, ps_largest, ps_reserve, b_now,
+                                         b_busy, true};
 
 static uint32_t mismatches;
 
 void dirtable_board_init(void) {
     if (!dirtable_ready())
-        dirtable_init(&env);
+        dirtable_init(heap_pool_ready(HEAP_POOL_PSRAM) ? &env_psram : &env);
 }
 
 void dirtable_board_poll(void) {

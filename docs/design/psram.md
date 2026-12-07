@@ -487,7 +487,11 @@ with the real users).
   from `heap_bulk_sram()`, which counts a bulk part as SRAM's unless the pool's largest block
   holds it). Without a pool every bulk block falls back with the 64 KB reserve, the callers' own
   `HEAP_KEEP`, so the Pico 2 W behaves as before.
-- **2b, the directory tables**, with their pressure per pool; **2c, `lua -p`**.
+- **2b, the directory tables:** all of them in the PSRAM pool (`dirtable_board.c` picks the pool
+  at start: `heap_alloc_from()`, no fallback, no reserve, the 16 KB margin kept in the pool) and
+  deaf to SRAM's pressure (`dirtable_env_t.own_pool`), so an SRAM shortage no longer drops them
+  (dir-table.md §3.5). The Pico 2 W keeps them in SRAM as before.
+- **2c, `lua -p`.**
 
 **Phase 3: mail, editor, pager, pipes, globs, certificates, chat, detach rings.** One PR per
 area, moving only what §5 marks bulk: the structures that embed a `FIL` or a read buffer wait for
