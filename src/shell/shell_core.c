@@ -1113,7 +1113,11 @@ static void capture_unask(shell_t *sh) {
 
 void shell_words_alias(words_t *w) {
     for (int i = 0; i < w->n; i++)
+#if SOS_HAVE_FILES
         if ((i == 0 || word_kind(w, i - 1) == WORD_PIPE) && word_kind(w, i) == WORD_PLAIN
+#else // no `more` command with no card: only the pager after a pipe (`less x` is unknown)
+        if (i > 0 && word_kind(w, i - 1) == WORD_PIPE && word_kind(w, i) == WORD_PLAIN
+#endif
                 && w->v[i] && !strcmp(w->v[i], "less"))
             memcpy(w->v[i], "more", 4);         // the same length: the word's own bytes
 }
