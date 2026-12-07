@@ -15,6 +15,7 @@
 #include "ff.h"
 #include "files/dirtable.h"
 #include "files/dirtable_ff.h"
+#include "files/ffx.h"
 #include "fsck_disk.h"
 #include "fuzz.h"
 
@@ -101,16 +102,39 @@ static void both_rename(int d, const char *from, int d2, const char *to) {
     if (r[0] != r[1]) differ("rename", r[0], r[1]);
 }
 
-static void both_list(int d) {
+// Lists d on both volumes, from the start, or (seek >= 0) from ffx_dir_seek(seek) (#1036): the
+// cluster map's jump and the chain's walk must land alike, and the first entry after the seek must
+// be the first whose set starts at or after `seek`, as reading up to it finds. FR_INT_ERR (past
+// the end): both rewind and list from the start.
+static void both_list(int d, long seek) {
     DIR dir[2];
     FRESULT r[2];
+    char p[2][16];
     for (int v = 0; v < 2; v++) {
-        char p[16];
-        path_of(p, sizeof p, v, d, NULL);
-        r[v] = f_opendir(&dir[v], p);
+        path_of(p[v], sizeof p[v], v, d, NULL);
+        r[v] = f_opendir(&dir[v], p[v]);
     }
     if (r[0] != r[1]) differ("opendir", r[0], r[1]);
     if (r[0] != FR_OK) return;
+    if (seek >= 0) {
+        for (int v = 0; v < 2; v++) r[v] = ffx_dir_seek(&dir[v], (DWORD)seek);
+        if (r[0] != r[1]) differ("seek", r[0], r[1]);
+        if (seek % 32 && r[0] != FR_INVALID_PARAMETER) differ("seek unaligned", r[0], FR_INVALID_PARAMETER);
+        if (r[0] == FR_OK) {                            // the read-up's answer, on volume 1's own DIR
+            DIR up;
+            FILINFO fu, fs;
+            if (f_opendir(&up, p[1]) != FR_OK) abort();
+            while (f_readdir(&up, &fu) == FR_OK && fu.fname[0] && up.blk_ofs < (DWORD)seek) {}
+            f_closedir(&up);
+            DIR at = dir[1];                            // a copy: the listing below goes on from the seek
+            FRESULT ra = f_readdir(&at, &fs);
+            if (ra != FR_OK || strcmp(fs.fname, fu.fname)) differ("seek vs read-up", ra, FR_INT_ERR);
+        } else {
+            for (int v = 0; v < 2; v++) r[v] = f_rewinddir(&dir[v]);
+            if (r[0] != r[1]) differ("rewind", r[0], r[1]);
+            if (r[0] != FR_OK) return;
+        }
+    }
     for (;;) {
         FILINFO fi[2];
         for (int v = 0; v < 2; v++) r[v] = f_readdir(&dir[v], &fi[v]);
@@ -204,9 +228,15 @@ static void run(const uint8_t *data, size_t size) {
                 both_create(d, other, FA_CREATE_NEW, 5);
             }
             break;
-        case 8:
-            both_list(d);
+        case 8: {                                       // a listing; with 0x10 from a seek
+            long seek = -1;
+            if (a & 0x10) {
+                seek = (long)fuzz_byte(&data, &size) << 8 | fuzz_byte(&data, &size);
+                seek = (a & 0x20) ? seek : seek & ~31L;     // mostly aligned
+            }
+            both_list(d, seek);
             break;
+        }
         case 9:                                         // unmount and mount (hook 7)
             fsck_disk_unmount();
             fsck_disk_unmount1();

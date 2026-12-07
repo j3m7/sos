@@ -15,6 +15,8 @@ set(SOS_FATFS_PATCH ${CMAKE_CURRENT_LIST_DIR}/../src/files/patches/fatfs-mount-c
 set(SOS_FATFS_DIRTABLE_PATCH ${CMAKE_CURRENT_LIST_DIR}/../src/files/patches/fatfs-dir-table.patch)
 # The removal trace's hooks (SOS_FSOPS_LOG, test builds), all inside #if SOS_HAVE_FSOPS.
 set(SOS_FATFS_FSOPS_PATCH ${CMAKE_CURRENT_LIST_DIR}/../src/files/patches/fatfs-fsops.patch)
+# ffx_dir_seek(), a directory seek for Lua listings (#1036): always built, not behind an option.
+set(SOS_FATFS_SEEK_PATCH ${CMAKE_CURRENT_LIST_DIR}/../src/files/patches/fatfs-dir-seek.patch)
 
 include(${CMAKE_CURRENT_LIST_DIR}/patch_copy.cmake)
 
@@ -27,7 +29,7 @@ function(sos_fatfs_patched root)
     set(SOS_FATFS_FF_C_PLAIN ${plain} PARENT_SCOPE)
     sos_patch_copy(${root}/src/ff15/source/ff.c ${CMAKE_BINARY_DIR}/fatfs_patched/ff.c
         ${SOS_FATFS_UPSTREAM_SHA256} cmake/fatfs_patch.cmake out ${SOS_FATFS_PATCH}
-        ${SOS_FATFS_DIRTABLE_PATCH} ${SOS_FATFS_FSOPS_PATCH})
+        ${SOS_FATFS_DIRTABLE_PATCH} ${SOS_FATFS_FSOPS_PATCH} ${SOS_FATFS_SEEK_PATCH})
     file(READ ${out} patched)
     if (NOT patched MATCHES "nclst < MIN_EXFAT" OR NOT patched MATCHES "fasize >= 0x200000")
         message(FATAL_ERROR "${SOS_FATFS_PATCH} didn't add the mount checks to "
@@ -39,6 +41,10 @@ function(sos_fatfs_patched root)
     endif()
     if (NOT patched MATCHES "fsops_ff_remove")
         message(FATAL_ERROR "${SOS_FATFS_FSOPS_PATCH} didn't add the removal trace's hooks "
+            "to ${root}/src/ff15/source/ff.c")
+    endif()
+    if (NOT patched MATCHES "FRESULT ffx_dir_seek")
+        message(FATAL_ERROR "${SOS_FATFS_SEEK_PATCH} didn't add ffx_dir_seek() "
             "to ${root}/src/ff15/source/ff.c")
     endif()
     set(SOS_FATFS_FF_C ${out} PARENT_SCOPE)

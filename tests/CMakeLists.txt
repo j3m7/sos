@@ -1841,9 +1841,11 @@ if (TARGET fatfs_host)
         target_include_directories(fatfs_fuzz PUBLIC ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
             ${SDCARD_ROOT}/src/include ${SOS_ROOT}/src)
         target_compile_options(fatfs_fuzz PRIVATE -w -fsanitize-coverage=inline-8bit-counters,pc-table)
-        target_compile_definitions(fatfs_fuzz PRIVATE SOS_HAVE_DIRTABLE=1)
+        # The removal trace as in fatfs_host: dirtable_mismatch.c is its port (and calls it).
+        target_compile_definitions(fatfs_fuzz PRIVATE SOS_HAVE_DIRTABLE=1 SOS_HAVE_FSOPS=1)
         add_library(dirtable_fuzz STATIC ${SOS_ROOT}/src/files/dirtable_ff.c
-            ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c dirtable_mismatch.c)
+            ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c
+            ${SOS_ROOT}/src/files/fsops_ff.c dirtable_mismatch.c)
         target_include_directories(dirtable_fuzz PUBLIC ${SOS_ROOT}/src ${SOS_ROOT}/config/fatfs
             ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
         target_compile_options(dirtable_fuzz PRIVATE -fsanitize=fuzzer-no-link)

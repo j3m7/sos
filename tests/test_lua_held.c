@@ -12,6 +12,8 @@
 #include <string.h>
 
 #include "ff.h"
+#include "files/dirtable_ff.h"
+#include "files/ffx.h"
 #include "fsck_disk.h"
 #include "lua/lua_held.h"
 #include "test.h"
@@ -830,6 +832,264 @@ TEST(a_child_of_the_held_directory) {
     memset(&h, 0, sizeof(h));
 }
 
+// ---------------------------------------------------------------- the seek to the place (#1036)
+
+// The first name a listing of `dir` going on from `resume` gave before #1036, which read the
+// directory from its start up to the place: the first entry whose set starts at or after it ("" at
+// the end).
+static void readup_first(const char *dir, uint32_t resume, char *out, size_t cap) {
+    DIR d;
+    FILINFO fi;
+    out[0] = '\0';
+    CHECK_EQ(f_opendir(&d, dir), FR_OK);
+    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+        if (d.blk_ofs >= resume) {
+            snprintf(out, cap, "%s", fi.fname);
+            break;
+        }
+    }
+    f_closedir(&d);
+}
+
+// A directory of 3,000 entries listed with a reopen for every page: each page reads about the
+// sectors its own entries fill, plus (without a table) the FAT sectors of the chain up to the
+// place, never the directory's sectors before it. Before #1036 the last page read 1,056 sectors,
+// most of the directory; now 14 with a table and 38 without. The self-check of the map's jumps
+// is off here: it walks the chain to compare.
+TEST(a_reopen_reads_from_the_place_not_the_start) {
+    for (int tables = 1; tables >= 0; tables--) {
+        fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+        CHECK(disk && fsck_disk_mount(disk));
+        enum { N = 3000 };
+        make_entries("/d", N, 0);                       // files with data: a fragmented chain
+        dirtable_ff_enable(0, tables);
+        dirtable_ff_verify(0);                          // its check of a map jump walks the chain
+        memset(&h, 0, sizeof(h));
+        now_t = 1000000;
+        static bool seen[N];
+        memset(seen, 0, sizeof(seen));
+        static char names[300][80];
+        uint32_t resume = 0, id = 0;
+        int total = 0, pages = 0;
+        uint64_t worst_over = 0, last_reads = 0;
+        uint32_t seeks0 = dirtable_ff_stats().seeks;
+        FRESULT fr;
+        int n;
+        for (;;) {
+            uint64_t before = fsck_disk_sectors_read[0];
+            n = page_names("/d", &resume, &id, names, 300, &fr);
+            uint64_t reads = fsck_disk_sectors_read[0] - before;
+            if (n <= 0)
+                break;
+            pages++;
+            uint64_t own = (uint64_t)n * 160 / 512 + 2;  // 5 entries of 32 B a name
+            if (reads > own && reads - own > worst_over)
+                worst_over = reads - own;
+            last_reads = reads;
+            for (int i = 0; i < n; i++, total++) {
+                int k = index_of(names[i]);
+                CHECK(k >= 0 && k < N && !seen[k]);
+                if (k >= 0 && k < N)
+                    seen[k] = true;
+            }
+            between(RELEASE);
+        }
+        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(total, N);
+        CHECK(pages > 20);
+        CHECK_EQ(h.seek_fallbacks, 0u);
+        // Without a table, the walk reads the chain's FAT sectors: one per 128 clusters passed.
+        CHECK(worst_over <= (tables ? 8u : 40u));
+        uint32_t jumps = dirtable_ff_stats().seeks - seeks0;
+        printf("  tables %s: %d pages, the last read %llu sectors, at most %llu over its own, "
+               "%u map jumps, cluster %u B\n", tables ? "on" : "off", pages,
+               (unsigned long long)last_reads, (unsigned long long)worst_over, (unsigned)jumps,
+               (unsigned)fsck_disk_fs()->csize * 512);
+        dirtable_ff_enable(0, 1);
+        dirtable_ff_verify(1);
+        lua_held_release(&h);
+        fsck_disk_unmount();
+        fsck_disk_free(disk);
+    }
+}
+
+// ffx_dir_seek() at the edges of a contiguous and of a fragmented directory: the last entry's
+// offset is inside (the next read finds the end), the directory's size is past it (FR_INT_ERR,
+// and a rewind makes the DIR usable again), an unaligned offset is refused.
+TEST(the_seek_at_the_end_of_a_directory) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(disk && fsck_disk_mount(disk));
+    CHECK_EQ(f_mkdir("/c"), FR_OK);
+    for (int i = 0; i < 400; i++) {                    // empty files: no clusters between its own
+        char p[96];
+        snprintf(p, sizeof(p), "/c/entry-with-a-long-name-%04d.txt", i);
+        CHECK(fsck_disk_put_file(p, 0, 0));
+    }
+    make_entries("/f", 400, 0);                         // files with data: fragmented
+    static const char *const dirs[] = {"/c", "/f"};
+    for (int k = 0; k < 2; k++) {
+        DIR d;
+        FILINFO fi, first;
+        CHECK_EQ(f_opendir(&d, dirs[k]), FR_OK);
+        CHECK_EQ(k == 0, (d.obj.stat & 2) != 0);       // contiguous (no FAT chain), or not
+        DWORD size = (DWORD)d.obj.objsize;
+        CHECK(size >= 400 * 160 && size % 32 == 0);
+        CHECK_EQ(f_readdir(&d, &first), FR_OK);
+        CHECK_EQ(ffx_dir_seek(&d, size - 32), FR_OK);   // the last slot: inside, then the end
+        CHECK_EQ(f_readdir(&d, &fi), FR_OK);
+        CHECK(!fi.fname[0]);
+        CHECK_EQ(ffx_dir_seek(&d, size), FR_INT_ERR);   // one past the last slot
+        CHECK_EQ(f_rewinddir(&d), FR_OK);
+        CHECK_EQ(f_readdir(&d, &fi), FR_OK);
+        CHECK(!strcmp(fi.fname, first.fname));
+        CHECK_EQ(ffx_dir_seek(&d, 33), FR_INVALID_PARAMETER);
+        CHECK_EQ(ffx_dir_seek(&d, 0), FR_OK);
+        CHECK_EQ(f_readdir(&d, &fi), FR_OK);
+        CHECK(!strcmp(fi.fname, first.fname));
+        f_closedir(&d);
+    }
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
+// A listing's place at the very end (all given, then asked again after a reopen) and one past the
+// directory's size: both end with nothing, the second through the read-up fallback.
+TEST(a_place_at_or_past_the_end) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(disk && fsck_disk_mount(disk));
+    make_entries("/d", 400, 0);
+    memset(&h, 0, sizeof(h));
+    static char names[300][80];
+    uint32_t resume = 0, id = 0;
+    FRESULT fr;
+    int total = 0, n;
+    while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
+        total += n;
+        between(RELEASE);
+    }
+    CHECK_EQ(total, 400);
+    lua_held_release(&h);
+    CHECK_EQ(page_names("/d", &resume, &id, names, 300, &fr), 0);   // at the end, reopened
+    CHECK_EQ(fr, FR_OK);
+    CHECK_EQ(h.seek_fallbacks, 0u);
+    DIR d;
+    CHECK_EQ(f_opendir(&d, "/d"), FR_OK);
+    uint32_t past = (uint32_t)d.obj.objsize + 1;        // rounds down to the size: one past
+    f_closedir(&d);
+    lua_held_release(&h);
+    uint32_t r = past, i2 = id;
+    CHECK_EQ(page_names("/d", &r, &i2, names, 300, &fr), 0);
+    CHECK_EQ(fr, FR_OK);
+    CHECK_EQ(h.seek_fallbacks, 1u);
+    lua_held_release(&h);
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
+// A directory removed and made again at the same first cluster (so the identity check passes),
+// longer or shorter than before: the listing goes on as the read-up did, the longer one by the
+// seek, the shorter one (the place past its end) by the fallback.
+TEST(a_remade_directory_with_the_same_first_cluster) {
+    for (int longer = 1; longer >= 0; longer--) {
+        fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+        CHECK(disk && fsck_disk_mount(disk));
+        make_entries("/d", 200, 0);
+        memset(&h, 0, sizeof(h));
+        static char names[300][80];
+        uint32_t resume = 0, id = 0;
+        FRESULT fr;
+        CHECK(page_names("/d", &resume, &id, names, 300, &fr) > 0);
+        lua_held_release(&h);
+        for (int i = 0; i < 200; i++) {
+            char p[96];
+            snprintf(p, sizeof(p), "/d/entry-with-a-long-name-%04d.txt", i);
+            CHECK_EQ(f_unlink(p), FR_OK);
+        }
+        CHECK_EQ(f_unlink("/d"), FR_OK);
+        fsck_disk_fs()->last_clst = id - 1;              // FatFs allocates from the next one
+        CHECK_EQ(f_mkdir("/d"), FR_OK);
+        int m = longer ? 400 : 20;
+        for (int i = 0; i < m; i++) {
+            char p[96];
+            snprintf(p, sizeof(p), longer ? "/d/another-long-name-for-it-%04d.txt" : "/d/s%02d", i);
+            CHECK(fsck_disk_put_file(p, 0, 0));
+        }
+        DIR d;
+        CHECK_EQ(f_opendir(&d, "/d"), FR_OK);
+        CHECK_EQ(d.obj.sclust, id);                     // the same first cluster
+        CHECK_EQ(longer, d.obj.objsize >= resume);
+        f_closedir(&d);
+        char want[80];
+        readup_first("/d", resume, want, sizeof(want));
+        uint32_t r = resume, i2 = id;
+        {
+            int n = page_names("/d", &r, &i2, names, 300, &fr);
+            CHECK_EQ(fr, FR_OK);
+            CHECK(longer ? n > 0 && !strcmp(names[0], want) : n == 0 && !want[0]);
+        }
+        CHECK_EQ(h.seek_fallbacks, longer ? 0u : 1u);
+        lua_held_release(&h);
+        fsck_disk_unmount();
+        fsck_disk_free(disk);
+    }
+}
+
+// The last set given freed with the one before it, and a longer set made in their slots: it
+// starts before the place and covers it, so the seek lands on one of its secondary entries. The
+// listing goes on with the next entry after the place, as the read-up did, and the new set (before
+// the place) doesn't come, as before.
+TEST(a_place_inside_a_newer_longer_set) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(disk && fsck_disk_mount(disk));
+    CHECK_EQ(f_mkdir("/d"), FR_OK);
+    for (int i = 0; i < 1000; i++) {                   // 3 entries each: 96 B a set
+        char p[32];
+        snprintf(p, sizeof(p), "/d/s%04d", i);
+        CHECK(fsck_disk_put_file(p, 0, 0));
+    }
+    memset(&h, 0, sizeof(h));
+    static char names[600][80];
+    uint32_t resume = 0, id = 0;
+    FRESULT fr;
+    int n = page_names("/d", &resume, &id, names, 600, &fr);
+    CHECK(n > 10 && n < 1000);
+    lua_held_release(&h);
+    char p[96];
+    snprintf(p, sizeof(p), "/d/%s", names[n - 2]);
+    CHECK_EQ(f_unlink(p), FR_OK);
+    snprintf(p, sizeof(p), "/d/%s", names[n - 1]);
+    CHECK_EQ(f_unlink(p), FR_OK);
+    static const char longname[] = "a-name-of-five-entries-in-the-freed-slots";   // 41: 5 entries
+    snprintf(p, sizeof(p), "/d/%s", longname);
+    CHECK(fsck_disk_put_file(p, 0, 0));
+    DIR d;
+    FILINFO fi;
+    CHECK_EQ(f_opendir(&d, "/d"), FR_OK);
+    DWORD at = 0;
+    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+        if (!strcmp(fi.fname, longname))
+            at = d.blk_ofs;
+    f_closedir(&d);
+    CHECK(at < resume - 1 && at + 5 * 32 > resume - 1);  // starts before the place, covers it
+    char want[80];
+    readup_first("/d", resume, want, sizeof(want));
+    int k = -1;
+    sscanf(names[n - 1], "s%d", &k);
+    char next[16];
+    snprintf(next, sizeof(next), "s%04d", k + 1);
+    CHECK(!strcmp(want, next));
+    uint32_t r = resume, i2 = id;
+    int m = page_names("/d", &r, &i2, names, 600, &fr);
+    CHECK_EQ(fr, FR_OK);
+    CHECK(m > 0 && !strcmp(names[0], want));
+    for (int i = 0; i < m; i++)
+        CHECK(strcmp(names[i], longname));
+    CHECK_EQ(h.seek_fallbacks, 0u);
+    lua_held_release(&h);
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
 TEST_MAIN(
     RUN(an_open_handle_holds_the_files);
     RUN(identity_refuses_a_replaced_or_cut_file);
@@ -847,4 +1107,9 @@ TEST_MAIN(
     RUN(a_replaced_directory_is_refused);
     RUN(two_listings_in_turn_keep_their_places);
     RUN(a_child_of_the_held_directory);
+    RUN(a_reopen_reads_from_the_place_not_the_start);
+    RUN(the_seek_at_the_end_of_a_directory);
+    RUN(a_place_at_or_past_the_end);
+    RUN(a_remade_directory_with_the_same_first_cluster);
+    RUN(a_place_inside_a_newer_longer_set);
 )

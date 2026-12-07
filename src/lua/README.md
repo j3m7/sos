@@ -150,7 +150,10 @@ service, not a Lua permission, #415). `sos.sd.info` is a health table (`LH_SD`) 
 over `lua_held.c` on a FatFs image: `tests/test_lua_dir.c`) on a page function `lua_core1.c`
 gives it: one `LR_LIST` each. A page goes on from a *place* in the directory (where the last
 entry's set sits, `lua_held_list()`), carried by core 1 with the directory's identity, so a loop
-that removes entries skips none and nested loops each keep their own. `sos.dir`'s iterator is
+that removes entries skips none and nested loops each keep their own. A directory opened again
+(after idle, another request, the other loop of a nested pair) goes to its place with
+`ffx_dir_seek()` (`src/files/patches/fatfs-dir-seek.patch`, #1036): by the cluster chain, or the
+directory table's map, not by reading every entry before it. `sos.dir`'s iterator is
 the `for`'s to-be-closed value: a loop ended early sends `LR_DIR_CLOSE`, which closes core 0's
 directory if it is that one. Core 0 keeps the directory open across an `LR_REMOVE` of one of its
 entries (`lua_held_is_child()`).

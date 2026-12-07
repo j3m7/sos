@@ -53,6 +53,7 @@ typedef struct {
     bool has_carry;
     uint32_t carry_place;   // DIR: carry's place in the directory
     uint32_t opens;         // f_open/f_opendir calls since boot (for the tests)
+    uint32_t seek_fallbacks; // reopens whose seek to the place failed and read up to it (tests)
     uint32_t hold;          // the files hold while f or d is open (files/holds.h, #849)
 } lua_held_t;
 
