@@ -61,6 +61,8 @@ endforeach()
 # sets the property SOS_BOARD_PLUS2 (test_pin_cmd_plus2).
 add_compile_definitions(
     $<IF:$<BOOL:$<TARGET_PROPERTY:SOS_BOARD_PLUS2>>,SOS_BOARD_PLUS2=1,SOS_BOARD_PLUS2=0>)
+# The carrier (cmake/board.cmake): the host tests test the Adalogger's, card code included.
+add_compile_definitions(SOS_CARRIER_ADALOGGER=1 SOS_HAVE_FILES=1)
 
 # Every TEST() in tests/*.c is RUN() by its suite: one that isn't compiles and passes unseen
 # (#340). tools/lint-tests.sh, also part of `just lint`.
