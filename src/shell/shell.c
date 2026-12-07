@@ -2207,6 +2207,7 @@ static trng_dump_t trng_dump;
 static bool trng_dump_job(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
     if (cancel) {
+        trng_dump_end(&trng_dump);
         shell_eprintf(sh, "trng dump: stopped by hand after %u of %u lines\n",
                       (unsigned)trng_dump.done, (unsigned)trng_dump.lines);
         return false;
@@ -2216,6 +2217,8 @@ static bool trng_dump_job(shell_t *sh, void *arg, bool cancel) {
     health_dump_step_t r = health_board_trng_dump_step(&trng_dump, health_print_line, sh);
     if (r == HEALTH_DUMP_STOPPED)
         shell_job_failed(sh);
+    if (r != HEALTH_DUMP_MORE)
+        trng_dump_end(&trng_dump);
     return r == HEALTH_DUMP_MORE;
 }
 
@@ -2330,16 +2333,21 @@ static void cmd_health(shell_t *sh, char *args) {
     // Raw TRNG samples for SP 800-90B's tool on the host (core/trng_dump.h): a measurement tool,
     // never used for a key. A job, a read per step, so the loop and the watchdog keep running.
     if (dump) {
-        char *end = NULL;
-        unsigned long n = w2 ? strtoul(w2, &end, 10) : TRNG_DUMP_DEFAULT;
-        if ((w2 && (!*w2 || *end || n > UINT32_MAX)) || !trng_dump_start(&trng_dump, (uint32_t)n)) {
-            shell_eprintf(sh, "usage: health trng-dump [<samples>]  (1 to %u, default %u)\n",
-                          TRNG_DUMP_MAX, TRNG_DUMP_DEFAULT);
+        if (trng_dump_running(&trng_dump)) {    // a job still holds the counters ('jobs')
+            shell_eprintf(sh, "trng dump: already running\n");
             shell_job_failed(sh);
             return;
         }
         if (health_job_running()) {
             shell_eprintf(sh, "checks are already running\n");
+            shell_job_failed(sh);
+            return;
+        }
+        char *end = NULL;
+        unsigned long n = w2 ? strtoul(w2, &end, 10) : TRNG_DUMP_DEFAULT;
+        if ((w2 && (!*w2 || *end || n > UINT32_MAX)) || !trng_dump_start(&trng_dump, (uint32_t)n)) {
+            shell_eprintf(sh, "usage: health trng-dump [<samples>]  (1 to %u, default %u)\n",
+                          TRNG_DUMP_MAX, TRNG_DUMP_DEFAULT);
             shell_job_failed(sh);
             return;
         }

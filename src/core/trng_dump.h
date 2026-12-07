@@ -46,11 +46,16 @@ typedef struct trng_dump {
     uint32_t vn;                        // blocks its corrector threw away (it's off: 0)
     uint64_t us;                        // time spent sampling
     bool started;                       // the header printed
+    bool running;                       // between trng_dump_start() and trng_dump_end()
 } trng_dump_t;
 
-// A run of at least `samples` samples, rounded up to whole lines. False if out of range
-// (0 or over TRNG_DUMP_MAX).
+// A run of at least `samples` samples, rounded up to whole lines, marked running. False if out of
+// range (0 or over TRNG_DUMP_MAX), and false with nothing changed while one runs (a second
+// `health trng-dump` must not restart the first's counters): check trng_dump_running() first.
 bool trng_dump_start(trng_dump_t *d, uint32_t samples);
+bool trng_dump_running(const trng_dump_t *d);
+// The run ended: done, stopped, or cancelled.
+void trng_dump_end(trng_dump_t *d);
 
 // The blocks to read next: TRNG_DUMP_READ_BLOCKS, fewer for the last lines, 0 when done.
 unsigned trng_dump_next_blocks(const trng_dump_t *d);

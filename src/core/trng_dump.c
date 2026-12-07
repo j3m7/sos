@@ -9,11 +9,20 @@
 #include <string.h>
 
 bool trng_dump_start(trng_dump_t *d, uint32_t samples) {
-    memset(d, 0, sizeof(*d));
-    if (!samples || samples > TRNG_DUMP_MAX)
+    if (d->running || !samples || samples > TRNG_DUMP_MAX)
         return false;
+    memset(d, 0, sizeof(*d));
     d->lines = (samples + TRNG_DUMP_LINE_SAMPLES - 1) / TRNG_DUMP_LINE_SAMPLES;
+    d->running = true;
     return true;
+}
+
+bool trng_dump_running(const trng_dump_t *d) {
+    return d->running;
+}
+
+void trng_dump_end(trng_dump_t *d) {
+    d->running = false;
 }
 
 unsigned trng_dump_next_blocks(const trng_dump_t *d) {

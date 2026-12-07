@@ -11,22 +11,27 @@
 #include "test.h"
 
 TEST(samples_round_up_to_whole_lines) {
-    trng_dump_t d;
+    trng_dump_t d = {0};
     CHECK(trng_dump_start(&d, 1000000));
     CHECK_EQ(d.lines, 2605u);                   // 1,000,320 samples
+    trng_dump_end(&d);
     CHECK(trng_dump_start(&d, 384));
     CHECK_EQ(d.lines, 1u);
+    trng_dump_end(&d);
     CHECK(trng_dump_start(&d, 385));
     CHECK_EQ(d.lines, 2u);
+    trng_dump_end(&d);
     CHECK(trng_dump_start(&d, 1));
     CHECK_EQ(d.lines, 1u);
+    trng_dump_end(&d);
     CHECK(trng_dump_start(&d, TRNG_DUMP_MAX));
+    trng_dump_end(&d);
     CHECK(!trng_dump_start(&d, 0));
     CHECK(!trng_dump_start(&d, TRNG_DUMP_MAX + 1));
 }
 
 TEST(reads_are_the_seed_size_then_the_rest) {
-    trng_dump_t d;
+    trng_dump_t d = {0};
     CHECK(trng_dump_start(&d, 5 * 384));        // five lines: 4 blocks, 4 blocks, then 2
     CHECK_EQ(trng_dump_next_blocks(&d), 4u);
     d.done = 2;
@@ -55,7 +60,7 @@ TEST(a_line_is_its_index_and_48_bytes_in_hex) {
 }
 
 TEST(header_and_summary_give_the_counts) {
-    trng_dump_t d;
+    trng_dump_t d = {0};
     CHECK(trng_dump_start(&d, 1000000));
     char text[TRNG_DUMP_TEXT_MAX];
     trng_dump_header(text, sizeof(text), &d);
@@ -70,8 +75,27 @@ TEST(header_and_summary_give_the_counts) {
                         "by the CRNGT, 0 by the corrector; 1200 ms sampling"));
 }
 
+TEST(a_second_start_waits_for_the_end) {
+    trng_dump_t d = {0};
+    CHECK(trng_dump_start(&d, 768));
+    CHECK(trng_dump_running(&d));
+    d.done = 1;
+    CHECK(!trng_dump_start(&d, 384));           // refused, the first run's counters kept
+    CHECK_EQ(d.lines, 2u);
+    CHECK_EQ(d.done, 1u);
+    trng_dump_end(&d);
+    CHECK(!trng_dump_running(&d));
+    CHECK(trng_dump_start(&d, 384));
+    CHECK_EQ(d.lines, 1u);
+    CHECK_EQ(d.done, 0u);
+    trng_dump_end(&d);
+    CHECK(!trng_dump_start(&d, 0));             // out of range: not running either
+    CHECK(!trng_dump_running(&d));
+}
+
 TEST_MAIN(
     RUN(samples_round_up_to_whole_lines);
+    RUN(a_second_start_waits_for_the_end);
     RUN(reads_are_the_seed_size_then_the_rest);
     RUN(a_line_is_its_index_and_48_bytes_in_hex);
     RUN(header_and_summary_give_the_counts);
