@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// CPU load accounting (#655). Core 0 runs the main loop, which ends every pass with a sleep: its
-// load is the share of wall time outside that sleep. Core 1 runs Lua and is sampled once per
+// CPU load accounting (#655). Core 0 runs the main loop, which ends a pass with a 5 ms sleep unless
+// a job step hurried it (shell_hurry, #1079): its load is the share of wall time outside that
+// sleep, so a hurried pass counts as busy throughout. Core 1 runs Lua and is sampled once per
 // pass: busy when a script runs and isn't waiting for core 0, output, a line or a sleep. Both are
 // kept as exponentially weighted averages over 1, 5 and 15 minutes, updated once a second, and
 // the passes' work time is kept as an average and a maximum per minute: the longest pass is

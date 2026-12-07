@@ -62,13 +62,16 @@
 //   problems but are counted apart, and they don't make "no problems" false. They are: a chain
 //   longer than its file (also counted in long_chains, the clusters repair trims), the dirty
 //   and disk-error bits of VolumeFlags, an up-case table that maps characters unlike
-//   io->upcase, and rescans for repeated names cut short.
+//   io->upcase, and a directory whose repeated names weren't all checked (#999): the check's
+//   reads of it reached 16 times its size (about 65,000 names, or a damaged or crafted
+//   directory), or more than 33 names share one hash (fsck.c's DUP_KEYS + 1).
 // - Work: in each pass, after following 4 * clusters + 64 chain steps (a NoFatChain run counts
 //   its clusters) the walk stops with a
 //   problem saying the result is incomplete. A volume whose chains don't overlap can't get
 //   there; this bounds the work on a hostile or badly damaged card.
 // - Summary: "no problems" or "N problems; <size> lost, <n> cross-linked", then "; volume
-//   flagged dirty" when VolumeFlags says so.
+//   flagged dirty" when VolumeFlags says so, then "; N directories not checked for repeated
+//   names" when any weren't (with no problems it begins "no problems found" then).
 
 #ifndef SOS_FSCK_H
 #define SOS_FSCK_H
@@ -127,6 +130,8 @@ typedef struct {
     uint32_t max_fragments;     // the most fragments in one file (0: no file has clusters)
     uint32_t fat_chained;       // exFAT: files without NoFatChain (FatFs reads their FAT)
     bool dirty;                 // VolumeFlags' dirty bit set
+    uint32_t dup_unchecked;     // directories whose repeated names weren't all checked (#999)
+    uint32_t dup_rereads;       // reads of a directory beyond pass 1's scan, for repeats
     char summary[FSCK_SUMMARY_MAX];  // once FSCK_DONE: "no problems" or "N problems; ..."
 } fsck_result_t;
 

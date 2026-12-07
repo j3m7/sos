@@ -106,7 +106,7 @@ glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
         *why = "";
         return NULL;
     }
-    reader_t *r = heap_alloc_reserved(HEAP_FILES, sizeof(*r));     // leaves HEAP_RESERVE (#541)
+    reader_t *r = heap_alloc_or_reclaim(HEAP_FILES, sizeof(*r));   // leaves HEAP_RESERVE (#541)
     if (!r) {
         *why = "not enough free memory to expand the line's patterns";
         return NULL;

@@ -239,8 +239,8 @@ struct shell {
     unsigned shown_row, shown_width, prompt_cols;
     // The console's width (io->columns NULL): asked once, when a line nears 80 columns (§3).
     unsigned char width_query;  // 0 not asked, 1 asked (waiting), 2 answered or given up
-    unsigned char width_passes; // passes waited for the answer
     unsigned console_cols;      // 0: not known (80 assumed)
+    uint64_t width_asked_us;    // when the query went out (shell_now_us())
     // Ctrl-L (docs/design/line-editing-2.md §2): `redraw` asks edit_flush() to clear the screen
     // and draw the prompt and line again; on the console `redraw_held` holds that drawing until
     // the width question is answered or given up.
@@ -571,6 +571,16 @@ void shell_show_input(shell_t *sh);
 // typed meanwhile is kept and processed afterwards (like a terminal's type-ahead); Ctrl-C
 // cancels the job and drops it.
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg);
+// A job step about to return true calls this when its next step has card or CPU work ready now
+// (the next entries of a directory, the next block of a file): the main loop then skips this
+// pass's 5 ms sleep, so a job that does one item a step isn't paced by the sleep (#1079). Every
+// poll still runs each pass, one step per job, in turn. Never from a step that waits (a network
+// read with nothing yet, a pager or editor waiting for keys, a timer, output room): that would
+// spin the loop for nothing. Any shell, foreground or background; the flag is the pass's.
+void shell_hurry(shell_t *sh);
+// For the main loop, once a pass: true if a step asked for no sleep since the last call, which
+// clears it.
+bool shell_hurry_take(void);
 bool shell_job_running(const shell_t *sh);
 // A raw-mode job (shell_run_raw) owns the screen: nothing else should write to this shell.
 bool shell_raw_mode(const shell_t *sh);

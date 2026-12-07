@@ -392,6 +392,8 @@ int shell_write_space(shell_t *sh) {
 
 static size_t zlib_at_start;     // HEAP_ZLIB held when the command handed over its job
 
+void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     zlib_at_start = heap_tag_used(HEAP_ZLIB);
     steps = 0;

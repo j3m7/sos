@@ -326,6 +326,16 @@ that can't be checked at all ends with `not checked: <why>`: no card, no FAT32 o
 or a boot sector FatFs would refuse. A FAT32 (or FAT12/16) card is refused with the same
 sentence as at mount, before any pass.
 
+Repeated names (`<path>: name repeated in the directory`) are found as FatFs compares names,
+ignoring case, in every directory, however big. A big directory costs more reads of it: about
+one more for 2,000 names, six or seven for 25,000 (a large mail folder). Past 16 more reads
+(about 65,000 names, or a damaged directory), or with more than 33 names sharing one hash, the
+directory's repeats aren't checked: a note names it, `<dir>: repeated names not checked (the
+check stopped after <n> sectors)` or `(more than 33 names share one hash)`, and the summary ends
+`; 1 directory not checked for repeated names`, starting `no problems found` when there are no
+problems, so it never reads as a bare `no problems`. The `sd-check` health check stays PASS and
+says `no problems; repeats not checked in 1 dir: sd check`.
+
 The `fragments:` line, just before the summary, isn't a problem either. A file's clusters are in
 one piece when they are consecutive. Pieces cost speed, not data: FatFs reads and writes several
 sectors in one card command only within a piece. On exFAT a file written in one go is marked

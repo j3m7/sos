@@ -280,6 +280,48 @@ For every directory entry, from the root down:
 - Unknown critical entry types (bit 5 clear, not one of the above) are reported. Unknown benign
   types are skipped, as FatFs does.
 
+### Repeated names (#999)
+
+Every directory is checked for two names FatFs would treat as the same, however big it is
+(until #999 a 4,096-bit filter with confirming rescans gave up on big directories, such as mail
+folders, and the run still said `no problems`). The check runs in pass 1, per directory, after
+the directory's own scan and before any of its entries is followed, so one set of state serves
+the whole walk. Its memory is part of `fsck_t`: 10.3 KB.
+
+- **Key:** `namehash()` (`src/files/namehash.c`, shared with the directory tables), FNV-1a over
+  the name up-cased by `io->upcase` (FatFs's `ff_wtoupper` on the board), at its full 32 bits.
+  Only whole names of sets FatFs can read a name from are taken.
+- **Ranges of keys:** a bitmap of 65,536 bits (8 KB), indexed by a multiplicative mix of the
+  key, holds one range `[lo, hi)` of the key space at a time. A name whose bit is already set is
+  a *candidate*, kept in a list (256 of the 512 entries, 2 KB, with a count each). When the list
+  fills, its repeats go and `hi` halves until at most 128 are left; the names dropped belong to a
+  later range. The first range is built by the scan itself, which also counts the names; later
+  ranges are sized for 5,000 names each from that count (about 190 candidates).
+- **Sweeps:** each further read of the directory builds the next range and counts how many
+  names have each of the previous range's candidates' keys (a binary search in the sorted
+  list). A key counted twice is then confirmed by one more read comparing those names, up-cased:
+  the first of them is compared with the later ones, and so on for any not matched (a key alone
+  is never reported, since about one pair of different names in 100,000 shares one). Each later
+  name equal to an earlier one is reported once: `<path>: name repeated in the directory`.
+- **Cost** (extra reads of the directory after its scan; a maildir name is a set of 4 entries,
+  so 4 names a sector): 2,000 names, 1 (500 sectors more). From Reviewer's model of the same
+  steps, 20 seeds each, average and worst: 24,000 names 6.2 and 7; 50,000, 11.2 and 13; 65,000,
+  14.4 and 16; 70,000, 15.4 and 17. Every read goes through the step budget, as all of the
+  checker's reads do.
+- **Cap:** the reads beyond the scan stop at `DUP_WORK_MULT` (16) times the directory's size,
+  plus 16 sectors, counting a FAT-chained directory's FAT sector reads too: about 65,000 names
+  (some larger directories are noted), or a damaged or crafted directory (names made to share
+  keys). The directory is then noted, `<dir>: repeated names not checked (the check stopped
+  after <n> sectors)`. The other stop: more than 33 names on one key (`DUP_KEYS` + 1; only the
+  first 32 can each be the compared one, so later ones aren't compared with each other), noted
+  `(more than 33 names share one hash)`. Either is counted in `dup_unchecked`, and the
+  summary ends `; N directories not checked for repeated names` (`no problems found; ...` with
+  no problems). The `sd-check` health check stays PASS and says so (the user's decision,
+  2026-12-06).
+- **Tests:** `test_fsck_small` builds the checker with tiny sizes (a 64-bit bitmap, 8 list
+  entries, ranges of 16 names), so the whole of `test_fsck` runs through many ranges, and a
+  directory of 400 names reaches the cap.
+
 ## 6. Cluster accounting in windows
 
 ### 6.1 Following a chain
@@ -310,14 +352,14 @@ are covered in `ceil(count / 8W)` passes:
   compared with the FAT (FAT32: entry non-zero and not marked → lost) or with the
   allocation bitmap (exFAT, same rule). Lost clusters are counted, and reported as runs
   (`lost: clusters 81920-81935 (512 KB)`), up to the report limit.
-- **Window size:** `sdcard.c` asks `HEAP_FILES` for 16 KB, and falls back to 8 KB and then 4 KB.
-  If 4 KB isn't available it refuses, naming what it needs: `fsck_state_size()` plus 4 KB,
-  about 10 KB. On a 32 GB card with 1 M clusters, 16 KB means 8 passes, 4 KB means 32. The
-  checker's own state (`sizeof(fsck_t)`, 7.0 KB on the board since phase 2) holds the
-  directory stack (64 levels × 28 bytes), the sector buffers, two name buffers (255 UTF-16
-  characters each), the repeated-name filter, exFAT's entry set reader, the path and the report
-  line. The encryption layer's 7.5 KB is allocated by
-  `detect()` as for any mount.
+- **Window size:** `sdcard.c` asks `HEAP_FILES` for 16 KB, and falls back to 8 KB and then 4 KB
+  (`fsck_check_alloc()`). If 4 KB isn't available it refuses, naming what it needs:
+  `fsck_state_size()` plus 4 KB, about 22 KB. On a 32 GB card with 1 M clusters, 16 KB means 8
+  passes, 4 KB means 32. The checker's own state (`sizeof(fsck_t)`, 16.6 KB on the board since #999,
+  6.6 KB before) holds the directory stack (64 levels × 28 bytes), the sector buffers, two name
+  buffers (255 UTF-16 characters each), the repeated-name check's 10.3 KB (§5), exFAT's entry set
+  reader, the path and the report line. The encryption layer's 7.5 KB is allocated by `detect()` as
+  for any mount.
 - **Time:** each pass reads every directory and every FAT sector that a chain passes through,
   plus its window's share of the FAT or bitmap. A NoFatChain exFAT file costs no FAT reads, and
   FatFs writes exFAT files contiguously when it can. **Measured on dev-1** (2026-11-27): exFAT,

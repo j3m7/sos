@@ -22,9 +22,10 @@ translation (`crlf`), and `admin` (true for the console only).
   sends the same bytes as before line editing. A changed width redraws the whole line. The
   width: the io's `columns()` (SSH: pty-req and window-change), or for the console a single
   query (`ESC 7`, `ESC[999;999H ESC[6n`, `ESC 8`) when a line nears 80 columns, its answer
-  counted only for `WIDTH_WAIT` passes; 80 otherwise. Enter and Ctrl-C move the cursor to the
-  end of the line first; `line` gets the entered text, NUL-terminated. The kill buffer is
-  wiped with the history and when Ctrl-C cancels a question.
+  counted only within `WIDTH_WAIT_US` (320 ms: a time, as a hurried pass is short, #1079); 80
+  otherwise. Enter and Ctrl-C move the cursor to the end of the line first; `line` gets the
+  entered text, NUL-terminated. The kill buffer is wiped with the history and when Ctrl-C
+  cancels a question.
   `lineedit.c` (pure C, host tested and fuzzed) holds the state and the edits, and never writes
   to a terminal: the cursor is a byte offset on a character boundary, never between a character
   and its combining marks. Moves: a character (Left/Right, Ctrl-B/F), a word (Alt-B/F,
@@ -42,13 +43,13 @@ translation (`crlf`), and `admin` (true for the console only).
   pastes a long line can compare the echo. SSH's width is the session's `term_cols` from
   pty-req and window-change (`session_columns()` in `ssh/sshd.c`); the console's query is sent
   once a line reaches `WIDTH_ASK_AT` (72) columns, its answer (`KEY_CURSOR_POS`, 10 columns or
-  more) is kept in `console_cols`, and without one in `WIDTH_WAIT` (64) passes the session stays
+  more) is kept in `console_cols`, and without one within `WIDTH_WAIT_US` the session stays
   at `WIDTH_FALLBACK` (80).
 - **Ctrl-L, Ctrl-T, Ctrl-R** (#371, docs/design/line-editing-2.md): with a terminal only, the
   same over SSH and on the console. Ctrl-L sets `redraw`; `edit_flush()` clears the screen
   (`ESC[H ESC[2J`) and draws the prompt and line, at a secret prompt too (only the prompt shows).
   On the console it first asks the width again (`width_send()`) and holds the drawing
-  (`redraw_held`) until the answer or `WIDTH_WAIT` passes; with no answer the last width stays.
+  (`redraw_held`) until the answer or `WIDTH_WAIT_US`; with no answer the last width stays.
   Enter, Tab, Ctrl-C, Up/Down and logout draw at once (`redraw_now()`); hide/show do nothing while
   held. (Ctrl-L and Enter in one batch can start a raw-mode program, `edit` or the pager, before
   the answer arrives; it then reaches that program as a key: `fsterm_size_key()` takes it as its

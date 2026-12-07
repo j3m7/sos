@@ -44,6 +44,7 @@
 #include "files/cardfs.h"
 #include "files/cardid.h"
 #include "files/fsck.h"
+#include "files/fsck_check.h"
 #include "files/fsck_plan.h"
 #include "files/fsck_repair.h"
 #include "files/readahead.h"
@@ -1883,6 +1884,11 @@ static check_job_t *check_refused(shell_t *sh, check_job_t *j, char *why, size_t
     return NULL;
 }
 
+// The check's memory comes from HEAP_FILES (fsck_check_alloc()).
+static void *check_zalloc(size_t n) {
+    return heap_zalloc(HEAP_FILES, n);
+}
+
 // Start a check (or repair) of the unmounted card: `checking` set, the card opened as a mount
 // opens it, the memory and the checker. NULL if it couldn't, with the reason in `why`, the card
 // already left as `sd unmount` leaves it. `sh` NULL: the `sd-check` health check (no report
@@ -1908,18 +1914,10 @@ static check_job_t *check_begin(shell_t *sh, bool fix, char *why, size_t why_len
         return check_refused(sh, NULL, why, why_len, "the card's size can't be read");
     // fsck_new() and fsck_repair_new() align `mem` to 8 bytes.
     size_t state = (fix ? fsck_repair_state_size() : fsck_state_size()) + 8;
-    check_job_t *j = NULL;
-    size_t window = CHECK_WINDOW_MAX;
-    for (;;) {
-        j = heap_zalloc(HEAP_FILES, sizeof(*j) + state + window);
-        if (j || window <= CHECK_WINDOW_MIN)
-            break;
-        window /= 2;
-    }
+    size_t window;
+    check_job_t *j = fsck_check_alloc(check_zalloc, sizeof(*j) + state, CHECK_WINDOW_MAX,
+                                      CHECK_WINDOW_MIN, &window, fix, why, why_len);
     if (!j) {
-        size_t need = sizeof(*j) + state + CHECK_WINDOW_MIN;
-        snprintf(why, why_len, "not enough memory to %s the card (needs %u KB)",
-                 fix ? "repair" : "check", (unsigned)((need + 1023) / 1024));
         check_end(sh, NULL, "%s", why);
         return NULL;
     }

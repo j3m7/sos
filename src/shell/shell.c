@@ -166,7 +166,7 @@ static void cmd_version(shell_t *sh) {
     shell_printf(sh, "THIS IS THE BURN IMAGE: it can write OTP (`rootsecret burn`). Not for "
                      "everyday use.\n");
 #endif
-    shell_printf(sh, "board: serial %s (%s)\n", serial, SOS_BOARD_NAME);
+    shell_printf(sh, "board: serial %s (%s, %s)\n", serial, SOS_BOARD_NAME, SOS_CARRIER_NAME);
     shell_printf(sh, "chip: %s\n", chip);
     otpread_status_t otp;
     otpread_status(&otp);
