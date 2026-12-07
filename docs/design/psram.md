@@ -693,8 +693,8 @@ every flash operation, (c) core 1 writing PSRAM throughout:
 ## 11. Risks
 
 - **Card DMA with a PSRAM buffer fails** (M2, §8.1: a 64-sector write from PSRAM failed with
-  core 1 idle, and took the card down until a power cycle): file buffers stay in SRAM; phase 4 is a split of every
-  file job. The gain from phases 2-3 doesn't depend on it.
+  core 1 idle, and took the card down until a power cycle): file buffers stay in SRAM; phase 4
+  is a split of every file job. The gain from phases 2-3 doesn't depend on it.
 - **PSRAM slows the whole system** through the shared cache. M4 (§8.1) measured it: core 0's
   code about 10× slower while core 1 misses in PSRAM continuously, and SSH echo up to 428 ms.
   Bulk use is kept to streams. Lua's state is in SRAM by default (§10.2, answer 8); only PSRAM
