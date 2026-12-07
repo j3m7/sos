@@ -410,9 +410,11 @@ def needs_card(mod):
     return getattr(mod, "NEEDS_CARD", True) is not False
 
 
-def module_steps(run, ssh, name, mod, no_card=False):
+def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False):
     """A module's steps in its scratch directory, which is made first and removed after. On a
-    board without a card (a module with NEEDS_CARD = False), there is no scratch directory."""
+    board without a card (a module with NEEDS_CARD = False), there is no scratch directory. A
+    step with the option card_code (a command an image built for no carrier leaves out) is left
+    out on such an image."""
     def steps():
         for step_name, spec in mod.STEPS:
             if callable(spec):
@@ -420,6 +422,8 @@ def module_steps(run, ssh, name, mod, no_card=False):
             else:
                 cmd, patterns, *rest = spec
                 opts = rest[0] if rest else {}
+                if no_carrier and opts.get("card_code"):
+                    continue
 
                 def fn(ssh, cmd=cmd, patterns=patterns, opts=opts):
                     return expect(ssh.run(cmd, timeout=opts.get("timeout", 60),
@@ -568,7 +572,7 @@ def main():
             ssh_steps_named(run, ssh, ("version", "glitch"))
         for name, mod in mods.items():
             if name in wanted:
-                module_steps(run, ssh, name, mod, no_card=args.no_card)
+                module_steps(run, ssh, name, mod, no_card=args.no_card, no_carrier=no_carrier)
         if "core" in wanted and not args.no_console:
             console_steps(run, args.port, password, ssh)
     finally:
