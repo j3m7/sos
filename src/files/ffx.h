@@ -20,4 +20,11 @@ DWORD ffx_get_fat(FFOBJID *obj, DWORD clst);
 // fs->dirbuf.
 FRESULT ffx_load_obj_xdir(DIR *dp, const FFOBJID *obj);
 
+// fatfs-dir-seek.patch, always built (not behind an option): a public call, unlike the wrappers
+// above. Moves an open directory to the entry at byte offset `ofs` (a multiple of 32, else
+// FR_INVALID_PARAMETER) by its cluster chain, not by reading the entries before it. FR_INT_ERR:
+// `ofs` is at or past the directory's last cluster; rewind the DIR (f_rewinddir()) before reading
+// it again. Lua listings reopen a directory at their place with it (src/lua/lua_held.c, #1036).
+FRESULT ffx_dir_seek(DIR *dp, DWORD ofs);
+
 #endif
