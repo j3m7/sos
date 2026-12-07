@@ -305,8 +305,9 @@ network time went. That is the place to start the next time throughput is in que
 ## 6. Reading
 
 - `mail list <account> [folder]` (as built in 2c; `-a` and a default account wait for the
-  default-account file): from the card, no network. The date, sender and subject are read from
-  the first 2 KB of each message file, one message per job step. Newest first, numbered 1, 2, ...
+  default-account file): from the card, no network. The date, sender and subject come from the
+  folder's summary index (`<folder>.idx`, #961), which sync keeps; a message without a record is
+  scanned from its file (header up to its end, in 2 KB pieces, one message per job step). Newest first, numbered 1, 2, ...
   (P6): number, flags (`N` new, `F` flagged, `A` answered), date in the local time zone, sender,
   subject. Names and subjects as sent (RFC 2047 decoding is phase 3), filtered for the terminal.
 - `mail read <account> <n> [folder]`: the message in the pager. Phase 2 shows the message as
