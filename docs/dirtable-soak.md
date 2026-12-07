@@ -123,11 +123,13 @@ across a fix.
    echo "local t = {} for i = 1, 2000 do t[i] = i end print(#t)" > /var/conf/soak-lua.lua
    cron add every 15m -- fetch -f https://<a host the board's roots verify>/ /tmp/soak-fetch
    cron add every 10m -- lua /var/conf/soak-lua.lua
+   cron
    cron on
    cron status
    ```
 
-   `cron status` must say `cron: on`. Cron can come up off after a boot (`cron: 2 entries
+   `cron status` must say `cron: on`. `on, waiting for the clock` means the board's clock isn't
+   set yet: wait until it says `cron: on` before step 6. Cron can come up off after a boot (`cron: 2 entries
    loaded; off` in daemon.log), and then skips every entry ("cron is off") without failing
    anything. The #1077 run lost the first 6 hours of its cron load that way. Check `cron status`
    again after step 10, which turns cron off and on.
