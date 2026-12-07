@@ -1019,7 +1019,7 @@ TEST(a_remade_directory_with_the_same_first_cluster) {
         CHECK_EQ(d.obj.sclust, id);                     // the same first cluster
         CHECK_EQ(longer, d.obj.objsize >= resume);
         f_closedir(&d);
-        char want[80];
+        char want[FF_LFN_BUF + 1];
         readup_first("/d", resume, want, sizeof(want));
         uint32_t r = resume, i2 = id;
         {
@@ -1071,7 +1071,7 @@ TEST(a_place_inside_a_newer_longer_set) {
             at = d.blk_ofs;
     f_closedir(&d);
     CHECK(at < resume - 1 && at + 5 * 32 > resume - 1);  // starts before the place, covers it
-    char want[80];
+    char want[FF_LFN_BUF + 1];
     readup_first("/d", resume, want, sizeof(want));
     int k = -1;
     sscanf(names[n - 1], "s%d", &k);
