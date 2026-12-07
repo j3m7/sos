@@ -137,7 +137,7 @@ DESCRIPTION
         psram-march Pico Plus 2 W only: the march test over the PSRAM
                     pool's free memory, taken up to 512 KB at a time and
                     tested from the chip (not the cache), 2 KB a step; about
-                    20 s for 8 MB.
+                    45 s for 8 MB.
                     FAIL on a wrong read or broken lists. The pool is full
                     meanwhile, so large blocks use the heap. Holds no gate
         sd-check    'sd check' on a card unmounted by hand ('sd unmount'): WARN
