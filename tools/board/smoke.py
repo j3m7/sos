@@ -123,6 +123,8 @@ NO_CARRIER_STEPS = [
     ("lua: require", "lua -e 'print(pcall(require, \"nosuch\"))'", [NO_CARRIER_TEXT]),
     ("fetch: no file", "fetch https://letsencrypt.org/robots.txt", [r"usage: fetch .*no card"]),
     ("fetch -", "fetch https://letsencrypt.org/robots.txt - | wc", [r"^[1-9]\d* \d+ \d+$"]),
+    ("redirect: no card", "echo x > /x", [r"^>: " + NO_CARRIER_TEXT + "$"]),
+    ("lua <file>: no card", "lua /x.lua", [r"usage: lua .*" + NO_CARRIER_TEXT]),
 ]
 
 # The files /smoke may hold after a run, removed before and after.
