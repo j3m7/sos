@@ -632,6 +632,30 @@ returns `SD_BLOCK_DEVICE_ERROR_CRC` to its caller without reaching the driver, l
 `sd: fault: reading N sectors at S failed on purpose`. A read changes nothing on the card, so
 there is nothing to repair afterwards; FatFs reports the error to the command that read.
 
+## Test command: measuring the TRNG's entropy
+
+The same test image has `health trng-dump [<samples>]` (#936), a measurement tool: it prints raw
+samples of the TRNG for NIST's SP 800-90B entropy tool on the host. The samples are read fresh,
+in the master DRBG's seed setup (the `trng` check's: one every 256 clk_sys cycles, the von
+Neumann corrector and the block's autocorrelation test off, 4 blocks per read, interrupts off
+about 1.3 ms per read), go to the output only, and are never used for a key. The default is
+1,000,000 samples (SP 800-90B's minimum), rounded up to whole lines of 384. It runs as a job
+(Ctrl-C stops it) on the console only, like the other `health` commands.
+
+[tools/board/trng-dump.py](../tools/board/trng-dump.py) runs it on a board's USB console and
+writes one byte per sample (0 or 1). It refuses a capture that isn't whole (a missing, repeated
+or garbled line, counts that disagree, a run that stopped). Then run NIST's tool on it:
+
+```sh
+SOS_CONSOLE_PASSWORD=... tools/board/trng-dump.py --board dev-2 --who NAME --out dev2.bin
+ea_non_iid -v dev2.bin 1
+```
+
+`ea_non_iid` comes from [SP800-90B_EntropyAssessment](https://github.com/usnistgov/SP800-90B_EntropyAssessment),
+built outside the repository. The `trng` check and the seed assume 0.5 bit per sample, and the
+seed counts 0.25 (`ENTROPY_SCALE_FACTOR` 4, [health §9.11](design/health.md)); a result under 0.5
+changes the check's cutoffs and the factor.
+
 ## Test build: FatFs removal trace
 
 `-DSOS_FSOPS_LOG=ON` (with `-DSOS_TEST_COMMANDS=ON`; off by default) adds a trace of every removal

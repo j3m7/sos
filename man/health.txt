@@ -179,6 +179,14 @@ CONSOLE ONLY
     image, sd-check: about a second). Ctrl-C stops: the check being run keeps
     its earlier result, those already done keep their new ones.
 
+TEST BUILDS
+    An image built with -DSOS_TEST_COMMANDS=ON has measurement commands for
+    board runs. 'health trng-dump [<samples>]' is one: a measurement tool
+    that prints raw samples of the TRNG (default 1,000,000) for NIST's
+    SP 800-90B entropy tool on a PC (tools/board/trng-dump.py reads them).
+    The samples are read fresh for the dump and never used for a key.
+    Console only; Ctrl-C stops it.
+
 SEE ALSO
     led, uptime, glitch, mem, temp, power, dmesg, lua, config, rootsecret,
     bootkey, tls, time, wifi, sd
