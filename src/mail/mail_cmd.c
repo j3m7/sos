@@ -1430,8 +1430,8 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
 }
 
 // Sent replies whose original wasn't marked \Answered then (memory or the card, mail/answered.h):
-// queued now into their folders' pending changes, which the push sends. Before the connection
-// opens, while the room the admission counted for it is free (#915).
+// queued now into their folders' pending changes, which the push sends. Right after the admission,
+// before the sync's own blocks and the connection take the room it counted (#915).
 static void sync_kept_answers(shell_t *sh, const char *account) {
     mail_answered_result_t r;
     if (mail_answered_flush(account, &r) != NULL || r.applied + r.dropped + r.left == 0)
@@ -1465,6 +1465,10 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
                  (unsigned)(need >> 10), (unsigned)(heap_free() >> 10));
         err = why;
     }
+    // Replies' kept \Answered marks first, while the sync's blocks aren't taken yet: loading a big
+    // folder's state needs that room (#915).
+    if (!err)
+        sync_kept_answers(sh, j->a.name);
     sync_work_t *w = NULL;
     if (!err) {
         w = heap_zalloc(HEAP_MAIL, sizeof(*w));
@@ -1494,7 +1498,6 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
         strcpy(w->only, folder);
     w->gen = sdcard_generation();           // the card the account came from
     w->deadline_ms = now_ms() + sync_limit_ms();    // from the job's start, login included
-    sync_kept_answers(sh, j->a.name);
     j->pw_len = strlen(j->pw);
     j->work = sync_work;
     j->work_end = sync_end;

@@ -102,7 +102,9 @@ memory or a card error, `mail_answered_keep()` moves the mark to
 2,000). `mail sync` calls `mail_answered_flush()` before logging in: up to 4 marks per sync go
 into the folder's `pending` through `change.c`, so the normal push sends them. A final reason
 (`mail_change_final()`: not synced, reset since, no such message, ...) drops a mark with a log
-line; others leave it for the next sync. `mail add` taking over a state drops them all.
+line; others leave it, and the next sync starts past it (so a few stuck marks can't hold back the
+rest). A state file the card can't open is not final; only a missing one is. `mail add` taking
+over a state drops them all.
 
 ## `mail_read.c`, `header.c`: reading the card (2c)
 

@@ -246,8 +246,10 @@ static bool compose_draft(shell_t *sh, const char *account, const char *draft,
     }
     if (f_stat(path, &w->fi) != FR_OK) {
         char mark[OUTBOX_PATH_MAX + 4];
-        if (mark_of(path, mark, sizeof(mark)))
-            f_unlink(mark);                 // a removed draft's: not this one's
+        if (mark_of(path, mark, sizeof(mark)) && f_unlink(mark) == FR_OK)  // a removed draft's
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
+                    "mail compose: %s: a reply mark left by a draft no longer there was removed "
+                    "(its message isn't marked \\Answered)", name);
         FRESULT fr = make_dirs(dir);
         if (fr == FR_OK)
             fr = stage_open(&w->st, path);
@@ -693,7 +695,8 @@ static void answer_now(shell_t *sh, send_job_t *j) {
     }
     if (j->answer_due) {
         j->answer_due = false;
-        answered(sh, j);
+        if (same_card(j->p))                // a card swapped since: its mark isn't this card's
+            answered(sh, j);
     }
 }
 

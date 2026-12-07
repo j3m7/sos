@@ -33,6 +33,8 @@ static bool kept_dir(const char *account, char *out, size_t cap) {
     return n > 0 && (size_t)n < cap;
 }
 
+// Two folders whose names share an FNV-1a hash with the same UIDVALIDITY and UID would share a
+// name: the second mark is then taken as kept already and is lost (a 1 in 2^32 chance a pair).
 static bool kept_file(const char *account, const mail_reply_mark_t *m, char *out, size_t cap) {
     uint32_t h = 2166136261u;                       // FNV-1a of the folder: a number in the name
     for (const char *p = m->folder; *p; p++)
@@ -64,26 +66,34 @@ const char *mail_answered_apply(const char *account, const mail_reply_mark_t *m)
     return why;
 }
 
-// The kept marks in dir: at most `cap`, with the first `most` names copied out (if names).
+// The kept marks in dir, counted; with names, those from the `skip`th on (in directory order) are
+// copied out, at most `most`, and *got says how many.
 typedef char kept_name_t[32];               // "<8 hex>-<10 digits>-<8 hex>.re" and its NUL
 
 static unsigned kept_list(DIR *d, FILINFO *fi, const char *dir, kept_name_t *names,
-                          unsigned most) {
-    unsigned n = 0;
-    if (f_opendir(d, dir) != FR_OK)
-        return 0;
-    while (f_readdir(d, fi) == FR_OK && fi->fname[0]) {
-        size_t len = strlen(fi->fname);
-        if ((fi->fattrib & AM_DIR) || len < 4 || len >= sizeof(kept_name_t) ||
-            strcmp(fi->fname + len - 3, ".re") != 0)
-            continue;
-        if (names && n < most)
-            memcpy(names[n], fi->fname, len + 1);
-        n++;
+                          unsigned skip, unsigned most, unsigned *got) {
+    unsigned n = 0, copied = 0;
+    if (f_opendir(d, dir) == FR_OK) {
+        while (f_readdir(d, fi) == FR_OK && fi->fname[0]) {
+            size_t len = strlen(fi->fname);
+            if ((fi->fattrib & AM_DIR) || len < 4 || len >= sizeof(kept_name_t) ||
+                strcmp(fi->fname + len - 3, ".re") != 0)
+                continue;
+            if (names && n >= skip && copied < most)
+                memcpy(names[copied++], fi->fname, len + 1);
+            n++;
+        }
+        f_closedir(d);
     }
-    f_closedir(d);
+    if (got)
+        *got = copied;
     return n;
 }
+
+// Where the next flush starts: past the marks the last one kept for a reason that may pass
+// (memory, the card, a folder too big for now), so a few such marks can't hold back the rest. In
+// RAM only: from the first mark again after a reset, and past the last one back to the first.
+static unsigned flush_skip;
 
 const char *mail_answered_keep(const char *account, const char *mark, const mail_reply_mark_t *m,
                                mail_answered_work_t *w) {
@@ -99,7 +109,7 @@ const char *mail_answered_keep(const char *account, const char *mark, const mail
             FILINFO *fi = &w->fi;
             if (f_stat(w->to, fi) == FR_OK) {
                 f_unlink(mark);                     // the same message, kept already
-            } else if (kept_list(&w->d, fi, w->dir, NULL, 0) >= MAIL_ANSWERED_MAX) {
+            } else if (kept_list(&w->d, fi, w->dir, NULL, 0, 0, NULL) >= MAIL_ANSWERED_MAX) {
                 why = TOO_MANY;
             } else {
                 fr = f_rename(mark, w->to);
@@ -130,34 +140,47 @@ const char *mail_answered_flush(const char *account, mail_answered_result_t *r) 
         heap_release(HEAP_MAIL, w);
         return PATH_LONG;
     }
-    unsigned total = kept_list(&w->d, &w->fi, w->dir, w->names, MAIL_ANSWERED_PER_SYNC);
-    unsigned n = total < MAIL_ANSWERED_PER_SYNC ? total : MAIL_ANSWERED_PER_SYNC;
+    unsigned n = 0;
+    unsigned total = kept_list(&w->d, &w->fi, w->dir, w->names, flush_skip,
+                               MAIL_ANSWERED_PER_SYNC, &n);
+    if (total && flush_skip >= total) {             // past the last: from the first again
+        flush_skip = 0;
+        total = kept_list(&w->d, &w->fi, w->dir, w->names, 0, MAIL_ANSWERED_PER_SYNC, &n);
+    }
+    unsigned skipped = 0;                           // left in place among the n
     for (unsigned i = 0; i < n; i++) {
         int k = snprintf(w->path, sizeof(w->path), "%s/%s", w->dir, w->names[i]);
-        if (k <= 0 || (size_t)k >= sizeof(w->path))
+        if (k <= 0 || (size_t)k >= sizeof(w->path)) {
+            skipped++;
             continue;
+        }
         UINT got = 0;
         bool read = f_open(&w->f, w->path, FA_READ) == FR_OK;
         if (read) {
             read = f_read(&w->f, w->text, sizeof(w->text), &got) == FR_OK;
             f_close(&w->f);
         }
-        if (!read)
+        if (!read) {
+            skipped++;
             continue;                               // the card: left for the next sync
+        }
         bool valid = got <= MAIL_REPLY_MARK_MAX && mail_reply_mark_parse(w->text, got, &w->m);
         const char *why = valid ? mail_answered_apply(account, &w->m) : INVALID;
-        if (why && !mail_answered_final(why))
+        if (why && !mail_answered_final(why)) {
+            skipped++;
             continue;                               // memory or the card again: kept
+        }
         f_unlink(w->path);
         if (!why) {
             r->applied++;
         } else {
             r->dropped++;
             log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
-                    "mail: %s: a kept \\Answered mark (UID %lu) was dropped: %s", account,
-                    valid ? (unsigned long)w->m.uid : 0ul, why);
+                    "mail: %s: a kept \\Answered mark (%s) was dropped: %s", account,
+                    w->names[i], why);
         }
     }
+    flush_skip += skipped;                          // the next flush starts past these
     r->left = total - r->applied - r->dropped;
     heap_release(HEAP_MAIL, w);
     return NULL;

@@ -17,6 +17,7 @@
 #include "core/heaptag.h"
 #include "ff.h"
 #include "mail/account.h"
+#include "mail/answered.h"
 #include "mail/imap.h"
 #include "mail/mail_send.h"
 #include "mail/mailkey.h"
@@ -1180,6 +1181,97 @@ TEST(kept_mark_dropped_after_a_reset) {
     stub_done();
 }
 
+static void kept_mark(const char *name, const char *folder, uint32_t uid, uint32_t uidvalidity) {
+    mkdirs(KEPT_DIR);
+    mail_reply_mark_t m = {.uid = uid, .uidvalidity = uidvalidity,
+                           .message_id = "<m1@example.com>"};
+    snprintf(m.folder, sizeof(m.folder), "%s", folder);
+    char text[MAIL_REPLY_MARK_MAX + 1], path[128];
+    size_t n = mail_reply_mark_format(&m, text, sizeof(text));
+    CHECK(n > 0);
+    text[n] = '\0';
+    snprintf(path, sizeof(path), "%s/%s", KEPT_DIR, name);
+    write_file(path, text);
+}
+
+// A mark left by a draft no longer there (a reset between the send and its \Answered): the
+// next draft of that name removes it, and the log says so (#915 review).
+TEST(compose_logs_an_orphan_mark) {
+    replied();
+    CHECK(f_unlink(DRAFTS "/re") == FR_OK);
+    CHECK(MAIL("mail", "compose", ACCOUNT, "re"));
+    FILINFO fi;
+    CHECK(f_stat(DRAFTS "/re.re", &fi) != FR_OK);
+    CHECK(strstr(W.log, "a reply mark left by a draft no longer there was removed") != NULL);
+    stub_done();
+}
+
+// A kept mark on a folder of MAIL_STATE_MAX records, at the sync's admission edge: applied. It
+// runs before the sync's own blocks are taken, so loading that state has their room (#915
+// review: after them, a folder over ~800 records kept its mark for ever).
+TEST(kept_mark_on_a_full_folder_at_the_edge) {
+    size_t edge = sync_edge();
+    synced();
+    const char *sp = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state";
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    static mail_rec_t recs[MAIL_STATE_MAX];
+    FIL f;
+    UINT got = 0;
+    CHECK(f_open(&f, sp, FA_READ) == FR_OK);
+    CHECK(f_read(&f, buf, sizeof(buf), &got) == FR_OK);
+    f_close(&f);
+    mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
+    CHECK(mail_fstate_parse(buf, got, &st) == NULL);
+    for (uint32_t uid = 1000; st.n < MAIL_STATE_MAX; uid++) {
+        mail_rec_t r = {.uid = uid, .size = 10, .state = MAIL_REC_STORED};
+        mail_fstate_add(&st, &r);
+    }
+    CHECK_EQ(st.n, (unsigned)MAIL_STATE_MAX);
+    if (st.uidnext < 1000 + MAIL_STATE_MAX)
+        st.uidnext = 1000 + MAIL_STATE_MAX;
+    size_t n = mail_fstate_write(&st, buf, sizeof(buf));
+    CHECK(n > 0);
+    UINT wr = 0;
+    CHECK(f_open(&f, sp, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, buf, (UINT)n, &wr) == FR_OK && wr == n);
+    f_close(&f);
+    kept_mark("0000004d-11-811c9dc5.re", "", 11, st.uidvalidity);
+    W.out_len = 0;
+    W.out[0] = '\0';
+    W.budget = edge;
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    CHECK(stub_said("replies sent earlier: 1 marked \\Answered\n"));
+    CHECK_EQ(files_in(KEPT_DIR), 0u);
+    stub_done();
+}
+
+// Marks left in place for a reason that may pass (here their folder's state is open elsewhere:
+// FR_LOCKED) don't hold back those behind them: the next sync starts past them (#915 review).
+TEST(kept_marks_stuck_dont_block_the_rest) {
+    synced();
+    for (unsigned i = 1; i <= MAIL_ANSWERED_PER_SYNC; i++) {
+        char name[32];
+        snprintf(name, sizeof(name), "00000001-%u-0000abcd.re", i);
+        kept_mark(name, ".Held", i, 1);
+    }
+    kept_mark("0000004d-11-811c9dc5.re", "", 11, W.imap.uidvalidity);
+    FIL held;
+    CHECK(f_open(&held, CARD_MAIL_STATE "/" ACCOUNT "/.Held.state",
+                 FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    CHECK(stub_said("replies sent earlier: 0 marked \\Answered, 5 for a later sync"));
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    CHECK(stub_said("replies sent earlier: 1 marked \\Answered, 4 for a later sync"));
+    CHECK(strstr(W.imap.log, "UID STORE 11 +FLAGS (\\Answered)") != NULL);
+    f_close(&held);
+    CHECK_EQ(files_in(KEPT_DIR), (unsigned)MAIL_ANSWERED_PER_SYNC);
+    stub_done();
+}
+
 // Each case, then nothing of HEAP_MAIL left held: every block a command takes is given back,
 // on its error paths too. So are the files holds of every command that ended (#849).
 #define FREED(run) do {                                                                     \
@@ -1227,6 +1319,9 @@ TEST_MAIN(
     FREED(RUN(reply_mark_kept_when_short));
     FREED(RUN(reply_mark_dropped_when_final));
     FREED(RUN(kept_mark_dropped_after_a_reset));
+    FREED(RUN(compose_logs_an_orphan_mark));
+    FREED(RUN(kept_mark_on_a_full_folder_at_the_edge));
+    FREED(RUN(kept_marks_stuck_dont_block_the_rest));
     FREED(RUN(add_short_of_memory));
     FREED(RUN(send_short_of_memory));
     FREED(RUN(send_reply_short_of_memory));

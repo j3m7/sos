@@ -51,6 +51,8 @@ typedef struct {
 } mail_answered_result_t;
 
 // The account's next sync, before it logs in: up to MAIL_ANSWERED_PER_SYNC kept marks applied.
+// Each flush starts past the marks the last one left in place for a reason that may pass, so a few
+// such marks can't hold back the rest.
 // NULL, or why none could be looked at (r then says nothing was done).
 const char *mail_answered_flush(const char *account, mail_answered_result_t *r);
 

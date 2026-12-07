@@ -25,6 +25,9 @@ static const char NO_SUCH[] = "no such message here";
 static const char NOT_FLAG[] = "not a flag that can be changed";
 static const char RESET[] = "the folder was reset since";
 
+// Not final: the card may read it at the next try (a kept \Answered mark waits, #915).
+static const char UNREADABLE[] = "the folder's state can't be opened now";
+
 bool mail_change_final(const char *why) {
     return why == NOT_SYNCED || why == STATE_BAD || why == NO_SUCH || why == NOT_FLAG ||
            why == RESET;
@@ -39,8 +42,9 @@ typedef struct {
 
 static loaded_t *load(const char *state_file, const char **why) {
     FIL f;
-    if (f_open(&f, state_file, FA_READ) != FR_OK) {
-        *why = NOT_SYNCED;
+    FRESULT opened = f_open(&f, state_file, FA_READ);
+    if (opened != FR_OK) {      // only no file is final: the card's errors may pass (#915)
+        *why = opened == FR_NO_FILE || opened == FR_NO_PATH ? NOT_SYNCED : UNREADABLE;
         return NULL;
     }
     FSIZE_t size = f_size(&f);
