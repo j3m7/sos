@@ -654,7 +654,7 @@ static void cmd_mem(shell_t *sh) {
     size_t tagged = 0;
     for (int t = 0; t < HEAP_TAGS; t++) {
         size_t used = heap_tag_used((heap_tag_t)t);
-        tagged += used;
+        tagged += heap_tag_used_in((heap_tag_t)t, HEAP_POOL_SRAM);     // "other" is SRAM's
         if (!heap_tag_built((heap_tag_t)t))
             continue;
         shell_printf(sh, "  %-8s %7u, %u peak\n", heap_tag_name((heap_tag_t)t), (unsigned)used,

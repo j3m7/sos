@@ -175,6 +175,32 @@ TEST(off_the_main_loop_a_reclaim_only_raises_pressure) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
+// A board without PSRAM (no core/psheap.c here, as on the Pico 2 W): every class is SRAM, and
+// every HEAP_BULK request is a fallback that keeps the reserve (psram.md §4.3).
+TEST(without_psram_bulk_is_sram_keeping_the_reserve) {
+    CHECK(heap_pool_ready(HEAP_POOL_SRAM));
+    CHECK(!heap_pool_ready(HEAP_POOL_PSRAM));
+    CHECK_EQ(heap_pool_free(HEAP_POOL_PSRAM), 0);
+    CHECK_EQ(heap_pool_largest_free(HEAP_POOL_PSRAM), 0);
+    size_t fb = heap_bulk_fallbacks();
+    void *p = heap_alloc_in(HEAP_FILES, HEAP_BULK, 1000);
+    CHECK(p != NULL);
+    CHECK_EQ(heap_pool_of(p), HEAP_POOL_SRAM);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    CHECK_EQ(heap_tag_used_in(HEAP_FILES, HEAP_POOL_SRAM), heap_tag_used(HEAP_FILES));
+    CHECK_EQ(heap_tag_used_in(HEAP_FILES, HEAP_POOL_PSRAM), 0);
+    free_now = HEAP_RESERVE + 500;
+    CHECK(heap_alloc_in(HEAP_FILES, HEAP_BULK, 1000) == NULL);      // not into the reserve
+    void *f = heap_alloc_in(HEAP_FILES, HEAP_FAST, 1000);  // HEAP_FAST is heap_alloc(): no check
+    CHECK(f != NULL);
+    heap_release(HEAP_FILES, f);
+    free_now = SIZE_MAX;
+    heap_release(HEAP_FILES, p);
+    void *r = heap_realloc_in(HEAP_FILES, HEAP_BULK, NULL, 300);
+    CHECK(r != NULL);
+    heap_release(HEAP_FILES, r);
+}
+
 TEST(strdup_counts) {
     char *s = heap_strdup(HEAP_NET, "print('hello')");
     CHECK(s != NULL && !strcmp(s, "print('hello')"));
@@ -203,6 +229,7 @@ TEST_MAIN(
     RUN(an_admission_short_of_memory_reclaims_and_looks_again);
     RUN(an_allocation_refused_reclaims_and_tries_again);
     RUN(off_the_main_loop_a_reclaim_only_raises_pressure);
+    RUN(without_psram_bulk_is_sram_keeping_the_reserve);
     RUN(strdup_counts);
     RUN(names);
     RUN(all_built_in_the_full_build);

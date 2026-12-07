@@ -415,6 +415,20 @@ reviewed before phase 1 starts.
 uses `HEAP_BULK` yet, except the test commands. Host tests and a fuzz target for the pool
 through the API. And the tunable limits below, for the experiments of phases 2-5.
 
+Phase 1 is two PRs:
+
+- **1a, the pool:** TLSF in `lib/tlsf`, `core/psheap` (the pool, its lock, its setup at boot),
+  `hardware_psram` for `plus2`, `heap_alloc_in` and family, the policy, the per-pool counters,
+  the fallback count, the pool figures, host tests (`test_psheap`, `test_heaptag_psram`) and the
+  fuzz target `psheap`. The `psram` tool takes its 7 MB from the pool as one block.
+- **1b, what shows it:** `mem` and `sos.mem()` columns, the `HEAP_CERTS` split, the `psram`
+  health check, the tunable limits and `mem hold` learning a pool.
+
+Every block is aligned to 8 bytes, as newlib's are: TLSF alone gives 4 on a 32-bit build, so
+`psheap` asks `tlsf_memalign()` for twice TLSF's alignment, which costs up to a header and an
+alignment's slack per block. The host build (64-bit, TLSF aligns to 8, `psheap` to 16) runs
+the same path.
+
 **Tunable limits in test builds** (user, 2026-12-06). The limits are raised by experiment (§5),
 so a test build lets them change without a rebuild or a reflash:
 
