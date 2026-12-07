@@ -107,6 +107,33 @@ jobs:
             echo "::error::$warnings compiler warning(s) in the Fortify build (see above)"
             exit 1
           fi
+      # The libFuzzer programs themselves (`just fuzz <target>`), built with clang and not run
+      # (#1109). They link their own copies of some libraries, so one can stop linking while its
+      # replay above still passes (fuzz_dirtable, c45fd3b3 to #1108). Here because this job
+      # ends minutes before clang-tidy: the step costs no wall time. The targets are the
+      # sos_fuzz(...) lines, as in fuzz.yml: one CMake didn't define (a dependency missing) is
+      # an unknown target and fails the build.
+      # clang's own warnings (-Wsign-conversion on FRESULT, ...) are listed, not fatal, for now.
+      - name: libFuzzer programs build (clang, SOS_FUZZ=ON, not run)
+        run: |
+          set -o pipefail
+          mapfile -t targets < <(grep -oP '^\s*sos_fuzz\(\K[a-z0-9_]+' tests/CMakeLists.txt |
+                                 sort -u | sed 's/^/fuzz_/')
+          echo "${#targets[@]} targets"
+          {
+            CC=clang cmake -G Ninja -S tests -B build-fuzz -DSOS_FUZZ=ON
+            cmake --build build-fuzz --target "${targets[@]}"
+          } 2>&1 | tee fuzz-build.log
+          if grep -nE 'CMake Warning' fuzz-build.log; then
+            echo "::error::the fuzz build's configure warned (see above)"
+            exit 1
+          fi
+          warnings=$(grep -c 'warning:' fuzz-build.log || true)
+          if ((warnings)); then
+            echo "::group::$warnings clang warning(s), not fatal"
+            grep 'warning:' fuzz-build.log | sort | uniq -c
+            echo "::endgroup::"
+          fi
 
   # clang-tidy in parts (#1068): tools/tidy.sh --shard I/N, every (database, file) pair in
   # exactly one part. The required check is the job after them, "clang-tidy", alone: branch
