@@ -439,6 +439,12 @@ bool shell_line_amp(const char *text);
 // is captured, and a plain `jobs`, which only reads the table.
 const char *shell_capture_refused(shell_t *sh, const words_t *w);
 
+// `less` is `more` (#989): a plain word `less` where a command or a pipe stage is named (the
+// line's first word, or the one after a |) becomes `more`, in place, so that everything that
+// matches the pager by name sees only "more". Called on a line's words as soon as they are split
+// (after a `time` in front is dropped).
+void shell_words_alias(words_t *w);
+
 // The arguments argv[0 .. argc) of the command now starting, as one line that splits back into
 // the same words (watch's line, #970): a word is put in '...' if it is empty or holds a space, a
 // quote, '\', '|' or '>', or a * or ? that wasn't typed bare (quoted, escaped, or a word the
