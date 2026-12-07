@@ -89,6 +89,7 @@ static void script_log(int level, const char *text) {
 static uint64_t job_start_us;
 // Each job's number (lua_host_start_bg()'s handle), and how the last background job ended.
 static uint32_t job_gen;
+// Read only by lua_host_bg_state() (cron's, card-only): with no card, GCC drops both (#1097).
 static uint32_t done_gen;
 static lua_bg_state_t done_state;
 static uint64_t idle_since_us;          // when the last job finished: core 1 is parked after
