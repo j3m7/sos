@@ -577,7 +577,9 @@ prints the tier's time (`boot checks: N ms`); `crypto` and `trng` give their own
 **Test commands** (`-DSOS_TEST_COMMANDS=ON`), for the board run: `health crypto-times` runs
 every known answer once and prints each one's time, the boot subset's total and the rest's;
 `health trng-diag` prints the TRNG table above. Both hold the main loop while they run (about
-200 ms and under half a second).
+200 ms and under half a second). `health trng-dump [<samples>]` prints raw samples in the seed's setup for
+SP 800-90B's tool on the host (#936; docs/development.md), a read at a time as a job; the
+samples are never used for a key.
 
 **Deviations from the plan in §10:**
 
