@@ -112,7 +112,7 @@ struct mail_sync {
     // it is written (scan); its record waits in `file` (ix_pend of them) and is appended to
     // .idx.new just before the next state save. After the sync's last save, the index pass marks
     // in rec_seen (free once the reconcile walk is over) each STORED record that .idx or .idx.new
-    // has one for, makes records for at most MAIL_SYNC_BACKFILL of the rest (newest first), and
+    // has one for, makes records for the rest for up to MAIL_SYNC_BACKFILL_MS (newest first), and
     // merges both files into a new .idx (stage.h); then .idx.new goes.
     mail_hdr_scan_t scan;
     bool ix_on;
@@ -126,6 +126,8 @@ struct mail_sync {
     uint32_t ix_last;                   // .idx's last UID read (they must increase)
     uint32_t ix_map_n, ix_map_cap;      // .idx.new's records by UID (mail_index_map_t, in list)
     uint32_t ix_left;                   // the backfill: records it may still make
+    uint32_t ix_fill_end;               // the backfill: when its time is up (MAIL_SYNC_BACKFILL_MS)
+    bool ix_fill_timed;                 // ix_fill_end is set (at the backfill's first step)
     uint32_t ix_cur;                    // the merge: .idx's next record
     uint32_t ix_out;                    // ...records written
     uint64_t ix_t0;
@@ -710,8 +712,8 @@ bool mail_sync_start(mail_sync_t *y, mail_session_t *s, const mail_sync_opts_t *
     y->list = (listed_t *)(void *)(y->room + cap * sizeof(mail_rec_t));
     y->file = y->room + cap * sizeof(mail_rec_t) + cap * sizeof(listed_t);
     y->file_cap = MAIL_STATE_HEADER + (size_t)MAIL_STATE_RECORD * cap;
-    if (!y->o.backfill)
-        y->o.backfill = MAIL_SYNC_BACKFILL;
+    if (!y->o.backfill_ms)
+        y->o.backfill_ms = MAIL_SYNC_BACKFILL_MS;
     // The index: its records wait in `file` between state saves (an account that keeps fewer than
     // 9 messages has room for none: its list reads the few files).
     size_t fit = y->file_cap / MAIL_INDEX_RECORD;
@@ -1791,7 +1793,8 @@ static void ix_step_new(mail_sync_t *y) {
     ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
     y->phase = PH_IX_FILL;
     y->ix_i = y->st.n;
-    y->ix_left = y->o.backfill;
+    y->ix_left = y->o.backfill ? y->o.backfill : UINT32_MAX;
+    y->ix_fill_timed = false;
 }
 
 // The backfill's waiting records, appended to .idx.new; each one mapped and marked for the merge.
@@ -1819,8 +1822,9 @@ static void ix_fill_flush(mail_sync_t *y) {
 static void ix_merge_begin(mail_sync_t *y);
 
 // The backfill: newest first, a STORED record with no index record has its file's header read
-// (one piece of ix.buf a step, as far as the scan needs) and its record made; at most
-// opts.backfill of them, none once the sync is stopped or past its time limit.
+// (one piece of ix.buf a step, as far as the scan needs) and its record made, until
+// MAIL_SYNC_BACKFILL_MS have passed (or opts.backfill records, a test's limit), the sync is
+// stopped, or it is past its time limit.
 static void ix_step_fill(mail_sync_t *y, uint32_t now_ms) {
     if (y->ix_fa_open) {                    // st.r[ix_i]'s file
         UINT got = 0;
@@ -1837,9 +1841,14 @@ static void ix_step_fill(mail_sync_t *y, uint32_t now_ms) {
     while (y->ix_i > 0 && y->ix_left > 0 &&
            (!(y->st.r[y->ix_i - 1].state & MAIL_REC_STORED) || ix_marked(y, y->ix_i - 1)))
         y->ix_i--;
-    // Past the time limit the backfill waits for the next sync (not late(): this folder's
-    // sync is complete, nothing of it was cut).
-    bool past = y->o.deadline && mail_sync_past(now_ms, y->o.deadline_ms);
+    // Past its own time (MAIL_SYNC_BACKFILL_MS) or the sync's time limit, the backfill waits for
+    // the next sync (not late(): this folder's sync is complete, nothing of it was cut).
+    if (!y->ix_fill_timed) {
+        y->ix_fill_timed = true;
+        y->ix_fill_end = now_ms + y->o.backfill_ms;
+    }
+    bool past = mail_sync_past(now_ms, y->ix_fill_end) ||
+                (y->o.deadline && mail_sync_past(now_ms, y->o.deadline_ms));
     if (y->ix_i == 0 || y->ix_left == 0 || y->stop || past) {
         ix_fill_flush(y);                   // kept in .idx.new for the next merge
         if (y->stop)

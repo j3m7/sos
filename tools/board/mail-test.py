@@ -581,8 +581,11 @@ def index_steps(ch, run):
     last = [l for l in log.splitlines() if f"mail: sync {ACCOUNT} INBOX" in l][-1:]
     want = (idx["INBOX.idx"][0] - 32) // 176
     m = re.search(r"index (\d+) \((\d+) made, (\d+) backfilled\)", last[0] if last else "")
+    # The backfill runs for up to a minute a folder (MAIL_SYNC_BACKFILL_MS, #962): all of them, or
+    # as many as that minute allowed (the sync's own time: the log line may be cut before its ms).
     run.check("INBOX.idx removed: the next sync backfills it",
-              m is not None and int(m.group(1)) == want and int(m.group(3)) == min(want, 100),
+              m is not None and int(m.group(1)) == want and
+              (int(m.group(3)) == want or (0 < int(m.group(3)) < want and took >= 60)),
               f"{took:.1f} s; {last[0].strip() if last else 'no log line'}")
     run.check("INBOX.idx back at its size", index_files(ch, run).get("INBOX.idx", (0,))[0] ==
               idx["INBOX.idx"][0])

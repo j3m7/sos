@@ -32,7 +32,9 @@ static fsck_disk_t *disk;
 static mail_sync_t *y;
 static unsigned cap = 500;
 static uint32_t size_cap, bytes_cap;
-static unsigned backfill;                               // opts.backfill (0: the default)
+static unsigned backfill;                               // opts.backfill (0: no count limit)
+static uint32_t backfill_ms;                            // opts.backfill_ms (0: the default)
+static uint32_t step_ms;                                // sync_once: the clock moves this a step
 static int stop_at_step = -1;                           // mail_sync_stop() after that step
 static int last_steps;                                  // steps the last sync took
 static int save_now_at_step = -1;   // Ctrl-C as mail_cmd does it: mail_sync_save_now() then end
@@ -101,6 +103,7 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
         .cap = cap, .size_cap = size_cap, .bytes_cap = bytes_cap,
         .clock_us = with_clock ? tick_clock : NULL,
         .card_gen = with_gen ? fake_gen : NULL, .gen = gen_begun, .backfill = backfill,
+        .backfill_ms = backfill_ms,
     };
     CHECK(mail_sync_start(y, &sess, &o));
     mail_sync_result_t r = MAIL_SYNC_RUNNING;
@@ -110,6 +113,7 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
     for (int i = 0; i < 100000 && r == MAIL_SYNC_RUNNING; i++) {
         unsigned before = mail_sync_stats(y)->downloaded;
         r = mail_sync_step(y, now);
+        now += step_ms;
         if (stub_holders > most_holders)
             most_holders = stub_holders;
         if (mail_sync_stats(y)->downloaded - before > most_per_step)
@@ -198,6 +202,7 @@ static void fresh_card(void) {
     cap = 500;
     size_cap = bytes_cap = 0;
     backfill = 0;
+    backfill_ms = step_ms = 0;
     stop_at_step = save_now_at_step = gen_at_step = -1;
 }
 
@@ -1598,7 +1603,7 @@ TEST(the_index_through_many_saves) {
 }
 
 // Stored messages without a record (adopted files, an index lost) get one from the backfill, at
-// most opts.backfill a sync, newest first.
+// most opts.backfill a sync (a test's count limit), newest first.
 TEST(the_backfill_completes_the_index) {
     fresh_card();
     add_n(1, 7);
@@ -1806,6 +1811,48 @@ TEST(the_time_limit_holds_the_backfill) {
     CHECK_EQ(mail_sync_stats(y)->index_backfilled, 5);
 }
 
+// #962: the backfill runs for MAIL_SYNC_BACKFILL_MS per folder and sync, not for a count: as
+// many as fit, newest first; the rest wait for the next sync, which goes on from there. With no
+// time limit and no count limit, a full fake server's 128 are all made in one sync.
+TEST(the_backfill_runs_for_its_time) {
+    fresh_card();
+    add_n(1, 40);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(f_unlink(IDX) == FR_OK);
+    // 100 ms a step and a 1 s budget: a few messages a sync, each one a few steps.
+    step_ms = 100;
+    backfill_ms = 1000;
+    unsigned total = 0, syncs = 0;
+    while (syncs < 40) {
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        syncs++;
+        const mail_sync_stats_t *st = mail_sync_stats(y);
+        CHECK(!st->late && !st->stopped);
+        unsigned got = st->index_backfilled;
+        CHECK(got > 0);
+        CHECK(got <= 10);                               // 10 steps: at most one message a step
+        total += got;
+        CHECK(index_is_complete(total < 40 ? (int)total : -1));
+        if (total >= 40)
+            break;
+    }
+    CHECK_EQ(total, 40u);
+    CHECK(syncs > 4);
+    // One more sync: nothing to backfill, the index stays.
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 0);
+    CHECK(index_is_complete(-1));
+    // The default (a minute) at 10 ms a step makes all 128 in one sync, with no count limit.
+    step_ms = 10;
+    backfill_ms = 0;
+    add_n(41, FAKE_IMAP_MSGS_MAX - 40);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(f_unlink(IDX) == FR_OK);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, FAKE_IMAP_MSGS_MAX);
+    CHECK(index_is_complete(-1));
+}
+
 // --- the index through power cuts and the real Ctrl-C (#1098 review) -----------------------------
 
 // A scenario on a fresh card, ready for the sync under test.
@@ -1990,6 +2037,7 @@ int main(void) {
     RUN(the_time_limit_leaves_a_sync_with_nothing_to_fetch_alone);
     RUN(past_compares_across_the_wrap);
     RUN(the_time_limit_holds_the_backfill);
+    RUN(the_backfill_runs_for_its_time);
     RUN(the_index_follows_the_folder);
     RUN(the_index_through_many_saves);
     RUN(the_backfill_completes_the_index);
