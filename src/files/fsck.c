@@ -21,10 +21,12 @@
 #include "files/fsck_repair.h"
 
 #include "files/fsck_exfat.h"
+#include "files/namehash.h"
 
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define SECTOR            512u
@@ -33,7 +35,6 @@
 #define FAT_PER_SEC       (SECTOR / 4u)
 #define MAX_FAT12         4085u         // ff.c: more clusters than this is FAT16
 #define MAX_FAT16         65525u        // ff.c: more clusters than this is FAT32
-#define BLOOM_BITS        4096u
 #define NAME_UNITS        256u          // FF_MAX_LFN + 1: a long name and its terminator
 #define PATH_LEN          256u
 #define NO_LBA            UINT64_MAX
@@ -42,6 +43,35 @@
 #define EXFAT_LAST        0xFFFFFFFFu   // what FatFs writes, and requires at the bitmap's end
 #define DIR_ENTRIES_MAX_EX (0x10000000u / DIRENT) // ff.c's MAX_DIR_EX (256 MB) in entries
 #define BITMAP_PER_SEC    (SECTOR * 8u) // clusters an allocation bitmap sector covers
+
+// The repeated-name check (#999; docs/design/sd-check.md §5, "Repeated names"), per directory
+// in pass 1: each name's namehash() (32 bits), one range of hashes at a time. A name whose bit
+// in the bitmap is already set is a candidate; the next read of the directory counts how many
+// names have each candidate's hash, and a hash counted twice is confirmed by comparing the
+// names. tests/CMakeLists.txt builds test_fsck again with tiny sizes (FSCK_DUP_SMALL), so that its
+// small directories take many ranges.
+#ifdef FSCK_DUP_SMALL
+#define DUP_BITS_LOG2     6u
+#define DUP_LIST          8u
+#define DUP_RANGE_NAMES   16u
+#define DUP_KEYS          4u
+#else
+#define DUP_BITS_LOG2     16u           // the bitmap: 65,536 bits, 8 KB
+#define DUP_LIST          512u          // candidates: half for the range being built, half for
+                                        //   the one being counted (2 KB, and a count each)
+#define DUP_RANGE_NAMES   5000u         // names a range is sized for once the scan has counted
+                                        // them: about 190 candidates in the bitmap, under DUP_HALF
+#define DUP_KEYS          32u           // a hash's first names that can be the compared one
+#endif
+#define DUP_BITS          (1u << DUP_BITS_LOG2)
+#define DUP_HALF          (DUP_LIST / 2)
+// The check's reads of a directory beyond the scan stop at DUP_WORK_MULT times its size (+16):
+// a directory of n names takes about n / DUP_RANGE_NAMES + 2 reads, so 16 covers about 65,000
+// names (more than twice the largest maildir seen, 24,000) while a damaged or crafted directory
+// (names made to share hashes) costs at most 16 reads of itself; past it the directory is
+// noted as not checked for repeats.
+#define DUP_WORK_MULT     16u
+#define DUP_SPACE         0x100000000ull // the hash space, [0, 2^32)
 
 // FAT boot sector (to name a refused one), MBR and GPT offsets (the names of ff.c's).
 #define BPB_BytsPerSec    11
@@ -83,7 +113,7 @@ enum {
 // The directory walk's states.
 enum {
     WK_ROOT, WK_END,
-    WK_XSCAN, WK_XRESCAN, WK_XENTRY, WK_XCHAIN, WK_XPOP,
+    WK_XSCAN, WK_XSWEEP, WK_XNAMES, WK_XENTRY, WK_XCHAIN, WK_XPOP,
 };
 
 // How a chain ended (CH_RUN: not yet).
@@ -169,13 +199,23 @@ struct fsck {
     frame_t stack[FSCK_DEPTH_MAX];
     uint32_t depth;
     chain_t ch;
-    uint16_t lfn[NAME_UNITS];   // the scan's long name, then the entry's key (upcased)
-    uint8_t bloom[BLOOM_BITS / 8];
-    dirpos_t rpos;
-    uint64_t rescan_max;        // sectors rescans may read in this directory
-    uint64_t rescan_used;       // sectors they read before the one running
-    uint64_t rescan_from;       // f->reads when the one running started
-    bool dup_off;
+    uint16_t lfn[NAME_UNITS];   // the scan's long name, then the compared name (upcased)
+
+    // The repeated-name check of the top directory (pass 1, DUP_*).
+    uint8_t dup_bits[DUP_BITS / 8];
+    uint32_t dup_list[DUP_LIST];    // [0, dup_old): the counted range's candidates, sorted;
+    uint8_t dup_cnt[DUP_LIST];      //   then dup_new of the range being built; names per hash
+    uint16_t dup_old, dup_new;
+    uint64_t dup_lo, dup_hi;        // the range being built: hashes in [lo, hi)
+    uint64_t dup_plo, dup_phi;      // the range being counted
+    uint64_t dup_width;             // later ranges' width, from the scan's count
+    uint32_t dup_names;             // names the scan counted
+    uint16_t dup_conf, dup_ci;      // hashes counted twice (dup_list[0, conf)) and the one
+    uint32_t dup_occ, dup_key;      //   being compared: its names seen, the compared one's
+    uint32_t dup_matched;           //   number, the names (< DUP_KEYS) found to repeat one
+    uint64_t dup_max, dup_used;     // reads the check may take beyond the scan, and took
+    uint64_t dup_from;              // f->reads when the running read of the directory began
+    bool dup_off;                   // stopped (DUP_WORK_MULT): the directory is noted
     char path[PATH_LEN];
     char frag_path[PATH_LEN];   // the most fragmented file (#694)
     uint16_t path_len;
@@ -201,10 +241,7 @@ struct fsck {
     bool x_cross_lines;             // an entry was named as cross-linked
     uint64_t x_len;                 // the length of the set being followed
     uint32_t x_clus, x_sec, x_k;    // the bitmap's or up-case table's cluster, sector, sector
-    uint16_t key_len;               // the rescan: the name looked for (in lfn[]), its length
-    uint16_t m_at;                  //   units matched in the set being read
-    uint8_t m_left, m_pos;          //   that set's secondaries still to come, and read
-    bool m_ok;                      //   it still matches
+    uint16_t key_len;               // the compared name's length (in lfn[])
 };
 
 // --- small helpers --------------------------------------------------------------------------
@@ -766,28 +803,6 @@ static void path_cut(fsck_t *f, uint16_t len) {
     f->path[len] = 0;
 }
 
-// Add a key to the Bloom filter (three bits of its FNV-1a hash); true if all were set already.
-static bool bloom_add(fsck_t *f, uint8_t domain, const uint16_t *k, const uint8_t *sk) {
-    uint32_t h = 2166136261u ^ domain;
-    if (k) {
-        for (uint32_t i = 0; i < NAME_UNITS && k[i]; i++) {
-            h = (h ^ (k[i] & 0xFF)) * 16777619u;
-            h = (h ^ (k[i] >> 8)) * 16777619u;
-        }
-    } else {
-        for (int i = 0; i < 11; i++)
-            h = (h ^ sk[i]) * 16777619u;
-    }
-    bool all = true;
-    uint32_t bits[3] = {h % BLOOM_BITS, (h >> 12) % BLOOM_BITS, (h >> 20 ^ h << 4) % BLOOM_BITS};
-    for (int i = 0; i < 3; i++) {
-        uint8_t m = (uint8_t)(1u << (bits[i] & 7));
-        all = all && (f->bloom[bits[i] >> 3] & m);
-        f->bloom[bits[i] >> 3] |= m;
-    }
-    return all;
-}
-
 // Entry p->ord of the directory whose readable chain is `nclus` clusters, into `buf` (which
 // holds sector *buf_lba). R_END past the chain or the entries FatFs reads (f->dir_max). A
 // chain that goes on past those isn't walked whole: nothing it might hold is freed.
@@ -951,16 +966,197 @@ static void xdir_open(fsck_t *f, uint32_t index) {
     }
 }
 
+// --- repeated names (#999) ------------------------------------------------------------------
+//
+// Per directory, in pass 1. The scan hashes each name (namehash(), after f->upcase, as FatFs's
+// dir_find() compares them) and builds the first range of hashes: a name whose bit in dup_bits
+// is already set is a candidate. When a range's candidates fill DUP_HALF, its end halves and
+// those past it wait for a later range. Each later read of the directory (a sweep) builds the
+// next range, sized from the scan's count, and counts how many names have each of the last
+// range's candidates' hashes. A hash counted twice is then confirmed by reading the directory
+// once more, comparing those names (a hash alone is never reported: about one pair of different
+// names shares one in 100,000). The reads beyond the scan stop at dup_max (DUP_WORK_MULT).
+
+static void dup_begin(fsck_t *f, const frame_t *fr) {
+    memset(f->dup_bits, 0, sizeof(f->dup_bits));
+    f->dup_old = f->dup_new = 0;
+    f->dup_lo = 0;
+    f->dup_hi = DUP_SPACE;
+    f->dup_plo = f->dup_phi = 0;
+    f->dup_width = DUP_SPACE;
+    f->dup_names = 0;
+    f->dup_conf = f->dup_ci = 0;
+    f->dup_max = DUP_WORK_MULT * (uint64_t)fr->nclus * f->csize + 16;
+    f->dup_used = 0;
+    f->dup_off = false;
+}
+
+// The hash of the set's name, if the check takes it: whole names, in sets FatFs can read their
+// name from.
+static bool dup_hash(const fsck_t *f, const fsck_exfat_set_t *s, uint32_t *h) {
+    if (f->dup_off || s->kind != FSCK_EXFAT_FILE || !s->name_have || s->name_have != s->name_len
+            || (s->problems & (FSCK_EXFAT_S_SHORT | FSCK_EXFAT_S_NO_STREAM | FSCK_EXFAT_S_NOT_NAME
+                               | FSCK_EXFAT_S_NAME_ENTRIES)))
+        return false;
+    uint32_t v = NAMEHASH_INIT;
+    for (uint32_t i = 0; i < s->name_len; i++)
+        v = namehash_step(v, (uint16_t)f->upcase(s->name[i]));
+    *h = v;
+    return true;
+}
+
+static int dup_cmp(const void *a, const void *b) {
+    uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+    return (x > y) - (x < y);
+}
+
+// Sort `n` hashes and drop repeats; the count left.
+static uint16_t dup_sort(uint32_t *v, uint16_t n) {
+    if (n < 2)
+        return n;
+    qsort(v, n, sizeof(*v), dup_cmp);
+    uint16_t k = 1;
+    for (uint16_t i = 1; i < n; i++)
+        if (v[i] != v[k - 1])
+            v[k++] = v[i];
+    return k;
+}
+
+// The range being built has DUP_HALF candidates: keep each hash once, then halve the range
+// until at most half of DUP_HALF are left (a range of one hash keeps at most one).
+static void dup_shrink(fsck_t *f) {
+    uint32_t *v = f->dup_list + f->dup_old;
+    f->dup_new = dup_sort(v, f->dup_new);
+    while (f->dup_new > DUP_HALF / 2) {
+        f->dup_hi = f->dup_lo + (f->dup_hi - f->dup_lo) / 2;
+        while (f->dup_new && v[f->dup_new - 1] >= f->dup_hi)
+            f->dup_new--;
+    }
+}
+
+// One name's hash `h`, in the scan or a sweep: counted if it is one of the counted range's
+// candidates, and put in the range being built.
+static void dup_add(fsck_t *f, uint32_t h) {
+    if (f->dup_old && h >= f->dup_plo && h < f->dup_phi) {
+        const uint32_t *hit = bsearch(&h, f->dup_list, f->dup_old, sizeof(h), dup_cmp);
+        if (hit && f->dup_cnt[hit - f->dup_list] < UINT8_MAX)
+            f->dup_cnt[hit - f->dup_list]++;
+    }
+    if (h < f->dup_lo || h >= f->dup_hi)
+        return;
+    uint32_t i = (h * 2654435761u) >> (32 - DUP_BITS_LOG2);    // Knuth's: every bit of h counts
+    uint8_t m = (uint8_t)(1u << (i & 7));
+    if (!(f->dup_bits[i >> 3] & m)) {
+        f->dup_bits[i >> 3] |= m;
+        return;
+    }
+    if (f->dup_new == DUP_HALF)
+        dup_shrink(f);
+    if (h < f->dup_hi)
+        f->dup_list[f->dup_old + f->dup_new++] = h;
+}
+
+// The check stops for this directory: noted, with `why`, and counted in the summary.
+static void dup_stop(fsck_t *f, const char *why) {
+    f->dup_off = true;
+    f->res.dup_unchecked++;
+    path_cut(f, top(f)->path_len);
+    emit(f, true, "%s: repeated names not checked (%s)", path(f), why);
+}
+
+// dup_stop() at the work cap (dup_max).
+static void dup_stop_cap(fsck_t *f) {
+    char why[64];                       // 24 + up to 20 digits + 8 + NUL
+    snprintf(why, sizeof(why), "the check stopped after %" PRIu64 " sectors", f->dup_used);
+    dup_stop(f, why);
+}
+
+// WK_XNAMES: a name whose hash is the one being compared (dup_list[dup_ci]). The dup_key-th
+// such name is the compared one; a later one equal to it repeats it, and is reported (once: one
+// found to repeat isn't compared again, nor taken as the compared one).
+static void dup_name(fsck_t *f, const fsck_exfat_set_t *s) {
+    uint32_t occ = f->dup_occ++;
+    if (occ == f->dup_key) {
+        for (uint32_t i = 0; i < s->name_len; i++)
+            f->lfn[i] = (uint16_t)f->upcase(s->name[i]);
+        f->lfn[s->name_len] = 0;
+        f->key_len = s->name_len;
+        return;
+    }
+    if (occ < f->dup_key || (occ < DUP_KEYS && (f->dup_matched >> occ & 1)))
+        return;
+    if (s->name_len != f->key_len)
+        return;
+    for (uint32_t i = 0; i < s->name_len; i++)
+        if ((uint16_t)f->upcase(s->name[i]) != f->lfn[i])
+            return;
+    if (occ < DUP_KEYS)
+        f->dup_matched |= 1u << occ;
+    xpath_add(f, s);
+    emit(f, false, "%s: name repeated in the directory", path(f));
+    path_cut(f, top(f)->path_len);
+}
+
+// A read of the directory for the check (the scan, a sweep or a comparison, f->wk) is over:
+// the next one's walk state, or WK_XENTRY when the check is done with the directory.
+static uint8_t dup_after_read(fsck_t *f) {
+    if (f->dup_off)
+        return WK_XENTRY;
+    if (f->wk == WK_XNAMES) {
+        // The next name of this hash that may repeat a later one is compared next.
+        uint32_t end = f->dup_occ < DUP_KEYS ? f->dup_occ : DUP_KEYS;
+        for (uint32_t k = f->dup_key + 1; k + 1 < f->dup_occ && k < end; k++)
+            if (!(f->dup_matched >> k & 1)) {
+                f->dup_key = k;
+                f->dup_occ = 0;
+                return WK_XNAMES;
+            }
+        // Names past the first DUP_KEYS were compared with those, but not with each other: with
+        // DUP_KEYS + 1 that leaves no pair, with more it does.
+        if (f->dup_occ > DUP_KEYS + 1) {
+            char why[48];
+            snprintf(why, sizeof(why), "more than %u names share one hash", DUP_KEYS + 1);
+            dup_stop(f, why);
+            return WK_XENTRY;
+        }
+        f->dup_ci++;
+    } else {
+        // The counted range's hashes that two or more names have, to dup_list[0, dup_conf).
+        uint16_t c = 0;
+        for (uint16_t i = 0; i < f->dup_old; i++)
+            if (f->dup_cnt[i] >= 2)
+                f->dup_list[c++] = f->dup_list[i];
+        f->dup_conf = c;
+        f->dup_ci = 0;
+        if (f->wk == WK_XSCAN && f->dup_names > DUP_RANGE_NAMES)
+            f->dup_width = DUP_SPACE * DUP_RANGE_NAMES / f->dup_names;
+    }
+    if (f->dup_ci < f->dup_conf) {
+        f->dup_key = f->dup_occ = f->dup_matched = 0;
+        return WK_XNAMES;
+    }
+    // The range built becomes the counted one, and the next is built.
+    memmove(f->dup_list, f->dup_list + f->dup_old, f->dup_new * sizeof(f->dup_list[0]));
+    f->dup_old = dup_sort(f->dup_list, f->dup_new);
+    f->dup_new = 0;
+    memset(f->dup_cnt, 0, sizeof(f->dup_cnt));
+    f->dup_plo = f->dup_lo;
+    f->dup_phi = f->dup_hi;
+    f->dup_lo = f->dup_hi;
+    f->dup_hi = DUP_SPACE - f->dup_lo > f->dup_width ? f->dup_lo + f->dup_width : DUP_SPACE;
+    memset(f->dup_bits, 0, sizeof(f->dup_bits));
+    if (!f->dup_old && f->dup_lo >= DUP_SPACE)
+        return WK_XENTRY;
+    return WK_XSWEEP;
+}
+
 static void xstart_dir(fsck_t *f) {
     frame_t *fr = top(f);
     fr->pos = (dirpos_t){fr->start, 0, 0};
     fr->flags &= (uint16_t)~FR_ENDED;
     xdir_open(f, 0);
     if (f->pass == 1) {
-        memset(f->bloom, 0, sizeof(f->bloom));
-        f->rescan_max = 4 * (uint64_t)fr->nclus * f->csize + 16;
-        f->rescan_used = 0;
-        f->dup_off = false;
+        dup_begin(f, fr);
         f->wk = WK_XSCAN;
     } else {
         f->wk = WK_XENTRY;
@@ -1005,8 +1201,8 @@ static void xemit_dir(fsck_t *f) {
     }
 }
 
-// Pass 1's scan: the set just read. True when a rescan for its name is to run first.
-static bool xscan_set(fsck_t *f) {
+// Pass 1's scan: the set just read.
+static void xscan_set(fsck_t *f) {
     const fsck_exfat_set_t *s = &f->xd.set;
     uint32_t p = s->problems;
     if (s->kind == FSCK_EXFAT_FILE) {
@@ -1033,81 +1229,12 @@ static bool xscan_set(fsck_t *f) {
         fsck_exfat_set_text(s, bits & (~bits + 1), text, sizeof(text));
         emit(f, false, "%s: %s", path(f), text);
     }
-    // Repeated names: only whole names, in sets FatFs can read their name from.
-    if (named && !f->dup_off && s->name_have == s->name_len
-            && !(p & (FSCK_EXFAT_S_SHORT | FSCK_EXFAT_S_NO_STREAM | FSCK_EXFAT_S_NOT_NAME
-                      | FSCK_EXFAT_S_NAME_ENTRIES))) {
-        for (uint32_t i = 0; i < s->name_len; i++)
-            f->lfn[i] = (uint16_t)f->upcase(s->name[i]);
-        f->lfn[s->name_len] = 0;
-        f->key_len = s->name_len;
-        if (bloom_add(f, 3, f->lfn, NULL)) {    // maybe seen before: confirm by a rescan
-            f->rpos = (dirpos_t){top(f)->start, 0, 0};
-            f->rescan_from = f->reads;
-            f->m_left = 0;
-            f->wk = WK_XRESCAN;
-            return true;
-        }
+    uint32_t h;
+    if (dup_hash(f, s, &h)) {
+        f->dup_names++;
+        dup_add(f, h);
     }
     path_cut(f, top(f)->path_len);
-    return false;
-}
-
-// One more entry for the rescan; true when it ends a set whose name is the one looked for.
-static bool xmatch(fsck_t *f, const uint8_t *e) {
-    uint8_t t = e[0];
-    if (f->m_left && (t & 0xC0) == 0xC0) {      // a secondary of the set being read
-        f->m_left--;
-        if (!f->m_pos++) {
-            f->m_ok = t == 0xC0 && e[3] == f->key_len;   // the stream entry's name length
-        } else if (f->m_ok && t == 0xC1) {
-            for (uint32_t i = 0; i < 15 && f->m_at < f->key_len; i++, f->m_at++)
-                if ((uint16_t)f->upcase(le16(e + 2 + 2 * i)) != f->lfn[f->m_at]) {
-                    f->m_ok = false;
-                    break;
-                }
-        } else {
-            f->m_ok = false;
-        }
-        return !f->m_left && f->m_ok && f->m_at == f->key_len;
-    }
-    f->m_left = 0;
-    if (t == 0x85 && e[1] >= 2) {               // a File entry: a set starts
-        f->m_left = e[1];
-        f->m_pos = 0;
-        f->m_at = 0;
-        f->m_ok = false;
-    }
-    return false;
-}
-
-// The directory from its start up to the scan's set, looking for the set's name.
-static int wk_xrescan(fsck_t *f) {
-    frame_t *fr = top(f);
-    while (f->rpos.ord < f->xd.set.index) {
-        const uint8_t *e;
-        int r = xdir_get(f, fr, &f->rpos, f->aux, &f->aux_lba, &e);
-        if (r == R_END)
-            break;
-        if (r != R_OK)
-            return r;
-        // Counted in reads, not calls, so the limit falls in the same place whatever the budget.
-        if (f->rescan_used + (f->reads - f->rescan_from) > f->rescan_max) {
-            f->dup_off = true;
-            path_cut(f, fr->path_len);
-            emit(f, true, "%s: too many names to check them all for repeats", path(f));
-            break;
-        }
-        if (xmatch(f, e)) {
-            emit(f, false, "%s: name repeated in the directory", path(f));
-            break;
-        }
-        f->rpos.ord++;
-    }
-    f->rescan_used += f->reads - f->rescan_from;
-    path_cut(f, fr->path_len);
-    f->wk = WK_XSCAN;
-    return R_OK;
 }
 
 // The top directory's next entry through the reader (or its end): the reader's answer, or 0
@@ -1133,14 +1260,28 @@ static uint32_t xfeed(fsck_t *f, int *r) {
     return a;
 }
 
+// The top directory from its start again, for the walk state `wk`.
+static void xrestart(fsck_t *f, uint8_t wk) {
+    top(f)->pos = (dirpos_t){top(f)->start, 0, 0};
+    top(f)->flags &= (uint16_t)~FR_ENDED;
+    xdir_open(f, 0);
+    f->dup_from = f->reads;
+    f->wk = wk;
+}
+
+// The repeated-name check's next read of the directory, or (none left) its entries.
+static void dup_next(fsck_t *f) {
+    uint8_t wk = dup_after_read(f);
+    if (wk == WK_XSWEEP || wk == WK_XNAMES)
+        f->res.dup_rereads++;
+    xrestart(f, wk == WK_XSWEEP || wk == WK_XNAMES ? wk : WK_XENTRY);
+}
+
 // Pass 1: every entry of the directory, for its problems.
 static int wk_xscan(fsck_t *f) {
     for (;;) {
-        if (top(f)->flags & FR_ENDED) {          // then its entries, from the start again
-            top(f)->pos = (dirpos_t){top(f)->start, 0, 0};
-            top(f)->flags &= (uint16_t)~FR_ENDED;
-            xdir_open(f, 0);
-            f->wk = WK_XENTRY;
+        if (top(f)->flags & FR_ENDED) {          // then the repeats, then its entries
+            dup_next(f);
             return R_OK;
         }
         int r;
@@ -1149,8 +1290,39 @@ static int wk_xscan(fsck_t *f) {
             return r;
         if (a & FSCK_EXFAT_DIR)
             xemit_dir(f);
-        if ((a & FSCK_EXFAT_SET) && xscan_set(f))
+        if (a & FSCK_EXFAT_SET)
+            xscan_set(f);
+    }
+}
+
+// Pass 1, after the scan: one more read of the directory for the repeated-name check, building
+// the next range of hashes and counting the last one's candidates (WK_XSWEEP) or comparing the
+// names of a hash counted twice (WK_XNAMES).
+static int wk_xdup(fsck_t *f) {
+    for (;;) {
+        if (top(f)->flags & FR_ENDED) {
+            f->dup_used += f->reads - f->dup_from;
+            dup_next(f);
             return R_OK;
+        }
+        // Counted in reads, not calls, so the limit falls in the same place whatever the budget.
+        if (f->dup_used + (f->reads - f->dup_from) > f->dup_max) {
+            f->dup_used += f->reads - f->dup_from;
+            dup_stop_cap(f);
+            xrestart(f, WK_XENTRY);
+            return R_OK;
+        }
+        int r;
+        uint32_t a = xfeed(f, &r);
+        if (r != R_OK)
+            return r;
+        uint32_t h;
+        if ((a & FSCK_EXFAT_SET) && dup_hash(f, &f->xd.set, &h)) {
+            if (f->wk == WK_XSWEEP)
+                dup_add(f, h);
+            else if (h == f->dup_list[f->dup_ci])
+                dup_name(f, &f->xd.set);
+        }
     }
 }
 
@@ -1377,8 +1549,9 @@ static int walk(fsck_t *f) {
         case WK_XSCAN:
             r = wk_xscan(f);
             break;
-        case WK_XRESCAN:
-            r = wk_xrescan(f);
+        case WK_XSWEEP:
+        case WK_XNAMES:
+            r = wk_xdup(f);
             break;
         case WK_XENTRY:
             r = wk_xentry(f);
@@ -1642,7 +1815,8 @@ static void st_finish(fsck_t *f) {
         n = (size_t)snprintf(res->summary, sizeof(res->summary), "%" PRIu32 " %s", res->problems,
                              plural(res->problems, "problem", "problems"));
     else
-        n = (size_t)snprintf(res->summary, sizeof(res->summary), "no problems");
+        n = (size_t)snprintf(res->summary, sizeof(res->summary), "%s",
+                             res->dup_unchecked ? "no problems found" : "no problems");
     if (res->problems && n < sizeof(res->summary)) {
         char size[40];
         fmt_size(size, sizeof(size), (uint64_t)res->lost_clusters * f->cbytes);
@@ -1650,7 +1824,13 @@ static void st_finish(fsck_t *f) {
                               "; %s lost, %" PRIu32 " cross-linked", size, res->cross_linked);
     }
     if (res->dirty && n < sizeof(res->summary))
-        snprintf(res->summary + n, sizeof(res->summary) - n, "; volume flagged dirty");
+        n += (size_t)snprintf(res->summary + n, sizeof(res->summary) - n,
+                              "; volume flagged dirty");
+    // Never a bare "no problems" when a directory's repeats weren't all checked (#999).
+    if (res->dup_unchecked && n < sizeof(res->summary))
+        snprintf(res->summary + n, sizeof(res->summary) - n,
+                 "; %" PRIu32 " %s not checked for repeated names", res->dup_unchecked,
+                 plural(res->dup_unchecked, "directory", "directories"));
     f->state = ST_DONE;
 }
 
