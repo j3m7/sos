@@ -1047,6 +1047,17 @@ fails here fails locally too. Its jobs, side by side:
   cmake --build build-fortify && ctest --test-dir build-fortify -j8
   ```
 
+  The same job then builds every libFuzzer program (`fuzz_<target>`, what `just fuzz` runs)
+  with clang and `-DSOS_FUZZ=ON`, without running them (#1109): those link their own copies of
+  some libraries, so one can stop linking while its replay still passes. clang's warnings there
+  are listed in a group, not fatal. Locally:
+
+  ```sh
+  tools/build-dir.sh build-fuzz
+  CC=clang cmake -G Ninja -S tests -B build-fuzz -DSOS_FUZZ=ON
+  cmake --build build-fuzz --target $(grep -oP '^\s*sos_fuzz\(\K[a-z0-9_]+' tests/CMakeLists.txt | sed 's/^/fuzz_/')
+  ```
+
   Under glibc's own malloc, `malloc_usable_size()` (what `heaptag.c` counts) is a little more
   than the size asked for (4104 for 4096), where ASan gives the size exactly: a test that
   checks a tag's bytes asks the allocator what a block counts as (`test_tar.c`, `hash_block()`).
