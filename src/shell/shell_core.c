@@ -23,7 +23,9 @@
 #include "core/log.h"
 #include "files/bigjob.h"
 #include "files/fsops.h"
+#if SOS_HAVE_FILES
 #include "files/glob_fs.h"
+#endif
 #include "shell/globexp.h"
 
 // --- pipelines: `<command> | grep x | more` (pipe.h) --------------------------------------------
@@ -39,11 +41,13 @@ static unsigned cmd_flags(shell_t *sh, const char *name);
 
 // --- globbing: `cat *.log` (docs/design/globbing.md) -------------------------------------------
 
+#if SOS_HAVE_FILES
 static unsigned glob_what(void *ctx, const char *name, bool after_pipe) {
     if (after_pipe && pipe_is_stage(name))
         return GLOBEXP_STAGE;
     return cmd_flags(ctx, name);
 }
+#endif
 
 // The split line's patterns expanded (§4.3), before the file-form rewrite: `grep x *.log` must
 // reach it as `grep x a.log b.log`. NULL, or why the line can't run ("" when that was said
@@ -52,6 +56,10 @@ static unsigned glob_what(void *ctx, const char *name, bool after_pipe) {
 // nothing and allocates nothing.
 static const char *line_expand(shell_t *sh, words_t *w, int *argc, void **block) {
     *block = NULL;
+#if !SOS_HAVE_FILES
+    (void)sh, (void)w, (void)argc;      // no card: no names to match, a pattern stays as typed
+    return NULL;
+#else
     unsigned char role[SHELL_WORDS_MAX];    // a split line has SHELL_WORDS_MAX words at most
     globexp_roles(w, glob_what, sh, role);
     if (!globexp_any(w, role))
@@ -65,6 +73,7 @@ static const char *line_expand(shell_t *sh, words_t *w, int *argc, void **block)
     for (*argc = 0; !why && *argc < w->n && w->v[*argc];)
         ++*argc;
     return why;
+#endif
 }
 
 // argv[i]'s kind as typed: found by its pointer among the starting line's words (expanded words
@@ -1104,7 +1113,11 @@ static void capture_unask(shell_t *sh) {
 
 void shell_words_alias(words_t *w) {
     for (int i = 0; i < w->n; i++)
+#if SOS_HAVE_FILES
         if ((i == 0 || word_kind(w, i - 1) == WORD_PIPE) && word_kind(w, i) == WORD_PLAIN
+#else // no `more` command with no card: only the pager after a pipe (`less x` is unknown)
+        if (i > 0 && word_kind(w, i - 1) == WORD_PIPE && word_kind(w, i) == WORD_PLAIN
+#endif
                 && w->v[i] && !strcmp(w->v[i], "less"))
             memcpy(w->v[i], "more", 4);         // the same length: the word's own bytes
 }
@@ -3619,7 +3632,11 @@ static bool tab_source(shell_t *sh, complete_at_t *at, size_t *n, complete_fn fn
     const shell_cmd_t *const *tables = shell_command_tables(sh);
     if (!tables)
         return false;
+#if SOS_HAVE_FILES
     complete_src_t src = {tables, sh->io->admin, shell_list_dir, sh};
+#else
+    complete_src_t src = {tables, sh->io->admin, NULL, sh};     // no card: no paths to offer
+#endif
     *n = complete_words(&src, sh->le.text, sh->le.cursor, at, fn, arg, partial);
     return true;
 }

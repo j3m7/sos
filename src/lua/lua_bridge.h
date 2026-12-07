@@ -23,6 +23,9 @@
 #include "core/config.h"
 
 #define LUA_PATH_MAX   256
+// What core 0 answers every file request with on a board with no card (SOS_HAVE_FILES 0): the
+// file functions stay, and fail as they do with the card taken out (lua_host.c, serve_file()).
+#define LUA_NO_CARD    "no card on this board"
 #define LUA_REQ_DATA   4096         // payload per request (file data, directory entries)
 #define LUA_OUT_SIZE   2048         // output ring buffer
 #define LUA_LINE_MAX   256          // one line at the interactive prompt (SHELL_LINE_MAX)

@@ -15,31 +15,35 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "ff.h"
-
 #include "core/heaptag.h"
 #include "edit/fsterm.h"
 #include "edit/pager.h"
+#include "shell/keys.h"
+#if SOS_HAVE_FILES                  // `more <file>`: with no card, only the texts in RAM
+#include "ff.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
-#include "shell/keys.h"
+#endif
 
 #define PATH_LEN 256
 
 typedef struct {
     pager_t pg;
     fsterm_t term;
+#if SOS_HAVE_FILES
     FIL file;
     bool file_open;                 // reading the card: files_hold() until it's closed
+    files_hold_t hold;              // the files hold (files.h), given back at the end
+#endif
     char *text;                     // or a copy of a text in RAM (ours to free)
     bool quit;
     bool live;                      // the command under the pager still runs: the text is the
                                     // shell's capture until shell_pipe_feed() hands it over
     bool stop;                      // Ctrl-C: end that command, keep the text
-    files_hold_t hold;              // the files hold (files.h), given back at the end
 } view_t;
 
+#if SOS_HAVE_FILES
 static size_t read_file(void *ctx, size_t off, char *buf, size_t n) {
     view_t *v = ctx;
     UINT got = 0;
@@ -47,6 +51,7 @@ static size_t read_file(void *ctx, size_t off, char *buf, size_t n) {
         return 0;
     return got;
 }
+#endif
 
 static void view_key(shell_t *sh, int key, void *arg) {
     view_t *v = arg;
@@ -82,10 +87,12 @@ static void view_key(shell_t *sh, int key, void *arg) {
 
 // The free part of leaving.
 static void view_free(view_t *v) {
+#if SOS_HAVE_FILES
     if (v->file_open) {
         f_close(&v->file);
         files_release(v->hold);
     }
+#endif
     pager_free(&v->pg);
     heap_release(HEAP_EDIT, v->text);
     heap_release(HEAP_EDIT, v);
@@ -157,6 +164,7 @@ static bool run(shell_t *sh, view_t *v, const char *name, pager_source_t src) {
     return true;
 }
 
+#if SOS_HAVE_FILES
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
     // `name` heads the error messages and the status row (the path itself for `more`).
     view_t *v = heap_zalloc(HEAP_EDIT, sizeof(*v));
@@ -222,6 +230,7 @@ void view_command(shell_t *sh, int argc, char **argv) {
     }
     edit_view_file(sh, path, "more");
 }
+#endif
 
 void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
     view_t *v = heap_zalloc(HEAP_EDIT, sizeof(*v));

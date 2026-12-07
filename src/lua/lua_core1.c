@@ -1281,7 +1281,9 @@ static int l_version(lua_State *L) { return info(L, LH_VERSION); }
 static int l_reset_reason(lua_State *L) { return info(L, LH_RESET); }
 static int l_glitch(lua_State *L) { return info(L, LH_GLITCH); }
 static int l_wifi_status(lua_State *L) { return info(L, LH_WIFI); }
+#if SOS_HAVE_FILES
 static int l_sd_info(lua_State *L) { return info(L, LH_SD); }
+#endif
 static int l_who(lua_State *L) { return info(L, LH_WHO); }
 static int l_ssh_status(lua_State *L) { return info(L, LH_SSH); }
 static int l_tls_roots(lua_State *L) { return info(L, LH_TLS); }
@@ -1390,9 +1392,11 @@ static int l_dmesg(lua_State *L) {
     return 3;
 }
 
+#if SOS_HAVE_FILES
 static const luaL_Reg sd_lib[] = {
     {"info", l_sd_info}, {NULL, NULL},
 };
+#endif
 
 static const luaL_Reg ssh_lib[] = {
     {"status", l_ssh_status}, {NULL, NULL},
@@ -1455,12 +1459,15 @@ static const luaL_Reg wifi_lib[] = {
 
 // sos.features(): what this image was built with (docs/design/build-features.md §7), as
 // {LUA=true, MAIL=false, ...}, and its features line as `line`. No request: it's the build's.
-// What is always built (the network, chat, the pager...) has no entry (build-targets.md §4).
+// What is always built (the network, chat, the pager...) has no entry (build-targets.md §4);
+// FILES, the card's, comes from the carrier: false on a board with none, where sos.read and the
+// other file functions answer nil, "no card on this board" (lua_bridge.h, LUA_NO_CARD).
 static int l_features(lua_State *L) {
     static const struct {
         const char *name;
         bool on;
     } f[] = {
+        {"FILES", SOS_HAVE_FILES},
         {"LUA", SOS_HAVE_LUA},
         {"MAIL", SOS_HAVE_MAIL},
         {"DIRTABLE", SOS_HAVE_DIRTABLE},
@@ -1676,8 +1683,10 @@ static int open_sos(lua_State *L) {
     lua_setfield(L, -2, "http");
     luaL_newlib(L, wifi_lib);
     lua_setfield(L, -2, "wifi");
+#if SOS_HAVE_FILES
     luaL_newlib(L, sd_lib);
     lua_setfield(L, -2, "sd");
+#endif
     luaL_newlib(L, ssh_lib);
     lua_setfield(L, -2, "ssh");
     luaL_newlib(L, tls_lib);

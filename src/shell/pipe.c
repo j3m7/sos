@@ -25,13 +25,21 @@ void pipe_emit(pipe_stage_t *st, const char *buf, size_t len) {
         st->pipe->out(st->pipe->sh, buf, len);
 }
 
+#if SOS_HAVE_FILES
 static const pipe_filter_t tee_filter;
 static void tee_cut(pipe_stage_t *st);
+#define IS_TEE(s) ((s)->f == &tee_filter)
+#define FILTER_NAMES "grep, head, tail, wc, tee, more"
+#else // no card: no tee and no `> path` (refused in check_stages)
+#define IS_TEE(s) false
+#define tee_cut(st) ((void)(st))
+#define FILTER_NAMES "grep, head, tail, wc, more"
+#endif
 
 void pipe_shut(pipe_stage_t *st) {
     pipe_stage_t *tee = NULL;               // the last tee before `st`
     for (pipe_stage_t *s = st->pipe->first; s && s != st; s = s->next)
-        if (s->f == &tee_filter)
+        if (IS_TEE(s))
             tee = s;
     if (tee)
         tee_cut(tee);                       // the file gets the rest; nothing more reaches `st`
@@ -44,7 +52,7 @@ void pipe_shut(pipe_stage_t *st) {
 bool pipe_drain(pipeline_t *p) {
     pipe_stage_t *tee = NULL;
     for (pipe_stage_t *s = p->first; s; s = s->next)
-        if (s->f == &tee_filter)
+        if (IS_TEE(s))
             tee = s;
     if (tee) {
         tee_cut(tee);
@@ -59,7 +67,7 @@ bool pipe_drain(pipeline_t *p) {
 
 bool pipe_writes_file(const pipeline_t *p) {
     for (const pipe_stage_t *s = p->first; s; s = s->next)
-        if (s->f == &tee_filter)
+        if (IS_TEE(s))
             return true;
     return false;
 }
@@ -516,6 +524,7 @@ static pipe_stage_t *wc_open(shell_t *sh, int argc, char **argv) {
 static const pipe_filter_t wc_filter = {"wc", wc_open, wc_write, wc_end, stage_free, NULL,
                                        wc_file};
 
+#if SOS_HAVE_FILES
 // --- tee [-a] <path> ------------------------------------------------------------------------
 
 // The card side, unless files.c (or a test) supplies it: no card, nothing opens.
@@ -702,11 +711,16 @@ static pipe_stage_t *tee_open(shell_t *sh, int argc, char **argv) {
 
 static const pipe_filter_t tee_filter = {"tee", tee_open, tee_write, tee_end, tee_close,
                                         tee_tick, NULL};
+#endif // SOS_HAVE_FILES
 
 // --- parsing ---------------------------------------------------------------------------------
 
 static const pipe_filter_t *const filters[] = {&grep_filter, &head_filter, &tail_filter,
-                                               &wc_filter, &tee_filter, NULL};
+                                               &wc_filter,
+#if SOS_HAVE_FILES
+                                               &tee_filter,
+#endif
+                                               NULL};
 
 // The sink `more` is a stage name too, though not a filter.
 static const char *const sink_more = "more";
@@ -737,12 +751,12 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
         if (w->kind[i] == WORD_PIPE) {
             const char *name = w->v[i + 1];     // w->v[w->n] is NULL
             if (!name) {
-                shell_printf(sh, "|: a filter must follow (grep, head, tail, wc, tee, more)\n");
+                shell_printf(sh, "|: a filter must follow (" FILTER_NAMES ")\n");
                 return false;
             }
             bool more = !strcmp(name, sink_more);
             if (!more && !find_filter(name)) {
-                shell_printf(sh, "%s: not a filter (grep, head, tail, wc, tee, more)\n", name);
+                shell_printf(sh, "%s: not a filter (" FILTER_NAMES ")\n", name);
                 return false;
             }
             i += 1 + count_plain(w, i + 1);
@@ -753,6 +767,10 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
             continue;
         }
         const char *op = redirect_name(w, i);   // > or >>: one path, then the end
+#if !SOS_HAVE_FILES
+        shell_printf(sh, "%s: no card on this board\n", op);
+        return false;
+#else
         if (!w->v[i + 1]) {
             shell_printf(sh, "usage: <command> %s <path>\n", op);
             return false;
@@ -767,6 +785,7 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
             return false;
         }
         i += 2;
+#endif
     }
     return true;
 }
@@ -787,6 +806,7 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
     int count = 0;
     for (int i = start; i < w->n;) {
         pipe_stage_t *st;
+#if SOS_HAVE_FILES
         if (w->kind[i] != WORD_PIPE) {      // `> path`: a quiet tee, the last stage
             st = tee_new(sh, w->v[i + 1], w->kind[i] == WORD_APPEND, true);
             if (!st)
@@ -796,6 +816,7 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
             p->to_file = true;
             break;
         }
+#endif
         char **argv = &w->v[i + 1];         // argv[argc] is NULL: an operator, or the end
         int argc = count_plain(w, i + 1);
         i += 1 + argc;
@@ -939,13 +960,17 @@ int pipe_ring_get(pipe_ring_t *r, char *buf, size_t len) {
 static const shell_word_t grep_options[4];
 static const shell_word_t grep_options[4] = {
     {"-i", grep_options, 0}, {"-n", grep_options, 0}, {"-v", grep_options, 0}, {0}};
+#if SOS_HAVE_FILES
 static const shell_word_t tee_options[2] = {{"-a", NULL, SHELL_PATH}, {0}};
+#endif
 const shell_cmd_t pipe_stage_table[] = {
     {"grep", NULL, NULL, grep_options, 0},
     {"head", NULL, NULL, NULL, 0},
     {"less", NULL, NULL, NULL, 0},          // `| less` is `| more` (#989): for Tab
     {"more", NULL, NULL, NULL, 0},
     {"tail", NULL, NULL, NULL, 0},
+#if SOS_HAVE_FILES
     {"tee", NULL, NULL, tee_options, SHELL_PATH},
+#endif
     {"wc", NULL, NULL, NULL, 0},
     {0}};

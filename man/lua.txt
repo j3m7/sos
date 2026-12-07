@@ -91,6 +91,10 @@ DESCRIPTION
     sos.hashfile (a file's digest, read on core 0, any size), sos.base64 and
     sos.json; and sos.reboot([why]), refused until the board has been up 10
     minutes. There is no io, os or debug. Failures return nil and a message.
+    On a board with no card, sos.features().FILES is false: every file
+    function returns nil, "no card on this board", require raises that error,
+    and sos.http.download fails the same way when a response would be written
+    to its file (a non-2xx response is still returned).
     Each script may allocate up to 128 KB, and never the heap's last 64 KB,
     which SSH and TLS need: beyond either it gets "not enough memory". A
     script starts only with room for its stack and state above those 64 KB.
