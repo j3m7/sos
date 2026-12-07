@@ -563,9 +563,9 @@ TEST(lua_record) {
     health_inject("heap", HEALTH_WARN, "40 KB free");
     advance_s(3);
     lua_info_t w;
-    uint8_t buf[16];
+    uint8_t buf[256];                           // the stand-in writer counts no bytes: room enough
     lua_info_begin(&w, buf, sizeof(buf));
-    lua_health_table(&w);
+    lua_health_table(&w, 0);
     CHECK(!strcmp(trace,
         "worst=warn boot_ms=0 {checks "
         "{ name=trng status=pass tier=boot text=ok ago_s=10 runs=1 fails=0 } "
@@ -573,7 +573,7 @@ TEST(lua_record) {
         "{ name=stack status=none tier=background runs=0 fails=0 } "
         "{ name=heap status=warn tier=background text=40 KB free ago_s=3 runs=1 fails=0 } "
         "{ name=walk status=none tier=background runs=0 fails=0 } "
-        "{ name=ram status=none tier=full runs=0 fails=0 } } "));
+        "{ name=ram status=none tier=full runs=0 fails=0 } } next=6 more=0 "));
     CHECK_EQ(health_worst(), HEALTH_WARN);
     health_inject("heap", HEALTH_SKIP, "x");
     CHECK_EQ(health_worst(), HEALTH_PASS);      // SKIP and NONE count as pass

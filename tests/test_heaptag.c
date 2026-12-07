@@ -201,6 +201,17 @@ TEST(without_psram_bulk_is_sram_keeping_the_reserve) {
     heap_release(HEAP_FILES, r);
 }
 
+// No PSRAM here: from the pool is nothing, and the pool's figures are 0.
+TEST(without_psram_from_the_pool_is_nothing) {
+    CHECK(heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, 100) == NULL);
+    heap_pool_info_t i = heap_pool_info(HEAP_POOL_PSRAM);
+    CHECK(i.total == 0 && i.used == 0 && i.free == 0 && i.largest == 0);
+    void *s = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_SRAM, 100);
+    CHECK(s != NULL);
+    heap_release(HEAP_HEALTH, s);
+    CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
+}
+
 TEST(strdup_counts) {
     char *s = heap_strdup(HEAP_NET, "print('hello')");
     CHECK(s != NULL && !strcmp(s, "print('hello')"));
@@ -213,6 +224,7 @@ TEST(names) {
     for (int t = 0; t < HEAP_TAGS; t++)
         CHECK(heap_tag_name((heap_tag_t)t) != NULL && strlen(heap_tag_name((heap_tag_t)t)) <= 8);
     CHECK(!strcmp(heap_tag_name(HEAP_NET), "ssh/tls"));
+    CHECK(!strcmp(heap_tag_name(HEAP_CERTS), "certs"));
 }
 
 // The host tests build with every feature on: every tag is listed.
@@ -230,6 +242,7 @@ TEST_MAIN(
     RUN(an_allocation_refused_reclaims_and_tries_again);
     RUN(off_the_main_loop_a_reclaim_only_raises_pressure);
     RUN(without_psram_bulk_is_sram_keeping_the_reserve);
+    RUN(without_psram_from_the_pool_is_nothing);
     RUN(strdup_counts);
     RUN(names);
     RUN(all_built_in_the_full_build);

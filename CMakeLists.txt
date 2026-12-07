@@ -658,9 +658,10 @@ endif()
 # none and builds none of this: heaptag.c reaches the pool through weak symbols, which are NULL
 # there, so every HEAP_BULK request goes to SRAM.
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
-    target_sources(sos PRIVATE src/core/psheap.c src/core/psheap_board.c lib/tlsf/tlsf.c)
-    set_source_files_properties(src/core/psheap.c src/core/psheap_board.c PROPERTIES
-        COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+    target_sources(sos PRIVATE src/core/psheap.c src/core/psheap_board.c lib/tlsf/tlsf.c
+        src/core/psramcheck.c src/core/psramcheck_board.c)     # psramcheck: health, §9
+    set_source_files_properties(src/core/psheap.c src/core/psheap_board.c src/core/psramcheck.c
+        src/core/psramcheck_board.c PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     target_include_directories(sos PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lib/tlsf)
     target_link_libraries(sos hardware_psram)
     # Ask the chip its size (its ID read) rather than trust the board header's 8 MB: a board whose

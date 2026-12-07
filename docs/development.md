@@ -566,7 +566,9 @@ adds a `held:` line.
 | `mem hold <KB>` | One more block of that size. Repeat to stack blocks. |
 | `mem hold leave <KB>` | Everything but about `<KB>` of the heap, so any request larger than that fails. |
 | `mem hold holes <count> <KB>` | Everything but `<count>` holes of `<KB>` each, each between two held blocks: `<count> × <KB>` is free, but no single request larger than `<KB>` fits (fragmentation). |
-| `mem release` | Frees all of it. |
+| `mem hold psram <KB>` | Plus 2 W: one block of that size from the PSRAM pool (up to 8192 KB), under the `health` tag, never from the heap (docs/design/psram.md §9). |
+| `mem hold psram leave <KB>` | Plus 2 W: everything but about `<KB>` of the PSRAM pool, so a large (`HEAP_BULK`) request falls back to the heap; `mem`'s `psram:` line counts each fallback. |
+| `mem release` | Frees all of it, in both pools. |
 | `mem largest` | The largest free block as `mem` reads it from malloc's lists (`heap_largest_free()`, #687) and how long that took, beside the largest block a search with real `malloc` calls finds. The first must never be more than the second. |
 | `mem release first [<seconds>]` | Frees the block held first, now or that many seconds later: memory comes back while a command waits for an answer (the console can't take `mem release` then). |
 | `mem stack reset` | Not about the heap: paints core 0's unused stack again, as at boot, so `mem`'s `stack:` peak counts from now (#918: one peak per scenario, without a reboot). Prints the peak before. |
@@ -833,7 +835,8 @@ tls prof chain p256/ecdsa384 p384/rsa256
   inside the server's flight all stay at 1). The outcome is `done`, `failed` or
   `unfinished` (timed out, or closed during the handshake). The heap figures are this
   connection's wolfSSL peak since `tls_open()` (as `http` prints it) and the `ssh/tls` tag's peak
-  since boot.
+  since boot. Since #1120 the roots file's buffer and the other certificate store blocks count
+  under `certs`, not `ssh/tls`, so the peak is lower than in earlier builds' logs.
 - **ops**: per operation, calls, ms in the whole handshake, and ms in the longest step. `x25519k`
   / `x25519s` X25519 key share and shared secret, `p256k` / `p256s` the same for P-256,
   `ecdsav` ECDSA verifications, `rsav` RSA PKCS#1 v1.5 verifications, `pssv` RSA-PSS

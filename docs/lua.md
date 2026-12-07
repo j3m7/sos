@@ -318,7 +318,9 @@ field the board doesn't know (no reading yet, Wi-Fi not connected) is `nil`.
 | Field | |
 |---|---|
 | `heap.used`, `heap.top`, `heap.total`, `heap.largest` | the heap, as the first two lines of `mem`: in use, how far up it reaches now (holes included), its size, and the largest single block free (#687) |
-| `tags[name].used`, `tags[name].peak` | what each feature holds: `tags["ssh/tls"]`, `tags.lua`, `tags.http`, ...; only the tags of features in this build |
+| `tags[name].used`, `tags[name].peak` | what each feature holds: `tags["ssh/tls"]`, `tags.lua`, `tags.http`, `tags.certs`, ...; only the tags of features in this build |
+| `tags[name].psram` | the part of `used` in the PSRAM pool (0 on a board without one) |
+| `psram.used`, `psram.total`, `psram.largest`, `psram.fallbacks` | the PSRAM pool, on a Pico Plus 2 W only: in use, its size, the largest request it surely meets now, and how many large requests went to the heap instead |
 | `lwip.used`, `lwip.peak`, `lwip.total` | lwIP's own heap |
 | `lwip.failures.packets`, `.segments`, `.heap` | lwIP's packet pool, segment pool and heap failing since boot, which the `net-pools` health check judges (lwIP's counters: they wrap at 65536) |
 | `stack.peak`, `stack.size` | core 0's stack |

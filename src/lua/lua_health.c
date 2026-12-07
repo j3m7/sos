@@ -105,9 +105,20 @@ static void mem_table(lua_info_t *w) {
         lua_info_open(w, heap_tag_name((heap_tag_t)t));
         lua_info_int(w, "used", (int64_t)heap_tag_used((heap_tag_t)t));
         lua_info_int(w, "peak", (int64_t)heap_tag_peak((heap_tag_t)t));
+        // The part in the PSRAM pool (psram.md §4.4): 0 on a board without one.
+        lua_info_int(w, "psram", (int64_t)heap_tag_used_in((heap_tag_t)t, HEAP_POOL_PSRAM));
         lua_info_close(w);
     }
     lua_info_close(w);
+    if (heap_pool_ready(HEAP_POOL_PSRAM)) {
+        heap_pool_info_t p = heap_pool_info(HEAP_POOL_PSRAM);
+        lua_info_open(w, "psram");
+        lua_info_int(w, "used", (int64_t)p.used);
+        lua_info_int(w, "total", (int64_t)p.total);
+        lua_info_int(w, "largest", (int64_t)p.largest);
+        lua_info_int(w, "fallbacks", (int64_t)heap_bulk_fallbacks());
+        lua_info_close(w);
+    }
     if (board_radio_ok()) {             // no lwIP without the Wi-Fi chip (#546)
         cyw43_arch_lwip_begin();
         struct stats_mem net = lwip_stats.mem;
@@ -466,7 +477,7 @@ size_t lua_health_fill(lua_health_table_t which, uint32_t arg, uint8_t *buf, siz
     case LH_SD:      sd_table(&w); break;
 #endif
     case LH_DMESG:   dmesg_table(&w, arg); break;
-    case LH_HEALTH:  lua_health_table(&w); break;     // results only: no check is run
+    case LH_HEALTH:  lua_health_table(&w, arg); break;    // from check `arg`; no check is run
     default:         return 0;
     }
     return lua_info_end(&w);

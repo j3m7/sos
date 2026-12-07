@@ -397,6 +397,23 @@ TEST(heap_tags_over) {
     CHECK(is("tags hold 312 KB, heap in use 120 KB: a double release?"));
 }
 
+// The PSRAM pool's part (docs/design/psram.md §4.4): the tags' PSRAM bytes within the pool's.
+TEST(heap_psram_tags_over) {
+    bgcheck_heap_t h = heap_ok();
+    h.a.ps_used = h.b.ps_used = 7 * 1024 * 1024 + 64;
+    h.a.ps_tags = h.b.ps_tags = 7 * 1024 * 1024;
+    bgcheck_judge_heap(&h, &r);
+    CHECK_EQ(r.status, HEALTH_PASS);            // the pool's headers: in use is more than tagged
+    CHECK(is("in use 96 KB (tags 81 KB), arena 210 KB of 380 KB"));
+    h.a.ps_tags = 8 * 1024 * 1024;
+    bgcheck_judge_heap(&h, &r);
+    CHECK_EQ(r.status, HEALTH_PASS);            // once: a release between two counts
+    h.b.ps_tags = 8 * 1024 * 1024;
+    bgcheck_judge_heap(&h, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(is("PSRAM tags 8192 KB, pool in use 7168 KB: a miscounted release?"));
+}
+
 TEST(heap_mallinfo_inconsistent) {
     bgcheck_heap_t h = heap_ok();
     h.a.arena = 212 * 1024;
@@ -544,6 +561,7 @@ TEST_MAIN(
     RUN(drift_no_rtc);
     RUN(heap_pass);
     RUN(heap_tags_over);
+    RUN(heap_psram_tags_over);
     RUN(heap_mallinfo_inconsistent);
     RUN(heap_end_past_guard);
     RUN(core1_paths);

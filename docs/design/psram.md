@@ -415,14 +415,18 @@ reviewed before phase 1 starts.
 uses `HEAP_BULK` yet, except the test commands. Host tests and a fuzz target for the pool
 through the API. And the tunable limits below, for the experiments of phases 2-5.
 
-Phase 1 is two PRs:
+Phase 1 is three PRs:
 
 - **1a, the pool:** TLSF in `lib/tlsf`, `core/psheap` (the pool, its lock, its setup at boot),
   `hardware_psram` for `plus2`, `heap_alloc_in` and family, the policy, the per-pool counters,
   the fallback count, the pool figures, host tests (`test_psheap`, `test_heaptag_psram`) and the
   fuzz target `psheap`. The `psram` tool takes its 7 MB from the pool as one block.
 - **1b, what shows it:** `mem` and `sos.mem()` columns, the `HEAP_CERTS` split, the `psram`
-  health check, the tunable limits and `mem hold` learning a pool.
+  (boot) and `psram-march` (`health full`) checks, heap-sum's PSRAM half, `mem hold psram`, and
+  `heap_alloc_from()` for what must use one pool only.
+- **1c, the tunable limits** (`mem limit`), for phase 2's experiments: Lua's, the directory
+  tables', tar's remembered paths and gzip's settings first; the editor's, the pager's and the
+  mail index's with phase 3, whose PRs move those.
 
 Every block is aligned to 8 bytes, as newlib's are: TLSF alone gives 4 on a 32-bit build, so
 `psheap` asks `tlsf_memalign()` for twice TLSF's alignment, which costs up to a header and an

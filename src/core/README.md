@@ -111,6 +111,11 @@ holds now and its peak; `mem` lists them. Notes:
   and no header. The price is that a block must be released under the tag it was allocated with.
 - **`ssh/tls` is one tag:** wolfSSL's allocator hooks (`tls.c`) don't say who is asking, so SSH
   sessions, TLS connections and every other wolfCrypt allocation share it.
+- **`certs`** is the TLS roots' file and DER and `tls roots add`: public data, kept apart from
+  `ssh/tls` so it can move to PSRAM (docs/design/psram.md §4.5).
+- **Two pools on a Pico Plus 2 W** (docs/design/psram.md §4): a block is in the heap or the PSRAM
+  pool (`core/psheap.c`, TLSF), told apart by the pool's bounds; each tag counts both, and `mem`
+  shows them in two columns. `heap_alloc_in(tag, HEAP_BULK, n)` asks for PSRAM.
 - **`other` in `mem`** is the heap in use minus the tags: code that calls malloc directly (the
   SDK, the SD card and Wi-Fi drivers) plus malloc's bookkeeping per block.
 - **New code** should allocate through a tag, adding one to `heap_tag_t` if none fits.
@@ -123,7 +128,7 @@ tests, `sos.hash` and making the host key use them too, so `cryptoheap_init()` r
 build, in `main()` before `wolfCrypt_Init()` (moved out of `tls.c`, #286,
 [docs/design/build-features.md](../../docs/design/build-features.md) §4.2).
 `cryptoheap_in_use()` is what the libraries hold now, kept apart from `HEAP_NET`'s counter,
-which also counts SOS's own SSH, TLS and certificate blocks. One watcher
+which also counts SOS's own SSH and TLS blocks (certificates are `HEAP_CERTS`'s). One watcher
 (`cryptoheap_watch()`) is told the total after each allocation: `tls.c` keeps each
 connection's peak with it.
 

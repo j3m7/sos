@@ -35,6 +35,8 @@ static atomic_size_t bulk_fallbacks;
 #pragma weak psheap_resize_in_place
 #pragma weak psheap_free_bytes
 #pragma weak psheap_largest_free
+#pragma weak psheap_size
+#pragma weak psheap_used_bytes
 
 // All of psheap's functions are in one object: one there means all are.
 static bool ps_ready(void) {
@@ -62,6 +64,7 @@ static const char *const names[HEAP_TAGS] = {
     [HEAP_MAIL] = "mail",
     [HEAP_DIRTABLE] = "dirtable",
     [HEAP_CHAT] = "chat",
+    [HEAP_CERTS] = "certs",
 };
 
 // The tags whose only users are a feature's own files (CMakeLists.txt, SOS_SOURCES_<NAME>).
@@ -80,6 +83,7 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_MAIL] = SOS_HAVE_MAIL,
     [HEAP_DIRTABLE] = SOS_HAVE_DIRTABLE,
     [HEAP_CHAT] = true,
+    [HEAP_CERTS] = true,                // TLS is always built (build-targets.md: NET always on)
 };
 
 static void grew(heap_tag_t tag, heap_pool_t pool, size_t n) {
@@ -353,6 +357,13 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n) {
     return beyond_sram(n) ? NULL : heap_alloc_or_reclaim(tag, n);
 }
 
+void *heap_alloc_from(heap_tag_t tag, heap_pool_t pool, size_t n) {
+    if (pool == HEAP_POOL_SRAM)
+        return heap_alloc(tag, n);
+    // HEAP_NET never in PSRAM: as allowed() rules for HEAP_BULK (a test build stops).
+    return allowed(tag, HEAP_BULK) == HEAP_BULK ? bulk_ps(tag, n, false) : NULL;
+}
+
 void *heap_realloc_in(heap_tag_t tag, heap_class_t cls, void *p, size_t n) {
     if (!p && n)
         return heap_alloc_in(tag, cls, n);
@@ -378,6 +389,23 @@ size_t heap_pool_largest_free(heap_pool_t pool) {
     if (pool == HEAP_POOL_SRAM)
         return heap_largest_free ? heap_largest_free() : 0;
     return ps_ready() ? psheap_largest_free() : 0;
+}
+
+heap_pool_info_t heap_pool_info(heap_pool_t pool) {
+    heap_pool_info_t i = {0};
+    if (pool == HEAP_POOL_SRAM && heap_info) {
+        heap_info_t h = heap_info();
+        i.total = h.total;
+        i.used = h.used;
+    } else if (pool == HEAP_POOL_PSRAM && ps_ready()) {
+        i.total = psheap_size();
+        i.used = psheap_used_bytes();
+    } else {
+        return i;
+    }
+    i.free = i.total > i.used ? i.total - i.used : 0;
+    i.largest = heap_pool_largest_free(pool);
+    return i;
 }
 
 size_t heap_bulk_fallbacks(void) {

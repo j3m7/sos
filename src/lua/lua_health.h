@@ -27,7 +27,7 @@ typedef enum {
     LH_SD,                      // sos.sd.info()
 #endif
     LH_DMESG,                   // sos.dmesg(): one page of the log, from cursor `arg`
-    LH_HEALTH,                  // sos.health()
+    LH_HEALTH,                  // sos.health(): one page of the checks, from index `arg`
     LH_TABLES
 } lua_health_table_t;
 

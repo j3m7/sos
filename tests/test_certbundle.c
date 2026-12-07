@@ -8,6 +8,7 @@
 
 #include "tls/certbundle.h"
 #include "test.h"
+#include "cert_tags.h"
 
 // Synthetic "certificates": DER SEQUENCEs (the parser checks the framing; wolfSSL checks the
 // contents when TLS loads them).
