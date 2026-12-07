@@ -300,6 +300,11 @@ void stub_reset(void) {
     W.heap_free = 256 * 1024;
     W.short_at_step = 0;
     W.short_from_call = W.free_calls = 0;
+    W.budget = 0;
+    W.tls_session = 40 * 1024;
+    W.tls_up = 0;
+    W.opening_after_open = false;
+    heap_reserve_opening(0);
     fake_imap_free(&W.imap);
     fake_imap_init(&W.imap);
     fake_smtp_init(&W.smtp);
@@ -452,6 +457,12 @@ void log_msg(int priority, const char *fmt, ...) {
 size_t heap_free(void) {
     if (W.short_from_call && ++W.free_calls >= W.short_from_call)
         return HEAP_RESERVE;
+    if (W.budget) {
+        size_t used = (size_t)W.tls_up * W.tls_session;
+        for (unsigned t = 0; t < HEAP_TAGS; t++)
+            used += heap_tag_used((heap_tag_t)t);
+        return used < W.budget ? W.budget - used : 0;
+    }
     return W.heap_free;
 }
 
@@ -543,6 +554,9 @@ tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t
     tls_conn_t *c = calloc(1, sizeof(*c));
     if (!c)
         return NULL;
+    W.tls_up++;
+    if (W.opening_after_open)
+        heap_reserve_opening(1);
     if (port == STUB_IMAP_PORT) {
         W.imap_opens++;
         fake_imap_connect(&W.imap);
@@ -597,6 +611,8 @@ int tls_write(tls_conn_t *c, const void *buf, size_t len) {
 }
 
 void tls_close(tls_conn_t *c) {
+    if (c)
+        W.tls_up--;
     free(c);
 }
 

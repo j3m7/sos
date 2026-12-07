@@ -17,6 +17,22 @@
 
 #define PATH_MAX_ 320
 
+// The refusals that no later try can change (mail_change_final()): one object each, so that
+// they are told apart by pointer.
+static const char NOT_SYNCED[] = "the folder hasn't been synced";
+static const char STATE_BAD[] = "the folder's state isn't valid; sync it again";
+static const char NO_SUCH[] = "no such message here";
+static const char NOT_FLAG[] = "not a flag that can be changed";
+static const char RESET[] = "the folder was reset since";
+
+// Not final: the card may read it at the next try (a kept \Answered mark waits, #915).
+static const char UNREADABLE[] = "the folder's state can't be opened now";
+
+bool mail_change_final(const char *why) {
+    return why == NOT_SYNCED || why == STATE_BAD || why == NO_SUCH || why == NOT_FLAG ||
+           why == RESET;
+}
+
 typedef struct {
     mail_fstate_t st;
     uint8_t *raw;
@@ -26,14 +42,15 @@ typedef struct {
 
 static loaded_t *load(const char *state_file, const char **why) {
     FIL f;
-    if (f_open(&f, state_file, FA_READ) != FR_OK) {
-        *why = "the folder hasn't been synced";
+    FRESULT opened = f_open(&f, state_file, FA_READ);
+    if (opened != FR_OK) {      // only no file is final: the card's errors may pass (#915)
+        *why = opened == FR_NO_FILE || opened == FR_NO_PATH ? NOT_SYNCED : UNREADABLE;
         return NULL;
     }
     FSIZE_t size = f_size(&f);
     if (size > MAIL_STATE_FILE_MAX || size < MAIL_STATE_HEADER) {
         f_close(&f);
-        *why = "the folder's state isn't valid; sync it again";
+        *why = STATE_BAD;
         return NULL;
     }
     uint32_t n = (uint32_t)((size - MAIL_STATE_HEADER) / MAIL_STATE_RECORD);
@@ -55,7 +72,7 @@ static loaded_t *load(const char *state_file, const char **why) {
     f_close(&f);
     if (fr != FR_OK || mail_fstate_parse(l->raw, got, &l->st) != NULL) {
         heap_release(HEAP_MAIL, l);
-        *why = "the folder's state isn't valid; sync it again";
+        *why = STATE_BAD;
         return NULL;
     }
     return l;
@@ -107,7 +124,7 @@ unsigned mail_change_seen_flags(uint16_t flags, uint16_t pending) {
 static mail_rec_t *stored(loaded_t *l, uint32_t uid, const char **why) {
     mail_rec_t *r = mail_fstate_find(&l->st, uid);
     if (!r || !(r->state & MAIL_REC_STORED)) {
-        *why = "no such message here";
+        *why = NO_SUCH;
         return NULL;
     }
     return r;
@@ -119,13 +136,13 @@ const char *mail_change_flag(const mail_change_t *c, uint32_t uid, unsigned flag
     while (bit < 5 && (1u << bit) != flag)
         bit++;
     if (bit == 5)
-        return "not a flag that can be changed";
+        return NOT_FLAG;
     loaded_t *l = load(c->state_file, &why);
     mail_rec_t *r = l ? stored(l, uid, &why) : NULL;
     if (!r)
         goto out;
     if (c->uidvalidity && l->st.uidvalidity != c->uidvalidity) {
-        why = "the folder was reset since";
+        why = RESET;
         goto out;
     }
     if (((mail_change_seen_flags(r->flags, r->pending) & flag) != 0) == on)
