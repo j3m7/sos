@@ -166,7 +166,7 @@ package and under its glitch detector and debug lock (docs/security/). So:
 - **Lua scripts' own secrets** (a token a script builds into a header, a password it reads) are in
   the script's state. A script's state is in SRAM by default; only a script started in PSRAM mode
   (`lua -p`, §6) puts its state, and the secrets in it, in PSRAM. Whoever asks for that mode
-  accepts it (the user's answers to questions 6 and 8, §10.1).
+  accepts it (the user's answers to questions 6 and 8, §10.1 and §10.2).
 - **Plaintext from encrypted cards is accepted in PSRAM** (user, 2026-12-06, §10.1): files read
   from an encrypted card are plaintext once read, and file, editor, mail and tar buffers in PSRAM
   put it on an external chip. The RP2350 can't encrypt PSRAM: its only encryption is encrypted
@@ -376,7 +376,7 @@ or the other. With the state in PSRAM:
 - **The limit** (`LUA_MEM_LIMIT`, 128 KB) becomes a per-pool constant: 128 KB in SRAM, as now,
   and in PSRAM 128 KB at first, raised step by step with M5 rerun at each step to see what it
   costs (§5, §10.1). PSRAM mode exists for its higher limit, so the steps aim well past SRAM's.
-- **One pool per script, SRAM by default, PSRAM when asked** (user, 2026-12-07, §10.1, answer 8,
+- **One pool per script, SRAM by default, PSRAM when asked** (user, 2026-12-07, §10.2, answer 8,
   after M4's figures). The pool is chosen when the script starts and every block of its state
   comes from it; a block the pool refuses fails, with no fallback to the other pool (§4.3). So
   `may_grow()` (`lua_mem.c:23-41`) checks one pool, the script's.
@@ -599,7 +599,7 @@ every flash operation, (c) core 1 writing PSRAM throughout:
 - A real script interleaves PSRAM accesses with computation, so it should cost less than M4's
   loop. How much less, M5 measures (§8, M5).
 - With these figures the user chose **SRAM as Lua's default** and a PSRAM mode with higher
-  limits for the scripts that need them (§10.1, answer 8; §6). M5 still measures what PSRAM mode
+  limits for the scripts that need them (§10.2, answer 8; §6). M5 still measures what PSRAM mode
   costs, to set its limit.
 
 ## 9. Testing
