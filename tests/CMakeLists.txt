@@ -2070,7 +2070,8 @@ if (TARGET wolfssh_host)
     target_compile_definitions(sshd_tcp_record PRIVATE SSHD_TCP_RECORD)
     add_test(NAME sshd_tcp_seeds COMMAND sshd_tcp_record --check
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/sshd_tcp)
-    # The server taken down with a refused connection pending, then FIN, reset or poll (#485).
+    # The server taken down with a refused connection pending, then FIN, reset or poll (#485);
+    # a refused client that doesn't hang up is reset, one that does is closed (#1123).
     add_executable(test_sshd_lifecycle test_sshd_lifecycle.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_lifecycle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_lifecycle COMMAND test_sshd_lifecycle)
@@ -2090,7 +2091,8 @@ if (TARGET wolfssh_host)
     target_include_directories(test_sshd_rings PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_rings COMMAND test_sshd_rings)
     # A shell session's graceful disconnect: exit after everything is acknowledged (#901), the
-    # drain limit counted from the last progress (#902).
+    # drain limit counted from the last progress (#902); a channel the client closes ends the
+    # session (#1103).
     add_executable(test_sshd_drain test_sshd_drain.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_drain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_drain COMMAND test_sshd_drain)

@@ -96,6 +96,7 @@ struct fake_conn {
     size_t wnd;                         // receive window open (mirrored in pcb->rcv_wnd)
     size_t wnd_max;                     // the most it may be: TCP_WND, or what accept held it to
     bool closed_with_rst;               // tcp_close() with less than TCP_WND open: lwIP resets
+    bool aborted;                       // the server called tcp_abort(): a reset, pcb freed
     size_t unacked, ack_pending;
     size_t seg[TCP_SND_QUEUELEN + 1];   // the send queue's writes, oldest first
     unsigned nseg, segs;                // writes queued; segments they take
@@ -367,6 +368,7 @@ err_t tcp_close(struct tcp_pcb *pcb) {
 void tcp_abort(struct tcp_pcb *pcb) {
     need_lock();
     struct fake_conn *c = conn_of(pcb);
+    c->aborted = true;
     tcp_err_fn errf = c->err;
     void *arg = c->arg;
     if (c->listener)
@@ -610,6 +612,10 @@ void fake_time(uint64_t us) {
 
 bool fake_conn_closed_with_rst(const fake_conn_t *c) {
     return c->closed_with_rst;
+}
+
+bool fake_conn_aborted(const fake_conn_t *c) {
+    return c->aborted;
 }
 
 size_t fake_conn_window_max(const fake_conn_t *c) {

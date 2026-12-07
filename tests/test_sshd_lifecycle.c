@@ -9,6 +9,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "fuzz/fake_lwip.h"
 #include "fuzz/sshd_harness.h"
@@ -173,6 +174,62 @@ TEST(session_window_held_and_given_back) {
     fake_lwip_reset(true);
 }
 
+// --- #1123: a refused client that doesn't hang up -----------------------------------------
+
+// Three clients hold the three slots; one more is refused and gets the busy message.
+static fake_conn_t *refused_one(uint8_t net, uint16_t port0) {
+    for (unsigned i = 0; i < 3; i++) {
+        CHECK(fake_connect(IP4(10, 0, net, 1 + i), (uint16_t)(port0 + i)) != NULL);
+        sh_pass();
+    }
+    fake_conn_t *r = fake_connect(IP4(10, 0, net, 9), (uint16_t)(port0 + 9));
+    sh_pass();
+    size_t len = 0;
+    const uint8_t *out = fake_conn_output(r, &len);
+    CHECK(r != NULL && fake_conn_open(r));
+    CHECK(len > 0 && out && !memcmp(out, "SSH-2.0-", 8));
+    return r;
+}
+
+// It is reset when the poll times it out: a tcp_close() would leave lwIP's pcb in FIN_WAIT,
+// uncounted, and enough of those fill the pcb table. Its slot is free again for the next one.
+TEST(refused_client_that_stays_is_reset) {
+    sh_begin(SH_FRESH);
+    fake_conn_t *r = refused_one(5, 45000);
+    fake_all_ack();
+    fake_poll_now(r);
+    fake_irq();
+    CHECK(!fake_conn_open(r));
+    CHECK(fake_conn_aborted(r));
+    CHECK(sh_server()->busy_pending == 0);
+    for (unsigned k = 0; k < SSH_BUSY_MAX_PENDING; k++) {   // every refusal slot free again
+        fake_conn_t *n = fake_connect(IP4(10, 0, 5, 20 + k), (uint16_t)(45020 + k));
+        sh_pass();
+        CHECK(n != NULL && fake_conn_open(n));              // told, not reset at once
+    }
+    sh_destroy();
+    fake_all_hang_up();
+    fake_irq();
+    fake_lwip_reset(true);
+}
+
+// One that hangs up after the message still gets a graceful close.
+TEST(refused_client_that_hangs_up_is_closed) {
+    sh_begin(SH_FRESH);
+    fake_conn_t *r = refused_one(6, 46000);
+    fake_all_ack();
+    fake_fin(r);
+    fake_irq();
+    CHECK(!fake_conn_open(r));
+    CHECK(!fake_conn_aborted(r));
+    CHECK(!fake_conn_closed_with_rst(r));
+    CHECK(sh_server()->busy_pending == 0);
+    sh_destroy();
+    fake_all_hang_up();
+    fake_irq();
+    fake_lwip_reset(true);
+}
+
 int main(void) {
     RUN(stop_then_fin);
     RUN(stop_then_reset);
@@ -181,6 +238,8 @@ int main(void) {
     RUN(grace_long_lets_a_slow_login_finish);
     RUN(penalties_survive_rotation);
     RUN(session_window_held_and_given_back);
+    RUN(refused_client_that_stays_is_reset);
+    RUN(refused_client_that_hangs_up_is_closed);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
 }

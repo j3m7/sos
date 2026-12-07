@@ -12,7 +12,9 @@
 //     SSH_DRAIN_TIMEOUT_US (10 s) after it last took some, and one that keeps taking a little
 //     at a time is still closed SSH_DRAIN_MAX_US (5 min) after the disconnect;
 //   - none of that is for a connection that never logged in: only a logged-in session (CS_CONNECT)
-//     enters CS_CLOSING, any other is closed at once, output queued or not.
+//     enters CS_CLOSING, any other is closed at once, output queued or not;
+//   - a client that closes the session channel ends the session at once, with or without EOF
+//     first, even if it keeps the TCP connection open (#1103).
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,6 +89,37 @@ static void send_all(void) {
         n = sizeof(ack);
         sh_event(&d, &n);
     }
+}
+
+// More of the client's messages on connection 0 after the login (msgs from the start), then
+// passes and acknowledgements as send_all() does.
+static void send_more(void) {
+    static uint8_t e[4 + sizeof(msgs)];
+    static const uint8_t passes_ev[] = {0x70, 15}, ack[] = {0x40, 0xff, 0xff};
+    e[0] = 0x10;
+    e[1] = (uint8_t)(nmsgs >> 8);
+    e[2] = (uint8_t)nmsgs;
+    e[3] = 0;
+    memcpy(e + 4, msgs, nmsgs);
+    const uint8_t *d = e;
+    size_t n = 4 + nmsgs;
+    sh_event(&d, &n);
+    for (int i = 0; i < 4; i++) {
+        d = passes_ev;
+        n = sizeof(passes_ev);
+        sh_event(&d, &n);
+        d = ack;
+        n = sizeof(ack);
+        sh_event(&d, &n);
+    }
+}
+
+// CHANNEL_EOF (96) or CHANNEL_CLOSE (97) for the session channel (the server's channel 0).
+static void channel_msg(uint8_t type) {
+    uint8_t b[8], *p = b;
+    *p++ = type;
+    p = put32(p, 0);
+    msg(b, (size_t)(p - b));
 }
 
 // --- the server's side ------------------------------------------------------------------------
@@ -277,10 +310,46 @@ TEST(a_connection_that_never_logged_in_is_closed_at_once) {
     sh_end();
 }
 
+// #1103: the client closes the session channel and keeps the TCP connection open. wolfSSH
+// answers the close and removes the channel; the session must end with it, not hold its slot.
+TEST(a_channel_closed_without_eof_ends_the_session) {
+    ssh_session_t *ss = logged_in();
+    nmsgs = 0;
+    channel_msg(97);
+    send_more();
+    CHECK(ss->cstate == CS_NONE);                   // the slot is free again
+    CHECK(!fake_conn_open(sh_conn(0)));
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
+// With EOF first, while a command still runs (busy), the close ends the session at once,
+// rather than leaving it to the drain limit once the command finishes.
+TEST(a_channel_closed_after_eof_while_busy_ends_the_session) {
+    ssh_session_t *ss = logged_in();
+    ss->busy = true;
+    nmsgs = 0;
+    channel_msg(96);
+    send_more();
+    CHECK(ss->cstate == CS_CONNECT);                // EOF alone: the command goes on
+    CHECK(ss->eof_received);
+    nmsgs = 0;
+    channel_msg(97);
+    send_more();
+    CHECK(ss->cstate == CS_NONE);
+    CHECK(!fake_conn_open(sh_conn(0)));
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
 TEST_MAIN(
     RUN(exit_waits_until_everything_sent_is_acknowledged);
     RUN(a_slow_reader_gets_all_its_output);
     RUN(a_client_that_stops_reading_is_dropped_10_s_after_its_last_progress);
     RUN(a_trickling_reader_is_closed_5_min_after_the_disconnect);
     RUN(a_connection_that_never_logged_in_is_closed_at_once);
+    RUN(a_channel_closed_without_eof_ends_the_session);
+    RUN(a_channel_closed_after_eof_while_busy_ends_the_session);
 )
