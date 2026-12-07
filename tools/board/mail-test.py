@@ -484,8 +484,17 @@ def edge_sync(ch, run, a):
         run.check("mail sync refused short of memory says what it needs", m is not None)
         if not m:
             return out
-        cmd(ch, run, f"mem hold leave {int(m.group(1)) + 4}", timeout=60)
-        out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=a.sync_timeout)
+        # mem hold's "leave" counts the heap unallocated, the admission heap_free(): they differ
+        # by a few KB (seen 8), so each refusal's own figures set the next hold, to 1-4 KB over.
+        leave = int(m.group(1)) + 4
+        for _ in range(4):
+            cmd(ch, run, f"mem hold leave {leave}", timeout=60)
+            out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=a.sync_timeout)
+            r = re.search(r"\((\d+) KB needed, (\d+) KB free\)", out)
+            if not r:
+                break
+            cmd(ch, run, "mem release", timeout=60)
+            leave += int(r.group(1)) - int(r.group(2)) + 2
         run.check("mail sync at its admission's edge: admitted and done",
                   "INBOX:" in out and "not enough free memory" not in out
                   and "out of memory" not in out)
