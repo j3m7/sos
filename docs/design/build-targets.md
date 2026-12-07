@@ -100,8 +100,8 @@ that are always built use these helpers, so phase 5 splits the directory into ca
 shared helpers, and the helpers stay in every build:
 
 - `sha256hw.c`: the SHA-256 accelerator, used by `net/fetch.c`;
-- `path.c`: path handling, used by 11 sources outside `files/` (cron, mail, `lua_core1.c`,
-  `mime_hdr.c`...);
+- `path.c` was on this list (path handling, used by 11 sources outside `files/`), but every one
+  of its callers turned out to be card code or MAIL, so it is card-only since #1097 (§7.1);
 - `partname.h`, `samepath.h`: used by `lua_core1.c`, `lua_host.c`, `sftp_fs.c`;
 - `cardkey.c`: the card key's derivation (below).
 
@@ -286,6 +286,39 @@ Reviewer on its own.
    (§6), publish every target's image, with the no-image check removed.
 
 #1059 (chat's ring on the heap) is independent of these phases.
+
+### 7.1 Card-only code left in shared sources (#1097)
+
+A no-card image leaves out the card's sources (`SOS_SOURCES_FILES`). Since #1097, the functions
+that only the card's code calls but that sit in a shared source follow one rule: **a card-only
+feature leaves the shared source** (`path.c` became card-only; cron's Lua background jobs and
+`lua_host_cwd()` moved into `lua_host.c`'s card block; the scripts' sub-shell and the file marks
+in `shell_core.c` are one `#if SOS_HAVE_FILES` block), and **a small piece of a module's API
+stays**, since the linker drops it from a no-card image anyway (`--gc-sections`). These stay, on
+purpose:
+
+| Source | Kept with no caller in a no-card image | Why it stays |
+|---|---|---|
+| `core/countcheck.c` | `countcheck_judge_sd`, `countcheck_sd_kind` (+ `amount`, `mhz`) | pure judges, host-tested with the module's other judges |
+| `core/statecheck.c` | `statecheck_judge_card` | the same, for the state check |
+| `core/log.c` | `log_file_next`, `log_file_lost` | the RAM log's reader side for the log file: needs `log.c`'s own state |
+| `core/heaptag.c` | `heap_admits` | general: archive, man, mail and the time zones call it |
+| `shell/shell_core.c` | `shell_hurry` | general: mail calls it too |
+| `shell/pipe.c` | `pipe_file`, `pipe_is_stage` | the pipeline's API; the stages they serve are shared |
+| `shell/fileform.c`, `shell/progline.c` | `fileform_grep_text`, `progline_per_s` | small shared helpers |
+| `shell/pin_cmd.c`, `time/tzshow.c` | `pin_changed_mask`, `tzshow_parses` | one-line readers of the module's own state |
+| `time/timeconv.c`, `time/tzshow.c` | `timeconv_to_fat`, `tzshow_fat` | pure conversions, host-tested with the module's others |
+| `net/http_msg.c` | `http_url_name` | a pure HTTP helper next to its siblings |
+| `tls/tls.c`, `tls/trust.c` | `tls_open`, `tls_load_root` | one-line wrappers of `tls_open_ex()`, `tls_load_root_ex()` (callers: MAIL; the card's root store) |
+| `time/rtc.c`, `core/pins.c` | `rtc_init`, `rtc_load_found` (+ the pull-up check), `pins_claim`, `pins_release` | the carrier's (its RTC, SD detect), not the card's |
+
+To check that nothing else is left, build the Debug `debug` and `pico2w-none` presets and compare
+which of SOS's own functions each map discards (here `build` and `build-pico2w-none`); the output
+should be the table above:
+
+```sh
+d(){ sed -n '/^Discarded input/,/^Memory Configuration/p' "$1" | tr -s ' \n' ' ' | grep -oE '\.text\.[A-Za-z0-9_]+ 0x[0-9a-f]+ 0x[0-9a-f]+ CMakeFiles/sos\.dir/src/[^ ]+\.c\.o' | awk '{print $4, $1}' | sort -u; }; comm -13 <(d build/sos.elf.map) <(d build-pico2w-none/sos.elf.map)
+```
 
 ## 8. Open
 
