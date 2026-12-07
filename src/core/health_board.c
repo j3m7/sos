@@ -47,6 +47,9 @@
 #include "core/stackmon.h"
 #include "core/statecheck.h"
 #include "core/trng_raw.h"
+#ifdef SOS_TEST_COMMANDS
+#include "core/trng_dump.h"
+#endif
 #if SOS_HAVE_FILES
 #include "files/card_check.h"
 #include "files/fsck_check.h"
@@ -441,6 +444,49 @@ void health_board_crypto_times(health_print_fn print, void *arg) {
              (unsigned)boot_us, (unsigned)rest_us);
     print(arg, line);
 }
+
+#ifdef SOS_TEST_COMMANDS
+// `health trng-dump`: one read, in the master DRBG's seed setup (trng_check_cfg, at most
+// TRNG_DUMP_READ_BLOCKS blocks, interrupts off for about 1.3 ms), printed two blocks a line.
+// Nothing here touches the DRBGs: the samples go to the output only. A read that comes back
+// short (the TRNG stalled, or its CRNGT threw away more blocks than were asked for) or with the
+// block's autocorrelation error stops the run, saying so, so a capture is never silently thinned.
+health_dump_step_t health_board_trng_dump_step(trng_dump_t *d, health_print_fn print, void *arg) {
+    char line[TRNG_DUMP_LINE_MAX > TRNG_DUMP_TEXT_MAX ? TRNG_DUMP_LINE_MAX : TRNG_DUMP_TEXT_MAX];
+    if (!d->started) {
+        d->started = true;
+        trng_dump_header(line, sizeof(line), d);
+        print(arg, line);
+    }
+    unsigned blocks = trng_dump_next_blocks(d);
+    if (!blocks) {
+        trng_dump_summary(line, sizeof(line), d);
+        print(arg, line);
+        return HEALTH_DUMP_DONE;
+    }
+    static uint32_t words[TRNG_DUMP_READ_BLOCKS * HWTEST_TRNG_BLOCK_WORDS];
+    hwtest_trng_t t;
+    memset(&t, 0, sizeof(t));
+    trng_raw_collect(&trng_check_cfg, blocks, TRNG_DUMP_READ_US, blocks, &t, words);
+    trng_dump_count(d, t.crngt_errors, t.vn_errors, t.us);
+    if (t.autocorr_error || t.blocks < blocks) {
+        snprintf(line, sizeof(line), "trng dump: stopped: %s after %u of %u lines",
+                 t.autocorr_error ? "the TRNG's autocorrelation error"
+                                  : "the TRNG gave too few blocks", (unsigned)d->done,
+                 (unsigned)d->lines);
+        print(arg, line);
+        return HEALTH_DUMP_STOPPED;
+    }
+    // The words in memory order, which is bit order: sample k is bit k % 8 of byte k / 8 (the
+    // RP2350 is little-endian, and trng_raw fills each word from bit 0 up).
+    const uint8_t *bytes = (const uint8_t *)words;
+    for (unsigned i = 0; i < blocks / TRNG_DUMP_LINE_BLOCKS; i++) {
+        trng_dump_line(line, sizeof(line), d->done++, bytes + i * TRNG_DUMP_LINE_BYTES);
+        print(arg, line);
+    }
+    return HEALTH_DUMP_MORE;
+}
+#endif
 
 // `health trng-diag`: the TRNG under each of a few setups, for the board run to compare with
 // the check's own (trng_check_cfg). Each setup collects 16 blocks or stops after 50 ms or 64
