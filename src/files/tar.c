@@ -41,7 +41,8 @@
 // Memory: the job (two FatFs files, the parser with its name and pax buffers, two 4 KB buffers,
 // paths: ~22 KB) and, for a gzipped archive, zlib's ~40 KB, refused at the start when that would
 // leave less than HEAP_KEEP free; one at a time across the shells (files/bigjob.h). Then the
-// hashes of the paths created: 8 bytes each, in 4 KB blocks as needed, up to 4096 (32 KB). A
+// hashes of the paths created: 8 bytes each, in 4 KB blocks as needed, up to 4096 (32 KB; a test
+// build's `mem limit tar` sets another count). A
 // block that would leave less than HEAP_KEEP free isn't taken, and the run says it can't remember
 // more paths: on a busy heap that can come before 4096 (#687).
 
@@ -59,6 +60,7 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/memlimit.h"
 #include "files/bigjob.h"
 #include "files/fattime.h"
 #include "files/files.h"
@@ -82,10 +84,16 @@ _Static_assert(FF_USE_CHMOD == 1,
 // Heap left free while a job runs: heap_reserve(), 64 KB and 64 KB more for each TLS connection
 // still opening, whose handshake tls_admit() promised that room (#914, the user's decision D5).
 #define HEAP_KEEP   ((unsigned)heap_reserve())
-#define SEEN_BLOCK  512             // hashes of created paths per block (4 KB), each block
-                                    // allocated when needed and never moved (#687)
-#define SEEN_BLOCKS 8               // and the most blocks: 4096 hashes, 32 KB: the heap is
-                                    // kept for TLS and mail during a long run (#687)
+#define SEEN_BLOCK  MEMLIMIT_TAR_PATHS_STEP  // hashes of created paths per block (4 KB), each
+                                    // block allocated when needed and never moved (#687)
+// The most blocks: by default 8, 4096 hashes, 32 KB, so the heap is kept for TLS and mail during
+// a long run (#687). A run takes its count from `mem limit tar` when it starts; a test build
+// sizes the array for the limit's ceiling (core/memlimit.h).
+#ifdef SOS_TEST_COMMANDS
+#define SEEN_BLOCKS (MEMLIMIT_TAR_PATHS_MAX / SEEN_BLOCK)
+#else
+#define SEEN_BLOCKS (MEMLIMIT_TAR_PATHS_DEFAULT / SEEN_BLOCK)
+#endif
 #define LINE_MAX    (2 * TAR_NAME_MAX + 96)
 #define PART        ".part"
 
@@ -116,6 +124,7 @@ typedef struct {
     uint64_t arc_read, arc_size;    // archive bytes read, and its size (0 from a pipe)
     progline_t prog;                // xf on a terminal, without v (#679)
     uint64_t *seen[SEEN_BLOCKS];    // hashes of the paths created: blocks, each one sorted
+    size_t seen_blocks;             // the most this run takes (`mem limit tar`, at its start)
     size_t seen_n;                  // hashes kept, the last block's filling first
     uint64_t synced_at;
     const uint8_t *cur;             // tar bytes not yet given to the parser
@@ -174,7 +183,7 @@ static void skip(shell_t *sh, tarjob_t *j, const char *name, const char *why) {
 // --- paths created in this run ---------------------------------------------------------------
 // 64-bit FNV-1a hashes. Two different paths with the same hash would make an existing file look
 // like one this run created, so it would be replaced without -f; with at most 4096 paths the
-// chance is about 2^-41 (5e-13), accepted.
+// chance is about 2^-41 (5e-13), accepted (with a test build's 65,536, about 2^-33).
 
 static uint64_t path_hash(const char *s) {
     uint64_t h = 0xcbf29ce484222325ull;
@@ -188,7 +197,7 @@ static uint64_t path_hash(const char *s) {
 // array behind as a hole each time, and pushed the heap's top up, #687), and each block is asked
 // for on its own against HEAP_KEEP: on a busy heap the run remembers what fits, 512 at a time.
 // The first block refused ends it for the run, even if the heap frees up later (as said).
-// Each block is sorted, so a lookup is a binary search per block (at most 16 of 9 steps).
+// Each block is sorted, so a lookup is a binary search per block (9 steps each).
 
 // How many hashes block `b` holds.
 static size_t seen_in(const tarjob_t *j, size_t b) {
@@ -233,7 +242,7 @@ static void seen_add(shell_t *sh, tarjob_t *j, const char *path) {
         if (j->said_seen)                   // once said, not again: "from here" stays true
             return;
         uint64_t *p = NULL;
-        if (b < SEEN_BLOCKS && heap_free() >= SEEN_BLOCK * sizeof(*p) + HEAP_KEEP)
+        if (b < j->seen_blocks && heap_free() >= SEEN_BLOCK * sizeof(*p) + HEAP_KEEP)
             p = heap_alloc(HEAP_FILES, SEEN_BLOCK * sizeof(*p));
         if (!p) {
             if (!j->said_seen) {
@@ -969,6 +978,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         return;
     }
     j->big = shell_job_owner(sh);
+    j->seen_blocks = memlimit_get(MEMLIMIT_TAR_PATHS) / SEEN_BLOCK;
     if (from_pipe) {
         j->from_pipe = true;
         j->list = list;

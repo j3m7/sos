@@ -196,7 +196,7 @@ static bool init_coder(gzjob_t *j) {
 // check start() made, made again (#761).
 static bool start_coder(shell_t *sh, gzjob_t *j) {
     if (!j->coder_ready) {
-        size_t need = j->gzip ? GZW_HEAP : GZ_HEAP;
+        size_t need = j->gzip ? gzw_heap() : GZ_HEAP;
         bool room = heap_admits(need + HEAP_KEEP);      // the directory tables give way (#1008)
         size_t free_now = heap_free();
         char why[96];
@@ -463,7 +463,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
         shell_job_failed(sh);
         return;
     }
-    size_t need = sizeof(gzjob_t) + (gzip ? GZW_HEAP : GZ_HEAP);
+    size_t need = sizeof(gzjob_t) + (gzip ? gzw_heap() : GZ_HEAP);
     bool room = heap_admits(need + HEAP_KEEP);          // the directory tables give way (#1008)
     size_t free_now = heap_free();
     if (!room) {

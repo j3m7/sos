@@ -7,7 +7,8 @@
 // files/gz.h and GNU gunzip.
 //
 // Memory decides the settings: a 4 KB window (windowBits 12) and memLevel 6 take ~54 KB, where
-// zlib's defaults take ~262 KB, most of the heap. The output is one standard gzip member that
+// zlib's defaults take ~262 KB, most of the heap. A test build's `mem limit gzip-window` and
+// `mem limit gzip-mem` set others (core/memlimit.h), taken by each encoder when it starts. The output is one standard gzip member that
 // any gunzip reads; its header holds no name and the date 0, as `gzip -n` writes it. Input can
 // come in pieces of any size and output is made into the caller's buffer, never more than it
 // holds per call.
@@ -19,16 +20,32 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/memlimit.h"
 #include "zlib.h"
 
-#define GZW_WINDOW_BITS 12          // a 4 KB window
-#define GZW_MEM_LEVEL   6
 #define GZW_LEVEL       6           // gzip's default level
 
-// Heap an encoder takes: zlib's (1 << (windowBits + 2)) + (1 << (memLevel + 9)) and its state,
-// ~54 KB under HEAP_ZLIB (measured by tests/test_gz.c, which checks this bound). The caller's
-// buffers come on top.
+// deflate's windowBits: log2 of the window (`mem limit gzip-window`, a power of two).
+static inline int gzw_window_bits(void) {
+    int bits = 0;
+    for (uint32_t w = memlimit_get(MEMLIMIT_GZIP_WINDOW); w > 1; w >>= 1)
+        bits++;
+    return bits;
+}
+
+static inline int gzw_mem_level(void) {
+    return (int)memlimit_get(MEMLIMIT_GZIP_MEM);
+}
+
+// Heap an encoder takes with the settings now: zlib's (1 << (windowBits + 2)) +
+// (1 << (memLevel + 9)) and its state, under HEAP_ZLIB. At the defaults that is ~54 KB within
+// GZW_HEAP, 56 KB (measured by tests/test_gzw.c, which checks this bound). The caller's buffers
+// come on top. The 8 KB over zlib's two tables covers its state (~5.8 KB) and the allocator.
 #define GZW_HEAP (56u * 1024u)
+static inline size_t gzw_heap(void) {
+    return ((size_t)1 << (gzw_window_bits() + 2)) + ((size_t)1 << (gzw_mem_level() + 9)) +
+           8u * 1024u;
+}
 
 typedef struct {
     z_stream z;

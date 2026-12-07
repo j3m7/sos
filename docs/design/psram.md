@@ -425,8 +425,9 @@ Phase 1 is three PRs:
   (boot) and `psram-march` (`health full`) checks, heap-sum's PSRAM half, `mem hold psram`, and
   `heap_alloc_from()` for what must use one pool only.
 - **1c, the tunable limits** (`mem limit`), for phase 2's experiments: Lua's, the directory
-  tables', tar's remembered paths and gzip's settings first; the editor's, the pager's and the
-  mail index's with phase 3, whose PRs move those.
+  tables', tar's remembered paths and gzip's settings first (`core/memlimit.h`, the table in
+  docs/development.md); the editor's, the pager's and the mail index's with phase 3, whose PRs
+  move those.
 
 Every block is aligned to 8 bytes, as newlib's are: TLSF alone gives 4 on a 32-bit build, so
 `psheap` asks `tlsf_memalign()` for twice TLSF's alignment, which costs up to a header and an

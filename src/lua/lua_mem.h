@@ -30,7 +30,7 @@
 typedef struct {
     uint32_t used;          // bytes the script holds now (as Lua counts them)
     uint32_t peak;          // the most it held
-    uint32_t limit;         // its own limit (LUA_MEM_LIMIT)
+    uint32_t limit;         // its own limit (core/memlimit.h's MEMLIMIT_LUA)
     uint32_t room;          // bytes it may grow before the heap is looked at again
 } lua_mem_t;
 

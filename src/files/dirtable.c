@@ -750,7 +750,11 @@ bool dirtable_cluster(uint16_t fsid, uint32_t sclust, uint32_t idx, uint32_t *at
 }
 
 bool dirtable_fits(uint32_t entries) {
-    return bytes_for(entries / 3, entries) <= dt.budget;
+    uint32_t records = entries / 3, rc = (records + DT_PER_CHUNK - 1) / DT_PER_CHUNK,
+             bc = (entries + DT_BITS_PER_CHUNK - 1) / DT_BITS_PER_CHUNK;
+    // The budget binds first at the default (64 chunks cost more than 32 KB); a test build's
+    // larger budget can reach the chunk pointers' count first.
+    return bytes_for(records, entries) <= dt.budget && rc + bc <= DT_CHUNKS;
 }
 
 // ---------------------------------------------------------------- public: dropping

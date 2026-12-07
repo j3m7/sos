@@ -686,6 +686,12 @@ target_include_directories(test_memhold_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT
 target_compile_definitions(test_memhold_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_TEST_COMMANDS=1)
 add_test(NAME memhold_psram COMMAND test_memhold_psram)
 
+# src/core/memlimit.c: a test build's tunable memory limits (`mem limit`, #1111 phase 1c).
+add_executable(test_memlimit test_memlimit.c ${SOS_ROOT}/src/core/memlimit.c)
+target_include_directories(test_memlimit PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_memlimit PRIVATE SOS_TEST_COMMANDS=1)
+add_test(NAME memlimit COMMAND test_memlimit)
+
 # src/core/log.c: log levels, console output with input-line redraw, RAM history.
 add_executable(test_log test_log.c ${SOS_ROOT}/src/core/log.c)
 target_include_directories(test_log PRIVATE ${SOS_ROOT}/src)
@@ -1729,6 +1735,14 @@ target_include_directories(test_gzw PRIVATE ${SOS_ROOT}/src)
 target_compile_options(test_gzw PRIVATE -O2)        # megabytes through deflate at every level
 target_link_libraries(test_gzw PRIVATE zlib_host)
 add_test(NAME gzw COMMAND test_gzw)
+# The same at other deflate settings (`mem limit gzip-window` / `gzip-mem`, test builds only).
+add_executable(test_gzw_limits test_gzw.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/memlimit.c)
+target_include_directories(test_gzw_limits PRIVATE ${SOS_ROOT}/src)
+target_compile_options(test_gzw_limits PRIVATE -O2)
+target_compile_definitions(test_gzw_limits PRIVATE SOS_TEST_COMMANDS=1)
+target_link_libraries(test_gzw_limits PRIVATE zlib_host)
+add_test(NAME gzw_limits COMMAND test_gzw_limits settings_from_mem_limit)
 
 # src/files/gzip.c: gunzip, zcat and gzip as commands, over the card in memory of tests/stubs,
 # with the real files.c, gz.c, gzw.c and bigjob.c.

@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+
+#ifndef SOS_MEMLIMIT_H
+#define SOS_MEMLIMIT_H
+
+// The memory limits phase 2 of docs/design/psram.md raises by experiment (§7, "Tunable limits in
+// test builds"): Lua's heap, the directory tables' budget, the paths tar remembers and gzip's
+// deflate settings. A release build uses the defaults below as compiled constants (memlimit_get()
+// is inline and folds to them). A test build (-DSOS_TEST_COMMANDS=ON) can change them at run
+// time with `mem limit` (memlimit.c): in RAM only, never saved, back to the defaults at the next
+// boot. Each user reads its limit when it starts (a script, a tar, a gzip), so a running one
+// keeps the limit it started with; the directory tables apply a new budget at once (the shell
+// calls dirtable_set_budget()).
+//
+// A limit that sizes a fixed array (tar's hash blocks, the directory tables' chunk pointers) has
+// the array sized for the _MAX in a test build and for the default otherwise.
+//
+// Pure C: the host tests build it (tests/test_memlimit.c).
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef enum {
+    MEMLIMIT_LUA,           // bytes a script may allocate (lua_job.mem_limit)
+    MEMLIMIT_DIRTABLE,      // bytes for all directory tables (files/dirtable.h)
+    MEMLIMIT_TAR_PATHS,     // paths `tar x` remembers (files/tar.c), a multiple of 512
+    MEMLIMIT_GZIP_WINDOW,   // deflate's window in bytes, a power of two (files/gzw.c)
+    MEMLIMIT_GZIP_MEM,      // deflate's memLevel, 1 to 9 (files/gzw.c)
+    MEMLIMIT_COUNT
+} memlimit_t;
+
+#define MEMLIMIT_LUA_DEFAULT          (128u * 1024u)
+#define MEMLIMIT_LUA_MIN              (16u * 1024u)
+#define MEMLIMIT_LUA_MAX              (8u * 1024u * 1024u)
+#define MEMLIMIT_DIRTABLE_DEFAULT     (32u * 1024u)
+#define MEMLIMIT_DIRTABLE_MIN         (4u * 1024u)
+#define MEMLIMIT_DIRTABLE_MAX         (512u * 1024u)
+#define MEMLIMIT_TAR_PATHS_STEP       512u        // tar's hash block (4 KB of hashes)
+#define MEMLIMIT_TAR_PATHS_DEFAULT    4096u
+#define MEMLIMIT_TAR_PATHS_MIN        512u
+#define MEMLIMIT_TAR_PATHS_MAX        65536u
+#define MEMLIMIT_GZIP_WINDOW_DEFAULT  4096u       // windowBits 12
+#define MEMLIMIT_GZIP_WINDOW_MIN      512u        // windowBits 9: zlib's least for gzip
+#define MEMLIMIT_GZIP_WINDOW_MAX      32768u      // windowBits 15
+#define MEMLIMIT_GZIP_MEM_DEFAULT     6u
+#define MEMLIMIT_GZIP_MEM_MIN         1u
+#define MEMLIMIT_GZIP_MEM_MAX         9u
+
+static inline uint32_t memlimit_default(memlimit_t id) {
+    switch (id) {
+    case MEMLIMIT_LUA:         return MEMLIMIT_LUA_DEFAULT;
+    case MEMLIMIT_DIRTABLE:    return MEMLIMIT_DIRTABLE_DEFAULT;
+    case MEMLIMIT_TAR_PATHS:   return MEMLIMIT_TAR_PATHS_DEFAULT;
+    case MEMLIMIT_GZIP_WINDOW: return MEMLIMIT_GZIP_WINDOW_DEFAULT;
+    case MEMLIMIT_GZIP_MEM:    return MEMLIMIT_GZIP_MEM_DEFAULT;
+    default:                   return 0;
+    }
+}
+
+#ifdef SOS_TEST_COMMANDS
+
+// The limit now: the default until `mem limit` changed it.
+uint32_t memlimit_get(memlimit_t id);
+
+// What `mem limit` lists and takes.
+typedef struct {
+    const char *name;       // as typed: "lua", "dirtable", "tar", "gzip-window", "gzip-mem"
+    const char *unit;       // "bytes", "paths", "level"
+    uint32_t def, min, max;
+} memlimit_info_t;
+
+const memlimit_info_t *memlimit_info(memlimit_t id);
+
+// Set the limit called `name` to `value`. False, with why (no newline), for an unknown name or
+// a value out of range or off its steps. "default" as the value isn't handled here: pass
+// memlimit_info()'s def.
+bool memlimit_set(const char *name, uint32_t value, memlimit_t *id, const char **why);
+
+// Whether a limit differs from its default (`mem` marks those).
+bool memlimit_changed(memlimit_t id);
+
+// All back to the defaults (the tests; `mem limit reset`).
+void memlimit_reset(void);
+
+#else
+
+static inline uint32_t memlimit_get(memlimit_t id) {
+    return memlimit_default(id);
+}
+
+#endif
+
+#endif

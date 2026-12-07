@@ -24,12 +24,23 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/memlimit.h"
+
 #define DT_MAX            4                 // tables at once (§3.3)
-#define DT_BUDGET         (32 * 1024)       // bytes for all tables, headers and chunks (§3.3)
+// Bytes for all tables, headers and chunks (§3.3): the default; a test build's `mem limit
+// dirtable` sets another with dirtable_set_budget() (core/memlimit.h).
+#define DT_BUDGET         MEMLIMIT_DIRTABLE_DEFAULT
 #define DT_MIN_SECTORS    32                // a scan must move the window over this many to keep
                                             // its table (§3.3, §12 decision 7)
 #define DT_CHUNK          512               // records and bitmap come in chunks of this (§3.2)
-#define DT_CHUNKS         64                // chunk pointers in a table: the whole budget
+// Chunk pointers in a table: the whole default budget. A test build sizes it for a larger
+// budget, up to what the 8-bit chunk counts hold (127.5 KB a table); a bigger budget then holds
+// more tables of that size.
+#ifdef SOS_TEST_COMMANDS
+#define DT_CHUNKS         255
+#else
+#define DT_CHUNKS         64
+#endif
 #define DT_PER_CHUNK      102               // 5-byte records per chunk
 #define DT_BITS_PER_CHUNK (DT_CHUNK * 8)    // bitmap entries per chunk
 #define DT_ALLOC_COST     8                 // the allocator's overhead per block, counted in the budget
