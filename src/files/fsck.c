@@ -1066,7 +1066,7 @@ static void dup_stop(fsck_t *f, const char *why) {
 
 // dup_stop() at the work cap (dup_max).
 static void dup_stop_cap(fsck_t *f) {
-    char why[48];
+    char why[64];                       // 24 + up to 20 digits + 8 + NUL
     snprintf(why, sizeof(why), "the check stopped after %" PRIu64 " sectors", f->dup_used);
     dup_stop(f, why);
 }
