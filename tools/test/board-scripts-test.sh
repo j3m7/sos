@@ -53,6 +53,16 @@ out=$(MAIL_TEST_ENV=$tmp/env SOS_BOARD_SLOTS=$tmp/other timeout 30 \
 [[ $out != *"readable by others"* && $out == *"is free"* ]] ||
     fail "a 600 account file should pass that check and stop at the slot: $out"
 
+# mail-test.py's #915 options need the steps they extend: refused up front (argparse, exit 2).
+out=$(timeout 30 python3 -I "$root/tools/board/mail-test.py" --send --reply-kept 2>&1)
+status=$?
+[[ $status -eq 2 && $out == *"--reply-kept goes with --reply"* ]] ||
+    fail "--reply-kept without --reply: status $status, output: $out"
+out=$(timeout 30 python3 -I "$root/tools/board/mail-test.py" --send --reply --sync-edge 2>&1)
+status=$?
+[[ $status -eq 2 && $out == *"--sync-edge goes with --reply-kept"* ]] ||
+    fail "--sync-edge without --reply-kept: status $status, output: $out"
+
 # boards.conf, as the scripts read it (tools/board/boards.sh): the shared board by default, a
 # board by name or serial, its console by its serial; lock.sh needs --board without exactly one
 # shared board.

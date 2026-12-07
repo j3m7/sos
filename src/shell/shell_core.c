@@ -422,26 +422,6 @@ static void write_out(shell_t *sh, const char *buf, size_t len) {
         term_out(sh, buf, len);
 }
 
-// The pipeline write_out() writes into now, or NULL for the terminal (or nowhere).
-static pipeline_t *out_pipe(shell_t *sh) {
-    if (sh->chain && sh->chain->muted && chain_cur(sh))
-        return NULL;
-    if (to_ring(sh))
-        return &sh->chain->seg[sh->chain->cur];
-    return to_pipe(sh) ? &sh->pipe : NULL;
-}
-
-void shell_file_mark(shell_t *sh, const char *name, bool many) {
-    pipeline_t *p = out_pipe(sh);
-    if (p)
-        pipe_file(p, name, many);
-}
-
-bool shell_file_skip(shell_t *sh) {
-    const pipeline_t *p = out_pipe(sh);
-    return p && p->file_skip;
-}
-
 // The sink of a chain's inner segment: ring[cur]. A ring that can't take it (past
 // SHELL_PIPE_MAX) ends the command as failed (binary-pipes.md §2), and the reader sees
 // PIPE_IN_FAILED.
@@ -2898,6 +2878,45 @@ static int route_space(shell_t *sh) {
     return n;
 }
 
+static void sub_enter(shell_t *sh, shell_sub_t *s) {
+    ctx_take(sh, &s->outer);
+    ctx_give(sh, &s->inner);
+}
+
+static void sub_leave(shell_t *sh, shell_sub_t *s) {
+    ctx_take(sh, &s->inner);
+    ctx_give(sh, &s->outer);
+}
+
+// A question the line asked: in the foreground's fields, or a background job's entry.
+static bool sub_asked(const shell_t *sh) {
+    return sh->cur ? sh->cur->ask.fn != NULL : sh->answer != NULL;
+}
+
+#if SOS_HAVE_FILES
+// What only the card's commands call: the file marks (files.c), and a script's or cron's line
+// (script.c, cron.c), checked and run here. With no card, nothing calls them (#1097).
+
+// The pipeline write_out() writes into now, or NULL for the terminal (or nowhere).
+static pipeline_t *out_pipe(shell_t *sh) {
+    if (sh->chain && sh->chain->muted && chain_cur(sh))
+        return NULL;
+    if (to_ring(sh))
+        return &sh->chain->seg[sh->chain->cur];
+    return to_pipe(sh) ? &sh->pipe : NULL;
+}
+
+void shell_file_mark(shell_t *sh, const char *name, bool many) {
+    pipeline_t *p = out_pipe(sh);
+    if (p)
+        pipe_file(p, name, many);
+}
+
+bool shell_file_skip(shell_t *sh) {
+    const pipeline_t *p = out_pipe(sh);
+    return p && p->file_skip;
+}
+
 // The command `name` in all the tables, the console's lock or not, or NULL.
 static const shell_cmd_t *cmd_find(const char *name) {
     const shell_cmd_t *const *t = shell_all_tables();
@@ -3002,21 +3021,6 @@ const char *shell_sub_check_as(bool admin, const char *line, char *why, size_t s
             return r;
     }
     return NULL;
-}
-
-static void sub_enter(shell_t *sh, shell_sub_t *s) {
-    ctx_take(sh, &s->outer);
-    ctx_give(sh, &s->inner);
-}
-
-static void sub_leave(shell_t *sh, shell_sub_t *s) {
-    ctx_take(sh, &s->inner);
-    ctx_give(sh, &s->outer);
-}
-
-// A question the line asked: in the foreground's fields, or a background job's entry.
-static bool sub_asked(const shell_t *sh) {
-    return sh->cur ? sh->cur->ask.fn != NULL : sh->answer != NULL;
 }
 
 // End what the line left running, its job (told to cancel) and its stages.
@@ -3133,6 +3137,7 @@ shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel) {
         glob_release(&s->glob);
     return r;
 }
+#endif // SOS_HAVE_FILES
 
 // `<line> &` (§3.1, §3.4): refused for a full-screen program anywhere in the line (a command
 // flagged SHELL_SCREEN, or the sink `more`); else started in a new entry, its output held from

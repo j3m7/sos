@@ -218,6 +218,17 @@ The mark is removed with the draft. `_drafts` is writable over SFTP, so a forged
 most set `\Answered` on one message of the same account. A new draft from `mail compose` removes
 a stale mark left under its name.
 
+The mark is applied once the SMTP connection is closed and its blocks freed, so loading the
+folder's state (16 KB for 500 messages, 64 KB for 2,000) has their room (#915). When it still
+can't be applied for memory or a card error, the mark is kept rather than removed (the user's
+decision D6, 2026-12-05). It moves to `<state>/<account>/answered/<uidvalidity>-<uid>-<folder
+hash>.re` (`mail/answered.h`), whose name is numbers only. The account's next `mail sync`
+applies up to 4 kept marks before it logs in, into the folders' pending changes that its push
+then sends. A final reason (the folder reset since, the message gone, the folder never synced)
+removes a mark, with a log line. At most 2,000 are kept per account; past that, and when even
+the rename fails, the mark is lost and the log says so. `mail add` finding another mailbox's
+state removes the kept marks with it.
+
 ### 5.4 Resources
 
 - **Heap:** one TLS connection (64 KB free to start a handshake, as for `mail sync`), about

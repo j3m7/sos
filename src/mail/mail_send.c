@@ -37,6 +37,7 @@
 #include "files/sdcard.h"
 #include "files/stage.h"
 #include "mail/account.h"
+#include "mail/answered.h"
 #include "mail/change.h"
 #include "mail/draft.h"
 #include "mail/header.h"
@@ -245,8 +246,10 @@ static bool compose_draft(shell_t *sh, const char *account, const char *draft,
     }
     if (f_stat(path, &w->fi) != FR_OK) {
         char mark[OUTBOX_PATH_MAX + 4];
-        if (mark_of(path, mark, sizeof(mark)))
-            f_unlink(mark);                 // a removed draft's: not this one's
+        if (mark_of(path, mark, sizeof(mark)) && f_unlink(mark) == FR_OK)  // a removed draft's
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
+                    "mail compose: %s: a reply mark left by a draft no longer there was removed "
+                    "(its message isn't marked \\Answered)", name);
         FRESULT fr = make_dirs(dir);
         if (fr == FR_OK)
             fr = stage_open(&w->st, path);
@@ -428,6 +431,13 @@ typedef struct {
     bool imap_started, listing, appending;
     char sent_box[IMAP_TOKEN_MAX + 1];
     size_t sent_len;
+    // A sent reply's \Answered (answered()): due from the outcome, done once the SMTP connection
+    // is closed (#915). The mark's text and fields here, taken with the job after the admission,
+    // so that reading it never fails for memory.
+    bool answer_due;
+    char ans_text[MAIL_REPLY_MARK_MAX + 1];
+    mail_reply_mark_t ans_mark;
+    mail_answered_work_t ans_keep;          // to keep the mark when memory is short
 } send_job_t;
 
 static void job_free(send_job_t *j) {
@@ -627,47 +637,73 @@ static const char *from_domain(const char *from) {
 
 // After a sent reply: \Answered on the message its mark names, if the mark is this draft's (its
 // Message-ID the draft's In-Reply-To) and the folder wasn't reset since (its UIDVALIDITY), pushed
-// at the next sync like any flag change. The mark goes either way: its draft has. Nothing said
-// without a mark; a line when it can't be applied (the message is sent all the same).
-static void answered(shell_t *sh, const pending_t *p) {
+// at the next sync like any flag change. Nothing said without a mark; a line when it isn't
+// applied (the message is sent all the same). The mark goes when applied or when it never can
+// be; when memory or the card stood in the way it is kept, and the account's next `mail sync`
+// applies it (mail/answered.h; the user's decision D6).
+static void answered(shell_t *sh, send_job_t *j) {
+    const pending_t *p = j->p;
     char mark[OUTBOX_PATH_MAX + 4];
     FIL f;
     if (!mark_of(p->draft_path, mark, sizeof(mark)) || f_open(&f, mark, FA_READ) != FR_OK)
         return;
-    struct {
-        char text[MAIL_REPLY_MARK_MAX + 1];
-        mail_reply_mark_t m;
-        char maildir[MAIL_SYNC_PATH_MAX], state[MAIL_SYNC_PATH_MAX];
-    } *w = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*w));     // for the call only
-    const char *why = NULL;
     UINT got = 0;
-    FRESULT fr = w ? f_read(&f, w->text, sizeof(w->text), &got) : FR_OK;
+    FRESULT fr = f_read(&f, j->ans_text, sizeof(j->ans_text), &got);
     f_close(&f);
-    if (!w) {
-        why = "out of memory";
-    } else if (fr != FR_OK || got > MAIL_REPLY_MARK_MAX ||
-               !mail_reply_mark_parse(w->text, got, &w->m)) {
+    mail_reply_mark_t *m = &j->ans_mark;
+    const char *why;
+    if (fr != FR_OK || got > MAIL_REPLY_MARK_MAX || !mail_reply_mark_parse(j->ans_text, got, m)) {
         why = "the draft's reply mark isn't valid";
-    } else if (strcmp(w->m.message_id, p->env.in_reply_to) != 0) {
+    } else if (strcmp(m->message_id, p->env.in_reply_to) != 0) {
         why = "the draft's In-Reply-To isn't the message it was made for";
     } else {
-        const mail_reply_mark_t *m = &w->m;
-        int a = snprintf(w->maildir, sizeof(w->maildir), "%s/%s%s%s", MAIL_DIR, p->a.name,
-                         m->folder[0] ? "/" : "", m->folder);
-        int b = snprintf(w->state, sizeof(w->state), "%s/%s/%s.state", MAIL_STATE_DIR, p->a.name,
-                         m->folder[0] ? m->folder : "INBOX");
-        if (a <= 0 || (size_t)a >= sizeof(w->maildir) || b <= 0 || (size_t)b >= sizeof(w->state)) {
-            why = "the path is too long";
-        } else {
-            mail_change_t c = {.maildir = w->maildir, .state_file = w->state,
-                               .uidvalidity = m->uidvalidity};
-            why = mail_change_flag(&c, m->uid, IMAP_FLAG_ANSWERED, true);
+        why = mail_answered_apply(p->a.name, m);
+        if (why && !mail_answered_final(why)) {
+            const char *lost = mail_answered_keep(p->a.name, mark, m, &j->ans_keep);
+            if (!lost) {
+                shell_eprintf(sh, "mail send: the message answered isn't marked so yet: %s (the "
+                                  "next mail sync marks it)\n", why);
+                return;
+            }
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+                    "mail: %s: \\Answered for UID %lu is lost: %s, and its mark can't be kept: %s",
+                    p->a.name, (unsigned long)m->uid, why, lost);
+            shell_eprintf(sh, "mail send: the message answered isn't marked so: %s; its mark "
+                              "can't be kept for later: %s\n", why, lost);
+            return;
         }
     }
-    heap_release(HEAP_MAIL, w);
     f_unlink(mark);
     if (why)
         shell_eprintf(sh, "mail send: the message answered isn't marked so: %s\n", why);
+}
+
+// The SMTP connection is over: closed, and its blocks given back; then the reply's \Answered
+// (answered()) in their room (#915). Before the copy for Sent opens its connection, or at the end.
+static void answer_now(shell_t *sh, send_job_t *j) {
+    if (j->src) {
+        outbox_source_close(j->src);
+        heap_release(HEAP_MAIL, j->src);
+        j->src = NULL;
+    }
+    tls_close(j->tls);
+    j->tls = NULL;
+    if (j->m) {
+        keyprov_wipe(j->m, sizeof(*j->m));
+        heap_release(HEAP_MAIL, j->m);
+        j->m = NULL;
+    }
+    if (j->answer_due) {
+        j->answer_due = false;
+        if (same_card(j->p))                // a card swapped since: its mark isn't this card's
+            answered(sh, j);
+    }
+}
+
+// The job's end once its outcome is known: the mark's turn, then everything given back.
+static void job_end(shell_t *sh, send_job_t *j) {
+    answer_now(sh, j);
+    job_free(j);
 }
 
 // The outcome, said and settled once.
@@ -692,8 +728,7 @@ static void report(shell_t *sh, send_job_t *j) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "mail: %s sent %s to %u recipients", p->a.name,
                 p->env.message_id, p->env.nrcpt);
         j->append_due = keep && same_card(p);   // the copy for Sent, next
-        if (same_card(p))
-            answered(sh, p);
+        j->answer_due = same_card(p);           // once the connection is closed: answer_now()
         break;
     case SMTP_NOT_SENT: {
         shell_eprintf(sh, "mail send: not sent: ");
@@ -771,16 +806,7 @@ static bool append_failed(shell_t *sh, send_job_t *j, const char *why) {
 
 // SMTP is done: close it, then the IMAP connection for the copy.
 static bool append_begin(shell_t *sh, send_job_t *j) {
-    if (j->src) {
-        outbox_source_close(j->src);
-        heap_release(HEAP_MAIL, j->src);
-        j->src = NULL;
-    }
-    tls_close(j->tls);
-    j->tls = NULL;
-    keyprov_wipe(j->m, sizeof(*j->m));
-    heap_release(HEAP_MAIL, j->m);
-    j->m = NULL;
+    answer_now(sh, j);                      // SMTP closed and freed; the reply's mark first
     j->imap = heap_zalloc(HEAP_MAIL, sizeof(*j->imap));
     // Zeroed: a failure before outbox_source_open() (in append_step) ends in job_free(), whose
     // outbox_source_close() reads the open flags (#481).
@@ -888,7 +914,7 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
             smtp_abort(j->m);               // before the dot: not sent; after: maybe
         shell_eprintf(sh, "mail send: stopped\n");
         report(sh, j);
-        job_free(j);
+        job_end(sh, j);
         return false;
     }
     if (!j->started) {
@@ -961,7 +987,7 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
         report(sh, j);                      // once: a failure after the outcome changes nothing
         if (j->append_due)
             return append_begin(sh, j);
-        job_free(j);
+        job_end(sh, j);
         return false;
     }
     return true;
@@ -1026,9 +1052,11 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
         drop_pending();
         return;
     }
-    // Plus the room promised to other TLS connections still opening (#914, the user's decision D5);
-    // the directory tables give way first (#1008).
-    if (!heap_admits(TLS_HEAP_NEEDED + HEAP_KEEP + sizeof(smtp_t) + heap_reserve_opening_share())) {
+    // Plus the job itself (with the \Answered mark's room, #915) and the room promised to other
+    // TLS connections still opening (#914, the user's decision D5); the directory tables give way
+    // first (#1008).
+    if (!heap_admits(TLS_HEAP_NEEDED + HEAP_KEEP + sizeof(smtp_t) + sizeof(send_job_t) +
+                     heap_reserve_opening_share())) {
         fail(sh, "mail send", NULL, "not enough free memory for a connection (not sent)");
         mail_lock_release();
         drop_pending();
