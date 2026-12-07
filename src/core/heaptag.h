@@ -132,6 +132,12 @@ size_t heap_pool_free(heap_pool_t pool);
 size_t heap_pool_largest_free(heap_pool_t pool);
 // HEAP_BULK requests that went to SRAM since boot: every one on a board without PSRAM.
 size_t heap_bulk_fallbacks(void);
+// The part of `bulk` bytes of HEAP_BULK requests, about to be made, that would land in SRAM now:
+// none when the PSRAM pool's largest free block holds them all (with HEAP_BULK_SLACK for the
+// blocks' headers), else all of them. For an admission check that guards SRAM (psram.md §4.3):
+// it asks heap_admits() for its SRAM part plus this, not for the whole.
+#define HEAP_BULK_SLACK 1024u
+size_t heap_bulk_sram(size_t bulk);
 // A pool's figures together, for `mem` and sos.mem(): total and used bytes (used includes the
 // pool's per-block bookkeeping), free (total - used) and the largest request it surely meets.
 // All 0 for a pool the board hasn't.

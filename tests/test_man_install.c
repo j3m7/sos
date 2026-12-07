@@ -407,9 +407,21 @@ static blob_t tar_of(const entry_t *es, size_t n) {
     return t;
 }
 
+// The fixture's own zlib memory: the host's, so making the archive doesn't touch SOS's heap
+// figures (heap_free_now is 0 until start(), and zlib's big blocks would ask for SRAM's reserve).
+static void *fixture_zalloc(void *opaque, unsigned items, unsigned size) {
+    (void)opaque;
+    return calloc(items, size);
+}
+
+static void fixture_zfree(void *opaque, void *p) {
+    (void)opaque;
+    free(p);
+}
+
 // `in` gzipped (zlib's gzip wrapper, as gzip -9n gives).
 static blob_t gzip_of(blob_t in) {
-    z_stream z = {.zalloc = gz_zalloc, .zfree = gz_zfree};     // zlib is built Z_SOLO
+    z_stream z = {.zalloc = fixture_zalloc, .zfree = fixture_zfree};   // zlib is built Z_SOLO
     CHECK(deflateInit2(&z, 9, Z_DEFLATED, 15 + 16, 9, Z_DEFAULT_STRATEGY) == Z_OK);
     blob_t g = {malloc(deflateBound(&z, in.len)), 0};
     z.next_in = in.data;

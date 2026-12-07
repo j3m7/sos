@@ -28,6 +28,15 @@
 #define GZ_HEAP (40u * 1024u)
 #define GZ_WINDOW (1u << 15)        // inflate's window for windowBits 15
 
+// The decoder's blocks of GZ_BULK_MIN bytes or more are HEAP_BULK (the PSRAM pool on a board with
+// one, psram.md §5): its 32 KB window. Its state (~7 KB) is below it and stays in SRAM. The
+// encoder (gzw.c) keeps all of its heap in SRAM: in PSRAM it was much slower (#1125).
+#define GZ_BULK_MIN (8u * 1024u)
+
+// The part of GZ_HEAP that must come from SRAM now: the state, and the window too when the PSRAM
+// pool can't hold it (heap_bulk_sram()). What a caller's admission check asks for.
+size_t gz_heap_sram(void);
+
 typedef enum {
     GZ_MAGIC,       // at the start of a member: its first two bytes (1f 8b) not seen yet
     GZ_MEMBER,      // inside a member (zlib has it)

@@ -16,7 +16,9 @@
 // <name>.gz.part, renamed to <name>.gz at the end of the input.
 //
 // Memory: the job (two FatFs files, three paths, the two buffers: ~10 KB) and zlib's: ~40 KB to
-// decode (GZ_HEAP), ~54 KB to encode (GZW_HEAP).
+// decode (GZ_HEAP), ~54 KB to encode (GZW_HEAP). The decoder's 32 KB window goes to the PSRAM pool
+// on a board with one (gz.h), so its check counts only what lands in SRAM (gz_heap_sram()); the
+// encoder stays in SRAM (gzw.c).
 // Refused when that would leave less than HEAP_KEEP free, so time sync, a TLS handshake and an
 // `http` request still fit; and one at a time across the shells (files/bigjob.h).
 
@@ -196,7 +198,7 @@ static bool init_coder(gzjob_t *j) {
 // check start() made, made again (#761).
 static bool start_coder(shell_t *sh, gzjob_t *j) {
     if (!j->coder_ready) {
-        size_t need = j->gzip ? gzw_heap() : GZ_HEAP;
+        size_t need = j->gzip ? gzw_heap() : gz_heap_sram();
         bool room = heap_admits(need + HEAP_KEEP);      // the directory tables give way (#1008)
         size_t free_now = heap_free();
         char why[96];
@@ -463,7 +465,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
         shell_job_failed(sh);
         return;
     }
-    size_t need = sizeof(gzjob_t) + (gzip ? gzw_heap() : GZ_HEAP);
+    size_t need = sizeof(gzjob_t) + (gzip ? gzw_heap() : gz_heap_sram());
     bool room = heap_admits(need + HEAP_KEEP);          // the directory tables give way (#1008)
     size_t free_now = heap_free();
     if (!room) {

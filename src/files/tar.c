@@ -42,9 +42,9 @@
 // paths: ~22 KB) and, for a gzipped archive, zlib's ~40 KB, refused at the start when that would
 // leave less than HEAP_KEEP free; one at a time across the shells (files/bigjob.h). Then the
 // hashes of the paths created: 8 bytes each, in 4 KB blocks as needed, up to 4096 (32 KB; a test
-// build's `mem limit tar` sets another count). A
-// block that would leave less than HEAP_KEEP free isn't taken, and the run says it can't remember
-// more paths: on a busy heap that can come before 4096 (#687).
+// build's `mem limit tar` sets another count), in the PSRAM pool on a board with one. A block
+// that would leave less than HEAP_KEEP free in SRAM isn't taken, and the run says it can't
+// remember more paths: on a busy heap that can come before 4096 (#687).
 
 #include "files/tar.h"
 
@@ -195,7 +195,9 @@ static uint64_t path_hash(const char *s) {
 // The hashes are kept in 4 KB blocks of SEEN_BLOCK, allocated as the run creates paths. A block
 // is never moved or grown, so the heap gets no holes from copies (a doubling realloc left the old
 // array behind as a hole each time, and pushed the heap's top up, #687), and each block is asked
-// for on its own against HEAP_KEEP: on a busy heap the run remembers what fits, 512 at a time.
+// for on its own: HEAP_BULK, so the PSRAM pool's when it has room, else SRAM's against HEAP_KEEP
+// (heap_reserve(), which a HEAP_BULK fallback keeps): on a busy heap the run remembers what fits,
+// 512 at a time.
 // The first block refused ends it for the run, even if the heap frees up later (as said).
 // Each block is sorted, so a lookup is a binary search per block (9 steps each).
 
@@ -242,8 +244,8 @@ static void seen_add(shell_t *sh, tarjob_t *j, const char *path) {
         if (j->said_seen)                   // once said, not again: "from here" stays true
             return;
         uint64_t *p = NULL;
-        if (b < j->seen_blocks && heap_free() >= SEEN_BLOCK * sizeof(*p) + HEAP_KEEP)
-            p = heap_alloc(HEAP_FILES, SEEN_BLOCK * sizeof(*p));
+        if (b < j->seen_blocks)             // in SRAM only if it leaves the reserve (HEAP_KEEP)
+            p = heap_alloc_in(HEAP_FILES, HEAP_BULK, SEEN_BLOCK * sizeof(*p));
         if (!p) {
             if (!j->said_seen) {
                 progline_clear(&j->prog, sh);
@@ -695,7 +697,7 @@ static bool sniff(shell_t *sh, tarjob_t *j) {
     j->gz = j->in_len >= 2 && j->in_buf[0] == 0x1f && j->in_buf[1] == 0x8b;
     j->eof = j->in_len < 2;                 // a 0- or 1-byte input: the parser says what's wrong
     if (j->gz) {
-        if (!heap_admits(GZ_HEAP + HEAP_KEEP) || !gz_init(&j->gzs)) {   // tables give way (#1008)
+        if (!heap_admits(gz_heap_sram() + HEAP_KEEP) || !gz_init(&j->gzs)) {   // tables give way
             j->gz = false;
             gz_end(&j->gzs);
             return finish(sh, j, "not enough memory for gzip");
@@ -955,7 +957,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     }
     // From a pipe, gzipped or not is known only once bytes arrive: check the worst case now, so
     // that a line that can't fit fails before anything runs (binary-pipes.md §2).
-    size_t need = sizeof(tarjob_t) + (from_pipe ? GZ_HEAP : 0);
+    size_t need = sizeof(tarjob_t) + (from_pipe ? gz_heap_sram() : 0);
     bool room = heap_admits(need + HEAP_KEEP);          // the directory tables give way (#1008)
     size_t free_now = heap_free();
     if (!room) {
@@ -1002,11 +1004,12 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         return;
     }
     j->gz = br >= 2 && j->in_buf[0] == 0x1f && j->in_buf[1] == 0x8b;
-    room = !j->gz || heap_admits(GZ_HEAP + HEAP_KEEP);  // the directory tables give way (#1008)
+    size_t gz_need = gz_heap_sram();
+    room = !j->gz || heap_admits(gz_need + HEAP_KEEP);  // the directory tables give way (#1008)
     free_now = heap_free();
     if (j->gz && (!room || !gz_init(&j->gzs))) {
         shell_eprintf(sh, "tar: not enough memory: gzip needs %u KB more and keeps %u KB free; "
-                         "%u KB free\n", GZ_HEAP / 1024, HEAP_KEEP / 1024,
+                         "%u KB free\n", (unsigned)(gz_need / 1024), HEAP_KEEP / 1024,
                      (unsigned)(free_now / 1024));
         shell_job_failed(sh);
         gz_end(&j->gzs);

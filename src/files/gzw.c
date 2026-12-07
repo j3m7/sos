@@ -15,6 +15,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "core/heaptag.h"
 #include "files/gz.h"
 
 static bool fail(gzw_t *w, const char *why) {
@@ -22,9 +23,20 @@ static bool fail(gzw_t *w, const char *why) {
     return false;
 }
 
+// deflate's allocator: all of it in SRAM, never HEAP_BULK. Its match search reads the window, prev
+// and head at scattered places, and even its pending buffer, written and read in order, cost
+// time in PSRAM: on a Pico Plus 2 W gzip of 2 MB ran 66 % slower with all four there and 23 %
+// with the pending buffer alone (#1125, user: the decoder's window only).
+static void *gzw_zalloc(void *opaque, unsigned items, unsigned size) {
+    (void)opaque;
+    if (size && items > SIZE_MAX / size)
+        return NULL;
+    return heap_alloc(HEAP_ZLIB, (size_t)items * size);
+}
+
 bool gzw_init(gzw_t *w, int level) {
     memset(w, 0, sizeof(*w));
-    w->z.zalloc = gz_zalloc;
+    w->z.zalloc = gzw_zalloc;
     w->z.zfree = gz_zfree;
     if (level < 1 || level > 9)
         return fail(w, "bad level");
