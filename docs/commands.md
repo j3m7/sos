@@ -149,6 +149,7 @@ pasted are left out.
 | `logout`<br>`exit`<br>`Ctrl-D (on an empty line)` | any | end this session, or lock the console ([page](../man/logout.txt)) |
 | `reboot` | any | restart the device ([page](../man/reboot.txt)) |
 | `crash fault \| stack \| panic \| hang` *(console only)*<br>`crash brownout \| canary                 (console only, test builds)` | any (marked forms: console only) | stop the firmware on purpose, to test the reset reporting ([page](../man/crash.txt)) |
+| `psram` *(console only)*<br>`psram test m1 \| m2 \| m3 \| m4 \| all` *(console only)*<br>`psram load stream \| chase \| off` *(console only)* | console only | measure the Plus 2 W's PSRAM (test builds) ([page](../man/psram.txt)) |
 
 ## Messages
 

@@ -146,6 +146,8 @@ static void core1_entry(void) {
         __wfe();
 }
 
+static void core1_stop(void);
+
 // Start core 1 in `m`. NULL, or why not.
 static const char *core1_start(c1_mode_t m) {
     if (c1_mode != C1_STOP)
@@ -173,6 +175,15 @@ static const char *core1_start(c1_mode_t m) {
     __dmb();
     multicore_launch_core1_with_stack(core1_entry, c1_stack, CORE1_STACK);
     c1_mode = m;
+    // A flash op before core 1 has run flash_safe_execute_core_init() is refused
+    // (PICO_ERROR_NOT_PERMITTED): wait for it, so m3's case c can't fail on its first run.
+    uint64_t until = time_us_64() + 100000;
+    while (!multicore_lockout_ready() && time_us_64() < until)
+        tight_loop_contents();
+    if (!multicore_lockout_ready()) {
+        core1_stop();
+        return "core 1 didn't start";
+    }
     return NULL;
 }
 
@@ -660,8 +671,8 @@ static step_t m4_step(shell_t *sh) {
     static const c1_mode_t modes[] = {C1_STOP, C1_STREAM, C1_CHASE};
     if (r.sub >= 3) {
         shell_printf(sh, "m4 next, by hand: 'psram load stream', then 'psram load chase', each "
-                     "with an SSH transfer's speed and 'load' measured from another session; "
-                     "stop if 'load' shows a main-loop pass over 1 s or the session drops "
+                     "with an SSH transfer's speed and 'load' measured from another session;\n");
+        shell_printf(sh, "m4 stop if 'load' shows a main-loop pass over 1 s or the session drops "
                      "(docs/design/psram.md §8)\n");
         return DONE;
     }
@@ -717,7 +728,7 @@ static bool psram_job(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void status(shell_t *sh) {
-    shell_printf(sh, "psram: %s, %u KB at 0x%08x; core 1: %s\n",
+    shell_printf(sh, "PSRAM %s, %u KB at 0x%08x; core 1: %s\n",
                  psram_is_available() ? "set up" : "NOT set up", (unsigned)(psram_get_size() / KB),
                  (unsigned)PS_CACHED, c1_mode == C1_STOP ? "free" : mode_name(c1_mode));
 }
