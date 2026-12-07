@@ -49,6 +49,10 @@ typedef struct {
 // They touch only c->maildir's cur/, c->state_file and the targets file, and files/stage.h's
 // staging directory for those (/var/tmp for /var/mail). `uid` names the message.
 const char *mail_change_flag(const mail_change_t *c, uint32_t uid, unsigned flag, bool on);
+// Whether why (one of the above) is final: the folder isn't synced or its state isn't valid, the
+// message isn't there, the folder was reset, or not a flag. False for memory and the card, which a
+// later try may get past (#915: a reply's kept \Answered mark, mail/answered.h).
+bool mail_change_final(const char *why);
 const char *mail_change_delete(const mail_change_t *c, uint32_t uid);
 // A confirmed permanent delete (in Trash, D-2d-1): the record gets MAIL_REC_PERMANENT, and only
 // such a record is ever expunged. `uidvalidity` is the folder's when the owner was asked: if it
