@@ -53,6 +53,16 @@ out=$(MAIL_TEST_ENV=$tmp/env SOS_BOARD_SLOTS=$tmp/other timeout 30 \
 [[ $out != *"readable by others"* && $out == *"is free"* ]] ||
     fail "a 600 account file should pass that check and stop at the slot: $out"
 
+# mail-test.py's #915 options need the steps they extend: refused up front (argparse, exit 2).
+out=$(timeout 30 python3 -I "$root/tools/board/mail-test.py" --send --reply-kept 2>&1)
+status=$?
+[[ $status -eq 2 && $out == *"--reply-kept goes with --reply"* ]] ||
+    fail "--reply-kept without --reply: status $status, output: $out"
+out=$(timeout 30 python3 -I "$root/tools/board/mail-test.py" --send --reply --sync-edge 2>&1)
+status=$?
+[[ $status -eq 2 && $out == *"--sync-edge goes with --reply-kept"* ]] ||
+    fail "--sync-edge without --reply-kept: status $status, output: $out"
+
 # boards.conf, as the scripts read it (tools/board/boards.sh): the shared board by default, a
 # board by name or serial, its console by its serial; lock.sh needs --board without exactly one
 # shared board.
@@ -292,6 +302,46 @@ print("\n".join(bad) if bad else "ok")
 PY
 )
 [[ $out == ok ]] || fail "health_row(): $out"
+
+# trng-dump.py (#936) refuses a capture that isn't whole, and unpacks one that is bit 0 first.
+out=$(python3 -I - "$root/tools/board" <<'PY' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("td", sys.argv[1] + "/trng-dump.py")
+sys.path.insert(0, sys.argv[1])
+td = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(td)
+hdr = ("trng dump: 768 samples in 2 lines of 384 (the seed's setup); fresh raw samples to "
+       "measure, never used for a key")
+l0 = "trng 000000 " + "01" + "00" * 47                # sample 0 is 1, the rest 0
+l1 = "trng 000001 " + "80" * 48                       # bit 7 of each byte
+done = ("trng dump: done: 768 samples in 2 lines; blocks thrown away: 1 by the CRNGT, 0 by the "
+        "corrector; 3 ms sampling")
+bad = []
+good = "\n".join(["sos> health trng-dump 700", hdr, l0, "[ 1.0] a log line", l1, done, ""])
+data, info = td.parse(good)
+if len(data) != 768 or data[0] != 1 or sum(data[1:384]) != 0 or data[384 + 7] != 1 \
+        or sum(data) != 1 + 48 or info["crngt"] != 1:
+    bad.append(f"unpacked wrong: {len(data)} samples, {sum(data)} ones, {info}")
+cases = {
+    "short": [hdr, l0],
+    "missing line": [hdr, l1, done],
+    "repeated line": [hdr, l0, l0, l1, done],
+    "garbled": [hdr, l0, l1[:-3] + "zz" + l1[-1:], done],
+    "cut line": [hdr, l0, l1[:50], done],
+    "stopped": [hdr, l0, "trng dump: stopped: the TRNG gave too few blocks after 1 of 2 lines"],
+    "counts": [hdr.replace("768", "769"), l0, l1, done],
+    "no header": [l0, l1, done],
+}
+for name, lines in cases.items():
+    try:
+        td.parse("\n".join(lines))
+        bad.append(f"{name}: accepted")
+    except td.Refused:
+        pass
+print("\n".join(bad) if bad else "ok")
+PY
+)
+[[ $out == ok ]] || fail "trng-dump.py: $out"
 
 if [[ $failed -eq 0 ]]; then
     echo "board scripts: all passed"

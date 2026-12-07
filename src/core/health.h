@@ -240,6 +240,12 @@ bool health_board_inject_gate(const char *gate);
 typedef void (*health_print_fn)(void *arg, const char *line);
 void health_board_crypto_times(health_print_fn print, void *arg);
 void health_board_trng_diag(health_print_fn print, void *arg);
+
+// `health trng-dump` (core/trng_dump.h): one read of raw TRNG samples, its lines printed, and the
+// last line once it's done or stops. MORE while there is more to read.
+typedef struct trng_dump trng_dump_t;
+typedef enum { HEALTH_DUMP_MORE, HEALTH_DUMP_DONE, HEALTH_DUMP_STOPPED } health_dump_step_t;
+health_dump_step_t health_board_trng_dump_step(trng_dump_t *d, health_print_fn print, void *arg);
 #endif
 
 #endif

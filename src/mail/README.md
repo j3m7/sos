@@ -97,6 +97,18 @@ D-2d-1), moves to targets the caller found in this sync's LIST (names through
 Move targets are kept by index in `<state>/<account>/folders`, parsed strictly
 (`mail_targets_parse()`).
 
+## `answered.c`: reply marks kept for later (#915)
+
+After a sent reply, `mail_send.c` applies `\\Answered` once SMTP is closed. When that fails for
+memory or a card error, `mail_answered_keep()` moves the mark to
+`<state>/<account>/answered/<uidvalidity>-<uid>-<folder FNV-1a>.re` (numbers only, at most
+2,000). `mail sync` calls `mail_answered_flush()` before logging in: up to 4 marks per sync go
+into the folder's `pending` through `change.c`, so the normal push sends them. A final reason
+(`mail_change_final()`: not synced, reset since, no such message, ...) drops a mark with a log
+line; others leave it, and the next sync starts past it (so a few stuck marks can't hold back the
+rest). A state file the card can't open is not final; only a missing one is. `mail add` taking
+over a state drops them all.
+
 ## `mail_read.c`, `header.c`: reading the card (2c)
 
 `mail list` and `mail read` need no network. `mail list` reads the folder's state and, for each

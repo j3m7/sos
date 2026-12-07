@@ -388,7 +388,6 @@ set(SOS_SOURCES
     src/shell/charwidth.c
     src/shell/progline.c
     src/files/bigjob.c
-    src/files/path.c
     src/files/sha256hw.c
     src/time/rtc.c
     src/time/timeconv.c
@@ -465,6 +464,7 @@ set(SOS_SOURCES_FILES
     src/files/walk.c
     src/files/stage.c
     src/files/samepath.c
+    src/files/path.c                # path resolution: only the card's commands call it (#1097)
     src/files/sums.c
     src/files/sums_parse.c
     src/files/sdcrypt.c
@@ -536,6 +536,7 @@ set(SOS_SOURCES_DIRTABLE
 # MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
 set(SOS_SOURCES_MAIL
     src/mail/account.c
+    src/mail/answered.c
     src/mail/change.c
     src/mail/draft.c
     src/mail/folder.c
@@ -904,13 +905,14 @@ endif()
 
 # Test commands (issue #188): -DSOS_TEST_COMMANDS=ON adds `mem hold` and `mem release` on the
 # console, which take heap memory and keep it so the out-of-memory paths can be made to happen
-# on a board, and `sd fault` (#213), which fails a card write or resets the board before one.
+# on a board, `sd fault` (#213), which fails a card write or resets the board before one, and
+# `health trng-dump` (#936), raw TRNG samples for measuring their entropy on the host.
 # Off by default; not for a board in use.
 option(SOS_TEST_COMMANDS "Add console commands for testing (mem hold, mem release, sd fault)" OFF)
 if (SOS_TEST_COMMANDS)
-    target_sources(sos PRIVATE src/core/memhold.c)
-    set_source_files_properties(src/core/memhold.c PROPERTIES COMPILE_OPTIONS
-        "${SOS_FIRMWARE_WARNINGS}")
+    target_sources(sos PRIVATE src/core/memhold.c src/core/trng_dump.c)
+    set_source_files_properties(src/core/memhold.c src/core/trng_dump.c PROPERTIES
+        COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     if (SOS_HAVE_FILES)         # `sd fault`
         target_sources(sos PRIVATE src/files/sdfault.c)
         set_source_files_properties(src/files/sdfault.c PROPERTIES COMPILE_OPTIONS
@@ -1021,7 +1023,8 @@ if (SOS_STACK_PROTECTOR)
         ${SOS_SOURCES}
         ${SOS_VERSION_C}
         src/ssh/sftp_wolf.c
-        src/core/memhold.c src/files/sdfault.c                  # SOS_TEST_COMMANDS
+        src/core/memhold.c src/core/trng_dump.c                 # SOS_TEST_COMMANDS
+        src/files/sdfault.c                                     # SOS_TEST_COMMANDS
         src/files/fsops.c src/files/fsops_ff.c                  # SOS_FSOPS_LOG
         src/core/rootburn.c src/core/rootburn_board.c           # SOS_BURN_IMAGE
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE

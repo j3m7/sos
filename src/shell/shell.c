@@ -50,6 +50,7 @@
 #include "core/log.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
+#include "core/trng_dump.h"
 #endif
 #include "core/logger.h"
 #include "core/otpread.h"
@@ -446,6 +447,10 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "sd test [KB [keep]]  write/read benchmark (everything else waits)\n");
 #endif
         shell_printf(sh, "health run [<name>]|full  run the self-checks now (full: the slow ones too)\n");
+#ifdef SOS_TEST_COMMANDS
+        shell_printf(sh, "health trng-dump [<n>]  measurement tool (test builds): raw TRNG samples, "
+                         "never used for a key\n");
+#endif
     }
     shell_printf(sh, "clear             clear the screen and its scrollback (Ctrl-L: the screen)\n");
     shell_printf(sh, "logout            end this session (also Ctrl-D)\n");
@@ -2193,6 +2198,30 @@ static void health_print_line(void *arg, const char *line) {
     shell_printf(arg, "%s\n", line);
 }
 
+// `health trng-dump`'s job: a read per step, when the terminal has room for its lines (two)
+// and the last line. Ctrl-C stops it; trng-dump.py refuses a capture without the done line.
+#define TRNG_DUMP_ROOM (2 * (TRNG_DUMP_LINE_MAX + 1) + TRNG_DUMP_TEXT_MAX)
+
+static trng_dump_t trng_dump;
+
+static bool trng_dump_job(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel) {
+        trng_dump_end(&trng_dump);
+        shell_eprintf(sh, "trng dump: stopped by hand after %u of %u lines\n",
+                      (unsigned)trng_dump.done, (unsigned)trng_dump.lines);
+        return false;
+    }
+    if (shell_write_space(sh) < TRNG_DUMP_ROOM)
+        return true;
+    health_dump_step_t r = health_board_trng_dump_step(&trng_dump, health_print_line, sh);
+    if (r == HEALTH_DUMP_STOPPED)
+        shell_job_failed(sh);
+    if (r != HEALTH_DUMP_MORE)
+        trng_dump_end(&trng_dump);
+    return r == HEALTH_DUMP_MORE;
+}
+
 // state-dump's lines are long (up to 256 bytes): wrapped at the terminal's usual 80 columns.
 static void health_print_wrapped(void *arg, const char *line) {
     statecheck_wrap(line, STATECHECK_WRAP_COLS, health_print_line, arg);
@@ -2230,6 +2259,7 @@ static void cmd_health(shell_t *sh, char *args) {
     bool times = w1 && !strcmp(w1, "crypto-times") && !w2;
     bool diag = w1 && !strcmp(w1, "trng-diag") && !w2;
     bool reseed = w1 && !strcmp(w1, "reseed") && !w2;
+    bool dump = w1 && !strcmp(w1, "trng-dump") && !w3;
     // What the checks of stored state and of the background tier read (docs/design/health.md
     // §9.3, §9.5). It only reads and prints no secret, so any shell may: the console may be
     // locked at its password prompt.
@@ -2248,12 +2278,13 @@ static void cmd_health(shell_t *sh, char *args) {
     bool fault = w1 && !strcmp(w1, "fault") && w2 && (!w4 || fault_wifi);
 #else
     bool inject = false, times = false, diag = false, walk = false, fill = false, fault = false;
-    bool reseed = false;
+    bool reseed = false, dump = false;
     (void)w4;
 #endif
-    if (!run && !full && !inject && !times && !diag && !walk && !fill && !fault && !reseed) {
+    if (!run && !full && !inject && !times && !diag && !walk && !fill && !fault && !reseed &&
+        !dump) {
 #ifdef SOS_TEST_COMMANDS
-        shell_eprintf(sh, "usage: health [run [<name>] | full | reseed]\n");
+        shell_eprintf(sh, "usage: health [run [<name>] | full | reseed | trng-dump [<samples>]]\n");
 #else
         shell_eprintf(sh, "usage: health [run [<name>] | full]\n");
 #endif
@@ -2297,6 +2328,30 @@ static void cmd_health(shell_t *sh, char *args) {
                      rngmaster_source_name(rngmaster_source()));
         if (r != RNGMASTER_RESEEDED)
             shell_job_failed(sh);
+        return;
+    }
+    // Raw TRNG samples for SP 800-90B's tool on the host (core/trng_dump.h): a measurement tool,
+    // never used for a key. A job, a read per step, so the loop and the watchdog keep running.
+    if (dump) {
+        if (trng_dump_running(&trng_dump)) {    // a job still holds the counters ('jobs')
+            shell_eprintf(sh, "trng dump: already running\n");
+            shell_job_failed(sh);
+            return;
+        }
+        if (health_job_running()) {
+            shell_eprintf(sh, "checks are already running\n");
+            shell_job_failed(sh);
+            return;
+        }
+        char *end = NULL;
+        unsigned long n = w2 ? strtoul(w2, &end, 10) : TRNG_DUMP_DEFAULT;
+        if ((w2 && (!*w2 || *end || n > UINT32_MAX)) || !trng_dump_start(&trng_dump, (uint32_t)n)) {
+            shell_eprintf(sh, "usage: health trng-dump [<samples>]  (1 to %u, default %u)\n",
+                          TRNG_DUMP_MAX, TRNG_DUMP_DEFAULT);
+            shell_job_failed(sh);
+            return;
+        }
+        shell_run_job(sh, trng_dump_job, NULL);
         return;
     }
     // Measurements for a board run (docs/design/health.md §9.2): they hold the loop a moment.
@@ -2430,6 +2485,7 @@ static const shell_word_t health_words[] = {
     {"state-dump", NULL, SHELL_HIDDEN},
     {"heap-walk", NULL, SHELL_ADMIN | SHELL_HIDDEN},
     {"history-fill", NULL, SHELL_ADMIN | SHELL_HIDDEN},
+    {"trng-dump", NULL, SHELL_ADMIN | SHELL_HIDDEN},
 #endif
     END};
 static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W("hang"),
