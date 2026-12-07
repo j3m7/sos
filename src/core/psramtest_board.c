@@ -465,7 +465,7 @@ static step_t m2_config(shell_t *sh, bool stream, bool in_psram, uint32_t k) {
     FIL f;
     bool open = false;
     r.m2_file = true;
-    FRESULT fr = (FRESULT)files_make_dirs(M2_FILE, false);
+    FRESULT fr = files_make_dirs(M2_FILE, false);
     if (fr == FR_OK) {
         fr = f_open(&f, M2_FILE, FA_CREATE_ALWAYS | FA_WRITE);
         open = fr == FR_OK;

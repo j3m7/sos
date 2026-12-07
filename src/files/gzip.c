@@ -117,7 +117,7 @@ static void file_done(shell_t *sh, gzjob_t *j) {
     if (j->to_out)
         return;
     if (fr != FR_OK) {
-        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error((int)fr));
+        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error(fr));
         shell_job_failed(sh);
         return;
     }
@@ -135,7 +135,7 @@ static void file_done(shell_t *sh, gzjob_t *j) {
         shell_eprintf(sh, "gunzip: %s: ignoring trailing zeros\n", j->arg);
     if (!j->keep && (fr = f_unlink(j->in_path)) != FR_OK)
         shell_eprintf(sh, "%s: %s: not deleted: %s\n", j->cmd, j->arg,
-                      files_error_at((int)fr, FILES_DELETE, j->in_path));
+                      files_error_at(fr, FILES_DELETE, j->in_path));
     uint64_t us = time_us_64() - j->t0;
     unsigned long long ms = (unsigned long long)(us / 1000);
     if (j->gzip) {                          // speed: of the input, as for gunzip's output
@@ -254,7 +254,7 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
     }
     FRESULT fr = f_open(&j->in, j->in_path, FA_READ);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error((int)fr));
+        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error(fr));
         return false;
     }
     // A new .part only: one already there is someone's file (#556).
@@ -263,7 +263,7 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
             files_part_exists(sh, j->cmd, path_basename(j->part_path));
         else
             shell_eprintf(sh, "%s: %s: %s\n", j->cmd, path_basename(j->part_path),
-                          files_error_at((int)fr, FILES_CREATE, j->part_path));
+                          files_error_at(fr, FILES_CREATE, j->part_path));
         f_close(&j->in);
         return false;
     }
@@ -296,7 +296,7 @@ static bool put_out(shell_t *sh, gzjob_t *j) {
     if (fr == FR_OK)
         fr = files_sync_if_due(&j->out, &j->synced_at);
     if (fr != FR_OK) {
-        file_failed(sh, j, files_error((int)fr));
+        file_failed(sh, j, files_error(fr));
         return false;
     }
     j->out_pos += n;
@@ -349,7 +349,7 @@ static bool advance(shell_t *sh, gzjob_t *j) {
         UINT br;
         FRESULT fr = f_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
         if (fr != FR_OK) {
-            file_failed(sh, j, files_error((int)fr));
+            file_failed(sh, j, files_error(fr));
             return true;
         }
         j->in_pos = 0;

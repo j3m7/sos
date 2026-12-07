@@ -78,7 +78,7 @@ void files_release(files_hold_t hold) {
     holders--;
 }
 
-const char *files_error(int fr) {
+const char *files_error(FRESULT fr) {
     switch ((FRESULT)fr) {
     case FR_NO_FILE: return "no such file";
     case FR_DISK_ERR: return "disk error";

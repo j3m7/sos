@@ -169,7 +169,7 @@ static bool put(tarc_t *j, const uint8_t *p, size_t n) {
     if (fr == FR_OK)
         fr = files_sync_if_due(&j->out, &j->synced_at);
     if (fr != FR_OK) {
-        j->stop = files_error((int)fr);
+        j->stop = files_error(fr);
         return false;
     }
     j->out_bytes += n;
@@ -240,7 +240,7 @@ static bool add_dir(shell_t *sh, tarc_t *j, const FILINFO *fi) {
     level_t *l = &j->level[j->depth];
     FRESULT fr = f_opendir(&l->dir, j->abs);
     if (fr != FR_OK) {
-        skip(sh, j, j->rel[0] ? j->rel : j->abs, files_error((int)fr));
+        skip(sh, j, j->rel[0] ? j->rel : j->abs, files_error(fr));
         return true;
     }
     l->open = true;
@@ -281,7 +281,7 @@ static bool add_file(shell_t *sh, tarc_t *j, const FILINFO *fi) {
     }
     FRESULT fr = f_open(&j->in, j->abs, FA_READ);
     if (fr != FR_OK) {
-        skip(sh, j, j->rel, fr == FR_LOCKED ? "being written, skipped" : files_error((int)fr));
+        skip(sh, j, j->rel, fr == FR_LOCKED ? "being written, skipped" : files_error(fr));
         return true;
     }
     uint64_t size = f_size(&j->in);
@@ -310,7 +310,7 @@ static bool copy_data(shell_t *sh, tarc_t *j) {
     if (!j->shrank) {
         FRESULT fr = f_read(&j->in, j->buf, (UINT)n, &br);
         if (fr != FR_OK || br == 0) {
-            say(sh, j, j->rel, fr != FR_OK ? files_error((int)fr) : "shrank while read");
+            say(sh, j, j->rel, fr != FR_OK ? files_error(fr) : "shrank while read");
             say(sh, j, j->rel, "padded with zeros to its size");
             j->shrank = true;
         }
@@ -351,7 +351,7 @@ static bool start_path(shell_t *sh, tarc_t *j) {
         FRESULT fr = f_stat(j->abs, &fi);
         if (fr != FR_OK) {
             skip(sh, j, arg, fr == FR_NO_FILE || fr == FR_NO_PATH ? "no such file or directory"
-                                                                  : files_error((int)fr));
+                                                                  : files_error(fr));
             return true;
         }
     }
@@ -381,7 +381,7 @@ static bool walk(shell_t *sh, tarc_t *j) {
     if (!l->open) {                         // the deeper levels are gone: there is room
         fr = f_opendir(&l->dir, j->abs);
         if (fr != FR_OK) {
-            skip(sh, j, name, files_error((int)fr));
+            skip(sh, j, name, files_error(fr));
             j->depth--;
             return true;
         }
@@ -393,7 +393,7 @@ static bool walk(shell_t *sh, tarc_t *j) {
     fr = f_readdir(&l->dir, &fi);
     if (fr != FR_OK || !fi.fname[0]) {
         if (fr != FR_OK)
-            skip(sh, j, name, files_error((int)fr));
+            skip(sh, j, name, files_error(fr));
         pop(j);
         return true;
     }
@@ -515,8 +515,8 @@ static bool finish(shell_t *sh, tarc_t *j) {
     FRESULT fr = f_close(&j->out);
     if (fr != FR_OK) {
         f_unlink(j->part);
-        summary(sh, j, 0, files_error((int)fr));
-        shell_eprintf(sh, "tar: %s: %s\n", j->arg, files_error((int)fr));
+        summary(sh, j, 0, files_error(fr));
+        shell_eprintf(sh, "tar: %s: %s\n", j->arg, files_error(fr));
         shell_job_failed(sh);
         return job_end(sh, j);
     }
@@ -712,7 +712,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
             files_part_exists(sh, "tar", path_basename(part));
         else
             shell_eprintf(sh, "tar: %s: %s\n", path_basename(part),
-                          files_error_at((int)fr, FILES_CREATE, part));
+                          files_error_at(fr, FILES_CREATE, part));
         shell_job_failed(sh);
         if (gz)
             gzw_end(&j->gzw);

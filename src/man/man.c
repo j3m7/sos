@@ -245,7 +245,7 @@ static void start_page(shell_t *sh, install_job_t *j, const char *topic) {
     if (!j->dir_made) {
         // /sys is written by SOS from any shell, but only from the fixed source (the firmware's
         // own commit; docs/design/fs-layout.md §3.1), so there is no files_write_allowed() here.
-        FRESULT fr = (FRESULT)files_make_dirs(MAN_DIR, true);
+        FRESULT fr = files_make_dirs(MAN_DIR, true);
         if (fr != FR_OK) {
             shell_eprintf(sh, "man install: %s: %s\n", MAN_DIR, files_error(fr));
             shell_job_failed(sh);

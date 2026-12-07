@@ -366,13 +366,13 @@ void files_release(files_hold_t hold) {
         stub_bad_releases++;
 }
 
-const char *files_error(int fr) {
+const char *files_error(FRESULT fr) {
     static char buf[32];
     snprintf(buf, sizeof(buf), "FatFs error %d", fr);
     return fr == FR_NO_FILE || fr == FR_NO_PATH ? "no such file" : buf;
 }
 
-int files_make_dirs(const char *path, bool self) {
+FRESULT files_make_dirs(const char *path, bool self) {
     char p[256];
     snprintf(p, sizeof(p), "%s", path);
     size_t n = strlen(p);
