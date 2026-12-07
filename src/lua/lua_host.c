@@ -1320,9 +1320,9 @@ static void autorun_check(void) {
     else
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: running %s in the background", AUTORUN_PATH);
 }
-#endif // SOS_HAVE_FILES
 
-// --- the lua command ---------------------------------------------------------------------------
+// --- what only the card's code asks for: cron's background scripts (lua_host.h), and the
+// script's directory for rm's check of the directories in use (files/rm_cwd.c) -------------
 
 const char *lua_host_cwd(const shell_t **sh) {
     *sh = owner;
@@ -1330,14 +1330,6 @@ const char *lua_host_cwd(const shell_t **sh) {
     if ((state != LJ_START && state != LJ_RUNNING) || !lua_job.cwd[0])
         return NULL;
     return lua_job.cwd;
-}
-
-bool lua_host_running(void) {
-    return lua_job.state != LJ_IDLE;
-}
-
-uint32_t lua_host_job_seconds(void) {
-    return lua_job.state == LJ_IDLE ? 0 : (uint32_t)((time_us_64() - job_start_us) / 1000000);
 }
 
 const char *lua_host_start_bg(const char *path, const char *tag, uint32_t *handle) {
@@ -1363,6 +1355,17 @@ void lua_host_bg_stop(uint32_t handle) {
         return;
     lua_job.cancel = true;
     __sev();
+}
+#endif // SOS_HAVE_FILES
+
+// --- the lua command ---------------------------------------------------------------------------
+
+bool lua_host_running(void) {
+    return lua_job.state != LJ_IDLE;
+}
+
+uint32_t lua_host_job_seconds(void) {
+    return lua_job.state == LJ_IDLE ? 0 : (uint32_t)((time_us_64() - job_start_us) / 1000000);
 }
 
 void lua_host_forget(shell_t *sh) {
