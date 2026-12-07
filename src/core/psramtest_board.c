@@ -4,11 +4,12 @@
 // `psram`: the phase 0 measurements of docs/design/psram.md §8 (core/psramtest_board.h). The pure
 // half (patterns, the writer check, statistics) is core/psramtest.c.
 //
-// The PSRAM is set up by the SDK's hardware_psram at boot (linked only with SOS_PSRAM_TEST, a
-// Plus 2 W test build: CMakeLists.txt). The tool uses fixed regions of it, by offset:
+// The PSRAM is set up by the SDK's hardware_psram at boot, and the PSRAM pool over it
+// (core/psheap_board.c). The tool takes one 7 MB block from the pool, its area, and uses fixed
+// regions of it, by offset:
 //
 //   0       - 2 MB    M1: the copies (source 0-1 MB, destination 1-2 MB) and the random reads
-//   0       - size    M1: the pattern check over all of it, first
+//   0       - 7 MB    M1: the pattern check over all of it, first
 //   2 MB    + 64 KB   M3: the canary, checked after every flash operation
 //   2 MB+64 KB +32 KB M3: case (b)'s dirty block
 //   3 MB    + 64 KB   M3: case (c)'s region, core 1's writer
@@ -51,8 +52,12 @@
 #include "files/sdstat.h"
 #endif
 
-#define PS_CACHED   ((uintptr_t)XIP_BASE + 0x01000000u)    // 0x11000000: QMI chip select 1
-#define PS_UNCACHED (PS_CACHED + 0x04000000u)              // 0x15000000: the uncached mirror
+// The tool's area: one block of R_NEEDED bytes from the PSRAM pool (core/psheap.h), held while
+// a test or a load runs. Its regions are at fixed offsets in it; the uncached mirror of an
+// address is 64 MB above it (0x11... cached, 0x15... uncached).
+static uintptr_t area;
+#define PS_CACHED   area
+#define PS_UNCACHED (area + 0x04000000u)
 #define KB          1024u
 #define MB          (1024u * 1024u)
 
@@ -68,7 +73,7 @@
 #define R_LOAD_N    (1 * MB / 4)
 #define R_SCRATCH   (5 * MB)
 #define R_M2BUF     (6 * MB)
-#define R_NEEDED    (7 * MB)               // the highest region's end, rounded up
+#define R_NEEDED    (7 * MB)               // the highest region's end, rounded up: the area
 
 #define SRAM_BUF    (32 * KB)              // the SRAM side of the copies, M2's SRAM buffer
 #define CORE1_STACK (4 * KB)
@@ -109,6 +114,30 @@ static bool running;                       // a test runs (it keeps core 1 lent 
 
 static const char *mode_name(c1_mode_t m) {
     return m == C1_STREAM ? "stream" : m == C1_CHASE ? "chase" : m == C1_WRITER ? "writer" : "off";
+}
+
+// Take the area from the pool: NULL, or why not.
+static const char *area_take(void) {
+    if (area)
+        return NULL;
+    void *p = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, R_NEEDED);
+    if (p && heap_pool_of(p) != HEAP_POOL_PSRAM) {
+        heap_release(HEAP_HEALTH, p);      // (SRAM can't have 7 MB; but not there, whatever)
+        p = NULL;
+    }
+    if (!p)
+        return "the PSRAM pool has no 7 MB block free";
+    area = (uintptr_t)p;
+    ring_made = false;                     // whatever was there isn't the tool's
+    return NULL;
+}
+
+// Give it back once neither a test nor a load uses it.
+static void area_drop_if_idle(void) {
+    if (!area || running || c1_mode != C1_STOP)
+        return;
+    heap_release(HEAP_HEALTH, (void *)area);
+    area = 0;
 }
 
 static void core1_entry(void) {
@@ -225,6 +254,7 @@ static void core1_stop(void) {
     c1_mode = C1_STOP;
     if (!running)
         unlend_core1();
+    area_drop_if_idle();
 }
 
 // --- a core 0 benchmark: SHA-256 of an SRAM buffer, code fetched from flash ------------------------
@@ -289,6 +319,7 @@ static void end_run(void) {
     r.sram = NULL;
     running = false;
     unlend_core1();
+    area_drop_if_idle();
 }
 
 // --- M1: speed --------------------------------------------------------------------------------------
@@ -333,18 +364,13 @@ static uint32_t random_ns10(uintptr_t base, uint32_t span, uint32_t count) {
 }
 
 static step_t m1_step(shell_t *sh) {
-    uint32_t size = (uint32_t)psram_get_size();
+    uint32_t size = R_NEEDED;              // the pattern covers the tool's area
     uint32_t blocks = size / M1_BLOCK;
     if (r.sub == 0) {
-        shell_printf(sh, "m1 psram: %u KB at 0x%08x (uncached 0x%08x), clk_sys %u kHz, M1 timing "
-                     "0x%08x\n", (unsigned)(size / KB), (unsigned)PS_CACHED,
-                     (unsigned)PS_UNCACHED, (unsigned)(clock_get_hz(clk_sys) / 1000),
-                     (unsigned)qmi_hw->m[1].timing);
-        if (size < R_NEEDED) {
-            shell_printf(sh, "m1: ABORT: the PSRAM is %u KB; the tool needs %u KB\n",
-                         (unsigned)(size / KB), (unsigned)(R_NEEDED / KB));
-            return STOP;
-        }
+        shell_printf(sh, "m1 psram: %u KB, area %u KB at 0x%08x (uncached 0x%08x), clk_sys %u kHz, "
+                     "M1 timing 0x%08x\n", (unsigned)(psram_get_size() / KB),
+                     (unsigned)(size / KB), (unsigned)PS_CACHED, (unsigned)PS_UNCACHED,
+                     (unsigned)(clock_get_hz(clk_sys) / 1000), (unsigned)qmi_hw->m[1].timing);
         r.us_a = r.us_b = 0;
         r.sub++;
         return MORE;
@@ -823,9 +849,11 @@ static bool psram_job(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void status(shell_t *sh) {
-    shell_printf(sh, "PSRAM %s, %u KB at 0x%08x; core 1: %s\n",
+    shell_printf(sh, "PSRAM %s, %u KB; pool %u KB free, largest %u KB; core 1: %s\n",
                  psram_is_available() ? "set up" : "NOT set up", (unsigned)(psram_get_size() / KB),
-                 (unsigned)PS_CACHED, c1_mode == C1_STOP ? "free" : mode_name(c1_mode));
+                 (unsigned)(heap_pool_free(HEAP_POOL_PSRAM) / KB),
+                 (unsigned)(heap_pool_largest_free(HEAP_POOL_PSRAM) / KB),
+                 c1_mode == C1_STOP ? "free" : mode_name(c1_mode));
 }
 
 void psram_command(shell_t *sh, char *args) {
@@ -840,7 +868,7 @@ void psram_command(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    if (!psram_is_available()) {
+    if (!psram_is_available() || !heap_pool_ready(HEAP_POOL_PSRAM)) {
         shell_eprintf(sh, "psram: the PSRAM isn't set up\n");
         shell_job_failed(sh);
         return;
@@ -858,8 +886,11 @@ void psram_command(shell_t *sh, char *args) {
             return;
         }
         core1_stop();
-        const char *why = m == C1_STOP ? NULL : core1_start(m);
+        const char *why = m == C1_STOP ? NULL : area_take();
+        if (!why && m != C1_STOP)
+            why = core1_start(m);
         if (why) {
+            area_drop_if_idle();
             shell_eprintf(sh, "psram load: %s\n", why);
             shell_job_failed(sh);
             return;
@@ -894,12 +925,20 @@ void psram_command(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
+    why = area_take();
+    if (why) {
+        unlend_core1();
+        shell_eprintf(sh, "psram test: %s\n", why);
+        shell_job_failed(sh);
+        return;
+    }
     memset(&r, 0, sizeof(r));
     r.want = want;
     ring_made = false;                     // M1's pattern and M2's stream overwrite it
     r.sram = heap_alloc_reserved(HEAP_HEALTH, SRAM_BUF);
     if (!r.sram) {
         unlend_core1();
+        area_drop_if_idle();
         shell_eprintf(sh, "psram test: no memory for its 32 KB buffer\n");
         shell_job_failed(sh);
         return;

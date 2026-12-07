@@ -80,9 +80,9 @@ static uintptr_t msplim(void) {
 static void heap_read(bgcheck_heap_read_t *r, uintptr_t *end) {
     heap_snapshot_t s;
     heap_snapshot(&s);
-    size_t tags = 0;
+    size_t tags = 0;                        // SRAM's part: the PSRAM pool isn't newlib's heap
     for (int t = 0; t < HEAP_TAGS; t++)
-        tags += heap_tag_used((heap_tag_t)t);
+        tags += heap_tag_used_in((heap_tag_t)t, HEAP_POOL_SRAM);
     *r = (bgcheck_heap_read_t){s.used, s.free, s.arena, tags};
     *end = s.end;
 }

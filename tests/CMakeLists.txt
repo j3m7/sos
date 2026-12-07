@@ -661,6 +661,19 @@ endif()
 add_executable(test_heaptag test_heaptag.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_heaptag PRIVATE ${SOS_ROOT}/src)
 add_test(NAME heaptag COMMAND test_heaptag)
+# The PSRAM pool (docs/design/psram.md §4.6): TLSF over a buffer, alone and under heaptag.c.
+# SOS_PSHEAP_RESET lets a test set a fresh pool up.
+set(SOS_PSHEAP_SRC ${SOS_ROOT}/src/core/psheap.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
+set_source_files_properties(${SOS_ROOT}/lib/tlsf/tlsf.c PROPERTIES COMPILE_OPTIONS -w)  # TLSF's own
+add_executable(test_psheap test_psheap.c ${SOS_PSHEAP_SRC})
+target_include_directories(test_psheap PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_psheap PRIVATE SOS_PSHEAP_RESET=1)
+add_test(NAME psheap COMMAND test_psheap)
+add_executable(test_heaptag_psram test_heaptag_psram.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_PSHEAP_SRC})
+target_include_directories(test_heaptag_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_heaptag_psram PRIVATE SOS_PSHEAP_RESET=1)
+add_test(NAME heaptag_psram COMMAND test_heaptag_psram)
 
 # src/core/log.c: log levels, console output with input-line redraw, RAM history.
 add_executable(test_log test_log.c ${SOS_ROOT}/src/core/log.c)
@@ -1925,6 +1938,12 @@ sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_S
 # The shell's paths: path_resolve() and path_is_protected() against how FatFs reads the result
 # on exFAT (tests/fuzz/fat_model.h).
 sos_fuzz(path ${SOS_ROOT}/src/files/path.c)
+sos_fuzz(psheap ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})    # the PSRAM pool (TLSF)
+sos_fuzz_use(psheap INCLUDE ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(replay_psheap PRIVATE SOS_PSHEAP_RESET=1)
+if (SOS_FUZZ)
+    target_compile_definitions(fuzz_psheap PRIVATE SOS_PSHEAP_RESET=1)
+endif()
 if (TARGET wolfcrypt_host)
     # The host key's record from flash (a fake sealer: the target is the layout, not AES-GCM);
     # and sshd.c, included, behind stand-ins for pico-sshd's functions, lwIP and wolfSSH's

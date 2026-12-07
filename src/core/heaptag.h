@@ -9,8 +9,9 @@
 
 // Heap use by feature, for `mem`: malloc and friends with a tag naming what the memory is for.
 // Each tag keeps the bytes it holds now and the most it has held. A block is counted at the size
-// malloc really gave it (malloc_usable_size), so freeing needs no size and blocks carry no
-// header; malloc's own bookkeeping per block isn't counted. Pure C, safe from both cores.
+// its pool really gave it (malloc_usable_size, or psheap_usable for the PSRAM pool), so freeing
+// needs no size and blocks carry no header; the pools' own bookkeeping per block isn't counted.
+// Pure C, safe from both cores.
 typedef enum {
     HEAP_NET,       // SSH and TLS: all of wolfSSL/wolfSSH, session buffers, certificates, SFTP files.
                     // Named "ssh/tls".
@@ -78,10 +79,55 @@ void *heap_alloc_or_reclaim(heap_tag_t tag, size_t n);
 void *heap_realloc_or_reclaim(heap_tag_t tag, void *p, size_t n);
 char *heap_strdup(heap_tag_t tag, const char *s);
 
+// Where memory goes (docs/design/psram.md §4.1): the caller says how it's used, the board says
+// where that is. The functions above are HEAP_FAST's.
+typedef enum {
+    HEAP_FAST,      // SRAM: everything until a call site says otherwise
+    HEAP_BULK,      // large and streamed or cold: the PSRAM pool when the board has one with
+                    // room, else SRAM (a fallback, counted, always keeping HEAP_RESERVE)
+    HEAP_INTERNAL,  // never PSRAM, whatever a later policy says: secrets, DMA targets, data an
+                    // interrupt handler reads
+} heap_class_t;
+
+// The pools a block can be in. A board without PSRAM (the Pico 2 W) has only SRAM.
+typedef enum {
+    HEAP_POOL_SRAM,
+    HEAP_POOL_PSRAM,
+    HEAP_POOLS
+} heap_pool_t;
+
+// heap_alloc() and its family with a class. A HEAP_BULK request the PSRAM pool can't meet goes to
+// SRAM as heap_alloc_reserved() would, whichever of these was called: never into HEAP_RESERVE.
+// The PSRAM pool has no reserve (§4.3), and a refusal there raises no pressure (the directory
+// tables are in SRAM). HEAP_NET may not ask for HEAP_BULK (§4.5): that is a programming error,
+// which stops a test build (SOS_TEST_COMMANDS) and goes to SRAM in any other.
+void *heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *heap_alloc_reserved_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
+// realloc for an allocator that starts from NULL (Lua's): with p NULL, heap_alloc_in(); with a
+// block, heap_realloc() (cls is ignored: a block stays in its pool).
+void *heap_realloc_in(heap_tag_t tag, heap_class_t cls, void *p, size_t n);
+
+// The pool a block is in, by the PSRAM pool's bounds as set up at boot (§4.2): heap_release(),
+// heap_realloc() and the counters use it, so those take no class. A block stays in its pool: a
+// PSRAM block that can't grow fails (NULL, kept) rather than moving to SRAM. Its _reserved and
+// _or_reclaim resizes only need the pool to have room.
+heap_pool_t heap_pool_of(const void *p);
+// Has this board a PSRAM pool (set up at boot)?
+bool heap_pool_ready(heap_pool_t pool);
+// A pool's free bytes and the largest request it surely meets now: SRAM's are heap_free() and
+// heap_largest_free() (core/heap.h); 0 for a pool the board hasn't.
+size_t heap_pool_free(heap_pool_t pool);
+size_t heap_pool_largest_free(heap_pool_t pool);
+// HEAP_BULK requests that went to SRAM since boot: every one on a board without PSRAM.
+size_t heap_bulk_fallbacks(void);
+
 const char *heap_tag_name(heap_tag_t tag);
 bool heap_tag_built(heap_tag_t tag);        // false: its feature is left out of this build, so
                                             // `mem` and Lua's sos.mem() don't list it
-size_t heap_tag_used(heap_tag_t tag);       // bytes held now
-size_t heap_tag_peak(heap_tag_t tag);       // the most held at once since boot
+size_t heap_tag_used(heap_tag_t tag);       // bytes held now, both pools
+size_t heap_tag_peak(heap_tag_t tag);       // the most held at once since boot, both pools
+size_t heap_tag_used_in(heap_tag_t tag, heap_pool_t pool);  // the part of heap_tag_used() there
 
 #endif

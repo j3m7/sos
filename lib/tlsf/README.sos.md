@@ -1,0 +1,28 @@
+# TLSF in SOS
+
+The PSRAM pool's allocator (docs/design/psram.md §4.6): Matthew Conte's Two-Level Segregated Fit,
+version 3.1, BSD-3-Clause (the licence is at the top of `tlsf.h`).
+
+- **Source:** https://github.com/mattconte/tlsf, commit
+  `deff9ab509341f264addbd3c8ada533678591905` (2020-03-29), the latest when copied (2026-12-07).
+  The upstream is quiet, so SOS keeps this copy rather than a submodule.
+- **Line endings:** upstream's CRLF were converted to LF. Nothing else in upstream's code
+  changed.
+- **SOS additions,** at the end of `tlsf.c` and declared at the end of `tlsf.h`, each in a block
+  marked "SOS additions":
+  - `tlsf_largest_free_class()`: the lower bound of the largest non-empty free list's size
+    class, from the two bitmaps in O(1). `core/psheap.c` turns it into the largest request that
+    surely succeeds, for admission checks.
+  - `tlsf_resize_in_place()`: `tlsf_realloc()` without the move. It grows into a free next block
+    or shrinks, else returns NULL. `core/psheap.c` uses it so that a block that has to move is
+    copied outside the pool's lock.
+
+To compare with upstream (the diff shows only the additions):
+
+```sh
+u=https://raw.githubusercontent.com/mattconte/tlsf/deff9ab509341f264addbd3c8ada533678591905
+diff <(curl -sL $u/tlsf.c | sed 's/\r$//') lib/tlsf/tlsf.c
+```
+
+On a 32-bit build TLSF aligns blocks to 4 bytes. `core/psheap.c` asks for 8, as newlib's malloc
+gives, through `tlsf_memalign()`.

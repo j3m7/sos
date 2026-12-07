@@ -10,13 +10,14 @@ DESCRIPTION
     Testing only: in a Plus 2 W image built with SOS_TEST_COMMANDS and
     SOS_PSRAM_TEST, the measurements that size the PSRAM's use
     (docs/design/psram.md, phase 0).
-    No other image sets the PSRAM up. Each step holds the main loop, so SSH
-    and the network wait while it runs: not for a board in use.
+    The tool works in one 7 MB block of the PSRAM pool, held while a test
+    or a load runs. Each step holds the main loop, so SSH and the network
+    wait while it runs: not for a board in use.
 
-    'psram' says whether the PSRAM is set up, its size, and what core 1 is
-    doing for this tool.
+    'psram' says whether the PSRAM is set up, its size, the pool's free
+    bytes and largest block, and what core 1 is doing for this tool.
 
-    'psram test m1' is speed: a pattern over the whole PSRAM, copies between
+    'psram test m1' is speed: a pattern over the tool's block, copies between
     SRAM and PSRAM through the cached and the uncached window, and random
     reads, with SRAM's figures beside them. 'm2' reads and writes a 256 KB
     file on the card with the buffer in SRAM, then in PSRAM (a plain card

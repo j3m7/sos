@@ -30,6 +30,10 @@
 #include "core/rootsource.h"
 #include "core/consoleonly.h"
 #include "core/cryptoheap.h"
+#if SOS_BOARD_PLUS2
+#include "core/psheap.h"
+#include "core/psheap_board.h"
+#endif
 #include "core/sensors.h"
 #include "core/settings.h"
 #include "core/stackguard.h"
@@ -231,6 +235,13 @@ int main(void) {
     history_boot();                     // this boot's record, with the time if the RTC had it
 
     cryptoheap_init();                  // wolfSSL heap accounting, before any allocation
+#if SOS_BOARD_PLUS2
+    if (psheap_board_init())            // the PSRAM pool, before anything asks for it
+        log_msg(SOS_LOG_KERN | SOS_LOG_INFO, "PSRAM: a pool of %u KB",
+                (unsigned)(psheap_size() / 1024));
+    else
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "PSRAM: none found; large blocks use SRAM");
+#endif
     tls_init();                         // and TLS connections' peaks from it
     // Nothing works without these: a panic, whose record names why (core/fault.c), rather than
     // returning from main(), which the SDK turns into a breakpoint, a hard fault with no reason

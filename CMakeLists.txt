@@ -652,6 +652,22 @@ if (PICO_PLATFORM MATCHES "^rp2350")
     target_compile_definitions(sos PRIVATE PICO_RP2040=0)
 endif()
 
+# The Plus 2 W's PSRAM (docs/design/psram.md §2, §4.6): the SDK sets it up at boot, its size
+# detected, and again after every flash operation; core/psheap puts the pool over it, with TLSF
+# (lib/tlsf, lib/tlsf/README.sos.md: its own code, without SOS's warnings). The Pico 2 W has
+# none and builds none of this: heaptag.c reaches the pool through weak symbols, which are NULL
+# there, so every HEAP_BULK request goes to SRAM.
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    target_sources(sos PRIVATE src/core/psheap.c src/core/psheap_board.c lib/tlsf/tlsf.c)
+    set_source_files_properties(src/core/psheap.c src/core/psheap_board.c PROPERTIES
+        COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+    target_include_directories(sos PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lib/tlsf)
+    target_link_libraries(sos hardware_psram)
+    # Ask the chip its size (its ID read) rather than trust the board header's 8 MB: a board whose
+    # PSRAM doesn't answer gets no pool (§2), and every HEAP_BULK request goes to SRAM.
+    target_compile_definitions(sos PRIVATE PICO_AUTO_DETECT_PSRAM_SIZE=1)
+endif()
+
 target_include_directories(sos PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src             # "subsystem/header.h"
     ${LUA_ROOT}
@@ -859,7 +875,7 @@ if (SOS_FORCE_CONSOLE_ONLY)
     message(STATUS "SOS: this image treats every board as console-only (SOS_FORCE_CONSOLE_ONLY)")
 endif()
 
-# Test builds on the Plus 2 W only: -DSOS_PSRAM_TEST=ON links hardware_psram and adds `psram`, the
+# Test builds on the Plus 2 W only: -DSOS_PSRAM_TEST=ON adds `psram`, the
 # PSRAM design's phase 0 measurements (docs/design/psram.md §8).
 option(SOS_PSRAM_TEST "TEST ONLY: set the PSRAM up and add the psram measurements (Plus 2 W)" OFF)
 if (SOS_PSRAM_TEST)
@@ -930,14 +946,13 @@ if (SOS_TEST_COMMANDS)
         set_source_files_properties(src/files/sdfault.c PROPERTIES COMPILE_OPTIONS
             "${SOS_FIRMWARE_WARNINGS}")
     endif()
-    # `psram` (docs/design/psram.md §8, phase 0), with -DSOS_PSRAM_TEST=ON: the PSRAM is set up at
-    # boot by the SDK's hardware_psram, linked here only, so that no other image touches chip
-    # select 1 (GPIO47) or sets the PSRAM up again after each flash operation.
+    # `psram` (docs/design/psram.md §8, phase 0), with -DSOS_PSRAM_TEST=ON: the measurements, in
+    # one block of the PSRAM pool.
     if (SOS_PSRAM_TEST)
         target_sources(sos PRIVATE src/core/psramtest.c src/core/psramtest_board.c)
         set_source_files_properties(src/core/psramtest.c src/core/psramtest_board.c PROPERTIES
             COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
-        target_link_libraries(sos hardware_psram pico_multicore)   # core 1 even without Lua
+        target_link_libraries(sos pico_multicore)   # core 1 even without Lua
         target_compile_definitions(sos PRIVATE SOS_PSRAM_TEST=1)
         message(STATUS "SOS: this image sets up the PSRAM and has `psram` (SOS_PSRAM_TEST)")
     endif()
