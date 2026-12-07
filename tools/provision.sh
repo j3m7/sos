@@ -131,8 +131,10 @@ fi
 mkdir -p "$work"
 
 # SOS_BOARD_PLUS2=0: mkconfig checks only the card-detect pin, on GPIO0-29, where the board
-# families' pin tables agree (core/pins.h).
-${HOSTCC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -DSOS_BOARD_PLUS2=0 -O1 -Wall -Wextra -I"$root/src" \
+# families' pin tables agree (core/pins.h). The Adalogger's defines: the same config image
+# serves every carrier, and the card-detect check is moot with none.
+${HOSTCC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -DSOS_BOARD_PLUS2=0 \
+    -DSOS_CARRIER_ADALOGGER=1 -DSOS_HAVE_FILES=1 -O1 -Wall -Wextra -I"$root/src" \
     -I"$root/tools/host" \
     -o "$work/sos-mkconfig" "$root/tools/host/mkconfig.c" "$root/src/core/config.c" \
     "$root/src/core/config_tlv.c" "$root/src/core/pins.c" \

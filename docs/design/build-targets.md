@@ -1,10 +1,10 @@
 # Build targets: boards, carriers, and options for Lua and mail only
 
 Status (2026-12-06): merged at the user's word (#1058). Phase 2 (releases without images, #1060)
-and phase 3 (the network always built, #1065) are built and merged; phase 4 (the six small
-options folded in) is built. Supersedes the option model of [build-features.md](build-features.md):
-its decisions 1 and 9, §3, §6, §8 and phase 7; phase 6 (FILES) returns in another form, following
-the carrier. That note stays as the record of how the `#if SOS_HAVE_` seams were built, and its
+and phase 3 (the network always built, #1065) are built and merged, and so is phase 4 (the six
+small options folded in, #1085); phase 5a (the carrier axis) is built. Supersedes the option
+model of [build-features.md](build-features.md): its decisions 1 and 9, §3, §6, §8 and phase 7;
+phase 6 (FILES) returns in another form, following the carrier. That note stays as the record of how the `#if SOS_HAVE_` seams were built, and its
 decisions 2-8 and 10 still hold.
 
 Question (the user's, 2026-12-06): the 14 feature options cost too much to build and test (31
@@ -64,8 +64,8 @@ refuses any other at configure time:
 | Board (`PICO_BOARD`) | Carrier (`SOS_CARRIER`) | Presets | Board passes on |
 |---|---|---|---|
 | `pico2_w` | `adalogger` (default) | `debug`, `release`, `minsize` | dev-1, dev-2 |
-| `pico2_w` | `none` | `pico2w-none`, `pico2w-none-release` | dev-1 or dev-2, card out |
-| `pimoroni_pico_plus2_w_rp2350` | `adalogger` | `plus2w`, `plus2w-release` | dev-3: today with no card fitted (board-plus2w.md phase 1), with an Adalogger from its phase 3 |
+| `pico2_w` | `none` | `pico2w-none`, `pico2w-none-release` | dev-2 (no card) |
+| `pimoroni_pico_plus2_w_rp2350` | `adalogger` | `plus2w`, `plus2w-release` | dev-3, with its card and RTC (fitted 2026-12-06) |
 | `pimoroni_pico_plus2_w_rp2350` | `none` | `plus2w-none`, `plus2w-none-release` | dev-3 |
 
 - **The board decides** the pin table, flash size, the sensors (VSYS on GPIO29 or GPIO43) and the
@@ -75,8 +75,12 @@ refuses any other at configure time:
   (decision 5, §3.1) and which pins SOS reserves. `SOS_CARRIER_ADALOGGER` and `SOS_HAVE_FILES` are
   defined 0 or 1 on every source, tested with `#if` (build-features.md decision 4); they replace
   board-plus2w.md §5.4's `SOS_BOARD_SD_SLOT`. With `none`, GP4/5 and GP16-19 are free for `pin`
-  (board-plus2w.md §10.1 answer 8). The RTC needs nothing: `rtc_init()` already finds none in
-  about 100 µs.
+  (board-plus2w.md §10.1 answer 8). **The RTC follows the carrier too** (corrected in phase 5a):
+  `rtc_init()` drives GP4/5 as I2C with pull-ups whether or not a chip answers, so with `none`
+  it isn't called, and the RTC reads as absent everywhere (`timectl`, `rtc-drift`, Lua), as on
+  a board with its Adalogger missing; the time comes from NTS. An earlier version of this note
+  said the RTC needed nothing because `rtc_init()` finds none in about 100 µs; that would have
+  taken GP4/5 from `pin`.
 - A carrier is not a feature: there is no `SOS_FEATURE_ADALOGGER`, as there is no
   `SOS_FEATURE_PLUS2`, and no `SOS_FEATURE_FILES` a builder sets. This settles board-plus2w.md
   §5.4's open choice: FILES compiled out by the carrier, not the "small switch" that kept the
@@ -271,8 +275,11 @@ Reviewer on its own.
    presets, FILES following the carrier with everything in §3.1, and the freed pins (§3). It
    starts with an inventory of each part in §3.1 with FILES off, and is the largest phase: the
    cascade build-features.md §4.7 left for last. This is board-plus2w.md §5.4's step
-   2b; it goes to whichever session owns the Plus port then. Board passes: dev-1 or dev-2 card
-   out with `pico2w-none`, dev-3 with `plus2w-none`.
+   2b; it goes to whichever session owns the Plus port then. Board passes: dev-2 (the user's
+   cardless Pico 2 W) with `pico2w-none`, dev-3 with `plus2w-none` (its card in, unused).
+   In two PRs: **5a** the axis itself (`SOS_CARRIER`, the table, the presets, the defines, the
+   RTC and the GP4/5 reservation following the carrier), byte-identical for every Adalogger
+   target; **5b** FILES following the carrier, part by part.
 6. **The SDK with driver v2.0.0** (2.3.2, when it is released): move the pin; re-run the board
    passes on dev-1 and dev-3 (boot, flash stores, Wi-Fi and the #750 checks, SSH); add the
    driver's MIT text and the blob's license to the licenses archive; and, if the user decides to

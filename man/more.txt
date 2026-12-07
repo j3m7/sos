@@ -6,6 +6,9 @@ SYNOPSIS
     <command> | more
 
 DESCRIPTION
+    'less' is another name for 'more': 'less <file>' and '<command> | less'
+    are the same, with no options of their own.
+
     Shows the file a screen at a time, on the same kind of terminal as 'edit'
     and with the same screen size handling (over SSH it follows the window;
     on the console, press Ctrl-L after resizing). The file

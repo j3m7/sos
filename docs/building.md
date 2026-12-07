@@ -193,10 +193,18 @@ Presets besides `debug`, `release` and `minsize`, each in its own build director
 ```sh
 cmake --preset plus2w && cmake --build --preset plus2w     # the Pimoroni Pico Plus 2 W
 cmake --preset plus2w-release && cmake --build --preset plus2w-release
+cmake --preset pico2w-none && cmake --build --preset pico2w-none   # a bare Pico 2 W
 ```
 
+`pico2w-none`, `pico2w-none-release`, `plus2w-none` and `plus2w-none-release` build each board
+for no carrier (`SOS_CARRIER=none`; the default is `adalogger`, the Adafruit Adalogger
+FeatherWing). With no carrier there is no RTC: GP4/5 are free for `pin`, and the time comes from
+NTS. The card code is still built on every target for now (build-targets.md §7, phase 5b).
+`version` names the carrier: `board: serial ... (Pico 2 W, no carrier)`.
+
 `PICO_BOARD` must be one of the boards in `cmake/board.cmake`: `pico2_w` (the default) or
-`pimoroni_pico_plus2_w_rp2350`; any other is refused at configure time. The Plus 2 W builds
+`pimoroni_pico_plus2_w_rp2350`, and `SOS_CARRIER` `adalogger` or `none`; any other is refused
+at configure time. The Plus 2 W builds
 with the Pico 2 W's features and has its own pin table (GPIO40-43, 45 and 47 are the board's) and
 VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just build <preset>`
 builds any preset in its own directory (`just build plus2w-release` gives
