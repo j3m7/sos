@@ -2893,6 +2893,10 @@ static bool sub_asked(const shell_t *sh) {
     return sh->cur ? sh->cur->ask.fn != NULL : sh->answer != NULL;
 }
 
+#if SOS_HAVE_FILES
+// What only the card's commands call: the file marks (files.c), and a script's or cron's line
+// (script.c, cron.c), checked and run here. With no card, nothing calls them (#1097).
+
 // The pipeline write_out() writes into now, or NULL for the terminal (or nowhere).
 static pipeline_t *out_pipe(shell_t *sh) {
     if (sh->chain && sh->chain->muted && chain_cur(sh))
@@ -3133,6 +3137,7 @@ shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel) {
         glob_release(&s->glob);
     return r;
 }
+#endif // SOS_HAVE_FILES
 
 // `<line> &` (§3.1, §3.4): refused for a full-screen program anywhere in the line (a command
 // flagged SHELL_SCREEN, or the sink `more`); else started in a new entry, its output held from
