@@ -1049,8 +1049,9 @@ fails here fails locally too. Its jobs, side by side:
 
   The same job then builds every libFuzzer program (`fuzz_<target>`, what `just fuzz` runs)
   with clang and `-DSOS_FUZZ=ON`, without running them (#1109): those link their own copies of
-  some libraries, so one can stop linking while its replay still passes. clang's warnings there
-  are listed in a group, not fatal. Locally:
+  some libraries, so one can stop linking while its replay still passes. A clang warning fails
+  it too (#1129): clang warns where gcc doesn't, such as `-Wsign-conversion` from an enum.
+  Locally:
 
   ```sh
   tools/build-dir.sh build-fuzz

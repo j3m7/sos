@@ -110,12 +110,12 @@ static bool may_write(shell_t *sh, const char *cmd, const char *path) {
 
 // --- helpers ---------------------------------------------------------------------------------
 
-const char *files_error(int fr) {
+const char *files_error(FRESULT fr) {
     if (fr == FILES_FULL)
         return "the card is full";
     if (fr == FILES_ROTATED)
         return "the log file was rotated: open it again";
-    switch ((FRESULT)fr) {
+    switch (fr) {
     case FR_NO_FILE:      return "no such file";
     case FR_NO_PATH:      return "no such directory";
     case FR_EXIST:        return "already exists";
@@ -130,14 +130,14 @@ const char *files_error(int fr) {
     }
 }
 
-const char *files_fr_str(int fr) {
+const char *files_fr_str(FRESULT fr) {
     if (fr == FILES_ROTATED)
         return "the log file was rotated: open it again";
-    return fr == FILES_FULL ? "the card is full" : FRESULT_str((FRESULT)fr);
+    return fr == FILES_FULL ? "the card is full" : FRESULT_str(fr);
 }
 
 // FatFs gives FR_DENIED for several causes in one call (#674, #357): a look tells them apart.
-const char *files_error_at(int fr, files_op_t op, const char *path) {
+const char *files_error_at(FRESULT fr, files_op_t op, const char *path) {
     if (fr != FR_DENIED || !path)
         return files_error(fr);
     FILINFO fi;
@@ -161,7 +161,7 @@ const char *files_error_at(int fr, files_op_t op, const char *path) {
     return "its directory can't take another entry";
 }
 
-void files_say(shell_t *sh, bool err, ...) {
+void files_say(shell_t *sh, int err, ...) {
     void (*put)(shell_t *, const char *, size_t) = err ? shell_ewrite : shell_write;
     va_list ap;
     va_start(ap, err);
@@ -256,7 +256,7 @@ FRESULT files_sync_if_due(FIL *f, uint64_t *synced_at) {
     return f_sync(f);
 }
 
-int files_make_dirs(const char *path, bool self) {
+FRESULT files_make_dirs(const char *path, bool self) {
     char dir[PATH_LEN];
     size_t len = strlen(path);
     if (path[0] != '/' || len >= sizeof(dir))
@@ -312,7 +312,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
         fr = f_rename(dest, old);
         if (fr != FR_OK) {
             files_say(sh, true, cmd, ": ", dest, ": can't move it aside to ", old, ": ",
-                      files_error_at((int)fr, FILES_CREATE, old), NULL);
+                      files_error_at(fr, FILES_CREATE, old), NULL);
             files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
             *why = "not replaced";
             return FILES_KEPT;
@@ -321,7 +321,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
     }
     fr = f_rename(part, dest);
     if (fr != FR_OK) {
-        *why = files_error_at((int)fr, FILES_CREATE, dest);
+        *why = files_error_at(fr, FILES_CREATE, dest);
         if (aside && f_rename(old, dest) != FR_OK) {
             files_say(sh, true, cmd, ": the old file is in ", old, NULL);
             files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
@@ -330,7 +330,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
         return FILES_NOT_INSTALLED;
     }
     if (aside && (fr = f_unlink(old)) != FR_OK)
-        files_say(sh, true, cmd, ": ", old, ": ", files_error_at((int)fr, FILES_DELETE, old),
+        files_say(sh, true, cmd, ": ", old, ": ", files_error_at(fr, FILES_DELETE, old),
                   " (the old file; remove it by hand)", NULL);
     *why = NULL;
     return FILES_INSTALLED;

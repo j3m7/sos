@@ -640,15 +640,15 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         shell_eprintf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, why);
         goto out;
     }
-    FRESULT fr = (FRESULT)files_make_dirs(CARD_TLS_DIR, true);
+    FRESULT fr = files_make_dirs(CARD_TLS_DIR, true);
     if (fr != FR_OK) {
-        shell_eprintf(sh, CMD ": " CARD_TLS_DIR ": %s\n", files_error((int)fr));
+        shell_eprintf(sh, CMD ": " CARD_TLS_DIR ": %s\n", files_error(fr));
         goto out;
     }
     fr = write_file(out, n);
     if (fr != FR_OK) {
         shell_eprintf(sh, CMD ": %s: %s; nothing approved\n", CERTSTORE_FILE,
-                      files_error((int)fr));
+                      files_error(fr));
         goto out;
     }
     uint8_t hash[WC_SHA256_DIGEST_SIZE];

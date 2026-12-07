@@ -29,7 +29,7 @@
 
 // --- what logfile_fat.c uses besides FatFs ---------------------------------------------------------
 
-const char *files_error(int fr) {
+const char *files_error(FRESULT fr) {
     static char text[32];
     snprintf(text, sizeof(text), "FatFs error %d", fr);
     return text;

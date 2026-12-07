@@ -68,7 +68,7 @@ static glob_open_t fs_open(glob_fs_t *fs, const char *path) {
         return GLOB_OPEN_OK;
     if (fr == FR_NO_PATH || fr == FR_NO_FILE || fr == FR_INVALID_NAME)
         return GLOB_OPEN_NONE;              // not there, or a file
-    failed(r, files_error((int)fr));
+    failed(r, files_error(fr));
     return GLOB_OPEN_FAILED;
 }
 
@@ -79,7 +79,7 @@ static const char *fs_next(glob_fs_t *fs, bool *dir) {
         return NULL;
     FRESULT fr = f_readdir(&r->dir, &r->fi);
     if (fr != FR_OK) {
-        failed(r, files_error((int)fr));
+        failed(r, files_error(fr));
         return NULL;
     }
     if (!r->fi.fname[0])

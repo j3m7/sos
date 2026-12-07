@@ -74,7 +74,7 @@ bool mail_store_exists(const char *name) {
 }
 
 static const char *make_dir(const char *path) {
-    FRESULT fr = (FRESULT)files_make_dirs(path, true);
+    FRESULT fr = files_make_dirs(path, true);
     return fr == FR_OK ? NULL : files_error(fr);
 }
 

@@ -45,9 +45,10 @@ sos_config_t *settings(void) { return &cfg; }
 uint64_t time_us_64(void) { return now; }
 
 // tests/test_sshd_keydel.c includes this file and reads these: the last line logged, the
-// sessions disconnected, and whether a shell is worth keeping (detaching).
+// sessions disconnected, and whether a shell is worth keeping (detaching). The fuzz target itself
+// never reads the count (clang's -Wunused-but-set-global, #1129).
 static char stub_log[256];
-static unsigned stub_disconnects;
+__attribute__((unused)) static unsigned stub_disconnects;
 static bool stub_disconnected[SOS_SSH_MAX_SESSIONS];
 static bool stub_worth_keeping;
 
