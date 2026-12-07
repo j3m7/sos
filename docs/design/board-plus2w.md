@@ -410,7 +410,7 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
   writes won't break a configured PSRAM. SOS's own `flash_do_cmd()` (the JEDEC read,
   `health_board.c:166-171`) must be checked for the same then.
 - PSRAM use (heap, Lua, TCP and mail buffers, the dir table) is a design of its own, after
-  phase 3.
+  phase 3: [psram.md](psram.md).
 
 ## 8. Build, CI and tools
 
