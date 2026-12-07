@@ -406,11 +406,31 @@ def reply_steps(ch, run, a, cfg, host, runid, msgid, subject, user):
     mark = cmd(ch, run, f"cat {DRAFTS}/{name}.re")
     run.check("the reply mark names the original (INBOX)",
               f"id {msgid}" in mark and re.search(r"^folder $", mark, re.M) is not None)
-    out = cmd(ch, run, f"mail send {ACCOUNT} {name}", timeout=60, until=r"Send\? Type yes: $")
-    run.check("mail send shows the reply", f"Re: {subject}" in out)
-    out = answer(ch, run, "yes", PROMPT, timeout=180)
+    pager = None
+    if a.reply_kept:                # INBOX.state open in a pager: its save gets FR_LOCKED (#915)
+        pager = boardio.Ssh(a.host, a.user)
+        pager.login()
+        pager.write(f"less {STATE_DIR}/INBOX.state\r")
+        time.sleep(2.0)
+    try:
+        out = cmd(ch, run, f"mail send {ACCOUNT} {name}", timeout=60,
+                  until=r"Send\? Type yes: $")
+        run.check("mail send shows the reply", f"Re: {subject}" in out)
+        out = answer(ch, run, "yes", PROMPT, timeout=180)
+    finally:
+        if pager:
+            pager.write("q")
+            time.sleep(1.0)
+            pager.close()
     run.check("mail send: the reply sent", "mail send: sent to 1 recipient" in out)
-    run.check("no answered-mark complaint", "isn't marked so" not in out)
+    if a.reply_kept:
+        run.check("the mark kept for the next sync",
+                  "the message answered isn't marked so yet" in out
+                  and "(the next mail sync marks it)" in out)
+        kept = cmd(ch, run, f"ls {STATE_DIR}/answered")
+        run.check("one kept mark in the state's answered/", len(re.findall(r"\.re\b", kept)) == 1)
+    else:
+        run.check("no answered-mark complaint", "isn't marked so" not in out)
     out = cmd(ch, run, f'dmesg | grep "mail: {ACCOUNT}"', timeout=30)
     ids = re.findall(rf"mail: {ACCOUNT} (?:may have )?sent (<[0-9a-f]{{32}}@[^>\s]+>)", out)
     reply_msgid = ids[-1] if ids and ids[-1] != msgid else None
@@ -423,13 +443,48 @@ def reply_steps(ch, run, a, cfg, host, runid, msgid, subject, user):
         m = re.match(rf"^ +{n} (.)(.)(.)  ", line)
         if m and f"sos-test {runid} send" in line:
             flags = m.group(3)
-    run.check("mail list shows the original answered (A)", flags == "A")
-    out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=a.sync_timeout)
+    if a.reply_kept:
+        run.check("mail list: the original not answered yet (the mark is kept)", flags != "A")
+    else:
+        run.check("mail list shows the original answered (A)", flags == "A")
+    if a.sync_edge:
+        out = edge_sync(ch, run, a)
+    else:
+        out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=a.sync_timeout)
+    if a.reply_kept:
+        run.check("the sync marks the kept reply",
+                  "replies sent earlier: 1 marked \\Answered\n" in out.replace("\r", ""))
+        kept = cmd(ch, run, f"ls {STATE_DIR}/answered")
+        run.check("no kept mark left", ".re" not in kept)
     run.check("the sync sends the flag", "1 flag change(s) sent" in out)
     uids = [u for u in host._uids_msgid("INBOX", msgid) if host._is_ours(u, msgid, runid)]
     run.check("host: the original is \\Answered",
               bool(uids) and all("\\Answered" in host.flag_list(u) for u in uids))
     return reply_msgid
+
+
+def edge_sync(ch, run, a):
+    """--sync-edge (#915, a SOS_TEST_COMMANDS image, on the console): mail sync refused with the
+    heap held down, which says what it needs; then held down to just that (plus 4 KB) it must be
+    admitted and run through. The heap is released afterwards in any case. The sync's output."""
+    out = ""
+    try:
+        held = cmd(ch, run, "mem hold leave 40", timeout=60)
+        run.check("mem hold (a SOS_TEST_COMMANDS image)", "usage" not in held.lower())
+        out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=120)
+        m = re.search(r"\((\d+) KB needed, (\d+) KB free\)", out)
+        run.check("mail sync refused short of memory says what it needs", m is not None)
+        cmd(ch, run, "mem release", timeout=60)
+        if not m:
+            return out
+        cmd(ch, run, f"mem hold leave {int(m.group(1)) + 4}", timeout=60)
+        out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=a.sync_timeout)
+        run.check("mail sync at its admission's edge: admitted and done",
+                  "INBOX:" in out and "not enough free memory" not in out
+                  and "out of memory" not in out)
+    finally:
+        cmd(ch, run, "mem release", timeout=60)
+    return out
 
 
 def clean_run(ch, line, **kw):
@@ -1352,6 +1407,13 @@ def main():
                     help="with --send: mail reply to the run's message and send that reply (a "
                          "second message to the account itself), \\Answered on the original; both "
                          "removed afterwards by Message-ID (4c)")
+    ap.add_argument("--reply-kept", action="store_true",
+                    help="with --reply (#915): INBOX.state held open in a pager over SSH while the "
+                         "reply is sent, so \\Answered can't be saved: the mark is kept, and the "
+                         "next sync marks it; no message more than --reply")
+    ap.add_argument("--sync-edge", action="store_true",
+                    help="with --reply-kept, on a SOS_TEST_COMMANDS image (#915): that sync at its "
+                         "admission's edge, the heap held down with mem hold to what it needs")
     ap.add_argument("--holds", action="store_true",
                     help="#849: sd unmount refused while a mail sync downloads, mail read renders, "
                          "mail save copies and mail reply renders the run's own 850 KB messages "
@@ -1378,6 +1440,10 @@ def main():
         ap.error("--append and --reply go with --send")
     if a.cut_append and not a.append:
         ap.error("--cut-append goes with --append")
+    if a.reply_kept and not a.reply:
+        ap.error("--reply-kept goes with --reply")
+    if a.sync_edge and not a.reply_kept:
+        ap.error("--sync-edge goes with --reply-kept")
 
     env = os.environ.get("MAIL_TEST_ENV", os.path.expanduser("~/.config/sos/mail-test.env"))
     if not os.path.exists(env):
