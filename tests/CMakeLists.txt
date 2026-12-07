@@ -2090,7 +2090,8 @@ if (TARGET wolfssh_host)
     target_include_directories(test_sshd_rings PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_rings COMMAND test_sshd_rings)
     # A shell session's graceful disconnect: exit after everything is acknowledged (#901), the
-    # drain limit counted from the last progress (#902).
+    # drain limit counted from the last progress (#902); a channel the client closes ends the
+    # session (#1103).
     add_executable(test_sshd_drain test_sshd_drain.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_drain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_drain COMMAND test_sshd_drain)

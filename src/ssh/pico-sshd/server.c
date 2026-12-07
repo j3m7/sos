@@ -61,7 +61,8 @@
      rb_out is more than half full, and ssh_session_write() waits (bounded) for room.
    - Channel input is drained on every pass, not only on WS_CHAN_RXD. Client EOF ends the
      session cleanly once its input is consumed; stderr-type extended data is discarded
-     instead of ending the session.
+     instead of ending the session. A client that closes the session channel ends the
+     session, EOF or not, even if it keeps the TCP connection open (#1103).
    - Output is batched: ssh_session_write() only queues (sending early only when rb_out is
      full) and ssh_session_send_output() sends it once the shell has run, so a burst of small
      writes becomes a few large packets. ssh_session_write_space() reports the free room.
@@ -1131,6 +1132,23 @@ static void ssh_session_process_input(ssh_session_t *ss)
 				ss->eof_received = true;
 			break;
 		case WS_CHANNEL_CLOSED:
+			/* wolfSSH has answered the close and removed the channel, and doesn't say
+			   which one it was. Without the session channel there is nothing more to do:
+			   no output can go out, and the client may keep the TCP connection open, so
+			   end the session here or it would hold its slot and shell (#1103).
+			   wolfSSH_accept() only completes with the channel open, so in CS_CONNECT a
+			   missing channel 0 has been closed. */
+			if (!wolfSSH_ChannelFind(ss->ssh, 0, WS_CHANNEL_ID_SELF)) {
+				ip_addr_t ip;
+				uint16_t port;
+				if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
+					LOG_MSG(LOG_AUTH | LOG_NOTICE,
+						"SSH user (%s) closed the session from %s:%u (session %u)",
+						ss->login[0] ? ss->login : "<unknown>", IP_STR(&ip), port,
+						ss->index + 1);
+				ssh_close_session(ss);
+				return;
+			}
 			LOG_MSG(LOG_DEBUG, "Channel closed: %u", channel_id);
 			return;
 		default:

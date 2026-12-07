@@ -29,7 +29,8 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   `SSH_PENALTY_WINDOW_US` (60 s), new connections from it are reset until it has been quiet
   for a whole window. The table is only changed under the lwIP lock.
 - **Disconnect:** queued output is sent, then the exit status and channel close, then the
-  server waits briefly for the client to close the TCP connection.
+  server waits briefly for the client to close the TCP connection. A client that closes its
+  session channel ends the session at once, whether or not it keeps TCP open (#1103).
 - **Authentication:** public key only (password support was removed).
 - **Log facility:** messages about connections and logins (accepted, refused, timed out,
   disconnected, address penalized) carry syslog's `LOG_AUTH`; accepted and failed keys name the
