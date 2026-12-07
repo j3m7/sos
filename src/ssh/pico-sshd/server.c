@@ -706,7 +706,8 @@ static void build_busy_msg(ssh_server_t *st)
 /* Tell the client all sessions are in use: queue the reply built by build_busy_msg(), then
    close once the client hangs up, or reset the connection if it doesn't (busy_poll()).
    Interrupt context, and anyone who can reach the port can cause it as often as they like, so
-   it formats and logs nothing (ssh_busy_log_service() reports it). Returns ERR_OK if handled; anything else makes lwIP reset the connection. */
+   it formats and logs nothing (ssh_busy_log_service() reports it). Returns ERR_OK if handled;
+   anything else makes lwIP reset the connection. */
 static err_t ssh_server_reject_busy(ssh_server_t *st, struct tcp_pcb *pcb)
 {
 	busy_pcb_t *b = NULL;
