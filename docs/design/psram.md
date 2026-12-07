@@ -392,9 +392,9 @@ or the other. With the state in PSRAM:
 - **Growth** checks the PSRAM pool's room instead of SRAM's reserve (`LUA_MEM_LOOK` stays).
 - **Speed** is the risk: the garbage collector chases pointers, and M4 (§8.1) showed that pointer
   chasing in PSRAM on core 1 slows core 0's code about 10× in the worst case. M5 measures a
-  benchmark set with the state in each pool, and core 0's speed meanwhile. If scripts get much slower, the state could start in SRAM and only large
-  strings and tables' arrays go to PSRAM; that needs a size test inside `lua_Alloc` and is not
-  proposed unless M5 calls for it.
+  benchmark set with the state in each pool, and core 0's speed meanwhile. If scripts get much
+  slower, the state could start in SRAM and only large strings and tables' arrays go to PSRAM;
+  that needs a size test inside `lua_Alloc` and is not proposed unless M5 calls for it.
 
 ## 7. Phases
 
@@ -496,8 +496,8 @@ after), the time the PSRAM's setup adds (the operation timed with and without `h
 linked, on the same image otherwise), and a core-0 benchmark's speed in the 100 ms after a write
 against before (the cache refilling). The tool also times `psram_reinitialize()` alone under the
 same lockout, but that is all of `flash_start_xip()` and then chip select 1: an upper bound only,
-about a flash command's fixed cost, not what the PSRAM adds. *Stop:* any PSRAM corruption or failed setup, or the
-longest interrupts-off time growing by more than a few milliseconds.
+about a flash command's fixed cost, not what the PSRAM adds. *Stop:* any PSRAM corruption or
+failed setup, or the longest interrupts-off time growing by more than a few milliseconds.
 
 **M4. The shared cache.** Core 0 benchmarks (a SHA-256 over an SRAM buffer, an SSH transfer's
 throughput, `load`'s longest main-loop pass) alone, then with core 1 streaming PSRAM, then with
