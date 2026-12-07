@@ -20,6 +20,7 @@
 #include "mail/change.h"
 #include "mail/header.h"
 #include "mail/imap.h"
+#include "mail/index.h"
 #include "mail/maildir.h"
 #include "mail/mime.h"
 #include "mail/mail_send.h"
@@ -662,6 +663,92 @@ TEST(list_prints_what_it_printed_before) {
     }
     tzshow_source(NULL);
     stub_done();
+}
+
+// The folder index's header: its UIDVALIDITY and count, and whether its size matches the count.
+static bool index_header(const char *path, uint32_t *uv, uint32_t *n) {
+    FIL f;
+    uint8_t h[MAIL_INDEX_HEADER];
+    UINT got = 0;
+    if (f_open(&f, path, FA_READ) != FR_OK)
+        return false;
+    bool ok = f_read(&f, h, sizeof(h), &got) == FR_OK && got == sizeof(h) &&
+              mail_index_header_parse(h, uv, n) == NULL && mail_index_size_ok(f_size(&f), *n);
+    f_close(&f);
+    return ok;
+}
+
+// #1101 review: `mail list` takes no mail lock and keeps INBOX.idx open between its steps, so a
+// list paused mid-walk (a pager, a full pipe, a background job) can hold it while a whole sync
+// runs. Under FF_FS_LOCK that sync can't rename .idx away (the merge's commit) or unlink it (a new
+// UIDVALIDITY). The sync must still end as it would, leave .idx as it was, keep .idx.new for the
+// next sync, and leave nothing staged; the list then finishes; and the next sync, with .idx free,
+// makes it right. Run with new mail, and with a new UIDVALIDITY (whose stale .idx no list uses).
+TEST(a_sync_while_a_list_holds_the_index) {
+    const char *idx = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx";
+    const char *idx_new = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx.new";
+    for (int new_uv = 0; new_uv < 2; new_uv++) {
+        world(false);
+        for (uint32_t u = 1; u <= 40; u++)
+            fake_imap_add(&W.imap, u, 0, "x");
+        CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+        uint32_t uv0 = 0, n0 = 0, uv = 0, n = 0;
+        CHECK(index_header(idx, &uv0, &n0));
+        CHECK_EQ(n0, 40u);
+        // The list, a few lines in: the index is open (no writer may open it).
+        W.out_len = 0;
+        W.out[0] = '\0';
+        CHECK(!MAIL_STEPS(5, "mail", "list", ACCOUNT));
+        FIL probe;
+        CHECK(f_open(&probe, idx, FA_WRITE) == FR_LOCKED);
+        shell_job_fn job = W.sh.job;
+        void *arg = W.sh.job_arg;
+        int holds = stub_holders;
+        W.sh.job = NULL;
+        W.sh.job_arg = NULL;
+        stub_holders = 0;
+        // The sync, run to its end while the list waits.
+        if (new_uv)
+            W.imap.uidvalidity++;
+        for (uint32_t u = 41; u <= 45; u++)
+            fake_imap_add(&W.imap, u, 0, "x");
+        CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+        CHECK(stub_said(new_uv ? "INBOX: 45 new" : "INBOX: 5 new"));
+        CHECK_EQ(stub_holders, 0);
+        stub_holders = holds;
+        CHECK(index_header(idx, &uv, &n));                  // as it was
+        CHECK_EQ(uv, uv0);
+        CHECK_EQ(n, n0);
+        CHECK(exists_file(idx_new));                        // kept: the next sync merges it
+        CHECK_EQ(files_in(CARD_VAR_TMP), 0u);               // the commit left nothing staged
+        // The list goes on and ends.
+        W.sh.job = job;
+        W.sh.job_arg = arg;
+        CHECK(stub_continue(100000));
+        CHECK_EQ(W.failed, 0u);
+        // A list now reads a stale-UIDVALIDITY .idx not at all: it prints what the files give.
+        old_list();
+        W.out_len = 0;
+        W.out[0] = '\0';
+        CHECK(MAIL("mail", "list", ACCOUNT));
+        CHECK(!strcmp(W.out, old_out));
+        // The next sync, the index free: one record for each of the 45, of this UIDVALIDITY.
+        CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+        CHECK(!exists_file(idx_new));
+        CHECK(index_header(idx, &uv, &n));
+        CHECK_EQ(uv, W.imap.uidvalidity);
+        CHECK_EQ(n, 45u);
+        CHECK_EQ(files_in(CARD_VAR_TMP), 0u);
+        old_list();
+        W.out_len = 0;
+        W.out[0] = '\0';
+        CHECK(MAIL("mail", "list", ACCOUNT));
+        bool same = !strcmp(W.out, old_out);
+        CHECK(same);
+        if (!same)
+            show_output();
+        stub_done();
+    }
 }
 
 // #1079: with no room for a line (a background job's held output full, a full ring into the
@@ -1368,6 +1455,7 @@ TEST_MAIN(
     FREED(RUN(the_folder_state_leaves_the_reserve));
     FREED(RUN(list_reads_a_long_header_whole));
     FREED(RUN(list_prints_what_it_printed_before));
+    FREED(RUN(a_sync_while_a_list_holds_the_index));
     FREED(RUN(list_waits_for_room_and_hurries_only_with_it));
     FREED(RUN(sync_cancelled_then_again));
     FREED(RUN(sync_on_a_swapped_card_leaves_no_holds));
