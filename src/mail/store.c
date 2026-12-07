@@ -27,7 +27,7 @@ const char mail_store_oom[] = "out of memory";
 #define TEXT_SIZE (MAIL_ACCOUNT_FILE_MAX + 1)
 
 static char *text_take(void) {
-    return heap_alloc_reserved(HEAP_MAIL, TEXT_SIZE);
+    return heap_alloc_or_reclaim(HEAP_MAIL, TEXT_SIZE);
 }
 
 static void text_give(char *text) {
@@ -124,7 +124,7 @@ const char *mail_store_set_sent(const char *name, bool append, bool *changed) {
     struct {
         mail_account_t a;                   // with the sealed secret: wiped below
         stage_t st;                         // its file's buffer, the account's text: the same
-    } *w = heap_alloc_reserved(HEAP_MAIL, sizeof(*w));
+    } *w = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*w));
     if (!w)
         return mail_store_oom;
     char *text = NULL;                      // taken after the load: one text block at a time

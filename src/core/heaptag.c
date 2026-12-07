@@ -143,7 +143,18 @@ void heap_pressure(void) {
 #pragma weak dirtable_reclaim
 void dirtable_reclaim(void);
 
+// core/heap.c's on the board; a host test may define it (weak: NULL, the main thread, otherwise).
+#pragma weak heap_main_thread
+
+// Off core 0's main loop (core 1, an interrupt handler: lwIP's callbacks) the tables aren't
+// touched: pressure only, as a refusal raises, and they go at the next poll (#1088). On it,
+// dirtable_poll() keeps the pressure for later itself while a table is in use (a build or a
+// lookup inside a FatFs call), and drops them otherwise, inside a FatFs call too (§5.4).
 void heap_reclaim(void) {
+    if (heap_main_thread && !heap_main_thread()) {
+        heap_pressure();
+        return;
+    }
     if (dirtable_reclaim)
         dirtable_reclaim();
 }

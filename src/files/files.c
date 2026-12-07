@@ -801,7 +801,7 @@ char **files_copy_names(int n, const char *const *names) {
     for (int i = 0; i < n; i++)
         bytes += strlen(names[i]) + 1;
     // Line-sized work, reserved (#541): after globbing (#970) a line's names can reach tens of KB.
-    char **copy = (char **)heap_alloc_reserved(HEAP_FILES, bytes);
+    char **copy = (char **)heap_alloc_or_reclaim(HEAP_FILES, bytes);
     if (!copy)
         return NULL;
     char *p = (char *)(copy + n + 1);

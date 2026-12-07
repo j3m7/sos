@@ -73,8 +73,9 @@ registered in it and `who` reads it, so neither may fail for want of memory.
 The ring (5.6 KB) is heap, tag `chat` in `mem`, and only while chat is in use (#1059):
 
 - **Taken** by `ring_take()` before the first post: `wall`, joining `chat`, and a script's
-  `sos.wall` (`chat_wall_from()`). It goes through `heap_alloc_reserved()`, so it never takes
-  the 64 KB a TLS handshake needs (core/heap.h). Without room, `wall` and `chat` refuse with
+  `sos.wall` (`chat_wall_from()`). It goes through `heap_alloc_or_reclaim()`, so it never takes
+  the 64 KB a TLS handshake needs (core/heap.h), and the directory tables give their memory back
+  before it is refused (#1088). Without room, `wall` and `chat` refuse with
   `not enough free memory for the messages (6 KB)` and `sos.wall` returns `nil` and the same
   reason. Nothing else posts without the ring held: a chat line or a leave comes from a peer in
   the room, and a sender waiting for room is held (`peer_t.waiting`). `post()` asserts it.

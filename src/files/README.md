@@ -171,7 +171,9 @@ scanning the directory ([design](../../docs/design/dir-table.md)). **On by defau
   `crypt_off()` drops every table (unmount, card lost, format); `sdcard_poll()` runs the pressure
   drop and the 10-minute idle release. Memory refused anywhere else (`heap_alloc_reserved` for
   another tag, TLS admission, a Lua script) raises the pressure flag (`heap_pressure()`), and the
-  next poll gives the tables back.
+  next poll gives the tables back. On core 0's main loop, admissions (`heap_admits()`) and the
+  allocations that fail an operation (`heap_alloc_or_reclaim()`, #1081, #1088) take them back at
+  once and try again (`heap_reclaim()`).
 - **`sd dirtable on|off|stats`** (test builds): tables on or off (off drops them), and the counters
   (tables, maps, bytes against the budget, lookups, hints, jumps, self-check mismatches).
 - **Tests:** `tests/test_dirtable.c` (the module against a model), `tests/test_dirtable_diff.c`

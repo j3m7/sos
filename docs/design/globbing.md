@@ -368,8 +368,9 @@ All three refuse the line when reached (§3.4). The numbers are §8, 5.
 Memory is taken only when it's needed. A line with no pattern in a globbing position allocates
 nothing; the only standing cost is three pointers (two in each shell, one in each inner line).
 A line with a pattern gets one `HEAP_EDIT` block sized to what matched, and the block grows with
-the matches up to the limits above. It is taken with `heap_alloc_reserved()`, which leaves `HEAP_RESERVE` free
-(#541), so running short refuses the line rather than starving TLS or SSH. It is freed when the
+the matches up to the limits above. It is taken with `heap_alloc_or_reclaim()`, which leaves `HEAP_RESERVE` free
+(#541), so running short refuses the line rather than starving TLS or SSH; when refused, the
+directory tables give their memory back and it tries once more (#1081). It is freed when the
 line's words are done with (§4.4). The reader (a `DIR`, a `FILINFO` and a path) is a
 `HEAP_FILES` block of about 1 KB, held only while the line is expanded.
 

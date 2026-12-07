@@ -4,6 +4,7 @@
 #ifndef SOS_HEAP_H
 #define SOS_HEAP_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -28,6 +29,10 @@ size_t heap_free(void);
 // layout it's built for, heap_free(). For something that needs one block of n bytes later on
 // (a TLS handshake's largest buffer), where malloc() itself would only say so then.
 size_t heap_largest_free(void);
+
+// Core 0 in thread mode: its main loop, not core 1, not an interrupt handler (lwIP's callbacks
+// run in one). Only there may heap_reclaim() give the directory tables' memory back (#1088).
+bool heap_main_thread(void);
 
 // What a TLS handshake needs free (docs/tls.md): buffers a shell keeps for as long as it likes
 // (the editor's text, the pager's window, `| more`'s capture, the rings of a chain) leave this
