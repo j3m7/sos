@@ -1,8 +1,8 @@
 # PSRAM on the Pico Plus 2 W: design note
 
-Status (2026-12-07): draft for review, review fixes folded in. Nothing is built. This is phase 4 of the Plus 2 W port
+Status (2026-12-07): merged (#1111, 994f5ee0); the user's answer to question 6 added. Nothing is built. This is phase 4 of the Plus 2 W port
 (docs/design/board-plus2w.md §7, §9), which promised a design of its own. The user's answers to §10's
-questions are in §10.1; question 6 is open.
+questions are in §10.1.
 
 Goal: use the Plus 2 W's 8 MB of PSRAM for the large, long-held buffers that crowd the 378 KB
 SRAM heap today, so that SSH logins, TLS connections and `mail sync` stop being refused while
@@ -164,8 +164,8 @@ package and under its glitch detector and debug lock (docs/security/). So:
   `sdcrypt_wipe()`, `mail_session_wipe()`) is `HEAP_INTERNAL`. A migration PR that moves one is
   wrong.
 - **Lua scripts' own secrets** (a token a script builds into a header, a password it reads) are in
-  the script's state. Moving the state (§6) moves them; that is the user's decision (§10,
-  question 6).
+  the script's state, and a script's state is in PSRAM by default. A script that holds secrets is
+  started in SRAM instead (`lua -s`, §6; the user's answer to question 6, §10.1).
 - **Plaintext from encrypted cards is accepted in PSRAM** (user, 2026-12-06, §10.1): files read
   from an encrypted card are plaintext once read, and file, editor, mail and tar buffers in PSRAM
   put it on an external chip. The RP2350 can't encrypt PSRAM: its only encryption is encrypted
@@ -375,12 +375,21 @@ or the other. With the state in PSRAM:
 - **The limit** (`LUA_MEM_LIMIT`, 128 KB) becomes a per-pool constant: 128 KB in SRAM, and in
   PSRAM 128 KB at first, raised step by step with M5 rerun at each step to see what it costs
   (§5, §10.1).
-- **One pool per script.** The pool is chosen when the script starts (PSRAM when the start check
-  finds room there, otherwise SRAM under today's limit) and every block of its state comes from
-  it; a block the pool refuses fails, with no fallback to the other pool (§4.3). So
-  `may_grow()` (`lua_mem.c:23-41`) checks one pool, the script's.
+- **One pool per script, PSRAM by default, SRAM when asked** (user, 2026-12-07, §10.1). The pool
+  is chosen when the script starts and every block of its state comes from it; a block the pool
+  refuses fails, with no fallback to the other pool (§4.3). So `may_grow()` (`lua_mem.c:23-41`)
+  checks one pool, the script's.
+  - **By default** the state is in PSRAM when the start check finds room there, otherwise in SRAM
+    under today's limit.
+  - **`lua -s`** starts a script with its state in SRAM, under today's 128 KB limit and today's
+    start and growth checks: for a script that handles tokens or passwords (§3.3). It goes with
+    every form that starts a script: `lua -s <file>`, `lua -s -e <code>`, `lua -s -b <file>`,
+    and `lua -s` for the prompt. On a board without PSRAM it is accepted and changes nothing.
+    `lua ps` shows which pool a running script's state is in. The option's letter is a
+    proposal, fixed when phase 2 builds it.
+  - `/var/lua/autorun.lua` starts with the default; a way for it to ask for SRAM is left to
+    phase 2.
 - **Growth** checks the PSRAM pool's room instead of SRAM's reserve (`LUA_MEM_LOOK` stays).
-- **Waits for the user's answer to §10, question 6** (scripts' secrets in PSRAM).
 - **Speed** is the risk: the garbage collector chases pointers. M5 measures a benchmark set with
   the state in each pool. If scripts get much slower, the state could start in SRAM and only large
   strings and tables' arrays go to PSRAM; that needs a size test inside `lua_Alloc` and is not
@@ -418,8 +427,7 @@ so a test build lets them change without a rebuild or a reflash:
 - `mem` marks a changed limit (`lua limit 512 KB (test)`), so a measurement's output records
   the limits it ran under.
 
-**Phase 2: the four big, simple moves.** Lua's state (§6, once the user has answered §10,
-question 6), zlib (`gz.c`'s `zalloc` chooses
+**Phase 2: the four big, simple moves.** Lua's state with `lua -s` (§6), zlib (`gz.c`'s `zalloc` chooses
 `HEAP_BULK` for the window and the deflate tables, by size), tar's remembered paths, the
 directory tables (with their pressure moved to the PSRAM pool). About five call sites. Board run:
 the `tar x` scenario of §5 with three SSH sessions and a TLS request, before and after; the Lua
@@ -536,8 +544,10 @@ split of §6 is needed.
 4. The PSRAM reserve: **none**; per-program limits and SRAM's reserve on fallback cover it (§4.3).
 5. Order: **phase 0 alone first**, with a small tool that runs the tests and prints the results on
    the console (§7, §8).
-
-Question 6 is open.
+6. Lua scripts' secrets: the user's words, "I like the idea of letting a lua script being able
+   to to run in ram", and then "Default to PSRAM and choose SRAM when invoking lua". So a
+   script's state is in **PSRAM by default**, and **SRAM when `lua` is invoked to ask for it**
+   (`lua -s`, §6).
 
 ## 11. Risks
 
