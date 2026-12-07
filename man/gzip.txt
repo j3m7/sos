@@ -59,7 +59,9 @@ OPTIONS
 
 MEMORY
     About 65 KB of heap while it runs (zlib's ~54 KB shows as 'zlib' in
-    'mem'). It is refused when that would leave less than 64 KB free, so a
+    'mem'). On a Pico Plus 2 W zlib's window and tables, about 48 KB of
+    that, go to PSRAM while it has room, so about 17 KB of SRAM is used.
+    It is refused when that would leave less than 64 KB free, so a
     TLS handshake still fits, and 64 KB more for each TLS connection still
     opening at that moment. One of gzip, gunzip and zcat runs at a time
     across all shells and jobs; another is refused with 'busy: gzip is

@@ -21,7 +21,12 @@ void *gz_zalloc(void *opaque, unsigned items, unsigned size) {
     (void)opaque;
     if (size && items > SIZE_MAX / size)
         return NULL;
-    return heap_alloc(HEAP_ZLIB, (size_t)items * size);
+    size_t n = (size_t)items * size;
+    return n >= GZ_BULK_MIN ? heap_alloc_in(HEAP_ZLIB, HEAP_BULK, n) : heap_alloc(HEAP_ZLIB, n);
+}
+
+size_t gz_heap_sram(void) {
+    return GZ_HEAP - GZ_WINDOW + heap_bulk_sram(GZ_WINDOW);
 }
 
 void gz_zfree(void *opaque, void *p) {

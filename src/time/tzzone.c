@@ -450,11 +450,12 @@ static void place_cancel(place_t *p) {
 // isn't the memory, `what` isn't gzip or is damaged, it inflates past the cap, or a write fails.
 static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_t len,
                          stage_t *st) {
-    bool room = heap_admits(GZ_HEAP + HEAP_RESERVE);    // the directory tables give way (#1008)
+    size_t need = gz_heap_sram();
+    bool room = heap_admits(need + HEAP_RESERVE);       // the directory tables give way (#1008)
     size_t free_now = heap_free();
     if (!room) {
         shell_eprintf(sh, "timectl zone install: not enough memory to unpack: needs %u KB and keeps "
-                          "%u KB free; %u KB free\n", (unsigned)(GZ_HEAP / 1024),
+                          "%u KB free; %u KB free\n", (unsigned)(need / 1024),
                       (unsigned)(HEAP_RESERVE / 1024), (unsigned)(free_now / 1024));
         shell_job_failed(sh);
         return false;

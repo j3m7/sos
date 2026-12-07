@@ -21,7 +21,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/heaptag.h"
 #include "core/memlimit.h"
+#include "files/gz.h"
 #include "zlib.h"
 
 #define GZW_LEVEL       6           // gzip's default level
@@ -48,6 +50,19 @@ _Static_assert(MEMLIMIT_GZIP_WINDOW_DEFAULT == 1u << 12 &&
                "gzw_heap() at the default settings is GZW_HEAP");
 static inline size_t gzw_heap(void) {
     return GZW_HEAP_FOR(gzw_window_bits(), gzw_mem_level());
+}
+
+// The part of GZW_HEAP_FOR() in blocks of GZ_BULK_MIN or more (gz.h), so HEAP_BULK: the window
+// and prev (1 << (windowBits + 1) each), head and the pending buffer (1 << (memLevel + 8) each).
+#define GZW_BULK_FOR(window_bits, mem_level) \
+    ((((size_t)1 << ((window_bits) + 1)) >= GZ_BULK_MIN ? (size_t)1 << ((window_bits) + 2) : 0) + \
+     (((size_t)1 << ((mem_level) + 8)) >= GZ_BULK_MIN ? (size_t)1 << ((mem_level) + 9) : 0))
+
+// The part of gzw_heap() that must come from SRAM now: the state and the small tables, and the
+// bulk part too when the PSRAM pool can't hold it (heap_bulk_sram()).
+static inline size_t gzw_heap_sram(void) {
+    size_t bulk = GZW_BULK_FOR(gzw_window_bits(), gzw_mem_level());
+    return gzw_heap() - bulk + heap_bulk_sram(bulk);
 }
 
 typedef struct {

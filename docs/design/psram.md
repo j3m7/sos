@@ -460,6 +460,15 @@ and after; the Lua benchmark; `uptime`'s longest flash write with a history sect
 during a PSRAM-heavy script (M3's case (c) already showed PSRAM survives that; this checks it
 with the real users).
 
+- **2a, zlib and tar's paths:** zlib's blocks of 8 KB and more (`GZ_BULK_MIN`, `files/gz.h`:
+  the windows and deflate's tables; the state structs stay fast) and tar's remembered paths are
+  `HEAP_BULK`. The admission checks of `tar`, `gzip`, `man install` and `timectl zone install`
+  count only what will land in SRAM (`gz_heap_sram()`, `gzw_heap_sram()`, from
+  `heap_bulk_sram()`, which counts a bulk part as SRAM's unless the pool's largest block holds
+  it). Without a pool every bulk block falls back with the 64 KB reserve, the callers' own
+  `HEAP_KEEP`, so the Pico 2 W behaves as before.
+- **2b, the directory tables**, with their pressure per pool; **2c, `lua -p`**.
+
 **Phase 3: mail, editor, pager, pipes, globs, certificates, chat, detach rings.** One PR per
 area, moving only what §5 marks bulk: the structures that embed a `FIL` or a read buffer wait for
 phase 4. Board run: `mail sync` with `tar x` running; the editor and pager on a large file;

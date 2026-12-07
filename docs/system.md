@@ -247,7 +247,7 @@ data), shared by everything on both cores. These are the figures measured on dev
 |---|---|
 | A fresh boot | 11 KB in use with no SSH session, about 62 KB with one |
 | Each SSH session | about 47 KB idle (142 KB for three), up to about 100 KB while it transfers (SFTP) |
-| A big `tar x` of a gzipped archive | its job about 21 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); see [`man tar`](../man/tar.txt), MEMORY |
+| A big `tar x` of a gzipped archive | its job about 21 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); on a Pico Plus 2 W zlib's 32 KB window and the paths are in PSRAM while it has room; see [`man tar`](../man/tar.txt), MEMORY |
 | A TLS connection (`http`, `fetch`, Lua `sos.http`, mail, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
 | `mail sync` | its own check, about 146 KB free (the sync's state and its TLS connection) |
 | A shell script (`sh <file>`) | 1 KB while it runs (4 KB at the nesting limit of 4), and a FatFs file object (about 600 bytes) for the moment it reads each line |
