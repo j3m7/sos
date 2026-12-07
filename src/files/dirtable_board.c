@@ -67,7 +67,7 @@ static void print_stats(shell_t *sh) {
     dirtable_ff_stats_t f = dirtable_ff_stats();
     shell_printf(sh, "tables %u (maps %u), marks %u, %u records, %lu bytes of %u (heap now %lu, "
                  "peak %lu)\n", m.tables, m.maps, m.marks, (unsigned)m.records,
-                 (unsigned long)m.bytes, (unsigned)DT_BUDGET,
+                 (unsigned long)m.bytes, (unsigned)memlimit_get(MEMLIMIT_DIRTABLE),
                  (unsigned long)heap_tag_used(HEAP_DIRTABLE),
                  (unsigned long)heap_tag_peak(HEAP_DIRTABLE));
     shell_printf(sh, "builds %lu, kept %lu, evictions %lu, drops %lu, busy drops %lu, waits %lu\n",

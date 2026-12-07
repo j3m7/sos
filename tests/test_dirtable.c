@@ -5,6 +5,10 @@
 // tables' data structure alone, with a fake heap that counts blocks, reports what the test says
 // is free and refuses chosen allocations, and a fake clock. Ends with a random comparison against
 // a naive model (a plain array scanned linearly).
+//
+// Built a second time with SOS_TEST_COMMANDS (test_dirtable_big): every test again with a test
+// build's DT_CHUNKS (255 chunk pointers, the bitmap growing down from the last), and the cases of
+// a budget raised with `mem limit dirtable` (#1111 phase 1c).
 
 #include <pthread.h>
 #include <stdint.h>
@@ -1269,7 +1273,77 @@ TEST(random_events_on_several_directories_agree_with_a_model) {
     CHECK(aborted > 20);
 }
 
+#ifdef SOS_TEST_COMMANDS
+// Whether set `i` (key_of(i), at i * len) is among its key's candidates.
+static bool found_set(uint16_t fsid, uint32_t sclust, uint32_t i, uint32_t len) {
+    uint32_t pos = 0;
+    bool first = true;
+    dt_find_t r;
+    while ((r = dirtable_candidate(fsid, sclust, key_of(i), first, pos, &pos)) == DT_FOUND) {
+        first = false;
+        if (pos == i * len) {
+            dirtable_lookup_end();
+            return true;
+        }
+    }
+    dirtable_lookup_end();
+    return false;
+}
+
+// 8000 sets of 3: 79 record chunks and 6 bitmap chunks, past the default build's 64.
+TEST(a_raised_budget_keeps_a_table_past_64_chunks) {
+    setup();
+    dirtable_set_budget(256 * 1024);
+    CHECK(dirtable_fits(24000));
+    CHECK(build(1, 100, 8000, 3));
+    CHECK_EQ(dirtable_stats().tables, 1);
+    CHECK(dirtable_stats().bytes > 64 * DT_CHUNK);
+    for (uint32_t i = 0; i < 8000; i += 997) CHECK(found_set(1, 100, i, 3));
+    CHECK(found_set(1, 100, 7999, 3));
+    dirtable_remove(1, 100, 7000 * 3, 3, 24000);        // in the last bitmap chunks
+    CHECK(!found_set(1, 100, 7000, 3));
+    CHECK(found_set(1, 100, 7001, 3));
+    teardown();
+}
+
+// A directory marked too big under the default budget builds once the budget is raised: the
+// raise judges the marks again (not only the directory's next removal).
+TEST(a_raised_budget_lifts_a_too_big_mark) {
+    setup();
+    CHECK(!dirtable_fits(24000));
+    CHECK(!build(1, 100, 8000, 3));
+    CHECK(dirtable_marked(1, 100));
+    dirtable_set_budget(16 * 1024);                     // lower: the mark stays
+    CHECK(dirtable_marked(1, 100));
+    dirtable_set_budget(256 * 1024);
+    CHECK(!dirtable_marked(1, 100));
+    CHECK(build(1, 100, 8000, 3));
+    teardown();
+}
+
+// Past 255 chunks no budget helps: such a directory is too big, and stays marked through its
+// removals (three quarters of 512 KB would hold its bytes, but not its chunk pointers), so it
+// isn't built again, refused, and marked again on every removal.
+TEST(the_chunk_pointers_bound_a_table_whatever_the_budget) {
+    setup();
+    dirtable_set_budget(512 * 1024);
+    CHECK(!dirtable_fits(90000));                       // 295 + 22 chunks
+    CHECK(!build(1, 100, 30000, 3));
+    CHECK(dirtable_marked(1, 100));
+    CHECK_EQ(dirtable_stats().tables, 0);
+    dirtable_remove(1, 100, 0, 3, 90000);
+    CHECK(dirtable_marked(1, 100));
+    dirtable_set_budget(DT_BUDGET);
+    teardown();
+}
+#endif
+
 TEST_MAIN(
+#ifdef SOS_TEST_COMMANDS
+    RUN(a_raised_budget_keeps_a_table_past_64_chunks);
+    RUN(a_raised_budget_lifts_a_too_big_mark);
+    RUN(the_chunk_pointers_bound_a_table_whatever_the_budget);
+#endif
     RUN(the_key_is_the_name_hash_folded);
     RUN(a_build_answers_lookups_in_position_order);
     RUN(a_short_scan_keeps_no_table);

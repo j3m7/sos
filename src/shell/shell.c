@@ -50,6 +50,10 @@
 #include "core/log.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
+#include "core/memlimit.h"
+#if SOS_HAVE_DIRTABLE
+#include "files/dirtable.h"
+#endif
 #ifdef SOS_PSRAM_TEST
 #include "core/psramtest_board.h"
 #endif
@@ -704,6 +708,13 @@ static void cmd_mem(shell_t *sh) {
         shell_printf(sh, "held:  %u of PSRAM in %d blocks by 'mem hold psram' (in health's psram "
                      "column)\n", (unsigned)memhold_bytes_in(HEAP_POOL_PSRAM),
                      memhold_count_in(HEAP_POOL_PSRAM));
+    // Limits changed by `mem limit`, so a measurement's output records what it ran under.
+    for (unsigned i = 0; i < MEMLIMIT_COUNT; i++)
+        if (memlimit_changed((memlimit_t)i)) {
+            const memlimit_info_t *in = memlimit_info((memlimit_t)i);
+            shell_printf(sh, "limit: %s %u %s (test; default %u)\n", in->name,
+                         (unsigned)memlimit_get((memlimit_t)i), in->unit, (unsigned)in->def);
+        }
 #endif
 }
 
@@ -737,12 +748,82 @@ static void mem_psram_summary(shell_t *sh) {
                  memhold_count_in(HEAP_POOL_PSRAM), (unsigned)p.free, (unsigned)p.largest);
 }
 
+// The directory tables take a new budget at once (tables over it are freed); the others when
+// their next run starts.
+static void limit_apply(memlimit_t id) {
+#if SOS_HAVE_DIRTABLE
+    if (id == MEMLIMIT_DIRTABLE)
+        dirtable_set_budget(memlimit_get(MEMLIMIT_DIRTABLE));
+#else
+    (void)id;
+#endif
+}
+
+// `mem limit [<name> <value> | <name> default | reset]` (docs/design/psram.md §7): in RAM only,
+// back to the defaults at the next boot.
+static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, const char *extra) {
+    if (!name) {
+        shell_printf(sh, "  %-12s %8s %8s  %s\n", "limit", "now", "default", "range");
+        for (unsigned i = 0; i < MEMLIMIT_COUNT; i++) {
+            const memlimit_info_t *in = memlimit_info((memlimit_t)i);
+            shell_printf(sh, "  %-12s %8u %8u  %u to %u %s%s\n", in->name,
+                         (unsigned)memlimit_get((memlimit_t)i), (unsigned)in->def,
+                         (unsigned)in->min, (unsigned)in->max, in->unit,
+                         memlimit_changed((memlimit_t)i) ? " (changed)" : "");
+        }
+        shell_printf(sh, "In RAM only: a reboot restores the defaults. A script, tar or gzip "
+                         "takes its limit when it starts.\n");
+        return;
+    }
+    if (!strcmp(name, "reset") && !value) {
+        memlimit_reset();
+        limit_apply(MEMLIMIT_DIRTABLE);
+        shell_printf(sh, "mem limit: all back to the defaults\n");
+        return;
+    }
+    uint32_t v = 0;
+    const memlimit_info_t *in = NULL;
+    for (unsigned i = 0; i < MEMLIMIT_COUNT && !in; i++)
+        if (!strcmp(memlimit_info((memlimit_t)i)->name, name))
+            in = memlimit_info((memlimit_t)i);
+    memlimit_parse_t parsed = MEMLIMIT_PARSED;
+    if (in && value && !strcmp(value, "default"))
+        v = in->def;
+    else
+        parsed = memlimit_parse(value, &v);
+    memlimit_t id = MEMLIMIT_COUNT;
+    const char *why = NULL;                             // NULL: the usage
+    bool ok = false;
+    if (in && !extra && parsed == MEMLIMIT_TOO_LARGE)
+        why = "out of range";
+    else if (in && !extra && parsed == MEMLIMIT_PARSED)
+        ok = memlimit_set(name, v, &id, &why);          // or why: its range or its steps
+    if (!ok) {
+        if (why)
+            shell_eprintf(sh, "mem limit %s: %s (%u to %u %s)\n", name, why, (unsigned)in->min,
+                          (unsigned)in->max, in->unit);
+        else
+            shell_eprintf(sh, "usage: mem limit [<name> <value>[K|M] | <name> default | reset]; "
+                              "the names: lua dirtable tar gzip-window gzip-mem\n");
+        shell_job_failed(sh);
+        return;
+    }
+    limit_apply(id);
+    shell_printf(sh, "%s: %u %s (default %u)%s\n", name, (unsigned)memlimit_get(id), in->unit,
+                 (unsigned)in->def, id == MEMLIMIT_DIRTABLE ? ", now"
+                                                            : ", from the next start");
+}
+
 static void cmd_mem_test(shell_t *sh, char *args) {
     if (!require_admin(sh))
         return;
     char *w1 = strtok(args, " "), *w2 = strtok(NULL, " "), *w3 = strtok(NULL, " ");
     char *w4 = strtok(NULL, " ");
     size_t n;
+    if (!strcmp(w1, "limit")) {
+        cmd_mem_limit(sh, w2, w3, w4);
+        return;
+    }
     if (!strcmp(w1, "release") && !w2) {
         size_t freed = memhold_release();
         shell_printf(sh, "released %u bytes; %u unallocated, largest block that fits: %u\n",
@@ -835,8 +916,9 @@ static void cmd_mem_test(shell_t *sh, char *args) {
         return;
     }
     shell_eprintf(sh, "usage: mem hold <KB> | mem hold leave <KB> | mem hold holes <count> <KB> "
-                      "| mem hold psram <KB> | mem hold psram leave <KB> "
-                      "| mem release [first [<seconds>]] | mem largest | mem stack reset\n");
+                      "| mem hold psram <KB> | mem hold psram leave <KB>\n");
+    shell_eprintf(sh, "       mem release [first [<seconds>]] | mem largest | mem stack reset "
+                      "| mem limit [<name> <value> | <name> default | reset]\n");
     shell_job_failed(sh);
 }
 #endif
@@ -2536,9 +2618,15 @@ static const shell_word_t mem_hold_words[] = {
     W("leave"), W("holes"), {"psram", mem_hold_psram_words, 0}, END};
 static const shell_word_t mem_release_words[] = {W("first"), END};
 static const shell_word_t mem_stack_words[] = {W("reset"), END};
+static const shell_word_t mem_limit_value_words[] = {W("default"), END};
+static const shell_word_t mem_limit_words[] = {
+    {"lua", mem_limit_value_words, 0}, {"dirtable", mem_limit_value_words, 0},
+    {"tar", mem_limit_value_words, 0}, {"gzip-window", mem_limit_value_words, 0},
+    {"gzip-mem", mem_limit_value_words, 0}, W("reset"), END};
 static const shell_word_t mem_words[] = {
     {"hold", mem_hold_words, SHELL_ADMIN}, {"release", mem_release_words, SHELL_ADMIN},
-    {"largest", NULL, SHELL_ADMIN}, {"stack", mem_stack_words, SHELL_ADMIN}, END};
+    {"largest", NULL, SHELL_ADMIN}, {"stack", mem_stack_words, SHELL_ADMIN},
+    {"limit", mem_limit_words, SHELL_ADMIN}, END};
 #endif
 static const shell_word_t health_words[] = {
     {"run", SHELL_VALUES_OF(health_names), SHELL_ADMIN},

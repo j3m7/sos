@@ -176,12 +176,22 @@ static void bit_set(table_t *t, uint32_t pos, bool on) {
 
 // ---------------------------------------------------------------- memory and the budget
 
-static size_t bytes_for(uint32_t records, uint32_t entries) {
+// The chunks a table of `records` records over `entries` entries takes: at least one of each.
+static size_t chunks_for(uint32_t records, uint32_t entries) {
     size_t rc = (records + DT_PER_CHUNK - 1) / DT_PER_CHUNK;
     size_t bc = (entries + DT_BITS_PER_CHUNK - 1) / DT_BITS_PER_CHUNK;
-    if (rc == 0) rc = 1;
-    if (bc == 0) bc = 1;
-    return HDR_COST + (rc + bc) * CHUNK_COST;
+    return (rc ? rc : 1) + (bc ? bc : 1);
+}
+
+static size_t bytes_for(uint32_t records, uint32_t entries) {
+    return HDR_COST + chunks_for(records, entries) * CHUNK_COST;
+}
+
+// Whether such a table fits `bytes` and the table's chunk pointers. At the default budget the
+// bytes bind first (64 chunks cost more than 32 KB); a test build's larger budget (`mem limit
+// dirtable`) can reach the DT_CHUNKS pointers first.
+static bool fits_in(uint32_t records, uint32_t entries, size_t bytes) {
+    return bytes_for(records, entries) <= bytes && chunks_for(records, entries) <= DT_CHUNKS;
 }
 
 static void free_map(table_t *t) {
@@ -344,7 +354,7 @@ static void set_mark(uint16_t fsid, uint32_t sclust, mark_kind_t kind, uint32_t 
 // A "too big" mark goes when its records and a bitmap for the directory fit in three quarters of
 // the budget (§3.3, decision 2).
 static void too_big_check(mark_t *m) {
-    if (bytes_for(m->count, m->entries) <= dt.budget / 4 * 3) m->kind = MARK_NONE;
+    if (fits_in(m->count, m->entries, dt.budget / 4 * 3)) m->kind = MARK_NONE;
 }
 
 // ---------------------------------------------------------------- tables
@@ -397,7 +407,7 @@ static void abort_build_of(uint16_t fsid, uint32_t sclust) {
 void dirtable_init(const dirtable_env_t *env) {
     memset(&dt, 0, sizeof dt);
     dt.env = env;
-    dt.budget = DT_BUDGET;
+    dt.budget = memlimit_get(MEMLIMIT_DIRTABLE);    // DT_BUDGET, or `mem limit dirtable`
     atomic_store(&pressure, false);
 }
 
@@ -406,8 +416,13 @@ bool dirtable_ready(void) {
 }
 
 void dirtable_set_budget(size_t bytes) {
+    bool more = bytes > dt.budget;
     dt.budget = bytes;
     while (dt.used > dt.budget && evict_lru(dt.build)) {}
+    // A directory marked too big for the old budget may fit the new one: judged again now, not
+    // only at its next removal, so a raised budget takes effect for it at once.
+    for (unsigned i = 0; more && i < DT_MARKS; i++)
+        if (dt.mark[i].kind == MARK_TOO_BIG) too_big_check(&dt.mark[i]);
 }
 
 // ---------------------------------------------------------------- public: lookup
@@ -750,7 +765,7 @@ bool dirtable_cluster(uint16_t fsid, uint32_t sclust, uint32_t idx, uint32_t *at
 }
 
 bool dirtable_fits(uint32_t entries) {
-    return bytes_for(entries / 3, entries) <= dt.budget;
+    return fits_in(entries / 3, entries, dt.budget);
 }
 
 // ---------------------------------------------------------------- public: dropping

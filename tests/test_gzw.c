@@ -7,7 +7,9 @@
 // random data that doesn't compress, data many buffers long; at every level; fed in pieces of
 // many sizes and given output room down to one byte, the bytes made are the same. The header is
 // `gzip -n`'s (no name, date 0); the heap it takes is within GZW_HEAP and all given back; and
-// gzip's output names.
+// gzip's output names. Built a second time with SOS_TEST_COMMANDS (test_gzw_limits), it runs the
+// encoder at other `mem limit gzip-window` / `gzip-mem` settings (#1111 phase 1c): each round
+// trips, and takes what gzw_heap() says it takes.
 
 #include <stdlib.h>
 #include <unistd.h>
@@ -31,6 +33,8 @@ static void put(buf_t *b, const uint8_t *p, size_t n) {
     b->len += n;
 }
 
+static size_t enc_heap;                     // what the last encoder took from the heap
+
 // Encode `in` at `level`, fed in pieces of `piece` bytes into an output buffer of `cap` bytes, as
 // gzip does: each piece until it's all taken, then the end until gzw_done(). `bounded` is
 // cleared if a call made more than its buffer or stopped with input left and room in `out`.
@@ -39,7 +43,10 @@ static buf_t encode(const uint8_t *in, size_t len, int level, size_t piece, size
     buf_t r = {0};
     uint8_t *out = malloc(cap);
     gzw_t w;
+    size_t before = heap_tag_used(HEAP_ZLIB);
     CHECK(gzw_init(&w, level));
+    enc_heap = heap_tag_used(HEAP_ZLIB) - before;   // deflate takes all of it at the start
+    CHECK(enc_heap <= gzw_heap());
     size_t pos = 0;
     while (!gzw_done(&w)) {
         size_t n = len - pos < piece ? len - pos : piece;
@@ -59,7 +66,10 @@ static buf_t encode(const uint8_t *in, size_t len, int level, size_t piece, size
     }
     CHECK_EQ(w.in_total, len);
     CHECK_EQ(w.out_total, r.len);
-    CHECK(heap_tag_peak(HEAP_ZLIB) <= GZW_HEAP);
+    CHECK(heap_tag_used(HEAP_ZLIB) - before == enc_heap);  // nothing more while it runs
+#ifndef SOS_TEST_COMMANDS
+    CHECK(heap_tag_peak(HEAP_ZLIB) <= GZW_HEAP);   // and the decoder's (gz.c) stays within too
+#endif
     gzw_end(&w);
     gzw_end(&w);                            // twice: harmless
     CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
@@ -275,7 +285,39 @@ TEST(output_names) {
     CHECK(gzw_has_gz_suffix("a.Tgz") && !gzw_has_gz_suffix("a.tar"));
 }
 
+#ifdef SOS_TEST_COMMANDS
+// Each setting round trips, and its encoder takes what gzw_heap() says, give or take the 8 KB
+// it allows for zlib's state and the allocator (measured: about 2 KB under it everywhere).
+TEST(settings_from_mem_limit) {
+    static const struct { uint32_t window, mem; } set[] = {
+        {512, 1}, {4096, 1}, {512, 6}, {4096, 6}, {32768, 1}, {32768, 6}, {512, 9}, {4096, 9},
+        {32768, 9},
+    };
+    size_t len = 200000;
+    uint8_t *t = text(len), *r = random_bytes(len);
+    size_t last = 0;
+    for (size_t i = 0; i < sizeof(set) / sizeof(set[0]); i++) {
+        const char *why;
+        CHECK(memlimit_set("gzip-window", set[i].window, NULL, &why));
+        CHECK(memlimit_set("gzip-mem", set[i].mem, NULL, &why));
+        CHECK(gzw_heap() > last);
+        last = gzw_heap();
+        CHECK(round_trip(t, len, 9) < len / 4);
+        round_trip(r, len, 6);
+        CHECK(enc_heap + 8 * 1024 >= gzw_heap());      // the settings were used
+        CHECK(enc_heap <= gzw_heap());
+    }
+    memlimit_reset();
+    CHECK_EQ(gzw_heap(), GZW_HEAP);
+    free(t);
+    free(r);
+}
+#endif
+
 TEST_MAIN(
+#ifdef SOS_TEST_COMMANDS
+    RUN(settings_from_mem_limit);
+#endif
     RUN(every_level_round_trips_text);
     RUN(empty_and_one_byte);
     RUN(random_data_grows_only_a_little);

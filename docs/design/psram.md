@@ -374,7 +374,7 @@ or the other. With the state in PSRAM:
 
 - **The start check** (`lua_mem_start_check`) needs SRAM for core 1's stack and the 6 KB block,
   above the 64 KB reserve as now, and PSRAM for `LUA_START_MIN` (24 KB).
-- **The limit** (`LUA_MEM_LIMIT`, 128 KB) becomes a per-pool constant: 128 KB in SRAM, as now,
+- **The limit** (`MEMLIMIT_LUA`, 128 KB, `core/memlimit.h`) becomes a per-pool constant: 128 KB in SRAM, as now,
   and in PSRAM 128 KB at first, raised step by step with M5 rerun at each step to see what it
   costs (§5, §10.1). PSRAM mode exists for its higher limit, so the steps aim well past SRAM's.
 - **One pool per script, SRAM by default, PSRAM when asked** (user, 2026-12-07, §10.2, answer 8,
@@ -425,8 +425,9 @@ Phase 1 is three PRs:
   (boot) and `psram-march` (`health full`) checks, heap-sum's PSRAM half, `mem hold psram`, and
   `heap_alloc_from()` for what must use one pool only.
 - **1c, the tunable limits** (`mem limit`), for phase 2's experiments: Lua's, the directory
-  tables', tar's remembered paths and gzip's settings first; the editor's, the pager's and the
-  mail index's with phase 3, whose PRs move those.
+  tables', tar's remembered paths and gzip's settings first (`core/memlimit.h`, the table in
+  docs/development.md); the editor's, the pager's and the mail index's with phase 3, whose PRs
+  move those.
 
 Every block is aligned to 8 bytes, as newlib's are: TLSF alone gives 4 on a 32-bit build, so
 `psheap` asks `tlsf_memalign()` for twice TLSF's alignment, which costs up to a header and an
@@ -440,13 +441,16 @@ so a test build lets them change without a rebuild or a reflash:
   (`-DSOS_TEST_COMMANDS=ON` only). A release build keeps the compiled constants.
 - **In RAM only:** never saved, no configuration field, no flash write. A reboot restores the
   defaults, so a forgotten experiment doesn't outlive the session.
-- **Taken at the next start:** a running script, tar or table keeps the limit it started with.
+- **Taken at the next start:** a running script, tar or gzip keeps the limit it started with
+  (gzip takes it again for each file). The directory tables are a cache and take a new budget
+  at once: tables over a lower one are freed, and a higher one lets a directory marked too big
+  build again.
 - **Between today's figure and a compiled ceiling.** Limits that size a fixed array
   (`DT_CHUNKS`'s 64 chunk pointers in the directory tables, tar's `SEEN_BLOCKS`) have the array
   sized for the ceiling in test builds. Lua's limit (`lua_job.mem_limit`) and gzip's settings
   (`deflateInit2()`'s arguments) are already chosen per run.
-- `mem` marks a changed limit (`lua limit 512 KB (test)`), so a measurement's output records
-  the limits it ran under.
+- `mem` marks a changed limit (`limit: lua 524288 bytes (test; default 131072)`), so a
+  measurement's output records the limits it ran under.
 
 **Phase 2: the four big, simple moves.** Lua's PSRAM mode, `lua -p` (§6), zlib (`gz.c`'s
 `zalloc` chooses `HEAP_BULK` for the window and the deflate tables, by size), tar's remembered
