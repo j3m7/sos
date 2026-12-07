@@ -1432,7 +1432,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # and the fake servers (#516).
     set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_send.c
         ${SOS_ROOT}/src/mail/mail_read.c)
-    foreach(f account change draft folder header imap_cmd imap_parse maildir mail_save
+    foreach(f account answered change draft folder header imap_cmd imap_parse maildir mail_save
             message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
             mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store summary sync
             index)
