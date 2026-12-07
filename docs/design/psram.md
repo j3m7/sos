@@ -491,7 +491,13 @@ with the real users).
   at start: `heap_alloc_from()`, no fallback, no reserve, the 16 KB margin kept in the pool) and
   deaf to SRAM's pressure (`dirtable_env_t.own_pool`), so an SRAM shortage no longer drops them
   (dir-table.md §3.5). The Pico 2 W keeps them in SRAM as before.
-- **2c, `lua -p`.**
+- **2c, `lua -p`:** a script's state in the PSRAM pool when asked (§6), under `MEMLIMIT_LUA_PSRAM`
+  (`mem limit lua-psram`, 128 KB). **The pool gets its own pressure** (§4.3): `heap_pressure_in()`
+  and `heap_reclaim_in()` take a pool; a `lua -p` script refused PSRAM, or a start short of it,
+  makes the tables in the pool give theirs back (`dirtable_pool_pressure()`, `_reclaim()`), and
+  never touches SRAM's. Without it a script could be refused PSRAM held by the tables' cache.
+- **Later, with the user:** the directory tables' budget on the Plus. Out of SRAM, the 32 KB
+  `DT_BUDGET` no longer has SRAM's reason; `mem limit dirtable` measures a larger one (phase 5).
 
 **Phase 3: mail, editor, pager, pipes, globs, certificates, chat, detach rings.** One PR per
 area, moving only what §5 marks bulk: the structures that embed a `FIL` or a read buffer wait for

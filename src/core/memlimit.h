@@ -23,6 +23,7 @@
 
 typedef enum {
     MEMLIMIT_LUA,           // bytes a script may allocate (lua_job.mem_limit)
+    MEMLIMIT_LUA_PSRAM,     // the same for a script in PSRAM (`lua -p`, psram.md §6)
     MEMLIMIT_DIRTABLE,      // bytes for all directory tables (files/dirtable.h)
     MEMLIMIT_TAR_PATHS,     // paths `tar x` remembers (files/tar.c), a multiple of 512
     MEMLIMIT_GZIP_WINDOW,   // deflate's window in bytes, a power of two (files/gzw.c)
@@ -33,6 +34,7 @@ typedef enum {
 #define MEMLIMIT_LUA_DEFAULT          (128u * 1024u)
 #define MEMLIMIT_LUA_MIN              (16u * 1024u)
 #define MEMLIMIT_LUA_MAX              (8u * 1024u * 1024u)
+#define MEMLIMIT_LUA_PSRAM_DEFAULT    (128u * 1024u)  // today's, raised by experiment (§5, §6)
 #define MEMLIMIT_DIRTABLE_DEFAULT     (32u * 1024u)
 #define MEMLIMIT_DIRTABLE_MIN         (4u * 1024u)
 #define MEMLIMIT_DIRTABLE_MAX         (512u * 1024u)
@@ -50,6 +52,7 @@ typedef enum {
 static inline uint32_t memlimit_default(memlimit_t id) {
     switch (id) {
     case MEMLIMIT_LUA:         return MEMLIMIT_LUA_DEFAULT;
+    case MEMLIMIT_LUA_PSRAM:   return MEMLIMIT_LUA_PSRAM_DEFAULT;
     case MEMLIMIT_DIRTABLE:    return MEMLIMIT_DIRTABLE_DEFAULT;
     case MEMLIMIT_TAR_PATHS:   return MEMLIMIT_TAR_PATHS_DEFAULT;
     case MEMLIMIT_GZIP_WINDOW: return MEMLIMIT_GZIP_WINDOW_DEFAULT;

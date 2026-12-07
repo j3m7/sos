@@ -100,6 +100,13 @@ typedef enum {
     HEAP_POOLS
 } heap_pool_t;
 
+// The same per pool (psram.md §4.3, "pressure is per pool"): SRAM's are heap_pressure() and
+// heap_reclaim(); the PSRAM pool's reach only what is in it (the directory tables on a board with
+// one, files/dirtable.h's own_pool), for a `lua -p` script refused PSRAM. Same rules of where
+// they may be called.
+void heap_pressure_in(heap_pool_t pool);
+void heap_reclaim_in(heap_pool_t pool);
+
 // heap_alloc() and its family with a class. A HEAP_BULK request the PSRAM pool can't meet goes to
 // SRAM as heap_alloc_reserved() would, whichever of these was called: never into HEAP_RESERVE.
 // The PSRAM pool has no reserve (§4.3), and a refusal there raises no pressure (the directory

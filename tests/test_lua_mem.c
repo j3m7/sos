@@ -63,7 +63,7 @@ static void fake_heap(size_t size) {
 
 TEST(growth_past_the_reserve_is_refused_shrinking_is_not) {
     lua_mem_t m;
-    lua_mem_begin(&m, 128 * 1024);
+    lua_mem_begin(&m, 128 * 1024, false);
     fake_heap(HEAP_RESERVE + 10000);
     char *a = lua_mem_alloc(&m, NULL, 0, 8000);
     CHECK(a != NULL);
@@ -88,7 +88,7 @@ TEST(growth_past_the_reserve_is_refused_shrinking_is_not) {
 // near the edge needs 96 KB free above the reserve, not 48 KB.
 TEST(a_growing_block_is_counted_at_its_whole_new_size) {
     lua_mem_t m;
-    lua_mem_begin(&m, 1024 * 1024);
+    lua_mem_begin(&m, 1024 * 1024, false);
     fake_heap((size_t)-1 / 2);
     char *a = lua_mem_alloc(&m, NULL, 0, 48 * 1024);
     CHECK(a != NULL);
@@ -110,7 +110,7 @@ TEST(a_growing_block_is_counted_at_its_whole_new_size) {
 
 TEST(the_scripts_own_limit_still_holds) {
     lua_mem_t m;
-    lua_mem_begin(&m, 10000);
+    lua_mem_begin(&m, 10000, false);
     fake_heap(HEAP_RESERVE + 1000000);
     char *a = lua_mem_alloc(&m, NULL, 0, 9000);
     CHECK(a != NULL);
@@ -123,7 +123,7 @@ TEST(the_scripts_own_limit_still_holds) {
 // seen at the next look.
 TEST(the_heap_is_looked_at_again_after_some_growth) {
     lua_mem_t m;
-    lua_mem_begin(&m, 1024 * 1024);
+    lua_mem_begin(&m, 1024 * 1024, false);
     fake_heap(HEAP_RESERVE + 100000);
     void *a = lua_mem_alloc(&m, NULL, 0, 100);
     CHECK(a != NULL);
@@ -168,7 +168,7 @@ static int run(lua_State *L, const char *code) {
 
 TEST(a_growing_script_stops_with_not_enough_memory_and_the_reserve_holds) {
     lua_mem_t m;
-    lua_mem_begin(&m, 128 * 1024);
+    lua_mem_begin(&m, 128 * 1024, false);
     fake_heap(HEAP_RESERVE + 64 * 1024);    // the script's limit is more than the heap has
     lua_State *L = new_state(&m);
     CHECK(L != NULL);
@@ -188,7 +188,7 @@ TEST(a_growing_script_stops_with_not_enough_memory_and_the_reserve_holds) {
 
 TEST(a_state_that_cant_open_its_libraries_fails_cleanly) {
     lua_mem_t m;
-    lua_mem_begin(&m, 128 * 1024);
+    lua_mem_begin(&m, 128 * 1024, false);
     fake_heap(HEAP_RESERVE + 6000);         // a bare state fits; its libraries don't
     lua_State *L = lua_newstate(lua_mem_alloc, &m);
     CHECK(L != NULL);
@@ -202,7 +202,7 @@ TEST(a_state_that_cant_open_its_libraries_fails_cleanly) {
 
 TEST(a_normal_script_with_room_runs) {
     lua_mem_t m;
-    lua_mem_begin(&m, 128 * 1024);
+    lua_mem_begin(&m, 128 * 1024, false);
     fake_heap(300 * 1024);
     lua_State *L = new_state(&m);
     CHECK(L != NULL);
@@ -215,16 +215,16 @@ TEST(a_normal_script_with_room_runs) {
 
 TEST(start_check_with_core1_up) {
     size_t need = BLOCK + LUA_START_MIN + HEAP_RESERVE;
-    CHECK(lua_mem_start_check(true, need, 0) == NULL);      // no stack: largest doesn't matter
-    CHECK(lua_mem_start_check(true, need - 1, need) != NULL);
+    CHECK(lua_mem_start_check(true, need, 0, false, 0) == NULL);      // no stack: largest doesn't matter
+    CHECK(lua_mem_start_check(true, need - 1, need, false, 0) != NULL);
 }
 
 TEST(start_check_with_core1_parked) {
     size_t need = LUA_CORE1_STACK + BLOCK + LUA_START_MIN + HEAP_RESERVE;
-    CHECK(lua_mem_start_check(false, need, LUA_CORE1_STACK) == NULL);
-    CHECK(lua_mem_start_check(false, need - 1, need) != NULL);
+    CHECK(lua_mem_start_check(false, need, LUA_CORE1_STACK, false, 0) == NULL);
+    CHECK(lua_mem_start_check(false, need - 1, need, false, 0) != NULL);
     // Enough free in all, but no single block for the stack.
-    const char *why = lua_mem_start_check(false, need * 2, LUA_CORE1_STACK - 1);
+    const char *why = lua_mem_start_check(false, need * 2, LUA_CORE1_STACK - 1, false, 0);
     CHECK(why != NULL);
     CHECK(strcmp(why, LUA_START_REFUSED) == 0);
 }
@@ -232,9 +232,9 @@ TEST(start_check_with_core1_parked) {
 // The measured board figures (dev-1, 2026-12-02): three SSH sessions leave 171,768 B free, and a
 // script must still start then; with the heap at the reserve it must not.
 TEST(start_check_against_the_board) {
-    CHECK(lua_mem_start_check(false, 171768, 150000) == NULL);
-    CHECK(lua_mem_start_check(true, 171768, 150000) == NULL);
-    CHECK(lua_mem_start_check(true, HEAP_RESERVE + 8000, 8000) != NULL);
+    CHECK(lua_mem_start_check(false, 171768, 150000, false, 0) == NULL);
+    CHECK(lua_mem_start_check(true, 171768, 150000, false, 0) == NULL);
+    CHECK(lua_mem_start_check(true, HEAP_RESERVE + 8000, 8000, false, 0) != NULL);
 }
 
 // A connection still opening was promised HEAP_RESERVE for its handshake (tls_admit), so a
@@ -242,17 +242,17 @@ TEST(start_check_against_the_board) {
 TEST(start_check_keeps_the_room_of_connections_opening) {
     size_t need = BLOCK + LUA_START_MIN + HEAP_RESERVE;
     heap_reserve_opening(1);
-    CHECK(lua_mem_start_check(true, need, 0) != NULL);
-    CHECK(lua_mem_start_check(true, need + HEAP_RESERVE, 0) == NULL);
+    CHECK(lua_mem_start_check(true, need, 0, false, 0) != NULL);
+    CHECK(lua_mem_start_check(true, need + HEAP_RESERVE, 0, false, 0) == NULL);
     heap_reserve_opening(0);
-    CHECK(lua_mem_start_check(true, need, 0) == NULL);
+    CHECK(lua_mem_start_check(true, need, 0, false, 0) == NULL);
 }
 
 // While TLS connections are opening, the reserve is HEAP_RESERVE more for each of them (#763),
 // for a script and for a shell's buffers alike; back to HEAP_RESERVE once they're through.
 TEST(connections_opening_raise_the_reserve) {
     lua_mem_t m;
-    lua_mem_begin(&m, 128 * 1024);
+    lua_mem_begin(&m, 128 * 1024, false);
     fake_heap(2 * HEAP_RESERVE + 10000);
     CHECK_EQ(heap_reserve(), HEAP_RESERVE);
     heap_reserve_opening(1);
@@ -279,7 +279,7 @@ TEST(connections_opening_raise_the_reserve) {
 // Lua's, and heap_alloc_reserved()'s for any tag but the tables' own.
 TEST(refusals_raise_the_directory_tables_pressure) {
     lua_mem_t m;
-    lua_mem_begin(&m, 128 * 1024);
+    lua_mem_begin(&m, 128 * 1024, false);
     fake_heap(HEAP_RESERVE + 10000);
     pressured = 0;
     char *a = lua_mem_alloc(&m, NULL, 0, 8000);
@@ -310,12 +310,12 @@ TEST(a_start_short_of_memory_reclaims_the_directory_tables_first) {
     fake_heap(need - 20000);
     reclaims = 0;
     reclaimable = 0;
-    CHECK(lua_mem_start_admit(false) != NULL);              // nothing to give: refused
+    CHECK(lua_mem_start_admit(false, false) != NULL);              // nothing to give: refused
     CHECK_EQ(reclaims, 1);
     reclaimable = 32 * 1024;
-    CHECK(lua_mem_start_admit(false) == NULL);              // the tables' 32 KB: it starts
+    CHECK(lua_mem_start_admit(false, false) == NULL);              // the tables' 32 KB: it starts
     CHECK_EQ(reclaims, 2);
-    CHECK(lua_mem_start_admit(false) == NULL);              // room now: not asked again
+    CHECK(lua_mem_start_admit(false, false) == NULL);              // room now: not asked again
     CHECK_EQ(reclaims, 2);
 }
 

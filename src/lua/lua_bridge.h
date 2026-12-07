@@ -51,6 +51,7 @@ typedef struct {
     char tz_name[CONFIG_TZ_NAME_MAX + 1];
     char tz_rule[CONFIG_TZ_RULE_MAX + 1];
     uint32_t mem_limit;             // bytes the script may allocate
+    bool psram;                     // its state in the PSRAM pool (`lua -p`, psram.md §6)
     bool repl;                      // interactive prompt (`lua` alone) instead of code or path
     // Interactive prompt, one line at a time: core 0 fills repl_line and repl_reset, then sets
     // repl_cmd; core 1 runs the line, sets repl_incomplete and clears repl_cmd.
