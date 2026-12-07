@@ -31,9 +31,8 @@
 // no zone set, and SOS keeps zones display-only), so a file's date goes into its header as it is.
 //
 // Memory: the job (two FatFs files, the walk, paths, two 4 KB buffers: ~14 KB) and, for `cz`,
-// zlib's ~54 KB (gzw_heap(), at the default settings; its windows and tables in the PSRAM pool
-// on a board with one, so the check counts gzw_heap_sram()). Refused when that would leave less
-// than HEAP_KEEP free; and one at a time across the shells (files/bigjob.h).
+// zlib's ~54 KB (gzw_heap(), at the default settings). Refused when that would leave less than HEAP_KEEP free; and one at a
+// time across the shells (files/bigjob.h).
 
 #include "files/tar.h"
 
@@ -675,7 +674,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
             return;
         }
     }
-    size_t need = sizeof(tarc_t) + (gz ? gzw_heap_sram() : 0) + (to_out ? QUEUE : 0);
+    size_t need = sizeof(tarc_t) + (gz ? gzw_heap() : 0) + (to_out ? QUEUE : 0);
     bool room = heap_admits(need + HEAP_KEEP);          // the directory tables give way (#1008)
     size_t free_now = heap_free();
     if (!room) {

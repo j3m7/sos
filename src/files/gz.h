@@ -28,10 +28,9 @@
 #define GZ_HEAP (40u * 1024u)
 #define GZ_WINDOW (1u << 15)        // inflate's window for windowBits 15
 
-// zlib's blocks of GZ_BULK_MIN bytes or more are HEAP_BULK (the PSRAM pool on a board with one,
-// psram.md §5): inflate's window and deflate's pending buffer. Its state structs (inflate's ~7 KB,
-// deflate's ~5.8 KB) are below it and stay in SRAM, and so do deflate's window, prev and head,
-// which its match search reads at scattered places (gzw.c's gzw_zalloc(), #1125).
+// The decoder's blocks of GZ_BULK_MIN bytes or more are HEAP_BULK (the PSRAM pool on a board with
+// one, psram.md §5): its 32 KB window. Its state (~7 KB) is below it and stays in SRAM. The
+// encoder (gzw.c) keeps all of its heap in SRAM: in PSRAM it was much slower (#1125).
 #define GZ_BULK_MIN (8u * 1024u)
 
 // The part of GZ_HEAP that must come from SRAM now: the state, and the window too when the PSRAM

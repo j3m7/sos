@@ -329,7 +329,7 @@ the source constants):
 |---|---|---|---|
 | Lua | the script's state (`lua_mem.c`, one `lua_Alloc`) | up to 128 KB today | bulk (§6) |
 | Lua | core 1's stack; the 6 KB request/output block shared with core 0 | 32 KB; 6 KB | fast |
-| zlib | the inflate window and state (`files/gz.c`, one `zalloc`); the deflate encoder (`gzw.h`) | about 40 KB; about 54 KB | bulk, chosen by size inside `zalloc` (§7 phase 2) |
+| zlib | the inflate window and state (`files/gz.c`, one `zalloc`); the deflate encoder (`gzw.h`) | about 40 KB; about 54 KB | the inflate window bulk, its state fast; **deflate fast** (measured below, #1125) |
 | tar, gzip | the remembered paths (`tar.c`); `tar c`'s and gzip's name lists | up to 32 KB; grow with the file count | bulk |
 | tar, gzip | the job structures (`tarjob_t` 21 KB, `tarc_t` 15 KB, `gzjob_t` 10 KB) | | fast until M2: they embed `FIL`s and DMA buffers (§3.2) |
 | Directory tables | all of it (`dirtable_board.c`'s allocator) | 32 KB budget | bulk (§7 phase 2) |
@@ -347,6 +347,25 @@ the source constants):
 | Stays internal | everything `cryptoheap.c` allocates; keys (`ecc_key` 4 KB, `RsaKey` 2 KB); `selftest_t`; TLS connections; SSH server, sessions and their rings; mail accounts and login; NTS key exchange | | internal |
 | Stays fast | the RAM test (`health full`) | | it tests SRAM; a PSRAM test is separate (§9) |
 | Not worth moving | about 80 small job and control structures (100 B to 2 KB) | | fast |
+
+**zlib in PSRAM, measured** (dev-3, 2026-12-07, #1125; medians of 12 rounds, the 2 MB rows one run
+each; "all" puts inflate's window and deflate's window, prev, head and pending buffer in PSRAM,
+"pending" keeps deflate's window, prev and head in SRAM):
+
+| | SRAM (main) | all | pending |
+|---|---|---|---|
+| gzip 256 KB | 0.91 s | 1.54 s (+69 %) | 0.99 s (+8 %) |
+| gzip 2 MB | 280 KB/s | 169 KB/s (+66 %) | 227 KB/s (+23 %) |
+| `tar cz`, 300 small files | 6.4 s | 9.6 s (+50 %) | 6.7 s (+5 %) |
+| zcat 256 KB, 2 MB | 0.58 s, 4.7 s | +8 % | +8 % |
+| `tar x`, 300 small files (gzipped) | 17.7 s | +2 % | +2 % |
+
+Deflate's match search follows hash chains through its window, prev and head: each step a cache
+miss in PSRAM. Even its pending buffer, written and read in order, cost 8-23 %. So deflate stays
+in SRAM, and the user chose to move only inflate's window (+8 % for gunzip and zcat, about +2 % on
+a whole `tar x`, 32 KB of SRAM freed while it runs). Don't move deflate's tables without measuring
+again. tar's remembered paths cost nothing measurable. dev-1 (no PSRAM) ran the same with and
+without the change.
 
 So a quarter or so of the call sites hold nearly all the bytes that can move. Everything bulk at
 its peak at once comes to roughly 0.5 MB: PSRAM's size isn't the limit; its speed and the rules
@@ -460,14 +479,13 @@ and after; the Lua benchmark; `uptime`'s longest flash write with a history sect
 during a PSRAM-heavy script (M3's case (c) already showed PSRAM survives that; this checks it
 with the real users).
 
-- **2a, zlib and tar's paths:** inflate's 32 KB window, deflate's pending buffer (16 KB at the
-  defaults; blocks of `GZ_BULK_MIN`, 8 KB, and more, `files/gz.h`) and tar's remembered paths are
-  `HEAP_BULK`. Deflate's window, prev and head stay fast: its match search reads them at scattered
-  places, and with them in PSRAM gzip ran about 1.6 times slower on dev-3 (#1125, the measurements
-  in the PR); the state structs stay fast too. The admission checks of `tar`, `gzip`, `man install` and `timectl zone install`
-  count only what will land in SRAM (`gz_heap_sram()`, `gzw_heap_sram()`, from
-  `heap_bulk_sram()`, which counts a bulk part as SRAM's unless the pool's largest block holds
-  it). Without a pool every bulk block falls back with the 64 KB reserve, the callers' own
+- **2a, inflate's window and tar's paths:** inflate's 32 KB window (`gz.c`'s blocks of
+  `GZ_BULK_MIN`, 8 KB, and more, `files/gz.h`) and tar's remembered paths are `HEAP_BULK`;
+  inflate's state stays fast, and **deflate stays fast entirely** (`gzw.c`'s own allocator; the
+  measurements in §5 and #1125, the user's choice). The admission checks of `tar x`, gunzip/zcat,
+  `man install` and `timectl zone install` count only what will land in SRAM (`gz_heap_sram()`,
+  from `heap_bulk_sram()`, which counts a bulk part as SRAM's unless the pool's largest block
+  holds it). Without a pool every bulk block falls back with the 64 KB reserve, the callers' own
   `HEAP_KEEP`, so the Pico 2 W behaves as before.
 - **2b, the directory tables**, with their pressure per pool; **2c, `lua -p`**.
 

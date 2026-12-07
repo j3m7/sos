@@ -10,10 +10,9 @@
 // gzip's output names. Built a second time with SOS_TEST_COMMANDS (test_gzw_limits), it runs the
 // encoder at other `mem limit gzip-window` / `gzip-mem` settings (#1111 phase 1c): each round
 // trips, and takes what gzw_heap() says it takes. Built a third time over a PSRAM pool
-// (test_gzw_psram, SOS_GZW_PSRAM, #1111 phase 2): zlib's blocks of GZ_BULK_MIN and more go to the
-// pool, exactly GZW_BULK_FOR()'s (deflate's pending buffer) and GZ_WINDOW's bytes, the rest stays
-// in SRAM, and a full pool sends it all to SRAM, as gz_heap_sram() and gzw_heap_sram() say
-// beforehand.
+// (test_gzw_psram, SOS_GZW_PSRAM, #1111 phase 2): the encoder puts nothing in the pool at any
+// setting (#1125), the decoder exactly its GZ_WINDOW, its state stays in SRAM, and a full pool
+// sends the window to SRAM, as gz_heap_sram() says beforehand.
 
 #include <stdlib.h>
 #include <unistd.h>
@@ -334,7 +333,7 @@ static size_t zlib_in(heap_pool_t pool) {
     return heap_tag_used_in(HEAP_ZLIB, pool);
 }
 
-TEST(big_blocks_go_to_the_pool) {
+TEST(only_the_decoder_window_goes_to_the_pool) {
     static const struct { uint32_t window, mem; } set[] = {
         {512, 1}, {4096, 1}, {512, 6}, {4096, 6}, {32768, 1}, {32768, 6}, {512, 9}, {4096, 9},
         {32768, 9}, {2048, 5}, {8192, 4},
@@ -346,15 +345,13 @@ TEST(big_blocks_go_to_the_pool) {
         const char *why;
         CHECK(memlimit_set("gzip-window", set[i].window, NULL, &why));
         CHECK(memlimit_set("gzip-mem", set[i].mem, NULL, &why));
-        size_t bulk = GZW_BULK_FOR(gzw_window_bits(), gzw_mem_level());
-        CHECK_EQ(gzw_heap_sram(), gzw_heap() - bulk);   // said before: the pool has room
         gzw_t w;
         CHECK(gzw_init(&w, 6));
-        CHECK_EQ(zlib_in(HEAP_POOL_PSRAM), bulk);   // powers of two: no rounding in the pool
-        CHECK(zlib_in(HEAP_POOL_SRAM) <= gzw_heap() - bulk);
+        CHECK_EQ(zlib_in(HEAP_POOL_PSRAM), 0);      // the encoder is all SRAM (#1125)
+        CHECK(zlib_in(HEAP_POOL_SRAM) > 0 && zlib_in(HEAP_POOL_SRAM) <= gzw_heap());
         gzw_end(&w);
         CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
-        CHECK(round_trip(t, len, 9) < len / 4);     // the bytes are right with tables in the pool
+        CHECK(round_trip(t, len, 9) < len / 4);     // the bytes are right with the window there
     }
     memlimit_reset();
 
@@ -374,13 +371,12 @@ TEST(a_full_pool_sends_it_all_to_sram) {
     for (int i = 0; i < 64 && psheap_largest_free(); i++)
         fill[i] = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, psheap_largest_free());
     CHECK_EQ(psheap_largest_free(), 0);
-    CHECK_EQ(gzw_heap_sram(), gzw_heap());
     CHECK_EQ(gz_heap_sram(), GZ_HEAP);
     size_t fb = heap_bulk_fallbacks();
     size_t len = 100000;
     uint8_t *t = text(len);
     CHECK(round_trip(t, len, 6) < len / 4);
-    CHECK(heap_bulk_fallbacks() >= fb + 2);         // deflate's pending buffer, inflate's window
+    CHECK(heap_bulk_fallbacks() >= fb + 1);         // inflate's window
     CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
     for (int i = 0; i < 64; i++)
         heap_release(HEAP_HEALTH, fill[i]);
@@ -390,7 +386,7 @@ TEST(a_full_pool_sends_it_all_to_sram) {
 
 TEST_MAIN(
 #ifdef SOS_GZW_PSRAM
-    RUN(big_blocks_go_to_the_pool);
+    RUN(only_the_decoder_window_goes_to_the_pool);
     RUN(a_full_pool_sends_it_all_to_sram);
 #endif
 #ifdef SOS_TEST_COMMANDS

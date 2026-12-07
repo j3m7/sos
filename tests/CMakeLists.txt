@@ -1764,7 +1764,7 @@ target_compile_options(test_gzw_psram PRIVATE -O2)
 target_compile_definitions(test_gzw_psram PRIVATE SOS_TEST_COMMANDS=1 SOS_GZW_PSRAM=1
     SOS_PSHEAP_RESET=1)
 target_link_libraries(test_gzw_psram PRIVATE zlib_host)
-add_test(NAME gzw_psram COMMAND test_gzw_psram big_blocks_go_to_the_pool
+add_test(NAME gzw_psram COMMAND test_gzw_psram only_the_decoder_window_goes_to_the_pool
     a_full_pool_sends_it_all_to_sram)
 
 # src/files/gzip.c: gunzip, zcat and gzip as commands, over the card in memory of tests/stubs,

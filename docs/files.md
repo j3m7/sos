@@ -221,8 +221,7 @@ run as jobs (Ctrl-C stops them) and read what GNU gzip writes, including joined 
   a full card (`card full`) or Ctrl-C deletes the `.part` and keeps `x`. An existing `x.gz` is
   replaced only with `-f`. Names ending in `.gz` or `.tgz` and directories are refused.
 - **Smaller memory, slightly bigger files:** a 4 KB window and zlib's memory level 6 take about
-  54 KB (about 65 KB in all while it runs, with the same 64 KB kept free; on a Pico Plus 2 W the
-  16 KB output buffer is in PSRAM while it has room), where a computer's
+  54 KB (about 65 KB in all while it runs, with the same 64 KB kept free), where a computer's
   gzip settings would take 262 KB. Files come out larger than with `gzip` on a computer: about
   5 % for logs, up to 20 % for prose and source code
   ([measurements](design/archives.md#54-gzip)).
@@ -267,8 +266,7 @@ card's UTC dates), so `tar xf` on a computer reads it after an SFTP download.
 - **Nothing half-written:** it writes `<archive>.part` and renames it at the end; Ctrl-C, an
   error or a full card deletes the `.part`, and so does an archive with nothing in it. An
   existing archive is replaced only with `-f`.
-- **Memory:** about 15 KB, plus 56 KB with `z` (16 KB of it, zlib's output buffer, in PSRAM on a
-  Pico Plus 2 W while it has room).
+- **Memory:** about 15 KB, plus 56 KB with `z`.
 
 ## Checking the card
 
