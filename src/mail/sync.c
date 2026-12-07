@@ -10,12 +10,15 @@
 
 #include "files/holds.h"
 #include "files/stage.h"
+#include "mail/index.h"
 #include "mail/maildir.h"
 
 typedef enum {
     PH_DIRS, PH_CLEAN, PH_LOAD, PH_EXAMINE, PH_EXAMINE_WAIT, PH_PUSH, PH_PUSH_WAIT, PH_LIST,
     PH_LIST_WAIT,
-    PH_PRUNE, PH_DOWNLOAD, PH_DL_WAIT, PH_RECONCILE, PH_SAVE, PH_DONE, PH_FAILED,
+    PH_PRUNE, PH_DOWNLOAD, PH_DL_WAIT, PH_RECONCILE, PH_SAVE,
+    PH_IX_IDX, PH_IX_NEW, PH_IX_FILL, PH_IX_MERGE,  // the summary index's pass, after the last save
+    PH_DONE, PH_FAILED,
 } phase_t;
 
 #define PART_NONE    (-2)                   // no decision yet
@@ -83,7 +86,18 @@ struct mail_sync {
     char dl_tmp[MAIL_SYNC_PATH_MAX];    // tmp/batch.part
     // The download's data on its way to the card, in whole blocks (#433: one small f_write per
     // piece the parser hands on cost about half of each message's time on an encrypted card).
-    uint8_t wbuf[MAIL_SYNC_WRITE_BUF];
+    // After the downloads the same bytes hold the index pass's files.
+    union {
+        uint8_t wbuf[MAIL_SYNC_WRITE_BUF];
+        struct {
+            FIL fa;                     // .idx; .idx.new; a message's file (the backfill)
+            FIL fb;                     // .idx.new (backfill appends, the merge)
+            union {
+                stage_t stage;          // the merge: the new .idx
+                uint8_t buf[2048];      // the backfill: a message's header, read in pieces
+            };
+        } ix;
+    };
     size_t wlen;
     // tmp/ cleanup
     DIR d;
@@ -93,11 +107,36 @@ struct mail_sync {
     // record whose file has gone is downloaded again; redownload: that pass already ran once.
     uint8_t rec_seen[(MAIL_STATE_MAX + 7) / 8];
     bool redownload;
+    // The summary index (#961, mail/index.h). ix_on: kept for this folder (its paths fit, and
+    // `file`, unused between state saves, holds a record). Each download's header is scanned as
+    // it is written (scan); its record waits in `file` (ix_pend of them) and is appended to
+    // .idx.new just before the next state save. After the sync's last save, the index pass marks
+    // in rec_seen (free once the reconcile walk is over) each STORED record that .idx or .idx.new
+    // has one for, makes records for at most MAIL_SYNC_BACKFILL of the rest (newest first), and
+    // merges both files into a new .idx (stage.h); then .idx.new goes.
+    mail_hdr_scan_t scan;
+    bool ix_on;
+    unsigned ix_pend, ix_pend_cap;
+    bool ix_fa_open, ix_fb_open, ix_stage_open;
+    files_hold_t ix_fa_hold, ix_fb_hold;
+    bool ix_idx_ok;                     // .idx is this folder's: the merge reads it
+    uint32_t ix_idx_n, ix_idx_kept;     // its records; those of a STORED message
+    uint32_t ix_i, ix_n;                // the file being read: its next record, its records; the
+                                        // backfill and merge: the next state record
+    uint32_t ix_last;                   // .idx's last UID read (they must increase)
+    uint32_t ix_map_n, ix_map_cap;      // .idx.new's records by UID (mail_index_map_t, in list)
+    uint32_t ix_left;                   // the backfill: records it may still make
+    uint32_t ix_cur;                    // the merge: .idx's next record
+    uint32_t ix_out;                    // ...records written
+    uint64_t ix_t0;
     // Room: records, the list, the state file's bytes (sized by cap).
     size_t file_cap;
     uint8_t *file;
     _Alignas(8) uint8_t room[];
 };
+
+_Static_assert(sizeof(((mail_sync_t *)0)->ix) <= MAIL_SYNC_WRITE_BUF,
+               "the index pass's files fit in the download's buffer");
 
 uint32_t mail_sync_bytes_left(uint64_t used) {
     return used >= MAIL_SYNC_BYTES_CAP ? 0 : (uint32_t)(MAIL_SYNC_BYTES_CAP - used);
@@ -299,6 +338,8 @@ static void on_body(void *ctx, uint32_t seq, const char *section, const uint8_t 
         return;
     }
     y->part_bytes += (uint32_t)n;
+    if (y->ix_on)
+        mail_hdr_scan_feed(&y->scan, (const char *)data, n);
     while (n && !y->write_failed) {
         size_t k = sizeof(y->wbuf) - y->wlen < n ? sizeof(y->wbuf) - y->wlen : n;
         memcpy(y->wbuf + y->wlen, data, k);
@@ -370,10 +411,122 @@ static bool card_same(mail_sync_t *y) {
         files_release(y->f_hold);
     if (y->d_open)
         files_release(y->d_hold);
+    if (y->ix_fa_open)
+        files_release(y->ix_fa_hold);
+    if (y->ix_fb_open)
+        files_release(y->ix_fb_hold);
+    y->ix_fa_open = y->ix_fb_open = false;
+    if (y->ix_stage_open) {             // stage.h touches no path of another card
+        y->ix_stage_open = false;
+        stage_abort(&y->ix.stage);
+    }
     y->f_open = y->d_open = false;
     y->part_to = PART_NONE;             // a decided answer is never renamed here
     y->wlen = 0;
     return false;
+}
+
+// --- the summary index: its files (#961, mail/index.h) --------------------------------------------
+
+static FRESULT ix_open(mail_sync_t *y, FIL *f, bool *open, files_hold_t *hold, bool pending,
+                       BYTE mode) {
+    char p[MAIL_SYNC_PATH_MAX];
+    if (!mail_index_path(y->o.state_file, pending, p, sizeof(p)))
+        return FR_INVALID_NAME;
+    FRESULT fr = f_open(f, p, mode);
+    if (fr == FR_OK) {
+        *open = true;
+        *hold = files_hold();
+    }
+    return fr;
+}
+
+static FRESULT ix_close(FIL *f, bool *open, files_hold_t hold) {
+    if (!*open)
+        return FR_OK;
+    FRESULT fr = f_close(f);
+    *open = false;
+    files_release(hold);
+    return fr;
+}
+
+static void ix_unlink(mail_sync_t *y, bool pending) {
+    char p[MAIL_SYNC_PATH_MAX];
+    if (mail_index_path(y->o.state_file, pending, p, sizeof(p)))
+        f_unlink(p);
+}
+
+// The open index file's records: a .idx's count, which its size must match; a .idx.new's
+// whole records. False when it isn't this folder's (its header, another UIDVALIDITY, its size).
+static bool ix_header(mail_sync_t *y, FIL *f, bool pending, uint32_t *count) {
+    uint8_t h[MAIL_INDEX_HEADER];
+    UINT got = 0;
+    uint32_t uv = 0, n = 0;
+    if (f_read(f, h, sizeof(h), &got) != FR_OK || got != sizeof(h) ||
+        mail_index_header_parse(h, &uv, &n) != NULL || uv != y->st.uidvalidity)
+        return false;
+    if (pending) {
+        if (n != 0)
+            return false;                   // a .idx.new's size decides (index.h)
+        *count = mail_index_new_count(f_size(f));
+        return true;
+    }
+    if (!mail_index_size_ok(f_size(f), n))
+        return false;
+    *count = n;
+    return true;
+}
+
+// The records waiting in `file` (ix_pend), appended to .idx.new through f (a FIL not in use,
+// closed again before this returns). The file is made, or made again, when it isn't this
+// folder's or already holds MAIL_STATE_MAX records; a partial last record (a cut append) is cut
+// off first. The position of the first record appended, or UINT32_MAX if they weren't: then
+// they are lost, and the backfill makes them again.
+static uint32_t ix_flush(mail_sync_t *y, FIL *f) {
+    unsigned n = y->ix_pend;
+    y->ix_pend = 0;
+    if (!n)
+        return UINT32_MAX;
+    bool open = false;
+    files_hold_t hold = 0;
+    uint32_t have = 0;
+    FRESULT fr = ix_open(y, f, &open, &hold, true, FA_READ | FA_WRITE | FA_OPEN_ALWAYS);
+    if (fr == FR_OK) {
+        UINT wrote = 0;
+        if (!ix_header(y, f, true, &have) || have >= MAIL_STATE_MAX) {
+            uint8_t h[MAIL_INDEX_HEADER];
+            mail_index_header_write(h, y->st.uidvalidity, 0);
+            have = 0;
+            fr = f_lseek(f, 0);
+            if (fr == FR_OK)
+                fr = f_write(f, h, sizeof(h), &wrote);
+            if (fr == FR_OK && wrote != sizeof(h))
+                fr = FILES_FULL;
+        } else {
+            fr = f_lseek(f, MAIL_INDEX_HEADER + (FSIZE_t)have * MAIL_INDEX_RECORD);
+        }
+        if (fr == FR_OK)
+            fr = f_truncate(f);
+        UINT bytes = (UINT)n * MAIL_INDEX_RECORD;
+        if (fr == FR_OK)
+            fr = f_write(f, y->file, bytes, &wrote);
+        if (fr == FR_OK && wrote != bytes)
+            fr = FILES_FULL;
+        FRESULT cf = ix_close(f, &open, hold);
+        if (fr == FR_OK)
+            fr = cf;
+    }
+    return fr == FR_OK ? have : UINT32_MAX;
+}
+
+// The scan's summary of message uid, waiting in `file`. True when `file` is full (flush it).
+static bool ix_add(mail_sync_t *y, uint32_t uid) {
+    mail_index_rec_t r = {.uid = uid};
+    mail_hdr_scan_finish(&y->scan);
+    mail_summary_make(&y->scan, &r.s);
+    mail_index_rec_write(&r, y->file + (size_t)y->ix_pend * MAIL_INDEX_RECORD);
+    y->ix_pend++;
+    return y->ix_pend >= y->ix_pend_cap;
 }
 
 // --- the state file ------------------------------------------------------------------------------
@@ -486,6 +639,14 @@ static bool load_state(mail_sync_t *y) {
 // /var/mail), then moved into place, so a power cut leaves the old state or the new one, and the
 // sweep at mount settles whatever a cut left.
 static bool save_state(mail_sync_t *y) {
+    // The index's waiting records first: the state is written over them. (Not while a download's
+    // file is open: none is when the state is saved.)
+    if (y->ix_pend && !y->f_open) {
+        unsigned n = y->ix_pend;
+        if (ix_flush(y, &y->f) != UINT32_MAX)
+            y->stats.index_made += n;
+    }
+    y->ix_pend = 0;
     // UIDNEXT: the server's, or past the highest record (on_fetch refuses UID 2^32-1, so this
     // fits; a state file can still hold it: then UIDNEXT is unknown, 0).
     uint64_t top = y->st.n ? (uint64_t)y->st.r[y->st.n - 1].uid + 1 : 0;
@@ -540,6 +701,15 @@ bool mail_sync_start(mail_sync_t *y, mail_session_t *s, const mail_sync_opts_t *
     y->list = (listed_t *)(void *)(y->room + cap * sizeof(mail_rec_t));
     y->file = y->room + cap * sizeof(mail_rec_t) + cap * sizeof(listed_t);
     y->file_cap = MAIL_STATE_HEADER + (size_t)MAIL_STATE_RECORD * cap;
+    if (!y->o.backfill)
+        y->o.backfill = MAIL_SYNC_BACKFILL;
+    // The index: its records wait in `file` between state saves (an account that keeps fewer than
+    // 9 messages has room for none: its list reads the few files).
+    size_t fit = y->file_cap / MAIL_INDEX_RECORD;
+    char ip[MAIL_SYNC_PATH_MAX];
+    y->ix_pend_cap = fit < MAIL_SYNC_SAVE_EVERY ? (unsigned)fit : MAIL_SYNC_SAVE_EVERY;
+    y->ix_on = y->ix_pend_cap > 0 && o->state_file &&
+               mail_index_path(o->state_file, true, ip, sizeof(ip));
     if (cap == 0 || !o->folder || !o->folder_len || !o->maildir || !o->state_file ||
         !stage_dir_for(o->state_file)) {
         fail(y, "the sync's options aren't valid", NULL);
@@ -679,6 +849,8 @@ static void examined(mail_sync_t *y) {
         y->stats.dropped_pending += pending_count(y);
         y->st.n = 0;
         y->since_save++;
+        ix_unlink(y, false);                // the index's records are the old UIDs' too
+        ix_unlink(y, true);
     }
     y->st.uidvalidity = y->uidvalidity;
     y->job = y->step = 0;
@@ -1160,6 +1332,7 @@ static void send_batch(mail_sync_t *y, uint32_t now_ms) {
     y->part_seen = 0;
     y->part_over_k = -1;
     y->part_to = PART_NONE;
+    mail_hdr_scan_init(&y->scan);
     y->batch_max = 0;
     char set[MAIL_SYNC_BATCH * 11 + 1];
     size_t k = 0;
@@ -1380,6 +1553,12 @@ static void finish_part(mail_sync_t *y) {
         else if (y->dl_header)
             y->stats.header_only++;
         y->since_save++;
+        // Its summary for the index (y->f is closed here; it opens again below).
+        if (y->ix_on && ix_add(y, y->batch[to].uid)) {
+            unsigned n = y->ix_pend;
+            if (ix_flush(y, &y->f) != UINT32_MAX)
+                y->stats.index_made += n;
+        }
     } else if (had) {
         f_unlink(y->dl_tmp);
     }
@@ -1393,6 +1572,7 @@ static void finish_part(mail_sync_t *y) {
     y->part_seen = 0;
     y->part_over_k = -1;
     y->part_to = PART_NONE;
+    mail_hdr_scan_init(&y->scan);
     // Ready for the next answer, unless nothing more of this batch can be kept.
     bool more = false;
     for (unsigned k = 0; k < y->nbatch; k++)
@@ -1469,6 +1649,346 @@ static void downloaded(mail_sync_t *y) {
     y->phase = PH_DOWNLOAD;
 }
 
+// --- the summary index's pass (#961) --------------------------------------------------------------
+
+#define IX_STEP 32                          // record reads and writes in one step, at most
+
+static mail_index_map_t *ix_map(mail_sync_t *y) {
+    return (mail_index_map_t *)(void *)y->list;     // the listing is over
+}
+
+static bool ix_marked(const mail_sync_t *y, uint32_t i) {
+    return y->rec_seen[i / 8] & (1u << (i % 8));
+}
+
+static void ix_mark(mail_sync_t *y, uint32_t i) {
+    y->rec_seen[i / 8] = (uint8_t)(y->rec_seen[i / 8] | (1u << (i % 8)));
+}
+
+// The index of the STORED record of uid, or UINT32_MAX.
+static uint32_t ix_stored(mail_sync_t *y, uint32_t uid) {
+    const mail_rec_t *r = mail_fstate_find(&y->st, uid);
+    return r && (r->state & MAIL_REC_STORED) ? (uint32_t)(r - y->st.r) : UINT32_MAX;
+}
+
+static void ix_files_shut(mail_sync_t *y) {
+    ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
+    ix_close(&y->ix.fb, &y->ix_fb_open, y->ix_fb_hold);
+    if (y->ix_stage_open) {
+        y->ix_stage_open = false;
+        stage_abort(&y->ix.stage);
+    }
+}
+
+static void ix_end(mail_sync_t *y) {
+    ix_files_shut(y);
+    if (y->o.clock_us)
+        y->stats.index_us += y->o.clock_us() - y->ix_t0;
+    y->phase = PH_DONE;
+}
+
+// After the sync's last save: .idx's records first, if it is this folder's.
+static void ix_begin(mail_sync_t *y) {
+    y->ix_t0 = y->o.clock_us ? y->o.clock_us() : 0;
+    y->wlen = 0;                            // wbuf's bytes are the pass's files now
+    memset(y->rec_seen, 0, sizeof(y->rec_seen));
+    y->ix_pend = 0;
+    y->ix_map_n = 0;
+    y->ix_map_cap = (uint32_t)(y->st.cap * sizeof(listed_t) / sizeof(mail_index_map_t));
+    y->ix_idx_ok = false;
+    y->ix_idx_n = y->ix_idx_kept = 0;
+    y->ix_i = y->ix_n = y->ix_last = 0;
+    y->phase = PH_IX_IDX;
+    if (ix_open(y, &y->ix.fa, &y->ix_fa_open, &y->ix_fa_hold, false, FA_READ) != FR_OK)
+        return;
+    if (ix_header(y, &y->ix.fa, false, &y->ix_n)) {
+        y->ix_idx_ok = true;
+        y->ix_idx_n = y->ix_n;
+    } else {
+        ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
+    }
+}
+
+// .idx, IX_STEP records a step: each of a STORED message marked. Its UIDs must increase (the
+// merge walks it in order): if they don't, it is no index after all.
+static void ix_step_idx(mail_sync_t *y) {
+    uint8_t rec[MAIL_INDEX_RECORD];
+    bool bad = false;
+    for (unsigned k = 0; y->ix_fa_open && k < IX_STEP && y->ix_i < y->ix_n; k++, y->ix_i++) {
+        UINT got = 0;
+        mail_index_rec_t r;
+        if (f_read(&y->ix.fa, rec, sizeof(rec), &got) != FR_OK || got != sizeof(rec)) {
+            bad = true;
+            break;
+        }
+        if (mail_index_rec_parse(rec, &r) != NULL)
+            continue;                       // not shown from the index: the backfill makes it
+        if (r.uid <= y->ix_last) {
+            bad = true;
+            break;
+        }
+        y->ix_last = r.uid;
+        uint32_t i = ix_stored(y, r.uid);
+        if (i != UINT32_MAX) {
+            ix_mark(y, i);
+            y->ix_idx_kept++;
+        }
+    }
+    if (bad) {
+        y->ix_idx_ok = false;
+        y->ix_idx_kept = 0;
+        memset(y->rec_seen, 0, sizeof(y->rec_seen));
+        ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
+    }
+    if (y->ix_fa_open && y->ix_i < y->ix_n)
+        return;
+    ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
+    // Then .idx.new's.
+    y->phase = PH_IX_NEW;
+    y->ix_i = y->ix_n = 0;
+    if (ix_open(y, &y->ix.fa, &y->ix_fa_open, &y->ix_fa_hold, true, FA_READ) == FR_OK &&
+        !ix_header(y, &y->ix.fa, true, &y->ix_n))
+        ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
+}
+
+// .idx.new, IX_STEP records a step: each of a STORED message mapped (UID -> position) and
+// marked, as far as the map has room.
+static void ix_step_new(mail_sync_t *y) {
+    uint8_t rec[MAIL_INDEX_RECORD];
+    mail_index_map_t *map = ix_map(y);
+    for (unsigned k = 0; y->ix_fa_open && k < IX_STEP && y->ix_i < y->ix_n; k++, y->ix_i++) {
+        UINT got = 0;
+        mail_index_rec_t r;
+        if (f_read(&y->ix.fa, rec, sizeof(rec), &got) != FR_OK || got != sizeof(rec)) {
+            y->ix_n = y->ix_i;              // what it has so far is kept
+            break;
+        }
+        uint32_t i;
+        if (mail_index_rec_parse(rec, &r) != NULL || (i = ix_stored(y, r.uid)) == UINT32_MAX ||
+            y->ix_map_n >= y->ix_map_cap)
+            continue;
+        map[y->ix_map_n].uid = r.uid;
+        map[y->ix_map_n].pos = y->ix_i;
+        y->ix_map_n++;
+        ix_mark(y, i);
+    }
+    if (y->ix_fa_open && y->ix_i < y->ix_n)
+        return;
+    ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
+    y->phase = PH_IX_FILL;
+    y->ix_i = y->st.n;
+    y->ix_left = y->o.backfill;
+}
+
+// The backfill's waiting records, appended to .idx.new; each one mapped and marked for the merge.
+static void ix_fill_flush(mail_sync_t *y) {
+    unsigned n = y->ix_pend;
+    uint32_t base = ix_flush(y, &y->ix.fb);
+    if (base == UINT32_MAX)
+        return;
+    mail_index_map_t *map = ix_map(y);
+    for (unsigned k = 0; k < n; k++) {
+        const uint8_t *p = y->file + (size_t)k * MAIL_INDEX_RECORD;
+        uint32_t uid = (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+                       (uint32_t)p[3] << 24;
+        uint32_t i = ix_stored(y, uid);
+        y->stats.index_backfilled++;
+        if (i == UINT32_MAX || y->ix_map_n >= y->ix_map_cap)
+            continue;
+        map[y->ix_map_n].uid = uid;
+        map[y->ix_map_n].pos = base + k;
+        y->ix_map_n++;
+        ix_mark(y, i);
+    }
+}
+
+static void ix_merge_begin(mail_sync_t *y);
+
+// The backfill: newest first, a STORED record with no index record has its file's header read
+// (one piece of ix.buf a step, as far as the scan needs) and its record made; at most
+// opts.backfill of them, none once the sync is stopped or past its time limit.
+static void ix_step_fill(mail_sync_t *y, uint32_t now_ms) {
+    if (y->ix_fa_open) {                    // st.r[ix_i]'s file
+        UINT got = 0;
+        FRESULT fr = f_read(&y->ix.fa, y->ix.buf, sizeof(y->ix.buf), &got);
+        if (fr == FR_OK && got)
+            mail_hdr_scan_feed(&y->scan, (const char *)y->ix.buf, got);
+        if (fr == FR_OK && got && !mail_hdr_scan_done(&y->scan))
+            return;
+        ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
+        if (fr == FR_OK && ix_add(y, y->st.r[y->ix_i].uid))
+            ix_fill_flush(y);
+        return;
+    }
+    while (y->ix_i > 0 && y->ix_left > 0 &&
+           (!(y->st.r[y->ix_i - 1].state & MAIL_REC_STORED) || ix_marked(y, y->ix_i - 1)))
+        y->ix_i--;
+    // Past the time limit the backfill waits for the next sync (not late(): this folder's
+    // sync is complete, nothing of it was cut).
+    bool past = y->o.deadline && mail_sync_past(now_ms, y->o.deadline_ms);
+    if (y->ix_i == 0 || y->ix_left == 0 || y->stop || past) {
+        ix_fill_flush(y);
+        ix_merge_begin(y);
+        return;
+    }
+    y->ix_i--;
+    y->ix_left--;
+    const mail_rec_t *r = &y->st.r[y->ix_i];
+    char p[MAIL_SYNC_PATH_MAX];
+    if (!msg_path(y, p, "/cur/", r->uid, r->name_flags) || f_open(&y->ix.fa, p, FA_READ) != FR_OK)
+        return;                             // gone meanwhile: its list line says so
+    y->ix_fa_open = true;
+    y->ix_fa_hold = files_hold();
+    mail_hdr_scan_init(&y->scan);
+}
+
+// The merge: a new .idx with a record for each marked record, in UID order, taken from .idx.new
+// (the later) or else .idx. Nothing to change (no .idx.new record, and .idx has exactly the
+// STORED messages' records): .idx is kept as it is.
+static void ix_merge_begin(mail_sync_t *y) {
+    y->ix_map_n = mail_index_map_sort(ix_map(y), y->ix_map_n);
+    uint32_t marked = 0;
+    for (uint32_t i = 0; i < y->st.n; i++)
+        marked += ix_marked(y, i);
+    if (y->ix_map_n == 0 && y->ix_idx_ok && y->ix_idx_kept == y->ix_idx_n &&
+        marked == y->ix_idx_n) {
+        y->stats.index_records = y->ix_idx_n;
+        ix_unlink(y, true);                 // one that held nothing of use, if any
+        ix_end(y);
+        return;
+    }
+    if (marked == 0) {                      // nothing to index (an empty folder): no files
+        ix_unlink(y, false);
+        ix_unlink(y, true);
+        ix_end(y);
+        return;
+    }
+    char p[MAIL_SYNC_PATH_MAX];
+    uint8_t h[MAIL_INDEX_HEADER];
+    UINT wrote = 0;
+    if (!mail_index_path(y->o.state_file, false, p, sizeof(p)) ||
+        stage_open(&y->ix.stage, p) != FR_OK) {
+        ix_end(y);                          // .idx.new stays for the next sync's merge
+        return;
+    }
+    y->ix_stage_open = true;
+    mail_index_header_write(h, y->st.uidvalidity, 0);   // the count when it's known
+    if (f_write(&y->ix.stage.f, h, sizeof(h), &wrote) != FR_OK || wrote != sizeof(h)) {
+        ix_end(y);
+        return;
+    }
+    if (y->ix_idx_ok &&
+        (ix_open(y, &y->ix.fa, &y->ix_fa_open, &y->ix_fa_hold, false, FA_READ) != FR_OK ||
+         f_lseek(&y->ix.fa, MAIL_INDEX_HEADER) != FR_OK)) {
+        ix_end(y);
+        return;
+    }
+    if (y->ix_map_n &&
+        ix_open(y, &y->ix.fb, &y->ix_fb_open, &y->ix_fb_hold, true, FA_READ) != FR_OK) {
+        ix_end(y);
+        return;
+    }
+    y->ix_i = y->ix_cur = y->ix_out = 0;
+    y->phase = PH_IX_MERGE;
+}
+
+// st.r[ix_i]'s record into rec, from .idx.new or else .idx (walked forward: both are in UID
+// order). 1: found; 0: none; -1: the step's reads are used up (go on next step).
+static int ix_merge_find(mail_sync_t *y, uint8_t rec[MAIL_INDEX_RECORD], unsigned *reads) {
+    uint32_t uid = y->st.r[y->ix_i].uid;
+    mail_index_rec_t r;
+    UINT got = 0;
+    const mail_index_map_t *m = mail_index_map_find(ix_map(y), y->ix_map_n, uid);
+    if (m && y->ix_fb_open) {
+        ++*reads;
+        if (f_lseek(&y->ix.fb, MAIL_INDEX_HEADER + (FSIZE_t)m->pos * MAIL_INDEX_RECORD) == FR_OK &&
+            f_read(&y->ix.fb, rec, MAIL_INDEX_RECORD, &got) == FR_OK && got == MAIL_INDEX_RECORD &&
+            !mail_index_rec_parse(rec, &r) && r.uid == uid)
+            return 1;
+    }
+    while (y->ix_fa_open && y->ix_cur < y->ix_idx_n) {
+        if (*reads >= IX_STEP)
+            return -1;
+        ++*reads;
+        if (f_read(&y->ix.fa, rec, MAIL_INDEX_RECORD, &got) != FR_OK || got != MAIL_INDEX_RECORD) {
+            ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);     // the rest isn't read
+            break;
+        }
+        y->ix_cur++;
+        if (mail_index_rec_parse(rec, &r) != NULL || r.uid < uid)
+            continue;
+        if (r.uid == uid)
+            return 1;
+        // Past it: this record is a later one's; read again next time.
+        y->ix_cur--;
+        if (f_lseek(&y->ix.fa, MAIL_INDEX_HEADER + (FSIZE_t)y->ix_cur * MAIL_INDEX_RECORD) != FR_OK)
+            ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
+        break;
+    }
+    return 0;
+}
+
+static void ix_step_merge(mail_sync_t *y) {
+    if (y->stop) {                          // .idx as it was; .idx.new stays for the next sync
+        ix_end(y);
+        return;
+    }
+    uint8_t rec[MAIL_INDEX_RECORD];
+    unsigned reads = 0;
+    for (; y->ix_i < y->st.n && reads < IX_STEP; y->ix_i++) {
+        if (!ix_marked(y, y->ix_i))
+            continue;
+        int found = ix_merge_find(y, rec, &reads);
+        if (found < 0)
+            return;
+        if (!found)
+            continue;
+        UINT wrote = 0;
+        reads++;
+        if (f_write(&y->ix.stage.f, rec, MAIL_INDEX_RECORD, &wrote) != FR_OK ||
+            wrote != MAIL_INDEX_RECORD) {
+            ix_end(y);
+            return;
+        }
+        y->ix_out++;
+    }
+    if (y->ix_i < y->st.n)
+        return;
+    uint8_t h[MAIL_INDEX_HEADER];
+    UINT wrote = 0;
+    mail_index_header_write(h, y->st.uidvalidity, y->ix_out);
+    FRESULT fr = f_lseek(&y->ix.stage.f, 0);
+    if (fr == FR_OK)
+        fr = f_write(&y->ix.stage.f, h, sizeof(h), &wrote);
+    if (fr == FR_OK && wrote != sizeof(h))
+        fr = FILES_FULL;
+    if (fr != FR_OK) {
+        ix_end(y);
+        return;
+    }
+    // The inputs closed first: the commit renames .idx, which an open file would lock.
+    ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
+    ix_close(&y->ix.fb, &y->ix_fb_open, y->ix_fb_hold);
+    y->ix_stage_open = false;
+    fr = stage_commit(&y->ix.stage);
+    if (fr == FR_OK) {
+        ix_unlink(y, true);                 // merged: a cut before this merges it again
+        y->stats.index_records = y->ix_out;
+    }
+    ix_end(y);
+}
+
+// One step of the index pass. Errors only leave the index as it was: the sync is done either way.
+static void ix_step(mail_sync_t *y, uint32_t now_ms) {
+    switch (y->phase) {
+    case PH_IX_IDX: ix_step_idx(y); break;
+    case PH_IX_NEW: ix_step_new(y); break;
+    case PH_IX_FILL: ix_step_fill(y, now_ms); break;
+    case PH_IX_MERGE: ix_step_merge(y); break;
+    default: break;
+    }
+}
+
 mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
     if (y->phase == PH_DONE)
         return MAIL_SYNC_DONE;
@@ -1478,6 +1998,11 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
     if (!card_same(y)) {
         fail(y, "the card changed during the sync", "nothing more was written");
         return MAIL_SYNC_FAILED;
+    }
+    // The index pass: the server's part is over (its connection may even be gone).
+    if (y->phase >= PH_IX_IDX && y->phase <= PH_IX_MERGE) {
+        ix_step(y, now_ms);
+        return y->phase == PH_DONE ? MAIL_SYNC_DONE : MAIL_SYNC_RUNNING;
     }
     // An answer fetch() has decided on: its card work, alone in this step (§5a). (The session is
     // held meanwhile: stepping it would read nothing.)
@@ -1520,8 +2045,14 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
             y->phase = y->after_save;
             if (y->phase == PH_DONE)
                 mail_session_handler(y->s, NULL, NULL);
+            if (y->phase == PH_DONE && y->ix_on && !y->stats.stopped)
+                ix_begin(y);                // DONE after it
         }
         break;
+    case PH_IX_IDX:
+    case PH_IX_NEW:
+    case PH_IX_FILL:
+    case PH_IX_MERGE:                       // stepped above
     case PH_DONE:
     case PH_FAILED:
         break;
@@ -1539,6 +2070,10 @@ bool mail_sync_save_now(mail_sync_t *y) {
     if (y->f_open) {
         file_shut(y);
         f_unlink(y->dl_tmp);
+    }
+    if (y->phase >= PH_IX_IDX && y->phase <= PH_IX_MERGE) {
+        ix_end(y);                          // the state is saved: only the index's pass is left
+        return true;
     }
     // The state is worth writing once the folder has been opened and its UIDVALIDITY checked.
     bool valid = y->phase >= PH_PUSH && y->phase <= PH_SAVE;
@@ -1569,6 +2104,7 @@ void mail_sync_end(mail_sync_t *y) {
         f_unlink(y->dl_tmp);
     }
     dir_shut(y);
+    ix_files_shut(y);
     if (y->s) {
         mail_session_handler(y->s, NULL, NULL);
         mail_session_release(y->s);         // a decided answer never finished: let the rest go

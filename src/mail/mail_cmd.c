@@ -254,7 +254,9 @@ static void claim_state(shell_t *sh, const mail_account_t *a, claim_work_t *w) {
             const char *name = w->fi.fname;
             size_t n = strlen(name);
             bool state = n > 6 && !strcmp(name + n - 6, ".state");
-            if ((w->fi.fattrib & AM_DIR) || !(state || !strcmp(name, "folders")))
+            bool index = (n > 4 && !strcmp(name + n - 4, ".idx")) ||  // its summaries (#961)
+                         (n > 8 && !strcmp(name + n - 8, ".idx.new"));
+            if ((w->fi.fattrib & AM_DIR) || !(state || index || !strcmp(name, "folders")))
                 continue;
             int pn = snprintf(w->path, sizeof(w->path), "%s/%s", w->dir, name);
             if (pn < 0 || (size_t)pn >= sizeof(w->path))

@@ -67,6 +67,20 @@ uint32_t mail_index_new_count(uint64_t size) {
     return n > MAIL_STATE_MAX ? MAIL_STATE_MAX : (uint32_t)n;
 }
 
+bool mail_index_path(const char *state, bool pending, char *out, size_t cap) {
+    static const char tail[] = ".state";
+    size_t n = state ? strlen(state) : 0;
+    if (n <= sizeof(tail) - 1 || strcmp(state + n - (sizeof(tail) - 1), tail) != 0)
+        return false;
+    const char *ext = pending ? ".idx.new" : ".idx";
+    size_t base = n - (sizeof(tail) - 1), e = strlen(ext);
+    if (base + e + 1 > cap)
+        return false;
+    memcpy(out, state, base);
+    memcpy(out + base, ext, e + 1);
+    return true;
+}
+
 void mail_index_rec_write(const mail_index_rec_t *r, uint8_t out[MAIL_INDEX_RECORD]) {
     memset(out, 0, MAIL_INDEX_RECORD);
     put32(out, r->uid);

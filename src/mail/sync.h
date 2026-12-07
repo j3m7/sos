@@ -28,7 +28,13 @@
 //      ours but no record's (pruned, an old UIDVALIDITY's, a second copy after a lost state),
 //      and adopts a file renamed to other flags when it is its message's only one.
 //      So a cut anywhere leaves at most a file too many, never a record without its file.
-//   6. Ctrl-C (mail_sync_stop()), a full card, the per-sync byte cap, the sync's time limit
+//   6. The summary index (#961, mail/index.h): each download's Date, From and Subject are scanned
+//      as it is written, and its record appended to <folder>.idx.new before the next state save.
+//      After the last save of a sync that wasn't stopped, records are made for at most
+//      MAIL_SYNC_BACKFILL stored messages that have none (newest first, reading each one's header
+//      from its file), and .idx.new is merged with <folder>.idx into a new .idx (stage.h). The
+//      index never fails the sync: a step that can't be done leaves it as it was.
+//   7. Ctrl-C (mail_sync_stop()), a full card, the per-sync byte cap, the sync's time limit
 //      (MAIL_SYNC_TIME_LIMIT_MS) or a dropped connection stop it cleanly: the state written so
 //      far stays valid, and the next sync goes on (the reconcile pass then waits for a sync that
 //      completes).
@@ -65,6 +71,10 @@
 #define MAIL_SYNC_TIME_LIMIT_MS (15u * 60 * 1000)
 // Why it stopped, for the folder's line and the log alike.
 #define MAIL_SYNC_DEADLINE_WHY "the sync's time limit was reached; the next sync goes on"
+// The summary index (#961): records the index pass makes, at most, for stored messages it has
+// none for (adopted files, an index lost or from before #961), newest first; reading each one's
+// header takes a few steps, so a large folder's index is complete after a few syncs.
+#define MAIL_SYNC_BACKFILL   100
 #define MAIL_SYNC_WRITE_BUF  4096               // a download's data reaches the card in blocks
                                                 // this size (in the sync's block: its heap check
                                                 // counts it)
@@ -98,6 +108,7 @@ typedef struct {
                                     // delete is permanent (D-2d-1); never for a name-only Trash
     const char *const *targets;     // move targets by the records' move_to; NULL: not in LIST
     unsigned ntargets;
+    unsigned backfill;              // MAIL_SYNC_BACKFILL unless a test says otherwise
 } mail_sync_opts_t;
 
 typedef struct {
@@ -144,6 +155,11 @@ typedef struct {
     // writes inside them, and the state saves.
     uint64_t dl_us, write_us, save_us;
     uint32_t saves;
+    // The summary index (#961, mail/index.h): records made as messages were downloaded, made by
+    // the backfill from files already stored, and in the folder's .idx after the index pass
+    // (written again or found complete; 0 when the pass didn't run); the pass's time.
+    uint32_t index_made, index_backfilled, index_records;
+    uint64_t index_us;
     const char *stop_why;           // why it stopped early (NULL if it finished)
 } mail_sync_stats_t;
 

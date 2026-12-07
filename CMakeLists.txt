@@ -537,6 +537,7 @@ set(SOS_SOURCES_MAIL
     src/mail/imap_cmd.c
     src/mail/imap_parse.c
     src/mail/header.c
+    src/mail/index.c
     src/mail/mail_cmd.c
     src/mail/mail_read.c
     src/mail/mail_save.c
@@ -562,6 +563,7 @@ set(SOS_SOURCES_MAIL
     src/mail/smtp_reply.c
     src/mail/state.c
     src/mail/store.c
+    src/mail/summary.c
     src/mail/sync.c
 )
 foreach(f ${SOS_FEATURES})
