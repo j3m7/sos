@@ -282,6 +282,44 @@ TEST(beyond_sram_raises_no_pressure) {
     CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
 }
 
+// From one pool only (psram.md §9: the checks, `mem hold psram`): never a fallback.
+TEST(alloc_from_one_pool) {
+    fresh();
+    size_t fb = heap_bulk_fallbacks();
+    void *p = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, 1000);
+    void *s = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_SRAM, 1000);
+    CHECK(p != NULL && psheap_owns(p));
+    CHECK(s != NULL && !psheap_owns(s));
+    CHECK(heap_tag_used_in(HEAP_HEALTH, HEAP_POOL_PSRAM) >= 1000);
+    CHECK(heap_tag_used_in(HEAP_HEALTH, HEAP_POOL_SRAM) >= 1000);
+    fill_pool();
+    pressures = 0;
+    CHECK(heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, 1000) == NULL);    // full: no fallback
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK_EQ(pressures, 0);
+    CHECK(heap_alloc_from(HEAP_NET, HEAP_POOL_PSRAM, 64) == NULL);  // never in PSRAM
+    drain();
+    heap_release(HEAP_HEALTH, p);
+    heap_release(HEAP_HEALTH, s);
+    CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
+}
+
+TEST(pool_info) {
+    fresh();
+    heap_pool_info_t i = heap_pool_info(HEAP_POOL_PSRAM);
+    CHECK_EQ(i.total, psheap_size());
+    CHECK_EQ(i.used, 0);
+    CHECK_EQ(i.free, i.total);
+    CHECK_EQ(i.largest, psheap_largest_free());
+    void *p = heap_alloc_in(HEAP_FILES, HEAP_BULK, 30000);
+    i = heap_pool_info(HEAP_POOL_PSRAM);
+    CHECK_EQ(i.used, psheap_used_bytes());
+    CHECK(i.used >= 30000 && i.free == i.total - i.used);
+    heap_pool_info_t sr = heap_pool_info(HEAP_POOL_SRAM);
+    CHECK_EQ(sr.total, sram_total);             // heap_info()'s here
+    heap_release(HEAP_FILES, p);
+}
+
 TEST(pool_figures) {
     fresh();
     CHECK_EQ(heap_pool_free(HEAP_POOL_PSRAM), psheap_free_bytes());
@@ -306,5 +344,7 @@ TEST_MAIN(
     RUN(alloc_or_reclaim_in);
     RUN(a_fallen_back_block_grows_keeping_the_reserve);
     RUN(beyond_sram_raises_no_pressure);
+    RUN(alloc_from_one_pool);
+    RUN(pool_info);
     RUN(pool_figures);
 )

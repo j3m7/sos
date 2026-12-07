@@ -32,7 +32,7 @@ size_t certstore_setup_cost(void);
 void certstore_command(shell_t *sh, char *args);
 
 // For `tls roots add` (certadd.c): the file a new root is added to. CERTSTORE_BASE_OK: the file
-// matches its approval and *buf holds it (len bytes; release it, HEAP_NET), read now, so what is
+// matches its approval and *buf holds it (len bytes; release it, HEAP_CERTS), read now, so what is
 // written next is what was checked. CERTSTORE_BASE_NONE: there is no file (nothing approved, or
 // the approved file is gone): the new file holds only the new root. CERTSTORE_BASE_REFUSED, with
 // *why: a file that isn't approved or has changed since (it must be reviewed with `approve`, or

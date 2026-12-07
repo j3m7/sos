@@ -5,7 +5,8 @@
 # tools/tidy.sh --including finds a header's users as the compile databases see them (#1068):
 #   - every source that includes the header directly, unconditionally, is among them (a grep of
 #     its #include lines, for a few headers of each kind);
-#   - a header only the option-gated build includes (core/memhold.h) comes from build-tidy only;
+#   - a header only the option-gated build includes (tls/tls_profile.h, SOS_TLS_PROFILE) comes
+#     from build-tidy only;
 #   - a header nothing includes checks nothing, and says so;
 #   - a scan that fails checks everything and says "scan failed: full check".
 #
@@ -53,10 +54,14 @@ for h in src/files/dirtable_ff.h src/shell/globexp.h src/core/heaptag.h config/f
     done <<<"$all"
 done
 
-# The option-gated build's header: only build-tidy's pair.
-gated=$(tools/tidy.sh --list --including src/core/memhold.h 2>/dev/null) || exit 2
-[[ $gated == "build-tidy src/core/memhold.c" ]] ||
-    bad "src/core/memhold.h: wanted only build-tidy's src/core/memhold.c, got: ${gated:-nothing}"
+# The option-gated build's header: only build-tidy's pair. tls_profile.c is built only with
+# SOS_TLS_PROFILE, which only build-tidy turns on, and tls.c includes its header only inside
+# #ifdef SOS_TLS_PROFILE. A header whose source a host test also builds won't do (memhold.h was
+# the fixture until test_memhold_psram, #1120, built memhold.c on the host).
+gated=$(tools/tidy.sh --list --including src/tls/tls_profile.h 2>/dev/null) || exit 2
+[[ $gated == "build-tidy src/tls/tls_profile.c" ]] ||
+    bad "src/tls/tls_profile.h: wanted only build-tidy's src/tls/tls_profile.c," \
+        "got: ${gated:-nothing}"
 
 # A header nothing includes: nothing listed, and named.
 tmp=$(mktemp -d)

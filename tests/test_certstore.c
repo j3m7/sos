@@ -30,6 +30,7 @@
 #include "tls/certstore.h"
 #include "tls/trust.h"
 #include "test.h"
+#include "cert_tags.h"
 
 // --- the card: CERTSTORE_FILE, or nothing ----------------------------------------------------
 

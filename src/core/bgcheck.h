@@ -60,7 +60,9 @@ void bgcheck_judge_drift(const timeconv_drift_t *d, health_result_t *out);
 
 typedef struct {
     size_t used, free, arena;           // mallinfo(): uordblks, fordblks, arena
-    size_t tags;                        // the sum of heaptag's tags
+    size_t tags;                        // the sum of heaptag's tags, their SRAM part
+    size_t ps_used;                     // the PSRAM pool's bytes in use, headers included (0: none)
+    size_t ps_tags;                     // the tags' PSRAM part
 } bgcheck_heap_read_t;
 
 typedef struct {
@@ -72,7 +74,8 @@ typedef struct {
 } bgcheck_heap_t;
 
 // FAIL: the heap's end past its limit or the stack guard. WARN: the tags' sum over the bytes in
-// use in both readings (a release under the wrong tag, or twice); in use + free not the arena;
+// use in both readings (a release under the wrong tag, or twice), or their PSRAM part over the
+// pool's in both (docs/design/psram.md §4.4); in use + free not the arena;
 // the heap's end short of start + arena. PASS otherwise.
 void bgcheck_judge_heap(const bgcheck_heap_t *h, health_result_t *out);
 

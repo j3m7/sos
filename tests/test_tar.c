@@ -2161,7 +2161,60 @@ TEST(xf_remembers_what_the_heap_allows) {
     check_released();
 }
 
+#ifdef SOS_TEST_COMMANDS
+#include "core/memlimit.h"
+
+// A test build's `mem limit tar` (#1111 phase 1c): past the default 8 blocks, and below them.
+TEST(xf_remembers_what_mem_limit_tar_sets) {
+    const char *why;
+    setup();                                    // the job's own size, with one block of hashes
+    static uint8_t a[4300 * 1024];
+    size_t n = many_files(a, sizeof(a), 1, NULL, 0);
+    card_add("/one.tar", false, a, n);
+    card_mk("/o1", true, "", 0);
+    tick = 20000;
+    run("tar xf /one.tar -C /o1");
+    tick = 1000;
+    size_t job = files_most - hash_block();
+    check_released();
+
+    // 9 blocks: the 4101 paths are all remembered, where the default stops at 4096.
+    CHECK(memlimit_set("tar", 4608, NULL, &why));
+    setup();
+    static const char *const more[] = {"d/f0010.txt", "d/F4000.TXT", "d/f4098.txt"};
+    n = many_files(a, sizeof(a), 4100, more, 3);
+    card_add("/m.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /m.tar -C /out");
+    CHECK_NOT("too many names");
+    CHECK_NOT("tar: d/f4098.txt");                                          // remembered: replaced
+    CHECK_HAS("tar: d/F4000.TXT: same name as d/f4000.txt on FAT\n");
+    CHECK_HAS("4102 files, 1 directories, 1 skipped: ");
+    CHECK(files_most >= job + 9 * hash_block());                             // a ninth block
+    CHECK(files_most <= job + 9 * hash_block() + 512);
+    check_released();
+
+    // 2 blocks, with the heap to spare: the limit, not the heap, stops it at 1024.
+    CHECK(memlimit_set("tar", 1024, NULL, &why));
+    setup();
+    static const char *const few[] = {"d/f0005.txt", "d/f1060.txt"};
+    n = many_files(a, sizeof(a), 1100, few, 2);
+    card_add("/m.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /m.tar -C /out");
+    CHECK_HAS("tar: too many names to remember (1024): ");
+    CHECK_NOT("tar: d/f0005.txt");
+    CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");
+    CHECK(files_most <= job + 2 * hash_block() + 512);
+    check_released();
+    memlimit_reset();
+}
+#endif
+
 TEST_MAIN(
+#ifdef SOS_TEST_COMMANDS
+    RUN(xf_remembers_what_mem_limit_tar_sets);
+#endif
     names();
     RUN(the_table_follows_the_rule);
     RUN(c_to_the_output_is_the_archive);

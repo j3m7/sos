@@ -13,7 +13,7 @@
 // needs no size and blocks carry no header; the pools' own bookkeeping per block isn't counted.
 // Pure C, safe from both cores.
 typedef enum {
-    HEAP_NET,       // SSH and TLS: all of wolfSSL/wolfSSH, session buffers, certificates, SFTP files.
+    HEAP_NET,       // SSH and TLS: all of wolfSSL/wolfSSH, session buffers, SFTP files.
                     // Named "ssh/tls".
                     // wolfCrypt's hooks don't say who asks, so its other users count here too,
                     // network or not: card encryption, sealed records, passwords, the RNG
@@ -33,6 +33,10 @@ typedef enum {
     HEAP_MAIL,      // a mail command's session: the IMAP parser and buffers (src/mail/)
     HEAP_DIRTABLE,  // the directory tables (files/dirtable.h): a cache, given back under pressure
     HEAP_CHAT,      // wall and chat's message ring, while chat is in use (chat/chat.h)
+    HEAP_CERTS,     // certificates, public data (docs/design/psram.md §4.5): the extra roots'
+                    // file and its DER (tls/certstore.c, certbundle.c, certchain.c) and the
+                    // `cert add` job (tls/certadd.c). Keys and the TLS connections stay HEAP_NET.
+                    // Named "certs"
     HEAP_TAGS
 } heap_tag_t;
 
@@ -109,6 +113,12 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
 // block, heap_realloc() (cls is ignored: a block stays in its pool).
 void *heap_realloc_in(heap_tag_t tag, heap_class_t cls, void *p, size_t n);
 
+// From one pool only, never the other: for what must test or fill that pool (the `psram` health
+// checks, `mem hold psram`) and for a program that chooses its pool when it starts (§4.3). SRAM
+// is heap_alloc()'s (no reserve kept: the caller judges its room); PSRAM is the pool's, NULL on a
+// board without one. Neither counts as a fallback or raises pressure.
+void *heap_alloc_from(heap_tag_t tag, heap_pool_t pool, size_t n);
+
 // The pool a block is in, by the PSRAM pool's bounds as set up at boot (§4.2): heap_release(),
 // heap_realloc() and the counters use it, so those take no class. A block stays in its pool: a
 // PSRAM block that can't grow fails (NULL, kept) rather than moving to SRAM. Its _reserved and
@@ -122,6 +132,13 @@ size_t heap_pool_free(heap_pool_t pool);
 size_t heap_pool_largest_free(heap_pool_t pool);
 // HEAP_BULK requests that went to SRAM since boot: every one on a board without PSRAM.
 size_t heap_bulk_fallbacks(void);
+// A pool's figures together, for `mem` and sos.mem(): total and used bytes (used includes the
+// pool's per-block bookkeeping), free (total - used) and the largest request it surely meets.
+// All 0 for a pool the board hasn't.
+typedef struct {
+    size_t total, used, free, largest;
+} heap_pool_info_t;
+heap_pool_info_t heap_pool_info(heap_pool_t pool);
 
 const char *heap_tag_name(heap_tag_t tag);
 bool heap_tag_built(heap_tag_t tag);        // false: its feature is left out of this build, so

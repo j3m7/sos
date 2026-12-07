@@ -76,10 +76,10 @@ static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
         *why = size ? "larger than 64 KB" : "empty";
         return ST_UNREADABLE;
     }
-    uint8_t *b = heap_alloc(HEAP_NET, (size_t)size);
+    uint8_t *b = heap_alloc(HEAP_CERTS, (size_t)size);
     UINT got = 0;
     if (!b || f_read(&f, b, (UINT)size, &got) != FR_OK || got != size) {
-        heap_release(HEAP_NET, b);
+        heap_release(HEAP_CERTS, b);
         f_close(&f);
         *why = b ? "read error" : "out of memory";
         return ST_UNREADABLE;
@@ -133,7 +133,7 @@ static certs_state_t read_checked(uint8_t **buf, size_t *len, const char **why) 
     uint8_t h[32];
     sha256(*buf, *len, h);
     if (memcmp(h, settings()->certs_hash, sizeof(h))) {
-        heap_release(HEAP_NET, *buf);
+        heap_release(HEAP_CERTS, *buf);
         *buf = NULL;
         *why = "SHA-256 differs; re-approve it on the console";
         return ST_CHANGED;
@@ -205,7 +205,7 @@ unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok) {
             sk.why = tls_root_error(r);
         }
     }
-    heap_release(HEAP_NET, file);
+    heap_release(HEAP_CERTS, file);
     if (!der && !why)
         why = "no certificates";
     note(der ? ST_OK : ST_UNREADABLE, why, loaded, &sk);
@@ -335,7 +335,7 @@ static void cmd_approve(shell_t *sh) {
     sha256(file, len, pending_hash);            // exactly the bytes listed here (before the parse,
     uint8_t *der = parse(file, len, certs, &count, &why);   // which writes over them)
     if (!der) {
-        heap_release(HEAP_NET, file);
+        heap_release(HEAP_CERTS, file);
         shell_eprintf(sh, "%s: %s\n", CERTSTORE_FILE, why);
         shell_job_failed(sh);
         return;
@@ -365,7 +365,7 @@ static void cmd_approve(shell_t *sh) {
         shell_printf(sh, "note: the clock isn't set, so these dates weren't checked\n");
     if (ctx)
         wolfSSL_CTX_free(ctx);
-    heap_release(HEAP_NET, der);
+    heap_release(HEAP_CERTS, der);
     if (not_ca) {
         // As a root, a device's own certificate would vouch for any host name, not just its
         // own: wolfSSL doesn't check that a root is a CA (#489). SOS can't pin one server.
@@ -463,7 +463,7 @@ static void info_uncached(certstore_info_t *info) {
         static certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
         size_t count = 0;
         uint8_t *der = parse(file, len, certs, &count, &why);
-        heap_release(HEAP_NET, file);
+        heap_release(HEAP_CERTS, file);
         info->count = (unsigned)count;
         if (!der)
             info->why = why;

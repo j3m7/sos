@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/core/memlimit.c: a test build's tunable memory limits (`mem limit`,
+// docs/design/psram.md §7, #1111 phase 1c): the defaults, the ranges and steps, what counts as
+// changed, and the reset.
+
+#include "core/memlimit.h"
+
+#include "test.h"
+
+TEST(defaults_until_set) {
+    memlimit_reset();
+    for (unsigned i = 0; i < MEMLIMIT_COUNT; i++) {
+        CHECK_EQ(memlimit_get((memlimit_t)i), memlimit_default((memlimit_t)i));
+        CHECK_EQ(memlimit_get((memlimit_t)i), memlimit_info((memlimit_t)i)->def);
+        CHECK(!memlimit_changed((memlimit_t)i));
+    }
+    CHECK_EQ(memlimit_get(MEMLIMIT_LUA), 128 * 1024);
+    CHECK_EQ(memlimit_get(MEMLIMIT_TAR_PATHS), 4096);
+    CHECK(memlimit_info(MEMLIMIT_COUNT) == NULL);
+    CHECK_EQ(memlimit_get(MEMLIMIT_COUNT), 0);
+}
+
+TEST(set_by_name_within_range) {
+    memlimit_reset();
+    memlimit_t id = MEMLIMIT_COUNT;
+    const char *why = NULL;
+    CHECK(memlimit_set("lua", 512 * 1024, &id, &why));
+    CHECK_EQ(id, MEMLIMIT_LUA);
+    CHECK_EQ(memlimit_get(MEMLIMIT_LUA), 512 * 1024);
+    CHECK(memlimit_changed(MEMLIMIT_LUA));
+    CHECK(!memlimit_changed(MEMLIMIT_DIRTABLE));
+    CHECK(memlimit_set("lua", MEMLIMIT_LUA_MAX, NULL, &why));      // the ends are in
+    CHECK(memlimit_set("lua", MEMLIMIT_LUA_MIN, NULL, &why));
+    CHECK(!memlimit_set("lua", MEMLIMIT_LUA_MAX + 1, NULL, &why));
+    CHECK(!strcmp(why, "out of range"));
+    CHECK(!memlimit_set("lua", MEMLIMIT_LUA_MIN - 1, NULL, &why));
+    CHECK_EQ(memlimit_get(MEMLIMIT_LUA), MEMLIMIT_LUA_MIN);         // a refusal changes nothing
+    CHECK(!memlimit_set("nope", 1, NULL, &why));
+    CHECK(!strcmp(why, "no such limit"));
+}
+
+TEST(steps) {
+    memlimit_reset();
+    const char *why;
+    CHECK(memlimit_set("tar", 65536, NULL, &why));
+    CHECK(!memlimit_set("tar", 5000, NULL, &why));
+    CHECK(!strcmp(why, "not a multiple of 512"));
+    CHECK_EQ(memlimit_get(MEMLIMIT_TAR_PATHS), 65536);
+    CHECK(memlimit_set("gzip-window", 32768, NULL, &why));
+    CHECK(!memlimit_set("gzip-window", 3000, NULL, &why));
+    CHECK(!strcmp(why, "not a power of two"));
+    CHECK(!memlimit_set("gzip-window", 256, NULL, &why));          // below zlib's gzip least
+    CHECK(memlimit_set("gzip-mem", 9, NULL, &why));
+    CHECK(!memlimit_set("gzip-mem", 10, NULL, &why));
+    CHECK(!memlimit_set("gzip-mem", 0, NULL, &why));
+    CHECK(memlimit_set("dirtable", 256 * 1024, NULL, &why));
+}
+
+TEST(back_to_the_default_is_unchanged) {
+    memlimit_reset();
+    const char *why;
+    CHECK(memlimit_set("dirtable", 64 * 1024, NULL, &why));
+    CHECK(memlimit_changed(MEMLIMIT_DIRTABLE));
+    CHECK(memlimit_set("dirtable", MEMLIMIT_DIRTABLE_DEFAULT, NULL, &why));
+    CHECK(!memlimit_changed(MEMLIMIT_DIRTABLE));
+    CHECK(memlimit_set("gzip-mem", 3, NULL, &why));
+    memlimit_reset();
+    CHECK(!memlimit_changed(MEMLIMIT_GZIP_MEM));
+    CHECK_EQ(memlimit_get(MEMLIMIT_GZIP_MEM), 6);
+}
+
+TEST(defaults_are_in_range_and_on_steps) {
+    for (unsigned i = 0; i < MEMLIMIT_COUNT; i++) {
+        const memlimit_info_t *in = memlimit_info((memlimit_t)i);
+        CHECK(in->min <= in->def && in->def <= in->max);
+        const char *why;
+        CHECK(memlimit_set(in->name, in->def, NULL, &why));
+        CHECK(memlimit_set(in->name, in->max, NULL, &why));
+        CHECK(memlimit_set(in->name, in->min, NULL, &why));
+    }
+    memlimit_reset();
+}
+
+TEST(values_as_typed) {
+    uint32_t v = 0;
+    CHECK_EQ(memlimit_parse("131072", &v), MEMLIMIT_PARSED);
+    CHECK_EQ(v, 131072);
+    CHECK_EQ(memlimit_parse("512K", &v), MEMLIMIT_PARSED);
+    CHECK_EQ(v, 512 * 1024);
+    CHECK_EQ(memlimit_parse("512k", &v), MEMLIMIT_PARSED);
+    CHECK_EQ(memlimit_parse("8M", &v), MEMLIMIT_PARSED);
+    CHECK_EQ(v, 8 * 1024 * 1024);
+    CHECK_EQ(memlimit_parse("8388608", &v), MEMLIMIT_PARSED);   // the largest range's end
+    CHECK_EQ(memlimit_parse("0009", &v), MEMLIMIT_PARSED);      // leading zeros: not "too large"
+    CHECK_EQ(v, 9);
+    CHECK_EQ(memlimit_parse("00000000009", &v), MEMLIMIT_PARSED);
+    // Too large: past every range, whatever the digits; no wrap.
+    CHECK_EQ(memlimit_parse("8388609", &v), MEMLIMIT_TOO_LARGE);
+    CHECK_EQ(memlimit_parse("9M", &v), MEMLIMIT_TOO_LARGE);
+    CHECK_EQ(memlimit_parse("8193K", &v), MEMLIMIT_TOO_LARGE);
+    CHECK_EQ(memlimit_parse("12345678", &v), MEMLIMIT_TOO_LARGE);
+    CHECK_EQ(memlimit_parse("99999999999999999999", &v), MEMLIMIT_TOO_LARGE);
+    CHECK_EQ(memlimit_parse("4294967296", &v), MEMLIMIT_TOO_LARGE);
+    CHECK_EQ(memlimit_parse("4096M", &v), MEMLIMIT_TOO_LARGE);   // 2^32: would wrap to 0
+    // Not numbers.
+    v = 77;
+    CHECK_EQ(memlimit_parse(NULL, &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("K", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("12KB", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("-1", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("1.5M", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("12 ", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(memlimit_parse("default", &v), MEMLIMIT_NOT_A_NUMBER);
+    CHECK_EQ(v, 77);                                            // untouched on a refusal
+}
+
+TEST_MAIN(
+    RUN(defaults_until_set);
+    RUN(set_by_name_within_range);
+    RUN(steps);
+    RUN(back_to_the_default_is_unchanged);
+    RUN(defaults_are_in_range_and_on_steps);
+    RUN(values_as_typed);
+)

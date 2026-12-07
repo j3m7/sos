@@ -13,24 +13,40 @@
 #include <stdlib.h>
 
 #include "core/heap.h"
+#include "core/heaptag.h"
 #include "pico/time.h"           // time_us_64
 
 static void *blocks[MEMHOLD_MAX_BLOCKS];
 static size_t sizes[MEMHOLD_MAX_BLOCKS];
+static uint8_t pools[MEMHOLD_MAX_BLOCKS];   // heap_pool_t: SRAM's from malloc, PSRAM's tagged
 static int count;
 static uint64_t first_due_us;           // 0: no delayed release pending
 
-static bool keep_block(void *p, size_t n) {
+// SRAM's blocks are plain malloc's (counted in `mem`'s "other"); the PSRAM pool's are
+// HEAP_HEALTH's, from that pool only (heaptag.h's heap_alloc_from), in its psram column.
+static void drop(void *p, heap_pool_t pool) {
+    if (pool == HEAP_POOL_PSRAM)
+        heap_release(HEAP_HEALTH, p);
+    else
+        free(p);
+}
+
+static bool keep_in(void *p, size_t n, heap_pool_t pool) {
     if (!p)
         return false;
     if (count == MEMHOLD_MAX_BLOCKS) {
-        free(p);
+        drop(p, pool);
         return false;
     }
     blocks[count] = p;
     sizes[count] = n;
+    pools[count] = (uint8_t)pool;
     count++;
     return true;
+}
+
+static bool keep_block(void *p, size_t n) {
+    return keep_in(p, n, HEAP_POOL_SRAM);
 }
 
 bool memhold_block(size_t n) {
@@ -58,6 +74,27 @@ static size_t largest_upto(size_t limit) {
 
 size_t memhold_largest(void) {
     return largest_upto(heap_info().total);
+}
+
+bool memhold_block_psram(size_t n) {
+    if (count == MEMHOLD_MAX_BLOCKS || n == 0)
+        return false;
+    return keep_in(heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, n), n, HEAP_POOL_PSRAM);
+}
+
+size_t memhold_leave_psram(size_t keep) {
+    size_t taken = 0;
+    while (count < MEMHOLD_MAX_BLOCKS) {
+        heap_pool_info_t p = heap_pool_info(HEAP_POOL_PSRAM);
+        if (p.free <= keep + 64)
+            break;
+        // The largest request the pool surely meets, short of what must stay free.
+        size_t n = p.largest < p.free - keep ? p.largest : p.free - keep;
+        if (n < 64 || !memhold_block_psram(n))
+            break;
+        taken += n;
+    }
+    return taken;
 }
 
 size_t memhold_leave(size_t keep) {
@@ -112,7 +149,7 @@ size_t memhold_release(void) {
     size_t freed = 0;
     while (count > 0) {
         count--;
-        free(blocks[count]);
+        drop(blocks[count], (heap_pool_t)pools[count]);
         freed += sizes[count];
         blocks[count] = NULL;
     }
@@ -123,11 +160,12 @@ static size_t free_first(void) {
     if (count == 0)
         return 0;
     size_t n = sizes[0];
-    free(blocks[0]);
+    drop(blocks[0], (heap_pool_t)pools[0]);
     count--;
     for (int i = 0; i < count; i++) {
         blocks[i] = blocks[i + 1];
         sizes[i] = sizes[i + 1];
+        pools[i] = pools[i + 1];
     }
     blocks[count] = NULL;
     return n;
@@ -146,6 +184,10 @@ size_t memhold_release_first(unsigned delay_ms) {
     return sizes[0];
 }
 
+heap_pool_t memhold_first_pool(void) {
+    return count ? (heap_pool_t)pools[0] : HEAP_POOL_SRAM;
+}
+
 void memhold_poll(void) {
     if (first_due_us && time_us_64() >= first_due_us) {
         first_due_us = 0;
@@ -153,13 +195,21 @@ void memhold_poll(void) {
     }
 }
 
-size_t memhold_bytes(void) {
+size_t memhold_bytes_in(heap_pool_t pool) {
     size_t n = 0;
     for (int i = 0; i < count; i++)
-        n += sizes[i];
+        if (pools[i] == pool)
+            n += sizes[i];
     return n;
 }
 
 int memhold_count(void) {
     return count;
+}
+
+int memhold_count_in(heap_pool_t pool) {
+    int n = 0;
+    for (int i = 0; i < count; i++)
+        n += pools[i] == pool;
+    return n;
 }

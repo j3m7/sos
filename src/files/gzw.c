@@ -3,7 +3,7 @@
 //
 // gzw: one gzip member through zlib's deflate. See gzw.h.
 //
-// zlib (windowBits 12 + 16) writes the member: a header with no name and the date 0 (no
+// zlib (windowBits 12 + 16 by default, gzw.h) writes the member: a header with no name and the date 0 (no
 // deflateSetHeader() call), the deflate data, and the CRC-32 and length trailer. This file only
 // hands it the input and the room, and turns "no progress possible" (Z_BUF_ERROR, a call with
 // nothing to do) into success.
@@ -28,7 +28,7 @@ bool gzw_init(gzw_t *w, int level) {
     w->z.zfree = gz_zfree;
     if (level < 1 || level > 9)
         return fail(w, "bad level");
-    if (deflateInit2(&w->z, level, Z_DEFLATED, GZW_WINDOW_BITS + 16, GZW_MEM_LEVEL,
+    if (deflateInit2(&w->z, level, Z_DEFLATED, gzw_window_bits() + 16, gzw_mem_level(),
                      Z_DEFAULT_STRATEGY) != Z_OK)
         return fail(w, "out of memory");
     w->inited = true;

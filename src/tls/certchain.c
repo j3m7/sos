@@ -75,14 +75,14 @@ static bool has_pem_block(const uint8_t *file, size_t len) {
 static uint8_t *parse(const uint8_t *file, size_t len, certbundle_cert_t *certs, size_t *count,
                       const char **why) {
     *count = 0;
-    uint8_t *der = heap_alloc(HEAP_NET, len ? len : 1);
+    uint8_t *der = heap_alloc(HEAP_CERTS, len ? len : 1);
     if (!der) {
         *why = "out of memory";
         return NULL;
     }
     *count = certbundle_parse(file, len, der, len, certs, CERTBUNDLE_MAX_CERTS, why);
     if (!*count) {
-        heap_release(HEAP_NET, der);
+        heap_release(HEAP_CERTS, der);
         return NULL;
     }
     return der;
@@ -115,7 +115,7 @@ static bool check_result(const uint8_t *file, size_t len, const uint8_t *old_der
         ok = certs[i].len == old_certs[i].len &&
              !memcmp(got + certs[i].off, old_der + old_certs[i].off, certs[i].len);
     ok = ok && certs[old_count].len == der_len && !memcmp(got + certs[old_count].off, der, der_len);
-    heap_release(HEAP_NET, got);
+    heap_release(HEAP_CERTS, got);
     return ok;
 }
 
@@ -133,7 +133,7 @@ size_t certchain_append_cap(const uint8_t *old, size_t old_len, size_t der_len) 
             return CERTCHAIN_FILE_MAX;  // certchain_append() will say what's wrong
         for (size_t i = 0; i < count; i++)
             need += certchain_pem_len(certs[i].len);
-        heap_release(HEAP_NET, d);
+        heap_release(HEAP_CERTS, d);
     }
     return need < CERTCHAIN_FILE_MAX ? need : CERTCHAIN_FILE_MAX;
 }
@@ -185,6 +185,6 @@ size_t certchain_append(const uint8_t *old, size_t old_len, const uint8_t *der, 
         *why = "the new file doesn't read back as the old certificates plus the new one";
         ok = false;
     }
-    heap_release(HEAP_NET, old_der);
+    heap_release(HEAP_CERTS, old_der);
     return ok ? o : 0;
 }

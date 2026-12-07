@@ -126,13 +126,13 @@ size_t certbundle_parse(const uint8_t *file, size_t len, uint8_t *out, size_t ou
         return 0;
     }
     if (find(file, len, PEM_BEGIN)) {
-        char *b64 = heap_alloc(HEAP_NET, len);
+        char *b64 = heap_alloc(HEAP_CERTS, len);
         if (!b64) {
             *why = "out of memory";
             return 0;
         }
         size_t n = parse_pem(file, len, out, out_cap, b64, certs, max, why);
-        heap_release(HEAP_NET, b64);
+        heap_release(HEAP_CERTS, b64);
         return n;
     }
     return parse_der(file, len, out, out_cap, certs, max, why);

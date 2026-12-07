@@ -566,10 +566,32 @@ adds a `held:` line.
 | `mem hold <KB>` | One more block of that size. Repeat to stack blocks. |
 | `mem hold leave <KB>` | Everything but about `<KB>` of the heap, so any request larger than that fails. |
 | `mem hold holes <count> <KB>` | Everything but `<count>` holes of `<KB>` each, each between two held blocks: `<count> × <KB>` is free, but no single request larger than `<KB>` fits (fragmentation). |
-| `mem release` | Frees all of it. |
+| `mem hold psram <KB>` | Plus 2 W: one block of that size from the PSRAM pool (up to 8192 KB), under the `health` tag, never from the heap (docs/design/psram.md §9). |
+| `mem hold psram leave <KB>` | Plus 2 W: everything but about `<KB>` of the PSRAM pool, so a large (`HEAP_BULK`) request falls back to the heap; `mem`'s `psram:` line counts each fallback. |
+| `mem release` | Frees all of it, in both pools. |
 | `mem largest` | The largest free block as `mem` reads it from malloc's lists (`heap_largest_free()`, #687) and how long that took, beside the largest block a search with real `malloc` calls finds. The first must never be more than the second. |
 | `mem release first [<seconds>]` | Frees the block held first, now or that many seconds later: memory comes back while a command waits for an answer (the console can't take `mem release` then). |
 | `mem stack reset` | Not about the heap: paints core 0's unused stack again, as at boot, so `mem`'s `stack:` peak counts from now (#918: one peak per scenario, without a reboot). Prints the peak before. |
+| `mem limit [<name> <value> \| <name> default \| reset]` | Not a hold: the memory limits phase 2 of docs/design/psram.md raises by experiment (`core/memlimit.h`). Without arguments, lists them; `<value>` is a number with an optional `K` or `M`. In RAM only: never saved, back to the defaults at the next boot. |
+
+The limits `mem limit` sets, each between a floor and a ceiling:
+
+| Name | Default | Range | What it limits |
+|---|---|---|---|
+| `lua` | 131072 bytes | 16 KB to 8 MB | the heap a script may allocate, taken when the script starts |
+| `dirtable` | 32768 bytes | 4 KB to 512 KB | the directory tables' budget, taken at once (tables over it are freed); a test build sizes a table's chunk pointers for 127.5 KB |
+| `tar` | 4096 paths | 512 to 65536, in 512s | the paths `tar x` remembers (8 bytes each), taken when a `tar` starts; a test build sizes the array for the ceiling |
+| `gzip-window` | 4096 bytes | 512 to 32768, a power of two | deflate's window (windowBits 9 to 15) for `gzip` and `tar cz` |
+| `gzip-mem` | 6 | 1 to 9 | deflate's memLevel; the encoder takes 2^(windowBits+2) + 2^(memLevel+9) + 8 KB, which `gzip` and `tar cz` check before they start |
+
+`mem` adds a `limit:` line for each limit that isn't at its default (`limit: lua 524288 bytes
+(test; default 131072)`), so a measurement's output records the limits it ran under. Raising a
+limit doesn't give it the memory: what's over the heap's room is refused as before.
+
+A test build at the default limits isn't quite the release build: its directory tables' header
+holds 255 chunk pointers instead of 64, about 760 B more a table (a budget-sized table gets 60
+chunks instead of 62, and four headers take about 4.3 KB of the 32 KB), and tar's job holds 128
+block pointers instead of 8. Compare against a test build at the defaults, not a release one.
 
 Each prints what it holds, the bytes left unallocated and the largest block that still fits
 (found by trying allocations). Sizes may have a fraction (`7.5`). The commands work on the
@@ -833,7 +855,8 @@ tls prof chain p256/ecdsa384 p384/rsa256
   inside the server's flight all stay at 1). The outcome is `done`, `failed` or
   `unfinished` (timed out, or closed during the handshake). The heap figures are this
   connection's wolfSSL peak since `tls_open()` (as `http` prints it) and the `ssh/tls` tag's peak
-  since boot.
+  since boot. Since #1120 the roots file's buffer and the other certificate store blocks count
+  under `certs`, not `ssh/tls`, so the peak is lower than in earlier builds' logs.
 - **ops**: per operation, calls, ms in the whole handshake, and ms in the longest step. `x25519k`
   / `x25519s` X25519 key share and shared secret, `p256k` / `p256s` the same for P-256,
   `ecdsav` ECDSA verifications, `rsav` RSA PKCS#1 v1.5 verifications, `pssv` RSA-PSS

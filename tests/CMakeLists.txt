@@ -198,6 +198,19 @@ add_executable(test_dirtable test_dirtable.c ${SOS_ROOT}/src/files/dirtable.c ${
 target_include_directories(test_dirtable PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_dirtable PRIVATE Threads::Threads)
 add_test(NAME dirtable COMMAND test_dirtable)
+# The same as a test build sees it (DT_CHUNKS 255, `mem limit dirtable`, #1111 phase 1c). Four
+# tests are left out: they fill the default budget to the byte with the release build's table
+# header, which a test build's 255 chunk pointers make ~760 B larger.
+add_executable(test_dirtable_big test_dirtable.c ${SOS_ROOT}/src/files/dirtable.c
+    ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/memlimit.c)
+target_include_directories(test_dirtable_big PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_dirtable_big PRIVATE SOS_TEST_COMMANDS=1)
+target_link_libraries(test_dirtable_big PRIVATE Threads::Threads)
+add_test(NAME dirtable_big COMMAND test_dirtable_big --except
+    a_small_directorys_build_never_evicts_a_large_table
+    a_large_directory_that_waited_evicts_on_its_next_build
+    a_build_past_the_minimum_evicts_in_the_same_scan
+    a_build_too_big_for_the_budget_marks_the_directory_with_its_count)
 
 # src/core/decimal.c: command-line decimals without the C library's floats (#512).
 add_executable(test_decimal test_decimal.c ${SOS_ROOT}/src/core/decimal.c)
@@ -569,6 +582,9 @@ add_executable(test_fullcheck test_fullcheck.c ${SOS_ROOT}/src/core/fullcheck.c
     ${SOS_ROOT}/src/files/fsck_check.c)
 target_include_directories(test_fullcheck PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fullcheck COMMAND test_fullcheck)
+add_executable(test_psramcheck test_psramcheck.c ${SOS_ROOT}/src/core/psramcheck.c)
+target_include_directories(test_psramcheck PRIVATE ${SOS_ROOT}/src)
+add_test(NAME psramcheck COMMAND test_psramcheck)
 
 # src/core/countcheck.c: phase 6's checks, the pure half (docs/design/health.md §9.9): the
 # windows, wifi, sd-bus and net-pools judged from made-up inputs, and the classifiers the counting
@@ -674,6 +690,20 @@ add_executable(test_heaptag_psram test_heaptag_psram.c ${SOS_ROOT}/src/core/heap
 target_include_directories(test_heaptag_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_heaptag_psram PRIVATE SOS_PSHEAP_RESET=1)
 add_test(NAME heaptag_psram COMMAND test_heaptag_psram)
+
+# src/core/memhold.c's PSRAM side (`mem hold psram`, #1120), over the same pool.
+add_executable(test_memhold_psram test_memhold_psram.c ${SOS_ROOT}/src/core/memhold.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
+target_include_directories(test_memhold_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs/netrand)
+target_compile_definitions(test_memhold_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_TEST_COMMANDS=1)
+add_test(NAME memhold_psram COMMAND test_memhold_psram)
+
+# src/core/memlimit.c: a test build's tunable memory limits (`mem limit`, #1111 phase 1c).
+add_executable(test_memlimit test_memlimit.c ${SOS_ROOT}/src/core/memlimit.c)
+target_include_directories(test_memlimit PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_memlimit PRIVATE SOS_TEST_COMMANDS=1)
+add_test(NAME memlimit COMMAND test_memlimit)
 
 # src/core/log.c: log levels, console output with input-line redraw, RAM history.
 add_executable(test_log test_log.c ${SOS_ROOT}/src/core/log.c)
@@ -1134,6 +1164,12 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_info PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_info PRIVATE lua_host)
     add_test(NAME lua_info COMMAND test_lua_info)
+    # sos.health()'s pages (#1120): a full registry with long texts, through the real writer.
+    add_executable(test_health_page test_health_page.c ${SOS_ROOT}/src/lua/lua_info.c
+        ${SOS_ROOT}/src/lua/lua_health_table.c ${SOS_ROOT}/src/core/health.c)
+    target_include_directories(test_health_page PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_health_page PRIVATE lua_host)
+    add_test(NAME health_page COMMAND test_health_page)
     # src/lua/lua_stdin.c: sos.stdin's read() and lines() (#336), with a real Lua state.
     add_executable(test_lua_stdin test_lua_stdin.c ${SOS_ROOT}/src/lua/lua_stdin.c)
     target_include_directories(test_lua_stdin PRIVATE ${SOS_ROOT}/src)
@@ -1712,6 +1748,14 @@ target_include_directories(test_gzw PRIVATE ${SOS_ROOT}/src)
 target_compile_options(test_gzw PRIVATE -O2)        # megabytes through deflate at every level
 target_link_libraries(test_gzw PRIVATE zlib_host)
 add_test(NAME gzw COMMAND test_gzw)
+# The same at other deflate settings (`mem limit gzip-window` / `gzip-mem`, test builds only).
+add_executable(test_gzw_limits test_gzw.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/memlimit.c)
+target_include_directories(test_gzw_limits PRIVATE ${SOS_ROOT}/src)
+target_compile_options(test_gzw_limits PRIVATE -O2)
+target_compile_definitions(test_gzw_limits PRIVATE SOS_TEST_COMMANDS=1)
+target_link_libraries(test_gzw_limits PRIVATE zlib_host)
+add_test(NAME gzw_limits COMMAND test_gzw_limits settings_from_mem_limit)
 
 # src/files/gzip.c: gunzip, zcat and gzip as commands, over the card in memory of tests/stubs,
 # with the real files.c, gz.c, gzw.c and bigjob.c.
@@ -1754,6 +1798,20 @@ target_include_directories(test_tar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${
 target_compile_definitions(test_tar PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
 target_link_libraries(test_tar PRIVATE zlib_host)
 add_test(NAME tar COMMAND test_tar)
+# tar x at other `mem limit tar` counts (test builds only, #1111 phase 1c).
+add_executable(test_tar_limits test_tar.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
+    ${SOS_ROOT}/src/files/fattime.c
+    ${SOS_ROOT}/src/files/tar_parse.c
+    ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
+    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
+    ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/memlimit.c)
+target_include_directories(test_tar_limits PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_tar_limits PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}"
+    SOS_TEST_COMMANDS=1)
+target_link_libraries(test_tar_limits PRIVATE zlib_host)
+add_test(NAME tar_limits COMMAND test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 
 # src/man/man_topic.c: manual page topics, and the topic a file in /sys/man holds (Tab after `man`).
 add_executable(test_man_topic test_man_topic.c ${SOS_ROOT}/src/man/man_topic.c)
@@ -2106,8 +2164,9 @@ endforeach()
 # program that links files.c without either fails to build.
 foreach(t test_du_fatfs test_gzip test_logreaders_cmds test_samepath_fatfs test_sftp_empty_path
           test_sftp_fs test_sftp_setstat_fatfs test_sshd_authlog test_sshd_write_wait
-          test_tail_fatfs test_tar test_tar_fatfs test_wolfssh_host replay_sftp_fs fuzz_sftp_fs
-          replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp replay_ssh fuzz_ssh
+          test_tail_fatfs test_tar test_tar_limits test_tar_fatfs test_wolfssh_host replay_sftp_fs
+          fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
+          replay_ssh fuzz_ssh
           sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sshd_drain
           test_sshd_lifecycle test_sshd_rings)
     if (TARGET ${t})

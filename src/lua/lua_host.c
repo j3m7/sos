@@ -26,6 +26,7 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/memlimit.h"
 #include "core/settings.h"
 #include "core/wdog.h"
 #include "files/path.h"
@@ -48,7 +49,6 @@
 #include "time/timeconv.h"
 #include "time/timesync.h"
 
-#define LUA_MEM_LIMIT (128 * 1024)      // heap a script may use
 
 lua_job_t lua_job;
 lua_beat_t lua_beat;
@@ -1251,7 +1251,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
     snprintf(lua_job.cwd, sizeof(lua_job.cwd), "%s", cwd);
     snprintf(lua_job.tz_name, sizeof(lua_job.tz_name), "%s", settings()->tz_name);
     snprintf(lua_job.tz_rule, sizeof(lua_job.tz_rule), "%s", settings()->tz_rule);
-    lua_job.mem_limit = LUA_MEM_LIMIT;
+    lua_job.mem_limit = memlimit_get(MEMLIMIT_LUA);    // 128 KB; `mem limit lua` in a test build
     lua_out.head = lua_out.tail = 0;
     lua_req.pending = lua_req.done = false;
     owner = bg ? NULL : sh;
