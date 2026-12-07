@@ -1756,6 +1756,16 @@ target_compile_options(test_gzw_limits PRIVATE -O2)
 target_compile_definitions(test_gzw_limits PRIVATE SOS_TEST_COMMANDS=1)
 target_link_libraries(test_gzw_limits PRIVATE zlib_host)
 add_test(NAME gzw_limits COMMAND test_gzw_limits settings_from_mem_limit)
+# And over a PSRAM pool (core/psheap.c over a buffer, #1111 phase 2): which of zlib's blocks go there.
+add_executable(test_gzw_psram test_gzw.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/memlimit.c ${SOS_PSHEAP_SRC})
+target_include_directories(test_gzw_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+target_compile_options(test_gzw_psram PRIVATE -O2)
+target_compile_definitions(test_gzw_psram PRIVATE SOS_TEST_COMMANDS=1 SOS_GZW_PSRAM=1
+    SOS_PSHEAP_RESET=1)
+target_link_libraries(test_gzw_psram PRIVATE zlib_host)
+add_test(NAME gzw_psram COMMAND test_gzw_psram only_the_decoder_window_goes_to_the_pool
+    a_full_pool_sends_it_all_to_sram)
 
 # src/files/gzip.c: gunzip, zcat and gzip as commands, over the card in memory of tests/stubs,
 # with the real files.c, gz.c, gzw.c and bigjob.c.

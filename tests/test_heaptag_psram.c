@@ -331,7 +331,23 @@ TEST(pool_figures) {
     heap_release(HEAP_FILES, p);
 }
 
+// What an admission check counts in SRAM for HEAP_BULK bytes: none while the pool's largest block
+// holds them with the slack, all of them once it doesn't (#1111 phase 2).
+TEST(bulk_sram_part) {
+    fresh();
+    CHECK_EQ(heap_bulk_sram(0), 0);
+    CHECK_EQ(heap_bulk_sram(40000), 0);
+    size_t big = psheap_largest_free();
+    CHECK_EQ(heap_bulk_sram(big - HEAP_BULK_SLACK), 0);
+    CHECK_EQ(heap_bulk_sram(big - HEAP_BULK_SLACK + 1), big - HEAP_BULK_SLACK + 1);
+    fill_pool();
+    CHECK_EQ(heap_bulk_sram(16), 16);
+    drain();
+    CHECK_EQ(heap_bulk_sram(40000), 0);
+}
+
 TEST_MAIN(
+    RUN(bulk_sram_part);
     RUN(bulk_goes_to_the_pool_and_counts_there);
     RUN(fast_and_internal_stay_in_sram);
     RUN(net_never_goes_to_the_pool);

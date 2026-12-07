@@ -233,6 +233,12 @@ TEST(all_built_in_the_full_build) {
         CHECK(heap_tag_built((heap_tag_t)t));
 }
 
+// Without a PSRAM pool every HEAP_BULK byte lands in SRAM, so an admission check counts it all.
+TEST(bulk_sram_part_without_a_pool) {
+    CHECK_EQ(heap_bulk_sram(0), 0);
+    CHECK_EQ(heap_bulk_sram(32768), 32768);
+}
+
 TEST_MAIN(
     RUN(alloc_and_release);
     RUN(tags_are_separate);
@@ -244,6 +250,7 @@ TEST_MAIN(
     RUN(without_psram_bulk_is_sram_keeping_the_reserve);
     RUN(without_psram_from_the_pool_is_nothing);
     RUN(strdup_counts);
+    RUN(bulk_sram_part_without_a_pool);
     RUN(names);
     RUN(all_built_in_the_full_build);
 )

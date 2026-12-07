@@ -129,7 +129,9 @@ MEMORY
     Reading: about 21 KB of heap while it runs, and 40 KB more for a
     gzipped archive (zlib, shown as 'zlib' in 'mem'); 8 bytes more per file
     written, to catch case clashes, taken 4 KB at a time while 64 KB stays
-    free. Making: about 15 KB, and 56 KB more with z. It is refused when
+    free. Making: about 15 KB, and 56 KB more with z. On a Pico Plus 2 W
+    zlib's 32 KB window (reading) and the remembered names go to PSRAM
+    while it has room. It is refused when
     that would leave less than 64 KB free, and 64 KB more for each TLS
     connection still opening at that moment. One of tar, gunzip, zcat, gzip
     and fetch runs at a time across all shells and jobs; another is refused

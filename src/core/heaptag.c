@@ -412,6 +412,12 @@ size_t heap_bulk_fallbacks(void) {
     return atomic_load(&bulk_fallbacks);
 }
 
+size_t heap_bulk_sram(size_t bulk) {
+    if (bulk && ps_ready() && psheap_largest_free() >= bulk + HEAP_BULK_SLACK)
+        return 0;
+    return bulk;
+}
+
 char *heap_strdup(heap_tag_t tag, const char *s) {
     size_t n = strlen(s) + 1;
     char *p = heap_alloc(tag, n);
