@@ -25,7 +25,6 @@
 #include "core/health.h"
 #include "core/keyprov.h"
 #include "core/log.h"
-#include "core/logfile.h"
 #include "core/failflash.h"
 #include "core/rngkeys.h"
 #include "core/rootsource.h"
@@ -36,14 +35,17 @@
 #include "core/stackguard.h"
 #include "core/stackmon.h"
 #include "core/wdog.h"
-#include "cron/cron.h"
 #include "core/load.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #endif
-#include "files/cardkey.h"
 #include "files/fsops.h"
+#if SOS_HAVE_FILES
+#include "cron/cron.h"
+#include "core/logfile.h"
+#include "files/cardkey.h"
 #include "files/sdcard.h"
+#endif
 #if SOS_HAVE_MAIL
 #include "mail/mailkey.h"
 #endif
@@ -262,12 +264,16 @@ int main(void) {
     sensors_init();                     // a temperature, kept from before the detector is armed
     glitchdet_start(config_glitch_mode(settings()->glitch_detector));   // armed unless set otherwise
     timesync_apply_cal();               // the RTC's calibration is a setting
+#if SOS_HAVE_FILES
     sdcard_detect_setup((int)settings()->sd_card_detect - 1);   // #191: -1 when not wired
+#endif
     const uint8_t *hostkey;
     uint32_t hostkey_len;
     hostkey_init();
     hostkey_get(&hostkey, &hostkey_len);    // now, before Wi-Fi; none yet on a board not set up
+#if SOS_HAVE_FILES
     cardkey_init();                     // the base of the key for encrypted SD cards
+#endif
 #if SOS_HAVE_MAIL
     mailkey_init();                     // the base of the key mail passwords are sealed with
 #endif
@@ -302,7 +308,9 @@ int main(void) {
     chat_register(&console_shell, 0, "console", "console");
     // From here on, log lines are printed by log_flush() in the loop, between commands.
     log_set_deferred(true);
+#if SOS_HAVE_FILES
     logfile_start();                    // and written to /sys/log on the SD card, when there's one
+#endif
 
     // A failed start is tried again, waiting 5 s, then twice as long each time up to a minute:
     // right after sshd_stop() (`config reset`) the old connections sit in TIME_WAIT for
@@ -395,14 +403,18 @@ int main(void) {
         FSOPS_OWNER("lua");
         lua_host_poll(true);            // requests from a Lua script on core 1
 #endif
+#if SOS_HAVE_FILES
         FSOPS_OWNER("cron");
         cron_poll();                    // scheduled tasks: the minute's tick, the running task
+#endif
         FSOPS_OWNER("log");
         log_flush();                    // messages logged in interrupt context
+#if SOS_HAVE_FILES
         FSOPS_OWNER("sdcard");
         sdcard_poll();                  // a card taken out or put in, or one that stopped answering
         FSOPS_OWNER("logfile");
         logfile_poll();                 // new messages to the log files
+#endif
 #if SOS_HAVE_FSOPS
         fsops_poll();                   // the removal trace's records to /sys/log/fsops.log
         FSOPS_OWNER("main");            // whatever runs next in the pass, until named
@@ -416,7 +428,11 @@ int main(void) {
         if (time_reached(next_blink)) {
             bool on;
             ledpat_state_t st = {
+#if SOS_HAVE_FILES
                 .card_ok = sdcard_mounted(),
+#else
+                .card_ok = true,        // no card to miss: never the "no card" pattern
+#endif
                 .net_ok = wifi_up(),
                 .clock_ok = timesync_clock_checked(),
             };

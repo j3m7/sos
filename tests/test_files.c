@@ -416,7 +416,13 @@ static bool open_stages(const char *rest) {
 // shell.c's shell_execute() over files_commands (runv gets the words, run their join), and the
 // stages ended (the jobs here run to the end at once). Stages opened with open_stages() stay as
 // they are: what the line's command prints goes to the terminal.
-static const shell_cmd_t *const tables_run[] = {files_commands, rm_commands, NULL};
+// `echo` is shell.c's (built with or without a card): the same one-liner here, so the lines below
+// can write files with a redirect.
+static void echo_here(shell_t *s, char *args) {
+    shell_printf(s, "%s\n", args ? args : "");
+}
+static const shell_cmd_t echo_commands[] = {{"echo", echo_here, NULL, NULL, 0}, {0}};
+static const shell_cmd_t *const tables_run[] = {files_commands, rm_commands, echo_commands, NULL};
 
 static const shell_cmd_t *find_cmd(const char *name) {
     for (const shell_cmd_t *const *t = tables_run; *t; t++)

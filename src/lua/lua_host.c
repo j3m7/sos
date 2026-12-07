@@ -8,7 +8,6 @@
 // shell's channel takes it.
 
 #include "lua/lua_host.h"
-#include "lua/lua_held.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +17,6 @@
 #include "hardware/sync.h"
 #include "pico/stdlib.h"
 
-#include "ff.h"
 #include "core/cardpaths.h"
 #include "lua.h"
 
@@ -30,10 +28,14 @@
 #include "core/log.h"
 #include "core/settings.h"
 #include "core/wdog.h"
-#include "files/files.h"
 #include "files/path.h"
+#if SOS_HAVE_FILES                      // the card's files (serve_file()); autorun.lua
+#include "ff.h"
+#include "files/files.h"
 #include "files/samepath.h"
 #include "files/sdcard.h"
+#include "lua/lua_held.h"
+#endif
 #include "lua/lua_bridge.h"
 #include "lua/lua_complete.h"
 #include "lua/lua_core1.h"
@@ -109,6 +111,9 @@ static bool req_error(const char *msg) {
     lua_req.result = -1;
     return false;
 }
+
+#if SOS_HAVE_FILES
+// --- the card's files: sos.read and the rest, sos.hashfile, sos.http.download's file ----------
 
 // Normalize the request's path and make sure the card is there.
 static bool req_path(char *out) {
@@ -364,6 +369,96 @@ static void serve_stat(void) {
 }
 static FRESULT do_unlink(const TCHAR *p) { return f_unlink(p); }
 
+// sos.hashfile: one request reads and hashes for at most this long (sums.c's STEP_US).
+#define HASH_FILE_STEP_US 20000
+
+// sos.hashfile's step (LUA_HASH_FILE): result the bytes hashed, 0 at the end.
+static void serve_hash_file(void) {
+    char path[LUA_PATH_MAX];
+    uint64_t got;
+    if (!req_path(path)) {
+        lua_hash_drop();
+        return;
+    }
+    const char *err = lua_hash_file(path, lua_req.data, LUA_REQ_DATA, HASH_FILE_STEP_US, &got);
+    if (err)
+        req_error(err);
+    else
+        lua_req.result = (int64_t)got;
+}
+
+// Before any request: the script has moved on from what it read, so what is held is let go of,
+// except for:
+// - LR_READ, LR_LIST: the reads that use it (another path lets go in lua_held.c);
+// - LR_WRITE: sos.copy writes each chunk it reads, and the file it reads stays held across
+//   them; a write to that file, or one that makes an entry in the held directory, lets go
+//   first, in serve_write();
+// - LR_REMOVE of an entry of the held directory: a sos.dir loop that deletes what it is given
+//   keeps its directory open (#990); removing never grows a directory;
+// - LR_DIR_CLOSE, which lets go only of its own directory.
+// Everything else lets go, so nothing that can make or grow an entry in a held directory
+// runs while it is open (LR_MKDIR, LR_RENAME either side, and the rest): an open exFAT DIR
+// doesn't see entries past the size it opened with (#990). True if an LR_REMOVE keeps it.
+static bool held_before(void) {
+    bool kept_for_remove = lua_req.type == LR_REMOVE && removes_held_child();
+    if (lua_req.type != LR_READ && lua_req.type != LR_LIST && lua_req.type != LR_WRITE &&
+        lua_req.type != LR_DIR_CLOSE && !kept_for_remove)
+        lua_held_release(&held);
+    return kept_for_remove;
+}
+
+static void held_drop(void) { lua_held_release(&held); }
+static void held_idle(void) { lua_held_idle(&held, time_us_64()); }
+
+// A request about the card's files: answered, and true; false if it isn't one.
+static bool serve_file(bool kept_for_remove) {
+    switch (lua_req.type) {
+    case LR_READ:   serve_read(); break;
+    case LR_WRITE:  serve_write(); break;
+    case LR_LIST:   serve_list(); break;
+    case LR_DIR_CLOSE: serve_dir_close(); break;
+    case LR_REMOVE:
+        if (lua_req.offset == LR_REMOVE_CLEANUP && files_card_changed(write_card))
+            req_error(FILES_CARD_CHANGED);  // the name is another card's now (#446)
+        else
+            serve_change(do_unlink);
+        if (kept_for_remove && !lua_req.error[0])
+            removed_held_child();
+        break;
+    case LR_MKDIR:  serve_change(do_mkdir); break;
+    case LR_RENAME: serve_rename(); break;
+    case LR_STAT:   serve_stat(); break;
+    case LR_SAME:   serve_same(); break;
+    default:        return false;
+    }
+    return true;
+}
+#else
+// No card on this board (build-targets.md §3): the file functions stay in the sos table, and
+// each answers nil, LUA_NO_CARD, as they do with a card taken out, so a script that checks
+// runs unchanged. sos.features().FILES says so up front.
+static void serve_hash_file(void) {
+    lua_hash_drop();
+    req_error(LUA_NO_CARD);
+}
+
+static bool held_before(void) { return false; }
+static void held_drop(void) {}
+static void held_idle(void) {}
+
+static bool serve_file(bool kept_for_remove) {
+    (void)kept_for_remove;
+    switch (lua_req.type) {
+    case LR_READ: case LR_WRITE: case LR_LIST: case LR_DIR_CLOSE: case LR_REMOVE:
+    case LR_MKDIR: case LR_RENAME: case LR_STAT: case LR_SAME:
+        req_error(LUA_NO_CARD);
+        return true;
+    default:
+        return false;
+    }
+}
+#endif
+
 // sos.reboot([why]). Refused in the first LUA_REBOOT_MIN_S after boot: a normal restart runs
 // /var/lua/autorun.lua again (only a crash or watchdog reset skips it), so a script that
 // reboots at once would otherwise loop. A script whose shell has gone changes nothing more, this included.
@@ -388,23 +483,10 @@ static void serve_reboot(void) {
     wdog_reboot();
 }
 
-// sos.hashfile: one request reads and hashes for at most this long (sums.c's STEP_US).
-#define HASH_FILE_STEP_US 20000
-
 // sos.hash, sos.hmac, sos.hashfile: one step (lua_hash.c).
 static void serve_hash(void) {
-    if (lua_req.offset == LUA_HASH_FILE) {      // result: the bytes hashed, 0 at the end
-        char path[LUA_PATH_MAX];
-        uint64_t got;
-        if (!req_path(path)) {
-            lua_hash_drop();
-            return;
-        }
-        const char *err = lua_hash_file(path, lua_req.data, LUA_REQ_DATA, HASH_FILE_STEP_US, &got);
-        if (err)
-            req_error(err);
-        else
-            lua_req.result = (int64_t)got;
+    if (lua_req.offset == LUA_HASH_FILE) {
+        serve_hash_file();
         return;
     }
     if (lua_req.len > LUA_REQ_DATA) {
@@ -624,21 +706,7 @@ static bool serve_net(void) {
 
 // Answer the pending request, if it can be answered here and now.
 static void serve(bool main_loop) {
-    // The script has moved on from what it read, so what is held is let go of, except for:
-    // - LR_READ, LR_LIST: the reads that use it (another path lets go in lua_held.c);
-    // - LR_WRITE: sos.copy writes each chunk it reads, and the file it reads stays held across
-    //   them; a write to that file, or one that makes an entry in the held directory, lets go
-    //   first, in serve_write();
-    // - LR_REMOVE of an entry of the held directory: a sos.dir loop that deletes what it is given
-    //   keeps its directory open (#990); removing never grows a directory;
-    // - LR_DIR_CLOSE, which lets go only of its own directory.
-    // Everything else lets go, so nothing that can make or grow an entry in a held directory
-    // runs while it is open (LR_MKDIR, LR_RENAME either side, and the rest): an open exFAT DIR
-    // doesn't see entries past the size it opened with (#990).
-    bool kept_for_remove = lua_req.type == LR_REMOVE && removes_held_child();
-    if (lua_req.type != LR_READ && lua_req.type != LR_LIST && lua_req.type != LR_WRITE &&
-        lua_req.type != LR_DIR_CLOSE && !kept_for_remove)
-        lua_held_release(&held);
+    bool kept_for_remove = held_before();       // what the script read is let go of, mostly
     if (lua_req.type == LR_STDIN) {
         // Answered from lua_step(), the script's own step, which can read the pipe; here only
         // when there is nothing to wait for: no pipe (the end), or the script is stopping.
@@ -686,29 +754,16 @@ static void serve(bool main_loop) {
                 lua_req.result = tv.tv_sec;
             break;
         }
-        case LR_READ:   serve_read(); break;
-        case LR_WRITE:  serve_write(); break;
-        case LR_LIST:   serve_list(); break;
-        case LR_DIR_CLOSE: serve_dir_close(); break;
-        case LR_REMOVE:
-            if (lua_req.offset == LR_REMOVE_CLEANUP && files_card_changed(write_card))
-                req_error(FILES_CARD_CHANGED);  // the name is another card's now (#446)
-            else
-                serve_change(do_unlink);
-            if (kept_for_remove && !lua_req.error[0])
-                removed_held_child();
-            break;
-        case LR_MKDIR:  serve_change(do_mkdir); break;
-        case LR_RENAME: serve_rename(); break;
-        case LR_STAT:   serve_stat(); break;
-        case LR_SAME:   serve_same(); break;
         case LR_INFO:   serve_info(); break;
         case LR_WALL:   serve_wall(); break;
         case LR_TIMESYNC: serve_timesync(); break;
         case LR_RANDOM: serve_random(); break;
         case LR_REBOOT: serve_reboot(); break;
         case LR_HASH:   serve_hash(); break;
-        default:        req_error("unknown request"); break;
+        default:
+            if (!serve_file(kept_for_remove))   // the card's files
+                req_error("unknown request");
+            break;
         }
     }
     __dmb();
@@ -761,7 +816,7 @@ static void free_buffers(void) {
 }
 
 static void finish(void) {
-    lua_held_release(&held);
+    held_drop();
     script_log_dropped();
     http_drop();
     http_started = false;
@@ -869,11 +924,15 @@ static void bg_poll(void) {
     finish();
 }
 
+#if SOS_HAVE_FILES
 static void autorun_check(void);
+#endif
 
 void lua_host_poll(bool main_loop) {
-    autorun_check();
-    lua_held_idle(&held, time_us_64());         // not left locked while the script waits
+#if SOS_HAVE_FILES
+    autorun_check();                            // the card's autorun.lua
+#endif
+    held_idle();                                // not left locked while the script waits
     if (main_loop)
         park_check();
     if (lua_req.pending && !lua_req.done) {
@@ -1203,6 +1262,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
     return NULL;
 }
 
+#if SOS_HAVE_FILES
 // --- autorun -------------------------------------------------------------------------------------
 //
 // A few seconds after boot, /var/lua/autorun.lua (if the card has one) starts as a background
@@ -1260,6 +1320,7 @@ static void autorun_check(void) {
     else
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: running %s in the background", AUTORUN_PATH);
 }
+#endif // SOS_HAVE_FILES
 
 // --- the lua command ---------------------------------------------------------------------------
 
@@ -1338,13 +1399,19 @@ static void lua_stop(shell_t *sh) {
     __sev();
 }
 
+#if SOS_HAVE_FILES
+#define LUA_PIPE_USE "lua <file> or lua -e <code>"
+#else
+#define LUA_PIPE_USE "lua -e <code>"
+#endif
+
 void lua_command(shell_t *sh, int argc, char **argv) {
     const char *opt = argc > 1 ? argv[1] : NULL;
     // After a '|' only a script that runs here reads the pipe (sos.stdin): -b, ps, stop and the
     // prompt are refused before they do anything, so an aborted line leaves no side effect.
     if (shell_input_piped(sh) &&
         (!opt || !strcmp(opt, "-b") || !strcmp(opt, "ps") || !strcmp(opt, "stop"))) {
-        shell_eprintf(sh, "lua: %s doesn't read a pipe; use lua <file> or lua -e <code>\n",
+        shell_eprintf(sh, "lua: %s doesn't read a pipe; use " LUA_PIPE_USE "\n",
                       !opt ? "the prompt" : opt);
         shell_job_failed(sh);
         return;
@@ -1371,6 +1438,11 @@ void lua_command(shell_t *sh, int argc, char **argv) {
             return;
         }
     } else if (opt) {
+#if !SOS_HAVE_FILES // no script file to run: -e, the prompt, ps and stop stay
+        shell_eprintf(sh, "usage: lua [-e <code> | ps | stop]  (" LUA_NO_CARD ": no script files)\n");
+        shell_job_failed(sh);
+        return;
+#else
         bg = !strcmp(opt, "-b");
         file = argv[bg ? 2 : 1];
         if (argc != (bg ? 3 : 2) || !*file) {
@@ -1384,6 +1456,7 @@ void lua_command(shell_t *sh, int argc, char **argv) {
             shell_job_failed(sh);
             return;
         }
+#endif
     }
     // A pipe into a script that runs here (not in the background, not the prompt): sos.stdin.
     // The flag is the running job's, so it changes only once this job has started: a rejected

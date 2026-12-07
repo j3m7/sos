@@ -64,13 +64,13 @@ sos_check_pico_sdk_version("${PICO_SDK_VERSION_STRING}" "${SOS_PICO_SDK_TESTED}"
 
 pico_sdk_init()
 
-# --- Build features (docs/design/build-features.md) -------------------------------------------
-# SOS_FEATURE_<NAME> options: cmake/features.cmake lists them and checks what each needs;
-# `just features` builds the combinations worth checking.
-include(cmake/features.cmake)
-# The supported boards and their families (docs/design/board-plus2w.md §3.1): any other PICO_BOARD
-# is refused here.
+# --- The target and its options (docs/design/build-targets.md) ---------------------------------
+# The supported boards and carriers (§3, board-plus2w.md §3.1): any other PICO_BOARD or
+# SOS_CARRIER is refused here. The carrier decides SOS_HAVE_FILES, which the options read.
 include(cmake/board.cmake)
+# SOS_FEATURE_<NAME> options: cmake/features.cmake lists them; `just features` builds the
+# combinations worth checking.
+include(cmake/features.cmake)
 
 # --- wolfSSL / wolfSSH ---------------------------------------------------------
 # Git submodules under lib/ by default. To use checkouts elsewhere, set WOLFSSL_ROOT and
@@ -333,7 +333,6 @@ set(SOS_SOURCES
     src/core/nounwind.c
     src/core/heap.c
     src/core/heaptag.c
-    src/core/repo_url.c
     src/core/version_text.c
     src/core/cryptoheap.c
     src/core/glitchdet.c
@@ -364,9 +363,6 @@ set(SOS_SOURCES
     src/core/memtest.c
     src/core/heapwalk.c
     src/core/selftest.c
-    src/core/logfile.c
-    src/core/logfile_board.c
-    src/core/logfile_fat.c
     src/core/logger.c
     src/core/bootkey.c
     src/core/otpread.c
@@ -381,11 +377,8 @@ set(SOS_SOURCES
     src/shell/lineedit.c
     src/shell/shell_core.c
     src/shell/fileform.c
-    src/shell/script.c
     src/shell/pipe.c
     src/shell/words.c
-    src/shell/glob.c
-    src/shell/globexp.c
     src/shell/cmdcheck.c
     src/shell/complete.c
     src/shell/console_hold.c
@@ -394,46 +387,16 @@ set(SOS_SOURCES
     src/shell/termtext.c
     src/shell/charwidth.c
     src/shell/progline.c
-    src/files/sd_stubs.c
-    src/files/sdcard.c
-    src/files/cardfs.c
-    src/files/fclose_wrap.c
-    src/files/logreaders.c
-    src/files/fattime.c
-    src/files/sdstat.c
-    src/files/card_check.c
     src/files/bigjob.c
-    src/files/files.c
-    src/files/freecount.c
-    src/files/readahead.c
-    src/files/script_fs.c
-    src/cron/cron.c
-    src/cron/cron_sched.c
-    src/cron/cron_board.c
-    src/files/rm.c
-    src/files/rm_cwd.c
-    src/files/du.c
-    src/files/tail.c
-    src/files/glob_fs.c
-    src/files/walk.c
-    src/files/stage.c
     src/files/path.c
-    src/files/samepath.c
     src/files/sha256hw.c
-    src/files/sums.c
-    src/files/sums_parse.c
-    src/files/sdcrypt.c
-    src/files/cardkey.c
-    src/files/cardid.c
     src/time/rtc.c
     src/time/timeconv.c
     src/time/timetrust.c
-    src/time/utc_libc.c
     src/time/timesync.c
     src/time/time_cmd.c
     src/time/tzrule.c
     src/time/tzshow.c
-    src/time/tzbundle.c
     src/time/tzzone.c
     src/net/wifi.c
     src/net/wifi_cmd.c
@@ -450,16 +413,11 @@ set(SOS_SOURCES
     src/tls/tls_cmd.c
     src/tls/tls_admit.c
     src/tls/tls_roots.c
-    src/tls/certstore.c
-    src/tls/certbundle.c
-    src/tls/certchain.c
-    src/tls/certcheck.c
     src/tls/trust.c
     src/net/fetch.c
     src/net/fetchline.c
     src/net/http.c
     src/net/http_msg.c
-    src/tls/certadd.c
     src/time/nts.c
     src/time/nts_ke.c
     src/time/nts_ntp.c
@@ -469,7 +427,6 @@ set(SOS_SOURCES
     src/ssh/hostkey.c
     src/ssh/hostkey_check.c
     src/ssh/hostkey_record.c
-    src/ssh/sftp_fs.c
     src/chat/chat.c
     src/edit/fsterm.c
     src/edit/pager.c
@@ -477,8 +434,46 @@ set(SOS_SOURCES
     src/edit/view.c
     src/edit/watch.c
     src/edit/watch_frame.c
+)
+# FILES (the card, from the carrier: cmake/board.cmake): the card, its file system and what
+# needs files, added when the target has one.
+set(SOS_SOURCES_FILES
+    src/core/logfile.c
+    src/core/logfile_board.c
+    src/core/logfile_fat.c
+    src/shell/script.c
+    src/files/sd_stubs.c
+    src/files/sdcard.c
+    src/files/cardfs.c
+    src/files/fclose_wrap.c
+    src/files/logreaders.c
+    src/files/fattime.c
+    src/files/sdstat.c
+    src/files/card_check.c
+    src/files/files.c
+    src/files/freecount.c
+    src/files/readahead.c
+    src/files/script_fs.c
+    src/cron/cron.c
+    src/cron/cron_sched.c
+    src/cron/cron_board.c
+    src/files/rm.c
+    src/files/rm_cwd.c
+    src/files/du.c
+    src/files/tail.c
+    src/files/glob_fs.c
+    src/files/walk.c
+    src/files/stage.c
+    src/files/samepath.c
+    src/files/sums.c
+    src/files/sums_parse.c
+    src/files/sdcrypt.c
+    src/files/cardkey.c
+    src/files/cardid.c
+    src/tls/certstore.c
+    src/tls/certadd.c
+    src/ssh/sftp_fs.c
     src/edit/edit.c
-    src/edit/editor.c
     src/man/man.c
     src/man/man_topic.c
     src/files/fsck.c
@@ -495,6 +490,17 @@ set(SOS_SOURCES
     src/files/tar_create.c
     src/files/tar_parse.c
     src/files/tar_write.c
+    # Used only by the card code above (man install, glob, the zone and root bundles, the
+    # editor); utc_libc.c is the SD library's and SFTP's localtime_r/mktime (the wraps below).
+    src/core/repo_url.c
+    src/shell/glob.c
+    src/shell/globexp.c
+    src/time/utc_libc.c
+    src/time/tzbundle.c
+    src/tls/certbundle.c
+    src/tls/certchain.c
+    src/tls/certcheck.c
+    src/edit/editor.c
 )
 # Each option's own files (cmake/features.cmake), added when it is on.
 set(SOS_SOURCES_LUA
@@ -515,7 +521,6 @@ set(SOS_SOURCES_LUA
     src/lua/lua_stdin.c
     src/lua/lua_dir.c
     src/lua/lua_headers.c
-    src/lua/lua_held.c
     src/lua/lua_mem.c
     src/lua/lua_numeral.c
     src/lua/lua_seed.c
@@ -566,6 +571,14 @@ set(SOS_SOURCES_MAIL
     src/mail/summary.c
     src/mail/sync.c
 )
+if (SOS_HAVE_FILES)
+    list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})
+    if (SOS_FEATURE_LUA)
+        list(APPEND SOS_SOURCES src/lua/lua_held.c)    # a script's open file or directory
+    endif()
+else()
+    list(APPEND SOS_SOURCES src/ssh/sftp_none.c)   # the SFTP entry points pico-sshd calls
+endif()
 foreach(f ${SOS_FEATURES})
     if (SOS_FEATURE_${f})
         list(APPEND SOS_SOURCES ${SOS_SOURCES_${f}})
@@ -601,12 +614,14 @@ if (SOS_FEATURE_DIRTABLE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
         COMPILE_DEFINITIONS SOS_DIRTABLE_VERIFY=1)
 endif()
 # wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
-# (third-party warnings)
-include(cmake/wolfssh_patch.cmake)
-sos_wolfsftp_patched(${WOLFSSH_ROOT})
-target_sources(sos PRIVATE src/ssh/sftp_wolf.c)
-set_property(SOURCE src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
-    SOS_WOLFSFTP_C="${SOS_WOLFSFTP_C}")
+# (third-party warnings). With no card, src/ssh/sftp_none.c instead (below SOS_SOURCES_FILES).
+if (SOS_HAVE_FILES)
+    include(cmake/wolfssh_patch.cmake)
+    sos_wolfsftp_patched(${WOLFSSH_ROOT})
+    target_sources(sos PRIVATE src/ssh/sftp_wolf.c)
+    set_property(SOURCE src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
+        SOS_WOLFSFTP_C="${SOS_WOLFSFTP_C}")
+endif()
 if (SOS_FEATURE_LUA)
     target_sources(sos PRIVATE ${LUA_SOURCES})
 endif()
@@ -710,23 +725,29 @@ target_compile_definitions(sos PRIVATE
 )
 pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
 # The board keeps UTC: localtime_r() and mktime() go to src/time/utc_libc.c, so the C library's
-# time zone code and the scanf it parses TZ with stay out of the image (about 10 KB).
-target_link_options(sos PRIVATE -Wl,--wrap=localtime_r -Wl,--wrap=mktime)
+# time zone code and the scanf it parses TZ with stay out of the image (about 10 KB). Their only
+# callers are the SD library and SFTP: with no card, nothing calls them.
+if (SOS_HAVE_FILES)
+    target_link_options(sos PRIVATE -Wl,--wrap=localtime_r -Wl,--wrap=mktime)
+endif()
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
-# FatFs's CTRL_SYNC returns the SD driver's answer (src/files/sdcard.c; the library's glue drops
-# it, #494).
-target_link_options(sos PRIVATE -Wl,--wrap=disk_ioctl)
-# ...and f_close() releases the file's lock slot even when that sync fails (src/files/fclose_wrap.c).
-target_link_options(sos PRIVATE -Wl,--wrap=f_close)
-# ...and a log file's readers hold no lock slot, so the log writer appends while they read; what
-# would free the file under them revokes them first (src/files/logreaders.c).
-target_link_options(sos PRIVATE -Wl,--wrap=f_open -Wl,--wrap=f_unlink -Wl,--wrap=f_rename
-    -Wl,--wrap=f_truncate -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
-# ...and get_fattime() answers a date pinned for one call (src/files/fattime.c): tar dates a file
-# as it closes, without looking its name up again (#681).
-target_link_options(sos PRIVATE -Wl,--wrap=get_fattime)
+if (SOS_HAVE_FILES)
+    # FatFs's CTRL_SYNC returns the SD driver's answer (src/files/sdcard.c; the library's glue
+    # drops it, #494).
+    target_link_options(sos PRIVATE -Wl,--wrap=disk_ioctl)
+    # ...and f_close() releases the file's lock slot even when that sync fails
+    # (src/files/fclose_wrap.c).
+    target_link_options(sos PRIVATE -Wl,--wrap=f_close)
+    # ...and a log file's readers hold no lock slot, so the log writer appends while they read;
+    # what would free the file under them revokes them first (src/files/logreaders.c).
+    target_link_options(sos PRIVATE -Wl,--wrap=f_open -Wl,--wrap=f_unlink -Wl,--wrap=f_rename
+        -Wl,--wrap=f_truncate -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
+    # ...and get_fattime() answers a date pinned for one call (src/files/fattime.c): tar dates a
+    # file as it closes, without looking its name up again (#681).
+    target_link_options(sos PRIVATE -Wl,--wrap=get_fattime)
+endif()
 pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
     FILES memory_ram.incl sections_stack.incl section_end.incl)
 
@@ -738,15 +759,19 @@ target_link_libraries(sos
     hardware_i2c
     hardware_watchdog
     hardware_adc            # chip temperature and supply voltage (core/sensors.h)
-    no-OS-FatFS-SD-SDIO-SPI-RPi-Pico
     pico_sha256             # the SHA-256 block for sha256sum and fetch (files/sha256hw.h)
     wolfssl                 # wolfCrypt: sealing, hashes, card encryption (the core's)
     pico_cyw43_arch_lwip_threadsafe_background
     pico_lwip_sntp
     sos-ssh
     sos-ringbuffer          # tls/tls.c's TCP input
-    zlib                    # gzip, gunzip, zcat, tar z
 )
+if (SOS_HAVE_FILES)
+    target_link_libraries(sos
+        no-OS-FatFS-SD-SDIO-SPI-RPi-Pico
+        zlib                # gzip, gunzip, zcat, tar z
+    )
+endif()
 # lwIP's init.c and tcp_in.c with SOS's patches (src/net/patches; the reasons are in each)
 include(cmake/lwip_patch.cmake)
 sos_lwip_patched()
@@ -883,9 +908,14 @@ endif()
 # Off by default; not for a board in use.
 option(SOS_TEST_COMMANDS "Add console commands for testing (mem hold, mem release, sd fault)" OFF)
 if (SOS_TEST_COMMANDS)
-    target_sources(sos PRIVATE src/core/memhold.c src/files/sdfault.c)
-    set_source_files_properties(src/core/memhold.c src/files/sdfault.c
-        PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+    target_sources(sos PRIVATE src/core/memhold.c)
+    set_source_files_properties(src/core/memhold.c PROPERTIES COMPILE_OPTIONS
+        "${SOS_FIRMWARE_WARNINGS}")
+    if (SOS_HAVE_FILES)         # `sd fault`
+        target_sources(sos PRIVATE src/files/sdfault.c)
+        set_source_files_properties(src/files/sdfault.c PROPERTIES COMPILE_OPTIONS
+            "${SOS_FIRMWARE_WARNINGS}")
+    endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
@@ -898,6 +928,10 @@ option(SOS_FSOPS_LOG "TEST ONLY: trace FatFs removals (needs SOS_TEST_COMMANDS)"
 if (SOS_FSOPS_LOG)
     if (NOT SOS_TEST_COMMANDS)
         message(FATAL_ERROR "SOS_FSOPS_LOG needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    if (NOT SOS_HAVE_FILES)     # as MAIL and DIRTABLE (cmake/features.cmake)
+        message(FATAL_ERROR "SOS_FSOPS_LOG=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
+            "none: configure with -DSOS_FSOPS_LOG=OFF (docs/design/build-targets.md §4)")
     endif()
     target_sources(sos PRIVATE src/files/fsops.c src/files/fsops_ff.c)
     set_source_files_properties(src/files/fsops.c src/files/fsops_ff.c

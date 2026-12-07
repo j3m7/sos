@@ -274,7 +274,11 @@ void timectl_command(shell_t *sh, char *args) {
     else {
         shell_eprintf(sh, "usage: timectl [sync [sntp] | set <time> | auto [off | <hours>] | "
                           "server [<name> | default] | cal [off | <ppm>] | "
+#if SOS_HAVE_FILES
                           "zone [<name> | utc | list [<prefix>] | install]]\n");
+#else
+                          "zone [utc]]\n");
+#endif
         shell_job_failed(sh);
     }
 }

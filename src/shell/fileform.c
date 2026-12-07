@@ -7,8 +7,6 @@
 
 #include <string.h>
 
-static char cat_word[] = FILEFORM_CAT;
-
 static bool digits(const char *s) {
     if (!*s)
         return false;
@@ -31,6 +29,9 @@ static int grep_options(char **argv, int argc) {
     return i;
 }
 
+#if SOS_HAVE_FILES // the rewrite's: with no card there are no files to read
+static char cat_word[] = FILEFORM_CAT;
+
 // Reverse w's words [from, to), kinds with them.
 static void reverse(words_t *w, int from, int to) {
     for (to--; from < to; from++, to--) {
@@ -50,6 +51,7 @@ static void move_up(words_t *w, int from, int to, int by) {
         w->kind[i + by] = w->kind[i];
     }
 }
+#endif
 
 // The filter's own words (its name, options, count, text) of the command's n, or 0 for a command
 // that isn't head, grep or wc.
@@ -74,6 +76,7 @@ int fileform_files(int argc, char **argv) {
     return own && argc > own ? argc - own : 0;
 }
 
+#if SOS_HAVE_FILES
 bool fileform_rewrite(words_t *w, int *argc) {
     int n = *argc;
     int own = own_words(w->v, n);
@@ -100,3 +103,10 @@ bool fileform_rewrite(words_t *w, int *argc) {
     *argc = 2 + files;
     return true;
 }
+#else
+bool fileform_rewrite(words_t *w, int *argc) {
+    (void)w;
+    (void)argc;
+    return false;                           // no card: no files to read, nothing to rewrite
+}
+#endif
