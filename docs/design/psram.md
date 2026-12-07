@@ -137,7 +137,8 @@ Already true and kept: `flashop.c` refuses a `flash_range_program()` source outs
   fills the line (a serial read) and may first write back a dirty line it evicts. At 25 MHz the
   card delivers a byte every 320 ns and the SPI's receive FIFO holds 8: a stall of about 2.5 µs
   overruns it. Whether misses stall that long, under load from the other core, is not known.
-  §8 (M2) measures it; until then **no DMA target goes in PSRAM**.
+  §8 (M2) measured it: a 64-sector write from PSRAM failed (§8.1), so **no DMA target goes in
+  PSRAM**.
 - **Wi-Fi and USB.** The CYW43 driver's PIO/DMA transfers use its own state and lwIP's static
   pools; USB uses its own dual-port RAM and TinyUSB's static buffers. None of it is heap and none
   of it moves. Rule: nothing handed to the Wi-Fi driver or lwIP is `HEAP_BULK`.
@@ -443,9 +444,9 @@ phase 4. Board run: `mail sync` with `tar x` running; the editor and pager on a 
 `| more` on a large capture.
 
 **Phase 4: everything holding a `FIL` or a DMA buffer** (file jobs, tar's and gzip's jobs, the
-mail and editor structures §5 marks "after M2"), only as M2 allows: either DMA targets may be in
-PSRAM (then they move whole), or each one's `FIL` and DMA buffer split out into a fast block and
-the rest moves. The read-ahead and encrypted-card buffers stay internal either way.
+mail and editor structures §5 marks "after M2"). M2 failed (§8.1), so each one's `FIL` and DMA
+buffer split out into a fast block and the rest moves. The read-ahead and encrypted-card buffers
+stay internal either way.
 
 **Phase 5: raised limits**, one decision at a time (§5's list), each with the user.
 
@@ -544,12 +545,39 @@ uncached 519.1 and 513.6 ns. What this means:
   for buffers that are written once and read in order: the cache would then hold only code. That
   is an option for phase 1 to measure, not decided here.
 
-**M2. DMA from the card: not run.** dev-3's card is encrypted, so M2 skipped (§3.2: an encrypted
-card's writes never DMA from the caller's buffer). The card was not touched: formatting it, or
-putting in another, is for the user. **Open: M2 needs a plain scratch card in dev-3, the user's
-choice (§10, question 7; answered in §10.2: dev-3's own card, formatted plain for the run).**
-Until it runs, §3.2's rule stands: DMA targets are `HEAP_INTERNAL`
-(phase 4 waits for M2).
+**M2. DMA from the card: stopped at the first 64-sector write from PSRAM.** Run 2026-12-07 on
+dev-3's own card (SK64G, serial 0x89948154), formatted plain for the run (§10.2, answer 7), with
+image `48991570` (Release, `-DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON`). One run, one card. A
+256 KB file written and read back per row, core 1 idle:
+
+| Buffer | Sectors a call | Write | Read | Data | Driver errors |
+|---|---|---|---|---|---|
+| SRAM | 1 | 393 KB/s | 1,067 KB/s (last to first) | ok | none |
+| SRAM | 8 | 2,209 KB/s | 2,056 KB/s | ok | none |
+| SRAM | 64 | 2,272 KB/s | 2,370 KB/s | ok | none |
+| PSRAM | 1 | 393 KB/s | 1,024 KB/s (last to first) | ok | none |
+| PSRAM | 8 | 2,208 KB/s | 2,034 KB/s | ok | none |
+| PSRAM | 64 | failed | not run | not checked | 16 command errors, 3 failed writes |
+
+- **The first 64-sector (32 KB) write from a PSRAM buffer failed** after the driver's retries
+  ("sd: writing 64 sectors at 13568 failed"). The single-sector writes after it failed too, and
+  the card stopped answering and was unmounted. The tool stopped (*Stop:* a driver error that a
+  retry doesn't clear); nothing was retried. The rows with core 1 streaming didn't run.
+- **The card stayed unresponsive across a software reboot** ("could not put SD card in to SPI
+  idle state"). It came back only after the user power-cycled the board, then read and formatted
+  without errors. That a failed transfer can take the card down until a power cycle is a finding
+  of its own, for the SD driver, apart from PSRAM: it doesn't show the card is faulty.
+- 1 and 8 sectors a call from PSRAM matched SRAM's speed with no errors, so short DMA transfers
+  from PSRAM work. Why 32 KB fails (twice the cache's size; a transmit DMA reading PSRAM, where
+  §3.2 expected trouble on receive) is not known, and one run can't tell.
+- **Result for §3.2: DMA targets stay `HEAP_INTERNAL`.** Phase 4 is the split: each job's `FIL`
+  and DMA buffer in a fast block, the rest in PSRAM.
+- The card was re-encrypted afterwards (a new card id; its key kept offline) and its man pages,
+  time zones and dev-3's trusted root restored. The format took the Gmail account and its synced
+  mail on the card, as the user accepted (§10.2). **The card was plain for about an hour**
+  (07:24-08:21 PST, most of it waiting for the power cycle). The log lines written then, and
+  M2's test pattern, stay on the card's raw sectors until overwritten: `sd format` has no erase
+  option yet (#1116, v0.3.0).
 
 **M3. Flash writes.** Each operation's longest interrupts-off time in a run, in microseconds,
 over 20 runs (min / average / max). Case (a) cache clean, (b) 32 KB of PSRAM just written before
@@ -664,8 +692,9 @@ every flash operation, (c) core 1 writing PSRAM throughout:
 
 ## 11. Risks
 
-- **DMA into PSRAM fails under load** (M2): file buffers stay in SRAM; phase 4 becomes a split of
-  every file job. The gain from phases 2-3 doesn't depend on it.
+- **DMA into PSRAM fails** (M2, §8.1: a 64-sector write from PSRAM failed with core 1 idle, and
+  took the card down until a power cycle): file buffers stay in SRAM; phase 4 is a split of every
+  file job. The gain from phases 2-3 doesn't depend on it.
 - **PSRAM slows the whole system** through the shared cache. M4 (§8.1) measured it: core 0's
   code about 10× slower while core 1 misses in PSRAM continuously, and SSH echo up to 428 ms.
   Bulk use is kept to streams. Lua's state is in SRAM by default (§10.2, answer 8); only PSRAM
