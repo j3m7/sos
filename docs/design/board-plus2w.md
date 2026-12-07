@@ -405,10 +405,11 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
 - **GPIO47 is reserved** in the pin table (§3.2) so that `pin` and, later, Lua's GPIO access
   (#40) and card-detect settings can't take it. On the bare board its 100k pull-up keeps the
   PSRAM deselected.
-- For phase 4, already true: SDK 2.3.1's flash erase and program save and restore the CS1
-  setup (`hardware_flash/flash.c:91-130`, `flash_rp2350_save_qmi_cs1()`), so `flashop.c`'s
-  writes won't break a configured PSRAM. SOS's own `flash_do_cmd()` (the JEDEC read,
-  `health_board.c:166-171`) must be checked for the same then.
+- For phase 4: SDK 2.3.1's flash erase and program clean the XIP cache first and, with
+  `hardware_psram` linked, set the PSRAM up again after (`flash_rp2350_restore_qmi_cs1()` calls
+  `psram_initialize_internal`, `flash.c:121-140`, `psram.c:301`), so `flashop.c`'s writes
+  shouldn't break a configured PSRAM. The same holds for SOS's `flash_do_cmd()` (the JEDEC read,
+  `health_board.c:166-171`). The cost and the check are measured in psram.md §8 (M3).
 - PSRAM use (heap, Lua, TCP and mail buffers, the dir table) is a design of its own, after
   phase 3: [psram.md](psram.md).
 

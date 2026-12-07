@@ -1,8 +1,8 @@
 # PSRAM on the Pico Plus 2 W: design note
 
-Status (2026-12-06): draft for review. Nothing is built. This is phase 4 of the Plus 2 W port
+Status (2026-12-07): draft for review, review fixes folded in. Nothing is built. This is phase 4 of the Plus 2 W port
 (docs/design/board-plus2w.md §7, §9), which promised a design of its own. The user's answers to §10's
-questions are in §10.1.
+questions are in §10.1; question 6 is open.
 
 Goal: use the Plus 2 W's 8 MB of PSRAM for the large, long-held buffers that crowd the 378 KB
 SRAM heap today, so that SSH logins, TLS connections and `mail sync` stop being refused while
@@ -60,9 +60,10 @@ refused (#687, #707). Memory, and the largest free block, are the limit on what 
 - **Setup.** `hardware_psram` registers `runtime_init_setup_psram()` as a runtime initialiser
   (`psram.c:446-447`). With `PICO_PSRAM_SIZE_BYTES` and `PICO_PSRAM_CS_PIN` from the board
   header it configures CS1 without checking the chip is there; `PICO_AUTO_DETECT_PSRAM_SIZE`
-  detects the size first (`psram.h`). SOS links `hardware_psram` only for the `plus2` family
-  (`cmake/board.cmake`) and sets `PICO_AUTO_DETECT_PSRAM_SIZE=1`: a board whose PSRAM doesn't
-  answer then has a pool of 0 bytes, and every `HEAP_BULK` allocation goes to SRAM (§4.3) with
+  detects the size first (`psram.h`). Nothing links `hardware_psram` today (board-plus2w.md
+  §7). Phase 0's test build links it (§8); phase 1 will link it for the `plus2` family
+  (`cmake/board.cmake`) and set `PICO_AUTO_DETECT_PSRAM_SIZE=1`, so that a board whose PSRAM
+  doesn't answer has a pool of 0 bytes, and every `HEAP_BULK` allocation goes to SRAM (§4.3) with
   a boot log line, instead of faulting on its first access.
 
 ## 3. Constraints
@@ -77,14 +78,23 @@ no code runs that could reach PSRAM, but **a DMA access to XIP returns a bus fau
 400 ms in the worst case (`time/timesync.c:254-257`). `uptime` shows the count, the last and the
 longest.
 
-Around each operation SDK 2.3.1 calls `xip_cache_clean_all()` first, which writes every dirty
-line back (PSRAM data survives), saves and restores CS1's QMI setup
-(`flash_rp2350_save_qmi_cs1()`, `hardware_flash/flash.c:115-176`), and invalidates the whole
-cache after. Two costs follow, both measured in §8 (M3):
+Around each operation SDK 2.3.1 calls `xip_cache_clean_all()` first (`flash.c:145-147`), which
+writes every dirty line back, so PSRAM data survives. Because of erratum RP2350-E11 it is in
+effect a clean and an invalidate (`xip_cache.c:88-94`): the cache comes back empty.
 
-- **The interrupts-off window grows** by the time to clean the cache: up to 16 KB of dirty PSRAM
-  lines written out while nothing else runs.
+Once `hardware_psram` is linked, the PSRAM is **set up again** after every operation, not
+restored. `psram_reinitialize()` registers `psram_initialize_internal` with
+`flash_set_qmi_cs1_setup_function()` (`psram.c:301`) and records CS1's size in
+`FLASH_DEVINFO` (`psram.c:381`). The ROM's `flash_exit_xip` then takes the PSRAM out of its
+quad mode too, and the SDK's "restore" (`flash_rp2350_restore_qmi_cs1()`, `flash.c:121-140`)
+reruns the whole PSRAM setup: the quad-enable command (`0x35`), every CS1 register,
+`WRITABLE_M1` (`psram.c:236-285`). This happens on every erase and program, and on every
+`flash_do_cmd()` (the JEDEC read). Three costs follow, all measured in §8 (M3):
+
+- **The interrupts-off window grows** by the time to clean the cache (up to 16 KB of dirty PSRAM
+  lines written out while nothing else runs) and by the PSRAM's setup.
 - **The cache comes back empty**: code and PSRAM data both miss for a while after each write.
+- **A failed setup would lose the PSRAM** until the next one: M3 checks it after each write.
 
 Who writes, and when:
 
@@ -94,8 +104,9 @@ Who writes, and when:
 | Configuration, A/B slots (`core/settings.c`) | `setup`, `wifi`, `key`, `hostname`, `timectl`, `temp cal`, `passwd`, `config reset`; trusted certificates added or removed; cron on/off; an encrypted card's first use | when someone changes something: an erase and the record |
 | Wrong console passwords (`core/failflash.c`) | each wrong password at the console, and the clear after a right one | a page each; an erase when the sector fills |
 | SSH host key (`core/keysector.c`) | made at setup; a copy repaired at boot | rare |
-| Root secret (`core/rootflash.c`) | first boot | once |
-| JEDEC read (`core/health_board.c:179`) | the `flash` health check | not a write, the same wrapper |
+| Root secret (`core/rootflash.c`) | first boot; `rootsecret forget` (`shell.c:1247`) | once each |
+| History sector, by hand (`history_rtc_by_hand()`) | setting the RTC by hand (`timesync.c:680`, `:692`) | when someone does it |
+| JEDEC read (`core/health_board.c:179`) | the `flash` health check | not a write. It calls `flash_safe_execute()` directly, not through `flashop_run()`, so its time isn't in `uptime`'s figures (M3 times it itself) |
 
 The only writes that come without anyone acting are the time syncs and the boot record, so a
 long PSRAM job meets the history sector's writes and, now and then, its erase.
@@ -112,6 +123,11 @@ Already true and kept: `flashop.c` refuses a `flash_range_program()` source outs
   a DMA target**: most `HEAP_FILES` jobs embed a `FIL` or their copy buffer. Multi-block reads
   overlap the DMA of one block with the processor's CRC check of the last
   (`sd_card_spi.c:858-876`).
+- **Not always the caller's buffer.** Single-sector reads go through the read-ahead buffer
+  (`ra.buf`, 4 KB) and are copied out of it (`readahead.c:47-65`), and an encrypted card's
+  writes go from the encryption layer's buffer (`cs->buf`, 7.5 KB, `sdcard.c:405-418`). Both are
+  DMA targets and stay `HEAP_INTERNAL` whatever M2 shows (`cs` also holds the card's key, §3.3).
+  On an encrypted card no TX DMA ever reads a caller's buffer, so M2 runs on a plain card (§8).
 - **Ordering.** SD transfers start and complete inside main-loop calls on core 0; flash writes
   are main loop only (`flashop.h`). They cannot overlap, so the bus fault of §3.1 can't happen
   from the card. A future DMA that runs across main-loop passes (an audio stream, a display)
@@ -132,10 +148,24 @@ PSRAM is a separate chip on the board: it can be probed, and nothing in it is se
 on reset. SRAM isn't safe from an attacker with the board either, but it is inside the RP2350's
 package and under its glitch detector and debug lock (docs/security/). So:
 
-- **Never in PSRAM:** wolfSSL, wolfCrypt and wolfSSH state (keys, session keys, handshake
-  secrets: everything `cryptoheap.c` allocates), keys made or loaded by SOS, passwords, mail
-  account credentials, NTS cookies and keys, the configuration and its sealing buffers, the
-  root secret and anything derived from it.
+- **Never in PSRAM:**
+  - wolfSSL, wolfCrypt and wolfSSH state (keys, session keys, handshake secrets: everything
+    `cryptoheap.c` allocates), and keys made or loaded by SOS;
+  - the encrypted-card layer's state (`crypt_state_t cs`, `sdcard.c:287-310`, `HEAP_FILES`), which
+    holds the card's key;
+  - shells: the console's and the SSH sessions' (`ssh_shell_t` embeds a `shell_t`, whose line
+    editor holds what is typed, passwords included, `detach.h:28`, `lineedit.c:135-152`);
+  - mail: accounts, login, and `send_job_t`'s separately allocated `j->imap` and `j->m`, which
+    carry the encoded login (`mail_send.c:576`, `:810`);
+  - an http request's output buffer (`http.c:78`), which holds the caller's headers (tokens);
+  - NTS cookies and keys, the configuration and its sealing buffers, the root secret and anything
+    derived from it.
+- **The rule, for review:** a block that is wiped before it is freed (`keyprov_wipe()`,
+  `sdcrypt_wipe()`, `mail_session_wipe()`) is `HEAP_INTERNAL`. A migration PR that moves one is
+  wrong.
+- **Lua scripts' own secrets** (a token a script builds into a header, a password it reads) are in
+  the script's state. Moving the state (§6) moves them; that is the user's decision (§10,
+  question 6).
 - **Plaintext from encrypted cards is accepted in PSRAM** (user, 2026-12-06, §10.1): files read
   from an encrypted card are plaintext once read, and file, editor, mail and tar buffers in PSRAM
   put it on an external chip. The RP2350 can't encrypt PSRAM: its only encryption is encrypted
@@ -191,9 +221,11 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
 
 ### 4.2 Release and resize
 
-- **`heap_release(tag, p)` and `heap_realloc(tag, p, n)` take no class.** The pools are at
-  different addresses (`0x11...` and `0x20...`), so the address says which pool a block is in,
-  and which `usable_size` counts it.
+- **`heap_release(tag, p)` and `heap_realloc(tag, p, n)` take no class.** The pools are in
+  different places, so the address says which pool a block is in, and which `usable_size` counts
+  it. The test is against the PSRAM pool's bounds as set up at boot, not an address prefix: that
+  covers the host tests' stand-in buffer, and a pointer through the uncached `0x15...` window
+  isn't mistaken for a pool block.
 - **A block stays in its pool.** `heap_realloc` grows it in place or moves it within the same
   pool. A PSRAM block that can't grow fails (NULL, the old block kept), as a SRAM one does today;
   it doesn't move to SRAM. `realloc(NULL, n)` needs a class: `heap_realloc_in(tag, cls, NULL, n)`
@@ -210,10 +242,13 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
   lives there. Each program's limit (§5, §7's tunable limits) keeps one user from taking the
   pool, and a request that falls back to SRAM keeps SRAM's reserve, so a full pool is at worst
   today's behaviour. One is added only if the measurements show a need.
-- **Fallback:** a `HEAP_BULK` request the PSRAM pool can't meet goes to SRAM under the rules of
-  the function called (`_reserved` keeps the 64 KB reserve, plain doesn't), and counts a
-  fallback in `mem`. On the `pico2` family that is every `HEAP_BULK` request, which is why the
-  Pico 2 W behaves exactly as now.
+- **Fallback:** a `HEAP_BULK` request the PSRAM pool can't meet goes to SRAM, **always keeping
+  the 64 KB reserve** (whichever function was called) and under the program's SRAM-side limit,
+  not its PSRAM one, so a raised PSRAM limit can never take SRAM beyond what the program may take
+  today. It counts a fallback in `mem`. On the `pico2` family every `HEAP_BULK` request is a
+  fallback, under today's limits, which is why the Pico 2 W behaves exactly as now.
+- **No per-block fallback for one-pool programs.** A program whose memory must stay in one pool
+  (Lua's state, §6) chooses the pool when it starts and doesn't fall back block by block.
 - **Pressure is per pool.** A refusal in SRAM tells the SRAM directory tables to give memory back,
   not PSRAM ones (freeing PSRAM doesn't help SRAM). `heap_pressure()` and `heap_reclaim()` gain a
   pool; their current callers mean SRAM.
@@ -239,9 +274,9 @@ Tags keep naming what memory is for. Two split, because their memory is of two k
 - **`HEAP_NET` → `HEAP_NET` and `HEAP_CERTS`.** Certificate bundles, stored DER certificates
   and the `cert add` job (30 KB) hold public data and can be bulk; the rest of `HEAP_NET` is
   wolfSSL's and stays internal.
-- **`HEAP_SHELL`**: the console's password shell (internal) and the SSH shells' structures and
-  detached-output rings (fast or bulk) share it. The ring moves (§5); the split is decided when it
-  does.
+- **`HEAP_SHELL`**: the shells themselves (the console's and the SSH sessions', internal: their
+  line editors hold typed passwords, §3.3) and the detached-output rings (bulk) share it. The
+  ring moves (§5); the split is decided when it does.
 
 ### 4.6 The PSRAM allocator
 
@@ -277,10 +312,16 @@ its lower bound never says more than the truth, as `heap_largest_free()` promise
 rounding up to a class wastes up to about 3% of a block, and the upstream is quiet, so SOS keeps
 its copy.
 
+**Resizing outside the lock.** `tlsf_realloc()` allocates, copies and frees when a block can't
+grow in place, and holding `psheap`'s lock across a large PSRAM copy would stall core 0's
+allocations. `psheap` does it in steps instead: try to grow in place under the lock; otherwise
+allocate under the lock, copy with it released, and free the old block under the lock again.
+
 ## 5. What can move
 
 From a scan of the 170 tagged call sites (2026-12-06; sizes from the release ELF's debug
-information and the source constants):
+information, read in each struct's own source file since several files share a struct name, and
+the source constants):
 
 | Area | What | Size | Class |
 |---|---|---|---|
@@ -290,11 +331,17 @@ information and the source constants):
 | tar, gzip | the remembered paths (`tar.c`); `tar c`'s and gzip's name lists | up to 32 KB; grow with the file count | bulk |
 | tar, gzip | the job structures (`tarjob_t` 21 KB, `tarc_t` 15 KB, `gzjob_t` 10 KB) | | fast until M2: they embed `FIL`s and DMA buffers (§3.2) |
 | Directory tables | all of it (`dirtable_board.c`'s allocator) | 32 KB budget | bulk (§7 phase 2) |
-| Mail | folder list 30 KB, move 32 KB, reply fields 33 KB, reply headers 16 KB, drafts 15 KB, reply job 14 KB, the MIME viewer 11 KB, save 7 KB, the sync's work state | most of the 146 KB a sync asks for | bulk, except account, login and anything holding a credential (internal) |
-| Editor, pager, shell | the editor's text and state (11 KB), `watch` (12 KB), viewers (11 KB), the pager's window, `\| more` captures, pipe rings (4 KB each), glob name lists | grow with use, within the reserve today | bulk; the shell's own structures stay fast |
-| Files | `cp` 7 KB, `du` 9 KB, checksums 10 KB, `tail` 4 KB, `man` unpack 10 KB, `fetch` 5 KB; `sd format`'s 32 KB work buffer; the time zone download 16 KB | | after M2; `sd test` and `sd bench` buffers stay fast (they measure the card) |
+| Mail | folder list 30 KB, move 32 KB, reply fields 33 KB, reply headers 16 KB, the sync's work state | most of the 146 KB a sync asks for | bulk |
+| Mail | reply job 14 KB (embeds a `FIL` and a `stage_t` with another, `mail_send.c:1110-1134`, `files/stage.h:39`), drafts 15 KB (`buf` is an `f_read` target, `:303-318`), the MIME viewer 26.6 KB plus the parser (`FIL in, of` and `ibuf`, `mime_view.c:45`, `:76`), save 7 KB | | after M2, or with the `FIL` and read buffer split out (§3.2, phase 4) |
+| Mail | accounts, login, `send_job_t`'s `j->imap` and `j->m` | | internal (§3.3) |
+| Editor, pager, shell | the editor's text, the pager's window, `\| more` captures, pipe rings (4 KB each), glob name lists | grow with use, within the reserve today | bulk |
+| Editor, pager | the editor's state (`edit_t` 11 KB), the viewers (`edit/view.c`'s `view_t` 10.7 KB), `watch` (12 KB): each embeds a `FIL` | | after M2, or with the `FIL` split out |
+| Shells | the console's and the SSH shells' structures | | internal (§3.3) |
+| Files | `cp` 7 KB, `du` 9 KB, checksums 10 KB, `tail` 4 KB, `man` unpack 10 KB, `fetch` 5 KB; `sd format`'s 32 KB work buffer; the time zone download 16 KB | | after M2; `sd test` and `sd rbench` buffers stay fast (they measure the card) |
+| Files | the read-ahead buffer (4 KB), the encrypted-card layer (7.5 KB) | | internal (§3.2, §3.3) |
 | Certificates | the `cert add` job 30 KB, bundle text, stored DER | | bulk (as `HEAP_CERTS`, §4.5) |
-| Misc | chat ring 6 KB, a detached SSH shell's output 4 KB each, cron's runner 5 KB, an http request 7 KB | | bulk |
+| Misc | chat ring 6 KB, a detached SSH shell's output 4 KB each, cron's runner 5 KB | | bulk |
+| http | the request's output buffer (`http.c:78`, 1.5 KB plus the body): the caller's headers | | internal (§3.3) |
 | Stays internal | everything `cryptoheap.c` allocates; keys (`ecc_key` 4 KB, `RsaKey` 2 KB); `selftest_t`; TLS connections; SSH server, sessions and their rings; mail accounts and login; NTS key exchange | | internal |
 | Stays fast | the RAM test (`health full`) | | it tests SRAM; a PSRAM test is separate (§9) |
 | Not worth moving | about 80 small job and control structures (100 B to 2 KB) | | fast |
@@ -328,7 +375,12 @@ or the other. With the state in PSRAM:
 - **The limit** (`LUA_MEM_LIMIT`, 128 KB) becomes a per-pool constant: 128 KB in SRAM, and in
   PSRAM 128 KB at first, raised step by step with M5 rerun at each step to see what it costs
   (§5, §10.1).
+- **One pool per script.** The pool is chosen when the script starts (PSRAM when the start check
+  finds room there, otherwise SRAM under today's limit) and every block of its state comes from
+  it; a block the pool refuses fails, with no fallback to the other pool (§4.3). So
+  `may_grow()` (`lua_mem.c:23-41`) checks one pool, the script's.
 - **Growth** checks the PSRAM pool's room instead of SRAM's reserve (`LUA_MEM_LOOK` stays).
+- **Waits for the user's answer to §10, question 6** (scripts' secrets in PSRAM).
 - **Speed** is the risk: the garbage collector chases pointers. M5 measures a benchmark set with
   the state in each pool. If scripts get much slower, the state could start in SRAM and only large
   strings and tables' arrays go to PSRAM; that needs a size test inside `lua_Alloc` and is not
@@ -366,19 +418,23 @@ so a test build lets them change without a rebuild or a reflash:
 - `mem` marks a changed limit (`lua limit 512 KB (test)`), so a measurement's output records
   the limits it ran under.
 
-**Phase 2: the four big, simple moves.** Lua's state (§6), zlib (`gz.c`'s `zalloc` chooses
+**Phase 2: the four big, simple moves.** Lua's state (§6, once the user has answered §10,
+question 6), zlib (`gz.c`'s `zalloc` chooses
 `HEAP_BULK` for the window and the deflate tables, by size), tar's remembered paths, the
 directory tables (with their pressure moved to the PSRAM pool). About five call sites. Board run:
 the `tar x` scenario of §5 with three SSH sessions and a TLS request, before and after; the Lua
 benchmark; `uptime`'s longest flash write with a history sector erase forced during a PSRAM-heavy
-script.
+script (M3's case (c) already showed PSRAM survives that; this checks it with the real users).
 
 **Phase 3: mail, editor, pager, pipes, globs, certificates, chat, detach rings.** One PR per
-area. Board run: `mail sync` with `tar x` running; the editor and pager on a large file;
+area, moving only what §5 marks bulk: the structures that embed a `FIL` or a read buffer wait for
+phase 4. Board run: `mail sync` with `tar x` running; the editor and pager on a large file;
 `| more` on a large capture.
 
-**Phase 4: file jobs**, only as M2 allows: either DMA targets may be in PSRAM (then the jobs
-move whole), or each job's `FIL` and DMA buffer split out into a fast block and the rest moves.
+**Phase 4: everything holding a `FIL` or a DMA buffer** (file jobs, tar's and gzip's jobs, the
+mail and editor structures §5 marks "after M2"), only as M2 allows: either DMA targets may be in
+PSRAM (then they move whole), or each one's `FIL` and DMA buffer split out into a fast block and
+the rest moves. The read-ahead and encrypted-card buffers stay internal either way.
 
 **Phase 5: raised limits**, one decision at a time (§5's list), each with the user.
 
@@ -387,8 +443,10 @@ and driver state, which stay in SRAM.
 
 ## 8. Phase 0 measurements
 
-Run on dev-3 (it has a card and an RTC since 2026-12-06), Release image, the board reserved
-through the Reviewer. Each result recorded here with the image's commit.
+Run on dev-3 (it has a card and an RTC since 2026-12-06), a Release image built with
+`-DSOS_TEST_COMMANDS=ON`, the board reserved through the Reviewer. Each result recorded here with
+the image's commit. Each measurement has a stop condition: on it, the run stops, the figures so
+far are recorded, and nothing builds on them until the Reviewer and the user have seen them.
 
 **The tool:** a test-build command (`-DSOS_TEST_COMMANDS=ON`, `plus2` only), `psram test
 <m1|m2|m3|m4|all>`, that runs on the USB console and prints one line per figure. It lives in
@@ -400,26 +458,40 @@ loop. It links `hardware_psram` in the test build only.
 1 MB), random 4-byte reads over 1 MB and over 8 MB, through the cached and the uncached window;
 SRAM's figures beside them. *Stop:* errors in a pattern check over the whole 8 MB.
 
-**M2. DMA from the card.** `sd bench` style reads and writes with the buffer in PSRAM against the
-same in SRAM: single and multi-block, 1 to 64 sectors, at the card's working clock; then the
-same with core 1 streaming PSRAM (a cache-thrashing loop) during the transfer. Count CRC
-errors, timeouts, retries and the driver's DMA error reports; compare speeds. *Result decides
-§3.2:* no errors under load and a speed within a few percent → DMA targets may be `HEAP_BULK`;
-any error → they stay `HEAP_INTERNAL`, and phase 4 splits them out.
+**M2. DMA from the card**, on a **plain (unencrypted) card**, since an encrypted card's writes
+never DMA from the caller's buffer (§3.2). Through files only, never raw sectors (raw writes would
+corrupt the volume): a scratch file on the card, written and read in whole, sector-aligned
+`f_write`/`f_read` calls so FatFs transfers straight to and from the buffer (1 to 64 sectors per
+call), with the buffer in PSRAM against the same in SRAM, at the card's working clock. Then the
+same with core 1 streaming PSRAM (a cache-thrashing loop) during the transfers. Count CRC errors,
+timeouts, retries and the driver's DMA error reports; check the data read back against a pattern;
+compare speeds. `sd rbench` (read-only, test builds) gives the SRAM baseline for reads.
+*Stop:* any data mismatch, or a driver error that a retry doesn't clear. *Result decides §3.2:*
+no errors under load and a speed within a few percent → DMA targets may be `HEAP_BULK`; any error
+→ they stay `HEAP_INTERNAL`, and phase 4 splits them out.
 
-**M3. Flash writes.** `uptime`'s figures for: a history page program, a configuration save
-(erase and write), and a history sector erase, each (a) with the cache clean, (b) right after
-writing 16 KB of PSRAM in a pattern that leaves every line dirty. Then: PSRAM contents intact
-after each (the pattern), CS1 still configured (a read after), and a core-0 benchmark's speed in
-the 100 ms after a write against before (the cache refilling). The JEDEC read
-(`health_board.c`'s `flash_do_cmd()`) checked the same way, as board-plus2w.md §7 asks.
-*Stop:* any PSRAM corruption, or the longest interrupts-off time growing by more than a few
-milliseconds.
+**M3. Flash writes.** Timed by the tool around each call (the JEDEC read isn't in `uptime`'s
+figures, §3.1), 20 runs of each:
+- a history page program (an NTS-floor-style record);
+- a configuration save of a harmless setting (`hostname`, set to its own value);
+- a history sector erase, forced by a test hook (the test build's `history_fill()` fills the
+  sector, so the next record erases it);
+- the JEDEC read (`flash_do_cmd()`, as board-plus2w.md §7 asks).
+
+Each (a) with the cache clean, (b) right after writing at least 32 KB of PSRAM (twice the cache,
+so most lines are dirty; the cache is shared with code fetches, so the dirty count is approximate),
+(c) with core 1 writing PSRAM in a loop when the flash operation stops it. Then, after each: the
+PSRAM pattern intact (core 1's writes included), the PSRAM set up again (a read and a write
+after), the time the PSRAM's setup adds (the operation timed with and without `hardware_psram`
+linked, on the same image otherwise), and a core-0 benchmark's speed in the 100 ms after a write
+against before (the cache refilling). *Stop:* any PSRAM corruption or failed setup, or the
+longest interrupts-off time growing by more than a few milliseconds.
 
 **M4. The shared cache.** Core 0 benchmarks (a SHA-256 over an SRAM buffer, an SSH transfer's
 throughput, `load`'s longest main-loop pass) alone, then with core 1 streaming PSRAM, then with
-core 1 chasing pointers over 1 MB of PSRAM. *Result:* how much a PSRAM-heavy script costs the
-rest of the system; feeds §6.
+core 1 chasing pointers over 1 MB of PSRAM. *Stop:* `load`'s longest main-loop pass over
+1 s, or the SSH session dropping. *Result:* how much a PSRAM-heavy script costs the rest of the
+system; feeds §6.
 
 **M5. Lua.** A benchmark set (string building, table inserts and lookups, a JSON round trip, a
 GC-heavy allocation loop) with the state in SRAM and in PSRAM. Needs phase 1's allocator; run at
@@ -449,6 +521,11 @@ split of §6 is needed.
 4. **The PSRAM reserve** (§4.3): 256 KB as proposed?
 5. **Order:** phase 0 alone first, its figures reviewed, then phase 1 (as proposed); or phases 0
    and 1 together?
+6. **Lua scripts' secrets in PSRAM** (§3.3, §6; raised in review, 2026-12-07): moving a script's
+   state to PSRAM moves whatever secrets the script holds (tokens it builds into headers,
+   passwords it reads). Accept that, as for card plaintext (answer 1); or keep a script's state in
+   SRAM (then Lua gains nothing from PSRAM); or let a script choose (for example an option to
+   `lua` that keeps it in SRAM)?
 
 ### 10.1 Answers (user, 2026-12-06)
 
@@ -459,6 +536,8 @@ split of §6 is needed.
 4. The PSRAM reserve: **none**; per-program limits and SRAM's reserve on fallback cover it (§4.3).
 5. Order: **phase 0 alone first**, with a small tool that runs the tests and prints the results on
    the console (§7, §8).
+
+Question 6 is open.
 
 ## 11. Risks
 
