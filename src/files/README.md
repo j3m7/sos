@@ -170,6 +170,12 @@ scanning the directory ([design](../../docs/design/dir-table.md)). **On by defau
   in an open directory by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings
   that open a directory again go to their place with it (`src/lua/lua_held.c`); `dir_sdi()`
   walks the chain to it, or jumps by the table's map.
+- **`patches/fatfs-dir-size.patch`** (#1083, a FatFs fix, in the plain copy too): an exFAT
+  directory that one new name stretches by two clusters (512 B clusters and a name of 211 or more
+  characters). Unfixed FatFs, R0.16 included, either recorded the size one cluster short (sd
+  check: a cut set, lost clusters) or, for a contiguous directory or the root, failed the create
+  with `FR_INT_ERR` and lost a cluster. `dir_next()` now counts each stretch before the next.
+  Test: `a_name_that_stretches_a_directory_by_two_clusters` in `tests/test_dirtable_diff.c`.
 - **`dirtable_board.c`**: SOS's side. Memory comes from `HEAP_DIRTABLE` (`mem` lists it) through
   `heap_alloc_reserved`, and only while the largest free block keeps the reserve + 16 KB.
   `crypt_off()` drops every table (unmount, card lost, format); `sdcard_poll()` runs the pressure
