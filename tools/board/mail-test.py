@@ -466,15 +466,22 @@ def reply_steps(ch, run, a, cfg, host, runid, msgid, subject, user):
 def edge_sync(ch, run, a):
     """--sync-edge (#915, a SOS_TEST_COMMANDS image, on the console): mail sync refused with the
     heap held down, which says what it needs; then held down to just that (plus 4 KB) it must be
-    admitted and run through. The heap is released afterwards in any case. The sync's output."""
+    admitted and run through. The heap is released afterwards in any case. The sync's output.
+    Too little left and the sync fails before its admission (the account and its key are read
+    first: "out of memory"), so the hold steps up until the admission is what refuses it."""
     out = ""
     try:
-        held = cmd(ch, run, "mem hold leave 40", timeout=60)
-        run.check("mem hold (a SOS_TEST_COMMANDS image)", "usage" not in held.lower())
-        out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=120)
-        m = re.search(r"\((\d+) KB needed, (\d+) KB free\)", out)
+        m = None
+        for leave in range(60, 400, 40):
+            held = cmd(ch, run, f"mem hold leave {leave}", timeout=60)
+            if leave == 60:
+                run.check("mem hold (a SOS_TEST_COMMANDS image)", "usage" not in held.lower())
+            out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=120)
+            cmd(ch, run, "mem release", timeout=60)
+            m = re.search(r"\((\d+) KB needed, (\d+) KB free\)", out)
+            if m or "out of memory" not in out:
+                break
         run.check("mail sync refused short of memory says what it needs", m is not None)
-        cmd(ch, run, "mem release", timeout=60)
         if not m:
             return out
         cmd(ch, run, f"mem hold leave {int(m.group(1)) + 4}", timeout=60)
