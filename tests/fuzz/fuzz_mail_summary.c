@@ -4,12 +4,14 @@
 // src/mail/summary.c with any bytes as a message (anyone can send mail), cut into pieces the
 // input chooses. Checked: the streaming scan captures exactly what mail_header_field() finds in
 // the same window, whatever the cuts (`mail list` must show the same either way, #961); the
-// summary's fields end within their buffers.
+// summary's fields end within their buffers, and its index record parses and writes back as the
+// same bytes (a record the index refuses would show differently from the file, #1094 review).
 
 #include <stdlib.h>
 #include <string.h>
 
 #include "mail/header.h"
+#include "mail/index.h"
 #include "mail/summary.h"
 
 #include "fuzz.h"
@@ -40,6 +42,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     mail_summary_make(&s, &m);
     if (strnlen(m.from, sizeof(m.from)) >= sizeof(m.from) ||
         strnlen(m.subject, sizeof(m.subject)) >= sizeof(m.subject))
+        abort();
+    mail_index_rec_t r = {.uid = 1, .s = m}, back;
+    uint8_t rec[MAIL_INDEX_RECORD], again[MAIL_INDEX_RECORD];
+    mail_index_rec_write(&r, rec);
+    if (mail_index_rec_parse(rec, &back) != NULL)
+        abort();
+    mail_index_rec_write(&back, again);
+    if (memcmp(rec, again, sizeof(rec)) != 0)
         abort();
     return 0;
 }

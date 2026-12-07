@@ -264,6 +264,101 @@ TEST(index_records) {
     CHECK(mail_index_rec_parse(bad, &back) != NULL);        // a subject without its NUL
 }
 
+// A record of summary m: parses, and writes back as the same bytes.
+static bool round_trips(const mail_summary_t *m) {
+    mail_index_rec_t r = {.uid = 7, .s = *m}, back;
+    uint8_t b[MAIL_INDEX_RECORD], again[MAIL_INDEX_RECORD];
+    mail_index_rec_write(&r, b);
+    if (mail_index_rec_parse(b, &back) != NULL)
+        return false;
+    mail_index_rec_write(&back, again);
+    return !memcmp(b, again, sizeof(b));
+}
+
+// A record with sender `from` (its bytes as given, then 0s).
+static const char *from_parses(const char *from, size_t n) {
+    mail_index_rec_t r = {.uid = 7}, back;
+    uint8_t b[MAIL_INDEX_RECORD];
+    mail_index_rec_write(&r, b);
+    memcpy(b + 16, from, n);
+    return mail_index_rec_parse(b, &back);
+}
+
+// The file can be written from any shell (#1094 review): a date a reader's zone offset would
+// overflow, terminal escapes and bytes that aren't UTF-8 don't parse; whatever the summary
+// makes does.
+TEST(index_records_from_any_shell) {
+    mail_index_rec_t r = {.uid = 9}, back;
+    uint8_t b[MAIL_INDEX_RECORD];
+    r.s.has_date = true;
+    int64_t lo = 0, hi = 0;
+    // The bounds are exactly the dates furthest out that Date can give.
+    CHECK(mail_date_parse("1 Jan 1000 00:00:00 +9959", &lo));
+    CHECK(mail_date_parse("31 Dec 9999 23:59:59 -9959", &hi));
+    const int64_t dates[] = {lo, hi, 0, -1, 1772323200};
+    for (size_t i = 0; i < sizeof(dates) / sizeof(dates[0]); i++) {
+        r.s.date = dates[i];
+        mail_index_rec_write(&r, b);
+        CHECK(mail_index_rec_parse(b, &back) == NULL && back.s.date == dates[i]);
+    }
+    const int64_t wild[] = {lo - 1, hi + 1, INT64_MAX, INT64_MIN};
+    for (size_t i = 0; i < sizeof(wild) / sizeof(wild[0]); i++) {
+        r.s.date = wild[i];
+        mail_index_rec_write(&r, b);
+        CHECK(mail_index_rec_parse(b, &back) != NULL);
+    }
+
+    CHECK(from_parses("Ann", 3) == NULL);
+    CHECK(from_parses("Jos\xc3\xa9 \xef\xbf\xbd \xf0\x9f\x98\x80 \xf4\x8f\xbf\xbf", 19) == NULL);
+    static const struct {
+        const char *b;
+        size_t n;
+    } bad[] = {
+        {"\x1b]0;x\x07\x1b[2J", 10},     // escapes
+        {"a\tb", 3}, {"a\nb", 3}, {"a\rb", 3}, {"\x7f", 1},
+        {"\xc2\x85", 2},                  // C1 (NEL)
+        {"\xc2\x9b", 2},                  // C1 (CSI)
+        {"\xc3\x28", 2},                  // a lead byte without its continuation
+        {"\x80", 1}, {"\xbf", 1},           // a lone continuation
+        {"\xc0\xaf", 2}, {"\xc1\xbf", 2},   // overlong 2-byte
+        {"\xe0\x80\xaf", 3},               // overlong 3-byte
+        {"\xed\xa0\x80", 3},               // a surrogate
+        {"\xf0\x80\x80\xaf", 4},           // overlong 4-byte
+        {"\xf4\x90\x80\x80", 4},           // past U+10FFFF
+        {"\xf5\x80\x80\x80", 4}, {"\xff", 1},
+        {"\xe2\x82", 2},                  // cut short by the NUL
+        {"a\0b", 3},                       // something after the NUL
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK(from_parses(bad[i].b, bad[i].n) != NULL);
+    // A lead byte in the field's last places, with no room for its NUL.
+    char full[MAIL_SUMMARY_FROM];
+    memset(full, 'a', sizeof(full));
+    memcpy(full + MAIL_SUMMARY_FROM - 3, "\xe2\x82\xac", 3);
+    CHECK(from_parses(full, sizeof(full)) != NULL);
+    memcpy(full + MAIL_SUMMARY_FROM - 4, "\xe2\x82\xac", 4);  // ...and with it
+    CHECK(from_parses(full, sizeof(full)) == NULL);
+
+    // What the summary makes of hostile headers parses: escapes, C1, bytes that aren't UTF-8,
+    // a cut multi-byte character, a Date at its extremes.
+    mail_summary_t m;
+    summary_of("From: \x1b]0;x\x07 <a@b>\r\nSubject: \x1b[2J\xc2\x9b\x7f\xc3\x28\xed\xa0\x80\r\n"
+               "Date: 31 Dec 9999 23:59:59 -9959\r\n\r\n", &m);
+    CHECK(m.has_date && m.date == hi);
+    CHECK(round_trips(&m));
+    summary_of("From: =?UTF-8?B?G10wO3gHG1sySg==?=\r\nSubject: =?ISO-8859-1?Q?=85=9B?=\r\n"
+               "Date: 1 Jan 1000 00:00:00 +9959\r\n\r\n", &m);
+    CHECK(m.has_date && m.date == lo);
+    CHECK(round_trips(&m));
+    static char hdr[600];
+    size_t n = (size_t)snprintf(hdr, sizeof(hdr), "From: ");
+    for (int i = 0; i < 40; i++)
+        n += (size_t)snprintf(hdr + n, sizeof(hdr) - n, "\xe2\x82\xac");
+    snprintf(hdr + n, sizeof(hdr) - n, "\r\n\r\n");
+    summary_of(hdr, &m);
+    CHECK(round_trips(&m));
+}
+
 TEST(index_map) {
     // A .idx.new comes newest first; a UID downloaded twice keeps its later position.
     mail_index_map_t m[8] = {{50, 0}, {40, 1}, {30, 2}, {50, 3}, {10, 4}, {20, 5}, {30, 6},
@@ -300,6 +395,7 @@ int main(void) {
     RUN(index_header);
     RUN(index_sizes);
     RUN(index_records);
+    RUN(index_records_from_any_shell);
     RUN(index_map);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;

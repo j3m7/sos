@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // src/mail/index.c with any bytes as an index file (the state directory is writable from any
-// shell, #961). Checked: a header that parses writes back byte for byte; a record that parses
-// writes back as one that parses to the same record, its fields ending within their buffers;
+// shell, #961). Checked: a header that parses writes back byte for byte; so does a record (its
+// fields ending within their buffers, its text as mime_hdr_decode() writes it, its date one a
+// reader's zone offset can't overflow);
 // the merge map, built from the input, comes out sorted by UID with no UID twice, each keeping
 // its later position.
 
@@ -40,8 +41,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             abort();
         uint8_t back[MAIL_INDEX_RECORD];
         mail_index_rec_write(&r, back);
-        if (mail_index_rec_parse(back, &again) || !same_rec(&r, &again))
+        if (mail_index_rec_parse(back, &again) || !same_rec(&r, &again) ||
+            memcmp(back, data + at, MAIL_INDEX_RECORD) != 0)
             abort();
+        if (r.s.has_date && (r.s.date < -30610583940LL || r.s.date > 253402660739LL))
+            abort();
+        for (size_t i = 0; r.s.from[i]; i++)
+            if ((uint8_t)r.s.from[i] < 0x20 || r.s.from[i] == 0x7f)
+                abort();
+        for (size_t i = 0; r.s.subject[i]; i++)
+            if ((uint8_t)r.s.subject[i] < 0x20 || r.s.subject[i] == 0x7f)
+                abort();
     }
     // The map: (uid, pos) pairs from the input's 4-byte words, uid from 1 to 32 so some repeat.
     static mail_index_map_t m[512];

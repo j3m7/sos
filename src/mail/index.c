@@ -80,6 +80,50 @@ void mail_index_rec_write(const mail_index_rec_t *r, uint8_t out[MAIL_INDEX_RECO
            strnlen(r->s.subject, MAIL_SUMMARY_SUBJ - 1));
 }
 
+// The dates mail_date_parse() can give: years 1000-9999 (a 2-digit year is 19xx or 20xx, a
+// 3-digit one 1950-2899), moved by a zone of at most 99:59 either way. A reader adds its own
+// zone offset to the date, which must not overflow (#1094 review).
+#define DATE_MIN (-30610583940LL)          // 1000-01-01 00:00:00 +9959
+#define DATE_MAX 253402660739LL            // 9999-12-31 23:59:59 -9959
+
+// Text as mime_hdr_decode() leaves it (mime.h §5): valid UTF-8 with no C0 control, DEL or C1
+// control, ended by a NUL inside the field, then 0s. The file can be written from any shell, and
+// the list shows these bytes as they are.
+static bool text_ok(const uint8_t *p, size_t cap) {
+    size_t i = 0;
+    while (i < cap && p[i]) {
+        uint8_t b = p[i];
+        if (b < 0x20 || b == 0x7f)
+            return false;
+        if (b < 0x80) {
+            i++;
+            continue;
+        }
+        size_t need = b >= 0xc2 && b <= 0xdf ? 1 : b >= 0xe0 && b <= 0xef ? 2
+                    : b >= 0xf0 && b <= 0xf4 ? 3 : 0;
+        if (!need || i + need >= cap)
+            return false;                   // not a lead byte, or no room for it and the NUL
+        uint8_t lo = 0x80, hi = 0xbf;
+        if (b == 0xe0)
+            lo = 0xa0;                      // overlong
+        else if (b == 0xed)
+            hi = 0x9f;                      // surrogates
+        else if (b == 0xf0)
+            lo = 0x90;                      // overlong
+        else if (b == 0xf4)
+            hi = 0x8f;                      // past U+10FFFF
+        else if (b == 0xc2)
+            lo = 0xa0;                      // C1 controls
+        if (p[i + 1] < lo || p[i + 1] > hi)
+            return false;
+        for (size_t k = 2; k <= need; k++)
+            if (p[i + k] < 0x80 || p[i + k] > 0xbf)
+                return false;
+        i += need + 1;
+    }
+    return i < cap && zeros(p + i, cap - i);
+}
+
 const char *mail_index_rec_parse(const uint8_t in[MAIL_INDEX_RECORD], mail_index_rec_t *r) {
     memset(r, 0, sizeof(*r));
     r->uid = get32(in);
@@ -96,9 +140,11 @@ const char *mail_index_rec_parse(const uint8_t in[MAIL_INDEX_RECORD], mail_index
     if (!r->s.has_date && d)
         return "a date without its flag";
     r->s.date = (int64_t)d;
+    if (r->s.has_date && (r->s.date < DATE_MIN || r->s.date > DATE_MAX))
+        return "a date no message can have";
     const uint8_t *from = in + 16, *subj = in + 16 + MAIL_SUMMARY_FROM;
-    if (!memchr(from, 0, MAIL_SUMMARY_FROM) || !memchr(subj, 0, MAIL_SUMMARY_SUBJ))
-        return "a field without its end";
+    if (!text_ok(from, MAIL_SUMMARY_FROM) || !text_ok(subj, MAIL_SUMMARY_SUBJ))
+        return "a sender or subject that isn't text as written";
     memcpy(r->s.from, from, MAIL_SUMMARY_FROM);
     memcpy(r->s.subject, subj, MAIL_SUMMARY_SUBJ);
     return NULL;

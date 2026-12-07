@@ -83,7 +83,7 @@ Move targets are kept by index in `<state>/<account>/folders`, parsed strictly
 ## `mail_read.c`, `header.c`: reading the card (2c)
 
 `mail list` and `mail read` need no network: the folder's state, and for each message the first
-2 KB of its file, through `header.c` (a field unfolded, NULs dropped; RFC 5322 dates to UTC,
+16 KB of its file, through `header.c` (a field unfolded, NULs dropped; RFC 5322 dates to UTC,
 shown in the board's zone). `fuzz_mail_header` checks the fields stay bounded and single-line.
 
 ## `summary.c`, `index.c`: a folder's summary index (#961; pure C, host tested, fuzzed)
@@ -99,6 +99,9 @@ shown in the board's zone). `fuzz_mail_header` checks the fields stay bounded an
 - **`index.c`:** the `<folder>.idx` file of those summaries and the `.idx.new` side file sync
   appends to (the layout is in `index.h`).
   - Header and records are parsed strictly, and a size that doesn't match the count means no index.
+    Any shell can write the file, so a record parses only as the summary writes it: a date Date can
+    give, and text with no control character, valid UTF-8 and 0s after its NUL. A record that
+    parses shows exactly as the message's file would.
   - The merge's UID map is sorted, keeping the later record of a UID that came twice.
 - **Tests:** `test_mail_index` compares the scan with `mail_header_field()` at every cut of
   edge-case headers and on random ones. `fuzz_mail_summary` does the same on any bytes and any cuts.

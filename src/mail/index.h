@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A folder's summary index (#961, docs/design/email-sync.md §5b): what `mail list` shows of each
+// A folder's summary index (#961): what `mail list` shows of each
 // stored message (summary.h), kept in <state dir>/<account>/<folder>.idx beside the folder's
 // .state, so the list reads one file instead of every message's header. Pure C, host-tested and
 // fuzzed: the file lives in a directory any shell may write (fs-layout.md §7), so it is parsed
@@ -14,11 +14,12 @@
 //     magic        7   "SOSMIX\n"
 //     version      1   MAIL_INDEX_VERSION
 //     uidvalidity  4   the folder's UIDVALIDITY when these records were made (never 0)
-//     count        4   records that follow (.idx); 0 in a .idx.new, whose size decides
+//     count        4   records that follow (.idx); 0 in a .idx.new, whose size decides (its
+//                      reader refuses another count)
 //     spare       16   0
 //   records (176 bytes each; in a .idx, UIDs strictly increasing, none 0)
 //     uid          4
-//     date         8   UTC seconds, signed (with flags bit 0)
+//     date         8   UTC seconds, signed (with flags bit 0; years 1000-9999, as Date parses)
 //     flags        1   bit 0: the message has a Date that parsed; the other bits 0
 //     spare        3   0
 //     from        64   the sender, decoded (mail_summary_t.from): UTF-8, NUL-terminated, then 0s
@@ -71,9 +72,11 @@ uint32_t mail_index_new_count(uint64_t size);
 
 // A record's bytes.
 void mail_index_rec_write(const mail_index_rec_t *r, uint8_t out[MAIL_INDEX_RECORD]);
-// A record: NULL, or what's wrong (a UID of 0, flags or spare bytes not as written, a sender or
-// subject without its NUL inside the field). A record that doesn't parse is skipped: its message
-// is read from its file.
+// A record: NULL, or what's wrong: a UID of 0; flags or spare bytes not as written; a date
+// without its flag, or outside what Date can give; a sender or subject that isn't what
+// mime_hdr_decode() writes (valid UTF-8 with no control character, its NUL inside the field,
+// then 0s). So a record that parses writes back as the same bytes, and shows as the message's
+// file would. A record that doesn't parse is skipped: its message is read from its file.
 const char *mail_index_rec_parse(const uint8_t in[MAIL_INDEX_RECORD], mail_index_rec_t *r);
 
 // The merge's map of a .idx.new: (uid, position in the file) pairs, sorted by UID in place, a UID
