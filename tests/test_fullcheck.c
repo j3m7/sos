@@ -217,6 +217,51 @@ TEST(sd_pass) {
     in.encrypted = false;
     fsck_check_judge(&in, &r);
     CHECK(is("exFAT 7.5 GB: no problems, 1 pass in 0.5 s"));
+    res.dup_unchecked = 1;                  // a PASS, but said (#999)
+    fsck_check_judge(&in, &r);
+    CHECK_EQ(r.status, HEALTH_PASS);
+    CHECK(is("no problems; repeats not checked in 1 dir: sd check"));
+    res.dup_unchecked = 4000000000u;
+    fsck_check_judge(&in, &r);
+    CHECK(strlen(r.text) < HEALTH_TEXT_MAX - 1);
+}
+
+// fsck_check_alloc(): a heap that gives at most `alloc_limit` bytes, noting what was asked.
+static size_t alloc_limit, alloc_asked[8];
+static unsigned alloc_n;
+static uint8_t alloc_mem[65536];
+
+static void *limited_alloc(size_t n) {
+    if (alloc_n < 8)
+        alloc_asked[alloc_n++] = n;
+    return n <= alloc_limit ? alloc_mem : NULL;
+}
+
+// The window halves from 16 KB to 4 KB until the heap gives it; past 4 KB the check refuses,
+// naming what it needs: the fixed part (about 18 KB with the repeated-name check's 10 KB, #999)
+// and the 4 KB window.
+TEST(sd_memory_refused_after_the_window_halves) {
+    const size_t fixed = 18 * 1024 + 100, max = 16384, min = 4096;
+    char why[80];
+    size_t window = 0;
+    alloc_limit = fixed + 8192;                     // 16 KB refused, 8 KB given
+    alloc_n = 0;
+    CHECK(fsck_check_alloc(limited_alloc, fixed, max, min, &window, false, why, sizeof(why))
+          == alloc_mem);
+    CHECK_EQ(window, 8192);
+    CHECK_EQ(alloc_n, 2);
+    alloc_limit = fixed + min - 1;                  // not even the smallest window
+    alloc_n = 0;
+    CHECK(fsck_check_alloc(limited_alloc, fixed, max, min, &window, false, why, sizeof(why))
+          == NULL);
+    CHECK_EQ(alloc_n, 3);                           // 16, 8 and 4 KB asked
+    CHECK_EQ(alloc_asked[0], fixed + 16384);
+    CHECK_EQ(alloc_asked[2], fixed + 4096);
+    CHECK(!strcmp(why, "not enough memory to check the card (needs 23 KB)"));
+    alloc_n = 0;
+    CHECK(fsck_check_alloc(limited_alloc, fixed, max, min, &window, true, why, sizeof(why))
+          == NULL);
+    CHECK(!strcmp(why, "not enough memory to repair the card (needs 23 KB)"));
 }
 
 TEST(sd_warn) {
@@ -293,5 +338,6 @@ TEST(sd_stopped_and_skipped) {
 TEST_MAIN(RUN(ram_pass); RUN(ram_skip_under_reserve); RUN(ram_stack_guards); RUN(ram_warn_and_fail);
           RUN(image_pass);
           RUN(image_body_changed); RUN(image_item_changed); RUN(image_skip_and_warn);
-          RUN(hash_pieces); RUN(hash_matches); RUN(sd_pass); RUN(sd_warn); RUN(sd_fail);
+          RUN(hash_pieces); RUN(hash_matches); RUN(sd_pass);
+          RUN(sd_memory_refused_after_the_window_halves); RUN(sd_warn); RUN(sd_fail);
           RUN(sd_stopped_and_skipped);)

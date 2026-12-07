@@ -1673,6 +1673,36 @@ TEST(pipe_to_more_pages_a_commands_output) {
     CHECK(sh.history_len > 0 && strstr(sh.history, "help | more") != NULL);   // as typed
 }
 
+// `less` is `more` (#989): as a command and as a pipe stage, quoted or after `time`; an argument
+// `less` stays a word.
+TEST(less_is_more) {
+    start(&io_plain);
+    paged_calls = 0;
+    type("less docs/x\r");
+    CHECK(!strcmp(executed[n_executed - 1], "more docs/x"));
+    type("'less' docs/y\r");                   // a quoted name is still the command's
+    CHECK(!strcmp(executed[n_executed - 1], "more docs/y"));
+    type("time less docs/z\r");
+    CHECK(!strcmp(executed[n_executed - 1], "more docs/z"));
+    type("echo less\r");                       // not where a command is named
+    CHECK(!strcmp(executed[n_executed - 1], "echo less"));
+    type("lessx docs/x\r");                    // only the whole word
+    CHECK(!strcmp(executed[n_executed - 1], "lessx docs/x"));
+    type("help | less\r");                     // the pager sink
+    CHECK(!strcmp(executed[n_executed - 1], "help"));
+    CHECK_EQ(paged_calls, 1);
+    CHECK(!strcmp(paged_text, "<help>\n"));
+    type("hostname|less\r");
+    CHECK(!strcmp(executed[n_executed - 1], "hostname"));
+    CHECK_EQ(paged_calls, 2);
+    clear_out();
+    type("help | less &\r");                   // the pager, refused in the background as more is
+    CHECK(strstr(fake.out, "&: more runs only in the foreground") != NULL);
+    char why[96];                               // and in a script
+    CHECK(shell_sub_check_as(false, "less docs/x", why, sizeof(why)) != NULL);
+    CHECK(strstr(why, "more needs the screen") != NULL);
+}
+
 TEST(a_foreground_job_waits_while_its_output_is_still_going_out) {
     fake_backlog = false;
     start(&io_backlog);
@@ -3009,6 +3039,8 @@ TEST(capture_refuses_what_cant_be_watched) {
     int before = n_executed;
     CHECK_EQ(capture("cmd | more", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
     CHECK(why && strstr(why, "more") && n_executed == before);
+    CHECK_EQ(capture("cmd | less", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && strstr(why, "more") && n_executed == before);     // `less` is `more` (#989)
     // A trailing `&`: refused before anything runs (no background under watch).
     before = n_executed;
     CHECK_EQ(capture("job &", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
@@ -4438,7 +4470,7 @@ TEST(tab_completes_subcommands) {
 TEST(tab_completes_pipeline_stages_and_their_options) {
     start(&io_plain);
     type("ls | \t\t");                             // the stage names, not the commands
-    CHECK(strstr(fake.out, "grep  head  more  tail  tee   wc") != NULL);
+    CHECK(strstr(fake.out, "grep  head  less  more  tail  tee   wc") != NULL);
     CHECK(line_is("ls | "));
     start(&io_plain);
     type("cat docs/x | gr\t");                       // after a path command too
@@ -4452,6 +4484,9 @@ TEST(tab_completes_pipeline_stages_and_their_options) {
     start(&io_plain);
     type("timectl sync|m\t");                       // no space needed after the '|'
     CHECK(line_is("timectl sync|more "));
+    start(&io_plain);
+    type("ls | le\t");                              // `less`, another name for more (#989)
+    CHECK(line_is("ls | less "));
     start(&io_plain);
     type("ls | head \t");                           // a count: nothing to offer
     CHECK(line_is("ls | head "));
@@ -8208,6 +8243,7 @@ TEST_MAIN(
     RUN(printf_truncates_long_output);
     RUN(a_capture_short_of_memory_asks_the_directory_tables);
     RUN(pipe_to_more_pages_a_commands_output);
+    RUN(less_is_more);
     RUN(a_foreground_job_waits_while_its_output_is_still_going_out);
     RUN(pipe_to_more_pages_a_job_as_it_runs);
     RUN(pipe_to_more_q_cancels_the_job_quietly);

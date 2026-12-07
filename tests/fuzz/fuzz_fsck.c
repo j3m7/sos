@@ -37,7 +37,7 @@ typedef struct {
 
 static fsck_image_t image;
 static run_t runs[2];
-static uint8_t mem[16384 + 16384];
+static uint8_t mem[32768 + 16384];   // state (about 18 KB since #999) + a window
 
 // The copy-on-write disk: sectors repair wrote, over the image.
 #define OVERLAY_MAX 1024u

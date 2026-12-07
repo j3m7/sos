@@ -23,6 +23,22 @@ static void set(health_result_t *out, health_status_t status, const char *fmt, .
 
 // --- sd-check ------------------------------------------------------------------------------------
 
+void *fsck_check_alloc(void *(*alloc)(size_t n), size_t fixed, size_t max, size_t min,
+                       size_t *window, bool fix, char *why, size_t why_len) {
+    for (size_t w = max;; w /= 2) {
+        void *p = alloc(fixed + w);
+        if (p) {
+            *window = w;
+            return p;
+        }
+        if (w <= min)
+            break;
+    }
+    snprintf(why, why_len, "not enough memory to %s the card (needs %u KB)",
+             fix ? "repair" : "check", (unsigned)((fixed + min + 1023) / 1024));
+    return NULL;
+}
+
 static void lost_size(char *buf, size_t cap, uint64_t bytes) {
     if (bytes >= 10ull * 1024 * 1024)
         snprintf(buf, cap, "%llu MB", (unsigned long long)(bytes / (1024 * 1024)));
@@ -76,6 +92,11 @@ void fsck_check_judge(const fsck_check_in_t *in, health_result_t *out) {
             set(out, HEALTH_WARN, "%lu problem%s: sd check lists %s, sd check fix repairs",
                 problems, problems == 1 ? "" : "s", problems == 1 ? "it" : "them");
         }
+        return;
+    }
+    if (r->dup_unchecked) {         // a PASS still, but said (#999): sd check names them
+        set(out, HEALTH_PASS, "no problems; repeats not checked in %lu dir%s: sd check",
+            (unsigned long)r->dup_unchecked, r->dup_unchecked == 1 ? "" : "s");
         return;
     }
     uint64_t tenths = r->volume_sectors * 10 / (2 * 1024 * 1024);          // GB, one decimal

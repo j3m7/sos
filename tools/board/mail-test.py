@@ -450,6 +450,73 @@ def mem_numbers(text):
     return out
 
 
+STATE_DIR = MAILROOT + "/_state/" + ACCOUNT    # CARD_MAIL_STATE/<account>
+IDX_LINE = re.compile(r"^ *(\d+)  (.+?)  (\S+\.idx(?:\.new)?)\s*$", re.M)
+
+
+def index_files(ch, run):
+    """The summary index files (#961) in the account's state directory: name -> (size, date)."""
+    out = cmd(ch, run, f"ls {STATE_DIR}")
+    return {m.group(3): (int(m.group(1)), m.group(2).strip()) for m in IDX_LINE.finditer(out)}
+
+
+def index_steps(ch, run):
+    """--index (#961, with --sync): the folders' summary index after the sync, and what a sync
+    with nothing new costs (timed on any image: on one from before #961 there is no index, and
+    only the time is noted). With an index: each .idx is whole records and INBOX's has one per
+    file in cur/; a nothing-new sync in a later minute leaves every .idx as it was (same size
+    and date: not rewritten); INBOX.idx removed is backfilled by the next sync."""
+    print("== index (#961)")
+    idx = index_files(ch, run)
+    if not idx:
+        run.note("no index files: an image from before #961; only the nothing-new sync is timed")
+    else:
+        run.check("no .idx.new left after a complete sync",
+                  not any(n.endswith(".new") for n in idx), ", ".join(sorted(idx)))
+        run.check("each .idx is a header and whole 176-byte records",
+                  all(s >= 32 and (s - 32) % 176 == 0 for s, _ in idx.values()),
+                  ", ".join(f"{n} {s}" for n, (s, _) in sorted(idx.items())))
+        out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/cur", timeout=60)
+        m = re.search(r"^(\d+) files,", out, re.M)
+        files = int(m.group(1)) if m else -1
+        size = idx.get("INBOX.idx", (0, ""))[0]
+        run.check("INBOX.idx has a record per message in cur/", size == 32 + 176 * files,
+                  f"{size} bytes, {files} files")
+    # A minute boundary first: the dates `ls` shows are to the minute, and a rewrite must change
+    # INBOX.idx's.
+    time.sleep(62 - time.localtime().tm_sec)
+    t0 = time.monotonic()
+    out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=300)
+    took = time.monotonic() - t0
+    run.check("a nothing-new sync (all folders)", re.search(r"^INBOX: 0 new", out, re.M)
+              is not None, f"{took:.1f} s")
+    run.note(f"nothing-new sync of all folders: {took:.1f} s")
+    log = cmd(ch, run, f'dmesg | grep "mail: sync {ACCOUNT}"', timeout=30)
+    for line in log.splitlines()[-12:]:
+        if f"mail: sync {ACCOUNT}" in line:
+            run.note(line.strip())
+    mem = mem_numbers(cmd(ch, run, "mem"))
+    run.note(f"mem after: in use {mem.get('in_use')}, top {mem.get('top')}, mail {mem.get('mail')}")
+    if not idx:
+        return
+    again = index_files(ch, run)
+    run.check("a nothing-new sync leaves every .idx as it was", again == idx,
+              "; ".join(f"{n} {v}" for n, v in sorted(again.items())))
+    cmd(ch, run, f"rm {STATE_DIR}/INBOX.idx")
+    t0 = time.monotonic()
+    out = cmd(ch, run, f"mail sync {ACCOUNT} INBOX", timeout=300)
+    took = time.monotonic() - t0
+    log = cmd(ch, run, f'dmesg | grep "mail: sync {ACCOUNT} INBOX"', timeout=30)
+    last = [l for l in log.splitlines() if f"mail: sync {ACCOUNT} INBOX" in l][-1:]
+    want = (idx["INBOX.idx"][0] - 32) // 176
+    m = re.search(r"index (\d+) \((\d+) made, (\d+) backfilled\)", last[0] if last else "")
+    run.check("INBOX.idx removed: the next sync backfills it",
+              m is not None and int(m.group(1)) == want and int(m.group(3)) == min(want, 100),
+              f"{took:.1f} s; {last[0].strip() if last else 'no log line'}")
+    run.check("INBOX.idx back at its size", index_files(ch, run).get("INBOX.idx", (0,))[0] ==
+              idx["INBOX.idx"][0])
+
+
 def refetch_steps(ch, run):
     """#531: a message's file removed from cur/ (as an rm over SSH would) comes back with the
     next mail sync. The account's own mail only; the file is the sync's to rewrite."""
@@ -764,6 +831,8 @@ def sync_steps(ch, run, a, cfg):
     run.check("mail read: no such message", "no message 99999" in out)
     if a.refetch:
         refetch_steps(ch, run)
+    if a.index:
+        index_steps(ch, run)
     if a.changes:
         changes_steps(ch, run, a, cfg)
         out = cmd(ch, run, f"mail delete {ACCOUNT} 99999")
@@ -1273,6 +1342,9 @@ def main():
     ap.add_argument("--refetch", action="store_true",
                     help="with --sync: rm one message file in cur/, then mail sync brings it "
                          "back (#531)")
+    ap.add_argument("--index", action="store_true",
+                    help="with --sync: the summary index (#961): its files, a timed nothing-new "
+                         "sync that must leave them alone, and a removed INBOX.idx backfilled")
     ap.add_argument("--heap", action="store_true",
                     help="F030: the heap while mail list/read/reply run with 3 SSH sessions and a "
                          "fetch going (read-only; mail reply's draft is removed)")

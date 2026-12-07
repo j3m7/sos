@@ -25,7 +25,26 @@ else()
         "pico2_w and pimoroni_pico_plus2_w_rp2350 (cmake/board.cmake, "
         "docs/design/board-plus2w.md §3.1)")
 endif()
-message(STATUS "SOS board: ${SOS_BOARD_NAME} (PICO_BOARD=${PICO_BOARD}, family ${SOS_BOARD_FAMILY})")
+# The carrier board under it (docs/design/build-targets.md §3): `adalogger` (the Adafruit
+# Adalogger FeatherWing: SD card and PCF8523 RTC) or `none` (a bare board). The carrier decides
+# whether there is a card and an RTC, and so the pins SOS reserves; the C code sees
+# SOS_CARRIER_ADALOGGER and SOS_HAVE_FILES defined to 0 or 1 on every source. Every board takes
+# either carrier.
+set(SOS_CARRIER adalogger CACHE STRING "The carrier board: adalogger or none")
+set_property(CACHE SOS_CARRIER PROPERTY STRINGS adalogger none)
+if (SOS_CARRIER STREQUAL "adalogger")
+    set(SOS_CARRIER_NAME "Adalogger")
+elseif (SOS_CARRIER STREQUAL "none")
+    set(SOS_CARRIER_NAME "no carrier")
+else()
+    message(FATAL_ERROR "SOS_CARRIER=${SOS_CARRIER}: SOS doesn't support this carrier. It builds "
+        "for adalogger and none (cmake/board.cmake, docs/design/build-targets.md §3)")
+endif()
+# The card code follows the carrier from build-targets phase 5b on; until then every target
+# builds it (a bare board finds no card).
+set(SOS_HAVE_FILES 1)
+message(STATUS "SOS board: ${SOS_BOARD_NAME} (PICO_BOARD=${PICO_BOARD}, "
+    "family ${SOS_BOARD_FAMILY}), carrier ${SOS_CARRIER}")
 
 # sos_board_apply(<target>): the board's definitions on every source of the target.
 function(sos_board_apply target)
@@ -35,4 +54,11 @@ function(sos_board_apply target)
         target_compile_definitions(${target} PRIVATE SOS_BOARD_PLUS2=0)
     endif()
     target_compile_definitions(${target} PRIVATE "SOS_BOARD_NAME=\"${SOS_BOARD_NAME}\"")
+    if (SOS_CARRIER STREQUAL "adalogger")
+        target_compile_definitions(${target} PRIVATE SOS_CARRIER_ADALOGGER=1)
+    else()
+        target_compile_definitions(${target} PRIVATE SOS_CARRIER_ADALOGGER=0)
+    endif()
+    target_compile_definitions(${target} PRIVATE SOS_HAVE_FILES=${SOS_HAVE_FILES}
+        "SOS_CARRIER_NAME=\"${SOS_CARRIER_NAME}\"")
 endfunction()

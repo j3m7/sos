@@ -25,7 +25,7 @@
 
 #define PINS_UART_TX 0          // the UART console (stdio)
 #define PINS_UART_RX 1
-#define PINS_RTC_SDA 4          // the Adalogger's PCF8523 on I2C0
+#define PINS_RTC_SDA 4          // the Adalogger's PCF8523 on I2C0 (reserved with that carrier)
 #define PINS_RTC_SCL 5
 #define PINS_SD_MISO 16         // the SD card on SPI0
 #define PINS_SD_CS   17
@@ -38,6 +38,9 @@
 
 #ifndef SOS_BOARD_PLUS2
 #error "core/pins.h: SOS_BOARD_PLUS2 isn't defined (cmake/board.cmake; host builds define 0)"
+#endif
+#if !defined(SOS_CARRIER_ADALOGGER) || !defined(SOS_HAVE_FILES)
+#error "core/pins.h: the carrier isn't defined (cmake/board.cmake; host builds define the Adalogger's)"
 #endif
 
 // The Pimoroni Pico Plus 2 W's own pins, off the header (its schematic; board-plus2w.md §1.3).

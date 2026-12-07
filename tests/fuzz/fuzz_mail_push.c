@@ -29,8 +29,8 @@
 //   and backslashes, up to 40 messages moved at once);
 // - COPY only on a server without MOVE, and once per message in a sync (a later sync may copy
 //   again after a refused or cut STORE \Deleted: accepted, email-sync.md §6a);
-// - nothing outside the folder's Maildir, its state and the targets file is on the card, and
-//   the staging area is empty again.
+// - nothing outside the folder's Maildir, its state, its index and the targets file is on the
+//   card, and the staging area is empty again.
 //
 // FMS_DEBUG=1 prints each sync, change and lie.
 
@@ -138,8 +138,9 @@ static void check_tree(const char *dir, unsigned depth) {
         } else if (under(p, "/var/tmp")) {
             FAIL("a staged write left behind");
         } else if (!under(p, MAILDIR "/cur") && !under(p, MAILDIR "/tmp") && strcmp(p, STATE) &&
-                   strcmp(p, TARGETS)) {
-            FAIL("a file outside the folder, its state and the targets file");
+                   strcmp(p, TARGETS) && strcmp(p, STATEDIR "/INBOX.idx") &&
+                   strcmp(p, STATEDIR "/INBOX.idx.new")) {
+            FAIL("a file outside the folder, its state, its index and the targets file");
         }
     }
     f_closedir(&d);

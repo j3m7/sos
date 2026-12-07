@@ -45,6 +45,42 @@
       "cacheVariables": {
         "PICO_BOARD": "pimoroni_pico_plus2_w_rp2350"
       }
+    },
+    {
+      "name": "pico2w-none",
+      "displayName": "Pico 2 W, no carrier (Debug)",
+      "inherits": "debug",
+      "binaryDir": "${sourceDir}/build-pico2w-none",
+      "cacheVariables": {
+        "SOS_CARRIER": "none"
+      }
+    },
+    {
+      "name": "pico2w-none-release",
+      "displayName": "Pico 2 W, no carrier (Release)",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build-pico2w-none-release",
+      "cacheVariables": {
+        "SOS_CARRIER": "none"
+      }
+    },
+    {
+      "name": "plus2w-none",
+      "displayName": "Pimoroni Pico Plus 2 W, no carrier (Debug)",
+      "inherits": "plus2w",
+      "binaryDir": "${sourceDir}/build-plus2w-none",
+      "cacheVariables": {
+        "SOS_CARRIER": "none"
+      }
+    },
+    {
+      "name": "plus2w-none-release",
+      "displayName": "Pimoroni Pico Plus 2 W, no carrier (Release)",
+      "inherits": "plus2w-release",
+      "binaryDir": "${sourceDir}/build-plus2w-none-release",
+      "cacheVariables": {
+        "SOS_CARRIER": "none"
+      }
     }
   ],
   "buildPresets": [
@@ -67,6 +103,22 @@
     {
       "name": "plus2w-release",
       "configurePreset": "plus2w-release"
+    },
+    {
+      "name": "pico2w-none",
+      "configurePreset": "pico2w-none"
+    },
+    {
+      "name": "pico2w-none-release",
+      "configurePreset": "pico2w-none-release"
+    },
+    {
+      "name": "plus2w-none",
+      "configurePreset": "plus2w-none"
+    },
+    {
+      "name": "plus2w-none-release",
+      "configurePreset": "plus2w-none-release"
     }
   ]
 }
