@@ -1588,11 +1588,22 @@ TEST(the_backfill_completes_the_index) {
     CHECK(index_is_complete(-1));
     // A lost state: the files are adopted, and the backfill makes their records.
     backfill = 0;
+    // An empty file gets no record: `mail list` shows it as not on the card, as before.
+    CHECK(f_unlink(IDX) == FR_OK);
+    CHECK(load());
+    char name[MAIL_FILE_NAME_MAX + 1], p[160];
+    mail_maildir_name(loaded.r[2].uid, loaded.uidvalidity, loaded.r[2].name_flags, name,
+                      sizeof(name));
+    snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
+    put_file(p, "", 0);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 6);
+    CHECK(index_is_complete(6));
     CHECK(f_unlink(STATE) == FR_OK && f_unlink(IDX) == FR_OK);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->adopted, 7);
-    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 7);
-    CHECK(index_is_complete(7));
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 6);
+    CHECK(index_is_complete(6));
 }
 
 // What any shell may leave: an index that isn't this folder's, isn't sorted, has bad records or
