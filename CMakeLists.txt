@@ -333,7 +333,6 @@ set(SOS_SOURCES
     src/core/nounwind.c
     src/core/heap.c
     src/core/heaptag.c
-    src/core/repo_url.c
     src/core/version_text.c
     src/core/cryptoheap.c
     src/core/glitchdet.c
@@ -380,8 +379,6 @@ set(SOS_SOURCES
     src/shell/fileform.c
     src/shell/pipe.c
     src/shell/words.c
-    src/shell/glob.c
-    src/shell/globexp.c
     src/shell/cmdcheck.c
     src/shell/complete.c
     src/shell/console_hold.c
@@ -396,12 +393,10 @@ set(SOS_SOURCES
     src/time/rtc.c
     src/time/timeconv.c
     src/time/timetrust.c
-    src/time/utc_libc.c
     src/time/timesync.c
     src/time/time_cmd.c
     src/time/tzrule.c
     src/time/tzshow.c
-    src/time/tzbundle.c
     src/time/tzzone.c
     src/net/wifi.c
     src/net/wifi_cmd.c
@@ -418,9 +413,6 @@ set(SOS_SOURCES
     src/tls/tls_cmd.c
     src/tls/tls_admit.c
     src/tls/tls_roots.c
-    src/tls/certbundle.c
-    src/tls/certchain.c
-    src/tls/certcheck.c
     src/tls/trust.c
     src/net/fetch.c
     src/net/fetchline.c
@@ -442,7 +434,6 @@ set(SOS_SOURCES
     src/edit/view.c
     src/edit/watch.c
     src/edit/watch_frame.c
-    src/edit/editor.c
 )
 # FILES (the card, from the carrier: cmake/board.cmake): the card, its file system and what
 # needs files, added when the target has one.
@@ -498,6 +489,17 @@ set(SOS_SOURCES_FILES
     src/files/tar_create.c
     src/files/tar_parse.c
     src/files/tar_write.c
+    # Used only by the card code above (man install, glob, the zone and root bundles, the
+    # editor); utc_libc.c is the SD library's and SFTP's localtime_r/mktime (the wraps below).
+    src/core/repo_url.c
+    src/shell/glob.c
+    src/shell/globexp.c
+    src/time/utc_libc.c
+    src/time/tzbundle.c
+    src/tls/certbundle.c
+    src/tls/certchain.c
+    src/tls/certcheck.c
+    src/edit/editor.c
 )
 # Each option's own files (cmake/features.cmake), added when it is on.
 set(SOS_SOURCES_LUA
@@ -721,8 +723,11 @@ target_compile_definitions(sos PRIVATE
 )
 pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
 # The board keeps UTC: localtime_r() and mktime() go to src/time/utc_libc.c, so the C library's
-# time zone code and the scanf it parses TZ with stay out of the image (about 10 KB).
-target_link_options(sos PRIVATE -Wl,--wrap=localtime_r -Wl,--wrap=mktime)
+# time zone code and the scanf it parses TZ with stay out of the image (about 10 KB). Their only
+# callers are the SD library and SFTP: with no card, nothing calls them.
+if (SOS_HAVE_FILES)
+    target_link_options(sos PRIVATE -Wl,--wrap=localtime_r -Wl,--wrap=mktime)
+endif()
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
@@ -901,9 +906,14 @@ endif()
 # Off by default; not for a board in use.
 option(SOS_TEST_COMMANDS "Add console commands for testing (mem hold, mem release, sd fault)" OFF)
 if (SOS_TEST_COMMANDS)
-    target_sources(sos PRIVATE src/core/memhold.c src/files/sdfault.c)
-    set_source_files_properties(src/core/memhold.c src/files/sdfault.c
-        PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+    target_sources(sos PRIVATE src/core/memhold.c)
+    set_source_files_properties(src/core/memhold.c PROPERTIES COMPILE_OPTIONS
+        "${SOS_FIRMWARE_WARNINGS}")
+    if (SOS_HAVE_FILES)         # `sd fault`
+        target_sources(sos PRIVATE src/files/sdfault.c)
+        set_source_files_properties(src/files/sdfault.c PROPERTIES COMPILE_OPTIONS
+            "${SOS_FIRMWARE_WARNINGS}")
+    endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
