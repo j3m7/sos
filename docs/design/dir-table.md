@@ -278,6 +278,9 @@ Two rules hold for every hook:
 | 8 | `LEAVE_FF` (:245), plus a per-call "wrote" flag set where FatFs changes metadata (§5.4) | An error that can follow a change drops all tables (§5.4) |
 | 9 | `dir_sdi()`, before it follows the chain; `dir_next()`, after a stretch's `dir_clear()` | Jump to a cluster from the table's cluster map; extend the map by the new cluster (§4.7) |
 
+Hook 9's jump also serves `ffx_dir_seek()` (`fatfs-dir-seek.patch`, #1036), which is `dir_sdi()`
+behind a public call: Lua listings reopen a directory at their place with it.
+
 ### 4.1 Which table
 
 `dp->obj.sclust` is the directory's start cluster (0 for the root, which never gets a table).

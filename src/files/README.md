@@ -166,6 +166,10 @@ scanning the directory ([design](../../docs/design/dir-table.md)). **On by defau
   `LEAVE_FF`). With `SOS_DIRTABLE_VERIFY` (Debug images and host tests) every table answer, hint
   and cluster jump is repeated with a scan; a difference logs "dirtable self-check: ..." (error),
   drops every table and uses the scan's answer.
+- **`patches/fatfs-dir-seek.patch`** (#1036, always built): `ffx_dir_seek()` (`ffx.h`), a seek
+  in an open directory by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings
+  that open a directory again go to their place with it (`src/lua/lua_held.c`); `dir_sdi()`
+  walks the chain to it, or jumps by the table's map.
 - **`dirtable_board.c`**: SOS's side. Memory comes from `HEAP_DIRTABLE` (`mem` lists it) through
   `heap_alloc_reserved`, and only while the largest free block keeps the reserve + 16 KB.
   `crypt_off()` drops every table (unmount, card lost, format); `sdcard_poll()` runs the pressure

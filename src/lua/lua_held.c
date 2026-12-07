@@ -7,6 +7,7 @@
 
 #include <string.h>
 
+#include "files/ffx.h"
 #include "files/holds.h"
 
 // The handle is open: hold the files layer until it closes (#849).
@@ -212,6 +213,24 @@ static uint32_t entry_place(const DIR *d) {
     return d->blk_ofs;
 }
 
+// A directory just opened again, moved to the start of the last entry set handed out (the place
+// is that set's offset + 1), so the skip loop after it reads one set or a few, not every set
+// before the place (#1036). ffx_dir_seek() gets there by the cluster chain (the directory
+// table's map when there is one), not by reading the entries. The set found there may be gone
+// (freed, or overlapped by a newer set that starts earlier: dir_read() then skips its secondary
+// entries to the next 0x85), which the skip loop's `at >= resume` already handles. FR_INT_ERR:
+// the directory is now shorter than the place (one removed and made again with the same first
+// cluster, which the identity check misses): rewind and read up to the place as before, so
+// such a directory lists as it always did.
+static FRESULT seek_place(lua_held_t *h, uint32_t resume) {
+    FRESULT fr = ffx_dir_seek(&h->d, (resume - 1) & ~(uint32_t)31);
+    if (fr == FR_INT_ERR) {
+        h->seek_fallbacks++;
+        fr = f_rewinddir(&h->d);
+    }
+    return fr;
+}
+
 // lua_held_list(); `retried`: this is the one retry by place after a kept directory failed, so
 // any error now is raised.
 static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
@@ -257,6 +276,13 @@ static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint
             return LUA_HELD_FILE_CHANGED;
         }
         h->pos = *resume;
+        if (*resume) {
+            fr = seek_place(h, *resume);
+            if (fr != FR_OK) {
+                lua_held_release(h);
+                return fr;
+            }
+        }
         // Skip what was handed out: every entry at or before the place (resume - 1). The first
         // after it is the next one; an entry made since in a slot before the place is missed,
         // as a listing that reopens a directory would miss it anyway.
