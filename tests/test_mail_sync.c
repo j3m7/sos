@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "files/sdcard.h"
+#include "files/stage.h"
 #include "fsck_disk.h"
 #include "mail_fake_server.h"
 #include "mail/index.h"
@@ -34,6 +35,9 @@ static uint32_t size_cap, bytes_cap;
 static unsigned backfill;                               // opts.backfill (0: the default)
 static int stop_at_step = -1;                           // mail_sync_stop() after that step
 static int last_steps;                                  // steps the last sync took
+static int save_now_at_step = -1;   // Ctrl-C as mail_cmd does it: mail_sync_save_now() then end
+static int gen_at_step = -1;        // the card's generation moves after that step
+static bool saved_now;              // what mail_sync_save_now() said
 static uint64_t fake_us;
 static uint64_t tick_clock(void) {
     return fake_us += 1000;                             // a millisecond a reading
@@ -115,6 +119,13 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
         if (i == stop_at_step)
             mail_sync_stop(y);
         last_steps = i + 1;
+        if (i == gen_at_step)
+            gen_now++;
+        if (i == save_now_at_step && r == MAIL_SYNC_RUNNING) {
+            saved_now = mail_sync_save_now(y);
+            r = MAIL_SYNC_DONE;
+            break;
+        }
         // F029 (#516): the link drops right after the step that saved message `cut_at_saved`
         // (finish_part(), alone in its step), before the session is stepped again.
         if (cut_at_saved && mail_sync_stats(y)->downloaded == cut_at_saved &&
@@ -187,7 +198,7 @@ static void fresh_card(void) {
     cap = 500;
     size_cap = bytes_cap = 0;
     backfill = 0;
-    stop_at_step = -1;
+    stop_at_step = save_now_at_step = gen_at_step = -1;
 }
 
 TEST(a_first_sync_and_the_next) {
@@ -1452,11 +1463,36 @@ static bool summary_of_file(const mail_rec_t *r, mail_summary_t *out) {
     return true;
 }
 
+// Power-cut checks: a record is compared with its file only while the file is still the server's
+// message. A cut after a download's rename but before its data reached the card leaves the file
+// damaged (exFAT keeps no journal, #357): the index then has the message's true summary, which
+// the file no longer gives.
+static bool skip_damaged;
+
+static bool file_is_message(const mail_rec_t *m) {
+    static char buf[FAKE_IMAP_TEXT_MAX + 1];
+    char name[MAIL_FILE_NAME_MAX + 1], p[160];
+    mail_maildir_name(m->uid, loaded.uidvalidity, m->name_flags, name, sizeof(name));
+    snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
+    FIL f;
+    UINT got = 0;
+    if (f_open(&f, p, FA_READ) != FR_OK)
+        return false;
+    f_read(&f, buf, sizeof(buf) - 1, &got);
+    f_close(&f);
+    for (unsigned i = 0; i < srv.n; i++)
+        if (srv.msgs[i].uid == m->uid)
+            return got == strlen(srv.msgs[i].text) && !memcmp(buf, srv.msgs[i].text, got);
+    return false;
+}
+
 // The .idx has `want` records (all the STORED ones: -1; any number: -2, a .idx.new allowed),
 // each of a STORED record, in UID order, each what the message's file gives; no .idx.new is left.
 static bool index_check(int want) {
     static uint8_t buf[MAIL_INDEX_HEADER + MAIL_INDEX_RECORD * MAIL_STATE_MAX];
-    if (!load() || (want != -2 && exists(IDX_NEW)))
+    if (!load())
+        return want == -2;                  // no state (a cut before the first): nothing listed
+    if (want != -2 && exists(IDX_NEW))
         return false;
     uint32_t stored = 0;
     for (uint32_t i = 0; i < loaded.n; i++)
@@ -1480,6 +1516,8 @@ static bool index_check(int want) {
             return false;
         last = r.uid;
         const mail_rec_t *m = mail_fstate_find(&loaded, r.uid);
+        if (skip_damaged && m && (m->state & MAIL_REC_STORED) && !file_is_message(m))
+            continue;
         if (!m || !(m->state & MAIL_REC_STORED) || !summary_of_file(m, &s) ||
             s.has_date != r.s.has_date || s.date != r.s.date || strcmp(s.from, r.s.from) ||
             strcmp(s.subject, r.s.subject))
@@ -1768,6 +1806,143 @@ TEST(the_time_limit_holds_the_backfill) {
     CHECK_EQ(mail_sync_stats(y)->index_backfilled, 5);
 }
 
+// --- the index through power cuts and the real Ctrl-C (#1098 review) -----------------------------
+
+// A scenario on a fresh card, ready for the sync under test.
+static void ix_setup_plain(void) {
+    fresh_card();
+    add_n(1, 23);
+}
+
+// Backfill and merge: a .idx with the oldest 4 of 15, and 3 new messages.
+static void ix_setup_backfill(void) {
+    static uint8_t keep[MAIL_INDEX_HEADER + 15 * MAIL_INDEX_RECORD];
+    fresh_card();
+    add_n(1, 15);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    FIL f;
+    UINT got = 0;
+    CHECK(f_open(&f, IDX, FA_READ) == FR_OK);
+    f_read(&f, keep, sizeof(keep), &got);
+    f_close(&f);
+    uint8_t h[MAIL_INDEX_HEADER];
+    mail_index_header_write(h, srv.uidvalidity, 4);
+    memcpy(keep, h, sizeof(h));
+    put_file(IDX, keep, MAIL_INDEX_HEADER + 4 * MAIL_INDEX_RECORD);
+    add_n(16, 3);
+}
+
+// The reviewer's find: a lost state, a new UIDVALIDITY, and an old .idx.new left with records
+// of UIDs the server now gives to other messages.
+static void ix_setup_stale_new(void) {
+    static uint8_t b[MAIL_INDEX_HEADER + 12 * MAIL_INDEX_RECORD];
+    fresh_card();
+    add_n(1, 12);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    FIL f;
+    UINT got = 0;
+    CHECK(f_open(&f, IDX, FA_READ) == FR_OK);
+    f_read(&f, b, sizeof(b), &got);
+    f_close(&f);
+    uint8_t h[MAIL_INDEX_HEADER];
+    mail_index_header_write(h, srv.uidvalidity, 0);  // the old one's, count 0: a .idx.new
+    memcpy(b, h, sizeof(h));
+    put_file(IDX_NEW, b, got);
+    CHECK(f_unlink(IDX) == FR_OK && f_unlink(STATE) == FR_OK);
+    srv.uidvalidity = 3000;
+    srv.n = 0;
+    char subj[32];
+    for (uint32_t u = 1; u <= 3; u++) {
+        snprintf(subj, sizeof(subj), "other%u", (unsigned)u);
+        add(u, 0, subj);
+    }
+}
+
+// A power cut after every write of the sync: after the cut (mounted again, the staging swept)
+// whatever index is there is right, and the next sync leaves it right and complete. Only the
+// index is checked: an early cut can break the directory tree with or without it (exFAT has no
+// journal, #357), which isn't this test's.
+static void ix_power_cuts(void (*setup)(void), const char *name) {
+    setup();
+    fsck_disk_writes = 0;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    uint32_t total = fsck_disk_writes;
+    CHECK(total > 20);
+    unsigned wrong = 0, wrong_next = 0;
+    skip_damaged = true;
+    for (uint32_t k = 0; k <= total; k++) {
+        setup();
+        fsck_disk_writes = 0;
+        fsck_disk_cut_after = k;
+        sync_once(false);
+        fsck_disk_cut_after = -1;
+        fsck_disk_unmount();
+        CHECK(fsck_disk_mount(disk));
+        stage_sweep(NULL, NULL);
+        if (!index_check(-2) && wrong++ < 3)
+            printf("  %s: cut after write %u: the index is wrong\n", name, (unsigned)k);
+        // The next sync: the index right again, and complete when that sync is (one the cut's
+        // damage fails leaves .idx.new for later, rightly).
+        bool done = sync_once(false) == MAIL_SYNC_DONE && !mail_sync_stats(y)->stopped;
+        if (!index_check(done ? -1 : -2) && wrong_next++ < 3)
+            printf("  %s: cut after write %u: wrong after the next sync\n", name, (unsigned)k);
+    }
+    skip_damaged = false;
+    CHECK_EQ(wrong, 0u);
+    CHECK_EQ(wrong_next, 0u);
+}
+
+TEST(the_index_through_power_cuts) {
+    ix_power_cuts(ix_setup_plain, "first sync");
+    ix_power_cuts(ix_setup_backfill, "backfill and merge");
+    ix_power_cuts(ix_setup_stale_new, "an old .idx.new");
+}
+
+// Ctrl-C as mail_cmd.c does it (mail_sync_save_now(), then mail_sync_end()) at every step: the
+// index is always right, and the next sync completes it. Inside the index pass the state is
+// already saved, so it says so.
+TEST(the_index_after_save_now_anywhere) {
+    void (*const setups[])(void) = {ix_setup_plain, ix_setup_backfill};
+    for (size_t s = 0; s < 2; s++) {
+        setups[s]();
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        int steps = last_steps;
+        for (int i = 0; i < steps; i++) {
+            setups[s]();
+            save_now_at_step = i;
+            sync_once(false);
+            save_now_at_step = -1;
+            CHECK(index_check(-2));
+            CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+            CHECK(index_is_complete(-1));
+        }
+    }
+}
+
+// The card changes during the index pass: the folder is done (its state is saved), its index
+// left as it was; before the pass, the sync fails as before.
+TEST(a_card_change_in_the_index_pass) {
+    ix_setup_backfill();
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    int steps = last_steps;
+    unsigned cut = 0;
+    for (int i = 0; i < steps; i++) {
+        ix_setup_backfill();
+        with_gen = true;
+        gen_begun = gen_now;
+        gen_at_step = i;
+        mail_sync_result_t r = sync_once(false);
+        gen_at_step = -1;
+        with_gen = false;
+        if (mail_sync_stats(y)->index_cut) {
+            cut++;
+            CHECK_EQ(r, MAIL_SYNC_DONE);
+        }
+        CHECK(index_check(-2));
+    }
+    CHECK(cut > 5);
+}
+
 int main(void) {
     RUN(a_first_sync_and_the_next);
     RUN(the_cap_keeps_the_newest);
@@ -1822,6 +1997,9 @@ int main(void) {
     RUN(a_new_uidvalidity_drops_the_index);
     RUN(the_index_after_a_stop_anywhere);
     RUN(the_index_after_a_dropped_link);
+    RUN(the_index_through_power_cuts);
+    RUN(the_index_after_save_now_anywhere);
+    RUN(a_card_change_in_the_index_pass);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;

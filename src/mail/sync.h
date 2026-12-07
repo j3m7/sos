@@ -160,6 +160,7 @@ typedef struct {
     // (written again or found complete; 0 when the pass didn't run); the pass's time.
     uint32_t index_made, index_backfilled, index_records;
     uint64_t index_us;
+    bool index_cut;                 // the card changed during the index pass: left as it was
     const char *stop_why;           // why it stopped early (NULL if it finished)
 } mail_sync_stats_t;
 

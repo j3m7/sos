@@ -58,8 +58,8 @@ state save. After the last save of a sync that wasn't stopped, the index pass:
 - merges both files into a new `.idx` through `stage.h`, in UID order, then removes `.idx.new`.
   When nothing changed, `.idx` is left as it is.
 
-The scan adds about 620 bytes to the sync; the rest reuses the state's and the download's
-buffers, free by then. Nothing about the index can fail a sync: a step that can't be done leaves it
+The sync's allocation grows by 728 bytes on the board (measured: 624 of them are the scan's
+state); the rest reuses the state's and the download's buffers, free by then. Nothing about the index can fail a sync: a step that can't be done leaves it
 as it was. `test_mail_sync` checks the index against the files after downloads, backfills, hostile
 index files, a new UIDVALIDITY, a dropped link, and a Ctrl-C at every step.
 
