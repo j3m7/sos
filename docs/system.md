@@ -137,8 +137,9 @@ the results with `sos.health()`. See `man health` and the design,
 
 `load` shows how busy the two cores are and how long the main loop's passes take
 ([man page](../man/load.txt)); `uptime` repeats the cores' line. Core 0 runs everything but Lua
-as a loop of passes that each end in a 5 ms sleep, so its load is the share of wall time outside
-that sleep, kept as exponentially weighted averages over 1, 5 and 15 minutes (updated once a
+as a loop of passes that each end in a 5 ms sleep (but not after a pass in which a job that works
+through items, such as `rm -r`, `tar` or `mail list`, had its next one ready: #1079), so its load
+is the share of wall time outside that sleep, kept as exponentially weighted averages over 1, 5 and 15 minutes (updated once a
 second, integer arithmetic). Core 1 runs Lua and is sampled once per pass: busy while a script
 runs and isn't waiting for core 0, output, a prompt line, `sos.sleep` or a timer. Interrupt time
 (the Wi-Fi driver, lwIP, USB) counts as idle when it lands in the sleep and as busy when it lands

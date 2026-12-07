@@ -294,8 +294,18 @@ static __attribute__((noinline)) void list_line(shell_t *sh, const list_job_t *j
     shell_printf(sh, "\n");
 }
 
+// One list line's bytes at most: number, flags and date (TZRULE_ABBR_MAX), the sender cut at 20
+// bytes and the subject at 60 (termtext_filter() adds at most 3 to each), the padding, the
+// header-only mark: under 200.
+#define LIST_LINE_MAX 256
+
 static bool list_step(shell_t *sh, void *arg, bool cancel) {
     list_job_t *j = arg;
+    // A line at most: waits while there's no room for one (a slow client, a full ring into the
+    // next command, a background job's held output), so nothing is cut or pushed out, and a
+    // step that waits never hurries the main loop (#1079).
+    if (!cancel && shell_write_space(sh) < LIST_LINE_MAX)
+        return true;
     while (!cancel && j->i > 0 && !(j->st.r[j->i - 1].state & MAIL_REC_STORED))
         j->i--;                             // deleted or moved here: not listed
     if (cancel || j->i == 0) {
@@ -310,6 +320,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
         num += (j->st.r[i].state & MAIL_REC_STORED) != 0;
     size_t got = read_head(j, r);
     list_line(sh, j, r, num, got);
+    shell_hurry(sh);                        // the next message is ready: no sleep (#1079)
     return true;
 }
 

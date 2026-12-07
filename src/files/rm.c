@@ -200,6 +200,7 @@ static bool tree_step(shell_t *sh, rmr_job_t *j) {
             return false;
         }
     }
+    shell_hurry(sh);                        // the walk goes on: no sleep (#1079)
     return true;
 }
 
@@ -324,14 +325,20 @@ static bool rm_step(shell_t *sh, void *arg, bool cancel) {
             return true;                    // wait for the client to read
         rm_path(sh, j, j->names[j->next++]);
     }
-    if (j->tree && k > 1)
+    if (j->tree && k > 1) {
+        shell_hurry(sh);                    // the tree starts next step: no sleep (#1079)
         return true;                        // paths took this step: the tree starts next one
+    }
     if (j->tree) {                          // the tree: a step's work, from its first step
         if (tree_step(sh, j->tree))
             return true;
         j->tree = NULL;
     }
-    return j->next < j->n || rm_end(j);
+    if (j->next < j->n) {
+        shell_hurry(sh);                    // more paths ready: no sleep (#1079)
+        return true;
+    }
+    return rm_end(j);
 }
 
 static void run_rm(shell_t *sh, int argc, char **argv) {

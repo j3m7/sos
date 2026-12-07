@@ -353,9 +353,16 @@ void log_msg(int priority, const char *fmt, ...) {
 }
 
 static int job_steps;           // the steps the last job took
+static int hurries;             // its steps that asked for no sleep (#1079)
+
+void shell_hurry(shell_t *s) {
+    (void)s;
+    hurries++;
+}
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     job_steps = 1;
+    hurries = 0;
     for (int steps = 1; step(sh, arg, false); steps++, job_steps++) {
         if (steps >= 100000) {      // a job that never ends: one failure, not a loop forever
             CHECK(!"the job never ended");
@@ -607,6 +614,7 @@ TEST(missing_names_take_a_step_each) {
     failed_calls = 0;
     run("cat n1 n2 n3 n4 n5 /plain");
     CHECK(job_steps >= 6);
+    CHECK_EQ(hurries, 0);           // cat doesn't ask for no sleep (#1079: not opted in)
     CHECK(strstr(out, "cat: n5: no such file\nplain\n") != NULL && failed_calls >= 1);
     failed_calls = 0;
     char line[256] = "ls";
@@ -614,6 +622,7 @@ TEST(missing_names_take_a_step_each) {
         strcat(line, " /plain");
     run(line);                      // 20 file lines: more than one step's 16 entries
     CHECK(job_steps >= 2 && failed_calls == 0);
+    CHECK_EQ(hurries, job_steps - 1);   // #1079: no sleep after each step but the last
     failed_calls = 0;
     strcpy(line, "ls");             // missing ones are entries too
     for (int i = 0; i < 20; i++)

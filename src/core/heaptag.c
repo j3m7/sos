@@ -178,6 +178,24 @@ void *heap_realloc_reserved(heap_tag_t tag, void *p, size_t n) {
     return heap_realloc(tag, p, n);
 }
 
+void *heap_alloc_or_reclaim(heap_tag_t tag, size_t n) {
+    void *p = heap_alloc_reserved(tag, n);
+    if (!p) {
+        heap_reclaim();
+        p = heap_alloc_reserved(tag, n);
+    }
+    return p;
+}
+
+void *heap_realloc_or_reclaim(heap_tag_t tag, void *p, size_t n) {
+    void *q = heap_realloc_reserved(tag, p, n);
+    if (!q) {
+        heap_reclaim();
+        q = heap_realloc_reserved(tag, p, n);
+    }
+    return q;
+}
+
 char *heap_strdup(heap_tag_t tag, const char *s) {
     size_t n = strlen(s) + 1;
     char *p = heap_alloc(tag, n);

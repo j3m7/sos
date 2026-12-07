@@ -579,6 +579,8 @@ static int heap_more_at;         // at this step the heap frees up to heap_more 
 static size_t heap_more;
 static int said_at;              // the step at which "too many names" was first printed
 
+void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
     files_most = 0;

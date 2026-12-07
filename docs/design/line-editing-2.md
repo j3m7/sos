@@ -70,8 +70,8 @@ first row, `ESC[J`) instead of the clear. §9 explains why this note recommends 
   home position after the clear, so `ESC 8` returns it there. Then:
   - **The wait is non-blocking and the drawing is held.** `width_query` goes to `WQ_ASKED` with
     a new flag, `redraw_held`. `edit_flush()` draws nothing while the flag is set. Keys typed
-    meanwhile still change the line, in order. `shell_poll()` keeps counting `WIDTH_WAIT`
-    passes (64 × ~5 ms ≈ 320 ms). The main loop and the other sessions keep running.
+    meanwhile still change the line, in order. `shell_poll()` waits up to `WIDTH_WAIT_US`
+    (320 ms; 64 passes before #1079 let a job skip the pass's sleep). The main loop and the other sessions keep running.
   - **Answer** (`KEY_CURSOR_POS` while `WQ_ASKED`, at least 10 columns): `console_cols` takes
     it. The flag clears, and the prompt and line are drawn at the new width in the same pass.
     Over USB CDC the answer usually arrives in the next pass, so the screen is blank for

@@ -17,8 +17,9 @@ differences found while building:
   when the line got shorter, and hiding a one-row line `\r ESC[K`. Scripts and the existing
   tests see what they saw.
 - **A batch is one `shell_poll()` pass** (all the input read in it), not one read.
-- **The console's wait for its width is counted in passes** (`WIDTH_WAIT`, 64 × ~5 ms), not
-  a clock: the shell core has none, and passes are deterministic in tests.
+- **The console's wait for its width was counted in passes** (`WIDTH_WAIT`, 64 × ~5 ms), not
+  a clock. Since #1079 a job can skip the pass's sleep, so it is a time now (`WIDTH_WAIT_US`,
+  320 ms from `shell_now_us()`); the tests give the shell a fake clock.
 
 Goal: a cursor in the shell's input line, with readline/emacs bindings (the table in #355), on
 the console and over SSH alike. Today the line only grows at its end: `process_input()`

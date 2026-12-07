@@ -84,6 +84,8 @@ static int steps, cancel_at;
 static int make_at;                     // make make_path at this step (0: never)
 static const char *make_path;
 static void put_file(const char *path, const void *data, size_t n);
+void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
     while (true) {
