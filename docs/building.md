@@ -202,6 +202,10 @@ FeatherWing). With no carrier there is no RTC: GP4/5 are free for `pin`, and the
 NTS. With no carrier there is no card either: the image leaves out the card code (files, logs
 on the card, cron, SFTP, `edit`, `man`, `tar`, `fsck` and the rest; build-targets.md §3.1), so
 MAIL and DIRTABLE are off and turning either on is a configure error. GP16-19 are free too.
+The presets build in their own directories. If you switch an existing build directory to
+`-DSOS_CARRIER=none`, its cache still holds `SOS_FEATURE_MAIL=ON` and `SOS_FEATURE_DIRTABLE=ON`
+from the Adalogger build, and configure refuses them. Use a fresh directory, or add
+`-DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_DIRTABLE=OFF`.
 `version` names the carrier: `board: serial ... (Pico 2 W, no carrier)`.
 
 `PICO_BOARD` must be one of the boards in `cmake/board.cmake`: `pico2_w` (the default) or

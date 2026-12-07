@@ -610,7 +610,6 @@ if (SOS_FEATURE_DIRTABLE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
         COMPILE_DEFINITIONS SOS_DIRTABLE_VERIFY=1)
 endif()
 # wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
-# (third-party warnings)
 # (third-party warnings). With no card, src/ssh/sftp_none.c instead (below SOS_SOURCES_FILES).
 if (SOS_HAVE_FILES)
     include(cmake/wolfssh_patch.cmake)
@@ -917,6 +916,10 @@ option(SOS_FSOPS_LOG "TEST ONLY: trace FatFs removals (needs SOS_TEST_COMMANDS)"
 if (SOS_FSOPS_LOG)
     if (NOT SOS_TEST_COMMANDS)
         message(FATAL_ERROR "SOS_FSOPS_LOG needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    if (NOT SOS_HAVE_FILES)     # as MAIL and DIRTABLE (cmake/features.cmake)
+        message(FATAL_ERROR "SOS_FSOPS_LOG=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
+            "none: configure with -DSOS_FSOPS_LOG=OFF (docs/design/build-targets.md §4)")
     endif()
     target_sources(sos PRIVATE src/files/fsops.c src/files/fsops_ff.c)
     set_source_files_properties(src/files/fsops.c src/files/fsops_ff.c

@@ -436,7 +436,7 @@ static bool serve_file(bool kept_for_remove) {
 #else
 // No card on this board (build-targets.md §3): the file functions stay in the sos table, and
 // each answers nil, LUA_NO_CARD, as they do with a card taken out, so a script that checks
-// runs unchanged. sos.features().files says so up front.
+// runs unchanged. sos.features().FILES says so up front.
 static void serve_hash_file(void) {
     lua_hash_drop();
     req_error(LUA_NO_CARD);
@@ -924,10 +924,14 @@ static void bg_poll(void) {
     finish();
 }
 
+#if SOS_HAVE_FILES
 static void autorun_check(void);
+#endif
 
 void lua_host_poll(bool main_loop) {
-    autorun_check();
+#if SOS_HAVE_FILES
+    autorun_check();                            // the card's autorun.lua
+#endif
     held_idle();                                // not left locked while the script waits
     if (main_loop)
         park_check();
@@ -1258,6 +1262,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
     return NULL;
 }
 
+#if SOS_HAVE_FILES
 // --- autorun -------------------------------------------------------------------------------------
 //
 // A few seconds after boot, /var/lua/autorun.lua (if the card has one) starts as a background
@@ -1273,13 +1278,10 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
 #define AUTORUN_RETRY_US 2000000
 #define AUTORUN_GIVE_UP_US 13000000
 
-#if SOS_HAVE_FILES
 static bool autorun_done;
 static uint64_t autorun_next_us = AUTORUN_DELAY_US;
-#endif
 
 static void autorun_check(void) {
-#if SOS_HAVE_FILES
     uint64_t now = time_us_64();
     if (autorun_done || now < autorun_next_us)
         return;
@@ -1317,8 +1319,8 @@ static void autorun_check(void) {
         log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH, err);
     else
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: running %s in the background", AUTORUN_PATH);
-#endif
 }
+#endif // SOS_HAVE_FILES
 
 // --- the lua command ---------------------------------------------------------------------------
 
@@ -1397,13 +1399,19 @@ static void lua_stop(shell_t *sh) {
     __sev();
 }
 
+#if SOS_HAVE_FILES
+#define LUA_PIPE_USE "lua <file> or lua -e <code>"
+#else
+#define LUA_PIPE_USE "lua -e <code>"
+#endif
+
 void lua_command(shell_t *sh, int argc, char **argv) {
     const char *opt = argc > 1 ? argv[1] : NULL;
     // After a '|' only a script that runs here reads the pipe (sos.stdin): -b, ps, stop and the
     // prompt are refused before they do anything, so an aborted line leaves no side effect.
     if (shell_input_piped(sh) &&
         (!opt || !strcmp(opt, "-b") || !strcmp(opt, "ps") || !strcmp(opt, "stop"))) {
-        shell_eprintf(sh, "lua: %s doesn't read a pipe; use lua <file> or lua -e <code>\n",
+        shell_eprintf(sh, "lua: %s doesn't read a pipe; use " LUA_PIPE_USE "\n",
                       !opt ? "the prompt" : opt);
         shell_job_failed(sh);
         return;
@@ -1430,6 +1438,11 @@ void lua_command(shell_t *sh, int argc, char **argv) {
             return;
         }
     } else if (opt) {
+#if !SOS_HAVE_FILES // no script file to run: -e, the prompt, ps and stop stay
+        shell_eprintf(sh, "usage: lua [-e <code> | ps | stop]  (" LUA_NO_CARD ": no script files)\n");
+        shell_job_failed(sh);
+        return;
+#else
         bg = !strcmp(opt, "-b");
         file = argv[bg ? 2 : 1];
         if (argc != (bg ? 3 : 2) || !*file) {
@@ -1443,6 +1456,7 @@ void lua_command(shell_t *sh, int argc, char **argv) {
             shell_job_failed(sh);
             return;
         }
+#endif
     }
     // A pipe into a script that runs here (not in the background, not the prompt): sos.stdin.
     // The flag is the running job's, so it changes only once this job has started: a rejected

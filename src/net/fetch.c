@@ -545,7 +545,7 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
     const char *url = argv[i], *file = argv[i + 1];
     bool to_out = file && !strcmp(file, "-");
 #if !SOS_HAVE_FILES
-    if (!to_out) {
+    if (!to_out || force) {             // no file to write or replace
         usage(sh);
         return;
     }

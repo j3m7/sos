@@ -1879,22 +1879,29 @@ static void setup_network(shell_t *sh) {
 
 // --- dispatch ------------------------------------------------------------------------------------
 
+#if SOS_HAVE_FILES
 // The pipeline stages (shell/pipe.h) aren't commands: typed first on a line, they say so.
 static void run_stage(shell_t *sh, const char *name, const char *form) {
     shell_eprintf(sh, "%s: only after a pipe (<command> | %s)\n", name, form);
     shell_job_failed(sh);
 }
 static void run_tee(shell_t *sh, char *args) { (void)args; run_stage(sh, "tee", "tee [-a] <path>"); }
+#endif
 // head, grep and wc with a file are `cat <file> | ...` (shell/fileform.h, #715): reaching these
-// means there was none.
-// With files it was a line without room for the three words the rewrite adds.
+// means there was none, or (with files) a line without room for the three words the rewrite adds.
+// With no card there are no files: only the pipe form.
 static void run_filter(shell_t *sh, int argc, char **argv, const char *form) {
-    if (fileform_files(argc, argv) > 0 && !SOS_HAVE_FILES)
-        shell_eprintf(sh, "%s: no card on this board: <command> | %s\n", argv[0], form);
-    else if (fileform_files(argc, argv) > 0)
+#if SOS_HAVE_FILES
+    if (fileform_files(argc, argv) > 0)
         shell_eprintf(sh, "%s: too many words in the line to read files\n", argv[0]);
     else
         shell_eprintf(sh, "usage: %s <file>..., or <command> | %s\n", form, form);
+#else
+    if (fileform_files(argc, argv) > 0)
+        shell_eprintf(sh, "%s: no card on this board: <command> | %s\n", argv[0], form);
+    else
+        shell_eprintf(sh, "usage: <command> | %s\n", form);
+#endif
     shell_job_failed(sh);
 }
 static void run_grep(shell_t *sh, int argc, char **argv) {
@@ -2362,10 +2369,15 @@ static const shell_word_t temp_words[] = {
 static const shell_word_t dmesg_after_w[] = {{"-f", facilities, 0}, END};
 static const shell_word_t dmesg_words[] = {{"-f", facilities, 0}, {"-w", dmesg_after_w, 0}, END};
 static const shell_word_t logger_words[] = {{"-p", levels, 0}, END};
+#if SOS_HAVE_FILES
 static const shell_word_t rotate_words[] = {W("every"), W("at"), END};
+#endif
 static const shell_word_t log_words[] = {
     {"console", levels, SHELL_ADMIN}, {"history", levels, SHELL_ADMIN},
-    {"file", levels, SHELL_ADMIN}, {"rotate", rotate_words, SHELL_ADMIN}, END};
+#if SOS_HAVE_FILES
+    {"file", levels, SHELL_ADMIN}, {"rotate", rotate_words, SHELL_ADMIN},
+#endif
+    END};
 static const shell_word_t config_words[] = {{"reset", NULL, SHELL_ADMIN}, END};
 static const shell_word_t sensitivities[] = {W("0"), W("1"), W("2"), W("3"), END};
 static const shell_word_t glitch_words[] = {
@@ -2392,8 +2404,12 @@ static const shell_word_t sd_words[] = {
     END};
 #endif
 #if SOS_HAVE_LUA
+#if SOS_HAVE_FILES
 static const shell_word_t lua_words[] = {
     W("-e"), {"-b", NULL, SHELL_PATH}, W("ps"), W("stop"), END};
+#else // no script files: lua_command() refuses <file> and -b
+static const shell_word_t lua_words[] = {W("-e"), W("ps"), W("stop"), END};
+#endif
 #endif
 static const shell_word_t url_start[] = {{"https://", NULL, SHELL_NOSPACE}, END};
 static const shell_word_t http_words[] = {
@@ -2487,7 +2503,9 @@ static const shell_cmd_t commands[] = {
     {"crash", run_crash, NULL, crash_words, SHELL_ADMIN | SHELL_HIDDEN},
     {"grep", NULL, run_grep, NULL, SHELL_PATH | SHELL_GLOB},       // also stages: Tab offers them after "| "
     {"head", NULL, run_head, NULL, SHELL_PATH | SHELL_GLOB},
+#if SOS_HAVE_FILES
     {"tee", run_tee, NULL, NULL, SHELL_HIDDEN},
+#endif
     {"wc", NULL, run_wc, NULL, SHELL_PATH | SHELL_GLOB},
     {"echo", cmd_echo, NULL, NULL, 0},
     {"reboot", run_reboot, NULL, NULL, 0},
