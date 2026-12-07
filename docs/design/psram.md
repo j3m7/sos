@@ -390,10 +390,11 @@ or the other. With the state in PSRAM:
   - `/var/lua/autorun.lua` starts with the default; a way for it to ask for SRAM is left to
     phase 2.
 - **Growth** checks the PSRAM pool's room instead of SRAM's reserve (`LUA_MEM_LOOK` stays).
-- **Speed** is the risk: the garbage collector chases pointers. M5 measures a benchmark set with
-  the state in each pool. If scripts get much slower, the state could start in SRAM and only large
-  strings and tables' arrays go to PSRAM; that needs a size test inside `lua_Alloc` and is not
-  proposed unless M5 calls for it.
+- **Speed** is the risk: the garbage collector chases pointers, and M4 (§8.1) showed that pointer
+  chasing in PSRAM on core 1 slows core 0's code about 10× in the worst case. M5 measures a
+  benchmark set with the state in each pool, and core 0's speed meanwhile. If scripts get much
+  slower, the state could start in SRAM and only large strings and tables' arrays go to PSRAM;
+  that needs a size test inside `lua_Alloc` and is not proposed unless M5 calls for it.
 
 ## 7. Phases
 
@@ -495,8 +496,8 @@ after), the time the PSRAM's setup adds (the operation timed with and without `h
 linked, on the same image otherwise), and a core-0 benchmark's speed in the 100 ms after a write
 against before (the cache refilling). The tool also times `psram_reinitialize()` alone under the
 same lockout, but that is all of `flash_start_xip()` and then chip select 1: an upper bound only,
-about a flash command's fixed cost, not what the PSRAM adds. *Stop:* any PSRAM corruption or failed setup, or the
-longest interrupts-off time growing by more than a few milliseconds.
+about a flash command's fixed cost, not what the PSRAM adds. *Stop:* any PSRAM corruption or
+failed setup, or the longest interrupts-off time growing by more than a few milliseconds.
 
 **M4. The shared cache.** Core 0 benchmarks (a SHA-256 over an SRAM buffer, an SSH transfer's
 throughput, `load`'s longest main-loop pass) alone, then with core 1 streaming PSRAM, then with
@@ -507,7 +508,95 @@ system; feeds §6.
 **M5. Lua.** A benchmark set (string building, table inserts and lookups, a JSON round trip, a
 GC-heavy allocation loop) with the state in SRAM and in PSRAM. Needs phase 1's allocator; run at
 the start of phase 2, before Lua's move is merged. *Result:* Lua's PSRAM limit and whether the
-split of §6 is needed.
+split of §6 is needed. Since M4 (§8.1), M5 also measures core 0 meanwhile: M4's SHA-256 and SSH
+echo figures while each benchmark runs, with the state in SRAM and then in PSRAM. Lua's code
+is fetched from flash through the same cache in both, so the difference between the two is what
+moving the state costs core 0.
+
+### 8.1 Results (dev-3, 2026-12-07)
+
+Image `638bda5a` (#1113; SOS v0.1.0-440-g638bda5a2d2f), Release with `-DSOS_TEST_COMMANDS=ON
+-DSOS_PSRAM_TEST=ON`, dev-3 (RP2350B A4, 150 MHz, PSRAM timing `0x60242202`), console only. No
+stop condition was met. Each measurement ran once; the figures are one board's, not averages
+over boards.
+
+**M1. Speed.** The pattern over all 8 MB checked: write 7,986 KB/s, read and check 16,309 KB/s.
+Copies, the same at 64 KB, 256 KB and 1 MB to within 7 % (the 1 MB figure here):
+
+| Copy | Cached | Uncached |
+|---|---|---|
+| SRAM → PSRAM | 9,247 KB/s | 31,327 KB/s |
+| PSRAM → SRAM | 27,796 KB/s | 26,694 KB/s |
+| PSRAM → PSRAM | 4,582 KB/s | 6,539 KB/s |
+| SRAM → SRAM (for scale) | 251,720 KB/s | |
+
+Random 4-byte reads: SRAM 186.7 ns; PSRAM cached 622.8 ns over 1 MB and 624.2 ns over 8 MB,
+uncached 519.1 and 513.6 ns. What this means:
+
+- PSRAM reads stream at about 27 MB/s either way, a ninth of SRAM.
+- **Writes through the cached window are a third of the uncached speed.** The likely cause: a
+  write miss fills the line from PSRAM first, and each line written goes back to PSRAM later.
+- A random read misses the cache either way, so it costs more cached (a whole line) than uncached
+  (one word).
+- For phase 1, the pool could hand out its blocks through the uncached window (`0x15000000`)
+  for buffers that are written once and read in order: the cache would then hold only code. That
+  is an option for phase 1 to measure, not decided here.
+
+**M2. DMA from the card: not run.** dev-3's card is encrypted, so M2 skipped (§3.2: an encrypted
+card's writes never DMA from the caller's buffer). The card was not touched: formatting it, or
+putting in another, is for the user. **Open: M2 needs a plain scratch card in dev-3, the user's
+choice (§10, question 7).** Until it runs, §3.2's rule stands: DMA targets are `HEAP_INTERNAL`
+(phase 4 waits for M2).
+
+**M3. Flash writes.** Each operation's longest interrupts-off time in a run, in microseconds,
+over 20 runs (min / average / max). Case (a) cache clean, (b) 32 KB of PSRAM just written before
+every flash operation, (c) core 1 writing PSRAM throughout:
+
+| Operation | (a) clean | (b) dirty | (c) core 1 writing |
+|---|---|---|---|
+| History page program | 550 / 550 / 554 | 1,059 / 1,106 / 1,116 | 895 / 916 / 954 |
+| Configuration save (one erase and program) | 44,648 / 46,910 / 48,977 | 46,930 / 47,939 / 49,810 | 46,658 / 48,062 / 50,564 |
+| History erase (20 operations a run) | 41,813 / 43,808 / 45,679 | 43,594 / 45,110 / 45,834 | 43,313 / 44,787 / 46,494 |
+| JEDEC read | 304 / 305 / 305 | 864 / 870 / 877 | 718 / 772 / 794 |
+| PSRAM setup alone (upper bound) | 321 / 322 / 322 | 884 / 889 / 893 | 799 / 805 / 816 |
+
+- The PSRAM held its data after every operation, core 1's writes included. The JEDEC ID read
+  `ef4018` every time.
+- **Dirty PSRAM lines cost about 0.55 ms, once per operation**: the clean at its start. Core 1's
+  writes cost about 0.4 ms. Against a 44-50 ms erase that is within the run-to-run spread.
+- The longest window is the erase, about 50 ms (`uptime` after the run: 50.5 ms). §3.1's "up to
+  about 400 ms" stays as the worst case; dev-3's erases ran at about a tenth of it.
+- The PSRAM's setup after each operation costs at most 0.32 ms, all of the XIP setup included.
+  So the comparison with and without `hardware_psram` linked wasn't run: it could only show
+  less.
+- A 4 KB SHA-256 just after an operation took about 10 % longer than before it (1.81 → 2.00 ms),
+  the cache refilling.
+
+**M4. The shared cache.**
+
+| Core 1 | Core 0 SHA-256 | SSH echo p50 / p99 / max | Echoes over 50 ms | Longest main-loop pass |
+|---|---|---|---|---|
+| Idle | 2,228 KB/s | 18.8 / 37 / 37 ms | 0 of 60 | 49 ms |
+| Streaming 1 MB of PSRAM | 236 KB/s | 24.7 / 232 / 232 ms | 1 of 60 | 303 ms |
+| Chasing pointers over 1 MB | 274 KB/s | 23.4 / 428 / 428 ms | 9 of 60 | 259 ms |
+
+- No pass reached 1 s and no session dropped.
+- **Core 0's flash-resident code runs about 10× slower while core 1 misses in PSRAM
+  continuously.** Every miss either core makes waits behind the other's in the one cache and on
+  the one QMI bus.
+- These loads are the worst case: core 1 does nothing but PSRAM accesses.
+- The SSH throughput figure wasn't taken: no file on dev-3's card could be fetched without
+  writing one, and the card holds the user's mail.
+
+**What M4 means for Lua in PSRAM** (§6, §11):
+
+- A script whose state is in PSRAM spends its garbage collection chasing pointers there. While it
+  runs, core 0 slows by up to the M4 factor: SSH typing stays usable, but bulk work (TLS, zlib,
+  transfers) slows with it.
+- A real script interleaves PSRAM accesses with computation, so it should cost less than M4's
+  loop. How much less, M5 measures (§8, M5).
+- The user's choice (§10.1, answer 6: PSRAM by default, `lua -s` for SRAM) stands until M5 has
+  run; §10, question 8 puts the cost to the user with M5's figures.
 
 ## 9. Testing
 
@@ -537,6 +626,13 @@ split of §6 is needed.
    passwords it reads). Accept that, as for card plaintext (answer 1); or keep a script's state in
    SRAM (then Lua gains nothing from PSRAM); or let a script choose (for example an option to
    `lua` that keeps it in SRAM)?
+7. **A plain scratch card for M2** (§8.1, raised 2026-12-07): M2 needs an unencrypted card in
+   dev-3 and was skipped on its encrypted one. Put in a scratch card for one run (and put dev-3's
+   own card back after), or leave M2 for later? Until it runs, DMA targets stay in SRAM.
+8. **Lua's default pool after M5** (§6, §8.1, raised 2026-12-07): M4 measured core 0 about 10×
+   slower with core 1 missing in PSRAM continuously. When M5 has measured what real scripts cost,
+   keep PSRAM as the default (answer 6), or make SRAM the default and PSRAM the option? Asked
+   again with M5's figures; nothing changes before then.
 
 ### 10.1 Answers (user, 2026-12-06)
 
@@ -556,11 +652,13 @@ split of §6 is needed.
 
 - **DMA into PSRAM fails under load** (M2): file buffers stay in SRAM; phase 4 becomes a split of
   every file job. The gain from phases 2-3 doesn't depend on it.
-- **PSRAM slows the whole system** through the shared cache (M4): bulk use is kept to streams,
-  and Lua's state stays in SRAM unless M5 shows the cost is small.
-- **A longer interrupts-off window at flash writes** (M3): already up to about 400 ms for an
-  erase; if dirty-line cleaning adds much, a clean by address of the PSRAM pool's dirty lines
-  before the write, outside the window, is an option.
+- **PSRAM slows the whole system** through the shared cache. M4 (§8.1) measured it: core 0's
+  code about 10× slower while core 1 misses in PSRAM continuously, and SSH echo up to 428 ms.
+  Bulk use is kept to streams. Lua's state is in PSRAM by default (§10.1, answer 6), so M5 must
+  show what a real script costs core 0 before phase 2's Lua move merges (§10, question 8).
+- **A longer interrupts-off window at flash writes** (M3): about 50 ms for an erase on dev-3
+  (§8.1; §3.1's "up to about 400 ms" is the worst case). Dirty lines added about 0.55 ms
+  (§8.1), so the clean by address outside the window isn't needed now.
 - **Two allocators to keep correct**: the second is host-tested and fuzzed through the same API
   the firmware uses, and walked by `health heap-walk`.
 - **A secret slipping into a bulk buffer**: `HEAP_INTERNAL` at every secret's allocation, the
