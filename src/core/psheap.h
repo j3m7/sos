@@ -13,10 +13,12 @@
 //
 // - TLSF's control block (its bitmaps and list heads, about 3 KB) is in SRAM, here; only the
 //   blocks are in the region, so a call touches the region only at the headers it uses.
-// - Blocks are PSHEAP_ALIGN-aligned: 8 bytes on the board, as newlib's malloc gives (TLSF alone
-//   gives 4 on a 32-bit build).
+// - Blocks are 8-byte aligned on the board, as newlib's malloc gives (TLSF alone gives 4 on a
+//   32-bit build): through tlsf_memalign(), which trims its gap back to the free lists, so a
+//   block costs at most a header and the alignment's slack more (docs/design/psram.md §7).
 // - One lock around each call (psheap_lock_enter/exit: core/psheap_board.c's recursive mutex;
-//   none in a host test). No call walks a list, so the time it holds the lock is bounded.
+//   none in a host test). The allocation calls walk no list, so the time they hold the lock is
+//   bounded; psheap_largest_block() and psheap_check() walk the whole pool, for `health` only.
 // - Pure C: the host tests run it over an ordinary buffer.
 
 // Set the pool up over [base, base + size). False (no pool) if the region is too small or
@@ -28,7 +30,7 @@ bool psheap_ready(void);
 // the uncached window, or anywhere else, is not the pool's.
 bool psheap_owns(const void *p);
 
-// malloc and free. NULL for 0 bytes, or when the pool can't give n.
+// malloc and free. NULL for 0 bytes, more than the pool, or when the pool can't give n.
 void *psheap_alloc(size_t n);
 void psheap_free(void *p);
 // The bytes a block really has (at least what was asked for).

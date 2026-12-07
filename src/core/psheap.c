@@ -72,7 +72,9 @@ bool psheap_owns(const void *p) {
 }
 
 void *psheap_alloc(size_t n) {
-    if (!ctl || n == 0)
+    // More than the pool: refused here, as TLSF's own size arithmetic wraps near SIZE_MAX (a
+    // request of SIZE_MAX would come back as a 12-byte block).
+    if (!ctl || n == 0 || n > pool_bytes)
         return NULL;
     psheap_lock_enter();
     void *p = tlsf_memalign(ctl, psheap_align(), n);
@@ -99,7 +101,7 @@ size_t psheap_usable(const void *p) {
 }
 
 void *psheap_resize_in_place(void *p, size_t n) {
-    if (!p || n == 0 || !psheap_owns(p))
+    if (!p || n == 0 || n > pool_bytes || !psheap_owns(p))
         return NULL;
     psheap_lock_enter();
     size_t before = block_cost(p);
@@ -137,13 +139,15 @@ size_t psheap_largest_free(void) {
     // Every free block in the top non-empty class is at least `cls` bytes, and TLSF's search
     // finds a block for any request up to the class's base. tlsf_memalign asks for
     // n + align + one block header when n is a multiple of align, so the largest n it surely
-    // serves is cls - align - header, rounded down to align.
+    // serves is cls - align - header, rounded down to align. Below TLSF's smallest block
+    // (block_size_min) a request is rounded up to it, so such an n would need more: none.
     size_t cls = tlsf_largest_free_class(ctl);
     psheap_lock_exit();
     size_t extra = psheap_align() + tlsf_block_size_min() + tlsf_alloc_overhead();
     if (cls <= extra)
         return 0;
-    return (cls - extra) & ~(psheap_align() - 1);
+    size_t n = (cls - extra) & ~(psheap_align() - 1);
+    return n < tlsf_block_size_min() ? 0 : n;
 }
 
 static void largest_walker(void *ptr, size_t size, int is_used, void *user) {

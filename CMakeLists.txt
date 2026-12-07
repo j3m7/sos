@@ -663,6 +663,9 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
         COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     target_include_directories(sos PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lib/tlsf)
     target_link_libraries(sos hardware_psram)
+    # Ask the chip its size (its ID read) rather than trust the board header's 8 MB: a board whose
+    # PSRAM doesn't answer gets no pool (§2), and every HEAP_BULK request goes to SRAM.
+    target_compile_definitions(sos PRIVATE PICO_AUTO_DETECT_PSRAM_SIZE=1)
 endif()
 
 target_include_directories(sos PRIVATE

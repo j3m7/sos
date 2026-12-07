@@ -23,6 +23,25 @@ size_t heap_free(void) {
     return free_now;
 }
 
+// SRAM's whole heap, for heaptag.c's "more than SRAM could ever give" (weak there).
+static size_t sram_total = 512 * 1024;
+heap_info_t heap_info(void) {
+    return (heap_info_t){.total = sram_total};
+}
+
+// psheap's lock, counted: each call takes it on its own, never nested, never held between calls
+// (a move's copy runs without it, psram.md §4.6).
+static unsigned lock_depth, lock_max, lock_takes;
+void psheap_lock_enter(void) {
+    lock_takes++;
+    if (++lock_depth > lock_max)
+        lock_max = lock_depth;
+}
+void psheap_lock_exit(void) {
+    CHECK(lock_depth > 0);
+    lock_depth--;
+}
+
 static unsigned pressures;
 void dirtable_pressure(void);
 void dirtable_pressure(void) {
@@ -188,6 +207,81 @@ TEST(sram_blocks_keep_their_rules) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
+TEST(a_move_takes_the_lock_step_by_step) {
+    fresh();
+    char *p = heap_alloc_in(HEAP_LUA, HEAP_BULK, 1000);
+    char *wall = heap_alloc_in(HEAP_LUA, HEAP_BULK, 100);  // p can't grow in place
+    CHECK(psheap_owns(p) && psheap_owns(wall));
+    memset(p, 'm', 1000);
+    lock_depth = lock_max = lock_takes = 0;
+    char *q = heap_realloc(HEAP_LUA, p, 50000);
+    CHECK(q != NULL && q != p && psheap_owns(q) && q[999] == 'm');
+    CHECK_EQ(lock_depth, 0);                // released: not held across the copy
+    CHECK_EQ(lock_max, 1);                  // one call at a time, never nested
+    CHECK(lock_takes >= 3);                 // the try in place, the allocation, the release
+    // A move counts the net change: the peak never holds both blocks.
+    CHECK(heap_tag_peak(HEAP_LUA) < psheap_usable(q) + 1000 + psheap_usable(wall));
+    heap_release(HEAP_LUA, q);
+    heap_release(HEAP_LUA, wall);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+}
+
+TEST(alloc_or_reclaim_in) {
+    fresh();
+    void *p = heap_alloc_or_reclaim_in(HEAP_FILES, HEAP_BULK, 4000);
+    CHECK(p != NULL && psheap_owns(p));
+    void *s = heap_alloc_or_reclaim_in(HEAP_FILES, HEAP_INTERNAL, 4000);
+    CHECK(s != NULL && !psheap_owns(s));
+    fill_pool();
+    size_t fb = heap_bulk_fallbacks();
+    void *f = heap_alloc_or_reclaim_in(HEAP_FILES, HEAP_BULK, 4000);   // full: SRAM
+    CHECK(f != NULL && !psheap_owns(f));
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    free_now = HEAP_RESERVE + 1000;
+    CHECK(heap_alloc_or_reclaim_in(HEAP_FILES, HEAP_BULK, 4000) == NULL);  // keeps the reserve
+    free_now = SIZE_MAX;
+    heap_release(HEAP_FILES, f);
+    heap_release(HEAP_FILES, s);
+    heap_release(HEAP_FILES, p);
+    drain();
+    CHECK_EQ(heap_tag_used(HEAP_FILES), 0);
+}
+
+// A HEAP_BULK block that fell back to SRAM keeps the reserve as it grows through
+// heap_realloc_in (§4.3); shrinking needs no room.
+TEST(a_fallen_back_block_grows_keeping_the_reserve) {
+    fresh();
+    fill_pool();
+    char *p = heap_alloc_in(HEAP_EDIT, HEAP_BULK, 4096);
+    CHECK(p != NULL && !psheap_owns(p));
+    free_now = HEAP_RESERVE + 6000;         // the growth fits, the new block (8 KB) doesn't
+    CHECK(heap_realloc_in(HEAP_EDIT, HEAP_BULK, p, 8192) == NULL);
+    CHECK(pressures >= 1);
+    char *q = heap_realloc_in(HEAP_EDIT, HEAP_BULK, p, 1024);
+    CHECK(q != NULL);
+    free_now = SIZE_MAX;
+    q = heap_realloc_in(HEAP_EDIT, HEAP_BULK, q, 8192);
+    CHECK(q != NULL && !psheap_owns(q));
+    heap_release(HEAP_EDIT, q);
+    drain();
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// More than SRAM's whole heap: refused without dropping the directory tables for nothing.
+TEST(beyond_sram_raises_no_pressure) {
+    fresh();
+    fill_pool();
+    pressures = 0;
+    CHECK(heap_alloc_in(HEAP_HEALTH, HEAP_BULK, 7 * 1024 * 1024) == NULL);
+    CHECK(heap_alloc_or_reclaim_in(HEAP_HEALTH, HEAP_BULK, 7 * 1024 * 1024) == NULL);
+    CHECK_EQ(pressures, 0);
+    CHECK(heap_alloc_in(HEAP_HEALTH, HEAP_BULK, SIZE_MAX) == NULL);
+    CHECK(heap_zalloc_in(HEAP_HEALTH, HEAP_BULK, SIZE_MAX - 3) == NULL);
+    CHECK_EQ(pressures, 0);
+    drain();
+    CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
+}
+
 TEST(pool_figures) {
     fresh();
     CHECK_EQ(heap_pool_free(HEAP_POOL_PSRAM), psheap_free_bytes());
@@ -208,5 +302,9 @@ TEST_MAIN(
     RUN(a_pool_refusal_raises_no_pressure);
     RUN(realloc_stays_in_the_pool);
     RUN(sram_blocks_keep_their_rules);
+    RUN(a_move_takes_the_lock_step_by_step);
+    RUN(alloc_or_reclaim_in);
+    RUN(a_fallen_back_block_grows_keeping_the_reserve);
+    RUN(beyond_sram_raises_no_pressure);
     RUN(pool_figures);
 )

@@ -148,6 +148,40 @@ TEST(largest_free_is_a_bound_that_holds) {
     CHECK(psheap_check());
 }
 
+// At the bottom: TLSF rounds a request up to its smallest block, so a pool whose largest free
+// block is just above the alignment's cost has none to give (#1119 review: a 1 KB pool after an
+// 881-byte block said 16 and refused 16). Every split of a small pool, then.
+TEST(largest_free_holds_at_the_bottom) {
+    for (size_t k = 1; k <= 1000; k++) {
+        fresh(1024);
+        void *p = psheap_alloc(k);
+        largest_is_met();
+        size_t big = psheap_largest_free();
+        if (big)
+            CHECK(big >= sizeof(size_t));      // not a sliver no request fits
+        psheap_free(p);
+    }
+    fresh(1024);
+    CHECK(psheap_alloc(881) != NULL);
+    largest_is_met();
+}
+
+// Sizes near SIZE_MAX would wrap inside TLSF's arithmetic: refused before it.
+TEST(huge_requests_are_refused) {
+    fresh(POOL);
+    CHECK(psheap_alloc(SIZE_MAX) == NULL);
+    CHECK(psheap_alloc(SIZE_MAX - 7) == NULL);
+    CHECK(psheap_alloc(psheap_size() + 1) == NULL);
+    void *p = psheap_alloc(100);
+    CHECK(p != NULL);
+    CHECK(psheap_resize_in_place(p, SIZE_MAX) == NULL);
+    CHECK(psheap_resize_in_place(p, SIZE_MAX - 3) == NULL);
+    CHECK(psheap_usable(p) >= 100 && psheap_usable(p) < 200);   // kept as it was
+    psheap_free(p);
+    CHECK_EQ(psheap_used_bytes(), 0);
+    CHECK(psheap_check());
+}
+
 TEST(resize_in_place) {
     fresh(POOL);
     char *a = psheap_alloc(1000);
@@ -242,6 +276,8 @@ TEST_MAIN(
     RUN(blocks_are_eight_byte_aligned_and_usable);
     RUN(figures_follow_the_blocks);
     RUN(largest_free_is_a_bound_that_holds);
+    RUN(largest_free_holds_at_the_bottom);
+    RUN(huge_requests_are_refused);
     RUN(resize_in_place);
     RUN(foreign_pointers_are_ignored);
     RUN(random_use_keeps_contents_and_figures);

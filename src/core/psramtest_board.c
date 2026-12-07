@@ -4,11 +4,12 @@
 // `psram`: the phase 0 measurements of docs/design/psram.md §8 (core/psramtest_board.h). The pure
 // half (patterns, the writer check, statistics) is core/psramtest.c.
 //
-// The PSRAM is set up by the SDK's hardware_psram at boot (linked only with SOS_PSRAM_TEST, a
-// Plus 2 W test build: CMakeLists.txt). The tool uses fixed regions of it, by offset:
+// The PSRAM is set up by the SDK's hardware_psram at boot, and the PSRAM pool over it
+// (core/psheap_board.c). The tool takes one 7 MB block from the pool, its area, and uses fixed
+// regions of it, by offset:
 //
 //   0       - 2 MB    M1: the copies (source 0-1 MB, destination 1-2 MB) and the random reads
-//   0       - size    M1: the pattern check over all of it, first
+//   0       - 7 MB    M1: the pattern check over all of it, first
 //   2 MB    + 64 KB   M3: the canary, checked after every flash operation
 //   2 MB+64 KB +32 KB M3: case (b)'s dirty block
 //   3 MB    + 64 KB   M3: case (c)'s region, core 1's writer

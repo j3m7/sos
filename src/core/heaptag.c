@@ -143,10 +143,15 @@ static void *ps_realloc(heap_tag_t tag, void *p, size_t n) {
     q = psheap_alloc(n);
     if (!q)
         return NULL;                        // p is still allocated, still counted
-    grew(tag, HEAP_POOL_PSRAM, psheap_usable(q));
     memcpy(q, p, old < n ? old : n);
-    shrank(tag, HEAP_POOL_PSRAM, old);
     psheap_free(p);
+    // The net change once p is gone, as the SRAM path counts a moving realloc: the peak doesn't
+    // see both blocks.
+    size_t now = psheap_usable(q);
+    if (now > old)
+        grew(tag, HEAP_POOL_PSRAM, now - old);
+    else
+        shrank(tag, HEAP_POOL_PSRAM, old - now);
     return q;
 }
 
@@ -173,6 +178,7 @@ void *heap_realloc(heap_tag_t tag, void *p, size_t n) {
 // heap.c (weak: NULL there).
 #pragma weak heap_free
 #pragma weak heap_largest_free
+#pragma weak heap_info
 
 // TLS connections still opening: written on core 0, read on either core (one word).
 static volatile uint32_t opening;
@@ -302,10 +308,16 @@ static void *bulk_ps(heap_tag_t tag, size_t n, bool zero) {
     return p;
 }
 
+// More than the whole SRAM heap: no reclaim could make room, so a refusal raises no pressure
+// (the directory tables would be dropped for nothing). heap_info() is core/heap.c's (weak).
+static bool beyond_sram(size_t n) {
+    return heap_info && n > heap_info().total;
+}
+
 // A HEAP_BULK request in SRAM: always keeping the reserve (§4.3).
 static void *bulk_fallback(heap_tag_t tag, size_t n, bool zero) {
     atomic_fetch_add(&bulk_fallbacks, 1);
-    if (!room_for_tag(tag, n))
+    if (beyond_sram(n) || !room_for_tag(tag, n))
         return NULL;
     return zero ? heap_zalloc(tag, n) : heap_alloc(tag, n);
 }
@@ -338,13 +350,18 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n) {
     if (p)
         return p;
     atomic_fetch_add(&bulk_fallbacks, 1);
-    return heap_alloc_or_reclaim(tag, n);
+    return beyond_sram(n) ? NULL : heap_alloc_or_reclaim(tag, n);
 }
 
 void *heap_realloc_in(heap_tag_t tag, heap_class_t cls, void *p, size_t n) {
-    if (p || n == 0)
-        return heap_realloc(tag, p, n);
-    return heap_alloc_in(tag, cls, n);
+    if (!p && n)
+        return heap_alloc_in(tag, cls, n);
+    // A HEAP_BULK block that fell back to SRAM keeps the reserve as it grows (§4.3: whichever
+    // function was called); all of n, as heap_realloc_reserved() counts a block that may move.
+    if (p && n && allowed(tag, cls) == HEAP_BULK && !in_ps(p) && n > malloc_usable_size(p) &&
+        (beyond_sram(n) || !room_for_tag(tag, n)))
+        return NULL;
+    return heap_realloc(tag, p, n);
 }
 
 bool heap_pool_ready(heap_pool_t pool) {
@@ -392,7 +409,10 @@ size_t heap_tag_used_in(heap_tag_t tag, heap_pool_t pool) {
     if (pool == HEAP_POOL_PSRAM)
         return ps;
     size_t all = atomic_load(&tags[tag].used);
-    return all > ps ? all - ps : 0;         // read apart: a moment's skew, never below 0
+    // Read apart: a PSRAM block that grows or moves on the other core between the two loads
+    // shows here as SRAM for a moment. Only `mem` and heap-sum read it, and heap-sum takes a
+    // second reading before it decides; never below 0.
+    return all > ps ? all - ps : 0;
 }
 
 size_t heap_tag_peak(heap_tag_t tag) {
