@@ -47,8 +47,10 @@
 #include "core/stackmon.h"
 #include "core/statecheck.h"
 #include "core/trng_raw.h"
+#if SOS_HAVE_FILES
 #include "files/card_check.h"
 #include "files/fsck_check.h"
+#endif
 #if SOS_HAVE_LUA
 #include "lua/lua_check.h"
 #endif
@@ -357,19 +359,25 @@ static const health_check_t checks[] = {
     {"otp", HEALTH_BACKGROUND, STATE_PERIOD_S, 50, 0, statecheck_otp_step},
     {"failcount", HEALTH_BACKGROUND, STATE_PERIOD_S, 55, 0, statecheck_failcount_step},
     {"hostkey", HEALTH_BACKGROUND, STATE_PERIOD_S, 60, 0, hostkey_check_step},
+#if SOS_HAVE_FILES
     {"card", HEALTH_BACKGROUND, CARD_PERIOD_S, 90, 0, card_check_step},
+#endif
 #if SOS_HAVE_LUA
     {"core1", HEALTH_BACKGROUND, CORE1_PERIOD_S, CORE1_PERIOD_S, 0, lua_check_core1_step},
 #endif
     {"heap-sum", HEALTH_BACKGROUND, HEAPSUM_PERIOD_S, 70, 0, bgcheck_heap_step},
     {"rtc-drift", HEALTH_BACKGROUND, DRIFT_PERIOD_S, 100, 0, bgcheck_drift_step},
     {"wifi", HEALTH_BACKGROUND, COUNT_PERIOD_S, 110, 0, wifi_check_step},
+#if SOS_HAVE_FILES
     {"sd-bus", HEALTH_BACKGROUND, COUNT_PERIOD_S, 115, 0, sdbus_check_step},
+#endif
     {"net-pools", HEALTH_BACKGROUND, COUNT_PERIOD_S, 120, 0, pools_check_step},
     // Phase 5 (§9.7): only on `health full` or `health run <name>`, last, in this order.
     {"ram", HEALTH_FULL, 0, 0, HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO, fullcheck_ram_step},
     {"image", HEALTH_FULL, 0, 0, HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO, fullcheck_image_step},
+#if SOS_HAVE_FILES
     {"sd-check", HEALTH_FULL, 0, 0, 0, fsck_check_step},
+#endif
 };
 
 void health_boot(void) {

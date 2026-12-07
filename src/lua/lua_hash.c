@@ -11,11 +11,13 @@
 #include <wolfssl/wolfcrypt/hash.h>
 #include <wolfssl/wolfcrypt/hmac.h>
 
-#include "ff.h"
 #include "pico/stdlib.h"
 
 #include "core/heaptag.h"
+#if SOS_HAVE_FILES                      // sos.hashfile reads the card
+#include "ff.h"
 #include "files/files.h"
+#endif
 
 typedef struct {
     bool hmac;
@@ -27,17 +29,7 @@ typedef struct {
 } ctx_t;
 
 static ctx_t *ctx;                      // the hash running, if any (from the heap: none at rest)
-static FIL *file;                       // sos.hashfile's file, while it's being read (heap)
-static files_hold_t file_hold;
-
-static void close_file(void) {
-    if (!file)
-        return;
-    f_close(file);
-    heap_release(HEAP_LUA, file);
-    file = NULL;
-    files_release(file_hold);
-}
+static void close_file(void);           // sos.hashfile's, at the end
 
 static const enum wc_HashType types[LUA_HASH_ALGS] = {
     WC_HASH_TYPE_SHA, WC_HASH_TYPE_SHA256, WC_HASH_TYPE_SHA384, WC_HASH_TYPE_SHA512,
@@ -110,6 +102,19 @@ const char *lua_hash_step(unsigned step, unsigned arg, const uint8_t *data, size
     return err;
 }
 
+#if SOS_HAVE_FILES
+static FIL *file;                       // sos.hashfile's file, while it's being read (heap)
+static files_hold_t file_hold;
+
+static void close_file(void) {
+    if (!file)
+        return;
+    f_close(file);
+    heap_release(HEAP_LUA, file);
+    file = NULL;
+    files_release(file_hold);
+}
+
 // Open `path` for LUA_HASH_FILE. NULL, or why not.
 static const char *open_file(const char *path) {
     file = heap_alloc(HEAP_LUA, sizeof(*file));
@@ -154,3 +159,6 @@ const char *lua_hash_file(const char *path, uint8_t *buf, size_t cap, uint64_t b
         lua_hash_drop();
     return err;
 }
+#else
+static void close_file(void) {}    // no card, no file (lua_host.c answers sos.hashfile)
+#endif

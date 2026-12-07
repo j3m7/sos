@@ -7,13 +7,17 @@
 
 #include "core/countcheck_board.h"
 
+#if SOS_HAVE_FILES
 #include "files/card_check.h"
+#endif
 #include "net/net_check.h"
 
 #ifdef SOS_TEST_COMMANDS
 void countcheck_board_dump(health_print_fn print, void *arg) {
     wifi_check_dump(print, arg);
+#if SOS_HAVE_FILES
     sdbus_check_dump(print, arg);
+#endif
     pools_check_dump(print, arg);
 }
 #endif

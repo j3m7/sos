@@ -23,7 +23,9 @@ typedef enum {
     LH_WHO,                     // sos.who()
     LH_SSH,                     // sos.ssh.status()
     LH_TLS,                     // sos.tls.roots()
+#if SOS_HAVE_FILES
     LH_SD,                      // sos.sd.info()
+#endif
     LH_DMESG,                   // sos.dmesg(): one page of the log, from cursor `arg`
     LH_HEALTH,                  // sos.health()
     LH_TABLES

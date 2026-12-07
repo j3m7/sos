@@ -44,9 +44,13 @@
 #include "core/version.h"
 #include "core/wdog.h"
 #include "chat/chat.h"
+#if SOS_HAVE_FILES
 #include "files/sdcard.h"
+#endif
 #include "ssh/sshd.h"
+#if SOS_HAVE_FILES
 #include "tls/certstore.h"
+#endif
 #include "tls/tls_roots.h"
 #include "lua/lua_core1.h"
 #include "net/wifi.h"
@@ -355,6 +359,7 @@ static void tls_table(lua_info_t *w) {
     for (unsigned i = 0; i < tls_root_count; i++)
         lua_info_str(w, "", tls_roots[i].name);
     lua_info_close(w);
+#if SOS_HAVE_FILES
     certstore_info_t c;
     certstore_info(&c);
     lua_info_open(w, "file");
@@ -365,8 +370,10 @@ static void tls_table(lua_info_t *w) {
         lua_info_int(w, "count", c.count);
     lua_info_str(w, "why", c.why);
     lua_info_close(w);
+#endif
 }
 
+#if SOS_HAVE_FILES
 // What `sd info` shows; `sd info` does the same from any shell.
 static void sd_table(lua_info_t *w) {
     sdcard_info_t i;
@@ -398,6 +405,7 @@ static void sd_table(lua_info_t *w) {
         lua_info_int(w, "cluster", i.cluster);
     }
 }
+#endif
 
 // Room kept after the entries for the list's end and the three fields after it.
 #define DMESG_TAIL 64
@@ -454,7 +462,9 @@ size_t lua_health_fill(lua_health_table_t which, uint32_t arg, uint8_t *buf, siz
     case LH_WHO:     who_table(&w); break;
     case LH_SSH:     ssh_table(&w); break;
     case LH_TLS:     tls_table(&w); break;
+#if SOS_HAVE_FILES
     case LH_SD:      sd_table(&w); break;
+#endif
     case LH_DMESG:   dmesg_table(&w, arg); break;
     case LH_HEALTH:  lua_health_table(&w); break;     // results only: no check is run
     default:         return 0;

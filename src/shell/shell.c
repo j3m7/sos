@@ -51,7 +51,6 @@
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #endif
-#include "core/logfile.h"
 #include "core/logger.h"
 #include "core/otpread.h"
 #include "core/rootflash.h"
@@ -65,17 +64,20 @@
 #include "core/wdog.h"
 #include "edit/edit.h"
 #include "edit/watch.h"
-#include "man/man.h"
+#if SOS_HAVE_FILES
+#include "core/logfile.h"
+#include "cron/cron.h"
+#include "files/du.h"
 #include "files/files.h"
 #include "files/gzip.h"
-#include "files/du.h"
-#include "files/script_fs.h"
-#include "cron/cron.h"
-#include "files/tail.h"
 #include "files/rm.h"
+#include "files/script_fs.h"
 #include "files/sdcard.h"
 #include "files/sums.h"
+#include "files/tail.h"
 #include "files/tar.h"
+#include "man/man.h"
+#endif
 #if SOS_HAVE_LUA
 #include "lua/lua_bridge.h"
 #include "lua/lua_core1.h"
@@ -321,7 +323,9 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "kill %%<n>         stop a background job\n");
     shell_printf(sh, "fg [%%<n>]         bring a job to the foreground (Ctrl-Z stops one)\n");
     shell_printf(sh, "bg [%%<n>]         let a stopped job run on in the background\n");
+#if SOS_HAVE_FILES
     shell_printf(sh, "cron [status]     scheduled tasks, and what runs now (man cron)\n");
+#endif
     shell_printf(sh, "temp              chip temperature, lowest and highest since boot\n");
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
@@ -331,7 +335,11 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "timectl cal [ppm] RTC calibration: how fast the RTC runs\n");
     shell_printf(sh, "nts [ke]          NTS status / key exchange (development)\n");
     shell_printf(sh, "nts query         authenticated NTS time query; reports the offset\n");
+#if SOS_HAVE_FILES
     shell_printf(sh, "tls roots         trusted root certificates (built-in and SD card)\n");
+#else
+    shell_printf(sh, "tls roots         trusted root certificates (built-in)\n");
+#endif
     shell_printf(sh, "mem               heap (by feature) and stack usage\n");
     shell_printf(sh, "net               Wi-Fi and IP status\n");
     shell_printf(sh, "ping <host> [n]   is the host reachable? n echo requests, default 4 (Ctrl-C stops)\n");
@@ -351,39 +359,63 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "key [list]        trusted SSH public keys\n");
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
     shell_printf(sh, "wifi stats [chip] signal, noise, packet and pool counters [and the chip's]\n");
+#if SOS_HAVE_FILES
     shell_printf(sh, "sd [info]         SD card status (also: sd speed)\n");
     files_help(sh);
     gzip_help(sh);
     tar_help(sh);
+#endif
 #if SOS_HAVE_MAIL
     mail_help(sh);
 #endif
+#if SOS_HAVE_FILES
     shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
     shell_printf(sh, "more <file>       read a file a screen at a time (q quits, h lists the keys)\n");
+#endif
     shell_printf(sh, "<command> | more  read any command's output the same way (dmesg | more)\n");
     shell_printf(sh, "watch [-n <s>] <line>  run a line every 2 s (or <s>), full screen (q quits)\n");
     shell_printf(sh, "<command> | grep [-v] [-i] [-n] <text>  only the lines with the text\n");
     shell_printf(sh, "<command> | head|tail [<n>]  the first / last n lines (10); | wc counts\n");
+#if SOS_HAVE_FILES
     shell_printf(sh, "grep|head|tail|wc ... <file>...  the same over files (tail reads only ends)\n");
     shell_printf(sh, "tail -f [<n>] <file>  the last lines, then what is added (Ctrl-C stops)\n");
     shell_printf(sh, "<command> | tee [-a] <file>  also write the output to a file (-a appends)\n");
+#endif
     shell_printf(sh, "                  stages chain: dmesg | grep wifi | tail 5 | more\n");
+#if SOS_HAVE_FILES
     shell_printf(sh, "* and ? in a path   the names that match: cat /sys/log/*.log (man intro)\n");
     shell_printf(sh, "man [<topic>]     the manual: list pages or read one (man install fetches them)\n");
-#if SOS_HAVE_LUA
+#endif
+#if SOS_HAVE_LUA && SOS_HAVE_FILES
     shell_printf(sh, "lua <file> | lua -e <code>  run a Lua script (on core 1; Ctrl-C stops)\n");
+#elif SOS_HAVE_LUA
+    shell_printf(sh, "lua -e <code>     run Lua code (on core 1; Ctrl-C stops)\n");
+#endif
+#if SOS_HAVE_LUA
     shell_printf(sh, "lua               interactive Lua prompt (Ctrl-D or exit leaves)\n");
+#endif
+#if SOS_HAVE_LUA && SOS_HAVE_FILES
     shell_printf(sh, "lua -b <file>     run a script in the background (output to the log)\n");
+#endif
+#if SOS_HAVE_LUA
     shell_printf(sh, "lua ps | lua stop the running script / stop it\n");
 #endif
     shell_printf(sh, "http get|head <url>, http post <url> <text>  HTTPS request (testing)\n");
+#if SOS_HAVE_FILES
     shell_printf(sh, "fetch [-f] <url> [<file>]  download to a file (Ctrl-C stops); - for a pipe\n");
+#else
+    shell_printf(sh, "fetch <url> -     download into a pipe (Ctrl-C stops)\n");
+#endif
     if (sh->io->admin) {
         shell_printf(sh, "setup             guided configuration\n");
         shell_printf(sh, "passwd            set or change the console password\n");
         shell_printf(sh, "glitch watch|on <0-3>, glitch off|default  glitch detector: log triggers / reset on them (default: on 3)\n");
+#if SOS_HAVE_FILES
         shell_printf(sh, "log console|history|file <level>  set log levels (until reboot)\n");
         shell_printf(sh, "log rotate [every <N>d|at <HH:MM>]  rotate the log files now / when\n");
+#else
+        shell_printf(sh, "log console|history <level>  set log levels (until reboot)\n");
+#endif
         shell_printf(sh, "timectl sync sntp one unauthenticated SNTP sync (" SOS_NTP_SERVER ")\n");
         shell_printf(sh, "nts ke <host>     key exchange with another server (development)\n");
         shell_printf(sh, "wifi set|connect  change the first network / reconnect\n");
@@ -397,11 +429,14 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "hostname <name>   set the hostname\n");
         shell_printf(sh, "timectl auto <h>|off sync the clock from NTS every h hours (default off)\n");
         shell_printf(sh, "timectl server <name>|default  set the NTS server\n");
+#if SOS_HAVE_FILES
         shell_printf(sh, "tls roots approve|forget  trust /certs/roots.pem for TLS / stop\n");
         shell_printf(sh, "tls roots add <host>  find, check and trust a server's root\n");
+#endif
         shell_printf(sh, "pin [<n> [in [up|down|none] | out 0|1 | toggle | watch]]  read and set GPIO pins\n");
         shell_printf(sh, "config reset      erase the configuration\n");
         shell_printf(sh, "crash fault|stack|panic|hang  testing: stop the firmware that way\n");
+#if SOS_HAVE_FILES
         shell_printf(sh, "sd format [plain] erase and format the SD card as exFAT: encrypted\n");
         shell_printf(sh, "                  unless plain, showing the card's key once, to store\n");
         shell_printf(sh, "                  offline\n");
@@ -409,6 +444,7 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "sd mount          mount it again after sd unmount\n");
         shell_printf(sh, "sd check          check the unmounted card's file system (reads only)\n");
         shell_printf(sh, "sd test [KB [keep]]  write/read benchmark (everything else waits)\n");
+#endif
         shell_printf(sh, "health run [<name>]|full  run the self-checks now (full: the slow ones too)\n");
     }
     shell_printf(sh, "clear             clear the screen and its scrollback (Ctrl-L: the screen)\n");
@@ -860,6 +896,7 @@ static void cmd_logger(shell_t *sh, char *args) {
     }
 }
 
+#if SOS_HAVE_FILES
 static void utc_text(char *buf, size_t len, int64_t unix_s) {
     time_t t = (time_t)unix_s;
     struct tm tm;
@@ -940,18 +977,29 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
     logfile_status(&st);
     show_rotation(sh, &st);
 }
+#endif
+
+#if SOS_HAVE_FILES
+#define LOG_USAGE "usage: log [console|history|file err|warning|notice|info|debug | " \
+                  "rotate [every <days>d | at <HH:MM>]]\n"
+#else
+#define LOG_USAGE "usage: log [console|history err|warning|notice|info|debug]\n"
+#endif
 
 static void cmd_log(shell_t *sh, char *args) {
     char *what = args ? strtok(args, " ") : NULL;
     char *level = what ? strtok(NULL, " ") : NULL;
+#if SOS_HAVE_FILES
     if (what && !strcmp(what, "rotate")) {
         cmd_log_rotate(sh, level, level ? strtok(NULL, " ") : NULL);
         return;
     }
+#endif
     if (!what) {
         shell_printf(sh, "console: %s (printed on the serial console)\n",
                      log_level_name(log_console_level()));
         shell_printf(sh, "history: %s (kept for dmesg)\n", log_level_name(log_history_level()));
+#if SOS_HAVE_FILES
         shell_printf(sh, "file:    %s (written to %s on the SD card)\n",
                      log_level_name(logfile_level()), LOGFILE_DIR);
         shell_printf(sh, "levels:  err warning notice info debug\n");
@@ -981,12 +1029,15 @@ static void cmd_log(shell_t *sh, char *args) {
             shell_printf(sh, "lost:    %lu messages dropped from the history before they were "
                              "written\n", (unsigned long)st.lost);
         show_rotation(sh, &st);
+#else
+        shell_printf(sh, "levels:  err warning notice info debug\n");
+#endif
         return;
     }
     int l = level ? log_level_parse(level) : -1;
-    if (l < 0 || (strcmp(what, "console") && strcmp(what, "history") && strcmp(what, "file"))) {
-        shell_eprintf(sh, "usage: log [console|history|file err|warning|notice|info|debug | "
-                          "rotate [every <days>d | at <HH:MM>]]\n");
+    if (l < 0 || (strcmp(what, "console") && strcmp(what, "history") &&
+                  (!SOS_HAVE_FILES || strcmp(what, "file")))) {
+        shell_eprintf(sh, LOG_USAGE);
         shell_job_failed(sh);
         return;
     }
@@ -1000,8 +1051,10 @@ static void cmd_log(shell_t *sh, char *args) {
         log_set_console_level(l);
     else if (!strcmp(what, "history"))
         log_set_history_level(l);
+#if SOS_HAVE_FILES
     else
         logfile_set_level(l);
+#endif
     shell_printf(sh, "%s level: %s (until reboot)\n", what, level);
 }
 
@@ -1439,11 +1492,13 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
 static void cmd_config(shell_t *sh, char *args) {
     if (args && !strcmp(args, "reset")) {
         if (require_admin(sh)) {
+#if SOS_HAVE_FILES
             shell_printf(sh, "This also destroys the owner secret that unlocks this board's "
                              "encrypted SD cards.\n");
             shell_printf(sh, "Cards it encrypted can then only be read on a PC, with the key "
                              "shown when each was\n");
             shell_printf(sh, "formatted. Setting the board up again does not bring them back.\n");
+#endif
             shell_ask(sh, "Erase Wi-Fi settings, trusted keys and the owner secret? Type 'yes': ",
                       false, on_reset_confirm, NULL);
         }
@@ -1490,6 +1545,7 @@ static void cmd_config(shell_t *sh, char *args) {
     char tcal[SENSORS_TEXT_MAX + 1];
     format_temp_delta(tcal, sizeof(tcal), c->temp_offset);
     shell_printf(sh, "temp cal:      %s\n", c->temp_offset ? tcal : "off");
+#if SOS_HAVE_FILES // the log files and the card detect pin are the card's
     unsigned days = c->log_rotate_days ? c->log_rotate_days : CONFIG_LOG_ROTATE_DAYS_DEFAULT;
     shell_printf(sh, "log rotation:  every %u day%s at %02u:%02u UTC%s\n", days,
                  days == 1 ? "" : "s", c->log_rotate_minute / 60u, c->log_rotate_minute % 60u,
@@ -1498,6 +1554,7 @@ static void cmd_config(shell_t *sh, char *args) {
         shell_printf(sh, "card detect:   GPIO%u\n", c->sd_card_detect - 1u);
     else
         shell_printf(sh, "card detect:   off\n");
+#endif
     if (!settings_persistent())
         shell_printf(sh, "warning:       flash storage unavailable; changes aren't saved\n");
 }
@@ -1822,20 +1879,29 @@ static void setup_network(shell_t *sh) {
 
 // --- dispatch ------------------------------------------------------------------------------------
 
+#if SOS_HAVE_FILES
 // The pipeline stages (shell/pipe.h) aren't commands: typed first on a line, they say so.
 static void run_stage(shell_t *sh, const char *name, const char *form) {
     shell_eprintf(sh, "%s: only after a pipe (<command> | %s)\n", name, form);
     shell_job_failed(sh);
 }
 static void run_tee(shell_t *sh, char *args) { (void)args; run_stage(sh, "tee", "tee [-a] <path>"); }
+#endif
 // head, grep and wc with a file are `cat <file> | ...` (shell/fileform.h, #715): reaching these
-// means there was none.
-// With files it was a line without room for the three words the rewrite adds.
+// means there was none, or (with files) a line without room for the three words the rewrite adds.
+// With no card there are no files: only the pipe form.
 static void run_filter(shell_t *sh, int argc, char **argv, const char *form) {
+#if SOS_HAVE_FILES
     if (fileform_files(argc, argv) > 0)
         shell_eprintf(sh, "%s: too many words in the line to read files\n", argv[0]);
     else
         shell_eprintf(sh, "usage: %s <file>..., or <command> | %s\n", form, form);
+#else
+    if (fileform_files(argc, argv) > 0)
+        shell_eprintf(sh, "%s: no card on this board: <command> | %s\n", argv[0], form);
+    else
+        shell_eprintf(sh, "usage: <command> | %s\n", form);
+#endif
     shell_job_failed(sh);
 }
 static void run_grep(shell_t *sh, int argc, char **argv) {
@@ -1953,6 +2019,11 @@ static void run_passwd(shell_t *sh, char *args) { (void)args; cmd_passwd(sh); }
 static void run_setup(shell_t *sh, char *args) { (void)args; cmd_setup(sh); }
 static void run_logout(shell_t *sh, char *args) { (void)args; shell_logout(sh); }
 
+// echo <text>: prints it. `echo <text> > file` is the shell's redirect (shell/pipe.h).
+static void cmd_echo(shell_t *sh, char *args) {
+    shell_printf(sh, "%s\n", args ? args : "");
+}
+
 static void run_hostname(shell_t *sh, char *args) {
     set_field(sh, "hostname", args, settings()->hostname, sizeof(settings()->hostname),
               config_check_hostname);
@@ -1967,14 +2038,19 @@ static void run_hostname(shell_t *sh, char *args) {
 // Lua script (it writes through core 0). Flash writes are synchronous on core 0 (flashop.h), so
 // none is in progress while a command runs; the log files are flushed first, as `reboot` does.
 static void crash_brownout(shell_t *sh) {
+#if SOS_HAVE_FILES
     sdcard_health_t sd;
     sdcard_health_state(&sd);
-    const char *busy = files_busy() ? "files are open (SFTP, cp, tee or a > redirection)"
-                     : sd.busy ? sd.busy
-#if SOS_HAVE_LUA
-                     : lua_host_running() ? "a Lua script is running"
 #endif
-                     : NULL;
+    const char *busy =
+#if SOS_HAVE_FILES
+                       files_busy() ? "files are open (SFTP, cp, tee or a > redirection)"
+                     : sd.busy ? sd.busy :
+#endif
+#if SOS_HAVE_LUA
+                       lua_host_running() ? "a Lua script is running" :
+#endif
+                       NULL;
     if (busy) {
         shell_eprintf(sh, "crash brownout: refused: %s\n", busy);
         shell_job_failed(sh);
@@ -1982,7 +2058,9 @@ static void crash_brownout(shell_t *sh) {
     }
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "crash brownout (test): the detector's threshold raised "
             "above the core supply");
+#if SOS_HAVE_FILES
     logfile_flush();
+#endif
     // Holds the main loop on purpose, as wdog_reboot() does: the flush above hands the log lines
     // to the card, and this gives them time to reach it before the reset loses what's in RAM.
     sleep_ms(100);
@@ -2004,7 +2082,9 @@ static void crash_brownout(shell_t *sh) {
 static void crash_canary(shell_t *sh) {
     shell_eprintf(sh, "crash canary: overrunning a stack buffer; the board resets\n");
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "crash canary (test): overrunning a stack buffer");
+#if SOS_HAVE_FILES
     logfile_flush();
+#endif
     sleep_ms(100);
     fault_test_canary();
     shell_eprintf(sh, "crash canary: the overrun returned: this image has no stack canaries\n");
@@ -2034,6 +2114,7 @@ static void run_crash(shell_t *sh, char *args) {
 
 static void run_reboot(shell_t *sh, char *args) {
     (void)args;
+#if SOS_HAVE_FILES
     unsigned up_s;
     if (cron_reboot_refused(sh, &up_s)) {      // a scheduled task, soon after boot (#769)
         shell_eprintf(sh, "reboot: refused: up %u s, a scheduled task may reboot after %u s\n",
@@ -2043,6 +2124,7 @@ static void run_reboot(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
+#endif
     shell_eprintf(sh, "rebooting...\n");
     const char *who = chat_name(sh);
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "reboot (from %s%s%s)", sh->io->name,
@@ -2258,7 +2340,9 @@ static void cmd_health(shell_t *sh, char *args) {
 
 // --- values Tab asks for (shell.h: SHELL_VALUES_OF) ---
 
+#if SOS_HAVE_FILES
 static const shell_values_t man_topics = SHELL_VALUES_INIT(man_tab_topics);
+#endif
 
 // `health run <name>`: the checks' names, with their latest status.
 static void tab_health_names(shell_t *sh, shell_value_fn fn, void *arg) {
@@ -2285,10 +2369,15 @@ static const shell_word_t temp_words[] = {
 static const shell_word_t dmesg_after_w[] = {{"-f", facilities, 0}, END};
 static const shell_word_t dmesg_words[] = {{"-f", facilities, 0}, {"-w", dmesg_after_w, 0}, END};
 static const shell_word_t logger_words[] = {{"-p", levels, 0}, END};
+#if SOS_HAVE_FILES
 static const shell_word_t rotate_words[] = {W("every"), W("at"), END};
+#endif
 static const shell_word_t log_words[] = {
     {"console", levels, SHELL_ADMIN}, {"history", levels, SHELL_ADMIN},
-    {"file", levels, SHELL_ADMIN}, {"rotate", rotate_words, SHELL_ADMIN}, END};
+#if SOS_HAVE_FILES
+    {"file", levels, SHELL_ADMIN}, {"rotate", rotate_words, SHELL_ADMIN},
+#endif
+    END};
 static const shell_word_t config_words[] = {{"reset", NULL, SHELL_ADMIN}, END};
 static const shell_word_t sensitivities[] = {W("0"), W("1"), W("2"), W("3"), END};
 static const shell_word_t glitch_words[] = {
@@ -2299,6 +2388,7 @@ static const shell_word_t rootsecret_words[] = {
     {"forget", NULL, SHELL_ADMIN},
     {"burn", (const shell_word_t[]){W("plan"), W("rehearse"), END}, SHELL_ADMIN},
     END};
+#if SOS_HAVE_FILES
 static const shell_word_t sd_words[] = {
     W("info"),
     W("speed"),
@@ -2312,9 +2402,14 @@ static const shell_word_t sd_words[] = {
      SHELL_ADMIN},
 #endif
     END};
+#endif
 #if SOS_HAVE_LUA
+#if SOS_HAVE_FILES
 static const shell_word_t lua_words[] = {
     W("-e"), {"-b", NULL, SHELL_PATH}, W("ps"), W("stop"), END};
+#else // no script files: lua_command() refuses <file> and -b
+static const shell_word_t lua_words[] = {W("-e"), W("ps"), W("stop"), END};
+#endif
 #endif
 static const shell_word_t url_start[] = {{"https://", NULL, SHELL_NOSPACE}, END};
 static const shell_word_t http_words[] = {
@@ -2383,17 +2478,23 @@ static const shell_cmd_t commands[] = {
     {"key", key_command, NULL, key_words, 0},
     {"wifi", wifi_command, NULL, wifi_words, 0},
     {"hostname", run_hostname, NULL, NULL, 0},
+#if SOS_HAVE_FILES
     {"sd", sdcard_command, NULL, sd_words, 0},
+#endif
 #if SOS_HAVE_LUA
     {"lua", NULL, lua_command, lua_words, SHELL_PATH | SHELL_STDIN},
 #endif
+#if SOS_HAVE_FILES
     {"edit", NULL, edit_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
     {"more", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
     // `less` is `more` (#989): shell_words_alias() makes it "more" before this table is asked;
     // the entry is for Tab. Not in `help` (the user's decision, 2026-12-06).
     {"less", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
+#endif
     {"watch", NULL, watch_command, NULL, SHELL_SCREEN},
+#if SOS_HAVE_FILES
     {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), SHELL_SCREEN},
+#endif
     {"http", http_command, NULL, http_words, 0},
     {"fetch", NULL, fetch_command, NULL, SHELL_PATH},
     {"passwd", run_passwd, NULL, NULL, SHELL_ADMIN},
@@ -2405,17 +2506,23 @@ static const shell_cmd_t commands[] = {
     {"crash", run_crash, NULL, crash_words, SHELL_ADMIN | SHELL_HIDDEN},
     {"grep", NULL, run_grep, NULL, SHELL_PATH | SHELL_GLOB},       // also stages: Tab offers them after "| "
     {"head", NULL, run_head, NULL, SHELL_PATH | SHELL_GLOB},
+#if SOS_HAVE_FILES
     {"tee", run_tee, NULL, NULL, SHELL_HIDDEN},
+#endif
     {"wc", NULL, run_wc, NULL, SHELL_PATH | SHELL_GLOB},
+    {"echo", cmd_echo, NULL, NULL, 0},
     {"reboot", run_reboot, NULL, NULL, 0},
     END};
 #undef W
 #undef END
 
-static const shell_cmd_t *const command_tables[] = {commands, files_commands, rm_commands,
+static const shell_cmd_t *const command_tables[] = {commands,
+#if SOS_HAVE_FILES
+                                                      files_commands, rm_commands,
                                                       du_commands, tail_commands, sums_commands,
                                                       script_commands, cron_commands,
                                                       gzip_commands, tar_commands,
+#endif
 #if SOS_HAVE_MAIL
                                                       mail_commands,
 #endif
