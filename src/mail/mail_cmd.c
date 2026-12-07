@@ -289,7 +289,7 @@ static void logged_in(shell_t *sh, login_job_t *j) {
         return;
     }
     // The state stamp's working space first: an account saved is an account claimed.
-    claim_work_t *cw = heap_alloc_reserved(HEAP_MAIL, sizeof(*cw));
+    claim_work_t *cw = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*cw));
     const char *err = cw ? mail_store_add(&j->a) : "out of memory";
     if (err) {
         heap_release(HEAP_MAIL, cw);
@@ -1146,7 +1146,7 @@ static unsigned pick_entries(const folders_t *fs, mail_list_entry_t *list) {
 // said, without the memory for it.
 static bool sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) {
     folders_t *fs = w->fs;
-    pick_work_t *pw = heap_alloc_reserved(HEAP_MAIL, sizeof(*pw));
+    pick_work_t *pw = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*pw));
     if (!pw) {
         fail(sh, "mail sync", j->a.name, "out of memory");
         return false;

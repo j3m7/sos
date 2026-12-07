@@ -110,6 +110,17 @@ size_t heap_free(void) {
     return fake_free;
 }
 
+// The directory tables' side of a reclaim (files/dirtable.c; weak in core/heaptag.c): they give
+// back `tables_hold` bytes (#1088).
+void dirtable_reclaim(void);
+static size_t tables_hold;
+static unsigned reclaims;
+void dirtable_reclaim(void) {
+    reclaims++;
+    fake_free += tables_hold;
+    tables_hold = 0;
+}
+
 #define RING_BYTES (CHAT_RING * sizeof(char[300]))     // at least: 16 messages of 257+ bytes
 
 static uint64_t fake_now;
@@ -466,6 +477,24 @@ TEST(no_memory_for_the_ring) {
     CHECK(has(1, "sent to 1 shell\n"));
     CHECK(has(0, "[wall t1 alice/1] hi\n"));
     CHECK_EQ(chat_wall_from("/autorun.lua", "x"), 2);
+}
+
+// Refused while the directory tables hold the memory: they give it back and the wall goes out
+// (#1088).
+TEST(a_ring_short_of_memory_asks_the_directory_tables) {
+    setup();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    fake_free = heap_reserve() + 1024;
+    tables_hold = (size_t)1 << 20;
+    reclaims = 0;
+    for (int i = 0; i < N; i++)
+        clear(i);
+    type(1, "wall hi\r");
+    pass();
+    CHECK(has(1, "sent to 1 shell\n"));
+    CHECK_EQ(reclaims, 1);
+    fake_free = (size_t)1 << 30;
 }
 
 TEST(peers_listed_as_who_shows_them) {
@@ -964,6 +993,7 @@ TEST_MAIN(
     RUN(history_kept_for_a_while_after_the_room_empties);
     RUN(undelivered_shell_holds_only_its_own_messages);
     RUN(no_memory_for_the_ring);
+    RUN(a_ring_short_of_memory_asks_the_directory_tables);
     RUN(peers_listed_as_who_shows_them);
     RUN(chat_only_reaches_the_room);
     RUN(chat_slash_lines);

@@ -208,7 +208,7 @@ static void pipe_append(shell_t *sh, const char *buf, size_t len) {
         size_t cap = p->cap;
         while (cap < p->len + len)
             cap += PIPE_STEP;
-        char *b = heap_realloc_reserved(HEAP_EDIT, p->buf, cap);  // leaves HEAP_RESERVE (#541)
+        char *b = heap_realloc_or_reclaim(HEAP_EDIT, p->buf, cap);  // leaves HEAP_RESERVE (#541)
         if (!b) {                       // the rest is lost: say so in the text
             p->cut = p->oom = true;
             p->done = !file;
@@ -1143,7 +1143,7 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
             return "'| more' can't be watched";
         }
     }
-    p->buf = heap_alloc_reserved(HEAP_EDIT, cap ? cap : 1);    // leaves HEAP_RESERVE (#541)
+    p->buf = heap_alloc_or_reclaim(HEAP_EDIT, cap ? cap : 1);    // leaves HEAP_RESERVE (#541)
     if (!p->buf) {
         pipe_close(p);
         pipe_reset(p);
@@ -1247,7 +1247,7 @@ static bool line_pipe_open(shell_t *sh, words_t *w, int from) {
         return false;
     p->out = term_out;
     if (p->sink == PIPE_SINK_PAGER) {
-        p->buf = heap_alloc_reserved(HEAP_EDIT, PIPE_STEP);    // leaves HEAP_RESERVE (#541)
+        p->buf = heap_alloc_or_reclaim(HEAP_EDIT, PIPE_STEP);    // leaves HEAP_RESERVE (#541)
         if (p->buf) {
             p->cap = PIPE_STEP;
             p->out = pipe_append;
@@ -2063,7 +2063,7 @@ static void bg_put(shell_t *sh, const char *buf, size_t len) {
     while (h->len + len > h->cap && h->cap < SHELL_JOB_RING &&
            (!held_full() || !shell_held(sh))) {    // a shell's first step: always (bg_room())
         size_t cap = h->cap + RING_STEP;
-        char *b = heap_alloc_reserved(HEAP_EDIT, cap);
+        char *b = heap_alloc_or_reclaim(HEAP_EDIT, cap);
         if (!b)
             break;
         char *old = h->buf;

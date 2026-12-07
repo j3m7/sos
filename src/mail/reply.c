@@ -423,7 +423,7 @@ size_t mail_reply_head(const mail_reply_src_t *src, char *out, size_t cap,
     memset(info, 0, sizeof(*info));
     if (cap < MAIL_REPLY_HEAD_MAX)
         return 0;
-    head_work_t *w = heap_alloc_reserved(HEAP_MAIL, sizeof(*w));
+    head_work_t *w = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*w));
     if (!w) {
         info->oom = true;
         return 0;

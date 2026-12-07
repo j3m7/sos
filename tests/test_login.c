@@ -109,6 +109,17 @@ static size_t heap_free_now = 1u << 30;
 #include "core/heap.h"
 size_t heap_free(void) { return heap_free_now; }
 
+// The directory tables' side of a reclaim (files/dirtable.c; weak in core/heaptag.c): they give
+// back `tables_hold` bytes (#1088).
+void dirtable_reclaim(void);
+static size_t tables_hold;
+static unsigned reclaims;
+void dirtable_reclaim(void) {
+    reclaims++;
+    heap_free_now += tables_hold;
+    tables_hold = 0;
+}
+
 // The count kept across reboots: `kept` stands for what is in flash. boot_kept() starts the
 // console again without touching it, as a reset would.
 static unsigned kept, kept_at_begin;
@@ -1036,6 +1047,31 @@ TEST(a_full_screen_program_waits_and_redraws) {
 }
 
 // The terminal unplugged while a command runs: held the same way.
+// The hold's memory refused while the directory tables have it: they give it back and the
+// command is held, not ended (#1088).
+TEST(a_hold_short_of_memory_asks_the_directory_tables) {
+    open_console_hold();
+    type("job\r");
+    run_ms(20);
+    heap_free_now = 0;
+    tables_hold = 1u << 30;
+    reclaims = 0;
+    idle_limit = 100;
+    run_ms(150);
+    CHECK(login_locked());
+    CHECK(console_held());
+    CHECK_EQ(job_cancels, 0);
+    CHECK_EQ(reclaims, 1);
+    idle_limit = 0;
+    type("open sesame\r");
+    run_ms(100);
+    CHECK(!login_locked());
+    CHECK(shell_job_running(&sh));
+    type("\x03");
+    run_ms(20);
+    CHECK_EQ(job_cancels, 1);
+}
+
 TEST(a_disconnect_holds_the_command_too) {
     open_console_hold();
     type("job\r");
@@ -2118,6 +2154,7 @@ TEST_MAIN(
     RUN(a_password_question_is_not_held);
     RUN(no_memory_to_hold_ends_the_command_and_says_so);
     RUN(a_full_screen_program_waits_and_redraws);
+    RUN(a_hold_short_of_memory_asks_the_directory_tables);
     RUN(a_disconnect_holds_the_command_too);
     RUN(a_command_that_ends_while_held);
     RUN(typed_ahead_lines_never_run);

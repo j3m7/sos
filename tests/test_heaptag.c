@@ -144,6 +144,37 @@ TEST(an_allocation_refused_reclaims_and_tries_again) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
+// Off core 0's main loop (core 1, an interrupt handler) the tables aren't asked: pressure only,
+// and they go at the next poll (#1088).
+void dirtable_pressure(void);
+static unsigned pressures;
+void dirtable_pressure(void) {
+    pressures++;
+}
+static bool main_thread = true;
+bool heap_main_thread(void) {
+    return main_thread;
+}
+
+TEST(off_the_main_loop_a_reclaim_only_raises_pressure) {
+    free_now = HEAP_RESERVE + 1000;
+    reclaims = pressures = 0;
+    reclaimable = 4000;
+    main_thread = false;
+    CHECK(heap_alloc_or_reclaim(HEAP_EDIT, 3000) == NULL);
+    CHECK_EQ(reclaims, 0);
+    CHECK(pressures >= 1);                  // the refusal's, and the reclaim's
+    CHECK(!heap_admits(HEAP_RESERVE + 3000));
+    CHECK_EQ(reclaims, 0);
+    main_thread = true;
+    void *p = heap_alloc_or_reclaim(HEAP_EDIT, 3000);
+    CHECK(p != NULL);
+    CHECK_EQ(reclaims, 1);
+    free_now = SIZE_MAX;
+    heap_release(HEAP_EDIT, p);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
 TEST(strdup_counts) {
     char *s = heap_strdup(HEAP_NET, "print('hello')");
     CHECK(s != NULL && !strcmp(s, "print('hello')"));
@@ -171,6 +202,7 @@ TEST_MAIN(
     RUN(reserved_realloc_counts_the_whole_block);
     RUN(an_admission_short_of_memory_reclaims_and_looks_again);
     RUN(an_allocation_refused_reclaims_and_tries_again);
+    RUN(off_the_main_loop_a_reclaim_only_raises_pressure);
     RUN(strdup_counts);
     RUN(names);
     RUN(all_built_in_the_full_build);

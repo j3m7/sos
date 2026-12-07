@@ -125,7 +125,7 @@ static bool ring_take(void) {
     idle = false;
     if (ring)
         return true;
-    ring = heap_alloc_reserved(HEAP_CHAT, CHAT_RING * sizeof(msg_t));
+    ring = heap_alloc_or_reclaim(HEAP_CHAT, CHAT_RING * sizeof(msg_t));
     if (!ring)
         return false;
     memset(ring, 0, CHAT_RING * sizeof(msg_t));         // seq 0: empty

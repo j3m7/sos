@@ -38,7 +38,7 @@ static loaded_t *load(const char *state_file, const char **why) {
     }
     uint32_t n = (uint32_t)((size - MAIL_STATE_HEADER) / MAIL_STATE_RECORD);
     size_t need = sizeof(loaded_t) + n * sizeof(mail_rec_t) + (size_t)size;
-    loaded_t *l = heap_alloc_reserved(HEAP_MAIL, need);    // leaves HEAP_RESERVE free
+    loaded_t *l = heap_alloc_or_reclaim(HEAP_MAIL, need);    // leaves HEAP_RESERVE free
     if (l)
         memset(l, 0, need);
     else {
@@ -62,7 +62,7 @@ static loaded_t *load(const char *state_file, const char **why) {
 }
 
 static const char *staged_write(const char *path, const void *data, size_t n) {
-    stage_t *stage = heap_alloc_reserved(HEAP_MAIL, sizeof(*stage));    // off the stack
+    stage_t *stage = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*stage));    // off the stack
     if (!stage)
         return "out of memory";
     FRESULT fr = stage_open(stage, path);

@@ -3233,6 +3233,18 @@ size_t heap_free(void) {
     return glob_heap_left < 0 ? (size_t)1 << 30 : heap_reserve() + (size_t)glob_heap_left;
 }
 
+// The directory tables' side of a reclaim (files/dirtable.c; weak in core/heaptag.c): they give
+// back `tables_hold` bytes (#1088).
+void dirtable_reclaim(void);
+static long tables_hold;
+static unsigned reclaims;
+void dirtable_reclaim(void) {
+    reclaims++;
+    if (glob_heap_left >= 0)
+        glob_heap_left += tables_hold;
+    tables_hold = 0;
+}
+
 static const char *const glob_logs[] = {"/a.log", "/B.log", "/c.txt", "/logs/", "/logs/x.log",
                                         "/logs/old/", "/logs/old/y.log", NULL};
 
@@ -3422,6 +3434,22 @@ TEST(glob_limits_refuse_the_line) {
     glob_heap_left = -1;
     CHECK_EQ(n_executed, 0);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);      // nothing kept from a refused line
+}
+
+// `| more`'s capture refused while the directory tables hold the memory: they give it back and
+// the output is paged (#1088).
+TEST(a_capture_short_of_memory_asks_the_directory_tables) {
+    start(&io_plain);
+    paged_calls = 0;
+    glob_heap_left = 0;
+    tables_hold = 1L << 20;
+    reclaims = 0;
+    type("help | more\r");
+    CHECK(reclaims >= 1);
+    CHECK_EQ(paged_calls, 1);
+    CHECK(!strcmp(paged_text, "<help>\n"));
+    glob_heap_left = -1;
+    tables_hold = 0;
 }
 
 static void idle(int passes);
@@ -8178,6 +8206,7 @@ TEST_MAIN(
     RUN(crlf_channel_translates_newlines);
     RUN(plain_channel_leaves_newlines);
     RUN(printf_truncates_long_output);
+    RUN(a_capture_short_of_memory_asks_the_directory_tables);
     RUN(pipe_to_more_pages_a_commands_output);
     RUN(a_foreground_job_waits_while_its_output_is_still_going_out);
     RUN(pipe_to_more_pages_a_job_as_it_runs);

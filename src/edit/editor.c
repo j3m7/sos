@@ -367,7 +367,7 @@ static bool clip_set(editor_t *ed, size_t from, size_t n) {
         wipe(ed->clip, ed->clip_cap);
         copy_out(ed, from, n, ed->clip);
     } else {
-        char *b = heap_alloc_reserved(HEAP_EDIT, n ? n : 1);    // leaves HEAP_RESERVE
+        char *b = heap_alloc_or_reclaim(HEAP_EDIT, n ? n : 1);    // leaves HEAP_RESERVE
         if (!b) {
             editor_message(ed, "not enough free memory to copy that (closing an SSH session "
                                "may help)");

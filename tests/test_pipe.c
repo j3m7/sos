@@ -21,6 +21,17 @@ size_t heap_free(void) {
     return fake_heap_free;
 }
 
+// The directory tables' side of a reclaim (files/dirtable.c; weak in core/heaptag.c): they give
+// back `tables_hold` bytes (#1088).
+void dirtable_reclaim(void);
+static size_t tables_hold;
+static unsigned reclaims;
+void dirtable_reclaim(void) {
+    reclaims++;
+    fake_heap_free += tables_hold;
+    tables_hold = 0;
+}
+
 // --- fakes -----------------------------------------------------------------------------------
 
 static shell_t sh;
@@ -628,6 +639,32 @@ TEST(a_ring_leaves_the_heap_reserve) {
     fake_heap_free = 1024 * 1024;
 }
 
+// Refused while the directory tables hold the memory: they give it back and it's tried again.
+TEST(a_ring_short_of_memory_asks_the_directory_tables) {
+    pipe_ring_t r;
+    fake_heap_free = HEAP_RESERVE + PIPE_RING - 1;
+    tables_hold = 1;
+    reclaims = 0;
+    bool made = pipe_ring_init(&r);
+    CHECK(made);
+    CHECK_EQ(reclaims, 1);
+    if (!made) {
+        fake_heap_free = 1024 * 1024;
+        return;
+    }
+    fake_heap_free = HEAP_RESERVE;          // and its growth
+    tables_hold = 2 * PIPE_RING + 64;
+    char line[100];
+    memset(line, 'x', sizeof(line));
+    bool all = true;
+    for (int i = 0; i < PIPE_RING / 100 + 2 && all; i++)
+        all = pipe_ring_put(&r, line, sizeof(line));
+    CHECK(all);
+    CHECK_EQ(reclaims, 2);
+    pipe_ring_free(&r);
+    fake_heap_free = 1024 * 1024;
+}
+
 TEST_MAIN(
     RUN(grep_passes_matching_lines);
     RUN(grep_text_is_one_word_and_may_start_with_a_dash);
@@ -648,4 +685,5 @@ TEST_MAIN(
     RUN(redirect_is_a_quiet_tee);
     RUN(the_line_after_the_command_follows_the_grammar);
     RUN(a_ring_leaves_the_heap_reserve);
+    RUN(a_ring_short_of_memory_asks_the_directory_tables);
 )

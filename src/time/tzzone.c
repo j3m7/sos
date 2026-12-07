@@ -532,7 +532,7 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
     *complete = false;
     if (c->gzipped) {
         // The whole file in memory, then inflated as a download is.
-        uint8_t *gz = heap_alloc_reserved(HEAP_FILES, (size_t)c->size);
+        uint8_t *gz = heap_alloc_or_reclaim(HEAP_FILES, (size_t)c->size);
         UINT more = 0;
         bool ok = false;
         if (!gz) {
@@ -826,7 +826,7 @@ static void install(shell_t *sh) {
     // (and tls_admit() checks the handshake's own room after it). zlib's decoder comes once the
     // connection is closed (inflate_into()).
     if (j)
-        j->body = heap_alloc_reserved(HEAP_FILES, TZZONE_GZ_MAX + 1);
+        j->body = heap_alloc_or_reclaim(HEAP_FILES, TZZONE_GZ_MAX + 1);
     if (!j || !j->body) {
         shell_eprintf(sh, "timectl zone install: not enough memory for the download (%u KB, keeping "
                           "%u KB free)\n", (TZZONE_GZ_MAX + 1023) / 1024,

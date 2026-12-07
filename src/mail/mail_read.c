@@ -135,7 +135,7 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     // Up to ~64 KB at the largest cap, held while the listing drains: it leaves HEAP_RESERVE
     // free for SSH logins and TLS (#764).
     size_t need = sizeof(list_job_t) + n * sizeof(mail_rec_t) + (size_t)size;
-    list_job_t *j = heap_alloc_reserved(HEAP_MAIL, need);
+    list_job_t *j = heap_alloc_or_reclaim(HEAP_MAIL, need);
     if (j)
         memset(j, 0, need);
     else {

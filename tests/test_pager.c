@@ -24,6 +24,17 @@ size_t heap_free(void) {
     return fake_heap_free;
 }
 
+// The directory tables' side of a reclaim (files/dirtable.c; weak in core/heaptag.c): they give
+// back `tables_hold` bytes (#1088).
+void dirtable_reclaim(void);
+static size_t tables_hold;
+static unsigned reclaims;
+void dirtable_reclaim(void) {
+    reclaims++;
+    fake_heap_free += tables_hold;
+    tables_hold = 0;
+}
+
 // A source over a text in RAM that counts its reads, and can fail from an offset on.
 typedef struct {
     const char *text;
@@ -1038,6 +1049,20 @@ TEST(the_window_leaves_the_heap_reserve) {
     fake_heap_free = 1024 * 1024;
 }
 
+// Refused while the directory tables hold the memory: they give it back and it opens (#1088).
+TEST(a_window_short_of_memory_asks_the_directory_tables) {
+    static const char text[] = "one\ntwo\n";
+    source = (src_t){ .text = text, .len = strlen(text) };
+    pager_source_t src = { .read = src_read, .ctx = &source, .size = source.len, .growing = true };
+    fake_heap_free = HEAP_RESERVE + PAGER_WINDOW - 1;
+    tables_hold = 1;
+    reclaims = 0;
+    CHECK(pager_init(&pg, "test.txt", src, 0));
+    CHECK_EQ(reclaims, 1);
+    pager_free(&pg);
+    fake_heap_free = 1024 * 1024;
+}
+
 // A run with no '\n' for megabytes (a disk image, a file of zeros): each key and each frame reads
 // a bounded amount, however long the run, as the counts and searches do (PAGER_SCAN_STEP).
 #define RUN_LEN (4u * 1024 * 1024)
@@ -1327,6 +1352,7 @@ TEST_MAIN(
     RUN(a_search_on_a_big_text_runs_in_steps);
     RUN(a_scan_stops_on_ctrl_c_and_q_quits);
     RUN(the_window_leaves_the_heap_reserve);
+    RUN(a_window_short_of_memory_asks_the_directory_tables);
     RUN(long_names_and_messages_keep_whole_characters);
     RUN(a_long_run_without_newlines_reads_a_bounded_amount_a_key);
     RUN(split_lines_walk_and_count_as_the_rule_says);
