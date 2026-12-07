@@ -46,7 +46,8 @@
    - Session buffers are allocated when a connection is set up (thread context) and freed when
      it closes, so idle session slots cost no heap.
    - When every slot is busy, the client gets an SSH_MSG_DISCONNECT with reason "too many
-     connections" and a readable description instead of a TCP reset.
+     connections" and a readable description instead of a TCP reset; one that hasn't hung up
+     2 s later is reset, not closed, so it can't leave pcbs lingering in FIN_WAIT (#1123).
    - wolfSSH sessions are created and freed only in thread context (the accept callback no
      longer allocates), and closing sessions are examined under the lwIP lock so a reclaim by
      a new connection cannot race with them.
@@ -656,9 +657,21 @@ static err_t busy_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err
 	return ERR_OK;
 }
 
+/* The client didn't hang up in time: reset the connection. busy_release()'s tcp_close() would
+   leave the pcb in FIN_WAIT until the client closes too (TCP_FIN_WAIT_TIMEOUT, 20 s, or longer
+   if it doesn't acknowledge), no longer counted in busy_pending, and lwIP doesn't reclaim those
+   for a new connection: a client that keeps connecting while every slot is in use could fill
+   the pcb table and shut out all TCP, SOS's own outbound connections included (#1123). A
+   client that reads the message hangs up well before this. */
 static err_t busy_poll(void *arg, struct tcp_pcb *pcb)
 {
-	return busy_release((busy_pcb_t*)arg, pcb);	/* client didn't hang up in time */
+	tcp_arg(pcb, NULL);
+	tcp_recv(pcb, NULL);
+	tcp_err(pcb, NULL);
+	tcp_poll(pcb, NULL, 0);
+	tcp_abort(pcb);
+	busy_slot_free((busy_pcb_t*)arg);
+	return ERR_ABRT;
 }
 
 static void busy_err(void *arg, err_t err)
@@ -691,9 +704,9 @@ static void build_busy_msg(ssh_server_t *st)
 }
 
 /* Tell the client all sessions are in use: queue the reply built by build_busy_msg(), then
-   close once the client hangs up. Interrupt context, and anyone who can reach the port can
-   cause it as often as they like, so it formats and logs nothing (ssh_busy_log_service()
-   reports it). Returns ERR_OK if handled; anything else makes lwIP reset the connection. */
+   close once the client hangs up, or reset the connection if it doesn't (busy_poll()).
+   Interrupt context, and anyone who can reach the port can cause it as often as they like, so
+   it formats and logs nothing (ssh_busy_log_service() reports it). Returns ERR_OK if handled; anything else makes lwIP reset the connection. */
 static err_t ssh_server_reject_busy(ssh_server_t *st, struct tcp_pcb *pcb)
 {
 	busy_pcb_t *b = NULL;

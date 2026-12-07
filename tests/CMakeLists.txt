@@ -2070,7 +2070,8 @@ if (TARGET wolfssh_host)
     target_compile_definitions(sshd_tcp_record PRIVATE SSHD_TCP_RECORD)
     add_test(NAME sshd_tcp_seeds COMMAND sshd_tcp_record --check
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/sshd_tcp)
-    # The server taken down with a refused connection pending, then FIN, reset or poll (#485).
+    # The server taken down with a refused connection pending, then FIN, reset or poll (#485);
+    # a refused client that doesn't hang up is reset, one that does is closed (#1123).
     add_executable(test_sshd_lifecycle test_sshd_lifecycle.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_lifecycle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_lifecycle COMMAND test_sshd_lifecycle)

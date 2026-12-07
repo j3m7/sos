@@ -22,7 +22,8 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   (no bare reset). That message is built once when the server starts, and the refusal is
   logged from the main loop, counted, at most one line every 10 s: the accept callback runs in
   interrupt context and anyone who can reach the port can cause it, so it only queues the
-  message.
+  message. A client that hasn't hung up 2 s later is reset: a graceful close would leave
+  lwIP's pcb in FIN_WAIT, uncounted, and enough of those fill its pcb table (#1123).
 - **Connections that don't log in:** the login grace time is 30 s, or 5 s while every slot is
   in use (`SSH_LOGIN_GRACE_BUSY_US`). Each such connection counts against its address
   (`ssh_penalty_t`, 4 addresses tracked): at `SSH_PENALTY_FAILS` (30) within
