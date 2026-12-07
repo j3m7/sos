@@ -6,7 +6,9 @@
 #include "hardware/watchdog.h"
 #include "pico/stdlib.h"
 
+#if SOS_HAVE_FILES
 #include "core/logfile.h"
+#endif
 
 #if SOS_WATCHDOG_MS > 16777
 #error "SOS_WATCHDOG_MS exceeds the RP2350 maximum of 16777 ms"
@@ -34,7 +36,9 @@ bool wdog_caused_reset(void) {
 }
 
 void wdog_reboot(void) {
+#if SOS_HAVE_FILES
     logfile_flush();                    // what the log files haven't written yet
+#endif
     sleep_ms(100);
     watchdog_reboot(0, 0, 0);
     for (;;)

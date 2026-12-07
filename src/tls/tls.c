@@ -30,7 +30,9 @@
 #include "core/log.h"
 #include "time/timeconv.h"
 #include "time/timesync.h"
+#if SOS_HAVE_FILES
 #include "tls/certstore.h"
+#endif
 #include "tls/trust.h"
 
 #ifdef SOS_TLS_PROFILE
@@ -828,7 +830,11 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         c->relax_dates = o->relax_dates;
     }
 
+#if SOS_HAVE_FILES
     size_t setup = plain ? 0 : certstore_setup_cost();     // the card's roots, loaded at setup
+#else
+    size_t setup = 0;                                       // no card: the built-in roots only
+#endif
 
     cyw43_arch_lwip_begin();
     unsigned slot = TLS_MAX_CONNS, open = 0, open_user = 0, opening = 0;

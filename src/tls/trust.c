@@ -13,7 +13,9 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "time/timesync.h"
+#if SOS_HAVE_FILES
 #include "tls/certstore.h"
+#endif
 #include "tls/tls_roots.h"
 
 // 0 if the SubjectPublicKeyInfo holds an ECC key of at least WOLFSSL_MIN_ECC_BITS, else
@@ -125,7 +127,9 @@ int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_l
                     tls_roots[i].name, tls_root_error(r));
         logged |= bit;
     }
+#if SOS_HAVE_FILES
     loaded += certstore_load(ctx, dates_ok);    // approved extra roots from the SD card, if any
+#endif
     if (!loaded) {
         *what = "loading root certificate";
         return last;

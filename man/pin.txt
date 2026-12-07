@@ -32,10 +32,10 @@ DESCRIPTION
 
     Pins SOS uses have an owner: the SD card's SPI pins and the clock's I2C
     pins (GP16-19 and GP4-5, with the Adalogger; an image built for no
-    carrier leaves GP4-5 free), the Wi-Fi chip's, the LED, the UART
+    carrier leaves both free), the Wi-Fi chip's, the LED, the UART
     console's, the supply sense pins, and later the SD card-detect pin and
-    Lua's pins. 'pin' shows them
-    and reads them, but refuses to change them, naming the owner.
+    Lua's pins. 'pin' shows them and reads them, but refuses to change
+    them, naming the owner.
 
     The pins 'pin' changed go back to input with no pull when the console
     locks ('logout', or the idle or disconnect lock), so a forgotten output

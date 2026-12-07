@@ -10,13 +10,14 @@
 
 #include "pico/stdlib.h"
 
+#include "core/log.h"
+#include "core/settings.h"
+#if SOS_HAVE_FILES                  // the zones are read from the card's bundle; with no card,
+                                    // only a zone saved before and `timectl zone utc`
 #include "ff.h"
-
 #include "core/heap.h"
 #include "core/heaptag.h"
-#include "core/log.h"
 #include "core/repo_url.h"
-#include "core/settings.h"
 #include "core/version.h"
 #include "files/files.h"
 #include "files/path.h"
@@ -28,11 +29,13 @@
 #include <wolfssl/wolfcrypt/sha256.h>
 
 #include "sos_bundle_hashes.h"      // generated: cmake/bundle_hashes.cmake
+#endif
 #include "time/timeconv.h"
 #include "time/timesync.h"
 #include "time/tzbundle.h"
 #include "time/tzrule.h"
 
+#if SOS_HAVE_FILES
 #define TZZONE_PATH     "tz/zones.bundle.gz"        // in the repository, at the firmware's
                                                     // commit (core/repo_url.h, #498): the bundle
                                                     // gzipped (#994), inflated onto the card
@@ -76,6 +79,8 @@ static FRESULT look_up(const char *path, const char *name, tzbundle_result_t *re
     return FR_OK;
 }
 
+#endif
+
 static int64_t now_s(void) {
     struct timeval tv;
     gettimeofday(&tv, NULL);
@@ -115,9 +120,14 @@ static void show(shell_t *sh) {
         shell_printf(sh, "zone:   %s\nrule:   %s\n", c->tz_name, c->tz_rule);
         print_local_now(sh);
     } else {
+#if SOS_HAVE_FILES
         shell_printf(sh, "zone:   UTC (none set; 'timectl zone list' lists them, "
                          "'timectl zone <name>' sets one)\n");
+#else
+        shell_printf(sh, "zone:   UTC (none set; no card on this board to read zones from)\n");
+#endif
     }
+#if SOS_HAVE_FILES
     tzbundle_find_t f;
     tzbundle_result_t res = TZBUNDLE_NOT_A_BUNDLE;
     if (!sdcard_mount(NULL)) {
@@ -140,8 +150,10 @@ static void show(shell_t *sh) {
     else if (strcmp(f.rule, c->tz_rule))
         shell_printf(sh, "        its rule for %s is %s: the saved one may be stale, and "
                          "'timectl zone %s' takes the card's\n", c->tz_name, f.rule, c->tz_name);
+#endif
 }
 
+#if SOS_HAVE_FILES
 static void set(shell_t *sh, const char *name) {
     if (!shell_require_admin(sh))
         return;
@@ -188,6 +200,7 @@ static void set(shell_t *sh, const char *name) {
     shell_printf(sh, "zone:   %s\nrule:   %s (tzdata %s)\n", c->tz_name, c->tz_rule, f.version);
     print_local_now(sh);
 }
+#endif
 
 static void clear(shell_t *sh) {
     if (!shell_require_admin(sh))
@@ -200,6 +213,7 @@ static void clear(shell_t *sh) {
     shell_printf(sh, "zone:   UTC\n");
 }
 
+#if SOS_HAVE_FILES
 // --- the listing --------------------------------------------------------------------------------
 
 typedef struct {
@@ -860,8 +874,11 @@ static void install(shell_t *sh) {
     shell_run_job(sh, install_step, j);
 }
 
+#endif
+
 // --- Tab ----------------------------------------------------------------------------------------
 
+#if SOS_HAVE_FILES
 typedef struct {
     shell_value_fn fn;
     void *arg;
@@ -871,13 +888,17 @@ static void tab_name(const char *name, void *arg) {
     tab_t *t = arg;
     t->fn(name, NULL, t->arg);
 }
+#endif
 
 void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg) {
+#if SOS_HAVE_FILES
     fn("list", NULL, arg);
     fn("install", NULL, arg);
+#endif
     if (!sh->io->admin)                     // setting a zone is console only
         return;
     fn("utc", NULL, arg);
+#if SOS_HAVE_FILES
     FIL f;
     if (!sdcard_mounted() || f_open(&f, TZZONE_BUNDLE, FA_READ) != FR_OK)
         return;
@@ -885,10 +906,12 @@ void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     if (!too_big(&f))
         tzbundle_names(read_fil, &f, tab_name, &t);
     f_close(&f);
+#endif
 }
 
 // --- the command --------------------------------------------------------------------------------
 
+#if SOS_HAVE_FILES
 // Is s the word w, alone or followed by a space?
 static const char *word(const char *s, const char *w) {
     size_t n = strlen(w);
@@ -899,10 +922,12 @@ static const char *word(const char *s, const char *w) {
         s++;
     return s;
 }
+#endif
 
 void tzzone_command(shell_t *sh, const char *args) {
     while (*args == ' ')
         args++;
+#if SOS_HAVE_FILES
     const char *list_prefix = word(args, "list");
     const char *after_install = word(args, "install");
     if (!*args)
@@ -920,4 +945,15 @@ void tzzone_command(shell_t *sh, const char *args) {
         shell_job_failed(sh);
     } else
         set(sh, args);
+#else
+    if (!*args) {
+        show(sh);
+    } else if (!strcasecmp(args, "utc")) {
+        clear(sh);
+    } else {
+        shell_eprintf(sh, "timectl zone: no card on this board to read zones from: only "
+                          "'timectl zone utc' (a zone saved before stays in use)\n");
+        shell_job_failed(sh);
+    }
+#endif
 }
