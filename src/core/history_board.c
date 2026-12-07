@@ -145,6 +145,18 @@ bool history_nts_floor(uint32_t t) {
 }
 
 #ifdef SOS_TEST_COMMANDS
+bool history_test_record(bool *was_full) {
+    *was_full = false;
+    if (!history_sector())
+        return false;
+    history_scan_t s;
+    history_scan(history_sector(), &s);
+    *was_full = s.state == HISTORY_OURS && s.next >= HISTORY_SLOTS;
+    history_rec_t rec = {.kind = HISTORY_KIND_TEST, .uptime_s = HISTORY_NONE,
+                         .wall = HISTORY_NONE};
+    return history_append(&store, &rec) >= 0;
+}
+
 unsigned history_fill(void) {
     unsigned n = 0;
     for (;;) {

@@ -1941,7 +1941,18 @@ static void core1_main(void) {
     }
 }
 
+#ifdef SOS_TEST_COMMANDS
+static volatile bool lent;              // core 1 runs `psram test`'s loops: no script starts
+
+void lua_core1_lend(bool on) { lent = on; }
+bool lua_core1_lent(void) { return lent; }
+#endif
+
 bool lua_core1_start(void) {
+#ifdef SOS_TEST_COMMANDS
+    if (lent)
+        return false;
+#endif
     if (stack)
         return true;
     stack = heap_alloc_reserved(HEAP_LUA, LUA_CORE1_STACK);   // leaves HEAP_RESERVE (#710)

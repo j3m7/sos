@@ -534,6 +534,12 @@ add_executable(test_trng_dump test_trng_dump.c ${SOS_ROOT}/src/core/trng_dump.c)
 target_include_directories(test_trng_dump PRIVATE ${SOS_ROOT}/src)
 add_test(NAME trng_dump COMMAND test_trng_dump)
 
+# src/core/psramtest.c: `psram test`'s pure half (docs/design/psram.md §8): the patterns, the check
+# of core 1's writer, the statistics, the figures' arithmetic and the chase ring.
+add_executable(test_psramtest test_psramtest.c ${SOS_ROOT}/src/core/psramtest.c)
+target_include_directories(test_psramtest PRIVATE ${SOS_ROOT}/src)
+add_test(NAME psramtest COMMAND test_psramtest)
+
 # src/core/statecheck.c: the checks of stored state, the pure half (docs/design/health.md §9.3):
 # the judging of config, rootsecret, otp, failcount, hostkey and card from made-up inputs, the OTP
 # row ECC against picotool's code, and the dev key hashes against keys/*.pem (with openssl).

@@ -28,4 +28,11 @@ void lua_core1_stop(void);
 // Kept while core 1 is parked.
 size_t lua_core1_stack_peak(void);
 
+#ifdef SOS_TEST_COMMANDS
+// `psram test` and `psram load` (core/psramtest_board.c) run their own loops on core 1 while it is
+// parked: lent, lua_core1_start() refuses, so no script starts on top of them.
+void lua_core1_lend(bool on);
+bool lua_core1_lent(void);
+#endif
+
 #endif

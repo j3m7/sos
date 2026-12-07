@@ -490,9 +490,10 @@ Each (a) with the cache clean, (b) right after writing at least 32 KB of PSRAM (
 so most lines are dirty; the cache is shared with code fetches, so the dirty count is approximate),
 (c) with core 1 writing PSRAM in a loop when the flash operation stops it. Then, after each: the
 PSRAM pattern intact (core 1's writes included), the PSRAM set up again (a read and a write
-after), the time the PSRAM's setup adds (the operation timed with and without `hardware_psram`
-linked, on the same image otherwise), and a core-0 benchmark's speed in the 100 ms after a write
-against before (the cache refilling). *Stop:* any PSRAM corruption or failed setup, or the
+after), the time the PSRAM's setup adds (`psram_reinitialize()` timed alone under the same
+lockout, a fifth operation beside the four above: one image does it, where timing each operation
+with and without `hardware_psram` linked would need two), and a core-0 benchmark's time right after a
+write against before (the cache refilling). *Stop:* any PSRAM corruption or failed setup, or the
 longest interrupts-off time growing by more than a few milliseconds.
 
 **M4. The shared cache.** Core 0 benchmarks (a SHA-256 over an SRAM buffer, an SSH transfer's

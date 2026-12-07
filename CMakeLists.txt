@@ -918,6 +918,15 @@ if (SOS_TEST_COMMANDS)
         set_source_files_properties(src/files/sdfault.c PROPERTIES COMPILE_OPTIONS
             "${SOS_FIRMWARE_WARNINGS}")
     endif()
+    # `psram` (docs/design/psram.md §8, phase 0): the PSRAM is set up at boot by the SDK's
+    # hardware_psram, linked here only, so that no other image touches chip select 1 (GPIO47).
+    if (SOS_BOARD_FAMILY STREQUAL "plus2")
+        target_sources(sos PRIVATE src/core/psramtest.c src/core/psramtest_board.c)
+        set_source_files_properties(src/core/psramtest.c src/core/psramtest_board.c PROPERTIES
+            COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+        target_link_libraries(sos hardware_psram pico_multicore)   # core 1 even without Lua
+        message(STATUS "SOS: this image sets up the PSRAM and has `psram` (test builds, Plus 2 W)")
+    endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()

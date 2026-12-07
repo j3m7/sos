@@ -19,6 +19,9 @@ typedef struct {
 } timed_t;
 
 static flashop_stats_t stats;
+#ifdef SOS_TEST_COMMANDS
+static flashop_probe_t probe;
+#endif
 
 // Set when a flash_range_program() call is refused (its source isn't in RAM: flashop.h).
 static volatile bool bad_source;
@@ -63,7 +66,18 @@ bool flashop_run(void (*fn)(void *), void *param) {
     stats.last_us = t.us;
     if (t.us > stats.max_us)
         stats.max_us = t.us;
+#ifdef SOS_TEST_COMMANDS
+    probe.ops++;
+    probe.sum_us += t.us;
+    if (t.us > probe.max_us)
+        probe.max_us = t.us;
+#endif
     return true;
 }
 
 flashop_stats_t flashop_stats(void) { return stats; }
+
+#ifdef SOS_TEST_COMMANDS
+void flashop_probe_reset(void) { probe = (flashop_probe_t){0}; }
+flashop_probe_t flashop_probe(void) { return probe; }
+#endif
