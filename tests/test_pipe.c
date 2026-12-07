@@ -633,6 +633,7 @@ TEST(a_ring_leaves_the_heap_reserve) {
     pipe_ring_t r;
     fake_heap_free = HEAP_RESERVE + PIPE_RING - 1;
     CHECK(!pipe_ring_init(&r));
+    CHECK(!pipe_ring_put(&r, "x", 1));      // a ring that was refused takes nothing
     fake_heap_free = HEAP_RESERVE + PIPE_RING;
     CHECK(pipe_ring_init(&r));
     pipe_ring_free(&r);

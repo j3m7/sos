@@ -118,7 +118,7 @@ static bool for_peer(const msg_t *m, const peer_t *p) {
 }
 
 // The ring, taken from the heap if it isn't held: false if there's no room for it (the heap's
-// reserve rules, core/heaptag.h's heap_alloc_reserved()). Before anything is posted: wall, chat
+// reserve rules, core/heaptag.h's heap_alloc_or_reclaim()). Before anything is posted: wall, chat
 // and a script's wall refuse on false; a leave or a chat line comes only from a peer in the
 // room, which holds the ring (ring_held()).
 static bool ring_take(void) {

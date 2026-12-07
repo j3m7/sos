@@ -62,9 +62,10 @@ void heap_release(heap_tag_t tag, void *p);
 // store, safe from either core and from interrupts; nothing in a build without the tables.
 void heap_pressure(void);
 // The directory tables give their memory back now rather than at the next poll, so they are never
-// the reason a job is refused (docs/design/dir-table.md §3.5). Only on core 0's main loop between
-// FatFs calls: elsewhere (core 1, an interrupt handler, inside a FatFs call) it raises pressure
-// and they go at the next poll (#1088). Nothing in a build without the tables.
+// the reason a job is refused (docs/design/dir-table.md §3.5). Only on core 0's main loop: on core
+// 1 or in an interrupt handler it raises pressure and they go at the next poll (#1088); while a
+// table is in use (a build or a lookup, inside a FatFs call) dirtable_poll() keeps the pressure
+// for after it. Nothing in a build without the tables.
 void heap_reclaim(void);
 // An admission's test: true if heap_free() is at least `need`; if it isn't, heap_reclaim() and
 // look again. True in a host build without core/heap.c.

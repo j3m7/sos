@@ -899,6 +899,10 @@ bool pipe_ring_put(pipe_ring_t *r, const char *buf, size_t len) {
         return true;
     if (r->over)
         return false;
+    if (!r->cap) {                          // no ring (its init was refused): nothing grows from 0
+        r->over = true;
+        return false;
+    }
     if (r->off + r->len + len > r->cap && r->off) {     // move what waits to the front
         memmove(r->buf, r->buf + r->off, r->len);
         r->off = 0;

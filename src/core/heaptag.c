@@ -147,8 +147,9 @@ void dirtable_reclaim(void);
 #pragma weak heap_main_thread
 
 // Off core 0's main loop (core 1, an interrupt handler: lwIP's callbacks) the tables aren't
-// touched: pressure only, as a refusal raises, and they go at the next poll (#1088). Inside a
-// FatFs call, dirtable_poll() keeps the pressure for later itself.
+// touched: pressure only, as a refusal raises, and they go at the next poll (#1088). On it,
+// dirtable_poll() keeps the pressure for later itself while a table is in use (a build or a
+// lookup inside a FatFs call), and drops them otherwise, inside a FatFs call too (§5.4).
 void heap_reclaim(void) {
     if (heap_main_thread && !heap_main_thread()) {
         heap_pressure();

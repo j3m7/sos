@@ -266,7 +266,7 @@ The console asks for the console password before it takes any command (issue #64
 ## `console_hold.c`, `holdbuf.c`: a console command behind the lock (host tested in test_login)
 
 When the console locks itself while a command runs or asks, `login.c` calls the `hold` hook.
-`console_hold()` allocates (HEAP_SHELL, `heap_alloc_reserved`, ~7 KB) a password shell and a
+`console_hold()` allocates (HEAP_SHELL, `heap_alloc_or_reclaim`, ~7 KB) a password shell and a
 4 KB buffer, rebinds the console's shell to a holding channel (no input; output into the buffer,
 `holdbuf.c`; write space = the room left less 256 B, 0 for a full-screen program; no terminal,
 so no progress line), and binds the password shell to the real channel. A full-screen program's

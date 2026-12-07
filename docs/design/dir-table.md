@@ -224,15 +224,26 @@ something else fails:
   they start (`heap_free()` against what they need) don't go through `heap_alloc_reserved()`, so
   the flag alone would leave the tables as the only reason for a refusal for as long as they are
   in use: a cron script every 10 minutes refused for 24 hours while the soak keeps `/soak`'s
-  table alive. On core 0's main loop, outside FatFs calls, each such admission asks first:
+  table alive. On core 0's main loop, each such admission asks first:
   `heap_admits(need)` (`core/heaptag.c`) returns true if `heap_free()` is enough. Otherwise it
   calls `heap_reclaim()`, which raises the flag and polls at once (`dirtable_reclaim()`: the
-  tables freed, the marks kept), and then looks again. The ones that do this:
+  tables freed, the marks kept), and then looks again. `heap_reclaim()` frees nothing on core 1
+  or in an interrupt handler (lwIP's callbacks): it raises the flag there, for the next poll
+  (#1088). Nor while a table is in use, a build or a lookup inside a FatFs call: the poll keeps
+  the flag for after it. Otherwise it may run inside a FatFs call too (§5.4). The ones that do
+  this:
   - `tar` (x and c, the gzip decoder), `gzip`/`gunzip`, `man install`, `time zone install`;
   - `mail sync`, `mail send`;
   - a Lua script's start (`lua_mem_start_admit()`, core 1's stack and the first block);
   - the editor's room for a file;
-  - TLS admission refusing for heap: it reclaims, then judges the connection again.
+  - TLS admission refusing for heap: it reclaims, then judges the connection again;
+  - every allocation that fails an operation when refused (#1081, #1088), through
+    `heap_alloc_or_reclaim()` and `heap_realloc_or_reclaim()`: a refusal reclaims and tries once
+    more. Pattern expansion (its reader and names), the names `cat`, `ls`, `tail` and the like
+    copy, the shell's capture, pipes and output buffers, the console hold, the editor's
+    clipboard, the pager's window, `time zone install`'s buffers, mail's work blocks and chat's
+    ring. Not Lua's two blocks (taken right after its admission), the read-ahead buffer (at mount,
+    before any table) or the tables' own chunks.
 
   Lua's allocator on core 1 only raises the flag, as above. This is part of the design, not an
   option: without it, a table could be the reason a script or a connection fails.

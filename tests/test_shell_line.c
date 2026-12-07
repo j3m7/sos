@@ -3477,7 +3477,7 @@ TEST(a_capture_short_of_memory_asks_the_directory_tables) {
     tables_hold = 1L << 20;
     reclaims = 0;
     type("help | more\r");
-    CHECK(reclaims >= 1);
+    CHECK_EQ(reclaims, 1);
     CHECK_EQ(paged_calls, 1);
     CHECK(!strcmp(paged_text, "<help>\n"));
     glob_heap_left = -1;
