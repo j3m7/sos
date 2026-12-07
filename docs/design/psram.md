@@ -164,8 +164,9 @@ package and under its glitch detector and debug lock (docs/security/). So:
   `sdcrypt_wipe()`, `mail_session_wipe()`) is `HEAP_INTERNAL`. A migration PR that moves one is
   wrong.
 - **Lua scripts' own secrets** (a token a script builds into a header, a password it reads) are in
-  the script's state, and a script's state is in PSRAM by default. A script that holds secrets is
-  started in SRAM instead (`lua -s`, §6; the user's answer to question 6, §10.1).
+  the script's state. A script's state is in SRAM by default; only a script started in PSRAM mode
+  (`lua -p`, §6) puts its state, and the secrets in it, in PSRAM. Whoever asks for that mode
+  accepts it (the user's answers to questions 6 and 8, §10.1).
 - **Plaintext from encrypted cards is accepted in PSRAM** (user, 2026-12-06, §10.1): files read
   from an encrypted card are plaintext once read, and file, editor, mail and tar buffers in PSRAM
   put it on an external chip. The RP2350 can't encrypt PSRAM: its only encryption is encrypted
@@ -372,23 +373,23 @@ or the other. With the state in PSRAM:
 
 - **The start check** (`lua_mem_start_check`) needs SRAM for core 1's stack and the 6 KB block,
   above the 64 KB reserve as now, and PSRAM for `LUA_START_MIN` (24 KB).
-- **The limit** (`LUA_MEM_LIMIT`, 128 KB) becomes a per-pool constant: 128 KB in SRAM, and in
-  PSRAM 128 KB at first, raised step by step with M5 rerun at each step to see what it costs
-  (§5, §10.1).
-- **One pool per script, PSRAM by default, SRAM when asked** (user, 2026-12-07, §10.1). The pool
-  is chosen when the script starts and every block of its state comes from it; a block the pool
-  refuses fails, with no fallback to the other pool (§4.3). So `may_grow()` (`lua_mem.c:23-41`)
-  checks one pool, the script's.
-  - **By default** the state is in PSRAM when the start check finds room there, otherwise in SRAM
-    under today's limit.
-  - **`lua -s`** starts a script with its state in SRAM, under today's 128 KB limit and today's
-    start and growth checks: for a script that handles tokens or passwords (§3.3). It goes with
-    every form that starts a script: `lua -s <file>`, `lua -s -e <code>`, `lua -s -b <file>`,
-    and `lua -s` for the prompt. On a board without PSRAM it is accepted and changes nothing.
+- **The limit** (`LUA_MEM_LIMIT`, 128 KB) becomes a per-pool constant: 128 KB in SRAM, as now,
+  and in PSRAM 128 KB at first, raised step by step with M5 rerun at each step to see what it
+  costs (§5, §10.1). PSRAM mode exists for its higher limit, so the steps aim well past SRAM's.
+- **One pool per script, SRAM by default, PSRAM when asked** (user, 2026-12-07, §10.1, answer 8,
+  after M4's figures). The pool is chosen when the script starts and every block of its state
+  comes from it; a block the pool refuses fails, with no fallback to the other pool (§4.3). So
+  `may_grow()` (`lua_mem.c:23-41`) checks one pool, the script's.
+  - **By default** a script runs as today: its state in SRAM, under today's 128 KB limit and
+    today's start and growth checks. `/var/lua/autorun.lua` starts the same way.
+  - **`lua -p`** (PSRAM mode) starts a script with its state in PSRAM, under the PSRAM limit: for
+    a task that needs more memory than SRAM's limit allows. It goes with every form that starts a
+    script: `lua -p <file>`, `lua -p -e <code>`, `lua -p -b <file>`, and `lua -p` for the prompt.
+    It is refused when the PSRAM pool has no room for `LUA_START_MIN`, and on a board without
+    PSRAM (no silent fallback to SRAM: the script asked for the larger limit). While it runs,
+    the rest of the system slows (§8.1, M4): that is the trade the person asking for it makes.
     `lua ps` shows which pool a running script's state is in. The option's letter is a
     proposal, fixed when phase 2 builds it.
-  - `/var/lua/autorun.lua` starts with the default; a way for it to ask for SRAM is left to
-    phase 2.
 - **Growth** checks the PSRAM pool's room instead of SRAM's reserve (`LUA_MEM_LOOK` stays).
 - **Speed** is the risk: the garbage collector chases pointers, and M4 (§8.1) showed that pointer
   chasing in PSRAM on core 1 slows core 0's code about 10× in the worst case. M5 measures a
@@ -428,12 +429,13 @@ so a test build lets them change without a rebuild or a reflash:
 - `mem` marks a changed limit (`lua limit 512 KB (test)`), so a measurement's output records
   the limits it ran under.
 
-**Phase 2: the four big, simple moves.** Lua's state with `lua -s` (§6), zlib (`gz.c`'s `zalloc` chooses
-`HEAP_BULK` for the window and the deflate tables, by size), tar's remembered paths, the
-directory tables (with their pressure moved to the PSRAM pool). About five call sites. Board run:
-the `tar x` scenario of §5 with three SSH sessions and a TLS request, before and after; the Lua
-benchmark; `uptime`'s longest flash write with a history sector erase forced during a PSRAM-heavy
-script (M3's case (c) already showed PSRAM survives that; this checks it with the real users).
+**Phase 2: the four big, simple moves.** Lua's PSRAM mode, `lua -p` (§6), zlib (`gz.c`'s
+`zalloc` chooses `HEAP_BULK` for the window and the deflate tables, by size), tar's remembered
+paths, the directory tables (with their pressure moved to the PSRAM pool). About five call
+sites. Board run: the `tar x` scenario of §5 with three SSH sessions and a TLS request, before
+and after; the Lua benchmark; `uptime`'s longest flash write with a history sector erase forced
+during a PSRAM-heavy script (M3's case (c) already showed PSRAM survives that; this checks it
+with the real users).
 
 **Phase 3: mail, editor, pager, pipes, globs, certificates, chat, detach rings.** One PR per
 area, moving only what §5 marks bulk: the structures that embed a `FIL` or a read buffer wait for
@@ -545,7 +547,8 @@ uncached 519.1 and 513.6 ns. What this means:
 **M2. DMA from the card: not run.** dev-3's card is encrypted, so M2 skipped (§3.2: an encrypted
 card's writes never DMA from the caller's buffer). The card was not touched: formatting it, or
 putting in another, is for the user. **Open: M2 needs a plain scratch card in dev-3, the user's
-choice (§10, question 7).** Until it runs, §3.2's rule stands: DMA targets are `HEAP_INTERNAL`
+choice (§10, question 7; answered in §10.2: dev-3's own card, formatted plain for the run).**
+Until it runs, §3.2's rule stands: DMA targets are `HEAP_INTERNAL`
 (phase 4 waits for M2).
 
 **M3. Flash writes.** Each operation's longest interrupts-off time in a run, in microseconds,
@@ -595,8 +598,9 @@ every flash operation, (c) core 1 writing PSRAM throughout:
   transfers) slows with it.
 - A real script interleaves PSRAM accesses with computation, so it should cost less than M4's
   loop. How much less, M5 measures (§8, M5).
-- The user's choice (§10.1, answer 6: PSRAM by default, `lua -s` for SRAM) stands until M5 has
-  run; §10, question 8 puts the cost to the user with M5's figures.
+- With these figures the user chose **SRAM as Lua's default** and a PSRAM mode with higher
+  limits for the scripts that need them (§10.1, answer 8; §6). M5 still measures what PSRAM mode
+  costs, to set its limit.
 
 ## 9. Testing
 
@@ -646,7 +650,17 @@ every flash operation, (c) core 1 writing PSRAM throughout:
 6. Lua scripts' secrets: the user's words, "I like the idea of letting a lua script being able
    to to run in ram", and then "Default to PSRAM and choose SRAM when invoking lua". So a
    script's state is in **PSRAM by default**, and **SRAM when `lua` is invoked to ask for it**
-   (`lua -s`, §6).
+   (`lua -s`, §6). Replaced by answer 8.
+
+### 10.2 Answers (user, 2026-12-07, after phase 0)
+
+7. A plain card for M2: "I don't have an extra card but you are allowed to format the existing
+   card in order to do it." So M2 runs on dev-3's own card, formatted plain for the run, and it is
+   formatted encrypted again afterwards (§8.1).
+8. Lua's default pool: "given that slow down i think sram as the default is best with a psram
+   mode that offers higher memory limits for tasks that really need it." So a script's state is in
+   **SRAM by default**, and **in PSRAM when `lua` is invoked in PSRAM mode** (`lua -p`, §6), with
+   the higher PSRAM limit. This replaces answer 6.
 
 ## 11. Risks
 
@@ -654,8 +668,8 @@ every flash operation, (c) core 1 writing PSRAM throughout:
   every file job. The gain from phases 2-3 doesn't depend on it.
 - **PSRAM slows the whole system** through the shared cache. M4 (§8.1) measured it: core 0's
   code about 10× slower while core 1 misses in PSRAM continuously, and SSH echo up to 428 ms.
-  Bulk use is kept to streams. Lua's state is in PSRAM by default (§10.1, answer 6), so M5 must
-  show what a real script costs core 0 before phase 2's Lua move merges (§10, question 8).
+  Bulk use is kept to streams. Lua's state is in SRAM by default (§10.2, answer 8); only PSRAM
+  mode (`lua -p`) pays this cost, and M5 measures it to set that mode's limit.
 - **A longer interrupts-off window at flash writes** (M3): about 50 ms for an erase on dev-3
   (§8.1; §3.1's "up to about 400 ms" is the worst case). Dirty lines added about 0.55 ms
   (§8.1), so the clean by address outside the window isn't needed now.
