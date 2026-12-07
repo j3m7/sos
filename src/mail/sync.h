@@ -32,8 +32,8 @@
 //      as it is written, and its record appended to <folder>.idx.new before the next state save.
 //      After the last save of a sync that wasn't stopped, records are made for stored messages
 //      that have none (newest first, reading each one's header from its file) for up to
-//      MAIL_SYNC_BACKFILL_MS (#962), and .idx.new is merged with <folder>.idx into a new .idx (stage.h). The
-//      index never fails the sync: a step that can't be done leaves it as it was.
+//      MAIL_SYNC_BACKFILL_MS (#962), and .idx.new is merged with <folder>.idx into a new .idx
+//      (stage.h). The index never fails the sync: a step that can't be done leaves it as it was.
 //   7. Ctrl-C (mail_sync_stop()), a full card, the per-sync byte cap, the sync's time limit
 //      (MAIL_SYNC_TIME_LIMIT_MS) or a dropped connection stop it cleanly: the state written so
 //      far stays valid, and the next sync goes on (the reconcile pass then waits for a sync that
