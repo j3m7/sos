@@ -108,9 +108,15 @@ over a state drops them all.
 
 ## `mail_read.c`, `header.c`: reading the card (2c)
 
-`mail list` and `mail read` need no network: the folder's state, and for each message the first
-16 KB of its file, through `header.c` (a field unfolded, NULs dropped; RFC 5322 dates to UTC,
-shown in the board's zone). `fuzz_mail_header` checks the fields stay bounded and single-line.
+`mail list` and `mail read` need no network. `mail list` reads the folder's state and, for each
+message, its record in `<folder>.idx` (#961): read backwards in step with the list, newest first,
+at most 32 reads a step. A record that doesn't parse is skipped; UIDs that don't strictly
+increase, or a card change, mean the index is abandoned for the run. A message without a record
+has its file's header scanned in 2 KB pieces by `summary.c`, so a line is the same either way
+(`test_mail_cmd` compares both paths with a copy of the old algorithm). A record is trusted
+without its file: a file removed by hand keeps its line until sync fetches it again. `mail read` reads the file through `header.c` (a field unfolded, NULs dropped; RFC 5322
+dates to UTC, shown in the board's zone). `fuzz_mail_header` checks the fields stay bounded and
+single-line.
 
 ## `summary.c`, `index.c`: a folder's summary index (#961; pure C, host tested, fuzzed)
 

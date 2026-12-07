@@ -26,7 +26,9 @@
 #include <unistd.h>
 
 #include "core/heapwalk.h"
+#include "hardware/sync.h"
 #include "pico/mutex.h"
+#include "pico/platform.h"
 
 // newlib's bins and the arena's start (mallocr.c), for heap_largest_free(): the layout
 // core/heapwalk.h describes, checked for as bgcheck_board.c's heap-walk does.
@@ -80,6 +82,10 @@ void heap_snapshot(heap_snapshot_t *out) {
 size_t heap_free(void) {
     heap_info_t h = heap_info();
     return h.total > h.used ? h.total - h.used : 0;
+}
+
+bool heap_main_thread(void) {
+    return get_core_num() == 0 && __get_current_exception() == 0;
 }
 
 static uint32_t read_word(void *ctx, uint32_t addr) {

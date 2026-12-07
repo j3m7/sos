@@ -13,13 +13,14 @@
 #include "core/heaptag.h"
 #include "ff.h"
 #include "files/files.h"
+#include "files/holds.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
 #include "mail/account.h"
 #include "mail/folder.h"
 #include "mail/change.h"
-#include "mail/header.h"
 #include "mail/imap.h"
+#include "mail/index.h"
 #include "mail/mail_cmd.h"
 #include "mail/maildir.h"
 #include "mail/mime.h"
@@ -33,12 +34,13 @@
 #include "time/tzshow.h"
 #include "edit/edit.h"
 
-// A message's header block is read whole, up to HEADER_READ bytes, as mail reply reads it: Gmail
-// puts ~10 KB of ARC, DKIM and Received fields before Date, From and Subject (#573). In pieces,
-// stopping at the empty line that ends it, so a short header costs one piece as before. In the
-// job (heap), not on a frame.
-#define HEADER_READ  (16u << 10)
+// What `mail list` shows of a message (mail/summary.h): from the folder's summary index (#961,
+// mail/index.h) when it has the message, else from the message's file: its first
+// MAIL_HDR_WINDOW bytes (Gmail puts ~10 KB of ARC, DKIM and Received fields before Date, From and
+// Subject, #573) through the header scan, HEADER_PIECE at a time, stopping once the header has
+// ended, so a short header costs one piece. Either way the same summary, so the same line.
 #define HEADER_PIECE 2048
+#define INDEX_READS  32                     // index records looked at in one step, at most
 
 static void put_out(shell_t *sh, const char *s) {
     termtext_t t = TERMTEXT_INIT;
@@ -89,7 +91,16 @@ typedef struct {
     size_t raw_cap;
     tzrule_t tz;
     uint32_t i;                         // records left to show (newest first)
-    char buf[HEADER_READ + 1];
+    // `mail list` only (#961): <folder>.idx, open while the list walks it from its end (its UIDs
+    // strictly increase, the list's decrease, so one pass serves the whole list), and the scan
+    // of a message the index doesn't have.
+    FIL ix;
+    bool ix_open;
+    files_hold_t ix_hold;
+    uint32_t ix_pos;                    // the next record to look at is ix_pos - 1
+    uint32_t ix_last;                   // the last UID read (0: none yet)
+    mail_hdr_scan_t scan;
+    char piece[HEADER_PIECE];
     mail_fstate_t st;
     mail_rec_t recs[];
 } list_job_t;
@@ -135,7 +146,7 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     // Up to ~64 KB at the largest cap, held while the listing drains: it leaves HEAP_RESERVE
     // free for SSH logins and TLS (#764).
     size_t need = sizeof(list_job_t) + n * sizeof(mail_rec_t) + (size_t)size;
-    list_job_t *j = heap_alloc_reserved(HEAP_MAIL, need);
+    list_job_t *j = heap_alloc_or_reclaim(HEAP_MAIL, need);
     if (j)
         memset(j, 0, need);
     else {
@@ -186,19 +197,6 @@ static void cut(char *s, size_t max) {
     s[max] = '\0';
 }
 
-// "Ann Smith <ann@example.com>" -> "Ann Smith"; a bare address as it is.
-static void sender(char *from) {
-    char *lt = strchr(from, '<');
-    if (lt && lt > from) {
-        *lt = '\0';
-        size_t n = strlen(from);
-        while (n && (from[n - 1] == ' ' || from[n - 1] == '"'))
-            from[--n] = '\0';
-        if (from[0] == '"')
-            memmove(from, from + 1, strlen(from));
-    }
-}
-
 // The flags as the owner sees them: the server's, with a local change not yet pushed applied.
 static unsigned seen_flags(const mail_rec_t *r) {
     return mail_change_seen_flags(r->flags, r->pending);
@@ -219,71 +217,126 @@ static uint32_t visible(const list_job_t *j) {
     return k;
 }
 
-// Does buf[0, n) hold the empty line that ends a header (LF LF or LF CR LF)?
-static bool header_ended(const char *buf, size_t n) {
-    for (size_t i = 0; i + 1 < n; i++)
-        if (buf[i] == '\n' && (buf[i + 1] == '\n' || (buf[i + 1] == '\r' && i + 2 < n &&
-                                                       buf[i + 2] == '\n')))
-            return true;
-    return false;
+static void index_close(list_job_t *j) {
+    if (!j->ix_open)
+        return;
+    if (!files_card_changed(j->ix_hold))
+        f_close(&j->ix);                    // (another card's FIL is just forgotten)
+    j->ix_open = false;
+    files_release(j->ix_hold);
 }
 
-// A message's header into j->buf: the bytes read (0 if it isn't on the card), HEADER_PIECE at a
-// time until the empty line after the header is in, or HEADER_READ bytes.
-// read_head and list_line are separate leaves under list_step (noinline): the path and the FIL
-// never sit beside the header fields. All in one frame they came to 1560 bytes in an -O2
-// build, past -Wstack-usage's 1536 (#500).
-static __attribute__((noinline)) size_t read_head(list_job_t *j, const mail_rec_t *r) {
+// The folder's index for the list, if it is this folder's (its UIDVALIDITY, a size that matches
+// its count). Without one every line comes from the message's file.
+static void index_open(list_job_t *j) {
     char path[MAIL_SYNC_PATH_MAX];
-    FIL f;
-    size_t got = 0;
-    if (!msg_file(j, r, path, sizeof(path)) || f_open(&f, path, FA_READ) != FR_OK)
-        return 0;
-    while (got < HEADER_READ) {
-        UINT n = 0;
-        size_t want = HEADER_READ - got < HEADER_PIECE ? HEADER_READ - got : HEADER_PIECE;
-        if (f_read(&f, j->buf + got, (UINT)want, &n) != FR_OK || n == 0)
-            break;
-        size_t from = got > 2 ? got - 2 : 0;    // an empty line across the pieces' seam
-        got += n;
-        if (header_ended(j->buf + from, got - from))
-            break;
+    uint8_t h[MAIL_INDEX_HEADER];
+    uint32_t uv = 0, n = 0;
+    UINT got = 0;
+    if (!mail_index_path(j->state, false, path, sizeof(path)) ||
+        f_open(&j->ix, path, FA_READ) != FR_OK)
+        return;
+    j->ix_open = true;
+    j->ix_hold = files_hold();
+    if (f_read(&j->ix, h, sizeof(h), &got) != FR_OK || got != sizeof(h) ||
+        mail_index_header_parse(h, &uv, &n) != NULL || uv != j->st.uidvalidity ||
+        !mail_index_size_ok(f_size(&j->ix), n)) {
+        index_close(j);
+        return;
     }
-    f_close(&f);
-    return got;
+    j->ix_pos = n;
 }
 
-// One line of `mail list`: message `num`, from the `got` bytes of its header in j->buf.
-static __attribute__((noinline)) void list_line(shell_t *sh, const list_job_t *j,
-                                                const mail_rec_t *r, unsigned long num,
-                                                size_t got) {
-    char date[16 + TZRULE_ABBR_MAX] = "-", from[64] = "", subject[96] = "";
-    char field[200];
-    if (mail_header_field(j->buf, got, "Date", field, sizeof(field))) {
-        int64_t t;
-        if (mail_date_parse(field, &t)) {
-            static const char *const mon[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                              "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-            timeconv_cal_t c;
-            tzrule_local_t l = tzrule_at(&j->tz, t);
-            timeconv_to_cal(t + l.offset, &c);
-            snprintf(date, sizeof(date), "%s %2d %02d:%02d %s", mon[(c.month - 1) % 12],
-                     c.day % 100, c.hour % 100, c.min % 100, l.abbr);   // named zone (#672)
+
+// Record r's summary from the index: 1 found, 0 not there, -1 not known yet (this step's reads
+// are used up: ask again next step). A record that doesn't parse is skipped (its message is read
+// from its file); UIDs that don't strictly increase end the index's use for the rest of the list.
+static int index_find(list_job_t *j, const mail_rec_t *r, mail_summary_t *out) {
+    if (j->ix_open && files_card_changed(j->ix_hold))
+        index_close(j);
+    for (unsigned reads = 0; j->ix_open && j->ix_pos > 0; reads++) {
+        if (reads == INDEX_READS)
+            return -1;
+        uint8_t rec[MAIL_INDEX_RECORD];
+        mail_index_rec_t x;
+        UINT got = 0;
+        if (f_lseek(&j->ix, MAIL_INDEX_HEADER + (FSIZE_t)(j->ix_pos - 1) * MAIL_INDEX_RECORD) !=
+                FR_OK ||
+            f_read(&j->ix, rec, sizeof(rec), &got) != FR_OK || got != sizeof(rec)) {
+            index_close(j);
+            break;
+        }
+        if (mail_index_rec_parse(rec, &x) != NULL) {
+            j->ix_pos--;
+            continue;
+        }
+        if (j->ix_last && x.uid >= j->ix_last) {
+            index_close(j);                 // not in order: not an index after all
+            break;
+        }
+        if (x.uid < r->uid)
+            return 0;                       // r has none; this one is a later line's
+        j->ix_last = x.uid;
+        j->ix_pos--;
+        if (x.uid == r->uid) {
+            *out = x.s;
+            return 1;
         }
     }
-    if (mail_header_field(j->buf, got, "From", field, sizeof(field))) {
-        sender(field);
-        mime_hdr_decode(field, from, sizeof(from));     // RFC 2047 (D10)
-        cut(from, 20);
+    return 0;
+}
+
+// Record r's summary from its file, through the scan. False if it isn't on the card (or is
+// empty): the list says so.
+// The path and the FIL on their own frame (noinline), apart from list_line's fields (#500).
+static __attribute__((noinline)) bool file_summary(list_job_t *j, const mail_rec_t *r,
+                                                   mail_summary_t *out) {
+    char path[MAIL_SYNC_PATH_MAX];
+    FIL f;
+    size_t total = 0;
+    if (!msg_file(j, r, path, sizeof(path)) || f_open(&f, path, FA_READ) != FR_OK)
+        return false;
+    mail_hdr_scan_init(&j->scan);
+    while (!mail_hdr_scan_done(&j->scan)) {
+        UINT n = 0;
+        if (f_read(&f, j->piece, sizeof(j->piece), &n) != FR_OK || n == 0)
+            break;
+        mail_hdr_scan_feed(&j->scan, j->piece, n);
+        total += n;
     }
-    if (mail_header_field(j->buf, got, "Subject", field, sizeof(field))) {
-        mime_hdr_decode(field, subject, sizeof(subject));
+    f_close(&f);
+    if (!total)
+        return false;
+    mail_hdr_scan_finish(&j->scan);
+    mail_summary_make(&j->scan, out);
+    return true;
+}
+
+// One line of `mail list`: message `num`, from its summary (NULL: not on the card).
+static __attribute__((noinline)) void list_line(shell_t *sh, const list_job_t *j,
+                                                const mail_rec_t *r, unsigned long num,
+                                                const mail_summary_t *s) {
+    char date[16 + TZRULE_ABBR_MAX] = "-", from[MAIL_SUMMARY_FROM] = "",
+         subject[MAIL_SUMMARY_SUBJ] = "";
+    if (s && s->has_date) {
+        static const char *const mon[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+        timeconv_cal_t c;
+        tzrule_local_t l = tzrule_at(&j->tz, s->date);
+        timeconv_to_cal(s->date + l.offset, &c);
+        snprintf(date, sizeof(date), "%s %2d %02d:%02d %s", mon[(c.month - 1) % 12],
+                 c.day % 100, c.hour % 100, c.min % 100, l.abbr);   // named zone (#672)
+    }
+    if (s) {
+        memcpy(from, s->from, sizeof(from));
+        cut(from, 20);
+        memcpy(subject, s->subject, sizeof(subject));
         cut(subject, 60);
     }
     unsigned fl = seen_flags(r);
     shell_printf(sh, "%4lu %c%c%c  %-19s  ", num, fl & IMAP_FLAG_SEEN ? ' ' : 'N',
                  fl & IMAP_FLAG_FLAGGED ? 'F' : ' ', fl & IMAP_FLAG_ANSWERED ? 'A' : ' ', date);
-    put_out(sh, got ? from : "(not on the card)");
+    put_out(sh, s ? from : "(not on the card)");
     size_t cols = 0;                    // characters, not bytes: a decoded name is UTF-8
     for (const char *c = from; *c; c++)
         cols += ((unsigned char)*c & 0xc0) != 0x80;
@@ -311,23 +364,31 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
     if (cancel || j->i == 0) {
         if (!cancel && visible(j) == 0)
             shell_printf(sh, "no messages\n");
+        index_close(j);
         heap_release(HEAP_MAIL, j);
         return false;
     }
-    mail_rec_t *r = &j->st.r[--j->i];
+    mail_rec_t *r = &j->st.r[j->i - 1];
+    mail_summary_t s;
+    int found = index_find(j, r, &s);
+    if (found < 0)
+        return true;                        // the index's reads go on next step
+    j->i--;
     unsigned long num = 0;
     for (uint32_t i = j->i; i < j->st.n; i++)
         num += (j->st.r[i].state & MAIL_REC_STORED) != 0;
-    size_t got = read_head(j, r);
-    list_line(sh, j, r, num, got);
+    bool have = found || file_summary(j, r, &s);
+    list_line(sh, j, r, num, have ? &s : NULL);
     shell_hurry(sh);                        // the next message is ready: no sleep (#1079)
     return true;
 }
 
 void mail_list_cmd(shell_t *sh, const char *account, const char *folder) {
     list_job_t *j = load(sh, "mail list", account, folder);
-    if (j)
-        shell_run_job(sh, list_step, j);
+    if (!j)
+        return;
+    index_open(j);
+    shell_run_job(sh, list_step, j);
 }
 
 // --- changes made here (2d, email-sync.md §6a): mail/change.c, with the lock ------------------------

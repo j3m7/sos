@@ -47,7 +47,7 @@ static bool kept_file(const char *account, const mail_reply_mark_t *m, char *out
 const char *mail_answered_apply(const char *account, const mail_reply_mark_t *m) {
     struct {
         char maildir[MAIL_SYNC_PATH_MAX], state[MAIL_SYNC_PATH_MAX];
-    } *w = heap_alloc_reserved(HEAP_MAIL, sizeof(*w));     // off the stack, for the call only
+    } *w = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*w));     // off the stack, for the call only
     if (!w)
         return OOM;
     const char *why;
@@ -133,7 +133,7 @@ const char *mail_answered_flush(const char *account, mail_answered_result_t *r) 
         kept_name_t names[MAIL_ANSWERED_PER_SYNC];
         char text[MAIL_REPLY_MARK_MAX + 1];
         mail_reply_mark_t m;
-    } *w = heap_alloc_reserved(HEAP_MAIL, sizeof(*w));
+    } *w = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*w));
     if (!w)
         return OOM;
     if (!kept_dir(account, w->dir, sizeof(w->dir))) {

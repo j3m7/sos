@@ -293,7 +293,7 @@ static void logged_in(shell_t *sh, login_job_t *j) {
         return;
     }
     // The state stamp's working space first: an account saved is an account claimed.
-    claim_work_t *cw = heap_alloc_reserved(HEAP_MAIL, sizeof(*cw));
+    claim_work_t *cw = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*cw));
     const char *err = cw ? mail_store_add(&j->a) : "out of memory";
     if (err) {
         heap_release(HEAP_MAIL, cw);

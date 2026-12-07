@@ -683,6 +683,19 @@ TEST(a_reclaim_drops_the_tables_at_once_but_keeps_marks) {
     dirtable_leave(DT_LEAVE_OK);
     dirtable_poll();
     CHECK_EQ(dirtable_stats().tables, 0);
+    // During a lookup, the table it walks: a reclaim from a message printed inside the call
+    // (#1088's output buffers) frees nothing until the call is over.
+    CHECK(build(1, 100, 300, 3));
+    uint32_t pos;
+    CHECK_EQ(dirtable_candidate(1, 100, 0, true, 0, &pos), DT_FOUND);
+    long blocks = fake.blocks;
+    dirtable_reclaim();
+    CHECK_EQ(dirtable_stats().tables, 1);
+    CHECK_EQ(fake.blocks, blocks);
+    CHECK(dirtable_candidate(1, 100, 0, false, pos, &pos) != DT_NO_TABLE);  // still there
+    dirtable_leave(DT_LEAVE_OK);
+    dirtable_poll();
+    CHECK_EQ(dirtable_stats().tables, 0);
     teardown();
 }
 

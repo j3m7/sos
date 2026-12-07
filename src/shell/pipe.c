@@ -897,7 +897,7 @@ int pipe_find_commands(shell_t *sh, const words_t *w, int start, int *at) {
 
 bool pipe_ring_init(pipe_ring_t *r) {
     *r = (pipe_ring_t){0};
-    r->buf = heap_alloc_reserved(HEAP_EDIT, PIPE_RING);   // leaves HEAP_RESERVE (#541)
+    r->buf = heap_alloc_or_reclaim(HEAP_EDIT, PIPE_RING);   // leaves HEAP_RESERVE (#541)
     if (!r->buf)
         return false;
     r->cap = PIPE_RING;
@@ -920,6 +920,10 @@ bool pipe_ring_put(pipe_ring_t *r, const char *buf, size_t len) {
         return true;
     if (r->over)
         return false;
+    if (!r->cap) {                          // no ring (its init was refused): nothing grows from 0
+        r->over = true;
+        return false;
+    }
     if (r->off + r->len + len > r->cap && r->off) {     // move what waits to the front
         memmove(r->buf, r->buf + r->off, r->len);
         r->off = 0;
@@ -928,7 +932,7 @@ bool pipe_ring_put(pipe_ring_t *r, const char *buf, size_t len) {
         size_t cap = r->cap;
         while (cap < r->len + len && cap < SHELL_PIPE_MAX)
             cap *= 2;
-        char *b = cap >= r->len + len ? heap_realloc_reserved(HEAP_EDIT, r->buf, cap) : NULL;
+        char *b = cap >= r->len + len ? heap_realloc_or_reclaim(HEAP_EDIT, r->buf, cap) : NULL;
         if (!b) {
             r->over = true;                 // past SHELL_PIPE_MAX, or memory ran out
             return false;

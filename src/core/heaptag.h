@@ -61,16 +61,19 @@ void heap_release(heap_tag_t tag, void *p);
 // every tag but HEAP_DIRTABLE; Lua's allocator calls it itself (core 1). One atomic
 // store, safe from either core and from interrupts; nothing in a build without the tables.
 void heap_pressure(void);
-// For an admission, on core 0's main loop and never inside a FatFs call: the directory tables give
-// their memory back now rather than at the next poll, so they are never the reason a job is
-// refused (docs/design/dir-table.md §3.5). Nothing in a build without the tables.
+// The directory tables give their memory back now rather than at the next poll, so they are never
+// the reason a job is refused (docs/design/dir-table.md §3.5). Only on core 0's main loop: on core
+// 1 or in an interrupt handler it raises pressure and they go at the next poll (#1088); while a
+// table is in use (a build or a lookup, inside a FatFs call) dirtable_poll() keeps the pressure
+// for after it. Nothing in a build without the tables.
 void heap_reclaim(void);
 // An admission's test: true if heap_free() is at least `need`; if it isn't, heap_reclaim() and
-// look again. True in a host build without core/heap.c. Core 0's main loop only, as above.
+// look again. True in a host build without core/heap.c.
 bool heap_admits(size_t need);
-// heap_alloc_reserved() and heap_realloc_reserved() for a caller on core 0's main loop, between
-// FatFs calls: when refused, heap_reclaim() and try once more, so the directory tables are never
-// the reason it fails (#1081). A refused realloc leaves p as it was.
+// heap_alloc_reserved() and heap_realloc_reserved() that, when refused, heap_reclaim() and try
+// once more, so on core 0's main loop the directory tables are never the reason they fail (#1081,
+// #1088); anywhere else the second try finds what the first did. A refused realloc leaves p as
+// it was.
 void *heap_alloc_or_reclaim(heap_tag_t tag, size_t n);
 void *heap_realloc_or_reclaim(heap_tag_t tag, void *p, size_t n);
 char *heap_strdup(heap_tag_t tag, const char *s);

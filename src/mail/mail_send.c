@@ -158,7 +158,7 @@ static bool load_account(shell_t *sh, const char *cmd, const char *name, mail_ac
 // The account is there and readable: loaded into a block for the call only, wiped. False after
 // saying why.
 static bool account_there(shell_t *sh, const char *cmd, const char *name) {
-    mail_account_t *a = heap_alloc_reserved(HEAP_MAIL, sizeof(*a));
+    mail_account_t *a = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*a));
     if (!a) {
         fail(sh, cmd, name, "out of memory");
         return false;
@@ -188,7 +188,7 @@ static bool mark_of(const char *draft_path, char *out, size_t cap) {
 // taken again: mail reply holds the mail lock, so no other reply is filling it.
 static bool new_draft_name(shell_t *sh, const char *cmd, const char *account,
                            char name[MAIL_DRAFT_NAME_MAX + 1], bool reserve) {
-    FILINFO *fi = heap_alloc_reserved(HEAP_MAIL, sizeof(*fi));    // off the stack
+    FILINFO *fi = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*fi));    // off the stack
     if (!fi) {
         name[0] = '\0';
         fail(sh, cmd, account, "out of memory");
@@ -283,7 +283,7 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
     }
     if (!account_there(sh, "mail compose", account))
         return;
-    compose_work_t *w = heap_alloc_reserved(HEAP_MAIL, sizeof(*w));     // off the stack
+    compose_work_t *w = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*w));     // off the stack
     if (!w) {
         fail(sh, "mail compose", account, "out of memory");
         return;
@@ -999,7 +999,7 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
 static const char *account_changed(const pending_t *p) {
     static const char changed_why[] = "not sent: the account was changed meanwhile; send it again";
     static const char oom_why[] = "not sent: out of memory";
-    mail_account_t *now = heap_alloc_reserved(HEAP_MAIL, sizeof(*now));    // off the stack
+    mail_account_t *now = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*now));    // off the stack
     if (!now)
         return oom_why;
     const char *err = mail_store_load(p->a.name, now);
@@ -1224,7 +1224,7 @@ static const char *write_mark(const reply_job_t *j) {
     size_t n = mail_reply_mark_format(&j->mark, text, sizeof(text));
     if (!n)
         return "the mark can't be written";
-    stage_t *st = heap_alloc_reserved(HEAP_MAIL, sizeof(*st));      // off the stack
+    stage_t *st = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*st));      // off the stack
     if (!st)
         return "out of memory";
     FRESULT fr = stage_open(st, j->markp);
@@ -1395,7 +1395,7 @@ void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const 
         fail(sh, "mail reply", account, "not an account name");
         return;
     }
-    mail_account_t *a = heap_alloc_reserved(HEAP_MAIL, sizeof(*a));    // off the stack
+    mail_account_t *a = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*a));    // off the stack
     if (!a) {
         fail(sh, "mail reply", account, "out of memory");
         return;
