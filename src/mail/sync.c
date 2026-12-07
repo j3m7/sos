@@ -520,7 +520,10 @@ static uint32_t ix_flush(mail_sync_t *y, FIL *f) {
 }
 
 // The scan's summary of message uid, waiting in `file`. True when `file` is full (flush it).
+// An empty message gets none: `mail list` shows it as not on the card, as it shows an empty file.
 static bool ix_add(mail_sync_t *y, uint32_t uid) {
+    if (y->scan.fed == 0)
+        return false;
     mail_index_rec_t r = {.uid = uid};
     mail_hdr_scan_finish(&y->scan);
     mail_summary_make(&y->scan, &r.s);
