@@ -395,7 +395,8 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
   into `hardware_psram` (`psram.c:331-448`) and registered by
   `PICO_RUNTIME_INIT_FUNC_RUNTIME(..., PICO_RUNTIME_INIT_PSRAM)` there (`:446-447`). SOS doesn't
   link `hardware_psram` (`CMakeLists.txt:754-765`), so nothing touches QMI chip select 1 or
-  GPIO47. Decision: phase 1 keeps it that way. `PICO_RUNTIME_SKIP_INIT_PSRAM` needs no setting.
+  GPIO47. The one exception is a test image built with `-DSOS_PSRAM_TEST=ON`, for the `psram`
+  measurements ([psram.md §8](psram.md)). Decision: phase 1 keeps it that way. `PICO_RUNTIME_SKIP_INIT_PSRAM` needs no setting.
 - The board header still sets `PICO_PSRAM_SIZE_BYTES` 8 MB, so the SDK's linker script gets a
   `PSRAM` memory region at `0x11000000` (`pico_standard_link/CMakeLists.txt:310-316`). Nothing
   is placed in it: SOS has no `__in_psram` data, and its own linker overrides

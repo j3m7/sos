@@ -460,7 +460,8 @@ far are recorded, and nothing builds on them until the Reviewer and the user hav
 <m1|m2|m3|m4|all>`, that runs on the USB console and prints one line per figure. It lives in
 SOS, not in a separate image like `tools/hwcheck/`, because M2 needs the SD driver and FatFs as
 SOS configures them, M3 needs `flashop_run()` and the real stores, and M4 needs SSH and the main
-loop. It links `hardware_psram` in the test build only.
+loop. It links `hardware_psram` only in a test build made with `-DSOS_PSRAM_TEST=ON`, so other
+Plus 2 W test images don't set the PSRAM up.
 
 **M1. Speed.** Sequential read and write (memcpy SRAM→PSRAM, PSRAM→SRAM, PSRAM→PSRAM, 64 KB to
 1 MB), random 4-byte reads over 1 MB and over 8 MB, through the cached and the uncached window;
@@ -492,7 +493,9 @@ so most lines are dirty; the cache is shared with code fetches, so the dirty cou
 PSRAM pattern intact (core 1's writes included), the PSRAM set up again (a read and a write
 after), the time the PSRAM's setup adds (the operation timed with and without `hardware_psram`
 linked, on the same image otherwise), and a core-0 benchmark's speed in the 100 ms after a write
-against before (the cache refilling). *Stop:* any PSRAM corruption or failed setup, or the
+against before (the cache refilling). The tool also times `psram_reinitialize()` alone under the
+same lockout, but that is all of `flash_start_xip()` and then chip select 1: an upper bound only,
+about a flash command's fixed cost, not what the PSRAM adds. *Stop:* any PSRAM corruption or failed setup, or the
 longest interrupts-off time growing by more than a few milliseconds.
 
 **M4. The shared cache.** Core 0 benchmarks (a SHA-256 over an SRAM buffer, an SSH transfer's

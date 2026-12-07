@@ -1215,6 +1215,10 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
     if (no_room)
         return no_room;
     bool launch = !lua_core1_up();
+#ifdef SOS_TEST_COMMANDS
+    if (lua_core1_lent())
+        return "core 1 is running 'psram test' or 'psram load' (psram load off frees it)";
+#endif
     if (!lua_core1_start())
         return LUA_START_REFUSED;
     // Just launched: if the start fails below, park_check() parks it only LUA_CORE1_PARK_S from

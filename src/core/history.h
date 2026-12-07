@@ -152,6 +152,10 @@ bool history_nts_floor(uint32_t t);
 // `health history-fill`: test records until the sector is full, so the next record (the next
 // boot's) erases it and copies the newest back. Returns how many were written.
 unsigned history_fill(void);
+// `psram test` (M3): one test record, as history_fill() writes them: a page program, or, when the
+// sector is full (*was_full), the erase that starts it again and the copy of the newest records
+// back. False if it wasn't written.
+bool history_test_record(bool *was_full);
 #endif
 
 #endif

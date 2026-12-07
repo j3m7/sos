@@ -19,6 +19,10 @@ typedef struct {
 } timed_t;
 
 static flashop_stats_t stats;
+#ifdef SOS_TEST_COMMANDS
+static flashop_probe_t probe;
+static void (*pre_hook)(void);
+#endif
 
 // Set when a flash_range_program() call is refused (its source isn't in RAM: flashop.h).
 static volatile bool bad_source;
@@ -51,6 +55,10 @@ static void timed(void *arg) {
 bool flashop_run(void (*fn)(void *), void *param) {
     timed_t t = { fn, param, 0 };
     bad_source = false;
+#ifdef SOS_TEST_COMMANDS
+    if (pre_hook)
+        pre_hook();
+#endif
     if (flash_safe_execute(timed, &t, LOCKOUT_TIMEOUT_MS) != PICO_OK)
         return false;
     if (bad_source) {
@@ -63,7 +71,19 @@ bool flashop_run(void (*fn)(void *), void *param) {
     stats.last_us = t.us;
     if (t.us > stats.max_us)
         stats.max_us = t.us;
+#ifdef SOS_TEST_COMMANDS
+    probe.ops++;
+    probe.sum_us += t.us;
+    if (t.us > probe.max_us)
+        probe.max_us = t.us;
+#endif
     return true;
 }
 
 flashop_stats_t flashop_stats(void) { return stats; }
+
+#ifdef SOS_TEST_COMMANDS
+void flashop_probe_reset(void) { probe = (flashop_probe_t){0}; }
+flashop_probe_t flashop_probe(void) { return probe; }
+void flashop_set_pre_hook(void (*fn)(void)) { pre_hook = fn; }
+#endif

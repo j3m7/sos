@@ -25,6 +25,22 @@ typedef struct {
 
 flashop_stats_t flashop_stats(void);
 
+#ifdef SOS_TEST_COMMANDS
+// `psram test` (M3, docs/design/psram.md §8): the writes since flashop_probe_reset(), so one
+// action made of several erases and programs (a configuration save) is timed as a whole: how many
+// ran, their interrupts-off time added up, and the longest.
+typedef struct {
+    uint32_t ops;
+    uint64_t sum_us;
+    uint32_t max_us;
+} flashop_probe_t;
+void flashop_probe_reset(void);
+flashop_probe_t flashop_probe(void);
+// Called by flashop_run() just before each operation's lockout (NULL: none), so M3 can set the
+// cache's state for every operation of a multi-operation action, not only the first.
+void flashop_set_pre_hook(void (*fn)(void));
+#endif
+
 // Is [src, src + len) inside [lo, hi)? Programming flash reads its source while the flash can't
 // be read, so the source must be in RAM: a buffer in flash (a const array, say) locks the chip up
 // mid-write, at every boot if the write runs at boot (#421's first board run). flashop.c wraps

@@ -1,0 +1,48 @@
+NAME
+    psram - measure the Plus 2 W's PSRAM (test builds)
+
+SYNOPSIS
+    psram                                    (console only)
+    psram test m1 | m2 | m3 | m4 | all       (console only)
+    psram load stream | chase | off          (console only)
+
+DESCRIPTION
+    Testing only: in a Plus 2 W image built with SOS_TEST_COMMANDS and
+    SOS_PSRAM_TEST, the measurements that size the PSRAM's use
+    (docs/design/psram.md, phase 0).
+    No other image sets the PSRAM up. Each step holds the main loop, so SSH
+    and the network wait while it runs: not for a board in use.
+
+    'psram' says whether the PSRAM is set up, its size, and what core 1 is
+    doing for this tool.
+
+    'psram test m1' is speed: a pattern over the whole PSRAM, copies between
+    SRAM and PSRAM through the cached and the uncached window, and random
+    reads, with SRAM's figures beside them. 'm2' reads and writes a 256 KB
+    file on the card with the buffer in SRAM, then in PSRAM (a plain card
+    only; skipped on an encrypted one). 'm3' times flash writes (a history
+    page, a configuration save, a history erase, the JEDEC read, the PSRAM's
+    setup) with the cache clean, with PSRAM just written, and with core 1
+    writing PSRAM, and checks the PSRAM after every run. The configuration
+    save is skipped when no configuration is loaded. 'm4' is core 0's
+    speed while core 1 streams or chases pointers in PSRAM. 'all' runs the
+    four in turn.
+
+    Every figure is a line that starts with its measurement's name ('m1 ',
+    'm2 ', ...). A failed check prints '<m>: STOP: <why>', a failure of the
+    tool's own '<m>: ABORT: <why>'; either ends the run.
+
+    'psram load stream' or 'psram load chase' keeps core 1 busy in PSRAM
+    until 'psram load off', for timing other work beside it by hand.
+
+    Core 1 must be free: no Lua script in the last 30 s. A test keeps core
+    1 for its whole run, and meanwhile 'lua' refuses to start a script.
+
+    'm3' runs once per boot. It erases the history sector about 60 times
+    and each configuration slot about 30 times. It leaves test records in
+    the history ('uptime history') and drops the boot records past the
+    newest 16, logs about 60 "config: saved" lines, and adds to 'uptime's
+    flash figures until the next boot.
+
+SEE ALSO
+    mem, load, uptime, lua
