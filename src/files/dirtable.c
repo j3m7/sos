@@ -844,6 +844,7 @@ bool dirtable_leave(dt_leave_t kind) {
 // ---------------------------------------------------------------- public: the main loop
 
 void dirtable_pressure(void) {
+    if (dt.env && dt.env->own_pool) return;     // in PSRAM: dropping them frees no SRAM
     atomic_store(&pressure, true);
 }
 

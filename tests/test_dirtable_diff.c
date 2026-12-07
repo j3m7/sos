@@ -587,7 +587,7 @@ static size_t e_largest(void) { return (size_t)1 << 30; }
 static size_t e_reserve(void) { return 0; }
 static uint32_t now_ms;
 static uint32_t e_now(void) { return now_ms; }
-static const dirtable_env_t env = {e_alloc, e_release, e_largest, e_reserve, e_now, NULL};
+static const dirtable_env_t env = {e_alloc, e_release, e_largest, e_reserve, e_now, NULL, false};
 static const char *plain_file;
 #endif
 

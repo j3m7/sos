@@ -52,10 +52,13 @@
 #define DT_MAX_POS        0xFFFFFFu         // positions are 24 bits (exFAT: at most 2^23 entries)
 
 // What the module needs from its host. alloc and release are the heap (SOS:
-// heap_alloc_reserved(HEAP_DIRTABLE, n) and heap_release(); the host tests: counted malloc);
-// largest_free and reserve are core/heap.h's heap_largest_free() and heaptag.h's heap_reserve().
-// busy_drop is called when dirtable_drop_all() arrives while a table is in use (§5.4): no path
-// does that today, so it is a bug; NULL asserts.
+// heap_alloc_reserved(HEAP_DIRTABLE, n) and heap_release(), or the PSRAM pool's on a board with
+// one, files/dirtable_board.c; the host tests: counted malloc); largest_free and reserve are that
+// pool's (SRAM: core/heap.h's heap_largest_free() and heaptag.h's heap_reserve(); PSRAM: its
+// largest block and no reserve). busy_drop is called when dirtable_drop_all() arrives while a
+// table is in use (§5.4): no path does that today, so it is a bug; NULL asserts. own_pool: the
+// tables aren't in SRAM, so SRAM's pressure (dirtable_pressure(), dirtable_reclaim()) doesn't drop
+// them: freeing them wouldn't help (psram.md §4.3).
 typedef struct {
     void *(*alloc)(size_t n);
     void (*release)(void *p);
@@ -63,6 +66,7 @@ typedef struct {
     size_t (*reserve)(void);
     uint32_t (*now_ms)(void);               // milliseconds, wrapping
     void (*busy_drop)(void);
+    bool own_pool;
 } dirtable_env_t;
 
 // Starts with no tables and no marks, the budget at memlimit_get(MEMLIMIT_DIRTABLE): DT_BUDGET,
@@ -192,7 +196,8 @@ bool dirtable_leave(dt_leave_t kind);
 
 // ---- Outside FatFs (§3.3, §3.5) ----
 // Memory ran short elsewhere: a refused heap_alloc_reserved() of another tag, TLS admission,
-// a Lua script refused memory. Safe from any core and from interrupts: one atomic store.
+// a Lua script refused memory. Safe from any core and from interrupts: one atomic store. SRAM's
+// pressure: ignored when the tables are in a pool of their own (dirtable_env_t.own_pool).
 void dirtable_pressure(void);
 // An admission found too little memory (heap_reclaim(), core/heaptag.h): pressure, and the poll
 // at once, so the tables are freed before it looks again. Core 0's main loop, never inside a
