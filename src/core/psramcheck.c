@@ -46,8 +46,8 @@ void psramcheck_judge_boot(const psramcheck_boot_t *in, bool expected, health_re
         return;
     }
     if (!in->got_block) {
-        set(out, HEALTH_WARN, "%u KB, pool %u KB; full: pattern not run", kb(in->size),
-            kb(in->pool_size));
+        set(out, in->at_boot ? HEALTH_WARN : HEALTH_SKIP, "%u KB, pool %u KB; full: pattern not run",
+            kb(in->size), kb(in->pool_size));
         return;
     }
     set(out, HEALTH_PASS, "%u KB, pool %u KB; pattern and lists ok", kb(in->size),

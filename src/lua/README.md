@@ -202,7 +202,10 @@ while `more` is set (at most 8 pages) and joins the pages into one list.
 
 `sos.health` is `LR_INFO` too (`LH_HEALTH`): core 0 writes the self-checks' latest results with
 `lua_health_table()` (`lua_health_table.c`, pure C over `core/health.h`'s registry, tested on
-the host in `tests/test_health.c`). It only reads results; no check is run for a script.
+the host in `tests/test_health.c`). It only reads results; no check is run for a script. Like
+`sos.dmesg` it comes in pages: `lua_req.arg` is the first check's index, core 0 writes the checks
+that fit with `next` and `more`, and core 1 asks again while `more` is set and joins the lists
+(a full registry with long texts is more than 4 KB; `tests/test_health_page.c`).
 
 ## The `core1` health check: `lua_check.c`
 

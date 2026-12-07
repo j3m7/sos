@@ -41,6 +41,9 @@ size_t memhold_release(void);
 // memory while a command waits for an answer on the console. Returns its size (0: none held).
 size_t memhold_release_first(unsigned delay_ms);
 
+// The pool of the block held first (the one memhold_release_first frees); SRAM when none is held.
+heap_pool_t memhold_first_pool(void);
+
 // From the main loop: does a delayed memhold_release_first() when it's due. Not from an
 // interrupt (it calls free).
 void memhold_poll(void);

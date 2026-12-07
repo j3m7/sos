@@ -512,6 +512,7 @@ static void prof_end(tls_conn_t *c, uint8_t from, uint32_t dt, bool yielded) {
 // Log the handshake's profile, once, when it ends (done, failed, timed out or closed):
 //   tls prof <host> <outcome>: steps ms/B <ms>/<bytes>[y] ...; longest #<n> state <a>-><b>;
 //       <n> yields; wolf heap peak <bytes>, net tag peak <bytes>
+// (the net tag holds no certificate store buffers since #1120: those are HEAP_CERTS's)
 // (y: the call ended in a certificate yield)
 //   tls prof ops count:ms[:ms in the longest step]: <op> <n>:<ms>:<ms> ...
 //   tls prof chain <key>/<signature> ... (leaf first)

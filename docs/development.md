@@ -835,7 +835,8 @@ tls prof chain p256/ecdsa384 p384/rsa256
   inside the server's flight all stay at 1). The outcome is `done`, `failed` or
   `unfinished` (timed out, or closed during the handshake). The heap figures are this
   connection's wolfSSL peak since `tls_open()` (as `http` prints it) and the `ssh/tls` tag's peak
-  since boot.
+  since boot. Since #1120 the roots file's buffer and the other certificate store blocks count
+  under `certs`, not `ssh/tls`, so the peak is lower than in earlier builds' logs.
 - **ops**: per operation, calls, ms in the whole handshake, and ms in the longest step. `x25519k`
   / `x25519s` X25519 key share and shared secret, `p256k` / `p256s` the same for P-256,
   `ecdsav` ECDSA verifications, `rsav` RSA PKCS#1 v1.5 verifications, `pssv` RSA-PSS

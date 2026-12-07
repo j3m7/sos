@@ -392,7 +392,8 @@ static const health_check_t checks[] = {
 #endif
 };
 
-// The registry holds HEALTH_MAX, with the two `health inject gate` adds in a test build.
+// The registry holds HEALTH_MAX, with the two `health inject gate` adds in a test build. The
+// largest build (Plus 2 W, Lua, files, test commands) has 29 checks: 31 of 32 with the two.
 #ifdef SOS_TEST_COMMANDS
 #define INJECTED_CHECKS 2
 #else

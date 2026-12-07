@@ -29,6 +29,7 @@
 #include "tls/trust.h"
 #include "tls/tls_roots.h"
 #include "test.h"
+#include "cert_tags.h"
 
 // --- stand-ins for trust.c's firmware neighbours ---------------------------------------------
 

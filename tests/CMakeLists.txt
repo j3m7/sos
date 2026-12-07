@@ -678,6 +678,14 @@ target_include_directories(test_heaptag_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT
 target_compile_definitions(test_heaptag_psram PRIVATE SOS_PSHEAP_RESET=1)
 add_test(NAME heaptag_psram COMMAND test_heaptag_psram)
 
+# src/core/memhold.c's PSRAM side (`mem hold psram`, #1120), over the same pool.
+add_executable(test_memhold_psram test_memhold_psram.c ${SOS_ROOT}/src/core/memhold.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
+target_include_directories(test_memhold_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs/netrand)
+target_compile_definitions(test_memhold_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_TEST_COMMANDS=1)
+add_test(NAME memhold_psram COMMAND test_memhold_psram)
+
 # src/core/log.c: log levels, console output with input-line redraw, RAM history.
 add_executable(test_log test_log.c ${SOS_ROOT}/src/core/log.c)
 target_include_directories(test_log PRIVATE ${SOS_ROOT}/src)
@@ -1137,6 +1145,12 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_info PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_info PRIVATE lua_host)
     add_test(NAME lua_info COMMAND test_lua_info)
+    # sos.health()'s pages (#1120): a full registry with long texts, through the real writer.
+    add_executable(test_health_page test_health_page.c ${SOS_ROOT}/src/lua/lua_info.c
+        ${SOS_ROOT}/src/lua/lua_health_table.c ${SOS_ROOT}/src/core/health.c)
+    target_include_directories(test_health_page PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_health_page PRIVATE lua_host)
+    add_test(NAME health_page COMMAND test_health_page)
     # src/lua/lua_stdin.c: sos.stdin's read() and lines() (#336), with a real Lua state.
     add_executable(test_lua_stdin test_lua_stdin.c ${SOS_ROOT}/src/lua/lua_stdin.c)
     target_include_directories(test_lua_stdin PRIVATE ${SOS_ROOT}/src)

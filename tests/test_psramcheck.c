@@ -67,7 +67,11 @@ TEST(boot_lists_broken_and_full) {
     b.got_block = false;
     b.pattern_ok = false;                       // not run: not a fault
     psramcheck_judge_boot(&b, true, &r);
-    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK_EQ(r.status, HEALTH_SKIP);            // `health run psram`: the pool full now
+    CHECK(is("8192 KB, pool 8191 KB; full: pattern not run"));
+    b.at_boot = true;
+    psramcheck_judge_boot(&b, true, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);            // at boot, full is odd
     CHECK(is("8192 KB, pool 8191 KB; full: pattern not run"));
 }
 

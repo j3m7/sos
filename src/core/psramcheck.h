@@ -43,11 +43,12 @@ typedef struct {
     psramcheck_fault_t fault;               // !pattern_ok: the first wrong word
     bool to_chip;                           // !pattern_ok: written cached, read from the chip
     bool tlsf_ok;
+    bool at_boot;                           // the boot run, not a later `health run psram`
 } psramcheck_boot_t;
 
 // SKIP: no pool and no PSRAM found (WARN on a board that should have it: `expected`). FAIL: a
-// wrong word or TLSF's checks. WARN: no block for the pattern (the pool full at boot). PASS
-// otherwise, with the size.
+// wrong word or TLSF's checks. No block for the pattern: WARN at boot (the pool full then is
+// odd), SKIP later (`health run psram` while something fills the pool). PASS otherwise.
 void psramcheck_judge_boot(const psramcheck_boot_t *in, bool expected, health_result_t *out);
 
 typedef struct {

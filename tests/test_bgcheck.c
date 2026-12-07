@@ -411,7 +411,7 @@ TEST(heap_psram_tags_over) {
     h.b.ps_tags = 8 * 1024 * 1024;
     bgcheck_judge_heap(&h, &r);
     CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(is("PSRAM tags 8192 KB, pool in use 7168 KB: a double release?"));
+    CHECK(is("PSRAM tags 8192 KB, pool in use 7168 KB: a miscounted release?"));
 }
 
 TEST(heap_mallinfo_inconsistent) {

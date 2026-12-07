@@ -654,9 +654,9 @@ static void cmd_mem(shell_t *sh) {
     bool ps = heap_pool_ready(HEAP_POOL_PSRAM);
     if (ps) {
         heap_pool_info_t p = heap_pool_info(HEAP_POOL_PSRAM);
-        shell_printf(sh, "psram: %u in use, %u total, largest free block %u; %u bulk requests "
-                     "went to SRAM\n", (unsigned)p.used, (unsigned)p.total, (unsigned)p.largest,
-                     (unsigned)heap_bulk_fallbacks());
+        shell_printf(sh, "psram: %u in use, %u total, largest request it surely meets %u; %u bulk "
+                     "requests went to SRAM\n", (unsigned)p.used, (unsigned)p.total,
+                     (unsigned)p.largest, (unsigned)heap_bulk_fallbacks());
         shell_printf(sh, "  %-8s %7s %8s\n", "", "sram", "psram");
     }
     // What each feature holds. "other" is the rest of what's in use: the SDK, the SD card and
@@ -756,12 +756,15 @@ static void cmd_mem_test(shell_t *sh, char *args) {
             shell_printf(sh, "mem release first: 0 to 3600 seconds\n");
             return;
         }
+        heap_pool_t pool = memhold_first_pool();     // before it goes
         size_t first = memhold_release_first((unsigned)secs * 1000);
         if (!first)
             shell_printf(sh, "nothing held\n");
         else if (secs)
             shell_printf(sh, "the first block held (%u bytes) is freed in %d s\n", (unsigned)first,
                          secs);
+        else if (pool == HEAP_POOL_PSRAM)
+            mem_psram_summary(sh);
         else
             mem_held_summary(sh);
         return;

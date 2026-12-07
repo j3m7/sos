@@ -32,7 +32,8 @@ DESCRIPTION
                     and read from the chip, then the other way, and the pool's
                     own consistency checks: FAIL on a wrong word or broken
                     lists, WARN when no PSRAM was found (large blocks then use
-                    the heap). Holds no gate
+                    the heap) or the pool was full at boot; a later run with
+                    the pool full is a SKIP. Holds no gate
         trng        raw bits from the random number generator's oscillator:
                     the repetition count and adaptive proportion tests of NIST
                     SP 800-90B, and the generator's own repetition test. FAIL

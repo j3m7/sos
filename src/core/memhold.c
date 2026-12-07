@@ -184,6 +184,10 @@ size_t memhold_release_first(unsigned delay_ms) {
     return sizes[0];
 }
 
+heap_pool_t memhold_first_pool(void) {
+    return count ? (heap_pool_t)pools[0] : HEAP_POOL_SRAM;
+}
+
 void memhold_poll(void) {
     if (first_due_us && time_us_64() >= first_due_us) {
         first_due_us = 0;

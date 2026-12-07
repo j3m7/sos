@@ -24,6 +24,7 @@
 #include "lualib.h"
 
 #include "core/fault.h"
+#include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "files/path.h"
@@ -1334,7 +1335,6 @@ static int l_random(lua_State *L) {
     return 1;
 }
 static int l_clock(lua_State *L) { return info(L, LH_CLOCK); }
-static int l_health(lua_State *L) { return info(L, LH_HEALTH); }
 
 // Core 0's figures, and the script's own allocation, which core 1 keeps.
 static int l_mem(lua_State *L) {
@@ -1390,6 +1390,50 @@ static int l_dmesg(lua_State *L) {
     lua_pushinteger(L, cursor);
     lua_pushboolean(L, lost);
     return 3;
+}
+
+// sos.health(): the checks come in pages from core 0 (lua_health_table.h: all of them with long
+// texts are more than one LUA_REQ_DATA, #1120), joined here into one list. `worst` and `boot_ms`
+// are the first page's. A page always holds a check, so HEALTH_MAX pages are enough; the cap keeps
+// a registry that changed between pages from looping.
+static int l_health(lua_State *L) {
+    if (info_arg(L, LH_HEALTH, 0) != 1)
+        return 2;                               // nil and the error
+    int result = lua_gettop(L);
+    lua_getfield(L, result, "checks");
+    int list = lua_gettop(L);
+    lua_Integer n = (lua_Integer)lua_rawlen(L, list);
+    for (int page = 1; page < HEALTH_MAX; page++) {
+        lua_getfield(L, result, "more");
+        bool more = lua_toboolean(L, -1);
+        lua_getfield(L, result, "next");
+        lua_Integer next = lua_tointeger(L, -1);
+        lua_settop(L, list);
+        if (!more || next <= 0 || next > HEALTH_MAX)
+            break;
+        if (info_arg(L, LH_HEALTH, (uint32_t)next) != 1)
+            return 2;
+        int t = lua_gettop(L);
+        if (lua_getfield(L, t, "checks") == LUA_TTABLE) {
+            lua_Integer k = (lua_Integer)lua_rawlen(L, -1);
+            for (lua_Integer i = 1; i <= k; i++) {
+                lua_rawgeti(L, -1, i);
+                lua_rawseti(L, list, ++n);
+            }
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, t, "more");             // this page's more and next go into the result
+        lua_setfield(L, result, "more");
+        lua_getfield(L, t, "next");
+        lua_setfield(L, result, "next");
+        lua_settop(L, list);
+    }
+    lua_settop(L, result);
+    lua_pushnil(L);                             // the paging fields are core 1's business only
+    lua_setfield(L, result, "more");
+    lua_pushnil(L);
+    lua_setfield(L, result, "next");
+    return 1;
 }
 
 #if SOS_HAVE_FILES

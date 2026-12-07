@@ -515,9 +515,10 @@ def mem_numbers(text):
     if m:
         out.update(in_use=int(m.group(1)), top=int(m.group(2)), total=int(m.group(3)))
     for tag in ("mail", "ssh/tls", "editor"):
-        m = re.search(rf"^\s+{re.escape(tag)}\s+(\d+), (\d+) peak", text, re.M)
+        # Plus 2 W: "name sram psram, N peak" (in use: both pools added up)
+        m = re.search(rf"^\s+{re.escape(tag)}\s+(\d+)(?:\s+(\d+))?, (\d+) peak", text, re.M)
         if m:
-            out[tag] = (int(m.group(1)), int(m.group(2)))
+            out[tag] = (int(m.group(1)) + int(m.group(2) or 0), int(m.group(3)))
     return out
 
 

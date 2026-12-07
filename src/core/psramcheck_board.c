@@ -7,8 +7,10 @@
 // cache a few KB would be tested in the cache. Around each uncached access the range's cache
 // lines are cleaned first (a dirty line written back later would overwrite the test) and
 // invalidated after (so the cached window doesn't keep what was there before). Blocks from the
-// pool are 8-aligned and a multiple of 8 bytes: whole cache lines, none shared with TLSF's
-// headers.
+// pool are 8-aligned but only a multiple of 4 bytes, so a block's last 8-byte cache line may hold
+// the next block's header. The ranges cleaned and invalidated here start at an 8-aligned address
+// and are a multiple of 8 long (the 256-byte pattern, 2 KB march steps), inside the block: whole
+// lines of its own, never one with a header.
 
 #include "core/psramcheck_board.h"
 
@@ -74,8 +76,11 @@ health_step_t psramcheck_boot_step(void **state, bool cancel, health_result_t *o
     (void)state;
     if (cancel)
         return HEALTH_DONE;
+    static bool ran;                        // the first run is the boot's
     psramcheck_boot_t r = {.available = psram_is_available(), .size = psram_get_size(),
-                           .pool = heap_pool_ready(HEAP_POOL_PSRAM), .tlsf_ok = true};
+                           .pool = heap_pool_ready(HEAP_POOL_PSRAM), .tlsf_ok = true,
+                           .at_boot = !ran};
+    ran = true;
     if (r.pool) {
         r.pool_size = psheap_size();
         size_t n = PSRAMCHECK_LINES * 8;
@@ -83,6 +88,13 @@ health_step_t psramcheck_boot_step(void **state, bool cancel, health_result_t *o
         if (b) {
             r.got_block = true;
             r.pattern_ok = pattern(b, n, &r);
+            if (!r.pattern_ok) {
+                // The chip gave back wrong words: the pool's headers may be wrong too. Walking
+                // them (the release, TLSF's checks) could assert, and at boot that's a reboot
+                // loop. The block stays taken; the FAIL says why.
+                psramcheck_judge_boot(&r, true, out);
+                return HEALTH_DONE;
+            }
             heap_release(HEAP_HEALTH, b);
         }
         r.tlsf_ok = psheap_check();
