@@ -2487,6 +2487,9 @@ static const shell_cmd_t commands[] = {
 #if SOS_HAVE_FILES
     {"edit", NULL, edit_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
     {"more", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
+    // `less` is `more` (#989): shell_words_alias() makes it "more" before this table is asked;
+    // the entry is for Tab. Not in `help` (the user's decision, 2026-12-06).
+    {"less", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
 #endif
     {"watch", NULL, watch_command, NULL, SHELL_SCREEN},
 #if SOS_HAVE_FILES
