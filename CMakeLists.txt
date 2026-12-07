@@ -531,6 +531,7 @@ set(SOS_SOURCES_DIRTABLE
 # MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
 set(SOS_SOURCES_MAIL
     src/mail/account.c
+    src/mail/answered.c
     src/mail/change.c
     src/mail/draft.c
     src/mail/folder.c

@@ -21,6 +21,7 @@
 #include "files/files.h"
 #include "files/stage.h"
 #include "mail/account.h"
+#include "mail/answered.h"
 #include "mail/change.h"
 #include "mail/folder.h"
 #include "mail/mail_read.h"
@@ -267,6 +268,7 @@ static void claim_state(shell_t *sh, const mail_account_t *a, claim_work_t *w) {
                 states += state;
         }
         f_closedir(&w->d);
+        mail_answered_drop_all(a->name, &w->d, &w->fi, w->path, sizeof(w->path));   // #915
         shell_printf(sh, "mail add: '%s' was another mailbox before: its sync state here (%u "
                          "folder(s), %u local change(s) not sent) was removed\n",
                      a->name, (unsigned)states, (unsigned)pending);
@@ -992,6 +994,9 @@ typedef struct {
 
 typedef struct {
     folders_t *fs;                      // LIST's answer until the targets are chosen (HEAP_MAIL)
+    struct pick_work *pick;             // the Trash and targets' choice, freed with fs (HEAP_MAIL):
+                                        // taken with the rest at the admission, not after login
+                                        // when the connection's heap leaves no reserve (#915)
     mail_sync_t *y;                     // the folder being synced (HEAP_MAIL)
     unsigned phase;                     // 0 LIST to send, 1 LIST out, 2 next target, 3 syncing
     char only[IMAP_TOKEN_MAX + 1];      // the folder named on the command line ("" for P8's)
@@ -1047,6 +1052,8 @@ static void sync_end(login_job_t *j, bool cancelled) {
     }
     heap_release(HEAP_MAIL, w->fs);
     w->fs = NULL;
+    heap_release(HEAP_MAIL, w->pick);
+    w->pick = NULL;
 }
 
 static bool is_inbox_name(const char *s, size_t n) {
@@ -1128,9 +1135,9 @@ static __attribute__((noinline)) int read_targets(const char *account, char *tex
 }
 
 // The Trash (the folder LIST marks \Trash, else one named Trash or [Gmail]/Trash) and the move
-// targets that are in this LIST: mail_folder_pick()'s input and output, on the heap for the
-// call only.
-typedef struct {
+// targets that are in this LIST: mail_folder_pick()'s input and output, on the heap from the
+// sync's admission until the targets are chosen (sync_work_t.pick).
+typedef struct pick_work {
     mail_list_entry_t list[FOLDERS_MAX];    // LIST's folders (over the packed names, by length)
     int idx[MAIL_TARGETS_MAX];
 } pick_work_t;
@@ -1144,15 +1151,11 @@ static unsigned pick_entries(const folders_t *fs, mail_list_entry_t *list) {
     return fs->n;
 }
 
-// The Trash and the move targets of this sync, from this LIST only (mail_folder_pick()). False,
-// said, without the memory for it.
-static bool sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) {
+// The Trash and the move targets of this sync, from this LIST only (mail_folder_pick()), in
+// the block taken at the admission.
+static void sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) {
     folders_t *fs = w->fs;
-    pick_work_t *pw = heap_alloc_reserved(HEAP_MAIL, sizeof(*pw));
-    if (!pw) {
-        fail(sh, "mail sync", j->a.name, "out of memory");
-        return false;
-    }
+    pick_work_t *pw = w->pick;
     const char **names = w->targets;        // the file's names, then those LIST has (or NULL)
     int n = read_targets(j->a.name, w->targets_text, names);
     w->targets_bad = n < 0;
@@ -1169,8 +1172,6 @@ static bool sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) 
     for (unsigned i = 0; i < w->ntargets; i++)      // the file's copy: the same bytes as LIST's
         if (pw->idx[i] < 0)
             w->targets[i] = NULL;
-    heap_release(HEAP_MAIL, pw);
-    return true;
 }
 
 // Whether `sync <folder>` names this folder: its server name, its shown name, or INBOX.
@@ -1213,6 +1214,8 @@ static void sync_choose(shell_t *sh, login_job_t *j, sync_work_t *w) {
     }
     heap_release(HEAP_MAIL, w->fs);
     w->fs = NULL;
+    heap_release(HEAP_MAIL, w->pick);
+    w->pick = NULL;
     if (w->nt == 0) {
         fail(sh, "mail sync", j->a.name,
              w->only[0] ? "no such folder that can be synced (mail folders lists them)"
@@ -1383,8 +1386,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
             fail(sh, "mail sync", j->a.name, "the card changed during the sync");
             return true;
         }
-        if (!sync_trash_and_targets(sh, j, w))
-            return true;
+        sync_trash_and_targets(sh, j, w);
         sync_choose(sh, j, w);
         if (w->failed)
             return true;
@@ -1427,6 +1429,22 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
     return false;
 }
 
+// Sent replies whose original wasn't marked \Answered then (memory or the card, mail/answered.h):
+// queued now into their folders' pending changes, which the push sends. Before the connection
+// opens, while the room the admission counted for it is free (#915).
+static void sync_kept_answers(shell_t *sh, const char *account) {
+    mail_answered_result_t r;
+    if (mail_answered_flush(account, &r) != NULL || r.applied + r.dropped + r.left == 0)
+        return;
+    shell_printf(sh, "mail sync: %s: replies sent earlier: %u marked \\Answered", account,
+                 r.applied);
+    if (r.dropped)
+        shell_printf(sh, ", %u no longer can be (see dmesg)", r.dropped);
+    if (r.left)
+        shell_printf(sh, ", %u for a later sync", r.left);
+    shell_printf(sh, "\n");
+}
+
 static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     login_job_t *j = new_job(sh, "mail sync");
     if (!j)
@@ -1453,16 +1471,19 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
         j->work_state = w;
         if (w) {
             w->fs = heap_zalloc(HEAP_MAIL, sizeof(folders_t));
+            w->pick = heap_zalloc(HEAP_MAIL, sizeof(pick_work_t));
             w->y = heap_zalloc(HEAP_MAIL, mail_sync_size(j->a.cap));
         }
-        if (!w || !w->fs || !w->y)
+        if (!w || !w->fs || !w->pick || !w->y)
             err = "out of memory";
     }
     if (err) {
         if (w) {
             heap_release(HEAP_MAIL, w->fs);
+            heap_release(HEAP_MAIL, w->pick);
             heap_release(HEAP_MAIL, w->y);
             w->fs = NULL;
+            w->pick = NULL;
             w->y = NULL;
         }
         fail(sh, "mail sync", name, err);
@@ -1473,6 +1494,7 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
         strcpy(w->only, folder);
     w->gen = sdcard_generation();           // the card the account came from
     w->deadline_ms = now_ms() + sync_limit_ms();    // from the job's start, login included
+    sync_kept_answers(sh, j->a.name);
     j->pw_len = strlen(j->pw);
     j->work = sync_work;
     j->work_end = sync_end;

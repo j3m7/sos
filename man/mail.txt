@@ -173,8 +173,9 @@ SENDING
     Addresses a draft can't take are left out, and it says how many and the
     first one. When
     the reply is sent, the message is marked answered (A in 'mail list'),
-    and the next sync tells the server. Not in a line with |, ; or &&: it
-    opens the editor.
+    and the next sync tells the server. If memory is short just then, the
+    mark is kept and the next 'mail sync' applies it. Not in a line with
+    |, ; or &&: it opens the editor.
 
     'mail drafts <name>' lists the drafts: size, first recipient, subject,
     or why one can't be sent yet. An empty one is a reply a reset cut short;
