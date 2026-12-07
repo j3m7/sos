@@ -113,17 +113,24 @@ across a fix.
    The check must end with no problems; lines starting `note:` aren't problems. Stop if it finds
    any: the soak can't tell old damage from new.
 
-5. Set up the background use the board normally has. Leave the cron entries dev-1 already has;
-   its mail sync is one of them. Add two cron entries for the soak, and note their numbers from
-   `cron`. At the console:
+5. Set up the background use the board normally has. Leave any cron entries the board already
+   has. If one is a mail sync, it adds mail load; if there is none, the soak runs without it
+   (the #1077 run had none), and the result must say so. Add two cron entries for the soak, and
+   note their numbers from `cron`. At the console:
 
    ```
    mkdir /tmp
    echo "local t = {} for i = 1, 2000 do t[i] = i end print(#t)" > /var/conf/soak-lua.lua
    cron add every 15m -- fetch -f https://<a host the board's roots verify>/ /tmp/soak-fetch
    cron add every 10m -- lua /var/conf/soak-lua.lua
-   cron
+   cron on
+   cron status
    ```
+
+   `cron status` must say `cron: on`. Cron can come up off after a boot (`cron: 2 entries
+   loaded; off` in daemon.log), and then skips every entry ("cron is off") without failing
+   anything. The #1077 run lost the first 6 hours of its cron load that way. Check `cron status`
+   again after step 10, which turns cron off and on.
 
    If `/tmp` is already there, `mkdir` says so; go on. The fetch needs `-f`: without it, every
    fetch after the first ends with `exists (-f replaces it)`. Cron runs a Lua task only as
