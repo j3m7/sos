@@ -54,7 +54,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL DIRTABLE)
+foreach(f LUA MAIL DIRTABLE)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -362,6 +362,15 @@ add_executable(test_mail_header test_mail_header.c ${SOS_ROOT}/src/mail/header.c
     ${SOS_ROOT}/src/time/timeconv.c)
 target_include_directories(test_mail_header PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_header COMMAND test_mail_header)
+# src/mail/summary.c, index.c: what `mail list` shows of a message and the folder's index of it
+# (#961), the streaming header scan checked against mail_header_field().
+set(MAIL_SUMMARY_SOURCES ${SOS_ROOT}/src/mail/summary.c ${SOS_ROOT}/src/mail/index.c
+    ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/mail/mime_hdr.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
+    ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+add_executable(test_mail_index test_mail_index.c ${MAIL_SUMMARY_SOURCES})
+target_include_directories(test_mail_index PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_index COMMAND test_mail_index)
 # src/mail/mime_*.c: MIME decoding for reading stored mail (docs/design/email-mime.md, #374).
 add_executable(test_mime_codec test_mime_codec.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c)
 target_include_directories(test_mime_codec PRIVATE ${SOS_ROOT}/src)
@@ -1450,7 +1459,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/mail/mime_html.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
     target_include_directories(test_mime_view PRIVATE ${SOS_ROOT}/src)
-    target_compile_definitions(test_mime_view PRIVATE SOS_HAVE_PAGER=1
+    target_compile_definitions(test_mime_view PRIVATE
         MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
     target_link_libraries(test_mime_view PRIVATE fatfs_host)
     add_test(NAME mime_view COMMAND test_mime_view)
@@ -1855,6 +1864,8 @@ sos_fuzz(smtp_reply ${SOS_ROOT}/src/mail/smtp_reply.c)
 sos_fuzz(smtp_session ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
     ${SOS_ROOT}/src/mail/mime_enc.c)
 sos_fuzz(mail_header ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c)
+sos_fuzz(mail_summary ${MAIL_SUMMARY_SOURCES})
+sos_fuzz(mail_index ${MAIL_SUMMARY_SOURCES})
 sos_fuzz(mime_qp ${SOS_ROOT}/src/mail/mime_qp.c)
 sos_fuzz(mime_b64 ${SOS_ROOT}/src/mail/mime_b64.c)
 sos_fuzz(mime_cs ${SOS_ROOT}/src/mail/mime_cs.c)

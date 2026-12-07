@@ -470,8 +470,33 @@ set(SOS_SOURCES
     src/ssh/hostkey_check.c
     src/ssh/hostkey_record.c
     src/ssh/sftp_fs.c
+    src/chat/chat.c
+    src/edit/fsterm.c
+    src/edit/pager.c
+    src/edit/screen.c
+    src/edit/view.c
+    src/edit/watch.c
+    src/edit/watch_frame.c
+    src/edit/edit.c
+    src/edit/editor.c
+    src/man/man.c
+    src/man/man_topic.c
+    src/files/fsck.c
+    src/files/fsck_check.c
+    src/files/fsck_check_board.c
+    src/files/fsck_exfat.c
+    src/files/fsck_plan.c
+    src/files/namehash.c            # the repeated-name check's key (#999); the dir tables use it too
+    src/files/fsck_repair.c
+    src/files/gz.c
+    src/files/gzip.c
+    src/files/gzw.c
+    src/files/tar.c
+    src/files/tar_create.c
+    src/files/tar_parse.c
+    src/files/tar_write.c
 )
-# Each feature's own files (cmake/features.cmake), added when the feature is on.
+# Each option's own files (cmake/features.cmake), added when it is on.
 set(SOS_SOURCES_LUA
     src/lua/lua_host.c
     src/lua/lua_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
@@ -496,50 +521,12 @@ set(SOS_SOURCES_LUA
     src/lua/lua_seed.c
     src/lua/lua_repl.c
 )
-set(SOS_SOURCES_CHAT
-    src/chat/chat.c
-)
-set(SOS_SOURCES_PAGER
-    src/edit/fsterm.c
-    src/edit/pager.c
-    src/edit/screen.c
-    src/edit/view.c
-    src/edit/watch.c
-    src/edit/watch_frame.c
-)
-set(SOS_SOURCES_EDITOR
-    src/edit/edit.c
-    src/edit/editor.c
-)
-set(SOS_SOURCES_MAN
-    src/man/man.c
-    src/man/man_topic.c
-)
-set(SOS_SOURCES_FSCK
-    src/files/fsck.c
-    src/files/fsck_check.c
-    src/files/fsck_check_board.c
-    src/files/fsck_exfat.c
-    src/files/fsck_plan.c
-    src/files/namehash.c            # the repeated-name check's key (#999), shared with DIRTABLE
-    src/files/fsck_repair.c
-)
-set(SOS_SOURCES_ARCHIVE
-    src/files/gz.c
-    src/files/gzip.c
-    src/files/gzw.c
-    src/files/tar.c
-    src/files/tar_create.c
-    src/files/tar_parse.c
-    src/files/tar_write.c
-)
 # DIRTABLE: the directory tables (docs/design/dir-table.md): the module, its FatFs glue (the
 # hooks themselves are in the patched ff.c, #if SOS_HAVE_DIRTABLE) and SOS's side of it.
 set(SOS_SOURCES_DIRTABLE
     src/files/dirtable.c
     src/files/dirtable_board.c
     src/files/dirtable_ff.c
-    src/files/namehash.c
 )
 # MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
 set(SOS_SOURCES_MAIL
@@ -577,12 +564,11 @@ set(SOS_SOURCES_MAIL
     src/mail/store.c
     src/mail/sync.c
 )
-foreach(f LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL DIRTABLE)
+foreach(f ${SOS_FEATURES})
     if (SOS_FEATURE_${f})
         list(APPEND SOS_SOURCES ${SOS_SOURCES_${f}})
     endif()
 endforeach()
-list(REMOVE_DUPLICATES SOS_SOURCES)    # namehash.c is in both FSCK and DIRTABLE
 # The commit being built (src/core/version.h), shown in the shell greeting and by `version`.
 # Regenerated at every build rather than at configure time, so it follows checkouts and commits.
 # SOS_DESCRIBE_TAG: a release build's tag (tools/release/build.sh --describe), recorded exactly;
@@ -757,13 +743,11 @@ target_link_libraries(sos
     pico_lwip_sntp
     sos-ssh
     sos-ringbuffer          # tls/tls.c's TCP input
+    zlib                    # gzip, gunzip, zcat, tar z
 )
 # lwIP's init.c and tcp_in.c with SOS's patches (src/net/patches; the reasons are in each)
 include(cmake/lwip_patch.cmake)
 sos_lwip_patched()
-if (SOS_FEATURE_ARCHIVE)
-    target_link_libraries(sos zlib)            # gzip, gunzip, zcat, tar z
-endif()
 if (SOS_FEATURE_LUA)
     target_link_libraries(sos pico_multicore)  # Lua on core 1 (also makes malloc mutex-protected)
 endif()

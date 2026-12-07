@@ -460,8 +460,10 @@ static bool ls_step(shell_t *sh, void *arg, bool cancel) {
             j->bytes += fi.fsize;
         }
     }
-    if (!finished)
+    if (!finished) {
+        shell_hurry(sh);                            // more entries ready: no sleep (#1079)
         return true;
+    }
     if (j->open)                                    // cancelled
         f_closedir(&j->dir);
     heap_release(HEAP_FILES, (void *)j->names);
@@ -690,6 +692,7 @@ static bool mv_step(shell_t *sh, void *arg, bool cancel) {
         not_reached(sh, "mv", stop, j->n - j->next, "source", "sources");
         shell_job_failed(sh);
     } else if (j->next < j->n) {
+        shell_hurry(sh);                            // the next source is ready: no sleep (#1079)
         return true;
     }
     heap_release(HEAP_FILES, (void *)j->names);
@@ -1147,9 +1150,12 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
     } else if (j->open) {
         FRESULT fr = files_sync_if_due(&j->dst, &j->synced_at);
         if (fr != FR_OK)
-            cp_close(sh, j, fr, false, false);
+            cp_close(sh, j, fr, false, false);      // the next step ends it, or opens the next
+        else
+            shell_hurry(sh);                        // the copy goes on: no sleep (#1079)
         return true;
     } else if (j->next < j->n) {
+        shell_hurry(sh);                            // the next source is ready: no sleep (#1079)
         return true;
     }
     heap_release(HEAP_FILES, (void *)j->names);

@@ -142,7 +142,7 @@ static bool room(run_t *r, size_t need) {
         cap *= 2;
     if (cap > GLOB_BYTES_MAX)
         cap = GLOB_BYTES_MAX;
-    gbuf_t *nb = heap_realloc_reserved(HEAP_EDIT, b, offsetof(gbuf_t, names) + cap);
+    gbuf_t *nb = heap_realloc_or_reclaim(HEAP_EDIT, b, offsetof(gbuf_t, names) + cap);
     if (!nb) {                              // leaves HEAP_RESERVE (#541): b is still there
         say(r, "not enough free memory to expand ", r->pat, "");
         return false;
@@ -347,7 +347,7 @@ static const char *noun(unsigned char role) {
 const char *globexp_run(words_t *w, const unsigned char *role, glob_fs_t *fs, void **block) {
     *block = NULL;
     run_t r = {.fs = fs};
-    r.b = heap_alloc_reserved(HEAP_EDIT, offsetof(gbuf_t, names) + GBUF_FIRST);
+    r.b = heap_alloc_or_reclaim(HEAP_EDIT, offsetof(gbuf_t, names) + GBUF_FIRST);
     if (!r.b)
         return "not enough free memory to expand the line's patterns";
     r.b->len = 0;
@@ -396,7 +396,7 @@ const char *globexp_run(words_t *w, const unsigned char *role, glob_fs_t *fs, vo
     int cap = total + 3;
     size_t at = (r.b->len + sizeof(char *) - 1) & ~(sizeof(char *) - 1);
     size_t size = offsetof(gbuf_t, names) + at + (size_t)(cap + 1) * sizeof(char *) + (size_t)cap;
-    gbuf_t *b = heap_realloc_reserved(HEAP_EDIT, r.b, size);
+    gbuf_t *b = heap_realloc_or_reclaim(HEAP_EDIT, r.b, size);
     if (!b) {
         heap_release(HEAP_EDIT, r.b);
         return "not enough free memory to expand the line's patterns";
