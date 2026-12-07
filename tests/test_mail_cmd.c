@@ -17,7 +17,12 @@
 #include "core/heaptag.h"
 #include "ff.h"
 #include "mail/account.h"
+#include "mail/change.h"
+#include "mail/header.h"
 #include "mail/imap.h"
+#include "mail/index.h"
+#include "mail/maildir.h"
+#include "mail/mime.h"
 #include "mail/mail_send.h"
 #include "mail/mailkey.h"
 #include "mail/reply.h"
@@ -25,6 +30,8 @@
 #include "mail/store.h"
 #include "mail/sync.h"
 #include "mail_cmd_stubs.h"
+#include "shell/termtext.h"
+#include "time/timeconv.h"
 
 #include "core/heap.h"
 #include "test.h"
@@ -308,6 +315,8 @@ TEST(the_folder_state_leaves_the_reserve) {
 // mail list on Gmail-shaped messages (#573): ~6 KB of ARC, DKIM and Received fields before Date,
 // From and Subject, as on dev-1's card. The list used to read the first 2 KB only and show "-",
 // no sender and no subject. Each synced file is rewritten in place (list reads the card).
+static bool exists_file(const char *path);
+
 static void gmail_shaped(const char *path, unsigned k) {
     static char msg[12000];
     size_t n = 0;
@@ -343,19 +352,27 @@ TEST(list_reads_a_long_header_whole) {
     }
     f_closedir(&d);
     CHECK_EQ(k, 3u);
-    W.out_len = 0;
-    W.out[0] = '\0';
-    CHECK(MAIL("mail", "list", ACCOUNT));
-    for (unsigned i = 1; i <= 3; i++) {
-        char want[64];
-        snprintf(want, sizeof(want), "Nov 30 10:%02u UTC     Ana Example", i);  // no zone (#672)
-        CHECK(stub_said(want));
-        snprintf(want, sizeof(want), "Gmail-shaped %u", i);
-        CHECK(stub_said(want));
+    // The index (#961) still has what sync downloaded: without it the list reads the files; then
+    // the next sync's backfill makes it again from the files, and the list shows the same.
+    CHECK(f_unlink(CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx") == FR_OK);
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass)
+            CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+        CHECK_EQ(exists_file(CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx"), pass == 1);
+        W.out_len = 0;
+        W.out[0] = '\0';
+        CHECK(MAIL("mail", "list", ACCOUNT));
+        for (unsigned i = 1; i <= 3; i++) {
+            char want[64];
+            snprintf(want, sizeof(want), "Nov 30 10:%02u UTC     Ana Example", i);  // no zone
+            CHECK(stub_said(want));                                                 // (#672)
+            snprintf(want, sizeof(want), "Gmail-shaped %u", i);
+            CHECK(stub_said(want));
+        }
+        CHECK_EQ(W.failed, 0u);
+        if (!stub_said("Gmail-shaped 3"))
+            show_output();
     }
-    CHECK_EQ(W.failed, 0u);
-    if (!stub_said("Gmail-shaped 3"))
-        show_output();
     // With a zone set, the saved zone's time and its name (#672).
     tzshow_source(madrid);
     W.out_len = 0;
@@ -364,6 +381,374 @@ TEST(list_reads_a_long_header_whole) {
     CHECK(stub_said("Nov 30 11:01 CET     Ana Example"));
     tzshow_source(NULL);
     stub_done();
+}
+
+// --- mail list before the index (#961): the reference -------------------------------------------
+// What `mail list` printed before #961, kept here as it was (read_head(), list_line(), sender()
+// and cut() from mail_read.c at main 5ef60cd0): the first 16 KB of each file, up to the end of
+// its header, through mail_header_field(). The list must print exactly this from the index and
+// from the scan alike.
+
+#define OLD_READ (16u << 10)
+
+static void old_put(char *out, size_t *n, size_t cap, const char *s) {
+    termtext_t t = TERMTEXT_INIT;
+    char buf[128 + 3];
+    size_t len = strlen(s);
+    while (len) {
+        size_t k = len < 128 ? len : 128;
+        size_t w = termtext_filter(&t, (const uint8_t *)s, k, buf);
+        if (*n + w < cap) {
+            memcpy(out + *n, buf, w);
+            *n += w;
+        }
+        s += k;
+        len -= k;
+    }
+    size_t w = termtext_flush(&t, buf);
+    if (*n + w < cap) {
+        memcpy(out + *n, buf, w);
+        *n += w;
+    }
+    out[*n] = '\0';
+}
+
+static void old_cut(char *s, size_t max) {
+    size_t n = strlen(s);
+    if (n <= max)
+        return;
+    while (max > 0 && ((unsigned char)s[max] & 0xc0) == 0x80)
+        max--;
+    s[max] = '\0';
+}
+
+static void old_sender(char *from) {
+    char *lt = strchr(from, '<');
+    if (lt && lt > from) {
+        *lt = '\0';
+        size_t n = strlen(from);
+        while (n && (from[n - 1] == ' ' || from[n - 1] == '"'))
+            from[--n] = '\0';
+        if (from[0] == '"')
+            memmove(from, from + 1, strlen(from));
+    }
+}
+
+static bool old_header_ended(const char *buf, size_t n) {
+    for (size_t i = 0; i + 1 < n; i++)
+        if (buf[i] == '\n' && (buf[i + 1] == '\n' || (buf[i + 1] == '\r' && i + 2 < n &&
+                                                       buf[i + 2] == '\n')))
+            return true;
+    return false;
+}
+
+static size_t old_read_head(const char *path, char *buf) {
+    FIL f;
+    size_t got = 0;
+    if (f_open(&f, path, FA_READ) != FR_OK)
+        return 0;
+    while (got < OLD_READ) {
+        UINT n = 0;
+        size_t want = OLD_READ - got < 2048 ? OLD_READ - got : 2048;
+        if (f_read(&f, buf + got, (UINT)want, &n) != FR_OK || n == 0)
+            break;
+        size_t from = got > 2 ? got - 2 : 0;
+        got += n;
+        if (old_header_ended(buf + from, got - from))
+            break;
+    }
+    f_close(&f);
+    return got;
+}
+
+static char old_out[STUB_OUT_MAX];
+
+// The whole of the old `mail list` for INBOX, into old_out.
+static void old_list(void) {
+    static uint8_t raw[MAIL_STATE_FILE_MAX];
+    static mail_rec_t recs[MAIL_STATE_MAX];
+    static char buf[OLD_READ + 1];
+    mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
+    FIL f;
+    UINT got = 0;
+    size_t n = 0;
+    old_out[0] = '\0';
+    CHECK(f_open(&f, CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state", FA_READ) == FR_OK);
+    f_read(&f, raw, sizeof(raw), &got);
+    f_close(&f);
+    CHECK(mail_fstate_parse(raw, got, &st) == NULL);
+    tzrule_t tz = *tzshow_rule();
+    unsigned long num = 0;
+    for (uint32_t i = st.n; i-- > 0;) {
+        const mail_rec_t *r = &st.r[i];
+        if (!(r->state & MAIL_REC_STORED))
+            continue;
+        num++;
+        char name[MAIL_FILE_NAME_MAX + 1], path[320];
+        mail_maildir_name(r->uid, st.uidvalidity, r->name_flags, name, sizeof(name));
+        snprintf(path, sizeof(path), CARD_MAIL "/" ACCOUNT "/cur/%s", name);
+        size_t len = old_read_head(path, buf);
+        char date[16 + TZRULE_ABBR_MAX] = "-", from[64] = "", subject[96] = "", field[200];
+        if (mail_header_field(buf, len, "Date", field, sizeof(field))) {
+            int64_t t;
+            if (mail_date_parse(field, &t)) {
+                static const char *const mon[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+                timeconv_cal_t c;
+                tzrule_local_t l = tzrule_at(&tz, t);
+                timeconv_to_cal(t + l.offset, &c);
+                snprintf(date, sizeof(date), "%s %2d %02d:%02d %s", mon[(c.month - 1) % 12],
+                         c.day % 100, c.hour % 100, c.min % 100, l.abbr);
+            }
+        }
+        if (mail_header_field(buf, len, "From", field, sizeof(field))) {
+            old_sender(field);
+            mime_hdr_decode(field, from, sizeof(from));
+            old_cut(from, 20);
+        }
+        if (mail_header_field(buf, len, "Subject", field, sizeof(field))) {
+            mime_hdr_decode(field, subject, sizeof(subject));
+            old_cut(subject, 60);
+        }
+        unsigned fl = mail_change_seen_flags(r->flags, r->pending);
+        n += (size_t)snprintf(old_out + n, sizeof(old_out) - n, "%4lu %c%c%c  %-19s  ", num,
+                              fl & IMAP_FLAG_SEEN ? ' ' : 'N', fl & IMAP_FLAG_FLAGGED ? 'F' : ' ',
+                              fl & IMAP_FLAG_ANSWERED ? 'A' : ' ', date);
+        old_put(old_out, &n, sizeof(old_out), len ? from : "(not on the card)");
+        size_t cols = 0;
+        for (const char *c = from; *c; c++)
+            cols += ((unsigned char)*c & 0xc0) != 0x80;
+        n += (size_t)snprintf(old_out + n, sizeof(old_out) - n, "%*s",
+                              (int)(22 - (cols < 22 ? cols : 22)), "");
+        old_put(old_out, &n, sizeof(old_out), subject);
+        if (r->state & MAIL_REC_HEADER_ONLY)
+            n += (size_t)snprintf(old_out + n, sizeof(old_out) - n, "  [header only]");
+        n += (size_t)snprintf(old_out + n, sizeof(old_out) - n, "\n");
+    }
+}
+
+static void put_bytes(const char *path, const char *data, size_t n) {
+    FIL f;
+    UINT w = 0;
+    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, data, (UINT)n, &w) == FR_OK && w == n);
+    f_close(&f);
+}
+
+// The headers the cases are made of: what senders send, and what they shouldn't.
+static const char *const list_cases[] = {
+    "Date: Mon, 30 Nov 2026 10:01:00 +0000\r\nFrom: \"Ann Smith\" <ann@example.com>\r\n"
+    "Subject: hello\r\n\r\nbody\r\n",
+    "From: ann@example.com\r\nSubject: =?UTF-8?Q?Jos=C3=A9_P=C3=A9rez?=\r\nDate: never\r\n\r\n",
+    "Subject: =?ISO-8859-1?Q?caf=E9?= =?UTF-8?B?4oKs?=\r\nFrom: =?UTF-8?B?w4FuZ2Vs?= <a@b>\r\n\r\n",
+    "X: only\r\n\r\n",
+    "Date: 1 Jan 1000 00:00:00 +9959\r\nSubject: the earliest\r\n\r\n",
+    "Date: 31 Dec 9999 23:59:59 -9959\r\nSubject: the latest\r\n\r\n",
+    "Date: 29 Feb 99 23:59:60 EST\r\nSubject: two-digit year, a leap second\r\n\r\n",
+    "Date: 31 Feb 2026 10:00:00 +0000\r\nSubject: no such day\r\n\r\n",
+    "Subject: \x1b]0;title\x07\x1b[2J escapes \xc2\x9b c1 \x7f del\r\nFrom: \x1b[31m <x@y>\r\n\r\n",
+    "Subject: bad \xc3\x28 utf-8 \xed\xa0\x80 surrogate \xf4\x90\x80\x80 big \xff\r\n\r\n",
+    "Subject: folded\r\n  over\r\n\tlines\r\nFrom: Fold\r\n  Ed <f@e>\r\n\r\n",
+    "Subject: lone\rcr\r\nFrom: lf-only <l@f>\nDate: Tue, 1 Dec 2026 08:00:00 +0100\n\n",
+    "subject: lower case\r\nFROM: UPPER <u@p>\r\nDATE: Wed, 2 Dec 2026 09:00:00 GMT\r\n\r\n",
+    "Subject: first\r\nSubject: second\r\nFrom: one <1@x>\r\nFrom: two <2@x>\r\n\r\n",
+    "Subjects: near miss\r\nFrom : spaced <s@x>\r\nSubject:no blank\r\n\r\n",
+    "\r\nSubject: after an empty first line\r\n\r\n",
+    "Subject:    \r\nFrom:\t\r\n\r\n",
+    "From: \"\" <empty@name>\r\nSubject: \"quoted\" <not an address>\r\n\r\n",
+    "From: <only@address>\r\nSubject: angle\r\n\r\n",
+    "From: Name Without Address\r\nSubject: <starts with angle\r\n\r\n",
+    "Subject: \xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac"
+    "\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82"
+    "\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\xe2\x82\xac\r\n"
+    "From: \xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"
+    " <long@utf8>\r\n\r\n",
+};
+
+// Message k's file: a case, a long Gmail-like header, one with Subject past the 16 KB, a NUL in
+// a field, an empty file, or a random header.
+static size_t list_message(unsigned k, char *out, size_t cap, uint32_t *seed) {
+    size_t ncases = sizeof(list_cases) / sizeof(list_cases[0]);
+    if (k < ncases) {
+        snprintf(out, cap, "%s", list_cases[k]);
+        return strlen(out);
+    }
+    size_t n = 0;
+    switch (k - ncases) {
+    case 0:                                         // Subject just inside the window, Date out
+    case 1: {                                       // ...and just past it
+        while (n < (16u << 10) - 40 - (k - ncases) * 40)
+            n += (size_t)snprintf(out + n, cap - n, "X-Pad: %.60s\r\n",
+                                  "padpadpadpadpadpadpadpadpadpadpadpadpadpadpadpadpadpadpadpad");
+        n += (size_t)snprintf(out + n, cap - n,
+                              "Subject: at the edge\r\nDate: Thu, 3 Dec 2026 07:00:00 +0000\r\n\r\n");
+        return n;
+    }
+    case 2:                                         // a NUL inside the subject
+        memcpy(out, "Subject: nul\0inside\r\nFrom: z <z@z>\r\n\r\n", 39);
+        return 39;
+    case 3:
+        return 0;                                   // empty: "(not on the card)" both ways
+    default:
+        break;
+    }
+    static const char *const names[] = {"Subject", "From", "Date", "subject", "X-Other",
+                                        "Subject ", "Fro"};
+    static const char *const values[] = {
+        "plain", "=?UTF-8?Q?=E2=82=AC?=", "\x1b[1m", "Ann <a@b>", "\"Q\" <q@q>",
+        "Fri, 4 Dec 2026 12:34:56 -0700", "Sat, 5 Dec 2026 25:00:00 +0000", "\xc3", "\xc2\x85",
+        "  spaced  ", "",
+    };
+    static const char *const ends[] = {"\r\n", "\n", "\r", "\r\n "};
+    for (int f = 0; f < 6; f++) {
+        *seed = *seed * 1103515245u + 12345u;
+        uint32_t r = *seed >> 8;
+        n += (size_t)snprintf(out + n, cap - n, "%s:%s%s%s", names[r % 7], r & 0x100 ? " " : "",
+                              values[(r >> 3) % 11], ends[(r >> 10) % 4]);
+    }
+    n += (size_t)snprintf(out + n, cap - n, "\r\n");
+    return n;
+}
+
+// #961: `mail list` prints exactly what it printed before the index, from the index and from the
+// files alike, on every kind of header (and in a zone with summer time).
+TEST(list_prints_what_it_printed_before) {
+    static char msg[17 << 10];
+    const unsigned total = 70;
+    world(false);
+    for (uint32_t u = 1; u <= total; u++)
+        fake_imap_add(&W.imap, u, u % 3 ? 0 : IMAP_FLAG_SEEN, "x");
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    // Each file becomes its case (the record's file name, from the state).
+    static uint8_t raw[MAIL_STATE_FILE_MAX];
+    static mail_rec_t recs[MAIL_STATE_MAX];
+    mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
+    FIL f;
+    UINT got = 0;
+    CHECK(f_open(&f, CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state", FA_READ) == FR_OK);
+    f_read(&f, raw, sizeof(raw), &got);
+    f_close(&f);
+    CHECK(mail_fstate_parse(raw, got, &st) == NULL);
+    CHECK_EQ(st.n, total);
+    uint32_t seed = 961;
+    for (uint32_t i = 0; i < st.n; i++) {
+        char name[MAIL_FILE_NAME_MAX + 1], path[320];
+        mail_maildir_name(st.r[i].uid, st.uidvalidity, st.r[i].name_flags, name, sizeof(name));
+        snprintf(path, sizeof(path), CARD_MAIL "/" ACCOUNT "/cur/%s", name);
+        put_bytes(path, msg, list_message(i, msg, sizeof(msg), &seed));
+    }
+    const char *idx = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx";
+    for (int zone = 0; zone < 2; zone++) {
+        CHECK(f_unlink(idx) == FR_OK);              // sync's is of the files before (or zone 0)
+        tzshow_source(zone ? madrid : NULL);
+        old_list();
+        for (int pass = 0; pass < 2; pass++) {      // from the files, then from the index
+            if (pass && !exists_file(idx))
+                CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));      // the backfill makes it
+            CHECK_EQ(exists_file(idx), pass == 1);
+            W.out_len = 0;
+            W.out[0] = '\0';
+            CHECK(MAIL("mail", "list", ACCOUNT));
+            CHECK_EQ(W.failed, 0u);
+            bool same = !strcmp(W.out, old_out);
+            CHECK(same);
+            if (!same) {
+                const char *a = W.out, *b = old_out;
+                while (*a && *a == *b)
+                    a++, b++;
+                printf("  %s, zone %d: first difference at byte %zu:\n  new: %.120s\n  old: %.120s\n",
+                       pass ? "index" : "files", zone, (size_t)(a - W.out), a, b);
+            }
+        }
+    }
+    tzshow_source(NULL);
+    stub_done();
+}
+
+// The folder index's header: its UIDVALIDITY and count, and whether its size matches the count.
+static bool index_header(const char *path, uint32_t *uv, uint32_t *n) {
+    FIL f;
+    uint8_t h[MAIL_INDEX_HEADER];
+    UINT got = 0;
+    if (f_open(&f, path, FA_READ) != FR_OK)
+        return false;
+    bool ok = f_read(&f, h, sizeof(h), &got) == FR_OK && got == sizeof(h) &&
+              mail_index_header_parse(h, uv, n) == NULL && mail_index_size_ok(f_size(&f), *n);
+    f_close(&f);
+    return ok;
+}
+
+// #1101 review: `mail list` takes no mail lock and keeps INBOX.idx open between its steps, so a
+// list paused mid-walk (a pager, a full pipe, a background job) can hold it while a whole sync
+// runs. Under FF_FS_LOCK that sync can't rename .idx away (the merge's commit) or unlink it (a new
+// UIDVALIDITY). The sync must still end as it would, leave .idx as it was, keep .idx.new for the
+// next sync, and leave nothing staged; the list then finishes; and the next sync, with .idx free,
+// makes it right. Run with new mail, and with a new UIDVALIDITY (whose stale .idx no list uses).
+TEST(a_sync_while_a_list_holds_the_index) {
+    const char *idx = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx";
+    const char *idx_new = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx.new";
+    for (int new_uv = 0; new_uv < 2; new_uv++) {
+        world(false);
+        for (uint32_t u = 1; u <= 40; u++)
+            fake_imap_add(&W.imap, u, 0, "x");
+        CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+        uint32_t uv0 = 0, n0 = 0, uv = 0, n = 0;
+        CHECK(index_header(idx, &uv0, &n0));
+        CHECK_EQ(n0, 40u);
+        // The list, a few lines in: the index is open (no writer may open it).
+        W.out_len = 0;
+        W.out[0] = '\0';
+        CHECK(!MAIL_STEPS(5, "mail", "list", ACCOUNT));
+        FIL probe;
+        CHECK(f_open(&probe, idx, FA_WRITE) == FR_LOCKED);
+        shell_job_fn job = W.sh.job;
+        void *arg = W.sh.job_arg;
+        int holds = stub_holders;
+        W.sh.job = NULL;
+        W.sh.job_arg = NULL;
+        stub_holders = 0;
+        // The sync, run to its end while the list waits.
+        if (new_uv)
+            W.imap.uidvalidity++;
+        for (uint32_t u = 41; u <= 45; u++)
+            fake_imap_add(&W.imap, u, 0, "x");
+        CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+        CHECK(stub_said(new_uv ? "INBOX: 45 new" : "INBOX: 5 new"));
+        CHECK_EQ(stub_holders, 0);
+        stub_holders = holds;
+        CHECK(index_header(idx, &uv, &n));                  // as it was
+        CHECK_EQ(uv, uv0);
+        CHECK_EQ(n, n0);
+        CHECK(exists_file(idx_new));                        // kept: the next sync merges it
+        CHECK_EQ(files_in(CARD_VAR_TMP), 0u);               // the commit left nothing staged
+        // The list goes on and ends.
+        W.sh.job = job;
+        W.sh.job_arg = arg;
+        CHECK(stub_continue(100000));
+        CHECK_EQ(W.failed, 0u);
+        // A list now reads a stale-UIDVALIDITY .idx not at all: it prints what the files give.
+        old_list();
+        W.out_len = 0;
+        W.out[0] = '\0';
+        CHECK(MAIL("mail", "list", ACCOUNT));
+        CHECK(!strcmp(W.out, old_out));
+        // The next sync, the index free: one record for each of the 45, of this UIDVALIDITY.
+        CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+        CHECK(!exists_file(idx_new));
+        CHECK(index_header(idx, &uv, &n));
+        CHECK_EQ(uv, W.imap.uidvalidity);
+        CHECK_EQ(n, 45u);
+        CHECK_EQ(files_in(CARD_VAR_TMP), 0u);
+        old_list();
+        W.out_len = 0;
+        W.out[0] = '\0';
+        CHECK(MAIL("mail", "list", ACCOUNT));
+        bool same = !strcmp(W.out, old_out);
+        CHECK(same);
+        if (!same)
+            show_output();
+        stub_done();
+    }
 }
 
 // #1079: with no room for a line (a background job's held output full, a full ring into the
@@ -493,8 +878,6 @@ TEST(sync_stops_at_its_time_limit) {
 }
 
 // --- mail send's time limit (#941) ---------------------------------------------------------------
-
-static bool exists_file(const char *path);
 
 // A draft with a body of about `kb` KB (ASCII lines: sent as 7bit, as long on the wire).
 static void big_draft(const char *name, unsigned kb) {
@@ -1071,6 +1454,8 @@ TEST_MAIN(
     FREED(RUN(send_copy_stops_at_its_time_limit));
     FREED(RUN(the_folder_state_leaves_the_reserve));
     FREED(RUN(list_reads_a_long_header_whole));
+    FREED(RUN(list_prints_what_it_printed_before));
+    FREED(RUN(a_sync_while_a_list_holds_the_index));
     FREED(RUN(list_waits_for_room_and_hurries_only_with_it));
     FREED(RUN(sync_cancelled_then_again));
     FREED(RUN(sync_on_a_swapped_card_leaves_no_holds));
