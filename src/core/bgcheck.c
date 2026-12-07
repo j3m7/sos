@@ -225,6 +225,9 @@ void bgcheck_judge_heap(const bgcheck_heap_t *h, health_result_t *out) {
     } else if (a->tags > a->used && b->tags > b->used) {
         set(out, HEALTH_WARN, "tags hold %u KB, heap in use %u KB: a double release?",
             kb(b->tags), kb(b->used));
+    } else if (a->ps_tags > a->ps_used && b->ps_tags > b->ps_used) {
+        set(out, HEALTH_WARN, "PSRAM tags %u KB, pool in use %u KB: a double release?",
+            kb(b->ps_tags), kb(b->ps_used));
     } else if (a->used + a->free != a->arena) {
         set(out, HEALTH_WARN, "mallinfo: in use + free %u KB, arena %u KB", kb(a->used + a->free),
             kb(a->arena));

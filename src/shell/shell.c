@@ -649,16 +649,32 @@ static void cmd_mem(shell_t *sh) {
     // Free memory can lie in holes below the top: one request gets at most the largest block.
     shell_printf(sh, "       largest free block %u (%u above the top)\n",
                  (unsigned)heap_largest_free(), (unsigned)(h.total > h.arena ? h.total - h.arena : 0));
+    // The PSRAM pool (docs/design/psram.md §4.4), on a board with one: its figures, and the large
+    // ("bulk") requests it couldn't meet, which went to SRAM.
+    bool ps = heap_pool_ready(HEAP_POOL_PSRAM);
+    if (ps) {
+        heap_pool_info_t p = heap_pool_info(HEAP_POOL_PSRAM);
+        shell_printf(sh, "psram: %u in use, %u total, largest free block %u; %u bulk requests "
+                     "went to SRAM\n", (unsigned)p.used, (unsigned)p.total, (unsigned)p.largest,
+                     (unsigned)heap_bulk_fallbacks());
+        shell_printf(sh, "  %-8s %7s %8s\n", "", "sram", "psram");
+    }
     // What each feature holds. "other" is the rest of what's in use: the SDK, the SD card and
     // Wi-Fi drivers, and malloc's own bookkeeping per block (the tags count usable bytes only).
     size_t tagged = 0;
     for (int t = 0; t < HEAP_TAGS; t++) {
-        size_t used = heap_tag_used((heap_tag_t)t);
-        tagged += heap_tag_used_in((heap_tag_t)t, HEAP_POOL_SRAM);     // "other" is SRAM's
+        size_t sram = heap_tag_used_in((heap_tag_t)t, HEAP_POOL_SRAM);
+        tagged += sram;                                                 // "other" is SRAM's
         if (!heap_tag_built((heap_tag_t)t))
             continue;
-        shell_printf(sh, "  %-8s %7u, %u peak\n", heap_tag_name((heap_tag_t)t), (unsigned)used,
-                     (unsigned)heap_tag_peak((heap_tag_t)t));
+        const char *name = heap_tag_name((heap_tag_t)t);
+        unsigned peak = (unsigned)heap_tag_peak((heap_tag_t)t);
+        if (ps)
+            shell_printf(sh, "  %-8s %7u %8u, %u peak\n", name, (unsigned)sram,
+                         (unsigned)heap_tag_used_in((heap_tag_t)t, HEAP_POOL_PSRAM), peak);
+        else
+            shell_printf(sh, "  %-8s %7u, %u peak\n", name,
+                         (unsigned)heap_tag_used((heap_tag_t)t), peak);
     }
     shell_printf(sh, "  %-8s %7u\n", "other", (unsigned)(h.used > tagged ? h.used - tagged : 0));
     if (!board_radio_ok()) {
@@ -681,9 +697,13 @@ static void cmd_mem(shell_t *sh) {
                      lua_core1_up() ? "" : ", parked: the stack is given back");
 #endif
 #ifdef SOS_TEST_COMMANDS
-    if (memhold_count())
+    if (memhold_count_in(HEAP_POOL_SRAM))
         shell_printf(sh, "held:  %u in %d blocks by 'mem hold' (counted in other above)\n",
-                     (unsigned)memhold_bytes(), memhold_count());
+                     (unsigned)memhold_bytes_in(HEAP_POOL_SRAM), memhold_count_in(HEAP_POOL_SRAM));
+    if (memhold_count_in(HEAP_POOL_PSRAM))
+        shell_printf(sh, "held:  %u of PSRAM in %d blocks by 'mem hold psram' (in health's psram "
+                     "column)\n", (unsigned)memhold_bytes_in(HEAP_POOL_PSRAM),
+                     memhold_count_in(HEAP_POOL_PSRAM));
 #endif
 }
 
@@ -691,19 +711,30 @@ static void cmd_mem(shell_t *sh) {
 // `mem hold ...` and `mem release`, test builds only (core/memhold.h, issue #188): take heap
 // memory and keep it, to make the out-of-memory paths happen.
 // No C library float parsing: newlib's is core 1's (Lua), core/decimal.h (#512).
-static bool kb_arg(const char *s, size_t *bytes) {
+static bool kb_upto(const char *s, uint32_t max_kb, size_t *bytes) {
     uint32_t milli;
-    if (!decimal_milli(s, 1024000, &milli))     // 0 to 1024 KB, up to 3 decimals
+    if (!decimal_milli(s, max_kb * 1000, &milli))   // 0 to max_kb KB, up to 3 decimals
         return false;
     *bytes = (size_t)((uint64_t)milli * 1024 / 1000);
     return true;
 }
 
+static bool kb_arg(const char *s, size_t *bytes) {
+    return kb_upto(s, 1024, bytes);
+}
+
 static void mem_held_summary(shell_t *sh) {
     shell_printf(sh, "held %u bytes in %d blocks; %u bytes of the heap unallocated, "
                      "largest block that fits: %u\n",
-                 (unsigned)memhold_bytes(), memhold_count(), (unsigned)heap_free(),
-                 (unsigned)memhold_largest());
+                 (unsigned)memhold_bytes_in(HEAP_POOL_SRAM), memhold_count_in(HEAP_POOL_SRAM),
+                 (unsigned)heap_free(), (unsigned)memhold_largest());
+}
+
+static void mem_psram_summary(shell_t *sh) {
+    heap_pool_info_t p = heap_pool_info(HEAP_POOL_PSRAM);
+    shell_printf(sh, "held %u bytes of PSRAM in %d blocks; the pool has %u free, largest request "
+                     "it surely meets: %u\n", (unsigned)memhold_bytes_in(HEAP_POOL_PSRAM),
+                 memhold_count_in(HEAP_POOL_PSRAM), (unsigned)p.free, (unsigned)p.largest);
 }
 
 static void cmd_mem_test(shell_t *sh, char *args) {
@@ -758,6 +789,25 @@ static void cmd_mem_test(shell_t *sh, char *args) {
                      hi, (unsigned)tried, lists > tried ? ": MORE THAN MALLOC GIVES" : "");
         return;
     }
+    // The PSRAM pool (docs/design/psram.md §9): up to 8 MB, the Plus 2 W's.
+    if (!strcmp(w1, "hold") && w2 && !strcmp(w2, "psram")) {
+        if (!heap_pool_ready(HEAP_POOL_PSRAM)) {
+            shell_printf(sh, "mem hold psram: this board has no PSRAM pool\n");
+            return;
+        }
+        if (w3 && !strcmp(w3, "leave") && kb_upto(w4, 8192, &n) && !strtok(NULL, " ")) {
+            memhold_leave_psram(n);
+            mem_psram_summary(sh);
+            return;
+        }
+        if (kb_upto(w3, 8192, &n) && n > 0 && !w4) {
+            if (!memhold_block_psram(n))
+                shell_printf(sh, "mem hold psram: no block of %u bytes to be had\n",
+                             (unsigned)n);
+            mem_psram_summary(sh);
+            return;
+        }
+    }
     if (!strcmp(w1, "hold") && w2 && !strcmp(w2, "leave") && kb_arg(w3, &n) && !w4) {
         memhold_leave(n);
         mem_held_summary(sh);
@@ -782,6 +832,7 @@ static void cmd_mem_test(shell_t *sh, char *args) {
         return;
     }
     shell_eprintf(sh, "usage: mem hold <KB> | mem hold leave <KB> | mem hold holes <count> <KB> "
+                      "| mem hold psram <KB> | mem hold psram leave <KB> "
                       "| mem release [first [<seconds>]] | mem largest | mem stack reset\n");
     shell_job_failed(sh);
 }
@@ -2477,7 +2528,9 @@ static const shell_word_t url_start[] = {{"https://", NULL, SHELL_NOSPACE}, END}
 static const shell_word_t http_words[] = {
     {"get", url_start, 0}, {"head", url_start, 0}, {"post", url_start, 0}, END};
 #ifdef SOS_TEST_COMMANDS
-static const shell_word_t mem_hold_words[] = {W("leave"), W("holes"), END};
+static const shell_word_t mem_hold_psram_words[] = {W("leave"), END};
+static const shell_word_t mem_hold_words[] = {
+    W("leave"), W("holes"), {"psram", mem_hold_psram_words, 0}, END};
 static const shell_word_t mem_release_words[] = {W("first"), END};
 static const shell_word_t mem_stack_words[] = {W("reset"), END};
 static const shell_word_t mem_words[] = {

@@ -27,6 +27,12 @@ DESCRIPTION
                     (WARN outside 18-54 kHz) shows only a crystal about 2x off
         flash       the flash chip's JEDEC ID and size: FAIL if smaller than
                     the build expects, WARN on an unknown maker
+        psram       Pico Plus 2 W only: the PSRAM's detected size and its pool,
+                    a pattern over 32 cache lines written through the cache
+                    and read from the chip, then the other way, and the pool's
+                    own consistency checks: FAIL on a wrong word or broken
+                    lists, WARN when no PSRAM was found (large blocks then use
+                    the heap). Holds no gate
         trng        raw bits from the random number generator's oscillator:
                     the repetition count and adaptive proportion tests of NIST
                     SP 800-90B, and the generator's own repetition test. FAIL
@@ -63,7 +69,8 @@ DESCRIPTION
                     call returns, or a reboot)
         heap-sum    every 5 minutes: the heap's totals agree (what the
                     features hold is within what is in use; in use plus free
-                    is the arena); FAIL if the heap reaches the stack guard
+                    is the arena; on a Plus 2 W the same for the PSRAM pool);
+                    FAIL if the heap reaches the stack guard
         rtc-drift   every 10 minutes: the drift the last sync measured (see
                     'timectl'). WARN when the RTC is surely more than 20 ppm off
                     (with the 'timectl cal' value to correct it), or the board's
@@ -126,6 +133,12 @@ DESCRIPTION
                     FAIL if the flash or the hash changed since (reflash: the
                     boot ROM won't start it again; keys and seals are refused
                     until a reset)
+        psram-march Pico Plus 2 W only: the march test over the PSRAM
+                    pool's free memory, taken up to 512 KB at a time and
+                    tested from the chip (not the cache), 2 KB a step; about
+                    20 s for 8 MB.
+                    FAIL on a wrong read or broken lists. The pool is full
+                    meanwhile, so large blocks use the heap. Holds no gate
         sd-check    'sd check' on a card unmounted by hand ('sd unmount'): WARN
                     on problems, FAIL on clusters two files share or that are
                     used but marked free (the next write can overwrite a file;

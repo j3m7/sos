@@ -119,7 +119,7 @@ static add_pending_t *pending;
 static uint32_t pending_seq;            // the last question's number
 
 static void drop_pending(void) {
-    heap_release(HEAP_NET, pending);
+    heap_release(HEAP_CERTS, pending);
     pending = NULL;
 }
 
@@ -151,7 +151,7 @@ static int64_t now_s(void) {
 static bool finish(add_job_t *j) {
     tls_close(j->conn);
     http_close(j->req);
-    heap_release(HEAP_NET, j);
+    heap_release(HEAP_CERTS, j);
     return false;
 }
 
@@ -340,7 +340,7 @@ static bool show_and_ask(shell_t *sh, add_job_t *j) {
     }
 
     drop_pending();
-    pending = heap_alloc(HEAP_NET, sizeof(*pending));
+    pending = heap_alloc(HEAP_CERTS, sizeof(*pending));
     if (!pending)
         return fail(sh, j, "out of memory");
     memcpy(pending->der, j->cur, j->cur_len);
@@ -595,7 +595,7 @@ static bool add_step(shell_t *sh, void *arg, bool cancel) {
 // sweep at mount settles a cut commit (files/stage.h). The stage is on the heap: a FIL is too
 // big for this frame. FR_OK, or why not (the file is then as it was).
 static FRESULT write_file(const uint8_t *data, size_t len) {
-    stage_t *st = heap_alloc(HEAP_NET, sizeof(*st));
+    stage_t *st = heap_alloc(HEAP_CERTS, sizeof(*st));
     if (!st)
         return FR_NOT_ENOUGH_CORE;
     FRESULT fr = stage_open(st, CERTSTORE_FILE);
@@ -609,7 +609,7 @@ static FRESULT write_file(const uint8_t *data, size_t len) {
         else
             stage_abort(st);
     }
-    heap_release(HEAP_NET, st);
+    heap_release(HEAP_CERTS, st);
     return fr;
 }
 
@@ -630,7 +630,7 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         text[0] = '\0';
     // A DER file is written again as PEM, about 1.37 times its size (#534, audit F136).
     size_t cap = certchain_append_cap(old, old_len, p->len);
-    out = heap_alloc(HEAP_NET, cap);
+    out = heap_alloc(HEAP_CERTS, cap);
     if (!out) {
         shell_eprintf(sh, CMD ": out of memory\n");
         goto out;
@@ -658,8 +658,8 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
             cn_or(p->cn), p->host);
     shell_eprintf(sh, "added: TLS uses it from the next connection\n");
 out:
-    heap_release(HEAP_NET, out);
-    heap_release(HEAP_NET, old);
+    heap_release(HEAP_CERTS, out);
+    heap_release(HEAP_CERTS, old);
 }
 
 static void on_answer(shell_t *sh, char *answer, void *arg) {
@@ -738,25 +738,25 @@ static bool certadd_start(shell_t *sh, char *args) {
     size_t base_len;
     const char *base_why;
     certstore_base_t base = certstore_add_base(&base_buf, &base_len, &base_why);
-    heap_release(HEAP_NET, base_buf);
+    heap_release(HEAP_CERTS, base_buf);
     if (base == CERTSTORE_BASE_REFUSED) {
         shell_eprintf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, base_why ? base_why : "can't be used");
         return false;
     }
     drop_pending();                             // a question left unanswered by an earlier run
-    add_job_t *j = heap_zalloc(HEAP_NET, sizeof(*j));
+    add_job_t *j = heap_zalloc(HEAP_CERTS, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, CMD ": out of memory\n");
         return false;
     }
     if (!parse_target(argv[0], j)) {
         shell_eprintf(sh, CMD ": %s: not a host name, with an optional :port\n", argv[0]);
-        heap_release(HEAP_NET, j);
+        heap_release(HEAP_CERTS, j);
         return false;
     }
     if (tls_host_is_ip(j->host)) {
         shell_eprintf(sh, CMD ": %s: " TLS_IP_HOST "; use its name\n", j->host);
-        heap_release(HEAP_NET, j);
+        heap_release(HEAP_CERTS, j);
         return false;
     }
     if (argv[1]) {
@@ -764,14 +764,14 @@ static bool certadd_start(shell_t *sh, char *args) {
         const char *err = http_url_parse_any(argv[1], &u, true);
         if (err || strlen(argv[1]) > CERTCHECK_URL_MAX) {
             shell_eprintf(sh, CMD ": %s: %s\n", argv[1], err ? err : "URL too long");
-            heap_release(HEAP_NET, j);
+            heap_release(HEAP_CERTS, j);
             return false;
         }
         snprintf(j->root_url, sizeof(j->root_url), "%s", argv[1]);
     }
     shell_eprintf(sh, "connecting to %s:%u\n", j->host, j->port);
     if (!open_conn(sh, j, NULL, 0)) {
-        heap_release(HEAP_NET, j);
+        heap_release(HEAP_CERTS, j);
         return false;
     }
     j->phase = P_CAPTURE;

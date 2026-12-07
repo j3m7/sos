@@ -12,8 +12,17 @@ DESCRIPTION
     one big request (a TLS handshake's largest buffer) may not fit even when
     the total free would. Then what each
     feature holds and its peak (ssh/tls, lua, editor, files, http, time,
-    ping, wifi, health, zlib, shell, mail, dirtable, chat, and 'other' for
-    the rest), lwIP's own pool, and core 0's peak stack use. 'shell' is the
+    ping, wifi, health, zlib, shell, mail, dirtable, chat, certs, and
+    'other' for the rest), lwIP's own pool, and core 0's peak stack use.
+    'certs' is the extra TLS roots' file and 'tls roots add'; the rest of
+    TLS and SSH is 'ssh/tls'.
+
+    On a Pico Plus 2 W, a 'psram:' line follows the heap's: the PSRAM pool's
+    bytes in use, its total and its largest free block, and how many large
+    ("bulk") requests went to the heap instead because the pool couldn't
+    meet them. Each feature then has two columns, its bytes in the heap
+    (sram) and in the pool (psram); the peak counts both, and 'other' is
+    the heap's alone. 'shell' is the
     SSH sessions' shells, about 4.2 KB for each login. 'chat' is the wall
     and chat messages, about 6 KB, held only while chat is in use. A build
     without Lua, mail or the directory tables leaves their tags out

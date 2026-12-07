@@ -45,6 +45,9 @@
 #include "core/sensors.h"
 #include "core/stackguard.h"
 #include "core/stackmon.h"
+#if SOS_BOARD_PLUS2
+#include "core/psramcheck_board.h"
+#endif
 #include "core/statecheck.h"
 #include "core/trng_raw.h"
 #ifdef SOS_TEST_COMMANDS
@@ -346,6 +349,9 @@ static const health_check_t checks[] = {
     {"resets", HEALTH_BOOT, 0, 0, 0, bgcheck_resets_step},
     {"clocks", HEALTH_BOOT, 0, 0, 0, check_clocks},
     {"flash", HEALTH_BOOT, 0, 0, 0, check_flash},
+#if SOS_BOARD_PLUS2
+    {"psram", HEALTH_BOOT, 0, 0, 0, psramcheck_boot_step},     // docs/design/psram.md §9
+#endif
     {"trng", HEALTH_BOOT, 0, 0, HEALTH_GATE_KEYS, check_trng},
     {"crypto", HEALTH_BOOT, 0, 0, HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO, check_crypto},
     // Ed25519 is SSH's, X25519 SSH's and TLS's.
@@ -378,10 +384,22 @@ static const health_check_t checks[] = {
     // Phase 5 (§9.7): only on `health full` or `health run <name>`, last, in this order.
     {"ram", HEALTH_FULL, 0, 0, HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO, fullcheck_ram_step},
     {"image", HEALTH_FULL, 0, 0, HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO, fullcheck_image_step},
+#if SOS_BOARD_PLUS2
+    {"psram-march", HEALTH_FULL, 0, 0, 0, psramcheck_march_step},
+#endif
 #if SOS_HAVE_FILES
     {"sd-check", HEALTH_FULL, 0, 0, 0, fsck_check_step},
 #endif
 };
+
+// The registry holds HEALTH_MAX, with the two `health inject gate` adds in a test build.
+#ifdef SOS_TEST_COMMANDS
+#define INJECTED_CHECKS 2
+#else
+#define INJECTED_CHECKS 0
+#endif
+_Static_assert(sizeof(checks) / sizeof(checks[0]) + INJECTED_CHECKS <= HEALTH_MAX,
+               "more checks than the registry holds: raise HEALTH_MAX (core/health.h)");
 
 void health_boot(void) {
     fullcheck_boot();                   // the image's hash items as the boot ROM just verified them

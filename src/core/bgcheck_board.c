@@ -80,10 +80,13 @@ static uintptr_t msplim(void) {
 static void heap_read(bgcheck_heap_read_t *r, uintptr_t *end) {
     heap_snapshot_t s;
     heap_snapshot(&s);
-    size_t tags = 0;                        // SRAM's part: the PSRAM pool isn't newlib's heap
-    for (int t = 0; t < HEAP_TAGS; t++)
+    size_t tags = 0, ps_tags = 0;           // each pool's part against its own figures
+    for (int t = 0; t < HEAP_TAGS; t++) {
         tags += heap_tag_used_in((heap_tag_t)t, HEAP_POOL_SRAM);
-    *r = (bgcheck_heap_read_t){s.used, s.free, s.arena, tags};
+        ps_tags += heap_tag_used_in((heap_tag_t)t, HEAP_POOL_PSRAM);
+    }
+    size_t ps_used = heap_pool_info(HEAP_POOL_PSRAM).used;
+    *r = (bgcheck_heap_read_t){s.used, s.free, s.arena, tags, ps_used, ps_tags};
     *end = s.end;
 }
 
@@ -92,7 +95,7 @@ static void heap_gather(bgcheck_heap_t *h) {
     memset(h, 0, sizeof(*h));
     heap_read(&h->a, &h->end);
     h->b = h->a;
-    if (h->a.tags > h->a.used) {
+    if (h->a.tags > h->a.used || h->a.ps_tags > h->a.ps_used) {
         // The tags are counted outside the allocator's lock: a shrinking realloc counts more
         // than the heap for a moment. Only a second reading decides.
         busy_wait_us(1000);

@@ -569,6 +569,9 @@ add_executable(test_fullcheck test_fullcheck.c ${SOS_ROOT}/src/core/fullcheck.c
     ${SOS_ROOT}/src/files/fsck_check.c)
 target_include_directories(test_fullcheck PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fullcheck COMMAND test_fullcheck)
+add_executable(test_psramcheck test_psramcheck.c ${SOS_ROOT}/src/core/psramcheck.c)
+target_include_directories(test_psramcheck PRIVATE ${SOS_ROOT}/src)
+add_test(NAME psramcheck COMMAND test_psramcheck)
 
 # src/core/countcheck.c: phase 6's checks, the pure half (docs/design/health.md §9.9): the
 # windows, wifi, sd-bus and net-pools judged from made-up inputs, and the classifiers the counting
