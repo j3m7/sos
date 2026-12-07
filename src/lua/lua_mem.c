@@ -85,6 +85,11 @@ void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
         m->used = m->used - (uint32_t)osize + (uint32_t)nsize;
         if (m->used > m->peak)
             m->peak = m->used;
+    } else if (m->psram && nsize > osize) {
+        // The pool had the bytes but not in one piece (may_grow_psram() counts free bytes, and
+        // the room fast path doesn't look): the tables there still give theirs back.
+        m->room = 0;
+        heap_pressure_in(HEAP_POOL_PSRAM);
     }
     return p;
 }

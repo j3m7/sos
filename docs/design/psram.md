@@ -496,6 +496,8 @@ with the real users).
   and `heap_reclaim_in()` take a pool; a `lua -p` script refused PSRAM, or a start short of it,
   makes the tables in the pool give theirs back (`dirtable_pool_pressure()`, `_reclaim()`), and
   never touches SRAM's. Without it a script could be refused PSRAM held by the tables' cache.
+  A script in PSRAM has no fallback, unlike every pool user before it, so `psram-march` (`health
+  full`) now leaves the script's limit free and untested instead of taking the whole pool.
 - **Later, with the user:** the directory tables' budget on the Plus. Out of SRAM, the 32 KB
   `DT_BUDGET` no longer has SRAM's reason; `mem limit dirtable` measures a larger one (phase 5).
 

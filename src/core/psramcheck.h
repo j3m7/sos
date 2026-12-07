@@ -55,6 +55,7 @@ typedef struct {
     bool pool;                              // there is a pool
     size_t free_before;                     // its free bytes when the check started
     size_t tested;                          // bytes marched without a wrong read
+    size_t kept;                            // free bytes left untaken (a `lua -p` script's limit)
     unsigned chunks;                        // chunks taken
     uint32_t ms;
     bool faulted;

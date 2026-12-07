@@ -50,6 +50,12 @@ void dirtable_pool_reclaim(void) {
     pool_reclaims++;
 }
 
+// heaptag.c's main-thread test (weak there): core 1 in the test that asks for it.
+static bool on_core1;
+bool heap_main_thread(void) {
+    return !on_core1;
+}
+
 static void fresh(void) {
     psheap_reset_for_test();
     CHECK(psheap_init(region, POOL));
@@ -144,10 +150,60 @@ TEST(a_start_short_of_pool_asks_the_pools_tables) {
         heap_release(HEAP_HEALTH, fill[i]);
 }
 
+// Free bytes enough, but only in holes: may_grow_psram() says yes, the pool can't place the
+// block, and the pool's pressure is raised all the same, for a new block and for a growth that
+// would move; the old block is kept (#1131 review).
+TEST(a_fragmented_pool_still_raises_the_pools_pressure) {
+    fresh();
+    enum { N = 1100 };
+    static void *c[N];
+    lua_mem_t m;
+    lua_mem_begin(&m, 8u * 1024 * 1024, true);
+    char *old = lua_mem_alloc(&m, NULL, 0, 1000);
+    CHECK(old != NULL);
+    memset(old, 5, 1000);
+    int n = 0;
+    while (n < N && (c[n] = heap_alloc_from(HEAP_DIRTABLE, HEAP_POOL_PSRAM, 512)) != NULL)
+        n++;
+    for (int i = 0; i < n; i += 2) {
+        heap_release(HEAP_DIRTABLE, c[i]);
+        c[i] = NULL;
+    }
+    CHECK(heap_pool_free(HEAP_POOL_PSRAM) > 200 * 1024);
+    CHECK(heap_pool_largest_free(HEAP_POOL_PSRAM) < 64 * 1024);
+    CHECK(lua_mem_alloc(&m, NULL, 0, 64 * 1024) == NULL);
+    CHECK_EQ(pool_pressure, 1);
+    CHECK(lua_mem_alloc(&m, old, 1000, 64 * 1024) == NULL);    // a growth that would move
+    CHECK_EQ(pool_pressure, 2);
+    CHECK(old[0] == 5 && old[999] == 5);
+    CHECK_EQ(m.used, 1000);
+    CHECK_EQ(sram_pressure, 0);
+    for (int i = 0; i < n; i++)
+        heap_release(HEAP_DIRTABLE, c[i]);
+    lua_mem_alloc(&m, old, 1000, 0);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+}
+
+// heap_reclaim_in() off the main thread only raises the pool's pressure: the tables are freed
+// by core 0's next poll, never from core 1.
+TEST(a_pool_reclaim_off_the_main_thread_is_only_pressure) {
+    fresh();
+    on_core1 = true;
+    heap_reclaim_in(HEAP_POOL_PSRAM);
+    on_core1 = false;
+    CHECK_EQ(pool_pressure, 1);
+    CHECK_EQ(pool_reclaims, 0);
+    heap_reclaim_in(HEAP_POOL_PSRAM);
+    CHECK_EQ(pool_reclaims, 1);
+    CHECK_EQ(sram_pressure, 0);
+}
+
 TEST_MAIN(
     RUN(every_block_is_in_the_pool_and_stays_there);
     RUN(the_limit_and_the_pools_room_refuse_with_the_pools_pressure);
     RUN(a_lua_state_runs_in_the_pool);
     RUN(the_start_check_splits_the_pools);
     RUN(a_start_short_of_pool_asks_the_pools_tables);
+    RUN(a_fragmented_pool_still_raises_the_pools_pressure);
+    RUN(a_pool_reclaim_off_the_main_thread_is_only_pressure);
 )
