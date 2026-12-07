@@ -1400,7 +1400,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
         ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
+        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES})
     target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_sync PRIVATE fatfs_host)
     add_test(NAME mail_sync COMMAND test_mail_sync)
@@ -1412,7 +1412,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
         ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
+        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES})
     target_include_directories(test_mail_change PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_change PRIVATE fatfs_host)
     add_test(NAME mail_change COMMAND test_mail_change)
@@ -1434,7 +1434,8 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${SOS_ROOT}/src/mail/mail_read.c)
     foreach(f account change draft folder header imap_cmd imap_parse maildir mail_save
             message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
-            mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store sync)
+            mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store summary sync
+            index)
         list(APPEND MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/${f}.c)
     endforeach()
     add_executable(test_mail_cmd test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
@@ -1813,7 +1814,7 @@ if (TARGET fatfs_host)
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
         ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
+        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES})
     sos_fuzz_use(mail_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
     # src/mail/change.c and sync.c's push (phase 2d): local changes cut at every card step,
     # pushed against a hostile server.
@@ -1824,7 +1825,7 @@ if (TARGET fatfs_host)
         ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
         ${SOS_ROOT}/src/files/namehash.c
-        ${SOS_ROOT}/src/core/heaptag.c)
+        ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES})
     sos_fuzz_use(mail_push INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
     # Directory tables (#1008 §9.3): two volumes, tables on and off, compared op by op and image
     # against image, with the self-check on; cluster sizes 512 B, 4 KB and 32 KB.

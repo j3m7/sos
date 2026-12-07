@@ -254,7 +254,9 @@ static void claim_state(shell_t *sh, const mail_account_t *a, claim_work_t *w) {
             const char *name = w->fi.fname;
             size_t n = strlen(name);
             bool state = n > 6 && !strcmp(name + n - 6, ".state");
-            if ((w->fi.fattrib & AM_DIR) || !(state || !strcmp(name, "folders")))
+            bool index = (n > 4 && !strcmp(name + n - 4, ".idx")) ||  // its summaries (#961)
+                         (n > 8 && !strcmp(name + n - 8, ".idx.new"));
+            if ((w->fi.fattrib & AM_DIR) || !(state || index || !strcmp(name, "folders")))
                 continue;
             int pn = snprintf(w->path, sizeof(w->path), "%s/%s", w->dir, name);
             if (pn < 0 || (size_t)pn >= sizeof(w->path))
@@ -1299,10 +1301,14 @@ static void sync_log(const login_job_t *j, const sync_work_t *w, const sync_targ
     unsigned n = st->downloaded ? st->downloaded : 1;
     log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
             "mail: sync %s %.40s: %u new, %u removed, %lu KB; per message %u ms (card writes "
-            "%u ms); %u state saves, %u ms each", j->a.name, t->name, (unsigned)st->downloaded,
+            "%u ms); %u state saves, %u ms each; index %u (%u made, %u backfilled), %u ms%s",
+            j->a.name, t->name, (unsigned)st->downloaded,
             (unsigned)st->removed, (unsigned long)(st->bytes >> 10),
             (unsigned)(st->dl_us / 1000 / n), (unsigned)(st->write_us / 1000 / n),
-            (unsigned)st->saves, (unsigned)(st->saves ? st->save_us / 1000 / st->saves : 0));
+            (unsigned)st->saves, (unsigned)(st->saves ? st->save_us / 1000 / st->saves : 0),
+            (unsigned)st->index_records, (unsigned)st->index_made,
+            (unsigned)st->index_backfilled, (unsigned)(st->index_us / 1000),
+            st->index_cut ? " (left: the card changed)" : "");
     uint64_t wall = time_us_64() - meter.t0;
     log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
             "mail: net %s %.40s: %lu KB in %u ms; %u reads (%u B avg, %u empty), %u ms in "

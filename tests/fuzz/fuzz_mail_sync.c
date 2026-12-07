@@ -41,6 +41,7 @@
 
 #include "fsck_disk.h"
 #include "mail/imap.h"
+#include "mail/index.h"
 #include "mail/maildir.h"
 #include "mail/state.h"
 #include "mail/sync.h"
@@ -50,6 +51,8 @@
 
 #define MAILDIR "/var/mail/work"
 #define STATE   "/var/mail/_state/work/INBOX.state"
+#define IDX     "/var/mail/_state/work/INBOX.idx"         // its summary index (#961)
+#define IDX_NEW "/var/mail/_state/work/INBOX.idx.new"
 #define CAP_MAX 24
 
 // An invariant broken: say which (to find it in a crash), then abort for libFuzzer.
@@ -108,6 +111,30 @@ static bool under(const char *p, const char *prefix) {
     return !strncmp(p, prefix, n) && (p[n] == '\0' || p[n] == '/');
 }
 
+// The index sync wrote (#961): a header of some UIDVALIDITY, the size its count says, records
+// that parse, UIDs strictly increasing. (Whether each record is its message's, test_mail_sync
+// checks.)
+static void check_index(void) {
+    static uint8_t b[MAIL_INDEX_HEADER + MAIL_INDEX_RECORD * MAIL_STATE_MAX + 1];
+    FIL f;
+    UINT got = 0;
+    if (f_open(&f, IDX, FA_READ) != FR_OK)
+        return;
+    f_read(&f, b, sizeof(b), &got);
+    f_close(&f);
+    uint32_t uv, n, last = 0;
+    if (got < MAIL_INDEX_HEADER || mail_index_header_parse(b, &uv, &n) ||
+        !mail_index_size_ok(got, n))
+        FAIL("an index that doesn't parse");
+    for (uint32_t k = 0; k < n; k++) {
+        mail_index_rec_t r;
+        if (mail_index_rec_parse(b + MAIL_INDEX_HEADER + k * MAIL_INDEX_RECORD, &r) ||
+            r.uid <= last)
+            FAIL("an index record that doesn't parse, or out of order");
+        last = r.uid;
+    }
+}
+
 // Everything on the card is the folder's, its state, or a directory leading to them.
 static void check_tree(const char *dir, unsigned depth) {
     DIR d;
@@ -126,8 +153,9 @@ static void check_tree(const char *dir, unsigned depth) {
             check_tree(p, depth + 1);
         } else if (under(p, "/var/tmp")) {
             FAIL("a staged write left behind");
-        } else if (!under(p, MAILDIR "/cur") && !under(p, MAILDIR "/tmp") && strcmp(p, STATE)) {
-            FAIL("a file outside the folder and its state");
+        } else if (!under(p, MAILDIR "/cur") && !under(p, MAILDIR "/tmp") && strcmp(p, STATE) &&
+                   strcmp(p, IDX) && strcmp(p, IDX_NEW)) {
+            FAIL("a file outside the folder, its state and its index");
         }
     }
     f_closedir(&d);
@@ -575,6 +603,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         free(y);
 
         check_tree("/", 0);
+        check_index();
         check_cur(size_cap, sz_uid, sz, nsz);
         check_routing();
         if (unreliable)

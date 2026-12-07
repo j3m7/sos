@@ -49,6 +49,20 @@ as it stands
 (`mail_sync_save_now()`). `test_mail_sync` runs it end to end against a small IMAP server in the
 test on a FatFs card in RAM.
 
+The summary index (#961, `index.h`): each download's Date, From and Subject are scanned as it is
+written (`summary.c`), and its record is appended to `<folder>.idx.new` just before the next
+state save. After the last save of a sync that wasn't stopped, the index pass:
+- marks the stored messages that `.idx` or `.idx.new` already has a record for;
+- makes records for at most 100 of the rest, newest first, by reading each one's header from its
+  file (`MAIL_SYNC_BACKFILL`; adopted files, an index lost);
+- merges both files into a new `.idx` through `stage.h`, in UID order, then removes `.idx.new`.
+  When nothing changed, `.idx` is left as it is.
+
+The sync's allocation grows by 728 bytes on the board (measured: 624 of them are the scan's
+state); the rest reuses the state's and the download's buffers, free by then. Nothing about the index can fail a sync: a step that can't be done leaves it
+as it was. `test_mail_sync` checks the index against the files after downloads, backfills, hostile
+index files, a new UIDVALIDITY, a dropped link, and a Ctrl-C at every step.
+
 Prune only removes records, and the state without them is saved before any download; the files
 go at the end, in a reconcile pass over `cur/` that deletes every file whose name is ours but
 no record's (pruned, an old UIDVALIDITY's, or a second copy of a message downloaded again after

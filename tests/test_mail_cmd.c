@@ -796,12 +796,17 @@ TEST(add_drops_another_mailboxs_state) {
     write_file(NEW1_STATE "/owner", "imap.other.org\nold@other.org\n");
     write_state(NEW1_STATE "/INBOX.state", 2);
     write_file(NEW1_STATE "/folders", "Archive\n");
+    write_file(NEW1_STATE "/INBOX.idx", "x");          // its summary index (#961)
+    write_file(NEW1_STATE "/INBOX.idx.new", "x");
+    write_file(NEW1_STATE "/notes.txt", "x");           // not the sync's: left alone
     W.console = true;
     stub_answers(8, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(stub_said("'new1' was another mailbox before: its sync state here (1 folder(s), 1 "
                     "local change(s) not sent) was removed"));
     CHECK(!exists_file(NEW1_STATE "/INBOX.state") && !exists_file(NEW1_STATE "/folders"));
+    CHECK(!exists_file(NEW1_STATE "/INBOX.idx") && !exists_file(NEW1_STATE "/INBOX.idx.new"));
+    CHECK(exists_file(NEW1_STATE "/notes.txt"));
     char own[128] = "";
     FIL f;
     UINT got = 0;
