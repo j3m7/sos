@@ -11,8 +11,9 @@
 // encoder at other `mem limit gzip-window` / `gzip-mem` settings (#1111 phase 1c): each round
 // trips, and takes what gzw_heap() says it takes. Built a third time over a PSRAM pool
 // (test_gzw_psram, SOS_GZW_PSRAM, #1111 phase 2): zlib's blocks of GZ_BULK_MIN and more go to the
-// pool, exactly GZW_BULK_FOR()'s and GZ_WINDOW's bytes, its state stays in SRAM, and a full pool
-// sends it all to SRAM, as gz_heap_sram() and gzw_heap_sram() say beforehand.
+// pool, exactly GZW_BULK_FOR()'s (deflate's pending buffer) and GZ_WINDOW's bytes, the rest stays
+// in SRAM, and a full pool sends it all to SRAM, as gz_heap_sram() and gzw_heap_sram() say
+// beforehand.
 
 #include <stdlib.h>
 #include <unistd.h>
@@ -379,7 +380,7 @@ TEST(a_full_pool_sends_it_all_to_sram) {
     size_t len = 100000;
     uint8_t *t = text(len);
     CHECK(round_trip(t, len, 6) < len / 4);
-    CHECK(heap_bulk_fallbacks() >= fb + 5);         // deflate's four tables, inflate's window
+    CHECK(heap_bulk_fallbacks() >= fb + 2);         // deflate's pending buffer, inflate's window
     CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
     for (int i = 0; i < 64; i++)
         heap_release(HEAP_HEALTH, fill[i]);

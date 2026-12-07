@@ -22,9 +22,26 @@ static bool fail(gzw_t *w, const char *why) {
     return false;
 }
 
+// deflate's allocator. Its match search reads the window, prev and head at scattered places
+// (deflate.c's longest_match), so those stay in SRAM: in PSRAM each step missed the cache and
+// gzip ran about 1.6 times slower on a Pico Plus 2 W (#1125). deflateInit2()'s ZALLOCs
+// (deflate.c): the state (1, sizeof(deflate_state)), the window (w_size, 2 * sizeof(Byte)), prev
+// (w_size, sizeof(Pos)), head (hash_size, sizeof(Pos)) and the pending buffer (lit_bufsize,
+// LIT_BUFS), which it writes and reads in order. Size 2 is the three search tables; the rest go
+// by gz_zalloc()'s rule (HEAP_BULK from GZ_BULK_MIN: the pending buffer, not the state).
+// test_gzw_psram checks the exact bytes that land in the pool (GZW_BULK_FOR()), so a zlib that
+// asks differently fails there.
+static void *gzw_zalloc(void *opaque, unsigned items, unsigned size) {
+    if (size != 2)
+        return gz_zalloc(opaque, items, size);
+    if (items > SIZE_MAX / size)
+        return NULL;
+    return heap_alloc(HEAP_ZLIB, (size_t)items * size);
+}
+
 bool gzw_init(gzw_t *w, int level) {
     memset(w, 0, sizeof(*w));
-    w->z.zalloc = gz_zalloc;
+    w->z.zalloc = gzw_zalloc;
     w->z.zfree = gz_zfree;
     if (level < 1 || level > 9)
         return fail(w, "bad level");

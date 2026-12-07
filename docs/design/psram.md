@@ -460,9 +460,11 @@ and after; the Lua benchmark; `uptime`'s longest flash write with a history sect
 during a PSRAM-heavy script (M3's case (c) already showed PSRAM survives that; this checks it
 with the real users).
 
-- **2a, zlib and tar's paths:** zlib's blocks of 8 KB and more (`GZ_BULK_MIN`, `files/gz.h`:
-  the windows and deflate's tables; the state structs stay fast) and tar's remembered paths are
-  `HEAP_BULK`. The admission checks of `tar`, `gzip`, `man install` and `timectl zone install`
+- **2a, zlib and tar's paths:** inflate's 32 KB window, deflate's pending buffer (16 KB at the
+  defaults; blocks of `GZ_BULK_MIN`, 8 KB, and more, `files/gz.h`) and tar's remembered paths are
+  `HEAP_BULK`. Deflate's window, prev and head stay fast: its match search reads them at scattered
+  places, and with them in PSRAM gzip ran about 1.6 times slower on dev-3 (#1125, the measurements
+  in the PR); the state structs stay fast too. The admission checks of `tar`, `gzip`, `man install` and `timectl zone install`
   count only what will land in SRAM (`gz_heap_sram()`, `gzw_heap_sram()`, from
   `heap_bulk_sram()`, which counts a bulk part as SRAM's unless the pool's largest block holds
   it). Without a pool every bulk block falls back with the 64 KB reserve, the callers' own
