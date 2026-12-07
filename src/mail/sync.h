@@ -30,9 +30,9 @@
 //      So a cut anywhere leaves at most a file too many, never a record without its file.
 //   6. The summary index (#961, mail/index.h): each download's Date, From and Subject are scanned
 //      as it is written, and its record appended to <folder>.idx.new before the next state save.
-//      After the last save of a sync that wasn't stopped, records are made for at most
-//      MAIL_SYNC_BACKFILL stored messages that have none (newest first, reading each one's header
-//      from its file), and .idx.new is merged with <folder>.idx into a new .idx (stage.h). The
+//      After the last save of a sync that wasn't stopped, records are made for stored messages
+//      that have none (newest first, reading each one's header from its file) for up to
+//      MAIL_SYNC_BACKFILL_MS (#962), and .idx.new is merged with <folder>.idx into a new .idx (stage.h). The
 //      index never fails the sync: a step that can't be done leaves it as it was.
 //   7. Ctrl-C (mail_sync_stop()), a full card, the per-sync byte cap, the sync's time limit
 //      (MAIL_SYNC_TIME_LIMIT_MS) or a dropped connection stop it cleanly: the state written so
@@ -71,10 +71,14 @@
 #define MAIL_SYNC_TIME_LIMIT_MS (15u * 60 * 1000)
 // Why it stopped, for the folder's line and the log alike.
 #define MAIL_SYNC_DEADLINE_WHY "the sync's time limit was reached; the next sync goes on"
-// The summary index (#961): records the index pass makes, at most, for stored messages it has
-// none for (adopted files, an index lost or from before #961), newest first; reading each one's
-// header takes a few steps, so a large folder's index is complete after a few syncs.
-#define MAIL_SYNC_BACKFILL   100
+// The summary index's backfill (#961, #962): how long the index pass may spend per folder and
+// sync making records for stored messages that have none (adopted files, an index lost or from
+// before #961), newest first. Each step opens one file or reads one 2 KB piece of its header, so
+// the main loop never waits on it for long. Measured on dev-3 (#962): about 45 ms a message, 500
+// in 22 s, the longest main-loop pass 37 ms meanwhile. A minute covers some 1,300 messages: the
+// default cap (500) in one sync, the largest (2,000) in two. A sync's own time limit (cron) stops
+// it sooner; what is left waits for the next sync.
+#define MAIL_SYNC_BACKFILL_MS 60000u
 #define MAIL_SYNC_WRITE_BUF  4096               // a download's data reaches the card in blocks
                                                 // this size (in the sync's block: its heap check
                                                 // counts it)
@@ -108,7 +112,9 @@ typedef struct {
                                     // delete is permanent (D-2d-1); never for a name-only Trash
     const char *const *targets;     // move targets by the records' move_to; NULL: not in LIST
     unsigned ntargets;
-    unsigned backfill;              // MAIL_SYNC_BACKFILL unless a test says otherwise
+    unsigned backfill;              // at most this many backfilled records a sync (0: no limit;
+                                    // tests)
+    uint32_t backfill_ms;           // MAIL_SYNC_BACKFILL_MS unless a test says otherwise
 } mail_sync_opts_t;
 
 typedef struct {

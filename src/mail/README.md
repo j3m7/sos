@@ -53,8 +53,11 @@ The summary index (#961, `index.h`): each download's Date, From and Subject are 
 written (`summary.c`), and its record is appended to `<folder>.idx.new` just before the next
 state save. After the last save of a sync that wasn't stopped, the index pass:
 - marks the stored messages that `.idx` or `.idx.new` already has a record for;
-- makes records for at most 100 of the rest, newest first, by reading each one's header from its
-  file (`MAIL_SYNC_BACKFILL`; adopted files, an index lost);
+- makes records for the rest, newest first, by reading each one's header from its file (adopted
+  files, an index lost or from before #961), for up to a minute per folder (`MAIL_SYNC_BACKFILL_MS`,
+  #962). One step opens a file or reads 2 KB of it, so the console and SSH stay responsive: on
+  dev-3, 500 messages took 22 s with the longest main-loop pass at 37 ms. A minute covers the
+  default cap of 500 in one sync; a cron sync's time limit stops it sooner;
 - merges both files into a new `.idx` through `stage.h`, in UID order, then removes `.idx.new`.
   When nothing changed, `.idx` is left as it is.
 
