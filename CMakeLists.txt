@@ -859,6 +859,18 @@ if (SOS_FORCE_CONSOLE_ONLY)
     message(STATUS "SOS: this image treats every board as console-only (SOS_FORCE_CONSOLE_ONLY)")
 endif()
 
+# Test builds on the Plus 2 W only: -DSOS_PSRAM_TEST=ON links hardware_psram and adds `psram`, the
+# PSRAM design's phase 0 measurements (docs/design/psram.md §8).
+option(SOS_PSRAM_TEST "TEST ONLY: set the PSRAM up and add the psram measurements (Plus 2 W)" OFF)
+if (SOS_PSRAM_TEST)
+    if (NOT SOS_TEST_COMMANDS)
+        message(FATAL_ERROR "SOS_PSRAM_TEST needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    if (NOT SOS_BOARD_FAMILY STREQUAL "plus2")
+        message(FATAL_ERROR "SOS_PSRAM_TEST needs a Plus 2 W board (this is ${SOS_BOARD_FAMILY})")
+    endif()
+endif()
+
 # Test builds only (#546): -DSOS_TEST_CYW43_INIT_FAIL=ON doesn't start the Wi-Fi chip's driver,
 # as if its init had failed, so the board run can see SOS boot on without the network.
 option(SOS_TEST_CYW43_INIT_FAIL "TEST ONLY: the Wi-Fi chip's driver doesn't start" OFF)
@@ -918,14 +930,16 @@ if (SOS_TEST_COMMANDS)
         set_source_files_properties(src/files/sdfault.c PROPERTIES COMPILE_OPTIONS
             "${SOS_FIRMWARE_WARNINGS}")
     endif()
-    # `psram` (docs/design/psram.md §8, phase 0): the PSRAM is set up at boot by the SDK's
-    # hardware_psram, linked here only, so that no other image touches chip select 1 (GPIO47).
-    if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    # `psram` (docs/design/psram.md §8, phase 0), with -DSOS_PSRAM_TEST=ON: the PSRAM is set up at
+    # boot by the SDK's hardware_psram, linked here only, so that no other image touches chip
+    # select 1 (GPIO47) or sets the PSRAM up again after each flash operation.
+    if (SOS_PSRAM_TEST)
         target_sources(sos PRIVATE src/core/psramtest.c src/core/psramtest_board.c)
         set_source_files_properties(src/core/psramtest.c src/core/psramtest_board.c PROPERTIES
             COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
         target_link_libraries(sos hardware_psram pico_multicore)   # core 1 even without Lua
-        message(STATUS "SOS: this image sets up the PSRAM and has `psram` (test builds, Plus 2 W)")
+        target_compile_definitions(sos PRIVATE SOS_PSRAM_TEST=1)
+        message(STATUS "SOS: this image sets up the PSRAM and has `psram` (SOS_PSRAM_TEST)")
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")

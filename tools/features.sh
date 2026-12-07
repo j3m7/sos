@@ -61,10 +61,10 @@ combos=(
     "plus2w-none-release:--preset release --features-of plus2w-none"
     "pico2w-none-no-lua:--features-of pico2w-none -DSOS_FEATURE_LUA=OFF"
     "pico2w-none-test:--features-of pico2w-none -DSOS_TEST_COMMANDS=ON"
-    # `psram` (docs/design/psram.md §8) is in Plus 2 W test builds only: with the card and Lua, and
-    # with neither (its M2 and core 1 guard compiled both ways).
-    "plus2w-test:--features-of plus2w -DSOS_TEST_COMMANDS=ON"
-    "plus2w-none-no-lua-test:--features-of plus2w-none -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON"
+    # `psram` (docs/design/psram.md §8, SOS_PSRAM_TEST) is in Plus 2 W test builds only: with the
+    # card and Lua, and with neither (its M2 and core 1 guard compiled both ways).
+    "plus2w-psram-test:--features-of plus2w -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
+    "plus2w-none-no-lua-psram-test:--features-of plus2w-none -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
     # The directory tables (#1008) are on by default, so full, full-test and release build them
     # (Debug with the self-check, the test commands' sd dirtable, Release without the
     # self-check). These two keep the build without them: alone, and with the test commands.

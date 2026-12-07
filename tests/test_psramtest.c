@@ -78,6 +78,9 @@ TEST(rates_and_times) {
     CHECK_EQ(psramtest_ns10(150, 1, 150000000), 10000u);        // 150 cycles at 150 MHz: 1 us
     CHECK_EQ(psramtest_ns10(3, 2, 150000000), 100u);            // 1.5 cycles: 10.0 ns
     CHECK_EQ(psramtest_ns10(10, 0, 150000000), 0u);
+    CHECK_EQ(psramtest_ns10(10, 1, 0), 0u);
+    CHECK_EQ(psramtest_kbps(UINT64_C(1) << 40, 1), UINT32_MAX); // clamped, not wrapped
+    CHECK_EQ(psramtest_ns10(1000000, 1, 1), UINT32_MAX);
 }
 
 TEST(sequence_never_sticks_at_zero) {
@@ -86,24 +89,30 @@ TEST(sequence_never_sticks_at_zero) {
         CHECK(psramtest_next(&st) != 0);
 }
 
-TEST(chase_ring_is_one_cycle_through_every_node) {
-    enum { N = 1000, STRIDE = 4 };
-    uint32_t *ring = calloc(N * STRIDE, sizeof(uint32_t));
-    uint32_t *order = calloc(N, sizeof(uint32_t));
-    unsigned char *seen = calloc(N, 1);
+// Follow the ring as core 1 does (node indices, masked when n is a power of two): every node once,
+// then back to the start.
+static void check_ring(uint32_t n, uint32_t stride, uint32_t seed) {
+    uint32_t *ring = calloc((size_t)n * stride, sizeof(uint32_t));
+    uint32_t *order = calloc(n, sizeof(uint32_t));
+    unsigned char *seen = calloc(n, 1);
     CHECK(ring && order && seen);
-    psramtest_chase_ring(ring, N, STRIDE, order, 12345);
+    psramtest_chase_ring(ring, n, stride, order, seed);
     uint32_t at = 0;
-    for (uint32_t k = 0; k < N; k++) {
-        CHECK(at < N);
+    for (uint32_t k = 0; k < n; k++) {
+        CHECK(at < n);
         CHECK(!seen[at]);
         seen[at] = 1;
-        at = ring[at * STRIDE];
+        at = ring[at * stride];
     }
-    CHECK_EQ(at, 0u);                                           // back to the start after N steps
+    CHECK_EQ(at, 0u);                                           // back to the start after n steps
     free(ring);
     free(order);
     free(seen);
+}
+
+TEST(chase_ring_is_one_cycle_through_every_node) {
+    check_ring(1000, 4, 12345);
+    check_ring(16384, 16, 0x5eed);                              // the tool's: 1 MB, 64-byte stride
 }
 
 TEST_MAIN(

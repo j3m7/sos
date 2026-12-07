@@ -50,7 +50,7 @@
 #include "core/log.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
-#if SOS_BOARD_PLUS2
+#ifdef SOS_PSRAM_TEST
 #include "core/psramtest_board.h"
 #endif
 #include "core/trng_dump.h"
@@ -453,7 +453,7 @@ static void cmd_help(shell_t *sh) {
 #ifdef SOS_TEST_COMMANDS
         shell_printf(sh, "health trng-dump [<n>]  measurement tool (test builds): raw TRNG samples, "
                          "never used for a key\n");
-#if SOS_BOARD_PLUS2
+#ifdef SOS_PSRAM_TEST
         shell_printf(sh, "psram [test m1|m2|m3|m4|all | load stream|chase|off]  PSRAM measurements "
                          "(test builds)\n");
 #endif
@@ -2536,7 +2536,7 @@ static const shell_cmd_t commands[] = {
     {"config", cmd_config, NULL, config_words, 0},
     {"glitch", cmd_glitch, NULL, glitch_words, 0},
     {"health", cmd_health, NULL, health_words, 0},
-#if defined(SOS_TEST_COMMANDS) && SOS_BOARD_PLUS2
+#ifdef SOS_PSRAM_TEST
     {"psram", psram_command, NULL, NULL, SHELL_ADMIN},     // docs/design/psram.md §8
 #endif
     {"bootkey", run_bootkey, NULL, NULL, 0},

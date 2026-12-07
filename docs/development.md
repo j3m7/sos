@@ -585,27 +585,36 @@ handing the board on. Don't leave such an image on a board in use.
 
 ## Test commands: PSRAM measurements (Plus 2 W)
 
-A Plus 2 W test image (`-DSOS_TEST_COMMANDS=ON` on a `plus2w` preset) sets the PSRAM up at boot
-and has `psram`, the phase 0 measurements of the PSRAM design
+A Plus 2 W test image built with `-DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON` on a `plus2w`
+preset sets the PSRAM up at boot and has `psram`, the phase 0 measurements of the PSRAM design
 ([psram.md §8](design/psram.md#8-phase-0-measurements)). No other image touches the PSRAM. Console
-only. Each step holds the main loop (SSH and the network wait), so not for a board in use.
+only (bare `psram` works anywhere). Each step holds the main loop (SSH and the network wait), so
+not for a board in use.
 
 | Command | What it does |
 |---|---|
 | `psram` | Whether the PSRAM is set up, its size, and what core 1 is doing for the tool. |
 | `psram test m1` | Speed: a pattern over the whole PSRAM (a STOP on any mismatch), copies SRAM↔PSRAM and PSRAM→PSRAM through the cached and the uncached window, random 4-byte reads, SRAM's figures beside them. |
-| `psram test m2` | DMA from the card: a 256 KB file written and read back with the buffer in SRAM, then in PSRAM, 1, 8 and 64 sectors per call, core 1 idle then streaming PSRAM; speeds, the data checked, the driver's error counts. Needs a plain (unencrypted) card; skipped otherwise. |
-| `psram test m3` | Flash writes: a history page, a configuration save (unchanged), a history erase (after filling the sector with test records), the JEDEC read and the PSRAM's setup alone, each 20 times with (a) the cache clean, (b) 32 KB of PSRAM just written, (c) core 1 writing PSRAM throughout; the interrupts-off times, a SHA-256 benchmark before and after, and the PSRAM checked after every run. |
+| `psram test m2` | DMA from the card: a 256 KB file written and read back with the buffer in SRAM, then in PSRAM, 1, 8 and 64 sectors per call, core 1 idle then streaming PSRAM; speeds, the data checked, the driver's error counts. Single sectors are read last to first, so the readahead buffer doesn't serve them by memcpy. Needs a plain (unencrypted) card; skipped otherwise. |
+| `psram test m3` | Flash writes: a history page, a configuration save (unchanged; skipped if no configuration is loaded), a history erase (after filling the sector with test records), the JEDEC read and the PSRAM's setup alone (an upper bound: all of the XIP setup), each 20 times with (a) the cache clean, (b) 32 KB of PSRAM just written, (c) core 1 writing PSRAM throughout, the state set again before every flash operation; the interrupts-off times, a SHA-256 benchmark before and after, and the PSRAM checked after every run. Once per boot. |
 | `psram test m4` | The shared cache: core 0's SHA-256 speed with core 1 idle, streaming and chasing pointers in PSRAM. Then by hand: `psram load` and an SSH transfer and `load` from another session. |
 | `psram test all` | All four in turn. |
 | `psram load stream\|chase\|off` | Keep core 1 streaming or chasing pointers in PSRAM until `off`. |
 
 Every figure is one line starting with its measurement's name (`m1 `, `m2 `, ...). A stop
-condition prints `<m>: STOP: <why>` and ends the run, failing the command. Core 1 must be parked
-(30 s after the last Lua script); while the tool has it, `lua` refuses to start a script. M3
-erases the history sector about 60 times and each configuration slot about 30 (60 saves of the
-same values), against the flash's 100,000 cycles per sector, and leaves test records in
-`uptime history`'s sector.
+condition of the design prints `<m>: STOP: <why>`, and a failure of the tool's own (no memory,
+core 1 didn't start) `<m>: ABORT: <why>`; either ends the run, failing the command. Core 1 must
+be parked (30 s after the last Lua script); a test keeps it for the whole run, and meanwhile `lua`
+refuses to start a script.
+
+M3 runs once per boot (reboot to run it again). Each run erases the history sector about 60
+times and each configuration slot about 30 (60 saves of the same values; all 60 on one slot if
+the other holds a newer firmware's record), against the flash's 100,000 cycles per sector. It also:
+
+- leaves test records in `uptime history`'s sector, and drops the boot records past the newest
+  16 when the sector is compacted;
+- logs about 60 `config: saved` lines;
+- adds its operations to `uptime`'s flash figures (the count and the longest) until the next boot.
 
 ## Test commands: SD card write faults
 

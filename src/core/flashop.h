@@ -36,6 +36,9 @@ typedef struct {
 } flashop_probe_t;
 void flashop_probe_reset(void);
 flashop_probe_t flashop_probe(void);
+// Called by flashop_run() just before each operation's lockout (NULL: none), so M3 can set the
+// cache's state for every operation of a multi-operation action, not only the first.
+void flashop_set_pre_hook(void (*fn)(void));
 #endif
 
 // Is [src, src + len) inside [lo, hi)? Programming flash reads its source while the flash can't
