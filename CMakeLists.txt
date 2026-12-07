@@ -388,7 +388,6 @@ set(SOS_SOURCES
     src/shell/charwidth.c
     src/shell/progline.c
     src/files/bigjob.c
-    src/files/path.c
     src/files/sha256hw.c
     src/time/rtc.c
     src/time/timeconv.c
@@ -465,6 +464,7 @@ set(SOS_SOURCES_FILES
     src/files/walk.c
     src/files/stage.c
     src/files/samepath.c
+    src/files/path.c                # path resolution: only the card's commands call it (#1097)
     src/files/sums.c
     src/files/sums_parse.c
     src/files/sdcrypt.c
