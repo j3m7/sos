@@ -79,6 +79,10 @@ void mail_index_rec_write(const mail_index_rec_t *r, uint8_t out[MAIL_INDEX_RECO
 // file would. A record that doesn't parse is skipped: its message is read from its file.
 const char *mail_index_rec_parse(const uint8_t in[MAIL_INDEX_RECORD], mail_index_rec_t *r);
 
+// The index's path beside a folder's state file: "<x>.state" gives "<x>.idx", or "<x>.idx.new"
+// with `pending`. False if `state` doesn't end in ".state" or the path doesn't fit in `cap`.
+bool mail_index_path(const char *state, bool pending, char *out, size_t cap);
+
 // The merge's map of a .idx.new: (uid, position in the file) pairs, sorted by UID in place, a UID
 // that came twice keeping its later position (the later download). Returns the pairs left.
 typedef struct {

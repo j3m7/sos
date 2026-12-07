@@ -11,8 +11,10 @@
 #include <string.h>
 
 #include "files/sdcard.h"
+#include "files/stage.h"
 #include "fsck_disk.h"
 #include "mail_fake_server.h"
+#include "mail/index.h"
 #include "mail/maildir.h"
 #include "mail/sync.h"
 
@@ -30,6 +32,12 @@ static fsck_disk_t *disk;
 static mail_sync_t *y;
 static unsigned cap = 500;
 static uint32_t size_cap, bytes_cap;
+static unsigned backfill;                               // opts.backfill (0: the default)
+static int stop_at_step = -1;                           // mail_sync_stop() after that step
+static int last_steps;                                  // steps the last sync took
+static int save_now_at_step = -1;   // Ctrl-C as mail_cmd does it: mail_sync_save_now() then end
+static int gen_at_step = -1;        // the card's generation moves after that step
+static bool saved_now;              // what mail_sync_save_now() said
 static uint64_t fake_us;
 static uint64_t tick_clock(void) {
     return fake_us += 1000;                             // a millisecond a reading
@@ -92,7 +100,7 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
         .folder = "INBOX", .folder_len = 5, .maildir = maildir, .state_file = state_file,
         .cap = cap, .size_cap = size_cap, .bytes_cap = bytes_cap,
         .clock_us = with_clock ? tick_clock : NULL,
-        .card_gen = with_gen ? fake_gen : NULL, .gen = gen_begun,
+        .card_gen = with_gen ? fake_gen : NULL, .gen = gen_begun, .backfill = backfill,
     };
     CHECK(mail_sync_start(y, &sess, &o));
     mail_sync_result_t r = MAIL_SYNC_RUNNING;
@@ -108,6 +116,16 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
             most_per_step = mail_sync_stats(y)->downloaded - before;
         if (stop_after_first && mail_sync_stats(y)->downloaded == 1)
             mail_sync_stop(y);
+        if (i == stop_at_step)
+            mail_sync_stop(y);
+        last_steps = i + 1;
+        if (i == gen_at_step)
+            gen_now++;
+        if (i == save_now_at_step && r == MAIL_SYNC_RUNNING) {
+            saved_now = mail_sync_save_now(y);
+            r = MAIL_SYNC_DONE;
+            break;
+        }
         // F029 (#516): the link drops right after the step that saved message `cut_at_saved`
         // (finish_part(), alone in its step), before the session is stepped again.
         if (cut_at_saved && mail_sync_stats(y)->downloaded == cut_at_saved &&
@@ -179,6 +197,8 @@ static void fresh_card(void) {
     srv.lie = 0;
     cap = 500;
     size_cap = bytes_cap = 0;
+    backfill = 0;
+    stop_at_step = save_now_at_step = gen_at_step = -1;
 }
 
 TEST(a_first_sync_and_the_next) {
@@ -1413,6 +1433,516 @@ TEST(other_files_are_left_alone) {
     CHECK(!on_card(1, 0));
 }
 
+// --- the summary index (#961) -------------------------------------------------------------------
+
+#define IDX     "/var/mail/_state/work/INBOX.idx"
+#define IDX_NEW "/var/mail/_state/work/INBOX.idx.new"
+
+static bool exists(const char *p) {
+    FILINFO fi;
+    return f_stat(p, &fi) == FR_OK;
+}
+
+// The summary `mail list` makes of record r's file: its first 16 KB through the scan.
+static bool summary_of_file(const mail_rec_t *r, mail_summary_t *out) {
+    char name[MAIL_FILE_NAME_MAX + 1], p[160];
+    static char buf[MAIL_HDR_WINDOW];
+    mail_maildir_name(r->uid, loaded.uidvalidity, r->name_flags, name, sizeof(name));
+    snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
+    FIL f;
+    UINT got = 0;
+    if (f_open(&f, p, FA_READ) != FR_OK)
+        return false;
+    f_read(&f, buf, sizeof(buf), &got);
+    f_close(&f);
+    mail_hdr_scan_t s;
+    mail_hdr_scan_init(&s);
+    mail_hdr_scan_feed(&s, buf, got);
+    mail_hdr_scan_finish(&s);
+    mail_summary_make(&s, out);
+    return true;
+}
+
+// Power-cut checks: a record is compared with its file only while the file is still the server's
+// message. A cut after a download's rename but before its data reached the card leaves the file
+// damaged (exFAT keeps no journal, #357): the index then has the message's true summary, which
+// the file no longer gives.
+static bool skip_damaged;
+
+static bool file_is_message(const mail_rec_t *m) {
+    static char buf[FAKE_IMAP_TEXT_MAX + 1];
+    char name[MAIL_FILE_NAME_MAX + 1], p[160];
+    mail_maildir_name(m->uid, loaded.uidvalidity, m->name_flags, name, sizeof(name));
+    snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
+    FIL f;
+    UINT got = 0;
+    if (f_open(&f, p, FA_READ) != FR_OK)
+        return false;
+    f_read(&f, buf, sizeof(buf) - 1, &got);
+    f_close(&f);
+    for (unsigned i = 0; i < srv.n; i++)
+        if (srv.msgs[i].uid == m->uid)
+            return got == strlen(srv.msgs[i].text) && !memcmp(buf, srv.msgs[i].text, got);
+    return false;
+}
+
+// The .idx has `want` records (all the STORED ones: -1; any number: -2, a .idx.new allowed),
+// each of a STORED record, in UID order, each what the message's file gives; no .idx.new is left.
+static bool index_check(int want) {
+    static uint8_t buf[MAIL_INDEX_HEADER + MAIL_INDEX_RECORD * MAIL_STATE_MAX];
+    if (!load())
+        return want == -2;                  // no state (a cut before the first): nothing listed
+    if (want != -2 && exists(IDX_NEW))
+        return false;
+    uint32_t stored = 0;
+    for (uint32_t i = 0; i < loaded.n; i++)
+        stored += (loaded.r[i].state & MAIL_REC_STORED) != 0;
+    FIL f;
+    UINT got = 0;
+    if (f_open(&f, IDX, FA_READ) != FR_OK)
+        return want == -2 || (want <= 0 && stored == 0);
+    f_read(&f, buf, sizeof(buf), &got);
+    f_close(&f);
+    uint32_t uv = 0, n = 0, last = 0;
+    if (got < MAIL_INDEX_HEADER || mail_index_header_parse(buf, &uv, &n) ||
+        uv != loaded.uidvalidity || !mail_index_size_ok(got, n) ||
+        (want != -2 && n != (want < 0 ? stored : (uint32_t)want)))
+        return false;
+    for (uint32_t k = 0; k < n; k++) {
+        mail_index_rec_t r;
+        mail_summary_t s;
+        if (mail_index_rec_parse(buf + MAIL_INDEX_HEADER + k * MAIL_INDEX_RECORD, &r) ||
+            r.uid <= last)
+            return false;
+        last = r.uid;
+        const mail_rec_t *m = mail_fstate_find(&loaded, r.uid);
+        if (skip_damaged && m && (m->state & MAIL_REC_STORED) && !file_is_message(m))
+            continue;
+        if (!m || !(m->state & MAIL_REC_STORED) || !summary_of_file(m, &s) ||
+            s.has_date != r.s.has_date || s.date != r.s.date || strcmp(s.from, r.s.from) ||
+            strcmp(s.subject, r.s.subject))
+            return false;
+    }
+    return true;
+}
+
+static bool index_is_complete(int want) {
+    return index_check(want);
+}
+
+static void put_file(const char *p, const void *data, size_t n) {
+    FIL f;
+    UINT w = 0;
+    CHECK(f_open(&f, p, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, data, (UINT)n, &w) == FR_OK && w == n);
+    f_close(&f);
+}
+
+static void add_n(uint32_t from, uint32_t n) {
+    char subj[32];
+    for (uint32_t u = from; u < from + n; u++) {
+        snprintf(subj, sizeof(subj), "s%u", (unsigned)u);
+        add(u, 0, subj);
+    }
+}
+
+// Downloads make their records; the index follows the folder, rewritten only when it changes.
+TEST(the_index_follows_the_folder) {
+    fresh_card();
+    add(10, IMAP_FLAG_SEEN, "one");
+    add(11, 0, "=?UTF-8?Q?Jos=C3=A9?=");
+    add(12, 0, "three");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_made, 3);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 0);
+    CHECK_EQ(mail_sync_stats(y)->index_records, 3);
+    CHECK(index_is_complete(3));
+    drop(11);
+    add(13, 0, "four");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_made, 1);
+    CHECK(index_is_complete(3));                        // 11's record dropped, 13's in
+    FILINFO before, after;
+    CHECK(f_stat(IDX, &before) == FR_OK);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // nothing new
+    CHECK_EQ(mail_sync_stats(y)->index_records, 3);
+    CHECK(f_stat(IDX, &after) == FR_OK);
+    CHECK_EQ(before.fsize, after.fsize);
+    CHECK(index_is_complete(3));
+    // A header-only message (over the size cap) has its record too.
+    size_cap = 60;
+    add(14, 0, "big");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->header_only, 1);
+    CHECK(index_is_complete(4));
+}
+
+// Records come in save by save, across batches and across the cap of `file` (a small account).
+TEST(the_index_through_many_saves) {
+    fresh_card();
+    add_n(1, 57);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_made, 57);
+    CHECK(index_is_complete(57));
+    fresh_card();
+    cap = 12;                                           // `file` holds 1 record
+    add_n(1, 20);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_made, 12);
+    CHECK(index_is_complete(12));
+    fresh_card();
+    cap = 8;                                            // no room: no index at all
+    add_n(1, 8);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(!exists(IDX) && !exists(IDX_NEW));
+}
+
+// Stored messages without a record (adopted files, an index lost) get one from the backfill, at
+// most opts.backfill a sync, newest first.
+TEST(the_backfill_completes_the_index) {
+    fresh_card();
+    add_n(1, 7);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(f_unlink(IDX) == FR_OK);
+    backfill = 3;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 3);
+    CHECK(index_is_complete(3));
+    CHECK(load());
+    // The newest three.
+    static uint8_t b[MAIL_INDEX_HEADER + 3 * MAIL_INDEX_RECORD];
+    FIL f;
+    UINT got = 0;
+    CHECK(f_open(&f, IDX, FA_READ) == FR_OK);
+    f_read(&f, b, sizeof(b), &got);
+    f_close(&f);
+    mail_index_rec_t r;
+    CHECK(!mail_index_rec_parse(b + MAIL_INDEX_HEADER, &r) && r.uid == 5);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 3);
+    CHECK(index_is_complete(6));
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 1);
+    CHECK(index_is_complete(-1));
+    // A lost state: the files are adopted, and the backfill makes their records.
+    backfill = 0;
+    // An empty file gets no record: `mail list` shows it as not on the card, as before.
+    CHECK(f_unlink(IDX) == FR_OK);
+    CHECK(load());
+    char name[MAIL_FILE_NAME_MAX + 1], p[160];
+    mail_maildir_name(loaded.r[2].uid, loaded.uidvalidity, loaded.r[2].name_flags, name,
+                      sizeof(name));
+    snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
+    put_file(p, "", 0);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 6);
+    CHECK(index_is_complete(6));
+    CHECK(f_unlink(STATE) == FR_OK && f_unlink(IDX) == FR_OK);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->adopted, 7);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 6);
+    CHECK(index_is_complete(6));
+}
+
+// What any shell may leave: an index that isn't this folder's, isn't sorted, has bad records or
+// the wrong size, or a .idx.new with a cut last record or another UIDVALIDITY.
+TEST(an_index_from_any_shell) {
+    static uint8_t b[MAIL_INDEX_HEADER + 8 * MAIL_INDEX_RECORD];
+    FIL f;
+    UINT got = 0;
+    fresh_card();
+    add_n(1, 5);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(f_open(&f, IDX, FA_READ) == FR_OK);
+    f_read(&f, b, sizeof(b), &got);
+    f_close(&f);
+    CHECK_EQ(got, MAIL_INDEX_HEADER + 5 * MAIL_INDEX_RECORD);
+    static uint8_t w[sizeof(b)];
+    // Not sorted: records 1 and 2 swapped.
+    memcpy(w, b, got);
+    memcpy(w + MAIL_INDEX_HEADER + MAIL_INDEX_RECORD, b + MAIL_INDEX_HEADER + 2 * MAIL_INDEX_RECORD,
+           MAIL_INDEX_RECORD);
+    memcpy(w + MAIL_INDEX_HEADER + 2 * MAIL_INDEX_RECORD, b + MAIL_INDEX_HEADER + MAIL_INDEX_RECORD,
+           MAIL_INDEX_RECORD);
+    put_file(IDX, w, got);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 5);
+    CHECK(index_is_complete(5));
+    // Another UIDVALIDITY in the header.
+    memcpy(w, b, got);
+    w[8] ^= 1;
+    put_file(IDX, w, got);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 5);
+    CHECK(index_is_complete(5));
+    // A size that doesn't match its count.
+    put_file(IDX, b, got - 1);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 5);
+    CHECK(index_is_complete(5));
+    // One bad record (an escape in its subject): only that one is made again.
+    memcpy(w, b, got);
+    w[MAIL_INDEX_HEADER + 3 * MAIL_INDEX_RECORD + 16 + 64] = 0x1b;
+    put_file(IDX, w, got);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 1);
+    CHECK(index_is_complete(5));
+    // A record of a message the folder doesn't have: dropped at the next rewrite.
+    memcpy(w, b, got);
+    w[MAIL_INDEX_HEADER + 4 * MAIL_INDEX_RECORD] = 99;  // UID 5 -> 99
+    put_file(IDX, w, got);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 1);
+    CHECK(index_is_complete(5));
+    // .idx.new with its count not 0, and with a cut last record.
+    uint8_t h[MAIL_INDEX_HEADER];
+    CHECK(f_unlink(IDX) == FR_OK);
+    mail_index_header_write(h, srv.uidvalidity, 1);
+    memcpy(w, h, sizeof(h));
+    memcpy(w + MAIL_INDEX_HEADER, b + MAIL_INDEX_HEADER, MAIL_INDEX_RECORD);
+    put_file(IDX_NEW, w, MAIL_INDEX_HEADER + MAIL_INDEX_RECORD);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 5);
+    CHECK(index_is_complete(5));
+    CHECK(f_unlink(IDX) == FR_OK);
+    mail_index_header_write(h, srv.uidvalidity, 0);
+    memcpy(w, h, sizeof(h));
+    memcpy(w + MAIL_INDEX_HEADER, b + MAIL_INDEX_HEADER, 2 * MAIL_INDEX_RECORD);
+    put_file(IDX_NEW, w, MAIL_INDEX_HEADER + 2 * MAIL_INDEX_RECORD - 7);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 4);  // the whole first record taken
+    CHECK(index_is_complete(5));
+}
+
+// A new UIDVALIDITY: the old index goes with the old records.
+TEST(a_new_uidvalidity_drops_the_index) {
+    fresh_card();
+    add_n(1, 4);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(index_is_complete(4));
+    srv.uidvalidity = 2000;
+    srv.n = 0;
+    add_n(1, 2);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(mail_sync_stats(y)->reset);
+    CHECK_EQ(mail_sync_stats(y)->index_made, 2);
+    CHECK(index_is_complete(2));
+}
+
+// Stopped at any step (Ctrl-C), downloads and index pass alike: the next sync completes the
+// index, and nothing of it is ever wrong.
+TEST(the_index_after_a_stop_anywhere) {
+    fresh_card();
+    add_n(1, 23);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    int steps = last_steps;                             // a whole first sync, index pass and all
+    CHECK(steps > 40);
+    for (int i = 0; i <= steps; i++) {
+        fresh_card();
+        add_n(1, 23);
+        stop_at_step = i;
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        stop_at_step = -1;
+        CHECK(index_check(-2));                         // whatever is there is right
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        CHECK(index_is_complete(-1));
+    }
+    // The same through a backfill and its merge: an index lost, a few records still in .idx.
+    fresh_card();
+    add_n(1, 23);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    static uint8_t keep[MAIL_INDEX_HEADER + 23 * MAIL_INDEX_RECORD];
+    FIL f;
+    UINT got = 0;
+    CHECK(f_open(&f, IDX, FA_READ) == FR_OK);
+    f_read(&f, keep, sizeof(keep), &got);
+    f_close(&f);
+    uint8_t h[MAIL_INDEX_HEADER];
+    mail_index_header_write(h, srv.uidvalidity, 4);     // the oldest 4 only
+    memcpy(keep, h, sizeof(h));
+    put_file(IDX, keep, MAIL_INDEX_HEADER + 4 * MAIL_INDEX_RECORD);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 19);
+    steps = last_steps;
+    for (int i = 0; i <= steps; i++) {
+        put_file(IDX, keep, MAIL_INDEX_HEADER + 4 * MAIL_INDEX_RECORD);
+        stop_at_step = i;
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        stop_at_step = -1;
+        CHECK(index_check(-2));
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        CHECK(index_is_complete(-1));
+    }
+}
+
+// .idx.new is appended before each save, so a link cut right after a saved message (the session
+// ends; no index pass) leaves records the next sync merges.
+TEST(the_index_after_a_dropped_link) {
+    fresh_card();
+    add_n(1, 25);
+    cut_at_saved = 12;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+    cut_at_saved = 0;
+    CHECK(exists(IDX_NEW));
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(index_is_complete(25));
+    CHECK(mail_sync_stats(y)->index_backfilled <= 2);  // the saved ones came from .idx.new
+}
+
+// Past the time limit the backfill waits for the next sync, without calling this folder's
+// complete sync late (that would log it as cut).
+TEST(the_time_limit_holds_the_backfill) {
+    fresh_card();
+    add_n(1, 5);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(f_unlink("/var/mail/_state/work/INBOX.idx") == FR_OK);
+    unsigned steps;
+    int held;
+    CHECK_EQ(sync_trickled(0, &steps, &held), MAIL_SYNC_DONE);
+    CHECK(!mail_sync_stats(y)->late && !mail_sync_stats(y)->stopped);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 0);
+    mail_sync_end(y);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->index_backfilled, 5);
+}
+
+// --- the index through power cuts and the real Ctrl-C (#1098 review) -----------------------------
+
+// A scenario on a fresh card, ready for the sync under test.
+static void ix_setup_plain(void) {
+    fresh_card();
+    add_n(1, 23);
+}
+
+// Backfill and merge: a .idx with the oldest 4 of 15, and 3 new messages.
+static void ix_setup_backfill(void) {
+    static uint8_t keep[MAIL_INDEX_HEADER + 15 * MAIL_INDEX_RECORD];
+    fresh_card();
+    add_n(1, 15);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    FIL f;
+    UINT got = 0;
+    CHECK(f_open(&f, IDX, FA_READ) == FR_OK);
+    f_read(&f, keep, sizeof(keep), &got);
+    f_close(&f);
+    uint8_t h[MAIL_INDEX_HEADER];
+    mail_index_header_write(h, srv.uidvalidity, 4);
+    memcpy(keep, h, sizeof(h));
+    put_file(IDX, keep, MAIL_INDEX_HEADER + 4 * MAIL_INDEX_RECORD);
+    add_n(16, 3);
+}
+
+// The reviewer's find: a lost state, a new UIDVALIDITY, and an old .idx.new left with records
+// of UIDs the server now gives to other messages.
+static void ix_setup_stale_new(void) {
+    static uint8_t b[MAIL_INDEX_HEADER + 12 * MAIL_INDEX_RECORD];
+    fresh_card();
+    add_n(1, 12);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    FIL f;
+    UINT got = 0;
+    CHECK(f_open(&f, IDX, FA_READ) == FR_OK);
+    f_read(&f, b, sizeof(b), &got);
+    f_close(&f);
+    uint8_t h[MAIL_INDEX_HEADER];
+    mail_index_header_write(h, srv.uidvalidity, 0);  // the old one's, count 0: a .idx.new
+    memcpy(b, h, sizeof(h));
+    put_file(IDX_NEW, b, got);
+    CHECK(f_unlink(IDX) == FR_OK && f_unlink(STATE) == FR_OK);
+    srv.uidvalidity = 3000;
+    srv.n = 0;
+    char subj[32];
+    for (uint32_t u = 1; u <= 3; u++) {
+        snprintf(subj, sizeof(subj), "other%u", (unsigned)u);
+        add(u, 0, subj);
+    }
+}
+
+// A power cut after every write of the sync: after the cut (mounted again, the staging swept)
+// whatever index is there is right, and the next sync leaves it right and complete. Only the
+// index is checked: an early cut can break the directory tree with or without it (exFAT has no
+// journal, #357), which isn't this test's.
+static void ix_power_cuts(void (*setup)(void), const char *name) {
+    setup();
+    fsck_disk_writes = 0;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    uint32_t total = fsck_disk_writes;
+    CHECK(total > 20);
+    unsigned wrong = 0, wrong_next = 0;
+    skip_damaged = true;
+    for (uint32_t k = 0; k <= total; k++) {
+        setup();
+        fsck_disk_writes = 0;
+        fsck_disk_cut_after = k;
+        sync_once(false);
+        fsck_disk_cut_after = -1;
+        fsck_disk_unmount();
+        CHECK(fsck_disk_mount(disk));
+        stage_sweep(NULL, NULL);
+        if (!index_check(-2) && wrong++ < 3)
+            printf("  %s: cut after write %u: the index is wrong\n", name, (unsigned)k);
+        // The next sync: the index right again, and complete when that sync is (one the cut's
+        // damage fails leaves .idx.new for later, rightly).
+        bool done = sync_once(false) == MAIL_SYNC_DONE && !mail_sync_stats(y)->stopped;
+        if (!index_check(done ? -1 : -2) && wrong_next++ < 3)
+            printf("  %s: cut after write %u: wrong after the next sync\n", name, (unsigned)k);
+    }
+    skip_damaged = false;
+    CHECK_EQ(wrong, 0u);
+    CHECK_EQ(wrong_next, 0u);
+}
+
+TEST(the_index_through_power_cuts) {
+    ix_power_cuts(ix_setup_plain, "first sync");
+    ix_power_cuts(ix_setup_backfill, "backfill and merge");
+    ix_power_cuts(ix_setup_stale_new, "an old .idx.new");
+}
+
+// Ctrl-C as mail_cmd.c does it (mail_sync_save_now(), then mail_sync_end()) at every step: the
+// index is always right, and the next sync completes it. Inside the index pass the state is
+// already saved, so it says so.
+TEST(the_index_after_save_now_anywhere) {
+    void (*const setups[])(void) = {ix_setup_plain, ix_setup_backfill};
+    for (size_t s = 0; s < 2; s++) {
+        setups[s]();
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        int steps = last_steps;
+        for (int i = 0; i < steps; i++) {
+            setups[s]();
+            save_now_at_step = i;
+            sync_once(false);
+            save_now_at_step = -1;
+            CHECK(index_check(-2));
+            CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+            CHECK(index_is_complete(-1));
+        }
+    }
+}
+
+// The card changes during the index pass: the folder is done (its state is saved), its index
+// left as it was; before the pass, the sync fails as before.
+TEST(a_card_change_in_the_index_pass) {
+    ix_setup_backfill();
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    int steps = last_steps;
+    unsigned cut = 0;
+    for (int i = 0; i < steps; i++) {
+        ix_setup_backfill();
+        with_gen = true;
+        gen_begun = gen_now;
+        gen_at_step = i;
+        mail_sync_result_t r = sync_once(false);
+        gen_at_step = -1;
+        with_gen = false;
+        if (mail_sync_stats(y)->index_cut) {
+            cut++;
+            CHECK_EQ(r, MAIL_SYNC_DONE);
+        }
+        CHECK(index_check(-2));
+    }
+    CHECK(cut > 5);
+}
+
 int main(void) {
     RUN(a_first_sync_and_the_next);
     RUN(the_cap_keeps_the_newest);
@@ -1459,6 +1989,17 @@ int main(void) {
     RUN(the_time_limit_sends_no_batch_once_up);
     RUN(the_time_limit_leaves_a_sync_with_nothing_to_fetch_alone);
     RUN(past_compares_across_the_wrap);
+    RUN(the_time_limit_holds_the_backfill);
+    RUN(the_index_follows_the_folder);
+    RUN(the_index_through_many_saves);
+    RUN(the_backfill_completes_the_index);
+    RUN(an_index_from_any_shell);
+    RUN(a_new_uidvalidity_drops_the_index);
+    RUN(the_index_after_a_stop_anywhere);
+    RUN(the_index_after_a_dropped_link);
+    RUN(the_index_through_power_cuts);
+    RUN(the_index_after_save_now_anywhere);
+    RUN(a_card_change_in_the_index_pass);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
