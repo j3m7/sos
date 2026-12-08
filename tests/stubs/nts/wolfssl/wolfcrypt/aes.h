@@ -10,6 +10,9 @@
 typedef unsigned char byte;
 typedef uint32_t word32;
 
+// The sizes nts.c checks its own against (the real header's values).
+enum { AES_128_KEY_SIZE = 16, WC_AES_BLOCK_SIZE = 16 };
+
 int wc_AesSivEncrypt(const byte *key, word32 keySz, const byte *assoc, word32 assocSz,
                      const byte *nonce, word32 nonceSz, const byte *in, word32 inSz, byte *siv,
                      byte *out);

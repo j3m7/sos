@@ -13,6 +13,8 @@
 
 _Static_assert(CARDKEY_LEN == SDCRYPT_DEVKEY_LEN && CARDKEY_LEN == KEYPROV_KEY_LEN &&
                CARDKEY_LEN == CONFIG_OWNER_SECRET_LEN, "key sizes");
+_Static_assert(SDCRYPT_OWNER_LEN == CONFIG_OWNER_SECRET_LEN,
+               "the card key is derived from the whole owner secret");
 
 // The wrap base key: in RAM while the board runs (the owner secret it's combined with can
 // change at run time, after the key provider has locked). Nothing copies it elsewhere.

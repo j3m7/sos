@@ -9,6 +9,7 @@
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/hmac.h>
+#include <wolfssl/wolfcrypt/sha256.h>
 
 #define MAGIC              0x4b534f53u  // "SOSK"
 #define VERSION_PLAIN      1u
@@ -94,12 +95,15 @@ bool hostrec_seal(uint8_t page[HOSTREC_PAGE], const sealer_t *sealer, const uint
     return false;
 }
 
+// wc_HmacFinal() writes a whole SHA-256 digest into `out`.
+_Static_assert(HOSTREC_KEY_LEN == WC_SHA256_DIGEST_SIZE, "the owner key is an HMAC-SHA256 output");
+
 bool hostrec_owner_key(uint8_t out[HOSTREC_KEY_LEN], const uint8_t base[HOSTREC_KEY_LEN],
-                       const uint8_t owner[32]) {
+                       const uint8_t owner[HOSTREC_OWNER_LEN]) {
     Hmac hmac;
     bool init = wc_HmacInit(&hmac, NULL, INVALID_DEVID) == 0;
     bool ok = init && wc_HmacSetKey(&hmac, WC_SHA256, base, HOSTREC_KEY_LEN) == 0 &&
-              wc_HmacUpdate(&hmac, owner, 32) == 0 && wc_HmacFinal(&hmac, out) == 0;
+              wc_HmacUpdate(&hmac, owner, HOSTREC_OWNER_LEN) == 0 && wc_HmacFinal(&hmac, out) == 0;
     if (init)
         wc_HmacFree(&hmac);
     volatile uint8_t *v = (volatile uint8_t *)&hmac;
