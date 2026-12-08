@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Text-only loading for scripts (#476, audit F001). Lua 5.4 doesn't verify bytecode: a binary
+// Text-only loading for scripts (#476, audit F001). Lua doesn't verify bytecode: a binary
 // chunk skips the parser, and a crafted one reads and writes outside the Lua stack, in the heap
 // core 0 shares. SOS's own loaders (the script, the prompt, require) pass mode "t"; this closes
 // the two ways a script could still get at bytecode. Pure Lua C API, so it's tested on the host

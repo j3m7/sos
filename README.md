@@ -43,7 +43,7 @@ runs SOS day to day, with secure boot on.
 - **Time:** a battery-backed RTC (on the Adalogger) keeps the time across power loss, and NTS
   (authenticated network time) checks it. Every stored time is UTC: file dates on the card,
   the logs, and what SFTP reports. Only what the shell prints is converted to your time zone.
-- **Lua 5.4 on the second core:** scripts run on core 1 with their own memory limit, and can
+- **Lua 5.5 on the second core:** scripts run on core 1 with their own memory limit, and can
   autorun at boot. The `sos` library lets a script:
   - read files in chunks, and write them;
   - make HTTPS requests;

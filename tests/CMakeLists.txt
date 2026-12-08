@@ -1136,7 +1136,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
 # lstrlib.c is compiled from src/lua/lstrlib_sos.c: Lua's, with a stop check in the pattern
     # matcher (#483; the difference is src/lua/patches/lstrlib-tick.patch). The copy was made from
     # the upstream file with this SHA-256; a Lua update that changes it must make the copy again.
-    set(SOS_LSTRLIB_UPSTREAM_SHA256 d386f8bbb75d5ef7b04c8ca9e747ff256525a9546bb6ff01c788b912b6995aa6)
+    set(SOS_LSTRLIB_UPSTREAM_SHA256 a8de67c6e3dfb773fdc0a599f887f559864a7061c1e633ec48a4e093fbd5dd72)
     function(sos_check_lstrlib root)
         file(SHA256 ${root}/lstrlib.c have)
         if (NOT have STREQUAL SOS_LSTRLIB_UPSTREAM_SHA256)

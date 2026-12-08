@@ -104,7 +104,7 @@ TEST(a_lua_state_runs_in_the_pool) {
     fresh();
     lua_mem_t m;
     lua_mem_begin(&m, 400 * 1024, true);
-    lua_State *L = lua_newstate(lua_mem_alloc, &m);
+    lua_State *L = lua_newstate(lua_mem_alloc, &m, 0);
     CHECK(L != NULL);
     luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
     luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);

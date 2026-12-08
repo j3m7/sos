@@ -164,7 +164,7 @@ target_link_libraries(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     cmsis_core
 )
 
-# Lua 5.4 (lib/lua by default), run on core 1 by src/lua/lua_core1.c.
+# Lua 5.5 (lib/lua by default), run on core 1 by src/lua/lua_core1.c.
 if (NOT DEFINED LUA_ROOT)
     set(LUA_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/lib/lua" CACHE PATH "Lua source")
 endif()
@@ -177,7 +177,7 @@ endif()
 # lstrlib.c is compiled from src/lua/lstrlib_sos.c: Lua's, with a stop check in the pattern
 # matcher (#483; the difference is src/lua/patches/lstrlib-tick.patch). The copy was made from
 # the upstream file with this SHA-256; a Lua update that changes it must make the copy again.
-set(SOS_LSTRLIB_UPSTREAM_SHA256 d386f8bbb75d5ef7b04c8ca9e747ff256525a9546bb6ff01c788b912b6995aa6)
+set(SOS_LSTRLIB_UPSTREAM_SHA256 a8de67c6e3dfb773fdc0a599f887f559864a7061c1e633ec48a4e093fbd5dd72)
 function(sos_check_lstrlib root)
     file(SHA256 ${root}/lstrlib.c have)
     if (NOT have STREQUAL SOS_LSTRLIB_UPSTREAM_SHA256)
@@ -198,13 +198,12 @@ if (EXISTS ${LUA_ROOT}/lstrlib.c)
     sos_check_lstrlib(${LUA_ROOT})
 endif()
 list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c)
-# Lua formats numbers with snprintf("%.14g"); the SDK's lightweight printf (which SOS's own code
-# uses) prints doubles with ~10 digits and trailing zeros, so Lua uses the C library's.
+# Lua formats floats with snprintf("%.15g"), and "%.17g" when that doesn't read back as the same
+# number; the SDK's lightweight printf (which SOS's own code uses) prints doubles with ~10 digits
+# and trailing zeros, so Lua uses the C library's. sos.json.encode gets a number's text from Lua
+# (lua_numbertocstring), so it writes what tostring does.
 set_source_files_properties(${LUA_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_port.h;-Dsnprintf=__real_snprintf")
-# sos.json.encode formats numbers itself (src/lua/lua_json.c) and must write what tostring does,
-# so it uses the C library's snprintf too.
-set_property(SOURCE src/lua/lua_json.c APPEND PROPERTY COMPILE_DEFINITIONS snprintf=__real_snprintf)
 
 # zlib (lib/zlib by default; cmake/zlib.cmake): gunzip and zcat (src/files/gz.c), gzip
 # (src/files/gzw.c).
