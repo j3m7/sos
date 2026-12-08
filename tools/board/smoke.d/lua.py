@@ -36,9 +36,30 @@ def module():
 
 def arguments():
     def check(ssh):
-        ssh.run("echo 'print(arg[0], #arg, ...)' > /smoke-lua/a.lua")
-        return run_expect("lua /smoke-lua/a.lua one 'two words' 3",
-                          [r"^/smoke-lua/a\.lua\t3\tone\ttwo words\t3$"])(ssh)
+        ssh.run("echo 'print(arg[0], #arg, ...) if arg[1] == \"wait\" then sos.sleep(60000) end' "
+                "> /smoke-lua/a.lua")
+        ok, why = run_expect("lua /smoke-lua/a.lua one 'two words' 3",
+                             [r"^/smoke-lua/a\.lua\t3\tone\ttwo words\t3$"])(ssh)
+        if not ok:
+            return ok, why
+        # An unknown option is a usage error, not a file to run.
+        ok, why = run_expect("lua -x /smoke-lua/a.lua", [r"^usage: lua "])(ssh)
+        if not ok:
+            return ok, why
+        # In the background too, and `lua ps` shows the words: cut after 60 characters.
+        if re.search(r"\S+\.lua", ssh.run("lua ps")):
+            return True, "background part skipped: a script already runs"
+        ssh.run("lua -b /smoke-lua/a.lua wait 'two words' " + " ".join(["0123456789"] * 5))
+        ps = ssh.run("lua ps")
+        ssh.run("lua stop")
+        for _ in range(5):                      # the next steps start scripts of their own
+            if "a.lua" not in ssh.run("lua ps"):
+                break
+            time.sleep(1)
+        want = "/smoke-lua/a.lua wait two words " + " ".join(["0123456789"] * 4) + " 0..."
+        if want + ": in the background" not in ps:
+            return False, f"lua ps doesn't show the words as expected: {ps[:200]!r}"
+        return True, ""
     return check
 
 

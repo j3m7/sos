@@ -21,28 +21,23 @@
 
 #define W(s) ((char[]){s})              // a word as the shell hands it over: argv's type
 
-static const char *job_path;
-static const char *job_args;
-static size_t job_args_len;
+static int handled;                 // times the message handler ran
 
-// As lua_core1.c's l_script_env(): the path, then the words.
-static int script_env(lua_State *L) {
-    lua_script_path(L, job_path);
-    return lua_script_args(L, job_path, job_args, job_args_len);
+static int handler(lua_State *L) {
+    handled++;
+    lua_pushfstring(L, "handled: %s", lua_tostring(L, 1));
+    return 1;
 }
 
-// Run `code` as the script at `path` started with `n` words: its chunk gets them as `...`, as
-// lua_core1.c's run_script() passes them. The result is the global `out` as a string, or
-// "raised: <message>".
+// Run `code` as the script at `path` started with `n` words, as lua_core1.c's run_script() does:
+// the message handler at stack index 1, the chunk at 2, then lua_script_call(). The result is the
+// global `out` as a string, or "raised: <message>".
 static char result[1024];
 static const char *run_at(const char *path, int n, char *const *words, const char *code) {
     char packed[1024];
     size_t len = lua_script_pack(NULL, n, words);
     CHECK(len <= sizeof(packed));
     CHECK(lua_script_pack(packed, n, words) == len);
-    job_path = path;
-    job_args = len ? packed : NULL;
-    job_args_len = len;
 
     lua_State *L = luaL_newstate();
     luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
@@ -54,20 +49,16 @@ static const char *run_at(const char *path, int n, char *const *words, const cha
     lua_setfield(L, -2, "path");
     lua_setglobal(L, LUA_LOADLIBNAME);
 
+    handled = 0;
+    lua_pushcfunction(L, handler);
     int r = luaL_loadstring(L, code);
-    int nargs = 0;
-    if (r == LUA_OK) {
-        lua_pushcfunction(L, script_env);
-        r = lua_pcall(L, 0, LUA_MULTRET, 0);
-        if (r == LUA_OK)
-            nargs = lua_gettop(L) - 1;
-    }
     if (r == LUA_OK)
-        r = lua_pcall(L, nargs, 0, 0);
-    if (r != LUA_OK)
+        r = lua_script_call(L, path, len ? packed : NULL, len, 1);
+    if (r != LUA_OK) {
+        CHECK(lua_gettop(L) == 2);              // the handler and the error
         snprintf(result, sizeof(result), "raised: %s", lua_tostring(L, -1));
-    else {
-        CHECK(lua_gettop(L) == 0);
+    } else {
+        CHECK(lua_gettop(L) == 1);              // the chunk and its words are gone
         lua_getglobal(L, "out");
         const char *out = lua_tostring(L, -1);
         snprintf(result, sizeof(result), "%s", out ? out : "(nil)");
@@ -119,8 +110,8 @@ TEST(words_with_spaces_and_empty_words) {
     CHECK(!strcmp(run(4, words, SHOW), "/apps/plot/main.lua|b c||-x|it's|4 / b c||-x|it's|4"));
 }
 
-TEST(a_full_command_line_of_words) {
-    // 127 one-letter words: what fits a 256-byte line after `lua f`. All arrive, in order.
+TEST(more_words_than_a_command_line_holds) {
+    // 127 one-letter words (a 256-byte line holds 125 after `lua f`). All arrive, in order.
     char letters[127][2];
     char *words[127];
     for (int i = 0; i < 127; i++) {
@@ -138,6 +129,16 @@ TEST(the_script_owns_arg) {
     // An ordinary global: the script may replace it, and `...` is unchanged by that.
     char *words[] = {W("one")};
     CHECK(!strcmp(run(1, words, "arg = nil out = tostring(arg) .. (...)"), "nilone"));
+}
+
+TEST(an_error_in_the_script_goes_through_the_handler) {
+    // The script's own error: the handler at index 1 sees it, once, as run_script()'s traceback does.
+    char *words[] = {W("one")};
+    CHECK(!strcmp(run(1, words, "error('boom ' .. (...), 0)"), "raised: handled: boom one"));
+    CHECK(handled == 1);
+    // A script that returns values: dropped, the stack is left as it was.
+    CHECK(!strcmp(run(1, words, "out = 'ran' return 1, 2, 3"), "ran"));
+    CHECK(handled == 0);
 }
 
 TEST(the_script_directory_is_first_on_the_path) {
@@ -200,8 +201,9 @@ TEST_MAIN(
     RUN(no_arguments);
     RUN(several_arguments);
     RUN(words_with_spaces_and_empty_words);
-    RUN(a_full_command_line_of_words);
+    RUN(more_words_than_a_command_line_holds);
     RUN(the_script_owns_arg);
+    RUN(an_error_in_the_script_goes_through_the_handler);
     RUN(the_script_directory_is_first_on_the_path);
     RUN(a_directory_a_template_cannot_name_is_left_out);
     RUN(a_path_at_the_limit);

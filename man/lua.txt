@@ -46,7 +46,7 @@ DESCRIPTION
     running script, 'lua stop' stops it wherever it runs. If the card has
     /var/lua/autorun.lua it starts in the background a few seconds after boot,
     except after a crash or watchdog reset (then start it by hand). Use
-    'lua ./ps' to run a file called ps.
+    'lua ./ps' to run a file called ps, or one whose name starts with '-'.
 
     After a '|', a script reads what the command before writes with
     sos.stdin.read([n]) (up to n bytes, 4096 at most, as soon as there

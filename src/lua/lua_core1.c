@@ -160,6 +160,14 @@ static void resolve_path(lua_State *L, const char *p, char *out) {
     memcpy(out + strlen(dir) + strlen(sep), p, strlen(p) + 1);
 }
 
+// Would resolve_path() take `p`? (require's search asks first: a template that makes a name too
+// long for any file is one that didn't match, not an error that ends the search.)
+static bool path_fits(const char *p) {
+    const char *dir = p[0] == '/' ? "" : lua_job.cwd;
+    const char *sep = (p[0] == '/' || !strcmp(dir, "/")) ? "" : "/";
+    return strlen(dir) + strlen(sep) + strlen(p) + 1 <= LUA_PATH_MAX;
+}
+
 static void set_req_path(lua_State *L, const char *p) {
     resolve_path(L, p, lua_req.path);
 }
@@ -1623,8 +1631,11 @@ static bool search(lua_State *L, const char *name, const char *path, const char 
             lua_pushlstring(L, t, len);
             const char *file = luaL_gsub(L, lua_tostring(L, -1), "?", name);
             lua_remove(L, -2);                          // the template
-            set_req_path(L, file);
-            int r = read_file(L);
+            int r = LUA_REQ_NOT_FOUND;                  // too long to be a file's path (a deep
+            if (path_fits(file)) {                      // script's directory, #1141): the next
+                set_req_path(L, file);
+                r = read_file(L);
+            }
             if (r == 0) {                               // stack: ..., file, contents
                 lua_insert(L, -2);
                 return true;                            // (the "no file" strings stay below)
@@ -1825,14 +1836,6 @@ static int l_load_script(lua_State *L) {
     return 1;
 }
 
-// What a script started from a file is given, under lua_pcall (run_script): its directory first
-// on package.path (#1141), the global `arg`, and the words after its name as results, which
-// become the chunk's `...` (#1135).
-static int l_script_env(lua_State *L) {
-    lua_script_path(L, lua_job.path);
-    return lua_script_args(L, lua_job.path, lua_job.args, lua_job.args_len);
-}
-
 // --- core 1's stack ----------------------------------------------------------------------------
 
 #define STACK_PATTERN 0x5a5aa5a5u
@@ -1926,15 +1929,9 @@ static void run_script(lua_State *L, void *status) {
     }
     lua_pushcfunction(L, l_load_script);
     *r = lua_pcall(L, 0, 1, 0);
-    int nargs = 0;
-    if (*r == LUA_OK && !lua_job.code) {            // a file: stack index 2 is its chunk
-        lua_pushcfunction(L, l_script_env);
-        *r = lua_pcall(L, 0, LUA_MULTRET, 0);
-        if (*r == LUA_OK)
-            nargs = lua_gettop(L) - 2;
-    }
-    if (*r == LUA_OK)
-        *r = lua_pcall(L, nargs, 0, 1);
+    if (*r == LUA_OK)                               // a file: with its directory on
+        *r = lua_job.code ? lua_pcall(L, 0, 0, 1)   // package.path, `arg` and its words
+                          : lua_script_call(L, lua_job.path, lua_job.args, lua_job.args_len, 1);
     if (*r == LUA_OK)
         *r = timers_run(L);
 }

@@ -60,3 +60,26 @@ void lua_script_path(lua_State *L, const char *path) {
     }
     lua_settop(L, top);
 }
+
+typedef struct {
+    const char *path, *args;
+    size_t len;
+} script_env_t;
+
+// lua_script_call()'s first half, under its lua_pcall: the words are the results.
+static int l_env(lua_State *L) {
+    const script_env_t *e = lua_touserdata(L, 1);
+    lua_script_path(L, e->path);
+    return lua_script_args(L, e->path, e->args, e->len);
+}
+
+int lua_script_call(lua_State *L, const char *path, const char *args, size_t len, int msgh) {
+    script_env_t env = {path, args, len};
+    int chunk = lua_gettop(L);
+    lua_pushcfunction(L, l_env);
+    lua_pushlightuserdata(L, &env);
+    int r = lua_pcall(L, 1, LUA_MULTRET, 0);
+    if (r != LUA_OK)
+        return r;
+    return lua_pcall(L, lua_gettop(L) - chunk, 0, msgh);
+}

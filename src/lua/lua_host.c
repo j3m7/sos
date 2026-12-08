@@ -1407,7 +1407,8 @@ void lua_host_forget(shell_t *sh) {
     }
 }
 
-#define PS_ARGS_MAX 60                  // `lua ps` shows this much of a script's arguments
+#define PS_ARGS_MAX 61                  // `lua ps` shows this much of a script's arguments: a
+                                        // space and 60 characters
 
 static void lua_ps(shell_t *sh) {
     if (lua_job.state == LJ_IDLE) {
@@ -1510,7 +1511,7 @@ void lua_command(shell_t *sh, int argc, char **argv) {
         bg = !strcmp(opt, "-b");
         int at = bg ? 2 : 1;
         file = argc > at ? argv[at] : "";
-        if (!*file) {
+        if (!*file || *file == '-') {               // (`lua ./-x` runs a file called -x)
             shell_eprintf(sh, bg ? "usage: lua [-p] -b <file> [<arg>...]\n"
                                  : "usage: lua [-p] [<file> [<arg>...] | -b <file> [<arg>...] | "
                                    "-e <code>] | lua ps | lua stop\n");
