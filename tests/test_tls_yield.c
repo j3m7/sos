@@ -186,6 +186,33 @@ TEST(cross_leaf_through_unverifiable_ca_is_refused) {
 }
 
 // Freed between two certificates (tls_close() during the handshake): no leak, no fault (ASan).
+// #1145: a root with serial number 0 (Go Daddy's and Starfield's G2 roots). A server may send
+// its root with the chain: wolfSSL parses every certificate sent before it looks for a trusted
+// one, and without WOLFSSL_ASN_ALLOW_0_SERIAL it gave the handshake up there (ASN_PARSE_E),
+// though the same root loaded as a trust anchor.
+TEST(serial_zero_root_in_the_chain) {
+    const yield_cert_t with_root[] = {Y_ZLEAF, Y_ZROOT};
+    result_t r = handshake(with_root, 2, false, Y_ZROOT, YIELD_HOST);
+    CHECK(r.done);
+    CHECK_EQ(r.err, 0);
+    const yield_cert_t leaf_only[] = {Y_ZLEAF};
+    r = handshake(leaf_only, 1, false, Y_ZROOT, YIELD_HOST);
+    CHECK(r.done);
+    // A leaf whose own serial is 0 is taken too.
+    const yield_cert_t zero_leaf[] = {Y_ZLEAF0, Y_ZROOT};
+    r = handshake(zero_leaf, 2, false, Y_ZROOT, YIELD_HOST);
+    CHECK(r.done);
+    CHECK_EQ(r.err, 0);
+    // Everything else about the chain is checked as before: the root must be trusted, the
+    // name must match.
+    r = handshake(with_root, 2, false, Y_ROOT, YIELD_HOST);
+    CHECK(!r.done);
+    CHECK_EQ(r.err, ASN_NO_SIGNER_E);
+    r = handshake(zero_leaf, 2, false, Y_ZROOT, "other.sos.example");
+    CHECK(!r.done);
+    CHECK_EQ(r.err, DOMAIN_NAME_MISMATCH);
+}
+
 TEST(freed_after_a_yield) {
     result_t r = handshake_ex(full, 3, false, Y_ROOT, YIELD_HOST, 1);
     CHECK(!r.done);
@@ -201,6 +228,7 @@ int main(void) {
     RUN(bad_signature_is_refused);
     RUN(wrong_name_is_refused);
     RUN(freed_after_a_yield);
+    RUN(serial_zero_root_in_the_chain);
     RUN(cross_signed_top_verifies_with_the_twin);
     RUN(cross_signed_top_verifies_with_the_old_root);
     RUN(cross_signed_top_untrusted_is_refused);

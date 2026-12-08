@@ -181,7 +181,6 @@
 /* Refusals are reported in the log at most this often, counted, whatever their rate. */
 #define SSH_BUSY_LOG_INTERVAL_US (10 * 1000000ull)
 #define SSH_MSG_DISCONNECT_ID 1                     /* RFC 4253 section 11.1 */
-#define SSH_DISCONNECT_TOO_MANY_CONNECTIONS_CODE 4
 
 /* Time a wolfSSH call and accumulate statistics in the server. */
 #define SSH_TIMED(st, call) ({ \
@@ -694,7 +693,7 @@ static void build_busy_msg(ssh_server_t *st)
 		st->max_sessions);
 	if (id_len < sizeof(st->busy_msg))
 		len = build_disconnect_packet(st->busy_msg + id_len, sizeof(st->busy_msg) - id_len,
-					SSH_DISCONNECT_TOO_MANY_CONNECTIONS_CODE, desc);
+					WOLFSSH_DISCONNECT_TOO_MANY_CONNECTIONS, desc);
 	if (!len) {
 		LOG_MSG(LOG_ERR, "ssh_server_open: no room for the 'sessions in use' reply");
 		return;

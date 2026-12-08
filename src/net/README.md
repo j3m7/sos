@@ -217,8 +217,11 @@ http_start() → HTTP_CONNECTING (tls/: DNS, TCP, handshake) → HTTP_SENDING �
   characters, so a header value can't inject a line.
 - **Responses** are parsed by `http_msg.c` (pure C, host tested). It's incremental: any split
   of the input gives the same result. It hands the body back as slices of the input without
-  copying, whether sized by `Content-Length`, chunked, or running to the close. Header lines,
-  chunk-size lines and trailers are size-limited, `1xx` responses are skipped, and framing
+  copying, whether sized by `Content-Length`, chunked, or running to the close. It keeps
+  4 KB of headers: a line that doesn't fit is read and left out (counted in `left_out`,
+  #1146), `Content-Length` and `Transfer-Encoding` are acted on whether kept or not, and a
+  redirect follows the first `Location` or fails if that one was left out. The headers read
+  in all (32 KB), chunk-size lines and trailers are size-limited, `1xx` responses are skipped, and framing
   that could be read two ways (both `Content-Length` and chunked, conflicting lengths, other
   transfer codings) is refused.
 - **End of the body:** a body without a length is trusted only if the server ends TLS with

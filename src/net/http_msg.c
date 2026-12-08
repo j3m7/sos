@@ -485,6 +485,8 @@ static void status_line(http_resp_t *p, const char *s, size_t n) {
     memcpy(p->reason, s + 13, rlen);
     p->reason[rlen] = '\0';
     p->hdr_len = 0;                             // the status line isn't kept with the headers
+    p->left_out = 0;                            // nor what a 1xx response before this one had
+    p->location_left_out = false;
     p->chunked = p->has_length = false;
     p->length = 0;
     p->state = HTTP_P_HEADERS;
@@ -520,8 +522,20 @@ static void headers_complete(http_resp_t *p) {
     }
 }
 
-// One complete header line, at p->hdr + p->hdr_len. Stores it as "name:value\n".
-static void header_line(http_resp_t *p, size_t n) {
+static const char *find_header(const http_resp_t *p, const char *name, size_t *v_len);
+
+// A header line that isn't kept: counted, and noted if it is the response's first Location,
+// the one a redirect follows (http_resp_location()).
+static void leave_out(http_resp_t *p, const char *name, size_t name_len) {
+    size_t v_len;
+    p->left_out++;
+    if (ieq(name, name_len, "location") && !find_header(p, "location", &v_len))
+        p->location_left_out = true;
+}
+
+// One complete header line, at p->hdr + p->hdr_len: n bytes, or with `over` its first n, the
+// rest having had no room. Stores it as "name:value\n" if that fits in HTTP_HEADERS_MAX.
+static void header_line(http_resp_t *p, size_t n, bool over) {
     char *s = p->hdr + p->hdr_len;
     if (n == 0) {
         headers_complete(p);
@@ -532,6 +546,12 @@ static void header_line(http_resp_t *p, size_t n) {
         return;
     }
     char *colon = memchr(s, ':', n);
+    if (!colon && over) {
+        // HTTP_LINE_SLACK - 1 bytes or more without a colon: no name this client knows, and
+        // whether the line is well-formed can't be told from here.
+        set_error(p, "response headers too long");
+        return;
+    }
     if (!colon || colon == s) {
         set_error(p, "bad header line");
         return;
@@ -543,6 +563,16 @@ static void header_line(http_resp_t *p, size_t n) {
             return;
         }
         s[i] = lower(s[i]);
+    }
+    if (over) {
+        // The value is cut: nothing may act on it. The two the parser itself acts on can't be
+        // passed over (the body's framing would be guessed), so they fail as before.
+        if (ieq(s, name_len, "content-length") || ieq(s, name_len, "transfer-encoding")) {
+            set_error(p, "response headers too long");
+            return;
+        }
+        leave_out(p, s, name_len);
+        return;
     }
     const char *v = colon + 1, *v_end = s + n;
     while (v < v_end && (*v == ' ' || *v == '\t'))
@@ -578,6 +608,12 @@ static void header_line(http_resp_t *p, size_t n) {
         p->chunked = true;
     }
 
+    // Read whole, in the slack past the store, but the entry has no room: acted on above
+    // (Content-Length, Transfer-Encoding), not kept.
+    if (p->hdr_len + name_len + 1 + v_len + 1 > HTTP_HEADERS_MAX) {
+        leave_out(p, s, name_len);
+        return;
+    }
     memmove(colon + 1, v, v_len);               // "name:value\n"
     colon[1 + v_len] = '\n';
     p->hdr_len += name_len + 1 + v_len + 1;
@@ -585,14 +621,21 @@ static void header_line(http_resp_t *p, size_t n) {
 
 // One byte of the status line or a header line.
 static void line_byte(http_resp_t *p, char c) {
+    // However many lines are left out, a server can't keep the client reading headers.
+    if (++p->hdr_read > HTTP_HEADERS_READ_MAX) {
+        set_error(p, "response headers too long");
+        return;
+    }
     if (c == '\n') {
         size_t n = p->line_len;
+        bool over = p->line_over;
         p->line_len = 0;
         p->line_cr = false;
+        p->line_over = false;
         if (p->state == HTTP_P_STATUS)
             status_line(p, p->hdr + p->hdr_len, n);
         else
-            header_line(p, n);
+            header_line(p, n, over);
         return;
     }
     if (p->line_cr) {
@@ -607,9 +650,18 @@ static void line_byte(http_resp_t *p, char c) {
         set_error(p, "control character in the response headers");
         return;
     }
-    // Room for the line and the stored entry's '\n'.
-    if (p->hdr_len + p->line_len + 2 > HTTP_HEADERS_MAX) {
-        set_error(p, "response headers too long");
+    if (p->line_over)
+        return;                                 // the rest of a line that had no room
+    // Room for the line and the stored entry's '\n'. A status line must fit in the store; a
+    // header line that doesn't fit in the store and the slack past it is read to its end
+    // without being kept, and header_line() decides what that means.
+    if (p->state == HTTP_P_STATUS) {
+        if (p->line_len + 2 > HTTP_HEADERS_MAX) {
+            set_error(p, "response headers too long");
+            return;
+        }
+    } else if (p->hdr_len + p->line_len + 2 > sizeof(p->hdr)) {
+        p->line_over = true;
         return;
     }
     p->hdr[p->hdr_len + p->line_len++] = c;
@@ -803,6 +855,25 @@ const char *http_resp_header(const http_resp_t *p, const char *name, char *buf, 
     const char *v = find_header(p, name, &v_len);
     if (!v || v_len + 1 > size)
         return NULL;
+    memcpy(buf, v, v_len);
+    buf[v_len] = '\0';
+    return buf;
+}
+
+const char *http_resp_location(const http_resp_t *p, char *buf, size_t size, const char **why) {
+    *why = NULL;
+    if (p->location_left_out) {
+        *why = "Location left out (response headers too long)";
+        return NULL;
+    }
+    size_t v_len;
+    const char *v = find_header(p, "location", &v_len);
+    if (!v)
+        return NULL;
+    if (v_len + 1 > size) {
+        *why = "Location too long";
+        return NULL;
+    }
     memcpy(buf, v, v_len);
     buf[v_len] = '\0';
     return buf;

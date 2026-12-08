@@ -139,6 +139,13 @@ Decisions recorded on 2026-12-01 (#499), answering the external audit's question
   by `tls roots approve` and `tls roots add` with the reason. wolfSSL's defaults were RSA 1024
   and ECC 224. SHA-1 stays compiled: `sha1sum` and Lua's `sos.hash` use it. Public CAs haven't
   issued SHA-1-signed certificates for years, and TLS 1.3 never signs a handshake with it.
+- **Serial number 0 is accepted (#1145):** RFC 5280 has CAs issue positive serial numbers,
+  and wolfSSL refuses a certificate whose serial is 0 unless told otherwise. Roots in use have
+  it (Go Daddy Root Certificate Authority - G2 and Starfield's two G2 roots, among others), so
+  SOS sets `WOLFSSL_ASN_ALLOW_0_SERIAL`: such a root can be approved, added and used, also
+  when a server sends it along with its chain. A serial of 0 below a root passes too, as in
+  OpenSSL. Nothing rests on the serial number here, since revocation, its one use, isn't
+  checked.
 - **No revocation checking (F131):** SOS builds no OCSP, CRL or OCSP stapling, so a revoked
   certificate that still chains to a trusted root is accepted. If a root you trust is
   compromised, take it out of `/var/conf/tls/roots.pem` and approve the file again, or `tls
@@ -180,6 +187,16 @@ bidi characters); `sos.http` gives a script the bytes as they are.
   tar keep the raised reserve, and a mail sync, a mail send and the RAM test (`health full`) keep
   64 KB more on top of their own margin for each connection opening. Free memory that is all there but in pieces can still make a connection fail halfway,
   with "out of memory" for that connection alone.
+- **Long response headers (#1146):** 4 KB of a response's headers are kept. A header line that
+  doesn't fit, by itself or after the ones before it, is read and left out, and the response
+  goes on: sites send lines of 4 KB and more (github.com's `Content-Security-Policy`) that
+  nothing here uses. `http head` says how many were left out, a script sees the count in
+  `headers_left_out`, and `fetch` follows a redirect whatever else came with it. A
+  `Content-Length` or `Transfer-Encoding` line is acted on even when it isn't kept. What
+  still fails the request with "response headers too long": one of those two too long to
+  read whole, a line cut before the end of its name, and more than 32 KB of headers in all.
+  A redirect follows the first `Location` sent: if that one had no room, the request fails
+  with "redirect refused: Location left out (response headers too long)".
 - A response has 30 s to start and then 30 s of silence at most between pieces of its body;
   a body that trickles in at under 4 KB a minute is given up as well, so a server (or whoever
   sits on a plain-http path) can't hold a request with a byte every few seconds. Mail sessions

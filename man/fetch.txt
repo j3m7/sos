@@ -55,7 +55,8 @@ DESCRIPTION
     connection with its own certificate check; each hop is printed as
     '-> <url>'. A redirect from https to plain http is refused unless -k is
     given; one from http to https is always followed. A Location with a user
-    name, or longer than a URL can be, is refused.
+    name, or longer than a URL can be, is refused. Other header lines too
+    long to keep (see 'man http') are passed over.
 
     Plain http:// URLs work too, but nothing protects them: anyone on the
     way can change the bytes or cut them short. Before the progress line,
