@@ -885,7 +885,7 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
     const uint32_t lines_per_block = TEST_BLOCK / TEST_LINE;
     const char *name = CARD_SD_TEST_FILE;
     FIL f;
-    FRESULT fr = (FRESULT)files_make_dirs(name, false);
+    FRESULT fr = files_make_dirs(name, false);
     if (fr == FR_OK)
         fr = f_open(&f, name, FA_CREATE_ALWAYS | FA_WRITE);
     if (fr != FR_OK) {

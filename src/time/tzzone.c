@@ -416,7 +416,7 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
       }
     }
     if (p->phase == PLACE_COMMIT) {
-        FRESULT fr = (FRESULT)files_make_dirs(TZZONE_DIR, true);
+        FRESULT fr = files_make_dirs(TZZONE_DIR, true);
         if (fr != FR_OK) {
             shell_eprintf(sh, "timectl zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
             return place_failed(sh, p);

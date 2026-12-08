@@ -38,7 +38,7 @@ uint64_t time_us_64(void) {
     return now_us += step_us;
 }
 
-const char *files_error(int fr) {
+const char *files_error(FRESULT fr) {
     static char buf[32];
     snprintf(buf, sizeof(buf), "FatFs error %d", fr);
     return buf;

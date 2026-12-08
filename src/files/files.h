@@ -75,16 +75,16 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
 // with `self` true, `path` itself too. A directory that exists already is fine. Returns a FatFs
 // result (FRESULT): FR_OK, or why one couldn't be made (FR_EXIST if a file is in the way).
 // It doesn't check files_write_allowed(): callers that write for a person check first.
-int files_make_dirs(const char *path, bool self);
+FRESULT files_make_dirs(const char *path, bool self);
 
 // A short description of a FatFs result (FRESULT) or FILES_FULL, e.g. "no such file". For
 // FR_DENIED, which has several causes, files_error_at() tells them apart where it can.
-const char *files_error(int fr);
+const char *files_error(FRESULT fr);
 
 // FatFs's own text for a result (FRESULT_str()), or SOS's for FILES_FULL: for the messages that
 // show FatFs's wording (`sd`). Only `sd format` calls FRESULT_str() itself, on f_mkfs()'s result,
 // the one place FR_MKFS_ABORTED means what FatFs says.
-const char *files_fr_str(int fr);
+const char *files_fr_str(FRESULT fr);
 
 // What the FatFs call that gave a result was doing to `path`, for files_error_at().
 typedef enum {
@@ -98,12 +98,13 @@ typedef enum {
 // isn't known and counting it would read more than FREECOUNT_CHEAP_SECTORS: never a long scan
 // for a message).
 // Core 0, the card mounted.
-const char *files_error_at(int fr, files_op_t op, const char *path);
+const char *files_error_at(FRESULT fr, files_op_t op, const char *path);
 
 // A line of pieces (strings, then NULL), with a newline added: to the messages (err) or the
 // output. In pieces, so a long name isn't cut at shell_printf()'s 256 bytes (#884); a line
-// that carries a name or a typed word goes this way.
-void files_say(shell_t *sh, bool err, ...) __attribute__((sentinel));
+// that carries a name or a typed word goes this way. `err` is an int, not a bool: the parameter
+// before `...` must not be one that default promotion changes (va_start, C17 7.16.1.4; #1129).
+void files_say(shell_t *sh, int err, ...) __attribute__((sentinel));
 
 // "<cmd>: <part>: exists (move or remove it)", for a writer whose temporary name (files/
 // partname.h) is already taken: someone's file, never written over. In pieces, so a long name

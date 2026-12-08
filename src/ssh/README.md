@@ -22,14 +22,16 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   (no bare reset). That message is built once when the server starts, and the refusal is
   logged from the main loop, counted, at most one line every 10 s: the accept callback runs in
   interrupt context and anyone who can reach the port can cause it, so it only queues the
-  message.
+  message. A client that hasn't hung up 2 s later is reset: a graceful close would leave
+  lwIP's pcb in FIN_WAIT, uncounted, and enough of those fill its pcb table (#1123).
 - **Connections that don't log in:** the login grace time is 30 s, or 5 s while every slot is
   in use (`SSH_LOGIN_GRACE_BUSY_US`). Each such connection counts against its address
   (`ssh_penalty_t`, 4 addresses tracked): at `SSH_PENALTY_FAILS` (30) within
   `SSH_PENALTY_WINDOW_US` (60 s), new connections from it are reset until it has been quiet
   for a whole window. The table is only changed under the lwIP lock.
 - **Disconnect:** queued output is sent, then the exit status and channel close, then the
-  server waits briefly for the client to close the TCP connection.
+  server waits briefly for the client to close the TCP connection. A client that closes its
+  session channel ends the session at once, whether or not it keeps TCP open (#1103).
 - **Authentication:** public key only (password support was removed).
 - **Log facility:** messages about connections and logins (accepted, refused, timed out,
   disconnected, address penalized) carry syslog's `LOG_AUTH`; accepted and failed keys name the

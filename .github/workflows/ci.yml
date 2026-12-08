@@ -112,8 +112,8 @@ jobs:
       # replay above still passes (fuzz_dirtable, c45fd3b3 to #1108). Here because this job
       # ends minutes before clang-tidy: the step costs no wall time. The targets are the
       # sos_fuzz(...) lines, as in fuzz.yml: one CMake didn't define (a dependency missing) is
-      # an unknown target and fails the build.
-      # clang's own warnings (-Wsign-conversion on FRESULT, ...) are listed, not fatal, for now.
+      # an unknown target and fails the build. A clang warning fails it, as in the jobs above
+      # (#1129): clang warns where gcc doesn't (-Wsign-conversion on an enum, -Wvarargs).
       - name: libFuzzer programs build (clang, SOS_FUZZ=ON, not run)
         run: |
           set -o pipefail
@@ -130,9 +130,9 @@ jobs:
           fi
           warnings=$(grep -c 'warning:' fuzz-build.log || true)
           if ((warnings)); then
-            echo "::group::$warnings clang warning(s), not fatal"
-            grep 'warning:' fuzz-build.log | sort | uniq -c
-            echo "::endgroup::"
+            grep -n 'warning:' fuzz-build.log
+            echo "::error::$warnings compiler warning(s) in the fuzz build (see above)"
+            exit 1
           fi
 
   # clang-tidy in parts (#1068): tools/tidy.sh --shard I/N, every (database, file) pair in

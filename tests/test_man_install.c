@@ -173,7 +173,7 @@ bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
 uint32_t sdcard_generation(void) { return 1; }
 
-const char *files_error(int fr) {
+const char *files_error(FRESULT fr) {
     static char text[32];
     snprintf(text, sizeof(text), "FatFs error %d", fr);
     return text;
@@ -190,7 +190,7 @@ bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh, (void)
 static char shown[256];                 // the page edit_view_file() was given
 void files_cat(shell_t *sh, const char *who, const char *arg) { (void)sh, (void)who, (void)arg; }
 
-int files_make_dirs(const char *path, bool self) {
+FRESULT files_make_dirs(const char *path, bool self) {
     char p[256];
     snprintf(p, sizeof(p), "%s", path);
     char *end = self ? p + strlen(p) : strrchr(p, '/');

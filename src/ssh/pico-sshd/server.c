@@ -46,7 +46,8 @@
    - Session buffers are allocated when a connection is set up (thread context) and freed when
      it closes, so idle session slots cost no heap.
    - When every slot is busy, the client gets an SSH_MSG_DISCONNECT with reason "too many
-     connections" and a readable description instead of a TCP reset.
+     connections" and a readable description instead of a TCP reset; one that hasn't hung up
+     2 s later is reset, not closed, so it can't leave pcbs lingering in FIN_WAIT (#1123).
    - wolfSSH sessions are created and freed only in thread context (the accept callback no
      longer allocates), and closing sessions are examined under the lwIP lock so a reclaim by
      a new connection cannot race with them.
@@ -61,7 +62,8 @@
      rb_out is more than half full, and ssh_session_write() waits (bounded) for room.
    - Channel input is drained on every pass, not only on WS_CHAN_RXD. Client EOF ends the
      session cleanly once its input is consumed; stderr-type extended data is discarded
-     instead of ending the session.
+     instead of ending the session. A client that closes the session channel ends the
+     session, EOF or not, even if it keeps the TCP connection open (#1103).
    - Output is batched: ssh_session_write() only queues (sending early only when rb_out is
      full) and ssh_session_send_output() sends it once the shell has run, so a burst of small
      writes becomes a few large packets. ssh_session_write_space() reports the free room.
@@ -655,9 +657,21 @@ static err_t busy_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err
 	return ERR_OK;
 }
 
+/* The client didn't hang up in time: reset the connection. busy_release()'s tcp_close() would
+   leave the pcb in FIN_WAIT until the client closes too (TCP_FIN_WAIT_TIMEOUT, 20 s, or longer
+   if it doesn't acknowledge), no longer counted in busy_pending, and lwIP doesn't reclaim those
+   for a new connection: a client that keeps connecting while every slot is in use could fill
+   the pcb table and shut out all TCP, SOS's own outbound connections included (#1123). A
+   client that reads the message hangs up well before this. */
 static err_t busy_poll(void *arg, struct tcp_pcb *pcb)
 {
-	return busy_release((busy_pcb_t*)arg, pcb);	/* client didn't hang up in time */
+	tcp_arg(pcb, NULL);
+	tcp_recv(pcb, NULL);
+	tcp_err(pcb, NULL);
+	tcp_poll(pcb, NULL, 0);
+	tcp_abort(pcb);
+	busy_slot_free((busy_pcb_t*)arg);
+	return ERR_ABRT;
 }
 
 static void busy_err(void *arg, err_t err)
@@ -690,9 +704,10 @@ static void build_busy_msg(ssh_server_t *st)
 }
 
 /* Tell the client all sessions are in use: queue the reply built by build_busy_msg(), then
-   close once the client hangs up. Interrupt context, and anyone who can reach the port can
-   cause it as often as they like, so it formats and logs nothing (ssh_busy_log_service()
-   reports it). Returns ERR_OK if handled; anything else makes lwIP reset the connection. */
+   close once the client hangs up, or reset the connection if it doesn't (busy_poll()).
+   Interrupt context, and anyone who can reach the port can cause it as often as they like, so
+   it formats and logs nothing (ssh_busy_log_service() reports it). Returns ERR_OK if handled;
+   anything else makes lwIP reset the connection. */
 static err_t ssh_server_reject_busy(ssh_server_t *st, struct tcp_pcb *pcb)
 {
 	busy_pcb_t *b = NULL;
@@ -1131,6 +1146,23 @@ static void ssh_session_process_input(ssh_session_t *ss)
 				ss->eof_received = true;
 			break;
 		case WS_CHANNEL_CLOSED:
+			/* wolfSSH has answered the close and removed the channel, and doesn't say
+			   which one it was. Without the session channel there is nothing more to do:
+			   no output can go out, and the client may keep the TCP connection open, so
+			   end the session here or it would hold its slot and shell (#1103).
+			   wolfSSH_accept() only completes with the channel open, so in CS_CONNECT a
+			   missing channel 0 has been closed. */
+			if (!wolfSSH_ChannelFind(ss->ssh, 0, WS_CHANNEL_ID_SELF)) {
+				ip_addr_t ip;
+				uint16_t port;
+				if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
+					LOG_MSG(LOG_AUTH | LOG_NOTICE,
+						"SSH user (%s) closed the session from %s:%u (session %u)",
+						ss->login[0] ? ss->login : "<unknown>", IP_STR(&ip), port,
+						ss->index + 1);
+				ssh_close_session(ss);
+				return;
+			}
 			LOG_MSG(LOG_DEBUG, "Channel closed: %u", channel_id);
 			return;
 		default:

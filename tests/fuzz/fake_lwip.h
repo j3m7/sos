@@ -63,6 +63,8 @@ bool fake_conn_open(const fake_conn_t *c);
 // The connection's last tcp_close() came with less than TCP_WND of window open, which lwIP
 // answers with a reset (data the application never took, or a window not given back).
 bool fake_conn_closed_with_rst(const fake_conn_t *c);
+// The server reset the connection with tcp_abort() (as opposed to closing it).
+bool fake_conn_aborted(const fake_conn_t *c);
 // The most its receive window may open to: TCP_WND, or what the accept callback held it to.
 size_t fake_conn_window_max(const fake_conn_t *c);
 // Bytes the server sent and the client hasn't ACKed.

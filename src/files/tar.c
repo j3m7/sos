@@ -330,7 +330,7 @@ static bool make_parents(shell_t *sh, tarjob_t *j, const char *name) {
             }
             fr = f_mkdir(dir);
             if (fr != FR_OK) {
-                skip(sh, j, name, files_error_at((int)fr, FILES_CREATE, dir));
+                skip(sh, j, name, files_error_at(fr, FILES_CREATE, dir));
                 return false;
             }
             seen_add(sh, j, dir);
@@ -360,7 +360,7 @@ static way_t in_the_way(shell_t *sh, tarjob_t *j) {
     if (fr == FR_NO_FILE)
         return WAY_CLEAR;
     if (fr != FR_OK) {
-        skip(sh, j, name, files_error((int)fr));
+        skip(sh, j, name, files_error(fr));
         return WAY_SKIP;
     }
     char *stored = j->work;
@@ -465,7 +465,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
         if (fr == FR_EXIST && in_the_way(sh, j) != WAY_CLEAR)
             return;                         // merged, or skipped
         if (fr != FR_OK) {
-            skip(sh, j, name, files_error_at((int)fr, FILES_CREATE, j->dest));
+            skip(sh, j, name, files_error_at(fr, FILES_CREATE, j->dest));
             return;
         }
         seen_add(sh, j, j->dest);
@@ -485,7 +485,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
                      "exists (move or remove it)");
             j->skipped++;
         } else {
-            skip(sh, j, name, files_error_at((int)fr, FILES_CREATE, j->part));
+            skip(sh, j, name, files_error_at(fr, FILES_CREATE, j->part));
         }
         return;
     }
@@ -517,7 +517,7 @@ static void end_file(shell_t *sh, tarjob_t *j) {
     FRESULT fr = close_dated(j);
     if (fr != FR_OK) {
         f_unlink(j->part);
-        skip(sh, j, entry, files_error((int)fr));
+        skip(sh, j, entry, files_error(fr));
         return;
     }
     const char *why = NULL;
@@ -533,7 +533,7 @@ static void end_file(shell_t *sh, tarjob_t *j) {
         }
         if (fr != FR_OK && way != WAY_REPLACE) {
             r = FILES_NOT_INSTALLED;
-            why = files_error((int)fr);
+            why = files_error(fr);
         }
     }
     if (j->replace)
@@ -747,7 +747,7 @@ static bool refill(shell_t *sh, tarjob_t *j) {
     } else {
         FRESULT fr = f_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
         if (fr != FR_OK)
-            return finish(sh, j, files_error((int)fr));
+            return finish(sh, j, files_error(fr));
         j->arc_read += br;
     }
     j->eof = br == 0;
@@ -791,7 +791,7 @@ static bool advance(shell_t *sh, tarjob_t *j) {
             if (fr == FR_OK)
                 fr = files_sync_if_due(&j->out, &j->synced_at);
             if (fr != FR_OK)
-                return finish(sh, j, files_error((int)fr));
+                return finish(sh, j, files_error(fr));
             if (tar_entry_done(&j->tar))
                 end_file(sh, j);
         }
@@ -997,7 +997,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     if (fr == FR_OK && (fr = f_read(&j->in, j->in_buf, sizeof(j->in_buf), &br)) != FR_OK)
         f_close(&j->in);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "tar: %s: %s\n", argv[2], files_error((int)fr));
+        shell_eprintf(sh, "tar: %s: %s\n", argv[2], files_error(fr));
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         bigjob_end(shell_job_owner(sh));
