@@ -278,6 +278,25 @@ extern time_t ssh_server_my_time(time_t *);
 #define WOLFSSL_MIN_RSA_BITS 2048
 #define WOLFSSL_MIN_ECC_BITS 256
 
+/* A certificate with serial number 0 is taken (#1145). RFC 5280 4.1.2.2 has CAs issue positive
+   serials and has those who verify cope with the ones that aren't; wolfSSL refuses 0 unless
+   this is set. Roots in use have it (in Mozilla's list: Go Daddy Root Certificate Authority -
+   G2, Starfield's two G2 roots, and others). wolfSSL's own exemption is for a self-signed CA
+   parsed as a trust anchor (CA_TYPE) only, which leaves three things broken that this fixes:
+   - a server that sends such a root with its chain: every certificate sent is parsed as a
+     chain certificate before a trusted one is looked for, and the handshake ends there
+     (tests/test_tls_yield.c);
+   - `tls roots add`: whether a downloaded root is self-signed is found by verifying it with
+     itself (certcheck.c), and wolfSSL verifies no signature for a certificate parsed as
+     CA_TYPE, so that check can't use the exemption;
+   - the checks before a root is loaded or listed (trust.c, certstore.c), which parse it as an
+     ordinary certificate.
+   The cost: a serial of 0 below a root passes too, as it does in OpenSSL. SOS checks no
+   revocation (docs/tls.md), the one place a serial number is used, so nothing rests on it;
+   the signature chain, names, dates, key sizes and CA checks are as before. The option
+   changes nothing else in what SOS builds (no certificate generation). */
+#define WOLFSSL_ASN_ALLOW_0_SERIAL
+
 /* ECC */
 #undef HAVE_ECC
 #if 1

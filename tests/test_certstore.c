@@ -319,6 +319,25 @@ TEST(approve_refuses_no_keycertsign) {
     CHECK(strstr(out, "not CAs: not approved") != NULL);
 }
 
+// #1145: a root with serial number 0 is listed by name, approved and loaded like the others.
+TEST(approve_serial_zero_root) {
+    cert_t leaf_z = load("leaf_z");                     // before the card file: load() uses it
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    const char *names[] = {"root_a", "root_z", NULL};
+    card_put(names);
+    approve();
+    CHECK(!job_failed);
+    CHECK(strstr(out, "SOS Test Root Z") != NULL);
+    CHECK(strstr(out, "can't parse") == NULL);
+    CHECK(strstr(out, "TLS can't use this one") == NULL);
+    CHECK(approved());
+    logged[0] = '\0';
+    unsigned loaded = 0;
+    CHECK_EQ(verify_with_card(&leaf_z, &loaded), WOLFSSL_SUCCESS);
+    CHECK_EQ(loaded, 2);
+    CHECK(strstr(logged, "skipped") == NULL);
+}
+
 // A file approved before #489, holding a device's certificate: the CA in it still loads, the
 // device's certificate doesn't, and a leaf it signed for another name doesn't verify.
 TEST(load_skips_device_cert_approved_before) {
@@ -447,6 +466,7 @@ int main(void) {
     RUN(approve_ca_file);
     RUN(approve_refuses_device_cert);
     RUN(approve_refuses_no_keycertsign);
+    RUN(approve_serial_zero_root);
     RUN(load_skips_device_cert_approved_before);
     RUN(approve_names_expired);
     RUN(approve_clock_not_set);

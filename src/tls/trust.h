@@ -33,8 +33,8 @@ int tls_load_root_ex(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len, bo
 
 // Why tls_load_root() refused a root, for people: "expired", "not valid yet", "not a CA
 // certificate", "out of memory", the key too small (RSA under 2048 bits, ECC under 256), an
-// unsupported ECC curve, or
-// "unsupported key type or size?" for anything else.
+// unsupported ECC curve, "can't be parsed as a certificate", or "unsupported key type or
+// size?" for anything else.
 const char *tls_root_error(int r);
 
 // Load a new connection's trust anchors into `ctx`: the built-in roots, the approved card file
