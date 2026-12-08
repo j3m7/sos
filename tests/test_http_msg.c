@@ -561,6 +561,9 @@ static result_t *run_all(const char *resp, bool head, bool eof) {
         CHECK_EQ(results[i].body_len, results[0].body_len);
         CHECK_MEM(results[i].body, results[0].body, results[0].body_len);
         CHECK(results[i].p.error == results[0].p.error);
+        CHECK_EQ(results[i].p.left_out, results[0].p.left_out);
+        CHECK_EQ(results[i].p.hdr_len, results[0].p.hdr_len);
+        CHECK_MEM(results[i].p.hdr, results[0].p.hdr, results[0].p.hdr_len);
     }
     return &results[1];
 }
@@ -791,6 +794,272 @@ TEST(resp_cut_short) {
     CHECK_EQ(r->p.state, HTTP_P_ERROR);
 }
 
+// A response made of pieces: text, or `n` times the byte `fill`.
+static char made[HTTP_HEADERS_READ_MAX + 4096];
+static size_t made_len;
+static void made_start(void) {
+    made_len = 0;
+    made[0] = '\0';
+}
+static void made_text(const char *t) {
+    size_t n = strlen(t);
+    memcpy(made + made_len, t, n + 1);
+    made_len += n;
+}
+static void made_fill(char fill, size_t n) {
+    memset(made + made_len, fill, n);
+    made_len += n;
+    made[made_len] = '\0';
+}
+
+// #1146: a header line that doesn't fit is left out and counted; the rest of the response is
+// as if it hadn't been sent. github.com's redirect carries a 4.2 KB Content-Security-Policy.
+TEST(resp_long_header_left_out) {
+    made_start();
+    made_text("HTTP/1.1 302 Found\r\nServer: test\r\nContent-Security-Policy: ");
+    made_fill('p', 4204);
+    made_text("\r\nLocation: https://codeload.example/a.tar.gz\r\nContent-Length: 5\r\n\r\nhello");
+    result_t *r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK_EQ(r->p.status, 302);
+    CHECK_EQ(r->p.left_out, 1);
+    CHECK(!r->p.location_left_out);
+    CHECK(!http_resp_has_header(&r->p, "content-security-policy"));
+    CHECK(header_is(&r->p, "server", "test"));
+    CHECK(header_is(&r->p, "location", "https://codeload.example/a.tar.gz"));
+    CHECK(header_is(&r->p, "content-length", "5"));
+    CHECK_EQ(r->body_len, 5);
+    CHECK_MEM(r->body, "hello", 5);
+
+    // Several, the first line of all among them, and a long one last.
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\nSet-Cookie: ");
+    made_fill('c', 5000);
+    made_text("\r\nX-A: 1\r\nX-Long: ");
+    made_fill('l', 6000);
+    made_text("\r\nContent-Length: 2\r\nX-Last:");
+    made_fill('z', 4200);
+    made_text("\r\n\r\nok");
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK_EQ(r->p.left_out, 3);
+    CHECK(header_is(&r->p, "x-a", "1"));
+    CHECK(header_is(&r->p, "content-length", "2"));
+    CHECK_EQ(r->p.hdr_len, strlen("x-a:1\ncontent-length:2\n"));
+    CHECK_EQ(r->body_len, 2);
+}
+
+// The Location a redirect follows is the first one sent. One that had no room is noted, and
+// a later one that fits doesn't stand in for it.
+TEST(resp_long_location) {
+    char buf[128];
+    const char *why = "unset";
+    made_start();
+    made_text("HTTP/1.1 301 Moved\r\nLOCATION: https://h.example/");
+    made_fill('a', 5000);
+    made_text("\r\nContent-Length: 0\r\n\r\n");
+    result_t *r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK_EQ(r->p.left_out, 1);
+    CHECK(r->p.location_left_out);
+    CHECK(!http_resp_has_header(&r->p, "location"));
+    CHECK(http_resp_location(&r->p, buf, sizeof(buf), &why) == NULL);
+    CHECK(why && !strcmp(why, "Location left out (response headers too long)"));
+
+    // The long one first, then one that fits: still refused.
+    made_start();
+    made_text("HTTP/1.1 302 Found\r\nLocation: https://h.example/");
+    made_fill('a', 5000);
+    made_text("\r\nLocation: https://other.example/\r\nContent-Length: 0\r\n\r\n");
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK(r->p.location_left_out);
+    CHECK(http_resp_has_header(&r->p, "location"));     // kept, as any header that fits
+    why = "unset";
+    CHECK(http_resp_location(&r->p, buf, sizeof(buf), &why) == NULL);
+    CHECK(why && !strcmp(why, "Location left out (response headers too long)"));
+
+    // The one that fits first: it is the Location, whatever comes after.
+    made_start();
+    made_text("HTTP/1.1 302 Found\r\nLocation: https://first.example/\r\nlocation: https://h.example/");
+    made_fill('a', 5000);
+    made_text("\r\nContent-Length: 0\r\n\r\n");
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK_EQ(r->p.left_out, 1);
+    CHECK(!r->p.location_left_out);
+    why = "unset";
+    const char *loc = http_resp_location(&r->p, buf, sizeof(buf), &why);
+    CHECK(loc && !strcmp(loc, "https://first.example/"));
+    CHECK(why == NULL);
+    CHECK(http_resp_location(&r->p, buf, 10, &why) == NULL);        // no room in the caller's buffer
+    CHECK(why && !strcmp(why, "Location too long"));
+
+    // No Location at all: nothing to follow, and nothing wrong.
+    r = run_all("HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n", false, false);
+    why = "unset";
+    CHECK(http_resp_location(&r->p, buf, sizeof(buf), &why) == NULL);
+    CHECK(why == NULL);
+}
+
+// The store fills with lines that each fit: the later ones are left out, and a Content-Length
+// or Transfer-Encoding after them is still read whole and acted on.
+TEST(resp_headers_fill_the_store) {
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\n");
+    for (int i = 0; i < 100; i++) {
+        char line[80];
+        snprintf(line, sizeof(line), "Set-Cookie: c%03d=", i);
+        made_text(line);
+        made_fill('v', 47);
+        made_text("\r\n");
+    }
+    size_t cookies = made_len;
+    made_text("Content-Length: 3\r\nLocation: /short\r\n\r\nabc");
+    result_t *r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK_EQ(r->body_len, 3);
+    CHECK_MEM(r->body, "abc", 3);
+    // Each entry is "set-cookie:c000=", 47 bytes and a newline: 64 bytes, so 64 of them fill
+    // the store to its last byte. The other 36, the length and the Location are left out.
+    CHECK_EQ(HTTP_HEADERS_MAX % 64, 0);
+    CHECK_EQ(r->p.hdr_len, HTTP_HEADERS_MAX);
+    CHECK_EQ(r->p.left_out, 100 - HTTP_HEADERS_MAX / 64 + 2);
+    CHECK(r->p.location_left_out);
+    CHECK(r->p.has_length && r->p.length == 3);
+    CHECK(http_resp_has_header(&r->p, "set-cookie"));
+    CHECK(!http_resp_has_header(&r->p, "content-length"));
+
+    // Chunked, said after the store is full.
+    made_len = cookies;
+    made[made_len] = '\0';
+    made_text("Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n");
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK(r->p.chunked);
+    CHECK_EQ(r->body_len, 3);
+
+    // With the store full, a line is read whole up to HTTP_LINE_SLACK - 1 bytes: a padded
+    // Content-Length of that size is acted on, one byte more is cut and fails the response.
+    for (int extra = 0; extra < 2; extra++) {
+        made_len = cookies;
+        made[made_len] = '\0';
+        made_text("Content-Length: 3");
+        made_fill(' ', HTTP_LINE_SLACK - 1 - strlen("Content-Length: 3") + (size_t)extra);
+        made_text("\r\n\r\nabc");
+        r = run_all(made, false, false);
+        CHECK_EQ(r->p.state, extra ? HTTP_P_ERROR : HTTP_P_DONE);
+        if (extra)
+            CHECK(!strcmp(r->p.error, "response headers too long"));
+        else
+            CHECK_EQ(r->body_len, 3);
+    }
+
+    // Two lengths that differ are still refused when neither is kept.
+    made_len = cookies;
+    made[made_len] = '\0';
+    made_text("Content-Length: 3\r\nContent-Length: 4\r\n\r\nabcd");
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_ERROR);
+    CHECK(!strcmp(r->p.error, "conflicting Content-Length headers"));
+}
+
+// What may not be left out or guessed at fails the response, as all long headers did before.
+TEST(resp_long_header_refused) {
+    // The two the parser acts on, cut.
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\nContent-Length: 5");
+    made_fill(' ', 4200);
+    made_text("\r\n\r\nhello");
+    result_t *r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_ERROR);
+    CHECK(!strcmp(r->p.error, "response headers too long"));
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked");
+    made_fill(' ', 4200);
+    made_text("\r\n\r\n0\r\n\r\n");
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_ERROR);
+    CHECK(!strcmp(r->p.error, "response headers too long"));
+
+    // A cut line still has to look like a header: a name, of name characters, then a colon.
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\n");
+    made_fill('n', 4200);                               // no colon where one can be seen
+    made_text(": v\r\nContent-Length: 0\r\n\r\n");
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_ERROR);
+    CHECK(!strcmp(r->p.error, "response headers too long"));
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\nX Bad: ");
+    made_fill('v', 4200);
+    made_text("\r\nContent-Length: 0\r\n\r\n");
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_ERROR);
+    CHECK(!strcmp(r->p.error, "bad header name"));
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\nX-A: 1\r\n ");
+    made_fill('v', 4200);
+    made_text("\r\nContent-Length: 0\r\n\r\n");
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_ERROR);
+    CHECK(!strcmp(r->p.error, "folded header lines aren't supported"));
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\nX-A: ");
+    made_fill('v', 4200);
+    made_text("\x01\r\nContent-Length: 0\r\n\r\n");        // a control character past the cut
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_ERROR);
+    CHECK(!strcmp(r->p.error, "control character in the response headers"));
+}
+
+// Left-out lines don't let a server send headers for ever: HTTP_HEADERS_READ_MAX in all.
+TEST(resp_headers_read_limit) {
+    const char *end = "Content-Length: 0\r\n\r\n";
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\nX-Big: ");
+    made_fill('v', HTTP_HEADERS_READ_MAX - made_len - 2 - strlen(end));
+    made_text("\r\n");
+    made_text(end);
+    CHECK_EQ(made_len, HTTP_HEADERS_READ_MAX);
+    result_t *r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK_EQ(r->p.left_out, 1);
+
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\nX-Big: ");
+    made_fill('v', HTTP_HEADERS_READ_MAX - made_len - 2 - strlen(end) + 1);
+    made_text("\r\n");
+    made_text(end);
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_ERROR);
+    CHECK(!strcmp(r->p.error, "response headers too long"));
+
+    // Many lines, none of them long.
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\n");
+    while (made_len < HTTP_HEADERS_READ_MAX)
+        made_text("X-Line: 0123456789012345678901234567890123456789\r\n");
+    made_text(end);
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_ERROR);
+    CHECK(!strcmp(r->p.error, "response headers too long"));
+}
+
+// What a 1xx response had left out isn't the final response's.
+TEST(resp_left_out_after_1xx) {
+    made_start();
+    made_text("HTTP/1.1 103 Early Hints\r\nLocation: /");
+    made_fill('h', 5000);
+    made_text("\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    result_t *r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK_EQ(r->p.status, 200);
+    CHECK_EQ(r->p.left_out, 0);
+    CHECK(!r->p.location_left_out);
+    CHECK_EQ(r->body_len, 2);
+}
+
 TEST(resp_limits) {
     // Headers just within, and just over, HTTP_HEADERS_MAX.
     static char big[HTTP_HEADERS_MAX + 256];
@@ -807,10 +1076,34 @@ TEST(resp_limits) {
     CHECK(http_resp_header(&r->p, "x-big", buf, sizeof(buf)) && strlen(buf) == value);
     CHECK(http_resp_header(&r->p, "x-big", buf, 10) == NULL);      // too small for the value
 
+    // One byte more fills the store to the last byte: both still kept.
+    memset(big + strlen(head), 'v', value + 1);
+    strcpy(big + strlen(head) + value + 1, tail);
+    r = run_all(big, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK_EQ(r->p.hdr_len, HTTP_HEADERS_MAX);
+    CHECK_EQ(r->p.left_out, 0);
+    CHECK(header_is(&r->p, "content-length", "0"));
+
+    // One more, and the second line has no room: left out, but acted on (#1146).
     memset(big + strlen(head), 'v', value + 2);
     strcpy(big + strlen(head) + value + 2, tail);
     r = run_all(big, false, false);
-    CHECK_EQ(r->p.state, HTTP_P_ERROR);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK_EQ(r->p.left_out, 1);
+    CHECK(http_resp_has_header(&r->p, "x-big"));
+    CHECK(!http_resp_has_header(&r->p, "content-length"));
+    CHECK(r->p.has_length && r->p.length == 0);
+
+    // A line that is too long for the store by itself, by one byte: left out.
+    value = HTTP_HEADERS_MAX - strlen("x-big:\n") + 1;
+    memset(big + strlen(head), 'v', value);
+    strcpy(big + strlen(head) + value, tail);
+    r = run_all(big, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK_EQ(r->p.left_out, 1);
+    CHECK(!http_resp_has_header(&r->p, "x-big"));
+    CHECK(header_is(&r->p, "content-length", "0"));
 
     // A status line can't run on forever either.
     memset(big, 'H', sizeof(big) - 1);
@@ -901,6 +1194,12 @@ TEST_MAIN(
     RUN(resp_status_lines);
     RUN(resp_framing_refused);
     RUN(resp_cut_short);
+    RUN(resp_long_header_left_out);
+    RUN(resp_long_location);
+    RUN(resp_headers_fill_the_store);
+    RUN(resp_long_header_refused);
+    RUN(resp_headers_read_limit);
+    RUN(resp_left_out_after_1xx);
     RUN(resp_limits);
     RUN(resp_max_body_zero);
     RUN(resp_fuzz);
