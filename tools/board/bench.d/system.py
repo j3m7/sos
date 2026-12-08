@@ -4,7 +4,7 @@
 
 The background health checks' first runs end 120 s after boot (boardio.HEALTH_FIRST_RUN_S), and
 `load` shows the last whole minute: the idle figures are read once the board has been up 200 s,
-so that minute began after them."""
+so that minute began after them, and then once a minute until there are --repeat of them."""
 
 import os
 import re
@@ -57,24 +57,31 @@ def run(b):
         time.sleep(min(left, 30))
         left -= 30
         b.out("uptime")
-    used, largest, _ = mem_figures(b)
-    if used is None:
-        b.fail(["idle.heap"], "no `heap: N in use` line in mem")
-    else:
-        b.add("idle.heap", [used])
-    if largest is None:
-        b.skip(["idle.heap.largest"], "mem names no largest free block")
-    else:
-        b.add("idle.heap.largest", [largest])
-    out = b.out("load")
-    m = re.search(r"^core 0: +(\d+) %", out, re.M)
-    p = re.search(r"^pass: +([\d.]+) ms avg, +([\d.]+) ms max, +(\d+) passes", out, re.M)
-    if not m or not p:
-        b.skip(["idle.load", "idle.pass.avg", "idle.pass.max"], "`load` has no such lines")
-        return
-    b.add("idle.load", [int(m.group(1))])
-    b.add("idle.pass.avg", [float(p.group(1))], extra={"passes": int(p.group(3))})
-    b.add("idle.pass.max", [float(p.group(2))])
+    # A figure a minute, --repeat times: `load` shows the last whole minute.
+    figures = {i: [] for i in IDLE}
+    passes = []
+    for k in range(b.a.repeat):
+        if k:
+            time.sleep(61)
+        used, largest, _ = mem_figures(b)
+        out = b.out("load")
+        m = re.search(r"^core 0: +(\d+) %", out, re.M)
+        p = re.search(r"^pass: +([\d.]+) ms avg, +([\d.]+) ms max, +(\d+) passes", out, re.M)
+        for bid, value in (("idle.heap", used), ("idle.heap.largest", largest),
+                           ("idle.load", int(m.group(1)) if m else None),
+                           ("idle.pass.avg", float(p.group(1)) if p else None),
+                           ("idle.pass.max", float(p.group(2)) if p else None)):
+            if value is not None:
+                figures[bid].append(value)
+        if p:
+            passes.append(int(p.group(3)))
+    for bid, samples in figures.items():
+        if len(samples) == b.a.repeat:
+            b.add(bid, samples, extra={"passes": passes} if bid == "idle.pass.avg" else None)
+        elif bid == "idle.heap":
+            b.fail([bid], "no `heap: N in use` line in mem")
+        else:
+            b.skip([bid], "`mem` or `load` has no such line in this release")
 
 
 def finish(b):

@@ -487,7 +487,8 @@ def document(b, label, started, seconds, groups):
 def verdict(old, new, threshold):
     """(percent change of the figure, word): "better" or "worse" when the change is over
     `threshold` percent and the samples don't overlap, "noise" when it is over the threshold
-    but they do, and "same" otherwise."""
+    but they do, and "same" otherwise. A side with one sample has nothing to say how much the
+    figure moves by itself: the word then ends in "?"."""
     a, c = old["value"], new["value"]
     if a == 0:
         return None, "same" if c == 0 else "n/a"
@@ -499,7 +500,8 @@ def verdict(old, new, threshold):
     if overlap and (len(old["samples"]) > 1 or len(new["samples"]) > 1):
         return pct, "noise"
     good = (c > a) == (new["better"] == "higher")
-    return pct, "better" if good else "worse"
+    unsure = "?" if min(len(old["samples"]), len(new["samples"])) == 1 else ""
+    return pct, ("better" if good else "worse") + unsure
 
 
 def ordered_ids(docs, figures):
@@ -553,10 +555,10 @@ def compare_text(old, new, figures, threshold, markdown):
     rows, counts = compare_rows(old, new, figures, threshold)
     lo, ln = old["label"], new["label"]
     summary = ", ".join(f"{counts[w]} {w}" for w in
-                        ("better", "worse", "noise", "same", "new", "gone", "one-sided")
-                        if counts.get(w)) or "nothing to compare"
+                        ("better", "worse", "better?", "worse?", "noise", "same", "new", "gone",
+                         "one-sided") if counts.get(w)) or "nothing to compare"
     rule = (f"a change counts over {threshold:g} % with samples that don't overlap; `noise`: "
-            "over it, but they overlap")
+            "over it, but they overlap; `?`: a run has one sample of it, so no telling")
     out = []
     if markdown:
         out.append(f"| benchmark | unit | {lo} | {ln} | change | | what |")

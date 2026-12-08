@@ -497,7 +497,7 @@ changes from one to the next, are in [docs/benchmarks/](benchmarks/README.md).
 | Group | What it measures | Card |
 |---|---|---|
 | `boot` | `reboot` to the next SSH prompt; the boot checks' own time | no |
-| `system` | once the board has been up 200 s: heap in use, largest free block, core 0's load, the main loop's pass; at the end of the run, heap and peak stack; the image's size (`--image`) | no |
+| `system` | once the board has been up 200 s, then a minute apart: heap in use, largest free block, core 0's load, the main loop's pass; at the end of the run, heap and peak stack; the image's size (`--image`) | no |
 | `ssh` | key exchange (`ssh-keyscan`), a login, a command's round trip, a keystroke's echo (median, 90th percentile), `cat` to the terminal | `ssh.output` only |
 | `net` | the board answering a ping, an HTTPS request (`http head`), downloads over HTTPS and plain HTTP into a pipe and to a file | to a file only |
 | `lua` | start, an arithmetic loop, strings, `sos.hash`, `print` | no |
@@ -634,10 +634,11 @@ half: about 35 minutes for each run, and the builds, flashes and formats around 
 `compare` prints one row per figure: both values, the change in percent, and a word. `better`
 and `worse` mean the change is over the threshold (5 %, `--threshold`) and the two runs' samples
 don't overlap; `noise` means it is over the threshold but they do overlap (run again, or with a
-higher `--repeat`, before believing it); no word means under the threshold. The percent is the
-figure's own change: for a time, `-20 %` is better; for a rate, `+20 %` is. A figure only the
-newer run has is `new`; one a run left out says which run has it and why the other doesn't. It
-notes runs made on different boards or with different options.
+higher `--repeat`, before believing it); `better?` and `worse?` are a figure a run has one sample
+of (a boot), where nothing says how much it moves by itself; no word means under the
+threshold. The percent is the figure's own change: for a time, `-20 %` is better; for a rate,
+`+20 %` is. A figure only the newer run has is `new`; one a run left out says which run has it
+and why the other doesn't. It notes runs made on different boards or with different options.
 
 `--quick` (one sample, small files, no reboot, idle wait or mail; about a minute) and `--only
 <groups>` are for a look while working on a change, not for a comparison.

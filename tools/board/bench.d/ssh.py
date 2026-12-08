@@ -39,7 +39,7 @@ def run(b):
                 raise benchlib.Failed("ssh-keyscan got no host key", p.stderr.strip()[:200])
             time.sleep(1.0)         # a connection without a login counts against this address
             return dt * 1000
-        b.add("ssh.keyscan", b.repeat(keyscan, max(b.a.repeat, 3)))
+        b.add("ssh.keyscan", b.repeat(keyscan, max(b.a.repeat, 5)))
 
     def login():
         t0 = time.monotonic()
@@ -59,16 +59,21 @@ def run(b):
         "echo_latency", os.path.join(benchlib.HERE, "echo-latency.py"))
     echo = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(echo)
-    try:
-        # A client that spaces keystrokes out on purpose would be measured, not the board.
-        rtts, _ = echo.echo_run(b.target, 40 if b.a.quick else 120,
-                                ["IgnoreUnknown=ObscureKeystrokeTiming",
-                                 "ObscureKeystrokeTiming=no"])
-    except SystemExit:
-        raise benchlib.Failed("echo-latency.py's session got no prompt") from None
-    s = sorted(rtts)
-    b.add("ssh.echo.p50", [s[len(s) // 2]], extra={"n": len(s), "max": round(s[-1], 1)})
-    b.add("ssh.echo.p90", [s[int(len(s) * 0.9)]])
+    p50, p90, worst = [], [], 0.0
+    for _ in range(b.a.repeat):
+        try:
+            # A client that spaces keystrokes out on purpose would be measured, not the board.
+            rtts, _ = echo.echo_run(b.target, 40 if b.a.quick else 100,
+                                    ["IgnoreUnknown=ObscureKeystrokeTiming",
+                                     "ObscureKeystrokeTiming=no"])
+        except SystemExit:
+            raise benchlib.Failed("echo-latency.py's session got no prompt") from None
+        s = sorted(rtts)
+        p50.append(s[len(s) // 2])
+        p90.append(s[int(len(s) * 0.9)])
+        worst = max(worst, s[-1])
+    b.add("ssh.echo.p50", p50, extra={"characters": len(s), "max": round(worst, 1)})
+    b.add("ssh.echo.p90", p90)
 
     if not b.data:
         b.skip(["ssh.output"], "no card")
