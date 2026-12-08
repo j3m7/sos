@@ -145,6 +145,16 @@ bidi characters); `sos.http` gives a script the bytes as they are.
   tar keep the raised reserve, and a mail sync, a mail send and the RAM test (`health full`) keep
   64 KB more on top of their own margin for each connection opening. Free memory that is all there but in pieces can still make a connection fail halfway,
   with "out of memory" for that connection alone.
+- **Long response headers (#1146):** 4 KB of a response's headers are kept. A header line that
+  doesn't fit, by itself or after the ones before it, is read and left out, and the response
+  goes on: sites send lines of 4 KB and more (github.com's `Content-Security-Policy`) that
+  nothing here uses. `http head` says how many were left out, a script sees the count in
+  `headers_left_out`, and `fetch` follows a redirect whatever else came with it. A
+  `Content-Length` or `Transfer-Encoding` line is acted on even when it isn't kept. What
+  still fails the request with "response headers too long": one of those two too long to
+  read whole, a line cut before the end of its name, and more than 32 KB of headers in all.
+  A redirect follows the first `Location` sent: if that one had no room, the request fails
+  with "redirect refused: Location left out (response headers too long)".
 - A response has 30 s to start and then 30 s of silence at most between pieces of its body;
   a body that trickles in at under 4 KB a minute is given up as well, so a server (or whoever
   sits on a plain-http path) can't hold a request with a byte every few seconds. Mail sessions

@@ -838,11 +838,13 @@ static int http_request(lua_State *L, int t, const char *file) {
     lua_toclose(L, -1);
 
     int64_t status = lua_req.result;
-    lua_createtable(L, 0, 7);
+    lua_createtable(L, 0, 8);
     lua_pushinteger(L, (lua_Integer)lua_req.result);
     lua_setfield(L, -2, "status");
     lua_pushstring(L, lua_req.path);
     lua_setfield(L, -2, "reason");
+    lua_pushinteger(L, (lua_Integer)lua_req.arg);
+    lua_setfield(L, -2, "headers_left_out");
     push_headers(L);
     lua_setfield(L, -2, "headers");
 
