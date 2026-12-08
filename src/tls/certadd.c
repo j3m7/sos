@@ -101,7 +101,7 @@ typedef struct {
     bool twin_found;
     char twin_url[CERTCHECK_URL_MAX + 1];
     char twin_cn[CERTCHECK_NAME_MAX + 1];
-    uint8_t twin_sha256[32];
+    uint8_t twin_sha256[WC_SHA256_DIGEST_SIZE];
 } add_job_t;
 
 // The root waiting for 'yes' (one at a time: the last `add`'s). Static, so a question dropped

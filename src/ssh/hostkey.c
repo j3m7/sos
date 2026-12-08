@@ -52,7 +52,7 @@ static bool said_no_owner;
 // use was opened or stored (the sealed record as stored: ciphertext, not key material), so the
 // check can see whether what is stored is still the key being served without opening it. Every
 // path here that rewrites the page records it again or clears it.
-static uint8_t page_digest[32];
+static uint8_t page_digest[WC_SHA256_DIGEST_SIZE];
 static bool have_digest;
 static bool in_use_unsealed;                // the key in use is a plain record, used as it is
 static uint8_t page[HOSTREC_PAGE];          // a record being built
