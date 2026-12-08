@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# Test of tools/root-bundle.sh: which listed roots reach the file, which are skipped and why,
+# the board's limits, the hash it prints, and that the list in the repository reads. The trust
+# store is a scratch directory of certificates made here with openssl, never this computer's.
+# Exits with the number of failed checks.
+#
+# Usage: tools/test/root-bundle-test.sh
+
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+tool=$root/tools/root-bundle.sh
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+failed=0
+
+fail() {
+    echo "FAIL: $1"
+    [[ -z ${2:-} ]] || echo "$2" | sed 's/^/    /'
+    failed=$((failed + 1))
+}
+
+# cert <file> <common name> <openssl req arguments...>: a self-signed certificate in the store.
+store=$tmp/store
+mkdir "$store"
+cert() {
+    local file=$1 cn=$2
+    shift 2
+    openssl req -x509 -nodes -keyout "$tmp/key.pem" -out "$store/$file" -subj "/CN=$cn" "$@" \
+        >/dev/null 2>&1
+}
+fp() { openssl x509 -in "$store/$1" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'; }
+ec=(-newkey ec -pkeyopt ec_paramgen_curve:P-256 -days 3650)
+
+cert a.pem "Test Root A" "${ec[@]}" -addext "basicConstraints=critical,CA:TRUE"
+cert b.pem "Test Root B" -newkey rsa:2048 -days 3650 -addext "basicConstraints=critical,CA:TRUE"
+cert c.pem "Test Root C" -newkey ec -pkeyopt ec_paramgen_curve:P-384 -days 3650 \
+    -addext "basicConstraints=critical,CA:TRUE"
+cert leaf.pem "leaf.example" "${ec[@]}" -addext "basicConstraints=critical,CA:FALSE"
+cert weak.pem "Weak Root" -newkey rsa:1024 -days 3650 -addext "basicConstraints=critical,CA:TRUE"
+cert curve.pem "Other Curve Root" -newkey ec -pkeyopt ec_paramgen_curve:secp256k1 -days 3650 \
+    -addext "basicConstraints=critical,CA:TRUE"
+# -not_after needs OpenSSL 3.4: without it the expired case is left out, and said so.
+cert old.pem "Expired Root" -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
+    -not_before 20200101000000Z -not_after 20210101000000Z \
+    -addext "basicConstraints=critical,CA:TRUE" || rm -f "$store/old.pem"
+for f in a b c leaf weak curve; do
+    [[ -s $store/$f.pem ]] || { echo "root-bundle test: openssl couldn't make $f.pem"; exit 1; }
+done
+ln -s a.pem "$store/0a1b2c3d.0"              # as a system directory names it a second time
+echo "not a certificate" > "$store/README"
+
+# run <list file> [options...]: the tool on the scratch store, into $tmp/out.pem; sets status,
+# out (its standard output) and err.
+run() {
+    local list=$1
+    shift
+    status=0
+    out=$("$tool" -l "$list" -s "$store" -o "$tmp/out.pem" "$@" 2>"$tmp/err") || status=$?
+    err=$(cat "$tmp/err")
+}
+
+# 1. Three good roots: all in the file, in the list's order, each under its name; the hash
+# printed is the file's, in the board's form.
+cat > "$tmp/good.list" <<EOF
+# a comment, then a blank line
+
+$(fp c.pem)  Root C   # the list's name, not the certificate's
+$(fp a.pem | sed 's/../&:/g; s/:$//' | tr '[:upper:]' '[:lower:]')  Root A
+$(fp b.pem)  Root B
+EOF
+rm -f "$tmp/out.pem"
+run "$tmp/good.list"
+want=$(printf '# Root C\n# Root A\n# Root B\n')
+got=$(grep '^#' "$tmp/out.pem" 2>/dev/null)
+hash=$(openssl dgst -sha256 -r "$tmp/out.pem" 2>/dev/null | cut -c1-64 | tr '[:lower:]' '[:upper:]' |
+       sed 's/../&:/g; s/:$//')
+if [[ $status -ne 0 || $got != "$want" || $(grep -c 'BEGIN CERTIFICATE' "$tmp/out.pem") -ne 3 ]]; then
+    fail "three good roots: status $status, comments '$got'" "$out$err"
+elif ! grep -qx "File SHA-256: $hash" <<<"$out"; then
+    fail "three good roots: the hash printed isn't the file's ($hash)" "$out"
+elif ! grep -q '^ 1\. Test Root C: ECDSA 384, CA, valid until 20' <<<"$out" ||
+     ! grep -q '^ 3\. Test Root B: RSA 2048, CA, valid until 20' <<<"$out"; then
+    fail "three good roots: the listing" "$out"
+elif [[ -n $err ]]; then
+    fail "three good roots: nothing was skipped, but it wrote to standard error" "$err"
+fi
+
+# 2. The same roots from one PEM bundle: the same file, byte for byte.
+cat "$store"/a.pem "$store"/b.pem "$store"/c.pem "$store"/leaf.pem > "$tmp/bundle.pem"
+status=0
+out=$("$tool" -l "$tmp/good.list" -s "$tmp/bundle.pem" -o "$tmp/out2.pem" 2>&1) || status=$?
+if [[ $status -ne 0 ]] || ! cmp -s "$tmp/out.pem" "$tmp/out2.pem"; then
+    fail "a PEM bundle as the source: status $status, or a different file" "$out"
+fi
+
+# 3. Roots the board wouldn't take, and one the store doesn't have: each skipped with its
+# reason, the good one still written.
+{
+    echo "$(fp a.pem)  Root A"
+    echo "$(fp leaf.pem)  A server"
+    echo "$(fp weak.pem)  Weak"
+    echo "$(fp curve.pem)  Curve"
+    echo "00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF  Gone"
+    [[ -e $store/old.pem ]] && echo "$(fp old.pem)  Old"
+} > "$tmp/mixed.list"
+run "$tmp/mixed.list"
+reasons=("skipped: A server: it isn't a CA certificate"
+         "skipped: Weak: its key is RSA 1024: the board takes RSA 2048 or more"
+         "skipped: Curve: its key is on secp256k1: the board takes P-256, P-384 and P-521"
+         "skipped: Gone: not in $store")
+if [[ -e $store/old.pem ]]; then
+    reasons+=("skipped: Old: it expired on 2021-01-01")
+else
+    echo "root-bundle test: this openssl has no -not_after: the expired root isn't tested"
+fi
+if [[ $status -ne 0 || $(grep -c 'BEGIN CERTIFICATE' "$tmp/out.pem") -ne 1 ]]; then
+    fail "a list with unusable roots: status $status, or not 1 certificate written" "$out$err"
+fi
+for r in "${reasons[@]}"; do
+    grep -qxF "$r" <<<"$err" || fail "a list with unusable roots: no line '$r'" "$err"
+done
+grep -q "^${#reasons[@]} of $(grep -c . "$tmp/mixed.list") listed root(s) skipped" <<<"$err" ||
+    fail "a list with unusable roots: the count of skipped roots" "$err"
+
+# 4. Nothing usable: status 1, and the file from before is left as it was.
+before=$(openssl dgst -sha256 -r "$tmp/out.pem")
+echo "$(fp leaf.pem)  A server" > "$tmp/none.list"
+run "$tmp/none.list"
+if [[ $status -ne 1 || $(openssl dgst -sha256 -r "$tmp/out.pem") != "$before" ]] ||
+   ! grep -q 'not written' <<<"$err"; then
+    fail "nothing usable: status $status (wanted 1), or the output file changed" "$out$err"
+fi
+
+# 5. More roots than the board takes: status 1, nothing written. 32 is fine.
+: > "$tmp/many.list"
+for i in $(seq 1 33); do
+    cert "m$i.pem" "Many $i" "${ec[@]}"
+    echo "$(fp "m$i.pem")  Many $i" >> "$tmp/many.list"
+done
+rm -f "$tmp/out.pem"
+run "$tmp/many.list"
+if [[ $status -ne 1 || -e $tmp/out.pem ]] || ! grep -q '33 roots, and the board takes at most 32' <<<"$err"; then
+    fail "33 roots: status $status (wanted 1), or a file was written" "$out$err"
+fi
+head -n 32 "$tmp/many.list" > "$tmp/full.list"
+run "$tmp/full.list"
+if [[ $status -ne 0 || $(grep -c 'BEGIN CERTIFICATE' "$tmp/out.pem" 2>/dev/null) -ne 32 ]]; then
+    fail "32 roots: status $status (wanted 0), or not 32 certificates" "$out$err"
+fi
+
+# 6. Malformed lists: status 2 with the line's number.
+bad_list() {
+    local what=$1 want_text=$2
+    run "$tmp/bad.list"
+    if [[ $status -ne 2 ]] || ! grep -q "$want_text" <<<"$err"; then
+        fail "$what: status $status (wanted 2), or no '$want_text'" "$err"
+    fi
+}
+printf '%s  Root A\nABCDEF  Short\n' "$(fp a.pem)" > "$tmp/bad.list"
+bad_list "a short fingerprint" "line 2: expected a 64-digit"
+fp a.pem > "$tmp/bad.list"
+bad_list "a fingerprint without a name" "line 1: expected a 64-digit"
+printf '%s  Root A\n%s  Again\n' "$(fp a.pem)" "$(fp a.pem)" > "$tmp/bad.list"
+bad_list "a root listed twice" "line 2: Root A is listed twice"
+echo "# nothing" > "$tmp/bad.list"
+bad_list "an empty list" "names no roots"
+
+# 7. The repository's list reads, fits the board with room to spare, and leaves out the two
+# roots every board has built in (ISRG Root X1, SSL.com Root Certification Authority ECC:
+# src/tls/tls_roots.c). Against the scratch store none of its roots is found: status 1, not 2.
+status=0
+err=$("$tool" -s "$store" -o "$tmp/out3.pem" 2>&1 >/dev/null) || status=$?
+listed=$(grep -c '^skipped: ' <<<"$err")
+if [[ $status -ne 1 || -e $tmp/out3.pem ]]; then
+    fail "tools/root-bundle.list: status $status (wanted 1: read, nothing found)" "$err"
+elif (( listed < 10 || listed > 28 )); then
+    fail "tools/root-bundle.list: $listed roots (wanted 10 to 28, to leave 'tls roots add' room)"
+fi
+for builtin in 96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6 \
+               3417BB06CC6007DA1B961C920B8AB4CE3FAD820E4AA30B9ACBC4A74EBDCEBC65; do
+    ! grep -qi "^$builtin" "$root/tools/root-bundle.list" ||
+        fail "tools/root-bundle.list: lists a built-in root ($builtin)"
+done
+
+# 8. Bad usage.
+status=0
+"$tool" -l "$tmp/no-such.list" -s "$store" -o "$tmp/out4.pem" >/dev/null 2>&1 || status=$?
+[[ $status -eq 2 ]] || fail "a missing list: status $status (wanted 2)"
+status=0
+"$tool" -l "$tmp/good.list" -s "$tmp/no-such-dir" -o "$tmp/out4.pem" >/dev/null 2>&1 || status=$?
+[[ $status -eq 2 ]] || fail "a missing source: status $status (wanted 2)"
+status=0
+"$tool" -l "$tmp/good.list" -s "$store" extra >/dev/null 2>&1 || status=$?
+[[ $status -eq 2 ]] || fail "an extra argument: status $status (wanted 2)"
+
+if [[ $failed -eq 0 ]]; then
+    echo "root bundle: all checks passed"
+fi
+exit "$failed"
