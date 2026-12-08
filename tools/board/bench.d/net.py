@@ -37,9 +37,10 @@ FIGURES = [
 
 
 class HttpServer:
-    """tools/test/http-test-server.py on a thread, on a port of its own."""
+    """tools/test/http-test-server.py on a thread, on a port of its own, listening only on
+    `bind`: this machine's address on the way to the board."""
 
-    def __init__(self):
+    def __init__(self, bind):
         spec = importlib.util.spec_from_file_location(
             "http_test_server",
             os.path.join(benchlib.ROOT, "tools", "test", "http-test-server.py"))
@@ -52,7 +53,7 @@ class HttpServer:
 
             def note(self, *a):
                 pass
-        self.srv = self.mod.Server(("0.0.0.0", 0), Quiet)
+        self.srv = self.mod.Server((bind, 0), Quiet)
         self.port = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
@@ -128,8 +129,9 @@ def run(b):
         if b.a.http_base:
             base, sha = b.a.http_base.rstrip("/"), None
         else:
-            srv = HttpServer()
-            base = f"http://{my_address(addr)}:{srv.port}"
+            mine = my_address(addr)
+            srv = HttpServer(mine)
+            base = f"http://{mine}:{srv.port}"
             sha = hashlib.sha256(srv.body(size)).hexdigest()
         if benchlib.wc_bytes(b.out(f"fetch {base}/length/64 - | wc", 40)) != 64:
             b.skip(["net.fetch.http.pipe", "net.fetch.http.card"],

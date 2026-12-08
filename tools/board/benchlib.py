@@ -303,20 +303,25 @@ class Bench:
         self.board_label = None     # what the result files call the board (its type)
         self._connect = connect or (lambda: boardio.Ssh(self.host, self.a.user))
         # What names this board or its network, kept out of everything that is written.
-        self._names = {w for w in (board.get("serial"), host, self.target, board.get("name"))
-                       if w}
+        self._names = {}
+        self.keep_out("<board>", board.get("serial"), host, self.target, board.get("name"))
         try:
             where = ssh_address(self.target)
             if where:
-                self._names.add(where[0])
+                self.keep_out("<board>", where[0])
         except (OSError, subprocess.SubprocessError):
             pass
 
+    def keep_out(self, instead, *words):
+        """scrub() writes `instead` for each of `words` from now on. They stay in memory."""
+        self._names.update({w: instead for w in words if w})
+
     def scrub(self, text):
-        """`text` without the board's serial, name, SSH address (as given and as resolved) or
-        any IPv4 address: reasons are kept in the result files, which may be published."""
+        """`text` without the board's serial, name, SSH address (as given and as resolved),
+        what a group asked to keep out (keep_out) or any IPv4 address: reasons are kept in the
+        result files, which may be published."""
         for w in sorted(self._names, key=len, reverse=True):
-            text = re.sub(rf"(?<![\w.-]){re.escape(w)}(?![\w-])", "<board>", text)
+            text = re.sub(rf"(?<![\w.-]){re.escape(w)}(?![\w-])", self._names[w], text)
         return re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", "<address>", text)
 
     # --- sessions ---

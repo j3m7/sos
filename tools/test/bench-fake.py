@@ -289,10 +289,15 @@ def main():
         # What is kept names neither the board nor its network, whatever a reason quoted.
         b.fail(["net.ping"], f"ssh -T {HOST} timed out; {NAME} ({SERIAL}) at 192.168.1.89:22")
         b.skip(["net.fetch.http.pipe"], f"can't reach http://10.0.0.7:8080 from {HOST}")
+        b.keep_out("<mail account>", "imap.example.org", "someone@example.org")
+        b.skip(["mail.check"], "imap.example.org refused someone@example.org")
         doc = benchlib.document(b, "v9.9.9", "2026-12-07 10:00 UTC", 754, ["sftp"])
         kept = json.dumps(doc) + benchlib.report_text(doc, b.figures) + \
             benchlib.compare_text(doc, doc, b.figures, 5, True)
-        for secret in (SERIAL, HOST, NAME, "192.168.1.89", "10.0.0.7", "0123456789ab  ",
+        check(b.skipped["mail.check"] == "<mail account> refused <mail account>",
+              f"keep_out: {b.skipped['mail.check']!r}")
+        for secret in (SERIAL, HOST, NAME, "192.168.1.89", "10.0.0.7", "example.org",
+                       "0123456789ab  ",
                        "2026-12-07 10:00 UTC  f0"):
             check(secret not in kept, f"the result files hold {secret!r}")
         check(doc["board"] == {"name": "Pico 2 W + Adalogger", "card": None},

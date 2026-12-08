@@ -89,6 +89,8 @@ def run(b):
     if not all(cfg.get(k) for k in ("MAIL_TEST_HOST", "MAIL_TEST_USER",
                                     "MAIL_TEST_APP_PASSWORD")):
         raise benchlib.Skip("the test account file lacks a setting")
+    # No reason kept here quotes the board, but should one ever: not the server or the user.
+    b.keep_out("<mail account>", cfg["MAIL_TEST_HOST"], cfg["MAIL_TEST_USER"])
 
     class Quiet(mt.Run):                            # mail-test.py's steps, printing nothing
         def show(self, text):
@@ -143,8 +145,8 @@ def measure(b):
     total, got, kept, exists = 0.0, 0, None, None
     for _ in range(8):
         secs, new, kept, exists = sync(b, 3600)
-        if new == 0 and got:
-            break
+        if new == 0 and got:                        # the sync that found nothing left: its
+            break                                   # time isn't the messages' (msg/s)
         total, got = total + secs, got + new
         if new == 0:
             break
