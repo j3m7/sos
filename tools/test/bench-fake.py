@@ -276,6 +276,20 @@ def main():
         check(sorted(os.listdir(os.path.join(card, "bench"))) == sorted(benchlib.DATA_FILES),
               f"left in /bench: {sorted(os.listdir(os.path.join(card, 'bench')))}")
 
+        # `sd test` is console only, so only its lines are read here: the firmware's words.
+        said = ("test file dated 2026-12-07 17:54 PST\n"
+                "write 4096 KB: 3798 ms (1078 KB/s), slowest 4 KB write 9 ms\n"
+                "read  4096 KB: 4227 ms (968 KB/s), data {}")
+        check(mods["fs"].sd_test_rates(said.format("verified")) == (1078, 968),
+              "sd test's rates aren't read")
+        for wrong, why in ((said.format("MISMATCH"), "sd test: the data read back differs"),
+                           ("sd test: out of memory", "sd test: no write and read lines")):
+            try:
+                mods["fs"].sd_test_rates(wrong)
+                check(False, f"sd test: no failure for {wrong[-20:]!r}")
+            except benchlib.Failed as e:
+                check(e.reason == why, f"sd test: {e.reason!r}, not {why!r}")
+
         # A wrong answer fails the benchmark: a file that isn't the one uploaded.
         with open(shell.p("/bench/rand.bin"), "ab") as f:
             f.write(b"x")
