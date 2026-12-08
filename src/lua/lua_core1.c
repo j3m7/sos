@@ -45,6 +45,7 @@
 #include "lua/lua_stdin.h"
 #include "lua/lua_health.h"
 #include "lua/lua_info.h"
+#include "lua/lua_input.h"
 #include "lua/lua_mem.h"
 #include "lua/lua_sleep.h"
 #include "net/http.h"
@@ -1715,11 +1716,32 @@ static int l_stdin_read(lua_State *L) {
     return 1;
 }
 
+// --- sos.input: a line from the person at the script's shell (#1138) ---------------------------
+
+// lua_input.h's question: core 0 poses it in the shell that started the script and answers when
+// the person does (lua_host.c).
+static int input_ask(const char *prompt, const char **line, size_t *len, const char **why) {
+    lua_req.type = LR_INPUT;
+    memcpy(lua_req.data, prompt, strlen(prompt) + 1);
+    request();
+    if (lua_req.result < 0) {
+        *why = lua_req.error;
+        return -1;
+    }
+    if (lua_req.result == 0)
+        return 0;
+    *line = (const char *)lua_req.data;
+    *len = lua_req.len;
+    return 1;
+}
+
 static int open_sos(lua_State *L) {
     lua_dir_init(L, list_page, list_close);
     luaL_newlib(L, sos_lib);
     lua_stdin_push(L, l_stdin_read);
     lua_setfield(L, -2, "stdin");
+    lua_input_push(L, input_ask);
+    lua_setfield(L, -2, "input");
     lua_lines_push(L, l_read_chunk);
     lua_setfield(L, -2, "lines");
     lua_read_push(L, l_read, range_chunk);     // sos.read: the whole file, or a range (#698)

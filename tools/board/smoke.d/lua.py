@@ -13,7 +13,8 @@ import time
 
 SECTION = "15"
 DIR = "/smoke-lua"
-FILES = ["greet.lua", "g.lua", "n.lua", "tick.lua", "f.txt", "a.lua", "side.lua", "main.lua"]
+FILES = ["greet.lua", "g.lua", "n.lua", "tick.lua", "f.txt", "a.lua", "side.lua", "main.lua",
+         "ask.lua"]
 
 
 def run_expect(cmd, patterns):
@@ -48,6 +49,25 @@ def module_beside():
         ssh.run("echo 'print(require(\"side\").where, arg[0])' > /smoke-lua/main.lua")
         # Started from another directory (the session's), with nothing set by the script.
         return run_expect("lua /smoke-lua/main.lua", [r"^beside\t/smoke-lua/main\.lua$"])(ssh)
+    return check
+
+
+def ask():
+    def check(ssh):
+        ssh.run("echo 'local n = sos.input(\"name? \") print(\"hello\", n)' > /smoke-lua/ask.lua")
+        # The answer is typed while the script waits at its question (#1138).
+        out = ssh.run("lua /smoke-lua/ask.lua", timeout=30, keys="pico\r", keys_after=2.0)
+        if not re.search(r"name\? ", out) or not re.search(r"^hello\tpico$", out, re.M):
+            return False, f"no question or no answer: {out[:200]!r}"
+        # Ctrl-C at the question stops the script, and nothing is left running.
+        ssh.run("lua /smoke-lua/ask.lua", timeout=30, keys="\x03", keys_after=2.0)
+        ps = ssh.run("lua ps")
+        if "ask.lua" in ps:
+            time.sleep(2)
+            ps = ssh.run("lua ps")
+        if "ask.lua" in ps:
+            return False, f"still running after Ctrl-C at the question: {ps[:200]!r}"
+        return True, ""
     return check
 
 
@@ -122,6 +142,9 @@ STEPS = [
               [r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$"])),
     ("stdin lines", stdin_lines()),
     ("stdin no pipe", ("lua -e 'print(sos.stdin.read())'", [r"^nil$"])),
+    ("input", ask()),
+    ("input in a pipe", ("lua -e 'print(sos.input(\"? \"))' | cat",
+                         [r"^nil\tnobody to ask: the script runs in a pipe or a shell script$"])),
     ("prompt refuses a pipe", ("help | lua", [r"the prompt doesn't read a pipe"])),
     ("failed producer", ("fetch https://nosuch.invalid/ - | lua -e 'print(sos.stdin.read())'",
                          [r"^nil\tinput failed$"])),

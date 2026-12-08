@@ -144,6 +144,7 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.wall(msg)` | send `msg` to every shell, with the script's path as the sender; returns how many (0 if nobody is logged in), or `nil` and why: other shells haven't read the last 16 messages yet (try again shortly), not enough free memory for the messages (about 6 KB, taken while chat is in use), or more than 10 a second (the limit `sos.log` shares). Only in images built with CHAT |
 | `sos.stdin.read([n])` | after a `\|` (`<command> \| lua <file>`): up to `n` bytes (1 to 4096, 4096 by default) of what the command before wrote, as soon as there are any; `nil` at the end, and at once when nothing is piped in or the script runs in the background; `nil, "input failed"` when the command before failed or was stopped (#336) |
 | `sos.stdin.lines()` | an iterator over the lines piped in, each without its `"\n"` (a `"\r"` before it is kept); a last line without `"\n"` counts. A failed input raises `input failed` as an error, so a loop never ends as if the data were complete |
+| `sos.input([prompt])` | a line typed by the person at the shell that started the script, without its newline (see [Asking a question](#asking-a-question)): `nil` at Ctrl-D on an empty line; `nil` and why when there is nobody to ask (a background script, a script in a pipe or a shell script, the `lua` prompt). `prompt` is at most 80 bytes, on one line |
 | `sos.random(n)` | `n` random bytes (up to 128 KB, a script's memory) from the chip's random number generator, through wolfCrypt's DRBG on core 0 |
 | `sos.sleep(ms)`, `sos.log(msg [, level])` | wait `ms` milliseconds, any length (0 or less: none; Ctrl-C still works), write a line to the system log: facility `user`, tagged with the script's path (`lua -e` for code given with `-e`, `lua prompt` at the prompt), at `"notice"` unless a level (`"err"`, `"warning"`, `"notice"`, `"info"`, `"debug"`) is given. Shares the background output's limit of 10 lines a second |
 | `sos.every(s, fn)`, `sos.after(s, fn)` | call `fn(id)` every `s` seconds (at least 0.01) / once after `s`; returns the timer's id. Timers run once the script's main code has returned: the script then keeps going until no timers are left, it's stopped, or a callback fails. Not at the prompt |
@@ -173,6 +174,38 @@ only through `sos`. For files that means `sos.read` with an offset and `sos.line
 check bytecode, so a crafted chunk could reach memory outside the script): `load` takes text
 only (a mode other than `"t"` gets `nil` and a message, and so does a binary chunk), and
 `string.dump` isn't there. `dofile` and `loadfile` aren't either: use `load(sos.read(path))`.
+
+## Asking a question
+
+`sos.input([prompt])` shows `prompt` and waits for a line typed in the shell that started the
+script. The line is edited as any shell line is (the cursor keys, Backspace), comes back without
+its newline, and is always a string:
+
+```lua
+-- /scripts/rmlogs.lua
+local name = sos.input("which log? ")
+if not name then return end                  -- Ctrl-D: nothing to do
+local answer = sos.input("remove " .. name .. "? (y/n) ")
+if answer == "y" then print(sos.remove("/var/log/" .. name)) end
+```
+
+- **Ctrl-D** on an empty line returns `nil`, so `while true do local l = sos.input("> ") if not
+  l then break end ... end` is a prompt of the script's own. An empty line returns `""`.
+- **Ctrl-C** at the question stops the script, as it does while the script runs. So does `lua
+  stop` from another shell ("the script was stopped"), and so does the session ending.
+- **Nobody to ask** returns `nil` and why at once, and the script goes on: a background script
+  (`lua -b`, autorun, cron), a script with a pipe on either side (`cat f | lua ask.lua`,
+  `lua ask.lua | grep x`) or run by a shell script (`sh`), and the `lua` prompt, which reads the
+  keyboard itself.
+- **The prompt** is one line of at most 80 bytes; control characters in it (a newline, an
+  escape sequence) show as `.`, since the shell redraws it in place. Print anything longer
+  first: what the script printed before the question is on the screen before it.
+- **Typed ahead:** lines typed (or piped into `ssh -T`) while the script runs wait their turn
+  and answer its questions in order.
+- What is typed at a question never goes into the shell's history, and there is no way to ask
+  without echo: a script can't collect a password unseen.
+- While it waits, `lua ps` says `waiting for an answer`, and nothing else is held up: the
+  script's timers don't run until the answer comes, like during any other call.
 
 ## Modules
 
