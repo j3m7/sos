@@ -151,7 +151,7 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.wifi.scan()` | the Wi-Fi networks around, strongest first: `{ {ssid=, rssi=}, ... }` (a scan takes about half a second; the names a question's Tab offers come from the same scan) |
 | `sos.net.resolve(host)` | the host's IPv4 address as text (a DNS lookup, up to 20 s), or `nil` and why |
 | `sos.ping(host [, count])` | `count` echo requests (4 by default, at most 100), one a second, as `ping` sends them; then `{address=, sent=, received=, errors=, not_sent=, min_ms=, avg_ms=, max_ms=}` (the times only if something answered), or `nil` and why (Wi-Fi down, the lookup failed). The script waits meanwhile; Ctrl-C stops it |
-| `sos.http.get(url [, opts])` | HTTPS GET: `{status=, reason=, headers=, body=, url=, redirects=, headers_ms=, elapsed_ms=, tls=}` (see [HTTPS](#https)) |
+| `sos.http.get(url [, opts])` | HTTPS GET: `{status=, reason=, headers=, headers_left_out=, body=, url=, redirects=, headers_ms=, elapsed_ms=, tls=}` (see [HTTPS](#https)) |
 | `sos.http.post(url, body [, opts])` | HTTPS POST of the string `body` |
 | `sos.http.head(url [, opts])` | HTTPS HEAD: the status and headers |
 | `sos.http.download(url, path [, opts])` | HTTPS GET into a file on the card (see [HTTPS](#https)) |
@@ -240,7 +240,10 @@ else print("saved " .. r.size .. " bytes in " .. r.elapsed_ms .. " ms") end
 ```
 
 The response's `headers` table has lower-case names; a repeated header's values are joined with
-`, `. The body is the server's bytes as they are: a script that prints it prints whatever the
+`, `. It holds the 4 KB of headers the client keeps: a header line that didn't fit (a
+`Content-Security-Policy` of several KB, say) isn't in it, and `headers_left_out` says how
+many weren't: 0 for most responses. With a count above 0, a header missing from the table
+may have been sent all the same, `content-length` included (the body is still read by it). The body is the server's bytes as they are: a script that prints it prints whatever the
 server sent, escape sequences included.
 
 The response also says how long the request took, for scripts that check a server:

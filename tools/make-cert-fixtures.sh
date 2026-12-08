@@ -27,6 +27,10 @@
 #   ku_n.pem         self-signed CA:TRUE whose key usage lacks keyCertSign (#489)
 #   weak_rsa.pem     self-signed CA with an RSA 1024 key: under the 2048-bit minimum (#499)
 #   weak_ecc.pem     self-signed CA with a P-224 key: under the 256-bit minimum (#499)
+#   root_z.pem       self-signed CA with serial number 0, as Go Daddy's and Starfield's G2 roots
+#                    have it, "SOS Test Root Z" (#1145)
+#   leaf_z.pem       "z.example", signed by root Z
+#   zero_z.pem       "zero.example", signed by root Z, with serial number 0 itself
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -93,6 +97,20 @@ subjectAltName = DNS:bank.example
 [ku_n]
 basicConstraints = critical, CA:TRUE
 keyUsage = critical, digitalSignature
+
+[leaf_z]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:z.example
+authorityKeyIdentifier = keyid
+
+[zero_z]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:zero.example
+authorityKeyIdentifier = keyid
 EOF
 
 # signed <name> <subject> <section> <issuer> [x509 options...]: signed by <issuer>.
@@ -153,6 +171,19 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024 -out "$tmp/weak_rsa
 self weak_rsa "/O=SOS Test/CN=SOS Test Weak RSA 1024" root
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-224 -out "$tmp/weak_ecc.key"
 self weak_ecc "/O=SOS Test/CN=SOS Test Weak P-224" root
+
+# Serial number 0 (#1145): RFC 5280 wants a positive one, and some roots in use have it.
+ec root_z
+openssl req -new -x509 -key "$tmp/root_z.key" -subj "/O=SOS Test/CN=SOS Test Root Z" \
+    -set_serial 0 -days 36500 -sha256 -extensions root \
+    -config <(cat /etc/ssl/openssl.cnf "$tmp/ext.cnf") -out "$out/root_z.pem"
+ec leaf_z
+signed leaf_z "/CN=z.example" leaf_z root_z -days 36500
+ec zero_z
+openssl req -new -key "$tmp/zero_z.key" -subj "/CN=zero.example" -out "$tmp/zero_z.csr"
+openssl x509 -req -in "$tmp/zero_z.csr" -CA "$out/root_z.pem" -CAkey "$tmp/root_z.key" \
+    -set_serial 0 -sha256 -extfile "$tmp/ext.cnf" -extensions zero_z -days 36500 \
+    -out "$out/zero_z.pem" 2>/dev/null
 
 for f in "$out"/*.pem; do
     printf '%-24s %s\n' "$(basename "$f")" "$(openssl x509 -in "$f" -noout -subject -nameopt oneline)"

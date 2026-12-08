@@ -23,6 +23,12 @@ DESCRIPTION
     controls, zero-width and other invisible characters; other UTF-8 text
     shows as itself.
 
+    4 KB of a response's headers are kept. A header line that doesn't fit is
+    read and left out, and the response goes on; 'head' then ends with
+    '(<n> more header line(s) left out: too long to keep)'. More than 32 KB
+    of headers, or a Content-Length or Transfer-Encoding line too long to
+    read, fails the request with 'response headers too long'.
+
     Two requests ('http', 'fetch' over https or http, or a Lua script's
     sos.http, from any shells) can run at once; a third is refused until one
     finishes, and one more TLS connection is always kept free for time sync.

@@ -611,6 +611,7 @@ static bool serve_http_request(void) {
     snprintf(lua_req.path, sizeof(lua_req.path), "%s", p->reason);
     memcpy(lua_req.data, p->hdr, p->hdr_len);
     lua_req.len = (uint32_t)p->hdr_len;
+    lua_req.arg = p->left_out;
     lua_req.result = p->status;
     return true;
 }
