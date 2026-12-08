@@ -18,9 +18,12 @@
 // GTS Root R4 issued by GlobalSign Root CA). IMP is a CA named like intermediate 2 with a key of
 // its own, issued by ROOT_OTHER, so nothing trusted verifies it; LEAF_IMP is a leaf for
 // YIELD_HOST that IMP signs, so its only path goes through IMP.
+// Serial number 0 (#1145): ZROOT is a self-signed root with it, as some roots in use have;
+// ZLEAF is a leaf for YIELD_HOST that ZROOT signs, ZLEAF0 another one whose own serial is 0.
 typedef enum {
     Y_ROOT, Y_ROOT_OTHER, Y_INTER1, Y_INTER2, Y_LEAF,
     Y_OLD, Y_CROSS, Y_IMP, Y_LEAF_IMP,
+    Y_ZROOT, Y_ZLEAF, Y_ZLEAF0,
     Y_CERTS
 } yield_cert_t;
 

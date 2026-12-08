@@ -31,11 +31,13 @@ static void add_ext(X509 *x, X509 *issuer, int nid, const char *value) {
 }
 
 // Certificate `which` for keys[which], issued by `issuer` (itself: self-signed); dns: a leaf.
+// The serial numbers count up from 1; the Z certificates say which of them have 0.
 static void make_cert(yield_cert_t which, const char *cn, yield_cert_t issuer, const char *dns) {
     static long serial = 1;
     X509 *x = X509_new();
     X509_set_version(x, 2);
-    ASN1_INTEGER_set(X509_get_serialNumber(x), serial++);
+    ASN1_INTEGER_set(X509_get_serialNumber(x),
+                     which == Y_ZROOT || which == Y_ZLEAF0 ? 0 : serial++);
     X509_gmtime_adj(X509_getm_notBefore(x), -3600);
     X509_gmtime_adj(X509_getm_notAfter(x), 86400);
     X509_set_pubkey(x, keys[which]);
@@ -77,6 +79,9 @@ void yield_chain_make(void) {
     EVP_PKEY_up_ref(keys[Y_ROOT]);
     keys[Y_IMP] = EVP_EC_gen("P-256");
     keys[Y_LEAF_IMP] = EVP_EC_gen("P-256");
+    keys[Y_ZROOT] = EVP_EC_gen("P-256");
+    keys[Y_ZLEAF] = EVP_EC_gen("P-256");
+    keys[Y_ZLEAF0] = EVP_EC_gen("P-256");
     for (int i = 0; i < Y_CERTS; i++)
         if (!keys[i]) {
             fprintf(stderr, "key generation failed\n");
@@ -91,6 +96,9 @@ void yield_chain_make(void) {
     make_cert(Y_CROSS, "SOS Yield Test Root", Y_OLD, NULL);
     make_cert(Y_IMP, "SOS Yield Test Intermediate 2", Y_ROOT_OTHER, NULL);
     make_cert(Y_LEAF_IMP, YIELD_HOST, Y_IMP, YIELD_HOST);
+    make_cert(Y_ZROOT, "SOS Yield Test Root Z", Y_ZROOT, NULL);
+    make_cert(Y_ZLEAF, YIELD_HOST, Y_ZROOT, YIELD_HOST);
+    make_cert(Y_ZLEAF0, YIELD_HOST, Y_ZROOT, YIELD_HOST);
 }
 
 int yield_cert_der(yield_cert_t which, unsigned char *out, int cap) {

@@ -104,6 +104,13 @@ Decisions recorded on 2026-12-01 (#499), answering the external audit's question
   by `tls roots approve` and `tls roots add` with the reason. wolfSSL's defaults were RSA 1024
   and ECC 224. SHA-1 stays compiled: `sha1sum` and Lua's `sos.hash` use it. Public CAs haven't
   issued SHA-1-signed certificates for years, and TLS 1.3 never signs a handshake with it.
+- **Serial number 0 is accepted (#1145):** RFC 5280 has CAs issue positive serial numbers,
+  and wolfSSL refuses a certificate whose serial is 0 unless told otherwise. Roots in use have
+  it (Go Daddy Root Certificate Authority - G2 and Starfield's two G2 roots, among others), so
+  SOS sets `WOLFSSL_ASN_ALLOW_0_SERIAL`: such a root can be approved, added and used, also
+  when a server sends it along with its chain. A serial of 0 below a root passes too, as in
+  OpenSSL. Nothing rests on the serial number here, since revocation, its one use, isn't
+  checked.
 - **No revocation checking (F131):** SOS builds no OCSP, CRL or OCSP stapling, so a revoked
   certificate that still chains to a trusted root is accepted. If a root you trust is
   compromised, take it out of `/var/conf/tls/roots.pem` and approve the file again, or `tls
