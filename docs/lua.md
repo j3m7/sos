@@ -192,16 +192,31 @@ if answer == "y" then print(sos.remove("/var/log/" .. name)) end
 - **Ctrl-D** on an empty line returns `nil`, so `while true do local l = sos.input("> ") if not
   l then break end ... end` is a prompt of the script's own. An empty line returns `""`.
 - **Ctrl-C** at the question stops the script, as it does while the script runs. So does `lua
-  stop` from another shell ("the script was stopped"), and so does the session ending.
+  stop` from another shell ("the script was stopped"): what was typed of an answer goes with
+  the question.
+- **An SSH connection that drops or closes** while the script waits doesn't stop it: the shell
+  is kept detached with its question open, as with any open question. [`attach`](../man/attach.txt)
+  shows the question again, `lua stop` from another shell stops the script, and a detached
+  shell nobody attaches to is ended after 30 minutes, the script with it. Until then no other
+  script can start. Piped input that runs out before the script's questions do
+  (`echo 'lua ask.lua' | ssh -T sos`) ends this way too.
+- **An answer** is at most 256 bytes. A longer one is refused (`answer over 256 bytes; not
+  used`) and the script stops.
 - **Nobody to ask** returns `nil` and why at once, and the script goes on: a background script
   (`lua -b`, autorun, cron), a script with a pipe on either side (`cat f | lua ask.lua`,
   `lua ask.lua | grep x`) or run by a shell script (`sh`), and the `lua` prompt, which reads the
   keyboard itself.
 - **The prompt** is one line of at most 80 bytes; control characters in it (a newline, an
   escape sequence) show as `.`, since the shell redraws it in place. Print anything longer
-  first: what the script printed before the question is on the screen before it.
+  first: what the script printed before the question is on the screen before it. A line the
+  script left unfinished (`io.write("name: ")`) is ended there, so the question's own text
+  belongs in the prompt.
 - **Typed ahead:** lines typed (or piped into `ssh -T`) while the script runs wait their turn
-  and answer its questions in order.
+  and answer its questions in order. The shell keeps 256 bytes of them while the script works
+  between two questions: with more it says `input over 256 bytes while a job ran; some lost`,
+  and the answer that lost a part is refused as one over 256 bytes is, which stops the script.
+  A long list of piped answers suits a script that asks again at once, not one that sleeps or
+  fetches in between.
 - What is typed at a question never goes into the shell's history, and there is no way to ask
   without echo: a script can't collect a password unseen.
 - While it waits, `lua ps` says `waiting for an answer`, and nothing else is held up: the

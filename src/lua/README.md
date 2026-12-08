@@ -208,9 +208,12 @@ entries (`lua_held_is_child()`).
   and at the prompt (`input_nobody()`), from `serve_input()` for a script with a pipe on
   either side or run as a line of a shell script (`shell_output_piped()`).
 - **The question going away:** `lua_host_poll()` watches it with `shell_question_pending()`.
-  Gone unanswered (the session ended, the shell dropped it): the script is stopped. The script
-  stopped from elsewhere (`lua stop`) while it waits: the question is taken back
-  (`shell_question_drop()`) and the shell says so. `lua_host_forget()` and `finish()` clear it
+  Gone unanswered (the shell ended or was set up anew, an answer was refused as too long): the
+  script is stopped. The script stopped from elsewhere (`lua stop`) while it waits: the question
+  is taken back (`shell_question_drop()`, with what was typed of an answer, so it can't become a
+  command line) and the shell says so. An SSH connection that drops doesn't end the shell: one
+  with a question open is detached (`shell_worth_keeping()`), so the script waits for `attach`,
+  `lua stop`, or the release of the detached shell after 30 minutes. `lua_host_forget()` and `finish()` clear it
   too. As a background job of the shell (`lua ask.lua &`) the question is the job's, kept for
   `fg` (docs/design/jobs.md §3.4).
 
