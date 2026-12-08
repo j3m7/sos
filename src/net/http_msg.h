@@ -6,8 +6,9 @@
 //
 // The parser takes the response bytes in whatever pieces they arrive and hands back the body
 // as slices of that input, without copying: plain (Content-Length), chunked, or up to the end
-// of the connection. It stores the headers (lower-case names, trimmed values) for lookup.
-// Everything a server sends is bounded: header size, line length, chunk size.
+// of the connection. It stores the headers (lower-case names, trimmed values) for lookup: those
+// that fit, see HTTP_HEADERS_MAX. Everything a server sends is bounded: the headers kept, the
+// headers read, chunk-size lines, trailers.
 
 #ifndef SOS_HTTP_MSG_H
 #define SOS_HTTP_MSG_H
@@ -18,7 +19,20 @@
 
 #define HTTP_HOST_MAX     63        // as tls_open() takes
 #define HTTP_PATH_MAX     511       // path and query
-#define HTTP_HEADERS_MAX  4096      // response status line and headers, together
+// The response headers kept, together (the status line must fit in it too). A header line that
+// doesn't fit, alone or after the ones before it, is read and left out, and the response goes
+// on (#1146: sites send single lines of 4 KB and more, a Content-Security-Policy say, that no
+// client here uses). http_resp_t.left_out counts them. Never left out unnoticed: a
+// Content-Length or Transfer-Encoding line (the parser acts on them: one that can't be read
+// whole fails the response) and Location (location_left_out, for the client that follows it).
+#define HTTP_HEADERS_MAX  4096
+// Room past the kept headers for the line being read, so that a short line (a Content-Length
+// or Transfer-Encoding line is under 32 bytes unless a server pads it) is read whole even when
+// the store is full. One that still doesn't fit fails the response.
+#define HTTP_LINE_SLACK   64
+// The status line and headers read, kept or not, 1xx responses before the real one included:
+// past this the response fails ("response headers too long").
+#define HTTP_HEADERS_READ_MAX (32 * 1024)
 #define HTTP_REASON_MAX   63
 // The longest URL http_url_parse() can take apart, fragment aside: "https://", the host, a
 // port, the path and query. A redirect's target longer than this is refused.
@@ -128,11 +142,15 @@ typedef struct {
     uint64_t body_received;
     const char *error;
 
-    // Header store: entries "name:value\n" (name lower-case, value trimmed). Also the line
-    // buffer while a line is being read.
-    char hdr[HTTP_HEADERS_MAX];
+    // Header store: entries "name:value\n" (name lower-case, value trimmed), HTTP_HEADERS_MAX
+    // bytes at most. Also the line buffer while a line is being read.
+    char hdr[HTTP_HEADERS_MAX + HTTP_LINE_SLACK];
     size_t hdr_len;                 // stored entries
-    size_t line_len;                // the line being read, at hdr + hdr_len
+    size_t line_len;                // the line being read, at hdr + hdr_len: the bytes kept
+    bool line_over;                 // the line being read is longer than the room: its end is gone
+    unsigned left_out;              // header lines of this response that weren't kept
+    bool location_left_out;         // one of them was the first Location (http_resp_location())
+    size_t hdr_read;                // bytes of status lines and headers so far
     bool line_cr;                   // last byte of the line so far was CR
     unsigned chunk_line;            // length of the chunk-size or trailer line so far
     uint32_t chunk_size;
@@ -173,10 +191,17 @@ const char *http_resp_end(http_resp_t *p, bool plain, http_end_t how);
 bool http_resp_headers_done(const http_resp_t *p);
 
 // The value of header name (case-insensitive), or NULL. With repeated headers, the first.
-// Writes into buf, which must hold the value.
+// Writes into buf, which must hold the value. Only the headers kept: see http_resp_t.left_out.
 const char *http_resp_header(const http_resp_t *p, const char *name, char *buf, size_t size);
 
-// True if the response has header name (case-insensitive), however long its value.
+// True if the response has header name (case-insensitive) among those kept, however long its
+// value.
 bool http_resp_has_header(const http_resp_t *p, const char *name);
+
+// The Location a redirect follows: the first one the response had, written into buf. NULL if
+// there is none to follow, with *why NULL if the response had no Location at all, and else
+// what's wrong: the first one had no room among the headers kept (location_left_out; a later
+// one that was kept doesn't stand in for it), or its value doesn't fit buf.
+const char *http_resp_location(const http_resp_t *p, char *buf, size_t size, const char **why);
 
 #endif
