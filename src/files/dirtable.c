@@ -854,6 +854,16 @@ void dirtable_reclaim(void) {
     dirtable_poll();
 }
 
+void dirtable_pool_pressure(void) {
+    if (dt.env && dt.env->own_pool) atomic_store(&pressure, true);
+}
+
+void dirtable_pool_reclaim(void) {
+    if (!dirtable_ready() || !dt.env->own_pool) return;
+    dirtable_pool_pressure();
+    dirtable_poll();
+}
+
 void dirtable_poll(void) {
     bool pressed = atomic_exchange(&pressure, false);
     if (dt.build || dt.lookup) {            // never inside a FatFs call: keep it for next time

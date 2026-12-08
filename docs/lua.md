@@ -584,6 +584,16 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   takes meanwhile can cost the reserve up to that much. While a TLS connection is opening, the
   reserve is 64 KB more for each such connection (#763), so a script near the memory limit may
   be refused ("not enough memory") for that moment.
+- **PSRAM mode (`lua -p`, Pico Plus 2 W; docs/design/psram.md §6):** `-p` before any form that
+  starts a script puts the script's whole state in the PSRAM pool, under its own limit
+  (`lua-psram`, 128 KB for now; the user's decision is to raise it by experiment). Every block
+  comes from the pool and stays there (no fallback to the heap), growth is judged against the
+  pool's free bytes (it has no reserve) and a refusal makes the directory tables in PSRAM give
+  theirs back. The start check asks the heap for core 1's stack and the 6 KB block, above the
+  reserve as always, and the pool for the 24 KB state. Scripts default to the heap (the user's
+  choice, after phase 0's measurements): PSRAM is slower, and a script chasing pointers there
+  slows core 0 too. Refused without PSRAM, never silently run in the heap. `lua ps` ends with
+  `state in PSRAM` or `state in SRAM`; `/var/lua/autorun.lua` and cron scripts use the heap.
 - **Nesting:** plain Lua recursion is limited only by memory, but nesting through `pcall`,
   callbacks from C (`string.gsub`, `table.sort`), metamethods and coroutines uses core 1's C
   stack and stops at 20 levels with "C stack overflow". `mem` shows how much of core 1's stack

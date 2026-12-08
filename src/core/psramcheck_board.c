@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "core/heaptag.h"
+#include "core/memlimit.h"
 #include "core/memtest.h"
 #include "core/psheap.h"
 #include "core/psramcheck.h"
@@ -120,11 +121,18 @@ static void give_back(march_t *m) {
     m->n = 0;
 }
 
-// Take the next chunk: the largest the pool surely gives, at most PSRAMCHECK_CHUNK, whole steps.
+// Take the next chunk: the largest the pool surely gives, at most PSRAMCHECK_CHUNK, whole steps,
+// and never the last m->r.kept free bytes. A `lua -p` script has no other pool to grow in (2c), so
+// the march leaves it its limit: a running one keeps growing, a new one starts (#1131).
 static bool take(march_t *m) {
     if (m->n == PSRAMCHECK_CHUNKS)
         return false;
+    size_t free_now = heap_pool_free(HEAP_POOL_PSRAM);
+    if (free_now <= m->r.kept)
+        return false;
     size_t want = heap_pool_largest_free(HEAP_POOL_PSRAM);
+    if (want > free_now - m->r.kept)
+        want = free_now - m->r.kept;
     if (want > PSRAMCHECK_CHUNK)
         want = PSRAMCHECK_CHUNK;
     want -= want % PSRAMCHECK_STEP;
@@ -185,6 +193,9 @@ health_step_t psramcheck_march_step(void **state, bool cancel, health_result_t *
         }
         m->r.pool = true;
         m->r.free_before = heap_pool_info(HEAP_POOL_PSRAM).free;
+#if SOS_HAVE_LUA
+        m->r.kept = memlimit_get(MEMLIMIT_LUA_PSRAM);
+#endif
         m->t0 = time_us_64();
         *state = m;
         return HEALTH_MORE;
