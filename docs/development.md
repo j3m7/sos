@@ -485,6 +485,163 @@ SSH steps alone. `--list` shows the steps, the modules' included. `--host`, `--p
 board.
 
 
+## Board benchmark run
+
+`tools/board/bench.py` measures a board so that one release can be compared with the next: it
+times what a person waits for, writes the figures to a JSON file and a markdown page, and
+`bench.py compare` puts two runs side by side. The results kept for each release, and the
+changes from one to the next, are in [docs/benchmarks/](benchmarks/README.md).
+
+`bench.py list` names every figure. The groups:
+
+| Group | What it measures | Card |
+|---|---|---|
+| `boot` | `reboot` to the next SSH prompt; the boot checks' own time | no |
+| `system` | once the board has been up 200 s: heap in use, largest free block, core 0's load, the main loop's pass; at the end of the run, heap and peak stack; the image's size (`--image`) | no |
+| `ssh` | key exchange (`ssh-keyscan`), a login, a command's round trip, a keystroke's echo (median, 90th percentile), `cat` to the terminal | `ssh.output` only |
+| `net` | the board answering a ping, an HTTPS request (`http head`), downloads over HTTPS and plain HTTP into a pipe and to a file | to a file only |
+| `lua` | start, an arithmetic loop, strings, `sos.hash`, `print` | no |
+| `sftp` | upload and download of the big file; 1 KB files up, listed, removed | yes |
+| `fs` | `sd test` (console), `wc` (a plain read), `cp`, `gzip`, `zcat`, an `sh` script writing 100 small files | yes |
+| `hash` | `sha256sum`, `sha1sum`, `sha512sum` of the big file | yes |
+| `pipes` | `cat` and `grep` of the text file into `wc` | yes |
+| `dir` | one directory of 1000 files: `tar xf` into it, `ls`, opening its last files, `du -s`, `tar cf`, `rm -r` | yes |
+| `mail` | an IMAP login (`mail check`), the first `mail sync` of the INBOX, a sync with nothing new, `mail list` | yes |
+
+**How it measures.** Every time is taken on the workstation, from the moment a line is sent to
+the moment its prompt is back: v0.1.0 has no `time <command line>`, and one clock for every
+release is what makes them comparable. So each figure includes the Wi-Fi round trip, which
+`ssh.command` shows (about 10 ms). Each benchmark runs `--repeat` times (3 by default) and its
+figure is the median. The commands are forms every release since v0.1.0 takes (one file per
+`cat`, `wc` and `rm`; no patterns). The test data comes from a fixed seed, so every run uploads
+the same bytes: a 4 MB file of random bytes, 1 MB of text, a tar of 1000 small files (`--size`,
+`--text`, `--files`). Answers are checked as they are timed (hashes, byte and line counts): a
+benchmark whose answer is wrong fails, it isn't timed. A step that passes its time limit is
+stopped with Ctrl-C and recorded as a timeout; nothing is tried a second time.
+
+**What it changes.** `/bench` on the card, made at the start and removed at the end; one
+`reboot` at the start, so that a run begins from the same state whatever ran before; and, with
+the mail group, a mail account entry of its own (`bench`, with its store `/var/mail/bench`),
+added on the console and removed at the end. No settings, no clock, no flash, and nothing on
+the mail server. A shared board's slot must be yours.
+
+**What it writes.** `<out>.json`, the record `compare` reads, and `<out>.md`, the same run as a
+page: the image, the board's type, how long the run and each group took, and every figure with
+its lowest and highest sample. Neither names the board or its network: no serial, address, host
+name or account, and none of the board's output; a reason for a skipped or failed benchmark is
+the script's own words. `--board-label` says what the files call the board (`'Pico 2 W +
+Adalogger'`); by default its type.
+
+**What depends on the place.**
+
+- The HTTPS download is a 3 MB document of this repository at the v0.1.0 tag, from
+  raw.githubusercontent.com: its rate depends on the internet connection too, so compare runs
+  made close together.
+- The plain HTTP download needs a server the board can reach. The script starts one on the
+  workstation and leaves the two figures out when the board can't connect to it, as from a VM
+  behind NAT; `--http-base http://<address>:8080` names a `tools/test/http-test-server.py`
+  running on a machine of the board's network.
+- `sd test` and the mail account need the console: without `SOS_CONSOLE_PASSWORD` they are
+  left out.
+- The mail group uses [the mail board run](#mail-board-run)'s test account, through
+  `mail-test.py`, which reads the account file and types the app password at the console's
+  hidden prompt; `bench.py` never opens that file. The board must trust the mail server's root
+  (`tls roots add <server>:993` on the console, once per card; `mail.*` is left out with that
+  reason otherwise). It keeps the newest `--messages` (250) of the INBOX and only reads the
+  mailbox: `mail check`, `mail sync`, `mail list`, never `read`, `flag`, `move`, `delete` or
+  `send`. The first sync's rate is mostly the mail server's; the listing and the second sync
+  are the board's own work. Mail that arrives between two runs changes what they sync: the
+  result records how many messages each run synced.
+
+**Adding a benchmark.** The benchmarks are modules, one per feature area, in
+`tools/board/bench.d/` (`benchlib.py` says what a module holds: its group, its place in a run,
+whether it needs the card, its figures, and `run(b)`). A PR that adds a feature worth timing
+adds figures to its area's module, or a module for a new area, and nothing else changes: `list`,
+`run`, `compare` and the report take them from the modules. A module whose feature an older
+release lacks says so in `available(b)`: there the figures are left out with that reason, and a
+comparison shows them as `new`. A figure's id is its name for good: results kept in
+docs/benchmarks/ are compared by it, so change what an id measures only by giving it a new id.
+`tools/test/bench-test.sh` runs the card modules against a board that isn't there
+(`tools/test/bench-fake.py`): give a new module's commands their lines there.
+
+### Comparing two releases
+
+Run both on the same board, with the same card, in the same place, one after the other, with
+the same options. The steps below compare v0.1.0 with main on dev-1. Allow two hours and a
+half: about 35 minutes for each run, and the builds, flashes and formats around them.
+
+1. Take the board for the whole comparison, and build both images before the first flash, each
+   from a committed tree (the old release in a worktree at its tag):
+
+   ```sh
+   tools/board/lock.sh take --board dev-1 --who NAME --expect 150m --note "bench v0.1.0 vs main"
+   just new-worktree bench-v0.1.0 v0.1.0
+   (cd ~/sos-wt/bench-v0.1.0 && just build release)
+   just build release
+   ```
+
+   Expect `took dev-1`, and two `build-release/sos.bin`. Stop if a build fails: flash nothing.
+
+2. Flash the old release with this checkout's `tools/flash.sh` (the guard checks the key, the
+   board's type and its `min-image`), and read what runs:
+
+   ```sh
+   SOS_FLASH_SERIAL=<serial> SOS_BOARD_WHO=NAME tools/flash.sh ~/sos-wt/bench-v0.1.0/build-release/sos.bin
+   ssh -T sos        # then type: version
+   ```
+
+   Expect `SOS v0.1.0 (ee1c05e42567)`. Stop if the board doesn't come back on the network: an
+   older release may not read what a newer one saved (the configuration's format is the same
+   from v0.1.0 to this writing).
+
+3. Optional, for figures that don't depend on what the card held before: format it on the
+   console under each release, before that release's run (`sd format`, then `yes`). It erases
+   the card: its logs, manual pages, time zones, mail, and the extra TLS roots, so add the mail
+   server's root again for the mail group. An encrypted format shows the card's data key once:
+   keep it where the board's other secrets are, mode 600, never in a log.
+
+4. Run the benchmarks, always with this checkout's `bench.py`, whatever the board runs:
+
+   ```sh
+   SOS_CONSOLE_PASSWORD=... tools/board/bench.py run --who NAME --board dev-1 \
+       --label v0.1.0 --board-label 'Pico 2 W + Adalogger' \
+       --image ~/sos-wt/bench-v0.1.0/build-release/sos.bin --out docs/benchmarks/v0.1.0-pico2w
+   ```
+
+   It prints each figure as it is measured and ends with `N figures, N skipped, 0 failed, in N
+   min; written: docs/benchmarks/v0.1.0-pico2w.json and docs/benchmarks/v0.1.0-pico2w.md`.
+   Stop and look if a benchmark FAILED: its line says why, and a figure missing on one side
+   isn't compared.
+
+5. Flash the new release, read `version`, format the card again if you did in step 3, and run
+   the same line with its own label, image and files:
+
+   ```sh
+   SOS_FLASH_SERIAL=<serial> SOS_BOARD_WHO=NAME tools/flash.sh build-release/sos.bin
+   SOS_CONSOLE_PASSWORD=... tools/board/bench.py run --who NAME --board dev-1 \
+       --label main --board-label 'Pico 2 W + Adalogger' \
+       --image build-release/sos.bin --out docs/benchmarks/<describe>-pico2w
+   ```
+
+6. Compare, then hand the board back as usual (manual pages and time zones installed again
+   after a format, smoke run, release):
+
+   ```sh
+   tools/board/bench.py compare docs/benchmarks/v0.1.0-pico2w.json docs/benchmarks/<describe>-pico2w.json
+   tools/board/bench.py compare --markdown ...       # the table for docs/benchmarks/README.md
+   ```
+
+`compare` prints one row per figure: both values, the change in percent, and a word. `better`
+and `worse` mean the change is over the threshold (5 %, `--threshold`) and the two runs' samples
+don't overlap; `noise` means it is over the threshold but they do overlap (run again, or with a
+higher `--repeat`, before believing it); no word means under the threshold. The percent is the
+figure's own change: for a time, `-20 %` is better; for a rate, `+20 %` is. A figure only the
+newer run has is `new`; one a run left out says which run has it and why the other doesn't. It
+notes runs made on different boards or with different options.
+
+`--quick` (one sample, small files, no reboot, idle wait or mail; about a minute) and `--only
+<groups>` are for a look while working on a change, not for a comparison.
+
 ## Mail board run
 
 `tools/board/mail-test.py` runs `mail` on a board with a dedicated test account. It adds the
