@@ -571,7 +571,9 @@ TEST(root_error_text) {
     CHECK(!strcmp(tls_root_error(ASN_BEFORE_DATE_E), "not valid yet"));
     CHECK(!strcmp(tls_root_error(NOT_CA_ERROR), "not a CA certificate"));
     CHECK(!strcmp(tls_root_error(MEMORY_E), "out of memory"));
-    CHECK(!strcmp(tls_root_error(ASN_PARSE_E), "unsupported key type or size?"));
+    CHECK(!strcmp(tls_root_error(ASN_PARSE_E), "can't be parsed as a certificate"));
+    CHECK(!strcmp(tls_root_error(BUFFER_E), "can't be parsed as a certificate"));
+    CHECK(!strcmp(tls_root_error(-1), "unsupported key type or size?"));
 }
 
 // #499 (F132): roots with keys under the minimums (RSA 2048, ECC 256 bits) are refused by
@@ -594,6 +596,41 @@ TEST(weak_keys_refused) {
     for (unsigned i = 0; i < tls_root_count; i++)
         CHECK_EQ(tls_load_root(ctx, tls_roots[i].der, tls_roots[i].len), WOLFSSL_SUCCESS);
     wolfSSL_CTX_free(ctx);
+}
+
+// #1145: a root with serial number 0 (Go Daddy's and Starfield's G2 roots, among Mozilla's) is
+// a root like any other: described, self-signed, loaded, and what it issued verifies. A
+// serial of 0 below a root is taken too (WOLFSSL_ASN_ALLOW_0_SERIAL, config/user_settings.h).
+TEST(serial_zero) {
+    cert_t root_z = load("root_z"), leaf_z = load("leaf_z"), zero_z = load("zero_z");
+    certcheck_info_t ci;
+    const char *why = "unset";
+    CHECK(certcheck_info(root_z.der, root_z.len, &ci, &why));
+    CHECK(!strcmp(ci.subject_cn, "SOS Test Root Z"));
+    CHECK(ci.ca && ci.self_issued && ci.self_signed);
+    CHECK(tls_root_is_ca(root_z.der, root_z.len));
+    CHECK(link(&root_z, &root_z, &why));
+    CHECK(link(&root_z, &leaf_z, &why));
+    CHECK(link(&root_z, &zero_z, &why));
+    CHECK(!link(&root_a, &leaf_z, &why));                // and only what it issued
+
+    WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+    CHECK(ctx != NULL);
+    CHECK(verify_in(ctx, &leaf_z) != WOLFSSL_SUCCESS);   // not before the root is trusted
+    CHECK_EQ(tls_load_root(ctx, root_z.der, root_z.len), WOLFSSL_SUCCESS);
+    CHECK_EQ(verify_in(ctx, &leaf_z), WOLFSSL_SUCCESS);
+    CHECK_EQ(verify_in(ctx, &zero_z), WOLFSSL_SUCCESS);
+    cert_t bad = tampered(&zero_z);
+    CHECK(verify_in(ctx, &bad) != WOLFSSL_SUCCESS);
+    wolfSSL_CTX_free(ctx);
+
+    // As the one root of a connection (`tls roots add`'s second connection).
+    WOLFSSL_CTX *with = new_ctx(&root_z);
+    CHECK(with != NULL);
+    if (with) {
+        CHECK_EQ(verify_in(with, &leaf_z), WOLFSSL_SUCCESS);
+        wolfSSL_CTX_free(with);
+    }
 }
 
 // #534 (F136): appending to a DER file of two roots, with the buffer certchain_append_cap()
@@ -677,6 +714,7 @@ int main(void) {
     RUN(builtin_roots_expired_load_relaxed);
     RUN(root_error_text);
     RUN(weak_keys_refused);
+    RUN(serial_zero);
     RUN(append_to_der_with_the_computed_cap);
     RUN(cert_dates);
     wolfSSL_Cleanup();
