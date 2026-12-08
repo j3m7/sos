@@ -39,6 +39,8 @@
 _Static_assert(HOSTREC_PAGE == FLASH_PAGE_SIZE, "the record is one flash page");
 _Static_assert(HOSTREC_KEY_LEN == KEYPROV_KEY_LEN && HOSTREC_KEY_LEN == SEAL_KEY_LEN,
                "the base key, the owner key and the seal key are the same size");
+_Static_assert(HOSTREC_OWNER_LEN == CONFIG_OWNER_SECRET_LEN,
+               "the owner key is derived from the whole owner secret");
 
 static uint8_t base[HOSTREC_KEY_LEN];       // from the root secret; zero if there is none
 static bool have_base;

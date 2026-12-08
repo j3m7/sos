@@ -44,6 +44,7 @@
 #define SDCRYPT_BACKUP      4096u       // sector of the header's backup copy
 #define SDCRYPT_KEY_LEN     32          // data key: XTS-AES-128 (two 128-bit keys)
 #define SDCRYPT_DEVKEY_LEN  32          // the board's card key: AES-256-GCM
+#define SDCRYPT_OWNER_LEN   32          // the owner secret (cardkey.c checks it: settings)
 #define SDCRYPT_ID_LEN      16
 #define SDCRYPT_NONCE_LEN   12
 
@@ -107,7 +108,7 @@ bool sdcrypt_decrypt(sdcrypt_t *c, uint8_t *buf, uint32_t lsector, uint32_t coun
 // The card key: HMAC-SHA256(key = base, message = owner). SDCRYPT_OK, else SDCRYPT_NO_MEMORY or
 // SDCRYPT_FAILED (out zeroed).
 int sdcrypt_wrap_key(uint8_t out[SDCRYPT_DEVKEY_LEN], const uint8_t base[SDCRYPT_DEVKEY_LEN],
-                     const uint8_t owner[32]);
+                     const uint8_t owner[SDCRYPT_OWNER_LEN]);
 
 // Clear memory that held a key (not optimized away).
 void sdcrypt_wipe(void *p, unsigned len);

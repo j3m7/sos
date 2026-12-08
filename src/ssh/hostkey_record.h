@@ -78,8 +78,9 @@ bool hostrec_seal(uint8_t page[HOSTREC_PAGE], const sealer_t *sealer, const uint
 // The key version 3 is sealed under, from the base key and the owner secret. False (out
 // zeroed) on failure. The caller wipes `out`.
 #define HOSTREC_KEY_LEN 32
+#define HOSTREC_OWNER_LEN 32    // the owner secret; hostkey.c checks it against the settings
 bool hostrec_owner_key(uint8_t out[HOSTREC_KEY_LEN], const uint8_t base[HOSTREC_KEY_LEN],
-                       const uint8_t owner[32]);
+                       const uint8_t owner[HOSTREC_OWNER_LEN]);
 
 // What to do about the host key, given what is stored and what the board has. The decision is
 // here, apart from the flash and the key generation, so that it can be tested.
