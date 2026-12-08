@@ -133,7 +133,7 @@ What moved, and what explains it:
 - **Lua's string building is 43 % slower** (`lua.string` 1,260 to 1,798 ms), with the loop and
   the hash unchanged. Nothing explains it yet. It repeats: 1,157 and 1,260 ms in two v0.1.0
   runs, 1,798 and 1,797 ms in two runs of main, and the same direction on a board without a
-  card. A finding, to be filed as an issue.
+  card. A finding: #1142.
 - **The idle heap is 4,364 bytes larger** (63,136 to 67,500, the same in every sample), the
   idle load reads 5 %, not 4 % (a whole-number figure, steady in each run), and the image is
   60,760 bytes larger (+3.5 %). The largest free block is unchanged.
