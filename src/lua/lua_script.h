@@ -31,4 +31,11 @@ int lua_script_args(lua_State *L, const char *path, const char *args, size_t len
 // package.path isn't a string. Allocates: call it under lua_pcall.
 void lua_script_path(lua_State *L, const char *path);
 
+// Run the script whose chunk is on top of the stack, loaded from `path`: lua_script_path(), then
+// lua_script_args(), then the chunk with the words as its `...` and no results, under lua_pcall
+// with the message handler at stack index `msgh` (0: none). Returns lua_pcall's status: LUA_OK
+// with the chunk and the words gone, else the error on top (the chunk never ran when giving it
+// its words failed).
+int lua_script_call(lua_State *L, const char *path, const char *args, size_t len, int msgh);
+
 #endif

@@ -216,7 +216,8 @@ directory and dots in the name become directories (`require "net.util"` tries
 of those: `lua /apps/plot/main.lua` searches `/apps/plot/?.lua;/apps/plot/?/init.lua` first,
 wherever it is started from, so a program's modules can live beside it, and its own module wins
 over one of the same name in `/var/lua/lib`. (A directory with a `?` or a `;` in its name isn't
-added: a template can't name it.) `lua -e` and the prompt have the default alone. A script may
+added: a template can't name it. A template that gives a path over 255 bytes counts as no
+file there, and the search goes on.) `lua -e` and the prompt have the default alone. A script may
 change `package.path` before calling `require`.
 Modules are loaded once per script (`package.loaded`), and `package.preload` works as usual.
 Only Lua source is accepted: no precompiled chunks and no C modules.
