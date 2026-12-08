@@ -72,14 +72,15 @@ except:
   prints `0.33333333333333331` (Lua 5.4 wrote 14 digits: `0.3` and `0.33333333333333`). For
   output a person reads, say how many: `string.format("%.3f", x)`. `sos.json.encode` writes the
   same text.
-- **`error(nil)`** arrives as the message `<no error object>`, not as `nil`.
+- **`error(nil)`** reaches `pcall` as the message `<no error object>`, not as `nil`.
 - **`collectgarbage`'s tuning** is `collectgarbage("param", name [, value])`; `"setpause"` and
   `"setstepmul"` are gone.
 
 New in 5.5:
 
 - **An array of numbers takes 9 bytes an item** (16 in Lua 5.4), so about 40 KB of a script's
-  memory holds a 64 by 64 matrix as rows.
+  memory holds a 64 by 64 matrix as rows, and the largest square one that fits the 128 KB limit
+  is 104 by 104 (64 by 64 before).
 - **`table.create(n [, m])`** makes a table with room for `n` array items (and `m` other keys) in
   one allocation. A table filled by appending grows by doubling, and each doubling is counted at
   its whole new size (see [Limits and internals](#limits-and-internals)); one made with
@@ -510,7 +511,7 @@ tables nested more than 32 deep (which includes a table that contains itself) ra
 Decoded values live in the script's 128 KB, and Lua tables are larger than their text: about
 180 bytes for a small object (`{"id": 1, "name": "item1", "ok": true}`), so a script can hold
 the decoded form of roughly 20 KB of JSON. Speed, measured on the board: 150 such objects (5.5 KB)
-encode in 19 ms and decode in 21 ms.
+encode in 21 ms and decode in 23 ms.
 
 ```lua
 local r = sos.http.get("https://api.example/status")
@@ -626,7 +627,8 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   callbacks from C (`string.gsub`, `table.sort`), metamethods and coroutines uses core 1's C
   stack and stops at 20 levels with "C stack overflow". `mem` shows how much of core 1's stack
   the last script used.
-- **Speed** (debug build): `fib(25)` takes 1.4 s; a million-iteration floating-point loop 2.6 s.
+- **Speed** (release build, Pico 2 W): `fib(25)` takes 1.3 s; a million-iteration
+  floating-point loop 2.7 s.
 - **Numerals:** text is converted to a float only up to 200 characters, spaces around it
   included (Lua's own limit for its second try at a numeral). `tonumber` of longer text is
   `nil`, arithmetic on it is an error, and a longer numeral in code is "malformed number".
