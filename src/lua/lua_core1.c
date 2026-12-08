@@ -34,6 +34,7 @@
 #include "lua/lua_guard.h"
 #include "lua/lua_repl.h"
 #include "lua/lua_sandbox.h"
+#include "lua/lua_script.h"
 #include "lua/lua_codec.h"
 #include "lua/lua_core1.h"
 #include "lua/lua_date.h"
@@ -1824,6 +1825,14 @@ static int l_load_script(lua_State *L) {
     return 1;
 }
 
+// What a script started from a file is given, under lua_pcall (run_script): its directory first
+// on package.path (#1141), the global `arg`, and the words after its name as results, which
+// become the chunk's `...` (#1135).
+static int l_script_env(lua_State *L) {
+    lua_script_path(L, lua_job.path);
+    return lua_script_args(L, lua_job.path, lua_job.args, lua_job.args_len);
+}
+
 // --- core 1's stack ----------------------------------------------------------------------------
 
 #define STACK_PATTERN 0x5a5aa5a5u
@@ -1917,8 +1926,15 @@ static void run_script(lua_State *L, void *status) {
     }
     lua_pushcfunction(L, l_load_script);
     *r = lua_pcall(L, 0, 1, 0);
+    int nargs = 0;
+    if (*r == LUA_OK && !lua_job.code) {            // a file: stack index 2 is its chunk
+        lua_pushcfunction(L, l_script_env);
+        *r = lua_pcall(L, 0, LUA_MULTRET, 0);
+        if (*r == LUA_OK)
+            nargs = lua_gettop(L) - 2;
+    }
     if (*r == LUA_OK)
-        *r = lua_pcall(L, 0, 0, 1);
+        *r = lua_pcall(L, nargs, 0, 1);
     if (*r == LUA_OK)
         *r = timers_run(L);
 }

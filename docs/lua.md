@@ -8,6 +8,7 @@ idle board doesn't pay for it (#657). Scripts live on the SD card:
 ```sh
 lua -e 'print(1 + 1)'            # a one-liner
 lua /scripts/report.lua          # a file (relative paths start at the working directory)
+lua report.lua /var/log/a.csv 10 # a file and two arguments for it
 lua                              # an interactive prompt
 ```
 
@@ -15,6 +16,24 @@ Quote the code after `-e` with `'...'`: the shell splits a line into words and t
 `|` and `>` for itself (QUOTING in `man intro`), so `lua -e print("hi")` would lose its quotes
 and `lua -e print(2 > 1)` would write a file named `1)`. `lua -e 'print("hi")'` passes the
 code as typed.
+
+The words after a script's file name are the script's arguments. It gets them as Lua gives them
+anywhere: as the script's `...`, and in the global table `arg`, where `arg[1]`, `arg[2]`, ... are
+the words and `arg[0]` is the script itself, as an absolute path:
+
+```lua
+-- report.lua, started as: lua report.lua /var/log/a.csv 10
+local file, n = ...                      -- or arg[1], arg[2]
+n = tonumber(n) or 5                     -- always strings: a number is the script's to make
+print(arg[0], #arg)                      -- /scripts/report.lua  2
+```
+
+A quoted word arrives whole (`lua report.lua 'my file.csv'` gives one argument), and a pattern
+arrives as typed, not as the names it matches (`lua count.lua *.csv` gives `*.csv`; `sos.dir`
+lists a directory). `lua -b <file>` takes arguments too, and `lua ps` shows them, up to 60
+characters. A script started without any has an `arg` with only `arg[0]`: so do
+`/var/lua/autorun.lua` and cron's scripts, which can't be given any. `lua -e` and the prompt
+have no `arg`.
 
 At the prompt (`>`), each line runs as you enter it, in one Lua state for the whole session, so
 variables and loaded modules stay. An expression's value is printed (`> 2^10` prints `1024.0`),
@@ -160,7 +179,12 @@ only (a mode other than `"t"` gets `nil` and a message, and so does a binary chu
 `require "name"` loads a Lua module from the card, searching `package.path`. The
 default is `/var/lua/lib/?.lua;/var/lua/lib/?/init.lua;./?.lua;./?/init.lua`, where `./` is the working
 directory and dots in the name become directories (`require "net.util"` tries
-`/var/lua/lib/net/util.lua`, ...). A script may change `package.path` before calling `require`.
+`/var/lua/lib/net/util.lua`, ...). A script started from a file has its own directory in front
+of those: `lua /apps/plot/main.lua` searches `/apps/plot/?.lua;/apps/plot/?/init.lua` first,
+wherever it is started from, so a program's modules can live beside it, and its own module wins
+over one of the same name in `/var/lua/lib`. (A directory with a `?` or a `;` in its name isn't
+added: a template can't name it.) `lua -e` and the prompt have the default alone. A script may
+change `package.path` before calling `require`.
 Modules are loaded once per script (`package.loaded`), and `package.preload` works as usual.
 Only Lua source is accepted: no precompiled chunks and no C modules.
 

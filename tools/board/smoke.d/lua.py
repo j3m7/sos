@@ -3,7 +3,8 @@
 #
 # smoke.py module: Lua, docs/feature-review.md section 15. Over SSH, in /smoke-lua. What it
 # doesn't do: the interactive prompt's Tab completion, sos.http against the 90 KB front page,
-# and autorun.lua. require() is tried with package.path set to /smoke-lua, so /lib is left alone;
+# and autorun.lua. require() is tried with package.path set to /smoke-lua, so /lib is left alone,
+# and then for a module beside the script, with package.path as it comes (#1141);
 # the background-script steps skip themselves when a script already runs (an autorun, say),
 # so that `lua stop` never stops someone else's.
 
@@ -12,7 +13,7 @@ import time
 
 SECTION = "15"
 DIR = "/smoke-lua"
-FILES = ["greet.lua", "g.lua", "n.lua", "tick.lua", "f.txt"]
+FILES = ["greet.lua", "g.lua", "n.lua", "tick.lua", "f.txt", "a.lua", "side.lua", "main.lua"]
 
 
 def run_expect(cmd, patterns):
@@ -30,6 +31,23 @@ def module():
         ssh.run("echo 'package.path = \"/smoke-lua/?.lua;\" .. package.path "
                 "print(require(\"greet\").hello(\"pico\"))' > /smoke-lua/g.lua")
         return run_expect("lua /smoke-lua/g.lua", [r"^hello, pico$"])(ssh)
+    return check
+
+
+def arguments():
+    def check(ssh):
+        ssh.run("echo 'print(arg[0], #arg, ...)' > /smoke-lua/a.lua")
+        return run_expect("lua /smoke-lua/a.lua one 'two words' 3",
+                          [r"^/smoke-lua/a\.lua\t3\tone\ttwo words\t3$"])(ssh)
+    return check
+
+
+def module_beside():
+    def check(ssh):
+        ssh.run("echo 'return { where = \"beside\" }' > /smoke-lua/side.lua")
+        ssh.run("echo 'print(require(\"side\").where, arg[0])' > /smoke-lua/main.lua")
+        # Started from another directory (the session's), with nothing set by the script.
+        return run_expect("lua /smoke-lua/main.lua", [r"^beside\t/smoke-lua/main\.lua$"])(ssh)
     return check
 
 
@@ -90,6 +108,8 @@ STEPS = [
     ("json", ("lua -e 'print(sos.json.encode({a=1, b={true, false}}))'",
               [r'"a":1', r'"b":\[true,false\]'])),
     ("require", module()),
+    ("arguments", arguments()),
+    ("require beside the script", module_beside()),
     ("http no redirect", ("lua -e 'local r = sos.http.get(\"https://letsencrypt.org/docs\") "
                           "print(r.status, r.redirects)'", [r"^301\t0$"])),
     ("http redirects", ("lua -e 'local r = sos.http.get(\"https://letsencrypt.org/docs\", "

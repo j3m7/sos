@@ -37,11 +37,17 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
 - **`require`:** the standard package library, with `package.searchers` replaced by
   `{preload, sd}`. The sd searcher tries each `package.path` template (default
   `/var/lua/lib/?.lua;/var/lua/lib/?/init.lua;./?.lua;./?/init.lua`, set in `lua_port.h` from
-  `core/cardpaths.h`) by reading the file
+  `core/cardpaths.h`; for a script started from a file, `lua_script.c` puts
+  `<its directory>/?.lua;<its directory>/?/init.lua` in front, #1141) by reading the file
   through core 0, like `sos.read`. Only "no such file" (`LUA_REQ_NOT_FOUND`) moves on to the next
   template; any other failure, such as no SD card, is raised. `package.searchpath` is replaced to
   search the card too. Chunks load as text only, and there are no C modules (`package.loadlib`
   is removed, `cpath` is empty). Each nested `require` is one C nesting level.
+- **Arguments (#1135):** core 0 packs the words after `lua <file>` into one heap block
+  (`lua_job.args`, each word with its NUL; freed when the script ends) and core 1 unpacks them
+  before the script's first line into the global `arg` and the main chunk's `...`
+  (`lua_script.c`, pure Lua C API, `tests/test_lua_script.c`). They are bounded by the shell's
+  line, 256 bytes. `lua -e`, the prompt, autorun and cron's scripts pass none.
 - **Stopping:** a hook runs every 1000 instructions and checks the cancel flag. A request
   always gets an answer, so waiting for one never hangs.
   - **`pcall` can't keep a script going.** Once the flag is set, `interrupt()` makes the hook

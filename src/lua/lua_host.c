@@ -44,6 +44,7 @@
 #include "lua/lua_health.h"
 #include "lua/lua_mem.h"
 #include "lua/lua_net.h"
+#include "lua/lua_script.h"
 #include "net/http.h"
 #include "shell/words.h"
 #include "time/timeconv.h"
@@ -57,6 +58,7 @@ lua_out_t lua_out;
 
 static shell_t *owner;                  // shell that started the script; NULL once it's gone
 static char *owner_code;                // `lua -e` source, freed when the script ends
+static char *owner_args;                // the words after a script's name (lua_job.args), likewise
 static bool background;                 // started with `lua -b` or at boot: output to the log
 static bool stdin_piped;                // a pipe comes into the script (`<command> | lua f`):
                                         // sos.stdin reads it from lua_step(); else it's empty
@@ -826,6 +828,10 @@ static void finish(void) {
     heap_release(HEAP_LUA, owner_code);
     owner_code = NULL;
     lua_job.code = NULL;
+    heap_release(HEAP_LUA, owner_args);
+    owner_args = NULL;
+    lua_job.args = NULL;
+    lua_job.args_len = 0;
     free_buffers();                     // core 1 is done with them: the job is LJ_DONE
     if (repl_hist && owner)             // (every path ends the question first: a guard), here
         shell_question_drop(owner, repl_answer);    // or in a stopped background job
@@ -1204,10 +1210,12 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
 
 // Start a script on core 1: code (`lua -e`), a file, or the prompt (both NULL). Returns NULL, or
 // why it couldn't start.
+// nargs, args: the words after a file's name, for the script (#1135); copied here.
 // tag: the log lines' tag in place of the path's (cron's "cron 3"), set before core 1 starts.
 // psram: the script's state in the PSRAM pool under its own limit (`lua -p`, psram.md §6).
-static const char *start_job(shell_t *sh, const char *code, const char *path, const char *cwd,
-                             bool bg, const char *tag, bool psram) {
+static const char *start_job(shell_t *sh, const char *code, const char *path, int nargs,
+                             char *const *args, const char *cwd, bool bg, const char *tag,
+                             bool psram) {
     if (lua_job.state != LJ_IDLE)
         return "a script is already running (one at a time; see 'lua ps')";
     // Room for core 1's stack (if parked), the block and a state, above the reserve (#710); a
@@ -1241,6 +1249,17 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
         snprintf(job_desc, sizeof(job_desc), "lua -e %s", code);
         snprintf(job_tag, sizeof(job_tag), "lua -e");
     } else if (path) {
+        size_t args_len = lua_script_pack(NULL, nargs, args);
+        if (args_len) {
+            owner_args = heap_alloc(HEAP_LUA, args_len);
+            if (!owner_args) {
+                free_buffers();
+                return "out of memory";
+            }
+            lua_script_pack(owner_args, nargs, args);
+            lua_job.args = owner_args;
+            lua_job.args_len = args_len;
+        }
         snprintf(lua_job.path, sizeof(lua_job.path), "%s", path);
         snprintf(job_desc, sizeof(job_desc), "%s", path);
         snprintf(job_tag, sizeof(job_tag), "%s", tag ? tag : path);
@@ -1323,7 +1342,7 @@ static void autorun_check(void) {
                 "lua: %s not started: the last reset was a %s", AUTORUN_PATH, why);
         return;
     }
-    const char *err = start_job(NULL, NULL, AUTORUN_PATH, "/", true, NULL, false);
+    const char *err = start_job(NULL, NULL, AUTORUN_PATH, 0, NULL, "/", true, NULL, false);
     if (err)
         log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH, err);
     else
@@ -1342,7 +1361,7 @@ const char *lua_host_cwd(const shell_t **sh) {
 }
 
 const char *lua_host_start_bg(const char *path, const char *tag, uint32_t *handle) {
-    const char *err = start_job(NULL, NULL, path, "/", true, tag, false);
+    const char *err = start_job(NULL, NULL, path, 0, NULL, "/", true, tag, false);
     if (err)
         return err;
     *handle = job_gen;
@@ -1388,6 +1407,8 @@ void lua_host_forget(shell_t *sh) {
     }
 }
 
+#define PS_ARGS_MAX 60                  // `lua ps` shows this much of a script's arguments
+
 static void lua_ps(shell_t *sh) {
     if (lua_job.state == LJ_IDLE) {
         shell_printf(sh, "no script running\n");
@@ -1395,7 +1416,17 @@ static void lua_ps(shell_t *sh) {
     }
     unsigned s = (unsigned)((time_us_64() - job_start_us) / 1000000);
     const char *where = background ? "in the background" : owner ? owner->io->name : "stopping";
-    shell_printf(sh, "%s: %s, %s, for %u s, state in %s\n", job_desc, where,
+    // The script's words after its name, single-spaced and cut to fit (#1135).
+    char words[PS_ARGS_MAX + 4] = "";
+    size_t n = 0;
+    for (size_t at = 0; at < lua_job.args_len && n <= PS_ARGS_MAX;
+         at += strlen(owner_args + at) + 1)
+        n = n == PS_ARGS_MAX ? n + 1            // full, and another word: cut
+                             : n + (size_t)snprintf(words + n, PS_ARGS_MAX + 1 - n, " %s",
+                                                    owner_args + at);
+    if (n > PS_ARGS_MAX)
+        strcpy(words + PS_ARGS_MAX, "...");
+    shell_printf(sh, "%s%s: %s, %s, for %u s, state in %s\n", job_desc, words, where,
                  lua_job.cancel ? "stopping" : "running", s, lua_job.psram ? "PSRAM" : "SRAM");
 }
 
@@ -1431,7 +1462,8 @@ void lua_command(shell_t *sh, int argc, char **argv) {
         argv++;
         if (argc > 1 && (!strcmp(argv[1], "ps") || !strcmp(argv[1], "stop") ||
                          !strcmp(argv[1], "-p"))) {
-            shell_eprintf(sh, "usage: lua -p [<file> | -b <file> | -e <code>]\n");
+            shell_eprintf(sh, "usage: lua -p [<file> [<arg>...] | -b <file> [<arg>...] | "
+                              "-e <code>]\n");
             shell_job_failed(sh);
             return;
         }
@@ -1458,6 +1490,8 @@ void lua_command(shell_t *sh, int argc, char **argv) {
     const char *code = NULL, *file = NULL, *err;
     char path[LUA_PATH_MAX];
     bool bg = false;
+    int nargs = 0;                              // the words after <file>: the script's (#1135)
+    char **args = NULL;
     if (opt && !strcmp(opt, "-e")) {
         // The code is free text: the words after -e, single-spaced (`lua -e print(1 +  1)`), or
         // one quoted word kept as it is (`lua -e 'print("a  b")'`).
@@ -1474,14 +1508,17 @@ void lua_command(shell_t *sh, int argc, char **argv) {
         return;
 #else
         bg = !strcmp(opt, "-b");
-        file = argv[bg ? 2 : 1];
-        if (argc != (bg ? 3 : 2) || !*file) {
-            shell_eprintf(sh, bg ? "usage: lua [-p] -b <file>\n"
-                                 : "usage: lua [-p] [<file> | -b <file> | -e <code>] | lua ps | "
-                                   "lua stop\n");
+        int at = bg ? 2 : 1;
+        file = argc > at ? argv[at] : "";
+        if (!*file) {
+            shell_eprintf(sh, bg ? "usage: lua [-p] -b <file> [<arg>...]\n"
+                                 : "usage: lua [-p] [<file> [<arg>...] | -b <file> [<arg>...] | "
+                                   "-e <code>] | lua ps | lua stop\n");
             shell_job_failed(sh);
             return;
         }
+        nargs = argc - at - 1;
+        args = argv + at + 1;
         if (!path_resolve(sh->cwd, file, path, sizeof(path))) {
             shell_eprintf(sh, "lua: path too long\n");
             shell_job_failed(sh);
@@ -1493,7 +1530,7 @@ void lua_command(shell_t *sh, int argc, char **argv) {
     // The flag is the running job's, so it changes only once this job has started: a rejected
     // second `lua` must not touch the first script's input (#482).
     bool piped = !bg && (code || file) && shell_input_piped(sh);
-    err = start_job(sh, code, file ? path : NULL, sh->cwd, bg, NULL, psram);
+    err = start_job(sh, code, file ? path : NULL, nargs, args, sh->cwd, bg, NULL, psram);
     if (err) {
         shell_eprintf(sh, "lua: %s\n", err);
         shell_job_failed(sh);
