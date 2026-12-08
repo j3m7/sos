@@ -225,10 +225,12 @@ stay in SRAM). The run doesn't single that out: the boards also have different c
 
 - **Writing many files is faster on the Plus 2 W**: `dir.create`, `dir.tar` and `dir.rm` by
   about 50 %, the script writing small files by 38 %, `cp` by 25 %. Raw card speed (`sd test`)
-  and plain reads are the same on both, so this is the directory work: the card's, the tables'
-  place, or both.
+  and plain reads are the same on both, so this is directory and small-file work, and the card
+  most likely explains it: a 64 GB card against an 8 GB one. The tables' place doesn't: PSRAM
+  is the slower memory, so tables kept there work against this difference, not for it.
 - **`zcat` is 12 % slower** (1,334 against 1,516 and 1,704 KB/s in the Pico 2 W's two runs),
-  the direction expected of a window in PSRAM; `gzip`, which stays in SRAM, is not slower.
+  the direction expected of a window in PSRAM, which measured 8 % slower when it was moved
+  there (#1125); `gzip`, which stays in SRAM, is not slower.
 - **`sha512sum` is 15 % slower** (396 against 464 KB/s) with `sha256sum` and `sha1sum` equal,
   and **`lua.string` is 17 % faster** (1,484 against 1,798 ms). One run of this board, and no
   explanation for either: to be looked at again when it is next measured.
