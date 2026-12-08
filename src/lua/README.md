@@ -285,8 +285,8 @@ is tested on the host with a real Lua state (`tests/test_lua_complete.c`).
   nesting through C counts (pcall, callbacks such as `string.gsub`'s, metamethods, coroutines,
   parser nesting); Lua-to-Lua calls don't. Measured per level: `string.gsub` callback 1168
   bytes (the worst), `__tostring` via `string.format` 968, pcall 520, coroutine 456. The worst
-  case ends at about 24 KB of the 32 KB (Lua 5.4's figures; with 5.5 the same nesting peaked at
-  22,348 bytes on a Pico 2 W, release build). The earlier limit of 120 overflowed the stack, and
+  case ends at about 24 KB of the 32 KB (measured with Lua 5.4; the functions' frames are
+  the same size in 5.5, where a release image at the limit peaked at 22,348 bytes). The earlier limit of 120 overflowed the stack, and
   the stack guard fault reset the board. An error close to the limit can leave the traceback
   handler no room (Lua: "error in error handling"); `lua_core1.c` reports that as a C stack
   overflow too.

@@ -97,6 +97,11 @@ TEST(the_language_is_lua_5_5) {
                   "0.30000000000000004 9007199254740992.0 0.5"));
     // error(nil) arrives as a message, not as nil.
     CHECK(!strcmp(run("local ok, e = pcall(error, nil) out = tostring(e)"), "<no error object>"));
+    // pairs gives a fourth value, the to-be-closed one.
+    CHECK(!strcmp(run("out = tostring(select('#', pairs({})))"), "4"));
+    // The collector's tuning is "param"; the 5.4 names are gone.
+    CHECK(!strcmp(run("out = type(collectgarbage('param', 'pause'))"), "number"));
+    CHECK(!strcmp(run("out = tostring(pcall(collectgarbage, 'setpause', 200))"), "false"));
 }
 
 TEST_MAIN(

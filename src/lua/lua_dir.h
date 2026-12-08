@@ -11,7 +11,7 @@
 // Pages come from core 0 (lua_held_list()) through page(): each continues after a place in the
 // directory, not a count, so the loop may delete the entries it is given (or any others) and still
 // gets every other entry once. The iterator's state is also the generic for's to-be-closed value
-// (Lua 5.4), so a loop that ends early (break, an error, Ctrl-C) lets core 0 drop its hold on the
+// (since Lua 5.4), so a loop that ends early (break, an error, Ctrl-C) lets core 0 drop its hold on the
 // directory at once (close()); one run to the end needs nothing (core 0 lets go at the end). An
 // iterator driven by hand, outside a for, gets no close: core 0 lets go after LUA_HELD_IDLE_US.
 // A failed page (no such directory, a card change, the directory replaced, Ctrl-C) raises

@@ -75,14 +75,22 @@ except:
 - **`error(nil)`** reaches `pcall` as the message `<no error object>`, not as `nil`.
 - **`collectgarbage`'s tuning** is `collectgarbage("param", name [, value])`; `"setpause"` and
   `"setstepmul"` are gone.
+- **`utf8.offset` returns two values,** where the character starts and where it ends, so
+  `table.insert(t, utf8.offset(s, n))` now inserts at a position. Take the first:
+  `(utf8.offset(s, n))`.
+- **`pairs` returns four values** (a to-be-closed value after the three), which shows only in
+  code that counts or forwards them.
+- **A chain of `__call` metamethods** (a callable whose `__call` is a callable, and so on) stops
+  at 15 with "'__call' chain too long".
 
 New in 5.5:
 
 - **An array of numbers takes 9 bytes an item** (16 in Lua 5.4), so about 40 KB of a script's
   memory holds a 64 by 64 matrix as rows, and the largest square one that fits the 128 KB limit
-  is 104 by 104 (64 by 64 before).
-- **`table.create(n [, m])`** makes a table with room for `n` array items (and `m` other keys) in
-  one allocation. A table filled by appending grows by doubling, and each doubling is counted at
+  is 104 by 104 with each row made by `table.create(n)`, about 85 by 85 with rows filled by
+  appending (64 by 64 before).
+- **`table.create(n [, m])`** makes a table with room for `n` array items (and `m` other keys)
+  from the start. A table filled by appending grows by doubling, and each doubling is counted at
   its whole new size (see [Limits and internals](#limits-and-internals)); one made with
   `table.create` never grows.
 - **`global` declarations:** `global x, y` at the top of a chunk makes every other global name in
