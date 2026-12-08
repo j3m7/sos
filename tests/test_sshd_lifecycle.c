@@ -230,6 +230,37 @@ TEST(refused_client_that_hangs_up_is_closed) {
     fake_lwip_reset(true);
 }
 
+// #1148: the refusal is our version line, then an SSH_MSG_DISCONNECT (1) in the clear with
+// reason SSH_DISCONNECT_TOO_MANY_CONNECTIONS, which RFC 4253 section 11.1 numbers 12 (4 is
+// reserved), and the description.
+TEST(refusal_carries_reason_12) {
+    sh_begin(SH_FRESH);
+    fake_conn_t *r = refused_one(7, 47000);
+    size_t len = 0;
+    const uint8_t *out = fake_conn_output(r, &len);
+    const uint8_t *nl = out ? memchr(out, '\n', len) : NULL;
+    CHECK(nl != NULL);
+    if (nl) {
+        const uint8_t *pkt = nl + 1;
+        size_t left = len - (size_t)(pkt - out);
+        CHECK(left >= 4 + 1 + 1 + 4 + 4);
+        if (left >= 4 + 1 + 1 + 4 + 4) {
+            uint32_t plen = (uint32_t)pkt[0] << 24 | (uint32_t)pkt[1] << 16 |
+                            (uint32_t)pkt[2] << 8 | pkt[3];
+            CHECK_EQ(plen + 4, left);                       // one packet, all of it sent
+            CHECK_EQ(pkt[5], 1);                            // SSH_MSG_DISCONNECT
+            uint32_t reason = (uint32_t)pkt[6] << 24 | (uint32_t)pkt[7] << 16 |
+                              (uint32_t)pkt[8] << 8 | pkt[9];
+            CHECK_EQ(reason, 12u);
+            CHECK_EQ(reason, (uint32_t)WOLFSSH_DISCONNECT_TOO_MANY_CONNECTIONS);
+        }
+    }
+    sh_destroy();
+    fake_all_hang_up();
+    fake_irq();
+    fake_lwip_reset(true);
+}
+
 int main(void) {
     RUN(stop_then_fin);
     RUN(stop_then_reset);
@@ -240,6 +271,7 @@ int main(void) {
     RUN(session_window_held_and_given_back);
     RUN(refused_client_that_stays_is_reset);
     RUN(refused_client_that_hangs_up_is_closed);
+    RUN(refusal_carries_reason_12);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
 }

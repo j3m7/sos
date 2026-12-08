@@ -211,13 +211,14 @@ static void follow_redirect(http_req_t *r) {
         return;
     }
     // The Location is read into rx, whose bytes (the 3xx's body) are dropped anyway.
-    const char *loc = http_resp_header(&r->resp, "location", (char *)r->rx, sizeof(r->rx));
+    const char *why;
+    const char *loc = http_resp_location(&r->resp, (char *)r->rx, sizeof(r->rx), &why);
     if (!loc) {
-        fail(r, "redirect refused: Location too long");
+        fail(r, "redirect refused: %s", why ? why : "no Location");
         return;
     }
-    const char *why = http_redirect_target(&r->url, loc, r->allow_plain, r->allow_downgrade,
-                                           r->url_text, sizeof(r->url_text));
+    why = http_redirect_target(&r->url, loc, r->allow_plain, r->allow_downgrade, r->url_text,
+                               sizeof(r->url_text));
     if (why) {
         fail(r, "redirect refused: %s", why);
         return;
@@ -243,7 +244,7 @@ static void read_headers(http_req_t *r) {
             fail(r, "bad response: %s", r->resp.error);
         } else if (http_resp_headers_done(&r->resp)) {
             if (r->max_redirects && http_status_redirects(r->resp.status) &&
-                http_resp_has_header(&r->resp, "location")) {
+                (http_resp_has_header(&r->resp, "location") || r->resp.location_left_out)) {
                 follow_redirect(r);
                 return;
             }
@@ -431,6 +432,9 @@ static void print_headers(shell_t *sh, const http_resp_t *p) {
         write_text(sh, colon + 1, (size_t)(nl - colon), false); // the value and its '\n'
         s = nl + 1;
     }
+    // A message, not output: what a pipe gets is the headers themselves.
+    if (p->left_out)
+        shell_eprintf(sh, "(%u more header line(s) left out: too long to keep)\n", p->left_out);
 }
 
 // Body text for the terminal (shell/termtext.h); a UTF-8 character may span two pieces.

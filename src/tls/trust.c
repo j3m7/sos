@@ -100,6 +100,9 @@ const char *tls_root_error(int r) {
         return "RSA key smaller than 2048 bits";
     case ECC_KEY_SIZE_E:
         return "ECC key smaller than 256 bits";
+    case ASN_PARSE_E:
+    case BUFFER_E:
+        return "can't be parsed as a certificate";
     default:
         return "unsupported key type or size?";
     }

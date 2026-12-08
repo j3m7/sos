@@ -80,6 +80,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             abort();                                    // body must point inside the input
         if (used > n)
             abort();
+        // The headers kept stay within the store, the line being read within the buffer, and
+        // a server can't be read from for ever (#1146).
+        if (p.hdr_len > HTTP_HEADERS_MAX || p.hdr_len + p.line_len >= sizeof(p.hdr) ||
+            p.hdr_read > HTTP_HEADERS_READ_MAX + 1)
+            abort();
         if (!used && !body_len)
             break;                                      // done, error, or nothing taken
         data += used;
@@ -95,6 +100,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         char buf[256];
         http_resp_header(&p, "content-length", buf, sizeof(buf));
         http_resp_header(&p, "location", buf, sizeof(buf));
+        // Every entry kept is "name:value\n", and they end where the store does.
+        const char *s = p.hdr, *end = p.hdr + p.hdr_len;
+        while (s < end) {
+            const char *nl = memchr(s, '\n', (size_t)(end - s));
+            if (!nl || !memchr(s, ':', (size_t)(nl - s)))
+                abort();
+            s = nl + 1;
+        }
+        // A redirect's Location: none to follow if the first one was left out, and one that
+        // is given is a header that was kept.
+        const char *why = NULL;
+        const char *loc = http_resp_location(&p, buf, sizeof(buf), &why);
+        if (p.location_left_out && (loc || !why))
+            abort();
+        if (loc && (why || !http_resp_has_header(&p, "location")))
+            abort();
     }
     return 0;
 }

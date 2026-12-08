@@ -128,7 +128,8 @@ typedef enum {
     // HTTPS (net/http.h), one request at a time, answered from the main loop once there's
     // something to say, so these can take a while. Ctrl-C answers them at once with an error.
     LR_HTTP_REQUEST,                // opts: an http_opts_t -> once the headers are in:
-                                    // result: status, path: reason, data/len: headers
+                                    // result: status, path: reason, data/len: headers,
+                                    // arg: header lines left out (http_resp_t.left_out)
     LR_HTTP_READ,                   // -> data/len: body bytes (len 0: the end)
     LR_HTTP_CLOSE,                  // drop the request (the body isn't wanted)
     // What is piped into the script (`<command> | lua <file>`, #336): answered only from the
