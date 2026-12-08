@@ -48,6 +48,18 @@ def console(b):
     return con
 
 
+def sd_test_rates(out):
+    """(write KB/s, read KB/s) from `sd test`'s two lines; Failed without them, or when the
+    data it read back wasn't what it wrote."""
+    mw = re.search(r"^write +\d+ KB: \d+ ms \((\d+) KB/s\)", out, re.M)
+    mr = re.search(r"^read +\d+ KB: \d+ ms \((\d+) KB/s\), data (\S+)", out, re.M)
+    if not mw or not mr:
+        raise benchlib.Failed("sd test: no write and read lines")
+    if mr.group(2) != "verified":
+        raise benchlib.Failed("sd test: the data read back differs")
+    return int(mw.group(1)), int(mr.group(1))
+
+
 def sd_test(b):
     try:
         con = console(b)
@@ -57,13 +69,9 @@ def sd_test(b):
     try:
         w, r = [], []
         for _ in range(b.a.repeat):
-            out = con.run(f"sd test {b.a.size}", timeout=300)
-            mw = re.search(r"^write +\d+ KB: \d+ ms \((\d+) KB/s\)", out, re.M)
-            mr = re.search(r"^read +\d+ KB: \d+ ms \((\d+) KB/s\), data (\S+)", out, re.M)
-            if not mw or not mr or mr.group(2) != "ok":
-                raise benchlib.Failed("sd test: no write and read lines, or the data differs")
-            w.append(int(mw.group(1)))
-            r.append(int(mr.group(1)))
+            rates = sd_test_rates(con.run(f"sd test {b.a.size}", timeout=300))
+            w.append(rates[0])
+            r.append(rates[1])
         b.add("fs.sdtest.write", w)
         b.add("fs.sdtest.read", r)
     except (boardio.Error, OSError) as e:

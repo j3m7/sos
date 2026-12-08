@@ -1,0 +1,748 @@
+{
+ "schema": 1,
+ "label": "v0.1.0",
+ "started": "2026-12-08 01:56 UTC",
+ "seconds": 2928,
+ "board": {
+  "name": "Pico 2 W + Adalogger",
+  "card": "SDHC/SDXC, 7712 MB, SPI clock 25000 kHz"
+ },
+ "image": {
+  "version": "SOS v0.1.0 (ee1c05e42567)",
+  "commit": "ee1c05e42567"
+ },
+ "options": {
+  "repeat": 3,
+  "size_kb": 4096,
+  "text_kb": 1024,
+  "files": 1000,
+  "small": 50,
+  "messages": 250,
+  "quick": false,
+  "groups": [
+   "boot",
+   "system",
+   "ssh",
+   "net",
+   "lua",
+   "sftp",
+   "fs",
+   "hash",
+   "pipes",
+   "dir",
+   "mail"
+  ]
+ },
+ "group_seconds": {
+  "boot": 18.1,
+  "system": 312.1,
+  "ssh": 151.4,
+  "net": 74.3,
+  "lua": 38.9,
+  "sftp": 174.0,
+  "fs": 161.3,
+  "hash": 69.0,
+  "pipes": 16.6,
+  "dir": 1598.6,
+  "mail": 262.7
+ },
+ "results": {
+  "boot.ssh": {
+   "group": "boot",
+   "unit": "s",
+   "better": "lower",
+   "title": "`reboot` to the next SSH prompt",
+   "samples": [
+    17.798
+   ],
+   "value": 17.798
+  },
+  "boot.checks": {
+   "group": "boot",
+   "unit": "ms",
+   "better": "lower",
+   "title": "the boot checks, as `health` reports them",
+   "samples": [
+    25
+   ],
+   "value": 25
+  },
+  "idle.heap": {
+   "group": "system",
+   "unit": "bytes",
+   "better": "lower",
+   "title": "heap in use, idle after boot",
+   "samples": [
+    63136,
+    63136,
+    63136
+   ],
+   "value": 63136
+  },
+  "idle.heap.largest": {
+   "group": "system",
+   "unit": "bytes",
+   "better": "higher",
+   "title": "largest free block, idle after boot",
+   "samples": [
+    315364,
+    315364,
+    315364
+   ],
+   "value": 315364
+  },
+  "idle.load": {
+   "group": "system",
+   "unit": "%",
+   "better": "lower",
+   "title": "core 0 busy, 1-minute figure, idle",
+   "samples": [
+    4,
+    4,
+    4
+   ],
+   "value": 4
+  },
+  "idle.pass.avg": {
+   "group": "system",
+   "unit": "ms",
+   "better": "lower",
+   "title": "main loop pass, average of an idle minute",
+   "samples": [
+    0.2,
+    0.2,
+    0.2
+   ],
+   "value": 0.2,
+   "extra": {
+    "passes": [
+     11503,
+     11502,
+     11506
+    ]
+   }
+  },
+  "idle.pass.max": {
+   "group": "system",
+   "unit": "ms",
+   "better": "lower",
+   "title": "main loop pass, longest of an idle minute",
+   "samples": [
+    3.0,
+    4.0,
+    4.0
+   ],
+   "value": 4.0
+  },
+  "ssh.keyscan": {
+   "group": "ssh",
+   "unit": "ms",
+   "better": "lower",
+   "title": "TCP connect and key exchange (ssh-keyscan)",
+   "samples": [
+    106.019,
+    161.098,
+    1149.193,
+    137.861,
+    147.92
+   ],
+   "value": 147.92
+  },
+  "ssh.login": {
+   "group": "ssh",
+   "unit": "ms",
+   "better": "lower",
+   "title": "`ssh` started to the first prompt",
+   "samples": [
+    1765.699,
+    1461.184,
+    197.752,
+    205.821,
+    1472.061
+   ],
+   "value": 1461.184
+  },
+  "ssh.command": {
+   "group": "ssh",
+   "unit": "ms",
+   "better": "lower",
+   "title": "`echo x`, sent to prompt back",
+   "samples": [
+    7.654,
+    14.394,
+    11.264,
+    2845.18,
+    17.159,
+    45.593,
+    37.306,
+    48.953,
+    34.694,
+    257.504,
+    12.379,
+    13.946,
+    230.797,
+    11.279,
+    2268.428,
+    568.895,
+    9.968,
+    12.911,
+    13.57,
+    13.24,
+    540.368,
+    12.438,
+    27.6,
+    9.565,
+    301.873,
+    439.781,
+    675.471,
+    10.013,
+    9.149,
+    23.911
+   ],
+   "value": 20.535
+  },
+  "ssh.echo.p50": {
+   "group": "ssh",
+   "unit": "ms",
+   "better": "lower",
+   "title": "a typed character's echo, median",
+   "samples": [
+    8.724,
+    8.948,
+    10.086
+   ],
+   "value": 8.948,
+   "extra": {
+    "characters": 100,
+    "max": 1109.6
+   }
+  },
+  "ssh.echo.p90": {
+   "group": "ssh",
+   "unit": "ms",
+   "better": "lower",
+   "title": "a typed character's echo, 90th percentile",
+   "samples": [
+    15.736,
+    13.558,
+    258.724
+   ],
+   "value": 15.736
+  },
+  "ssh.output": {
+   "group": "ssh",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`cat` of the text file to the terminal (card)",
+   "samples": [
+    46.243,
+    131.828,
+    72.983
+   ],
+   "value": 72.983
+  },
+  "net.ping": {
+   "group": "net",
+   "unit": "ms",
+   "better": "lower",
+   "title": "the workstation's ping answered by the board",
+   "samples": [
+    3.45,
+    4.52,
+    8.36,
+    10.0,
+    5.53,
+    10.0,
+    13.6,
+    4.25,
+    8.93,
+    4.27,
+    4.22,
+    7.74,
+    4.13,
+    5.08,
+    4.77,
+    7.9,
+    3.21,
+    10.8,
+    4.25,
+    5.67
+   ],
+   "value": 5.305
+  },
+  "net.tls.request": {
+   "group": "net",
+   "unit": "ms",
+   "better": "lower",
+   "title": "`http head` of an HTTPS page (handshake)",
+   "samples": [
+    563.49,
+    2207.267,
+    3541.746,
+    2714.538,
+    1432.948
+   ],
+   "value": 2207.267
+  },
+  "net.fetch.https.pipe": {
+   "group": "net",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "HTTPS download into `wc`",
+   "samples": [
+    529.262,
+    566.011,
+    551.163
+   ],
+   "value": 551.163
+  },
+  "net.fetch.https.card": {
+   "group": "net",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "HTTPS download to a file (card)",
+   "samples": [
+    255.55,
+    231.327,
+    383.743
+   ],
+   "value": 255.55
+  },
+  "lua.start": {
+   "group": "lua",
+   "unit": "ms",
+   "better": "lower",
+   "title": "`lua -e 'print(1)'`",
+   "samples": [
+    40.402,
+    42.522,
+    36.37,
+    40.692,
+    36.784
+   ],
+   "value": 40.402
+  },
+  "lua.loop": {
+   "group": "lua",
+   "unit": "ms",
+   "better": "lower",
+   "title": "an arithmetic loop",
+   "samples": [
+    4509.553,
+    5221.058,
+    4480.085
+   ],
+   "value": 4509.553,
+   "extra": {
+    "iterations": 1500000
+   }
+  },
+  "lua.string": {
+   "group": "lua",
+   "unit": "ms",
+   "better": "lower",
+   "title": "tostring, table.concat, gsub",
+   "samples": [
+    1259.904,
+    1234.052,
+    1747.02
+   ],
+   "value": 1259.904,
+   "extra": {
+    "rounds": 40
+   }
+  },
+  "lua.hash": {
+   "group": "lua",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "sos.hash sha256, 4 KB at a time",
+   "samples": [
+    307.24,
+    298.011,
+    298.007
+   ],
+   "value": 298.011
+  },
+  "lua.print": {
+   "group": "lua",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`print` of lines to the terminal",
+   "samples": [
+    166.212,
+    190.062,
+    190.295
+   ],
+   "value": 190.062
+  },
+  "sftp.put": {
+   "group": "sftp",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "SFTP upload of the big file",
+   "samples": [
+    348.58,
+    345.4,
+    205.368
+   ],
+   "value": 345.4
+  },
+  "sftp.get": {
+   "group": "sftp",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "SFTP download of the big file",
+   "samples": [
+    107.478,
+    174.158,
+    100.197
+   ],
+   "value": 107.478
+  },
+  "sftp.put.small": {
+   "group": "sftp",
+   "unit": "files/s",
+   "better": "higher",
+   "title": "SFTP upload of 1 KB files",
+   "samples": [
+    3.326
+   ],
+   "value": 3.326,
+   "extra": {
+    "files": 50
+   }
+  },
+  "sftp.ls": {
+   "group": "sftp",
+   "unit": "ms",
+   "better": "lower",
+   "title": "SFTP listing of those files' directory",
+   "samples": [
+    953.649,
+    805.809,
+    642.332
+   ],
+   "value": 805.809
+  },
+  "sftp.rm.small": {
+   "group": "sftp",
+   "unit": "files/s",
+   "better": "higher",
+   "title": "SFTP removal of those files",
+   "samples": [
+    11.466
+   ],
+   "value": 11.466
+  },
+  "fs.sdtest.write": {
+   "group": "fs",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`sd test`: the card's write rate (console)",
+   "samples": [
+    989,
+    1068,
+    1069
+   ],
+   "value": 1068
+  },
+  "fs.sdtest.read": {
+   "group": "fs",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`sd test`: the card's read rate (console)",
+   "samples": [
+    969,
+    963,
+    962
+   ],
+   "value": 963
+  },
+  "fs.read": {
+   "group": "fs",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`wc` of the big file (a plain read)",
+   "samples": [
+    418.102,
+    423.11,
+    418.565
+   ],
+   "value": 418.565
+  },
+  "fs.cp": {
+   "group": "fs",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`cp` of the big file",
+   "samples": [
+    283.897,
+    290.239,
+    286.09
+   ],
+   "value": 286.09
+  },
+  "fs.gzip": {
+   "group": "fs",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`gzip -k` of the text file",
+   "samples": [
+    258.861,
+    270.189,
+    265.425
+   ],
+   "value": 265.425
+  },
+  "fs.gunzip": {
+   "group": "fs",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`zcat` of it into `wc`",
+   "samples": [
+    1252.547,
+    1169.013,
+    1441.492
+   ],
+   "value": 1252.547
+  },
+  "fs.script.write": {
+   "group": "fs",
+   "unit": "files/s",
+   "better": "higher",
+   "title": "an `sh` script writing small files",
+   "samples": [
+    14.039,
+    12.46,
+    14.912
+   ],
+   "value": 14.039
+  },
+  "hash.sha256": {
+   "group": "hash",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`sha256sum` of the big file",
+   "samples": [
+    782.365,
+    784.741,
+    791.204
+   ],
+   "value": 784.741
+  },
+  "hash.sha1": {
+   "group": "hash",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`sha1sum` of the big file",
+   "samples": [
+    671.785,
+    660.51,
+    660.681
+   ],
+   "value": 660.681
+  },
+  "hash.sha512": {
+   "group": "hash",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`sha512sum` of the big file",
+   "samples": [
+    358.582,
+    382.592,
+    390.019
+   ],
+   "value": 382.592
+  },
+  "pipes.cat": {
+   "group": "pipes",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`cat` of the text file into `wc`",
+   "samples": [
+    424.712,
+    407.239,
+    444.405
+   ],
+   "value": 424.712
+  },
+  "pipes.grep": {
+   "group": "pipes",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`grep` of the text file into `wc`",
+   "samples": [
+    399.644,
+    400.199,
+    374.659
+   ],
+   "value": 399.644
+  },
+  "dir.create": {
+   "group": "dir",
+   "unit": "files/s",
+   "better": "higher",
+   "title": "`tar xf`: small files into one directory",
+   "samples": [
+    3.164,
+    3.179,
+    3.159
+   ],
+   "value": 3.164,
+   "extra": {
+    "files": 1000
+   }
+  },
+  "dir.ls": {
+   "group": "dir",
+   "unit": "ms",
+   "better": "lower",
+   "title": "`ls` of that directory into `wc`",
+   "samples": [
+    1489.944,
+    978.284,
+    976.814
+   ],
+   "value": 978.284
+  },
+  "dir.lookup": {
+   "group": "dir",
+   "unit": "ms",
+   "better": "lower",
+   "title": "opening one of its last files (`wc`, by script)",
+   "samples": [
+    217.867,
+    208.648,
+    217.932
+   ],
+   "value": 217.867
+  },
+  "dir.du": {
+   "group": "dir",
+   "unit": "ms",
+   "better": "lower",
+   "title": "`du -s` of that directory",
+   "samples": [
+    568.735,
+    959.063,
+    342.027
+   ],
+   "value": 568.735
+  },
+  "dir.tar": {
+   "group": "dir",
+   "unit": "files/s",
+   "better": "higher",
+   "title": "`tar cf` of that directory",
+   "samples": [
+    9.367,
+    9.458,
+    9.365
+   ],
+   "value": 9.367
+  },
+  "dir.rm": {
+   "group": "dir",
+   "unit": "files/s",
+   "better": "higher",
+   "title": "`rm -r` of that directory",
+   "samples": [
+    9.71,
+    9.723,
+    9.881
+   ],
+   "value": 9.723
+  },
+  "mail.check": {
+   "group": "mail",
+   "unit": "ms",
+   "better": "lower",
+   "title": "`mail check`: an IMAP login and logout",
+   "samples": [
+    2614.068,
+    2821.305,
+    2207.024
+   ],
+   "value": 2614.068
+  },
+  "mail.sync.first": {
+   "group": "mail",
+   "unit": "msg/s",
+   "better": "higher",
+   "title": "the first `mail sync` of the INBOX",
+   "samples": [
+    1.536
+   ],
+   "value": 1.536,
+   "extra": {
+    "messages": 250,
+    "kept": 250,
+    "on_server": 24120,
+    "seconds": 163
+   }
+  },
+  "mail.sync.again": {
+   "group": "mail",
+   "unit": "ms",
+   "better": "lower",
+   "title": "`mail sync` with nothing new",
+   "samples": [
+    5275.89,
+    4337.674,
+    3845.518
+   ],
+   "value": 4337.674
+  },
+  "mail.list": {
+   "group": "mail",
+   "unit": "ms",
+   "better": "lower",
+   "title": "`mail list` of the synced INBOX",
+   "samples": [
+    13341.132,
+    13088.002,
+    15353.381
+   ],
+   "value": 13341.132,
+   "extra": {
+    "lines": 250
+   }
+  },
+  "end.heap": {
+   "group": "system",
+   "unit": "bytes",
+   "better": "lower",
+   "title": "heap in use after the run",
+   "samples": [
+    63136
+   ],
+   "value": 63136
+  },
+  "end.stack": {
+   "group": "system",
+   "unit": "bytes",
+   "better": "lower",
+   "title": "core 0's peak stack use after the run",
+   "samples": [
+    4476
+   ],
+   "value": 4476
+  },
+  "image.size": {
+   "group": "system",
+   "unit": "bytes",
+   "better": "lower",
+   "title": "the image's size (--image)",
+   "samples": [
+    1757336
+   ],
+   "value": 1757336
+  }
+ },
+ "skipped": {
+  "net.fetch.http.pipe": "the board can't reach the HTTP test server on this machine (NAT?): run tools/test/http-test-server.py where it can, and pass --http-base",
+  "net.fetch.http.card": "the board can't reach the HTTP test server on this machine (NAT?): run tools/test/http-test-server.py where it can, and pass --http-base"
+ },
+ "failed": {}
+}
