@@ -1,6 +1,6 @@
 # Lua scripts (prototype)
 
-Lua 5.4 runs on the second core (core 1), so a script can compute flat out without slowing the
+Lua 5.5 runs on the second core (core 1), so a script can compute flat out without slowing the
 console, SSH or the watchdog on core 0. Core 1 is launched for the first script on 32 KB of heap
 (its stack, shown by `mem` under `lua`) and parked again 30 s after the last script ends, so an
 idle board doesn't pay for it (#657). Scripts live on the SD card:
@@ -59,6 +59,34 @@ end)
 ```
 
 Background scripts can write files like any other script (not under `/sys` or `/var/conf`).
+
+## The language
+
+Scripts are Lua 5.5 (`_VERSION` is `"Lua 5.5"`). A script written for Lua 5.4 runs as it did,
+except:
+
+- **A `for` loop's control variable can't be assigned.** `for i = 1, 3 do i = i + 1 end` doesn't
+  compile ("attempt to assign to const variable 'i'"). Copy it into a local of the loop's body.
+- **A float prints with the digits it takes to read the same float back:** 15, or 17 when 15
+  aren't enough. `0.1` is still `0.1`, but `0.1 + 0.2` prints `0.30000000000000004` and `1 / 3`
+  prints `0.33333333333333331` (Lua 5.4 wrote 14 digits: `0.3` and `0.33333333333333`). For
+  output a person reads, say how many: `string.format("%.3f", x)`. `sos.json.encode` writes the
+  same text.
+- **`error(nil)`** arrives as the message `<no error object>`, not as `nil`.
+- **`collectgarbage`'s tuning** is `collectgarbage("param", name [, value])`; `"setpause"` and
+  `"setstepmul"` are gone.
+
+New in 5.5:
+
+- **An array of numbers takes 9 bytes an item** (16 in Lua 5.4), so about 40 KB of a script's
+  memory holds a 64 by 64 matrix as rows.
+- **`table.create(n [, m])`** makes a table with room for `n` array items (and `m` other keys) in
+  one allocation. A table filled by appending grows by doubling, and each doubling is counted at
+  its whole new size (see [Limits and internals](#limits-and-internals)); one made with
+  `table.create` never grows.
+- **`global` declarations:** `global x, y` at the top of a chunk makes every other global name in
+  it a compile error, which catches a mistyped name. In a script that declares none, `global` is
+  still an ordinary name.
 
 ## What a script can use
 
@@ -474,8 +502,8 @@ table always gives the same text, which matters when the text is signed (`sos.hm
 table is `{}`; there's no way to write an empty array, and a table with holes (`{1, 2, nil, 4}`)
 is an object (`{"1":1,"2":2,"4":4}`). A table with both the key `1` and the key `"1"` is an error,
 since both would be the member `"1"`. Strings are written as their bytes: one that isn't UTF-8
-gives text that isn't valid JSON (decoding doesn't check UTF-8 either). Floats are written as Lua prints them (14
-significant digits). Functions, NaN, infinities, keys that are neither strings nor integers, and
+gives text that isn't valid JSON (decoding doesn't check UTF-8 either). Floats are written as Lua
+prints them (see [The language](#the-language)), so a float decodes to the same float. Functions, NaN, infinities, keys that are neither strings nor integers, and
 tables nested more than 32 deep (which includes a table that contains itself) raise an error.
 `nil` and `sos.json.null` encode as `null`. Decoding is limited to 32 levels too.
 

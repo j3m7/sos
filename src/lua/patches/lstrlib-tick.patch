@@ -1,13 +1,13 @@
---- lstrlib.c (Lua 5.4, lib/lua)
+--- lstrlib.c (Lua 5.5, lib/lua)
 +++ src/lua/lstrlib_sos.c
 @@ -1,4 +1,6 @@
  /*
-+** SOS: a copy of Lua 5.4's lstrlib.c with a stop check in match() (#483; see
++** SOS: a copy of Lua 5.5's lstrlib.c with a stop check in match() (#483; see
 +** src/lua/patches/lstrlib-tick.patch). CMakeLists.txt checks the upstream file is unchanged.
  ** $Id: lstrlib.c $
  ** Standard library for string operations and pattern-matching
  ** See Copyright Notice in lua.h
-@@ -379,6 +381,22 @@
+@@ -381,6 +383,22 @@
  #endif
  
  
@@ -30,7 +30,7 @@
  #define L_ESC		'%'
  #define SPECIALS	"^$*+?.([%-"
  
-@@ -570,6 +588,10 @@
+@@ -572,6 +590,10 @@
  static const char *match (MatchState *ms, const char *s, const char *p) {
    if (l_unlikely(ms->matchdepth-- == 0))
      luaL_error(ms->L, "pattern too complex");

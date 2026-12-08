@@ -37,7 +37,7 @@ firmware, with its origin and license.
 
 ### Lua
 
-- Upstream: <https://www.lua.org> (the `lib/lua` submodule, Lua 5.4.9)
+- Upstream: <https://www.lua.org> (the `lib/lua` submodule, Lua 5.5.1)
 - Copyright (C) 1994-2026 Lua.org, PUC-Rio
 - License: MIT, the notice below (also at the end of `lua.h` in the submodule, and in the
   release's `licenses/lua.txt`)
@@ -236,7 +236,7 @@ reported upstream unless an item says so.
 | wolfSSL / wolfCrypt 5.9.4 | `lib/wolfssl` (submodule) | GPL-3.0 (commercial license also available) |
 | wolfSSH 1.6.0 (`src/ssh/pico-sshd/server.c` and `src/ssh/sftp_wolf.c` use `<wolfssh/internal.h>`: check them on an update) | `lib/wolfssh` (submodule) | GPL-3.0 (commercial license also available) |
 | no-OS-FatFS-SD-SDIO-SPI-RPi-Pico 3.6.2 (SD card driver, includes FatFs R0.15) | `lib/sdcard` (submodule) | Apache-2.0; FatFs: BSD-1-Clause style |
-| Lua 5.4.9 (core and base/string/table/math/utf8/coroutine libraries) | `lib/lua` (submodule) | MIT |
+| Lua 5.5.1 (core and base/string/table/math/utf8/coroutine libraries) | `lib/lua` (submodule) | MIT |
 | zlib 1.4 (inflate, deflate, crc32, adler32; no gz* file functions; `Z_SOLO`) | `lib/zlib` (submodule) | zlib |
 | Raspberry Pi Pico SDK 2.3.1 | `PICO_SDK_PATH` | BSD-3-Clause |
 | lwIP (via Pico SDK) | `pico-sdk/lib/lwip` | BSD-3-Clause |

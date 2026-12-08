@@ -149,7 +149,7 @@ static int open_all(lua_State *L) {
 
 // A state as core 1 makes one: the libraries opened under lua_pcall. False if that failed.
 static lua_State *new_state(lua_mem_t *m) {
-    lua_State *L = lua_newstate(lua_mem_alloc, m);
+    lua_State *L = lua_newstate(lua_mem_alloc, m, 0);
     if (!L)
         return NULL;
     lua_pushcfunction(L, open_all);
@@ -190,7 +190,7 @@ TEST(a_state_that_cant_open_its_libraries_fails_cleanly) {
     lua_mem_t m;
     lua_mem_begin(&m, 128 * 1024, false);
     fake_heap(HEAP_RESERVE + 6000);         // a bare state fits; its libraries don't
-    lua_State *L = lua_newstate(lua_mem_alloc, &m);
+    lua_State *L = lua_newstate(lua_mem_alloc, &m, 0);
     CHECK(L != NULL);
     lua_pushcfunction(L, open_all);
     CHECK_EQ(lua_pcall(L, 0, 0, 0), LUA_ERRMEM);   // an error, not Lua's panic
@@ -208,6 +208,27 @@ TEST(a_normal_script_with_room_runs) {
     CHECK(L != NULL);
     CHECK_EQ(run(L, "local t = {} for i = 1, 500 do t[i] = ('x'):rep(50) .. i end"), LUA_OK);
     lua_close(L);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+}
+
+// table.create (new in Lua 5.5) asks for a table's whole array at once: a size past the script's
+// limit is "not enough memory" like any other growth, and one that fits is counted in full.
+TEST(table_create_is_held_to_the_limit) {
+    lua_mem_t m;
+    lua_mem_begin(&m, 128 * 1024, false);
+    fake_heap(600 * 1024);
+    lua_State *L = new_state(&m);
+    CHECK(L != NULL);
+    CHECK_EQ(run(L, "local t = table.create(1 << 20)"), LUA_ERRMEM);
+    CHECK(strstr(lua_tostring(L, -1), "not enough memory") != NULL);
+    lua_settop(L, 0);
+    size_t before = m.used;
+    // 9 bytes a slot (the value and its tag apart), not 5.4's 16: 4,096 floats in under 40 KB.
+    CHECK_EQ(run(L, "T = table.create(4096) for i = 1, 4096 do T[i] = i + 0.5 end"), LUA_OK);
+    CHECK(m.used - before >= 4096 * 9);
+    CHECK(m.used - before < 40 * 1024);
+    lua_close(L);
+    CHECK_EQ(m.used, 0);
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 }
 
@@ -329,6 +350,7 @@ TEST_MAIN(
     RUN(a_growing_script_stops_with_not_enough_memory_and_the_reserve_holds);
     RUN(a_state_that_cant_open_its_libraries_fails_cleanly);
     RUN(a_normal_script_with_room_runs);
+    RUN(table_create_is_held_to_the_limit);
     RUN(start_check_with_core1_up);
     RUN(start_check_with_core1_parked);
     RUN(start_check_against_the_board);

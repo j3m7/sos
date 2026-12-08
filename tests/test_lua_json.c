@@ -126,7 +126,8 @@ static void encode_values(void) {
     CHECK(holds("return json.encode('caf\\xc3\\xa9') == '\"caf\\xc3\\xa9\"'"));
 }
 
-// Numbers are formatted in C now, not by tostring: the text must stay byte for byte the same.
+// A number's text is Lua's own (lua_numbertocstring), written without a Lua string: byte for byte
+// what tostring gives.
 static void encode_numbers_like_tostring(void) {
     CHECK(holds("for _, x in ipairs{0, -0.0, 0.0, 1, -1, 2.0, -2.0, 0.1, 1/3, -1/3, 1e15, 1e16, 1e100, "
                 "1e-300, 5e-324, 1e+20, 123456789012345.0, 12345678901234.5, 2^53, -2^63, 2^63, "
@@ -141,6 +142,15 @@ static void encode_numbers_like_tostring(void) {
                 "if json.encode(x) ~= tostring(x) then return false end end "
                 "local k = math.random(math.mininteger, math.maxinteger) "
                 "if json.encode(k) ~= tostring(k) then return false end end return n > 19000"));
+    // Lua 5.5 writes a float with as many digits as it takes to read the same float back (15, or
+    // 17), so no float changes on its way through JSON; 5.4's 14 digits lost the last ones.
+    CHECK(holds("return json.encode(0.1) == '0.1' and json.encode(0.1 + 0.2) == '0.30000000000000004' "
+                "and json.encode(1 / 3) == '0.33333333333333331' and json.encode(2^53) == '9007199254740992.0'"));
+    CHECK(holds("math.randomseed(55) local n = 0 for i = 1, 20000 do "
+                "local b = string.pack('<I4I4', math.random(0, 0xffffffff), math.random(0, 0xffffffff)) "
+                "local x = string.unpack('<d', b) "
+                "if x == x and x ~= math.huge and x ~= -math.huge then n = n + 1 "
+                "if json.decode(json.encode(x)) ~= x then return false end end end return n > 19000"));
     CHECK(holds("local t = {} for i = 1, 200 do t[i] = i / 7 end "
                 "local want = '[' .. tostring(1 / 7) for i = 2, 200 do want = want .. ',' .. tostring(i / 7) end "
                 "return json.encode(t) == want .. ']'"));

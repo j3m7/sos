@@ -9,7 +9,7 @@
   for cryptography, TLS and the SSH protocol
 - [no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)
   for the SD card driver and FatFs
-- [Lua](https://www.lua.org) 5.4 for scripts
+- [Lua](https://www.lua.org) 5.5 for scripts
 - lwIP and the CYW43 Wi-Fi driver, from the Pico SDK
 - SSH server glue in `src/ssh/`, derived from [pico-sshd](https://github.com/tjko/pico-sshd)
   (see [`THIRD_PARTY.md`](../THIRD_PARTY.md))

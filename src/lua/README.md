@@ -1,6 +1,6 @@
 # lua: scripts on core 1 (prototype)
 
-Lua 5.4 (`lib/lua`) runs on the second core, so a script can compute flat out without slowing
+Lua 5.5 (`lib/lua`) runs on the second core, so a script can compute flat out without slowing
 the main loop on core 0. Core 1 only computes. Anything that touches the system (the card, the
 log, the clock, a shell) is a request that core 0 answers.
 

@@ -85,7 +85,7 @@ static lua_State *session(size_t cap) {
     used = 0;
     limit = cap;
     stopping = false;
-    lua_State *L = lua_newstate(alloc, NULL);
+    lua_State *L = lua_newstate(alloc, NULL, 0);
     CHECK(L != NULL);
     luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
     luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
@@ -198,7 +198,7 @@ static int some_panic(lua_State *L) {
 TEST(an_error_outside_any_protected_call_ends_the_run) {
     used = 0;
     limit = 64 * 1024;
-    lua_State *L = lua_newstate(alloc, NULL);
+    lua_State *L = lua_newstate(alloc, NULL, 0);
     CHECK(L != NULL);
     lua_atpanic(L, some_panic);
     char msg[64];
@@ -227,7 +227,7 @@ static void raise_long(lua_State *L, void *ud) {
 TEST(the_message_is_copied_cut_or_replaced) {
     used = 0;
     limit = 1 << 20;
-    lua_State *L = lua_newstate(alloc, NULL);
+    lua_State *L = lua_newstate(alloc, NULL, 0);
     char msg[8];
     CHECK(!lua_guard_run(L, raise_long, NULL, msg, sizeof(msg)));
     CHECK(!strcmp(msg, "0123456"));

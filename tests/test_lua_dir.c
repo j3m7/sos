@@ -117,7 +117,7 @@ static void *capped_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
 
 static lua_State *new_state(void) {
     mem_used = mem_peak = 0;
-    lua_State *L = lua_newstate(capped_alloc, NULL);
+    lua_State *L = lua_newstate(capped_alloc, NULL, 0);
     luaL_requiref(L, LUA_GNAME, luaopen_base, 1);   // assert, error, type, ipairs
     lua_pop(L, 1);
     lua_dir_init(L, page, dir_close);

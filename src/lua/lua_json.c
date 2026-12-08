@@ -5,11 +5,9 @@
 
 #include "lua/lua_json.h"
 
-#include <locale.h>                            // lua_getlocaledecpoint on the host
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -309,7 +307,7 @@ int lua_json_decode(lua_State *L, const char *s, size_t n) {
 // The text grows in a userdata kept at a fixed stack slot (replaced by a bigger one as it grows),
 // so the collector frees it however the encoding ends: core 1 has no __gc.
 
-#define LUA_JSON_NUM_MAX 48                    // a number's text: lobject.h's MAXNUMBER2STR is 44
+#define LUA_JSON_NUM_MAX LUA_N2SBUFFSZ         // a number's text, as lua_numbertocstring() needs
 
 typedef struct {
     lua_State *L;
@@ -339,23 +337,13 @@ static void put_s(enc_t *e, const char *s) {
     put(e, s, strlen(s));
 }
 
-// The number at idx as Lua's tostring writes it (lobject.c's tostringbuff), into buf rather than
-// into a new Lua string: integers in LUA_INTEGER_FMT, floats in LUAI_NUMFFORMAT with ".0" added
-// when the text looks like an integer. Its length. On the board this file is built with the C
-// library's snprintf, as the Lua sources are (CMakeLists.txt): the SDK's own prints doubles
-// differently, and the host tests can't see that.
+// The number at idx as Lua's tostring writes it, into buf (LUA_JSON_NUM_MAX bytes) rather than
+// into a new Lua string; its length. Lua 5.5 does the conversion itself (lua_numbertocstring):
+// integers in LUA_INTEGER_FMT; floats with 15 digits, or 17 when 15 don't read back as the same
+// number, and ".0" added when the text looks like an integer.
 static size_t number_text(lua_State *L, int idx, char *buf) {
-    int n;
-    if (lua_isinteger(L, idx)) {
-        n = lua_integer2str(buf, LUA_JSON_NUM_MAX, lua_tointeger(L, idx));
-    } else {
-        n = lua_number2str(buf, LUA_JSON_NUM_MAX - 2, lua_tonumber(L, idx));
-        if (n > 0 && n < LUA_JSON_NUM_MAX - 2 && buf[strspn(buf, "-0123456789")] == '\0') {
-            buf[n++] = lua_getlocaledecpoint();
-            buf[n++] = '0';
-        }
-    }
-    return n > 0 && n < LUA_JSON_NUM_MAX ? (size_t)n : 0;
+    unsigned n = lua_numbertocstring(L, idx, buf);      // the length with its '\0'; 0: not a number
+    return n ? n - 1 : 0;
 }
 
 static void put_string(enc_t *e, const char *s, size_t n) {

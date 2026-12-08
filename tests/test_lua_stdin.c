@@ -152,7 +152,7 @@ static const char *run(const char *code, const char *const *in, bool fails, bool
     next_chunk = 0;
     fail_at_end = fails;
     heap_now = heap_peak = 0;
-    lua_State *L = lua_newstate(count_alloc, NULL);
+    lua_State *L = lua_newstate(count_alloc, NULL, 0);
     lua_register(L, "mem_mark", mem_mark);
     lua_register(L, "mem_peak", mem_peak);
     luaL_requiref(L, LUA_GNAME, luaopen_base, 1);

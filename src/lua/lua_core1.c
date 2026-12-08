@@ -1930,7 +1930,8 @@ static void run_job(void) {
     lua_job.ok = false;
     lua_job.error[0] = '\0';
 
-    lua_State *L = lua_newstate(lua_mem_alloc, &mem);
+    // The string hash seed is Lua's own (lauxlib.c), which reads lua_seed.h's clock here.
+    lua_State *L = lua_newstate(lua_mem_alloc, &mem, luaL_makeseed(NULL));
     main_L = L;
     if (!L) {
         snprintf(lua_job.error, sizeof(lua_job.error), "not enough memory to start");

@@ -83,7 +83,24 @@ TEST(text_still_loads) {
     CHECK(!strcmp(run(LOAD("'(', '=chunk'")), "nil|chunk:1: unexpected symbol near <eof>"));
 }
 
+// What a script written for Lua 5.4 meets in 5.5 (docs/lua.md, "The language").
+TEST(the_language_is_lua_5_5) {
+    CHECK(!strcmp(run("out = _VERSION"), "Lua 5.5"));
+    // A for loop's control variable can't be assigned.
+    CHECK(!strcmp(run(LOAD("'for i = 1, 2 do i = 3 end', '=c'")),
+                  "nil|c:1: attempt to assign to const variable 'i'"));
+    // `global` declares globals, and is still an ordinary name where a script used it as one.
+    CHECK(!strcmp(run("out = load('global x; x = 8 return x')()"), "8"));
+    CHECK(!strcmp(run("out = load('local global = 9 return global')()"), "9"));
+    // Floats are written with the digits it takes to read them back.
+    CHECK(!strcmp(run("out = tostring(0.1 + 0.2) .. ' ' .. tostring(2^53) .. ' ' .. tostring(0.5)"),
+                  "0.30000000000000004 9007199254740992.0 0.5"));
+    // error(nil) arrives as a message, not as nil.
+    CHECK(!strcmp(run("local ok, e = pcall(error, nil) out = tostring(e)"), "<no error object>"));
+}
+
 TEST_MAIN(
+    RUN(the_language_is_lua_5_5);
     RUN(binary_chunks_are_refused);
     RUN(modes_other_than_text_are_refused);
     RUN(string_dump_is_gone);
