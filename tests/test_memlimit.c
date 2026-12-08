@@ -36,6 +36,10 @@ TEST(set_by_name_within_range) {
     CHECK(!memlimit_set("lua", MEMLIMIT_LUA_MAX + 1, NULL, &why));
     CHECK(!strcmp(why, "out of range"));
     CHECK(!memlimit_set("lua", MEMLIMIT_LUA_MIN - 1, NULL, &why));
+    CHECK(memlimit_set("lua-psram", 2 * 1024 * 1024, &id, &why));  // its own, apart from lua's
+    CHECK_EQ(id, MEMLIMIT_LUA_PSRAM);
+    CHECK_EQ(memlimit_get(MEMLIMIT_LUA_PSRAM), 2u * 1024 * 1024);
+    CHECK(memlimit_get(MEMLIMIT_LUA) != 2u * 1024 * 1024);
     CHECK_EQ(memlimit_get(MEMLIMIT_LUA), MEMLIMIT_LUA_MIN);         // a refusal changes nothing
     CHECK(!memlimit_set("nope", 1, NULL, &why));
     CHECK(!strcmp(why, "no such limit"));

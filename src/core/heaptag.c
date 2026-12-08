@@ -235,6 +235,32 @@ void heap_reclaim(void) {
         dirtable_reclaim();
 }
 
+// files/dirtable.c's, for tables kept in a pool of their own (the PSRAM pool); weak, as above.
+#pragma weak dirtable_pool_pressure
+void dirtable_pool_pressure(void);
+#pragma weak dirtable_pool_reclaim
+void dirtable_pool_reclaim(void);
+
+void heap_pressure_in(heap_pool_t pool) {
+    if (pool == HEAP_POOL_SRAM)
+        heap_pressure();
+    else if (dirtable_pool_pressure)
+        dirtable_pool_pressure();
+}
+
+void heap_reclaim_in(heap_pool_t pool) {
+    if (pool == HEAP_POOL_SRAM) {
+        heap_reclaim();
+        return;
+    }
+    if (heap_main_thread && !heap_main_thread()) {
+        heap_pressure_in(pool);
+        return;
+    }
+    if (dirtable_pool_reclaim)
+        dirtable_pool_reclaim();
+}
+
 bool heap_admits(size_t need) {
     if (!heap_free || heap_free() >= need)
         return true;

@@ -737,6 +737,7 @@ The limits `mem limit` sets, each between a floor and a ceiling:
 | Name | Default | Range | What it limits |
 |---|---|---|---|
 | `lua` | 131072 bytes | 16 KB to 8 MB | the heap a script may allocate, taken when the script starts |
+| `lua-psram` | 131072 bytes | 16 KB to 8 MB | the same for a script started with `lua -p` (its state in PSRAM) |
 | `dirtable` | 32768 bytes | 4 KB to 512 KB | the directory tables' budget, taken at once (tables over it are freed); a test build sizes a table's chunk pointers for 127.5 KB |
 | `tar` | 4096 paths | 512 to 65536, in 512s | the paths `tar x` remembers (8 bytes each), taken when a `tar` starts; a test build sizes the array for the ceiling |
 | `gzip-window` | 4096 bytes | 512 to 32768, a power of two | deflate's window (windowBits 9 to 15) for `gzip` and `tar cz` |

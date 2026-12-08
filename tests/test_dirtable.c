@@ -703,6 +703,35 @@ TEST(in_their_own_pool_sram_pressure_leaves_the_tables) {
     teardown();
 }
 
+// Their own pool's pressure (a `lua -p` script refused PSRAM, core/heaptag.c's heap_pressure_in())
+// drops them at the next poll, and its reclaim at once; in SRAM the pool's pressure means nothing
+// to them (SRAM's own reaches them).
+TEST(their_own_pools_pressure_drops_them) {
+    static const dirtable_env_t own = {f_alloc, f_release, f_largest, f_reserve, f_now, f_busy,
+                                       true};
+    memset(&fake, 0, sizeof fake);
+    fake.largest = PLENTY;
+    fake.now = 1000;
+    dirtable_init(&own);
+    CHECK(build(1, 100, 300, 3));
+    dirtable_pool_pressure();
+    CHECK_EQ(dirtable_stats().tables, 1);   // at the next poll
+    dirtable_poll();
+    CHECK_EQ(dirtable_stats().tables, 0);
+    CHECK(build(1, 100, 300, 3));
+    dirtable_pool_reclaim();                // at once
+    CHECK_EQ(dirtable_stats().tables, 0);
+    CHECK_EQ(fake.blocks, 0);
+    teardown();
+    setup();                                // in SRAM
+    CHECK(build(1, 100, 300, 3));
+    dirtable_pool_pressure();
+    dirtable_pool_reclaim();
+    dirtable_poll();
+    CHECK_EQ(dirtable_stats().tables, 1);
+    teardown();
+}
+
 // An admission short of memory (heap_reclaim() in core/heaptag.c): the tables go at once, marks
 // stay; inside a FatFs call it waits for the next poll as pressure does.
 TEST(a_reclaim_drops_the_tables_at_once_but_keeps_marks) {
@@ -1405,6 +1434,7 @@ TEST_MAIN(
     RUN(the_tables_own_failures_do_not_raise_the_pressure_flag);
     RUN(pressure_from_another_core_drops_the_tables_at_the_next_poll_but_keeps_marks);
     RUN(in_their_own_pool_sram_pressure_leaves_the_tables);
+    RUN(their_own_pools_pressure_drops_them);
     RUN(pressure_during_a_build_waits_for_a_poll_outside_it);
     RUN(a_reclaim_drops_the_tables_at_once_but_keeps_marks);
     RUN(an_idle_table_goes_after_ten_minutes);

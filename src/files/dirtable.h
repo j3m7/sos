@@ -203,6 +203,11 @@ void dirtable_pressure(void);
 // at once, so the tables are freed before it looks again. Core 0's main loop, never inside a
 // FatFs call (dirtable_poll() keeps it for later if it is); nothing before dirtable_init().
 void dirtable_reclaim(void);
+// The same for the pool the tables are in when it isn't SRAM (own_pool: the PSRAM pool), from
+// core/heaptag.c's heap_pressure_in() and heap_reclaim_in(); nothing when they are in SRAM (SRAM's
+// pressure reaches them then).
+void dirtable_pool_pressure(void);
+void dirtable_pool_reclaim(void);
 // From the main loop (sdcard_poll()), never inside a FatFs call: drops the tables if pressure
 // was raised since the last poll, frees tables unused for DT_IDLE_MS, and clears "no memory"
 // marks when the heap has room again or they are DT_IDLE_MS old.

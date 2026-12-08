@@ -252,4 +252,4 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `lua <file>`<br>`lua -e <code>`<br>`lua`<br>`lua -b <file>`<br>`lua ps`<br>`lua stop`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |
+| `lua [-p] <file>`<br>`lua [-p] -e <code>`<br>`lua [-p]`<br>`lua [-p] -b <file>`<br>`lua ps`<br>`lua stop`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |

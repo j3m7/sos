@@ -1184,6 +1184,13 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_mem PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_mem PRIVATE lua_host)
     add_test(NAME lua_mem COMMAND test_lua_mem)
+    # The same allocator in PSRAM mode (`lua -p`, #1111 phase 2c), over a PSRAM pool.
+    add_executable(test_lua_mem_psram test_lua_mem_psram.c ${SOS_ROOT}/src/lua/lua_mem.c
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
+    target_include_directories(test_lua_mem_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+    target_compile_definitions(test_lua_mem_psram PRIVATE SOS_PSHEAP_RESET=1)
+    target_link_libraries(test_lua_mem_psram PRIVATE lua_host)
+    add_test(NAME lua_mem_psram COMMAND test_lua_mem_psram)
 
     # src/lua/lua_repl.c, lua_guard.c: a prompt line whose own text can't be allocated says so and
     # the session goes on; an error outside any protected call ends the run instead of aborting.

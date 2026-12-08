@@ -804,7 +804,7 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
                           (unsigned)in->max, in->unit);
         else
             shell_eprintf(sh, "usage: mem limit [<name> <value>[K|M] | <name> default | reset]; "
-                              "the names: lua dirtable tar gzip-window gzip-mem\n");
+                              "the names: lua lua-psram dirtable tar gzip-window gzip-mem\n");
         shell_job_failed(sh);
         return;
     }
@@ -2603,10 +2603,13 @@ static const shell_word_t sd_words[] = {
 #endif
 #if SOS_HAVE_LUA
 #if SOS_HAVE_FILES
+static const shell_word_t lua_p_words[] = {W("-e"), {"-b", NULL, SHELL_PATH}, END};
 static const shell_word_t lua_words[] = {
-    W("-e"), {"-b", NULL, SHELL_PATH}, W("ps"), W("stop"), END};
+    W("-e"), {"-b", NULL, SHELL_PATH}, {"-p", lua_p_words, SHELL_PATH}, W("ps"), W("stop"), END};
 #else // no script files: lua_command() refuses <file> and -b
-static const shell_word_t lua_words[] = {W("-e"), W("ps"), W("stop"), END};
+static const shell_word_t lua_p_words[] = {W("-e"), END};
+static const shell_word_t lua_words[] = {W("-e"), {"-p", lua_p_words, 0}, W("ps"), W("stop"),
+                                         END};
 #endif
 #endif
 static const shell_word_t url_start[] = {{"https://", NULL, SHELL_NOSPACE}, END};
@@ -2620,7 +2623,8 @@ static const shell_word_t mem_release_words[] = {W("first"), END};
 static const shell_word_t mem_stack_words[] = {W("reset"), END};
 static const shell_word_t mem_limit_value_words[] = {W("default"), END};
 static const shell_word_t mem_limit_words[] = {
-    {"lua", mem_limit_value_words, 0}, {"dirtable", mem_limit_value_words, 0},
+    {"lua", mem_limit_value_words, 0}, {"lua-psram", mem_limit_value_words, 0},
+    {"dirtable", mem_limit_value_words, 0},
     {"tar", mem_limit_value_words, 0}, {"gzip-window", mem_limit_value_words, 0},
     {"gzip-mem", mem_limit_value_words, 0}, W("reset"), END};
 static const shell_word_t mem_words[] = {

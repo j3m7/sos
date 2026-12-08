@@ -96,7 +96,10 @@ void psheap_free(void *p) {
 size_t psheap_usable(const void *p) {
     if (!p || !psheap_owns(p))
         return 0;
-    // A held block's size doesn't change under another caller, so no lock.
+    // No lock: a held block's size bits don't change under another caller. The same header
+    // word's flag bits do (TLSF marks the previous block free or used when the other core
+    // frees or takes its neighbour), but tlsf_block_size() masks them, and on the M33 it is
+    // one aligned load, so the size read is whole. A race detector on the host still sees it.
     return tlsf_block_size((void *)(uintptr_t)p);
 }
 
