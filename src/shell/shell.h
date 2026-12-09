@@ -285,6 +285,18 @@ typedef struct {
     } search;
 } shell_history_t;
 
+// Background jobs (docs/design/jobs.md). While one is stepped, `cur` is its entry and `fg`
+// points at the foreground's context, set aside (shell_t's `job` is the entry's then).
+typedef struct {
+    shell_bg_t tab[SHELL_BG_MAX];
+    shell_bg_t *cur;
+    shell_job_t *fg;
+    unsigned char turn;         // the entry the next background step starts looking at
+    bool msg_aside;             // shell_hide_input() during a background step: to the terminal
+    unsigned warned;            // shell_t's `lines` when warned_by last refused for background jobs
+    const char *warned_by;      // the command that refused (shell_jobs_warn()); NULL none
+} shell_jobs_t;
+
 // The terminal: its width, the output filter's state, Ctrl-L.
 typedef struct {
     // The console's width (io->columns NULL): asked once, when a line nears 80 columns
@@ -328,16 +340,8 @@ struct shell {
     shell_ahead_t ahead;        // input typed while a job ran
     char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
     shell_history_t hist;       // the session's commands, for Up/Down and Ctrl-R
-    // Background jobs (docs/design/jobs.md). While one is stepped, `cur` is its entry and `fg`
-    // points at the foreground's context, set aside (`job` above is the entry's then).
-    shell_bg_t bg[SHELL_BG_MAX];
-    shell_bg_t *cur;
-    shell_job_t *fg;
-    unsigned char bg_turn;      // the entry the next background step starts looking at
-    bool msg_aside;             // shell_hide_input() during a background step: to the terminal
+    shell_jobs_t jobs;          // the background jobs
     unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
-    unsigned jobs_warned;       // `lines` when jobs_warned_by last refused for background jobs
-    const char *jobs_warned_by; // the command that refused (shell_jobs_warn()); NULL none
     const char *stop_why;       // why the job being cancelled stops, when not Ctrl-C (`kill`)
 };
 
@@ -708,7 +712,7 @@ bool shell_output_held(shell_t *sh);
 
 // Is the command running now a background job (`<line> &`)?
 static inline bool shell_in_background(const shell_t *sh) {
-    return sh->cur != NULL;
+    return sh->jobs.cur != NULL;
 }
 
 // The owner of what the running command holds board-wide (files/bigjob.h): the identity of its

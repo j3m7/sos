@@ -954,7 +954,7 @@ TEST(background_notices_wait_for_attach) {
     CHECK(detach_shell(s, 1000, &why));
     for (int i = 0; i < 8; i++)
         detach_poll(2000 + (uint64_t)i, NULL);
-    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_DONE);
+    CHECK_EQ(s->sh.jobs.tab[0].state, SHELL_BG_DONE);
     CHECK(strstr(ring_text(s), "[1] done") == NULL);
     CHECK(detach_wanted(s));                        // the unshown notice keeps it
     clear(&fk[1]);
@@ -962,7 +962,7 @@ TEST(background_notices_wait_for_attach) {
     for (int i = 0; i < 3; i++)
         shell_poll(&s->sh);
     CHECK(strstr(fk[1].out, "[1] done: count 3\r\ncount 3\r\ncount 2\r\ncount 1\r\n") != NULL);
-    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_FREE);
+    CHECK_EQ(s->sh.jobs.tab[0].state, SHELL_BG_FREE);
     drop(s);
     finish();
 }
@@ -977,7 +977,7 @@ TEST(a_paused_background_job_lets_a_detached_shell_expire) {
     shell_poll(&s->sh);
     for (int i = 0; i < 20; i++)
         shell_poll(&s->sh);
-    CHECK_EQ(s->sh.bg[0].held.len, (size_t)SHELL_JOB_RING);
+    CHECK_EQ(s->sh.jobs.tab[0].held.len, (size_t)SHELL_JOB_RING);
     CHECK(!shell_busy(&s->sh));
     CHECK(shell_worth_keeping(&s->sh));
     const char *why = NULL;
@@ -1007,16 +1007,16 @@ TEST(attach_replays_the_ring_then_the_jobs_in_order) {
     type(&fk[0], "\x1a");                          // [3]: stopped
     shell_poll(&s->sh);
     shell_poll(&s->sh);
-    CHECK_EQ(s->sh.bg[2].state, SHELL_BG_STOPPED);
+    CHECK_EQ(s->sh.jobs.tab[2].state, SHELL_BG_STOPPED);
     type(&fk[0], "count 4\r");                     // the foreground, printing while detached
     shell_poll(&s->sh);
     const char *why = NULL;
     CHECK(detach_shell(s, 1000, &why));
     for (int i = 0; i < 40; i++)
         detach_poll(2000 + (uint64_t)i, NULL);
-    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_DONE);
-    CHECK_EQ(s->sh.bg[1].state, SHELL_BG_RUNNING);
-    CHECK(s->sh.bg[1].held.len > 0);
+    CHECK_EQ(s->sh.jobs.tab[0].state, SHELL_BG_DONE);
+    CHECK_EQ(s->sh.jobs.tab[1].state, SHELL_BG_RUNNING);
+    CHECK(s->sh.jobs.tab[1].held.len > 0);
     CHECK(strstr(ring_text(s), "count 1") != NULL);    // the foreground's, in the detach ring
     CHECK(strstr(ring_text(s), "[1]") == NULL);
     clear(&fk[1]);
@@ -1031,8 +1031,8 @@ TEST(attach_replays_the_ring_then_the_jobs_in_order) {
     CHECK(fgout < done && done < run);
     CHECK(strstr(out, "[3]") == NULL);              // told at ^Z; its output waits for `fg`
     CHECK(!run || strstr(run + 1, "[2] running") == NULL);  // once
-    CHECK(!s->sh.bg[1].replay);
-    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_FREE);
+    CHECK(!s->sh.jobs.tab[1].replay);
+    CHECK_EQ(s->sh.jobs.tab[0].state, SHELL_BG_FREE);
     drop(s);
     finish();
 }
@@ -1050,13 +1050,13 @@ TEST(a_job_ending_before_the_prompt_is_shown_once) {
     CHECK(detach_shell(s, 1000, &why));
     for (int i = 0; i < 4; i++)
         detach_poll(2000 + (uint64_t)i, NULL);
-    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(s->sh.jobs.tab[0].state, SHELL_BG_RUNNING);
     clear(&fk[1]);
     detach_attach(s, &io, &fk[1], 0, 3000);
-    CHECK(s->sh.bg[0].replay);
-    for (int i = 0; i < 400 && s->sh.bg[0].state != SHELL_BG_FREE; i++)
+    CHECK(s->sh.jobs.tab[0].replay);
+    for (int i = 0; i < 400 && s->sh.jobs.tab[0].state != SHELL_BG_FREE; i++)
         shell_poll(&s->sh);
-    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_FREE);
+    CHECK_EQ(s->sh.jobs.tab[0].state, SHELL_BG_FREE);
     const char *done = strstr(fk[1].out, "[1] done: count 30\r\ncount 30\r\n");
     CHECK(done != NULL);
     CHECK(strstr(fk[1].out, "[1] running") == NULL);
