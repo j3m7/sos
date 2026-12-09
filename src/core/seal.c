@@ -10,6 +10,11 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/aes.h>
 
+// The sealed layout (sealer.h) is fixed: GCM's usual 96-bit nonce, a whole-block tag and an
+// AES-256 key, as the calls below assume.
+_Static_assert(SEALER_NONCE_LEN == GCM_NONCE_MID_SZ && SEALER_TAG_LEN == WC_AES_BLOCK_SIZE &&
+               SEAL_KEY_LEN == AES_256_KEY_SIZE, "AES-256-GCM sizes");
+
 static void wipe(void *p, size_t len) {
     volatile uint8_t *v = p;
     while (len--)

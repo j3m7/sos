@@ -7,6 +7,8 @@
 
 #include <string.h>
 
+#include <wolfssl/wolfcrypt/sha256.h>
+
 static const uint8_t magic[16] = "SOS-CRYPT-CARD\0";    // 14 characters and two NULs
 
 enum {
@@ -22,6 +24,12 @@ _Static_assert(OFF_TAG == OFF_KEY + SDCRYPT_KEY_LEN, "layout");
 #define WRAP_GCM_CARDKEY    2
 #define TAG_LEN     16
 
+// The sector layout is fixed: GCM's usual 96-bit nonce and whole-block tag, an AES-256 wrap key,
+// and XTS-AES-128's two 128-bit keys, as the calls below assume.
+_Static_assert(SDCRYPT_NONCE_LEN == GCM_NONCE_MID_SZ && TAG_LEN == WC_AES_BLOCK_SIZE &&
+               SDCRYPT_DEVKEY_LEN == AES_256_KEY_SIZE && SDCRYPT_KEY_LEN == 2 * AES_128_KEY_SIZE,
+               "AES-GCM and XTS-AES-128 sizes");
+
 // The cipher states (Hmac, Aes: about 1 KB each) are on the heap, not the stack: these run under
 // a card initialization, which FatFs can start from deep in any file call. Wiped before freeing.
 static void *state_new(size_t size) {
@@ -33,15 +41,19 @@ static void state_free(void *p, size_t size) {
     XFREE(p, NULL, DYNAMIC_TYPE_TMP_BUFFER);
 }
 
+// wc_HmacFinal() writes a whole SHA-256 digest into `out`.
+_Static_assert(SDCRYPT_DEVKEY_LEN == WC_SHA256_DIGEST_SIZE,
+               "the card key is an HMAC-SHA256 output");
+
 int sdcrypt_wrap_key(uint8_t out[SDCRYPT_DEVKEY_LEN], const uint8_t base[SDCRYPT_DEVKEY_LEN],
-                     const uint8_t owner[32]) {
+                     const uint8_t owner[SDCRYPT_OWNER_LEN]) {
     sdcrypt_wipe(out, SDCRYPT_DEVKEY_LEN);
     Hmac *hmac = state_new(sizeof(*hmac));
     if (!hmac)
         return SDCRYPT_NO_MEMORY;
     bool init = wc_HmacInit(hmac, NULL, INVALID_DEVID) == 0;
     bool ok = init && wc_HmacSetKey(hmac, WC_SHA256, base, SDCRYPT_DEVKEY_LEN) == 0 &&
-              wc_HmacUpdate(hmac, owner, 32) == 0 && wc_HmacFinal(hmac, out) == 0;
+              wc_HmacUpdate(hmac, owner, SDCRYPT_OWNER_LEN) == 0 && wc_HmacFinal(hmac, out) == 0;
     if (init)
         wc_HmacFree(hmac);
     state_free(hmac, sizeof(*hmac));

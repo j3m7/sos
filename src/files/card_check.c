@@ -178,7 +178,7 @@ health_step_t card_check_step(void **state, bool cancel, health_result_t *out) {
     } else if (got == sizeof(c->buf) && c->pos < c->size) {
         return HEALTH_MORE;
     } else {
-        uint8_t hash[32];
+        uint8_t hash[WC_SHA256_DIGEST_SIZE];
         c->seen.roots = wc_Sha256Final(&c->sha, hash) == 0 &&
                                 !memcmp(hash, settings()->certs_hash, sizeof(hash))
                             ? STATECHECK_ROOTS_MATCH : STATECHECK_ROOTS_CHANGED;
