@@ -395,7 +395,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "man [<topic>]     the manual: list pages or read one (man install fetches them)\n");
 #endif
 #if SOS_HAVE_LUA && SOS_HAVE_FILES
-    shell_printf(sh, "lua <file> | lua -e <code>  run a Lua script (on core 1; Ctrl-C stops)\n");
+    shell_printf(sh, "lua <file> [<arg>...] | lua -e <code>  run a Lua script (on core 1; Ctrl-C stops)\n");
 #elif SOS_HAVE_LUA
     shell_printf(sh, "lua -e <code>     run Lua code (on core 1; Ctrl-C stops)\n");
 #endif
@@ -403,7 +403,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "lua               interactive Lua prompt (Ctrl-D or exit leaves)\n");
 #endif
 #if SOS_HAVE_LUA && SOS_HAVE_FILES
-    shell_printf(sh, "lua -b <file>     run a script in the background (output to the log)\n");
+    shell_printf(sh, "lua -b <file> [<arg>...]  run a script in the background (output to the log)\n");
 #endif
 #if SOS_HAVE_LUA
     shell_printf(sh, "lua ps | lua stop the running script / stop it\n");

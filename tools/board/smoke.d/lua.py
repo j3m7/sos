@@ -3,7 +3,8 @@
 #
 # smoke.py module: Lua, docs/feature-review.md section 15. Over SSH, in /smoke-lua. What it
 # doesn't do: the interactive prompt's Tab completion, sos.http against the 90 KB front page,
-# and autorun.lua. require() is tried with package.path set to /smoke-lua, so /lib is left alone;
+# and autorun.lua. require() is tried with package.path set to /smoke-lua, so /lib is left alone,
+# and then for a module beside the script, with package.path as it comes (#1141);
 # the background-script steps skip themselves when a script already runs (an autorun, say),
 # so that `lua stop` never stops someone else's.
 
@@ -12,7 +13,7 @@ import time
 
 SECTION = "15"
 DIR = "/smoke-lua"
-FILES = ["greet.lua", "g.lua", "n.lua", "tick.lua", "f.txt"]
+FILES = ["greet.lua", "g.lua", "n.lua", "tick.lua", "f.txt", "a.lua", "side.lua", "main.lua"]
 
 
 def run_expect(cmd, patterns):
@@ -30,6 +31,44 @@ def module():
         ssh.run("echo 'package.path = \"/smoke-lua/?.lua;\" .. package.path "
                 "print(require(\"greet\").hello(\"pico\"))' > /smoke-lua/g.lua")
         return run_expect("lua /smoke-lua/g.lua", [r"^hello, pico$"])(ssh)
+    return check
+
+
+def arguments():
+    def check(ssh):
+        ssh.run("echo 'print(arg[0], #arg, ...) if arg[1] == \"wait\" then sos.sleep(60000) end' "
+                "> /smoke-lua/a.lua")
+        ok, why = run_expect("lua /smoke-lua/a.lua one 'two words' 3",
+                             [r"^/smoke-lua/a\.lua\t3\tone\ttwo words\t3$"])(ssh)
+        if not ok:
+            return ok, why
+        # An unknown option is a usage error, not a file to run.
+        ok, why = run_expect("lua -x /smoke-lua/a.lua", [r"^usage: lua "])(ssh)
+        if not ok:
+            return ok, why
+        # In the background too, and `lua ps` shows the words: cut after 60 characters.
+        if re.search(r"\S+\.lua", ssh.run("lua ps")):
+            return True, "background part skipped: a script already runs"
+        ssh.run("lua -b /smoke-lua/a.lua wait 'two words' " + " ".join(["0123456789"] * 5))
+        ps = ssh.run("lua ps")
+        ssh.run("lua stop")
+        for _ in range(5):                      # the next steps start scripts of their own
+            if "a.lua" not in ssh.run("lua ps"):
+                break
+            time.sleep(1)
+        want = "/smoke-lua/a.lua wait two words " + " ".join(["0123456789"] * 4) + " 0..."
+        if want + ": in the background" not in ps:
+            return False, f"lua ps doesn't show the words as expected: {ps[:200]!r}"
+        return True, ""
+    return check
+
+
+def module_beside():
+    def check(ssh):
+        ssh.run("echo 'return { where = \"beside\" }' > /smoke-lua/side.lua")
+        ssh.run("echo 'print(require(\"side\").where, arg[0])' > /smoke-lua/main.lua")
+        # Started from another directory (the session's), with nothing set by the script.
+        return run_expect("lua /smoke-lua/main.lua", [r"^beside\t/smoke-lua/main\.lua$"])(ssh)
     return check
 
 
@@ -90,6 +129,8 @@ STEPS = [
     ("json", ("lua -e 'print(sos.json.encode({a=1, b={true, false}}))'",
               [r'"a":1', r'"b":\[true,false\]'])),
     ("require", module()),
+    ("arguments", arguments()),
+    ("require beside the script", module_beside()),
     ("http no redirect", ("lua -e 'local r = sos.http.get(\"https://letsencrypt.org/docs\") "
                           "print(r.status, r.redirects)'", [r"^301\t0$"])),
     ("http redirects", ("lua -e 'local r = sos.http.get(\"https://letsencrypt.org/docs\", "

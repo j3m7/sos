@@ -44,6 +44,8 @@ typedef struct {
     const char *code;               // `lua -e` source (core 0 owns it), or NULL: run `path`
     size_t code_len;
     char path[LUA_PATH_MAX];        // script file (absolute)
+    const char *args;               // the words after it (`lua <file> <arg>...`, #1135), packed
+    size_t args_len;                // by lua_script_pack() (core 0 owns them); NULL, 0: none
     char cwd[LUA_PATH_MAX];         // working directory for relative paths in the script
     // The time zone when the script started (sos.localdate, sos.localtime, sos.zone; #240):
     // copied from the configuration here, so a change on core 0 meanwhile can't tear the rule
