@@ -302,10 +302,10 @@ TEST(wanted_only_with_something_to_keep) {
     j.run = false;
     shell_poll(&s->sh);                             // the job ends; the input still waits
     CHECK(!shell_job_running(&s->sh));
-    CHECK(s->sh.ahead_len > 0);
+    CHECK(s->sh.ahead.len > 0);
     CHECK(detach_wanted(s));                        // typed-ahead input
     shell_poll(&s->sh);                             // runs it
-    CHECK_EQ(s->sh.ahead_len, 0);
+    CHECK_EQ(s->sh.ahead.len, 0);
     CHECK(!detach_wanted(s));
 
     shell_ask(&s->sh, "Name? ", false, on_answer, NULL);
@@ -736,7 +736,7 @@ TEST(typed_ahead_logout_frees) {
     shell_run_job(&s->sh, job_step, &j);
     type(&fk[0], "echo bye\rlogout\r");             // typed while the job ran
     shell_poll(&s->sh);
-    CHECK(s->sh.ahead_len > 0);
+    CHECK(s->sh.ahead.len > 0);
     const char *why = NULL;
     CHECK(detach_shell(s, 0, &why));
     detach_poll(1, NULL);                           // the job steps on
@@ -909,7 +909,7 @@ TEST(rebind_keeps_the_session) {
     shell_run_job(&sh, job_step, &j);
     type(&fk[0], "zz\r");
     shell_poll(&sh);
-    CHECK_EQ(sh.ahead_len, 3);
+    CHECK_EQ(sh.ahead.len, 3);
     keys_feed(&sh.in.keys, 0x1b);                      // mid-sequence, after a CR
     sh.in.last_was_cr = true;
     sh.in.tab_pressed = true;
@@ -921,8 +921,8 @@ TEST(rebind_keeps_the_session) {
     CHECK(sh.job.fn == job_step && sh.job.arg == &j);
     CHECK(sh.ask.fn == on_answer);
     CHECK(!strcmp(sh.ask.prompt, "Q? "));
-    CHECK_EQ(sh.ahead_len, 3);
-    CHECK(!memcmp(sh.ahead, "zz\r", 3));
+    CHECK_EQ(sh.ahead.len, 3);
+    CHECK(!memcmp(sh.ahead.buf, "zz\r", 3));
     CHECK_EQ(sh.le.len, 3);
     CHECK(!memcmp(sh.le.text, "par", 3));
     CHECK_EQ(sh.history_len, hist);

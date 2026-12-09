@@ -238,6 +238,24 @@ typedef struct {
     bool tab_pressed;           // the last key was a Tab that couldn't complete: the next lists
 } shell_decode_t;
 
+// What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's
+// "before". Rows count from the prompt's first row; drawn with this width and prompt.
+typedef struct {
+    char buf[SHELL_LINE_MAX];
+    size_t len, cursor;
+    unsigned row, width, prompt_cols;
+} shell_shown_t;
+
+// Input typed while a job ran, processed when it ends.
+typedef struct {
+    char buf[SHELL_LINE_MAX];
+    size_t len;
+    // Input that arrived with `buf` full was dropped, after buf[0..lost_at): when the job ends,
+    // the line open at that point is refused, not run without its middle (#1067).
+    bool lost;
+    size_t lost_at;
+} shell_ahead_t;
+
 // The terminal: its width, the output filter's state, Ctrl-L.
 typedef struct {
     // The console's width (io->columns NULL): asked once, when a line nears 80 columns
@@ -271,23 +289,14 @@ struct shell {
     // The words of the line whose command is starting, while its handler runs (shell_args_line()),
     // else NULL: they die with the line.
     const words_t *words;
-    // What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's
-    // "before". Rows count from the prompt's first row; drawn with this width and prompt.
-    char shown[SHELL_LINE_MAX];
-    size_t shown_len, shown_cursor;
-    unsigned shown_row, shown_width, prompt_cols;
+    shell_shown_t shown;        // what the screen shows of the line
     shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
     // The line running now (shell_run_job): its job, stepped by shell_poll with no prompt or
     // command input meanwhile, its pipeline and chain, what it is timed and owned as.
     shell_job_t job;
     bool ending;                // shell_end() is cancelling the job (shell_ending())
     const char *end_why;        // and why, if not the session's end (shell_end_because())
-    char ahead[SHELL_LINE_MAX]; // input typed while a job ran, processed when it ends
-    size_t ahead_len;
-    // Input that arrived with `ahead` full was dropped, after ahead[0..ahead_lost_at): when the
-    // job ends, the line open at that point is refused, not run without its middle (#1067).
-    bool ahead_lost;
-    size_t ahead_lost_at;
+    shell_ahead_t ahead;        // input typed while a job ran
     char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
     // Command history for Up/Down: the commands run in this session, oldest first, each ending
     // in '\0'. Only commands: never answers to questions (passwords). Wiped when a session

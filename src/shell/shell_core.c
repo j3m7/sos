@@ -134,6 +134,7 @@ enum { WQ_NONE, WQ_ASKED, WQ_DONE };
 static size_t text_columns(const char *text, size_t len);
 static unsigned edit_width(shell_t *sh);
 static void shown_forget(shell_t *sh);
+static void ahead_wipe(shell_t *sh);
 static bool no_terminal(shell_t *sh);
 static void edit_flush(shell_t *sh);
 static void edit_to_end(shell_t *sh);
@@ -546,15 +547,15 @@ static void prompt(shell_t *sh) {
                          sh->search.failed ? "failed " : "", (int)sh->search.q_len, sh->search.q);
         size_t len = n < 0 ? 0 : (size_t)n < sizeof(sp) ? (size_t)n : sizeof(sp) - 1;
         write_out(sh, sp, len);
-        sh->prompt_cols = (unsigned)text_columns(sp, len);
+        sh->shown.prompt_cols = (unsigned)text_columns(sp, len);
         wipe(sp, sizeof(sp));   // the query is typed text
     } else {
         shell_printf(sh, "%s", p);
-        sh->prompt_cols = (unsigned)prompt_columns(p);
+        sh->shown.prompt_cols = (unsigned)prompt_columns(p);
     }
     sh->search.dirty = false;   // the prompt on screen is the current one
     shown_forget(sh);           // after the prompt: nothing of the line shown yet
-    sh->shown_width = edit_width(sh);
+    sh->shown.width = edit_width(sh);
 }
 
 // The question the calls after shell_ask() refine: a background job's, kept in its entry for
@@ -630,12 +631,12 @@ void shell_clear_history(shell_t *sh) {
 void shell_discard_input(shell_t *sh) {
     lineedit_wipe(&sh->le);
     wipe(sh->line, sizeof(sh->line));
-    wipe(sh->ahead, sizeof(sh->ahead));
+    wipe(sh->ahead.buf, sizeof(sh->ahead.buf));
     pend_drop(sh);
     shown_forget(sh);
     shell_clear_history(sh);
-    sh->ahead_len = 0;
-    sh->ahead_lost = false;
+    sh->ahead.len = 0;
+    sh->ahead.lost = false;
     sh->in.last_was_cr = false;
     sh->in.keys = (keys_t)KEYS_INIT;
     sh->in.tab_pressed = false;
@@ -912,9 +913,9 @@ static void page_early(shell_t *sh) {
     sh->job.fn = NULL;
     sh->job.arg = NULL;
     p->paging = true;                       // from here the pager's output reaches the screen
-    wipe(sh->ahead, sh->ahead_len);
-    sh->ahead_len = 0;
-    sh->ahead_lost = false;
+    wipe(sh->ahead.buf, sh->ahead.len);
+    sh->ahead.len = 0;
+    sh->ahead.lost = false;
     if (shell_page_growing(sh, p->name, p->buf, p->len))
         return;
     p->paging = false;                      // it said why; the producer runs on, captured
@@ -1713,8 +1714,8 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->job.arg = NULL;
     sh->job.key = NULL;
     pipe_drop(sh);
-    sh->ahead_len = 0;
-    sh->ahead_lost = false;
+    sh->ahead.len = 0;
+    sh->ahead.lost = false;
     strcpy(sh->cwd, "/");
     shell_clear_history(sh);    // a new session doesn't see the last one's commands
 }
@@ -1869,7 +1870,7 @@ bool shell_busy(const shell_t *sh) {
 }
 
 bool shell_fg_busy(const shell_t *sh) {
-    return fg_job(sh) != NULL || sh->ahead_len > 0;
+    return fg_job(sh) != NULL || sh->ahead.len > 0;
 }
 
 static int route_space(shell_t *sh);
@@ -1950,9 +1951,7 @@ static void end_session(shell_t *sh, const char *why, bool all) {
     // the question refused) and input typed ahead (#537).
     lineedit_wipe(&sh->le);
     wipe(sh->line, sizeof(sh->line));
-    wipe(sh->ahead, sizeof(sh->ahead));
-    sh->ahead_len = 0;
-    sh->ahead_lost = false;
+    ahead_wipe(sh);
     pend_drop(sh);
 }
 
@@ -2416,7 +2415,7 @@ static void notice_start(shell_t *sh, shell_bg_t *e) {
 // could be overwritten before anyone sees it: those wait for the login, or for `attach`.
 static void bg_notice(shell_t *sh) {
     if (!sh->io || sh->io->detached || shell_locked(sh) || sh->job.fn || sh->ask.fn ||
-        sh->ahead_len || sh->search.on || sh->term.redraw || sh->term.redraw_held)
+        sh->ahead.len || sh->search.on || sh->term.redraw || sh->term.redraw_held)
         return;
     shell_bg_t *e = NULL;
     for (int i = 0; i < SHELL_BG_MAX; i++) {
@@ -2682,9 +2681,7 @@ static bool fg_stop(shell_t *sh) {
         lineedit_clear(&sh->le);
         pend_drop(sh);
         shown_forget(sh);
-        wipe(sh->ahead, sizeof(sh->ahead));
-        sh->ahead_len = 0;
-        sh->ahead_lost = false;
+        ahead_wipe(sh);
         sh->ask = (shell_question_t){0};
     }
     ctx_take(sh, &e->job);
@@ -3107,10 +3104,10 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line, 
 // Input arrived with no room left in `ahead` and was dropped (#1067): remember where, the first
 // time. What comes after it can only join a line that lost its middle.
 static void ahead_lost(shell_t *sh) {
-    if (sh->ahead_lost)
+    if (sh->ahead.lost)
         return;
-    sh->ahead_lost = true;
-    sh->ahead_lost_at = sh->ahead_len;
+    sh->ahead.lost = true;
+    sh->ahead.lost_at = sh->ahead.len;
 }
 
 // The job has ended and the typed-ahead input is being replayed, up to where input was dropped:
@@ -3127,12 +3124,12 @@ static void input_lost(shell_t *sh) {
 // Keep input that arrives while a job runs, to process once it's done. Beyond the buffer it is
 // dropped (poll_job(): Ctrl-C must still be seen).
 static void stash(shell_t *sh, const char *buf, size_t n) {
-    size_t room = sizeof(sh->ahead) - sh->ahead_len;
+    size_t room = sizeof(sh->ahead.buf) - sh->ahead.len;
     bool cut = n > room;
     if (cut)
         n = room;               // only when a single read brought more than the buffer holds
-    memcpy(sh->ahead + sh->ahead_len, buf, n);
-    sh->ahead_len += n;
+    memcpy(sh->ahead.buf + sh->ahead.len, buf, n);
+    sh->ahead.len += n;
     if (cut)
         ahead_lost(sh);
 }
@@ -3246,23 +3243,30 @@ static bool editing(shell_t *sh) {
 }
 
 static lineedit_view_t shown_view(const shell_t *sh) {
-    lineedit_view_t v = {sh->shown, sh->shown_len, sh->shown_cursor};
+    lineedit_view_t v = {sh->shown.buf, sh->shown.len, sh->shown.cursor};
     return v;
 }
 
 static void shown_take(shell_t *sh, unsigned row) {
-    memcpy(sh->shown, sh->le.text, sh->le.len);
-    if (sh->shown_len > sh->le.len)
-        wipe(sh->shown + sh->le.len, sh->shown_len - sh->le.len);
-    sh->shown_len = sh->le.len;
-    sh->shown_cursor = sh->le.cursor;
-    sh->shown_row = row;
+    memcpy(sh->shown.buf, sh->le.text, sh->le.len);
+    if (sh->shown.len > sh->le.len)
+        wipe(sh->shown.buf + sh->le.len, sh->shown.len - sh->le.len);
+    sh->shown.len = sh->le.len;
+    sh->shown.cursor = sh->le.cursor;
+    sh->shown.row = row;
 }
 
 static void shown_forget(shell_t *sh) {
-    wipe(sh->shown, sizeof(sh->shown));
-    sh->shown_len = sh->shown_cursor = 0;
-    sh->shown_row = 0;
+    wipe(sh->shown.buf, sizeof(sh->shown.buf));
+    sh->shown.len = sh->shown.cursor = 0;
+    sh->shown.row = 0;
+}
+
+// Input typed ahead is dropped, wiped: it may be half a password.
+static void ahead_wipe(shell_t *sh) {
+    wipe(sh->ahead.buf, sizeof(sh->ahead.buf));
+    sh->ahead.len = 0;
+    sh->ahead.lost = false;
 }
 
 // The renderer's bytes, as the shell's output: text through the terminal filter, control
@@ -3300,7 +3304,7 @@ static void width_send(shell_t *sh) {
 static void width_ask(shell_t *sh) {
     if (sh->io->columns || sh->term.width_query != WQ_NONE)
         return;
-    if (sh->prompt_cols + lineedit_columns(&sh->le, 0, sh->le.len) < WIDTH_ASK_AT)
+    if (sh->shown.prompt_cols + lineedit_columns(&sh->le, 0, sh->le.len) < WIDTH_ASK_AT)
         return;
     width_send(sh);
 }
@@ -3325,11 +3329,11 @@ static bool no_terminal(shell_t *sh) {
 
 static void plain_echo(shell_t *sh) {
     size_t d = 0;
-    while (d < sh->shown_len && d < sh->le.len && sh->shown[d] == sh->le.text[d])
+    while (d < sh->shown.len && d < sh->le.len && sh->shown.buf[d] == sh->le.text[d])
         d++;
     while (d > 0 && d < sh->le.len && (sh->le.text[d] & 0xc0) == 0x80)
         d--;                            // a character boundary in both (same bytes before it)
-    size_t old_cols = text_columns(sh->shown + d, sh->shown_len - d);
+    size_t old_cols = text_columns(sh->shown.buf + d, sh->shown.len - d);
     size_t new_cols = text_columns(sh->le.text + d, sh->le.len - d);
     if (d == sh->le.len) {              // only removed at the end: Backspace
         for (size_t i = 0; i < old_cols; i++)
@@ -3353,9 +3357,9 @@ static void edit_draw(shell_t *sh, lineedit_emit_fn emit) {
     if (!sh->ask.secret && sh->le.len && no_terminal(sh))
         emit(sh, LINEEDIT_TEXT, sh->le.text, sh->le.len);   // as it is, no layout
     else if (!sh->ask.secret && !no_terminal(sh))   // an empty line too: a prompt wider than the
-        row = lineedit_draw(lineedit_view(&sh->le), sh->prompt_cols, width, emit, sh);   // terminal
-                                                // (a search's) puts the cursor below row 0
-    sh->shown_width = width;
+        row = lineedit_draw(lineedit_view(&sh->le), sh->shown.prompt_cols, width, emit,
+                            sh);                // terminal (a search's) puts the cursor below row 0
+    sh->shown.width = width;
     if (sh->ask.secret)
         shown_forget(sh);               // nothing was drawn: keep no copy of a half-typed secret
     else
@@ -3366,12 +3370,12 @@ static void edit_draw(shell_t *sh, lineedit_emit_fn emit) {
 // bytes the shell always sent ("\r ESC [ K").
 static void edit_erase(shell_t *sh, lineedit_emit_fn emit) {
     unsigned last = sh->ask.secret || no_terminal(sh)
-                        ? 0 : lineedit_pos(shown_view(sh), sh->shown_len, sh->prompt_cols,
-                                           sh->shown_width).row;
-    if (last == 0 && (sh->prompt_cols < sh->shown_width || sh->shown_width == 0))
+                        ? 0 : lineedit_pos(shown_view(sh), sh->shown.len, sh->shown.prompt_cols,
+                                           sh->shown.width).row;
+    if (last == 0 && (sh->shown.prompt_cols < sh->shown.width || sh->shown.width == 0))
         emit(sh, LINEEDIT_CTL, "\r\x1b[K", 4);
     else
-        lineedit_erase(sh->shown_row, emit, sh);
+        lineedit_erase(sh->shown.row, emit, sh);
     shown_forget(sh);
 }
 
@@ -3407,12 +3411,12 @@ static void edit_flush(shell_t *sh) {
     if (sh->ask.secret)
         return;
     if (no_terminal(sh)) {
-        if (sh->shown_len != sh->le.len || memcmp(sh->shown, sh->le.text, sh->le.len) != 0)
+        if (sh->shown.len != sh->le.len || memcmp(sh->shown.buf, sh->le.text, sh->le.len) != 0)
             plain_echo(sh);
         return;
     }
     unsigned width = edit_width(sh);
-    if (width != sh->shown_width && (sh->shown_len || sh->le.len)) {
+    if (width != sh->shown.width && (sh->shown.len || sh->le.len)) {
         edit_erase(sh, edit_emit);
         prompt(sh);
         edit_draw(sh, edit_emit);
@@ -3424,12 +3428,12 @@ static void edit_flush(shell_t *sh) {
         edit_draw(sh, edit_emit);
         return;
     }
-    sh->shown_width = width;
-    if (sh->shown_len == sh->le.len && sh->shown_cursor == sh->le.cursor &&
-        memcmp(sh->shown, sh->le.text, sh->le.len) == 0)
+    sh->shown.width = width;
+    if (sh->shown.len == sh->le.len && sh->shown.cursor == sh->le.cursor &&
+        memcmp(sh->shown.buf, sh->le.text, sh->le.len) == 0)
         return;
-    unsigned row = lineedit_render(shown_view(sh), lineedit_view(&sh->le), sh->prompt_cols, width,
-                                   edit_emit, sh);
+    unsigned row = lineedit_render(shown_view(sh), lineedit_view(&sh->le), sh->shown.prompt_cols,
+                                   width, edit_emit, sh);
     shown_take(sh, row);
     width_ask(sh);
 }
@@ -4080,12 +4084,12 @@ static void raw_keys(shell_t *sh, const char *buf, size_t n) {
 #define RAW_PASS_MAX 256
 
 static void poll_raw(shell_t *sh) {
-    if (sh->ahead_len) {        // typed after the command that started the job, in the same read
-        size_t len = sh->ahead_len;
-        sh->ahead_len = 0;
-        sh->ahead_lost = false;
-        raw_keys(sh, sh->ahead, len);
-        wipe(sh->ahead, len);   // it may have held a password's bytes (the login's job, #667)
+    if (sh->ahead.len) {        // typed after the command that started the job, in the same read
+        size_t len = sh->ahead.len;
+        sh->ahead.len = 0;
+        sh->ahead.lost = false;
+        raw_keys(sh, sh->ahead.buf, len);
+        wipe(sh->ahead.buf, len);   // it may have held a password's bytes (the login's job, #667)
     }
     char buf[32];
     int n;
@@ -4141,7 +4145,7 @@ static void poll_job(shell_t *sh) {
                 cancel = true;
             else if (buf[i] == 0x1a)        // Ctrl-Z: stop it (jobs.md §3.4)
                 stop = true;
-            else if (sh->ahead_len < sizeof(sh->ahead))
+            else if (sh->ahead.len < sizeof(sh->ahead.buf))
                 stash(sh, &buf[i], 1);
             else
                 ahead_lost(sh);             // dropped: the line it was part of is refused
@@ -4155,13 +4159,11 @@ static void poll_job(shell_t *sh) {
         }
         // Not stopped (said why): what was typed around the ^Z is dropped, so its two sides
         // never join into one line or one answer.
-        wipe(sh->ahead, sizeof(sh->ahead));
-        sh->ahead_len = 0;
-        sh->ahead_lost = false;
+        ahead_wipe(sh);
     }
     if (cancel) {
-        sh->ahead_len = 0;
-        sh->ahead_lost = false;
+        sh->ahead.len = 0;
+        sh->ahead.lost = false;
         sh->job.time_cancel = sh->job.timed;
         const char *mark = sh->term.at_line_start ? "^C\n" : "\n^C\n";
         if (sh->job.pipe.pending) {             // a pipeline: ^C first, straight to the terminal,
@@ -4188,8 +4190,8 @@ static void poll_job(shell_t *sh) {
                 pipe_release(sh);
             } else {
                 if (sh->job.pipe.sink == PIPE_SINK_PAGER) {
-                    sh->ahead_len = 0;      // typed meanwhile: not keys for the pager
-                    sh->ahead_lost = false;
+                    sh->ahead.len = 0;      // typed meanwhile: not keys for the pager
+                    sh->ahead.lost = false;
                 }
                 pipe_finish(sh);
                 if (sh->job.fn)
@@ -4220,23 +4222,23 @@ static void poll_fg(shell_t *sh) {
             poll_job(sh);
         return;
     }
-    if (sh->ahead_len) {        // input typed during the last job
-        char ahead[sizeof(sh->ahead)];
-        size_t len = sh->ahead_len;
-        bool lost = sh->ahead_lost;
-        size_t at = lost ? sh->ahead_lost_at : len;
-        memcpy(ahead, sh->ahead, len);
-        sh->ahead_len = 0;
-        sh->ahead_lost = false;
+    if (sh->ahead.len) {        // input typed during the last job
+        char ahead[sizeof(sh->ahead.buf)];
+        size_t len = sh->ahead.len;
+        bool lost = sh->ahead.lost;
+        size_t at = lost ? sh->ahead.lost_at : len;
+        memcpy(ahead, sh->ahead.buf, len);
+        sh->ahead.len = 0;
+        sh->ahead.lost = false;
         // Typed-ahead input can be a password (typed while a check was running): don't leave
         // copies of it behind.
-        memset(sh->ahead, 0, len);
+        memset(sh->ahead.buf, 0, len);
         process_input(sh, ahead, at);
-        if (lost && (sh->job.fn || sh->ahead_len)) {
+        if (lost && (sh->job.fn || sh->ahead.len)) {
             // A line before the loss started a job, or the pass ran its lines: the rest waits
             // again, the loss still where it was (it came from `ahead`, so it fits).
-            sh->ahead_lost = true;
-            sh->ahead_lost_at = sh->ahead_len;
+            sh->ahead.lost = true;
+            sh->ahead.lost_at = sh->ahead.len;
             stash(sh, ahead + at, len - at);
         } else if (lost) {
             input_lost(sh);
@@ -4250,7 +4252,7 @@ static void poll_fg(shell_t *sh) {
     }
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
     // waits as typeahead: process_input()).
-    while (!sh->job.fn && !sh->ahead_len && lines_this_pass < LINES_PER_PASS &&
+    while (!sh->job.fn && !sh->ahead.len && lines_this_pass < LINES_PER_PASS &&
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0)
         process_input(sh, buf, (size_t)n);
     wipe(buf, sizeof(buf));             // it may have held a password's bytes

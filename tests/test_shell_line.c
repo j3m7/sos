@@ -1914,11 +1914,11 @@ TEST(pipe_to_more_drops_input_typed_during_the_job) {
     job_partial = false;
     type("job | more\r");
     type("q\r");                                // would quit the pager, or run as a command
-    CHECK(sh.ahead_len > 0);                    // kept while the job prints nothing
+    CHECK(sh.ahead.len > 0);                    // kept while the job prints nothing
     CHECK_EQ(gp.starts, 0);
     type("");                                   // the first output: the pager, and that input goes
     CHECK_EQ(gp.starts, 1);
-    CHECK_EQ(sh.ahead_len, 0);
+    CHECK_EQ(sh.ahead.len, 0);
     CHECK_EQ(gp.keys, 0);
     type("");
     CHECK(gp.on);
@@ -1930,7 +1930,7 @@ TEST(pipe_to_more_drops_input_typed_during_the_job) {
     job_steps = 3;
     type("jobnow | more\rq\r");
     CHECK(gp.on);
-    CHECK_EQ(sh.ahead_len, 0);
+    CHECK_EQ(sh.ahead.len, 0);
     type("");
     CHECK_EQ(gp.keys, 0);
     CHECK(gp.on);
@@ -3871,7 +3871,7 @@ TEST(full_type_ahead_leaves_input_unread) {
     lots[sizeof(lots) - 1] = '\0';
     feed(lots);
     CHECK_EQ(fake.in_pos, SHELL_LINE_MAX);      // the rest stays in the channel
-    CHECK_EQ(sh.ahead_len, SHELL_LINE_MAX);
+    CHECK_EQ(sh.ahead.len, SHELL_LINE_MAX);
 }
 
 TEST(shell_end_cancels_job) {
@@ -5332,7 +5332,7 @@ TEST(width_change_redraws_the_line) {
     fake_cols = 40;                                 // an SSH window-change
     type("");
     CHECK(strstr(fake.out, SHELL_PROMPT) != NULL);  // erased and drawn again at the new width
-    CHECK_EQ(sh.shown_width, 40);
+    CHECK_EQ(sh.shown.width, 40);
 }
 
 TEST(tab_completes_at_the_cursor) {
@@ -5793,7 +5793,7 @@ TEST(ctrl_r_long_failing_query_on_an_empty_line) {
     snprintf(prompt, sizeof(prompt), "(failed reverse-i-search)'%.*s': ", 45,
              "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz");
     CHECK(screen_shows(40, prompt));
-    CHECK_EQ(sh.shown_row, 1);
+    CHECK_EQ(sh.shown.row, 1);
 }
 
 TEST(ctrl_r_query_never_starts_with_a_mark) {
@@ -5922,7 +5922,7 @@ TEST(ctrl_c_after_a_full_typeahead_cancels_the_job) {
         shell_poll(&sh);                    // a few passes: the reads are bounded per pass
     CHECK_EQ(fake.in_pos, fake.in_len);     // all read, the excess dropped
     CHECK_EQ(job_cancels, 1);
-    CHECK_EQ(sh.ahead_len, 0u);             // Ctrl-C drops what was typed ahead
+    CHECK_EQ(sh.ahead.len, 0u);             // Ctrl-C drops what was typed ahead
 }
 
 // A paste of many command lines runs a few a pass, the rest waiting as typeahead (F186).
@@ -6114,16 +6114,16 @@ TEST(the_end_of_a_session_wipes_what_was_typed) {
     start(&io_plain);
     type("hello\r");
     type("half typed");
-    memcpy(sh.ahead, "ahead", 5);
-    sh.ahead_len = 5;
+    memcpy(sh.ahead.buf, "ahead", 5);
+    sh.ahead.len = 5;
     CHECK(!all_zero(sh.line, sizeof(sh.line)));
     CHECK(sh.le.len > 0);
     shell_end(&sh);
     CHECK(all_zero(sh.le.text, sizeof(sh.le.text)));
     CHECK_EQ(sh.le.len, 0u);
     CHECK(all_zero(sh.line, sizeof(sh.line)));
-    CHECK(all_zero(sh.ahead, sizeof(sh.ahead)));
-    CHECK_EQ(sh.ahead_len, 0u);
+    CHECK(all_zero(sh.ahead.buf, sizeof(sh.ahead.buf)));
+    CHECK_EQ(sh.ahead.len, 0u);
     // A secret question pending when the session ends: its state goes too.
     start(&io_plain);
     type("asksecret\r");
@@ -6428,13 +6428,13 @@ TEST(ctrl_z_at_a_secret_question_wipes_what_was_typed) {
     job_silent = 40;
     type("asksecretjob\r");
     type("hunt");                           // typed ahead: the start of the password
-    CHECK_EQ(sh.ahead_len, 4u);
+    CHECK_EQ(sh.ahead.len, 4u);
     clear_out();
     type("er\x1a");
     CHECK_HAS("[1] stopped: asksecretjob\n");
-    CHECK_EQ(sh.ahead_len, 0u);
-    for (size_t i = 0; i < sizeof(sh.ahead); i++)
-        CHECK(sh.ahead[i] == 0);
+    CHECK_EQ(sh.ahead.len, 0u);
+    for (size_t i = 0; i < sizeof(sh.ahead.buf); i++)
+        CHECK(sh.ahead.buf[i] == 0);
     CHECK_EQ(sh.le.len, 0u);
     CHECK(sh.ask.fn == NULL);
     int ran = n_executed;
@@ -6463,9 +6463,9 @@ TEST(a_prompt_is_as_wide_as_it_is_drawn) {
     clear_out();
     type("askodd\r");
     CHECK_HAS("a.b.? ");
-    CHECK_EQ(sh.prompt_cols, 6u);
+    CHECK_EQ(sh.shown.prompt_cols, 6u);
     type("\x03");
-    CHECK_EQ(sh.prompt_cols, (unsigned)strlen(SHELL_PROMPT));
+    CHECK_EQ(sh.shown.prompt_cols, (unsigned)strlen(SHELL_PROMPT));
     shell_end(&sh);
 }
 
@@ -6532,7 +6532,7 @@ TEST(ctrl_z_at_the_cap_leaves_the_job_running) {
     type("abc\x1a" "def");                   // refused: neither side is kept, nor joined
     CHECK_HAS("Ctrl-Z: this shell has 3 background jobs already");
     CHECK(shell_job_running(&sh));
-    CHECK_EQ(sh.ahead_len, 0u);
+    CHECK_EQ(sh.ahead.len, 0u);
     type("\x03");
     idle(2);
     CHECK_EQ(n_executed, ran);
