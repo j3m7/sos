@@ -34,8 +34,8 @@
 # error), 1 if not (nothing usable, over the board's limits, or a step failed), 2 on bad usage
 # or a malformed list.
 #
-# Needs bash 4 or later and the openssl command (written with OpenSSL 3; a root's "not valid
-# yet" is only seen with OpenSSL 3's -dateopt).
+# Needs bash 4 or later and the openssl command (run with OpenSSL 4.1 on Linux; a root's "not
+# valid yet" is only seen where openssl x509 has -dateopt, OpenSSL 3.0 or later).
 
 set -euo pipefail
 
