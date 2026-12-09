@@ -57,8 +57,8 @@ static void setup(void) {
     int waiting = 0, rows, cols;
     fsterm_step(&sh, &term, &waiting);
     CHECK_EQ(nasked, 1);
-    sh.keys.param[0] = 24;
-    sh.keys.param[1] = 80;
+    sh.in.keys.param[0] = 24;
+    sh.in.keys.param[1] = 80;
     CHECK(fsterm_size_key(&sh, &term, KEY_CURSOR_POS, &rows, &cols));
     CHECK_EQ(rows, 24);
     nasked = 0;
@@ -131,8 +131,8 @@ TEST(a_question_waits_for_the_last_answer) {
     fsterm_resized(&term, KEY_RESIZED);
     step_at(now + FSTERM_RESIZE_SETTLE_US);
     CHECK_EQ(nasked, 1);                            // still waiting for the Ctrl-L answer
-    sh.keys.param[0] = 30;
-    sh.keys.param[1] = 100;
+    sh.in.keys.param[0] = 30;
+    sh.in.keys.param[1] = 100;
     fsterm_size_key(&sh, &term, KEY_CURSOR_POS, &rows, &cols);
     CHECK_EQ(rows, 30);
     step_at(now);

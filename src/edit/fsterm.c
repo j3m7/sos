@@ -70,8 +70,8 @@ bool fsterm_size_key(shell_t *sh, fsterm_t *t, int key, int *rows, int *cols) {
     if (t->size_asked) {
         t->size_asked = false;
         t->size_wait_until = 0;
-        *rows = sh->keys.param[0];
-        *cols = sh->keys.param[1];
+        *rows = sh->in.keys.param[0];
+        *cols = sh->in.keys.param[1];
     }
     return true;
 }

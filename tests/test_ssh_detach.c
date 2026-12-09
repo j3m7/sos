@@ -484,8 +484,8 @@ TEST(attach_replays_and_redraws) {
         shell_printf(&s->sh, "line %03d\n", i);
     CHECK_EQ(s->ring_dropped, 5000 - SSH_DETACH_RING);
     // The keys decoder must start afresh on the new channel even if something left it mid-way.
-    keys_feed(&s->sh.keys, 0x1b);
-    keys_feed(&s->sh.keys, '[');
+    keys_feed(&s->sh.in.keys, 0x1b);
+    keys_feed(&s->sh.in.keys, '[');
 
     detach_attach(s, &io, &fk[1], 3, t0 + 12 * MIN_US + 5);
     CHECK(s->sh.io == &io);
@@ -910,9 +910,9 @@ TEST(rebind_keeps_the_session) {
     type(&fk[0], "zz\r");
     shell_poll(&sh);
     CHECK_EQ(sh.ahead_len, 3);
-    keys_feed(&sh.keys, 0x1b);                      // mid-sequence, after a CR
-    sh.last_was_cr = true;
-    sh.tab_pressed = true;
+    keys_feed(&sh.in.keys, 0x1b);                      // mid-sequence, after a CR
+    sh.in.last_was_cr = true;
+    sh.in.tab_pressed = true;
     size_t hist = sh.history_len;
 
     shell_rebind(&sh, &detach_io, &fk[1]);
@@ -928,9 +928,9 @@ TEST(rebind_keeps_the_session) {
     CHECK_EQ(sh.history_len, hist);
     CHECK(!strcmp(shell_last_command(&sh), "echo two"));
     CHECK(!strcmp(sh.cwd, "/data"));
-    CHECK(!sh.last_was_cr);
-    CHECK(!sh.tab_pressed);
-    CHECK_EQ(keys_feed(&sh.keys, 'A'), 'A');        // decoder reset: a plain key again
+    CHECK(!sh.in.last_was_cr);
+    CHECK(!sh.in.tab_pressed);
+    CHECK_EQ(keys_feed(&sh.in.keys, 'A'), 'A');        // decoder reset: a plain key again
     CHECK(shell_worth_keeping(&sh));
     shell_end(&sh);
     CHECK_EQ(j.cancels, 1);

@@ -357,11 +357,11 @@ static __attribute__((noinline)) void term_write(shell_t *sh, const char *buf,
     size_t n = 0;
     while (len) {
         size_t take = len < TERM_CHUNK ? len : TERM_CHUNK;
-        size_t got = termtext_filter(&sh->tt, (const uint8_t *)buf, take, text);
+        size_t got = termtext_filter(&sh->term.tt, (const uint8_t *)buf, take, text);
         buf += take;
         len -= take;
         if (got)
-            sh->at_line_start = text[got - 1] == '\n';
+            sh->term.at_line_start = text[got - 1] == '\n';
         // Batched for both kinds of channel, and sent only when full: on SSH each write can
         // become an encrypted packet, so smaller writes cost throughput.
         for (size_t i = 0; i < got; i++) {
@@ -391,9 +391,9 @@ void shell_term_flush(shell_t *sh) {
     if (bg_holds(sh))               // the filter's state is the terminal's, not the job's
         return;
     char text[3];
-    size_t got = termtext_flush(&sh->tt, text);
+    size_t got = termtext_flush(&sh->term.tt, text);
     if (got) {
-        sh->at_line_start = false;
+        sh->term.at_line_start = false;
         term_send(sh, text, got);
     }
 }
@@ -636,10 +636,10 @@ void shell_discard_input(shell_t *sh) {
     shell_clear_history(sh);
     sh->ahead_len = 0;
     sh->ahead_lost = false;
-    sh->last_was_cr = false;
-    sh->keys = (keys_t)KEYS_INIT;
-    sh->tab_pressed = false;
-    sh->redraw = sh->redraw_held = false;
+    sh->in.last_was_cr = false;
+    sh->in.keys = (keys_t)KEYS_INIT;
+    sh->in.tab_pressed = false;
+    sh->term.redraw = sh->term.redraw_held = false;
 }
 
 static void history_edited(shell_t *sh);
@@ -697,11 +697,11 @@ void shell_hide_input(shell_t *sh) {
         sh->job.pipe.aside = piped(sh) || sh->job.route;    // filters, nor the script's output
     }
     if (fg_job(sh)) {                           // job output on screen: don't erase it
-        if (!sh->at_line_start)
+        if (!sh->term.at_line_start)
             write_out(sh, "\n", 1);
         return;
     }
-    if (sh->redraw_held)                        // Ctrl-L's wait: nothing of it drawn yet
+    if (sh->term.redraw_held)                        // Ctrl-L's wait: nothing of it drawn yet
         return;
     shell_term_flush(sh);
     edit_erase(sh, raw_emit);                   // to the prompt's first row, erased
@@ -712,7 +712,7 @@ void shell_show_input(shell_t *sh) {
         return;
     // No prompt while a job runs, or Ctrl-L waits (drawn below the message when it ends). During
     // a background step the prompt and line are drawn before the job's own routing comes back.
-    if (!fg_job(sh) && !sh->redraw_held) {
+    if (!fg_job(sh) && !sh->term.redraw_held) {
         prompt(sh);
         shell_term_flush(sh);
         edit_draw(sh, raw_emit);                // the line, the cursor where it was
@@ -1703,15 +1703,11 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->glob_line = sh->glob_capture = NULL;    // a new session (shell_forget() released any)
     sh->words = NULL;
     lineedit_wipe(&sh->le);
-    pend_drop(sh);
+    pend_drop(sh);              // wiped, not just forgotten: half a secret's character
     shown_forget(sh);
-    sh->width_query = WQ_NONE;
-    sh->console_cols = 0;
-    sh->redraw = sh->redraw_held = false;
-    sh->last_was_cr = false;
-    sh->keys = (keys_t)KEYS_INIT;
-    sh->tt = (termtext_t)TERMTEXT_INIT;     // dropped: nothing of a last session's output
-    sh->tab_pressed = false;
+    sh->in = (shell_decode_t){.keys = KEYS_INIT};
+    // The filter's held character dropped: nothing of a last session's output.
+    sh->term = (shell_term_t){.width_query = WQ_NONE, .tt = TERMTEXT_INIT};
     sh->ask = (shell_question_t){0};
     sh->job.fn = NULL;             // a job of an earlier session was cancelled by shell_end()
     sh->job.arg = NULL;
@@ -1728,11 +1724,11 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->ctx = ctx;
     // The old channel may have gone in the middle of an escape sequence or a CR LF pair: its
     // decoder state would garble the first keys of the new one.
-    sh->last_was_cr = false;
-    sh->keys = (keys_t)KEYS_INIT;
+    sh->in.last_was_cr = false;
+    sh->in.keys = (keys_t)KEYS_INIT;
     // Half a character held for the old terminal: dropped, not shown as '.' on the new one.
-    sh->tt = (termtext_t)TERMTEXT_INIT;
-    sh->tab_pressed = false;
+    sh->term.tt = (termtext_t)TERMTEXT_INIT;
+    sh->in.tab_pressed = false;
     // A logout's or attach's refusal was for the old channel's user: on the new one, the first
     // logout or attach asks again (shell_jobs_warn()), though `lines` didn't move in between.
     sh->jobs_warned = 0;
@@ -2420,7 +2416,7 @@ static void notice_start(shell_t *sh, shell_bg_t *e) {
 // could be overwritten before anyone sees it: those wait for the login, or for `attach`.
 static void bg_notice(shell_t *sh) {
     if (!sh->io || sh->io->detached || shell_locked(sh) || sh->job.fn || sh->ask.fn ||
-        sh->ahead_len || sh->search.on || sh->redraw || sh->redraw_held)
+        sh->ahead_len || sh->search.on || sh->term.redraw || sh->term.redraw_held)
         return;
     shell_bg_t *e = NULL;
     for (int i = 0; i < SHELL_BG_MAX; i++) {
@@ -2665,7 +2661,7 @@ static bool fg_stop(shell_t *sh) {
     snprintf(name, sizeof(name), "%.*s", (int)(n < sizeof(name) - 1 ? n : sizeof(name) - 1),
              first);
     if (cmd_flags(sh, name) & SHELL_SCREEN) {
-        shell_eprintf(sh, "%s^Z: %s can't be stopped\n", sh->at_line_start ? "" : "\n", name);
+        shell_eprintf(sh, "%s^Z: %s can't be stopped\n", sh->term.at_line_start ? "" : "\n", name);
         return false;
     }
     shell_bg_t *e = bg_admit(sh, "Ctrl-Z");
@@ -2692,7 +2688,7 @@ static bool fg_stop(shell_t *sh) {
         sh->ask = (shell_question_t){0};
     }
     ctx_take(sh, &e->job);
-    shell_printf(sh, "%s[%u] stopped: %s\n", sh->at_line_start ? "^Z\n" : "\n^Z\n", e->id,
+    shell_printf(sh, "%s[%u] stopped: %s\n", sh->term.at_line_start ? "^Z\n" : "\n^Z\n", e->id,
                  e->line);
     return true;
 }
@@ -3160,8 +3156,8 @@ static unsigned utf8_len(unsigned char c) {
 
 // Zero a UTF-8 character still arriving (it may be part of a password).
 static void pend_drop(shell_t *sh) {
-    wipe(sh->pend, sizeof(sh->pend));
-    sh->pend_len = 0;
+    wipe(sh->in.pend, sizeof(sh->in.pend));
+    sh->in.pend_len = 0;
 }
 
 // Take a byte of a printable character. A character goes into the line once its last byte is in
@@ -3170,25 +3166,25 @@ static void pend_drop(shell_t *sh) {
 // characters) are dropped, so the screen and the line never differ
 // (docs/design/terminal-sink.md §4.3). A byte that can never be in UTF-8 is ignored; a new
 // character before the last one ended drops that one.
-// The byte into sh->pend; the character's length once it is complete and shown as itself, else 0
-// (still arriving, or dropped). The caller takes sh->pend's bytes, then pend_drop().
+// The byte into sh->in.pend; the character's length once it is complete and shown as itself, else 0
+// (still arriving, or dropped). The caller takes sh->in.pend's bytes, then pend_drop().
 static size_t pend_feed(shell_t *sh, unsigned char c) {
     unsigned need = utf8_len(c);
     if ((c & 0xc0) == 0x80) {           // continuation: only of a character under way
-        if (!sh->pend_len)
+        if (!sh->in.pend_len)
             return 0;
     } else if (need == 0) {             // 0xc0, 0xc1, 0xf5-0xff: never in UTF-8, ignored
         return 0;
     } else {
         pend_drop(sh);                  // a new character before the last one ended: drop that
     }
-    sh->pend[sh->pend_len++] = c;
-    if (sh->pend_len < utf8_len(sh->pend[0]))
+    sh->in.pend[sh->in.pend_len++] = c;
+    if (sh->in.pend_len < utf8_len(sh->in.pend[0]))
         return 0;
-    size_t n = sh->pend_len;
+    size_t n = sh->in.pend_len;
     termtext_t t = TERMTEXT_INIT;
     char shown[4 + 3];
-    if (termtext_filter(&t, sh->pend, n, shown) == n && memcmp(shown, sh->pend, n) == 0)
+    if (termtext_filter(&t, sh->in.pend, n, shown) == n && memcmp(shown, sh->in.pend, n) == 0)
         return n;
     pend_drop(sh);
     return 0;
@@ -3198,7 +3194,7 @@ static void line_add(shell_t *sh, unsigned char c) {
     size_t n = pend_feed(sh, c);
     // A paste may start with marks the line can't begin with: those alone are left out.
     bool lost = sh->le.lost;
-    if (n && lineedit_insert(&sh->le, (const char *)sh->pend, n))
+    if (n && lineedit_insert(&sh->le, (const char *)sh->in.pend, n))
         history_edited(sh);
     else if (!lost && sh->le.lost && !no_terminal(sh)) {
         edit_flush(sh);                     // after what did fit is on the screen
@@ -3210,7 +3206,7 @@ static void line_add(shell_t *sh, unsigned char c) {
 
 // Backspace: the character before the cursor (a character still arriving, if any).
 static void line_backspace(shell_t *sh) {
-    if (sh->pend_len) {
+    if (sh->in.pend_len) {
         pend_drop(sh);
         return;
     }
@@ -3225,7 +3221,7 @@ static void line_backspace(shell_t *sh) {
 static int io_columns(shell_t *sh) {
     if (sh->io->columns)
         return sh->io->columns(sh->ctx);
-    return (int)sh->console_cols;
+    return (int)sh->term.cols;
 }
 
 static unsigned edit_width(shell_t *sh) {
@@ -3297,12 +3293,12 @@ static void raw_emit(void *ctx, lineedit_kind_t kind, const char *s, size_t n) {
 static void width_send(shell_t *sh) {
     shell_term_flush(sh);
     sh->io->write(sh->ctx, "\x1b" "7\x1b[999;999H\x1b[6n\x1b" "8", 18);
-    sh->width_query = WQ_ASKED;
-    sh->width_asked_us = shell_now_us();
+    sh->term.width_query = WQ_ASKED;
+    sh->term.width_asked_us = shell_now_us();
 }
 
 static void width_ask(shell_t *sh) {
-    if (sh->io->columns || sh->width_query != WQ_NONE)
+    if (sh->io->columns || sh->term.width_query != WQ_NONE)
         return;
     if (sh->prompt_cols + lineedit_columns(&sh->le, 0, sh->le.len) < WIDTH_ASK_AT)
         return;
@@ -3310,12 +3306,12 @@ static void width_ask(shell_t *sh) {
 }
 
 static void width_answer(shell_t *sh) {
-    if (sh->width_query != WQ_ASKED)
+    if (sh->term.width_query != WQ_ASKED)
         return;                         // late, or never asked: just the bytes of a key
-    unsigned cols = sh->keys.param[1];
+    unsigned cols = sh->in.keys.param[1];
     if (cols >= 10)
-        sh->console_cols = cols;
-    sh->width_query = WQ_DONE;
+        sh->term.cols = cols;
+    sh->term.width_query = WQ_DONE;
 }
 
 // Without a terminal (no pty: io_columns() -1) the shell echoes as it did before line editing:
@@ -3386,24 +3382,24 @@ static void edit_flush(shell_t *sh) {
         return;
     // Ctrl-L (docs/design/line-editing-2.md §2), at a secret prompt too (D8: the prompt alone is
     // drawn). The console asks for its width again and draws once it knows (or gave up).
-    if (sh->redraw) {
-        sh->redraw = false;
+    if (sh->term.redraw) {
+        sh->term.redraw = false;
         shell_term_ctl(sh, "\x1b[H\x1b[2J");
         shown_forget(sh);
         if (!sh->io->columns) {
-            if (sh->width_query != WQ_ASKED)
+            if (sh->term.width_query != WQ_ASKED)
                 width_send(sh);                 // from the home position: ESC 8 comes back there
-            sh->redraw_held = true;
+            sh->term.redraw_held = true;
             return;
         }
         prompt(sh);
         edit_draw(sh, edit_emit);
         return;
     }
-    if (sh->redraw_held) {
-        if (sh->width_query == WQ_ASKED)
+    if (sh->term.redraw_held) {
+        if (sh->term.width_query == WQ_ASKED)
             return;                             // still waiting (shell_poll counts the passes)
-        sh->redraw_held = false;
+        sh->term.redraw_held = false;
         prompt(sh);
         edit_draw(sh, edit_emit);
         return;
@@ -3673,7 +3669,7 @@ static void line_tab(shell_t *sh, bool again) {
         return;
     }
     if (!again) {
-        sh->tab_pressed = true;
+        sh->in.tab_pressed = true;
         shell_term_ctl(sh, "\a");
         return;
     }
@@ -3788,12 +3784,12 @@ static void search_add(shell_t *sh, unsigned char c) {
     size_t n = pend_feed(sh, c);
     if (!n)
         return;
-    uint32_t cp = sh->pend[0] < 0x80 ? sh->pend[0] : (uint32_t)(sh->pend[0] & (0x7f >> n));
+    uint32_t cp = sh->in.pend[0] < 0x80 ? sh->in.pend[0] : (uint32_t)(sh->in.pend[0] & (0x7f >> n));
     for (size_t i = 1; i < n; i++)
-        cp = cp << 6 | (sh->pend[i] & 0x3f);
+        cp = cp << 6 | (sh->in.pend[i] & 0x3f);
     bool fits = sh->search.q_len + n <= sizeof(sh->search.q);
     if (fits && (sh->search.q_len || charwidth(cp) > 0)) {
-        memcpy(sh->search.q + sh->search.q_len, sh->pend, n);
+        memcpy(sh->search.q + sh->search.q_len, sh->in.pend, n);
         sh->search.q_len = (unsigned char)(sh->search.q_len + n);
         int from = sh->search.entry < 0 ? 0 : sh->search.entry;
         sh->search.failed = !search_find(sh, from);
@@ -3818,7 +3814,7 @@ static void search_older(shell_t *sh) {
 
 // Backspace: the query's last character; then the search starts again from the newest (D6).
 static void search_backspace(shell_t *sh) {
-    if (sh->pend_len) {
+    if (sh->in.pend_len) {
         pend_drop(sh);
         return;
     }
@@ -3868,10 +3864,10 @@ static bool search_key(shell_t *sh, int k) {
 // Before something is printed below the line (Enter, Tab, Ctrl-C, Up/Down, logout): a Ctrl-L
 // still to clear, or still waiting for the console's width, is drawn now at the width known.
 static void redraw_now(shell_t *sh) {
-    if (sh->redraw)
+    if (sh->term.redraw)
         edit_flush(sh);
-    if (sh->redraw_held) {
-        sh->redraw_held = false;
+    if (sh->term.redraw_held) {
+        sh->term.redraw_held = false;
         prompt(sh);
         edit_draw(sh, edit_emit);
     }
@@ -3932,23 +3928,23 @@ static void line_lost(shell_t *sh) {
 static void process_input(shell_t *sh, const char *buf, size_t n) {
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
-        if (c == '\n' && sh->last_was_cr) {      // swallow LF of a CRLF pair
-            sh->last_was_cr = false;
+        if (c == '\n' && sh->in.last_was_cr) {      // swallow LF of a CRLF pair
+            sh->in.last_was_cr = false;
             continue;
         }
-        sh->last_was_cr = (c == '\r');
+        sh->in.last_was_cr = (c == '\r');
 
         // Shift+key is the key here: only the editor selects with it (keys.h, #748).
-        int k = keys_unshift(keys_feed(&sh->keys, (unsigned char)c));
-        bool tab_again = sh->tab_pressed;       // any other key in between starts over
-        sh->tab_pressed = false;
+        int k = keys_unshift(keys_feed(&sh->in.keys, (unsigned char)c));
+        bool tab_again = sh->in.tab_pressed;       // any other key in between starts over
+        sh->in.tab_pressed = false;
         if (k == KEY_CURSOR_POS) {              // the console's width, if it was asked
             width_answer(sh);
             continue;
         }
         if (k == 0x0c) {                        // Ctrl-L: clear and draw again (a terminal only)
             if (!no_terminal(sh))
-                sh->redraw = true;
+                sh->term.redraw = true;
             continue;
         }
         if (sh->search.on && search_key(sh, k))
@@ -3958,7 +3954,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                 search_start(sh);
             continue;
         }
-        if ((sh->redraw || sh->redraw_held) &&
+        if ((sh->term.redraw || sh->term.redraw_held) &&
             (k == '\t' || k == KEY_UP || k == KEY_DOWN || k == '\r' || k == '\n' || k == 0x03 ||
              (k == 0x04 && !sh->le.len)))
             redraw_now(sh);
@@ -4068,12 +4064,12 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
 static void raw_keys(shell_t *sh, const char *buf, size_t n) {
     for (size_t i = 0; i < n && sh->job.key; i++) {
         char c = buf[i];
-        if (c == '\n' && sh->last_was_cr) {
-            sh->last_was_cr = false;
+        if (c == '\n' && sh->in.last_was_cr) {
+            sh->in.last_was_cr = false;
             continue;
         }
-        sh->last_was_cr = (c == '\r');
-        int k = keys_feed(&sh->keys, (unsigned char)c);
+        sh->in.last_was_cr = (c == '\r');
+        int k = keys_feed(&sh->in.keys, (unsigned char)c);
         if (k == KEYS_NONE)
             continue;
         sh->job.key(sh, k == '\n' ? '\r' : k, sh->job.arg);
@@ -4122,7 +4118,7 @@ static void poll_raw(shell_t *sh) {
             shell_run_job(sh, prod, arg);
             return;
         }
-        if (!sh->at_line_start)
+        if (!sh->term.at_line_start)
             write_out(sh, "\n", 1);
         prompt(sh);
     }
@@ -4167,7 +4163,7 @@ static void poll_job(shell_t *sh) {
         sh->ahead_len = 0;
         sh->ahead_lost = false;
         sh->job.time_cancel = sh->job.timed;
-        const char *mark = sh->at_line_start ? "^C\n" : "\n^C\n";
+        const char *mark = sh->term.at_line_start ? "^C\n" : "\n^C\n";
         if (sh->job.pipe.pending) {             // a pipeline: ^C first, straight to the terminal,
             term_out(sh, mark, strlen(mark));   // then held and captured output goes (and a
             pipe_drop(sh);                  // tee or `>` file says it is incomplete)
@@ -4200,7 +4196,7 @@ static void poll_job(shell_t *sh) {
                     return;
             }
         }
-        if (!sh->at_line_start)
+        if (!sh->term.at_line_start)
             write_out(sh, "\n", 1);
         prompt(sh);
     }
@@ -4258,8 +4254,9 @@ static void poll_fg(shell_t *sh) {
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0)
         process_input(sh, buf, (size_t)n);
     wipe(buf, sizeof(buf));             // it may have held a password's bytes
-    if (sh->width_query == WQ_ASKED && shell_now_us() - sh->width_asked_us >= WIDTH_WAIT_US)
-        sh->width_query = WQ_DONE;      // no answer: 80 columns for this session
+    if (sh->term.width_query == WQ_ASKED &&
+        shell_now_us() - sh->term.width_asked_us >= WIDTH_WAIT_US)
+        sh->term.width_query = WQ_DONE;      // no answer: 80 columns for this session
     edit_flush(sh);                     // this pass's input in one render (and a new width)
 }
 

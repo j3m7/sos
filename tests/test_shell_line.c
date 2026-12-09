@@ -5461,7 +5461,7 @@ TEST(console_asks_its_width_once_when_needed) {
     type_n(a, 10);                                  // 5 + 70 columns: near 80
     CHECK(sent_query());
     type("\x1b[24;100R");                           // the answer
-    CHECK_EQ(sh.console_cols, 100);
+    CHECK_EQ(sh.term.cols, 100);
     clear_out();
     type_n(a, 5);
     CHECK(!sent_query());                           // once per session
@@ -5471,7 +5471,7 @@ TEST(console_asks_its_width_once_when_needed) {
     for (int i = 0; i < 70; i++)                    // no answer within the wait
         type("");
     type("\x1b[24;100R");                           // late: just the bytes of a key
-    CHECK_EQ(sh.console_cols, 0);
+    CHECK_EQ(sh.term.cols, 0);
     CHECK_EQ(sh.le.len, 70);
 }
 
@@ -5561,8 +5561,8 @@ TEST(console_ctrl_l_asks_its_width_and_draws_once_answered) {
     type("d");                                      // typed meanwhile: still the line's
     CHECK(strstr(fake.out, SHELL_PROMPT) == NULL);
     type("\x1b[24;60R");
-    CHECK_EQ(sh.console_cols, 60);
-    CHECK(!sh.redraw_held);
+    CHECK_EQ(sh.term.cols, 60);
+    CHECK(!sh.term.redraw_held);
     CHECK(screen_shows_line(60));
     CHECK(line_is("abcd"));
 }
@@ -5571,18 +5571,18 @@ TEST(console_ctrl_l_without_an_answer_keeps_the_last_width) {
     start(&io_console);
     type("\x0c");
     type("\x1b[24;100R");
-    CHECK_EQ(sh.console_cols, 100);
+    CHECK_EQ(sh.term.cols, 100);
     type("xyz");
     clear_out();
     type("\x0c");
     pass_us = 5000;                                 // passes with their sleep: 70 x 5 ms
     for (int i = 0; i < 70; i++)                    // no answer within the wait
         type("");
-    CHECK(!sh.redraw_held);
-    CHECK_EQ(sh.console_cols, 100);                 // D2: the last width, not 80
+    CHECK(!sh.term.redraw_held);
+    CHECK_EQ(sh.term.cols, 100);                 // D2: the last width, not 80
     CHECK(screen_shows_line(100));
     type("\x1b[24;50R");                            // late: dropped, never typed
-    CHECK_EQ(sh.console_cols, 100);
+    CHECK_EQ(sh.term.cols, 100);
     CHECK(line_is("xyz"));
 }
 
@@ -5598,16 +5598,16 @@ TEST(console_width_wait_is_a_time_not_passes) {
     for (int i = 0; i < 200; i++)
         type("");
     type("\x1b[24;100R");                           // still within 320 ms: counted
-    CHECK_EQ(sh.console_cols, 100);
+    CHECK_EQ(sh.term.cols, 100);
     start(&io_console);
     type("\x0c");
     pass_us = 0;
     for (int i = 0; i < 200; i++)
         type("");
-    CHECK(sh.redraw_held);                          // Ctrl-L still holds its drawing
+    CHECK(sh.term.redraw_held);                          // Ctrl-L still holds its drawing
     fake_now_us += 320000;
     type("");
-    CHECK(!sh.redraw_held);                         // and gives up once the time is out
+    CHECK(!sh.term.redraw_held);                         // and gives up once the time is out
 }
 
 TEST(console_ctrl_l_wait_ends_early_for_enter) {
@@ -5622,7 +5622,7 @@ TEST(console_ctrl_l_wait_ends_early_for_enter) {
     CHECK_OUT("");
     type("x\r");
     CHECK(strstr(fake.out, SHELL_PROMPT "x\n<x>") != NULL);   // drawn, then run
-    CHECK(!sh.redraw_held);
+    CHECK(!sh.term.redraw_held);
 }
 
 TEST(ctrl_t_through_the_shell) {

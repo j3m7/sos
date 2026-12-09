@@ -139,7 +139,7 @@ typedef bool (*shell_job_fn)(shell_t *sh, void *arg, bool cancel);
 
 // One key for a job in raw input mode (shell_run_raw): a byte (0x00-0xff, Ctrl-C included) or a
 // KEY_* code from keys.h. Enter is always '\r'. For KEY_CURSOR_POS, the row and column are in
-// sh->keys.param[0] and [1]. It must not end the job itself (shell_end): let its step return
+// sh->in.keys.param[0] and [1]. It must not end the job itself (shell_end): let its step return
 // false instead.
 typedef void (*shell_key_fn)(shell_t *sh, int key, void *arg);
 
@@ -228,9 +228,37 @@ typedef struct {
     char line[SHELL_JOB_LINE];  // its command line, cut to fit
 } shell_bg_t;
 
+// Key decoding on the channel: what shell_rebind() resets when a shell moves to another channel
+// (the half character in `pend` stays: it is the line's, not the channel's).
+typedef struct {
+    keys_t keys;                // escape sequence state (arrow keys etc.), see keys.h
+    unsigned char pend[4];      // a UTF-8 character still arriving, byte by byte
+    unsigned char pend_len;
+    bool last_was_cr;
+    bool tab_pressed;           // the last key was a Tab that couldn't complete: the next lists
+} shell_decode_t;
+
+// The terminal: its width, the output filter's state, Ctrl-L.
+typedef struct {
+    // The console's width (io->columns NULL): asked once, when a line nears 80 columns
+    // (docs/design/line-editing.md §3).
+    unsigned char width_query;  // 0 not asked, 1 asked (waiting), 2 answered or given up
+    unsigned cols;              // 0: not known (80 assumed)
+    uint64_t width_asked_us;    // when the query went out (shell_now_us())
+    // Ctrl-L (docs/design/line-editing-2.md §2): `redraw` asks edit_flush() to clear the screen
+    // and draw the prompt and line again; on the console `redraw_held` holds that drawing until
+    // the width question is answered or given up.
+    bool redraw;
+    bool redraw_held;
+    bool at_line_start;         // last output ended with a newline
+    termtext_t tt;              // the terminal filter's state: half a UTF-8 character held
+} shell_term_t;
+
 struct shell {
     const shell_io_t *io;
     void *ctx;
+    shell_decode_t in;          // keys arriving on the channel
+    shell_term_t term;          // what is known of the terminal behind it
     // The line being typed, with its cursor and kill buffer (shell/lineedit.h); `line` holds it,
     // NUL-terminated, once entered, for the command or the question's answer.
     lineedit_t le;
@@ -243,32 +271,17 @@ struct shell {
     // The words of the line whose command is starting, while its handler runs (shell_args_line()),
     // else NULL: they die with the line.
     const words_t *words;
-    unsigned char pend[4];      // a UTF-8 character still arriving, byte by byte
-    unsigned char pend_len;
     // What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's
     // "before". Rows count from the prompt's first row; drawn with this width and prompt.
     char shown[SHELL_LINE_MAX];
     size_t shown_len, shown_cursor;
     unsigned shown_row, shown_width, prompt_cols;
-    // The console's width (io->columns NULL): asked once, when a line nears 80 columns (§3).
-    unsigned char width_query;  // 0 not asked, 1 asked (waiting), 2 answered or given up
-    unsigned console_cols;      // 0: not known (80 assumed)
-    uint64_t width_asked_us;    // when the query went out (shell_now_us())
-    // Ctrl-L (docs/design/line-editing-2.md §2): `redraw` asks edit_flush() to clear the screen
-    // and draw the prompt and line again; on the console `redraw_held` holds that drawing until
-    // the width question is answered or given up.
-    bool redraw;
-    bool redraw_held;
-    bool last_was_cr;
-    keys_t keys;                // escape sequence state (arrow keys etc.), see keys.h
     shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
     // The line running now (shell_run_job): its job, stepped by shell_poll with no prompt or
     // command input meanwhile, its pipeline and chain, what it is timed and owned as.
     shell_job_t job;
     bool ending;                // shell_end() is cancelling the job (shell_ending())
     const char *end_why;        // and why, if not the session's end (shell_end_because())
-    bool at_line_start;         // last output ended with a newline
-    termtext_t tt;              // the terminal filter's state: half a UTF-8 character held
     char ahead[SHELL_LINE_MAX]; // input typed while a job ran, processed when it ends
     size_t ahead_len;
     // Input that arrived with `ahead` full was dropped, after ahead[0..ahead_lost_at): when the
@@ -301,7 +314,6 @@ struct shell {
         char q[SHELL_SEARCH_MAX];
         char last[SHELL_SEARCH_MAX];
     } search;
-    bool tab_pressed;           // the last key was a Tab that couldn't complete: the next lists
     // Background jobs (docs/design/jobs.md). While one is stepped, `cur` is its entry and `fg`
     // points at the foreground's context, set aside (`job` above is the entry's then).
     shell_bg_t bg[SHELL_BG_MAX];
