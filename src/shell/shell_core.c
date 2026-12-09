@@ -521,6 +521,21 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
 
 static void time_done(shell_t *sh);
 
+// Columns a question's prompt takes on screen: of what the terminal filter makes of it. A script
+// chooses the text of sos.input's prompt (#1138), and the filter draws one '.' for invalid UTF-8
+// and for a hidden character (termtext.h), whatever width text_columns() would read from the
+// bytes. The line editor's wrapping follows this count.
+static size_t prompt_columns(const char *p) {
+    termtext_t t = TERMTEXT_INIT;
+    char shown[32 + 3];
+    size_t cols = 0, len = strlen(p);
+    for (size_t i = 0; i < len; i += 32) {
+        size_t n = len - i < 32 ? len - i : 32;
+        cols += text_columns(shown, termtext_filter(&t, (const uint8_t *)p + i, n, shown));
+    }
+    return cols;
+}
+
 static void prompt(shell_t *sh) {
     shell_term_flush(sh);       // a command that ended on half a character
     time_done(sh);              // `time <line>`: the line has ended (#1001)
@@ -535,7 +550,7 @@ static void prompt(shell_t *sh) {
         wipe(sp, sizeof(sp));   // the query is typed text
     } else {
         shell_printf(sh, "%s", p);
-        sh->prompt_cols = (unsigned)text_columns(p, strlen(p));
+        sh->prompt_cols = (unsigned)prompt_columns(p);
     }
     sh->search.dirty = false;   // the prompt on screen is the current one
     shown_forget(sh);           // after the prompt: nothing of the line shown yet
@@ -2243,8 +2258,11 @@ bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
 void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
     if (!fn)
         return;
-    if (sh->answer == fn && !sh->cur)
+    if (sh->answer == fn && !sh->cur) {
+        lineedit_clear(&sh->le);        // a half-typed answer must not become a command line
+        pend_drop(sh);
         shell_cancel_question(sh);
+    }
     for (int i = 0; i < SHELL_BG_MAX; i++) {
         shell_bg_t *e = &sh->bg[i];
         if (e->state != SHELL_BG_STOPPED || e->ask.fn != fn)
