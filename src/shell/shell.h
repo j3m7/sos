@@ -314,6 +314,7 @@ typedef struct {
 } shell_term_t;
 
 struct shell {
+    // The channel.
     const shell_io_t *io;
     void *ctx;
     shell_decode_t in;          // keys arriving on the channel
@@ -331,18 +332,19 @@ struct shell {
     // else NULL: they die with the line.
     const words_t *words;
     shell_shown_t shown;        // what the screen shows of the line
-    shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
+    shell_ahead_t ahead;        // input typed while a job ran
+    shell_history_t hist;       // the session's commands, for Up/Down and Ctrl-R
     // The line running now (shell_run_job): its job, stepped by shell_poll with no prompt or
     // command input meanwhile, its pipeline and chain, what it is timed and owned as.
     shell_job_t job;
     bool ending;                // shell_end() is cancelling the job (shell_ending())
     const char *end_why;        // and why, if not the session's end (shell_end_because())
-    shell_ahead_t ahead;        // input typed while a job ran
-    char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
-    shell_history_t hist;       // the session's commands, for Up/Down and Ctrl-R
-    shell_jobs_t jobs;          // the background jobs
-    unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
     const char *stop_why;       // why the job being cancelled stops, when not Ctrl-C (`kill`)
+    shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
+    shell_jobs_t jobs;          // the background jobs
+    // The session.
+    char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
+    unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
 };
 
 #define SHELL_PIPE_MAX (32 * 1024)  // the capture for `| more` takes this much at most

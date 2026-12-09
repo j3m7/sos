@@ -413,10 +413,11 @@ static bool to_pipe(const shell_t *sh) {
 static void write_out(shell_t *sh, const char *buf, size_t len) {
     if (sh->jobs.cur && len)
         sh->jobs.cur->wrote = true;              // not waiting for room (bg_step())
-    if (sh->job.chain && sh->job.chain->muted && chain_cur(sh))
+    chain_t *c = sh->job.chain;
+    if (c && c->muted && chain_cur(sh))
         return;
-    if (to_ring(sh))
-        pipe_write(&sh->job.chain->seg[sh->job.chain->cur], buf, len);
+    if (c && to_ring(sh))       // `c &&`: to_ring() checks it, but the analyzer loses track of it
+        pipe_write(&c->seg[c->cur], buf, len);
     else if (to_pipe(sh))
         pipe_write(&sh->job.pipe, buf, len);
     else
