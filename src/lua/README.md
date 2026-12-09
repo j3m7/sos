@@ -190,6 +190,33 @@ entries (`lua_held_is_child()`).
   so a loop never ends as if the data were complete. Tested on the host with a fake read
   (`tests/test_lua_stdin.c`).
 
+## A question: `sos.input`, `lua_input.c`
+
+`sos.input([prompt])` (#1138) asks the person at the shell that started the script for a line.
+
+- **Core 1:** `LR_INPUT`, with the prompt in `data`. `lua_input.c` (pure Lua C API,
+  `tests/test_lua_input.c`) checks the prompt (80 bytes at most, control characters shown as
+  `.`) and turns the answer into the line, `nil` (the end of input), or `nil` and why.
+- **Core 0:** the question is one of the shell's own (`shell_ask_eof()`), asked from the
+  script's job step (`serve_input()` in `lua_step()`) once the output ring is empty, so what the
+  script printed is on the screen first. The step then ends: while the question waits, the
+  shell has the question and no job, and core 1 waits in `request()`. The answer
+  (`input_answer()`) fills the request and starts `lua_step()` again with `shell_run_job()`,
+  the way the prompt alternates between its question and a line's job. Ctrl-D is `SHELL_EOF`
+  (`result` 0); Ctrl-C is a NULL answer, which stops the script as Ctrl-C does in `lua_step()`.
+- **Nobody to ask** is answered at once with an error: from `serve()` for a background script
+  and at the prompt (`input_nobody()`), from `serve_input()` for a script with a pipe on
+  either side or run as a line of a shell script (`shell_output_piped()`).
+- **The question going away:** `lua_host_poll()` watches it with `shell_question_pending()`.
+  Gone unanswered (the shell ended or was set up anew, an answer was refused as too long): the
+  script is stopped. The script stopped from elsewhere (`lua stop`) while it waits: the question
+  is taken back (`shell_question_drop()`, with what was typed of an answer, so it can't become a
+  command line) and the shell says so. An SSH connection that drops doesn't end the shell: one
+  with a question open is detached (`shell_worth_keeping()`), so the script waits for `attach`,
+  `lua stop`, or the release of the detached shell after 30 minutes. `lua_host_forget()` and `finish()` clear it
+  too. As a background job of the shell (`lua ask.lua &`) the question is the job's, kept for
+  `fg` (docs/design/jobs.md §3.4).
+
 ## Board health: `lua_info.c`, `lua_health.c`
 
 `sos.sensors`, `sos.mem`, `sos.version`, `sos.reset_reason`, `sos.glitch` and `sos.wifi.status`

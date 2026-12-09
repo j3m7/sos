@@ -86,7 +86,12 @@ DESCRIPTION
     sos.zone (the same in the board's time zone, 'timectl zone'), sos.clock,
     sos.clock_sync, sos.who and sos.wall (only in images with chat),
     sos.ssh.status, sos.tls.roots,
-    sos.random, sos.sleep, sos.log; sos.stdin.read/lines (above); timers
+    sos.random, sos.sleep, sos.log; sos.stdin.read/lines (above);
+    sos.input([prompt]) (a line typed at the shell that started the
+    script: nil at Ctrl-D; nil and why with nobody to ask, as in the
+    background, in a pipe or in a shell script; Ctrl-C stops the script;
+    the prompt is one line, 80 bytes at most, an answer 256; an SSH
+    connection that drops leaves the question for 'attach'); timers
     sos.every/after/cancel (a background script keeps going while timers
     are left); sos.wifi.scan,
     sos.net.resolve and sos.ping; sos.http.get/post/head/request and

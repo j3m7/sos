@@ -682,7 +682,8 @@ void shell_bg_command(shell_t *sh, int argc, char **argv);
 // run in either. True if `fn` is a question this shell waits on.
 bool shell_question_pending(const shell_t *sh, shell_answer_fn fn);
 // Drop that question, not answered, wherever it waits (its owner has gone): the foreground's as
-// shell_cancel_question() does; a stopped job's, which then ends if it has no job left.
+// shell_cancel_question() does, and with it what was typed of an answer, which must not become
+// a command line; a stopped job's, which then ends if it has no job left.
 void shell_question_drop(shell_t *sh, shell_answer_fn fn);
 // True if `fn` runs as a job of this shell: the foreground's, or a background one, stopped too.
 bool shell_job_is(const shell_t *sh, shell_job_fn fn);

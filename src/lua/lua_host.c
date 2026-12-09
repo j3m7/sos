@@ -42,6 +42,7 @@
 #include "lua/lua_core1.h"
 #include "lua/lua_hash.h"
 #include "lua/lua_health.h"
+#include "lua/lua_input.h"
 #include "lua/lua_mem.h"
 #include "lua/lua_net.h"
 #include "lua/lua_script.h"
@@ -62,6 +63,13 @@ static char *owner_args;                // the words after a script's name (lua_
 static bool background;                 // started with `lua -b` or at boot: output to the log
 static bool stdin_piped;                // a pipe comes into the script (`<command> | lua f`):
                                         // sos.stdin reads it from lua_step(); else it's empty
+// sos.input (#1138): the script's question is with its shell (shell_ask_eof()) and no step of
+// the script's job runs until the answer starts one again (input_answer()). The prompt is the
+// shell's to redraw until then, so it is kept here.
+static bool input_asked;
+static char input_prompt[LUA_INPUT_PROMPT_MAX + 1];
+static void input_answer(shell_t *sh, char *answer, void *arg);
+static const char *input_nobody(void);
 static char job_desc[48];               // what's running, for `lua ps` and its start and end
 // What the job's own log lines are tagged with: the script's path, or "lua -e" for code given
 // on the command line (its code would make a long, noisy prefix on every line).
@@ -721,6 +729,18 @@ static void serve(bool main_loop) {
             return;
         if (lua_job.cancel || !script_alive())
             req_error("interrupted");
+    } else if (lua_req.type == LR_INPUT) {
+        // Asked from lua_step() (serve_input()) and answered by the person (input_answer());
+        // here only when the script is stopping or has nobody to ask.
+        lua_req.result = 0;
+        lua_req.error[0] = '\0';
+        lua_req.len = 0;
+        if (lua_job.cancel || !script_alive())
+            req_error("interrupted");
+        else if (input_nobody())
+            req_error(input_nobody());
+        else
+            return;
     } else if (lua_req.type == LR_HTTP_REQUEST || lua_req.type == LR_HTTP_READ ||
                lua_req.type == LR_HTTP_CLOSE) {
         if (!main_loop)
@@ -778,6 +798,17 @@ static void serve(bool main_loop) {
 // --- the running script ----------------------------------------------------------------------
 
 static bool repl;                       // the owner is at the Lua prompt (`lua` alone)
+
+// Why sos.input has nobody to ask, whatever the shell is doing: NULL when the script runs in a
+// shell's foreground (serve_input() then looks at the line it is part of).
+#define INPUT_NO_TERMINAL "nobody to ask: the script runs in a pipe or a shell script"
+static const char *input_nobody(void) {
+    if (background)
+        return "nobody to ask: the script runs in the background";
+    if (repl)
+        return "not at the lua prompt: it reads the keyboard itself";
+    return NULL;
+}
 static void repl_answer(shell_t *sh, char *answer, void *arg);
 static bool repl_step(shell_t *sh, void *arg, bool cancel);
 static bool repl_quit_step(shell_t *sh, void *arg, bool cancel);
@@ -831,6 +862,9 @@ static void finish(void) {
     lua_job.code = NULL;
     heap_release(HEAP_LUA, owner_args);
     owner_args = NULL;
+    if (input_asked && owner)           // (every path ends the question first: a guard)
+        shell_question_drop(owner, input_answer);
+    input_asked = false;
     lua_job.args = NULL;
     lua_job.args_len = 0;
     free_buffers();                     // core 1 is done with them: the job is LJ_DONE
@@ -969,6 +1003,28 @@ void lua_host_poll(bool main_loop) {
         finish();
         return;
     }
+    // sos.input's question (#1138) is with the owner's shell. Gone from there unanswered (the
+    // session ended, or the shell dropped it with the line it was part of): nobody will answer,
+    // and the script stops as it does when its shell goes while it runs.
+    if (input_asked && owner && !shell_question_pending(owner, input_answer)) {
+        input_asked = false;
+        owner = NULL;
+        lua_job.cancel = true;
+        __sev();
+    }
+    // The script ended while its shell waited for the answer: stopped from elsewhere (`lua
+    // stop`). Nothing on that shell would notice, so take the question back and say so.
+    if (input_asked && owner && lua_job.state == LJ_DONE) {
+        shell_t *sh = owner;
+        lua_out.tail = lua_out.head;
+        shell_hide_input(sh);
+        shell_question_drop(sh, input_answer);
+        input_asked = false;
+        shell_eprintf(sh, "lua: the script was stopped ('lua stop')\n");
+        shell_show_input(sh);
+        finish();
+        return;
+    }
     if (background && lua_job.state != LJ_IDLE) {
         bg_poll();
     } else if (!owner && lua_job.state != LJ_IDLE) {
@@ -1030,6 +1086,63 @@ static void serve_stdin(shell_t *sh) {
     __sev();
 }
 
+static bool lua_step(shell_t *sh, void *arg, bool cancel);
+
+// sos.input's request (#1138), from the script's own step, once everything the script printed
+// before it is out: the question becomes the shell's (true: the step ends, and the answer
+// starts the job again). A script in a pipe, or run as a line of a shell script, has no
+// terminal of its own to ask at: it is told so.
+static bool serve_input(shell_t *sh) {
+    if (!lua_req.pending || lua_req.done)
+        return false;
+    __dmb();                            // the payload after `pending` (#518)
+    if (lua_req.type != LR_INPUT || lua_job.cancel || lua_out.head != lua_out.tail)
+        return false;                   // (a stopping script's is answered by serve())
+    if (stdin_piped || shell_output_piped(sh)) {
+        lua_req.len = 0;
+        req_error(INPUT_NO_TERMINAL);
+        __dmb();
+        lua_req.done = true;
+        __sev();
+        return false;
+    }
+    snprintf(input_prompt, sizeof(input_prompt), "%s", (const char *)lua_req.data);
+    input_asked = true;
+    shell_ask_eof(sh, input_prompt, input_answer, NULL);
+    return true;
+}
+
+// The person's answer: a line, Ctrl-D on an empty line (SHELL_EOF: the end of input, nil for the
+// script), or NULL for Ctrl-C at the question, which stops the script as it does while it runs.
+static void input_answer(shell_t *sh, char *answer, void *arg) {
+    (void)arg;
+    input_asked = false;
+    if (owner != sh || lua_job.state == LJ_IDLE)
+        return;                         // (the script has gone: a guard)
+    if (!answer) {
+        lua_job.cancel = true;
+        __sev();
+        owner = NULL;                   // lua_host_poll() answers the request and finishes up
+        return;
+    }
+    if (lua_req.pending && !lua_req.done && lua_req.type == LR_INPUT) {
+        lua_req.error[0] = '\0';
+        if (answer == SHELL_EOF) {
+            lua_req.len = 0;
+            lua_req.result = 0;
+        } else {
+            size_t n = strlen(answer);  // a shell line: at most SHELL_LINE_MAX bytes
+            memcpy(lua_req.data, answer, n);
+            lua_req.len = (uint32_t)n;
+            lua_req.result = 1;
+        }
+        __dmb();
+        lua_req.done = true;
+        __sev();
+    }
+    shell_run_job(sh, lua_step, NULL);
+}
+
 // Shell job: show the script's output; when it's done, say how it ended.
 static bool lua_step(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
@@ -1042,6 +1155,8 @@ static bool lua_step(shell_t *sh, void *arg, bool cancel) {
     serve_stdin(sh);                            // sos.stdin: the pipe is read from here
     lua_host_poll(false);                       // answer a request without waiting a pass
     drain(sh);
+    if (serve_input(sh))                        // sos.input: the shell asks; input_answer()
+        return false;                           // starts this job again
     if (lua_job.state != LJ_DONE || lua_out.head != lua_out.tail)
         return true;
     if (!lua_job.ok) {                          // the script's error: a message, and what it
@@ -1401,6 +1516,11 @@ void lua_host_forget(shell_t *sh) {
     if (!sh || owner != sh)
         return;
     owner = NULL;                               // lua_host_poll() finishes up
+    if (input_asked) {                          // sos.input: its question went with the shell,
+        input_asked = false;                    // and the script stops as with a running job
+        lua_job.cancel = true;
+        __sev();
+    }
     if (repl && lua_job.state != LJ_IDLE) {     // the prompt: its question was dropped
         lua_job.repl_quit = true;
         lua_job.cancel = true;
@@ -1429,7 +1549,8 @@ static void lua_ps(shell_t *sh) {
     if (n > PS_ARGS_MAX)
         strcpy(words + PS_ARGS_MAX, "...");
     shell_printf(sh, "%s%s: %s, %s, for %u s, state in %s\n", job_desc, words, where,
-                 lua_job.cancel ? "stopping" : "running", s, lua_job.psram ? "PSRAM" : "SRAM");
+                 lua_job.cancel ? "stopping" : input_asked ? "waiting for an answer" : "running",
+                 s, lua_job.psram ? "PSRAM" : "SRAM");
 }
 
 static void lua_stop(shell_t *sh) {

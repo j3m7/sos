@@ -836,6 +836,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_ask(sh, "Really? ", false, fake_answer, NULL);
         return true;
     }
+    if (!strcmp(cmd, "askodd")) {           // a prompt with U+E0100 (a variation selector the
+        // filter hides, of no width by itself) and a sequence broken after its first byte
+        shell_ask(sh, "a\xf3\xa0\x84\x80" "b\xe2? ", false, fake_answer, NULL);
+        return true;
+    }
     if (!strcmp(cmd, "asksecret")) {        // as passwd asks: no echo
         shell_ask(sh, "Password: ", true, fake_answer, NULL);
         return true;
@@ -6449,6 +6454,20 @@ TEST(ctrl_z_at_a_secret_question_wipes_what_was_typed) {
     shell_end(&sh);
 }
 
+// A question's prompt may hold what the terminal filter draws as '.' (sos.input's is a script's
+// text, #1138): the line editor counts the columns drawn. Counted from the bytes these would be
+// 3: the selector none, and the broken sequence read as one character with the two bytes after.
+TEST(a_prompt_is_as_wide_as_it_is_drawn) {
+    start(&io_plain);
+    clear_out();
+    type("askodd\r");
+    CHECK_HAS("a.b.? ");
+    CHECK_EQ(sh.prompt_cols, 6u);
+    type("\x03");
+    CHECK_EQ(sh.prompt_cols, (unsigned)strlen(SHELL_PROMPT));
+    shell_end(&sh);
+}
+
 // For Lua's prompt and chat (shell.h): a question or job is found in the foreground or in a
 // stopped background job, and dropping a stopped job's question ends a job left with nothing.
 TEST(questions_and_jobs_are_found_in_background_entries) {
@@ -6464,8 +6483,13 @@ TEST(questions_and_jobs_are_found_in_background_entries) {
     CHECK_EQ(bg_used(&sh), 0);
     type("ask\r");                          // the foreground's
     CHECK(shell_question_pending(&sh, fake_answer));
-    shell_question_drop(&sh, fake_answer);
+    type("rm x");                           // half an answer: it goes with the question, so the
+    shell_question_drop(&sh, fake_answer);  // next Enter can't run it as a command (#1138)
     CHECK(sh.answer == NULL);
+    CHECK_EQ(sh.le.len, 0u);
+    int ran = n_executed;
+    type("\r");
+    CHECK_EQ(n_executed, ran);
     job_steps = 30;
     type("job &\r");
     CHECK(shell_job_is(&sh, fake_job));
@@ -8462,6 +8486,7 @@ TEST_MAIN(
     RUN(ctrl_c_during_fg_replay_cancels_the_job);
     RUN(ctrl_z_with_a_question_marks_it_asking);
     RUN(foreground_only_commands_refuse_and_and_ctrl_z);
+    RUN(a_prompt_is_as_wide_as_it_is_drawn);
     RUN(questions_and_jobs_are_found_in_background_entries);
     RUN(ctrl_z_at_a_secret_question_wipes_what_was_typed);
     RUN(the_caps_count_running_and_unshown_jobs);

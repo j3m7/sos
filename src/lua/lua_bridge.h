@@ -137,6 +137,12 @@ typedef enum {
     // this can wait for the command before to write. Ctrl-C answers it at once with an error.
     LR_STDIN,                       // offset: bytes wanted (1 to LUA_REQ_DATA) -> data/len (len 0:
                                     // the end, or nothing piped in); result < 0: the input failed
+    // A line from the person at the script's shell (sos.input, #1138): asked from the script's
+    // job step as a question of that shell, and answered when the person does, so this waits as
+    // long as they take. Ctrl-C at the question, `lua stop` and the shell going answer it at
+    // once with an error; so does a script with nobody to ask (in the background, in a pipe).
+    LR_INPUT,                       // data: the prompt (NUL-terminated, lua_input.h) -> result
+                                    // 1: data/len the line; 0: the end of input (Ctrl-D)
 } lua_req_type_t;
 
 // LR_WRITE's offset: one write is a first chunk, then continuations, all on core 1 in a row. The

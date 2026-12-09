@@ -1202,6 +1202,11 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_script PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_script PRIVATE lua_host)
     add_test(NAME lua_script COMMAND test_lua_script)
+    # src/lua/lua_input.c: sos.input's Lua side (#1138), with a fake question.
+    add_executable(test_lua_input test_lua_input.c ${SOS_ROOT}/src/lua/lua_input.c)
+    target_include_directories(test_lua_input PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_input PRIVATE lua_host)
+    add_test(NAME lua_input COMMAND test_lua_input)
 
     # src/lua/lua_mem.c: a script's allocator keeps the heap's reserve, and the start check (#710).
     add_executable(test_lua_mem test_lua_mem.c ${SOS_ROOT}/src/lua/lua_mem.c

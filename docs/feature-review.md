@@ -1008,6 +1008,26 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    `lua /review/main.lua`.
    You should see: `beside`: a script finds the modules in its own directory wherever it is
    started from (#1141).
+23. `echo 'local n = sos.input("name? ") print("hello", n, sos.input("more? "))' > /review/ask.lua`,
+   then `lua /review/ask.lua`, answer `pico`, then Ctrl-D at the second question.
+   You should see: `name? ` as the prompt, then `more? `, then `hello`, `pico` and `nil`,
+   tab-separated, and Up at `sos>` afterwards offers the `lua` line, not `pico` (#1138).
+   Then `lua /review/ask.lua` and Ctrl-C at the first question: the shell prompt comes back and
+   `lua ps` says no script is running. Then `lua /review/ask.lua` on the **[console]** and,
+   type `ls` without Enter; while it waits, **[ssh]** `lua ps` and `lua stop`.
+   You should see: `waiting for an answer`; then on the console `lua: the script was stopped
+   ('lua stop')` and an empty shell prompt: the half-typed `ls` went with the question.
+24. `lua -b /review/ask.lua`, then `dmesg -f user | tail 3`; then `lua /review/ask.lua | grep hello`.
+   You should see: both run to the end without waiting: `hello`, `nil`, `nil` and `nobody to
+   ask: ...` with the reason (in the log for the first): a script with nobody to ask gets
+   `nil` and why at once.
+25. **[ssh]** `lua /review/ask.lua` and, at `name? `, drop the connection (Enter, then `~.`).
+   Log in again, then `lua ps`, `attach`, and `attach d1`; answer `pico`, then Ctrl-D.
+   You should see: the greeting lists the detached shell; `lua ps` says `waiting for an
+   answer`; `attach` lists `d1` with `lua /review/ask.lua` and `question open`; `attach d1`
+   shows `name? ` again, and the answers end the script as in step 23. (An SSH connection that
+   drops doesn't stop a script that waits for an answer; `lua stop` does, and so does the
+   detached shell's release after 30 minutes.)
 
 ## 16. SD card
 
