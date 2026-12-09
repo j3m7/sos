@@ -104,6 +104,10 @@ static void q_free_buffers(void) {
 
 // --- AES-SIV-CMAC-256 for nts_ntp.c --------------------------------------------------------------
 
+// AEAD_AES_SIV_CMAC_256 (RFC 5297): two AES-128 keys, and the synthetic IV is one block.
+_Static_assert(NTS_KEY_LEN == 2 * AES_128_KEY_SIZE && NTS_NTP_TAG_LEN == WC_AES_BLOCK_SIZE,
+               "AES-SIV-CMAC-256 sizes");
+
 static bool siv_seal(void *ctx, const uint8_t *ad, size_t adlen, const uint8_t *nonce,
                      size_t noncelen, const uint8_t *pt, size_t ptlen, uint8_t *out) {
     static const uint8_t none[1];

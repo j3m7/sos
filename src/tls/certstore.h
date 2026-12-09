@@ -9,6 +9,9 @@
 #ifndef SOS_CERTSTORE_H
 #define SOS_CERTSTORE_H
 
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/sha256.h>
+
 #include "shell/shell.h"
 #include "core/cardpaths.h"
 
@@ -47,7 +50,7 @@ certstore_base_t certstore_add_base(uint8_t **buf, size_t *len, const char **why
 
 // Pin `hash` as the approved file's and save the configuration, as `approve` does after 'yes';
 // a failed or refused save is said on `sh`.
-void certstore_pin(shell_t *sh, const uint8_t hash[32]);
+void certstore_pin(shell_t *sh, const uint8_t hash[WC_SHA256_DIGEST_SIZE]);
 
 // What `tls roots` shows, as values (for Lua's sos.tls.roots()): the built-in roots are
 // tls_roots[] (tls/tls_roots.h); this reads and checks the card's file as `tls roots` does.

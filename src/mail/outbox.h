@@ -31,6 +31,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/sha256.h>
+
 #include "mail/draft.h"
 #include "mail/message.h"
 #include "mail/session.h"
@@ -53,7 +56,7 @@ typedef struct {
     char in_reply_to[DRAFT_IDS_MAX + 1];    // the draft's ("" if none): a reply mark must match
     char eml[OUTBOX_PATH_MAX];          // the built message
     uint32_t size;
-    uint8_t hash[32];                   // its SHA-256
+    uint8_t hash[WC_SHA256_DIGEST_SIZE]; // its SHA-256
     // The draft as it was built (#526, F046): a draft that differs at the settle was edited
     // meanwhile and is kept. FAT times are 2 s apart: an edit within them keeping the size isn't
     // seen.
