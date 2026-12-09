@@ -454,7 +454,7 @@ static const char *type(shell_t *s, chan_t *c, const char *line) {
     c->in_pos = 0;
     c->out_len = 0;
     c->out[0] = 0;
-    for (int i = 0; i < 20 && (c->in_pos < c->in_len || s->job); i++)
+    for (int i = 0; i < 20 && (c->in_pos < c->in_len || s->job.fn); i++)
         shell_poll(s);
     return c->out;
 }

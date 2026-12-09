@@ -350,8 +350,8 @@ static bool show_and_ask(shell_t *sh, add_job_t *j) {
     memcpy(pending->host, j->host, sizeof(pending->host));
     // What was typed while the job ran must not answer: the fingerprint hasn't been read yet.
     if (!shell_in_background(sh)) {    // a background job's input is the foreground's (jobs.md)
-        memset(sh->ahead, 0, sizeof(sh->ahead));
-        sh->ahead_len = 0;
+        memset(sh->ahead.buf, 0, sizeof(sh->ahead.buf));
+        sh->ahead.len = 0;
     }
     shell_ask(sh, "Add it to " CERTSTORE_FILE " and trust the file? Type 'yes': ", false,
               on_answer, (void *)(uintptr_t)pending->seq);

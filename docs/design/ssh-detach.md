@@ -55,18 +55,18 @@ are the reference, and §12 lists the differences.
 
 When a connection drops, its shell is **detached** if any of these is true:
 
-- a job runs (`sh->job`): `fetch`, `cp`, `gzip`, `tar`, a Lua script in the foreground, `ping`,
+- a job runs (`sh->job.fn`): `fetch`, `cp`, `gzip`, `tar`, a Lua script in the foreground, `ping`,
   the editor, the pager;
-- typed-ahead input waits (`sh->ahead_len > 0`): commands you typed while a job ran. They
+- typed-ahead input waits (`sh->ahead.len > 0`): commands you typed while a job ran. They
   still run, in order, while detached;
-- a question is open (`sh->answer`): `cp`'s overwrite question, `key add`'s paste prompt, and
+- a question is open (`sh->ask.fn`): `cp`'s overwrite question, `key add`'s paste prompt, and
   the Lua prompt (`lua` alone) waiting for its next line. Keeping the Lua prompt keeps the
   script's variables.
 
 Otherwise the shell is at an idle prompt and is ended as today. A half-typed line alone is not
 worth keeping.
 
-This is `shell_busy() || sh->answer`. (Settled: open questions count.) A new helper, `shell_worth_keeping()`, says it in one
+This is `shell_busy() || sh->ask.fn`. (Settled: open questions count.) A new helper, `shell_worth_keeping()`, says it in one
 place.
 
 ## 3. Ownership: the login key

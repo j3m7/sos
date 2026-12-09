@@ -702,11 +702,11 @@ TEST(a_sync_while_a_list_holds_the_index) {
         CHECK(!MAIL_STEPS(5, "mail", "list", ACCOUNT));
         FIL probe;
         CHECK(f_open(&probe, idx, FA_WRITE) == FR_LOCKED);
-        shell_job_fn job = W.sh.job;
-        void *arg = W.sh.job_arg;
+        shell_job_fn job = W.sh.job.fn;
+        void *arg = W.sh.job.arg;
         int holds = stub_holders;
-        W.sh.job = NULL;
-        W.sh.job_arg = NULL;
+        W.sh.job.fn = NULL;
+        W.sh.job.arg = NULL;
         stub_holders = 0;
         // The sync, run to its end while the list waits.
         if (new_uv)
@@ -723,8 +723,8 @@ TEST(a_sync_while_a_list_holds_the_index) {
         CHECK(exists_file(idx_new));                        // kept: the next sync merges it
         CHECK_EQ(files_in(CARD_VAR_TMP), 0u);               // the commit left nothing staged
         // The list goes on and ends.
-        W.sh.job = job;
-        W.sh.job_arg = arg;
+        W.sh.job.fn = job;
+        W.sh.job.arg = arg;
         CHECK(stub_continue(100000));
         CHECK_EQ(W.failed, 0u);
         // A list now reads a stale-UIDVALIDITY .idx not at all: it prints what the files give.

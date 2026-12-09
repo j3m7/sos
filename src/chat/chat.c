@@ -294,7 +294,7 @@ static size_t wrap(const char *in, size_t n, char *out, size_t cap, unsigned wid
 // Output room needed besides the message: clearing the line, then redrawing the prompt and
 // what's typed, with some slack for newline translation (and a wrapped line's cursor moves).
 static int redraw_cost(const shell_t *sh) {
-    const char *prompt = sh->answer ? sh->ask_prompt : SHELL_PROMPT;
+    const char *prompt = sh->ask.fn ? sh->ask.prompt : SHELL_PROMPT;
     return 4 + (int)strlen(prompt ? prompt : "") + (int)sh->le.len + 8;
 }
 

@@ -56,7 +56,7 @@ tar c dir | sha256sum
 - **Only the filters read a pipe.** They are functions run inside `write_out()`, on the
   producer's stack. `grep` cuts lines at `PIPE_LINE_MAX` (512 B) for matching. `head`, `tail`,
   `wc` and `tee` pass bytes as they come.
-- **One job per shell.** `sh->job` is one `shell_job_fn`; `poll_job()` steps it once per
+- **One job per shell.** `sh->job.fn` is one `shell_job_fn`; `poll_job()` steps it once per
   main-loop pass. With `| more` the pager steps the producer itself (`shell_pipe_feed()`).
 - **Back-pressure is `shell_write_space()`.** It returns the SSH ring's room (capped at a 2 KB
   budget a pass), 1024 on the console and 1024 into the pager's capture. `cat`, `zcat`, `tar t`,
@@ -113,7 +113,7 @@ fetch url - ──► ring (4 KB) ──► gunzip ──► ring (4 KB) ──�
    step 1                        step 2                    step 3
 ```
 
-The line is one job (`sh->job` = the line's step). Each pass it steps every command once, in
+The line is one job (`sh->job.fn` = the line's step). Each pass it steps every command once, in
 order: the producer first, then each consumer. While command *k* runs, `shell_write()` goes to
 ring *k*, `shell_write_space()` returns ring *k*'s room, and the new call `shell_read_in()`
 takes from ring *k−1*:

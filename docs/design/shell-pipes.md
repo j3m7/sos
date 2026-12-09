@@ -37,7 +37,7 @@ whether a `|` is text. `pipe_split()` and `next_stage()` are gone; stages open f
   the command has finished (at once, or when its job's step returns false in `poll_job()`),
   `pipe_finish()` hands the block to `shell_page()`, which is `edit_view_take()` in
   [src/edit/view.c](../../src/edit/view.c): a raw-mode job over `pager_t`.
-- A command that asks a question (`sh->answer` set) or enters raw mode (`sh->key` set) gets its
+- A command that asks a question (`sh->ask.fn` set) or enters raw mode (`sh->job.key` set) gets its
   output released to the screen and runs unpaged (`pipe_release()`). A locked console runs the
   line as typed. A command that ended the session (`logout`) has nothing to page.
 - Ctrl-C during the job drops the capture and prints `^C`. `shell_end()` cancels the job and
@@ -174,7 +174,7 @@ path or `pipe_append()`); keep it a function pointer in `pipeline_t` so pipe.c s
 testable without the shell.
 
 `shell_t` changes: the six `pipe_*` fields become one `pipeline_t pipe;`. `shell_screen_held()`
-and `shell_write_space()` test `sh->pipe.sink == PIPE_SINK_PAGER` where they test `pipe_buf`
+and `shell_write_space()` test `sh->job.pipe.sink == PIPE_SINK_PAGER` where they test `pipe_buf`
 today.
 
 ### Filters
@@ -306,7 +306,7 @@ Depends on phases 1 and 2.
 - When the producer became a job, start the pager at once on the capture so far instead of
   waiting for the job to end. `view_t` gains the producer: `shell_job_fn prod; void *prod_arg;
   bool prod_done;`. `view_step()` steps it once per pass **with the capture switched on around
-  the call** (`sh->pipe.capturing = true` ... `false`): the producer's output goes to the
+  the call** (`sh->job.pipe.capturing = true` ... `false`): the producer's output goes to the
   capture, the pager's own output (`fsterm_send()`) goes to the terminal. After the step, if the
   capture grew, `pager_grow()`; when it finishes, `pager_set_growing(false)`.
 - The capture's block is realloc'd as it grows: the pager's source `ctx` must be re-pointed

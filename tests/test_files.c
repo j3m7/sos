@@ -274,8 +274,8 @@ static bool producing;          // run() is running a line's command into its st
 
 // As shell_core.c: the line's command writes into its pipeline.
 void shell_write(shell_t *s, const char *buf, size_t len) {
-    if (producing && s->pipe.first)
-        pipe_write(&s->pipe, buf, len);
+    if (producing && s->job.pipe.first)
+        pipe_write(&s->job.pipe, buf, len);
     else
         term_out(s, buf, len);
 }
@@ -306,12 +306,12 @@ void shell_job_failed(shell_t *s) {
 
 // As shell_core.c: a file form's marks go to the line's stages.
 void shell_file_mark(shell_t *s, const char *name, bool many) {
-    if (producing && s->pipe.first)
-        pipe_file(&s->pipe, name, many);
+    if (producing && s->job.pipe.first)
+        pipe_file(&s->job.pipe, name, many);
 }
 
 bool shell_file_skip(shell_t *s) {
-    return producing && s->pipe.file_skip;
+    return producing && s->job.pipe.file_skip;
 }
 
 #define SHELL_PIPE_STUB_OWN_MESSAGES
@@ -422,9 +422,9 @@ static bool open_stages(const char *rest) {
     snprintf(buf, sizeof(buf), "%s", rest);
     out_clear();
     CHECK(words_split(buf, &w) == NULL);
-    if (!pipe_open(&sh, &sh.pipe, &w, 0))
+    if (!pipe_open(&sh, &sh.job.pipe, &w, 0))
         return false;
-    sh.pipe.out = term_out;
+    sh.job.pipe.out = term_out;
     return true;
 }
 
@@ -460,9 +460,9 @@ static void run(const char *line) {
     fileform_rewrite(&w, &argc);    // `grep x <file>...`: cat-files, as the shell runs it
     bool staged = argc < w.n;
     if (staged) {
-        if (!pipe_open(&sh, &sh.pipe, &w, argc))
+        if (!pipe_open(&sh, &sh.job.pipe, &w, argc))
             return;
-        sh.pipe.out = term_out;
+        sh.job.pipe.out = term_out;
     }
     const shell_cmd_t *c = find_cmd(w.v[0]);
     if (!c) {
@@ -476,7 +476,7 @@ static void run(const char *line) {
         c->run(&sh, words_join(argc, w.v));
     producing = false;
     if (staged)
-        pipe_end(&sh.pipe);
+        pipe_end(&sh.job.pipe);
 }
 
 static void setup(void) {
@@ -837,14 +837,14 @@ TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
     setup();
     tick = 0;                       // the test moves the clock
     CHECK(open_stages("> /log"));
-    pipe_write(&sh.pipe, "a\n", 2);  // opens the file: the second starts now
+    pipe_write(&sh.job.pipe, "a\n", 2);  // opens the file: the second starts now
     run("ls");
     CHECK(strstr(out, "           0  being written            log\n") != NULL);
     now += 999999;
-    pipe_write(&sh.pipe, "b\n", 2);
+    pipe_write(&sh.job.pipe, "b\n", 2);
     CHECK_EQ(nsyncs, 0);            // not before a second has passed
     now += 1;
-    pipe_write(&sh.pipe, "c\n", 2);
+    pipe_write(&sh.job.pipe, "c\n", 2);
     CHECK_EQ(nsyncs, 1);
     CHECK_EQ(syncs[0].len, 6);
     run("ls");
@@ -852,14 +852,14 @@ TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
     out_clear();
     for (int k = 0; k < 50; k++) {  // a fast producer: no sync until the next second's mark
         now += 10000;
-        pipe_write(&sh.pipe, "d\n", 2);
+        pipe_write(&sh.job.pipe, "d\n", 2);
     }
     CHECK_EQ(nsyncs, 1);
     now += 500000;
-    pipe_write(&sh.pipe, "e\n", 2);
+    pipe_write(&sh.job.pipe, "e\n", 2);
     CHECK_EQ(nsyncs, 2);
     CHECK_EQ(syncs[1].at - syncs[0].at, 1000000);
-    pipe_end(&sh.pipe);
+    pipe_end(&sh.job.pipe);
     CHECK_EQ(nsyncs, 2);            // the close writes the rest out, without a sync
     CHECK_EQ(card[card_find("/log")].entry_len, 108);
     CHECK_OUT("");                  // nothing said, nothing passed on
@@ -869,33 +869,33 @@ TEST(a_stalled_stream_is_synced_by_the_tick_within_a_second) {
     setup();
     tick = 0;
     CHECK(open_stages("> /log"));
-    pipe_tick(&sh.pipe);
+    pipe_tick(&sh.job.pipe);
     CHECK_EQ(nsyncs, 0);            // not open yet: nothing to sync
-    pipe_write(&sh.pipe, "a\n", 2);
+    pipe_write(&sh.job.pipe, "a\n", 2);
     now += 999999;
-    pipe_tick(&sh.pipe);
+    pipe_tick(&sh.job.pipe);
     CHECK_EQ(nsyncs, 0);            // not a second yet
     now += 1;
-    pipe_tick(&sh.pipe);            // the stream stalled: the tick syncs what was written
+    pipe_tick(&sh.job.pipe);            // the stream stalled: the tick syncs what was written
     CHECK_EQ(nsyncs, 1);
     CHECK_EQ(syncs[0].len, 2);
     now += 5000000;
-    pipe_tick(&sh.pipe);            // nothing written since: no sync
+    pipe_tick(&sh.job.pipe);            // nothing written since: no sync
     CHECK_EQ(nsyncs, 1);
-    pipe_write(&sh.pipe, "b\n", 2); // a second old already: this write syncs itself
+    pipe_write(&sh.job.pipe, "b\n", 2); // a second old already: this write syncs itself
     CHECK_EQ(nsyncs, 2);
-    pipe_tick(&sh.pipe);            // and leaves nothing for the tick
+    pipe_tick(&sh.job.pipe);            // and leaves nothing for the tick
     CHECK_EQ(nsyncs, 2);
     now += 100;
-    pipe_write(&sh.pipe, "c\n", 2); // not due: left for the tick
+    pipe_write(&sh.job.pipe, "c\n", 2); // not due: left for the tick
     now += 999899;
-    pipe_tick(&sh.pipe);
+    pipe_tick(&sh.job.pipe);
     CHECK_EQ(nsyncs, 2);
     now += 1;
-    pipe_tick(&sh.pipe);
+    pipe_tick(&sh.job.pipe);
     CHECK_EQ(nsyncs, 3);
     CHECK_EQ(syncs[2].len, 6);
-    pipe_end(&sh.pipe);
+    pipe_end(&sh.job.pipe);
     CHECK_OUT("");
 }
 
@@ -903,13 +903,13 @@ TEST(tee_ends_once_when_the_ticks_sync_fails) {
     setup();
     tick = 0;
     CHECK(open_stages("| tee /log"));
-    pipe_write(&sh.pipe, "a\n", 2);
+    pipe_write(&sh.job.pipe, "a\n", 2);
     sync_result = FR_DISK_ERR;
     now += 1000000;
-    pipe_tick(&sh.pipe);            // said once, the line ends
-    CHECK(sh.pipe.done);
-    pipe_tick(&sh.pipe);
-    pipe_end(&sh.pipe);
+    pipe_tick(&sh.job.pipe);            // said once, the line ends
+    CHECK(sh.job.pipe.done);
+    pipe_tick(&sh.job.pipe);
+    pipe_end(&sh.job.pipe);
     CHECK_EQ(nsyncs, 1);
     CHECK_OUT("a\ntee: /log: the card failed a read or write (sd shows the counts)\n");
 }
@@ -919,11 +919,11 @@ TEST(tee_ends_once_when_the_sync_fails) {
     tick = 0;
     sync_result = FR_DISK_ERR;
     CHECK(open_stages("| tee /log"));
-    pipe_write(&sh.pipe, "a\n", 2);
+    pipe_write(&sh.job.pipe, "a\n", 2);
     now += 1000000;
-    pipe_write(&sh.pipe, "b\n", 2);  // passed on, then the sync fails: said once, the line ends
-    pipe_write(&sh.pipe, "c\n", 2);
-    pipe_end(&sh.pipe);
+    pipe_write(&sh.job.pipe, "b\n", 2);  // passed on, then the sync fails: said once, the line ends
+    pipe_write(&sh.job.pipe, "c\n", 2);
+    pipe_end(&sh.job.pipe);
     CHECK_EQ(nsyncs, 1);
     CHECK_OUT("a\nb\ntee: /log: the card failed a read or write (sd shows the counts)\n");
 }
@@ -1050,9 +1050,9 @@ TEST(tee_after_the_card_changed_opens_nothing) {
     setup();
     CHECK(open_stages("| tee /log"));
     card_gen++;                     // between the line's parse and its first output
-    pipe_write(&sh.pipe, "a\n", 2);
-    CHECK(sh.pipe.done);
-    pipe_end(&sh.pipe);
+    pipe_write(&sh.job.pipe, "a\n", 2);
+    CHECK(sh.job.pipe.done);
+    pipe_end(&sh.job.pipe);
     CHECK(strstr(out, "tee: /log: the card changed\n") != NULL);
     CHECK(card_find("/log") < 0);   // nothing made on the new card
 }

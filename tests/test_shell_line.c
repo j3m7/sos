@@ -1154,7 +1154,8 @@ static const shell_io_t io_backlog = {      // an SSH session whose output is st
 
 // A pipeline is set up: filters, or a capture for the pager.
 static bool piped_now(void) {
-    return sh.pipe.first != NULL || sh.pipe.sink != PIPE_SINK_TERMINAL || sh.pipe.buf != NULL;
+    const pipeline_t *p = &sh.job.pipe;
+    return p->first != NULL || p->sink != PIPE_SINK_TERMINAL || p->buf != NULL;
 }
 
 #define CHECK_OUT(expected) do {                                                            \
@@ -1662,7 +1663,7 @@ TEST(pipe_to_more_pages_a_commands_output) {
     CHECK_EQ(paged_calls, 1);
     CHECK(!strcmp(paged_name, "help | more"));
     CHECK(!strcmp(paged_text, "<help>\n"));
-    CHECK(sh.pipe.buf == NULL);
+    CHECK(sh.job.pipe.buf == NULL);
     clear_out();
     type("hostname |more\r");                   // no space before more is fine
     CHECK(!strcmp(executed[1], "hostname"));
@@ -1675,7 +1676,7 @@ TEST(pipe_to_more_pages_a_commands_output) {
     type("| more\r");                           // nothing to run
     CHECK_EQ(n_executed, 3);
     CHECK(strstr(fake.out, "usage: <command> | more") != NULL);
-    CHECK(sh.history_len > 0 && strstr(sh.history, "help | more") != NULL);   // as typed
+    CHECK(sh.hist.len > 0 && strstr(sh.hist.buf, "help | more") != NULL);   // as typed
 }
 
 // `less` is `more` (#989): as a command and as a pipe stage, quoted or after `time`; an argument
@@ -1737,7 +1738,7 @@ TEST(pipe_to_more_pages_a_job_as_it_runs) {
     job_partial = false;
     type("job | more\r");
     CHECK(shell_job_running(&sh));
-    CHECK(sh.pipe.pending);
+    CHECK(sh.job.pipe.pending);
     CHECK_EQ(gp.starts, 0);                     // nothing to show yet
     clear_out();
     type("");                                   // step 1, the first output: the pager takes over
@@ -1751,7 +1752,7 @@ TEST(pipe_to_more_pages_a_job_as_it_runs) {
     CHECK_EQ(job_calls, 2);
     CHECK(gp.last == SHELL_FED_MORE);
     CHECK(!strcmp(gp.shown, "step 1\nstep 2\n"));
-    CHECK(gp.text == sh.pipe.buf);              // still the shell's block
+    CHECK(gp.text == sh.job.pipe.buf);              // still the shell's block
     CHECK_OUT("[enter][frame]");
     type("");
     type("");                                   // the last step: the text is complete, the pager's
@@ -1856,7 +1857,7 @@ TEST(pipe_to_more_is_dropped_by_ctrl_c) {
     CHECK_EQ(job_cancels, 1);
     CHECK_EQ(paged_calls, 0);
     CHECK_EQ(gp.starts, 0);
-    CHECK(sh.pipe.buf == NULL);
+    CHECK(sh.job.pipe.buf == NULL);
     CHECK(strstr(fake.out, "^C\nsos> ") != NULL);
 }
 
@@ -1885,7 +1886,7 @@ TEST(pipe_to_more_lets_a_question_through) {
     paged_calls = 0;
     type("ask | more\r");
     CHECK_EQ(paged_calls, 0);
-    CHECK(sh.pipe.buf == NULL);
+    CHECK(sh.job.pipe.buf == NULL);
     CHECK_OUT("ask | more\nbefore the question\nReally? ");    // output so far, then the prompt
     type("yes\r");
     CHECK(strstr(fake.out, "answered <yes>") != NULL);
@@ -1897,7 +1898,7 @@ TEST(pipe_to_more_leaves_a_full_screen_program_alone) {
     paged_calls = 0;
     type("raw | more\r");
     CHECK(shell_raw_mode(&sh));
-    CHECK(sh.pipe.buf == NULL);                 // not capturing: it draws its own screen
+    CHECK(sh.job.pipe.buf == NULL);                 // not capturing: it draws its own screen
     type("x\x11");
     type("");
     CHECK(!shell_job_running(&sh));
@@ -1913,11 +1914,11 @@ TEST(pipe_to_more_drops_input_typed_during_the_job) {
     job_partial = false;
     type("job | more\r");
     type("q\r");                                // would quit the pager, or run as a command
-    CHECK(sh.ahead_len > 0);                    // kept while the job prints nothing
+    CHECK(sh.ahead.len > 0);                    // kept while the job prints nothing
     CHECK_EQ(gp.starts, 0);
     type("");                                   // the first output: the pager, and that input goes
     CHECK_EQ(gp.starts, 1);
-    CHECK_EQ(sh.ahead_len, 0);
+    CHECK_EQ(sh.ahead.len, 0);
     CHECK_EQ(gp.keys, 0);
     type("");
     CHECK(gp.on);
@@ -1929,7 +1930,7 @@ TEST(pipe_to_more_drops_input_typed_during_the_job) {
     job_steps = 3;
     type("jobnow | more\rq\r");
     CHECK(gp.on);
-    CHECK_EQ(sh.ahead_len, 0);
+    CHECK_EQ(sh.ahead.len, 0);
     type("");
     CHECK_EQ(gp.keys, 0);
     CHECK(gp.on);
@@ -1944,7 +1945,7 @@ TEST(pipe_to_more_lets_a_jobs_question_through) {
     job_steps = 1;
     job_partial = false;
     type("askjob | more\r");                    // a job that asked at once: released now
-    CHECK(!sh.pipe.pending && sh.pipe.buf == NULL);
+    CHECK(!sh.job.pipe.pending && sh.job.pipe.buf == NULL);
     CHECK_OUT("askjob | more\nhold on\n");
     clear_out();
     type("");
@@ -1957,14 +1958,14 @@ TEST(pipe_to_more_lets_a_jobs_question_through) {
     job_steps = 2;
     job_ask_step = 2;
     type("job | more\r");
-    CHECK(sh.pipe.pending);
+    CHECK(sh.job.pipe.pending);
     clear_out();
     type("");
     CHECK_OUT("[enter]");                       // step 1, captured, and paged
     type("");                                   // step 2 asks and ends the job: the pager leaves
     CHECK_EQ(paged_calls, 0);
     CHECK(gp.last == SHELL_FED_GONE && !gp.on);
-    CHECK(sh.pipe.buf == NULL && !piped_now());
+    CHECK(sh.job.pipe.buf == NULL && !piped_now());
     CHECK_OUT("[enter][leave]step 1\nstep 2\nReally? ");
     type("y\r");
     CHECK(strstr(fake.out, "answered <y>") != NULL);
@@ -2060,7 +2061,7 @@ TEST(pipe_to_more_pages_at_the_end_if_the_pager_cant_start) {
     type("");
     CHECK_EQ(gp.starts, 1);
     CHECK(strstr(fake.out, "job | more: out of memory\n") != NULL);
-    CHECK(sh.pipe.pending && shell_job_running(&sh) && !shell_raw_mode(&sh));
+    CHECK(sh.job.pipe.pending && shell_job_running(&sh) && !shell_raw_mode(&sh));
     type("");
     CHECK_EQ(gp.starts, 1);                     // not tried again
     type("");                                   // the end: paged as before
@@ -2102,7 +2103,7 @@ TEST(pipe_to_more_on_a_command_that_ends_the_session) {
     paged_calls = 0;
     type("bye | more\r");
     CHECK_EQ(paged_calls, 0);
-    CHECK(sh.pipe.buf == NULL);
+    CHECK(sh.job.pipe.buf == NULL);
     CHECK(strstr(fake.out, "no output") == NULL);   // nothing said into a closed session
 }
 
@@ -2112,7 +2113,7 @@ TEST(pipe_to_more_ends_with_the_session) {
     job_steps = 5;
     type("job | more\r");
     shell_end(&sh);
-    CHECK(sh.pipe.buf == NULL);
+    CHECK(sh.job.pipe.buf == NULL);
     CHECK_EQ(paged_calls, 0);
 
     start(&io_plain);                           // under the pager: both go, the job first
@@ -2214,7 +2215,7 @@ TEST(chain_q_drains_into_an_earlier_file) {
     CHECK(!shell_job_running(&sh));
     CHECK_EQ(src_cancels, 0);
     CHECK_EQ(tee_len, 20000);
-    CHECK(sh.chain == NULL && !piped_now());
+    CHECK(sh.job.chain == NULL && !piped_now());
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
@@ -2309,7 +2310,7 @@ TEST(pipe_to_tee_cancelled_by_ctrl_c_leaves_the_partial_file) {
 
 // Step the line until it ends (at most `max` passes).
 static void run_out(int max) {
-    for (int i = 0; i < max && sh.job; i++)
+    for (int i = 0; i < max && sh.job.fn; i++)
         type("");
 }
 
@@ -2317,13 +2318,13 @@ TEST(chain_passes_the_bytes_exactly_and_paces_the_writer) {
     start(&io_space);
     fake_space = 100;                       // a slow terminal: the ring, not it, paces src
     type("src 20000 | rd\r");
-    CHECK(sh.chain != NULL && sh.job != NULL);
+    CHECK(sh.job.chain != NULL && sh.job.fn != NULL);
     run_out(200);
     CHECK_EQ(rd_len, 20000);
     CHECK(pattern_ok(rd_got, rd_len));
     CHECK(src_steps > 20000 / 700);         // held back by the ring's room at times
     CHECK_OUT("src 20000 | rd\nrd: 20000 bytes\nsos> ");
-    CHECK(sh.chain == NULL && !sh.job && !piped_now());
+    CHECK(sh.job.chain == NULL && !sh.job.fn && !piped_now());
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
@@ -2410,7 +2411,7 @@ TEST(chain_head_at_the_end_drains_into_an_earlier_file) {
     CHECK(!strncmp(fake.out, "src 20000 | tee /f | rdecho | head 1\ngot ", 41));
     CHECK(strstr(fake.out, "incomplete") == NULL);
     CHECK(strstr(strstr(fake.out, "got ") + 1, "got ") == NULL);    // one line shown
-    CHECK(!sh.job && sh.chain == NULL && !piped_now());
+    CHECK(!sh.job.fn && sh.job.chain == NULL && !piped_now());
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
     clear_out();
     job_steps = 20;                         // and a later line's head still ends its job
@@ -2429,7 +2430,7 @@ TEST(chain_refusals_stay_out_of_the_file) {
     type("nosuch | rd > /f\r");
     CHECK(strstr(fake.out, "nosuch: unknown command (try 'help')\n") != NULL);
     CHECK(strstr(tee_card, "unknown") == NULL);
-    CHECK(!sh.job && sh.chain == NULL);
+    CHECK(!sh.job.fn && sh.job.chain == NULL);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
@@ -2440,7 +2441,7 @@ TEST(chain_refused_producer_stops_the_reader_quietly) {
     type("srcno | rd\r");
     CHECK_OUT("srcno | rd\nsrcno: refused\nsos> ");
     CHECK_EQ(rd_cancels, 1);
-    CHECK(!sh.job && sh.chain == NULL);
+    CHECK(!sh.job.fn && sh.job.chain == NULL);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
@@ -2451,7 +2452,7 @@ TEST(chain_refused_reader_runs_nothing) {
     type("src 100 | rdno\r");
     CHECK_OUT("src 100 | rdno\nrdno: refused\nsos> ");
     CHECK_EQ(n_executed, 1);                // src never started
-    CHECK(sh.chain == NULL && !sh.job);
+    CHECK(sh.job.chain == NULL && !sh.job.fn);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
@@ -2459,7 +2460,7 @@ TEST(chain_only_readers_follow_a_pipe) {
     start(&io_plain);
     type("src 100 | ls\r");
     CHECK_OUT("src 100 | ls\nls: doesn't read a pipe\nsos> ");
-    CHECK(!sh.job);
+    CHECK(!sh.job.fn);
     clear_out();
     type("src 1 | rd | rd | rd\r");
     CHECK_OUT("src 1 | rd | rd | rd\nrd: 3 commands in a line at most\nsos> ");
@@ -2486,7 +2487,7 @@ TEST(chain_ctrl_c_stops_every_command) {
     type("src 100000 | rd\r");
     type("");
     type("\x03");
-    CHECK(!sh.job && sh.chain == NULL);
+    CHECK(!sh.job.fn && sh.job.chain == NULL);
     CHECK_EQ(src_cancels, 1);
     CHECK_EQ(rd_cancels, 1);
     CHECK(strstr(fake.out, "^C\nsrc: stopped\n") != NULL);   // said: it's no SIGPIPE
@@ -2505,7 +2506,7 @@ TEST(chain_pages_with_more) {
     CHECK(strstr(gp.shown, "srcsay: a message\n") != NULL);
     CHECK(strstr(gp.shown, "rd: 10 bytes\n") != NULL);
     type("q");
-    CHECK(!gp.on && !shell_job_running(&sh) && sh.chain == NULL);
+    CHECK(!gp.on && !shell_job_running(&sh) && sh.job.chain == NULL);
     clear_out();
     type("srcmsg 50000 | rd | more\r");    // q while it runs: every command ends, quietly
     type("");                               // the message: the pager starts on it
@@ -2513,7 +2514,7 @@ TEST(chain_pages_with_more) {
     CHECK(gp.live);
     CHECK(!strcmp(gp.shown, "src: going\n"));
     type("q");
-    CHECK(!gp.on && !shell_job_running(&sh) && sh.chain == NULL);
+    CHECK(!gp.on && !shell_job_running(&sh) && sh.job.chain == NULL);
     CHECK_EQ(src_cancels, 1);
     CHECK_EQ(rd_cancels, 1);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
@@ -2614,7 +2615,7 @@ TEST(pipe_to_grep_streams_to_the_terminal) {
     job_steps = 4;
     job_partial = false;
     type("job | grep 2\r");
-    CHECK(sh.pipe.pending && !shell_screen_held(&sh));
+    CHECK(sh.job.pipe.pending && !shell_screen_held(&sh));
     clear_out();
     type("");
     CHECK_OUT("");
@@ -2734,7 +2735,7 @@ TEST(quotes_keep_spaces_and_unquoted_words_are_single_spaced) {
     type("\"\"\r");                              // an empty command name
     CHECK_EQ(n_executed, 6);
     CHECK(!strcmp(executed[5], ""));
-    CHECK(strstr(sh.history, "echo \"a   b\"") != NULL);     // the history has it as typed
+    CHECK(strstr(sh.hist.buf, "echo \"a   b\"") != NULL);     // the history has it as typed
 }
 
 TEST(a_line_that_does_not_split_runs_nothing) {
@@ -2751,7 +2752,7 @@ TEST(a_line_that_does_not_split_runs_nothing) {
     type("a b c d e f g h i j k l m n o p q r s t u v w x y z 1 2 3 4 5 6 7\r");
     CHECK(strstr(fake.out, "too many words\n") != NULL);
     CHECK_EQ(n_executed, 0);
-    CHECK(strstr(sh.history, "wall don't") != NULL);   // kept, to be fixed with Up
+    CHECK(strstr(sh.hist.buf, "wall don't") != NULL);   // kept, to be fixed with Up
 }
 
 TEST(redirect_writes_the_output_to_a_file_and_nothing_to_the_terminal) {
@@ -2975,7 +2976,7 @@ TEST(capture_runs_a_line_under_a_full_screen_job) {
     CHECK(len == 8 && !memcmp(text, "<cmd x>\n", 8) && !failed);
     heap_release(HEAP_EDIT, text);
     CHECK_OUT("");
-    CHECK(shell_raw_mode(&sh) && sh.key == fake_raw_key);   // the full-screen job is untouched
+    CHECK(shell_raw_mode(&sh) && sh.job.key == fake_raw_key);   // the full-screen job is untouched
     // A job: stepped by the feed, never the shell's; piped, with the capture's room.
     job_steps = 3;
     job_partial = false;
@@ -2983,7 +2984,7 @@ TEST(capture_runs_a_line_under_a_full_screen_job) {
     CHECK(len == 21 && !memcmp(text, "step 1\nstep 2\nstep 3\n", 21));
     CHECK(piped_seen == 1 && job_space == 1024 && job_cancels == 0);
     heap_release(HEAP_EDIT, text);
-    CHECK(sh.job == fake_raw_step);
+    CHECK(sh.job.fn == fake_raw_step);
     // A screen's worth: the rest isn't kept, and a job is ended once it's full.
     CHECK_EQ(capture("big", 100, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
     CHECK(len == 100);
@@ -3018,7 +3019,7 @@ TEST(capture_keeps_the_commands_messages) {
     CHECK(failed && text && strstr(text, "fails: no") != NULL);
     heap_release(HEAP_EDIT, text);
     CHECK_OUT("");
-    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key && !piped_now());
+    CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key && !piped_now());
     type("\x11");
 }
 
@@ -3032,13 +3033,13 @@ TEST(capture_refuses_what_cant_be_watched) {
     const char *why;
     // A question: refused, nothing left asking, the outer job still there.
     CHECK_EQ(capture("ask", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
-    CHECK(why && !strcmp(why, "it asks a question") && !sh.answer);
-    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key);
+    CHECK(why && !strcmp(why, "it asks a question") && !sh.ask.fn);
+    CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key);
     // A job that asks halfway: ended, the question dropped.
     job_steps = 5;
     job_ask_step = 2;
     CHECK_EQ(capture("job", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
-    CHECK(why && !strcmp(why, "it asks a question") && !sh.answer && job_cancels == 1);
+    CHECK(why && !strcmp(why, "it asks a question") && !sh.ask.fn && job_cancels == 1);
     job_ask_step = 0;
     // `| more`: refused before anything runs.
     int before = n_executed;
@@ -3058,7 +3059,7 @@ TEST(capture_refuses_what_cant_be_watched) {
     CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
     CHECK(job_cancels == 1 && !piped_now());
     CHECK_OUT("");
-    CHECK(sh.job == fake_raw_step);
+    CHECK(sh.job.fn == fake_raw_step);
 }
 
 // Under watch, the commands that work on the shell's own jobs or take the prompt are refused
@@ -3069,7 +3070,7 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
     job_partial = false;
     job_silent = 1000;                          // holds no output: `fg` would install it at once
     type("job &\r");
-    CHECK(sh.bg[0].state == SHELL_BG_RUNNING);
+    CHECK(sh.jobs.tab[0].state == SHELL_BG_RUNNING);
     type("raw\r");
     clear_out();
     char *text;
@@ -3082,8 +3083,8 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
         int before = n_executed;
         CHECK_EQ(capture(refused[i], 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
         CHECK(why && strstr(why, "can't be watched") && n_executed == before);
-        CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key);
-        CHECK(sh.bg[0].state == SHELL_BG_RUNNING && !piped_now());
+        CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key);
+        CHECK(sh.jobs.tab[0].state == SHELL_BG_RUNNING && !piped_now());
     }
     CHECK(strstr(why, "edit") != NULL);
     CHECK(capture("jobs -o %1", 4096, &text, &len, &failed, &why) == SHELL_CAPTURE_GONE &&
@@ -3096,19 +3097,19 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
     CHECK(text && strstr(text, "[1] running") != NULL);
     heap_release(HEAP_EDIT, text);
     CHECK_OUT("");
-    CHECK(sh.job == fake_raw_step && sh.bg[0].state == SHELL_BG_RUNNING);
+    CHECK(sh.job.fn == fake_raw_step && sh.jobs.tab[0].state == SHELL_BG_RUNNING);
     // The console locks while watch runs (it goes on behind the lock): still refused.
     no_tables = true;
     int before = n_executed;
     CHECK_EQ(capture("fg", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
     CHECK(why && strstr(why, "can't be watched") && n_executed == before);
-    CHECK(sh.bg[0].state == SHELL_BG_RUNNING && sh.job == fake_raw_step);
+    CHECK(sh.jobs.tab[0].state == SHELL_BG_RUNNING && sh.job.fn == fake_raw_step);
     no_tables = false;
     type("\x11");                               // leave the full-screen job
     type("kill %1\r");
-    for (int i = 0; i < 8 && sh.bg[0].state; i++)
+    for (int i = 0; i < 8 && sh.jobs.tab[0].state; i++)
         type("\r");
-    CHECK(!sh.bg[0].state);
+    CHECK(!sh.jobs.tab[0].state);
     job_silent = 0;
 }
 
@@ -3124,14 +3125,14 @@ TEST(capture_tells_a_dropped_question) {
     const char *why;
     fake_answer_cancels = 0;
     CHECK_EQ(capture("ask", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
-    CHECK(fake_answer_cancels == 1 && !sh.answer);
+    CHECK(fake_answer_cancels == 1 && !sh.ask.fn);
     job_steps = 5;
     job_ask_step = 2;
     CHECK_EQ(capture("job", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
-    CHECK(fake_answer_cancels == 2 && !sh.answer && job_cancels == 1);
+    CHECK(fake_answer_cancels == 2 && !sh.ask.fn && job_cancels == 1);
     job_ask_step = 0;
     CHECK_OUT("");
-    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key && !piped_now());
+    CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key && !piped_now());
     type("\x11");
 }
 
@@ -3162,12 +3163,12 @@ TEST(capture_survives_background_steps) {
         lines += text[i] == '\n';
     CHECK_EQ(lines, 3);
     heap_release(HEAP_EDIT, text);
-    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key);
+    CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key);
     CHECK(!strstr(fake.out, "step"));           // held, not on the full-screen job's terminal
     type("\x11");                               // leave the full-screen job
-    for (int i = 0; i < 8 && sh.bg[0].state; i++)
+    for (int i = 0; i < 8 && sh.jobs.tab[0].state; i++)
         type("\r");                             // the background job ends; its notice is shown
-    CHECK(!sh.bg[0].state);                      // nothing left for the next test
+    CHECK(!sh.jobs.tab[0].state);                      // nothing left for the next test
 }
 
 // #718 with #724: Ctrl-Z while watch (a full-screen job) runs a captured job is watch's key:
@@ -3183,8 +3184,8 @@ TEST(capture_ctrl_z_is_the_full_screen_jobs_key) {
     type("\x1a");                               // Ctrl-Z
     CHECK(n_raw_keys >= 1 && raw_keys_got[n_raw_keys - 1] == 0x1a);
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        CHECK(!sh.bg[i].state);                 // nothing stopped
-    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key);
+        CHECK(!sh.jobs.tab[i].state);                 // nothing stopped
+    CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key);
     char *text = NULL;
     size_t len = 0;
     bool failed;
@@ -3210,8 +3211,8 @@ TEST(full_screen_job_gets_ctrl_z_and_shift_keys) {
     type("\x1b[1;2C");                          // Shift+Right
     CHECK(n_raw_keys >= 2 && raw_keys_got[0] == 0x1a && raw_keys_got[1] == KEY_SHIFT_RIGHT);
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        CHECK(!sh.bg[i].state);                 // nothing stopped
-    CHECK(sh.job == fake_raw_step);
+        CHECK(!sh.jobs.tab[i].state);                 // nothing stopped
+    CHECK(sh.job.fn == fake_raw_step);
     type("\x11");                               // the raw job ends
     clear_out();
     type("echo hi\r");
@@ -3722,7 +3723,7 @@ TEST(pipe_with_a_filter_lets_a_question_and_raw_mode_through) {
     job_steps = 2;
     job_ask_step = 2;
     type("job | wc\r");
-    CHECK(sh.pipe.pending);
+    CHECK(sh.job.pipe.pending);
     clear_out();
     type("");
     type("");
@@ -3870,7 +3871,7 @@ TEST(full_type_ahead_leaves_input_unread) {
     lots[sizeof(lots) - 1] = '\0';
     feed(lots);
     CHECK_EQ(fake.in_pos, SHELL_LINE_MAX);      // the rest stays in the channel
-    CHECK_EQ(sh.ahead_len, SHELL_LINE_MAX);
+    CHECK_EQ(sh.ahead.len, SHELL_LINE_MAX);
 }
 
 TEST(shell_end_cancels_job) {
@@ -4192,8 +4193,8 @@ TEST(utf8_character_must_fit_the_line) {
 // Does the history hold this text anywhere?
 static bool history_has(const char *text) {
     size_t n = strlen(text);
-    for (size_t i = 0; i + n <= sizeof(sh.history); i++)
-        if (!memcmp(sh.history + i, text, n))
+    for (size_t i = 0; i + n <= sizeof(sh.hist.buf); i++)
+        if (!memcmp(sh.hist.buf + i, text, n))
             return true;
     return false;
 }
@@ -4317,13 +4318,13 @@ TEST(history_is_per_session_and_wiped) {
     shell_discard_input(&sh);                        // the console locking itself
     type(UP);
     CHECK_EQ(sh.le.len, 0);
-    CHECK_EQ(sh.history_len, 0);
+    CHECK_EQ(sh.hist.len, 0);
     type("third\r");
     shell_clear_history(&sh);                        // `logout` on the console
     type(UP);
     CHECK_EQ(sh.le.len, 0);
-    for (size_t i = 0; i < sizeof(sh.history); i++)
-        CHECK(sh.history[i] == 0);
+    for (size_t i = 0; i < sizeof(sh.hist.buf); i++)
+        CHECK(sh.hist.buf[i] == 0);
 }
 
 TEST(oldest_commands_make_room) {
@@ -4333,7 +4334,7 @@ TEST(oldest_commands_make_room) {
         snprintf(cmd, sizeof(cmd), "c%02d%097d\r", i, 0);
         type_n(cmd, strlen(cmd));
     }
-    CHECK(sh.history_len <= sizeof(sh.history));
+    CHECK(sh.hist.len <= sizeof(sh.hist.buf));
     int seen = 0;
     char newest[4] = "", oldest[4] = "";
     for (;;) {
@@ -4355,7 +4356,7 @@ TEST(shell_end_wipes_the_history) {
     start(&io_plain);
     type("one\r");
     shell_end(&sh);                                  // the SSH session ended
-    CHECK_EQ(sh.history_len, 0);
+    CHECK_EQ(sh.hist.len, 0);
     CHECK(!history_has("one"));
 }
 
@@ -4864,7 +4865,7 @@ TEST(tab_never_completes_a_secret_question) {
     ssids_calls = 0;
     shell_ask(&sh, "Password: ", true, on_answer, NULL);
     shell_ask_complete(&sh, t_ssids);                // refused
-    CHECK(sh.ask_complete == NULL);
+    CHECK(sh.ask.complete == NULL);
     type("C\t\t");
     CHECK_OUT("");
     CHECK_EQ(ssids_calls, 0);
@@ -4884,7 +4885,7 @@ TEST(tab_question_completes_the_last_word_when_asked_to) {
     ssids_calls = 0;
     shell_ask(&sh, "Password: ", true, on_answer, NULL);
     shell_ask_complete_words(&sh, t_ssids);          // refused, like shell_ask_complete
-    CHECK(sh.ask_complete == NULL);
+    CHECK(sh.ask.complete == NULL);
     type("C\t");
     CHECK_OUT("");
     CHECK_EQ(ssids_calls, 0);
@@ -4921,21 +4922,21 @@ TEST(tab_question_completer_ends_with_the_question) {
     shell_ask(&sh, "SSID: ", false, on_answer, NULL);
     shell_ask_complete(&sh, t_ssids);
     type("\x03");                                    // cancelled
-    CHECK(sh.ask_complete == NULL);
+    CHECK(sh.ask.complete == NULL);
     type("ti\t");                                    // a command line again: the tables
     CHECK(line_is("timectl "));
     start_ask(&io_plain);
     shell_ask_complete(&sh, t_ssids);                // no question pending: ignored
-    CHECK(sh.ask_complete == NULL);
+    CHECK(sh.ask.complete == NULL);
     shell_ask(&sh, "SSID: ", false, on_answer, NULL);
     shell_ask_complete(&sh, t_ssids);
     shell_ask(&sh, "Password: ", true, on_answer, NULL);    // the next question: not inherited
-    CHECK(sh.ask_complete == NULL);
+    CHECK(sh.ask.complete == NULL);
     shell_cancel_question(&sh);
     shell_ask(&sh, "SSID: ", false, on_answer, NULL);
     shell_ask_complete(&sh, t_ssids);
     shell_cancel_question(&sh);
-    CHECK(sh.ask_complete == NULL);
+    CHECK(sh.ask.complete == NULL);
 }
 
 TEST(tab_utf8_names) {
@@ -5331,7 +5332,7 @@ TEST(width_change_redraws_the_line) {
     fake_cols = 40;                                 // an SSH window-change
     type("");
     CHECK(strstr(fake.out, SHELL_PROMPT) != NULL);  // erased and drawn again at the new width
-    CHECK_EQ(sh.shown_width, 40);
+    CHECK_EQ(sh.shown.width, 40);
 }
 
 TEST(tab_completes_at_the_cursor) {
@@ -5460,7 +5461,7 @@ TEST(console_asks_its_width_once_when_needed) {
     type_n(a, 10);                                  // 5 + 70 columns: near 80
     CHECK(sent_query());
     type("\x1b[24;100R");                           // the answer
-    CHECK_EQ(sh.console_cols, 100);
+    CHECK_EQ(sh.term.cols, 100);
     clear_out();
     type_n(a, 5);
     CHECK(!sent_query());                           // once per session
@@ -5470,7 +5471,7 @@ TEST(console_asks_its_width_once_when_needed) {
     for (int i = 0; i < 70; i++)                    // no answer within the wait
         type("");
     type("\x1b[24;100R");                           // late: just the bytes of a key
-    CHECK_EQ(sh.console_cols, 0);
+    CHECK_EQ(sh.term.cols, 0);
     CHECK_EQ(sh.le.len, 70);
 }
 
@@ -5509,7 +5510,7 @@ TEST(ctrl_l_clears_and_draws_the_line_again) {
     CHECK(screen_shows_line(80));                   // the prompt and line alone, cursor in place
     CHECK(line_is("one"));
     CHECK_EQ(sh.le.cursor, 1);
-    CHECK_EQ(sh.history_pos, 0);                    // still the recalled line, not an edit
+    CHECK_EQ(sh.hist.pos, 0);                    // still the recalled line, not an edit
 }
 
 TEST(ctrl_l_several_in_a_batch_clear_once) {
@@ -5545,7 +5546,7 @@ TEST(ctrl_l_t_r_do_nothing_without_a_terminal) {
     clear_out();
     type("ab\x0c\x14\x12" "l");
     CHECK_OUT("abl");
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is("abl"));
 }
 
@@ -5560,8 +5561,8 @@ TEST(console_ctrl_l_asks_its_width_and_draws_once_answered) {
     type("d");                                      // typed meanwhile: still the line's
     CHECK(strstr(fake.out, SHELL_PROMPT) == NULL);
     type("\x1b[24;60R");
-    CHECK_EQ(sh.console_cols, 60);
-    CHECK(!sh.redraw_held);
+    CHECK_EQ(sh.term.cols, 60);
+    CHECK(!sh.term.redraw_held);
     CHECK(screen_shows_line(60));
     CHECK(line_is("abcd"));
 }
@@ -5570,18 +5571,18 @@ TEST(console_ctrl_l_without_an_answer_keeps_the_last_width) {
     start(&io_console);
     type("\x0c");
     type("\x1b[24;100R");
-    CHECK_EQ(sh.console_cols, 100);
+    CHECK_EQ(sh.term.cols, 100);
     type("xyz");
     clear_out();
     type("\x0c");
     pass_us = 5000;                                 // passes with their sleep: 70 x 5 ms
     for (int i = 0; i < 70; i++)                    // no answer within the wait
         type("");
-    CHECK(!sh.redraw_held);
-    CHECK_EQ(sh.console_cols, 100);                 // D2: the last width, not 80
+    CHECK(!sh.term.redraw_held);
+    CHECK_EQ(sh.term.cols, 100);                 // D2: the last width, not 80
     CHECK(screen_shows_line(100));
     type("\x1b[24;50R");                            // late: dropped, never typed
-    CHECK_EQ(sh.console_cols, 100);
+    CHECK_EQ(sh.term.cols, 100);
     CHECK(line_is("xyz"));
 }
 
@@ -5597,16 +5598,16 @@ TEST(console_width_wait_is_a_time_not_passes) {
     for (int i = 0; i < 200; i++)
         type("");
     type("\x1b[24;100R");                           // still within 320 ms: counted
-    CHECK_EQ(sh.console_cols, 100);
+    CHECK_EQ(sh.term.cols, 100);
     start(&io_console);
     type("\x0c");
     pass_us = 0;
     for (int i = 0; i < 200; i++)
         type("");
-    CHECK(sh.redraw_held);                          // Ctrl-L still holds its drawing
+    CHECK(sh.term.redraw_held);                          // Ctrl-L still holds its drawing
     fake_now_us += 320000;
     type("");
-    CHECK(!sh.redraw_held);                         // and gives up once the time is out
+    CHECK(!sh.term.redraw_held);                         // and gives up once the time is out
 }
 
 TEST(console_ctrl_l_wait_ends_early_for_enter) {
@@ -5621,7 +5622,7 @@ TEST(console_ctrl_l_wait_ends_early_for_enter) {
     CHECK_OUT("");
     type("x\r");
     CHECK(strstr(fake.out, SHELL_PROMPT "x\n<x>") != NULL);   // drawn, then run
-    CHECK(!sh.redraw_held);
+    CHECK(!sh.term.redraw_held);
 }
 
 TEST(ctrl_t_through_the_shell) {
@@ -5651,7 +5652,7 @@ static void search_history(const shell_io_t *io) {
 TEST(ctrl_r_finds_newest_first_then_older) {
     search_history(&io_crlf);
     type("\x12");
-    CHECK(sh.search.on);
+    CHECK(sh.hist.search.on);
     CHECK(strstr(fake.out, "(reverse-i-search)'': ") != NULL);
     type("echo");
     CHECK(line_is("echo two"));
@@ -5660,17 +5661,17 @@ TEST(ctrl_r_finds_newest_first_then_older) {
     type("\x12");
     CHECK(line_is("echo one"));
     type("\x12");                                   // nothing older: failed, the match stays
-    CHECK(sh.search.failed);
+    CHECK(sh.hist.search.failed);
     CHECK(line_is("echo one"));
     CHECK(screen_shows(80, "(failed reverse-i-search)'echo': "));
     type("\x7f");                                   // D6: from the newest again
-    CHECK(!sh.search.failed);
+    CHECK(!sh.hist.search.failed);
     CHECK(line_is("echo two"));
     type("\r");
     CHECK(!strcmp(executed[n_executed - 1], "echo two"));
-    CHECK(!sh.search.on);
-    CHECK(all_zero(sh.search.q, sizeof(sh.search.q)));
-    CHECK_EQ(sh.search.last_len, 3);                // "ech", for Ctrl-R Ctrl-R
+    CHECK(!sh.hist.search.on);
+    CHECK(all_zero(sh.hist.search.q, sizeof(sh.hist.search.q)));
+    CHECK_EQ(sh.hist.search.last_len, 3);                // "ech", for Ctrl-R Ctrl-R
 }
 
 TEST(ctrl_r_twice_reuses_the_last_query) {
@@ -5678,7 +5679,7 @@ TEST(ctrl_r_twice_reuses_the_last_query) {
     type("\x12" "ls" "\x03");
     type("\x12\x12");
     CHECK(line_is("ls /sys"));
-    CHECK_EQ(sh.search.q_len, 2);
+    CHECK_EQ(sh.hist.search.q_len, 2);
 }
 
 TEST(ctrl_r_matches_the_last_occurrence_in_an_entry) {
@@ -5688,7 +5689,7 @@ TEST(ctrl_r_matches_the_last_occurrence_in_an_entry) {
     CHECK(line_is("cp a a"));
     CHECK_EQ(sh.le.cursor, 5);
     type("\x12");                                   // D7: one stop per entry
-    CHECK(sh.search.failed);
+    CHECK(sh.hist.search.failed);
 }
 
 TEST(ctrl_g_puts_back_the_line_typed_before) {
@@ -5697,11 +5698,11 @@ TEST(ctrl_g_puts_back_the_line_typed_before) {
     type("\x12" "ls");
     CHECK(line_is("ls /sys"));
     type("\x07");
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is("draft"));
     CHECK_EQ(sh.le.cursor, 4);
-    CHECK_EQ(sh.history_pos, -1);
-    CHECK(all_zero(sh.draft, sizeof(sh.draft)));
+    CHECK_EQ(sh.hist.pos, -1);
+    CHECK(all_zero(sh.hist.draft, sizeof(sh.hist.draft)));
     CHECK(screen_shows_line(80));
     type(UP);                                       // and from a recalled line
     CHECK(line_is("echo two"));
@@ -5709,7 +5710,7 @@ TEST(ctrl_g_puts_back_the_line_typed_before) {
     CHECK(line_is("echo one"));
     type("\x07");
     CHECK(line_is("echo two"));
-    CHECK_EQ(sh.history_pos, 0);
+    CHECK_EQ(sh.hist.pos, 0);
 }
 
 TEST(ctrl_c_in_a_search_discards_the_line) {
@@ -5717,37 +5718,37 @@ TEST(ctrl_c_in_a_search_discards_the_line) {
     type("typed");
     type("\x12" "ls");
     type("\x03");
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is(""));
     CHECK(strstr(fake.out, "^C") != NULL);
-    CHECK_EQ(sh.history_pos, -1);
-    CHECK(all_zero(sh.draft, sizeof(sh.draft)));
-    CHECK(all_zero(sh.search.q, sizeof(sh.search.q)));
+    CHECK_EQ(sh.hist.pos, -1);
+    CHECK(all_zero(sh.hist.draft, sizeof(sh.hist.draft)));
+    CHECK(all_zero(sh.hist.search.q, sizeof(sh.hist.search.q)));
 }
 
 TEST(other_keys_end_the_search_and_act) {
     search_history(&io_crlf);
     type("\x12" "sys");
     type(RIGHT);
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is("ls /sys"));
     CHECK_EQ(sh.le.cursor, 5);                      // after the match's first character
     CHECK(screen_shows_line(80));
     type("\x05" "X");                               // and an edit
     CHECK(line_is("ls /sysX"));
-    CHECK_EQ(sh.history_pos, -1);
+    CHECK_EQ(sh.hist.pos, -1);
 }
 
 TEST(a_search_that_never_matched_leaves_the_typed_line_and_no_copy) {
     search_history(&io_crlf);
     type("typed");
     type("\x12" "zzz");
-    CHECK(sh.search.failed);
+    CHECK(sh.hist.search.failed);
     type(RIGHT);                                    // ends the search: the line as it was
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is("typed"));
-    CHECK_EQ(sh.history_pos, -1);
-    CHECK(all_zero(sh.draft, sizeof(sh.draft)));    // no second copy of it left behind
+    CHECK_EQ(sh.hist.pos, -1);
+    CHECK(all_zero(sh.hist.draft, sizeof(sh.hist.draft)));    // no second copy of it left behind
 }
 
 TEST(up_and_down_after_a_search_go_on_from_the_match) {
@@ -5755,7 +5756,7 @@ TEST(up_and_down_after_a_search_go_on_from_the_match) {
     type("typed");
     type("\x12" "ls");
     type(UP);
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is("echo one"));
     type(DOWN);
     CHECK(line_is("ls /sys"));
@@ -5774,7 +5775,7 @@ TEST(ctrl_r_wide_query_on_a_wrapped_line) {
     CHECK_EQ(sh.le.cursor, 5);
     CHECK(screen_shows(40, "(reverse-i-search)'\xe6\x97\xa5': "));
     type("\xcc\x81");                               // a mark after a base: part of the query
-    CHECK(sh.search.failed);
+    CHECK(sh.hist.search.failed);
 }
 
 // An empty line after a prompt wider than the terminal (Reviewer's review of #443): the cursor's
@@ -5786,19 +5787,19 @@ TEST(ctrl_r_long_failing_query_on_an_empty_line) {
     char prompt[128];
     for (int i = 0; i < 45; i++) {                  // a key per batch: a redraw each
         type("z");
-        CHECK(sh.search.failed);
+        CHECK(sh.hist.search.failed);
     }
     CHECK(line_is(""));
     snprintf(prompt, sizeof(prompt), "(failed reverse-i-search)'%.*s': ", 45,
              "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz");
     CHECK(screen_shows(40, prompt));
-    CHECK_EQ(sh.shown_row, 1);
+    CHECK_EQ(sh.shown.row, 1);
 }
 
 TEST(ctrl_r_query_never_starts_with_a_mark) {
     search_history(&io_crlf);
     type("\x12" "\xcc\x81");
-    CHECK_EQ(sh.search.q_len, 0);
+    CHECK_EQ(sh.hist.search.q_len, 0);
 }
 
 // #495: a history entry that starts with a zero-width character (typed after a space before the
@@ -5810,8 +5811,8 @@ static const char *const edit_keys[] = {"\x15", "\x17", "x", "\x7f", "\x14", "\x
 
 static void history_put_raw(const char *entry) {
     size_t n = strlen(entry) + 1;
-    memcpy(sh.history + sh.history_len, entry, n);
-    sh.history_len += n;
+    memcpy(sh.hist.buf + sh.hist.len, entry, n);
+    sh.hist.len += n;
 }
 
 TEST(ctrl_r_on_an_entry_that_starts_with_a_mark) {
@@ -5860,8 +5861,8 @@ TEST(ctrl_r_pasted_query_is_one_redraw) {
     clear_out();
     memset(q, 'x', sizeof(q));                      // more than a query holds
     type_n(q, sizeof(q));
-    CHECK_EQ(sh.search.q_len, SHELL_SEARCH_MAX);
-    CHECK(!sh.search.failed);
+    CHECK_EQ(sh.hist.search.q_len, SHELL_SEARCH_MAX);
+    CHECK(!sh.hist.search.failed);
     CHECK(fake.out_len <= 300);                     // erase, prompt (~90), line (100): once
 }
 
@@ -5870,27 +5871,27 @@ TEST(ctrl_r_only_at_the_command_prompt) {
     type("ls\r");
     shell_ask(&sh, "Name: ", false, on_answer, NULL);
     type("\x12" "l");
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is("l"));
     type("\r");
     shell_ask(&sh, "Password: ", true, on_answer, NULL);
     type("\x12" "l");
-    CHECK(!sh.search.on);
-    CHECK(all_zero(sh.search.q, sizeof(sh.search.q)));
+    CHECK(!sh.hist.search.on);
+    CHECK(all_zero(sh.hist.search.q, sizeof(sh.hist.search.q)));
 }
 
 TEST(ctrl_r_last_query_wiped_with_the_history) {
     search_history(&io_crlf);
     type("\x12" "ls\r");
-    CHECK_EQ(sh.search.last_len, 2);
+    CHECK_EQ(sh.hist.search.last_len, 2);
     shell_clear_history(&sh);
-    CHECK(all_zero(&sh.search.last, sizeof(sh.search.last)));
-    CHECK_EQ(sh.search.last_len, 0);
+    CHECK(all_zero(&sh.hist.search.last, sizeof(sh.hist.search.last)));
+    CHECK_EQ(sh.hist.search.last_len, 0);
     search_history(&io_crlf);
     type("\x12" "ls");                              // a session ending mid-search
     shell_end(&sh);
-    CHECK(!sh.search.on);
-    CHECK(all_zero(sh.search.q, sizeof(sh.search.q)));
+    CHECK(!sh.hist.search.on);
+    CHECK(all_zero(sh.hist.search.q, sizeof(sh.hist.search.q)));
 }
 
 TEST(output_mid_search_draws_the_search_prompt_again) {
@@ -5901,7 +5902,7 @@ TEST(output_mid_search_draws_the_search_prompt_again) {
     shell_show_input(&sh);
     CHECK(strstr(fake.out, "(reverse-i-search)'two': echo two") != NULL);
     type("\x0c");                                   // Ctrl-L keeps the search
-    CHECK(sh.search.on);
+    CHECK(sh.hist.search.on);
     CHECK(screen_shows(80, "(reverse-i-search)'two': "));
 }
 
@@ -5921,7 +5922,7 @@ TEST(ctrl_c_after_a_full_typeahead_cancels_the_job) {
         shell_poll(&sh);                    // a few passes: the reads are bounded per pass
     CHECK_EQ(fake.in_pos, fake.in_len);     // all read, the excess dropped
     CHECK_EQ(job_cancels, 1);
-    CHECK_EQ(sh.ahead_len, 0u);             // Ctrl-C drops what was typed ahead
+    CHECK_EQ(sh.ahead.len, 0u);             // Ctrl-C drops what was typed ahead
 }
 
 // A paste of many command lines runs a few a pass, the rest waiting as typeahead (F186).
@@ -5994,7 +5995,7 @@ TEST(question_history_recalls_its_answers) {
     type("dr" UP DOWN);                         // the draft comes back
     CHECK(line_is("dr"));
     type("\x15" "\x12" "x =");                  // Ctrl-U, then Ctrl-R
-    CHECK(sh.search.on);
+    CHECK(sh.hist.search.on);
     CHECK(line_is("x = 1"));
     type("\r");
     CHECK_EQ(n_qanswers, 5);
@@ -6007,15 +6008,15 @@ TEST(question_history_drops_the_oldest_and_skips_eof_and_ctrl_c) {
     type("aaaaaaaaaaaaaaaaaaaa\rbbbbbbbbbbbbbbbbbbbb\rcccccccccccccccccccc\rdddd\r");
     CHECK(memchr(qhist, 'a', sizeof(qhist)) == NULL);     // 64 bytes: "aaa..." made room
     type("typed\x03");                          // Ctrl-C: cancelled, not stored
-    CHECK(sh.answer == NULL);
-    CHECK(sh.ask_hist == NULL);                 // ends with the question
+    CHECK(sh.ask.fn == NULL);
+    CHECK(sh.ask.hist == NULL);                 // ends with the question
     CHECK(memmem(qhist, sizeof(qhist), "typed", 5) == NULL);
     shell_ask_eof(&sh, "> ", on_repl, NULL);
     shell_ask_history(&sh, qhist, sizeof(qhist));
     type(UP);
     CHECK(line_is("dddd"));
     type("\x15" "\x04");                        // Ctrl-D on an empty line: SHELL_EOF
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     type(UP);                                   // back at sos>: the commands only
     CHECK(line_is("before"));
 }
@@ -6024,17 +6025,17 @@ TEST(question_without_history_and_secret_question_get_none) {
     start_repl(&io_crlf);
     type("one\r");
     shell_cancel_question(&sh);
-    CHECK(sh.ask_hist == NULL);
-    CHECK_EQ(sh.history_pos, -1);
+    CHECK(sh.ask.hist == NULL);
+    CHECK_EQ(sh.hist.pos, -1);
     shell_ask(&sh, "Name: ", false, on_answer, NULL);    // no history: Up and Ctrl-R do nothing
     clear_out();
     type(UP "\x12");
     CHECK_OUT("");
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     type("\r");
     shell_ask(&sh, "Password: ", true, on_answer, NULL);
     shell_ask_history(&sh, qhist, sizeof(qhist));        // refused
-    CHECK(sh.ask_hist == NULL);
+    CHECK(sh.ask.hist == NULL);
     type(UP "pw\r");
     CHECK(memmem(qhist, sizeof(qhist), "pw", 2) == NULL);
 }
@@ -6055,9 +6056,9 @@ TEST(a_secret_question_refused_in_a_chain_leaves_echo_on) {
     start(&io_plain);
     type("asksecret | rd\r");
     CHECK(strstr(fake.out, "asksecret: not in a pipeline") != NULL);
-    CHECK(!sh.secret);
-    CHECK(!sh.ask_eof);
-    CHECK(sh.answer == NULL);
+    CHECK(!sh.ask.secret);
+    CHECK(!sh.ask.eof);
+    CHECK(sh.ask.fn == NULL);
     clear_out();
     type("abc");
     CHECK_OUT("abc");                           // echoed, as at any prompt
@@ -6074,10 +6075,10 @@ TEST(a_question_refused_in_a_chain_hears_cancel) {
     type("asksecret | rd\r");
     CHECK(strstr(fake.out, "asksecret: not in a pipeline") != NULL);
     CHECK_EQ(fake_answer_cancels, 1);
-    CHECK(sh.answer == NULL && !sh.secret);
+    CHECK(sh.ask.fn == NULL && !sh.ask.secret);
     type("ask | rd\r");
     CHECK_EQ(fake_answer_cancels, 2);
-    CHECK(sh.answer == NULL && sh.job == NULL);
+    CHECK(sh.ask.fn == NULL && sh.job.fn == NULL);
 }
 
 // shell_end() leaves nothing that was typed in RAM: the line being edited, the last line
@@ -6113,24 +6114,24 @@ TEST(the_end_of_a_session_wipes_what_was_typed) {
     start(&io_plain);
     type("hello\r");
     type("half typed");
-    memcpy(sh.ahead, "ahead", 5);
-    sh.ahead_len = 5;
+    memcpy(sh.ahead.buf, "ahead", 5);
+    sh.ahead.len = 5;
     CHECK(!all_zero(sh.line, sizeof(sh.line)));
     CHECK(sh.le.len > 0);
     shell_end(&sh);
     CHECK(all_zero(sh.le.text, sizeof(sh.le.text)));
     CHECK_EQ(sh.le.len, 0u);
     CHECK(all_zero(sh.line, sizeof(sh.line)));
-    CHECK(all_zero(sh.ahead, sizeof(sh.ahead)));
-    CHECK_EQ(sh.ahead_len, 0u);
+    CHECK(all_zero(sh.ahead.buf, sizeof(sh.ahead.buf)));
+    CHECK_EQ(sh.ahead.len, 0u);
     // A secret question pending when the session ends: its state goes too.
     start(&io_plain);
     type("asksecret\r");
-    CHECK(sh.secret);
+    CHECK(sh.ask.secret);
     type("hunter2");
     shell_end(&sh);
-    CHECK(!sh.secret);
-    CHECK(sh.answer == NULL);
+    CHECK(!sh.ask.secret);
+    CHECK(sh.ask.fn == NULL);
     CHECK(all_zero(sh.le.text, sizeof(sh.le.text)));
 }
 
@@ -6181,7 +6182,7 @@ TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
         CHECK(strstr(fake.out, "incomplete") == NULL);
         if (i < 3)
             CHECK(strstr(fake.out, "answered <(cancelled)>") != NULL);   // said on the terminal
-        CHECK(sh.answer == NULL && sh.job == NULL);
+        CHECK(sh.ask.fn == NULL && sh.job.fn == NULL);
         tee_len = 0;
         tee_card[0] = '\0';
         shell_end(&sh);
@@ -6221,14 +6222,14 @@ TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
 static int bg_used(const shell_t *s) {
     int n = 0;
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        n += s->bg[i].state != SHELL_BG_FREE;
+        n += s->jobs.tab[i].state != SHELL_BG_FREE;
     return n;
 }
 
 static size_t held_now(const shell_t *s) {
     size_t n = 0;
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        n += s->bg[i].held.cap;
+        n += s->jobs.tab[i].held.cap;
     return n;
 }
 
@@ -6303,7 +6304,7 @@ TEST(full_screen_programs_are_refused_with_and) {
 TEST(a_background_question_stops_and_fg_poses_it) {
     start(&io_plain);
     type("ask &\r");
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     idle(3);
     CHECK_HAS("[1] stopped: ask (asks a question; 'fg %1')\n");
     CHECK_LACKS("Really?");
@@ -6319,7 +6320,7 @@ TEST(a_background_question_stops_and_fg_poses_it) {
     type("fg\r");
     idle(3);
     CHECK_HAS("fg\nask\nbefore the question\n");
-    CHECK(sh.answer != NULL);
+    CHECK(sh.ask.fn != NULL);
     CHECK(fake.out_len >= 8 && !strcmp(fake.out + fake.out_len - 8, "Really? "));
     clear_out();
     type("yes\r");
@@ -6356,7 +6357,7 @@ TEST(killing_a_stopped_job_cancels_its_question) {
     job_ask_step = 2;
     type("job &\r");
     idle(4);
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_STOPPED);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_STOPPED);
     CHECK_EQ(job_cancels, 0);
     clear_out();
     type("kill %1\r");
@@ -6381,7 +6382,7 @@ TEST(ctrl_z_stops_the_foreground_job_bg_and_fg_resume_it) {
     type("\x1a");
     CHECK_HAS("^Z\n[1] stopped: job\n");
     CHECK(!shell_job_running(&sh));
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_STOPPED);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_STOPPED);
     int calls = job_calls;
     idle(4);
     CHECK_EQ(job_calls, calls);
@@ -6427,15 +6428,15 @@ TEST(ctrl_z_at_a_secret_question_wipes_what_was_typed) {
     job_silent = 40;
     type("asksecretjob\r");
     type("hunt");                           // typed ahead: the start of the password
-    CHECK_EQ(sh.ahead_len, 4u);
+    CHECK_EQ(sh.ahead.len, 4u);
     clear_out();
     type("er\x1a");
     CHECK_HAS("[1] stopped: asksecretjob\n");
-    CHECK_EQ(sh.ahead_len, 0u);
-    for (size_t i = 0; i < sizeof(sh.ahead); i++)
-        CHECK(sh.ahead[i] == 0);
+    CHECK_EQ(sh.ahead.len, 0u);
+    for (size_t i = 0; i < sizeof(sh.ahead.buf); i++)
+        CHECK(sh.ahead.buf[i] == 0);
     CHECK_EQ(sh.le.len, 0u);
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     int ran = n_executed;
     idle(3);
     CHECK_EQ(n_executed, ran);              // nothing typed ran as a command
@@ -6443,7 +6444,7 @@ TEST(ctrl_z_at_a_secret_question_wipes_what_was_typed) {
     clear_out();
     type("fg\r");
     idle(2);
-    CHECK(sh.answer != NULL && sh.secret);
+    CHECK(sh.ask.fn != NULL && sh.ask.secret);
     CHECK_EQ(sh.le.len, 0u);
     type("\x03");                           // Ctrl-C: the job; then the question
     idle(2);
@@ -6462,9 +6463,9 @@ TEST(a_prompt_is_as_wide_as_it_is_drawn) {
     clear_out();
     type("askodd\r");
     CHECK_HAS("a.b.? ");
-    CHECK_EQ(sh.prompt_cols, 6u);
+    CHECK_EQ(sh.shown.prompt_cols, 6u);
     type("\x03");
-    CHECK_EQ(sh.prompt_cols, (unsigned)strlen(SHELL_PROMPT));
+    CHECK_EQ(sh.shown.prompt_cols, (unsigned)strlen(SHELL_PROMPT));
     shell_end(&sh);
 }
 
@@ -6475,7 +6476,7 @@ TEST(questions_and_jobs_are_found_in_background_entries) {
     type("ask &\r");
     idle(2);
     CHECK(shell_question_pending(&sh, fake_answer));
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     shell_question_drop(&sh, fake_answer);
     CHECK(!shell_question_pending(&sh, fake_answer));
     idle(3);
@@ -6485,7 +6486,7 @@ TEST(questions_and_jobs_are_found_in_background_entries) {
     CHECK(shell_question_pending(&sh, fake_answer));
     type("rm x");                           // half an answer: it goes with the question, so the
     shell_question_drop(&sh, fake_answer);  // next Enter can't run it as a command (#1138)
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     CHECK_EQ(sh.le.len, 0u);
     int ran = n_executed;
     type("\r");
@@ -6508,7 +6509,7 @@ TEST(questions_and_jobs_are_found_in_background_entries) {
     pending_seen = -1;
     idle(3);
     CHECK_EQ(pending_seen, 1);
-    CHECK(sh.answer == fake_answer);
+    CHECK(sh.ask.fn == fake_answer);
     type("no\r");
     idle(1);
     pending_seen = -1;
@@ -6531,7 +6532,7 @@ TEST(ctrl_z_at_the_cap_leaves_the_job_running) {
     type("abc\x1a" "def");                   // refused: neither side is kept, nor joined
     CHECK_HAS("Ctrl-Z: this shell has 3 background jobs already");
     CHECK(shell_job_running(&sh));
-    CHECK_EQ(sh.ahead_len, 0u);
+    CHECK_EQ(sh.ahead.len, 0u);
     type("\x03");
     idle(2);
     CHECK_EQ(n_executed, ran);
@@ -6671,7 +6672,7 @@ TEST(bg_refuses_a_line_ending_in_more) {
     clear_out();
     type("bg\r");
     CHECK_HAS("bg: [1] ends in | more: 'fg %1'");
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_STOPPED);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_STOPPED);
     type("kill %1\r");
     idle(3);
     CHECK_EQ(bg_used(&sh), 0);
@@ -6702,7 +6703,7 @@ TEST(ctrl_z_with_a_question_marks_it_asking) {
     job_steps = 40;
     type("askjob\r");
     type("\x1a");
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_STOPPED);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_STOPPED);
     clear_out();
     type("bg\r");
     CHECK_HAS("bg: [1] asks a question: 'fg %1' answers it");
@@ -6740,7 +6741,7 @@ TEST(a_question_asked_on_the_way_out_ends_cleanly) {
     idle(4);
     CHECK_EQ(askend_steps, 1);
     CHECK_HAS("[1] stopped: askend (asks a question; 'fg %1')\n");
-    CHECK(sh.bg[0].ctx.job == NULL);
+    CHECK(sh.jobs.tab[0].job.fn == NULL);
     clear_out();
     type("kill %1\r");
     idle(4);
@@ -6758,7 +6759,7 @@ TEST(ctrl_c_at_the_prompt_leaves_background_jobs) {
     type("abc\x03");
     idle(2);
     CHECK_EQ(gen_cancels, 0);
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
     shell_end(&sh);
 }
 
@@ -6892,7 +6893,7 @@ TEST(the_caps_count_running_and_unshown_jobs) {
     for (int i = 0; i < 4; i++)
         type_in(&sh2, &fake2, "");
     CHECK_EQ(bg_used(&sh2), 2);                 // gen running, fails done but unshown
-    CHECK(sh2.answer != NULL);
+    CHECK(sh2.ask.fn != NULL);
     type_in(&sh3, &fake3, "gen 100000 &\r");
     CHECK_EQ(bg_used(&sh3), 1);                 // the sixth
     fake3.out_len = 0;
@@ -6920,13 +6921,13 @@ TEST(a_full_ring_pauses_its_job_until_shown) {
     gen_ends = 0;
     type("gen 6000 &\r");
     idle(20);
-    CHECK_EQ(sh.bg[0].held.len, (size_t)SHELL_JOB_RING);
-    CHECK_EQ(sh.bg[0].held.dropped, 0u);
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(sh.jobs.tab[0].held.len, (size_t)SHELL_JOB_RING);
+    CHECK_EQ(sh.jobs.tab[0].held.dropped, 0u);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
     clear_out();
     type("jobs\r");
     CHECK_HAS("[1] running");
-    CHECK(sh.bg[0].paused);
+    CHECK(sh.jobs.tab[0].paused);
     CHECK(!shell_busy(&sh));
     CHECK_HAS("gen 6000  (paused: 'jobs -o' shows its output)");
     CHECK_HAS("4096 bytes of output held");
@@ -6952,9 +6953,9 @@ TEST(a_job_waiting_for_more_room_than_is_left_is_paused) {
     start(&io_plain);
     type("chunky 6000 1000 &\r");
     idle(20);
-    CHECK_EQ(sh.bg[0].held.len, (size_t)4000);
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
-    CHECK(sh.bg[0].paused);
+    CHECK_EQ(sh.jobs.tab[0].held.len, (size_t)4000);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
+    CHECK(sh.jobs.tab[0].paused);
     CHECK(!shell_busy(&sh));
     clear_out();
     type("jobs\r");
@@ -6968,8 +6969,8 @@ TEST(a_job_waiting_for_more_room_than_is_left_is_paused) {
     job_silent = 40;
     type("job &\r");                           // silent, with the whole ring's room
     idle(4);
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
-    CHECK(!sh.bg[0].paused);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
+    CHECK(!sh.jobs.tab[0].paused);
     CHECK(shell_busy(&sh));
     type("kill %1\r");
     idle(4);
@@ -6984,10 +6985,10 @@ TEST(a_job_that_ignores_the_room_is_not_paused) {
     job_partial = false;
     type("job &\r");
     idle(700);
-    CHECK_EQ(sh.bg[0].held.len, (size_t)SHELL_JOB_RING);
-    CHECK(sh.bg[0].held.dropped > 0);
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
-    CHECK(!sh.bg[0].paused);
+    CHECK_EQ(sh.jobs.tab[0].held.len, (size_t)SHELL_JOB_RING);
+    CHECK(sh.jobs.tab[0].held.dropped > 0);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
+    CHECK(!sh.jobs.tab[0].paused);
     CHECK(shell_busy(&sh));
     clear_out();
     type("jobs\r");
@@ -7011,18 +7012,18 @@ TEST(held_output_stops_at_16_kb_on_the_board) {
     }
     CHECK_EQ(held_now(&sh) + held_now(&sh2), (size_t)SHELL_HELD_MAX);
     for (int i = 0; i < SHELL_BG_MAX; i++) {
-        CHECK_EQ(sh.bg[i].held.dropped, 0u);
-        CHECK_EQ(sh2.bg[i].held.dropped, 0u);
+        CHECK_EQ(sh.jobs.tab[i].held.dropped, 0u);
+        CHECK_EQ(sh2.jobs.tab[i].held.dropped, 0u);
     }
-    CHECK_EQ(sh2.bg[1].state, SHELL_BG_RUNNING);
-    CHECK(sh2.bg[1].held.cap < SHELL_JOB_RING);  // the last could not grow to 4 KB
+    CHECK_EQ(sh2.jobs.tab[1].state, SHELL_BG_RUNNING);
+    CHECK(sh2.jobs.tab[1].held.cap < SHELL_JOB_RING);  // the last could not grow to 4 KB
     clear_out();
     type("jobs -o 1\r");                        // shown: its ring is freed, others grow
     idle(20);
     for (int i = 0; i < 20; i++)
         type_in(&sh2, &fake2, "");
     // Job 1 of sh takes 1 KB back for the rest of its output; the paused one gets the other 3.
-    CHECK_EQ(sh2.bg[1].held.cap, (size_t)3 * 1024);
+    CHECK_EQ(sh2.jobs.tab[1].held.cap, (size_t)3 * 1024);
     CHECK(held_now(&sh) + held_now(&sh2) <= (size_t)SHELL_HELD_MAX);
     shell_end(&sh2);
     shell_forget(&sh2);
@@ -7060,10 +7061,10 @@ TEST(a_shell_can_always_run_one_background_job_with_output) {
     type_in(&sh3, &fake3, "chunky 600 200 &\r");
     for (int i = 0; i < 40; i++)
         type_in(&sh3, &fake3, "");
-    CHECK_EQ(sh3.bg[0].state, SHELL_BG_RUNNING);
-    CHECK_EQ(sh3.bg[0].held.len, (size_t)1000);
-    CHECK_EQ(sh3.bg[1].state, SHELL_BG_RUNNING);
-    CHECK(sh3.bg[1].paused && sh3.bg[1].held.cap == 0);
+    CHECK_EQ(sh3.jobs.tab[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(sh3.jobs.tab[0].held.len, (size_t)1000);
+    CHECK_EQ(sh3.jobs.tab[1].state, SHELL_BG_RUNNING);
+    CHECK(sh3.jobs.tab[1].paused && sh3.jobs.tab[1].held.cap == 0);
     CHECK_EQ(held_now(&sh) + held_now(&sh2) + held_now(&sh3),
              (size_t)SHELL_HELD_MAX + RING_STEP_TEST);
     fake3.out_len = 0;
@@ -7123,15 +7124,15 @@ TEST(ctrl_c_on_a_done_notice_keeps_the_rest) {
     idle(12);
     type("\x11");                               // back at the prompt: the notice starts
     idle(1);
-    CHECK(sh.bg[0].state == SHELL_BG_DONE && sh.bg[0].held.len > 0);
-    size_t held = sh.bg[0].held.len;
+    CHECK(sh.jobs.tab[0].state == SHELL_BG_DONE && sh.jobs.tab[0].held.len > 0);
+    size_t held = sh.jobs.tab[0].held.len;
     clear_out();
     type("\x03");                               // Ctrl-C
     idle(5);
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_DONE);
-    CHECK(sh.bg[0].held.len > 0 && sh.bg[0].held.len <= held && !sh.bg[0].showing);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_DONE);
+    CHECK(sh.jobs.tab[0].held.len > 0 && sh.jobs.tab[0].held.len <= held && !sh.jobs.tab[0].showing);
     CHECK_HAS("[1] the rest is kept: 'jobs -o %1' shows it\n");
-    CHECK(sh.job == NULL);                      // not started again
+    CHECK(sh.job.fn == NULL);                      // not started again
     clear_out();
     type("jobs\r");
     CHECK_HAS("[1] done");
@@ -7181,9 +7182,9 @@ TEST(script_line_keeps_its_stages_while_the_foreground_asks) {
     type("sh /s &\r");
     idle(2);
     type("ask\r");                              // the foreground now waits at a question
-    CHECK(sh.answer != NULL);
+    CHECK(sh.ask.fn != NULL);
     idle(30);                                   // the script's lines 2 and 3 start meanwhile
-    CHECK(sh.answer != NULL);
+    CHECK(sh.ask.fn != NULL);
     type("y\r");                                // answered; the done notice follows
     idle(10);
     CHECK(strstr(fake.out, "abcdefgh") == NULL);       // grep kept nothing
@@ -7294,10 +7295,10 @@ TEST(a_question_open_at_session_end_is_cancelled) {
     type("askend\r");
     idle(2);
     CHECK_HAS("Fix? ");
-    CHECK(sh.answer != NULL);
+    CHECK(sh.ask.fn != NULL);
     shell_end(&sh);
     CHECK_HAS("askend: (cancelled)\n");
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
 }
 
 // The console's lock ends its foreground (shell_end_foreground_because()): the same.
@@ -7308,7 +7309,7 @@ TEST(a_question_open_when_the_console_locks_is_cancelled) {
     CHECK_HAS("Fix? ");
     shell_end_foreground_because(&sh, "the console locked");
     CHECK_HAS("askend: (cancelled)\n");
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     shell_end(&sh);
 }
 
@@ -7317,10 +7318,10 @@ TEST(a_question_open_when_the_console_locks_is_cancelled) {
 TEST(a_question_asking_again_at_session_end_is_dropped) {
     start(&io_plain);
     type("askagain\r");
-    CHECK(sh.answer != NULL);
+    CHECK(sh.ask.fn != NULL);
     shell_end(&sh);
     CHECK_EQ(askagain_calls, 4);
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
 }
 
 // --- shell scripts: `sh <file>` (#685, src/shell/script.c) -----------------------------------
@@ -7659,13 +7660,13 @@ TEST(a_question_or_the_screen_stops_a_script) {
     CHECK_HAS("before the question\nanswered <(cancelled)>\n"
               "sh: x.sh:1: ask asks a question; stopped\nsos> yes\n<yes>\n");
     CHECK_LACKS("<say b>");
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     clear_out();
     ff_put("/x.sh", "asksecret\nsay b\n");      // a password question: dropped the same way
     type("sh x.sh\r");
     idle(10);
     CHECK_HAS("answered <(cancelled)>\nsh: x.sh:1: asksecret asks a question; stopped\n");
-    CHECK(sh.answer == NULL && !sh.secret);
+    CHECK(sh.ask.fn == NULL && !sh.ask.secret);
     clear_out();
     ff_put("/x.sh", "ask\nsay b\n");
     type("sh x.sh &\r");

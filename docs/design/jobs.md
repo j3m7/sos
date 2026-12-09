@@ -170,7 +170,7 @@ callers). The rules:
    when the shell is next at the prompt (or at once if it is idle there), followed by the ring's
    contents and, if cut, `[n] ... (N bytes lost)`; the `shell_hide_input()` /
    `shell_show_input()` pair the shell uses for asynchronous messages (shell_core.c:501-528)
-   does the printing, and its test "a job runs: don't erase, just newline" on `sh->job` becomes
+   does the printing, and its test "a job runs: don't erase, just newline" on `sh->job.fn` becomes
    "a *foreground* job runs". The entry stays `JOB_DONE` until its notice and ring are shown,
    then the slot is free. `jobs -o %n` shows a running job's ring without bringing it forward
    (and empties it).
@@ -234,7 +234,7 @@ leave), and over SSH a second session is the way to watch and type at once.
   busy, so a detached shell holding only such jobs expires after 30 minutes and ends them
   (logged). The console's `logout` locks it and ends nothing.
 - **`time <line>` (#1001)** is a prefix word that `run_line()` drops (`SHELL_PREFIX`). Whether
-  the line is timed, and since when, are part of the line's context (`shell_ctx_t.timed`,
+  the line is timed, and since when, are part of the line's context (`shell_job_t.timed`,
   `time_from_us`), so Ctrl-Z, `fg`, `&` and a detach carry them with the job like its pipe.
   The foreground reports when the prompt comes back with nothing of the line left
   (`time_done()`); a background job's time is taken when it ends (`bg_settle()`) and printed
@@ -261,7 +261,7 @@ job's capture never happens: `page_now()` only applies to the foreground.
   refused, as two shells are today. The message stays `busy: fetch is running in another shell`,
   with "another shell" becoming "job %n" (or "the foreground") when it is this shell's.
   The owner is the line's identity, not where it runs: a count given when the line starts,
-  never reused, carried in the job's context (`shell_ctx_t.owner`), so Ctrl-Z, `bg` and `fg`
+  never reused, carried in the job's context (`shell_job_t.owner`), so Ctrl-Z, `bg` and `fg`
   move it with the job. (An entry or shell pointer, as phase 1 had, let a second big job in
   after a move: ^Z on a foreground `tar` left the shell as the holder for the next foreground
   line, and `fg` freed an entry that a new `&` line could take, #719.)

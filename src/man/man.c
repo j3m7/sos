@@ -498,8 +498,8 @@ static bool scan_end(shell_t *sh, install_job_t *j) {
     asked.card = j->hold;
     // What was typed while the install ran must not answer: the list hadn't been shown.
     if (!shell_in_background(sh)) {
-        memset(sh->ahead, 0, sizeof(sh->ahead));
-        sh->ahead_len = 0;
+        memset(sh->ahead.buf, 0, sizeof(sh->ahead.buf));
+        sh->ahead.len = 0;
     }
     // Bound by its number: an answer to an older question removes nothing.
     shell_ask(sh, "Remove these? Type 'yes': ", false, on_clean_answer,

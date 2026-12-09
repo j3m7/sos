@@ -139,7 +139,7 @@ typedef bool (*shell_job_fn)(shell_t *sh, void *arg, bool cancel);
 
 // One key for a job in raw input mode (shell_run_raw): a byte (0x00-0xff, Ctrl-C included) or a
 // KEY_* code from keys.h. Enter is always '\r'. For KEY_CURSOR_POS, the row and column are in
-// sh->keys.param[0] and [1]. It must not end the job itself (shell_end): let its step return
+// sh->in.keys.param[0] and [1]. It must not end the job itself (shell_end): let its step return
 // false instead.
 typedef void (*shell_key_fn)(shell_t *sh, int key, void *arg);
 
@@ -158,35 +158,48 @@ typedef void (*shell_key_fn)(shell_t *sh, int key, void *arg);
 #define SHELL_HELD_MAX (16 * 1024)
 #define SHELL_JOB_LINE 48                   // the command line kept for `jobs` and notices
 
-// What a job owns while it runs. The running job's is shell_t's own (job, job_arg, key, pipe,
-// chain, owner below); a background job's is parked in its entry and swapped in around its
-// steps, so that inside a step every shell call means what it always did (§3.1). Ctrl-Z and `fg`
-// move it whole, its owner too.
+// What a line owns while it runs (shell_run_job): the foreground's is shell_t's own (`job`); a
+// background job's is parked in its entry and swapped in around its steps, so that inside a step
+// every shell call means what it always did (§3.1); a script's line parks the outer job's
+// (shell_sub_t). Ctrl-Z and `fg` move it whole, its owner too. Moved by assignment, the pipeline
+// by pipe_move() (its stages point back at it).
 typedef struct {
-    shell_job_fn job;
-    void *job_arg;
-    shell_key_fn key;
+    shell_job_fn fn;            // the job's step; NULL: no job runs (the prompt, or a question)
+    void *arg;
+    shell_key_fn key;           // raw input mode (shell_run_raw): every key goes to the job
+    // `<command> | grep x | more`: the filters the command's output goes through, and the sink
+    // (the terminal, or the capture for the pager), see pipe.h.
     pipeline_t pipe;
+    // A line with more than one command (`fetch <url> - | tar x`): the commands, the filters
+    // between them and the rings that join them (shell_core.c). NULL otherwise.
     struct chain *chain;
     bool failed;                // it called shell_job_failed()
-    bool timed;                 // `time <line>` (#1001): report how long it took when it ends
+    // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
+    // time_cancel: Ctrl-C stopped it (the foreground's only: never parked).
+    bool timed, time_cancel;
     uint64_t time_from_us;      // shell_now_us() when the timed line started
-    struct shell_sub *route;    // it runs as a script's line: where its terminal output goes
-    uint32_t owner;             // the line's identity for what it holds board-wide (bigjob)
-} shell_ctx_t;
+    // It runs as a script's line (shell_sub_start()): what it would print on the terminal goes
+    // where the script's own output goes (route->outer), and it has no terminal. NULL else.
+    struct shell_sub *route;
+    uint32_t owner;             // the line's identity for what it holds board-wide (bigjob,
+                                // shell_job_owner()); 0: not yet
+} shell_job_t;
 
 typedef enum { SHELL_BG_FREE, SHELL_BG_RUNNING, SHELL_BG_STOPPED, SHELL_BG_DONE } shell_bg_state_t;
 
-// A question a background job asked (shell_ask() and the calls that follow it): kept until
-// `fg` poses it (jobs.md §3.4).
+// A question (shell_ask() and the calls that follow it). The one at the prompt is shell_t's own
+// (`ask`): the next line goes to `fn` instead of a command. One a background job asked is kept in
+// its entry until `fg` poses it (jobs.md §3.4). Moved by assignment.
 typedef struct {
     shell_answer_fn fn;         // NULL: none
     void *arg;
     const char *prompt;
-    bool secret, eof, words;
-    shell_ask_complete_fn complete;
-    const char *chars;
-    char *hist;
+    bool secret;                // don't echo the answer (passwords)
+    bool eof;                   // Ctrl-D on an empty line answers SHELL_EOF (shell_ask_eof)
+    shell_ask_complete_fn complete;     // Tab's answers to it (shell_ask_complete); NULL: none
+    bool words;                 // ...for its last word only (shell_ask_complete_words)
+    const char *chars;          // ...a word of these characters (shell_ask_complete_chars)
+    char *hist;                 // its own Up/Down/Ctrl-R history (shell_ask_history); NULL: none
     size_t hist_size;
 } shell_question_t;
 
@@ -204,7 +217,7 @@ typedef struct {
     bool kept;                  // DONE: Ctrl-C cut its notice: the rest waits for `jobs -o`
     const char *why;            // "killed"; while STOPPED, why: "asks a question", "needs the
                                 // screen", NULL for Ctrl-Z
-    shell_ctx_t ctx;            // parked while another job is stepped
+    shell_job_t job;            // its context, parked while another job is stepped
     shell_question_t ask;       // the question it asked, posed by `fg`
     holdbuf_t held;             // its terminal output not yet shown; buf NULL until the first byte
     uint64_t started_us;
@@ -215,9 +228,97 @@ typedef struct {
     char line[SHELL_JOB_LINE];  // its command line, cut to fit
 } shell_bg_t;
 
+// Key decoding on the channel: what shell_rebind() resets when a shell moves to another channel
+// (the half character in `pend` stays: it is the line's, not the channel's).
+typedef struct {
+    keys_t keys;                // escape sequence state (arrow keys etc.), see keys.h
+    unsigned char pend[4];      // a UTF-8 character still arriving, byte by byte
+    unsigned char pend_len;
+    bool last_was_cr;
+    bool tab_pressed;           // the last key was a Tab that couldn't complete: the next lists
+} shell_decode_t;
+
+// What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's
+// "before". Rows count from the prompt's first row; drawn with this width and prompt.
+typedef struct {
+    char buf[SHELL_LINE_MAX];
+    size_t len, cursor;
+    unsigned row, width, prompt_cols;
+} shell_shown_t;
+
+// Input typed while a job ran, processed when it ends.
+typedef struct {
+    char buf[SHELL_LINE_MAX];
+    size_t len;
+    // Input that arrived with `buf` full was dropped, after buf[0..lost_at): when the job ends,
+    // the line open at that point is refused, not run without its middle (#1067).
+    bool lost;
+    size_t lost_at;
+} shell_ahead_t;
+
+// Command history for Up/Down: the commands run in this session, oldest first, each ending in
+// '\0'. Only commands: never answers to questions (passwords). Wiped when a session starts
+// (shell_bind) or ends (shell_end), when the console locks itself (shell_discard_input) or is
+// logged out of (`logout`), and at login (shell_clear_history from login.c, which also covers
+// lines the gate refused while locked).
+typedef struct {
+    char buf[SHELL_HISTORY_BYTES];
+    size_t len;
+    int pos;                    // entry shown, counted back from the newest (0); -1 = none
+    char draft[SHELL_LINE_MAX + 1];     // the line being typed before Up, for Down to give back
+    size_t draft_len;
+    // Ctrl-R, reverse incremental search (docs/design/line-editing-2.md §4). While `on`, the
+    // line editor holds the matched entry with the cursor at the match, and `draft` the line
+    // typed before (as before Up). `q` is wiped whenever a search ends; `last` (for Ctrl-R
+    // Ctrl-R) with the history. Only at the command prompt, never at a question or a secret
+    // prompt.
+    struct {
+        bool on;
+        bool failed;            // the query matches nothing older: the last match stays shown
+        bool dirty;             // the search prompt changed: edit_flush() draws it again
+        unsigned char q_len, last_len;
+        int entry;              // the entry matched, counted back from the newest; -1 none
+        int before_pos;         // `pos` when the search started (Ctrl-G)
+        size_t before_cursor;   // the line's cursor then
+        char q[SHELL_SEARCH_MAX];
+        char last[SHELL_SEARCH_MAX];
+    } search;
+} shell_history_t;
+
+// Background jobs (docs/design/jobs.md). While one is stepped, `cur` is its entry and `fg`
+// points at the foreground's context, set aside (shell_t's `job` is the entry's then).
+typedef struct {
+    shell_bg_t tab[SHELL_BG_MAX];
+    shell_bg_t *cur;
+    shell_job_t *fg;
+    unsigned char turn;         // the entry the next background step starts looking at
+    bool msg_aside;             // shell_hide_input() during a background step: to the terminal
+    unsigned warned;            // shell_t's `lines` when warned_by last refused for background jobs
+    const char *warned_by;      // the command that refused (shell_jobs_warn()); NULL none
+} shell_jobs_t;
+
+// The terminal: its width, the output filter's state, Ctrl-L.
+typedef struct {
+    // The console's width (io->columns NULL): asked once, when a line nears 80 columns
+    // (docs/design/line-editing.md §3).
+    unsigned char width_query;  // 0 not asked, 1 asked (waiting), 2 answered or given up
+    unsigned cols;              // 0: not known (80 assumed)
+    uint64_t width_asked_us;    // when the query went out (shell_now_us())
+    // Ctrl-L (docs/design/line-editing-2.md §2): `redraw` asks edit_flush() to clear the screen
+    // and draw the prompt and line again; on the console `redraw_held` holds that drawing until
+    // the width question is answered or given up.
+    bool redraw;
+    bool redraw_held;
+    bool at_line_start;         // last output ended with a newline
+    termtext_t tt;              // the terminal filter's state: half a UTF-8 character held
+} shell_term_t;
+
 struct shell {
+    // The channel.
     const shell_io_t *io;
     void *ctx;
+    shell_decode_t in;          // keys arriving on the channel
+    shell_term_t term;          // what is known of the terminal behind it
     // The line being typed, with its cursor and kill buffer (shell/lineedit.h); `line` holds it,
     // NUL-terminated, once entered, for the command or the question's answer.
     lineedit_t le;
@@ -230,102 +331,20 @@ struct shell {
     // The words of the line whose command is starting, while its handler runs (shell_args_line()),
     // else NULL: they die with the line.
     const words_t *words;
-    unsigned char pend[4];      // a UTF-8 character still arriving, byte by byte
-    unsigned char pend_len;
-    // What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's
-    // "before". Rows count from the prompt's first row; drawn with this width and prompt.
-    char shown[SHELL_LINE_MAX];
-    size_t shown_len, shown_cursor;
-    unsigned shown_row, shown_width, prompt_cols;
-    // The console's width (io->columns NULL): asked once, when a line nears 80 columns (§3).
-    unsigned char width_query;  // 0 not asked, 1 asked (waiting), 2 answered or given up
-    unsigned console_cols;      // 0: not known (80 assumed)
-    uint64_t width_asked_us;    // when the query went out (shell_now_us())
-    // Ctrl-L (docs/design/line-editing-2.md §2): `redraw` asks edit_flush() to clear the screen
-    // and draw the prompt and line again; on the console `redraw_held` holds that drawing until
-    // the width question is answered or given up.
-    bool redraw;
-    bool redraw_held;
-    bool last_was_cr;
-    keys_t keys;                // escape sequence state (arrow keys etc.), see keys.h
-    // Pending question (shell_ask): the next line goes to `answer` instead of a command.
-    shell_answer_fn answer;
-    void *answer_arg;
-    const char *ask_prompt;
-    bool secret;                // don't echo the answer (passwords)
-    bool ask_eof;               // Ctrl-D on an empty line answers SHELL_EOF (see shell_ask_eof)
-    shell_ask_complete_fn ask_complete;     // Tab's answers to it (shell_ask_complete); NULL: none
-    bool ask_words;             // ...for its last word only (shell_ask_complete_words)
-    const char *ask_chars;      // ...a word of these characters (shell_ask_complete_chars)
-    char *ask_hist;             // its own Up/Down/Ctrl-R history (shell_ask_history); NULL: none
-    size_t ask_hist_size;
-    // Running job (shell_run_job): stepped by shell_poll; no prompt or command input meanwhile.
-    shell_job_fn job;
-    void *job_arg;
-    shell_key_fn key;           // raw input mode (shell_run_raw): every key goes to the job
-    bool job_failed;            // the line running now called shell_job_failed()
-    // `time <line>` (#1001): the running line is timed from time_from_us; time_cancel: Ctrl-C
-    // stopped it. Moved with the line's context (Ctrl-Z, fg, &: shell_ctx_t).
-    bool timed, time_cancel;
-    uint64_t time_from_us;
-    // The line running now is a script's (shell_sub_start()): what it would print on the terminal
-    // goes where the script's own output goes (route->outer), and it has no terminal. NULL else.
-    struct shell_sub *route;
-    uint32_t owner;             // the running line's identity (shell_job_owner()); 0: not yet
+    shell_shown_t shown;        // what the screen shows of the line
+    shell_ahead_t ahead;        // input typed while a job ran
+    shell_history_t hist;       // the session's commands, for Up/Down and Ctrl-R
+    // The line running now (shell_run_job): its job, stepped by shell_poll with no prompt or
+    // command input meanwhile, its pipeline and chain, what it is timed and owned as.
+    shell_job_t job;
     bool ending;                // shell_end() is cancelling the job (shell_ending())
     const char *end_why;        // and why, if not the session's end (shell_end_because())
-    bool at_line_start;         // last output ended with a newline
-    termtext_t tt;              // the terminal filter's state: half a UTF-8 character held
-    char ahead[SHELL_LINE_MAX]; // input typed while a job ran, processed when it ends
-    size_t ahead_len;
-    // Input that arrived with `ahead` full was dropped, after ahead[0..ahead_lost_at): when the
-    // job ends, the line open at that point is refused, not run without its middle (#1067).
-    bool ahead_lost;
-    size_t ahead_lost_at;
-    char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
-    // Command history for Up/Down: the commands run in this session, oldest first, each ending
-    // in '\0'. Only commands: never answers to questions (passwords). Wiped when a session
-    // starts (shell_bind) or ends (shell_end), when the console locks itself
-    // (shell_discard_input) or is logged out of (`logout`), and at login (shell_clear_history
-    // from login.c, which also covers lines the gate refused while locked).
-    char history[SHELL_HISTORY_BYTES];
-    size_t history_len;
-    int history_pos;            // entry shown, counted back from the newest (0); -1 = none
-    char draft[SHELL_LINE_MAX + 1];     // the line being typed before Up, for Down to give back
-    size_t draft_len;
-    // Ctrl-R, reverse incremental search (docs/design/line-editing-2.md §4). While `on`, `le`
-    // holds the matched entry with the cursor at the match, and `draft` the line typed before
-    // (as before Up). `q` is wiped whenever a search ends; `last` (for Ctrl-R Ctrl-R) with the
-    // history. Only at the command prompt, never at a question or a secret prompt.
-    struct {
-        bool on;
-        bool failed;            // the query matches nothing older: the last match stays shown
-        bool dirty;             // the search prompt changed: edit_flush() draws it again
-        unsigned char q_len, last_len;
-        int entry;              // the entry matched, counted back from the newest; -1 none
-        int before_pos;         // history_pos when the search started (Ctrl-G)
-        size_t before_cursor;   // the line's cursor then
-        char q[SHELL_SEARCH_MAX];
-        char last[SHELL_SEARCH_MAX];
-    } search;
-    bool tab_pressed;           // the last key was a Tab that couldn't complete: the next lists
-    // `<command> | grep x | more`: the filters the command's output goes through, and the sink
-    // (the terminal, or the capture for the pager), see pipe.h.
-    pipeline_t pipe;
-    // A line with more than one command (`fetch <url> - | tar x`): the commands, the filters
-    // between them and the rings that join them (shell_core.c). NULL otherwise.
-    struct chain *chain;
-    // Background jobs (docs/design/jobs.md). While one is stepped, `cur` is its entry and `fg`
-    // points at the foreground's context, set aside (job ... chain above are the entry's then).
-    shell_bg_t bg[SHELL_BG_MAX];
-    shell_bg_t *cur;
-    shell_ctx_t *fg;
-    unsigned char bg_turn;      // the entry the next background step starts looking at
-    bool msg_aside;             // shell_hide_input() during a background step: to the terminal
-    unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
-    unsigned jobs_warned;       // `lines` when jobs_warned_by last refused for background jobs
-    const char *jobs_warned_by; // the command that refused (shell_jobs_warn()); NULL none
     const char *stop_why;       // why the job being cancelled stops, when not Ctrl-C (`kill`)
+    shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
+    shell_jobs_t jobs;          // the background jobs
+    // The session.
+    char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
+    unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
 };
 
 #define SHELL_PIPE_MAX (32 * 1024)  // the capture for `| more` takes this much at most
@@ -695,7 +714,7 @@ bool shell_output_held(shell_t *sh);
 
 // Is the command running now a background job (`<line> &`)?
 static inline bool shell_in_background(const shell_t *sh) {
-    return sh->cur != NULL;
+    return sh->jobs.cur != NULL;
 }
 
 // The owner of what the running command holds board-wide (files/bigjob.h): the identity of its
@@ -731,8 +750,8 @@ void shell_end_background(shell_t *sh, const char *why);
 // no control sequences (shell_has_terminal() false, shell_output_piped() true). A line that asks
 // a question or turns raw (a full-screen program) is ended at once: nothing typed reaches it.
 typedef struct shell_sub {
-    shell_ctx_t outer;          // the outer job's context while the line runs
-    shell_ctx_t inner;          // the line's between steps
+    shell_job_t outer;          // the outer job's context while the line runs
+    shell_job_t inner;          // the line's between steps
     unsigned depth;             // scripts around the line, this one included (1 at the prompt)
     char line[SHELL_LINE_MAX + 1];  // the line's words (its commands may keep pointers into it)
     void *glob;                 // its expanded words while it runs (globbing.md §4.4), or NULL
@@ -766,7 +785,7 @@ shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel);
 
 // The depth of the script whose line runs now: 0 at the prompt.
 static inline unsigned shell_sub_depth(const shell_t *sh) {
-    return sh->route ? sh->route->depth : 0;
+    return sh->job.route ? sh->job.route->depth : 0;
 }
 
 // Is this shell the console, locked (shell/login.h)? Nothing of it is shown then, background

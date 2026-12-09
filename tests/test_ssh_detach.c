@@ -302,10 +302,10 @@ TEST(wanted_only_with_something_to_keep) {
     j.run = false;
     shell_poll(&s->sh);                             // the job ends; the input still waits
     CHECK(!shell_job_running(&s->sh));
-    CHECK(s->sh.ahead_len > 0);
+    CHECK(s->sh.ahead.len > 0);
     CHECK(detach_wanted(s));                        // typed-ahead input
     shell_poll(&s->sh);                             // runs it
-    CHECK_EQ(s->sh.ahead_len, 0);
+    CHECK_EQ(s->sh.ahead.len, 0);
     CHECK(!detach_wanted(s));
 
     shell_ask(&s->sh, "Name? ", false, on_answer, NULL);
@@ -341,7 +341,7 @@ TEST(detach_keeps_question_and_history) {
     CHECK_EQ(s->ring_len, 0);
     CHECK_EQ(s->detached_us, 1000);
     CHECK_EQ(s->idle_us, 1000);                     // an open question is idle
-    CHECK(s->sh.answer == on_answer);
+    CHECK(s->sh.ask.fn == on_answer);
     CHECK(!strcmp(shell_last_command(&s->sh), "echo two"));
     CHECK_EQ(detach_count(), 1);
     CHECK(detach_get(0) == s);
@@ -350,7 +350,7 @@ TEST(detach_keeps_question_and_history) {
     CHECK(!strcmp(detach_state(s), "question open"));
     fk[0].in_len = fk[0].in_pos = 0;
     detach_poll(2000, NULL);                        // nothing happens to it
-    CHECK(s->sh.answer == on_answer);
+    CHECK(s->sh.ask.fn == on_answer);
     CHECK_EQ(n_answered, 0);
     CHECK_EQ(fk[0].logouts, 0);
     finish();
@@ -484,8 +484,8 @@ TEST(attach_replays_and_redraws) {
         shell_printf(&s->sh, "line %03d\n", i);
     CHECK_EQ(s->ring_dropped, 5000 - SSH_DETACH_RING);
     // The keys decoder must start afresh on the new channel even if something left it mid-way.
-    keys_feed(&s->sh.keys, 0x1b);
-    keys_feed(&s->sh.keys, '[');
+    keys_feed(&s->sh.in.keys, 0x1b);
+    keys_feed(&s->sh.in.keys, '[');
 
     detach_attach(s, &io, &fk[1], 3, t0 + 12 * MIN_US + 5);
     CHECK(s->sh.io == &io);
@@ -506,7 +506,7 @@ TEST(attach_replays_and_redraws) {
     CHECK(fk[1].out_len >= strlen(tail) && !strcmp(out + fk[1].out_len - strlen(tail), tail));
     CHECK(strstr(out, "line 090") == NULL);
     CHECK_EQ(fk[0].out_len, 0);                     // nothing to the old channel
-    CHECK(s->sh.answer == on_answer);
+    CHECK(s->sh.ask.fn == on_answer);
     CHECK(!strcmp(shell_last_command(&s->sh), "echo one"));
     // The key typed on the new terminal arrives intact (not eaten as the end of "ESC [").
     type(&fk[1], "x\r");
@@ -736,7 +736,7 @@ TEST(typed_ahead_logout_frees) {
     shell_run_job(&s->sh, job_step, &j);
     type(&fk[0], "echo bye\rlogout\r");             // typed while the job ran
     shell_poll(&s->sh);
-    CHECK(s->sh.ahead_len > 0);
+    CHECK(s->sh.ahead.len > 0);
     const char *why = NULL;
     CHECK(detach_shell(s, 0, &why));
     detach_poll(1, NULL);                           // the job steps on
@@ -909,34 +909,34 @@ TEST(rebind_keeps_the_session) {
     shell_run_job(&sh, job_step, &j);
     type(&fk[0], "zz\r");
     shell_poll(&sh);
-    CHECK_EQ(sh.ahead_len, 3);
-    keys_feed(&sh.keys, 0x1b);                      // mid-sequence, after a CR
-    sh.last_was_cr = true;
-    sh.tab_pressed = true;
-    size_t hist = sh.history_len;
+    CHECK_EQ(sh.ahead.len, 3);
+    keys_feed(&sh.in.keys, 0x1b);                      // mid-sequence, after a CR
+    sh.in.last_was_cr = true;
+    sh.in.tab_pressed = true;
+    size_t hist = sh.hist.len;
 
     shell_rebind(&sh, &detach_io, &fk[1]);
     CHECK(sh.io == &detach_io);
     CHECK(sh.ctx == &fk[1]);
-    CHECK(sh.job == job_step && sh.job_arg == &j);
-    CHECK(sh.answer == on_answer);
-    CHECK(!strcmp(sh.ask_prompt, "Q? "));
-    CHECK_EQ(sh.ahead_len, 3);
-    CHECK(!memcmp(sh.ahead, "zz\r", 3));
+    CHECK(sh.job.fn == job_step && sh.job.arg == &j);
+    CHECK(sh.ask.fn == on_answer);
+    CHECK(!strcmp(sh.ask.prompt, "Q? "));
+    CHECK_EQ(sh.ahead.len, 3);
+    CHECK(!memcmp(sh.ahead.buf, "zz\r", 3));
     CHECK_EQ(sh.le.len, 3);
     CHECK(!memcmp(sh.le.text, "par", 3));
-    CHECK_EQ(sh.history_len, hist);
+    CHECK_EQ(sh.hist.len, hist);
     CHECK(!strcmp(shell_last_command(&sh), "echo two"));
     CHECK(!strcmp(sh.cwd, "/data"));
-    CHECK(!sh.last_was_cr);
-    CHECK(!sh.tab_pressed);
-    CHECK_EQ(keys_feed(&sh.keys, 'A'), 'A');        // decoder reset: a plain key again
+    CHECK(!sh.in.last_was_cr);
+    CHECK(!sh.in.tab_pressed);
+    CHECK_EQ(keys_feed(&sh.in.keys, 'A'), 'A');        // decoder reset: a plain key again
     CHECK(shell_worth_keeping(&sh));
     shell_end(&sh);
     CHECK_EQ(j.cancels, 1);
     CHECK(!strcmp(shell_last_command(&sh), ""));    // wiped at the end
     CHECK(!shell_job_running(&sh));
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     finish();
 }
 
@@ -954,7 +954,7 @@ TEST(background_notices_wait_for_attach) {
     CHECK(detach_shell(s, 1000, &why));
     for (int i = 0; i < 8; i++)
         detach_poll(2000 + (uint64_t)i, NULL);
-    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_DONE);
+    CHECK_EQ(s->sh.jobs.tab[0].state, SHELL_BG_DONE);
     CHECK(strstr(ring_text(s), "[1] done") == NULL);
     CHECK(detach_wanted(s));                        // the unshown notice keeps it
     clear(&fk[1]);
@@ -962,7 +962,7 @@ TEST(background_notices_wait_for_attach) {
     for (int i = 0; i < 3; i++)
         shell_poll(&s->sh);
     CHECK(strstr(fk[1].out, "[1] done: count 3\r\ncount 3\r\ncount 2\r\ncount 1\r\n") != NULL);
-    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_FREE);
+    CHECK_EQ(s->sh.jobs.tab[0].state, SHELL_BG_FREE);
     drop(s);
     finish();
 }
@@ -977,7 +977,7 @@ TEST(a_paused_background_job_lets_a_detached_shell_expire) {
     shell_poll(&s->sh);
     for (int i = 0; i < 20; i++)
         shell_poll(&s->sh);
-    CHECK_EQ(s->sh.bg[0].held.len, (size_t)SHELL_JOB_RING);
+    CHECK_EQ(s->sh.jobs.tab[0].held.len, (size_t)SHELL_JOB_RING);
     CHECK(!shell_busy(&s->sh));
     CHECK(shell_worth_keeping(&s->sh));
     const char *why = NULL;
@@ -1007,16 +1007,16 @@ TEST(attach_replays_the_ring_then_the_jobs_in_order) {
     type(&fk[0], "\x1a");                          // [3]: stopped
     shell_poll(&s->sh);
     shell_poll(&s->sh);
-    CHECK_EQ(s->sh.bg[2].state, SHELL_BG_STOPPED);
+    CHECK_EQ(s->sh.jobs.tab[2].state, SHELL_BG_STOPPED);
     type(&fk[0], "count 4\r");                     // the foreground, printing while detached
     shell_poll(&s->sh);
     const char *why = NULL;
     CHECK(detach_shell(s, 1000, &why));
     for (int i = 0; i < 40; i++)
         detach_poll(2000 + (uint64_t)i, NULL);
-    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_DONE);
-    CHECK_EQ(s->sh.bg[1].state, SHELL_BG_RUNNING);
-    CHECK(s->sh.bg[1].held.len > 0);
+    CHECK_EQ(s->sh.jobs.tab[0].state, SHELL_BG_DONE);
+    CHECK_EQ(s->sh.jobs.tab[1].state, SHELL_BG_RUNNING);
+    CHECK(s->sh.jobs.tab[1].held.len > 0);
     CHECK(strstr(ring_text(s), "count 1") != NULL);    // the foreground's, in the detach ring
     CHECK(strstr(ring_text(s), "[1]") == NULL);
     clear(&fk[1]);
@@ -1031,8 +1031,8 @@ TEST(attach_replays_the_ring_then_the_jobs_in_order) {
     CHECK(fgout < done && done < run);
     CHECK(strstr(out, "[3]") == NULL);              // told at ^Z; its output waits for `fg`
     CHECK(!run || strstr(run + 1, "[2] running") == NULL);  // once
-    CHECK(!s->sh.bg[1].replay);
-    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_FREE);
+    CHECK(!s->sh.jobs.tab[1].replay);
+    CHECK_EQ(s->sh.jobs.tab[0].state, SHELL_BG_FREE);
     drop(s);
     finish();
 }
@@ -1050,13 +1050,13 @@ TEST(a_job_ending_before_the_prompt_is_shown_once) {
     CHECK(detach_shell(s, 1000, &why));
     for (int i = 0; i < 4; i++)
         detach_poll(2000 + (uint64_t)i, NULL);
-    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(s->sh.jobs.tab[0].state, SHELL_BG_RUNNING);
     clear(&fk[1]);
     detach_attach(s, &io, &fk[1], 0, 3000);
-    CHECK(s->sh.bg[0].replay);
-    for (int i = 0; i < 400 && s->sh.bg[0].state != SHELL_BG_FREE; i++)
+    CHECK(s->sh.jobs.tab[0].replay);
+    for (int i = 0; i < 400 && s->sh.jobs.tab[0].state != SHELL_BG_FREE; i++)
         shell_poll(&s->sh);
-    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_FREE);
+    CHECK_EQ(s->sh.jobs.tab[0].state, SHELL_BG_FREE);
     const char *done = strstr(fk[1].out, "[1] done: count 30\r\ncount 30\r\n");
     CHECK(done != NULL);
     CHECK(strstr(fk[1].out, "[1] running") == NULL);

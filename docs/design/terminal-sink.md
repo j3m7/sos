@@ -97,7 +97,7 @@ Writers that put control bytes through `write_out()` on purpose (the full list, 
 ### 4.1 `term_out()` filters
 
 `shell_t` gains a `termtext_t tt`. `term_out()` passes its input through
-`termtext_filter(&sh->tt, …)` in chunks small enough that the filtered chunk (up to len + 3
+`termtext_filter(&sh->term.tt, …)` in chunks small enough that the filtered chunk (up to len + 3
 bytes) still fits the CRLF buffer after `\n` → `\r\n`, then writes as it does now. The chunk
 size changes (≤ 84 input bytes → ≤ 87 filtered → ≤ 174 after CRLF, under the 256-byte buffer).
 The writes the channel sees stay large: the buffer is sent when full, not once per chunk.

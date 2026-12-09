@@ -48,7 +48,7 @@ static void held_write(void *ctx, const char *s, int n) {
 // A job that waits for room pauses with CONSOLE_HOLD_KEEP left, so what doesn't wait still fits.
 static int held_write_space(void *ctx) {
     (void)ctx;
-    if (console_sh->key)            // a full-screen program: redrawn whole on resume
+    if (console_sh->job.key)            // a full-screen program: redrawn whole on resume
         return 0;
     size_t room = holdbuf_room(&held);
     return room > CONSOLE_HOLD_KEEP ? (int)(room - CONSOLE_HOLD_KEEP) : 0;
@@ -107,13 +107,13 @@ shell_t *console_hold(shell_t *console) {
         return NULL;
     memset(mem, 0, sizeof(*mem));
     holdbuf_init(&held, mem->buf, sizeof(mem->buf));
-    if (console->key) {
+    if (console->job.key) {
         // A full-screen program: its page (a file, a mail) must not stay on the locked screen, nor
         // the note and the question be drawn inside it. Leave the alternate screen, with the
         // cursor shown and autowrap back on; KEY_ATTACHED enters it again on resume.
         static const char leave[] = "\x1b[?25h\x1b[?7h\x1b[?1049l";
         real_io->write(real_ctx, leave, (int)sizeof(leave) - 1);
-    } else if (!console->at_line_start) {   // a progress line, say: the note starts a new line
+    } else if (!console->term.at_line_start) {   // a progress line, say: the note starts a new line
         real_io->write(real_ctx, "\n", 1);
     }
     shell_rebind(console, &held_io, NULL);
@@ -131,7 +131,7 @@ void console_resume(shell_t *console) {
     shell_rebind(console, real_io, real_ctx);
     holding = false;
     muted = true;                   // its prompt, after this job of its own: not shown
-    if (console->key && console->job) {
+    if (console->job.key && console->job.fn) {
         shell_raw_key(console, KEY_ATTACHED);
     } else {
         // The replay may end with the prompt (the command ended meanwhile), or without an open

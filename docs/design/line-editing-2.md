@@ -171,7 +171,7 @@ normal line. `prompt()` builds the search prompt in a buffer on the stack (at mo
 | Enter | Ends the search with the match in the line, then runs it, as bash does (D4). If nothing ever matched, the line typed before is still in `le` and runs. |
 | Ctrl-G | Cancels: the line from before the search (the draft, or the entry Up had shown, from `before_pos`), with its cursor, and the normal prompt. |
 | Ctrl-C | As at the prompt: `^C`, the line discarded, a new prompt. |
-| Up / Down | Ends the search with `history_pos` = the matched entry, then moves from there. Down past the newest gives back the line typed before the search. |
+| Up / Down | Ends the search with `hist.pos` = the matched entry, then moves from there. Down past the newest gives back the line typed before the search. |
 | Ctrl-L | Clears and redraws the search display (§2). The search goes on. |
 | Esc | Not bound (D5). It swallows the next key, as everywhere in the shell. |
 | Any other key (Left/Right, Home/End, Ctrl-A/E/K/U/W/Y/T, Alt keys, Delete, Ctrl-D, Tab) | Ends the search with the match in the line and its cursor at the match, then acts as usual (bash). |
@@ -190,7 +190,7 @@ Then `edit_flush()` redraws with the normal prompt.
 
 ### 4.5 History position
 
-After accepting, `history_pos` is the matched entry, and `draft` still holds the line typed
+After accepting, `hist.pos` is the matched entry, and `hist.draft` still holds the line typed
 before the search. Editing the accepted line calls `history_edited()`, which wipes the draft,
 the same as editing a line Up recalled. Enter runs the line, and `history_add()` makes it the
 newest entry (or drops it when it repeats the newest).

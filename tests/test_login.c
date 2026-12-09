@@ -395,7 +395,7 @@ static void clear_out(void) {
 
 // A question is up (the login's, or passwd's) and nothing runs: what is typed now is an answer.
 static bool asking(void) {
-    return sh.answer != NULL && !shell_job_running(&sh);
+    return sh.ask.fn != NULL && !shell_job_running(&sh);
 }
 
 // --- tests -------------------------------------------------------------------------------------------
@@ -643,11 +643,11 @@ TEST(locking_wipes_the_command_history) {
     run_ms(100);
     type("key list\r");
     run_ms(20);
-    CHECK(sh.history_len > 0);
+    CHECK(sh.hist.len > 0);
     type("logout\r");                           // `logout`
     run_ms(20);
     CHECK(login_locked());
-    CHECK_EQ(sh.history_len, 0);
+    CHECK_EQ(sh.hist.len, 0);
     type("open sesame\r");
     run_ms(1500);
     CHECK(!login_locked());
@@ -656,11 +656,11 @@ TEST(locking_wipes_the_command_history) {
     CHECK_EQ(sh.le.len, 0);
     type("uptime\r");
     run_ms(20);
-    CHECK(sh.history_len > 0);
+    CHECK(sh.hist.len > 0);
     connected = false;                           // the terminal goes away
     run_ms(LOGIN_DISCONNECT_MS + 10);
     CHECK(login_locked());
-    CHECK_EQ(sh.history_len, 0);
+    CHECK_EQ(sh.hist.len, 0);
 }
 
 TEST(logout_without_a_password_does_not_lock) {
@@ -682,7 +682,7 @@ TEST(lines_typed_while_locked_are_not_in_the_history) {
     type("open sesame\r");                      // the gate asked again
     run_ms(1500);
     CHECK(!login_locked());
-    CHECK_EQ(sh.history_len, 0);
+    CHECK_EQ(sh.hist.len, 0);
     type("\x1b[A");
     run_ms(20);
     CHECK_EQ(sh.le.len, 0);
@@ -990,7 +990,7 @@ TEST(a_password_question_is_not_held) {
     type("open sesame\r");
     run_ms(100);
     CHECK(!login_locked());
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
 }
 
 // Without the memory to hold it the command is ended, told why, and the console says so.
@@ -1356,20 +1356,20 @@ TEST(background_jobs_go_on_behind_the_lock) {
     run_ms(LOGIN_DISCONNECT_MS + 10);
     CHECK(login_locked());
     CHECK_EQ(job_cancels, 0);
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
     connected = true;
     type("open sesame\r");
     run_ms(300);
     CHECK(!login_locked());
     type("short &\rlogout\r");                 // ends after 400 ms; logout locks at once
     run_ms(20);
-    CHECK_EQ(sh.bg[1].state, SHELL_BG_RUNNING);
+    CHECK_EQ(sh.jobs.tab[1].state, SHELL_BG_RUNNING);
     CHECK(shell_locked(&sh));
     clear_out();
     run_ms(600);
     CHECK_EQ(job_cancels, 0);
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
-    CHECK_EQ(sh.bg[1].state, SHELL_BG_DONE);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(sh.jobs.tab[1].state, SHELL_BG_DONE);
     CHECK(!shown("[2]"));                       // nothing shown behind the lock
     connected = true;
     type("open sesame\r");
@@ -1412,7 +1412,7 @@ TEST(auto_lock_drops_a_pending_question) {
 TEST(ctrl_d_at_a_question_drops_it_before_the_lock) {
     open_console();
     answers = cancels = 0;
-    snprintf(sh.pipe.name, sizeof(sh.pipe.name), "ask secret-arg-on-the-line");
+    snprintf(sh.job.pipe.name, sizeof(sh.job.pipe.name), "ask secret-arg-on-the-line");
     shell_ask(&sh, "Continue? ", false, on_answer, NULL);
     type("\x04");
     run_ms(50);
@@ -1420,12 +1420,12 @@ TEST(ctrl_d_at_a_question_drops_it_before_the_lock) {
     CHECK(login_locked());
     CHECK_EQ(cancels, 1);
     CHECK_EQ(answers, 0);
-    CHECK(sh.pipe.name[0] == '\0');
+    CHECK(sh.job.pipe.name[0] == '\0');
     answer_and_wait("open sesame\r", 100);
     CHECK(!login_locked());
     CHECK_EQ(answers, 0);
     CHECK_EQ(cancels, 1);
-    CHECK(sh.pipe.name[0] == '\0');
+    CHECK(sh.job.pipe.name[0] == '\0');
 }
 
 // Nothing to lock with: no password set. And a locked console isn't locked again.
@@ -1787,7 +1787,7 @@ TEST(logout_in_a_pipeline_is_refused) {
 static int bg_count_of(const shell_t *s) {
     int n = 0;
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        n += s->bg[i].state != SHELL_BG_FREE;
+        n += s->jobs.tab[i].state != SHELL_BG_FREE;
     return n;
 }
 
@@ -1947,7 +1947,7 @@ TEST(a_script_question_behind_the_lock_stops_it) {
     CHECK(shown("short done\nsh: x.sh:2: ask asks a question; stopped\n"));
     CHECK(!shown("Continue? "));
     CHECK_EQ(job_cancels, 0);                   // `job` (line 3) never started
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
 }
 
 // A `passwd` line behind the lock: its secret question ends the script at once. No password
@@ -1966,7 +1966,7 @@ TEST(a_script_passwd_behind_the_lock_ends_it) {
     int begins_before = begins;
     run_ms(1000);                               // short ends, passwd asks: the script stops
     CHECK(!shell_job_running(&sh));
-    CHECK(sh.answer == NULL && !sh.secret);
+    CHECK(sh.ask.fn == NULL && !sh.ask.secret);
     CHECK_EQ(begins, begins_before);            // no password check began
     clear_out();
     type("open sesame\r");                      // the login's, and only the login's
@@ -1978,7 +1978,7 @@ TEST(a_script_passwd_behind_the_lock_ends_it) {
     CHECK(!shown("Current console password: "));
     CHECK(!shown("New password"));
     CHECK_EQ(job_cancels, 0);
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
 }
 
 // A script checked behind the lock is checked as anywhere (the Reviewer's probes L and F on
@@ -2062,7 +2062,7 @@ TEST(a_background_script_chain_behind_logout_runs) {
     type("sh x.sh &\rlogout\r");
     run_ms(1500);
     CHECK(login_locked());
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);  // line 2's endless sink was started
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);  // line 2's endless sink was started
     CHECK(n_executed == 2 && !strcmp(executed[0], "logout") && !strcmp(executed[1], "say x"));
     clear_out();
     type("open sesame\r");
@@ -2082,8 +2082,8 @@ TEST(a_background_chain_checks_its_own_question) {
     n_executed = 0;
     type("sh x.sh &\rask\r");
     run_ms(1500);                               // short ends; line 2 starts behind the question
-    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
-    CHECK(sh.answer == on_ask);
+    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
+    CHECK(sh.ask.fn == on_ask);
     CHECK_EQ(ask_answers, 0);
     CHECK(!shown("not in a pipeline"));
     type("yes\r");

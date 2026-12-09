@@ -39,7 +39,7 @@ unsigned detach_count(void) {
 const char *detach_state(const ssh_shell_t *s) {
     if (shell_busy(&s->sh))
         return "running";
-    return s->sh.answer ? "question open" : "idle";
+    return s->sh.ask.fn ? "question open" : "idle";
 }
 
 // --- the detached channel ----------------------------------------------------------------------
@@ -87,7 +87,7 @@ static void detached_write(void *ctx, const char *buf, int len) {
 // full-screen program draws nothing while detached: it redraws whole on attach (KEY_ATTACHED).
 static int detached_write_space(void *ctx) {
     ssh_shell_t *s = ctx;
-    if (s->sh.key)
+    if (s->sh.job.key)
         return 0;
     return s->pass_output >= SSH_DETACH_BUDGET ? 0 : (int)(SSH_DETACH_BUDGET - s->pass_output);
 }
@@ -193,7 +193,7 @@ void detach_attach(ssh_shell_t *s, const shell_io_t *io, void *ctx, int slot, ui
     int n = snprintf(line, sizeof(line), "attached to d%u (detached %s ago)\r\n", label, ago);
     io->write(ctx, line, n);
 
-    if (s->sh.key) {                    // a full-screen program: it redraws, nothing to replay
+    if (s->sh.job.key) {                    // a full-screen program: it redraws, nothing to replay
         heap_release(HEAP_SHELL, s->ring);
         s->ring = NULL;
         s->ring_start = s->ring_len = s->ring_dropped = 0;

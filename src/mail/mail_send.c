@@ -523,8 +523,8 @@ static void show_and_ask(shell_t *sh, send_job_t *j) {
     pending->sh = sh;
     // What was typed while the build ran must not answer: the envelope hasn't been read yet.
     if (!shell_in_background(sh)) {    // a background job's input is the foreground's (jobs.md)
-        memset(sh->ahead, 0, sizeof(sh->ahead));
-        sh->ahead_len = 0;
+        memset(sh->ahead.buf, 0, sizeof(sh->ahead.buf));
+        sh->ahead.len = 0;
     }
     // Bound by its number, not its address: a freed block can come back as another question's.
     shell_ask(sh, "Send? Type yes: ", false, on_answer, (void *)(uintptr_t)pending->seq);
@@ -1290,12 +1290,12 @@ static bool reply_finish(shell_t *sh, reply_job_t *j, bool cut) {
     char path[OUTBOX_PATH_MAX];
     memcpy(path, j->path, sizeof(path));
     reply_free(j);
-    shell_job_fn job = sh->job;
-    void *job_arg = sh->job_arg;
+    shell_job_fn job = sh->job.fn;
+    void *job_arg = sh->job.arg;
     char cmd[] = "edit";
     char *argv[] = {cmd, path, NULL};
     edit_command(sh, 2, argv);
-    return sh->job != job || sh->job_arg != job_arg;
+    return sh->job.fn != job || sh->job.arg != job_arg;
 }
 
 // The quote, REPLY_STEP_BYTES of the view file per step; then the stage committed.
@@ -1387,7 +1387,7 @@ static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *o
 
 void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const char *folder,
                     bool all) {
-    if (shell_output_piped(sh) || sh->chain) {
+    if (shell_output_piped(sh) || sh->job.chain) {
         fail(sh, "mail reply", NULL, "opens the editor: not in a line with |, ; or &&");
         return;
     }
