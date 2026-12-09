@@ -541,10 +541,11 @@ static void prompt(shell_t *sh) {
     shell_term_flush(sh);       // a command that ended on half a character
     time_done(sh);              // `time <line>`: the line has ended (#1001)
     const char *p = sh->ask.fn ? sh->ask.prompt : SHELL_PROMPT;
-    if (sh->search.on) {        // written straight out: no copy of the query in a printf buffer
+    if (sh->hist.search.on) {   // written straight out: no copy of the query in a printf buffer
         char sp[SEARCH_PROMPT_MAX];
         int n = snprintf(sp, sizeof(sp), "(%sreverse-i-search)'%.*s': ",
-                         sh->search.failed ? "failed " : "", (int)sh->search.q_len, sh->search.q);
+                         sh->hist.search.failed ? "failed " : "", (int)sh->hist.search.q_len,
+                         sh->hist.search.q);
         size_t len = n < 0 ? 0 : (size_t)n < sizeof(sp) ? (size_t)n : sizeof(sp) - 1;
         write_out(sh, sp, len);
         sh->shown.prompt_cols = (unsigned)text_columns(sp, len);
@@ -553,7 +554,7 @@ static void prompt(shell_t *sh) {
         shell_printf(sh, "%s", p);
         sh->shown.prompt_cols = (unsigned)prompt_columns(p);
     }
-    sh->search.dirty = false;   // the prompt on screen is the current one
+    sh->hist.search.dirty = false;   // the prompt on screen is the current one
     shown_forget(sh);           // after the prompt: nothing of the line shown yet
     sh->shown.width = edit_width(sh);
 }
@@ -619,13 +620,8 @@ void shell_clear_history(shell_t *sh) {
     if (!sh->job.fn && !sh->ask.fn && !sh->job.chain)
         wipe(sh->job.pipe.name, sizeof(sh->job.pipe.name));
     lineedit_wipe_kill(&sh->le);        // the kill buffer goes with the history
-    wipe(&sh->search, sizeof(sh->search));  // and a search in it: query, last query, the lot
-    sh->search.entry = -1;
-    wipe(sh->history, sizeof(sh->history));
-    wipe(sh->draft, sizeof(sh->draft));
-    sh->history_len = 0;
-    sh->history_pos = -1;
-    sh->draft_len = 0;
+    wipe(&sh->hist, sizeof(sh->hist));  // the commands, the draft, a search: query, last, the lot
+    sh->hist.pos = sh->hist.search.entry = -1;
 }
 
 void shell_discard_input(shell_t *sh) {
@@ -648,7 +644,7 @@ static void search_end(shell_t *sh, bool redraw);
 
 void shell_cancel_question(shell_t *sh) {
     if (sh->ask.hist) {                 // nothing may point into its history after
-        if (sh->search.on)
+        if (sh->hist.search.on)
             search_end(sh, false);
         history_edited(sh);
     }
@@ -770,7 +766,7 @@ typedef struct {
 } hist_t;
 
 static hist_t hist_commands(shell_t *sh) {
-    hist_t h = {sh->history, sizeof(sh->history), sh->history_len};
+    hist_t h = {sh->hist.buf, sizeof(sh->hist.buf), sh->hist.len};
     return h;
 }
 
@@ -815,7 +811,7 @@ static void hist_add(hist_t *h, const char *line) {
 static void history_add(shell_t *sh, const char *cmd) {
     hist_t h = hist_commands(sh);
     hist_add(&h, cmd);
-    sh->history_len = h.len;
+    sh->hist.len = h.len;
 }
 
 static int hist_count(const char *buf, size_t len) {
@@ -848,11 +844,11 @@ static const char *history_entry(shell_t *sh, int back) {
 // The line is being changed by hand (or entered): a recalled line becomes ordinary input, and
 // the next Up starts again from the newest command.
 static void history_edited(shell_t *sh) {
-    if (sh->history_pos < 0)
+    if (sh->hist.pos < 0)
         return;
-    sh->history_pos = -1;
-    wipe(sh->draft, sh->draft_len);
-    sh->draft_len = 0;
+    sh->hist.pos = -1;
+    wipe(sh->hist.draft, sh->hist.draft_len);
+    sh->hist.draft_len = 0;
 }
 
 // Put text in place of the line being typed, and redraw it.
@@ -868,25 +864,25 @@ static void history_key(shell_t *sh, int key) {
     if (sh->ask.fn && !sh->ask.hist)    // a question without its own: answers aren't commands
         return;
     if (key == KEY_UP) {
-        if (sh->history_pos + 1 >= history_count(sh))
+        if (sh->hist.pos + 1 >= history_count(sh))
             return;
-        if (sh->history_pos < 0) {
-            memcpy(sh->draft, sh->le.text, sh->le.len);
-            sh->draft_len = sh->le.len;
+        if (sh->hist.pos < 0) {
+            memcpy(sh->hist.draft, sh->le.text, sh->le.len);
+            sh->hist.draft_len = sh->le.len;
         }
-        sh->history_pos++;
-        const char *e = history_entry(sh, sh->history_pos);
+        sh->hist.pos++;
+        const char *e = history_entry(sh, sh->hist.pos);
         line_replace(sh, e, strlen(e));
     } else if (key == KEY_DOWN) {
-        if (sh->history_pos < 0)
+        if (sh->hist.pos < 0)
             return;
-        sh->history_pos--;
-        if (sh->history_pos < 0) {
-            line_replace(sh, sh->draft, sh->draft_len);
-            wipe(sh->draft, sh->draft_len);
-            sh->draft_len = 0;
+        sh->hist.pos--;
+        if (sh->hist.pos < 0) {
+            line_replace(sh, sh->hist.draft, sh->hist.draft_len);
+            wipe(sh->hist.draft, sh->hist.draft_len);
+            sh->hist.draft_len = 0;
         } else {
-            const char *e = history_entry(sh, sh->history_pos);
+            const char *e = history_entry(sh, sh->hist.pos);
             line_replace(sh, e, strlen(e));
         }
     }
@@ -1755,7 +1751,7 @@ bool shell_worth_keeping(const shell_t *sh) {
 
 const char *shell_last_command(const shell_t *sh) {
     // The commands', even while a question with its own history waits.
-    return sh->history_len ? hist_entry(sh->history, sh->history_len, 0) : "";
+    return sh->hist.len ? hist_entry(sh->hist.buf, sh->hist.len, 0) : "";
 }
 
 void shell_greet(shell_t *sh) {
@@ -2415,7 +2411,7 @@ static void notice_start(shell_t *sh, shell_bg_t *e) {
 // could be overwritten before anyone sees it: those wait for the login, or for `attach`.
 static void bg_notice(shell_t *sh) {
     if (!sh->io || sh->io->detached || shell_locked(sh) || sh->job.fn || sh->ask.fn ||
-        sh->ahead.len || sh->search.on || sh->term.redraw || sh->term.redraw_held)
+        sh->ahead.len || sh->hist.search.on || sh->term.redraw || sh->term.redraw_held)
         return;
     shell_bg_t *e = NULL;
     for (int i = 0; i < SHELL_BG_MAX; i++) {
@@ -3422,7 +3418,7 @@ static void edit_flush(shell_t *sh) {
         edit_draw(sh, edit_emit);
         return;
     }
-    if (sh->search.dirty) {                     // a new search prompt: drawn again, once a batch
+    if (sh->hist.search.dirty) {            // a new search prompt: drawn again, once a batch
         edit_erase(sh, edit_emit);
         prompt(sh);
         edit_draw(sh, edit_emit);
@@ -3698,15 +3694,15 @@ static void line_tab(shell_t *sh, bool again) {
 // --- Ctrl-R: reverse incremental search (docs/design/line-editing-2.md §4) -----------------------
 
 static void draft_wipe(shell_t *sh) {
-    wipe(sh->draft, sizeof(sh->draft));
-    sh->draft_len = 0;
+    wipe(sh->hist.draft, sizeof(sh->hist.draft));
+    sh->hist.draft_len = 0;
 }
 
 // The newest entry from `from` back (counted from the newest) that holds the query: shown in the
 // line with the cursor at its last occurrence in it (the first a backwards scan meets). One stop
 // per entry (D7). False if none.
 static bool search_find(shell_t *sh, int from) {
-    size_t q = sh->search.q_len;
+    size_t q = sh->hist.search.q_len;
     if (q == 0 || from < 0)
         return false;
     int count = history_count(sh);
@@ -3714,12 +3710,12 @@ static bool search_find(shell_t *sh, int from) {
         const char *e = history_entry(sh, back);
         size_t n = strlen(e);
         for (size_t i = n >= q ? n - q + 1 : 0; i-- > 0;) {
-            if (memcmp(e + i, sh->search.q, q) == 0) {
+            if (memcmp(e + i, sh->hist.search.q, q) == 0) {
                 // The line leaves out zero-width characters at the entry's start (an entry
                 // from before #495 may have them): the match is that much earlier in it.
                 size_t skip = lineedit_set(&sh->le, e, n);
                 lineedit_set_cursor(&sh->le, i > skip ? i - skip : 0);
-                sh->search.entry = back;
+                sh->hist.search.entry = back;
                 return true;
             }
         }
@@ -3728,56 +3724,56 @@ static bool search_find(shell_t *sh, int from) {
 }
 
 static void search_start(shell_t *sh) {
-    sh->search.before_pos = sh->history_pos;
-    sh->search.before_cursor = sh->le.cursor;
-    if (sh->history_pos < 0) {          // the line being typed waits in the draft, as for Up
-        memcpy(sh->draft, sh->le.text, sh->le.len);
-        sh->draft_len = sh->le.len;
+    sh->hist.search.before_pos = sh->hist.pos;
+    sh->hist.search.before_cursor = sh->le.cursor;
+    if (sh->hist.pos < 0) {          // the line being typed waits in the draft, as for Up
+        memcpy(sh->hist.draft, sh->le.text, sh->le.len);
+        sh->hist.draft_len = sh->le.len;
     }
-    sh->search.on = true;
-    sh->search.failed = false;
-    sh->search.entry = -1;
-    sh->search.q_len = 0;
-    sh->search.dirty = true;
+    sh->hist.search.on = true;
+    sh->hist.search.failed = false;
+    sh->hist.search.entry = -1;
+    sh->hist.search.q_len = 0;
+    sh->hist.search.dirty = true;
 }
 
 // Leave the search. The query is kept for Ctrl-R Ctrl-R and wiped from `q`. `redraw`: the normal
 // prompt is drawn again at the next flush (not for Ctrl-C, whose ^C follows the search line).
 static void search_end(shell_t *sh, bool redraw) {
-    if (sh->search.q_len) {
-        wipe(sh->search.last, sizeof(sh->search.last));
-        memcpy(sh->search.last, sh->search.q, sh->search.q_len);
-        sh->search.last_len = sh->search.q_len;
+    if (sh->hist.search.q_len) {
+        wipe(sh->hist.search.last, sizeof(sh->hist.search.last));
+        memcpy(sh->hist.search.last, sh->hist.search.q, sh->hist.search.q_len);
+        sh->hist.search.last_len = sh->hist.search.q_len;
     }
-    wipe(sh->search.q, sizeof(sh->search.q));
-    sh->search.q_len = 0;
-    sh->search.on = false;
-    sh->search.failed = false;
-    sh->search.dirty = redraw;
+    wipe(sh->hist.search.q, sizeof(sh->hist.search.q));
+    sh->hist.search.q_len = 0;
+    sh->hist.search.on = false;
+    sh->hist.search.failed = false;
+    sh->hist.search.dirty = redraw;
     pend_drop(sh);                      // half a character of the query
 }
 
 // Accept: the match stays in the line, and Up/Down go on from its entry; the line typed before
 // stays in the draft for Down to give back.
 static void search_accept(shell_t *sh, bool redraw) {
-    sh->history_pos = sh->search.entry >= 0 ? sh->search.entry : sh->search.before_pos;
-    if (sh->history_pos < 0)
+    sh->hist.pos = sh->hist.search.entry >= 0 ? sh->hist.search.entry : sh->hist.search.before_pos;
+    if (sh->hist.pos < 0)
         draft_wipe(sh);                 // nothing matched: the line is the one typed, no copy kept
     search_end(sh, redraw);
 }
 
 // Ctrl-G: the line from before the search, with its cursor.
 static void search_cancel(shell_t *sh) {
-    int pos = sh->search.before_pos;
+    int pos = sh->hist.search.before_pos;
     if (pos >= 0) {
         const char *e = history_entry(sh, pos);
         lineedit_set(&sh->le, e, strlen(e));
     } else {
-        lineedit_set(&sh->le, sh->draft, sh->draft_len);
+        lineedit_set(&sh->le, sh->hist.draft, sh->hist.draft_len);
         draft_wipe(sh);
     }
-    lineedit_set_cursor(&sh->le, sh->search.before_cursor);
-    sh->history_pos = pos;
+    lineedit_set_cursor(&sh->le, sh->hist.search.before_cursor);
+    sh->hist.pos = pos;
     search_end(sh, true);
 }
 
@@ -3791,29 +3787,29 @@ static void search_add(shell_t *sh, unsigned char c) {
     uint32_t cp = sh->in.pend[0] < 0x80 ? sh->in.pend[0] : (uint32_t)(sh->in.pend[0] & (0x7f >> n));
     for (size_t i = 1; i < n; i++)
         cp = cp << 6 | (sh->in.pend[i] & 0x3f);
-    bool fits = sh->search.q_len + n <= sizeof(sh->search.q);
-    if (fits && (sh->search.q_len || charwidth(cp) > 0)) {
-        memcpy(sh->search.q + sh->search.q_len, sh->in.pend, n);
-        sh->search.q_len = (unsigned char)(sh->search.q_len + n);
-        int from = sh->search.entry < 0 ? 0 : sh->search.entry;
-        sh->search.failed = !search_find(sh, from);
-        sh->search.dirty = true;
+    bool fits = sh->hist.search.q_len + n <= sizeof(sh->hist.search.q);
+    if (fits && (sh->hist.search.q_len || charwidth(cp) > 0)) {
+        memcpy(sh->hist.search.q + sh->hist.search.q_len, sh->in.pend, n);
+        sh->hist.search.q_len = (unsigned char)(sh->hist.search.q_len + n);
+        int from = sh->hist.search.entry < 0 ? 0 : sh->hist.search.entry;
+        sh->hist.search.failed = !search_find(sh, from);
+        sh->hist.search.dirty = true;
     }
     pend_drop(sh);
 }
 
 // Ctrl-R during a search: the next older match; with an empty query, the last search's (bash).
 static void search_older(shell_t *sh) {
-    int from = sh->search.entry + 1;
-    if (sh->search.q_len == 0) {
-        if (!sh->search.last_len)
+    int from = sh->hist.search.entry + 1;
+    if (sh->hist.search.q_len == 0) {
+        if (!sh->hist.search.last_len)
             return;
-        memcpy(sh->search.q, sh->search.last, sh->search.last_len);
-        sh->search.q_len = sh->search.last_len;
-        from = sh->search.entry < 0 ? 0 : sh->search.entry;
+        memcpy(sh->hist.search.q, sh->hist.search.last, sh->hist.search.last_len);
+        sh->hist.search.q_len = sh->hist.search.last_len;
+        from = sh->hist.search.entry < 0 ? 0 : sh->hist.search.entry;
     }
-    sh->search.failed = !search_find(sh, from);
-    sh->search.dirty = true;
+    sh->hist.search.failed = !search_find(sh, from);
+    sh->hist.search.dirty = true;
 }
 
 // Backspace: the query's last character; then the search starts again from the newest (D6).
@@ -3822,16 +3818,16 @@ static void search_backspace(shell_t *sh) {
         pend_drop(sh);
         return;
     }
-    size_t n = sh->search.q_len;
+    size_t n = sh->hist.search.q_len;
     if (!n)
         return;
     do
         n--;
-    while (n > 0 && (sh->search.q[n] & 0xc0) == 0x80);
-    wipe(sh->search.q + n, sh->search.q_len - n);
-    sh->search.q_len = (unsigned char)n;
-    sh->search.failed = n && !search_find(sh, 0);
-    sh->search.dirty = true;
+    while (n > 0 && (sh->hist.search.q[n] & 0xc0) == 0x80);
+    wipe(sh->hist.search.q + n, sh->hist.search.q_len - n);
+    sh->hist.search.q_len = (unsigned char)n;
+    sh->hist.search.failed = n && !search_find(sh, 0);
+    sh->hist.search.dirty = true;
 }
 
 // A key during a search: true if the search took it. Any other key ends the search with the match
@@ -3851,7 +3847,7 @@ static bool search_key(shell_t *sh, int k) {
         return true;
     case 0x03:                          // Ctrl-C: ^C after the search line, the line discarded,
         search_end(sh, false);          // and the one typed before the search with it
-        sh->history_pos = -1;
+        sh->hist.pos = -1;
         draft_wipe(sh);
         return false;
     default:
@@ -3951,7 +3947,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                 sh->term.redraw = true;
             continue;
         }
-        if (sh->search.on && search_key(sh, k))
+        if (sh->hist.search.on && search_key(sh, k))
             continue;
         if (k == 0x12) {                        // Ctrl-R: the command prompt, or a question
             if (editing(sh) && (!sh->ask.fn || sh->ask.hist))   // with its own history

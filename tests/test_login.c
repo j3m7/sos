@@ -643,11 +643,11 @@ TEST(locking_wipes_the_command_history) {
     run_ms(100);
     type("key list\r");
     run_ms(20);
-    CHECK(sh.history_len > 0);
+    CHECK(sh.hist.len > 0);
     type("logout\r");                           // `logout`
     run_ms(20);
     CHECK(login_locked());
-    CHECK_EQ(sh.history_len, 0);
+    CHECK_EQ(sh.hist.len, 0);
     type("open sesame\r");
     run_ms(1500);
     CHECK(!login_locked());
@@ -656,11 +656,11 @@ TEST(locking_wipes_the_command_history) {
     CHECK_EQ(sh.le.len, 0);
     type("uptime\r");
     run_ms(20);
-    CHECK(sh.history_len > 0);
+    CHECK(sh.hist.len > 0);
     connected = false;                           // the terminal goes away
     run_ms(LOGIN_DISCONNECT_MS + 10);
     CHECK(login_locked());
-    CHECK_EQ(sh.history_len, 0);
+    CHECK_EQ(sh.hist.len, 0);
 }
 
 TEST(logout_without_a_password_does_not_lock) {
@@ -682,7 +682,7 @@ TEST(lines_typed_while_locked_are_not_in_the_history) {
     type("open sesame\r");                      // the gate asked again
     run_ms(1500);
     CHECK(!login_locked());
-    CHECK_EQ(sh.history_len, 0);
+    CHECK_EQ(sh.hist.len, 0);
     type("\x1b[A");
     run_ms(20);
     CHECK_EQ(sh.le.len, 0);

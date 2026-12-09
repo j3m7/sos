@@ -913,7 +913,7 @@ TEST(rebind_keeps_the_session) {
     keys_feed(&sh.in.keys, 0x1b);                      // mid-sequence, after a CR
     sh.in.last_was_cr = true;
     sh.in.tab_pressed = true;
-    size_t hist = sh.history_len;
+    size_t hist = sh.hist.len;
 
     shell_rebind(&sh, &detach_io, &fk[1]);
     CHECK(sh.io == &detach_io);
@@ -925,7 +925,7 @@ TEST(rebind_keeps_the_session) {
     CHECK(!memcmp(sh.ahead.buf, "zz\r", 3));
     CHECK_EQ(sh.le.len, 3);
     CHECK(!memcmp(sh.le.text, "par", 3));
-    CHECK_EQ(sh.history_len, hist);
+    CHECK_EQ(sh.hist.len, hist);
     CHECK(!strcmp(shell_last_command(&sh), "echo two"));
     CHECK(!strcmp(sh.cwd, "/data"));
     CHECK(!sh.in.last_was_cr);

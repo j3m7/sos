@@ -1676,7 +1676,7 @@ TEST(pipe_to_more_pages_a_commands_output) {
     type("| more\r");                           // nothing to run
     CHECK_EQ(n_executed, 3);
     CHECK(strstr(fake.out, "usage: <command> | more") != NULL);
-    CHECK(sh.history_len > 0 && strstr(sh.history, "help | more") != NULL);   // as typed
+    CHECK(sh.hist.len > 0 && strstr(sh.hist.buf, "help | more") != NULL);   // as typed
 }
 
 // `less` is `more` (#989): as a command and as a pipe stage, quoted or after `time`; an argument
@@ -2735,7 +2735,7 @@ TEST(quotes_keep_spaces_and_unquoted_words_are_single_spaced) {
     type("\"\"\r");                              // an empty command name
     CHECK_EQ(n_executed, 6);
     CHECK(!strcmp(executed[5], ""));
-    CHECK(strstr(sh.history, "echo \"a   b\"") != NULL);     // the history has it as typed
+    CHECK(strstr(sh.hist.buf, "echo \"a   b\"") != NULL);     // the history has it as typed
 }
 
 TEST(a_line_that_does_not_split_runs_nothing) {
@@ -2752,7 +2752,7 @@ TEST(a_line_that_does_not_split_runs_nothing) {
     type("a b c d e f g h i j k l m n o p q r s t u v w x y z 1 2 3 4 5 6 7\r");
     CHECK(strstr(fake.out, "too many words\n") != NULL);
     CHECK_EQ(n_executed, 0);
-    CHECK(strstr(sh.history, "wall don't") != NULL);   // kept, to be fixed with Up
+    CHECK(strstr(sh.hist.buf, "wall don't") != NULL);   // kept, to be fixed with Up
 }
 
 TEST(redirect_writes_the_output_to_a_file_and_nothing_to_the_terminal) {
@@ -4193,8 +4193,8 @@ TEST(utf8_character_must_fit_the_line) {
 // Does the history hold this text anywhere?
 static bool history_has(const char *text) {
     size_t n = strlen(text);
-    for (size_t i = 0; i + n <= sizeof(sh.history); i++)
-        if (!memcmp(sh.history + i, text, n))
+    for (size_t i = 0; i + n <= sizeof(sh.hist.buf); i++)
+        if (!memcmp(sh.hist.buf + i, text, n))
             return true;
     return false;
 }
@@ -4318,13 +4318,13 @@ TEST(history_is_per_session_and_wiped) {
     shell_discard_input(&sh);                        // the console locking itself
     type(UP);
     CHECK_EQ(sh.le.len, 0);
-    CHECK_EQ(sh.history_len, 0);
+    CHECK_EQ(sh.hist.len, 0);
     type("third\r");
     shell_clear_history(&sh);                        // `logout` on the console
     type(UP);
     CHECK_EQ(sh.le.len, 0);
-    for (size_t i = 0; i < sizeof(sh.history); i++)
-        CHECK(sh.history[i] == 0);
+    for (size_t i = 0; i < sizeof(sh.hist.buf); i++)
+        CHECK(sh.hist.buf[i] == 0);
 }
 
 TEST(oldest_commands_make_room) {
@@ -4334,7 +4334,7 @@ TEST(oldest_commands_make_room) {
         snprintf(cmd, sizeof(cmd), "c%02d%097d\r", i, 0);
         type_n(cmd, strlen(cmd));
     }
-    CHECK(sh.history_len <= sizeof(sh.history));
+    CHECK(sh.hist.len <= sizeof(sh.hist.buf));
     int seen = 0;
     char newest[4] = "", oldest[4] = "";
     for (;;) {
@@ -4356,7 +4356,7 @@ TEST(shell_end_wipes_the_history) {
     start(&io_plain);
     type("one\r");
     shell_end(&sh);                                  // the SSH session ended
-    CHECK_EQ(sh.history_len, 0);
+    CHECK_EQ(sh.hist.len, 0);
     CHECK(!history_has("one"));
 }
 
@@ -5510,7 +5510,7 @@ TEST(ctrl_l_clears_and_draws_the_line_again) {
     CHECK(screen_shows_line(80));                   // the prompt and line alone, cursor in place
     CHECK(line_is("one"));
     CHECK_EQ(sh.le.cursor, 1);
-    CHECK_EQ(sh.history_pos, 0);                    // still the recalled line, not an edit
+    CHECK_EQ(sh.hist.pos, 0);                    // still the recalled line, not an edit
 }
 
 TEST(ctrl_l_several_in_a_batch_clear_once) {
@@ -5546,7 +5546,7 @@ TEST(ctrl_l_t_r_do_nothing_without_a_terminal) {
     clear_out();
     type("ab\x0c\x14\x12" "l");
     CHECK_OUT("abl");
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is("abl"));
 }
 
@@ -5652,7 +5652,7 @@ static void search_history(const shell_io_t *io) {
 TEST(ctrl_r_finds_newest_first_then_older) {
     search_history(&io_crlf);
     type("\x12");
-    CHECK(sh.search.on);
+    CHECK(sh.hist.search.on);
     CHECK(strstr(fake.out, "(reverse-i-search)'': ") != NULL);
     type("echo");
     CHECK(line_is("echo two"));
@@ -5661,17 +5661,17 @@ TEST(ctrl_r_finds_newest_first_then_older) {
     type("\x12");
     CHECK(line_is("echo one"));
     type("\x12");                                   // nothing older: failed, the match stays
-    CHECK(sh.search.failed);
+    CHECK(sh.hist.search.failed);
     CHECK(line_is("echo one"));
     CHECK(screen_shows(80, "(failed reverse-i-search)'echo': "));
     type("\x7f");                                   // D6: from the newest again
-    CHECK(!sh.search.failed);
+    CHECK(!sh.hist.search.failed);
     CHECK(line_is("echo two"));
     type("\r");
     CHECK(!strcmp(executed[n_executed - 1], "echo two"));
-    CHECK(!sh.search.on);
-    CHECK(all_zero(sh.search.q, sizeof(sh.search.q)));
-    CHECK_EQ(sh.search.last_len, 3);                // "ech", for Ctrl-R Ctrl-R
+    CHECK(!sh.hist.search.on);
+    CHECK(all_zero(sh.hist.search.q, sizeof(sh.hist.search.q)));
+    CHECK_EQ(sh.hist.search.last_len, 3);                // "ech", for Ctrl-R Ctrl-R
 }
 
 TEST(ctrl_r_twice_reuses_the_last_query) {
@@ -5679,7 +5679,7 @@ TEST(ctrl_r_twice_reuses_the_last_query) {
     type("\x12" "ls" "\x03");
     type("\x12\x12");
     CHECK(line_is("ls /sys"));
-    CHECK_EQ(sh.search.q_len, 2);
+    CHECK_EQ(sh.hist.search.q_len, 2);
 }
 
 TEST(ctrl_r_matches_the_last_occurrence_in_an_entry) {
@@ -5689,7 +5689,7 @@ TEST(ctrl_r_matches_the_last_occurrence_in_an_entry) {
     CHECK(line_is("cp a a"));
     CHECK_EQ(sh.le.cursor, 5);
     type("\x12");                                   // D7: one stop per entry
-    CHECK(sh.search.failed);
+    CHECK(sh.hist.search.failed);
 }
 
 TEST(ctrl_g_puts_back_the_line_typed_before) {
@@ -5698,11 +5698,11 @@ TEST(ctrl_g_puts_back_the_line_typed_before) {
     type("\x12" "ls");
     CHECK(line_is("ls /sys"));
     type("\x07");
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is("draft"));
     CHECK_EQ(sh.le.cursor, 4);
-    CHECK_EQ(sh.history_pos, -1);
-    CHECK(all_zero(sh.draft, sizeof(sh.draft)));
+    CHECK_EQ(sh.hist.pos, -1);
+    CHECK(all_zero(sh.hist.draft, sizeof(sh.hist.draft)));
     CHECK(screen_shows_line(80));
     type(UP);                                       // and from a recalled line
     CHECK(line_is("echo two"));
@@ -5710,7 +5710,7 @@ TEST(ctrl_g_puts_back_the_line_typed_before) {
     CHECK(line_is("echo one"));
     type("\x07");
     CHECK(line_is("echo two"));
-    CHECK_EQ(sh.history_pos, 0);
+    CHECK_EQ(sh.hist.pos, 0);
 }
 
 TEST(ctrl_c_in_a_search_discards_the_line) {
@@ -5718,37 +5718,37 @@ TEST(ctrl_c_in_a_search_discards_the_line) {
     type("typed");
     type("\x12" "ls");
     type("\x03");
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is(""));
     CHECK(strstr(fake.out, "^C") != NULL);
-    CHECK_EQ(sh.history_pos, -1);
-    CHECK(all_zero(sh.draft, sizeof(sh.draft)));
-    CHECK(all_zero(sh.search.q, sizeof(sh.search.q)));
+    CHECK_EQ(sh.hist.pos, -1);
+    CHECK(all_zero(sh.hist.draft, sizeof(sh.hist.draft)));
+    CHECK(all_zero(sh.hist.search.q, sizeof(sh.hist.search.q)));
 }
 
 TEST(other_keys_end_the_search_and_act) {
     search_history(&io_crlf);
     type("\x12" "sys");
     type(RIGHT);
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is("ls /sys"));
     CHECK_EQ(sh.le.cursor, 5);                      // after the match's first character
     CHECK(screen_shows_line(80));
     type("\x05" "X");                               // and an edit
     CHECK(line_is("ls /sysX"));
-    CHECK_EQ(sh.history_pos, -1);
+    CHECK_EQ(sh.hist.pos, -1);
 }
 
 TEST(a_search_that_never_matched_leaves_the_typed_line_and_no_copy) {
     search_history(&io_crlf);
     type("typed");
     type("\x12" "zzz");
-    CHECK(sh.search.failed);
+    CHECK(sh.hist.search.failed);
     type(RIGHT);                                    // ends the search: the line as it was
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is("typed"));
-    CHECK_EQ(sh.history_pos, -1);
-    CHECK(all_zero(sh.draft, sizeof(sh.draft)));    // no second copy of it left behind
+    CHECK_EQ(sh.hist.pos, -1);
+    CHECK(all_zero(sh.hist.draft, sizeof(sh.hist.draft)));    // no second copy of it left behind
 }
 
 TEST(up_and_down_after_a_search_go_on_from_the_match) {
@@ -5756,7 +5756,7 @@ TEST(up_and_down_after_a_search_go_on_from_the_match) {
     type("typed");
     type("\x12" "ls");
     type(UP);
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is("echo one"));
     type(DOWN);
     CHECK(line_is("ls /sys"));
@@ -5775,7 +5775,7 @@ TEST(ctrl_r_wide_query_on_a_wrapped_line) {
     CHECK_EQ(sh.le.cursor, 5);
     CHECK(screen_shows(40, "(reverse-i-search)'\xe6\x97\xa5': "));
     type("\xcc\x81");                               // a mark after a base: part of the query
-    CHECK(sh.search.failed);
+    CHECK(sh.hist.search.failed);
 }
 
 // An empty line after a prompt wider than the terminal (Reviewer's review of #443): the cursor's
@@ -5787,7 +5787,7 @@ TEST(ctrl_r_long_failing_query_on_an_empty_line) {
     char prompt[128];
     for (int i = 0; i < 45; i++) {                  // a key per batch: a redraw each
         type("z");
-        CHECK(sh.search.failed);
+        CHECK(sh.hist.search.failed);
     }
     CHECK(line_is(""));
     snprintf(prompt, sizeof(prompt), "(failed reverse-i-search)'%.*s': ", 45,
@@ -5799,7 +5799,7 @@ TEST(ctrl_r_long_failing_query_on_an_empty_line) {
 TEST(ctrl_r_query_never_starts_with_a_mark) {
     search_history(&io_crlf);
     type("\x12" "\xcc\x81");
-    CHECK_EQ(sh.search.q_len, 0);
+    CHECK_EQ(sh.hist.search.q_len, 0);
 }
 
 // #495: a history entry that starts with a zero-width character (typed after a space before the
@@ -5811,8 +5811,8 @@ static const char *const edit_keys[] = {"\x15", "\x17", "x", "\x7f", "\x14", "\x
 
 static void history_put_raw(const char *entry) {
     size_t n = strlen(entry) + 1;
-    memcpy(sh.history + sh.history_len, entry, n);
-    sh.history_len += n;
+    memcpy(sh.hist.buf + sh.hist.len, entry, n);
+    sh.hist.len += n;
 }
 
 TEST(ctrl_r_on_an_entry_that_starts_with_a_mark) {
@@ -5861,8 +5861,8 @@ TEST(ctrl_r_pasted_query_is_one_redraw) {
     clear_out();
     memset(q, 'x', sizeof(q));                      // more than a query holds
     type_n(q, sizeof(q));
-    CHECK_EQ(sh.search.q_len, SHELL_SEARCH_MAX);
-    CHECK(!sh.search.failed);
+    CHECK_EQ(sh.hist.search.q_len, SHELL_SEARCH_MAX);
+    CHECK(!sh.hist.search.failed);
     CHECK(fake.out_len <= 300);                     // erase, prompt (~90), line (100): once
 }
 
@@ -5871,27 +5871,27 @@ TEST(ctrl_r_only_at_the_command_prompt) {
     type("ls\r");
     shell_ask(&sh, "Name: ", false, on_answer, NULL);
     type("\x12" "l");
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     CHECK(line_is("l"));
     type("\r");
     shell_ask(&sh, "Password: ", true, on_answer, NULL);
     type("\x12" "l");
-    CHECK(!sh.search.on);
-    CHECK(all_zero(sh.search.q, sizeof(sh.search.q)));
+    CHECK(!sh.hist.search.on);
+    CHECK(all_zero(sh.hist.search.q, sizeof(sh.hist.search.q)));
 }
 
 TEST(ctrl_r_last_query_wiped_with_the_history) {
     search_history(&io_crlf);
     type("\x12" "ls\r");
-    CHECK_EQ(sh.search.last_len, 2);
+    CHECK_EQ(sh.hist.search.last_len, 2);
     shell_clear_history(&sh);
-    CHECK(all_zero(&sh.search.last, sizeof(sh.search.last)));
-    CHECK_EQ(sh.search.last_len, 0);
+    CHECK(all_zero(&sh.hist.search.last, sizeof(sh.hist.search.last)));
+    CHECK_EQ(sh.hist.search.last_len, 0);
     search_history(&io_crlf);
     type("\x12" "ls");                              // a session ending mid-search
     shell_end(&sh);
-    CHECK(!sh.search.on);
-    CHECK(all_zero(sh.search.q, sizeof(sh.search.q)));
+    CHECK(!sh.hist.search.on);
+    CHECK(all_zero(sh.hist.search.q, sizeof(sh.hist.search.q)));
 }
 
 TEST(output_mid_search_draws_the_search_prompt_again) {
@@ -5902,7 +5902,7 @@ TEST(output_mid_search_draws_the_search_prompt_again) {
     shell_show_input(&sh);
     CHECK(strstr(fake.out, "(reverse-i-search)'two': echo two") != NULL);
     type("\x0c");                                   // Ctrl-L keeps the search
-    CHECK(sh.search.on);
+    CHECK(sh.hist.search.on);
     CHECK(screen_shows(80, "(reverse-i-search)'two': "));
 }
 
@@ -5995,7 +5995,7 @@ TEST(question_history_recalls_its_answers) {
     type("dr" UP DOWN);                         // the draft comes back
     CHECK(line_is("dr"));
     type("\x15" "\x12" "x =");                  // Ctrl-U, then Ctrl-R
-    CHECK(sh.search.on);
+    CHECK(sh.hist.search.on);
     CHECK(line_is("x = 1"));
     type("\r");
     CHECK_EQ(n_qanswers, 5);
@@ -6026,12 +6026,12 @@ TEST(question_without_history_and_secret_question_get_none) {
     type("one\r");
     shell_cancel_question(&sh);
     CHECK(sh.ask.hist == NULL);
-    CHECK_EQ(sh.history_pos, -1);
+    CHECK_EQ(sh.hist.pos, -1);
     shell_ask(&sh, "Name: ", false, on_answer, NULL);    // no history: Up and Ctrl-R do nothing
     clear_out();
     type(UP "\x12");
     CHECK_OUT("");
-    CHECK(!sh.search.on);
+    CHECK(!sh.hist.search.on);
     type("\r");
     shell_ask(&sh, "Password: ", true, on_answer, NULL);
     shell_ask_history(&sh, qhist, sizeof(qhist));        // refused

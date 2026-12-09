@@ -256,6 +256,35 @@ typedef struct {
     size_t lost_at;
 } shell_ahead_t;
 
+// Command history for Up/Down: the commands run in this session, oldest first, each ending in
+// '\0'. Only commands: never answers to questions (passwords). Wiped when a session starts
+// (shell_bind) or ends (shell_end), when the console locks itself (shell_discard_input) or is
+// logged out of (`logout`), and at login (shell_clear_history from login.c, which also covers
+// lines the gate refused while locked).
+typedef struct {
+    char buf[SHELL_HISTORY_BYTES];
+    size_t len;
+    int pos;                    // entry shown, counted back from the newest (0); -1 = none
+    char draft[SHELL_LINE_MAX + 1];     // the line being typed before Up, for Down to give back
+    size_t draft_len;
+    // Ctrl-R, reverse incremental search (docs/design/line-editing-2.md §4). While `on`, the
+    // line editor holds the matched entry with the cursor at the match, and `draft` the line
+    // typed before (as before Up). `q` is wiped whenever a search ends; `last` (for Ctrl-R
+    // Ctrl-R) with the history. Only at the command prompt, never at a question or a secret
+    // prompt.
+    struct {
+        bool on;
+        bool failed;            // the query matches nothing older: the last match stays shown
+        bool dirty;             // the search prompt changed: edit_flush() draws it again
+        unsigned char q_len, last_len;
+        int entry;              // the entry matched, counted back from the newest; -1 none
+        int before_pos;         // `pos` when the search started (Ctrl-G)
+        size_t before_cursor;   // the line's cursor then
+        char q[SHELL_SEARCH_MAX];
+        char last[SHELL_SEARCH_MAX];
+    } search;
+} shell_history_t;
+
 // The terminal: its width, the output filter's state, Ctrl-L.
 typedef struct {
     // The console's width (io->columns NULL): asked once, when a line nears 80 columns
@@ -298,31 +327,7 @@ struct shell {
     const char *end_why;        // and why, if not the session's end (shell_end_because())
     shell_ahead_t ahead;        // input typed while a job ran
     char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
-    // Command history for Up/Down: the commands run in this session, oldest first, each ending
-    // in '\0'. Only commands: never answers to questions (passwords). Wiped when a session
-    // starts (shell_bind) or ends (shell_end), when the console locks itself
-    // (shell_discard_input) or is logged out of (`logout`), and at login (shell_clear_history
-    // from login.c, which also covers lines the gate refused while locked).
-    char history[SHELL_HISTORY_BYTES];
-    size_t history_len;
-    int history_pos;            // entry shown, counted back from the newest (0); -1 = none
-    char draft[SHELL_LINE_MAX + 1];     // the line being typed before Up, for Down to give back
-    size_t draft_len;
-    // Ctrl-R, reverse incremental search (docs/design/line-editing-2.md §4). While `on`, `le`
-    // holds the matched entry with the cursor at the match, and `draft` the line typed before
-    // (as before Up). `q` is wiped whenever a search ends; `last` (for Ctrl-R Ctrl-R) with the
-    // history. Only at the command prompt, never at a question or a secret prompt.
-    struct {
-        bool on;
-        bool failed;            // the query matches nothing older: the last match stays shown
-        bool dirty;             // the search prompt changed: edit_flush() draws it again
-        unsigned char q_len, last_len;
-        int entry;              // the entry matched, counted back from the newest; -1 none
-        int before_pos;         // history_pos when the search started (Ctrl-G)
-        size_t before_cursor;   // the line's cursor then
-        char q[SHELL_SEARCH_MAX];
-        char last[SHELL_SEARCH_MAX];
-    } search;
+    shell_history_t hist;       // the session's commands, for Up/Down and Ctrl-R
     // Background jobs (docs/design/jobs.md). While one is stepped, `cur` is its entry and `fg`
     // points at the foreground's context, set aside (`job` above is the entry's then).
     shell_bg_t bg[SHELL_BG_MAX];
