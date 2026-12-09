@@ -224,7 +224,7 @@ as a typed one:
 That is the lifetime typed words already have: `sh->line` is overwritten by the next line while
 a job sent to the background still runs, so a command that keeps a name past its handler
 copies it (`files_copy_names()`, tar's and gzip's copies), and none keeps `argv` itself. The
-design first gave the block to the job's context (`shell_ctx_t`), to move with Ctrl-Z, `&`,
+design first gave the block to the job's context (`shell_job_t`), to move with Ctrl-Z, `&`,
 `fg` and `bg`; that would have given expanded words a longer life than typed ones, which no
 command can use.
 
