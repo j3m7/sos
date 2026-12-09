@@ -16,6 +16,7 @@
 #include <wolfssl/wolfcrypt/asn.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/hash.h>
+#include <wolfssl/wolfcrypt/sha256.h>
 
 #include "core/config.h"
 #include "core/heaptag.h"
@@ -90,7 +91,10 @@ static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
     return ST_OK;
 }
 
-static void sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
+// The approved file's SHA-256 is kept in the settings: the field must hold a whole digest.
+_Static_assert(CONFIG_CERTS_HASH_LEN == WC_SHA256_DIGEST_SIZE, "certs_hash holds a SHA-256");
+
+static void sha256(const uint8_t *data, size_t len, uint8_t out[WC_SHA256_DIGEST_SIZE]) {
     wc_Sha256Hash(data, (word32)len, out);
 }
 
@@ -130,7 +134,7 @@ static certs_state_t read_checked(uint8_t **buf, size_t *len, const char **why) 
     certs_state_t st = read_file(buf, len, why);
     if (st != ST_OK)
         return st;
-    uint8_t h[32];
+    uint8_t h[WC_SHA256_DIGEST_SIZE];
     sha256(*buf, *len, h);
     if (memcmp(h, settings()->certs_hash, sizeof(h))) {
         heap_release(HEAP_CERTS, *buf);
@@ -257,7 +261,7 @@ static bool describe(shell_t *sh, unsigned n, const uint8_t *der, size_t len) {
         }
         shell_printf(sh, "\n");
     }
-    uint8_t fp[32];
+    uint8_t fp[WC_SHA256_DIGEST_SIZE];
     sha256(der, len, fp);
     shell_printf(sh, "    SHA-256 ");
     print_hex(sh, fp, sizeof(fp));
@@ -267,9 +271,9 @@ static bool describe(shell_t *sh, unsigned n, const uint8_t *der, size_t len) {
     return ok;
 }
 
-static uint8_t pending_hash[32];
+static uint8_t pending_hash[WC_SHA256_DIGEST_SIZE];
 
-void certstore_pin(shell_t *sh, const uint8_t hash[32]) {
+void certstore_pin(shell_t *sh, const uint8_t hash[WC_SHA256_DIGEST_SIZE]) {
     memcpy(settings()->certs_hash, hash, CONFIG_CERTS_HASH_LEN);
     if (!settings_save()) {
         if (settings_save_refused())

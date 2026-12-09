@@ -39,6 +39,8 @@
 _Static_assert(HOSTREC_PAGE == FLASH_PAGE_SIZE, "the record is one flash page");
 _Static_assert(HOSTREC_KEY_LEN == KEYPROV_KEY_LEN && HOSTREC_KEY_LEN == SEAL_KEY_LEN,
                "the base key, the owner key and the seal key are the same size");
+_Static_assert(HOSTREC_OWNER_LEN == CONFIG_OWNER_SECRET_LEN,
+               "the owner key is derived from the whole owner secret");
 
 static uint8_t base[HOSTREC_KEY_LEN];       // from the root secret; zero if there is none
 static bool have_base;
@@ -52,7 +54,7 @@ static bool said_no_owner;
 // use was opened or stored (the sealed record as stored: ciphertext, not key material), so the
 // check can see whether what is stored is still the key being served without opening it. Every
 // path here that rewrites the page records it again or clears it.
-static uint8_t page_digest[32];
+static uint8_t page_digest[WC_SHA256_DIGEST_SIZE];
 static bool have_digest;
 static bool in_use_unsealed;                // the key in use is a plain record, used as it is
 static uint8_t page[HOSTREC_PAGE];          // a record being built

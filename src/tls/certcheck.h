@@ -17,6 +17,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/sha256.h>
+
 #define CERTCHECK_NAME_MAX 63           // a common name, as shown
 #define CERTCHECK_URL_MAX 255           // an AIA caIssuers URL (HTTP_URL_MAX in net/http.h)
 
@@ -34,7 +37,7 @@ typedef struct {
     // ASCII and fits; "" if none. aia_skipped: there was a caIssuers entry not taken.
     char aia_url[CERTCHECK_URL_MAX + 1];
     bool aia_skipped;
-    uint8_t sha256[32];         // of the DER: the fingerprint shown before 'yes'
+    uint8_t sha256[WC_SHA256_DIGEST_SIZE];  // of the DER: the fingerprint shown before 'yes'
 } certcheck_info_t;
 
 // Read one DER certificate. False (and *why) if wolfSSL can't parse it or there's no memory.

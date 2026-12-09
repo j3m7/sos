@@ -34,7 +34,7 @@ struct outbox_build {
     bool stage_open;
     wc_Sha256 sha;                      // the .eml's bytes as written
     bool sha_open;
-    uint8_t digest1[32];                // the first parse's shape and envelope
+    uint8_t digest1[WC_SHA256_DIGEST_SIZE];  // the first parse's shape and envelope
     mail_msg_t msg;
     mail_msg_opts_t o;
     outbox_env_t *env;
@@ -129,7 +129,7 @@ static FRESULT make_dirs(const char *p) {
 }
 
 // The shape and envelope of a parse, digested: two parses that agree give the same digest.
-static void digest(const draft_t *d, uint8_t out[32]) {
+static void digest(const draft_t *d, uint8_t out[WC_SHA256_DIGEST_SIZE]) {
     wc_Sha256 s;
     wc_InitSha256(&s);
     uint32_t nums[4] = {d->nrcpt, d->body_len, d->body_ascii, d->longest_line};
@@ -308,7 +308,7 @@ static void finish_message(outbox_build_t *b) {
              fr_text(b->wfr));
         return;
     }
-    uint8_t digest2[32];
+    uint8_t digest2[WC_SHA256_DIGEST_SIZE];
     digest(&b->d, digest2);
     if (memcmp(digest2, b->digest1, sizeof(digest2)) != 0) {
         fail(b, "the draft changed while the message was being built", "send it again");
@@ -416,7 +416,7 @@ static int source_read(void *ctx, uint8_t *buf, size_t cap) {
 
 static const char *source_check(void *ctx) {
     outbox_source_t *s = ctx;
-    uint8_t h[32];
+    uint8_t h[WC_SHA256_DIGEST_SIZE];
     wc_Sha256Final(&s->sha, h);
     if (s->changed || s->size != s->env->size || memcmp(h, s->env->hash, sizeof(h)) != 0)
         return changed_text;
