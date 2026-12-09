@@ -187,16 +187,19 @@ typedef struct {
 
 typedef enum { SHELL_BG_FREE, SHELL_BG_RUNNING, SHELL_BG_STOPPED, SHELL_BG_DONE } shell_bg_state_t;
 
-// A question a background job asked (shell_ask() and the calls that follow it): kept until
-// `fg` poses it (jobs.md §3.4).
+// A question (shell_ask() and the calls that follow it). The one at the prompt is shell_t's own
+// (`ask`): the next line goes to `fn` instead of a command. One a background job asked is kept in
+// its entry until `fg` poses it (jobs.md §3.4). Moved by assignment.
 typedef struct {
     shell_answer_fn fn;         // NULL: none
     void *arg;
     const char *prompt;
-    bool secret, eof, words;
-    shell_ask_complete_fn complete;
-    const char *chars;
-    char *hist;
+    bool secret;                // don't echo the answer (passwords)
+    bool eof;                   // Ctrl-D on an empty line answers SHELL_EOF (shell_ask_eof)
+    shell_ask_complete_fn complete;     // Tab's answers to it (shell_ask_complete); NULL: none
+    bool words;                 // ...for its last word only (shell_ask_complete_words)
+    const char *chars;          // ...a word of these characters (shell_ask_complete_chars)
+    char *hist;                 // its own Up/Down/Ctrl-R history (shell_ask_history); NULL: none
     size_t hist_size;
 } shell_question_t;
 
@@ -258,17 +261,7 @@ struct shell {
     bool redraw_held;
     bool last_was_cr;
     keys_t keys;                // escape sequence state (arrow keys etc.), see keys.h
-    // Pending question (shell_ask): the next line goes to `answer` instead of a command.
-    shell_answer_fn answer;
-    void *answer_arg;
-    const char *ask_prompt;
-    bool secret;                // don't echo the answer (passwords)
-    bool ask_eof;               // Ctrl-D on an empty line answers SHELL_EOF (see shell_ask_eof)
-    shell_ask_complete_fn ask_complete;     // Tab's answers to it (shell_ask_complete); NULL: none
-    bool ask_words;             // ...for its last word only (shell_ask_complete_words)
-    const char *ask_chars;      // ...a word of these characters (shell_ask_complete_chars)
-    char *ask_hist;             // its own Up/Down/Ctrl-R history (shell_ask_history); NULL: none
-    size_t ask_hist_size;
+    shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
     // The line running now (shell_run_job): its job, stepped by shell_poll with no prompt or
     // command input meanwhile, its pipeline and chain, what it is timed and owned as.
     shell_job_t job;

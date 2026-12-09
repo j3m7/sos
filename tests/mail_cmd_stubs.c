@@ -135,9 +135,9 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
     put(false, prompt, strlen(prompt));
-    sh->answer = answer;
-    sh->answer_arg = arg;
-    sh->secret = secret;
+    sh->ask.fn = answer;
+    sh->ask.arg = arg;
+    sh->ask.secret = secret;
     W.asked++;
     W.secret_asked |= secret;
 }
@@ -170,13 +170,13 @@ static files_card_t stub_hold_card;
 // Step the job; answer a question. True while there's something to do.
 static bool step_once(unsigned *steps, unsigned cancel_at) {
     shell_t *sh = &W.sh;
-    if (sh->answer) {
+    if (sh->ask.fn) {
         if (W.before_answer)
             W.before_answer();
-        shell_answer_fn fn = sh->answer;
-        void *arg = sh->answer_arg;
-        sh->answer = NULL;
-        sh->answer_arg = NULL;
+        shell_answer_fn fn = sh->ask.fn;
+        void *arg = sh->ask.arg;
+        sh->ask.fn = NULL;
+        sh->ask.arg = NULL;
         char line[SHELL_LINE_MAX + 1];
         const char *a = W.answered < W.nanswers ? W.answers[W.answered++] : NULL;
         if (a) {
@@ -239,7 +239,7 @@ static bool run(unsigned max_steps, unsigned cancel_at, int argc, const char *co
     while (steps < max_steps && step_once(&steps, cancel_at))
         ;
     W.steps = steps;
-    bool ended = !W.sh.job.fn && !W.sh.answer;
+    bool ended = !W.sh.job.fn && !W.sh.ask.fn;
     if (ended && stub_holders && sdcard_generation() == stub_hold_card) {
         printf("  %d hold(s) left after:", stub_holders);
         for (int i = 0; i < n; i++)
@@ -260,7 +260,7 @@ bool stub_continue(unsigned max_steps) {
     while (steps < max_steps && step_once(&steps, 0))
         ;
     W.steps += steps;
-    bool ended = !W.sh.job.fn && !W.sh.answer;
+    bool ended = !W.sh.job.fn && !W.sh.ask.fn;
     if (ended && stub_holders && sdcard_generation() == stub_hold_card) {
         printf("  %d hold(s) left after a continued command\n", stub_holders);
         stub_hold_leaks++;

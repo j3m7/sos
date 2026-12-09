@@ -341,7 +341,7 @@ TEST(detach_keeps_question_and_history) {
     CHECK_EQ(s->ring_len, 0);
     CHECK_EQ(s->detached_us, 1000);
     CHECK_EQ(s->idle_us, 1000);                     // an open question is idle
-    CHECK(s->sh.answer == on_answer);
+    CHECK(s->sh.ask.fn == on_answer);
     CHECK(!strcmp(shell_last_command(&s->sh), "echo two"));
     CHECK_EQ(detach_count(), 1);
     CHECK(detach_get(0) == s);
@@ -350,7 +350,7 @@ TEST(detach_keeps_question_and_history) {
     CHECK(!strcmp(detach_state(s), "question open"));
     fk[0].in_len = fk[0].in_pos = 0;
     detach_poll(2000, NULL);                        // nothing happens to it
-    CHECK(s->sh.answer == on_answer);
+    CHECK(s->sh.ask.fn == on_answer);
     CHECK_EQ(n_answered, 0);
     CHECK_EQ(fk[0].logouts, 0);
     finish();
@@ -506,7 +506,7 @@ TEST(attach_replays_and_redraws) {
     CHECK(fk[1].out_len >= strlen(tail) && !strcmp(out + fk[1].out_len - strlen(tail), tail));
     CHECK(strstr(out, "line 090") == NULL);
     CHECK_EQ(fk[0].out_len, 0);                     // nothing to the old channel
-    CHECK(s->sh.answer == on_answer);
+    CHECK(s->sh.ask.fn == on_answer);
     CHECK(!strcmp(shell_last_command(&s->sh), "echo one"));
     // The key typed on the new terminal arrives intact (not eaten as the end of "ESC [").
     type(&fk[1], "x\r");
@@ -919,8 +919,8 @@ TEST(rebind_keeps_the_session) {
     CHECK(sh.io == &detach_io);
     CHECK(sh.ctx == &fk[1]);
     CHECK(sh.job.fn == job_step && sh.job.arg == &j);
-    CHECK(sh.answer == on_answer);
-    CHECK(!strcmp(sh.ask_prompt, "Q? "));
+    CHECK(sh.ask.fn == on_answer);
+    CHECK(!strcmp(sh.ask.prompt, "Q? "));
     CHECK_EQ(sh.ahead_len, 3);
     CHECK(!memcmp(sh.ahead, "zz\r", 3));
     CHECK_EQ(sh.le.len, 3);
@@ -936,7 +936,7 @@ TEST(rebind_keeps_the_session) {
     CHECK_EQ(j.cancels, 1);
     CHECK(!strcmp(shell_last_command(&sh), ""));    // wiped at the end
     CHECK(!shell_job_running(&sh));
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     finish();
 }
 

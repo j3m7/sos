@@ -298,7 +298,7 @@ void login_lock(shell_t *console) {
         // Ctrl-D at an open question (shell_core.c): its owner hears NULL and frees what it holds,
         // as at the idle lock, and the last line's copy goes with it (#731, #814; #880). ask()
         // below would otherwise replace the question unheard.
-        if (console->answer)
+        if (console->ask.fn)
             shell_end_foreground_because(console, "the console locked");
         shell_printf(console, "console locked\n");
         if (hooks->auto_locked)         // the log says how each session ended, this way too
@@ -321,9 +321,9 @@ void login_activity(void) {
 // A command running or asking at the console when it locks itself goes on behind the lock,
 // unless it is about a password: a secret question (`passwd`'s), or the check of one.
 static bool holdable(const shell_t *console) {
-    if (!hooks->hold || then_fn || (console->answer && console->secret))
+    if (!hooks->hold || then_fn || (console->ask.fn && console->ask.secret))
         return false;
-    return console->job.fn || console->answer;
+    return console->job.fn || console->ask.fn;
 }
 
 // The console locks itself: hold what is running (or end it), throw away what was typed, ask.
@@ -360,7 +360,7 @@ void login_poll(shell_t *console, bool connected, uint32_t idle_limit_ms) {
     // The question is put back whenever it's gone with nothing running (a job cancelled within
     // the delay, or a question dropped some other way): a locked console never shows sos>.
     if (hooks && locked && !hooks->no_keys() && hooks->has_password() &&
-        !shell_job_running(asker) && !asker->answer) {
+        !shell_job_running(asker) && !asker->ask.fn) {
         shell_hide_input(asker);        // a prompt the shell drew meanwhile: not on a locked console
         ask(asker);
         shell_show_input(asker);

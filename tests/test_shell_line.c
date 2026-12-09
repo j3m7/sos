@@ -3033,13 +3033,13 @@ TEST(capture_refuses_what_cant_be_watched) {
     const char *why;
     // A question: refused, nothing left asking, the outer job still there.
     CHECK_EQ(capture("ask", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
-    CHECK(why && !strcmp(why, "it asks a question") && !sh.answer);
+    CHECK(why && !strcmp(why, "it asks a question") && !sh.ask.fn);
     CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key);
     // A job that asks halfway: ended, the question dropped.
     job_steps = 5;
     job_ask_step = 2;
     CHECK_EQ(capture("job", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
-    CHECK(why && !strcmp(why, "it asks a question") && !sh.answer && job_cancels == 1);
+    CHECK(why && !strcmp(why, "it asks a question") && !sh.ask.fn && job_cancels == 1);
     job_ask_step = 0;
     // `| more`: refused before anything runs.
     int before = n_executed;
@@ -3125,11 +3125,11 @@ TEST(capture_tells_a_dropped_question) {
     const char *why;
     fake_answer_cancels = 0;
     CHECK_EQ(capture("ask", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
-    CHECK(fake_answer_cancels == 1 && !sh.answer);
+    CHECK(fake_answer_cancels == 1 && !sh.ask.fn);
     job_steps = 5;
     job_ask_step = 2;
     CHECK_EQ(capture("job", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
-    CHECK(fake_answer_cancels == 2 && !sh.answer && job_cancels == 1);
+    CHECK(fake_answer_cancels == 2 && !sh.ask.fn && job_cancels == 1);
     job_ask_step = 0;
     CHECK_OUT("");
     CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key && !piped_now());
@@ -4865,7 +4865,7 @@ TEST(tab_never_completes_a_secret_question) {
     ssids_calls = 0;
     shell_ask(&sh, "Password: ", true, on_answer, NULL);
     shell_ask_complete(&sh, t_ssids);                // refused
-    CHECK(sh.ask_complete == NULL);
+    CHECK(sh.ask.complete == NULL);
     type("C\t\t");
     CHECK_OUT("");
     CHECK_EQ(ssids_calls, 0);
@@ -4885,7 +4885,7 @@ TEST(tab_question_completes_the_last_word_when_asked_to) {
     ssids_calls = 0;
     shell_ask(&sh, "Password: ", true, on_answer, NULL);
     shell_ask_complete_words(&sh, t_ssids);          // refused, like shell_ask_complete
-    CHECK(sh.ask_complete == NULL);
+    CHECK(sh.ask.complete == NULL);
     type("C\t");
     CHECK_OUT("");
     CHECK_EQ(ssids_calls, 0);
@@ -4922,21 +4922,21 @@ TEST(tab_question_completer_ends_with_the_question) {
     shell_ask(&sh, "SSID: ", false, on_answer, NULL);
     shell_ask_complete(&sh, t_ssids);
     type("\x03");                                    // cancelled
-    CHECK(sh.ask_complete == NULL);
+    CHECK(sh.ask.complete == NULL);
     type("ti\t");                                    // a command line again: the tables
     CHECK(line_is("timectl "));
     start_ask(&io_plain);
     shell_ask_complete(&sh, t_ssids);                // no question pending: ignored
-    CHECK(sh.ask_complete == NULL);
+    CHECK(sh.ask.complete == NULL);
     shell_ask(&sh, "SSID: ", false, on_answer, NULL);
     shell_ask_complete(&sh, t_ssids);
     shell_ask(&sh, "Password: ", true, on_answer, NULL);    // the next question: not inherited
-    CHECK(sh.ask_complete == NULL);
+    CHECK(sh.ask.complete == NULL);
     shell_cancel_question(&sh);
     shell_ask(&sh, "SSID: ", false, on_answer, NULL);
     shell_ask_complete(&sh, t_ssids);
     shell_cancel_question(&sh);
-    CHECK(sh.ask_complete == NULL);
+    CHECK(sh.ask.complete == NULL);
 }
 
 TEST(tab_utf8_names) {
@@ -6008,15 +6008,15 @@ TEST(question_history_drops_the_oldest_and_skips_eof_and_ctrl_c) {
     type("aaaaaaaaaaaaaaaaaaaa\rbbbbbbbbbbbbbbbbbbbb\rcccccccccccccccccccc\rdddd\r");
     CHECK(memchr(qhist, 'a', sizeof(qhist)) == NULL);     // 64 bytes: "aaa..." made room
     type("typed\x03");                          // Ctrl-C: cancelled, not stored
-    CHECK(sh.answer == NULL);
-    CHECK(sh.ask_hist == NULL);                 // ends with the question
+    CHECK(sh.ask.fn == NULL);
+    CHECK(sh.ask.hist == NULL);                 // ends with the question
     CHECK(memmem(qhist, sizeof(qhist), "typed", 5) == NULL);
     shell_ask_eof(&sh, "> ", on_repl, NULL);
     shell_ask_history(&sh, qhist, sizeof(qhist));
     type(UP);
     CHECK(line_is("dddd"));
     type("\x15" "\x04");                        // Ctrl-D on an empty line: SHELL_EOF
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     type(UP);                                   // back at sos>: the commands only
     CHECK(line_is("before"));
 }
@@ -6025,7 +6025,7 @@ TEST(question_without_history_and_secret_question_get_none) {
     start_repl(&io_crlf);
     type("one\r");
     shell_cancel_question(&sh);
-    CHECK(sh.ask_hist == NULL);
+    CHECK(sh.ask.hist == NULL);
     CHECK_EQ(sh.history_pos, -1);
     shell_ask(&sh, "Name: ", false, on_answer, NULL);    // no history: Up and Ctrl-R do nothing
     clear_out();
@@ -6035,7 +6035,7 @@ TEST(question_without_history_and_secret_question_get_none) {
     type("\r");
     shell_ask(&sh, "Password: ", true, on_answer, NULL);
     shell_ask_history(&sh, qhist, sizeof(qhist));        // refused
-    CHECK(sh.ask_hist == NULL);
+    CHECK(sh.ask.hist == NULL);
     type(UP "pw\r");
     CHECK(memmem(qhist, sizeof(qhist), "pw", 2) == NULL);
 }
@@ -6056,9 +6056,9 @@ TEST(a_secret_question_refused_in_a_chain_leaves_echo_on) {
     start(&io_plain);
     type("asksecret | rd\r");
     CHECK(strstr(fake.out, "asksecret: not in a pipeline") != NULL);
-    CHECK(!sh.secret);
-    CHECK(!sh.ask_eof);
-    CHECK(sh.answer == NULL);
+    CHECK(!sh.ask.secret);
+    CHECK(!sh.ask.eof);
+    CHECK(sh.ask.fn == NULL);
     clear_out();
     type("abc");
     CHECK_OUT("abc");                           // echoed, as at any prompt
@@ -6075,10 +6075,10 @@ TEST(a_question_refused_in_a_chain_hears_cancel) {
     type("asksecret | rd\r");
     CHECK(strstr(fake.out, "asksecret: not in a pipeline") != NULL);
     CHECK_EQ(fake_answer_cancels, 1);
-    CHECK(sh.answer == NULL && !sh.secret);
+    CHECK(sh.ask.fn == NULL && !sh.ask.secret);
     type("ask | rd\r");
     CHECK_EQ(fake_answer_cancels, 2);
-    CHECK(sh.answer == NULL && sh.job.fn == NULL);
+    CHECK(sh.ask.fn == NULL && sh.job.fn == NULL);
 }
 
 // shell_end() leaves nothing that was typed in RAM: the line being edited, the last line
@@ -6127,11 +6127,11 @@ TEST(the_end_of_a_session_wipes_what_was_typed) {
     // A secret question pending when the session ends: its state goes too.
     start(&io_plain);
     type("asksecret\r");
-    CHECK(sh.secret);
+    CHECK(sh.ask.secret);
     type("hunter2");
     shell_end(&sh);
-    CHECK(!sh.secret);
-    CHECK(sh.answer == NULL);
+    CHECK(!sh.ask.secret);
+    CHECK(sh.ask.fn == NULL);
     CHECK(all_zero(sh.le.text, sizeof(sh.le.text)));
 }
 
@@ -6182,7 +6182,7 @@ TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
         CHECK(strstr(fake.out, "incomplete") == NULL);
         if (i < 3)
             CHECK(strstr(fake.out, "answered <(cancelled)>") != NULL);   // said on the terminal
-        CHECK(sh.answer == NULL && sh.job.fn == NULL);
+        CHECK(sh.ask.fn == NULL && sh.job.fn == NULL);
         tee_len = 0;
         tee_card[0] = '\0';
         shell_end(&sh);
@@ -6304,7 +6304,7 @@ TEST(full_screen_programs_are_refused_with_and) {
 TEST(a_background_question_stops_and_fg_poses_it) {
     start(&io_plain);
     type("ask &\r");
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     idle(3);
     CHECK_HAS("[1] stopped: ask (asks a question; 'fg %1')\n");
     CHECK_LACKS("Really?");
@@ -6320,7 +6320,7 @@ TEST(a_background_question_stops_and_fg_poses_it) {
     type("fg\r");
     idle(3);
     CHECK_HAS("fg\nask\nbefore the question\n");
-    CHECK(sh.answer != NULL);
+    CHECK(sh.ask.fn != NULL);
     CHECK(fake.out_len >= 8 && !strcmp(fake.out + fake.out_len - 8, "Really? "));
     clear_out();
     type("yes\r");
@@ -6436,7 +6436,7 @@ TEST(ctrl_z_at_a_secret_question_wipes_what_was_typed) {
     for (size_t i = 0; i < sizeof(sh.ahead); i++)
         CHECK(sh.ahead[i] == 0);
     CHECK_EQ(sh.le.len, 0u);
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     int ran = n_executed;
     idle(3);
     CHECK_EQ(n_executed, ran);              // nothing typed ran as a command
@@ -6444,7 +6444,7 @@ TEST(ctrl_z_at_a_secret_question_wipes_what_was_typed) {
     clear_out();
     type("fg\r");
     idle(2);
-    CHECK(sh.answer != NULL && sh.secret);
+    CHECK(sh.ask.fn != NULL && sh.ask.secret);
     CHECK_EQ(sh.le.len, 0u);
     type("\x03");                           // Ctrl-C: the job; then the question
     idle(2);
@@ -6476,7 +6476,7 @@ TEST(questions_and_jobs_are_found_in_background_entries) {
     type("ask &\r");
     idle(2);
     CHECK(shell_question_pending(&sh, fake_answer));
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     shell_question_drop(&sh, fake_answer);
     CHECK(!shell_question_pending(&sh, fake_answer));
     idle(3);
@@ -6486,7 +6486,7 @@ TEST(questions_and_jobs_are_found_in_background_entries) {
     CHECK(shell_question_pending(&sh, fake_answer));
     type("rm x");                           // half an answer: it goes with the question, so the
     shell_question_drop(&sh, fake_answer);  // next Enter can't run it as a command (#1138)
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     CHECK_EQ(sh.le.len, 0u);
     int ran = n_executed;
     type("\r");
@@ -6509,7 +6509,7 @@ TEST(questions_and_jobs_are_found_in_background_entries) {
     pending_seen = -1;
     idle(3);
     CHECK_EQ(pending_seen, 1);
-    CHECK(sh.answer == fake_answer);
+    CHECK(sh.ask.fn == fake_answer);
     type("no\r");
     idle(1);
     pending_seen = -1;
@@ -6893,7 +6893,7 @@ TEST(the_caps_count_running_and_unshown_jobs) {
     for (int i = 0; i < 4; i++)
         type_in(&sh2, &fake2, "");
     CHECK_EQ(bg_used(&sh2), 2);                 // gen running, fails done but unshown
-    CHECK(sh2.answer != NULL);
+    CHECK(sh2.ask.fn != NULL);
     type_in(&sh3, &fake3, "gen 100000 &\r");
     CHECK_EQ(bg_used(&sh3), 1);                 // the sixth
     fake3.out_len = 0;
@@ -7182,9 +7182,9 @@ TEST(script_line_keeps_its_stages_while_the_foreground_asks) {
     type("sh /s &\r");
     idle(2);
     type("ask\r");                              // the foreground now waits at a question
-    CHECK(sh.answer != NULL);
+    CHECK(sh.ask.fn != NULL);
     idle(30);                                   // the script's lines 2 and 3 start meanwhile
-    CHECK(sh.answer != NULL);
+    CHECK(sh.ask.fn != NULL);
     type("y\r");                                // answered; the done notice follows
     idle(10);
     CHECK(strstr(fake.out, "abcdefgh") == NULL);       // grep kept nothing
@@ -7295,10 +7295,10 @@ TEST(a_question_open_at_session_end_is_cancelled) {
     type("askend\r");
     idle(2);
     CHECK_HAS("Fix? ");
-    CHECK(sh.answer != NULL);
+    CHECK(sh.ask.fn != NULL);
     shell_end(&sh);
     CHECK_HAS("askend: (cancelled)\n");
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
 }
 
 // The console's lock ends its foreground (shell_end_foreground_because()): the same.
@@ -7309,7 +7309,7 @@ TEST(a_question_open_when_the_console_locks_is_cancelled) {
     CHECK_HAS("Fix? ");
     shell_end_foreground_because(&sh, "the console locked");
     CHECK_HAS("askend: (cancelled)\n");
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     shell_end(&sh);
 }
 
@@ -7318,10 +7318,10 @@ TEST(a_question_open_when_the_console_locks_is_cancelled) {
 TEST(a_question_asking_again_at_session_end_is_dropped) {
     start(&io_plain);
     type("askagain\r");
-    CHECK(sh.answer != NULL);
+    CHECK(sh.ask.fn != NULL);
     shell_end(&sh);
     CHECK_EQ(askagain_calls, 4);
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
 }
 
 // --- shell scripts: `sh <file>` (#685, src/shell/script.c) -----------------------------------
@@ -7660,13 +7660,13 @@ TEST(a_question_or_the_screen_stops_a_script) {
     CHECK_HAS("before the question\nanswered <(cancelled)>\n"
               "sh: x.sh:1: ask asks a question; stopped\nsos> yes\n<yes>\n");
     CHECK_LACKS("<say b>");
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
     clear_out();
     ff_put("/x.sh", "asksecret\nsay b\n");      // a password question: dropped the same way
     type("sh x.sh\r");
     idle(10);
     CHECK_HAS("answered <(cancelled)>\nsh: x.sh:1: asksecret asks a question; stopped\n");
-    CHECK(sh.answer == NULL && !sh.secret);
+    CHECK(sh.ask.fn == NULL && !sh.ask.secret);
     clear_out();
     ff_put("/x.sh", "ask\nsay b\n");
     type("sh x.sh &\r");

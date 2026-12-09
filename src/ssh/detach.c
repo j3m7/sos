@@ -39,7 +39,7 @@ unsigned detach_count(void) {
 const char *detach_state(const ssh_shell_t *s) {
     if (shell_busy(&s->sh))
         return "running";
-    return s->sh.answer ? "question open" : "idle";
+    return s->sh.ask.fn ? "question open" : "idle";
 }
 
 // --- the detached channel ----------------------------------------------------------------------

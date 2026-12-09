@@ -395,7 +395,7 @@ static void clear_out(void) {
 
 // A question is up (the login's, or passwd's) and nothing runs: what is typed now is an answer.
 static bool asking(void) {
-    return sh.answer != NULL && !shell_job_running(&sh);
+    return sh.ask.fn != NULL && !shell_job_running(&sh);
 }
 
 // --- tests -------------------------------------------------------------------------------------------
@@ -990,7 +990,7 @@ TEST(a_password_question_is_not_held) {
     type("open sesame\r");
     run_ms(100);
     CHECK(!login_locked());
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
 }
 
 // Without the memory to hold it the command is ended, told why, and the console says so.
@@ -1947,7 +1947,7 @@ TEST(a_script_question_behind_the_lock_stops_it) {
     CHECK(shown("short done\nsh: x.sh:2: ask asks a question; stopped\n"));
     CHECK(!shown("Continue? "));
     CHECK_EQ(job_cancels, 0);                   // `job` (line 3) never started
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
 }
 
 // A `passwd` line behind the lock: its secret question ends the script at once. No password
@@ -1966,7 +1966,7 @@ TEST(a_script_passwd_behind_the_lock_ends_it) {
     int begins_before = begins;
     run_ms(1000);                               // short ends, passwd asks: the script stops
     CHECK(!shell_job_running(&sh));
-    CHECK(sh.answer == NULL && !sh.secret);
+    CHECK(sh.ask.fn == NULL && !sh.ask.secret);
     CHECK_EQ(begins, begins_before);            // no password check began
     clear_out();
     type("open sesame\r");                      // the login's, and only the login's
@@ -1978,7 +1978,7 @@ TEST(a_script_passwd_behind_the_lock_ends_it) {
     CHECK(!shown("Current console password: "));
     CHECK(!shown("New password"));
     CHECK_EQ(job_cancels, 0);
-    CHECK(sh.answer == NULL);
+    CHECK(sh.ask.fn == NULL);
 }
 
 // A script checked behind the lock is checked as anywhere (the Reviewer's probes L and F on
@@ -2083,7 +2083,7 @@ TEST(a_background_chain_checks_its_own_question) {
     type("sh x.sh &\rask\r");
     run_ms(1500);                               // short ends; line 2 starts behind the question
     CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
-    CHECK(sh.answer == on_ask);
+    CHECK(sh.ask.fn == on_ask);
     CHECK_EQ(ask_answers, 0);
     CHECK(!shown("not in a pipeline"));
     type("yes\r");

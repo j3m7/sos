@@ -958,10 +958,10 @@ TEST(unregister_cancels_the_chat_prompt) {
     type(1, "chat\r");
     type(2, "chat\r");
     pass();
-    CHECK(sh[1].answer != NULL);                // at the chat prompt
+    CHECK(sh[1].ask.fn != NULL);                // at the chat prompt
     CHECK(shell_worth_keeping(&sh[1]));
     chat_unregister(&sh[1]);
-    CHECK(sh[1].answer == NULL);
+    CHECK(sh[1].ask.fn == NULL);
     CHECK(!shell_worth_keeping(&sh[1]));
     CHECK(chat_name(&sh[1]) == NULL);
     clear(2);
@@ -970,16 +970,16 @@ TEST(unregister_cancels_the_chat_prompt) {
     // Another question isn't the chat's: it stays.
     type(2, "/quit\r");
     pass();
-    CHECK(sh[2].answer == NULL);
+    CHECK(sh[2].ask.fn == NULL);
     shell_ask(&sh[2], "Overwrite? ", false, other_question, NULL);
     chat_unregister(&sh[2]);
-    CHECK(sh[2].answer == other_question);
+    CHECK(sh[2].ask.fn == other_question);
     CHECK(shell_worth_keeping(&sh[2]));
     // Unregistered already: nothing happens to a question asked since.
     type(1, "x");
     shell_ask(&sh[1], "Again? ", false, other_question, NULL);
     chat_unregister(&sh[1]);
-    CHECK(sh[1].answer == other_question);
+    CHECK(sh[1].ask.fn == other_question);
     shell_cancel_question(&sh[2]);
     shell_cancel_question(&sh[1]);
 }
