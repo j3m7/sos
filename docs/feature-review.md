@@ -1017,7 +1017,7 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    type `ls` without Enter; while it waits, **[ssh]** `lua ps` and `lua stop`.
    You should see: `waiting for an answer`; then on the console `lua: the script was stopped
    ('lua stop')` and an empty shell prompt: the half-typed `ls` went with the question.
-24. `lua -b /review/ask.lua`, then `dmesg -f user | tail 3`; then `lua /review/ask.lua | cat`.
+24. `lua -b /review/ask.lua`, then `dmesg -f user | tail 3`; then `lua /review/ask.lua | grep hello`.
    You should see: both run to the end without waiting: `hello`, `nil`, `nil` and `nobody to
    ask: ...` with the reason (in the log for the first): a script with nobody to ask gets
    `nil` and why at once.

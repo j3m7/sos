@@ -164,7 +164,7 @@ STEPS = [
     ("stdin lines", stdin_lines()),
     ("stdin no pipe", ("lua -e 'print(sos.stdin.read())'", [r"^nil$"])),
     ("input", ask()),
-    ("input in a pipe", ("lua -e 'print(sos.input(\"? \"))' | cat",
+    ("input in a pipe", ("lua -e 'print(sos.input(\"? \"))' | grep nobody",
                          [r"^nil\tnobody to ask: the script runs in a pipe or a shell script$"])),
     ("prompt refuses a pipe", ("help | lua", [r"the prompt doesn't read a pipe"])),
     ("failed producer", ("fetch https://nosuch.invalid/ - | lua -e 'print(sos.stdin.read())'",
