@@ -14,6 +14,9 @@
 # `tls roots add` has room for a few more. Not listed, because every board has them built in:
 # ISRG Root X1 (Let's Encrypt, RSA) and SSL.com Root Certification Authority ECC.
 #
+# Certum's roots stay out of this list: the board smoke test (tools/board/smoke.d/lua.py, "http
+# untrusted") needs a site that a board with this bundle still refuses, and uses www.certum.pl.
+#
 # To check a line: tools/root-lookup.sh <fingerprint> prints the root's name and expiry.
 
 # Let's Encrypt (ECDSA; the RSA root is built in)

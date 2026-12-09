@@ -104,6 +104,11 @@ File SHA-256: 2F:7B:75:FF:74:B2:1B:DF:8C:D8:E3:40:DB:46:32:EC:3B:E8:06:50:7D:78:
   add` go with it, unless your list names them.
 - The same computer, CA package and list give the same file and hash each time. After an
   update of the CA package, run it again to see whether a listed root has gone.
+- **Checked against the board's TLS code.** The host tests (`just test -R root_bundle`) load
+  what the tool writes from `tools/root-bundle.list` with the firmware's own parser, root check
+  and wolfSSL build, and fail if a board would skip any of it. For a list of your own, the same
+  check is `build-tests/root_bundle_check roots.pem` after a `just test`: a line per
+  certificate, `usable` or `REFUSED` with the reason.
 
 ### A bundle made elsewhere
 

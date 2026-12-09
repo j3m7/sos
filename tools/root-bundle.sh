@@ -18,7 +18,9 @@
 #
 # A listed root is skipped, with the reason, when the source doesn't have it, when it has
 # expired, or when the board's TLS would refuse it (not a CA; a key under RSA 2048 or not on
-# P-256, P-384 or P-521). The board's limits are checked: at most 32 certificates and 64 KB.
+# P-256, P-384 or P-521; a key that is neither RSA nor ECDSA is skipped too). The board's
+# limits are checked: at most 32 certificates and 64 KB. tools/test/root-bundle-test.sh checks
+# these rules against the firmware's own TLS code.
 # Prints the roots as `tls roots approve` lists them, and the file's SHA-256: the board prints
 # the same line before it asks, so one comparison covers the whole file.
 #
@@ -134,7 +136,7 @@ inspect() {
         [[ $curve =~ ^(prime256v1|secp384r1|secp521r1)$ ]] ||
             why="its key is on ${curve:-an unnamed curve}: the board takes P-256, P-384 and P-521"
     else
-        why="its key is $key: the board takes RSA and ECDSA"
+        why="its key is $key: this tool passes RSA and ECDSA roots only"
     fi
 }
 

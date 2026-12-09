@@ -95,7 +95,10 @@ STEPS = [
     ("http redirects", ("lua -e 'local r = sos.http.get(\"https://letsencrypt.org/docs\", "
                         "{redirects = 5}) print(r.status, r.redirects, r.url)'",
                         [r"^200\t[12]\thttps://letsencrypt\.org/docs/$"])),
-    ("http untrusted", ("lua -e 'print(sos.http.get(\"https://github.com/\"))'",
+    # A site no board trusts: Certum's own, on Certum's roots, which aren't built in and stay
+    # out of the starter bundle (tools/root-bundle.list; its test checks that), so the step
+    # holds with that bundle on the card too. github.com, used before, is trusted with it.
+    ("http untrusted", ("lua -e 'print(sos.http.get(\"https://www.certum.pl/\"))'",
                         [r"^nil\tTLS handshake: .* \(-188\)$"])),
     ("hashfile", hashfile()),
     ("date", ("lua -e 'print(sos.date(\"%Y-%m-%d %H:%M:%S\"))'",
