@@ -2,10 +2,10 @@ NAME
     lua - run Lua scripts on the second core
 
 SYNOPSIS
-    lua [-p] <file>
+    lua [-p] <file> [<arg>...]
     lua [-p] -e <code>
     lua [-p]
-    lua [-p] -b <file>
+    lua [-p] -b <file> [<arg>...]
     lua ps
     lua stop
     <command> | lua <file>
@@ -33,13 +33,20 @@ DESCRIPTION
     spaces (lua -e print(1 + 1) works too). A file name is one word, quoted
     if it holds spaces: lua 'my script.lua'.
 
+    The words after <file> are the script's arguments: its '...', and the
+    global table arg, with arg[1], arg[2], ... the words and arg[0] the
+    script's own path (absolute). Always strings; a quoted word arrives
+    whole and a pattern as typed (lua count.lua *.csv gives '*.csv').
+    'lua ps' shows them, up to 60 characters. Without any, arg has only
+    arg[0]; 'lua -e' and the prompt have no arg.
+
     'lua -b <file>' runs a script in the background with no shell: its output
     goes to the log, a line at a time (dmesg; at most 10 lines a second, the
     rest counted as dropped), and its end is logged. 'lua ps' shows the
     running script, 'lua stop' stops it wherever it runs. If the card has
     /var/lua/autorun.lua it starts in the background a few seconds after boot,
     except after a crash or watchdog reset (then start it by hand). Use
-    'lua ./ps' to run a file called ps.
+    'lua ./ps' to run a file called ps, or one whose name starts with '-'.
 
     After a '|', a script reads what the command before writes with
     sos.stdin.read([n]) (up to n bytes, 4096 at most, as soon as there
@@ -63,8 +70,9 @@ DESCRIPTION
     alone), -b, ps and stop are refused before they do anything.
 
     Scripts have the base, string, table, math, utf8 and coroutine libraries,
-    'require' (modules from /var/lua/lib and the working directory, Lua
-    source only), and the 'sos' library:
+    'require' (modules from the directory of a script started from a
+    file, then /var/lua/lib, then the working directory; Lua source only),
+    and the 'sos' library:
     sos.read/write/append/list/remove/mkdir, rename/copy/stat/exists,
     sos.dir (a directory's entries one at a time, any size, in constant
     memory; the loop may remove what it is given; sos.list gathers them all

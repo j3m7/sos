@@ -517,6 +517,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_info.c
     src/lua/lua_json.c
     src/lua/lua_sandbox.c
+    src/lua/lua_script.c
     src/lua/lua_stdin.c
     src/lua/lua_dir.c
     src/lua/lua_headers.c

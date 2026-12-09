@@ -608,6 +608,9 @@ TEST(add_checks) {
         {"cron add every 1m -- lua /var/lua/x.lua", "cron: /var/lua/x.lua: not in a console-only"},
         {"cron add every 1m -- lua -e 'print(1)'", "cron: a Lua task is 'lua <file>', nothing else"},
         {"cron add every 1m -- lua", "cron: a Lua task is 'lua <file>', nothing else"},
+        // No arguments for a cron script (#1135): the line is `lua <file>` alone.
+        {"cron add every 1m -- lua /var/conf/x.lua 10",
+         "cron: a Lua task is 'lua <file>', nothing else"},
         {"cron add every 1m -- 'lua /var/conf/x.lua | grep a'", "cron: a Lua task is 'lua <file>'"},
         {"cron add every 1m -- lua ps", "cron: ps: not in a console-only path"},
         {"cron add every 1m -- 'say x | lua /var/conf/x.lua'", "cron: a Lua task is 'lua <file>'"},

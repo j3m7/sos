@@ -994,6 +994,20 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see, tab-separated on three lines: `nil` and `only text chunks can be loaded (mode
    is 'b')`; `nil` and `attempt to load a binary chunk (mode is 't')`; `1` and `nil`. Scripts
    load source only, never bytecode (#476).
+21. `echo 'print(arg[0], #arg, ...) if arg[1] == "wait" then sos.sleep(60000) end' > /review/a.lua`,
+   then `lua /review/a.lua one 'two words' 3`.
+   You should see, tab-separated: `/review/a.lua`, `3`, `one`, `two words`, `3`: the words after
+   the file are the script's (#1135).
+   Then `lua -b /review/a.lua wait 'two words' 0123456789 0123456789 0123456789 0123456789 0123456789`,
+   `lua ps`, `lua stop`, and `lua -x /review/a.lua`.
+   You should see: `lua ps` lists `/review/a.lua wait two words 0123456789 ...` with the words
+   cut after 60 characters and `...`; the last command prints the usage (an unknown option
+   isn't run as a file).
+22. `echo 'return { where = "beside" }' > /review/side.lua`, then
+   `echo 'print(require("side").where)' > /review/main.lua`, then `cd /` and
+   `lua /review/main.lua`.
+   You should see: `beside`: a script finds the modules in its own directory wherever it is
+   started from (#1141).
 
 ## 16. SD card
 
