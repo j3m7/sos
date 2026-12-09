@@ -8,8 +8,9 @@
 #
 # With <checker> (tests/root_bundle_check.c, built by the host tests: it loads a roots.pem with
 # the firmware's own parser, root check and wolfSSL build), also that the tool and a board
-# agree: every kind of root the tool writes a board uses, and every kind it skips a board would
-# refuse. Then, if this computer has a CA directory, the repository's list is run against it and
+# agree on the certificates made here: every kind the tool writes a board uses, and every kind
+# it skips because a board would refuse it, a board does refuse. Then, if this computer has a
+# CA directory, the repository's list is run against it and
 # what the tool writes must load: the roots a board will really get (#1145: two of them, with
 # serial number 0, were refused by boards). The list names roots by fingerprint, so the
 # computer's CA package decides only which of them are found, never what they hold.
@@ -53,11 +54,16 @@ cert curve.pem "Other Curve Root" -newkey ec -pkeyopt ec_paramgen_curve:secp256k
     -addext "basicConstraints=critical,CA:TRUE"
 cert p224.pem "Small Curve Root" -newkey ec -pkeyopt ec_paramgen_curve:secp224r1 -days 3650 \
     -addext "basicConstraints=critical,CA:TRUE"
+cert nosign.pem "No Signing Root" "${ec[@]}" -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,digitalSignature"
 # -not_after needs OpenSSL 3.4: without it the expired case is left out, and said so.
 cert old.pem "Expired Root" -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
     -not_before 20200101000000Z -not_after 20210101000000Z \
     -addext "basicConstraints=critical,CA:TRUE" || rm -f "$store/old.pem"
-for f in a b c leaf weak curve p224; do
+cert future.pem "Future Root" -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
+    -not_before 20900101000000Z -not_after 20990101000000Z \
+    -addext "basicConstraints=critical,CA:TRUE" || rm -f "$store/future.pem"
+for f in a b c leaf weak curve p224 nosign; do
     [[ -s $store/$f.pem ]] || { echo "root-bundle test: openssl couldn't make $f.pem"; exit 1; }
 done
 ln -s a.pem "$store/0a1b2c3d.0"              # as a system directory names it a second time
@@ -98,6 +104,25 @@ elif ! grep -q '^ 1\. Test Root C: ECDSA 384, CA, valid until 20' <<<"$out" ||
 elif [[ -n $err ]]; then
     fail "three good roots: nothing was skipped, but it wrote to standard error" "$err"
 fi
+# The certificates in the file are the listed ones, in the list's order.
+mkdir "$tmp/back"
+awk -v d="$tmp/back" '/-----BEGIN CERTIFICATE-----/ { f = d "/" ++n ".pem" } f { print > f }
+                      /-----END CERTIFICATE-----/ { close(f); f = "" }' "$tmp/out.pem"
+got=
+for i in 1 2 3; do
+    got+=$(openssl x509 -in "$tmp/back/$i.pem" -noout -fingerprint -sha256 2>/dev/null |
+           cut -d= -f2 | tr -d ':')" "
+done
+[[ $got == "$(fp c.pem) $(fp a.pem) $(fp b.pem) " ]] ||
+    fail "three good roots: the certificates in the file aren't the listed ones, in order" "$got"
+
+# 1b. A list with CRLF line ends reads the same, and no CR reaches the file.
+sed 's/$/\r/' "$tmp/good.list" > "$tmp/crlf.list"
+status=0
+out=$("$tool" -l "$tmp/crlf.list" -s "$store" -o "$tmp/out1b.pem" 2>&1) || status=$?
+if [[ $status -ne 0 ]] || ! cmp -s "$tmp/out.pem" "$tmp/out1b.pem"; then
+    fail "a list with CRLF line ends: status $status, or a different file" "$out"
+fi
 
 # 2. The same roots from one PEM bundle: the same file, byte for byte.
 cat "$store"/a.pem "$store"/b.pem "$store"/c.pem "$store"/leaf.pem > "$tmp/bundle.pem"
@@ -115,12 +140,15 @@ fi
     echo "$(fp weak.pem)  Weak"
     echo "$(fp curve.pem)  Curve"
     echo "$(fp p224.pem)  Small"
+    echo "$(fp nosign.pem)  No signing"
+    [[ -e $store/future.pem ]] && echo "$(fp future.pem)  Future"
     echo "00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF  Gone"
     [[ -e $store/old.pem ]] && echo "$(fp old.pem)  Old"
 } > "$tmp/mixed.list"
 run "$tmp/mixed.list"
 reasons=("skipped: A server: it isn't a CA certificate"
-         "skipped: Weak: its key is RSA 1024: the board takes RSA 2048 or more"
+         "skipped: Weak: its key is RSA 1024: the board takes RSA 2048 to 4096"
+         "skipped: No signing: its key usage doesn't allow signing certificates"
          "skipped: Curve: its key is on secp256k1: the board takes P-256, P-384 and P-521"
          "skipped: Small: its key is on secp224r1: the board takes P-256, P-384 and P-521"
          "skipped: Gone: not in $store")
@@ -128,6 +156,11 @@ if [[ -e $store/old.pem ]]; then
     reasons+=("skipped: Old: it expired on 2021-01-01")
 else
     echo "root-bundle test: this openssl has no -not_after: the expired root isn't tested"
+fi
+if [[ -e $store/future.pem ]]; then
+    reasons+=("skipped: Future: it isn't valid before 2090-01-01")
+else
+    echo "root-bundle test: this openssl has no -not_before: the root not valid yet isn't tested"
 fi
 if [[ $status -ne 0 || $(grep -c 'BEGIN CERTIFICATE' "$tmp/out.pem") -ne 1 ]]; then
     fail "a list with unusable roots: status $status, or not 1 certificate written" "$out$err"
@@ -169,6 +202,16 @@ if [[ $status -ne 0 || $(grep -c 'BEGIN CERTIFICATE' "$tmp/out.pem" 2>/dev/null)
 fi
 store=$main_store
 
+# 5b. More bytes than the board takes: status 1, nothing written. (One root under a name of
+# 66,000 characters: the name is the comment above it in the file.)
+echo "$(fp a.pem)  $(printf 'x%.0s' $(seq 1 66000))" > "$tmp/big.list"
+rm -f "$tmp/out.pem"
+run "$tmp/big.list"
+if [[ $status -ne 1 || -e $tmp/out.pem ]] ||
+   ! grep -q 'bytes, and the board takes at most 65536 (64 KB)' <<<"$err"; then
+    fail "over 64 KB: status $status (wanted 1), or a file was written" "${err:0:300}"
+fi
+
 # 6. Malformed lists: status 2 with the line's number.
 bad_list() {
     local what=$1 want_text=$2
@@ -185,21 +228,25 @@ printf '%s  Root A\n%s  Again\n' "$(fp a.pem)" "$(fp a.pem)" > "$tmp/bad.list"
 bad_list "a root listed twice" "line 2: Root A is listed twice"
 echo "# nothing" > "$tmp/bad.list"
 bad_list "an empty list" "names no roots"
+echo "$(fp a.pem)  -----BEGIN PRIVATE KEY-----" > "$tmp/bad.list"
+bad_list "a name that would read as a PEM block" "line 1: a name can't hold '-----'"
 
 # 7. The repository's list reads, fits the board with room to spare, and leaves out the two
 # roots every board has built in (ISRG Root X1, SSL.com Root Certification Authority ECC:
 # src/tls/tls_roots.c). Against the scratch store none of its roots is found: status 1, not 2.
+listed_fps=$(sed 's/#.*//' "$root/tools/root-bundle.list" | awk 'NF { print $1 }' | tr -d ':' |
+             tr '[:lower:]' '[:upper:]')         # as the tool reads them: colons and case
 status=0
 err=$("$tool" -s "$store" -o "$tmp/out3.pem" 2>&1 >/dev/null) || status=$?
 listed=$(grep -c '^skipped: ' <<<"$err")
 if [[ $status -ne 1 || -e $tmp/out3.pem ]]; then
     fail "tools/root-bundle.list: status $status (wanted 1: read, nothing found)" "$err"
-elif (( listed < 10 || listed > 28 )); then
+elif (( listed < 10 || listed > 28 || listed != $(grep -c . <<<"$listed_fps") )); then
     fail "tools/root-bundle.list: $listed roots (wanted 10 to 28, to leave 'tls roots add' room)"
 fi
 for builtin in 96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6 \
                3417BB06CC6007DA1B961C920B8AB4CE3FAD820E4AA30B9ACBC4A74EBDCEBC65; do
-    ! grep -qi "^$builtin" "$root/tools/root-bundle.list" ||
+    ! grep -qx "$builtin" <<<"$listed_fps" ||
         fail "tools/root-bundle.list: lists a built-in root ($builtin)"
 done
 # Nor Certum's roots: the board smoke test's untrusted site (tools/board/smoke.d/lua.py, "http
@@ -208,7 +255,7 @@ for certum in 5C58468D55F58E497E743982D2B50010B6D165374ACF83A7D4A32DB768C4408E \
               FE7696573855773E37A95E7AD4D9CC96C30157C15D31765BA9B15704E1AE78FD \
               B676F2EDDAE8775CD36CB0F63CD1D4603961F49E6265BA013A2F0307B6D0B804 \
               6B328085625318AA50D173C98D8BDA09D57E27413D114CF787A0F5D06C030CF6; do
-    ! grep -qi "^$certum" "$root/tools/root-bundle.list" ||
+    ! grep -qx "$certum" <<<"$listed_fps" ||
         fail "tools/root-bundle.list: lists a Certum root ($certum): the smoke test's untrusted site"
 done
 grep -q 'https://www\.certum\.pl/' "$root/tools/board/smoke.d/lua.py" ||
@@ -224,6 +271,15 @@ status=0
 status=0
 "$tool" -l "$tmp/good.list" -s "$store" extra >/dev/null 2>&1 || status=$?
 [[ $status -eq 2 ]] || fail "an extra argument: status $status (wanted 2)"
+status=0
+"$tool" -l "$tmp/good.list" -s "$store" -o "$tmp" >/dev/null 2>&1 || status=$?
+[[ $status -eq 2 && ! -e $tmp/roots.pem ]] || fail "a directory as the output: status $status (wanted 2)"
+# A step that fails (the output's directory is gone): status 1, said, no partial file left.
+status=0
+err=$("$tool" -l "$tmp/good.list" -s "$store" -o "$tmp/no-such-dir/out.pem" 2>&1 >/dev/null) || status=$?
+if [[ $status -ne 1 ]] || ! grep -q "can't write" <<<"$err" || compgen -G "$tmp/no-such-dir*" >/dev/null; then
+    fail "an output that can't be written: status $status (wanted 1)" "$err"
+fi
 
 # 9. The tool and a board agree (needs the checker).
 if [[ -z $checker ]]; then
@@ -258,8 +314,9 @@ else
     fi
 
     # Every kind the tool skips (case 3): a board would refuse each, were it in the file.
-    unusable=(leaf weak curve p224)
+    unusable=(leaf weak curve p224 nosign)
     [[ -e $store/old.pem ]] && unusable+=(old)
+    [[ -e $store/future.pem ]] && unusable+=(future)
     for f in "${unusable[@]}"; do
         status=0
         seen=$("$checker" "$store/$f.pem" 2>&1) || status=$?

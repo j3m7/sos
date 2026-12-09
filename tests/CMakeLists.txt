@@ -1110,6 +1110,8 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     if (BASH_EXE)
         add_test(NAME root_bundle COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/root-bundle-test.sh
             $<TARGET_FILE:root_bundle_check>)
+    else()
+        message(WARNING "bash not found: the root_bundle test is skipped")
     endif()
 
     # src/core/selftest.c: the crypto known-answer tests of the `crypto` and `crypto-ssh` health
@@ -1137,6 +1139,9 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     else()
         message(WARNING "tls_yield and tls_keyupdate tests skipped: they need OpenSSL's libssl")
     endif()
+else()
+    message(WARNING "wolfSSH, TLS certificate, selftest and root_bundle tests skipped: they need "
+                    "wolfSSL and wolfSSH (WOLFSSL_ROOT, WOLFSSH_ROOT)")
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
