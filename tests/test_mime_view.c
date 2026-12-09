@@ -83,7 +83,7 @@ void shell_write(shell_t *sh, const char *buf, size_t len) {
 }
 
 // The job runs here as shell_poll() would run it: step until false; `cancel_at` cancels at that
-// step. A `done` that starts another job (the pager) leaves sh->job set to it: then the step
+// step. A `done` that starts another job (the pager) leaves sh->job.fn set to it: then the step
 // returns true and the shell keeps it, which is checked.
 static int steps, cancel_at;
 // The files holds (tests/stub_sdcard_gen.c, #849): the message and the view file count while
@@ -94,13 +94,13 @@ static void no_holds_left(void) {
     CHECK_EQ(stub_holders, 0);
     CHECK_EQ(stub_bad_releases, 0);
 }
-static bool as_chain;           // run the job as a line's command: sh->job is chain_step
+static bool as_chain;           // run the job as a line's command: sh->job.fn is chain_step
 static bool other_job(shell_t *sh, void *arg, bool cancel) {
     (void)sh, (void)arg, (void)cancel;
     return false;
 }
-// A line with stages (shell_core.c's chain): sh->job is the chain's step, which steps the
-// command's; the command's job never is sh->job.
+// A line with stages (shell_core.c's chain): sh->job.fn is the chain's step, which steps the
+// command's; the command's job never is sh->job.fn.
 static shell_job_fn chain_cmd;
 static void *chain_cmd_arg;
 static bool chain_step(shell_t *sh, void *arg, bool cancel) {
@@ -124,10 +124,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         step = chain_step;
         arg = &chain_tag;
     }
-    sh->job = step;
-    sh->job_arg = arg;
+    sh->job.fn = step;
+    sh->job.arg = arg;
     steps = 0;
-    while (sh->job == step && sh->job_arg == arg) {
+    while (sh->job.fn == step && sh->job.arg == arg) {
         steps++;
         bool cancel = cancel_at && steps == cancel_at;
         bool more = step(sh, arg, cancel);
@@ -135,14 +135,14 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             most_holders = stub_holders;
         if (cancel) {
             CHECK(!more);
-            sh->job = NULL;
+            sh->job.fn = NULL;
             no_holds_left();
             return;
         }
         if (!more) {
             if (!as_chain)              // (a chain's test breaks the rule on purpose)
-                CHECK(sh->job == step); // a step that ends never leaves a new job behind
-            sh->job = NULL;
+                CHECK(sh->job.fn == step); // a step that ends never leaves a new job behind
+            sh->job.fn = NULL;
             no_holds_left();
             return;
         }
@@ -227,8 +227,8 @@ static void on_done(shell_t *s, mime_view_status_t st, const char *out_path, voi
     d->locked_then = locked;
     snprintf(d->path, sizeof(d->path), "%s", out_path);
     if (d->start_job && st == MIME_VIEW_DONE) {
-        s->job = other_job;
-        s->job_arg = NULL;
+        s->job.fn = other_job;
+        s->job.arg = NULL;
     }
 }
 
@@ -506,8 +506,8 @@ TEST(done_may_start_the_pager) {
     CHECK(mail_lock_take());
     CHECK(mime_view_render(&sh, "mail read", MSG, OUT, 0, on_done, &done));
     CHECK_EQ(done.st, MIME_VIEW_DONE);
-    CHECK(sh.job == other_job);         // kept: the render's last step said so
-    sh.job = NULL;
+    CHECK(sh.job.fn == other_job);         // kept: the render's last step said so
+    sh.job.fn = NULL;
     CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
 }
 
@@ -551,7 +551,7 @@ TEST(in_a_line_with_stages) {
         } else {
             CHECK_EQ(done.st, MIME_VIEW_FAILED);
         }
-        sh.job = NULL;
+        sh.job.fn = NULL;
         (void)cases;
     }
     as_chain = false;
@@ -566,7 +566,7 @@ TEST(last_in_a_chain) {
     static const char m[] = "Subject: s\r\n\r\nbody text\r\n";
     card();
     put_file(MSG, m, sizeof(m) - 1);
-    sh.chain = (struct chain *)&chain_tag;  // any non-NULL: a line of several commands
+    sh.job.chain = (struct chain *)&chain_tag;  // any non-NULL: a line of several commands
     as_chain = true;
     written_n = 0;
     pager_opened = 0;
@@ -584,8 +584,8 @@ TEST(last_in_a_chain) {
     CHECK_EQ(done.st, MIME_VIEW_DONE);
     CHECK(chain_cmd == NULL);               // ended: never stepped again
     CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
-    sh.job = NULL;
-    sh.chain = NULL;
+    sh.job.fn = NULL;
+    sh.job.chain = NULL;
     as_chain = false;
 }
 

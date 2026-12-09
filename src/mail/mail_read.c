@@ -476,7 +476,7 @@ void mail_read_cmd(shell_t *sh, const char *account, const char *number, const c
         return;
     }
     mail_lock_release();
-    if (shell_output_piped(sh) || sh->chain) {              // -r in a line with stages: the text
+    if (shell_output_piped(sh) || sh->job.chain) {  // -r in a line with stages: the text
         files_cat(sh, "mail read", path);
         return;
     }

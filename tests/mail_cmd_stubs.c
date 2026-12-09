@@ -129,8 +129,8 @@ void shell_hurry(shell_t *sh) {         // the main loop's sleep (#1079): counte
 }
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
-    sh->job = step;
-    sh->job_arg = arg;
+    sh->job.fn = step;
+    sh->job.arg = arg;
 }
 
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
@@ -189,16 +189,16 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
         scribble_the_stack();
         return true;
     }
-    if (sh->job) {
+    if (sh->job.fn) {
         reads_this_step = 0;
         written_this_step = 0;
         bool cancel = cancel_at && *steps >= cancel_at;
-        shell_job_fn job = sh->job;
-        void *arg = sh->job_arg;
+        shell_job_fn job = sh->job.fn;
+        void *arg = sh->job.arg;
         if (!job(sh, arg, cancel)) {
-            if (sh->job == job && sh->job_arg == arg) {
-                sh->job = NULL;
-                sh->job_arg = NULL;
+            if (sh->job.fn == job && sh->job.arg == arg) {
+                sh->job.fn = NULL;
+                sh->job.arg = NULL;
             }
         }
         (*steps)++;
@@ -239,7 +239,7 @@ static bool run(unsigned max_steps, unsigned cancel_at, int argc, const char *co
     while (steps < max_steps && step_once(&steps, cancel_at))
         ;
     W.steps = steps;
-    bool ended = !W.sh.job && !W.sh.answer;
+    bool ended = !W.sh.job.fn && !W.sh.answer;
     if (ended && stub_holders && sdcard_generation() == stub_hold_card) {
         printf("  %d hold(s) left after:", stub_holders);
         for (int i = 0; i < n; i++)
@@ -260,7 +260,7 @@ bool stub_continue(unsigned max_steps) {
     while (steps < max_steps && step_once(&steps, 0))
         ;
     W.steps += steps;
-    bool ended = !W.sh.job && !W.sh.answer;
+    bool ended = !W.sh.job.fn && !W.sh.answer;
     if (ended && stub_holders && sdcard_generation() == stub_hold_card) {
         printf("  %d hold(s) left after a continued command\n", stub_holders);
         stub_hold_leaks++;

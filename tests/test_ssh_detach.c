@@ -918,7 +918,7 @@ TEST(rebind_keeps_the_session) {
     shell_rebind(&sh, &detach_io, &fk[1]);
     CHECK(sh.io == &detach_io);
     CHECK(sh.ctx == &fk[1]);
-    CHECK(sh.job == job_step && sh.job_arg == &j);
+    CHECK(sh.job.fn == job_step && sh.job.arg == &j);
     CHECK(sh.answer == on_answer);
     CHECK(!strcmp(sh.ask_prompt, "Q? "));
     CHECK_EQ(sh.ahead_len, 3);

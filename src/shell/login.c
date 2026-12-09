@@ -323,7 +323,7 @@ void login_activity(void) {
 static bool holdable(const shell_t *console) {
     if (!hooks->hold || then_fn || (console->answer && console->secret))
         return false;
-    return console->job || console->answer;
+    return console->job.fn || console->answer;
 }
 
 // The console locks itself: hold what is running (or end it), throw away what was typed, ask.

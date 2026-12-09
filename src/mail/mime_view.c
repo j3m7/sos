@@ -395,7 +395,7 @@ static bool view_step(shell_t *sh, void *arg, bool cancel);
 
 // A line with stages: output piped on, or a chain of commands (`x | mail read a 1` too).
 static bool in_line(const shell_t *sh) {
-    return shell_output_piped(sh) || sh->chain != NULL;
+    return shell_output_piped(sh) || sh->job.chain != NULL;
 }
 
 // Opened: one more holder of the files layer, until the matching close below (#849).
@@ -442,13 +442,13 @@ static void finish(view_t *v, mime_view_status_t st, bool *replaced) {
     memcpy(out, v->out, sizeof(out));
     // Did `done` start a job? What runs this step now (view_step, or a line's chain_step) against
     // what runs after `done`: never (view_step, v), which a chain never has.
-    shell_job_fn job = sh->job;
-    void *job_arg = sh->job_arg;
+    shell_job_fn job = sh->job.fn;
+    void *job_arg = sh->job.arg;
     if (v->done)
         v->done(sh, st, out, v->arg);
     // In a line (a chain), the command's step must end when it says so, whatever `done` did.
     if (replaced)
-        *replaced = !in_line(sh) && (sh->job != job || sh->job_arg != job_arg);
+        *replaced = !in_line(sh) && (sh->job.fn != job || sh->job.arg != job_arg);
     heap_release(HEAP_MAIL, v);
 }
 

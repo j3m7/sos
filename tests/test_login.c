@@ -1412,7 +1412,7 @@ TEST(auto_lock_drops_a_pending_question) {
 TEST(ctrl_d_at_a_question_drops_it_before_the_lock) {
     open_console();
     answers = cancels = 0;
-    snprintf(sh.pipe.name, sizeof(sh.pipe.name), "ask secret-arg-on-the-line");
+    snprintf(sh.job.pipe.name, sizeof(sh.job.pipe.name), "ask secret-arg-on-the-line");
     shell_ask(&sh, "Continue? ", false, on_answer, NULL);
     type("\x04");
     run_ms(50);
@@ -1420,12 +1420,12 @@ TEST(ctrl_d_at_a_question_drops_it_before_the_lock) {
     CHECK(login_locked());
     CHECK_EQ(cancels, 1);
     CHECK_EQ(answers, 0);
-    CHECK(sh.pipe.name[0] == '\0');
+    CHECK(sh.job.pipe.name[0] == '\0');
     answer_and_wait("open sesame\r", 100);
     CHECK(!login_locked());
     CHECK_EQ(answers, 0);
     CHECK_EQ(cancels, 1);
-    CHECK(sh.pipe.name[0] == '\0');
+    CHECK(sh.job.pipe.name[0] == '\0');
 }
 
 // Nothing to lock with: no password set. And a locked console isn't locked again.

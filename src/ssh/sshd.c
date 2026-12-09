@@ -441,7 +441,7 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
         char msg[128];
         // A full-screen program's terminal goes back to its own screen first.
         int n = snprintf(msg, sizeof(msg), "%s\r\n[taken over by a new login from %s]\r\n",
-                         t->sh.key ? "\x1b[?1049l\x1b[?25h\x1b[?7h" : "", addr);
+                         t->sh.job.key ? "\x1b[?1049l\x1b[?25h\x1b[?7h" : "", addr);
         chat_unregister(&t->sh);
         slot_shell[k] = NULL;               // its session_id stays: no new shell starts there
         attach_request[k] = 0;
@@ -463,7 +463,7 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
     } else {
         t->slot = (int)i;
         shell_rebind(&t->sh, &session_io, ss);
-        if (t->sh.key) {                    // a full-screen program redraws for this terminal
+        if (t->sh.job.key) {                    // a full-screen program redraws for this terminal
             shell_raw_key(&t->sh, KEY_ATTACHED);
         } else {
             shell_printf(&t->sh, "took over session %u\n", k + 1);

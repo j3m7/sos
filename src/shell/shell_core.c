@@ -155,7 +155,7 @@ static size_t bg_room(const shell_t *sh, const shell_bg_t *e);
 // A line of more than one command (docs/design/binary-pipes.md §2): `fetch <url> - | tar x`.
 // The line is the shell's one job (chain_step()), which steps each command's own job in turn;
 // command k's output goes through the filters typed after it (seg[k]) into ring[k], which command
-// k + 1 reads with shell_read_in(). The last command's output goes through sh->pipe as any
+// k + 1 reads with shell_read_in(). The last command's output goes through sh->job.pipe as any
 // line's does.
 typedef struct {
     shell_job_fn step;          // its job, once it started one
@@ -184,25 +184,25 @@ static int chain_n(const chain_t *c) {
 
 // The command of a chain that runs now, or NULL (no chain, or the shell itself is writing).
 static chain_cmd_t *chain_cur(shell_t *sh) {
-    chain_t *c = sh->chain;
+    chain_t *c = sh->job.chain;
     return c && c->cur >= 0 ? &c->cmd[c->cur] : NULL;
 }
 
 // Does what the shell prints now go into a ring (it comes from a command before the last)?
 static bool to_ring(const shell_t *sh) {
-    const chain_t *c = sh->chain;
-    return c && c->cur >= 0 && c->cur < c->n - 1 && !sh->pipe.aside;
+    const chain_t *c = sh->job.chain;
+    return c && c->cur >= 0 && c->cur < c->n - 1 && !sh->job.pipe.aside;
 }
 
 // Is a line's output going through a pipeline now?
 static bool piped(const shell_t *sh) {
-    return sh->pipe.first || sh->pipe.sink == PIPE_SINK_PAGER;
+    return sh->job.pipe.first || sh->job.pipe.sink == PIPE_SINK_PAGER;
 }
 
 // The sink `more`: keep the output instead of sending it, up to SHELL_PIPE_MAX bytes. Once full
 // the producer has done its work: it is ended as head ends it.
 static void pipe_append(shell_t *sh, const char *buf, size_t len) {
-    pipeline_t *p = &sh->pipe;
+    pipeline_t *p = &sh->job.pipe;
     if (p->cut)
         return;
     // A full capture ends the producer, unless a file stage comes before the pager: then the
@@ -245,18 +245,18 @@ static void pipe_reset(pipeline_t *p) {
 
 // The line is cancelled (Ctrl-C, the session ended): the filters' held text and the capture go.
 static void pipe_drop(shell_t *sh) {
-    pipe_close(&sh->pipe);
-    heap_release(HEAP_EDIT, sh->pipe.buf);
-    pipe_reset(&sh->pipe);
+    pipe_close(&sh->job.pipe);
+    heap_release(HEAP_EDIT, sh->job.pipe.buf);
+    pipe_reset(&sh->job.pipe);
 }
 
 // The command turned out not to be one to pipe (it asks a question, or draws its own screen):
 // the filters are closed, what was captured so far goes to the screen, and the rest will too.
 static void pipe_release(shell_t *sh) {
-    pipe_close(&sh->pipe);
-    char *text = sh->pipe.buf;
-    size_t len = sh->pipe.len;
-    pipe_reset(&sh->pipe);
+    pipe_close(&sh->job.pipe);
+    char *text = sh->job.pipe.buf;
+    size_t len = sh->job.pipe.len;
+    pipe_reset(&sh->job.pipe);
     if (len)
         term_out(sh, text, len);
     heap_release(HEAP_EDIT, text);
@@ -266,7 +266,7 @@ static void pipe_release(shell_t *sh) {
 // the capture is returned, a HEAP_EDIT block that is the caller's (with the note of a cut
 // appended, unless it is empty); with the terminal sink, NULL.
 static char *pipe_complete(shell_t *sh, size_t *len) {
-    pipeline_t *p = &sh->pipe;
+    pipeline_t *p = &sh->job.pipe;
     pipe_end(p);
     char *text = p->buf;
     bool pager = p->sink == PIPE_SINK_PAGER;
@@ -292,27 +292,27 @@ static char *pipe_complete(shell_t *sh, size_t *len) {
 // The command is done: with `more` the capture goes to the pager (which owns the block from here
 // on).
 static void pipe_finish(shell_t *sh) {
-    bool pager = sh->pipe.sink == PIPE_SINK_PAGER;
+    bool pager = sh->job.pipe.sink == PIPE_SINK_PAGER;
     size_t len;
     char *text = pipe_complete(sh, &len);
     if (!pager)
         return;
     if (len == 0) {
         heap_release(HEAP_EDIT, text);
-        shell_eprintf(sh, "%s: no output\n", sh->pipe.name);
+        shell_eprintf(sh, "%s: no output\n", sh->job.pipe.name);
         return;
     }
-    shell_page(sh, sh->pipe.name, text, len);
+    shell_page(sh, sh->job.pipe.name, text, len);
 }
 
 // A stage closed the stream (head) or the capture is full: end the producing job now, silently
 // (no ^C), as if it had finished.
 static void end_job_quietly(shell_t *sh) {
-    shell_job_fn step = sh->job;
-    void *arg = sh->job_arg;
-    sh->job = NULL;
-    sh->job_arg = NULL;
-    sh->key = NULL;
+    shell_job_fn step = sh->job.fn;
+    void *arg = sh->job.arg;
+    sh->job.fn = NULL;
+    sh->job.arg = NULL;
+    sh->job.key = NULL;
     step(sh, arg, true);
 }
 
@@ -402,7 +402,7 @@ void shell_term_flush(shell_t *sh) {
 // (aside), and not the pager's own while it shows a producer that still runs (paging): only the
 // producer's steps (capturing) go to the capture then.
 static bool to_pipe(const shell_t *sh) {
-    const pipeline_t *p = &sh->pipe;
+    const pipeline_t *p = &sh->job.pipe;
     return (piped(sh) || p->sink == PIPE_SINK_CAPTURE) && !p->aside &&
            (!p->paging || p->capturing);
 }
@@ -412,12 +412,12 @@ static bool to_pipe(const shell_t *sh) {
 static void write_out(shell_t *sh, const char *buf, size_t len) {
     if (sh->cur && len)
         sh->cur->wrote = true;              // not waiting for room (bg_step())
-    if (sh->chain && sh->chain->muted && chain_cur(sh))
+    if (sh->job.chain && sh->job.chain->muted && chain_cur(sh))
         return;
     if (to_ring(sh))
-        pipe_write(&sh->chain->seg[sh->chain->cur], buf, len);
+        pipe_write(&sh->job.chain->seg[sh->job.chain->cur], buf, len);
     else if (to_pipe(sh))
-        pipe_write(&sh->pipe, buf, len);
+        pipe_write(&sh->job.pipe, buf, len);
     else
         term_out(sh, buf, len);
 }
@@ -426,7 +426,7 @@ static void write_out(shell_t *sh, const char *buf, size_t len) {
 // SHELL_PIPE_MAX) ends the command as failed (binary-pipes.md §2), and the reader sees
 // PIPE_IN_FAILED.
 static void ring_out(shell_t *sh, const char *buf, size_t len) {
-    chain_t *c = sh->chain;
+    chain_t *c = sh->job.chain;
     if (!c || c->cur < 0 || c->cur >= c->n - 1)
         return;
     pipe_ring_t *r = &c->ring[c->cur];
@@ -445,8 +445,8 @@ void shell_write(shell_t *sh, const char *buf, size_t len) {
 }
 
 void shell_term_ctl(shell_t *sh, const char *seq) {
-    if (to_ring(sh) || to_pipe(sh) || (sh->chain && sh->chain->muted && chain_cur(sh)) ||
-        bg_holds(sh) || sh->route)  // a background job, a script's line: no terminal to control
+    if (to_ring(sh) || to_pipe(sh) || (sh->job.chain && sh->job.chain->muted && chain_cur(sh)) ||
+        bg_holds(sh) || sh->job.route)  // a background job, a script's line: no terminal to control
         return;
     shell_term_flush(sh);
     term_send(sh, seq, strlen(seq));
@@ -489,13 +489,13 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
 void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
     if (sh->cur && len)
         sh->cur->wrote = true;
-    if (sh->chain && sh->chain->muted && chain_cur(sh))
+    if (sh->job.chain && sh->job.chain->muted && chain_cur(sh))
         return;
     if (routed(sh)) {                       // a script's line: a message of the script's
         route_out(sh, buf, len, true);
         return;
     }
-    pipeline_t *p = &sh->pipe;
+    pipeline_t *p = &sh->job.pipe;
     if (p->sink == PIPE_SINK_PAGER && p->buf && (!p->paging || p->capturing))
         pipe_append(sh, buf, len);          // under `| more`: part of what the pager shows
     else if (p->sink == PIPE_SINK_CAPTURE && p->buf && p->capturing)
@@ -640,8 +640,8 @@ static void wipe(void *p, size_t n) {
 
 void shell_clear_history(shell_t *sh) {
     // The last line's copy for the pager's row and the messages: kept while its command runs.
-    if (!sh->job && !sh->answer && !sh->chain)
-        wipe(sh->pipe.name, sizeof(sh->pipe.name));
+    if (!sh->job.fn && !sh->answer && !sh->job.chain)
+        wipe(sh->job.pipe.name, sizeof(sh->job.pipe.name));
     lineedit_wipe_kill(&sh->le);        // the kill buffer goes with the history
     wipe(&sh->search, sizeof(sh->search));  // and a search in it: query, last query, the lot
     sh->search.entry = -1;
@@ -704,8 +704,8 @@ static bool answer_question(shell_t *sh, char *answer) {
 
 // While a script's line runs: the context of the job typed at the prompt (the outermost script,
 // or the pager stepping it), parked under the lines; NULL when no script's line runs.
-static const shell_ctx_t *outermost(const shell_t *sh) {
-    const shell_sub_t *s = sh->route;
+static const shell_job_t *outermost(const shell_t *sh) {
+    const shell_sub_t *s = sh->job.route;
     if (!s)
         return NULL;
     while (s->outer.route)
@@ -716,8 +716,8 @@ static const shell_ctx_t *outermost(const shell_t *sh) {
 // The foreground job while a background one is stepped (its context set aside), or while a
 // script's line runs (the script's), else the job.
 static shell_job_fn fg_job(const shell_t *sh) {
-    const shell_ctx_t *o = outermost(sh);
-    return sh->fg ? sh->fg->job : o ? o->job : sh->job;
+    const shell_job_t *o = outermost(sh);
+    return sh->fg ? sh->fg->fn : o ? o->fn : sh->job.fn;
 }
 
 void shell_hide_input(shell_t *sh) {
@@ -725,9 +725,9 @@ void shell_hide_input(shell_t *sh) {
         return;
     if (sh->cur) {                              // during a background step: a message from
         sh->msg_aside = true;                   // outside goes to the terminal, not the job's
-        sh->pipe.aside = true;                  // ring, and past its filters
+        sh->job.pipe.aside = true;                  // ring, and past its filters
     } else {                                    // what follows isn't the command's: no
-        sh->pipe.aside = piped(sh) || sh->route;    // filters, nor the script's output
+        sh->job.pipe.aside = piped(sh) || sh->job.route;    // filters, nor the script's output
     }
     if (fg_job(sh)) {                           // job output on screen: don't erase it
         if (!sh->at_line_start)
@@ -750,7 +750,7 @@ void shell_show_input(shell_t *sh) {
         shell_term_flush(sh);
         edit_draw(sh, raw_emit);                // the line, the cursor where it was
     }
-    sh->pipe.aside = false;                     // the command's output is filtered again
+    sh->job.pipe.aside = false;                     // the command's output is filtered again
     sh->msg_aside = false;
 }
 
@@ -774,7 +774,7 @@ bool shell_jobs_warn(shell_t *sh, const char *who, const char *rest) {
 // session. A dropped connection detaches instead (ssh-detach.md). The console's logout locks it
 // and ends nothing: its jobs go on behind the lock (§3.7).
 void shell_logout(shell_t *sh) {
-    if (sh->chain || to_pipe(sh)) {    // the screen is the line's: refused before anything ends
+    if (sh->job.chain || to_pipe(sh)) {    // the screen is the line's: refused before anything ends
         shell_eprintf(sh, "logout: not in a pipeline\n");
         shell_job_failed(sh);
         return;
@@ -929,9 +929,9 @@ static void history_key(shell_t *sh, int key) {
 // Should the pager take over a `| more` line now? Its producer is a job (not a full-screen
 // program, nothing asked) that still runs, and it has given the first output.
 static bool page_now(const shell_t *sh) {
-    const pipeline_t *p = &sh->pipe;
+    const pipeline_t *p = &sh->job.pipe;
     return p->pending && p->sink == PIPE_SINK_PAGER && !p->paging && !p->page_later &&
-           !p->done && p->len > 0 && sh->job && !sh->key && !sh->answer;
+           !p->done && p->len > 0 && sh->job.fn && !sh->job.key && !sh->answer;
 }
 
 // Hand the screen to the pager, which steps the producer itself from now on (shell_pipe_feed):
@@ -939,11 +939,11 @@ static bool page_now(const shell_t *sh) {
 // meanwhile was meant for the shell, not keys for the pager: it goes. If the pager can't start,
 // the line is paged when the producer ends, as before.
 static void page_early(shell_t *sh) {
-    pipeline_t *p = &sh->pipe;
-    p->prod = sh->job;
-    p->prod_arg = sh->job_arg;
-    sh->job = NULL;
-    sh->job_arg = NULL;
+    pipeline_t *p = &sh->job.pipe;
+    p->prod = sh->job.fn;
+    p->prod_arg = sh->job.arg;
+    sh->job.fn = NULL;
+    sh->job.arg = NULL;
     p->paging = true;                       // from here the pager's output reaches the screen
     wipe(sh->ahead, sh->ahead_len);
     sh->ahead_len = 0;
@@ -951,8 +951,8 @@ static void page_early(shell_t *sh) {
     if (shell_page_growing(sh, p->name, p->buf, p->len))
         return;
     p->paging = false;                      // it said why; the producer runs on, captured
-    sh->job = p->prod;
-    sh->job_arg = p->prod_arg;
+    sh->job.fn = p->prod;
+    sh->job.arg = p->prod_arg;
     p->prod = NULL;
     p->prod_arg = NULL;
     p->page_later = true;
@@ -963,7 +963,7 @@ static void page_early(shell_t *sh) {
 // session's end re-enters the step through the pager's cancel, and a new job would replace the
 // pager's with the terminal left in the alternate screen. No producer does either today.
 shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *len) {
-    pipeline_t *p = &sh->pipe;
+    pipeline_t *p = &sh->job.pipe;
     *text = NULL;
     *len = 0;
     if (!p->paging || !p->prod)             // can't happen: no producer under a pager
@@ -1018,8 +1018,8 @@ shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *
 // screen, and a producer that still runs is the shell's job again (the question is asked when it
 // ends, as for any job that asks).
 static void pipe_resume(shell_t *sh) {
-    shell_job_fn prod = sh->pipe.prod;
-    void *arg = sh->pipe.prod_arg;
+    shell_job_fn prod = sh->job.pipe.prod;
+    void *arg = sh->job.pipe.prod_arg;
     pipe_release(sh);
     if (prod)
         shell_run_job(sh, prod, arg);
@@ -1030,7 +1030,7 @@ static void pipe_resume(shell_t *sh) {
 // The capture sink: a fixed block; once full the command has given a screen's worth and is ended
 // as head ends it (unless a file stage before it takes the stream on).
 static void capture_append(shell_t *sh, const char *buf, size_t len) {
-    pipeline_t *p = &sh->pipe;
+    pipeline_t *p = &sh->job.pipe;
     if (p->cut)
         return;
     if (len > p->cap - p->len) {
@@ -1077,33 +1077,33 @@ const char *shell_capture_refused(shell_t *sh, const words_t *w) {
 // it holds (as for a script's line, sub_settle(); #731). The shell's job is set aside meanwhile:
 // a job the callback starts is ended, never put in its place.
 static void unask_aside(shell_t *sh) {
-    shell_job_fn job = sh->job;
-    void *arg = sh->job_arg;
-    shell_key_fn key = sh->key;
-    sh->job = NULL;
-    sh->job_arg = NULL;
-    sh->key = NULL;
+    shell_job_fn job = sh->job.fn;
+    void *arg = sh->job.arg;
+    shell_key_fn key = sh->job.key;
+    sh->job.fn = NULL;
+    sh->job.arg = NULL;
+    sh->job.key = NULL;
     for (int i = 0; i < 4 && sh->answer; i++)
         answer_question(sh, NULL);
     shell_cancel_question(sh);
-    if (sh->job) {
-        shell_job_fn step = sh->job;
-        sh->job = NULL;
-        sh->key = NULL;
-        step(sh, sh->job_arg, true);
+    if (sh->job.fn) {
+        shell_job_fn step = sh->job.fn;
+        sh->job.fn = NULL;
+        sh->job.key = NULL;
+        step(sh, sh->job.arg, true);
     }
-    sh->job = job;
-    sh->job_arg = arg;
-    sh->key = key;
+    sh->job.fn = job;
+    sh->job.arg = arg;
+    sh->job.key = key;
 }
 
 // The captured line asked a question: unask_aside(), with what the callback says going to the
 // capture, dropped after.
 static void capture_unask(shell_t *sh) {
-    bool capturing = sh->pipe.capturing;
-    sh->pipe.capturing = true;
+    bool capturing = sh->job.pipe.capturing;
+    sh->job.pipe.capturing = true;
     unask_aside(sh);
-    sh->pipe.capturing = capturing;
+    sh->job.pipe.capturing = capturing;
 }
 
 void shell_words_alias(words_t *w) {
@@ -1118,8 +1118,8 @@ void shell_words_alias(words_t *w) {
 }
 
 const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
-    pipeline_t *p = &sh->pipe;
-    if (p->first || p->sink != PIPE_SINK_TERMINAL || p->buf || sh->chain)
+    pipeline_t *p = &sh->job.pipe;
+    if (p->first || p->sink != PIPE_SINK_TERMINAL || p->buf || sh->job.chain)
         return "the shell's line is busy";
     bool amp = shell_line_amp(line);        // from the text: a quoted '&' is a word
     words_t w;
@@ -1172,23 +1172,23 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     p->out = capture_append;
     p->sh = sh;
     p->paging = p->capturing = true;        // the caller draws; only the command is captured
-    shell_job_fn job = sh->job;             // the caller's job, put back below
-    void *arg = sh->job_arg;
-    shell_key_fn key = sh->key;
-    sh->job = NULL;
-    sh->job_arg = NULL;
-    sh->key = NULL;
+    shell_job_fn job = sh->job.fn;             // the caller's job, put back below
+    void *arg = sh->job.arg;
+    shell_key_fn key = sh->job.key;
+    sh->job.fn = NULL;
+    sh->job.arg = NULL;
+    sh->job.key = NULL;
     const words_t *outer = sh->words;
     sh->words = &w;
     if (!shell_execute(sh, argc, w.v))
         shell_printf(sh, "%s: unknown command (try 'help')\n", w.v[0]);
     sh->words = outer;
-    shell_job_fn inner = sh->job;
-    void *inner_arg = sh->job_arg;
-    bool raw = sh->key != NULL;
-    sh->job = job;
-    sh->job_arg = arg;
-    sh->key = key;
+    shell_job_fn inner = sh->job.fn;
+    void *inner_arg = sh->job.arg;
+    bool raw = sh->job.key != NULL;
+    sh->job.fn = job;
+    sh->job.arg = arg;
+    sh->job.key = key;
     why = NULL;
     if (raw || sh->answer) {                // not a thing to watch: ended, nothing kept
         why = raw ? "it takes the whole screen" : "it asks a question";
@@ -1209,7 +1209,7 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
 
 shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t *len,
                                    bool *failed, const char **why) {
-    pipeline_t *p = &sh->pipe;
+    pipeline_t *p = &sh->job.pipe;
     *text = NULL;
     *len = 0;
     *failed = false;
@@ -1255,10 +1255,10 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
     return SHELL_CAPTURE_DONE;
 }
 
-// The line's stages from w->v[from] (the last command's filters and sink) as sh->pipe. False
+// The line's stages from w->v[from] (the last command's filters and sink) as sh->job.pipe. False
 // after saying why (nothing allocated).
 static bool line_pipe_open(shell_t *sh, words_t *w, int from) {
-    pipeline_t *p = &sh->pipe;
+    pipeline_t *p = &sh->job.pipe;
     if (!pipe_open(sh, p, w, from))
         return false;
     p->out = term_out;
@@ -1280,20 +1280,20 @@ static bool sub_asked(const shell_t *sh);
 
 // The line's command (or chain) has started: with stages, the line ends when its job does.
 static void line_started(shell_t *sh) {
-    pipeline_t *p = &sh->pipe;
+    pipeline_t *p = &sh->job.pipe;
     if (!piped(sh))                         // nothing to pipe through (the pager was out of
         return;                             // memory), or the command ended the session
     if (sub_asked(sh))                      // it asks a question: not a thing to pipe (its
         pipe_release(sh);                   // own: in a background step, sh->answer is the
                                             // foreground's, never this line's)
-    else if (sh->job && sh->key)            // a full-screen program: its own screen; what it
+    else if (sh->job.fn && sh->job.key)            // a full-screen program: its own screen; what it
         pipe_release(sh);                   // printed before (a warning) shows under it
-    else if (sh->job && !p->done) {         // a job: the line ends when it does, and with
+    else if (sh->job.fn && !p->done) {         // a job: the line ends when it does, and with
         p->pending = true;                  // `more` the pager starts on its first output
         if (page_now(sh))
             page_early(sh);
     } else {
-        if (sh->job)                        // it has given all that is wanted (head)
+        if (sh->job.fn)                        // it has given all that is wanted (head)
             end_job_quietly(sh);
         pipe_finish(sh);
     }
@@ -1302,7 +1302,7 @@ static void line_started(shell_t *sh) {
 // --- a line of several commands (binary-pipes.md §2, §6) ------------------------------------
 
 static void chain_free(shell_t *sh) {
-    chain_t *c = sh->chain;
+    chain_t *c = sh->job.chain;
     if (!c)
         return;
     for (int k = 0; k < chain_n(c) - 1; k++) {
@@ -1310,7 +1310,7 @@ static void chain_free(shell_t *sh) {
         pipe_ring_free(&c->ring[k]);
     }
     heap_release(HEAP_EDIT, c);
-    sh->chain = NULL;
+    sh->job.chain = NULL;
 }
 
 // Command k's output has ended (it finished, failed or was stopped): its filters end (or close,
@@ -1373,7 +1373,7 @@ static void cmd_ended(shell_t *sh, chain_t *c, int k) {
 static bool chain_step(shell_t *sh, void *arg, bool cancel) {
     chain_t *c = arg;
     if (cancel) {
-        bool quiet = sh->pipe.done;         // head or a full capture ends it: no word from them
+        bool quiet = sh->job.pipe.done;         // head or a full capture ends it: no word from them
         for (int k = 0; k < chain_n(c); k++) {
             if (quiet) {
                 stop_quietly(sh, c, k, true);
@@ -1413,7 +1413,7 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
     if (any)
         return true;
     if (c->failed)
-        sh->pipe.failed = true;             // the last stage's file says it is incomplete
+        sh->job.pipe.failed = true;             // the last stage's file says it is incomplete
     chain_free(sh);
     return false;
 }
@@ -1471,15 +1471,15 @@ static bool run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
         ok = line_pipe_open(sh, w, last);
     // head (or the pager's q, or its full capture) at the end drains into a file earlier in the
     // line: only when the line has stages of its own at the end, a filter or `more`.
-    bool stages = sh->pipe.first || sh->pipe.sink == PIPE_SINK_PAGER;
+    bool stages = sh->job.pipe.first || sh->job.pipe.sink == PIPE_SINK_PAGER;
     for (int k = 0; ok && stages && k < n - 1; k++)
-        sh->pipe.file_before |= pipe_writes_file(&c->seg[k]);
+        sh->job.pipe.file_before |= pipe_writes_file(&c->seg[k]);
     if (!ok) {
-        sh->chain = c;
+        sh->job.chain = c;
         chain_free(sh);
         return false;
     }
-    sh->chain = c;
+    sh->job.chain = c;
     for (int k = n - 1; k >= 0 && ok; k--) {
         c->cur = k;
         c->starting = true;
@@ -1496,14 +1496,14 @@ static bool run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
             shell_eprintf(sh, "%s: not in a pipeline\n", m->name);
             // What the callback says goes to the terminal: the line's stages are open already,
             // and its `> file` must stay as it was, the line having done nothing (#878).
-            bool aside = sh->pipe.aside;
-            sh->pipe.aside = true;
+            bool aside = sh->job.pipe.aside;
+            sh->job.pipe.aside = true;
             if (sh->cur)
                 bg_unask(sh, sh->cur);
             else if (sh->answer)
                 unask_aside(sh);            // told, then all of it dropped: a secret question
                                             // turns echo off (#537)
-            sh->pipe.aside = aside;
+            sh->job.pipe.aside = aside;
             ok = false;
         } else if (!m->running && (k > 0 || m->failed)) {
             ok = false;                     // it refused (it said why): the readers are stopped
@@ -1542,13 +1542,13 @@ static void time_line(shell_t *sh, uint64_t us, const char *how) {
 // The foreground's timed line has ended when the prompt comes back with nothing of it left:
 // no job, question or chain (a stopped or backgrounded line took `timed` along: ctx_take()).
 static void time_done(shell_t *sh) {
-    if (!sh->timed || sh->job || sh->answer || sh->chain || sh->cur)
+    if (!sh->job.timed || sh->job.fn || sh->answer || sh->job.chain || sh->cur)
         return;
-    sh->timed = false;
-    time_line(sh, shell_now_us() - sh->time_from_us,
-              sh->time_cancel ? " (stopped by Ctrl-C)"
-              : sh->job_failed || sh->pipe.failed ? " (failed)" : "");
-    sh->time_cancel = false;
+    sh->job.timed = false;
+    time_line(sh, shell_now_us() - sh->job.time_from_us,
+              sh->job.time_cancel ? " (stopped by Ctrl-C)"
+              : sh->job.failed || sh->job.pipe.failed ? " (failed)" : "");
+    sh->job.time_cancel = false;
 }
 
 // `time` typed as the line's first word, unquoted, and a SHELL_PREFIX command: dropped from the
@@ -1585,9 +1585,9 @@ static void run_line(shell_t *sh, char *cmd) {
     if (!*cmd)
         return;
     sh->lines++;                            // for logout's "again, in a row"
-    sh->timed = sh->time_cancel = false;    // `time` sets it below (#1001)
-    sh->job_failed = false;                 // the line's own, from here (a job it starts and
-    sh->pipe.failed = false;                // Ctrl-Z sends to the background takes them along;
+    sh->job.timed = sh->job.time_cancel = false;    // `time` sets it below (#1001)
+    sh->job.failed = false;                 // the line's own, from here (a job it starts and
+    sh->job.pipe.failed = false;                // Ctrl-Z sends to the background takes them along;
                                             // a line without stages leaves pipe.failed set)
     // The console takes no command while it's locked (shell/login.h). The gate sees the line
     // as typed, before it is split: a locked console gets its refusal (or runs a rescue
@@ -1597,7 +1597,7 @@ static void run_line(shell_t *sh, char *cmd) {
         return;
     }
     history_add(sh, cmd);
-    pipeline_t *p = &sh->pipe;
+    pipeline_t *p = &sh->job.pipe;
     snprintf(p->name, sizeof(p->name), "%.*s", (int)sizeof(p->name) - 1, cmd);  // cut to fit
     FSOPS_LINE(cmd);                        // the removal trace's context (test builds)
     // `<line> &` (jobs.md §3.4): `&` is the line's last word, unquoted. Its own word: the line
@@ -1647,13 +1647,13 @@ static void run_line(shell_t *sh, char *cmd) {
     if (background) {
         run_background(sh, &w, argc, line, timed);
     } else {
-        sh->owner = 0;                      // a new line: a new owner (shell_job_owner())
-        sh->timed = timed;
-        sh->time_cancel = false;
-        sh->time_from_us = shell_now_us();
+        sh->job.owner = 0;                      // a new line: a new owner (shell_job_owner())
+        sh->job.timed = timed;
+        sh->job.time_cancel = false;
+        sh->job.time_from_us = shell_now_us();
         if (!run_words(sh, &w, argc))       // nothing ran (an unknown command): nothing timed
-            sh->timed = false;
-        if (!sh->job && !sh->chain)         // nothing runs on: its words are done with
+            sh->job.timed = false;
+        if (!sh->job.fn && !sh->job.chain)         // nothing runs on: its words are done with
             glob_release(&sh->glob_line);
     }
 }
@@ -1750,9 +1750,9 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->ask_eof = false;
     sh->ask_complete = NULL;
     sh->ask_hist = NULL;
-    sh->job = NULL;             // a job of an earlier session was cancelled by shell_end()
-    sh->job_arg = NULL;
-    sh->key = NULL;
+    sh->job.fn = NULL;             // a job of an earlier session was cancelled by shell_end()
+    sh->job.arg = NULL;
+    sh->job.key = NULL;
     pipe_drop(sh);
     sh->ahead_len = 0;
     sh->ahead_lost = false;
@@ -1777,8 +1777,8 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
 }
 
 void shell_raw_key(shell_t *sh, int key) {
-    if (sh->job && sh->key)
-        sh->key(sh, key, sh->job_arg);
+    if (sh->job.fn && sh->job.key)
+        sh->job.key(sh, key, sh->job.arg);
 }
 
 void shell_attached(shell_t *sh) {
@@ -1824,7 +1824,7 @@ bool shell_hurry_take(void) {
 }
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
-    chain_t *c = sh->chain;
+    chain_t *c = sh->job.chain;
     if (c && c->starting && c->cur >= 0) {  // a command of a chain starts: its job is the line's
         chain_cmd_t *m = &c->cmd[c->cur];
         m->step = step;
@@ -1832,18 +1832,18 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         m->running = true;
         return;
     }
-    sh->job = step;
-    sh->job_arg = arg;
-    sh->key = NULL;
+    sh->job.fn = step;
+    sh->job.arg = arg;
+    sh->job.key = NULL;
 }
 
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     shell_run_job(sh, step, arg);
-    chain_t *c = sh->chain;
+    chain_t *c = sh->job.chain;
     if (c && c->starting && c->cur >= 0)
         c->cmd[c->cur].raw = true;          // refused once it has started (run_chain())
     else
-        sh->key = key;
+        sh->job.key = key;
 }
 
 // Asked from outside a job (the log's hold, chat, the login): about the foreground, also while
@@ -1853,41 +1853,41 @@ bool shell_job_running(const shell_t *sh) {
 }
 
 bool shell_raw_mode(const shell_t *sh) {
-    const shell_ctx_t *o = sh->fg ? sh->fg : outermost(sh);
-    return o ? o->job != NULL && o->key != NULL : sh->job != NULL && sh->key != NULL;
+    const shell_job_t *o = sh->fg ? sh->fg : outermost(sh);
+    return o ? o->fn != NULL && o->key != NULL : sh->job.fn != NULL && sh->job.key != NULL;
 }
 
 bool shell_output_piped(const shell_t *sh) {
-    return to_ring(sh) || to_pipe(sh) || sh->route;     // a script's line: no screen of its own
+    return to_ring(sh) || to_pipe(sh) || sh->job.route;     // a script's line: no screen of its own
 }
 
 int shell_read_in(shell_t *sh, void *buf, size_t len) {
-    chain_t *c = sh->chain;
+    chain_t *c = sh->job.chain;
     if (!c || c->cur <= 0)
         return SHELL_IN_END;
     return pipe_ring_get(&c->ring[c->cur - 1], buf, len);
 }
 
 bool shell_input_piped(const shell_t *sh) {
-    const chain_t *c = sh->chain;
+    const chain_t *c = sh->job.chain;
     return c && c->cur > 0;
 }
 
 void shell_job_failed(shell_t *sh) {
-    sh->job_failed = true;
-    chain_t *c = sh->chain;
+    sh->job.failed = true;
+    chain_t *c = sh->job.chain;
     chain_cmd_t *m = chain_cur(sh);
     if (m) {
         m->failed = true;
         c->failed = true;
     }
     if (!m || c->cur == c->n - 1)
-        sh->pipe.failed = true;
+        sh->job.pipe.failed = true;
 }
 
 bool shell_screen_held(const shell_t *sh) {
-    const shell_ctx_t *o = sh->fg ? sh->fg : outermost(sh);
-    const pipeline_t *p = o ? &o->pipe : &sh->pipe;
+    const shell_job_t *o = sh->fg ? sh->fg : outermost(sh);
+    const pipeline_t *p = o ? &o->pipe : &sh->job.pipe;
     return shell_raw_mode(sh) || p->sink == PIPE_SINK_PAGER;
 }
 
@@ -1917,19 +1917,20 @@ static int route_space(shell_t *sh);
 
 int shell_write_space(shell_t *sh) {
     if (to_ring(sh)) {                      // into the next command: the ring's room
-        chain_t *c = sh->chain;
+        chain_t *c = sh->job.chain;
         return c->seg[c->cur].done ? PIPE_RING : (int)pipe_ring_room(&c->ring[c->cur]);
     }
     // A capture waits for no channel; the pager over a running producer writes to the channel
     // between the producer's steps, and waits for it.
-    if ((sh->pipe.sink == PIPE_SINK_PAGER || sh->pipe.sink == PIPE_SINK_CAPTURE) && to_pipe(sh))
+    pipe_sink_t sink = sh->job.pipe.sink;
+    if ((sink == PIPE_SINK_PAGER || sink == PIPE_SINK_CAPTURE) && to_pipe(sh))
         return 1024;
     // A script's line, unless into a file of its own: the room where the script's output goes.
-    if (sh->route && !(sh->pipe.to_file && to_pipe(sh)))
+    if (sh->job.route && !(sh->job.pipe.to_file && to_pipe(sh)))
         return route_space(sh);
     // A background job's terminal output: its ring's room, with what the ring may still grow
     // (jobs.md §3.2); 0 pauses the job. A `> path` line is sized as in the foreground.
-    if (bg_holds(sh) && !(sh->pipe.to_file && to_pipe(sh))) {
+    if (bg_holds(sh) && !(sh->job.pipe.to_file && to_pipe(sh))) {
         size_t room = bg_room(sh, sh->cur);
         if (!room)
             sh->cur->paused = true;     // until it writes after all (bg_put())
@@ -1940,7 +1941,7 @@ int shell_write_space(shell_t *sh) {
     if (!sh->io->write_space)
         return 1024;
     // `> path`: the output goes to the card, not the channel, so a slow client doesn't slow it.
-    if (sh->pipe.to_file && to_pipe(sh))
+    if (sh->job.pipe.to_file && to_pipe(sh))
         return SHELL_FILE_SPACE;
     int n = sh->io->write_space(sh->ctx);
     return n > 0 ? n : 0;
@@ -1948,11 +1949,12 @@ int shell_write_space(shell_t *sh) {
 
 bool shell_output_held(shell_t *sh) {
     // shell_write_space()'s branches before its ring's, which go elsewhere.
-    if (to_ring(sh) || sh->route)
+    if (to_ring(sh) || sh->job.route)
         return false;
-    if ((sh->pipe.sink == PIPE_SINK_PAGER || sh->pipe.sink == PIPE_SINK_CAPTURE) && to_pipe(sh))
+    pipe_sink_t sink = sh->job.pipe.sink;
+    if ((sink == PIPE_SINK_PAGER || sink == PIPE_SINK_CAPTURE) && to_pipe(sh))
         return false;
-    return bg_holds(sh) && !(sh->pipe.to_file && to_pipe(sh));
+    return bg_holds(sh) && !(sh->job.pipe.to_file && to_pipe(sh));
 }
 
 static void bg_end_all(shell_t *sh);
@@ -1971,18 +1973,18 @@ static void end_session(shell_t *sh, const char *why, bool all) {
     // starts is cancelled with the rest.
     for (int i = 0; i < 4 && answer_question(sh, NULL); i++)
         ;
-    if (sh->job) {
-        shell_job_fn step = sh->job;
-        sh->job = NULL;
-        sh->key = NULL;
-        step(sh, sh->job_arg, true);
+    if (sh->job.fn) {
+        shell_job_fn step = sh->job.fn;
+        sh->job.fn = NULL;
+        sh->job.key = NULL;
+        step(sh, sh->job.arg, true);
     }
     pipe_drop(sh);
     if (all)
         bg_end_all(sh);
     sh->ending = false;
     sh->end_why = NULL;
-    sh->timed = sh->time_cancel = false;    // a timed line the session ended: nothing to say
+    sh->job.timed = sh->job.time_cancel = false;  // a timed line the session ended: nothing to say
     sh->answer = NULL;
     sh->secret = false;
     sh->ask_eof = false;
@@ -2105,53 +2107,30 @@ static void bg_free(shell_bg_t *e) {
     holdbuf_init(&e->held, NULL, 0);
 }
 
-// shell_t's running context into `c`, leaving shell_t's idle; and back.
-static void ctx_take(shell_t *sh, shell_ctx_t *c) {
-    c->job = sh->job;
-    c->job_arg = sh->job_arg;
-    c->key = sh->key;
-    c->chain = sh->chain;
-    c->failed = sh->job_failed;
-    c->timed = sh->timed;
-    c->time_from_us = sh->time_from_us;
-    c->route = sh->route;
-    c->owner = sh->owner;
-    pipe_move(&c->pipe, &sh->pipe);
-    sh->job = NULL;
-    sh->job_arg = NULL;
-    sh->key = NULL;
-    sh->chain = NULL;
-    sh->job_failed = false;
-    sh->timed = sh->time_cancel = false;
-    sh->route = NULL;
-    sh->owner = 0;
-    sh->pipe.first = NULL;              // the stages are c's now
-    pipe_reset(&sh->pipe);
+// shell_t's running context into `c`, leaving shell_t's idle; and back. The pipeline's stages
+// point back at the pipeline they are in: pipe_move() turns them.
+static void ctx_take(shell_t *sh, shell_job_t *c) {
+    *c = sh->job;
+    pipe_move(&c->pipe, &sh->job.pipe);
+    sh->job = (shell_job_t){0};
+    pipe_reset(&sh->job.pipe);
 }
 
-static void ctx_give(shell_t *sh, const shell_ctx_t *c) {
-    sh->job = c->job;
-    sh->job_arg = c->job_arg;
-    sh->key = c->key;
-    sh->chain = c->chain;
-    sh->job_failed = c->failed;
-    sh->timed = c->timed;
-    sh->time_from_us = c->time_from_us;
-    sh->time_cancel = false;
-    sh->route = c->route;
-    sh->owner = c->owner;
-    pipe_move(&sh->pipe, &c->pipe);
+static void ctx_give(shell_t *sh, const shell_job_t *c) {
+    sh->job = *c;
+    sh->job.time_cancel = false;        // the foreground's only, never carried
+    pipe_move(&sh->job.pipe, &c->pipe);
 }
 
-static void bg_enter(shell_t *sh, shell_bg_t *e, shell_ctx_t *fg) {
+static void bg_enter(shell_t *sh, shell_bg_t *e, shell_job_t *fg) {
     ctx_take(sh, fg);
-    ctx_give(sh, &e->ctx);
+    ctx_give(sh, &e->job);
     sh->fg = fg;
     sh->cur = e;
 }
 
 static void bg_leave(shell_t *sh, shell_bg_t *e) {
-    ctx_take(sh, &e->ctx);
+    ctx_take(sh, &e->job);
     ctx_give(sh, sh->fg);
     sh->fg = NULL;
     sh->cur = NULL;
@@ -2169,12 +2148,12 @@ static uint32_t touch_count;             // shell_bg_t.touched
 static uint32_t owner_count;
 
 const void *shell_job_owner(shell_t *sh) {
-    if (!sh->owner) {                       // the line's first command that asks: given now
+    if (!sh->job.owner) {                       // the line's first command that asks: given now
         if (!++owner_count)
             ++owner_count;
-        sh->owner = owner_count;
+        sh->job.owner = owner_count;
     }
-    return (const void *)(uintptr_t)sh->owner;
+    return (const void *)(uintptr_t)sh->job.owner;
 }
 
 void shell_bigjob_busy(shell_t *sh, const char *prefix, const char *other) {
@@ -2189,8 +2168,8 @@ void shell_bigjob_busy(shell_t *sh, const char *prefix, const char *other) {
     for (int i = 0; holder && i < SHELL_BG_MAX; i++) {
         const shell_bg_t *b = &sh->bg[i];
         // The entry being stepped has its context in shell_t: it is the one asking.
-        if (b != sh->cur && b->state != SHELL_BG_FREE && b->ctx.owner &&
-            holder == (const void *)(uintptr_t)b->ctx.owner) {
+        if (b != sh->cur && b->state != SHELL_BG_FREE && b->job.owner &&
+            holder == (const void *)(uintptr_t)b->job.owner) {
             shell_eprintf(sh, "%sbusy: %s is running in job %u\n", prefix, other, b->id);
             return;
         }
@@ -2199,36 +2178,36 @@ void shell_bigjob_busy(shell_t *sh, const char *prefix, const char *other) {
 }
 
 static void bg_settle(shell_t *sh, shell_bg_t *e, bool more, bool cancel) {
-    if (!cancel && (e->ask.fn || (sh->key && more))) {
+    if (!cancel && (e->ask.fn || (sh->job.key && more))) {
         if (!more) {                    // it asked as it ended: only the question is left
-            sh->job = NULL;
-            sh->job_arg = NULL;
-            sh->key = NULL;
+            sh->job.fn = NULL;
+            sh->job.arg = NULL;
+            sh->job.key = NULL;
         }
         e->state = SHELL_BG_STOPPED;
-        e->why = sh->key ? "needs the screen" : "asks a question";
+        e->why = sh->job.key ? "needs the screen" : "asks a question";
         e->told = false;
         e->touched = ++touch_count;
         return;
     }
     if (more)
         return;
-    e->failed |= sh->pipe.failed || sh->job_failed;
-    sh->job = NULL;
-    sh->job_arg = NULL;
-    sh->key = NULL;
-    if (sh->pipe.pending) {
+    e->failed |= sh->job.pipe.failed || sh->job.failed;
+    sh->job.fn = NULL;
+    sh->job.arg = NULL;
+    sh->job.key = NULL;
+    if (sh->job.pipe.pending) {
         if (cancel)
             pipe_drop(sh);
         else
             pipe_finish(sh);            // the terminal sink: the filters' last lines, held
     }
-    sh->pipe.first = NULL;              // closed above, or never opened
-    pipe_reset(&sh->pipe);
-    if (sh->timed) {                    // `time ... &` (#1001): its time goes with its notice
+    sh->job.pipe.first = NULL;              // closed above, or never opened
+    pipe_reset(&sh->job.pipe);
+    if (sh->job.timed) {                    // `time ... &` (#1001): its time goes with its notice
         e->timed = true;
-        e->took_us = shell_now_us() - sh->time_from_us;
-        sh->timed = false;
+        e->took_us = shell_now_us() - sh->job.time_from_us;
+        sh->job.timed = false;
     }
     e->state = SHELL_BG_DONE;
 }
@@ -2268,7 +2247,7 @@ void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
         if (e->state != SHELL_BG_STOPPED || e->ask.fn != fn)
             continue;
         memset(&e->ask, 0, sizeof(e->ask));
-        if (!e->ctx.job) {              // nothing left of it: it has ended, for its notice
+        if (!e->job.fn) {              // nothing left of it: it has ended, for its notice
             e->state = SHELL_BG_DONE;
             e->failed = true;
             e->why = NULL;
@@ -2279,53 +2258,53 @@ void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
 bool shell_job_is(const shell_t *sh, shell_job_fn fn) {
     if (!fn)
         return false;
-    if (sh->job == fn || (sh->fg && sh->fg->job == fn))
+    if (sh->job.fn == fn || (sh->fg && sh->fg->fn == fn))
         return true;
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        if (sh->bg[i].state != SHELL_BG_FREE && sh->bg[i].ctx.job == fn)
+        if (sh->bg[i].state != SHELL_BG_FREE && sh->bg[i].job.fn == fn)
             return true;
     return false;
 }
 
 // One step of a background job (or its cancel: `kill`, the session's end).
 static void bg_step(shell_t *sh, shell_bg_t *e, bool cancel) {
-    shell_ctx_t fg;
+    shell_job_t fg;
     bg_enter(sh, e, &fg);
     e->paused = false;                  // set again if this step finds no room and waits
     e->low_room = e->wrote = false;
     if (!cancel) {                      // tee and `>` sync a stalled stream
-        if (sh->pipe.first)
-            pipe_tick(&sh->pipe);
-        for (int k = 0; sh->chain && k < sh->chain->n - 1; k++)
-            pipe_tick(&sh->chain->seg[k]);
+        if (sh->job.pipe.first)
+            pipe_tick(&sh->job.pipe);
+        for (int k = 0; sh->job.chain && k < sh->job.chain->n - 1; k++)
+            pipe_tick(&sh->job.chain->seg[k]);
     }
     bool more = false;
-    if (sh->job) {
-        more = sh->job(sh, sh->job_arg, cancel);
+    if (sh->job.fn) {
+        more = sh->job.fn(sh, sh->job.arg, cancel);
         // Offered less than a ring step and wrote nothing: a paced producer (cat, tar's
         // listing) wanting more room than is left, as good as paused (the 0 case above). A job
         // waiting on the network with a nearly full ring counts too: its next write would pause
         // it anyway, and its own timeouts are far shorter than a detached shell's 30 minutes.
         if (more && !cancel && e->low_room && !e->wrote)
             e->paused = true;
-        if (more && !cancel && sh->pipe.pending && sh->pipe.done) {
+        if (more && !cancel && sh->job.pipe.pending && sh->job.pipe.done) {
             end_job_quietly(sh);        // head has its lines
             more = false;
         }
         if (!more || cancel) {          // it has ended: never stepped again (a question it asked
-            sh->job = NULL;             // on its way out stops it with only that question
-            sh->job_arg = NULL;         // left, bg_settle())
-            sh->key = NULL;
+            sh->job.fn = NULL;             // on its way out stops it with only that question
+            sh->job.arg = NULL;         // left, bg_settle())
+            sh->job.key = NULL;
         }
     }
     if (cancel) {                       // as in the foreground: the job first, then its question
         bg_unask(sh, e);
-        if (sh->job) {                  // the callback started one: not this job's to run
-            shell_job_fn step = sh->job;
-            void *arg = sh->job_arg;
-            sh->job = NULL;
-            sh->job_arg = NULL;
-            sh->key = NULL;
+        if (sh->job.fn) {                  // the callback started one: not this job's to run
+            shell_job_fn step = sh->job.fn;
+            void *arg = sh->job.arg;
+            sh->job.fn = NULL;
+            sh->job.arg = NULL;
+            sh->job.key = NULL;
             step(sh, arg, true);
         }
     }
@@ -2481,7 +2460,7 @@ static void notice_start(shell_t *sh, shell_bg_t *e) {
 // number (§3.3, 4). Not behind the console's lock, and not into a detached shell's ring, where it
 // could be overwritten before anyone sees it: those wait for the login, or for `attach`.
 static void bg_notice(shell_t *sh) {
-    if (!sh->io || sh->io->detached || shell_locked(sh) || sh->job || sh->answer ||
+    if (!sh->io || sh->io->detached || shell_locked(sh) || sh->job.fn || sh->answer ||
         sh->ahead_len || sh->search.on || sh->redraw || sh->redraw_held)
         return;
     shell_bg_t *e = NULL;
@@ -2512,7 +2491,7 @@ static void bg_notice(shell_t *sh) {
     } else {
         notice_start(sh, e);
     }
-    if (!sh->job)
+    if (!sh->job.fn)
         shell_show_input(sh);
 }
 
@@ -2582,7 +2561,7 @@ static shell_bg_t *job_named(shell_t *sh, const char *cmd, const char *arg) {
 }
 
 static bool in_foreground(shell_t *sh, const char *cmd) {
-    if (sh->pipe.sink == PIPE_SINK_CAPTURE) {   // watch's line: the shell's context is watch's
+    if (sh->job.pipe.sink == PIPE_SINK_CAPTURE) {   // watch's line: the shell's context is watch's
         shell_eprintf(sh, "%s: not under watch\n", cmd);
         shell_job_failed(sh);
         return false;
@@ -2690,16 +2669,16 @@ void shell_kill_command(shell_t *sh, int argc, char **argv) {
 static bool fg_install(shell_t *sh, shell_bg_t *e) {
     if (e->state == SHELL_BG_DONE) {        // it ended meanwhile: its notice
         notice_start(sh, e);
-        return sh->job != NULL;
+        return sh->job.fn != NULL;
     }
     shell_question_t q = e->ask;
-    ctx_give(sh, &e->ctx);
-    memset(&e->ctx, 0, sizeof(e->ctx));     // the shell's now
+    ctx_give(sh, &e->job);
+    memset(&e->job, 0, sizeof(e->job));     // the shell's now
     bg_free(e);
     // It asked as it ended: no job is left to end its line, which mustn't stay open (a `>` file,
     // filters, `| grep` swallowing the terminal's output). As poll_job() does when a job ends
     // with a question: the filters close, and what they hold is shown.
-    if (!sh->job && sh->pipe.pending)
+    if (!sh->job.fn && sh->job.pipe.pending)
         pipe_release(sh);
     if (q.fn) {                             // asked afresh: from an empty line
         lineedit_clear(&sh->le);
@@ -2715,22 +2694,22 @@ static bool fg_install(shell_t *sh, shell_bg_t *e) {
         sh->ask_hist = q.hist;
         sh->ask_hist_size = q.hist_size;
     }
-    if (sh->job && sh->key)
+    if (sh->job.fn && sh->job.key)
         shell_raw_key(sh, KEY_ATTACHED);    // it drew nothing while in the background
-    return sh->job != NULL;
+    return sh->job.fn != NULL;
 }
 
 // Ctrl-Z (§3.4): the foreground job is stopped into a background entry, with its question if it
 // has one, and the prompt comes back. Not a full-screen program (Ctrl-Z is its key: poll_raw()),
 // nor the showing of held output. False if it can't be (the caps: said why), and it runs on.
 static bool fg_stop(shell_t *sh) {
-    if (sh->key || sh->job == show_step)
+    if (sh->job.key || sh->job.fn == show_step)
         return false;
     // A command that runs only in the foreground (SHELL_SCREEN: chat's room, the job commands)
     // isn't stopped either: its name is the line's first word.
     char name[24];
-    const char *first = sh->pipe.name;
-    if (sh->timed && !strncmp(first, "time ", 5))   // `time chat`: the command is chat (#1001)
+    const char *first = sh->job.pipe.name;
+    if (sh->job.timed && !strncmp(first, "time ", 5))   // `time chat`: the command is chat (#1001)
         first += strspn(first + 5, " ") + 5;
     size_t n = strcspn(first, " ");
     snprintf(name, sizeof(name), "%.*s", (int)(n < sizeof(name) - 1 ? n : sizeof(name) - 1),
@@ -2747,7 +2726,7 @@ static bool fg_stop(shell_t *sh) {
     e->told = true;                         // said below
     e->started_us = shell_now_us();
     e->touched = ++touch_count;
-    snprintf(e->line, sizeof(e->line), "%.*s", (int)sizeof(e->line) - 1, sh->pipe.name);
+    snprintf(e->line, sizeof(e->line), "%.*s", (int)sizeof(e->line) - 1, sh->job.pipe.name);
     if (sh->answer) {
         shell_question_t *q = &e->ask;
         q->fn = sh->answer;
@@ -2775,7 +2754,7 @@ static bool fg_stop(shell_t *sh) {
         sh->ask_complete = NULL;
         sh->ask_hist = NULL;
     }
-    ctx_take(sh, &e->ctx);
+    ctx_take(sh, &e->job);
     shell_printf(sh, "%s[%u] stopped: %s\n", sh->at_line_start ? "^Z\n" : "\n^Z\n", e->id,
                  e->line);
     return true;
@@ -2801,7 +2780,7 @@ void shell_fg_command(shell_t *sh, int argc, char **argv) {
     }
     if (!in_foreground(sh, argv[0]))
         return;
-    if (piped(sh) || sh->chain) {           // its stages would be the job's
+    if (piped(sh) || sh->job.chain) {           // its stages would be the job's
         shell_eprintf(sh, "fg: alone on its line\n");
         shell_job_failed(sh);
         return;
@@ -2849,7 +2828,7 @@ void shell_bg_command(shell_t *sh, int argc, char **argv) {
                                                     : "has ended already");
         return;
     }
-    if (e->ctx.pipe.sink == PIPE_SINK_PAGER) {  // `| more` would start the pager behind
+    if (e->job.pipe.sink == PIPE_SINK_PAGER) {  // `| more` would start the pager behind
         shell_eprintf(sh, "bg: [%u] ends in | more: 'fg %%%u'\n", e->id, e->id);
         shell_job_failed(sh);
         return;
@@ -2871,15 +2850,15 @@ void shell_bg_command(shell_t *sh, int argc, char **argv) {
 // another script's line: the routing follows s->outer.route up to the job typed at the prompt.
 
 static bool routed(const shell_t *sh) {
-    return sh->route && !sh->pipe.aside && !sh->msg_aside;
+    return sh->job.route && !sh->job.pipe.aside && !sh->msg_aside;
 }
 
 // The outer context in shell_t around one call, the inner one set aside: in the sub's own `inner`,
 // which is free while the line runs (sub_enter() has given it to shell_t), so that each script
 // level's output, routed up through the levels around it, adds no context to the stack. A sub is
-// routed through at most once at a time: inside, sh->route is the outer line's.
+// routed through at most once at a time: inside, sh->job.route is the outer line's.
 static void route_out(shell_t *sh, const char *buf, size_t len, bool msg) {
-    shell_sub_t *s = sh->route;
+    shell_sub_t *s = sh->job.route;
     sub_leave(sh, s);
     if (msg)
         shell_ewrite(sh, buf, len);
@@ -2889,7 +2868,7 @@ static void route_out(shell_t *sh, const char *buf, size_t len, bool msg) {
 }
 
 static int route_space(shell_t *sh) {
-    shell_sub_t *s = sh->route;
+    shell_sub_t *s = sh->job.route;
     sub_leave(sh, s);
     int n = shell_write_space(sh);
     sub_enter(sh, s);
@@ -2917,11 +2896,11 @@ static bool sub_asked(const shell_t *sh) {
 
 // The pipeline write_out() writes into now, or NULL for the terminal (or nowhere).
 static pipeline_t *out_pipe(shell_t *sh) {
-    if (sh->chain && sh->chain->muted && chain_cur(sh))
+    if (sh->job.chain && sh->job.chain->muted && chain_cur(sh))
         return NULL;
     if (to_ring(sh))
-        return &sh->chain->seg[sh->chain->cur];
-    return to_pipe(sh) ? &sh->pipe : NULL;
+        return &sh->job.chain->seg[sh->job.chain->cur];
+    return to_pipe(sh) ? &sh->job.pipe : NULL;
 }
 
 void shell_file_mark(shell_t *sh, const char *name, bool many) {
@@ -3043,12 +3022,12 @@ const char *shell_sub_check_as(bool admin, const char *line, char *why, size_t s
 
 // End what the line left running, its job (told to cancel) and its stages.
 static void sub_cancel_job(shell_t *sh) {
-    if (sh->job) {
-        shell_job_fn step = sh->job;
-        void *arg = sh->job_arg;
-        sh->job = NULL;
-        sh->job_arg = NULL;
-        sh->key = NULL;
+    if (sh->job.fn) {
+        shell_job_fn step = sh->job.fn;
+        void *arg = sh->job.arg;
+        sh->job.fn = NULL;
+        sh->job.arg = NULL;
+        sh->job.key = NULL;
         step(sh, arg, true);
     }
     pipe_drop(sh);
@@ -3067,19 +3046,19 @@ static shell_sub_result_t sub_settle(shell_t *sh, bool more) {
         sub_cancel_job(sh);
         return SHELL_SUB_ASKED;
     }
-    if (sh->job && sh->key) {           // a full-screen program
+    if (sh->job.fn && sh->job.key) {           // a full-screen program
         sub_cancel_job(sh);
         return SHELL_SUB_SCREEN;
     }
-    if (more && sh->job)
+    if (more && sh->job.fn)
         return SHELL_SUB_RUNS;
-    if (sh->pipe.pending)
+    if (sh->job.pipe.pending)
         pipe_finish(sh);                // the terminal sink (`more` is refused): the last lines
-    sh->pipe.first = NULL;
-    pipe_reset(&sh->pipe);
-    if (sh->chain)                      // can't be: the chain's job frees it as it ends
+    sh->job.pipe.first = NULL;
+    pipe_reset(&sh->job.pipe);
+    if (sh->job.chain)                      // can't be: the chain's job frees it as it ends
         chain_free(sh);
-    return sh->job_failed ? SHELL_SUB_FAILED : SHELL_SUB_DONE;
+    return sh->job.failed ? SHELL_SUB_FAILED : SHELL_SUB_DONE;
 }
 
 shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line) {
@@ -3092,8 +3071,8 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
     // time, so one never waits on another.
     s->inner.owner = (uint32_t)(uintptr_t)shell_job_owner(sh);
     sub_enter(sh, s);
-    snprintf(sh->pipe.name, sizeof(sh->pipe.name), "%.*s", (int)sizeof(sh->pipe.name) - 1,
-             s->line);
+    snprintf(sh->job.pipe.name, sizeof(sh->job.pipe.name), "%.*s",
+             (int)sizeof(sh->job.pipe.name) - 1, s->line);
     words_t w;
     const char *why = words_split(s->line, &w);
     if (!why)
@@ -3116,7 +3095,7 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
     else
         ran = run_words(sh, &w, argc);
     if (!ran)
-        sh->job_failed = true;
+        sh->job.failed = true;
     shell_sub_result_t r = sub_settle(sh, true);
     sub_leave(sh, s);
     if (r != SHELL_SUB_RUNS)
@@ -3131,21 +3110,21 @@ shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel) {
         sub_cancel_job(sh);
         r = SHELL_SUB_FAILED;
     } else {
-        if (sh->pipe.first)             // tee and `>` sync a stalled stream
-            pipe_tick(&sh->pipe);
-        for (int k = 0; sh->chain && k < sh->chain->n - 1; k++)
-            pipe_tick(&sh->chain->seg[k]);
+        if (sh->job.pipe.first)             // tee and `>` sync a stalled stream
+            pipe_tick(&sh->job.pipe);
+        for (int k = 0; sh->job.chain && k < sh->job.chain->n - 1; k++)
+            pipe_tick(&sh->job.chain->seg[k]);
         bool more = false;
-        if (sh->job) {
-            more = sh->job(sh, sh->job_arg, false);
-            if (more && sh->pipe.pending && sh->pipe.done) {
+        if (sh->job.fn) {
+            more = sh->job.fn(sh, sh->job.arg, false);
+            if (more && sh->job.pipe.pending && sh->job.pipe.done) {
                 end_job_quietly(sh);    // head has its lines
                 more = false;
             }
             if (!more) {
-                sh->job = NULL;
-                sh->job_arg = NULL;
-                sh->key = NULL;
+                sh->job.fn = NULL;
+                sh->job.arg = NULL;
+                sh->job.key = NULL;
             }
         }
         r = sub_settle(sh, more);
@@ -3178,17 +3157,17 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line, 
     e->touched = ++touch_count;
     snprintf(e->line, sizeof(e->line), "%s", line);
     shell_printf(sh, "[%u] %s\n", e->id, e->line);
-    shell_ctx_t fg;
+    shell_job_t fg;
     bg_enter(sh, e, &fg);
-    sh->owner = 0;                          // a new line: a new owner (shell_job_owner())
-    memcpy(sh->pipe.name, e->line, sizeof(e->line));
-    sh->timed = timed;                      // the job's context: it goes with the entry
-    sh->time_from_us = shell_now_us();
+    sh->job.owner = 0;                          // a new line: a new owner (shell_job_owner())
+    memcpy(sh->job.pipe.name, e->line, sizeof(e->line));
+    sh->job.timed = timed;                      // the job's context: it goes with the entry
+    sh->job.time_from_us = shell_now_us();
     if (!run_words(sh, w, argc)) {
         e->failed = true;               // it didn't run: an unknown command, a bad stage
-        sh->timed = false;              // nothing timed
+        sh->job.timed = false;              // nothing timed
     }
-    bg_settle(sh, e, sh->job != NULL, false);
+    bg_settle(sh, e, sh->job.fn != NULL, false);
     bg_leave(sh, e);
 }
 
@@ -3322,7 +3301,7 @@ unsigned shell_width(shell_t *sh) {
 }
 
 bool shell_has_terminal(shell_t *sh) {
-    if (sh->route)                      // a script's line
+    if (sh->job.route)                      // a script's line
         return false;
     return !bg_holds(sh) && io_columns(sh) >= 0;   // a background job has none (jobs.md §3.3)
 }
@@ -3466,7 +3445,7 @@ static void edit_erase(shell_t *sh, lineedit_emit_fn emit) {
 // Bring the screen up to the line: everything typed since the last flush in one render (a paste
 // is one redraw, not one per character). A changed width redraws the whole line.
 static void edit_flush(shell_t *sh) {
-    if (!sh->io || sh->job)
+    if (!sh->io || sh->job.fn)
         return;
     // Ctrl-L (docs/design/line-editing-2.md §2), at a secret prompt too (D8: the prompt alone is
     // drawn). The console asks for its width again and draws once it knows (or gave up).
@@ -4076,7 +4055,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             pend_drop(sh);                      // a character cut short: not part of the line
             if (sh->le.lost) {
                 line_lost(sh);
-                if (sh->job) {          // the cancelled question's caller started a job
+                if (sh->job.fn) {          // the cancelled question's caller started a job
                     stash(sh, buf + i + 1, n - (i + 1));
                     return;
                 }
@@ -4093,8 +4072,8 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             }
             if (!answer_question(sh, sh->line))
                 run_line(sh, sh->line);
-            if (sh->job) {  // the command started a job: keep the rest for afterwards, unless
-                if (!sh->pipe.paging)       // the pager has the screen (not keys for it)
+            if (sh->job.fn) {  // the command started a job: keep the rest for afterwards, unless
+                if (!sh->job.pipe.paging)       // the pager has the screen (not keys for it)
                     stash(sh, buf + i + 1, n - (i + 1));
                 return;
             }
@@ -4114,9 +4093,9 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             lineedit_clear(&sh->le);
             pend_drop(sh);
             shown_forget(sh);
-            sh->time_cancel = sh->timed && sh->answer;
+            sh->job.time_cancel = sh->job.timed && sh->answer;
             answer_question(sh, NULL);
-            if (sh->job) {                      // the answer started a job (the console's
+            if (sh->job.fn) {                      // the answer started a job (the console's
                 stash(sh, buf + i + 1, n - (i + 1));    // login holding its question back,
                 return;                         // #667): the rest is the job's, no prompt
             }
@@ -4127,14 +4106,14 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                 pend_drop(sh);
                 if (sh->answer && sh->ask_eof) {  // ...or end of input for the question
                     answer_question(sh, SHELL_EOF);
-                    if (sh->job) {
+                    if (sh->job.fn) {
                         stash(sh, buf + i + 1, n - (i + 1));
                         return;
                     }
                 } else {
                     sh->lines++;                // a line of its own, for logout's "in a row"
                     shell_logout(sh);
-                    if (sh->job) {              // the console locked and holds its question
+                    if (sh->job.fn) {              // the console locked and holds its question
                         stash(sh, buf + i + 1, n - (i + 1));    // back (#667): no prompt
                         return;
                     }
@@ -4150,7 +4129,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
 // Raw input mode: decode the bytes into keys for the job. Enter is '\r' whichever of CR, LF or
 // CRLF the terminal sends.
 static void raw_keys(shell_t *sh, const char *buf, size_t n) {
-    for (size_t i = 0; i < n && sh->key; i++) {
+    for (size_t i = 0; i < n && sh->job.key; i++) {
         char c = buf[i];
         if (c == '\n' && sh->last_was_cr) {
             sh->last_was_cr = false;
@@ -4160,7 +4139,7 @@ static void raw_keys(shell_t *sh, const char *buf, size_t n) {
         int k = keys_feed(&sh->keys, (unsigned char)c);
         if (k == KEYS_NONE)
             continue;
-        sh->key(sh, k == '\n' ? '\r' : k, sh->job_arg);
+        sh->job.key(sh, k == '\n' ? '\r' : k, sh->job.arg);
     }
 }
 
@@ -4183,19 +4162,19 @@ static void poll_raw(shell_t *sh) {
         total += (size_t)n;
     }
     wipe(buf, sizeof(buf));     // as above
-    if (!sh->job)               // key() must not end the job, but don't call NULL if it did
+    if (!sh->job.fn)               // key() must not end the job, but don't call NULL if it did
         return;
-    if (!sh->job(sh, sh->job_arg, false)) {
-        sh->job = NULL;
-        sh->job_arg = NULL;
-        sh->key = NULL;
-        if (sh->pipe.released) {            // the pager left: its producer asked a question
+    if (!sh->job.fn(sh, sh->job.arg, false)) {
+        sh->job.fn = NULL;
+        sh->job.arg = NULL;
+        sh->job.key = NULL;
+        if (sh->job.pipe.released) {            // the pager left: its producer asked a question
             pipe_resume(sh);
-            if (sh->job)
+            if (sh->job.fn)
                 return;
         }
-        if (sh->pipe.drain && sh->pipe.prod) {  // q over a file stage: finish into the file
-            pipeline_t *p = &sh->pipe;
+        if (sh->job.pipe.drain && sh->job.pipe.prod) {  // q over a file stage: finish into the file
+            pipeline_t *p = &sh->job.pipe;
             shell_job_fn prod = p->prod;
             void *arg = p->prod_arg;
             p->prod = NULL;
@@ -4250,17 +4229,17 @@ static void poll_job(shell_t *sh) {
     if (cancel) {
         sh->ahead_len = 0;
         sh->ahead_lost = false;
-        sh->time_cancel = sh->timed;
+        sh->job.time_cancel = sh->job.timed;
         const char *mark = sh->at_line_start ? "^C\n" : "\n^C\n";
-        if (sh->pipe.pending) {             // a pipeline: ^C first, straight to the terminal,
+        if (sh->job.pipe.pending) {             // a pipeline: ^C first, straight to the terminal,
             term_out(sh, mark, strlen(mark));   // then held and captured output goes (and a
             pipe_drop(sh);                  // tee or `>` file says it is incomplete)
         } else {
             shell_printf(sh, "%s", mark);
         }
     }
-    bool more = sh->job(sh, sh->job_arg, cancel);
-    if (more && !cancel && sh->pipe.pending && sh->pipe.done) {
+    bool more = sh->job.fn(sh, sh->job.arg, cancel);
+    if (more && !cancel && sh->job.pipe.pending && sh->job.pipe.done) {
         end_job_quietly(sh);                // head has its lines, or the capture is full
         more = false;
     }
@@ -4269,18 +4248,18 @@ static void poll_job(shell_t *sh) {
         return;
     }
     if (!more || cancel) {
-        sh->job = NULL;
-        sh->job_arg = NULL;
-        if (sh->pipe.pending) {             // the line ends: with `more` the pager takes over
+        sh->job.fn = NULL;
+        sh->job.arg = NULL;
+        if (sh->job.pipe.pending) {             // the line ends: with `more` the pager takes over
             if (sh->answer) {               // unless the job left a question: not piped
                 pipe_release(sh);
             } else {
-                if (sh->pipe.sink == PIPE_SINK_PAGER) {
+                if (sh->job.pipe.sink == PIPE_SINK_PAGER) {
                     sh->ahead_len = 0;      // typed meanwhile: not keys for the pager
                     sh->ahead_lost = false;
                 }
                 pipe_finish(sh);
-                if (sh->job)
+                if (sh->job.fn)
                     return;
             }
         }
@@ -4295,14 +4274,14 @@ static void poll_fg(shell_t *sh) {
     char buf[32];
     int n;
     lines_this_pass = 0;
-    if (sh->pipe.first)         // a line runs: tee and `>` sync a stalled stream
-        pipe_tick(&sh->pipe);
-    for (int k = 0; sh->chain && k < sh->chain->n - 1; k++)
-        pipe_tick(&sh->chain->seg[k]);
-    if (sh->job) {
+    if (sh->job.pipe.first)         // a line runs: tee and `>` sync a stalled stream
+        pipe_tick(&sh->job.pipe);
+    for (int k = 0; sh->job.chain && k < sh->job.chain->n - 1; k++)
+        pipe_tick(&sh->job.chain->seg[k]);
+    if (sh->job.fn) {
         if (sh->io->out_backlog && sh->io->out_backlog(sh->ctx))
             return;             // its output is still going out: step it once that has
-        if (sh->key)
+        if (sh->job.key)
             poll_raw(sh);
         else
             poll_job(sh);
@@ -4320,7 +4299,7 @@ static void poll_fg(shell_t *sh) {
         // copies of it behind.
         memset(sh->ahead, 0, len);
         process_input(sh, ahead, at);
-        if (lost && (sh->job || sh->ahead_len)) {
+        if (lost && (sh->job.fn || sh->ahead_len)) {
             // A line before the loss started a job, or the pass ran its lines: the rest waits
             // again, the loss still where it was (it came from `ahead`, so it fits).
             sh->ahead_lost = true;
@@ -4333,12 +4312,12 @@ static void poll_fg(shell_t *sh) {
         volatile char *v = ahead;
         for (size_t i = 0; i < len; i++)
             v[i] = 0;
-        if (sh->job)
+        if (sh->job.fn)
             return;
     }
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
     // waits as typeahead: process_input()).
-    while (!sh->job && !sh->ahead_len && lines_this_pass < LINES_PER_PASS &&
+    while (!sh->job.fn && !sh->ahead_len && lines_this_pass < LINES_PER_PASS &&
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0)
         process_input(sh, buf, (size_t)n);
     wipe(buf, sizeof(buf));             // it may have held a password's bytes
@@ -4348,7 +4327,7 @@ static void poll_fg(shell_t *sh) {
 }
 
 void shell_poll(shell_t *sh) {
-    FSOPS_LINE(sh->job ? sh->pipe.name : "");  // the running line, if any (test builds)
+    FSOPS_LINE(sh->job.fn ? sh->job.pipe.name : "");  // the running line, if any (test builds)
     poll_fg(sh);
     bg_poll(sh);                        // one background step (jobs.md §3.2)
     bg_notice(sh);                      // at the prompt: a finished job's notice and output

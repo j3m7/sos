@@ -158,22 +158,32 @@ typedef void (*shell_key_fn)(shell_t *sh, int key, void *arg);
 #define SHELL_HELD_MAX (16 * 1024)
 #define SHELL_JOB_LINE 48                   // the command line kept for `jobs` and notices
 
-// What a job owns while it runs. The running job's is shell_t's own (job, job_arg, key, pipe,
-// chain, owner below); a background job's is parked in its entry and swapped in around its
-// steps, so that inside a step every shell call means what it always did (§3.1). Ctrl-Z and `fg`
-// move it whole, its owner too.
+// What a line owns while it runs (shell_run_job): the foreground's is shell_t's own (`job`); a
+// background job's is parked in its entry and swapped in around its steps, so that inside a step
+// every shell call means what it always did (§3.1); a script's line parks the outer job's
+// (shell_sub_t). Ctrl-Z and `fg` move it whole, its owner too. Moved by assignment, the pipeline
+// by pipe_move() (its stages point back at it).
 typedef struct {
-    shell_job_fn job;
-    void *job_arg;
-    shell_key_fn key;
+    shell_job_fn fn;            // the job's step; NULL: no job runs (the prompt, or a question)
+    void *arg;
+    shell_key_fn key;           // raw input mode (shell_run_raw): every key goes to the job
+    // `<command> | grep x | more`: the filters the command's output goes through, and the sink
+    // (the terminal, or the capture for the pager), see pipe.h.
     pipeline_t pipe;
+    // A line with more than one command (`fetch <url> - | tar x`): the commands, the filters
+    // between them and the rings that join them (shell_core.c). NULL otherwise.
     struct chain *chain;
     bool failed;                // it called shell_job_failed()
-    bool timed;                 // `time <line>` (#1001): report how long it took when it ends
+    // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
+    // time_cancel: Ctrl-C stopped it (the foreground's only: never parked).
+    bool timed, time_cancel;
     uint64_t time_from_us;      // shell_now_us() when the timed line started
-    struct shell_sub *route;    // it runs as a script's line: where its terminal output goes
-    uint32_t owner;             // the line's identity for what it holds board-wide (bigjob)
-} shell_ctx_t;
+    // It runs as a script's line (shell_sub_start()): what it would print on the terminal goes
+    // where the script's own output goes (route->outer), and it has no terminal. NULL else.
+    struct shell_sub *route;
+    uint32_t owner;             // the line's identity for what it holds board-wide (bigjob,
+                                // shell_job_owner()); 0: not yet
+} shell_job_t;
 
 typedef enum { SHELL_BG_FREE, SHELL_BG_RUNNING, SHELL_BG_STOPPED, SHELL_BG_DONE } shell_bg_state_t;
 
@@ -204,7 +214,7 @@ typedef struct {
     bool kept;                  // DONE: Ctrl-C cut its notice: the rest waits for `jobs -o`
     const char *why;            // "killed"; while STOPPED, why: "asks a question", "needs the
                                 // screen", NULL for Ctrl-Z
-    shell_ctx_t ctx;            // parked while another job is stepped
+    shell_job_t job;            // its context, parked while another job is stepped
     shell_question_t ask;       // the question it asked, posed by `fg`
     holdbuf_t held;             // its terminal output not yet shown; buf NULL until the first byte
     uint64_t started_us;
@@ -259,19 +269,9 @@ struct shell {
     const char *ask_chars;      // ...a word of these characters (shell_ask_complete_chars)
     char *ask_hist;             // its own Up/Down/Ctrl-R history (shell_ask_history); NULL: none
     size_t ask_hist_size;
-    // Running job (shell_run_job): stepped by shell_poll; no prompt or command input meanwhile.
-    shell_job_fn job;
-    void *job_arg;
-    shell_key_fn key;           // raw input mode (shell_run_raw): every key goes to the job
-    bool job_failed;            // the line running now called shell_job_failed()
-    // `time <line>` (#1001): the running line is timed from time_from_us; time_cancel: Ctrl-C
-    // stopped it. Moved with the line's context (Ctrl-Z, fg, &: shell_ctx_t).
-    bool timed, time_cancel;
-    uint64_t time_from_us;
-    // The line running now is a script's (shell_sub_start()): what it would print on the terminal
-    // goes where the script's own output goes (route->outer), and it has no terminal. NULL else.
-    struct shell_sub *route;
-    uint32_t owner;             // the running line's identity (shell_job_owner()); 0: not yet
+    // The line running now (shell_run_job): its job, stepped by shell_poll with no prompt or
+    // command input meanwhile, its pipeline and chain, what it is timed and owned as.
+    shell_job_t job;
     bool ending;                // shell_end() is cancelling the job (shell_ending())
     const char *end_why;        // and why, if not the session's end (shell_end_because())
     bool at_line_start;         // last output ended with a newline
@@ -309,17 +309,11 @@ struct shell {
         char last[SHELL_SEARCH_MAX];
     } search;
     bool tab_pressed;           // the last key was a Tab that couldn't complete: the next lists
-    // `<command> | grep x | more`: the filters the command's output goes through, and the sink
-    // (the terminal, or the capture for the pager), see pipe.h.
-    pipeline_t pipe;
-    // A line with more than one command (`fetch <url> - | tar x`): the commands, the filters
-    // between them and the rings that join them (shell_core.c). NULL otherwise.
-    struct chain *chain;
     // Background jobs (docs/design/jobs.md). While one is stepped, `cur` is its entry and `fg`
-    // points at the foreground's context, set aside (job ... chain above are the entry's then).
+    // points at the foreground's context, set aside (`job` above is the entry's then).
     shell_bg_t bg[SHELL_BG_MAX];
     shell_bg_t *cur;
-    shell_ctx_t *fg;
+    shell_job_t *fg;
     unsigned char bg_turn;      // the entry the next background step starts looking at
     bool msg_aside;             // shell_hide_input() during a background step: to the terminal
     unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
@@ -731,8 +725,8 @@ void shell_end_background(shell_t *sh, const char *why);
 // no control sequences (shell_has_terminal() false, shell_output_piped() true). A line that asks
 // a question or turns raw (a full-screen program) is ended at once: nothing typed reaches it.
 typedef struct shell_sub {
-    shell_ctx_t outer;          // the outer job's context while the line runs
-    shell_ctx_t inner;          // the line's between steps
+    shell_job_t outer;          // the outer job's context while the line runs
+    shell_job_t inner;          // the line's between steps
     unsigned depth;             // scripts around the line, this one included (1 at the prompt)
     char line[SHELL_LINE_MAX + 1];  // the line's words (its commands may keep pointers into it)
     void *glob;                 // its expanded words while it runs (globbing.md §4.4), or NULL
@@ -766,7 +760,7 @@ shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel);
 
 // The depth of the script whose line runs now: 0 at the prompt.
 static inline unsigned shell_sub_depth(const shell_t *sh) {
-    return sh->route ? sh->route->depth : 0;
+    return sh->job.route ? sh->job.route->depth : 0;
 }
 
 // Is this shell the console, locked (shell/login.h)? Nothing of it is shown then, background
