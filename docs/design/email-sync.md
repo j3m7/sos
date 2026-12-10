@@ -117,7 +117,11 @@ saw. A sync **doesn't take the big-job slot** (#320): that slot is for jobs
 whose heap swings by tens of KB, and a first sync takes minutes, which would keep `fetch`, `gzip`
 and `tar` waiting in every shell. Instead it checks, before starting, that its blocks plus
 `TLS_HEAP_NEEDED` and 32 KB more for everything else are free, and refuses with a message
-otherwise.
+otherwise. The LIST table and the targets' choice are `HEAP_BULK` (psram.md §5, #1161): on a
+board with PSRAM they go to the pool while its largest free block holds both, and the check then
+asks SRAM only for the rest (its work state, which its targets file is read into, the sync's own
+block, the connection and the 32 KB); on a Pico 2 W they fall back to SRAM and the check is the
+whole sum, as before.
 
 ## 4. Maildir++ on the card
 

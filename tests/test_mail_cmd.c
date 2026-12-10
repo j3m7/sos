@@ -15,6 +15,9 @@
 #include "core/cardpaths.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
+#ifdef SOS_MAIL_PSRAM
+#include "core/psheap.h"
+#endif
 #include "ff.h"
 #include "mail/account.h"
 #include "mail/answered.h"
@@ -1397,7 +1400,8 @@ static void call_sweep(void (*setup)(void), int argc, const char *const *argv) {
         bool ended = stub_mail(100000, argc, argv);
         CHECK(ended);
         CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
-        if (!stub_said("out of memory"))
+        // An admission's refusal (mail move's, before its LIST table) is a short run too.
+        if (!stub_said("out of memory") && !stub_said("not enough free memory"))
             break;                          // every allocation had its room
         shorts++;
     }
@@ -1655,6 +1659,158 @@ TEST(kept_marks_stuck_dont_block_the_rest) {
     stub_done();
 }
 
+#ifdef SOS_MAIL_PSRAM
+// --- over a PSRAM pool (test_mail_cmd_psram; psram.md §7 phase 3, #1161) ------------------------
+//
+// Every case above runs again over a pool (core/psheap.c over a buffer), so the blocks the mail
+// commands take as HEAP_BULK land there: LIST's table (folders_t, about 30 KB) and the targets'
+// choice in a sync, `mail folders`' table, `mail move`'s block (a table and the names typed) and
+// the reply head's strings. The sync's work state (its targets file is read into it) and the
+// folder's state (its FILs) stay in SRAM. Then: which blocks those are, a full pool's fallback and
+// the sync's admission counting SRAM's part only. The fallback's own rule (the reserve kept) is
+// test_heaptag_psram's.
+
+#define POOL (256 * 1024)
+static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
+
+static void fresh_pool(void) {
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+}
+
+// Take all the pool will give, under HEAP_HEALTH; give it back with drain().
+static void *fill[64];
+static void fill_pool(void) {
+    for (int i = 0; i < 64 && psheap_largest_free(); i++)
+        fill[i] = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free());
+    CHECK_EQ(psheap_largest_free(), 0);
+}
+
+static void drain(void) {
+    for (int i = 0; i < 64; i++) {
+        heap_release(HEAP_HEALTH, fill[i]);
+        fill[i] = NULL;
+    }
+}
+
+static size_t mail_in(heap_pool_t pool) {
+    return heap_tag_used_in(HEAP_MAIL, pool);
+}
+
+// A sync takes its blocks when the command starts, before its first step: LIST's table and the
+// targets' choice (about 33 KB) in the pool, its work state and the folder's state
+// (mail_sync_size()) in SRAM; the pool's part is given back with the table once the targets are
+// chosen, and the sync runs through.
+TEST(sync_blocks_land_in_the_pool) {
+    fresh_pool();
+    unsynced();
+    CHECK(!MAIL_STEPS(0, "mail", "sync", ACCOUNT));
+    size_t pool = mail_in(HEAP_POOL_PSRAM), sram = mail_in(HEAP_POOL_SRAM);
+    CHECK(pool >= 32 * 1024 && pool < 40 * 1024);
+    CHECK(sram >= mail_sync_size(500) && sram < mail_sync_size(500) + 32 * 1024);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), pool + sram);
+    CHECK(stub_continue(100000));
+    CHECK(stub_said("INBOX: 3 new"));
+    CHECK_EQ(W.failed, 0u);
+    CHECK_EQ(mail_in(HEAP_POOL_PSRAM), 0);
+    stub_done();
+}
+
+// `mail folders`' table and `mail move`'s block are in the pool while they run.
+TEST(folders_and_move_tables_land_in_the_pool) {
+    fresh_pool();
+    unsynced();
+    CHECK(!MAIL_STEPS(0, "mail", "folders", ACCOUNT));
+    CHECK(mail_in(HEAP_POOL_PSRAM) >= 29 * 1024);
+    CHECK(stub_continue(100000));
+    CHECK(stub_said("INBOX"));
+    CHECK_EQ(W.failed, 0u);
+    synced();
+    CHECK(!MAIL_STEPS(0, "mail", "move", ACCOUNT, "1", "Sent"));
+    CHECK(mail_in(HEAP_POOL_PSRAM) >= 30 * 1024);
+    CHECK(stub_continue(100000));
+    CHECK(!stub_said("out of memory"));
+    CHECK_EQ(W.failed, 0u);
+    CHECK_EQ(mail_in(HEAP_POOL_PSRAM), 0);
+    stub_done();
+}
+
+// The pool full: a sync's two blocks fall back to SRAM, counted as fallbacks, and it runs through.
+// And `mail folders`' admission counts its table as SRAM's then: with 24 KB over the reserve free
+// (enough for the account's read, #1106) it is refused, saying what was short, and takes nothing;
+// with the pool free again the same heap admits it, the table being the pool's.
+TEST(a_full_pool_sends_the_blocks_to_sram) {
+    fresh_pool();
+    fill_pool();
+    unsynced();
+    size_t fb = heap_bulk_fallbacks();
+    CHECK(!MAIL_STEPS(0, "mail", "sync", ACCOUNT));
+    CHECK_EQ(mail_in(HEAP_POOL_PSRAM), 0);
+    CHECK(mail_in(HEAP_POOL_SRAM) >= mail_sync_size(500) + 32 * 1024);
+    CHECK(heap_bulk_fallbacks() >= fb + 2);
+    CHECK(stub_continue(100000));
+    CHECK(stub_said("INBOX: 3 new"));
+    CHECK_EQ(W.failed, 0u);
+    unsynced();
+    W.heap_free = HEAP_RESERVE + 24 * 1024;
+    CHECK(MAIL("mail", "folders", ACCOUNT));
+    CHECK(stub_said("not enough free memory for the folder list ("));
+    CHECK_EQ(W.imap_opens, 0u);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    drain();
+    unsynced();
+    W.heap_free = HEAP_RESERVE + 24 * 1024;
+    CHECK(MAIL("mail", "folders", ACCOUNT));
+    CHECK(stub_said("INBOX"));
+    CHECK_EQ(W.imap_opens, 1u);
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+}
+
+// The admission counts SRAM's part: the smallest budget that admits a sync is lower with the pool
+// than with it full (by the two blocks), a budget between the two admits with the pool and is
+// refused with it full, and one under the pool's edge is refused with the pool too.
+TEST(sync_admitted_on_its_sram_part) {
+    fresh_pool();
+    size_t with_pool = sync_edge();
+    fill_pool();
+    size_t full = sync_edge();
+    drain();
+    // The two blocks: 33 KB on the board, about 37 KB here (their pointers are 8 bytes).
+    CHECK(with_pool + 32 * 1024 <= full && full <= with_pool + 40 * 1024);
+    size_t between = (with_pool + full) / 2 / 1024 * 1024;
+    unsynced();
+    W.budget = between;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("INBOX: 3 new"));
+    CHECK(!stub_said("out of memory"));
+    CHECK_EQ(W.failed, 0u);
+    fill_pool();
+    unsynced();
+    W.budget = between;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("not enough free memory for a sync ("));
+    CHECK_EQ(W.imap_opens, 0u);
+    drain();
+    unsynced();
+    W.budget = with_pool - 1024;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("not enough free memory for a sync ("));
+    CHECK_EQ(W.imap_opens, 0u);
+    stub_done();
+}
+
+#define OVER_THE_POOL fresh_pool();
+#define POOL_CASES                                                                          \
+    FREED(RUN(sync_blocks_land_in_the_pool));                                               \
+    FREED(RUN(folders_and_move_tables_land_in_the_pool));                                   \
+    FREED(RUN(a_full_pool_sends_the_blocks_to_sram));                                       \
+    FREED(RUN(sync_admitted_on_its_sram_part));
+#else
+#define OVER_THE_POOL
+#define POOL_CASES
+#endif
+
 // Each case, then nothing of HEAP_MAIL left held: every block a command takes is given back,
 // on its error paths too. So are the files holds of every command that ended (#849).
 #define FREED(run) do {                                                                     \
@@ -1665,6 +1821,7 @@ TEST(kept_marks_stuck_dont_block_the_rest) {
     } while (0)
 
 TEST_MAIN(
+    OVER_THE_POOL
     FREED(RUN(send_delivers_to_every_recipient));
     FREED(RUN(send_envelope_outlives_its_setup_step));
     FREED(RUN(send_not_confirmed));
@@ -1714,4 +1871,5 @@ TEST_MAIN(
     FREED(RUN(drafts_short_of_memory));
     FREED(RUN(sent_short_of_memory));
     FREED(RUN(move_short_of_memory));
+    POOL_CASES
 )

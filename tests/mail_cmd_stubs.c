@@ -458,9 +458,11 @@ size_t heap_free(void) {
     if (W.short_from_call && ++W.free_calls >= W.short_from_call)
         return HEAP_RESERVE;
     if (W.budget) {
+        // SRAM's part only: a block in the PSRAM pool (test_mail_cmd_psram) takes nothing from
+        // the board's heap, and without a pool every block is SRAM's.
         size_t used = (size_t)W.tls_up * W.tls_session;
         for (unsigned t = 0; t < HEAP_TAGS; t++)
-            used += heap_tag_used((heap_tag_t)t);
+            used += heap_tag_used_in((heap_tag_t)t, HEAP_POOL_SRAM);
         return used < W.budget ? W.budget - used : 0;
     }
     return W.heap_free;
