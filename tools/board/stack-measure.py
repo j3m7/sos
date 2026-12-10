@@ -46,7 +46,9 @@ MAN = "/sys/man"            # CARD_MAN_DIR: the man pages, about 74 small files
 class Scenario:
     """One measurement. prep(ctx) runs before the reset and returns the command lines (else
     `lines` are used); post(ctx, output) runs after the peak is read, to clean up. A line may be
-    (command, question regex, answer): the command asks a question, which gets that answer."""
+    (command, question regex, answer): the command asks a question, which gets that answer. A
+    number is a wait of that many seconds, taken here on the host while the traffic goes on
+    (SOS has no `sleep` command, #1082): nothing is sent to the board."""
 
     def __init__(self, name, lines=None, where="ssh", needs=None, keys=None, timeout=120,
                  expect=None, prep=None, post=None, card_quiet=False):
@@ -97,7 +99,7 @@ def prep_cron(c):
     if not m:
         raise boardio.Error("cron add: " + out.strip())
     c.state["cron"] = m.group(1)
-    return [f"cron run {m.group(1)}", "sleep 15"]
+    return [f"cron run {m.group(1)}", 15]      # the task runs for a while: wait here
 
 
 def post_cron(c, out):
@@ -130,7 +132,7 @@ def prep_nested(c, depth=4):
 
 
 SCENARIOS = [
-    Scenario("idle, traffic only (the baseline)", ["sleep 20"], timeout=40),
+    Scenario("idle, traffic only (the baseline)", [20], timeout=40),
     Scenario("sd mount after sd unmount (the card's whole mount)", where="console",
              prep=prep_unmount, expect=r"(?m)^volume: +exFAT", card_quiet=True),
     Scenario("mail send of a reply (\\Answered on the original)", needs="mail", prep=prep_send,
@@ -292,6 +294,9 @@ def main():
                 reset(con)
                 for n, line in enumerate(lines):
                     keys = s.keys if n == len(lines) - 1 else None
+                    if isinstance(line, (int, float)):      # a wait on the host, under traffic
+                        time.sleep(line)
+                        continue
                     if isinstance(line, tuple):     # a command that asks: (line, question, answer)
                         command, question, answer = line
                         ch.drain(quiet=0.2, limit=2.0)
