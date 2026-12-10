@@ -96,6 +96,10 @@ fuzz target seconds="60":
         {{ quote("-artifact_prefix=build-fuzz/crashes/" + target + "/") }} \
         {{ quote("build-fuzz/corpus/" + target) }} {{ quote("tests/fuzz/corpus/" + target) }}
 
+# A signing key for your own boards (secp256k1, outside the repository, mode 600) with its hash for boards.conf; production keys: docs/security/production-runbook.md
+make-sign-key *file:
+    tools/make-sign-key.sh {{ file }}
+
 # Which key a build's image is signed with, and the flash guard's verdict; flashes nothing
 flash-check preset="debug":
     tools/flash.sh -n "$(tools/preset-dir.py --or-dir {{ quote(preset) }})/sos.bin"

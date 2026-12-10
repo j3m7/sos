@@ -133,12 +133,18 @@ linked, kept before the first seal, since sealing a sealed image adds a second s
 rather than replacing the first) and makes the outputs again, up to 3 times, and says so (`seal-check: ... sealing again`). If it still doesn't verify, the outputs are deleted
 and the build fails; building again links and seals afresh.
 
-For any other board, make a key once, outside the repository, and keep it private (it is a secp256k1 private key in
-PEM form):
+For any other board of your own, make a key once, outside the repository, and keep it private
+(it is a secp256k1 private key in PEM form). `just make-sign-key [file]` does that
+(`tools/make-sign-key.sh`: by default `~/.config/sos/sos-sign.pem`, mode 600, never inside the
+tree), prints the key's hash for `boards.conf` and offers to set `SOS_SIGN_KEY` in `local.cmake`.
+By hand, it is:
 
 ```sh
 (umask 077; openssl ecparam -name secp256k1 -genkey -noout -out <keys-dir>/sos-sign.pem)
 ```
+
+A production board's keys are not made this way: they are made away from the development
+machine ([production runbook](security/production-runbook.md#make-the-signing-keys)).
 
 Point the build at it with `SOS_SIGN_KEY`, in `local.cmake`, with `-DSOS_SIGN_KEY=...`, or in
 the environment (read when CMake configures):
