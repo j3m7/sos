@@ -259,8 +259,11 @@ tables live in the PSRAM pool entirely (#1127); a `tar x` of a gzipped archive k
 of zlib's state and 33 KB of its own job in the heap, with the 32 KB window and the remembered
 paths in PSRAM (dev-3, #1125); a `lua -p` script holds 38 KB in the heap and its state in PSRAM
 (dev-3, #1131).
-`mem` shows a heap and a PSRAM column there. The extraction scenario below has not been measured
-on the Plus yet (#1159).
+`mem` shows a heap and a PSRAM column there. Measured on dev-3 (#1159, psram.md §8.1): three idle
+SSH sessions hold 168 KB; a `tar x` of 2,000 files beside them added 102 KB of SRAM before
+phase 2 and 41 KB after, with 60 KB in PSRAM, so the heap held 196 KB instead of 256 KB and the
+largest free block stayed above 107 KB instead of falling to 88 KB. A TLS request and a Lua
+`sos.http` script were admitted during it on both images.
 
 During an extraction of 8,400 files with 3 SSH sessions open (#687, #707), the heap held 230 to
 259 KB and the largest free block was 37 to 160 KB. A Lua `sos.http` request and `http head`

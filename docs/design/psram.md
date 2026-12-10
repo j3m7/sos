@@ -4,13 +4,13 @@ Status (2026-12-10): phases 0 to 2 are built and merged; phases 3 to 5 are issue
 measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
 limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths (2a #1125), the
 directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the secrets and DMA
-targets marked `HEAP_INTERNAL` (#1160). Next: phase 2's scenario run (#1159); phase 3 (#1161
-mail, #1162 editor and pager, #1163 certificates, #1164 rings); phase 4 (#1165 the split pattern
-on tar and gzip, #1166 mail, #1167 editor, #1168 file commands); phase 5 (#1169 Lua's PSRAM
-limit, #1170 the directory tables' budget, #1171 tar's paths); and two measurements left open
-(#1172 the uncached window, #1173 M2 again). The design itself was #1111, phase 4 of the Plus 2 W
-port (docs/design/board-plus2w.md §7, §9). The user's answers to §10's questions are in §10.1 and
-§10.2.
+targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1, two console steps
+still owed). Next: phase 3 (#1161 mail, #1162 editor and pager, #1163 certificates, #1164 rings);
+phase 4 (#1165 the split pattern on tar and gzip, #1166 mail, #1167 editor, #1168 file commands);
+phase 5 (#1169 Lua's PSRAM limit, #1170 the directory tables' budget, #1171 tar's paths); and two
+measurements left open (#1172 the uncached window, #1173 M2 again). The design itself was #1111,
+phase 4 of the Plus 2 W port (docs/design/board-plus2w.md §7, §9). The user's answers to §10's
+questions are in §10.1 and §10.2.
 
 Goal: use the Plus 2 W's 8 MB of PSRAM for the large, long-held buffers that crowd the 378 KB
 SRAM heap today, so that SSH logins, TLS connections and `mail sync` stop being refused while
@@ -380,15 +380,23 @@ So a quarter or so of the call sites hold nearly all the bytes that can move. Ev
 its peak at once comes to roughly 0.5 MB: PSRAM's size isn't the limit; its speed and the rules
 above are.
 
-What that buys, on dev-1's measured scenarios (arithmetic from §1's figures; the Plus 2 W's own
-measurement of the scenario is #1159):
+What that buys, measured on dev-3 after phase 2 (#1159; the run and its figures in §8.1, "The
+phase 2 scenario"), with dev-1's figures for what isn't measured yet:
 
-- **`tar x` with three SSH sessions:** of 230-259 KB in SRAM, the 142 KB of SSH stays, and about
-  93 KB (tar's paths, zlib, the job's buffers after M2) moves. TLS connections and `mail sync`
-  that were refused would fit.
-- **A Lua script:** up to 160 KB of SRAM today; 38 KB after (stack and bridge block).
-- **`mail sync`:** about 80-100 KB of its 146 KB check is work state that moves; its TLS
-  connection stays.
+- **`tar x` with three SSH sessions:** the three idle sessions hold 168 KB either way. Before
+  phase 2 the extraction added 102 KB of SRAM (tar's job and paths 49 KB, zlib 39 KB, the
+  directory tables 12 KB) for 256 KB in use and a largest free block of 88 KB at its lowest;
+  after, it adds 41 KB (the job 33 KB, zlib's state 7 KB) with 60 KB in PSRAM (the window
+  32 KB, the paths growing to 16 KB, the directory tables 12 KB) for 196 KB in use and 107 KB
+  free in one block. 61 KB of SRAM moved; the job's 33 KB waits for phase 4 (#1165). A TLS
+  request (`http head`) and a Lua `sos.http` script were admitted on both images, in this run:
+  before phase 2 at a peak of 338 KB in use with 36 KB left in one block, after at 228 KB with
+  76 KB. `mail sync`'s check (146 KB free) fails before (124 KB free beside the extraction) and
+  passes after (183 KB); not run, dev-3 has no mail account.
+- **A Lua script:** up to 160 KB of SRAM today; 38 KB with `lua -p` (stack and bridge block;
+  M5, 2c).
+- **`mail sync`:** about 80-100 KB of its 146 KB check is work state that moves (phase 3,
+  #1161); its TLS connection stays.
 
 Limits that can then rise, each by experiment (user, 2026-12-06): every program's limit starts in
 PSRAM at today's figure and is raised in steps, measuring the cost at each. The limits: Lua's 128 KB, the directory
@@ -484,14 +492,15 @@ so a test build lets them change without a rebuild or a reflash:
 - `mem` marks a changed limit (`limit: lua 524288 bytes (test; default 131072)`), so a
   measurement's output records the limits it ran under.
 
-**Phase 2: the four big, simple moves** (merged: 2a #1125, 2b #1127, 2c #1131; the board run
-below is still owed, #1159). Lua's PSRAM mode, `lua -p` (§6), zlib (`gz.c`'s
+**Phase 2: the four big, simple moves** (merged: 2a #1125, 2b #1127, 2c #1131; the board run below
+in §8.1, #1159: the `tar x` scenario and the Lua benchmark are done, the forced history erase and
+`mail sync` need the console and are still owed). Lua's PSRAM mode, `lua -p` (§6), zlib (`gz.c`'s
 `zalloc` chooses `HEAP_BULK` for the window and the deflate tables, by size), tar's remembered
-paths, the directory tables (with their pressure moved to the PSRAM pool). About five call
-sites. Board run: the `tar x` scenario of §5 with three SSH sessions and a TLS request, before
-and after; the Lua benchmark; `uptime`'s longest flash write with a history sector erase forced
-during a PSRAM-heavy script (M3's case (c) already showed PSRAM survives that; this checks it
-with the real users).
+paths, the directory tables (with their pressure moved to the PSRAM pool). About five call sites.
+Board run: the `tar x` scenario of §5 with three SSH sessions and a TLS request, before and after;
+the Lua benchmark; `uptime`'s longest flash write with a history sector erase forced during a
+PSRAM-heavy script (M3's case (c) already showed PSRAM survives that; this checks it with the real
+users).
 
 - **2a, inflate's window and tar's paths:** inflate's 32 KB window (`gz.c`'s blocks of
   `GZ_BULK_MIN`, 8 KB, and more, `files/gz.h`) and tar's remembered paths are `HEAP_BULK`;
@@ -742,6 +751,45 @@ Core 0 meanwhile: `sha256sum` of a 1 MB file beside a looping script on core 1 (
   collected between them. Nothing to do with the pool.
 - **Decision (user, 2026-12-08):** merge `lua -p` as opt-in, SRAM the default (§10.2, answer 8,
   confirmed). The limit stays 128 KB until #1169 measures larger ones.
+
+**The phase 2 scenario** (run 2026-12-10 for #1159; dev-3, Release images, over SSH only). §5's
+`tar x` scenario: three SSH sessions open, one extracting a gzipped archive of 2,000 64-byte
+files into one directory on the encrypted card, a second reading `mem` every 1.5 s, the third
+asking for a TLS connection (`http head https://letsencrypt.org/`) and starting a Lua script
+that makes one (`sos.http.get`) 20 s and 90 s in. Before: main at `ff7ecec1`, the commit before
+2a (built against Lua 5.4.9, its own). After: main at `5a850e9a` (phase 2 and #1160 merged).
+One run each; the figures are the samples' extremes, so a peak between two samples is missed.
+KB = 1024 bytes:
+
+| | Before (`ff7ecec1`) | After (`5a850e9a`) |
+|---|---|---|
+| Three idle sessions, in use / largest free block | 168 KB / 204 KB | 168 KB / 208 KB |
+| During the extraction alone, in use / largest free | 256 KB / 88-94 KB | 196 KB / 107-140 KB |
+| What the extraction added, SRAM | 102 KB: job and paths 49, zlib 39, directory tables 12 | 41 KB: job 33 (paths in PSRAM), zlib's state 7 |
+| In PSRAM | 0 | 36 KB rising to 60 KB: window 32, paths up to 16, directory tables 12 |
+| Peak with the TLS request and the script, in use / largest free | 338 KB / 36 KB | 228 KB / 76 KB |
+| `http head` (TLS) at 20 s and 90 s | admitted, admitted | admitted (the extraction was over by 90 s) |
+| Lua `sos.http.get` at 20 s and 90 s | admitted, admitted | admitted |
+| Free beside the extraction alone, against `mail sync`'s 146 KB | 124 KB: refused | 183 KB: admitted |
+| Bulk requests that fell back to SRAM | | 0 |
+| `tar x`, 2,000 files | 136 s | 82 s (not a speed figure: see below) |
+
+- **61 KB of SRAM moved:** inflate's window, tar's paths and the directory tables, as 2a and 2b
+  intended. The §5 estimate of 93 KB counted tar's job too, which waits for phase 4 (#1165).
+- **Admission:** on this card and this archive the TLS request and the script were admitted on
+  both images, the before image with 36 KB left in one block at the peak: the TLS admission's
+  29.4 KB (§1) and no more. dev-1's 8,400-file run (#687) refused them. `mail sync` wasn't
+  run (no account on dev-3): its check is arithmetic on the measured free figure.
+- **The extraction times aren't comparable:** the before run's second probe round (a script on
+  core 1, which slows core 0 about 3.5×, M5) fell inside its extraction; the after image's
+  extraction was over before it. 2a measured the window's move at +2 % on a whole `tar x`.
+- **Not run:** `mail sync` with a real account, and the forced history erase during a `lua -p`
+  script (`uptime`'s longest flash write), both need the console (`mail add`, `health
+  history-fill` in a test build). The Lua benchmark is M5 above.
+- **Aside:** a first attempt extracted 8,400 files, as dev-1's run did. On this card file
+  creation and removal in a directory that large run at 1-3 files a second (a directory scan per
+  name): the extraction was stopped after 40 min and the archive cut to 2,000 files, which
+  extract at 24 a second.
 
 ## 9. Testing
 
