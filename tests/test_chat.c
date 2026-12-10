@@ -2,7 +2,9 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Unit tests for src/chat/chat.c: wall, chat and who between shells (with the real shell_core.c
-// and termtext.c).
+// and termtext.c). Built twice: as on a Pico 2 W (no PSRAM pool) and, as test_chat_psram, over a
+// pool (core/psheap.c over a buffer, docs/design/psram.md §7 phase 3), where the ring is
+// HEAP_BULK's.
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -14,6 +16,9 @@
 #include "shell/login.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
+#ifdef SOS_CHAT_PSRAM
+#include "core/psheap.h"
+#endif
 #include "ssh/sshd.h"
 #include "test.h"
 
@@ -123,6 +128,33 @@ void dirtable_reclaim(void) {
 
 #define RING_BYTES (CHAT_RING * sizeof(char[300]))     // at least: 16 messages of 257+ bytes
 
+#ifdef SOS_CHAT_PSRAM
+#define POOL (256 * 1024)
+static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
+
+// Take all the pool will give, under HEAP_HEALTH; give it back with drain().
+static void *fill[64];
+static void fill_pool(void) {
+    for (int i = 0; i < 64 && psheap_largest_free(); i++)
+        fill[i] = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free());
+    CHECK_EQ(psheap_largest_free(), 0);
+}
+
+static void drain(void) {
+    for (int i = 0; i < 64; i++) {
+        heap_release(HEAP_HEALTH, fill[i]);
+        fill[i] = NULL;
+    }
+}
+#endif
+
+// Only SRAM for the ring, as on a Pico 2 W: the pool, if any, is filled until setup().
+static void sram_only(void) {
+#ifdef SOS_CHAT_PSRAM
+    fill_pool();
+#endif
+}
+
 static uint64_t fake_now;
 static unsigned stamps;
 static uint64_t now_us(void) { return fake_now; }
@@ -136,6 +168,9 @@ static shell_t sh[N];
 
 static void setup(void) {
     chat_init(&hooks);
+#ifdef SOS_CHAT_PSRAM
+    drain();
+#endif
     CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);      // chat_init() gives a held ring back
     fake_free = (size_t)1 << 30;
     stamps = 0;
@@ -444,6 +479,7 @@ TEST(undelivered_shell_holds_only_its_own_messages) {
 // nothing is half done; with room again they work.
 TEST(no_memory_for_the_ring) {
     setup();
+    sram_only();
     chat_register(&sh[0], 0, "console", "console");
     chat_register(&sh[1], 1, "alice", "a");
     fake_free = heap_reserve() + 1024;          // under the reserve with the ring taken
@@ -483,6 +519,7 @@ TEST(no_memory_for_the_ring) {
 // (#1088).
 TEST(a_ring_short_of_memory_asks_the_directory_tables) {
     setup();
+    sram_only();
     chat_register(&sh[0], 0, "console", "console");
     chat_register(&sh[1], 1, "alice", "a");
     fake_free = heap_reserve() + 1024;
@@ -984,7 +1021,60 @@ TEST(unregister_cancels_the_chat_prompt) {
     shell_cancel_question(&sh[1]);
 }
 
+#ifdef SOS_CHAT_PSRAM
+// --- over a PSRAM pool (test_chat_psram; psram.md §7 phase 3, #1164) ---------------------------
+//
+// Every case above runs again over a pool, so the ring lands there (those about SRAM's reserve
+// fill it first). Then: that it does and goes back to the pool when given back, and that a full
+// pool sends it to SRAM, counted as a fallback.
+
+static void fresh_pool(void) {
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+}
+
+TEST(the_ring_lands_in_the_pool) {
+    setup();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    size_t fb = heap_bulk_fallbacks();
+    type(1, "wall hi\r");
+    pass();
+    CHECK(has(0, "[wall t1 alice/1] hi\n"));
+    CHECK(heap_tag_used_in(HEAP_CHAT, HEAP_POOL_PSRAM) >= RING_BYTES);
+    CHECK_EQ(heap_tag_used_in(HEAP_CHAT, HEAP_POOL_SRAM), 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    fake_now += (uint64_t)CHAT_KEEP_S * 1000000;
+    pass();
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), 0);
+}
+
+// The pool full: the ring falls back to SRAM, counted, and wall works as before.
+TEST(a_full_pool_sends_the_ring_to_sram) {
+    setup();
+    fill_pool();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    size_t fb = heap_bulk_fallbacks();
+    type(1, "wall hi\r");
+    pass();
+    CHECK(has(0, "[wall t1 alice/1] hi\n"));
+    CHECK(heap_tag_used_in(HEAP_CHAT, HEAP_POOL_SRAM) >= RING_BYTES);
+    CHECK_EQ(heap_tag_used_in(HEAP_CHAT, HEAP_POOL_PSRAM), 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+}
+
+#define OVER_THE_POOL fresh_pool();
+#define POOL_CASES                                                                          \
+    RUN(the_ring_lands_in_the_pool);                                                        \
+    RUN(a_full_pool_sends_the_ring_to_sram);
+#else
+#define OVER_THE_POOL
+#define POOL_CASES
+#endif
+
 TEST_MAIN(
+    OVER_THE_POOL
     RUN(wall_reaches_everyone_else);
     RUN(wall_alone_and_usage);
     RUN(wall_from_a_script);
@@ -1012,4 +1102,5 @@ TEST_MAIN(
     RUN(a_long_message_cant_fake_a_header_on_a_row);
     RUN(who_lists_shells);
     RUN(unregister_cancels_the_chat_prompt);
+    POOL_CASES
 )

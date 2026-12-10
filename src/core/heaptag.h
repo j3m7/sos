@@ -29,7 +29,8 @@ typedef enum {
     HEAP_SHELL,     // the SSH sessions' shells, allocated at login (docs/design/ssh-detach.md),
                     // and the console's password shell and held output while a command is held
                     // behind its lock (shell/console_hold.h), and a running script's state
-                    // (shell/script.h)
+                    // (shell/script.h); the shells internal, the detached shells' output and
+                    // cron's task runner bulk (docs/design/psram.md §4.5)
     HEAP_MAIL,      // a mail command's session: the IMAP parser and buffers (src/mail/)
     HEAP_DIRTABLE,  // the directory tables (files/dirtable.h): a cache, given back under pressure
     HEAP_CHAT,      // wall and chat's message ring, while chat is in use (chat/chat.h)

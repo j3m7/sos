@@ -3,12 +3,18 @@
 //
 // Unit tests for src/ssh/detach.c: the pool of detached SSH shells (docs/design/ssh-detach.md),
 // with the real shell_core.c, and for the shell_core.c helpers it uses (shell_rebind(),
-// shell_worth_keeping(), shell_last_command()). The command module is faked.
+// shell_worth_keeping(), shell_last_command()). The command module is faked. Built twice: as
+// on a Pico 2 W (no PSRAM pool) and, as test_ssh_detach_psram, over a pool (core/psheap.c over a
+// buffer, docs/design/psram.md §7 phase 3), where the ring is HEAP_BULK's.
 
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "core/heap.h"
 #include "core/heaptag.h"
+#ifdef SOS_DETACH_PSRAM
+#include "core/psheap.h"
+#endif
 #include "shell/complete.h"
 #include "shell/login.h"
 #include "shell/shell.h"
@@ -201,6 +207,42 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
     n_answered++;
 }
 
+// --- the heap --------------------------------------------------------------------------------
+
+// SRAM's free bytes as the board's heap would say them (core/heap.c's, weak in heaptag.c):
+// plenty, unless a test puts SRAM short of its reserve.
+static size_t fake_free = SIZE_MAX;
+size_t heap_free(void) {
+    return fake_free;
+}
+
+#ifdef SOS_DETACH_PSRAM
+#define POOL (256 * 1024)
+static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
+
+// Take all the pool will give, under HEAP_HEALTH; give it back with drain().
+static void *fill[64];
+static void fill_pool(void) {
+    for (int i = 0; i < 64 && psheap_largest_free(); i++)
+        fill[i] = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free());
+    CHECK_EQ(psheap_largest_free(), 0);
+}
+
+static void drain(void) {
+    for (int i = 0; i < 64; i++) {
+        heap_release(HEAP_HEALTH, fill[i]);
+        fill[i] = NULL;
+    }
+}
+#endif
+
+// Only SRAM for the ring, as on a Pico 2 W: the pool, if any, is filled until setup().
+static void sram_only(void) {
+#ifdef SOS_DETACH_PSRAM
+    fill_pool();
+#endif
+}
+
 // --- the shells, as sshd.c allocates and frees them ------------------------------------------
 
 #define NFREED 8
@@ -251,6 +293,10 @@ static void drop(ssh_shell_t *s) {
 }
 
 static void setup(void) {
+#ifdef SOS_DETACH_PSRAM
+    drain();
+#endif
+    fake_free = SIZE_MAX;
     memset(fk, 0, sizeof(fk));
     detach_set_free(free_hook);
     n_freed = 0;
@@ -847,6 +893,28 @@ TEST(pool_full_oldest_idle_makes_room) {
     finish();
 }
 
+// SRAM short of its reserve, as on a Pico 2 W (or a Plus with its pool full): the ring's
+// HEAP_BULK request falls back keeping the reserve and is refused, and the detach takes it from
+// the reserve as heap_alloc() always let it (#1164): a dropped connection keeps its running work.
+TEST(a_detach_short_of_the_reserve_still_gets_its_ring) {
+    setup();
+    sram_only();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    job_t j = {.run = true};
+    shell_run_job(&s->sh, job_step, &j);
+    fake_free = HEAP_RESERVE;
+    size_t fb = heap_bulk_fallbacks();
+    const char *why = NULL;
+    CHECK(detach_shell(s, 100, &why));
+    CHECK(s->ring != NULL);
+    CHECK(heap_pool_of(s->ring) == HEAP_POOL_SRAM);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    CHECK(shell_job_running(&s->sh));
+    fake_free = SIZE_MAX;
+    finish();
+    CHECK_EQ(j.cancels, 1);
+}
+
 // --- keys and freeing all --------------------------------------------------------------------
 
 TEST(key_matches) {
@@ -1065,7 +1133,66 @@ TEST(a_job_ending_before_the_prompt_is_shown_once) {
     finish();
 }
 
+#ifdef SOS_DETACH_PSRAM
+// --- over a PSRAM pool (test_ssh_detach_psram; psram.md §7 phase 3, #1164) ---------------------
+//
+// Every case above runs again over a pool, so a ring lands there. Then: that it does and is given
+// back on attach, and that a full pool sends it to SRAM, counted as a fallback.
+
+static void fresh_pool(void) {
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+}
+
+TEST(the_ring_lands_in_the_pool) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    shell_ask(&s->sh, "Name? ", false, on_answer, NULL);
+    size_t fb = heap_bulk_fallbacks(), sram = heap_tag_used_in(HEAP_SHELL, HEAP_POOL_SRAM);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 100, &why));
+    CHECK(psheap_owns(s->ring));
+    CHECK(heap_tag_used_in(HEAP_SHELL, HEAP_POOL_PSRAM) >= SSH_DETACH_RING);
+    CHECK_EQ(heap_tag_used_in(HEAP_SHELL, HEAP_POOL_SRAM), sram);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    shell_printf(&s->sh, "hello\n");
+    CHECK(!strcmp(ring_text(s), "hello\r\n"));
+    detach_attach(s, &io, &fk[1], 0, 200);
+    CHECK(strstr(fk[1].out, "hello\r\n") != NULL);
+    CHECK(s->ring == NULL);
+    CHECK_EQ(heap_tag_used_in(HEAP_SHELL, HEAP_POOL_PSRAM), 0);
+    drop(s);
+    finish();
+}
+
+TEST(a_full_pool_sends_the_ring_to_sram) {
+    setup();
+    fill_pool();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    shell_ask(&s->sh, "Name? ", false, on_answer, NULL);
+    size_t fb = heap_bulk_fallbacks(), sram = heap_tag_used_in(HEAP_SHELL, HEAP_POOL_SRAM);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 100, &why));
+    CHECK(heap_pool_of(s->ring) == HEAP_POOL_SRAM);
+    CHECK(heap_tag_used_in(HEAP_SHELL, HEAP_POOL_SRAM) >= sram + SSH_DETACH_RING);
+    CHECK_EQ(heap_tag_used_in(HEAP_SHELL, HEAP_POOL_PSRAM), 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    shell_printf(&s->sh, "hello\n");
+    CHECK(!strcmp(ring_text(s), "hello\r\n"));
+    finish();
+}
+
+#define OVER_THE_POOL fresh_pool();
+#define POOL_CASES                                                                          \
+    RUN(the_ring_lands_in_the_pool);                                                        \
+    RUN(a_full_pool_sends_the_ring_to_sram);
+#else
+#define OVER_THE_POOL
+#define POOL_CASES
+#endif
+
 TEST_MAIN(
+    OVER_THE_POOL
     RUN(wanted_only_with_something_to_keep);
     RUN(detach_keeps_question_and_history);
     RUN(no_free_function_no_detach);
@@ -1091,4 +1218,6 @@ TEST_MAIN(
     RUN(a_paused_background_job_lets_a_detached_shell_expire);
     RUN(attach_replays_the_ring_then_the_jobs_in_order);
     RUN(a_job_ending_before_the_prompt_is_shown_once);
+    RUN(a_detach_short_of_the_reserve_still_gets_its_ring);
+    POOL_CASES
 )

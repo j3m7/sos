@@ -125,7 +125,11 @@ static bool ring_take(void) {
     idle = false;
     if (ring)
         return true;
-    ring = heap_alloc_or_reclaim(HEAP_CHAT, CHAT_RING * sizeof(msg_t));
+    // Bulk (docs/design/psram.md §5): typed messages, read and written only on core 0's main loop
+    // (the shells' commands and delivery, chat_poll(), a script's sos.wall served by lua_host.c),
+    // never by core 1 or an interrupt handler. Without room in the pool it falls back as
+    // heap_alloc_or_reclaim() did, so a board without PSRAM behaves as before.
+    ring = heap_alloc_or_reclaim_in(HEAP_CHAT, HEAP_BULK, CHAT_RING * sizeof(msg_t));
     if (!ring)
         return false;
     memset(ring, 0, CHAT_RING * sizeof(msg_t));         // seq 0: empty

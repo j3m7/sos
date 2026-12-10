@@ -509,7 +509,15 @@ static void task_start(unsigned n) {
     entry_t *e = &tab[n - 1];
     char shown[WHAT_SHOWN + 1];
     what_shown(e->what, shown, sizeof(shown));
-    runner_t *r = heap_zalloc(HEAP_SHELL, sizeof(*r));
+    // Bulk (docs/design/psram.md §5), though it embeds a shell (§3.3 keeps shells internal): this
+    // one is never typed into (cron_io reads nothing, admin false), its line is the table's from
+    // the card, and its output goes to the log through out[], so nothing secret enters it:
+    // shell_end()'s wipe is every shell's teardown, here of buffers nothing typed into. No member
+    // is a file's buffer (§3.2), and it is used on the main loop only, a Lua task's script on
+    // core 1 being reached through lua_handle, never through the block. Unlike heap_zalloc(), a
+    // fallback keeps SRAM's reserve (§4.3): a task refused there is logged and shown as refused,
+    // as one refused for memory always was.
+    runner_t *r = heap_zalloc_in(HEAP_SHELL, HEAP_BULK, sizeof(*r));
     if (!r) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
                 "cron: entry %u '%s' refused: not enough memory", n, shown);

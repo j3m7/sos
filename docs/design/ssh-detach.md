@@ -118,7 +118,8 @@ static ssh_shell_t *detached[SOS_SSH_MAX_DETACHED];       // NULL = free
 The worst case needs everything at once: three live sessions and two detached ones. If
 allocation fails at login, the session gets `out of memory: no shell` and is disconnected. If
 the ring can't be allocated when detaching, the shell is ended as today, with a log line. A
-detach never fails halfway.
+detach never fails halfway. The ring is `HEAP_BULK` (#1164): in PSRAM on a Pico Plus 2 W while
+the pool has room, else in SRAM, where it may use the 64 KB reserve as the shell did.
 
 ## 5. Behaviour
 

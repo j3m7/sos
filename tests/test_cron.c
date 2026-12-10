@@ -5,6 +5,8 @@
 // checks, the tick, one task at a time, the runner's output in the log and its rate limit, the
 // time limit, `cron stop` from SSH, `cron off` persisting, the crash marker, and scripts run as
 // tasks (#685's check on the runner's non-admin shell). The board is cron_port.h's fakes below.
+// Built twice: as on a Pico 2 W (no PSRAM pool) and, as test_cron_psram, over a pool
+// (core/psheap.c over a buffer, docs/design/psram.md §7 phase 3), where the runner is HEAP_BULK's.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -12,8 +14,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#ifdef SOS_CRON_PSRAM
+#include "core/psheap.h"
+#endif
 #include "cron/cron.h"
 #include "cron/cron_port.h"
 #include "cron/cron_sched.h"
@@ -227,6 +233,40 @@ void *__wrap_heap_alloc(heap_tag_t tag, size_t n) {
     if (n >= allocs_fail_from && n < allocs_fail_below)
         return NULL;
     return __real_heap_alloc(tag, n);
+}
+
+// SRAM's free bytes as the board's heap would say them (core/heap.c's, weak in heaptag.c):
+// plenty, unless a test puts SRAM short of its reserve.
+static size_t fake_free = SIZE_MAX;
+size_t heap_free(void) {
+    return fake_free;
+}
+
+#ifdef SOS_CRON_PSRAM
+#define POOL (256 * 1024)
+static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
+
+// Take all the pool will give, under HEAP_HEALTH; give it back with drain().
+static void *fill[64];
+static void fill_pool(void) {
+    for (int i = 0; i < 64 && psheap_largest_free(); i++)
+        fill[i] = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free());
+    CHECK_EQ(psheap_largest_free(), 0);
+}
+
+static void drain(void) {
+    for (int i = 0; i < 64; i++) {
+        heap_release(HEAP_HEALTH, fill[i]);
+        fill[i] = NULL;
+    }
+}
+#endif
+
+// Only SRAM for the runner, as on a Pico 2 W: the pool, if any, is filled until fresh().
+static void sram_only(void) {
+#ifdef SOS_CRON_PSRAM
+    fill_pool();
+#endif
 }
 
 // The marker cron.c sets while entry n runs its line `what` (the magic, 8 bits of the line's
@@ -476,6 +516,10 @@ static int64_t at(int y, int mo, int d, int h, int mi) {
 
 static void fresh(void) {
     cron_reset();
+#ifdef SOS_CRON_PSRAM
+    drain();
+#endif
+    fake_free = SIZE_MAX;
     ff_reset();
     log_clear();
     clock_ok = true;
@@ -1578,7 +1622,85 @@ TEST(a_time_in_a_dst_gap_shows_the_change) {
     cron_reset();
 }
 
+// SRAM short of its reserve, as on a Pico 2 W (or a Plus with its pool full): the runner's
+// HEAP_BULK request falls back keeping the reserve, so the task is refused, logged and listed as
+// refused (#1164); with room again it runs.
+TEST(a_task_short_of_the_reserve_is_refused) {
+    fresh();
+    sram_only();
+    CHECK(says(&con, &con_chan, "cron add every 1h -- pwdx", "added"));
+    log_clear();
+    size_t fb = heap_bulk_fallbacks();
+    CHECK(says(&con, &con_chan, "cron run 1", "queued"));
+    fake_free = HEAP_RESERVE;
+    cron_poll();
+    fake_free = SIZE_MAX;
+    CHECK(in_log("cron: entry 1 'pwdx' refused: not enough memory"));
+    CHECK(!cron_task_running());
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    CHECK(says(&con, &con_chan, "cron", "refused after 0 s"));
+    log_clear();
+    CHECK(run_now(1));
+    CHECK(in_log("cron 1: cwd / admin 0"));
+    CHECK(in_log("cron: entry 1 'pwdx' ended: ok after 0 s"));
+    cron_reset();
+}
+
+#ifdef SOS_CRON_PSRAM
+// --- over a PSRAM pool (test_cron_psram; psram.md §7 phase 3, #1164) ---------------------------
+//
+// Every case above runs again over a pool, so a task's runner lands there. Then: that it does and
+// is given back when the task ends, and that a full pool sends it to SRAM, counted as a fallback.
+
+static void fresh_pool(void) {
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+}
+
+// The runner embeds a shell and the entry's line twice (the inner line and the copy for messages).
+#define RUNNER_MIN (sizeof(shell_t) + 2 * SHELL_LINE_MAX)
+
+TEST(the_runner_lands_in_the_pool) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1h -- slow", "added"));
+    size_t fb = heap_bulk_fallbacks(), sram = heap_tag_used_in(HEAP_SHELL, HEAP_POOL_SRAM);
+    CHECK(run_now(1));
+    CHECK(cron_task_running());
+    CHECK(heap_tag_used_in(HEAP_SHELL, HEAP_POOL_PSRAM) >= RUNNER_MIN);
+    CHECK_EQ(heap_tag_used_in(HEAP_SHELL, HEAP_POOL_SRAM), sram);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK(says(&ssh, &ssh_chan, "cron stop", "cron: entry 1 stopped"));
+    CHECK(!cron_task_running());
+    CHECK_EQ(heap_tag_used_in(HEAP_SHELL, HEAP_POOL_PSRAM), 0);
+    cron_reset();
+}
+
+TEST(a_full_pool_sends_the_runner_to_sram) {
+    fresh();
+    fill_pool();
+    CHECK(says(&con, &con_chan, "cron add every 1h -- slow", "added"));
+    size_t fb = heap_bulk_fallbacks(), sram = heap_tag_used_in(HEAP_SHELL, HEAP_POOL_SRAM);
+    CHECK(run_now(1));
+    CHECK(cron_task_running());
+    CHECK(heap_tag_used_in(HEAP_SHELL, HEAP_POOL_SRAM) >= sram + RUNNER_MIN);
+    CHECK_EQ(heap_tag_used_in(HEAP_SHELL, HEAP_POOL_PSRAM), 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    CHECK(says(&ssh, &ssh_chan, "cron stop", "cron: entry 1 stopped"));
+    CHECK_EQ(heap_tag_used_in(HEAP_SHELL, HEAP_POOL_SRAM), sram);
+    cron_reset();
+}
+
+#define OVER_THE_POOL fresh_pool();
+#define POOL_CASES                                                                          \
+    RUN(the_runner_lands_in_the_pool);                                                      \
+    RUN(a_full_pool_sends_the_runner_to_sram);
+#else
+#define OVER_THE_POOL
+#define POOL_CASES
+#endif
+
 TEST_MAIN(
+    OVER_THE_POOL
     RUN(add_list_and_file);
     RUN(a_backslash_is_kept);
     RUN(add_checks);
@@ -1606,4 +1728,6 @@ TEST_MAIN(
     RUN(kept_lines_and_del_and_room);
     RUN(a_card_change_empties_the_queue);
     RUN(a_time_in_a_dst_gap_shows_the_change);
+    RUN(a_task_short_of_the_reserve_is_refused);
+    POOL_CASES
 )
