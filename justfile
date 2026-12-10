@@ -86,7 +86,7 @@ lint:
 tidy *files:
     tools/tidy.sh {{ files }}
 
-# libFuzzer on a parser (clang): http nts_ke nts_ntp certbundle certchain config ping terminal words fsck fsck_exfat sums gz tar sshd_auth sftp_fs hostrec ssh sftp path sshd_tcp mail_sync dirtable ... (docs/development.md)
+# libFuzzer on a parser (clang): any tests/fuzz/fuzz_<target>.c, e.g. http, config, sftp, mail_sync (docs/development.md)
 fuzz target seconds="60":
     tools/build-dir.sh build-fuzz
     [[ -f build-fuzz/build.ninja ]] || CC=clang cmake -S tests -B build-fuzz -G Ninja -DSOS_FUZZ=ON
@@ -175,17 +175,9 @@ show-connected-boards:
 setup-boards *board:
     tools/setup-boards.sh {{ board }}
 
-# SSH hardware test, e.g. `just hw-ssh 192.168.1.20 -u me -q`
-hw-ssh host *opts:
-    tools/test/ssh-hw-test.sh {{ opts }} {{ quote(host) }}
-
-# SFTP hardware test (needs a formatted SD card), e.g. `just hw-sftp 192.168.1.20 -u me`
-hw-sftp host *opts:
-    tools/test/sftp-hw-test.sh {{ opts }} {{ quote(host) }}
-
-# Delete one build directory's outputs (ninja clean), keeping its configuration
-clean dir="build":
-    cmake --build {{ quote(dir) }} --target clean
+# Delete one build's outputs (ninja clean), keeping its configuration; preset as `just build`, or a build directory
+clean preset="debug":
+    cmake --build "$(tools/preset-dir.py --or-dir {{ quote(preset) }})" --target clean
 
 # Delete build/ and every build-*/ (not local.cmake, provision.conf or other ignored files);
 # a build directory kept off a shared folder (tools/build-dir.sh) goes with its symlink

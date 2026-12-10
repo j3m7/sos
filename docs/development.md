@@ -1114,7 +1114,7 @@ and on `src/`.
 It's committed, so nobody needs to build it except whoever updates the release.
 
 - **To update:** write the new release (for example `2026g`) in `tz/VERSION` and run
-  `tools/tz-bundle.sh`, then commit `tz/VERSION`, `tz/zones.bundle` and `tz/zones.bundle.gz`
+  `just bundle-tz` (`tools/tz-bundle.sh`), then commit `tz/VERSION`, `tz/zones.bundle` and `tz/zones.bundle.gz`
   (the bundle gzipped with `gzip -9n`: what `timectl zone install` downloads, #994; its SHA-256
   is compiled into the firmware by `cmake/bundle_hashes.cmake`). `tools/tz-bundle.sh --gzip`
   writes the `.gz` alone from the committed bundle. The diff shows which zones changed.

@@ -73,8 +73,8 @@ Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
 
 ### A starter bundle from your computer's roots
 
-`tools/root-bundle.sh` on a computer makes a `roots.pem` with the roots of the largest public
-CAs (Let's Encrypt, Google, DigiCert, Sectigo, GlobalSign, Amazon, GoDaddy, Microsoft, SSL.com:
+`just bundle-root-certs` (`tools/root-bundle.sh`) on a computer makes a `roots.pem` with the
+roots of the largest public CAs (Let's Encrypt, Google, DigiCert, Sectigo, GlobalSign, Amazon, GoDaddy, Microsoft, SSL.com:
 22 certificates, about 30 KB), so that most public sites work without a `tls roots add` each:
 
 ```
