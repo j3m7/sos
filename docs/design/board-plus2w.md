@@ -389,30 +389,37 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
   Plus header declares A2 support too (`:102-105`), and A4 ignores the extra block. Kept, so the
   UF2 path is the same on every board.
 
-## 7. PSRAM: constraints for phase 1
+## 7. PSRAM: constraints for phase 1, and what psram.md built since
 
 - **The SDK doesn't set it up unless asked.** `runtime_init_setup_psram()` is compiled only
   into `hardware_psram` (`psram.c:331-448`) and registered by
-  `PICO_RUNTIME_INIT_FUNC_RUNTIME(..., PICO_RUNTIME_INIT_PSRAM)` there (`:446-447`). SOS doesn't
-  link `hardware_psram` (`CMakeLists.txt:754-765`), so nothing touches QMI chip select 1 or
-  GPIO47. The one exception is a test image built with `-DSOS_PSRAM_TEST=ON`, for the `psram`
-  measurements ([psram.md §8](psram.md)). Decision: phase 1 keeps it that way. `PICO_RUNTIME_SKIP_INIT_PSRAM` needs no setting.
+  `PICO_RUNTIME_INIT_FUNC_RUNTIME(..., PICO_RUNTIME_INIT_PSRAM)` there (`:446-447`). Phase 1 of
+  this port didn't link it, so nothing touched QMI chip select 1 or GPIO47; the first image to do
+  so was the `psram` measurements' test build (`-DSOS_PSRAM_TEST=ON`, [psram.md §8](psram.md)).
+  **Since psram.md's phase 1a (#1119) every `plus2` image links it**, with
+  `PICO_AUTO_DETECT_PSRAM_SIZE=1`: a board whose PSRAM doesn't answer gets a pool of 0 bytes and
+  a boot log line, not a fault (psram.md §2). `SOS_PSRAM_TEST` now only adds the `psram` command.
 - The board header still sets `PICO_PSRAM_SIZE_BYTES` 8 MB, so the SDK's linker script gets a
   `PSRAM` memory region at `0x11000000` (`pico_standard_link/CMakeLists.txt:310-316`). Nothing
   is placed in it: SOS has no `__in_psram` data, and its own linker overrides
   (`config/ld/`) don't touch the region. The trial build's map confirms it: `PSRAM 0x11000000
-  0x00800000` is declared, and `.psram_load` and `.psram_noload` are both 0 bytes. Any access to `0x11000000-0x11ffffff` before phase 4 is a bug (what it reads, or
-  whether it faults, with the window unconfigured hasn't been tried).
+  0x00800000` is declared, and `.psram_load` and `.psram_noload` are both 0 bytes. Today the
+  PSRAM pool (`core/psheap`, psram.md §4.6) owns `0x11000000-0x117fffff`; only it, the `psram`
+  health checks and the `psram` test tool address the window (and its uncached mirror at
+  `0x15000000`) directly. Everything else reaches PSRAM through the heap API (`heap_alloc_in()`,
+  `heap_alloc_from()`, psram.md §4). Still no `__in_psram` data (psram.md §7, "Static data").
 - **GPIO47 is reserved** in the pin table (§3.2) so that `pin` and, later, Lua's GPIO access
   (#40) and card-detect settings can't take it. On the bare board its 100k pull-up keeps the
   PSRAM deselected.
-- For phase 4: SDK 2.3.1's flash erase and program clean the XIP cache first and, with
+- Flash writes: SDK 2.3.1's flash erase and program clean the XIP cache first and, with
   `hardware_psram` linked, set the PSRAM up again after (`flash_rp2350_restore_qmi_cs1()` calls
   `psram_initialize_internal`, `flash.c:121-140`, `psram.c:301`), so `flashop.c`'s writes
   shouldn't break a configured PSRAM. The same holds for SOS's `flash_do_cmd()` (the JEDEC read,
-  `health_board.c:166-171`). The cost and the check are measured in psram.md §8 (M3).
-- PSRAM use (heap, Lua, TCP and mail buffers, the dir table) is a design of its own, after
-  phase 3: [psram.md](psram.md).
+  `health_board.c:166-171`). The cost and the check were measured in psram.md §8.1 (M3): about
+  0.55 ms more per operation with dirty lines, and the PSRAM intact after every one.
+- PSRAM use (the heap's bulk class, Lua's PSRAM mode, the directory tables, mail and file
+  buffers) is a design of its own: [psram.md](psram.md). Its phases 0 to 2 are built; its status
+  paragraph says what is next. Not TCP buffers: lwIP's pools stay in SRAM (psram.md §3.2).
 
 ## 8. Build, CI and tools
 
@@ -480,7 +487,8 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
    §4.6). Board time, little code; no soak for now. Other hardware (the
    carrier board in `sos-board`, with an RV-8803 RTC, SD power switching and card detect) needs
    an RTC driver and its own pins: a design of its own.
-4. **PSRAM**: a design note first (§7). Not sized here.
+4. **PSRAM**: a design note first (§7): [psram.md](psram.md). Its phases 0 to 2 are built
+   (#1113 to #1131); 3 to 5 are issues, listed in its status paragraph.
 
 Each phase is a PR (or two) reviewed by the Reviewer, board-tested on dev-3, merged by its
 owner.
@@ -536,4 +544,5 @@ owner.
   from placement and channel noise; the phase 1 board run checks `wifi` and `net`.
 - **GPIO40-42 tied to the header's GP26-28.** Harmless while SOS drives none of them; Lua's
   GPIO access (#40) must treat each pair as one pin.
-- **PSRAM window.** Nothing may address `0x11000000` before phase 4 (§7).
+- **PSRAM window.** The PSRAM pool (`core/psheap`) owns `0x11000000`; everything but it and
+  its health checks goes through the heap API (§7, psram.md §4).
