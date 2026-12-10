@@ -255,12 +255,15 @@ data), shared by everything on both cores. These are the figures measured on dev
 | A Lua script | up to 128 KB, and 32 KB of core 1 stack while it runs and for 30 s after. It starts only if core 1's stack (when parked, in one block), 6 KB of buffers and 24 KB for its state fit above the 64 KB reserve, 64 KB more for each TLS connection still opening (#914) ("not enough free memory to start a script"), and it grows only while the reserve stays free ("not enough memory" beyond, #710; 64 KB more for each TLS connection still opening, #763). On a Pico Plus 2 W, `lua -p` puts the state in PSRAM and keeps only the stack and buffers, about 38 KB, in the heap ([lua.md](lua.md)) |
 
 On a Pico Plus 2 W ([psram.md](design/psram.md)) some of this is outside the heap: the directory
-tables live in the PSRAM pool entirely (#1127); a `tar x` of a gzipped archive keeps about 7 KB
-of zlib's state and 33 KB of its own job in the heap, with the 32 KB window and the remembered
-paths in PSRAM (dev-3, #1125); a `lua -p` script holds 38 KB in the heap and its state in PSRAM
+tables live in the PSRAM pool entirely (#1127); a `tar x` of a gzipped archive keeps about 7 KB of
+zlib's state and 21 KB of its own job in the heap, with the 32 KB window and the remembered paths in
+PSRAM (dev-3, #1125, #1159); a `lua -p` script holds 38 KB in the heap and its state in PSRAM
 (dev-3, #1131).
-`mem` shows a heap and a PSRAM column there. The extraction scenario below has not been measured
-on the Plus yet (#1159).
+`mem` shows a heap and a PSRAM column there. Measured on dev-3 (#1159, psram.md §8.1): three idle
+SSH sessions hold 168 KB; a `tar x` of 2,000 files beside them added 88 KB of SRAM before
+phase 2 and 28 KB after, with 60 KB in PSRAM, so the heap held 196 KB instead of 256 KB and the
+largest free block fell to 107 KB instead of 88 KB. A TLS request and a Lua `sos.http` script
+were admitted during it on both images.
 
 During an extraction of 8,400 files with 3 SSH sessions open (#687, #707), the heap held 230 to
 259 KB and the largest free block was 37 to 160 KB. A Lua `sos.http` request and `http head`
