@@ -879,7 +879,7 @@ endif()
 
 # Test builds on the Plus 2 W only: -DSOS_PSRAM_TEST=ON adds `psram`, the
 # PSRAM design's phase 0 measurements (docs/design/psram.md §8).
-option(SOS_PSRAM_TEST "TEST ONLY: set the PSRAM up and add the psram measurements (Plus 2 W)" OFF)
+option(SOS_PSRAM_TEST "TEST ONLY: add the psram measurements command (Plus 2 W)" OFF)
 if (SOS_PSRAM_TEST)
     if (NOT SOS_TEST_COMMANDS)
         message(FATAL_ERROR "SOS_PSRAM_TEST needs SOS_TEST_COMMANDS=ON (test builds only)")
@@ -958,7 +958,7 @@ if (SOS_TEST_COMMANDS)
             COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
         target_link_libraries(sos pico_multicore)   # core 1 even without Lua
         target_compile_definitions(sos PRIVATE SOS_PSRAM_TEST=1)
-        message(STATUS "SOS: this image sets up the PSRAM and has `psram` (SOS_PSRAM_TEST)")
+        message(STATUS "SOS: this image has `psram`, the PSRAM measurements (SOS_PSRAM_TEST)")
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")

@@ -1,8 +1,16 @@
 # PSRAM on the Pico Plus 2 W: design note
 
-Status (2026-12-07): merged (#1111, 994f5ee0); the user's answer to question 6 added. Nothing is built. This is phase 4 of the Plus 2 W port
-(docs/design/board-plus2w.md §7, §9), which promised a design of its own. The user's answers to §10's
-questions are in §10.1.
+Status (2026-12-10): phases 0 to 2 are built and merged; phases 3 to 5 are issues. Built: the
+measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
+limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths (2a #1125), the
+directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the secrets and DMA
+targets marked `HEAP_INTERNAL` (#1160). Next: phase 2's scenario run (#1159); phase 3 (#1161
+mail, #1162 editor and pager, #1163 certificates, #1164 rings); phase 4 (#1165 the split pattern
+on tar and gzip, #1166 mail, #1167 editor, #1168 file commands); phase 5 (#1169 Lua's PSRAM
+limit, #1170 the directory tables' budget, #1171 tar's paths); and two measurements left open
+(#1172 the uncached window, #1173 M2 again). The design itself was #1111, phase 4 of the Plus 2 W
+port (docs/design/board-plus2w.md §7, §9). The user's answers to §10's questions are in §10.1 and
+§10.2.
 
 Goal: use the Plus 2 W's 8 MB of PSRAM for the large, long-held buffers that crowd the 378 KB
 SRAM heap today, so that SSH logins, TLS connections and `mail sync` stop being refused while
@@ -60,11 +68,11 @@ refused (#687, #707). Memory, and the largest free block, are the limit on what 
 - **Setup.** `hardware_psram` registers `runtime_init_setup_psram()` as a runtime initialiser
   (`psram.c:446-447`). With `PICO_PSRAM_SIZE_BYTES` and `PICO_PSRAM_CS_PIN` from the board
   header it configures CS1 without checking the chip is there; `PICO_AUTO_DETECT_PSRAM_SIZE`
-  detects the size first (`psram.h`). Nothing links `hardware_psram` today (board-plus2w.md
-  §7). Phase 0's test build links it (§8); phase 1 will link it for the `plus2` family
-  (`cmake/board.cmake`) and set `PICO_AUTO_DETECT_PSRAM_SIZE=1`, so that a board whose PSRAM
-  doesn't answer has a pool of 0 bytes, and every `HEAP_BULK` allocation goes to SRAM (§4.3) with
-  a boot log line, instead of faulting on its first access.
+  detects the size first (`psram.h`). Since phase 1a (#1119) every `plus2` image links it
+  (`CMakeLists.txt`, the PSRAM block) with `PICO_AUTO_DETECT_PSRAM_SIZE=1`, so that a board whose
+  PSRAM doesn't answer has a pool of 0 bytes, and every `HEAP_BULK` allocation goes to SRAM
+  (§4.3) with a boot log line, instead of faulting on its first access. Phase 0's test build was
+  the first image to link it (§8).
 
 ## 3. Constraints
 
@@ -138,7 +146,7 @@ Already true and kept: `flashop.c` refuses a `flash_range_program()` source outs
   card delivers a byte every 320 ns and the SPI's receive FIFO holds 8: a stall of about 2.5 µs
   overruns it. Whether misses stall that long, under load from the other core, is not known.
   §8 (M2) measured it: a 64-sector write from PSRAM failed (§8.1), so **no DMA target goes in
-  PSRAM**.
+  PSRAM**. Why it failed is not known; a second run is #1173, after #1118.
 - **Wi-Fi and USB.** The CYW43 driver's PIO/DMA transfers use its own state and lwIP's static
   pools; USB uses its own dual-port RAM and TinyUSB's static buffers. None of it is heap and none
   of it moves. Rule: nothing handed to the Wi-Fi driver or lwIP is `HEAP_BULK`.
@@ -372,7 +380,8 @@ So a quarter or so of the call sites hold nearly all the bytes that can move. Ev
 its peak at once comes to roughly 0.5 MB: PSRAM's size isn't the limit; its speed and the rules
 above are.
 
-What that buys, on dev-1's measured scenarios:
+What that buys, on dev-1's measured scenarios (arithmetic from §1's figures; the Plus 2 W's own
+measurement of the scenario is #1159):
 
 - **`tar x` with three SSH sessions:** of 230-259 KB in SRAM, the 142 KB of SSH stays, and about
   93 KB (tar's paths, zlib, the job's buffers after M2) moves. TLS connections and `mail sync`
@@ -396,7 +405,8 @@ or the other. With the state in PSRAM:
   above the 64 KB reserve as now, and PSRAM for `LUA_START_MIN` (24 KB).
 - **The limit** (`MEMLIMIT_LUA`, 128 KB, `core/memlimit.h`) becomes a per-pool constant: 128 KB in SRAM, as now,
   and in PSRAM 128 KB at first, raised step by step with M5 rerun at each step to see what it
-  costs (§5, §10.1). PSRAM mode exists for its higher limit, so the steps aim well past SRAM's.
+  costs (§5, §10.1; the experiment is #1169). PSRAM mode exists for its higher limit, so the
+  steps aim well past SRAM's.
 - **One pool per script, SRAM by default, PSRAM when asked** (user, 2026-12-07, §10.2, answer 8,
   after M4's figures). The pool is chosen when the script starts and every block of its state
   comes from it; a block the pool refuses fails, with no fallback to the other pool (§4.3). So
@@ -409,14 +419,15 @@ or the other. With the state in PSRAM:
     It is refused when the PSRAM pool has no room for `LUA_START_MIN`, and on a board without
     PSRAM (no silent fallback to SRAM: the script asked for the larger limit). While it runs,
     the rest of the system slows (§8.1, M4): that is the trade the person asking for it makes.
-    `lua ps` shows which pool a running script's state is in. The option's letter is a
-    proposal, fixed when phase 2 builds it.
+    `lua ps` shows which pool a running script's state is in. Built as `-p` in 2c (#1131).
 - **Growth** checks the PSRAM pool's room instead of SRAM's reserve (`LUA_MEM_LOOK` stays).
 - **Speed** is the risk: the garbage collector chases pointers, and M4 (§8.1) showed that pointer
-  chasing in PSRAM on core 1 slows core 0's code about 10× in the worst case. M5 measures a
-  benchmark set with the state in each pool, and core 0's speed meanwhile. If scripts get much
-  slower, the state could start in SRAM and only large strings and tables' arrays go to PSRAM;
-  that needs a size test inside `lua_Alloc` and is not proposed unless M5 calls for it.
+  chasing in PSRAM on core 1 slows core 0's code about 10× in the worst case. M5 (§8.1) measured
+  real scripts: 1.6 to 2.3× slower with the state in PSRAM, and core 0's bulk work about 1.5×
+  slower beside a `-p` script than beside the same script in SRAM. The user merged `lua -p` as
+  it is, opt-in (2026-12-08). The split considered here (the state in SRAM, only large strings
+  and tables' arrays in PSRAM, with a size test inside `lua_Alloc`) is not built: PSRAM mode is
+  chosen by whoever needs the room, and the default pays nothing.
 
 ## 7. Phases
 
@@ -424,16 +435,17 @@ Each phase is a PR (or two), reviewed by the Reviewer, board-tested on dev-3 and
 owner. Every phase leaves the Pico 2 W's image behaving as before; its CI builds and host tests
 cover that.
 
-**Phase 0: measurements, alone** (user, 2026-12-06). A small test tool that runs the tests and
-prints the results on the console (§8); no allocator, no caller moves. It uses fixed regions of
-PSRAM. Each measurement has a stop condition; the figures go into this note (§8) and are
-reviewed before phase 1 starts.
+**Phase 0: measurements, alone** (user, 2026-12-06; built in #1113, results in §8.1). A small
+test tool that runs the tests and prints the results on the console (§8); no allocator, no
+caller moves. It uses fixed regions of PSRAM. Each measurement has a stop condition; the figures
+go into this note (§8) and are reviewed before phase 1 starts.
 
-**Phase 1: the pool and the API.** `hardware_psram` linked for `plus2` with size detection
-(§2), the PSRAM allocator (§4.6), `heap_alloc_in` and family, per-pool counters, `mem` and
-`sos.mem()` columns, the policy, the tag split of §4.5, the `psram` health check (§9). No caller
-uses `HEAP_BULK` yet, except the test commands. Host tests and a fuzz target for the pool
-through the API. And the tunable limits below, for the experiments of phases 2-5.
+**Phase 1: the pool and the API** (merged: 1a #1119, 1b #1120, 1c #1122). `hardware_psram`
+linked for `plus2` with size detection (§2), the PSRAM allocator (§4.6), `heap_alloc_in` and
+family, per-pool counters, `mem` and `sos.mem()` columns, the policy, the tag split of §4.5, the
+`psram` health check (§9). No caller used `HEAP_BULK` in this phase, except the test commands.
+Host tests and a fuzz target for the pool through the API. And the tunable limits below, for the
+experiments of phases 2-5.
 
 Phase 1 is three PRs:
 
@@ -472,7 +484,8 @@ so a test build lets them change without a rebuild or a reflash:
 - `mem` marks a changed limit (`limit: lua 524288 bytes (test; default 131072)`), so a
   measurement's output records the limits it ran under.
 
-**Phase 2: the four big, simple moves.** Lua's PSRAM mode, `lua -p` (§6), zlib (`gz.c`'s
+**Phase 2: the four big, simple moves** (merged: 2a #1125, 2b #1127, 2c #1131; the board run
+below is still owed, #1159). Lua's PSRAM mode, `lua -p` (§6), zlib (`gz.c`'s
 `zalloc` chooses `HEAP_BULK` for the window and the deflate tables, by size), tar's remembered
 paths, the directory tables (with their pressure moved to the PSRAM pool). About five call
 sites. Board run: the `tar x` scenario of §5 with three SSH sessions and a TLS request, before
@@ -499,20 +512,25 @@ with the real users).
   never touches SRAM's. Without it a script could be refused PSRAM held by the tables' cache.
   A script in PSRAM has no fallback, unlike every pool user before it, so `psram-march` (`health
   full`) now leaves the script's limit free and untested instead of taking the whole pool.
-- **Later, with the user:** the directory tables' budget on the Plus. Out of SRAM, the 32 KB
+- **Later, with the user (#1170):** the directory tables' budget on the Plus. Out of SRAM, the 32 KB
   `DT_BUDGET` no longer has SRAM's reason; `mem limit dirtable` measures a larger one (phase 5).
 
-**Phase 3: mail, editor, pager, pipes, globs, certificates, chat, detach rings.** One PR per
-area, moving only what §5 marks bulk: the structures that embed a `FIL` or a read buffer wait for
-phase 4. Board run: `mail sync` with `tar x` running; the editor and pager on a large file;
-`| more` on a large capture.
+**Phase 3: mail (#1161); editor, pager, pipes and globs (#1162); certificates (#1163); chat and
+detach rings (#1164).** One PR per area, moving only what §5 marks bulk: the structures that
+embed a `FIL` or a read buffer wait for phase 4. #1160 (the secrets and DMA targets marked
+`HEAP_INTERNAL`) came first, so each move is reviewed against declared neighbours.
+Board run: `mail sync` with `tar x` running; the editor and pager on a large file; `| more` on a
+large capture.
 
 **Phase 4: everything holding a `FIL` or a DMA buffer** (file jobs, tar's and gzip's jobs, the
 mail and editor structures §5 marks "after M2"). M2 failed (§8.1), so each one's `FIL` and DMA
 buffer split out into a fast block and the rest moves. The read-ahead and encrypted-card buffers
-stay internal either way.
+stay internal either way. The pattern is set on tar's and gzip's jobs first (#1165), then mail
+(#1166), the editor and `watch` (#1167) and the file commands (#1168).
 
-**Phase 5: raised limits**, one decision at a time (§5's list), each with the user.
+**Phase 5: raised limits**, one decision at a time (§5's list), each with the user: Lua's PSRAM
+limit (#1169), the directory tables' budget on the Plus (#1170), tar's remembered paths (#1171);
+the editor's, the pager's and the mail caps follow their phase 3 moves.
 
 Static data (`__uninitialized_psram`) is not planned: SOS's large static blocks are lwIP's pools
 and driver state, which stay in SRAM.
@@ -528,8 +546,8 @@ far are recorded, and nothing builds on them until the Reviewer and the user hav
 <m1|m2|m3|m4|all>`, that runs on the USB console and prints one line per figure. It lives in
 SOS, not in a separate image like `tools/hwcheck/`, because M2 needs the SD driver and FatFs as
 SOS configures them, M3 needs `flashop_run()` and the real stores, and M4 needs SSH and the main
-loop. It links `hardware_psram` only in a test build made with `-DSOS_PSRAM_TEST=ON`, so other
-Plus 2 W test images don't set the PSRAM up.
+loop. Its test build (`-DSOS_PSRAM_TEST=ON`) was the first image to link `hardware_psram`; since
+phase 1a every `plus2` image does (§2), and the option only adds the command.
 
 **M1. Speed.** Sequential read and write (memcpy SRAM→PSRAM, PSRAM→SRAM, PSRAM→PSRAM, 64 KB to
 1 MB), random 4-byte reads over 1 MB and over 8 MB, through the cached and the uncached window;
@@ -578,7 +596,7 @@ the start of phase 2, before Lua's move is merged. *Result:* Lua's PSRAM limit a
 split of §6 is needed. Since M4 (§8.1), M5 also measures core 0 meanwhile: M4's SHA-256 and SSH
 echo figures while each benchmark runs, with the state in SRAM and then in PSRAM. Lua's code
 is fetched from flash through the same cache in both, so the difference between the two is what
-moving the state costs core 0.
+moving the state costs core 0. Run for 2c on 2026-12-08; results in §8.1.
 
 ### 8.1 Results (dev-3, 2026-12-07)
 
@@ -606,8 +624,8 @@ uncached 519.1 and 513.6 ns. What this means:
 - A random read misses the cache either way, so it costs more cached (a whole line) than uncached
   (one word).
 - For phase 1, the pool could hand out its blocks through the uncached window (`0x15000000`)
-  for buffers that are written once and read in order: the cache would then hold only code. That
-  is an option for phase 1 to measure, not decided here.
+  for buffers that are written once and read in order: the cache would then hold only code.
+  Phase 1 didn't measure it; #1172 does, once phase 3 has given the pool some stream buffers.
 
 **M2. DMA from the card: stopped at the first 64-sector write from PSRAM.** Run 2026-12-07 on
 dev-3's own card (SK64G, serial 0x89948154), formatted plain for the run (§10.2, answer 7), with
@@ -633,7 +651,8 @@ image `48991570` (Release, `-DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON`). One ru
   of its own, for the SD driver, apart from PSRAM: it doesn't show the card is faulty.
 - 1 and 8 sectors a call from PSRAM matched SRAM's speed with no errors, so short DMA transfers
   from PSRAM work. Why 32 KB fails (twice the cache's size; a transmit DMA reading PSRAM, where
-  §3.2 expected trouble on receive) is not known, and one run can't tell.
+  §3.2 expected trouble on receive) is not known, and one run can't tell. A second run, with the
+  transfer size varied, is #1173, after #1118.
 - **Result for §3.2: DMA targets stay `HEAP_INTERNAL`.** Phase 4 is the split: each job's `FIL`
   and DMA buffer in a fast block, the rest in PSRAM.
 - The card was re-encrypted afterwards (a new card id; its key kept offline) and its man pages,
@@ -689,10 +708,40 @@ every flash operation, (c) core 1 writing PSRAM throughout:
   runs, core 0 slows by up to the M4 factor: SSH typing stays usable, but bulk work (TLS, zlib,
   transfers) slows with it.
 - A real script interleaves PSRAM accesses with computation, so it should cost less than M4's
-  loop. How much less, M5 measures (§8, M5).
+  loop. How much less, M5 measured: below.
 - With these figures the user chose **SRAM as Lua's default** and a PSRAM mode with higher
-  limits for the scripts that need them (§10.2, answer 8; §6). M5 still measures what PSRAM mode
-  costs, to set its limit.
+  limits for the scripts that need them (§10.2, answer 8; §6). M5 measured what PSRAM mode costs.
+
+**M5. Lua** (run 2026-12-08 for 2c, #1131, at head `567d7e0e`, Release images; dev-3, with dev-1
+as the control; medians of 7 runs). The benchmark set with the state in SRAM and with `lua -p`:
+
+| Benchmark | SRAM | PSRAM (`lua -p`) | |
+|---|---|---|---|
+| String building | 3.154 s | 4.966 s | 1.6× |
+| Table inserts and lookups | 6.805 s | 12.186 s | 1.8× |
+| JSON round trip | 1.875 s | 4.289 s | 2.3× |
+| Allocation-heavy loop | 3.152 s | 6.253 s | 2.0× |
+
+Core 0 meanwhile: `sha256sum` of a 1 MB file beside a looping script on core 1 (medians of 3):
+
+| | dev-3 main | dev-3 2c | dev-1 main | dev-1 2c |
+|---|---|---|---|---|
+| Alone | 1.049 s | 1.045 s | 1.059 s | 1.052 s |
+| Beside an SRAM script | 3.930 s | 3.576 s | 3.414 s | 2.719 s |
+| Beside a `-p` script | | 5.296 s | | refused |
+
+- Scripts run 1.6 to 2.3× slower with their state in PSRAM. The pointer-heavy work (tables, the
+  JSON round trip) costs most, as §3.4 expected.
+- Any busy script already slows core 0 about 3.5× on main; 2c doesn't change that. A `-p` script
+  slows it about 1.5× more, about 5× against core 0 alone: well under M4's 10×, since a real
+  script computes between its PSRAM accesses.
+- Not taken: SSH echo and transfer beside each benchmark, and `load`'s longest pass. #1169 takes
+  the echo and the pass at each step of the limit.
+- Four benchmarks back to back reach the 128 KB limit: lauxlib's buffer growth calls the
+  allocator with no emergency collection (stock Lua 5.4); the benchmark's background loop
+  collected between them. Nothing to do with the pool.
+- **Decision (user, 2026-12-08):** merge `lua -p` as opt-in, SRAM the default (§10.2, answer 8,
+  confirmed). The limit stays 128 KB until #1169 measures larger ones.
 
 ## 9. Testing
 
@@ -728,7 +777,7 @@ every flash operation, (c) core 1 writing PSRAM throughout:
 8. **Lua's default pool after M5** (§6, §8.1, raised 2026-12-07): M4 measured core 0 about 10×
    slower with core 1 missing in PSRAM continuously. When M5 has measured what real scripts cost,
    keep PSRAM as the default (answer 6), or make SRAM the default and PSRAM the option? Asked
-   again with M5's figures; nothing changes before then.
+   again with M5's figures (§8.1): SRAM stays the default (§10.2).
 
 ### 10.1 Answers (user, 2026-12-06)
 
@@ -752,7 +801,8 @@ every flash operation, (c) core 1 writing PSRAM throughout:
 8. Lua's default pool: "given that slow down i think sram as the default is best with a psram
    mode that offers higher memory limits for tasks that really need it." So a script's state is in
    **SRAM by default**, and **in PSRAM when `lua` is invoked in PSRAM mode** (`lua -p`, §6), with
-   the higher PSRAM limit. This replaces answer 6.
+   the higher PSRAM limit. This replaces answer 6. Confirmed after M5 (2026-12-08, §8.1): `lua -p`
+   merged as opt-in, its limit 128 KB until #1169.
 
 ## 11. Risks
 
@@ -762,7 +812,8 @@ every flash operation, (c) core 1 writing PSRAM throughout:
 - **PSRAM slows the whole system** through the shared cache. M4 (§8.1) measured it: core 0's
   code about 10× slower while core 1 misses in PSRAM continuously, and SSH echo up to 428 ms.
   Bulk use is kept to streams. Lua's state is in SRAM by default (§10.2, answer 8); only PSRAM
-  mode (`lua -p`) pays this cost, and M5 measures it to set that mode's limit.
+  mode (`lua -p`) pays this cost: M5 (§8.1) measured scripts 1.6 to 2.3× slower and core 0 about
+  1.5× slower beside one. #1169 sets that mode's limit.
 - **A longer interrupts-off window at flash writes** (M3): about 50 ms for an erase on dev-3
   (§8.1; §3.1's "up to about 400 ms" is the worst case). Dirty lines added about 0.55 ms
   (§8.1), so the clean by address outside the window isn't needed now.

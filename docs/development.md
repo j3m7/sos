@@ -773,10 +773,10 @@ handing the board on. Don't leave such an image on a board in use.
 ## Test commands: PSRAM measurements (Plus 2 W)
 
 A Plus 2 W test image built with `-DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON` on a `plus2w`
-preset sets the PSRAM up at boot and has `psram`, the phase 0 measurements of the PSRAM design
-([psram.md §8](design/psram.md#8-phase-0-measurements)). No other image touches the PSRAM. Console
-only (bare `psram` works anywhere). Each step holds the main loop (SSH and the network wait), so
-not for a board in use.
+preset has `psram`, the phase 0 measurements of the PSRAM design
+([psram.md §8](design/psram.md#8-phase-0-measurements)). Every `plus2w` image sets the PSRAM up
+at boot since #1119; this option adds the command only. Console only (bare `psram` works
+anywhere). Each step holds the main loop (SSH and the network wait), so not for a board in use.
 
 | Command | What it does |
 |---|---|
