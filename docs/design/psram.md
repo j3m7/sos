@@ -348,7 +348,9 @@ the source constants):
 | Mail | the sync's work state 13 KB (`sync_work_t`: its targets file is `f_read` into `targets_text`), the reply fields 33 KB (`reply_fields_t`: `hdr` is `f_read`'s buffer) | | internal: §3.2 wins over the "bulk" this row said before #1161; phase 4 (#1166) splits the buffer out and moves the rest |
 | Mail | reply job 14 KB (embeds a `FIL` and a `stage_t` with another, `mail_send.c:1110-1134`, `files/stage.h:39`), drafts 15 KB (`buf` is an `f_read` target, `:303-318`), the MIME viewer 26.6 KB plus the parser (`FIL in, of` and `ibuf`, `mime_view.c:45`, `:76`), save 7 KB | | after M2, or with the `FIL` and read buffer split out (§3.2, phase 4) |
 | Mail | accounts, login, `send_job_t`'s `j->imap`, `j->m` and `j->p` | | internal (§3.3) |
-| Editor, pager, shell | the editor's text, the pager's window, `\| more` captures, pipe rings (4 KB each), glob name lists | grow with use, within the reserve today | bulk |
+| Shell, pager | `\| more`'s capture, `watch`'s capture, a chain's pipe rings (4 KB each), glob name lists | `\| more`'s and the rings grow with use to 32 KB; `watch`'s is fixed; the glob list's names reach 8 KB, plus its arrays | bulk (phase 3, #1162): copied in and out, never a file's buffer; on core 0's main loop only |
+| Editor, pager | the editor's text, the pager's window | up to the editor's and pager's limits | internal for now: `f_read` fills both (§3.2), so a move needs a bounce read first. The editor's text is wiped before it is freed, so §3.3 keeps it internal until #1167 adds its rule: bulk by path unless `path_is_protected()`, the wipe kept in both pools |
+| Editor | the clipboard | up to 32 KB | internal (§3.3): wiped before it is freed |
 | Editor, pager | the editor's state (`edit_t` 11 KB), the viewers (`edit/view.c`'s `view_t` 10.7 KB), `watch` (12 KB): each embeds a `FIL` | | after M2, or with the `FIL` split out |
 | Shells | the console's and the SSH shells' structures | | internal (§3.3) |
 | Files | `cp` 7 KB, `du` 9 KB, checksums 10 KB, `tail` 4 KB, `man` unpack 10 KB, `fetch` 5 KB; `sd format`'s 32 KB work buffer; the time zone download 16 KB | | after M2; `sd test` and `sd rbench` buffers stay fast (they measure the card) |
@@ -558,6 +560,17 @@ large capture.
   with less than the reserve and its 5 KB free is now refused, logged and listed as refused (an
   unattended task has no claim on the room SSH and TLS count on). Host tests:
   `test_chat_psram`, `test_ssh_detach_psram` and `test_cron_psram`, those suites over a pool.
+
+- **3c, pipes, captures and globs** (built, PR pending; run on dev-3): `| more`'s
+  capture, `watch`'s, a chain's pipe rings and the glob name lists are `HEAP_BULK` (§5). Each starts
+  with an `_in` request, so it starts in the pool, grows there and fails in place when the pool
+  can't grow it (§4.2), with the message a full SRAM gives ("[out of memory: the output is cut
+  here]", "output over 32 KB for a pipe", "not enough free memory to expand ..."). A fallback keeps
+  the reserve as `heap_alloc_or_reclaim()` did. The editor's text and the pager's window stay
+  internal (`f_read` targets, #1167), and the editor's clipboard too (§3.3). The filters' state
+  (`pipe_stage_t`: `tail`'s lines and `grep`'s line go on to a `tee` or `>` file's `f_write`) and a
+  chain's state stay fast. Host tests: `test_pipe_psram` and `test_shell_line_psram`, those suites
+  over a pool.
 
 **Phase 4: everything holding a `FIL` or a DMA buffer** (file jobs, tar's and gzip's jobs, the
 mail and editor structures §5 marks "after M2"). M2 failed (§8.1), so each one's `FIL` and DMA

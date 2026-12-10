@@ -369,7 +369,9 @@ static bool clip_set(editor_t *ed, size_t from, size_t n) {
         wipe(ed->clip, ed->clip_cap);
         copy_out(ed, from, n, ed->clip);
     } else {
-        char *b = heap_alloc_or_reclaim(HEAP_EDIT, n ? n : 1);    // leaves HEAP_RESERVE
+        // Internal (docs/design/psram.md §3.3): it is wiped before it is freed, as the text may
+        // be a secret. Leaves HEAP_RESERVE.
+        char *b = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_INTERNAL, n ? n : 1);
         if (!b) {
             editor_message(ed, "not enough free memory to copy that (closing an SSH session "
                                "may help)");

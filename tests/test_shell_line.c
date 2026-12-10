@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for src/shell/shell_core.c: shell line editing and output.
+// Unit tests for src/shell/shell_core.c: shell line editing and output. Built twice: as on a
+// Pico 2 W (no PSRAM pool) and, as test_shell_line_psram, over a pool (core/psheap.c over a
+// buffer, docs/design/psram.md §7 phase 3), where `| more`'s and watch's captures, a chain's rings
+// and the glob lists are HEAP_BULK's.
 
 #include <stdint.h>
 #include <stdlib.h>
 
 #include "core/heap.h"
 #include "core/heaptag.h"
+#ifdef SOS_SHELL_PSRAM
+#include "core/psheap.h"
+#endif
 #include "files/bigjob.h"
 #include "files/partname.h"
 #include "files/path.h"
@@ -215,10 +221,12 @@ static bool fake_raw_step(shell_t *sh, void *arg, bool cancel) {
 static char paged_name[64], paged_text[SHELL_PIPE_MAX + 128];
 static size_t paged_len;
 static int paged_calls;
+static heap_pool_t paged_pool;              // where the capture was
 
 void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
     (void)sh;
     paged_calls++;
+    paged_pool = heap_pool_of(text);
     snprintf(paged_name, sizeof(paged_name), "%s", name);
     paged_len = len < sizeof(paged_text) - 1 ? len : sizeof(paged_text) - 1;
     memcpy(paged_text, text, paged_len);
@@ -3262,6 +3270,40 @@ TEST(filters_with_several_files_mark_each_file) {
     CHECK_OUT("grep t /a /b | wc\n4 4 32\nsos> ");
 }
 
+#ifdef SOS_SHELL_PSRAM
+#define POOL (256 * 1024)
+static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
+
+// Take all the pool will give but about `left` bytes, under HEAP_HEALTH; give it back with drain().
+static void *fill[64];
+static void fill_pool_but(size_t left) {
+    for (int i = 0; i < 64 && psheap_largest_free() > left; i++)
+        fill[i] = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free() - left);
+    CHECK(psheap_largest_free() <= left);
+}
+
+static void drain(void) {
+    for (int i = 0; i < 64; i++) {
+        heap_release(HEAP_HEALTH, fill[i]);
+        fill[i] = NULL;
+    }
+}
+#endif
+
+// Only SRAM for the shell's bulk blocks, as on a Pico 2 W: the pool, if any, is filled until
+// sram_done().
+static void sram_only(void) {
+#ifdef SOS_SHELL_PSRAM
+    fill_pool_but(0);
+#endif
+}
+
+static void sram_done(void) {
+#ifdef SOS_SHELL_PSRAM
+    drain();
+#endif
+}
+
 // --- globbing (docs/design/globbing.md, #970 phase 2) ----------------------------------------
 
 // The heap's free bytes as heap_alloc_reserved() sees them (core/heap.c's, weak in host builds):
@@ -3462,6 +3504,7 @@ TEST(glob_limits_refuse_the_line) {
     CHECK_EQ(n_executed, 0);
     stub_glob_fs_fail(false);
     clear_out();
+    sram_only();
     glob_heap_left = 0;                         // no room at all: the first block
     type("cat /big/*\r");
     CHECK_OUT("cat /big/*\nnot enough free memory to expand the line's patterns\nsos> ");
@@ -3470,6 +3513,7 @@ TEST(glob_limits_refuse_the_line) {
     type("cat /big/*\r");
     CHECK_OUT("cat /big/*\nnot enough free memory to expand /big/*\nsos> ");
     glob_heap_left = -1;
+    sram_done();
     CHECK_EQ(n_executed, 0);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);      // nothing kept from a refused line
 }
@@ -3478,6 +3522,7 @@ TEST(glob_limits_refuse_the_line) {
 // the output is paged (#1088).
 TEST(a_capture_short_of_memory_asks_the_directory_tables) {
     start(&io_plain);
+    sram_only();
     paged_calls = 0;
     glob_heap_left = 0;
     tables_hold = 1L << 20;
@@ -3488,6 +3533,7 @@ TEST(a_capture_short_of_memory_asks_the_directory_tables) {
     CHECK(!strcmp(paged_text, "<help>\n"));
     glob_heap_left = -1;
     tables_hold = 0;
+    sram_done();
 }
 
 static void idle(int passes);
@@ -8175,7 +8221,203 @@ TEST(an_emptied_line_is_whole_again) {
     shell_end(&sh);
 }
 
+#ifdef SOS_SHELL_PSRAM
+// --- over a PSRAM pool (test_shell_line_psram; psram.md §7 phase 3, #1162) ---------------------
+//
+// Every case above runs again over a pool (those about SRAM's reserve fill it first). Then, for
+// `| more`'s capture, watch's, a chain's ring and the glob list: that each lands in the pool (and
+// grows there), that a full pool sends it to SRAM, counted as a fallback, and that a block the
+// pool can't grow gives the message a full SRAM gives, without moving to SRAM.
+
+static void fresh_pool(void) {
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+}
+
+// 400 lines of 100 bytes: past the pager's 32 KB, so the capture grew from its first 2 KB.
+TEST(the_capture_for_more_lands_and_grows_in_the_pool) {
+    start(&io_plain);
+    paged_calls = 0;
+    size_t fb = heap_bulk_fallbacks();
+    type("big | more\r");
+    CHECK_EQ(paged_calls, 1);
+    CHECK_EQ(paged_pool, HEAP_POOL_PSRAM);
+    CHECK(paged_len > SHELL_PIPE_MAX);
+    CHECK(strstr(paged_text, "[output cut here: the pager takes 32 KB at most]") != NULL);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+TEST(a_full_pool_sends_the_capture_for_more_to_sram) {
+    start(&io_plain);
+    fill_pool_but(0);
+    paged_calls = 0;
+    size_t fb = heap_bulk_fallbacks();
+    type("big | more\r");
+    CHECK_EQ(paged_calls, 1);
+    CHECK_EQ(paged_pool, HEAP_POOL_SRAM);
+    CHECK(strstr(paged_text, "[output cut here: the pager takes 32 KB at most]") != NULL);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    drain();
+}
+
+// Room in the pool for the first 2 KB, not for more: the text is cut with the note a full SRAM
+// gives, and nothing moves to SRAM, which has plenty (psram.md §4.2).
+TEST(a_capture_the_pool_cant_grow_is_cut_as_in_sram) {
+    start(&io_plain);
+    fill_pool_but(3 * 1024);
+    paged_calls = 0;
+    size_t fb = heap_bulk_fallbacks();
+    type("big | more\r");
+    CHECK_EQ(paged_calls, 1);
+    CHECK_EQ(paged_pool, HEAP_POOL_PSRAM);
+    CHECK(paged_len < 4096);
+    CHECK(strstr(paged_text, "[out of memory: the output is cut here]") != NULL);
+    CHECK(!strncmp(paged_text, "line   0:", 9));
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    drain();
+}
+
+// watch's capture: in the pool, or in SRAM when the pool is full.
+TEST(the_watch_capture_lands_in_the_pool) {
+    start(&io_plain);
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    size_t fb = heap_bulk_fallbacks();
+    CHECK_EQ(capture("cmd x", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(len == 8 && !memcmp(text, "<cmd x>\n", 8));
+    CHECK_EQ(heap_pool_of(text), HEAP_POOL_PSRAM);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    heap_release(HEAP_EDIT, text);
+    fill_pool_but(0);
+    CHECK_EQ(capture("cmd x", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(len == 8 && !memcmp(text, "<cmd x>\n", 8));
+    CHECK_EQ(heap_pool_of(text), HEAP_POOL_SRAM);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    heap_release(HEAP_EDIT, text);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    drain();
+}
+
+// A chain's ring: sync writes 9,000 bytes at once, so the ring grows past its 4 KB, in the pool;
+// only the chain's own state is in SRAM.
+TEST(a_chain_ring_lands_and_grows_in_the_pool) {
+    start(&io_plain);
+    rd_len = 0;
+    size_t fb = heap_bulk_fallbacks();
+    type("sync 9000 | rd\r");
+    CHECK(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM) >= 9000);
+    run_out(50);
+    CHECK_EQ(rd_len, 9000);
+    CHECK(pattern_ok(rd_got, rd_len));
+    CHECK_OUT("sync 9000 | rd\nrd: 9000 bytes\nsos> ");
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+TEST(a_full_pool_sends_a_chain_ring_to_sram) {
+    start(&io_plain);
+    fill_pool_but(0);
+    rd_len = 0;
+    size_t fb = heap_bulk_fallbacks();
+    type("sync 9000 | rd\r");
+    CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM), 0);
+    run_out(50);
+    CHECK_EQ(rd_len, 9000);
+    CHECK_OUT("sync 9000 | rd\nrd: 9000 bytes\nsos> ");
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    drain();
+}
+
+// Room for the ring, not for its growth: the writer fails as at the 32 KB limit, with the same
+// message, and nothing moves to SRAM.
+TEST(a_chain_ring_the_pool_cant_grow_fails_the_writer) {
+    start(&io_plain);
+    fill_pool_but(4096 + 2048);
+    rd_len = 0;
+    size_t fb = heap_bulk_fallbacks();
+    type("sync 9000 | rd\r");
+    run_out(50);
+    CHECK_OUT("sync 9000 | rd\nsync: output over 32 KB for a pipe\nsos> ");
+    CHECK_EQ(rd_len, 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    drain();
+}
+
+// The glob list: in the pool while the line's job runs; in SRAM when the pool is full.
+TEST(the_glob_list_lands_in_the_pool) {
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    size_t fb = heap_bulk_fallbacks();
+    job_steps = 1000;
+    job_silent = 1000;
+    type("jobg *.log\r");
+    CHECK(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM) > 0);
+    CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_SRAM), 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    shell_end(&sh);
+    shell_forget(&sh);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    fill_pool_but(0);
+    type("jobg *.log\r");
+    CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM), 0);
+    CHECK(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_SRAM) > 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    shell_end(&sh);
+    shell_forget(&sh);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    job_steps = job_silent = 0;
+    drain();
+}
+
+// Room in the pool for the first block, not to grow it: the message a full SRAM gives.
+TEST(a_glob_list_the_pool_cant_grow_is_refused_as_in_sram) {
+    static char names[256][64];
+    static const char *card[257];
+    card[0] = "/big/";
+    for (int i = 1; i < 256; i++) {
+        snprintf(names[i], sizeof(names[i]), "/big/%04d", i);
+        card[i] = names[i];
+    }
+    card[256] = NULL;
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    fill_pool_but(2000);
+    size_t fb = heap_bulk_fallbacks();
+    type("cat /big/*\r");
+    CHECK_OUT("cat /big/*\nnot enough free memory to expand /big/*\nsos> ");
+    CHECK_EQ(n_executed, 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    drain();
+}
+
+#define OVER_THE_POOL fresh_pool();
+#define POOL_CASES                                                                          \
+    RUN(the_capture_for_more_lands_and_grows_in_the_pool);                                  \
+    RUN(a_full_pool_sends_the_capture_for_more_to_sram);                                    \
+    RUN(a_capture_the_pool_cant_grow_is_cut_as_in_sram);                                    \
+    RUN(the_watch_capture_lands_in_the_pool);                                               \
+    RUN(a_chain_ring_lands_and_grows_in_the_pool);                                          \
+    RUN(a_full_pool_sends_a_chain_ring_to_sram);                                            \
+    RUN(a_chain_ring_the_pool_cant_grow_fails_the_writer);                                  \
+    RUN(the_glob_list_lands_in_the_pool);                                                   \
+    RUN(a_glob_list_the_pool_cant_grow_is_refused_as_in_sram);
+#else
+#define OVER_THE_POOL
+#define POOL_CASES
+#endif
+
 TEST_MAIN(
+    OVER_THE_POOL
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
     RUN(editing_moves_and_inserts);
     RUN(editing_deletes_and_kills);
@@ -8536,4 +8778,5 @@ TEST_MAIN(
     RUN(time_goes_on_while_detached);
     RUN(time_keeps_the_commands_wildcards);
     RUN(time_tab_completes_the_command);
+    POOL_CASES
 )
