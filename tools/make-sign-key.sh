@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# Make a firmware signing key for your own boards: a secp256k1 private key in PEM form, as
+# Make a firmware signing key: a secp256k1 private key in PEM form, as
 # picotool's seal and the RP2350's secure boot take it, readable by you alone, outside the
 # repository. Prints its hash (the SHA-256 of the public key's 64 raw bytes: what a board's OTP
 # holds, `bootkey` prints and boards.conf's `key =` takes) and the local.cmake line that makes
@@ -11,10 +11,7 @@
 #   tools/make-sign-key.sh [<file>]    default ${XDG_CONFIG_HOME:-~/.config}/sos/sos-sign.pem
 #
 # An existing file is never replaced. A path inside the repository is refused: *.pem is
-# git-ignored there, so tools/lint-keys.sh would never see the key. This is for development
-# boards and boards of your own. A production board's keys are made away from the development
-# machine, never where an AI session runs (docs/security/production-runbook.md, "Make the
-# signing keys"); this script is not that procedure.
+# git-ignored there, so tools/lint-keys.sh would never see the key.
 
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
