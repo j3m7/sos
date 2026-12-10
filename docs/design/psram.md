@@ -384,15 +384,15 @@ What that buys, measured on dev-3 after phase 2 (#1159; the run and its figures 
 phase 2 scenario"), with dev-1's figures for what isn't measured yet:
 
 - **`tar x` with three SSH sessions:** the three idle sessions hold 168 KB either way. Before
-  phase 2 the extraction added 102 KB of SRAM (tar's job and paths 49 KB, zlib 39 KB, the
+  phase 2 the extraction added 88 KB of SRAM (tar's job 21 KB and paths 16 KB, zlib 39 KB, the
   directory tables 12 KB) for 256 KB in use and a largest free block of 88 KB at its lowest;
-  after, it adds 41 KB (the job 33 KB, zlib's state 7 KB) with 60 KB in PSRAM (the window
+  after, it adds 28 KB (the job 21 KB, zlib's state 7 KB) with 60 KB in PSRAM (the window
   32 KB, the paths growing to 16 KB, the directory tables 12 KB) for 196 KB in use and 107 KB
-  free in one block. 61 KB of SRAM moved; the job's 33 KB waits for phase 4 (#1165). A TLS
-  request (`http head`) and a Lua `sos.http` script were admitted on both images, in this run:
-  before phase 2 at a peak of 338 KB in use with 36 KB left in one block, after at 228 KB with
-  76 KB. `mail sync`'s check (146 KB free) fails before (124 KB free beside the extraction) and
-  passes after (183 KB); not run, dev-3 has no mail account.
+  free in one block at its lowest. 60 KB of SRAM moved; the job's 21 KB waits for phase 4
+  (#1165). A TLS request (`http head`) and a Lua `sos.http` script were admitted on both images
+  in this run; before phase 2 their peak left 36 KB in one block and 42 KB free in all, below
+  the 64 KB another connection needs. `mail sync`'s check (146 KB free) would fail before (124 KB
+  free beside the extraction) and pass after (183 KB); not run, dev-3 has no mail account.
 - **A Lua script:** up to 160 KB of SRAM today; 38 KB with `lua -p` (stack and bridge block;
   M5, 2c).
 - **`mail sync`:** about 80-100 KB of its 146 KB check is work state that moves (phase 3,
@@ -757,29 +757,33 @@ Core 0 meanwhile: `sha256sum` of a 1 MB file beside a looping script on core 1 (
 files into one directory on the encrypted card, a second reading `mem` every 1.5 s, the third
 asking for a TLS connection (`http head https://letsencrypt.org/`) and starting a Lua script
 that makes one (`sos.http.get`) 20 s and 90 s in. Before: main at `ff7ecec1`, the commit before
-2a (built against Lua 5.4.9, its own). After: main at `5a850e9a` (phase 2 and #1160 merged).
-One run each; the figures are the samples' extremes, so a peak between two samples is missed.
-KB = 1024 bytes:
+2a (built against Lua 5.4.9, its own). After: main at `5a850e9a` (phase 2 and #1160 merged). One
+run before, two after (the same in every figure but the peak, which depends on when a sample
+falls); the figures are the samples' extremes, so a peak between two samples is missed. KB =
+1024 bytes:
 
 | | Before (`ff7ecec1`) | After (`5a850e9a`) |
 |---|---|---|
 | Three idle sessions, in use / largest free block | 168 KB / 204 KB | 168 KB / 208 KB |
-| During the extraction alone, in use / largest free | 256 KB / 88-94 KB | 196 KB / 107-140 KB |
-| What the extraction added, SRAM | 102 KB: job and paths 49, zlib 39, directory tables 12 | 41 KB: job 33 (paths in PSRAM), zlib's state 7 |
-| In PSRAM | 0 | 36 KB rising to 60 KB: window 32, paths up to 16, directory tables 12 |
-| Peak with the TLS request and the script, in use / largest free | 338 KB / 36 KB | 228 KB / 76 KB |
+| During the extraction alone, in use / largest free at its lowest | 256 KB / 88 KB | 196 KB / 107 KB |
+| What the extraction added, SRAM | 88 KB: job 21, paths 16, zlib 39, directory tables 12 | 28 KB: job 21, zlib's state 7 |
+| In PSRAM | 0 | 32 KB rising to 60 KB: window 32, paths up to 16, directory tables 12 |
+| Largest free block / free in all, as the checks found them | 108 / 145 KB at 20 s; 88 / 126 KB and 54 / 93 KB at 90 s | 140 / 183 KB and 132 / 151 KB at 20 s |
+| Peak with the TLS request and the script, in use / largest free / free in all | 338 / 36 / 42 KB | 283 / 76 / 96 KB |
 | `http head` (TLS) at 20 s and 90 s | admitted, admitted | admitted (the extraction was over by 90 s) |
 | Lua `sos.http.get` at 20 s and 90 s | admitted, admitted | admitted |
-| Free beside the extraction alone, against `mail sync`'s 146 KB | 124 KB: refused | 183 KB: admitted |
+| Free beside the extraction alone, against `mail sync`'s 146 KB | 124 KB: would be refused | 183 KB: would pass |
 | Bulk requests that fell back to SRAM | | 0 |
 | `tar x`, 2,000 files | 136 s | 82 s (not a speed figure: see below) |
 
-- **61 KB of SRAM moved:** inflate's window, tar's paths and the directory tables, as 2a and 2b
+- **60 KB of SRAM moved:** inflate's window, tar's paths and the directory tables, as 2a and 2b
   intended. The §5 estimate of 93 KB counted tar's job too, which waits for phase 4 (#1165).
 - **Admission:** on this card and this archive the TLS request and the script were admitted on
-  both images, the before image with 36 KB left in one block at the peak: the TLS admission's
-  29.4 KB (§1) and no more. dev-1's 8,400-file run (#687) refused them. `mail sync` wasn't
-  run (no account on dev-3): its check is arithmetic on the measured free figure.
+  both images. The before image's second round found 88 KB and then 54 KB in one block, and at
+  its peak 36 KB in one block and 42 KB free in all: below the 64 KB another connection needs
+  (docs/system.md's table), so a third request then would have been refused. dev-1's 8,400-file
+  run (#687) refused them. `mail sync` wasn't run (no account on dev-3): its row is arithmetic
+  on the measured free figure.
 - **The extraction times aren't comparable:** the before run's second probe round (a script on
   core 1, which slows core 0 about 3.5×, M5) fell inside its extraction; the after image's
   extraction was over before it. 2a measured the window's move at +2 % on a whole `tar x`.
@@ -789,7 +793,7 @@ KB = 1024 bytes:
 - **Aside:** a first attempt extracted 8,400 files, as dev-1's run did. On this card file
   creation and removal in a directory that large run at 1-3 files a second (a directory scan per
   name): the extraction was stopped after 40 min and the archive cut to 2,000 files, which
-  extract at 24 a second.
+  extract at 24 a second (14 beside a running script).
 
 ## 9. Testing
 
