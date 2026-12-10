@@ -759,6 +759,19 @@ target_include_directories(test_cron PRIVATE ${SOS_ROOT}/src)
 # heap_alloc() wrapped: the table loaded while small allocations fail (#889).
 target_link_options(test_cron PRIVATE -Wl,--wrap=heap_alloc)
 add_test(NAME cron COMMAND test_cron)
+# And over a PSRAM pool (psram.md §7 phase 3, #1164): the same cases with the task's runner in the
+# pool, then that it lands there and a full pool's fallback to SRAM.
+add_executable(test_cron_psram test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
+    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/shell/shell_core.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
+    ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
+    ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_PSHEAP_SRC})
+target_include_directories(test_cron_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_cron_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_CRON_PSRAM=1)
+target_link_options(test_cron_psram PRIVATE -Wl,--wrap=heap_alloc)
+add_test(NAME cron_psram COMMAND test_cron_psram)
 
 # src/time/tzshow.c: times shown to a person in the saved zone (#672), DST changes included.
 add_executable(test_tzshow test_tzshow.c ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
@@ -829,6 +842,14 @@ add_executable(test_chat test_chat.c stub_version.c ${SOS_ROOT}/src/core/version
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_chat PRIVATE ${SOS_ROOT}/src)
 add_test(NAME chat COMMAND test_chat)
+# And over a PSRAM pool (psram.md §7 phase 3, #1164): the same cases with the ring in the pool,
+# then that it lands there and a full pool's fallback to SRAM.
+add_executable(test_chat_psram test_chat.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/chat/chat.c
+    ${SOS_ROOT}/src/shell/shell_core.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC})
+target_include_directories(test_chat_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_chat_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_CHAT_PSRAM=1)
+add_test(NAME chat_psram COMMAND test_chat_psram)
 
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
@@ -838,6 +859,15 @@ add_executable(test_ssh_detach test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_ssh_detach PRIVATE ${SOS_ROOT}/src)
 add_test(NAME ssh_detach COMMAND test_ssh_detach)
+# And over a PSRAM pool (core/psheap.c over a buffer, psram.md §7 phase 3, #1164): the same cases
+# with the ring in the pool, then that it lands there and a full pool's fallback to SRAM.
+add_executable(test_ssh_detach_psram test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
+    ${SOS_ROOT}/src/shell/shell_core.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC})
+target_include_directories(test_ssh_detach_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_ssh_detach_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_DETACH_PSRAM=1)
+add_test(NAME ssh_detach_psram COMMAND test_ssh_detach_psram)
 
 # src/files/sdcrypt.c: SD card encryption (header, XTS-AES sectors), with wolfCrypt built for the
 # host (tests/wolfcrypt_host/user_settings.h), cross-checked against tools/host/sdcrypt.c, which

@@ -279,14 +279,17 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
 
 ### 4.5 Tags
 
-Tags keep naming what memory is for. Two split, because their memory is of two kinds:
+Tags keep naming what memory is for. `HEAP_NET` splits, because its memory is of two kinds;
+`HEAP_SHELL`, of two kinds too, doesn't:
 
 - **`HEAP_NET` → `HEAP_NET` and `HEAP_CERTS`.** Certificate bundles, stored DER certificates
   and the `cert add` job (30 KB) hold public data and can be bulk; the rest of `HEAP_NET` is
   wolfSSL's and stays internal.
-- **`HEAP_SHELL`**: the shells themselves (the console's and the SSH sessions', internal: their
-  line editors hold typed passwords, §3.3) and the detached-output rings (bulk) share it. The
-  ring moves (§5); the split is decided when it does.
+- **`HEAP_SHELL` stays one tag** (#1164): each call site chooses its class. The shells (the
+  console's and the SSH sessions') are `HEAP_INTERNAL` (#1160: their line editors hold typed
+  passwords, §3.3); the detached shells' output rings and cron's task runner are `HEAP_BULK`
+  (§5). `mem` already shows each tag's SRAM and PSRAM, so a tag of their own would show nothing
+  new.
 
 ### 4.6 The PSRAM allocator
 
@@ -351,7 +354,7 @@ the source constants):
 | Files | `cp` 7 KB, `du` 9 KB, checksums 10 KB, `tail` 4 KB, `man` unpack 10 KB, `fetch` 5 KB; `sd format`'s 32 KB work buffer; the time zone download 16 KB | | after M2; `sd test` and `sd rbench` buffers stay fast (they measure the card) |
 | Files | the read-ahead buffer (4 KB), the encrypted-card layer (7.5 KB) | | internal (§3.2, §3.3) |
 | Certificates | the `cert add` job 30 KB, bundle text, stored DER | | bulk (as `HEAP_CERTS`, §4.5) |
-| Misc | chat ring 6 KB, a detached SSH shell's output 4 KB each, cron's runner 5 KB | | bulk |
+| Misc | the chat ring 6 KB (`chat.c`), a detached SSH shell's output ring 4 KB each (`detach.c`), cron's task runner 5 KB (`cron.c`'s `runner_t`: a shell never typed into, its line from the card's table, no file buffer) | | bulk (phase 3, #1164); each used on core 0's main loop only, never by an interrupt handler or core 1 |
 | http | the request's output buffer (`http.c:78`, 1.5 KB plus the body): the caller's headers | | internal (§3.3) |
 | Stays internal | everything `cryptoheap.c` allocates; keys (`ecc_key` 4 KB, `RsaKey` 2 KB); `selftest_t`; TLS connections; SSH server, sessions and their rings; mail accounts and login; NTS key exchange | | internal |
 | Stays fast | the RAM test (`health full`) | | it tests SRAM; a PSRAM test is separate (§9) |
@@ -545,6 +548,16 @@ large capture.
   before and say what was short rather than "out of memory". The sync's work state stayed internal:
   its targets file is read into it (§3.2), the split is #1166's. Host tests: `test_mail_cmd_psram`,
   the mail command tests over a pool.
+
+- **3b, rings** (built, PR pending; the board run of #1164 owed): the chat ring, the detached
+  shells' output rings and cron's task runner are `HEAP_BULK` (§5); `HEAP_SHELL` stays one tag
+  (§4.5). The chat ring's fallback is `heap_alloc_or_reclaim()`'s, as before. The detach ring's
+  fallback, refused for the reserve, tries once more without it, as `heap_alloc()` did: a detach
+  is an SSH session's memory, and a refusal ends the dropped session's running work. Cron's runner
+  keeps the reserve when it falls back, so on a Pico 2 W a task that `heap_zalloc()` let start
+  with less than the reserve and its 5 KB free is now refused, logged and listed as refused (an
+  unattended task has no claim on the room SSH and TLS count on). Host tests:
+  `test_chat_psram`, `test_ssh_detach_psram` and `test_cron_psram`, those suites over a pool.
 
 **Phase 4: everything holding a `FIL` or a DMA buffer** (file jobs, tar's and gzip's jobs, the
 mail and editor structures §5 marks "after M2"). M2 failed (§8.1), so each one's `FIL` and DMA

@@ -150,7 +150,14 @@ bool detach_shell(ssh_shell_t *s, uint64_t now, const char **why) {
             return false;
         }
     }
-    char *ring = heap_alloc(HEAP_SHELL, SSH_DETACH_RING);
+    // Bulk (docs/design/psram.md §5): what the terminal would have shown, written by
+    // detached_write() and replayed by detach_attach(), both on the main loop (sshd_poll()), never
+    // from lwIP's callbacks. The shell itself stays internal (§3.3). A fallback keeps SRAM's
+    // reserve (§4.3), which a detach, an SSH session's own memory, could always use: refused
+    // there, it tries without, so a dropped connection keeps its running work as before the pool.
+    char *ring = heap_alloc_in(HEAP_SHELL, HEAP_BULK, SSH_DETACH_RING);
+    if (!ring)
+        ring = heap_alloc(HEAP_SHELL, SSH_DETACH_RING);
     if (!ring) {
         *why = "out of memory";
         return false;
