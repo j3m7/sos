@@ -263,7 +263,7 @@ PSRAM (dev-3, #1125, #1159); a `lua -p` script holds 38 KB in the heap and its s
 SSH sessions hold 168 KB; a `tar x` of 2,000 files beside them added 88 KB of SRAM before
 phase 2 and 28 KB after, with 60 KB in PSRAM, so the heap held 196 KB instead of 256 KB and the
 largest free block fell to 107 KB instead of 88 KB. A TLS request and a Lua `sos.http` script
-were admitted during it on both images.
+were admitted during it on both images, and `mail sync` on the second.
 
 During an extraction of 8,400 files with 3 SSH sessions open (#687, #707), the heap held 230 to
 259 KB and the largest free block was 37 to 160 KB. A Lua `sos.http` request and `http head`
