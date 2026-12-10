@@ -1767,6 +1767,54 @@ TEST(a_full_pool_sends_the_blocks_to_sram) {
     stub_done();
 }
 
+// `mail move`'s admission, as `mail folders`' above: with the pool full its block counts as
+// SRAM's, so 24 KB over the reserve free is refused, saying what was short, before any connection
+// and with nothing held; with the pool free again the same heap admits it, the block being the
+// pool's, and the move is made.
+TEST(move_admitted_on_its_sram_part) {
+    fresh_pool();
+    fill_pool();
+    synced();                               // its own sync opens a connection: counted from here
+    unsigned opens = W.imap_opens;
+    W.heap_free = HEAP_RESERVE + 24 * 1024;
+    CHECK(MAIL("mail", "move", ACCOUNT, "1", "Sent"));
+    CHECK(stub_said("not enough free memory for a move ("));
+    CHECK_EQ(W.imap_opens, opens);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    drain();
+    synced();
+    opens = W.imap_opens;
+    W.heap_free = HEAP_RESERVE + 24 * 1024;
+    CHECK(MAIL("mail", "move", ACCOUNT, "1", "Sent"));
+    CHECK(stub_said("moved here"));
+    CHECK(!stub_said("not enough free memory"));
+    CHECK_EQ(W.imap_opens, opens + 1);
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+}
+
+// The reply head's strings are a reply's only HEAP_BULK block: with room in the pool they land
+// there (no fallback); with the pool full they fall back to SRAM, counted, and the reply still
+// writes its draft.
+TEST(reply_head_lands_in_the_pool) {
+    fresh_pool();
+    synced();
+    size_t fb = heap_bulk_fallbacks();
+    CHECK(MAIL("mail", "reply", ACCOUNT, "1"));
+    CHECK(stub_said("draft draft-1"));
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK_EQ(mail_in(HEAP_POOL_PSRAM), 0);
+    fill_pool();
+    synced();
+    fb = heap_bulk_fallbacks();
+    CHECK(MAIL("mail", "reply", ACCOUNT, "1"));
+    CHECK(stub_said("draft draft-1"));
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    CHECK_EQ(W.failed, 0u);
+    drain();
+    stub_done();
+}
+
 // The admission counts SRAM's part: the smallest budget that admits a sync is lower with the pool
 // than with it full (by the two blocks), a budget between the two admits with the pool and is
 // refused with it full, and one under the pool's edge is refused with the pool too.
@@ -1805,6 +1853,8 @@ TEST(sync_admitted_on_its_sram_part) {
     FREED(RUN(sync_blocks_land_in_the_pool));                                               \
     FREED(RUN(folders_and_move_tables_land_in_the_pool));                                   \
     FREED(RUN(a_full_pool_sends_the_blocks_to_sram));                                       \
+    FREED(RUN(move_admitted_on_its_sram_part));                                             \
+    FREED(RUN(reply_head_lands_in_the_pool));                                               \
     FREED(RUN(sync_admitted_on_its_sram_part));
 #else
 #define OVER_THE_POOL

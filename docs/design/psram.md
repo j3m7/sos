@@ -164,8 +164,8 @@ package and under its glitch detector and debug lock (docs/security/). So:
     holds the card's key;
   - shells: the console's and the SSH sessions' (`ssh_shell_t` embeds a `shell_t`, whose line
     editor holds what is typed, passwords included, `detach.h:28`, `lineedit.c:135-152`);
-  - mail: accounts, login, and `send_job_t`'s separately allocated `j->imap` and `j->m`, which
-    carry the encoded login (`mail_send.c:576`, `:810`);
+  - mail: accounts, login, and `send_job_t`'s separately allocated `j->imap`, `j->m` and `j->p`,
+    which carry the encoded login (`mail_send.c:576`, `:810`);
   - an http request's output buffer (`http.c:78`), which holds the caller's headers (tokens);
   - NTS cookies and keys, the configuration and its sealing buffers, the root secret and anything
     derived from it.
@@ -537,15 +537,15 @@ Board run: `mail sync` with `tar x` running; the editor and pager on a large fil
 large capture.
 
 - **3a, mail** (built, PR pending; the board run of #1161 owed): the folder list, the sync's
-  targets' choice, `mail move`'s block and the reply head's strings are `HEAP_BULK` (§5). The
-  sync's admission asks SRAM for its work state, the folder's state, `TLS_HEAP_NEEDED`,
-  `MAIL_HEAP_KEEP` and the opening connections' share, plus the two bulk blocks only when the
-  pool's largest free block can't hold both (`heap_bulk_sram()`, as `tar x` since #1125); `mail
-  folders` and `mail move` gain the same check for their table and the connection after it, so
-  that on a Pico 2 W, where every `HEAP_BULK` block falls back keeping the reserve, they refuse
-  the runs `tls_admit()` refused before and say what was short rather than "out of memory". The
-  sync's work state stayed internal: its targets file is read into it (§3.2), the split is
-  #1166's. Host tests: `test_mail_cmd_psram`, the mail command tests over a pool.
+  targets' choice, `mail move`'s block and the reply head's strings are `HEAP_BULK` (§5). The sync's
+  admission asks SRAM for its work state, the folder's state, `TLS_HEAP_NEEDED`, `MAIL_HEAP_KEEP`
+  and the opening connections' share, plus the two bulk blocks only when the pool's largest free
+  block can't hold both (`heap_bulk_sram()`, as `tar x` since #1125); `mail folders` and `mail move`
+  gain the same check for their table and the connection after it, so that on a Pico 2 W, where
+  every `HEAP_BULK` block falls back keeping the reserve, they refuse the runs `tls_admit()` refused
+  before and say what was short rather than "out of memory". The sync's work state stayed internal:
+  its targets file is read into it (§3.2), the split is #1166's. Host tests: `test_mail_cmd_psram`,
+  the mail command tests over a pool.
 
 **Phase 4: everything holding a `FIL` or a DMA buffer** (file jobs, tar's and gzip's jobs, the
 mail and editor structures §5 marks "after M2"). M2 failed (§8.1), so each one's `FIL` and DMA

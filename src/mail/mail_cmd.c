@@ -967,6 +967,12 @@ static bool folders_work(shell_t *sh, login_job_t *j) {
 // tls_admit() refused once the table was taken (the reserve the table's fallback keeps is what the
 // connection asked for), and says what was short where the fallback would say a bare "out of
 // memory". When refused, `why` holds the message.
+//
+// That holds only while TLS_HEAP_NEEDED covers HEAP_RESERVE: an admitted run's table, falling
+// back to SRAM, must find the reserve inside the room counted for the connection. The sync's
+// admission (mail_sync_cmd()) leans on the same room, with MAIL_HEAP_KEEP over it.
+_Static_assert(TLS_HEAP_NEEDED >= HEAP_RESERVE,
+               "an admitted table's SRAM fallback keeps the reserve inside the connection's room");
 static bool list_admits(size_t table, const char *what, char *why, size_t cap) {
     size_t need = heap_bulk_sram(table) + TLS_HEAP_NEEDED + heap_reserve_opening_share();
     if (heap_admits(need))                          // the directory tables give way (#1008)
@@ -1485,7 +1491,7 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     // then the blocks themselves, the whole sum as it was before the pool (the Pico 2 W's figure).
     // Should they fall back after all (no pool, or one filled meanwhile), the reserve the fallback
     // keeps is inside TLS_HEAP_NEEDED + MAIL_HEAP_KEEP + the share, which nothing has taken yet
-    // when they are allocated below: an admitted sync doesn't fail there.
+    // when they are allocated below, first of the four: an admitted sync doesn't fail there.
     size_t bulk = sizeof(folders_t) + sizeof(pick_work_t);
     size_t bulk_sram = heap_bulk_sram(bulk + HEAP_BULK_SLACK);
     if (bulk_sram)
@@ -1503,26 +1509,31 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     if (!err)
         sync_kept_answers(sh, j->a.name);
     sync_work_t *w = NULL;
+    folders_t *fs = NULL;
+    pick_work_t *pick = NULL;
     if (!err) {
+        // LIST's table and the targets' choice: from the network and the parsed targets file,
+        // nothing a file reads or writes into (psram.md §5). First, before w and y take from the
+        // room the admission counted: a fallback to SRAM then still finds the reserve it keeps.
+        fs = heap_zalloc_in(HEAP_MAIL, HEAP_BULK, sizeof(folders_t));
+        pick = heap_zalloc_in(HEAP_MAIL, HEAP_BULK, sizeof(pick_work_t));
         // DMA target: targets_text is read_targets()'s f_read buffer (psram.md §3.2); phase 4
         // (#1166) splits it out, and the rest can then be HEAP_BULK
         w = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
         j->work_state = w;
         if (w) {
-            // LIST's table and the targets' choice: from the network and the parsed targets
-            // file, nothing a file reads or writes into (psram.md §5)
-            w->fs = heap_zalloc_in(HEAP_MAIL, HEAP_BULK, sizeof(folders_t));
-            w->pick = heap_zalloc_in(HEAP_MAIL, HEAP_BULK, sizeof(pick_work_t));
+            w->fs = fs;
+            w->pick = pick;
             // DMA target: embeds FILs (psram.md §3.2)
             w->y = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, mail_sync_size(j->a.cap));
         }
-        if (!w || !w->fs || !w->pick || !w->y)
+        if (!w || !fs || !pick || !w->y)
             err = "out of memory";
     }
     if (err) {
+        heap_release(HEAP_MAIL, fs);
+        heap_release(HEAP_MAIL, pick);
         if (w) {
-            heap_release(HEAP_MAIL, w->fs);
-            heap_release(HEAP_MAIL, w->pick);
             heap_release(HEAP_MAIL, w->y);
             w->fs = NULL;
             w->pick = NULL;
