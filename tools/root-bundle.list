@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# The starter set of root certificates for a board's /var/conf/tls/roots.pem, as
+# tools/root-bundle.sh reads it (docs/tls.md, "A starter bundle"): the roots of the largest
+# public CAs, which cover most public sites. Only which roots to take is decided here: the
+# certificates themselves come from the trusted roots of the computer that runs the tool, so a
+# root its CA package no longer trusts is left out.
+#
+# One root per line: its certificate's SHA-256 fingerprint (64 hex digits, colons allowed), then
+# its name, which becomes the comment above it in the file. Order here is the order in the file.
+#
+# The board takes at most 32 certificates and 64 KB. This list stays near 22, so that
+# `tls roots add` has room for a few more. Not listed, because every board has them built in:
+# ISRG Root X1 (Let's Encrypt, RSA) and SSL.com Root Certification Authority ECC.
+#
+# Certum's roots stay out of this list: the board smoke test (tools/board/smoke.d/lua.py, "http
+# untrusted") needs a site that a board with this bundle still refuses, and uses www.certum.pl.
+#
+# To check a line: tools/root-lookup.sh <fingerprint> prints the root's name and expiry.
+
+# Let's Encrypt (ECDSA; the RSA root is built in)
+69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470  ISRG Root X2
+
+# Google Trust Services (Google's own sites, Gmail, many Cloudflare sites)
+D947432ABDE7B7FA90FC2E6B59101B1280E0E1C7E4E40FA3C6887FFF57A7F4CF  GTS Root R1
+34D8A73EE208D9BCDB0D956520934B4E40E69482596E8B6F73C8426B010A6F48  GTS Root R3
+349DFA4058C5E263123B398AE795573C4E1313C83FE68F93556CD5E8031B3C7D  GTS Root R4
+
+# DigiCert
+CB3CCBB76031E5E0138F8DD39A23F9DE47FFC35E43C1144CEA27D46A5AB1CB5F  DigiCert Global Root G2
+31AD6648F8104138C738F39EA4320133393E3A18CC02296EF97C2AC9EF6731D0  DigiCert Global Root G3
+552F7BDCF1A7AF9E6CE672017F4F12ABF77240C78E761AC203D1D9D20AC89988  DigiCert Trusted Root G4
+
+# Sectigo (github.com chains to USERTrust ECC)
+4FF460D54B9C86DABFBCFC5712E0400D2BED3FBC4D4FBDAA86E06ADCD2A9AD7A  USERTrust ECC Certification Authority
+E793C9B02FD8AA13E21C31228ACCB08119643B749C898964B1746D46C3D4CBD2  USERTrust RSA Certification Authority
+C90F26F0FB1B4018B22227519B5CA2B53E2CA5B3BE5CF18EFE1BEF47380C5383  Sectigo Public Server Authentication Root E46
+7BB647A62AEEAC88BF257AA522D01FFEA395E0AB45C73F93F65654EC38F25A06  Sectigo Public Server Authentication Root R46
+
+# GlobalSign (www.python.org chains to R3)
+CBB522D7B7F127AD6A0113865BDF1CD4102E7D0759AF635A7CF4720DC963C53B  GlobalSign Root CA - R3
+2CABEAFE37D06CA22ABA7391C0033D25982952C453647349763A3AB5AD6CCF69  GlobalSign Root CA - R6
+4FA3126D8D3A11D1C4855A4F807CBAD6CF919D3A5A88B03BEA2C6372D93C40C9  GlobalSign Root R46
+CBB9C44D84B8043E1050EA31A69F514955D7BFD2E2C6B49301019AD61D9F5058  GlobalSign Root E46
+
+# Amazon (AWS, CloudFront)
+8ECDE6884F3D87B1125BA31AC3FCB13D7016DE7F57CC904FE1CB97C6AE98196E  Amazon Root CA 1
+18CE6CFE7BF14E60B2E347B8DFE868CB31D02EBB3ADA271569F50343B46DB3A4  Amazon Root CA 3
+
+# GoDaddy and Starfield
+45140B3247EB9CC8C5B4F0D7B53091F73292089E6E5A63E2749DD3ACA9198EDA  Go Daddy Root Certificate Authority - G2
+2CE1CB0BF9D2F9E102993FBE215152C3B2DD0CABDE1C68E5319B839154DBB7F5  Starfield Root Certificate Authority - G2
+
+# Microsoft (Azure, Microsoft 365)
+C741F70F4B2A8D88BF2E71C14122EF53EF10EBA0CFA5E64CFA20F418853073E0  Microsoft RSA Root Certificate Authority 2017
+358DF39D764AF9E1B766E9C972DF352EE15CFAC227AF6AD1D70E8E4A6EDCBA02  Microsoft ECC Root Certificate Authority 2017
+
+# SSL.com (RSA; the ECC root is built in)
+85666A562EE0BE5CE925C1D8890A6F76A87EC16D4D7D5F29EA7419CF20123B69  SSL.com Root Certification Authority RSA

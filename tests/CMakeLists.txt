@@ -1097,6 +1097,23 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_link_libraries(test_certstore PRIVATE wolfssl_host)
     add_test(NAME certstore COMMAND test_certstore)
 
+    # tools/root-bundle.sh: a roots.pem for a board from a computer's trusted roots (docs/tls.md).
+    # root_bundle_check loads a roots.pem as a board would (the firmware's bundle parser, root
+    # check and wolfSSL build), so the test sees that what the tool calls usable a board takes.
+    add_executable(root_bundle_check root_bundle_check.c ${SOS_ROOT}/src/tls/certbundle.c
+        ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
+        ${SOS_ROOT}/src/time/timeconv.c)
+    target_include_directories(root_bundle_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_link_libraries(root_bundle_check PRIVATE wolfssl_host)
+    if (BASH_EXE)
+        add_test(NAME root_bundle COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/root-bundle-test.sh
+            $<TARGET_FILE:root_bundle_check>)
+    else()
+        message(WARNING "bash not found: the root_bundle test is skipped")
+    endif()
+
     # src/core/selftest.c: the crypto known-answer tests of the `crypto` and `crypto-ssh` health
     # checks, run against wolfSSL with the firmware's own settings (RSA through SP math and
     # asn.c's key decoding, as on the board), with a fault made in each test in turn to see it
@@ -1122,6 +1139,9 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     else()
         message(WARNING "tls_yield and tls_keyupdate tests skipped: they need OpenSSL's libssl")
     endif()
+else()
+    message(WARNING "wolfSSH, TLS certificate, selftest and root_bundle tests skipped: they need "
+                    "wolfSSL and wolfSSH (WOLFSSL_ROOT, WOLFSSH_ROOT)")
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the

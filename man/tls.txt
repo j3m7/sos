@@ -59,7 +59,11 @@ DESCRIPTION
     or it is removed. Nothing is written before 'yes'; Ctrl-C stops it at
     any point.
 
-    A bundle made elsewhere can be used too:
+    A bundle made elsewhere can be used too. On a computer,
+    tools/root-bundle.sh makes one from that computer's trusted roots (the
+    roots of the largest public CAs, about 22 certificates) and prints the
+    file's SHA-256: compare it with the 'File SHA-256' line of 'tls roots
+    approve' before you type 'yes'. To use a bundle:
 
       1. Upload it with SFTP: 'mkdir incoming' (once; a new card has no
          /incoming), then 'put roots.pem incoming/roots.pem'. Or download it

@@ -71,6 +71,49 @@ Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
   made, with `/var/conf/tls` and the directories above it. Nothing is written before `yes`.
 - Design: [docs/design/tls-roots-add.md](design/tls-roots-add.md).
 
+### A starter bundle from your computer's roots
+
+`tools/root-bundle.sh` on a computer makes a `roots.pem` with the roots of the largest public
+CAs (Let's Encrypt, Google, DigiCert, Sectigo, GlobalSign, Amazon, GoDaddy, Microsoft, SSL.com:
+22 certificates, about 30 KB), so that most public sites work without a `tls roots add` each:
+
+```
+$ tools/root-bundle.sh
+roots.pem: 22 certificate(s), 30365 bytes (the board takes up to 32 and 64 KB):
+ 1. ISRG Root X2: ECDSA 384, CA, valid until 2040-09-17
+    SHA-256 69:72:9B:8E:15:A8:6E:FC:17:7A:57:AF:B7:17:1D:FC:64:AD:D2:8C:2F:CA:8C:F1:50:7E:34:45:3C:CB:14:70
+...
+File SHA-256: 2F:7B:75:FF:74:B2:1B:DF:8C:D8:E3:40:DB:46:32:EC:3B:E8:06:50:7D:78:C8:BF:12:7A:8B:5D:C4:4B:4A:91
+```
+
+- **Where the certificates come from:** your computer's CA package (`/etc/ssl/certs`; Mozilla's
+  list on Linux distributions), never the network and never the firmware. `-s` names another
+  directory, or one PEM bundle such as curl's `cacert.pem`. Use a store of roots trusted for
+  servers: some systems keep roots trusted only for email in other files.
+- **Which ones:** those in `tools/root-bundle.list`, by SHA-256 fingerprint, in that order. A
+  listed root your computer doesn't have (its CA package dropped it, or is older than the
+  list) is skipped and named, as is one that has expired, isn't valid yet, or is of a kind the
+  board's TLS refuses (not a CA, no certificate signing in its key usage, a key too small).
+  The file is read back before it is written out: each certificate in it must be a listed one.
+  For other roots, copy the list, add each one's fingerprint and name (`openssl x509 -in <file>
+  -noout -fingerprint -sha256`), and pass the copy with `-l`. More than 32 certificates or
+  64 KB is refused; the list leaves `tls roots add` about ten places.
+- **Putting it on the board:** the three steps below. `tls roots approve` prints `File
+  SHA-256:` before it asks: type `yes` only if it's the line the tool printed. That one
+  comparison covers every certificate in the file.
+- **It replaces the board's file.** `mv` refuses a name that's taken, so on a board that has
+  `/var/conf/tls/roots.pem`, `rm` it first on the console; roots added there with `tls roots
+  add` go with it, unless your list names them.
+- The same computer, CA package and list give the same file and hash each time. After an
+  update of the CA package, run it again to see whether a listed root has gone.
+- **Checked against the board's TLS code.** The host tests (`just test -R root_bundle`) load
+  what the tool writes from `tools/root-bundle.list` with the firmware's own parser, root check
+  and wolfSSL build, and fail if a board would skip any of it. For a list of your own, the same
+  check is `build-tests/root_bundle_check roots.pem` after a `just test`: a line per
+  certificate, `usable` or `REFUSED` with the reason. It fails on any refused certificate,
+  where `tls roots approve` marks one TLS can't use (an expired one, say) and offers the
+  usable ones; only a certificate that isn't a CA makes the board refuse the whole file.
+
 ### A bundle made elsewhere
 
 1. Upload it with SFTP: `mkdir incoming` (once; a new card has no `/incoming`), then
@@ -80,10 +123,11 @@ Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
    `mkdir /var/conf/tls`, those that are missing.)
 3. On the console: `tls roots approve`. It lists each certificate (common name, key type, whether
    it's a CA, expiry, SHA-256 fingerprint) and checks TLS can use it; type `yes` to trust them.
-   The file's SHA-256 is saved with the configuration. Only CA certificates can be roots: a
-   file holding a server's or device's own certificate (CA:FALSE, or a key usage without
-   certificate signing) is refused, because as a root it would vouch for any host name, not
-   just its own. SOS can't pin one server's certificate; add the CA that issued it instead.
+   It prints the file's SHA-256 before it asks, and saves it with the configuration. Only CA
+   certificates can be roots: a file holding a server's or device's own certificate (CA:FALSE,
+   or a key usage without certificate signing) is refused, because as a root it would vouch
+   for any host name, not just its own. SOS can't pin one server's certificate; add the CA
+   that issued it instead.
 
 - **Only the console can change `/var/conf`**, which holds the settings kept on the card (the
   roots file, mail accounts). SSH shells, SFTP and Lua can read it but not write, delete or
