@@ -111,7 +111,8 @@ Goals:
   phase 1 stores.
 
 Non-goals:
-- PSRAM use (heap, buffers): §7 lists the constraints only.
+- PSRAM use (heap, buffers): §7 lists the constraints and points to psram.md, which is where
+  it is designed and built.
 - Making FILES an optional feature (build-features.md §4.7). The card-less image keeps the file
   code and has no card at run time (§5).
 - An internal flash file system for card-less boards (§10, question 6).

@@ -256,8 +256,9 @@ data), shared by everything on both cores. These are the figures measured on dev
 
 On a Pico Plus 2 W ([psram.md](design/psram.md)) some of this is outside the heap: the directory
 tables live in the PSRAM pool entirely (#1127); a `tar x` of a gzipped archive keeps about 7 KB
-of zlib's state and its job in the heap, with the 32 KB window and the remembered paths in PSRAM
-(dev-3, #1125); a `lua -p` script holds 38 KB in the heap and its state in PSRAM (dev-3, #1131).
+of zlib's state and 33 KB of its own job in the heap, with the 32 KB window and the remembered
+paths in PSRAM (dev-3, #1125); a `lua -p` script holds 38 KB in the heap and its state in PSRAM
+(dev-3, #1131).
 `mem` shows a heap and a PSRAM column there. The extraction scenario below has not been measured
 on the Plus yet (#1159).
 

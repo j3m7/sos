@@ -442,8 +442,8 @@ go into this note (§8) and are reviewed before phase 1 starts.
 **Phase 1: the pool and the API** (merged: 1a #1119, 1b #1120, 1c #1122). `hardware_psram`
 linked for `plus2` with size detection (§2), the PSRAM allocator (§4.6), `heap_alloc_in` and
 family, per-pool counters, `mem` and `sos.mem()` columns, the policy, the tag split of §4.5, the
-`psram` health check (§9). No caller uses `HEAP_BULK` yet, except the test commands. Host tests
-and a fuzz target for the pool through the API. And the tunable limits below, for the
+`psram` health check (§9). No caller used `HEAP_BULK` in this phase, except the test commands.
+Host tests and a fuzz target for the pool through the API. And the tunable limits below, for the
 experiments of phases 2-5.
 
 Phase 1 is three PRs:
@@ -515,10 +515,11 @@ with the real users).
   `DT_BUDGET` no longer has SRAM's reason; `mem limit dirtable` measures a larger one (phase 5).
 
 **Phase 3: mail (#1161); editor, pager, pipes and globs (#1162); certificates (#1163); chat and
-detach rings (#1164).** One PR per area, after #1160 has marked the secrets and DMA targets
-`HEAP_INTERNAL`, moving only what §5 marks bulk: the structures that embed a `FIL` or a read
-buffer wait for phase 4. Board run: `mail sync` with `tar x` running; the editor and pager on a
-large file; `| more` on a large capture.
+detach rings (#1164).** One PR per area, moving only what §5 marks bulk: the structures that
+embed a `FIL` or a read buffer wait for phase 4. #1160 (the secrets and DMA targets marked
+`HEAP_INTERNAL`) is best done first, so each move is reviewed against declared neighbours.
+Board run: `mail sync` with `tar x` running; the editor and pager on a large file; `| more` on a
+large capture.
 
 **Phase 4: everything holding a `FIL` or a DMA buffer** (file jobs, tar's and gzip's jobs, the
 mail and editor structures §5 marks "after M2"). M2 failed (§8.1), so each one's `FIL` and DMA
@@ -544,8 +545,8 @@ far are recorded, and nothing builds on them until the Reviewer and the user hav
 <m1|m2|m3|m4|all>`, that runs on the USB console and prints one line per figure. It lives in
 SOS, not in a separate image like `tools/hwcheck/`, because M2 needs the SD driver and FatFs as
 SOS configures them, M3 needs `flashop_run()` and the real stores, and M4 needs SSH and the main
-loop. It links `hardware_psram` only in a test build made with `-DSOS_PSRAM_TEST=ON`, so other
-Plus 2 W test images don't set the PSRAM up.
+loop. Its test build (`-DSOS_PSRAM_TEST=ON`) was the first image to link `hardware_psram`; since
+phase 1a every `plus2` image does (§2), and the option only adds the command.
 
 **M1. Speed.** Sequential read and write (memcpy SRAM→PSRAM, PSRAM→SRAM, PSRAM→PSRAM, 64 KB to
 1 MB), random 4-byte reads over 1 MB and over 8 MB, through the cached and the uncached window;
@@ -734,10 +735,10 @@ Core 0 meanwhile: `sha256sum` of a 1 MB file beside a looping script on core 1 (
   slows it about 1.5× more, about 5× against core 0 alone: well under M4's 10×, since a real
   script computes between its PSRAM accesses.
 - Not taken: SSH echo and transfer beside each benchmark, and `load`'s longest pass. #1169 takes
-  them at each step of the limit.
+  the echo and the pass at each step of the limit.
 - Four benchmarks back to back reach the 128 KB limit: lauxlib's buffer growth calls the
-  allocator with no emergency collection (stock Lua 5.4), so the run collected between them.
-  Nothing to do with the pool.
+  allocator with no emergency collection (stock Lua 5.4); the benchmark's background loop
+  collected between them. Nothing to do with the pool.
 - **Decision (user, 2026-12-08):** merge `lua -p` as opt-in, SRAM the default (§10.2, answer 8,
   confirmed). The limit stays 128 KB until #1169 measures larger ones.
 
