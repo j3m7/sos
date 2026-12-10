@@ -524,7 +524,8 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
     bool from_pipe = !check && !ignore_missing && shell_input_piped(sh) &&
                      (count == 0 || (count == 1 && !strcmp(argv[first], "-")));
     if (from_pipe) {
-        sums_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+        // DMA target: embeds a FIL (psram.md §3.2)
+        sums_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
         const char *why = "out of memory";
         if (j) {
             j->alg = alg;
@@ -560,7 +561,8 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
     }
     if (!sdcard_mount(sh))
         return;                             // said why and failed it
-    sums_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j) + bytes);
+    // DMA target: embeds a FIL (psram.md §3.2)
+    sums_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j) + bytes);
     if (!j) {
         shell_eprintf(sh, "%s: out of memory\n", alg->cmd);
         shell_job_failed(sh);

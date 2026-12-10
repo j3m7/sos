@@ -385,7 +385,8 @@ static unsigned list_detached(shell_t *sh, const ssh_shell_t *self, const char *
 // A new shell login on slot i: allocate its shell and start it. If there is no memory for it,
 // say so and end the session.
 static void session_start(unsigned i, ssh_session_t *ss) {
-    ssh_shell_t *s = heap_zalloc(HEAP_SHELL, sizeof(*s));
+    // a shell: secret (psram.md §3.3)
+    ssh_shell_t *s = heap_zalloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(*s));
     if (!s) {
         static const char msg[] = "out of memory: no shell for this session\r\n";
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "sshd: out of memory for session %u's shell",

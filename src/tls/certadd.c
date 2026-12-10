@@ -595,7 +595,8 @@ static bool add_step(shell_t *sh, void *arg, bool cancel) {
 // sweep at mount settles a cut commit (files/stage.h). The stage is on the heap: a FIL is too
 // big for this frame. FR_OK, or why not (the file is then as it was).
 static FRESULT write_file(const uint8_t *data, size_t len) {
-    stage_t *st = heap_alloc(HEAP_CERTS, sizeof(*st));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    stage_t *st = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, sizeof(*st));
     if (!st)
         return FR_NOT_ENOUGH_CORE;
     FRESULT fr = stage_open(st, CERTSTORE_FILE);
@@ -630,7 +631,8 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         text[0] = '\0';
     // A DER file is written again as PEM, about 1.37 times its size (#534, audit F136).
     size_t cap = certchain_append_cap(old, old_len, p->len);
-    out = heap_alloc(HEAP_CERTS, cap);
+    // DMA target: f_write's buffer (psram.md §3.2)
+    out = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, cap);
     if (!out) {
         shell_eprintf(sh, CMD ": out of memory\n");
         goto out;

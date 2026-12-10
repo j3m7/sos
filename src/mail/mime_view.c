@@ -600,7 +600,8 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
 
 bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const char *out_path,
                       unsigned flags, mime_view_done_fn done, void *arg) {
-    view_t *v = heap_zalloc(HEAP_MAIL, sizeof(view_t) + mime_parse_size());
+    // DMA target: embeds a FIL (psram.md §3.2)
+    view_t *v = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(view_t) + mime_parse_size());
     if (!v) {
         mail_lock_release();
         shell_eprintf(sh, "%s: out of memory\n", cmd);

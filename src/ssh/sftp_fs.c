@@ -89,7 +89,8 @@ int sftp_fs_open(const char *path, int flags) {
     for (int fd = 0; fd < SFTP_MAX_OPEN; fd++) {
         if (open_files[fd])
             continue;
-        FIL *f = heap_alloc(HEAP_NET, sizeof(FIL));
+        // DMA target: a FIL (psram.md §3.2)
+        FIL *f = heap_alloc_in(HEAP_NET, HEAP_INTERNAL, sizeof(FIL));
         char *p = heap_alloc(HEAP_NET, strlen(path) + 1);
         if (!f || !p || f_open(f, path, mode) != FR_OK) {
             heap_release(HEAP_NET, f);

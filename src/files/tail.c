@@ -248,7 +248,8 @@ static void run_tail(shell_t *sh, int argc, char **argv) {
     }
     if (!sdcard_mount(sh))                  // says why
         return;
-    tail_job_t *j = heap_alloc(HEAP_FILES, sizeof(*j));
+    // DMA target: f_read's buffer (psram.md §3.2)
+    tail_job_t *j = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **names = j ? files_copy_names(argc - i, (const char *const *)argv + i) : NULL;
     if (!names) {
         shell_eprintf(sh, "tail: out of memory\n");

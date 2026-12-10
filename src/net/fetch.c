@@ -557,7 +557,8 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
-    fetch_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    fetch_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "fetch: out of memory\n");
         bigjob_end(shell_job_owner(sh));

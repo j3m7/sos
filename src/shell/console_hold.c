@@ -102,7 +102,8 @@ void console_hold_init(shell_t *console, const shell_io_t *io, void *ctx) {
 shell_t *console_hold(shell_t *console) {
     if (!real_io || console != console_sh || holding || mem)
         return NULL;
-    mem = heap_alloc_or_reclaim(HEAP_SHELL, sizeof(*mem));    // not the heap's last reserve
+    // not the heap's last reserve; a shell: secret (psram.md §3.3)
+    mem = heap_alloc_or_reclaim_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(*mem));
     if (!mem)
         return NULL;
     memset(mem, 0, sizeof(*mem));

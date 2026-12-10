@@ -55,7 +55,8 @@ static loaded_t *load(const char *state_file, const char **why) {
     }
     uint32_t n = (uint32_t)((size - MAIL_STATE_HEADER) / MAIL_STATE_RECORD);
     size_t need = sizeof(loaded_t) + n * sizeof(mail_rec_t) + (size_t)size;
-    loaded_t *l = heap_alloc_or_reclaim(HEAP_MAIL, need);    // leaves HEAP_RESERVE free
+    // Leaves HEAP_RESERVE free; a DMA target: f_read's buffer (psram.md §3.2).
+    loaded_t *l = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, need);
     if (l)
         memset(l, 0, need);
     else {
@@ -79,7 +80,8 @@ static loaded_t *load(const char *state_file, const char **why) {
 }
 
 static const char *staged_write(const char *path, const void *data, size_t n) {
-    stage_t *stage = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*stage));    // off the stack
+    // Off the stack; a DMA target: embeds a FIL (psram.md §3.2).
+    stage_t *stage = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*stage));
     if (!stage)
         return "out of memory";
     FRESULT fr = stage_open(stage, path);
@@ -240,11 +242,12 @@ const char *mail_targets_add(const char *targets_file, const char *name, int *in
     for (size_t i = 0; i < k; i++)
         if ((unsigned char)name[i] < 0x20 || name[i] == 0x7f)
             return "not a folder name that can be a target";
+    // Off the stack, for the call only; a DMA target: embeds a FIL (psram.md §3.2).
     struct {
         char text[MAIL_TARGETS_FILE_MAX + 1], out[MAIL_TARGETS_FILE_MAX + 1];
         const char *names[MAIL_TARGETS_MAX];
         FIL f;
-    } *w = heap_alloc(HEAP_MAIL, sizeof(*w));           // off the stack, for the call only
+    } *w = heap_alloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w)
         return "out of memory";
     char *text = w->text, *out = w->out;

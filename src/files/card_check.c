@@ -105,7 +105,8 @@ static health_step_t card_start(void **state, health_result_t *out) {
         statecheck_judge_card(&seen, out);
         return HEALTH_DONE;
     }
-    card_state_t *c = heap_zalloc(HEAP_FILES, sizeof(*c));
+    // DMA target: f_read's buffer (psram.md §3.2)
+    card_state_t *c = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*c));
     if (!c) {
         out->status = HEALTH_SKIP;
         snprintf(out->text, sizeof(out->text), "no memory to read roots.pem; next run");

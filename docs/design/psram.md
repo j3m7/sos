@@ -1,15 +1,15 @@
 # PSRAM on the Pico Plus 2 W: design note
 
-Status (2026-12-09): phases 0 to 2 are built and merged; phases 3 to 5 are issues. Built: the
+Status (2026-12-10): phases 0 to 2 are built and merged; phases 3 to 5 are issues. Built: the
 measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
 limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths (2a #1125), the
-directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1). Next: the secrets and
-DMA targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario run (#1159); phase 3 (#1161 mail,
-#1162 editor and pager, #1163 certificates, #1164 rings); phase 4 (#1165 the split pattern on
-tar and gzip, #1166 mail, #1167 editor, #1168 file commands); phase 5 (#1169 Lua's PSRAM limit,
-#1170 the directory tables' budget, #1171 tar's paths); and two measurements left open (#1172
-the uncached window, #1173 M2 again). The design itself was #1111, phase 4 of the Plus 2 W port
-(docs/design/board-plus2w.md §7, §9). The user's answers to §10's questions are in §10.1 and
+directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the secrets and DMA
+targets marked `HEAP_INTERNAL` (#1160). Next: phase 2's scenario run (#1159); phase 3 (#1161
+mail, #1162 editor and pager, #1163 certificates, #1164 rings); phase 4 (#1165 the split pattern
+on tar and gzip, #1166 mail, #1167 editor, #1168 file commands); phase 5 (#1169 Lua's PSRAM
+limit, #1170 the directory tables' budget, #1171 tar's paths); and two measurements left open
+(#1172 the uncached window, #1173 M2 again). The design itself was #1111, phase 4 of the Plus 2 W
+port (docs/design/board-plus2w.md §7, §9). The user's answers to §10's questions are in §10.1 and
 §10.2.
 
 Goal: use the Plus 2 W's 8 MB of PSRAM for the large, long-held buffers that crowd the 378 KB
@@ -220,8 +220,9 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
   `HEAP_BULK`: the migration is a series of small changes, each one reviewable and measured.
 - **`HEAP_FAST` and `HEAP_INTERNAL` both mean SRAM today.** They differ in intent: a later
   policy may move `HEAP_FAST` (e.g. on a board with more SRAM, or if PSRAM turns out fast
-  enough for some of it), never `HEAP_INTERNAL`. Marking secrets and DMA targets as such now
-  keeps that later step safe. Not done yet: no call site says `HEAP_INTERNAL` (#1160).
+  enough for some of it), never `HEAP_INTERNAL`. The §3.3 list and §3.2's DMA targets (every
+  heap block that embeds a `FIL` or is `f_read`'s or `f_write`'s buffer) say `HEAP_INTERNAL` at
+  their call sites, each with a comment naming the reason (#1160): that keeps the later step safe.
 - **Policy, per board** (`heap.c`): on the `pico2` family every class is SRAM. On `plus2`,
   `HEAP_BULK` is PSRAM with SRAM as the fallback (§4.3).
 - **A tag can rule a class out.** `HEAP_NET` refuses `HEAP_BULK` except for the uses listed in
@@ -517,7 +518,7 @@ with the real users).
 **Phase 3: mail (#1161); editor, pager, pipes and globs (#1162); certificates (#1163); chat and
 detach rings (#1164).** One PR per area, moving only what §5 marks bulk: the structures that
 embed a `FIL` or a read buffer wait for phase 4. #1160 (the secrets and DMA targets marked
-`HEAP_INTERNAL`) is best done first, so each move is reviewed against declared neighbours.
+`HEAP_INTERNAL`) came first, so each move is reviewed against declared neighbours.
 Board run: `mail sync` with `tar x` running; the editor and pager on a large file; `| more` on a
 large capture.
 

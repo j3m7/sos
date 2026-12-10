@@ -294,8 +294,8 @@ typedef struct {
 static crypt_state_t *cs;
 
 static bool crypt_alloc(void) {
-    if (!cs)
-        cs = heap_zalloc(HEAP_FILES, sizeof(*cs));
+    if (!cs)        // the card's key: secret (psram.md §3.3)
+        cs = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*cs));
     return cs != NULL;
 }
 
@@ -334,8 +334,8 @@ static void ra_off(void) {
 // The card was mounted: the buffer, taken now rather than at the first scan so it doesn't pin the
 // middle of the heap later. Without the memory, reads go a sector at a time.
 static void ra_mounted(void) {
-    if (!ra.buf)
-        ra.buf = heap_alloc_reserved(HEAP_FILES, READAHEAD_BYTES);
+    if (!ra.buf)    // DMA target (psram.md §3.2)
+        ra.buf = heap_alloc_reserved_in(HEAP_FILES, HEAP_INTERNAL, READAHEAD_BYTES);
 }
 
 static void crypt_off(void) {
@@ -965,7 +965,8 @@ static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
         return;
     }
     // The block is only needed while the test runs, so it isn't kept as a static buffer.
-    uint8_t *buf = heap_alloc(HEAP_FILES, TEST_BLOCK);
+    // DMA target: f_read's and f_write's buffer (psram.md §3.2)
+    uint8_t *buf = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, TEST_BLOCK);
     if (!buf) {
         shell_eprintf(sh, "sd test: out of memory\n");
         shell_job_failed(sh);
@@ -1353,7 +1354,8 @@ static void format_answered(shell_t *sh, const char *answer) {
     }
     if (files_in_use(sh))
         return;
-    void *work = heap_alloc(HEAP_FILES, FORMAT_WORK_BYTES);
+    // DMA target: f_mkfs's work buffer (psram.md §3.2)
+    void *work = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, FORMAT_WORK_BYTES);
     if (!work) {
         shell_printf(sh, "not formatted: out of memory\n");
         return;
@@ -1886,7 +1888,8 @@ static check_job_t *check_refused(shell_t *sh, check_job_t *j, char *why, size_t
 
 // The check's memory comes from HEAP_FILES (fsck_check_alloc()).
 static void *check_zalloc(size_t n) {
-    return heap_zalloc(HEAP_FILES, n);
+    // DMA target: the card's sectors; wiped (psram.md §3.2, §3.3)
+    return heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, n);
 }
 
 // Start a check (or repair) of the unmounted card: `checking` set, the card opened as a mount
@@ -2254,7 +2257,8 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
         shell_job_failed(sh);
         return;
     }
-    uint8_t *buf = heap_alloc(HEAP_FILES, RBENCH_MAX_K * 512);
+    // DMA target: the card's reads; wiped (psram.md §3.2, §3.3)
+    uint8_t *buf = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, RBENCH_MAX_K * 512);
     if (!buf) {
         shell_eprintf(sh, "sd rbench: out of memory (needs %d KB)\n", RBENCH_MAX_K / 2);
         shell_job_failed(sh);

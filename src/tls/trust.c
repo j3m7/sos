@@ -22,7 +22,8 @@
 // ECC_KEY_SIZE_E, or the decoding error: curves under that size aren't built at all
 // (ECC_MIN_KEY_SZ follows it), so a P-224 key fails as an unknown curve.
 static int ecc_size_check(const byte *spki, word32 len) {
-    ecc_key *k = heap_alloc(HEAP_NET, sizeof(*k));
+    // a key: internal (psram.md §3.3)
+    ecc_key *k = heap_alloc_in(HEAP_NET, HEAP_INTERNAL, sizeof(*k));
     if (!k)
         return MEMORY_E;
     word32 idx = 0;

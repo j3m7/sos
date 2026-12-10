@@ -167,7 +167,8 @@ static bool run(shell_t *sh, view_t *v, const char *name, pager_source_t src) {
 #if SOS_HAVE_FILES
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
     // `name` heads the error messages and the status row (the path itself for `more`).
-    view_t *v = heap_zalloc(HEAP_EDIT, sizeof(*v));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
 
@@ -233,7 +234,8 @@ void view_command(shell_t *sh, int argc, char **argv) {
 #endif
 
 void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
-    view_t *v = heap_zalloc(HEAP_EDIT, sizeof(*v));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
 
@@ -247,7 +249,8 @@ void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
 }
 
 bool edit_view_growing(shell_t *sh, const char *name, char *text, size_t len) {
-    view_t *v = heap_zalloc(HEAP_EDIT, sizeof(*v));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
 

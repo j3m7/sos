@@ -25,7 +25,7 @@ static void note_peak(size_t block) {
 }
 
 static void *count_malloc(size_t n) {
-    void *p = heap_alloc(HEAP_NET, n);
+    void *p = heap_alloc_in(HEAP_NET, HEAP_INTERNAL, n);    // wolfSSL's: secret (psram.md §3.3)
     if (p) {
         size_t got = malloc_usable_size(p);
         heap_now += (int64_t)got;
@@ -42,7 +42,7 @@ static void count_free(void *p) {
 
 static void *count_realloc(void *p, size_t n) {
     size_t old = p ? malloc_usable_size(p) : 0;
-    void *q = heap_realloc(HEAP_NET, p, n);
+    void *q = heap_realloc_in(HEAP_NET, HEAP_INTERNAL, p, n);
     if (q || n == 0) {
         size_t got = q ? malloc_usable_size(q) : 0;
         heap_now += (int64_t)got - (int64_t)old;

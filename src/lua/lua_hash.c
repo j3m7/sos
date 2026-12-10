@@ -117,7 +117,8 @@ static void close_file(void) {
 
 // Open `path` for LUA_HASH_FILE. NULL, or why not.
 static const char *open_file(const char *path) {
-    file = heap_alloc(HEAP_LUA, sizeof(*file));
+    // DMA target: a FIL (psram.md §3.2)
+    file = heap_alloc_in(HEAP_LUA, HEAP_INTERNAL, sizeof(*file));
     if (!file)
         return "not enough memory";
     FRESULT fr = f_open(file, path, FA_READ);

@@ -197,6 +197,10 @@ void mime_view_forget(const shell_t *sh) { (void)sh; }
 // Each session's shell is on the heap (HEAP_SHELL): calloc, so ASan sees leaks and overruns.
 void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
 void *heap_zalloc(heap_tag_t tag, size_t n) { (void)tag; return calloc(1, n); }
+void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    (void)cls;
+    return heap_zalloc(tag, n);
+}
 void heap_release(heap_tag_t tag, void *p) { (void)tag; free(p); }
 
 // --- input ----------------------------------------------------------------------------------------
