@@ -4,13 +4,13 @@ Status (2026-12-10): phases 0 to 2 are built and merged; phases 3 to 5 are issue
 measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
 limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths (2a #1125), the
 directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the secrets and DMA
-targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1, two console steps
-still owed). Next: phase 3 (#1161 mail, #1162 editor and pager, #1163 certificates, #1164 rings);
-phase 4 (#1165 the split pattern on tar and gzip, #1166 mail, #1167 editor, #1168 file commands);
-phase 5 (#1169 Lua's PSRAM limit, #1170 the directory tables' budget, #1171 tar's paths); and two
-measurements left open (#1172 the uncached window, #1173 M2 again). The design itself was #1111,
-phase 4 of the Plus 2 W port (docs/design/board-plus2w.md §7, §9). The user's answers to §10's
-questions are in §10.1 and §10.2.
+targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1; `mail sync` with
+an account still owed). Next: phase 3 (#1161 mail, #1162 editor and pager, #1163 certificates, #1164
+rings); phase 4 (#1165 the split pattern on tar and gzip, #1166 mail, #1167 editor, #1168 file
+commands); phase 5 (#1169 Lua's PSRAM limit, #1170 the directory tables' budget, #1171 tar's paths);
+and two measurements left open (#1172 the uncached window, #1173 M2 again). The design itself was
+#1111, phase 4 of the Plus 2 W port (docs/design/board-plus2w.md §7, §9). The user's answers to
+§10's questions are in §10.1 and §10.2.
 
 Goal: use the Plus 2 W's 8 MB of PSRAM for the large, long-held buffers that crowd the 378 KB
 SRAM heap today, so that SSH logins, TLS connections and `mail sync` stop being refused while
@@ -391,8 +391,9 @@ phase 2 scenario"), with dev-1's figures for what isn't measured yet:
   free in one block at its lowest. 60 KB of SRAM moved; the job's 21 KB waits for phase 4
   (#1165). A TLS request (`http head`) and a Lua `sos.http` script were admitted on both images
   in this run; before phase 2 their peak left 36 KB in one block and 42 KB free in all, below
-  the 64 KB another connection needs. `mail sync`'s check (146 KB free) would fail before (124 KB
-  free beside the extraction) and pass after (183 KB); not run, dev-3 has no mail account.
+  the 64 KB another connection needs. `mail sync`'s check (171 KB free at the default cap of 500;
+  146 KB when #687 measured it) would fail before (124 KB free beside the extraction) and pass
+  after (183 KB); not run, dev-3 has no mail account.
 - **A Lua script:** up to 160 KB of SRAM today; 38 KB with `lua -p` (stack and bridge block;
   M5, 2c).
 - **`mail sync`:** about 80-100 KB of its 146 KB check is work state that moves (phase 3,
@@ -493,14 +494,13 @@ so a test build lets them change without a rebuild or a reflash:
   measurement's output records the limits it ran under.
 
 **Phase 2: the four big, simple moves** (merged: 2a #1125, 2b #1127, 2c #1131; the board run below
-in §8.1, #1159: the `tar x` scenario and the Lua benchmark are done, the forced history erase and
-`mail sync` need the console and are still owed). Lua's PSRAM mode, `lua -p` (§6), zlib (`gz.c`'s
-`zalloc` chooses `HEAP_BULK` for the window and the deflate tables, by size), tar's remembered
-paths, the directory tables (with their pressure moved to the PSRAM pool). About five call sites.
-Board run: the `tar x` scenario of §5 with three SSH sessions and a TLS request, before and after;
-the Lua benchmark; `uptime`'s longest flash write with a history sector erase forced during a
-PSRAM-heavy script (M3's case (c) already showed PSRAM survives that; this checks it with the real
-users).
+in §8.1, #1159: the `tar x` scenario, the Lua benchmark and the forced history erase are done;
+`mail sync` with an account is still owed). Lua's PSRAM mode, `lua -p` (§6), zlib (`gz.c`'s `zalloc`
+chooses `HEAP_BULK` for the window and the deflate tables, by size), tar's remembered paths, the
+directory tables (with their pressure moved to the PSRAM pool). About five call sites. Board run:
+the `tar x` scenario of §5 with three SSH sessions and a TLS request, before and after; the Lua
+benchmark; `uptime`'s longest flash write with a history sector erase forced during a PSRAM-heavy
+script (M3's case (c) already showed PSRAM survives that; this checks it with the real users).
 
 - **2a, inflate's window and tar's paths:** inflate's 32 KB window (`gz.c`'s blocks of
   `GZ_BULK_MIN`, 8 KB, and more, `files/gz.h`) and tar's remembered paths are `HEAP_BULK`;
@@ -772,7 +772,7 @@ falls); the figures are the samples' extremes, so a peak between two samples is 
 | Peak with the TLS request and the script, in use / largest free / free in all | 338 / 36 / 42 KB | 283 / 76 / 96 KB |
 | `http head` (TLS) at 20 s and 90 s | admitted, admitted | admitted (the extraction was over by 90 s) |
 | Lua `sos.http.get` at 20 s and 90 s | admitted, admitted | admitted |
-| Free beside the extraction alone, against `mail sync`'s 146 KB | 124 KB: would be refused | 183 KB: would pass |
+| Free beside the extraction alone, against `mail sync`'s check (171 KB at the default cap) | 124 KB: would be refused | 183 KB: would pass |
 | Bulk requests that fell back to SRAM | | 0 |
 | `tar x`, 2,000 files | 136 s | 82 s (not a speed figure: see below) |
 
@@ -787,9 +787,17 @@ falls); the figures are the samples' extremes, so a peak between two samples is 
 - **The extraction times aren't comparable:** the before run's second probe round (a script on
   core 1, which slows core 0 about 3.5×, M5) fell inside its extraction; the after image's
   extraction was over before it. 2a measured the window's move at +2 % on a whole `tar x`.
-- **Not run:** `mail sync` with a real account, and the forced history erase during a `lua -p`
-  script (`uptime`'s longest flash write), both need the console (`mail add`, `health
-  history-fill` in a test build). The Lua benchmark is M5 above.
+- **The forced history erase during a `lua -p` script** (the same day, a test build of this
+  commit): `health history-fill` on the console (221 test records), then a script that builds and
+  checks 800 strings in a loop with its state in PSRAM (`mem`: lua 38 KB in SRAM, 102 KB in
+  PSRAM), then `timectl set` on the console, whose history record erases the sector. `uptime`'s
+  longest interrupts-off time went from 0.5 ms to 45.0 ms, within M3's range for an erase
+  (41.8-46.5 ms); the script ran on to the end with every check passing (246 rounds), and
+  `health run psram` found the pattern and the lists intact. M3's case (c) holds with the real
+  users.
+- **Not run:** `mail sync` with a real account: dev-3 doesn't trust the test server's root
+  (`mail add` refuses with -188 until `tls roots add` approves it on the console). The Lua
+  benchmark is M5 above.
 - **Aside:** a first attempt extracted 8,400 files, as dev-1's run did. On this card file
   creation and removal in a directory that large run at 1-3 files a second (a directory scan per
   name): the extraction was stopped after 40 min and the archive cut to 2,000 files, which
