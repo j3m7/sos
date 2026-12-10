@@ -142,8 +142,10 @@ static bool room(run_t *r, size_t need) {
         cap *= 2;
     if (cap > GLOB_BYTES_MAX)
         cap = GLOB_BYTES_MAX;
+    // In the pool it grows within the pool, never into SRAM (psram.md §4.2); in SRAM it leaves
+    // HEAP_RESERVE (#541). Refused either way, the same message, and b is still there.
     gbuf_t *nb = heap_realloc_or_reclaim(HEAP_EDIT, b, offsetof(gbuf_t, names) + cap);
-    if (!nb) {                              // leaves HEAP_RESERVE (#541): b is still there
+    if (!nb) {
         say(r, "not enough free memory to expand ", r->pat, "");
         return false;
     }
@@ -347,7 +349,10 @@ static const char *noun(unsigned char role) {
 const char *globexp_run(words_t *w, const unsigned char *role, glob_fs_t *fs, void **block) {
     *block = NULL;
     run_t r = {.fs = fs};
-    r.b = heap_alloc_or_reclaim(HEAP_EDIT, offsetof(gbuf_t, names) + GBUF_FIRST);
+    // Bulk (docs/design/psram.md §5): names and the line's new words, read by the commands on
+    // core 0's main loop; the jobs that keep a name copy it, so the block is never a file's
+    // buffer (§3.2). In the pool it grows there; a fallback leaves HEAP_RESERVE (#541), as before.
+    r.b = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, offsetof(gbuf_t, names) + GBUF_FIRST);
     if (!r.b)
         return "not enough free memory to expand the line's patterns";
     r.b->len = 0;

@@ -2,7 +2,9 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Unit tests for src/shell/pipe.c: the line's grammar after the command, the filters grep, head,
-// tail, wc and tee, and the redirect (a quiet tee).
+// tail, wc and tee, and the redirect (a quiet tee). Built twice: as on a Pico 2 W (no PSRAM pool)
+// and, as test_pipe_psram, over a pool (core/psheap.c over a buffer, docs/design/psram.md §7
+// phase 3), where a chain's ring is HEAP_BULK's.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -10,6 +12,9 @@
 
 #include "core/heap.h"
 #include "core/heaptag.h"
+#ifdef SOS_PIPE_PSRAM
+#include "core/psheap.h"
+#endif
 #include "shell/pipe.h"
 #include "shell/shell.h"
 #include "test.h"
@@ -30,6 +35,39 @@ void dirtable_reclaim(void) {
     reclaims++;
     fake_heap_free += tables_hold;
     tables_hold = 0;
+}
+
+#ifdef SOS_PIPE_PSRAM
+#define POOL (256 * 1024)
+static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
+
+// Take all the pool will give but about `left` bytes, under HEAP_HEALTH; give it back with drain().
+static void *fill[64];
+static void fill_pool_but(size_t left) {
+    for (int i = 0; i < 64 && psheap_largest_free() > left; i++)
+        fill[i] = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free() - left);
+    CHECK(psheap_largest_free() <= left);
+}
+
+static void drain(void) {
+    for (int i = 0; i < 64; i++) {
+        heap_release(HEAP_HEALTH, fill[i]);
+        fill[i] = NULL;
+    }
+}
+#endif
+
+// Only SRAM for the rings, as on a Pico 2 W: the pool, if any, is filled until sram_done().
+static void sram_only(void) {
+#ifdef SOS_PIPE_PSRAM
+    fill_pool_but(0);
+#endif
+}
+
+static void sram_done(void) {
+#ifdef SOS_PIPE_PSRAM
+    drain();
+#endif
 }
 
 // --- fakes -----------------------------------------------------------------------------------
@@ -631,6 +669,7 @@ TEST(the_line_after_the_command_follows_the_grammar) {
 // A chain's ring, and its growth, leave HEAP_RESERVE free for TLS (#541).
 TEST(a_ring_leaves_the_heap_reserve) {
     pipe_ring_t r;
+    sram_only();
     fake_heap_free = HEAP_RESERVE + PIPE_RING - 1;
     CHECK(!pipe_ring_init(&r));
     CHECK(!pipe_ring_put(&r, "x", 1));      // a ring that was refused takes nothing
@@ -638,11 +677,13 @@ TEST(a_ring_leaves_the_heap_reserve) {
     CHECK(pipe_ring_init(&r));
     pipe_ring_free(&r);
     fake_heap_free = 1024 * 1024;
+    sram_done();
 }
 
 // Refused while the directory tables hold the memory: they give it back and it's tried again.
 TEST(a_ring_short_of_memory_asks_the_directory_tables) {
     pipe_ring_t r;
+    sram_only();
     fake_heap_free = HEAP_RESERVE + PIPE_RING - 1;
     tables_hold = 1;
     reclaims = 0;
@@ -651,6 +692,7 @@ TEST(a_ring_short_of_memory_asks_the_directory_tables) {
     CHECK_EQ(reclaims, 1);
     if (!made) {
         fake_heap_free = 1024 * 1024;
+        sram_done();
         return;
     }
     fake_heap_free = HEAP_RESERVE;          // and its growth
@@ -664,9 +706,103 @@ TEST(a_ring_short_of_memory_asks_the_directory_tables) {
     CHECK_EQ(reclaims, 2);
     pipe_ring_free(&r);
     fake_heap_free = 1024 * 1024;
+    sram_done();
 }
 
+#ifdef SOS_PIPE_PSRAM
+// --- over a PSRAM pool (test_pipe_psram; psram.md §7 phase 3, #1162) ---------------------------
+//
+// Every case above runs again over a pool (those about SRAM's reserve fill it first). Then: that
+// a ring lands in the pool and grows there, that a full pool sends it to SRAM, counted as a
+// fallback, and that a ring the pool can't grow is over, as one SRAM can't grow is, without
+// moving to SRAM.
+
+static void fresh_pool(void) {
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+}
+
+// Writes `n` bytes of a pattern; false at the first refused write.
+static bool put_pattern(pipe_ring_t *r, size_t n) {
+    char chunk[100];
+    for (size_t at = 0; at < n; at += sizeof(chunk)) {
+        size_t k = n - at < sizeof(chunk) ? n - at : sizeof(chunk);
+        for (size_t i = 0; i < k; i++)
+            chunk[i] = (char)('a' + (at + i) % 26);
+        if (!pipe_ring_put(r, chunk, k))
+            return false;
+    }
+    return true;
+}
+
+TEST(a_ring_lands_and_grows_in_the_pool) {
+    pipe_ring_t r;
+    size_t fb = heap_bulk_fallbacks();
+    CHECK(pipe_ring_init(&r));
+    CHECK_EQ(heap_pool_of(r.buf), HEAP_POOL_PSRAM);
+    CHECK(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM) >= PIPE_RING);
+    CHECK(put_pattern(&r, 3 * PIPE_RING));      // grows, within the pool
+    CHECK(r.cap > PIPE_RING);
+    CHECK_EQ(heap_pool_of(r.buf), HEAP_POOL_PSRAM);
+    CHECK(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM) >= 3 * PIPE_RING);
+    CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_SRAM), 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    char got[3 * PIPE_RING];
+    CHECK_EQ(pipe_ring_get(&r, got, sizeof(got)), (int)sizeof(got));
+    bool same = true;
+    for (size_t i = 0; i < sizeof(got); i++)
+        same = same && got[i] == (char)('a' + i % 26);
+    CHECK(same);
+    pipe_ring_free(&r);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// The pool full: the ring falls back to SRAM, counted, and grows there.
+TEST(a_full_pool_sends_the_ring_to_sram) {
+    pipe_ring_t r;
+    fill_pool_but(0);
+    size_t fb = heap_bulk_fallbacks();
+    CHECK(pipe_ring_init(&r));
+    CHECK_EQ(heap_pool_of(r.buf), HEAP_POOL_SRAM);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    CHECK(put_pattern(&r, 2 * PIPE_RING));
+    CHECK_EQ(heap_pool_of(r.buf), HEAP_POOL_SRAM);
+    CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM), 0);
+    pipe_ring_free(&r);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    drain();
+}
+
+// Room in the pool for the ring, not for its growth: the writer is refused (over), as when SRAM
+// runs out, and nothing moves to SRAM, which has plenty (psram.md §4.2).
+TEST(a_ring_the_pool_cant_grow_is_over) {
+    pipe_ring_t r;
+    fill_pool_but(PIPE_RING + PIPE_RING / 2);
+    CHECK(pipe_ring_init(&r));
+    CHECK_EQ(heap_pool_of(r.buf), HEAP_POOL_PSRAM);
+    CHECK(!put_pattern(&r, 2 * PIPE_RING));
+    CHECK(r.over);
+    CHECK(!pipe_ring_put(&r, "x", 1));
+    CHECK_EQ(r.cap, PIPE_RING);
+    CHECK_EQ(heap_pool_of(r.buf), HEAP_POOL_PSRAM);
+    CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_SRAM), 0);
+    pipe_ring_free(&r);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    drain();
+}
+
+#define OVER_THE_POOL fresh_pool();
+#define POOL_CASES                                                                          \
+    RUN(a_ring_lands_and_grows_in_the_pool);                                                \
+    RUN(a_full_pool_sends_the_ring_to_sram);                                                \
+    RUN(a_ring_the_pool_cant_grow_is_over);
+#else
+#define OVER_THE_POOL
+#define POOL_CASES
+#endif
+
 TEST_MAIN(
+    OVER_THE_POOL
     RUN(grep_passes_matching_lines);
     RUN(grep_text_is_one_word_and_may_start_with_a_dash);
     RUN(grep_cuts_long_lines_into_pieces);
@@ -687,4 +823,5 @@ TEST_MAIN(
     RUN(the_line_after_the_command_follows_the_grammar);
     RUN(a_ring_leaves_the_heap_reserve);
     RUN(a_ring_short_of_memory_asks_the_directory_tables);
+    POOL_CASES
 )

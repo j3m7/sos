@@ -64,6 +64,11 @@ add_compile_definitions(
 # The carrier (cmake/board.cmake): the host tests test the Adalogger's, card code included.
 add_compile_definitions(SOS_CARRIER_ADALOGGER=1 SOS_HAVE_FILES=1)
 
+# The PSRAM pool's sources (core/psheap.c over TLSF), for the suites built over a pool too
+# (psram.md §7): those targets define SOS_PSHEAP_RESET, which lets a test set a fresh pool up.
+set(SOS_PSHEAP_SRC ${SOS_ROOT}/src/core/psheap.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
+set_source_files_properties(${SOS_ROOT}/lib/tlsf/tlsf.c PROPERTIES COMPILE_OPTIONS -w)  # TLSF's own
+
 # Every TEST() in tests/*.c is RUN() by its suite: one that isn't compiles and passes unseen
 # (#340). tools/lint-tests.sh, also part of `just lint`.
 add_test(NAME tests_are_run COMMAND ${SOS_ROOT}/tools/lint-tests.sh ${SOS_ROOT})
@@ -100,6 +105,17 @@ add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c)
 target_include_directories(test_shell_line PRIVATE ${SOS_ROOT}/src)
 add_test(NAME shell_line COMMAND test_shell_line)
+# And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with `| more`'s capture,
+# watch's, the chains' rings and the glob lists in the pool, then that they land and grow there,
+# a full pool's fallback to SRAM, and a pool too small to grow them.
+add_executable(test_shell_line_psram test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+    ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c
+    ${SOS_PSHEAP_SRC})
+target_include_directories(test_shell_line_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_shell_line_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_SHELL_PSRAM=1)
+add_test(NAME shell_line_psram COMMAND test_shell_line_psram)
 
 # src/net/tcpwnd.h: a connection's receive window held below TCP_WND and given back (#678),
 # on the fake lwIP's pcb.
@@ -238,6 +254,14 @@ add_test(NAME glob COMMAND test_glob)
 add_executable(test_pipe test_pipe.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_pipe PRIVATE ${SOS_ROOT}/src)
 add_test(NAME pipe COMMAND test_pipe)
+# And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with the rings in the pool,
+# then that a ring lands and grows there, a full pool's fallback to SRAM, and a pool too small to
+# grow it.
+add_executable(test_pipe_psram test_pipe.c ${SOS_ROOT}/src/shell/pipe.c
+    ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
+target_include_directories(test_pipe_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_pipe_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_PIPE_PSRAM=1)
+add_test(NAME pipe_psram COMMAND test_pipe_psram)
 
 # src/shell/holdbuf.c: output held for a terminal that isn't there (#701).
 add_executable(test_holdbuf test_holdbuf.c ${SOS_ROOT}/src/shell/holdbuf.c)
@@ -679,10 +703,8 @@ endif()
 add_executable(test_heaptag test_heaptag.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_heaptag PRIVATE ${SOS_ROOT}/src)
 add_test(NAME heaptag COMMAND test_heaptag)
-# The PSRAM pool (docs/design/psram.md §4.6): TLSF over a buffer, alone and under heaptag.c.
-# SOS_PSHEAP_RESET lets a test set a fresh pool up.
-set(SOS_PSHEAP_SRC ${SOS_ROOT}/src/core/psheap.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
-set_source_files_properties(${SOS_ROOT}/lib/tlsf/tlsf.c PROPERTIES COMPILE_OPTIONS -w)  # TLSF's own
+# The PSRAM pool (docs/design/psram.md §4.6): TLSF over a buffer, alone and under heaptag.c
+# (SOS_PSHEAP_SRC, set at the top).
 add_executable(test_psheap test_psheap.c ${SOS_PSHEAP_SRC})
 target_include_directories(test_psheap PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_psheap PRIVATE SOS_PSHEAP_RESET=1)

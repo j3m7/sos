@@ -218,7 +218,9 @@ static void pipe_append(shell_t *sh, const char *buf, size_t len) {
         size_t cap = p->cap;
         while (cap < p->len + len)
             cap += PIPE_STEP;
-        char *b = heap_realloc_or_reclaim(HEAP_EDIT, p->buf, cap);  // leaves HEAP_RESERVE (#541)
+        // In the pool (line_pipe_open()) it grows within the pool, never into SRAM (psram.md
+        // §4.2); in SRAM it leaves HEAP_RESERVE (#541). Refused either way, the same note.
+        char *b = heap_realloc_or_reclaim(HEAP_EDIT, p->buf, cap);
         if (!b) {                       // the rest is lost: say so in the text
             p->cut = p->oom = true;
             p->done = !file;
@@ -280,6 +282,8 @@ static char *pipe_complete(shell_t *sh, size_t *len) {
         const char *note = oom ? "\n[out of memory: the output is cut here]\n"
                                : "\n[output cut here: the pager takes 32 KB at most]\n";
         size_t nl = strlen(note);
+        // A few bytes, without the reserve as before; a block in the pool grows there (psram.md
+        // §4.2). Refused, the text goes without its note, in either pool.
         char *b = heap_realloc(HEAP_EDIT, text, *len + nl);
         if (b) {
             text = b;
@@ -1124,7 +1128,10 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
             return "'| more' can't be watched";
         }
     }
-    p->buf = heap_alloc_or_reclaim(HEAP_EDIT, cap ? cap : 1);    // leaves HEAP_RESERVE (#541)
+    // Bulk (docs/design/psram.md §5): a command's output, copied in (capture_append()) and drawn
+    // by watch, never a file's buffer (§3.2), on core 0's main loop only. It never grows. A
+    // fallback leaves HEAP_RESERVE (#541), as before.
+    p->buf = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, cap ? cap : 1);
     if (!p->buf) {
         pipe_close(p);
         pipe_reset(p);
@@ -1228,7 +1235,11 @@ static bool line_pipe_open(shell_t *sh, words_t *w, int from) {
         return false;
     p->out = term_out;
     if (p->sink == PIPE_SINK_PAGER) {
-        p->buf = heap_alloc_or_reclaim(HEAP_EDIT, PIPE_STEP);    // leaves HEAP_RESERVE (#541)
+        // Bulk (docs/design/psram.md §5): the output for `| more`, copied in (pipe_append())
+        // and out (the pager's window, or the terminal), never a file's buffer (§3.2); used on
+        // core 0's main loop only. In the pool it grows there; a fallback leaves HEAP_RESERVE
+        // (#541), as before.
+        p->buf = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, PIPE_STEP);
         if (p->buf) {
             p->cap = PIPE_STEP;
             p->out = pipe_append;
@@ -1425,7 +1436,7 @@ static bool run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
                 ok = false;
             }
         }
-        if (ok && !pipe_ring_init(&c->ring[k])) {          // leaves HEAP_RESERVE (#541)
+        if (ok && !pipe_ring_init(&c->ring[k])) {          // a fallback leaves HEAP_RESERVE (#541)
             shell_eprintf(sh, "not enough free memory for the pipe (closing an SSH session "
                               "may help)\n");
             ok = false;

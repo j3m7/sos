@@ -897,7 +897,11 @@ int pipe_find_commands(shell_t *sh, const words_t *w, int start, int *at) {
 
 bool pipe_ring_init(pipe_ring_t *r) {
     *r = (pipe_ring_t){0};
-    r->buf = heap_alloc_or_reclaim(HEAP_EDIT, PIPE_RING);   // leaves HEAP_RESERVE (#541)
+    // Bulk (docs/design/psram.md §5): bytes go in and out by memcpy (pipe_ring_put(), and
+    // pipe_ring_get() into the reader's own buffer), so no pointer into it reaches a file's read
+    // or write (§3.2); it is used only on core 0's main loop (the chain's steps). In the pool it
+    // grows there (pipe_ring_put()), or doesn't; a fallback keeps HEAP_RESERVE (#541), as before.
+    r->buf = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, PIPE_RING);
     if (!r->buf)
         return false;
     r->cap = PIPE_RING;
@@ -932,6 +936,8 @@ bool pipe_ring_put(pipe_ring_t *r, const char *buf, size_t len) {
         size_t cap = r->cap;
         while (cap < r->len + len && cap < SHELL_PIPE_MAX)
             cap *= 2;
+        // In the pool it grows within the pool, never into SRAM (psram.md §4.2); in SRAM it
+        // keeps HEAP_RESERVE (#541). Refused either way, the writer fails the same.
         char *b = cap >= r->len + len ? heap_realloc_or_reclaim(HEAP_EDIT, r->buf, cap) : NULL;
         if (!b) {
             r->over = true;                 // past SHELL_PIPE_MAX, or memory ran out
