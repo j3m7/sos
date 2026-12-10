@@ -164,8 +164,8 @@ package and under its glitch detector and debug lock (docs/security/). So:
     holds the card's key;
   - shells: the console's and the SSH sessions' (`ssh_shell_t` embeds a `shell_t`, whose line
     editor holds what is typed, passwords included, `detach.h:28`, `lineedit.c:135-152`);
-  - mail: accounts, login, and `send_job_t`'s separately allocated `j->imap` and `j->m`, which
-    carry the encoded login (`mail_send.c:576`, `:810`);
+  - mail: accounts, login, and `send_job_t`'s separately allocated `j->imap`, `j->m` and `j->p`,
+    which carry the encoded login (`mail_send.c:576`, `:810`);
   - an http request's output buffer (`http.c:78`), which holds the caller's headers (tokens);
   - NTS cookies and keys, the configuration and its sealing buffers, the root secret and anything
     derived from it.
@@ -342,9 +342,10 @@ the source constants):
 | tar, gzip | the remembered paths (`tar.c`); `tar c`'s and gzip's name lists | up to 32 KB; grow with the file count | bulk |
 | tar, gzip | the job structures (`tarjob_t` 21 KB, `tarc_t` 15 KB, `gzjob_t` 10 KB) | | fast until M2: they embed `FIL`s and DMA buffers (§3.2) |
 | Directory tables | all of it (`dirtable_board.c`'s allocator) | 32 KB budget | bulk (§7 phase 2) |
-| Mail | folder list 30 KB, move 32 KB, reply fields 33 KB, reply headers 16 KB, the sync's work state | most of the 146 KB a sync asks for | bulk |
+| Mail | the folder list 30 KB (`mail folders`' table and the sync's, `folders_t`), the sync's targets' choice 3 KB (`pick_work_t`), move 32 KB (`move_work_t`, a `folders_t` and the names typed), the reply head's strings 16 KB (`reply.c`'s `head_work_t`) | 33 KB of a sync's check | bulk (phase 3, #1161) |
+| Mail | the sync's work state 13 KB (`sync_work_t`: its targets file is `f_read` into `targets_text`), the reply fields 33 KB (`reply_fields_t`: `hdr` is `f_read`'s buffer) | | internal: §3.2 wins over the "bulk" this row said before #1161; phase 4 (#1166) splits the buffer out and moves the rest |
 | Mail | reply job 14 KB (embeds a `FIL` and a `stage_t` with another, `mail_send.c:1110-1134`, `files/stage.h:39`), drafts 15 KB (`buf` is an `f_read` target, `:303-318`), the MIME viewer 26.6 KB plus the parser (`FIL in, of` and `ibuf`, `mime_view.c:45`, `:76`), save 7 KB | | after M2, or with the `FIL` and read buffer split out (§3.2, phase 4) |
-| Mail | accounts, login, `send_job_t`'s `j->imap` and `j->m` | | internal (§3.3) |
+| Mail | accounts, login, `send_job_t`'s `j->imap`, `j->m` and `j->p` | | internal (§3.3) |
 | Editor, pager, shell | the editor's text, the pager's window, `\| more` captures, pipe rings (4 KB each), glob name lists | grow with use, within the reserve today | bulk |
 | Editor, pager | the editor's state (`edit_t` 11 KB), the viewers (`edit/view.c`'s `view_t` 10.7 KB), `watch` (12 KB): each embeds a `FIL` | | after M2, or with the `FIL` split out |
 | Shells | the console's and the SSH shells' structures | | internal (§3.3) |
@@ -395,8 +396,12 @@ phase 2 scenario"), with dev-1's figures for what isn't measured yet:
   free beside the extraction) and pass after (183 KB); not run, dev-3 has no mail account.
 - **A Lua script:** up to 160 KB of SRAM today; 38 KB with `lua -p` (stack and bridge block;
   M5, 2c).
-- **`mail sync`:** about 80-100 KB of its 146 KB check is work state that moves (phase 3,
-  #1161); its TLS connection stays.
+- **`mail sync`:** phase 3 (#1161) moved 33 KB of its check (LIST's table and the targets'
+  choice) to the pool, so at the default cap of 500 it asks SRAM for 138 KB where the whole sum
+  is 171 KB (the release ELF's sizes: its work state 13 KB, the folder's state 29 KB, the TLS
+  connection's 64 KB and 32 KB kept free). Its work state (its targets file is read into it) and
+  the folder's state (its `FIL`s) wait for phase 4 (#1166); its TLS connection stays. Computed,
+  not yet run on dev-3.
 
 Limits that can then rise, each by experiment (user, 2026-12-06): every program's limit starts in
 PSRAM at today's figure and is raised in steps, measuring the cost at each. The limits: Lua's 128 KB, the directory
@@ -530,6 +535,17 @@ embed a `FIL` or a read buffer wait for phase 4. #1160 (the secrets and DMA targ
 `HEAP_INTERNAL`) came first, so each move is reviewed against declared neighbours.
 Board run: `mail sync` with `tar x` running; the editor and pager on a large file; `| more` on a
 large capture.
+
+- **3a, mail** (built, PR pending; the board run of #1161 owed): the folder list, the sync's
+  targets' choice, `mail move`'s block and the reply head's strings are `HEAP_BULK` (§5). The sync's
+  admission asks SRAM for its work state, the folder's state, `TLS_HEAP_NEEDED`, `MAIL_HEAP_KEEP`
+  and the opening connections' share, plus the two bulk blocks only when the pool's largest free
+  block can't hold both (`heap_bulk_sram()`, as `tar x` since #1125); `mail folders` and `mail move`
+  gain the same check for their table and the connection after it, so that on a Pico 2 W, where
+  every `HEAP_BULK` block falls back keeping the reserve, they refuse the runs `tls_admit()` refused
+  before and say what was short rather than "out of memory". The sync's work state stayed internal:
+  its targets file is read into it (§3.2), the split is #1166's. Host tests: `test_mail_cmd_psram`,
+  the mail command tests over a pool.
 
 **Phase 4: everything holding a `FIL` or a DMA buffer** (file jobs, tar's and gzip's jobs, the
 mail and editor structures §5 marks "after M2"). M2 failed (§8.1), so each one's `FIL` and DMA

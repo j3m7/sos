@@ -67,8 +67,9 @@ typedef struct {
     // heap_alloc_reserved() asks once, so this fails one allocation after another in turn.
     unsigned short_from_call, free_calls;
     // The budget mode (0: off, heap_free() as above): heap_free() is `budget` less what every
-    // heap tag holds and `tls_session` for each fake connection open (tls_up), as on a board
-    // whose sum was just enough at an admission (#915). With `opening_after_open`, once the
+    // heap tag holds in SRAM (a block in the PSRAM pool takes nothing from the board's heap)
+    // and `tls_session` for each fake connection open (tls_up), as on a board whose sum was just
+    // enough at an admission (#915). With `opening_after_open`, once the
     // command opens a connection (after its admission) one more is opening elsewhere:
     // heap_reserve() grows by 64 KB until stub_reset().
     size_t budget, tls_session;

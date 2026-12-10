@@ -1549,6 +1549,21 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test_mail_cmd PRIVATE fatfs_host wolfcrypt_host)
     add_test(NAME mail_cmd COMMAND test_mail_cmd)
+    # And over a PSRAM pool (core/psheap.c over a buffer, psram.md §7 phase 3, #1161): the same
+    # cases with the mail commands' HEAP_BULK blocks in the pool, then which blocks those are, a
+    # full pool's fallback and the sync's admission counting SRAM's part only.
+    add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+        mail_fake_server.c fsck_disk.c
+        ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c
+        ${SOS_ROOT}/src/files/stage.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+        ${SOS_ROOT}/src/files/namehash.c
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC})
+    target_include_directories(test_mail_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
+        ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_mail_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1)
+    target_link_libraries(test_mail_cmd_psram PRIVATE fatfs_host wolfcrypt_host)
+    add_test(NAME mail_cmd_psram COMMAND test_mail_cmd_psram)
 
     # tests/mail_fake_server.c itself: what phase 2d's tests and fuzzer lean on.
     add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
