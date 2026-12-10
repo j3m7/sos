@@ -1,5 +1,6 @@
 # A board's configuration, written by `ninja -C build provision` (tools/provision.sh).
-# Copy to provision.conf (git-ignored) and fill in. Lines are "name = value".
+# Copy to provision.conf (git-ignored) and fill in, or let `just setup-provision` ask and write
+# it. Lines are "name = value".
 #
 # This is the automated way to set up a board (the other is `setup` on its console): nothing
 # here is compiled into the firmware. Provisioning replaces everything saved on the board,

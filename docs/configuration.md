@@ -215,16 +215,20 @@ variable `ninja flash` uses, which `ninja provision` follows too. With a `boards
 [Boards and board slots](development.md#boards-and-board-slots)), the one listed board that is
 attached is used without it, and with none attached it is required; without that file and
 without a serial, picotool writes to whichever board is attached.
-`just provision` shows what it would write (`ninja provision-check`, the same command with
-`-n`), asks, then writes.
+`just provision <preset>` shows what it would write (`ninja provision-check`, the same command
+with `-n`), asks, then writes; `just provision-check <preset>` only shows it. The preset (default
+`debug`) names the board's build, as `just build` does, so the record gets that build's flash
+size: `just provision plus2w-release` for a Plus 2 W. A serial and a file follow it:
+`just provision debug <serial> other.conf`.
 
 A board listed in `boards.conf` gets `tools/flash.sh`'s board checks: the tree must contain
 its `min-image`, and a shared board's slot must be yours (a person at a terminal gets it for
 the run; a script names it in `SOS_BOARD_WHO`; see
 [Flashing, and the flash guard](development.md#flashing-and-the-flash-guard)).
 
-`provision.conf` (git-ignored; see `provision.conf.example`) lists the console password, the Wi-Fi network, hostname,
-trusted keys and the optional settings. The script builds the saved record on this
+`provision.conf` (git-ignored) lists the console password, the Wi-Fi network, hostname,
+trusted keys and the optional settings: `just setup-provision` asks for them and writes the
+file, readable by you alone; `provision.conf.example` is the same by hand. The script builds the saved record on this
 machine, with the same code the device uses, and loads it into the two configuration sectors
 over USB with `picotool`, like flashing: the board reboots into BOOTSEL and back. It replaces
 everything saved on the board, and with it the board's owner: it gets a new SSH host key

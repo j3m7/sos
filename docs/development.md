@@ -204,7 +204,8 @@ there is nothing to set up: with no `boards.conf` (below), the image is flashed 
 that is attached, and the output says that its signature was not checked.
 
 `SOS_FLASH_SERIAL=<serial>` names the board (`version` on its console, or `picotool info`
-shows the serial). With a `boards.conf`, a board it lists that is attached is found without
+shows the serial; `just show-connected-boards` lists every board on USB with its serial,
+whether it is running or in BOOTSEL, and its console device, without touching it). With a `boards.conf`, a board it lists that is attached is found without
 it; with two of them attached, or none, name one. `tools/provision.sh` (`just provision`)
 writes to the same board.
 
@@ -286,7 +287,9 @@ open = yes                   # takes any image: no key check
 host = sos2
 ```
 
-A key's hash is the SHA-256 of a public key, what `bootkey` prints on a board and what a
+`just setup-boards` writes a board's section by asking (offering the boards on USB and the
+development keys by a letter), changes or removes one, and leaves the rest of the file as it
+is. A key's hash is the SHA-256 of a public key, what `bootkey` prints on a board and what a
 board's OTP holds; the file holds no private key. Raise a shared board's `min-image`, and tell
 the people who share it, when a change makes older firmware unsafe on it.
 `tools/board/boards.sh list` prints what the file says.
@@ -298,8 +301,8 @@ the people who share it, when a change makes older firmware unsafe on it.
 2 W image on a Plus 2 W would look for its configuration and root secret at the 4 MB mark and
 make a second root secret there (docs/design/board-plus2w.md §6.2). It also refuses an `.elf`
 or `.uf2` given in place of the `.bin`. `provision.sh` takes the flash size from the type
-(4 MB, or 16 MB on the Plus 2 W) and refuses a `-f` that disagrees; `just provision <serial>
-<file> <build dir>` provisions from the board's own build (`build-plus2w-release` for the Plus).
+(4 MB, or 16 MB on the Plus 2 W) and refuses a `-f` that disagrees; `just provision <preset>
+<serial> <file>` provisions from the board's own build (`plus2w-release` for the Plus).
 `just flash-check-all` checks every build directory against the board found, so on a
 `pico2_w` board the `build-plus2w*` directories fail it, as they should. Older checkouts'
 `boards.sh` refuse the `board` field: add it to a section only once every

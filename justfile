@@ -96,9 +96,9 @@ fuzz target seconds="60":
         {{ quote("-artifact_prefix=build-fuzz/crashes/" + target + "/") }} \
         {{ quote("build-fuzz/corpus/" + target) }} {{ quote("tests/fuzz/corpus/" + target) }}
 
-# Which key an image is signed with, and the flash guard's verdict; flashes nothing
-flash-check dir="build":
-    tools/flash.sh -n {{ quote(dir / "sos.bin") }}
+# Which key a build's image is signed with, and the flash guard's verdict; flashes nothing
+flash-check preset="debug":
+    tools/flash.sh -n "$(tools/preset-dir.py --or-dir {{ quote(preset) }})/sos.bin"
 
 # flash-check for every build directory that has an image
 flash-check-all:
@@ -112,37 +112,64 @@ flash-check-all:
     done
     exit $status
 
-# Build (configuring first if needed), show the flash guard's verdict, ask, then flash (serial: default $SOS_FLASH_SERIAL)
-flash serial="" dir="build":
+# Build (configuring first if needed), check, ask, then flash (preset: as `just build`, or a build directory as `just build-in` names it; serial: default $SOS_FLASH_SERIAL)
+flash preset="debug" serial="":
     #!/usr/bin/env bash
     set -euo pipefail
-    if [[ ! -f {{ quote(dir / "build.ninja") }} ]]; then
-        tools/build-dir.sh {{ quote(dir) }}
-        cmake --preset debug -B {{ quote(dir) }}
+    dir=$(tools/preset-dir.py --or-dir {{ quote(preset) }})
+    if [[ ! -f $dir/build.ninja ]]; then
+        tools/build-dir.sh "$dir"
+        cmake --preset {{ quote(preset) }}
     fi
-    cmake --build {{ quote(dir) }} --target sos
+    cmake --build "$dir" --target sos
     [[ -z {{ quote(serial) }} ]] || export SOS_FLASH_SERIAL={{ quote(serial) }}
-    tools/flash.sh -n {{ quote(dir / "sos.bin") }}
-    read -rp "Flash {{ dir }}/sos.bin to board ${SOS_FLASH_SERIAL:-(whichever is on USB)}? [y/N] " answer
+    tools/flash.sh -n "$dir/sos.bin"
+    read -rp "Flash $dir/sos.bin to board ${SOS_FLASH_SERIAL:-(whichever is on USB)}? [y/N] " answer
     [[ $answer =~ ^([yY]|[yY][eE][sS])$ ]] || { echo "not flashed"; exit 1; }
-    tools/flash.sh {{ quote(dir / "sos.bin") }}
+    tools/flash.sh "$dir/sos.bin"
 
-# Build the configuration record and say where it would go; writes nothing
-provision-check serial="" file="":
-    tools/provision.sh -n {{ if serial != "" { "-s " + quote(serial) } else { "" } }} {{ quote(file) }}
-
-# Show where it goes, ask, then replace a board's configuration (serial: default $SOS_FLASH_SERIAL; file: provision.conf; dir: the board's build, e.g. build-plus2w-release)
-provision serial="" file="" dir="build":
+# Build the configuration record from a build's size and say where it would go; writes nothing (preset, serial, file: as `just provision`)
+provision-check preset="debug" serial="" file="":
     #!/usr/bin/env bash
     set -euo pipefail
+    dir=$(tools/preset-dir.py --or-dir {{ quote(preset) }})
+    if [[ ! -f $dir/build.ninja ]]; then
+        tools/build-dir.sh "$dir"
+        cmake --preset {{ quote(preset) }}
+    fi
+    [[ -z {{ quote(serial) }} ]] || export SOS_FLASH_SERIAL={{ quote(serial) }}
+    [[ -z {{ quote(file) }} ]] || export SOS_PROVISION_FILE={{ quote(file) }}
+    cmake --build "$dir" --target provision-check
+
+# Write a provisioning file by asking questions (networks, keys, passwords, zone, options); default provision.conf
+setup-provision file="provision.conf":
+    tools/setup-provision.sh {{ quote(file) }}
+
+# Show where it goes, ask, then replace a board's configuration (preset: the board's build, e.g. plus2w-release, or a build directory; serial: default $SOS_FLASH_SERIAL; file: provision.conf)
+provision preset="debug" serial="" file="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=$(tools/preset-dir.py --or-dir {{ quote(preset) }})
+    if [[ ! -f $dir/build.ninja ]]; then
+        tools/build-dir.sh "$dir"
+        cmake --preset {{ quote(preset) }}
+    fi
     [[ -z {{ quote(serial) }} ]] || export SOS_FLASH_SERIAL={{ quote(serial) }}
     [[ -z {{ quote(file) }} ]] || export SOS_PROVISION_FILE={{ quote(file) }}
     # The same command for both (the build's flash size, which a listed board's type must
     # match): the preview is what is written.
-    cmake --build {{ quote(dir) }} --target provision-check
+    cmake --build "$dir" --target provision-check
     read -rp "Replace that board's saved configuration? [y/N] " answer
     [[ $answer =~ ^([yY]|[yY][eE][sS])$ ]] || { echo "not provisioned"; exit 1; }
-    cmake --build {{ quote(dir) }} --target provision
+    cmake --build "$dir" --target provision
+
+# The boards on USB: serial, running or BOOTSEL, name in boards.conf, console device; touches no board
+show-connected-boards:
+    tools/board/connected.sh
+
+# Add, change or remove a board in this machine's boards.conf by answering questions (boards on USB are offered)
+setup-boards *board:
+    tools/setup-boards.sh {{ board }}
 
 # SSH hardware test, e.g. `just hw-ssh 192.168.1.20 -u me -q`
 hw-ssh host *opts:
@@ -177,3 +204,11 @@ clean-all:
 # Delete build trees under ~/.cache/sos-build whose checkout is gone (e.g. a removed worktree)
 prune-builds:
     tools/build-dir.sh --prune
+
+# Rebuild the time zone bundle (tz/zones.bundle) from the IANA release named in tz/VERSION
+bundle-tz:
+    tools/tz-bundle.sh
+
+# Generate a bundle of root certs from this computer's trusted roots
+bundle-root-certs:
+    tools/root-bundle.sh

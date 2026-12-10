@@ -30,9 +30,8 @@ CYW43439, as on the Pico 2 W), the user LED on the CYW43's GPIO 0. SDK board hea
 - The flash size comes from the board header (`CMakeLists.txt:1084-1096`, falling back to
   4 MB), and goes to the image-fits check and to `provision`.
 - The presets are all Pico 2 W or Pico 2 (`CMakePresets.json`; `"displayName": "Pico 2 W
-  (Debug)"` at `:6`). `just build <preset>` maps only `release` and `minsize` to their own
-  directories and sends every other preset to `build/` (`justfile:21`), while `cmake --preset`
-  uses the preset's own `binaryDir`.
+  (Debug)"` at `:6`). `just build <preset>` builds in the preset's own `binaryDir`, read from
+  CMakePresets.json by `tools/preset-dir.py`, as `cmake --preset` does.
 
 **A trial build** (this note, 2026-12-06): `cmake --preset release -B build-plus2w
 -DPICO_BOARD=pimoroni_pico_plus2_w_rp2350 -DSOS_SIGN_KEY=none` configures with every default
@@ -67,7 +66,7 @@ consists of fixing the board assumptions in §1.2, not of making the code build.
 | `src/main.c:273`, `:318`, `:412` | card detect set up, log files started, card polled | runs with nothing there (§5) |
 | `src/main.c:422`, `src/core/ledpat.c:20,29` | the LED shows "card" (3 short blinks) while no card is mounted | shown forever on a board with no socket (§5.1) |
 | `src/core/logfile.h:51`, `logfile.c:286-293` | with no card mounted, a quiet mount every 60 s | an SPI init on floating pins every minute (§5.1) |
-| `tools/provision.sh:37,47,127` | `-f` defaults to 4 MB; the record goes 3 sectors below that | wrong place on a 16 MB board unless `-f` is given; `ninja provision` passes the build's size, but `just provision` always uses `build/` (`justfile:140,143`) |
+| `tools/provision.sh:37,47,127` | `-f` defaults to 4 MB; the record goes 3 sectors below that | wrong place on a 16 MB board unless `-f` is given; `ninja provision` passes the build's size, and `just provision <preset>` provisions from that preset's build (default `debug`, so `build/`) |
 | `tools/flash.sh` (whole guard) | checks the key, the floor and the slot, **not the board type** | a Pico 2 W image would flash to dev-3, and the other way round (§6.2) |
 | `tools/board/smoke.py:63-76`, `smoke.d/*.py` | a card (`sd`, `log`, `man`, `time zone`, the `/smoke` round trip, every module's scratch directory) | needs a card-less subset (§8.3) |
 | `README.md:12`, `:74` | "4 MB of flash" | text only |
@@ -363,7 +362,8 @@ Decision:
   from the board's: exit 3, naming both. `-n` says it too.
 - `provision.sh` takes the flash size from the board's type (`pico2_w` 4 MB, the Plus 16 MB)
   and refuses a `-f` that disagrees, so a `just provision` from `build/` can't write a 4 MB
-  record to dev-3. `just provision` gains a build-directory argument, as `just flash` has.
+  record to dev-3. `just provision`, `provision-check` and `flash` take the board's preset (or
+  a build directory) as their first argument, as `just build` does: `just provision plus2w-release`.
 - At run time, the `flash` boot check already FAILs a 16 MB image on a 4 MB chip
   (`hwtest.c:193-195`). It also gains the package: an RP2350B build on a QFN60 chip, or the
   other way round, is a FAIL naming both.
@@ -421,9 +421,8 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
 - Presets `plus2w` (Debug, `build-plus2w`) and `plus2w-release` (Release,
   `build-plus2w-release`): `PICO_BOARD=pimoroni_pico_plus2_w_rp2350`, with the same features as
   the Pico 2 W presets (§5.1). Display names say "Pico Plus 2 W".
-- `just build` maps every preset to its preset's `binaryDir` (today it sends all but
-  `release` and `minsize` to `build/`, `justfile:21`, which `just build pico2` already gets
-  wrong). Board passes use `just build plus2w-release` (board passes run on Release images).
+- `just build` builds every preset in its own `binaryDir` (`tools/preset-dir.py`). Board
+  passes use `just build plus2w-release` (board passes run on Release images).
 - Builds of board images are signed with the development key, as for dev-1 and dev-2.
 
 ### 8.2 CI
