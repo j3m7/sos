@@ -56,7 +56,7 @@ across a fix.
 
    ```
    git status --short   # must print nothing
-   just build-in build-dirtable -DSOS_FEATURE_DIRTABLE=ON -DSOS_TEST_COMMANDS=ON && tools/flash.sh build-dirtable/sos.bin
+   just build-in build-dirtable -DSOS_FEATURE_DIRTABLE=ON -DSOS_TEST_COMMANDS=ON && just flash build-dirtable
    ```
 
    Expect the flash to finish with the board rebooting. Wait for the console prompt.

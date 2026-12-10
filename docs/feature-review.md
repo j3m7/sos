@@ -1149,7 +1149,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 3. **[host]** Check nobody else holds the board's port:
    `fuser /dev/serial/by-id/*F94525FD61D9A1CC*` should print nothing besides your own picocom
    (quit picocom first to be sure). If another session is mid-slot, ask the Reviewer.
-   Then `just flash $SOS_FLASH_SERIAL build-reduced`, answer `y`.
+   Then `just flash build-reduced $SOS_FLASH_SERIAL`, answer `y`.
    You should see: the board flashed and restarted. Reopen picocom and log in.
 4. **[console]** `version`
    You should see: `features: none (off: LUA MAIL DIRTABLE)`.
@@ -1160,7 +1160,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    unmounted`, the card mounted again, and Wi-Fi connected: the file commands, the pager, the
    checker and the network are in every image.
 7. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
-   `just flash $SOS_FLASH_SERIAL build`, and `rm -rf build-reduced`.
+   `just flash debug $SOS_FLASH_SERIAL`, and `rm -rf build-reduced`.
    You should see: after login, `version` shows a `features:` line with everything on and no
    `(off: ...)`; `ssh $B` logs in.
 

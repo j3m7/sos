@@ -133,8 +133,11 @@ linked, kept before the first seal, since sealing a sealed image adds a second s
 rather than replacing the first) and makes the outputs again, up to 3 times, and says so (`seal-check: ... sealing again`). If it still doesn't verify, the outputs are deleted
 and the build fails; building again links and seals afresh.
 
-For any other board, make a key once, outside the repository, and keep it private (it is a secp256k1 private key in
-PEM form):
+For any other board, make a key once, outside the repository, and keep it private (it is a
+secp256k1 private key in PEM form). `just make-sign-key [file]` does that
+(`tools/make-sign-key.sh`: by default `~/.config/sos/sos-sign.pem`, mode 600, never inside the
+tree), prints the key's hash for `boards.conf` and offers to set `SOS_SIGN_KEY` in `local.cmake`.
+By hand, it is:
 
 ```sh
 (umask 077; openssl ecparam -name secp256k1 -genkey -noout -out <keys-dir>/sos-sign.pem)
@@ -204,7 +207,8 @@ there is nothing to set up: with no `boards.conf` (below), the image is flashed 
 that is attached, and the output says that its signature was not checked.
 
 `SOS_FLASH_SERIAL=<serial>` names the board (`version` on its console, or `picotool info`
-shows the serial). With a `boards.conf`, a board it lists that is attached is found without
+shows the serial; `just show-connected-boards` lists every board on USB with its serial,
+whether it is running or in BOOTSEL, and its console device, without touching it). With a `boards.conf`, a board it lists that is attached is found without
 it; with two of them attached, or none, name one. `tools/provision.sh` (`just provision`)
 writes to the same board.
 
@@ -286,7 +290,9 @@ open = yes                   # takes any image: no key check
 host = sos2
 ```
 
-A key's hash is the SHA-256 of a public key, what `bootkey` prints on a board and what a
+`just setup-boards` writes a board's section by asking (offering the boards on USB and the
+development keys by a letter), changes or removes one, and leaves the rest of the file as it
+is. A key's hash is the SHA-256 of a public key, what `bootkey` prints on a board and what a
 board's OTP holds; the file holds no private key. Raise a shared board's `min-image`, and tell
 the people who share it, when a change makes older firmware unsafe on it.
 `tools/board/boards.sh list` prints what the file says.
@@ -298,8 +304,8 @@ the people who share it, when a change makes older firmware unsafe on it.
 2 W image on a Plus 2 W would look for its configuration and root secret at the 4 MB mark and
 make a second root secret there (docs/design/board-plus2w.md §6.2). It also refuses an `.elf`
 or `.uf2` given in place of the `.bin`. `provision.sh` takes the flash size from the type
-(4 MB, or 16 MB on the Plus 2 W) and refuses a `-f` that disagrees; `just provision <serial>
-<file> <build dir>` provisions from the board's own build (`build-plus2w-release` for the Plus).
+(4 MB, or 16 MB on the Plus 2 W) and refuses a `-f` that disagrees; `just provision <preset>
+<serial> <file>` provisions from the board's own build (`plus2w-release` for the Plus).
 `just flash-check-all` checks every build directory against the board found, so on a
 `pico2_w` board the `build-plus2w*` directories fail it, as they should. Older checkouts'
 `boards.sh` refuse the `board` field: add it to a section only once every
@@ -1108,7 +1114,7 @@ and on `src/`.
 It's committed, so nobody needs to build it except whoever updates the release.
 
 - **To update:** write the new release (for example `2026g`) in `tz/VERSION` and run
-  `tools/tz-bundle.sh`, then commit `tz/VERSION`, `tz/zones.bundle` and `tz/zones.bundle.gz`
+  `just bundle-tz` (`tools/tz-bundle.sh`), then commit `tz/VERSION`, `tz/zones.bundle` and `tz/zones.bundle.gz`
   (the bundle gzipped with `gzip -9n`: what `timectl zone install` downloads, #994; its SHA-256
   is compiled into the firmware by `cmake/bundle_hashes.cmake`). `tools/tz-bundle.sh --gzip`
   writes the `.gz` alone from the committed bundle. The diff shows which zones changed.

@@ -128,8 +128,9 @@ picocom -b 115200 /dev/ttyACM0               # the serial console
 about to load, and asks first.
 
 If you share a board with a team, or use boards with secure boot, list them in
-`~/.config/sos/boards.conf`. `just flash` then checks the image's key and takes the shared
-board's slot for you ([Boards and board slots](docs/development.md#boards-and-board-slots)).
+`~/.config/sos/boards.conf` (`just setup-boards` writes a board's entry by asking). `just flash`
+then checks the image's key and takes the shared board's slot for you
+([Boards and board slots](docs/development.md#boards-and-board-slots)).
 
 On the console of a new board, `setup` asks for a console password, the Wi-Fi network and your
 SSH public key ([Configuration](docs/configuration.md#configuration)). Once the board is on the

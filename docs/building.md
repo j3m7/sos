@@ -53,8 +53,8 @@ is described in [`src/README.md`](../src/README.md); datasheets and SDK manuals 
    [Provisioning](configuration.md#provisioning)):
 
    ```sh
-   cp provision.conf.example provision.conf
-   $EDITOR provision.conf   # ssh_key is the full line from ~/.ssh/id_ed25519.pub
+   just setup-provision     # asks for the network, the SSH keys to trust (offering ~/.ssh/*.pub),
+                            # the passwords and the time zone, and writes provision.conf, mode 600
    ```
 
 To keep wolfSSL/wolfSSH outside the repository, develop in a VM, or debug over SWD, see
