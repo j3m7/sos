@@ -723,7 +723,8 @@ const char *selftest_group_name(selftest_group_t g) {
 }
 
 selftest_t *selftest_open(void) {
-    return heap_zalloc(HEAP_NET, sizeof(selftest_t));
+    // key material: secret (psram.md §3.3)
+    return heap_zalloc_in(HEAP_NET, HEAP_INTERNAL, sizeof(selftest_t));
 }
 
 void selftest_close(selftest_t *st) {

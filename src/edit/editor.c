@@ -227,7 +227,9 @@ char *editor_open(editor_t *ed, const char *name, size_t len, size_t limit) {
     if (len > ed->limit)
         return NULL;
     size_t cap = ed->limit;                 // all of it at once: see reserve()
-    ed->buf = heap_alloc(HEAP_EDIT, cap ? cap : 1);
+    // DMA target: f_read fills it on open (edit.c), so a move to PSRAM (#1162) needs a bounce
+    // buffer first (psram.md §3.2).
+    ed->buf = heap_alloc_in(HEAP_EDIT, HEAP_INTERNAL, cap ? cap : 1);
     if (!ed->buf)
         return NULL;
     ed->cap = cap;

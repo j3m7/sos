@@ -497,7 +497,8 @@ static unsigned sweep_dir(sweep_t *w, const char *tmp, stage_say_fn fn, void *ar
 }
 
 unsigned stage_sweep(stage_say_fn fn, void *arg) {
-    sweep_t *w = heap_alloc(HEAP_FILES, sizeof(*w));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    sweep_t *w = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*w));
     if (!w) {
         if (fn)
             fn("staging: out of memory; the sweep waits for the next mount", arg);

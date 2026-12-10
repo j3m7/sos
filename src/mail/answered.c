@@ -125,6 +125,7 @@ const char *mail_answered_keep(const char *account, const char *mark, const mail
 
 const char *mail_answered_flush(const char *account, mail_answered_result_t *r) {
     memset(r, 0, sizeof(*r));
+    // A DMA target: embeds a FIL (psram.md §3.2).
     struct {
         DIR d;
         FILINFO fi;
@@ -133,7 +134,7 @@ const char *mail_answered_flush(const char *account, mail_answered_result_t *r) 
         kept_name_t names[MAIL_ANSWERED_PER_SYNC];
         char text[MAIL_REPLY_MARK_MAX + 1];
         mail_reply_mark_t m;
-    } *w = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*w));
+    } *w = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w)
         return OOM;
     if (!kept_dir(account, w->dir, sizeof(w->dir))) {

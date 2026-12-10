@@ -56,7 +56,8 @@ uint32_t cron_port_card(void) {
 }
 
 int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
-    FIL *f = heap_alloc(HEAP_SHELL, sizeof(FIL));
+    // DMA target: a FIL (psram.md §3.2)
+    FIL *f = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(FIL));
     if (!f) {
         *why = "not enough memory";
         return -1;
@@ -90,7 +91,8 @@ const char *cron_port_write(const char *path, const char *buf, size_t len) {
     fr = f_mkdir("/var/conf");
     if (fr != FR_OK && fr != FR_EXIST)
         return "/var/conf can't be made";
-    FIL *f = heap_alloc(HEAP_SHELL, sizeof(FIL));
+    // DMA target: a FIL (psram.md §3.2)
+    FIL *f = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(FIL));
     if (!f)
         return "not enough memory";
     const char *why = NULL;

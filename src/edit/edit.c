@@ -331,7 +331,8 @@ void edit_command(shell_t *sh, int argc, char **argv) {
         return;
     }
     const char *file = argv[1];
-    edit_t *e = heap_zalloc(HEAP_EDIT, sizeof(*e));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    edit_t *e = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*e));
     if (!e) {
         shell_printf(sh, "edit: out of memory\n");
         return;

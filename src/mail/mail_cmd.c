@@ -293,7 +293,8 @@ static void logged_in(shell_t *sh, login_job_t *j) {
         return;
     }
     // The state stamp's working space first: an account saved is an account claimed.
-    claim_work_t *cw = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*cw));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    claim_work_t *cw = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*cw));
     const char *err = cw ? mail_store_add(&j->a) : "out of memory";
     if (err) {
         heap_release(HEAP_MAIL, cw);
@@ -326,7 +327,7 @@ static bool smtp_begin(shell_t *sh, login_job_t *j) {
     tls_close(j->tls);
     j->tls = NULL;
     mail_session_wipe(&j->s);
-    j->m = heap_zalloc(HEAP_MAIL, sizeof(*j->m));
+    j->m = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->m));    // secret (psram.md §3.3)
     if (j->m)
         j->tls = tls_open(j->a.smtp, j->a.smtp_port, NULL, CONNECT_TIMEOUT_MS, TLS_USER);
     if (!j->m || !j->tls) {
@@ -493,7 +494,8 @@ static login_job_t *new_job(shell_t *sh, const char *cmd) {
         fail(sh, cmd, NULL, "busy: a mail command is running in another shell");
         return NULL;
     }
-    login_job_t *j = heap_zalloc(HEAP_MAIL, sizeof(*j));
+    // secret (psram.md §3.3)
+    login_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         fail(sh, cmd, NULL, "out of memory");
         return NULL;
@@ -1476,7 +1478,8 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
         if (w) {
             w->fs = heap_zalloc(HEAP_MAIL, sizeof(folders_t));
             w->pick = heap_zalloc(HEAP_MAIL, sizeof(pick_work_t));
-            w->y = heap_zalloc(HEAP_MAIL, mail_sync_size(j->a.cap));
+            // DMA target: embeds FILs (psram.md §3.2)
+            w->y = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, mail_sync_size(j->a.cap));
         }
         if (!w || !w->fs || !w->pick || !w->y)
             err = "out of memory";

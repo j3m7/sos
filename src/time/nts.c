@@ -205,7 +205,8 @@ static bool ke_begin(const char *host, bool relax_dates) {
     ke.state = KE_RUNNING;
     ke.relax_dates = relax_dates;
     ke.request_len = nts_ke_build_request(ke.request, sizeof(ke.request));
-    ke.response = heap_alloc(HEAP_TIME, NTS_KE_RESPONSE_MAX);
+    // cookies and keys: secret (psram.md §3.3)
+    ke.response = heap_alloc_in(HEAP_TIME, HEAP_INTERNAL, NTS_KE_RESPONSE_MAX);
     tls_opts_t o = {.alpn = NTS_KE_ALPN, .relax_dates = relax_dates};
     ke.tls = tls_open_ex(ke.host, NTS_KE_PORT, &o, KE_TIMEOUT_MS, TLS_SYSTEM);
     if (!ke.response || !ke.tls) {
@@ -346,7 +347,8 @@ static const char *q_begin(void) {
     if (result.cookie_count == 0)
         return "no cookies left: run 'nts ke' again";
     q_free_buffers();                       // none: the last query freed them when it finished
-    q_rx = heap_alloc(HEAP_TIME, 2 * NTS_NTP_PACKET_MAX);
+    // carries cookies: secret (psram.md §3.3)
+    q_rx = heap_alloc_in(HEAP_TIME, HEAP_INTERNAL, 2 * NTS_NTP_PACKET_MAX);
     if (!q_rx)
         return "out of memory";
     q_tx = q_rx + NTS_NTP_PACKET_MAX;
@@ -418,7 +420,8 @@ static void q_send(void) {
 
 static void q_check_reply(void) {
     // The parsed reply and a copy of the datagram, in one block (freed together).
-    nts_ntp_reply_t *r = heap_alloc(HEAP_TIME, sizeof(*r) + NTS_NTP_PACKET_MAX);
+    // cookies: secret (psram.md §3.3)
+    nts_ntp_reply_t *r = heap_alloc_in(HEAP_TIME, HEAP_INTERNAL, sizeof(*r) + NTS_NTP_PACKET_MAX);
     if (!r) {
         q_finish(false, "out of memory");
         return;

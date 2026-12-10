@@ -32,7 +32,8 @@ static int script_read_at(const char *path, uint32_t off, char *buf, size_t len,
     }
     FIL *f = NULL;
     if (fr == FR_OK) {
-        f = heap_alloc(HEAP_FILES, sizeof(*f));
+        // DMA target: a FIL (psram.md §3.2)
+        f = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*f));
         if (!f) {
             *why = "out of memory";
             return -1;

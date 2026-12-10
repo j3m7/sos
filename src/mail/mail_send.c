@@ -158,7 +158,8 @@ static bool load_account(shell_t *sh, const char *cmd, const char *name, mail_ac
 // The account is there and readable: loaded into a block for the call only, wiped. False after
 // saying why.
 static bool account_there(shell_t *sh, const char *cmd, const char *name) {
-    mail_account_t *a = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*a));
+    // secret (psram.md §3.3)
+    mail_account_t *a = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*a));
     if (!a) {
         fail(sh, cmd, name, "out of memory");
         return false;
@@ -283,7 +284,8 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
     }
     if (!account_there(sh, "mail compose", account))
         return;
-    compose_work_t *w = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*w));     // off the stack
+    // Off the stack; a DMA target: embeds a FIL (psram.md §3.2).
+    compose_work_t *w = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w) {
         fail(sh, "mail compose", account, "out of memory");
         return;
@@ -360,7 +362,8 @@ void mail_drafts_cmd(shell_t *sh, const char *account) {
         shell_printf(sh, "no drafts (mail compose %s)\n", account);
         return;
     }
-    drafts_work_t *w = heap_alloc(HEAP_MAIL, sizeof(*w));
+    // DMA target: f_read's buffer (psram.md §3.2); wiped (§3.3)
+    drafts_work_t *w = heap_alloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w) {
         f_closedir(&d);
         fail(sh, "mail drafts", NULL, "out of memory");
@@ -571,11 +574,13 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
         fail(sh, "mail send", NULL, "busy: a mail command is running in another shell");
         return;
     }
-    send_job_t *j = heap_zalloc(HEAP_MAIL, sizeof(*j));
+    // DMA target: f_read's buffer (psram.md §3.2)
+    send_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
     if (j) {
-        j->p = heap_zalloc(HEAP_MAIL, sizeof(*j->p));
-        j->b = heap_zalloc(HEAP_MAIL, outbox_build_size());     // zeroed: job_free() before
-                                                                // outbox_build_start() is safe
+        j->p = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->p));    // secret (psram.md §3.3)
+        // Zeroed: job_free() before outbox_build_start() is safe. A DMA target: embeds a FIL
+        // (psram.md §3.2).
+        j->b = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_build_size());
     }
     if (!j || !j->p || !j->b) {
         fail(sh, "mail send", NULL, "out of memory");
@@ -807,10 +812,12 @@ static bool append_failed(shell_t *sh, send_job_t *j, const char *why) {
 // SMTP is done: close it, then the IMAP connection for the copy.
 static bool append_begin(shell_t *sh, send_job_t *j) {
     answer_now(sh, j);                      // SMTP closed and freed; the reply's mark first
-    j->imap = heap_zalloc(HEAP_MAIL, sizeof(*j->imap));
+    // secret (psram.md §3.3)
+    j->imap = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->imap));
     // Zeroed: a failure before outbox_source_open() (in append_step) ends in job_free(), whose
     // outbox_source_close() reads the open flags (#481).
-    j->src = heap_zalloc(HEAP_MAIL, outbox_source_size());
+    // DMA target: embeds a FIL (psram.md §3.2)
+    j->src = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_source_size());
     if (j->imap && j->src)
         j->tls = tls_open(j->p->a.host, j->p->a.port, NULL, CONNECT_TIMEOUT_MS, TLS_USER);
     if (!j->imap || !j->src || !j->tls)
@@ -953,7 +960,8 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
     smtp_state_t st = smtp_step(j->m, now_ms());
     if (st == SMTP_S_READY && !j->sending) {
         j->sending = true;
-        j->src = heap_zalloc(HEAP_MAIL, outbox_source_size());     // as in append_begin()
+        // as in append_begin(); DMA target: embeds a FIL (psram.md §3.2)
+        j->src = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_source_size());
         // On this frame: smtp_send() copies the pointers (the addresses stay in j->p).
         const char *rcpt[DRAFT_RCPT_MAX];
         for (unsigned i = 0; i < j->p->env.nrcpt; i++)
@@ -999,7 +1007,8 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
 static const char *account_changed(const pending_t *p) {
     static const char changed_why[] = "not sent: the account was changed meanwhile; send it again";
     static const char oom_why[] = "not sent: out of memory";
-    mail_account_t *now = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*now));    // off the stack
+    // Off the stack; a secret (psram.md §3.3).
+    mail_account_t *now = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*now));
     if (!now)
         return oom_why;
     const char *err = mail_store_load(p->a.name, now);
@@ -1062,9 +1071,10 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
         drop_pending();
         return;
     }
-    send_job_t *j = heap_zalloc(HEAP_MAIL, sizeof(*j));
+    // DMA target: f_read's buffer (psram.md §3.2)
+    send_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
     if (j)
-        j->m = heap_zalloc(HEAP_MAIL, sizeof(*j->m));
+        j->m = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->m));    // secret (psram.md §3.3)
     if (j && j->m)
         j->tls = tls_open(pending->a.smtp, pending->a.smtp_port, NULL, CONNECT_TIMEOUT_MS,
                           TLS_USER);
@@ -1143,7 +1153,8 @@ typedef struct {
 // The head from the message's header (read whole, or the first REPLY_HEADER_READ bytes).
 static bool reply_head(shell_t *sh, reply_job_t *j, const char *path, const mail_account_t *a,
                        bool all) {
-    reply_fields_t *f = heap_zalloc(HEAP_MAIL, sizeof(*f));
+    // DMA target: f_read's buffer (psram.md §3.2)
+    reply_fields_t *f = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*f));
     if (!f) {
         fail(sh, "mail reply", NULL, "out of memory");
         return false;
@@ -1224,7 +1235,8 @@ static const char *write_mark(const reply_job_t *j) {
     size_t n = mail_reply_mark_format(&j->mark, text, sizeof(text));
     if (!n)
         return "the mark can't be written";
-    stage_t *st = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*st));      // off the stack
+    // Off the stack; a DMA target: embeds a FIL (psram.md §3.2).
+    stage_t *st = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*st));
     if (!st)
         return "out of memory";
     FRESULT fr = stage_open(st, j->markp);
@@ -1395,7 +1407,8 @@ void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const 
         fail(sh, "mail reply", account, "not an account name");
         return;
     }
-    mail_account_t *a = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*a));    // off the stack
+    // Off the stack; a secret (psram.md §3.3).
+    mail_account_t *a = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*a));
     if (!a) {
         fail(sh, "mail reply", account, "out of memory");
         return;
@@ -1405,7 +1418,8 @@ void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const 
         return;
     }
     keyprov_wipe(a->sealed, sizeof(a->sealed));     // only the addresses are needed
-    reply_job_t *j = heap_zalloc(HEAP_MAIL, sizeof(*j));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    reply_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         account_give(a);
         fail(sh, "mail reply", NULL, "out of memory");

@@ -75,7 +75,8 @@ static const char *begin(http_req_t *r, const char *content_type, const char *co
     const char *err;
     http_request_t req = {r->method, &r->url, content_type, headers, body_len};
     // Built straight into the heap buffer, not on the caller's stack, then trimmed to size.
-    r->out = heap_alloc(HEAP_HTTP, HTTP_HEAD_MAX + body_len);
+    // the caller's headers: secret (psram.md §3.3)
+    r->out = heap_alloc_in(HEAP_HTTP, HEAP_INTERNAL, HTTP_HEAD_MAX + body_len);
     if (!r->out)
         return "out of memory";
     size_t head_len = http_request_build(&req, r->out, HTTP_HEAD_MAX, &err);

@@ -783,7 +783,8 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
     const char *alpn = o ? o->alpn : NULL;
     size_t free_heap = heap_free();         // before this connection's own allocation
     size_t largest = heap_largest_free();   // ...and in one block (#687)
-    tls_conn_t *c = heap_zalloc(HEAP_NET, sizeof(*c));
+    // TLS state: secret (psram.md §3.3)
+    tls_conn_t *c = heap_zalloc_in(HEAP_NET, HEAP_INTERNAL, sizeof(*c));
     if (!c)
         return NULL;
     snprintf(c->host, sizeof(c->host), "%s", host);

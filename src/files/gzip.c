@@ -482,7 +482,8 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
     }
     static char dash[] = "-";
     char *pipe_name[1] = {dash};
-    gzjob_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    gzjob_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **names = j ? copy_names(from_pipe ? 1 : n, from_pipe ? pipe_name : files) : NULL;
     if (j) {
         j->gzip = gzip;

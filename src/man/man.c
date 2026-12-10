@@ -911,7 +911,8 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     }
     if (!sdcard_mount(sh))
         return;
-    install_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    install_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man install: out of memory\n");
         shell_job_failed(sh);
@@ -1065,7 +1066,8 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
 static void install(shell_t *sh, bool clean) {
     if (!sdcard_mount(sh))
         return;
-    install_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    install_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man install: out of memory\n");
         shell_job_failed(sh);
@@ -1274,7 +1276,8 @@ static void list_pages(shell_t *sh) {
         offer_install(sh);
         return;
     }
-    list_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    list_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man: out of memory\n");
         shell_job_failed(sh);

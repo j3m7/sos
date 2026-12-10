@@ -689,7 +689,8 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         shell_job_failed(sh);
         return;
     }
-    tarc_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    tarc_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **names = j ? copy_names(archive, n, paths) : NULL;
     if (!names || (gz && !gzw_init(&j->gzw, GZW_LEVEL))) {
         if (j && gz)

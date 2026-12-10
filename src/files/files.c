@@ -748,7 +748,8 @@ pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card, const 
         *why = FILES_CARD_CHANGED;
         return NULL;
     }
-    pipe_file_t *pf = heap_zalloc(HEAP_FILES, sizeof(*pf));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    pipe_file_t *pf = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*pf));
     if (!pf) {
         *why = "out of memory";
         return NULL;
@@ -909,7 +910,8 @@ static void cat_start(shell_t *sh, const char *who, int n, const char *const *na
                       bool marks) {
     if (!sdcard_mount(sh))                  // says why, and fails the command
         return;
-    cat_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    cat_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **copy = j ? files_copy_names(n, names) : NULL;
     if (!copy) {
         shell_eprintf(sh, "%s: out of memory\n", who);
@@ -1161,7 +1163,8 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
     if (!path_args(sh, argc, argv, 2, argc - 1, "cp <from> <to>, cp <from>... <dir>") ||
         !sources_fit(sh, "cp", argc, argv))
         return;
-    cp_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    // DMA target: embeds a FIL (psram.md §3.2)
+    cp_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **copy = j ? files_copy_names(argc - 1, (const char *const *)argv + 1) : NULL;
     if (!copy) {
         shell_eprintf(sh, "cp: out of memory\n");

@@ -212,8 +212,9 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
   `HEAP_BULK`: the migration is a series of small changes, each one reviewable and measured.
 - **`HEAP_FAST` and `HEAP_INTERNAL` both mean SRAM today.** They differ in intent: a later
   policy may move `HEAP_FAST` (e.g. on a board with more SRAM, or if PSRAM turns out fast
-  enough for some of it), never `HEAP_INTERNAL`. Marking secrets and DMA targets as such now
-  keeps that later step safe.
+  enough for some of it), never `HEAP_INTERNAL`. The §3.3 list and §3.2's DMA targets (every
+  heap block that embeds a `FIL` or is `f_read`'s or `f_write`'s buffer) say `HEAP_INTERNAL` at
+  their call sites, each with a comment naming the reason (#1160): that keeps the later step safe.
 - **Policy, per board** (`heap.c`): on the `pico2` family every class is SRAM. On `plus2`,
   `HEAP_BULK` is PSRAM with SRAM as the fallback (§4.3).
 - **A tag can rule a class out.** `HEAP_NET` refuses `HEAP_BULK` except for the uses listed in

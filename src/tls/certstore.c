@@ -77,7 +77,8 @@ static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
         *why = size ? "larger than 64 KB" : "empty";
         return ST_UNREADABLE;
     }
-    uint8_t *b = heap_alloc(HEAP_CERTS, (size_t)size);
+    // DMA target: f_read's buffer (psram.md §3.2)
+    uint8_t *b = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, (size_t)size);
     UINT got = 0;
     if (!b || f_read(&f, b, (UINT)size, &got) != FR_OK || got != size) {
         heap_release(HEAP_CERTS, b);

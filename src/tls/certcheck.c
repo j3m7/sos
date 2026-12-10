@@ -87,7 +87,8 @@ static bool is_web_url(const uint8_t *u, word32 n) {
 }
 
 static unsigned rsa_bits(const DecodedCert *dc) {
-    RsaKey *key = heap_alloc(HEAP_NET, sizeof(*key));
+    // a key: internal (psram.md §3.3)
+    RsaKey *key = heap_alloc_in(HEAP_NET, HEAP_INTERNAL, sizeof(*key));
     if (!key)
         return 0;
     unsigned bits = 0;

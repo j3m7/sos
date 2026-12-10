@@ -245,7 +245,8 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
 
 bool mail_save_start(shell_t *sh, const char *msg_path, const char *part, bool force,
                      const char *dir) {
-    save_t *s = heap_zalloc(HEAP_MAIL, sizeof(save_t) + mime_parse_size());
+    // DMA target: embeds a FIL (psram.md §3.2)
+    save_t *s = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(save_t) + mime_parse_size());
     if (!s) {
         mail_lock_release();
         shell_eprintf(sh, "mail save: out of memory\n");

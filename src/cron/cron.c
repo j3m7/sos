@@ -212,7 +212,8 @@ static void table_load(void) {
     st.asked = 0;
     bool retry = st.unread != NULL;
     st.unread_us = shell_now_us();
-    char *buf = heap_alloc(HEAP_SHELL, CRON_TAB_MAX + 1);
+    // DMA target: f_read's buffer (psram.md §3.2)
+    char *buf = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, CRON_TAB_MAX + 1);
     const char *why = "not enough memory";
     int len = buf ? tab_read(buf, CRON_TAB_MAX, &why) : -1;
     if (len < 0) {
@@ -312,7 +313,8 @@ static const char *table_save(void) {
     if (st.unread)
         return "the table on the card couldn't be read, so it isn't changed (cron tries again; "
                "see the log)";
-    char *buf = heap_alloc(HEAP_SHELL, CRON_TAB_MAX + 1);
+    // DMA target: f_write's buffer (psram.md §3.2)
+    char *buf = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, CRON_TAB_MAX + 1);
     if (!buf)
         return "not enough memory";
     size_t len = 0;
