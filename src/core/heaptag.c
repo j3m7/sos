@@ -366,6 +366,24 @@ void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
     return p ? p : bulk_fallback(tag, n, true);
 }
 
+static void *bulk_unreserved(heap_tag_t tag, size_t n, bool zero) {
+    if (allowed(tag, HEAP_BULK) == HEAP_BULK && ps_ready()) {
+        void *p = bulk_ps(tag, n, zero);
+        if (p)
+            return p;
+        atomic_fetch_add(&bulk_fallbacks, 1);
+    }
+    return zero ? heap_zalloc(tag, n) : heap_alloc(tag, n);
+}
+
+void *heap_alloc_bulk_unreserved(heap_tag_t tag, size_t n) {
+    return bulk_unreserved(tag, n, false);
+}
+
+void *heap_zalloc_bulk_unreserved(heap_tag_t tag, size_t n) {
+    return bulk_unreserved(tag, n, true);
+}
+
 void *heap_alloc_reserved_in(heap_tag_t tag, heap_class_t cls, size_t n) {
     if (allowed(tag, cls) != HEAP_BULK)
         return heap_alloc_reserved(tag, n);

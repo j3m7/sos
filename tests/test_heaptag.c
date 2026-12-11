@@ -175,6 +175,27 @@ TEST(off_the_main_loop_a_reclaim_only_raises_pressure) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
+// The unreserved form without PSRAM: exactly heap_alloc(), into the reserve if need be, with no
+// pressure and no fallback counted (a Pico 2 W behaves as before, psram.md §4.3).
+TEST(without_psram_unreserved_bulk_is_heap_alloc) {
+    size_t fb = heap_bulk_fallbacks();
+    pressures = 0;
+    free_now = HEAP_RESERVE + 500;
+    void *p = heap_alloc_bulk_unreserved(HEAP_FILES, 1000);
+    char *z = heap_zalloc_bulk_unreserved(HEAP_FILES, 64);
+    CHECK(p != NULL && z != NULL);
+    CHECK_EQ(heap_pool_of(p), HEAP_POOL_SRAM);
+    for (int i = 0; i < 64; i++)
+        if (z[i])
+            CHECK(!"not zeroed");
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK_EQ(pressures, 0);
+    free_now = SIZE_MAX;
+    heap_release(HEAP_FILES, p);
+    heap_release(HEAP_FILES, z);
+    CHECK_EQ(heap_tag_used(HEAP_FILES), 0);
+}
+
 // A board without PSRAM (no core/psheap.c here, as on the Pico 2 W): every class is SRAM, and
 // every HEAP_BULK request is a fallback that keeps the reserve (psram.md §4.3).
 TEST(without_psram_bulk_is_sram_keeping_the_reserve) {
@@ -251,6 +272,7 @@ TEST_MAIN(
     RUN(without_psram_from_the_pool_is_nothing);
     RUN(strdup_counts);
     RUN(bulk_sram_part_without_a_pool);
+    RUN(without_psram_unreserved_bulk_is_heap_alloc);
     RUN(names);
     RUN(all_built_in_the_full_build);
 )

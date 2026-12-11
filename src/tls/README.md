@@ -114,6 +114,11 @@ Each connection's context loads two sets of roots:
     the file (up to 64 KB), compares its hash with the pin, and loads each certificate. A file
     that's missing, changed or unreadable means built-in roots only; the change of state is
     logged once, not per connection.
+  - **Memory:** the file's buffer is `HEAP_BULK` (docs/design/psram.md §5): in the PSRAM pool
+    on a Plus 2 W, read through SRAM (`files/bounce.h`), and then not counted against SRAM by
+    the connection's admission (`certstore_setup_cost()`). So are `certchain.c`'s DER,
+    `certbundle.c`'s base64, and `certadd.c`'s job and question; `tls roots add`'s stage and new
+    file, which FatFs writes from, stay internal.
   - **`tls roots approve`** (console) lists each certificate (name, key, CA flag, expiry,
     fingerprint) and test-loads it. After `yes` it pins the hash of exactly the bytes it listed.
     `tls roots forget` clears the pin.

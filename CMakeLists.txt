@@ -451,6 +451,7 @@ set(SOS_SOURCES_FILES
     src/files/files.c
     src/files/freecount.c
     src/files/readahead.c
+    src/files/bounce.c              # reads into the PSRAM pool through SRAM (psram.md §3.2)
     src/files/script_fs.c
     src/cron/cron.c
     src/cron/cron_sched.c

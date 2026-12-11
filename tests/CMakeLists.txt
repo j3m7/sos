@@ -201,6 +201,15 @@ add_executable(test_readahead test_readahead.c ${SOS_ROOT}/src/files/readahead.c
 target_include_directories(test_readahead PRIVATE ${SOS_ROOT}/src)
 add_test(NAME readahead COMMAND test_readahead)
 
+# src/files/bounce.c: a file read into the PSRAM pool through a sector of SRAM, one into SRAM as
+# f_read() alone (psram.md §3.2, #1163), over a pool (core/psheap.c over a buffer).
+add_executable(test_bounce test_bounce.c ${SOS_ROOT}/src/files/bounce.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
+target_include_directories(test_bounce PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
+    ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_bounce PRIVATE SOS_PSHEAP_RESET=1)
+add_test(NAME bounce COMMAND test_bounce)
+
 # src/files/namehash.c: the FNV-1a hash of an up-cased exFAT name (the dir tables' key, #1008;
 # sd check's repeated names, #999).
 add_executable(test_namehash test_namehash.c ${SOS_ROOT}/src/files/namehash.c)
@@ -1134,10 +1143,41 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
     target_link_libraries(test_certchain PRIVATE wolfssl_host)
     add_test(NAME certchain COMMAND test_certchain)
+    # And over a PSRAM pool (psram.md §7 phase 3, #1163): the same cases with the DER and the
+    # bundle's base64 in the pool, then a full pool's fallback to SRAM.
+    add_executable(test_certchain_psram test_certchain.c ${SOS_CERTCHAIN_SRC}
+        ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c ${SOS_PSHEAP_SRC})
+    target_include_directories(test_certchain_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+    target_compile_definitions(test_certchain_psram PRIVATE
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" SOS_PSHEAP_RESET=1 SOS_CERTS_PSRAM=1)
+    target_link_libraries(test_certchain_psram PRIVATE wolfssl_host)
+    add_test(NAME certchain_psram COMMAND test_certchain_psram)
+
+    # src/tls/certadd.c: `tls roots add` from the chain sent to the file written, against a fake
+    # server, downloads and card, with the firmware's wolfSSL checking the fixtures; and over a
+    # PSRAM pool (psram.md §7 phase 3, #1163), where the job and the question are bulk.
+    set(SOS_CERTADD_SRC ${SOS_ROOT}/src/tls/certadd.c ${SOS_ROOT}/src/tls/tls_admit.c
+        ${SOS_CERTCHAIN_SRC})
+    add_executable(test_certadd test_certadd.c ${SOS_CERTADD_SRC})
+    target_include_directories(test_certadd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_compile_definitions(test_certadd PRIVATE
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
+    target_link_libraries(test_certadd PRIVATE wolfssl_host)
+    add_test(NAME certadd COMMAND test_certadd)
+    add_executable(test_certadd_psram test_certadd.c ${SOS_CERTADD_SRC} ${SOS_PSHEAP_SRC})
+    target_include_directories(test_certadd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+    target_compile_definitions(test_certadd_psram PRIVATE
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" SOS_PSHEAP_RESET=1 SOS_CERTS_PSRAM=1)
+    target_link_libraries(test_certadd_psram PRIVATE wolfssl_host)
+    add_test(NAME certadd_psram COMMAND test_certadd_psram)
 
     # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
     # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489).
     add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
+        ${SOS_ROOT}/src/files/bounce.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
@@ -1148,6 +1188,20 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
     target_link_libraries(test_certstore PRIVATE wolfssl_host)
     add_test(NAME certstore COMMAND test_certstore)
+    # And over a PSRAM pool (psram.md §7 phase 3, #1163): the same cases with the file's buffer
+    # in the pool, read through SRAM (files/bounce.c), then a full pool's fallback to SRAM.
+    add_executable(test_certstore_psram test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
+        ${SOS_ROOT}/src/files/bounce.c ${SOS_ROOT}/src/tls/certbundle.c
+        ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
+        ${SOS_ROOT}/src/time/timeconv.c ${SOS_PSHEAP_SRC})
+    target_include_directories(test_certstore_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+    target_compile_definitions(test_certstore_psram PRIVATE
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" SOS_PSHEAP_RESET=1 SOS_CERTS_PSRAM=1)
+    target_link_libraries(test_certstore_psram PRIVATE wolfssl_host)
+    add_test(NAME certstore_psram COMMAND test_certstore_psram)
 
     # tools/root-bundle.sh: a roots.pem for a board from a computer's trusted roots (docs/tls.md).
     # root_bundle_check loads a roots.pem as a board would (the firmware's bundle parser, root

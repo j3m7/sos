@@ -155,6 +155,30 @@ TEST(a_full_pool_falls_back_keeping_the_reserve) {
     CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
 }
 
+// The unreserved form: the pool first; a full pool sends it to SRAM, counted, into the reserve if
+// need be, as the plain heap_alloc() it replaces, with no pressure raised.
+TEST(unreserved_bulk_uses_the_pool_then_sram) {
+    fresh();
+    pressures = 0;
+    void *p = heap_alloc_bulk_unreserved(HEAP_HEALTH, 1000);
+    CHECK(p != NULL && psheap_owns(p));
+    heap_release(HEAP_HEALTH, p);
+    fill_pool();
+    size_t fb = heap_bulk_fallbacks();
+    free_now = HEAP_RESERVE + 1000;                         // SRAM short of n beyond the reserve
+    void *a = heap_alloc_bulk_unreserved(HEAP_HEALTH, 2000);
+    void *z = heap_zalloc_bulk_unreserved(HEAP_HEALTH, 2000);
+    CHECK(a != NULL && !psheap_owns(a));
+    CHECK(z != NULL && !psheap_owns(z));
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 2);
+    CHECK_EQ(pressures, 0);
+    free_now = SIZE_MAX;
+    heap_release(HEAP_HEALTH, a);
+    heap_release(HEAP_HEALTH, z);
+    drain();
+    CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
+}
+
 // The pool refusing raises no pressure: SRAM's tables giving memory back doesn't help it.
 TEST(a_pool_refusal_raises_no_pressure) {
     fresh();
@@ -363,4 +387,5 @@ TEST_MAIN(
     RUN(alloc_from_one_pool);
     RUN(pool_info);
     RUN(pool_figures);
+    RUN(unreserved_bulk_uses_the_pool_then_sram);
 )

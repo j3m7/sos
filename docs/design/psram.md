@@ -274,6 +274,11 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
   not its PSRAM one, so a raised PSRAM limit can never take SRAM beyond what the program may take
   today. It counts a fallback in `mem`. On the `pico2` family every `HEAP_BULK` request is a
   fallback, under today's limits, which is why the Pico 2 W behaves exactly as now.
+- **A block that took no reserve before** (a plain `heap_alloc()`) would start keeping it on a
+  Pico 2 W through the fallback above, and dropping the directory tables when refused. Such a block
+  uses `heap_alloc_bulk_unreserved()` instead: the pool, or else `heap_alloc()` as before, counted
+  but raising no pressure, and on a Pico 2 W `heap_alloc()` alone (#1163's certificates). The
+  detached shells' ring (#1164) uses it too.
 - **No per-block fallback for one-pool programs.** A program whose memory must stay in one pool
   (Lua's state, §6) chooses the pool when it starts and doesn't fall back block by block.
 - **Pressure is per pool.** A refusal in SRAM tells the SRAM directory tables to give memory back,
@@ -372,7 +377,8 @@ the source constants):
 | Shells | the console's and the SSH shells' structures | | internal (§3.3) |
 | Files | `cp` 7 KB, `du` 9 KB, checksums 10 KB, `tail` 4 KB, `man` unpack 10 KB, `fetch` 5 KB; `sd format`'s 32 KB work buffer; the time zone download 16 KB | | after M2; `sd test` and `sd rbench` buffers stay fast (they measure the card) |
 | Files | the read-ahead buffer (4 KB), the encrypted-card layer (7.5 KB) | | internal (§3.2, §3.3) |
-| Certificates | the `cert add` job 30 KB, bundle text, stored DER | | bulk (as `HEAP_CERTS`, §4.5) |
+| Certificates | the stored roots' file and its DER (`certstore.c`, up to 64 KB), the DER of an old file and a bundle's base64 (`certchain.c`, `certbundle.c`), `tls roots add`'s job 30 KB (`add_job_t`) and its question 4 KB (`add_pending_t`) | the file's size, each | bulk (phase 3, #1163): public, parsed and copied on core 0's main loop; the file read through SRAM (`files/bounce.h`); the job's chain filled inside `wolfSSL_connect()` under `tls_poll()`, its body by `http_read()`'s copy, never by lwIP's callbacks |
+| Certificates | `tls roots add`'s stage (embeds a `FIL`) and the new file (`f_write`'s buffer) | | internal (§3.2) |
 | Misc | the chat ring 6 KB (`chat.c`), a detached SSH shell's output ring 4 KB each (`detach.c`), cron's task runner 5 KB (`cron.c`'s `runner_t`: a shell never typed into, its line from the card's table, no file buffer) | | bulk (phase 3, #1164); each used on core 0's main loop only, never by an interrupt handler or core 1 |
 | http | the request's output buffer (`http.c:78`, 1.5 KB plus the body): the caller's headers | | internal (§3.3) |
 | Stays internal | everything `cryptoheap.c` allocates; keys (`ecc_key` 4 KB, `RsaKey` 2 KB); `selftest_t`; TLS connections; SSH server, sessions and their rings; mail accounts and login; NTS key exchange | | internal |
@@ -571,11 +577,11 @@ large capture.
 - **3b, rings** (built, PR pending; the board run of #1164 owed): the chat ring, the detached
   shells' output rings and cron's task runner are `HEAP_BULK` (§5); `HEAP_SHELL` stays one tag
   (§4.5). The chat ring's fallback is `heap_alloc_or_reclaim()`'s, as before. The detach ring's
-  fallback, refused for the reserve, tries once more without it, as `heap_alloc()` did: a detach
-  is an SSH session's memory, and a refusal ends the dropped session's running work. Cron's runner
-  keeps the reserve when it falls back, so on a Pico 2 W a task that `heap_zalloc()` let start
-  with less than the reserve and its 5 KB free is now refused, logged and listed as refused (an
-  unattended task has no claim on the room SSH and TLS count on). Host tests:
+  fallback takes SRAM as `heap_alloc()` did, reserve or not (`heap_alloc_bulk_unreserved()` since
+  #1163): a detach is an SSH session's memory, and a refusal ends the dropped session's running
+  work. Cron's runner keeps the reserve when it falls back, so on a Pico 2 W a task that
+  `heap_zalloc()` let start with less than the reserve and its 5 KB free is now refused, logged and
+  listed as refused (an unattended task has no claim on the room SSH and TLS count on). Host tests:
   `test_chat_psram`, `test_ssh_detach_psram` and `test_cron_psram`, those suites over a pool.
 
 - **3c, pipes, captures and globs** (built, PR pending; run on dev-3): `| more`'s
@@ -588,6 +594,23 @@ large capture.
   (`pipe_stage_t`: `tail`'s lines and `grep`'s line go on to a `tee` or `>` file's `f_write`) and a
   chain's state stay fast. Host tests: `test_pipe_psram` and `test_shell_line_psram`, those suites
   over a pool.
+
+- **3d, certificates** (built, PR pending; run on dev-3): the stored roots' file, the DER
+  `certchain.c` parses from an old file, a PEM bundle's base64, and `tls roots add`'s job and
+  question are `HEAP_BULK` (§5); keys and the TLS connections stay `HEAP_NET`, and nothing private
+  was under `HEAP_CERTS`. The file is `f_read`'s, so it is read through a sector of SRAM on the
+  stack (`bounce_read()`, `files/bounce.h`, which #1167 reuses for the editor and the pager); into
+  SRAM, and on a Pico 2 W, it is one `f_read()` as before. Every TLS connection reads the file, so
+  this is paid per connection: with a 64 KB file (31 roots) on dev-3, session setup took 217 ms
+  against main's 180 ms, nearly all of it the hash, parse and load reading PSRAM (a 4 KB chunk saved
+  3 ms); a file of one root adds about 1 ms. A connection's admission counts the file only when it
+  will land in SRAM (`certstore_setup_cost()` through `heap_bulk_sram()`). These blocks took no
+  reserve before they moved, so a fallback still takes none: `heap_alloc_bulk_unreserved()` is the
+  pool, or else `heap_alloc()` with no pressure raised, and on a Pico 2 W just `heap_alloc()`. `tls
+  roots add`'s stage and new file stay internal (§3.2). Host tests: `test_bounce`, the helper's
+  cases in `test_heaptag` and `test_heaptag_psram`, and `test_certstore_psram`,
+  `test_certchain_psram` and `test_certadd_psram` (a new suite, `test_certadd`, built both ways),
+  those suites over a pool.
 
 **Phase 4: everything holding a `FIL` or a DMA buffer** (file jobs, tar's and gzip's jobs, the
 mail and editor structures §5 marks "after M2"). M2 failed (§8.1), so each one's `FIL` and DMA

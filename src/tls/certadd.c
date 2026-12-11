@@ -340,7 +340,11 @@ static bool show_and_ask(shell_t *sh, add_job_t *j) {
     }
 
     drop_pending();
-    pending = heap_alloc(HEAP_CERTS, sizeof(*pending));
+    // Bulk (docs/design/psram.md §5): a public certificate and its names, copied in here and out
+    // into the new file's buffer (add_root(), which is internal), on core 0's main loop; never a
+    // file's buffer (§3.2). A fallback takes SRAM as the plain allocation before did
+    // (heap_alloc_bulk_unreserved(): no reserve kept, no pressure raised).
+    pending = heap_alloc_bulk_unreserved(HEAP_CERTS, sizeof(*pending));
     if (!pending)
         return fail(sh, j, "out of memory");
     memcpy(pending->der, j->cur, j->cur_len);
@@ -746,7 +750,14 @@ static bool certadd_start(shell_t *sh, char *args) {
         return false;
     }
     drop_pending();                             // a question left unanswered by an earlier run
-    add_job_t *j = heap_zalloc(HEAP_CERTS, sizeof(*j));
+    // Bulk (docs/design/psram.md §5): the chain the server sent and the certificates fetched, all
+    // public, and the job's names. Filled on core 0's main loop only: the chain by on_chain() from
+    // tls.c's verify callback, inside wolfSSL_connect() under tls_poll(); the body by http_read(),
+    // which copies out of the request's own buffer; never from lwIP's callbacks (§3.4). No member
+    // is a file's buffer or is handed to lwIP (§3.2): tls_open_ex() copies the host name and the
+    // extra root. A fallback takes SRAM as the plain allocation before did
+    // (heap_alloc_bulk_unreserved(): no reserve kept, no pressure raised).
+    add_job_t *j = heap_zalloc_bulk_unreserved(HEAP_CERTS, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, CMD ": out of memory\n");
         return false;

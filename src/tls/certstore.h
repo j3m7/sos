@@ -26,9 +26,10 @@ struct WOLFSSL_CTX;
 // roots' own dates are ignored (tls_load_root_ex()).
 unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok);
 
-// The heap certstore_load() takes at once, in one block, beyond the context: the approved file's
-// size (0: none approved, no card, or a file it won't read). For the connection's admission
-// (tls_admit_setup()), before the load.
+// The SRAM certstore_load() takes at once, in one block, beyond the context: the approved file's
+// size (0: none approved, no card, or a file it won't read), or 0 when the PSRAM pool's largest
+// free block holds the file (heap_bulk_sram(): the file's buffer is HEAP_BULK). For the
+// connection's admission (tls_admit_setup()), before the load.
 size_t certstore_setup_cost(void);
 
 // `tls roots [approve | forget | add ...]`. Approving, forgetting and adding need the console.
