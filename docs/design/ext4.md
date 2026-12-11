@@ -103,8 +103,11 @@ What it lacks or does differently, and who supplies it:
 - **DMA and PSRAM** (psram.md §3.2). A write's DMA must never read PSRAM. Reads into PSRAM
   passed on a plain card and are not decided. Decision §12, 4: lwext4's buffers in PSRAM go
   through SRAM in both directions.
-- **One core.** Every file call is made by the main loop on core 0; Lua's on core 1 are passed
-  to it (`src/lua/README.md`). So lwext4's lock hooks stay unset.
+- **One core today, two later.** Every file call is made by the main loop on core 0; Lua's on
+  core 1 are passed to it, one request per pass (`src/lua/README.md`). The user plans more
+  runtimes on core 1 as flash and RAM allow (a WebAssembly module, other languages such as
+  JavaScript), so the layer is written so that core 1 can call it directly later (§4.6).
+  lwext4's own lock hooks stay unset either way: the lock belongs above it.
 - **The card is not trusted.** Whoever holds a plain card can write any image to it. An
   encrypted card can't be given chosen metadata without the key, but XTS has no authentication:
   changed ciphertext decrypts to garbage that lwext4 will parse. In both cases lwext4's parsing
@@ -196,6 +199,81 @@ The layer calls one of two backends through a table of functions:
 
 Which one is a build option while both exist. A third, in memory, replaces `tests/stubs/ff.h`
 for the host tests that use the fake today.
+
+### 4.6 The second core
+
+Decided (§12, 5): core 1 calling the layer itself is a later addition, after phase 4, and the
+layer is designed for it from phase 2 so that adding it changes no caller and no interface.
+More than Lua is planned for core 1 (§3).
+
+- **What core 1 has today:** Lua's mailbox, 4 KB per main-loop pass, with requests that are
+  Lua's own (`lua_bridge.h`). Each new runtime would need the same again, and core 0 does all
+  of core 1's file work, decryption included.
+- **One lock, at the layer's entry.** A recursive mutex that every `fs_*` call takes, and
+  mount, unmount and `sd format` with them. It covers the open-file table, lwext4, the block
+  glue and `sdcard.c`'s state under it (an encrypted card's one buffer, the counters, the
+  retries). lwext4's calls all change one block cache, reads included, so there is no shortcut
+  for readers: the two cores take turns. Every `fs_*` call goes in and out through one pair of
+  functions from phase 2 on; they do nothing until core 1 calls the layer, and then they hold
+  the mutex.
+
+**Rules for the layer and what sits on it, from phase 2.** Each is free to follow now and
+costs a rewrite if left for later:
+
+1. **State only behind `fs_*` calls.** Nothing outside the layer reads the open-file table,
+   the mount state or lwext4's structures. A lint keeps `ext4*.h` inside `src/fs` as it keeps
+   `ff.h` (§8).
+2. **No call returns a pointer into the layer's memory.** Results are copied into what the
+   caller passed.
+3. **What a call needs comes in its arguments.** No value set aside before a call for the
+   layer to pick up. `fattime_pin()` is that today (a date pinned in a global for the next
+   FatFs call); `fs_set_times()` takes the time instead. No current directory, no last error.
+4. **A handle belongs to one job.** `fs_file_t` and `fs_dir_t` are the caller's memory and
+   are used by the core that opened them. The layer's own entry for each records the owner,
+   and one call closes everything an owner has open: a runtime that is stopped or reset
+   doesn't close its own files. The table's 16 entries can then also be limited per owner.
+5. **Every call is bounded** (§3), since the other core may be waiting for it. A call that
+   could run long (removing a large file, a directory with many entries) is cut into steps
+   the caller repeats, as `LR_LIST`'s pages are today.
+6. **The layer calls out to a short, fixed list:** the heap, the clock, the block device, the
+   watchdog. Each has to be safe from either core. It never writes the log from inside a
+   call (the log is a file: that is the layer calling itself); it returns the error, and
+   counts what core 0 should report.
+7. **Helpers over the layer keep their state in the caller.** `walk.h` does already: one
+   struct in the job's allocation. `stage.c` doesn't: a name counter and a path buffer are
+   statics. When a helper moves onto the layer in phase 2, such state goes into a struct the
+   caller owns, or the helper goes inside the layer under its lock.
+8. **A callback runs with no `fs_*` call in progress.** Where a helper calls its caller back
+   (`stage.h`'s `stage_say_fn`), its own call into the layer has returned first, so the
+   callback may use the layer.
+9. **Who asks is in the call** (`who`, §4.1), never "the current user" read from a global:
+   the two cores serve different users at the same moment.
+
+**Checked for this note:** the heap and the PSRAM pool each take a recursive mutex
+(`core/heap.c`, `core/psheap.c`). The SD driver has its own mutexes and waits by polling DMA,
+not through an interrupt (`my_spi.c`).
+
+**Not checked, for the issue that builds it:**
+
+- *The heap tags' counters* (`core/heaptag.c`): whether they are updated under the heap's
+  lock.
+- *The clock* read from core 1 while core 0 sets it.
+- *Stopping core 1.* The parked reset (`lua-stop.md`, B) takes `heap_lock` first, so core 1
+  is never inside the allocator when it is reset. It would take this lock too, the same way.
+- *Flash writes* pause core 1. A card transfer core 1 has in progress freezes for that
+  long: the SD driver's timeouts have to be checked against it.
+- *Core 0 waiting for the lock* doesn't run the main loop or feed the watchdog. Rule 5 bounds
+  the wait; the bound has to be measured against `SOS_WATCHDOG_MS`.
+- *Core 1's stack:* lwext4's depth (H3) on top of the runtime's own. Lua's worst measured
+  case already uses about 24 KB of the 32 KB.
+- *The SD driver* has not been run from core 1.
+
+**What stays a request to core 0:** the network, the log, the shells, the clock's setting. So
+a mailbox remains, and with several runtimes it should be one they share. That is another
+note's subject.
+
+**What it buys, to be measured when it is built:** core 1 reads at the card's speed, and
+core 0 waits only when it wants the card at the same moment.
 
 ## 5. lwext4 under the layer
 
@@ -338,11 +416,12 @@ other.
 1. **Prove lwext4** (§9). Host: built over the RAM disk, the cut tests, the fuzzer. Board: the
    measurements, on dev-3 with a test command. Nothing in SOS's callers changes. *Done when:*
    §9's results are in this note with a go or no-go, the patch list, and the format parameters.
-2. **The file layer over FatFs** (§4). The layer, the FatFs backend, the in-memory backend for
-   tests; then callers move, one module a pull request: `tls`, `net`, `cron`, `man`, `time`,
-   `edit`, `lua`, the log, SFTP, the file commands, and mail last in several parts. Behaviour
-   doesn't change, so every existing test must pass at each step. *Done when:* nothing outside
-   `src/fs` includes `ff.h`, and a lint keeps it so.
+2. **The file layer over FatFs** (§4). The layer (with §4.6's entry points and owners), the
+   FatFs backend, the in-memory backend for tests; then callers move, one module a pull
+   request: `tls`, `net`, `cron`, `man`, `time`, `edit`, `lua`, the log, SFTP, the file
+   commands, and mail last in several parts. Behaviour doesn't change, so every existing test
+   must pass at each step. *Done when:* nothing outside `src/fs` includes `ff.h`, and a lint
+   keeps it so.
 3. **lwext4 as a backend** (§5). The copy and its patches, the glue, `sd format`, mount. The
    host tests run on both backends, and a differential test runs the same random operations on
    each and compares what the layer returns. Board runs on dev-3. *Done when:* a build with
@@ -425,6 +504,11 @@ Made as a set, on the recommendations put to the user that day:
 4. **lwext4's buffers in PSRAM go through SRAM in both directions** (§5.3). DMA reads straight
    into PSRAM are looked at again only if E6 shows metadata reads matter, and after a run on an
    encrypted card. psram.md §3.2's general question stays open.
+
+Later the same day:
+
+5. **File calls made on core 1 are a later addition, and the layer is designed for them from
+   the start** (§4.6), so that adding them changes no caller and no interface.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
