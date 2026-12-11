@@ -1,14 +1,15 @@
 # PSRAM on the Pico Plus 2 W: design note
 
-Status (2026-12-10): phases 0 to 2 are built and merged; phases 3 to 5 are issues. Built: the
+Status (2026-12-11): phases 0 to 2 are built and merged; phases 3 to 5 are issues. Built: the
 measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
 limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths (2a #1125), the
 directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the secrets and DMA
 targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1). Next: phase 3
 (#1161 mail, #1162 editor and pager, #1163 certificates, #1164 rings); phase 4 (#1165 the split
 pattern on tar and gzip, #1166 mail, #1167 editor, #1168 file commands); phase 5 (#1169 Lua's PSRAM
-limit, #1170 the directory tables' budget, #1171 tar's paths); and two measurements left open (#1172
-the uncached window, #1173 M2 again). The design itself was #1111, phase 4 of the Plus 2 W port
+limit, #1170 the directory tables' budget, #1171 tar's paths); and one measurement left open (#1172
+the uncached window). M2's second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads
+into it passed (§3.2). The design itself was #1111, phase 4 of the Plus 2 W port
 (docs/design/board-plus2w.md §7, §9). The user's answers to §10's questions are in §10.1 and §10.2.
 
 Goal: use the Plus 2 W's 8 MB of PSRAM for the large, long-held buffers that crowd the 378 KB
@@ -139,13 +140,29 @@ Already true and kept: `flashop.c` refuses a `flash_range_program()` source outs
   are main loop only (`flashop.h`). They cannot overlap, so the bus fault of §3.1 can't happen
   from the card. A future DMA that runs across main-loop passes (an audio stream, a display)
   would have to be checked against this.
-- **The open question is pacing.** The SPI's RX DMA is paced by the SPI's DREQ and writes one
-  byte at a time. A byte written to a PSRAM line that isn't cached is a write miss: the cache
-  fills the line (a serial read) and may first write back a dirty line it evicts. At 25 MHz the
-  card delivers a byte every 320 ns and the SPI's receive FIFO holds 8: a stall of about 2.5 µs
-  overruns it. Whether misses stall that long, under load from the other core, is not known.
-  §8 (M2) measured it: a 64-sector write from PSRAM failed (§8.1), so **no DMA target goes in
-  PSRAM**. Why it failed is not known; a second run is #1173, after #1118.
+- **Pacing: measured twice (M2, §8.1), and the two directions differ.** A serial transfer on the
+  QMI bus, which is what a cache miss on PSRAM costs, stalls the DMA, every channel of it:
+  "stalling the DMA prevents any other active DMA channels from making progress during this
+  time" (RP2350 datasheet §4.4.3).
+  - **A transmit DMA reading PSRAM fails, at any size.** The driver moves one 512-byte block per
+    DMA whatever the call's size, so no size is safe. When the TX channel's read misses, the RX
+    channel stops with it, but the SPI goes on clocking out the bytes already in its transmit
+    FIFO, and each brings a byte into the receive FIFO, which holds 8. It overruns, the RX
+    channel never gets the lost bytes, and the driver's wait gives the block up after about
+    4 ms. Measured: every failed transfer had the SPI's receive-overrun flag set, the TX channel
+    done and the RX channel one or more bytes short. That §4.4.3's stall is the cause is read
+    from the datasheet and fits those figures; it wasn't measured itself.
+  - **A receive DMA into PSRAM didn't fail:** 491,520 block transfers from the card and 270,336
+    without it, core 1 streaming PSRAM during more than half, none failed. Why receive survives
+    the same stalls is not established: this is a result on one board and one plain card, not a
+    derived one.
+  - **The rule: nothing a write can DMA from is in PSRAM.** That is every `FIL` opened for
+    writing and every buffer handed to `f_write`, so phase 4's split stands for them. A buffer
+    the card only ever fills (a `FIL` opened read-only and the buffer its reads fill, or a block
+    cache that writes through an SRAM buffer) passed M2 on a plain card. **Whether such a buffer
+    may be `HEAP_BULK` is not decided; until it is, it stays `HEAP_INTERNAL` too.** An encrypted
+    card's multi-sector reads DMA into the caller's buffer and decrypt it in place
+    (`sdcard.c:351-361`): that path wasn't run with the buffer in PSRAM.
 - **Wi-Fi and USB.** The CYW43 driver's PIO/DMA transfers use its own state and lwIP's static
   pools; USB uses its own dual-port RAM and TinyUSB's static buffers. None of it is heap and none
   of it moves. Rule: nothing handed to the Wi-Fi driver or lwIP is `HEAP_BULK`.
@@ -699,10 +716,10 @@ image `48991570` (Release, `-DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON`). One ru
   idle state"). It came back only after the user power-cycled the board, then read and formatted
   without errors. That a failed transfer can take the card down until a power cycle is a finding
   of its own, for the SD driver, apart from PSRAM: it doesn't show the card is faulty.
-- 1 and 8 sectors a call from PSRAM matched SRAM's speed with no errors, so short DMA transfers
-  from PSRAM work. Why 32 KB fails (twice the cache's size; a transmit DMA reading PSRAM, where
-  §3.2 expected trouble on receive) is not known, and one run can't tell. A second run, with the
-  transfer size varied, is #1173, after #1118.
+- 1 and 8 sectors a call from PSRAM matched SRAM's speed with no errors. **That was the size of
+  the sample, not safety** (the second run, below): 512 block transfers a row, from a buffer
+  core 0 had just filled, so most of it cached. In that state a transfer fails about once in
+  several thousand; the 64-sector buffer is twice the cache, so it failed first.
 - **Result for §3.2: DMA targets stay `HEAP_INTERNAL`.** Phase 4 is the split: each job's `FIL`
   and DMA buffer in a fast block, the rest in PSRAM.
 - The card was re-encrypted afterwards (a new card id; its key kept offline) and its man pages,
@@ -711,6 +728,83 @@ image `48991570` (Release, `-DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON`). One ru
   (07:24-08:21 PST, most of it waiting for the power cycle). The log lines written then, and
   M2's test pattern, stay on the card's raw sectors until overwritten: `sd format` has no erase
   option yet (#1116, v0.3.0).
+
+**M2, the second run (#1173): a write from PSRAM fails at every size; reads into PSRAM didn't
+fail once.** Run 2026-12-10 on dev-3 and the same card (SK64G, serial 0x89948154), formatted
+plain for it on the user's word (no data on the board): exFAT, 128 KB clusters, SPI clock
+25 MHz. Image: main at `2b3133c5` plus a test command, `psram row`, that is not merged (the
+image reports `-dirty`), Release, `-DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON`. `psram row`
+runs one row of M2 at a chosen size and length, and counts the driver's block transfers by
+wrapping its `spi_transfer_start()` and `spi_transfer_wait_complete()`: the driver reports a
+transfer that didn't complete nowhere (`my_spi.c`'s debug lines aren't compiled in). One board,
+one card, each row once. A block transfer is 512 bytes, one DMA.
+
+*Writes on the card, core 1 idle, 1 MB a row.* SRAM, 1 and 8 sectors a call: written and read
+back, 2,048 block transfers each, none failed. The first PSRAM row (1 sector a call, the buffer
+just filled by core 0) failed at its 1,186th block transfer: "sd: writing 1 sectors at 15265
+failed", the SPI's receive-overrun flag set, 3.5 ms against a mean of 0.2 ms. The on-card writes
+stopped there (M2's stop condition). The card stayed mounted and answered afterwards: this was a
+single-block write (CMD24), not the first run's CMD25 (#1118).
+
+*The same transfers without the card* (`ptx`, `prx`: the driver's block transfer with the card's
+chip select left high, so a failure can't reach the card). Transmit from the buffer, transfers
+not completed of those tried:
+
+| Core 1 | Buffer's state | SRAM, 8 sectors | PSRAM, 1 | PSRAM, 8 | PSRAM, 64 |
+|---|---|---|---|---|---|
+| Idle | just filled (cached) | 0 of 32,768 | 5 of 32,768 | 7 of 32,768 | 612 of 32,768 |
+| Idle | cold | 0 of 8,192 | 6,606 of 8,192 | 1,304 of 8,192 | 165 of 8,192 |
+| Streaming PSRAM | just filled | 0 of 32,768 | 22,585 of 32,768 | 31,539 of 32,768 | 31,978 of 32,768 |
+| Streaming PSRAM | cold | not run | not run | 7,992 of 8,192 | not run |
+
+"Cold": before each call core 0 writes 64 KB of other PSRAM, so none of the buffer is cached and
+every cached line is dirty. Every transfer that didn't complete had the receive-overrun flag set
+(SSPRIS 0x9), the TX channel finished and the RX channel 1 to 9 or more bytes short, sampled
+2 ms after the start, before the driver's abort. Receive into a PSRAM buffer, the same rows
+(1, 8 and 64 sectors; idle, cold and streaming): **0 of 270,336 not completed**, every sector
+read 0xFF as an idle bus should.
+
+*Reads on the card*, after a second format: a 32 MB file written from SRAM (2,306 KB/s) and
+checked from SRAM, then read into the buffer and checked against the pattern:
+
+| Core 1 | Sectors a call | Read | SRAM | PSRAM | PSRAM against SRAM | Block transfers into PSRAM, failed |
+|---|---|---|---|---|---|---|
+| Streaming PSRAM | 1 | 8 MB | 406 KB/s | 397 KB/s | -2 % | 16,384, 0 |
+| Streaming PSRAM | 8 | 32 MB | 969 KB/s | 861 KB/s | -11 % | 65,536, 0 |
+| Streaming PSRAM | 16 | 32 MB | 1,130 KB/s | 954 KB/s | -16 % | 65,536, 0 |
+| Streaming PSRAM | 32 | 32 MB | 1,249 KB/s | 1,023 KB/s | -18 % | 65,536, 0 |
+| Streaming PSRAM | 64 | 32 MB | 1,321 KB/s | 1,066 KB/s | -19 % | 65,536, 0 |
+| Idle | 16 | 32 MB | 2,198 KB/s | 2,072 KB/s | -6 % | 65,536, 0 |
+| Idle | 32 | 32 MB | 2,298 KB/s | 2,131 KB/s | -7 % | 65,536, 0 |
+| Idle | 64 | 32 MB | 2,350 KB/s | 2,223 KB/s | -5 % | 65,536, 0 |
+| Idle, cold | 8 | 8 MB | 1,536 KB/s | 1,445 KB/s | -6 % | 16,384, 0 |
+
+Every row: data ok, no driver errors, no overrun. **491,520 block transfers (240 MB) into PSRAM,
+none failed.**
+
+- **The first run explained.** It was never the size. A TX DMA that reads PSRAM fails whenever
+  its read misses the cache for long enough (§3.2 has the mechanism); a 32 KB buffer misses in
+  every call, a cached 512-byte one rarely. The first run's 64-sector failure was this inside
+  CMD25, and the card's lockup is what the driver does next (#1118).
+- **Result for §3.2:** nothing a write can DMA from is in PSRAM, at any size: no bound on the
+  transfer makes it safe. Phase 4's split stands. A buffer that is only read into passed; whether
+  it may be `HEAP_BULK` is for the user (§3.2).
+- **What reading into PSRAM costs:** 5 to 7 % with core 1 idle, 2 to 19 % with core 1 streaming
+  PSRAM, more at more sectors a call.
+- **Not run:** a lower SPI clock (#1173 asked for one step down); writes from PSRAM on the card
+  beyond the first failure, CMD25 included; 8 sectors cold with core 1 streaming on the card
+  (without the card: 0 of 16,384); an encrypted card, whose multi-sector reads decrypt in the
+  caller's buffer.
+- **The volume was damaged after the first session, cause not established.** After the probes,
+  `sd check` found the root directory without its allocation bitmap and up-case table entries,
+  and `sd mount` failed ("no valid FAT volume"). What is known: the volume showed 60,899 MB free
+  when formatted, 60,898 MB right after the failed write, and 60,876 MB after the next boot,
+  before any probe ran, with no file in `/sys/tmp`. Candidates: the aftermath of the failed
+  write (the driver sends a status command into a block it abandoned), or probe bytes reaching
+  the card despite its chip select. The format for the second session took the evidence. That
+  session (reads only, no probes, no writes from PSRAM) ended with `sd check` clean.
+- The card is plain after the run and holds nothing: its man pages, time zones and trusted root
+  went with the format.
 
 **M3. Flash writes.** Each operation's longest interrupts-off time in a run, in microseconds,
 over 20 runs (min / average / max). Case (a) cache clean, (b) 32 KB of PSRAM just written before
@@ -912,9 +1006,11 @@ falls); the figures are the samples' extremes, so a peak between two samples is 
 
 ## 11. Risks
 
-- **Card DMA with a PSRAM buffer fails** (M2, §8.1: a 64-sector write from PSRAM failed with
-  core 1 idle, and took the card down until a power cycle): file buffers stay in SRAM; phase 4
-  is a split of every file job. The gain from phases 2-3 doesn't depend on it.
+- **A card write from a PSRAM buffer fails** (M2, §8.1: at any size, the SPI's receive FIFO
+  overrunning while the DMA waits on PSRAM; inside a multi-block write it took the card down
+  until a power cycle, #1118): file buffers stay in SRAM; phase 4 is a split of every file job.
+  The gain from phases 2-3 doesn't depend on it. Reads into PSRAM passed (§3.2), which nothing
+  relies on yet.
 - **PSRAM slows the whole system** through the shared cache. M4 (§8.1) measured it: core 0's
   code about 10× slower while core 1 misses in PSRAM continuously, and SSH echo up to 428 ms.
   Bulk use is kept to streams. Lua's state is in SRAM by default (§10.2, answer 8); only PSRAM
