@@ -38,7 +38,7 @@ typedef enum {
     HEAP_CERTS,     // certificates, public data (docs/design/psram.md §4.5): the extra roots'
                     // file and its DER (tls/certstore.c, certbundle.c, certchain.c) and the
                     // `cert add` job (tls/certadd.c). Keys and the TLS connections stay HEAP_NET.
-                    // All bulk (psram.md §5) but `cert add`'s stage and new file, which FatFs
+                    // All bulk (psram.md §5) but `tls roots add`'s stage and new file, which FatFs
                     // writes from (internal). Named "certs"
     HEAP_TAGS
 } heap_tag_t;

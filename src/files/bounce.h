@@ -19,8 +19,9 @@
 #define BOUNCE_CHUNK 512
 
 // f_read(fp, dst, btr, br), for a dst in either pool. Through the chunk, *br counts the bytes
-// copied into dst; it stops at the file's end (a short step, as f_read) or the first error,
-// which it returns.
+// copied into dst, those a failing step read included, so the file's position is *br on from
+// where it was; it stops at the file's end (a short step, as f_read) or the first error, which
+// it returns.
 FRESULT bounce_read(FIL *fp, void *dst, UINT btr, UINT *br);
 
 #endif

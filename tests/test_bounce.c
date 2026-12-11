@@ -36,14 +36,14 @@ FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
         biggest = btr;
     into_pool |= heap_pool_of(buf) == HEAP_POOL_PSRAM;
     *br = 0;
-    if (fail_at < fp->pos + btr)
-        return FR_DISK_ERR;
-    UINT n = fp->pos + btr <= file_len ? btr : (UINT)(file_len - fp->pos);
+    bool fails = fail_at < fp->pos + btr;           // as FatFs: what came before the error is read
+    UINT n = fails ? (UINT)(fail_at > fp->pos ? fail_at - fp->pos : 0)
+                   : fp->pos + btr <= file_len ? btr : (UINT)(file_len - fp->pos);
     for (UINT i = 0; i < n; i++)
         ((uint8_t *)buf)[i] = at((size_t)fp->pos + i);
     fp->pos += n;
     *br = n;
-    return FR_OK;
+    return fails ? FR_DISK_ERR : FR_OK;
 }
 
 static void reset(size_t len) {
@@ -109,7 +109,8 @@ TEST(pool_stops_at_the_end) {
     heap_release(HEAP_CERTS, b);
 }
 
-// A read error part way: returned, with the bytes copied before it counted.
+// A read error part way: returned, with every byte read before it copied and counted (the step
+// that failed read one), so the count matches the file's position.
 TEST(pool_read_error) {
     size_t n = 4 * BOUNCE_CHUNK;
     uint8_t *b = heap_alloc_in(HEAP_CERTS, HEAP_BULK, n);
@@ -119,7 +120,8 @@ TEST(pool_read_error) {
     FIL f = {0};
     UINT got = 99;
     CHECK_EQ(bounce_read(&f, b, (UINT)n, &got), FR_DISK_ERR);
-    CHECK_EQ(got, 2 * BOUNCE_CHUNK);
+    CHECK_EQ(got, 2 * BOUNCE_CHUNK + 1);
+    CHECK_EQ(f.pos, got);
     CHECK_EQ(reads, 3);
     CHECK(same(b, got));
     heap_release(HEAP_CERTS, b);

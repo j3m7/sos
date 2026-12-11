@@ -160,9 +160,16 @@ TEST(a_full_pool_falls_back_keeping_the_reserve) {
 TEST(unreserved_bulk_uses_the_pool_then_sram) {
     fresh();
     pressures = 0;
-    void *p = heap_alloc_bulk_unreserved(HEAP_HEALTH, 1000);
+    char *p = heap_alloc_bulk_unreserved(HEAP_HEALTH, 1000);
     CHECK(p != NULL && psheap_owns(p));
+    memset(p, 0x5a, 1000);
     heap_release(HEAP_HEALTH, p);
+    char *zp = heap_zalloc_bulk_unreserved(HEAP_HEALTH, 1000);   // the same block, likely
+    CHECK(zp != NULL && psheap_owns(zp));
+    for (int i = 0; i < 1000; i++)
+        if (zp[i])
+            CHECK(!"not zeroed");
+    heap_release(HEAP_HEALTH, zp);
     fill_pool();
     size_t fb = heap_bulk_fallbacks();
     free_now = HEAP_RESERVE + 1000;                         // SRAM short of n beyond the reserve

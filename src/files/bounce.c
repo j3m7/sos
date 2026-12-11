@@ -12,15 +12,15 @@
 
 // Out of line, so only a read into the pool puts the chunk on the stack (core 0's is 8 KB).
 static __attribute__((noinline)) FRESULT read_chunked(FIL *fp, uint8_t *dst, UINT btr, UINT *br) {
-    uint8_t chunk[BOUNCE_CHUNK];
+    _Alignas(4) uint8_t chunk[BOUNCE_CHUNK];    // word-aligned, as SDIO's DMA prefers
     while (*br < btr) {
         UINT want = btr - *br < sizeof(chunk) ? btr - *br : (UINT)sizeof(chunk);
         UINT got = 0;
         FRESULT fr = f_read(fp, chunk, want, &got);
+        memcpy(dst + *br, chunk, got);          // what an error left read too: the file is past it
+        *br += got;
         if (fr != FR_OK)
             return fr;
-        memcpy(dst + *br, chunk, got);
-        *br += got;
         if (got < want)
             break;                              // the file's end
     }

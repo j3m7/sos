@@ -360,6 +360,10 @@ static bool add(const char *answer) {
     char a[8];
     snprintf(a, sizeof(a), "%s", answer);
     asked(&sh, a, asked_arg);
+    if (heap_tag_used(HEAP_CERTS)) {            // the job and the question are freed
+        fprintf(stderr, "certs still hold %zu bytes\n", heap_tag_used(HEAP_CERTS));
+        return false;
+    }
     return true;
 }
 

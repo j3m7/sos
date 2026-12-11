@@ -28,8 +28,8 @@ unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok);
 
 // The SRAM certstore_load() takes at once, in one block, beyond the context: the approved file's
 // size (0: none approved, no card, or a file it won't read), or 0 when the PSRAM pool's largest
-// free block holds the file (heap_bulk_sram(): the file's buffer is HEAP_BULK). For the
-// connection's admission (tls_admit_setup()), before the load.
+// free block holds the file and HEAP_BULK_SLACK (heap_bulk_sram(): the buffer is HEAP_BULK).
+// For the connection's admission (tls_admit_setup()), before the load.
 size_t certstore_setup_cost(void);
 
 // `tls roots [approve | forget | add ...]`. Approving, forgetting and adding need the console.
