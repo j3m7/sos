@@ -18,8 +18,9 @@ Non-goals:
   layer here carries the caller's identity on every call and keeps today's rule
   (`files_write_allowed()`); checking modes is the user model's work, with its own note.
 - **The configuration in flash**, which stays the sealed A/B record.
-- **Vendoring the SD library.** Planned, separate. This note only says what the block glue
-  needs from it (§5.3).
+- **Vendoring the SD library.** Its own note, sd-vendor.md (proposed in #1186): the SPI driver
+  becomes a copy in `lib/sdcard` and FatFs a copy in `lib/fatfs`. This note only says what
+  the block glue needs from the driver (§5.3) and what phase 4 deletes (§6).
 - **Compatibility with cards as they are.** A card is reformatted (§11).
 - **Symbolic links, hard links and device files.** lwext4 can store them; the layer exposes none
   at first (§13, 2).
@@ -284,10 +285,13 @@ core 0 waits only when it wants the card at the same moment.
 
 ### 5.1 The copy
 
-`lib/lwext4`: lwext4's sources copied into the tree at a recorded upstream commit, with SOS's
-patches applied in place and listed in `lib/lwext4/SOS-CHANGES.md` (decision §12, 3).
-`THIRD_PARTY.md` gains its entry with both licences. Updating is a diff against upstream, by
-hand. Built with SOS's optimization and hardening flags, not its warning set.
+`lib/lwext4`: lwext4's sources copied into the tree, with SOS's patches applied in place and
+listed in `lib/lwext4/SOS-CHANGES.md` (decision §12, 3). An `UPSTREAM` file beside it records
+the URL and the commit. `THIRD_PARTY.md` gains its entry with both licences. Updating is a
+diff against upstream, by hand, with the small script sd-vendor.md §4 describes: the same
+layout and the same script serve `lib/sdcard`, `lib/fatfs` and `lib/lwext4`, and whichever
+copy comes first writes it (sd-vendor.md §8, decision 4). Built with SOS's optimization and
+hardening flags, not its warning set.
 
 ### 5.2 Patches expected
 
@@ -441,7 +445,7 @@ Phase 4 deletes; each row is confirmed when it is removed.
 
 | Where | Goes | Stays |
 |---|---|---|
-| FatFs (`ff.c`, `ffunicode.c`), its five patches, `cmake/fatfs_patch.cmake`, `ffx.h` | All | |
+| FatFs: `lib/fatfs` once sd-vendor.md's phase 1 is in (until then `ff.c` and `ffunicode.c` in the SD library's submodule, the five patches and `cmake/fatfs_patch.cmake`); `config/fatfs/ffconf.h`; `ffx.h` | All | The SPI driver in `lib/sdcard` |
 | `fsck*.c` (with `fsck_check*.c`, the health check that runs it), `sd check fix` | All (§7) | `sd check` as a report of the mount's state; a health check on it |
 | `dirtable*.c`, `SOS_FEATURE_DIRTABLE`, #1170 | All, if E5 shows indexed directories do the job | |
 | `logreaders.c`'s wraps, `fclose_wrap.c` | The link-time wraps | The readers' rule, in the layer (§4.3) |
