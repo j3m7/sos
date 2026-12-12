@@ -1151,12 +1151,13 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     add_test(NAME certchain COMMAND test_certchain)
 
     # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
-    # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489).
+    # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489). The
+    # file layer reaches the test's FatFs stand-ins (FS_STUB_SRC, which brings timeconv.c).
     add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
-        ${SOS_ROOT}/src/time/timeconv.c)
+        ${SOS_ROOT}/src/files/path.c ${FS_STUB_SRC})
     target_include_directories(test_certstore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src)
     target_compile_definitions(test_certstore PRIVATE

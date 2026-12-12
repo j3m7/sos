@@ -23,6 +23,7 @@
 #include "core/config.h"
 #include "core/settings.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
 #include "shell/shell.h"
 #include "time/timesync.h"
 #include "tls/certadd.h"
@@ -31,8 +32,11 @@
 #include "tls/trust.h"
 #include "test.h"
 #include "cert_tags.h"
+#include "fs_stub_backend.h"
 
 // --- the card: CERTSTORE_FILE, or nothing ----------------------------------------------------
+// certstore.c reads it through the file layer, whose backend here (tests/fs_stub_backend.c) calls
+// these stand-ins as the firmware's calls FatFs.
 
 static uint8_t card_file[65536];
 static size_t card_len;
@@ -90,6 +94,27 @@ FRESULT f_stat(const char *path, FILINFO *fno) {
     fno->fdate = 0x5b81;
     fno->ftime = card_ftime;
     return FR_OK;
+}
+
+// The rest of the stand-ins the layer's backend links: certstore.c only reads one file, so none
+// is reached.
+FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
+    (void)fp;
+    (void)buf;
+    (void)btw;
+    *bw = 0;
+    return FR_DENIED;
+}
+FRESULT f_sync(FIL *fp) { (void)fp; return FR_OK; }
+FRESULT f_opendir(DIR *dp, const char *path) { (void)dp; (void)path; return FR_NO_PATH; }
+FRESULT f_readdir(DIR *dp, FILINFO *fno) { (void)dp; fno->fname[0] = '\0'; return FR_OK; }
+FRESULT f_closedir(DIR *dp) { (void)dp; return FR_OK; }
+FRESULT f_mkdir(const char *path) { (void)path; return FR_DENIED; }
+FRESULT f_unlink(const char *path) { (void)path; return FR_NO_FILE; }
+FRESULT f_rename(const char *path_old, const char *path_new) {
+    (void)path_old;
+    (void)path_new;
+    return FR_NO_FILE;
 }
 
 // The card file: these fixtures' PEM, one after the other.
@@ -453,8 +478,35 @@ TEST(info_is_cached_until_something_changes) {
     card_has_file = true;
 }
 
+// The file is read through the file layer: each read gives its handle back on every way out, so
+// more reads than the layer has handle records (FS_HANDLES) still find the file and word it the
+// same way. A handle kept would make the last ones "can't open it (in use?)".
+TEST(reads_give_their_handles_back) {
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    card_has_file = true;
+    card_len = 0;
+    for (int i = 0; i <= FS_HANDLES; i++)
+        approve();
+    CHECK(job_failed);
+    CHECK(strstr(out, CERTSTORE_FILE ": empty\n") != NULL);
+    card_len = CERTSTORE_FILE_MAX + 1;                  // only its size is looked at
+    for (int i = 0; i <= FS_HANDLES; i++)
+        approve();
+    CHECK(job_failed);
+    CHECK(strstr(out, CERTSTORE_FILE ": larger than 64 KB\n") != NULL);
+    const char *names[] = {"root_a", NULL};
+    card_put(names);
+    for (int i = 0; i <= FS_HANDLES; i++)
+        approve();
+    CHECK(!job_failed);
+    CHECK(strstr(out, "approved: TLS uses these roots") != NULL);
+    for (int i = 0; i <= FS_HANDLES; i++)
+        CHECK_EQ(certstore_setup_cost(), card_len);     // a stat holds no handle either
+}
+
 int main(void) {
     wolfSSL_Init();
+    fs_init(&fs_stub_backend);          // the layer reaches this card
     sh.io = &io_console;
     root_a = load("root_a");
     inter_a = load("inter_a");
@@ -472,6 +524,7 @@ int main(void) {
     RUN(approve_clock_not_set);
     RUN(load_skips_expired);
     RUN(info_is_cached_until_something_changes);
+    RUN(reads_give_their_handles_back);
     wolfSSL_Cleanup();
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;

@@ -34,8 +34,6 @@
 #include <wolfssl/wolfcrypt/hash.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
-#include "ff.h"
-
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "files/files.h"
@@ -593,8 +591,8 @@ static bool add_step(shell_t *sh, void *arg, bool cancel) {
 // --- write and approve (§4.5) --------------------------------------------------------------------
 
 // The new file, staged and put in place: a power cut leaves the old file or the new one, and the
-// sweep at mount settles a cut commit (files/stage.h). The stage is on the heap: a FIL is too
-// big for this frame. FR_OK, or why not (the file is then as it was).
+// sweep at mount settles a cut commit (files/stage.h). The stage is on the heap: its file handle
+// is too big for this frame. FR_OK, or why not (the file is then as it was).
 static FRESULT write_file(const fs_cred_t *who, const uint8_t *data, size_t len) {
     // DMA target: embeds a FIL in its file handle (psram.md §3.2)
     stage_t *st = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, sizeof(*st));
@@ -632,7 +630,7 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         text[0] = '\0';
     // A DER file is written again as PEM, about 1.37 times its size (#534, audit F136).
     size_t cap = certchain_append_cap(old, old_len, p->len);
-    // DMA target: f_write's buffer (psram.md §3.2)
+    // DMA target: fs_write's buffer (psram.md §3.2)
     out = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, cap);
     if (!out) {
         shell_eprintf(sh, CMD ": out of memory\n");
