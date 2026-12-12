@@ -27,7 +27,7 @@ bad() {
 # under tests/stubs/ stands in only in the host tests' database: the firmware's sources get the
 # SDK's header of the same name.
 whole_list=$(tools/tidy.sh --list 2>/dev/null) || exit 2
-for h in src/files/dirtable_ff.h src/shell/globexp.h src/core/heaptag.h config/fatfs/ffconf.h \
+for h in src/files/dirtable_ff.h src/shell/globexp.h src/core/heaptag.h lib/fatfs/source/ffconf.h \
          tests/stubs/pico/stdlib.h; do
     listed=$(tools/tidy.sh --list --including "$h" 2>/dev/null | awk '{print $2}' | sort -u) ||
         exit 2
@@ -35,7 +35,7 @@ for h in src/files/dirtable_ff.h src/shell/globexp.h src/core/heaptag.h config/f
     # The name as an #include writes it: the path below the include directory used.
     case $h in
         src/*) name=${h#src/} ;;
-        config/fatfs/*) name=${h#config/fatfs/} ;;
+        lib/fatfs/source/*) name=${h#lib/fatfs/source/} ;;
         tests/stubs/*) name=${h#tests/stubs/} ;;
     esac
     if [[ $h == tests/stubs/* ]]; then

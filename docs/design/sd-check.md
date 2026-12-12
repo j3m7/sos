@@ -29,7 +29,7 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
 
 ## 1. What exists today
 
-- **FatFs** (R0.15, `lib/sdcard/src/ff15`) mounts exFAT and FAT32 with long names
+- **FatFs** (R0.15, `lib/fatfs`) mounts exFAT and FAT32 with long names
   (`FF_USE_LFN 3`, `FF_FS_EXFAT 1`). It has no journal and no checker: a power cut during a
   write can leave lost clusters, a file whose size doesn't match its cluster chain, or a FAT that
   disagrees with the exFAT allocation bitmap. FatFs neither notices nor repairs these. The log
@@ -197,7 +197,7 @@ mount, so nothing further can be trusted:
 - number of FATs not 1 or 2;
 - FAT too small for the cluster count;
 - a FAT of 0x200000 sectors or more, and on exFAT fewer than 256 clusters (FatFs R0.16 patch 2's
-  checks, which SOS's FatFs carries: `src/files/patches/fatfs-mount-checks.patch`);
+  checks, which SOS's FatFs carries: `lib/fatfs/SOS-CHANGES.md`);
 - cluster count 0;
 - the volume not fitting in `io->sectors`.
 

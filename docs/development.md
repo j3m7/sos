@@ -11,7 +11,7 @@ all at one file with `SOS_PROVISION_FILE` in the environment.
 
 ## Dependencies outside the repository
 
-wolfSSL and wolfSSH are about 220 MB checked out (the SD card library is about 5 MB). To share one copy between projects, or keep
+wolfSSL and wolfSSH are about 220 MB checked out. To share one copy between projects, or keep
 large trees out of the source directory, clone them anywhere at the versions pinned by the
 submodules and point the build at them in `local.cmake`:
 
@@ -20,7 +20,6 @@ cd <deps-dir>
 git clone --depth 1 -b 2.3.1 --recurse-submodules --shallow-submodules https://github.com/raspberrypi/pico-sdk.git
 git clone --depth 1 -b v5.9.4-stable https://github.com/wolfSSL/wolfssl.git
 git clone --depth 1 -b v1.6.0-stable https://github.com/wolfSSL/wolfssh.git
-git clone --depth 1 -b v3.6.2 https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico.git
 git clone --depth 1 -b v5.5.1 https://github.com/lua/lua.git
 git clone https://github.com/madler/zlib.git      # then check out the commit the submodule pins
 ```
@@ -29,7 +28,6 @@ git clone https://github.com/madler/zlib.git      # then check out the commit th
 # local.cmake
 set(WOLFSSL_ROOT "<deps-dir>/wolfssl")
 set(WOLFSSH_ROOT "<deps-dir>/wolfssh")
-set(SDCARD_ROOT  "<deps-dir>/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico")
 set(LUA_ROOT     "<deps-dir>/lua")
 set(ZLIB_ROOT    "<deps-dir>/zlib")
 ```
@@ -38,6 +36,22 @@ set(ZLIB_ROOT    "<deps-dir>/zlib")
 # shell profile (or set(PICO_SDK_PATH "<deps-dir>/pico-sdk") in local.cmake, which wins)
 export PICO_SDK_PATH="<deps-dir>/pico-sdk"
 ```
+
+The SD card driver and FatFs aren't submodules: they are copies in the repository
+(`lib/sdcard`, `lib/fatfs`; [design/sd-vendor.md](design/sd-vendor.md)), so there's nothing to
+clone or point at for them. An `SDCARD_ROOT` left in an older `local.cmake` is ignored.
+
+**A checkout made before the copies (`lib/sdcard` was a submodule until #1187).** If
+`lib/sdcard` is populated there, git refuses to check out, pull or merge a commit that has the
+copy ("untracked working tree files would be overwritten"). Clear the submodule first:
+
+```sh
+git submodule deinit -f lib/sdcard && rm -rf lib/sdcard
+```
+
+Going back to a commit from before the copy (when bisecting, for example) leaves the submodule
+empty there: run `git submodule update --init lib/sdcard` on that side. Fresh clones are not
+affected.
 
 The submodules can then stay uninitialized. zlib isn't optional, though: with `lib/zlib` empty,
 `ZLIB_ROOT` must point at a checkout, or the build stops with an error (`cmake/zlib.cmake`). `git submodule status` shows the pinned commits; when they change, check out the
@@ -102,7 +116,7 @@ just drop-worktree my-branch         # after the merge: builds, worktree, local 
 ```
 
 - `new-worktree` copies the main checkout's `local.cmake` and adds the local copies' paths at its
-  end (`PICO_SDK_PATH`, `WOLFSSL_ROOT`, `WOLFSSH_ROOT`, `SDCARD_ROOT`, `LUA_ROOT`), so they win.
+  end (`PICO_SDK_PATH`, `WOLFSSL_ROOT`, `WOLFSSH_ROOT`, `LUA_ROOT`), so they win.
   It also initializes `lib/zlib`. `local.cmake` is read before the SDK is imported, so
   `PICO_SDK_PATH` there works without changing the shell profile.
 - `drop-worktree` refuses a branch that isn't merged into `origin/main`, and a worktree with

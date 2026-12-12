@@ -22,7 +22,7 @@ Terms used below:
   On dev-1 the 2,000-file test directory has S = 638.
 - **NameHash:** the 16-bit name hash exFAT stores in each stream entry (`XDIR_NameHash`).
 - Line numbers are in FatFs as SOS builds it: the library's ff.c with
-  `src/files/patches/fatfs-mount-checks.patch` applied (`build/fatfs_patched/ff.c`).
+  the mount checks applied (then `build/fatfs_patched/ff.c`; now `lib/fatfs/source/ff.c`).
 
 ## 1. What exists today
 
@@ -36,7 +36,7 @@ Terms used below:
 | `f_unlink()` (:4964), `f_mkdir()` (:5058), `f_open()` with a create flag (:3719), `f_stat()`, `f_opendir()`, `f_chdir()` | ff.c | All reach `dir_find()` through `follow_path()` (:3052), once per path component. |
 | `fs->id`: a mount ID, `++Fsid` at every successful `mount_volume()` | ff.c:3592 (`static WORD Fsid`, :466) | Changes at every mount, including FatFs's own remount when the drive reports `STA_NOINIT` (after `sd speed`, for one). |
 | `FF_FS_LOCK 16`: open files are keyed by (directory start cluster, `dptr`); open files can't be renamed or deleted (`chk_share(dp, 2)`) | ff.c:946; library `ffconf.h` | The table's hit path must leave `dptr` exactly where the scan would (§4.2). |
-| Configuration: exFAT, `FF_USE_LFN 3` (name buffers on the heap), `FF_MAX_LFN 255`, `FF_FS_RPATH 2`, `FF_FS_REENTRANT 0`, `FF_FS_TINY 0` | `config/fatfs/ffconf.h` over the library's | One volume; FatFs runs on core 0 only (core 1's Lua asks core 0, `lua_host.c`). No locking needed. |
+| Configuration: exFAT, `FF_USE_LFN 3` (name buffers on the heap), `FF_MAX_LFN 255`, `FF_FS_RPATH 2`, `FF_FS_REENTRANT 0`, `FF_FS_TINY 0` | `lib/fatfs/source/ffconf.h` | One volume; FatFs runs on core 0 only (core 1's Lua asks core 0, `lua_host.c`). No locking needed. |
 | SOS's paths that remount or rewrite the card: `drop_card()`, `forget_card()`, `format_answered()` (`f_mkfs`), `check_begin()`/`check_finish()` (`sd check`, `sd check fix`) | `src/files/sdcard.c` | Every one calls `f_unmount()` first. `sd check fix` writes the card through the layer, outside FatFs, but only while unmounted ([sd-check.md](sd-check.md) §2). |
 | Host FatFs: `fatfs_host` compiles the same patched ff.c over a RAM disk (`tests/fsck_disk.c`: read hook, read and write fault counters) | `tests/CMakeLists.txt:1104` | The prototype and tests run there first (§9). |
 | `tests/maildir_bench.c` (#342, closed; commit 75802742): sector counts per Maildir operation up to 5,000 files | `git show 75802742:tests/maildir_bench.c` | Revived as the prototype's yardstick (§9.2). |
@@ -262,7 +262,7 @@ something else fails:
 ## 4. Hooks in ff.c
 
 The data structure lives in SOS's own module, `src/files/dirtable.c` (pure C, no FatFs types beyond
-integers, host tested on its own). The FatFs patch, `src/files/patches/fatfs-dir-table.patch`, adds
+integers, host tested on its own). The FatFs patch (now SOS's change to `lib/fatfs/source/ff.c`, `lib/fatfs/SOS-CHANGES.md`) adds
 calls at the points below, each inside `#if SOS_HAVE_DIRTABLE`. The candidate loop that reads
 entries (§4.2) has to be in ff.c, because it uses ff.c's static functions (`dir_sdi()`,
 `dir_read()`); the module only hands out positions. Estimated size: ~80 changed lines in ff.c.

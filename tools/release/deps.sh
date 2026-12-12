@@ -6,8 +6,10 @@
 # with the version its own headers state and the commit it was taken at. Run with the SDK and
 # libraries the release builds with (.github/workflows/release.yml, the deps job): the Pico SDK at $PICO_SDK_PATH, the
 # others as the build takes them, the submodules in lib/ unless WOLFSSL_ROOT, WOLFSSH_ROOT,
-# SDCARD_ROOT, LUA_ROOT or ZLIB_ROOT name other trees (local.cmake's overrides, given in the
-# environment).
+# LUA_ROOT or ZLIB_ROOT name other trees (local.cmake's overrides, given in the environment).
+# The SD card library and FatFs are copies in this repository (lib/sdcard, lib/fatfs): their
+# rows give the upstream release and commit each copy's UPSTREAM file records, SOS's changes
+# being part of this tree (each copy's SOS-CHANGES.md).
 #
 #   tools/release/deps.sh > deps.md
 #
@@ -21,7 +23,8 @@ root=$PWD
 sdk=${PICO_SDK_PATH:?PICO_SDK_PATH is not set}
 wolfssl=${WOLFSSL_ROOT:-$root/lib/wolfssl}
 wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
-sdcard=${SDCARD_ROOT:-$root/lib/sdcard}
+sdcard=$root/lib/sdcard
+fatfs_dir=$root/lib/fatfs
 lua=${LUA_ROOT:-$root/lib/lua}
 zlib=${ZLIB_ROOT:-$root/lib/zlib}
 
@@ -53,8 +56,15 @@ commit() {
     echo "$c"
 }
 
-ff=$(find "$sdcard/src" -name ff.h -path '*source*' | head -1)
-[[ -n $ff ]] || { echo "deps: no ff.h under $sdcard/src" >&2; exit 1; }
+# upstream <dir> <key>: <key>=<value> in a copy's UPSTREAM file.
+upstream() {
+    local v
+    v=$(sed -nE "s/^$2=(.+)$/\1/p" "$1/UPSTREAM" 2>/dev/null | head -1)
+    [[ -n $v ]] || { echo "deps: no $2 in $1/UPSTREAM" >&2; exit 1; }
+    echo "$v"
+}
+ff=$fatfs_dir/source/ff.h
+[[ -f $ff ]] || { echo "deps: no $ff" >&2; exit 1; }
 fatfs=$(sed -nE 's/.*FatFs - Generic FAT Filesystem module +(R[0-9.a-z]+).*/\1/p' "$ff" | head -1)
 [[ -n $fatfs ]] || { echo "deps: no FatFs release in $ff" >&2; exit 1; }
 # cmakeset <name>: set(<name> <value>) in the SDK's pico_sdk_version.cmake.
@@ -83,7 +93,9 @@ sdk_c=$(commit "$sdk")
 lwip_c=$(commit "$sdk/lib/lwip")
 wolfssl_c=$(commit "$wolfssl")
 wolfssh_c=$(commit "$wolfssh")
-sdcard_c=$(commit "$sdcard")
+sdcard_v=$(upstream "$sdcard" tag)
+sdcard_c=$(upstream "$sdcard" commit)
+fatfs_c=$(upstream "$fatfs_dir" commit)
 lua_c=$(commit "$lua")
 zlib_c=$(commit "$zlib")
 
@@ -93,7 +105,7 @@ echo "| Pico SDK | $sdk_major.$sdk_minor.$sdk_rev | $sdk_c |"
 echo "| lwIP (the Pico SDK's) | $lwip_major.$lwip_minor.$lwip_rev | $lwip_c |"
 echo "| wolfSSL | $wolfssl_v | $wolfssl_c |"
 echo "| wolfSSH | $wolfssh_v | $wolfssh_c |"
-echo "| SD card library (carlk3) | | $sdcard_c |"
-echo "| FatFs (in the SD card library) | $fatfs | |"
+echo "| SD card library (carlk3; lib/sdcard, with SOS's changes) | $sdcard_v | $sdcard_c |"
+echo "| FatFs (the SD card library's; lib/fatfs, with SOS's changes) | $fatfs | $fatfs_c |"
 echo "| Lua | $lua_major.$lua_minor.$lua_rev | $lua_c |"
 echo "| zlib | $zlib_v | $zlib_c |"

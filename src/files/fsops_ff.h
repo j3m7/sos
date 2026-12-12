@@ -7,7 +7,7 @@
 // file's set was cleared in place and its clusters freed with no command naming it; the next
 // such removal names its call and caller, or is refused before it writes.
 //
-// src/files/patches/fatfs-fsops.patch calls these from ff.c (#if SOS_HAVE_FSOPS):
+// lib/fatfs/source/ff.c calls these (#if SOS_HAVE_FSOPS; lib/fatfs/SOS-CHANGES.md):
 //
 //   R3  f_unlink(), f_rename(), after the lookup of the object: fsops_ff_intend() keeps the
 //       entry set as read from the card (fs->dirbuf), its place and the path(s);

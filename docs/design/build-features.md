@@ -447,7 +447,7 @@ Libraries and settings follow their features:
 | SSH | wolfSSH, `sos-ssh`, SFTP (`sftp_wolf.c`) |
 | LUA | Lua's sources, `pico_multicore` |
 | ARCHIVE | zlib |
-| FILES | FatFs and the SD driver, `USE_DBG_PRINTF` on `sd_card_spi.c` with its check of the counted function names (`sd-bus`), `config/fatfs/ffconf.h` |
+| FILES | FatFs and the SD driver, `USE_DBG_PRINTF` on `sd_card_spi.c` with its check of the counted function names (`sd-bus`), `lib/fatfs/source/ffconf.h` |
 | always | wolfCrypt, `pico_hash_binary`, the signing step, the flash layout |
 
 Planned (#265 phase 8): `pico_sha256` for the RP2350's SHA-256 accelerator, with a wolfCrypt
@@ -619,7 +619,7 @@ Each phase leaves the default image the same and is useful on its own.
 
 | Work | Touches | Effect on this plan |
 |---|---|---|
-| #273 gzip, #274 tar tf/xf, #277 tar cf/czf (open) | `files/`, zlib, `config/fatfs/ffconf.h`, command tables | they fill in ARCHIVE; may add tables to `command_tables` |
+| #273 gzip, #274 tar tf/xf, #277 tar cf/czf (open) | `files/`, zlib, `lib/fatfs/source/ffconf.h`, command tables | they fill in ARCHIVE; may add tables to `command_tables` |
 | #278 pager search (open) | `edit/pager.c`, `screen.h` | none: no new links |
 | #265 phase 8 (planned) | `pico_sha256`; Lua `sos.hashfile`, redirects in `sos.http`, gunzip/untar from Lua | more LUA + FILES and LUA + ARCHIVE glue (§3) |
 | #275 RTC CAP_SEL (planned, waits for the user) | `time/rtc.c`, `timesync.c` | none: time is not optional |

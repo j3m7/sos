@@ -1,6 +1,6 @@
 # The SD library and FatFs as copies in the tree: design note
 
-Status (2026-12-11): proposed; nothing is built and there is no issue yet. The user made the
+Status (2026-12-11): phase 1 is built (#1187); phases 2 and 3 are not. The user made the
 decisions in §8 on 2026-12-11. Everything said about the library below is from
 `lib/sdcard` at v3.6.2 (`6c644cf`) and the `plus2w-release` build of 2026-12-11.
 
@@ -146,6 +146,14 @@ lib/fatfs/
   checks it once: the object code of the one `ff.c` with both hooks off equals today's plain
   copy's, `ffx_dir_seek()` apart. `test_dirtable_diff` compares the tables against that plain
   build, so it has to stay FatFs as it was before them.
+  *Done in phase 1:* the host tests define `SOS_HAVE_DIRTABLE=1` for every target, so
+  `fatfs_host_plain` undefines both options (`-U`, after the `-D` on the command line). The
+  object code then equals today's plain copy's in every function at `-O0` and `-O2` (built
+  without the sanitizers, whose data carries line numbers), apart from `ffx_dir_seek()` and three
+  hooks the `#if`s leave as empty statements: `if (cond) ;` in `dir_remove()` (hook 5) and
+  `f_unlink()` (hook 6, trace R3), whose conditions read only locals. GCC lays those two
+  functions out differently; adding the same three statements to the old copy makes the code
+  identical.
 - **The configuration:** FatFs's own `ffconf.h` goes into `lib/fatfs/source/`, beside the
   `ff.h` that includes it, with `FF_USE_CHMOD 1` (for `f_utime()`) made in place as a listed
   change. `config/fatfs/` and its `#include_next` wrapper go. The file is FatFs's text under
@@ -217,6 +225,12 @@ say about C sources. Those that check code read only `src/`.
    The PR's description and `docs/development.md` say so.
    *Order with ext4:* both this and ext4's phase 2 rewrite the FatFs paths in
    `tests/CMakeLists.txt`, so this phase lands before ext4's phase 2 starts moving callers.
+   *Result (#1187):* in both images every function, every constant and `.rodata` are the same
+   as before, with both builds stamped alike (`-dirty`). What differs is where the linker put
+   its long-branch veneers, in flash and in RAM: the same stubs to the same targets, in another
+   order, because the link's inputs changed (moved sources; `ff_stdio.c` and `file_stream.c` no
+   longer compiled). The calls into them, and the signature over the image, differ with them.
+   No board run. The host suite passes (294 tests).
 2. **Upstream fixes SOS wants, each its own PR and `SOS-CHANGES.md` entry.** First `3702c66`
    (C23 prototypes), so the library no longer pins SOS to C11. That supersedes the 2026-12-13
    check for a release (§8, decision 3). Upstream's commit touches two files,

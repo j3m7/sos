@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The few ff.c internals SOS's FatFs glue uses, exported by src/files/patches/
-// fatfs-dir-table.patch as thin wrappers around its static functions (built when
+// The few ff.c internals SOS's FatFs glue uses, exported by SOS's changes to
+// lib/fatfs/source/ff.c (lib/fatfs/SOS-CHANGES.md) as thin wrappers around its static functions (built when
 // SOS_HAVE_DIRTABLE or SOS_HAVE_FSOPS is set): files/dirtable_ff.c and files/fsops_ff.c.
 
 #ifndef SOS_FFX_H

@@ -2264,7 +2264,7 @@ and `net` show it live, and `connected()` already logs it at each join. The join
 #### `sd-bus`: the card's SPI errors and clock
 
 **What the driver does with errors.** The SD card library (no-OS-FatFS-SD-SDIO-SPI-RPi-Pico
-3.6.2, the submodule `lib/sdcard`) checks CRCs both ways (`SD_CRC_ENABLED`, on by default):
+3.6.2, copied into `lib/sdcard`) checks CRCs both ways (`SD_CRC_ENABLED`, on by default):
 - **Reads:** a data block's CRC16 is checked (`chk_crc16()`), and the R1 response's CRC error
   bit (`sd_cmd()`, `CRC error CMD:%d`). `sd_read_blocks()` retries a failed read up to
   `sd_timeouts.sd_command_retries` times (3), and only the last failure is returned.

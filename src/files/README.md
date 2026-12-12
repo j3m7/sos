@@ -1,10 +1,11 @@
 # files: SD card and file commands
 
-The SD card library ([no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico),
-`lib/sdcard`) provides the SPI driver and FatFs (exFAT; SOS mounts no other format, long file names). SOS builds
-only the part of it the SPI slot needs: the top-level `CMakeLists.txt` lists the sources, leaving
-out the SDIO driver and the library's crash handler, and `sd_stubs.c` has the two names the rest
-still refers to.
+The SD card library ([no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico))
+provides the SPI driver (`lib/sdcard`) and FatFs (`lib/fatfs`; exFAT, SOS mounts no other format,
+long file names), both copied into the repository with SOS's changes listed in each copy's
+`SOS-CHANGES.md` (docs/design/sd-vendor.md). Only the part the SPI slot needs is copied: the
+top-level `CMakeLists.txt` lists the sources, the SDIO driver and the library's crash handler are
+left out, and `sd_stubs.c` has the two names the rest still refers to.
 
 ## `sdcard.c`: the card
 
@@ -366,7 +367,7 @@ includes, no SOS warnings).
   `path_resolve()`, every create goes through `files_write_allowed()`, and the archive itself
   is never a target. Case clashes: the paths this run created are kept as sorted 64-bit hashes;
   when a path exists, the name FatFs has stored for it (a stat per component) is looked up
-  there. Dates via `f_utime()` (FatFs built with `FF_USE_CHMOD 1`: `config/fatfs/ffconf.h`).
+  there. Dates via `f_utime()` (FatFs built with `FF_USE_CHMOD 1`: `lib/fatfs/source/ffconf.h`).
   `tests/test_tar.c` runs it over a card in memory whose names compare ignoring case.
 - **`tar t`/`tar x` from a pipe** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 3;
   #347): the mode word without `f`, or `f -`, after a `|` (`from_pipe`; refused with `tar: no
