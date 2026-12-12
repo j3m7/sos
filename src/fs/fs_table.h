@@ -15,8 +15,10 @@
 //   - A remove or rename over a file is refused while fs_table_busy() says so.
 //
 // The table knows files only by the key the backend gives (fs_key_t) and handles only by the
-// ticket it gave each at open (fs_ticket_t). It holds no pointer to a handle, so a handle can
-// live anywhere and be dropped on a stale card without the table hearing of it.
+// ticket it gave each at open (fs_ticket_t). Both types are in fs_types.h, so that fs.h's
+// handles hold them without fs.h including this header (§4.6 rule 1: nothing outside the
+// layer reads the table). It holds no pointer to a handle, so a handle can live anywhere and be
+// dropped on a stale card without the table hearing of it.
 //
 // One table, core 0 only for now and without a lock of its own: the layer's entry lock covers it
 // once core 1 calls the layer (§4.6). The layer, not the table, decides when a yield applies
@@ -28,16 +30,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "fs/fs_types.h"
+
 // 16 entries, as FatFs's lock gives today (FF_FS_LOCK). Distinct files open at once, not
 // handles: readers of one file share an entry.
 #define FS_TABLE_ENTRIES 16
-
-// A file's identity, from the backend: over FatFs where the file's entry is (its directory's
-// first cluster and the entry's offset, as FatFs's lock keys its slots), over ext4 the inode
-// number and generation. The table only compares keys; it never reads meaning into them.
-typedef struct {
-    uint32_t hi, lo;
-} fs_key_t;
 
 // What an open says. The layer's error enum (fs.h, the next pull request) maps FS_TABLE_BUSY to
 // FS_BUSY and FS_TABLE_FULL to FS_NFILE; until then the table has codes of its own, so that it
@@ -48,18 +45,6 @@ typedef enum {
     FS_TABLE_FULL,                      // every entry holds another file (or this file has
                                         //   UINT16_MAX readers, which no caller reaches)
 } fs_table_result_t;
-
-// What a handle keeps of its open, for fs_table_close() and the questions below. The caller's
-// memory, as the handle is; the fields are the table's. A ticket all zeros (a handle never
-// opened, or one closed) is not held, so closing it or asking about it is harmless.
-typedef struct {
-    uint32_t epoch;                     // the table's reset count at open: a reset outdates it
-    uint32_t aside;                     // the entry's aside generation at open
-    uint32_t revoke;                    // the entry's revoke generation at open
-    uint8_t slot;                       // the entry
-    bool write;                         // the file's writer, else one of its readers
-    bool held;                          // opened and not yet closed
-} fs_ticket_t;
 
 // Open `key` to read or to write. FS_TABLE_OK fills *t; anything else leaves it not held.
 fs_table_result_t fs_table_open(fs_key_t key, bool write, fs_ticket_t *t);

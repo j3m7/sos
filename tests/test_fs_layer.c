@@ -1,0 +1,1258 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/fs/fs.c, the file layer (docs/design/ext4.md §4), over the in-memory backend: every call,
+// the open flags, the write check, the open-file table through the layer, readers giving way to
+// the log, stale handles after a card change, owners, and fs_gets()'s line rules.
+//
+// Written against fs.h: the backend and the few things a test does to it from outside (put a
+// file in, read one back, change the card, set the clock, the size or a failure) are the hooks
+// below, so a second target can run this file over another backend by defining
+// FS_LAYER_TEST_HOOKS as a header with the same functions (the FatFs backend's, #1195).
+//
+// Built twice: test_fs_layer with the memory backend as it is (own_lock false: the layer's table
+// refuses conflicts), and test_fs_layer_own_lock with FS_LAYER_TEST_OWN_LOCK, where the memory
+// backend refuses them itself, as FatFs's lock does, and the layer trusts it (fs_backend.h).
+// hook_own_lock() says which, for the few answers that differ.
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "fs/fs.h"
+
+#include "test.h"
+
+// --- the backend's hooks --------------------------------------------------------------------
+
+#ifdef FS_LAYER_TEST_HOOKS
+#include FS_LAYER_TEST_HOOKS
+#else
+#include "fs/fs_mem.h"
+
+#ifndef FS_LAYER_TEST_OWN_LOCK
+#define FS_LAYER_TEST_OWN_LOCK 0
+#endif
+
+#define HOOK_CAPACITY FS_MEM_CAPACITY
+
+static void setup(void) {
+    fs_mem_reset();
+    fs_init(fs_mem_own_lock(FS_LAYER_TEST_OWN_LOCK));
+}
+
+static bool hook_own_lock(void) {
+    return FS_LAYER_TEST_OWN_LOCK;
+}
+
+static fs_err_t hook_put(const char *path, const void *data, size_t n) {
+    return fs_mem_put(path, data, n);
+}
+
+static fs_err_t hook_get(const char *path, void *buf, size_t cap, size_t *n) {
+    return fs_mem_get(path, buf, cap, n);
+}
+
+static void hook_card_change(bool keep_files) {
+    fs_mem_card_change(keep_files);
+}
+
+static void hook_set_time(int64_t t) {
+    fs_mem_set_time(t);
+}
+
+static void hook_set_capacity(uint64_t bytes) {
+    fs_mem_set_capacity(bytes);
+}
+
+// The nth backend read, open, ... from now (1: the next) fails with err.
+typedef fs_mem_op_t hook_op_t;
+#define HOOK_OPEN    FS_MEM_OPEN
+#define HOOK_READ    FS_MEM_READ
+#define HOOK_STAT    FS_MEM_STAT
+#define HOOK_KEY_OF  FS_MEM_KEY_OF
+#define HOOK_MKDIR   FS_MEM_MKDIR
+#define HOOK_CLOSE   FS_MEM_CLOSE
+static void hook_fail(hook_op_t op, unsigned nth, fs_err_t err) {
+    fs_mem_fail(op, nth, err);
+}
+
+static unsigned hook_calls(hook_op_t op) {
+    return fs_mem_calls(op);
+}
+#endif
+
+// --- helpers --------------------------------------------------------------------------------
+
+// Files open at once: the open-file table's entries, and FatFs's lock's (FF_FS_LOCK).
+#define TABLE_FILES 16
+
+static void put(const char *path, const char *s) {
+    CHECK_EQ(hook_put(path, s, strlen(s)), FS_OK);
+}
+
+// The file's contents as a string ("" when missing or empty).
+static const char *got(const char *path) {
+    static char buf[256];
+    size_t n = 0;
+    if (hook_get(path, buf, sizeof buf - 1, &n) != FS_OK)
+        n = 0;
+    buf[n < sizeof buf - 1 ? n : sizeof buf - 1] = 0;
+    return buf;
+}
+
+static bool exists(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_USER, path, &st) == FS_OK;
+}
+
+static fs_err_t write_file(const fs_cred_t *who, const char *path, const char *s) {
+    fs_file_t f;
+    fs_err_t err = fs_open(&f, who, path, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+    if (err != FS_OK)
+        return err;
+    size_t n;
+    err = fs_write(&f, s, strlen(s), &n);
+    fs_err_t closed = fs_close(&f);
+    return err != FS_OK ? err : closed;
+}
+
+static const char *read_rest(fs_file_t *f) {
+    static char buf[256];
+    size_t n = 0;
+    if (fs_read(f, buf, sizeof buf - 1, &n) != FS_OK)
+        n = 0;
+    buf[n] = 0;
+    return buf;
+}
+
+// --- files ----------------------------------------------------------------------------------
+
+TEST(open_write_read) {
+    setup();
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a.txt", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    size_t n = 0;
+    CHECK_EQ(fs_write(&f, "hello", 5, &n), FS_OK);
+    CHECK_EQ(n, 5);
+    CHECK_EQ(fs_tell(&f), 5);
+    CHECK_EQ(fs_size(&f), 5);
+    CHECK_EQ(fs_sync(&f), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(!strcmp(got("/a.txt"), "hello"));
+
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a.txt", FS_O_READ), FS_OK);
+    char buf[8];
+    CHECK_EQ(fs_read(&f, buf, 3, &n), FS_OK);
+    CHECK_EQ(n, 3);
+    CHECK_MEM(buf, "hel", 3);
+    CHECK_EQ(fs_seek(&f, 1), FS_OK);
+    CHECK_EQ(fs_tell(&f), 1);
+    CHECK_EQ(fs_read(&f, buf, sizeof buf, &n), FS_OK);
+    CHECK_EQ(n, 4);
+    CHECK_MEM(buf, "ello", 4);
+    CHECK_EQ(fs_read(&f, buf, sizeof buf, &n), FS_OK);      // the end: nothing more
+    CHECK_EQ(n, 0);
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+TEST(open_flags_invalid) {
+    setup();
+    put("/f", "x");
+    static const unsigned bad[] = {
+        0, FS_O_CREATE, FS_O_APPEND,
+        FS_O_WRITE | FS_O_EXCL, FS_O_WRITE | FS_O_TRUNC,
+        FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_TRUNC,
+        FS_O_READ | 0x40,
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        fs_file_t f;
+        CHECK_EQ(fs_open(&f, &FS_USER, "/f", bad[i]), FS_INVAL);
+        size_t n;
+        CHECK_EQ(fs_read(&f, &n, 1, &n), FS_STALE);         // a failed open leaves it closed
+    }
+    CHECK(!strcmp(got("/f"), "x"));
+}
+
+TEST(open_flags) {
+    setup();
+    put("/f", "abc");
+    fs_file_t f;
+    size_t n;
+    // Without CREATE: no file made.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/new", FS_O_WRITE), FS_NOENT);
+    CHECK(!exists("/new"));
+    // CREATE alone keeps what is there.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ | FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_size(&f), 3);
+    CHECK_EQ(fs_tell(&f), 0);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    // EXCL: only if new.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL), FS_EXIST);
+    CHECK(!strcmp(got("/f"), "abc"));
+    CHECK_EQ(fs_open(&f, &FS_USER, "/g.part", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(exists("/g.part"));
+    // TRUNC empties.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_size(&f), 0);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(!strcmp(got("/f"), ""));
+    // APPEND: at the end once, when opened; a seek moves it as usual.
+    put("/f", "abc");
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_APPEND), FS_OK);
+    CHECK_EQ(fs_tell(&f), 3);
+    CHECK_EQ(fs_write(&f, "de", 2, &n), FS_OK);
+    CHECK_EQ(fs_seek(&f, 0), FS_OK);
+    CHECK_EQ(fs_write(&f, "X", 1, &n), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(!strcmp(got("/f"), "Xbcde"));
+    // APPEND to read only places the reader at the end.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ | FS_O_APPEND), FS_OK);
+    CHECK_EQ(fs_tell(&f), 5);
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+// A handle may do only what it was opened for.
+TEST(handle_modes) {
+    setup();
+    put("/f", "abc");
+    fs_file_t f;
+    char buf[4];
+    size_t n;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_read(&f, buf, 1, &n), FS_ACCES);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_write(&f, "z", 1, &n), FS_ACCES);
+    CHECK_EQ(n, 0);
+    CHECK_EQ(fs_truncate(&f), FS_ACCES);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(!strcmp(got("/f"), "abc"));
+}
+
+TEST(open_errors) {
+    setup();
+    put("/d/f", "x");
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/nope", FS_O_READ), FS_NOENT);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/nodir/f", FS_O_READ), FS_NOPATH);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/nodir/f", FS_O_WRITE | FS_O_CREATE), FS_NOPATH);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/d/f/g", FS_O_READ), FS_NOPATH);  // a file on the way
+    CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_READ), FS_NOENT);       // FatFs: FR_NO_FILE
+    CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_WRITE | FS_O_CREATE), FS_ISDIR);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/", FS_O_READ), FS_INVAL);
+    CHECK_EQ(fs_open(&f, &FS_USER, "d/f", FS_O_READ), FS_INVAL);      // not absolute
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a*b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/...", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
+    char longname[300] = "/";
+    memset(longname + 1, 'n', 256);
+    CHECK_EQ(fs_open(&f, &FS_USER, longname, FS_O_WRITE | FS_O_CREATE), FS_NAMETOOLONG);
+    longname[256] = 0;                                              // 255 bytes: fits
+    CHECK_EQ(fs_open(&f, &FS_USER, longname, FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+// FatFs's limit: 255 UTF-16 units a name, a character above U+FFFF counting 2. A name whose
+// UTF-8 doesn't fit fs_stat_t's 256 bytes reads as "?", as FatFs gives it.
+static void name_of(char *path, const char *unit, int count, const char *tail) {
+    strcpy(path, "/");
+    for (int i = 0; i < count; i++)
+        strcat(path, unit);
+    strcat(path, tail);
+}
+
+TEST(name_length_in_units) {
+    setup();
+    // The console's cred: path_is_protected() refuses (for FS_USER) a path too long to check.
+    static char path[1100];
+    fs_stat_t st;
+    name_of(path, "\xC3\xA9", 255, "");                             // 255 units, 510 bytes
+    CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
+    CHECK(!strcmp(st.name, "?"));
+    name_of(path, "\xC3\xA9", 256, "");
+    CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_NAMETOOLONG);
+    name_of(path, "\xF0\x9F\x98\x80", 127, "a");                    // 127 * 2 + 1 = 255 units
+    CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_OK);
+    name_of(path, "\xF0\x9F\x98\x80", 128, "");                      // 256 units
+    CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_NAMETOOLONG);
+    name_of(path, "\xC3\xA9", 127, "");                             // 254 bytes: fits
+    CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
+    CHECK_EQ(strlen(st.name), 254);
+}
+
+// Names as exFAT keeps them: without case, trailing dots and spaces dropped.
+TEST(names) {
+    setup();
+    CHECK_EQ(write_file(&FS_USER, "/Notes.TXT", "n"), FS_OK);
+    CHECK(exists("/notes.txt"));
+    CHECK(exists("/NOTES.TXT. "));
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/NOTES.txt", &st), FS_OK);
+    CHECK(!strcmp(st.name, "Notes.TXT"));                           // as it was made
+    CHECK_EQ(fs_mkdir(&FS_USER, "/dir.."), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/DIR", &st), FS_OK);
+    CHECK(!strcmp(st.name, "dir"));
+    CHECK_EQ(write_file(&FS_USER, "/dir//./x", "x"), FS_OK);         // doubled '/', "."
+    CHECK(exists("/dir/x"));
+}
+
+TEST(seek_past_end) {
+    setup();
+    put("/f", "ab");
+    fs_file_t f;
+    // Open to write: the file grows, with zeros (SFTP writes at offsets this way).
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ | FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_seek(&f, 5), FS_OK);
+    CHECK_EQ(fs_size(&f), 5);
+    size_t n;
+    CHECK_EQ(fs_write(&f, "z", 1, &n), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    char buf[8];
+    CHECK_EQ(hook_get("/f", buf, sizeof buf, &n), FS_OK);
+    CHECK_EQ(n, 6);
+    CHECK_MEM(buf, "ab\0\0\0z", 6);
+    // Open to read: it stops at the end.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_seek(&f, 100), FS_OK);
+    CHECK_EQ(fs_tell(&f), 6);
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+TEST(truncate_at_position) {
+    setup();
+    put("/f", "abcdef");
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ | FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_seek(&f, 2), FS_OK);
+    CHECK_EQ(fs_truncate(&f), FS_OK);
+    CHECK_EQ(fs_size(&f), 2);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(!strcmp(got("/f"), "ab"));
+}
+
+TEST(card_full) {
+    setup();
+    hook_set_capacity(10);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    size_t n;
+    CHECK_EQ(fs_write(&f, "0123456", 7, &n), FS_OK);
+    CHECK_EQ(fs_write(&f, "789abc", 6, &n), FS_NOSPC);              // a short write
+    CHECK_EQ(n, 3);
+    CHECK_EQ(fs_seek(&f, 50), FS_NOSPC);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    uint64_t total, free_bytes;
+    CHECK_EQ(fs_space(&total, &free_bytes), FS_OK);
+    CHECK_EQ(total, 10);
+    CHECK_EQ(free_bytes, 0);
+}
+
+TEST(space) {
+    setup();
+    uint64_t total, free_bytes;
+    CHECK_EQ(fs_space(&total, &free_bytes), FS_OK);
+    CHECK_EQ(total, HOOK_CAPACITY);
+    CHECK_EQ(free_bytes, total);
+    CHECK_EQ(write_file(&FS_USER, "/f", "12345"), FS_OK);
+    CHECK_EQ(fs_space(&total, &free_bytes), FS_OK);
+    CHECK_EQ(free_bytes, total - 5);
+}
+
+// Over FatFs the identity is the first data cluster: an empty file has none (decision 23).
+TEST(file_id) {
+    setup();
+    fs_file_t f;
+    fs_id_t id;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_file_id(&f, &id), FS_OK);
+    CHECK_EQ(id.ino, 0);
+    size_t n;
+    CHECK_EQ(fs_write(&f, "x", 1, &n), FS_OK);
+    CHECK_EQ(fs_file_id(&f, &id), FS_OK);
+    CHECK(id.ino != 0);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.id.ino, id.ino);
+    CHECK_EQ(st.id.gen, id.gen);
+    put("/g", "y");
+    fs_stat_t sg;
+    CHECK_EQ(fs_stat(&FS_USER, "/g", &sg), FS_OK);
+    CHECK(sg.id.ino != st.id.ino);
+}
+
+// A written file gets the clock's time when it closes (or syncs); none before. FAT's dates go in
+// 2-second steps.
+TEST(times) {
+    setup();
+    fs_file_t f;
+    fs_stat_t st;
+    hook_set_time(1700000001);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    size_t n;
+    CHECK_EQ(fs_write(&f, "x", 1, &n), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.mtime, 0);
+    CHECK_EQ(fs_sync(&f), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1700000000);
+    hook_set_time(1700000100);
+    CHECK_EQ(fs_close(&f), FS_OK);                  // nothing written since the sync
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1700000000);
+
+    // Read, it keeps its time.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1700000000);
+
+    CHECK_EQ(fs_set_times(&FS_USER, "/f", 1600000000), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1600000000);
+    CHECK_EQ(fs_set_times(&FS_USER, "/f", 1000), FS_INVAL);         // before 1980 (§4.4)
+    CHECK_EQ(fs_set_times(&FS_USER, "/missing", 1600000000), FS_NOENT);
+}
+
+TEST(close_at) {
+    setup();
+    hook_set_time(1700000000);
+    fs_file_t f;
+    fs_stat_t st;
+    // Written or not, a handle opened to write closes with the time given.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_close_at(&f, 1500000000), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1500000000);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), FS_OK);
+    size_t n;
+    CHECK_EQ(fs_write(&f, "x", 1, &n), FS_OK);
+    CHECK_EQ(fs_close_at(&f, 1400000000), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1400000000);
+    // Opened to read: the time is not given (it passed no write check).
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_close_at(&f, 1300000000), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1400000000);
+    CHECK_EQ(fs_close_at(&f, 1300000000), FS_STALE);                // closed already
+}
+
+// --- names and directories ------------------------------------------------------------------
+
+TEST(stat_kinds) {
+    setup();
+    put("/d/f", "abc");
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/d/f", &st), FS_OK);
+    CHECK_EQ(st.kind, FS_KIND_FILE);
+    CHECK_EQ(st.size, 3);
+    CHECK_EQ(st.mode, 0644);
+    CHECK_EQ(st.uid, 0);
+    CHECK_EQ(st.gid, 0);
+    CHECK(!strcmp(st.name, "f"));
+    CHECK_EQ(fs_stat(&FS_USER, "/d", &st), FS_OK);
+    CHECK_EQ(st.kind, FS_KIND_DIR);
+    CHECK_EQ(st.mode, 0755);
+    CHECK(st.size > 0);
+    CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
+    CHECK_EQ(st.kind, FS_KIND_DIR);
+    CHECK_EQ(st.name[0], 0);
+    CHECK_EQ(fs_stat(&FS_USER, "/d/g", &st), FS_NOENT);
+    CHECK_EQ(fs_stat(&FS_USER, "/e/g", &st), FS_NOPATH);
+    CHECK_EQ(fs_stat(&FS_USER, "/d/f/g", &st), FS_NOPATH);
+}
+
+TEST(mkdir_and_list) {
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_EXIST);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/D"), FS_EXIST);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/x/y"), FS_NOPATH);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/"), FS_EXIST);
+    put("/d/a", "1");
+    put("/d/b", "22");
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d/c"), FS_OK);
+
+    fs_dir_t d;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+    fs_stat_t st, dst;
+    CHECK_EQ(fs_stat(&FS_USER, "/d", &dst), FS_OK);
+    CHECK_EQ(fs_dir_size(&d), dst.size);
+    int files = 0, dirs = 0;
+    uint64_t sizes = 0;
+    for (;;) {
+        CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+        if (!st.name[0])
+            break;
+        files += st.kind == FS_KIND_FILE;
+        dirs += st.kind == FS_KIND_DIR;
+        if (st.kind == FS_KIND_FILE)
+            sizes += st.size;
+    }
+    CHECK_EQ(files, 2);
+    CHECK_EQ(dirs, 1);
+    CHECK_EQ(sizes, 3);
+    CHECK_EQ(fs_readdir(&d, &st), FS_OK);                           // still the end
+    CHECK_EQ(st.name[0], 0);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    CHECK_EQ(fs_closedir(&d), FS_STALE);
+
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_OK);
+    CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+    CHECK(!strcmp(st.name, "d"));
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d/a"), FS_NOPATH);          // f_opendir() of a file
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/nope"), FS_NOPATH);
+}
+
+// Lua's listing pages (#1036): a place to come back to.
+TEST(dir_tell_seek) {
+    setup();
+    put("/d/a", "");
+    put("/d/b", "");
+    put("/d/c", "");
+    fs_dir_t d;
+    fs_stat_t st;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_dir_tell(&d), 0);
+    CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+    uint64_t second = fs_dir_tell(&d);
+    CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+    char name[256];
+    strcpy(name, st.name);
+    CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+    CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+    CHECK_EQ(st.name[0], 0);
+    CHECK_EQ(fs_dir_seek(&d, second), FS_OK);
+    CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+    CHECK(!strcmp(st.name, name));
+    CHECK_EQ(fs_dir_seek(&d, 0), FS_OK);
+    int n = 0;
+    for (; fs_readdir(&d, &st) == FS_OK && st.name[0]; n++) {
+    }
+    CHECK_EQ(n, 3);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+}
+
+TEST(remove_names) {
+    setup();
+    put("/d/f", "x");
+    CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/d"), FS_NOTEMPTY);
+    CHECK_EQ(fs_remove(&FS_USER, "/d/f"), FS_OK);
+    CHECK(!exists("/d/f"));
+    CHECK_EQ(fs_remove(&FS_USER, "/d/f"), FS_NOENT);
+    CHECK_EQ(fs_remove(&FS_USER, "/x/f"), FS_NOPATH);
+    CHECK_EQ(fs_remove(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/"), FS_INVAL);
+    // A directory open for listing is FatFs's to keep (its lock): FS_BUSY.
+    fs_dir_t d;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/e"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/e"), FS_BUSY);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/e"), FS_OK);
+}
+
+TEST(rename_names) {
+    setup();
+    put("/a", "1");
+    put("/b", "2");
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_rename(&FS_USER, "/a", "/b", 0), FS_EXIST);
+    CHECK_EQ(fs_rename(&FS_USER, "/a", "/d/a2", 0), FS_OK);
+    CHECK(!exists("/a"));
+    CHECK(!strcmp(got("/d/a2"), "1"));
+    CHECK_EQ(fs_rename(&FS_USER, "/d/a2", "/d/A2", 0), FS_OK);       // a change of case
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/d/a2", &st), FS_OK);
+    CHECK(!strcmp(st.name, "A2"));
+    CHECK_EQ(fs_rename(&FS_USER, "/nope", "/c", 0), FS_NOENT);
+    CHECK_EQ(fs_rename(&FS_USER, "/b", "/x/b", 0), FS_NOPATH);
+    CHECK_EQ(fs_rename(&FS_USER, "/b", "/c", 1), FS_INVAL);          // reserved for phase 3
+    CHECK(exists("/b"));
+    CHECK_EQ(fs_rename(&FS_USER, "/d", "/e", 0), FS_OK);             // a directory, with its files
+    CHECK(exists("/e/A2"));
+}
+
+TEST(mode_and_owner) {
+    setup();
+    put("/f", "x");
+    CHECK_EQ(fs_set_mode(&FS_USER, "/f", 0600), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_USER, "/f", 5, 6), FS_OK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);                   // over FatFs: fixed
+    CHECK_EQ(st.mode, 0644);
+    CHECK_EQ(st.uid, 0);
+    CHECK_EQ(fs_set_mode(&FS_USER, "/g", 0600), FS_NOENT);
+    CHECK_EQ(fs_set_owner(&FS_USER, "/g", 5, 6), FS_NOENT);
+}
+
+// --- the write check ------------------------------------------------------------------------
+
+// Each of the seven calls that change a path, on a protected path: FS_USER is refused before
+// anything happens, FS_CONSOLE and FS_SYSTEM pass. One call per cred and path, from scratch.
+static fs_err_t change(int call, const fs_cred_t *who, const char *path) {
+    char other[96];
+    snprintf(other, sizeof other, "%s.2", path);
+    fs_file_t f;
+    switch (call) {
+    case 0: {
+        fs_err_t err = fs_open(&f, who, path, FS_O_WRITE | FS_O_CREATE);
+        if (err == FS_OK)
+            fs_close(&f);
+        return err;
+    }
+    case 1: return fs_remove(who, path);
+    case 2: return fs_rename(who, path, other, 0);
+    case 3: return fs_mkdir(who, other);
+    case 4: return fs_set_times(who, path, 1600000000);
+    case 5: return fs_set_mode(who, path, 0600);
+    default: return fs_set_owner(who, path, 1, 1);
+    }
+}
+
+TEST(write_check_each_call) {
+    static const char *const protected[] = { "/sys/x", "/var/conf/x", "/SYS/x", "/var" };
+    static const char *const open_paths[] = { "/home/x", "/var/mail/x", "/sysx" };
+    const fs_cred_t *creds[] = { &FS_USER, &FS_CONSOLE, &FS_SYSTEM };
+    for (int call = 0; call < 7; call++) {
+        bool make = call == 3;
+        for (size_t p = 0; p < sizeof protected / sizeof protected[0]; p++) {
+            const char *path = protected[p];
+            bool is_var = !strcmp(path, "/var");
+            for (int c = 0; c < 3; c++) {
+                setup();
+                // The mkdir makes `path` itself, in its parent; the rest change it.
+                if (make && !is_var) {
+                    put(path, "keep");
+                    CHECK_EQ(fs_remove(&FS_SYSTEM, path), FS_OK);
+                } else if (make) {
+                    // the root is there already
+                } else if (is_var)
+                    CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+                else
+                    put(path, "keep");
+                fs_err_t err = make ? fs_mkdir(creds[c], path) : change(call, creds[c], path);
+                if (c == 0) {
+                    CHECK_EQ(err, FS_ACCES);
+                    CHECK_EQ(exists(path), !make);                  // nothing changed
+                    if (!make && !is_var)
+                        CHECK(!strcmp(got(path), "keep"));
+                } else if (is_var && call == 0) {
+                    CHECK_EQ(err, FS_ISDIR);                        // allowed; not a file
+                } else {
+                    CHECK_EQ(err, FS_OK);
+                }
+            }
+        }
+        for (size_t p = 0; p < sizeof open_paths / sizeof open_paths[0]; p++) {
+            setup();
+            put(open_paths[p], "keep");
+            CHECK_EQ(change(call, &FS_USER, open_paths[p]), FS_OK);
+        }
+    }
+}
+
+TEST(write_check_open_flags) {
+    setup();
+    put("/sys/f", "keep");
+    static const unsigned writes[] = {
+        FS_O_WRITE, FS_O_READ | FS_O_CREATE, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC,
+        FS_O_READ | FS_O_APPEND, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL,
+    };
+    fs_file_t f;
+    for (size_t i = 0; i < sizeof writes / sizeof writes[0]; i++)
+        CHECK_EQ(fs_open(&f, &FS_USER, "/sys/f", writes[i]), FS_ACCES);
+    CHECK(!strcmp(got("/sys/f"), "keep"));
+    CHECK_EQ(fs_open(&f, &FS_USER, "/sys/new", FS_O_WRITE | FS_O_CREATE), FS_ACCES);
+    CHECK(!exists("/sys/new"));
+    // Reading is anyone's.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/sys/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    // The refusal comes before the backend is asked anything.
+    unsigned opens = hook_calls(HOOK_OPEN);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/sys/f", FS_O_WRITE), FS_ACCES);
+    CHECK_EQ(hook_calls(HOOK_OPEN), opens);
+    // Renaming into a protected path is a change of it too.
+    put("/home/f", "x");
+    CHECK_EQ(fs_rename(&FS_USER, "/home/f", "/sys/f2", 0), FS_ACCES);
+    CHECK(exists("/home/f"));
+    CHECK_EQ(fs_rename(&FS_CONSOLE, "/home/f", "/sys/f2", 0), FS_OK);
+}
+
+// --- the open-file table --------------------------------------------------------------------
+
+TEST(table_conflicts) {
+    setup();
+    put("/f", "abc");
+    fs_file_t r1, r2, w;
+    CHECK_EQ(fs_open(&r1, &FS_USER, "/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&r2, &FS_USER, "/F", FS_O_READ), FS_OK);       // readers share
+    CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_BUSY);
+    CHECK_EQ(fs_open(&w, &FS_USER, "/f.", FS_O_READ | FS_O_WRITE), FS_BUSY);
+    CHECK_EQ(fs_close(&r1), FS_OK);
+    CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_BUSY);
+    CHECK_EQ(fs_close(&r2), FS_OK);
+    CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_open(&r1, &FS_USER, "/f", FS_O_READ), FS_BUSY);     // a writer excludes all
+    CHECK_EQ(fs_open(&r2, &FS_USER, "/f", FS_O_WRITE), FS_BUSY);
+    CHECK_EQ(fs_close(&w), FS_OK);
+    CHECK_EQ(fs_open(&r1, &FS_USER, "/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_close(&r1), FS_OK);
+}
+
+// A refused open changes nothing: no truncation, no creation.
+TEST(table_refusal_changes_nothing) {
+    setup();
+    put("/f", "abc");
+    fs_file_t r, w;
+    CHECK_EQ(fs_open(&r, &FS_USER, "/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_BUSY);
+    CHECK(!strcmp(got("/f"), "abc"));
+    CHECK(!strcmp(read_rest(&r), "abc"));
+    CHECK_EQ(fs_close(&r), FS_OK);
+}
+
+TEST(table_remove_rename_busy) {
+    setup();
+    put("/f", "abc");
+    put("/g", "def");
+    fs_file_t r;
+    CHECK_EQ(fs_open(&r, &FS_USER, "/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_BUSY);
+    CHECK_EQ(fs_remove(&FS_USER, "/F"), FS_BUSY);
+    CHECK_EQ(fs_rename(&FS_USER, "/f", "/h", 0), FS_BUSY);
+    // An open destination: the layer's busy check, or with a backend's own lock, its answer
+    // for any existing destination (FatFs's lock looks at the source only).
+    CHECK_EQ(fs_rename(&FS_USER, "/g", "/f", 0), hook_own_lock() ? FS_EXIST : FS_BUSY);
+    CHECK_EQ(fs_rename(&FS_USER, "/g", "/h", 0), FS_OK);             // others go on
+    CHECK_EQ(fs_remove(&FS_USER, "/h"), FS_OK);
+    CHECK(exists("/f"));
+    CHECK_EQ(fs_close(&r), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);
+}
+
+// 16 files at once (the table), 32 handles at once (the records).
+TEST(table_full) {
+    setup();
+    static fs_file_t f[FS_HANDLES + 1];
+    char path[32];
+    for (int i = 0; i < TABLE_FILES; i++) {
+        snprintf(path, sizeof path, "/f%d", i);
+        CHECK_EQ(fs_open(&f[i], &FS_USER, path, FS_O_WRITE | FS_O_CREATE), FS_OK);
+    }
+    CHECK_EQ(fs_open(&f[16], &FS_USER, "/new", FS_O_WRITE | FS_O_CREATE), FS_NFILE);
+    CHECK(!exists("/new"));                                        // refused before made
+    put("/old", "x");
+    CHECK_EQ(fs_open(&f[16], &FS_USER, "/old", FS_O_READ), FS_NFILE);
+    CHECK_EQ(fs_close(&f[0]), FS_OK);
+    CHECK_EQ(fs_open(&f[0], &FS_USER, "/old", FS_O_READ), FS_OK);
+    // Readers of one file share its entry, but each takes a record.
+    for (int i = TABLE_FILES; i < FS_HANDLES; i++)
+        CHECK_EQ(fs_open(&f[i], &FS_USER, "/old", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&f[FS_HANDLES], &FS_USER, "/old", FS_O_READ), FS_NFILE);
+    fs_dir_t d;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_NFILE);              // directories too
+    CHECK_EQ(fs_close(&f[5]), FS_OK);
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_OK);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    for (int i = 0; i < FS_HANDLES; i++)
+        fs_close(&f[i]);
+}
+
+// With nothing open, the layer asks no key before an open, a remove or a rename.
+TEST(table_empty_skips_lookup) {
+    setup();
+    put("/f", "x");
+    unsigned keys = hook_calls(HOOK_KEY_OF);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_rename(&FS_USER, "/f", "/g", 0), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/g"), FS_OK);
+    CHECK_EQ(hook_calls(HOOK_KEY_OF), keys);
+    // With a file open, they do, unless the backend has a lock of its own; a lookup that fails
+    // stops the call.
+    put("/f", "x");
+    put("/g", "y");
+    fs_file_t w;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
+    hook_fail(HOOK_KEY_OF, 1, FS_IO);
+    CHECK_EQ(fs_remove(&FS_USER, "/g"), hook_own_lock() ? FS_OK : FS_IO);
+    CHECK_EQ(exists("/g"), !hook_own_lock());
+    hook_fail(HOOK_KEY_OF, 1, FS_IO);
+    fs_err_t err = fs_open(&w, &FS_USER, "/h", FS_O_WRITE | FS_O_CREATE);
+    CHECK_EQ(err, hook_own_lock() ? FS_OK : FS_IO);
+    if (hook_own_lock()) {
+        CHECK_EQ(hook_calls(HOOK_KEY_OF), keys);
+        CHECK_EQ(fs_close(&w), FS_OK);
+    } else {
+        CHECK(hook_calls(HOOK_KEY_OF) > keys);
+    }
+    hook_fail(HOOK_KEY_OF, 0, FS_OK);
+    // A path in /sys/log is looked up either way, for its readers.
+    put("/sys/log/x", "z");
+    keys = hook_calls(HOOK_KEY_OF);
+    hook_fail(HOOK_KEY_OF, 1, FS_IO);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/log/x"), FS_IO);
+    CHECK(exists("/sys/log/x"));
+    CHECK_EQ(hook_calls(HOOK_KEY_OF), keys + 1);
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+// --- readers give way to the log ------------------------------------------------------------
+
+#define LOG "/sys/log/sos.log"
+
+// An append lets the readers read on; they no longer hold the writer off.
+TEST(log_append_reads_on) {
+    setup();
+    put(LOG, "one\n");
+    fs_file_t r, w;
+    CHECK_EQ(fs_open(&r, &FS_USER, LOG, FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&w, &FS_SYSTEM, LOG, FS_O_WRITE | FS_O_APPEND), FS_OK);
+    size_t n;
+    CHECK_EQ(fs_write(&w, "two\n", 4, &n), FS_OK);
+    CHECK(!strcmp(read_rest(&r), "one\ntwo\n"));
+    CHECK_EQ(fs_seek(&r, 0), FS_OK);
+    CHECK_EQ(fs_close(&w), FS_OK);
+    CHECK_EQ(fs_close(&r), FS_OK);
+}
+
+static void check_revoked(fs_file_t *r) {
+    char buf[8];
+    size_t n = 1;
+    CHECK_EQ(fs_read(r, buf, sizeof buf, &n), FS_REVOKED);
+    CHECK_EQ(n, 0);
+    CHECK_EQ(fs_seek(r, 0), FS_REVOKED);
+    CHECK_EQ(fs_gets(r, buf, sizeof buf, &n), FS_REVOKED);
+    CHECK_EQ(fs_close(r), FS_OK);
+}
+
+TEST(log_rename_revokes) {
+    setup();
+    put(LOG, "old\n");
+    fs_file_t r;
+    CHECK_EQ(fs_open(&r, &FS_USER, LOG, FS_O_READ), FS_OK);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, LOG, LOG ".1", 0), FS_OK);
+    check_revoked(&r);
+}
+
+// Only the name that goes away: a rename refused because its destination, a log file, is there
+// (or open) revokes none of that file's readers.
+TEST(log_rename_onto_log_revokes_none) {
+    setup();
+    put(LOG, "old\n");
+    put("/sys/log/new", "new\n");
+    fs_file_t r;
+    CHECK_EQ(fs_open(&r, &FS_USER, LOG, FS_O_READ), FS_OK);
+    fs_err_t err = fs_rename(&FS_SYSTEM, "/sys/log/new", LOG, 0);
+    CHECK(err == FS_EXIST || err == FS_BUSY);
+    CHECK(!strcmp(read_rest(&r), "old\n"));
+    CHECK_EQ(fs_close(&r), FS_OK);
+}
+
+TEST(log_remove_revokes) {
+    setup();
+    put(LOG, "old\n");
+    fs_file_t r;
+    CHECK_EQ(fs_open(&r, &FS_USER, LOG, FS_O_READ), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, LOG), FS_OK);
+    check_revoked(&r);
+}
+
+TEST(log_truncate_revokes) {
+    setup();
+    put(LOG, "old\n");
+    fs_file_t r, w;
+    CHECK_EQ(fs_open(&r, &FS_USER, LOG, FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&w, &FS_SYSTEM, LOG, FS_O_WRITE | FS_O_APPEND), FS_OK);
+    size_t n;
+    char buf[4];
+    CHECK_EQ(fs_read(&r, buf, 1, &n), FS_OK);                       // aside, not revoked
+    CHECK_EQ(fs_seek(&w, 0), FS_OK);
+    CHECK_EQ(fs_truncate(&w), FS_OK);
+    CHECK_EQ(fs_close(&w), FS_OK);
+    check_revoked(&r);
+}
+
+TEST(log_rewrite_revokes) {
+    static const unsigned rewrites[] = {
+        FS_O_WRITE, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC,
+        FS_O_WRITE | FS_O_APPEND | FS_O_CREATE | FS_O_TRUNC,
+    };
+    for (size_t i = 0; i < sizeof rewrites / sizeof rewrites[0]; i++) {
+        setup();
+        put(LOG, "old\n");
+        fs_file_t r, w;
+        CHECK_EQ(fs_open(&r, &FS_USER, LOG, FS_O_READ), FS_OK);
+        CHECK_EQ(fs_open(&w, &FS_SYSTEM, LOG, rewrites[i]), FS_OK);
+        CHECK_EQ(fs_close(&w), FS_OK);
+        check_revoked(&r);
+        // A reader that opens afterwards is an ordinary one.
+        CHECK_EQ(fs_open(&r, &FS_USER, LOG, FS_O_READ), FS_OK);
+        CHECK_EQ(fs_open(&w, &FS_SYSTEM, "/sys/log/sos.LOG", FS_O_WRITE | FS_O_APPEND),
+                 FS_OK);
+        CHECK_EQ(fs_close(&w), FS_OK);
+        CHECK_EQ(fs_close(&r), FS_OK);
+    }
+}
+
+// Outside /sys/log, readers hold their file as any open does.
+TEST(log_rule_only_in_log_dir) {
+    static const char *const paths[] = { "/sys/other.log", "/var/log/sos.log", "/log/sos.log" };
+    for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+        setup();
+        put(paths[i], "x\n");
+        fs_file_t r, w;
+        CHECK_EQ(fs_open(&r, &FS_USER, paths[i], FS_O_READ), FS_OK);
+        CHECK_EQ(fs_open(&w, &FS_SYSTEM, paths[i], FS_O_WRITE | FS_O_APPEND), FS_BUSY);
+        CHECK_EQ(fs_remove(&FS_SYSTEM, paths[i]), FS_BUSY);
+        CHECK_EQ(fs_rename(&FS_SYSTEM, paths[i], "/sys/moved", 0), FS_BUSY);
+        CHECK(!strcmp(read_rest(&r), "x\n"));
+        CHECK_EQ(fs_close(&r), FS_OK);
+    }
+}
+
+// --- card changes, handles and owners -------------------------------------------------------
+
+TEST(stale_after_card_change) {
+    setup();
+    put("/f", "abc");
+    put("/d/g", "x");
+    fs_card_t before = fs_card_id();
+    fs_file_t f;
+    fs_dir_t d;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ | FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+    hook_card_change(true);
+    CHECK(fs_card_id() != before);
+    char buf[4];
+    size_t n;
+    fs_id_t id;
+    fs_stat_t st;
+    CHECK_EQ(fs_read(&f, buf, 1, &n), FS_STALE);
+    CHECK_EQ(fs_write(&f, "z", 1, &n), FS_STALE);
+    CHECK_EQ(fs_seek(&f, 0), FS_STALE);
+    CHECK_EQ(fs_truncate(&f), FS_STALE);
+    CHECK_EQ(fs_sync(&f), FS_STALE);
+    CHECK_EQ(fs_file_id(&f, &id), FS_STALE);
+    CHECK_EQ(fs_tell(&f), 0);
+    CHECK_EQ(fs_size(&f), 0);
+    CHECK_EQ(fs_readdir(&d, &st), FS_STALE);
+    CHECK_EQ(fs_dir_seek(&d, 0), FS_STALE);
+    CHECK_EQ(fs_dir_size(&d), 0);
+    CHECK_EQ(fs_dir_tell(&d), 0);
+    // Its close is harmless and calls no backend.
+    unsigned closes = hook_calls(HOOK_CLOSE);
+    CHECK_EQ(fs_close(&f), FS_STALE);
+    CHECK_EQ(hook_calls(HOOK_CLOSE), closes);
+    CHECK_EQ(fs_closedir(&d), FS_STALE);
+    // The file, on the same card mounted again, opens as before: no table entry is left.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(!strcmp(got("/f"), "abc"));
+    // Another card: the files are gone.
+    hook_card_change(false);
+    CHECK(!exists("/f"));
+}
+
+// Stale handles dropped without a close hold no record and no table entry.
+TEST(stale_handles_hold_nothing) {
+    setup();
+    static fs_file_t f[FS_HANDLES];
+    put("/f", "x");
+    for (int i = 0; i < FS_HANDLES; i++)
+        CHECK_EQ(fs_open(&f[i], &FS_USER, "/f", FS_O_READ), FS_OK);
+    hook_card_change(true);
+    fs_file_t w;
+    CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_OK);       // no reader left in the table
+    CHECK_EQ(fs_close(&w), FS_OK);
+    for (int i = 0; i < FS_HANDLES; i++)                            // no record left
+        CHECK_EQ(fs_open(&f[i], &FS_USER, "/f", FS_O_READ), FS_OK);
+    for (int i = 0; i < FS_HANDLES; i++)
+        CHECK_EQ(fs_close(&f[i]), FS_OK);
+}
+
+TEST(closed_and_copied_handles) {
+    setup();
+    put("/f", "abc");
+    fs_file_t f, copy;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
+    memcpy(&copy, &f, sizeof f);
+    char buf[4];
+    size_t n;
+    CHECK_EQ(fs_read(&copy, buf, 1, &n), FS_STALE);                 // known by its address
+    CHECK_EQ(fs_close(&copy), FS_STALE);
+    CHECK_EQ(fs_read(&f, buf, 1, &n), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_STALE);
+    CHECK_EQ(fs_read(&f, buf, 1, &n), FS_STALE);
+    // Opening into a handle still open closes it first: its place in the table goes.
+    fs_file_t w;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_close(&w), FS_OK);
+}
+
+TEST(close_owner) {
+    setup();
+    put("/a", "1");
+    put("/b", "2");
+    put("/c", "3");
+    const fs_cred_t job = { .owner = 7 };
+    fs_file_t a, b, c;
+    fs_dir_t d;
+    CHECK_EQ(fs_open(&a, &job, "/a", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&b, &job, "/b", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_opendir(&d, &job, "/"), FS_OK);
+    CHECK_EQ(fs_open(&c, &FS_USER, "/c", FS_O_READ), FS_OK);
+    fs_close_owner(7);
+    char buf[4];
+    size_t n;
+    CHECK_EQ(fs_read(&a, buf, 1, &n), FS_STALE);
+    CHECK_EQ(fs_write(&b, "x", 1, &n), FS_STALE);
+    fs_stat_t st;
+    CHECK_EQ(fs_readdir(&d, &st), FS_STALE);
+    CHECK_EQ(fs_read(&c, buf, 1, &n), FS_OK);                        // another owner's
+    // Their files are free again.
+    CHECK_EQ(fs_open(&a, &FS_USER, "/a", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_open(&b, &FS_USER, "/b", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_close(&a), FS_OK);
+    CHECK_EQ(fs_close(&b), FS_OK);
+    CHECK_EQ(fs_close(&c), FS_OK);
+    fs_close_owner(7);                                              // none left: nothing
+}
+
+TEST(no_backend) {
+    fs_init(NULL);
+    fs_file_t f;
+    fs_stat_t st;
+    uint64_t t, fr;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_NOCARD);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_NOCARD);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_NOCARD);
+    CHECK_EQ(fs_space(&t, &fr), FS_NOCARD);
+    CHECK_EQ(fs_card_id(), 0);
+    setup();
+}
+
+// Errors from the backend come through as they are, and a failed open holds nothing.
+TEST(backend_errors) {
+    setup();
+    put("/f", "abc");
+    fs_file_t f;
+    static const fs_err_t errs[] = { FS_IO, FS_CORRUPT, FS_NOMEM, FS_NOCARD };
+    for (size_t i = 0; i < sizeof errs / sizeof errs[0]; i++) {
+        hook_fail(HOOK_OPEN, 1, errs[i]);
+        CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), errs[i]);
+    }
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), FS_OK);       // nothing held
+    CHECK_EQ(fs_close(&f), FS_OK);
+    hook_fail(HOOK_STAT, 1, FS_IO);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_IO);
+    hook_fail(HOOK_MKDIR, 1, FS_NOSPC);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_NOSPC);
+    CHECK(!exists("/d"));
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
+    // A close that fails still frees the layer's record and table entry. FatFs keeps its own
+    // lock when f_close()'s sync fails, so with the backend's lock the file stays held until the
+    // card is mounted again.
+    hook_fail(HOOK_CLOSE, 1, FS_IO);
+    CHECK_EQ(fs_close(&f), FS_IO);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), hook_own_lock() ? FS_BUSY : FS_OK);
+    if (!hook_own_lock())
+        CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+// --- fs_gets() ------------------------------------------------------------------------------
+
+static fs_file_t gf;
+
+static void gets_open(const void *data, size_t n) {
+    setup();
+    CHECK_EQ(hook_put("/g", data, n), FS_OK);
+    CHECK_EQ(fs_open(&gf, &FS_USER, "/g", FS_O_READ), FS_OK);
+}
+
+// The next line, checked against `want` (NULL: the end of the file).
+static void gets_is(size_t cap, const char *want) {
+    char buf[64];
+    size_t len = 99;
+    CHECK_EQ(fs_gets(&gf, buf, cap, &len), FS_OK);
+    size_t wlen = want ? strlen(want) : 0;
+    CHECK_EQ(len, wlen);
+    CHECK_EQ(strlen(buf), wlen);
+    CHECK_MEM(buf, want ? want : "", wlen + 1);
+}
+
+TEST(gets_lines) {
+    static const char text[] = "ab\ncd\r\n\nlast";
+    gets_open(text, sizeof text - 1);
+    gets_is(64, "ab\n");
+    gets_is(64, "cd\r\n");                                          // no CR conversion
+    gets_is(64, "\n");
+    gets_is(64, "last");                                            // no '\n' at the end
+    gets_is(64, NULL);
+    gets_is(64, NULL);
+    fs_close(&gf);
+}
+
+TEST(gets_empty_file) {
+    gets_open("", 0);
+    gets_is(64, NULL);
+    fs_close(&gf);
+}
+
+// f_gets() keeps 4 bytes back: a line of ASCII comes in pieces of cap - 4.
+TEST(gets_long_line) {
+    static const char text[] = "abcdefghijkl\nz\n";
+    gets_open(text, sizeof text - 1);
+    gets_is(10, "abcdef");
+    gets_is(10, "ghijkl");
+    gets_is(10, "\n");
+    gets_is(10, "z\n");
+    gets_is(5, NULL);
+    fs_close(&gf);
+    gets_open("abc", 3);
+    gets_is(5, "a");                                                // the smallest buffer
+    gets_is(5, "b");
+    fs_close(&gf);
+}
+
+// A character starts while there is room for one more byte; it may fill up to cap - 1.
+TEST(gets_long_character_at_the_edge) {
+    static const char text[] = "abcde\xF0\x9F\x98\x80" "f\n";
+    gets_open(text, sizeof text - 1);
+    gets_is(10, "abcde\xF0\x9F\x98\x80");
+    gets_is(10, "f\n");
+    fs_close(&gf);
+    static const char text2[] = "abcdef\xC3\xA9\n";
+    gets_open(text2, sizeof text2 - 1);
+    gets_is(10, "abcdef");                                          // nc reached cap - 4
+    gets_is(10, "\xC3\xA9\n");
+    fs_close(&gf);
+}
+
+// UTF-8 as ff.c reads it: bad bytes dropped, bad sequences dropped whole, overlong forms
+// written short.
+TEST(gets_utf8) {
+    static const char text[] =
+        "a\x80" "b\n"                   // a lone continuation byte: dropped
+        "\xF8" "c\n"                    // no sequence starts with 0xF8
+        "\xC0\x80" "d\n"                // overlong for 0: below 0x80, dropped
+        "\xE0\x82\x80" "e\n"            // overlong for U+0080: written as C2 80
+        "\xE2\x28\xA1" "f\n"            // a byte that isn't a continuation: all three go
+        "\xED\xA0\x80" "g\n"            // a surrogate
+        "\xF4\x90\x80\x80" "h\n"        // past U+10FFFF
+        "\xE2\x82\xAC" "i\n"            // a good one (the euro sign)
+        "j\xE2\x82";                    // the end in the middle of one
+    gets_open(text, sizeof text - 1);
+    gets_is(64, "ab\n");
+    gets_is(64, "c\n");
+    gets_is(64, "d\n");
+    gets_is(64, "\xC2\x80" "e\n");
+    gets_is(64, "f\n");
+    gets_is(64, "g\n");
+    gets_is(64, "h\n");
+    gets_is(64, "\xE2\x82\xAC" "i\n");
+    gets_is(64, "j");
+    gets_is(64, NULL);
+    fs_close(&gf);
+}
+
+TEST(gets_errors) {
+    char buf[16];
+    size_t len = 99;
+    gets_open("abc\n", 4);
+    CHECK_EQ(fs_gets(&gf, buf, 4, &len), FS_INVAL);                 // no room for a character
+    CHECK_EQ(len, 0);
+    CHECK_EQ(buf[0], 0);
+    // An error comes back with what was read before it, not taken for the end.
+    hook_fail(HOOK_READ, 3, FS_IO);
+    CHECK_EQ(fs_gets(&gf, buf, sizeof buf, &len), FS_IO);
+    CHECK_EQ(len, 2);
+    CHECK(!strcmp(buf, "ab"));
+    CHECK_EQ(fs_close(&gf), FS_OK);
+    // A closed handle.
+    CHECK_EQ(fs_gets(&gf, buf, sizeof buf, &len), FS_STALE);
+}
+
+// --- errors ---------------------------------------------------------------------------------
+
+TEST(strerror_words) {
+    for (int e = FS_OK; e <= FS_CORRUPT; e++) {
+        const char *w = fs_strerror((fs_err_t)e);
+        CHECK(w != NULL && w[0] != 0);
+        CHECK(strcmp(w, "Unknown"));
+        for (int o = FS_OK; o < e; o++)
+            CHECK(strcmp(w, fs_strerror((fs_err_t)o)));            // one cause, one text
+    }
+    // Today's words (files_error(), files_error_at()).
+    CHECK(!strcmp(fs_strerror(FS_NOENT), "no such file"));
+    CHECK(!strcmp(fs_strerror(FS_NOPATH), "no such directory"));
+    CHECK(!strcmp(fs_strerror(FS_BUSY), "in use by another command"));
+    CHECK(!strcmp(fs_strerror(FS_NOSPC), "the card is full"));
+    CHECK(!strcmp(fs_strerror(FS_REVOKED), "the log file was rotated: open it again"));
+    CHECK(!strcmp(fs_strerror(FS_ACCES), "read-only"));
+    CHECK(!strcmp(fs_strerror(FS_NOTEMPTY), "directory not empty"));
+    CHECK(!strcmp(fs_strerror(FS_NAMETOOLONG), "name too long"));
+    CHECK(!strcmp(fs_strerror((fs_err_t)99), "Unknown"));
+}
+
+TEST_MAIN(
+    RUN(open_write_read);
+    RUN(open_flags_invalid);
+    RUN(open_flags);
+    RUN(handle_modes);
+    RUN(open_errors);
+    RUN(names);
+    RUN(name_length_in_units);
+    RUN(seek_past_end);
+    RUN(truncate_at_position);
+    RUN(card_full);
+    RUN(space);
+    RUN(file_id);
+    RUN(times);
+    RUN(close_at);
+    RUN(stat_kinds);
+    RUN(mkdir_and_list);
+    RUN(dir_tell_seek);
+    RUN(remove_names);
+    RUN(rename_names);
+    RUN(mode_and_owner);
+    RUN(write_check_each_call);
+    RUN(write_check_open_flags);
+    RUN(table_conflicts);
+    RUN(table_refusal_changes_nothing);
+    RUN(table_remove_rename_busy);
+    RUN(table_full);
+    RUN(table_empty_skips_lookup);
+    RUN(log_append_reads_on);
+    RUN(log_rename_revokes);
+    RUN(log_rename_onto_log_revokes_none);
+    RUN(log_remove_revokes);
+    RUN(log_truncate_revokes);
+    RUN(log_rewrite_revokes);
+    RUN(log_rule_only_in_log_dir);
+    RUN(stale_after_card_change);
+    RUN(stale_handles_hold_nothing);
+    RUN(closed_and_copied_handles);
+    RUN(close_owner);
+    RUN(no_backend);
+    RUN(backend_errors);
+    RUN(gets_lines);
+    RUN(gets_empty_file);
+    RUN(gets_long_line);
+    RUN(gets_long_character_at_the_edge);
+    RUN(gets_utf8);
+    RUN(gets_errors);
+    RUN(strerror_words);
+)

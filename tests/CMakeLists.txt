@@ -2258,6 +2258,22 @@ add_executable(test_fs_table test_fs_table.c ${SOS_ROOT}/src/fs/fs_table.c)
 target_include_directories(test_fs_table PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fs_table COMMAND test_fs_table)
 
+# src/fs/fs.c, the file layer (docs/design/ext4.md §4), over its in-memory backend (fs_mem.c):
+# every call, the write check, the open-file table through the layer, readers giving way to
+# the log, stale handles, owners, and fs_gets()'s line rules.
+add_executable(test_fs_layer test_fs_layer.c ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_mem.c
+    ${SOS_ROOT}/src/fs/fs_gets.c ${SOS_ROOT}/src/fs/fs_table.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_fs_layer PRIVATE ${SOS_ROOT}/src)
+add_test(NAME fs_layer COMMAND test_fs_layer)
+# The same tests with the memory backend refusing conflicts itself, as FatFs's lock does
+# (own_lock in fs_backend.h): the layer then trusts the backend and looks up only log paths.
+add_executable(test_fs_layer_own_lock test_fs_layer.c ${SOS_ROOT}/src/fs/fs.c
+    ${SOS_ROOT}/src/fs/fs_mem.c ${SOS_ROOT}/src/fs/fs_gets.c ${SOS_ROOT}/src/fs/fs_table.c
+    ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_fs_layer_own_lock PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_fs_layer_own_lock PRIVATE FS_LAYER_TEST_OWN_LOCK=1)
+add_test(NAME fs_layer_own_lock COMMAND test_fs_layer_own_lock)
+
 # lwext4 under SOS's format parameters and shape check (docs/design/ext4.md §9, phase 1), over
 # an image in memory; e2fsck judges every image written, and mkfs.ext4 makes Linux's volumes for
 # the shape check to refuse (both e2fsprogs).

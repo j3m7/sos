@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The file layer (docs/design/ext4.md §4): one interface between SOS's callers and the file
+// system on the card, so that the card can move from FatFs to ext4 without every caller
+// changing twice. The layer checks what is the same over every backend (who may change a path,
+// which files are open, whether a handle's card is still the one mounted) and sends the rest to
+// one backend, chosen at run time by fs_init().
+//
+// This header names no backend: callers never see FatFs's or lwext4's types, and a handle's
+// backend state is storage of a fixed size (FS_FILE_STORE, FS_DIR_STORE) that each backend
+// checks its own state fits with a static assert.
+//
+// The rules the layer keeps for the second core (§4.6), from the start: its state is reached
+// only through these calls; no call returns a pointer into the layer's memory; what a call
+// needs comes in its arguments (no current directory, no last error, no time pinned for a
+// later call); a handle belongs to one owner, recorded at open; the layer never writes the log.
+
+#ifndef SOS_FS_FS_H
+#define SOS_FS_FS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "fs/fs_types.h"
+
+// One cause per code (§4.2). fs_strerror() gives each the words SOS prints today.
+typedef enum {
+    FS_OK = 0,
+    FS_NOENT,                           // no such file
+    FS_NOPATH,                          // a directory on the way is missing
+    FS_EXIST,                           // the name is taken
+    FS_NOTDIR,                          // a directory was wanted
+    FS_ISDIR,                           // a file was wanted, the name is a directory
+    FS_NOTEMPTY,                        // a directory to remove still has entries
+    FS_ACCES,                           // not allowed: a protected path, a handle's mode
+    FS_BUSY,                            // open elsewhere (the open-file table, §4.3)
+    FS_NOSPC,                           // the card is full (a short write says it too)
+    FS_NFILE,                           // the open-file table or the handle records are full
+    FS_NAMETOOLONG,                     // a name over 255 UTF-16 units
+    FS_INVAL,                           // a bad argument or name
+    FS_IO,                              // the card failed a read or write
+    FS_NOMEM,                           // the backend could not allocate
+    FS_NOCARD,                          // no card, or none mounted
+    FS_STALE,                           // the card changed under the handle, or it is closed
+    FS_REVOKED,                         // a reader of a log file that was rotated
+    FS_CORRUPT,                         // the file system is damaged
+} fs_err_t;
+
+// The words for a code ("no such file"); never NULL.
+const char *fs_strerror(fs_err_t err);
+
+// Who asks (§4.1). The layer uses it for today's rule only: a protected path
+// (path_is_protected()) is changed only with FS_CRED_CONSOLE or FS_CRED_SYSTEM. `owner` says
+// whose handles an open makes (§4.6 rule 4): core 0's for everything in phase 2.
+typedef struct {
+    uint16_t uid, gid;
+    uint8_t flags;                      // FS_CRED_*
+    uint8_t owner;                      // FS_OWNER_*
+} fs_cred_t;
+
+#define FS_CRED_CONSOLE 0x01            // the console: may change protected paths
+#define FS_CRED_SYSTEM  0x02            // the firmware writing from fixed sources: the same
+#define FS_OWNER_CORE0  0
+
+extern const fs_cred_t FS_CONSOLE;      // the file commands in an admin shell (the console)
+extern const fs_cred_t FS_USER;         // SSH shells, SFTP, Lua scripts
+extern const fs_cred_t FS_SYSTEM;       // the firmware writing from fixed sources
+
+// Open flags. At least one of READ and WRITE. CREATE makes the file if it is missing; with EXCL
+// only if it is missing (FS_EXIST otherwise: every `.part`), with TRUNC emptied if it is there.
+// APPEND places the handle at the end once, when it opens (FatFs's FA_OPEN_APPEND, lwext4's
+// "a"), not at each write. EXCL or TRUNC without CREATE, or EXCL with TRUNC, are FS_INVAL.
+#define FS_O_READ   0x01u
+#define FS_O_WRITE  0x02u
+#define FS_O_CREATE 0x04u
+#define FS_O_EXCL   0x08u
+#define FS_O_TRUNC  0x10u
+#define FS_O_APPEND 0x20u
+
+typedef enum {
+    FS_KIND_FILE,
+    FS_KIND_DIR,
+    FS_KIND_LINK,                       // a symbolic link, listed and never followed (§4.7)
+    FS_KIND_OTHER,                      // a device file, a pipe, a socket
+} fs_kind_t;
+
+// A file's identity: over ext4 the inode number and generation; over FatFs the first data
+// cluster, 0 for an empty file (decision 23). Compare the size and time too to see a change.
+typedef struct {
+    uint32_t ino, gen;
+} fs_id_t;
+
+// What fs_stat() and fs_readdir() give: 288 bytes.
+typedef struct {
+    uint64_t size;                      // a directory's: the space it takes
+    int64_t mtime;                      // UTC seconds; 0: none yet
+    fs_id_t id;
+    uint16_t mode, uid, gid;
+    uint8_t kind;                       // fs_kind_t, in one byte
+    char name[256];                     // the last component, as UTF-8
+} fs_stat_t;
+
+typedef uint32_t fs_card_t;             // the card mounted now: moves on at every mount
+
+// Handles and directory handles at once, files and directories together (§4.6 rule 4). More
+// is FS_NFILE. FatFs's own lock allows 16 objects, so this is above anything reachable today.
+#define FS_HANDLES 32
+
+// The backend's storage in a handle. It holds FatFs's FIL (608 bytes on the board, 616 on a
+// 64-bit host, its sector buffer included) and DIR (88, 96) while FatFs is a backend
+// (decision 14); both shrink when phase 4 deletes FatFs (§6): lwext4's file is about 48 bytes.
+#define FS_FILE_STORE 640
+#define FS_DIR_STORE  128
+
+typedef union {
+    uint8_t bytes[FS_FILE_STORE];
+    uint64_t align_u64;
+    void *align_ptr;
+} fs_file_store_t;
+
+typedef union {
+    uint8_t bytes[FS_DIR_STORE];
+    uint64_t align_u64;
+    void *align_ptr;
+} fs_dir_store_t;
+
+// The layer's part of a handle. Callers never look inside: the fields are fs.c's.
+typedef struct {
+    fs_card_t card;                     // fs_card_id() at open
+    uint32_t cookie;                    // matches the handle's record while it is open
+    uint8_t rec;                        // the record
+} fs_part_t;
+
+// A file handle: the caller's memory, used by the owner that opened it. An open handle must
+// not be copied or moved: the layer knows it by its address.
+typedef struct {
+    fs_part_t part;
+    uint8_t flags;                      // FS_O_* at open
+    bool log;                           // its path is in /sys/log
+    fs_key_t key;                       // the file in the open-file table
+    fs_ticket_t ticket;
+    fs_file_store_t store;
+} fs_file_t;
+
+typedef struct {
+    fs_part_t part;
+    fs_dir_store_t store;
+} fs_dir_t;
+
+// The backend the layer calls (fs_backend.h). The firmware calls it once at start; a host test
+// before each test. Every handle open before is forgotten.
+struct fs_backend;
+void fs_init(const struct fs_backend *backend);
+
+// Files. `who` and `path` are never NULL (an assert). A handle whose open failed is closed:
+// any call on it but fs_open() says FS_STALE. Opening into a handle that is still open closes
+// it first.
+fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags);
+fs_err_t fs_read(fs_file_t *f, void *buf, size_t n, size_t *got);
+fs_err_t fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put);  // short: FS_NOSPC
+fs_err_t fs_seek(fs_file_t *f, uint64_t pos);   // past the end of a written file: extends it
+uint64_t fs_tell(const fs_file_t *f);           // 0 on a stale handle, as fs_size()
+uint64_t fs_size(const fs_file_t *f);
+fs_err_t fs_file_id(const fs_file_t *f, fs_id_t *id);
+fs_err_t fs_truncate(fs_file_t *f);             // at the position
+fs_err_t fs_sync(fs_file_t *f);
+fs_err_t fs_close(fs_file_t *f);
+// Closed with this modification time (UTC seconds), for a handle opened to write, written or
+// not; a handle opened only to read closes as fs_close() does.
+fs_err_t fs_close_at(fs_file_t *f, int64_t mtime);
+
+// Names and directories.
+fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st);
+fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path);
+fs_err_t fs_readdir(fs_dir_t *d, fs_stat_t *st);        // st->name[0] == 0 at the end
+uint64_t fs_dir_size(const fs_dir_t *d);                // the directory's own space
+uint64_t fs_dir_tell(const fs_dir_t *d);                // a place to come back to
+fs_err_t fs_dir_seek(fs_dir_t *d, uint64_t pos);        // 0: the start
+fs_err_t fs_closedir(fs_dir_t *d);
+
+fs_err_t fs_mkdir(const fs_cred_t *who, const char *path);
+fs_err_t fs_remove(const fs_cred_t *who, const char *path);     // a file or an empty directory
+// `flags` is reserved for phase 3's atomic replace of an existing name; 0 for now, else
+// FS_INVAL. An existing `to` is FS_EXIST.
+fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags);
+fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime);
+fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode);
+fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid);
+fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
+fs_card_t fs_card_id(void);                     // the card mounted now (§4.3)
+void fs_close_owner(uint8_t owner);             // everything an owner has open (§4.6)
+
+// A helper over fs_read(), not a layer call: one line into `buf` (`cap` bytes, at least 5),
+// with f_gets()'s exact rules in SOS's FatFs build (fs_gets.c): the '\n' kept, no CR
+// conversion, UTF-8 checked and invalid sequences dropped, and filling stops once fewer than
+// 4 bytes of room are left, so a long line comes in pieces of about cap - 4 bytes. *len is the
+// line's length, 0 at the end of the file; an error comes back with what was read before it.
+fs_err_t fs_gets(fs_file_t *f, char *buf, size_t cap, size_t *len);
+
+#endif

@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The file layer's backend in memory, for host tests (docs/design/ext4.md §4.5). It answers as
+// an exFAT card does through SOS's FatFs backend, so that the layer's tests, and the callers'
+// once they move (#1196), give the same results on both: names match without case (ASCII
+// only), trailing dots and spaces are dropped, a missing directory on the way is FS_NOPATH,
+// and a short write is FS_NOSPC. Host only: fs_mem.c lists each choice.
+//
+// Limits: 64 entries (files and directories, the root apart; one more is FS_NOSPC, as an exFAT
+// directory that can't take another entry), and a capacity for the files' bytes, 1 MiB unless a
+// test sets another. Files live on the heap.
+
+#ifndef SOS_FS_FS_MEM_H
+#define SOS_FS_FS_MEM_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "fs/fs.h"
+#include "fs/fs_backend.h"
+
+#define FS_MEM_ENTRIES 64
+#define FS_MEM_CAPACITY (1024u * 1024u)
+
+extern const fs_backend_t fs_mem_backend;
+
+// The backend to give fs_init() after fs_mem_reset(): fs_mem_backend (own_lock false) for
+// `on` false; for `on` true the same backend with own_lock set, which then refuses conflicting
+// opens, removes and renames itself, as FatFs's lock does (fs_mem.c lists its rules), so the
+// layer's tests cover both ways the layer can work. fs_mem_reset() turns it off.
+const fs_backend_t *fs_mem_own_lock(bool on);
+
+// The backend's calls, for fs_mem_fail() and fs_mem_calls().
+typedef enum {
+    FS_MEM_OPEN, FS_MEM_READ, FS_MEM_WRITE, FS_MEM_SEEK, FS_MEM_TELL, FS_MEM_SIZE,
+    FS_MEM_FILE_ID, FS_MEM_TRUNCATE, FS_MEM_SYNC, FS_MEM_CLOSE, FS_MEM_STAT, FS_MEM_OPENDIR,
+    FS_MEM_READDIR, FS_MEM_DIR_SIZE, FS_MEM_DIR_TELL, FS_MEM_DIR_SEEK, FS_MEM_CLOSEDIR,
+    FS_MEM_MKDIR, FS_MEM_REMOVE, FS_MEM_RENAME, FS_MEM_SET_TIMES, FS_MEM_SET_MODE,
+    FS_MEM_SET_OWNER, FS_MEM_SPACE, FS_MEM_CARD_ID, FS_MEM_KEY_OF,
+    FS_MEM_OPS
+} fs_mem_op_t;
+
+// An empty card, the default capacity, the clock at 0, no failure set and every count at 0.
+// The card id moves on, as at a mount.
+void fs_mem_reset(void);
+
+// The nth call of `op` from now (1: the next) fails with `err`, once, changing nothing. Calls
+// that return a value rather than an fs_err_t (tell, size, dir_size, dir_tell, card_id) can't
+// fail. One failure set at a time per call; `nth` 0 clears it.
+void fs_mem_fail(fs_mem_op_t op, unsigned nth, fs_err_t err);
+
+// How many times the layer called `op` since fs_mem_reset().
+unsigned fs_mem_calls(fs_mem_op_t op);
+
+// The card's size for files' bytes (fs_space()'s total).
+void fs_mem_set_capacity(uint64_t bytes);
+
+// A file put in with these contents (replacing one there), its directories made as needed, and
+// stamped with the clock; read back with fs_mem_get(), which copies up to `cap` bytes and
+// gives the file's whole size in *n. Neither counts as a call, and neither fails on purpose.
+fs_err_t fs_mem_put(const char *path, const void *data, size_t n);
+fs_err_t fs_mem_get(const char *path, void *buf, size_t cap, size_t *n);
+
+// The card changes: its id moves on (every handle goes stale), and its files stay with
+// `keep_files` (the same card mounted again) or are gone (another card).
+void fs_mem_card_change(bool keep_files);
+
+// The clock that stamps a written file at its close (UTC seconds; 0, the start, stamps none).
+void fs_mem_set_time(int64_t t);
+
+#endif
