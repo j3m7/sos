@@ -1079,8 +1079,8 @@ flash stays the sealed record, not littlefs.
 
 - **Decision 24 and the mail step** (2026-12-12). §10's workload includes a mail sync, and §12, 24
   says the peak must stay under 4 KB, else the FatFs backend keeps a static `FILINFO`. The mail
-  step peaks at 4,776 to 5,464 bytes (§9.3), the same before the layer's first callers as after,
-  so the static `FILINFO` wouldn't bring it under. Either the mail step's test is "no rise above its
+  step peaks at 4,776 bytes for the full run (4,800 and 5,464 without the sync; §9.3), the same
+  before the layer's first callers as after, so the static `FILINFO` wouldn't bring it under. Either the mail step's test is "no rise above its
   baseline" while the other steps keep 4 KB, or the mail path's depth (the TLS logins, most
   likely) is work of its own before phase 2 goes on. Until you decide, pull requests report the
   mail step against the baseline and carry on.
