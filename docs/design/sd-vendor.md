@@ -45,7 +45,7 @@ Non-goals:
   hand, plus FatFs's `ff.c`, `ffsystem.c` and `ffunicode.c`. The headers come from
   `src/ff15/source`, `src/sd_driver` and `src/include` on a `SYSTEM` include path.
   `src/files/sd_stubs.c` supplies the names the SPI side still calls from the SDIO driver and
-  the crash handler, which aren't built.
+  the crash handler, which aren't built (after phase 3, only the crash handler's).
 - **Patched copies** (`cmake/patch_copy.cmake`): each patch is applied when CMake runs, after
   the upstream file's SHA-256 is checked, to a copy in the build directory that's compiled in
   place of the original.
@@ -81,8 +81,8 @@ Non-goals:
   v3.6.2 as C11 and look again for a release with that fix on or after 2026-12-13.
   *Since phase 1:* the 9 errors are in SDIO `.c` files that aren't copied, so the copy compiles
   as C23 as it is: every source in it, built with `-std=c23` (arm-none-eabi-gcc 16.2.0), gives
-  no errors. `SdioCard.h` keeps three prototypes that would fail in a `.c` file that defined
-  them with arguments; nothing in the copy does.
+  no errors. `SdioCard.h` kept three prototypes that would fail in a `.c` file that defined
+  them with arguments; nothing in the copy did, and phase 3 deleted the header.
 
 ## 2. What's copied
 
@@ -299,7 +299,7 @@ Made as a set, on the recommendations put to the user that day:
    upstream release. This replaces the 2026-11-29 decision to stay on v3.6.2 and look for a
    release with the fix. Whether SOS itself moves to C23 is a separate decision.
    *Changed later on 2026-12-11:* the copy already compiles as C23 (§1), so the three lines are
-   not applied; they go with `SdioCard.h` in phase 3, and phase 2 is closed (#1190).
+   not applied; they went with `SdioCard.h` in phase 3 (#1192), and phase 2 is closed (#1190).
 4. **A small script for the comparison with upstream** (§4), shared with `lib/lwext4` and
    written with whichever copy comes first.
 5. **Phase 3 is done**, after phase 1 (phase 2 has no work) and without urgency.

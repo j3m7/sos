@@ -21,6 +21,8 @@ specific language governing permissions and limitations under the License.
 #include <stdint.h>
 #include <sys/types.h>
 //
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): hardware/pio.h is no longer included (only
+// the SDIO configuration used it).
 #include "hardware/gpio.h"
 #include "pico/mutex.h"
 //
@@ -86,7 +88,7 @@ typedef struct sd_card_t sd_card_t;
 // "Class" representing SD Cards
 struct sd_card_t {
     sd_if_t type;  // Interface type
-    sd_spi_if_t *spi_if_p;
+    sd_spi_if_t *spi_if_p;  // Changed by SOS (lib/sdcard/SOS-CHANGES.md): no longer in a union
     bool use_card_detect;
     uint card_detect_gpio;    // Card detect; ignored if !use_card_detect
     uint card_detected_true;  // Varies with card socket; ignored if !use_card_detect

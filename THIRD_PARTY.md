@@ -246,7 +246,7 @@ its `src/` (docs/design/sd-vendor.md). SOS's changes, with why and when to drop 
 | SOS path | Upstream path | SOS changes |
 |---|---|---|
 | `lib/sdcard/sd_driver/SPI/sd_card_spi.c` | `src/sd_driver/SPI/sd_card_spi.c` | A failed multi-block write resumes where the card stopped (upstream PR #118) |
-| `lib/sdcard/sd_driver/sd_card.c`, `sd_card.h`, `sd_timeouts.c`, `include/sd_timeouts.h` | `src/sd_driver/...`, `src/include/sd_timeouts.h` | SPI only: the SDIO paths are cut; the SDIO headers and `dma_interrupts.c` aren't copied |
+| `lib/sdcard/sd_driver/sd_card.c`, `sd_card.h`, `sd_timeouts.c`, `include/sd_timeouts.h` | `src/sd_driver/...`, `src/include/sd_timeouts.h` | SPI only: the SDIO paths are cut, and the SDIO headers and `dma_interrupts.c` and `.h` deleted |
 | the rest of `lib/sdcard` | `src/...` | none |
 
 ### FatFs

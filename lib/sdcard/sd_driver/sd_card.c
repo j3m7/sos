@@ -179,6 +179,7 @@ bool sd_init_driver() {
                      */
                     sd_go_idle_state(sd_card_p);
                     break;
+                // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the SD_IF_SDIO case is cut.
                 default:
                     myASSERT(false);
             }  // switch (sd_card_p->type)
@@ -308,5 +309,7 @@ void csdDmp(sd_card_t *sd_card_p, printer_t printer) {
             (*printer)("CSD struct unsupported\r\n");
     };
 }
+
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): sd_allocation_unit() is cut (SDIO only).
 
 /* [] END OF FILE */
