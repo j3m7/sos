@@ -1,9 +1,9 @@
 # ext4 on the card: design note for lwext4 and the file layer
 
-Status (2026-12-11): proposed; nothing is built and no phase has an issue yet. The user made the
-decisions in §12 on 2026-12-11. §13 holds the questions still open. lwext4 was read at commit
-`b2d8fe0` (2026-11-21); every statement about it below is from that reading unless marked
-measured or estimated.
+Status (2026-12-11): proposed; nothing is built. Phase 1 is #1188; the later phases have no
+issue yet. The user made the decisions in §12 on 2026-12-11. §13 holds the one question still
+open. lwext4 was read at commit `b2d8fe0` (2026-11-21); every statement about it below is from
+that reading unless marked measured or estimated.
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -511,8 +511,10 @@ Each phase gets its issues when the one before it is done. Phases 1 and 2 don't 
 other. sd-vendor.md's phase 1 (the copies) lands before phase 2 here starts moving callers:
 both rewrite the FatFs paths in `tests/CMakeLists.txt` (sd-vendor.md §6).
 
-1. **Prove lwext4** (§9). Host: built over the RAM disk, the cut tests, the fuzzer. Board: the
-   measurements, on dev-3 with a test command. Nothing in SOS's callers changes. *Done when:*
+1. **Prove lwext4** (§9; #1188). The copy (§5.1) arrives here, built only by the host tests
+   and a test image, with the patches the measurements need. Host: built over the RAM disk,
+   the cut tests, the fuzzer. Board: the measurements, on dev-3 with a test command. Nothing
+   in SOS's callers changes. *Done when:*
    §9's results are in this note with a go or no-go, the patch list, and the format parameters.
 2. **The file layer over FatFs** (§4). The layer (with §4.6's entry points and owners), the
    FatFs backend, the in-memory backend for tests; then callers move, one module a pull
@@ -520,7 +522,7 @@ both rewrite the FatFs paths in `tests/CMakeLists.txt` (sd-vendor.md §6).
    commands, and mail last in several parts. Behaviour doesn't change, so every existing test
    must pass at each step. *Done when:* nothing outside `src/fs` includes `ff.h`, and a lint
    keeps it so.
-3. **lwext4 as a backend** (§5). The copy and its patches, the glue, `sd format`, mount. The
+3. **lwext4 as a backend** (§5). The rest of the patches, the glue, `sd format`, mount. The
    host tests run on both backends, and a differential test runs the same random operations on
    each and compares what the layer returns. Board runs on dev-3. *Done when:* a build with
    the ext4 backend passes the suite and a soak on dev-3.
