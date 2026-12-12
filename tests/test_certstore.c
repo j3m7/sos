@@ -153,6 +153,12 @@ static void drain(void) {
         fill[i] = NULL;
     }
 }
+
+// SRAM's free bytes as heaptag.c's reserve check sees them (core/heap.h's, weak there).
+static size_t sram_free = SIZE_MAX;
+size_t heap_free(void) {
+    return sram_free;
+}
 #endif
 
 // --- firmware neighbours -----------------------------------------------------------------------
@@ -576,6 +582,33 @@ TEST(a_full_pool_sends_the_file_to_sram) {
     CHECK_EQ(certs_in_pool, 0);
     drain();
 }
+
+// The pool filled after admission counted none of the file for SRAM: the fallback keeps the
+// reserve, so with SRAM short of it the file isn't read and the load takes no card roots (the
+// built-in ones alone, as for an unreadable file). Then SRAM with room takes it again.
+TEST(a_full_pool_keeps_sram_reserve_for_the_file) {
+    const char *names[] = {"root_a", "root_b", NULL};
+    card_put(names);
+    pin_as_is();
+    CHECK_EQ(certstore_setup_cost(), 0);                // admitted while the pool had room
+    fill_pool_but(0);
+    sram_free = heap_reserve() + card_len - 1;          // the file would cut into the reserve
+    size_t fb = heap_bulk_fallbacks();
+    reads_reset();
+    unsigned loaded = 99;
+    CHECK(verify_with_card(&inter_a, &loaded) != WOLFSSL_SUCCESS);
+    CHECK_EQ(loaded, 0);
+    CHECK_EQ(card_reads, 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    CHECK_EQ(heap_tag_used(HEAP_CERTS), 0);
+    sram_free = heap_reserve() + card_len;              // now it fits beside the reserve
+    reads_reset();
+    CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
+    CHECK_EQ(loaded, 2);
+    CHECK_EQ(card_reads, 1);
+    sram_free = SIZE_MAX;
+    drain();
+}
 #endif
 
 int main(void) {
@@ -605,6 +638,7 @@ int main(void) {
 #ifdef SOS_CERTS_PSRAM
     RUN(the_file_is_read_into_the_pool);
     RUN(a_full_pool_sends_the_file_to_sram);
+    RUN(a_full_pool_keeps_sram_reserve_for_the_file);
 #endif
     wolfSSL_Cleanup();
     printf("%d checks, %d failed\n", test_checks, test_failures);

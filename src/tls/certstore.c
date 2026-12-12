@@ -80,9 +80,14 @@ static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
     }
     // Bulk (docs/design/psram.md §5): public certificates, hashed, parsed in place and copied from
     // (wolfSSL's load, `tls roots add`'s new file) on core 0's main loop; never a file's buffer, as
-    // bounce_read() fills a pool block through SRAM (§3.2). A fallback takes SRAM as the plain
-    // allocation before did (heap_alloc_bulk_unreserved(): no reserve kept, no pressure raised).
-    uint8_t *b = heap_alloc_bulk_unreserved(HEAP_CERTS, (size_t)size);
+    // bounce_read() fills a pool block through SRAM (§3.2). With a pool, a connection's admission
+    // counted none of the file when the pool had room for it (certstore_setup_cost()), so a pool
+    // that filled since sends it to SRAM only beside the reserve (heap_alloc_in()): refused, this
+    // load uses the built-in roots alone. Without one, admission counted all of it, and it is the
+    // plain allocation it was before (heap_alloc_bulk_unreserved() is heap_alloc() there).
+    uint8_t *b = heap_pool_ready(HEAP_POOL_PSRAM)
+                     ? heap_alloc_in(HEAP_CERTS, HEAP_BULK, (size_t)size)
+                     : heap_alloc_bulk_unreserved(HEAP_CERTS, (size_t)size);
     UINT got = 0;
     if (!b || bounce_read(&f, b, (UINT)size, &got) != FR_OK || got != size) {
         heap_release(HEAP_CERTS, b);

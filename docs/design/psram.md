@@ -277,8 +277,9 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
 - **A block that took no reserve before** (a plain `heap_alloc()`) would start keeping it on a
   Pico 2 W through the fallback above, and dropping the directory tables when refused. Such a block
   uses `heap_alloc_bulk_unreserved()` instead: the pool, or else `heap_alloc()` as before, counted
-  but raising no pressure, and on a Pico 2 W `heap_alloc()` alone (#1163's certificates). The
-  detached shells' ring (#1164) uses it too.
+  but raising no pressure, and on a Pico 2 W `heap_alloc()` alone (#1163's certificates but the
+  roots file, which keeps the reserve on a board with a pool: §7, 3d). The detached shells' ring
+  (#1164) uses it too.
 - **No per-block fallback for one-pool programs.** A program whose memory must stay in one pool
   (Lua's state, §6) chooses the pool when it starts and doesn't fall back block by block.
 - **Pressure is per pool.** A refusal in SRAM tells the SRAM directory tables to give memory back,
@@ -604,11 +605,17 @@ large capture.
   this is paid per connection: with a 64 KB file (31 roots) on dev-3, session setup took 217 ms
   against main's 180 ms, nearly all of it the hash, parse and load reading PSRAM (a 4 KB chunk saved
   3 ms); a file of one root adds about 1 ms. A connection's admission counts the file only when it
-  will land in SRAM (`certstore_setup_cost()` through `heap_bulk_sram()`). These blocks took no
-  reserve before they moved, so a fallback still takes none: `heap_alloc_bulk_unreserved()` is the
-  pool, or else `heap_alloc()` with no pressure raised, and on a Pico 2 W just `heap_alloc()`. `tls
-  roots add`'s stage and new file stay internal (§3.2). Host tests: `test_bounce`, the helper's
-  cases in `test_heaptag` and `test_heaptag_psram`, and `test_certstore_psram`,
+  will land in SRAM (`certstore_setup_cost()` through `heap_bulk_sram()`). So a pool that fills
+  between admission and setup would send the file into SRAM nothing counted for it; on main,
+  admission counted the file and `TLS_SETUP_MARGIN` beyond the other connections' share. With a
+  pool, the file's fallback therefore keeps the reserve (`heap_alloc_in()`): refused, that load
+  uses the built-in roots alone and logs it, as for an unreadable file. On a Pico 2 W, where
+  admission counts all of it, the file is a plain `heap_alloc()` as before. The other blocks took
+  no reserve before they moved and are not admitted, so a fallback still takes none:
+  `heap_alloc_bulk_unreserved()` is the pool, or else `heap_alloc()` with no pressure raised, and
+  on a Pico 2 W just `heap_alloc()`. `tls roots add`'s stage and new file stay internal (§3.2).
+  Host tests: `test_bounce`, the helper's cases in `test_heaptag` and `test_heaptag_psram`, and
+  `test_certstore_psram` (with the file's refusal beside the reserve),
   `test_certchain_psram` and `test_certadd_psram` (a new suite, `test_certadd`, built both ways),
   those suites over a pool.
 
