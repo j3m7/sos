@@ -922,10 +922,14 @@ are Release builds with `-DSOS_TEST_COMMANDS=ON` (for `mem stack reset`), and th
 | SFTP `ls -l` of the same directory | 3,520 | 3,720 |
 | `tar xzf` of the man pages (77 files) | 3,236 | 3,168 |
 
-Each step stays under decision 24's 4 KB. The mail sync isn't measured: neither card has
-`/var/conf/tls/roots.pem`, so the test account's server isn't trusted and `mail add` stops at
-the TLS handshake (its peak up to there is 3,304 and 3,328 bytes). It is measured once the cards
-trust that server's root.
+These steps stay under decision 24's 4 KB. The mail sync doesn't: `tools/board/mail-test.py
+--sync` (the account added, `mail check`'s IMAP and SMTP logins, a sync, list and read, the
+account removed), one `mem stack reset` before it, peaks at 4,776 bytes on both boards, the
+same on the image before any caller moved onto the layer (19b02205) and after the helpers did
+(#1203). The layer isn't on that path, so it is the mail step's baseline, not a case for
+decision 24's static `FILINFO`, which wouldn't move it: for mail, decision 24's test is that
+the peak doesn't rise above 4,776. (The cards trust the test server through
+`tls roots add imap.gmail.com:993`, GlobalSign Root CA, since 2026-12-12.)
 
 **`tools/board/stack-measure.py`** (#918's scenarios, with SFTP uploads and pings running
 throughout), the highest of three runs:
