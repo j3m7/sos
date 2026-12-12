@@ -1,0 +1,643 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The file layer (fs.h; docs/design/ext4.md §4). What it adds to a backend:
+//   - the write check (decisions 13, 18): today's files_write_allowed() rule, in every call
+//     that changes a path, so no caller can forget it;
+//   - the open-file table (fs_table.c, §4.3): conflicting opens and a remove or rename over an
+//     open file are FS_BUSY, and readers of a log file give way to the log's writer;
+//   - card changes (decision 19): a handle opened on another card is FS_STALE;
+//   - owners (§4.6 rule 4): a record per open handle, so fs_close_owner() can close a job's.
+//
+// State: the backend, the card last seen, and the records. Nothing else, and nothing a caller
+// can reach but through the calls (§4.6 rule 1).
+
+#include "fs/fs.h"
+
+#include <assert.h>
+#include <string.h>
+
+#include "files/path.h"
+#include "fs/fs_backend.h"
+#include "fs/fs_table.h"
+
+_Static_assert(sizeof(fs_stat_t) == 288, "fs_stat_t is 288 bytes (ext4.md §4.1)");
+_Static_assert(FS_HANDLES <= UINT8_MAX, "a record index fits fs_part_t.rec");
+
+const fs_cred_t FS_CONSOLE = { .flags = FS_CRED_CONSOLE, .owner = FS_OWNER_CORE0 };
+const fs_cred_t FS_USER = { .owner = FS_OWNER_CORE0 };
+const fs_cred_t FS_SYSTEM = { .flags = FS_CRED_SYSTEM, .owner = FS_OWNER_CORE0 };
+
+// The layer's own record of an open handle (§4.6 rule 4). The handle points back at it by
+// index and cookie; the record points at the handle only so fs_close_owner() can close it, and
+// nothing else follows that pointer: a caller that drops a handle on a stale card leaves a
+// record that the card change has already dropped. Handles are never linked to each other.
+typedef struct {
+    void *handle;                       // the caller's fs_file_t or fs_dir_t
+    uint32_t cookie;                    // 0: the record is free
+    fs_card_t card;
+    uint8_t owner;
+    bool dir;
+} record_t;
+
+static const fs_backend_t *backend;
+static fs_card_t card_seen;             // the backend's card id at the last call
+static record_t records[FS_HANDLES];
+static uint32_t cookies;                // the last cookie given
+
+// The entry pair (§4.6): every public call goes in and out through these. They do nothing
+// while only core 0 calls the layer; once core 1 calls it too, they take and give back the
+// layer's recursive mutex, which covers everything below, the open-file table and the backend
+// included.
+static inline void fs_enter(void) {
+}
+
+static inline void fs_leave(void) {
+}
+
+// --- the card and the records ---------------------------------------------------------------
+
+static void forget_all(void) {
+    fs_table_reset();
+    memset(records, 0, sizeof records);
+}
+
+// At every call: if the card moved on since the last one, every handle is stale. The table
+// forgets its files and the records go, so a stale handle holds nothing a new card needs.
+static void follow_card(void) {
+    if (!backend)
+        return;
+    fs_card_t now = backend->card_id();
+    if (now != card_seen) {
+        forget_all();
+        card_seen = now;
+    }
+}
+
+void fs_init(const fs_backend_t *b) {
+    fs_enter();
+    backend = b;
+    forget_all();
+    card_seen = b ? b->card_id() : 0;
+    fs_leave();
+}
+
+static int record_free(void) {
+    for (int i = 0; i < FS_HANDLES; i++)
+        if (!records[i].cookie)
+            return i;
+    return -1;
+}
+
+static void record_fill(int i, fs_part_t *part, void *handle, const fs_cred_t *who, bool dir) {
+    if (++cookies == 0)
+        cookies = 1;
+    records[i] = (record_t){ .handle = handle, .cookie = cookies, .card = card_seen,
+                             .owner = who->owner, .dir = dir };
+    *part = (fs_part_t){ .card = card_seen, .cookie = cookies, .rec = (uint8_t)i };
+}
+
+// Whether a handle is open on the card mounted now. A closed handle, one whose open failed, one
+// from before a card change and a copy of a handle (another address) all fail it; the cookie
+// makes a stranger's bytes matching by chance unlikely, and the address check makes it the
+// handle's own record.
+static bool part_open(const fs_part_t *part, const void *handle) {
+    if (!backend || part->card != card_seen || part->rec >= FS_HANDLES || !part->cookie)
+        return false;
+    const record_t *r = &records[part->rec];
+    return r->cookie == part->cookie && r->handle == handle && r->card == part->card;
+}
+
+// The record of a handle at this address, if one is open there. Found by the address alone, so
+// that a new handle's bytes are not read before its first open (they may be uninitialized).
+static int record_at(const void *handle) {
+    for (int i = 0; i < FS_HANDLES; i++)
+        if (records[i].cookie && records[i].handle == handle)
+            return i;
+    return -1;
+}
+
+static void part_drop(fs_part_t *part) {
+    if (part->rec < FS_HANDLES && records[part->rec].cookie == part->cookie)
+        records[part->rec] = (record_t){ 0 };
+    part->cookie = 0;
+}
+
+// --- the checks -----------------------------------------------------------------------------
+
+// The write check: today's files_write_allowed() (src/files/files.c), keyed on the cred
+// instead of the shell. A protected path (/sys, /var itself, /var/conf) is changed only by the
+// console or by the firmware from fixed sources.
+static bool may_change(const fs_cred_t *who, const char *path) {
+    return !path_is_protected(path) || (who->flags & (FS_CRED_CONSOLE | FS_CRED_SYSTEM));
+}
+
+static fs_err_t table_err(fs_table_result_t r) {
+    return r == FS_TABLE_OK ? FS_OK : r == FS_TABLE_BUSY ? FS_BUSY : FS_NFILE;
+}
+
+static bool not_found(fs_err_t err) {
+    return err == FS_NOENT || err == FS_NOPATH;
+}
+
+// Before a remove of `path`, or a rename from or to it (§4.3), when the table has files in it
+// (with nothing open there is nothing to find, and key_of() costs a directory lookup over
+// FatFs):
+//   - with `yield` (a remove, a rename's source) and `path` in /sys/log, the file's readers are
+//     revoked, as logreaders.c does today: only the name that goes away, so a rename refused
+//     because its destination exists revokes no one;
+//   - a file still open is FS_BUSY, unless the backend refuses that itself (own_lock): then
+//     only a path in /sys/log is looked up, for the yield.
+// A name that isn't there passes, for the backend to say so; any other failure of the lookup
+// stops the call, since a busy file might go unseen.
+static fs_err_t clear_to_change(const char *path, bool yield) {
+    if (fs_table_in_use() == 0)
+        return FS_OK;
+    bool log = yield && path_is_in_log_dir(path);
+    if (backend->own_lock && !log)
+        return FS_OK;
+    fs_key_t key;
+    fs_err_t err = backend->key_of(path, &key);
+    if (not_found(err))
+        return FS_OK;
+    if (err != FS_OK)
+        return err;
+    if (log)
+        fs_table_yield(key, true);
+    return !backend->own_lock && fs_table_busy(key) ? FS_BUSY : FS_OK;
+}
+
+static bool flags_valid(unsigned flags) {
+    if (flags & ~(FS_O_READ | FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_TRUNC | FS_O_APPEND))
+        return false;
+    if (!(flags & (FS_O_READ | FS_O_WRITE)))
+        return false;
+    if ((flags & (FS_O_EXCL | FS_O_TRUNC)) && !(flags & FS_O_CREATE))
+        return false;
+    return (flags & (FS_O_EXCL | FS_O_TRUNC)) != (FS_O_EXCL | FS_O_TRUNC);
+}
+
+// --- files ----------------------------------------------------------------------------------
+
+static fs_err_t file_close(fs_file_t *f, const int64_t *mtime) {
+    fs_err_t err = backend->close(&f->store, mtime);
+    fs_table_close(&f->ticket);
+    part_drop(&f->part);
+    return err;
+}
+
+// The open, in an order that changes nothing on a refusal: no file is created or emptied for an
+// open the table then refuses.
+//   1. A record for the handle, or FS_NFILE.
+//   2. When the table has files in it, the file's key from its path: the log's readers give way
+//      to a writer, then the table takes the open or refuses it (FS_BUSY, FS_NFILE), all before
+//      the backend opens, creates or truncates. A file not there yet can't conflict; with the
+//      table full it is refused here, before it is created.
+//   3. The backend opens, and gives the key. With the table empty, step 2 was skipped (nothing
+//      to conflict with, and key_of() costs a lookup over FatFs): the table takes the open now
+//      and can't refuse it.
+// A backend with its own lock (fs_backend.h) refuses conflicts itself before it changes
+// anything, so step 2 is only the log's yield, for a writer of a path in /sys/log. The table
+// takes the open after the backend's, which can't conflict: the table sees a part of the opens
+// the backend's lock sees, and its rules are no stricter.
+static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags) {
+    int rec = record_free();
+    if (rec < 0)
+        return FS_NFILE;
+    // A writer for the table: anything that changes the file's contents. For the log readers'
+    // rule, as logreaders.c has it: a writer that only appends lets them read on; any other
+    // (a rewrite, an emptying, a create-only-if-new) revokes them.
+    bool write = flags & (FS_O_WRITE | FS_O_TRUNC);
+    bool yields = flags & (FS_O_WRITE | FS_O_TRUNC | FS_O_EXCL);
+    bool append_only = (flags & FS_O_APPEND) && !(flags & (FS_O_TRUNC | FS_O_EXCL));
+    bool log = path_is_in_log_dir(path);
+
+    fs_ticket_t ticket = { 0 };
+    fs_key_t key = { 0, 0 };
+    bool own_lock = backend->own_lock;
+    if (fs_table_in_use() > 0 && (!own_lock || (log && yields))) {
+        fs_err_t err = backend->key_of(path, &key);
+        if (err == FS_OK) {
+            if (log && yields)
+                fs_table_yield(key, !append_only);
+            if (!own_lock) {
+                err = table_err(fs_table_open(key, write, &ticket));
+                if (err != FS_OK)
+                    return err;
+            }
+        } else if (!not_found(err)) {
+            return err;
+        } else if (!own_lock && (flags & FS_O_CREATE) &&
+                   fs_table_in_use() >= FS_TABLE_ENTRIES) {
+            return FS_NFILE;
+        }
+    }
+
+    fs_key_t opened;
+    fs_err_t err = backend->open(&f->store, path, flags, &opened);
+    if (err != FS_OK) {
+        fs_table_close(&ticket);
+        return err;
+    }
+    // The backend's key is the file's; key_of() gave the same one for a file that was there.
+    // Should a backend ever disagree, the table follows the open's.
+    if (!ticket.held || opened.hi != key.hi || opened.lo != key.lo) {
+        fs_table_close(&ticket);
+        err = table_err(fs_table_open(opened, write, &ticket));
+        if (err != FS_OK) {
+            backend->close(&f->store, NULL);
+            return err;
+        }
+    }
+    record_fill(rec, &f->part, f, who, false);
+    f->flags = (uint8_t)flags;
+    f->log = log;
+    f->key = opened;
+    f->ticket = ticket;
+    return FS_OK;
+}
+
+fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags) {
+    assert(f && who && path);
+    fs_enter();
+    follow_card();
+    // A handle still open here is closed first. A record for this address whose handle doesn't
+    // match it (the memory reused without a close) only goes: its table entry stays until the
+    // card changes, as an unclosed FIL's lock slot does in FatFs.
+    int old = record_at(f);
+    if (old >= 0 && part_open(&f->part, f))
+        file_close(f, NULL);
+    else if (old >= 0)
+        records[old] = (record_t){ 0 };
+    f->part = (fs_part_t){ 0 };
+    fs_err_t err;
+    if (!flags_valid(flags))
+        err = FS_INVAL;
+    else if ((flags & (FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_APPEND)) &&
+             !may_change(who, path))
+        err = FS_ACCES;
+    else if (!backend)
+        err = FS_NOCARD;
+    else
+        err = file_open(f, who, path, flags);
+    fs_leave();
+    return err;
+}
+
+// The start of every call on an open file handle.
+static fs_err_t file_ready(const fs_file_t *f) {
+    follow_card();
+    return part_open(&f->part, f) ? FS_OK : FS_STALE;
+}
+
+fs_err_t fs_read(fs_file_t *f, void *buf, size_t n, size_t *got) {
+    *got = 0;
+    fs_enter();
+    fs_err_t err = file_ready(f);
+    if (err == FS_OK && !(f->flags & FS_O_READ))
+        err = FS_ACCES;
+    if (err == FS_OK && fs_table_revoked(&f->ticket))
+        err = FS_REVOKED;
+    if (err == FS_OK)
+        err = backend->read(&f->store, buf, n, got);
+    fs_leave();
+    return err;
+}
+
+fs_err_t fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put) {
+    *put = 0;
+    fs_enter();
+    fs_err_t err = file_ready(f);
+    if (err == FS_OK && !(f->flags & FS_O_WRITE))
+        err = FS_ACCES;
+    if (err == FS_OK)
+        err = backend->write(&f->store, buf, n, put);
+    fs_leave();
+    return err;
+}
+
+fs_err_t fs_seek(fs_file_t *f, uint64_t pos) {
+    fs_enter();
+    fs_err_t err = file_ready(f);
+    if (err == FS_OK && fs_table_revoked(&f->ticket))
+        err = FS_REVOKED;
+    if (err == FS_OK)
+        err = backend->seek(&f->store, pos);
+    fs_leave();
+    return err;
+}
+
+uint64_t fs_tell(const fs_file_t *f) {
+    fs_enter();
+    uint64_t v = file_ready(f) == FS_OK ? backend->tell(&f->store) : 0;
+    fs_leave();
+    return v;
+}
+
+uint64_t fs_size(const fs_file_t *f) {
+    fs_enter();
+    uint64_t v = file_ready(f) == FS_OK ? backend->size(&f->store) : 0;
+    fs_leave();
+    return v;
+}
+
+fs_err_t fs_file_id(const fs_file_t *f, fs_id_t *id) {
+    *id = (fs_id_t){ 0, 0 };
+    fs_enter();
+    fs_err_t err = file_ready(f);
+    if (err == FS_OK)
+        err = backend->file_id(&f->store, id);
+    fs_leave();
+    return err;
+}
+
+// Cutting a log file frees what its readers read: they are revoked first (§4.3).
+fs_err_t fs_truncate(fs_file_t *f) {
+    fs_enter();
+    fs_err_t err = file_ready(f);
+    if (err == FS_OK && !(f->flags & FS_O_WRITE))
+        err = FS_ACCES;
+    if (err == FS_OK) {
+        if (f->log)
+            fs_table_yield(f->key, true);
+        err = backend->truncate(&f->store);
+    }
+    fs_leave();
+    return err;
+}
+
+fs_err_t fs_sync(fs_file_t *f) {
+    fs_enter();
+    fs_err_t err = file_ready(f);
+    if (err == FS_OK)
+        err = backend->sync(&f->store);
+    fs_leave();
+    return err;
+}
+
+// A stale handle's close calls no backend: its card is gone, and the card change dropped its
+// record and its place in the table already.
+fs_err_t fs_close(fs_file_t *f) {
+    fs_enter();
+    fs_err_t err = file_ready(f);
+    if (err == FS_OK)
+        err = file_close(f, NULL);
+    else
+        f->part.cookie = 0;
+    fs_leave();
+    return err;
+}
+
+// The time goes only to a handle opened to write: it passed the write check at its open.
+fs_err_t fs_close_at(fs_file_t *f, int64_t mtime) {
+    fs_enter();
+    fs_err_t err = file_ready(f);
+    if (err == FS_OK)
+        err = file_close(f, (f->flags & FS_O_WRITE) ? &mtime : NULL);
+    else
+        f->part.cookie = 0;
+    fs_leave();
+    return err;
+}
+
+// --- names and directories ------------------------------------------------------------------
+
+fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st) {
+    assert(who && path);
+    memset(st, 0, sizeof *st);
+    fs_enter();
+    follow_card();
+    fs_err_t err = backend ? backend->stat(path, st) : FS_NOCARD;
+    fs_leave();
+    return err;
+}
+
+static fs_err_t dir_close(fs_dir_t *d) {
+    fs_err_t err = backend->closedir(&d->store);
+    part_drop(&d->part);
+    return err;
+}
+
+fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path) {
+    assert(d && who && path);
+    fs_enter();
+    follow_card();
+    int old = record_at(d);
+    if (old >= 0 && part_open(&d->part, d))
+        dir_close(d);
+    else if (old >= 0)
+        records[old] = (record_t){ 0 };
+    d->part = (fs_part_t){ 0 };
+    fs_err_t err = FS_NOCARD;
+    if (backend) {
+        int rec = record_free();
+        err = rec < 0 ? FS_NFILE : backend->opendir(&d->store, path);
+        if (err == FS_OK)
+            record_fill(rec, &d->part, d, who, true);
+    }
+    fs_leave();
+    return err;
+}
+
+static fs_err_t dir_ready(const fs_dir_t *d) {
+    follow_card();
+    return part_open(&d->part, d) ? FS_OK : FS_STALE;
+}
+
+fs_err_t fs_readdir(fs_dir_t *d, fs_stat_t *st) {
+    memset(st, 0, sizeof *st);
+    fs_enter();
+    fs_err_t err = dir_ready(d);
+    if (err == FS_OK)
+        err = backend->readdir(&d->store, st);
+    fs_leave();
+    return err;
+}
+
+uint64_t fs_dir_size(const fs_dir_t *d) {
+    fs_enter();
+    uint64_t v = dir_ready(d) == FS_OK ? backend->dir_size(&d->store) : 0;
+    fs_leave();
+    return v;
+}
+
+uint64_t fs_dir_tell(const fs_dir_t *d) {
+    fs_enter();
+    uint64_t v = dir_ready(d) == FS_OK ? backend->dir_tell(&d->store) : 0;
+    fs_leave();
+    return v;
+}
+
+fs_err_t fs_dir_seek(fs_dir_t *d, uint64_t pos) {
+    fs_enter();
+    fs_err_t err = dir_ready(d);
+    if (err == FS_OK)
+        err = backend->dir_seek(&d->store, pos);
+    fs_leave();
+    return err;
+}
+
+fs_err_t fs_closedir(fs_dir_t *d) {
+    fs_enter();
+    fs_err_t err = dir_ready(d);
+    if (err == FS_OK)
+        err = dir_close(d);
+    else
+        d->part.cookie = 0;
+    fs_leave();
+    return err;
+}
+
+// The start of every call that changes a path: the write check, then a backend to call.
+static fs_err_t change_ready(const fs_cred_t *who, const char *path) {
+    assert(who && path);
+    if (!may_change(who, path))
+        return FS_ACCES;
+    follow_card();
+    return backend ? FS_OK : FS_NOCARD;
+}
+
+fs_err_t fs_mkdir(const fs_cred_t *who, const char *path) {
+    fs_enter();
+    fs_err_t err = change_ready(who, path);
+    if (err == FS_OK)
+        err = backend->mkdir(path);
+    fs_leave();
+    return err;
+}
+
+fs_err_t fs_remove(const fs_cred_t *who, const char *path) {
+    fs_enter();
+    fs_err_t err = change_ready(who, path);
+    if (err == FS_OK)
+        err = clear_to_change(path, true);
+    if (err == FS_OK)
+        err = backend->remove(path);
+    fs_leave();
+    return err;
+}
+
+// Both names are checked for open files: the source is moved away from its readers, and an
+// existing destination would be replaced (phase 3's atomic replace; FS_EXIST from the backend
+// now). Only the source's log readers are revoked, as logreaders.c does.
+fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags) {
+    assert(to);
+    fs_enter();
+    fs_err_t err = change_ready(who, from);
+    if (err == FS_OK && !may_change(who, to))
+        err = FS_ACCES;
+    if (err == FS_OK && flags != 0)
+        err = FS_INVAL;
+    if (err == FS_OK)
+        err = clear_to_change(from, true);
+    if (err == FS_OK)
+        err = clear_to_change(to, false);
+    if (err == FS_OK)
+        err = backend->rename(from, to);
+    fs_leave();
+    return err;
+}
+
+fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
+    fs_enter();
+    fs_err_t err = change_ready(who, path);
+    if (err == FS_OK)
+        err = backend->set_times(path, mtime);
+    fs_leave();
+    return err;
+}
+
+fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
+    fs_enter();
+    fs_err_t err = change_ready(who, path);
+    if (err == FS_OK)
+        err = backend->set_mode(path, mode);
+    fs_leave();
+    return err;
+}
+
+fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid) {
+    fs_enter();
+    fs_err_t err = change_ready(who, path);
+    if (err == FS_OK)
+        err = backend->set_owner(path, uid, gid);
+    fs_leave();
+    return err;
+}
+
+fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes) {
+    *total = *free_bytes = 0;
+    fs_enter();
+    follow_card();
+    fs_err_t err = backend ? backend->space(total, free_bytes) : FS_NOCARD;
+    fs_leave();
+    return err;
+}
+
+fs_card_t fs_card_id(void) {
+    fs_enter();
+    follow_card();
+    fs_card_t id = card_seen;
+    fs_leave();
+    return id;
+}
+
+// The one place a record's handle pointer is followed: the owner's jobs are stopped, and their
+// memory is freed only after this returns (§4.6 rule 4). A handle that no longer carries its
+// record's cookie (reused for another open without a close, which fs_open() handles) is only
+// forgotten.
+void fs_close_owner(uint8_t owner) {
+    fs_enter();
+    follow_card();
+    for (int i = 0; i < FS_HANDLES; i++) {
+        record_t *r = &records[i];
+        if (!r->cookie || r->owner != owner)
+            continue;
+        if (r->dir) {
+            fs_dir_t *d = r->handle;
+            if (part_open(&d->part, d))
+                dir_close(d);
+        } else {
+            fs_file_t *f = r->handle;
+            if (part_open(&f->part, f))
+                file_close(f, NULL);
+        }
+        *r = (record_t){ 0 };
+    }
+    fs_leave();
+}
+
+// --- errors ---------------------------------------------------------------------------------
+
+// The words are today's, so that no message changes when a caller moves onto the layer: each is
+// what files_error() (src/files/files.c) prints for the FRESULT the code comes from, or, for
+// the causes FR_DENIED hides, what files_error_at() prints once it has looked. FS_NOMEM and
+// FS_STALE fall through files_error() to FatFs's own text (FRESULT_str() in lib/sdcard). Only
+// FS_NOTDIR and FS_NAMETOOLONG are new (§4.2: "a name too long says so").
+static const char *const words[] = {
+    [FS_OK] = "Succeeded",
+    [FS_NOENT] = "no such file",
+    [FS_NOPATH] = "no such directory",
+    [FS_EXIST] = "already exists",
+    [FS_NOTDIR] = "not a directory",
+    [FS_ISDIR] = "is a directory",
+    [FS_NOTEMPTY] = "directory not empty",
+    [FS_ACCES] = "read-only",
+    [FS_BUSY] = "in use by another command",
+    [FS_NOSPC] = "the card is full",
+    [FS_NFILE] = "too many files open at once",
+    [FS_NAMETOOLONG] = "name too long",
+    [FS_INVAL] = "invalid name",
+    [FS_IO] = "the card failed a read or write (sd shows the counts)",
+    [FS_NOMEM] = "LFN working buffer could not be allocated",
+    [FS_NOCARD] = "card not ready",
+    [FS_STALE] = "The file/directory object is invalid",
+    [FS_REVOKED] = "the log file was rotated: open it again",
+    [FS_CORRUPT] = "the file system is damaged (sd check looks)",
+};
+
+const char *fs_strerror(fs_err_t err) {
+    if ((unsigned)err < sizeof words / sizeof words[0] && words[err])
+        return words[err];
+    return "Unknown";
+}
