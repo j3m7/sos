@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/files/stage.c (docs/design/fs-layout.md §4) on real FatFs exFAT images: a
-// staged replace with the power cut after every sector it writes (so after each step and inside
-// each rename, unlink and close), then the sweep at the next mount. Whatever the cut, the target
-// must read as the whole old file or the whole new one (or, for a new file, be absent), the
-// staging directory must be empty unless the sweep left a set for sd check fix, and a second
-// sweep must change nothing. Also: the tree mapping, and the sweep's checks on a .dst record.
+// src/files/stage.c (docs/design/fs-layout.md §4) through the file layer's FatFs backend, on
+// real FatFs exFAT images: a staged replace with the power cut after every sector it writes (so
+// after each step and inside each rename, unlink and close), then the sweep at the next mount.
+// Whatever the cut, the target must read as the whole old file or the whole new one (or, for a
+// new file, be absent), the staging directory must be empty unless the sweep left a set for sd
+// check fix, and a second sweep must change nothing. Also: the tree mapping, and the sweep's checks on a .dst record.
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -18,6 +18,7 @@
 #include "files/sdcard.h"
 #include "files/stage.h"
 #include "files/holds.h"
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 
 #include "test.h"
@@ -33,6 +34,16 @@ bool sdcard_mounted(void) {
 uint32_t sdcard_generation(void) {
     return card_gen;
 }
+
+// A mount, as the firmware's: each is a new card to the file layer (src/fs), which stage.c's
+// calls go through, so a handle left open by a cut is forgotten (here card_gen stays the same).
+static bool mount(fsck_disk_t *d) {
+    if (!fsck_disk_mount(d))
+        return false;
+    fs_init(&fs_fat_backend);
+    return true;
+}
+
 #define OLD_SIZE 3000u                  // a cluster or more
 #define NEW_SIZE 5000u
 
@@ -112,7 +123,7 @@ static const fsck_result_t *check_disk(fsck_disk_t *d) {
 static fsck_disk_t *base_disk(bool replace) {
     fsck_disk_t *d = fsck_disk_format(131072, FM_EXFAT, 1, 0);
     CHECK(d != NULL);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     CHECK(f_mkdir("/sys") == FR_OK);
     CHECK(f_mkdir("/sys/man") == FR_OK);
     if (replace)
@@ -124,13 +135,13 @@ static fsck_disk_t *base_disk(bool replace) {
 // Stage the new file and commit it with the power cut after `cut` sector writes of the commit
 // (-1: no cut). The sectors the commit wrote come back in *writes.
 static void commit_with_cut(fsck_disk_t *d, int64_t cut, uint32_t *writes) {
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     stage_t st;
-    CHECK(stage_open(&st, TARGET) == FR_OK);
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
     for (uint32_t i = 0; i < NEW_SIZE; i++) {
         uint8_t b = byte_of(2, i);
-        UINT w;
-        CHECK(f_write(&st.f, &b, 1, &w) == FR_OK && w == 1);
+        size_t w;
+        CHECK(fs_write(&st.f, &b, 1, &w) == FS_OK && w == 1);
     }
     fsck_disk_writes = 0;
     fsck_disk_cut_after = cut;
@@ -146,8 +157,8 @@ static void commit_with_cut(fsck_disk_t *d, int64_t cut, uint32_t *writes) {
 // After a cut: the next mount's sweep, then checks.
 static void sweep_and_check(fsck_disk_t *d, bool replace, int64_t cut, const char *fs) {
     said[0] = '\0';
-    CHECK(fsck_disk_mount(d));
-    unsigned left = stage_sweep(say, NULL);
+    CHECK(mount(d));
+    unsigned left = stage_sweep(&FS_SYSTEM, say, NULL);
     int got = which(TARGET);
     bool whole = got == 2 || (replace ? got == 1 : got == 0);
     if (!whole)
@@ -168,7 +179,7 @@ static void sweep_and_check(fsck_disk_t *d, bool replace, int64_t cut, const cha
     // A second sweep changes nothing.
     char before[sizeof(said)];
     snprintf(before, sizeof(before), "%s", said);
-    CHECK_EQ(stage_sweep(NULL, NULL), left);
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), left);
     CHECK_EQ(which(TARGET), got);
     fsck_disk_unmount();
     // What sd check sees: the sweep never deletes a file whose clusters another entry still
@@ -196,18 +207,18 @@ static void every_cut(bool replace, const char *fs) {
         // The sweep loses power too: after each of its writes, then a whole sweep at the next
         // mount must still settle it.
         d = fsck_disk_copy(after);
-        CHECK(fsck_disk_mount(d));
+        CHECK(mount(d));
         fsck_disk_writes = 0;
-        stage_sweep(NULL, NULL);
+        stage_sweep(&FS_SYSTEM, NULL, NULL);
         uint32_t sweep_writes = fsck_disk_writes;
         fsck_disk_unmount();
         fsck_disk_free(d);
         for (int64_t k = 0; k < (int64_t)sweep_writes; k++) {
             d = fsck_disk_copy(after);
-            CHECK(fsck_disk_mount(d));
+            CHECK(mount(d));
             fsck_disk_writes = 0;
             fsck_disk_cut_after = k;
-            stage_sweep(NULL, NULL);
+            stage_sweep(&FS_SYSTEM, NULL, NULL);
             fsck_disk_cut_after = -1;
             fsck_disk_unmount();
             sweep_and_check(d, replace, cut * 1000 + k, fs);
@@ -232,16 +243,16 @@ TEST(new_file_survives_a_cut_anywhere_exfat) { every_cut(false, "exFAT"); }
 // A cut while .new is still being written (step 1): no record, so the sweep only removes it.
 TEST(cut_while_staging_leaves_the_old_file) {
     fsck_disk_t *d = base_disk(true);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     stage_t st;
-    CHECK(stage_open(&st, TARGET) == FR_OK);
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
     uint8_t b = 7;
-    UINT w;
-    CHECK(f_write(&st.f, &b, 1, &w) == FR_OK);
-    CHECK(f_sync(&st.f) == FR_OK);          // some of it on the card
+    size_t w;
+    CHECK(fs_write(&st.f, &b, 1, &w) == FS_OK);
+    CHECK(fs_sync(&st.f) == FS_OK);          // some of it on the card
     fsck_disk_unmount();                    // the power goes before the close
-    CHECK(fsck_disk_mount(d));
-    CHECK_EQ(stage_sweep(NULL, NULL), 0);
+    CHECK(mount(d));
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);
     CHECK_EQ(which(TARGET), 1);
     CHECK_EQ(entries("/sys/tmp"), 0);
     fsck_disk_unmount();
@@ -250,9 +261,9 @@ TEST(cut_while_staging_leaves_the_old_file) {
 
 TEST(abort_leaves_the_target) {
     fsck_disk_t *d = base_disk(true);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     stage_t st;
-    CHECK(stage_open(&st, TARGET) == FR_OK);
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
     stage_abort(&st);
     CHECK_EQ(which(TARGET), 1);
     CHECK_EQ(entries("/sys/tmp"), 0);
@@ -264,20 +275,20 @@ TEST(abort_leaves_the_target) {
 // the stage left empty.
 TEST(commit_new_never_replaces) {
     fsck_disk_t *d = base_disk(false);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     stage_t st;
-    UINT w;
-    CHECK(stage_open(&st, TARGET) == FR_OK);
-    CHECK(f_write(&st.f, "x", 1, &w) == FR_OK && w == 1);
+    size_t w;
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
+    CHECK(fs_write(&st.f, "x", 1, &w) == FS_OK && w == 1);
     CHECK(write_file(TARGET, OLD_SIZE, 1));     // made after the stage opened
     CHECK_EQ(stage_commit_new(&st), FR_EXIST);
     CHECK_EQ(which(TARGET), 1);
     CHECK_EQ(entries("/sys/tmp"), 0);
     CHECK(f_unlink(TARGET) == FR_OK);
-    CHECK(stage_open(&st, TARGET) == FR_OK);
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
     for (uint32_t i = 0; i < NEW_SIZE; i++) {
         uint8_t b = byte_of(2, i);
-        CHECK(f_write(&st.f, &b, 1, &w) == FR_OK && w == 1);
+        CHECK(fs_write(&st.f, &b, 1, &w) == FS_OK && w == 1);
     }
     CHECK_EQ(stage_commit_new(&st), FR_OK);
     CHECK_EQ(which(TARGET), 2);
@@ -292,13 +303,13 @@ TEST(commit_new_never_replaces) {
 TEST(a_card_change_leaves_the_staged_names_alone) {
     for (int how = 0; how < 3; how++) {     // commit; close; closed before, commit after
         fsck_disk_t *d = base_disk(true);
-        CHECK(fsck_disk_mount(d));
+        CHECK(mount(d));
         stage_t st;
-        CHECK(stage_open(&st, TARGET) == FR_OK);
-        UINT w;
+        CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
+        size_t w;
         uint8_t b = 7;
-        CHECK(f_write(&st.f, &b, 1, &w) == FR_OK);
-        CHECK(f_sync(&st.f) == FR_OK);
+        CHECK(fs_write(&st.f, &b, 1, &w) == FS_OK);
+        CHECK(fs_sync(&st.f) == FS_OK);
         if (how == 2)
             CHECK_EQ(stage_close(&st), FR_OK);  // complete before the pull, as tz install does
         fsck_disk_unmount();                // pulled ...
@@ -324,13 +335,13 @@ extern int stub_holders, stub_bad_releases;
 
 TEST(a_stage_holds_the_files_while_open) {
     fsck_disk_t *d = base_disk(true);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     stage_t st;
-    UINT w;
+    size_t w;
     for (int how = 0; how < 5; how++) {     // close+commit; commit; abort; commit_new refused;
-        CHECK(stage_open(&st, TARGET) == FR_OK);            // close, then abort
+        CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);            // close, then abort
         CHECK_EQ(stub_holders, 1);
-        CHECK(f_write(&st.f, "x", 1, &w) == FR_OK);
+        CHECK(fs_write(&st.f, "x", 1, &w) == FS_OK);
         if (how == 0) {
             CHECK_EQ(stage_close(&st), FR_OK);
             CHECK_EQ(stub_holders, 0);      // closed: nothing open any more
@@ -350,7 +361,7 @@ TEST(a_stage_holds_the_files_while_open) {
         stage_abort(&st);                   // a second end gives nothing back
         CHECK_EQ(stub_holders, 0);
     }
-    CHECK_EQ(stage_open(&st, "/home/x"), FR_INVALID_NAME);  // not opened: nothing held
+    CHECK_EQ(stage_open(&st, &FS_SYSTEM, "/home/x"), FR_INVALID_NAME);  // not opened: nothing held
     CHECK_EQ(stub_holders, 0);
     CHECK_EQ(stub_bad_releases, 0);
     fsck_disk_unmount();
@@ -362,13 +373,13 @@ TEST(a_stage_holds_the_files_while_open) {
 // below 0.
 TEST(a_card_change_drops_the_stages_hold) {
     fsck_disk_t *d = base_disk(true);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     stage_t st;
-    CHECK(stage_open(&st, TARGET) == FR_OK);
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
     CHECK_EQ(stub_holders, 1);
     fsck_disk_unmount();
     fsck_disk_t *other = fsck_disk_copy(d);
-    CHECK(fsck_disk_mount(other));
+    CHECK(fsck_disk_mount(other));     // card_gen moves: the layer sees it
     card_gen++;
     files_hold_t mine = files_hold();       // a holder on the new card
     CHECK_EQ(stub_holders, 1);
@@ -380,6 +391,30 @@ TEST(a_card_change_drops_the_stages_hold) {
     CHECK_EQ(stub_bad_releases, 0);
     fsck_disk_unmount();
     fsck_disk_free(other);
+    fsck_disk_free(d);
+}
+
+// Every name a stage changes is changed as the cred it was opened with (#1196): a user's stage
+// can't make or write /sys/tmp, while it passes /var (protected itself) on its way to /var/tmp.
+TEST(a_stage_works_as_its_cred) {
+    fsck_disk_t *d = base_disk(false);
+    CHECK(mount(d));
+    stage_t st;
+    CHECK_EQ(stage_open(&st, &FS_USER, TARGET), FR_DENIED);         // /sys/tmp not made
+    CHECK(f_mkdir("/sys/tmp") == FR_OK);
+    CHECK_EQ(stage_open(&st, &FS_USER, TARGET), FR_DENIED);         // .new not made
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(entries("/sys/tmp"), 0);
+    CHECK(f_mkdir("/var") == FR_OK);
+    CHECK(f_mkdir("/var/mail") == FR_OK);
+    CHECK_EQ(stage_open(&st, &FS_USER, "/var/mail/state"), FR_OK);
+    size_t w;
+    CHECK(fs_write(&st.f, "x", 1, &w) == FS_OK && w == 1);
+    CHECK_EQ(stage_commit(&st), FR_OK);
+    CHECK_EQ(entries("/var/tmp"), 0);
+    FILINFO fi;
+    CHECK(f_stat("/var/mail/state", &fi) == FR_OK && fi.fsize == 1);
+    fsck_disk_unmount();
     fsck_disk_free(d);
 }
 
@@ -402,7 +437,7 @@ TEST(tree_mapping) {
 // A record the sweep won't act on: left in place and said.
 static void bad_record(const char *tmp, const char *rec, bool target_there) {
     fsck_disk_t *d = base_disk(true);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     f_mkdir("/var");
     f_mkdir("/var/conf");
     char dir[64], p[96];
@@ -419,7 +454,7 @@ static void bad_record(const char *tmp, const char *rec, bool target_there) {
     if (!target_there)
         CHECK(f_unlink(TARGET) == FR_OK);
     said[0] = '\0';
-    CHECK_EQ(stage_sweep(say, NULL), 1);
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, say, NULL), 1);
     CHECK(strstr(said, "ignored") != NULL);
     CHECK_EQ(entries(dir), 2);              // left for a person to look at
     CHECK_EQ(which(TARGET), target_there ? 1 : 0);
@@ -441,11 +476,11 @@ TEST(sweep_checks_the_record) {
 // Stray files in a staging directory are removed; a stage made after a sweep starts clean.
 TEST(sweep_removes_strays) {
     fsck_disk_t *d = base_disk(true);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     f_mkdir("/sys/tmp");
     CHECK(write_file("/sys/tmp/sd-test", 100, 3));
     CHECK(write_file("/sys/tmp/whatever.part", 100, 3));
-    CHECK_EQ(stage_sweep(NULL, NULL), 0);
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);
     CHECK_EQ(entries("/sys/tmp"), 0);
     CHECK_EQ(which(TARGET), 1);
     fsck_disk_unmount();
@@ -456,7 +491,7 @@ TEST(sweep_removes_strays) {
 // part of the work, and later mounts finish it.
 TEST(sweep_is_bounded_per_mount) {
     fsck_disk_t *d = base_disk(true);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     f_mkdir("/sys/tmp");
     for (int i = 0; i < 40; i++) {
         char p[48];
@@ -466,7 +501,7 @@ TEST(sweep_is_bounded_per_mount) {
     unsigned sweeps = 0;
     while (entries("/sys/tmp") && sweeps < 10) {
         unsigned before = entries("/sys/tmp");
-        CHECK_EQ(stage_sweep(NULL, NULL), 0);
+        CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);
         CHECK(before - entries("/sys/tmp") <= 16);      // STRAYS_MAX per directory and mount
         sweeps++;
     }
@@ -489,13 +524,13 @@ static void put_set_file(const char *dir, unsigned k, const char *ext) {
 // may be the only copy of its target); the next mount settles them.
 TEST(untracked_sets_survive_the_sweep) {
     fsck_disk_t *d = base_disk(true);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     f_mkdir("/sys/tmp");
     for (unsigned k = 0; k < 40; k++)
         put_set_file("/sys/tmp", k, ".new");            // never complete: settled by deleting
-    CHECK_EQ(stage_sweep(NULL, NULL), 0);
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);
     CHECK_EQ(entries("/sys/tmp"), 8);                    // the 8 past SETS_MAX, kept
-    CHECK_EQ(stage_sweep(NULL, NULL), 0);
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);
     CHECK_EQ(entries("/sys/tmp"), 0);
     fsck_disk_unmount();
     fsck_disk_free(d);
@@ -504,17 +539,17 @@ TEST(untracked_sets_survive_the_sweep) {
 // F080: a staging directory that can't be read whole is left as it is.
 TEST(a_read_error_leaves_the_directory) {
     fsck_disk_t *d = base_disk(true);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     f_mkdir("/sys/tmp");
     for (unsigned k = 0; k < 60; k++)                   // several directory sectors
         put_set_file("/sys/tmp", k, ".new");
     CHECK(write_file("/sys/tmp/stray", 10, 1));
     unsigned before = entries("/sys/tmp");
     fsck_disk_unmount();
-    CHECK(fsck_disk_mount(d));                          // a cold cache: the walk reads the card
+    CHECK(mount(d));                                    // a cold cache: the walk reads the card
     said[0] = '\0';
     fsck_disk_reads_left = 2;
-    stage_sweep(say, NULL);
+    stage_sweep(&FS_SYSTEM, say, NULL);
     fsck_disk_reads_left = -1;
     CHECK(strstr(said, "/sys/tmp can't be read") != NULL);
     CHECK_EQ(entries("/sys/tmp"), before);
@@ -525,7 +560,7 @@ TEST(a_read_error_leaves_the_directory) {
 // F081: a .old that can't be removed (open elsewhere: FF_FS_LOCK) keeps its record, the .dst.
 TEST(a_kept_old_keeps_its_record) {
     fsck_disk_t *d = base_disk(true);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     f_mkdir("/sys/tmp");
     static const char rec[] = "replace\n" TARGET "\n";
     FIL f;
@@ -536,12 +571,12 @@ TEST(a_kept_old_keeps_its_record) {
     CHECK(write_file("/sys/tmp/0000abcd.old", OLD_SIZE, 1));  // cut in step 5
     FIL held;
     CHECK(f_open(&held, "/sys/tmp/0000abcd.old", FA_READ) == FR_OK);
-    stage_sweep(NULL, NULL);
+    stage_sweep(&FS_SYSTEM, NULL, NULL);
     FILINFO fi;
     CHECK(f_stat("/sys/tmp/0000abcd.old", &fi) == FR_OK);
     CHECK(f_stat("/sys/tmp/0000abcd.dst", &fi) == FR_OK);    // kept with it
     f_close(&held);
-    stage_sweep(NULL, NULL);
+    stage_sweep(&FS_SYSTEM, NULL, NULL);
     CHECK_EQ(entries("/sys/tmp"), 0);
     CHECK_EQ(which(TARGET), 1);
     fsck_disk_unmount();
@@ -552,12 +587,12 @@ TEST(a_kept_old_keeps_its_record) {
 // (one may lie past the cap) and the mount says so.
 TEST(a_flooded_directory_is_read_in_bounds) {
     fsck_disk_t *d = base_disk(true);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     f_mkdir("/sys/tmp");
     for (unsigned k = 0; k < 600; k++)
         put_set_file("/sys/tmp", k, ".new");
     said[0] = '\0';
-    CHECK_EQ(stage_sweep(say, NULL), 0);
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, say, NULL), 0);
     CHECK(strstr(said, "/sys/tmp holds more than 512 entries") != NULL);
     CHECK_EQ(entries("/sys/tmp"), 600);
     fsck_disk_unmount();
@@ -568,12 +603,12 @@ TEST(a_flooded_directory_is_read_in_bounds) {
 TEST(a_file_in_the_layouts_way) {
     fsck_disk_t *d = fsck_disk_format(131072, FM_EXFAT, 1, 0);
     CHECK(d != NULL);
-    CHECK(fsck_disk_mount(d));
+    CHECK(mount(d));
     CHECK(f_mkdir("/var") == FR_OK);
     CHECK(write_file("/var/tmp", 10, 1));
-    const char *where = NULL;
-    CHECK_EQ(stage_make_layout(&where), FR_EXIST);
-    CHECK(where && !strcmp(where, "/var/tmp"));
+    char where[STAGE_WHERE_MAX] = "x";
+    CHECK_EQ(stage_make_layout(&FS_SYSTEM, where, sizeof(where)), FR_EXIST);
+    CHECK(!strcmp(where, "/var/tmp"));
     fsck_disk_unmount();
     fsck_disk_free(d);
 }
@@ -581,9 +616,9 @@ TEST(a_file_in_the_layouts_way) {
 TEST(layout_made_on_a_new_card) {
     fsck_disk_t *d = fsck_disk_format(131072, FM_EXFAT, 1, 0);
     CHECK(d != NULL);
-    CHECK(fsck_disk_mount(d));
-    CHECK(stage_make_layout(NULL) == FR_OK);
-    CHECK(stage_make_layout(NULL) == FR_OK);            // again: nothing to do
+    CHECK(mount(d));
+    CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FR_OK);
+    CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FR_OK);     // again: nothing to do
     static const char *const dirs[] = {
         "/sys/log", "/sys/man", "/sys/tz", "/sys/tmp", "/var/conf/tls", "/var/conf/mail",
         "/var/conf/tmp", "/var/mail/_state", "/var/lua/lib", "/var/inbox", "/var/tmp",
@@ -592,7 +627,7 @@ TEST(layout_made_on_a_new_card) {
         FILINFO fi;
         CHECK(f_stat(dirs[i], &fi) == FR_OK && (fi.fattrib & AM_DIR));
     }
-    CHECK_EQ(stage_sweep(NULL, NULL), 0);           // empty staging directories: nothing
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);   // empty staging directories: nothing
     fsck_disk_unmount();
     fsck_disk_free(d);
 }
@@ -600,6 +635,7 @@ TEST(layout_made_on_a_new_card) {
 TEST_MAIN(
     RUN(tree_mapping);
     RUN(a_stage_holds_the_files_while_open);
+    RUN(a_stage_works_as_its_cred);
     RUN(a_card_change_drops_the_stages_hold);
     RUN(layout_made_on_a_new_card);
     RUN(untracked_sets_survive_the_sweep);

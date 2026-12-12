@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "core/heap.h"
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 #include "mail_fake_server.h"
 #include "mail/change.h"
@@ -62,6 +63,7 @@ static void fresh(void) {
     }
     disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(fsck_disk_mount(disk));
+    fs_init(&fs_fat_backend);           // stage.c's calls go through the layer to this card
     fake_imap_free(&srv);
     fake_imap_init(&srv);
     trash = NULL;

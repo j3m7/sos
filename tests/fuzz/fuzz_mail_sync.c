@@ -39,6 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 #include "mail/imap.h"
 #include "mail/index.h"
@@ -432,6 +433,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     fsck_disk_t *disk = fsck_disk_copy(base);
     if (!disk || !fsck_disk_mount(disk))
         FAIL("the card copy doesn't mount");
+    fs_init(&fs_fat_backend);           // stage.c's calls go through the layer to this card
 
     fake_imap_init(&srv);
     nrenamed = 0;

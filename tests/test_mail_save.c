@@ -16,6 +16,8 @@
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
+#include "fs/fs_backend.h"
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 #include "mail/mail_cmd.h"
 #include "mail/mail_read.h"
@@ -71,6 +73,10 @@ files_card_t files_card(void) {
 bool files_card_changed(files_card_t card) {
     return card != card_gen;
 }
+// files.c's rule: the console's cred for an admin shell, else a user's.
+const fs_cred_t *files_cred(const shell_t *sh) {
+    return sh && sh->io && sh->io->admin ? &FS_CONSOLE : &FS_USER;
+}
 // The files holds (tests/stub_sdcard_gen.c) count on sdcard_generation(): with holds_see_swap
 // they see the change too, as on the board; without, only the save's own releases (#849).
 extern int stub_holders, stub_bad_releases;
@@ -125,12 +131,23 @@ bool mail_msg_path(shell_t *sh, const char *cmd, const char *account, const char
 static fsck_disk_t *disk;
 static shell_t sh;
 
+// The layer's FatFs backend with the card the disk is: it is never mounted again here, so a
+// swap the test acts out (card_gen) is seen by mail_save.c and the holds, as before, while the
+// layer, like FatFs, still sees the one mount (on the board both would see a new mount).
+static fs_card_t one_mount(void) {
+    return 1;
+}
+static fs_backend_t layer_backend;
+
 static void card(void) {
     if (!disk) {
         disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
         CHECK(disk != NULL);
         CHECK(fsck_disk_mount(disk));
-        CHECK(stage_make_layout(NULL) == FR_OK);
+        layer_backend = fs_fat_backend;
+        layer_backend.card_id = one_mount;
+        fs_init(&layer_backend);            // stage.c's calls go through the layer to this card
+        CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FR_OK);
         CHECK(f_mkdir("/var/mail/a") == FR_OK);
         CHECK(f_mkdir("/var/mail/a/cur") == FR_OK);
     }

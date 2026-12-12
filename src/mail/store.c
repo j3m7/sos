@@ -141,10 +141,11 @@ const char *mail_store_set_sent(const char *name, bool append, bool *changed) {
         size_t n = mail_account_format(&w->a, text, TEXT_SIZE);
         char path[48];
         account_path(path, name, "");
-        FRESULT fr = n == 0 ? FR_INVALID_PARAMETER : stage_open(&w->st, path);
-        UINT wrote = 0;
+        // mail sent: the console's alone (mail_cmd.c), and /var/conf is its.
+        FRESULT fr = n == 0 ? FR_INVALID_PARAMETER : stage_open(&w->st, &FS_CONSOLE, path);
+        size_t wrote = 0;
         if (fr == FR_OK) {
-            fr = f_write(&w->st.f, text, (UINT)n, &wrote);
+            fr = fs_to_fresult(fs_write(&w->st.f, text, n, &wrote));
             if (fr == FR_OK && wrote != n)
                 fr = FILES_FULL;            // card full
             if (fr == FR_OK)

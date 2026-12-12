@@ -12,6 +12,7 @@
 
 #include "files/sdcard.h"
 #include "files/stage.h"
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 #include "mail_fake_server.h"
 #include "mail/index.h"
@@ -61,13 +62,21 @@ static bool holds_see_swap;
 uint32_t sdcard_generation(void) {
     return holds_see_swap ? gen_now : 1;
 }
+// A mount, as the firmware's: each is a new card to the file layer (src/fs), which stage.c's
+// calls go through, so a handle left open by a cut or a swap is forgotten.
+static bool mount(fsck_disk_t *d) {
+    if (!fsck_disk_mount(d))
+        return false;
+    fs_init(&fs_fat_backend);
+    return true;
+}
 static int most_holders;                                // the most holds at once in a sync
 static unsigned swap_at, swap_steps;
 static fsck_disk_t *other_card;
 static void swap_card(void) {
     fsck_disk_unmount();
     other_card = fsck_disk_copy(disk);
-    CHECK(fsck_disk_mount(other_card));
+    CHECK(mount(other_card));
     fsck_disk_snapshot(other_card);
     gen_now++;
 }
@@ -195,7 +204,7 @@ static void fresh_card(void) {
         fsck_disk_free(disk);
     }
     disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(fsck_disk_mount(disk));
+    CHECK(mount(disk));
     srv.n = 0;
     srv.uidvalidity = 1000;
     srv.lie = 0;
@@ -1348,7 +1357,7 @@ TEST(a_changed_card_is_never_written) {
         fsck_disk_unmount();
         fsck_disk_free(other_card);
         other_card = NULL;
-        CHECK(fsck_disk_mount(disk));
+        CHECK(mount(disk));
         swap_at = 0;
     }
 
@@ -1924,8 +1933,8 @@ static void ix_power_cuts(void (*setup)(void), const char *name) {
         sync_once(false);
         fsck_disk_cut_after = -1;
         fsck_disk_unmount();
-        CHECK(fsck_disk_mount(disk));
-        stage_sweep(NULL, NULL);
+        CHECK(mount(disk));
+        stage_sweep(&FS_SYSTEM, NULL, NULL);
         if (!index_check(-2) && wrong++ < 3)
             printf("  %s: cut after write %u: the index is wrong\n", name, (unsigned)k);
         // The next sync: the index right again, and complete when that sync is (one the cut's

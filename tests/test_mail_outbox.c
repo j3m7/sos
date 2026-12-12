@@ -16,6 +16,7 @@
 
 #include "ff.h"
 #include "files/sdcard.h"
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 #include "mail/outbox.h"
 #include "mail/smtp.h"
@@ -38,6 +39,7 @@ static void fresh_card(void) {
     }
     disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(fsck_disk_mount(disk));
+    fs_init(&fs_fat_backend);           // stage.c's calls go through the layer to this card
     f_mkdir("/var");
     f_mkdir("/var/mail");
     f_mkdir("/var/mail/_drafts");

@@ -490,10 +490,10 @@ static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_
             bad = "over " TZZONE_SIZE_TEXT " unpacked";
             break;
         }
-        UINT wrote = 0;
-        if (made && (fr = f_write(&st->f, w->out, (UINT)made, &wrote)) == FR_OK &&
-            wrote != (UINT)made)
-            fr = FILES_FULL;                // card full
+        size_t wrote = 0;
+        if (made && (fr = fs_to_fresult(fs_write(&st->f, w->out, made, &wrote))) == FR_OK &&
+            wrote != made)
+            fr = FILES_FULL;                // card full (fs_write() says it: FS_NOSPC)
         if (!len && !gz_pending(&w->gz))
             break;
         if (!made && len == before)         // no progress (not expected): stop, don't spin
@@ -574,8 +574,8 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
     }
     uint64_t t0 = time_us_64();
     while (c->got) {                        // a plain bundle: copied, its first block read already
-        UINT wrote = 0;
-        fr = f_write(&c->out.f, c->buf, c->got, &wrote);
+        size_t wrote = 0;
+        fr = fs_to_fresult(fs_write(&c->out.f, c->buf, c->got, &wrote));
         if (fr == FR_OK && wrote != c->got)
             fr = FILES_FULL;                // card full
         if (fr == FR_OK)
@@ -677,7 +677,7 @@ static void install_from(shell_t *sh, const char *arg) {
         shell_eprintf(sh, "timectl zone install: %s: over %u KB gzipped: not a zone bundle\n", src,
                       TZZONE_GZ_MAX / 1024);
         shell_job_failed(sh);
-    } else if ((fr = stage_open(&c->out, TZZONE_BUNDLE)) != FR_OK) {
+    } else if ((fr = stage_open(&c->out, &FS_SYSTEM, TZZONE_BUNDLE)) != FR_OK) {   // fixed source
         shell_eprintf(sh, "timectl zone install: staging " TZZONE_BUNDLE ": %s\n", files_error(fr));
         shell_job_failed(sh);
     } else {
@@ -752,7 +752,7 @@ static bool install_done(shell_t *sh, install_job_t *j) {
         shell_job_failed(sh);
         return install_end(j);
     }
-    FRESULT fr = stage_open(&j->st, TZZONE_BUNDLE);
+    FRESULT fr = stage_open(&j->st, &FS_SYSTEM, TZZONE_BUNDLE);    // the fixed source
     if (fr != FR_OK) {
         shell_eprintf(sh, "timectl zone install: staging " TZZONE_BUNDLE ": %s\n", files_error(fr));
         shell_job_failed(sh);

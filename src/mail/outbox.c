@@ -14,6 +14,7 @@
 #include "ff.h"
 #include "files/holds.h"
 #include "files/stage.h"
+#include "fs/fs_fresult.h"
 
 #define CHUNK 512
 
@@ -152,8 +153,8 @@ static void digest(const draft_t *d, uint8_t out[WC_SHA256_DIGEST_SIZE]) {
 static void flush(outbox_build_t *b) {
     if (!b->wlen || b->wfr != FR_OK)
         return;
-    UINT wrote = 0;
-    FRESULT fr = f_write(&b->stage.f, b->wbuf, (UINT)b->wlen, &wrote);
+    size_t wrote = 0;
+    FRESULT fr = fs_to_fresult(fs_write(&b->stage.f, b->wbuf, b->wlen, &wrote));
     if (fr == FR_OK && wrote != b->wlen)
         fr = FILES_FULL;                    // short: full
     if (fr != FR_OK)
@@ -277,7 +278,7 @@ static void begin_message(outbox_build_t *b) {
     memcpy(b->env->eml + dl + 1, name, 37);
     FRESULT fr = make_dirs(b->out_dir);
     if (fr == FR_OK)
-        fr = stage_open(&b->stage, b->env->eml);
+        fr = stage_open(&b->stage, &FS_USER, b->env->eml);     // under /var/mail/_out
     if (fr != FR_OK) {
         fail(b, "the message can't be written", fr_text(fr));
         return;

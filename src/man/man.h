@@ -8,6 +8,7 @@
 
 #include "ff.h"
 
+#include "fs/fs.h"
 #include "shell/shell.h"
 
 // `man [<topic>]`: the manual pages on the SD card (/sys/man/<topic>.txt, from the repository's man/
@@ -20,8 +21,8 @@ void man_command(shell_t *sh, char *args);
 void man_tab_topics(shell_t *sh, shell_value_fn fn, void *arg);
 
 // Writes a chunk of the archive's kept copy (/sys/man.tgz, #979): the download, or --from's file
-// as it is read: f_write(). Weak, so a host test can make it fail partway through an archive.
-FRESULT man_kept_write(FIL *f, const void *buf, UINT n, UINT *wrote);
+// as it is read: fs_write(). Weak, so a host test can make it fail partway through an archive.
+fs_err_t man_kept_write(fs_file_t *f, const void *buf, size_t n, size_t *wrote);
 
 // Reads a chunk of the archive, in both passes: f_read(). Weak, so a host test can make a read
 // fail.

@@ -819,7 +819,7 @@ static bool mount(shell_t *sh) {
             card_kind == KIND_ENCRYPTED ? " (encrypted)" : "", (unsigned long)ms);
     // Settle and empty the staging directories (docs/design/fs-layout.md §4): a few small files
     // at most, before anything can stage a new one.
-    if (stage_sweep(sweep_say, NULL))
+    if (stage_sweep(&FS_SYSTEM, sweep_say, NULL))     // as the records say: the firmware's
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: staged files left in place; see above");
     return true;
 }
@@ -1423,12 +1423,13 @@ static void format_answered(shell_t *sh, const char *answer) {
         // The layout's directories (docs/design/fs-layout.md §5): /sys and /var with the
         // stores' places, the staging directories and the inbox, so nothing waits for a
         // console mkdir.
-        const char *where = NULL;
-        FRESULT lr = stage_make_layout(&where);
+        // A fixed list: the firmware's to make (FS_SYSTEM).
+        char where[STAGE_WHERE_MAX];
+        FRESULT lr = stage_make_layout(&FS_SYSTEM, where, sizeof(where));
         if (lr == FR_OK)
             shell_printf(sh, "made /sys and /var (the layout SOS keeps its data in)\n");
         else
-            shell_printf(sh, "making /sys and /var failed: %s: %s\n", where ? where : "?",
+            shell_printf(sh, "making /sys and /var failed: %s: %s\n", where[0] ? where : "?",
                          lr == FR_EXIST ? "a file is in the way" : files_fr_str(lr));
         cmd_info(sh);
     }

@@ -595,15 +595,15 @@ static bool add_step(shell_t *sh, void *arg, bool cancel) {
 // The new file, staged and put in place: a power cut leaves the old file or the new one, and the
 // sweep at mount settles a cut commit (files/stage.h). The stage is on the heap: a FIL is too
 // big for this frame. FR_OK, or why not (the file is then as it was).
-static FRESULT write_file(const uint8_t *data, size_t len) {
-    // DMA target: embeds a FIL (psram.md §3.2)
+static FRESULT write_file(const fs_cred_t *who, const uint8_t *data, size_t len) {
+    // DMA target: embeds a FIL in its file handle (psram.md §3.2)
     stage_t *st = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, sizeof(*st));
     if (!st)
         return FR_NOT_ENOUGH_CORE;
-    FRESULT fr = stage_open(st, CERTSTORE_FILE);
+    FRESULT fr = stage_open(st, who, CERTSTORE_FILE);
     if (fr == FR_OK) {
-        UINT bw = 0;
-        fr = f_write(&st->f, data, (UINT)len, &bw);
+        size_t bw = 0;
+        fr = fs_to_fresult(fs_write(&st->f, data, len, &bw));
         if (fr == FR_OK && bw != len)
             fr = FILES_FULL;                    // card full
         if (fr == FR_OK)
@@ -649,7 +649,7 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         shell_eprintf(sh, CMD ": " CARD_TLS_DIR ": %s\n", files_error(fr));
         goto out;
     }
-    fr = write_file(out, n);
+    fr = write_file(files_cred(sh), out, n);
     if (fr != FR_OK) {
         shell_eprintf(sh, CMD ": %s: %s; nothing approved\n", CERTSTORE_FILE,
                       files_error(fr));

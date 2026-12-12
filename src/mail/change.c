@@ -11,6 +11,7 @@
 #include "core/heaptag.h"
 #include "ff.h"
 #include "files/stage.h"
+#include "fs/fs_fresult.h"
 #include "mail/imap.h"
 #include "mail/maildir.h"
 #include "mail/state.h"
@@ -84,10 +85,10 @@ static const char *staged_write(const char *path, const void *data, size_t n) {
     stage_t *stage = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*stage));
     if (!stage)
         return "out of memory";
-    FRESULT fr = stage_open(stage, path);
+    FRESULT fr = stage_open(stage, &FS_USER, path);        // under /var/mail (change.h)
     if (fr == FR_OK) {
-        UINT wrote = 0;
-        fr = f_write(&stage->f, data, (UINT)n, &wrote);
+        size_t wrote = 0;
+        fr = fs_to_fresult(fs_write(&stage->f, data, n, &wrote));
         if (fr == FR_OK && wrote != n)
             fr = FILES_FULL;
         if (fr == FR_OK)

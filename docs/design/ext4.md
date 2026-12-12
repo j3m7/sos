@@ -357,10 +357,16 @@ costs a rewrite if left for later:
    call (the log is a file: that is the layer calling itself); it returns the error, and
    counts what core 0 should report.
 7. **Helpers over the layer keep their state in the caller.** `walk.h` does already: one
-   struct in the job's allocation. `stage.c` doesn't: a name counter, a path buffer and the
-   layout check's result and path are statics. When a helper moves onto the layer in phase 2,
-   such state goes into a struct the caller owns, or the helper goes inside the layer under
-   its lock.
+   struct in the job's allocation. `stage.c` does since phase 2 (#1196): its paths are in the
+   caller's `stage_t`, with the cred the stage was opened with, and the layout check's result
+   and the path that failed come back in a buffer the caller passes (`where`). One static is
+   left by design: the name counter. A name must differ from every other stage's, so the
+   counter is shared; a counter per `stage_t` would start again at each stage and stat the
+   names of every open stage first. It is only a hint: a name is used only when none of its
+   files is there, and `.new` is created only if new (`FS_O_EXCL`). Two stages that read the
+   same value can't share a name: the second's open says `FS_EXIST`, and it tries the next.
+   Any other helper that moves onto the layer keeps its state in a struct the caller owns, or
+   goes inside the layer under its lock.
 8. **A callback runs with no `fs_*` call in progress.** Where a helper calls its caller back
    (`stage.h`'s `stage_say_fn`), its own call into the layer has returned first, so the
    callback may use the layer.
@@ -636,10 +642,11 @@ both rewrite the FatFs paths in `tests/CMakeLists.txt` (sd-vendor.md §6).
    FatFs backend, the in-memory backend for tests (#1195, in three pull requests: the
    open-file table and its tests; the layer and the in-memory backend; the FatFs backend).
    Then callers move, one module a pull request (#1196), helpers first (decision §12, 22):
-   `files.h`'s helpers, `samepath` and `walk`, then `stage` (its statics into the caller's
-   struct). Those helpers carry FatFs's types into eleven modules, so no module could leave
-   FatFs before them; where a helper's result flows into code not moved yet, a temporary
-   `fs_to_fresult()` gives back the `FRESULT` FatFs would have, and #1198 deletes it. Then
+   `files.h`'s helpers, `samepath` and `walk`, then `stage` (its state into the caller's
+   struct, the name counter apart: §4.6, rule 7). Those helpers carry FatFs's types into
+   eleven modules, so no module could leave FatFs before them; where a helper's result flows
+   into code not moved yet, a temporary `fs_to_fresult()` gives back the `FRESULT` FatFs would
+   have, and #1198 deletes it. Then
    `tls`, `net`, `cron`, `man`, `time`, `edit`, `lua`, the log, SFTP (in two: wolfSSH's FatFs
    port, then `sftp_fs.c`), the file commands, and mail last in several parts (#1197).
    Behaviour doesn't change, so every existing test must pass at each step. *Done when:*

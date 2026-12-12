@@ -24,6 +24,7 @@
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/sdcard.h"
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 #include "mail/account.h"
 #include "mail/mail_cmd.h"
@@ -311,6 +312,7 @@ void stub_reset(void) {
     disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     if (disk)
         fsck_disk_mount(disk);
+    fs_init(&fs_fat_backend);           // stage.c's calls go through the layer to this card
 }
 
 void stub_done(void) {
@@ -370,6 +372,11 @@ const char *files_error(FRESULT fr) {
     static char buf[32];
     snprintf(buf, sizeof(buf), "FatFs error %d", fr);
     return fr == FR_NO_FILE || fr == FR_NO_PATH ? "no such file" : buf;
+}
+
+// files.c's rule: the console's cred for an admin shell, else a user's.
+const fs_cred_t *files_cred(const shell_t *sh) {
+    return sh && sh->io && sh->io->admin ? &FS_CONSOLE : &FS_USER;
 }
 
 // FatFs's results as the layer's, for the stand-in below: fs_name_to_fresult() in store.c gives
