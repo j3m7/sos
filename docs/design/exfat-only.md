@@ -13,7 +13,7 @@ mount FAT32, the code that exists only for it is deleted.
 ## 1. Why
 
 - **8.3 aliases.** On FAT32 every long name has a short alias (`INDEX~1.HTM`), and FatFs opens a
-  file by either name (`dir_find()` in `lib/sdcard/src/ff15/source/ff.c`). That has to be
+  file by either name (`dir_find()` in `lib/fatfs/source/ff.c`). That has to be
   handled everywhere a path is checked or compared:
   - `path_is_protected()` folds names the way the alias table does, so that an alias can't reach
     `/sys` or `/var/conf` (`src/files/path.c:68`);

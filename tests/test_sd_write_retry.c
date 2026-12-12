@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The SD library's multi-block write and its retry (cmake/sdcard_patch.cmake,
-// src/files/patches/sd-write-retry.patch): send_all_blocks(), in_sd_write_blocks() and
-// sd_write_blocks(), cut out of the patched sd_card_spi.c the firmware compiles
+// The SD library's multi-block write and its retry (SOS's change to lib/sdcard's
+// sd_card_spi.c, lib/sdcard/SOS-CHANGES.md): send_all_blocks(), in_sd_write_blocks() and
+// sd_write_blocks(), cut out of the sd_card_spi.c the firmware compiles
 // (sd_write_fns.inc, made by tests/CMakeLists.txt), run against a card model: 512-byte sectors,
 // a CMD25 that counts the blocks the card kept (what ACMD22 answers), and one fault per run.
 // The caller's buffer is exactly the request, so the sanitizers catch a read past it.

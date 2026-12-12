@@ -428,6 +428,9 @@ continues.
   stub; the host-compiled FatFs (`fatfs_host` in `tests/CMakeLists.txt`) has `config/fatfs`
   first as the firmware does, and `test_tar_fatfs` checks there that `tar xf` dates files and
   directories through the real `f_utime()` on exFAT (#557; on FAT32 too until exfat-only.md).
+- **Since the copy in the tree (sd-vendor.md, #1187):** the setting is made in FatFs's own
+  `ffconf.h`, in `lib/fatfs/source` beside `ff.h`, and `config/fatfs` with its wrapper is gone.
+  There is still one configuration, found the same way by FatFs and SOS.
 - **Since #681 a file is dated as its `.part` closes, not with `f_utime()`**, which looked the
   name up again: a full scan of the directory, FatFs having no index. FatFs writes a file's
   directory entry, with the date from `get_fattime()`, when it closes it; `src/files/fattime.c`

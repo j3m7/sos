@@ -36,7 +36,7 @@
 //
 // Dates: the card keeps UTC (time/README.md), as the header does, so the date is stored as it
 // is. A file gets it as its .part closes (fattime.h: no lookup), a directory through f_utime()
-// (FatFs built with FF_USE_CHMOD 1, config/fatfs/ffconf.h).
+// (FatFs built with FF_USE_CHMOD 1, lib/fatfs/source/ffconf.h).
 //
 // Memory: the job (two FatFs files, the parser with its name and pax buffers, two 4 KB buffers,
 // paths: ~22 KB) and, for a gzipped archive, zlib's ~40 KB, refused at the start when that would
@@ -73,10 +73,10 @@
 #include "time/timeconv.h"
 #include "time/tzshow.h"
 
-// f_utime() and FILINFO's layout depend on FF_USE_CHMOD: a target built without config/fatfs ahead
-// of the SD library's include directory would see 0 here and a different FILINFO than ff.c.
+// f_utime() and FILINFO's layout depend on FF_USE_CHMOD: a target that found another ffconf.h
+// than lib/fatfs/source's would see 0 here and a different FILINFO than ff.c.
 _Static_assert(FF_USE_CHMOD == 1,
-               "FatFs must be built with config/fatfs/ffconf.h (FF_USE_CHMOD 1)");
+               "FatFs must be built with lib/fatfs/source/ffconf.h (FF_USE_CHMOD 1)");
 
 #define PATH_LEN    256             // FatFs long names are up to 255 characters
 #define STEP_US     20000           // work per job step before letting the main loop run

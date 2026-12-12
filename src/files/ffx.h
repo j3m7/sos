@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The few ff.c internals SOS's FatFs glue uses, exported by src/files/patches/
-// fatfs-dir-table.patch as thin wrappers around its static functions (built when
+// The few ff.c internals SOS's FatFs glue uses, exported by SOS's changes to lib/fatfs/source/ff.c
+// (lib/fatfs/SOS-CHANGES.md) as thin wrappers around its static functions (built when
 // SOS_HAVE_DIRTABLE or SOS_HAVE_FSOPS is set): files/dirtable_ff.c and files/fsops_ff.c.
 
 #ifndef SOS_FFX_H
@@ -16,12 +16,12 @@ FRESULT ffx_dir_read_file(DIR *dp);          // DIR_READ_FILE()
 FRESULT ffx_move_window(FATFS *fs, LBA_t sect);
 WORD ffx_xname_sum(const WCHAR *name);
 DWORD ffx_get_fat(FFOBJID *obj, DWORD clst);
-// fatfs-fsops.patch, SOS_HAVE_FSOPS only: load_obj_xdir(), an open object's entry set into
+// The removal trace's change, SOS_HAVE_FSOPS only: load_obj_xdir(), an open object's entry set into
 // fs->dirbuf.
 FRESULT ffx_load_obj_xdir(DIR *dp, const FFOBJID *obj);
 
-// fatfs-dir-seek.patch, always built (not behind an option): a public call, unlike the wrappers
-// above. Moves an open directory to the entry at byte offset `ofs` (a multiple of 32, else
+// The directory seek (#1036), always built (not behind an option): a public call, unlike the
+// wrappers above. Moves an open directory to the entry at byte offset `ofs` (a multiple of 32, else
 // FR_INVALID_PARAMETER) by its cluster chain, not by reading the entries before it. FR_INT_ERR:
 // `ofs` is at or past the directory's last cluster; rewind the DIR (f_rewinddir()) before reading
 // it again. Lua listings reopen a directory at their place with it (src/lua/lua_held.c, #1036).

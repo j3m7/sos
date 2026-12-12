@@ -159,7 +159,7 @@ gives it: one `LR_LIST` each. A page goes on from a *place* in the directory (wh
 entry's set sits, `lua_held_list()`), carried by core 1 with the directory's identity, so a loop
 that removes entries skips none and nested loops each keep their own. A directory opened again
 (after idle, another request, the other loop of a nested pair) goes to its place with
-`ffx_dir_seek()` (`src/files/patches/fatfs-dir-seek.patch`, #1036): by the cluster chain, or the
+`ffx_dir_seek()` (SOS's change to `lib/fatfs/source/ff.c`, #1036): by the cluster chain, or the
 directory table's map, not by reading every entry before it. `sos.dir`'s iterator is
 the `for`'s to-be-closed value: a loop ended early sends `LR_DIR_CLOSE`, which closes core 0's
 directory if it is that one. Core 0 keeps the directory open across an `LR_REMOVE` of one of its

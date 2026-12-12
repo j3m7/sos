@@ -92,69 +92,52 @@ foreach(check "WOLFSSL_ROOT;wolfssl/ssl.h" "WOLFSSH_ROOT;wolfssh/ssh.h")
     endif()
 endforeach()
 
-# microSD driver + FatFs (carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico), lib/sdcard by default.
-if (NOT DEFINED SDCARD_ROOT)
-    set(SDCARD_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/lib/sdcard" CACHE PATH "SD card library source")
-endif()
-if (NOT EXISTS "${SDCARD_ROOT}/src/CMakeLists.txt")
-    message(FATAL_ERROR "SDCARD_ROOT (${SDCARD_ROOT}) is empty or missing. "
-        "Run 'git submodule update --init', or point SDCARD_ROOT at a checkout in local.cmake.")
-endif()
-# The library's own CMakeLists.txt builds everything it has. SOS's slot is on SPI (src/files/
-# sdcard.c), so only what that needs is listed here: not the SDIO driver and its PIO program
-# (about 8 KB, with interrupt handlers that were never used), and not the library's crash
-# handler (src/core/fault.c takes the fault vector itself). The few names the SPI side still
-# refers to are in src/files/sd_stubs.c. When the library is updated, compare this list with
-# its src/CMakeLists.txt.
-# ff.c is SOS's patched copy (cmake/fatfs_patch.cmake).
-include(cmake/fatfs_patch.cmake)
-sos_fatfs_patched(${SDCARD_ROOT})
-# sd_card_spi.c is SOS's patched copy (cmake/sdcard_patch.cmake).
-include(cmake/sdcard_patch.cmake)
-sos_sdcard_spi_patched(${SDCARD_ROOT})
+# microSD driver (lib/sdcard) and FatFs (lib/fatfs): copies of the parts of
+# carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico that SOS builds, with SOS's changes made in place
+# (docs/design/sd-vendor.md; each copy's UPSTREAM and SOS-CHANGES.md). SOS's slot is on SPI
+# (src/files/sdcard.c), so only what that needs is here: not the SDIO driver and its PIO
+# program, and not the library's crash handler (src/core/fault.c takes the fault vector
+# itself). The few names the SPI side still refers to are in src/files/sd_stubs.c.
+set(SDCARD_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/sdcard)
+set(FATFS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/fatfs/source)
 add_library(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE)
 target_compile_definitions(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     PICO_MAX_SHARED_IRQ_HANDLERS=8u
 )
+set(SDCARD_SPI_C ${SDCARD_DIR}/sd_driver/SPI/sd_card_spi.c)
 set(SDCARD_SOURCES
-    ${SOS_FATFS_FF_C}
-    ${SDCARD_ROOT}/src/ff15/source/ffsystem.c
-    ${SDCARD_ROOT}/src/ff15/source/ffunicode.c
-    ${SDCARD_ROOT}/src/sd_driver/dma_interrupts.c
-    ${SDCARD_ROOT}/src/sd_driver/sd_card.c
-    ${SDCARD_ROOT}/src/sd_driver/sd_timeouts.c
-    ${SDCARD_ROOT}/src/sd_driver/SPI/my_spi.c
-    ${SOS_SDCARD_SPI_C}
-    ${SDCARD_ROOT}/src/sd_driver/SPI/sd_spi.c
-    ${SDCARD_ROOT}/src/src/crc.c
-    ${SDCARD_ROOT}/src/src/f_util.c
-    ${SDCARD_ROOT}/src/src/ff_stdio.c
-    ${SDCARD_ROOT}/src/src/file_stream.c
-    ${SDCARD_ROOT}/src/src/glue.c
-    ${SDCARD_ROOT}/src/src/my_debug.c
-    ${SDCARD_ROOT}/src/src/my_rtc.c
-    ${SDCARD_ROOT}/src/src/util.c
+    ${FATFS_DIR}/ff.c
+    ${FATFS_DIR}/ffsystem.c
+    ${FATFS_DIR}/ffunicode.c
+    ${SDCARD_DIR}/sd_driver/dma_interrupts.c
+    ${SDCARD_DIR}/sd_driver/sd_card.c
+    ${SDCARD_DIR}/sd_driver/sd_timeouts.c
+    ${SDCARD_DIR}/sd_driver/SPI/my_spi.c
+    ${SDCARD_SPI_C}
+    ${SDCARD_DIR}/sd_driver/SPI/sd_spi.c
+    ${SDCARD_DIR}/src/crc.c
+    ${SDCARD_DIR}/src/f_util.c
+    ${SDCARD_DIR}/src/glue.c
+    ${SDCARD_DIR}/src/my_debug.c
+    ${SDCARD_DIR}/src/my_rtc.c
+    ${SDCARD_DIR}/src/util.c
 )
 target_sources(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE ${SDCARD_SOURCES})
-# SYSTEM: third-party headers, kept out of SOS's warnings (cmake/warnings.cmake).
-# config/fatfs first: its ffconf.h wraps the library's (in src/include) with FF_USE_CHMOD 1 for
-# f_utime() (tar's dates). The library's sources are compiled in the sos target with this same
-# path, so FatFs and SOS see one configuration.
+# SYSTEM: third-party headers, kept out of SOS's warnings (cmake/warnings.cmake). FatFs's
+# configuration is its own ffconf.h, beside ff.h, with SOS's setting in it. The library's
+# sources are compiled in the sos target with this same path, so FatFs and SOS see one
+# configuration.
 target_include_directories(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico SYSTEM INTERFACE
-    ${CMAKE_CURRENT_SOURCE_DIR}/config/fatfs
-    ${SDCARD_ROOT}/src/ff15/source
-    ${SDCARD_ROOT}/src/sd_driver
-    ${SDCARD_ROOT}/src/include
+    ${FATFS_DIR}
+    ${SDCARD_DIR}/sd_driver
+    ${SDCARD_DIR}/include
 )
 # The `sd-bus` health check counts the driver's retried errors (docs/design/health.md §9.9): its
 # debug lines are compiled in for sd_card_spi.c alone, so no other library file starts printing,
 # and src/files/sdstat.c's debug_message_printf() counts each by the function it comes from and
 # prints nothing.
-set_property(SOURCE ${SOS_SDCARD_SPI_C} APPEND PROPERTY
+set_property(SOURCE ${SDCARD_SPI_C} APPEND PROPERTY
     COMPILE_DEFINITIONS USE_DBG_PRINTF=1)
-# The patched copy includes headers from beside the library's file.
-set_property(SOURCE ${SOS_SDCARD_SPI_C} APPEND PROPERTY
-    INCLUDE_DIRECTORIES ${SDCARD_ROOT}/src/sd_driver/SPI)
 target_link_libraries(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     hardware_dma
     hardware_pio
@@ -265,7 +248,10 @@ if (NOT PICO_CYW43_DRIVER_PATH)
     set(PICO_CYW43_DRIVER_PATH ${PICO_SDK_PATH}/lib/cyw43-driver)
 endif()
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/core/countcheck_names.h sos_count_names)
-file(READ ${SOS_SDCARD_SPI_C} sos_sd_spi)                 # the patched copy, as compiled
+file(READ ${SDCARD_SPI_C} sos_sd_spi)
+# A change to the file runs CMake again, so these checks see it (sos_patch_copy did this for the
+# patched copy).
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SDCARD_SPI_C})
 function(sos_count_guard what names source where)
     string(REGEX MATCHALL "${what}\\(\"[a-z0-9_]+\"" found "${names}")
     if (NOT found)
@@ -281,7 +267,7 @@ function(sos_count_guard what names source where)
         endif()
     endforeach()
 endfunction()
-sos_count_guard(SD_FN "${sos_count_names}" "${sos_sd_spi}" "${SOS_SDCARD_SPI_C}")
+sos_count_guard(SD_FN "${sos_count_names}" "${sos_sd_spi}" "${SDCARD_SPI_C}")
 string(REGEX MATCHALL "DBG_PRINTF\\(" sos_dbg_calls "${sos_sd_spi}")
 list(LENGTH sos_dbg_calls sos_dbg_count)
 string(REGEX MATCH "COUNTCHECK_SD_DBG_PRINTF_CALLS ([0-9]+)" _ "${sos_count_names}")

@@ -21,7 +21,9 @@ bundle=sos-$T-licenses.tar.gz
 ok() { echo "ok: $1"; }
 fail() { echo "FAIL: $1"; failed=$((failed + 1)); }
 
-# The source files licenses.sh reads, relative to the stand-in trees in $tmp/src.
+# The source files licenses.sh reads, relative to the stand-in trees in $tmp/src. The SD card
+# library's and FatFs's licenses are read from their copies in this repository (lib/sdcard,
+# lib/fatfs), not from a stand-in.
 SOURCES=(
     sdk/LICENSE.TXT
     sdk/lib/lwip/COPYING
@@ -35,8 +37,6 @@ SOURCES=(
     wolfssl/COPYING
     wolfssl/LICENSING
     wolfssh/LICENSING
-    sdcard/LICENSE
-    sdcard/src/ff15/LICENSE.txt
     zlib/LICENSE
     lua/lua.h
 )
@@ -73,7 +73,7 @@ stand_in() {
 # run <out dir>: licenses.sh on the stand-in trees; prints its output, returns its status.
 run() {
     PICO_SDK_PATH=$tmp/src/sdk NEWLIB_LICENSE=$tmp/src/newlib/COPYING.NEWLIB \
-        WOLFSSL_ROOT=$tmp/src/wolfssl WOLFSSH_ROOT=$tmp/src/wolfssh SDCARD_ROOT=$tmp/src/sdcard \
+        WOLFSSL_ROOT=$tmp/src/wolfssl WOLFSSH_ROOT=$tmp/src/wolfssh \
         LUA_ROOT=$tmp/src/lua ZLIB_ROOT=$tmp/src/zlib "$licenses" "$T" "$1" 2>&1
 }
 

@@ -6,7 +6,7 @@
 // GPIO15 only if the board's SJ1 solder jumper is closed (open from the factory), so it is used
 // only when the configuration names the pin (sd_card_detect, #191); see "card detect" below.
 //
-// Driver and FAT/exFAT filesystem: carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico (lib/sdcard).
+// Driver and FAT/exFAT filesystem: carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico (lib/sdcard, lib/fatfs).
 
 #include "files/sdcard.h"
 
@@ -159,7 +159,7 @@ static uint32_t get_num_sectors_cached(sd_card_t *c) {
     return lib_get_num_sectors(c);
 }
 
-// FatFs's CTRL_SYNC, with the driver's answer. The library's glue (lib/sdcard src/src/glue.c,
+// FatFs's CTRL_SYNC, with the driver's answer. The library's glue (lib/sdcard/src/glue.c,
 // v3.6.2) calls sync() and returns RES_OK whatever it said, so a failed stop of an open
 // multi-block write (CMD25) never reached FatFs: f_sync() and f_close() said FR_OK for bytes the
 // card may not have (#494). The link wraps disk_ioctl (CMakeLists.txt) and this answers

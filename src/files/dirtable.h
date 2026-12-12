@@ -5,8 +5,8 @@
 // directories, so that a lookup, create, rename or delete in one reads a few sectors instead of
 // scanning the whole directory. A table holds, for each entry set of one directory, a 16-bit key
 // of its name and the position of its file entry, sorted by (key, position), and a bitmap of the
-// entries in use. FatFs asks it first (the hooks in src/files/patches/fatfs-dir-table.patch):
-// a key with no record means the name is absent; a record is a position for FatFs to read and
+// entries in use. FatFs asks it first (the hooks in lib/fatfs/source/ff.c, SOS-CHANGES.md there): a
+// key with no record means the name is absent; a record is a position for FatFs to read and
 // check as its scan would.
 //
 // This module is the data structure only: pure C, no FatFs types (a directory is its volume's

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The directory tables' side of FatFs (#1008, docs/design/dir-table.md §4): what the hooks of
-// src/files/patches/fatfs-dir-table.patch call, and the few ff.c internals the patch exports for
+// lib/fatfs/source/ff.c call (lib/fatfs/SOS-CHANGES.md), and the few ff.c internals they export for
 // it (ffx_*). ff.c includes this when SOS_HAVE_DIRTABLE is set; dirtable_ff.c implements it with
 // files/dirtable.h, so the logic is compiled (and warned about) as SOS's code, not the library's.
 //

@@ -9,7 +9,8 @@
 # license text is not the driver (a release publishes no image, docs/design/build-targets.md §6).
 # Published with every release, for anyone who builds and passes an image on. Run with the SDK the release builds with (.github/workflows/release.yml,
 # the deps job), like tools/release/deps.sh: the Pico SDK at $PICO_SDK_PATH, the submodules in lib/ unless
-# WOLFSSL_ROOT, WOLFSSH_ROOT, SDCARD_ROOT, LUA_ROOT or ZLIB_ROOT name other trees, and the C
+# WOLFSSL_ROOT, WOLFSSH_ROOT, LUA_ROOT or ZLIB_ROOT name other trees, the SD card library and
+# FatFs from their copies in this repository (lib/sdcard, lib/fatfs), and the C
 # library's license at $NEWLIB_LICENSE (default: the Arch package's, as in the release
 # container). OUTDIR is relative to the repository's top.
 # The list follows what the release preset's image links (its link map, 2026-12-06: the others
@@ -34,7 +35,8 @@ tag=$1 out=$2
 sdk=${PICO_SDK_PATH:?PICO_SDK_PATH is not set}
 wolfssl=${WOLFSSL_ROOT:-$root/lib/wolfssl}
 wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
-sdcard=${SDCARD_ROOT:-$root/lib/sdcard}
+sdcard=$root/lib/sdcard
+fatfs=$root/lib/fatfs
 lua=${LUA_ROOT:-$root/lib/lua}
 zlib=${ZLIB_ROOT:-$root/lib/zlib}
 newlib=${NEWLIB_LICENSE:-/usr/share/licenses/arm-none-eabi-newlib/COPYING.NEWLIB}
@@ -71,8 +73,7 @@ take "$wolfssl/COPYING" wolfssl-gpl-3.0
 take "$wolfssl/LICENSING" wolfssl
 take "$wolfssh/LICENSING" wolfssh
 take "$sdcard/LICENSE" sd-card-library
-ff=$(find "$sdcard/src" -name LICENSE.txt -path '*ff15*' | head -1)
-take "${ff:-$sdcard/src/ff15/LICENSE.txt}" fatfs
+take "$fatfs/LICENSE.txt" fatfs
 take "$zlib/LICENSE" zlib
 take src/shell/UNICODE-LICENSE.txt unicode              # the column-width table's data
 # Lua's license is the comment at the end of lua.h, from its copyright line to the comment's end.

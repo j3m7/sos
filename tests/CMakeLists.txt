@@ -1335,500 +1335,491 @@ target_include_directories(test_fsck_plan PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fsck_plan COMMAND test_fsck_plan)
 
 # src/files/fsck.c and fsck_exfat.c: the card checker, on images made by FatFs itself (ff.c and
-# ffunicode.c, built for the host over the test's RAM disk). SDCARD_ROOT: the SD card library, as
-# for the firmware (lib/sdcard, or -DSDCARD_ROOT=<checkout>).
-if (NOT DEFINED SDCARD_ROOT)
-    set(SDCARD_ROOT "${SOS_ROOT}/lib/sdcard" CACHE PATH "SD card library source")
-endif()
-set(FATFS_DIR ${SDCARD_ROOT}/src/ff15/source)
-if (EXISTS ${FATFS_DIR}/ff.c)
-    # ff.c: the patched copy, as the firmware's (cmake/fatfs_patch.cmake).
-    include(${SOS_ROOT}/cmake/fatfs_patch.cmake)
-    sos_fatfs_patched(${SDCARD_ROOT})
-    add_library(fatfs_host STATIC ${SOS_FATFS_FF_C} ${FATFS_DIR}/ffunicode.c)
-    # config/fatfs first, as in the firmware (FF_USE_CHMOD 1: f_utime(), FILINFO's layout).
-    target_include_directories(fatfs_host PUBLIC ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
-        ${SDCARD_ROOT}/src/include ${SOS_ROOT}/src)
-    target_compile_options(fatfs_host PRIVATE -w)     # the library's code, not ours to warn about
-    # The directory tables (#1008) on every volume, each answer checked against a scan
-    # (SOS_DIRTABLE_VERIFY, design §9.4): every FatFs test below runs through them. SOS's side
-    # is its own library, so it is warned about as SOS's code.
-    # The removal trace (SOS_FSOPS_LOG, src/files/fsops_ff.h) is on too: every removal in every
-    # FatFs test is checked against its lookup, so a false MISMATCH fails them.
-    add_library(dirtable_host STATIC ${SOS_ROOT}/src/files/dirtable_ff.c
-        ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c
-        ${SOS_ROOT}/src/files/fsops_ff.c dirtable_mismatch.c)
-    target_include_directories(dirtable_host PUBLIC ${SOS_ROOT}/src ${SOS_ROOT}/config/fatfs
-        ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
-    target_compile_definitions(dirtable_host PRIVATE SOS_DIRTABLE_VERIFY=1 SOS_DIRTABLE_HOST_ENV=1)
-    target_compile_definitions(fatfs_host PRIVATE SOS_HAVE_DIRTABLE=1 SOS_HAVE_FSOPS=1)
-    target_link_libraries(fatfs_host PUBLIC dirtable_host)
-    target_link_libraries(dirtable_host PUBLIC fatfs_host)
-    # FatFs as it was before the tables, for the differential test (tests/test_dirtable_diff.c).
-    add_library(fatfs_host_plain STATIC ${SOS_FATFS_FF_C_PLAIN} ${FATFS_DIR}/ffunicode.c)
-    target_include_directories(fatfs_host_plain PUBLIC ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
-        ${SDCARD_ROOT}/src/include)
-    target_compile_options(fatfs_host_plain PRIVATE -w)
-    add_executable(test_fsck test_fsck.c ${SOS_ROOT}/src/files/fsck.c
-        ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c)
-    target_include_directories(test_fsck PRIVATE ${SOS_ROOT}/src)
-    target_compile_definitions(test_fsck PRIVATE
-        FSCK_SEEDS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/fsck")
-    target_link_libraries(test_fsck PRIVATE fatfs_host)
-    add_test(NAME fsck COMMAND test_fsck)
-    # The same tests with the repeated-name check's sizes tiny (fsck.c, FSCK_DUP_SMALL, #999): its
-    # small directories take many ranges of hashes, and one of a few hundred names its work cap.
-    add_executable(test_fsck_small test_fsck.c ${SOS_ROOT}/src/files/fsck.c
-        ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c)
-    target_include_directories(test_fsck_small PRIVATE ${SOS_ROOT}/src)
-    target_compile_definitions(test_fsck_small PRIVATE FSCK_DUP_SMALL
-        FSCK_SEEDS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/fsck")
-    target_link_libraries(test_fsck_small PRIVATE fatfs_host)
-    add_test(NAME fsck_small COMMAND test_fsck_small)
-    add_executable(test_fsck_exfat test_fsck_exfat.c ${SOS_ROOT}/src/files/fsck_exfat.c)
-    target_include_directories(test_fsck_exfat PRIVATE ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
-    target_compile_definitions(test_fsck_exfat PRIVATE
-        FSCK_EXFAT_SEEDS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/fsck_exfat")
-    target_link_libraries(test_fsck_exfat PRIVATE fatfs_host)
-    add_test(NAME fsck_exfat COMMAND test_fsck_exfat)
+# ffunicode.c, built for the host over the test's RAM disk). FatFs and the SD driver are the
+# firmware's copies (lib/fatfs, lib/sdcard; docs/design/sd-vendor.md). FatFs's ffconf.h is beside
+# ff.h, with SOS's setting (FF_USE_CHMOD 1: f_utime(), FILINFO's layout).
+set(FATFS_DIR ${SOS_ROOT}/lib/fatfs/source)
+set(SDCARD_DIR ${SOS_ROOT}/lib/sdcard)
+add_library(fatfs_host STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
+target_include_directories(fatfs_host PUBLIC ${FATFS_DIR} ${SDCARD_DIR}/include
+    ${SOS_ROOT}/src)
+target_compile_options(fatfs_host PRIVATE -w)     # the library's code, not ours to warn about
+# The directory tables (#1008) on every volume, each answer checked against a scan
+# (SOS_DIRTABLE_VERIFY, design §9.4): every FatFs test below runs through them. SOS's side
+# is its own library, so it is warned about as SOS's code.
+# The removal trace (SOS_FSOPS_LOG, src/files/fsops_ff.h) is on too: every removal in every
+# FatFs test is checked against its lookup, so a false MISMATCH fails them.
+add_library(dirtable_host STATIC ${SOS_ROOT}/src/files/dirtable_ff.c
+    ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c
+    ${SOS_ROOT}/src/files/fsops_ff.c dirtable_mismatch.c)
+target_include_directories(dirtable_host PUBLIC ${SOS_ROOT}/src ${FATFS_DIR} ${SDCARD_DIR}/include)
+target_compile_definitions(dirtable_host PRIVATE SOS_DIRTABLE_VERIFY=1 SOS_DIRTABLE_HOST_ENV=1)
+target_compile_definitions(fatfs_host PRIVATE SOS_HAVE_DIRTABLE=1 SOS_HAVE_FSOPS=1)
+target_link_libraries(fatfs_host PUBLIC dirtable_host)
+target_link_libraries(dirtable_host PUBLIC fatfs_host)
+# FatFs as it was before the tables, for the differential test (tests/test_dirtable_diff.c):
+# the same ff.c with the tables' and the removal trace's hooks compiled out. Every host target
+# gets -DSOS_HAVE_DIRTABLE=1 (above, a directory definition); the -U here comes after it on the
+# command line, so ff.c sees neither option defined, and its #if takes that as off.
+add_library(fatfs_host_plain STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
+target_include_directories(fatfs_host_plain PUBLIC ${FATFS_DIR} ${SDCARD_DIR}/include)
+target_compile_options(fatfs_host_plain PRIVATE -w -USOS_HAVE_DIRTABLE -USOS_HAVE_FSOPS)
+add_executable(test_fsck test_fsck.c ${SOS_ROOT}/src/files/fsck.c
+    ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c)
+target_include_directories(test_fsck PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_fsck PRIVATE
+    FSCK_SEEDS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/fsck")
+target_link_libraries(test_fsck PRIVATE fatfs_host)
+add_test(NAME fsck COMMAND test_fsck)
+# The same tests with the repeated-name check's sizes tiny (fsck.c, FSCK_DUP_SMALL, #999): its
+# small directories take many ranges of hashes, and one of a few hundred names its work cap.
+add_executable(test_fsck_small test_fsck.c ${SOS_ROOT}/src/files/fsck.c
+    ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c)
+target_include_directories(test_fsck_small PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_fsck_small PRIVATE FSCK_DUP_SMALL
+    FSCK_SEEDS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/fsck")
+target_link_libraries(test_fsck_small PRIVATE fatfs_host)
+add_test(NAME fsck_small COMMAND test_fsck_small)
+add_executable(test_fsck_exfat test_fsck_exfat.c ${SOS_ROOT}/src/files/fsck_exfat.c)
+target_include_directories(test_fsck_exfat PRIVATE ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(test_fsck_exfat PRIVATE
+    FSCK_EXFAT_SEEDS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/fsck_exfat")
+target_link_libraries(test_fsck_exfat PRIVATE fatfs_host)
+add_test(NAME fsck_exfat COMMAND test_fsck_exfat)
 
-    # tests/fsck_disk.c, fsck_faults.c, fsck_damage.c: the fault-injection harness for the card
-    # checker's repair (docs/design/sd-check.md §10.4): RAM disk images made by FatFs, a fault
-    # layer that cuts or fails writes and reads, a runner, file fingerprints and a seeded damage
-    # generator.
-    add_executable(test_fsck_faults test_fsck_faults.c fsck_disk.c fsck_faults.c fsck_damage.c
-        ${SOS_ROOT}/src/files/fsck_exfat.c)
-    target_include_directories(test_fsck_faults PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_fsck_faults PRIVATE fatfs_host)
-    add_test(NAME fsck_faults COMMAND test_fsck_faults)
+# tests/fsck_disk.c, fsck_faults.c, fsck_damage.c: the fault-injection harness for the card
+# checker's repair (docs/design/sd-check.md §10.4): RAM disk images made by FatFs, a fault
+# layer that cuts or fails writes and reads, a runner, file fingerprints and a seeded damage
+# generator.
+add_executable(test_fsck_faults test_fsck_faults.c fsck_disk.c fsck_faults.c fsck_damage.c
+    ${SOS_ROOT}/src/files/fsck_exfat.c)
+target_include_directories(test_fsck_faults PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_fsck_faults PRIVATE fatfs_host)
+add_test(NAME fsck_faults COMMAND test_fsck_faults)
 
-    # The directory tables against FatFs without them (#1008, design §9.3): two volumes at once,
-    # tables on and off, compared step by step; dirtable_diff_plain runs the same seeds on FatFs
-    # without the patch and writes each image's digest, which test_dirtable_diff checks.
-    add_executable(test_dirtable_diff test_dirtable_diff.c fsck_disk.c
-        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c)
-    target_include_directories(test_dirtable_diff PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_dirtable_diff PRIVATE fatfs_host)
-    add_executable(dirtable_diff_plain test_dirtable_diff.c fsck_disk.c)
-    target_include_directories(dirtable_diff_plain PRIVATE ${SOS_ROOT}/src)
-    target_compile_definitions(dirtable_diff_plain PRIVATE DT_DIFF_PLAIN=1)
-    target_link_libraries(dirtable_diff_plain PRIVATE fatfs_host_plain)
-    add_test(NAME dirtable_diff_plain
-        COMMAND dirtable_diff_plain ${CMAKE_CURRENT_BINARY_DIR}/dirtable_diff_plain.txt)
-    set_tests_properties(dirtable_diff_plain PROPERTIES FIXTURES_SETUP dirtable_plain)
-    add_test(NAME dirtable_diff
-        COMMAND test_dirtable_diff --plain ${CMAKE_CURRENT_BINARY_DIR}/dirtable_diff_plain.txt)
-    set_tests_properties(dirtable_diff PROPERTIES FIXTURES_REQUIRED dirtable_plain)
+# The directory tables against FatFs without them (#1008, design §9.3): two volumes at once,
+# tables on and off, compared step by step; dirtable_diff_plain runs the same seeds on FatFs
+# without the patch and writes each image's digest, which test_dirtable_diff checks.
+add_executable(test_dirtable_diff test_dirtable_diff.c fsck_disk.c
+    ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+    ${SOS_ROOT}/src/files/namehash.c)
+target_include_directories(test_dirtable_diff PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_dirtable_diff PRIVATE fatfs_host)
+add_executable(dirtable_diff_plain test_dirtable_diff.c fsck_disk.c)
+target_include_directories(dirtable_diff_plain PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(dirtable_diff_plain PRIVATE DT_DIFF_PLAIN=1)
+target_link_libraries(dirtable_diff_plain PRIVATE fatfs_host_plain)
+add_test(NAME dirtable_diff_plain
+    COMMAND dirtable_diff_plain ${CMAKE_CURRENT_BINARY_DIR}/dirtable_diff_plain.txt)
+set_tests_properties(dirtable_diff_plain PROPERTIES FIXTURES_SETUP dirtable_plain)
+add_test(NAME dirtable_diff
+    COMMAND test_dirtable_diff --plain ${CMAKE_CURRENT_BINARY_DIR}/dirtable_diff_plain.txt)
+set_tests_properties(dirtable_diff PROPERTIES FIXTURES_REQUIRED dirtable_plain)
 
-    # The directory tables' sector counts per operation (design §9.2): a tool run by hand, not a
-    # ctest (results on #1008).
-    add_executable(maildir_bench maildir_bench.c fsck_disk.c)
-    target_include_directories(maildir_bench PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(maildir_bench PRIVATE fatfs_host)
+# The directory tables' sector counts per operation (design §9.2): a tool run by hand, not a
+# ctest (results on #1008).
+add_executable(maildir_bench maildir_bench.c fsck_disk.c)
+target_include_directories(maildir_bench PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(maildir_bench PRIVATE fatfs_host)
 
-    # src/files/path.c: the protected directories on a real exFAT image, by the name FatFs keeps
-    # for them, and no non-ASCII respelling opens one.
-    add_executable(test_path_fatfs test_path_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/path.c)
-    target_include_directories(test_path_fatfs PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
-    add_test(NAME path_fatfs COMMAND test_path_fatfs)
+# src/files/path.c: the protected directories on a real exFAT image, by the name FatFs keeps
+# for them, and no non-ASCII respelling opens one.
+add_executable(test_path_fatfs test_path_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_path_fatfs PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
+add_test(NAME path_fatfs COMMAND test_path_fatfs)
 
-    # src/files/freecount.c: a free-space count feeds the watchdog at each read (the exFAT bitmap
-    # of a 64 GB image), and only while it counts.
-    add_executable(test_freecount test_freecount.c fsck_disk.c ${SOS_ROOT}/src/files/freecount.c)
-    target_include_directories(test_freecount PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_freecount PRIVATE fatfs_host)
-    add_test(NAME freecount COMMAND test_freecount)
+# src/files/freecount.c: a free-space count feeds the watchdog at each read (the exFAT bitmap
+# of a 64 GB image), and only while it counts.
+add_executable(test_freecount test_freecount.c fsck_disk.c ${SOS_ROOT}/src/files/freecount.c)
+target_include_directories(test_freecount PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_freecount PRIVATE fatfs_host)
+add_test(NAME freecount COMMAND test_freecount)
 
-    # src/files/cardfs.c (#969): exFAT cards only. A FAT32 (or FAT16) image mounts in FatFs but is
-    # refused, with nothing written; `sd format`'s parameters make it an exFAT card that is used.
-    add_executable(test_cardfs test_cardfs.c fsck_disk.c ${SOS_ROOT}/src/files/cardfs.c)
-    target_include_directories(test_cardfs PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_cardfs PRIVATE fatfs_host)
-    add_test(NAME cardfs COMMAND test_cardfs)
+# src/files/cardfs.c (#969): exFAT cards only. A FAT32 (or FAT16) image mounts in FatFs but is
+# refused, with nothing written; `sd format`'s parameters make it an exFAT card that is used.
+add_executable(test_cardfs test_cardfs.c fsck_disk.c ${SOS_ROOT}/src/files/cardfs.c)
+target_include_directories(test_cardfs PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_cardfs PRIVATE fatfs_host)
+add_test(NAME cardfs COMMAND test_cardfs)
 
-    # The SD library's multi-block write, as the firmware compiles it (the patched copy,
-    # cmake/sdcard_patch.cmake): send_all_blocks(), in_sd_write_blocks() and sd_write_blocks()
-    # are cut out of it here, each from its definition to the first line that is just '}', and
-    # tests/test_sd_write_retry.c runs them against a card model.
-    include(${SOS_ROOT}/cmake/sdcard_patch.cmake)
-    sos_sdcard_spi_patched(${SDCARD_ROOT})
-    file(READ ${SOS_SDCARD_SPI_C} sd_spi_src)
-    set(sd_write_fns "")
-    foreach(fn send_all_blocks in_sd_write_blocks sd_write_blocks)
-        string(FIND "${sd_spi_src}" "\nstatic block_dev_err_t ${fn}(" at)
-        if (at LESS 0)
-            message(FATAL_ERROR "${SOS_SDCARD_SPI_C} no longer defines ${fn}(): "
-                "tests/test_sd_write_retry.c must follow the library")
-        endif()
-        string(SUBSTRING "${sd_spi_src}" ${at} -1 rest)
-        string(FIND "${rest}" "\n}\n" end)
-        math(EXPR end "${end} + 3")
-        string(SUBSTRING "${rest}" 0 ${end} body)
-        string(APPEND sd_write_fns "${body}")
-    endforeach()
-    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc.tmp "${sd_write_fns}")
-    configure_file(${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc.tmp
-        ${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc COPYONLY)
-    add_executable(test_sd_write_retry test_sd_write_retry.c)
-    target_include_directories(test_sd_write_retry PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-    add_test(NAME sd_write_retry COMMAND test_sd_write_retry)
-
-    # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517).
-    add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
-    target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_held PRIVATE fatfs_host)
-    add_test(NAME lua_held COMMAND test_lua_held)
-    # src/lua/lua_dir.c: sos.dir and sos.list (#990) with a real Lua state capped at 128 KB, over
-    # lua_held.c on a FatFs image: thousands of entries in fixed memory where sos.list runs out,
-    # a loop that removes what it is given, an early end letting go, failures, nested loops.
-    add_executable(test_lua_dir test_lua_dir.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_dir.c
-        ${SOS_ROOT}/src/lua/lua_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
-    target_include_directories(test_lua_dir PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_dir PRIVATE fatfs_host lua_host)
-    add_test(NAME lua_dir COMMAND test_lua_dir)
-
-    # A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
-    # f_close() wrapped as in the firmware (src/files/fclose_wrap.c): the lock slot is released.
-    add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/files/fclose_wrap.c
-        ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/path.c)
-    target_include_directories(test_fatfs_sync PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_fatfs_sync PRIVATE fatfs_host)
-    target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
-        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
-        -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
-    add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
-    # The removal trace's hooks and checks (src/files/fsops_ff.h): what each removal records, and
-    # the MISMATCH latch for a removal that isn't the one looked up.
-    add_executable(test_fsops test_fsops.c fsck_disk.c)
-    target_include_directories(test_fsops PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_fsops PRIVATE fatfs_host)
-    add_test(NAME fsops COMMAND test_fsops)
-
-
-    # src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
-    # exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
-    add_executable(test_tar_fatfs test_tar_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tar.c
-        ${SOS_ROOT}/src/files/fattime.c
-        ${SOS_ROOT}/src/files/tar_create.c ${SOS_ROOT}/src/files/tar_parse.c
-        ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
-        ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c
-        ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
-        ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
-        ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
-        ${SOS_ROOT}/src/core/heaptag.c)
-    # fatfs_host's ff.h and ffconf.h ahead of tests/stubs, whose ff.h is the in-memory card's;
-    # the stubs give pico/stdlib.h.
-    target_include_directories(test_tar_fatfs BEFORE PRIVATE ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
-        ${SDCARD_ROOT}/src/include)
-    target_include_directories(test_tar_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
-        ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
-    target_compile_definitions(test_tar_fatfs PRIVATE
-        ARCHIVES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/archives")
-    target_link_libraries(test_tar_fatfs PRIVATE fatfs_host zlib_host)
-    # FatFs's get_fattime() through src/files/fattime.c, as in the firmware: a file is dated as
-    # its .part closes (#681).
-    target_link_options(test_tar_fatfs PRIVATE -Wl,--wrap=get_fattime)
-    add_test(NAME tar_fatfs COMMAND test_tar_fatfs)
-
-    # src/mail/folder.c: folder names on the card; case folding is FatFs's own (ffunicode.c), and
-    # test_mail_folder_fatfs checks it against a real exFAT image.
-    add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/src/mail/folder.c
-        ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
-    target_include_directories(test_mail_folder PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_mail_folder PRIVATE fatfs_host)
-    add_test(NAME mail_folder COMMAND test_mail_folder)
-    add_executable(test_mail_folder_fatfs test_mail_folder_fatfs.c fsck_disk.c
-        ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
-    target_include_directories(test_mail_folder_fatfs PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_mail_folder_fatfs PRIVATE fatfs_host)
-    add_test(NAME mail_folder_fatfs COMMAND test_mail_folder_fatfs)
-    # src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
-    # FatFs card in RAM.
-    add_executable(test_mail_sync test_mail_sync.c mail_fake_server.c fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
-        ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
-        ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
-        ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
-        ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES})
-    target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_mail_sync PRIVATE fatfs_host)
-    add_test(NAME mail_sync COMMAND test_mail_sync)
-    # src/mail/change.c and sync.c's push (2d): local changes, a cut before each card step, and
-    # what the next sync sends, against the fake server.
-    add_executable(test_mail_change test_mail_change.c mail_fake_server.c fsck_disk.c
-        ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/state.c
-        ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
-        ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
-        ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
-        ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES})
-    target_include_directories(test_mail_change PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_mail_change PRIVATE fatfs_host)
-    add_test(NAME mail_change COMMAND test_mail_change)
-    # src/mail/outbox.c: mail send's build, send and settle on a RAM card, with the fake SMTP
-    # server (docs/design/email-send.md §4, §5.2, §7).
-    add_executable(test_mail_outbox test_mail_outbox.c smtp_fake_server.c fsck_disk.c
-        ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
-        ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
-        ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
-        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
-    target_include_directories(test_mail_outbox PRIVATE ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(test_mail_outbox PRIVATE fatfs_host wolfcrypt_host)
-    add_test(NAME mail_outbox COMMAND test_mail_outbox)
-
-    # src/mail/mail_cmd.c, mail_send.c, mail_read.c: the mail commands' jobs, with a stub shell
-    # and the fake servers (#516).
-    set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_send.c
-        ${SOS_ROOT}/src/mail/mail_read.c)
-    foreach(f account answered change draft folder header imap_cmd imap_parse maildir mail_save
-            message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
-            mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store summary sync
-            index)
-        list(APPEND MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/${f}.c)
-    endforeach()
-    add_executable(test_mail_cmd test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
-        mail_fake_server.c fsck_disk.c
-        ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c
-        ${SOS_ROOT}/src/files/stage.c
-        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c
-        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c)
-    target_include_directories(test_mail_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
-        ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(test_mail_cmd PRIVATE fatfs_host wolfcrypt_host)
-    add_test(NAME mail_cmd COMMAND test_mail_cmd)
-    # And over a PSRAM pool (core/psheap.c over a buffer, psram.md §7 phase 3, #1161): the same
-    # cases with the mail commands' HEAP_BULK blocks in the pool, then which blocks those are, a
-    # full pool's fallback and the sync's admission counting SRAM's part only.
-    add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
-        mail_fake_server.c fsck_disk.c
-        ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c
-        ${SOS_ROOT}/src/files/stage.c
-        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c
-        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC})
-    target_include_directories(test_mail_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
-        ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
-    target_compile_definitions(test_mail_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1)
-    target_link_libraries(test_mail_cmd_psram PRIVATE fatfs_host wolfcrypt_host)
-    add_test(NAME mail_cmd_psram COMMAND test_mail_cmd_psram)
-
-    # tests/mail_fake_server.c itself: what phase 2d's tests and fuzzer lean on.
-    add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
-    target_include_directories(test_mail_fake_server PRIVATE ${SOS_ROOT}/src)
-    add_test(NAME mail_fake_server COMMAND test_mail_fake_server)
-    # src/files/stage.c: staged replaces with a power cut at every sector, and the sweep
-    # (docs/design/fs-layout.md §4), on exFAT images.
-    # src/mail/mime_view.c: the render job, over FatFs on a card in RAM, with the MIME fixtures.
-    add_executable(test_mime_view test_mime_view.c fsck_disk.c ${SOS_ROOT}/src/mail/mime_view.c
-        ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
-        ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/mail/mime_html.c
-        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
-    target_include_directories(test_mime_view PRIVATE ${SOS_ROOT}/src)
-    target_compile_definitions(test_mime_view PRIVATE
-        MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
-    target_link_libraries(test_mime_view PRIVATE fatfs_host)
-    add_test(NAME mime_view COMMAND test_mime_view)
-    # src/mail/mail_save.c: `mail save` over FatFs in RAM with the real staging helper.
-    add_executable(test_mail_save test_mail_save.c fsck_disk.c ${SOS_ROOT}/src/mail/mail_save.c
-        ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
-        ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/stage.c
-        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
-    target_include_directories(test_mail_save PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_mail_save PRIVATE fatfs_host)
-    add_test(NAME mail_save COMMAND test_mail_save)
-    add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
-        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
-        ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
-    target_include_directories(test_stage PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_stage PRIVATE fatfs_host)
-    add_test(NAME stage COMMAND test_stage)
-
-    # src/files/fsck_repair.c: sd check fix's repairs, through the harness above.
-    add_executable(test_fsck_repair test_fsck_repair.c fsck_disk.c fsck_faults.c fsck_damage.c
-        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c
-        ${SOS_ROOT}/src/files/fsck_repair.c)
-    target_include_directories(test_fsck_repair PRIVATE ${SOS_ROOT}/src)
-    target_compile_definitions(test_fsck_repair PRIVATE
-        FSCK_SEEDS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/fsck")
-    # Thousands of full checks of a 57000-cluster image: optimized, the sanitizers still on.
-    target_compile_options(test_fsck_repair PRIVATE -O2)
-    target_link_libraries(test_fsck_repair PRIVATE fatfs_host)
-    # Split three ways for `ctest -j` (tests/test.h): the random-damage run and building the long
-    # exFAT directory (FatFs creating thousands of files in one) take most of the time. Each part
-    # ends with steps_within_budget, which checks the repairs it ran.
-    add_test(NAME fsck_repair_exfat_random
-        COMMAND test_fsck_repair exfat_random_damage steps_within_budget)
-    add_test(NAME fsck_repair_exfat_long_dir
-        COMMAND test_fsck_repair exfat_directory_past_65536_entries steps_within_budget)
-    add_test(NAME fsck_repair COMMAND test_fsck_repair --except exfat_random_damage
-        exfat_directory_past_65536_entries)
-    # Started first on a first run (later runs use ctest's own timings).
-    set_tests_properties(fsck_repair_exfat_random fsck_repair_exfat_long_dir
-        fsck_repair fsck tzrule PROPERTIES COST 100)
-
-    # src/ssh/sftp_fs.c over real FatFs: an SFTP RMDIR or REMOVE with an empty path (wolfSSH
-    # resolves it to "/") changes nothing, on exFAT (#296). FatFs's own headers come
-    # before tests/stubs, whose ff.h is test_sftp_fs's stand-in.
-    add_executable(test_sftp_empty_path test_sftp_empty_path.c fsck_disk.c
-        ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
-        ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
-    target_include_directories(test_sftp_empty_path BEFORE PRIVATE ${FATFS_DIR}
-        ${SDCARD_ROOT}/src/include)
-    target_include_directories(test_sftp_empty_path PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
-    target_link_libraries(test_sftp_empty_path PRIVATE fatfs_host)
-    add_test(NAME sftp_empty_path COMMAND test_sftp_empty_path)
-    # Readers of the log files as `cat`, SFTP and a script's held file take them
-    # (src/files/logreaders.c), over real FatFs with its calls wrapped as in the firmware.
-    add_executable(test_logreaders_cmds test_logreaders_cmds.c fsck_disk.c
-        ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c
-        ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
-        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
-        ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/fclose_wrap.c
-        ${SOS_ROOT}/src/lua/lua_held.c)
-    target_include_directories(test_logreaders_cmds BEFORE PRIVATE ${SOS_ROOT}/config/fatfs
-        ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
-    target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
-    target_link_libraries(test_logreaders_cmds PRIVATE fatfs_host)
-    target_link_options(test_logreaders_cmds PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
-        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate -Wl,--wrap=f_read
-        -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
-    add_test(NAME logreaders_cmds COMMAND test_logreaders_cmds)
-    # src/ssh/sftp_fs.c's SETSTAT and FSETSTAT over real FatFs: the time scp sets survives the
-    # close, sizes cut and extend, on exFAT (#676).
-    add_executable(test_sftp_setstat_fatfs test_sftp_setstat_fatfs.c fsck_disk.c
-        ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
-        ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
-    target_include_directories(test_sftp_setstat_fatfs BEFORE PRIVATE ${FATFS_DIR}
-        ${SDCARD_ROOT}/src/include)
-    target_include_directories(test_sftp_setstat_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
-    target_link_libraries(test_sftp_setstat_fatfs PRIVATE fatfs_host)
-    add_test(NAME sftp_setstat_fatfs COMMAND test_sftp_setstat_fatfs)
-    # src/man/man.c's install on real FatFs, with a scripted HTTP client: the firmware's commit
-    # only (no main fallback), the archive cap, a --from file that isn't an archive kept (#498);
-    # the gzipped tar checked whole before any page is written, and the download's SHA-256
-    if (TARGET wolfcrypt_host)
-        # against the firmware's (#991). wolfCrypt hashes the download.
-        add_executable(test_man_install test_man_install.c fsck_disk.c
-            ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
-            ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
-            ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
-            ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/gz.c
-            ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/bigjob.c)
-        target_include_directories(test_man_install BEFORE PRIVATE ${FATFS_DIR}
-            ${SDCARD_ROOT}/src/include)
-        target_include_directories(test_man_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-            ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
-        target_link_libraries(test_man_install PRIVATE fatfs_host zlib_host wolfcrypt_host)
-        add_test(NAME man_install COMMAND test_man_install)
+# The SD library's multi-block write, as the firmware compiles it (lib/sdcard, with SOS's
+# change: lib/sdcard/SOS-CHANGES.md): send_all_blocks(), in_sd_write_blocks() and
+# sd_write_blocks() are cut out of it here, each from its definition to the first line that is
+# just '}', and tests/test_sd_write_retry.c runs them against a card model.
+set(SDCARD_SPI_C ${SDCARD_DIR}/sd_driver/SPI/sd_card_spi.c)
+file(READ ${SDCARD_SPI_C} sd_spi_src)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SDCARD_SPI_C})
+set(sd_write_fns "")
+foreach(fn send_all_blocks in_sd_write_blocks sd_write_blocks)
+    string(FIND "${sd_spi_src}" "\nstatic block_dev_err_t ${fn}(" at)
+    if (at LESS 0)
+        message(FATAL_ERROR "${SDCARD_SPI_C} no longer defines ${fn}(): "
+            "tests/test_sd_write_retry.c must follow the library")
     endif()
-    # src/time/tzzone.c's install on real FatFs, with a scripted HTTP client (#994): the commit's
-    # tz/zones.bundle.gz downloaded whole, checked against the embedded SHA-256, inflated onto the
-    # card; caps, heap checks, damaged and hostile files, Ctrl-C, and --from plain or gzipped.
-    if (TARGET wolfcrypt_host)
-        add_executable(test_tz_install test_tz_install.c fsck_disk.c
-            ${SOS_ROOT}/src/time/tzzone.c ${SOS_ROOT}/src/time/tzbundle.c
-            ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
-            ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
-            ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
-            ${SOS_ROOT}/src/files/gz.c)
-        target_include_directories(test_tz_install BEFORE PRIVATE ${FATFS_DIR}
-            ${SDCARD_ROOT}/src/include)
-        target_include_directories(test_tz_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-            ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
-        target_compile_definitions(test_tz_install PRIVATE
-            TZ_BUNDLE="${SOS_ROOT}/tz/zones.bundle" TZ_BUNDLE_GZ="${SOS_ROOT}/tz/zones.bundle.gz")
-        target_link_libraries(test_tz_install PRIVATE fatfs_host zlib_host wolfcrypt_host)
-        add_test(NAME tz_install COMMAND test_tz_install)
-    endif()
-    # src/files/rm.c and walk.c on real FatFs (#675): rm -r deletes a tree while reading it,
-    # deeper than the walk keeps open and wider than a step; refusals delete nothing (a working
-    # directory however spelled, another shell's, another rm -r's tree); what can't go stays with
-    # its parents (a full lock table too); a card change, a slow client, Ctrl-C and a session
-    # ending close everything. exFAT.
-    add_executable(test_rm_fatfs test_rm_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/rm.c
-        ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
-        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
-    target_include_directories(test_rm_fatfs BEFORE PRIVATE ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
-        ${SDCARD_ROOT}/src/include)
-    target_include_directories(test_rm_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-    target_link_libraries(test_rm_fatfs PRIVATE fatfs_host)
-    add_test(NAME rm_fatfs COMMAND test_rm_fatfs)
-    # src/files/du.c on the walker, on real FatFs (#680): the space used is what the card lost
-    # making the tree (files rounded to clusters, directories' own clusters); per directory and
-    # -s lines, -b, arguments, an unreadable name, a directory bigger than a step, a slow client,
-    # Ctrl-C and a card change. exFAT.
-    add_executable(test_du_fatfs test_du_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/du.c
-        ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
-        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/core/heaptag.c)
-    target_include_directories(test_du_fatfs BEFORE PRIVATE ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
-        ${SDCARD_ROOT}/src/include)
-    target_include_directories(test_du_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-    target_link_libraries(test_du_fatfs PRIVATE fatfs_host)
-    add_test(NAME du_fatfs COMMAND test_du_fatfs)
-    # src/files/tail.c on real FatFs (#715): tail [<n>] <file> reads only the end; tail -f
-    # follows appends, starts over on truncation, ends when the file or the card is gone, retries
-    # FR_LOCKED, and never holds the file between polls (the log writer's append-open works).
-    add_executable(test_tail_fatfs test_tail_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tail.c
-        ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
-        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
-    target_include_directories(test_tail_fatfs BEFORE PRIVATE ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
-        ${SDCARD_ROOT}/src/include)
-    target_include_directories(test_tail_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-    target_link_libraries(test_tail_fatfs PRIVATE fatfs_host)
-    add_test(NAME tail_fatfs COMMAND test_tail_fatfs)
-    # src/shell/globexp.c over src/files/glob_fs.c on real FatFs (#970): long names, case folded
-    # with ff_wtoupper(), directories only, the working directory, the "?" name skipped.
-    add_executable(test_glob_fatfs test_glob_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/glob_fs.c
-        ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/words.c
-        ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
-    target_include_directories(test_glob_fatfs BEFORE PRIVATE ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
-        ${SDCARD_ROOT}/src/include)
-    target_include_directories(test_glob_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-    target_link_libraries(test_glob_fatfs PRIVATE fatfs_host)
-    add_test(NAME glob_fatfs COMMAND test_glob_fatfs)
-    # src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
-    # over real FatFs (which takes the rename and loses the tree), on exFAT.
-    add_executable(test_samepath_fatfs test_samepath_fatfs.c fsck_disk.c
-        ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
-        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
-    target_include_directories(test_samepath_fatfs BEFORE PRIVATE ${FATFS_DIR}
-        ${SDCARD_ROOT}/src/include)
-    target_include_directories(test_samepath_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
-    target_link_libraries(test_samepath_fatfs PRIVATE fatfs_host)
-    add_test(NAME samepath_fatfs COMMAND test_samepath_fatfs)
-    # src/core/logfile_fat.c under the writer (logfile.c), on real FatFs: a reader, every lock
-    # entry held and a full card pause the log files, and they resume by themselves; the 1 MB
-    # cap (#493).
-    # With FatFs's open, close, unlink, rename and truncate wrapped as in the firmware: readers of
-    # the log files hold no lock slot (src/files/logreaders.c).
-    add_executable(test_logfile_fat test_logfile_fat.c fsck_disk.c ${SOS_ROOT}/src/core/logfile.c
-        ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/logger.c
-        ${SOS_ROOT}/src/files/fclose_wrap.c ${SOS_ROOT}/src/files/logreaders.c
-        ${SOS_ROOT}/src/files/path.c)
-    target_include_directories(test_logfile_fat PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_logfile_fat PRIVATE fatfs_host)
-    target_link_options(test_logfile_fat PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
-        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
-        -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
-    add_test(NAME logfile_fat COMMAND test_logfile_fat)
-else()
-    message(WARNING "SDCARD_ROOT (${SDCARD_ROOT}) has no FatFs (src/ff15/source/ff.c): test_fsck, test_fsck_exfat, test_fsck_faults and test_fsck_repair are skipped")
+    string(SUBSTRING "${sd_spi_src}" ${at} -1 rest)
+    string(FIND "${rest}" "\n}\n" end)
+    math(EXPR end "${end} + 3")
+    string(SUBSTRING "${rest}" 0 ${end} body)
+    string(APPEND sd_write_fns "${body}")
+endforeach()
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc.tmp "${sd_write_fns}")
+configure_file(${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc.tmp
+    ${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc COPYONLY)
+add_executable(test_sd_write_retry test_sd_write_retry.c)
+target_include_directories(test_sd_write_retry PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME sd_write_retry COMMAND test_sd_write_retry)
+
+# src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517).
+add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
+target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_lua_held PRIVATE fatfs_host)
+add_test(NAME lua_held COMMAND test_lua_held)
+# src/lua/lua_dir.c: sos.dir and sos.list (#990) with a real Lua state capped at 128 KB, over
+# lua_held.c on a FatFs image: thousands of entries in fixed memory where sos.list runs out,
+# a loop that removes what it is given, an early end letting go, failures, nested loops.
+add_executable(test_lua_dir test_lua_dir.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_dir.c
+    ${SOS_ROOT}/src/lua/lua_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
+target_include_directories(test_lua_dir PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_lua_dir PRIVATE fatfs_host lua_host)
+add_test(NAME lua_dir COMMAND test_lua_dir)
+
+# A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
+# f_close() wrapped as in the firmware (src/files/fclose_wrap.c): the lock slot is released.
+add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/files/fclose_wrap.c
+    ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_fatfs_sync PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_fatfs_sync PRIVATE fatfs_host)
+target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
+    -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
+    -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
+add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
+# The removal trace's hooks and checks (src/files/fsops_ff.h): what each removal records, and
+# the MISMATCH latch for a removal that isn't the one looked up.
+add_executable(test_fsops test_fsops.c fsck_disk.c)
+target_include_directories(test_fsops PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_fsops PRIVATE fatfs_host)
+add_test(NAME fsops COMMAND test_fsops)
+
+
+# src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
+# exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
+add_executable(test_tar_fatfs test_tar_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tar.c
+    ${SOS_ROOT}/src/files/fattime.c
+    ${SOS_ROOT}/src/files/tar_create.c ${SOS_ROOT}/src/files/tar_parse.c
+    ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
+    ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c
+    ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
+    ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/core/heaptag.c)
+# fatfs_host's ff.h and ffconf.h ahead of tests/stubs, whose ff.h is the in-memory card's;
+# the stubs give pico/stdlib.h.
+target_include_directories(test_tar_fatfs BEFORE PRIVATE ${FATFS_DIR}
+    ${SDCARD_DIR}/include)
+target_include_directories(test_tar_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+    ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(test_tar_fatfs PRIVATE
+    ARCHIVES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/archives")
+target_link_libraries(test_tar_fatfs PRIVATE fatfs_host zlib_host)
+# FatFs's get_fattime() through src/files/fattime.c, as in the firmware: a file is dated as
+# its .part closes (#681).
+target_link_options(test_tar_fatfs PRIVATE -Wl,--wrap=get_fattime)
+add_test(NAME tar_fatfs COMMAND test_tar_fatfs)
+
+# src/mail/folder.c: folder names on the card; case folding is FatFs's own (ffunicode.c), and
+# test_mail_folder_fatfs checks it against a real exFAT image.
+add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/src/mail/folder.c
+    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_mail_folder PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_mail_folder PRIVATE fatfs_host)
+add_test(NAME mail_folder COMMAND test_mail_folder)
+add_executable(test_mail_folder_fatfs test_mail_folder_fatfs.c fsck_disk.c
+    ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_mail_folder_fatfs PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_mail_folder_fatfs PRIVATE fatfs_host)
+add_test(NAME mail_folder_fatfs COMMAND test_mail_folder_fatfs)
+# src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
+# FatFs card in RAM.
+add_executable(test_mail_sync test_mail_sync.c mail_fake_server.c fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
+    ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
+    ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
+    ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
+    ${SOS_ROOT}/src/files/fsck_exfat.c
+    ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES})
+target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_mail_sync PRIVATE fatfs_host)
+add_test(NAME mail_sync COMMAND test_mail_sync)
+# src/mail/change.c and sync.c's push (2d): local changes, a cut before each card step, and
+# what the next sync sends, against the fake server.
+add_executable(test_mail_change test_mail_change.c mail_fake_server.c fsck_disk.c
+    ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/state.c
+    ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
+    ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
+    ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
+    ${SOS_ROOT}/src/files/fsck_exfat.c
+    ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES})
+target_include_directories(test_mail_change PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_mail_change PRIVATE fatfs_host)
+add_test(NAME mail_change COMMAND test_mail_change)
+# src/mail/outbox.c: mail send's build, send and settle on a RAM card, with the fake SMTP
+# server (docs/design/email-send.md §4, §5.2, §7).
+add_executable(test_mail_outbox test_mail_outbox.c smtp_fake_server.c fsck_disk.c
+    ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
+    ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
+    ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+    ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_mail_outbox PRIVATE ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(test_mail_outbox PRIVATE fatfs_host wolfcrypt_host)
+add_test(NAME mail_outbox COMMAND test_mail_outbox)
+
+# src/mail/mail_cmd.c, mail_send.c, mail_read.c: the mail commands' jobs, with a stub shell
+# and the fake servers (#516).
+set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_send.c
+    ${SOS_ROOT}/src/mail/mail_read.c)
+foreach(f account answered change draft folder header imap_cmd imap_parse maildir mail_save
+        message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
+        mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store summary sync
+        index)
+    list(APPEND MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/${f}.c)
+endforeach()
+add_executable(test_mail_cmd test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+    mail_fake_server.c fsck_disk.c
+    ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c
+    ${SOS_ROOT}/src/files/stage.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+    ${SOS_ROOT}/src/files/namehash.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_mail_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
+    ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(test_mail_cmd PRIVATE fatfs_host wolfcrypt_host)
+add_test(NAME mail_cmd COMMAND test_mail_cmd)
+# And over a PSRAM pool (core/psheap.c over a buffer, psram.md §7 phase 3, #1161): the same
+# cases with the mail commands' HEAP_BULK blocks in the pool, then which blocks those are, a
+# full pool's fallback and the sync's admission counting SRAM's part only.
+add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+    mail_fake_server.c fsck_disk.c
+    ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c
+    ${SOS_ROOT}/src/files/stage.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+    ${SOS_ROOT}/src/files/namehash.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC})
+target_include_directories(test_mail_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
+    ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(test_mail_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1)
+target_link_libraries(test_mail_cmd_psram PRIVATE fatfs_host wolfcrypt_host)
+add_test(NAME mail_cmd_psram COMMAND test_mail_cmd_psram)
+
+# tests/mail_fake_server.c itself: what phase 2d's tests and fuzzer lean on.
+add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
+target_include_directories(test_mail_fake_server PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_fake_server COMMAND test_mail_fake_server)
+# src/files/stage.c: staged replaces with a power cut at every sector, and the sweep
+# (docs/design/fs-layout.md §4), on exFAT images.
+# src/mail/mime_view.c: the render job, over FatFs on a card in RAM, with the MIME fixtures.
+add_executable(test_mime_view test_mime_view.c fsck_disk.c ${SOS_ROOT}/src/mail/mime_view.c
+    ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
+    ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/mail/mime_html.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
+target_include_directories(test_mime_view PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_mime_view PRIVATE
+    MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
+target_link_libraries(test_mime_view PRIVATE fatfs_host)
+add_test(NAME mime_view COMMAND test_mime_view)
+# src/mail/mail_save.c: `mail save` over FatFs in RAM with the real staging helper.
+add_executable(test_mail_save test_mail_save.c fsck_disk.c ${SOS_ROOT}/src/mail/mail_save.c
+    ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
+    ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/stage.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
+target_include_directories(test_mail_save PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_mail_save PRIVATE fatfs_host)
+add_test(NAME mail_save COMMAND test_mail_save)
+add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
+    ${SOS_ROOT}/src/files/fsck_exfat.c
+    ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_stage PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_stage PRIVATE fatfs_host)
+add_test(NAME stage COMMAND test_stage)
+
+# src/files/fsck_repair.c: sd check fix's repairs, through the harness above.
+add_executable(test_fsck_repair test_fsck_repair.c fsck_disk.c fsck_faults.c fsck_damage.c
+    ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+    ${SOS_ROOT}/src/files/namehash.c
+    ${SOS_ROOT}/src/files/fsck_repair.c)
+target_include_directories(test_fsck_repair PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_fsck_repair PRIVATE
+    FSCK_SEEDS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/fsck")
+# Thousands of full checks of a 57000-cluster image: optimized, the sanitizers still on.
+target_compile_options(test_fsck_repair PRIVATE -O2)
+target_link_libraries(test_fsck_repair PRIVATE fatfs_host)
+# Split three ways for `ctest -j` (tests/test.h): the random-damage run and building the long
+# exFAT directory (FatFs creating thousands of files in one) take most of the time. Each part
+# ends with steps_within_budget, which checks the repairs it ran.
+add_test(NAME fsck_repair_exfat_random
+    COMMAND test_fsck_repair exfat_random_damage steps_within_budget)
+add_test(NAME fsck_repair_exfat_long_dir
+    COMMAND test_fsck_repair exfat_directory_past_65536_entries steps_within_budget)
+add_test(NAME fsck_repair COMMAND test_fsck_repair --except exfat_random_damage
+    exfat_directory_past_65536_entries)
+# Started first on a first run (later runs use ctest's own timings).
+set_tests_properties(fsck_repair_exfat_random fsck_repair_exfat_long_dir
+    fsck_repair fsck tzrule PROPERTIES COST 100)
+
+# src/ssh/sftp_fs.c over real FatFs: an SFTP RMDIR or REMOVE with an empty path (wolfSSH
+# resolves it to "/") changes nothing, on exFAT (#296). FatFs's own headers come
+# before tests/stubs, whose ff.h is test_sftp_fs's stand-in.
+add_executable(test_sftp_empty_path test_sftp_empty_path.c fsck_disk.c
+    ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_sftp_empty_path BEFORE PRIVATE ${FATFS_DIR}
+    ${SDCARD_DIR}/include)
+target_include_directories(test_sftp_empty_path PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
+target_link_libraries(test_sftp_empty_path PRIVATE fatfs_host)
+add_test(NAME sftp_empty_path COMMAND test_sftp_empty_path)
+# Readers of the log files as `cat`, SFTP and a script's held file take them
+# (src/files/logreaders.c), over real FatFs with its calls wrapped as in the firmware.
+add_executable(test_logreaders_cmds test_logreaders_cmds.c fsck_disk.c
+    ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c
+    ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
+    ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/fclose_wrap.c
+    ${SOS_ROOT}/src/lua/lua_held.c)
+target_include_directories(test_logreaders_cmds BEFORE PRIVATE ${FATFS_DIR} ${SDCARD_DIR}/include)
+target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
+target_link_libraries(test_logreaders_cmds PRIVATE fatfs_host)
+target_link_options(test_logreaders_cmds PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
+    -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate -Wl,--wrap=f_read
+    -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
+add_test(NAME logreaders_cmds COMMAND test_logreaders_cmds)
+# src/ssh/sftp_fs.c's SETSTAT and FSETSTAT over real FatFs: the time scp sets survives the
+# close, sizes cut and extend, on exFAT (#676).
+add_executable(test_sftp_setstat_fatfs test_sftp_setstat_fatfs.c fsck_disk.c
+    ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_sftp_setstat_fatfs BEFORE PRIVATE ${FATFS_DIR}
+    ${SDCARD_DIR}/include)
+target_include_directories(test_sftp_setstat_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
+target_link_libraries(test_sftp_setstat_fatfs PRIVATE fatfs_host)
+add_test(NAME sftp_setstat_fatfs COMMAND test_sftp_setstat_fatfs)
+# src/man/man.c's install on real FatFs, with a scripted HTTP client: the firmware's commit
+# only (no main fallback), the archive cap, a --from file that isn't an archive kept (#498);
+# the gzipped tar checked whole before any page is written, and the download's SHA-256
+if (TARGET wolfcrypt_host)
+    # against the firmware's (#991). wolfCrypt hashes the download.
+    add_executable(test_man_install test_man_install.c fsck_disk.c
+        ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
+        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/gz.c
+        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/bigjob.c)
+    target_include_directories(test_man_install BEFORE PRIVATE ${FATFS_DIR}
+        ${SDCARD_DIR}/include)
+    target_include_directories(test_man_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    target_link_libraries(test_man_install PRIVATE fatfs_host zlib_host wolfcrypt_host)
+    add_test(NAME man_install COMMAND test_man_install)
 endif()
+# src/time/tzzone.c's install on real FatFs, with a scripted HTTP client (#994): the commit's
+# tz/zones.bundle.gz downloaded whole, checked against the embedded SHA-256, inflated onto the
+# card; caps, heap checks, damaged and hostile files, Ctrl-C, and --from plain or gzipped.
+if (TARGET wolfcrypt_host)
+    add_executable(test_tz_install test_tz_install.c fsck_disk.c
+        ${SOS_ROOT}/src/time/tzzone.c ${SOS_ROOT}/src/time/tzbundle.c
+        ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
+        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/files/gz.c)
+    target_include_directories(test_tz_install BEFORE PRIVATE ${FATFS_DIR}
+        ${SDCARD_DIR}/include)
+    target_include_directories(test_tz_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    target_compile_definitions(test_tz_install PRIVATE
+        TZ_BUNDLE="${SOS_ROOT}/tz/zones.bundle" TZ_BUNDLE_GZ="${SOS_ROOT}/tz/zones.bundle.gz")
+    target_link_libraries(test_tz_install PRIVATE fatfs_host zlib_host wolfcrypt_host)
+    add_test(NAME tz_install COMMAND test_tz_install)
+endif()
+# src/files/rm.c and walk.c on real FatFs (#675): rm -r deletes a tree while reading it,
+# deeper than the walk keeps open and wider than a step; refusals delete nothing (a working
+# directory however spelled, another shell's, another rm -r's tree); what can't go stays with
+# its parents (a full lock table too); a card change, a slow client, Ctrl-C and a session
+# ending close everything. exFAT.
+add_executable(test_rm_fatfs test_rm_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/rm.c
+    ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_rm_fatfs BEFORE PRIVATE ${FATFS_DIR}
+    ${SDCARD_DIR}/include)
+target_include_directories(test_rm_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_libraries(test_rm_fatfs PRIVATE fatfs_host)
+add_test(NAME rm_fatfs COMMAND test_rm_fatfs)
+# src/files/du.c on the walker, on real FatFs (#680): the space used is what the card lost
+# making the tree (files rounded to clusters, directories' own clusters); per directory and
+# -s lines, -b, arguments, an unreadable name, a directory bigger than a step, a slow client,
+# Ctrl-C and a card change. exFAT.
+add_executable(test_du_fatfs test_du_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/du.c
+    ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_du_fatfs BEFORE PRIVATE ${FATFS_DIR}
+    ${SDCARD_DIR}/include)
+target_include_directories(test_du_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_libraries(test_du_fatfs PRIVATE fatfs_host)
+add_test(NAME du_fatfs COMMAND test_du_fatfs)
+# src/files/tail.c on real FatFs (#715): tail [<n>] <file> reads only the end; tail -f
+# follows appends, starts over on truncation, ends when the file or the card is gone, retries
+# FR_LOCKED, and never holds the file between polls (the log writer's append-open works).
+add_executable(test_tail_fatfs test_tail_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tail.c
+    ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_tail_fatfs BEFORE PRIVATE ${FATFS_DIR}
+    ${SDCARD_DIR}/include)
+target_include_directories(test_tail_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_libraries(test_tail_fatfs PRIVATE fatfs_host)
+add_test(NAME tail_fatfs COMMAND test_tail_fatfs)
+# src/shell/globexp.c over src/files/glob_fs.c on real FatFs (#970): long names, case folded
+# with ff_wtoupper(), directories only, the working directory, the "?" name skipped.
+add_executable(test_glob_fatfs test_glob_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/glob_fs.c
+    ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_glob_fatfs BEFORE PRIVATE ${FATFS_DIR}
+    ${SDCARD_DIR}/include)
+target_include_directories(test_glob_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_libraries(test_glob_fatfs PRIVATE fatfs_host)
+add_test(NAME glob_fatfs COMMAND test_glob_fatfs)
+# src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
+# over real FatFs (which takes the rename and loses the tree), on exFAT.
+add_executable(test_samepath_fatfs test_samepath_fatfs.c fsck_disk.c
+    ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_samepath_fatfs BEFORE PRIVATE ${FATFS_DIR}
+    ${SDCARD_DIR}/include)
+target_include_directories(test_samepath_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
+target_link_libraries(test_samepath_fatfs PRIVATE fatfs_host)
+add_test(NAME samepath_fatfs COMMAND test_samepath_fatfs)
+# src/core/logfile_fat.c under the writer (logfile.c), on real FatFs: a reader, every lock
+# entry held and a full card pause the log files, and they resume by themselves; the 1 MB
+# cap (#493).
+# With FatFs's open, close, unlink, rename and truncate wrapped as in the firmware: readers of
+# the log files hold no lock slot (src/files/logreaders.c).
+add_executable(test_logfile_fat test_logfile_fat.c fsck_disk.c ${SOS_ROOT}/src/core/logfile.c
+    ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/logger.c
+    ${SOS_ROOT}/src/files/fclose_wrap.c ${SOS_ROOT}/src/files/logreaders.c
+    ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_logfile_fat PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_logfile_fat PRIVATE fatfs_host)
+target_link_options(test_logfile_fat PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
+    -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
+    -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
+add_test(NAME logfile_fat COMMAND test_logfile_fat)
 
 # zlib, from the firmware's sources and list (cmake/zlib.cmake), for src/files/gz.c and gzw.c.
 include(${SOS_ROOT}/cmake/zlib.cmake)
@@ -1998,11 +1989,11 @@ sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.
 if (EXISTS ${FATFS_DIR}/ffunicode.c)
     sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
         ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c)
-    sos_fuzz_use(mail_folder INCLUDE ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
+    sos_fuzz_use(mail_folder INCLUDE ${FATFS_DIR} ${SDCARD_DIR}/include)
     # mail_folder_pick(): Trash and move targets from a packed LIST (#374 2d).
     sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
         ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c)
-    sos_fuzz_use(mail_pick INCLUDE ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
+    sos_fuzz_use(mail_pick INCLUDE ${FATFS_DIR} ${SDCARD_DIR}/include)
 endif()
 sos_fuzz(mail_state ${SOS_ROOT}/src/mail/state.c)
 if (TARGET fatfs_host)
@@ -2036,17 +2027,16 @@ if (TARGET fatfs_host)
     target_include_directories(replay_dirtable BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(replay_dirtable PRIVATE fatfs_host)
     if (SOS_FUZZ)
-        add_library(fatfs_fuzz STATIC ${SOS_FATFS_FF_C} ${FATFS_DIR}/ffunicode.c)
-        target_include_directories(fatfs_fuzz PUBLIC ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
-            ${SDCARD_ROOT}/src/include ${SOS_ROOT}/src)
+        add_library(fatfs_fuzz STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
+        target_include_directories(fatfs_fuzz PUBLIC ${FATFS_DIR}
+            ${SDCARD_DIR}/include ${SOS_ROOT}/src)
         target_compile_options(fatfs_fuzz PRIVATE -w -fsanitize-coverage=inline-8bit-counters,pc-table)
         # The removal trace as in fatfs_host: dirtable_mismatch.c is its port (and calls it).
         target_compile_definitions(fatfs_fuzz PRIVATE SOS_HAVE_DIRTABLE=1 SOS_HAVE_FSOPS=1)
         add_library(dirtable_fuzz STATIC ${SOS_ROOT}/src/files/dirtable_ff.c
             ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c
             ${SOS_ROOT}/src/files/fsops_ff.c dirtable_mismatch.c)
-        target_include_directories(dirtable_fuzz PUBLIC ${SOS_ROOT}/src ${SOS_ROOT}/config/fatfs
-            ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
+        target_include_directories(dirtable_fuzz PUBLIC ${SOS_ROOT}/src ${FATFS_DIR} ${SDCARD_DIR}/include)
         target_compile_options(dirtable_fuzz PRIVATE -fsanitize=fuzzer-no-link)
         target_compile_definitions(dirtable_fuzz PRIVATE SOS_DIRTABLE_VERIFY=1
             SOS_DIRTABLE_HOST_ENV=1)

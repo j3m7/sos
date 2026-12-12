@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// tar xf on real FatFs (#557, F077): the host-compiled ff.c, built with config/fatfs/ffconf.h as
+// tar xf on real FatFs (#557, F077): the host-compiled ff.c, built with lib/fatfs's ffconf.h as
 // the firmware is (FF_USE_CHMOD 1), over an exFAT RAM disk (tests/fsck_disk.c). The
 // extracted directories carry the archive's dates through f_utime(), the files through the date
 // pinned as their .part closes (src/files/fattime.c, #681), and the gzipped archive's trailer is

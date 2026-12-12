@@ -53,7 +53,7 @@ src=sos-$tag-source.tar.gz
 take "$src"
 listing=$(tar -tzf "$out/$src")     # whole, then searched: grep -q on a pipe would cut tar off
 for need in CMakeLists.txt LICENSE THIRD_PARTY.md lib/wolfssl/COPYING lib/wolfssh/LICENSING \
-            lib/sdcard/LICENSE lib/lua/lua.h lib/zlib/zlib.h; do
+            lib/sdcard/LICENSE lib/fatfs/LICENSE.txt lib/lua/lua.h lib/zlib/zlib.h; do
     grep -qx "sos-$tag-source/$need" <<<"$listing" ||
         { echo "package: $src has no $need" >&2; exit 1; }
 done

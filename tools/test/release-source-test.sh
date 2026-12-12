@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # Test of tools/release/source.sh, in a scratch repository of its own (a copy of the script and
-# five stand-in submodules): the archive holds the committed tree and each submodule at its pin,
+# four stand-in submodules): the archive holds the committed tree and each submodule at its pin,
 # never an ignored or untracked file, is the same bytes when made again, and nothing is written
 # when a submodule is at another commit, has changes or is missing. Exits with the number of
 # failed checks.
@@ -20,13 +20,13 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0=main
 export GIT_CONFIG_KEY_1=commit.gpgsign GIT_CONFIG_VALUE_1=false
 export GIT_CONFIG_KEY_2=protocol.file.allow GIT_CONFIG_VALUE_2=always
-unset WOLFSSL_ROOT WOLFSSH_ROOT SDCARD_ROOT LUA_ROOT ZLIB_ROOT
+unset WOLFSSL_ROOT WOLFSSH_ROOT LUA_ROOT ZLIB_ROOT
 q() { "$@" >/dev/null 2>&1; }
 T=v0.1.0-rc.9
 fail() { echo "FAIL: $1"; failed=$((failed + 1)); }
 
 # The libraries, each a repository with two commits.
-for s in wolfssl wolfssh sdcard lua zlib; do
+for s in wolfssl wolfssh lua zlib; do
     q git init -q "$tmp/up/$s"
     echo "$s one" > "$tmp/up/$s/README"
     q git -C "$tmp/up/$s" add -A
@@ -36,7 +36,7 @@ repo=$tmp/repo
 mkdir -p "$repo/tools/release"
 cp "$root/tools/release/source.sh" "$repo/tools/release/"
 q git init -q "$repo"
-for s in wolfssl wolfssh sdcard lua zlib; do
+for s in wolfssl wolfssh lua zlib; do
     q git -C "$repo" submodule add "$tmp/up/$s" "lib/$s"
 done
 echo "local.cmake" > "$repo/.gitignore"

@@ -8,13 +8,15 @@
 - [wolfSSL](https://github.com/wolfSSL/wolfssl) 5.9.4 and [wolfSSH](https://github.com/wolfSSL/wolfssh) 1.6.0
   for cryptography, TLS and the SSH protocol
 - [no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)
-  for the SD card driver and FatFs
+  for the SD card driver and FatFs, copied into `lib/sdcard` and `lib/fatfs` with SOS's changes
+  ([design/sd-vendor.md](design/sd-vendor.md))
 - [Lua](https://www.lua.org) 5.5 for scripts
 - lwIP and the CYW43 Wi-Fi driver, from the Pico SDK
 - SSH server glue in `src/ssh/`, derived from [pico-sshd](https://github.com/tjko/pico-sshd)
   (see [`THIRD_PARTY.md`](../THIRD_PARTY.md))
 
-wolfSSL, wolfSSH, the SD card library and Lua are git submodules in `lib/`. The source layout
+wolfSSL, wolfSSH, Lua and zlib are git submodules in `lib/`; the SD card driver and FatFs are
+copies in `lib/sdcard` and `lib/fatfs`. The source layout
 is described in [`src/README.md`](../src/README.md); datasheets and SDK manuals are listed in
 [docs/README.md](README.md).
 

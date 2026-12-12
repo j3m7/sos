@@ -982,9 +982,9 @@ TEST(exfat_directory_past_fatfs_limit_frees_nothing) {
     fsck_disk_free(d);
 }
 
-// The mount checks SOS's FatFs carries from R0.16 patch 2 (src/files/patches/
-// fatfs-mount-checks.patch): FatFs refuses each volume, and the checker refuses it with its
-// reason. It is one the unpatched FatFs mounts: 255 clusters pass every other exFAT check.
+// The mount checks SOS's FatFs carries from R0.16 patch 2 (lib/fatfs/SOS-CHANGES.md):
+// FatFs refuses each volume, and the checker refuses it with its reason.
+// It is one the unpatched FatFs mounts: 255 clusters pass every other exFAT check.
 static bool checker_refuses(fsck_disk_t *d, const char *why) {
     chk_t *c = malloc(sizeof(*c));
     if (!c)

@@ -1,10 +1,11 @@
 # files: SD card and file commands
 
-The SD card library ([no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico),
-`lib/sdcard`) provides the SPI driver and FatFs (exFAT; SOS mounts no other format, long file names). SOS builds
-only the part of it the SPI slot needs: the top-level `CMakeLists.txt` lists the sources, leaving
-out the SDIO driver and the library's crash handler, and `sd_stubs.c` has the two names the rest
-still refers to.
+The SD card library ([no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico))
+provides the SPI driver (`lib/sdcard`) and FatFs (`lib/fatfs`; exFAT, SOS mounts no other format,
+long file names), both copied into the repository with SOS's changes listed in each copy's
+`SOS-CHANGES.md` (docs/design/sd-vendor.md). Only the part the SPI slot needs is copied: the
+top-level `CMakeLists.txt` lists the sources, the SDIO driver and the library's crash handler are
+left out, and `sd_stubs.c` has the two names the rest still refers to.
 
 ## `sdcard.c`: the card
 
@@ -161,16 +162,17 @@ scanning the directory ([design](../../docs/design/dir-table.md)). **On by defau
   512-byte chunks): sorted 16-bit name keys (`namehash.c`'s FNV-1a, folded), a used-entry bitmap,
   and a map of the directory's cluster numbers (§4.7), so a seek skips the FAT. Marks for
   directories too big or out of memory, eviction, the idle release, the pressure flag.
-- **`dirtable_ff.c`**: the hooks' side in FatFs (`patches/fatfs-dir-table.patch` calls it from
+- **`dirtable_ff.c`**: the hooks' side in FatFs (SOS's hooks in `lib/fatfs/source/ff.c` call it from
   `dir_find()`, `dir_alloc()`, `dir_register()`, `dir_remove()`, `dir_sdi()`, `dir_next()` and
   `LEAVE_FF`). With `SOS_DIRTABLE_VERIFY` (Debug images and host tests) every table answer, hint
   and cluster jump is repeated with a scan; a difference logs "dirtable self-check: ..." (error),
   drops every table and uses the scan's answer.
-- **`patches/fatfs-dir-seek.patch`** (#1036, always built): `ffx_dir_seek()` (`ffx.h`), a seek
-  in an open directory by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings
+- **The directory seek in `lib/fatfs/source/ff.c`** (#1036, always built): `ffx_dir_seek()`
+  (`ffx.h`), a seek in an open directory by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings
   that open a directory again go to their place with it (`src/lua/lua_held.c`); `dir_sdi()`
   walks the chain to it, or jumps by the table's map.
-- **`patches/fatfs-dir-size.patch`** (#1083, a FatFs fix, in the plain copy too): an exFAT
+- **The directory size fix in `lib/fatfs/source/ff.c`** (#1083, a FatFs fix, so the host tests'
+  plain FatFs has it too): an exFAT
   directory that one new name stretches by two clusters (512 B clusters and a name of 211 or more
   characters). Unfixed FatFs, R0.16 included, either recorded the size one cluster short (sd
   check: a cut set, lost clusters) or, for a contiguous directory or the root, failed the create
@@ -366,7 +368,7 @@ includes, no SOS warnings).
   `path_resolve()`, every create goes through `files_write_allowed()`, and the archive itself
   is never a target. Case clashes: the paths this run created are kept as sorted 64-bit hashes;
   when a path exists, the name FatFs has stored for it (a stat per component) is looked up
-  there. Dates via `f_utime()` (FatFs built with `FF_USE_CHMOD 1`: `config/fatfs/ffconf.h`).
+  there. Dates via `f_utime()` (FatFs built with `FF_USE_CHMOD 1`: `lib/fatfs/source/ffconf.h`).
   `tests/test_tar.c` runs it over a card in memory whose names compare ignoring case.
 - **`tar t`/`tar x` from a pipe** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 3;
   #347): the mode word without `f`, or `f -`, after a `|` (`from_pipe`; refused with `tar: no
