@@ -22,7 +22,7 @@ Non-goals:
   needs from it (§5.3).
 - **Compatibility with cards as they are.** A card is reformatted (§11).
 - **Symbolic links, hard links and device files.** lwext4 can store them; the layer exposes none
-  at first (§13, 5).
+  at first (§13, 4).
 
 ## 1. What exists today
 
@@ -337,13 +337,54 @@ encryption layer, the fault hook and the counters.
 - **Recovery** runs inside the mount and can't be split. Like `f_mkfs()` today (`sdcard.c:128`),
   it feeds the watchdog from the block hook, and the main loop waits. The journal's size bounds
   how long (§5.6); phase 1 measures it (E2).
-- **Only SOS's own volumes mount** (§13, 1): ext4 with exactly the features `sd format` makes
-  and a block size it makes. Anything else is refused at mount with a sentence that names the
-  way out, as exFAT-only does for FAT32 (exfat-only.md §3.1). That keeps lwext4 off the feature
-  combinations nobody here tests (64-bit, checksums, flex groups), where it only half follows
-  the format.
+- **Only a volume of the shape `sd format` makes is mounted** (decision §12, 6; below).
 - **A card pulled out, or a reset:** the journal replays at the next mount. A card that stops
   answering is dropped outside any file-system call, as `settle_lost()` does now.
+
+**The shape check.** Before lwext4 mounts anything, SOS reads the superblock itself and
+refuses a volume that isn't of the shape `sd format` makes. It checks what the volume says it
+is, not who made it.
+
+| Checked | Accepted |
+|---|---|
+| Incompatible features | exactly `filetype` and `extent`; the needs-recovery flag may be set |
+| Read-only-compatible features | nothing beyond `sparse_super` and `large_file` |
+| Compatible features | nothing beyond `has_journal` and `dir_index` |
+| Block size | a size `sd format` makes (§5.6) |
+| Inode size | 256 |
+| Journal | inside the volume (inode 8), no longer than `sd format` makes; read from the journal's own superblock before recovery starts |
+| Block count | fits the partition |
+
+- **A refused volume is not mounted, read-only included.** The message names what differs and
+  the way out (`sd format`), as exFAT-only does for FAT32 (exfat-only.md §3.1).
+- **Why, measured 2026-12-11.** A 60.9 GB image made on a Linux machine with the default
+  `mkfs.ext4` (e2fsprogs 1.47.4) has a 256 MB journal (65,536 blocks), 3.9 million inodes, and
+  beyond the list above: `64bit`, `flex_bg`, `metadata_csum`, `metadata_csum_seed`,
+  `orphan_file`, `huge_file`, `dir_nlink`, `extra_isize`, `ext_attr`, `resize_inode`.
+  - *lwext4 refuses that volume itself:* `metadata_csum_seed` is outside its supported set, so
+    the mount returns `ENOTSUP` (`ext4_types.h:281-284`, `ext4_fs.c:233-241`). One from an
+    older `mkfs.ext4` without it would mount.
+  - *Recovery is bounded by the journal* (above). 4 MB is the bound this note is built on.
+  - *The tests cover one shape.* Phase 1's cuts and fuzzing run on what lwext4's format makes.
+    The 64-bit, flexible-group and checksum paths would each need the same proof, and lwext4
+    only logs a checksum that doesn't match (§2).
+  - *Linux leaves state lwext4 doesn't read:* the orphan list that finishes deletes after a
+    crash (`last_orphan` is only written, at format), and with extended attributes compiled
+    out (§5.7) a file's access list is ignored without a word.
+  - *Less code a bad card can reach.* A crafted card can claim any superblock, so the check
+    is no defence by itself; but the code behind a refused feature flag can't be reached.
+- **What it is not.**
+  - *Not a check of origin.* `mkfs.ext4` on Linux with matching options makes a volume that
+    passes: `-b 4096 -I 256 -J size=4` and the ten features above turned off gave exactly the
+    six accepted ones on a test image. That is fine, and not a supported path.
+  - *Not protection for owners and modes.* Someone holding a plain card can edit one that
+    `sd format` made just as well (§3).
+- **What it costs:** a card formatted on a computer with defaults doesn't mount; `sd format`
+  on the board comes first. After that Linux reads and writes the card as it is.
+- **To measure in phase 1, by hand on a Linux machine:** which flags the kernel adds to such a
+  card by using it. `ext_attr` (when a copy brings attributes) and `dir_nlink` are the ones
+  expected; neither is checked here. A flag Linux adds on its own and SOS can ignore safely
+  joins the accepted list, so that a card doesn't come back from a computer refused.
 
 ### 5.6 `sd format`
 
@@ -442,7 +483,8 @@ Host, over the RAM disk with SOS's format parameters:
   on the image. *Stop:* `e2fsck` reports damage after a recovery that said it succeeded, and the
   cause isn't a small patch.
 - **H2. Fuzzing.** Images mutated from valid ones: mount, recover, walk, read, write, remove.
-  Under ASan and UBSan. *Stop:* memory errors keep coming after a week of fixes, or one needs a
+  Under ASan and UBSan, with §5.5's shape check in front as on the board, and the check
+  fuzzed with them. *Stop:* memory errors keep coming after a week of fixes, or one needs a
   redesign of lwext4's parsing.
 - **H3. Stack and build.** The deepest stack by `-fstack-usage` over the call graph; the image
   with and without extended attributes.
@@ -509,26 +551,26 @@ Later the same day:
 
 5. **File calls made on core 1 are a later addition, and the layer is designed for them from
    the start** (§4.6), so that adding them changes no caller and no interface.
+6. **Only a volume of the shape `sd format` makes is mounted** (§5.5): a check of the
+   superblock's features and sizes, not of who made the volume. Anything else is refused.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-1. **Refuse ext4 volumes SOS didn't format** (§5.5)? Recommended: yes. A card made with
-   `mkfs.ext4` on Linux has features lwext4 half supports.
-2. **The format parameters** (§5.6): to be set from E1 to E3; the figures come to the user first.
-3. **The SRAM budget on the Pico 2 W.** E3's stop is 64 KB at peak, a guess: what may the file
+1. **The format parameters** (§5.6): to be set from E1 to E3; the figures come to the user first.
+2. **The SRAM budget on the Pico 2 W.** E3's stop is 64 KB at peak, a guess: what may the file
    system take there?
-4. **PSRAM phase 4 (#1165 to #1168).** It splits each job's `FIL` and DMA buffer out of the
+3. **PSRAM phase 4 (#1165 to #1168).** It splits each job's `FIL` and DMA buffer out of the
    blocks that move to PSRAM. Under this design a file handle has no buffer and the glue sends
    any PSRAM buffer through SRAM (§5.3), so those jobs could move whole. Do the splits wait for
    ext4? The same address rule could also be put under FatFs now, in `write_volume()` and
    `read_volume()`, which would replace the splits at the cost of a copy per transfer.
-5. **Links.** Recommended: the layer creates no symbolic or hard links, and a symbolic link
+4. **Links.** Recommended: the layer creates no symbolic or hard links, and a symbolic link
    found on a card is listed and never followed. Fewer ways for a path to mean two things once
    permissions are checked.
-6. **Extended attributes:** off (§5.7), unless the user model wants them.
+5. **Extended attributes:** off (§5.7), unless the user model wants them.
 
 ## 14. Risks
 
@@ -537,7 +579,8 @@ flash stays the sealed record, not littlefs.
   such bugs were there. Phase 1's cut tests and fuzzer are the answer, and its stop conditions
   the way out. Until phase 4, FatFs still works.
 - **A hostile or damaged card reaching memory.** H2 before any board trusts lwext4 with a card
-  it didn't format; §5.5's refusal narrows what it parses.
+  it didn't format; §5.5's shape check narrows the code such a card can reach, and stops
+  nothing inside the shape it accepts.
 - **Memory on the Pico 2 W.** If 4 KB blocks don't fit, 1 KB blocks cost groups and speed; if
   neither fits, ext4 is a Plus 2 W feature and the Pico 2 W keeps FatFs, which means two file
   systems for good. E3 decides early.
