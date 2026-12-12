@@ -1,0 +1,741 @@
+# ext4 on the card: design note for lwext4 and the file layer
+
+Status (2026-12-11): proposed; nothing is built. Phase 1 is #1188; the later phases have no
+issue yet. The user made the decisions in §12 on 2026-12-11. §13 holds the one question still
+open. lwext4 was read at commit `b2d8fe0` (2026-11-21); every statement about it below is from
+that reading unless marked measured or estimated.
+
+Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
+owner and a mode for every file, survives a reset in the middle of a change (a journal), and
+finds a name in a large directory without scanning it. Owners and modes are what the Unix-like
+user model needs from the card; #357 lists the rest of what FatFs on exFAT can't do. The way
+there is a file layer of SOS's own between every caller and the file system, built first over
+FatFs, with lwext4 put under it afterwards.
+
+Non-goals:
+
+- **Enforcing permissions.** lwext4 stores a mode, a uid and a gid and checks nothing. The file
+  layer here carries the caller's identity on every call and keeps today's rule
+  (`files_write_allowed()`); checking modes is the user model's work, with its own note.
+- **The configuration in flash**, which stays the sealed A/B record.
+- **Vendoring the SD library and FatFs.** Its own note, [sd-vendor.md](sd-vendor.md), which
+  says what is copied and where. This note only says what the block glue needs from the
+  driver (§5.3) and that phase 4 deletes FatFs (§6).
+- **Compatibility with cards as they are.** A card is reformatted (§11).
+- **Symbolic links, hard links and device files.** lwext4 can store them; the layer makes none
+  and follows none (decision §12, 10; §4.7).
+
+## 1. What exists today
+
+- **Callers use FatFs directly.** About 650 `f_*` calls in 11 modules: mail about 210,
+  `src/files` about 250, then `man`, `time`, `ssh` (SFTP), `edit`, `core` (the log), `lua`,
+  `cron`, `tls` and `net` with 7 to 34 each. Outside `src/files` there are 525 uses of `FR_*`
+  codes, 107 of `FIL` and 50 of `FILINFO`. Counted by search on 2026-12-11; approximate.
+- **There is no general file layer.** `files.h`, `stage.h`, `walk.h`, `samepath.h` and the rest
+  help around FatFs and carry its types. Only the shell is behind an interface (`script_fs`,
+  `glob_fs`).
+- **Code that exists because of FatFs or exFAT:**
+
+  | What | Size | Why it exists |
+  |---|---|---|
+  | `fsck*.c` (`sd check`, `sd check fix`) | about 3,400 lines, 27.8 KB of image | exFAT has no journal |
+  | `dirtable*.c` and its hooks in `ff.c` | about 1,500 lines, 10 KB | FatFs scans a directory for every lookup (#357 §1) |
+  | `logreaders.c`, `fclose_wrap.c` and eight link-time wraps of `f_*` | | `FF_FS_LOCK`'s 16 slots |
+  | `stage.c`'s records and its sweep table | | `f_rename` can't replace a file and isn't safe against a reset (#357 §3) |
+  | Case folding in `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c`, tar's clash check | | exFAT compares names without case |
+  | `freecount.c` | | exFAT keeps no free count |
+  | `fattime.c`, `timeconv_to_fat()` | | FAT dates |
+  | Five patches to `ff.c` (`src/files/patches`) | | the above |
+
+- **Tests.** 37 host targets link real FatFs over a RAM disk (`tests/fsck_disk.c`); about 10
+  more use an in-memory fake with FatFs's types (`tests/stubs/ff.h`). Three fuzz targets run on
+  real FatFs.
+- **Below the file system**, and staying: the SPI driver, `sdcard.c`'s block hooks, the
+  encryption layer (`sdcrypt.c`: XTS under the file system, so it carries over unchanged), fault
+  injection (`sdfault.c`) and the bus counters (`sdstat.c`).
+- **Sizes** (measured 2026-12-10, `plus2w-release`): FatFs 34.7 KB of image; SOS's code that only
+  FatFs needs 39.3 KB. RAM: `FATFS` 616 bytes, a `FIL` 608, the read-ahead buffer 4 KB, the
+  directory tables up to 32 KB.
+
+## 2. lwext4 as read
+
+- **What it gives:** ext2/3/4 with extents, indexed directories (`dir_index`), a journal with
+  recovery at mount, mode/uid/gid/times in every inode, extended attributes, its own `mkfs`.
+- **Licence:** BSD-3-Clause except `ext4_extent.c` and `ext4_xattr.c`, which are GPL-2.0-or-later.
+  Both fit SOS's GPL-3.0-or-later. (#357's table says "unclear"; this settles it.)
+- **Size** (measured 2026-12-10, arm-none-eabi-gcc, SOS's flags, object totals): 74.8 KB at
+  `-O2` with everything, 68.6 KB without extended attributes, 59.6 KB at `-Os`. Static data
+  5.0 KB with two mount points. An open file is about 32 bytes and has no buffer; a directory
+  handle about 300 bytes.
+- **Upstream:** 82 commits in 2026 after six quiet years, 73 by one contributor. Its tests cut
+  power at every block write and judge the result with `e2fsck`. It has no fuzzer.
+
+What it lacks or does differently, and who supplies it:
+
+| lwext4 | Consequence | Supplied by |
+|---|---|---|
+| No open-file table, no locking: a handle is an inode number and a position; `ext4_fremove()` frees the inode of an open file (`ext4.c:1538-1568`) | A stale handle reads or writes whatever the inode becomes next. With users, that is one user's handle on another's file. | The layer's open-file table (§4.3) |
+| `ext4_frename()` returns `EEXIST` when the destination exists (`ext4.c:1214-1218`) | No atomic replace | A patch: replace in one transaction (§5.2); until it passes the cut tests, `stage.c` as it is |
+| `O_EXCL` is never read; `O_CREAT` makes missing parent directories; `ext4_dir_mk()` succeeds on an existing directory | Callers that rely on "create only if new" would be wrong | The layer checks first (one core, so no race) |
+| No time source: a new inode's times are 0 (`ext4_fs.c:967-969`); nothing updates them | Files without dates | A patch for a time hook at creation; the layer sets the rest (§4.4) |
+| `ext4_ftruncate()` only shrinks; no seek past the end | | The layer writes zeros where a caller needs growth (SFTP `setstat`) |
+| A failed assert prints and loops forever (`ext4_debug.h:166-173`), and some asserts are the only check of a `malloc()` result (`ext4_journal.c:1340-1341`): with asserts off the null pointer is used | A short heap becomes a hang or worse | Patches: asserts to SOS's fatal path, allocation failures to errors (§5.2) |
+| Block numbers from extents, group descriptors and journal tags are used unchecked; the direct read and write path has no range check (`ext4_blockdev.c:292-318`) | A damaged or crafted card can send any block number down | The block glue checks every range (§5.3); fuzzing finds the rest (§10) |
+| Metadata checksums are verified but a mismatch only logs; `ext4_mkfs()` never makes a checksummed volume (`ext4_mkfs.c:783-791`) | Checksums protect nothing | SOS mounts only what its own format makes (§5.5) |
+| `ext4_mkfs()` initializes every group and zeroes every inode table (`ext4_mkfs.c:535-551`) | At the defaults a 64 GB card gets about 1 GiB of inode tables: about 9 minutes at 2 MB/s (estimated) | Fewer inodes (§5.6) |
+| The cache's size is a threshold, not a limit: when every buffer is referenced it allocates another (`ext4_bcache.c:244-251`); the journal holds a reference on every block a transaction dirtied (`ext4_journal.c:1670`) | Peak memory follows the largest transaction | Measured in phase 1 (§9, E3); the layer bounds what one call may change |
+| No fsck | `sd check` has nothing to run | Decision §12, 2: none on the board at first (§7) |
+| Names compare by bytes; paths need the mount point's prefix; a name is at most 254 bytes | Case matters, unlike today | The layer adds the prefix; the folding code goes (§6) |
+
+## 3. Constraints
+
+- **Memory.** The heap is 378 KB of SRAM on both boards; the Plus 2 W adds 8 MB of PSRAM. The
+  Pico 2 W has no PSRAM, so it sets the budget: every lwext4 buffer is SRAM there. Steady use
+  is estimated at up to 39 KB with 4 KB blocks (8 cache blocks and the static data) against
+  about 5 KB for FatFs today, the directory tables apart (their budget is 32 KB,
+  `MEMLIMIT_DIRTABLE_DEFAULT`). A host run gives the peaks (§9.1): about 52 KB in everyday
+  use, and 80 to 95 KB for two kinds of removal unless they are done in steps.
+- **A card stays with its board** (decision §12, 7): cards are encrypted and the key is in the
+  board's flash, so no card is expected to move between boards. The format and the memory
+  settings may therefore differ per board.
+- **Time.** The watchdog is 8 s (`SOS_WATCHDOG_MS`) and one file-system call can't be split
+  across main-loop passes, as with FatFs. Calls whose work grows with something a user controls:
+  - `ext4_mkfs()`: with the card's size and the inode count;
+  - `ext4_recover()`: with the used part of the journal, read in three passes;
+  - removing or truncating a large file: in transactions of 16 MB (`CONFIG_MAX_TRUNCATE_SIZE`),
+    all in one call;
+  - the block allocator on a nearly full card: it can visit every group;
+  - `ext4_dir_rm()` on a tree: not used; SOS walks trees itself (`walk.c`).
+- **DMA and PSRAM** (psram.md §3.2). A write's DMA must never read PSRAM. Reads into PSRAM
+  passed on a plain card and are not decided. Decision §12, 4: lwext4's buffers in PSRAM go
+  through SRAM in both directions.
+- **One core today, two later.** Every file call is made by the main loop on core 0; Lua's on
+  core 1 are passed to it, one request per pass (`src/lua/README.md`). The user plans more
+  runtimes on core 1 as flash and RAM allow (a WebAssembly module, other languages such as
+  JavaScript), so the layer is written so that core 1 can call it directly later (§4.6).
+  lwext4's own lock hooks stay unset either way: the lock belongs above it.
+- **The card is not trusted.** Whoever holds a plain card can write any image to it. An
+  encrypted card can't be given chosen metadata without the key, but XTS has no authentication:
+  changed ciphertext decrypts to garbage that lwext4 will parse. In both cases lwext4's parsing
+  is a boundary in front of a board that holds secrets. FatFs is in that position today.
+- **A plain card's owners and modes protect nothing from someone holding the card**, as on any
+  Unix disk. Encryption is what protects a card at rest.
+
+## 4. The file layer
+
+A new module, `src/fs`, that every caller uses instead of `ff.h`. It is the only code that
+includes the file system's headers once the migration is done.
+
+### 4.1 Shape
+
+```c
+typedef struct { uint16_t uid, gid; uint8_t flags; } fs_cred_t;  // who asks
+extern const fs_cred_t FS_SYSTEM;                                // the firmware itself
+
+fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags);
+fs_err_t fs_read(fs_file_t *f, void *buf, size_t n, size_t *got);
+fs_err_t fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put);
+fs_err_t fs_seek(fs_file_t *f, uint64_t pos);
+fs_err_t fs_truncate(fs_file_t *f);               // at the position
+fs_err_t fs_sync(fs_file_t *f);
+fs_err_t fs_close(fs_file_t *f);
+
+fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st);
+fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path);
+fs_err_t fs_readdir(fs_dir_t *d, fs_stat_t *st);  // st->name[0] == 0 at the end
+fs_err_t fs_closedir(fs_dir_t *d);
+
+fs_err_t fs_mkdir(const fs_cred_t *who, const char *path);
+fs_err_t fs_remove(const fs_cred_t *who, const char *path);          // a file or an empty directory
+fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags);
+fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime);
+fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode);
+fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid);
+fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
+```
+
+- **Handles are the caller's**, as `FIL` and `DIR` are now, but small: no sector buffer, so
+  nothing in a handle is a DMA target.
+- **`fs_stat_t`:** the kind (file or directory), size, mode, uid, gid, the modification time in
+  UTC seconds, an identity (inode number and generation), and the name for `fs_readdir()`.
+- **`who` on every call that names a path.** In this note's phases the layer uses it only for
+  today's rule: a flag says "the console", and `files_write_allowed()`'s test moves inside
+  `fs_open()`, `fs_remove()`, `fs_rename()` and `fs_mkdir()`, so no caller can forget it. The
+  user model then replaces the rule with modes behind the same signatures.
+- **No current directory** in the layer; the shell keeps its own, as now.
+
+### 4.2 Errors
+
+An enum of SOS's own, one cause per code, with `fs_strerror()`: `FS_NOENT`, `FS_EXIST`,
+`FS_NOTDIR`, `FS_ISDIR`, `FS_NOTEMPTY`, `FS_ACCES`, `FS_BUSY` (open elsewhere), `FS_NOSPC`,
+`FS_NFILE` (the table is full), `FS_NAMETOOLONG`, `FS_INVAL`, `FS_IO`, `FS_NOMEM`, `FS_NOCARD`,
+`FS_STALE` (the card changed under the handle), `FS_CORRUPT`. This ends #357 §5: `FR_DENIED`
+meaning three things. The FatFs backend maps `FRESULT` as well as it can and asks again where one
+code hides two causes (a `fs_stat()` after a failed remove).
+
+### 4.3 The open-file table
+
+One table in the layer, 16 entries to start (what `FF_FS_LOCK` gives today; phase 1 measures what
+is used). Each entry: the file's identity, how many handles read it, whether one writes it.
+
+- **Opening** for writing a file that is open, or opening a file that is open for writing:
+  `FS_BUSY`. That is `FR_LOCKED`'s meaning today, and callers already handle it.
+- **Removing or renaming over an open file:** `FS_BUSY`. lwext4 would free the inode under the
+  handle (§2).
+- **Revocable readers.** The log's readers give their slot up when the log needs it
+  (`logreaders.c`, through link-time wraps of FatFs). That becomes a flag on `fs_open()` and a
+  check in `fs_read()`; the wraps go.
+- **The card changing** (taken out, formatted, `sd unmount`): every handle goes stale and its
+  next call returns `FS_STALE`. `holds.h`'s generation count does this for some callers today.
+
+### 4.4 Times
+
+Dates on the card are UTC seconds. The layer stamps a file's modification time when a written
+handle closes, and a directory's when an entry in it changes, from the same clock FatFs's
+`get_fattime()` reads. `fs_set_times()` serves tar and SFTP (`f_utime` today). Access times are
+not kept: each would be a write.
+
+### 4.5 Backends
+
+The layer calls one of two backends through a table of functions:
+
+- **FatFs** (phase 2): a thin mapping. Mode, uid and gid read as fixed values (0644 or 0755,
+  uid 0); `fs_set_mode()` and `fs_set_owner()` succeed and do nothing.
+- **lwext4** (phase 3).
+
+Which one is a build option while both exist. A third, in memory, replaces `tests/stubs/ff.h`
+for the host tests that use the fake today.
+
+### 4.6 The second core
+
+Decided (§12, 5): core 1 calling the layer itself is a later addition, after phase 4, and the
+layer is designed for it from phase 2 so that adding it changes no caller and no interface.
+More than Lua is planned for core 1 (§3).
+
+- **What core 1 has today:** Lua's mailbox, 4 KB per main-loop pass, with requests that are
+  Lua's own (`lua_bridge.h`). Each new runtime would need the same again, and core 0 does all
+  of core 1's file work, decryption included.
+- **One lock, at the layer's entry.** A recursive mutex that every `fs_*` call takes, and
+  mount, unmount and `sd format` with them. It covers the open-file table, lwext4, the block
+  glue and `sdcard.c`'s state under it (an encrypted card's one buffer, the counters, the
+  retries). lwext4's calls all change one block cache, reads included, so there is no shortcut
+  for readers: the two cores take turns. Every `fs_*` call goes in and out through one pair of
+  functions from phase 2 on; they do nothing until core 1 calls the layer, and then they hold
+  the mutex.
+
+**Rules for the layer and what sits on it, from phase 2.** Each is free to follow now and
+costs a rewrite if left for later:
+
+1. **State only behind `fs_*` calls.** Nothing outside the layer reads the open-file table,
+   the mount state or lwext4's structures. A lint keeps `ext4*.h` inside `src/fs` as it keeps
+   `ff.h` (§8).
+2. **No call returns a pointer into the layer's memory.** Results are copied into what the
+   caller passed.
+3. **What a call needs comes in its arguments.** No value set aside before a call for the
+   layer to pick up. `fattime_pin()` is that today (a date pinned in a global for the next
+   FatFs call); `fs_set_times()` takes the time instead. No current directory, no last error.
+4. **A handle belongs to one job.** `fs_file_t` and `fs_dir_t` are the caller's memory and
+   are used by the core that opened them. The layer's own entry for each records the owner,
+   and one call closes everything an owner has open: a runtime that is stopped or reset
+   doesn't close its own files. The table's 16 entries can then also be limited per owner.
+5. **Every call is bounded** (§3), since the other core may be waiting for it. A call that
+   could run long (removing a large file, a directory with many entries) is cut into steps
+   the caller repeats, as `LR_LIST`'s pages are today.
+6. **The layer calls out to a short, fixed list:** the heap, the clock, the block device, the
+   watchdog. Each has to be safe from either core. It never writes the log from inside a
+   call (the log is a file: that is the layer calling itself); it returns the error, and
+   counts what core 0 should report.
+7. **Helpers over the layer keep their state in the caller.** `walk.h` does already: one
+   struct in the job's allocation. `stage.c` doesn't: a name counter and a path buffer are
+   statics. When a helper moves onto the layer in phase 2, such state goes into a struct the
+   caller owns, or the helper goes inside the layer under its lock.
+8. **A callback runs with no `fs_*` call in progress.** Where a helper calls its caller back
+   (`stage.h`'s `stage_say_fn`), its own call into the layer has returned first, so the
+   callback may use the layer.
+9. **Who asks is in the call** (`who`, §4.1), never "the current user" read from a global:
+   the two cores serve different users at the same moment.
+
+**Checked for this note:** the heap and the PSRAM pool each take a recursive mutex
+(`core/heap.c`, `core/psheap.c`). The SD driver has its own mutexes and waits by polling DMA,
+not through an interrupt (`my_spi.c`).
+
+**Not checked, for the issue that builds it:**
+
+- *The heap tags' counters* (`core/heaptag.c`): whether they are updated under the heap's
+  lock.
+- *The clock* read from core 1 while core 0 sets it.
+- *Stopping core 1.* The parked reset (`lua-stop.md`, B) takes `heap_lock` first, so core 1
+  is never inside the allocator when it is reset. It would take this lock too, the same way.
+- *Flash writes* pause core 1. A card transfer core 1 has in progress freezes for that
+  long: the SD driver's timeouts have to be checked against it.
+- *Core 0 waiting for the lock* doesn't run the main loop or feed the watchdog. Rule 5 bounds
+  the wait; the bound has to be measured against `SOS_WATCHDOG_MS`.
+- *Core 1's stack:* lwext4's depth (H3) on top of the runtime's own. Lua's worst measured
+  case already uses about 24 KB of the 32 KB.
+- *The SD driver* has not been run from core 1.
+
+**What stays a request to core 0:** the network, the log, the shells, the clock's setting. So
+a mailbox remains, and with several runtimes it should be one they share. That is another
+note's subject.
+
+**What it buys, to be measured when it is built:** core 1 reads at the card's speed, and
+core 0 waits only when it wants the card at the same moment.
+
+### 4.7 Links and special files
+
+Decided (§12, 10): no links. ext4 stores them, so they can be added later without a change to
+the card's format.
+
+- **The layer has no call that makes** a symbolic link, a hard link or a device file.
+- **What it does with one it finds** (on a plain card that has been to a computer):
+
+  | Found | Listed as | `fs_stat()` | `fs_open()` | `fs_remove()`, `fs_rename()` |
+  |---|---|---|---|---|
+  | A symbolic link | a link | the link itself | refused | act on the link itself |
+  | A device file, a pipe, a socket | other | the file itself | refused | act on the file itself |
+  | A regular file with several names | a file | the file | as any file | one name; the others stay |
+
+- **A link is never followed**, in the middle of a path or at its end. lwext4's own path walk
+  already returns "not found" at a component that isn't a directory and at a last component
+  of another type than asked for (`ext4.c:1070-1081`), so this is no new code; following would
+  be (a resolution loop, a depth limit, a permission check at every step).
+- **Why:** links are the usual way around permissions once several users share a card. A user
+  points a link at another user's file and waits for a job with more rights to write through
+  it; a hard link keeps a name on a file its maker doesn't own. With none, one path names one
+  file, which keeps `samepath`, the open-file table (§4.3) and the busy checks simple.
+- **A file with several names** is one entry in the open-file table: the table goes by the
+  file's identity, not its path.
+- **What it costs:** no `ln`. `tar x` goes on skipping an archive's links, as it does today
+  (`tar_kind_skipped()`, whose message "FAT has no links" gets new words). `src/ssh` has no
+  code for SFTP's symlink and readlink requests, and gets none. No SOS command depends on
+  links now.
+
+## 5. lwext4 under the layer
+
+### 5.1 The copy
+
+`lib/lwext4`: lwext4's sources copied into the tree with SOS's patches applied in place
+(decision §12, 3). The copy's layout, its records of the upstream commit and of SOS's
+changes, and the way it is updated are those of [sd-vendor.md](sd-vendor.md) §3 and §4, not
+repeated here; its upstream-comparison script is shared with `lib/lwext4` (sd-vendor.md §8,
+decision 4). `THIRD_PARTY.md` gains lwext4's entry with both licences. Built with SOS's
+optimization and hardening flags, not its warning set.
+
+### 5.2 Patches expected
+
+Phase 1 produces the real list. Known now:
+
+1. **Asserts** go to SOS's fatal path (log, then reset), not a loop.
+2. **Allocation failures** inside the journal and the cache return `ENOMEM`.
+3. **Replace on rename:** removing the destination, linking the new name and unlinking the old
+   in one transaction.
+4. **A time hook** called where an inode is created.
+5. **`ext4_mkfs()`'s directory hash seed** from the caller (it is four constants today,
+   `ext4_mkfs.c:300-303`): `sd format` supplies random words.
+6. **Whatever fuzzing finds** (§10).
+7. **Removing and truncating in flushed steps** (§9.1). lwext4 cuts a truncation into
+   transactions of `CONFIG_MAX_TRUNCATE_SIZE` (16 MB) but keeps their records in memory until
+   the journal fills, and one transaction on a fragmented file holds every extent block it
+   touches. A smaller step, and a checkpoint after each, in lwext4 or in the layer's own loop
+   (§4.6, rule 5).
+
+Not a patch, a rule for the layer: **`ext4_dir_rm()` removes a whole tree in one transaction**
+(28 KB of small allocations for 550 entries in the host run, and at 1 KB blocks 57 KB of it
+stayed allocated until unmount). `fs_remove()` checks that a directory is empty first.
+
+Each patch is offered upstream where it is general.
+
+### 5.3 The block glue
+
+lwext4's `bread` and `bwrite` land on what `disk_read()` and `disk_write()` reach today:
+`read_volume()` and `write_volume()` in `sdcard.c` (`sdcard.c:351-361`, `:403-421`), above the
+encryption layer, the fault hook and the counters.
+
+- **Blocks:** physical block 512 bytes; lwext4 turns file-system blocks into sector ranges.
+- **Range check:** every call's sectors must lie inside the volume, else `EIO` and a log line.
+- **Buffers.** lwext4 hands down its cache blocks, and for whole blocks of file data the
+  caller's own pointer (`ext4.c:1828`, `:2009`). So the glue sees any address. **Rule: a buffer
+  that lies in PSRAM goes through an SRAM buffer, in both directions, decided by its address.**
+  A write copies (or encrypts) into the SRAM buffer and sends that; a read fills the SRAM buffer,
+  decrypts there, and copies out. An SRAM buffer is used directly, as today.
+- **The SRAM buffer:** on an encrypted card the encryption layer's own (`cs->buf`, 7.5 KB),
+  which writes already go through. On a plain card a 4 KB buffer, allocated at mount on boards
+  with PSRAM.
+- **What the SD library must do:** nothing new. A failed multi-block write is #1118, whatever
+  the file system.
+
+### 5.4 Memory
+
+- **The allocator:** `CONFIG_USE_USER_MALLOC`, with the hooks on SOS's heap under a tag of their
+  own, so `mem` shows the file system.
+- **Where:** an allocation of a block's size or more is `HEAP_BULK` (PSRAM on the Plus 2 W,
+  SRAM on the Pico 2 W); smaller ones are `HEAP_FAST`. Block-sized allocations are the cache's
+  data and the journal's and directory code's temporaries: none holds a key.
+- **Plaintext of an encrypted card in PSRAM** is already accepted (psram.md §10.1).
+- **Per board.** The cache threshold, the hook's budget and the removal step live in RAM
+  only, so each board has its own defaults, as `core/memlimit.h` holds limits today. lwext4
+  takes the threshold as a number at mount (`ext4.c:426`). On a Plus 2 W the cache's blocks
+  are in PSRAM and can be many; on a Pico 2 W a threshold of 4 lowers steady use by two or
+  three blocks and leaves the peaks as they are, and 2 did no better than 4 (§9.1).
+- **The cache threshold** (`CONFIG_BLOCK_DEV_CACHE_SIZE`): 8 to start. The hook refuses beyond a
+  budget, so a runaway transaction fails with `FS_NOMEM` and doesn't take the heap; that
+  depends on patch 2.
+
+### 5.5 Mount and unmount
+
+- **Order:** `card_open()` as now; register the device; `ext4_mount()`; `ext4_recover()`;
+  `ext4_journal_start()`; the staging sweep. Unmount: `ext4_journal_stop()`, `ext4_umount()`.
+- **Recovery** runs inside the mount and can't be split. Like `f_mkfs()` today (`sdcard.c:128`),
+  it feeds the watchdog from the block hook, and the main loop waits. The journal's size bounds
+  how long (§5.6); phase 1 measures it (E2).
+- **Only a volume of the shape `sd format` makes is mounted** (decision §12, 6; below).
+- **A card pulled out, or a reset:** the journal replays at the next mount. A card that stops
+  answering is dropped outside any file-system call, as `settle_lost()` does now.
+
+**The shape check.** Before lwext4 mounts anything, SOS reads the superblock itself and
+refuses a volume that isn't of the shape `sd format` makes. It checks what the volume says it
+is, not who made it.
+
+| Checked | Accepted |
+|---|---|
+| Incompatible features | exactly `filetype` and `extent`; the needs-recovery flag may be set |
+| Read-only-compatible features | nothing beyond `sparse_super` and `large_file` |
+| Compatible features | nothing beyond `has_journal` and `dir_index` |
+| Block size | the size this board's `sd format` makes (§5.6) |
+| Inode size | 256 |
+| Journal | inside the volume (inode 8), no longer than `sd format` makes; read from the journal's own superblock before recovery starts |
+| Block count | fits the partition |
+
+- **A refused volume is not mounted, read-only included.** The message names what differs and
+  the way out (`sd format`), as exFAT-only does for FAT32 (exfat-only.md §3.1).
+- **Why, measured 2026-12-11.** A 60.9 GB image made on a Linux machine with the default
+  `mkfs.ext4` (e2fsprogs 1.47.4) has a 256 MB journal (65,536 blocks), 3.9 million inodes, and
+  beyond the list above: `64bit`, `flex_bg`, `metadata_csum`, `metadata_csum_seed`,
+  `orphan_file`, `huge_file`, `dir_nlink`, `extra_isize`, `ext_attr`, `resize_inode`.
+  - *lwext4 refuses that volume itself:* `metadata_csum_seed` is outside its supported set, so
+    the mount returns `ENOTSUP` (`ext4_types.h:281-284`, `ext4_fs.c:233-241`). One from an
+    older `mkfs.ext4` without it would mount.
+  - *Recovery is bounded by the journal* (above). 4 MB is the bound this note is built on.
+  - *The tests cover one shape.* Phase 1's cuts and fuzzing run on what lwext4's format makes.
+    The 64-bit, flexible-group and checksum paths would each need the same proof, and lwext4
+    only logs a checksum that doesn't match (§2).
+  - *Linux leaves state lwext4 doesn't read:* the orphan list that finishes deletes after a
+    crash (`last_orphan` is only written, at format), and with extended attributes compiled
+    out (§5.7) a file's access list is ignored without a word.
+  - *Less code a bad card can reach.* A crafted card can claim any superblock, so the check
+    is no defence by itself; but the code behind a refused feature flag can't be reached.
+- **What it is not.**
+  - *Not a check of origin.* `mkfs.ext4` on Linux with matching options makes a volume that
+    passes: `-b 4096 -I 256 -J size=4` and the ten features above turned off gave exactly the
+    six accepted ones on a test image. That is fine, and not a supported path.
+  - *Not protection for owners and modes.* Someone holding a plain card can edit one that
+    `sd format` made just as well (§3).
+- **What it costs:** a card formatted on a computer with defaults doesn't mount; `sd format`
+  on the board comes first. After that Linux reads and writes the card as it is.
+- **To measure in phase 1, by hand on a Linux machine:** which flags the kernel adds to such a
+  card by using it. `ext_attr` (when a copy brings attributes) and `dir_nlink` are the ones
+  expected; neither is checked here. A flag Linux adds on its own and SOS can ignore safely
+  joins the accepted list, so that a card doesn't come back from a computer refused.
+
+### 5.6 `sd format`
+
+`sd format [plain]` keeps its words and makes ext4. Parameters, to be fixed by phase 1's figures:
+
+| Parameter | lwext4's default | Proposed start | Why |
+|---|---|---|---|
+| Block size | 4096 | 4096 on both boards (decision §12, 8); 1024 measured beside it as the Pico 2 W's fallback | 4 KB keeps a 64 GB card at about 480 groups; 1 KB quarters each cache block but makes about 7,600 groups |
+| Inodes | one per 16 KB of card | one per 256 KB, at least 16,384 | Format time and inode-table space: 64 GB gives 244,000 inodes and 60 MB of tables (about 30 s, estimated) against 1 GiB |
+| Journal | 1/64 of the card, up to 32,768 blocks (128 MB) | 1,024 blocks (4 MB), the least lwext4 makes | Recovery reads the used log in one call |
+| Features | ext4: extents, `dir_index`, `filetype`, `sparse_super`, `large_file` | the same, with the journal | What `ext4_mkfs()` can make |
+| UUID and hash seed | caller's UUID; fixed seed | both random | Patch 5 |
+
+- **Per board** (decision §12, 7): a card stays with its board, so the Pico 2 W may format
+  differently from the Plus 2 W. The candidate for the Pico 2 W, if 4 KB blocks cost too much
+  SRAM there, is 1 KB blocks with a journal of 1,024 blocks (1 MB): §9.1 shows a 4 MB journal
+  at 1 KB blocks holds four times the records in memory. Phase 1 measures speed and the
+  longest call at both sizes; the choice is decision §12, 8, and §13, 1 sets the rest.
+- **The partition table** stays what `f_mkfs()` makes now: one partition over the card, aligned
+  to 4 MB. `ext4_mkfs()` writes none, so `sd format` writes it and lwext4 formats inside it.
+- **Encrypted cards:** unchanged above the file system: the header, the key shown once, then the
+  format through the layer.
+- **The watchdog** is fed from the block hook for the length of the call, as now.
+- **The skeleton** (`/sys`, `/var` and their directories) is made as now, owned by uid 0.
+
+### 5.7 Configuration
+
+`CONFIG_JOURNALING_ENABLE` 1, `CONFIG_EXTENTS_ENABLE` 1, `CONFIG_XATTR_ENABLE` 0 (nothing uses
+extended attributes; 6 KB), `CONFIG_EXT4_MOUNTPOINTS_COUNT` and `CONFIG_EXT4_BLOCKDEVS_COUNT` 1,
+`CONFIG_DEBUG_PRINTF` 0, asserts on and patched (§5.2).
+
+## 6. What goes, and what stays
+
+Phase 4 deletes; each row is confirmed when it is removed.
+
+| Where | Goes | Stays |
+|---|---|---|
+| FatFs, wherever [sd-vendor.md](sd-vendor.md) §2 and §3 have put it by then (`lib/fatfs`, its configuration included), and `ffx.h` | All | The SPI driver in `lib/sdcard` |
+| `fsck*.c` (with `fsck_check*.c`, the health check that runs it), `sd check fix` | All (§7) | `sd check` as a report of the mount's state; a health check on it |
+| `dirtable*.c`, `SOS_FEATURE_DIRTABLE`, #1170 | All, if E5 shows indexed directories do the job | |
+| `logreaders.c`'s wraps, `fclose_wrap.c` | The link-time wraps | The readers' rule, in the layer (§4.3) |
+| `stage.c` | The `.dst` record, `.old`, and the sweep's table, once patch 3 passes the cut tests | Write to a temporary name, rename over the target; a sweep that empties the staging directories |
+| `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c`, tar's clash check | Case folding, trailing dots and spaces, `\` as a separator | Refusing control characters; `samepath` by inode identity |
+| `freecount.c` | The bitmap count and its watchdog feeding | The superblock's free count |
+| `fattime.c`, `timeconv_to_fat()` | All | UTC seconds |
+| `readahead.c` | Probably: it serves FatFs's single-sector directory reads | Decided by E6 |
+| `cardfs.c` | The exFAT rule | The same shape of rule for ext4 (§5.5) |
+| `fsops*.c` (the removal trace, test builds) | All: it traces `ff.c` | |
+| `tests/` | `fsck` and `dirtable` tests and fuzzers, `fat_model.h`, the FatFs fake | Every behaviour test, on the layer |
+| `docs/` | exfat-only.md, sd-check.md and dir-table.md become history; files.md, fs-layout.md, `src/files/README.md`, the man pages for `sd` | |
+
+Image size comes out about even: lwext4 adds 60 to 75 KB, and FatFs, the checker and the
+directory tables free about 72 KB.
+
+## 7. Checking a card
+
+Decision §12, 2: **no checker on the board at first.**
+
+- **What protects the card:** the journal covers metadata. A reset or a pulled card replays at
+  the next mount. File contents written before the reset are whatever reached the card, as now.
+- **What `sd check` becomes:** it reports the mount's state (clean, recovered, or refused) and
+  the superblock's error flag. The words `sd check fix` go.
+- **A plain card** can be checked and repaired with `e2fsck` on a computer.
+- **An encrypted card has no repair path.** If lwext4 refuses it or meets damage the journal
+  doesn't cover, the way out is `sd format`. Later options, none planned: a host tool that
+  opens an encrypted card for `e2fsck` given its key; a read-only checker on the board.
+- **Damage found while mounted** (a directory entry or extent that fails lwext4's checks):
+  `FS_CORRUPT` to the caller and one log line naming the path. The mount stays.
+
+## 8. Phases
+
+Each phase gets its issues when the one before it is done. Phases 1 and 2 don't depend on each
+other. sd-vendor.md's phase 1 (the copies) lands before phase 2 here starts moving callers:
+both rewrite the FatFs paths in `tests/CMakeLists.txt` (sd-vendor.md §6).
+
+1. **Prove lwext4** (§9; #1188). The copy (§5.1) arrives here, built only by the host tests
+   and a test image, with the patches the measurements need. Host: built over the RAM disk,
+   the cut tests, the fuzzer. Board: the measurements, on dev-3 with a test command. Nothing
+   in SOS's callers changes. *Done when:*
+   §9's results are in this note with a go or no-go, the patch list, and the format parameters.
+2. **The file layer over FatFs** (§4). The layer (with §4.6's entry points and owners), the
+   FatFs backend, the in-memory backend for tests; then callers move, one module a pull
+   request: `tls`, `net`, `cron`, `man`, `time`, `edit`, `lua`, the log, SFTP, the file
+   commands, and mail last in several parts. Behaviour doesn't change, so every existing test
+   must pass at each step. *Done when:* nothing outside `src/fs` includes `ff.h`, and a lint
+   keeps it so.
+3. **lwext4 as a backend** (§5). The rest of the patches, the glue, `sd format`, mount. The
+   host tests run on both backends, and a differential test runs the same random operations on
+   each and compares what the layer returns. Board runs on dev-3. *Done when:* a build with
+   the ext4 backend passes the suite and a soak on dev-3.
+4. **Switch and delete** (§6, §11). ext4 becomes the only backend; the boards' cards are
+   reformatted; the FatFs-only code and its tests go. *Done when:* §6's table is empty.
+5. **Permissions**: the user model's note. The layer starts checking `who` against modes.
+
+## 9. Phase 1 measurements
+
+Each with a stop condition, as psram.md §8: on it, the work stops and the figures so far come to
+the user.
+
+Host, over the RAM disk with SOS's format parameters:
+
+- **H1. Cuts.** A workload (create, write, rename, replace, remove, `mkdir`, a 2,000-file
+  directory) cut after every block write; after each cut, mount with recovery, then `e2fsck -fn`
+  on the image. *Stop:* `e2fsck` reports damage after a recovery that said it succeeded, and the
+  cause isn't a small patch.
+- **H2. Fuzzing.** Images mutated from valid ones: mount, recover, walk, read, write, remove.
+  Under ASan and UBSan, with §5.5's shape check in front as on the board, and the check
+  fuzzed with them. *Stop:* memory errors keep coming after a week of fixes, or one needs a
+  redesign of lwext4's parsing.
+- **H3. Stack and build.** The deepest stack by `-fstack-usage` over the call graph; the image
+  with and without extended attributes.
+
+Board (dev-3, a test build, the card formatted for it):
+
+- **E1. Format.** Time and bytes written at the proposed parameters and at 1 KB blocks. *Stop:*
+  over 2 minutes at the proposed inode count.
+- **E2. Mount and recovery.** A clean mount; a mount after a reset with the journal as full as a
+  workload makes it. *Stop:* a recovery over 8 s (the watchdog is fed, but the main loop
+  waits).
+- **E3. Memory.** The tag's peak and the cache's high-water mark (`max_ref_blocks`) for: 2,000
+  files made and removed in one directory; a 32 MB file written; psram.md §8.1's `tar x`; a large
+  file removed. With the buffers in SRAM (the Pico 2 W's case) and in PSRAM. *Stop:* a peak
+  over 64 KB of SRAM with 4 KB blocks (the budget, decision §12, 8), unless 1 KB blocks on
+  the Pico 2 W bring it under.
+  §9.1 is this run on the host, done early: E3 repeats it on the board, with removal in steps.
+- **E4. The longest call.** Per operation, the longest single call: removing a 1 GB file,
+  allocating on a card filled to 99 %, the first write after a mount. *Stop:* any call over 2 s
+  that the layer can't cut into steps.
+- **E5. Directories.** #357's table again: create, rename, `stat`, remove, list at 500, 2,000
+  and 5,000 entries. *Result:* whether the directory tables go.
+- **E6. Speed.** Sequential read and write against FatFs's 2.3 MB/s; small-file writes with the
+  journal; the cache in SRAM against PSRAM through the bounce (estimated at 12 to 24 % slower
+  per metadata block missed); with and without `readahead.c`.
+- **E7. Resets on the board.** 50 resets during a write load, each followed by a mount; then the
+  plain card to a computer for `e2fsck`. *Stop:* any damage.
+
+### 9.1 A host run of E3, 2026-12-11
+
+Done to put figures on the Pico 2 W's budget before phase 1. lwext4 at `b2d8fe0`, built for
+a 64-bit Linux machine, over a sparse 60.9 GB image file, with a counting
+allocator in the `CONFIG_USE_USER_MALLOC` hooks and §5.6's parameters (one inode per 256 KB,
+a 4 MB journal). Extended attributes off, cache threshold 8.
+
+- **What is exact:** the number of block-sized allocations (cache blocks and block-sized
+  temporaries), which doesn't depend on the CPU.
+- **What is converted:** the small allocations. The journal's records are 48, 48, 56 and 24
+  bytes on a Cortex-M33 against 80, 80, 88 and 40 here (`sizeof`, compiled both ways), and
+  each costs about 8 bytes more in the heap. The board figures below use 0.6 of the host's
+  bytes plus 8 per allocation.
+- **Every image passed `e2fsck -fn`** after its run, the two stopped without unmounting
+  included (after recovery).
+- **Not on a board, and not run:** a nearly full card, directories over 2,000 entries, files
+  open at the same time, speed.
+
+Measured on the host (blocks held at the highest point, and small allocations in host bytes):
+
+| Step | 4 KB blocks | 1 KB blocks |
+|---|---|---|
+| Format | 9 blocks, 2 KB | 10 blocks, 1 KB |
+| Mount, recovery, journal start (clean or after an unclean stop) | 5 to 6 blocks, 1 to 2 KB | 8 blocks, 1 KB |
+| 2,000 small files made in one directory | 11 blocks, 3 KB | 12 blocks, 3 KB |
+| Listing it, opening files in it by name | 8 blocks, 1 KB | 8 blocks, 1 KB |
+| Writing 32 MB (64 KB, 4 KB and 1,000-byte writes), reading it back | 8 blocks, 2 KB | 8 blocks, 2 KB |
+| A tree of 50 directories and 500 files | 10 blocks, 3 KB | 11 blocks, 3 KB |
+| Removing the 2,000 files, one call each | 8 blocks, 2 KB | 8 blocks, 2 KB |
+| 300 rounds of making and removing 100 files, a directory and a 4 MB file | 9 blocks, 3 KB, flat from the first round | 11 blocks, 3 KB, flat |
+| Removing a file written 4 KB at a time in turn with another (one block an extent at 4 KB), 8 MB | 15 blocks, 4 KB | 36 blocks, 11 KB |
+| The same, 32 MB | 21 blocks, 6 KB | 62 blocks, 18 KB |
+| The same, 32 MB, truncate step 1 MB | 9 blocks, 12 KB | 12 blocks, 9 KB |
+| Removing one 256 MB file | 8 blocks, 7 KB | 10 blocks, 8 KB |
+| Removing one 4 GB file | 9 blocks, 59 KB in 715 allocations | 13 blocks, 88 KB |
+| Removing one 30 GB file | 9 blocks, 59 KB in 715 allocations | 13 blocks, 172 KB in 2,097 allocations |
+| Removing one 30 GB file, journal of 1,024 blocks | (the row above) | 14 blocks, 46 KB in 553 allocations |
+| Removing one 30 GB file, journal of 2,048 and of 4,096 blocks | 116 KB in 1,407; 228 KB in 2,783 | |
+| Removing one 30 GB file 16 MB at a time with a flush between | 9 blocks, 2.5 KB | not run |
+
+What it says:
+
+- **Everyday work is flat:** at most 11 or 12 blocks and 3 KB, whatever the file's size, and
+  nothing builds up over time.
+- **Removing a fragmented file** holds the extent blocks of one truncate step. Smaller blocks
+  hold more of them, not fewer, and a file written one 1 KB block at a time would be worse
+  than the 1 KB column here (its extents were four blocks each).
+- **Removing a very large file in one call** keeps journal records in proportion to the
+  journal's length in blocks, about 0.7 allocations a block, reached at about 2.4 GB of file
+  with a 1,024-block journal. Flushing between steps removes it.
+- **The cache threshold moves steady use only, and by less than its number says.** Blocks at
+  rest between steps: 5 to 8 with a threshold of 8, 3 to 6 with 4, and the same 3 to 6 with 2
+  (the journal keeps blocks referenced until they are written back). Every peak above is
+  unchanged.
+
+As estimates for a Pico 2 W, the 5 KB of static data (measured on the Cortex-M33 build)
+included:
+
+| | 4 KB blocks | 1 KB blocks |
+|---|---|---|
+| Steady, threshold 8 (5 to 8 blocks at rest) | 27 to 39 KB | 11 to 14 KB |
+| Steady, threshold 4 (3 to 6 blocks at rest) | 18 to 31 KB | 9 to 12 KB |
+| Everyday peak | about 52 KB | about 20 KB |
+| Removing a fragmented 32 MB file, as lwext4 is | about 95 KB | about 80 KB |
+| Removing a file over 2.4 GB in one call, 4 MB journal | about 80 KB | about 135 KB |
+| The same with removal in flushed steps of 1 MB (expected; the two halves measured apart) | the everyday peak | the everyday peak |
+
+The probe is `probe.c` in `ext4-probe/` beside this note's branch, not in the tree; phase 1's
+H tests replace it.
+
+## 10. Testing
+
+- **The layer** (phase 2): the existing behaviour tests, moved from `f_*` to `fs_*`. Their
+  results don't change.
+- **Two backends** (phase 3): each layer test runs on FatFs and on lwext4 while both exist, as
+  the tests ran on FAT32 and exFAT before exFAT-only. The differential test covers what the
+  cases don't.
+- **`e2fsck` as the judge:** every host test that writes an ext4 image ends by checking it. CI's
+  containers need `e2fsprogs`.
+- **Fuzzing stays** after phase 1: the image fuzzer joins the regular set; findings go where the
+  others do.
+- **The open-file table and the PSRAM bounce** each get unit tests of their own: the first is
+  what stands between one user's handle and another's file.
+
+## 11. Moving cards
+
+No stored format is carried over. Before the phase 4 image is flashed on a board, anything
+wanted from its card is copied off (over SFTP, or on a computer for a plain card); after it,
+`sd format`, then the installs (`man install`, the time zones, the trusted roots) and the
+copies back. The mail store syncs again from its server.
+
+## 12. Decisions (the user's, 2026-12-11)
+
+Made as a set, on the recommendations put to the user that day:
+
+1. **ext4 only, in the end.** FatFs and exFAT support are deleted; both exist only while the
+   migration runs. Accepted with it: a plain card is no longer readable on Windows or macOS
+   without extra software (Linux reads it).
+2. **No checker on the board at first** (§7): journal recovery at mount, `e2fsck` on a computer
+   for plain cards, and no repair path for encrypted cards until one is built.
+3. **lwext4 as a copy in the tree with SOS's patches** (§5.1), not a submodule patched at
+   configure time.
+4. **lwext4's buffers in PSRAM go through SRAM in both directions** (§5.3). DMA reads straight
+   into PSRAM are looked at again only if E6 shows metadata reads matter, and after a run on an
+   encrypted card. psram.md §3.2's general question stays open.
+
+Later the same day:
+
+5. **File calls made on core 1 are a later addition, and the layer is designed for them from
+   the start** (§4.6), so that adding them changes no caller and no interface.
+6. **Only a volume of the shape `sd format` makes is mounted** (§5.5): a check of the
+   superblock's features and sizes, not of who made the volume. Anything else is refused.
+7. **A card stays with its board.** Cards are encrypted with a key in the board's flash, and
+   none is expected to move between boards. So the format `sd format` makes and the memory
+   settings may differ per board (§5.4, §5.6), and the shape check accepts this board's shape.
+8. **The SRAM budget on the Pico 2 W: 64 KB at peak, with 4 KB blocks on both boards.** From
+   §9.1's estimates: up to about 39 KB steady and about 52 KB at everyday peaks, against
+   about 5 KB and up to 32 KB of directory tables for FatFs today. It depends on removal in
+   flushed steps (patch 7). If the board's own figures (E3) come out over it, the Pico 2 W
+   alone moves to 1 KB blocks with a 1 MB journal; the Plus 2 W stays at 4 KB.
+9. **PSRAM phase 4 waits for ext4** (#1165 to #1168; psram.md §7). Its splits take each job's
+   `FIL` and DMA buffer out of the blocks that move to PSRAM. Under this design a file handle
+   has no buffer and the glue sends any PSRAM buffer through SRAM (§5.3), so those jobs move
+   whole once the layer and lwext4 are in, and the splits are not built. Until then those
+   jobs stay in SRAM. The address rule is not put under FatFs either.
+10. **No links** (§4.7). The layer makes no symbolic link, hard link or device file, and never
+    follows a symbolic link it finds on a card: it lists it, and lets it be removed or
+    renamed.
+11. **Extended attributes stay compiled out** (§5.7). The user model's owner, group and mode
+    are in the inode and need none. It saves about 6 KB of code and one parser of card data.
+    Access lists on a card that has been to a computer are ignored (§5.5). Turning them on
+    later needs no reformat.
+
+Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
+flash stays the sealed record, not littlefs.
+
+## 13. Questions for the user
+
+1. **The format parameters** (§5.6): to be set from E1 to E3; the figures come to the user first.
+
+Everything else asked here is decided in §12.
+
+## 14. Risks
+
+- **lwext4's correctness.** Six quiet years, then one contributor's burst of fixes: the 2026
+  work fixed real power-loss and corruption bugs, which says both that it is cared for and that
+  such bugs were there. Phase 1's cut tests and fuzzer are the answer, and its stop conditions
+  the way out. Until phase 4, FatFs still works.
+- **A hostile or damaged card reaching memory.** H2 before any board trusts lwext4 with a card
+  it didn't format; §5.5's shape check narrows the code such a card can reach, and stops
+  nothing inside the shape it accepts.
+- **Memory on the Pico 2 W.** If 4 KB blocks don't fit, 1 KB blocks cost groups and speed, and
+  only that board has to take them (decision §12, 7). §9.1 puts 1 KB blocks at about 20 KB at
+  peak, so "neither fits" (ext4 on the Plus 2 W only, two file systems for good) looks
+  unlikely; E3 on the board confirms.
+- **Memory that depends on patch 7.** Without removal in steps, one call can hold 80 to
+  135 KB (§9.1). Until the patch is in and measured, the hook's budget is what stops it, with
+  `FS_NOMEM`.
+- **The migration's size.** 650 call sites, mail a third of them. The layer over FatFs changes
+  no behaviour, so it can go module by module with the suite as the check; it is also the part
+  the user model needs whatever lies under it.
+- **No repair for encrypted cards** (§7). A bug in lwext4 or a fault the journal doesn't cover
+  costs the card's contents. Mail syncs again; `/var/conf` and what users keep on the card
+  don't.
+- **Main-loop stalls at mount** after an unclean stop (E2), bounded by the journal's size.
+- **Carrying patches** against an upstream that is moving: each one offered upstream, the list
+  kept short and in one file.
