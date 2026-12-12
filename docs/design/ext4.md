@@ -1,7 +1,7 @@
 # ext4 on the card: design note for lwext4 and the file layer
 
-Status (2026-12-11): proposed; nothing is built. Phase 1 is #1188; the later phases have no
-issue yet. The user made the decisions in §12 on 2026-12-11. §13 holds the one question still
+Status (2026-12-12): phase 1 (#1188) is done and its results are §9.2; the later phases have
+no issue yet. The user made the decisions in §12 on 2026-12-11 and 2026-12-12; no question is
 open. lwext4 was read at commit `b2d8fe0` (2026-11-21); every statement about it below is from
 that reading unless marked measured or estimated.
 
@@ -442,21 +442,21 @@ is, not who made it.
 
 ### 5.6 `sd format`
 
-`sd format [plain]` keeps its words and makes ext4. Parameters, to be fixed by phase 1's figures:
+`sd format [plain]` keeps its words and makes ext4. Parameters, as decided after phase 1's
+figures (decision §12, 12):
 
-| Parameter | lwext4's default | Proposed start | Why |
+| Parameter | lwext4's default | SOS | Why |
 |---|---|---|---|
-| Block size | 4096 | 4096 on both boards (decision §12, 8); 1024 measured beside it as the Pico 2 W's fallback | 4 KB keeps a 64 GB card at about 480 groups; 1 KB quarters each cache block but makes about 7,600 groups |
+| Block size | 4096 | 4096 on both boards (decisions §12, 8 and 12); 1024 was measured beside it and not taken | 4 KB keeps a 64 GB card at about 480 groups; 1 KB quarters each cache block but makes about 7,600 groups |
 | Inodes | one per 16 KB of card | one per 256 KB, at least 16,384 | Format time and inode-table space: 64 GB gives 244,000 inodes and 60 MB of tables (about 30 s, estimated) against 1 GiB |
 | Journal | 1/64 of the card, up to 32,768 blocks (128 MB) | 1,024 blocks (4 MB), the least lwext4 makes | Recovery reads the used log in one call |
 | Features | ext4: extents, `dir_index`, `filetype`, `sparse_super`, `large_file` | the same, with the journal | What `ext4_mkfs()` can make |
 | UUID and hash seed | caller's UUID; fixed seed | both random | Patch 5 |
 
 - **Per board** (decision §12, 7): a card stays with its board, so the Pico 2 W may format
-  differently from the Plus 2 W. The candidate for the Pico 2 W, if 4 KB blocks cost too much
-  SRAM there, is 1 KB blocks with a journal of 1,024 blocks (1 MB): §9.1 shows a 4 MB journal
-  at 1 KB blocks holds four times the records in memory. Phase 1 measures speed and the
-  longest call at both sizes; the choice is decision §12, 8, and §13, 1 sets the rest.
+  differently from the Plus 2 W. Phase 1 measured 1 KB blocks with a 1 MB journal beside
+  4 KB as the Pico 2 W's fallback; 4 KB fitted its SRAM budget, so both boards format the
+  same and differ only in the cache (decision §12, 12).
 - **The partition table** stays what `f_mkfs()` makes now: one partition over the card, aligned
   to 4 MB. `ext4_mkfs()` writes none, so `sd format` writes it and lwext4 formats inside it.
 - **Encrypted cards:** unchanged above the file system: the header, the key shown once, then the
@@ -774,7 +774,7 @@ below, on a plain card.
 - **A directory past 64 blocks without an index is `EIO`** (the linear-walk patch), so the
   layer reports it as `FS_CORRUPT`.
 - **After a failed commit, the mount is not trusted:** unmount, then remount (the commit patch).
-- **The cache threshold is a setting per board** (§13).
+- **The cache size is a setting per board** (decision §12, 12).
 
 ## 10. Testing
 
@@ -839,19 +839,20 @@ Later the same day:
     Access lists on a card that has been to a computer are ignored (§5.5). Turning them on
     later needs no reformat.
 
+After phase 1 (2026-12-12):
+
+12. **The format parameters** (§5.6), on §9.2's figures. Both boards format with 4 KB blocks,
+    an inode per 256 KB (at least 16,384) and a 1,024-block journal. The Pico 2 W keeps an
+    8-block cache in SRAM: its peak of 34 to 43 KB is within decision 8's 64 KB, so it does
+    not move to 1 KB blocks. The Plus 2 W keeps a 64-block cache in PSRAM (`stat` 0.55 ms
+    against 6.3). Write-back stays off on both.
+
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-1. **The format parameters** (§5.6), from §9.2's figures. The Pico 2 W has two candidates:
-   4 KB blocks with cache 8 (formats in 11 s, 34 to 43 KB, create 115 ms and remove 116 ms at
-   5,000 entries) or 1 KB blocks with cache 32 (formats in about a minute, 36 to 39 KB, create
-   81 ms and remove 65 ms, but writes at 120 KB/s against 321 with 4 KB calls). The
-   Plus 2 W: 4 KB blocks with a larger cache in PSRAM (64 blocks: `stat` 0.55 ms against
-   6.3). Write-back stays off on both.
-
-Everything else asked here is decided in §12.
+None open: the last one, the format parameters, is decision §12, 12.
 
 ## 14. Risks
 
