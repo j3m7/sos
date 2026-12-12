@@ -22,7 +22,7 @@ Non-goals:
   needs from it (§5.3).
 - **Compatibility with cards as they are.** A card is reformatted (§11).
 - **Symbolic links, hard links and device files.** lwext4 can store them; the layer exposes none
-  at first (§13, 4).
+  at first (§13, 2).
 
 ## 1. What exists today
 
@@ -411,7 +411,7 @@ is, not who made it.
 
 | Parameter | lwext4's default | Proposed start | Why |
 |---|---|---|---|
-| Block size | 4096 | 4096; 1024 measured beside it | 4 KB keeps a 64 GB card at about 480 groups; 1 KB quarters each cache block but makes about 7,600 groups |
+| Block size | 4096 | 4096 on both boards (decision §12, 8); 1024 measured beside it as the Pico 2 W's fallback | 4 KB keeps a 64 GB card at about 480 groups; 1 KB quarters each cache block but makes about 7,600 groups |
 | Inodes | one per 16 KB of card | one per 256 KB, at least 16,384 | Format time and inode-table space: 64 GB gives 244,000 inodes and 60 MB of tables (about 30 s, estimated) against 1 GiB |
 | Journal | 1/64 of the card, up to 32,768 blocks (128 MB) | 1,024 blocks (4 MB), the least lwext4 makes | Recovery reads the used log in one call |
 | Features | ext4: extents, `dir_index`, `filetype`, `sparse_super`, `large_file` | the same, with the journal | What `ext4_mkfs()` can make |
@@ -421,7 +421,7 @@ is, not who made it.
   differently from the Plus 2 W. The candidate for the Pico 2 W, if 4 KB blocks cost too much
   SRAM there, is 1 KB blocks with a journal of 1,024 blocks (1 MB): §9.1 shows a 4 MB journal
   at 1 KB blocks holds four times the records in memory. Phase 1 measures speed and the
-  longest call at both sizes before either is chosen (§13, 1 and 2).
+  longest call at both sizes; the choice is decision §12, 8, and §13, 1 sets the rest.
 - **The partition table** stays what `f_mkfs()` makes now: one partition over the card, aligned
   to 4 MB. `ext4_mkfs()` writes none, so `sd format` writes it and lwext4 formats inside it.
 - **Encrypted cards:** unchanged above the file system: the header, the key shown once, then the
@@ -523,7 +523,8 @@ Board (dev-3, a test build, the card formatted for it):
 - **E3. Memory.** The tag's peak and the cache's high-water mark (`max_ref_blocks`) for: 2,000
   files made and removed in one directory; a 32 MB file written; psram.md §8.1's `tar x`; a large
   file removed. With the buffers in SRAM (the Pico 2 W's case) and in PSRAM. *Stop:* a peak
-  over 64 KB of SRAM with 4 KB blocks and 8 cache blocks, unless 1 KB blocks bring it under.
+  over 64 KB of SRAM with 4 KB blocks (the budget, decision §12, 8), unless 1 KB blocks on
+  the Pico 2 W bring it under.
   §9.1 is this run on the host, done early: E3 repeats it on the board, with removal in steps.
 - **E4. The longest call.** Per operation, the longest single call: removing a 1 GB file,
   allocating on a card filled to 99 %, the first write after a mount. *Stop:* any call over 2 s
@@ -651,6 +652,16 @@ Later the same day:
 7. **A card stays with its board.** Cards are encrypted with a key in the board's flash, and
    none is expected to move between boards. So the format `sd format` makes and the memory
    settings may differ per board (§5.4, §5.6), and the shape check accepts this board's shape.
+8. **The SRAM budget on the Pico 2 W: 64 KB at peak, with 4 KB blocks on both boards.** From
+   §9.1's estimates: up to about 39 KB steady and about 52 KB at everyday peaks, against
+   about 5 KB and up to 32 KB of directory tables for FatFs today. It depends on removal in
+   flushed steps (patch 7). If the board's own figures (E3) come out over it, the Pico 2 W
+   alone moves to 1 KB blocks with a 1 MB journal; the Plus 2 W stays at 4 KB.
+9. **PSRAM phase 4 waits for ext4** (#1165 to #1168; psram.md §7). Its splits take each job's
+   `FIL` and DMA buffer out of the blocks that move to PSRAM. Under this design a file handle
+   has no buffer and the glue sends any PSRAM buffer through SRAM (§5.3), so those jobs move
+   whole once the layer and lwext4 are in, and the splits are not built. Until then those
+   jobs stay in SRAM. The address rule is not put under FatFs either.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
@@ -658,21 +669,10 @@ flash stays the sealed record, not littlefs.
 ## 13. Questions for the user
 
 1. **The format parameters** (§5.6): to be set from E1 to E3; the figures come to the user first.
-2. **The SRAM budget on the Pico 2 W.** §9.1 has the estimates. With removal in steps
-   (patch 7), 4 KB blocks need up to about 39 KB steady (up to 31 KB with a threshold of 4)
-   and about 52 KB at peak; 1 KB blocks up to about 14 KB and 20 KB. FatFs today is about
-   5 KB and up to 32 KB of directory tables, which go if E5 allows. Recommended: 4 KB blocks
-   and E3's stop kept at 64 KB, with 1 KB blocks for the Pico 2 W alone as the way out if
-   the board's figures or the heap say otherwise. What may the file system take there?
-3. **PSRAM phase 4 (#1165 to #1168).** It splits each job's `FIL` and DMA buffer out of the
-   blocks that move to PSRAM. Under this design a file handle has no buffer and the glue sends
-   any PSRAM buffer through SRAM (§5.3), so those jobs could move whole. Do the splits wait for
-   ext4? The same address rule could also be put under FatFs now, in `write_volume()` and
-   `read_volume()`, which would replace the splits at the cost of a copy per transfer.
-4. **Links.** Recommended: the layer creates no symbolic or hard links, and a symbolic link
+2. **Links.** Recommended: the layer creates no symbolic or hard links, and a symbolic link
    found on a card is listed and never followed. Fewer ways for a path to mean two things once
    permissions are checked.
-5. **Extended attributes:** off (§5.7), unless the user model wants them.
+3. **Extended attributes:** off (§5.7), unless the user model wants them.
 
 ## 14. Risks
 

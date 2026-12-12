@@ -6,7 +6,8 @@ limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths
 directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the secrets and DMA
 targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1). Next: phase 3
 (#1161 mail, #1162 editor and pager, #1163 certificates, #1164 rings); phase 4 (#1165 the split
-pattern on tar and gzip, #1166 mail, #1167 editor, #1168 file commands); phase 5 (#1169 Lua's PSRAM
+pattern on tar and gzip, #1166 mail, #1167 editor, #1168 file commands), which waits for ext4
+by the user's decision of 2026-12-11 (§7; ext4.md §12, 9); phase 5 (#1169 Lua's PSRAM
 limit, #1170 the directory tables' budget, #1171 tar's paths); and one measurement left open (#1172
 the uncached window). M2's second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads
 into it passed (§3.2). The design itself was #1111, phase 4 of the Plus 2 W port
@@ -594,6 +595,11 @@ mail and editor structures §5 marks "after M2"). M2 failed (§8.1), so each one
 buffer split out into a fast block and the rest moves. The read-ahead and encrypted-card buffers
 stay internal either way. The pattern is set on tar's and gzip's jobs first (#1165), then mail
 (#1166), the editor and `watch` (#1167) and the file commands (#1168).
+
+*Phase 4 waits for ext4* (the user, 2026-12-11; ext4.md §12, 9): the splits are not built.
+Under the ext4 design a file handle has no buffer and the block glue sends any PSRAM buffer
+through SRAM by its address (ext4.md §5.3), so these jobs move whole once the file layer and
+lwext4 are in. Until then they stay in SRAM, and #1165 to #1168 are not started.
 
 **Phase 5: raised limits**, one decision at a time (§5's list), each with the user: Lua's PSRAM
 limit (#1169), the directory tables' budget on the Plus (#1170), tar's remembered paths (#1171);
