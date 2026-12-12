@@ -952,7 +952,7 @@ need an account and a host, as above.
 **Static depth** (`tools/stack-depth.py`, Release, #1202): `fs_stat()` about 1,360 bytes below
 the call against `f_stat()`'s 996; `fs_readdir()` about 1,185 against `f_readdir()`'s 852;
 `fs_open()` 1,260 to 1,468 against `f_open()`'s 1,116. The FILINFO the backend converts from
-is most of the difference.
+is most of the difference for the first two.
 
 ## 10. Testing
 
