@@ -928,7 +928,7 @@ the TLS handshake (its peak up to there is 3,304 and 3,328 bytes). It is measure
 trust that server's root.
 
 **`tools/board/stack-measure.py`** (#918's scenarios, with SFTP uploads and pings running
-throughout), the most of three runs:
+throughout), the highest of three runs:
 
 | Scenario | dev-1 | dev-3 |
 |---|---|---|
@@ -940,11 +940,19 @@ throughout), the most of three runs:
 | scripts nested 4 deep | 3,612 | 3,676 |
 | `cron run` | 3,624 | 3,632 |
 
-Under network load the same scenario varies by up to 800 bytes from run to run (`tar` on dev-1:
-4,364 to 5,240 on one image), because the interrupt work lands at different depths. So a pull
-request compares the most of three runs, not one. The `tar` scenario was over #918's 5 KB line
-before the layer existed: main's own image gave 5,128 and 5,240 bytes in two of three runs.
-The mail and `tls roots add` scenarios need an account and a host, as above.
+Under network load the same scenario varies by up to about 900 bytes from run to run, because
+the interrupt work lands at different depths: `tar` on dev-1 gave 4,364, 5,128 and 5,240 on
+main at aacd2faf (the layer built in, nothing calling it), and `cron run` on dev-1 gave 2,828 to
+3,624 here. So a pull request compares the highest of three runs, not one. `tar` is over #918's
+5 KB line here too (5,152 on dev-1), as it was on aacd2faf: it was already there, and the layer
+isn't on its path yet. Decision 24's 4 KB applies to §10's workload above, not to these
+scenarios (dev-3's idle baseline alone reaches 4,232). The mail and `tls roots add` scenarios
+need an account and a host, as above.
+
+**Static depth** (`tools/stack-depth.py`, Release, #1202): `fs_stat()` about 1,360 bytes below
+the call against `f_stat()`'s 996; `fs_readdir()` about 1,185 against `f_readdir()`'s 852;
+`fs_open()` 1,260 to 1,468 against `f_open()`'s 1,116. The FILINFO the backend converts from
+is most of the difference.
 
 ## 10. Testing
 
@@ -960,9 +968,9 @@ The mail and `tls roots add` scenarios need an account and a host, as above.
 - **The open-file table and the PSRAM bounce** each get unit tests of their own: the first is
   what stands between one user's handle and another's file.
 - **Core 0's stack** (decision §12, 24). Its 8 KB are fixed (the scratch banks), with a
-  measured peak of about 3.2 KB during an SSH login. When the FatFs backend arrives, the
-  deepest paths through `fs_stat()` and `fs_readdir()` are measured before and after with
-  `tools/stack-depth.py`, and on both boards `mem`'s stack peak under a fixed workload: an SSH
+  measured peak of about 3.2 KB during an SSH login (3.5 to 3.7 KB in §9.3). When the FatFs
+  backend arrives, the deepest paths through `fs_stat()` and `fs_readdir()` are measured before
+  and after with `tools/stack-depth.py`, and on both boards `mem`'s stack peak under a fixed workload: an SSH
   login, `ls` of a large directory, an SFTP listing, `tar x`, a mail sync. The peak must stay
   under 4 KB; if it doesn't, the backend keeps one static `FILINFO` (288 bytes) instead of one
   on the stack. The workload and the figures are in §9.3, so that phase 3 runs the same workload
