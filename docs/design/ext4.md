@@ -905,6 +905,47 @@ below, on a plain card.
 - **After a failed commit, the mount is not trusted:** unmount, then remount (the commit patch).
 - **The cache size is a setting per board** (decision §12, 12).
 
+### 9.3 Phase 2 baseline: core 0's stack, 2026-12-12
+
+Decision §12, 24: core 0's stack peak (`mem`'s `stack:` line) under §10's workload, on main
+once the FatFs backend was in (#1202) and before any caller moved onto the layer. Each #1196
+and #1197 pull request measures the same way, and phase 3 repeats it over lwext4. The images
+are Release builds with `-DSOS_TEST_COMMANDS=ON` (for `mem stack reset`), and the cards hold the
+77 man pages and the time zone bundle.
+
+**§10's workload**, one `mem stack reset` before each step, nothing else running:
+
+| Step | dev-1 | dev-3 |
+|---|---|---|
+| SSH login (and `ver`) | 3,720 | 3,456 |
+| `ls` of a directory of 300 files | 2,852 | 2,784 |
+| SFTP `ls -l` of the same directory | 3,520 | 3,720 |
+| `tar xzf` of the man pages (77 files) | 3,236 | 3,168 |
+
+Each step stays under decision 24's 4 KB. The mail sync isn't measured: neither card has
+`/var/conf/tls/roots.pem`, so the test account's server isn't trusted and `mail add` stops at
+the TLS handshake (its peak up to there is 3,304 and 3,328 bytes). It is measured once the cards
+trust that server's root.
+
+**`tools/board/stack-measure.py`** (#918's scenarios, with SFTP uploads and pings running
+throughout), the most of three runs:
+
+| Scenario | dev-1 | dev-3 |
+|---|---|---|
+| idle, traffic only | 3,736 | 4,232 |
+| `sd mount` after `sd unmount` | 3,448 | 3,260 |
+| Lua `sos.http.get` | 3,928 | 3,928 |
+| `tar czf` and `tar cf` of the man pages | 5,152 | 5,096 |
+| `timectl zone install` | 4,736 | 4,704 |
+| scripts nested 4 deep | 3,612 | 3,676 |
+| `cron run` | 3,624 | 3,632 |
+
+Under network load the same scenario varies by up to 800 bytes from run to run (`tar` on dev-1:
+4,364 to 5,240 on one image), because the interrupt work lands at different depths. So a pull
+request compares the most of three runs, not one. The `tar` scenario was over #918's 5 KB line
+before the layer existed: main's own image gave 5,128 and 5,240 bytes in two of three runs.
+The mail and `tls roots add` scenarios need an account and a host, as above.
+
 ## 10. Testing
 
 - **The layer** (phase 2): the existing behaviour tests, moved from `f_*` to `fs_*`. Their
@@ -924,7 +965,7 @@ below, on a plain card.
   `tools/stack-depth.py`, and on both boards `mem`'s stack peak under a fixed workload: an SSH
   login, `ls` of a large directory, an SFTP listing, `tar x`, a mail sync. The peak must stay
   under 4 KB; if it doesn't, the backend keeps one static `FILINFO` (288 bytes) instead of one
-  on the stack. The workload and the figures go in §9, so that phase 3 runs the same workload
+  on the stack. The workload and the figures are in §9.3, so that phase 3 runs the same workload
   over lwext4, whose own depth is about 1,900 to 2,080 bytes below a call (H3).
 - **Each caller's pull request** in phase 2 runs the commands it touches on dev-1 (encrypted
   card) and dev-3 (plain card), with a look at `mem`.
