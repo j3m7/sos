@@ -256,7 +256,7 @@ static void start_page(shell_t *sh, install_job_t *j, const char *topic) {
         }
         j->dir_made = true;
     }
-    FRESULT fr = stage_open(&j->st, final);
+    FRESULT fr = stage_open(&j->st, &FS_SYSTEM, final);     // the fixed source, as above
     if (fr != FR_OK) {
         shell_eprintf(sh, "man install: %s: %s\n", final, files_error(fr));
         shell_job_failed(sh);
@@ -269,11 +269,11 @@ static void start_page(shell_t *sh, install_job_t *j, const char *topic) {
 static void write_text(shell_t *sh, install_job_t *j, const uint8_t *s, size_t n) {
     if (!j->f_open || !n)
         return;
-    UINT wrote;
-    FRESULT fr = f_write(&j->st.f, s, (UINT)n, &wrote);
-    if (fr != FR_OK || wrote != n) {
+    size_t wrote;
+    fs_err_t err = fs_write(&j->st.f, s, n, &wrote);
+    if (err != FS_OK) {                     // FS_NOSPC: a short write, as FatFs's was
         shell_eprintf(sh, "man install: writing %s: %s\n", j->topic,
-                     fr != FR_OK ? files_error(fr) : "card full");
+                     err != FS_NOSPC ? files_error(fs_to_fresult(err)) : "card full");
         shell_job_failed(sh);
         drop_page(j);
         j->skipped++;
@@ -281,8 +281,9 @@ static void write_text(shell_t *sh, install_job_t *j, const uint8_t *s, size_t n
     }
 }
 
-__attribute__((weak)) FRESULT man_kept_write(FIL *f, const void *buf, UINT n, UINT *wrote) {
-    return f_write(f, buf, n, wrote);
+__attribute__((weak)) fs_err_t man_kept_write(fs_file_t *f, const void *buf, size_t n,
+                                              size_t *wrote) {
+    return fs_write(f, buf, n, wrote);
 }
 
 __attribute__((weak)) FRESULT man_src_read(FIL *f, void *buf, UINT n, UINT *got) {
@@ -292,7 +293,7 @@ __attribute__((weak)) FRESULT man_src_read(FIL *f, void *buf, UINT n, UINT *got)
 // Open the stage of MAN_KEPT. For --from, a failure only means nothing is kept (the pages come
 // first); for a download it ends the install (the caller says so).
 static bool keep_open(shell_t *sh, install_job_t *j) {
-    FRESULT fr = stage_open(&j->kept, MAN_KEPT);
+    FRESULT fr = stage_open(&j->kept, &FS_SYSTEM, MAN_KEPT);   // the fixed source (start_page())
     if (fr != FR_OK) {
         shell_eprintf(sh, "man install: " MAN_KEPT ": %s%s\n", files_error(fr),
                       j->copying ? " (the archive won't be kept)" : "");
@@ -305,12 +306,12 @@ static bool keep_open(shell_t *sh, install_job_t *j) {
 // n bytes of the archive into the stage of MAN_KEPT. False if the write failed: the stage is
 // dropped (and for --from the install goes on, keeping nothing).
 static bool keep_write(shell_t *sh, install_job_t *j, const void *s, size_t n) {
-    UINT wrote;
-    FRESULT fr = man_kept_write(&j->kept.f, s, (UINT)n, &wrote);
-    if (fr == FR_OK && wrote == n)
+    size_t wrote;
+    fs_err_t err = man_kept_write(&j->kept.f, s, n, &wrote);
+    if (err == FS_OK && wrote == n)
         return true;
     shell_eprintf(sh, "man install: writing " MAN_KEPT ": %s%s\n",
-                  fr != FR_OK ? files_error(fr) : "card full",
+                  err != FS_OK && err != FS_NOSPC ? files_error(fs_to_fresult(err)) : "card full",
                   j->copying ? " (the archive won't be kept)" : "");
     stage_abort(&j->kept);
     j->kept_open = false;

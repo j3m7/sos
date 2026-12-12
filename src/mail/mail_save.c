@@ -82,10 +82,10 @@ static void on_part(void *arg, const mime_part_t *p) {
 
 static void to_stage(void *arg, const uint8_t *b, size_t n) {
     save_t *s = arg;
-    UINT w = 0;
+    size_t w = 0;
     if (s->werr)
         return;
-    if (f_write(&s->st.f, b, (UINT)n, &w) != FR_OK || w != n)
+    if (fs_write(&s->st.f, b, n, &w) != FS_OK || w != n)
         s->werr = true;
     s->written += w;
 }
@@ -169,7 +169,7 @@ static bool start_copy(save_t *s) {
         return fail(s, "can't make the directory for saved parts");
     if (!choose_target(s))
         return fail(s, "no free name for it (more than 99 with that name; -f replaces)");
-    if (stage_open(&s->st, s->target) != FR_OK)
+    if (stage_open(&s->st, files_cred(s->sh), s->target) != FR_OK)
         return fail(s, "can't write on the card");
     s->staged = true;
     mime_qp_init(&s->qp);

@@ -36,6 +36,7 @@
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
+#include "fs/fs_fresult.h"
 #include "mail/account.h"
 #include "mail/answered.h"
 #include "mail/change.h"
@@ -253,10 +254,11 @@ static bool compose_draft(shell_t *sh, const char *account, const char *draft,
                     "(its message isn't marked \\Answered)", name);
         FRESULT fr = make_dirs(dir);
         if (fr == FR_OK)
-            fr = stage_open(&w->st, path);
+            fr = stage_open(&w->st, files_cred(sh), path);
         if (fr == FR_OK) {
-            UINT wr = 0;
-            fr = f_write(&w->st.f, draft_template, sizeof(draft_template) - 1, &wr);
+            size_t wr = 0;
+            fr = fs_to_fresult(fs_write(&w->st.f, draft_template, sizeof(draft_template) - 1,
+                                        &wr));
             if (fr == FR_OK && wr != sizeof(draft_template) - 1)
                 fr = FILES_FULL;
             if (fr == FR_OK)
@@ -1208,8 +1210,8 @@ static bool reply_head(shell_t *sh, reply_job_t *j, const char *path, const mail
 
 static void reply_flush(reply_job_t *j) {
     if (j->fr == FR_OK && j->out_len) {
-        UINT w = 0;
-        j->fr = f_write(&j->st.f, j->out, (UINT)j->out_len, &w);
+        size_t w = 0;
+        j->fr = fs_to_fresult(fs_write(&j->st.f, j->out, j->out_len, &w));
         if (j->fr == FR_OK && w != j->out_len)
             j->fr = FILES_FULL;             // card full
     }
@@ -1230,7 +1232,7 @@ static void reply_write(void *ctx, const char *data, size_t n) {
 }
 
 // NULL, or why the mark isn't written.
-static const char *write_mark(const reply_job_t *j) {
+static const char *write_mark(const fs_cred_t *who, const reply_job_t *j) {
     char text[MAIL_REPLY_MARK_MAX];
     size_t n = mail_reply_mark_format(&j->mark, text, sizeof(text));
     if (!n)
@@ -1239,10 +1241,10 @@ static const char *write_mark(const reply_job_t *j) {
     stage_t *st = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*st));
     if (!st)
         return "out of memory";
-    FRESULT fr = stage_open(st, j->markp);
-    UINT w = 0;
+    FRESULT fr = stage_open(st, who, j->markp);
+    size_t w = 0;
     if (fr == FR_OK)
-        fr = f_write(&st->f, text, (UINT)n, &w);
+        fr = fs_to_fresult(fs_write(&st->f, text, n, &w));
     if (fr == FR_OK && w != n)
         fr = FILES_FULL;
     if (fr == FR_OK)
@@ -1279,7 +1281,7 @@ static void reply_free(reply_job_t *j) {
 static bool reply_finish(shell_t *sh, reply_job_t *j, bool cut) {
     const char *unmarked = j->info.no_id ? "it has no Message-ID"
                            : !j->mark.uid ? "its place on the card isn't known"
-                                         : write_mark(j);
+                                         : write_mark(files_cred(sh), j);
     shell_printf(sh, "draft %s: %s\n", j->name, j->path);
     if (j->info.left_out) {
         shell_eprintf(sh, "mail reply: %u address%s left out (not one mail send takes, or past "
@@ -1380,7 +1382,7 @@ static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *o
         return;
     }
     f_unlink(j->markp);                     // a removed draft's: not this one's
-    j->fr = stage_open(&j->st, j->path);
+    j->fr = stage_open(&j->st, files_cred(sh), j->path);
     if (j->fr != FR_OK) {
         fail(sh, "mail reply", j->name, files_error(j->fr));
         reply_free(j);

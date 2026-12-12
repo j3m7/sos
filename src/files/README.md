@@ -420,13 +420,25 @@ includes, no SOS warnings).
   message go through `shell_eprintf()`/`shell_ewrite()`; with `v` the names do too when the
   archive is the output (#365, as GNU tar does), and are output otherwise (`say()`).
 
-## `stage.c`: staged writes and the sweep at mount (pure C over FatFs, host tested)
+## `stage.c`: staged writes and the sweep at mount (pure C over the file layer, host tested)
 
 Files SOS keeps under `/sys`, `/var/conf`, `/var/mail` and `/var/lua` are written through a
 stage (docs/design/fs-layout.md §4):
 - **`stage_open()`** opens `<tmp>/<n>.new` in the staging directory with the target's protection
   (`stage_dir_for()`: `/sys/tmp`, `/var/conf/tmp` or `/var/tmp`). `<n>` is 8 hex digits, a
-  counter checked against what's there. The caller writes with `f_write(&st.f, ...)`.
+  counter checked against what's there. The caller writes with `fs_write(&st.f, ...)`.
+- **Who:** `stage_open()` takes the caller's cred (`src/fs/fs.h`), kept in the `stage_t`, and
+  every name the stage changes goes through the layer as that cred: `FS_SYSTEM` for `man
+  install` and `timectl zone install` (fixed sources), `files_cred(sh)` for `tls roots add`,
+  `mail compose`, `mail reply` and `mail save`, `FS_CONSOLE` for `mail sent` (the account file),
+  `FS_USER` for the rest of mail (`sync.c`, `change.c`, `outbox.c`, which have no shell and
+  write only under `/var/mail`). The sweep and `sd format`'s layout take `FS_SYSTEM`.
+- **State:** the stage's own is in the caller's `stage_t` (ext4.md §4.6, rule 7), the layout
+  check's failing path in a buffer the caller passes; only the name counter is shared, as a hint
+  (a name is used only if its files aren't there, and `.new` is created only if new).
+- **Results** are FatFs's `FRESULT` still, made from the layer's (`fs/fs_fresult.h`: a short
+  write is `FILES_FULL`, a name the card has no room for `FR_DENIED`), so callers not on the
+  layer yet word them as before (#1196).
 - **`stage_close()`** (optional) closes it for a caller that checks the complete file first
   (`stage_new_path()`): `timectl zone install` reads the whole bundle before it commits.
 - **`stage_commit()`** runs steps 2-5 in one call: the `.dst` record (`new` or `replace`, then
@@ -437,10 +449,12 @@ stage (docs/design/fs-layout.md §4):
   directories. It leaves a set where a cut inside a rename may have left two entries on the
   same clusters (`needs sd check fix`), and one whose record is outside its tree.
 
-Callers: `man install` (each page), `timectl zone install` (download and `--from`), `tls roots add`.
-Mail accounts still write beside their file inside `/var/conf/mail`, which is protected; they can
-move to a stage later. `tests/test_stage.c` cuts power after every sector of a commit, and of a
-sweep, on exFAT. It checks the target is the old file or the new one, whole, and runs
+Callers: `man install` (each page), `timectl zone install` (download and `--from`), `tls roots add`,
+and mail (state, index, drafts, sent messages, saved parts, `mail sent`'s account file).
+`mail add` still writes an account beside its file inside `/var/conf/mail`; it can move to a stage
+later.
+`tests/test_stage.c` cuts power after every sector of a commit, and of a sweep, on exFAT, through
+the layer's FatFs backend. It checks the target is the old file or the new one, whole, and runs
 sd check on every image.
 
 ## `path.c`: paths (pure C, host tested)

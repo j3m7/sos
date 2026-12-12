@@ -10,6 +10,7 @@
 
 #include "files/holds.h"
 #include "files/stage.h"
+#include "fs/fs_fresult.h"
 #include "mail/index.h"
 #include "mail/maildir.h"
 
@@ -671,10 +672,10 @@ static bool save_state(mail_sync_t *y) {
     }
     uint64_t t0 = y->o.clock_us ? y->o.clock_us() : 0;
     stage_t stage;
-    FRESULT fr = stage_open(&stage, y->o.state_file);
+    FRESULT fr = stage_open(&stage, &FS_USER, y->o.state_file);    // under /var/mail (sync.h)
     if (fr == FR_OK) {
-        UINT wrote = 0;
-        fr = f_write(&stage.f, y->file, (UINT)n, &wrote);
+        size_t wrote = 0;
+        fr = fs_to_fresult(fs_write(&stage.f, y->file, n, &wrote));
         if (fr == FR_OK && wrote != n)
             fr = FILES_FULL;
         if (fr == FR_OK)
@@ -1891,15 +1892,15 @@ static void ix_merge_begin(mail_sync_t *y) {
     }
     char p[MAIL_SYNC_PATH_MAX];
     uint8_t h[MAIL_INDEX_HEADER];
-    UINT wrote = 0;
+    size_t wrote = 0;
     if (!mail_index_path(y->o.state_file, false, p, sizeof(p)) ||
-        stage_open(&y->ix.stage, p) != FR_OK) {
+        stage_open(&y->ix.stage, &FS_USER, p) != FR_OK) {
         ix_end(y);                          // .idx.new stays for the next sync's merge
         return;
     }
     y->ix_stage_open = true;
     mail_index_header_write(h, y->st.uidvalidity, 0);   // the count when it's known
-    if (f_write(&y->ix.stage.f, h, sizeof(h), &wrote) != FR_OK || wrote != sizeof(h)) {
+    if (fs_write(&y->ix.stage.f, h, sizeof(h), &wrote) != FS_OK || wrote != sizeof(h)) {
         ix_end(y);
         return;
     }
@@ -1970,9 +1971,9 @@ static void ix_step_merge(mail_sync_t *y) {
             return;
         if (!found)
             continue;
-        UINT wrote = 0;
+        size_t wrote = 0;
         ops++;
-        if (f_write(&y->ix.stage.f, rec, MAIL_INDEX_RECORD, &wrote) != FR_OK ||
+        if (fs_write(&y->ix.stage.f, rec, MAIL_INDEX_RECORD, &wrote) != FS_OK ||
             wrote != MAIL_INDEX_RECORD) {
             ix_end(y);
             return;
@@ -1982,11 +1983,11 @@ static void ix_step_merge(mail_sync_t *y) {
     if (y->ix_i < y->st.n)
         return;
     uint8_t h[MAIL_INDEX_HEADER];
-    UINT wrote = 0;
+    size_t wrote = 0;
     mail_index_header_write(h, y->st.uidvalidity, y->ix_out);
-    FRESULT fr = f_lseek(&y->ix.stage.f, 0);
+    FRESULT fr = fs_to_fresult(fs_seek(&y->ix.stage.f, 0));
     if (fr == FR_OK)
-        fr = f_write(&y->ix.stage.f, h, sizeof(h), &wrote);
+        fr = fs_to_fresult(fs_write(&y->ix.stage.f, h, sizeof(h), &wrote));
     if (fr == FR_OK && wrote != sizeof(h))
         fr = FILES_FULL;
     if (fr != FR_OK) {

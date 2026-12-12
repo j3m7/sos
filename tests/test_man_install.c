@@ -40,6 +40,7 @@
 #include "net/http.h"
 #include "shell/complete.h"
 #include "shell/shell.h"
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 #include "test.h"
 #include "zlib.h"
@@ -215,12 +216,12 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
 // (-1: none fail).
 static int kept_writes_ok = -1, kept_writes;
 
-FRESULT man_kept_write(FIL *f, const void *buf, UINT n, UINT *wrote) {
+fs_err_t man_kept_write(fs_file_t *f, const void *buf, size_t n, size_t *wrote) {
     if (kept_writes_ok >= 0 && kept_writes++ >= kept_writes_ok) {
         *wrote = 0;
-        return FR_DISK_ERR;
+        return FS_IO;                       // FR_DISK_ERR's code: the same words
     }
-    return f_write(f, buf, n, wrote);
+    return fs_write(f, buf, n, wrote);
 }
 
 // The archive's reads (man.c's weak man_src_read()): once the write pass has started ("pages
@@ -293,6 +294,7 @@ static void start(void) {
     disk = fsck_disk_format(SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk != NULL);
     CHECK(fsck_disk_mount(disk));
+    fs_init(&fs_fat_backend);           // stage.c's calls go through the layer to this card
     files_make_dirs(&FS_SYSTEM, CARD_INBOX, true);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
