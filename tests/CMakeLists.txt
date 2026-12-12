@@ -472,11 +472,12 @@ add_test(NAME watch_frame COMMAND test_watch_frame)
 add_executable(test_fsterm test_fsterm.c ${SOS_ROOT}/src/edit/fsterm.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_fsterm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME fsterm COMMAND test_fsterm)
-# src/edit/edit.c: `edit <file>` on a card in memory (tests/stubs/ff.h): saving through
-# <file>.~edit, what a leftover means, a file changed since it was opened, 64-bit sizes (#539).
+# src/edit/edit.c: `edit <file>` on a card in memory (tests/stubs/ff.h, under the file layer's
+# stub backend): saving through <file>.~edit, what a leftover means, a file changed since it was
+# opened, 64-bit sizes (#539), a full card, the shell's cred.
 add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c)
+    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_STUB_SRC})
 target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release)
 add_test(NAME edit_cmd COMMAND test_edit_cmd)

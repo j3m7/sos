@@ -3,8 +3,9 @@
 //
 // `edit <file>` (src/edit/edit.c), its card side: opening, saving through <file>.~edit, what a
 // leftover .~edit means, a file changed since it was opened, a size past what fits (#539). The
-// editor itself (editor.c) is real; FatFs (tests/stubs/ff.h) is a card of a few files in memory,
-// with sizes and dates the test sets; the terminal side (fsterm.c) does nothing.
+// editor itself (editor.c) is real; edit.c reaches the card through the file layer (src/fs) over
+// tests/fs_stub_backend.c, whose FatFs calls (tests/stubs/ff.h) are a card of a few files in
+// memory here, with sizes and dates the test sets; the terminal side (fsterm.c) does nothing.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -18,7 +19,10 @@
 #include "edit/editor.h"
 #include "edit/fsterm.h"
 #include "files/files.h"
+#include "files/fresult.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs_stub_backend.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "test.h"
@@ -35,6 +39,7 @@ static struct {
 } card[CARD_FILES];
 static uint16_t clock_date = 0x5a21, clock_time = 0x6000;   // what a written file gets
 static bool rename_fails;
+static size_t write_room = SIZE_MAX;        // bytes the card takes before it is full
 
 static int find(const char *path) {
     for (int i = 0; i < CARD_FILES; i++)
@@ -107,6 +112,9 @@ FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
 FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
     if (fp->pos + btw > sizeof(card[0].data))
         return FR_DENIED;
+    if (btw > write_room)                   // full: FatFs writes what fits and says FR_OK
+        btw = (UINT)write_room;
+    write_room -= btw;
     memcpy(card[fp->slot].data + fp->pos, buf, btw);
     fp->pos += btw;
     if (fp->pos > card[fp->slot].size)
@@ -121,6 +129,17 @@ FRESULT f_lseek(FIL *fp, FSIZE_t ofs) {
     fp->pos = ofs;
     return FR_OK;
 }
+
+FRESULT f_sync(FIL *fp) {
+    (void)fp;
+    return FR_OK;
+}
+
+// The layer's backend links the directory calls; edit.c makes none.
+FRESULT f_opendir(DIR *dp, const char *path) { (void)dp; (void)path; return FR_NO_PATH; }
+FRESULT f_readdir(DIR *dp, FILINFO *fno) { (void)dp; fno->fname[0] = '\0'; return FR_OK; }
+FRESULT f_closedir(DIR *dp) { (void)dp; return FR_OK; }
+FRESULT f_mkdir(const char *path) { (void)path; return FR_DENIED; }
 
 FRESULT f_stat(const char *path, FILINFO *fno) {
     int i = find(path);
@@ -208,7 +227,21 @@ files_card_t files_card(void) { return 1; }
 files_hold_t files_hold(void) { return 1; }
 void files_release(files_hold_t hold) { (void)hold; }
 bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh; (void)path; return true; }
-const char *files_error(FRESULT fr) { return fr == FR_DENIED ? "denied" : "error"; }
+uint32_t sdcard_generation(void) { return 1; }  // the card never changes here
+// Who the shell is to the layer: what the test sets, and which shell asked.
+static const fs_cred_t *cred = &FS_USER;
+static const shell_t *cred_asked_by;
+const fs_cred_t *files_cred(const shell_t *s) {
+    cred_asked_by = s;
+    return cred;
+}
+const char *files_error(FRESULT fr) {
+    if (fr == FILES_FULL)
+        return "the card is full";
+    if (fr == FR_INVALID_NAME)
+        return "invalid name";
+    return fr == FR_DENIED ? "denied" : "error";
+}
 const char *files_error_at(FRESULT fr, files_op_t op, const char *path) {
     (void)op;
     (void)path;
@@ -228,6 +261,10 @@ static void reset(void) {
     out[0] = '\0';
     job = NULL;
     rename_fails = false;
+    write_room = SIZE_MAX;
+    cred = &FS_USER;
+    cred_asked_by = NULL;
+    fs_init(&fs_stub_backend);
     clock_date = 0x5a21;
     clock_time = 0x6000;
 }
@@ -413,6 +450,53 @@ TEST(a_window_change_goes_to_the_terminal_side) {
     quit();
 }
 
+// A short write is the card full: the save says so in those words, the old file stays and the
+// partial .~edit goes.
+TEST(a_short_write_says_the_card_is_full) {
+    reset();
+    put("/x", "old\n", 0x5a00, 0x1000);
+    CHECK(edit("/x"));
+    key('N');
+    write_room = 2;
+    key(CTRL_S);
+    CHECK(!strcmp(message(), "not saved: the card is full"));
+    CHECK(!strcmp(text_of("/x"), "old\n"));
+    CHECK(find("/x.~edit") < 0);
+    write_room = SIZE_MAX;
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
+    CHECK(!strcmp(text_of("/x"), "Nold\n"));
+    quit();
+}
+
+// The layer is asked as the shell's cred (files_cred(sh)): a protected path that only the
+// console may change is saved with FS_CONSOLE and refused by the layer itself with FS_USER, even
+// where files_write_allowed() (stubbed here to allow everything) would let it through.
+TEST(the_card_is_reached_as_the_shells_cred) {
+    reset();
+    put("/sys/x", "old\n", 0x5a00, 0x1000);
+    cred = &FS_USER;
+    CHECK(edit("/sys/x"));
+    CHECK(cred_asked_by == &sh);
+    key('U');
+    key(CTRL_S);
+    CHECK(!strcmp(message(), "not saved: denied"));
+    CHECK(!strcmp(text_of("/sys/x"), "old\n"));
+    CHECK(find("/sys/x.~edit") < 0);
+    cred = &FS_CONSOLE;
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
+    CHECK(!strcmp(text_of("/sys/x"), "Uold\n"));
+    quit();
+}
+
+// The root is no file to edit, in f_stat()'s words (FR_INVALID_NAME), as before the layer.
+TEST(the_root_is_an_invalid_name) {
+    reset();
+    CHECK(!edit("/"));
+    CHECK(strstr(out, "edit: /: invalid name") != NULL);
+}
+
 TEST_MAIN(
     RUN(someone_elses_tilde_edit_survives_a_save);
     RUN(a_newer_tilde_edit_is_a_finished_save);
@@ -422,4 +506,7 @@ TEST_MAIN(
     RUN(a_size_past_four_gigabytes_is_too_big);
     RUN(a_window_change_goes_to_the_terminal_side);
     RUN(nothing_of_the_text_is_left_in_what_is_given_back);
+    RUN(a_short_write_says_the_card_is_full);
+    RUN(the_card_is_reached_as_the_shells_cred);
+    RUN(the_root_is_an_invalid_name);
 )

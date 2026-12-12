@@ -72,6 +72,8 @@ once a second, for the status bar; and giving the screen back at the end.
   needs), and if no block of that size can be had the room is halved, down to 1 KB. Typing past
   the room says so; save and open again for more. A file that leaves less than 1 KB of room, or
   more than `EDITOR_MAX_TEXT`, is refused with the sizes.
+- **The card** is reached through the file layer (`src/fs`) as the shell that runs the command
+  (`files_cred(sh)`): the stats, the read, and the save's writes, removes and rename alike.
 - **Saving:** through `files_write_allowed()` (so `/sys` and `/var/conf` are console-only), into `<file>.~edit`,
   then the old file is removed and the new one renamed into place. The file isn't held open
   between saves. If the rename fails the text stays "modified", so quitting warns and Ctrl-S
@@ -82,7 +84,8 @@ once a second, for the status bar; and giving the screen back at the end.
 ## `view.c`: the `more` command and `edit_view()`
 
 - `more <file>` keeps the file open for as long as the pager runs (`files_hold()`, so the card
-  can't be unmounted under it) and reads it through `f_lseek()`/`f_read()` as the window moves.
+  can't be unmounted under it) and reads it through `fs_seek()`/`fs_read()` as the window moves,
+  as the shell that asked (`files_cred(sh)`; `man` and `mail read` pass their shell too).
   Reads happen inside the job's step, so a search through a large file holds the main loop for
   as long as the card takes (about a second per megabyte, measured 0.4 s for 414 KB on dev-1).
 - **Memory:** about 25 KB while it runs, whatever the file's size (the 16 KB window, the
