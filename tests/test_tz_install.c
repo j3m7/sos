@@ -148,6 +148,14 @@ const char *files_error(FRESULT fr) {
     snprintf(text, sizeof(text), "FatFs error %d", fr);
     return text;
 }
+// files.c's rule: the console's shell is FS_CONSOLE, any other FS_USER. Counted: the --from
+// file is the person's, read and removed as their shell.
+static int creds_asked;
+const fs_cred_t *files_cred(const shell_t *s) {
+    creds_asked++;
+    return s && s->io && s->io->admin ? &FS_CONSOLE : &FS_USER;
+}
+
 static int holds;                       // files_hold()s not yet given back
 files_hold_t files_hold(void) { holds++; return (files_hold_t){0}; }
 void files_release(files_hold_t hold) { (void)hold; holds--; }
@@ -301,6 +309,7 @@ static void start(void) {
     out_len = 0;
     out[0] = '\0';
     failed_calls = 0;
+    creds_asked = 0;
     http_starts = 0;
     last_url[0] = '\0';
     answer_status = 200;
@@ -539,6 +548,83 @@ TEST(from_a_plain_or_gzipped_file) {
     CHECK(installed());
     CHECK(!exists(CARD_INBOX "/zones.bundle.gz"));
     CHECK_EQ(failed_calls, 0);
+    finish();
+}
+
+// The file given is the console's to read and remove (files_cred()): one in /sys, where only the
+// console (or SOS) may change anything, is removed once the bundle is in place. The bundle itself
+// is read and written as FS_SYSTEM, whichever shell asks.
+TEST(from_a_file_read_and_removed_as_the_consoles) {
+    start();
+    files_make_dirs(&FS_SYSTEM, CARD_SYS "/x", true);
+    write_file(CARD_SYS "/x/zones.bundle", bundle.data, bundle.len);
+    tz("install --from " CARD_SYS "/x/zones.bundle");
+    CHECK(installed());
+    CHECK(!exists(CARD_SYS "/x/zones.bundle"));
+    CHECK(strstr(out, "removed " CARD_SYS "/x/zones.bundle") != NULL);
+    CHECK(creds_asked >= 2);                            // the stat and open, and the remove
+    CHECK_EQ(failed_calls, 0);
+    finish();
+    start();                                            // the download asks for no shell's cred
+    tz("install");
+    CHECK(installed());
+    CHECK_EQ(creds_asked, 0);
+    finish();
+}
+
+// What f_stat() said for a name the layer answers otherwise, in the same words: the root, which
+// FatFs read no entry for, and a ':', FatFs's drive prefix.
+TEST(from_the_root_or_a_drive_prefix_says_what_fatfs_did) {
+    char want[96];
+    start();
+    tz("install --from /");
+    snprintf(want, sizeof(want), "timectl zone install: /: FatFs error %d\n", FR_INVALID_NAME);
+    CHECK(strstr(out, want) != NULL);
+    CHECK_EQ(failed_calls, 1);
+    finish();
+    start();
+    tz("install --from " CARD_INBOX "/a:b");
+    snprintf(want, sizeof(want), "timectl zone install: " CARD_INBOX "/a:b: FatFs error %d\n",
+             FR_INVALID_DRIVE);
+    CHECK(strstr(out, want) != NULL);
+    CHECK_EQ(failed_calls, 1);
+    finish();
+    start();                                            // a directory: no such file
+    tz("install --from " CARD_INBOX);
+    snprintf(want, sizeof(want), "timectl zone install: " CARD_INBOX ": FatFs error %d\n",
+             FR_NO_FILE);
+    CHECK(strstr(out, want) != NULL);
+    finish();
+}
+
+// Lines come as FatFs's f_gets() gave them on the board (fs_gets()): at most 4 bytes short of
+// the 160-byte buffer (TZBUNDLE_READ_MAX), so a header of 155 characters and its newline is read
+// whole, and one of 156 is a long line, which no bundle starts with. A longer line is skipped
+// whole: one line, not one per piece.
+static void install_text(const char *text) {
+    write_file(CARD_INBOX "/t.bundle", text, strlen(text));
+    tz("install --from " CARD_INBOX "/t.bundle");
+}
+
+TEST(lines_are_read_as_f_gets_read_them) {
+    static char text[1024];
+    for (int len = 155; len <= 156; len++) {
+        start();
+        int head = snprintf(text, sizeof(text), "# tzdata 2026f: ");
+        snprintf(text + head, sizeof(text) - (size_t)head, "%0*d\nUTC UTC0\n", len - head, 0);
+        install_text(text);
+        if (len == 155) {
+            CHECK(strstr(out, "tzdata 2026f, 1 zones, in " TZZONE_BUNDLE "\n") != NULL);
+            CHECK_EQ(failed_calls, 0);
+        } else {
+            nothing_installed("what came isn't a zone bundle (0 zones, 0 other lines)");
+        }
+        finish();
+    }
+    start();
+    snprintf(text, sizeof(text), "# tzdata 2026f: x\n%0*d Fake/Zone UTC0\nUTC UTC0\n", 400, 0);
+    install_text(text);
+    nothing_installed("what came isn't a zone bundle (1 zones, 1 other lines)");
     finish();
 }
 
@@ -790,6 +876,9 @@ TEST_MAIN(
     RUN(ctrl_c_during_the_download_installs_nothing);
     RUN(an_install_replaces_the_cards_bundle);
     RUN(from_a_plain_or_gzipped_file);
+    RUN(from_a_file_read_and_removed_as_the_consoles);
+    RUN(from_the_root_or_a_drive_prefix_says_what_fatfs_did);
+    RUN(lines_are_read_as_f_gets_read_them);
     RUN(from_a_bad_gzipped_file_installs_nothing_and_keeps_it);
     RUN(from_a_file_that_is_not_a_bundle_installs_nothing);
     RUN(the_check_reads_a_bounded_number_of_lines_per_step);
