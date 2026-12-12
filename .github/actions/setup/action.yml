@@ -30,7 +30,8 @@ runs:
       env:
         ARCHIVE_DATE: ${{ inputs.archive-date }}
       run: |
-        pkgs=(base-devel cmake ninja ccache python openssl openssh just shellcheck clang libusb pkgconf)
+        pkgs=(base-devel cmake ninja ccache python openssl openssh just shellcheck clang libusb pkgconf
+              e2fsprogs)
         if [[ "${{ inputs.firmware }}" == true ]]; then
           pkgs+=(arm-none-eabi-gcc arm-none-eabi-newlib)
         fi

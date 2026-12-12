@@ -2252,6 +2252,57 @@ if (SOS_TEST_FORTIFY)
         "nm -D --undefined-only \"$1\" | grep -qw __memcpy_chk && nm -D --undefined-only \"$1\" | grep -qw __strcpy_chk"
         sh $<TARGET_FILE:test_tar>)
 endif()
+# lwext4 under SOS's format parameters and shape check (docs/design/ext4.md §9, phase 1), over
+# an image in memory; e2fsck judges every image written, and mkfs.ext4 makes Linux's volumes for
+# the shape check to refuse (both e2fsprogs).
+include(${SOS_ROOT}/cmake/lwext4.cmake)
+find_program(E2FSCK_EXE e2fsck)
+find_program(MKFS_EXT4_EXE mkfs.ext4)
+if (E2FSCK_EXE AND MKFS_EXT4_EXE)
+    add_library(lwext4_host STATIC ${LWEXT4_SOURCES})
+    target_include_directories(lwext4_host SYSTEM PUBLIC ${LWEXT4_INCLUDES})
+    target_compile_options(lwext4_host PRIVATE -w)
+    add_library(sos_ext4_host STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c)
+    target_include_directories(sos_ext4_host PUBLIC ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(sos_ext4_host PUBLIC lwext4_host)
+    add_executable(test_ext4 test_ext4.c)
+    target_link_libraries(test_ext4 PRIVATE sos_ext4_host)
+    add_test(NAME ext4 COMMAND test_ext4)
+    # H1, cuts: every cut of the workload at both block sizes, each set split into cases that
+    # ctest runs side by side (test_ext4_cuts.c). Here with a directory of 200 files; phase 1's
+    # run with 2,000 (about 68,000 cuts per block size, 17 minutes of one core each) is by hand
+    # and its result is in docs/design/ext4.md §9.
+    add_executable(test_ext4_cuts test_ext4_cuts.c)
+    target_link_libraries(test_ext4_cuts PRIVATE sos_ext4_host)
+    set(sos_ext4_cut_cases 8)
+    math(EXPR sos_ext4_cut_last "${sos_ext4_cut_cases} - 1")
+    foreach(o RANGE ${sos_ext4_cut_last})
+        add_test(NAME ext4_cuts_4k_${o}
+            COMMAND test_ext4_cuts --files 200 --stride ${sos_ext4_cut_cases} --offset ${o})
+        add_test(NAME ext4_cuts_1k_${o}
+            COMMAND test_ext4_cuts --small --files 200 --stride ${sos_ext4_cut_cases}
+            --offset ${o})
+    endforeach()
+    # H2, fuzzing: damaged images through the shape check and lwext4 (fuzz/fuzz_ext4.c). The
+    # libFuzzer program links its own lwext4 and SOS ext4 code, built for coverage, so that the
+    # fuzzer steers by the paths taken inside them.
+    sos_fuzz(ext4)
+    sos_fuzz_use(ext4 INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(replay_ext4 PRIVATE sos_ext4_host)
+    if (SOS_FUZZ)
+        add_library(lwext4_fuzz STATIC ${LWEXT4_SOURCES})
+        target_include_directories(lwext4_fuzz SYSTEM PUBLIC ${LWEXT4_INCLUDES})
+        target_compile_options(lwext4_fuzz PRIVATE -w -fsanitize=fuzzer-no-link)
+        add_library(sos_ext4_fuzz STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c)
+        target_include_directories(sos_ext4_fuzz PUBLIC ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+        target_compile_options(sos_ext4_fuzz PRIVATE -fsanitize=fuzzer-no-link)
+        target_link_libraries(sos_ext4_fuzz PUBLIC lwext4_fuzz)
+        target_link_libraries(fuzz_ext4 PRIVATE sos_ext4_fuzz)
+    endif()
+else()
+    message(WARNING "e2fsck or mkfs.ext4 not found (e2fsprogs): the ext4 tests are skipped")
+endif()
+
 get_property(sos_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(t ${sos_test_targets})
     get_target_property(type ${t} TYPE)

@@ -874,6 +874,18 @@ if (SOS_PSRAM_TEST)
     endif()
 endif()
 
+# Test builds only: -DSOS_EXT4_TEST=ON adds `ext4`, phase 1's lwext4 measurements on the card
+# (docs/design/ext4.md §9; fs/ext4_test_board.h). It reformats the card: not for a board in use.
+option(SOS_EXT4_TEST "TEST ONLY: add the ext4 measurements command (reformats the card)" OFF)
+if (SOS_EXT4_TEST)
+    if (NOT SOS_TEST_COMMANDS)
+        message(FATAL_ERROR "SOS_EXT4_TEST needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    if (NOT SOS_HAVE_FILES)
+        message(FATAL_ERROR "SOS_EXT4_TEST needs the card (SOS_HAVE_FILES)")
+    endif()
+endif()
+
 # Test builds only (#546): -DSOS_TEST_CYW43_INIT_FAIL=ON doesn't start the Wi-Fi chip's driver,
 # as if its init had failed, so the board run can see SOS boot on without the network.
 option(SOS_TEST_CYW43_INIT_FAIL "TEST ONLY: the Wi-Fi chip's driver doesn't start" OFF)
@@ -944,6 +956,21 @@ if (SOS_TEST_COMMANDS)
         target_link_libraries(sos pico_multicore)   # core 1 even without Lua
         target_compile_definitions(sos PRIVATE SOS_PSRAM_TEST=1)
         message(STATUS "SOS: this image has `psram`, the PSRAM measurements (SOS_PSRAM_TEST)")
+    endif()
+    # `ext4` (docs/design/ext4.md §9, phase 1), with -DSOS_EXT4_TEST=ON: lwext4 and SOS's code
+    # over it, built into this image only. lwext4's files without SOS's warning set, as the other
+    # copies; its asserts reach SOS's fatal path (CONFIG_HAVE_OWN_ASSERT, fs/ext4_board.c).
+    if (SOS_EXT4_TEST)
+        include(${CMAKE_CURRENT_LIST_DIR}/cmake/lwext4.cmake)
+        set(SOS_EXT4_BOARD_SOURCES ${SOS_EXT4_SOURCES} src/fs/ext4_board.c
+            src/fs/ext4_test_board.c)
+        target_sources(sos PRIVATE ${LWEXT4_SOURCES} ${SOS_EXT4_BOARD_SOURCES})
+        set_source_files_properties(${SOS_EXT4_BOARD_SOURCES} PROPERTIES
+            COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+        target_include_directories(sos SYSTEM PRIVATE ${LWEXT4_INCLUDES})
+        target_link_libraries(sos pico_rand)
+        target_compile_definitions(sos PRIVATE SOS_EXT4_TEST=1 CONFIG_HAVE_OWN_ASSERT=1)
+        message(STATUS "SOS: this image has `ext4`, the lwext4 measurements (SOS_EXT4_TEST)")
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")

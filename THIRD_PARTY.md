@@ -264,6 +264,36 @@ SOS's changes, with why and when to drop each, are in `lib/fatfs/SOS-CHANGES.md`
 | `lib/fatfs/source/ffconf.h` | `src/include/ffconf.h` | `FF_USE_CHMOD 1` (`f_utime()`, for `tar`'s dates) |
 | `lib/fatfs/source/ff.h`, `diskio.h`, `ffsystem.c`, `ffunicode.c` | `src/ff15/source/...` | none |
 
+### lwext4
+
+- Upstream: <https://github.com/gkostka/lwext4>
+- Copied at commit `b2d8fe025940cf4091fc40334aedd64d56034cdc` (2026-11-21; `lib/lwext4/UPSTREAM`)
+- Copyright (c) 2012 Martin Sucha, Frantisek Princ; 2013-2017 Grzegorz Kostka; 2015-2017 Kaho
+  Ng; and others named in each file
+- License: BSD-3-Clause for every file but two, each under the notice in its header.
+  `src/ext4_extent.c` and `src/ext4_xattr.c` are GPL-2.0-or-later. `include/misc/queue.h`
+  (the University of California, BSD-3-Clause) and `tree.h` (Niels Provos, BSD-2-Clause) keep
+  their own notices. Upstream's `LICENSE` is the GPL-2.0 text, prefaced by
+  "files with their own statement are under that"; it is in `lib/lwext4/LICENSE`.
+
+`lib/lwext4` holds upstream's `src/` and `include/`, without the MBR and partition code SOS
+doesn't use (`ext4_mbr.c`, `ext4_partition.c` and their headers). SOS's configuration is
+`config/lwext4/generated/ext4_config.h`, SOS's own file; with it extended attributes are compiled
+out and `ext4_xattr.c` isn't built. In phase 1 of docs/design/ext4.md only the host tests and
+an ext4 test image build lwext4: no release image links it yet. SOS's changes, with why and
+when to drop each, are in `lib/lwext4/SOS-CHANGES.md`:
+
+| SOS path | Upstream path | SOS changes |
+|---|---|---|
+| `lib/lwext4/include/ext4_debug.h` | `include/ext4_debug.h` | A failed assert calls the user's `ext4_assert_failed()` (SOS's fatal path) instead of looping |
+| `lib/lwext4/src/ext4_fs.c` | `src/ext4_fs.c` | A hole where a block must be is `EIO`, not an assert or a read of block 0; a block group past the last is `EIO` (both found by fuzzing) |
+| `lib/lwext4/src/ext4_blockdev.c`, `src/ext4_balloc.c`, `src/ext4_ialloc.c` | `src/...` | Block 0 through the cache, a free outside the data area or of a free block or a structure's, an allocation of a structure's block, and a free of a free inode, are `EIO` (found by fuzzing) |
+| `lib/lwext4/src/ext4_extent.c` | `src/ext4_extent.c` | An extent outside the data area is `EIO` |
+| `lib/lwext4/src/ext4.c`, `src/ext4_fs.c`, `src/ext4_extent.c` | `src/...` | A truncation's steps start at the last mapped block, not the size (found by fuzzing) |
+| `lib/lwext4/src/ext4_dir.c` | `src/ext4_dir.c` | A hole in a directory is `EIO`, not skipped block by block; a linear walk past 64 blocks is `EIO` (both found by fuzzing) |
+| `lib/lwext4/src/ext4.c`, `include/ext4.h` | `src/ext4.c`, `include/ext4.h` | `ext4_frename_replace()`: replace on rename in one transaction, the old file displaced; a long truncation's steps written one at a time; a failed commit's error returned; a directory removal that doesn't clear its entry is `EIO` (found by fuzzing) |
+| the rest of `lib/lwext4` | `src/...`, `include/...` | none |
+
 ## Linked into the firmware (not copied)
 
 | Component | Source | License |

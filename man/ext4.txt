@@ -1,0 +1,58 @@
+NAME
+    ext4 - measure lwext4 on the card (test builds)
+
+SYNOPSIS
+    ext4                                     (console only)
+    ext4 format [1k] [MB]                    (console only)
+    ext4 mount | umount                      (console only)
+    ext4 files <n> | small <n>               (console only)
+    ext4 write <MB> [KB]                     (console only)
+    ext4 fill <percent>                      (console only)
+    ext4 load [next [n]] | verify | raw <MB> (console only)
+    ext4 set <setting> <value>               (console only)
+
+DESCRIPTION
+    Testing only: in an image built with SOS_TEST_COMMANDS and
+    SOS_EXT4_TEST, the measurements that decide the move from FatFs to
+    ext4 (docs/design/ext4.md, phase 1). The card must be unmounted first
+    ('sd unmount'). 'ext4 format' makes the card's first partition ext4
+    through the card's encryption layer: afterwards SOS's own mount refuses
+    the card until 'sd format'. Not for a board in use.
+
+    'ext4' shows whether the card is open and mounted, and the settings.
+
+    'ext4 format' formats with 4 KB blocks, or 1 KB with '1k'; with a size
+    in MB, only that much of the partition. It is one call: the main loop
+    waits until it ends. 'ext4 mount' checks the volume's shape, mounts it,
+    replays the journal if it must and starts the journal, each timed; the
+    card stays held until 'ext4 umount'.
+
+    'ext4 files <n>' makes n empty files in one directory, then looks each
+    up, renames, lists and removes them. 'ext4 write <MB>' writes one file,
+    reads it back and checks it, and removes it, 32 KB a call or the KB
+    given (up to 256). 'ext4 small <n>' writes n
+    files of 4 KB, then removes them. 'ext4 fill <percent>' writes 64 MB
+    files until the card is that full.
+
+    'ext4 load' writes files under a temporary name and renames each over
+    its final name, until Ctrl-C; 'next' is the number to start from, which
+    'verify' prints. With n, the board resets before the n-th card write
+    from now, as 'sd fault reboot <n>' does.
+    'ext4 verify' checks every file 'load' finished, whole, and removes the
+    temporary ones.
+
+    'ext4 raw <MB>' reads the partition's first MB in 32 KB pieces, then
+    reads each piece and writes it back unchanged, without lwext4: the
+    card's own speed through the same path, for comparison.
+
+    Each phase prints one line: its calls, its time, the longest call, the
+    most memory lwext4 held, the cache's most blocks, and the card's reads
+    and writes. The work runs in steps of about 20 ms; Ctrl-C stops it.
+
+    'ext4 set' changes, for this boot: the memory lwext4 may hold
+    ('budget <KB>'), the cache's size in blocks ('cache <n>', when
+    unmounted), lwext4's write-back cache ('wb on|off'), and whether its
+    block buffers stay in SRAM on a board with PSRAM ('sram on|off').
+
+SEE ALSO
+    sd, mem

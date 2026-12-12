@@ -118,4 +118,16 @@ int sdcard_check_health_step(bool cancel, fsck_result_t *res, bool *encrypted);
 // owner secret it was opened with no longer exists). A running `sd check` on it stops.
 void sdcard_owner_gone(void);
 
+#ifdef SOS_EXT4_TEST
+// The ext4 test command's card (fs/ext4_board.h, docs/design/ext4.md §9): the unmounted card,
+// opened as `sd check` opens it and held from mounts until _end(), which leaves it unmounted by
+// hand, its key forgotten. The volume (the layer's sectors, decrypted on an encrypted card) is
+// read and written by 512-byte sector. begin: false with why (mounted, busy, no card, refused).
+bool sdcard_ext4_test_begin(uint64_t *sectors, char *why, size_t why_len);
+bool sdcard_ext4_test_read(uint64_t lba, uint32_t count, uint8_t *buf);
+bool sdcard_ext4_test_write(uint64_t lba, uint32_t count, const uint8_t *buf);
+bool sdcard_ext4_test_sync(void);       // the driver's open multi-block write finished
+void sdcard_ext4_test_end(void);
+#endif
+
 #endif
