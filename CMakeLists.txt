@@ -97,7 +97,7 @@ endforeach()
 # (docs/design/sd-vendor.md; each copy's UPSTREAM and SOS-CHANGES.md). SOS's slot is on SPI
 # (src/files/sdcard.c), so only what that needs is here: not the SDIO driver and its PIO
 # program, and not the library's crash handler (src/core/fault.c takes the fault vector
-# itself). The few names the SPI side still refers to are in src/files/sd_stubs.c.
+# itself). The one name the rest still refers to is in src/files/sd_stubs.c.
 set(SDCARD_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/sdcard)
 set(FATFS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/fatfs/source)
 add_library(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE)
@@ -109,7 +109,6 @@ set(SDCARD_SOURCES
     ${FATFS_DIR}/ff.c
     ${FATFS_DIR}/ffsystem.c
     ${FATFS_DIR}/ffunicode.c
-    ${SDCARD_DIR}/sd_driver/dma_interrupts.c
     ${SDCARD_DIR}/sd_driver/sd_card.c
     ${SDCARD_DIR}/sd_driver/sd_timeouts.c
     ${SDCARD_DIR}/sd_driver/SPI/my_spi.c

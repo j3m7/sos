@@ -21,7 +21,7 @@ specific language governing permissions and limitations under the License.
 //
 #include "pico/mutex.h"
 //
-#include "SDIO/SdioCard.h"
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): SPI only; the SDIO paths are cut.
 #include "SPI/sd_card_spi.h"
 #include "hw_config.h"  // Hardware Configuration of the SPI and SD Card "objects"
 #include "my_debug.h"
@@ -179,10 +179,7 @@ bool sd_init_driver() {
                      */
                     sd_go_idle_state(sd_card_p);
                     break;
-                case SD_IF_SDIO:
-                    myASSERT(sd_card_p->sdio_if_p);
-                    sd_sdio_ctor(sd_card_p);
-                    break;
+                // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the SD_IF_SDIO case is cut.
                 default:
                     myASSERT(false);
             }  // switch (sd_card_p->type)
@@ -313,74 +310,6 @@ void csdDmp(sd_card_t *sd_card_p, printer_t printer) {
     };
 }
 
-#define KB 1024
-#define MB (1024 * 1024)
-
-/* AU (Allocation Unit):
-is a physical boundary of the card and consists of one or more blocks and its
-size depends on each card. */
-bool sd_allocation_unit(sd_card_t *sd_card_p, size_t *au_size_bytes_p) {
-    if (SD_IF_SPI == sd_card_p->type) return false;  // SPI can't do full SD Status
-
-    uint8_t status[64] = {0};
-    bool ok = rp2040_sdio_get_sd_status(sd_card_p, status);
-    if (!ok) return false;
-    // 431:428 AU_SIZE
-    uint8_t au_size = ext_bits(64, status, 431, 428);
-    switch (au_size) {
-        // AU_SIZE Value Definition
-        case 0x0:
-            *au_size_bytes_p = 0;
-            break;  // Not Defined
-        case 0x1:
-            *au_size_bytes_p = 16 * KB;
-            break;
-        case 0x2:
-            *au_size_bytes_p = 32 * KB;
-            break;
-        case 0x3:
-            *au_size_bytes_p = 64 * KB;
-            break;
-        case 0x4:
-            *au_size_bytes_p = 128 * KB;
-            break;
-        case 0x5:
-            *au_size_bytes_p = 256 * KB;
-            break;
-        case 0x6:
-            *au_size_bytes_p = 512 * KB;
-            break;
-        case 0x7:
-            *au_size_bytes_p = 1 * MB;
-            break;
-        case 0x8:
-            *au_size_bytes_p = 2 * MB;
-            break;
-        case 0x9:
-            *au_size_bytes_p = 4 * MB;
-            break;
-        case 0xA:
-            *au_size_bytes_p = 8 * MB;
-            break;
-        case 0xB:
-            *au_size_bytes_p = 12 * MB;
-            break;
-        case 0xC:
-            *au_size_bytes_p = 16 * MB;
-            break;
-        case 0xD:
-            *au_size_bytes_p = 24 * MB;
-            break;
-        case 0xE:
-            *au_size_bytes_p = 32 * MB;
-            break;
-        case 0xF:
-            *au_size_bytes_p = 64 * MB;
-            break;
-        default:
-            myASSERT(false);
-    }
-    return true;
-}
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): sd_allocation_unit() is cut (SDIO only).
 
 /* [] END OF FILE */

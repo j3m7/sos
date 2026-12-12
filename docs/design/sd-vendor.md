@@ -1,7 +1,7 @@
 # The SD library and FatFs as copies in the tree: design note
 
 Status (2026-12-11): phase 1 is built (#1187). Phase 2 has no work and is closed (#1190): its
-C23 lines go with phase 3 (§6). Phase 3 is not built. The user made the decisions in §8 on
+C23 lines went with phase 3 (§6). Phase 3 is built (#1192). The user made the decisions in §8 on
 2026-12-11. Everything said about the library below is from
 `lib/sdcard` at v3.6.2 (`6c644cf`) and the `plus2w-release` build of 2026-12-11.
 
@@ -45,7 +45,7 @@ Non-goals:
   hand, plus FatFs's `ff.c`, `ffsystem.c` and `ffunicode.c`. The headers come from
   `src/ff15/source`, `src/sd_driver` and `src/include` on a `SYSTEM` include path.
   `src/files/sd_stubs.c` supplies the names the SPI side still calls from the SDIO driver and
-  the crash handler, which aren't built.
+  the crash handler, which aren't built (after phase 3, only the crash handler's).
 - **Patched copies** (`cmake/patch_copy.cmake`): each patch is applied when CMake runs, after
   the upstream file's SHA-256 is checked, to a copy in the build directory that's compiled in
   place of the original.
@@ -81,8 +81,8 @@ Non-goals:
   v3.6.2 as C11 and look again for a release with that fix on or after 2026-12-13.
   *Since phase 1:* the 9 errors are in SDIO `.c` files that aren't copied, so the copy compiles
   as C23 as it is: every source in it, built with `-std=c23` (arm-none-eabi-gcc 16.2.0), gives
-  no errors. `SdioCard.h` keeps three prototypes that would fail in a `.c` file that defined
-  them with arguments; nothing in the copy does.
+  no errors. `SdioCard.h` kept three prototypes that would fail in a `.c` file that defined
+  them with arguments; nothing in the copy did, and phase 3 deleted the header.
 
 ## 2. What's copied
 
@@ -95,9 +95,9 @@ library's `src/`:
 
 | Directory | Files |
 |---|---|
-| `sd_driver/` | `sd_card.c`, `sd_card.h`, `sd_card_constants.h`, `sd_regs.h`, `sd_timeouts.c`, `dma_interrupts.c`, `dma_interrupts.h` |
+| `sd_driver/` | `sd_card.c`, `sd_card.h`, `sd_card_constants.h`, `sd_regs.h`, `sd_timeouts.c`, `dma_interrupts.c`, `dma_interrupts.h` (the last two deleted in phase 3) |
 | `sd_driver/SPI/` | `sd_card_spi.c`, `sd_card_spi.h`, `sd_spi.c`, `sd_spi.h`, `my_spi.c`, `my_spi.h` |
-| `sd_driver/SDIO/` | `SdioCard.h` (MIT, from SdFat), `rp2040_sdio.h`: headers only, see below |
+| `sd_driver/SDIO/` | `SdioCard.h` (MIT, from SdFat), `rp2040_sdio.h`: headers only, see below; deleted in phase 3 |
 | `src/` | `crc.c`, `f_util.c`, `glue.c`, `my_debug.c`, `my_rtc.c`, `util.c` |
 | `include/` | `crc.h`, `crash.h`, `delays.h`, `f_util.h`, `hw_config.h`, `my_debug.h`, `my_rtc.h`, `sd_timeouts.h`, `util.h` |
 | (root) | the library's `LICENSE` |
@@ -119,7 +119,8 @@ Left out:
 **The two SDIO headers** are included by `sd_card.h` and `sd_card.c` even in an SPI-only
 build, and `sd_stubs.c` is checked against them. Phase 1 copies them so that nothing else
 changes. Phase 3 (§6) can cut the SDIO paths out of `sd_card.c` and `sd_card.h`, after which
-the headers and most of `sd_stubs.c` go.
+the headers and most of `sd_stubs.c` go. *Done in phase 3,* with `dma_interrupts.c` and `.h`:
+its handler served only SDIO cards and only the SDIO driver installed it.
 
 ## 3. Layout and records
 
@@ -246,9 +247,20 @@ say about C sources. Those that check code read only `src/`.
    and after phase 1 the copy compiles as C23 without either (§1). The three lines are left
    out: phase 3 deletes `SdioCard.h` with them (§8, decision 3).
 3. **Trimming** (§8, decision 5). Cut the SDIO paths from `sd_card.c` and `sd_card.h`, then
-   delete the two SDIO headers and the stubs that only the SDIO paths needed. It saves no image
-   bytes (the linker already drops them) but removes the stubs' reason to exist. Deleting
+   delete the two SDIO headers and the stubs that only the SDIO paths needed. It was expected
+   to save no image bytes (the linker drops what isn't called), only the stubs' reason to
+   exist. Deleting
    `SdioCard.h` also takes the prototypes `3702c66` fixes (phase 2).
+   *Result (#1192):* also cut, because nothing but SDIO used them: `dma_interrupts.c` and `.h`,
+   the seven SDIO timeouts in `sd_timeouts`, and `sd_allocation_unit()` (it returned `false`
+   for an SPI card; nothing called it). `sd_card.h` now declares `sd_card_t` ahead for
+   `SPI/sd_card_spi.h`, which had it from `rp2040_sdio.h`. `sd_stubs.c` keeps only the crash
+   handler's `capture_assert()`. In both images (`release`, `plus2w-release`) three symbols
+   change and no other: `sd_sdio_ctor()` is gone (12 bytes, and its 44-byte panic message
+   from `.rodata`), `sd_init_driver()` loses its SDIO case (216 to 208 bytes) and
+   `sd_timeouts` its SDIO fields (56 to 28 bytes). Everything else is the same function by
+   function, moved. `sd_card_spi.c` isn't touched. So the image does shrink after all, by 160
+   bytes of flash and 32 of RAM: the build had kept the stub and the timeouts.
 4. **ext4 phase 4** deletes `lib/fatfs` with the rest of FatFs (ext4.md §6). The driver copy
    stays: lwext4's block glue lands on the same `sdcard.c` functions (ext4.md §5.3).
 
@@ -265,13 +277,14 @@ say about C sources. Those that check code read only `src/`.
   repositories. On this machine the main checkout has it populated, and the worktrees under
   `~/sos-wt` have it empty.
 - **Licences.** The library is Apache-2.0 (its `LICENSE`), FatFs its own permissive licence,
-  `SdioCard.h` MIT (from SdFat). `sd_card_spi.c` says it borrows heavily from Mbed's
-  `SDBlockDevice` (Apache-2.0). Several copied files carry no licence text at all:
+  `SdioCard.h` MIT (from SdFat; deleted in phase 3). `sd_card_spi.c` says it borrows heavily
+  from Mbed's `SDBlockDevice` (Apache-2.0). Several copied files carry no licence text at all:
   `rp2040_sdio.h`, `sd_regs.h`, `sd_timeouts.c` and `.h`, `dma_interrupts.c` and `.h`,
   `util.c`, `delays.h`; they fall under the library's `LICENSE`. `rp2040_sdio.h` names no
   origin; its comment about `sd_card_sdio.cpp` suggests ZuluSCSI (GPL-3.0), an inference, which
-  would be compatible with SOS's GPL-3.0, and the file is gone after phase 3. Apache-2.0 §4(b)
-  asks that modified files say they were changed: the `Changed by SOS` marks do that.
+  would be compatible with SOS's GPL-3.0. Phase 3 deleted it, and `dma_interrupts.c` and `.h`.
+  Apache-2.0 §4(b) asks that modified files say they were changed: the `Changed by SOS`
+  marks do that.
 
 ## 8. Decisions (the user's, 2026-12-11)
 
@@ -286,7 +299,7 @@ Made as a set, on the recommendations put to the user that day:
    upstream release. This replaces the 2026-11-29 decision to stay on v3.6.2 and look for a
    release with the fix. Whether SOS itself moves to C23 is a separate decision.
    *Changed later on 2026-12-11:* the copy already compiles as C23 (§1), so the three lines are
-   not applied; they go with `SdioCard.h` in phase 3, and phase 2 is closed (#1190).
+   not applied; they went with `SdioCard.h` in phase 3 (#1192), and phase 2 is closed (#1190).
 4. **A small script for the comparison with upstream** (§4), shared with `lib/lwext4` and
    written with whichever copy comes first.
 5. **Phase 3 is done**, after phase 1 (phase 2 has no work) and without urgency.

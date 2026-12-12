@@ -5,7 +5,8 @@ provides the SPI driver (`lib/sdcard`) and FatFs (`lib/fatfs`; exFAT, SOS mounts
 long file names), both copied into the repository with SOS's changes listed in each copy's
 `SOS-CHANGES.md` (docs/design/sd-vendor.md). Only the part the SPI slot needs is copied: the
 top-level `CMakeLists.txt` lists the sources, the SDIO driver and the library's crash handler are
-left out, and `sd_stubs.c` has the two names the rest still refers to.
+left out, and `sd_stubs.c` has the one name the rest still refers to (the crash handler's
+`capture_assert()`).
 
 ## `sdcard.c`: the card
 

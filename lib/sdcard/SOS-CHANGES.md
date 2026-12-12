@@ -2,11 +2,12 @@
 
 The SPI driver of carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico, at the commit `UPSTREAM` names, with
 only the files SOS builds or includes (docs/design/sd-vendor.md §2). Paths below this directory
-are upstream's below its `src/`. Licence: the library's `LICENSE` (Apache-2.0); `SdioCard.h` is
-MIT (from SdFat), `sd_card_spi.c` says it borrows from Mbed's `SDBlockDevice` (Apache-2.0), and
-`src/crc.c` that it is partially derived from crcany (zlib license).
+are upstream's below its `src/`. Licence: the library's `LICENSE` (Apache-2.0); `sd_card_spi.c`
+says it borrows from Mbed's `SDBlockDevice` (Apache-2.0), and `src/crc.c` that it is partially
+derived from crcany (zlib license).
 
-Left out: the SDIO driver and its PIO program, `crash.c`, `FatFsSd.cpp` and the C++ wrappers,
+Left out: the SDIO driver and its PIO program, its headers and `dma_interrupts.c` (cut in
+phase 3, below), `crash.c`, `FatFsSd.cpp` and the C++ wrappers,
 `ff_stdio.c` and `file_stream.c` (nothing in the image used them), and the `SdFat`,
 `ZuluSCSI-firmware`, `mbed-os`, `examples` and `documents` trees. FatFs is in `lib/fatfs`.
 
@@ -32,3 +33,26 @@ card model.
 
 The file's debug lines print `__LINE__` (compiled in for the `sd-bus` health counter,
 CMakeLists.txt), so a change that adds or removes lines changes the image's code.
+
+### SPI only: the SDIO paths are cut
+
+Phase 3 of docs/design/sd-vendor.md (#1192). SOS's slot is on SPI (`src/files/sdcard.c`) and the
+SDIO driver was never built; these are the pieces of it the SPI build still compiled or
+included. Keep this entry for as long as the copy is SPI only: an update from upstream brings
+them back and must cut them again.
+
+- **`sd_driver/sd_card.h`:** `SD_IF_SDIO`, the `sd_sdio_if_t` configuration, the `sdio_if_p`
+  member (`spi_if_p` is no longer in a union) and `sd_allocation_unit()`'s declaration are cut,
+  with the includes of `SDIO/rp2040_sdio.h` and `hardware/pio.h`. It now declares `sd_card_t`
+  ahead itself, before including `SPI/sd_card_spi.h`, which had that from `rp2040_sdio.h`.
+- **`sd_driver/sd_card.c`:** the `SD_IF_SDIO` case in `sd_init_driver()`, `sd_allocation_unit()`
+  (it returned `false` for an SPI card, which can't read the full SD Status; nothing called it)
+  and the include of `SDIO/SdioCard.h` are cut.
+- **`sd_driver/sd_timeouts.c`, `include/sd_timeouts.h`:** the seven SDIO timeouts are cut.
+- **Deleted:** `sd_driver/SDIO/SdioCard.h`, `sd_driver/SDIO/rp2040_sdio.h`, and
+  `sd_driver/dma_interrupts.c` and `.h`, whose handler served only SDIO cards and whose
+  `dma_irq_add_handler()` only the SDIO driver called.
+
+`src/files/sd_stubs.c` loses the two SDIO names it supplied (`sd_sdio_ctor()`,
+`rp2040_sdio_get_sd_status()`). Upstream's C23 fix (`3702c66`) was to three prototypes in
+`SdioCard.h`, so it has nothing left to fix here.

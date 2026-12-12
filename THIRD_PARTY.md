@@ -234,9 +234,8 @@ reported upstream unless an item says so.
 - Upstream: <https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico>
 - Copied at v3.6.2, commit `6c644cfc3ab03c161fee2dd7be4877e5b832fa71` (`lib/sdcard/UPSTREAM`)
 - Copyright 2021 Carl John Kugler III
-- License: Apache-2.0 (`lib/sdcard/LICENSE`). `sd_driver/SDIO/SdioCard.h` is MIT (Bill
-  Greiman, SdFat); `sd_driver/SPI/sd_card_spi.c` says it borrows from Mbed's
-  `SDBlockDevice` (Apache-2.0), and `src/crc.c` that it is partially derived from Mark Adler's
+- License: Apache-2.0 (`lib/sdcard/LICENSE`). `sd_driver/SPI/sd_card_spi.c` says it borrows
+  from Mbed's `SDBlockDevice` (Apache-2.0), and `src/crc.c` that it is partially derived from Mark Adler's
   crcany (<https://github.com/madler/crcany>, zlib license). Files without a notice of their own
   are under the library's `LICENSE`.
 
@@ -247,6 +246,7 @@ its `src/` (docs/design/sd-vendor.md). SOS's changes, with why and when to drop 
 | SOS path | Upstream path | SOS changes |
 |---|---|---|
 | `lib/sdcard/sd_driver/SPI/sd_card_spi.c` | `src/sd_driver/SPI/sd_card_spi.c` | A failed multi-block write resumes where the card stopped (upstream PR #118) |
+| `lib/sdcard/sd_driver/sd_card.c`, `sd_card.h`, `sd_timeouts.c`, `include/sd_timeouts.h` | `src/sd_driver/...`, `src/include/sd_timeouts.h` | SPI only: the SDIO paths are cut, and the SDIO headers and `dma_interrupts.c` and `.h` deleted |
 | the rest of `lib/sdcard` | `src/...` | none |
 
 ### FatFs
