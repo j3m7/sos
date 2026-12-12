@@ -190,7 +190,8 @@ bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh, (void)
 static char shown[256];                 // the page edit_view_file() was given
 void files_cat(shell_t *sh, const char *who, const char *arg) { (void)sh, (void)who, (void)arg; }
 
-FRESULT files_make_dirs(const char *path, bool self) {
+fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
+    (void)who;
     char p[256];
     snprintf(p, sizeof(p), "%s", path);
     char *end = self ? p + strlen(p) : strrchr(p, '/');
@@ -202,7 +203,7 @@ FRESULT files_make_dirs(const char *path, bool self) {
         }
     if (self)
         f_mkdir(p);
-    return FR_OK;
+    return FS_OK;
 }
 
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
@@ -292,7 +293,7 @@ static void start(void) {
     disk = fsck_disk_format(SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk != NULL);
     CHECK(fsck_disk_mount(disk));
-    files_make_dirs(CARD_INBOX, true);
+    files_make_dirs(&FS_SYSTEM, CARD_INBOX, true);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -657,14 +658,14 @@ TEST(from_a_file_that_is_not_an_archive) {
 // Old pages in /sys/man: two the archive doesn't have, and things that aren't pages; and a user
 // page in /var/man.
 static void old_pages(void) {
-    files_make_dirs(CARD_MAN_DIR, true);
+    files_make_dirs(&FS_SYSTEM, CARD_MAN_DIR, true);
     write_file(CARD_MAN_DIR "/zz-old.txt", "NAME\n    zz-old - gone\n");
     write_file(CARD_MAN_DIR "/renamed.txt", "NAME\n    renamed - gone\n");
     write_file(CARD_MAN_DIR "/notes.md", "mine\n");                  // not *.txt
     write_file(CARD_MAN_DIR "/my notes.txt", "mine\n");              // not a topic
     f_mkdir(CARD_MAN_DIR "/sub.txt");                                 // a directory
     write_file(CARD_MAN_DIR "/LS.txt", "old ls\n");                  // the archive's, any case
-    files_make_dirs(CARD_USER_MAN, true);
+    files_make_dirs(&FS_SYSTEM, CARD_USER_MAN, true);
     write_file(CARD_USER_MAN "/mine.txt", "NAME\n    mine - my own page\n");
 }
 
@@ -688,7 +689,7 @@ static bool untouched(void) {
 // bundle kept before #991 (/sys/man.bundle) goes at the first complete install.
 TEST(an_install_keeps_the_archive) {
     start();
-    files_make_dirs(CARD_SYS, true);
+    files_make_dirs(&FS_SYSTEM, CARD_SYS, true);
     write_file(CARD_SYS "/man.bundle", "@@ ls\nNAME\n");
     serve(pages);
     man("install");
@@ -1040,7 +1041,7 @@ TEST(clean_from_ssh_installs_without_it) {
 // removes those only, and the next --clean the rest.
 TEST(many_old_pages_over_two_questions) {
     start();
-    files_make_dirs(CARD_MAN_DIR, true);
+    files_make_dirs(&FS_SYSTEM, CARD_MAN_DIR, true);
     char path[64];
     for (int i = 0; i < 70; i++) {
         snprintf(path, sizeof(path), CARD_MAN_DIR "/old-page-%02d.txt", i);
@@ -1071,7 +1072,7 @@ TEST(many_old_pages_over_two_questions) {
 // have, and the list shows both, the user's under a heading of their own.
 TEST(user_pages_in_var_man) {
     start();
-    files_make_dirs(CARD_USER_MAN, true);
+    files_make_dirs(&FS_SYSTEM, CARD_USER_MAN, true);
     write_file(CARD_USER_MAN "/mine.txt", "NAME\n    mine - my own page\n");
     man("mine");                                        // only user pages: still found
     CHECK(!strcmp(shown, CARD_USER_MAN "/mine.txt"));
@@ -1262,7 +1263,7 @@ TEST(a_stop_or_card_change_stops_the_removal) {
     char path[64];
     for (int how = 0; how < 2; how++) {
         start();
-        files_make_dirs(CARD_MAN_DIR, true);
+        files_make_dirs(&FS_SYSTEM, CARD_MAN_DIR, true);
         for (int i = 0; i < 60; i++) {
             snprintf(path, sizeof(path), CARD_MAN_DIR "/old-page-%02d.txt", i);
             write_file(path, "x\n");

@@ -48,6 +48,7 @@
 #include "files/fsck_plan.h"
 #include "files/fsck_repair.h"
 #include "files/readahead.h"
+#include "fs/fs_fresult.h"
 #if SOS_HAVE_DIRTABLE
 #include "files/dirtable_board.h"
 #endif
@@ -885,7 +886,7 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
     const uint32_t lines_per_block = TEST_BLOCK / TEST_LINE;
     const char *name = CARD_SD_TEST_FILE;
     FIL f;
-    FRESULT fr = files_make_dirs(name, false);
+    FRESULT fr = fs_name_to_fresult(files_make_dirs(files_cred(sh), name, false));
     if (fr == FR_OK)
         fr = f_open(&f, name, FA_CREATE_ALWAYS | FA_WRITE);
     if (fr != FR_OK) {

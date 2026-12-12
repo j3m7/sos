@@ -21,6 +21,7 @@
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "test.h"
 
 // --- what files.c and sftp_fs.c use besides FatFs -----------------------------------------------
@@ -121,6 +122,7 @@ TEST(exfat_empty_path_changes_nothing) { empty_path_changes_nothing(FM_EXFAT); }
 TEST(exfat_empty_card_root_stays) { empty_card(FM_EXFAT); }
 
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(exfat_empty_path_changes_nothing);
     RUN(exfat_empty_card_root_stays);
 )

@@ -89,8 +89,9 @@ line comes in pieces of `cap - 4` bytes, and invalid UTF-8 is dropped as `ff.c` 
 ## `fs_fat.c`: the FatFs backend (the firmware's)
 
 SOS's exFAT card through FatFs, until phase 4 deletes it: each call one FatFs call, or two where
-one result hides two causes. `fs_init(&fs_fat_backend)` runs once at start (`main.c`); no caller
-uses the layer yet (#1196). The FIL and DIR live in the handles' storage (decision 14).
+one result hides two causes. `fs_init(&fs_fat_backend)` runs once at start (`main.c`); the
+callers move onto the layer one module at a time (#1196), `files.h`'s helpers and `samepath`
+first. The FIL and DIR live in the handles' storage (decision 14).
 
 - **Errors** (§4.2's table): `FR_NO_FILE`/`FR_NO_PATH` to `FS_NOENT`/`FS_NOPATH`, `FR_EXIST`,
   `FR_LOCKED`, `FR_TOO_MANY_OPEN_FILES` to `FS_EXIST`, `FS_BUSY`, `FS_NFILE`, `FR_INVALID_OBJECT`
@@ -152,6 +153,22 @@ uses the layer yet (#1196). The FIL and DIR live in the handles' storage (decisi
   FatFs wrapped as in the firmware (`tests/fs_layer_fat_hooks.h`); the two tests that set a
   capacity in bytes are compiled out there, and `test_fs_fat` has their versions in clusters
   and what the shared tests don't reach.
+
+## `fs_fresult.h`: back to FatFs's results (temporary, #1198 deletes it)
+
+While phase 2 moves callers one module at a time, a helper on the layer can return to code still
+on FatFs, which words results with `files_error()` and `files_error_at()`. `fs_to_fresult()` gives
+the `FRESULT` the FatFs backend made each code from, so those words stay the same; the causes
+`FR_DENIED` hid come back as `FR_DENIED`, and `files_error_at()` looks again as before.
+`FS_NOSPC` came from two results: a short write (`FILES_FULL`, `fs_to_fresult()`) and a refused
+create, remove or rename (`FR_DENIED`, `fs_name_to_fresult()`), whose words for a full card and a
+full directory `files_error_at()` tells apart.
+
+The host tests whose card is their own `f_*()` stand-ins (`tests/stubs/ff.h`) give the layer
+`tests/fs_stub_backend.c`, which answers as `fs_fat.c` over those stand-ins, so that a module's
+`f_*()` calls and the helpers' layer calls reach one card; the tests on real FatFs give it
+`fs_fat_backend` (with `tests/fs_fat_unwrapped.c` where FatFs isn't wrapped). Both go with the
+stand-ins (#1198).
 
 ## `fs_mem.c`: the backend in memory (host tests only)
 

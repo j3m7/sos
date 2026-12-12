@@ -27,6 +27,7 @@
 #include "files/sdcard.h"
 #include "shell/complete.h"
 #include "shell/shell.h"
+#include "fs_stub_backend.h"
 #include "test.h"
 
 #ifndef ARCHIVES_DIR
@@ -447,6 +448,7 @@ static void run(const char *line) {
 
 static void setup(void) {
     card_clear();
+    fs_init(&fs_stub_backend);          // the helpers on the layer reach this card
     heap_free_now = 300 * 1024;
     low_after_rename = 0;
     zlib_at_start = 0;

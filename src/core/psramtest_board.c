@@ -50,6 +50,7 @@
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "files/sdstat.h"
+#include "fs/fs_fresult.h"
 #endif
 
 // The tool's area: one block of R_NEEDED bytes from the PSRAM pool (core/psheap.h), held while
@@ -465,7 +466,7 @@ static step_t m2_config(shell_t *sh, bool stream, bool in_psram, uint32_t k) {
     FIL f;
     bool open = false;
     r.m2_file = true;
-    FRESULT fr = files_make_dirs(M2_FILE, false);
+    FRESULT fr = fs_name_to_fresult(files_make_dirs(files_cred(sh), M2_FILE, false));
     if (fr == FR_OK) {
         fr = f_open(&f, M2_FILE, FA_CREATE_ALWAYS | FA_WRITE);
         open = fr == FR_OK;

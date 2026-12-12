@@ -152,7 +152,8 @@ files_hold_t files_hold(void) { holds++; return (files_hold_t){0}; }
 void files_release(files_hold_t hold) { (void)hold; holds--; }
 bool files_card_changed(files_hold_t hold) { (void)hold; return false; }
 
-FRESULT files_make_dirs(const char *path, bool self) {
+fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
+    (void)who;
     char p[256];
     snprintf(p, sizeof(p), "%s", path);
     char *end = self ? p + strlen(p) : strrchr(p, '/');
@@ -164,7 +165,7 @@ FRESULT files_make_dirs(const char *path, bool self) {
         }
     if (self)
         f_mkdir(p);
-    return FR_OK;
+    return FS_OK;
 }
 
 // --- a scripted HTTP client (net/http.h) -------------------------------------------------------
@@ -291,7 +292,7 @@ static void start(void) {
     disk = fsck_disk_format(SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk != NULL);
     CHECK(fsck_disk_mount(disk));
-    files_make_dirs(CARD_INBOX, true);
+    files_make_dirs(&FS_SYSTEM, CARD_INBOX, true);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -505,13 +506,13 @@ TEST(ctrl_c_during_the_download_installs_nothing) {
 
 TEST(an_install_replaces_the_cards_bundle) {
     start();
-    files_make_dirs(TZZONE_DIR, true);
+    files_make_dirs(&FS_SYSTEM, TZZONE_DIR, true);
     write_file(TZZONE_BUNDLE, "old\n", 4);
     tz("install");
     CHECK(installed());
     finish();
     start();                                            // and a failed one leaves it as it was
-    files_make_dirs(TZZONE_DIR, true);
+    files_make_dirs(&FS_SYSTEM, TZZONE_DIR, true);
     write_file(TZZONE_BUNDLE, bundle.data, bundle.len);
     expected_sha[0] ^= 1;
     tz("install");
@@ -700,7 +701,7 @@ TEST(a_read_error_during_the_check_installs_nothing) {
 // it): said, the card's bundle as it was, nothing staged.
 TEST(a_refused_commit_installs_nothing) {
     start();
-    files_make_dirs(TZZONE_DIR, true);
+    files_make_dirs(&FS_SYSTEM, TZZONE_DIR, true);
     write_file(TZZONE_BUNDLE, "old\n", 4);
     FIL busy;
     CHECK(f_open(&busy, TZZONE_BUNDLE, FA_READ) == FR_OK);

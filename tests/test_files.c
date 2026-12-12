@@ -28,6 +28,7 @@
 #include "shell/script.h"
 #include "shell/shell.h"
 #include "shell/words.h"
+#include "fs_stub_backend.h"
 #include "test.h"
 #include "time/tzshow.h"
 
@@ -481,6 +482,7 @@ static void run(const char *line) {
 
 static void setup(void) {
     card_clear();
+    fs_init(&fs_stub_backend);          // the helpers on the layer reach this card
     nsyncs = 0;
     sync_result = FR_OK;
     read_max = 0;
@@ -1178,6 +1180,54 @@ TEST(install_says_when_the_old_file_cant_be_removed) {
               "(the old file; remove it by hand)\n");
 }
 
+// files_cred(): the layer's cred for a shell, by files_write_allowed()'s rule (#1196). Only the
+// console's shell may change a protected path; an SSH shell, a shell without its io and no shell
+// at all (SFTP, Lua) may not.
+TEST(files_cred_follows_the_write_rule) {
+    static const shell_io_t io_none = {.name = "none"};
+    setup();                                // sh: the console's
+    shell_t other = sh;
+    CHECK(files_cred(&sh) == &FS_CONSOLE);
+    CHECK(files_write_allowed(&sh, "/sys/x"));
+    other.io = &io_ssh_files;
+    CHECK(files_cred(&other) == &FS_USER);
+    CHECK(!files_write_allowed(&other, "/sys/x"));
+    other.io = NULL;
+    CHECK(files_cred(&other) == &FS_USER);
+    CHECK(!files_write_allowed(&other, "/sys/x"));
+    other.io = &io_none;
+    CHECK(files_cred(&other) == &FS_USER);
+    CHECK(files_cred(NULL) == &FS_USER);
+    CHECK(!files_write_allowed(NULL, "/sys/x"));
+}
+
+// files_make_dirs() as `who` (#1196): the layer's write check refuses what `who` may not make,
+// and nothing is made; a protected directory that is there already passes, so a user may make
+// a directory below /var (which only the console may change) as before the layer checked.
+TEST(make_dirs_makes_as_its_cred) {
+    setup();
+    CHECK_EQ(files_make_dirs(&FS_USER, "/sys/man/ls.txt", false), FS_ACCES);
+    CHECK(card_find("/sys") < 0);
+    CHECK_EQ(files_make_dirs(&FS_CONSOLE, "/sys/man/ls.txt", false), FS_OK);
+    CHECK(card_find("/sys") >= 0 && card[card_find("/sys")].dir);
+    CHECK(card_find("/sys/man") >= 0 && card_find("/sys/man/ls.txt") < 0);
+    CHECK_EQ(files_make_dirs(&FS_USER, "/sys/man", true), FS_OK);     // both there already
+    CHECK_EQ(files_make_dirs(&FS_USER, "/sys/man/new", true), FS_ACCES);
+    CHECK(card_find("/sys/man/new") < 0);
+    CHECK_EQ(files_make_dirs(&FS_SYSTEM, "/sys/man/new", true), FS_OK);
+    CHECK(card_find("/sys/man/new") >= 0);
+
+    CHECK_EQ(files_make_dirs(&FS_CONSOLE, "/var", true), FS_OK);
+    CHECK_EQ(files_make_dirs(&FS_USER, "/var/inbox/a", true), FS_OK);
+    CHECK(card_find("/var/inbox/a") >= 0 && card[card_find("/var/inbox/a")].dir);
+    CHECK_EQ(files_make_dirs(&FS_USER, "/var/conf", true), FS_ACCES);
+    CHECK(card_find("/var/conf") < 0);
+
+    card_add("/f", false, "a file");                                   // in the way
+    CHECK_EQ(files_make_dirs(&FS_USER, "/f/g", true), FS_EXIST);
+    CHECK_EQ(files_make_dirs(&FS_USER, "relative", true), FS_INVAL);
+}
+
 // The shared refusals (#364): usage, a path too long, a protected path. Each is a message (on the
 // terminal, never in the line's `>` file) and fails the command.
 TEST(shared_refusals_are_messages_and_fail_the_command) {
@@ -1269,4 +1319,6 @@ TEST_MAIN(
     RUN(install_keeps_both_when_the_old_file_cant_be_put_back);
     RUN(install_says_when_the_old_file_cant_be_removed);
     RUN(cp_keeps_the_old_destination_and_never_clobbers_a_part);
+    RUN(files_cred_follows_the_write_rule);
+    RUN(make_dirs_makes_as_its_cred);
 )

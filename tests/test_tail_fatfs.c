@@ -22,6 +22,7 @@
 #include "files/sdcard.h"
 #include "files/tail.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "shell/shell.h"
 #include "test.h"
 
@@ -394,6 +395,7 @@ static void each_format(void (*t)(BYTE)) {
 }
 
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     each_format(last_lines);
     each_format(several_files);
     each_format(refusals);

@@ -24,6 +24,7 @@
 #include "files/stage.h"
 #include "files/sdcard.h"
 #include "files/gz.h"
+#include "fs/fs_fresult.h"
 #include "net/http.h"
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
@@ -417,7 +418,8 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
       }
     }
     if (p->phase == PLACE_COMMIT) {
-        FRESULT fr = files_make_dirs(TZZONE_DIR, true);
+        // From the fixed source, as man install (fs-layout.md §3.1): the system writing.
+        FRESULT fr = fs_name_to_fresult(files_make_dirs(&FS_SYSTEM, TZZONE_DIR, true));
         if (fr != FR_OK) {
             shell_eprintf(sh, "timectl zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
             return place_failed(sh, p);

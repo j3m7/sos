@@ -14,6 +14,7 @@
 
 #include "files/fresult.h"
 #include "files/holds.h"
+#include "fs/fs.h"
 
 #include "shell/shell.h"
 
@@ -39,6 +40,11 @@ char **files_copy_names(int n, const char *const *names);
 // console).
 bool files_write_allowed(const shell_t *sh, const char *path);
 
+// Who a shell is to the file layer (src/fs/fs.h): FS_CONSOLE for an admin shell (the console),
+// FS_USER for any other and for no shell, so that the layer's write check refuses what
+// files_write_allowed() refuses for the same shell.
+const fs_cred_t *files_cred(const shell_t *sh);
+
 // FatFs writes a file's directory entry (its size and date) only at f_sync() or f_close(), so
 // until then `ls` sees a new file at size 0 and date zero, and a reset loses what was written
 // (#218). Whoever writes a file for a while (tee and `>`, cp, SFTP uploads) calls this after each
@@ -61,7 +67,9 @@ bool files_being_written(const FILINFO *fi);
 // - FILES_NOT_INSTALLED: nothing on the card changed (an old `dest` is still there); the caller
 //   deletes `part`. Refusals: `dest` is a directory, or exists and `replace` is false.
 // - FILES_KEPT: `part` must not be deleted, and where things are has been printed (see .c).
-// Messages start with `cmd`; `what` names the new file in them ("download", "output").
+// Messages start with `cmd`; `what` names the new file in them ("download", "output"). The names
+// change through the file layer as `sh` (files_cred()); callers check files_write_allowed() for
+// both names first, as they did.
 typedef enum {
     FILES_INSTALLED,
     FILES_NOT_INSTALLED,
@@ -72,10 +80,13 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
                                    const char **why);
 
 // Make every directory above `path` (absolute; "/sys/man/ls.txt" makes /sys and /sys/man), and
-// with `self` true, `path` itself too. A directory that exists already is fine. Returns a FatFs
-// result (FRESULT): FR_OK, or why one couldn't be made (FR_EXIST if a file is in the way).
-// It doesn't check files_write_allowed(): callers that write for a person check first.
-FRESULT files_make_dirs(const char *path, bool self);
+// with `self` true, `path` itself too, through the file layer as `who`. A directory that exists
+// already is fine, even where `who` may not change it. Returns FS_OK, or why one couldn't be
+// made (FS_EXIST if a file is in the way, FS_ACCES if `who` may not make it). Code still on
+// FatFs words the result through fs_name_to_fresult() (fs/fs_fresult.h).
+// Callers that write for a person still check files_write_allowed() first, so their refusal
+// says what it said; the layer's check applies inside too, with `who`.
+fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self);
 
 // A short description of a FatFs result (FRESULT) or FILES_FULL, e.g. "no such file". For
 // FR_DENIED, which has several causes, files_error_at() tells them apart where it can.

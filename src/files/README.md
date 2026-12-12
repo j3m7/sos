@@ -230,9 +230,20 @@ its own working directory (`shell_t.cwd`).
   (`NULL`), so they're refused there. The log writer, `man install` and `timectl zone install`
   write `/sys` through FatFs directly, from any shell, since their sources are fixed
   (docs/design/fs-layout.md §3.1). The card paths are in `core/cardpaths.h`.
-- **`files_make_dirs(path, self)`** makes each missing directory on the way to `path` (and
-  `path` itself when `self`), as the installs and `tls roots add` need on a card that lacks
-  `/sys` or `/var`.
+- **`files_cred(sh)`:** the same rule for the file layer (`src/fs`), which checks it inside every
+  change: `FS_CONSOLE` for an admin shell, `FS_USER` for any other and for no shell. While
+  callers move onto the layer (#1196) they keep their own `files_write_allowed()` check first,
+  so their refusals say what they said.
+- **`files_make_dirs(who, path, self)`** makes each missing directory on the way to `path` (and
+  `path` itself when `self`) through the layer as `who`, as the installs and `tls roots add`
+  need on a card that lacks `/sys` or `/var`. A directory already there passes, even one `who`
+  may not change (`/var` for a user); one `who` may not make is `FS_ACCES`. `man install` and
+  `timectl zone install` pass `FS_SYSTEM` (fixed sources), `tls roots add`, `sd test` and
+  `psram` (console-only commands) their shell's cred, and `mail add`'s account store
+  `FS_CONSOLE`. Callers still on FatFs word the result through `fs_name_to_fresult()`
+  (`fs/fs_fresult.h`, until #1198).
+- **`files_install_part()`** and **`samepath`** look names up and rename them through the layer
+  (`files_install_part()` with `files_cred(sh)`); `samepath_stat_t` holds an `fs_stat_t`.
 
 ## `tail.c`: `tail [<n>] <file>` and `tail -f` (host tested on real FatFs)
 

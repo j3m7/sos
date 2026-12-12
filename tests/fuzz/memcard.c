@@ -18,6 +18,7 @@
 #include "files/sdcard.h"
 #include "shell/shell.h"
 
+#include "../fs_stub_backend.h"
 #include "fat_model.h"
 #include "memcard.h"
 
@@ -122,6 +123,7 @@ static void fill_info(const entry_t *e, FILINFO *fno) {
 
 void memcard_reset(void) {
     memset(card, 0, sizeof(card));
+    fs_init(&fs_stub_backend);          // the helpers on the layer reach this card
     memset(dirs, 0, sizeof(dirs));
     static const struct { const char *path; const char *data; } start[] = {
         {"/sys", NULL}, {"/sys/log", NULL}, {"/sys/log/syslog", "boot\n"},

@@ -7,19 +7,19 @@
 
 #include <string.h>
 
-#include "ff.h"
+#include "fs/fs.h"
 
 #define SAMEPATH_MAX 256                // as the file commands' paths (FatFs long names: 255)
 
-// samepath_stored(), and what it found of the entry (st, if not NULL): its FILINFO when every
-// component exists. The root is found, a directory (f_stat() can't stat it).
+// samepath_stored(), and what it found of the entry (st, if not NULL): its fs_stat_t when every
+// component exists. The root is found, a directory, without a lookup.
 static bool stored_stat(const char *path, char *out, size_t cap, samepath_stat_t *st) {
     size_t in = 0, len = 0;
     bool found = true;                  // every component so far exists
     if (st) {
         memset(st, 0, sizeof(*st));
         st->found = true;
-        st->fi.fattrib = AM_DIR;
+        st->st.kind = FS_KIND_DIR;
     }
     if (cap < 2 || path[0] != '/')
         return false;
@@ -38,16 +38,19 @@ static bool stored_stat(const char *path, char *out, size_t cap, samepath_stat_t
         memcpy(out + len, path + in, n);
         out[len + n] = '\0';
         in += n;
-        // The FILINFO goes straight into st: the last component's stays there when every one
-        // was found.
-        FILINFO scratch;
-        FILINFO *fi = st ? &st->fi : &scratch;
-        if (found && f_stat(out, fi) == FR_OK) {
+        // The fs_stat_t goes straight into st: the last component's stays there when every one
+        // was found. A directory named by itself ("." or "..") is answered unnamed: f_stat()
+        // refused it, and it stays as given, not found, as then. The lookups are FS_USER's: the
+        // layer checks no reads yet, and the caller renames with its own cred afterwards; the
+        // user model gives samepath the caller's.
+        fs_stat_t scratch;
+        fs_stat_t *entry = st ? &st->st : &scratch;
+        if (found && fs_stat(&FS_USER, out, entry) == FS_OK && entry->name[0]) {
             // The entry's identity: its one name as stored (exFAT keeps no 8.3 name).
-            size_t m = strlen(fi->fname);
+            size_t m = strlen(entry->name);
             if (len + m >= cap)
                 return false;
-            memcpy(out + len, fi->fname, m + 1);
+            memcpy(out + len, entry->name, m + 1);
             n = m;
         } else {
             found = false;
@@ -95,11 +98,10 @@ samepath_t samepath_move_stat(const char *src, const char *dst, samepath_stat_t 
     }
     if (!strcmp(s, "/"))
         return SAMEPATH_INSIDE;         // everything is below the root
-    // The walk above stat'ed every component of s: the last one's FILINFO is the entry's, by
+    // The walk above stat'ed every component of s: the last one's fs_stat_t is the entry's, by
     // the same names the card stores (no second lookup).
     if (!sst->found)
-        return SAMEPATH_APART;          // no source: f_rename() says so
-    const FILINFO *fi = &sst->fi;
+        return SAMEPATH_APART;          // no source: the rename says so
     if (!strcmp(s, d)) {
         // One entry. The same last name as typed for both: nothing to rename.
         const char *ns = last_name(src), *nd = last_name(dst);
@@ -108,7 +110,7 @@ samepath_t samepath_move_stat(const char *src, const char *dst, samepath_stat_t 
     }
     size_t n = strlen(s);
     // Below a file isn't a place: f_rename() says so (FR_NO_PATH), not "into itself".
-    if ((fi->fattrib & AM_DIR) && !strncmp(s, d, n) && d[n] == '/')
+    if (sst->st.kind == FS_KIND_DIR && !strncmp(s, d, n) && d[n] == '/')
         return SAMEPATH_INSIDE;
     return SAMEPATH_APART;
 }
