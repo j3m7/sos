@@ -922,14 +922,15 @@ are Release builds with `-DSOS_TEST_COMMANDS=ON` (for `mem stack reset`), and th
 | SFTP `ls -l` of the same directory | 3,520 | 3,720 |
 | `tar xzf` of the man pages (77 files) | 3,236 | 3,168 |
 
-These steps stay under decision 24's 4 KB. The mail sync doesn't: `tools/board/mail-test.py
---sync` (the account added, `mail check`'s IMAP and SMTP logins, a sync, list and read, the
-account removed), one `mem stack reset` before it, peaks at 4,776 bytes on both boards, the
-same on the image before any caller moved onto the layer (19b02205) and after the helpers did
-(#1203). The layer isn't on that path, so it is the mail step's baseline, not a case for
-decision 24's static `FILINFO`, which wouldn't move it: for mail, decision 24's test is that
-the peak doesn't rise above 4,776. (The cards trust the test server through
-`tls roots add imap.gmail.com:993`, GlobalSign Root CA, since 2026-12-12.)
+These steps stay under decision 24's 4 KB. The mail step doesn't. The cards trust the test
+server since 2026-12-12 (`tls roots add imap.gmail.com:993`). The step is the whole
+`tools/board/mail-test.py --sync` run: the account added, `mail check`'s IMAP and SMTP logins, a
+sync, then list, read, reply, send and the account removed. Its peak, with one `mem stack reset`
+before it, is 4,776 bytes on dev-1 and dev-3 on main after #1203. It is also 4,776 on dev-3, in
+two runs, on the image before any caller used the layer (19b02205). Without the sync (no
+`--sync`: add, check, remove) dev-3 gives 4,800 and 5,464. So the peak is set before the sync,
+most likely by the TLS logins (#918's "mail check" scenario), and the layer doesn't change it.
+Whether decision 24's 4 KB applies to this step is §13's open question.
 
 **`tools/board/stack-measure.py`** (#918's scenarios, with SFTP uploads and pings running
 throughout), the highest of three runs:
@@ -944,14 +945,14 @@ throughout), the highest of three runs:
 | scripts nested 4 deep | 3,612 | 3,676 |
 | `cron run` | 3,624 | 3,632 |
 
-Under network load the same scenario varies by up to about 900 bytes from run to run, because
-the interrupt work lands at different depths: `tar` on dev-1 gave 4,364, 5,128 and 5,240 on
-main at aacd2faf (the layer built in, nothing calling it), and `cron run` on dev-1 gave 2,828 to
-3,624 here. So a pull request compares the highest of three runs, not one. `tar` is over #918's
-5 KB line here too (5,152 on dev-1), as it was on aacd2faf: it was already there, and the layer
-isn't on its path yet. Decision 24's 4 KB applies to §10's workload above, not to these
-scenarios (dev-3's idle baseline alone reaches 4,232). The mail and `tls roots add` scenarios
-need an account and a host, as above.
+Under network load the same scenario varies by up to about 900 bytes from run to run, because the
+interrupt work lands at different depths: `tar` on dev-1 gave 4,364, 5,128 and 5,240 on main at
+aacd2faf (the layer built in, nothing calling it), and `cron run` on dev-1 gave 2,828 to 3,624 here.
+So a pull request compares the highest of three runs, not one. `tar` is over #918's 5 KB line here
+too (5,152 on dev-1), as it was on aacd2faf: it was already there, and the layer isn't on its path
+yet. Decision 24's 4 KB applies to §10's workload above, not to these scenarios (dev-3's idle
+baseline alone reaches 4,232). The mail scenarios need an account kept on the board (`--mail`), and
+`tls roots add` a host (`--cert-host`); neither ran here.
 
 **Static depth** (`tools/stack-depth.py`, Release, #1202): `fs_stat()` about 1,360 bytes below
 the call against `f_stat()`'s 996; `fs_readdir()` about 1,185 against `f_readdir()`'s 852;
@@ -1076,7 +1077,13 @@ flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-None open: the last one, the format parameters, is decision §12, 12.
+- **Decision 24 and the mail step** (2026-12-12). §10's workload includes a mail sync, and §12, 24
+  says the peak must stay under 4 KB, else the FatFs backend keeps a static `FILINFO`. The mail
+  step peaks at 4,776 to 5,464 bytes (§9.3), the same before the layer's first callers as after,
+  so the static `FILINFO` wouldn't bring it under. Either the mail step's test is "no rise above its
+  baseline" while the other steps keep 4 KB, or the mail path's depth (the TLS logins, most
+  likely) is work of its own before phase 2 goes on. Until you decide, pull requests report the
+  mail step against the baseline and carry on.
 
 ## 14. Risks
 
