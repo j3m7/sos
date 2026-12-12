@@ -14,7 +14,6 @@
 #include "core/settings.h"
 #if SOS_HAVE_FILES                  // the zones are read from the card's bundle; with no card,
                                     // only a zone saved before and `timectl zone utc`
-#include "ff.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/repo_url.h"
@@ -51,33 +50,42 @@
 #define TZZONE_STEP_US  20000                       // most of a main-loop pass a job takes
 #define TZZONE_LIST_LINE (TZBUNDLE_LINE_MAX + 8)    // a listing line: "  name  rule\r\n"
 
+// A line of the file handle ctx (an fs_file_t), as f_gets() gave it (fs_gets(): the same pieces
+// of a long line): false when nothing was read, at the end or after an error, which f_gets()
+// didn't tell apart either.
 static bool read_fil(void *ctx, char *buf, size_t cap) {
-    return f_gets(buf, (int)cap, ctx) != NULL;
+    size_t len;
+    (void)fs_gets(ctx, buf, cap, &len);
+    return len != 0;
 }
 
 // A file bigger than any bundle install takes isn't one: it is never read, so a few MB put on the
 // card can't hold core 0 past the watchdog in one synchronous pass (#896). Every read bounded by
 // it reads at most TZZONE_SIZE_MAX bytes, a line with no newline included.
-static bool too_big(FIL *f) {
-    return f_size(f) > TZZONE_SIZE_MAX;
+static bool too_big(const fs_file_t *f) {
+    return fs_size(f) > TZZONE_SIZE_MAX;
 }
 
-// Look name up in the bundle at path (the card mounted). FR_OK unless the file can't be opened;
+// The card's bundle is read as FS_SYSTEM wherever it is read (the zone shown or set, the listing,
+// Tab): its path is the firmware's own, TZZONE_BUNDLE, never one a person names, so the read is
+// SOS's, whichever shell asked for it (as the install writes it as FS_SYSTEM, the fixed source).
+
+// Look name up in the bundle at path (the card mounted). FS_OK unless the file can't be opened;
 // one too big for a bundle is TZBUNDLE_NOT_A_BUNDLE.
-static FRESULT look_up(const char *path, const char *name, tzbundle_result_t *res,
-                       tzbundle_find_t *out) {
-    FIL f;
-    FRESULT fr = f_open(&f, path, FA_READ);
-    if (fr != FR_OK)
-        return fr;
+static fs_err_t look_up(const char *path, const char *name, tzbundle_result_t *res,
+                        tzbundle_find_t *out) {
+    fs_file_t f;
+    fs_err_t err = fs_open(&f, &FS_SYSTEM, path, FS_O_READ);
+    if (err != FS_OK)
+        return err;
     if (too_big(&f)) {
         memset(out, 0, sizeof(*out));       // nothing read: no zones, no lines
         *res = TZBUNDLE_NOT_A_BUNDLE;
     } else {
         *res = tzbundle_find(read_fil, &f, name, out);
     }
-    f_close(&f);
-    return FR_OK;
+    fs_close(&f);
+    return FS_OK;
 }
 
 #endif
@@ -135,7 +143,7 @@ static void show(shell_t *sh) {
         shell_printf(sh, "bundle: no card to read it from\n");
         return;
     }
-    if (look_up(TZZONE_BUNDLE, c->tz_name[0] ? c->tz_name : "UTC", &res, &f) != FR_OK) {
+    if (look_up(TZZONE_BUNDLE, c->tz_name[0] ? c->tz_name : "UTC", &res, &f) != FS_OK) {
         shell_printf(sh, "bundle: none on the card ('timectl zone install' downloads it)\n");
         return;
     }
@@ -165,7 +173,7 @@ static void set(shell_t *sh, const char *name) {
     }
     tzbundle_find_t f;
     tzbundle_result_t res = TZBUNDLE_NOT_A_BUNDLE;
-    if (look_up(TZZONE_BUNDLE, name, &res, &f) != FR_OK) {
+    if (look_up(TZZONE_BUNDLE, name, &res, &f) != FS_OK) {
         shell_eprintf(sh, "not changed: no zone bundle on the card ('timectl zone install' downloads "
                           "it; or tools/tz-install.sh <host>, then 'timectl zone install --from "
                           CARD_INBOX "/zones.bundle' on the console)\n");
@@ -218,7 +226,7 @@ static void clear(shell_t *sh) {
 // --- the listing --------------------------------------------------------------------------------
 
 typedef struct {
-    FIL f;
+    fs_file_t f;
     tzbundle_lines_t lines;
     char prefix[TZBUNDLE_NAME_MAX + 1];
     char line[TZBUNDLE_READ_MAX];
@@ -227,7 +235,7 @@ typedef struct {
 } list_job_t;
 
 static bool list_end(list_job_t *j) {
-    f_close(&j->f);
+    fs_close(&j->f);
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
     return false;
@@ -263,7 +271,7 @@ static void list(shell_t *sh, const char *prefix) {
     }
     if (!sdcard_mount(sh))
         return;
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds a FIL, in its fs_file_t (psram.md §3.2)
     list_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "timectl zone: out of memory\n");
@@ -271,18 +279,18 @@ static void list(shell_t *sh, const char *prefix) {
         return;
     }
     strcpy(j->prefix, prefix);
-    FRESULT fr = f_open(&j->f, TZZONE_BUNDLE, FA_READ);
+    fs_err_t err = fs_open(&j->f, &FS_SYSTEM, TZZONE_BUNDLE, FS_O_READ);
     char version[TZBUNDLE_VERSION_MAX + 1];
     bool too_long = false;
     j->lines = (tzbundle_lines_t){.read = read_fil, .ctx = &j->f};
-    if (fr != FR_OK) {
+    if (err != FS_OK) {
         shell_eprintf(sh, "no zone bundle on the card ('timectl zone install' downloads it)\n");
         shell_job_failed(sh);
     } else if (too_big(&j->f) || !tzbundle_next_line(&j->lines, j->line, &too_long) || too_long ||
                !tzbundle_version(j->line, version)) {
         shell_eprintf(sh, TZZONE_BUNDLE " isn't a zone bundle ('timectl zone install' replaces it)\n");
         shell_job_failed(sh);
-        f_close(&j->f);
+        fs_close(&j->f);
     } else {
         shell_printf(sh, "zones in tzdata %s ('timectl zone <name>' sets one):\n", version);
         j->hold = files_hold();
@@ -300,13 +308,14 @@ static void list(shell_t *sh, const char *prefix) {
 // it, whatever its size up to TZZONE_SIZE_MAX:
 //   SCAN    the staged copy read line by line (TZZONE_SCAN_LINES between looks at the clock),
 //           counting zones and other lines, and noting the saved zone's line;
-//           It must end at the file's end with no read error (f_gets() can't tell an early stop
-//           from the end): then every byte of the staged copy has been checked;
+//           It must end at the file's end with no read error (a line read can't tell an early
+//           stop from the end: read_staged() keeps the error): then every byte of the staged
+//           copy has been checked;
 //   COMMIT  stage_commit(), an atomic rename of that very file: the whole-file read above is
 //           what stands in for reading the bundle back, so nothing reads it a second time;
 //   REPORT  the version and zone count, and the saved zone's rule in the new bundle.
 // Each phase ends its pass: the last of the scan, the commit (a dozen FatFs operations) and the
-// report each have one. A single line longer than the read buffer is read to its end by f_gets()
+// report each have one. A single line longer than the read buffer is read to its end by fs_gets()
 // in one pass (at most TZZONE_SIZE_MAX bytes: far under the watchdog), as before.
 // A failure, or Ctrl-C before COMMIT, removes the staged copy: the card's bundle is as it was,
 // as it is after a power cut at any point. From COMMIT on the new bundle is in place.
@@ -319,11 +328,12 @@ typedef enum { PLACE_MORE, PLACE_DONE, PLACE_FAILED } place_result_t;
 
 typedef struct {
     stage_t *st;                            // the job's stage, closed: complete, not committed
-    FIL f;                                  // the staged copy, open while scanning
+    fs_file_t f;                            // the staged copy, open while scanning
+    fs_err_t read_err;                      // the first error reading it (FatFs's f_error())
     bool f_open;
     bool active;                            // begun, and not yet done, failed or cancelled
     place_phase_t phase;
-    FSIZE_t size;                           // the staged copy's
+    uint64_t size;                          // the staged copy's
     tzbundle_scan_t scan;
     tzbundle_find_t found;
     char saved[CONFIG_TZ_NAME_MAX + 1];     // the saved zone when the install began ("": none)
@@ -332,11 +342,22 @@ typedef struct {
 // Leave the place: the staged copy closed, and removed unless committed. Once only.
 static void place_stop(place_t *p, bool committed) {
     if (p->f_open)
-        f_close(&p->f);
+        fs_close(&p->f);
     p->f_open = false;
     if (p->active && !committed)
         stage_abort(p->st);
     p->active = false;
+}
+
+// The scan's reader: a line of the staged copy (ctx: the place) as read_fil() gives it, with the
+// first read error kept for the check that the scan read the whole file.
+static bool read_staged(void *ctx, char *buf, size_t cap) {
+    place_t *p = ctx;
+    size_t len;
+    fs_err_t err = fs_gets(&p->f, buf, cap, &len);
+    if (p->read_err == FS_OK)
+        p->read_err = err;
+    return len != 0;
 }
 
 static place_result_t place_failed(shell_t *sh, place_t *p) {
@@ -355,15 +376,16 @@ static bool place_begin(shell_t *sh, place_t *p, stage_t *st, const char *saved)
     char staged[STAGE_PATH_MAX];
     FRESULT fr = stage_close(st);
     stage_new_path(st, staged, sizeof(staged));
-    if (fr == FR_OK && (fr = f_open(&p->f, staged, FA_READ)) == FR_OK)
+    // The staged copy is read as the stage wrote it: as its cred (FS_SYSTEM, the fixed source).
+    if (fr == FR_OK && (fr = fs_to_fresult(fs_open(&p->f, &st->who, staged, FS_O_READ))) == FR_OK)
         p->f_open = true;
     if (fr != FR_OK) {
         shell_eprintf(sh, "timectl zone install: %s: %s\n", staged, files_error(fr));
         place_failed(sh, p);
         return false;
     }
-    p->size = f_size(&p->f);
-    if (too_big(&p->f) || !tzbundle_scan_begin(&p->scan, read_fil, &p->f, p->saved, &p->found)) {
+    p->size = fs_size(&p->f);
+    if (too_big(&p->f) || !tzbundle_scan_begin(&p->scan, read_staged, p, p->saved, &p->found)) {
         shell_eprintf(sh, "timectl zone install: what came isn't a zone bundle (0 zones, 0 other "
                           "lines); the card's is unchanged\n");
         place_failed(sh, p);
@@ -399,8 +421,8 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
                 return PLACE_MORE;
             continue;
         }
-        bool whole = !f_error(&p->f) && f_tell(&p->f) == p->size;
-        f_close(&p->f);
+        bool whole = p->read_err == FS_OK && fs_tell(&p->f) == p->size;
+        fs_close(&p->f);
         p->f_open = false;
         if (!whole) {                       // a read error ended the scan, not the file's end
             shell_eprintf(sh, "timectl zone install: reading the staged bundle: %s; the card's is "
@@ -517,13 +539,13 @@ static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_
 typedef enum { FROM_COPY, FROM_BEGIN, FROM_PLACE } from_phase_t;
 
 typedef struct {
-    FIL in;                                 // the file given
+    fs_file_t in;                           // the file given
     bool in_open;
     stage_t out;                            // the bundle, staged in /sys/tmp
     char buf[1024];
-    UINT got;                               // read into buf, not yet written
+    size_t got;                             // read into buf, not yet written
     bool gzipped;
-    FSIZE_t size;                           // the file given's
+    uint64_t size;                          // the file given's
     char src[256];
     char saved[CONFIG_TZ_NAME_MAX + 1];     // the saved zone when the install began
     from_phase_t phase;
@@ -533,7 +555,7 @@ typedef struct {
 
 static bool from_end(from_job_t *c) {
     if (c->in_open)
-        f_close(&c->in);
+        fs_close(&c->in);
     if (c->phase == FROM_PLACE)
         place_cancel(&c->place);            // nothing if it is done
     else
@@ -550,9 +572,9 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
     *complete = false;
     if (c->gzipped) {
         // The whole file in memory, then inflated as a download is.
-        // DMA target: f_read's buffer (psram.md §3.2)
+        // DMA target: fs_read's buffer, FatFs's f_read's (psram.md §3.2)
         uint8_t *gz = heap_alloc_or_reclaim_in(HEAP_FILES, HEAP_INTERNAL, (size_t)c->size);
-        UINT more = 0;
+        size_t more = 0;
         bool ok = false;
         if (!gz) {
             shell_eprintf(sh, "timectl zone install: out of memory\n");
@@ -560,7 +582,7 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
         } else {
             memcpy(gz, c->buf, c->got);
             if (c->got < c->size)
-                fr = f_read(&c->in, gz + c->got, (UINT)c->size - c->got, &more);
+                fr = fs_to_fresult(fs_read(&c->in, gz + c->got, (size_t)c->size - c->got, &more));
             if (fr != FR_OK) {
                 shell_eprintf(sh, "timectl zone install: %s: %s\n", c->src, files_error(fr));
                 shell_job_failed(sh);
@@ -579,7 +601,7 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
         if (fr == FR_OK && wrote != c->got)
             fr = FILES_FULL;                // card full
         if (fr == FR_OK)
-            fr = f_read(&c->in, c->buf, sizeof(c->buf), &c->got);
+            fr = fs_to_fresult(fs_read(&c->in, c->buf, sizeof(c->buf), &c->got));
         if (fr != FR_OK) {
             shell_eprintf(sh, "timectl zone install: copying %s: %s\n", c->src, files_error(fr));
             shell_job_failed(sh);
@@ -602,7 +624,7 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
             return from_end(c);
         if (!complete)
             return true;
-        f_close(&c->in);
+        fs_close(&c->in);
         c->in_open = false;
         c->phase = FROM_BEGIN;
         return true;                        // the check from the next pass
@@ -616,9 +638,30 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
     place_result_t r = place_step(sh, &c->place);
     if (r == PLACE_MORE)
         return true;
-    if (r == PLACE_DONE && strcasecmp(c->src, TZZONE_BUNDLE) != 0 && f_unlink(c->src) == FR_OK)
+    // The file given is the person's (console only: files_cred() is FS_CONSOLE).
+    if (r == PLACE_DONE && strcasecmp(c->src, TZZONE_BUNDLE) != 0 &&
+        fs_remove(files_cred(sh), c->src) == FS_OK)
         shell_eprintf(sh, "removed %s\n", c->src);
     return from_end(c);
+}
+
+// The file given (`--from`), as f_stat() answered for it: FR_OK and its size; FR_NO_FILE for a
+// directory. Two answers kept from FatFs's, so the words stay: a directory named by itself (the
+// root), which the layer answers unnamed, was FR_INVALID_NAME (f_stat() reads no entry for it);
+// and a ':', FatFs's drive prefix, was FR_INVALID_DRIVE, where the layer refuses the name
+// (FS_INVAL). In a frame of its own: the fs_stat_t is 288 bytes (stage.c's kind_at()).
+static __attribute__((noinline)) FRESULT stat_given(const fs_cred_t *who, const char *path,
+                                                    uint64_t *size) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    if (err == FS_INVAL && strchr(path, ':'))
+        return FR_INVALID_DRIVE;
+    if (err != FS_OK)
+        return fs_to_fresult(err);
+    if (st.kind == FS_KIND_DIR)
+        return st.name[0] ? FR_NO_FILE : FR_INVALID_NAME;
+    *size = st.size;
+    return FR_OK;
 }
 
 // `timectl zone install --from <file>` (console only: the only shell that may name the source of a
@@ -627,7 +670,8 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
 // is; told apart by gzip's first two bytes). It is copied (or inflated) into /sys/tmp (staged),
 // checked as a download is, and the file given is removed once the bundle is in place. A --from
 // file isn't checked against the firmware's hash: it is whatever the console's user put there.
-static void install_from(shell_t *sh, const char *arg) {
+// Not inlined: its path buffer would sit in tzzone_command()'s frame, under the bundle lookups.
+static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg) {
     if (!sh->io->admin) {
         shell_eprintf(sh, "timectl zone install --from: console only (it names the source of the "
                           "bundle)\n");
@@ -642,28 +686,28 @@ static void install_from(shell_t *sh, const char *arg) {
     }
     if (!sdcard_mount(sh))
         return;
-    FILINFO fi;
-    FRESULT fr = f_stat(src, &fi);
-    if (fr == FR_OK && (fi.fattrib & AM_DIR))
-        fr = FR_NO_FILE;
-    if (fr == FR_OK && fi.fsize > TZZONE_SIZE_MAX) {
+    // The person's file, read as the console's shell (files_cred(): FS_CONSOLE).
+    const fs_cred_t *who = files_cred(sh);
+    uint64_t size = 0;
+    FRESULT fr = stat_given(who, src, &size);
+    if (fr == FR_OK && size > TZZONE_SIZE_MAX) {
         shell_eprintf(sh, "timectl zone install: %s: over " TZZONE_SIZE_TEXT ": not a zone bundle\n",
                       src);
         shell_job_failed(sh);
         return;
     }
-    // On the heap, not the stack: the FIL, the stage, the buffer and the place are over the
-    // frame limit. A job from here: the copy and the check run in steps (#1033).
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // On the heap, not the stack: the file handles, the stage, the buffer and the place are over
+    // the frame limit. A job from here: the copy and the check run in steps (#1033).
+    // DMA target: embeds FILs, in its fs_file_ts (psram.md §3.2)
     from_job_t *c = fr == FR_OK ? heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*c)) : NULL;
     if (fr == FR_OK && !c) {
         shell_eprintf(sh, "timectl zone install: out of memory\n");
         shell_job_failed(sh);
         return;
     }
-    if (fr == FR_OK && (fr = f_open(&c->in, src, FA_READ)) == FR_OK) {
+    if (fr == FR_OK && (fr = fs_to_fresult(fs_open(&c->in, who, src, FS_O_READ))) == FR_OK) {
         c->in_open = true;
-        fr = f_read(&c->in, c->buf, sizeof(c->buf), &c->got);
+        fr = fs_to_fresult(fs_read(&c->in, c->buf, sizeof(c->buf), &c->got));
     }
     // gzip's first two bytes. A plain bundle never starts with 0x1f: its first line is its
     // version line ("# tzdata ...", time/tzbundle.h).
@@ -673,7 +717,7 @@ static void install_from(shell_t *sh, const char *arg) {
     if (fr != FR_OK) {
         shell_eprintf(sh, "timectl zone install: %s: %s\n", src, files_error(fr));
         shell_job_failed(sh);
-    } else if (gzipped && fi.fsize > TZZONE_GZ_MAX) {
+    } else if (gzipped && size > TZZONE_GZ_MAX) {
         shell_eprintf(sh, "timectl zone install: %s: over %u KB gzipped: not a zone bundle\n", src,
                       TZZONE_GZ_MAX / 1024);
         shell_job_failed(sh);
@@ -686,7 +730,7 @@ static void install_from(shell_t *sh, const char *arg) {
     if (!staged) {
         if (c) {
             if (c->in_open)
-                f_close(&c->in);
+                fs_close(&c->in);
             heap_release(HEAP_FILES, c);
         }
         return;
@@ -694,7 +738,7 @@ static void install_from(shell_t *sh, const char *arg) {
     strcpy(c->src, src);
     snprintf(c->saved, sizeof(c->saved), "%s", settings()->tz_name);
     c->gzipped = gzipped;
-    c->size = fi.fsize;
+    c->size = size;
     c->hold = files_hold();
     shell_run_job(sh, from_step, c);
 }
@@ -770,7 +814,7 @@ static bool install_done(shell_t *sh, install_job_t *j) {
 
 // The inflate is done (the step before): take the place and begin the check.
 static bool install_place(shell_t *sh, install_job_t *j) {
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds a FIL, in its stage's fs_file_t (psram.md §3.2)
     j->place = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j->place));
     if (!j->place) {
         shell_eprintf(sh, "timectl zone install: out of memory\n");
@@ -842,7 +886,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
 static void install(shell_t *sh) {
     if (!sdcard_mount(sh))
         return;
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds a FIL, in its fs_file_t (psram.md §3.2)
     install_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     // The download's buffer, held while TLS is open: taken only if it leaves HEAP_RESERVE free
     // (and tls_admit() checks the handshake's own room after it). zlib's decoder comes once the
@@ -907,13 +951,13 @@ void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg) {
         return;
     fn("utc", NULL, arg);
 #if SOS_HAVE_FILES
-    FIL f;
-    if (!sdcard_mounted() || f_open(&f, TZZONE_BUNDLE, FA_READ) != FR_OK)
+    fs_file_t f;
+    if (!sdcard_mounted() || fs_open(&f, &FS_SYSTEM, TZZONE_BUNDLE, FS_O_READ) != FS_OK)
         return;
     tab_t t = {fn, arg};
     if (!too_big(&f))
         tzbundle_names(read_fil, &f, tab_name, &t);
-    f_close(&f);
+    fs_close(&f);
 #endif
 }
 

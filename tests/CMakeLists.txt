@@ -1758,7 +1758,7 @@ if (TARGET wolfcrypt_host)
         ${SOS_ROOT}/src/time/tzrule.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
-        ${SOS_ROOT}/src/files/gz.c ${FS_FAT_SRC})
+        ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/fs/fs_gets.c ${FS_FAT_SRC})
     target_include_directories(test_tz_install BEFORE PRIVATE ${FATFS_DIR}
         ${SDCARD_DIR}/include)
     target_include_directories(test_tz_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
