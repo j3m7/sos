@@ -967,14 +967,14 @@ is most of the difference.
   others do.
 - **The open-file table and the PSRAM bounce** each get unit tests of their own: the first is
   what stands between one user's handle and another's file.
-- **Core 0's stack** (decision §12, 24). Its 8 KB are fixed (the scratch banks), with a
-  measured peak of about 3.2 KB during an SSH login (3.5 to 3.7 KB in §9.3). When the FatFs
-  backend arrives, the deepest paths through `fs_stat()` and `fs_readdir()` are measured before
-  and after with `tools/stack-depth.py`, and on both boards `mem`'s stack peak under a fixed workload: an SSH
-  login, `ls` of a large directory, an SFTP listing, `tar x`, a mail sync. The peak must stay
-  under 4 KB; if it doesn't, the backend keeps one static `FILINFO` (288 bytes) instead of one
-  on the stack. The workload and the figures are in §9.3, so that phase 3 runs the same workload
-  over lwext4, whose own depth is about 1,900 to 2,080 bytes below a call (H3).
+- **Core 0's stack** (decision §12, 24). Its 8 KB are fixed (the scratch banks), with a measured
+  peak of about 3.2 KB during an SSH login (3.5 to 3.7 KB in §9.3). When the FatFs backend
+  arrives, the deepest paths through `fs_stat()` and `fs_readdir()` are measured before and after
+  with `tools/stack-depth.py`, and on both boards `mem`'s stack peak under a fixed workload: an
+  SSH login, `ls` of a large directory, an SFTP listing, `tar x`, a mail sync. The peak must stay
+  under 4 KB; if it doesn't, the backend keeps one static `FILINFO` (288 bytes) instead of one on
+  the stack. The workload and the figures are in §9.3, so that phase 3 runs the same workload over
+  lwext4, whose own depth is about 1,900 to 2,080 bytes below a call (H3).
 - **Each caller's pull request** in phase 2 runs the commands it touches on dev-1 (encrypted
   card) and dev-3 (plain card), with a look at `mem`.
 
