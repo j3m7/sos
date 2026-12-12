@@ -90,8 +90,13 @@ What it lacks or does differently, and who supplies it:
 
 - **Memory.** The heap is 378 KB of SRAM on both boards; the Plus 2 W adds 8 MB of PSRAM. The
   Pico 2 W has no PSRAM, so it sets the budget: every lwext4 buffer is SRAM there. Steady use
-  is estimated at 37 KB with 4 KB blocks (8 cache blocks and the static data) against about
-  5 KB for FatFs today, the directory tables apart. The peak is not known.
+  is estimated at up to 39 KB with 4 KB blocks (8 cache blocks and the static data) against
+  about 5 KB for FatFs today, the directory tables apart (their budget is 32 KB,
+  `MEMLIMIT_DIRTABLE_DEFAULT`). A host run gives the peaks (§9.1): about 52 KB in everyday
+  use, and 80 to 95 KB for two kinds of removal unless they are done in steps.
+- **A card stays with its board** (decision §12, 7): cards are encrypted and the key is in the
+  board's flash, so no card is expected to move between boards. The format and the memory
+  settings may therefore differ per board.
 - **Time.** The watchdog is 8 s (`SOS_WATCHDOG_MS`) and one file-system call can't be split
   across main-loop passes, as with FatFs. Calls whose work grows with something a user controls:
   - `ext4_mkfs()`: with the card's size and the inode count;
@@ -296,6 +301,15 @@ Phase 1 produces the real list. Known now:
 5. **`ext4_mkfs()`'s directory hash seed** from the caller (it is four constants today,
    `ext4_mkfs.c:300-303`): `sd format` supplies random words.
 6. **Whatever fuzzing finds** (§10).
+7. **Removing and truncating in flushed steps** (§9.1). lwext4 cuts a truncation into
+   transactions of `CONFIG_MAX_TRUNCATE_SIZE` (16 MB) but keeps their records in memory until
+   the journal fills, and one transaction on a fragmented file holds every extent block it
+   touches. A smaller step, and a checkpoint after each, in lwext4 or in the layer's own loop
+   (§4.6, rule 5).
+
+Not a patch, a rule for the layer: **`ext4_dir_rm()` removes a whole tree in one transaction**
+(28 KB of small allocations for 550 entries in the host run, and at 1 KB blocks 57 KB of it
+stayed allocated until unmount). `fs_remove()` checks that a directory is empty first.
 
 Each patch is offered upstream where it is general.
 
@@ -326,6 +340,11 @@ encryption layer, the fault hook and the counters.
   SRAM on the Pico 2 W); smaller ones are `HEAP_FAST`. Block-sized allocations are the cache's
   data and the journal's and directory code's temporaries: none holds a key.
 - **Plaintext of an encrypted card in PSRAM** is already accepted (psram.md §10.1).
+- **Per board.** The cache threshold, the hook's budget and the removal step live in RAM
+  only, so each board has its own defaults, as `core/memlimit.h` holds limits today. lwext4
+  takes the threshold as a number at mount (`ext4.c:426`). On a Plus 2 W the cache's blocks
+  are in PSRAM and can be many; on a Pico 2 W a threshold of 4 lowers steady use by two or
+  three blocks and leaves the peaks as they are, and 2 did no better than 4 (§9.1).
 - **The cache threshold** (`CONFIG_BLOCK_DEV_CACHE_SIZE`): 8 to start. The hook refuses beyond a
   budget, so a runaway transaction fails with `FS_NOMEM` and doesn't take the heap; that
   depends on patch 2.
@@ -350,7 +369,7 @@ is, not who made it.
 | Incompatible features | exactly `filetype` and `extent`; the needs-recovery flag may be set |
 | Read-only-compatible features | nothing beyond `sparse_super` and `large_file` |
 | Compatible features | nothing beyond `has_journal` and `dir_index` |
-| Block size | a size `sd format` makes (§5.6) |
+| Block size | the size this board's `sd format` makes (§5.6) |
 | Inode size | 256 |
 | Journal | inside the volume (inode 8), no longer than `sd format` makes; read from the journal's own superblock before recovery starts |
 | Block count | fits the partition |
@@ -398,6 +417,11 @@ is, not who made it.
 | Features | ext4: extents, `dir_index`, `filetype`, `sparse_super`, `large_file` | the same, with the journal | What `ext4_mkfs()` can make |
 | UUID and hash seed | caller's UUID; fixed seed | both random | Patch 5 |
 
+- **Per board** (decision §12, 7): a card stays with its board, so the Pico 2 W may format
+  differently from the Plus 2 W. The candidate for the Pico 2 W, if 4 KB blocks cost too much
+  SRAM there, is 1 KB blocks with a journal of 1,024 blocks (1 MB): §9.1 shows a 4 MB journal
+  at 1 KB blocks holds four times the records in memory. Phase 1 measures speed and the
+  longest call at both sizes before either is chosen (§13, 1 and 2).
 - **The partition table** stays what `f_mkfs()` makes now: one partition over the card, aligned
   to 4 MB. `ext4_mkfs()` writes none, so `sd format` writes it and lwext4 formats inside it.
 - **Encrypted cards:** unchanged above the file system: the header, the key shown once, then the
@@ -500,6 +524,7 @@ Board (dev-3, a test build, the card formatted for it):
   files made and removed in one directory; a 32 MB file written; psram.md §8.1's `tar x`; a large
   file removed. With the buffers in SRAM (the Pico 2 W's case) and in PSRAM. *Stop:* a peak
   over 64 KB of SRAM with 4 KB blocks and 8 cache blocks, unless 1 KB blocks bring it under.
+  §9.1 is this run on the host, done early: E3 repeats it on the board, with removal in steps.
 - **E4. The longest call.** Per operation, the longest single call: removing a 1 GB file,
   allocating on a card filled to 99 %, the first write after a mount. *Stop:* any call over 2 s
   that the layer can't cut into steps.
@@ -510,6 +535,76 @@ Board (dev-3, a test build, the card formatted for it):
   per metadata block missed); with and without `readahead.c`.
 - **E7. Resets on the board.** 50 resets during a write load, each followed by a mount; then the
   plain card to a computer for `e2fsck`. *Stop:* any damage.
+
+### 9.1 A host run of E3, 2026-12-11
+
+Done to put figures on the Pico 2 W's budget before phase 1. lwext4 at `b2d8fe0`, built for
+a 64-bit Linux machine, over a sparse 60.9 GB image file, with a counting
+allocator in the `CONFIG_USE_USER_MALLOC` hooks and §5.6's parameters (one inode per 256 KB,
+a 4 MB journal). Extended attributes off, cache threshold 8.
+
+- **What is exact:** the number of block-sized allocations (cache blocks and block-sized
+  temporaries), which doesn't depend on the CPU.
+- **What is converted:** the small allocations. The journal's records are 48, 48, 56 and 24
+  bytes on a Cortex-M33 against 80, 80, 88 and 40 here (`sizeof`, compiled both ways), and
+  each costs about 8 bytes more in the heap. The board figures below use 0.6 of the host's
+  bytes plus 8 per allocation.
+- **Every image passed `e2fsck -fn`** after its run, the two stopped without unmounting
+  included (after recovery).
+- **Not on a board, and not run:** a nearly full card, directories over 2,000 entries, files
+  open at the same time, speed.
+
+Measured on the host (blocks held at the highest point, and small allocations in host bytes):
+
+| Step | 4 KB blocks | 1 KB blocks |
+|---|---|---|
+| Format | 9 blocks, 2 KB | 10 blocks, 1 KB |
+| Mount, recovery, journal start (clean or after an unclean stop) | 5 to 6 blocks, 1 to 2 KB | 8 blocks, 1 KB |
+| 2,000 small files made in one directory | 11 blocks, 3 KB | 12 blocks, 3 KB |
+| Listing it, opening files in it by name | 8 blocks, 1 KB | 8 blocks, 1 KB |
+| Writing 32 MB (64 KB, 4 KB and 1,000-byte writes), reading it back | 8 blocks, 2 KB | 8 blocks, 2 KB |
+| A tree of 50 directories and 500 files | 10 blocks, 3 KB | 11 blocks, 3 KB |
+| Removing the 2,000 files, one call each | 8 blocks, 2 KB | 8 blocks, 2 KB |
+| 300 rounds of making and removing 100 files, a directory and a 4 MB file | 9 blocks, 3 KB, flat from the first round | 11 blocks, 3 KB, flat |
+| Removing a file written 4 KB at a time in turn with another (one block an extent at 4 KB), 8 MB | 15 blocks, 4 KB | 36 blocks, 11 KB |
+| The same, 32 MB | 21 blocks, 6 KB | 62 blocks, 18 KB |
+| The same, 32 MB, truncate step 1 MB | 9 blocks, 12 KB | 12 blocks, 9 KB |
+| Removing one 256 MB file | 8 blocks, 7 KB | 10 blocks, 8 KB |
+| Removing one 4 GB file | 9 blocks, 59 KB in 715 allocations | 13 blocks, 88 KB |
+| Removing one 30 GB file | 9 blocks, 59 KB in 715 allocations | 13 blocks, 172 KB in 2,097 allocations |
+| Removing one 30 GB file, journal of 1,024 blocks | (the row above) | 14 blocks, 46 KB in 553 allocations |
+| Removing one 30 GB file, journal of 2,048 and of 4,096 blocks | 116 KB in 1,407; 228 KB in 2,783 | |
+| Removing one 30 GB file 16 MB at a time with a flush between | 9 blocks, 2.5 KB | not run |
+
+What it says:
+
+- **Everyday work is flat:** at most 11 or 12 blocks and 3 KB, whatever the file's size, and
+  nothing builds up over time.
+- **Removing a fragmented file** holds the extent blocks of one truncate step. Smaller blocks
+  hold more of them, not fewer, and a file written one 1 KB block at a time would be worse
+  than the 1 KB column here (its extents were four blocks each).
+- **Removing a very large file in one call** keeps journal records in proportion to the
+  journal's length in blocks, about 0.7 allocations a block, reached at about 2.4 GB of file
+  with a 1,024-block journal. Flushing between steps removes it.
+- **The cache threshold moves steady use only, and by less than its number says.** Blocks at
+  rest between steps: 5 to 8 with a threshold of 8, 3 to 6 with 4, and the same 3 to 6 with 2
+  (the journal keeps blocks referenced until they are written back). Every peak above is
+  unchanged.
+
+As estimates for a Pico 2 W, the 5 KB of static data (measured on the Cortex-M33 build)
+included:
+
+| | 4 KB blocks | 1 KB blocks |
+|---|---|---|
+| Steady, threshold 8 (5 to 8 blocks at rest) | 27 to 39 KB | 11 to 14 KB |
+| Steady, threshold 4 (3 to 6 blocks at rest) | 18 to 31 KB | 9 to 12 KB |
+| Everyday peak | about 52 KB | about 20 KB |
+| Removing a fragmented 32 MB file, as lwext4 is | about 95 KB | about 80 KB |
+| Removing a file over 2.4 GB in one call, 4 MB journal | about 80 KB | about 135 KB |
+| The same with removal in flushed steps of 1 MB (expected; the two halves measured apart) | the everyday peak | the everyday peak |
+
+The probe is `probe.c` in `ext4-probe/` beside this note's branch, not in the tree; phase 1's
+H tests replace it.
 
 ## 10. Testing
 
@@ -553,6 +648,9 @@ Later the same day:
    the start** (§4.6), so that adding them changes no caller and no interface.
 6. **Only a volume of the shape `sd format` makes is mounted** (§5.5): a check of the
    superblock's features and sizes, not of who made the volume. Anything else is refused.
+7. **A card stays with its board.** Cards are encrypted with a key in the board's flash, and
+   none is expected to move between boards. So the format `sd format` makes and the memory
+   settings may differ per board (§5.4, §5.6), and the shape check accepts this board's shape.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
@@ -560,8 +658,12 @@ flash stays the sealed record, not littlefs.
 ## 13. Questions for the user
 
 1. **The format parameters** (§5.6): to be set from E1 to E3; the figures come to the user first.
-2. **The SRAM budget on the Pico 2 W.** E3's stop is 64 KB at peak, a guess: what may the file
-   system take there?
+2. **The SRAM budget on the Pico 2 W.** §9.1 has the estimates. With removal in steps
+   (patch 7), 4 KB blocks need up to about 39 KB steady (up to 31 KB with a threshold of 4)
+   and about 52 KB at peak; 1 KB blocks up to about 14 KB and 20 KB. FatFs today is about
+   5 KB and up to 32 KB of directory tables, which go if E5 allows. Recommended: 4 KB blocks
+   and E3's stop kept at 64 KB, with 1 KB blocks for the Pico 2 W alone as the way out if
+   the board's figures or the heap say otherwise. What may the file system take there?
 3. **PSRAM phase 4 (#1165 to #1168).** It splits each job's `FIL` and DMA buffer out of the
    blocks that move to PSRAM. Under this design a file handle has no buffer and the glue sends
    any PSRAM buffer through SRAM (§5.3), so those jobs could move whole. Do the splits wait for
@@ -581,9 +683,13 @@ flash stays the sealed record, not littlefs.
 - **A hostile or damaged card reaching memory.** H2 before any board trusts lwext4 with a card
   it didn't format; §5.5's shape check narrows the code such a card can reach, and stops
   nothing inside the shape it accepts.
-- **Memory on the Pico 2 W.** If 4 KB blocks don't fit, 1 KB blocks cost groups and speed; if
-  neither fits, ext4 is a Plus 2 W feature and the Pico 2 W keeps FatFs, which means two file
-  systems for good. E3 decides early.
+- **Memory on the Pico 2 W.** If 4 KB blocks don't fit, 1 KB blocks cost groups and speed, and
+  only that board has to take them (decision §12, 7). §9.1 puts 1 KB blocks at about 20 KB at
+  peak, so "neither fits" (ext4 on the Plus 2 W only, two file systems for good) looks
+  unlikely; E3 on the board confirms.
+- **Memory that depends on patch 7.** Without removal in steps, one call can hold 80 to
+  135 KB (§9.1). Until the patch is in and measured, the hook's budget is what stops it, with
+  `FS_NOMEM`.
 - **The migration's size.** 650 call sites, mail a third of them. The layer over FatFs changes
   no behaviour, so it can go module by module with the suite as the check; it is also the part
   the user model needs whatever lies under it.
