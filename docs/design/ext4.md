@@ -1,9 +1,11 @@
 # ext4 on the card: design note for lwext4 and the file layer
 
-Status (2026-12-12): phase 1 (#1188) is done and its results are §9.2; the later phases have
-no issue yet. The user made the decisions in §12 on 2026-12-11 and 2026-12-12; no question is
-open. lwext4 was read at commit `b2d8fe0` (2026-11-21); every statement about it below is from
-that reading unless marked measured or estimated.
+Status (2026-12-12): phase 1 (#1188) is done and its results are §9.2. Phase 2 has its issues:
+#1195 (the layer), #1196 (the callers), #1197 (mail), #1198 (FatFs's own code and the lint);
+phases 3 to 5 have none yet. The user made the decisions in §12 on 2026-12-11 and 2026-12-12,
+the last twelve (13 to 24) on the plan for phase 2; no question is open. lwext4 was read at
+commit `b2d8fe0` (2026-11-21); every statement about it below is from that reading unless
+marked measured or estimated.
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -129,20 +131,33 @@ includes the file system's headers once the migration is done.
 ### 4.1 Shape
 
 ```c
-typedef struct { uint16_t uid, gid; uint8_t flags; } fs_cred_t;  // who asks
-extern const fs_cred_t FS_SYSTEM;                                // the firmware itself
+typedef struct {
+    uint16_t uid, gid;                    // who asks
+    uint8_t flags;                        // FS_CRED_CONSOLE, FS_CRED_SYSTEM
+    uint8_t owner;                        // whose handles these are (§4.6, rule 4)
+} fs_cred_t;
+extern const fs_cred_t FS_CONSOLE;        // the file commands in an admin shell (the console)
+extern const fs_cred_t FS_USER;           // SSH shells, SFTP, Lua scripts
+extern const fs_cred_t FS_SYSTEM;         // the firmware writing from fixed sources
 
 fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags);
 fs_err_t fs_read(fs_file_t *f, void *buf, size_t n, size_t *got);
 fs_err_t fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put);
 fs_err_t fs_seek(fs_file_t *f, uint64_t pos);
+uint64_t fs_tell(const fs_file_t *f);
+uint64_t fs_size(const fs_file_t *f);
+fs_err_t fs_file_id(const fs_file_t *f, fs_id_t *id);
 fs_err_t fs_truncate(fs_file_t *f);               // at the position
 fs_err_t fs_sync(fs_file_t *f);
 fs_err_t fs_close(fs_file_t *f);
+fs_err_t fs_close_at(fs_file_t *f, int64_t mtime);  // closed with this modification time
 
 fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st);
 fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path);
 fs_err_t fs_readdir(fs_dir_t *d, fs_stat_t *st);  // st->name[0] == 0 at the end
+uint64_t fs_dir_size(const fs_dir_t *d);          // the directory's own space
+uint64_t fs_dir_tell(const fs_dir_t *d);          // a place to come back to
+fs_err_t fs_dir_seek(fs_dir_t *d, uint64_t pos);  // 0: the start
 fs_err_t fs_closedir(fs_dir_t *d);
 
 fs_err_t fs_mkdir(const fs_cred_t *who, const char *path);
@@ -152,16 +167,47 @@ fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime);
 fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode);
 fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid);
 fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
+fs_card_t fs_card_id(void);                       // the card mounted now (§4.3)
+void fs_close_owner(uint8_t owner);               // everything an owner has open (§4.6)
 ```
 
-- **Handles are the caller's**, as `FIL` and `DIR` are now, but small: no sector buffer, so
-  nothing in a handle is a DMA target.
-- **`fs_stat_t`:** the kind (file or directory), size, mode, uid, gid, the modification time in
-  UTC seconds, an identity (inode number and generation), and the name for `fs_readdir()`.
-- **`who` on every call that names a path.** In this note's phases the layer uses it only for
-  today's rule: a flag says "the console", and `files_write_allowed()`'s test moves inside
-  `fs_open()`, `fs_remove()`, `fs_rename()` and `fs_mkdir()`, so no caller can forget it. The
-  user model then replaces the rule with modes behind the same signatures.
+Open flags: `FS_O_READ`, `FS_O_WRITE`; `FS_O_CREATE` (create if missing), with `FS_O_EXCL`
+(only if new: every `.part`) or `FS_O_TRUNC` (emptied if there); `FS_O_APPEND` (placed at the
+end when opened, not at each write, as FatFs's `FA_OPEN_APPEND` and lwext4's "a"). There is no
+flag for a reader that gives way to the log (§4.3). `fs_gets()`, a line reader over `fs_read()`
+with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a layer call.
+
+- **Handles are the caller's**, as `FIL` and `DIR` are now, and carry no pointer into the
+  layer. The layer's part is about 16 bytes; the rest is the backend's, in storage of a fixed
+  size that `fs.h` declares without including the backend's header (a static assert checks
+  that the backend's state fits). With lwext4 a file handle is about 48 bytes, with no sector
+  buffer, so nothing in it is a DMA target. Over FatFs the `FIL` (608 bytes, its sector buffer
+  included) and the `DIR` (88) are inside the handles until phase 4 deletes the FatFs backend
+  (decision §12, 14): callers' memory stays where it is today.
+- **`fs_stat_t`:** the kind (file, directory, link, other: §4.7), size (a directory's: the
+  space it takes), mode, uid, gid, the modification time in UTC seconds (0: none yet, a file
+  being written on FatFs), an identity (`fs_id_t`), and the name for `fs_readdir()`; 288 bytes.
+  The identity is the inode number and generation over ext4. Over FatFs it is the first data
+  cluster (0 for an empty file), which is what `lua/lua_held.c` and `files/script_fs.c` compare
+  today (decision §12, 23); a caller that looks for a changed file compares the size and time
+  as well, since over ext4 a rewrite in place keeps the inode.
+- **The getters** (`fs_tell()`, `fs_size()`, `fs_file_id()`, `fs_dir_size()`) copy one value
+  out: `f_size()` has 30 uses, and a 288-byte `fs_stat_t` for a size would be stack for a name a
+  file handle doesn't know. On a stale handle they return 0; the next read, write or close says
+  `FS_STALE`.
+- **`fs_close_at()`** gives a file the time it closes with: tar's dates without a second lookup
+  of the name (#681), and the argument rule 3 asks for (§4.6) in place of `fattime_pin()`.
+- **`fs_dir_tell()` and `fs_dir_seek()`** let Lua's listing come back to its place in the next
+  page (#1036) without reading the directory again from its start.
+- **`who` on every call that names a path**, a `const fs_cred_t *`; NULL is a programming
+  error (an assert), never "nobody" or "the system". In this note's phases the layer uses it
+  only for today's rule: `files_write_allowed()`'s test moves inside `fs_open()` (to write),
+  `fs_remove()`, `fs_rename()` (both names), `fs_mkdir()`, `fs_set_times()`, `fs_set_mode()`
+  and `fs_set_owner()` (decision §12, 18), so no caller can forget it. A path that isn't
+  protected, or a cred that says console or system, passes. A shell's cred comes from
+  `files_cred(sh)`: `FS_CONSOLE` for an admin shell, else `FS_USER`. While phase 2 runs,
+  callers keep their own checks before the call, so the order of their messages doesn't
+  change. The user model then replaces the rule with modes behind the same signatures.
 - **No current directory** in the layer; the shell keeps its own, as now.
 
 ### 4.2 Errors
@@ -169,42 +215,101 @@ fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
 An enum of SOS's own, one cause per code, with `fs_strerror()`: `FS_NOENT`, `FS_EXIST`,
 `FS_NOTDIR`, `FS_ISDIR`, `FS_NOTEMPTY`, `FS_ACCES`, `FS_BUSY` (open elsewhere), `FS_NOSPC`,
 `FS_NFILE` (the table is full), `FS_NAMETOOLONG`, `FS_INVAL`, `FS_IO`, `FS_NOMEM`, `FS_NOCARD`,
-`FS_STALE` (the card changed under the handle), `FS_CORRUPT`. This ends #357 §5: `FR_DENIED`
-meaning three things. The FatFs backend maps `FRESULT` as well as it can and asks again where one
-code hides two causes (a `fs_stat()` after a failed remove).
+`FS_STALE` (the card changed under the handle), `FS_CORRUPT`, and two more (decision §12, 16):
+`FS_NOPATH` (a directory on the way is missing: "no such directory", which three messages say
+and three callers act on) and `FS_REVOKED` (a reader of a log file that was rotated: "the log
+file was rotated: open it again"). This ends #357 §5: `FR_DENIED` meaning three things.
+`fs_strerror()` keeps the words `files_error()` has today. The FatFs backend maps `FRESULT` as
+well as it can and asks again where one code hides two causes:
+
+| FRESULT | fs_err_t |
+|---|---|
+| `FR_NO_FILE`, `FR_NO_PATH` | `FS_NOENT`, `FS_NOPATH` |
+| `FR_DENIED` | asked again, as `files_error_at()` does: `FS_ACCES` (read-only), `FS_NOTEMPTY`, `FS_ISDIR`, `FS_NOSPC` |
+| `FR_INVALID_NAME` | `FS_NAMETOOLONG` when a name is over 255 UTF-16 units, else `FS_INVAL` |
+| `FR_EXIST`, `FR_LOCKED`, `FR_TOO_MANY_OPEN_FILES` | `FS_EXIST`, `FS_BUSY`, `FS_NFILE` |
+| `FR_INVALID_OBJECT` | `FS_STALE` |
+| `FR_DISK_ERR`, `FR_INT_ERR`, `FR_NOT_READY`, `FR_NOT_ENOUGH_CORE` | `FS_IO`, `FS_CORRUPT`, `FS_NOCARD`, `FS_NOMEM` |
+| `FR_INVALID_PARAMETER` | `FS_INVAL` |
+| `FILES_FULL` (a short write), `FILES_ROTATED` | `FS_NOSPC` from `fs_write()` with `*put` short, `FS_REVOKED` |
+
+Two messages change, each named in the pull request that moves its caller: an exFAT directory
+that can't take another entry reports `FS_NOSPC` ("the card is full"; in practice it is the
+card), and a name too long says so instead of "invalid name". `FS_NOPATH` over ext4 costs one
+look at the parent, after a failure only.
 
 ### 4.3 The open-file table
 
 One table in the layer, 16 entries to start (what `FF_FS_LOCK` gives today; phase 1 measures what
-is used). Each entry: the file's identity, how many handles read it, whether one writes it.
+is used). Each entry: the file's identity, how many handles read it, whether one writes it. The
+identity here is the layer's own and no caller sees it: over ext4 the inode number and
+generation, over FatFs where the file's entry is (its directory's first cluster and the entry's
+offset), as FatFs's lock keys its slots. The owner of each handle is kept with the handle, not
+in the entry, since readers of one file may have different owners (§4.6, rule 4).
+
+While phase 2 runs, FatFs's own lock stays the referee: callers that haven't moved yet open
+files without the layer, so the table sees only part of what FatFs sees and refuses nothing
+FatFs would allow. Over lwext4 the table is all there is.
 
 - **Opening** for writing a file that is open, or opening a file that is open for writing:
   `FS_BUSY`. That is `FR_LOCKED`'s meaning today, and callers already handle it.
 - **Removing or renaming over an open file:** `FS_BUSY`. lwext4 would free the inode under the
   handle (§2).
-- **Revocable readers.** The log's readers give their slot up when the log needs it
-  (`logreaders.c`, through link-time wraps of FatFs). That becomes a flag on `fs_open()` and a
-  check in `fs_read()`; the wraps go.
+- **Readers give way to the log** (decision §12, 17). Today `logreaders.c` records every
+  read-only open, and the writer's path decides, never the reader's: before an open for writing,
+  a remove, a rename or a truncate of a path in `/sys/log`, whoever makes it, the file's readers
+  stand aside (an append: they read on) or are revoked (anything that frees or rewrites what they
+  read: their next read says `FS_REVOKED`). The layer keeps that rule as it is, keyed on the
+  path, with no flag on `fs_open()`: a flag every reader had to set would bring #493 back the
+  first time one forgot it. Over FatFs the link-time wraps go on doing the work for every
+  reader, moved or not, until phase 4 deletes them with FatFs (§6); over lwext4 the rule is the
+  table's alone.
 - **The card changing** (taken out, formatted, `sd unmount`): every handle goes stale and its
-  next call returns `FS_STALE`. `holds.h`'s generation count does this for some callers today.
+  next call returns `FS_STALE`. The layer keeps the mount count (`sdcard_generation()` today,
+  which every mount moves on, the same card's too), records it in each handle at open, and
+  gives it out as `fs_card_id()`. Paths that a job carries from one main-loop pass to the next
+  have no handle to go stale, so `holds.h` stays as it is: `files_card()` reads `fs_card_id()`,
+  `files_card_changed()` and the holds don't change (decision §12, 19).
 
 ### 4.4 Times
 
 Dates on the card are UTC seconds. The layer stamps a file's modification time when a written
 handle closes, and a directory's when an entry in it changes, from the same clock FatFs's
-`get_fattime()` reads. `fs_set_times()` serves tar and SFTP (`f_utime` today). Access times are
-not kept: each would be a write.
+`get_fattime()` reads. `fs_close_at()` serves tar's files and `fs_set_times()` its directories
+and SFTP (`fattime_pin()` and `f_utime` today). Access times are not kept: each would be a
+write.
+
+- **Directories over FatFs are not stamped** (decision §12, 21). exFAT keeps a directory's date
+  from when it was made, and stamping would add a lookup and a write to every create, remove and
+  rename, and move the dates `ls` shows. Over lwext4 the parent's inode is in the cache and
+  changes in the same transaction, so the stamp costs nothing there. Two consequences for
+  phase 3: `tar x` sets a directory's date as it makes it (`tar.c`), so over ext4 the files
+  written into it afterwards would replace that date, and tar must set directories' dates after
+  its last entry, as GNU tar does; and the differential test ignores directory times while both
+  backends exist.
+- **Over FatFs, dates keep FAT's limits:** two-second steps, and nothing before 1980
+  (`fs_set_times()` refuses such a date with `FS_INVAL`; tar ignores that, as it ignores
+  `f_utime()`'s result today, and the file keeps the time it was extracted).
 
 ### 4.5 Backends
 
 The layer calls one of two backends through a table of functions:
 
 - **FatFs** (phase 2): a thin mapping. Mode, uid and gid read as fixed values (0644 or 0755,
-  uid 0); `fs_set_mode()` and `fs_set_owner()` succeed and do nothing.
+  uid 0); `fs_set_mode()` and `fs_set_owner()` succeed and do nothing, after the same write
+  check as any change (§4.1). Converting a `FILINFO` to an `fs_stat_t` holds one on the
+  backend's stack for the call, about 290 bytes more per `fs_stat()` or `fs_readdir()` in
+  progress (decision §12, 24; §10).
 - **lwext4** (phase 3).
 
 Which one is a build option while both exist. A third, in memory, replaces `tests/stubs/ff.h`
-for the host tests that use the fake today.
+for the host tests that use the fake today. Today each of those tests (eight, and two fuzzers)
+writes its own stand-in for the `f_*` calls, with knobs of its own; the in-memory backend acts
+as exFAT does through FatFs (names match without case, trailing dots and spaces are dropped)
+and has the knobs as test hooks: a call that fails the nth time, counts per call, a size for
+the card, files put in and read back, the card changing. Each test moves to it with its
+module (#1196), keeping its checks. Tests that run on real FatFs today go on doing so, through
+the FatFs backend.
 
 ### 4.6 The second core
 
@@ -233,11 +338,17 @@ costs a rewrite if left for later:
    caller passed.
 3. **What a call needs comes in its arguments.** No value set aside before a call for the
    layer to pick up. `fattime_pin()` is that today (a date pinned in a global for the next
-   FatFs call); `fs_set_times()` takes the time instead. No current directory, no last error.
+   FatFs call); `fs_close_at()` and `fs_set_times()` take the time instead. Over FatFs the
+   backend still pins the date around its own `f_close()`, inside the one call. No current
+   directory, no last error.
 4. **A handle belongs to one job.** `fs_file_t` and `fs_dir_t` are the caller's memory and
    are used by the core that opened them. The layer's own entry for each records the owner,
    and one call closes everything an owner has open: a runtime that is stopped or reset
    doesn't close its own files. The table's 16 entries can then also be limited per owner.
+   The owner comes in the cred (`who->owner`, decision §12, 13): core 0's for everything in
+   phase 2; later one per runtime on core 1, set by the runtime's own code and never by a
+   script, as the uid is. Stopping a runtime is then: stop it, `fs_close_owner()`, free its
+   memory, in that order, so its handles are still there to close.
 5. **Every call is bounded** (§3), since the other core may be waiting for it. A call that
    could run long (removing a large file, a directory with many entries) is cut into steps
    the caller repeats, as `LR_LIST`'s pages are today.
@@ -246,9 +357,10 @@ costs a rewrite if left for later:
    call (the log is a file: that is the layer calling itself); it returns the error, and
    counts what core 0 should report.
 7. **Helpers over the layer keep their state in the caller.** `walk.h` does already: one
-   struct in the job's allocation. `stage.c` doesn't: a name counter and a path buffer are
-   statics. When a helper moves onto the layer in phase 2, such state goes into a struct the
-   caller owns, or the helper goes inside the layer under its lock.
+   struct in the job's allocation. `stage.c` doesn't: a name counter, a path buffer and the
+   layout check's result and path are statics. When a helper moves onto the layer in phase 2,
+   such state goes into a struct the caller owns, or the helper goes inside the layer under
+   its lock.
 8. **A callback runs with no `fs_*` call in progress.** Where a helper calls its caller back
    (`stage.h`'s `stage_say_fn`), its own call into the layer has returned first, so the
    callback may use the layer.
@@ -480,6 +592,7 @@ Phase 4 deletes; each row is confirmed when it is removed.
 | `fsck*.c` (with `fsck_check*.c`, the health check that runs it), `sd check fix` | All (§7) | `sd check` as a report of the mount's state; a health check on it |
 | `dirtable*.c`, `SOS_FEATURE_DIRTABLE`, #1170 | All, if E5 shows indexed directories do the job | |
 | `logreaders.c`'s wraps, `fclose_wrap.c` | The link-time wraps | The readers' rule, in the layer (§4.3) |
+| `fs_file_t` and `fs_dir_t` | The FatFs backend's `FIL` and `DIR` inside them (decision §12, 14) | The layer's part and lwext4's |
 | `stage.c` | The `.dst` record, `.old`, and the sweep's table, once patch 3 passes the cut tests | Write to a temporary name, rename over the target; a sweep that empties the staging directories |
 | `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c`, tar's clash check | Case folding, trailing dots and spaces, `\` as a separator | Refusing control characters; `samepath` by inode identity |
 | `freecount.c` | The bitmap count and its watchdog feeding | The superblock's free count |
@@ -520,15 +633,31 @@ both rewrite the FatFs paths in `tests/CMakeLists.txt` (sd-vendor.md §6).
    in SOS's callers changes. *Done when:*
    §9's results are in this note with a go or no-go, the patch list, and the format parameters.
 2. **The file layer over FatFs** (§4). The layer (with §4.6's entry points and owners), the
-   FatFs backend, the in-memory backend for tests; then callers move, one module a pull
-   request: `tls`, `net`, `cron`, `man`, `time`, `edit`, `lua`, the log, SFTP, the file
-   commands, and mail last in several parts. Behaviour doesn't change, so every existing test
-   must pass at each step. *Done when:* nothing outside `src/fs` includes `ff.h`, and a lint
-   keeps it so.
+   FatFs backend, the in-memory backend for tests (#1195, in three pull requests: the
+   open-file table and its tests; the layer and the in-memory backend; the FatFs backend).
+   Then callers move, one module a pull request (#1196), helpers first (decision §12, 22):
+   `files.h`'s helpers, `samepath` and `walk`, then `stage` (its statics into the caller's
+   struct). Those helpers carry FatFs's types into eleven modules, so no module could leave
+   FatFs before them; where a helper's result flows into code not moved yet, a temporary
+   `fs_to_fresult()` gives back the `FRESULT` FatFs would have, and #1198 deletes it. Then
+   `tls`, `net`, `cron`, `man`, `time`, `edit`, `lua`, the log, SFTP (in two: wolfSSH's FatFs
+   port, then `sftp_fs.c`), the file commands, and mail last in several parts (#1197).
+   Behaviour doesn't change, so every existing test must pass at each step. *Done when:*
+   nothing outside `src/fs` includes `ff.h`, and a lint keeps it so (#1198).
+   - **SFTP** (decision §12, 20). wolfSSH's SFTP server is built with its FatFs port
+     (`WOLFSSH_FATFS`). `src/ssh/sftp_wolf.c` already sends most of its file calls to
+     `sftp_fs.c`, but the directory listing (`f_readdir`), the attributes (`f_stat`) and the
+     types (`FIL`, `DIR`, `FILINFO`, the `FA_*` flags) are still FatFs's, in wolfSSH's own code,
+     and phase 4 deletes the header that port needs. SOS switches to
+     `WOLFSSH_USER_FILESYSTEM`, with every macro mapped onto the layer, in a pull request of
+     its own before `sftp_fs.c` moves.
 3. **lwext4 as a backend** (§5). The rest of the patches, the glue, `sd format`, mount. The
    host tests run on both backends, and a differential test runs the same random operations on
-   each and compares what the layer returns. Board runs on dev-3. *Done when:* a build with
-   the ext4 backend passes the suite and a soak on dev-3.
+   each and compares what the layer returns (directory times apart while the backends differ:
+   §4.4). Board runs on dev-3. Also from phase 2's decisions: `tar x` sets directories' dates
+   after its last entry (§4.4); Lua's held files compare the modification time as well as the
+   identity (§4.1); core 0's stack peak is measured again on phase 2's workload (§10).
+   *Done when:* a build with the ext4 backend passes the suite and a soak on dev-3.
 4. **Switch and delete** (§6, §11). ext4 becomes the only backend; the boards' cards are
    reformatted; the FatFs-only code and its tests go. *Done when:* §6's table is empty.
 5. **Permissions**: the user model's note. The layer starts checking `who` against modes.
@@ -789,6 +918,16 @@ below, on a plain card.
   others do.
 - **The open-file table and the PSRAM bounce** each get unit tests of their own: the first is
   what stands between one user's handle and another's file.
+- **Core 0's stack** (decision §12, 24). Its 8 KB are fixed (the scratch banks), with a
+  measured peak of about 3.2 KB during an SSH login. When the FatFs backend arrives, the
+  deepest paths through `fs_stat()` and `fs_readdir()` are measured before and after with
+  `tools/stack-depth.py`, and on both boards `mem`'s stack peak under a fixed workload: an SSH
+  login, `ls` of a large directory, an SFTP listing, `tar x`, a mail sync. The peak must stay
+  under 4 KB; if it doesn't, the backend keeps one static `FILINFO` (288 bytes) instead of one
+  on the stack. The workload and the figures go in §9, so that phase 3 runs the same workload
+  over lwext4, whose own depth is about 1,900 to 2,080 bytes below a call (H3).
+- **Each caller's pull request** in phase 2 runs the commands it touches on dev-1 (encrypted
+  card) and dev-3 (plain card), with a look at `mem`.
 
 ## 11. Moving cards
 
@@ -846,6 +985,38 @@ After phase 1 (2026-12-12):
     8-block cache in SRAM: its peak of 34 to 43 KB is within decision 8's 64 KB, so it does
     not move to 1 KB blocks. The Plus 2 W keeps a 64-block cache in PSRAM (`stat` 0.55 ms
     against 6.3). Write-back stays off on both.
+
+On the plan for phase 2 (2026-12-12), one at a time, each on the recommendation put to the
+user:
+
+13. **A handle's owner comes in the cred** (§4.1, §4.6 rule 4): `fs_cred_t` has an `owner` byte;
+    no new argument. Phase 2 has one owner, core 0.
+14. **Over FatFs the `FIL` and `DIR` stay inside the handles** until phase 4 deletes the FatFs
+    backend (§4.1, §6), in storage of a fixed size so that `fs.h` never includes `ff.h`.
+    Callers' memory stays where it is; a pool of `FIL`s in the layer (9.7 KB), one heap block
+    per open, or `FF_FS_TINY` would each change memory or speed in phase 2.
+15. **Calls beyond the first list** (§4.1): `fs_tell()`, `fs_size()`, `fs_file_id()`,
+    `fs_dir_size()`, `fs_close_at()`, `fs_dir_tell()` and `fs_dir_seek()`, `fs_close_owner()`,
+    `fs_card_id()`, the `FS_O_EXCL` flag, and the `fs_gets()` helper. Getters that copy one
+    value out, not one `fs_fstat()`.
+16. **Two more error codes** (§4.2): `FS_NOPATH` and `FS_REVOKED`. An exFAT directory that can't
+    take another entry reports `FS_NOSPC`; `FS_NAMETOOLONG` is told apart from `FS_INVAL` from
+    phase 2 on. The two messages that change are named in their pull requests.
+17. **No flag for readers of the log** (§4.3): the layer keeps today's rule, keyed on the
+    writer's path in `/sys/log`. The link-time wraps stay until phase 4.
+18. **The write check also in `fs_set_times()`, `fs_set_mode()` and `fs_set_owner()`** (§4.1),
+    as `files_write_allowed()` covers attribute changes today.
+19. **The layer keeps the mount count** (§4.3): `FS_STALE` for handles, `fs_card_id()` for the
+    rest; `holds.h` keeps its interface, and paths carried across passes keep `files_card()`.
+20. **SFTP leaves wolfSSH's FatFs port** for `WOLFSSH_USER_FILESYSTEM`, in its own pull request
+    before `sftp_fs.c` moves (§8).
+21. **No directory dates over FatFs** (§4.4); the ext4 backend stamps them.
+22. **Shared helpers move first** (§8), with a temporary `fs_to_fresult()` for code not moved
+    yet.
+23. **Over FatFs a file's identity is its first data cluster** (§4.1), as Lua and the script
+    reader compare it today; over ext4, the inode and generation, with the time compared too.
+24. **The FatFs backend's conversion stack is measured, not avoided** (§4.5, §10): under 4 KB
+    of peak, or a static `FILINFO`.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
