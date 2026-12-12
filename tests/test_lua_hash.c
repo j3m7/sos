@@ -4,8 +4,9 @@
 // Unit tests for src/lua/lua_hash.c (sos.hash and sos.hmac on core 0), with wolfCrypt built for
 // the host, against published test vectors: FIPS 180 ("abc", the million a's), RFC 2202
 // (HMAC-SHA1) and RFC 4231 (HMAC-SHA2). sos.hashfile's file step (LUA_HASH_FILE) reads a file
-// from a card in memory standing in for FatFs (tests/stubs/ff.h): in pieces, within its time
-// budget, and the file closed and released however the hash ends.
+// from a card in memory standing in for FatFs (tests/stubs/ff.h), which the file layer reaches
+// through tests/fs_stub_backend.c: in pieces, within its time budget, and the file closed and
+// released however the hash ends.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +17,9 @@
 
 #include "core/heaptag.h"
 #include "files/files.h"
+#include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs_stub_backend.h"
 #include "lua/lua_hash.h"
 #include "test.h"
 
@@ -57,6 +61,53 @@ FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
     memcpy(buf, file_data + fp->pos, *br);
     fp->pos += *br;
     return FR_OK;
+}
+
+FSIZE_t test_f_size(const FIL *fp) {
+    (void)fp;
+    return file_len;
+}
+
+// The rest of the stand-ins the layer's stub backend calls: sos.hashfile never reaches them.
+static FRESULT not_here(void) {
+    CHECK(0);
+    return FR_INT_ERR;
+}
+FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
+    (void)fp, (void)buf, (void)btw, (void)bw;
+    return not_here();
+}
+FRESULT f_sync(FIL *fp) {
+    (void)fp;
+    return not_here();
+}
+FRESULT f_opendir(DIR *dp, const char *path) {
+    (void)dp, (void)path;
+    return not_here();
+}
+FRESULT f_closedir(DIR *dp) {
+    (void)dp;
+    return not_here();
+}
+FRESULT f_readdir(DIR *dp, FILINFO *fno) {
+    (void)dp, (void)fno;
+    return not_here();
+}
+FRESULT f_mkdir(const char *path) {
+    (void)path;
+    return not_here();
+}
+FRESULT f_unlink(const char *path) {
+    (void)path;
+    return not_here();
+}
+FRESULT f_rename(const char *from, const char *to) {
+    (void)from, (void)to;
+    return not_here();
+}
+
+uint32_t sdcard_generation(void) {
+    return 1;
 }
 
 FRESULT f_stat(const char *path, FILINFO *fno) {
@@ -298,6 +349,7 @@ static void files(void) {
 }
 
 TEST_MAIN(
+    fs_init(&fs_stub_backend);
     RUN(hashes);
     RUN(million_as_in_any_pieces);
     RUN(hmacs);

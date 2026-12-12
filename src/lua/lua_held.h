@@ -8,7 +8,7 @@
 // page, made big files slow and listings quadratic. And between two chunks another shell could
 // replace the file, or the card could be swapped, splicing two versions into what the script got.
 //
-// Now one FIL (or DIR) stays open while consecutive requests name the same path and continue
+// Now one file (or DIR) stays open while consecutive requests name the same path and continue
 // where the last one stopped; a jump in the offset seeks (a file) or starts the directory again.
 // The card it was opened on is kept: a request on another card fails (FILES_CARD_CHANGED in
 // lua_host.c). The end of the file or directory closes it, as does any other request, an error,
@@ -20,7 +20,16 @@
 // (files_hold(), #849), so `sd unmount`, `sd format` and `sd check` refuse instead of cutting it:
 // for at most LUA_HELD_IDLE_US after the script's last request.
 //
-// FatFs only (no SDK), so the host tests run it on a FatFs image (tests/test_lua_held.c).
+// A file is read through the file layer (src/fs, docs/design/ext4.md §8 phase 2) as FS_USER: a
+// script's reads are SFTP's, even when it was started on the console (lua_host.c,
+// req_may_write()). A directory is still read through FatFs itself (DIR, f_readdir()): a page
+// goes on from a place that is where an entry's set starts (blk_ofs), and a directory's identity
+// is its first cluster, neither of which the layer gives (fs_dir_tell() is the place after a set;
+// no call gives a directory's identity). Results stay FatFs's FRESULTs, the layer's mapped back
+// (lua_held_fresult()), so the words scripts get don't change.
+//
+// No SDK, so the host tests run it on a FatFs image through the layer's FatFs backend
+// (tests/test_lua_held.c).
 
 #ifndef SOS_LUA_HELD_H
 #define SOS_LUA_HELD_H
@@ -30,6 +39,8 @@
 
 #include "ff.h"
 
+#include "fs/fs.h"
+#include "fs/fs_fresult.h"
 #include "lua/lua_bridge.h"
 
 typedef enum { LUA_HELD_NONE, LUA_HELD_FILE, LUA_HELD_DIR } lua_held_kind_t;
@@ -45,14 +56,15 @@ typedef struct {
     uint32_t card;          // the card it was opened on (files_card())
     uint64_t pos;           // FILE: the next byte; DIR: the place after the last entry handed
                             // out (lua_held_list(): 0 at the start)
-    uint32_t id;            // its first cluster when opened (lua_held_read_id(),
-                            // lua_held_list(); a directory's is 0 for the root)
-    FIL f;
-    DIR d;
+    uint32_t id;            // its first cluster when opened (a file's from fs_file_id(),
+                            // lua_held_read_id(); a directory's from the DIR, lua_held_list(),
+                            // 0 for the root)
+    fs_file_t f;            // FILE: through the layer, as FS_USER
+    DIR d;                  // DIR: FatFs's own (see above)
     FILINFO carry;          // DIR: an entry read that didn't fit in the last page
     bool has_carry;
     uint32_t carry_place;   // DIR: carry's place in the directory
-    uint32_t opens;         // f_open/f_opendir calls since boot (for the tests)
+    uint32_t opens;         // fs_open/f_opendir calls since boot (for the tests)
     uint32_t seek_fallbacks; // reopens whose seek to the place failed and read up to it (tests)
     uint32_t hold;          // the files hold while f or d is open (files/holds.h, #849)
 } lua_held_t;
@@ -64,6 +76,19 @@ typedef struct {
 // The file isn't the one an earlier chunk came from (lua_held_read_id()): replaced, or cut
 // below the place reached. FatFs's FR_INVALID_PARAMETER, which a read never gives otherwise.
 #define LUA_HELD_FILE_CHANGED FR_INVALID_PARAMETER
+
+// A layer result as the FRESULT FatFs gave for the same read (fs/fs_fresult.h), so that
+// files_error() words it as before. One case more than fs_to_fresult(): FatFs takes a ':' in a
+// path for a drive name before anything else (FR_INVALID_DRIVE, which files_error() words as
+// FatFs's own text), where the layer refuses the path (FS_INVAL). FatFs ends the path at a control
+// character, so a ':' counts only before one.
+static inline FRESULT lua_held_fresult(fs_err_t err, const char *path) {
+    if (err == FS_INVAL)
+        for (const unsigned char *p = (const unsigned char *)path; *p >= 0x20; p++)
+            if (*p == ':')
+                return FR_INVALID_DRIVE;
+    return fs_to_fresult(err);
+}
 
 // Close whatever is held (no-op if nothing).
 void lua_held_release(lua_held_t *h);

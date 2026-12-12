@@ -31,10 +31,11 @@
 #include "core/wdog.h"
 #include "files/path.h"
 #if SOS_HAVE_FILES                      // the card's files (serve_file()); autorun.lua
-#include "ff.h"
 #include "files/files.h"
 #include "files/samepath.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs/fs_fresult.h"
 #include "lua/lua_held.h"
 #endif
 #include "lua/lua_bridge.h"
@@ -48,7 +49,6 @@
 #include "lua/lua_script.h"
 #include "net/http.h"
 #include "shell/words.h"
-#include "time/timeconv.h"
 #include "time/timesync.h"
 
 
@@ -138,7 +138,8 @@ static bool req_path(char *out) {
 static bool req_may_write(const char *path) {
     // Scripts get SFTP's rights even when started on the console: the file may have come over
     // SFTP, and the console's extra rights (/sys, /var/conf) are for what the person there
-    // types, not for code they run.
+    // types, not for code they run. So every file layer call a script's request makes is as
+    // FS_USER (docs/design/ext4.md §4.6 rule 9), which the layer checks again.
     if (!script_alive() || !files_write_allowed(NULL, path))
         return req_error("not allowed to change this path");
     return true;
@@ -183,8 +184,7 @@ static files_card_t write_card;
 
 static void serve_write(void) {
     char path[LUA_PATH_MAX];
-    FIL f;
-    UINT n = 0;
+    fs_file_t f;
     if (!req_path(path) || !req_may_write(path))
         return;
     // Not locked against its own script; and a file made in the held directory may grow it past
@@ -200,16 +200,21 @@ static void serve_write(void) {
     } else {
         write_card = files_card();
     }
-    BYTE mode = FA_WRITE | (lua_req.offset == LR_WRITE_FIRST ? FA_CREATE_ALWAYS
-                            : lua_req.offset == LR_WRITE_NEW ? FA_CREATE_NEW : FA_OPEN_APPEND);
-    FRESULT fr = f_open(&f, path, mode);
+    unsigned mode = FS_O_WRITE | FS_O_CREATE |
+                    (lua_req.offset == LR_WRITE_FIRST ? FS_O_TRUNC
+                     : lua_req.offset == LR_WRITE_NEW ? FS_O_EXCL : FS_O_APPEND);
+    // An open that creates: FS_NOSPC is FatFs's FR_DENIED, as files_error() words it.
+    FRESULT fr = fs_name_to_fresult(fs_open(&f, &FS_USER, path, mode));
     if (fr == FR_EXIST) {
         req_error("exists (move or remove it)");
         return;
     }
+    size_t n = 0;
     if (fr == FR_OK) {
-        fr = f_write(&f, lua_req.data, lua_req.len, &n);
-        FRESULT cr = f_close(&f);
+        fs_err_t we = fs_write(&f, lua_req.data, lua_req.len, &n);
+        FRESULT cr = fs_to_fresult(fs_close(&f));
+        // A short write (FS_NOSPC) is said after the close's own result, as before.
+        fr = we == FS_NOSPC ? FR_OK : fs_to_fresult(we);
         if (fr == FR_OK)
             fr = cr;
         if (fr == FR_OK && n != lua_req.len)
@@ -219,7 +224,7 @@ static void serve_write(void) {
         req_error(files_error(fr));
         return;
     }
-    lua_req.result = n;
+    lua_req.result = (int64_t)n;
 }
 
 static void serve_list(void) {
@@ -271,16 +276,27 @@ static void serve_dir_close(void) {
         lua_held_release(&held);
 }
 
-static void serve_change(FRESULT (*op)(const TCHAR *)) {
+// sos.remove and sos.mkdir: fs_remove() or fs_mkdir(), as FS_USER. FS_NOSPC is FatFs's
+// FR_DENIED for these, as files_error() words it.
+static void serve_change(fs_err_t (*op)(const fs_cred_t *, const char *)) {
     char path[LUA_PATH_MAX];
     if (!req_path(path) || !req_may_write(path))
         return;
-    FRESULT fr = op(path);
+    FRESULT fr = fs_name_to_fresult(op(&FS_USER, path));
     if (fr != FR_OK)
         req_error(files_error(fr));
 }
 
-static FRESULT do_mkdir(const TCHAR *p) { return f_mkdir(p); }
+// What is at `path`: its size, time and kind in *st, or why not. Not inlined: the fs_stat_t
+// (288 bytes) is in this frame only, not in serve_rename()'s or serve_stat()'s under their own
+// work, nor in autorun_check()'s under the job's start.
+static __attribute__((noinline)) fs_err_t stat_at(const char *path, lua_stat_t *st) {
+    fs_stat_t fst;
+    fs_err_t err = fs_stat(&FS_USER, path, &fst);
+    if (err == FS_OK)
+        *st = (lua_stat_t){ .size = fst.size, .time = fst.mtime, .dir = fst.kind == FS_KIND_DIR };
+    return err;
+}
 
 // sos.rename: both paths must be ones a script may change. With offset 1, a file at `to` is
 // removed first (not a directory), so the rename replaces it; there's a moment with only `from`.
@@ -310,21 +326,23 @@ static void serve_rename(void) {
         req_error(FILES_CARD_CHANGED);
         return;
     }
-    FILINFO fi;
+    // The root is never in the way: f_stat() refused it, where fs_stat() gives a directory, and
+    // the rename then says why it can't be done, as before.
+    lua_stat_t ts;
     bool removed = false;
-    if ((lua_req.offset & LR_RENAME_REPLACE) && f_stat(to, &fi) == FR_OK) {
-        if (fi.fattrib & AM_DIR) {
+    if ((lua_req.offset & LR_RENAME_REPLACE) && strcmp(to, "/") && stat_at(to, &ts) == FS_OK) {
+        if (ts.dir) {
             req_error("a directory is in the way");
             return;
         }
-        FRESULT fr = f_unlink(to);
+        FRESULT fr = fs_name_to_fresult(fs_remove(&FS_USER, to));
         if (fr != FR_OK) {
             req_error(files_error(fr));
             return;
         }
         removed = true;
     }
-    FRESULT fr = f_rename(from, to);
+    FRESULT fr = fs_name_to_fresult(fs_rename(&FS_USER, from, to, 0));
     if (fr != FR_OK) {
         req_error(files_error(fr));
         if (removed)
@@ -357,28 +375,23 @@ static void serve_stat(void) {
     if (!req_path(path))
         return;
     lua_stat_t st = {0};
-    if (!strcmp(path, "/")) {                   // f_stat can't stat the root
+    if (!strcmp(path, "/")) {                   // the root: a directory, no size or time
         st.dir = true;
     } else {
-        FILINFO fi;
-        FRESULT fr = f_stat(path, &fi);
-        if (fr != FR_OK) {
+        // A directory's size is 0, and a time of 0 is none (a file not closed yet), as
+        // FatFs's FILINFO gave them.
+        fs_err_t err = stat_at(path, &st);
+        if (err != FS_OK) {
+            FRESULT fr = lua_held_fresult(err, path);
             req_error(files_error(fr));
             if (fr == FR_NO_FILE || fr == FR_NO_PATH || fr == FR_INVALID_NAME)
                 lua_req.result = LUA_REQ_NOT_FOUND;
             return;
         }
-        st.size = fi.fsize;
-        st.dir = (fi.fattrib & AM_DIR) != 0;
-        if (fi.fdate)
-            st.time = timeconv_from_tm(80 + (fi.fdate >> 9), ((fi.fdate >> 5) & 15) - 1,
-                                       fi.fdate & 31, fi.ftime >> 11, (fi.ftime >> 5) & 63,
-                                       (fi.ftime & 31) * 2);
     }
     memcpy(lua_req.data, &st, sizeof(st));
     lua_req.len = sizeof(st);
 }
-static FRESULT do_unlink(const TCHAR *p) { return f_unlink(p); }
 
 // sos.hashfile: one request reads and hashes for at most this long (sums.c's STEP_US).
 #define HASH_FILE_STEP_US 20000
@@ -432,11 +445,11 @@ static bool serve_file(bool kept_for_remove) {
         if (lua_req.offset == LR_REMOVE_CLEANUP && files_card_changed(write_card))
             req_error(FILES_CARD_CHANGED);  // the name is another card's now (#446)
         else
-            serve_change(do_unlink);
+            serve_change(fs_remove);
         if (kept_for_remove && !lua_req.error[0])
             removed_held_child();
         break;
-    case LR_MKDIR:  serve_change(do_mkdir); break;
+    case LR_MKDIR:  serve_change(fs_mkdir); break;
     case LR_RENAME: serve_rename(); break;
     case LR_STAT:   serve_stat(); break;
     case LR_SAME:   serve_same(); break;
@@ -1444,8 +1457,8 @@ static void autorun_check(void) {
         return;
     }
     autorun_done = true;
-    FILINFO fi;
-    FRESULT fr = f_stat(AUTORUN_PATH, &fi);
+    lua_stat_t st;
+    FRESULT fr = fs_to_fresult(stat_at(AUTORUN_PATH, &st));
     if (fr != FR_OK) {
         if (fr != FR_NO_FILE && fr != FR_NO_PATH)   // no autorun.lua: nothing to say
             log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH,

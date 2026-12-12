@@ -153,6 +153,12 @@ changed, so a write never continues on a card put back in its place (#446; the h
 service, not a Lua permission, #415). `sos.sd.info` is a health table (`LH_SD`) from
 `sdcard_info()`.
 
+Core 0 answers these requests through the file layer (`src/fs`, docs/design/ext4.md §8, phase
+2) as `FS_USER`, whoever started the script; nothing on core 1 calls it. Results keep FatFs's
+words (`files_error()` of the `FRESULT` each layer code came from, `lua_held_fresult()`). The
+directory a listing holds (`lua_held_list()`) is still FatFs's own `DIR`: its place (where an
+entry's set starts) and its identity (its first cluster) are not layer calls.
+
 `sos.list` and `sos.dir` (#990) are built by **`lua_dir.c`** (pure Lua C API, tested on the host
 over `lua_held.c` on a FatFs image: `tests/test_lua_dir.c`) on a page function `lua_core1.c`
 gives it: one `LR_LIST` each. A page goes on from a *place* in the directory (where the last
@@ -280,7 +286,8 @@ formatted or unmounted under it), then each request reads and hashes 4 KB pieces
 left unfinished keeps its file open until the next begin, the end of the prompt line, or the
 end of the script (`lua_hash_drop()`). Hex and base64 (`lua_codec.c`) are pure C on core 1. Tested on the
 host: `tests/test_lua_hash.c` (FIPS 180, RFC 2202 and RFC 4231 vectors, with the host wolfCrypt;
-the file step over a card in memory: pieces, the time budget, errors, the file released)
+the file step over a card in memory, through the file layer: pieces, the time budget, errors,
+the file released)
 and `tests/test_lua_codec.c`.
 
 ## JSON: `lua_json.c`

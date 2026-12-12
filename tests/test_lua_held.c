@@ -4,7 +4,8 @@
 // Unit tests for src/lua/lua_held.c on a FatFs image: a file read in chunks is opened once and
 // read in order; a directory listed in pages is opened once and every entry comes once; a card
 // change refuses the next chunk; the held file can't be replaced meanwhile (FR_LOCKED); after
-// release nothing is held (#517).
+// release nothing is held (#517). Files are read through the file layer's FatFs backend
+// (src/fs/fs_fat.c), directories through FatFs itself, as in the firmware.
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -15,12 +16,23 @@
 #include "files/dirtable_ff.h"
 #include "files/ffx.h"
 #include "fsck_disk.h"
+#include "fs/fs.h"
+#include "fs/fs_fat.h"
 #include "lua/lua_held.h"
 #include "test.h"
 
 #define CHUNK 4096
 
 static lua_held_t h;
+
+// A mount, as the firmware's: a new card to the file layer, which lua_held.c's file reads go
+// through, so a handle a test leaves open is forgotten (the card's generation stays the same).
+static bool mount(fsck_disk_t *d) {
+    if (!fsck_disk_mount(d))
+        return false;
+    fs_init(&fs_fat_backend);
+    return true;
+}
 
 // sos.read's loop (lua_core1.c read_file): chunks from 0 until one comes back empty.
 static size_t read_all(const char *path, uint32_t card, uint8_t *out, size_t cap, FRESULT *fr) {
@@ -39,7 +51,7 @@ static size_t read_all(const char *path, uint32_t card, uint8_t *out, size_t cap
 
 TEST(a_file_is_opened_once_and_read_whole) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(disk && mount(disk));
     CHECK(fsck_disk_put_file("/big.bin", 100000, 7));   // 25 chunks
     memset(&h, 0, sizeof(h));
     static uint8_t out[100000];
@@ -69,7 +81,7 @@ TEST(a_file_is_opened_once_and_read_whole) {
 
 TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(disk && mount(disk));
     CHECK(fsck_disk_put_file("/m.lua", 20000, 3));
     memset(&h, 0, sizeof(h));
     UINT got;
@@ -93,7 +105,7 @@ TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
 // sos.list's loop (lua_core1.c l_list): pages from the running count until one is empty.
 TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(disk && mount(disk));
     CHECK_EQ(f_mkdir("/d"), FR_OK);
     enum { N = 600 };                                   // long names: several pages
     for (int i = 0; i < N; i++) {
@@ -148,7 +160,7 @@ TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
 // the right place (or says it's gone).
 TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(disk && mount(disk));
     CHECK(fsck_disk_put_file("/w.bin", 20000, 9));
     memset(&h, 0, sizeof(h));
     UINT got;
@@ -213,7 +225,7 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
 // one (no splice); an appended one is read on.
 TEST(identity_refuses_a_replaced_or_cut_file) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(disk && mount(disk));
     CHECK(fsck_disk_put_file("/l.txt", 20000, 3));
     CHECK(fsck_disk_put_file("/other", 20000, 4));
     memset(&h, 0, sizeof(h));
@@ -272,7 +284,7 @@ extern int stub_holders, stub_bad_releases;
 
 TEST(an_open_handle_holds_the_files) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(disk && mount(disk));
     CHECK(fsck_disk_put_file("/a.bin", 3 * CHUNK + 10, 1));
     CHECK(fsck_disk_put_file("/b.bin", 10, 2));
     CHECK(f_mkdir("/d") == FR_OK);
@@ -320,6 +332,44 @@ TEST(an_open_handle_holds_the_files) {
     lua_held_idle(&h, t + 10 * LUA_HELD_IDLE_US);
     CHECK_EQ(stub_holders, 0);
     CHECK_EQ(stub_bad_releases, 0);
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
+// A file is read through the file layer (phase 2, #1196) with FatFs's results as before: the
+// identity is the first cluster FatFs's own FIL has; a missing file, a name FatFs refuses and a
+// ':' (a drive name to FatFs, which the layer refuses as a path) give what f_open() gives. A
+// control character is where the layer differs: FatFs ended the path there and opened what came
+// before it; the layer refuses the path (FR_INVALID_NAME, "invalid name").
+TEST(a_file_read_through_the_layer_answers_as_fatfs) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(disk && mount(disk));
+    CHECK(fsck_disk_put_file("/f.bin", 10000, 5));
+    CHECK_EQ(f_mkdir("/d"), FR_OK);
+    memset(&h, 0, sizeof(h));
+    uint8_t buf[CHUNK];
+    UINT got;
+    uint32_t id;
+    CHECK_EQ(lua_held_read_id(&h, "/f.bin", 0, 1, 0, 0, buf, CHUNK, &got, &id), FR_OK);
+    FIL f;
+    CHECK_EQ(f_open(&f, "/f.bin", FA_READ), FR_OK);
+    CHECK_EQ(id, (uint32_t)f.obj.sclust);
+    CHECK(id >= 2);
+    f_close(&f);
+    lua_held_release(&h);
+    static const char *const paths[] = {"/none", "/d", "/d/none/x", "/no/x", "/a*b", "/a:b",
+                                        "/f.bin:x", "/"};
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        FRESULT want = f_open(&f, paths[i], FA_READ);
+        CHECK(want != FR_OK);
+        CHECK_EQ(lua_held_read(&h, paths[i], 0, 1, 0, buf, CHUNK, &got), want);
+        CHECK(h.kind == LUA_HELD_NONE && !h.open);
+    }
+    CHECK_EQ(lua_held_read(&h, "/a:b", 0, 1, 0, buf, CHUNK, &got), FR_INVALID_DRIVE);
+    CHECK_EQ(f_open(&f, "/f.bin\x01:x", FA_READ), FR_OK);          // FatFs: "/f.bin"
+    f_close(&f);
+    CHECK_EQ(lua_held_read(&h, "/f.bin\x01:x", 0, 1, 0, buf, CHUNK, &got), FR_INVALID_NAME);
+    CHECK(h.kind == LUA_HELD_NONE && !h.open);
     fsck_disk_unmount();
     fsck_disk_free(disk);
 }
@@ -387,7 +437,7 @@ TEST(deleting_each_entry_given_skips_none) {
     static const between_t hows[] = {KEEP, IDLE, RELEASE};
     for (int w = 0; w < 3; w++) {
         fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk && fsck_disk_mount(disk));
+        CHECK(disk && mount(disk));
         make_entries("/d", DN, 5);                      // every 5th a directory
         memset(&h, 0, sizeof(h));
         now_t = 1000000;
@@ -436,7 +486,7 @@ TEST(deleting_entries_not_given_yet_skips_no_other) {
     static const between_t hows[] = {KEEP, RELEASE};
     for (int w = 0; w < 2; w++) {
         fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk && fsck_disk_mount(disk));
+        CHECK(disk && mount(disk));
         make_entries("/d", DN, 0);
         memset(&h, 0, sizeof(h));
         static bool seen[DN], gone[DN];
@@ -480,7 +530,7 @@ TEST(entries_made_between_pages) {
     static const between_t hows[] = {IDLE, RELEASE};
     for (int w = 0; w < 2; w++) {
         fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk && fsck_disk_mount(disk));
+        CHECK(disk && mount(disk));
         make_entries("/d", DN, 0);
         memset(&h, 0, sizeof(h));
         static char names[300][80];
@@ -519,7 +569,7 @@ TEST(a_directory_that_grows_between_pages_goes_on) {
     for (int w = 0; w < 4; w++) {
         bool contiguous = w >= 2;
         fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk && fsck_disk_mount(disk));
+        CHECK(disk && mount(disk));
         int first = contiguous ? 10 : 50;
         CHECK_EQ(f_mkdir("/d"), FR_OK);
         for (int i = 0; i < first; i++) {
@@ -582,7 +632,7 @@ TEST(a_directory_that_grows_between_pages_goes_on) {
 // that gives closes the directory and reads on by its place. Every first entry comes once.
 TEST(a_directory_grown_by_another_writer_reads_on) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(disk && mount(disk));
     CHECK_EQ(f_mkdir("/c"), FR_OK);
     for (int i = 0; i < 10; i++) {
         char p[96];
@@ -658,7 +708,7 @@ static void damage_sector_after(const lua_held_t *held, fsck_disk_t *disk, uint3
 TEST(a_damaged_directory_is_raised_after_at_most_one_reopen) {
     for (int idle = 0; idle < 2; idle++) {
         fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk && fsck_disk_mount(disk));
+        CHECK(disk && mount(disk));
         CHECK_EQ(f_mkdir("/d"), FR_OK);
         for (int i = 0; i < 400; i++) {                 // empty files: the directory stays
             char p[96];                                 // contiguous
@@ -697,7 +747,7 @@ TEST(a_damaged_directory_is_raised_after_at_most_one_reopen) {
 TEST(a_removed_carry_doesnt_come) {
     for (int w = 0; w < 4; w++) {
         fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk && fsck_disk_mount(disk));
+        CHECK(disk && mount(disk));
         CHECK_EQ(f_mkdir("/d"), FR_OK);
         for (int i = 0; i < 40; i++) {
             char p[96];
@@ -751,7 +801,7 @@ TEST(a_removed_carry_doesnt_come) {
 // LUA_HELD_FILE_CHANGED, nothing held.
 TEST(a_replaced_directory_is_refused) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(disk && mount(disk));
     make_entries("/d", 200, 0);
     memset(&h, 0, sizeof(h));
     static char names[300][80];
@@ -782,7 +832,7 @@ TEST(a_replaced_directory_is_refused) {
 // Two listings in turn (nested loops): each keeps its own place, so neither repeats or skips.
 TEST(two_listings_in_turn_keep_their_places) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(disk && mount(disk));
     make_entries("/a", 300, 0);
     make_entries("/b", 300, 0);
     memset(&h, 0, sizeof(h));
@@ -859,7 +909,7 @@ static void readup_first(const char *dir, uint32_t resume, char *out, size_t cap
 TEST(a_reopen_reads_from_the_place_not_the_start) {
     for (int tables = 1; tables >= 0; tables--) {
         fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk && fsck_disk_mount(disk));
+        CHECK(disk && mount(disk));
         enum { N = 3000 };
         make_entries("/d", N, 0);                       // files with data: a fragmented chain
         dirtable_ff_enable(0, tables);
@@ -918,7 +968,7 @@ TEST(a_reopen_reads_from_the_place_not_the_start) {
 // and a rewind makes the DIR usable again), an unaligned offset is refused.
 TEST(the_seek_at_the_end_of_a_directory) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(disk && mount(disk));
     CHECK_EQ(f_mkdir("/c"), FR_OK);
     for (int i = 0; i < 400; i++) {                    // empty files: no clusters between its own
         char p[96];
@@ -956,7 +1006,7 @@ TEST(the_seek_at_the_end_of_a_directory) {
 // directory's size: both end with nothing, the second through the read-up fallback.
 TEST(a_place_at_or_past_the_end) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(disk && mount(disk));
     make_entries("/d", 400, 0);
     memset(&h, 0, sizeof(h));
     static char names[300][80];
@@ -992,7 +1042,7 @@ TEST(a_place_at_or_past_the_end) {
 TEST(a_remade_directory_with_the_same_first_cluster) {
     for (int longer = 1; longer >= 0; longer--) {
         fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk && fsck_disk_mount(disk));
+        CHECK(disk && mount(disk));
         make_entries("/d", 200, 0);
         memset(&h, 0, sizeof(h));
         static char names[300][80];
@@ -1040,7 +1090,7 @@ TEST(a_remade_directory_with_the_same_first_cluster) {
 // the place) doesn't come, as before.
 TEST(a_place_inside_a_newer_longer_set) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(disk && mount(disk));
     CHECK_EQ(f_mkdir("/d"), FR_OK);
     for (int i = 0; i < 1000; i++) {                   // 3 entries each: 96 B a set
         char p[32];
@@ -1095,6 +1145,7 @@ TEST_MAIN(
     RUN(identity_refuses_a_replaced_or_cut_file);
     RUN(a_file_is_opened_once_and_read_whole);
     RUN(a_held_file_cant_be_replaced_and_a_card_change_refuses);
+    RUN(a_file_read_through_the_layer_answers_as_fatfs);
     RUN(a_directory_is_opened_once_and_each_entry_comes_once);
     RUN(an_idle_handle_is_closed_and_reopened_at_its_place);
     RUN(deleting_each_entry_given_skips_none);

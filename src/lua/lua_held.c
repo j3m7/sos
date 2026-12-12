@@ -21,7 +21,7 @@ static void close_open(lua_held_t *h) {
     if (!h->open)
         return;
     if (h->kind == LUA_HELD_FILE)
-        f_close(&h->f);
+        fs_close(&h->f);
     else if (h->kind == LUA_HELD_DIR)
         f_closedir(&h->d);
     h->open = false;
@@ -150,33 +150,40 @@ FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint3
         take(h, LUA_HELD_FILE, path, card);
         h->used_us = now_us;
         h->opens++;
-        fr = f_open(&h->f, path, FA_READ);
-        if (fr != FR_OK) {
+        fs_err_t err = fs_open(&h->f, &FS_USER, path, FS_O_READ);
+        if (err != FS_OK) {
             h->kind = LUA_HELD_NONE;
-            return fr;
+            return lua_held_fresult(err, path);
         }
         opened(h);
-        // The identity: the first cluster. An empty file has none (0), which reads as "no
-        // check" next time; harmless, as a loop over it ends at the end with its first chunk.
-        // A rewrite in place (`>` on the same name) that gets the same first cluster back goes
-        // unnoticed: FatFs's next-free hint makes that unlikely, not impossible.
-        h->id = h->f.obj.sclust;
+        // The identity: over FatFs the first cluster (fs_file_id(), decision 23). An empty file
+        // has none (0), which reads as "no check" next time; harmless, as a loop over it ends at
+        // the end with its first chunk. A rewrite in place (`>` on the same name) that gets the
+        // same first cluster back goes unnoticed: FatFs's next-free hint makes that unlikely,
+        // not impossible.
+        fs_id_t fid = {0, 0};
+        fs_file_id(&h->f, &fid);
+        h->id = fid.ino;
     }
-    if (expect && (h->id != expect || offset > f_size(&h->f))) {
+    if (expect && (h->id != expect || offset > fs_size(&h->f))) {
         lua_held_release(h);                    // not the file the earlier chunks came from
         return LUA_HELD_FILE_CHANGED;
     }
     *id = h->id;
+    fs_err_t err = FS_OK;
     if (offset != h->pos) {
-        fr = f_lseek(&h->f, offset);
-        if (fr == FR_OK)
+        err = fs_seek(&h->f, offset);       // past the end of a file open to read: at the end
+        if (err == FS_OK)
             h->pos = offset;
     }
-    if (fr == FR_OK)
-        fr = f_read(&h->f, buf, cap, got);
-    if (fr != FR_OK) {
+    if (err == FS_OK) {
+        size_t n = 0;
+        err = fs_read(&h->f, buf, cap, &n);
+        *got = (UINT)n;
+    }
+    if (err != FS_OK) {
         lua_held_release(h);
-        return fr;
+        return lua_held_fresult(err, path);
     }
     h->pos += *got;
     if (*got < cap) {                           // the end: let go of the file, keep the place
