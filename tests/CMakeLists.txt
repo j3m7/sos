@@ -2252,6 +2252,12 @@ if (SOS_TEST_FORTIFY)
         "nm -D --undefined-only \"$1\" | grep -qw __memcpy_chk && nm -D --undefined-only \"$1\" | grep -qw __strcpy_chk"
         sh $<TARGET_FILE:test_tar>)
 endif()
+# src/fs/fs_table.c: the file layer's open-file table (docs/design/ext4.md §4.3): conflicting
+# opens, the table full, readers giving way to the log, and a reset outdating every ticket.
+add_executable(test_fs_table test_fs_table.c ${SOS_ROOT}/src/fs/fs_table.c)
+target_include_directories(test_fs_table PRIVATE ${SOS_ROOT}/src)
+add_test(NAME fs_table COMMAND test_fs_table)
+
 # lwext4 under SOS's format parameters and shape check (docs/design/ext4.md §9, phase 1), over
 # an image in memory; e2fsck judges every image written, and mkfs.ext4 makes Linux's volumes for
 # the shape check to refuse (both e2fsprogs).
