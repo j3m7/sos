@@ -1,7 +1,8 @@
 # The SD library and FatFs as copies in the tree: design note
 
-Status (2026-12-11): phase 1 is built (#1187); phases 2 and 3 are not. The user made the
-decisions in §8 on 2026-12-11. Everything said about the library below is from
+Status (2026-12-11): phase 1 is built (#1187). Phase 2 has no work and is closed (#1190): its
+C23 lines go with phase 3 (§6). Phase 3 is not built. The user made the decisions in §8 on
+2026-12-11. Everything said about the library below is from
 `lib/sdcard` at v3.6.2 (`6c644cf`) and the `plus2w-release` build of 2026-12-11.
 
 Goal: replace the `lib/sdcard` submodule (carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico) with two
@@ -78,6 +79,10 @@ Non-goals:
 - **The C standard:** SOS builds as C11 (`CMakeLists.txt:58`). v3.6.2 doesn't compile as C23 (9
   errors in the SDIO prototypes); `3702c66` fixes them. On 2026-11-29 the user decided to stay on
   v3.6.2 as C11 and look again for a release with that fix on or after 2026-12-13.
+  *Since phase 1:* the 9 errors are in SDIO `.c` files that aren't copied, so the copy compiles
+  as C23 as it is: every source in it, built with `-std=c23` (arm-none-eabi-gcc 16.2.0), gives
+  no errors. `SdioCard.h` keeps three prototypes that would fail in a `.c` file that defined
+  them with arguments; nothing in the copy does.
 
 ## 2. What's copied
 
@@ -233,17 +238,17 @@ say about C sources. Those that check code read only `src/`.
    order, because the link's inputs changed (moved sources; `ff_stdio.c` and `file_stream.c` no
    longer compiled). The calls into them, and the signature over the image, differ with them.
    No board run. The host suite passes (294 tests).
-2. **Upstream fixes SOS wants, each its own PR and `SOS-CHANGES.md` entry.** First `3702c66`
-   (C23 prototypes), so the library no longer pins SOS to C11. That supersedes the 2026-12-13
-   check for a release (§8, decision 3). Upstream's commit touches two files,
-   `SDIO/SdioCard.h` (3 lines) and `SDIO/rp2040_sdio.c` (1 line). The second isn't in the copy,
-   so in the copy the fix is three prototype lines in a header phase 3 deletes. It changes no
-   code: phase 1's image comparison is its check, not a board run. Phase 3 alone would also
-   remove the C23 blocker; phase 2 takes it first because it is three lines. Each later change
-   to the driver's code gets a run on dev-3 (`sd test`, a format, a sync of mail).
+2. **Upstream fixes SOS wants, each its own PR and `SOS-CHANGES.md` entry.** None today, so
+   the phase is closed (#1190); a fix SOS wants later gets its own issue. Each change to the
+   driver's code gets a run on dev-3 (`sd test`, a format, a sync of mail).
+   It was to start with `3702c66` (C23 prototypes). Upstream's commit touches
+   `SDIO/SdioCard.h` (3 lines) and `SDIO/rp2040_sdio.c` (1 line); the second isn't in the copy,
+   and after phase 1 the copy compiles as C23 without either (§1). The three lines are left
+   out: phase 3 deletes `SdioCard.h` with them (§8, decision 3).
 3. **Trimming** (§8, decision 5). Cut the SDIO paths from `sd_card.c` and `sd_card.h`, then
    delete the two SDIO headers and the stubs that only the SDIO paths needed. It saves no image
-   bytes (the linker already drops them) but removes the stubs' reason to exist.
+   bytes (the linker already drops them) but removes the stubs' reason to exist. Deleting
+   `SdioCard.h` also takes the prototypes `3702c66` fixes (phase 2).
 4. **ext4 phase 4** deletes `lib/fatfs` with the rest of FatFs (ext4.md §6). The driver copy
    stays: lwext4's block glue lands on the same `sdcard.c` functions (ext4.md §5.3).
 
@@ -280,6 +285,8 @@ Made as a set, on the recommendations put to the user that day:
 3. **The C23 fix (`3702c66`) goes into the copy in phase 2** (§6), without waiting for an
    upstream release. This replaces the 2026-11-29 decision to stay on v3.6.2 and look for a
    release with the fix. Whether SOS itself moves to C23 is a separate decision.
+   *Changed later on 2026-12-11:* the copy already compiles as C23 (§1), so the three lines are
+   not applied; they go with `SdioCard.h` in phase 3, and phase 2 is closed (#1190).
 4. **A small script for the comparison with upstream** (§4), shared with `lib/lwext4` and
    written with whichever copy comes first.
-5. **Phase 3 is done**, after phase 2 and without urgency.
+5. **Phase 3 is done**, after phase 1 (phase 2 has no work) and without urgency.
