@@ -66,12 +66,13 @@ const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_u
                       bool plain, size_t heap_free, size_t heap_largest, size_t ring);
 
 // The session's setup loads the approved roots file from the card (tls/certstore.c): the file
-// in one block of its size, `setup` bytes (0: none), with the context and the roots loaded into
-// it beside it, TLS_SETUP_MARGIN at most (7.6 KB measured for 32 roots). It is freed before the
-// handshake, so it needs the larger of that and TLS_HEAP_NEEDED, not both. The context comes
-// first and may take its room from the largest block, so the file and TLS_SETUP_MARGIN must fit
-// in that one block together (#916). NULL if it fits after what `opening` connections still need
-// (as tls_admit()), otherwise why not (#760).
+// in one block of its size, `setup` bytes (0: none, or the file goes to the PSRAM pool and takes
+// no SRAM, certstore_setup_cost()), with the context and the roots loaded into it beside it,
+// TLS_SETUP_MARGIN at most (7.6 KB measured for 32 roots). It is freed before the handshake, so
+// it needs the larger of that and TLS_HEAP_NEEDED, not both. The context comes first and may take
+// its room from the largest block, so the file and TLS_SETUP_MARGIN must fit in that one block
+// together (#916). NULL if it fits after what `opening` connections still need (as tls_admit()),
+// otherwise why not (#760).
 #define TLS_SETUP_MARGIN (16 * 1024)
 // Whether a refusal from tls_admit() or tls_admit_setup() was for memory (every such message says
 // "free memory"), so the caller raises heap_pressure() (docs/design/dir-table.md §3.5).

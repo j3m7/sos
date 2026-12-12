@@ -893,9 +893,10 @@ TEST(pool_full_oldest_idle_makes_room) {
     finish();
 }
 
-// SRAM short of its reserve, as on a Pico 2 W (or a Plus with its pool full): the ring's
-// HEAP_BULK request falls back keeping the reserve and is refused, and the detach takes it from
-// the reserve as heap_alloc() always let it (#1164): a dropped connection keeps its running work.
+// SRAM short of its reserve, as on a Pico 2 W (or a Plus with its pool full): the ring takes it
+// from the reserve as heap_alloc() always let it (heap_alloc_bulk_unreserved(), #1164, #1163): a
+// dropped connection keeps its running work. Only a full pool counts a fallback; a Pico 2 W has
+// none to fall back from.
 TEST(a_detach_short_of_the_reserve_still_gets_its_ring) {
     setup();
     sram_only();
@@ -908,7 +909,11 @@ TEST(a_detach_short_of_the_reserve_still_gets_its_ring) {
     CHECK(detach_shell(s, 100, &why));
     CHECK(s->ring != NULL);
     CHECK(heap_pool_of(s->ring) == HEAP_POOL_SRAM);
+#ifdef SOS_DETACH_PSRAM
     CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+#else
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+#endif
     CHECK(shell_job_running(&s->sh));
     fake_free = SIZE_MAX;
     finish();

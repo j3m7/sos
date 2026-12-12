@@ -22,6 +22,7 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/settings.h"
+#include "files/bounce.h"
 #include "files/sdcard.h"
 #include "time/timesync.h"
 #include "time/tzshow.h"
@@ -77,10 +78,18 @@ static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
         *why = size ? "larger than 64 KB" : "empty";
         return ST_UNREADABLE;
     }
-    // DMA target: f_read's buffer (psram.md §3.2)
-    uint8_t *b = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, (size_t)size);
+    // Bulk (docs/design/psram.md §5): public certificates, hashed, parsed in place and copied from
+    // (wolfSSL's load, `tls roots add`'s new file) on core 0's main loop; never a file's buffer, as
+    // bounce_read() fills a pool block through SRAM (§3.2). With a pool, a connection's admission
+    // counted none of the file when the pool had room for it (certstore_setup_cost()), so a pool
+    // that filled since sends it to SRAM only beside the reserve (heap_alloc_in()): refused, this
+    // load uses the built-in roots alone. Without one, admission counted all of it, and it is the
+    // plain allocation it was before (heap_alloc_bulk_unreserved() is heap_alloc() there).
+    uint8_t *b = heap_pool_ready(HEAP_POOL_PSRAM)
+                     ? heap_alloc_in(HEAP_CERTS, HEAP_BULK, (size_t)size)
+                     : heap_alloc_bulk_unreserved(HEAP_CERTS, (size_t)size);
     UINT got = 0;
-    if (!b || f_read(&f, b, (UINT)size, &got) != FR_OK || got != size) {
+    if (!b || bounce_read(&f, b, (UINT)size, &got) != FR_OK || got != size) {
         heap_release(HEAP_CERTS, b);
         f_close(&f);
         *why = b ? "read error" : "out of memory";
@@ -120,7 +129,7 @@ size_t certstore_setup_cost(void) {
     FILINFO fi;
     if (f_stat(CERTSTORE_FILE, &fi) != FR_OK || fi.fsize > CERTSTORE_FILE_MAX)
         return 0;
-    return (size_t)fi.fsize;
+    return heap_bulk_sram((size_t)fi.fsize);    // 0 when the pool will hold it (read_file())
 }
 
 // What to do when there is no file to approve.

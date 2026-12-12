@@ -205,6 +205,9 @@ void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
     (void)cls;
     return heap_zalloc(tag, n);
 }
+void *heap_alloc_bulk_unreserved(heap_tag_t tag, size_t n) {
+    return heap_alloc(tag, n);
+}
 void heap_release(heap_tag_t tag, void *p) { (void)tag; free(p); }
 
 // --- input ----------------------------------------------------------------------------------------

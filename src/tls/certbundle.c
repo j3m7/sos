@@ -126,7 +126,11 @@ size_t certbundle_parse(const uint8_t *file, size_t len, uint8_t *out, size_t ou
         return 0;
     }
     if (find(file, len, PEM_BEGIN)) {
-        char *b64 = heap_alloc(HEAP_CERTS, len);
+        // Bulk (docs/design/psram.md §5): the base64 of public certificates, decoded from on core
+        // 0's main loop; never a file's buffer (§3.2). A fallback takes SRAM as the plain
+        // allocation before did (heap_alloc_bulk_unreserved(): no reserve kept, no pressure
+        // raised).
+        char *b64 = heap_alloc_bulk_unreserved(HEAP_CERTS, len);
         if (!b64) {
             *why = "out of memory";
             return 0;

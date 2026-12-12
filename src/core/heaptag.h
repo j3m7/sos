@@ -38,7 +38,8 @@ typedef enum {
     HEAP_CERTS,     // certificates, public data (docs/design/psram.md §4.5): the extra roots'
                     // file and its DER (tls/certstore.c, certbundle.c, certchain.c) and the
                     // `cert add` job (tls/certadd.c). Keys and the TLS connections stay HEAP_NET.
-                    // Named "certs"
+                    // All bulk (psram.md §5) but `tls roots add`'s stage and new file, which FatFs
+                    // writes from (internal). Named "certs"
     HEAP_TAGS
 } heap_tag_t;
 
@@ -118,6 +119,12 @@ void *heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
 void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
 void *heap_alloc_reserved_in(heap_tag_t tag, heap_class_t cls, size_t n);
 void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
+// HEAP_BULK for a block that took no reserve before it moved (heap_alloc()): the pool, or else
+// SRAM as heap_alloc() takes it, reserve or not, with no pressure raised. A board with no pool
+// gets exactly heap_alloc(), so a Pico 2 W behaves as before (§4.3); a fallback from a pool is
+// counted (heap_bulk_fallbacks()).
+void *heap_alloc_bulk_unreserved(heap_tag_t tag, size_t n);
+void *heap_zalloc_bulk_unreserved(heap_tag_t tag, size_t n);
 // realloc for an allocator that starts from NULL (Lua's): with p NULL, heap_alloc_in(); with a
 // block, heap_realloc() (cls is ignored: a block stays in its pool).
 void *heap_realloc_in(heap_tag_t tag, heap_class_t cls, void *p, size_t n);

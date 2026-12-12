@@ -429,6 +429,17 @@ move to a stage later. `tests/test_stage.c` cuts power after every sector of a c
 sweep, on exFAT. It checks the target is the old file or the new one, whole, and runs
 sd check on every image.
 
+## `bounce.c`: reads into the PSRAM pool (pure C, host tested)
+
+FatFs hands the caller's buffer to the card's DMA for whole sectors, and no DMA target may be in
+the PSRAM pool (docs/design/psram.md §3.2). `bounce_read()` is `f_read()` for a buffer in either
+pool: one in SRAM, and every buffer on a board without a pool (the Pico 2 W), gets one `f_read()`
+as before; one in the pool is filled a sector (`BOUNCE_CHUNK`, 512 B) at a time through a buffer
+on the stack, copied out. The chunk lives in a function of its own, so only a read into the pool
+puts it on core 0's stack. Callers: `tls/certstore.c`'s roots file (#1163); the editor and the
+pager are to follow (#1167). `tests/test_bounce.c` runs it over a pool: chunks, a partial last
+one, the file's end, a read error, and SRAM's single read.
+
 ## `path.c`: paths (pure C, host tested)
 
 - **`path_resolve()`** turns a path typed in a shell into an absolute one, with `.` and `..`

@@ -5,7 +5,9 @@
 // with wolfSSL built with the firmware's settings (tests/wolfssh_host), over the fixtures in
 // tests/data/certs (tools/make-cert-fixtures.sh). The card holds one file, in memory.
 // #489: a certificate that isn't a CA is refused by approve, skipped by certstore_load(), and
-// never vouches for a leaf it signed.
+// never vouches for a leaf it signed. Built twice: as on a Pico 2 W (no PSRAM pool) and, as
+// test_certstore_psram, over a pool (core/psheap.c over a buffer, docs/design/psram.md §7 phase
+// 3, #1163), where the file's buffer is HEAP_BULK's and is read through SRAM (files/bounce.c).
 
 #include <stdarg.h>
 #include <stdbool.h>
@@ -21,6 +23,10 @@
 
 #include "ff.h"
 #include "core/config.h"
+#include "core/heaptag.h"
+#ifdef SOS_CERTS_PSRAM
+#include "core/psheap.h"
+#endif
 #include "core/settings.h"
 #include "files/sdcard.h"
 #include "shell/shell.h"
@@ -69,12 +75,30 @@ FSIZE_t test_f_size(const FIL *fp) {
     return card_len;
 }
 
+// What the reads saw: how many, whether one was handed a pool buffer (a DMA target in PSRAM,
+// psram.md §3.2), and the most of HEAP_CERTS in the pool while the file was read.
+static unsigned card_reads;
+static bool read_into_pool;
+static size_t certs_in_pool;
+
 FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
-    (void)fp;
-    UINT n = btr < card_len ? btr : (UINT)card_len;
-    memcpy(buf, card_file, n);
+    card_reads++;
+    read_into_pool |= heap_pool_of(buf) == HEAP_POOL_PSRAM;
+    size_t in_pool = heap_tag_used_in(HEAP_CERTS, HEAP_POOL_PSRAM);
+    if (in_pool > certs_in_pool)
+        certs_in_pool = in_pool;
+    size_t left = fp->pos < card_len ? card_len - (size_t)fp->pos : 0;
+    UINT n = btr < left ? btr : (UINT)left;
+    memcpy(buf, card_file + fp->pos, n);
+    fp->pos += n;
     *br = n;
     return FR_OK;
+}
+
+static void reads_reset(void) {
+    card_reads = 0;
+    read_into_pool = false;
+    certs_in_pool = 0;
 }
 
 FRESULT f_close(FIL *fp) {
@@ -108,6 +132,34 @@ static void card_put(const char *const *names) {
     }
     card_has_file = true;
 }
+
+// --- the PSRAM pool ----------------------------------------------------------------------------
+
+#ifdef SOS_CERTS_PSRAM
+#define POOL (256 * 1024)
+static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
+
+// Take all the pool will give but about `left` bytes, under HEAP_HEALTH; give it back with drain().
+static void *fill[64];
+static void fill_pool_but(size_t left) {
+    for (int i = 0; i < 64 && psheap_largest_free() > left; i++)
+        fill[i] = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free() - left);
+    CHECK(psheap_largest_free() <= left);
+}
+
+static void drain(void) {
+    for (int i = 0; i < 64; i++) {
+        heap_release(HEAP_HEALTH, fill[i]);
+        fill[i] = NULL;
+    }
+}
+
+// SRAM's free bytes as heaptag.c's reserve check sees them (core/heap.h's, weak there).
+static size_t sram_free = SIZE_MAX;
+size_t heap_free(void) {
+    return sram_free;
+}
+#endif
 
 // --- firmware neighbours -----------------------------------------------------------------------
 
@@ -453,8 +505,118 @@ TEST(info_is_cached_until_something_changes) {
     card_has_file = true;
 }
 
+// `tls roots`'s figures from the file itself, not certstore_info()'s cache: as after a card change.
+static void info_now(certstore_info_t *info) {
+    card_generation++;
+    certstore_info(info);
+}
+
+// The file in one f_read() into the caller's buffer when it is in SRAM: the Pico 2 W's path, and
+// the Plus's when the pool is full (bounce.h).
+TEST(the_file_is_one_read_in_sram) {
+#ifdef SOS_CERTS_PSRAM
+    fill_pool_but(0);
+#endif
+    const char *names[] = {"root_a", "root_b", NULL};
+    card_put(names);
+    pin_as_is();
+    reads_reset();
+    certstore_info_t info;
+    info_now(&info);
+    CHECK(info.used && info.count == 2);
+    CHECK_EQ(card_reads, 1);
+    CHECK(!read_into_pool);
+    CHECK_EQ(certstore_setup_cost(), card_len);         // all of it from SRAM
+#ifdef SOS_CERTS_PSRAM
+    drain();
+#endif
+}
+
+#ifdef SOS_CERTS_PSRAM
+// --- over a PSRAM pool (test_certstore_psram; psram.md §7 phase 3, #1163) ----------------------
+//
+// Every case above runs again over a pool. Then: that the file's buffer is in the pool, read a
+// sector at a time through SRAM, for `approve`, for a connection's roots and for `tls roots`;
+// that the connection's admission then counts no SRAM for it; and that a full pool sends it to
+// SRAM, counted as a fallback, read in one f_read() as before.
+
+TEST(the_file_is_read_into_the_pool) {
+    const char *names[] = {"root_a", "root_b", NULL};
+    card_put(names);
+    CHECK(card_len > 2 * 512);
+    size_t fb = heap_bulk_fallbacks();
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    reads_reset();
+    approve();
+    CHECK(approved());
+    CHECK(card_reads > 2);                              // in sectors, through SRAM
+    CHECK(!read_into_pool);
+    CHECK(certs_in_pool >= card_len);
+    reads_reset();
+    unsigned loaded = 0;
+    CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
+    CHECK_EQ(loaded, 2);
+    CHECK(!read_into_pool && certs_in_pool >= card_len);
+    reads_reset();
+    certstore_info_t info;
+    info_now(&info);
+    CHECK(info.used && info.count == 2);
+    CHECK(!read_into_pool && certs_in_pool >= card_len);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK_EQ(certstore_setup_cost(), 0);                // the pool holds it: no SRAM to admit
+}
+
+TEST(a_full_pool_sends_the_file_to_sram) {
+    const char *names[] = {"root_a", "root_b", NULL};
+    card_put(names);
+    pin_as_is();
+    fill_pool_but(0);
+    CHECK_EQ(certstore_setup_cost(), card_len);
+    size_t fb = heap_bulk_fallbacks();
+    reads_reset();
+    unsigned loaded = 0;
+    CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
+    CHECK_EQ(loaded, 2);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    CHECK_EQ(card_reads, 1);
+    CHECK_EQ(certs_in_pool, 0);
+    drain();
+}
+
+// The pool filled after admission counted none of the file for SRAM: the fallback keeps the
+// reserve, so with SRAM short of it the file isn't read and the load takes no card roots (the
+// built-in ones alone, as for an unreadable file). Then SRAM with room takes it again.
+TEST(a_full_pool_keeps_sram_reserve_for_the_file) {
+    const char *names[] = {"root_a", "root_b", NULL};
+    card_put(names);
+    pin_as_is();
+    CHECK_EQ(certstore_setup_cost(), 0);                // admitted while the pool had room
+    fill_pool_but(0);
+    sram_free = heap_reserve() + card_len - 1;          // the file would cut into the reserve
+    size_t fb = heap_bulk_fallbacks();
+    reads_reset();
+    unsigned loaded = 99;
+    CHECK(verify_with_card(&inter_a, &loaded) != WOLFSSL_SUCCESS);
+    CHECK_EQ(loaded, 0);
+    CHECK_EQ(card_reads, 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    CHECK_EQ(heap_tag_used(HEAP_CERTS), 0);
+    sram_free = heap_reserve() + card_len;              // now it fits beside the reserve
+    reads_reset();
+    CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
+    CHECK_EQ(loaded, 2);
+    CHECK_EQ(card_reads, 1);
+    sram_free = SIZE_MAX;
+    drain();
+}
+#endif
+
 int main(void) {
     wolfSSL_Init();
+#ifdef SOS_CERTS_PSRAM
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+#endif
     sh.io = &io_console;
     root_a = load("root_a");
     inter_a = load("inter_a");
@@ -472,6 +634,12 @@ int main(void) {
     RUN(approve_clock_not_set);
     RUN(load_skips_expired);
     RUN(info_is_cached_until_something_changes);
+    RUN(the_file_is_one_read_in_sram);
+#ifdef SOS_CERTS_PSRAM
+    RUN(the_file_is_read_into_the_pool);
+    RUN(a_full_pool_sends_the_file_to_sram);
+    RUN(a_full_pool_keeps_sram_reserve_for_the_file);
+#endif
     wolfSSL_Cleanup();
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
