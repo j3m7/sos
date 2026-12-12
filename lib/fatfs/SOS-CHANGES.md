@@ -67,7 +67,9 @@ Remove when a FatFs release fixes this; the report upstream waits on the user's 
 ### `source/ff.c`: the directory tables' hooks (#1008, docs/design/dir-table.md §4)
 
 Every change is inside `#if SOS_HAVE_DIRTABLE` (`SOS_DT()` is empty without it), so a build
-without the option compiles the same code as FatFs without the hooks. `#if`, not `#ifdef`: the
+without the option behaves as FatFs without the hooks. Three hooks sit in an `if`, which is left
+as an empty `if (...) ;` (its condition reads only locals): the compiler may lay out
+`dir_remove()`, `f_unlink()` and `f_mkdir()` a little differently. `#if`, not `#ifdef`: the
 firmware defines every `SOS_HAVE_<feature>` to 0 or 1 (cmake/features.cmake), and `ff.c` is
 compiled with the firmware's definitions. The logic is SOS's own, in `src/files/dirtable_ff.c`;
 the hooks only call it, at the points of the design's table:
@@ -91,8 +93,8 @@ and exports six of `ff.c`'s static functions to `dirtable_ff.c` (`ffx_*`). The h
 ### `source/ff.c`: the removal trace's hooks (`SOS_FSOPS_LOG`, test builds only)
 
 Every change is inside `#if SOS_HAVE_FSOPS` (`SOS_FO()` is empty and `SOS_FO_LEAVE(res)` is
-`(res)` without it), so a build without the option compiles the same code as FatFs without the
-hooks. The logic is in `src/files/fsops_ff.c`, which says what each hook records and checks:
+`(res)` without it), so a build without the option behaves as FatFs without the hooks. Two hooks
+(R3 in `f_unlink()` and `f_rename()`) sit in an `if`, left as an empty `if (...) ;`. The logic is in `src/files/fsops_ff.c`, which says what each hook records and checks:
 
 - R3, `f_unlink()` and `f_rename()`: after the lookup, the set as read and the path(s);
 - R4, `f_open()` with `FA_CREATE_ALWAYS` on an existing file that has a cluster chain: the same,

@@ -162,16 +162,17 @@ scanning the directory ([design](../../docs/design/dir-table.md)). **On by defau
   512-byte chunks): sorted 16-bit name keys (`namehash.c`'s FNV-1a, folded), a used-entry bitmap,
   and a map of the directory's cluster numbers (§4.7), so a seek skips the FAT. Marks for
   directories too big or out of memory, eviction, the idle release, the pressure flag.
-- **`dirtable_ff.c`**: the hooks' side in FatFs (`patches/fatfs-dir-table.patch` calls it from
+- **`dirtable_ff.c`**: the hooks' side in FatFs (SOS's hooks in `lib/fatfs/source/ff.c` call it from
   `dir_find()`, `dir_alloc()`, `dir_register()`, `dir_remove()`, `dir_sdi()`, `dir_next()` and
   `LEAVE_FF`). With `SOS_DIRTABLE_VERIFY` (Debug images and host tests) every table answer, hint
   and cluster jump is repeated with a scan; a difference logs "dirtable self-check: ..." (error),
   drops every table and uses the scan's answer.
-- **`patches/fatfs-dir-seek.patch`** (#1036, always built): `ffx_dir_seek()` (`ffx.h`), a seek
-  in an open directory by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings
+- **The directory seek in `lib/fatfs/source/ff.c`** (#1036, always built): `ffx_dir_seek()`
+  (`ffx.h`), a seek in an open directory by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings
   that open a directory again go to their place with it (`src/lua/lua_held.c`); `dir_sdi()`
   walks the chain to it, or jumps by the table's map.
-- **`patches/fatfs-dir-size.patch`** (#1083, a FatFs fix, in the plain copy too): an exFAT
+- **The directory size fix in `lib/fatfs/source/ff.c`** (#1083, a FatFs fix, so the host tests'
+  plain FatFs has it too): an exFAT
   directory that one new name stretches by two clusters (512 B clusters and a name of 211 or more
   characters). Unfixed FatFs, R0.16 included, either recorded the size one cluster short (sd
   check: a cut set, lost clusters) or, for a contiguous directory or the root, failed the create

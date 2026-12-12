@@ -148,12 +148,14 @@ lib/fatfs/
   build, so it has to stay FatFs as it was before them.
   *Done in phase 1:* the host tests define `SOS_HAVE_DIRTABLE=1` for every target, so
   `fatfs_host_plain` undefines both options (`-U`, after the `-D` on the command line). The
-  object code then equals today's plain copy's in every function at `-O0` and `-O2` (built
-  without the sanitizers, whose data carries line numbers), apart from `ffx_dir_seek()` and three
-  hooks the `#if`s leave as empty statements: `if (cond) ;` in `dir_remove()` (hook 5) and
-  `f_unlink()` (hook 6, trace R3), whose conditions read only locals. GCC lays those two
-  functions out differently; adding the same three statements to the old copy makes the code
-  identical.
+  object code then equals today's plain copy's in every function at `-O0` and `-O2` (built as
+  the target is, without the sanitizers, whose data carries line numbers), apart from
+  `ffx_dir_seek()` and the hooks the `#if`s leave as empty statements. There are five
+  `if (cond) ;`, whose conditions read only locals: `dir_remove()` (hook 5), `f_unlink()` (hook
+  6, trace R3), `f_mkdir()` (hook 6) and `f_rename()` (trace R3). With these flags GCC lays out
+  `dir_remove()` (at `-O0`) and `f_unlink()` differently; adding the same empty statements to the
+  old copy makes the code identical. Other flags can move other functions (a review build saw
+  `f_mkfs()` differ); the behaviour is the same.
 - **The configuration:** FatFs's own `ffconf.h` goes into `lib/fatfs/source/`, beside the
   `ff.h` that includes it, with `FF_USE_CHMOD 1` (for `f_utime()`) made in place as a listed
   change. `config/fatfs/` and its `#include_next` wrapper go. The file is FatFs's text under

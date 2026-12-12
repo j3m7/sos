@@ -67,40 +67,6 @@ firmware, with its origin and license.
 > TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 > SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-### SD card library (no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)
-
-- Upstream: <https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico>
-- Copied at v3.6.2, commit `6c644cfc3ab03c161fee2dd7be4877e5b832fa71` (`lib/sdcard/UPSTREAM`)
-- Copyright 2021 Carl John Kugler III
-- License: Apache-2.0 (`lib/sdcard/LICENSE`). `sd_driver/SDIO/SdioCard.h` is MIT (Bill
-  Greiman, SdFat); `sd_driver/SPI/sd_card_spi.c` says it borrows from Mbed's
-  `SDBlockDevice` (Apache-2.0). Files without a notice of their own are under the library's
-  `LICENSE`.
-
-`lib/sdcard` holds the SPI driver's files that SOS builds or includes, at upstream's paths below
-its `src/` (docs/design/sd-vendor.md). SOS's changes, with why and when to drop each, are in
-`lib/sdcard/SOS-CHANGES.md`:
-
-| SOS path | Upstream path | SOS changes |
-|---|---|---|
-| `lib/sdcard/sd_driver/SPI/sd_card_spi.c` | `src/sd_driver/SPI/sd_card_spi.c` | A failed multi-block write resumes where the card stopped (upstream PR #118) |
-| the rest of `lib/sdcard` | `src/...` | none |
-
-### FatFs
-
-- Upstream: the FatFs R0.15 w/patch1 that the SD card library carries (its `src/ff15`), at the
-  commit above (`lib/fatfs/UPSTREAM`); FatFs itself is <http://elm-chan.org/fsw/ff/>
-- Copyright (C) 2022, ChaN
-- License: FatFs's own, BSD-1-Clause style (`lib/fatfs/LICENSE.txt`)
-
-SOS's changes, with why and when to drop each, are in `lib/fatfs/SOS-CHANGES.md`:
-
-| SOS path | Upstream path | SOS changes |
-|---|---|---|
-| `lib/fatfs/source/ff.c` | `src/ff15/source/ff.c` | The mount checks of FatFs R0.16 patch 2; an exFAT directory's size after a stretch of two or more clusters (#1083); the directory tables' hooks (#1008, under `SOS_HAVE_DIRTABLE`); the removal trace's hooks (under `SOS_HAVE_FSOPS`, test builds); `ffx_dir_seek()` (#1036) |
-| `lib/fatfs/source/ffconf.h` | `src/include/ffconf.h` | `FF_USE_CHMOD 1` (`f_utime()`, for `tar`'s dates) |
-| `lib/fatfs/source/ff.h`, `diskio.h`, `ffsystem.c`, `ffunicode.c` | `src/ff15/source/...` | none |
-
 ### pico-sshd: not copied
 
 Not copied: `src/sha512crypt.c` (password hashing; SOS does not support password login).
@@ -262,6 +228,41 @@ reported upstream unless an item says so.
     - `src/tls/patches/wolfssl-sp-sqr-carry.patch`, commit eee215bc: the
       Thumb-2 `sp_384_sqr_12()` and `sp_3072_sqr_12()` keep the carry of each doubled product
       column (8 instructions removed from each, as upstream).
+
+### SD card library (no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)
+
+- Upstream: <https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico>
+- Copied at v3.6.2, commit `6c644cfc3ab03c161fee2dd7be4877e5b832fa71` (`lib/sdcard/UPSTREAM`)
+- Copyright 2021 Carl John Kugler III
+- License: Apache-2.0 (`lib/sdcard/LICENSE`). `sd_driver/SDIO/SdioCard.h` is MIT (Bill
+  Greiman, SdFat); `sd_driver/SPI/sd_card_spi.c` says it borrows from Mbed's
+  `SDBlockDevice` (Apache-2.0), and `src/crc.c` that it is partially derived from Mark Adler's
+  crcany (<https://github.com/madler/crcany>, zlib license). Files without a notice of their own
+  are under the library's `LICENSE`.
+
+`lib/sdcard` holds the SPI driver's files that SOS builds or includes, at upstream's paths below
+its `src/` (docs/design/sd-vendor.md). SOS's changes, with why and when to drop each, are in
+`lib/sdcard/SOS-CHANGES.md`:
+
+| SOS path | Upstream path | SOS changes |
+|---|---|---|
+| `lib/sdcard/sd_driver/SPI/sd_card_spi.c` | `src/sd_driver/SPI/sd_card_spi.c` | A failed multi-block write resumes where the card stopped (upstream PR #118) |
+| the rest of `lib/sdcard` | `src/...` | none |
+
+### FatFs
+
+- Upstream: the FatFs R0.15 w/patch1 that the SD card library carries (its `src/ff15`), at the
+  commit above (`lib/fatfs/UPSTREAM`); FatFs itself is <http://elm-chan.org/fsw/ff/>
+- Copyright (C) 2022, ChaN
+- License: FatFs's own, BSD-1-Clause style (`lib/fatfs/LICENSE.txt`)
+
+SOS's changes, with why and when to drop each, are in `lib/fatfs/SOS-CHANGES.md`:
+
+| SOS path | Upstream path | SOS changes |
+|---|---|---|
+| `lib/fatfs/source/ff.c` | `src/ff15/source/ff.c` | The mount checks of FatFs R0.16 patch 2; an exFAT directory's size after a stretch of two or more clusters (#1083); the directory tables' hooks (#1008, under `SOS_HAVE_DIRTABLE`); the removal trace's hooks (under `SOS_HAVE_FSOPS`, test builds); `ffx_dir_seek()` (#1036) |
+| `lib/fatfs/source/ffconf.h` | `src/include/ffconf.h` | `FF_USE_CHMOD 1` (`f_utime()`, for `tar`'s dates) |
+| `lib/fatfs/source/ff.h`, `diskio.h`, `ffsystem.c`, `ffunicode.c` | `src/ff15/source/...` | none |
 
 ## Linked into the firmware (not copied)
 

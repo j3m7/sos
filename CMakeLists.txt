@@ -249,6 +249,9 @@ if (NOT PICO_CYW43_DRIVER_PATH)
 endif()
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/core/countcheck_names.h sos_count_names)
 file(READ ${SDCARD_SPI_C} sos_sd_spi)
+# A change to the file runs CMake again, so these checks see it (sos_patch_copy did this for the
+# patched copy).
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SDCARD_SPI_C})
 function(sos_count_guard what names source where)
     string(REGEX MATCHALL "${what}\\(\"[a-z0-9_]+\"" found "${names}")
     if (NOT found)

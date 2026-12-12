@@ -3,7 +3,8 @@
 The SPI driver of carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico, at the commit `UPSTREAM` names, with
 only the files SOS builds or includes (docs/design/sd-vendor.md §2). Paths below this directory
 are upstream's below its `src/`. Licence: the library's `LICENSE` (Apache-2.0); `SdioCard.h` is
-MIT (from SdFat), and `sd_card_spi.c` says it borrows from Mbed's `SDBlockDevice` (Apache-2.0).
+MIT (from SdFat), `sd_card_spi.c` says it borrows from Mbed's `SDBlockDevice` (Apache-2.0), and
+`src/crc.c` that it is partially derived from crcany (zlib license).
 
 Left out: the SDIO driver and its PIO program, `crash.c`, `FatFsSd.cpp` and the C++ wrappers,
 `ff_stdio.c` and `file_stream.c` (nothing in the image used them), and the `SdFat`,
@@ -30,4 +31,4 @@ retries and the write fails. `tests/test_sd_write_retry.c` runs the changed func
 card model.
 
 The file's debug lines print `__LINE__` (compiled in for the `sd-bus` health counter,
-CMakeLists.txt), so a change that adds or removes lines changes the image's strings.
+CMakeLists.txt), so a change that adds or removes lines changes the image's code.
