@@ -257,12 +257,21 @@ static const char *printable(char *name) {
     return name;
 }
 
-FRESULT files_sync_if_due(FIL *f, uint64_t *synced_at) {
+// Is a sync due (files_sync_if_due())? If so, *synced_at is now.
+static bool sync_due(uint64_t *synced_at) {
     uint64_t now = time_us_64();
     if (now - *synced_at < SYNC_US)
-        return FR_OK;
+        return false;
     *synced_at = now;
-    return f_sync(f);
+    return true;
+}
+
+FRESULT files_sync_if_due(FIL *f, uint64_t *synced_at) {
+    return sync_due(synced_at) ? f_sync(f) : FR_OK;
+}
+
+fs_err_t files_sync_if_due_fs(fs_file_t *f, uint64_t *synced_at) {
+    return sync_due(synced_at) ? fs_sync(f) : FS_OK;
 }
 
 // Each directory on the way is made, or found there already. The layer refuses a protected one

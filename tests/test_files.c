@@ -1228,6 +1228,35 @@ TEST(make_dirs_makes_as_its_cred) {
     CHECK_EQ(files_make_dirs(&FS_USER, "relative", true), FS_INVAL);
 }
 
+// files_sync_if_due_fs() (#1196, fetch's .part): files_sync_if_due()'s rule for a handle of the
+// layer: a sync once a second has passed since the open or the last sync, not before, and the
+// sync's failure comes back.
+TEST(sync_if_due_fs_syncs_a_layer_handle_once_a_second) {
+    setup();
+    tick = 0;
+    fs_file_t f;
+    size_t put;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/dl.part", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL), FS_OK);
+    uint64_t synced_at = now;
+    CHECK_EQ(fs_write(&f, "ab", 2, &put), FS_OK);
+    now += 999999;
+    CHECK_EQ(files_sync_if_due_fs(&f, &synced_at), FS_OK);
+    CHECK_EQ(nsyncs, 0);                    // not a second yet
+    now += 1;
+    CHECK_EQ(files_sync_if_due_fs(&f, &synced_at), FS_OK);
+    CHECK_EQ(nsyncs, 1);
+    CHECK_EQ(syncs[0].len, 2);
+    CHECK_EQ(synced_at, now);
+    CHECK_EQ(files_sync_if_due_fs(&f, &synced_at), FS_OK);
+    CHECK_EQ(nsyncs, 1);                    // just synced
+    sync_result = FR_DISK_ERR;
+    now += 1000000;
+    CHECK_EQ(files_sync_if_due_fs(&f, &synced_at), FS_IO);
+    CHECK_EQ(nsyncs, 2);
+    sync_result = FR_OK;
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
 // The shared refusals (#364): usage, a path too long, a protected path. Each is a message (on the
 // terminal, never in the line's `>` file) and fails the command.
 TEST(shared_refusals_are_messages_and_fail_the_command) {
@@ -1321,4 +1350,5 @@ TEST_MAIN(
     RUN(cp_keeps_the_old_destination_and_never_clobbers_a_part);
     RUN(files_cred_follows_the_write_rule);
     RUN(make_dirs_makes_as_its_cred);
+    RUN(sync_if_due_fs_syncs_a_layer_handle_once_a_second);
 )

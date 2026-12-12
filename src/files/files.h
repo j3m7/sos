@@ -54,6 +54,9 @@ const fs_cred_t *files_cred(const shell_t *sh);
 // a directory-sector write and a partial data-sector rewrite, at most one a second per file.
 // Returns f_sync()'s result, or FR_OK when no sync was due.
 FRESULT files_sync_if_due(FIL *f, uint64_t *synced_at);
+// The same for a handle of the file layer (src/fs/fs.h): fs_sync()'s result, or FS_OK when no
+// sync was due. It takes files_sync_if_due()'s name once that has no FatFs caller left (#1196).
+fs_err_t files_sync_if_due_fs(fs_file_t *f, uint64_t *synced_at);
 
 // Is the file `fi` describes (from f_stat() or f_readdir()) being written: made and not yet
 // synced, so that its directory entry has no date yet? `ls` shows it as "being written"; `tar c`
