@@ -905,6 +905,55 @@ below, on a plain card.
 - **After a failed commit, the mount is not trusted:** unmount, then remount (the commit patch).
 - **The cache size is a setting per board** (decision §12, 12).
 
+### 9.3 Phase 2 baseline: core 0's stack, 2026-12-12
+
+Decision §12, 24: core 0's stack peak (`mem`'s `stack:` line) under §10's workload, on main
+once the FatFs backend was in (#1202) and before any caller moved onto the layer. Each #1196
+and #1197 pull request measures the same way, and phase 3 repeats it over lwext4. The images
+are Release builds with `-DSOS_TEST_COMMANDS=ON` (for `mem stack reset`), and the cards hold the
+77 man pages and the time zone bundle.
+
+**§10's workload**, one `mem stack reset` before each step, nothing else running:
+
+| Step | dev-1 | dev-3 |
+|---|---|---|
+| SSH login (and `ver`) | 3,720 | 3,456 |
+| `ls` of a directory of 300 files | 2,852 | 2,784 |
+| SFTP `ls -l` of the same directory | 3,520 | 3,720 |
+| `tar xzf` of the man pages (77 files) | 3,236 | 3,168 |
+
+Each step stays under decision 24's 4 KB. The mail sync isn't measured: neither card has
+`/var/conf/tls/roots.pem`, so the test account's server isn't trusted and `mail add` stops at
+the TLS handshake (its peak up to there is 3,304 and 3,328 bytes). It is measured once the cards
+trust that server's root.
+
+**`tools/board/stack-measure.py`** (#918's scenarios, with SFTP uploads and pings running
+throughout), the highest of three runs:
+
+| Scenario | dev-1 | dev-3 |
+|---|---|---|
+| idle, traffic only | 3,736 | 4,232 |
+| `sd mount` after `sd unmount` | 3,448 | 3,260 |
+| Lua `sos.http.get` | 3,928 | 3,928 |
+| `tar czf` and `tar cf` of the man pages | 5,152 | 5,096 |
+| `timectl zone install` | 4,736 | 4,704 |
+| scripts nested 4 deep | 3,612 | 3,676 |
+| `cron run` | 3,624 | 3,632 |
+
+Under network load the same scenario varies by up to about 900 bytes from run to run, because
+the interrupt work lands at different depths: `tar` on dev-1 gave 4,364, 5,128 and 5,240 on
+main at aacd2faf (the layer built in, nothing calling it), and `cron run` on dev-1 gave 2,828 to
+3,624 here. So a pull request compares the highest of three runs, not one. `tar` is over #918's
+5 KB line here too (5,152 on dev-1), as it was on aacd2faf: it was already there, and the layer
+isn't on its path yet. Decision 24's 4 KB applies to §10's workload above, not to these
+scenarios (dev-3's idle baseline alone reaches 4,232). The mail and `tls roots add` scenarios
+need an account and a host, as above.
+
+**Static depth** (`tools/stack-depth.py`, Release, #1202): `fs_stat()` about 1,360 bytes below
+the call against `f_stat()`'s 996; `fs_readdir()` about 1,185 against `f_readdir()`'s 852;
+`fs_open()` 1,260 to 1,468 against `f_open()`'s 1,116. The FILINFO the backend converts from
+is most of the difference for the first two.
+
 ## 10. Testing
 
 - **The layer** (phase 2): the existing behaviour tests, moved from `f_*` to `fs_*`. Their
@@ -918,14 +967,14 @@ below, on a plain card.
   others do.
 - **The open-file table and the PSRAM bounce** each get unit tests of their own: the first is
   what stands between one user's handle and another's file.
-- **Core 0's stack** (decision §12, 24). Its 8 KB are fixed (the scratch banks), with a
-  measured peak of about 3.2 KB during an SSH login. When the FatFs backend arrives, the
-  deepest paths through `fs_stat()` and `fs_readdir()` are measured before and after with
-  `tools/stack-depth.py`, and on both boards `mem`'s stack peak under a fixed workload: an SSH
-  login, `ls` of a large directory, an SFTP listing, `tar x`, a mail sync. The peak must stay
-  under 4 KB; if it doesn't, the backend keeps one static `FILINFO` (288 bytes) instead of one
-  on the stack. The workload and the figures go in §9, so that phase 3 runs the same workload
-  over lwext4, whose own depth is about 1,900 to 2,080 bytes below a call (H3).
+- **Core 0's stack** (decision §12, 24). Its 8 KB are fixed (the scratch banks), with a measured
+  peak of about 3.2 KB during an SSH login (3.5 to 3.7 KB in §9.3). When the FatFs backend
+  arrives, the deepest paths through `fs_stat()` and `fs_readdir()` are measured before and after
+  with `tools/stack-depth.py`, and on both boards `mem`'s stack peak under a fixed workload: an
+  SSH login, `ls` of a large directory, an SFTP listing, `tar x`, a mail sync. The peak must stay
+  under 4 KB; if it doesn't, the backend keeps one static `FILINFO` (288 bytes) instead of one on
+  the stack. The workload and the figures are in §9.3, so that phase 3 runs the same workload over
+  lwext4, whose own depth is about 1,900 to 2,080 bytes below a call (H3).
 - **Each caller's pull request** in phase 2 runs the commands it touches on dev-1 (encrypted
   card) and dev-3 (plain card), with a look at `mem`.
 
