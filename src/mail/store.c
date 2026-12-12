@@ -14,6 +14,7 @@
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
+#include "fs/fs_fresult.h"
 
 _Static_assert(sizeof(MAIL_ACCTS_DIR) - 1 + 1 + MAIL_NAME_MAX + 4 < 48, "paths fit");
 
@@ -74,8 +75,10 @@ bool mail_store_exists(const char *name) {
     return mail_name_ok(name) && sdcard_mount(NULL) && f_stat(path, &fi) == FR_OK;
 }
 
+// Only `mail add` writes an account, and only on the console (mail_cmd.c's mail_add()): this
+// file has no shell to ask, so it names the console's cred itself.
 static const char *make_dir(const char *path) {
-    FRESULT fr = files_make_dirs(path, true);
+    FRESULT fr = fs_name_to_fresult(files_make_dirs(&FS_CONSOLE, path, true));
     return fr == FR_OK ? NULL : files_error(fr);
 }
 

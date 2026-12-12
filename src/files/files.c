@@ -28,7 +28,9 @@
 #include "files/rm.h"
 #include "files/samepath.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
 #include "fs/fs_fat_denied.h"
+#include "fs/fs_fresult.h"
 #include "shell/complete.h"
 #include "shell/fileform.h"
 #include "time/tzshow.h"
@@ -87,6 +89,11 @@ void files_release(files_hold_t hold) {
         holders--;
 }
 
+// An admin shell: the console.
+static bool is_admin(const shell_t *sh) {
+    return sh && sh->io && sh->io->admin;
+}
+
 // Protected paths (path_is_protected(); docs/design/fs-layout.md §3): /sys holds system data
 // (the log files among it), /var/conf the owner's settings (the TLS trust anchors, the mail
 // accounts). Only the console (physical access, the same boundary as the configuration) may
@@ -97,7 +104,12 @@ void files_release(files_hold_t hold) {
 bool files_write_allowed(const shell_t *sh, const char *path) {
     if (!path_is_protected(path))
         return true;
-    return sh && sh->io && sh->io->admin;
+    return is_admin(sh);
+}
+
+// The same rule for the file layer, which checks it inside every change (fs.c's may_change()).
+const fs_cred_t *files_cred(const shell_t *sh) {
+    return is_admin(sh) ? &FS_CONSOLE : &FS_USER;
 }
 
 // For the commands: say so when a write is refused.
@@ -198,7 +210,7 @@ static bool into_dir(shell_t *sh, const char *src, char *dst, samepath_t *same,
     samepath_stat_t ds;
     *same = samepath_move_stat(src, dst, ss, &ds);
     // As is_dir(dst): a path too long to compare is looked up by itself.
-    bool dir = *same == SAMEPATH_TOO_LONG ? is_dir(dst) : ds.found && (ds.fi.fattrib & AM_DIR);
+    bool dir = *same == SAMEPATH_TOO_LONG ? is_dir(dst) : ds.found && ds.st.kind == FS_KIND_DIR;
     if (!dir || *same == SAMEPATH_SAME || *same == SAMEPATH_RESPELLED)
         return true;
     char d[PATH_LEN];
@@ -253,48 +265,58 @@ FRESULT files_sync_if_due(FIL *f, uint64_t *synced_at) {
     return f_sync(f);
 }
 
-FRESULT files_make_dirs(const char *path, bool self) {
+// Each directory on the way is made, or found there already. The layer refuses a protected one
+// to `who` before it looks (FS_ACCES), so a refusal is taken as "there already" when the
+// directory is: making /var/inbox as FS_USER passes /var, which only the console may change,
+// as FatFs's FR_EXIST passed it before the layer checked.
+fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
     char dir[PATH_LEN];
     size_t len = strlen(path);
     if (path[0] != '/' || len >= sizeof(dir))
-        return FR_INVALID_NAME;
+        return FS_INVAL;
     for (size_t i = 1; i <= len; i++) {
         if (path[i] != '/' && (path[i] != '\0' || !self))
             continue;
         memcpy(dir, path, i);
         dir[i] = '\0';
-        FRESULT fr = f_mkdir(dir);
-        if (fr == FR_EXIST) {
-            FILINFO fi;
-            if (f_stat(dir, &fi) == FR_OK && !(fi.fattrib & AM_DIR))
-                return FR_EXIST;            // a file in the way
-        } else if (fr != FR_OK) {
-            return fr;
+        fs_err_t err = fs_mkdir(who, dir);
+        if (err == FS_EXIST || err == FS_ACCES) {
+            fs_stat_t st;
+            fs_err_t found = fs_stat(who, dir, &st);
+            if (found == FS_OK && st.kind != FS_KIND_DIR)
+                return FS_EXIST;            // a file in the way
+            if (err == FS_ACCES && found != FS_OK)
+                return FS_ACCES;
+        } else if (err != FS_OK) {
+            return err;
         }
     }
-    return FR_OK;
+    return FS_OK;
 }
 
 // Replacing a file (`replace`, and `dest` exists) moves it aside first, so that whichever step
 // fails, neither the old file nor the new one is lost:
 //   1. dest -> dest.old (old_name(): a long name is cut like the .part's, #883). An existing
-//      dest.old is never overwritten: FatFs refuses to rename onto it (FR_EXIST), and that is a
-//      failure of this step. On failure the new file stays in the .part, and both names are
+//      dest.old is never overwritten: the layer refuses to rename onto it (FS_EXIST), and that is
+//      a failure of this step. On failure the new file stays in the .part, and both names are
 //      printed (FILES_KEPT).
 //   2. part -> dest. On failure dest.old is renamed back to dest (FILES_NOT_INSTALLED, the
 //      caller deletes the .part); if even that fails, the old file is at dest.old and the new
 //      one in the .part, and both are printed (FILES_KEPT).
 //   3. dest.old removed; if that fails it is only said (the new file is in place).
 // Without an old file only step 2 runs, and its failure is FILES_NOT_INSTALLED.
+// The words are files_error_at()'s, from the FRESULT FatFs gave (fs_name_to_fresult()), until
+// the callers move onto the layer and its words (#1196).
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
                                    const char *part, const char *dest, bool replace,
                                    const char **why) {
-    FILINFO fi;
+    const fs_cred_t *who = files_cred(sh);
+    fs_stat_t st;
     char old[PATH_LEN + 8];     // <dest>.old (old_name(): a name too long for it cut first)
     bool aside = false;
-    FRESULT fr;
-    if (f_stat(dest, &fi) == FR_OK) {
-        if (fi.fattrib & AM_DIR) {
+    fs_err_t err;
+    if (fs_stat(who, dest, &st) == FS_OK) {
+        if (st.kind == FS_KIND_DIR) {
             *why = "is a directory";
             return FILES_NOT_INSTALLED;
         }
@@ -306,28 +328,29 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
             *why = "path too long";
             return FILES_NOT_INSTALLED;
         }
-        fr = f_rename(dest, old);
-        if (fr != FR_OK) {
+        err = fs_rename(who, dest, old, 0);
+        if (err != FS_OK) {
             files_say(sh, true, cmd, ": ", dest, ": can't move it aside to ", old, ": ",
-                      files_error_at(fr, FILES_CREATE, old), NULL);
+                      files_error_at(fs_name_to_fresult(err), FILES_CREATE, old), NULL);
             files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
             *why = "not replaced";
             return FILES_KEPT;
         }
         aside = true;
     }
-    fr = f_rename(part, dest);
-    if (fr != FR_OK) {
-        *why = files_error_at(fr, FILES_CREATE, dest);
-        if (aside && f_rename(old, dest) != FR_OK) {
+    err = fs_rename(who, part, dest, 0);
+    if (err != FS_OK) {
+        *why = files_error_at(fs_name_to_fresult(err), FILES_CREATE, dest);
+        if (aside && fs_rename(who, old, dest, 0) != FS_OK) {
             files_say(sh, true, cmd, ": the old file is in ", old, NULL);
             files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
             return FILES_KEPT;
         }
         return FILES_NOT_INSTALLED;
     }
-    if (aside && (fr = f_unlink(old)) != FR_OK)
-        files_say(sh, true, cmd, ": ", old, ": ", files_error_at(fr, FILES_DELETE, old),
+    if (aside && (err = fs_remove(who, old)) != FS_OK)
+        files_say(sh, true, cmd, ": ", old, ": ",
+                  files_error_at(fs_name_to_fresult(err), FILES_DELETE, old),
                   " (the old file; remove it by hand)", NULL);
     *why = NULL;
     return FILES_INSTALLED;
@@ -657,7 +680,7 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
     // above it (`mv ../* /x` from /a/b), another shell's, a running script's.
     // (src isn't the root, nor too long: samepath_refusal() said so above.)
     const char *who = NULL;
-    if (ss.found && (ss.fi.fattrib & AM_DIR) &&
+    if (ss.found && ss.st.kind == FS_KIND_DIR &&
         (refused = rm_cwd_refusal(sh, src, &who)) != NULL) {
         files_say(sh, true, "mv: ", a, ": ", refused, who ? " (" : "", who ? who : "",
                   who ? ")" : "", NULL);
@@ -1005,7 +1028,7 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
     // A path too long to compare wasn't looked at in full: it is looked up by itself.
     FILINFO sfi;
     bool dir = same == SAMEPATH_TOO_LONG ? f_stat(src, &sfi) == FR_OK && (sfi.fattrib & AM_DIR)
-                                         : ss.found && (ss.fi.fattrib & AM_DIR);
+                                         : ss.found && ss.st.kind == FS_KIND_DIR;
     if (strcmp(src, "/") == 0 || dir) {
         files_say(sh, true, "cp: ", a, ": is a directory (cp copies files)", NULL);
         shell_job_failed(sh);

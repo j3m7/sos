@@ -50,6 +50,7 @@
 #include "files/bigjob.h"
 #include "files/gz.h"
 #include "files/tar_parse.h"
+#include "fs/fs_fresult.h"
 #include "man/man_topic.h"
 #include "net/http.h"
 #include <wolfssl/wolfcrypt/settings.h>
@@ -244,8 +245,9 @@ static void start_page(shell_t *sh, install_job_t *j, const char *topic) {
     page_path(final, sizeof(final), MAN_DIR, topic);
     if (!j->dir_made) {
         // /sys is written by SOS from any shell, but only from the fixed source (the firmware's
-        // own commit; docs/design/fs-layout.md §3.1), so there is no files_write_allowed() here.
-        FRESULT fr = files_make_dirs(MAN_DIR, true);
+        // own commit; docs/design/fs-layout.md §3.1), so there is no files_write_allowed() here,
+        // and the layer is told it is the system writing.
+        FRESULT fr = fs_name_to_fresult(files_make_dirs(&FS_SYSTEM, MAN_DIR, true));
         if (fr != FR_OK) {
             shell_eprintf(sh, "man install: %s: %s\n", MAN_DIR, files_error(fr));
             shell_job_failed(sh);

@@ -23,6 +23,7 @@
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "shell/charwidth.h"
 #include "shell/shell.h"
 #include "test.h"
@@ -395,6 +396,7 @@ TEST(du_big_slow_and_stopped) {
 }
 
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(du_used_is_what_the_card_lost);
     RUN(du_counts_an_exfat_directorys_recorded_clusters);
     RUN(du_lines_and_arguments);

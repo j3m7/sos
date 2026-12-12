@@ -33,6 +33,7 @@
 #include "files/tar_write.h"
 #include "shell/shell.h"
 #include "tar_tools.h"
+#include "fs_stub_backend.h"
 #include "test.h"
 #include "time/tzshow.h"
 
@@ -634,6 +635,7 @@ static void run(const char *line) {
 
 static void setup(void) {
     card_clear();
+    fs_init(&fs_stub_backend);          // the helpers on the layer reach this card
     heap_free_now = 300 * 1024;
     heap_counts = false;
     write_space = 4096;

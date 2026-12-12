@@ -20,6 +20,7 @@
 #include "ssh/sftp_fs.h"
 #include "time/timeconv.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "test.h"
 
 // --- what files.c and sftp_fs.c use besides FatFs -----------------------------------------------
@@ -132,6 +133,7 @@ TEST(exfat_scp_upload_keeps_the_time) { scp_upload_keeps_the_time(FM_EXFAT); }
 TEST(exfat_sizes) { sizes(FM_EXFAT); }
 
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(exfat_scp_upload_keeps_the_time);
     RUN(exfat_sizes);
 )

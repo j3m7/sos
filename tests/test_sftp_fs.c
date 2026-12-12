@@ -19,6 +19,7 @@
 #include "files/sdcard.h"
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
+#include "fs_stub_backend.h"
 #include "test.h"
 
 // --- a card in memory, behind FatFs's functions -------------------------------------------------
@@ -208,6 +209,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)
 
 static void setup(void) {
     memset(card, 0, sizeof(card));
+    fs_init(&fs_stub_backend);          // the helpers on the layer reach this card
     nsyncs = 0;
     sync_result = write_result = FR_OK;
     lseek_limit = 0;

@@ -372,14 +372,36 @@ const char *files_error(FRESULT fr) {
     return fr == FR_NO_FILE || fr == FR_NO_PATH ? "no such file" : buf;
 }
 
-FRESULT files_make_dirs(const char *path, bool self) {
+// FatFs's results as the layer's, for the stand-in below: fs_name_to_fresult() in store.c gives
+// the same FRESULT back.
+static fs_err_t from_fresult(FRESULT fr) {
+    switch (fr) {
+    case FR_OK:                  return FS_OK;
+    case FR_NO_FILE:             return FS_NOENT;
+    case FR_NO_PATH:             return FS_NOPATH;
+    case FR_EXIST:               return FS_EXIST;
+    case FR_DENIED:              return FS_NOSPC;
+    case FR_LOCKED:              return FS_BUSY;
+    case FR_TOO_MANY_OPEN_FILES: return FS_NFILE;
+    case FR_INVALID_NAME:        return FS_INVAL;
+    case FR_INT_ERR:             return FS_CORRUPT;
+    case FR_NOT_ENOUGH_CORE:     return FS_NOMEM;
+    case FR_NOT_READY:           return FS_NOCARD;
+    case FR_INVALID_OBJECT:      return FS_STALE;
+    default:                     return FS_IO;
+    }
+}
+
+// As files.c's, on FatFs: the layer's write check doesn't apply here.
+fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
+    (void)who;
     char p[256];
     snprintf(p, sizeof(p), "%s", path);
     size_t n = strlen(p);
     if (!self) {
         char *slash = strrchr(p, '/');
         if (!slash || slash == p)
-            return FR_OK;
+            return FS_OK;
         *slash = '\0';
         n = strlen(p);
     }
@@ -390,10 +412,10 @@ FRESULT files_make_dirs(const char *path, bool self) {
             FRESULT fr = f_mkdir(p);
             p[i] = c;
             if (fr != FR_OK && fr != FR_EXIST)
-                return fr;
+                return from_fresult(fr);
         }
     }
-    return FR_OK;
+    return FS_OK;
 }
 
 void files_cat(shell_t *sh, const char *who, const char *arg) {

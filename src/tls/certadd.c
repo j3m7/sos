@@ -40,6 +40,7 @@
 #include "core/log.h"
 #include "files/files.h"
 #include "files/stage.h"
+#include "fs/fs_fresult.h"
 #include "net/http.h"
 #include "time/timeconv.h"
 #include "time/timesync.h"
@@ -642,7 +643,8 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         shell_eprintf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, why);
         goto out;
     }
-    FRESULT fr = files_make_dirs(CARD_TLS_DIR, true);
+    // The console's (certadd_start() refused any other shell): its cred lets it make /var/conf.
+    FRESULT fr = fs_name_to_fresult(files_make_dirs(files_cred(sh), CARD_TLS_DIR, true));
     if (fr != FR_OK) {
         shell_eprintf(sh, CMD ": " CARD_TLS_DIR ": %s\n", files_error(fr));
         goto out;

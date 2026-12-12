@@ -229,6 +229,15 @@ static const char *refusal(shell_t *sh, const char *path, bool recursive, bool d
     return NULL;
 }
 
+// f_stat(), and whether `path` is a directory. Not inlined: its FILINFO is on the stack only
+// while it runs, not beside rm_path()'s samepath_stat_t.
+static __attribute__((noinline)) FRESULT stat_dir(const char *path, bool *dir) {
+    FILINFO fi;
+    FRESULT fr = f_stat(path, &fi);
+    *dir = fr == FR_OK && (fi.fattrib & AM_DIR);
+    return fr;
+}
+
 // One path: deleted now, or (-r, a directory) its tree started in j->tree.
 static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
     char path[PATH_LEN];
@@ -244,19 +253,18 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
     samepath_t in_cwd = strcmp(path, "/") ? samepath_move_stat(path, sh->cwd, &ps, NULL)
                                           : SAMEPATH_INSIDE;
     FRESULT fr = FR_OK;
+    bool dir = ps.found && ps.st.kind == FS_KIND_DIR;
     if (!ps.found)
-        fr = f_stat(path, &ps.fi);
-    const FILINFO *fi = &ps.fi;
+        fr = stat_dir(path, &dir);
     const char *who;
-    const char *why = refusal(sh, path, rj->recursive, fr == FR_OK && (fi->fattrib & AM_DIR),
-                              in_cwd, &who);
+    const char *why = refusal(sh, path, rj->recursive, dir, in_cwd, &who);
     if (why) {
         say(sh, true, "rm: ", arg, ": ", why, who ? " (" : "", who ? who : "", who ? ")" : "",
             NULL);
         shell_job_failed(sh);
         return;
     }
-    if (fr == FR_OK && (fi->fattrib & AM_DIR) && rj->recursive) {
+    if (fr == FR_OK && dir && rj->recursive) {
         int slot = -1;
         for (int i = 0; i < RM_RUNNING_MAX && slot < 0; i++)
             if (!running[i])
@@ -279,7 +287,7 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
         fr = f_unlink(path);
     if (fr == FR_OK) {
         if (rj->verbose)
-            say(sh, false, "deleted ", path, fi->fattrib & AM_DIR ? "/" : "", NULL);
+            say(sh, false, "deleted ", path, dir ? "/" : "", NULL);
         return;
     }
     why = files_error_at(fr, FILES_DELETE, path);

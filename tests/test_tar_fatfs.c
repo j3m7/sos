@@ -25,6 +25,7 @@
 #include "files/sdcard.h"
 #include "files/tar.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "shell/shell.h"
 #include "test.h"
 
@@ -405,6 +406,7 @@ TEST(tar_cf_refuses_an_archive_with_no_room_for_its_temporary) {
 }
 
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(a_254_character_name_round_trips_through_tar);
     RUN(tar_cf_refuses_an_archive_with_no_room_for_its_temporary);
     RUN(xf_dates_files_and_directories_on_exfat);

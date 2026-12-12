@@ -34,6 +34,7 @@
 #include "shell/script.h"
 #include "core/log.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "shell/shell.h"
 #include "test.h"
 
@@ -1556,6 +1557,7 @@ TEST(a_refused_create_never_counts_a_whole_fat) {
 }
 
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(walk_visits_each_entry_once);
     RUN(rm_reads_a_large_directory_twice);
     RUN(cp_to_a_254_character_name);

@@ -56,7 +56,7 @@ static bool too_slow(reader_t *r) {
     return true;
 }
 
-static glob_open_t fs_open(glob_fs_t *fs, const char *path) {
+static glob_open_t dir_open(glob_fs_t *fs, const char *path) {
     reader_t *r = reader_of(fs);
     if (!resolve(r, path))
         return GLOB_OPEN_NONE;              // too long to be a name anything could open
@@ -73,7 +73,7 @@ static glob_open_t fs_open(glob_fs_t *fs, const char *path) {
 }
 
 // Long names only (fname, never altname: §3.2).
-static const char *fs_next(glob_fs_t *fs, bool *dir) {
+static const char *dir_next(glob_fs_t *fs, bool *dir) {
     reader_t *r = reader_of(fs);
     if (too_slow(r))
         return NULL;
@@ -88,7 +88,7 @@ static const char *fs_next(glob_fs_t *fs, bool *dir) {
     return r->fi.fname;
 }
 
-static void fs_close(glob_fs_t *fs) {
+static void dir_close(glob_fs_t *fs) {
     reader_t *r = reader_of(fs);
     if (r->open)
         f_closedir(&r->dir);
@@ -112,7 +112,7 @@ glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
         return NULL;
     }
     memset(r, 0, sizeof(*r));
-    r->fs = (glob_fs_t){fs_open, fs_next, fs_close, fold, NULL};
+    r->fs = (glob_fs_t){dir_open, dir_next, dir_close, fold, NULL};
     r->sh = sh;
     r->start_us = time_us_64();
     return &r->fs;
@@ -120,7 +120,7 @@ glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
 
 void glob_fs_end(glob_fs_t *fs) {
     if (fs) {
-        fs_close(fs);
+        dir_close(fs);
         heap_release(HEAP_FILES, fs);
     }
 }

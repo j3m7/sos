@@ -26,6 +26,7 @@
 #include "ssh/sftp_fs.h"
 #include "files/dirtable_ff.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "test.h"
 
 // --- what files.c and sftp_fs.c use besides FatFs -----------------------------------------------
@@ -266,19 +267,20 @@ static void sftp_rename(BYTE fmt) {
 }
 
 // samepath_move_stat() answers as samepath_move() does, and what it hands back is what f_stat()
-// says (#1011): the caller may use it instead of looking the path up again.
+// says (#1011): the caller may use it instead of looking the path up again. It holds the
+// layer's fs_stat_t, whose kind is all it keeps of the attributes.
 static void stat_as_lookup(const char *path, const samepath_stat_t *st) {
     if (!strcmp(path, "/")) {
-        CHECK(st->found && (st->fi.fattrib & AM_DIR));
+        CHECK(st->found && st->st.kind == FS_KIND_DIR);
         return;
     }
     FILINFO fi;
     bool there = f_stat(path, &fi) == FR_OK;
     CHECK_EQ(st->found, there);
     if (there && st->found) {
-        CHECK(!strcmp(st->fi.fname, fi.fname));
-        CHECK_EQ(st->fi.fattrib, fi.fattrib);
-        CHECK(st->fi.fsize == fi.fsize);
+        CHECK(!strcmp(st->st.name, fi.fname));
+        CHECK_EQ(st->st.kind == FS_KIND_DIR, (fi.fattrib & AM_DIR) != 0);
+        CHECK(st->st.size == fi.fsize);
     }
 }
 
@@ -409,6 +411,7 @@ TEST(sftp_rename_refuses_into_itself) {
 }
 
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(fatfs_itself_loses_the_tree);
     RUN(paths_compared_as_stored);
     RUN(mv_and_cp);

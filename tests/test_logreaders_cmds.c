@@ -30,6 +30,7 @@
 #include "ssh/sftp_fs.h"
 #include "lua/lua_held.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "test.h"
 
 // --- what the modules need around them --------------------------------------------------------
@@ -253,6 +254,7 @@ TEST(a_scripts_held_file_ends_at_a_rotation_and_gives_its_place_back) {
 }
 
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(a_paused_cat_across_a_rotation_says_so_at_fg);
     RUN(a_killed_cat_gives_its_place_back);
     RUN(an_sftp_handle_is_ended_by_a_rotation_and_freed_by_close);

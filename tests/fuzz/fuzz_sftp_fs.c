@@ -33,6 +33,7 @@
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
 
+#include "../fs_stub_backend.h"
 #include "fat_model.h"
 #include "fuzz.h"
 
@@ -330,6 +331,7 @@ static int take_fd(const uint8_t **data, size_t *size) {
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     memset(card, 0, sizeof(card));
+    fs_init(&fs_stub_backend);          // the helpers on the layer reach this card
     fail_with = FR_OK;
     now = 1000000;
     bool opened[8] = {false};
