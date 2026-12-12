@@ -1,0 +1,184 @@
+# lib/lwext4: SOS's copy of lwext4
+
+lwext4, at the commit `UPSTREAM` names, with upstream's `src/` and `include/` at their paths,
+less the MBR and partition code SOS doesn't use (`src/ext4_mbr.c`, `src/ext4_partition.c`,
+`include/ext4_mbr.h`, `include/ext4_partition.h`): SOS writes the card's partition table
+itself (docs/design/ext4.md §5.6). Licence: BSD-3-Clause, but `src/ext4_extent.c` and
+`src/ext4_xattr.c` are GPL-2.0-or-later, and `include/misc/queue.h` (BSD-3-Clause) and
+`tree.h` (BSD-2-Clause) keep their own notices; each file's header says which. `LICENSE` is
+upstream's.
+
+SOS's configuration of lwext4 is SOS's own file, `config/lwext4/generated/ext4_config.h`, not a
+change here. With it, extended attributes are compiled out and `src/ext4_xattr.c` isn't built.
+
+To update from upstream, see docs/design/sd-vendor.md §4.
+
+## Changes
+
+Each change is marked in the code with `Changed by SOS` and this file's name.
+
+docs/design/ext4.md §5.2 lists the ones expected; phase 1 (#1188) makes those its measurements
+need, and those its fuzzing finds (§5.2, 6).
+
+### `include/ext4_debug.h`: a failed assert goes to the user's handler
+
+docs/design/ext4.md §5.2, 1. Not offered upstream as it is; an option upstream might take.
+
+With `CONFIG_HAVE_OWN_ASSERT`, upstream's `ext4_assert()` printed the file and line and looped
+forever: on SOS that stops the main loop until the watchdog resets the board, with no record of
+why. Now it calls `ext4_assert_failed(file, line)`, which the user provides and which doesn't
+return; SOS's (`src/fs/ext4_board.c`) is the fatal path, which records the message and resets.
+The file is `__FILE_NAME__` where the compiler has it, so the image doesn't hold build paths.
+SOS's firmware builds set `CONFIG_HAVE_OWN_ASSERT=1`, so asserts stay on whatever `NDEBUG`
+says; the host tests keep the C library's `assert()`.
+
+### `src/ext4_fs.c`: a hole where a block must be is EIO, not an assert
+
+Found by fuzzing (`tests/fuzz/fuzz_ext4.c`; the input is
+`tests/fuzz/corpus/ext4/crash-hole-assert`). Upstream's issue tracker has no report of it as of
+2026-12-11; offer it upstream.
+
+`ext4_fs_get_inode_dblk_idx()` maps a file's block to the volume's. Its callers that pass
+`support_unwritten` false (the directory index, the journal's map) need a real block back, and
+read it at once. Upstream asserted that on the extent path and gave back 0 on the others (an
+empty file, a hole in the block map), which the caller then read as block 0: the boot block and
+the superblock. A damaged card could then stop the board at an assert, or have directory code
+work on block 0. With the change, every path returns `EIO` for a hole the caller can't take,
+and `ext4_fs_indirect_find_goal()`'s lookup, which handles a hole itself, passes true.
+
+### `src/ext4_blockdev.c`, `src/ext4_fs.c`, `src/ext4_balloc.c`: block 0, groups, frees
+
+Found by fuzzing (`tests/fuzz/corpus/ext4/crash-block-zero`); offer upstream.
+
+The cache uses block id 0 for "no block": `ext4_bcache_free()` asserts that a buffer's id isn't
+0, but `ext4_block_get()` accepted 0, so a metadata pointer of 0 on a damaged card got a buffer
+that asserted when it was let go. The case found: an inode pointing past the volume's end, whose
+removal freed that block; its block group didn't exist, and the group's descriptor, read from
+beyond the table, named block 0 as the bitmap. With the changes:
+- `ext4_block_get_noread()` (and so `ext4_block_get()`) refuses block 0 with `EIO`. The
+  superblock, the only structure in block 0 at 4 KB blocks, is read and written directly, not
+  through the cache.
+- `ext4_fs_get_block_group_ref()` refuses a group past the volume's last with `EIO`.
+- `ext4_balloc_free_block()` and `ext4_balloc_free_blocks()` free only blocks of the data area
+  (after the first data block, before the end); another number is `EIO`. A run of 0 blocks is
+  nothing to do.
+
+### `src/ext4_balloc.c`, `src/ext4_extent.c`: file data only in the data area
+
+Found by fuzzing (`tests/fuzz/corpus/ext4/crash-extent-block-zero`); offer upstream.
+
+A damaged block bitmap showed block 0 free at 4 KB blocks, and the allocator handed it to a file
+being appended to. An assert in `ext4_fs_append_inode_dblk()` stopped it; without the assert the
+data would have gone over the superblock through `ext4_block_writebytes()`, which bypasses the
+cache and so the block 0 check above. Linux guards the same with its "system zone" check. With
+the changes:
+- `ext4_balloc_alloc_block()` refuses, with `EIO`, a block that isn't in the data area or is one
+  of its group's structures (superblock and descriptor copies, reserved descriptor blocks, the
+  two bitmaps, the inode table). The transaction is dropped, so the bitmap isn't changed.
+  Without flex_bg, which SOS's volumes don't have (§5.5 of docs/design/ext4.md), a group's
+  structures are in the group, so the group's own are the ones to check.
+- `ext4_balloc_try_alloc_block()` reports such a block as not free, so the caller searches.
+- `ext4_extent_get_blocks()` refuses, with `EIO`, an extent covering the block asked for that
+  doesn't lie in the data area (after the first data block, before the end). This one is a
+  guard for reading: no input yet reaches it.
+
+### `src/ext4.c`, `src/ext4_fs.c`, `src/ext4_extent.c`: truncation steps over holes
+
+Found by fuzzing (`tests/fuzz/corpus/ext4/slow-trunc-holes`, `slow-trunc-journal`); offer
+upstream.
+
+`ext4_trunc_inode()` cuts a truncation into steps of `CONFIG_MAX_TRUNCATE_SIZE` counted from the
+file's size, one transaction each. A damaged inode claiming a size far past its blocks was
+removed in one transaction per megabyte of holes: 20 s on the host for one removal, inside one
+call. And for a block-mapped file, `ext4_fs_truncate_inode()` looked up every block between the
+two sizes, holes included. With the changes:
+- `ext4_fs_mapped_end()` (with `ext4_extent_mapped_end()` for extents) gives an upper bound of
+  the block after the last mapped one: the rightmost extent's end, or for a block map the
+  rightmost non-zero pointer at each level, in at most three block reads.
+- Each step starts from that bound when it is below the size, so the steps number at most the
+  extents plus the mapped data in steps; the last step sets the size as before.
+- The block map's release loop stops at the bound.
+- A step that leaves blocks mapped past the size it set (found by fuzzing,
+  `tests/fuzz/corpus/ext4/slow-trunc-stuck`: a damaged map the truncation can't free) ends the
+  removal with `EIO`, rather than stepping down from that block a megabyte at a time.
+- `ext4_fs_truncate_inode()` counts blocks in 64 bits (found by fuzzing,
+  `tests/fuzz/corpus/ext4/slow-trunc-wrap`). In 32, a damaged size wrapped the old count below
+  the new one, and the block map's release loop ran for about 4 billion blocks.
+A sparse file SOS made (none so far) is removed in fewer transactions the same way.
+
+### `src/ext4_dir.c`: a linear walk of a directory stops at 64 blocks
+
+Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-linear`); offer upstream as an option.
+
+A lookup in a directory without an index, or with one found damaged (lwext4 then clears the flag
+and searches linearly), read every block of the directory in one call: 13 s on the host for a
+damaged directory whose extent claimed thousands of blocks, minutes on the board. On the volumes
+SOS mounts a directory past one block always has an index: lwext4 indexes every directory it
+makes, and Linux indexes one when it grows a second block. So `ext4_dir_find_entry()` and
+`ext4_dir_add_entry()` refuse, with `EIO`, a linear walk of more than `EXT4_DIR_LINEAR_MAX` (64)
+blocks; indexed lookups are unchanged.
+
+### `src/ext4_dir.c`: a hole in a directory is EIO
+
+Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-holes`); offer upstream as an option.
+
+`ext4_dir_iterator_seek()` skipped a hole in a directory, block by block. A directory whose size
+a damaged card had set to 3.7 GB took one listing call through millions of blocks: 8 s on the
+host, far more on the board, inside one call (docs/design/ext4.md §4.6: every call bounded).
+Neither lwext4 nor Linux writes a directory with holes, so a hole is `EIO` here. Upstream's
+skipping matches Linux's reading of plain directories, which SOS doesn't need: it mounts only
+volumes of its own shape (§5.5).
+
+### `src/ext4.c`, `include/ext4.h`: replace on rename (`ext4_frename_replace()`)
+
+docs/design/ext4.md §5.2, 3. Upstream's `ext4_frename()` refuses an existing destination
+(`EEXIST`), so a file can't be replaced in one step, and a cut between removing the old file and
+renaming the new one leaves neither name. `ext4_frename_replace(path, new_path, displaced)`
+does it in one transaction: the file at `new_path` moves to `displaced`, the file at `path`
+takes its place, and `path` goes. The old file is moved rather than removed because removing a
+file longer than one truncation step takes several transactions (below), which can't sit inside
+the rename's; the caller removes `displaced` afterwards, and the file layer's mount-time sweep
+removes any a cut left. Only files: a directory on either side is `EISDIR`. No destination: a
+plain rename. The same file on both names: nothing. Not for upstream as it stands (the displaced
+name is SOS's way); upstream would want a rename that frees the old file in the same
+transaction when it is short.
+
+### `src/ext4.c`: a long truncation's steps written one at a time
+
+docs/design/ext4.md §5.2, 7 and §9.1. `ext4_trunc_inode()` cuts a truncation or removal longer
+than `CONFIG_MAX_TRUNCATE_SIZE` into one transaction per step, but kept every step's records in
+memory until the journal filled: a fragmented file at 1 KB blocks held 62 cache blocks. After
+each step's transaction now, `ext4_block_cache_flush()` writes its blocks, the journal lets go of
+their records, and the memory held stays one step's. SOS sets the step to 1 MB
+(`config/lwext4/generated/ext4_config.h`). Offer upstream as an option.
+
+### `src/ext4.c`: a commit's error is returned
+
+Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-rm-name`); offer upstream.
+
+`ext4_trans_stop()` returns the commit's result, and every caller in `ext4.c` dropped it. A
+commit that fails (a card write error, or a damaged journal) frees the transaction with its
+changes, so the call reported success for changes that were gone. `ext4_dir_rm()` then found
+the same entry again and removed it again, without end: minutes on the host. Every caller now
+returns the error. In `ext4_fwrite()` a failed commit reports no bytes written; the open file's
+position and size are then ahead of the volume, so the file layer has to stop trusting a mount
+after such an error (a phase 3 item, docs/design/ext4.md §9).
+
+### `src/ext4.c`: a directory removal that leaves its entry is EIO
+
+Found by fuzzing, with the change above; offer upstream.
+
+`ext4_dir_rm()` walks a directory by position but removes each entry by name. In a damaged
+directory (two entries with one name) the name finds the other entry, and the walk would come
+back to this one and free its inode again. After the unlink, the entry under the walk must show
+inode 0 (the removal clears it in the cached block both share); otherwise `EIO`.
+
+### `src/ext4_balloc.c`, `src/ext4_ialloc.c`: freeing what is free is EIO
+
+Found by fuzzing, with the changes above; offer upstream.
+
+`ext4_balloc_free_block()` and `ext4_balloc_free_blocks()` cleared bitmap bits without
+looking, so a damaged extent that maps a free block, a group's structures, or another file's
+block counted it free twice and dropped it from the cache. Each block must be in use and pass
+`ext4_balloc_is_data()`; otherwise `EIO`, before anything changes in that group.
+`ext4_ialloc_free_inode()` likewise refuses an inode its bitmap shows free.

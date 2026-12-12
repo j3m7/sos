@@ -223,6 +223,7 @@ pasted are left out.
 | `gzip [-k] [-f] [-1..-9] <file>...`<br>`gzip -c [-1..-9] <file>... > <file>`<br>`<command> \| gzip [-1..-9] [-] > <file>` | any | compress files on the card ([page](../man/gzip.txt)) |
 | `tar tf <archive>`<br>`tar xf <archive> [-C <dir>] [-f]`<br>`tar cf <archive> [-C <dir>] [-f] <path>...`<br>`tar czf <archive> [-C <dir>] [-f] <path>...`<br>`<command> \| tar t\|x [-C <dir>] [-f]`<br>`tar c\|cz [-C <dir>] <path>... \| <command>` | any | list, extract and make tar archives on the card ([page](../man/tar.txt)) |
 | `sd`<br>`sd info`<br>`sd speed [<MHz>]` *(console only to change)*<br>`sd unmount` *(console only)*<br>`sd mount` *(console only)*<br>`sd check` *(console only)*<br>`sd check fix` *(console only)*<br>`sd test [<KB> [keep]]` *(console only)*<br>`sd format [plain]` *(console only)*<br>`sd detect [<gpio> \| off]` *(console only to change)* | any (marked forms: console only) | the SD card: information, speed, unmounting, checks, benchmark, format ([page](../man/sd.txt)) |
+| `ext4` *(console only)*<br>`ext4 format [1k] [MB]` *(console only)*<br>`ext4 mount \| umount` *(console only)*<br>`ext4 files <n> \| small <n>` *(console only)*<br>`ext4 write <MB> [KB]` *(console only)*<br>`ext4 fill <percent>` *(console only)*<br>`ext4 load [next [n]] \| verify \| raw <MB>` *(console only)*<br>`ext4 set <setting> <value>` *(console only)* | console only | measure lwext4 on the card (test builds) ([page](../man/ext4.txt)) |
 
 ## Editor
 

@@ -1,7 +1,7 @@
 # ext4 on the card: design note for lwext4 and the file layer
 
-Status (2026-12-11): proposed; nothing is built. Phase 1 is #1188; the later phases have no
-issue yet. The user made the decisions in §12 on 2026-12-11. §13 holds the one question still
+Status (2026-12-12): phase 1 (#1188) is done and its results are §9.2; the later phases have
+no issue yet. The user made the decisions in §12 on 2026-12-11 and 2026-12-12; no question is
 open. lwext4 was read at commit `b2d8fe0` (2026-11-21); every statement about it below is from
 that reading unless marked measured or estimated.
 
@@ -323,12 +323,15 @@ optimization and hardening flags, not its warning set.
 
 ### 5.2 Patches expected
 
-Phase 1 produces the real list. Known now:
+Phase 1's list, with why and when to drop each, is `lib/lwext4/SOS-CHANGES.md`; §9.2 sums it
+up. Of the ones expected before it:
 
 1. **Asserts** go to SOS's fatal path (log, then reset), not a loop.
 2. **Allocation failures** inside the journal and the cache return `ENOMEM`.
 3. **Replace on rename:** removing the destination, linking the new name and unlinking the old
-   in one transaction.
+   in one transaction. Done as `ext4_frename_replace()`, with one change: the old file moves to
+   a displaced name instead of being removed, since removing a long file takes several
+   transactions; the caller removes it after.
 4. **A time hook** called where an inode is created.
 5. **`ext4_mkfs()`'s directory hash seed** from the caller (it is four constants today,
    `ext4_mkfs.c:300-303`): `sd format` supplies random words.
@@ -439,21 +442,21 @@ is, not who made it.
 
 ### 5.6 `sd format`
 
-`sd format [plain]` keeps its words and makes ext4. Parameters, to be fixed by phase 1's figures:
+`sd format [plain]` keeps its words and makes ext4. Parameters, as decided after phase 1's
+figures (decision §12, 12):
 
-| Parameter | lwext4's default | Proposed start | Why |
+| Parameter | lwext4's default | SOS | Why |
 |---|---|---|---|
-| Block size | 4096 | 4096 on both boards (decision §12, 8); 1024 measured beside it as the Pico 2 W's fallback | 4 KB keeps a 64 GB card at about 480 groups; 1 KB quarters each cache block but makes about 7,600 groups |
+| Block size | 4096 | 4096 on both boards (decisions §12, 8 and 12); 1024 was measured beside it and not taken | 4 KB keeps a 64 GB card at about 480 groups; 1 KB quarters each cache block but makes about 7,600 groups |
 | Inodes | one per 16 KB of card | one per 256 KB, at least 16,384 | Format time and inode-table space: 64 GB gives 244,000 inodes and 60 MB of tables (about 30 s, estimated) against 1 GiB |
 | Journal | 1/64 of the card, up to 32,768 blocks (128 MB) | 1,024 blocks (4 MB), the least lwext4 makes | Recovery reads the used log in one call |
 | Features | ext4: extents, `dir_index`, `filetype`, `sparse_super`, `large_file` | the same, with the journal | What `ext4_mkfs()` can make |
 | UUID and hash seed | caller's UUID; fixed seed | both random | Patch 5 |
 
 - **Per board** (decision §12, 7): a card stays with its board, so the Pico 2 W may format
-  differently from the Plus 2 W. The candidate for the Pico 2 W, if 4 KB blocks cost too much
-  SRAM there, is 1 KB blocks with a journal of 1,024 blocks (1 MB): §9.1 shows a 4 MB journal
-  at 1 KB blocks holds four times the records in memory. Phase 1 measures speed and the
-  longest call at both sizes; the choice is decision §12, 8, and §13, 1 sets the rest.
+  differently from the Plus 2 W. Phase 1 measured 1 KB blocks with a 1 MB journal beside
+  4 KB as the Pico 2 W's fallback; 4 KB fitted its SRAM budget, so both boards format the
+  same and differ only in the cache (decision §12, 12).
 - **The partition table** stays what `f_mkfs()` makes now: one partition over the card, aligned
   to 4 MB. `ext4_mkfs()` writes none, so `sd format` writes it and lwext4 formats inside it.
 - **Encrypted cards:** unchanged above the file system: the header, the key shown once, then the
@@ -642,6 +645,137 @@ included:
 The probe is `probe.c` in `ext4-probe/` beside this note's branch, not in the tree; phase 1's
 H tests replace it.
 
+### 9.2 Phase 1 results, 2026-12-11
+
+lwext4 at `b2d8fe0` with the changes in `lib/lwext4/SOS-CHANGES.md`, built into a test image
+(`-DSOS_EXT4_TEST=ON`, the `ext4` console command, docs/development.md). Boards: dev-1, a Pico 2
+W with a 7.7 GB card encrypted under the file layer's XTS layer; dev-3, a Plus 2 W with a plain
+60.9 GB card. The block glue (`src/fs/ext4_board.c`) goes through `disk_read`/`disk_write`, so
+dev-1's figures include the encryption. "Cache N" is lwext4's cache threshold
+(`CONFIG_BLOCK_DEV_CACHE_SIZE`); write-back off unless said.
+
+**Go.** No stop condition was met. Every crash, assert and hang fuzzing found was a small patch.
+No cut damaged a volume, and no reset on the board lost a finished file. Memory, the longest
+call and recovery are all inside their limits. Speed is the one weak figure, and it depends on
+the layer: see E6.
+
+**H1. Cuts.** The workload (create, write, rename, replace, remove, `mkdir`, a 2,000-file
+directory) cut after every block write, then mounted with recovery and checked with
+`e2fsck -fn`: 71,746 cuts at 4 KB blocks and 72,348 at 1 KB, **0 damaged**. A sample of 1 in
+8 was rerun after the last patches, with the same write counts: 0 damaged.
+
+**H2. Fuzzing.** Nine runs under ASan and UBSan, with the shape check in front. Ten findings,
+all fixed, each kept as an input in `tests/fuzz/corpus/ext4/` (`crash-*`, `slow-*`):
+
+- asserts and reads at block 0, from a damaged bitmap or extent, and groups past the last;
+- a hole where a block must be;
+- truncation stepping through a damaged size's holes, a transaction per step (minutes, once
+  over 35 minutes);
+- a truncation whose mapped end doesn't move;
+- a 32-bit block count that wrapped;
+- linear directory lookups over thousands of blocks;
+- holes in a directory;
+- a commit failure that callers ignored, so a directory removal looped for ever.
+
+Run 9 (30 minutes, after the last patches) found nothing.
+
+**H3. Stack and size** (`tools/ext4-stack.sh`, the release flags, extended attributes off):
+
+- The deepest stack below a call SOS makes: **2,080 B** (`ext4_dir_rm`). That is about 1,900 B
+  for the other calls, plus the block glue's read or write, which is called through a pointer.
+  Recursion in the journal's callbacks is cut at the repeat.
+- The largest frame is SOS's own shape check (712 B).
+- Code 59.7 KB, read-only data 3.0 KB, data and bss 2.5 KB. Extended attributes add 5.8 KB of
+  code.
+
+**E1. Format.** 4 KB blocks: 10 to 18 s for 7.7 GB on dev-1, 55 s for 60.9 GB on dev-3, 9 MB
+written, 40 KB peak. 1 KB blocks: 168 s with cache 8 (over the 2-minute stop), 58 to 89 s with
+cache 32.
+
+**E2. Mount and recovery.** A clean mount takes about 3 ms. Recovery takes 12 ms on a clean
+journal and 173 ms after a reset during writes. Over E7's 50 resets the longest was 161 ms, the
+mean 59 ms.
+
+**E3. Memory** (the tag's peak, block buffers included). 4 KB blocks, cache 8:
+
+- 43 KB making 500 files in one directory;
+- 34 KB writing a 32 MB file (with 32 KB calls);
+- 43 KB filling a card to 99 %;
+- 59 KB removing a 1 GB file in one call, 37 KB of it block buffers.
+
+1 KB blocks with cache 32: 37 KB for the directory work. Write-back on breaks the budget (77 KB
+at cache 8, 193 KB at cache 32), so it stays off. On the Plus 2 W the block buffers go to PSRAM
+through the bounce (§5.4); SRAM keeps the small allocations: 1 to 2 KB in everyday work, 22
+KB removing a 1 GB file in one call.
+
+**E4. The longest call.**
+
+- Removing a 1 GB file: **41 s in one `ext4_fremove()`** (about 40 ms per MB). The layer cuts
+  it into 1 MB truncation steps of about 40 ms each, so this is not a stop. `fs_remove()` must
+  truncate in steps before it unlinks.
+- Writing on a card filled to 99 %: longest call 385 ms. A small file there: 119 ms.
+- The first write after a mount: within the figures above.
+- The longest write call anywhere was 392 ms, a 4 KB call that committed a transaction.
+
+**E5. Directories** (per entry; the whole directory for the listing):
+
+| | create | `stat` | rename | remove | list |
+|---|---|---|---|---|---|
+| 500, 4 KB, cache 8 | 153 ms | | | | |
+| 500, 4 KB, cache 32 | 76 ms | | 53 ms | 75 ms | |
+| 500, 1 KB, cache 32 | 69 ms | | 42 ms | 63 ms | |
+| 2,000, 4 KB, cache 8 | 120 ms | 11 ms | 91 ms | 114 ms | 0.23 s |
+| 2,000, 1 KB, cache 32 | 113 ms | 4.75 ms | 43 ms | 65 ms | 0.35 s |
+| 5,000, 4 KB, cache 8 | 115 ms | 11 ms | 92 ms | 116 ms | 0.64 s |
+| 5,000, 1 KB, cache 32 | 81 ms | 5.2 ms | 44 ms | 65 ms | 0.86 s |
+| 2,000, FatFs (#357) | 570 ms | 545 ms | 2.2 s | 2.2 s | 1.9 s |
+
+On dev-3 at 500 entries (4 KB, cache 8): create 67 ms, rename 50, remove 67, `stat` 6.3 ms.
+A 64-block PSRAM cache gave 50, 32, 45 and 0.55 ms. **The directory tables can go**: ext4's
+indexed directories beat them at every size measured.
+
+**E6. Speed.** The size of each write call matters most: lwext4 writes each call's blocks and
+their metadata separately. dev-1, 4 KB blocks, cache 8, a 32 MB file (KB/s):
+
+| KB per call | 4 | 16 | 32 | 64 | 128 |
+|---|---|---|---|---|---|
+| write | 57 | 196 | 326 | 499 | 673 |
+| read | 685 | 851 | 876 | 966 | 1,019 |
+
+- **The card path alone** (the glue, no file system): dev-1 reads 969 KB/s and writes 879 KB/s.
+  dev-3 reads 1,938 KB/s and writes 2,030 KB/s.
+- **dev-3 against FatFs on the same card** (`sd test`, 32 MB): FatFs writes 1,939 KB/s and
+  reads 1,690. ext4 with 256 KB calls writes 1,472 (76 %) and reads 1,833 (108 %). With 32 KB
+  calls ext4 writes 566.
+- **Small files with the journal:** a 4 KB file takes 194 ms at 4 KB blocks with cache 8, and
+  105 ms at 1 KB with cache 32 (dev-1); 108 ms on dev-3.
+- **SRAM against PSRAM on dev-3:** the bounce costs 4 to 15 % (writes 545 against 570 KB/s;
+  per-file metadata 58 against 67 ms). That is under the 12 to 24 % estimated.
+- **Not measured:** `readahead.c`, which works under FatFs; phase 3 decides whether it stays.
+
+**E7. Resets on the board.** 50 resets on dev-1 at random card writes during a write load (the
+`sd fault` hook). Each one was followed by a mount, recovery and a check of every finished file.
+All 50 recovered; 3,099 finished files were read back whole, **0 damaged**, and 28 temporaries
+were swept. The card is encrypted, so the check by `e2fsck` on a computer is the Linux check
+below, on a plain card.
+
+**Not done in phase 1:**
+
+- **The Linux check by hand.** A card formatted by `sd format` mounts and passes `e2fsck` on
+  Linux, and a Linux-made card is refused or accepted as §5.5 says. This one is yours.
+- **§5.2's patches 2, 4 and 5:** `ENOMEM` from failed allocations in the journal and cache, the
+  time hook, and the hash seed. They go into phase 3.
+
+**What phase 3 takes from this:**
+
+- **Writes go through whole**, not in 4 KB pieces: at least 64 KB per lwext4 call where the
+  caller's buffer allows. The `tar x` and SFTP paths have it already.
+- **Removal in steps** (E4).
+- **A directory past 64 blocks without an index is `EIO`** (the linear-walk patch), so the
+  layer reports it as `FS_CORRUPT`.
+- **After a failed commit, the mount is not trusted:** unmount, then remount (the commit patch).
+- **The cache size is a setting per board** (decision §12, 12).
+
 ## 10. Testing
 
 - **The layer** (phase 2): the existing behaviour tests, moved from `f_*` to `fs_*`. Their
@@ -705,14 +839,20 @@ Later the same day:
     Access lists on a card that has been to a computer are ignored (§5.5). Turning them on
     later needs no reformat.
 
+After phase 1 (2026-12-12):
+
+12. **The format parameters** (§5.6), on §9.2's figures. Both boards format with 4 KB blocks,
+    an inode per 256 KB (at least 16,384) and a 1,024-block journal. The Pico 2 W keeps an
+    8-block cache in SRAM: its peak of 34 to 43 KB is within decision 8's 64 KB, so it does
+    not move to 1 KB blocks. The Plus 2 W keeps a 64-block cache in PSRAM (`stat` 0.55 ms
+    against 6.3). Write-back stays off on both.
+
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-1. **The format parameters** (§5.6): to be set from E1 to E3; the figures come to the user first.
-
-Everything else asked here is decided in §12.
+None open: the last one, the format parameters, is decision §12, 12.
 
 ## 14. Risks
 

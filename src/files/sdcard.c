@@ -1970,6 +1970,63 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
         shell_run_job(sh, check_step, j);
 }
 
+#ifdef SOS_EXT4_TEST
+// --- the ext4 test command's card (fs/ext4_board.h, docs/design/ext4.md §9) ---------------------
+//
+// The unmounted card, opened as `sd check` opens it, with `checking` set so that nothing mounts
+// it meanwhile; lwext4 reads and writes the volume through the layer (decrypted and encrypted
+// on an encrypted card, and through `sd fault`'s hook). Ending leaves the card as `sd check`
+// does: unmounted by hand, its key forgotten.
+
+bool sdcard_ext4_test_begin(uint64_t *sectors, char *why, size_t why_len) {
+    if (card.state.mounted) {
+        snprintf(why, why_len, "the card is mounted: run 'sd unmount' first");
+        return false;
+    }
+    if (checking || formatting) {
+        snprintf(why, why_len, "%s", checking ? "the card is in use (sd check or ext4)"
+                                              : "card being formatted");
+        return false;
+    }
+    checking = true;
+    f_unmount(sd_get_drive_prefix(&card));      // a failed mount's volume: unregistered
+    card_open_t open = card_open(NULL);
+    *sectors = open == CARD_READY ? get_num_sectors_layer(&card) : 0;
+    if (*sectors)
+        return true;
+    snprintf(why, why_len, "%s", open == CARD_NONE ? "no card"
+                                 : open == CARD_REFUSED && kind_why ? kind_why
+                                 : "the card's size can't be read");
+    sdcard_ext4_test_end();
+    return false;
+}
+
+bool sdcard_ext4_test_read(uint64_t lba, uint32_t count, uint8_t *buf) {
+    if (!checking || count == 0 || lba > UINT32_MAX - count)
+        return false;
+    return disk_read(0, buf, (LBA_t)lba, (UINT)count) == RES_OK;
+}
+
+bool sdcard_ext4_test_write(uint64_t lba, uint32_t count, const uint8_t *buf) {
+    if (!checking || count == 0 || lba > UINT32_MAX - count)
+        return false;
+    return disk_write(0, buf, (LBA_t)lba, (UINT)count) == RES_OK;
+}
+
+bool sdcard_ext4_test_sync(void) {
+    return !(card.state.m_Status & STA_NOINIT) && card_sync(&card) == SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
+void sdcard_ext4_test_end(void) {
+    if (!(card.state.m_Status & STA_NOINIT))
+        card_sync(&card);
+    forget_card();
+    checking = false;
+    unmounted_by_hand = true;
+    by_hand_cause = "ext4";
+}
+#endif
+
 // --- the `sd-check` health check (docs/design/health.md §9.7) ------------------------------------
 
 // The check `health full` runs: the same job as `sd check`, without a shell.

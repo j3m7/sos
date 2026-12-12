@@ -385,7 +385,9 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
   (`sdcrypt`, cross-checked against `tools/host/sdcrypt.c`; needs the wolfSSL source and
   OpenSSL's development files, and is skipped with a warning without them), card faults
   (`sdfault`), and `sd check` and its repairs (`fsck`, `fsck_exfat`, `fsck_plan`, `fsck_faults`,
-  `fsck_repair` on generated damage).
+  `fsck_repair` on generated damage), and lwext4 under SOS's format parameters and shape check
+  (`ext4`, docs/design/ext4.md §9; needs e2fsprogs' `e2fsck` and `mkfs.ext4`, and is skipped
+  with a warning without them).
 - **Configuration and security:** the configuration store (`config`, with a fake flash that can
   fail or lose power mid-write, golden records of every older format from
   `tools/make-config-fixtures.py`; `config_bump` for the downgrade guard), the provisioning tool

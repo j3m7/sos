@@ -1,0 +1,7 @@
+# Where lib/lwext4 comes from (docs/design/ext4.md §5.1, laid out as docs/design/sd-vendor.md §3).
+url=https://github.com/gkostka/lwext4
+commit=b2d8fe025940cf4091fc40334aedd64d56034cdc
+# Upstream's last release is v1.0.0 (2016); the copy is of master as of 2026-11-21.
+date=2026-11-21
+# lib/lwext4/<path> is upstream's <path> for src/ and include/; LICENSE is upstream's LICENSE.
+path=.

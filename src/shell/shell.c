@@ -57,6 +57,9 @@
 #ifdef SOS_PSRAM_TEST
 #include "core/psramtest_board.h"
 #endif
+#ifdef SOS_EXT4_TEST
+#include "fs/ext4_test_board.h"
+#endif
 #include "core/trng_dump.h"
 #endif
 #include "core/logger.h"
@@ -460,6 +463,10 @@ static void cmd_help(shell_t *sh) {
 #ifdef SOS_PSRAM_TEST
         shell_printf(sh, "psram [test m1|m2|m3|m4|all | load stream|chase|off]  PSRAM measurements "
                          "(test builds)\n");
+#endif
+#ifdef SOS_EXT4_TEST
+        shell_printf(sh, "ext4 [format|mount|umount|files|write|small|fill|load|verify|set]  "
+                         "lwext4 measurements (test builds; reformats the card)\n");
 #endif
 #endif
     }
@@ -2686,6 +2693,9 @@ static const shell_cmd_t commands[] = {
     {"health", cmd_health, NULL, health_words, 0},
 #ifdef SOS_PSRAM_TEST
     {"psram", psram_command, NULL, NULL, SHELL_ADMIN},     // docs/design/psram.md §8
+#endif
+#ifdef SOS_EXT4_TEST
+    {"ext4", ext4_command, NULL, NULL, SHELL_ADMIN},       // docs/design/ext4.md §9
 #endif
     {"bootkey", run_bootkey, NULL, NULL, 0},
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},
