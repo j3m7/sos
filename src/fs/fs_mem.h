@@ -46,7 +46,8 @@ typedef enum {
 // The card id moves on, as at a mount.
 void fs_mem_reset(void);
 
-// The nth call of `op` from now (1: the next) fails with `err`, once, changing nothing. Calls
+// The nth call of `op` from now (1: the next) fails with `err`, once, changing nothing (but a
+// close, which lets go of the file first, as f_close()'s wrap does in the firmware). Calls
 // that return a value rather than an fs_err_t (tell, size, dir_size, dir_tell, card_id) can't
 // fail. One failure set at a time per call; `nth` 0 clears it.
 void fs_mem_fail(fs_mem_op_t op, unsigned nth, fs_err_t err);

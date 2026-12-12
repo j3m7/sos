@@ -36,4 +36,13 @@ int logreaders_holding(void);
 // True if `fp` is a reader whose file was rotated, removed or rewritten since it was opened.
 bool logreaders_rotated(const FIL *fp);
 
+// Where a file's directory entry is, the sector and the offset in it: what FatFs's lock and the
+// records here know an open file by, however its path was spelled. For the file layer's FatFs
+// backend (src/fs/fs_fat.c), whose open-file table keys files the same way. Of an open FIL; and of
+// the file at `path`, found by opening it to read on this file's scratch FIL and closing it, as
+// the writer's lookup does (FR_NO_FILE, FR_LOCKED while a writer has it open, ...: f_open()'s
+// result). Core 0, as every FatFs call.
+void logreaders_entry_of(const FIL *fp, LBA_t *sect, UINT *ofs);
+FRESULT logreaders_entry_at(const TCHAR *path, LBA_t *sect, UINT *ofs);
+
 #endif
