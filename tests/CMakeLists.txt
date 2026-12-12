@@ -810,6 +810,16 @@ target_compile_definitions(test_cron_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_CRON_P
 target_link_options(test_cron_psram PRIVATE -Wl,--wrap=heap_alloc)
 add_test(NAME cron_psram COMMAND test_cron_psram)
 
+# src/cron/cron_file.c: cron's table files through the file layer's FatFs backend on an exFAT
+# image, and the cred they're changed with (FS_CONSOLE: the table is the console's).
+add_executable(test_cron_file test_cron_file.c fsck_disk.c ${SOS_ROOT}/src/cron/cron_file.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_FAT_SRC})
+target_include_directories(test_cron_file PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_cron_file PRIVATE fatfs_host)
+target_link_options(test_cron_file PRIVATE -Wl,--wrap=fs_open -Wl,--wrap=fs_mkdir
+    -Wl,--wrap=fs_rename -Wl,--wrap=fs_remove)
+add_test(NAME cron_file COMMAND test_cron_file)
+
 # src/time/tzshow.c: times shown to a person in the saved zone (#672), DST changes included.
 add_executable(test_tzshow test_tzshow.c ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
                ${SOS_ROOT}/src/time/timeconv.c)
