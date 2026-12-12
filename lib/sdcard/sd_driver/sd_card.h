@@ -21,14 +21,14 @@ specific language governing permissions and limitations under the License.
 #include <stdint.h>
 #include <sys/types.h>
 //
-#include <hardware/pio.h>
-
 #include "hardware/gpio.h"
 #include "pico/mutex.h"
 //
 #include "ff.h"
 //
-#include "SDIO/rp2040_sdio.h"
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): declared here for SPI/sd_card_spi.h, which
+// had it from SDIO/rp2040_sdio.h.
+typedef struct sd_card_t sd_card_t;
 #include "SPI/my_spi.h"
 #include "SPI/sd_card_spi.h"
 #include "diskio.h"
@@ -40,7 +40,9 @@ specific language governing permissions and limitations under the License.
 extern "C" {
 #endif
 
-typedef enum { SD_IF_NONE, SD_IF_SPI, SD_IF_SDIO } sd_if_t;
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): SPI only. The SDIO interface, its
+// configuration and its allocation-unit query are cut.
+typedef enum { SD_IF_NONE, SD_IF_SPI } sd_if_t;
 
 typedef struct sd_spi_if_state_t {
     bool ongoing_mlt_blk_wrt;
@@ -61,36 +63,6 @@ typedef struct sd_spi_if_t {
     enum gpio_drive_strength ss_gpio_drive_strength;
     sd_spi_if_state_t state;
 } sd_spi_if_t;
-
-typedef struct sd_sdio_if_t {
-    // See sd_driver\SDIO\rp2040_sdio.pio for SDIO_CLK_PIN_D0_OFFSET
-    uint CLK_gpio;  // Must be (D0_gpio + SDIO_CLK_PIN_D0_OFFSET) % 32
-    uint CMD_gpio;
-    uint D0_gpio;      // D0
-    uint D1_gpio;      // Must be D0 + 1
-    uint D2_gpio;      // Must be D0 + 2
-    uint D3_gpio;      // Must be D0 + 3
-    PIO SDIO_PIO;      // either pio0 or pio1
-    uint DMA_IRQ_num;  // DMA_IRQ_0 or DMA_IRQ_1
-    bool use_exclusive_DMA_IRQ_handler;
-    uint baud_rate;
-    // Drive strength levels for GPIO outputs:
-    // GPIO_DRIVE_STRENGTH_2MA
-    // GPIO_DRIVE_STRENGTH_4MA
-    // GPIO_DRIVE_STRENGTH_8MA
-    // GPIO_DRIVE_STRENGTH_12MA
-    bool set_drive_strength;
-    enum gpio_drive_strength CLK_gpio_drive_strength;
-    enum gpio_drive_strength CMD_gpio_drive_strength;
-    enum gpio_drive_strength D0_gpio_drive_strength;
-    enum gpio_drive_strength D1_gpio_drive_strength;
-    enum gpio_drive_strength D2_gpio_drive_strength;
-    enum gpio_drive_strength D3_gpio_drive_strength;
-
-    /* The following fields are not part of the configuration.
-    They are state variables, and are dynamically assigned. */
-    sd_sdio_if_state_t state;
-} sd_sdio_if_t;
 
 typedef struct sd_card_state_t {
     DSTATUS m_Status;       // Card status
@@ -114,10 +86,7 @@ typedef struct sd_card_t sd_card_t;
 // "Class" representing SD Cards
 struct sd_card_t {
     sd_if_t type;  // Interface type
-    union {
-        sd_spi_if_t *spi_if_p;
-        sd_sdio_if_t *sdio_if_p;
-    };
+    sd_spi_if_t *spi_if_p;
     bool use_card_detect;
     uint card_detect_gpio;    // Card detect; ignored if !use_card_detect
     uint card_detected_true;  // Varies with card socket; ignored if !use_card_detect
@@ -150,7 +119,6 @@ bool sd_init_driver();
 bool sd_card_detect(sd_card_t *sd_card_p);
 void cidDmp(sd_card_t *sd_card_p, printer_t printer);
 void csdDmp(sd_card_t *sd_card_p, printer_t printer);
-bool sd_allocation_unit(sd_card_t *sd_card_p, size_t *au_size_bytes_p);
 sd_card_t *sd_get_by_drive_prefix(const char *const name);
 
 // sd_init_driver() must be called before this:
