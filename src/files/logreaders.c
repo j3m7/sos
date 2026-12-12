@@ -91,6 +91,34 @@ static entry_t entry_of(const FIL *fp) {
     return e;
 }
 
+// The entry of the file at `path`: the file opened to read on the scratch FIL, and closed. The
+// probe takes no slot of its own when the file has readers holding theirs (FatFs counts it on
+// their entry).
+static FRESULT probe(const TCHAR *path, entry_t *e) {
+    FRESULT fr = __real_f_open(&scratch, path, FA_READ);
+    if (fr != FR_OK)
+        return fr;
+    *e = entry_of(&scratch);
+    __real_f_close(&scratch);
+    return FR_OK;
+}
+
+void logreaders_entry_of(const FIL *fp, LBA_t *sect, UINT *ofs) {
+    entry_t e = entry_of(fp);
+    *sect = e.sect;
+    *ofs = e.ofs;
+}
+
+FRESULT logreaders_entry_at(const TCHAR *path, LBA_t *sect, UINT *ofs) {
+    entry_t e;
+    FRESULT fr = probe(path, &e);
+    if (fr == FR_OK) {
+        *sect = e.sect;
+        *ofs = e.ofs;
+    }
+    return fr;
+}
+
 // Still about the mounted volume (a remount gives the volume a new id).
 static bool live(const reader_t *r) {
     return r->fp && r->e.fs && r->e.fs->fs_type && r->e.fs->id == r->e.id;
@@ -166,8 +194,7 @@ static void revoke_released(void) {
 }
 
 // Before the writer changes the file at `path` (its own spelling): its readers, if it has any.
-// Only looked up while there are readers: no cost otherwise. The probe takes no slot of its own
-// when the file has readers holding theirs (FatFs counts it on their entry). When the probe
+// Only looked up while there are readers: no cost otherwise (the probe: probe()). When the probe
 // can't open the file for another reason than its absence (every slot taken, and its readers
 // all released: no entry to count on), a change that frees clusters fails closed: every released
 // reader is revoked, since nothing else stops the change under them (FatFs has no
@@ -175,14 +202,13 @@ static void revoke_released(void) {
 static void writer_at(const TCHAR *path, bool revoke) {
     if (!logreaders_count() || !path_is_in_log_dir(path))
         return;
-    FRESULT fr = __real_f_open(&scratch, path, FA_READ);
+    entry_t e;
+    FRESULT fr = probe(path, &e);
     if (fr != FR_OK) {
         if (revoke && fr != FR_NO_FILE && fr != FR_NO_PATH && fr != FR_INVALID_NAME)
             revoke_released();
         return;
     }
-    entry_t e = entry_of(&scratch);
-    __real_f_close(&scratch);
     end_holds(&e, revoke);
 }
 

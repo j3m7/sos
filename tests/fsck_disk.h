@@ -73,6 +73,10 @@ extern void (*fsck_disk_on_read)(LBA_t sector);
 void fsck_disk_unmount(void);
 FATFS *fsck_disk_fs(void);
 
+// The clock FatFs dates what it writes by (get_fattime()): FAT's date << 16 | time, as
+// timeconv_to_fat() gives them; 0 (the default): 2026-11-27 00:00.
+extern DWORD fsck_disk_fattime;
+
 // Drive "1:", for a test that mounts two volumes at once (tests/test_dirtable_diff.c, #1008).
 // No faults on it: the fault switches above are drive 0's.
 bool fsck_disk_mount1(fsck_disk_t *d);

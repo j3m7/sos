@@ -327,7 +327,11 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff) {
     }
 }
 
+DWORD fsck_disk_fattime;
+
 DWORD get_fattime(void) {
+    if (fsck_disk_fattime)
+        return fsck_disk_fattime;
     return (DWORD)(46u << 25 | 11u << 21 | 27u << 16);     // 2026-11-27 00:00
 }
 

@@ -8,7 +8,9 @@
 // Written against fs.h: the backend and the few things a test does to it from outside (put a
 // file in, read one back, change the card, set the clock, the size or a failure) are the hooks
 // below, so a second target can run this file over another backend by defining
-// FS_LAYER_TEST_HOOKS as a header with the same functions (the FatFs backend's, #1195).
+// FS_LAYER_TEST_HOOKS as a header with the same functions: test_fs_layer_fatfs, over the FatFs
+// backend (tests/fs_layer_fat_hooks.h). A header without a hook says so with a capability macro,
+// and the tests that need it are compiled out: HOOK_BYTE_SPACE 0, no capacity set in bytes.
 //
 // Built twice: test_fs_layer with the memory backend as it is (own_lock false: the layer's table
 // refuses conflicts), and test_fs_layer_own_lock with FS_LAYER_TEST_OWN_LOCK, where the memory
@@ -35,6 +37,7 @@
 #endif
 
 #define HOOK_CAPACITY FS_MEM_CAPACITY
+#define HOOK_BYTE_SPACE 1               // hook_set_capacity(), and space counted in bytes
 
 static void setup(void) {
     fs_mem_reset();
@@ -333,6 +336,7 @@ TEST(truncate_at_position) {
     CHECK(!strcmp(got("/f"), "ab"));
 }
 
+#if HOOK_BYTE_SPACE
 TEST(card_full) {
     setup();
     hook_set_capacity(10);
@@ -360,6 +364,7 @@ TEST(space) {
     CHECK_EQ(fs_space(&total, &free_bytes), FS_OK);
     CHECK_EQ(free_bytes, total - 5);
 }
+#endif
 
 // Over FatFs the identity is the first data cluster: an empty file has none (decision 23).
 TEST(file_id) {
@@ -374,14 +379,17 @@ TEST(file_id) {
     CHECK_EQ(fs_file_id(&f, &id), FS_OK);
     CHECK(id.ino != 0);
     CHECK_EQ(fs_close(&f), FS_OK);
+    put("/g", "y");
+    fs_id_t idg;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/g", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_file_id(&f, &idg), FS_OK);
+    CHECK(idg.ino != 0 && idg.ino != id.ino);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    // FatFs's FILINFO has no cluster: fs_stat() gives no identity.
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.id.ino, id.ino);
-    CHECK_EQ(st.id.gen, id.gen);
-    put("/g", "y");
-    fs_stat_t sg;
-    CHECK_EQ(fs_stat(&FS_USER, "/g", &sg), FS_OK);
-    CHECK(sg.id.ino != st.id.ino);
+    CHECK_EQ(st.id.ino, 0);
+    CHECK_EQ(st.id.gen, 0);
 }
 
 // A written file gets the clock's time when it closes (or syncs); none before. FAT's dates go in
@@ -457,7 +465,7 @@ TEST(stat_kinds) {
     CHECK_EQ(fs_stat(&FS_USER, "/d", &st), FS_OK);
     CHECK_EQ(st.kind, FS_KIND_DIR);
     CHECK_EQ(st.mode, 0755);
-    CHECK(st.size > 0);
+    CHECK_EQ(st.size, 0);                   // as f_stat() gives a directory; fs_dir_size() has it
     CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
     CHECK_EQ(st.kind, FS_KIND_DIR);
     CHECK_EQ(st.name[0], 0);
@@ -479,9 +487,8 @@ TEST(mkdir_and_list) {
 
     fs_dir_t d;
     CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
-    fs_stat_t st, dst;
-    CHECK_EQ(fs_stat(&FS_USER, "/d", &dst), FS_OK);
-    CHECK_EQ(fs_dir_size(&d), dst.size);
+    fs_stat_t st;
+    CHECK(fs_dir_size(&d) > 0);
     int files = 0, dirs = 0;
     uint64_t sizes = 0;
     for (;;) {
@@ -549,12 +556,14 @@ TEST(remove_names) {
     CHECK_EQ(fs_remove(&FS_USER, "/x/f"), FS_NOPATH);
     CHECK_EQ(fs_remove(&FS_USER, "/d"), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/"), FS_INVAL);
-    // A directory open for listing is FatFs's to keep (its lock): FS_BUSY.
+    // A directory open for listing goes all the same: FatFs's lock knows the handle by the
+    // directory's own first cluster, which f_unlink() never asks about, and the layer's table
+    // holds only files.
     fs_dir_t d;
     CHECK_EQ(fs_opendir(&d, &FS_USER, "/e"), FS_OK);
-    CHECK_EQ(fs_remove(&FS_USER, "/e"), FS_BUSY);
-    CHECK_EQ(fs_closedir(&d), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/e"), FS_OK);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    CHECK(!exists("/e"));
 }
 
 TEST(rename_names) {
@@ -741,13 +750,13 @@ TEST(table_full) {
     setup();
     static fs_file_t f[FS_HANDLES + 1];
     char path[32];
+    put("/old", "x");                       // before: putting it in opens it too
     for (int i = 0; i < TABLE_FILES; i++) {
         snprintf(path, sizeof path, "/f%d", i);
         CHECK_EQ(fs_open(&f[i], &FS_USER, path, FS_O_WRITE | FS_O_CREATE), FS_OK);
     }
     CHECK_EQ(fs_open(&f[16], &FS_USER, "/new", FS_O_WRITE | FS_O_CREATE), FS_NFILE);
     CHECK(!exists("/new"));                                        // refused before made
-    put("/old", "x");
     CHECK_EQ(fs_open(&f[16], &FS_USER, "/old", FS_O_READ), FS_NFILE);
     CHECK_EQ(fs_close(&f[0]), FS_OK);
     CHECK_EQ(fs_open(&f[0], &FS_USER, "/old", FS_O_READ), FS_OK);
@@ -794,12 +803,13 @@ TEST(table_empty_skips_lookup) {
         CHECK(hook_calls(HOOK_KEY_OF) > keys);
     }
     hook_fail(HOOK_KEY_OF, 0, FS_OK);
-    // A path in /sys/log is looked up either way, for its readers.
+    // A path in /sys/log is looked up either way, for its readers. With the backend's own lock
+    // a failed lookup only skips the yield, as logreaders.c does (fs.c, log_lookup_failed()).
     put("/sys/log/x", "z");
     keys = hook_calls(HOOK_KEY_OF);
     hook_fail(HOOK_KEY_OF, 1, FS_IO);
-    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/log/x"), FS_IO);
-    CHECK(exists("/sys/log/x"));
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/log/x"), hook_own_lock() ? FS_OK : FS_IO);
+    CHECK_EQ(exists("/sys/log/x"), !hook_own_lock());
     CHECK_EQ(hook_calls(HOOK_KEY_OF), keys + 1);
     CHECK_EQ(fs_close(&f), FS_OK);
 }
@@ -817,9 +827,13 @@ TEST(log_append_reads_on) {
     CHECK_EQ(fs_open(&w, &FS_SYSTEM, LOG, FS_O_WRITE | FS_O_APPEND), FS_OK);
     size_t n;
     CHECK_EQ(fs_write(&w, "two\n", 4, &n), FS_OK);
-    CHECK(!strcmp(read_rest(&r), "one\ntwo\n"));
+    // The reader knows the size it opened with, as a FIL does: the append is for its next open.
+    CHECK(!strcmp(read_rest(&r), "one\n"));
     CHECK_EQ(fs_seek(&r, 0), FS_OK);
     CHECK_EQ(fs_close(&w), FS_OK);
+    CHECK_EQ(fs_close(&r), FS_OK);
+    CHECK_EQ(fs_open(&r, &FS_USER, LOG, FS_O_READ), FS_OK);
+    CHECK(!strcmp(read_rest(&r), "one\ntwo\n"));
     CHECK_EQ(fs_close(&r), FS_OK);
 }
 
@@ -902,6 +916,38 @@ TEST(log_rewrite_revokes) {
     }
 }
 
+// Every lock slot held by readers of other files (16, FatFs's FF_FS_LOCK): the lookup of a log
+// path for its readers can't take a slot of its own (over FatFs it opens the file), yet a remove
+// or a rename of a log file goes on, as it does today without the layer; the file had no reader
+// to revoke (one would hold a slot the lookup could share). A log append needs a slot of its
+// own, and the backend refuses it.
+TEST(log_change_with_every_slot_taken) {
+    setup();
+    put(LOG, "a\n");
+    put("/sys/log/old", "b\n");
+    static fs_file_t r[TABLE_FILES];
+    char path[32];
+    for (int i = 0; i < TABLE_FILES; i++) {
+        snprintf(path, sizeof path, "/r%d", i);
+        put(path, "x");
+        CHECK_EQ(fs_open(&r[i], &FS_USER, path, FS_O_READ), FS_OK);
+    }
+    fs_file_t w;
+    CHECK_EQ(fs_open(&w, &FS_SYSTEM, LOG, FS_O_WRITE | FS_O_APPEND), FS_NFILE);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, LOG, LOG ".1", 0), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/log/old"), FS_OK);
+    CHECK(!exists(LOG));
+    CHECK(exists(LOG ".1"));
+    CHECK(!exists("/sys/log/old"));
+    for (int i = 0; i < TABLE_FILES; i++) {
+        char buf[2];
+        size_t n;
+        CHECK_EQ(fs_read(&r[i], buf, sizeof buf, &n), FS_OK);  // the readers read on
+        CHECK_EQ(n, 1);
+        CHECK_EQ(fs_close(&r[i]), FS_OK);
+    }
+}
+
 // Outside /sys/log, readers hold their file as any open does.
 TEST(log_rule_only_in_log_dir) {
     static const char *const paths[] = { "/sys/other.log", "/var/log/sos.log", "/log/sos.log" };
@@ -961,21 +1007,30 @@ TEST(stale_after_card_change) {
     CHECK(!exists("/f"));
 }
 
-// Stale handles dropped without a close hold no record and no table entry.
+// Stale handles dropped without a close hold no record and no table entry. Every record is
+// taken: 24 readers of a file (as many as logreaders.c records over FatFs) and directories.
+#define READERS 24
 TEST(stale_handles_hold_nothing) {
     setup();
-    static fs_file_t f[FS_HANDLES];
+    static fs_file_t f[READERS];
+    static fs_dir_t d[FS_HANDLES - READERS];
     put("/f", "x");
-    for (int i = 0; i < FS_HANDLES; i++)
-        CHECK_EQ(fs_open(&f[i], &FS_USER, "/f", FS_O_READ), FS_OK);
-    hook_card_change(true);
-    fs_file_t w;
-    CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_OK);       // no reader left in the table
-    CHECK_EQ(fs_close(&w), FS_OK);
-    for (int i = 0; i < FS_HANDLES; i++)                            // no record left
-        CHECK_EQ(fs_open(&f[i], &FS_USER, "/f", FS_O_READ), FS_OK);
-    for (int i = 0; i < FS_HANDLES; i++)
+    for (int round = 0; round < 2; round++) {
+        for (int i = 0; i < READERS; i++)
+            CHECK_EQ(fs_open(&f[i], &FS_USER, "/f", FS_O_READ), FS_OK);
+        for (int i = 0; i < FS_HANDLES - READERS; i++)
+            CHECK_EQ(fs_opendir(&d[i], &FS_USER, "/"), FS_OK);
+        if (round == 0) {
+            hook_card_change(true);
+            fs_file_t w;
+            CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_OK);   // no reader in the table
+            CHECK_EQ(fs_close(&w), FS_OK);
+        }                                   // round 1: no record was left
+    }
+    for (int i = 0; i < READERS; i++)
         CHECK_EQ(fs_close(&f[i]), FS_OK);
+    for (int i = 0; i < FS_HANDLES - READERS; i++)
+        CHECK_EQ(fs_closedir(&d[i]), FS_OK);
 }
 
 TEST(closed_and_copied_handles) {
@@ -1062,14 +1117,12 @@ TEST(backend_errors) {
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_NOSPC);
     CHECK(!exists("/d"));
     CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
-    // A close that fails still frees the layer's record and table entry. FatFs keeps its own
-    // lock when f_close()'s sync fails, so with the backend's lock the file stays held until the
-    // card is mounted again.
+    // A close that fails still frees the layer's record and table entry, and the backend's
+    // lock: the firmware's f_close() lets go of the file when its sync fails (fclose_wrap.c).
     hook_fail(HOOK_CLOSE, 1, FS_IO);
     CHECK_EQ(fs_close(&f), FS_IO);
-    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), hook_own_lock() ? FS_BUSY : FS_OK);
-    if (!hook_own_lock())
-        CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
 }
 
 // --- fs_gets() ------------------------------------------------------------------------------
@@ -1217,8 +1270,10 @@ TEST_MAIN(
     RUN(name_length_in_units);
     RUN(seek_past_end);
     RUN(truncate_at_position);
+#if HOOK_BYTE_SPACE
     RUN(card_full);
     RUN(space);
+#endif
     RUN(file_id);
     RUN(times);
     RUN(close_at);
@@ -1242,6 +1297,7 @@ TEST_MAIN(
     RUN(log_truncate_revokes);
     RUN(log_rewrite_revokes);
     RUN(log_rule_only_in_log_dir);
+    RUN(log_change_with_every_slot_taken);
     RUN(stale_after_card_change);
     RUN(stale_handles_hold_nothing);
     RUN(closed_and_copied_handles);

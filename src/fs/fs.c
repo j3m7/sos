@@ -140,6 +140,19 @@ static bool not_found(fs_err_t err) {
     return err == FS_NOENT || err == FS_NOPATH;
 }
 
+// Whether a failed lookup (other than "not found") of a path in /sys/log, made only for the
+// log's yield, may be passed over: with a backend that has its own lock it may, and the call
+// goes on without the yield. That is today's rule (logreaders.c's writer_at() takes a failed
+// probe as nothing to revoke and lets the real call run), and over FatFs the lookup can fail
+// for a reason of its own: it opens the file to read, which takes a lock slot, so with all 16
+// held it is FR_TOO_MANY_OPEN_FILES while the remove or rename itself, which needs no slot,
+// would succeed. Nothing goes unseen: the backend's lock still refuses a busy file, and FatFs's
+// wraps revoke the readers they released. Without its own lock the table is the only referee,
+// and the call stops.
+static bool log_lookup_failed(void) {
+    return backend->own_lock;
+}
+
 // Before a remove of `path`, or a rename from or to it (§4.3), when the table has files in it
 // (with nothing open there is nothing to find, and key_of() costs a directory lookup over
 // FatFs):
@@ -149,7 +162,7 @@ static bool not_found(fs_err_t err) {
 //   - a file still open is FS_BUSY, unless the backend refuses that itself (own_lock): then
 //     only a path in /sys/log is looked up, for the yield.
 // A name that isn't there passes, for the backend to say so; any other failure of the lookup
-// stops the call, since a busy file might go unseen.
+// stops the call, since a busy file might go unseen (log_lookup_failed() for own_lock).
 static fs_err_t clear_to_change(const char *path, bool yield) {
     if (fs_table_in_use() == 0)
         return FS_OK;
@@ -158,7 +171,7 @@ static fs_err_t clear_to_change(const char *path, bool yield) {
         return FS_OK;
     fs_key_t key;
     fs_err_t err = backend->key_of(path, &key);
-    if (not_found(err))
+    if (not_found(err) || (err != FS_OK && log_lookup_failed()))
         return FS_OK;
     if (err != FS_OK)
         return err;
@@ -225,7 +238,7 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
                 if (err != FS_OK)
                     return err;
             }
-        } else if (!not_found(err)) {
+        } else if (!not_found(err) && !log_lookup_failed()) {
             return err;
         } else if (!own_lock && (flags & FS_O_CREATE) &&
                    fs_table_in_use() >= FS_TABLE_ENTRIES) {
@@ -404,6 +417,7 @@ fs_err_t fs_close_at(fs_file_t *f, int64_t mtime) {
 
 fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st) {
     assert(who && path);
+    (void)who;                          // no rule limits reading yet: the user model's (§4.1)
     memset(st, 0, sizeof *st);
     fs_enter();
     follow_card();

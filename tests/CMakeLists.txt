@@ -2273,6 +2273,29 @@ add_executable(test_fs_layer_own_lock test_fs_layer.c ${SOS_ROOT}/src/fs/fs.c
 target_include_directories(test_fs_layer_own_lock PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_fs_layer_own_lock PRIVATE FS_LAYER_TEST_OWN_LOCK=1)
 add_test(NAME fs_layer_own_lock COMMAND test_fs_layer_own_lock)
+# The same tests over the FatFs backend (src/fs/fs_fat.c) on an exFAT RAM disk, with FatFs's
+# calls wrapped as in the firmware (logreaders.c, fclose_wrap.c, and fattime.c's get_fattime):
+# the hooks are tests/fs_layer_fat_hooks.h's. test_fs_fat: what the shared tests don't reach.
+set(FS_FAT_TEST_SOURCES fsck_disk.c ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_fat.c
+    ${SOS_ROOT}/src/fs/fs_gets.c ${SOS_ROOT}/src/fs/fs_table.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/fclose_wrap.c
+    ${SOS_ROOT}/src/files/fattime.c ${SOS_ROOT}/src/files/freecount.c
+    ${SOS_ROOT}/src/time/timeconv.c)
+foreach(t test_fs_layer_fatfs test_fs_fat)
+    if (t STREQUAL test_fs_layer_fatfs)
+        add_executable(${t} test_fs_layer.c ${FS_FAT_TEST_SOURCES})
+        target_compile_definitions(${t} PRIVATE FS_LAYER_TEST_HOOKS="fs_layer_fat_hooks.h")
+    else()
+        add_executable(${t} ${t}.c ${FS_FAT_TEST_SOURCES})
+    endif()
+    target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+    target_link_libraries(${t} PRIVATE fatfs_host)
+    target_link_options(${t} PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open -Wl,--wrap=f_unlink
+        -Wl,--wrap=f_rename -Wl,--wrap=f_truncate -Wl,--wrap=f_read -Wl,--wrap=f_lseek
+        -Wl,--wrap=f_gets -Wl,--wrap=get_fattime)
+endforeach()
+add_test(NAME fs_layer_fatfs COMMAND test_fs_layer_fatfs)
+add_test(NAME fs_fat COMMAND test_fs_fat)
 
 # lwext4 under SOS's format parameters and shape check (docs/design/ext4.md §9, phase 1), over
 # an image in memory; e2fsck judges every image written, and mkfs.ext4 makes Linux's volumes for

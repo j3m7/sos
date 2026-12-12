@@ -28,6 +28,7 @@
 #include "files/rm.h"
 #include "files/samepath.h"
 #include "files/sdcard.h"
+#include "fs/fs_fat_denied.h"
 #include "shell/complete.h"
 #include "shell/fileform.h"
 #include "time/tzshow.h"
@@ -136,23 +137,19 @@ const char *files_fr_str(FRESULT fr) {
     return fr == FILES_FULL ? "the card is full" : FRESULT_str(fr);
 }
 
-// FatFs gives FR_DENIED for several causes in one call (#674, #357): a look tells them apart.
+// FatFs gives FR_DENIED for several causes in one call (#674, #357): a look tells them apart
+// (fs_fat_denied(), shared with the file layer's FatFs backend). Of the two causes of "no room",
+// only the words here need to know which: freecount_cheap() says, when it can cheaply.
 const char *files_error_at(FRESULT fr, files_op_t op, const char *path) {
     if (fr != FR_DENIED || !path)
         return files_error(fr);
-    FILINFO fi;
-    bool there = strcmp(path, "/") && f_stat(path, &fi) == FR_OK;
-    if (op == FILES_DELETE) {               // f_unlink(): read-only first, as FatFs checks
-        if (there && (fi.fattrib & AM_RDO))
-            return "read-only";
-        if (there && (fi.fattrib & AM_DIR))
-            return "directory not empty";
-        return "denied (read-only, or a directory that isn't empty)";
+    switch (fs_fat_denied(op == FILES_DELETE, path)) {
+    case FS_FAT_DENIED_READONLY: return "read-only";
+    case FS_FAT_DENIED_NOTEMPTY: return "directory not empty";
+    case FS_FAT_DENIED_ISDIR:    return "is a directory";
+    case FS_FAT_DENIED_UNKNOWN:  return "denied (read-only, or a directory that isn't empty)";
+    case FS_FAT_DENIED_NOROOM:   break;
     }
-    if (there && (fi.fattrib & AM_DIR))
-        return "is a directory";
-    if (there && (fi.fattrib & AM_RDO))
-        return "read-only";
     DWORD free_clusters;
     if (!freecount_cheap(&free_clusters))
         return "the card is full, or its directory can't take another entry";

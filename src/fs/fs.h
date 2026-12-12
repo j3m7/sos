@@ -87,14 +87,16 @@ typedef enum {
 } fs_kind_t;
 
 // A file's identity: over ext4 the inode number and generation; over FatFs the first data
-// cluster, 0 for an empty file (decision 23). Compare the size and time too to see a change.
+// cluster, 0 for an empty file (decision 23), from fs_file_id() only: FatFs's fs_stat() and
+// fs_readdir() give 0. Compare the size and time too to see a change.
 typedef struct {
     uint32_t ino, gen;
 } fs_id_t;
 
 // What fs_stat() and fs_readdir() give: 288 bytes.
 typedef struct {
-    uint64_t size;                      // a directory's: the space it takes
+    uint64_t size;                      // a directory's: the space it takes (over FatFs 0,
+                                        //   as f_stat() gives it; fs_dir_size() has it)
     int64_t mtime;                      // UTC seconds; 0: none yet
     fs_id_t id;
     uint16_t mode, uid, gid;

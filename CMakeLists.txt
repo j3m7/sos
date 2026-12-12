@@ -431,6 +431,10 @@ set(SOS_SOURCES_FILES
     src/files/fclose_wrap.c
     src/files/logreaders.c
     src/files/fattime.c
+    src/fs/fs.c                     # the file layer over its FatFs backend (src/fs/README.md):
+    src/fs/fs_table.c               #   in the image, no caller on it yet (#1195, #1196)
+    src/fs/fs_fat.c
+    src/fs/fs_gets.c
     src/files/sdstat.c
     src/files/card_check.c
     src/files/files.c
