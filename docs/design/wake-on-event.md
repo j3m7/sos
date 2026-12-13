@@ -117,9 +117,9 @@ but each is a module static, so a getter is easy:
 | LED | `next_blink`, 50–1950 ms |
 
 Until #1225, pico-sshd's 500 ms poll gave every open session a wake twice a second, and the SSH
-deadlines above were checked then at the latest. That poll now fires only for a send nothing
-else restarts, so these deadlines have no wake behind them. In phases 1 and 2 the 5 ms cap still
-covers them. Phase 3 has to report each with `loop_due()`, like the rest of this table.
+deadlines above were checked then at the latest. That poll now flags a session only for a send
+nothing else restarts, so these deadlines have no wake behind them. In phases 1 and 2 the 5 ms cap
+still covers them. Phase 3 has to report each with `loop_due()`, like the rest of this table.
 
 Jobs that wait for a time: `tail -f` (0.5 s), `watch` (0.5–60 s; its terminal helper 0.1–3 s),
 the pager's progress (1 s), `ping` (1 s), `fetch`, `http` and mail (timeouts of 2 s to 15 min,
@@ -156,13 +156,14 @@ pass rate:
 **Polled hardware, no interrupt:** card detect (every pass), the BOOTSEL button in
 `rootsecret burn`, the glitch detector (1 s), the Wi-Fi link status, USB DTR.
 
-**One trap, fixed at the source (#1225).** `ssh_server_poll()` sets `work_pending` every 500 ms
-for every open session, even an idle one (`pico-sshd/server.c:371-380`). It's left from upstream
+**One trap, fixed at the source (#1225).** `ssh_server_poll()` set `work_pending` every 500 ms
+for every open session, even an idle one (`pico-sshd/server.c:377-389`). It was left from upstream
 pico-sshd, which did all of a session's work in that callback; 811cfde3 moved the work to the
 loop and kept the poll as a retry. Events cover every case but one: `tcp_write()` failing for
 want of lwIP heap while nothing of the session is unacknowledged, when no sent callback will
-come. #1225 makes the poll mark only a session whose send is blocked, so an idle session wakes
-nothing and a blocked send keeps its retry.
+come. #1225 makes the poll mark only a session whose send was refused with nothing queued, so
+an idle session, or a client that stopped reading, wakes nothing, and that one case keeps its
+retry.
 
 Nothing found needs a call at least every 5 ms to be correct. A longer sleep changes three things
 (§7, phase 3):

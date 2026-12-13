@@ -84,10 +84,10 @@
    - An SFTP session waiting on the client (its window, the rest of a request) or on TCP room
      isn't retried on every main-loop pass; one stuck sending isn't retried for buffered input
      either: the recv and sent callbacks (and the poll, for a stalled send) wake it.
-   - The 500 ms poll flags a session for work only while its last send found no room in TCP
-     (send_blocked), instead of every session every time: an idle session costs no wolfSSH
-     call, and doesn't wake the main loop (#1225). A send stalled with nothing of the session's
-     in flight (lwIP's heap short) gets no sent callback, so the poll still retries it.
+   - The 500 ms poll flags a session for work only while its last send was refused with nothing
+     of the session queued in TCP (send_blocked: lwIP's heap short, so no sent callback will
+     come), instead of every session every time: an idle session, or a client that stopped
+     reading, costs no wolfSSH call and doesn't wake the main loop (#1225).
 */
 
 #include <stdint.h>
@@ -1283,10 +1283,10 @@ static void ssh_session_finish(ssh_session_t *ss)
 	/* Second phase: wait for the client to close. From here interrupt context may reclaim
 	   the slot, so exit_sent is set last and the session is not touched again here. */
 	ss->closing_deadline_us = time_us_64() + SSH_CLOSING_TIMEOUT_US;
-	/* The exit messages are sent once. Should that send find lwIP's heap short (the room and
-	   ACK checks above leave only that), they stay unsent and the session closes at the
-	   timeout without them: nothing retries sends from here on, so the poll has nothing to
-	   do (#1225). */
+	/* The exit messages are sent once. Should lwIP's heap run short part way (the room and ACK
+	   checks above leave only that), any of them that didn't go out stay unsent and the
+	   session closes at the timeout without them: nothing retries sends from here on, so the
+	   poll has nothing to do (#1225). */
 	cyw43_arch_lwip_begin();
 	ss->send_blocked = false;
 	cyw43_arch_lwip_end();
