@@ -83,7 +83,11 @@
      forever (a stale WS_CHAN_RXD is cleared before each wolfSSH_SFTP_read()).
    - An SFTP session waiting on the client (its window, the rest of a request) or on TCP room
      isn't retried on every main-loop pass; one stuck sending isn't retried for buffered input
-     either: the recv and sent callbacks and the poll wake it.
+     either: the recv and sent callbacks (and the poll, for a stalled send) wake it.
+   - The 500 ms poll flags a session for work only while its last send found no room in TCP
+     (send_blocked), instead of every session every time: an idle session costs no wolfSSH
+     call, and doesn't wake the main loop (#1225). A send stalled with nothing of the session's
+     in flight (lwIP's heap short) gets no sent callback, so the poll still retries it.
 */
 
 #include <stdint.h>
@@ -375,8 +379,12 @@ static err_t ssh_server_poll(void *arg, struct tcp_pcb *pcb)
 	ssh_session_t *ss = (ssh_session_t*)arg;
 
 	(void)pcb;
-	if (ss)
-		ss->work_pending = true;	/* periodic retry (e.g. after WS_WANT_WRITE) */
+	/* Only a send refused with nothing of the session queued in TCP needs the retry: no ACK
+	   will come for it. A send refused with data queued is restarted by the sent callback, input
+	   by the recv callback, and the deadlines are checked every pass; an idle session is left
+	   alone (#1225). See send_cb(). */
+	if (ss && ss->send_blocked)
+		ss->work_pending = true;
 	return ERR_OK;
 }
 
@@ -525,6 +533,7 @@ static err_t ssh_close_session(ssh_session_t *ss)
 	ss->eof_received = false;
 	ss->exit_sent = false;
 	ss->output_stalled = false;
+	ss->send_blocked = false;
 	if (ss->client) {
 		err = close_client_connection(ss->client);
 		ss->client = NULL;
@@ -794,6 +803,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	ss->accept_start_us = time_us_64();
 	ss->busy_at_accept = st->rejected_busy;
 	ss->peer_closed = false;
+	ss->send_blocked = false;
 	ss->work_pending = true;
 	ss->cstate = CS_ACCEPT;
 	tcp_arg(pcb, ss);
@@ -879,13 +889,20 @@ static int send_cb(WOLFSSH* ssh, void* buf, word32 buf_len, void *ctx)
 	if (len > buf_len)
 		len = buf_len;
 	err = len > 0 ? tcp_write(ss->client, buf, (u16_t)len, TCP_WRITE_FLAG_COPY) : ERR_MEM;
+	/* Read by the poll callback, in interrupt context: set and cleared under the lock. Only
+	   with nothing queued: then no ACK, and so no sent callback, will restart the send. */
+	ss->send_blocked = err != ERR_OK && tcp_sndqueuelen(ss->client) == 0;
 	if (err == ERR_OK)
 		tcp_output(ss->client);
 	cyw43_arch_lwip_end();
 
 	/* I/O callbacks report WS_CBIO_ERR_* codes. WS_WANT_WRITE is not one: wolfSSH treated it
 	   as a socket error, killing the session (and duplicating the unsent packet) whenever the
-	   TCP send buffer filled. The sent callback retries once lwIP has room. */
+	   TCP send buffer filled. What restarts the send: the sent callback, once the client ACKs
+	   what is queued (lwIP's own timers send it on, probing a zero window too). With nothing
+	   queued (tcp_write() short of lwIP's heap, which other connections hold) no ACK comes, so
+	   send_blocked has the poll retry it every SSH_CLIENT_POLL_TIME until a send goes through
+	   (#1225). A client that stops reading thus costs no poll work. */
 	return err == ERR_OK ? (int)len : WS_CBIO_ERR_WANT_WRITE;
 }
 
@@ -1257,7 +1274,8 @@ static void ssh_session_finish(ssh_session_t *ss)
 	    wolfSSH_RekeyPending(ss->ssh) ||
 	    !ssh_session_tcp_room(ss, SSH_EXIT_MSGS_ROOM, SSH_EXIT_MSGS_QUEUE) ||
 	    !ssh_session_tcp_acked(ss))
-		return;	/* the sent callback or poll tick brings us back */
+		return;	/* checked every pass; the recv or sent callback (or the poll, while a
+			   send is stalled) runs the worker */
 
 	if ((res = wolfSSH_stream_exit(ss->ssh, 0)) != WS_SUCCESS)
 		LOG_MSG(LOG_NOTICE, "SSH session %u: sending exit status failed: %d",
@@ -1265,6 +1283,13 @@ static void ssh_session_finish(ssh_session_t *ss)
 	/* Second phase: wait for the client to close. From here interrupt context may reclaim
 	   the slot, so exit_sent is set last and the session is not touched again here. */
 	ss->closing_deadline_us = time_us_64() + SSH_CLOSING_TIMEOUT_US;
+	/* The exit messages are sent once. Should that send find lwIP's heap short (the room and
+	   ACK checks above leave only that), they stay unsent and the session closes at the
+	   timeout without them: nothing retries sends from here on, so the poll has nothing to
+	   do (#1225). */
+	cyw43_arch_lwip_begin();
+	ss->send_blocked = false;
+	cyw43_arch_lwip_end();
 	ss->exit_sent = true;
 }
 
@@ -1273,8 +1298,8 @@ static void ssh_session_finish(ssh_session_t *ss)
    (WS_WANT_READ, WS_WINDOW_FULL), or for room in TCP (WS_WANT_WRITE). A reply it holds or input
    it has taken in isn't a reason to retry every pass: the recv callback flags the session when
    input arrives, the sent callback when the client ACKs, and the poll every
-   SSH_CLIENT_POLL_TIME. Retrying would spin the main loop on a client that keeps its window
-   shut (#296, sshd_tcp). */
+   SSH_CLIENT_POLL_TIME while a send is stalled (send_cb(), #1225).
+   Retrying would spin the main loop on a client that keeps its window shut (#296, sshd_tcp). */
 static bool sftp_waiting(int res, int err)
 {
 	return res < 0 && (err == WS_WANT_READ || err == WS_WINDOW_FULL || err == WS_WANT_WRITE);

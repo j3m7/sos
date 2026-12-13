@@ -117,7 +117,11 @@ typedef struct ssh_session_t {
 	uint16_t auth_key_len;             /* 0 = none */
 	uint8_t auth_tries;                /* Count of failed authentication attempts */
 	uint32_t session_id;               /* unique per login (server->logins at login time) */
-	volatile bool work_pending;        /* (irq) input arrived, data sent, or poll tick */
+	volatile bool work_pending;        /* (irq) input arrived, data acknowledged, or a poll
+	                                      tick while send_blocked */
+	volatile bool send_blocked;        /* the last send was refused with nothing of the session
+	                                      queued in TCP (lwIP's heap short): no sent callback
+	                                      will come, so the poll retries it (#1225) */
 	volatile bool peer_closed;         /* (irq) client closed or connection failed */
 	volatile bool setup_pending;       /* (irq) accepted; wolfSSH session not created yet */
 	bool eof_received;                 /* client sent channel EOF: end once input is consumed */
