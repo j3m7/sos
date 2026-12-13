@@ -2,9 +2,10 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Changes made on the board to a synced folder (docs/design/email-sync.md §6a, phase 2d): a
-// flag, a delete, a move, recorded in the folder's state and pushed by the next sync. Over FatFs,
-// host-buildable (tests and fuzz_mail_sync call it on a RAM card); the `mail` commands are the
-// shell around it and take the board's mail lock.
+// flag, a delete, a move, recorded in the folder's state and pushed by the next sync. Over the
+// file layer (src/fs), host-buildable (tests and fuzz_mail_push call it on a RAM card); the `mail`
+// commands are the shell around it and take the board's mail lock. Every card call goes as `who`,
+// the cred of the shell or job that started the change (docs/design/ext4.md §4.6 rule 9).
 //
 // Each change runs in the order that a cut anywhere leaves harmless, and calls `hook` before
 // each card step (false: stop there, as a cut would):
@@ -21,9 +22,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "fs/fs.h"
+
 typedef bool (*mail_change_hook_fn)(void *arg, unsigned step);
 
 typedef struct {
+    const fs_cred_t *who;               // as whom the files are read and changed (never NULL):
+                                        // the shell's (files_cred()) or the job's
     const char *maildir;                // the folder's Maildir ("/var/mail/work/.Sent")
     const char *state_file;             // its state (in a staged tree, files/stage.h)
     mail_change_hook_fn hook;           // NULL: none
@@ -64,9 +69,9 @@ const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned targ
 // The folder flags with a local change applied (what `mail list` shows).
 unsigned mail_change_seen_flags(uint16_t flags, uint16_t pending);
 
-// `name` (as LIST gave it) in the account's targets file, appended if new (staged). Its index in
-// *index, or why not.
-const char *mail_targets_add(const char *targets_file, const char *name, int *index,
-                             mail_change_hook_fn hook, void *hook_arg);
+// `name` (as LIST gave it) in the account's targets file, appended if new (staged), as `who`. Its
+// index in *index, or why not.
+const char *mail_targets_add(const fs_cred_t *who, const char *targets_file, const char *name,
+                             int *index, mail_change_hook_fn hook, void *hook_arg);
 
 #endif

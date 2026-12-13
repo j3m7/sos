@@ -35,6 +35,14 @@ the accounts and says when a password no longer opens, never showing it; `mail r
 only) deletes the file. One mail session runs at a time on the board (a TLS connection and
 `HEAP_MAIL`).
 
+`store.c`, `change.c` and `answered.c` go through the file layer (`src/fs`, docs/design/ext4.md §8,
+#1197); the rest of mail still calls FatFs. The account files are the console's, in the protected
+`/var/conf`, and `store.c` reads and writes them as `FS_CONSOLE` (only the console's commands
+change them). `change.c` and `answered.c` work under `/var/mail` as the cred of the shell that
+started the mail work (`files_cred()`): `mail_change_t.who`, and a `who` argument to
+`mail_targets_add()` and the `mail_answered_*()` calls. Results are worded as FatFs's were
+(`fs/fs_fresult.h`).
+
 ## `sync.c`, `state.c`, `maildir.c`: copying a folder to the card (2c)
 
 `sync.c` syncs one folder over a logged-in session and FatFs, read-only on the server in 2c

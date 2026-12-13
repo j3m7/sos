@@ -664,9 +664,10 @@ static void answered(shell_t *sh, send_job_t *j) {
     } else if (strcmp(m->message_id, p->env.in_reply_to) != 0) {
         why = "the draft's In-Reply-To isn't the message it was made for";
     } else {
-        why = mail_answered_apply(p->a.name, m);
+        why = mail_answered_apply(files_cred(sh), p->a.name, m);
         if (why && !mail_answered_final(why)) {
-            const char *lost = mail_answered_keep(p->a.name, mark, m, &j->ans_keep);
+            const char *lost = mail_answered_keep(files_cred(sh), p->a.name, mark, m,
+                                                  &j->ans_keep);
             if (!lost) {
                 shell_eprintf(sh, "mail send: the message answered isn't marked so yet: %s (the "
                                   "next mail sync marks it)\n", why);

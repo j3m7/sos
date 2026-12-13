@@ -315,7 +315,7 @@ static bool tracked(const uint32_t *list, unsigned n, uint32_t uid) {
 static void local_changes(void) {
     if (!read_state() || !st.n)
         return;
-    mail_change_t c = {.maildir = MAILDIR, .state_file = STATE, .hook = hook};
+    mail_change_t c = {.who = &FS_USER, .maildir = MAILDIR, .state_file = STATE, .hook = hook};
     unsigned k = byte() % 5;
     for (unsigned i = 0; i < k; i++) {
         if (!read_state() || !st.n)
@@ -356,7 +356,8 @@ static void local_changes(void) {
                 // Trash. change.c can't know it's the same folder, so it may save the record; the
                 // sync must drop it (checked after each sync).
                 const char *name = t % 8 == 7 ? "INBOX" : srv.boxes[t % srv.nboxes].name;
-                const char *twhy = mail_targets_add(TARGETS, name, &index, hook, NULL);
+                const char *twhy = mail_targets_add(&FS_USER, TARGETS, name, &index, hook,
+                                                    NULL);
                 if (twhy && strcmp(twhy, "cut") &&
                     strcmp(twhy, "too many different move targets (255, never compacted): "
                                  "use a folder already moved to") &&

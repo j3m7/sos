@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The account files on the card (see store.h).
+// The account files on the card (see store.h), through the file layer (src/fs) as FS_CONSOLE: they
+// are the console's settings, in the protected /var/conf. Only the console's commands change them
+// (`mail add`, `mail remove`, `mail sent`: mail_cmd.c refuses them elsewhere, so files_cred() of
+// the shell would be FS_CONSOLE too); every other shell's and job's mail work reads them as the
+// console's, as cron_poll() reads cron.tab (this file has no shell to ask, and store.h no cred to
+// pass). Results are worded as FatFs's were (fs/fs_fresult.h), so the words stay.
 
 #include "mail/store.h"
 
@@ -10,10 +15,10 @@
 
 #include "core/heaptag.h"
 #include "core/keyprov.h"
-#include "ff.h"
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
+#include "fs/fs.h"
 #include "fs/fs_fresult.h"
 
 _Static_assert(sizeof(MAIL_ACCTS_DIR) - 1 + 1 + MAIL_NAME_MAX + 4 < 48, "paths fit");
@@ -28,7 +33,7 @@ const char mail_store_oom[] = "out of memory";
 #define TEXT_SIZE (MAIL_ACCOUNT_FILE_MAX + 1)
 
 static char *text_take(void) {
-    // DMA target: f_read's buffer (psram.md §3.2); wiped (§3.3)
+    // DMA target: fs_read's buffer (psram.md §3.2); wiped (§3.3)
     return heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, TEXT_SIZE);
 }
 
@@ -47,20 +52,20 @@ const char *mail_store_load(const char *name, mail_account_t *a) {
         return "no SD card";
     char path[48];
     account_path(path, name, "");
-    FIL f;
-    FRESULT fr = f_open(&f, path, FA_READ);
+    fs_file_t f;                            // where the FIL was
+    FRESULT fr = fs_to_fresult(fs_open(&f, &FS_CONSOLE, path, FS_O_READ));
     if (fr == FR_NO_FILE || fr == FR_NO_PATH)
         return "no such account";
     if (fr != FR_OK)
         return files_error(fr);
     char *text = text_take();
     if (!text) {
-        f_close(&f);
+        fs_close(&f);
         return mail_store_oom;
     }
-    UINT got = 0;
-    fr = f_read(&f, text, TEXT_SIZE, &got);
-    f_close(&f);
+    size_t got = 0;
+    fr = fs_to_fresult(fs_read(&f, text, TEXT_SIZE, &got));
+    fs_close(&f);
     const char *err = fr != FR_OK                  ? files_error(fr)
                       : got > MAIL_ACCOUNT_FILE_MAX ? "larger than an account file"
                                                     : mail_account_parse(name, text, got, a);
@@ -68,15 +73,20 @@ const char *mail_store_load(const char *name, mail_account_t *a) {
     return err;
 }
 
-bool mail_store_exists(const char *name) {
-    char path[48];
-    FILINFO fi;
-    account_path(path, name, "");
-    return mail_name_ok(name) && sdcard_mount(NULL) && f_stat(path, &fi) == FR_OK;
+// Whether something is at `path`. The fs_stat_t (288 bytes) is this frame's alone, not its
+// callers' (mail_store_add() goes on to write).
+static __attribute__((noinline)) bool there(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_CONSOLE, path, &st) == FS_OK;
 }
 
-// Only `mail add` writes an account, and only on the console (mail_cmd.c's mail_add()): this
-// file has no shell to ask, so it names the console's cred itself.
+bool mail_store_exists(const char *name) {
+    char path[48];
+    account_path(path, name, "");
+    return mail_name_ok(name) && sdcard_mount(NULL) && there(path);
+}
+
+// Only `mail add` writes an account, and only on the console (mail_cmd.c's mail_add()).
 static const char *make_dir(const char *path) {
     FRESULT fr = fs_name_to_fresult(files_make_dirs(&FS_CONSOLE, path, true));
     return fr == FR_OK ? NULL : files_error(fr);
@@ -100,21 +110,22 @@ const char *mail_store_add(const mail_account_t *a) {
     else if (mail_store_exists(a->name))
         err = "the account exists (mail remove it first)";
     else if ((err = make_dir(MAIL_ACCTS_DIR)) == NULL) {
-        f_unlink(tmp);                          // a cut write's leftover
-        FIL f;
-        FRESULT fr = f_open(&f, tmp, FA_WRITE | FA_CREATE_NEW);
-        UINT wrote = 0;
+        fs_remove(&FS_CONSOLE, tmp);            // a cut write's leftover
+        fs_file_t f;                            // where the FIL was
+        FRESULT fr = fs_name_to_fresult(
+            fs_open(&f, &FS_CONSOLE, tmp, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL));
+        size_t wrote = 0;
         if (fr == FR_OK) {
-            fr = f_write(&f, text, (UINT)n, &wrote);
-            FRESULT fc = f_close(&f);
+            fr = fs_to_fresult(fs_write(&f, text, n, &wrote));  // short: FILES_FULL, card full
+            FRESULT fc = fs_to_fresult(fs_close(&f));
             if (fr == FR_OK)
                 fr = fc;
             if (fr == FR_OK && wrote != n)
                 fr = FILES_FULL;                // card full
             if (fr == FR_OK)
-                fr = f_rename(tmp, path);
+                fr = fs_name_to_fresult(fs_rename(&FS_CONSOLE, tmp, path, 0));
             if (fr != FR_OK)
-                f_unlink(tmp);
+                fs_remove(&FS_CONSOLE, tmp);
         }
         if (fr != FR_OK)
             err = files_error(fr);
@@ -173,7 +184,7 @@ const char *mail_store_remove(const char *name) {
         return "no SD card";
     char path[48];
     account_path(path, name, "");
-    FRESULT fr = f_unlink(path);
+    FRESULT fr = fs_name_to_fresult(fs_remove(&FS_CONSOLE, path));
     if (fr == FR_NO_FILE || fr == FR_NO_PATH)
         return "no such account";
     return fr == FR_OK ? NULL : files_error(fr);
@@ -182,27 +193,27 @@ const char *mail_store_remove(const char *name) {
 const char *mail_store_each(mail_store_fn fn, void *arg) {
     if (!sdcard_mount(NULL))
         return "no SD card";
-    DIR d;
-    FRESULT fr = f_opendir(&d, MAIL_ACCTS_DIR);
+    fs_dir_t d;                             // where the DIR was
+    FRESULT fr = fs_to_fresult(fs_opendir(&d, &FS_CONSOLE, MAIL_ACCTS_DIR));
     if (fr == FR_NO_PATH || fr == FR_NO_FILE)
         return "";
     if (fr != FR_OK)
         return files_error(fr);
-    FILINFO fi;
+    fs_stat_t st;                           // where the FILINFO was
     unsigned seen = 0;
-    while (seen < MAIL_ACCOUNTS_MAX && f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
-        if (fi.fattrib & AM_DIR)
+    while (seen < MAIL_ACCOUNTS_MAX && fs_readdir(&d, &st) == FS_OK && st.name[0]) {
+        if (st.kind == FS_KIND_DIR)
             continue;
         mail_account_t a;
-        if (!mail_name_ok(fi.fname)) {
-            fn(fi.fname, NULL, "not an account name", arg);
+        if (!mail_name_ok(st.name)) {
+            fn(st.name, NULL, "not an account name", arg);
         } else {
-            const char *err = mail_store_load(fi.fname, &a);
-            fn(fi.fname, err ? NULL : &a, err, arg);
+            const char *err = mail_store_load(st.name, &a);
+            fn(st.name, err ? NULL : &a, err, arg);
         }
         memset(&a, 0, sizeof(a));
         seen++;
     }
-    f_closedir(&d);
+    fs_closedir(&d);
     return NULL;
 }

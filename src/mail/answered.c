@@ -12,6 +12,8 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "files/files.h"
+#include "fs/fs.h"
+#include "fs/fs_fresult.h"
 #include "mail/change.h"
 #include "mail/imap.h"
 #include "mail/store.h"
@@ -44,7 +46,8 @@ static bool kept_file(const char *account, const mail_reply_mark_t *m, char *out
     return n > 0 && (size_t)n < cap;
 }
 
-const char *mail_answered_apply(const char *account, const mail_reply_mark_t *m) {
+const char *mail_answered_apply(const fs_cred_t *who, const char *account,
+                                const mail_reply_mark_t *m) {
     struct {
         char maildir[MAIL_SYNC_PATH_MAX], state[MAIL_SYNC_PATH_MAX];
     } *w = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*w));     // off the stack, for the call only
@@ -58,7 +61,7 @@ const char *mail_answered_apply(const char *account, const mail_reply_mark_t *m)
     if (a <= 0 || (size_t)a >= sizeof(w->maildir) || b <= 0 || (size_t)b >= sizeof(w->state)) {
         why = PATH_LONG;
     } else {
-        mail_change_t c = {.maildir = w->maildir, .state_file = w->state,
+        mail_change_t c = {.who = who, .maildir = w->maildir, .state_file = w->state,
                            .uidvalidity = m->uidvalidity};
         why = mail_change_flag(&c, m->uid, IMAP_FLAG_ANSWERED, true);
     }
@@ -70,20 +73,20 @@ const char *mail_answered_apply(const char *account, const mail_reply_mark_t *m)
 // copied out, at most `most`, and *got says how many.
 typedef char kept_name_t[32];               // "<8 hex>-<10 digits>-<8 hex>.re" and its NUL
 
-static unsigned kept_list(DIR *d, FILINFO *fi, const char *dir, kept_name_t *names,
-                          unsigned skip, unsigned most, unsigned *got) {
+static unsigned kept_list(const fs_cred_t *who, fs_dir_t *d, fs_stat_t *st, const char *dir,
+                          kept_name_t *names, unsigned skip, unsigned most, unsigned *got) {
     unsigned n = 0, copied = 0;
-    if (f_opendir(d, dir) == FR_OK) {
-        while (f_readdir(d, fi) == FR_OK && fi->fname[0]) {
-            size_t len = strlen(fi->fname);
-            if ((fi->fattrib & AM_DIR) || len < 4 || len >= sizeof(kept_name_t) ||
-                strcmp(fi->fname + len - 3, ".re") != 0)
+    if (fs_opendir(d, who, dir) == FS_OK) {
+        while (fs_readdir(d, st) == FS_OK && st->name[0]) {
+            size_t len = strlen(st->name);
+            if (st->kind == FS_KIND_DIR || len < 4 || len >= sizeof(kept_name_t) ||
+                strcmp(st->name + len - 3, ".re") != 0)
                 continue;
             if (names && n >= skip && copied < most)
-                memcpy(names[copied++], fi->fname, len + 1);
+                memcpy(names[copied++], st->name, len + 1);
             n++;
         }
-        f_closedir(d);
+        fs_closedir(d);
     }
     if (got)
         *got = copied;
@@ -95,41 +98,42 @@ static unsigned kept_list(DIR *d, FILINFO *fi, const char *dir, kept_name_t *nam
 // RAM only: from the first mark again after a reset, and past the last one back to the first.
 static unsigned flush_skip;
 
-const char *mail_answered_keep(const char *account, const char *mark, const mail_reply_mark_t *m,
-                               mail_answered_work_t *w) {
+const char *mail_answered_keep(const fs_cred_t *who, const char *account, const char *mark,
+                               const mail_reply_mark_t *m, mail_answered_work_t *w) {
     const char *why = NULL;
     if (!kept_dir(account, w->dir, sizeof(w->dir)) ||
         !kept_file(account, m, w->to, sizeof(w->to))) {
         why = PATH_LONG;
     } else {
-        FRESULT fr = f_mkdir(w->dir);
+        FRESULT fr = fs_name_to_fresult(fs_mkdir(who, w->dir));
         if (fr != FR_OK && fr != FR_EXIST) {
             why = files_error(fr);
         } else {
-            FILINFO *fi = &w->fi;
-            if (f_stat(w->to, fi) == FR_OK) {
-                f_unlink(mark);                     // the same message, kept already
-            } else if (kept_list(&w->d, fi, w->dir, NULL, 0, 0, NULL) >= MAIL_ANSWERED_MAX) {
+            fs_stat_t *st = &w->st;
+            if (fs_stat(who, w->to, st) == FS_OK) {
+                fs_remove(who, mark);               // the same message, kept already
+            } else if (kept_list(who, &w->d, st, w->dir, NULL, 0, 0, NULL) >= MAIL_ANSWERED_MAX) {
                 why = TOO_MANY;
             } else {
-                fr = f_rename(mark, w->to);
+                fr = fs_name_to_fresult(fs_rename(who, mark, w->to, 0));
                 if (fr != FR_OK)
                     why = files_error(fr);
             }
         }
     }
     if (why)
-        f_unlink(mark);
+        fs_remove(who, mark);
     return why;
 }
 
-const char *mail_answered_flush(const char *account, mail_answered_result_t *r) {
+const char *mail_answered_flush(const fs_cred_t *who, const char *account,
+                                mail_answered_result_t *r) {
     memset(r, 0, sizeof(*r));
     // A DMA target: embeds a FIL (psram.md §3.2).
     struct {
-        DIR d;
-        FILINFO fi;
-        FIL f;
+        fs_dir_t d;
+        fs_stat_t st;
+        fs_file_t f;
         char dir[MAIL_SYNC_PATH_MAX], path[MAIL_SYNC_PATH_MAX];
         kept_name_t names[MAIL_ANSWERED_PER_SYNC];
         char text[MAIL_REPLY_MARK_MAX + 1];
@@ -142,11 +146,11 @@ const char *mail_answered_flush(const char *account, mail_answered_result_t *r) 
         return PATH_LONG;
     }
     unsigned n = 0;
-    unsigned total = kept_list(&w->d, &w->fi, w->dir, w->names, flush_skip,
+    unsigned total = kept_list(who, &w->d, &w->st, w->dir, w->names, flush_skip,
                                MAIL_ANSWERED_PER_SYNC, &n);
     if (total && flush_skip >= total) {             // past the last: from the first again
         flush_skip = 0;
-        total = kept_list(&w->d, &w->fi, w->dir, w->names, 0, MAIL_ANSWERED_PER_SYNC, &n);
+        total = kept_list(who, &w->d, &w->st, w->dir, w->names, 0, MAIL_ANSWERED_PER_SYNC, &n);
     }
     unsigned skipped = 0;                           // left in place among the n
     for (unsigned i = 0; i < n; i++) {
@@ -155,23 +159,23 @@ const char *mail_answered_flush(const char *account, mail_answered_result_t *r) 
             skipped++;
             continue;
         }
-        UINT got = 0;
-        bool read = f_open(&w->f, w->path, FA_READ) == FR_OK;
+        size_t got = 0;
+        bool read = fs_open(&w->f, who, w->path, FS_O_READ) == FS_OK;
         if (read) {
-            read = f_read(&w->f, w->text, sizeof(w->text), &got) == FR_OK;
-            f_close(&w->f);
+            read = fs_read(&w->f, w->text, sizeof(w->text), &got) == FS_OK;
+            fs_close(&w->f);
         }
         if (!read) {
             skipped++;
             continue;                               // the card: left for the next sync
         }
         bool valid = got <= MAIL_REPLY_MARK_MAX && mail_reply_mark_parse(w->text, got, &w->m);
-        const char *why = valid ? mail_answered_apply(account, &w->m) : INVALID;
+        const char *why = valid ? mail_answered_apply(who, account, &w->m) : INVALID;
         if (why && !mail_answered_final(why)) {
             skipped++;
             continue;                               // memory or the card again: kept
         }
-        f_unlink(w->path);
+        fs_remove(who, w->path);
         if (!why) {
             r->applied++;
         } else {
@@ -187,18 +191,19 @@ const char *mail_answered_flush(const char *account, mail_answered_result_t *r) 
     return NULL;
 }
 
-unsigned mail_answered_drop_all(const char *account, DIR *d, FILINFO *fi, char *path, size_t cap) {
+unsigned mail_answered_drop_all(const fs_cred_t *who, const char *account, fs_dir_t *d,
+                                fs_stat_t *st, char *path, size_t cap) {
     char dir[MAIL_SYNC_PATH_MAX];
-    if (!kept_dir(account, dir, sizeof(dir)) || f_opendir(d, dir) != FR_OK)
+    if (!kept_dir(account, dir, sizeof(dir)) || fs_opendir(d, who, dir) != FS_OK)
         return 0;
     unsigned n = 0;
-    while (f_readdir(d, fi) == FR_OK && fi->fname[0]) {
-        if (fi->fattrib & AM_DIR)
+    while (fs_readdir(d, st) == FS_OK && st->name[0]) {
+        if (st->kind == FS_KIND_DIR)
             continue;
-        int k = snprintf(path, cap, "%s/%s", dir, fi->fname);
-        if (k > 0 && (size_t)k < cap && f_unlink(path) == FR_OK)
+        int k = snprintf(path, cap, "%s/%s", dir, st->name);
+        if (k > 0 && (size_t)k < cap && fs_remove(who, path) == FS_OK)
             n++;
     }
-    f_closedir(d);
+    fs_closedir(d);
     return n;
 }
