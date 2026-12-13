@@ -304,7 +304,7 @@ static void logged_in(shell_t *sh, login_job_t *j) {
     // The state stamp's working space first: an account saved is an account claimed.
     // DMA target: embeds a FIL (psram.md §3.2)
     claim_work_t *cw = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*cw));
-    const char *err = cw ? mail_store_add(&j->a) : "out of memory";
+    const char *err = cw ? mail_store_add(files_cred(sh), &j->a) : "out of memory";
     if (err) {
         heap_release(HEAP_MAIL, cw);
         fail(sh, "mail add", j->a.name, err);
@@ -1741,7 +1741,7 @@ static void confirm_remove(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     const char *name = remove_name;
     if (answer && (!strcmp(trim(answer), "y") || !strcmp(trim(answer), "yes"))) {
-        const char *err = mail_store_remove(name);
+        const char *err = mail_store_remove(files_cred(sh), name);
         if (err)
             fail(sh, "mail remove", name, err);
         else {
@@ -1782,7 +1782,7 @@ static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
         return;
     }
     bool changed = false;
-    const char *err = mail_store_set_sent(name, append, &changed);
+    const char *err = mail_store_set_sent(files_cred(sh), name, append, &changed);
     if (err) {
         fail(sh, "mail sent", name, err);
         return;

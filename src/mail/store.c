@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The account files on the card (see store.h), through the file layer (src/fs) as FS_CONSOLE: they
-// are the console's settings, in the protected /var/conf. Only the console's commands change them
-// (`mail add`, `mail remove`, `mail sent`: mail_cmd.c refuses them elsewhere, so files_cred() of
-// the shell would be FS_CONSOLE too); every other shell's and job's mail work reads them as the
-// console's, as cron_poll() reads cron.tab (this file has no shell to ask, and store.h no cred to
-// pass). Results are worded as FatFs's were (fs/fs_fresult.h), so the words stay.
+// The account files on the card (see store.h), through the file layer (src/fs). They are the
+// console's settings, in the protected /var/conf. Writes come only from console-only commands
+// (`mail add`, `mail remove`, `mail sent`: mail_cmd.c refuses them elsewhere) and go as the shell
+// that asked (`who`, its files_cred(): FS_CONSOLE). Reads are SOS's own, of its settings for the
+// mail service, whichever shell's or job's mail needs them (send, sync, check, list), so they go
+// as FS_SYSTEM, as tls reads its roots. Results are worded as FatFs's were (fs/fs_fresult.h), so
+// the words stay.
 
 #include "mail/store.h"
 
@@ -53,7 +54,7 @@ const char *mail_store_load(const char *name, mail_account_t *a) {
     char path[48];
     account_path(path, name, "");
     fs_file_t f;                            // where the FIL was
-    FRESULT fr = fs_to_fresult(fs_open(&f, &FS_CONSOLE, path, FS_O_READ));
+    FRESULT fr = fs_to_fresult(fs_open(&f, &FS_SYSTEM, path, FS_O_READ));
     if (fr == FR_NO_FILE || fr == FR_NO_PATH)
         return "no such account";
     if (fr != FR_OK)
@@ -77,7 +78,7 @@ const char *mail_store_load(const char *name, mail_account_t *a) {
 // callers' (mail_store_add() goes on to write).
 static __attribute__((noinline)) bool there(const char *path) {
     fs_stat_t st;
-    return fs_stat(&FS_CONSOLE, path, &st) == FS_OK;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
 }
 
 bool mail_store_exists(const char *name) {
@@ -87,12 +88,12 @@ bool mail_store_exists(const char *name) {
 }
 
 // Only `mail add` writes an account, and only on the console (mail_cmd.c's mail_add()).
-static const char *make_dir(const char *path) {
-    FRESULT fr = fs_name_to_fresult(files_make_dirs(&FS_CONSOLE, path, true));
+static const char *make_dir(const fs_cred_t *who, const char *path) {
+    FRESULT fr = fs_name_to_fresult(files_make_dirs(who, path, true));
     return fr == FR_OK ? NULL : files_error(fr);
 }
 
-const char *mail_store_add(const mail_account_t *a) {
+const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a) {
     char *text = text_take();
     if (!text)
         return mail_store_oom;
@@ -109,11 +110,11 @@ const char *mail_store_add(const mail_account_t *a) {
         err = "no SD card";
     else if (mail_store_exists(a->name))
         err = "the account exists (mail remove it first)";
-    else if ((err = make_dir(MAIL_ACCTS_DIR)) == NULL) {
-        fs_remove(&FS_CONSOLE, tmp);            // a cut write's leftover
+    else if ((err = make_dir(who, MAIL_ACCTS_DIR)) == NULL) {
+        fs_remove(who, tmp);                    // a cut write's leftover
         fs_file_t f;                            // where the FIL was
         FRESULT fr = fs_name_to_fresult(
-            fs_open(&f, &FS_CONSOLE, tmp, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL));
+            fs_open(&f, who, tmp, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL));
         size_t wrote = 0;
         if (fr == FR_OK) {
             fr = fs_to_fresult(fs_write(&f, text, n, &wrote));  // short: FILES_FULL, card full
@@ -123,9 +124,9 @@ const char *mail_store_add(const mail_account_t *a) {
             if (fr == FR_OK && wrote != n)
                 fr = FILES_FULL;                // card full
             if (fr == FR_OK)
-                fr = fs_name_to_fresult(fs_rename(&FS_CONSOLE, tmp, path, 0));
+                fr = fs_name_to_fresult(fs_rename(who, tmp, path, 0));
             if (fr != FR_OK)
-                fs_remove(&FS_CONSOLE, tmp);
+                fs_remove(who, tmp);
         }
         if (fr != FR_OK)
             err = files_error(fr);
@@ -134,7 +135,8 @@ const char *mail_store_add(const mail_account_t *a) {
     return err;
 }
 
-const char *mail_store_set_sent(const char *name, bool append, bool *changed) {
+const char *mail_store_set_sent(const fs_cred_t *who, const char *name, bool append,
+                                bool *changed) {
     *changed = false;
     // A DMA target: embeds a FIL (psram.md §3.2); wiped (§3.3).
     struct {
@@ -153,7 +155,7 @@ const char *mail_store_set_sent(const char *name, bool append, bool *changed) {
         char path[48];
         account_path(path, name, "");
         // mail sent: the console's alone (mail_cmd.c), and /var/conf is its.
-        FRESULT fr = n == 0 ? FR_INVALID_PARAMETER : stage_open(&w->st, &FS_CONSOLE, path);
+        FRESULT fr = n == 0 ? FR_INVALID_PARAMETER : stage_open(&w->st, who, path);
         size_t wrote = 0;
         if (fr == FR_OK) {
             fr = fs_to_fresult(fs_write(&w->st.f, text, n, &wrote));
@@ -177,14 +179,14 @@ const char *mail_store_set_sent(const char *name, bool append, bool *changed) {
     return err;
 }
 
-const char *mail_store_remove(const char *name) {
+const char *mail_store_remove(const fs_cred_t *who, const char *name) {
     if (!mail_name_ok(name))
         return "an account name is 1-16 of a-z, 0-9 and '-'";
     if (!sdcard_mount(NULL))
         return "no SD card";
     char path[48];
     account_path(path, name, "");
-    FRESULT fr = fs_name_to_fresult(fs_remove(&FS_CONSOLE, path));
+    FRESULT fr = fs_name_to_fresult(fs_remove(who, path));
     if (fr == FR_NO_FILE || fr == FR_NO_PATH)
         return "no such account";
     return fr == FR_OK ? NULL : files_error(fr);
@@ -194,7 +196,7 @@ const char *mail_store_each(mail_store_fn fn, void *arg) {
     if (!sdcard_mount(NULL))
         return "no SD card";
     fs_dir_t d;                             // where the DIR was
-    FRESULT fr = fs_to_fresult(fs_opendir(&d, &FS_CONSOLE, MAIL_ACCTS_DIR));
+    FRESULT fr = fs_to_fresult(fs_opendir(&d, &FS_SYSTEM, MAIL_ACCTS_DIR));
     if (fr == FR_NO_PATH || fr == FR_NO_FILE)
         return "";
     if (fr != FR_OK)

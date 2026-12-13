@@ -98,7 +98,7 @@ static void world(bool append) {
     a.cap = 500;
     a.sent_append = append;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);    // what both fake servers take
-    const char *err = mail_store_add(&a);
+    const char *err = mail_store_add(&FS_CONSOLE, &a);
     if (err)
         printf("mail_store_add: %s\n", err);
     CHECK(err == NULL);
@@ -1231,7 +1231,7 @@ TEST(add_keeps_the_same_mailboxs_state) {
 // #527 (F048): the account removed and added again with another From while the send's question
 // was open: refused, nothing sent.
 static void change_the_account(void) {
-    CHECK(mail_store_remove(ACCOUNT) == NULL);
+    CHECK(mail_store_remove(&FS_CONSOLE, ACCOUNT) == NULL);
     mail_account_t a;
     memset(&a, 0, sizeof(a));
     snprintf(a.name, sizeof(a.name), "%s", ACCOUNT);
@@ -1243,7 +1243,31 @@ static void change_the_account(void) {
     snprintf(a.from, sizeof(a.from), "other@example.com");
     a.cap = 500;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&a) == NULL);
+    CHECK(mail_store_add(&FS_CONSOLE, &a) == NULL);
+}
+
+// The store's writes go as their cred (ext4.md §4.6 rule 9): the accounts are in the protected
+// /var/conf, so a user's add, sent and remove are refused and change nothing; the console's go
+// through. Its reads go as the system's, whoever asks.
+TEST(store_writes_go_as_their_cred) {
+    world(false);
+    mail_account_t a;
+    CHECK(mail_store_load(ACCOUNT, &a) == NULL);
+    snprintf(a.name, sizeof(a.name), "t2");
+    CHECK(mail_store_add(&FS_USER, &a) != NULL);
+    CHECK(!mail_store_exists("t2"));
+    CHECK(mail_store_add(&FS_CONSOLE, &a) == NULL);
+    CHECK(mail_store_exists("t2"));
+    bool changed = true;
+    CHECK(mail_store_set_sent(&FS_USER, "t2", true, &changed) != NULL && !changed);
+    CHECK(mail_store_load("t2", &a) == NULL && !a.sent_append);
+    CHECK(mail_store_set_sent(&FS_CONSOLE, "t2", true, &changed) == NULL && changed);
+    CHECK(mail_store_load("t2", &a) == NULL && a.sent_append);
+    CHECK(mail_store_remove(&FS_USER, "t2") != NULL);
+    CHECK(mail_store_exists("t2"));
+    CHECK(mail_store_remove(&FS_CONSOLE, "t2") == NULL);
+    CHECK(!mail_store_exists("t2"));
+    memset(&a, 0, sizeof(a));
 }
 
 TEST(send_refused_when_the_account_changed) {
@@ -1900,6 +1924,7 @@ TEST_MAIN(
     FREED(RUN(add_on_the_console));
     FREED(RUN(add_drops_another_mailboxs_state));
     FREED(RUN(add_keeps_the_same_mailboxs_state));
+    FREED(RUN(store_writes_go_as_their_cred));
     FREED(RUN(send_refused_when_the_account_changed));
     FREED(RUN(add_refused_over_ssh));
     FREED(RUN(add_cancelled_at_the_password));
