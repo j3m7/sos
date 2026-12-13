@@ -1856,11 +1856,12 @@ add_test(NAME samepath_fatfs COMMAND test_samepath_fatfs)
 # entry held and a full card pause the log files, and they resume by themselves; the 1 MB
 # cap (#493).
 # With FatFs's open, close, unlink, rename and truncate wrapped as in the firmware: readers of
-# the log files hold no lock slot (src/files/logreaders.c).
+# the log files hold no lock slot (src/files/logreaders.c). The writer goes through the file
+# layer's FatFs backend (FS_FAT_SRC, logreaders.c with it), as on the board.
 add_executable(test_logfile_fat test_logfile_fat.c fsck_disk.c ${SOS_ROOT}/src/core/logfile.c
     ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/logger.c
-    ${SOS_ROOT}/src/files/fclose_wrap.c ${SOS_ROOT}/src/files/logreaders.c
-    ${SOS_ROOT}/src/files/path.c)
+    ${SOS_ROOT}/src/files/fclose_wrap.c ${SOS_ROOT}/src/files/path.c
+    ${FS_FAT_SRC})
 target_include_directories(test_logfile_fat PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_logfile_fat PRIVATE fatfs_host)
 target_link_options(test_logfile_fat PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
