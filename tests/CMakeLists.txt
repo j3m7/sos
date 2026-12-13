@@ -1106,8 +1106,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     list(APPEND WOLFSSH_HOST_SRC ${SOS_WOLFSSH_INTERNAL_C})
     add_library(wolfssh_host STATIC ${WOLFSSH_HOST_SRC})
     target_compile_definitions(wolfssh_host PUBLIC WOLFSSH_USER_IO)
-    target_include_directories(wolfssh_host SYSTEM PUBLIC ${WOLFSSH_ROOT}
-        ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host/ff)
+    target_include_directories(wolfssh_host SYSTEM PUBLIC ${WOLFSSH_ROOT})
     target_link_libraries(wolfssh_host PUBLIC wolfssl_host)
     target_compile_options(wolfssh_host PRIVATE -w)
 

@@ -9,12 +9,19 @@
 // - One reply holds at most WOLFSSH_MAX_SFTP_READDIR entries (32 in the firmware, config/user_settings.h; 5 in this
 //   test's build, so the card in memory, 32 entries in all, holds a directory larger than it),
 //   and the handle keeps its place: the next READDIR carries on, then EOF.
+// - What a listing, a STAT and an FSTAT say about each entry, byte for byte as the FatFs port
+//   said it (wolfsftp.c's, before #1196 moved it onto the file layer): the long name, the size's
+//   low 32 bits, the permissions, the times. Two cases changed by the user's decision of
+//   2026-12-12 (docs/design/ext4.md §8, SFTP): a file without FAT's archive bit lists as
+//   -rwxr-xr-x as every other file does, and a date of 0 with a time that isn't 0 lists as a date
+//   of 0 with a time of 0 does.
 // - A failed allocation while a READDIR is answered, any one of them, never answers EOF for a
 //   directory that has entries, and keeps nothing: ASan and LeakSanitizer see what is left.
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/memory.h>
@@ -104,6 +111,27 @@ static void readdir(uint32_t id) {
     sftp(12, id, b, (size_t)(p - b));
 }
 
+static void stat_path(uint32_t id, const char *path) {
+    uint8_t b[300];
+    uint8_t *p = putstr(b, path, strlen(path));
+    sftp(17, id, b, (size_t)(p - b));               // STAT
+}
+
+static void open_read(uint32_t id, const char *path) {
+    uint8_t b[300];
+    uint8_t *p = putstr(b, path, strlen(path));
+    p = put32(p, 1);                                // READ
+    p = put32(p, 0);                                // no attributes
+    sftp(3, id, b, (size_t)(p - b));                // OPEN
+}
+
+static void fstat_second(uint32_t id) {
+    uint8_t b[32];
+    const uint8_t handle1[8] = {0, 0, 0, 1, 0, 0, 0, 0};   // the session's second handle
+    uint8_t *p = putstr(b, handle1, sizeof(handle1));
+    sftp(8, id, b, (size_t)(p - b));                // FSTAT
+}
+
 // --- the server's side ----------------------------------------------------------------------
 
 static void event(const uint8_t *e, size_t n) {
@@ -120,7 +148,7 @@ static void send_all(void) {
     e[3] = 0;
     memcpy(e + 4, msgs, nmsgs);
     event(e, 4 + nmsgs);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 8; i++) {
         event(passes, sizeof(passes));
         event(ack, sizeof(ack));
     }
@@ -170,6 +198,7 @@ static const uint8_t *reply(uint8_t type, uint32_t id) {
 #define FX_FAILURE  4
 #define SSH_STATUS  101
 #define SSH_NAME    104
+#define SSH_ATTRS   105
 
 static int status_of(uint32_t id) {
     const uint8_t *r = reply(SSH_STATUS, id);
@@ -180,6 +209,77 @@ static int status_of(uint32_t id) {
 static int names_in(uint32_t id) {
     const uint8_t *r = reply(SSH_NAME, id);
     return r ? (int)get32(r) : -1;
+}
+
+// Attributes at p (SFTP v3's ATTRS) as text into out, at most cap; the bytes they took, or 0.
+static size_t attrs_text(const uint8_t *p, const uint8_t *end, char *out, size_t cap) {
+    const uint8_t *q = p;
+    if (end - q < 4)
+        return 0;
+    uint32_t flags = get32(q);
+    q += 4;
+    int n = snprintf(out, cap, "flags=%u", flags);
+    if (flags & 1) {                                // SIZE
+        if (end - q < 8)
+            return 0;
+        n += snprintf(out + n, cap - (size_t)n, " size=%llu",
+                      (unsigned long long)get32(q) << 32 | get32(q + 4));
+        q += 8;
+    }
+    if (flags & 2) {                                // UIDGID
+        if (end - q < 8)
+            return 0;
+        n += snprintf(out + n, cap - (size_t)n, " uid=%u gid=%u", get32(q), get32(q + 4));
+        q += 8;
+    }
+    if (flags & 4) {                                // PERMISSIONS
+        if (end - q < 4)
+            return 0;
+        n += snprintf(out + n, cap - (size_t)n, " perm=0%o", get32(q));
+        q += 4;
+    }
+    if (flags & 8) {                                // ACMODTIME
+        if (end - q < 8)
+            return 0;
+        n += snprintf(out + n, cap - (size_t)n, " atime=%u mtime=%u", get32(q), get32(q + 4));
+        q += 8;
+    }
+    return (size_t)(q - p);
+}
+
+// The NAME reply to `id` as text, one line per entry: "name|long name|attributes".
+static void name_text(uint32_t id, char *out, size_t cap) {
+    out[0] = 0;
+    const uint8_t *r = reply(SSH_NAME, id);
+    if (!r)
+        return;
+    const uint8_t *end = stream + nstream;
+    uint32_t count = get32(r);
+    const uint8_t *q = r + 4;
+    size_t n = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t fl = get32(q);
+        const char *name = (const char *)q + 4;
+        q += 4 + fl;
+        uint32_t ll = get32(q);
+        const char *lname = (const char *)q + 4;
+        q += 4 + ll;
+        n += (size_t)snprintf(out + n, cap - n, "%.*s|%.*s|", (int)fl, name, (int)ll, lname);
+        size_t used = attrs_text(q, end, out + n, cap - n);
+        n = strlen(out);
+        n += (size_t)snprintf(out + n, cap - n, "\n");
+        if (!used)
+            return;
+        q += used;
+    }
+}
+
+// The ATTRS reply to `id` as text, or "" if there is none.
+static void attrs_reply(uint32_t id, char *out, size_t cap) {
+    out[0] = 0;
+    const uint8_t *r = reply(SSH_ATTRS, id);
+    if (r)
+        attrs_text(r, stream + nstream, out, cap);
 }
 
 // /d with `n` files in it, on the card sh_begin() made.
@@ -243,6 +343,98 @@ TEST(a_large_directory_takes_several_replies) {
     sh_end();
 }
 
+// The text is exactly the expected, else both are printed.
+#define CHECK_STR_EQ(actual, expected) do {                                                 \
+        const char *a_ = (actual), *e_ = (expected);                                        \
+        CHECK(!strcmp(a_, e_));                                                             \
+        if (strcmp(a_, e_))                                                                 \
+            fprintf(stderr, "  got:\n%s\n  expected:\n%s\n", a_, e_);                       \
+    } while (0)
+
+// A FatFs time of 12:00 (memcard's default time), with a date of 0 below.
+#define TIME_12_00      (12u << 11)
+
+TEST(entries_say_what_the_fatfs_port_said) {
+    // The board keeps UTC (src/time/utc_libc.c): the host's mktime() and localtime_r() too.
+    setenv("TZ", "UTC", 1);
+    tzset();
+    nmsgs = 0;
+    sftp_session();
+    opendir(1, "/t");
+    readdir(2);
+    readdir(3);
+    stat_path(4, "/t/noarc.txt");
+    stat_path(5, "/");
+    stat_path(6, "/t/sub");
+    stat_path(7, "/t/missing");
+    open_read(8, "/t/ro.txt");
+    fstat_second(9);
+    stat_path(10, "/t/undated.txt");
+    stat_path(11, "/t/notime.txt");
+    stat_path(12, "/u");
+    sh_begin(SH_LOGGED_IN);
+    CHECK_EQ(f_mkdir("/t"), FR_OK);
+    CHECK_EQ(f_mkdir("/t/sub"), FR_OK);
+    static const char *const files[] = {"/t/arc.txt", "/t/noarc.txt", "/t/ro.txt",
+                                        "/t/undated.txt", "/t/notime.txt", "/u"};
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        FIL f;
+        UINT put;
+        CHECK_EQ(f_open(&f, files[i], FA_WRITE | FA_CREATE_NEW), FR_OK);
+        CHECK_EQ(f_write(&f, "hello\n", 6 - (UINT)i, &put), FR_OK);
+        CHECK_EQ(f_close(&f), FR_OK);
+    }
+    CHECK_EQ(f_chmod("/t/noarc.txt", 0, AM_ARC), FR_OK);
+    CHECK_EQ(f_chmod("/t/ro.txt", AM_RDO | AM_SYS, AM_RDO | AM_SYS | AM_ARC), FR_OK);
+    memcard_set_date("/t/undated.txt", 0, 0);
+    memcard_set_date("/t/notime.txt", 0, TIME_12_00);
+    send_all();
+    CHECK_EQ(sh_reached(), SH_SFTP);
+    collect();
+    char text[4096];
+    // The FatFs port's listing, but for the two cases the user's decision changed (each line
+    // says what the port said): the files without the archive bit (noarc.txt, ro.txt) and the
+    // date of 0 with a time (notime.txt). The size is the low 32 bits, as the port sent it.
+    name_text(2, text, sizeof(text));
+    CHECK_STR_EQ(text,
+        "undated.txt|-rwxr-xr-x   ?          0          0        3 Nov 30 00:00 undated.txt|"
+        "flags=13 size=3 perm=0100755 atime=312768000 mtime=312768000\n"
+        // the port: -r--r--r--, perm=0100444
+        "ro.txt|-rwxr-xr-x   ?          0          0        4 Nov 28 12:00 ro.txt|"
+        "flags=13 size=4 perm=0100755 atime=1795867200 mtime=1795867200\n"
+        // the port: ----------, perm=0100000
+        "noarc.txt|-rwxr-xr-x   ?          0          0        5 Nov 28 12:00 noarc.txt|"
+        "flags=13 size=5 perm=0100755 atime=1795867200 mtime=1795867200\n"
+        "arc.txt|-rwxr-xr-x   ?          0          0        6 Nov 28 12:00 arc.txt|"
+        "flags=13 size=6 perm=0100755 atime=1795867200 mtime=1795867200\n"
+        "sub|drwxr-xr-x   ?          0          0        0 Nov 28 12:00 sub|"
+        "flags=13 size=0 perm=040755 atime=1795867200 mtime=1795867200\n");
+    name_text(3, text, sizeof(text));
+    // the port: Nov 30 12:00, atime=mtime=312811200
+    CHECK_STR_EQ(text,
+        "notime.txt|-rwxr-xr-x   ?          0          0        2 Nov 30 00:00 notime.txt|"
+        "flags=13 size=2 perm=0100755 atime=312768000 mtime=312768000\n");
+    attrs_reply(4, text, sizeof(text));     // the port: perm=0100000
+    CHECK_STR_EQ(text, "flags=13 size=5 perm=0100755 atime=1795867200 mtime=1795867200");
+    attrs_reply(5, text, sizeof(text));     // "/": a directory, no stat
+    CHECK_STR_EQ(text, "flags=4 perm=040000");
+    attrs_reply(6, text, sizeof(text));
+    CHECK_STR_EQ(text, "flags=13 size=0 perm=040755 atime=1795867200 mtime=1795867200");
+    attrs_reply(7, text, sizeof(text));     // missing: FAILURE
+    CHECK_STR_EQ(text, "");
+    CHECK_EQ(status_of(7), FX_FAILURE);
+    CHECK(reply(102, 8) != NULL);           // OPEN: a HANDLE
+    attrs_reply(9, text, sizeof(text));     // FSTAT; the port: perm=0100444
+    CHECK_STR_EQ(text, "flags=13 size=4 perm=0100755 atime=1795867200 mtime=1795867200");
+    attrs_reply(10, text, sizeof(text));    // no date: what mktime() made of it
+    CHECK_STR_EQ(text, "flags=13 size=3 perm=0100755 atime=312768000 mtime=312768000");
+    attrs_reply(11, text, sizeof(text));    // the port: atime=mtime=312811200
+    CHECK_STR_EQ(text, "flags=13 size=2 perm=0100755 atime=312768000 mtime=312768000");
+    attrs_reply(12, text, sizeof(text));    // under 3 characters: wolfSSH's "/", no stat
+    CHECK_STR_EQ(text, "flags=4 perm=040000");
+    sh_end();
+}
+
 TEST(a_failed_allocation_in_readdir_keeps_nothing) {
     CHECK_EQ(wolfSSL_SetAllocators(fail_malloc, fail_free, fail_realloc), 0);
     unsigned n;
@@ -277,5 +469,6 @@ TEST(a_failed_allocation_in_readdir_keeps_nothing) {
 
 TEST_MAIN(
     RUN(a_large_directory_takes_several_replies);
+    RUN(entries_say_what_the_fatfs_port_said);
     RUN(a_failed_allocation_in_readdir_keeps_nothing);
 )

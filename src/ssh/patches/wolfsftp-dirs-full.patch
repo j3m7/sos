@@ -1,14 +1,15 @@
+SOS's change to src/wolfsftp.c (wolfSSH 1.6.0), applied first by cmake/wolfssh_patch.cmake: a
+port may add its own limit to OPENDIR's directory-handle cap. WOLFSSH_SFTP_DIRS_FULL(ssh) is 0
+upstream; src/ssh/sftp_wolf.c sets it to sftp_fs_dirs_full(), SOS's limits on directory handles
+(each holds a FatFs lock slot), so a directory over them is refused with the same FAILURE status,
+"Too Many Open Directory Handles", as wolfSSH's own cap, not as one that couldn't be opened.
+
+Until #1196 this file was wolfsftp-fatfs-setstat.patch, which also brought SETSTAT and FSETSTAT
+back under wolfSSH's FatFs port (#676). SOS now builds wolfSSH's user file system, under which
+upstream compiles them, so that part went.
+
 --- src/wolfsftp.c
 +++ src/wolfsftp.c
-@@ -1813,7 +1813,7 @@
-                             wolfSSH_SFTP_buffer_size(&state->buffer));
-                     break;
-             #if !defined(_WIN32_WCE) && !defined(WOLFSSH_ZEPHYR) && \
--                !defined(WOLFSSH_FATFS)
-+                (!defined(WOLFSSH_FATFS) || defined(WOLFSSH_FATFS_SETSTAT))
-                 case WOLFSSH_FTP_SETSTAT:
-                     ret = wolfSSH_SFTP_RecvSetSTAT(ssh, state->reqId,
-                             wolfSSH_SFTP_buffer_data(&state->buffer),
 @@ -2876,6 +2876,12 @@
  };
  
@@ -31,13 +32,3 @@
          WLOG(WS_LOG_SFTP, "Too many open directory handles for session");
          rc = SFTP_SendStatus(ssh, WOLFSSH_FTP_FAILURE, reqId, tooMany);
          return (rc == WS_SUCCESS) ? WS_BAD_FILE_E : rc;
-@@ -6207,7 +6213,8 @@
- }
- #endif
- 
--#if !defined(_WIN32_WCE) && !defined(WOLFSSH_ZEPHYR) && !defined(WOLFSSH_FATFS) \
-+#if !defined(_WIN32_WCE) && !defined(WOLFSSH_ZEPHYR) \
-+    && (!defined(WOLFSSH_FATFS) || defined(WOLFSSH_FATFS_SETSTAT)) \
-     && !defined(FREESCALE_MQX)
- 
- /* sets a files attributes

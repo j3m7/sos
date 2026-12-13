@@ -133,9 +133,10 @@ same code path; it uses 4096, which avoids it).
 
 ### wolfSSH: issues found adding SFTP (FatFs)
 
-Found with wolfSSH 1.6.0 (`WOLFSSH_SFTP` + `WOLFSSH_FATFS`); SOS works around them in
-`src/ssh/sftp_wolf.c` / `src/ssh/sftp_fs.c`, and patch `wolfsftp.c` for item 10 only. Not
-reported upstream unless an item says so.
+Found with wolfSSH 1.6.0 (`WOLFSSH_SFTP` + `WOLFSSH_FATFS`); SOS worked around them in
+`src/ssh/sftp_wolf.c` / `src/ssh/sftp_fs.c`, and patched `wolfsftp.c` for item 10 only. Since
+#1196 SOS builds wolfSSH's user file system instead of the FatFs port, so items 1 to 4 no longer
+reach it. Not reported upstream unless an item says so.
 
 1. `wolfssh/port.h`, FatFs port: `WPREAD`/`WPWRITE` drop the offset argument
    (`ff_pread(fd,b,s)`), so reads and writes happen wherever the file position is: resumed or
@@ -196,12 +197,13 @@ reported upstream unless an item says so.
     with a failure, and every `scp` upload prints `scp: remote fsetstat: Failure` (OpenSSH sets
     the permissions after an upload, and the time too with `-p`). The port has no truncate,
     chown or time macros to give them, and its `ff_chmod()` would turn a mode of exactly 0444
-    into FAT's read-only flag. SOS applies `src/ssh/patches/wolfsftp-fatfs-setstat.patch` when
-    CMake runs (`cmake/wolfssh_patch.cmake`, checked against the file's SHA-256): a
-    `WOLFSSH_FATFS_SETSTAT` define brings both back, and `src/ssh/sftp_wolf.c` supplies the
-    functions (times with `f_utime()`, sizes with `f_lseek()` + `f_truncate()`, owner and
-    permissions accepted and ignored; #676). Not reported yet: it waits on the upstream-reports
-    queue. The same patch adds `WOLFSSH_SFTP_DIRS_FULL(ssh)` (0 upstream) to OPENDIR's check of
+    into FAT's read-only flag. SOS patched them back in until #1196, when it moved from the FatFs
+    port to wolfSSH's user file system (`WOLFSSH_USER_FILESYSTEM`), under which upstream compiles
+    them; `src/ssh/sftp_wolf.c` supplies the functions (sizes and times through
+    `src/ssh/sftp_fs.c`, owner and permissions accepted and ignored; #676). Not reported yet: it
+    waits on the upstream-reports queue. What remains patched
+    (`src/ssh/patches/wolfsftp-dirs-full.patch`, `cmake/wolfssh_patch.cmake`, checked against the
+    file's SHA-256) adds `WOLFSSH_SFTP_DIRS_FULL(ssh)` (0 upstream) to OPENDIR's check of
     wolfSSH's handle cap: `src/ssh/sftp_wolf.c` adds SOS's own directory limits there
     (`sftp_fs_dirs_full()`), so a refusal gets the same FAILURE status as wolfSSH's cap.
 11. Two upstream commits made after v1.6.0-stable, carried as patches until a wolfSSH release

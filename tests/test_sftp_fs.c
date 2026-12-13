@@ -379,7 +379,7 @@ TEST(directory_handles_are_counted_per_session_and_in_all) {
     setup();
     int d = card_add("/d", "");
     card[d].dir = true;
-    static DIR dirs[8];
+    static fs_dir_t dirs[8];        // the layer's handles, over this test's f_opendir()
     static const char s1, s2, s3;
     CHECK_EQ(sftp_fs_opendir(&dirs[0], "/missing", &s1), -1);
     CHECK_EQ(sftp_fs_opendir(&dirs[0], "/d", &s1), 0);
