@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// See tail.h.
+// See tail.h. The card is read through the file layer as the shell (files_cred()); results are
+// worded as FatFs's were (fs/fs_fresult.h), so the messages keep their words.
 
 #include "files/tail.h"
 
@@ -12,13 +13,13 @@
 
 #include "pico/stdlib.h"
 
-#include "ff.h"
-
 #include "core/heaptag.h"
 #include "core/utf8cut.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs/fs_fresult.h"
 
 #define PATH_LEN     256
 #define LINES_MAX    999999ul       // as `| tail <n>`
@@ -34,7 +35,7 @@ typedef struct {
     bool shown;                 // a file has been shown: a blank line before the next header
     bool follow;
     files_card_t card;          // the card mounted at the start: another one ends -f
-    FSIZE_t pos;                // what has been read of the file
+    uint64_t pos;               // what has been read of the file
     uint64_t next_us;           // -f: the next poll
     size_t len, off;            // buf[off, len): read, not yet written
     char buf[TAIL_CHUNK];
@@ -54,18 +55,39 @@ static size_t last_lines(const char *buf, size_t len, unsigned long want) {
     return i;
 }
 
-// Read buf from the file at `pos`, up to `max` bytes; the file is closed again before returning.
-static FRESULT read_at(tail_job_t *j, FSIZE_t pos, size_t max, UINT *got) {
-    FIL f;
+// What `path` is, as f_stat() said it: FR_OK with whether it is a directory and its size, or the
+// FRESULT for files_error()'s words (fs/fs_fresult.h). Not inlined: the fs_stat_t (288 bytes)
+// is this frame's alone, not under the read that follows.
+static __attribute__((noinline)) FRESULT stat_at(const fs_cred_t *who, const char *path,
+                                                 bool *dir, uint64_t *size) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    if (err != FS_OK)
+        return fs_to_fresult(err);
+    // A directory named by itself, which after path_resolve() is the root alone: FatFs's f_stat()
+    // reads no entry for it and said FR_INVALID_NAME ("invalid name", not "is a directory"),
+    // where the layer gives an unnamed directory.
+    if (st.kind == FS_KIND_DIR && !st.name[0])
+        return FR_INVALID_NAME;
+    *dir = st.kind == FS_KIND_DIR;
+    *size = st.size;
+    return FR_OK;
+}
+
+// Read buf from the file at `pos`, up to `max` bytes, as `who`; the file is closed again before
+// returning. The handle is on this frame, where the FIL was: it is never held between steps.
+static FRESULT read_at(const fs_cred_t *who, tail_job_t *j, uint64_t pos, size_t max,
+                       size_t *got) {
+    fs_file_t f;
     *got = 0;
-    FRESULT fr = f_open(&f, j->path, FA_READ);
-    if (fr != FR_OK)
-        return fr;
-    fr = f_lseek(&f, pos);
-    if (fr == FR_OK)
-        fr = f_read(&f, j->buf, (UINT)max, got);
-    FRESULT cr = f_close(&f);
-    return fr != FR_OK ? fr : cr;
+    fs_err_t err = fs_open(&f, who, j->path, FS_O_READ);
+    if (err != FS_OK)
+        return fs_to_fresult(err);
+    err = fs_seek(&f, pos);
+    if (err == FS_OK)
+        err = fs_read(&f, j->buf, max, got);
+    fs_err_t cr = fs_close(&f);
+    return fs_to_fresult(err != FS_OK ? err : cr);
 }
 
 static bool tail_end(tail_job_t *j, bool ok, shell_t *sh) {
@@ -89,15 +111,17 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
         j->failed = true;
         return LOAD_SKIPPED;
     }
-    FILINFO fi;
-    FRESULT fr = f_stat(j->path, &fi);
-    if (fr == FR_OK && (fi.fattrib & AM_DIR))
+    const fs_cred_t *who = files_cred(sh);
+    bool dir = false;
+    uint64_t size = 0;
+    FRESULT fr = stat_at(who, j->path, &dir, &size);
+    if (fr == FR_OK && dir)
         fr = FR_DENIED;
-    UINT got = 0;
-    FSIZE_t from = 0;
+    size_t got = 0;
+    uint64_t from = 0;
     if (fr == FR_OK) {
-        from = fi.fsize > TAIL_FILE_READ ? fi.fsize - TAIL_FILE_READ : 0;
-        fr = read_at(j, from, TAIL_FILE_READ, &got);
+        from = size > TAIL_FILE_READ ? size - TAIL_FILE_READ : 0;
+        fr = read_at(who, j, from, TAIL_FILE_READ, &got);
     }
     if (fr != FR_OK) {
         files_say(sh, true, "tail: ", j->name, ": ",
@@ -145,8 +169,10 @@ static bool poll_file(shell_t *sh, tail_job_t *j) {
         files_say(sh, true, "tail: ", j->name, ": gone (" FILES_CARD_CHANGED ")", NULL);
         return false;
     }
-    FILINFO fi;
-    FRESULT fr = f_stat(j->path, &fi);
+    const fs_cred_t *who = files_cred(sh);
+    bool dir = false;
+    uint64_t size = 0;
+    FRESULT fr = stat_at(who, j->path, &dir, &size);
     if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
         files_say(sh, true, "tail: ", j->name, ": gone", NULL);
         return false;
@@ -155,16 +181,16 @@ static bool poll_file(shell_t *sh, tail_job_t *j) {
         files_say(sh, true, "tail: ", j->name, ": ", files_error(fr), NULL);
         return false;
     }
-    if (fi.fsize < j->pos) {
+    if (size < j->pos) {
         files_say(sh, true, "tail: ", j->name, ": truncated", NULL);
         j->pos = 0;
     }
-    if (fi.fsize == j->pos)
+    if (size == j->pos)
         return true;
-    FSIZE_t more = fi.fsize - j->pos;
-    UINT got;
-    fr = read_at(j, j->pos, more < TAIL_CHUNK ? (size_t)more : TAIL_CHUNK, &got);
-    if (fr == FR_LOCKED)                    // another writer holds it: the next poll
+    uint64_t more = size - j->pos;
+    size_t got;
+    fr = read_at(who, j, j->pos, more < TAIL_CHUNK ? (size_t)more : TAIL_CHUNK, &got);
+    if (fr == FR_LOCKED)                    // another writer holds it (FS_BUSY): the next poll
         return true;
     if (fr != FR_OK) {
         files_say(sh, true, "tail: ", j->name, ": ", files_error(fr), NULL);
@@ -173,7 +199,7 @@ static bool poll_file(shell_t *sh, tail_job_t *j) {
     j->pos += got;
     j->len = got;
     j->off = 0;
-    if (j->pos < fi.fsize)
+    if (j->pos < size)
         j->next_us = 0;                     // more there already: read it at the next step
     return true;
 }
@@ -248,7 +274,7 @@ static void run_tail(shell_t *sh, int argc, char **argv) {
     }
     if (!sdcard_mount(sh))                  // says why
         return;
-    // DMA target: f_read's buffer (psram.md §3.2)
+    // DMA target: fs_read()'s buffer, f_read()'s below it (psram.md §3.2)
     tail_job_t *j = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **names = j ? files_copy_names(argc - i, (const char *const *)argv + i) : NULL;
     if (!names) {

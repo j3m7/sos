@@ -13,7 +13,9 @@
 // that sha256sum hashes a file on the RP2350's SHA-256 block when it's free (sha256hw.h): the
 // block is taken when a file is opened and released when it's closed, which every end path
 // goes through (close_file()). The text (names shown, the list's lines, which names a list may
-// give) is sums_parse.c's.
+// give) is sums_parse.c's. Files are read through the file layer as the shell (files_cred()),
+// their handles in the job where the FILs were; results are worded as FatFs's were
+// (fs/fs_fresult.h).
 
 #include "files/sums.h"
 
@@ -25,14 +27,14 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/hash.h>
 
-#include "ff.h"
-
 #include "core/heaptag.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/sha256hw.h"
 #include "files/sums_parse.h"
+#include "fs/fs.h"
+#include "fs/fs_fresult.h"
 
 #define PATH_LEN    256         // FatFs long names are up to 255 characters
 #define STEP_US     20000       // work per job step before letting the main loop run
@@ -59,7 +61,7 @@ typedef struct {
     // The file being hashed.
     bool from_pipe;             // what is piped in, not a file (shell_read_in())
     bool open;
-    FIL f;
+    fs_file_t f;
     bool hw;                    // hashed on the SHA-256 block, not with `hash`
     wc_HashAlg hash;
     const char *name;           // as given (an argument) or as listed (in lines.buf)
@@ -67,7 +69,7 @@ typedef struct {
     int left;
     const char *next;
     // Checking.
-    FIL list;
+    fs_file_t list;
     bool list_eof;
     bool list_pipe;             // the list is what is piped in (shell_read_in()), not a file
     bool list_failed;           // ... and the command before failed: the list is incomplete
@@ -133,7 +135,7 @@ static void close_file(sums_job_t *j) {
     if (!j->open)
         return;
     if (!j->from_pipe)
-        f_close(&j->f);
+        fs_close(&j->f);
     if (j->hw)
         sha256hw_abort();               // released (a no-op after sha256hw_finish())
     else
@@ -151,23 +153,28 @@ static const char *start_hash(sums_job_t *j) {
     return NULL;
 }
 
-// Open `path` for hashing. NULL on success, else why not (FatFs's FR_NO_FILE for a directory
-// is said as such); *missing for no such file or directory.
-static const char *open_file(sums_job_t *j, const char *path, bool *missing) {
+// Whether `path` is a directory, by a look at it as `who`. Not inlined: the fs_stat_t (288 bytes)
+// is this frame's alone.
+static __attribute__((noinline)) bool is_dir(const fs_cred_t *who, const char *path) {
+    fs_stat_t st;
+    return fs_stat(who, path, &st) == FS_OK && st.kind == FS_KIND_DIR;
+}
+
+// Open `path` for hashing, as `who`. NULL on success, else why not (FatFs's FR_NO_FILE for a
+// directory, the layer's FS_NOENT, is said as such); *missing for no such file or directory.
+static const char *open_file(const fs_cred_t *who, sums_job_t *j, const char *path,
+                             bool *missing) {
     *missing = false;
-    FRESULT fr = f_open(&j->f, path, FA_READ);
-    if (fr == FR_NO_FILE) {
-        FILINFO fi;
-        if (!strcmp(path, "/") || (f_stat(path, &fi) == FR_OK && (fi.fattrib & AM_DIR)))
-            return "is a directory";
-    }
-    if (fr != FR_OK) {
-        *missing = fr == FR_NO_FILE || fr == FR_NO_PATH;
-        return files_error(fr);
+    fs_err_t err = fs_open(&j->f, who, path, FS_O_READ);
+    if (err == FS_NOENT && (!strcmp(path, "/") || is_dir(who, path)))
+        return "is a directory";
+    if (err != FS_OK) {
+        *missing = err == FS_NOENT || err == FS_NOPATH;
+        return files_error(fs_to_fresult(err));
     }
     const char *why = start_hash(j);
     if (why)
-        f_close(&j->f);
+        fs_close(&j->f);
     return why;
 }
 
@@ -194,10 +201,10 @@ static read_t read_some(shell_t *sh, sums_job_t *j, size_t *got, const char **wh
         *got = (size_t)n;
         return READ_OK;
     }
-    UINT br;
-    FRESULT fr = f_read(&j->f, j->buf, sizeof(j->buf), &br);
-    if (fr != FR_OK) {
-        *why = files_error(fr);
+    size_t br;
+    fs_err_t err = fs_read(&j->f, j->buf, sizeof(j->buf), &br);
+    if (err != FS_OK) {
+        *why = files_error(fs_to_fresult(err));
         close_file(j);
         return READ_ERROR;
     }
@@ -243,7 +250,7 @@ static bool job_end(sums_job_t *j) {
     close_file(j);
     if (j->check)
         if (!j->list_pipe)
-            f_close(&j->list);
+            fs_close(&j->list);
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
     return false;
@@ -266,7 +273,7 @@ static bool print_next(shell_t *sh, sums_job_t *j) {
         else if (!path_resolve(j->dir, name, path, sizeof(path)))   // not a later `cd`'s
             why = "path too long";
         else
-            why = open_file(j, path, &missing);
+            why = open_file(files_cred(sh), j, path, &missing);
         if (!why)
             return true;
         say(sh, j->alg->cmd, name, why);
@@ -344,10 +351,10 @@ static next_t check_next(shell_t *sh, sums_job_t *j) {
                 }
                 continue;
             }
-            UINT br;
-            FRESULT fr = f_read(&j->list, to, (UINT)room, &br);
-            if (fr != FR_OK) {
-                say(sh, j->alg->cmd, j->list_name, files_error(fr));
+            size_t br;
+            fs_err_t err = fs_read(&j->list, to, room, &br);
+            if (err != FS_OK) {
+                say(sh, j->alg->cmd, j->list_name, files_error(fs_to_fresult(err)));
                 return NEXT_END;
             }
             j->lines.len += br;
@@ -380,7 +387,7 @@ static next_t check_next(shell_t *sh, sums_job_t *j) {
             return NEXT_SAID;
         }
         bool missing;
-        const char *why = open_file(j, path, &missing);
+        const char *why = open_file(files_cred(sh), j, path, &missing);
         if (!why)
             return NEXT_OPENED;
         if (missing && j->ignore_missing) {
@@ -524,7 +531,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
     bool from_pipe = !check && !ignore_missing && shell_input_piped(sh) &&
                      (count == 0 || (count == 1 && !strcmp(argv[first], "-")));
     if (from_pipe) {
-        // DMA target: embeds a FIL (psram.md §3.2)
+        // DMA target: the FILs inside the handles (psram.md §3.2)
         sums_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
         const char *why = "out of memory";
         if (j) {
@@ -561,7 +568,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
     }
     if (!sdcard_mount(sh))
         return;                             // said why and failed it
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: the FILs inside the handles (psram.md §3.2)
     sums_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j) + bytes);
     if (!j) {
         shell_eprintf(sh, "%s: out of memory\n", alg->cmd);
@@ -592,9 +599,9 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
             heap_release(HEAP_FILES, j);
             return;
         }
-        FRESULT fr = f_open(&j->list, path, FA_READ);
-        if (fr != FR_OK) {
-            say(sh, alg->cmd, j->list_name, files_error(fr));
+        fs_err_t err = fs_open(&j->list, files_cred(sh), path, FS_O_READ);
+        if (err != FS_OK) {
+            say(sh, alg->cmd, j->list_name, files_error(fs_to_fresult(err)));
             shell_job_failed(sh);
             heap_release(HEAP_FILES, j);
             return;

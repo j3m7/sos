@@ -5,7 +5,8 @@
 // way the shell runs them, with wolfCrypt built for the host, over a card in memory standing in
 // for FatFs (tests/stubs/ff.h). Digests against FIPS 180 vectors; -c with each result, names
 // relative to the list, --ignore-missing, waiting for output room, Ctrl-C, and the files
-// released at the end. The SHA-256 block (files/sha256hw.c over tests/fake_sha256.c) is taken
+// released at the end. sums.c reads through the file layer (src/fs), which reaches this card
+// through tests/fs_stub_backend.c, as the firmware's reaches FatFs. The SHA-256 block (files/sha256hw.c over tests/fake_sha256.c) is taken
 // by "someone else" unless a test frees it, so most tests hash with wolfCrypt as before; the
 // block's own tests check sha256sum uses it when free, only for SHA-256, and releases it on
 // every end.
@@ -24,6 +25,8 @@
 #include "files/sdcard.h"
 #include "files/sums.h"
 #include "files/sums_parse.h"
+#include "fs/fs.h"
+#include "fs_stub_backend.h"
 #include "shell/shell.h"
 #include "shell/words.h"
 #include "test.h"
@@ -132,6 +135,46 @@ FRESULT f_stat(const char *path, FILINFO *fno) {
     return FR_OK;
 }
 
+// The rest of what the layer's stand-in backend (tests/fs_stub_backend.c) can reach: a card read
+// only, which sums never writes, lists or changes.
+static FRESULT not_reached(const char *name) {
+    fprintf(stderr, "test_sums: %s() reached\n", name);
+    CHECK(!"a read-only command changed or listed the card");
+    return FR_INT_ERR;
+}
+FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
+    (void)fp, (void)buf, (void)btw, (void)bw;
+    return not_reached("f_write");
+}
+FRESULT f_sync(FIL *fp) {
+    (void)fp;
+    return not_reached("f_sync");
+}
+FRESULT f_opendir(DIR *dp, const char *path) {
+    (void)dp, (void)path;
+    return not_reached("f_opendir");
+}
+FRESULT f_readdir(DIR *dp, FILINFO *fno) {
+    (void)dp, (void)fno;
+    return not_reached("f_readdir");
+}
+FRESULT f_closedir(DIR *dp) {
+    (void)dp;
+    return not_reached("f_closedir");
+}
+FRESULT f_mkdir(const char *path) {
+    (void)path;
+    return not_reached("f_mkdir");
+}
+FRESULT f_unlink(const char *path) {
+    (void)path;
+    return not_reached("f_unlink");
+}
+FRESULT f_rename(const char *path_old, const char *path_new) {
+    (void)path_old, (void)path_new;
+    return not_reached("f_rename");
+}
+
 // --- what sums.c uses from files.c and sdcard.c --------------------------------------------------
 
 static int holders;
@@ -151,8 +194,19 @@ const char *files_error(FRESULT fr) {
     case FR_NO_FILE: return "no such file";
     case FR_NO_PATH: return "no such directory";
     case FR_DISK_ERR: return "disk error";
+    case FR_INVALID_NAME: return "invalid name";
     default:         return "error";
     }
+}
+
+// files.c's rule (FS_CONSOLE for an admin shell, else FS_USER), and which shell asked last.
+static int cred_calls;
+static const shell_t *cred_shell;
+
+const fs_cred_t *files_cred(const shell_t *s) {
+    cred_calls++;
+    cred_shell = s;
+    return s && s->io && s->io->admin ? &FS_CONSOLE : &FS_USER;
 }
 
 bool sdcard_mount(shell_t *sh) {
@@ -332,6 +386,9 @@ static void run(const char *line) {
 #define MILLION256 "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
 
 static void setup(void) {
+    fs_init(&fs_stub_backend);          // the layer forgets every handle
+    cred_calls = 0;
+    cred_shell = NULL;
     card_clear();
     open_files = holders = 0;
     read_result = FR_OK;
@@ -463,6 +520,39 @@ TEST(setup_refusals_fail_the_command) {
     failed_calls = 0;
     run("sha256sum abc");
     CHECK_EQ(failed_calls, 0);
+}
+
+// The file layer (#1196): every open is made as the shell (files_cred()), a file to hash and a
+// -c list alike, in an SSH shell (FS_USER) as on the console.
+static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+
+TEST(files_are_opened_as_the_shell) {
+    setup();
+    sh.io = &io_ssh;
+    run("sha256sum abc empty");
+    CHECK_OUT(ABC256 "  abc\n" EMPTY256 "  empty\n");
+    CHECK_EQ(cred_calls, 2);
+    CHECK(cred_shell == &sh);
+    setup();
+    card_add("/SUMS", ABC256 "  abc\n");
+    run("sha256sum -c SUMS");
+    CHECK_OUT("abc: OK\n1 OK\n");
+    CHECK_EQ(cred_calls, 2);                // the list, then abc
+    CHECK(cred_shell == &sh);
+}
+
+// Decision 25 (docs/design/ext4.md §12): a name with ':' is "invalid name", where FatFs read a
+// drive prefix and said its own text (FR_INVALID_DRIVE). The outcome is the same: the name is
+// said and not hashed, not counted missing, and a -c list that doesn't open fails the command.
+TEST(a_name_with_a_colon_is_an_invalid_name) {
+    setup();
+    run("sha256sum a:b abc");
+    CHECK_OUT("sha256sum: a:b: invalid name\n" ABC256 "  abc\n");
+    setup();
+    failed_calls = 0;
+    run("sha256sum -c a:b");
+    CHECK_OUT("sha256sum: a:b: invalid name\n");
+    CHECK_EQ(failed_calls, 1);
 }
 
 TEST(a_read_error_is_said) {
@@ -832,6 +922,8 @@ TEST_MAIN(
     RUN(a_big_file_is_hashed_over_many_steps);
     RUN(names_with_backslash_are_escaped_and_control_characters_refused);
     RUN(a_read_error_is_said);
+    RUN(files_are_opened_as_the_shell);
+    RUN(a_name_with_a_colon_is_an_invalid_name);
     RUN(setup_refusals_fail_the_command);
     RUN(output_waits_for_room);
     RUN(ctrl_c_stops_a_hash);

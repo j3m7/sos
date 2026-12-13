@@ -249,14 +249,16 @@ its own working directory (`shell_t.cwd`).
 
 `tail <file>` reads only the file's last 4 KB (as much as `| tail` keeps), drops the part line at
 its front, and prints the last n lines; it's a job, sized by `shell_write_space()`. `tail -f`
-then polls every 500 ms (#715, docs/design/jobs.md §4.2). It never holds a `FIL` between polls:
-each poll `f_stat`s the file, and only if it grew opens, seeks, reads at most 4 KB and closes in
-the same step (more is read at the next step without waiting). The log writer opens its files
-with `FA_OPEN_APPEND` at every flush and FatFs's `FF_FS_LOCK` refuses that while any `FIL` has
-the file open (#493), so keeping it would stop card logging. Shrunk: `truncated`, from the
-start. Gone, or the card changed (`files_card_changed()`): ends. `FR_LOCKED` (a Lua script's
-held file, a writer mid-write): tried at the next poll. No files hold is taken: nothing stays
-open.
+then polls every 500 ms (#715, docs/design/jobs.md §4.2). It never holds a handle between
+polls: each poll stats the file, and only if it grew opens, seeks, reads at most 4 KB and closes
+in the same step (more is read at the next step without waiting), all through the file layer as
+the shell (`files_cred()`), the handle on the reading function's stack where the `FIL` was. The
+log writer opens its files with `FA_OPEN_APPEND` at every flush and FatFs's `FF_FS_LOCK` refuses
+that while any `FIL` has the file open (#493), so keeping it would stop card logging; nor is a
+reader that never holds the file revoked by a rotation (`tests/test_logreaders_cmds.c`). Shrunk:
+`truncated`, from the start. Gone, or the card changed (`files_card_changed()`): ends.
+`FS_BUSY` (FatFs's `FR_LOCKED`: a Lua script's held file, a writer mid-write): tried at the next
+poll. No files hold is taken: nothing stays open.
 
 ## `sums.c`: `sha1sum`, `sha256sum`, `sha512sum`
 
@@ -264,12 +266,12 @@ open.
 `files_commands` in `shell.c`); one `runv` handler for the three, picking the algorithm by
 `argv[0]`. A shell job like `cat`: 4 KB read and hashed (wolfCrypt's `wc_Hash*`, on core 0) per
 read, for `STEP_US` per pass, one file at a time, holding files (`files_hold()`). The job (two
-`FIL`s, the 4 KB read buffer, the list's line buffer, the hash state: about 10 KB) comes from
-`HEAP_FILES`. Each output line waits for `shell_write_space()` (up to 1 KB). `-c` reads the list
+file handles of the layer, opened as the shell, `files_cred()`; the 4 KB read buffer, the
+list's line buffer, the hash state: about 10 KB) comes from `HEAP_FILES`. Each output line waits for `shell_write_space()` (up to 1 KB). `-c` reads the list
 a block at a time into `sums_parse.c`'s line splitter (not `f_gets()`, whose UTF-8 build fills
 fewer bytes than asked), resolves each name against the list's directory, and counts each
-result. `tests/test_sums.c` runs it from typed lines over a card in memory, with the host's
-wolfCrypt.
+result. `tests/test_sums.c` runs it from typed lines over a card in memory, which the layer
+reaches through `tests/fs_stub_backend.c`, with the host's wolfCrypt.
 
 **Pipes** ([binary-pipes.md](../../docs/design/binary-pipes.md); #343, #390): the three are
 flagged `SHELL_STDIN`. After a `|`, with no name or `-`, the job hashes what is piped in

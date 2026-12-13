@@ -128,8 +128,8 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   empty; `fs_dir_id()` the DIR's, 0 for the root, kept as the directory grows (Lua's listing
   compares it between pages). `fs_stat()` and `fs_readdir()` give 0: a FILINFO has no cluster.
 - **Stat and listing:** kind file or directory (exFAT has no links), mode 0644 or 0755, owner
-  0. A directory's size is 0, as `f_stat()` gives it today; `fs_dir_size()` is
-  `walk_dir_size()`'s (the entry's size; 0 for the root, whose size FatFs doesn't keep). The
+  0. A directory's size is 0, as `f_stat()` gives it today; `fs_dir_size()` is the entry's
+  size (0 for the root, whose size FatFs doesn't keep), which `walk_dir_size()` gives `du`. The
   root, or a path ending in `.` or `..`, which `f_stat()` refuses, is opened as a directory to
   check it and answered unnamed, without a date. The FILINFO is on the backend's stack
   (decision 24).

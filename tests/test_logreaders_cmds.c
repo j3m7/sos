@@ -9,7 +9,9 @@
 // its place back: the job ended by `kill` or the session's end (the shell steps it once with
 // cancel), SFTP CLOSE (wolfSSH also closes every handle left at the session's end through the
 // same call), a Lua script's held file (src/lua/lua_held.c): its release, its idle close, and the
-// error that ends it.
+// error that ends it. `tail -f` (src/files/tail.c, through the file layer) holds nothing between
+// polls: a rotation never revokes it, and the poll after it finds the file gone, or written
+// again, truncated.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -26,6 +28,7 @@
 #include "files/logreaders.h"
 #include "files/fresult.h"
 #include "files/sdcard.h"
+#include "files/tail.h"
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
 #include "lua/lua_held.h"
@@ -237,6 +240,71 @@ static void lua_held_file(BYTE fmt) {
     finish();
 }
 
+// `tail -f 1 auth.log` as the shell runs it.
+static void tail_follow(void) {
+    static char w0[] = "tail", w1[] = "-f", w2[] = "1", w3[64];
+    snprintf(w3, sizeof(w3), "%s", auth_log);
+    char *argv[] = {w0, w1, w2, w3, NULL};
+    tail_commands[0].runv(&sh, 4, argv);
+}
+
+// Polls until the job ends or `n` steps (a poll every TAIL_POLL_US; the clock moves 5 ms a call).
+static void tail_steps(int n) {
+    for (int i = 0; i < n && step(&sh, false); i++)
+        CHECK_EQ(logreaders_count(), 0);    // never held between polls
+}
+
+// The log rotated under `tail -f`: the writer's rename goes ahead (nothing held, nothing revoked)
+// and the next poll finds the file gone: said, and the command ends failed, as before the layer.
+static void tail_across_a_rotation(BYTE fmt) {
+    start(fmt);
+    tail_follow();
+    CHECK(job != NULL);
+    tail_steps(10);
+    CHECK_EQ(logreaders_count(), 0);
+    out_len = 0;
+    out[0] = '\0';
+    rotate();
+    tail_steps(1000);
+    CHECK(job == NULL);
+    CHECK(strstr(out, "tail: " LOGFILE_DIR "/auth.log: gone\n") != NULL);
+    CHECK(strstr(out, "rotated") == NULL);
+    CHECK_EQ(failures, 1);
+    finish();
+}
+
+// Written again after the rotation, as the log writer does (open to append, write, close): the
+// file is shorter than what was read, so `tail -f` says it was truncated and reads it from the
+// start.
+static void tail_across_a_rotation_written_again(BYTE fmt) {
+    start(fmt);
+    tail_follow();
+    CHECK(job != NULL);
+    tail_steps(10);
+    out_len = 0;
+    out[0] = '\0';
+    rotate();
+    FIL f;
+    UINT w;
+    CHECK(f_open(&f, auth_log, FA_OPEN_APPEND | FA_WRITE) == FR_OK);
+    CHECK(f_write(&f, "after\n", 6, &w) == FR_OK && w == 6);
+    CHECK(f_close(&f) == FR_OK);
+    tail_steps(200);
+    CHECK(job != NULL);                     // following on
+    CHECK(!strcmp(out, "tail: " LOGFILE_DIR "/auth.log: truncated\nafter\n"));
+    CHECK(!step(&sh, true));                // Ctrl-C
+    CHECK_EQ(failures, 0);
+    finish();
+}
+
+TEST(tail_f_finds_a_rotated_log_gone) {
+    tail_across_a_rotation(FM_EXFAT);
+}
+
+TEST(tail_f_starts_a_rotated_log_again_once_written) {
+    tail_across_a_rotation_written_again(FM_EXFAT);
+}
+
 TEST(a_paused_cat_across_a_rotation_says_so_at_fg) {
     cat_paused_across_a_rotation(FM_EXFAT);
 }
@@ -259,4 +327,6 @@ TEST_MAIN(
     RUN(a_killed_cat_gives_its_place_back);
     RUN(an_sftp_handle_is_ended_by_a_rotation_and_freed_by_close);
     RUN(a_scripts_held_file_ends_at_a_rotation_and_gives_its_place_back);
+    RUN(tail_f_finds_a_rotated_log_gone);
+    RUN(tail_f_starts_a_rotated_log_again_once_written);
 )
