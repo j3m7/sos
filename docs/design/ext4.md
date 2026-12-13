@@ -1079,6 +1079,16 @@ user:
 24. **The FatFs backend's conversion stack is measured, not avoided** (§4.5, §10): under 4 KB
     of peak, or a static `FILINFO`.
 
+Decided during phase 2 (2026-12-12):
+
+25. **A path with `:` or a control character is "invalid name"** (§4.2), a third named message
+    change beside decision 16's two. FatFs read a `:` as a drive prefix (FR_INVALID_DRIVE, its
+    own text about drives SOS doesn't have) and cut a path at a control character; the layer
+    refuses both names (`FS_INVAL`) in every module.
+26. **`fs_dir_id()`** (§4.1), beside `fs_file_id()`: an open directory's identity, over FatFs
+    its first cluster, over ext4 the inode and generation. Lua's held listings use it, and
+    resume with `fs_dir_tell()`/`fs_dir_seek()` at the place after the entry last read.
+
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
 
