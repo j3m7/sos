@@ -409,13 +409,18 @@ typedef struct {
 
 typedef enum { LS_SHOWN, LS_FAILED, LS_NOT_FILE } ls_file_t;
 
-// A file's line, after `before`, or its error. Not inlined: the fs_stat_t (288 bytes) is this
-// frame's, not under ls_file()'s directory check.
-static __attribute__((noinline)) ls_file_t ls_file_line(shell_t *sh, const fs_cred_t *who,
-                                                        const char *arg, const char *path,
-                                                        const char *before) {
+// One path's line (a file, after `before`), or its error. NOT_FILE for a directory, which the
+// caller lists. One lookup, as the shell: a directory, a file's line and the error all come from
+// it (the root, which isn't looked up, is a directory). Not inlined: the fs_stat_t (288 bytes)
+// is this frame's alone, not under the caller's opendir.
+static __attribute__((noinline)) ls_file_t ls_file(shell_t *sh, const char *arg,
+                                                   const char *path, const char *before) {
+    if (!strcmp(path, "/"))
+        return LS_NOT_FILE;
     fs_stat_t st;
-    fs_err_t err = fs_stat(who, path, &st);
+    fs_err_t err = fs_stat(files_cred(sh), path, &st);
+    if (err == FS_OK && st.kind == FS_KIND_DIR)
+        return LS_NOT_FILE;
     if (err != FS_OK) {
         files_say(sh, true, "ls: ", arg, ": ", files_error(fs_to_fresult(err)), NULL);
         shell_job_failed(sh);
@@ -425,15 +430,6 @@ static __attribute__((noinline)) ls_file_t ls_file_line(shell_t *sh, const fs_cr
     snprintf(head, sizeof(head), "%12llu  ", (unsigned long long)st.size);
     files_say(sh, false, before, head, printable(st.name), NULL);
     return LS_SHOWN;
-}
-
-// One path's line (a file, after `before`), or its error. NOT_FILE for a directory, which the
-// caller lists. Looked up as the shell.
-static ls_file_t ls_file(shell_t *sh, const char *arg, const char *path, const char *before) {
-    const fs_cred_t *who = files_cred(sh);
-    if (is_dir(who, path))
-        return LS_NOT_FILE;
-    return ls_file_line(sh, who, arg, path, before);
 }
 
 // names[next]: open it to list (a heading first when there are several, after a blank line
