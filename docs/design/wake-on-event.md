@@ -1,9 +1,9 @@
 # Waking the main loop on events: design note (#1222)
 
 Status (2026-12-13): **draft**, reviewed once by a different agent the same day, with its
-findings folded in (§10). The decisions in §8 are open. The note follows the measurements in
-#1222, made with `load polls` (PR #1219). §2.1 comes from a survey of every poll in the loop,
-made on the same date.
+findings folded in (§10). The user took the seven decisions in §8 the same day. The note
+follows the measurements in #1222, made with `load polls` (PR #1219). §2.1 comes from a survey
+of every poll in the loop, made on the same date.
 
 Terms:
 
@@ -188,7 +188,7 @@ either core may set, and the **earliest due time** the polls asked for in this p
 void loop_wake(uint32_t classes);
 // During a pass: this pass wants the next one to start no later than `at_us`.
 void loop_due(uint64_t at_us);
-// During a pass: the next pass should start at once (work is ready). shell_hurry() calls it.
+// During a pass: the next pass should start at once (work is ready). shell_job_ready() calls it.
 void loop_due_now(void);
 
 // The main loop's side.
@@ -268,8 +268,9 @@ Each source sets its class bits, and nothing else, in the callback it already ha
 
 ### 3.4 Jobs: saying what a step waits for (phase 2)
 
-The step's signature stays, so the 13 callers of `shell_hurry()` and every job command keep
-working. A step that returns `true` (more to do) may first call:
+The step's signature stays, so every job command keeps working. The 13 callers of
+`shell_hurry()`, and phase A's new ones, are renamed to `shell_job_ready()` (decision 4). A step
+that returns `true` (more to do) may first call:
 
 ```c
 void shell_job_ready(shell_t *sh);              // work ready: step me next pass, don't sleep
@@ -280,9 +281,10 @@ void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until_us);
 
 **What each call means:**
 
-- **`shell_job_ready()` is today's `shell_hurry()`.** `shell_hurry()` stays as its other name
-  (decision 4). It sets `loop_due_now()`, and still means "I have work", which no event can tell
-  the loop. The card driver is synchronous, so there is no "card ready" interrupt.
+- **`shell_job_ready()` is today's `shell_hurry()`**, under the name that matches the other
+  three. `shell_hurry()` and `shell_hurry_take()` are removed (decision 4). It sets
+  `loop_due_now()`, and still means "I have work", which no event can tell the loop. The card
+  driver is synchronous, so there is no "card ready" interrupt.
 - **`shell_job_wait_until()`** is for jobs that wait for a time: `tail -f` (every 0.5 s),
   `watch`, a retry. `shell_poll()` doesn't step the job before then, and passes the time to
   `loop_due()`.
@@ -375,7 +377,8 @@ From #1222's numbers and the causes in §1, before any measurement of the change
 | `src/core/loopwake.[ch]` (new, phase 1) | the wake bits, the due time, `loop_sleep()`, the counters; pure C apart from `__wfe` and the clock, host tested |
 | `src/main.c` | `loop_pass_begin()` at the top of a pass; `loop_sleep()` instead of `sleep_ms(5)`; the console input callback |
 | `src/ssh/pico-sshd/server.c`, `src/tls/tls.c`, `src/time/nts.c`, `src/net/resolve.c`, `src/net/ping.c`, `src/net/wifi.c`, `src/lua/lua_core1.c` | `loop_wake()` in the callbacks and hand-overs of §3.3 |
-| `src/shell/shell.h`, `shell_core.c`, `script.c` (phase 2) | the four calls; the wait in `shell_job_t`; skipping in `poll_job()` and `bg_poll()`; pipelines and scripts as §3.4 says; `shell_hurry()` as an alias |
+| `src/shell/shell.h`, `shell_core.c`, `script.c` (phase 2) | the four calls; the wait in `shell_job_t`; skipping in `poll_job()` and `bg_poll()`; pipelines and scripts as §3.4 says; `shell_hurry()` and `shell_hurry_take()` removed |
+| `src/files/*.c`, `src/mail/mail_read.c`, phase A's callers (phase 2) | `shell_hurry()` renamed to `shell_job_ready()` |
 | Job commands (phase 2) | `tail -f` and `watch` wait for their time; the commands that stop when room runs out call `shell_job_wait_room()`; network jobs wait for `WAKE_NET` with their own timeout |
 | `docs/development.md`, `src/README.md` | the loop's sleep as it now works |
 
@@ -402,10 +405,10 @@ in.
   the test build. Board: the probes of §6. Done when the spurious-wake cost and the pass rate
   under traffic are known and acceptable, the Lua rate is no longer capped near 190 a second, an
   idle board makes as many passes as today, and `cp`'s sleep is explained.
-- **2. Waits for jobs** (§3.4): the four calls, then the conversions: `tail -f`, `watch`, the
-  commands that wait for room, the network jobs. Board: the background probe with the +49%
-  gone, a `tail -f | grep`, a script, a cron task, and Ctrl-C on a waiting job in the foreground
-  and in the background.
+- **2. Waits for jobs** (§3.4): the four calls and the rename of `shell_hurry()`'s callers, then
+  the conversions: `tail -f`, `watch`, the commands that wait for room, the network jobs.
+  Board: the background probe with the +49% gone, a `tail -f | grep`, a script, a cron task, and
+  Ctrl-C on a waiting job in the foreground and in the background.
 - **3. A longer sleep.**
   - Every deadline in §2.1 is reported with `loop_due()`.
   - Every place that is ready with no flag calls `loop_due_now()`.
@@ -420,24 +423,23 @@ in.
 
 Each phase is a PR, reviewed by a different agent, with a board pass on dev-1.
 
-## 8. Decisions for the user
+## 8. Decisions (taken by the user, 2026-12-13)
 
-1. **The cap in phases 1 and 2:** 5 ms, today's sleep, so nothing timed can be late
-   (recommended); or longer at once, which needs phase 3's audit first.
-2. **What ends an event wait:** a wake of one of the classes the job names (recommended; §3.4: it
-   keeps transfers from ending every wait); or any wake on the board (simpler, but every packet
-   of a transfer ends every waiting job's wait).
-3. **The cap in phase 3:** 100 ms first, then 1 s after a week of board use (recommended); or 1 s
-   at once. Either is far below the watchdog's 8 s.
-4. **`shell_hurry()`:** kept as another name for `shell_job_ready()`, so its 13 callers don't
-   change (recommended); or renamed at every caller.
-5. **Passes driven by remote peers:** a minimum gap of 1 ms between passes woken by sessions that
-   haven't logged in, plus a `health` warning past a number of passes per second (recommended);
-   a gap for every wake; or none.
-6. **Order:** phase A first, since it addresses two of the three measured sleep causes with no
-   interrupt work (recommended); or phase 1 first.
-7. **The longest event wait without its own timeout:** 1 s (recommended: a job's worst case after
-   a lost or unlisted wake); or 250 ms, which wakes waiting jobs four times as often.
+1. **The cap in phases 1 and 2: 5 ms**, today's sleep, so nothing timed can be late. A longer
+   cap waits for phase 3's audit.
+2. **What ends an event wait: a wake of one of the classes the job names** (§3.4), so the packets
+   of a transfer don't end every waiting job's wait. Not any wake on the board.
+3. **The cap in phase 3: 100 ms first, then 1 s** after a week of board use. Either is far below
+   the watchdog's 8 s.
+4. **`shell_hurry()` is renamed at every caller** to `shell_job_ready()` in phase 2, and
+   `shell_hurry()` and `shell_hurry_take()` are removed. Not kept as another name.
+5. **Passes driven by remote peers: a minimum gap of 1 ms between passes woken by sessions that
+   haven't logged in**, plus a `health` warning past a number of passes per second. Not a gap for
+   every wake, and not none.
+6. **Order: phase A first**, since it addresses two of the three measured sleep causes with no
+   interrupt work, and is measured against today's sleep. Then phases 1, 2 and 3.
+7. **The longest event wait without its own timeout: 1 s**, a job's worst case after a lost or
+   unlisted wake. Not 250 ms, which would wake waiting jobs four times as often.
 
 ## 9. Risks
 
