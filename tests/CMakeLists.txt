@@ -1111,8 +1111,8 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_compile_options(wolfssh_host PRIVATE -w)
 
     # wolfSSH's SFTP server as the firmware builds it: wolfsftp.c through src/ssh/sftp_wolf.c,
-    # with SOS's file functions. Its users add these, the include directories, and either a card
-    # (FatFs over memory, the shell output) of their own or wolfssh_host/nocard.c.
+    # with SOS's file functions. Its users add these, the include directories, and a card (FatFs
+    # over memory, the shell output): their own, or tests/fuzz/memcard.c.
     set(WOLFSSH_HOST_SFTP_SRC ${SOS_ROOT}/src/ssh/sftp_wolf.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
         ${SOS_ROOT}/src/core/heaptag.c ${FS_STUB_SRC})
@@ -1127,8 +1127,10 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         SOS_WOLFSFTP_C="${SOS_WOLFSFTP_C}")
 
     # The build itself: a wolfSSH client and server log in over memory (tests/test_wolfssh_host.c).
+    # No file is read or written: the card in memory is only what files.c links against, and the
+    # layer has no backend (fs_init() is never called), so it would answer FS_NOCARD.
     add_executable(test_wolfssh_host test_wolfssh_host.c ${WOLFSSH_HOST_SFTP_SRC}
-        wolfssh_host/nocard.c)
+        fuzz/memcard.c)
     target_include_directories(test_wolfssh_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src)
     target_link_libraries(test_wolfssh_host PRIVATE wolfssh_host)

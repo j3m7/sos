@@ -5,11 +5,11 @@
 //
 // wolfSSH is built with its user file system (WOLFSSH_USER_FILESYSTEM, config/user_settings.h):
 // with NO_FILESYSTEM as well, wolfssh/port.h then defines no file macro at all, and this file
-// defines every one wolfsftp.c uses, before it includes wolfsftp.c. Files go to src/ssh/sftp_fs.c
-// (positioned reads and writes, overwriting, the write check: what wolfSSH's FatFs port, used
-// until #1196, got wrong); directories and attributes go through the file layer (src/fs), as
-// FS_USER (docs/design/ext4.md §4.1). Every change also passes files_write_allowed()
-// (src/files/files.h), in sftp_fs.c.
+// defines every one wolfsftp.c uses, before it includes wolfsftp.c. Everything goes through the
+// file layer (src/fs), as FS_USER (docs/design/ext4.md §4.1): files and the changes by way of
+// src/ssh/sftp_fs.c (positioned reads and writes, overwriting, the write check: what wolfSSH's
+// FatFs port, used until #1196, got wrong), directories and attributes from here. Every change
+// also passes files_write_allowed() (src/files/files.h), in sftp_fs.c.
 //
 // What a client sees is what the FatFs port showed (listing, attributes, sizes, times, status
 // codes), with two changes the user decided on 2026-12-12 (ext4.md §8, SFTP), as the layer has
