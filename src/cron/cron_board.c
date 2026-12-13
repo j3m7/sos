@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// cron_port.h on the board: the clock and zone, FatFs for the table's files, the cron_off
-// setting, POWMAN scratch 5 for the crash marker, and the reset reason.
+// cron_port.h on the board: the clock and zone, the cron_off setting, POWMAN scratch 5 for the
+// crash marker, and the reset reason. The table's files are cron_file.c's.
 
 #include "cron/cron_port.h"
 
@@ -11,10 +11,8 @@
 #include <time.h>
 
 #include "chat/chat.h"
-#include "core/heaptag.h"
 #include "core/resetwhy.h"
 #include "core/settings.h"
-#include "ff.h"
 #include "files/sdcard.h"
 #include "hardware/structs/powman.h"
 #include "time/timesync.h"
@@ -53,70 +51,6 @@ uint32_t cron_port_zone(void) {
 
 uint32_t cron_port_card(void) {
     return sdcard_mounted() ? sdcard_generation() : 0;
-}
-
-int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
-    // DMA target: a FIL (psram.md §3.2)
-    FIL *f = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(FIL));
-    if (!f) {
-        *why = "not enough memory";
-        return -1;
-    }
-    int n = -1;
-    FRESULT fr = f_open(f, path, FA_READ);
-    if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
-        n = CRON_FILE_NONE;
-    } else if (fr != FR_OK) {
-        *why = "can't be opened";
-    } else {
-        UINT got = 0;
-        if (f_size(f) > size)
-            *why = "too long";
-        else if (f_read(f, buf, (UINT)f_size(f), &got) != FR_OK || got != f_size(f))
-            *why = "can't be read";
-        else
-            n = (int)got;
-        f_close(f);
-    }
-    heap_release(HEAP_SHELL, f);
-    return n;
-}
-
-const char *cron_port_write(const char *path, const char *buf, size_t len) {
-    if (!sdcard_mounted())
-        return "no card";
-    FRESULT fr = f_mkdir("/var");
-    if (fr != FR_OK && fr != FR_EXIST)
-        return "/var can't be made";
-    fr = f_mkdir("/var/conf");
-    if (fr != FR_OK && fr != FR_EXIST)
-        return "/var/conf can't be made";
-    // DMA target: a FIL (psram.md §3.2)
-    FIL *f = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(FIL));
-    if (!f)
-        return "not enough memory";
-    const char *why = NULL;
-    UINT put = 0;
-    if (f_open(f, path, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) {
-        why = "can't be written";
-    } else {
-        if (f_write(f, buf, (UINT)len, &put) != FR_OK || put != len)
-            why = "the card is full or failed";
-        if (f_close(f) != FR_OK && !why)
-            why = "the card failed";
-    }
-    heap_release(HEAP_SHELL, f);
-    return why;
-}
-
-int cron_port_rename(const char *from, const char *to) {
-    FRESULT fr = f_rename(from, to);
-    return fr == FR_OK ? 0 : fr == FR_NO_FILE || fr == FR_NO_PATH ? CRON_FILE_NONE : -1;
-}
-
-int cron_port_unlink(const char *path) {
-    FRESULT fr = f_unlink(path);
-    return fr == FR_OK ? 0 : fr == FR_NO_FILE || fr == FR_NO_PATH ? CRON_FILE_NONE : -1;
 }
 
 bool cron_port_off(void) {

@@ -444,6 +444,7 @@ set(SOS_SOURCES_FILES
     src/cron/cron.c
     src/cron/cron_sched.c
     src/cron/cron_board.c
+    src/cron/cron_file.c
     src/files/rm.c
     src/files/rm_cwd.c
     src/files/du.c
