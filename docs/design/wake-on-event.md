@@ -108,13 +108,18 @@ but each is a module static, so a getter is easy:
 | `shell_poll` | terminal width 320 ms; `tee` sync 1 s; the jobs' own times (below) |
 | `login_poll` (`shell/login.c`) | disconnect grace 1 s; idle lock 10 min; password delay 1–30 s |
 | `chat_poll` | ring freed after 60 s |
-| `sshd_poll`, `ssh_server_service` | login grace 30 s or 5 s; drain 10 s; closing 2 s; detached shells 30 min; busy log 10 s |
+| `sshd_poll`, `ssh_server_service` | login grace 30 s or 5 s; drain 10 s without progress, 5 min in all; closing 2 s after the exit status; detached shells 30 min; busy log 10 s |
 | `lua_host_poll` | autorun 3 s then every 2 s; idle handle 2 s; core 1 parked after 30 s |
 | `cron_poll` | the next wall-clock minute; table retry 10 s; task limit |
 | `sdcard_poll` | card-detect debounce 50 ms; directory tables freed after 10 min |
 | `logfile_poll` | flush 5 s after the first line; retries 5 s and 60 s; rotation (wall clock) |
 | `fsops_poll` | 1 s, sooner when half full |
 | LED | `next_blink`, 50–1950 ms |
+
+Until #1225, pico-sshd's 500 ms poll gave every open session a wake twice a second, and the SSH
+deadlines above were checked then at the latest. That poll now fires only for a send nothing
+else restarts, so these deadlines have no wake behind them. In phases 1 and 2 the 5 ms cap still
+covers them. Phase 3 has to report each with `loop_due()`, like the rest of this table.
 
 Jobs that wait for a time: `tail -f` (0.5 s), `watch` (0.5–60 s; its terminal helper 0.1–3 s),
 the pager's progress (1 s), `ping` (1 s), `fetch`, `http` and mail (timeouts of 2 s to 15 min,
