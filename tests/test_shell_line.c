@@ -238,6 +238,7 @@ void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
 static char tee_card[2 * SHELL_PIPE_MAX + 64];
 static size_t tee_len;
 static char tee_path[PIPE_FILE_PATH];       // the path opened
+static const shell_t *tee_shell;            // the shell it was opened as
 static char tee_checked[PIPE_FILE_PATH];    // the path last checked
 static bool tee_append, tee_refuse, tee_open_now;
 static int tee_full_at;                     // the write that would pass this size fails (0: never)
@@ -254,9 +255,11 @@ bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint
     return true;
 }
 
-pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card, const char **why) {
+pipe_file_t *pipe_file_open(shell_t *s, const char *path, bool append, uint32_t card,
+                            const char **why) {
     (void)why;
     CHECK_EQ(card, 1);
+    tee_shell = s;
     snprintf(tee_path, sizeof(tee_path), "%s", path);
     tee_append = append;
     tee_open_now = true;
@@ -2157,6 +2160,7 @@ TEST(pipe_to_tee_writes_the_file_and_shows_the_output) {
     CHECK_OUT("cmd | tee /f\r\n<cmd>\r\nsos> ");
     CHECK(!strcmp(tee_card, "<cmd>\n"));        // the file has the raw bytes
     CHECK(!strcmp(tee_path, "/f") && !tee_append && !tee_open_now);
+    CHECK(tee_shell == &sh);                    // opened as the line's shell (files_cred())
     CHECK(!piped_now());
     clear_out();
     type("cmd | tee -a /f | grep -v cm\r");     // after tee, a filter still filters

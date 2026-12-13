@@ -144,12 +144,15 @@ FRESULT f_close(FIL *fp) {
 }
 
 static uint32_t card_gen = 1;       // sdcard_generation() below
-static int reads, swap_at_read;     // the card is pulled and put back after that many reads
+// The card is pulled and put back after the step that made that many reads: between two passes
+// of the main loop, where the firmware mounts a card (shell_run_job() below moves card_gen).
+static int reads, swap_at_read;
+static bool swap_due;
 
 FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
     read_calls++;
     if (swap_at_read && ++reads == swap_at_read)
-        card_gen++;
+        swap_due = true;
     size_t left = card[fp->slot].len - fp->pos;
     if (read_max && btr > read_max)
         btr = read_max;
@@ -385,6 +388,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             CHECK(!"the job never ended");
             return;
         }
+        if (swap_due) {             // a card pulled and put back between steps
+            swap_due = false;
+            card_gen++;
+        }
     }
 }
 
@@ -493,6 +500,7 @@ static void setup(void) {
     card_gen = 1;
     card_in = true;
     reads = swap_at_read = 0;
+    swap_due = false;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -987,7 +995,7 @@ TEST(cp_stops_when_the_card_changes_and_deletes_nothing) {
     card_add("/big", false, data);
     read_max = 1;
     tick = 5000;                    // 3 bytes a step
-    swap_at_read = 20;              // pulled and put back during the 7th step
+    swap_at_read = 20;              // pulled and put back after the 7th step
     run("cp big copy");
     CHECK(strstr(out, "cp: stopped after ") != NULL);
     CHECK(strstr(out, " of 200 bytes: the card changed\n") != NULL);
@@ -1311,7 +1319,102 @@ TEST(file_command_errors_are_messages) {
     CHECK(strstr(out, "cd: /nosuch: no such directory\n") != NULL && failed_calls == 1);
 }
 
+// The commands reach the card through the file layer as their shell (files_cred(), #1196): the
+// console's changes a protected path, which the layer refuses to anyone else (FS_USER), so each
+// of these would fail with another cred. files_write_allowed() still refuses an SSH shell first,
+// with its own message (shared_refusals_are_messages_and_fail_the_command).
+TEST(the_commands_change_a_protected_path_as_the_console) {
+    setup();                                // sh: the console's
+    card_add("/sys", true, NULL);
+    failed_calls = 0;
+    run("mkdir /sys/d");
+    CHECK_OUT("");
+    CHECK(card_find("/sys/d") >= 0 && card[card_find("/sys/d")].dir);
+    run("mv /plain /sys/d");
+    CHECK_OUT("");
+    CHECK(card_find("/sys/d/plain") >= 0 && card_find("/plain") < 0);
+    run("cp '/my file' /sys/copy");
+    CHECK(!strncmp(out, "copied 6 bytes", 14));
+    CHECK(card_find("/sys/copy") >= 0 && !strcmp(card[card_find("/sys/copy")].data, "hello\n"));
+    CHECK(card_find("/sys/copy.part") < 0);
+    run("echo hi > /sys/f");
+    CHECK_OUT("");
+    CHECK(card_find("/sys/f") >= 0 && !strcmp(card[card_find("/sys/f")].data, "hi\n"));
+    run("echo more >> /sys/f");
+    CHECK(!strcmp(card[card_find("/sys/f")].data, "hi\nmore\n"));
+    CHECK_EQ(failed_calls, 0);
+    // The same through the layer as FS_USER is refused: what files_cred() keeps from SSH.
+    CHECK_EQ(fs_mkdir(&FS_USER, "/sys/e"), FS_ACCES);
+    CHECK(card_find("/sys/e") < 0);
+}
+
+// Decision 25 (docs/design/ext4.md §4.2): a path with ':' or a control character is "invalid
+// name" from the layer, in every command, where FatFs read a ':' as a drive prefix (its own text
+// about drives) and ended the path at a control character. Nothing is made or changed.
+TEST(a_colon_or_a_control_character_is_an_invalid_name) {
+    setup();
+    failed_calls = 0;
+    run("mkdir a:b");
+    CHECK_OUT("mkdir: a:b: invalid name\n");
+    CHECK(card_find("/a:b") < 0);
+    run("cat a:b");
+    CHECK_OUT("cat: a:b: invalid name\n");
+    run("ls a:b");
+    CHECK_OUT("ls: a:b: invalid name\n");
+    run("mv plain p:q");
+    CHECK_OUT("mv: plain to /p:q: invalid name\n");
+    CHECK(card_find("/plain") >= 0);
+    run("cp plain c:d");
+    CHECK_OUT("cp: c:d: invalid name\n");
+    CHECK(card_find("/c:d.part") < 0 && card_find("/c:d") < 0);
+    run("cd a:b");
+    CHECK_OUT("cd: a:b: no such directory\n");
+    run("mkdir x\001y");
+    CHECK_OUT("mkdir: x\001y: invalid name\n");
+    CHECK(card_find("/x") < 0 && card_find("/x\001y") < 0);
+    CHECK_EQ(failed_calls, 7);
+    const char *why = NULL;                 // `> a:b`
+    CHECK(pipe_file_open(&sh, "/a:b", false, card_gen, &why) == NULL);
+    CHECK(why && !strcmp(why, "invalid name"));
+    CHECK(card_find("/a:b") < 0);
+}
+
+static char tab_names[8][32];
+static bool tab_dirs[8];
+static int tab_n;
+
+static void tab_entry(const char *name, bool is_dir, void *arg) {
+    CHECK(arg == &tab_n);
+    if (tab_n < 8) {
+        snprintf(tab_names[tab_n], sizeof(tab_names[0]), "%s", name);
+        tab_dirs[tab_n++] = is_dir;
+    }
+}
+
+// Tab's lister (shell_list_dir()): a directory's entries through the layer, each with whether it
+// is a directory; nothing for a directory that isn't there, and nothing while no card is mounted.
+TEST(tab_lists_a_directory_through_the_layer) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/d/x", false, "x");
+    card_add("/d/sub", true, NULL);
+    tab_n = 0;
+    CHECK_EQ(shell_list_dir(&sh, "d", tab_entry, &tab_n), COMPLETE_DIR_ALL);
+    CHECK_EQ(tab_n, 2);
+    CHECK(!strcmp(tab_names[0], "x") && !tab_dirs[0]);
+    CHECK(!strcmp(tab_names[1], "sub") && tab_dirs[1]);
+    tab_n = 0;
+    CHECK_EQ(shell_list_dir(&sh, "/none", tab_entry, &tab_n), COMPLETE_DIR_NONE);
+    CHECK_EQ(tab_n, 0);
+    card_in = false;
+    CHECK_EQ(shell_list_dir(&sh, "/d", tab_entry, &tab_n), COMPLETE_DIR_NONE);
+    CHECK_EQ(tab_n, 0);
+}
+
 TEST_MAIN(
+    RUN(the_commands_change_a_protected_path_as_the_console);
+    RUN(a_colon_or_a_control_character_is_an_invalid_name);
+    RUN(tab_lists_a_directory_through_the_layer);
     RUN(file_command_errors_are_messages);
     RUN(shared_refusals_are_messages_and_fail_the_command);
     RUN(files_commands_follow_the_table_rule);
