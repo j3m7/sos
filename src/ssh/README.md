@@ -189,9 +189,11 @@ reported failed removes and renames as successes.
   2026-12-12: every file is `-rwxr-xr-x` (the port said `----------` or `-r--r--r--` for one
   without FAT's archive bit), and a date of 0 lists as 1979-11-30 00:00, whatever the time.
 
-- **`sftp_fs.c`** provides the file functions, still on FatFs: positioned reads and writes (so resumed transfers
-  work), overwriting, and correct error codes. Uploads are synced about once a second while they
-  run (`files_sync_if_due()`, as `tee` and `cp` do), so `ls` shows their size meanwhile.
+- **`sftp_fs.c`** provides the file functions, through the file layer as `FS_USER` too:
+  positioned reads and writes (so resumed transfers work), overwriting, and correct error codes.
+  Uploads are synced about once a second while they run (`files_sync_if_due_fs()`, as `tee` and
+  `cp` do), so `ls` shows their size meanwhile. Each open file is a heap block holding the layer's
+  `fs_file_t` (680 bytes on the board).
 - **Write check:** every change passes `files_write_allowed()` (`files/`), so SFTP can't write
   `/sys`, `/var` itself or `/var/conf`.
 - **Open files:** files a transfer has open count as in use (`files_hold()`/`files_release()`),

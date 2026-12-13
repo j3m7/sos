@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// File functions for wolfSSH's SFTP server (see src/ssh/sftp_wolf.c), on the SD card: its
-// directory handles through the file layer (src/fs), its files still through FatFs (the second
-// SFTP pull request of #1196 moves them).
+// File functions for wolfSSH's SFTP server (see src/ssh/sftp_wolf.c), on the SD card through the
+// file layer (src/fs), as FS_USER (docs/design/ext4.md §4.1).
 
 #ifndef SOS_SFTP_FS_H
 #define SOS_SFTP_FS_H
@@ -13,10 +12,11 @@
 
 #include "fs/fs.h"
 
-// The open flags wolfSSH builds from the SFTP request (sftp_wolf.c's WOLFSSH_O_*): FatFs's FA_*
-// values, as wolfSSH's FatFs port had them, so sftp_fs.c reads them as before (it checks they
-// match, with static asserts). CREAT is FA_CREATE_NEW | FA_OPEN_ALWAYS and TRUNC
-// FA_CREATE_ALWAYS, as in the port; sftp_fs.c turns them into one FatFs mode.
+// The open flags wolfSSH builds from the SFTP request (sftp_wolf.c's WOLFSSH_O_*): the values of
+// FatFs's FA_* flags, as wolfSSH's FatFs port had them, so that their combinations mean what they
+// meant (tests/test_sftp_fs.c passes FA_* names and checks they match). CREAT is FA_CREATE_NEW |
+// FA_OPEN_ALWAYS and TRUNC FA_CREATE_ALWAYS, as in the port, and APPEND holds FA_OPEN_ALWAYS's
+// bit too; sftp_fs.c turns them into the layer's FS_O_* flags.
 #define SFTP_FS_READ    0x01            // FA_READ
 #define SFTP_FS_WRITE   0x02            // FA_WRITE
 #define SFTP_FS_CREAT   0x14            // FA_CREATE_NEW | FA_OPEN_ALWAYS
@@ -26,15 +26,15 @@
 // it to FA_OPEN_EXISTING, 0, so it was lost (#521).
 #define SFTP_FS_EXCL 0x40
 
-// A write past the end leaves a gap, which SFTP says reads as zeros. FatFs's extending seek
-// allocates clusters without writing them (and without TRIM), so the gap would read back
-// whatever the card held there before, deleted files included: it is written with zeros
-// instead, up to this much; a larger gap is refused (#521, audit F116). Clients write in
+// A write past the end leaves a gap, which SFTP says reads as zeros. Over FatFs the layer's
+// extending seek allocates clusters without writing them (and without TRIM), so the gap would
+// read back whatever the card held there before, deleted files included: it is written with
+// zeros instead, up to this much; a larger gap is refused (#521, audit F116). Clients write in
 // order; only a resumed or odd transfer leaves one at all.
 #define SFTP_FS_GAP_MAX (1024 * 1024)
 
-// `flags` are the SFTP_FS_* above. Returns a
-// descriptor, or -1.
+// `flags` are the SFTP_FS_* above. Returns a descriptor, or -1. Each open file is a heap block
+// (the layer's fs_file_t), at most SFTP_MAX_OPEN with the directory handles (sftp_fs.c).
 int sftp_fs_open(const char *path, int flags);
 // Read/write at `offset` (the SFTP request's: two words, low first, as wolfSSH's word32[2]);
 // bytes done, or -1.
@@ -63,7 +63,8 @@ int sftp_fs_rmdir(const char *path);
 // and has no owner or Unix permissions: sizes and modification times are set; owner and
 // permission changes, and access times, are accepted and ignored. Every one passes
 // files_write_allowed() for the path (a handle's: the one it was opened with), and the path must
-// exist. Each returns 0, or -1 on failure.
+// exist as an entry: not the root, nor a path ending in "." or "..", which FatFs can't stat. Each
+// returns 0, or -1 on failure.
 int sftp_fs_setstat_check(const char *path);    // for an owner or permission change
 int sftp_fs_fsetstat_check(int fd);
 // To `size` bytes: shorter cuts the file; longer adds zeros, up to SFTP_FS_GAP_MAX.

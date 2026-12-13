@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// File functions for wolfSSH's SFTP server on the SD card. Compared with wolfSSH's FatFs port:
-// reads and writes go to the requested offset, "create" doesn't fail on an existing file, open
-// files are allocated as needed (and count as busy for `sd format`/`sd unmount`), and a file being
-// written is synced about once a second (files_sync_if_due()), so `ls` shows an upload's progress
-// and a reset loses at most the last second of it.
+// File functions for wolfSSH's SFTP server on the SD card, through the file layer (src/fs) as
+// FS_USER, SFTP's cred (docs/design/ext4.md §4.1). Compared with wolfSSH's FatFs port: reads and
+// writes go to the requested offset, "create" doesn't fail on an existing file, open files are
+// allocated as needed (and count as busy for `sd format`/`sd unmount`), and a file being written
+// is synced about once a second (files_sync_if_due_fs()), so `ls` shows an upload's progress and a
+// reset loses at most the last second of it. Every change also passes files_write_allowed(), as
+// the layer's own check (the same rule for FS_USER) comes after it.
 
 #include "ssh/sftp_fs.h"
 
@@ -13,8 +15,6 @@
 #include <string.h>
 
 #include "pico/stdlib.h"
-
-#include "ff.h"
 
 #include "core/heaptag.h"
 #include "files/files.h"
@@ -24,13 +24,19 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssh/error.h>              // WS_PERMISSIONS
 
-// sftp_fs.h's open flags are FatFs's, as wolfSSH's FatFs port passed them.
-_Static_assert(SFTP_FS_READ == FA_READ && SFTP_FS_WRITE == FA_WRITE, "SFTP_FS_READ, _WRITE");
-_Static_assert(SFTP_FS_CREAT == (FA_CREATE_NEW | FA_OPEN_ALWAYS), "SFTP_FS_CREAT");
-_Static_assert(SFTP_FS_TRUNC == FA_CREATE_ALWAYS && SFTP_FS_APPEND == FA_OPEN_APPEND,
+// sftp_fs.h's open flags are FatFs's FA_* values, as wolfSSH's FatFs port passed them; these are
+// their bits by FatFs's names, which sftp_fs.h's flags combine.
+#define BIT_CREATE_NEW    0x04          // FA_CREATE_NEW: in CREAT
+#define BIT_CREATE_ALWAYS 0x08          // FA_CREATE_ALWAYS: TRUNC
+#define BIT_OPEN_ALWAYS   0x10          // FA_OPEN_ALWAYS: in CREAT, and in APPEND
+_Static_assert(SFTP_FS_CREAT == (BIT_CREATE_NEW | BIT_OPEN_ALWAYS), "SFTP_FS_CREAT");
+_Static_assert(SFTP_FS_TRUNC == BIT_CREATE_ALWAYS && (SFTP_FS_APPEND & BIT_OPEN_ALWAYS) != 0,
                "SFTP_FS_TRUNC, _APPEND");
-_Static_assert(!(SFTP_FS_EXCL & (FA_READ | FA_WRITE | FA_CREATE_NEW | FA_CREATE_ALWAYS |
-                                 FA_OPEN_ALWAYS | FA_OPEN_APPEND)), "SFTP_FS_EXCL");
+_Static_assert(!(SFTP_FS_EXCL & (SFTP_FS_READ | SFTP_FS_WRITE | SFTP_FS_CREAT | SFTP_FS_TRUNC |
+                                 SFTP_FS_APPEND)), "SFTP_FS_EXCL");
+// READ and WRITE go to the layer as they are (layer_flags()).
+_Static_assert(SFTP_FS_READ == FS_O_READ && SFTP_FS_WRITE == FS_O_WRITE,
+               "SFTP_FS_READ, _WRITE are FS_O_READ, _WRITE");
 
 #define SFTP_MAX_OPEN 8         // across all SFTP sessions (FatFs allows FF_FS_LOCK = 16 in all)
 // Directory handles hold a FatFs lock slot too, and count in the same SFTP_MAX_OPEN with the
@@ -38,14 +44,18 @@ _Static_assert(!(SFTP_FS_EXCL & (FA_READ | FA_WRITE | FA_CREATE_NEW | FA_CREATE_
 #define SFTP_MAX_DIRS 4
 #define SFTP_MAX_DIRS_SESSION 2
 
-static FIL *open_files[SFTP_MAX_OPEN];
-// When each handle was opened or last synced (files_sync_if_due()). Set at every open: a
-// read-only handle never reaches the sync (its f_write() fails), so setting it costs nothing but
-// spares open() a branch. A parallel array keeps the heap blocks FatFs-sized.
+// The open files: one heap block each (the layer's fs_file_t, which holds FatFs's FIL), from the
+// open to the close. A layer handle must not move while it is open, and a block doesn't.
+static fs_file_t *open_files[SFTP_MAX_OPEN];
+// When each handle was opened or last synced (files_sync_if_due_fs()). Set at every open: a
+// read-only handle never reaches the sync (its write fails), so setting it costs nothing but
+// spares open() a branch. Parallel arrays keep the heap blocks the layer's size.
 static uint64_t synced_at[SFTP_MAX_OPEN];
+// Each file's size when last seen with its card in (size_of()).
+static uint64_t sizes[SFTP_MAX_OPEN];
 static files_hold_t holds[SFTP_MAX_OPEN];     // files_hold()'s, per handle
 static bool appending[SFTP_MAX_OPEN];         // opened with APPEND: every write goes at the end
-// The path each handle was opened with: FSETSTAT's checks and f_utime() take a path (#676).
+// The path each handle was opened with: FSETSTAT's checks and fs_set_times() take a path (#676).
 static char *paths[SFTP_MAX_OPEN];
 // The session each open directory handle belongs to (NULL: free).
 static const void *dir_session[SFTP_MAX_DIRS];
@@ -64,43 +74,43 @@ static int dirs_open(const void *session) {
     return n;
 }
 
-
 // wolfSSH passes FA_* bits built from the SFTP open flags: READ/WRITE, CREAT = FA_CREATE_NEW |
 // FA_OPEN_ALWAYS, TRUNC = FA_CREATE_ALWAYS, APPEND = FA_OPEN_APPEND, and EXCL = SFTP_FS_EXCL
-// (sftp_wolf.c; wolfSSH's port maps it to 0, so it was lost: #521, audit F118). Turn them
-// into one FatFs open mode: FA_CREATE_NEW on its own would fail for a file that exists, which
-// is just what CREAT with EXCL asks for. EXCL without CREAT (FA_CREATE_NEW) means nothing, as
-// with O_EXCL: it would otherwise create a file on a read-only open, past the write check.
-static BYTE fatfs_mode(int flags) {
-    BYTE mode = (BYTE)(flags & (FA_READ | FA_WRITE));
-    if ((flags & SFTP_FS_EXCL) && (flags & FA_CREATE_NEW))
-        mode |= FA_CREATE_NEW;      // create; fail if it exists
-    else if ((flags & FA_OPEN_APPEND) == FA_OPEN_APPEND)
-        mode |= FA_OPEN_APPEND;
-    else if (flags & FA_CREATE_ALWAYS)
-        mode |= FA_CREATE_ALWAYS;   // truncate (and create)
-    else if (flags & FA_OPEN_ALWAYS)
-        mode |= FA_OPEN_ALWAYS;     // create if missing
-    return mode;
+// (sftp_wolf.c; wolfSSH's port maps it to 0, so it was lost: #521, audit F118). Turn them into
+// the layer's flags for one FatFs open mode, which the FatFs backend makes of them again:
+// FA_CREATE_NEW on its own (CREATE with EXCL) would fail for a file that exists, which is just
+// what CREAT with EXCL asks for. EXCL without CREAT (FA_CREATE_NEW)
+// means nothing, as with O_EXCL: it would otherwise create a file on a read-only open, past the
+// write check. APPEND holds FA_OPEN_ALWAYS's bit, so it creates a missing file, as it did.
+static unsigned layer_flags(int flags) {
+    unsigned fl = (unsigned)flags & (SFTP_FS_READ | SFTP_FS_WRITE);
+    if ((flags & SFTP_FS_EXCL) && (flags & BIT_CREATE_NEW))
+        fl |= FS_O_CREATE | FS_O_EXCL;          // FA_CREATE_NEW: create; fail if it exists
+    else if ((flags & SFTP_FS_APPEND) == SFTP_FS_APPEND)
+        fl |= FS_O_CREATE | FS_O_APPEND;        // FA_OPEN_APPEND
+    else if (flags & BIT_CREATE_ALWAYS)
+        fl |= FS_O_CREATE | FS_O_TRUNC;         // FA_CREATE_ALWAYS: truncate (and create)
+    else if (flags & BIT_OPEN_ALWAYS)
+        fl |= FS_O_CREATE;                      // FA_OPEN_ALWAYS: create if missing
+    return fl;
 }
 
 int sftp_fs_open(const char *path, int flags) {
-    if (!(flags & (FA_READ | FA_WRITE)))
+    if (!(flags & (SFTP_FS_READ | SFTP_FS_WRITE)))
         return -1;
-    // Checked on the mode FatFs gets: any bit that may change the card needs the right.
-    BYTE mode = fatfs_mode(flags);
-    if ((mode & (FA_WRITE | FA_CREATE_ALWAYS | FA_OPEN_ALWAYS | FA_CREATE_NEW)) &&
-        !files_write_allowed(NULL, path))
+    // Checked on the flags the layer gets: any that may change the card needs the right.
+    unsigned fl = layer_flags(flags);
+    if ((fl & (FS_O_WRITE | FS_O_CREATE)) && !files_write_allowed(NULL, path))
         return -1;
     if (files_open() + dirs_open(NULL) >= SFTP_MAX_OPEN)
         return -1;                  // too many open handles
     for (int fd = 0; fd < SFTP_MAX_OPEN; fd++) {
         if (open_files[fd])
             continue;
-        // DMA target: a FIL (psram.md §3.2)
-        FIL *f = heap_alloc_in(HEAP_NET, HEAP_INTERNAL, sizeof(FIL));
+        // DMA target: the FIL inside (psram.md §3.2)
+        fs_file_t *f = heap_alloc_in(HEAP_NET, HEAP_INTERNAL, sizeof(fs_file_t));
         char *p = heap_alloc(HEAP_NET, strlen(path) + 1);
-        if (!f || !p || f_open(f, path, mode) != FR_OK) {
+        if (!f || !p || fs_open(f, &FS_USER, path, fl) != FS_OK) {
             heap_release(HEAP_NET, f);
             heap_release(HEAP_NET, p);
             return -1;
@@ -108,103 +118,124 @@ int sftp_fs_open(const char *path, int flags) {
         strcpy(p, path);
         open_files[fd] = f;
         paths[fd] = p;
-        appending[fd] = (mode & FA_OPEN_APPEND) == FA_OPEN_APPEND;
+        appending[fd] = (fl & FS_O_APPEND) != 0;
         synced_at[fd] = time_us_64();
+        sizes[fd] = fs_size(f);
         holds[fd] = files_hold();
         return fd;
     }
     return -1;                      // too many open files
 }
 
-static FIL *get(int fd) {
+static fs_file_t *get(int fd) {
     return (fd >= 0 && fd < SFTP_MAX_OPEN) ? open_files[fd] : NULL;
 }
 
-// SFTP offsets are 64-bit: ofst[0] is the low word, ofst[1] the high one.
-static bool offset_of(const unsigned int *ofst, FSIZE_t *pos) {
-    *pos = (FSIZE_t)ofst[0];
-#if FF_FS_EXFAT
-    *pos |= (FSIZE_t)ofst[1] << 32;
-#else
-    if (ofst[1])
-        return false;
-#endif
-    return true;
+// The file's size as FatFs's f_size() gave it: the FIL's own field, which a handle keeps after
+// its card is gone (pulled, or another put in), where the layer's fs_size() gives 0 for such a
+// handle. So it is taken while the handle's card is in (fs_file_id() says FS_STALE otherwise, and
+// costs no card access) and kept, and a read past it on a stale handle answers the end of the
+// file, as before, where one short of it fails. Taken again after every call that may change it.
+static uint64_t size_of(int fd) {
+    fs_id_t id;
+    if (fs_file_id(open_files[fd], &id) == FS_OK)
+        sizes[fd] = fs_size(open_files[fd]);
+    return sizes[fd];
 }
 
-// Positioned exactly there: f_lseek() returns FR_OK short of the request when it runs out of
-// clusters on a full card, and the write would land elsewhere (#521,
-// audit F115).
-static bool seek(FIL *f, FSIZE_t pos) {
-    return f_tell(f) == pos || (f_lseek(f, pos) == FR_OK && f_tell(f) == pos);
+// SFTP offsets are 64-bit: ofst[0] is the low word, ofst[1] the high one. FatFs has exFAT's 64-bit
+// sizes (FF_FS_EXFAT), so every offset is one.
+static uint64_t offset_of(const unsigned int *ofst) {
+    return (uint64_t)ofst[0] | (uint64_t)ofst[1] << 32;
+}
+
+// Positioned exactly there: over FatFs the seek stops short of the request when it runs out of
+// clusters on a full card, and the write would land elsewhere (#521, audit F115).
+static bool seek(fs_file_t *f, uint64_t pos) {
+    return fs_tell(f) == pos || (fs_seek(f, pos) == FS_OK && fs_tell(f) == pos);
 }
 
 int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offset) {
-    FIL *f = get(fd);
-    FSIZE_t pos;
-    UINT n;
-    if (!f || len < 0 || !offset_of(offset, &pos))
+    fs_file_t *f = get(fd);
+    size_t n;
+    if (!f || len < 0)
         return -1;
+    uint64_t pos = offset_of(offset);
     // At or past the end: nothing, and no seek, which on a handle open for writing as well
     // would extend the file (#521, audit F114).
-    if (pos >= f_size(f))
+    if (pos >= size_of(fd))
         return 0;
-    if (!seek(f, pos) || f_read(f, buf, (UINT)len, &n) != FR_OK)
+    if (!seek(f, pos) || fs_read(f, buf, (size_t)len, &n) != FS_OK)
         return -1;
     return (int)n;
 }
 
 // Zeros from the end of the file up to pos (a gap a write leaves): true if all were written.
-static bool fill_gap(FIL *f, FSIZE_t pos) {
+static bool fill_gap(fs_file_t *f, uint64_t size, uint64_t pos) {
     static const uint8_t zeros[512];
-    FSIZE_t size = f_size(f);
     if (pos - size > SFTP_FS_GAP_MAX || !seek(f, size))
         return false;
-    while (f_tell(f) < pos) {
-        FSIZE_t left = pos - f_tell(f);
-        UINT want = left < sizeof(zeros) ? (UINT)left : (UINT)sizeof(zeros), n;
-        if (f_write(f, zeros, want, &n) != FR_OK || n != want)
+    while (fs_tell(f) < pos) {
+        uint64_t left = pos - fs_tell(f);
+        size_t want = left < sizeof(zeros) ? (size_t)left : sizeof(zeros), n;
+        if (fs_write(f, zeros, want, &n) != FS_OK || n != want)
             return false;
     }
     return true;
 }
 
-int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int *offset) {
-    FIL *f = get(fd);
-    FSIZE_t pos;
-    UINT n;
-    if (!f || len < 0 || !offset_of(offset, &pos))
-        return -1;
+// A write the card took only part of says FS_NOSPC with what it took, which is the count wolfsftp.c
+// gets, as it got f_write()'s short count: it answers it as it did.
+static int write_at(int fd, const unsigned char *buf, int len, const unsigned int *offset) {
+    fs_file_t *f = open_files[fd];
+    size_t n;
+    uint64_t pos = offset_of(offset), size = size_of(fd);
     // APPEND: at the end, whatever offset the client sends (wolfsftp.c always passes one: the
     // port has no plain write; #521, audit F117).
     if (appending[fd])
-        pos = f_size(f);
-    else if (pos > f_size(f) && !fill_gap(f, pos))
+        pos = size;
+    else if (pos > size && !fill_gap(f, size, pos))
         return -1;
+    if (!seek(f, pos))
+        return -1;
+    fs_err_t err = fs_write(f, buf, (size_t)len, &n);
     // Then, if bytes landed, a sync when the last one is a second old; its failure is the
     // write's. wolfsftp.c calls this once per SFTP write request (again only after a short write).
-    if (!seek(f, pos) || f_write(f, buf, (UINT)len, &n) != FR_OK ||
-        (n && files_sync_if_due(f, &synced_at[fd]) != FR_OK))
+    if ((err != FS_OK && err != FS_NOSPC) ||
+        (n && files_sync_if_due_fs(f, &synced_at[fd]) != FS_OK))
         return -1;
     return (int)n;
 }
 
-// The entry at path is (want_dir) or isn't a directory: REMOVE must not take a directory nor
-// RMDIR a file; FatFs's f_unlink() takes either (#521, audit F119).
-static bool is_kind(const char *path, bool want_dir) {
-    FILINFO fi;
-    return f_stat(path, &fi) == FR_OK && !(fi.fattrib & AM_DIR) == !want_dir;
+int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int *offset) {
+    if (!get(fd) || len < 0)
+        return -1;
+    int r = write_at(fd, buf, len, offset);
+    size_of(fd);                    // what the write made of it, failed or not
+    return r;
+}
+
+// What FatFs's f_stat() said of `path`: -1 for no entry, else whether it is a directory. f_stat()
+// can't stat a directory named by itself (the root, a path ending in "." or ".."): the layer
+// answers those, unnamed, and they count as no entry here, as they did. Not inlined: the
+// fs_stat_t (288 bytes) is on the stack only while it runs (as stage.c's kind_at()).
+static __attribute__((noinline)) int entry_kind(const char *path) {
+    fs_stat_t st;
+    if (fs_stat(&FS_USER, path, &st) != FS_OK || !st.name[0])
+        return -1;
+    return st.kind == FS_KIND_DIR;
 }
 
 // The rest return what the callers in wolfsftp.c test for: remove and rename fail on < 0;
 // mkdir and rmdir on != 0, with WS_PERMISSIONS reported to the client as "permission denied".
 // (wolfSSH's FatFs port returned FatFs codes, which are > 0 on failure, so a failed remove or
-// rename was reported as done.)
+// rename was reported as done.) REMOVE must not take a directory nor RMDIR a file, where the
+// layer's fs_remove() takes either (#521, audit F119).
 
 int sftp_fs_remove(const char *path) {
-    if (!files_write_allowed(NULL, path) || !is_kind(path, false))
+    if (!files_write_allowed(NULL, path) || entry_kind(path) != 0)
         return -1;
-    return f_unlink(path) == FR_OK ? 0 : -1;
+    return fs_remove(&FS_USER, path) == FS_OK ? 0 : -1;
 }
 
 int sftp_fs_rename(const char *from, const char *to) {
@@ -215,34 +246,34 @@ int sftp_fs_rename(const char *from, const char *to) {
     samepath_t same = samepath_move(from, to);
     if (same == SAMEPATH_INSIDE || same == SAMEPATH_TOO_LONG)
         return -1;
-    return f_rename(from, to) == FR_OK ? 0 : -1;
+    return fs_rename(&FS_USER, from, to, 0) == FS_OK ? 0 : -1;
 }
 
 int sftp_fs_mkdir(const char *path) {
     if (!files_write_allowed(NULL, path))
         return WS_PERMISSIONS;
-    return f_mkdir(path) == FR_OK ? 0 : -1;
+    return fs_mkdir(&FS_USER, path) == FS_OK ? 0 : -1;
 }
 
 int sftp_fs_rmdir(const char *path) {
     if (!files_write_allowed(NULL, path))
         return WS_PERMISSIONS;
-    if (!is_kind(path, true))
+    if (entry_kind(path) != 1)
         return -1;
-    return f_unlink(path) == FR_OK ? 0 : -1;
+    return fs_remove(&FS_USER, path) == FS_OK ? 0 : -1;
 }
 
 int sftp_fs_close(int fd) {
-    FIL *f = get(fd);
+    fs_file_t *f = get(fd);
     if (!f)
         return -1;
-    FRESULT fr = f_close(f);
+    fs_err_t err = fs_close(f);
     heap_release(HEAP_NET, f);
     heap_release(HEAP_NET, paths[fd]);
     open_files[fd] = NULL;
     paths[fd] = NULL;
     files_release(holds[fd]);
-    return fr == FR_OK ? 0 : -1;
+    return err == FS_OK ? 0 : -1;
 }
 
 bool sftp_fs_dirs_full(const void *session) {
@@ -281,10 +312,9 @@ int sftp_fs_dirs_open(void) {
 
 // --- SETSTAT and FSETSTAT (#676) ---------------------------------------------------------------
 
-// The path may be changed and exists (FatFs's f_stat() can't stat the root: refused too).
+// The path may be changed and is an entry (entry_kind(): the root is refused too).
 static bool changeable(const char *path) {
-    FILINFO fi;
-    return path && files_write_allowed(NULL, path) && f_stat(path, &fi) == FR_OK;
+    return path && files_write_allowed(NULL, path) && entry_kind(path) >= 0;
 }
 
 int sftp_fs_setstat_check(const char *path) {
@@ -295,50 +325,59 @@ int sftp_fs_fsetstat_check(int fd) {
     return get(fd) && changeable(paths[fd]) ? 0 : -1;
 }
 
+static int truncate_at(int fd, uint64_t size) {
+    fs_file_t *f = open_files[fd];
+    // A handle opened for reading only fails here: the layer refuses its write and its truncate.
+    uint64_t now = size_of(fd);
+    if (size > now)
+        return fill_gap(f, now, size) ? 0 : -1;
+    return seek(f, size) && fs_truncate(f) == FS_OK ? 0 : -1;
+}
+
 int sftp_fs_ftruncate(int fd, uint64_t size) {
-    FIL *f = get(fd);
-    if (!f || !changeable(paths[fd]))
+    if (!get(fd) || !changeable(paths[fd]))
         return -1;
-    unsigned int ofst[2] = {(unsigned int)size, (unsigned int)(size >> 32)};
-    FSIZE_t pos;
-    if (!offset_of(ofst, &pos))
-        return -1;
-    // A handle opened for reading only fails here: f_write() and f_truncate() refuse it.
-    if (pos > f_size(f))
-        return fill_gap(f, pos) ? 0 : -1;
-    return seek(f, pos) && f_truncate(f) == FR_OK ? 0 : -1;
+    int r = truncate_at(fd, size);
+    size_of(fd);
+    return r;
 }
 
 int sftp_fs_truncate(const char *path, uint64_t size) {
-    int fd = sftp_fs_open(path, FA_WRITE);      // an existing file only
+    int fd = sftp_fs_open(path, SFTP_FS_WRITE);         // an existing file only
     if (fd < 0)
         return -1;
     int r = sftp_fs_ftruncate(fd, size);
     return sftp_fs_close(fd) == 0 ? r : -1;
 }
 
-// A time FAT can't hold (before 1980; 0 or 1 from reproducible-build trees) is accepted and the
-// date left as it is, as tar does: failing it would fail the whole request, after the size and
-// mode were applied, and scp -p would say so.
-int sftp_fs_settime(const char *path, uint32_t mtime) {
-    FILINFO fi;
-    memset(&fi, 0, sizeof(fi));
-    if (!changeable(path))
-        return -1;
-    if (!timeconv_to_fat(mtime, &fi.fdate, &fi.ftime))
-        return 0;
-    return f_utime(path, &fi) == FR_OK ? 0 : -1;
+// Whether FAT can hold the time: from 1980 to 2107, which fs_set_times() over FatFs takes.
+static bool fat_time(uint32_t mtime) {
+    uint16_t fdate, ftime;
+    return timeconv_to_fat(mtime, &fdate, &ftime);
 }
 
+// A time FAT can't hold (before 1980; 0 or 1 from reproducible-build trees) is accepted and the
+// date left as it is, as tar does: failing it would fail the whole request, after the size and
+// mode were applied, and scp -p would say so. The layer's fs_set_times() refuses such a time
+// (FS_INVAL), so it isn't asked.
+int sftp_fs_settime(const char *path, uint32_t mtime) {
+    if (!changeable(path))
+        return -1;
+    if (!fat_time(mtime))
+        return 0;
+    return fs_set_times(&FS_USER, path, mtime) == FS_OK ? 0 : -1;
+}
+
+// The handle stays open, so this isn't fs_close_at(): a later write stamps the file again, as on
+// Unix, and its close then stamps it too.
 int sftp_fs_fsettime(int fd, uint32_t mtime) {
-    FIL *f = get(fd);
+    fs_file_t *f = get(fd);
     if (!f || !changeable(paths[fd]))
         return -1;
-    uint16_t fdate, ftime;
-    if (!timeconv_to_fat(mtime, &fdate, &ftime))
+    if (!fat_time(mtime))
         return 0;
     // Written data's own stamp first, or the close would put the current time over this one.
-    if (f_sync(f) != FR_OK)
+    if (fs_sync(f) != FS_OK)
         return -1;
     return sftp_fs_settime(paths[fd], mtime);
 }

@@ -22,6 +22,15 @@
 #include "fs_stub_backend.h"
 #include "test.h"
 
+// The tests pass FatFs's names for sftp_fs.h's open flags, which are their values (as wolfSSH's
+// FatFs port passed them).
+_Static_assert(SFTP_FS_READ == FA_READ && SFTP_FS_WRITE == FA_WRITE, "SFTP_FS_READ, _WRITE");
+_Static_assert(SFTP_FS_CREAT == (FA_CREATE_NEW | FA_OPEN_ALWAYS), "SFTP_FS_CREAT");
+_Static_assert(SFTP_FS_TRUNC == FA_CREATE_ALWAYS && SFTP_FS_APPEND == FA_OPEN_APPEND,
+               "SFTP_FS_TRUNC, _APPEND");
+_Static_assert(!(SFTP_FS_EXCL & (FA_READ | FA_WRITE | FA_CREATE_NEW | FA_CREATE_ALWAYS |
+                                 FA_OPEN_ALWAYS | FA_OPEN_APPEND)), "SFTP_FS_EXCL");
+
 // --- a card in memory, behind FatFs's functions -------------------------------------------------
 
 #define CARD_FILES 4
@@ -157,21 +166,25 @@ FRESULT f_utime(const char *path, const FILINFO *fno) {
     return FR_OK;
 }
 
-// What files.c uses besides; SFTP never gets there.
+// REMOVE's, RMDIR's and SETSTAT's look at the path, through the layer; with the name, as FatFs
+// gives it (the layer's answer for what f_stat() can't stat has none).
 FRESULT f_stat(const char *path, FILINFO *fno) {
+    if (!strcmp(path, "/"))
+        return FR_INVALID_NAME;             // as FatFs: the root has no entry to read
     int i = card_find(path);
     if (i < 0)
         return FR_NO_FILE;
     memset(fno, 0, sizeof(*fno));
     fno->fattrib = card[i].dir ? AM_DIR : 0;
     fno->fsize = card[i].len;
+    snprintf(fno->fname, sizeof(fno->fname), "%s", strrchr(card[i].path, '/') + 1);
     return FR_OK;
 }
 static int ndirs;                // directories open (f_opendir() minus f_closedir())
 FRESULT f_opendir(DIR *dp, const char *path) {
     (void)dp;
     int i = card_find(path);
-    if (i < 0 || !card[i].dir)
+    if (strcmp(path, "/") && (i < 0 || !card[i].dir))
         return FR_NO_PATH;
     ndirs++;
     return FR_OK;
@@ -256,6 +269,28 @@ TEST(a_handle_from_an_older_card_no_longer_holds) {
     sftp_fs_close(fd);                      // the old card's handle, closed late
     CHECK(files_busy());                    // the new one still holds
     CHECK_EQ(sftp_fs_close(fd2), 0);
+    CHECK(!files_busy());
+}
+
+// A handle from an older card reads as FatFs's FIL did, by the size it had: at or past it the end
+// of the file, short of it a failure, never the end of the file early. The layer's fs_size()
+// says 0 for such a handle, so sftp_fs.c keeps the size it last saw, after a write too.
+TEST(a_handle_from_an_older_card_fails_a_read_short_of_its_size) {
+    setup();
+    int fd = sftp_fs_open("/old", FA_READ | FA_WRITE);
+    CHECK(fd >= 0);
+    CHECK_EQ(put(fd, "!", 5), 1);                       // 6 bytes now
+    card_gen++;
+    unsigned char buf[4];
+    const unsigned int at0[2] = {0, 0}, at5[2] = {5, 0}, at6[2] = {6, 0};
+    CHECK_EQ(sftp_fs_pread(fd, buf, sizeof(buf), at0), -1);
+    CHECK_EQ(sftp_fs_pread(fd, buf, sizeof(buf), at5), -1);
+    CHECK_EQ(sftp_fs_pread(fd, buf, sizeof(buf), at6), 0);
+    CHECK_EQ(put(fd, "x", 0), -1);
+    CHECK_EQ(put(fd, "x", 6), -1);
+    CHECK_EQ(sftp_fs_ftruncate(fd, 2), -1);
+    CHECK_EQ(card[card_find("/old")].len, 6);
+    sftp_fs_close(fd);
     CHECK(!files_busy());
 }
 
@@ -602,9 +637,21 @@ TEST(setstat_checks_the_path) {
     CHECK_EQ(sftp_fs_fsetstat_check(-1), -1);
 }
 
+// The root has no entry: FatFs's f_stat() refuses it, and so do SETSTAT and RMDIR, though the
+// layer's fs_stat() answers it (a directory, unnamed).
+TEST(the_root_is_no_entry_to_change) {
+    setup();
+    CHECK_EQ(sftp_fs_setstat_check("/"), -1);
+    CHECK_EQ(sftp_fs_settime("/", T_2025), -1);
+    CHECK(sftp_fs_rmdir("/") != 0);
+    CHECK(sftp_fs_remove("/") != 0);
+    CHECK_EQ(ndirs, 0);
+}
+
 TEST_MAIN(
     RUN(an_upload_is_synced_once_a_second_has_passed_and_not_before);
     RUN(a_handle_from_an_older_card_no_longer_holds);
+    RUN(a_handle_from_an_older_card_fails_a_read_short_of_its_size);
     RUN(writes_within_a_second_cause_no_sync);
     RUN(each_handle_keeps_its_own_clock);
     RUN(a_handle_reused_after_close_starts_its_clock_at_the_open);
@@ -626,4 +673,5 @@ TEST_MAIN(
     RUN(truncate_cuts_or_extends_with_zeros);
     RUN(ftruncate_needs_a_handle_open_for_writing);
     RUN(setstat_checks_the_path);
+    RUN(the_root_is_no_entry_to_change);
 )
