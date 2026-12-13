@@ -19,6 +19,7 @@
 #include "files/freecount.h"
 #include "files/partname.h"
 
+#include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -560,6 +561,9 @@ static void cmd_ls(shell_t *sh, int n, const char *const *paths) {
 // --- cd / pwd / mkdir / mv / echo ---------------------------------------------------------
 
 static void cmd_cd(shell_t *sh, const char *arg) {
+    // A command always has its shell. Said for clang's analyzer: files_cred() below accepts no
+    // shell (SFTP, Lua), and without this it takes that test as a sign sh may be NULL here.
+    assert(sh);
     char path[PATH_LEN];
     if (!resolve(sh, arg ? arg : "/", path))
         return;
