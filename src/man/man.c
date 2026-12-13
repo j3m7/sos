@@ -35,8 +35,6 @@
 
 #include "pico/stdlib.h"
 
-#include "ff.h"
-
 #include "core/cardpaths.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
@@ -95,18 +93,41 @@ static void page_path(char *out, size_t cap, const char *dir, const char *topic)
     snprintf(out, cap, "%s/%s" MAN_EXT, dir, topic);
 }
 
+// A page's file name: "<topic>.txt", its ".txt" in any case (man_topic_of()).
+#define MAN_NAME_CAP    (MAN_TOPIC_MAX + sizeof(MAN_EXT))
+
+// The next entry of `d`, one only (the jobs bound their steps by entries read): *end at the end;
+// else topic[0] and name[0] set when it is a page, a file named <topic>.txt (man_topic_of():
+// ".txt" in any case, as FAT matches it, and a topic's name), and both empty for anything else.
+// `topic` holds MAN_TOPIC_MAX + 1 bytes, `name` MAN_NAME_CAP. Not inlined: the fs_stat_t (288
+// bytes) is on this frame only while the entry is read, not under the steps' other calls.
+static __attribute__((noinline)) fs_err_t next_entry(fs_dir_t *d, char *topic, char *name,
+                                                     bool *end) {
+    fs_stat_t st;
+    topic[0] = name[0] = '\0';
+    fs_err_t err = fs_readdir(d, &st);
+    *end = err == FS_OK && !st.name[0];
+    if (err != FS_OK || *end || st.kind != FS_KIND_FILE ||
+        !man_topic_of(st.name, topic, MAN_TOPIC_MAX + 1)) {
+        topic[0] = '\0';
+        return err;
+    }
+    memcpy(name, st.name, strlen(st.name) + 1);     // man_topic_of(): under MAN_NAME_CAP
+    return FS_OK;
+}
+
 // Is there at least one page in `dir`? (A /sys/man left empty by a failed download counts as no
-// pages, so the offer to download comes again.)
-static bool have_pages(const char *dir) {
-    DIR d;
-    if (f_opendir(&d, dir) != FR_OK)
+// pages, so the offer to download comes again.) Read as `sh` asks (files_cred()). Not inlined,
+// so that its handle isn't on its callers' frames.
+static __attribute__((noinline)) bool have_pages(shell_t *sh, const char *dir) {
+    fs_dir_t d;
+    if (fs_opendir(&d, files_cred(sh), dir) != FS_OK)
         return false;
-    FILINFO fi;
-    bool found = false;
-    char topic[MAN_TOPIC_MAX + 1];
-    while (!found && f_readdir(&d, &fi) == FR_OK && fi.fname[0])
-        found = !(fi.fattrib & AM_DIR) && man_topic_of(fi.fname, topic, sizeof(topic));
-    f_closedir(&d);
+    bool found = false, end = false;
+    char topic[MAN_TOPIC_MAX + 1], name[MAN_NAME_CAP];
+    while (!found && next_entry(&d, topic, name, &end) == FS_OK && !end)
+        found = topic[0] != '\0';
+    fs_closedir(&d);
     return found;
 }
 
@@ -153,7 +174,7 @@ typedef struct {
     uint32_t got;                           // bytes downloaded (MAN_ARCHIVE_MAX)
     wc_Sha256 sha;                          // of the download, as it is written
     bool sha_on;                            // sha initialised, not yet freed
-    FIL src;                                // what the passes read: --from's file, or the download
+    fs_file_t src;                          // what the passes read: --from's file, or the download
     bool src_open;
     char src_path[256];
     char buf[1024];
@@ -176,7 +197,7 @@ typedef struct {
     uint32_t keep[MAN_KEEP_MAX];
     unsigned nkeep;
     // Then the old pages: counted (or listed, for --clean) a few entries a step (scan_step()).
-    DIR dir;
+    fs_dir_t dir;
     unsigned stale;
     const void *big;                        // the archive job slot (files/bigjob.h), or NULL
     files_hold_t hold;              // the files hold (files.h), given back at the end
@@ -286,8 +307,8 @@ __attribute__((weak)) fs_err_t man_kept_write(fs_file_t *f, const void *buf, siz
     return fs_write(f, buf, n, wrote);
 }
 
-__attribute__((weak)) FRESULT man_src_read(FIL *f, void *buf, UINT n, UINT *got) {
-    return f_read(f, buf, n, got);
+__attribute__((weak)) fs_err_t man_src_read(fs_file_t *f, void *buf, size_t n, size_t *got) {
+    return fs_read(f, buf, n, got);
 }
 
 // Open the stage of MAN_KEPT. For --from, a failure only means nothing is kept (the pages come
@@ -363,7 +384,7 @@ static bool was_asked(uint32_t h) {
 
 // The removal of the pages listed, after 'yes': a few entries of MAN_DIR a step.
 typedef struct {
-    DIR dir;
+    fs_dir_t dir;
     unsigned n;
     uint32_t h[MAN_CLEAN_MAX];              // the question's list, copied
     unsigned gone;
@@ -381,7 +402,7 @@ static bool clean_listed(const clean_job_t *c, uint32_t h) {
 
 // The removal ends (or stops): what went is said.
 static bool clean_end(shell_t *sh, clean_job_t *c, const char *stopped) {
-    f_closedir(&c->dir);
+    fs_closedir(&c->dir);
     if (c->gone)
         shell_eprintf(sh, "man install: removed %u old page%s: %s%s\n", c->gone,
                       c->gone == 1 ? "" : "s", c->gone_text + 2, c->gone_more ? ", ..." : "");
@@ -405,24 +426,24 @@ static bool clean_step(shell_t *sh, void *arg, bool cancel) {
         return clean_end(sh, c, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();
     while (time_us_64() - t0 < MAN_STEP_US) {
-        FILINFO fi;
-        FRESULT fr = f_readdir(&c->dir, &fi);
-        if (fr != FR_OK) {
-            shell_eprintf(sh, "man install: %s: %s\n", MAN_DIR, files_error(fr));
+        char topic[MAN_TOPIC_MAX + 1], name[MAN_NAME_CAP];
+        bool end;
+        fs_err_t err = next_entry(&c->dir, topic, name, &end);
+        if (err != FS_OK) {
+            shell_eprintf(sh, "man install: %s: %s\n", MAN_DIR, files_error(fs_to_fresult(err)));
             return clean_end(sh, c, "reading the pages failed");
         }
-        if (!fi.fname[0])
+        if (end)
             return clean_end(sh, c, NULL);
-        char topic[MAN_TOPIC_MAX + 1];
-        if ((fi.fattrib & AM_DIR) || !man_topic_of(fi.fname, topic, sizeof(topic)) ||
-            !clean_listed(c, topic_hash(topic)))
+        if (!topic[0] || !clean_listed(c, topic_hash(topic)))
             continue;
-        char path[sizeof(MAN_DIR) + sizeof(fi.fname) + 1];
-        snprintf(path, sizeof(path), MAN_DIR "/%s", fi.fname);
-        fr = f_unlink(path);
-        if (fr != FR_OK) {
+        char path[sizeof(MAN_DIR) + MAN_NAME_CAP];
+        snprintf(path, sizeof(path), MAN_DIR "/%s", name);
+        // The console's answer removes them (--clean is console only): as its shell.
+        err = fs_remove(files_cred(sh), path);
+        if (err != FS_OK) {
             shell_eprintf(sh, "man install: %s: old page not removed: %s\n", path,
-                          files_error(fr));
+                          files_error(fs_name_to_fresult(err)));
             shell_job_failed(sh);
             continue;
         }
@@ -463,10 +484,10 @@ static void on_clean_answer(shell_t *sh, char *answer, void *arg) {
     }
     c->n = n;
     memcpy(c->h, asked.h, n * sizeof(c->h[0]));
-    FRESULT fr = f_opendir(&c->dir, MAN_DIR);
-    if (fr != FR_OK) {
+    fs_err_t err = fs_opendir(&c->dir, files_cred(sh), MAN_DIR);
+    if (err != FS_OK) {
         shell_eprintf(sh, "man install --clean: %s: %s: nothing removed\n", MAN_DIR,
-                      files_error(fr));
+                      files_error(fs_to_fresult(err)));
         shell_job_failed(sh);
         heap_release(HEAP_FILES, c);
         return;
@@ -477,7 +498,7 @@ static void on_clean_answer(shell_t *sh, char *answer, void *arg) {
 
 // The old pages counted (or, for --clean, listed): what comes next is said.
 static bool scan_end(shell_t *sh, install_job_t *j) {
-    f_closedir(&j->dir);
+    fs_closedir(&j->dir);
     if (!j->clean) {
         if (j->stale)
             shell_eprintf(sh, "man install: %u page%s in " MAN_DIR " not in this archive: "
@@ -515,11 +536,11 @@ static bool scan_end(shell_t *sh, install_job_t *j) {
 // Nothing is removed here.
 static bool scan_step(shell_t *sh, install_job_t *j, bool cancel) {
     if (cancel) {
-        f_closedir(&j->dir);
+        fs_closedir(&j->dir);
         return job_free(j);
     }
     if (files_card_changed(j->hold)) {
-        f_closedir(&j->dir);
+        fs_closedir(&j->dir);
         shell_eprintf(sh, "man install: stopped: " FILES_CARD_CHANGED "\n");
         shell_job_failed(sh);
         return job_free(j);
@@ -528,20 +549,19 @@ static bool scan_step(shell_t *sh, install_job_t *j, bool cancel) {
     while (time_us_64() - t0 < MAN_STEP_US) {
         if (j->clean && shell_write_space(sh) < MAN_TOPIC_MAX + 48)
             return true;                    // wait for the client to read the list
-        FILINFO fi;
-        FRESULT fr = f_readdir(&j->dir, &fi);
-        if (fr != FR_OK) {
-            f_closedir(&j->dir);
+        char topic[MAN_TOPIC_MAX + 1], name[MAN_NAME_CAP];
+        bool end;
+        fs_err_t err = next_entry(&j->dir, topic, name, &end);
+        if (err != FS_OK) {
+            fs_closedir(&j->dir);
             shell_eprintf(sh, "man install: %s: %s (old pages not looked for)\n", MAN_DIR,
-                          files_error(fr));
+                          files_error(fs_to_fresult(err)));
             shell_job_failed(sh);
             return job_free(j);
         }
-        if (!fi.fname[0])
+        if (end)
             return scan_end(sh, j);
-        char topic[MAN_TOPIC_MAX + 1];
-        if ((fi.fattrib & AM_DIR) || !man_topic_of(fi.fname, topic, sizeof(topic)) ||
-            topic_kept(j, topic))
+        if (!topic[0] || topic_kept(j, topic))
             continue;
         if (j->clean && !j->stale)
             shell_eprintf(sh, "pages in " MAN_DIR " not in this archive:\n");
@@ -559,10 +579,10 @@ static bool scan_step(shell_t *sh, install_job_t *j, bool cancel) {
 // looked for, as the job's last phase (true: started). Not after a partial install (a failure,
 // a stop, a card change, a skipped page).
 static bool scan_start(shell_t *sh, install_job_t *j) {
-    FRESULT fr = f_opendir(&j->dir, MAN_DIR);
-    if (fr != FR_OK) {
+    fs_err_t err = fs_opendir(&j->dir, &FS_SYSTEM, MAN_DIR);   // the install's own (start_page())
+    if (err != FS_OK) {
         shell_eprintf(sh, "man install: %s: %s (old pages not looked for)\n", MAN_DIR,
-                      files_error(fr));
+                      files_error(fs_to_fresult(err)));
         shell_job_failed(sh);
         return false;
     }
@@ -585,7 +605,7 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
         wc_Sha256Free(&j->sha);
     j->sha_on = false;
     if (j->src_open)
-        f_close(&j->src);                   // --from's file stays on the card (#979)
+        fs_close(&j->src);                  // --from's file stays on the card (#979)
     j->src_open = false;
     unpack_free(j);
     if (j->big) {                           // what's left (the scan) needs no big buffers
@@ -606,8 +626,8 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
             }
         }
     }
-    if (complete)
-        f_unlink(MAN_OLD_KEPT);             // the bundle kept before #991: nothing reads it now
+    if (complete)                           // the bundle kept before #991: nothing reads it now
+        fs_remove(&FS_SYSTEM, MAN_OLD_KEPT);    // (the install's, as start_page() writes)
     if (ok) {
         shell_eprintf(sh, "man install: %u page%s installed in " MAN_DIR "%s\n", j->pages,
                      j->pages == 1 ? "" : "s", j->skipped ? " (some skipped, see above)" : "");
@@ -745,10 +765,11 @@ static int refill(shell_t *sh, install_job_t *j) {
         }
         return 0;
     }
-    UINT br = 0;
-    FRESULT fr = man_src_read(&j->src, j->buf, sizeof(j->buf), &br);
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "man install: %s: %s\n", archive_name(j), files_error(fr));
+    size_t br = 0;
+    fs_err_t err = man_src_read(&j->src, j->buf, sizeof(j->buf), &br);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "man install: %s: %s\n", archive_name(j),
+                      files_error(fs_to_fresult(err)));
         shell_job_failed(sh);
         install_end(sh, j, false);
         return -1;
@@ -793,9 +814,10 @@ static bool pass_end(shell_t *sh, install_job_t *j) {
         return install_end(sh, j, false);
     }
     j->copying = false;                     // the copy is whole now
-    FRESULT fr = f_lseek(&j->src, 0);
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "man install: %s: %s\n", archive_name(j), files_error(fr));
+    fs_err_t err = fs_seek(&j->src, 0);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "man install: %s: %s\n", archive_name(j),
+                      files_error(fs_to_fresult(err)));
         shell_job_failed(sh);
         return install_end(sh, j, false);
     }
@@ -914,7 +936,7 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     }
     if (!sdcard_mount(sh))
         return;
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds fs_file_ts, with FatFs's FIL in them (psram.md §3.2)
     install_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man install: out of memory\n");
@@ -924,9 +946,11 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     if (!install_begin(sh, j, clean))
         return;
     snprintf(j->src_path, sizeof(j->src_path), "%s", src);
-    FRESULT fr = f_open(&j->src, j->src_path, FA_READ);
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "man install: %s: %s\n", j->src_path, files_error(fr));
+    // Read as the console names it (above: console only).
+    fs_err_t err = fs_open(&j->src, files_cred(sh), j->src_path, FS_O_READ);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "man install: %s: %s\n", j->src_path,
+                      files_error(fs_to_fresult(err)));
         shell_job_failed(sh);
         job_free(j);
         return;
@@ -935,16 +959,16 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     // The cap a download has, for the same reason: gzip may be endless zeros or empty members,
     // which inflate to nothing and would stream into the stage of MAN_KEPT for as long as it
     // lasts.
-    if (f_size(&j->src) > MAN_ARCHIVE_MAX) {
+    if (fs_size(&j->src) > MAN_ARCHIVE_MAX) {
         shell_eprintf(sh, "man install: %s: over %u KB: not a page archive: nothing installed\n",
                       j->src_path, MAN_ARCHIVE_MAX / 1024);
         shell_job_failed(sh);
-        f_close(&j->src);
+        fs_close(&j->src);
         job_free(j);
         return;
     }
     if (!unpack_begin(sh, j)) {
-        f_close(&j->src);
+        fs_close(&j->src);
         job_free(j);
         return;
     }
@@ -988,9 +1012,11 @@ static bool download_done(shell_t *sh, install_job_t *j) {
         return install_end(sh, j, false);
     }
     stage_new_path(&j->kept, j->src_path, sizeof(j->src_path));
-    fr = f_open(&j->src, j->src_path, FA_READ);
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "man install: %s: %s\n", j->src_path, files_error(fr));
+    // The install's own download, staged as FS_SYSTEM (keep_open()): read the same way.
+    fs_err_t err = fs_open(&j->src, &FS_SYSTEM, j->src_path, FS_O_READ);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "man install: %s: %s\n", j->src_path,
+                      files_error(fs_to_fresult(err)));
         shell_job_failed(sh);
         return install_end(sh, j, false);
     }
@@ -1069,7 +1095,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
 static void install(shell_t *sh, bool clean) {
     if (!sdcard_mount(sh))
         return;
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds fs_file_ts, with FatFs's FIL in them (psram.md §3.2)
     install_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man install: out of memory\n");
@@ -1144,7 +1170,7 @@ typedef struct {
 } list_entry_t;
 
 typedef struct {
-    DIR dir;
+    fs_dir_t dir;
     bool dir_open;
     bool reading_local;                     // phase 1 is in MAN_USER_DIR now
     bool more;                              // more pages than fit the list
@@ -1153,7 +1179,7 @@ typedef struct {
     list_entry_t names[MAN_PAGES_MAX];
     char head[MAN_HEAD_BYTES + 1];
     char desc[MAN_DESC_MAX * 2 + 8];        // filtered: a replaced byte may grow to '.'
-    FIL f;
+    fs_file_t f;
     files_hold_t hold;              // the files hold (files.h), given back at the end
 } list_job_t;
 
@@ -1197,7 +1223,7 @@ static const char *describe(list_job_t *j, const char *name, size_t len) {
 static bool list_done(shell_t *sh, list_job_t *j) {
     (void)sh;
     if (j->dir_open)
-        f_closedir(&j->dir);
+        fs_closedir(&j->dir);
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
     return false;
@@ -1209,17 +1235,20 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
         return list_done(sh, j);
     if (j->dir_open) {                      // phase 1: the names, 16 entries per pass
         for (int i = 0; i < 16; i++) {
-            FILINFO fi;
-            FRESULT fr = f_readdir(&j->dir, &fi);
-            if (fr != FR_OK) {
-                shell_eprintf(sh, "man: %s\n", files_error(fr));
+            // The same pages Tab offers: ".txt" in any case (FAT), a topic's name.
+            char topic[MAN_TOPIC_MAX + 1], name[MAN_NAME_CAP];
+            bool end;
+            fs_err_t err = next_entry(&j->dir, topic, name, &end);
+            if (err != FS_OK) {
+                shell_eprintf(sh, "man: %s\n", files_error(fs_to_fresult(err)));
                 shell_job_failed(sh);
                 return list_done(sh, j);
             }
-            if (!fi.fname[0]) {
-                f_closedir(&j->dir);
+            if (end) {
+                fs_closedir(&j->dir);
                 j->dir_open = false;
-                if (!j->reading_local && f_opendir(&j->dir, MAN_USER_DIR) == FR_OK) {
+                if (!j->reading_local &&
+                    fs_opendir(&j->dir, files_cred(sh), MAN_USER_DIR) == FS_OK) {
                     j->dir_open = j->reading_local = true;
                     return true;            // then the user's own pages
                 }
@@ -1231,9 +1260,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
                 shell_printf(sh, "manual pages ('man <topic>' shows one; in it, q quits, h lists the keys):\n");
                 return true;
             }
-            // The same pages Tab offers: ".txt" in any case (FAT), a topic's name.
-            char topic[MAN_TOPIC_MAX + 1];
-            if ((fi.fattrib & AM_DIR) || !man_topic_of(fi.fname, topic, sizeof(topic)))
+            if (!topic[0])
                 continue;
             if (j->count == MAN_PAGES_MAX) {
                 j->more = true;
@@ -1261,10 +1288,10 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
         }
         char path[sizeof(MAN_USER_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
         page_path(path, sizeof(path), e->local ? MAN_USER_DIR : MAN_DIR, name);
-        UINT got = 0;
-        if (f_open(&j->f, path, FA_READ) == FR_OK) {
-            f_read(&j->f, j->head, MAN_HEAD_BYTES, &got);
-            f_close(&j->f);
+        size_t got = 0;
+        if (fs_open(&j->f, files_cred(sh), path, FS_O_READ) == FS_OK) {
+            fs_read(&j->f, j->head, MAN_HEAD_BYTES, &got);
+            fs_close(&j->f);
         }
         shell_printf(sh, "  %-*s %s\n", 12, name, describe(j, name, got));
     }
@@ -1274,12 +1301,12 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
 static void list_pages(shell_t *sh) {
     if (!sdcard_mount(sh))
         return;
-    bool installed = have_pages(MAN_DIR);
-    if (!installed && !have_pages(MAN_USER_DIR)) {
+    bool installed = have_pages(sh, MAN_DIR);
+    if (!installed && !have_pages(sh, MAN_USER_DIR)) {
         offer_install(sh);
         return;
     }
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds an fs_file_t, with FatFs's FIL in it (psram.md §3.2)
     list_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man: out of memory\n");
@@ -1288,9 +1315,9 @@ static void list_pages(shell_t *sh) {
     }
     // Only the user's own pages: phase 1 starts in MAN_USER_DIR.
     const char *first = installed ? MAN_DIR : MAN_USER_DIR;
-    FRESULT fr = f_opendir(&j->dir, first);
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "man: %s: %s\n", first, files_error(fr));
+    fs_err_t err = fs_opendir(&j->dir, files_cred(sh), first);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "man: %s: %s\n", first, files_error(fs_to_fresult(err)));
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         return;
@@ -1303,20 +1330,36 @@ static void list_pages(shell_t *sh) {
 
 // --- a page --------------------------------------------------------------------------------------
 
+// What is at `path`, as `sh` asks: FS_OK, and in *page whether it is a file with something in
+// it. Not inlined: the fs_stat_t (288 bytes) is on this frame only, not on show_page()'s under
+// have_pages() and the pager.
+static __attribute__((noinline)) fs_err_t page_at(shell_t *sh, const char *path, bool *page) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(files_cred(sh), path, &st);
+    *page = err == FS_OK && st.kind == FS_KIND_FILE && st.size != 0;
+    return err;
+}
+
+// No such page there: the file is missing, or a directory on the way (FatFs's FR_NO_FILE and
+// FR_NO_PATH; FS_NOTDIR is FR_NO_PATH too, fs/fs_fresult.h).
+static bool no_page(fs_err_t err) {
+    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
+}
+
 // The page for `topic`: the installed one in /sys/man, else the user's own in /var/man (#979).
 static void show_page(shell_t *sh, const char *topic) {
     char path[sizeof(MAN_USER_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
     page_path(path, sizeof(path), MAN_DIR, topic);
     if (!sdcard_mount(sh))
         return;
-    FILINFO fi;
-    FRESULT fr = f_stat(path, &fi);
-    if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
+    bool page;
+    fs_err_t err = page_at(sh, path, &page);
+    if (no_page(err)) {
         page_path(path, sizeof(path), MAN_USER_DIR, topic);
-        fr = f_stat(path, &fi);
+        err = page_at(sh, path, &page);
     }
-    if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
-        if (!have_pages(MAN_DIR) && !have_pages(MAN_USER_DIR)) {
+    if (no_page(err)) {
+        if (!have_pages(sh, MAN_DIR) && !have_pages(sh, MAN_USER_DIR)) {
             offer_install(sh);
             return;
         }
@@ -1325,12 +1368,12 @@ static void show_page(shell_t *sh, const char *topic) {
         shell_job_failed(sh);
         return;
     }
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "man: %s: %s\n", path, files_error(fr));
+    if (err != FS_OK) {
+        shell_eprintf(sh, "man: %s: %s\n", path, files_error(fs_to_fresult(err)));
         shell_job_failed(sh);
         return;
     }
-    if ((fi.fattrib & AM_DIR) || fi.fsize == 0) {
+    if (!page) {                            // a directory, or empty
         shell_eprintf(sh, "man: %s: not a page\n", path);
         shell_job_failed(sh);
         return;

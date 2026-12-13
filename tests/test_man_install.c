@@ -188,6 +188,14 @@ bool files_card_changed(files_hold_t hold) {
     return card_change_at && ++card_checks >= card_change_at;
 }
 bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh, (void)path; return true; }
+
+// A shell's cred, as files.c gives it: the console's for an admin shell, else a user's. With
+// creds_as_user, the console's shell too is a user's (a test that man.c asks as the shell where
+// it should, and as the system where it should).
+static bool creds_as_user;
+const fs_cred_t *files_cred(const shell_t *sh) {
+    return sh->io->admin && !creds_as_user ? &FS_CONSOLE : &FS_USER;
+}
 static char shown[256];                 // the page edit_view_file() was given
 void files_cat(shell_t *sh, const char *who, const char *arg) { (void)sh, (void)who, (void)arg; }
 
@@ -228,12 +236,12 @@ fs_err_t man_kept_write(fs_file_t *f, const void *buf, size_t n, size_t *wrote) 
 // checked" said), the src_reads_ok'th read and later fail (-1: none fail).
 static int src_reads_ok = -1, src_reads;
 
-FRESULT man_src_read(FIL *f, void *buf, UINT n, UINT *got) {
+fs_err_t man_src_read(fs_file_t *f, void *buf, size_t n, size_t *got) {
     if (src_reads_ok >= 0 && strstr(out, "pages checked") && src_reads++ >= src_reads_ok) {
         *got = 0;
-        return FR_DISK_ERR;
+        return FS_IO;                       // FR_DISK_ERR's code: the same words
     }
-    return f_read(f, buf, n, got);
+    return fs_read(f, buf, n, got);
 }
 
 // --- a scripted HTTP client (net/http.h) -------------------------------------------------------------
@@ -316,6 +324,7 @@ static void start(void) {
     kept_writes = 0;
     src_reads_ok = -1;
     src_reads = 0;
+    creds_as_user = false;
     ask_prompt = NULL;
     ask_fn = NULL;
     ask_arg = NULL;
@@ -1102,6 +1111,41 @@ TEST(user_pages_in_var_man) {
     finish();
 }
 
+// Whose each call is (ext4.md §4.6 rule 9): the install writes /sys as the system from any
+// shell, and removes the bundle kept before #991 so; the pages and the archive are read, and
+// --clean's pages removed, as the shell. With the console's shell given a user's cred, the
+// install still completes and the old bundle goes, while the removal after 'yes' is refused page
+// by page (FR_DENIED); with the console's own cred it goes.
+TEST(the_calls_go_as_the_shell_or_the_system) {
+    start();
+    old_pages();
+    write_file(CARD_SYS "/man.bundle", "old bundle\n");
+    creds_as_user = true;
+    serve(pages);
+    man("install --clean");
+    CHECK(strstr(out, "2 pages installed") != NULL);
+    CHECK(strstr(out, "  zz-old\n") != NULL && strstr(out, "  renamed\n") != NULL);
+    CHECK(!exists(CARD_SYS "/man.bundle"));
+    answer("yes");
+    CHECK(strstr(out, "man install: " CARD_MAN_DIR "/zz-old.txt: old page not removed: "
+                      "FatFs error 7\n") != NULL);        // FR_DENIED
+    CHECK(strstr(out, "man install: removed") == NULL);
+    CHECK(old_kept() && others_kept());
+    man("ls");                                          // read as a user: shown
+    CHECK(!strcmp(shown, CARD_MAN_DIR "/ls.txt"));
+    man("");
+    CHECK(strstr(out, "  ls ") != NULL && strstr(out, "  cat ") != NULL);
+    put_file(CARD_INBOX "/man.tgz", pages);
+    man("install --from " CARD_INBOX "/man.tgz");       // console only, read as its cred
+    CHECK(strstr(out, "2 pages installed") != NULL);
+    creds_as_user = false;
+    man("install --clean");
+    answer("yes");
+    CHECK(strstr(out, "man install: removed 2 old pages: ") != NULL);
+    CHECK(!exists(CARD_MAN_DIR "/zz-old.txt") && !exists(CARD_MAN_DIR "/renamed.txt"));
+    finish();
+}
+
 // A partial install neither counts nor asks: past the cap, a refused entry, a file that isn't an
 // archive, a 404.
 TEST(a_partial_install_never_cleans) {
@@ -1332,5 +1376,6 @@ TEST_MAIN(
     RUN(many_refused_entries_are_counted);
     RUN(a_stop_or_card_change_stops_the_removal);
     RUN(user_pages_in_var_man);
+    RUN(the_calls_go_as_the_shell_or_the_system);
     free(pages.data);
 )
