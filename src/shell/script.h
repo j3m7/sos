@@ -42,22 +42,24 @@
 #define SCRIPT_CHECK_STEP 16            // lines checked in one pass
 
 // Which file was read: two reads that see the same identity read the same file (a file saved
-// again gets a new date; FatFs keeps it to 2 s, so the lines are checked again too).
+// again gets a new time; FatFs keeps it to 2 s, so the lines are checked again too). Compared
+// whole (memcmp): no padding.
 typedef struct {
     uint32_t card;              // the card it was on (files_card())
-    uint32_t cluster;           // its first cluster
+    uint32_t ino, gen;          // fs_file_id(): over FatFs its first cluster, and 0
     uint32_t size;              // UINT32_MAX for any file of 4 GiB or more (#758)
-    uint32_t date;              // FAT date << 16 | time
+    int64_t mtime;              // fs_stat()'s, UTC seconds: over FatFs its FAT date and time
 } script_id_t;
+_Static_assert(sizeof(script_id_t) == 24, "script_id_t has no padding: it is compared whole");
 
 typedef struct {
     // Resolve `name` (as typed) against the shell's working directory into `path` (`size`
     // bytes) and mount the card. False after saying why (the message starts with "sh: ").
     bool (*resolve)(shell_t *sh, const char *name, char *path, size_t size);
-    // Open `path`, read up to `len` bytes from `off`, close: the bytes read (0 at the end), or
-    // -1 with *why. *id is the file as it was opened.
-    int (*read_at)(const char *path, uint32_t off, char *buf, size_t len, script_id_t *id,
-                   const char **why);
+    // Open `path` as `sh` (the shell the script runs in), read up to `len` bytes from `off`,
+    // close: the bytes read (0 at the end), or -1 with *why. *id is the file as it was opened.
+    int (*read_at)(const shell_t *sh, const char *path, uint32_t off, char *buf, size_t len,
+                   script_id_t *id, const char **why);
 } script_fs_t;
 
 // `sh <file>`, reading through `fs`.

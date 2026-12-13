@@ -21,10 +21,12 @@ typedef struct {
 
 static ffile_t ff_files[6];
 static int ff_reads;            // read_at() calls: each one an open, a read and a close
+static const shell_t *ff_read_sh;   // the shell the last one was for
 
 static void ff_reset(void) {
     memset(ff_files, 0, sizeof(ff_files));
     ff_reads = 0;
+    ff_read_sh = NULL;
 }
 
 static ffile_t *ff_find(const char *path) {
@@ -34,7 +36,7 @@ static ffile_t *ff_find(const char *path) {
     return NULL;
 }
 
-// A file `path` (absolute) with `text`: a new one, or saved again (a new date) when `same_id`
+// A file `path` (absolute) with `text`: a new one, or saved again (a new time) when `same_id`
 // is false; with it, the bytes change and the identity doesn't (an edit within FatFs's 2 s, at
 // the same size and cluster).
 static void ff_write(const char *path, const char *text, size_t len, bool same_id) {
@@ -47,13 +49,13 @@ static void ff_write(const char *path, const char *text, size_t len, bool same_i
             abort();                    // more files than the fake holds: a test to fix
         snprintf(f->path, sizeof(f->path), "%s", path);
         f->id.card = 1;
-        f->id.cluster = (uint32_t)(f - ff_files) + 2;
+        f->id.ino = (uint32_t)(f - ff_files) + 2;
     }
     memcpy(f->text, text, len);
     f->len = len;
     if (!same_id) {
         f->id.size = (uint32_t)len;
-        f->id.date++;
+        f->id.mtime++;
     }
 }
 
@@ -67,9 +69,10 @@ static bool ff_resolve(shell_t *s, const char *name, char *path, size_t size) {
     return true;
 }
 
-static int ff_read_at(const char *path, uint32_t off, char *buf, size_t len, script_id_t *id,
-                      const char **why) {
+static int ff_read_at(const shell_t *sh, const char *path, uint32_t off, char *buf, size_t len,
+                      script_id_t *id, const char **why) {
     ff_reads++;
+    ff_read_sh = sh;
     ffile_t *f = ff_find(path);
     if (!f) {
         *why = "no such file";
