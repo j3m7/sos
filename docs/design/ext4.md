@@ -944,7 +944,7 @@ before it, is 4,776 bytes on dev-1 and dev-3 on main after #1203. It is also 4,7
 two runs, on the image before any caller used the layer (19b02205). Without the sync (no
 `--sync`: add, check, remove) dev-3 gives 4,800 and 5,464. So the peak is set before the sync,
 most likely by the TLS logins (#918's "mail check" scenario), and the layer doesn't change it.
-Whether decision 24's 4 KB applies to this step is §13's open question.
+Decision §12, 27 holds this step to that baseline instead of 4 KB.
 
 **`tools/board/stack-measure.py`** (#918's scenarios, with SFTP uploads and pings running
 throughout), the highest of three runs:
@@ -991,9 +991,10 @@ is most of the difference for the first two.
   arrives, the deepest paths through `fs_stat()` and `fs_readdir()` are measured before and after
   with `tools/stack-depth.py`, and on both boards `mem`'s stack peak under a fixed workload: an
   SSH login, `ls` of a large directory, an SFTP listing, `tar x`, a mail sync. The peak must stay
-  under 4 KB; if it doesn't, the backend keeps one static `FILINFO` (288 bytes) instead of one on
-  the stack. The workload and the figures are in §9.3, so that phase 3 runs the same workload over
-  lwext4, whose own depth is about 1,900 to 2,080 bytes below a call (H3).
+  under 4 KB (the mail step: decision §12, 27); if it doesn't, the backend keeps one static
+  `FILINFO` (288 bytes) instead of one on the stack. The workload and the figures are in §9.3, so
+  that phase 3 runs the same workload over lwext4, whose own depth is about 1,900 to 2,080 bytes
+  below a call (H3).
 - **Each caller's pull request** in phase 2 runs the commands it touches on dev-1 (encrypted
   card) and dev-3 (plain card), with a look at `mem`.
 
@@ -1096,18 +1097,25 @@ Decided during phase 2 (2026-12-12):
     its first cluster, over ext4 the inode and generation. Lua's held listings use it, and
     resume with `fs_dir_tell()`/`fs_dir_seek()` at the place after the entry last read.
 
+Decided during phase 2 (2026-12-13):
+
+27. **The mail step is held to its baseline, 4,776 bytes on both boards: no rise** (§9.3, §10,
+    §13). The other steps of §10's workload keep decision 24's 4 KB. A single reading above the
+    baseline is rerun: single runs have landed 64 to 196 bytes high on pull requests that don't
+    touch mail, and the reruns came back at 4,776. The step passes when the reruns are at the
+    baseline, and fails if the rise repeats. Because the whole run's peak is set by `mail
+    check`'s TLS logins, it would hide a deeper file path under them, so from #1197 (mail onto
+    the layer) on the sync is also measured on its own: a `mem stack reset` after the logins,
+    then the sync, and that reading is held to decision 24's 4 KB. The logins' depth is tracked
+    in #1226; when it is under 4 KB, this exception goes and the mail step is held to 4 KB like
+    the rest.
+
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-- **Decision 24 and the mail step** (2026-12-12). §10's workload includes a mail sync, and §12, 24
-  says the peak must stay under 4 KB, else the FatFs backend keeps a static `FILINFO`. The mail
-  step peaks at 4,776 bytes for the full run (4,800 and 5,464 without the sync; §9.3), the same
-  before the layer's first callers as after, so the static `FILINFO` wouldn't bring it under. Either the mail step's test is "no rise above its
-  baseline" while the other steps keep 4 KB, or the mail path's depth (the TLS logins, most
-  likely) is work of its own before phase 2 goes on. Until you decide, pull requests report the
-  mail step against the baseline and carry on.
+None open: the last one, the mail step, is decision §12, 27.
 
 ## 14. Risks
 
