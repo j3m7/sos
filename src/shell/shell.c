@@ -50,6 +50,7 @@
 #include "core/log.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
+#include "core/polltime.h"
 #include "core/memlimit.h"
 #if SOS_HAVE_DIRTABLE
 #include "files/dirtable.h"
@@ -458,6 +459,8 @@ static void cmd_help(shell_t *sh) {
 #endif
         shell_printf(sh, "health run [<name>]|full  run the self-checks now (full: the slow ones too)\n");
 #ifdef SOS_TEST_COMMANDS
+        shell_printf(sh, "load polls [reset]  measurement tool (test builds): the main loop's "
+                         "time per section\n");
         shell_printf(sh, "health trng-dump [<n>]  measurement tool (test builds): raw TRNG samples, "
                          "never used for a key\n");
 #ifdef SOS_PSRAM_TEST
@@ -506,6 +509,47 @@ static void cmd_load(shell_t *sh) {
     shell_printf(sh, "now %lu.%lu ms avg, %lu ms max\n", (unsigned long)(cur_avg / 1000),
                  (unsigned long)(cur_avg / 100 % 10), (unsigned long)(l->cur.max_us / 1000));
 }
+
+#ifdef SOS_TEST_COMMANDS
+// `load polls` (test builds): where the main loop's passes spend their work time, section by
+// section, since boot or `load polls reset` (core/polltime.h). Times in microseconds; "slow" counts
+// a section's runs of 1 ms or more; "longest" is each section's part of the longest pass.
+static void cmd_load_polls(shell_t *sh) {
+    const polltime_t *p = &sos_polltime;
+    uint64_t now = time_us_64();
+    if (!p->passes) {
+        shell_printf(sh, "no pass counted yet\n");
+        return;
+    }
+    uint64_t avg10 = p->work_us * 10 / p->passes;          // tenths of a microsecond
+    shell_printf(sh, "%lu s, %lu passes: work %lu.%lu us avg, %lu us max (%lu s ago)\n",
+                 (unsigned long)((now - p->since_us) / 1000000u), (unsigned long)p->passes,
+                 (unsigned long)(avg10 / 10), (unsigned long)(avg10 % 10),
+                 (unsigned long)p->max_pass_us,
+                 (unsigned long)((now - p->worst_at_us) / 1000000u));
+    if (p->sleeps) {
+        uint64_t s10 = p->sleep_us * 10 / p->sleeps;
+        shell_printf(sh, "between passes: %lu.%lu us avg, %lu us max, %lu gaps\n",
+                     (unsigned long)(s10 / 10), (unsigned long)(s10 % 10),
+                     (unsigned long)p->sleep_max_us, (unsigned long)p->sleeps);
+    }
+    shell_printf(sh, "%-13s %9s %9s %9s %7s %7s %9s\n", "section", "runs", "avg us", "max us",
+                 "slow", "share", "longest");
+    for (unsigned i = 0; i < p->count; i++) {
+        const polltime_section_t *c = &p->sec[i];
+        uint64_t a10 = c->runs ? c->total_us * 10 / c->runs : 0;
+        uint64_t share = p->work_us ? c->total_us * 1000 / p->work_us : 0;   // tenths of a %
+        char avg[16], pct[12];
+        snprintf(avg, sizeof(avg), "%lu.%lu", (unsigned long)(a10 / 10),
+                 (unsigned long)(a10 % 10));
+        snprintf(pct, sizeof(pct), "%lu.%lu%%", (unsigned long)(share / 10),
+                 (unsigned long)(share % 10));
+        shell_printf(sh, "%-13s %9lu %9s %9lu %7lu %7s %9lu\n", c->name, (unsigned long)c->runs,
+                     avg, (unsigned long)c->max_us, (unsigned long)c->slow, pct,
+                     (unsigned long)p->worst_us[i]);
+    }
+}
+#endif
 
 static void cmd_uptime(shell_t *sh) {
     uint64_t s = to_us_since_boot(get_absolute_time()) / 1000000;
@@ -2148,6 +2192,28 @@ static void run_uptime(shell_t *sh, char *args) {
 }
 static void run_power(shell_t *sh, char *args) { (void)args; cmd_power(sh); }
 static void run_load(shell_t *sh, char *args) {
+#ifdef SOS_TEST_COMMANDS
+    char *save = NULL;
+    char *w1 = args ? strtok_r(args, " ", &save) : NULL;
+    char *w2 = w1 ? strtok_r(NULL, " ", &save) : NULL;
+    char *w3 = w2 ? strtok_r(NULL, " ", &save) : NULL;
+    if (w1 && strcmp(w1, "polls") == 0 && !w3) {
+        if (!w2) {
+            cmd_load_polls(sh);
+            return;
+        }
+        if (strcmp(w2, "reset") == 0) {
+            polltime_reset(&sos_polltime, time_us_64());
+            shell_printf(sh, "load polls: counting from now\n");
+            return;
+        }
+    }
+    if (w1) {
+        shell_eprintf(sh, "usage: load [polls [reset]]\n");
+        shell_job_failed(sh);
+        return;
+    }
+#endif
     if (args && *args) {
         shell_eprintf(sh, "usage: load\n");
         shell_job_failed(sh);
@@ -2656,12 +2722,19 @@ static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W
 #endif
                                            END};
 static const shell_word_t uptime_words[] = {W("history"), END};
+#ifdef SOS_TEST_COMMANDS
+static const shell_word_t load_polls_words[] = {W("reset"), END};
+static const shell_word_t load_words[] = {{"polls", load_polls_words, SHELL_HIDDEN}, END};
+#define LOAD_WORDS load_words
+#else
+#define LOAD_WORDS NULL
+#endif
 
 static const shell_cmd_t commands[] = {
     {"help", run_help, NULL, NULL, 0},
     {"?", run_help, NULL, NULL, SHELL_HIDDEN},
     {"uptime", run_uptime, NULL, uptime_words, 0},
-    {"load", run_load, NULL, NULL, 0},
+    {"load", run_load, NULL, LOAD_WORDS, 0},
     {"jobs", NULL, shell_jobs_command, NULL, SHELL_SCREEN},     // job control: the foreground's
     {"kill", NULL, shell_kill_command, NULL, SHELL_SCREEN},
     {"fg", NULL, shell_fg_command, NULL, SHELL_SCREEN},

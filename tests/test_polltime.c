@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/core/polltime.c: main-loop time per section (test builds).
+#include "core/polltime.h"
+#include "test.h"
+
+#include <stdio.h>
+
+static const char *const A = "wifi", *const B = "sshd", *const C = "log";
+
+// One pass at `t`: A for `a` us, B for `b` us, C for `c` us; then `sleep` us. Returns the time
+// after the sleep.
+static uint64_t pass(polltime_t *p, uint64_t t, uint32_t a, uint32_t b, uint32_t c,
+                     uint32_t sleep) {
+    polltime_pass_begin(p, t);
+    polltime_mark(p, A, t);
+    t += a;
+    polltime_mark(p, B, t);
+    t += b;
+    polltime_mark(p, C, t);
+    t += c;
+    polltime_pass_end(p, t);
+    return t + sleep;
+}
+
+static const polltime_section_t *find(const polltime_t *p, const char *name) {
+    for (unsigned i = 0; i < p->count; i++)
+        if (strcmp(p->sec[i].name, name) == 0)
+            return &p->sec[i];
+    return NULL;
+}
+
+TEST(sections_add_up_to_the_pass) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    uint64_t t = 100;
+    for (int i = 0; i < 10; i++)
+        t = pass(&p, t, 50, 30, 20, 5000);
+    CHECK_EQ(p.count, 3u);
+    CHECK_EQ(p.passes, 10u);
+    CHECK_EQ(p.work_us, 1000u);
+    CHECK_EQ(find(&p, "wifi")->total_us, 500u);
+    CHECK_EQ(find(&p, "sshd")->total_us, 300u);
+    CHECK_EQ(find(&p, "log")->total_us, 200u);
+    CHECK_EQ(find(&p, "wifi")->runs, 10u);
+    CHECK_EQ(find(&p, "wifi")->slow, 0u);
+    CHECK_EQ(p.sleeps, 9u);                      // between the ten passes
+    CHECK_EQ(p.sleep_us, 9u * 5000u);
+    CHECK_EQ(p.sleep_max_us, 5000u);
+}
+
+TEST(the_longest_pass_is_kept_section_by_section) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    uint64_t t = pass(&p, 0, 10, 10, 10, 5000);
+    t = pass(&p, t, 10, 600000, 20, 5000);       // a long sshd step
+    t = pass(&p, t, 2000, 10, 10, 5000);         // a slow wifi one, shorter than that pass
+    CHECK_EQ(p.max_pass_us, 600030u);
+    CHECK_EQ(p.worst_us[0], 10u);                // wifi, sshd, log in the order marked
+    CHECK_EQ(p.worst_us[1], 600000u);
+    CHECK_EQ(p.worst_us[2], 20u);
+    CHECK_EQ(find(&p, "sshd")->max_us, 600000u);
+    CHECK_EQ(find(&p, "sshd")->slow, 1u);
+    CHECK_EQ(find(&p, "wifi")->max_us, 2000u);
+    CHECK_EQ(find(&p, "wifi")->slow, 1u);
+    CHECK_EQ(find(&p, "log")->slow, 0u);
+}
+
+TEST(a_name_marked_twice_in_a_pass_adds_up) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    polltime_pass_begin(&p, 0);
+    polltime_mark(&p, A, 0);
+    polltime_mark(&p, B, 10);
+    polltime_mark(&p, A, 30);                    // back to wifi
+    polltime_pass_end(&p, 35);
+    CHECK_EQ(p.count, 2u);
+    CHECK_EQ(find(&p, "wifi")->total_us, 15u);
+    CHECK_EQ(find(&p, "wifi")->runs, 1u);        // one pass, not two
+    CHECK_EQ(find(&p, "sshd")->total_us, 20u);
+}
+
+TEST(a_name_is_found_by_its_text_too) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    char other_copy[] = "wifi";                  // the same name at another address
+    polltime_pass_begin(&p, 0);
+    polltime_mark(&p, A, 0);
+    polltime_mark(&p, other_copy, 5);
+    polltime_pass_end(&p, 10);
+    CHECK_EQ(p.count, 1u);
+    CHECK_EQ(find(&p, "wifi")->total_us, 10u);
+}
+
+TEST(a_section_not_marked_in_a_pass_isnt_counted_as_run) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    uint64_t t = pass(&p, 0, 10, 10, 10, 5000);
+    polltime_pass_begin(&p, t);                  // a pass with wifi only
+    polltime_mark(&p, A, t);
+    polltime_pass_end(&p, t + 10);
+    CHECK_EQ(find(&p, "wifi")->runs, 2u);
+    CHECK_EQ(find(&p, "sshd")->runs, 1u);
+    CHECK_EQ(find(&p, "log")->runs, 1u);
+}
+
+TEST(work_before_the_first_mark_counts_for_the_pass_only) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    polltime_pass_begin(&p, 0);
+    polltime_mark(&p, A, 40);                    // 40 us before any section was named
+    polltime_pass_end(&p, 50);
+    CHECK_EQ(p.work_us, 50u);
+    CHECK_EQ(find(&p, "wifi")->total_us, 10u);
+}
+
+TEST(a_reset_clears_counts_but_keeps_names_and_order) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    uint64_t t = pass(&p, 0, 10, 2000, 10, 5000);
+    polltime_reset(&p, t);
+    CHECK_EQ(p.count, 3u);
+    CHECK(strcmp(p.sec[1].name, "sshd") == 0);
+    CHECK_EQ(p.passes, 0u);
+    CHECK_EQ(p.max_pass_us, 0u);
+    CHECK_EQ(find(&p, "sshd")->total_us, 0u);
+    CHECK_EQ(find(&p, "sshd")->slow, 0u);
+    t = pass(&p, t, 1, 2, 3, 5000);
+    CHECK_EQ(p.sleeps, 0u);                      // no sleep measured across the reset
+    CHECK_EQ(p.passes, 1u);
+    CHECK_EQ(find(&p, "log")->total_us, 3u);
+}
+
+TEST(a_reset_inside_a_pass_counts_only_what_follows) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    polltime_pass_begin(&p, 0);
+    polltime_mark(&p, A, 0);
+    polltime_reset(&p, 100);                     // `load polls reset`, run from a shell poll
+    polltime_mark(&p, B, 130);
+    polltime_pass_end(&p, 150);
+    CHECK_EQ(p.passes, 1u);
+    CHECK_EQ(p.work_us, 50u);
+    CHECK_EQ(find(&p, "wifi")->total_us, 30u);
+    CHECK_EQ(find(&p, "wifi")->runs, 1u);
+    CHECK_EQ(find(&p, "sshd")->total_us, 20u);
+}
+
+TEST(names_past_the_table_go_to_other) {
+    static polltime_t p;
+    static char names[POLLTIME_SECTIONS + 4][8];
+    polltime_reset(&p, 0);
+    polltime_pass_begin(&p, 0);
+    for (int i = 0; i < POLLTIME_SECTIONS + 4; i++) {
+        snprintf(names[i], sizeof(names[i]), "s%d", i);
+        polltime_mark(&p, names[i], (uint64_t)i * 10);
+    }
+    polltime_pass_end(&p, (POLLTIME_SECTIONS + 4) * 10);
+    CHECK_EQ(p.count, (unsigned)POLLTIME_SECTIONS);
+    CHECK(strcmp(p.sec[POLLTIME_SECTIONS - 1].name, "other") == 0);
+    CHECK_EQ(p.sec[POLLTIME_SECTIONS - 1].total_us, 50u);    // the last five names
+    CHECK_EQ(p.sec[0].total_us, 10u);
+}
+
+TEST(marks_outside_a_pass_are_ignored) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    polltime_mark(&p, A, 5);
+    polltime_pass_end(&p, 10);
+    CHECK_EQ(p.count, 0u);
+    CHECK_EQ(p.passes, 0u);
+}
+
+TEST_MAIN(
+    RUN(sections_add_up_to_the_pass);
+    RUN(the_longest_pass_is_kept_section_by_section);
+    RUN(a_name_marked_twice_in_a_pass_adds_up);
+    RUN(a_name_is_found_by_its_text_too);
+    RUN(a_section_not_marked_in_a_pass_isnt_counted_as_run);
+    RUN(work_before_the_first_mark_counts_for_the_pass_only);
+    RUN(a_reset_clears_counts_but_keeps_names_and_order);
+    RUN(a_reset_inside_a_pass_counts_only_what_follows);
+    RUN(names_past_the_table_go_to_other);
+    RUN(marks_outside_a_pass_are_ignored);
+)
