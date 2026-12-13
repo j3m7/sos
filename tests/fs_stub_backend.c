@@ -8,8 +8,11 @@
 // place of FatFs's internals:
 //   - The key for the open-file table: the stand-in FIL's `slot`, the test's file, which is the
 //     same for every handle of one file (FatFs's is where the file's entry is).
-//   - A close with a time: the stand-ins date nothing at a close, so the time is set after it
-//     with f_utime() on the path the handle keeps (FatFs pins it for the close itself).
+//   - A close with a time: where the test links src/files/fattime.c (test_tar), its f_close()
+//     dates the file by fattime_pinned() as FatFs's get_fattime() does, and the date is pinned
+//     for the close as fs_fat.c pins it, with no second lookup of the name (#681). Elsewhere the
+//     stand-ins date nothing at a close, so the time is set after it with f_utime() on the path
+//     the handle keeps.
 //   - A directory place: the stand-in DIR's `next`, from which every stand-in's f_readdir()
 //     reads on; the start is f_readdir(dp, NULL), FatFs's f_rewinddir().
 //   - f_lseek(), f_truncate() and f_utime() are not in every test: a test that reaches them
@@ -25,6 +28,7 @@
 
 #include "ff.h"
 
+#include "files/fattime.h"
 #include "files/fresult.h"
 #include "files/sdcard.h"
 #include "fs/fs_fat_denied.h"
@@ -33,6 +37,7 @@
 #pragma weak f_lseek
 #pragma weak f_truncate
 #pragma weak f_utime
+#pragma weak fattime_pin                // src/files/fattime.c, where the test links it
 
 #define NAME_MAX_UNITS 255              // FatFs's FF_MAX_LFN
 #define STUB_PATH_MAX 512
@@ -269,12 +274,21 @@ static fs_err_t stub_sync(fs_file_store_t *s) {
     return map(f_sync(&sfile(s)->fil));
 }
 
-// With a time a FAT date can hold: closed, then dated by f_utime() (fs_fat.c pins the date for
-// the close instead, which a stand-in can't see). Another time closes plainly, as there.
+// With a time a FAT date can hold: as fs_fat.c, a write of nothing and the date pinned for the
+// close, where the test has fattime.c; else closed, then dated by f_utime(). Another time closes
+// plainly, as there.
 static fs_err_t stub_close(fs_file_store_t *s, const int64_t *mtime) {
     stub_file_t *sf = sfile(s);
     FILINFO fi;
     bool dated = mtime && timeconv_to_fat(*mtime, &fi.fdate, &fi.ftime);
+    if (dated && fattime_pin) {
+        UINT bw;
+        f_write(&sf->fil, "", 0, &bw);
+        fattime_pin((uint32_t)fi.fdate << 16 | fi.ftime);
+        FRESULT fr = f_close(&sf->fil);
+        fattime_pin(0);
+        return map(fr);
+    }
     FRESULT fr = f_close(&sf->fil);
     if (fr != FR_OK || !dated)
         return map(fr);

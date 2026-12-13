@@ -85,6 +85,7 @@ static inline FRESULT f_getfree(const char *path, DWORD *nclst, FATFS **fatfs) {
 // name them; a test that reaches them defines them.
 FRESULT f_chmod(const char *path, BYTE attr, BYTE mask);
 FRESULT f_getcwd(char *buff, UINT len);
-// The firmware builds FatFs with FF_USE_CHMOD 1 (lib/fatfs/source/ffconf.h); tar.c checks it.
+// The firmware builds FatFs with FF_USE_CHMOD 1 (lib/fatfs/source/ffconf.h); src/fs/fs_fat.c
+// checks it.
 #define FF_USE_CHMOD 1
 FRESULT f_utime(const char *path, const FILINFO *fno);
