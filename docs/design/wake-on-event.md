@@ -149,8 +149,13 @@ pass rate:
 **Polled hardware, no interrupt:** card detect (every pass), the BOOTSEL button in
 `rootsecret burn`, the glitch detector (1 s), the Wi-Fi link status, USB DTR.
 
-**One trap.** `ssh_server_poll()` sets `work_pending` every 500 ms for every open session, even an
-idle one (`pico-sshd/server.c:371-380`). It must never wake the loop.
+**One trap, fixed at the source (#1225).** `ssh_server_poll()` sets `work_pending` every 500 ms
+for every open session, even an idle one (`pico-sshd/server.c:371-380`). It's left from upstream
+pico-sshd, which did all of a session's work in that callback; 811cfde3 moved the work to the
+loop and kept the poll as a retry. Events cover every case but one: `tcp_write()` failing for
+want of lwIP heap while nothing of the session is unacknowledged, when no sent callback will
+come. #1225 makes the poll mark only a session whose send is blocked, so an idle session wakes
+nothing and a blocked send keeps its retry.
 
 Nothing found needs a call at least every 5 ms to be correct. A longer sleep changes three things
 (§7, phase 3):
@@ -239,7 +244,7 @@ Each source sets its class bits, and nothing else, in the callback it already ha
 | Source | Callback or place | Context | Class |
 |---|---|---|---|
 | Console input (USB and UART) | a new `stdio_set_chars_available_callback()` handler | USB stdio worker interrupt; UART RX interrupt | `WAKE_CONSOLE` |
-| SSH: connection accepted, data in, output room freed, connection lost | `ssh_server_accept`, `ssh_server_recv`, `ssh_server_sent`, `ssh_server_err` (never `ssh_server_poll`, §2.1) | lwIP (CYW43 background interrupt) | `WAKE_SSH(slot)` |
+| SSH: connection accepted, data in, output room freed, connection lost | `ssh_server_accept`, `ssh_server_recv`, `ssh_server_sent`, `ssh_server_err`, and `ssh_server_poll` only for a blocked send (#1225, §2.1) | lwIP (CYW43 background interrupt) | `WAKE_SSH(slot)` |
 | TLS: connected, data in, connection lost | `tcp_connected_cb`, `tcp_recv_cb`, `tcp_err_cb` | lwIP | `WAKE_NET` |
 | NTS answer, DNS answer, `ping` reply, Wi-Fi scan result | `q_udp_recv`, the resolver's callbacks, `ping`'s `recv_cb`, `scan_result` | lwIP, CYW43 driver | `WAKE_NET` |
 | Wi-Fi link lost or back | `wifi_poll()`, when the polled link status changes | the loop | `WAKE_NET` |
@@ -402,9 +407,10 @@ in.
   of §6, against today's sleep. Done when `sha256sum` over SSH and the piped background hash spend
   little time asleep.
 - **1. The sleep and its wake sources** (§3.2, §3.3), with the cap still 5 ms and the counters in
-  the test build. Board: the probes of §6. Done when the spurious-wake cost and the pass rate
-  under traffic are known and acceptable, the Lua rate is no longer capped near 190 a second, an
-  idle board makes as many passes as today, and `cp`'s sleep is explained.
+  the test build. #1225 lands first, so `ssh_server_poll` can be a wake source. Board: the probes
+  of §6. Done when the spurious-wake cost and the pass rate under traffic are known and
+  acceptable, the Lua rate is no longer capped near 190 a second, an idle board makes as many
+  passes as today, and `cp`'s sleep is explained.
 - **2. Waits for jobs** (§3.4): the four calls and the rename of `shell_hurry()`'s callers, then
   the conversions: `tail -f`, `watch`, the commands that wait for room, the network jobs.
   Board: the background probe with the +49% gone, a `tail -f | grep`, a script, a cron task, and
