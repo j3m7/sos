@@ -179,7 +179,8 @@ function is a parameter, so the host tests use a plain ASCII fold and the board 
 
 The expander is pure C over a directory reader, `glob_fs_t` (open, next, close and the fold;
 a read error refuses the line, §4.5). `src/files/glob_fs.c` is the card's: it mounts, resolves paths against `sh->cwd`, reads
-with `f_readdir()` (long names) and folds with `ff_wtoupper()`. The host tests give a fake
+through the file layer's `fs_readdir()` as the shell (`files_cred()`; over FatFs, `f_readdir()`'s
+long names) and folds with `ff_wtoupper()`. The host tests give a fake
 (`tests/stub_glob_fs.c`), so the expander runs through the real line runner there, and
 `tests/test_glob_fatfs.c` runs the two together on an exFAT RAM image. In `shell_core.c`,
 `line_expand()` runs after `words_split()` and before `fileform_rewrite()`, at the three places
@@ -190,7 +191,7 @@ a line runs:
    that may expand has `WORD_GLOB`, it returns at once, reading and allocating nothing. This is the common case, and nothing else about the line changes.
 2. Otherwise it mounts the card and, for each pattern word, walks its components. A component
    without wildcards is joined on. A component with wildcards opens the directory built so far
-   (`path_resolve()` against `sh->cwd`), reads it with `f_readdir()`, and keeps the names
+   (`path_resolve()` against `sh->cwd`), reads it with `fs_readdir()`, and keeps the names
    `glob_match()` accepts. Each result is written as in §3.3 into one growing heap block.
 3. It sorts each pattern's matches, then builds a new word array: the words before, the
    matches, the words after, with the operators kept in place.
@@ -258,8 +259,8 @@ counts. The bound is the reader's (`glob_fs.c`): a line whose reading passes 2 s
 inside the 8 s watchdog, with `too slow reading <dir> for the patterns`. `GLOB_SCAN_MAX` keeps
 the ordinary case predictable and is what the board timing checks.
 
-A directory that can't be read (an `f_opendir()` error other than "no such path", or an
-`f_readdir()` error part way) refuses the line, `can't read <dir>: <why>`: a partial list, or a
+A directory that can't be read (an `fs_opendir()` error other than "no such path", or an
+`fs_readdir()` error part way) refuses the line, `can't read <dir>: <why>`: a partial list, or a
 pattern passed on as if it had matched nothing, could make a command act on the wrong files.
 
 ### 4.6 What a command sees

@@ -7615,6 +7615,7 @@ TEST(a_script_changed_while_running_stops) {
     type("sh x.sh\r");
     idle(10);
     CHECK_EQ(ff_reads, 4 + 4);                  // check: 3 lines and the end; run: the same
+    CHECK(ff_read_sh == &sh);                   // read as the shell it runs in (files_cred())
     shell_end(&sh);
 }
 

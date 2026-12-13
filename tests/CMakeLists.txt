@@ -1820,17 +1820,30 @@ target_include_directories(test_tail_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_libraries(test_tail_fatfs PRIVATE fatfs_host)
 add_test(NAME tail_fatfs COMMAND test_tail_fatfs)
-# src/shell/globexp.c over src/files/glob_fs.c on real FatFs (#970): long names, case folded
-# with ff_wtoupper(), directories only, the working directory, the "?" name skipped.
+# src/shell/globexp.c over src/files/glob_fs.c on real FatFs (#970), through the file layer's
+# FatFs backend: long names, case folded with ff_wtoupper(), directories only, the working
+# directory, the "?" name skipped, the shell's cred.
 add_executable(test_glob_fatfs test_glob_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/glob_fs.c
     ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/words.c
-    ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
+    ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${FS_FAT_SRC})
 target_include_directories(test_glob_fatfs BEFORE PRIVATE ${FATFS_DIR}
     ${SDCARD_DIR}/include)
 target_include_directories(test_glob_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_libraries(test_glob_fatfs PRIVATE fatfs_host)
 add_test(NAME glob_fatfs COMMAND test_glob_fatfs)
+# src/files/script_fs.c, `sh <file>`'s card reader, on real FatFs through the file layer's FatFs
+# backend: reads from an offset, the identity script.c compares (decision 23), the results its
+# failures are worded from, the shell's cred.
+add_executable(test_script_fs test_script_fs.c fsck_disk.c ${SOS_ROOT}/src/files/script_fs.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_FAT_SRC})
+target_include_directories(test_script_fs BEFORE PRIVATE ${FATFS_DIR}
+    ${SDCARD_DIR}/include)
+target_include_directories(test_script_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_libraries(test_script_fs PRIVATE fatfs_host)
+add_test(NAME script_fs COMMAND test_script_fs)
 # src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
 # over real FatFs (which takes the rename and loses the tree), on exFAT.
 add_executable(test_samepath_fatfs test_samepath_fatfs.c fsck_disk.c
