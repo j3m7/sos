@@ -2268,6 +2268,10 @@ if (TARGET wolfssh_host)
     add_executable(test_sshd_write_wait test_sshd_write_wait.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_write_wait PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_write_wait COMMAND test_sshd_write_wait)
+    # The poll flags a session only while a send is stalled (#1225): idle sessions get no work.
+    add_executable(test_sshd_poll test_sshd_poll.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sshd_poll PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sshd_poll COMMAND test_sshd_poll)
     # pico-sshd's auth log lines from its two wolfSSH callbacks (#522): server.c included.
     add_executable(test_sshd_authlog test_sshd_authlog.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c
@@ -2279,7 +2283,7 @@ if (TARGET wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
              test_sftp_readdir_wolfssh
-             test_sshd_rings test_sshd_drain test_sshd_write_wait)
+             test_sshd_rings test_sshd_drain test_sshd_write_wait test_sshd_poll)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
         list(APPEND sshd_harness_targets ${t})
@@ -2444,7 +2448,7 @@ foreach(t test_du_fatfs test_gzip test_logreaders_cmds test_samepath_fatfs test_
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
           replay_ssh fuzz_ssh
           sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sshd_drain
-          test_sshd_lifecycle test_sshd_rings)
+          test_sshd_lifecycle test_sshd_rings test_sshd_poll)
     if (TARGET ${t})
         target_sources(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub_rm_cwd.c)
     endif()
