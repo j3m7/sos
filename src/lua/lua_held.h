@@ -118,6 +118,10 @@ FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint3
 // (fs_dir_id(), over FatFs its first cluster): with
 // *id not 0 (what an earlier page gave), a directory that isn't that one any more (removed and
 // made again, renamed over) gives LUA_HELD_FILE_CHANGED and nothing; *id is set to this one's.
+//
+// A place is 32 bits (lua_req.offset), fs_dir_tell() 64: enough for FatFs (exFAT's directories
+// are at most 256 MB) and for ext4 directories under 4 GB. It is kept in the iterator's C state on
+// core 1 (lua_dir.c), never handed to the script.
 FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
                       uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
                       uint32_t *used, int64_t *count);

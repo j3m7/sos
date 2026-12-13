@@ -224,10 +224,13 @@ static uint32_t entry_place(const lua_held_t *h) {
 // entries before it. The set found there may be gone (freed, or overlapped by a newer set that
 // starts earlier: FatFs's dir_read() then skips its secondary entries to the next set), which
 // leaves the next entry after the place first. A place at or past the directory's end (one
-// removed and made again with the same identity, shorter) reads as the end. A place comes from
-// an earlier page, a multiple of an entry's 32 bytes; one that isn't is taken down to one.
+// removed and made again with the same identity, shorter) reads as the end. A place is the
+// backend's own (fs_dir_tell() after an entry), passed back unchanged: over ext4 it is no
+// multiple of FatFs's 32-byte entries. One the backend refuses (FS_INVAL: not a place it gave,
+// which only a damaged iterator on core 1 could send) ends the listing, as a place past the end
+// does, rather than reading as "invalid name".
 static fs_err_t seek_place(lua_held_t *h, uint32_t resume) {
-    return fs_dir_seek(&h->d, resume & ~(uint32_t)31);
+    return fs_dir_seek(&h->d, resume);
 }
 
 // lua_held_list(); `retried`: this is the one retry by place after a kept directory failed, so
@@ -283,6 +286,12 @@ static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint
         h->pos = *resume;
         if (*resume) {
             err = seek_place(h, *resume);
+            if (err == FS_INVAL) {              // not a place: the end (above)
+                close_open(h);
+                h->ended = true;
+                *id = h->id;
+                return FR_OK;
+            }
             if (err != FS_OK) {
                 lua_held_release(h);
                 return fs_to_fresult(err);

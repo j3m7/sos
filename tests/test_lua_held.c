@@ -1018,8 +1018,8 @@ TEST(the_seek_at_the_end_of_a_directory) {
 }
 
 // A listing's place at the very end (all given, then asked again after a reopen) and one past the
-// directory's size (taken down to it): both end with nothing, the second by the seek past the
-// directory's space, which the FatFs backend reads as the end.
+// directory's size: both end with nothing, the second by the seek past the directory's space,
+// which the FatFs backend reads as the end.
 TEST(a_place_at_or_past_the_end) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && mount(disk));
@@ -1038,12 +1038,50 @@ TEST(a_place_at_or_past_the_end) {
     CHECK_EQ(page_names("/d", &resume, &id, names, 300, &fr), 0);   // at the end, reopened
     CHECK_EQ(fr, FR_OK);
     CHECK(resume < raw_dir("/d").obj.objsize);          // inside the directory's space
-    uint32_t past = (uint32_t)raw_dir("/d").obj.objsize + 1;   // taken down to the size: past
+    uint32_t past = (uint32_t)raw_dir("/d").obj.objsize;      // the first place past it
     lua_held_release(&h);
     uint32_t r = past, i2 = id;
     CHECK_EQ(page_names("/d", &r, &i2, names, 300, &fr), 0);
     CHECK_EQ(fr, FR_OK);
     CHECK(h.kind == LUA_HELD_DIR && h.ended && !h.open);   // the end, by the seek
+    lua_held_release(&h);
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
+// A place the backend never gives (not a multiple of FatFs's 32-byte entries: only a damaged
+// iterator on core 1 could send one) ends the listing cleanly, as a place past the end does:
+// FR_OK and nothing, not "invalid name", and nothing left open. A listing from a real place
+// afterwards goes on as before.
+TEST(a_place_that_is_no_place_ends_the_listing) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(disk && mount(disk));
+    make_entries("/d", 400, 0);
+    memset(&h, 0, sizeof(h));
+    static char names[300][80];
+    uint32_t resume = 0, id = 0;
+    FRESULT fr;
+    int n = page_names("/d", &resume, &id, names, 300, &fr);
+    CHECK(n > 0 && n < 400);
+    CHECK_EQ(resume % 32, 0u);
+    lua_held_release(&h);
+    char want[FF_LFN_BUF + 1];
+    readup_first("/d", resume, want, sizeof(want));
+    const uint32_t bad[] = { resume + 1, resume - 31, (uint32_t)raw_dir("/d").obj.objsize + 1 };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        uint32_t r = bad[i], i2 = id;
+        CHECK_EQ(page_names("/d", &r, &i2, names, 300, &fr), 0);
+        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(r, bad[i]);                            // the place stays as it was
+        CHECK_EQ(i2, id);
+        CHECK(h.kind == LUA_HELD_DIR && h.ended && !h.open);
+        CHECK_EQ(stub_holders, 0);                      // nothing held
+        lua_held_release(&h);
+    }
+    uint32_t r = resume, i2 = id;
+    CHECK(page_names("/d", &r, &i2, names, 300, &fr) > 0);
+    CHECK_EQ(fr, FR_OK);
+    CHECK(!strcmp(names[0], want));
     lua_held_release(&h);
     fsck_disk_unmount();
     fsck_disk_free(disk);
@@ -1182,6 +1220,7 @@ TEST_MAIN(
     RUN(a_reopen_reads_from_the_place_not_the_start);
     RUN(the_seek_at_the_end_of_a_directory);
     RUN(a_place_at_or_past_the_end);
+    RUN(a_place_that_is_no_place_ends_the_listing);
     RUN(a_remade_directory_with_the_same_first_cluster);
     RUN(a_place_inside_a_newer_longer_set);
 )
