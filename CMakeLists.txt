@@ -938,13 +938,16 @@ endif()
 # Test commands (issue #188): -DSOS_TEST_COMMANDS=ON adds `mem hold` and `mem release` on the
 # console, which take heap memory and keep it so the out-of-memory paths can be made to happen
 # on a board, `sd fault` (#213), which fails a card write or resets the board before one, and
-# `health trng-dump` (#936), raw TRNG samples for measuring their entropy on the host, and
-# `mem limit` (docs/design/psram.md §7), memory limits changed in RAM for an experiment.
+# `health trng-dump` (#936), raw TRNG samples for measuring their entropy on the host,
+# `mem limit` (docs/design/psram.md §7), memory limits changed in RAM for an experiment, and
+# `load polls`, the main loop's time per section (core/polltime.h).
 # Off by default; not for a board in use.
 option(SOS_TEST_COMMANDS "Add console commands for testing (mem hold, mem release, mem limit, sd fault)" OFF)
 if (SOS_TEST_COMMANDS)
-    target_sources(sos PRIVATE src/core/memhold.c src/core/memlimit.c src/core/trng_dump.c)
+    target_sources(sos PRIVATE src/core/memhold.c src/core/memlimit.c src/core/trng_dump.c
+        src/core/polltime.c)
     set_source_files_properties(src/core/memhold.c src/core/memlimit.c src/core/trng_dump.c
+        src/core/polltime.c
         PROPERTIES
         COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     if (SOS_HAVE_FILES)         # `sd fault`

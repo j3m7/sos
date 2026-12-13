@@ -784,6 +784,33 @@ With the heap held down, other parts of the system fail too (a new SSH session, 
 connection, the log writer's card retry), so run these from the console and release before
 handing the board on. Don't leave such an image on a board in use.
 
+## Test commands: the main loop's time per section
+
+`load polls` (test builds) splits the main loop's pass time by section (`core/polltime.h`). It
+shows which poll an idle board spends its time in, and which one made the longest pass, which
+`load` reports only as a maximum. Each section runs from its mark in `main.c` (`LOOP_SECTION`,
+the removal trace's names, plus `POLL_MARK` for stretches the trace doesn't name) to the next
+mark, or to the pass's end. The counts start at boot; `load polls reset` starts them again, so
+one scenario can be measured without a reboot. Both run on the serial console only.
+
+Reading the table disturbs it: printing it is a long pass of its own (about 150 ms on the USB
+console), counted in `console` from then on, so after a first read the `longest` column mostly
+shows that print. Measure one scenario per reset: `load polls reset`, run the scenario, then read
+`load polls` once.
+
+| Column | What it is |
+|---|---|
+| first line | seconds counted, passes, the passes' average and longest work time, and how long ago the longest pass ended |
+| `between passes` | the time from one pass's end to the next one's start: the 5 ms sleep, or almost nothing after a hurried pass |
+| `runs` | passes the section ran in |
+| `avg us`, `max us` | its time per run, average and longest |
+| `slow` | its runs of 1 ms or more |
+| `share` | its part of all passes' work time |
+| `longest` | its part of the longest pass: the row that is large there is the poll that made it |
+
+The timing itself costs one `time_us_64()` read per section, a few microseconds per pass, and
+1.1 KB of RAM. Interrupt time is counted in whichever section it lands in, as `load` counts it.
+
 ## Test commands: PSRAM measurements (Plus 2 W)
 
 A Plus 2 W test image built with `-DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON` on a `plus2w`
