@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The log files' FatFs side (core/logfile.h's hooks that touch the card): append, rotate, the
-// time of the last rotation, and whether the last failure was only for a while. Plain FatFs, so
-// tests/test_logfile_fat.c runs it with the writer over real FatFs (FF_FS_LOCK as on the board).
+// The log files' card side (core/logfile.h's hooks that touch the card): append, rotate, the
+// time of the last rotation, and whether the last failure was only for a while. Through the file
+// layer (src/fs) as FS_SYSTEM, so tests/test_logfile_fat.c runs it with the writer over the
+// layer's FatFs backend on real FatFs (FF_FS_LOCK as on the board), wrapped as in the firmware.
 
 #ifndef SOS_LOGFILE_FAT_H
 #define SOS_LOGFILE_FAT_H
