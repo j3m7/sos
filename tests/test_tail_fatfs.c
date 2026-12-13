@@ -298,6 +298,24 @@ static void refusals(BYTE fmt) {
     CHECK(strstr(out, "usage:") != NULL);
     run("tail 5");                                  // a count without a file
     CHECK(strstr(out, "usage:") != NULL && !job);
+    run("tail /");                                  // f_stat()'s answer for the root, kept
+    CHECK_OUT("tail: /: invalid name\n");
+    CHECK(failed_calls == 1 && !job);
+    card_end();
+}
+
+// Decision 25 (docs/design/ext4.md §12): a path with ':' or a control character is "invalid
+// name", where FatFs read a drive in the ':' (FR_INVALID_DRIVE, its own words) and cut the path at
+// the control character (`tail a.txt<^A>` showed a.txt): refused now, as a missing file is.
+static void odd_names(BYTE fmt) {
+    card(fmt);
+    write_file("/a.txt", "one\n");
+    run("tail a:b");
+    CHECK_OUT("tail: a:b: invalid name\n");
+    CHECK(failed_calls == 1 && !job);
+    run("tail -f a.txt\x01");
+    CHECK_OUT("tail: a.txt\x01: invalid name\n");
+    CHECK(failed_calls == 1 && !job);
     card_end();
 }
 
@@ -402,4 +420,5 @@ TEST_MAIN(
     each_format(follows);
     each_format(follows_a_burst);
     each_format(ends_when_gone);
+    each_format(odd_names);
 )

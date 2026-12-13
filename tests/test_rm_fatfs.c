@@ -118,15 +118,19 @@ void shell_job_failed(shell_t *s) {
 static int asks;
 static void (*hook)(int ask);
 static int no_room_every;       // every n-th ask says no room (0: never)
+static bool no_room_now;        // set by the hook: this ask says no room, ending the step
 
 int shell_write_space(shell_t *sh) {
     (void)sh;
     asks++;
     blocked = false;
+    no_room_now = false;
     if (hook)
         hook(asks);
     blocked = no_room_every && asks % no_room_every == 0;
-    return blocked ? 0 : 4096;
+    // no_room_now ends the step but isn't a full terminal: the next step's stop message is
+    // written without asking, as at any stop.
+    return blocked || no_room_now ? 0 : 4096;
 }
 
 static char logged[LOG_LINE_MAX];   // cut there, as log.c does
@@ -299,11 +303,11 @@ static void wide(const char *path, int n) {
 static void count(const char *path, int *files, int *dirs) {
     static walk_t w;                        // static: zeroed, and off the C stack
     *files = *dirs = 0;
-    CHECK(walk_start(&w, path));
+    CHECK(walk_start(&w, &FS_USER, path));
     for (int guard = 0; guard < 1000000; guard++) {
-        FILINFO fi;
+        fs_stat_t st;
         int err;
-        walk_event_t e = walk_next(&w, &fi, &err);
+        walk_event_t e = walk_next(&w, &st, &err);
         CHECK(e != WALK_ERROR);
         if (e == WALK_FILE)
             (*files)++;
@@ -442,6 +446,53 @@ static void refusals(BYTE fmt) {
     run("rm -r");                           // only options: still the usage (#987)
     CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
     card_end();
+}
+
+// The file layer (#1196): rm deletes as its shell (files_cred()). The console may change /sys,
+// and the layer's own write check lets it: as FS_USER it would refuse each entry.
+static void as_the_shell(BYTE fmt) {
+    card(fmt);
+    dir("/sys");
+    dir("/sys/d");
+    put("/sys/d/f");
+    put("/sys/g");
+    sh.io = &io_console;
+    run("rm /sys/g");
+    CHECK_OUT("");
+    CHECK(!exists("/sys/g"));
+    run("rm -r /sys/d");
+    CHECK_OUT("rm: /sys/d: 1 directory, 1 file deleted\n");
+    CHECK(!exists("/sys/d"));
+    CHECK_EQ(failed_calls, 0);
+    card_end();
+}
+
+TEST(rm_deletes_as_its_shell) {
+    as_the_shell(FM_EXFAT);
+}
+
+// Decision 25 (docs/design/ext4.md §12): a path with ':' or a control character is "invalid
+// name". FatFs read the ':' as a drive (FR_INVALID_DRIVE, refused in its own words), and cut the
+// path at the control character, so `rm f<^A>` deleted /f: now refused, and /f stays.
+static void odd_names(BYTE fmt) {
+    card(fmt);
+    put("/f");
+    dir("/d");
+    run("rm a:b");
+    CHECK_OUT("rm: a:b: invalid name\n");
+    CHECK_EQ(failed_calls, 1);
+    run("rm -r d/x:y");
+    CHECK_OUT("rm: d/x:y: invalid name\n");
+    CHECK_EQ(failed_calls, 1);
+    run("rm f\x01");
+    CHECK_OUT("rm: f\x01: invalid name\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/f") && exists("/d"));
+    card_end();
+}
+
+TEST(a_colon_or_a_control_character_is_an_invalid_name) {
+    odd_names(FM_EXFAT);
 }
 
 TEST(rm_r_refusals_delete_nothing) {
@@ -677,9 +728,16 @@ static void table_free(void) {
 
 // --- more tests ------------------------------------------------------------------------------
 
+// The card changed as the firmware sees it: between two steps (the main loop's card poll, a
+// command's mount), and only by a mount, which FatFs makes afresh (its lock table emptied, every
+// open DIR invalid). The ask says no room, so the step ends there.
 static void change_card(int ask) {
-    if (ask == 20)
-        gen = 2;                            // unmounted and mounted again
+    if (ask != 20)
+        return;
+    fsck_disk_unmount();
+    CHECK(fsck_disk_mount(disk));
+    gen = 2;                                // unmounted and mounted again
+    no_room_now = true;
 }
 
 static void card_changed(BYTE fmt) {
@@ -1566,6 +1624,8 @@ TEST_MAIN(
     RUN(rm_r_deletes_a_tree);
     RUN(rm_r_a_directory_bigger_than_a_step);
     RUN(rm_r_refusals_delete_nothing);
+    RUN(rm_deletes_as_its_shell);
+    RUN(a_colon_or_a_control_character_is_an_invalid_name);
     RUN(plain_rm_says_why);
     RUN(rm_r_keeps_what_cannot_go_and_its_parents);
     RUN(rm_r_a_path_too_long_is_kept);

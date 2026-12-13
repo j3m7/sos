@@ -12,7 +12,10 @@
 // FatFs (FF_FS_LOCK) refuses that while any FIL has the file open (#493), so following a log
 // file must not keep it. A file that shrinks was truncated or rotated: `tail: <file>: truncated`
 // and it starts again from the beginning. A file that's gone, or a card that changed, ends it. A
-// file another writer holds open (FR_LOCKED: a Lua script's held file) is tried at the next poll.
+// file another writer holds open (FS_BUSY, FatFs's FR_LOCKED: a Lua script's held file) is tried
+// at the next poll. A poll's read never spans steps, so a rotation of a log file in /sys/log
+// (logreaders.c, the file layer's rule) never revokes it: the poll after it says the file is gone
+// or truncated, as for any other file.
 
 #ifndef SOS_TAIL_H
 #define SOS_TAIL_H

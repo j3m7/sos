@@ -15,9 +15,11 @@
 // /var/conf). Protection is by path prefix, so a tree whose top may be changed holds nothing
 // protected; each entry is checked again anyway on its way out.
 //
-// An entry that can't go (open by another command: FR_LOCKED; read-only) is reported with its
-// path and the reason, the rest is still deleted, the directories above it stay (not empty),
-// and the command fails with the count left. One log line per `rm -r`, not one per file.
+// An entry that can't go (open by another command: FS_BUSY, FatFs's FR_LOCKED; read-only) is
+// reported with its path and the reason, the rest is still deleted, the directories above it
+// stay (not empty), and the command fails with the count left. One log line per `rm -r`, not
+// one per file. Every lookup, open and delete goes through the file layer as the shell
+// (files_cred()), the results worded as FatFs's were (fs/fs_fresult.h).
 //
 // FatFs doesn't lock an open directory against removal (walk.h), so `rm -r` also refuses a tree
 // holding another shell's working directory, and one overlapping another `rm -r`'s. Other
@@ -31,8 +33,6 @@
 
 #include "pico/stdlib.h"
 
-#include "ff.h"
-
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "files/files.h"
@@ -40,6 +40,8 @@
 #include "files/samepath.h"
 #include "files/sdcard.h"
 #include "files/walk.h"
+#include "fs/fs.h"
+#include "fs/fs_fresult.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_host.h"
 #endif
@@ -141,16 +143,17 @@ static void left(shell_t *sh, rmr_job_t *j, const char *path, const char *name, 
     keep_parent(j);
 }
 
-// Delete the walk's current entry (a file, or a directory just left).
+// Delete the walk's current entry (a file, or a directory just left), as the shell
+// (files_cred()). The result is worded as FatFs's (fs/fs_fresult.h), so the words stay.
 static void delete_entry(shell_t *sh, rmr_job_t *j, bool dir) {
     const char *path = walk_path(&j->walk);
     if (!files_write_allowed(sh, path)) {
         left(sh, j, path, NULL, "not allowed to change this path");
         return;
     }
-    FRESULT fr = f_unlink(path);
-    if (fr != FR_OK) {
-        left(sh, j, path, NULL, files_error_at(fr, FILES_DELETE, path));
+    fs_err_t err = fs_remove(files_cred(sh), path);
+    if (err != FS_OK) {
+        left(sh, j, path, NULL, files_error_at(fs_name_to_fresult(err), FILES_DELETE, path));
         return;
     }
     walk_removed(&j->walk);
@@ -169,9 +172,9 @@ static bool tree_step(shell_t *sh, rmr_job_t *j) {
     for (int n = 0; n < STEP_MAX && time_us_64() - t0 < STEP_US; n++) {
         if (shell_write_space(sh) < LINE_MAX)
             return true;                    // wait for the client to read
-        FILINFO fi;
+        fs_stat_t st;
         int err;
-        walk_event_t e = walk_next(&j->walk, &fi, &err);
+        walk_event_t e = walk_next(&j->walk, &st, &err);
         switch (e) {
         case WALK_FILE:
             delete_entry(sh, j, false);
@@ -190,8 +193,9 @@ static bool tree_step(shell_t *sh, rmr_job_t *j) {
             break;
         }
         case WALK_ERROR:
-            left(sh, j, walk_path(&j->walk), err == WALK_TOO_LONG ? fi.fname : NULL,
-                 err == WALK_TOO_LONG ? "path too long" : files_error(err));
+            left(sh, j, walk_path(&j->walk), err == WALK_TOO_LONG ? st.name : NULL,
+                 err == WALK_TOO_LONG ? "path too long"
+                                      : files_error(fs_to_fresult((fs_err_t)err)));
             break;
         case WALK_MORE:
             break;
@@ -229,13 +233,15 @@ static const char *refusal(shell_t *sh, const char *path, bool recursive, bool d
     return NULL;
 }
 
-// f_stat(), and whether `path` is a directory. Not inlined: its FILINFO is on the stack only
-// while it runs, not beside rm_path()'s samepath_stat_t.
-static __attribute__((noinline)) FRESULT stat_dir(const char *path, bool *dir) {
-    FILINFO fi;
-    FRESULT fr = f_stat(path, &fi);
-    *dir = fr == FR_OK && (fi.fattrib & AM_DIR);
-    return fr;
+// fs_stat() as `who`, and whether `path` is a directory; the result as FatFs's
+// (fs/fs_fresult.h). Not inlined: its fs_stat_t is on the stack only while it runs, not beside
+// rm_path()'s samepath_stat_t.
+static __attribute__((noinline)) FRESULT stat_dir(const fs_cred_t *who, const char *path,
+                                                  bool *dir) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    *dir = err == FS_OK && st.kind == FS_KIND_DIR;
+    return fs_to_fresult(err);
 }
 
 // One path: deleted now, or (-r, a directory) its tree started in j->tree.
@@ -248,14 +254,14 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
     }
     // One look at the path answers both "is it the working directory or above it" and "what
     // is it" (#1011: in a large directory each lookup scans it). Not found (or too long to
-    // compare), f_stat() says why, as before.
+    // compare), fs_stat() says why, as f_stat() did.
     samepath_stat_t ps = {0};
     samepath_t in_cwd = strcmp(path, "/") ? samepath_move_stat(path, sh->cwd, &ps, NULL)
                                           : SAMEPATH_INSIDE;
     FRESULT fr = FR_OK;
     bool dir = ps.found && ps.st.kind == FS_KIND_DIR;
     if (!ps.found)
-        fr = stat_dir(path, &dir);
+        fr = stat_dir(files_cred(sh), path, &dir);
     const char *who;
     const char *why = refusal(sh, path, rj->recursive, dir, in_cwd, &who);
     if (why) {
@@ -275,7 +281,8 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
             shell_job_failed(sh);
             return;
         }
-        walk_start(&j->walk, path);         // fits: path_resolve() kept it under PATH_LEN
+        walk_start(&j->walk, files_cred(sh), path); // fits: path_resolve() kept it under
+                                                    // PATH_LEN
         strcpy(j->top, path);
         snprintf(j->arg, sizeof(j->arg), "%s", arg);
         j->verbose = rj->verbose;
@@ -284,7 +291,7 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
         return;
     }
     if (fr == FR_OK)
-        fr = f_unlink(path);
+        fr = fs_name_to_fresult(fs_remove(files_cred(sh), path));
     if (fr == FR_OK) {
         if (rj->verbose)
             say(sh, false, "deleted ", path, dir ? "/" : "", NULL);

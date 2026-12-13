@@ -1008,12 +1008,15 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     target_link_libraries(test_lua_hash PRIVATE wolfcrypt_host)
     add_test(NAME lua_hash COMMAND test_lua_hash)
 
-    # src/files/sums.c: sha1sum, sha256sum, sha512sum and -c, over a card in memory (tests/stubs).
+    # src/files/sums.c: sha1sum, sha256sum, sha512sum and -c, over a card in memory (tests/stubs),
+    # which the file layer reaches through tests/fs_stub_backend.c (FS_STUB_SRC).
     add_executable(test_sums test_sums.c ${SOS_ROOT}/src/files/sums.c
         ${SOS_ROOT}/src/files/sums_parse.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/files/sha256hw.c fake_sha256.c
-        ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c)
-    target_include_directories(test_sums PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+        ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${FS_STUB_SRC})
+    target_include_directories(test_sums PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_link_libraries(test_sums PRIVATE wolfcrypt_host)
     add_test(NAME sums COMMAND test_sums)
 
@@ -1713,14 +1716,14 @@ target_include_directories(test_sftp_empty_path PRIVATE ${CMAKE_CURRENT_SOURCE_D
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
 target_link_libraries(test_sftp_empty_path PRIVATE fatfs_host)
 add_test(NAME sftp_empty_path COMMAND test_sftp_empty_path)
-# Readers of the log files as `cat`, SFTP and a script's held file take them
+# Readers of the log files as `cat`, SFTP, a script's held file and `tail -f` take them
 # (src/files/logreaders.c), over real FatFs with its calls wrapped as in the firmware.
 add_executable(test_logreaders_cmds test_logreaders_cmds.c fsck_disk.c
     ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c
     ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
     ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/fclose_wrap.c
-    ${SOS_ROOT}/src/lua/lua_held.c
+    ${SOS_ROOT}/src/lua/lua_held.c ${SOS_ROOT}/src/files/tail.c
     ${FS_FAT_SRC})
 target_include_directories(test_logreaders_cmds BEFORE PRIVATE ${FATFS_DIR} ${SDCARD_DIR}/include)
 target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -1779,11 +1782,13 @@ if (TARGET wolfcrypt_host)
     target_link_libraries(test_tz_install PRIVATE fatfs_host zlib_host wolfcrypt_host)
     add_test(NAME tz_install COMMAND test_tz_install)
 endif()
-# src/files/rm.c and walk.c on real FatFs (#675): rm -r deletes a tree while reading it,
+# src/files/rm.c and walk.c on real FatFs, through the file layer's FatFs backend (#675, #1196):
+# rm -r deletes a tree while reading it,
 # deeper than the walk keeps open and wider than a step; refusals delete nothing (a working
 # directory however spelled, another shell's, another rm -r's tree); what can't go stays with
 # its parents (a full lock table too); a card change, a slow client, Ctrl-C and a session
-# ending close everything. exFAT.
+# ending close everything; rm deletes as its shell, and ':' or a control character is an invalid
+# name (decision 25). exFAT.
 add_executable(test_rm_fatfs test_rm_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/rm.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
