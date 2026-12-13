@@ -86,9 +86,10 @@ typedef enum {
     FS_KIND_OTHER,                      // a device file, a pipe, a socket
 } fs_kind_t;
 
-// A file's identity: over ext4 the inode number and generation; over FatFs the first data
-// cluster, 0 for an empty file (decision 23), from fs_file_id() only: FatFs's fs_stat() and
-// fs_readdir() give 0. Compare the size and time too to see a change.
+// A file's or directory's identity: over ext4 the inode number and generation; over FatFs the
+// first data cluster, 0 for an empty file and for the root directory (decision 23), from
+// fs_file_id() and fs_dir_id() only: FatFs's fs_stat() and fs_readdir() give 0. Compare the size
+// and time too to see a change.
 typedef struct {
     uint32_t ino, gen;
 } fs_id_t;
@@ -178,6 +179,7 @@ fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st);
 fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path);
 fs_err_t fs_readdir(fs_dir_t *d, fs_stat_t *st);        // st->name[0] == 0 at the end
 uint64_t fs_dir_size(const fs_dir_t *d);                // the directory's own space
+fs_err_t fs_dir_id(const fs_dir_t *d, fs_id_t *id);     // its identity (fs_id_t)
 uint64_t fs_dir_tell(const fs_dir_t *d);                // a place to come back to
 fs_err_t fs_dir_seek(fs_dir_t *d, uint64_t pos);        // 0: the start
 fs_err_t fs_closedir(fs_dir_t *d);

@@ -1004,9 +1004,10 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     add_test(NAME pwverify COMMAND test_pwverify)
 
     # src/lua/lua_hash.c: sos.hash, sos.hmac and sos.hashfile's core 0 side, against published
-    # test vectors; sos.hashfile's file from a card in memory (tests/stubs).
+    # test vectors; sos.hashfile's file from a card in memory (tests/stubs), reached through the
+    # file layer (tests/fs_stub_backend.c).
     add_executable(test_lua_hash test_lua_hash.c ${SOS_ROOT}/src/lua/lua_hash.c
-        ${SOS_ROOT}/src/core/heaptag.c)
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/path.c ${FS_STUB_SRC})
     target_include_directories(test_lua_hash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src)
     target_link_libraries(test_lua_hash PRIVATE wolfcrypt_host)
@@ -1500,17 +1501,20 @@ add_executable(test_sd_write_retry test_sd_write_retry.c)
 target_include_directories(test_sd_write_retry PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME sd_write_retry COMMAND test_sd_write_retry)
 
-# src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517).
+# src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517),
+# through the file layer's FatFs backend.
 add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_FAT_SRC})
 target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_lua_held PRIVATE fatfs_host)
 add_test(NAME lua_held COMMAND test_lua_held)
 # src/lua/lua_dir.c: sos.dir and sos.list (#990) with a real Lua state capped at 128 KB, over
 # lua_held.c on a FatFs image: thousands of entries in fixed memory where sos.list runs out,
-# a loop that removes what it is given, an early end letting go, failures, nested loops.
+# a loop that removes what it is given, an early end letting go, failures, nested loops; through
+# the file layer's FatFs backend.
 add_executable(test_lua_dir test_lua_dir.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_dir.c
-    ${SOS_ROOT}/src/lua/lua_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
+    ${SOS_ROOT}/src/lua/lua_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+    ${SOS_ROOT}/src/files/path.c ${FS_FAT_SRC})
 target_include_directories(test_lua_dir PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_lua_dir PRIVATE fatfs_host lua_host)
 add_test(NAME lua_dir COMMAND test_lua_dir)

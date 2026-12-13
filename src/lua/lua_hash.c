@@ -15,8 +15,9 @@
 
 #include "core/heaptag.h"
 #if SOS_HAVE_FILES                      // sos.hashfile reads the card
-#include "ff.h"
 #include "files/files.h"
+#include "fs/fs.h"
+#include "fs/fs_fresult.h"
 #endif
 
 typedef struct {
@@ -103,31 +104,38 @@ const char *lua_hash_step(unsigned step, unsigned arg, const uint8_t *data, size
 }
 
 #if SOS_HAVE_FILES
-static FIL *file;                       // sos.hashfile's file, while it's being read (heap)
+static fs_file_t *file;                 // sos.hashfile's file, while it's being read (heap),
+                                        // through the file layer as FS_USER, as a script reads
 static files_hold_t file_hold;
 
 static void close_file(void) {
     if (!file)
         return;
-    f_close(file);
+    fs_close(file);
     heap_release(HEAP_LUA, file);
     file = NULL;
     files_release(file_hold);
 }
 
+// Is `path` a directory? Not inlined: the fs_stat_t (288 bytes) is in this frame only, and only
+// after an open failed.
+static __attribute__((noinline)) bool is_dir(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_USER, path, &st) == FS_OK && st.kind == FS_KIND_DIR;
+}
+
 // Open `path` for LUA_HASH_FILE. NULL, or why not.
 static const char *open_file(const char *path) {
-    // DMA target: a FIL (psram.md §3.2)
+    // DMA target: an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
     file = heap_alloc_in(HEAP_LUA, HEAP_INTERNAL, sizeof(*file));
     if (!file)
         return "not enough memory";
-    FRESULT fr = f_open(file, path, FA_READ);
-    if (fr != FR_OK) {
+    fs_err_t err = fs_open(file, &FS_USER, path, FS_O_READ);
+    if (err != FS_OK) {
         heap_release(HEAP_LUA, file);
         file = NULL;
-        FILINFO fi;
-        if (fr == FR_NO_FILE &&
-            (!strcmp(path, "/") || (f_stat(path, &fi) == FR_OK && (fi.fattrib & AM_DIR))))
+        FRESULT fr = fs_to_fresult(err);
+        if (fr == FR_NO_FILE && (!strcmp(path, "/") || is_dir(path)))
             return "is a directory";            // FatFs says FR_NO_FILE for one
         return files_error(fr);
     }
@@ -143,13 +151,13 @@ const char *lua_hash_file(const char *path, uint8_t *buf, size_t cap, uint64_t b
     const char *err = file ? NULL : open_file(path);
     uint64_t t0 = time_us_64();
     while (!err) {
-        UINT n = 0;
-        FRESULT fr = f_read(file, buf, (UINT)cap, &n);
-        if (fr != FR_OK)
-            err = files_error(fr);
+        size_t n = 0;
+        fs_err_t fe = fs_read(file, buf, cap, &n);
+        if (fe != FS_OK)
+            err = files_error(fs_to_fresult(fe));
         else if (n == 0 && *got == 0)
             close_file();                       // the end (said by a call that hashed nothing)
-        else if (wc_HashUpdate(&ctx->u.hash, ctx->type, buf, n) != 0)
+        else if (wc_HashUpdate(&ctx->u.hash, ctx->type, buf, (word32)n) != 0)
             err = "the hash failed";
         else
             *got += n;

@@ -125,7 +125,8 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   to write). `hi` is the sector's low 32 bits; `lo` the offset (9 bits) with the sector's higher
   bits above it: exact for any card, no folding.
 - **Identities** (decision 23): `fs_file_id()` is the FIL's first cluster, 0 while the file is
-  empty. `fs_stat()` and `fs_readdir()` give 0: a FILINFO has no cluster.
+  empty; `fs_dir_id()` the DIR's, 0 for the root, kept as the directory grows (Lua's listing
+  compares it between pages). `fs_stat()` and `fs_readdir()` give 0: a FILINFO has no cluster.
 - **Stat and listing:** kind file or directory (exFAT has no links), mode 0644 or 0755, owner
   0. A directory's size is 0, as `f_stat()` gives it today; `fs_dir_size()` is
   `walk_dir_size()`'s (the entry's size; 0 for the root, whose size FatFs doesn't keep). The
@@ -139,8 +140,9 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   outside 1980 to 2107, `FS_INVAL`. Directories are never stamped (decision 21).
 - **Directory places:** `fs_dir_tell()` is the DIR's byte offset (past the last entry set read);
   `fs_dir_seek()` goes there by the cluster chain (`ffx_dir_seek()`). A place at or past the last
-  cluster rewinds the DIR, as `lua_held.c` does, and then reads as the end, as a place past the
-  last entry inside the last cluster does.
+  cluster rewinds the DIR, as `lua_held.c` did before it moved onto the layer, and then reads as
+  the end, as a place past the last entry inside the last cluster does. Lua's listing
+  (`lua_held.c`) keeps the place after each entry and comes back to it this way.
 - **Space:** as `sd` counts it: the volume's clusters, and the free ones through
   `freecount_get()` (the watchdog fed). FatFs keeps the count after the first one, so only the
   first call after a mount reads the allocation bitmap.

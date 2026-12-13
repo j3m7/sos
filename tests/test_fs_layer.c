@@ -392,6 +392,43 @@ TEST(file_id) {
     CHECK_EQ(st.id.gen, 0);
 }
 
+// A directory's identity (fs_dir_id()): over FatFs its first cluster, 0 for the root, for
+// Lua's listing to see that the directory between two pages is the same one. Each directory has
+// its own, which stays when it is opened again, grows or is renamed; fs_stat() gives none.
+TEST(dir_id) {
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);
+    fs_dir_t d;
+    fs_id_t root, idd, ide, again;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_OK);
+    CHECK_EQ(fs_dir_id(&d, &root), FS_OK);
+    CHECK_EQ(root.ino, 0);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_dir_id(&d, &idd), FS_OK);
+    CHECK(idd.ino != 0);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/e"), FS_OK);
+    CHECK_EQ(fs_dir_id(&d, &ide), FS_OK);
+    CHECK(ide.ino != 0 && ide.ino != idd.ino);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    put("/d/a", "x");
+    put("/d/b", "y");
+    CHECK_EQ(fs_rename(&FS_USER, "/d", "/f", 0), FS_OK);
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/f"), FS_OK);
+    CHECK_EQ(fs_dir_id(&d, &again), FS_OK);
+    CHECK_EQ(again.ino, idd.ino);
+    CHECK_EQ(again.gen, idd.gen);
+    // Closed: FS_STALE, and no identity.
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    CHECK_EQ(fs_dir_id(&d, &again), FS_STALE);
+    CHECK_EQ(again.ino, 0);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.id.ino, 0);
+}
+
 // A written file gets the clock's time when it closes (or syncs); none before. FAT's dates go in
 // 2-second steps.
 TEST(times) {
@@ -993,6 +1030,8 @@ TEST(stale_after_card_change) {
     CHECK_EQ(fs_dir_seek(&d, 0), FS_STALE);
     CHECK_EQ(fs_dir_size(&d), 0);
     CHECK_EQ(fs_dir_tell(&d), 0);
+    CHECK_EQ(fs_dir_id(&d, &id), FS_STALE);
+    CHECK_EQ(id.ino, 0);
     // Its close is harmless and calls no backend.
     unsigned closes = hook_calls(HOOK_CLOSE);
     CHECK_EQ(fs_close(&f), FS_STALE);
@@ -1275,6 +1314,7 @@ TEST_MAIN(
     RUN(space);
 #endif
     RUN(file_id);
+    RUN(dir_id);
     RUN(times);
     RUN(close_at);
     RUN(stat_kinds);

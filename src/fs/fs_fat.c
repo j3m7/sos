@@ -378,6 +378,13 @@ static uint64_t fat_dir_size(const fs_dir_store_t *s) {
     return dp->obj.fs && dp->obj.fs->fs_type == FS_EXFAT && dp->obj.sclust ? dp->obj.objsize : 0;
 }
 
+// The directory's first cluster, as f_opendir() read it: 0 for the root (decision 23). It stays
+// when the directory grows (a contiguous one turned into a FAT chain keeps its first cluster).
+static fs_err_t fat_dir_id(const fs_dir_store_t *s, fs_id_t *id) {
+    *id = (fs_id_t){ (uint32_t)cfdir(s)->dir.obj.sclust, 0 };
+    return FS_OK;
+}
+
 // The byte offset of the next entry to read: f_readdir() leaves the DIR past the entry set it
 // returned.
 static uint64_t fat_dir_tell(const fs_dir_store_t *s) {
@@ -388,7 +395,7 @@ static uint64_t fat_dir_tell(const fs_dir_store_t *s) {
 // By the directory's cluster chain (ffx_dir_seek(), #1036), not by reading the entries before
 // the place. A place at or past the directory's last cluster (a directory made again shorter
 // than when the place was told) is FR_INT_ERR, after which the DIR is unusable until rewound,
-// as lua_held.c's seek_place() does; it then reads as ended, as a place past the last entry
+// as lua_held.c's seek_place() did before it moved onto the layer; it then reads as ended, as a place past the last entry
 // within the last cluster reads, and as the memory backend has it.
 static fs_err_t fat_dir_seek(fs_dir_store_t *s, uint64_t pos) {
     fat_dir_t *d = fdir(s);
@@ -515,6 +522,7 @@ const fs_backend_t fs_fat_backend = {
     .opendir = fat_opendir,
     .readdir = fat_readdir,
     .dir_size = fat_dir_size,
+    .dir_id = fat_dir_id,
     .dir_tell = fat_dir_tell,
     .dir_seek = fat_dir_seek,
     .closedir = fat_closedir,

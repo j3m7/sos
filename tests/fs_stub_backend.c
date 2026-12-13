@@ -14,7 +14,8 @@
 //     reads on; the start is f_readdir(dp, NULL), FatFs's f_rewinddir().
 //   - f_lseek(), f_truncate() and f_utime() are not in every test: a test that reaches them
 //     through the layer defines them, and one that doesn't gets FS_IO with a message here.
-//   - No identity (fs_file_id() gives 0), no directory size, no space: the stand-ins keep none.
+//   - No identity (fs_file_id() and fs_dir_id() give 0), no directory size, no space: the
+//     stand-ins keep none.
 
 #include "fs_stub_backend.h"
 
@@ -331,6 +332,12 @@ static uint64_t stub_dir_size(const fs_dir_store_t *s) {
     return 0;
 }
 
+static fs_err_t stub_dir_id(const fs_dir_store_t *s, fs_id_t *id) {
+    (void)s;
+    *id = (fs_id_t){ 0, 0 };
+    return FS_OK;
+}
+
 static uint64_t stub_dir_tell(const fs_dir_store_t *s) {
     int next = csdir(s)->next;
     return next < 0 ? 0 : (uint64_t)next;
@@ -441,6 +448,7 @@ const fs_backend_t fs_stub_backend = {
     .opendir = stub_opendir,
     .readdir = stub_readdir,
     .dir_size = stub_dir_size,
+    .dir_id = stub_dir_id,
     .dir_tell = stub_dir_tell,
     .dir_seek = stub_dir_seek,
     .closedir = stub_closedir,
