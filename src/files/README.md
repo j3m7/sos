@@ -340,7 +340,10 @@ includes, no SOS warnings).
   second; zcat: as `shell_write_space()` allows), until `STEP_US`, at least one of them a step.
   The .part is installed (`files_install_part()`) only after `gz_finish()` or `gzw_done()`; an
   error, Ctrl-C or the session ending deletes it. Refused when the heap would keep less than
-  64 KB free. `tests/test_gzip.c` runs all three over a card in memory.
+  64 KB free. The card through the file layer (`src/fs`, #1196), as the shell
+  (`files_cred(sh)`): `fs_file_t` handles in the job, failures worded as before through
+  `fs_to_fresult()`/`fs_name_to_fresult()`; the root is still not looked up. `tests/test_gzip.c`
+  runs all three over a card in memory.
 - **Pipes** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 2; #345): `-c` (gunzip
   and gzip) writes to the command's output instead of a `.part` (`to_out`, zcat's only way) and
   never deletes the input. After a `|`, all three are flagged `SHELL_STDIN`: with no file or
@@ -379,9 +382,12 @@ includes, no SOS warnings).
   (`-f`: the old one moved aside first). The joined path is checked again with
   `path_resolve()`, every create goes through `files_write_allowed()`, and the archive itself
   is never a target. Case clashes: the paths this run created are kept as sorted 64-bit hashes;
-  when a path exists, the name FatFs has stored for it (a stat per component) is looked up
-  there. Dates via `f_utime()` (FatFs built with `FF_USE_CHMOD 1`: `lib/fatfs/source/ffconf.h`).
-  `tests/test_tar.c` runs it over a card in memory whose names compare ignoring case.
+  when a path exists, the name the card has stored for it (a stat per component) is looked up
+  there. The card through the file layer (`src/fs`, #1196), as the shell (`files_cred(sh)`),
+  failures worded as before. Dates: a file's as its `.part` closes (`fs_close_at()`, no second
+  lookup of the name, #681), a directory's as it is made (`fs_set_times()`); over FatFs nothing
+  dates a directory again afterwards (ext4.md decision 21). `tests/test_tar.c` runs it over a
+  card in memory whose names compare ignoring case.
 - **`tar t`/`tar x` from a pipe** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 3;
   #347): the mode word without `f`, or `f -`, after a `|` (`from_pipe`; refused with `tar: no
   archive` when nothing is piped in). The step reads with `shell_read_in()` (0 bytes: come back
@@ -400,16 +406,17 @@ includes, no SOS warnings).
   round-trips its input as a name.
 - **`tar_create.c`:** `tar cf`/`czf` as a shell job (`tar.c` reads the words): each step
   reads a directory entry and writes its header, or reads 4 KB of a file and writes it (through
-  `gzw.c` for `cz`), until `STEP_US`. The walk's stack is in the job: per level a `DIR`, the
-  entries read from it and its path's length, at most 16 levels; at most 4 directories are
-  open at a time, because FatFs counts open subdirectories in its 16-entry lock table (SFTP
-  alone may hold 8): a level closed to make room is opened again on the way back and read
-  past what it gave. Skips the archive and its `.part`, files being written
-  (`files_being_written()`, the test `ls` uses, or `FR_LOCKED` at the open), unreadable files.
-  Output to `<archive>.part`, put in place by `files_install_part()`. FAT dates are UTC on the
-  card (the library's `get_fattime()` calls `localtime_r()` with no zone set), so they go into
-  the headers unconverted. `tests/test_tar.c` makes archives on the card in memory, has GNU tar
-  and bsdtar list and extract them, and extracts them again with `tar xf`.
+  `gzw.c` for `cz`), until `STEP_US`. The walk's stack is in the job: per level an
+  `fs_dir_t`, the entries read from it and its path's length, at most 16 levels; at most 4
+  directories are open at a time, because FatFs counts open subdirectories in its 16-entry lock
+  table (SFTP alone may hold 8): a level closed to make room is opened again on the way back and
+  read past what it gave. Skips the archive and its `.part`, files being written (no date yet,
+  the test `ls` uses, or `FS_BUSY` at the open), unreadable files. The card through the file
+  layer, as the shell (`files_cred(sh)`). Output to `<archive>.part`, put in place by
+  `files_install_part()`. FAT dates are UTC on the card (the library's `get_fattime()` calls
+  `localtime_r()` with no zone set), so they go into the headers unconverted. `tests/test_tar.c`
+  makes archives on the card in memory, has GNU tar and bsdtar list and extract them, and extracts
+  them again with `tar xf`.
 - **`tar c` to the output** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 4; #350):
   the mode word without `f`, or `f -` (`to_out`, `tar_create()` given no archive). Refused when
   the output is the terminal (`shell_output_piped()` false): it needs `> <file>`, `| <command>` or

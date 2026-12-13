@@ -441,6 +441,12 @@ static fs_err_t fat_rename(const char *from, const char *to) {
     return map_at(fr, false, to);
 }
 
+// f_utime() and FILINFO's layout depend on FF_USE_CHMOD: a target that found another ffconf.h
+// than lib/fatfs/source's would see 0 here and a different FILINFO than ff.c (tar.c checked it
+// before it moved onto the layer, #1196).
+_Static_assert(FF_USE_CHMOD == 1,
+               "FatFs must be built with lib/fatfs/source/ffconf.h (FF_USE_CHMOD 1)");
+
 // FAT's dates: 2-second steps from 1980 to 2107; another is FS_INVAL (§4.4).
 static fs_err_t fat_set_times(const char *path, int64_t mtime) {
     if (!path_ok(path))

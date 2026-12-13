@@ -7,17 +7,17 @@
 // Each step does a bounded amount of work for STEP_US: a directory entry read and its header
 // written, or a 4 KB read from a file and its write (through deflate for `cz`). Directories are
 // walked in directory order. The walk's stack is in the job, on the heap, not on the C stack: per
-// level a FatFs DIR, how many entries have been read from it, and the length of its path and of
-// its stored name (prefixes of the current ones), at most LEVELS deep. FatFs counts an open
-// subdirectory against its lock table (FF_FS_LOCK, 16 objects for everyone: the log writer, SFTP
-// with up to 8, other shells), so at most DIRS_OPEN levels are open at a time: going deeper closes
-// the outermost open one, and coming back to a closed level opens it again and reads past the
-// entries already taken. A directory changed meanwhile may then have an entry missed or taken
-// twice; GNU tar has the same race.
+// level a directory handle (fs_dir_t), how many entries have been read from it, and the length of
+// its path and of its stored name (prefixes of the current ones), at most LEVELS deep. FatFs
+// counts an open subdirectory against its lock table (FF_FS_LOCK, 16 objects for everyone: the log
+// writer, SFTP with up to 8, other shells), so at most DIRS_OPEN levels are open at a time: going
+// deeper closes the outermost open one, and coming back to a closed level opens it again and reads
+// past the entries already taken. A directory changed meanwhile may then have an entry missed or
+// taken twice; GNU tar has the same race.
 //
 // Skipped with a note, the archive still made: the archive itself and its .part, a file being
-// written (no date in its directory entry yet, as `ls` shows it, or locked by FatFs because it is
-// open for writing), anything that can't be opened or read, names too long for the reader
+// written (no date in its directory entry yet, as `ls` shows it, or busy because it is open for
+// writing: FatFs's lock), anything that can't be opened or read, names too long for the reader
 // (TAR_NAME_MAX), directories deeper than LEVELS, paths given that don't exist. A file that
 // shrinks while it is read is padded with zeros to the size its header gave. The archive is
 // written to <archive>.part and put in place with files_install_part() at the end, replacing an
@@ -28,9 +28,14 @@
 // line on a terminal without v, and one log line at the end, also when stopped.
 //
 // Dates: FAT dates on the card are UTC (the SD library's get_fattime() runs localtime_r() with
-// no zone set, and SOS keeps zones display-only), so a file's date goes into its header as it is.
+// no zone set, and SOS keeps zones display-only), so a file's date goes into its header as the
+// layer gives it, in UTC seconds.
 //
-// Memory: the job (two FatFs files, the walk, paths, two 4 KB buffers: ~14 KB) and, for `cz`,
+// The card through the file layer (src/fs/fs.h), as the shell (files_cred()). Results reach
+// files_error() and files_error_at() as the FRESULT FatFs gave (fs/fs_fresult.h), so the words
+// stay theirs.
+//
+// Memory: the job (two file handles, the walk, paths, two 4 KB buffers: ~14 KB) and, for `cz`,
 // zlib's ~54 KB (gzw_heap(), at the default settings). Refused when that would leave less than HEAP_KEEP free; and one at a
 // time across the shells (files/bigjob.h).
 
@@ -41,8 +46,6 @@
 #include <strings.h>
 
 #include "pico/stdlib.h"
-
-#include "ff.h"
 
 #include "core/heap.h"
 #include "core/heaptag.h"
@@ -55,8 +58,9 @@
 #include "files/sdcard.h"
 #include "files/tar_parse.h"
 #include "files/tar_write.h"
+#include "fs/fs.h"
+#include "fs/fs_fresult.h"
 #include "shell/progline.h"
-#include "time/timeconv.h"
 
 #define PATH_LEN    256             // FatFs long names are up to 255 characters
 #define ABS_LEN     (PATH_LEN + TAR_NAME_MAX)   // -C's directory, '/', and a stored name
@@ -73,7 +77,7 @@
                                     // archive's end is 10 KB of zeros), waiting for room
 
 typedef struct {
-    DIR dir;
+    fs_dir_t dir;
     bool open;                      // `dir` is open (else it is opened again when needed)
     uint32_t read;                  // entries taken from it so far
     uint32_t skip;                  // opened again: entries still to read past
@@ -95,7 +99,7 @@ typedef struct {
     int depth;                      // levels in the walk
     int open;                       // and how many of them are open
     const char *stop;               // why the job stops (static text), or NULL
-    FIL in, out;
+    fs_file_t in, out;              // the file being read, the archive's .part
     const char *arg;                // the archive as typed (a copy, in `paths`' block)
     char arc[PATH_LEN];
     char part[PATH_LEN + sizeof(PART)];
@@ -160,16 +164,16 @@ static bool put(tarc_t *j, const uint8_t *p, size_t n) {
         j->out_bytes += n;
         return true;
     }
-    UINT bw;
-    FRESULT fr = f_write(&j->out, p, (UINT)n, &bw);
-    if (fr == FR_OK && bw != n) {
+    size_t bw;
+    fs_err_t err = fs_write(&j->out, p, n, &bw);
+    if (err == FS_NOSPC) {                  // a short write: FatFs's FR_OK with fewer bytes
         j->stop = "card full";
         return false;
     }
-    if (fr == FR_OK)
-        fr = files_sync_if_due(&j->out, &j->synced_at);
-    if (fr != FR_OK) {
-        j->stop = files_error(fr);
+    if (err == FS_OK)
+        err = files_sync_if_due_fs(&j->out, &j->synced_at);
+    if (err != FS_OK) {
+        j->stop = files_error(fs_to_fresult(err));
         return false;
     }
     j->out_bytes += n;
@@ -204,25 +208,22 @@ static bool emit_zeros(tarc_t *j, size_t n) {
 
 // --- entries -----------------------------------------------------------------------------------
 
-// A FAT date (UTC on this card) as seconds since 1970; 0 for none.
-static int64_t fat_time(const FILINFO *fi) {
-    if (!fi->fdate)
-        return 0;
-    int64_t days = timeconv_days_from_civil((fi->fdate >> 9) + 1980, (fi->fdate >> 5) & 15,
-                                            fi->fdate & 31);
-    return days * 86400 + (fi->ftime >> 11) * 3600 + ((fi->ftime >> 5) & 63) * 60 +
-           (fi->ftime & 31) * 2;
-}
+// What the walk and the paths given need of an entry, from the layer's fs_stat_t: the date (UTC
+// seconds, 0 for none: a file being written) and the kind.
+typedef struct {
+    int64_t mtime;
+    bool dir;
+} entry_t;
 
-// The header for j->rel. False (j->stop set) on an error.
-static bool header(tarc_t *j, bool dir, uint64_t size, const FILINFO *fi) {
-    size_t len = tarw_header(j->buf, j->rel, dir, size, fat_time(fi));
+// The header for j->rel, dated `mtime`. False (j->stop set) on an error.
+static bool header(tarc_t *j, bool dir, uint64_t size, int64_t mtime) {
+    size_t len = tarw_header(j->buf, j->rel, dir, size, mtime);
     return emit(j, j->buf, len, false);     // len > 0: j->rel was checked
 }
 
 // The directory j->abs: its header (unless it is -C's directory itself: j->rel empty), then into
 // the walk. False if the job must stop.
-static bool add_dir(shell_t *sh, tarc_t *j, const FILINFO *fi) {
+static bool add_dir(shell_t *sh, tarc_t *j, const entry_t *e) {
     if (j->depth == LEVELS) {
         char why[48];
         snprintf(why, sizeof(why), "more than %d directories deep, skipped", LEVELS);
@@ -233,22 +234,22 @@ static bool add_dir(shell_t *sh, tarc_t *j, const FILINFO *fi) {
         level_t *o = j->level;
         while (!o->open)
             o++;
-        f_closedir(&o->dir);
+        fs_closedir(&o->dir);
         o->open = false;
         j->open--;
     }
     level_t *l = &j->level[j->depth];
-    FRESULT fr = f_opendir(&l->dir, j->abs);
-    if (fr != FR_OK) {
-        skip(sh, j, j->rel[0] ? j->rel : j->abs, files_error(fr));
+    fs_err_t err = fs_opendir(&l->dir, files_cred(sh), j->abs);
+    if (err != FS_OK) {
+        skip(sh, j, j->rel[0] ? j->rel : j->abs, files_error(fs_to_fresult(err)));
         return true;
     }
     l->open = true;
     l->read = l->skip = 0;
     j->open++;
     if (j->rel[0]) {
-        if (!header(j, true, 0, fi)) {
-            f_closedir(&l->dir);
+        if (!header(j, true, 0, e->mtime)) {
+            fs_closedir(&l->dir);
             l->open = false;
             j->open--;
             return false;
@@ -270,23 +271,25 @@ static bool add_dir(shell_t *sh, tarc_t *j, const FILINFO *fi) {
 
 // The file j->abs: checked, opened, its header; its data follows in later pieces. False if the
 // job must stop.
-static bool add_file(shell_t *sh, tarc_t *j, const FILINFO *fi) {
+static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
     if (!strcasecmp(j->abs, j->arc) || !strcasecmp(j->abs, j->part)) {
         skip(sh, j, j->rel, "the archive itself, skipped");
         return true;
     }
-    if (files_being_written(fi)) {
+    // Being written: made and not yet synced, so its directory entry has no date yet (mtime 0
+    // over FatFs), the test `ls` makes (files_being_written() on a FILINFO).
+    if (!e->mtime) {
         skip(sh, j, j->rel, "being written, skipped");
         return true;
     }
-    FRESULT fr = f_open(&j->in, j->abs, FA_READ);
+    FRESULT fr = fs_to_fresult(fs_open(&j->in, files_cred(sh), j->abs, FS_O_READ));
     if (fr != FR_OK) {
         skip(sh, j, j->rel, fr == FR_LOCKED ? "being written, skipped" : files_error(fr));
         return true;
     }
-    uint64_t size = f_size(&j->in);
-    if (!header(j, false, size, fi)) {
-        f_close(&j->in);
+    uint64_t size = fs_size(&j->in);
+    if (!header(j, false, size, e->mtime)) {
+        fs_close(&j->in);
         return false;
     }
     j->files++;
@@ -302,27 +305,40 @@ static bool add_file(shell_t *sh, tarc_t *j, const FILINFO *fi) {
 static bool copy_data(shell_t *sh, tarc_t *j) {
     if (!j->left) {
         j->in_open = false;
-        f_close(&j->in);
+        fs_close(&j->in);
         return emit_zeros(j, tarw_pad(j->size));
     }
     size_t n = j->left < BUF ? (size_t)j->left : BUF;
-    UINT br = 0;
+    size_t br = 0;
     if (!j->shrank) {
-        FRESULT fr = f_read(&j->in, j->buf, (UINT)n, &br);
-        if (fr != FR_OK || br == 0) {
-            say(sh, j, j->rel, fr != FR_OK ? files_error(fr) : "shrank while read");
+        fs_err_t err = fs_read(&j->in, j->buf, n, &br);
+        if (err != FS_OK || br == 0) {
+            say(sh, j, j->rel,
+                err != FS_OK ? files_error(fs_to_fresult(err)) : "shrank while read");
             say(sh, j, j->rel, "padded with zeros to its size");
             j->shrank = true;
         }
     }
     if (j->shrank) {
         memset(j->buf, 0, n);
-        br = (UINT)n;
+        br = n;
     } else {
         j->read += br;
     }
     j->left -= br;
     return emit(j, j->buf, br, false);
+}
+
+// What is at `path`, asked as `who`, into *e. In a frame of its own, as read_entry().
+static __attribute__((noinline)) fs_err_t stat_entry(const fs_cred_t *who, const char *path,
+                                                     entry_t *e) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    if (err == FS_OK) {
+        e->mtime = st.mtime;
+        e->dir = st.kind == FS_KIND_DIR;
+    }
+    return err;
 }
 
 // The next path given: its directory or file. False if the job must stop.
@@ -343,31 +359,72 @@ static bool start_path(shell_t *sh, tarc_t *j) {
         skip(sh, j, arg, "path too long");
         return true;
     }
-    FILINFO fi;
-    memset(&fi, 0, sizeof(fi));
-    if (!strcmp(j->abs, "/")) {
-        fi.fattrib = AM_DIR;                // the root has no directory entry to stat
-    } else {
-        FRESULT fr = f_stat(j->abs, &fi);
+    entry_t e = {.mtime = 0, .dir = true};  // the root has no directory entry to stat
+    if (strcmp(j->abs, "/")) {
+        FRESULT fr = fs_to_fresult(stat_entry(files_cred(sh), j->abs, &e));
         if (fr != FR_OK) {
             skip(sh, j, arg, fr == FR_NO_FILE || fr == FR_NO_PATH ? "no such file or directory"
                                                                   : files_error(fr));
             return true;
         }
     }
-    if (fi.fattrib & AM_DIR)
-        return add_dir(sh, j, &fi);
-    return add_file(sh, j, &fi);
+    if (e.dir)
+        return add_dir(sh, j, &e);
+    return add_file(sh, j, &e);
 }
 
 // The innermost level done (or failed): closed, off the walk.
 static void pop(tarc_t *j) {
     level_t *l = &j->level[--j->depth];
     if (l->open) {
-        f_closedir(&l->dir);
+        fs_closedir(&l->dir);
         l->open = false;
         j->open--;
     }
+}
+
+// The next entry of level `l` (the innermost, open) into j->abs and j->rel, and into *e. False
+// when there is nothing to add this time: the directory's end or a read error (the level popped,
+// the error said, `name` the level's), an entry passed over again (opened again), a name too
+// long (said). In a frame of its own, so that the fs_stat_t (288 bytes) is not on the stack
+// under add_file()'s open and add_dir()'s.
+static __attribute__((noinline)) bool read_entry(shell_t *sh, tarc_t *j, level_t *l,
+                                                 const char *name, entry_t *e) {
+    fs_stat_t st;
+    fs_err_t err = fs_readdir(&l->dir, &st);
+    if (err != FS_OK || !st.name[0]) {
+        if (err != FS_OK)
+            skip(sh, j, name, files_error(fs_to_fresult(err)));
+        pop(j);
+        return false;
+    }
+    if (l->skip) {
+        l->skip--;
+        return false;
+    }
+    l->read++;
+    size_t name_len = strlen(st.name);
+    size_t abs_sep = l->abs_len > 1 ? 1 : 0, rel_sep = l->rel_len ? 1 : 0;
+    // The stored name must fit what tar_parse.c reads back, with a directory's '/', and what
+    // tar xf can restore: "/" + the name under PATH_LEN, extracting into the root (#557, F067).
+    // Deeper -C directories leave less.
+    size_t rel_max = TAR_NAME_MAX - 2 < PATH_LEN - 2 ? TAR_NAME_MAX - 2 : PATH_LEN - 2;
+    if (l->abs_len + abs_sep + name_len >= ABS_LEN ||
+        l->rel_len + rel_sep + name_len > rel_max) {
+        char *rel = j->rel + l->rel_len;
+        snprintf(rel, TAR_NAME_MAX - l->rel_len, "%s%s", rel_sep ? "/" : "", st.name);
+        skip(sh, j, j->rel, "name too long, skipped");
+        return false;
+    }
+    if (abs_sep)
+        j->abs[l->abs_len] = '/';
+    memcpy(j->abs + l->abs_len + abs_sep, st.name, name_len + 1);
+    if (rel_sep)
+        j->rel[l->rel_len] = '/';
+    memcpy(j->rel + l->rel_len + rel_sep, st.name, name_len + 1);
+    e->mtime = st.mtime;
+    e->dir = st.kind == FS_KIND_DIR;
+    return true;
 }
 
 // The next entry of the innermost directory, or its end. A level closed to make room is opened
@@ -377,11 +434,10 @@ static bool walk(shell_t *sh, tarc_t *j) {
     j->abs[l->abs_len] = '\0';
     j->rel[l->rel_len] = '\0';
     const char *name = l->rel_len ? j->rel : j->abs;
-    FRESULT fr;
     if (!l->open) {                         // the deeper levels are gone: there is room
-        fr = f_opendir(&l->dir, j->abs);
-        if (fr != FR_OK) {
-            skip(sh, j, name, files_error(fr));
+        fs_err_t err = fs_opendir(&l->dir, files_cred(sh), j->abs);
+        if (err != FS_OK) {
+            skip(sh, j, name, files_error(fs_to_fresult(err)));
             j->depth--;
             return true;
         }
@@ -389,41 +445,12 @@ static bool walk(shell_t *sh, tarc_t *j) {
         l->skip = l->read;
         j->open++;
     }
-    FILINFO fi;
-    fr = f_readdir(&l->dir, &fi);
-    if (fr != FR_OK || !fi.fname[0]) {
-        if (fr != FR_OK)
-            skip(sh, j, name, files_error(fr));
-        pop(j);
+    entry_t e;
+    if (!read_entry(sh, j, l, name, &e))
         return true;
-    }
-    if (l->skip) {
-        l->skip--;
-        return true;
-    }
-    l->read++;
-    size_t name_len = strlen(fi.fname);
-    size_t abs_sep = l->abs_len > 1 ? 1 : 0, rel_sep = l->rel_len ? 1 : 0;
-    // The stored name must fit what tar_parse.c reads back, with a directory's '/', and what
-    // tar xf can restore: "/" + the name under PATH_LEN, extracting into the root (#557, F067).
-    // Deeper -C directories leave less.
-    size_t rel_max = TAR_NAME_MAX - 2 < PATH_LEN - 2 ? TAR_NAME_MAX - 2 : PATH_LEN - 2;
-    if (l->abs_len + abs_sep + name_len >= ABS_LEN ||
-        l->rel_len + rel_sep + name_len > rel_max) {
-        char *rel = j->rel + l->rel_len;
-        snprintf(rel, TAR_NAME_MAX - l->rel_len, "%s%s", rel_sep ? "/" : "", fi.fname);
-        skip(sh, j, j->rel, "name too long, skipped");
-        return true;
-    }
-    if (abs_sep)
-        j->abs[l->abs_len] = '/';
-    memcpy(j->abs + l->abs_len + abs_sep, fi.fname, name_len + 1);
-    if (rel_sep)
-        j->rel[l->rel_len] = '/';
-    memcpy(j->rel + l->rel_len + rel_sep, fi.fname, name_len + 1);
-    if (fi.fattrib & AM_DIR)
-        return add_dir(sh, j, &fi);
-    return add_file(sh, j, &fi);
+    if (e.dir)
+        return add_dir(sh, j, &e);
+    return add_file(sh, j, &e);
 }
 
 // --- the job -----------------------------------------------------------------------------------
@@ -433,7 +460,7 @@ static bool job_end(shell_t *sh, tarc_t *j) {
     while (j->depth > 0)
         pop(j);
     if (j->in_open)
-        f_close(&j->in);
+        fs_close(&j->in);
     if (j->gz)
         gzw_end(&j->gzw);
     bigjob_end(j->big);             // the owner from its start, not now's
@@ -476,9 +503,9 @@ static bool stopped(shell_t *sh, tarc_t *j, const char *why) {
     if (j->to_out) {
         shell_eprintf(sh, "stopped: %s; the archive is incomplete\n", why);
     } else {
-        f_close(&j->out);
+        fs_close(&j->out);
         if (!files_card_changed(j->hold))   // else the name is on another card now (#446)
-            f_unlink(j->part);
+            fs_remove(files_cred(sh), j->part);
         shell_eprintf(sh, "stopped: %s; %s not made\n", why, j->arg);
     }
     shell_job_failed(sh);
@@ -490,8 +517,8 @@ static bool stopped(shell_t *sh, tarc_t *j, const char *why) {
 static bool finish(shell_t *sh, tarc_t *j) {
     if (!j->files && !j->dirs) {
         if (!j->to_out) {
-            f_close(&j->out);
-            f_unlink(j->part);
+            fs_close(&j->out);
+            fs_remove(files_cred(sh), j->part);
         }
         shell_eprintf(sh, "tar: nothing to archive; %s not made\n", j->arg);
         shell_job_failed(sh);
@@ -512,9 +539,9 @@ static bool finish(shell_t *sh, tarc_t *j) {
         summary(sh, j, j->out_bytes, NULL);
         return job_end(sh, j);
     }
-    FRESULT fr = f_close(&j->out);
+    FRESULT fr = fs_to_fresult(fs_close(&j->out));
     if (fr != FR_OK) {
-        f_unlink(j->part);
+        fs_remove(files_cred(sh), j->part);
         summary(sh, j, 0, files_error(fr));
         shell_eprintf(sh, "tar: %s: %s\n", j->arg, files_error(fr));
         shell_job_failed(sh);
@@ -524,7 +551,7 @@ static bool finish(shell_t *sh, tarc_t *j) {
     files_install_t r = files_install_part(sh, "tar", "archive", j->part, j->arc, j->force, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
-            f_unlink(j->part);
+            fs_remove(files_cred(sh), j->part);
         summary(sh, j, 0, why);
         shell_eprintf(sh, "tar: %s: %s\n", j->arg, why);
         shell_job_failed(sh);
@@ -642,8 +669,9 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     }
     if (!sdcard_mount(sh))
         return;
-    FILINFO fi;
-    if (strcmp(target, "/") && (f_stat(target, &fi) != FR_OK || !(fi.fattrib & AM_DIR))) {
+    const fs_cred_t *who = files_cred(sh);
+    entry_t e;
+    if (strcmp(target, "/") && (stat_entry(who, target, &e) != FS_OK || !e.dir)) {
         shell_eprintf(sh, "tar: %s: no such directory\n", dir ? dir : target);
         shell_job_failed(sh);
         return;
@@ -662,8 +690,8 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         shell_job_failed(sh);
         return;
     }
-    if (!to_out && f_stat(arc, &fi) == FR_OK) {     // checked again at the end (install)
-        if (fi.fattrib & AM_DIR) {
+    if (!to_out && stat_entry(who, arc, &e) == FS_OK) {     // checked again at the end (install)
+        if (e.dir) {
             shell_eprintf(sh, "tar: %s: is a directory\n", archive);
             shell_job_failed(sh);
             return;
@@ -689,7 +717,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         shell_job_failed(sh);
         return;
     }
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: its handles embed FatFs's FIL (psram.md §3.2)
     tarc_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **names = j ? copy_names(archive, n, paths) : NULL;
     if (!names || (gz && !gzw_init(&j->gzw, GZW_LEVEL))) {
@@ -707,7 +735,8 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     if (to_out && !(j->q = heap_alloc(HEAP_FILES, QUEUE)))
         fr = FR_NOT_ENOUGH_CORE;
     else if (!to_out)
-        fr = f_open(&j->out, part, FA_WRITE | FA_CREATE_NEW);   // never someone's .part (#556)
+        fr = fs_name_to_fresult(fs_open(&j->out, who, part,       // never someone's .part (#556)
+                                        FS_O_WRITE | FS_O_CREATE | FS_O_EXCL));
     if (fr != FR_OK) {
         if (fr == FR_EXIST)
             files_part_exists(sh, "tar", path_basename(part));

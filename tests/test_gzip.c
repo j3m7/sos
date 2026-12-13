@@ -124,6 +124,8 @@ FSIZE_t test_f_size(const FIL *fp) {
 }
 
 FRESULT f_open(FIL *fp, const char *path, uint8_t mode) {
+    if (!strcmp(path, "/"))
+        return FR_INVALID_NAME;             // FatFs reads no entry for the root
     int i = card_find(path);
     if (i >= 0 && card[i].dir)
         return FR_DENIED;
@@ -177,6 +179,8 @@ FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
 }
 
 FRESULT f_stat(const char *path, FILINFO *fno) {
+    if (!strcmp(path, "/"))
+        return FR_INVALID_NAME;             // as FatFs: the root has no entry to read
     int i = card_find(path);
     if (i < 0)
         return FR_NO_FILE;
@@ -218,7 +222,10 @@ FRESULT f_rename(const char *path_old, const char *path_new) {
 
 // files.c's other commands aren't run here.
 FRESULT f_lseek(FIL *fp, FSIZE_t ofs) { fp->pos = ofs; return FR_OK; }
-FRESULT f_opendir(DIR *dp, const char *path) { (void)dp; (void)path; return FR_NO_PATH; }
+FRESULT f_opendir(DIR *dp, const char *path) {
+    (void)dp;
+    return strcmp(path, "/") ? FR_NO_PATH : FR_OK;  // the root opens: the layer's stat of it
+}
 FRESULT f_readdir(DIR *dp, FILINFO *fno) { (void)dp; fno->fname[0] = '\0'; return FR_OK; }
 FRESULT f_closedir(DIR *dp) { (void)dp; return FR_OK; }
 FRESULT f_mkdir(const char *path) { (void)path; return FR_DENIED; }
@@ -965,6 +972,44 @@ TEST(gzip_memory_protection_and_usage) {
     check_released();
 }
 
+// The file layer is asked as the shell (files_cred()): the console writes, renames and deletes
+// under /sys, where the layer would refuse an SSH shell's cred.
+TEST(gunzip_and_gzip_change_a_protected_path_as_the_console) {
+    setup();
+    card_put("/sys/r.gz", "text.txt.gz");
+    run("gunzip /sys/r.gz");
+    CHECK(card_is("/sys/r", "text.txt"));
+    CHECK(card_find("/sys/r.gz") < 0);
+    run("gzip /sys/r");
+    CHECK(card_find("/sys/r.gz") >= 0 && card_find("/sys/r") < 0);
+    CHECK(gunzips_to("/sys/r.gz", "text.txt"));
+    check_released();
+}
+
+// Decision 25 (docs/design/ext4.md §12): a path with ':' (FatFs's drive prefix) or a control
+// character (where FatFs ended the path) is an invalid name, refused before the card is asked.
+TEST(a_colon_or_a_control_character_is_an_invalid_name) {
+    setup();
+    run("gunzip a:b.gz");
+    CHECK_HAS("gunzip: a:b.gz: invalid name\n");
+    run("zcat a\001.gz");
+    CHECK_HAS("zcat: a\001.gz: invalid name\n");
+    run("gzip a:b");
+    CHECK_HAS("gzip: a:b: invalid name\n");
+    check_released();
+}
+
+// The root is not looked up for gzip's directory check, as f_stat() refused it (FatFs reads no
+// entry for it): gzip goes on to the output's name as before, where the layer's stat would have
+// called the root a directory.
+TEST(gzip_of_the_root_says_what_it_said) {
+    setup();
+    run("gzip /");
+    CHECK_HAS("gzip: /: path too long\n");
+    CHECK(!strstr(out, "is a directory"));
+    check_released();
+}
+
 // --- pipes (docs/design/binary-pipes.md, phase 2) ----------------------------------------------
 
 // A fixture's bytes (a static buffer of its own per call site is not needed: one at a time).
@@ -1189,6 +1234,9 @@ TEST_MAIN(
     RUN(gunzip_many_files_keep_the_starting_directory);
     RUN(gzip_does_not_replace_without_f);
     RUN(gzip_ctrl_c_and_card_full_leave_no_part);
+    RUN(gunzip_and_gzip_change_a_protected_path_as_the_console);
+    RUN(a_colon_or_a_control_character_is_an_invalid_name);
+    RUN(gzip_of_the_root_says_what_it_said);
     RUN(gzip_memory_protection_and_usage);
     card_clear();
     free(out);

@@ -15,7 +15,11 @@
 // (files_install_part()). gzip works the same way the other way round: <name> to
 // <name>.gz.part, renamed to <name>.gz at the end of the input.
 //
-// Memory: the job (two FatFs files, three paths, the two buffers: ~10 KB) and zlib's: ~40 KB to
+// The card through the file layer (src/fs/fs.h), as the shell (files_cred()). Results reach
+// files_error() and files_error_at() as the FRESULT FatFs gave (fs/fs_fresult.h), so the words
+// stay theirs.
+//
+// Memory: the job (two file handles, three paths, the two buffers: ~10 KB) and zlib's: ~40 KB to
 // decode (GZ_HEAP), ~54 KB to encode (GZW_HEAP). The decoder's 32 KB window goes to the PSRAM pool
 // on a board with one (gz.h), so its check counts only what lands in SRAM (gz_heap_sram()); the
 // encoder stays in SRAM (gzw.c).
@@ -30,8 +34,6 @@
 
 #include "pico/stdlib.h"
 
-#include "ff.h"
-
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "files/bigjob.h"
@@ -41,6 +43,8 @@
 #include "files/partname.h"
 #include "files/path.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs/fs_fresult.h"
 
 #define PATH_LEN    256             // FatFs long names are up to 255 characters
 #define STEP_US     20000           // work per job step before letting the main loop run
@@ -63,7 +67,7 @@ typedef struct {
     bool open;
     bool from_pipe;                 // the input is the pipe (shell_read_in()), not a file
     const char *arg;                // as typed, for messages
-    FIL in, out;
+    fs_file_t in, out;              // the input (not from a pipe), the output's .part
     char out_path[PATH_LEN], part_path[PATH_LEN], in_path[PATH_LEN];
     union {
         gz_t gz;                    // gunzip, zcat
@@ -82,15 +86,16 @@ typedef struct {
 
 // --- one file ------------------------------------------------------------------------------------
 
-// Close the file being decoded. Without `keep_output`, delete the .part.
-static FRESULT close_file(gzjob_t *j, bool keep_output) {
+// Close the file being decoded. Without `keep_output`, delete the .part (as the shell `sh`).
+static FRESULT close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
     if (!j->from_pipe)
-        f_close(&j->in);
+        fs_close(&j->in);
     FRESULT fr = FR_OK;
     if (!j->to_out) {
-        fr = f_close(&j->out);
+        fr = fs_to_fresult(fs_close(&j->out));
         if ((!keep_output || fr != FR_OK) && !files_card_changed(j->hold))
-            f_unlink(j->part_path);         // (else the name is on another card now, #446)
+            fs_remove(files_cred(sh), j->part_path);    // (else the name is on another card
+                                                        // now, #446)
     }
     if (j->gzip)
         gzw_end(&j->gzw);
@@ -101,7 +106,7 @@ static FRESULT close_file(gzjob_t *j, bool keep_output) {
 }
 
 static void file_failed(shell_t *sh, gzjob_t *j, const char *why) {
-    close_file(j, false);
+    close_file(sh, j, false);
     // On the terminal, after output that may not end its line.
     bool nl = j->to_out && !shell_output_piped(sh);
     shell_eprintf(sh, "%s%s: %s: %s\n", nl ? "\n" : "", j->cmd, j->arg, why);
@@ -113,7 +118,7 @@ static void file_done(shell_t *sh, gzjob_t *j) {
     bool zeros = !j->gzip && j->gz.trailing_zeros;
     uint64_t in_bytes = j->gzip ? j->gzw.in_total : j->gz.in_total;
     uint64_t out_bytes = j->gzip ? j->gzw.out_total : j->gz.out_total;
-    FRESULT fr = close_file(j, true);
+    FRESULT fr = close_file(sh, j, true);
     if (j->to_out)
         return;
     if (fr != FR_OK) {
@@ -126,14 +131,14 @@ static void file_done(shell_t *sh, gzjob_t *j) {
                                            j->force, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
-            f_unlink(j->part_path);
+            fs_remove(files_cred(sh), j->part_path);
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->out_path, why);
         shell_job_failed(sh);
         return;                             // the input is kept
     }
     if (zeros)
         shell_eprintf(sh, "gunzip: %s: ignoring trailing zeros\n", j->arg);
-    if (!j->keep && (fr = f_unlink(j->in_path)) != FR_OK)
+    if (!j->keep && (fr = fs_name_to_fresult(fs_remove(files_cred(sh), j->in_path))) != FR_OK)
         shell_eprintf(sh, "%s: %s: not deleted: %s\n", j->cmd, j->arg,
                       files_error_at(fr, FILES_DELETE, j->in_path));
     uint64_t us = time_us_64() - j->t0;
@@ -151,6 +156,19 @@ static void file_done(shell_t *sh, gzjob_t *j) {
                  (unsigned long long)(us ? out_bytes * 1000000 / 1024 / us : 0));
 }
 
+// What is at `path`, asked as the shell: FS_OK and *dir, or why not. The root, which f_stat()
+// refused (FatFs reads no entry for it), is not asked about: FS_INVAL, as FatFs's
+// FR_INVALID_NAME, where the layer would say a directory. In a frame of its own, so that the
+// fs_stat_t (288 bytes) is on the stack only while the layer is asked.
+static __attribute__((noinline)) fs_err_t stat_at(shell_t *sh, const char *path, bool *dir) {
+    if (!strcmp(path, "/"))
+        return FS_INVAL;
+    fs_stat_t st;
+    fs_err_t err = fs_stat(files_cred(sh), path, &st);
+    *dir = err == FS_OK && st.kind == FS_KIND_DIR;
+    return err;
+}
+
 // For gunzip and gzip: may this shell change `path`? Says so if not.
 static bool may_write(shell_t *sh, const gzjob_t *j, const char *path) {
     if (files_write_allowed(sh, path))
@@ -163,8 +181,8 @@ static bool may_write(shell_t *sh, const gzjob_t *j, const char *path) {
 // after saying why.
 static bool output_names(shell_t *sh, gzjob_t *j) {
     if (j->gzip) {
-        FILINFO fi;
-        if (f_stat(j->in_path, &fi) == FR_OK && (fi.fattrib & AM_DIR)) {
+        bool dir;
+        if (stat_at(sh, j->in_path, &dir) == FS_OK && dir) {
             shell_eprintf(sh, "gzip: %s: is a directory\n", j->arg);
             return false;
         }
@@ -240,9 +258,9 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
         if (!may_write(sh, j, j->out_path) || !may_write(sh, j, j->part_path) ||
             (!j->keep && !may_write(sh, j, j->in_path)))
             return false;
-        FILINFO fi;                         // checked again at the end (files_install_part())
-        bool exists = f_stat(j->out_path, &fi) == FR_OK;
-        if (exists && (fi.fattrib & AM_DIR)) {
+        bool dir;                           // checked again at the end (files_install_part())
+        bool exists = stat_at(sh, j->out_path, &dir) == FS_OK;
+        if (exists && dir) {
             shell_eprintf(sh, "%s: %s: is a directory\n", j->cmd, path_basename(j->out_path));
             return false;
         }
@@ -252,19 +270,22 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
             return false;
         }
     }
-    FRESULT fr = f_open(&j->in, j->in_path, FA_READ);
+    const fs_cred_t *who = files_cred(sh);
+    FRESULT fr = fs_to_fresult(fs_open(&j->in, who, j->in_path, FS_O_READ));
     if (fr != FR_OK) {
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error(fr));
         return false;
     }
     // A new .part only: one already there is someone's file (#556).
-    if (!j->to_out && (fr = f_open(&j->out, j->part_path, FA_WRITE | FA_CREATE_NEW)) != FR_OK) {
+    if (!j->to_out && (fr = fs_name_to_fresult(fs_open(&j->out, who, j->part_path,
+                                                       FS_O_WRITE | FS_O_CREATE | FS_O_EXCL)))
+                      != FR_OK) {
         if (fr == FR_EXIST)
             files_part_exists(sh, j->cmd, path_basename(j->part_path));
         else
             shell_eprintf(sh, "%s: %s: %s\n", j->cmd, path_basename(j->part_path),
                           files_error_at(fr, FILES_CREATE, j->part_path));
-        f_close(&j->in);
+        fs_close(&j->in);
         return false;
     }
     return start_coder(sh, j);
@@ -287,16 +308,16 @@ static bool put_out(shell_t *sh, gzjob_t *j) {
         j->out_pos += n;
         return true;
     }
-    UINT bw;
-    FRESULT fr = f_write(&j->out, j->out_buf + j->out_pos, (UINT)n, &bw);
-    if (fr == FR_OK && bw != n) {
+    size_t bw;
+    fs_err_t err = fs_write(&j->out, j->out_buf + j->out_pos, n, &bw);
+    if (err == FS_NOSPC) {                  // a short write: FatFs's FR_OK with fewer bytes
         file_failed(sh, j, "card full");
         return false;
     }
-    if (fr == FR_OK)
-        fr = files_sync_if_due(&j->out, &j->synced_at);
-    if (fr != FR_OK) {
-        file_failed(sh, j, files_error(fr));
+    if (err == FS_OK)
+        err = files_sync_if_due_fs(&j->out, &j->synced_at);
+    if (err != FS_OK) {
+        file_failed(sh, j, files_error(fs_to_fresult(err)));
         return false;
     }
     j->out_pos += n;
@@ -346,10 +367,10 @@ static bool advance(shell_t *sh, gzjob_t *j) {
         return true;
     }
     if (j->in_pos == j->in_len && !j->eof) {
-        UINT br;
-        FRESULT fr = f_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
-        if (fr != FR_OK) {
-            file_failed(sh, j, files_error(fr));
+        size_t br;
+        fs_err_t err = fs_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
+        if (err != FS_OK) {
+            file_failed(sh, j, files_error(fs_to_fresult(err)));
             return true;
         }
         j->in_pos = 0;
@@ -400,7 +421,7 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
     if (cancel) {
         if (j->open) {
             bool gone = files_card_changed(j->hold);   // then close_file() deletes nothing
-            close_file(j, false);
+            close_file(sh, j, false);
             if (!j->to_out)
                 shell_eprintf(sh, gone ? "%s: stopped; %s left (" FILES_CARD_CHANGED ")\n"
                                        : "%s: stopped; %s removed\n", j->cmd,
@@ -412,7 +433,7 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
     // are names on another card (#446). A pipe in and out never touches the card.
     if (!(j->from_pipe && j->to_out) && files_card_changed(j->hold)) {
         if (j->open)
-            close_file(j, false);           // nothing deleted: see close_file()
+            close_file(sh, j, false);       // nothing deleted: see close_file()
         shell_eprintf(sh, "%s: stopped: " FILES_CARD_CHANGED "\n", j->cmd);
         shell_job_failed(sh);
         return job_end(sh, j);
@@ -482,7 +503,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
     }
     static char dash[] = "-";
     char *pipe_name[1] = {dash};
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: its handles embed FatFs's FIL (psram.md §3.2)
     gzjob_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **names = j ? copy_names(from_pipe ? 1 : n, from_pipe ? pipe_name : files) : NULL;
     if (j) {

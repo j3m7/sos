@@ -311,6 +311,17 @@ FRESULT f_readdir(DIR *dp, FILINFO *fno) {
     return FR_OK;
 }
 
+// The card pulled and one put back (#446): the mount forgets every directory open on the card
+// before, as FatFs empties its lock table and the old DIRs are invalid (FR_INVALID_OBJECT to
+// f_closedir(), which the layer's stale handles no longer reach).
+static bool remounted;
+
+static void dirs_remounted(void) {
+    memset(open_dirs, 0, sizeof(open_dirs));
+    dirs_open = 0;
+    remounted = true;
+}
+
 FRESULT f_closedir(DIR *dp) {
     for (int k = 0; k < OPEN_DIRS; k++)
         if (open_dirs[k].dp == dp) {
@@ -318,6 +329,8 @@ FRESULT f_closedir(DIR *dp) {
             dirs_open--;
             return FR_OK;
         }
+    if (remounted)
+        return FR_INVALID_OBJECT;           // a DIR of the card before
     CHECK(!"closedir of a directory not open");
     return FR_INVALID_OBJECT;
 }
@@ -591,8 +604,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             CHECK(!step(sh, arg, true));
             return;
         }
-        if (swap_after && steps == swap_after)
+        if (swap_after && steps == swap_after) {
             card_gen++;
+            dirs_remounted();
+        }
         steps++;
         if (heap_more_at && steps == heap_more_at)
             heap_free_now = heap_more;
@@ -643,6 +658,7 @@ static void setup(void) {
     cancel_after = 0;
     swap_after = unlinks_after_swap = 0;
     card_gen = 1;
+    remounted = false;
     tick = 1000;
     term_cols = -1;
     log_lines = 0;
@@ -1626,6 +1642,59 @@ TEST(xf_ignores_an_mtime_past_fats_range) {
     check_released();
 }
 
+// The file layer is asked as the shell (files_cred()): the console makes a directory under
+// /sys, dates it (fs_set_times() has the layer's write check too), writes and renames a file
+// there, and makes an archive there, where the layer would refuse an SSH shell's cred.
+TEST(x_and_c_change_a_protected_path_as_the_console) {
+    setup();
+    static uint8_t a[16 << 10];
+    size_t n = 0;
+    n += tarw_header(a + n, "d", true, 0, C_T0);
+    n += tarw_header(a + n, "d/f.txt", false, 3, C_T0);
+    memcpy(a + n, "hi\n", 3);
+    n += 3;
+    memset(a + n, 0, tarw_pad(3));
+    n += tarw_pad(3);
+    size_t end = (size_t)tarw_end(n);
+    memset(a + n, 0, end);
+    n += end;
+    card_add("/c.tar", false, a, n);
+    card_mk("/sys", true, "", 0);
+    run("tar xf /c.tar -C /sys");
+    CHECK_HAS("1 files, 1 directories, 0 skipped: ");
+    CHECK(card_dir("/sys/d"));
+    CHECK(card_text("/sys/d/f.txt", "hi\n"));
+    int i = card_exact("/sys/d");
+    CHECK(i >= 0 && card[i].fdate == C_DATE && card[i].ftime == C_TIME);
+    i = card_exact("/sys/d/f.txt");
+    CHECK(i >= 0 && card[i].fdate == C_DATE && card[i].ftime == C_TIME);
+    run("tar cf /sys/x.tar -C /sys d");
+    CHECK_HAS("x.tar: 1 files, 1 directories, 0 skipped: ");
+    CHECK(card_find("/sys/x.tar") >= 0);
+    CHECK(!card_has_part());
+    check_released();
+}
+
+// Decision 25 (docs/design/ext4.md §12): a path with ':' (FatFs's drive prefix) or a control
+// character (where FatFs ended the path) is an invalid name, refused before the card is asked.
+TEST(a_colon_or_a_control_character_is_an_invalid_name) {
+    setup();
+    card_mk("/m.txt", false, "m", 1);
+    run("tar xf a:b.tar");
+    CHECK_HAS("tar: a:b.tar: invalid name\n");
+    run("tar tf a\001.tar");
+    CHECK_HAS("tar: a\001.tar: invalid name\n");
+    run("tar cf a:b.tar m.txt");
+    CHECK_HAS("tar: a:b.tar.part: invalid name\n");
+    CHECK(card_find("/a:b.tar") < 0 && !card_has_part());
+    card_mk("/out", true, "", 0);
+    run("tar xf m.tar -C out:x");
+    CHECK_HAS("tar: out:x: no such directory\n");
+    run("tar cf m.tar -C out:x m.txt");
+    CHECK_HAS("tar: out:x: no such directory\n");
+    check_released();
+}
+
 TEST(cf_stops) {
     setup();
     static tt_entry_t e[32];
@@ -2252,6 +2321,8 @@ TEST_MAIN(
     RUN(xf_decides_at_the_rename_in_a_new_directory);
     RUN(xf_ignores_an_mtime_past_fats_range);
     RUN(cf_stops);
+    RUN(x_and_c_change_a_protected_path_as_the_console);
+    RUN(a_colon_or_a_control_character_is_an_invalid_name);
     RUN(xf_draws_a_progress_line_on_a_terminal);
     RUN(no_progress_line_without_a_terminal_with_v_into_a_pipe_or_listing);
     RUN(cf_draws_a_progress_line_and_says_its_rate);
