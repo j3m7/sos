@@ -233,9 +233,11 @@ well as it can and asks again where one code hides two causes:
 | `FR_INVALID_PARAMETER` | `FS_INVAL` |
 | `FILES_FULL` (a short write), `FILES_ROTATED` | `FS_NOSPC` from `fs_write()` with `*put` short, `FS_REVOKED` |
 
-Two messages change, each named in the pull request that moves its caller: an exFAT directory
-that can't take another entry reports `FS_NOSPC` ("the card is full"; in practice it is the
-card), and a name too long says so instead of "invalid name". `FS_NOPATH` over ext4 costs one
+Three messages change, each named in the pull request that moves its caller: an exFAT
+directory that can't take another entry reports `FS_NOSPC` ("the card is full"; in practice it
+is the card), a name too long says so instead of "invalid name", and a path with `:` or a
+control character is "invalid name" (`FS_INVAL`), where FatFs read the `:` as a drive prefix and
+cut the path at the control character (decision §12, 25). `FS_NOPATH` over ext4 costs one
 look at the parent, after a failure only.
 
 ### 4.3 The open-file table
@@ -1078,6 +1080,16 @@ user:
     reader compare it today; over ext4, the inode and generation, with the time compared too.
 24. **The FatFs backend's conversion stack is measured, not avoided** (§4.5, §10): under 4 KB
     of peak, or a static `FILINFO`.
+
+Decided during phase 2 (2026-12-12):
+
+25. **A path with `:` or a control character is "invalid name"** (§4.2), a third named message
+    change beside decision 16's two. FatFs read a `:` as a drive prefix (FR_INVALID_DRIVE, its
+    own text about drives SOS doesn't have) and cut a path at a control character; the layer
+    refuses both names (`FS_INVAL`) in every module.
+26. **`fs_dir_id()`** (§4.1), beside `fs_file_id()`: an open directory's identity, over FatFs
+    its first cluster, over ext4 the inode and generation. Lua's held listings use it, and
+    resume with `fs_dir_tell()`/`fs_dir_seek()` at the place after the entry last read.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
