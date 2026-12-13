@@ -269,7 +269,7 @@ bool pager_init(pager_t *p, const char *name, pager_source_t src, size_t window)
         window = PAGER_WINDOW;
     p->growing = src.growing;
     p->win_cap = src.size < window && !src.growing ? src.size : window;
-    // #541. DMA target: the file source's f_read fills it (view.c), so a move to PSRAM (#1162)
+    // #541. DMA target: the file source's fs_read() fills it (view.c), so a move to PSRAM (#1162)
     // needs a bounce buffer first (psram.md §3.2).
     p->win = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_INTERNAL, p->win_cap ? p->win_cap : 1);
     if (!p->win)

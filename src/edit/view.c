@@ -20,10 +20,11 @@
 #include "edit/pager.h"
 #include "shell/keys.h"
 #if SOS_HAVE_FILES                  // `more <file>`: with no card, only the texts in RAM
-#include "ff.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs/fs_fresult.h"
 #endif
 
 #define PATH_LEN 256
@@ -32,7 +33,7 @@ typedef struct {
     pager_t pg;
     fsterm_t term;
 #if SOS_HAVE_FILES
-    FIL file;
+    fs_file_t file;
     bool file_open;                 // reading the card: files_hold() until it's closed
     files_hold_t hold;              // the files hold (files.h), given back at the end
 #endif
@@ -46,10 +47,24 @@ typedef struct {
 #if SOS_HAVE_FILES
 static size_t read_file(void *ctx, size_t off, char *buf, size_t n) {
     view_t *v = ctx;
-    UINT got = 0;
-    if (f_lseek(&v->file, off) != FR_OK || f_read(&v->file, buf, (UINT)n, &got) != FR_OK)
+    size_t got = 0;
+    if (fs_seek(&v->file, off) != FS_OK || fs_read(&v->file, buf, n, &got) != FS_OK)
         return 0;
     return got;
+}
+
+// Whether `path` is a directory as `who` sees it, or why it can't be looked at, as the FRESULT
+// FatFs gave (fs/fs_fresult.h), so the words stay files_error()'s. The root is FR_INVALID_NAME,
+// as f_stat() answered it ("more: /: invalid name"). Not inlined: the fs_stat_t (288 bytes) is
+// in this frame only, not in edit_view_file()'s under the pager's start.
+static __attribute__((noinline)) FRESULT dir_at(const fs_cred_t *who, const char *path,
+                                                bool *dir) {
+    if (!strcmp(path, "/"))
+        return FR_INVALID_NAME;
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    *dir = err == FS_OK && st.kind == FS_KIND_DIR;
+    return fs_to_fresult(err);
 }
 #endif
 
@@ -89,7 +104,7 @@ static void view_key(shell_t *sh, int key, void *arg) {
 static void view_free(view_t *v) {
 #if SOS_HAVE_FILES
     if (v->file_open) {
-        f_close(&v->file);
+        fs_close(&v->file);
         files_release(v->hold);
     }
 #endif
@@ -167,7 +182,7 @@ static bool run(shell_t *sh, view_t *v, const char *name, pager_source_t src) {
 #if SOS_HAVE_FILES
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
     // `name` heads the error messages and the status row (the path itself for `more`).
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
     view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
@@ -179,9 +194,11 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
         heap_release(HEAP_EDIT, v);
         return;
     }
-    FILINFO fi;
-    FRESULT fr = f_stat(path, &fi);
-    if (fr == FR_OK && (fi.fattrib & AM_DIR)) {
+    // The shell's cred: `more`, `man` and `mail read` read as the shell that asked.
+    const fs_cred_t *who = files_cred(sh);
+    bool dir;
+    FRESULT fr = dir_at(who, path, &dir);
+    if (fr == FR_OK && dir) {
         shell_eprintf(sh, "%s: %s: is a directory\n", name, path);
 
         shell_job_failed(sh);
@@ -189,7 +206,7 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
         return;
     }
     if (fr == FR_OK)
-        fr = f_open(&v->file, path, FA_READ);
+        fr = fs_to_fresult(fs_open(&v->file, who, path, FS_O_READ));
     if (fr != FR_OK) {
         shell_eprintf(sh, "%s: %s: %s\n", name, path, files_error(fr));
 
@@ -197,8 +214,8 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
         heap_release(HEAP_EDIT, v);
         return;
     }
-    if (f_size(&v->file) > (FSIZE_t)SIZE_MAX) {     // exFAT: 64-bit sizes, a 32-bit size_t (#539)
-        f_close(&v->file);
+    if (fs_size(&v->file) > (uint64_t)SIZE_MAX) {   // exFAT: 64-bit sizes, a 32-bit size_t (#539)
+        fs_close(&v->file);
         shell_eprintf(sh, "%s: %s: too big for the pager\n", name, path);
         shell_job_failed(sh);
         heap_release(HEAP_EDIT, v);
@@ -206,7 +223,7 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
     }
     v->file_open = true;
     v->hold = files_hold();
-    pager_source_t src = { .read = read_file, .ctx = v, .size = (size_t)f_size(&v->file) };
+    pager_source_t src = { .read = read_file, .ctx = v, .size = (size_t)fs_size(&v->file) };
     run(sh, v, !strcmp(name, "more") ? path : name, src);
 }
 
@@ -234,7 +251,7 @@ void view_command(shell_t *sh, int argc, char **argv) {
 #endif
 
 void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
     view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
@@ -249,7 +266,7 @@ void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
 }
 
 bool edit_view_growing(shell_t *sh, const char *name, char *text, size_t len) {
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
     view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);

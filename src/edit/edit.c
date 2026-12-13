@@ -16,8 +16,6 @@
 
 #include "pico/stdlib.h"
 
-#include "ff.h"
-
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "edit/editor.h"
@@ -25,6 +23,8 @@
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs/fs_fresult.h"
 
 #define PATH_LEN        256
 #define TMP_SUFFIX      ".~edit"
@@ -41,15 +41,15 @@ typedef struct {
     editor_t ed;
     fsterm_t term;                  // its out[] is the save buffer too
     char path[PATH_LEN];
-    FIL file;
+    fs_file_t file;                 // the file read in, or <file>.~edit written
     bool quit;
     files_card_t card;              // the card the file is on: opened from, or last saved to
     files_card_t warned;            // a save on this other card was refused once (#446)
     // The file as it was when opened or last saved (#539): a save first checks it is still so,
     // and asks once if not (changed over SFTP, from Lua, in another shell).
     bool known;                     // there was a file then
-    FSIZE_t known_size;
-    uint16_t known_date, known_time;
+    uint64_t known_size;
+    int64_t known_mtime;            // UTC seconds, from FAT's date and time (2 s steps)
     bool overwrite_ok;              // asked: Ctrl-S again saves over the change
     // <file>.~edit is ours to replace: left by this editor's own save, or the leftover this
     // session was opened from. Otherwise a file of that name is someone's, and stays (#539).
@@ -74,33 +74,46 @@ static const char *size_text(char *buf, size_t cap, size_t n) {
     return buf;
 }
 
+// What is at `path` as `who` sees it: whether it is a directory, its size and modification time,
+// or why not, as the FRESULT FatFs gave (fs/fs_fresult.h), so the words stay files_error()'s. The
+// root is FR_INVALID_NAME, as f_stat() answered it ("edit: /: invalid name"). Not inlined: the
+// fs_stat_t (288 bytes) is in this frame only, not in edit_command()'s.
+static __attribute__((noinline)) FRESULT stat_at(const fs_cred_t *who, const char *path, bool *dir,
+                                                 uint64_t *size, int64_t *mtime) {
+    if (!strcmp(path, "/"))
+        return FR_INVALID_NAME;
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    if (err != FS_OK)
+        return fs_to_fresult(err);
+    *dir = st.kind == FS_KIND_DIR;
+    *size = st.size;
+    *mtime = st.mtime;
+    return FR_OK;
+}
+
 // --- saving --------------------------------------------------------------------------------------
 
 // What the file is now, for edit_t.known: false if it isn't there.
-static bool file_now(const char *path, FSIZE_t *size, uint16_t *date, uint16_t *time) {
-    FILINFO fi;
-    if (f_stat(path, &fi) != FR_OK || (fi.fattrib & AM_DIR))
-        return false;
-    *size = fi.fsize;
-    *date = fi.fdate;
-    *time = fi.ftime;
-    return true;
+static bool file_now(const fs_cred_t *who, const char *path, uint64_t *size, int64_t *mtime) {
+    bool dir = false;
+    return stat_at(who, path, &dir, size, mtime) == FR_OK && !dir;
 }
 
-static void remember(edit_t *e) {
-    e->known = file_now(e->path, &e->known_size, &e->known_date, &e->known_time);
+static void remember(shell_t *sh, edit_t *e) {
+    e->known = file_now(files_cred(sh), e->path, &e->known_size, &e->known_mtime);
     e->overwrite_ok = false;
 }
 
 // Changed since it was opened or saved: another size or time, or there now and not then (a
 // file removed since doesn't count: saving puts it back). FAT keeps times to 2 s, so a rewrite of
 // the same size within the same 2 s isn't seen.
-static bool changed_since(const edit_t *e) {
-    FSIZE_t size;
-    uint16_t date, time;
-    if (!file_now(e->path, &size, &date, &time))
+static bool changed_since(shell_t *sh, const edit_t *e) {
+    uint64_t size = 0;
+    int64_t mtime = 0;
+    if (!file_now(files_cred(sh), e->path, &size, &mtime))
         return false;
-    return !e->known || size != e->known_size || date != e->known_date || time != e->known_time;
+    return !e->known || size != e->known_size || mtime != e->known_mtime;
 }
 
 static void save(shell_t *sh, edit_t *e) {
@@ -124,17 +137,21 @@ static void save(shell_t *sh, edit_t *e) {
                                     "onto the card now in");
         return;
     }
-    if (!e->overwrite_ok && changed_since(e)) {
+    if (!e->overwrite_ok && changed_since(sh, e)) {
         e->overwrite_ok = true;
         editor_saved(&e->ed, false, "not saved: the file changed on the card since it was "
                                     "opened; Ctrl-S again saves over it");
         return;
     }
+    const fs_cred_t *who = files_cred(sh);
     files_hold_t hold = files_hold();
     // A new file only: <file>.~edit that isn't ours is someone's file, not a leftover (#539).
-    FRESULT fr = f_open(&e->file, tmp, FA_WRITE | FA_CREATE_NEW);
-    if (fr == FR_EXIST && e->tmp_ours && f_unlink(tmp) == FR_OK)
-        fr = f_open(&e->file, tmp, FA_WRITE | FA_CREATE_NEW);
+    // Results are FatFs's as fs/fs_fresult.h gives them back, so the words stay files_error()'s:
+    // the open creates (a refusal is FR_DENIED, as FatFs gave it), a short write is FILES_FULL.
+    const unsigned excl = FS_O_WRITE | FS_O_CREATE | FS_O_EXCL;
+    FRESULT fr = fs_name_to_fresult(fs_open(&e->file, who, tmp, excl));
+    if (fr == FR_EXIST && e->tmp_ours && fs_remove(who, tmp) == FS_OK)
+        fr = fs_name_to_fresult(fs_open(&e->file, who, tmp, excl));
     if (fr == FR_EXIST) {
         files_release(hold);
         snprintf(msg, sizeof(msg), "not saved: %s is in the way (move or remove it)",
@@ -145,24 +162,24 @@ static void save(shell_t *sh, edit_t *e) {
     if (fr == FR_OK) {
         size_t pos = 0, n;
         while (fr == FR_OK && (n = editor_export(&e->ed, &pos, e->term.out, sizeof(e->term.out))) > 0) {
-            UINT wrote;
-            fr = f_write(&e->file, e->term.out, (UINT)n, &wrote);
+            size_t wrote;
+            fr = fs_to_fresult(fs_write(&e->file, e->term.out, n, &wrote));   // short: card full
             if (fr == FR_OK && wrote != n)
                 fr = FILES_FULL;            // card full
         }
-        FRESULT cr = f_close(&e->file);
+        FRESULT cr = fs_to_fresult(fs_close(&e->file));
         if (fr == FR_OK)
             fr = cr;
         if (fr != FR_OK) {
-            f_unlink(tmp);
+            fs_remove(who, tmp);
         } else {
             // FatFs can't rename over a file: remove the old one first. If the rename then
             // fails, the text is safe under the temporary name.
-            FRESULT ur = f_unlink(e->path);
+            FRESULT ur = fs_name_to_fresult(fs_remove(who, e->path));
             if (ur != FR_OK && ur != FR_NO_FILE) {
-                f_unlink(tmp);
+                fs_remove(who, tmp);
                 fr = ur;
-            } else if ((fr = f_rename(tmp, e->path)) != FR_OK) {
+            } else if ((fr = fs_name_to_fresult(fs_rename(who, tmp, e->path, 0))) != FR_OK) {
                 // Still "modified": quitting warns, and Ctrl-S tries again.
                 e->tmp_ours = true;
                 files_release(hold);
@@ -177,7 +194,7 @@ static void save(shell_t *sh, edit_t *e) {
     if (fr == FR_OK) {
         e->card = now;                  // the file is on this card now
         e->tmp_ours = false;            // renamed away
-        remember(e);                    // the next save compares with this one
+        remember(sh, e);                // the next save compares with this one
     }
     if (fr == FR_OK)
         snprintf(msg, sizeof(msg), "saved, %lu bytes", (unsigned long)editor_saved_len(&e->ed));
@@ -246,8 +263,10 @@ static size_t text_limit(void) {
 // Whether the file is there and can be edited, and its size. False after saying why; true with
 // *exists false for a file that isn't there (if that's allowed).
 static bool stat_file(shell_t *sh, const char *path, bool quiet_missing, bool *exists, size_t *size) {
-    FILINFO fi;
-    FRESULT fr = f_stat(path, &fi);
+    bool dir = false;
+    uint64_t fsize = 0;
+    int64_t mtime;
+    FRESULT fr = stat_at(files_cred(sh), path, &dir, &fsize, &mtime);
     *exists = fr == FR_OK;
     *size = 0;
     if (fr == FR_NO_FILE && quiet_missing)
@@ -256,17 +275,17 @@ static bool stat_file(shell_t *sh, const char *path, bool quiet_missing, bool *e
         shell_printf(sh, "edit: %s: %s\n", path, files_error(fr));
         return false;
     }
-    if (fi.fattrib & AM_DIR) {
+    if (dir) {
         shell_printf(sh, "edit: %s: is a directory\n", path);
         return false;
     }
-    // FSIZE_t is 64 bits on exFAT: compared before the narrowing, so 4 GB + n doesn't pass as n.
-    if (fi.fsize > (FSIZE_t)EDITOR_MAX_TEXT) {
+    // Sizes are 64 bits (exFAT): compared before the narrowing, so 4 GB + n doesn't pass as n.
+    if (fsize > (uint64_t)EDITOR_MAX_TEXT) {
         shell_printf(sh, "edit: %s: too big to edit (%llu KB, %u KB at most)\n", path,
-                     (unsigned long long)(fi.fsize / 1024), EDITOR_MAX_TEXT / 1024);
+                     (unsigned long long)(fsize / 1024), EDITOR_MAX_TEXT / 1024);
         return false;
     }
-    *size = (size_t)fi.fsize;
+    *size = (size_t)fsize;
     return true;
 }
 
@@ -303,17 +322,17 @@ static bool read_file(shell_t *sh, edit_t *e, const char *path, size_t size) {
         return false;
     }
     if (path) {
-        UINT got = 0;
-        FRESULT fr = f_open(&e->file, path, FA_READ);
-        if (fr == FR_OK && f_size(&e->file) != size) {      // grown since stat_file() (SFTP, HTTP)
-            f_close(&e->file);
+        size_t got = 0;
+        FRESULT fr = fs_to_fresult(fs_open(&e->file, files_cred(sh), path, FS_O_READ));
+        if (fr == FR_OK && fs_size(&e->file) != size) {     // grown since stat_file() (SFTP, HTTP)
+            fs_close(&e->file);
             shell_printf(sh, "edit: %s: changed while opening, try again\n", path);
             editor_free(&e->ed);
             return false;
         }
         if (fr == FR_OK) {
-            fr = f_read(&e->file, fill, (UINT)size, &got);
-            f_close(&e->file);
+            fr = fs_to_fresult(fs_read(&e->file, fill, size, &got));
+            fs_close(&e->file);
         }
         if (fr != FR_OK || got != size) {
             shell_printf(sh, "edit: %s: %s\n", path, fr != FR_OK ? files_error(fr) : "short read");
@@ -331,7 +350,7 @@ void edit_command(shell_t *sh, int argc, char **argv) {
         return;
     }
     const char *file = argv[1];
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
     edit_t *e = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*e));
     if (!e) {
         shell_printf(sh, "edit: out of memory\n");
@@ -359,17 +378,18 @@ void edit_command(shell_t *sh, int argc, char **argv) {
     // save of a new file was interrupted while writing, it's partial: the message says so.
     char tmp[PATH_LEN + sizeof(TMP_SUFFIX)];
     snprintf(tmp, sizeof(tmp), "%s%s", e->path, TMP_SUFFIX);
-    FILINFO tfi;
-    bool tmp_left = f_stat(tmp, &tfi) == FR_OK && !(tfi.fattrib & AM_DIR);
+    const fs_cred_t *who = files_cred(sh);
+    uint64_t tsize;
+    int64_t tmtime;
+    bool tmp_left = file_now(who, tmp, &tsize, &tmtime);
     bool recovered = tmp_left && !exists;
     // Both there, the .~edit newer: a finished save whose rename was cut short (the old file
     // still in place). Open the newer text; Ctrl-S installs it (#539).
     bool finished = false;
     if (tmp_left && exists) {
-        FSIZE_t osize;
-        uint16_t odate, otime;
-        if (file_now(e->path, &osize, &odate, &otime) &&
-            ((uint32_t)tfi.fdate << 16 | tfi.ftime) > ((uint32_t)odate << 16 | otime))
+        uint64_t osize;
+        int64_t omtime;
+        if (file_now(who, e->path, &osize, &omtime) && tmtime > omtime)
             finished = recovered = true;
     }
     bool ok;
@@ -384,7 +404,7 @@ void edit_command(shell_t *sh, int argc, char **argv) {
         return;
     }
     bool is_new = !exists && !recovered;
-    remember(e);                            // the file as opened (#539)
+    remember(sh, e);                        // the file as opened (#539)
     if (recovered) {
         e->ed.modified = true;              // saving puts it under the real name
         e->tmp_ours = true;                 // and replaces the leftover
