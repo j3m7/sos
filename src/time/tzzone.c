@@ -646,16 +646,14 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 // The file given (`--from`), as f_stat() answered for it: FR_OK and its size; FR_NO_FILE for a
-// directory. Two answers kept from FatFs's, so the words stay: a directory named by itself (the
-// root), which the layer answers unnamed, was FR_INVALID_NAME (f_stat() reads no entry for it);
-// and a ':', FatFs's drive prefix, was FR_INVALID_DRIVE, where the layer refuses the name
-// (FS_INVAL). In a frame of its own: the fs_stat_t is 288 bytes (stage.c's kind_at()).
+// directory; and a directory named by itself (the root), which the layer answers unnamed,
+// FR_INVALID_NAME, as f_stat() said (it reads no entry for it), so the words stay. (A ':' or a
+// control character is FS_INVAL, "invalid name": decision §12, 25.) In a frame of its own: the
+// fs_stat_t is 288 bytes (stage.c's kind_at()).
 static __attribute__((noinline)) FRESULT stat_given(const fs_cred_t *who, const char *path,
                                                     uint64_t *size) {
     fs_stat_t st;
     fs_err_t err = fs_stat(who, path, &st);
-    if (err == FS_INVAL && strchr(path, ':'))
-        return FR_INVALID_DRIVE;
     if (err != FS_OK)
         return fs_to_fresult(err);
     if (st.kind == FS_KIND_DIR)

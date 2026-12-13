@@ -572,9 +572,10 @@ TEST(from_a_file_read_and_removed_as_the_consoles) {
     finish();
 }
 
-// What f_stat() said for a name the layer answers otherwise, in the same words: the root, which
-// FatFs read no entry for, and a ':', FatFs's drive prefix.
-TEST(from_the_root_or_a_drive_prefix_says_what_fatfs_did) {
+// The root, which FatFs read no entry for, in f_stat()'s words; a ':', FatFs's drive prefix
+// (FR_INVALID_DRIVE then), is an invalid name through the layer (decision 25); a directory is no
+// such file.
+TEST(from_the_root_a_colon_or_a_directory_is_refused) {
     char want[96];
     start();
     tz("install --from /");
@@ -585,7 +586,7 @@ TEST(from_the_root_or_a_drive_prefix_says_what_fatfs_did) {
     start();
     tz("install --from " CARD_INBOX "/a:b");
     snprintf(want, sizeof(want), "timectl zone install: " CARD_INBOX "/a:b: FatFs error %d\n",
-             FR_INVALID_DRIVE);
+             FR_INVALID_NAME);
     CHECK(strstr(out, want) != NULL);
     CHECK_EQ(failed_calls, 1);
     finish();
@@ -877,7 +878,7 @@ TEST_MAIN(
     RUN(an_install_replaces_the_cards_bundle);
     RUN(from_a_plain_or_gzipped_file);
     RUN(from_a_file_read_and_removed_as_the_consoles);
-    RUN(from_the_root_or_a_drive_prefix_says_what_fatfs_did);
+    RUN(from_the_root_a_colon_or_a_directory_is_refused);
     RUN(lines_are_read_as_f_gets_read_them);
     RUN(from_a_bad_gzipped_file_installs_nothing_and_keeps_it);
     RUN(from_a_file_that_is_not_a_bundle_installs_nothing);
