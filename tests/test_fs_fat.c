@@ -263,6 +263,39 @@ TEST(dir_seek_past_end) {
     CHECK_EQ(fs_closedir(&d), FS_OK);
 }
 
+// fs_dir_id() is the first cluster f_opendir() reads (lua_held.c's identity before the layer),
+// 0 for the root, and stays when the directory grows past its first cluster.
+TEST(dir_id_first_cluster) {
+    setup();
+    CHECK_EQ(f_mkdir("/d"), FR_OK);
+    DIR raw;
+    CHECK_EQ(f_opendir(&raw, "/d"), FR_OK);
+    uint32_t sclust = (uint32_t)raw.obj.sclust;
+    f_closedir(&raw);
+    CHECK(sclust >= 2);
+    fs_dir_t d;
+    fs_id_t id;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_dir_id(&d, &id), FS_OK);
+    CHECK_EQ(id.ino, sclust);
+    CHECK_EQ(id.gen, 0);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    for (int i = 0; i < 60; i++) {                          // 128 B each: past a 4 KB cluster
+        char p[64];
+        snprintf(p, sizeof p, "/d/a-long-enough-name-%02d", i);
+        CHECK_EQ(hook_put(p, "x", 1), FS_OK);
+    }
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+    CHECK(fs_dir_size(&d) > (uint64_t)fsck_disk_fs()->csize * 512);    // past its first cluster
+    CHECK_EQ(fs_dir_id(&d, &id), FS_OK);
+    CHECK_EQ(id.ino, sclust);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_OK);
+    CHECK_EQ(fs_dir_id(&d, &id), FS_OK);
+    CHECK_EQ(id.ino, 0);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+}
+
 // What walk_dir_size() gives: the root's size isn't kept.
 TEST(dir_size_root) {
     setup();
@@ -397,6 +430,7 @@ TEST_MAIN(
     RUN(append_without_create);
     RUN(directories_named_by_themselves);
     RUN(dir_seek_past_end);
+    RUN(dir_id_first_cluster);
     RUN(dir_size_root);
     RUN(space_in_clusters);
     RUN(times_convert);

@@ -125,7 +125,8 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   to write). `hi` is the sector's low 32 bits; `lo` the offset (9 bits) with the sector's higher
   bits above it: exact for any card, no folding.
 - **Identities** (decision 23): `fs_file_id()` is the FIL's first cluster, 0 while the file is
-  empty. `fs_stat()` and `fs_readdir()` give 0: a FILINFO has no cluster.
+  empty; `fs_dir_id()` the DIR's, 0 for the root, kept as the directory grows (Lua's listing
+  compares it between pages). `fs_stat()` and `fs_readdir()` give 0: a FILINFO has no cluster.
 - **Stat and listing:** kind file or directory (exFAT has no links), mode 0644 or 0755, owner
   0. A directory's size is 0, as `f_stat()` gives it today; `fs_dir_size()` is
   `walk_dir_size()`'s (the entry's size; 0 for the root, whose size FatFs doesn't keep). The

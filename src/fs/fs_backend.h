@@ -55,6 +55,7 @@ typedef struct fs_backend {
     fs_err_t (*opendir)(fs_dir_store_t *d, const char *path);
     fs_err_t (*readdir)(fs_dir_store_t *d, fs_stat_t *st);
     uint64_t (*dir_size)(const fs_dir_store_t *d);
+    fs_err_t (*dir_id)(const fs_dir_store_t *d, fs_id_t *id);
     uint64_t (*dir_tell)(const fs_dir_store_t *d);
     fs_err_t (*dir_seek)(fs_dir_store_t *d, uint64_t pos);
     fs_err_t (*closedir)(fs_dir_store_t *d);

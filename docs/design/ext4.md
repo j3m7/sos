@@ -156,6 +156,7 @@ fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st);
 fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path);
 fs_err_t fs_readdir(fs_dir_t *d, fs_stat_t *st);  // st->name[0] == 0 at the end
 uint64_t fs_dir_size(const fs_dir_t *d);          // the directory's own space
+fs_err_t fs_dir_id(const fs_dir_t *d, fs_id_t *id); // its identity, as fs_file_id()
 uint64_t fs_dir_tell(const fs_dir_t *d);          // a place to come back to
 fs_err_t fs_dir_seek(fs_dir_t *d, uint64_t pos);  // 0: the start
 fs_err_t fs_closedir(fs_dir_t *d);
@@ -190,11 +191,15 @@ with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a lay
   The identity is the inode number and generation over ext4. Over FatFs it is the first data
   cluster (0 for an empty file), which is what `lua/lua_held.c` and `files/script_fs.c` compare
   today (decision §12, 23); a caller that looks for a changed file compares the size and time
-  as well, since over ext4 a rewrite in place keeps the inode.
-- **The getters** (`fs_tell()`, `fs_size()`, `fs_file_id()`, `fs_dir_size()`) copy one value
-  out: `f_size()` has 30 uses, and a 288-byte `fs_stat_t` for a size would be stack for a name a
-  file handle doesn't know. On a stale handle they return 0; the next read, write or close says
-  `FS_STALE`.
+  as well, since over ext4 a rewrite in place keeps the inode. Over FatFs only `fs_file_id()`
+  and `fs_dir_id()` give it (a `FILINFO` has no cluster): `fs_dir_id()` is an open directory's
+  first cluster (0 for the root), which Lua's listing compares between pages to see the
+  directory is the same one (added 2026-12-12, with `lua_held.c`'s move); over ext4 its inode
+  number and generation.
+- **The getters** (`fs_tell()`, `fs_size()`, `fs_file_id()`, `fs_dir_size()`, `fs_dir_id()`)
+  copy one value out: `f_size()` has 30 uses, and a 288-byte `fs_stat_t` for a size would be
+  stack for a name a file handle doesn't know. On a stale handle they return 0; the next read,
+  write or close says `FS_STALE`.
 - **`fs_close_at()`** gives a file the time it closes with: tar's dates without a second lookup
   of the name (#681), and the argument rule 3 asks for (§4.6) in place of `fattime_pin()`.
 - **`fs_dir_tell()` and `fs_dir_seek()`** let Lua's listing come back to its place in the next

@@ -475,6 +475,16 @@ uint64_t fs_dir_size(const fs_dir_t *d) {
     return v;
 }
 
+fs_err_t fs_dir_id(const fs_dir_t *d, fs_id_t *id) {
+    *id = (fs_id_t){ 0, 0 };
+    fs_enter();
+    fs_err_t err = dir_ready(d);
+    if (err == FS_OK)
+        err = backend->dir_id(&d->store, id);
+    fs_leave();
+    return err;
+}
+
 uint64_t fs_dir_tell(const fs_dir_t *d) {
     fs_enter();
     uint64_t v = dir_ready(d) == FS_OK ? backend->dir_tell(&d->store) : 0;

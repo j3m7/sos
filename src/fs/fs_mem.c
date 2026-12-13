@@ -43,8 +43,9 @@
 //     fs_set_times() outside FAT's range is FS_INVAL (§4.4); fs_close_at() with one stamps none.
 //   - Identity (decision 23): over FatFs, a file's first data cluster, which a file gets with
 //     its first byte and loses when cut to empty: so ino comes from a counter when a file first
-//     holds data and is 0 while it is empty; gen is 0. A directory gets one when made. Only
-//     fs_file_id() gives it: fs_stat() and fs_readdir() give 0, as FILINFO has no cluster.
+//     holds data and is 0 while it is empty; gen is 0. A directory gets one when made and keeps
+//     it (its first cluster), the root has 0 (FatFs's root DIR has no sclust). Only fs_file_id()
+//     and fs_dir_id() give it: fs_stat() and fs_readdir() give 0, as FILINFO has no cluster.
 //   - Mode 0644 for a file and 0755 for a directory, uid and gid 0; fs_set_mode() and
 //     fs_set_owner() check the name is there and change nothing (§4.5).
 //   - The card id moves on at fs_mem_reset() and fs_mem_card_change(); a card change forgets
@@ -647,6 +648,16 @@ static uint64_t m_dir_size(const fs_dir_store_t *s) {
     return live(d->node, d->serial) == NONE ? 0 : dir_bytes(d->node);
 }
 
+static fs_err_t m_dir_id(const fs_dir_store_t *s, fs_id_t *id) {
+    CALL(FS_MEM_DIR_ID);
+    const mem_dir_t *d = cdir_of(s);
+    int i = live(d->node, d->serial);
+    if (i == NONE)
+        return FS_STALE;
+    *id = (fs_id_t){ i == ROOT ? 0 : nodes[i].ino, 0 };
+    return FS_OK;
+}
+
 static uint64_t m_dir_tell(const fs_dir_store_t *s) {
     calls[FS_MEM_DIR_TELL]++;
     return cdir_of(s)->pos;
@@ -801,7 +812,7 @@ static fs_err_t m_key_of(const char *path, fs_key_t *key) {
     .open = m_open, .read = m_read, .write = m_write, .seek = m_seek, .tell = m_tell,       \
     .size = m_size, .file_id = m_file_id, .truncate = m_truncate, .sync = m_sync,           \
     .close = m_close, .stat = m_stat, .opendir = m_opendir, .readdir = m_readdir,           \
-    .dir_size = m_dir_size, .dir_tell = m_dir_tell, .dir_seek = m_dir_seek,                 \
+    .dir_size = m_dir_size, .dir_id = m_dir_id, .dir_tell = m_dir_tell, .dir_seek = m_dir_seek,                 \
     .closedir = m_closedir, .mkdir = m_mkdir, .remove = m_remove, .rename = m_rename,       \
     .set_times = m_set_times, .set_mode = m_set_mode, .set_owner = m_set_owner,             \
     .space = m_space, .card_id = m_card_id, .key_of = m_key_of
