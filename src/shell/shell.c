@@ -50,8 +50,8 @@
 #include "core/log.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
-#include "core/polltime.h"
 #include "core/memlimit.h"
+#include "core/polltime.h"
 #if SOS_HAVE_DIRTABLE
 #include "files/dirtable.h"
 #endif
@@ -2197,6 +2197,13 @@ static void run_load(shell_t *sh, char *args) {
     char *w1 = args ? strtok_r(args, " ", &save) : NULL;
     char *w2 = w1 ? strtok_r(NULL, " ", &save) : NULL;
     char *w3 = w2 ? strtok_r(NULL, " ", &save) : NULL;
+    if (w1 && strcmp(w1, "polls") == 0 && !w3 && (!w2 || strcmp(w2, "reset") == 0) &&
+        !sh->io->admin) {
+        // A reset would cut a measurement short, and each print is a long pass of its own.
+        shell_eprintf(sh, "load polls: on the serial console only\n");
+        shell_job_failed(sh);
+        return;
+    }
     if (w1 && strcmp(w1, "polls") == 0 && !w3) {
         if (!w2) {
             cmd_load_polls(sh);
@@ -2724,7 +2731,8 @@ static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W
 static const shell_word_t uptime_words[] = {W("history"), END};
 #ifdef SOS_TEST_COMMANDS
 static const shell_word_t load_polls_words[] = {W("reset"), END};
-static const shell_word_t load_words[] = {{"polls", load_polls_words, SHELL_HIDDEN}, END};
+static const shell_word_t load_words[] = {
+    {"polls", load_polls_words, SHELL_ADMIN | SHELL_HIDDEN}, END};
 #define LOAD_WORDS load_words
 #else
 #define LOAD_WORDS NULL

@@ -41,10 +41,8 @@
 #include "core/wdog.h"
 #include "core/load.h"
 #ifdef SOS_TEST_COMMANDS
-#include "core/polltime.h"
-#endif
-#ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
+#include "core/polltime.h"
 #endif
 #include "files/fsops.h"
 #if SOS_HAVE_FILES
@@ -377,6 +375,7 @@ int main(void) {
                 sshd_retry_ms = 0;
             }
         }
+        POLL_MARK("timesync-start");
         // Without the Wi-Fi chip or a network to join, no boot check of the RTC will come.
         timesync_network_possible(board_radio_ok() && settings()->wifi[0].ssid[0] != '\0');
         if (wifi_up())

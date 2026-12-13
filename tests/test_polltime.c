@@ -127,7 +127,7 @@ TEST(a_reset_clears_counts_but_keeps_names_and_order) {
     CHECK_EQ(find(&p, "sshd")->total_us, 0u);
     CHECK_EQ(find(&p, "sshd")->slow, 0u);
     t = pass(&p, t, 1, 2, 3, 5000);
-    CHECK_EQ(p.sleeps, 0u);                      // no sleep measured across the reset
+    CHECK_EQ(p.sleeps, 0u);                      // reset between passes: no gap to measure
     CHECK_EQ(p.passes, 1u);
     CHECK_EQ(find(&p, "log")->total_us, 3u);
 }
@@ -145,6 +145,73 @@ TEST(a_reset_inside_a_pass_counts_only_what_follows) {
     CHECK_EQ(find(&p, "wifi")->total_us, 30u);
     CHECK_EQ(find(&p, "wifi")->runs, 1u);
     CHECK_EQ(find(&p, "sshd")->total_us, 20u);
+}
+
+TEST(a_reset_inside_a_pass_measures_the_sleep_after_it) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    uint64_t t = pass(&p, 0, 10, 10, 10, 5000);
+    polltime_pass_begin(&p, t);                  // the pass that runs `load polls reset`
+    polltime_mark(&p, A, t);
+    polltime_reset(&p, t + 5);
+    polltime_pass_end(&p, t + 20);
+    t = pass(&p, t + 20 + 5000, 10, 10, 10, 5000);
+    CHECK_EQ(p.passes, 2u);
+    CHECK_EQ(p.sleeps, 1u);                      // the gap after the reset's pass
+    CHECK_EQ(p.sleep_us, 5000u);
+}
+
+TEST(the_zeroed_state_works_without_a_reset) {
+    static polltime_t p;                         // as the board's: never reset at boot
+    uint64_t t = pass(&p, 1000, 10, 20, 30, 5000);
+    t = pass(&p, t, 10, 20, 30, 5000);
+    CHECK_EQ(p.count, 3u);
+    CHECK_EQ(p.passes, 2u);
+    CHECK_EQ(p.work_us, 120u);
+    CHECK_EQ(p.sleeps, 1u);
+    CHECK_EQ(find(&p, "log")->total_us, 60u);
+}
+
+TEST(names_sharing_other_count_one_run_per_pass) {
+    static polltime_t p;
+    static char names[POLLTIME_SECTIONS + 4][8];
+    polltime_reset(&p, 0);
+    for (int i = 0; i < POLLTIME_SECTIONS + 4; i++)
+        snprintf(names[i], sizeof(names[i]), "s%d", i);
+    for (int k = 0; k < 2; k++) {
+        uint64_t t = (uint64_t)k * 10000;
+        polltime_pass_begin(&p, t);
+        for (int i = 0; i < POLLTIME_SECTIONS + 4; i++)
+            polltime_mark(&p, names[i], t + (uint64_t)i * 10);
+        polltime_pass_end(&p, t + (POLLTIME_SECTIONS + 4) * 10);
+    }
+    CHECK_EQ(p.sec[POLLTIME_SECTIONS - 1].runs, 2u);         // five names, two passes
+    CHECK_EQ(p.sec[POLLTIME_SECTIONS - 1].total_us, 100u);
+}
+
+TEST(a_pass_too_long_for_32_bits_is_capped) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    polltime_pass_begin(&p, 100);
+    polltime_mark(&p, A, 100);
+    polltime_pass_end(&p, 100 + 5000000000ull);  // 5000 s: past UINT32_MAX microseconds
+    CHECK_EQ(p.max_pass_us, UINT32_MAX);
+    CHECK_EQ(find(&p, "wifi")->max_us, UINT32_MAX);
+}
+
+TEST(a_clock_going_back_counts_nothing) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    polltime_pass_begin(&p, 1000);
+    polltime_mark(&p, A, 1000);
+    polltime_mark(&p, B, 900);                   // earlier than the mark before it
+    polltime_pass_end(&p, 800);                  // and than the pass's start
+    CHECK_EQ(find(&p, "wifi")->total_us, 0u);
+    CHECK_EQ(p.work_us, 0u);
+    polltime_pass_begin(&p, 700);                // before the last pass's end: no sleep
+    polltime_pass_end(&p, 710);
+    CHECK_EQ(p.sleeps, 0u);
+    CHECK_EQ(p.passes, 2u);
 }
 
 TEST(names_past_the_table_go_to_other) {
@@ -181,6 +248,11 @@ TEST_MAIN(
     RUN(work_before_the_first_mark_counts_for_the_pass_only);
     RUN(a_reset_clears_counts_but_keeps_names_and_order);
     RUN(a_reset_inside_a_pass_counts_only_what_follows);
+    RUN(a_reset_inside_a_pass_measures_the_sleep_after_it);
+    RUN(the_zeroed_state_works_without_a_reset);
+    RUN(names_sharing_other_count_one_run_per_pass);
+    RUN(a_pass_too_long_for_32_bits_is_capped);
+    RUN(a_clock_going_back_counts_nothing);
     RUN(names_past_the_table_go_to_other);
     RUN(marks_outside_a_pass_are_ignored);
 )

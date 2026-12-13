@@ -31,7 +31,9 @@ void polltime_reset(polltime_t *p, uint64_t now_us) {
     p->pass_begin_us = now_us;
     if (p->in_pass)
         p->mark_us = now_us;
-    p->prev_end_us = 0;                 // no sleep measured across a reset
+    // Between passes there is no sleep to finish measuring. In a pass (the shell's reset, the
+    // usual case) the pass's end sets it again, and the sleep after it counts.
+    p->prev_end_us = 0;
 }
 
 // The section called `name`: the loop names the same literals each pass, so a pointer match is

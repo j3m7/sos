@@ -791,7 +791,12 @@ shows which poll an idle board spends its time in, and which one made the longes
 `load` reports only as a maximum. Each section runs from its mark in `main.c` (`LOOP_SECTION`,
 the removal trace's names, plus `POLL_MARK` for stretches the trace doesn't name) to the next
 mark, or to the pass's end. The counts start at boot; `load polls reset` starts them again, so
-one scenario can be measured without a reboot.
+one scenario can be measured without a reboot. Both run on the serial console only.
+
+Reading the table disturbs it: printing it is a long pass of its own (about 150 ms on the USB
+console), counted in `console` from then on, so after a first read the `longest` column mostly
+shows that print. Measure one scenario per reset: `load polls reset`, run the scenario, then read
+`load polls` once.
 
 | Column | What it is |
 |---|---|
