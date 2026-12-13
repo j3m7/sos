@@ -233,9 +233,11 @@ well as it can and asks again where one code hides two causes:
 | `FR_INVALID_PARAMETER` | `FS_INVAL` |
 | `FILES_FULL` (a short write), `FILES_ROTATED` | `FS_NOSPC` from `fs_write()` with `*put` short, `FS_REVOKED` |
 
-Two messages change, each named in the pull request that moves its caller: an exFAT directory
-that can't take another entry reports `FS_NOSPC` ("the card is full"; in practice it is the
-card), and a name too long says so instead of "invalid name". `FS_NOPATH` over ext4 costs one
+Three messages change, each named in the pull request that moves its caller: an exFAT
+directory that can't take another entry reports `FS_NOSPC` ("the card is full"; in practice it
+is the card), a name too long says so instead of "invalid name", and a path with `:` or a
+control character is "invalid name" (`FS_INVAL`), where FatFs read the `:` as a drive prefix and
+cut the path at the control character (decision §12, 25). `FS_NOPATH` over ext4 costs one
 look at the parent, after a failure only.
 
 ### 4.3 The open-file table
