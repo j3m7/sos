@@ -96,7 +96,7 @@ static __attribute__((noinline)) FRESULT stat_at(const fs_cred_t *who, const cha
 
 // What the file is now, for edit_t.known: false if it isn't there.
 static bool file_now(const fs_cred_t *who, const char *path, uint64_t *size, int64_t *mtime) {
-    bool dir;
+    bool dir = false;
     return stat_at(who, path, &dir, size, mtime) == FR_OK && !dir;
 }
 
@@ -109,8 +109,8 @@ static void remember(shell_t *sh, edit_t *e) {
 // file removed since doesn't count: saving puts it back). FAT keeps times to 2 s, so a rewrite of
 // the same size within the same 2 s isn't seen.
 static bool changed_since(shell_t *sh, const edit_t *e) {
-    uint64_t size;
-    int64_t mtime;
+    uint64_t size = 0;
+    int64_t mtime = 0;
     if (!file_now(files_cred(sh), e->path, &size, &mtime))
         return false;
     return !e->known || size != e->known_size || mtime != e->known_mtime;
