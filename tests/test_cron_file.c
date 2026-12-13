@@ -39,22 +39,26 @@ static void asked(const fs_cred_t *who) {
 }
 
 fs_err_t __real_fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags);
+fs_err_t __wrap_fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags);
 fs_err_t __wrap_fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags) {
     asked(who);
     return __real_fs_open(f, who, path, flags);
 }
 fs_err_t __real_fs_mkdir(const fs_cred_t *who, const char *path);
+fs_err_t __wrap_fs_mkdir(const fs_cred_t *who, const char *path);
 fs_err_t __wrap_fs_mkdir(const fs_cred_t *who, const char *path) {
     asked(who);
     return __real_fs_mkdir(who, path);
 }
 fs_err_t __real_fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags);
+fs_err_t __wrap_fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags);
 fs_err_t __wrap_fs_rename(const fs_cred_t *who, const char *from, const char *to,
                           unsigned flags) {
     asked(who);
     return __real_fs_rename(who, from, to, flags);
 }
 fs_err_t __real_fs_remove(const fs_cred_t *who, const char *path);
+fs_err_t __wrap_fs_remove(const fs_cred_t *who, const char *path);
 fs_err_t __wrap_fs_remove(const fs_cred_t *who, const char *path) {
     asked(who);
     return __real_fs_remove(who, path);
