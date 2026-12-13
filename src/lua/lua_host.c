@@ -382,7 +382,7 @@ static void serve_stat(void) {
         // FatFs's FILINFO gave them.
         fs_err_t err = stat_at(path, &st);
         if (err != FS_OK) {
-            FRESULT fr = lua_held_fresult(err, path);
+            FRESULT fr = fs_to_fresult(err);
             req_error(files_error(fr));
             if (fr == FR_NO_FILE || fr == FR_NO_PATH || fr == FR_INVALID_NAME)
                 lua_req.result = LUA_REQ_NOT_FOUND;

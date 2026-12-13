@@ -8,7 +8,7 @@
 // page, made big files slow and listings quadratic. And between two chunks another shell could
 // replace the file, or the card could be swapped, splicing two versions into what the script got.
 //
-// Now one file (or DIR) stays open while consecutive requests name the same path and continue
+// Now one file (or directory) stays open while consecutive requests name the same path and continue
 // where the last one stopped; a jump in the offset seeks (a file) or starts the directory again.
 // The card it was opened on is kept: a request on another card fails (FILES_CARD_CHANGED in
 // lua_host.c). The end of the file or directory closes it, as does any other request, an error,
@@ -20,13 +20,9 @@
 // (files_hold(), #849), so `sd unmount`, `sd format` and `sd check` refuse instead of cutting it:
 // for at most LUA_HELD_IDLE_US after the script's last request.
 //
-// A file is read through the file layer (src/fs, docs/design/ext4.md §8 phase 2) as FS_USER: a
-// script's reads are SFTP's, even when it was started on the console (lua_host.c,
-// req_may_write()). A directory is still read through FatFs itself (DIR, f_readdir()): a page
-// goes on from a place that is where an entry's set starts (blk_ofs), and a directory's identity
-// is its first cluster, neither of which the layer gives (fs_dir_tell() is the place after a set;
-// no call gives a directory's identity). Results stay FatFs's FRESULTs, the layer's mapped back
-// (lua_held_fresult()), so the words scripts get don't change.
+// Files and directories are read through the file layer (src/fs, docs/design/ext4.md §8 phase 2)
+// as FS_USER: a script's reads are SFTP's, even when it was started on the console (lua_host.c,
+// req_may_write()). Results stay FatFs's FRESULTs (fs_to_fresult()), as files_error() words them.
 //
 // No SDK, so the host tests run it on a FatFs image through the layer's FatFs backend
 // (tests/test_lua_held.c).
@@ -36,8 +32,6 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-
-#include "ff.h"
 
 #include "fs/fs.h"
 #include "fs/fs_fresult.h"
@@ -56,16 +50,15 @@ typedef struct {
     uint32_t card;          // the card it was opened on (files_card())
     uint64_t pos;           // FILE: the next byte; DIR: the place after the last entry handed
                             // out (lua_held_list(): 0 at the start)
-    uint32_t id;            // its first cluster when opened (a file's from fs_file_id(),
-                            // lua_held_read_id(); a directory's from the DIR, lua_held_list(),
-                            // 0 for the root)
-    fs_file_t f;            // FILE: through the layer, as FS_USER
-    DIR d;                  // DIR: FatFs's own (see above)
-    FILINFO carry;          // DIR: an entry read that didn't fit in the last page
+    uint32_t id;            // its identity when opened (fs_file_id(), lua_held_read_id();
+                            // fs_dir_id(), lua_held_list()): over FatFs its first cluster, a
+                            // directory's 0 for the root
+    fs_file_t f;            // FILE
+    fs_dir_t d;             // DIR
+    fs_stat_t carry;        // DIR: an entry read that didn't fit in the last page
     bool has_carry;
-    uint32_t carry_place;   // DIR: carry's place in the directory
-    uint32_t opens;         // fs_open/f_opendir calls since boot (for the tests)
-    uint32_t seek_fallbacks; // reopens whose seek to the place failed and read up to it (tests)
+    uint32_t carry_place;   // DIR: the place after carry (fs_dir_tell())
+    uint32_t opens;         // fs_open/fs_opendir calls since boot (for the tests)
     uint32_t hold;          // the files hold while f or d is open (files/holds.h, #849)
 } lua_held_t;
 
@@ -76,19 +69,6 @@ typedef struct {
 // The file isn't the one an earlier chunk came from (lua_held_read_id()): replaced, or cut
 // below the place reached. FatFs's FR_INVALID_PARAMETER, which a read never gives otherwise.
 #define LUA_HELD_FILE_CHANGED FR_INVALID_PARAMETER
-
-// A layer result as the FRESULT FatFs gave for the same read (fs/fs_fresult.h), so that
-// files_error() words it as before. One case more than fs_to_fresult(): FatFs takes a ':' in a
-// path for a drive name before anything else (FR_INVALID_DRIVE, which files_error() words as
-// FatFs's own text), where the layer refuses the path (FS_INVAL). FatFs ends the path at a control
-// character, so a ':' counts only before one.
-static inline FRESULT lua_held_fresult(fs_err_t err, const char *path) {
-    if (err == FS_INVAL)
-        for (const unsigned char *p = (const unsigned char *)path; *p >= 0x20; p++)
-            if (*p == ':')
-                return FR_INVALID_DRIVE;
-    return fs_to_fresult(err);
-}
 
 // Close whatever is held (no-op if nothing).
 void lua_held_release(lua_held_t *h);
@@ -130,11 +110,12 @@ FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint3
 // entries; *count 0 at the end. Not FR_OK: nothing is held afterwards.
 //
 // The page starts after the place *resume (0: the start; else what the last page set it to),
-// and *resume is set to the place after this page's last entry. A place is where an entry sits in
-// the directory, not how many came before it (#990): a script that deletes entries between pages,
-// the one just given or any other, gets every remaining entry once, whether the directory stays
-// open or is opened again (idle, another request, another directory's loop) and the place found
-// again by skipping what lies before it. *id is the directory's identity, its first cluster: with
+// and *resume is set to the place after this page's last entry (fs_dir_tell() after it). A place
+// is where an entry sits in the directory, not how many came before it (#990): a script that
+// deletes entries between pages, the one just given or any other, gets every remaining entry
+// once, whether the directory stays open or is opened again (idle, another request, another
+// directory's loop) and goes back to the place (fs_dir_seek()). *id is the directory's identity
+// (fs_dir_id(), over FatFs its first cluster): with
 // *id not 0 (what an earlier page gave), a directory that isn't that one any more (removed and
 // made again, renamed over) gives LUA_HELD_FILE_CHANGED and nothing; *id is set to this one's.
 FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,

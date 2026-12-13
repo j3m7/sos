@@ -4,8 +4,8 @@
 // Unit tests for src/lua/lua_held.c on a FatFs image: a file read in chunks is opened once and
 // read in order; a directory listed in pages is opened once and every entry comes once; a card
 // change refuses the next chunk; the held file can't be replaced meanwhile (FR_LOCKED); after
-// release nothing is held (#517). Files are read through the file layer's FatFs backend
-// (src/fs/fs_fat.c), directories through FatFs itself, as in the firmware.
+// release nothing is held (#517). Files and directories are read through the file layer's FatFs
+// backend (src/fs/fs_fat.c), as in the firmware; the tests look at the card with FatFs itself.
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -25,13 +25,23 @@
 
 static lua_held_t h;
 
-// A mount, as the firmware's: a new card to the file layer, which lua_held.c's file reads go
+// A mount, as the firmware's: a new card to the file layer, which lua_held.c's reads go
 // through, so a handle a test leaves open is forgotten (the card's generation stays the same).
 static bool mount(fsck_disk_t *d) {
     if (!fsck_disk_mount(d))
         return false;
     fs_init(&fs_fat_backend);
     return true;
+}
+
+// FatFs's own DIR of `path`, opened and closed beside lua_held.c's (whose DIR is inside the file
+// layer's handle): its first cluster, size and contiguity, as the held one read them.
+static DIR raw_dir(const char *path) {
+    DIR d;
+    memset(&d, 0, sizeof(d));
+    CHECK_EQ(f_opendir(&d, path), FR_OK);
+    f_closedir(&d);
+    return d;
 }
 
 // sos.read's loop (lua_core1.c read_file): chunks from 0 until one comes back empty.
@@ -337,10 +347,11 @@ TEST(an_open_handle_holds_the_files) {
 }
 
 // A file is read through the file layer (phase 2, #1196) with FatFs's results as before: the
-// identity is the first cluster FatFs's own FIL has; a missing file, a name FatFs refuses and a
-// ':' (a drive name to FatFs, which the layer refuses as a path) give what f_open() gives. A
-// control character is where the layer differs: FatFs ended the path there and opened what came
-// before it; the layer refuses the path (FR_INVALID_NAME, "invalid name").
+// identity is the first cluster FatFs's own FIL has; a missing file and a name FatFs refuses give
+// what f_open() gives. A ':' and a control character are where the layer differs (the user's
+// decision, 2026-12-12, with decision 16's messages): FatFs read a ':' as a drive name
+// (FR_INVALID_DRIVE) and ended the path at a control character, opening what came before it;
+// the layer refuses both paths (FR_INVALID_NAME, "invalid name").
 TEST(a_file_read_through_the_layer_answers_as_fatfs) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && mount(disk));
@@ -357,15 +368,16 @@ TEST(a_file_read_through_the_layer_answers_as_fatfs) {
     CHECK(id >= 2);
     f_close(&f);
     lua_held_release(&h);
-    static const char *const paths[] = {"/none", "/d", "/d/none/x", "/no/x", "/a*b", "/a:b",
-                                        "/f.bin:x", "/"};
+    static const char *const paths[] = {"/none", "/d", "/d/none/x", "/no/x", "/a*b", "/"};
     for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
         FRESULT want = f_open(&f, paths[i], FA_READ);
         CHECK(want != FR_OK);
         CHECK_EQ(lua_held_read(&h, paths[i], 0, 1, 0, buf, CHUNK, &got), want);
         CHECK(h.kind == LUA_HELD_NONE && !h.open);
     }
-    CHECK_EQ(lua_held_read(&h, "/a:b", 0, 1, 0, buf, CHUNK, &got), FR_INVALID_DRIVE);
+    CHECK_EQ(f_open(&f, "/a:b", FA_READ), FR_INVALID_DRIVE);
+    CHECK_EQ(lua_held_read(&h, "/a:b", 0, 1, 0, buf, CHUNK, &got), FR_INVALID_NAME);
+    CHECK_EQ(lua_held_read(&h, "/f.bin:x", 0, 1, 0, buf, CHUNK, &got), FR_INVALID_NAME);
     CHECK_EQ(f_open(&f, "/f.bin\x01:x", FA_READ), FR_OK);          // FatFs: "/f.bin"
     f_close(&f);
     CHECK_EQ(lua_held_read(&h, "/f.bin\x01:x", 0, 1, 0, buf, CHUNK, &got), FR_INVALID_NAME);
@@ -587,9 +599,11 @@ TEST(a_directory_that_grows_between_pages_goes_on) {
                                &count), FR_OK);
         CHECK(count > 0 && count < first);
         CHECK(h.open);
-        CHECK_EQ(h.d.obj.stat == 2, contiguous);        // the case each pass is for
+        DIR held_dir = raw_dir("/d");
+        CHECK_EQ(held_dir.obj.stat == 2, contiguous);   // the case each pass is for
         uint32_t first_id = id;
-        FSIZE_t size_before = h.d.obj.objsize;
+        CHECK_EQ(first_id, (uint32_t)held_dir.obj.sclust);
+        FSIZE_t size_before = held_dir.obj.objsize;
         for (int i = first; i < first + 1500; i++) {    // 4 slots each: well past one cluster
             char p[96];
             snprintf(p, sizeof(p), "/d/entry-with-a-long-name-%04d.txt", i);
@@ -645,7 +659,7 @@ TEST(a_directory_grown_by_another_writer_reads_on) {
     int64_t count;
     CHECK_EQ(lua_held_list(&h, "/c", &resume, &id, 1, now_t, small, sizeof(small), &used,
                            &count), FR_OK);
-    CHECK(h.open && h.d.obj.stat == 2);
+    CHECK(h.open && raw_dir("/c").obj.stat == 2);
     CHECK(count > 0 && count < 10);
     static bool seen[300];
     memset(seen, 0, sizeof(seen));
@@ -690,8 +704,10 @@ TEST(a_directory_grown_by_another_writer_reads_on) {
 // the error is raised. Nothing is held after.
 static void damage_sector_after(const lua_held_t *held, fsck_disk_t *disk, uint32_t sectors_on) {
     FATFS *fs = fsck_disk_fs();
-    CHECK(held->d.obj.stat == 2);                       // contiguous: offset -> sector directly
-    uint64_t lba = fs->database + (uint64_t)(held->d.obj.sclust - 2) * fs->csize +
+    DIR d = raw_dir(held->path);
+    CHECK(d.obj.stat == 2);                             // contiguous: offset -> sector directly
+    CHECK_EQ(held->id, (uint32_t)d.obj.sclust);
+    uint64_t lba = fs->database + (uint64_t)(d.obj.sclust - 2) * fs->csize +
                    held->carry_place / 512 + sectors_on;
     uint8_t sec[512];
     fsck_disk_get(disk, lba, sec);
@@ -762,7 +778,7 @@ TEST(a_removed_carry_doesnt_come) {
                                &count), FR_OK);
         CHECK(h.has_carry);
         char carry[300], gone[300], p[320];
-        snprintf(carry, sizeof(carry), "%s", h.carry.fname);
+        snprintf(carry, sizeof(carry), "%s", h.carry.name);
         if (w == 1) {                                   // another spelling of it
             for (char *c = carry; *c; c++)
                 if (*c >= 'a' && *c <= 'z')
@@ -775,7 +791,7 @@ TEST(a_removed_carry_doesnt_come) {
             snprintf(carry, sizeof(carry), "%s", (const char *)small + 5);
         snprintf(p, sizeof(p), "/d/%s", carry);
         CHECK_EQ(f_unlink(p), FR_OK);
-        snprintf(gone, sizeof(gone), "%s", w == 2 ? carry : h.carry.fname);
+        snprintf(gone, sizeof(gone), "%s", w == 2 ? carry : h.carry.name);
         lua_held_removed(&h, p);
         CHECK_EQ(h.open, w != 3);
         CHECK_EQ(h.has_carry, w == 2);
@@ -947,7 +963,6 @@ TEST(a_reopen_reads_from_the_place_not_the_start) {
         CHECK_EQ(fr, FR_OK);
         CHECK_EQ(total, N);
         CHECK(pages > 20);
-        CHECK_EQ(h.seek_fallbacks, 0u);
         // Without a table, the walk reads the chain's FAT sectors: one per 128 clusters passed.
         CHECK(worst_over <= (tables ? 8u : 40u));
         uint32_t jumps = dirtable_ff_stats().seeks - seeks0;
@@ -1003,7 +1018,8 @@ TEST(the_seek_at_the_end_of_a_directory) {
 }
 
 // A listing's place at the very end (all given, then asked again after a reopen) and one past the
-// directory's size: both end with nothing, the second through the read-up fallback.
+// directory's size (taken down to it): both end with nothing, the second by the seek past the
+// directory's space, which the FatFs backend reads as the end.
 TEST(a_place_at_or_past_the_end) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && mount(disk));
@@ -1021,16 +1037,13 @@ TEST(a_place_at_or_past_the_end) {
     lua_held_release(&h);
     CHECK_EQ(page_names("/d", &resume, &id, names, 300, &fr), 0);   // at the end, reopened
     CHECK_EQ(fr, FR_OK);
-    CHECK_EQ(h.seek_fallbacks, 0u);
-    DIR d;
-    CHECK_EQ(f_opendir(&d, "/d"), FR_OK);
-    uint32_t past = (uint32_t)d.obj.objsize + 1;        // rounds down to the size: one past
-    f_closedir(&d);
+    CHECK(resume < raw_dir("/d").obj.objsize);          // inside the directory's space
+    uint32_t past = (uint32_t)raw_dir("/d").obj.objsize + 1;   // taken down to the size: past
     lua_held_release(&h);
     uint32_t r = past, i2 = id;
     CHECK_EQ(page_names("/d", &r, &i2, names, 300, &fr), 0);
     CHECK_EQ(fr, FR_OK);
-    CHECK_EQ(h.seek_fallbacks, 1u);
+    CHECK(h.kind == LUA_HELD_DIR && h.ended && !h.open);   // the end, by the seek
     lua_held_release(&h);
     fsck_disk_unmount();
     fsck_disk_free(disk);
@@ -1038,7 +1051,7 @@ TEST(a_place_at_or_past_the_end) {
 
 // A directory removed and made again at the same first cluster (so the identity check passes),
 // longer or shorter than before: the listing goes on as the read-up did, the longer one by the
-// seek, the shorter one (the place past its end) by the fallback.
+// seek, the shorter one (the place past its end) as the end.
 TEST(a_remade_directory_with_the_same_first_cluster) {
     for (int longer = 1; longer >= 0; longer--) {
         fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
@@ -1077,67 +1090,75 @@ TEST(a_remade_directory_with_the_same_first_cluster) {
             CHECK_EQ(fr, FR_OK);
             CHECK(longer ? n > 0 && !strcmp(names[0], want) : n == 0 && !want[0]);
         }
-        CHECK_EQ(h.seek_fallbacks, longer ? 0u : 1u);
+        CHECK_EQ(longer, raw_dir("/d").obj.objsize > resume);  // the place inside it, or past
         lua_held_release(&h);
         fsck_disk_unmount();
         fsck_disk_free(disk);
     }
 }
 
-// The last set given freed with the one before it, and a longer set made in their slots: it
-// starts before the place and covers it, so the seek lands on one of its secondary entries. The
-// listing goes on with the next entry after the place, as the read-up did, and the new set (before
-// the place) doesn't come, as before.
+// A longer set made in freed slots around the place (the place after the last set given). Freed
+// with the one before it, the last set given leaves room for the longer set before the place: it
+// ends before it, and the seek lands on the next set. Freed with the next set (not given yet),
+// it leaves room for one that starts before the place and covers it: the seek lands on one of its
+// secondary entries, which FatFs skips. Either way the listing goes on with the first set that
+// starts at or after the place, as the read-up did, and the new set (started before the place)
+// doesn't come, as before.
 TEST(a_place_inside_a_newer_longer_set) {
-    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && mount(disk));
-    CHECK_EQ(f_mkdir("/d"), FR_OK);
-    for (int i = 0; i < 1000; i++) {                   // 3 entries each: 96 B a set
-        char p[32];
-        snprintf(p, sizeof(p), "/d/s%04d", i);
+    for (int over = 0; over < 2; over++) {
+        fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+        CHECK(disk && mount(disk));
+        CHECK_EQ(f_mkdir("/d"), FR_OK);
+        for (int i = 0; i < 1000; i++) {               // 3 entries each: 96 B a set
+            char p[32];
+            snprintf(p, sizeof(p), "/d/s%04d", i);
+            CHECK(fsck_disk_put_file(p, 0, 0));
+        }
+        memset(&h, 0, sizeof(h));
+        static char names[600][80];
+        uint32_t resume = 0, id = 0;
+        FRESULT fr;
+        int n = page_names("/d", &resume, &id, names, 600, &fr);
+        CHECK(n > 10 && n < 1000);
+        lua_held_release(&h);
+        int k = -1;
+        sscanf(names[n - 1], "s%d", &k);
+        char p[96];
+        if (over)
+            snprintf(p, sizeof(p), "/d/s%04d", k + 1);  // the next set, not given yet
+        else
+            snprintf(p, sizeof(p), "/d/%s", names[n - 2]);
+        CHECK_EQ(f_unlink(p), FR_OK);
+        snprintf(p, sizeof(p), "/d/%s", names[n - 1]);
+        CHECK_EQ(f_unlink(p), FR_OK);
+        static const char longname[] = "a-name-of-five-entries-in-the-freed-slots";   // 5 entries
+        snprintf(p, sizeof(p), "/d/%s", longname);
         CHECK(fsck_disk_put_file(p, 0, 0));
+        DIR d;
+        FILINFO fi;
+        CHECK_EQ(f_opendir(&d, "/d"), FR_OK);
+        DWORD at = 0;
+        while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+            if (!strcmp(fi.fname, longname))
+                at = d.blk_ofs;
+        f_closedir(&d);
+        CHECK(at < resume);                             // starts before the place
+        CHECK_EQ(at + 5 * 32 > resume, over);           // and covers it, or ends before it
+        char want[FF_LFN_BUF + 1];
+        readup_first("/d", resume, want, sizeof(want));
+        char next[16];
+        snprintf(next, sizeof(next), "s%04d", k + 1 + over);
+        CHECK(!strcmp(want, next));
+        uint32_t r = resume, i2 = id;
+        int m = page_names("/d", &r, &i2, names, 600, &fr);
+        CHECK_EQ(fr, FR_OK);
+        CHECK(m > 0 && !strcmp(names[0], want));
+        for (int i = 0; i < m; i++)
+            CHECK(strcmp(names[i], longname));
+        lua_held_release(&h);
+        fsck_disk_unmount();
+        fsck_disk_free(disk);
     }
-    memset(&h, 0, sizeof(h));
-    static char names[600][80];
-    uint32_t resume = 0, id = 0;
-    FRESULT fr;
-    int n = page_names("/d", &resume, &id, names, 600, &fr);
-    CHECK(n > 10 && n < 1000);
-    lua_held_release(&h);
-    char p[96];
-    snprintf(p, sizeof(p), "/d/%s", names[n - 2]);
-    CHECK_EQ(f_unlink(p), FR_OK);
-    snprintf(p, sizeof(p), "/d/%s", names[n - 1]);
-    CHECK_EQ(f_unlink(p), FR_OK);
-    static const char longname[] = "a-name-of-five-entries-in-the-freed-slots";   // 41: 5 entries
-    snprintf(p, sizeof(p), "/d/%s", longname);
-    CHECK(fsck_disk_put_file(p, 0, 0));
-    DIR d;
-    FILINFO fi;
-    CHECK_EQ(f_opendir(&d, "/d"), FR_OK);
-    DWORD at = 0;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
-        if (!strcmp(fi.fname, longname))
-            at = d.blk_ofs;
-    f_closedir(&d);
-    CHECK(at < resume - 1 && at + 5 * 32 > resume - 1);  // starts before the place, covers it
-    char want[FF_LFN_BUF + 1];
-    readup_first("/d", resume, want, sizeof(want));
-    int k = -1;
-    sscanf(names[n - 1], "s%d", &k);
-    char next[16];
-    snprintf(next, sizeof(next), "s%04d", k + 1);
-    CHECK(!strcmp(want, next));
-    uint32_t r = resume, i2 = id;
-    int m = page_names("/d", &r, &i2, names, 600, &fr);
-    CHECK_EQ(fr, FR_OK);
-    CHECK(m > 0 && !strcmp(names[0], want));
-    for (int i = 0; i < m; i++)
-        CHECK(strcmp(names[i], longname));
-    CHECK_EQ(h.seek_fallbacks, 0u);
-    lua_held_release(&h);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
 }
 
 TEST_MAIN(

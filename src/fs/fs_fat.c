@@ -395,7 +395,7 @@ static uint64_t fat_dir_tell(const fs_dir_store_t *s) {
 // By the directory's cluster chain (ffx_dir_seek(), #1036), not by reading the entries before
 // the place. A place at or past the directory's last cluster (a directory made again shorter
 // than when the place was told) is FR_INT_ERR, after which the DIR is unusable until rewound,
-// as lua_held.c's seek_place() does; it then reads as ended, as a place past the last entry
+// as lua_held.c's seek_place() did before it moved onto the layer; it then reads as ended, as a place past the last entry
 // within the last cluster reads, and as the memory backend has it.
 static fs_err_t fat_dir_seek(fs_dir_store_t *s, uint64_t pos) {
     fat_dir_t *d = fdir(s);

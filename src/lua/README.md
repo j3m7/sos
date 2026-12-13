@@ -155,18 +155,17 @@ service, not a Lua permission, #415). `sos.sd.info` is a health table (`LH_SD`) 
 
 Core 0 answers these requests through the file layer (`src/fs`, docs/design/ext4.md §8, phase
 2) as `FS_USER`, whoever started the script; nothing on core 1 calls it. Results keep FatFs's
-words (`files_error()` of the `FRESULT` each layer code came from, `lua_held_fresult()`). The
-directory a listing holds (`lua_held_list()`) is still FatFs's own `DIR`: its place (where an
-entry's set starts) and its identity (its first cluster) are not layer calls.
+words (`files_error()` of the `FRESULT` each layer code came from, `fs_to_fresult()`).
 
 `sos.list` and `sos.dir` (#990) are built by **`lua_dir.c`** (pure Lua C API, tested on the host
 over `lua_held.c` on a FatFs image: `tests/test_lua_dir.c`) on a page function `lua_core1.c`
-gives it: one `LR_LIST` each. A page goes on from a *place* in the directory (where the last
-entry's set sits, `lua_held_list()`), carried by core 1 with the directory's identity, so a loop
-that removes entries skips none and nested loops each keep their own. A directory opened again
-(after idle, another request, the other loop of a nested pair) goes to its place with
-`ffx_dir_seek()` (SOS's change to `lib/fatfs/source/ff.c`, #1036): by the cluster chain, or the
-directory table's map, not by reading every entry before it. `sos.dir`'s iterator is
+gives it: one `LR_LIST` each. A page goes on from a *place* in the directory (`fs_dir_tell()`
+after the last entry, `lua_held_list()`), carried by core 1 with the directory's identity
+(`fs_dir_id()`), so a loop that removes entries skips none and nested loops each keep their own. A
+directory opened again (after idle, another request, the other loop of a nested pair) goes to
+its place with `fs_dir_seek()` (over FatFs `ffx_dir_seek()`, SOS's change to
+`lib/fatfs/source/ff.c`, #1036): by the cluster chain, or the directory table's map, not by
+reading every entry before it. `sos.dir`'s iterator is
 the `for`'s to-be-closed value: a loop ended early sends `LR_DIR_CLOSE`, which closes core 0's
 directory if it is that one. Core 0 keeps the directory open across an `LR_REMOVE` of one of its
 entries (`lua_held_is_child()`).

@@ -140,8 +140,9 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   outside 1980 to 2107, `FS_INVAL`. Directories are never stamped (decision 21).
 - **Directory places:** `fs_dir_tell()` is the DIR's byte offset (past the last entry set read);
   `fs_dir_seek()` goes there by the cluster chain (`ffx_dir_seek()`). A place at or past the last
-  cluster rewinds the DIR, as `lua_held.c` does, and then reads as the end, as a place past the
-  last entry inside the last cluster does.
+  cluster rewinds the DIR, as `lua_held.c` did before it moved onto the layer, and then reads as
+  the end, as a place past the last entry inside the last cluster does. Lua's listing
+  (`lua_held.c`) keeps the place after each entry and comes back to it this way.
 - **Space:** as `sd` counts it: the volume's clusters, and the free ones through
   `freecount_get()` (the watchdog fed). FatFs keeps the count after the first one, so only the
   first call after a mount reads the allocation bitmap.

@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // sos.dir and sos.list (src/lua/lua_dir.c, #990) with a real Lua state, over core 0's listing
-// (src/lua/lua_held.c) on a FatFs image, as the firmware wires them: a page is one
+// (src/lua/lua_held.c) on a FatFs image through the file layer's FatFs backend, as the firmware
+// wires them: a page is one
 // lua_held_list(), a loop ended early lets go of its directory (LR_DIR_CLOSE), a removal lets go
 // of whatever is held unless it removes an entry of the directory held (lua_host.c's rule), and
 // so does any other request. The script's memory is capped at 128 KB, as on the board: sos.dir
@@ -20,6 +21,8 @@
 
 #include "ff.h"
 #include "fsck_disk.h"
+#include "fs/fs.h"
+#include "fs/fs_fat.h"
 #include "lua/lua_bridge.h"
 #include "lua/lua_dir.h"
 #include "lua/lua_held.h"
@@ -153,6 +156,7 @@ static fsck_disk_t *disk;
 static void start(void) {
     disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && fsck_disk_mount(disk));
+    fs_init(&fs_fat_backend);           // lua_held.c's listing goes through the layer
     memset(&held, 0, sizeof(held));
     pages = closes = 0;
 }
