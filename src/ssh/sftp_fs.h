@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// File functions for wolfSSH's SFTP server (see src/ssh/sftp_wolf.c), on the SD card (FatFs).
+// File functions for wolfSSH's SFTP server (see src/ssh/sftp_wolf.c), on the SD card: its
+// directory handles through the file layer (src/fs), its files still through FatFs (the second
+// SFTP pull request of #1196 moves them).
 
 #ifndef SOS_SFTP_FS_H
 #define SOS_SFTP_FS_H
@@ -9,10 +11,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "ff.h"
+#include "fs/fs.h"
 
-// The SFTP EXCL open flag, in a bit no FA_* uses (they end at 0x30): wolfSSH's port maps it to
-// FA_OPEN_EXISTING, 0, so it was lost (sftp_wolf.c redefines WOLFSSH_O_EXCL to this; #521).
+// The open flags wolfSSH builds from the SFTP request (sftp_wolf.c's WOLFSSH_O_*): FatFs's FA_*
+// values, as wolfSSH's FatFs port had them, so sftp_fs.c reads them as before (it checks they
+// match, with static asserts). CREAT is FA_CREATE_NEW | FA_OPEN_ALWAYS and TRUNC
+// FA_CREATE_ALWAYS, as in the port; sftp_fs.c turns them into one FatFs mode.
+#define SFTP_FS_READ    0x01            // FA_READ
+#define SFTP_FS_WRITE   0x02            // FA_WRITE
+#define SFTP_FS_CREAT   0x14            // FA_CREATE_NEW | FA_OPEN_ALWAYS
+#define SFTP_FS_TRUNC   0x08            // FA_CREATE_ALWAYS
+#define SFTP_FS_APPEND  0x30            // FA_OPEN_APPEND
+// The SFTP EXCL open flag, in a bit no FA_* uses (they end at 0x30): wolfSSH's FatFs port mapped
+// it to FA_OPEN_EXISTING, 0, so it was lost (#521).
 #define SFTP_FS_EXCL 0x40
 
 // A write past the end leaves a gap, which SFTP says reads as zeros. FatFs's extending seek
@@ -22,7 +33,7 @@
 // order; only a resumed or odd transfer leaves one at all.
 #define SFTP_FS_GAP_MAX (1024 * 1024)
 
-// `flags` are wolfSSH's WOLFSSH_O_* for FatFs (FA_* bits, and SFTP_FS_EXCL). Returns a
+// `flags` are the SFTP_FS_* above. Returns a
 // descriptor, or -1.
 int sftp_fs_open(const char *path, int flags);
 // Read/write at `offset` (the SFTP request's: two words, low first, as wolfSSH's word32[2]);
@@ -30,16 +41,17 @@ int sftp_fs_open(const char *path, int flags);
 int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offset);
 int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int *offset);
 int sftp_fs_close(int fd);
-// Directory handles (OPENDIR, CLOSE). Each holds a FatFs lock slot while open, so they are
-// counted: SFTP_MAX_DIRS_SESSION per session (`session` names it: wolfSSH's WOLFSSH), and
-// SFTP_MAX_DIRS in all, within SFTP_MAX_OPEN with the open files (sftp_fs.c). opendir returns 0,
-// or -1 (refused, or FatFs failed); closedir gives one of the session's places back. wolfSSH
-// copies the DIR after the open: the one closed may be another copy of it. dirs_full is true when
-// one more of `session`'s would be refused by a limit: wolfSSH (the patched wolfsftp.c) asks it
-// before opening, and refuses with FAILURE "Too Many Open Directory Handles".
+// Directory handles (OPENDIR, CLOSE), opened through the file layer as FS_USER. Each holds a
+// FatFs lock slot while open, so they are counted: SFTP_MAX_DIRS_SESSION per session (`session`
+// names it: wolfSSH's WOLFSSH), and SFTP_MAX_DIRS in all, within SFTP_MAX_OPEN with the open
+// files (sftp_fs.c). opendir returns 0, or -1 (refused, or the layer failed); closedir gives one
+// of the session's places back. The handle stays where it was opened until it is closed (the
+// layer knows it by its address): sftp_wolf.c keeps it in a heap block of its own. dirs_full is
+// true when one more of `session`'s would be refused by a limit: wolfSSH (the patched
+// wolfsftp.c) asks it before opening, and refuses with FAILURE "Too Many Open Directory Handles".
 bool sftp_fs_dirs_full(const void *session);
-int sftp_fs_opendir(DIR *dir, const char *path, const void *session);
-int sftp_fs_closedir(DIR *dir, const void *session);
+int sftp_fs_opendir(fs_dir_t *dir, const char *path, const void *session);
+int sftp_fs_closedir(fs_dir_t *dir, const void *session);
 int sftp_fs_dirs_open(void);        // directory handles open, all sessions (tests)
 
 int sftp_fs_remove(const char *path);

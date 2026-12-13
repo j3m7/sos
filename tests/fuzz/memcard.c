@@ -31,6 +31,8 @@
 typedef struct {
     bool used, dir;
     BYTE attr;
+    bool dated;                         // memcard_set_date()'s fdate and ftime, not the default
+    uint16_t fdate, ftime;
     char path[CARD_PATH];
     uint8_t data[CARD_FILE];
     size_t len;
@@ -116,8 +118,8 @@ static void fill_info(const entry_t *e, FILINFO *fno) {
     memset(fno, 0, sizeof(*fno));
     fno->fsize = e->dir ? 0 : e->len;
     fno->fattrib = e->attr;
-    fno->fdate = (uint16_t)((46u << 9) | (11u << 5) | 28u);    // 2026-11-28
-    fno->ftime = (uint16_t)(12u << 11);
+    fno->fdate = e->dated ? e->fdate : (uint16_t)((46u << 9) | (11u << 5) | 28u);  // 2026-11-28
+    fno->ftime = e->dated ? e->ftime : (uint16_t)(12u << 11);
     snprintf(fno->fname, sizeof(fno->fname), "%s", strrchr(e->path, '/') + 1);
 }
 
@@ -139,6 +141,18 @@ void memcard_reset(void) {
             memcpy(card[e].data, start[i].data, card[e].len);
         }
     }
+}
+
+void memcard_set_date(const char *path, uint16_t fdate, uint16_t ftime) {
+    char cp[CARD_PATH];
+    int i = canon(path, false, cp) ? find(cp) : -1;
+    if (i < 0) {
+        fprintf(stderr, "memcard: memcard_set_date(\"%s\"): no such entry\n", path);
+        abort();
+    }
+    card[i].dated = true;
+    card[i].fdate = fdate;
+    card[i].ftime = ftime;
 }
 
 // --- files -----------------------------------------------------------------------------------

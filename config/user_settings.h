@@ -101,14 +101,14 @@ extern "C"
    channel without a pty is refused. */
 #define WOLFSSH_SHELL
 #define NO_TERMIOS
-/* SFTP on the SD card. wolfsftp.c is compiled through src/ssh/sftp_wolf.c, which replaces the FatFs
- * port's file functions (open/pread/pwrite/close) with SOS ones (src/ssh/sftp_fs.c): the port's
- * drop the file offset and keep a static pool of WOLFSSH_FATFS_MAX_FILES open files. A target with
- * no card (SOS_HAVE_FILES 0) has no SFTP: src/ssh/sftp_none.c ends such a session. */
+/* SFTP on the SD card, with wolfSSH's user file system: wolfsftp.c is compiled through
+ * src/ssh/sftp_wolf.c, which defines every file macro it uses, onto SOS's file layer (src/fs) and
+ * src/ssh/sftp_fs.c (wolfSSH's FatFs port, WOLFSSH_FATFS, until #1196: its file functions dropped
+ * the file offset). With NO_FILESYSTEM (below), wolfssh/port.h defines none of them itself. A
+ * target with no card (SOS_HAVE_FILES 0) has no SFTP: src/ssh/sftp_none.c ends such a session. */
 #if SOS_HAVE_FILES
 #define WOLFSSH_SFTP
-#define WOLFSSH_FATFS
-#define WOLFSSH_FATFS_MAX_FILES 1
+#define WOLFSSH_USER_FILESYSTEM
 #endif
 /* The largest file offset wolfSSH accepts. Its default is 2 GiB - 1 without SIZEOF_OFF_T 8, which
  * would refuse a SETSTAT size of 2 GiB or more (#676). SOS's file functions take the full 64-bit

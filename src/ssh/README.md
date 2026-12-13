@@ -176,11 +176,20 @@ private key never leaves the device. The flash write goes through `flash_safe_ex
 
 ## SFTP (`sftp_wolf.c`, `sftp_fs.c`)
 
-wolfSSH's SFTP server (`wolfsftp.c`) is compiled through `sftp_wolf.c`, so its file functions
-can be replaced without patching wolfSSH. Its FatFs port ignores the request's file offset,
-can't overwrite a file, and reports failed removes and renames as successes.
+wolfSSH's SFTP server (`wolfsftp.c`) is compiled through `sftp_wolf.c`, with wolfSSH's user file
+system (`WOLFSSH_USER_FILESYSTEM`): `sftp_wolf.c` defines every file macro `wolfsftp.c` uses. Its
+FatFs port, used until #1196, ignored the request's file offset, couldn't overwrite a file, and
+reported failed removes and renames as successes.
 
-- **`sftp_fs.c`** provides the replacements: positioned reads and writes (so resumed transfers
+- **Directories and attributes** go through the file layer (`fs/`), as `FS_USER`: listings
+  (`fs_opendir()`, `fs_readdir()`; an open directory is a heap block, since wolfSSH copies its
+  handles and a layer handle must stay where it was opened) and STAT, LSTAT, FSTAT
+  (`fs_stat()`). What a client sees is what the FatFs port showed: sizes' low 32 bits, every
+  directory `drwxr-xr-x`, the port's special names. Two things changed on the user's decision of
+  2026-12-12: every file is `-rwxr-xr-x` (the port said `----------` or `-r--r--r--` for one
+  without FAT's archive bit), and a date of 0 lists as 1979-11-30 00:00, whatever the time.
+
+- **`sftp_fs.c`** provides the file functions, still on FatFs: positioned reads and writes (so resumed transfers
   work), overwriting, and correct error codes. Uploads are synced about once a second while they
   run (`files_sync_if_due()`, as `tee` and `cp` do), so `ls` shows their size meanwhile.
 - **Write check:** every change passes `files_write_allowed()` (`files/`), so SFTP can't write

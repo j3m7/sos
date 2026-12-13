@@ -24,6 +24,14 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssh/error.h>              // WS_PERMISSIONS
 
+// sftp_fs.h's open flags are FatFs's, as wolfSSH's FatFs port passed them.
+_Static_assert(SFTP_FS_READ == FA_READ && SFTP_FS_WRITE == FA_WRITE, "SFTP_FS_READ, _WRITE");
+_Static_assert(SFTP_FS_CREAT == (FA_CREATE_NEW | FA_OPEN_ALWAYS), "SFTP_FS_CREAT");
+_Static_assert(SFTP_FS_TRUNC == FA_CREATE_ALWAYS && SFTP_FS_APPEND == FA_OPEN_APPEND,
+               "SFTP_FS_TRUNC, _APPEND");
+_Static_assert(!(SFTP_FS_EXCL & (FA_READ | FA_WRITE | FA_CREATE_NEW | FA_CREATE_ALWAYS |
+                                 FA_OPEN_ALWAYS | FA_OPEN_APPEND)), "SFTP_FS_EXCL");
+
 #define SFTP_MAX_OPEN 8         // across all SFTP sessions (FatFs allows FF_FS_LOCK = 16 in all)
 // Directory handles hold a FatFs lock slot too, and count in the same SFTP_MAX_OPEN with the
 // files. A client can't fill it with listings: at most this many in all, and per session.
@@ -242,13 +250,14 @@ bool sftp_fs_dirs_full(const void *session) {
            dirs_open(NULL) >= SFTP_MAX_DIRS || files_open() + dirs_open(NULL) >= SFTP_MAX_OPEN;
 }
 
-int sftp_fs_opendir(DIR *dir, const char *path, const void *session) {
+int sftp_fs_opendir(fs_dir_t *dir, const char *path, const void *session) {
     if (sftp_fs_dirs_full(session))
         return -1;
     for (int i = 0; i < SFTP_MAX_DIRS; i++) {
         if (dir_session[i])
             continue;
-        if (f_opendir(dir, path) != FR_OK)
+        // FS_USER: SFTP's cred (ext4.md §4.1); a listing reads, which no rule limits yet.
+        if (fs_opendir(dir, &FS_USER, path) != FS_OK)
             return -1;
         dir_session[i] = session;
         return 0;
@@ -256,14 +265,14 @@ int sftp_fs_opendir(DIR *dir, const char *path, const void *session) {
     return -1;                      // SFTP_MAX_DIRS open
 }
 
-int sftp_fs_closedir(DIR *dir, const void *session) {
+int sftp_fs_closedir(fs_dir_t *dir, const void *session) {
     for (int i = 0; i < SFTP_MAX_DIRS; i++) {
         if (dir_session[i] == session) {
             dir_session[i] = NULL;
             break;
         }
     }
-    return f_closedir(dir) == FR_OK ? 0 : -1;
+    return fs_closedir(dir) == FS_OK ? 0 : -1;
 }
 
 int sftp_fs_dirs_open(void) {
