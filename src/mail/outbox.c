@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// mail send on the card (see outbox.h).
+// mail send on the card (see outbox.h), through the file layer (src/fs) as the cred of the shell
+// that started the send.
 
 #include "mail/outbox.h"
 
@@ -11,7 +12,6 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
-#include "ff.h"
 #include "files/holds.h"
 #include "files/stage.h"
 #include "fs/fs_fresult.h"
@@ -28,7 +28,8 @@ typedef enum {
 struct outbox_build {
     draft_t d;                          // the first parse, then the second
     phase_t phase;
-    FIL draft;
+    const fs_cred_t *who;               // every file call of the build (outbox_build_start())
+    fs_file_t draft;
     bool draft_open;
     files_hold_t draft_hold;            // the files hold while draft is open (#849)
     stage_t stage;
@@ -71,7 +72,7 @@ static const char *fr_text(FRESULT fr) {
 static void draft_close(outbox_build_t *b) {
     if (!b->draft_open)
         return;
-    f_close(&b->draft);
+    fs_close(&b->draft);
     b->draft_open = false;
     files_release(b->draft_hold);
 }
@@ -109,24 +110,35 @@ static void fail_draft(outbox_build_t *b) {
     fail(b, "the draft can't be sent", why);
 }
 
-// Each directory of p that isn't there.
-static FRESULT make_dirs(const char *p) {
+// Whether `path` is there. The stat on its own frame (noinline), off its callers'.
+static __attribute__((noinline)) bool there(const fs_cred_t *who, const char *path) {
+    fs_stat_t st;
+    return fs_stat(who, path, &st) == FS_OK;
+}
+
+// Each directory of p that isn't there, made as `who`. A name that is there already is passed,
+// as FatFs's FR_EXIST passed it: the layer refuses a protected one (/var) to `who` before it
+// looks (FS_ACCES), so that refusal counts as "there" when the name is. (files_make_dirs()'s
+// rule, but a file in the way passes here as it did: the stage then fails on it.)
+static fs_err_t make_dirs(const fs_cred_t *who, const char *p) {
     char buf[OUTBOX_PATH_MAX];
     size_t n = strlen(p);
     if (n >= sizeof(buf))
-        return FR_INVALID_NAME;
+        return FS_INVAL;
     memcpy(buf, p, n + 1);
     for (size_t i = 1; i <= n; i++) {
         if (buf[i] != '/' && buf[i] != '\0')
             continue;
         char c = buf[i];
         buf[i] = '\0';
-        FRESULT fr = f_mkdir(buf);
+        fs_err_t err = fs_mkdir(who, buf);
+        if (err == FS_ACCES && there(who, buf))
+            err = FS_EXIST;
         buf[i] = c;
-        if (fr != FR_OK && fr != FR_EXIST)
-            return fr;
+        if (err != FS_OK && err != FS_EXIST)
+            return err;
     }
-    return FR_OK;
+    return FS_OK;
 }
 
 // The shape and envelope of a parse, digested: two parses that agree give the same digest.
@@ -205,11 +217,22 @@ static void on_body(void *ctx, const char *data, size_t n, bool eol) {
 
 // --- the build -----------------------------------------------------------------------------------
 
-bool outbox_build_start(outbox_build_t *b, const char *draft_path, const char *out_dir,
-                        const mail_msg_opts_t *o, outbox_env_t *env) {
+// The draft's size and time now, to tell an edit at the settle. The stat on its own frame.
+static __attribute__((noinline)) void stamp(const fs_cred_t *who, const char *draft_path,
+                                            outbox_env_t *env) {
+    fs_stat_t st;
+    if (fs_stat(who, draft_path, &st) == FS_OK) {
+        env->draft_size = (uint32_t)st.size;
+        env->draft_mtime = st.mtime;
+    }
+}
+
+bool outbox_build_start(outbox_build_t *b, const fs_cred_t *who, const char *draft_path,
+                        const char *out_dir, const mail_msg_opts_t *o, outbox_env_t *env) {
     memset(b, 0, sizeof(*b));
     memset(env, 0, sizeof(*env));
     b->env = env;
+    b->who = who;
     b->o = *o;
     b->phase = P_PARSE1;
     b->wfr = FR_OK;
@@ -220,19 +243,14 @@ bool outbox_build_start(outbox_build_t *b, const char *draft_path, const char *o
     }
     strcpy(b->draft_path, draft_path);
     strcpy(b->out_dir, out_dir);
-    FRESULT fr = f_open(&b->draft, draft_path, FA_READ);
+    FRESULT fr = fs_to_fresult(fs_open(&b->draft, who, draft_path, FS_O_READ));
     if (fr != FR_OK) {
         fail(b, "the draft can't be opened", fr == FR_NO_FILE ? "no such draft" : fr_text(fr));
         return false;
     }
     b->draft_open = true;
     b->draft_hold = files_hold();
-    FILINFO fi;                             // what it is now, to tell an edit at the settle
-    if (f_stat(draft_path, &fi) == FR_OK) {
-        env->draft_size = (uint32_t)fi.fsize;
-        env->draft_date = fi.fdate;
-        env->draft_time = fi.ftime;
-    }
+    stamp(who, draft_path, env);            // what it is now, to tell an edit at the settle
     draft_init(&b->d, NULL, NULL);
     return true;
 }
@@ -241,8 +259,8 @@ bool outbox_build_start(outbox_build_t *b, const char *draft_path, const char *o
 // well); false otherwise (more to come, or failed: see the phase).
 static bool feed(outbox_build_t *b) {
     for (size_t taken = 0; taken < OUTBOX_STEP_READ; taken += CHUNK) {
-        UINT got = 0;
-        FRESULT fr = f_read(&b->draft, b->rbuf, CHUNK, &got);
+        size_t got = 0;
+        FRESULT fr = fs_to_fresult(fs_read(&b->draft, b->rbuf, CHUNK, &got));
         if (fr != FR_OK) {
             fail(b, "the draft can't be read", fr_text(fr));
             return false;
@@ -276,9 +294,9 @@ static void begin_message(outbox_build_t *b) {
     memcpy(b->env->eml, b->out_dir, dl);
     b->env->eml[dl] = '/';
     memcpy(b->env->eml + dl + 1, name, 37);
-    FRESULT fr = make_dirs(b->out_dir);
+    FRESULT fr = fs_name_to_fresult(make_dirs(b->who, b->out_dir));
     if (fr == FR_OK)
-        fr = stage_open(&b->stage, &FS_USER, b->env->eml);     // under /var/mail/_out
+        fr = stage_open(&b->stage, b->who, b->env->eml);       // under /var/mail/_out
     if (fr != FR_OK) {
         fail(b, "the message can't be written", fr_text(fr));
         return;
@@ -293,7 +311,7 @@ static void begin_message(outbox_build_t *b) {
         fail(b, "the message can't be built", b->msg.error);
         return;
     }
-    if (f_lseek(&b->draft, 0) != FR_OK) {
+    if (fs_seek(&b->draft, 0) != FS_OK) {
         fail(b, "the draft can't be read", NULL);
         return;
     }
@@ -370,7 +388,7 @@ void outbox_build_end(outbox_build_t *b) {
 // --- the send ------------------------------------------------------------------------------------
 
 struct outbox_source {
-    FIL f;
+    fs_file_t f;
     bool open;
     files_hold_t hold;                  // the files hold while f is open (#849)
     wc_Sha256 sha;
@@ -389,7 +407,7 @@ static const char *changed_text = "the message changed on the card after it was 
 // The file only: the hash stays for source_check().
 static void source_close_file(outbox_source_t *s) {
     if (s->open) {
-        f_close(&s->f);
+        fs_close(&s->f);
         files_release(s->hold);
     }
     s->open = false;
@@ -397,10 +415,10 @@ static void source_close_file(outbox_source_t *s) {
 
 static int source_read(void *ctx, uint8_t *buf, size_t cap) {
     outbox_source_t *s = ctx;
-    UINT got = 0;
+    size_t got = 0;
     if (!s->open)                           // read to its end already (closed there)
         return 0;
-    if (f_read(&s->f, buf, (UINT)cap, &got) != FR_OK)
+    if (fs_read(&s->f, buf, cap, &got) != FS_OK)
         return -1;
     if (got == 0) {
         source_close_file(s);               // the end: nothing more is read from the card
@@ -410,8 +428,8 @@ static int source_read(void *ctx, uint8_t *buf, size_t cap) {
         s->changed = true;
         return -1;
     }
-    wc_Sha256Update(&s->sha, buf, got);
-    s->size += got;
+    wc_Sha256Update(&s->sha, buf, (word32)got);
+    s->size += (uint32_t)got;               // fits: at most what is left of env->size
     return (int)got;
 }
 
@@ -424,10 +442,10 @@ static const char *source_check(void *ctx) {
     return NULL;
 }
 
-bool outbox_source_open(outbox_source_t *s, const outbox_env_t *env) {
+bool outbox_source_open(outbox_source_t *s, const fs_cred_t *who, const outbox_env_t *env) {
     memset(s, 0, sizeof(*s));
     s->env = env;
-    if (f_open(&s->f, env->eml, FA_READ) != FR_OK)
+    if (fs_open(&s->f, who, env->eml, FS_O_READ) != FS_OK)
         return false;
     s->open = true;
     s->hold = files_hold();
@@ -467,79 +485,79 @@ static bool mark_path(const char *draft_path, char *out, size_t cap) {
     return n > 0 && (size_t)n < cap;
 }
 
-bool outbox_maybe_sent(const char *draft_path) {
+bool outbox_maybe_sent(const fs_cred_t *who, const char *draft_path) {
     char mark[OUTBOX_PATH_MAX + 8];
-    FILINFO fi;
-    return mark_path(draft_path, mark, sizeof(mark)) && f_stat(mark, &fi) == FR_OK;
+    return mark_path(draft_path, mark, sizeof(mark)) && there(who, mark);
 }
 
-// Remove the .eml: true if it's gone (FR_LOCKED while a source still has it open).
-static bool gone(const char *eml) {
-    FRESULT fr = f_unlink(eml);
-    return fr == FR_OK || fr == FR_NO_FILE;
+// Remove the .eml: true if it's gone (FS_BUSY while a source still has it open).
+static bool gone(const fs_cred_t *who, const char *eml) {
+    fs_err_t err = fs_remove(who, eml);
+    return err == FS_OK || err == FS_NOENT;
 }
 
 static const char *eml_left = "the message's copy in /var/mail/_out couldn't be removed";
 
-static FRESULT make_mark(const char *mark) {
-    FIL f;
-    FRESULT fr = f_open(&f, mark, FA_WRITE | FA_CREATE_ALWAYS);
-    if (fr == FR_OK)
-        fr = f_close(&f);
-    return fr;
+// The mark made (emptied if there). The handle on its own frame (noinline), off its callers'.
+static __attribute__((noinline)) fs_err_t make_mark(const fs_cred_t *who, const char *mark) {
+    fs_file_t f;
+    fs_err_t err = fs_open(&f, who, mark, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+    if (err == FS_OK)
+        err = fs_close(&f);
+    return err;
 }
 
-bool outbox_mark_inflight(outbox_env_t *env, const char *draft_path) {
+bool outbox_mark_inflight(const fs_cred_t *who, outbox_env_t *env, const char *draft_path) {
     char mark[OUTBOX_PATH_MAX + 8];
-    FILINFO fi;
     if (!mark_path(draft_path, mark, sizeof(mark)))
         return false;
-    env->mark_before = f_stat(mark, &fi) == FR_OK;
-    if (!env->mark_before && make_mark(mark) != FR_OK)
+    env->mark_before = there(who, mark);
+    if (!env->mark_before && make_mark(who, mark) != FS_OK)
         return false;
     env->mark_made = true;
     return true;
 }
 
-// The draft is still the one built (size and time as at the build): false if edited since.
-static bool draft_as_built(const outbox_env_t *env, const char *draft_path) {
-    FILINFO fi;
-    if (f_stat(draft_path, &fi) != FR_OK)
+// The draft is still the one built (size and time as at the build): false if edited since. The
+// stat on its own frame (noinline).
+static __attribute__((noinline)) bool draft_as_built(const fs_cred_t *who, const outbox_env_t *env,
+                                                     const char *draft_path) {
+    fs_stat_t st;
+    if (fs_stat(who, draft_path, &st) != FS_OK)
         return true;                        // gone: nothing to keep
-    return fi.fsize == env->draft_size && fi.fdate == env->draft_date &&
-           fi.ftime == env->draft_time;
+    return st.size == env->draft_size && st.mtime == env->draft_mtime;
 }
 
-const char *outbox_settle(const outbox_env_t *env, const char *draft_path, smtp_outcome_t outcome,
-                          bool keep_copy) {
+const char *outbox_settle(const fs_cred_t *who, const outbox_env_t *env, const char *draft_path,
+                          smtp_outcome_t outcome, bool keep_copy) {
     char mark[OUTBOX_PATH_MAX + 8];
     if (!mark_path(draft_path, mark, sizeof(mark)))
         return "a path is too long";
-    FRESULT fr = FR_OK;
+    fs_err_t err = FS_OK;
     switch (outcome) {
     case SMTP_SENT: {
         const char *kept = NULL;
-        if (!draft_as_built(env, draft_path)) {
+        if (!draft_as_built(who, env, draft_path)) {
             kept = "the draft was changed since it was built: kept (what was sent is the version "
                    "shown)";
-            f_unlink(mark);                 // what the mark was about has gone out
+            (void)fs_remove(who, mark);     // what the mark was about has gone out
         } else {
-            fr = f_unlink(draft_path);
-            if (fr != FR_OK && fr != FR_NO_FILE)
+            err = fs_remove(who, draft_path);
+            if (err != FS_OK && err != FS_NOENT)
                 return "the draft couldn't be removed";     // its mark stays with it (F039)
-            f_unlink(mark);
+            (void)fs_remove(who, mark);
         }
-        if (!keep_copy && !gone(env->eml))
+        if (!keep_copy && !gone(who, env->eml))
             return eml_left;
         return kept;
     }
     case SMTP_NOT_SENT:
         if (env->mark_made && !env->mark_before)
-            f_unlink(mark);                 // this attempt's: nothing went out
-        return gone(env->eml) ? NULL : eml_left;
+            (void)fs_remove(who, mark);     // this attempt's: nothing went out
+        return gone(who, env->eml) ? NULL : eml_left;
     case SMTP_MAYBE_SENT: {
-        fr = make_mark(mark);
-        return fr == FR_OK ? NULL : "the draft couldn't be marked";
+        err = make_mark(who, mark);
+        return err == FS_OK ? NULL : "the draft couldn't be marked";
     }
     }
     return NULL;

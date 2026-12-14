@@ -107,7 +107,7 @@ static outbox_result_t build(unsigned *steps) {
     mail_msg_opts_t o = opts();
     free(b);
     b = malloc(outbox_build_size());
-    if (!outbox_build_start(b, DRAFT, OUT, &o, &env))
+    if (!outbox_build_start(b, &FS_USER, DRAFT, OUT, &o, &env))
         return OUTBOX_FAILED;
     outbox_result_t r = OUTBOX_RUNNING;
     unsigned n = 0;
@@ -183,7 +183,7 @@ TEST(drafts_it_refuses) {
     mail_msg_opts_t o = opts();
     free(b);
     b = malloc(outbox_build_size());
-    CHECK(!outbox_build_start(b, DRAFTS "/none", OUT, &o, &env));
+    CHECK(!outbox_build_start(b, &FS_USER, DRAFTS "/none", OUT, &o, &env));
     CHECK(strstr(outbox_build_error(b), "no such draft") != NULL);
 }
 
@@ -196,7 +196,7 @@ TEST(the_draft_is_held_during_the_build) {
     mail_msg_opts_t o = opts();
     free(b);
     b = malloc(outbox_build_size());
-    CHECK(outbox_build_start(b, DRAFT, OUT, &o, &env));
+    CHECK(outbox_build_start(b, &FS_USER, DRAFT, OUT, &o, &env));
     CHECK_EQ(outbox_build_step(b), OUTBOX_RUNNING);     // the first parse done, the second next
     CHECK_EQ(stub_holders, 2);                          // the draft read, the .eml staged
     FIL f;
@@ -225,7 +225,7 @@ TEST(stopped_mid_build) {
     mail_msg_opts_t o = opts();
     free(b);
     b = malloc(outbox_build_size());
-    CHECK(outbox_build_start(b, DRAFT, OUT, &o, &env));
+    CHECK(outbox_build_start(b, &FS_USER, DRAFT, OUT, &o, &env));
     for (int i = 0; i < 40; i++)
         outbox_build_step(b);                           // well into the second parse
     outbox_build_end(b);                                // Ctrl-C
@@ -243,7 +243,7 @@ TEST(a_card_change_mid_build_leaves_no_holds) {
     mail_msg_opts_t o = opts();
     free(b);
     b = malloc(outbox_build_size());
-    CHECK(outbox_build_start(b, DRAFT, OUT, &o, &env));
+    CHECK(outbox_build_start(b, &FS_USER, DRAFT, OUT, &o, &env));
     CHECK_EQ(outbox_build_step(b), OUTBOX_RUNNING);
     CHECK_EQ(stub_holders, 2);
     card_gen++;
@@ -268,7 +268,7 @@ static smtp_state_t send_built(void) {
     static outbox_source_t *src;
     free(src);
     src = malloc(outbox_source_size());
-    CHECK(outbox_source_open(src, &env));
+    CHECK(outbox_source_open(src, &FS_USER, &env));
     const char *rcpt[DRAFT_RCPT_MAX];
     for (unsigned i = 0; i < env.nrcpt; i++)
         rcpt[i] = env.rcpt[i];
@@ -320,13 +320,13 @@ TEST(sent_and_settled) {
     CHECK_EQ(srv.data_len, n);
     CHECK(!memcmp(srv.data, eml, n));                   // the server got the built bytes
     CHECK(strstr(srv.log, "RCPT TO:<hid@example.net>") != NULL);    // Bcc only in the envelope
-    CHECK(outbox_settle(&env, DRAFT, SMTP_SENT, false) == NULL);
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_SENT, false) == NULL);
     CHECK(!exists(DRAFT) && !exists(env.eml));
 
     fresh_card();                                       // sent=append keeps the copy
     write_file(DRAFT, draft, sizeof(draft) - 1);
     CHECK_EQ(build(NULL), OUTBOX_DONE);
-    CHECK(outbox_settle(&env, DRAFT, SMTP_SENT, true) == NULL);
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_SENT, true) == NULL);
     CHECK(!exists(DRAFT) && exists(env.eml));
 }
 
@@ -338,17 +338,17 @@ TEST(an_open_copy_is_reported_left) {
     static outbox_source_t *src;
     free(src);
     src = malloc(outbox_source_size());
-    CHECK(outbox_source_open(src, &env));
+    CHECK(outbox_source_open(src, &FS_USER, &env));
     CHECK_EQ(stub_holders, 1);
-    const char *left = outbox_settle(&env, DRAFT, SMTP_SENT, false);
+    const char *left = outbox_settle(&FS_USER, &env, DRAFT, SMTP_SENT, false);
     CHECK(left != NULL && strstr(left, "/var/mail/_out") != NULL);
     CHECK(!exists(DRAFT) && exists(env.eml));
-    left = outbox_settle(&env, DRAFT, SMTP_NOT_SENT, false);
+    left = outbox_settle(&FS_USER, &env, DRAFT, SMTP_NOT_SENT, false);
     CHECK(left != NULL && exists(env.eml));
     outbox_source_close(src);
     outbox_source_close(src);                           // again: given back once
     no_holds_left();
-    CHECK(outbox_settle(&env, DRAFT, SMTP_NOT_SENT, false) == NULL);
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_NOT_SENT, false) == NULL);
     CHECK(!exists(env.eml));
     free(src);
     src = NULL;
@@ -361,7 +361,7 @@ TEST(a_source_read_to_its_end_lets_go) {
     write_file(DRAFT, draft, sizeof(draft) - 1);
     CHECK_EQ(build(NULL), OUTBOX_DONE);
     outbox_source_t *src = calloc(1, outbox_source_size());
-    CHECK(src && outbox_source_open(src, &env));
+    CHECK(src && outbox_source_open(src, &FS_USER, &env));
     CHECK(outbox_source_reading(src));
     mail_source_t lit = outbox_source_literal(src);
     uint8_t buf[512];
@@ -377,7 +377,8 @@ TEST(a_source_read_to_its_end_lets_go) {
     CHECK_EQ(stub_holders, 0);
     CHECK(lit.check(lit.ctx) == NULL);
     CHECK_EQ(lit.read(lit.ctx, buf, sizeof(buf)), 0);
-    CHECK(outbox_settle(&env, DRAFT, SMTP_SENT, false) == NULL);   // nothing open: removed
+    // Nothing open: removed.
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_SENT, false) == NULL);
     CHECK(!exists(env.eml));
     outbox_source_close(src);
     no_holds_left();
@@ -398,7 +399,7 @@ TEST(a_changed_message_isnt_sent) {
     CHECK_EQ(smtp_outcome(&s), SMTP_NOT_SENT);
     CHECK(strstr(smtp_error(&s), "changed on the card") != NULL);
     CHECK_EQ(srv.messages, 0);
-    CHECK(outbox_settle(&env, DRAFT, SMTP_NOT_SENT, false) == NULL);
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_NOT_SENT, false) == NULL);
     CHECK(exists(DRAFT) && !exists(env.eml));
 
     fresh_card();                                       // grown: stopped at the extra bytes
@@ -427,31 +428,31 @@ TEST(the_mark_is_made_before_the_send) {
     fresh_card();
     write_file(DRAFT, draft, sizeof(draft) - 1);
     CHECK_EQ(build(NULL), OUTBOX_DONE);
-    CHECK(!outbox_maybe_sent(DRAFT));
-    CHECK(outbox_mark_inflight(&env, DRAFT));
-    CHECK(outbox_maybe_sent(DRAFT));                    // there before any answer (F038)
+    CHECK(!outbox_maybe_sent(&FS_USER, DRAFT));
+    CHECK(outbox_mark_inflight(&FS_USER, &env, DRAFT));
+    CHECK(outbox_maybe_sent(&FS_USER, DRAFT));                    // there before any answer (F038)
     CHECK(env.mark_made && !env.mark_before);
     CHECK_EQ(send_built(), SMTP_S_READY);
     CHECK_EQ(smtp_outcome(&s), SMTP_SENT);
-    CHECK(outbox_settle(&env, DRAFT, SMTP_SENT, false) == NULL);
-    CHECK(!outbox_maybe_sent(DRAFT) && !exists(DRAFT));
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_SENT, false) == NULL);
+    CHECK(!outbox_maybe_sent(&FS_USER, DRAFT) && !exists(DRAFT));
 
     fresh_card();                                       // not sent: this attempt's mark goes
     write_file(DRAFT, draft, sizeof(draft) - 1);
     CHECK_EQ(build(NULL), OUTBOX_DONE);
-    CHECK(outbox_mark_inflight(&env, DRAFT));
-    CHECK(outbox_settle(&env, DRAFT, SMTP_NOT_SENT, false) == NULL);
-    CHECK(!outbox_maybe_sent(DRAFT) && exists(DRAFT));
+    CHECK(outbox_mark_inflight(&FS_USER, &env, DRAFT));
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_NOT_SENT, false) == NULL);
+    CHECK(!outbox_maybe_sent(&FS_USER, DRAFT) && exists(DRAFT));
 
     fresh_card();                                       // ...but a mark from an earlier attempt
     write_file(DRAFT, draft, sizeof(draft) - 1);        // stays: that one may have gone out
     CHECK_EQ(build(NULL), OUTBOX_DONE);
-    CHECK(outbox_settle(&env, DRAFT, SMTP_MAYBE_SENT, false) == NULL);
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_MAYBE_SENT, false) == NULL);
     CHECK_EQ(build(NULL), OUTBOX_DONE);                 // sent again later
-    CHECK(outbox_mark_inflight(&env, DRAFT));
+    CHECK(outbox_mark_inflight(&FS_USER, &env, DRAFT));
     CHECK(env.mark_before);
-    CHECK(outbox_settle(&env, DRAFT, SMTP_NOT_SENT, false) == NULL);
-    CHECK(outbox_maybe_sent(DRAFT));
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_NOT_SENT, false) == NULL);
+    CHECK(outbox_maybe_sent(&FS_USER, DRAFT));
 }
 
 // F039: a draft that can't be removed (open elsewhere, FF_FS_LOCK) keeps its mark.
@@ -459,12 +460,12 @@ TEST(a_draft_held_open_keeps_its_mark) {
     fresh_card();
     write_file(DRAFT, draft, sizeof(draft) - 1);
     CHECK_EQ(build(NULL), OUTBOX_DONE);
-    CHECK(outbox_mark_inflight(&env, DRAFT));
+    CHECK(outbox_mark_inflight(&FS_USER, &env, DRAFT));
     FIL held;
     CHECK(f_open(&held, DRAFT, FA_READ) == FR_OK);
-    const char *left = outbox_settle(&env, DRAFT, SMTP_SENT, false);
+    const char *left = outbox_settle(&FS_USER, &env, DRAFT, SMTP_SENT, false);
     CHECK(left && strstr(left, "the draft couldn't be removed"));
-    CHECK(exists(DRAFT) && outbox_maybe_sent(DRAFT));
+    CHECK(exists(DRAFT) && outbox_maybe_sent(&FS_USER, DRAFT));
     f_close(&held);
 }
 
@@ -474,24 +475,72 @@ TEST(a_draft_edited_meanwhile_is_kept) {
     fresh_card();
     write_file(DRAFT, draft, sizeof(draft) - 1);
     CHECK_EQ(build(NULL), OUTBOX_DONE);
-    CHECK(outbox_mark_inflight(&env, DRAFT));
+    CHECK(outbox_mark_inflight(&FS_USER, &env, DRAFT));
     static const char edited[] = "To: ana@example.com\nSubject: Lunch, later\n\nNew text\n";
     write_file(DRAFT, edited, sizeof(edited) - 1);     // another size
-    const char *left = outbox_settle(&env, DRAFT, SMTP_SENT, false);
+    const char *left = outbox_settle(&FS_USER, &env, DRAFT, SMTP_SENT, false);
     CHECK(left && strstr(left, "changed since it was built: kept"));
-    CHECK(exists(DRAFT) && !outbox_maybe_sent(DRAFT) && !exists(env.eml));
+    CHECK(exists(DRAFT) && !outbox_maybe_sent(&FS_USER, DRAFT) && !exists(env.eml));
 }
 
 TEST(maybe_sent_marks_the_draft) {
     fresh_card();
     write_file(DRAFT, draft, sizeof(draft) - 1);
     CHECK_EQ(build(NULL), OUTBOX_DONE);
-    CHECK(!outbox_maybe_sent(DRAFT));
-    CHECK(outbox_settle(&env, DRAFT, SMTP_MAYBE_SENT, false) == NULL);
-    CHECK(outbox_maybe_sent(DRAFT));
+    CHECK(!outbox_maybe_sent(&FS_USER, DRAFT));
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_MAYBE_SENT, false) == NULL);
+    CHECK(outbox_maybe_sent(&FS_USER, DRAFT));
     CHECK(exists(DRAFT) && exists(env.eml));            // both kept
-    CHECK(outbox_settle(&env, DRAFT, SMTP_SENT, false) == NULL);   // sent later: all gone
-    CHECK(!outbox_maybe_sent(DRAFT) && !exists(DRAFT));
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_SENT, false) == NULL);   // sent later: all gone
+    CHECK(!outbox_maybe_sent(&FS_USER, DRAFT) && !exists(DRAFT));
+}
+
+// Every file call goes as the cred it is given (the shell's that started the send): a build into
+// the protected /var/conf, its mark and its settle are refused to an SSH shell (FS_USER) and
+// change nothing; the console's (FS_CONSOLE) go through, the stage in /var/conf/tmp.
+#define CONF_DRAFT "/var/conf/d/hello"
+#define CONF_OUT   "/var/conf/out"
+TEST(the_send_goes_as_its_cred) {
+    fresh_card();
+    f_mkdir("/var/conf");
+    f_mkdir("/var/conf/d");
+    write_file(CONF_DRAFT, draft, sizeof(draft) - 1);
+    mail_msg_opts_t o = opts();
+    free(b);
+    b = malloc(outbox_build_size());
+    CHECK(outbox_build_start(b, &FS_USER, CONF_DRAFT, CONF_OUT, &o, &env));  // the read: allowed
+    outbox_result_t r = OUTBOX_RUNNING;
+    while (r == OUTBOX_RUNNING)
+        r = outbox_build_step(b);
+    CHECK_EQ(r, OUTBOX_FAILED);
+    CHECK(!strcmp(outbox_build_error(b),
+                  "the message can't be written: denied (read-only, a directory, or no room for "
+                  "it)"));
+    outbox_build_end(b);
+    no_holds_left();
+    CHECK(!exists(CONF_OUT));
+    CHECK(!outbox_mark_inflight(&FS_USER, &env, CONF_DRAFT));
+    CHECK(!exists(CONF_DRAFT ".maybe"));
+
+    CHECK(outbox_build_start(b, &FS_CONSOLE, CONF_DRAFT, CONF_OUT, &o, &env));
+    r = OUTBOX_RUNNING;
+    while (r == OUTBOX_RUNNING)
+        r = outbox_build_step(b);
+    CHECK_EQ(r, OUTBOX_DONE);
+    outbox_build_end(b);
+    no_holds_left();
+    CHECK(exists(env.eml) && !strncmp(env.eml, CONF_OUT "/", strlen(CONF_OUT) + 1));
+    CHECK_EQ(files_in("/var/conf/tmp"), 0);
+    CHECK(outbox_mark_inflight(&FS_CONSOLE, &env, CONF_DRAFT));
+    CHECK(outbox_maybe_sent(&FS_USER, CONF_DRAFT));     // a look, not a change
+
+    const char *left = outbox_settle(&FS_USER, &env, CONF_DRAFT, SMTP_SENT, false);
+    CHECK(left && !strcmp(left, "the draft couldn't be removed"));
+    CHECK(exists(CONF_DRAFT) && exists(CONF_DRAFT ".maybe") && exists(env.eml));
+    CHECK(outbox_settle(&FS_USER, &env, CONF_DRAFT, SMTP_NOT_SENT, false) != NULL);
+    CHECK(exists(env.eml) && exists(CONF_DRAFT ".maybe"));
+    CHECK(outbox_settle(&FS_CONSOLE, &env, CONF_DRAFT, SMTP_SENT, false) == NULL);
+    CHECK(!exists(CONF_DRAFT) && !exists(CONF_DRAFT ".maybe") && !exists(env.eml));
 }
 
 TEST_MAIN(
@@ -511,4 +560,5 @@ TEST_MAIN(
     RUN(the_mark_is_made_before_the_send);
     RUN(a_draft_held_open_keeps_its_mark);
     RUN(a_draft_edited_meanwhile_is_kept);
+    RUN(the_send_goes_as_its_cred);
 )

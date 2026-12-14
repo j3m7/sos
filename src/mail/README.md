@@ -35,8 +35,8 @@ the accounts and says when a password no longer opens, never showing it; `mail r
 only) deletes the file. One mail session runs at a time on the board (a TLS connection and
 `HEAP_MAIL`).
 
-`store.c`, `change.c`, `answered.c`, `mail_read.c`, `mime_view.c` and `mail_save.c` go through the
-file layer (`src/fs`, docs/design/ext4.md §8, #1197); the rest of mail still calls FatFs. The account files are the console's, in the protected
+`store.c`, `change.c`, `answered.c`, `mail_read.c`, `mime_view.c`, `mail_save.c`, `outbox.c` and
+`mail_send.c` go through the file layer (`src/fs`, docs/design/ext4.md §8, #1197); the rest of mail still calls FatFs. The account files are the console's, in the protected
 `/var/conf`. Writes come only from console-only commands (`mail add`, `mail remove`,
 `mail sent`) and go as the shell (`files_cred()`, a `who` argument to `mail_store_add()`,
 `_set_sent()` and `_remove()`); reads are SOS's own, of its settings for any shell's mail, and go
@@ -46,6 +46,10 @@ started the mail work (`files_cred()`): `mail_change_t.who`, and a `who` argumen
 (`fs/fs_fresult.h`). `mail_read.c` (`mail list`, `mail read` and the other commands' message
 lookup), `mime_view.c` (the render and its view file in `/var/tmp`) and `mail_save.c` go through
 the layer as the shell that runs the command (`files_cred()`), taken once when the job starts.
+`mail_send.c` (`mail compose`, `mail drafts`, `mail send`, `mail reply`) does the same: `mail send`
+keeps its shell's cred with the question (`pending_t.who`) for the build, the send that follows
+and the settle, and passes it to every `outbox_*()` call that touches the card (a `who`
+argument).
 
 ## `sync.c`, `state.c`, `maildir.c`: copying a folder to the card (2c)
 
@@ -227,11 +231,11 @@ One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, 
 
 ## `outbox.c`, `mail_send.c`: mail compose, drafts, send (phase 4b)
 
-- **`outbox.c`** (pure C over FatFs and wolfCrypt; `test_mail_outbox` on a RAM card with the fake
-  SMTP server) builds `/var/mail/_out/<account>/<id>.eml` from a draft in bounded steps.
+- **`outbox.c`** (pure C over the file layer and wolfCrypt; `test_mail_outbox` on a RAM card with
+  the fake SMTP server) builds `/var/mail/_out/<account>/<id>.eml` from a draft in bounded steps.
   - One `draft_t` serves both parses, and a SHA-256 digest compares their shape and envelope.
-  - The draft is held open for the whole build, so FatFs's lock refuses anyone writing it
-    meanwhile.
+  - The draft is held open for the whole build, so the layer's open-file table (and FatFs's lock
+    beneath it) refuses anyone writing it meanwhile.
   - The build leaves an `outbox_env_t`: what the confirmation shows and what `RCPT TO` uses,
     plus the `.eml`'s size and SHA-256.
   - The SMTP body source hashes the file again on the way, and its check refuses the final dot

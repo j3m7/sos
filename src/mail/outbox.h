@@ -3,8 +3,9 @@
 //
 // What `mail send` does on the card (docs/design/email-send.md §4, §5.2, §7): build the outgoing
 // message from a draft file, stream it to the SMTP engine bound to the bytes the person confirmed,
-// and settle the files once the outcome is known. Pure C over FatFs and wolfCrypt's SHA-256, host
-// tested on a RAM card with the fake SMTP server; the shell side (questions, TLS) is mail_send.c.
+// and settle the files once the outcome is known. Pure C over the file layer (src/fs) and
+// wolfCrypt's SHA-256, host tested on a RAM card with the fake SMTP server; the shell side
+// (questions, TLS) is mail_send.c.
 //
 // The build, a bounded amount per step for the main loop:
 //   1. the draft read and parsed once (draft.h), its shape and envelope digested (SHA-256);
@@ -16,6 +17,10 @@
 // recipients for RCPT TO, the subject and the body's first lines to show), the .eml's path, size
 // and SHA-256. The confirmation is shown from it, and RCPT TO comes from it: nothing of the
 // envelope is read from the card again.
+//
+// Every file call goes through the layer as the `who` each call is given: the cred of the shell
+// that started the send (files_cred(), taken once by mail_send.c when the work starts). All of it
+// is mail data in /var/mail (and stage.h's /var/tmp).
 //
 // The send: outbox_source_t hands the .eml to smtp_send() and hashes it as it goes; its check
 // (before the final dot) refuses if the bytes aren't the confirmed ones: size or SHA-256.
@@ -34,6 +39,7 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
+#include "fs/fs.h"
 #include "mail/draft.h"
 #include "mail/message.h"
 #include "mail/session.h"
@@ -58,10 +64,10 @@ typedef struct {
     uint32_t size;
     uint8_t hash[WC_SHA256_DIGEST_SIZE]; // its SHA-256
     // The draft as it was built (#526, F046): a draft that differs at the settle was edited
-    // meanwhile and is kept. FAT times are 2 s apart: an edit within them keeping the size isn't
-    // seen.
+    // meanwhile and is kept. Its modification time is fs_stat()'s; FAT times are 2 s apart: an
+    // edit within them keeping the size isn't seen.
     uint32_t draft_size;
-    uint16_t draft_date, draft_time;
+    int64_t draft_mtime;
     // The "maybe sent" mark (#526, F038): made by outbox_mark_inflight() before the message goes
     // out, so a reset while waiting for the server's answer leaves it; mark_before: the draft
     // already carried one from an earlier attempt (it stays, whatever this one's outcome).
@@ -78,20 +84,22 @@ typedef struct outbox_build outbox_build_t;
 
 size_t outbox_build_size(void);
 
-// Begin building draft_path into out_dir (made if missing) as `o` says (from, date, random).
+// Begin building draft_path into out_dir (made if missing) as `o` says (from, date, random), every
+// file call of the build as `who` (kept in b).
 // The envelope is filled as the build goes; valid once outbox_build_step() says DONE. False, with
 // outbox_build_error(), if it can't begin (a path that doesn't fit, the draft can't be opened).
-bool outbox_build_start(outbox_build_t *b, const char *draft_path, const char *out_dir,
-                        const mail_msg_opts_t *o, outbox_env_t *env);
+bool outbox_build_start(outbox_build_t *b, const fs_cred_t *who, const char *draft_path,
+                        const char *out_dir, const mail_msg_opts_t *o, outbox_env_t *env);
 outbox_result_t outbox_build_step(outbox_build_t *b);
 const char *outbox_build_error(const outbox_build_t *b);
 // Give up (Ctrl-C, the session ended): files closed, the stage removed. Safe after DONE/FAILED.
 void outbox_build_end(outbox_build_t *b);
 
-// The message to SMTP, checked against env. Opened before smtp_send(); body() for it.
+// The message to SMTP, checked against env, read as `who`. Opened before smtp_send(); body() for
+// it.
 typedef struct outbox_source outbox_source_t;
 size_t outbox_source_size(void);
-bool outbox_source_open(outbox_source_t *s, const outbox_env_t *env);
+bool outbox_source_open(outbox_source_t *s, const fs_cred_t *who, const outbox_env_t *env);
 smtp_body_t outbox_source_body(outbox_source_t *s);
 // The same for IMAP APPEND (mail_session_append()): the same reading, hashing and check. Open a
 // fresh source for each use: the hash covers one pass over the file.
@@ -106,20 +114,20 @@ void outbox_source_close(outbox_source_t *s);
 
 // Before smtp_send(): the draft gets its "maybe sent" mark now (env->mark_made, and
 // env->mark_before if it had one), so a reset before the outcome is known leaves the warning
-// (#526). False if the mark can't be written: then don't send.
-bool outbox_mark_inflight(outbox_env_t *env, const char *draft_path);
+// (#526). False if the mark can't be written: then don't send. As `who`.
+bool outbox_mark_inflight(const fs_cred_t *who, outbox_env_t *env, const char *draft_path);
 
-// The files after the outcome. keep_copy: sent=append, the .eml stays for APPEND. NULL, or what
-// couldn't be done (the outcome stands: this only says what's left on the card). Close the source
-// first: FF_FS_LOCK refuses to remove a file that is open.
+// The files after the outcome, changed as `who`. keep_copy: sent=append, the .eml stays for APPEND.
+// NULL, or what couldn't be done (the outcome stands: this only says what's left on the card).
+// Close the source first: the layer refuses to remove a file that is open (FS_BUSY).
 //   sent: the draft removed, then its mark (only once the draft is gone: a draft open elsewhere
 //         keeps both, F039); a draft edited since the build is kept, and said so (F046).
 //   not sent: the .eml removed; the mark too, if this attempt made it (one from before stays).
 //   maybe sent: the mark kept (made again if it had gone).
-const char *outbox_settle(const outbox_env_t *env, const char *draft_path, smtp_outcome_t outcome,
-                          bool keep_copy);
+const char *outbox_settle(const fs_cred_t *who, const outbox_env_t *env, const char *draft_path,
+                          smtp_outcome_t outcome, bool keep_copy);
 
-// Whether draft_path carries the "maybe sent" mark.
-bool outbox_maybe_sent(const char *draft_path);
+// Whether draft_path carries the "maybe sent" mark, looked at as `who`.
+bool outbox_maybe_sent(const fs_cred_t *who, const char *draft_path);
 
 #endif
