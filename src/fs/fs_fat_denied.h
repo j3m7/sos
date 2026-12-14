@@ -2,9 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Why FatFs said FR_DENIED (#674, #357 §5): one code for several causes, told apart by a look
-// at the path after the call failed, and turned into an fs_err_t. Shared by the file layer's FatFs
-// backend (fs_fat.c) and the host tests' backend over their FatFs stand-ins
-// (tests/fs_stub_backend.c), which can't link fs_fat.c; inline for that, until the stand-ins go.
+// at the path after the call failed, and turned into an fs_err_t, by the file layer's FatFs
+// backend (fs_fat.c); a header of its own so that tests/test_fs_fat.c checks it directly.
 // Core 0, the card mounted.
 
 #ifndef SOS_FS_FS_FAT_DENIED_H

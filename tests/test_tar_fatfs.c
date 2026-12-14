@@ -6,7 +6,7 @@
 // extracted directories carry the archive's dates through f_utime(), the files through the date
 // pinned as their .part closes (src/fs/fat/fattime.c, #681), and the gzipped archive's trailer is
 // checked on the way. tests/test_tar.c covers the rest of tar on
-// the in-memory card of tests/stubs; here only what a stub can't show: FatFs's own dates.
+// the layer's backend in memory (fs_mem.c); here only what it can't show: FatFs's own dates.
 
 #include <stdarg.h>
 #include <stdint.h>

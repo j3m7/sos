@@ -520,6 +520,12 @@ TEST(close_at) {
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
     CHECK_EQ(st.mtime, 1400000000);
     CHECK_EQ(fs_close_at(&f, 1300000000), FS_STALE);                // closed already
+    // A time FAT can't hold (before 1980): a plain close, the written file dated by the clock.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_write(&f, "y", 1, &n), FS_OK);
+    CHECK_EQ(fs_close_at(&f, 1000), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1700000000);
 }
 
 // --- names and directories ------------------------------------------------------------------

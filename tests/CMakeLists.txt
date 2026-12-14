@@ -176,13 +176,13 @@ add_test(NAME version COMMAND test_version)
 
 # The file layer (src/fs) for host programs that build files.c's helpers or samepath.c on it
 # (#1196). FS_LAYER_SRC alone gives the creds to a test that stands in for the helpers; with
-# FS_STUB_SRC the layer reaches a test's FatFs stand-ins (tests/fs_stub_backend.c, temporary
-# like tests/stubs/ff.h), and with FS_FAT_SRC real FatFs on tests/fsck_disk.c through the
-# firmware's backend (tests/fs_fat_unwrapped.c: its __real_ calls without the wraps). Each test
-# gives its backend to fs_init() where it sets its card up.
+# FS_MEM_SRC the layer reaches its backend in memory, and with FS_FAT_SRC real FatFs on
+# tests/fsck_disk.c through the firmware's backend (tests/fs_fat_unwrapped.c: its __real_ calls
+# without the wraps). Each test gives its backend to fs_init() where it sets its card up.
 set(FS_LAYER_SRC ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_table.c)
-set(FS_STUB_SRC ${FS_LAYER_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/fs_stub_backend.c
-    ${SOS_ROOT}/src/time/timeconv.c)
+# FS_MEM_SRC: the layer over its in-memory backend (src/fs/fs_mem.c), an exFAT card as the FatFs
+# backend shows it, with test hooks (fs_mem.h).
+set(FS_MEM_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_mem.c)
 set(FS_FAT_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_fat.c ${SOS_ROOT}/src/fs/fs_fat_fold.c
     ${SOS_ROOT}/src/fs/fs_fat_vol.c ${SOS_ROOT}/src/fs/fat/cardfs.c
     ${SOS_ROOT}/src/fs/fat/logreaders.c
@@ -191,22 +191,22 @@ set(FS_FAT_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_fat.c ${SOS_ROOT}/src/fs/fs
     ${SOS_ROOT}/src/time/timeconv.c ${CMAKE_CURRENT_SOURCE_DIR}/fs_fat_unwrapped.c)
 
 # src/files/files.c and rm.c: the file commands' words (`cat 'my file'`), ls's listing, and the card side
-# of tee and `>` under the real src/shell/pipe.c (when a file being written is synced), with FatFs
-# and the SD card stood in for (tests/stubs, a card in memory); and src/shell/cmdcheck.c, the
-# command tables' rule.
+# of tee and `>` under the real src/shell/pipe.c (when a file being written is synced), over the
+# file layer's backend in memory (FS_MEM_SRC), the rest of the SD card stood in for (tests/stubs);
+# and src/shell/cmdcheck.c, the command tables' rule.
 add_executable(test_files ${SOS_ROOT}/src/core/loopwake.c test_files.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/rm.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/fileform.c
-    ${FS_STUB_SRC})
+    ${FS_MEM_SRC})
 target_include_directories(test_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME files COMMAND test_files)
 
 # src/ssh/sftp_fs.c: the SFTP server's file functions (when an upload's file is synced, #224),
-# with the real src/files/files.c behind them, over the same stand-ins as test_files.
+# with the real src/files/files.c behind them, over the layer's backend in memory (FS_MEM_SRC).
 add_executable(test_sftp_fs ${SOS_ROOT}/src/core/loopwake.c test_sftp_fs.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_STUB_SRC})
+    ${FS_MEM_SRC})
 target_include_directories(test_sftp_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
 add_test(NAME sftp_fs COMMAND test_sftp_fs)
@@ -487,12 +487,12 @@ add_test(NAME watch_frame COMMAND test_watch_frame)
 add_executable(test_fsterm test_fsterm.c ${SOS_ROOT}/src/edit/fsterm.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_fsterm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME fsterm COMMAND test_fsterm)
-# src/edit/edit.c: `edit <file>` on a card in memory (tests/stubs/ff.h, under the file layer's
-# stub backend): saving through <file>.~edit, what a leftover means, a file changed since it was
+# src/edit/edit.c: `edit <file>` through the file layer over its card in memory (src/fs/fs_mem.c,
+# FS_MEM_SRC): saving through <file>.~edit, what a leftover means, a file changed since it was
 # opened, 64-bit sizes (#539), a full card, the shell's cred.
 add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_STUB_SRC})
+    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release)
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
@@ -1016,22 +1016,22 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     add_test(NAME pwverify COMMAND test_pwverify)
 
     # src/lua/lua_hash.c: sos.hash, sos.hmac and sos.hashfile's core 0 side, against published
-    # test vectors; sos.hashfile's file from a card in memory (tests/stubs), reached through the
-    # file layer (tests/fs_stub_backend.c).
+    # test vectors; sos.hashfile's file through the file layer over its card in memory
+    # (src/fs/fs_mem.c, FS_MEM_SRC).
     add_executable(test_lua_hash ${SOS_ROOT}/src/core/loopwake.c test_lua_hash.c ${SOS_ROOT}/src/lua/lua_hash.c
-        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/path.c ${FS_STUB_SRC})
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
     target_include_directories(test_lua_hash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src)
     target_link_libraries(test_lua_hash PRIVATE wolfcrypt_host)
     add_test(NAME lua_hash COMMAND test_lua_hash)
 
-    # src/files/sums.c: sha1sum, sha256sum, sha512sum and -c, over a card in memory (tests/stubs),
-    # which the file layer reaches through tests/fs_stub_backend.c (FS_STUB_SRC).
+    # src/files/sums.c: sha1sum, sha256sum, sha512sum and -c, through the file layer over its
+    # card in memory (src/fs/fs_mem.c, FS_MEM_SRC).
     add_executable(test_sums ${SOS_ROOT}/src/core/loopwake.c test_sums.c ${SOS_ROOT}/src/files/sums.c
         ${SOS_ROOT}/src/files/sums_parse.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/files/sha256hw.c fake_sha256.c
         ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${FS_STUB_SRC})
+        ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${FS_MEM_SRC})
     target_include_directories(test_sums PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_link_libraries(test_sums PRIVATE wolfcrypt_host)
@@ -1141,11 +1141,12 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_compile_options(wolfssh_host PRIVATE -w)
 
     # wolfSSH's SFTP server as the firmware builds it: wolfsftp.c through src/ssh/sftp_wolf.c,
-    # with SOS's file functions. Its users add these, the include directories, and a card (FatFs
-    # over memory, the shell output): their own, or tests/fuzz/memcard.c.
+    # with SOS's file functions, over the layer's backend in memory (FS_MEM_SRC). Its users add
+    # these, the include directories, and the rest of a card (fs_mem set up, the shell output):
+    # tests/fuzz/memcard.c.
     set(WOLFSSH_HOST_SFTP_SRC ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/sftp_wolf.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
-        ${SOS_ROOT}/src/core/heaptag.c ${FS_STUB_SRC})
+        ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
     # wolfSSH 1.6.0's GetAndCleanPath() copies an empty path with memcpy(r, NULL, 0) (fuzz_sftp,
     # tests/fuzz/corpus/sftp/crash-empty-path): undefined, harmless, upstream's. UBSan's nonnull
     # check is off for wolfsftp.c alone; a copy of more than nothing from NULL still faults (ASan).
@@ -1183,12 +1184,12 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
 
     # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
     # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489). The
-    # file layer reaches the test's FatFs stand-ins (FS_STUB_SRC, which brings timeconv.c).
+    # file layer reaches its card in memory (src/fs/fs_mem.c, FS_MEM_SRC).
     add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
-        ${SOS_ROOT}/src/files/path.c ${FS_STUB_SRC})
+        ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
     target_include_directories(test_certstore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src)
     target_compile_definitions(test_certstore PRIVATE
@@ -1554,7 +1555,7 @@ add_test(NAME fsops COMMAND test_fsops)
 
 
 # src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
-# exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
+# exFAT; the rest of tar is test_tar's, on the layer's backend in memory (fs_mem.c).
 add_executable(test_tar_fatfs ${SOS_ROOT}/src/core/loopwake.c test_tar_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tar.c
     ${SOS_ROOT}/src/fs/fat/fattime.c
     ${SOS_ROOT}/src/files/tar_create.c ${SOS_ROOT}/src/files/tar_parse.c
@@ -1565,8 +1566,7 @@ add_executable(test_tar_fatfs ${SOS_ROOT}/src/core/loopwake.c test_tar_fatfs.c f
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/core/heaptag.c
     ${FS_FAT_SRC})
-# fatfs_host's ff.h and ffconf.h ahead of tests/stubs, whose ff.h is the in-memory card's;
-# the stubs give pico/stdlib.h.
+# fatfs_host's ff.h and ffconf.h; tests/stubs gives pico/stdlib.h.
 target_include_directories(test_tar_fatfs BEFORE PRIVATE ${FATFS_DIR}
     ${SDCARD_DIR}/include)
 target_include_directories(test_tar_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
@@ -1731,7 +1731,7 @@ set_tests_properties(fsck_repair_exfat_random fsck_repair_exfat_long_dir
 
 # src/ssh/sftp_fs.c over real FatFs: an SFTP RMDIR or REMOVE with an empty path (wolfSSH
 # resolves it to "/") changes nothing, on exFAT (#296). FatFs's own headers come
-# before tests/stubs, whose ff.h is test_sftp_fs's stand-in.
+# before tests/stubs.
 add_executable(test_sftp_empty_path ${SOS_ROOT}/src/core/loopwake.c test_sftp_empty_path.c fsck_disk.c
     ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
@@ -1949,13 +1949,13 @@ target_link_libraries(test_gzw_psram PRIVATE zlib_host)
 add_test(NAME gzw_psram COMMAND test_gzw_psram only_the_decoder_window_goes_to_the_pool
     a_full_pool_sends_it_all_to_sram)
 
-# src/files/gzip.c: gunzip, zcat and gzip as commands, over the card in memory of tests/stubs,
-# with the real files.c, gz.c, gzw.c and bigjob.c.
+# src/files/gzip.c: gunzip, zcat and gzip as commands, over the file layer's backend in memory
+# (FS_MEM_SRC), with the real files.c, gz.c, gzw.c and bigjob.c.
 add_executable(test_gzip ${SOS_ROOT}/src/core/loopwake.c test_gzip.c ${SOS_ROOT}/src/files/gzip.c ${SOS_ROOT}/src/files/gz.c
     ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_STUB_SRC})
+    ${FS_MEM_SRC})
 target_include_directories(test_gzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_gzip PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
 target_link_libraries(test_gzip PRIVATE zlib_host)
@@ -1976,35 +1976,34 @@ add_executable(test_tar_write test_tar_write.c ${SOS_ROOT}/src/files/tar_write.c
 target_include_directories(test_tar_write PRIVATE ${SOS_ROOT}/src)
 add_test(NAME tar_write COMMAND test_tar_write)
 
-# src/files/tar.c: tar tf, xf, cf and czf as commands, over a card in memory (tests/stubs; names
-# compared ignoring case), with the real tar_parse.c, tar_write.c, gz.c, gzw.c, files.c and
-# bigjob.c; archives it makes are also listed and extracted by GNU tar and bsdtar.
+# src/files/tar.c: tar tf, xf, cf and czf as commands, over the file layer's backend in memory
+# (FS_MEM_SRC, with room for 4200 entries; names compared ignoring case), with the real
+# tar_parse.c, tar_write.c, gz.c, gzw.c, files.c and bigjob.c; archives it makes are also listed
+# and extracted by GNU tar and bsdtar.
 add_executable(test_tar ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
-    ${SOS_ROOT}/src/fs/fat/fattime.c
     ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_STUB_SRC})
+    ${FS_MEM_SRC})
 target_include_directories(test_tar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_compile_definitions(test_tar PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
+target_compile_definitions(test_tar PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}" FS_MEM_ENTRIES=4200)
 target_link_libraries(test_tar PRIVATE zlib_host)
 add_test(NAME tar COMMAND test_tar)
 # tar x at other `mem limit tar` counts (test builds only, #1111 phase 1c).
 add_executable(test_tar_limits ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
-    ${SOS_ROOT}/src/fs/fat/fattime.c
     ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/memlimit.c
-    ${FS_STUB_SRC})
+    ${FS_MEM_SRC})
 target_include_directories(test_tar_limits PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_tar_limits PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}"
-    SOS_TEST_COMMANDS=1)
+    SOS_TEST_COMMANDS=1 FS_MEM_ENTRIES=4200)
 target_link_libraries(test_tar_limits PRIVATE zlib_host)
 add_test(NAME tar_limits COMMAND test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 
@@ -2185,11 +2184,11 @@ if (SOS_FUZZ)
 endif()
 sos_fuzz(tar ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/tar_write.c  # tar's input
     ${SOS_ROOT}/src/files/path.c)
-# SSH and SFTP (#296). sftp_fs: what a logged-in client asks of the card, over the same
-# stand-ins as test_sftp_fs (the card in memory is the target's own).
+# SSH and SFTP (#296). sftp_fs: what a logged-in client asks of the card, over the layer's
+# backend in memory as test_sftp_fs (FS_MEM_SRC), behind the target's own checks.
 sos_fuzz(sftp_fs ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_STUB_SRC})
+    ${FS_MEM_SRC})
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
 # The shell's paths: path_resolve() and path_is_protected() against how FatFs reads the result
 # on exFAT (tests/fuzz/fat_model.h).

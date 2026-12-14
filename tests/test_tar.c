@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for src/files/tar.c: tar tf and tar xf as the shell runs them, over a card in memory
-// that stands in for FatFs (tests/stubs/ff.h; names compared ignoring case, as FAT does), with the
+// Unit tests for src/files/tar.c: tar tf and tar xf as the shell runs them, over the file layer's
+// backend in memory (src/fs/fs_mem.c; names compared ignoring case, as FAT does), with the
 // real tar_parse.c, gz.c, files.c, bigjob.c and zlib, on the archives of tests/data/archives/tar/.
 // Listing (plain and gzipped, paced by the terminal); extracting GNU, pax, ustar, v7 and bsdtar
 // archives with their dates; the safety rules on crafted archives (.., leading /, FAT names, case
@@ -15,25 +15,23 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <strings.h>
+#include <time.h>
 
 #include <zlib.h>
 
-#include "ff.h"
-#include "f_util.h"
 #include "pico/stdlib.h"
 
 #include "core/heap.h"
 #include "core/log.h"
 #include "core/heaptag.h"
 #include "files/bigjob.h"
-#include "fs/fat/fattime.h"
 #include "files/files.h"
 #include "files/sdcard.h"
+#include "fs/fs_mem.h"
 #include "files/tar.h"
 #include "files/tar_write.h"
 #include "shell/shell.h"
 #include "tar_tools.h"
-#include "fs_stub_backend.h"
 #include "test.h"
 #include "time/tzshow.h"
 
@@ -41,77 +39,35 @@
 #error "ARCHIVES_DIR: tests/data/archives"
 #endif
 
-// --- a card in memory -------------------------------------------------------------------------
+// --- the card: the file layer's backend in memory (src/fs/fs_mem.c) ----------------------------
 
-#define CARD_FILES 4200      // room for an archive past the 4096 paths tar remembers (#687)
+// FS_MEM_ENTRIES is 4200 for this program (tests/CMakeLists.txt): room for an archive past the
+// 4096 paths tar remembers (#687). Names compare ignoring case, as FAT's do.
 #define CARD_PATH  1100
+#define CARD_ROOM  (64u << 20)  // the card's size unless a test fills it (fs_mem_set_capacity())
+#define NOW_DATE ((2026 - 1980) << 9 | 11 << 5 | 27)    // what FatFs dates a file it closes
+#define T_NOW 1795737600        // 2026-11-27 00:00:00 UTC: fs_mem's clock, NOW_DATE
 
-static struct {
-    char path[CARD_PATH];       // absolute; "" for a free slot
-    bool dir;
-    bool locked;                // open for writing elsewhere: f_open() says FR_LOCKED
-    uint8_t *data;
-    size_t len;
-    uint16_t fdate, ftime;
-} card[CARD_FILES];
-static size_t card_room;        // bytes the card holds in all (a full card: writes stop short)
-
+// Bytes the card's files hold now.
 static size_t card_used(void) {
-    size_t n = 0;
-    for (int i = 0; i < CARD_FILES; i++)
-        if (card[i].path[0])
-            n += card[i].len;
-    return n;
+    uint64_t total = 0, free_bytes = 0;
+    CHECK_EQ(fs_space(&total, &free_bytes), FS_OK);
+    return (size_t)(total - free_bytes);
 }
 
-static void card_clear(void) {
-    for (int i = 0; i < CARD_FILES; i++)
-        free(card[i].data);
-    memset(card, 0, sizeof(card));
-    card_room = 64u << 20;
+// A file (or with `dir`, a directory) put on the card dated `t` (0: none, as a file being
+// written has).
+static bool card_put_at(const char *path, bool dir, const void *data, size_t len, int64_t t) {
+    fs_mem_set_time(t);
+    fs_err_t err = dir ? fs_mkdir(&FS_SYSTEM, path) : fs_mem_put(path, data, len);
+    fs_mem_set_time(T_NOW);
+    if (err != FS_OK)
+        fprintf(stderr, "  %s: can't put it on the card: %s\n", path, fs_strerror(err));
+    return err == FS_OK;
 }
 
-// FAT: names compare ignoring case.
-static int card_find(const char *path) {
-    for (int i = 0; i < CARD_FILES; i++)
-        if (card[i].path[0] && !strcasecmp(card[i].path, path))
-            return i;
-    return -1;
-}
-
-// Exactly this spelling.
-static int card_exact(const char *path) {
-    int i = card_find(path);
-    return i >= 0 && !strcmp(card[i].path, path) ? i : -1;
-}
-
-// Does the parent of `path` exist as a directory?
-static bool parent_ok(const char *path) {
-    char p[CARD_PATH];
-    snprintf(p, sizeof(p), "%s", path);
-    char *slash = strrchr(p, '/');
-    if (slash == p)
-        return true;
-    *slash = '\0';
-    int i = card_find(p);
-    return i >= 0 && card[i].dir;
-}
-
-static int card_add(const char *path, bool dir, const void *data, size_t len) {
-    for (int i = 0; i < CARD_FILES; i++)
-        if (!card[i].path[0]) {
-            snprintf(card[i].path, sizeof(card[i].path), "%s", path);
-            card[i].dir = dir;
-            free(card[i].data);
-            card[i].data = malloc(len ? len : 1);
-            memcpy(card[i].data, data, len);
-            card[i].len = len;
-            card[i].fdate = card[i].ftime = 0;
-            card[i].locked = false;
-            return i;
-        }
-    fprintf(stderr, "  the card is out of slots\n");
-    return -1;
+static bool card_add(const char *path, bool dir, const void *data, size_t len) {
+    return card_put_at(path, dir, data, len, 0);
 }
 
 static uint8_t *fixture(const char *name, size_t *len) {
@@ -131,13 +87,52 @@ static uint8_t *fixture(const char *name, size_t *len) {
 static void card_put(const char *path, const char *name) {
     size_t n;
     uint8_t *d = fixture(name, &n);
-    CHECK(card_add(path, false, d, n) >= 0);
+    CHECK(card_add(path, false, d, n));
+}
+
+// Is `path` on the card (any case)?
+static bool card_has(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
+}
+
+// Is `path` on the card exactly so spelled, each name as the card keeps it? Its stat in *st.
+static bool card_exact(const char *path, fs_stat_t *st) {
+    char p[CARD_PATH];
+    snprintf(p, sizeof(p), "%s", path);
+    for (char *slash = p + 1;; slash++) {
+        slash = strchr(slash, '/');
+        if (slash)
+            *slash = '\0';
+        const char *name = strrchr(p, '/') + 1;
+        if (fs_stat(&FS_SYSTEM, p, st) != FS_OK || strcmp(st->name, name))
+            return false;
+        if (!slash)
+            return true;
+        *slash = '/';
+    }
+}
+
+// The file's contents (exactly spelled), in a buffer of its own until the next call; NULL if
+// there is no such file.
+static const uint8_t *card_data(const char *path, size_t *len) {
+    static uint8_t *buf;
+    static size_t cap;
+    fs_stat_t st;
+    *len = 0;
+    if (!card_exact(path, &st) || st.kind != FS_KIND_FILE)
+        return NULL;
+    if (st.size + 1 > cap)
+        buf = realloc(buf, cap = (size_t)st.size + 1);
+    CHECK_EQ(fs_mem_get(path, buf, cap, len), FS_OK);
+    return buf;
 }
 
 // Does the card's `path` (exactly spelled) hold `len` bytes of `data`?
 static bool card_holds(const char *path, const void *data, size_t len) {
-    int i = card_exact(path);
-    return i >= 0 && !card[i].dir && card[i].len == len && !memcmp(card[i].data, data, len);
+    size_t n;
+    const uint8_t *got = card_data(path, &n);
+    return got && n == len && !memcmp(got, data, len);
 }
 
 static bool card_text(const char *path, const char *text) {
@@ -145,17 +140,76 @@ static bool card_text(const char *path, const char *text) {
 }
 
 static bool card_dir(const char *path) {
-    int i = card_exact(path);
-    return i >= 0 && card[i].dir;
+    fs_stat_t st;
+    return card_exact(path, &st) && st.kind == FS_KIND_DIR;
+}
+
+// The date of `path` (exactly spelled) as FAT keeps it (FatFs's fdate and ftime, UTC): the
+// card's are UTC seconds in FAT's 2-second steps; 0 and 0 for none, or no such path.
+static uint16_t card_fdate(const char *path) {
+    fs_stat_t st;
+    if (!card_exact(path, &st) || !st.mtime)
+        return 0;
+    time_t t = (time_t)st.mtime;
+    struct tm tm;
+    gmtime_r(&t, &tm);
+    return (uint16_t)((tm.tm_year - 80) << 9 | (tm.tm_mon + 1) << 5 | tm.tm_mday);
+}
+
+static uint16_t card_ftime(const char *path) {
+    fs_stat_t st;
+    if (!card_exact(path, &st) || !st.mtime)
+        return 0;
+    time_t t = (time_t)st.mtime;
+    struct tm tm;
+    gmtime_r(&t, &tm);
+    return (uint16_t)(tm.tm_hour << 11 | tm.tm_min << 5 | tm.tm_sec / 2);
+}
+
+static void card_remove(const char *path) {
+    CHECK_EQ(fs_remove(&FS_SYSTEM, path), FS_OK);
+}
+
+// Calls `fn` for each entry under the directory `dir` (its path), depth first; true while `fn`
+// says go on. A directory is read whole and closed before the walk goes into its entries, so
+// that the walk holds one directory handle at a time.
+typedef bool card_walk_fn(const char *path, const fs_stat_t *st, void *arg);
+
+static bool card_walk(const char *dir, card_walk_fn *fn, void *arg) {
+    fs_dir_t d;
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
+        return true;
+    size_t n = 0, cap = 0;
+    fs_stat_t *all = NULL;
+    fs_stat_t st;
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0]) {
+        if (n == cap)
+            all = realloc(all, (cap = cap ? 2 * cap : 16) * sizeof(*all));
+        all[n++] = st;
+    }
+    fs_closedir(&d);
+    bool go = true;
+    for (size_t i = 0; i < n && go; i++) {
+        char p[CARD_PATH];
+        snprintf(p, sizeof(p), "%s/%s", strcmp(dir, "/") ? dir : "", all[i].name);
+        go = fn(p, &all[i], arg) && (all[i].kind != FS_KIND_DIR || card_walk(p, fn, arg));
+    }
+    free(all);
+    return go;
+}
+
+static bool not_a_part(const char *path, const fs_stat_t *st, void *arg) {
+    (void)st;
+    bool *found = arg;
+    size_t n = strlen(path);
+    *found = n > 5 && !strcmp(path + n - 5, ".part");
+    return !*found;
 }
 
 static bool card_has_part(void) {
-    for (int i = 0; i < CARD_FILES; i++) {
-        size_t n = strlen(card[i].path);
-        if (n > 5 && !strcmp(card[i].path + n - 5, ".part"))
-            return true;
-    }
-    return false;
+    bool found = false;
+    card_walk("/", not_a_part, &found);
+    return found;
 }
 
 static uint64_t now, tick;
@@ -164,229 +218,54 @@ uint64_t time_us_64(void) {
     return now += tick;
 }
 
-FSIZE_t test_f_size(const FIL *fp) {
-    return card[fp->slot].len;
+// Name lookups the layer asked the card for: each is a scan of a directory on a card (#681). A
+// rename looks up two names; the open-file table's key is a lookup too, as the FatFs backend
+// opens the file for it.
+static unsigned lookups_at;
+
+static unsigned lookups_now(void) {
+    return fs_mem_calls(FS_MEM_OPEN) + fs_mem_calls(FS_MEM_STAT) + fs_mem_calls(FS_MEM_REMOVE) +
+           2 * fs_mem_calls(FS_MEM_RENAME) + fs_mem_calls(FS_MEM_MKDIR) +
+           fs_mem_calls(FS_MEM_SET_TIMES) + fs_mem_calls(FS_MEM_KEY_OF);
 }
 
-// Name lookups by the FatFs calls below: each is a scan of a directory on a card (#681).
-static unsigned lookups;
+static unsigned lookups(void) {
+    return lookups_now() - lookups_at;
+}
 
-FRESULT f_open(FIL *fp, const char *path, uint8_t mode) {
-    lookups++;
-    int i = card_find(path);
-    if (i >= 0 && card[i].dir)
-        return FR_DENIED;
-    if (i >= 0 && card[i].locked)
-        return FR_LOCKED;
-    if (i >= 0 && (mode & FA_CREATE_NEW) == FA_CREATE_NEW)
-        return FR_EXIST;
-    if (mode & FA_WRITE) {
-        if (!parent_ok(path))
-            return FR_NO_PATH;
-        if (i < 0)
-            i = card_add(path, false, "", 0);
-        if (i < 0)
-            return FR_DENIED;
-        card[i].len = 0;
-    } else if (i < 0) {
-        return FR_NO_FILE;
+// A file that shrinks while read (fs_mem_watch()): at the first read of the file whose identity
+// is short_read (0: none), it is emptied, dated as it was.
+static fs_id_t short_read;
+static char short_path[CARD_PATH];
+
+static void shrink_at_read(fs_mem_op_t op, fs_id_t id, uint64_t size) {
+    (void)size;
+    if (op == FS_MEM_READ && short_read.ino && id.ino == short_read.ino) {
+        fs_stat_t st;
+        CHECK_EQ(fs_stat(&FS_SYSTEM, short_path, &st), FS_OK);
+        CHECK(card_put_at(short_path, false, "", 0, st.mtime));
+        short_read.ino = 0;
     }
-    fp->slot = i;
-    fp->mode = mode;
-    fp->pos = 0;
-    return FR_OK;
 }
 
-#define NOW_DATE ((2026 - 1980) << 9 | 11 << 5 | 27)    // what FatFs dates a file it closes
-
-// fattime.c's wrapper reaches this as the SD library's get_fattime().
-uint32_t __real_get_fattime(void);
-uint32_t __real_get_fattime(void) {
-    return (uint32_t)NOW_DATE << 16;
+static void shrinks_while_read(const char *path) {
+    fs_file_t f;
+    snprintf(short_path, sizeof(short_path), "%s", path);
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, path, FS_O_READ), FS_OK);
+    CHECK_EQ(fs_file_id(&f, &short_read), FS_OK);
+    fs_close(&f);
+    fs_mem_watch(shrink_at_read);
 }
 
-// FatFs dates a file it closes with get_fattime(): a date pinned for the close (#681) or now.
-FRESULT f_close(FIL *fp) {
-    if ((fp->mode & FA_WRITE) && card[fp->slot].path[0]) {
-        uint32_t t = fattime_pinned() ? fattime_pinned() : __real_get_fattime();
-        card[fp->slot].fdate = (uint16_t)(t >> 16);
-        card[fp->slot].ftime = (uint16_t)t;
-    }
-    return FR_OK;
+// Directory handles open now, and the most at once since setup() (FatFs's lock table).
+static unsigned dirs_open(void) {
+    return fs_mem_dirs_open(NULL);
 }
 
-FRESULT f_sync(FIL *fp) {
-    (void)fp;
-    return FR_OK;
-}
-
-static int short_read = -1;     // f_read of this slot gives nothing (a file that shrank)
-
-FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
-    if (fp->slot == short_read) {
-        *br = 0;
-        return FR_OK;
-    }
-    size_t left = card[fp->slot].len - fp->pos;
-    *br = btr < left ? btr : (UINT)left;
-    memcpy(buf, card[fp->slot].data + fp->pos, *br);
-    fp->pos += *br;
-    return FR_OK;
-}
-
-FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
-    size_t used = card_used();
-    size_t room = card_room > used ? card_room - used : 0;
-    *bw = btw < room ? btw : (UINT)room;
-    size_t end = fp->pos + *bw;
-    card[fp->slot].data = realloc(card[fp->slot].data, end ? end : 1);
-    memcpy(card[fp->slot].data + fp->pos, buf, *bw);
-    fp->pos = end;
-    if (end > card[fp->slot].len)
-        card[fp->slot].len = end;
-    return FR_OK;
-}
-
-FRESULT f_stat(const char *path, FILINFO *fno) {
-    lookups++;
-    int i = card_find(path);
-    if (i < 0)
-        return FR_NO_FILE;
-    memset(fno, 0, sizeof(*fno));
-    fno->fsize = card[i].len;
-    fno->fattrib = card[i].dir ? AM_DIR : 0;
-    fno->fdate = card[i].fdate;
-    fno->ftime = card[i].ftime;
-    snprintf(fno->fname, sizeof(fno->fname), "%s", strrchr(card[i].path, '/') + 1);
-    return FR_OK;
-}
-
-// Directories: the slots whose parent is the directory, in slot order. The DIR holds where the
-// next one is looked for; the directory's path is kept here by DIR.
-#define OPEN_DIRS 20
-static struct {
-    const DIR *dp;
-    char path[CARD_PATH];
-} open_dirs[OPEN_DIRS];
-static int dirs_open, dirs_open_max;
-static int readdir_fail_at = -1;   // f_readdir fails when it reaches this slot (-1: never)
-
-FRESULT f_opendir(DIR *dp, const char *path) {
-    int i = card_find(path);
-    if (strcmp(path, "/") && (i < 0 || !card[i].dir))
-        return FR_NO_PATH;
-    for (int k = 0; k < OPEN_DIRS; k++)
-        if (!open_dirs[k].dp) {
-            open_dirs[k].dp = dp;
-            snprintf(open_dirs[k].path, sizeof(open_dirs[k].path), "%s", path);
-            dp->next = 0;
-            dirs_open++;
-            if (dirs_open > dirs_open_max)
-                dirs_open_max = dirs_open;
-            return FR_OK;
-        }
-    return FR_TOO_MANY_OPEN_FILES;
-}
-
-FRESULT f_readdir(DIR *dp, FILINFO *fno) {
-    int k = 0;
-    while (k < OPEN_DIRS && open_dirs[k].dp != dp)
-        k++;
-    CHECK(k < OPEN_DIRS);
-    if (k == OPEN_DIRS)
-        return FR_INVALID_OBJECT;
-    const char *dir = open_dirs[k].path;
-    size_t dl = strcmp(dir, "/") ? strlen(dir) : 0;
-    for (; dp->next < CARD_FILES; dp->next++) {
-        const char *p = card[dp->next].path;
-        if (!p[0] || strncasecmp(p, dir, dl) || p[dl] != '/' || strchr(p + dl + 1, '/'))
-            continue;
-        if (dp->next == readdir_fail_at)
-            return FR_DISK_ERR;
-        f_stat(p, fno);
-        dp->next++;
-        return FR_OK;
-    }
-    fno->fname[0] = '\0';
-    return FR_OK;
-}
-
-// The card pulled and one put back (#446): the mount forgets every directory open on the card
-// before, as FatFs empties its lock table and the old DIRs are invalid (FR_INVALID_OBJECT to
-// f_closedir(), which the layer's stale handles no longer reach).
-static bool remounted;
-
-static void dirs_remounted(void) {
-    memset(open_dirs, 0, sizeof(open_dirs));
-    dirs_open = 0;
-    remounted = true;
-}
-
-FRESULT f_closedir(DIR *dp) {
-    for (int k = 0; k < OPEN_DIRS; k++)
-        if (open_dirs[k].dp == dp) {
-            open_dirs[k].dp = NULL;
-            dirs_open--;
-            return FR_OK;
-        }
-    if (remounted)
-        return FR_INVALID_OBJECT;           // a DIR of the card before
-    CHECK(!"closedir of a directory not open");
-    return FR_INVALID_OBJECT;
-}
-
-// swap_after: the card is pulled and one put back after that many steps (#446); deletes after it
-// are counted in unlinks_after_swap (there must be none: the names are the new card's).
-static int steps;
-static int swap_after, unlinks_after_swap;
-
-FRESULT f_unlink(const char *path) {
-    if (swap_after && steps > swap_after)
-        unlinks_after_swap++;
-    lookups++;
-    int i = card_find(path);
-    if (i < 0)
-        return FR_NO_FILE;
-    card[i].path[0] = '\0';
-    return FR_OK;
-}
-
-FRESULT f_rename(const char *path_old, const char *path_new) {
-    lookups += 2;
-    int i = card_find(path_old);
-    if (i < 0)
-        return FR_NO_FILE;
-    if (card_find(path_new) >= 0)
-        return FR_EXIST;
-    snprintf(card[i].path, sizeof(card[i].path), "%s", path_new);
-    return FR_OK;
-}
-
-FRESULT f_mkdir(const char *path) {
-    lookups++;
-    if (card_find(path) >= 0)
-        return FR_EXIST;
-    if (!parent_ok(path))
-        return FR_NO_PATH;
-    return card_add(path, true, "", 0) >= 0 ? FR_OK : FR_DENIED;
-}
-
-FRESULT f_utime(const char *path, const FILINFO *fno) {
-    lookups++;
-    int i = card_find(path);
-    if (i < 0)
-        return FR_NO_FILE;
-    card[i].fdate = fno->fdate;
-    card[i].ftime = fno->ftime;
-    return FR_OK;
-}
-
-// files.c's other commands aren't run here.
-FRESULT f_lseek(FIL *fp, FSIZE_t ofs) { fp->pos = ofs; return FR_OK; }
-
-const char *FRESULT_str(FRESULT i) {
-    (void)i;
-    return "error";
+static unsigned dirs_open_max(void) {
+    unsigned most = 0;
+    fs_mem_dirs_open(&most);
+    return most;
 }
 
 bool sdcard_mount(shell_t *sh) {
@@ -398,10 +277,15 @@ bool sdcard_mounted(void) {
     return true;
 }
 
-// The mounted card (#446): a test bumps it to act out a card pulled and put back mid-job.
-static uint32_t card_gen = 1;
-uint32_t sdcard_generation(void) {
-    return card_gen;
+// swap_after: the card is pulled and one put back after that many steps (#446); deletes after it
+// must be none (the names are the new card's): unlinks_after_swap() counts them.
+static int steps;
+static int swap_after;
+static bool swapped;
+static unsigned removes_at_swap;
+
+static unsigned unlinks_after_swap(void) {
+    return swapped ? fs_mem_calls(FS_MEM_REMOVE) - removes_at_swap : 0;
 }
 
 static size_t heap_free_now;
@@ -605,8 +489,9 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             return;
         }
         if (swap_after && steps == swap_after) {
-            card_gen++;
-            dirs_remounted();
+            removes_at_swap = fs_mem_calls(FS_MEM_REMOVE);
+            swapped = true;
+            fs_mem_card_change(true);       // the mount forgets every directory open before
         }
         steps++;
         if (heap_more_at && steps == heap_more_at)
@@ -649,16 +534,17 @@ static void run(const char *line) {
 }
 
 static void setup(void) {
-    card_clear();
-    fs_init(&fs_stub_backend);          // the helpers on the layer reach this card
+    fs_mem_reset();
+    fs_mem_set_capacity(CARD_ROOM);
+    fs_mem_set_time(T_NOW);
+    fs_init(fs_mem_own_lock(true));     // FatFs's lock, as the firmware's backend has it
     heap_free_now = 300 * 1024;
     heap_counts = false;
     write_space = 4096;
     paced = false;
     cancel_after = 0;
-    swap_after = unlinks_after_swap = 0;
-    card_gen = 1;
-    remounted = false;
+    swap_after = 0;
+    swapped = false;
     tick = 1000;
     term_cols = -1;
     log_lines = 0;
@@ -698,7 +584,7 @@ static void check_released(void) {
     CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
     CHECK(!files_busy());
     CHECK(bigjob_running() == NULL);
-    CHECK_EQ(dirs_open, 0);
+    CHECK_EQ(dirs_open(), 0);
 }
 
 static char deep[256];          // dir/d<88 x>/f<48 y>.txt
@@ -722,10 +608,9 @@ static void check_tree(const char *base, bool with_long) {
     uint8_t *text = fixture("text.txt", &n);
     snprintf(p, sizeof(p), "%s/dir/lines.txt", base);
     CHECK(card_holds(p, text, 10000));
-    int i = card_exact(p);
     // 2026-03-04 05:06:07 UTC: FAT keeps seconds / 2.
-    CHECK(i >= 0 && card[i].fdate == ((2026 - 1980) << 9 | 3 << 5 | 4));
-    CHECK(i >= 0 && card[i].ftime == (5 << 11 | 6 << 5 | 3));
+    CHECK(card_fdate(p) == ((2026 - 1980) << 9 | 3 << 5 | 4));
+    CHECK(card_ftime(p) == (5 << 11 | 6 << 5 | 3));
     uint8_t *rnd = fixture("random.bin", &n);
     snprintf(p, sizeof(p), "%s/dir/random.bin", base);
     CHECK(card_holds(p, rnd, 3000));
@@ -733,8 +618,7 @@ static void check_tree(const char *base, bool with_long) {
     CHECK(card_holds(p, "", 0));
     snprintf(p, sizeof(p), "%s/dir/sub", base);
     CHECK(card_dir(p));
-    i = card_exact(p);
-    CHECK(i >= 0 && card[i].fdate == ((2026 - 1980) << 9 | 3 << 5 | 4));
+    CHECK(card_fdate(p) == ((2026 - 1980) << 9 | 3 << 5 | 4));
     snprintf(p, sizeof(p), "%s/%s", base, deep);
     CHECK(card_text(p, "deep\n"));
     if (with_long) {
@@ -777,7 +661,7 @@ TEST(xf_each_format) {
         CHECK_HAS(cases[k].summary);
         CHECK_NOT("stopped");
         check_tree("/out", cases[k].with_long);
-        CHECK(card_find(a) >= 0);               // the archive is kept
+        CHECK(card_has(a));               // the archive is kept
         CHECK(steps > 1);
         check_released();
     }
@@ -802,7 +686,7 @@ TEST(xf_stops_when_the_card_changes_and_deletes_nothing) {
         swap_after = k;
         run("tar xf /a.tar -C /out");
         CHECK_HAS("stopped: the card changed\n");
-        CHECK_EQ(unlinks_after_swap, 0);
+        CHECK_EQ(unlinks_after_swap(), 0);
         part_seen |= card_has_part();
         check_released();
     }
@@ -821,8 +705,9 @@ TEST(xf_never_overwrites_a_part) {
     CHECK_HAS("dir/random.bin: random.bin.part exists (move or remove it)\n");
     CHECK_HAS("3 files, 2 directories, 1 skipped: ");  // dir/ was already there
     CHECK(card_text("/out/dir/random.bin.part", "mine"));
-    CHECK(card_exact("/out/dir/random.bin") < 0);
-    CHECK(card_exact("/out/dir/lines.txt") >= 0);
+    fs_stat_t st;
+    CHECK(!card_exact("/out/dir/random.bin", &st));
+    CHECK(card_exact("/out/dir/lines.txt", &st));
     check_released();
 }
 
@@ -843,11 +728,10 @@ TEST(xf_v7_b256_signed_global) {
     run("tar xzf s.tar");
     CHECK(card_text("/caf\xc3\xa9.txt", "signed\n"));
     run("tar xf g.tar");
-    CHECK(card_find("/ignored.txt") < 0);
+    CHECK(!card_has("/ignored.txt"));
     CHECK(card_dir("/g"));
     run("tar xf o.tar");                    // 1901: FAT can't hold it; extraction time kept
-    int i = card_exact("/old.txt");
-    CHECK(i >= 0 && card[i].fdate == NOW_DATE);
+    CHECK(card_fdate("/old.txt") == NOW_DATE);
     check_released();
 }
 
@@ -888,7 +772,7 @@ TEST(tf_lists_and_says_what_xf_would_skip) {
     CHECK_HAS("  cdev  (character device skipped)\n");
     CHECK_HAS("  bdev  (block device skipped)\n");
     CHECK_HAS("/../../long-up.txt  (unsafe path)\n");
-    CHECK(card_find("/abs.txt") < 0);       // tf creates nothing
+    CHECK(!card_has("/abs.txt"));       // tf creates nothing
     check_released();
 }
 
@@ -940,9 +824,9 @@ TEST(xf_safety_rules) {
     CHECK(card_text("/t/Readme.txt", "first\n"));
     CHECK(card_text("/t/same.txt", "two\n"));          // the later one wins
     CHECK(card_text("/t/certs/evil.pem", "not a certificate\n"));   // only /certs was ever special
-    CHECK(card_find("/evil.txt") < 0 && card_find("/up.txt") < 0 && card_find("/t/hl") < 0);
-    CHECK(card_find("/t/sl") < 0 && card_find("/t/cdev") < 0 && card_find("/long-up.txt") < 0);
-    CHECK(card_find("/t/a") < 0);                       // nothing made for a refused name
+    CHECK(!card_has("/evil.txt") && !card_has("/up.txt") && !card_has("/t/hl"));
+    CHECK(!card_has("/t/sl") && !card_has("/t/cdev") && !card_has("/long-up.txt"));
+    CHECK(!card_has("/t/a"));                       // nothing made for a refused name
     CHECK(!card_has_part());
     // Only once: "removing leading /".
     const char *first = strstr(out, "removing leading /");
@@ -955,7 +839,7 @@ TEST(xf_safety_rules) {
     sh.io = &io_ssh;
     run("tar xf e.tar -C /sys");
     CHECK_HAS("tar: certs/evil.pem: not allowed to change this path\n");
-    CHECK(card_find("/sys/certs") < 0);
+    CHECK(!card_has("/sys/certs"));
     sh.io = &io_console;
     run("tar xf e.tar -C /sys -f");         // the console may
     CHECK(card_text("/sys/certs/evil.pem", "not a certificate\n"));
@@ -979,7 +863,7 @@ TEST(xf_pax_and_long_names) {
     CHECK(card_text("/ok.txt", "ok\n"));
     run("tar xf b.tar -f");
     CHECK_HAS("tar: big-pax.txt: pax header too large\n");
-    CHECK(card_find("/big-pax.txt") < 0);
+    CHECK(!card_has("/big-pax.txt"));
     check_released();
 }
 
@@ -999,7 +883,7 @@ TEST(existing_files_need_f) {
     size_t n;
     uint8_t *text = fixture("text.txt", &n);
     CHECK(card_holds("/dir/lines.txt", text, 10000));
-    CHECK(card_find("/dir/lines.txt.old") < 0);
+    CHECK(!card_has("/dir/lines.txt.old"));
     // A file where a directory goes.
     setup();
     card_put("/u.tar", "tar/ustar.tar");
@@ -1043,7 +927,7 @@ TEST(stops_leave_no_part) {
     run("tar xf c.tar");
     CHECK_HAS("stopped: archive ends early\n");
     CHECK(!card_has_part());
-    CHECK(card_find("/dir/lines.txt") < 0);             // cut in its data: not installed
+    CHECK(!card_has("/dir/lines.txt"));             // cut in its data: not installed
     check_released();
 
     setup();
@@ -1062,7 +946,7 @@ TEST(stops_leave_no_part) {
 
     setup();                                // a full card
     card_put("/u.tar", "tar/ustar.tar");
-    card_room = card_used() + 5000;
+    fs_mem_set_capacity(card_used() + 5000);
     run("tar xf u.tar");
     CHECK_HAS("stopped: card full\n");
     CHECK(!card_has_part());
@@ -1135,13 +1019,8 @@ TEST(usage_dirs_memory_one_at_a_time) {
 #define C_T0   1772600766
 
 // A file or directory as a finished one is: dated (a file without a date is being written).
-static int card_mk(const char *path, bool dir, const void *data, size_t len) {
-    int i = card_add(path, dir, data, len);
-    if (i >= 0) {
-        card[i].fdate = C_DATE;
-        card[i].ftime = C_TIME;
-    }
-    return i;
+static bool card_mk(const char *path, bool dir, const void *data, size_t len) {
+    return card_put_at(path, dir, data, len, C_T0);
 }
 
 static uint8_t c_random[10000];
@@ -1198,29 +1077,40 @@ static size_t c_tree(tt_entry_t *e) {
 }
 
 // Every file and directory under `from` is under `to` too, with the same contents and dates.
-static bool same_tree(const char *from, const char *to) {
-    size_t fl = strlen(from);
-    bool ok = true;
-    for (int i = 0; i < CARD_FILES && ok; i++) {
-        if (!card[i].path[0] || strncmp(card[i].path, from, fl) ||
-            (card[i].path[fl] && card[i].path[fl] != '/'))
-            continue;
-        char p[CARD_PATH];
-        snprintf(p, sizeof(p), "%s%s", to, card[i].path + fl);
-        int k = card_exact(p);
-        ok = k >= 0 && card[k].dir == card[i].dir && card[k].len == card[i].len &&
-             (!card[i].len || !memcmp(card[k].data, card[i].data, card[i].len)) &&
-             card[k].fdate == card[i].fdate && card[k].ftime == card[i].ftime;
-        if (!ok)
-            fprintf(stderr, "  %s: not the same as %s\n", p, card[i].path);
+typedef struct {
+    size_t from_len;
+    const char *to;
+    bool ok;
+} same_t;
+
+static bool same_entry(const char *path, const fs_stat_t *st, void *arg) {
+    same_t *s = arg;
+    char p[CARD_PATH];
+    snprintf(p, sizeof(p), "%s%s", s->to, path + s->from_len);
+    fs_stat_t to;
+    s->ok = card_exact(p, &to) && to.kind == st->kind && to.size == st->size &&
+            to.mtime == st->mtime;
+    if (s->ok && st->kind == FS_KIND_FILE && st->size) {
+        uint8_t *a = malloc(st->size), *b = malloc(st->size);
+        size_t na = 0, nb = 0;
+        s->ok = fs_mem_get(path, a, st->size, &na) == FS_OK &&
+                fs_mem_get(p, b, st->size, &nb) == FS_OK && na == nb && !memcmp(a, b, na);
+        free(a);
+        free(b);
     }
-    return ok;
+    if (!s->ok)
+        fprintf(stderr, "  %s: not the same as %s\n", p, path);
+    return s->ok;
 }
 
-static const uint8_t *card_data(const char *path, size_t *len) {
-    int i = card_exact(path);
-    *len = i >= 0 ? card[i].len : 0;
-    return i >= 0 ? card[i].data : NULL;
+// `to` the same as `from`: the top entry itself (its kind and date), then everything under it.
+static bool same_tree(const char *from, const char *to) {
+    same_t s = {strlen(from), to, true};
+    fs_stat_t top;
+    if (!card_exact(from, &top) || !same_entry(from, &top, &s))
+        return false;
+    card_walk(from, same_entry, &s);
+    return s.ok;
 }
 
 TEST(cf_round_trip) {
@@ -1258,7 +1148,8 @@ TEST(cf_never_overwrites_a_part) {
     run("tar cf a.tar t");
     CHECK_HAS("tar: a.tar.part: exists (move or remove it)\n");
     CHECK(card_text("/a.tar.part", "mine"));
-    CHECK(card_exact("/a.tar") < 0);
+    fs_stat_t st;
+    CHECK(!card_exact("/a.tar", &st));
     check_released();
 }
 
@@ -1277,9 +1168,9 @@ TEST(cf_stops_when_the_card_changes_and_deletes_nothing) {
         swap_after = k;
         run("tar cf a.tar t");
         CHECK_HAS("stopped: the card changed; a.tar not made\n");
-        CHECK_EQ(unlinks_after_swap, 0);
+        CHECK_EQ(unlinks_after_swap(), 0);
         CHECK(card_has_part());             // left on the old card's name: not deleted
-        CHECK(card_find("/a.tar") < 0);
+        CHECK(!card_has("/a.tar"));
         check_released();
     }
 }
@@ -1356,8 +1247,9 @@ TEST(cf_skips) {
     // Being written: no date yet, or locked by FatFs while open for writing; the archive itself
     // (an old one replaced with -f, and the .part); a directory that can't be read on.
     card_add("/t/new.log", false, "growing", 7);
-    int i = card_mk("/t/open.log", false, "open", 4);
-    card[i].locked = true;
+    card_mk("/t/open.log", false, "open", 4);
+    fs_file_t open_log;                     // open to write: the layer refuses a reader (FS_BUSY)
+    CHECK_EQ(fs_open(&open_log, &FS_SYSTEM, "/t/open.log", FS_O_WRITE), FS_OK);
     card_mk("/t/self.tar", false, "old", 3);
     run("tar cf t/self.tar t");
     CHECK_HAS("tar: t/self.tar: already exists (-f replaces it)\n");
@@ -1375,9 +1267,12 @@ TEST(cf_skips) {
     CHECK(!card_has_part());
     check_released();
     // A directory read error: said, the rest archived.
-    readdir_fail_at = card_find("/t/rnd.bin");
+    // The read that reaches rnd.bin fails: the 5th, after /t's a.txt, empty and emptydir and
+    // emptydir's end (the walk goes into a directory as it meets it; entries come in the order
+    // they were made).
+    fs_mem_fail(FS_MEM_READDIR, 5, FS_IO);
     run("tar cf x.tar t");
-    readdir_fail_at = -1;
+    fs_mem_fail(FS_MEM_READDIR, 0, FS_OK);
     CHECK_HAS("tar: t: the card failed a read or write (sd shows the counts)\n");
     CHECK_HAS("x.tar: 2 files, 2 directories, 1 skipped: ");
     CHECK_HAS("), 10240 bytes made\n");
@@ -1385,8 +1280,9 @@ TEST(cf_skips) {
     // Nothing to archive: nothing made.
     run("tar cf y.tar nope t/new.log");
     CHECK_HAS("tar: nothing to archive; y.tar not made\n");
-    CHECK(card_find("/y.tar") < 0 && !card_has_part());
+    CHECK(!card_has("/y.tar") && !card_has_part());
     check_released();
+    CHECK_EQ(fs_close(&open_log), FS_OK);
 }
 
 TEST(cf_depth_and_name_limits) {
@@ -1403,8 +1299,8 @@ TEST(cf_depth_and_name_limits) {
     CHECK_HAS("tar: z/l1/l2/l3/l4/l5/l6/l7/l8/l9/l10/l11/l12/l13/l14/l15/l16: more than 16 "
               "directories deep, skipped\n");
     CHECK_HAS("a.tar: 0 files, 16 directories, ");
-    CHECK_EQ(dirs_open, 0);
-    CHECK_EQ(dirs_open_max, 4);             // FatFs's lock table is shared: 4 at most
+    CHECK_EQ(dirs_open(), 0);
+    CHECK_EQ(dirs_open_max(), 4);             // FatFs's lock table is shared: 4 at most
     // Levels closed to keep to that are opened again and read on past what was taken.
     card_mk("/w", true, "", 0);
     char want_path[64] = "/w";
@@ -1466,10 +1362,9 @@ TEST(cf_names_xf_can_restore) {
     run("tar cf r.tar r s");
     CHECK_HAS("name too long, skipped\n");
     CHECK_HAS("r.tar: 1 files, 2 directories, ");
-    int i = card_find(name);
-    CHECK(i >= 0);
-    if (i >= 0)
-        card[i].path[0] = '\0';                        // gone: xf must bring it back
+    CHECK(card_has(name));
+    if (card_has(name))
+        card_remove(name);                              // gone: xf must bring it back
     run("tar xf r.tar");
     size_t n = 0;
     const uint8_t *got = card_data(name, &n);
@@ -1527,9 +1422,8 @@ TEST(xf_checks_the_gzip_trailer_after_the_end_marker) {
     CHECK_HAS("CRC error");
     if (hit)
         hit[3] ^= 0x20;                                 // the same archive, whole: extracts
-    int i = card_find("/p.tgz");
-    if (i >= 0)
-        card[i].path[0] = '\0';
+    if (card_has("/p.tgz"))
+        card_remove("/p.tgz");
     card_add("/q.tgz", false, gz, gn);
     card_mk("/out2", true, "", 0);
     run("tar xf q.tgz -C out2");
@@ -1556,14 +1450,15 @@ TEST(xf_looks_names_up_few_times) {
     run("tar cf /a.tar -C /src d");
     CHECK_HAS("40 files, 1 directories, ");
     card_mk("/out", true, "", 0);
-    lookups = 0;
+    lookups_at = lookups_now();
     run("tar xf /a.tar -C /out");
     CHECK_HAS("40 files, 1 directories, 0 skipped: ");
     // The directory: its mkdir; each file: its .part's create and the rename; the archive's
     // own opening and the target's checks are a handful more.
-    CHECK(lookups <= 40 * 3 + 12);
-    if (lookups > 40 * 3 + 12)
-        fprintf(stderr, "  %u lookups for 40 files\n", lookups);
+    unsigned looked = lookups();
+    CHECK(looked <= 40 * 3 + 12);
+    if (looked > 40 * 3 + 12)
+        fprintf(stderr, "  %u lookups for 40 files\n", looked);
     CHECK(same_tree("/src/d", "/out/d"));
     CHECK(!card_has_part());
     check_released();
@@ -1600,7 +1495,7 @@ TEST(xf_decides_at_the_rename_in_a_new_directory) {
     CHECK_HAS("3 files, 1 directories, 1 skipped: ");
     CHECK(card_text("/out/d/Readme.txt", "first\n"));
     CHECK(card_text("/out/d/same.txt", "two\n"));
-    CHECK(card_find("/out/d/same.txt.old") < 0);
+    CHECK(!card_has("/out/d/same.txt.old"));
     CHECK(!card_has_part());
     check_released();
 }
@@ -1632,13 +1527,12 @@ TEST(xf_ignores_an_mtime_past_fats_range) {
         sum += a[k];
     snprintf((char *)a + 148, 8, "%06o", sum);
     a[155] = ' ';
-    int i = card_find("/m.txt");
-    if (i >= 0)
-        card[i].path[0] = '\0';
+    if (card_has("/m.txt"))
+        card_remove("/m.txt");
     card_add("/m2.tar", false, a, n);
     run("tar xf m2.tar");
-    i = card_find("/m.txt");
-    CHECK(i >= 0 && card[i].fdate == NOW_DATE);         // the extraction's date, not a wrapped one
+    // The extraction's date, not a wrapped one.
+    CHECK(card_has("/m.txt") && card_fdate("/m.txt") == NOW_DATE);
     check_released();
 }
 
@@ -1664,13 +1558,11 @@ TEST(x_and_c_change_a_protected_path_as_the_console) {
     CHECK_HAS("1 files, 1 directories, 0 skipped: ");
     CHECK(card_dir("/sys/d"));
     CHECK(card_text("/sys/d/f.txt", "hi\n"));
-    int i = card_exact("/sys/d");
-    CHECK(i >= 0 && card[i].fdate == C_DATE && card[i].ftime == C_TIME);
-    i = card_exact("/sys/d/f.txt");
-    CHECK(i >= 0 && card[i].fdate == C_DATE && card[i].ftime == C_TIME);
+    CHECK(card_fdate("/sys/d") == C_DATE && card_ftime("/sys/d") == C_TIME);
+    CHECK(card_fdate("/sys/d/f.txt") == C_DATE && card_ftime("/sys/d/f.txt") == C_TIME);
     run("tar cf /sys/x.tar -C /sys d");
     CHECK_HAS("x.tar: 1 files, 1 directories, 0 skipped: ");
-    CHECK(card_find("/sys/x.tar") >= 0);
+    CHECK(card_has("/sys/x.tar"));
     CHECK(!card_has_part());
     check_released();
 }
@@ -1686,7 +1578,7 @@ TEST(a_colon_or_a_control_character_is_an_invalid_name) {
     CHECK_HAS("tar: a\001.tar: invalid name\n");
     run("tar cf a:b.tar m.txt");
     CHECK_HAS("tar: a:b.tar.part: invalid name\n");
-    CHECK(card_find("/a:b.tar") < 0 && !card_has_part());
+    CHECK(!card_has("/a:b.tar") && !card_has_part());
     card_mk("/out", true, "", 0);
     run("tar xf m.tar -C out:x");
     CHECK_HAS("tar: out:x: no such directory\n");
@@ -1700,9 +1592,9 @@ TEST(cf_stops) {
     static tt_entry_t e[32];
     c_tree(e);
     // A file that shrinks while read: zeros to its header's size.
-    short_read = card_find("/t/rnd.bin");
+    shrinks_while_read("/t/rnd.bin");
     run("tar cf a.tar t/rnd.bin");
-    short_read = -1;
+    fs_mem_watch(NULL);
     CHECK_HAS("tar: t/rnd.bin: shrank while read\ntar: t/rnd.bin: padded with zeros to its size\n");
     size_t len;
     const uint8_t *a = card_data("/a.tar", &len);
@@ -1715,15 +1607,15 @@ TEST(cf_stops) {
     run("tar czf b.tgz t");
     tick = 1000;
     CHECK_HAS("stopped: Ctrl-C; b.tgz not made\n");
-    CHECK(card_find("/b.tgz") < 0 && !card_has_part());
+    CHECK(!card_has("/b.tgz") && !card_has_part());
     check_released();
     cancel_after = 0;
-    card_room = card_used() + 3000;
+    fs_mem_set_capacity(card_used() + 3000);
     run("tar cf b.tar t");
     CHECK_HAS("stopped: card full; b.tar not made\n");
-    CHECK(card_find("/b.tar") < 0 && !card_has_part());
+    CHECK(!card_has("/b.tar") && !card_has_part());
     check_released();
-    card_room = 64u << 20;
+    fs_mem_set_capacity(CARD_ROOM);
     // Busy; protected paths; no -C directory; a directory in the archive's place.
     CHECK(bigjob_try_begin("gzip", NULL) == NULL);
     run("tar cf b.tar t");
@@ -1776,7 +1668,7 @@ TEST(x_and_t_from_a_pipe) {
         check_tree("/out", cases[k].with_long);
         CHECK(in_pos > 0);                  // up to the archive's end: the padding after it
         CHECK_EQ(failed_calls, 0);          // isn't read (the line stops the writer)
-        CHECK(card_find("/-") < 0);
+        CHECK(!card_has("/-"));
         check_released();
     }
     setup();                                // the listing is the one a file gives
@@ -1799,7 +1691,7 @@ TEST(x_from_a_pipe_keeps_the_safety_rules) {
     pipe_fixture("tar/evil.tar", 0, false);
     run("tar x");
     CHECK_HAS("../evil.txt: unsafe path");
-    CHECK(card_find("/evil.txt") < 0 && card_find("/../evil.txt") < 0);
+    CHECK(!card_has("/evil.txt") && !card_has("/../evil.txt"));
     in_piped = false;
     check_released();
 }
@@ -1883,7 +1775,7 @@ TEST(c_to_the_output_is_the_archive) {
         CHECK_EQ(out_len, len);
         CHECK(out_len == len && !memcmp(out, want, len));
         CHECK(strstr(err, "-: 6 files, 16 directories, ") != NULL);
-        CHECK(!card_has_part() && card_find("/-") < 0);
+        CHECK(!card_has_part() && !card_has("/-"));
         free(want);
         out_piped = msgs_apart = false;
         check_released();
@@ -2330,6 +2222,6 @@ TEST_MAIN(
     RUN(xf_remembers_paths_across_blocks);
     RUN(xf_remembers_at_most_4096_paths);
     RUN(xf_remembers_what_the_heap_allows);
-    card_clear();
+    fs_mem_reset();
     free(out);
 )

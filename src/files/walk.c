@@ -169,8 +169,8 @@ uint64_t walk_dir_size(const walk_t *w) {
     const walk_level_t *l = &w->level[w->depth - 1];
     if (l->slot < 0 || l->read || l->skip)
         return 0;                           // not just entered
-    // Over FatFs an exFAT directory's recorded size, 0 for the root (fs_fat.c); the tests' FatFs
-    // stand-ins keep none (tests/fs_stub_backend.c).
+    // Over FatFs an exFAT directory's recorded size, 0 for the root (fs_fat.c); the tests'
+    // in-memory backend gives one too (fs_mem.c).
     return fs_dir_size(&w->dir[l->slot]);
 }
 

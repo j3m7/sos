@@ -4,119 +4,32 @@
 // Unit tests for src/lua/lua_hash.c (sos.hash and sos.hmac on core 0), with wolfCrypt built for
 // the host, against published test vectors: FIPS 180 ("abc", the million a's), RFC 2202
 // (HMAC-SHA1) and RFC 4231 (HMAC-SHA2). sos.hashfile's file step (LUA_HASH_FILE) reads a file
-// from a card in memory standing in for FatFs (tests/stubs/ff.h), which the file layer reaches
-// through tests/fs_stub_backend.c: in pieces, within its time budget, and the file closed and
-// released however the hash ends.
+// through the file layer over its card in memory (src/fs/fs_mem.c, an exFAT card as the FatFs
+// backend shows it): in pieces, within its time budget, opened to read only, and the file closed
+// and released however the hash ends.
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "ff.h"
 #include "pico/stdlib.h"
 
 #include "core/heaptag.h"
 #include "files/files.h"
-#include "files/sdcard.h"
 #include "fs/fs.h"
-#include "fs_stub_backend.h"
+#include "fs/fs_mem.h"
 #include "lua/lua_hash.h"
 #include "test.h"
 
-// --- one file and one directory on a card in memory ---------------------------------------------
+// --- one file and one directory on the layer's card in memory (fs_mem.c) ------------------------
 
 static const char *file_path = "/big.bin";
-static char *file_data;
 static size_t file_len;
-static int open_files, holders, reads;
-static int read_fail_after;             // f_read() fails after this many good reads (0: never)
+static int holders;
 static uint64_t now, tick = 1000;       // each time_us_64() call moves the clock on by tick
 
 uint64_t time_us_64(void) {
     return now += tick;
-}
-
-FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
-    CHECK(mode == FA_READ);
-    if (strcmp(path, file_path))
-        return FR_NO_FILE;              // FatFs: for a directory too
-    fp->slot = 0;
-    fp->pos = 0;
-    fp->mode = mode;
-    open_files++;
-    return FR_OK;
-}
-
-FRESULT f_close(FIL *fp) {
-    (void)fp;
-    open_files--;
-    return FR_OK;
-}
-
-FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
-    if (read_fail_after && ++reads > read_fail_after)
-        return FR_DISK_ERR;
-    size_t left = file_len - fp->pos;
-    *br = btr < left ? btr : (UINT)left;
-    memcpy(buf, file_data + fp->pos, *br);
-    fp->pos += *br;
-    return FR_OK;
-}
-
-FSIZE_t test_f_size(const FIL *fp) {
-    (void)fp;
-    return file_len;
-}
-
-// The rest of the stand-ins the layer's stub backend calls: sos.hashfile never reaches them.
-static FRESULT not_here(void) {
-    CHECK(0);
-    return FR_INT_ERR;
-}
-FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
-    (void)fp, (void)buf, (void)btw, (void)bw;
-    return not_here();
-}
-FRESULT f_sync(FIL *fp) {
-    (void)fp;
-    return not_here();
-}
-FRESULT f_opendir(DIR *dp, const char *path) {
-    (void)dp, (void)path;
-    return not_here();
-}
-FRESULT f_closedir(DIR *dp) {
-    (void)dp;
-    return not_here();
-}
-FRESULT f_readdir(DIR *dp, FILINFO *fno) {
-    (void)dp, (void)fno;
-    return not_here();
-}
-FRESULT f_mkdir(const char *path) {
-    (void)path;
-    return not_here();
-}
-FRESULT f_unlink(const char *path) {
-    (void)path;
-    return not_here();
-}
-FRESULT f_rename(const char *from, const char *to) {
-    (void)from, (void)to;
-    return not_here();
-}
-
-uint32_t sdcard_generation(void) {
-    return 1;
-}
-
-FRESULT f_stat(const char *path, FILINFO *fno) {
-    memset(fno, 0, sizeof(*fno));
-    if (!strcmp(path, "/dir")) {
-        fno->fattrib = AM_DIR;
-        return FR_OK;
-    }
-    return strcmp(path, file_path) ? FR_NO_FILE : FR_OK;
 }
 
 files_hold_t files_hold(void) {
@@ -245,7 +158,8 @@ static const char *run_file(unsigned alg, const char *path, size_t cap, uint64_t
     while (!err) {
         err = lua_hash_file(path, buf, cap, budget_us, &got);
         ++*steps;
-        CHECK(holders == open_files);           // held exactly while open
+        CHECK(holders == (int)fs_mem_open_files());     // held exactly while open
+        CHECK_EQ(fs_mem_write_opens(), 0);              // opened to read only
         if (err || got == 0)
             break;
         total += got;
@@ -262,14 +176,13 @@ static const char *run_file(unsigned alg, const char *path, size_t cap, uint64_t
 }
 
 static void file_put(const char *data, size_t len) {
-    free(file_data);
-    file_data = malloc(len + 1);
-    memcpy(file_data, data, len);
+    CHECK_EQ(fs_mem_put(file_path, data, len), FS_OK);
     file_len = len;
 }
 
 static void files(void) {
     int steps;
+    CHECK_EQ(fs_mkdir(&FS_CONSOLE, "/dir"), FS_OK);
     static char as[1000000];
     memset(as, 'a', sizeof(as));
     file_put(as, sizeof(as));
@@ -284,7 +197,7 @@ static void files(void) {
     CHECK_HEX(run_file(LUA_HASH_SHA256, file_path, 4096, 10 * tick, &steps), want);
     CHECK_EQ(steps, 26);
     CHECK_HEX(run_file(LUA_HASH_SHA256, file_path, 4093, 1, &steps), want);   // odd pieces
-    CHECK_EQ(open_files, 0);
+    CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(holders, 0);
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 
@@ -302,15 +215,16 @@ static void files(void) {
     // Errors: each drops the hash and releases the file.
     CHECK(!strcmp(run_file(LUA_HASH_SHA256, "/nothing", 4096, 1, &steps), "no such file"));
     CHECK(!strcmp(run_file(LUA_HASH_SHA256, "/dir", 4096, 1, &steps), "is a directory"));
-    CHECK(!strcmp(run_file(LUA_HASH_SHA256, "/", 4096, 1, &steps), "is a directory"));
+    // The root is no name to open: FatFs's f_open() says FR_INVALID_NAME for it (NS_NONAME, ff.c)
+    // and the FatFs backend FS_INVAL (fs_fat.c), as fs_mem.c does; open_file()'s "/" case looks
+    // only at FS_NOENT.
+    CHECK(!strcmp(run_file(LUA_HASH_SHA256, "/", 4096, 1, &steps), "invalid name"));
     file_put(as, sizeof(as));
-    reads = 0;
-    read_fail_after = 3;
+    fs_mem_fail(FS_MEM_READ, 4, FS_IO);         // three good reads, then the card fails
     CHECK(!strcmp(run_file(LUA_HASH_SHA256, file_path, 4096, 1, &steps),
                   "the card failed a read or write (sd shows the counts)"));
     CHECK_EQ(steps, 4);
-    read_fail_after = 0;
-    CHECK_EQ(open_files, 0);
+    CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(holders, 0);
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
     uint8_t buf[16];
@@ -327,22 +241,22 @@ static void files(void) {
     CHECK(!lua_hash_step(LUA_HASH_BEGIN, LUA_HASH_SHA256, NULL, 0, out, &n));
     CHECK(!lua_hash_file(file_path, buf, sizeof(buf), 1, &got));
     CHECK_EQ(got, sizeof(buf));
-    CHECK_EQ(open_files, 1);
+    CHECK_EQ(fs_mem_open_files(), 1);
     CHECK_EQ(holders, 1);
     lua_hash_drop();
-    CHECK_EQ(open_files, 0);
+    CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(holders, 0);
     CHECK(!lua_hash_step(LUA_HASH_BEGIN, LUA_HASH_SHA256, NULL, 0, out, &n));
     CHECK(!lua_hash_file(file_path, buf, sizeof(buf), 1, &got));
     CHECK_HEX(run_file(LUA_HASH_SHA256, file_path, 4096, 1, &steps), want);
-    CHECK_EQ(open_files, 0);
+    CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(holders, 0);
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
-    free(file_data);
 }
 
 TEST_MAIN(
-    fs_init(&fs_stub_backend);
+    fs_mem_reset();
+    fs_init(fs_mem_own_lock(false));
     RUN(hashes);
     RUN(million_as_in_any_pieces);
     RUN(hmacs);

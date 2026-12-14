@@ -6,9 +6,10 @@
 // server starting logged in with the client's messages in the clear, as
 // tests/test_sftp_setstat_wolfssh.c.
 //
-// - One reply holds at most WOLFSSH_MAX_SFTP_READDIR entries (32 in the firmware, config/user_settings.h; 5 in this
-//   test's build, so the card in memory, 32 entries in all, holds a directory larger than it),
-//   and the handle keeps its place: the next READDIR carries on, then EOF.
+// - One reply holds at most WOLFSSH_MAX_SFTP_READDIR entries (32 in the firmware,
+//   config/user_settings.h; 5 in this test's build, so the card in memory, 64 entries in all
+//   (src/fs/fs_mem.h), holds a directory larger than it), and the handle keeps its place: the
+//   next READDIR carries on, then EOF.
 // - What a listing, a STAT and an FSTAT say about each entry, byte for byte as the FatFs port
 //   said it (wolfsftp.c's, before #1196 moved it onto the file layer): the long name, the size's
 //   low 32 bits, the permissions, the times. Two cases changed by the user's decision of
@@ -26,7 +27,8 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/memory.h>
 
-#include "ff.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "fuzz/fake_lwip.h"
 #include "fuzz/memcard.h"
 #include "fuzz/sshd_harness.h"
@@ -282,21 +284,20 @@ static void attrs_reply(uint32_t id, char *out, size_t cap) {
         attrs_text(r, stream + nstream, out, cap);
 }
 
-// /d with `n` files in it, on the card sh_begin() made.
+// /d with `n` empty files in it, on the card sh_begin() made.
 static void big_dir(int n) {
-    CHECK_EQ(f_mkdir("/d"), FR_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
     for (int i = 0; i < n; i++) {
         char path[32];
         snprintf(path, sizeof(path), "/d/f%02d.txt", i);
-        FIL f;
-        CHECK_EQ(f_open(&f, path, FA_WRITE | FA_CREATE_NEW), FR_OK);
-        CHECK_EQ(f_close(&f), FR_OK);
+        CHECK_EQ(fs_mem_put(path, "", 0), FS_OK);
     }
 }
 
 // --- allocations ----------------------------------------------------------------------------
 
-// From the server's first f_readdir() on, the fail_at-th of wolfSSH's allocations fails.
+// From the server's first readdir on the card (memcard_readdirs) on, the fail_at-th of wolfSSH's
+// allocations fails.
 static unsigned fail_at, allocs, readdirs_before;
 static bool failed;
 
@@ -373,19 +374,16 @@ TEST(entries_say_what_the_fatfs_port_said) {
     stat_path(11, "/t/notime.txt");
     stat_path(12, "/u");
     sh_begin(SH_LOGGED_IN);
-    CHECK_EQ(f_mkdir("/t"), FR_OK);
-    CHECK_EQ(f_mkdir("/t/sub"), FR_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/t"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/t/sub"), FS_OK);
+    // noarc.txt and ro.txt were made without FAT's archive bit, and read-only and system, for
+    // the port. The layer has no FAT attributes: the FatFs backend gives every file 0644
+    // whatever they are (fs_fat.c's fat_stat()), and fs_mem.c none, so the two are files as the
+    // others, which their lines below still check.
     static const char *const files[] = {"/t/arc.txt", "/t/noarc.txt", "/t/ro.txt",
                                         "/t/undated.txt", "/t/notime.txt", "/u"};
-    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
-        FIL f;
-        UINT put;
-        CHECK_EQ(f_open(&f, files[i], FA_WRITE | FA_CREATE_NEW), FR_OK);
-        CHECK_EQ(f_write(&f, "hello\n", 6 - (UINT)i, &put), FR_OK);
-        CHECK_EQ(f_close(&f), FR_OK);
-    }
-    CHECK_EQ(f_chmod("/t/noarc.txt", 0, AM_ARC), FR_OK);
-    CHECK_EQ(f_chmod("/t/ro.txt", AM_RDO | AM_SYS, AM_RDO | AM_SYS | AM_ARC), FR_OK);
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+        CHECK_EQ(fs_mem_put(files[i], "hello\n", 6 - i), FS_OK);
     memcard_set_date("/t/undated.txt", 0, 0);
     memcard_set_date("/t/notime.txt", 0, TIME_12_00);
     send_all();

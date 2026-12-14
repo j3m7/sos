@@ -283,8 +283,8 @@ file handles of the layer, opened as the shell, `files_cred()`; the 4 KB read bu
 list's line buffer, the hash state: about 10 KB) comes from `HEAP_FILES`. Each output line waits for `shell_write_space()` (up to 1 KB). `-c` reads the list
 a block at a time into `sums_parse.c`'s line splitter (not `f_gets()`, whose UTF-8 build fills
 fewer bytes than asked), resolves each name against the list's directory, and counts each
-result. `tests/test_sums.c` runs it from typed lines over a card in memory, which the layer
-reaches through `tests/fs_stub_backend.c`, with the host's wolfCrypt.
+result. `tests/test_sums.c` runs it from typed lines over the layer's backend in memory
+(`src/fs/fs_mem.c`), with the host's wolfCrypt.
 
 **Pipes** ([binary-pipes.md](../../docs/design/binary-pipes.md); #343, #390): the three are
 flagged `SHELL_STDIN`. After a `|`, with no name or `-`, the job hashes what is piped in

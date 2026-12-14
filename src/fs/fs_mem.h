@@ -9,7 +9,8 @@
 //
 // Limits: 64 entries (files and directories, the root apart; one more is FS_NOSPC, as an exFAT
 // directory that can't take another entry), and a capacity for the files' bytes, 1 MiB unless a
-// test sets another. Files live on the heap.
+// test sets another. Files live on the heap. A test program that needs more entries (tar's, past
+// the 4096 paths it remembers) defines FS_MEM_ENTRIES for its whole target.
 
 #ifndef SOS_FS_FS_MEM_H
 #define SOS_FS_FS_MEM_H
@@ -21,7 +22,9 @@
 #include "fs/fs.h"
 #include "fs/fs_backend.h"
 
+#ifndef FS_MEM_ENTRIES
 #define FS_MEM_ENTRIES 64
+#endif
 #define FS_MEM_CAPACITY (1024u * 1024u)
 
 extern const fs_backend_t fs_mem_backend;
@@ -43,8 +46,8 @@ typedef enum {
     FS_MEM_OPS
 } fs_mem_op_t;
 
-// An empty card, the default capacity, the clock at 0, no failure set and every count at 0.
-// The card id moves on, as at a mount.
+// An empty card, the default capacity, the clock at 0, no failure set and every count at 0, and
+// the hooks below off (no read limit, no watch, sizes now). The card id moves on, as at a mount.
 void fs_mem_reset(void);
 
 // The nth call of `op` from now (1: the next) fails with `err`, once, changing nothing (but a
@@ -53,8 +56,31 @@ void fs_mem_reset(void);
 // fail. One failure set at a time per call; `nth` 0 clears it.
 void fs_mem_fail(fs_mem_op_t op, unsigned nth, fs_err_t err);
 
+// The nth call of `op` from now and every one after it fail with `err`, changing nothing, until
+// fs_mem_fail() on the same call clears it (a rename or a remove that keeps failing).
+void fs_mem_fail_from(fs_mem_op_t op, unsigned nth, fs_err_t err);
+
 // How many times the layer called `op` since fs_mem_reset().
 unsigned fs_mem_calls(fs_mem_op_t op);
+
+// Each read gives at most `n` bytes (a short read, as a slow source would give); 0, no limit.
+void fs_mem_read_max(size_t n);
+
+// `fn` is called at the start of each read, write, seek, truncate, sync and close of a handle
+// whose file is still there, before it is done or fails: the call, the file's identity (as
+// fs_file_id() gives it: 0 while it is empty) and its size as the handle knows it. It may change
+// the card with fs_mem_put() (a file that shrinks under a reader). NULL stops it.
+typedef void fs_mem_watch_fn(fs_mem_op_t op, fs_id_t id, uint64_t size);
+void fs_mem_watch(fs_mem_watch_fn *fn);
+
+// With `on`, fs_stat() and fs_readdir() give a file's size as its directory entry has it, as
+// FatFs's f_stat() and f_readdir() do: written when the file is made or emptied (0), at fs_sync()
+// and at the close of a handle that wrote it, and by fs_mem_put(). Off, the size now.
+void fs_mem_entry_sizes(bool on);
+
+// Directory handles open now, and in *most (if not NULL) the most open at once since
+// fs_mem_reset(). A card change forgets them, as a mount does FatFs's.
+unsigned fs_mem_dirs_open(unsigned *most);
 
 // The card's size for files' bytes (fs_space()'s total).
 void fs_mem_set_capacity(uint64_t bytes);
@@ -71,6 +97,18 @@ void fs_mem_card_change(bool keep_files);
 
 // The clock that stamps a written file at its close (UTC seconds; 0, the start, stamps none).
 void fs_mem_set_time(int64_t t);
+
+// Files open now: opens that succeeded and haven't closed (a card change forgets them, and a
+// handle from before it closing changes nothing). And the opens since fs_mem_reset() that asked
+// to write (any flag but FS_O_READ, as FatFs counts any mode bit but FA_READ), refused or not:
+// for a caller that only reads, 0.
+unsigned fs_mem_open_files(void);
+unsigned fs_mem_write_opens(void);
+
+// The size fs_stat() and fs_readdir() give the file at `path`, without the bytes behind it (a
+// size no test could hold, as exFAT's past 4 GB); its handles still see the bytes it holds.
+// Until any change to the file's size, or `size` 0.
+fs_err_t fs_mem_set_size(const char *path, uint64_t size);
 
 // The volume (fs/fs_vol.h). The card starts mounted (fs_mem_reset()); while it isn't, every path
 // call and space say FS_NOCARD. A mount moves the card id on and keeps the files; an unmount

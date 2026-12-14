@@ -13,8 +13,8 @@
 #            layer's own ext4_*.h: its test command, the format's parameters)
 #
 # Not checked: lib/ (the libraries themselves), src/fs (the backends), and tests/: the host
-# tests drive the backends from below (FatFs and lwext4 over RAM disks, the checker over images,
-# tests/stubs/ff.h), and those go with their backend in phase 4 (§6). The check is of the text:
+# tests drive the backends from below (FatFs and lwext4 over RAM disks, the checker over
+# images), and those go with their backend in phase 4 (§6). The check is of the text:
 # an include inside `#if 0` or a comment that starts a line counts, one made from a macro doesn't,
 # and a header that includes ff.h is caught as itself, not in each file that includes it. There
 # are no exceptions: phase 2 put FatFs's code behind the backend (#1198).
