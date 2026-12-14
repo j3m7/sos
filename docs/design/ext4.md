@@ -942,9 +942,10 @@ server since 2026-12-12 (`tls roots add imap.gmail.com:993`). The step is the wh
 sync, then list, read, reply, send and the account removed. Its peak, with one `mem stack reset`
 before it, is 4,776 bytes on dev-1 and dev-3 on main after #1203. It is also 4,776 on dev-3, in
 two runs, on the image before any caller used the layer (19b02205). Without the sync (no
-`--sync`: add, check, remove) dev-3 gives 4,800 and 5,464. So the peak is set before the sync,
-most likely by the TLS logins (#918's "mail check" scenario), and the layer doesn't change it.
-Decision §12, 27 holds this step to that baseline instead of 4 KB.
+`--sync`: add, check, remove) dev-3 gives 4,800 and 5,464. So the peak isn't the sync's, and
+it isn't the TLS logins': measured per command, `mail check` reaches 3,860. It falls in
+mail-test's SSH steps, most likely `mail accounts` over SSH (decision §12, 27). Decision §12, 27
+holds this step to that baseline instead of 4 KB.
 
 **`tools/board/stack-measure.py`** (#918's scenarios, with SFTP uploads and pings running
 throughout), the highest of three runs:
@@ -1103,12 +1104,22 @@ Decided during phase 2 (2026-12-13):
     §13). The other steps of §10's workload keep decision 24's 4 KB. A single reading above the
     baseline is rerun: single runs have landed 64 to 196 bytes high on pull requests that don't
     touch mail, and the reruns came back at 4,776. The step passes when the reruns are at the
-    baseline, and fails if the rise repeats. Because the whole run's peak is set by `mail
-    check`'s TLS logins, it would hide a deeper file path under them, so from #1197 (mail onto
-    the layer) on the sync is also measured on its own: a `mem stack reset` after the logins,
-    then the sync, and that reading is held to decision 24's 4 KB. The logins' depth is tracked
-    in #1226; when it is under 4 KB, this exception goes and the mail step is held to 4 KB like
-    the rest.
+    baseline, and fails if the rise repeats. The peak isn't the TLS logins'. Measured on dev-1
+    (main 41a805e5) with a `mem stack reset` before each command of the run and a reading after
+    it, `mail check t1` (both logins) gives 3,860, `mail sync t1` 3,860 to 3,892, `mail read t1`
+    4,180, and `mail accounts` on the console 4,504. The 4,776 falls in the stretch holding
+    mail-test's SSH steps (`mail accounts` twice, `mail check`, and refused writes, all in an
+    SSH session), most likely `mail accounts` over SSH; the log pipeline first credited with it
+    measures about 2,560 run alone. #1229 (mail's store onto the layer) raises the step by 56
+    bytes, to 4,832, in whole runs and per command: `mail_store_each()`'s directory handle, the
+    layer's 144-byte `fs_dir_t` (a 128-byte backend store sized for FatFs's `DIR`, plus 16 for
+    the layer) against FatFs's 88-byte `DIR`. `mail accounts` is its one caller. The +56 is
+    accepted as the layer's known cost, and the handle stays on the stack: mail has rework
+    planned. Once #1229 is merged, the baseline is 4,832. Because the whole run's peak comes
+    from other commands, it would hide the sync's own depth, so from #1197 (mail onto the
+    layer) on the sync is also measured on its own: a `mem stack reset` after the sync's login,
+    then the sync, and that reading is held to decision 24's 4 KB. The exception stands until
+    mail's planned rework revisits the mail step's depth.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
