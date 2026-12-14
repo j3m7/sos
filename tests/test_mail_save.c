@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mail_save.c: `mail save` over real FatFs on a card in RAM (fsck_disk.c) with the
-// real staging helper: the bytes saved (base64, quoted-printable, as sent), the name (hostile
-// ones made one safe component in the account's directory), numbered names and -f, a forwarded
-// message whole, refusals, Ctrl-C leaving nothing, the lock released on every path.
+// src/mail/mail_save.c: `mail save` through the file layer over real FatFs on a card in RAM
+// (fsck_disk.c) with the real staging helper: the bytes saved (base64, quoted-printable, as
+// sent), the name (hostile ones made one safe component in the account's directory), numbered
+// names and -f, a forwarded message whole, refusals, Ctrl-C leaving nothing, the lock released
+// on every path, the shell's cred.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -460,6 +461,39 @@ TEST(opaque_and_unknown_encoding) {
     clear_dir("/var/mail/_saved/a");
 }
 
+// The save's calls go as its shell (files_cred()): into a directory only the console may change
+// (the protected /var/conf, never mail save's own /var/mail/_saved), an SSH shell's save makes
+// nothing and the console's writes the part, through /var/conf's own staging directory.
+TEST(a_save_goes_as_its_shell) {
+    card();
+    put_file(msg_for_lookup, mixed, strlen(mixed));
+    static const shell_io_t console_io = {.name = "console", .admin = true};
+    shell_t user = {0}, console = {.io = &console_io};
+    shell_t *as[2] = {&user, &console};
+    for (int k = 0; k < 2; k++) {
+        said[0] = '\0';
+        failed_calls = 0;
+        CHECK(mail_lock_take());
+        mail_save_start(as[k], msg_for_lookup, "2", false, "/var/conf/saved");
+        CHECK(!locked);
+        CHECK_EQ(stub_holders, 0);
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        FILINFO fi;
+        if (k == 0) {
+            CHECK_EQ(failed_calls, 1);
+            CHECK(strstr(said, "mail save: can't make the directory for saved parts") != NULL);
+            CHECK(f_stat("/var/conf/saved", &fi) != FR_OK);
+        } else {
+            CHECK_EQ(failed_calls, 0);
+            CHECK(strstr(said, "written to /var/conf/saved/report.pdf") != NULL);
+            CHECK(f_stat("/var/conf/saved/report.pdf", &fi) == FR_OK && fi.fsize == 13);
+        }
+    }
+    CHECK_EQ(count_dir("/var/conf/tmp"), 0u);   // nothing left in its stage
+    clear_dir("/var/conf/saved");
+    CHECK(f_unlink("/var/conf/saved") == FR_OK);
+}
+
 // A card pulled and put back during a save: it stops with the reason, nothing written.
 TEST(card_changed) {
     size_t len;
@@ -491,4 +525,5 @@ TEST_MAIN(
     RUN(card_full);
     RUN(card_changed);
     RUN(opaque_and_unknown_encoding);
+    RUN(a_save_goes_as_its_shell);
 )

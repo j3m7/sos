@@ -5,6 +5,9 @@
 //   1. FIND: the walker over the file until part <part> has been reported (its record kept).
 //   2. COPY: that part's byte range again, through its transfer decoding, into a staged file;
 //      then the stage committed over the chosen name.
+//
+// Through the file layer (src/fs) as the shell that runs the command (files_cred()), for the
+// message read, the directories made and the stage alike: all mail data in /var/mail.
 
 #include "mail/mail_save.h"
 
@@ -14,10 +17,10 @@
 
 #include "core/cardpaths.h"
 #include "core/heaptag.h"
-#include "ff.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/stage.h"
+#include "fs/fs.h"
 #include "mail/mail_cmd.h"
 #include "mail/mail_read.h"
 #include "mail/mime.h"
@@ -29,6 +32,7 @@ enum { S_FIND, S_COPY };
 
 typedef struct {
     shell_t *sh;
+    const fs_cred_t *who;               // the shell's (files_cred()), for every call
     char dir[PATH_MAX_];
     char target[PATH_MAX_];
     char want[MIME_PART_NUM_MAX];
@@ -36,7 +40,7 @@ typedef struct {
     files_card_t card;                  // the card the message was opened on (#446)
     bool found;
     bool staged;
-    FIL in;
+    fs_file_t in;
     bool in_open;
     files_hold_t in_hold;               // the files hold while `in` is open (#849)
     uint8_t phase;
@@ -92,7 +96,7 @@ static void to_stage(void *arg, const uint8_t *b, size_t n) {
 
 static void end_job(save_t *s, bool ok) {
     if (s->in_open) {
-        f_close(&s->in);
+        fs_close(&s->in);
         s->in_open = false;
         files_release(s->in_hold);
     }
@@ -120,6 +124,12 @@ static void size_text(uint64_t n, char *out, size_t cap) {
                  (unsigned)(n % (1024 * 1024) * 10 / (1024 * 1024)));
 }
 
+// Whether `path` is taken. The stat on its own frame (noinline), off start_copy()'s.
+static __attribute__((noinline)) bool taken(const fs_cred_t *who, const char *path) {
+    fs_stat_t st;
+    return fs_stat(who, path, &st) == FS_OK;
+}
+
 // The file name: the part's own made safe, then the first free numbered form unless -f.
 static bool choose_target(save_t *s) {
     char name[MIME_SAVE_NAME_MAX + 1], cand[MIME_SAVE_NAME_MAX + 8];
@@ -131,8 +141,7 @@ static bool choose_target(save_t *s) {
         int n = snprintf(s->target, sizeof(s->target), "%s/%s", s->dir, cand);
         if (n < 0 || (size_t)n >= sizeof(s->target))
             return false;
-        FILINFO fi;
-        if (s->force || f_stat(s->target, &fi) != FR_OK)
+        if (s->force || !taken(s->who, s->target))
             return true;
         if (k > NUMBERED_MAX)
             return false;
@@ -163,20 +172,20 @@ static bool start_copy(save_t *s) {
                  s->want);
         return fail(s, why);
     }
-    (void)f_mkdir(CARD_MAIL_SAVED);     // exists already, or the next mkdir says why
-    FRESULT fr = f_mkdir(s->dir);
-    if (fr != FR_OK && fr != FR_EXIST)
+    (void)fs_mkdir(s->who, CARD_MAIL_SAVED);    // exists already, or the next mkdir says why
+    fs_err_t err = fs_mkdir(s->who, s->dir);
+    if (err != FS_OK && err != FS_EXIST)
         return fail(s, "can't make the directory for saved parts");
     if (!choose_target(s))
         return fail(s, "no free name for it (more than 99 with that name; -f replaces)");
-    if (stage_open(&s->st, files_cred(s->sh), s->target) != FR_OK)
+    if (stage_open(&s->st, s->who, s->target) != FR_OK)
         return fail(s, "can't write on the card");
     s->staged = true;
     mime_qp_init(&s->qp);
     mime_b64_init(&s->b64);
     s->pos = s->part.body_start;
     s->end = s->part.body_end;
-    if (f_lseek(&s->in, (FSIZE_t)s->pos) != FR_OK)
+    if (fs_seek(&s->in, s->pos) != FS_OK)
         return fail(s, "the message can't be read");
     s->phase = S_COPY;
     return true;
@@ -190,8 +199,8 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     if (s->phase == S_FIND) {
-        UINT got = 0;
-        if (f_read(&s->in, s->buf, sizeof(s->buf), &got) != FR_OK)
+        size_t got = 0;
+        if (fs_read(&s->in, s->buf, sizeof(s->buf), &got) != FS_OK)
             return fail(s, "the message can't be read");
         if (got) {
             mime_parse_feed((mime_parse_t *)s->walker, s->buf, got);
@@ -200,8 +209,8 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
         return start_copy(s);
     }
     uint64_t left = s->end - s->pos;
-    UINT want = left < sizeof(s->buf) ? (UINT)left : (UINT)sizeof(s->buf), got = 0;
-    if (want && f_read(&s->in, s->buf, want, &got) != FR_OK)
+    size_t want = left < sizeof(s->buf) ? (size_t)left : sizeof(s->buf), got = 0;
+    if (want && fs_read(&s->in, s->buf, want, &got) != FS_OK)
         return fail(s, "the message can't be read");
     if (got) {
         if (s->part.cte == MIME_CTE_QP)
@@ -245,7 +254,7 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
 
 bool mail_save_start(shell_t *sh, const char *msg_path, const char *part, bool force,
                      const char *dir) {
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds fs_file_ts, with FatFs's FILs in them (psram.md §3.2)
     save_t *s = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(save_t) + mime_parse_size());
     if (!s) {
         mail_lock_release();
@@ -254,11 +263,12 @@ bool mail_save_start(shell_t *sh, const char *msg_path, const char *part, bool f
         return false;
     }
     s->sh = sh;
+    s->who = files_cred(sh);
     s->force = force;
     if (snprintf(s->dir, sizeof(s->dir), "%s", dir) >= (int)sizeof(s->dir) ||
         snprintf(s->want, sizeof(s->want), "%s", part) >= (int)sizeof(s->want))
         return fail(s, "no such part");
-    if (f_open(&s->in, msg_path, FA_READ) != FR_OK)
+    if (fs_open(&s->in, s->who, msg_path, FS_O_READ) != FS_OK)
         return fail(s, "the message isn't on the card (mail sync it again?)");
     s->in_open = true;
     s->in_hold = files_hold();

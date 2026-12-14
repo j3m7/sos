@@ -35,15 +35,17 @@ the accounts and says when a password no longer opens, never showing it; `mail r
 only) deletes the file. One mail session runs at a time on the board (a TLS connection and
 `HEAP_MAIL`).
 
-`store.c`, `change.c` and `answered.c` go through the file layer (`src/fs`, docs/design/ext4.md §8,
-#1197); the rest of mail still calls FatFs. The account files are the console's, in the protected
+`store.c`, `change.c`, `answered.c`, `mail_read.c`, `mime_view.c` and `mail_save.c` go through the
+file layer (`src/fs`, docs/design/ext4.md §8, #1197); the rest of mail still calls FatFs. The account files are the console's, in the protected
 `/var/conf`. Writes come only from console-only commands (`mail add`, `mail remove`,
 `mail sent`) and go as the shell (`files_cred()`, a `who` argument to `mail_store_add()`,
 `_set_sent()` and `_remove()`); reads are SOS's own, of its settings for any shell's mail, and go
 as `FS_SYSTEM` (as tls reads its roots). `change.c` and `answered.c` work under `/var/mail` as the cred of the shell that
 started the mail work (`files_cred()`): `mail_change_t.who`, and a `who` argument to
 `mail_targets_add()` and the `mail_answered_*()` calls. Results are worded as FatFs's were
-(`fs/fs_fresult.h`).
+(`fs/fs_fresult.h`). `mail_read.c` (`mail list`, `mail read` and the other commands' message
+lookup), `mime_view.c` (the render and its view file in `/var/tmp`) and `mail_save.c` go through
+the layer as the shell that runs the command (`files_cred()`), taken once when the job starts.
 
 ## `sync.c`, `state.c`, `maildir.c`: copying a folder to the card (2c)
 

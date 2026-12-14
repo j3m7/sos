@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_view.c: the render job over real FatFs on a card in RAM (fsck_disk.c), with the
-// fixtures of tests/data/mime/ and messages made here: what the view file says, the part chosen
-// (D3), the part list, TEXT_ONLY and HEADER_ONLY, the lock handed over and released on every
-// path, `done` last, Ctrl-C, a failed open, a view file held open elsewhere (FR_LOCKED).
+// src/mail/mime_view.c: the render job through the file layer over real FatFs on a card in RAM
+// (fsck_disk.c, the layer's FatFs backend), with the fixtures of tests/data/mime/ and messages
+// made here: what the view file says, the part chosen (D3), the part list, TEXT_ONLY and
+// HEADER_ONLY, the lock handed over and released on every path, `done` last, Ctrl-C, a failed
+// open, a view file held open elsewhere (FR_LOCKED), the shell's cred for the view file.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -14,6 +15,9 @@
 #include "core/heaptag.h"
 #include "edit/edit.h"
 #include "ff.h"
+#include "files/files.h"
+#include "fs/fs.h"
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 #include "mail/mail_cmd.h"
 #include "mail/mime_view.h"
@@ -56,6 +60,11 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
 void shell_job_failed(shell_t *sh) {
     (void)sh;
     failed_calls++;
+}
+
+// files.c's rule: the console's cred for an admin shell, else a user's.
+const fs_cred_t *files_cred(const shell_t *sh) {
+    return sh && sh->io && sh->io->admin ? &FS_CONSOLE : &FS_USER;
 }
 
 // The command's output, for MIME_VIEW_OUTPUT: what shell_write() got, and how much it takes a
@@ -166,6 +175,7 @@ static void card(void) {
         disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
         CHECK(disk != NULL);
         CHECK(fsck_disk_mount(disk));
+        fs_init(&fs_fat_backend);           // mime_view.c's calls go through the layer to it
         CHECK(f_mkdir("/var") == FR_OK);
         CHECK(f_mkdir("/var/tmp") == FR_OK);
     }
@@ -665,6 +675,48 @@ TEST(an_attached_multipart_is_not_the_text) {
     LACKS("Attached text");
 }
 
+// The render's calls go as its shell (files_cred()): a view file where only the console may
+// write (the protected /var/conf, never a slot's path) is refused to an SSH shell's render and
+// made for the console's. The slots' /var/tmp takes either.
+TEST(the_view_file_goes_as_the_shell) {
+    card();
+    static const char m[] = "Subject: s\r\n\r\nthe text\r\n";
+    static const char conf_out[] = "/var/conf/mail-view-x.txt";
+    FILINFO fi;
+    if (f_stat("/var/conf", &fi) != FR_OK)
+        CHECK(f_mkdir("/var/conf") == FR_OK);
+    put_file(MSG, m, sizeof(m) - 1);
+    static const shell_io_t console_io = {.name = "console", .admin = true};
+    shell_t user = {0}, console = {.io = &console_io};
+    shell_t *as[2] = {&user, &console};
+    for (int k = 0; k < 2; k++) {
+        memset(&done, 0, sizeof(done));
+        said[0] = '\0';
+        failed_calls = 0;
+        CHECK(mail_lock_take());
+        mime_view_render(as[k], "mail read", MSG, conf_out, 0, on_done, &done);
+        no_holds_left();
+        CHECK(!locked);
+        CHECK_EQ(done.calls, 1);
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        char *text = slurp(conf_out, NULL);
+        if (k == 0) {
+            CHECK_EQ(done.st, MIME_VIEW_FAILED);
+            CHECK(strstr(said, "mail read: the view file can't be written") != NULL);
+            CHECK_EQ(failed_calls, 1);
+            CHECK(text == NULL);
+        } else {
+            CHECK_EQ(done.st, MIME_VIEW_DONE);
+            CHECK_EQ(failed_calls, 0);
+            CHECK(text && strstr(text, "the text") != NULL);
+        }
+        free(text);
+    }
+    CHECK(f_unlink(conf_out) == FR_OK);
+    CHECK_EQ(render(m, sizeof(m) - 1, 0), MIME_VIEW_DONE);     // an SSH shell's, in /var/tmp
+    HAS("the text");
+}
+
 TEST_MAIN(
     RUN(plain);
     RUN(alternative_shows_the_plain_text);
@@ -688,4 +740,5 @@ TEST_MAIN(
     RUN(a_view_file_per_shell);
     RUN(view_slots_are_given_back_not_taken);
     RUN(an_attached_multipart_is_not_the_text);
+    RUN(the_view_file_goes_as_the_shell);
 )
