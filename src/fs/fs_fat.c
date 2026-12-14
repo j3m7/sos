@@ -541,4 +541,5 @@ const fs_backend_t fs_fat_backend = {
     .space = fat_space,
     .card_id = fat_card_id,
     .key_of = fat_key_of,
+    .name_fold = fs_fat_name_fold,
 };

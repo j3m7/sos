@@ -419,6 +419,39 @@ TEST(keys) {
     CHECK_EQ(fs_fat_backend.close(&s, NULL), FS_OK);
 }
 
+// fs_name_fold() over FatFs (decision 28): FatFs's own fold, ff_wtoupper(), for every code point
+// in the Basic Multilingual Plane, and a code point above it unchanged, as exFAT compares names.
+TEST(name_fold) {
+    setup();
+    CHECK(fs_fat_backend.name_fold == fs_fat_name_fold);
+    fs_init(&fs_fat_backend);
+    CHECK_EQ(fs_name_fold('a'), 'A');                               // ASCII
+    CHECK_EQ(fs_name_fold('A'), 'A');
+    CHECK_EQ(fs_name_fold('5'), '5');
+    CHECK_EQ(fs_name_fold(0xe4), 0xc4);                             // Latin-1: ä to Ä
+    CHECK_EQ(fs_name_fold(0xff), 0x178);                            // ÿ to Ÿ, out of Latin-1
+    CHECK_EQ(fs_name_fold(0xf7), 0xf7);                             // ÷ has no case
+    CHECK_EQ(fs_name_fold(0x3c3), 0x3a3);                           // BMP: Greek σ to Σ
+    CHECK_EQ(fs_name_fold(0x43e), 0x41e);                           // Cyrillic о to О
+    CHECK_EQ(fs_name_fold(0xff41), 0xff21);                         // full-width ａ to Ａ
+    CHECK_EQ(fs_name_fold(0x10428), 0x10428);                       // above U+FFFF: as it is
+    CHECK_EQ(fs_name_fold(0x10400), 0x10400);
+    CHECK_EQ(fs_name_fold(0x10ffff), 0x10ffff);
+    unsigned differ = 0, folded = 0;
+    for (uint32_t c = 0; c <= 0xffff; c++) {
+        uint32_t want = (uint32_t)ff_wtoupper((DWORD)c);
+        if (fs_name_fold(c) != want && differ++ < 5)
+            printf("  U+%04X: fs_name_fold U+%04X, ff_wtoupper U+%04X\n", (unsigned)c,
+                   (unsigned)fs_name_fold(c), (unsigned)want);
+        folded += want != c;
+    }
+    CHECK_EQ(differ, 0);
+    CHECK(folded > 800);
+    // And the card agrees: a name made in one case is found in the other.
+    put("/\xc3\xa4rger", "x");                                     // ärger
+    CHECK(exists("/\xc3\x84RGER"));
+}
+
 TEST_MAIN(
     RUN(denied_read_only);
     RUN(denied_directory);
@@ -438,4 +471,5 @@ TEST_MAIN(
     RUN(unmounted_under_a_handle);
     RUN(close_sync_fails);
     RUN(keys);
+    RUN(name_fold);
 )

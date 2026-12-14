@@ -9,7 +9,6 @@
 
 #include <stdio.h>
 
-#include "ff.h"                 // ff_wtoupper() alone: the fold stays FatFs's until phase 4 (§6)
 #include "pico/stdlib.h"
 #include "core/heaptag.h"
 #include "files/files.h"
@@ -114,11 +113,6 @@ static void dir_close(glob_fs_t *fs) {
     r->open = false;
 }
 
-// Case folded as FatFs folds when it opens a name (§3.2).
-static uint32_t fold(uint32_t c) {
-    return c > 0xffff ? c : (uint32_t)ff_wtoupper((DWORD)c);
-}
-
 glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
     *why = NULL;
     if (!sdcard_mount(sh)) {                // said why
@@ -131,7 +125,9 @@ glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
         return NULL;
     }
     memset(r, 0, sizeof(*r));
-    r->fs = (glob_fs_t){dir_open, dir_next, dir_close, fold, NULL};
+    // Case folded as the card folds when it opens a name (§3.2): fs_name_fold(), over FatFs
+    // its ff_wtoupper(), until phase 4 deletes the folding (ext4.md §6).
+    r->fs = (glob_fs_t){dir_open, dir_next, dir_close, fs_name_fold, NULL};
     r->sh = sh;
     r->start_us = time_us_64();
     return &r->fs;
