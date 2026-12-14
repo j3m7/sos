@@ -11,7 +11,7 @@ open: the helper's home and arguments, what "during a step" means, and the stepp
 TCP input (§3.5, "As built"). Before phase 2 the user moved the room and network conversions to
 phase 3, with the wakes they wait for (§8, the remark under decision 4). Phase 2's build settled
 how a wake reaches a job that isn't polled in the pass that took it (§3.4, "As built"). Phase 3
-(2026-12-14) added the other wakes, reported every poll's time, and put the cap at 100 ms (§3.7).
+(2026-12-14) added the other wakes, reported every poll's time, and put the cap at 100 ms (§3.7); its board pass is in §7.
 
 Terms:
 
@@ -598,8 +598,10 @@ The job still moves, one round per pass. Phase 1b's board pass measures how much
 The cap is 100 ms (`LOOP_SLEEP_MAX_US`, decision 3). What brings each pass sooner:
 
 - **The wakes of §3.3,** all of them now:
-  - `WAKE_SSH_ROOM(slot)` from pico-sshd's sent callback, and its poll's retry of a refused
-    send. Before the login it is `WAKE_SSH_PRE`'s, and an SFTP session's is `WAKE_SSH_SFTP`.
+  - `WAKE_SSH_ROOM(slot)` from pico-sshd's sent callback, its poll's retry of a refused
+    send, and its service when it handed output on from the session's buffer (the client's
+    window opened with nothing in flight, so no ACK would report the room: the board pass found
+    `cat` stepped at the next 100 ms pass then, 5.0 s once against 2.3 s). Before the login it is `WAKE_SSH_PRE`'s, and an SFTP session's is `WAKE_SSH_SFTP`.
   - `WAKE_NET` from TLS (connected, data in, lost, a DNS answer), NTS (its DNS answer and
     reply), SNTP's reply, `ping` (its DNS answer, a reply or an ICMP error to its request),
     Lua's DNS answer, a Wi-Fi scan result for one of our networks, and the link coming up or
@@ -676,7 +678,7 @@ each job timed from start to end); the others are expected:
 | Lua requests: about 350 a second, core 0 asleep 89% of the time | Phase 1 (core 1's wake): 1000 `sos.time()` calls 2.84 s to 0.29 s, about 3,500 a second |
 | Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | Phase 1b (their wakes): idle SSH echo median 17.9 ms (23.0 at 5 ms, §4.1); console 0.9 ms (main 2.2) |
 | Typing during another session's batch job: echo median 55 ms against 30 ms idle | Phase 1b (§3.5): 24.9 ms with the hasher in the lower slot, 24.6 in the higher; console echo during an SSH hash 3.9 ms (main 19.0). The hash takes 1–2% longer while someone types; during a 4 KB paste 2% in two runs, 25% in a first one not explained. Typing during `cp`: median 24 ms, but p90 286 ms, as a round is a card write (§3.5) |
-| Idle passes: about 190 a second | Phase 3: tens a second with a 100 ms cap |
+| Idle passes: about 190 a second | Phase 3: 12 a second (main 191), each ended by a due time, none by the cap; 0.11 s of work in 10 s against 0.91 s |
 
 ### 4.1 The ceiling (2026-12-13)
 
@@ -792,6 +794,20 @@ in.
 
   Board: idle passes per second; everything timed still on time (LED, cron's minute, NTS, the
   health checks, the console's idle lock, sensors); power, if #39 has a meter by then.
+
+  Phase 3's board pass (2026-12-14, dev-1, against main 996fa5e7 and a8cd8a75): idle, the §4
+  row. The background hash alone 1.119 s (main 1.110), beside two `tail -f` 1.140 s (1.144),
+  beside the `tail -f` script 1.134 s (1.130). `cat` of 640 KB over SSH 2.22–2.71 s in six runs
+  after the room fix of §3.7 (main 2.24–4.56 s in eight: Wi-Fi's spread). `tail -f | grep`
+  showed a match 87–491 ms after the append (main 79–514); Ctrl-C on it 7 ms (main 40), on a
+  foreground job 14 ms (10); `watch -n 1` drew five frames in five seconds; idle SSH echo median
+  20.3 ms, p99 39.6 (main 19.3, 48.4). One thing got slower: 1000 `sos.time()` calls take
+  0.357–0.367 s against 0.333–0.347 s on main (+5–8%). A request costs a pass, and a pass does
+  about 30 µs more work, spread over the polls' new due reports (every section moved by 5–10 µs
+  between two builds of the same code, so no one poll stands out); reading the wall clock once
+  a minute instead of every pass in cron and the log files changed nothing measurable. Not
+  checked on the board: cron's minute (a task means writing the cron table), NTS's and health's
+  times, the console's idle lock, sensors, power.
 
 Each phase is a PR, reviewed by a different agent, with a board pass on dev-1.
 
