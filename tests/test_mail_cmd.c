@@ -27,6 +27,7 @@
 #include "mail/index.h"
 #include "mail/maildir.h"
 #include "mail/mime.h"
+#include "mail/mail_cmd.h"
 #include "mail/mail_send.h"
 #include "mail/mailkey.h"
 #include "mail/reply.h"
@@ -1228,6 +1229,60 @@ TEST(add_keeps_the_same_mailboxs_state) {
     stub_done();
 }
 
+// The move targets file the sync reads (read_targets()): missing or a directory is none, over
+// MAIL_TARGETS_FILE_MAX bytes breaks the rules and no move is sent. Each sync still runs.
+TEST(sync_reads_the_targets_file) {
+    world(false);
+    three_messages();
+    mkdirs(CARD_MAIL_STATE "/" ACCOUNT "/folders");         // a directory where the file goes
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    CHECK(stub_said("INBOX: 3 new"));
+    CHECK(!stub_said("move targets file isn't valid"));
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+
+    world(false);
+    three_messages();
+    mkdirs(CARD_MAIL_STATE "/" ACCOUNT);
+    static char big[MAIL_TARGETS_FILE_MAX + 2];
+    memset(big, 'a', sizeof(big) - 1);
+    big[sizeof(big) - 2] = '\n';
+    write_file(CARD_MAIL_STATE "/" ACCOUNT "/folders", big);
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    CHECK(stub_said("mail sync: " ACCOUNT "'s move targets file isn't valid: no move is sent "
+                    "this time"));
+    CHECK(stub_said("INBOX: 3 new"));
+    stub_done();
+}
+
+// Tab after `mail check`: the account files on the card, not a directory or a name that isn't an
+// account's (tab_accounts()).
+static void take_name(const char *value, const char *note, void *arg) {
+    (void)note;
+    char *names = arg;
+    strcat(names, value);
+    strcat(names, " ");
+}
+
+TEST(tab_offers_the_accounts_on_the_card) {
+    world(false);
+    write_file(CARD_MAIL_ACCOUNTS "/Not-An-Account", "x");
+    mkdirs(CARD_MAIL_ACCOUNTS "/sub");
+    const shell_word_t *check = NULL;
+    for (const shell_word_t *w = mail_commands[0].words; w->name; w++)
+        if (!strcmp(w->name, "check"))
+            check = w;
+    CHECK(check != NULL && check->words && (check->words->flags & SHELL_VALUES));
+    if (!check || !check->words)
+        return;
+    char names[256] = "";
+    ((const shell_values_t *)check->words)->list(&W.sh, take_name, names);
+    CHECK(!strcmp(names, ACCOUNT " "));
+    if (strcmp(names, ACCOUNT " "))
+        printf("offered: '%s'\n", names);
+    stub_done();
+}
+
 // #527 (F048): the account removed and added again with another From while the send's question
 // was open: refused, nothing sent.
 static void change_the_account(void) {
@@ -1924,6 +1979,8 @@ TEST_MAIN(
     FREED(RUN(add_on_the_console));
     FREED(RUN(add_drops_another_mailboxs_state));
     FREED(RUN(add_keeps_the_same_mailboxs_state));
+    FREED(RUN(sync_reads_the_targets_file));
+    FREED(RUN(tab_offers_the_accounts_on_the_card));
     FREED(RUN(store_writes_go_as_their_cred));
     FREED(RUN(send_refused_when_the_account_changed));
     FREED(RUN(add_refused_over_ssh));

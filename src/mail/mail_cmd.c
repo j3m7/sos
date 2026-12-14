@@ -19,10 +19,10 @@
 #ifdef SOS_TEST_COMMANDS
 #include "core/stackmon.h"
 #endif
-#include "ff.h"
 #include "files/sdcard.h"
 #include "files/files.h"
 #include "files/stage.h"
+#include "fs/fs.h"
 #include "mail/account.h"
 #include "mail/answered.h"
 #include "mail/change.h"
@@ -231,86 +231,81 @@ static void tls_failed(shell_t *sh, login_job_t *j) {
 typedef struct {
     char dir[MAIL_SYNC_PATH_MAX], have[MAIL_HOST_MAX + MAIL_USER_MAX + 4];
     char path[MAIL_SYNC_PATH_MAX + 264];    // dir, '/' and a long file name
-    union {
-        struct {
-            FILINFO fi;
-            DIR d;
-        };                                  // claim_state()'s own listing, closed before
-        struct {
-            fs_stat_t st;
-            fs_dir_t d;
-        } drop;                             // then mail_answered_drop_all()'s, on the file layer
-    };
-    FIL f;                                  // the owner stamp, then each state file
+    fs_stat_t st;                           // claim_state()'s listing, then
+    fs_dir_t d;                             //   mail_answered_drop_all()'s
+    fs_file_t f;                            // the owner stamp, then each state file
 } claim_work_t;
 
-// The local changes not yet sent in the state file at path (0 if it can't be read).
-static uint32_t state_pending(const char *path, FIL *f) {
+// The local changes not yet sent in the state file at path (0 if it can't be read), read as
+// `who` through f.
+static uint32_t state_pending(const fs_cred_t *who, const char *path, fs_file_t *f) {
     uint8_t buf[MAIL_STATE_HEADER];
-    UINT got = 0;
-    if (f_open(f, path, FA_READ) != FR_OK)
+    size_t got = 0;
+    if (fs_open(f, who, path, FS_O_READ) != FS_OK)
         return 0;
     mail_fstate_t st = {0};
     uint32_t count = 0, pending = 0, last = 0;
-    if (f_read(f, buf, MAIL_STATE_HEADER, &got) == FR_OK && got == MAIL_STATE_HEADER &&
+    if (fs_read(f, buf, MAIL_STATE_HEADER, &got) == FS_OK && got == MAIL_STATE_HEADER &&
         !mail_fstate_header(buf, &st, &count)) {
         for (uint32_t i = 0; i < count; i++) {
             mail_rec_t r;
-            if (f_read(f, buf, MAIL_STATE_RECORD, &got) != FR_OK || got != MAIL_STATE_RECORD ||
+            if (fs_read(f, buf, MAIL_STATE_RECORD, &got) != FS_OK || got != MAIL_STATE_RECORD ||
                 mail_fstate_record(buf, &st, last, &r))
                 break;
             last = r.uid;
             pending += mail_rec_pending(&r);
         }
     }
-    f_close(f);
+    fs_close(f);
     return pending;
 }
 
+// Every call as the shell that runs `mail add` (files_cred(): the console's, as only an admin
+// shell may add an account): the account's sync state is mail data under /var/mail.
 static void claim_state(shell_t *sh, const mail_account_t *a, claim_work_t *w) {
+    const fs_cred_t *who = files_cred(sh);
     char want[MAIL_HOST_MAX + MAIL_USER_MAX + 4];
     int wn = snprintf(want, sizeof(want), "%s\n%s\n", a->host, a->user);
     snprintf(w->dir, sizeof(w->dir), "%s/%s", MAIL_STATE_DIR, a->name);
     snprintf(w->path, sizeof(w->path), "%s/owner", w->dir);
-    UINT got = 0;
-    bool stamped = f_open(&w->f, w->path, FA_READ) == FR_OK;
+    size_t got = 0;
+    bool stamped = fs_open(&w->f, who, w->path, FS_O_READ) == FS_OK;
     if (stamped) {
-        f_read(&w->f, w->have, sizeof(w->have) - 1, &got);
-        f_close(&w->f);
+        fs_read(&w->f, w->have, sizeof(w->have) - 1, &got);
+        fs_close(&w->f);
         w->have[got] = '\0';
     }
-    if (stamped && strcmp(w->have, want) != 0 && f_opendir(&w->d, w->dir) == FR_OK) {
+    if (stamped && strcmp(w->have, want) != 0 && fs_opendir(&w->d, who, w->dir) == FS_OK) {
         uint32_t states = 0, pending = 0;
-        while (f_readdir(&w->d, &w->fi) == FR_OK && w->fi.fname[0]) {
-            const char *name = w->fi.fname;
+        while (fs_readdir(&w->d, &w->st) == FS_OK && w->st.name[0]) {
+            const char *name = w->st.name;
             size_t n = strlen(name);
             bool state = n > 6 && !strcmp(name + n - 6, ".state");
             bool index = (n > 4 && !strcmp(name + n - 4, ".idx")) ||  // its summaries (#961)
                          (n > 8 && !strcmp(name + n - 8, ".idx.new"));
-            if ((w->fi.fattrib & AM_DIR) || !(state || index || !strcmp(name, "folders")))
+            if (w->st.kind == FS_KIND_DIR || !(state || index || !strcmp(name, "folders")))
                 continue;
             int pn = snprintf(w->path, sizeof(w->path), "%s/%s", w->dir, name);
             if (pn < 0 || (size_t)pn >= sizeof(w->path))
                 continue;
             if (state)
-                pending += state_pending(w->path, &w->f);
-            if (f_unlink(w->path) == FR_OK)
+                pending += state_pending(who, w->path, &w->f);
+            if (fs_remove(who, w->path) == FS_OK)
                 states += state;
         }
-        f_closedir(&w->d);
-        mail_answered_drop_all(files_cred(sh), a->name, &w->drop.d, &w->drop.st, w->path,
-                               sizeof(w->path));                                    // #915
+        fs_closedir(&w->d);
+        mail_answered_drop_all(who, a->name, &w->d, &w->st, w->path, sizeof(w->path));  // #915
         shell_printf(sh, "mail add: '%s' was another mailbox before: its sync state here (%u "
                          "folder(s), %u local change(s) not sent) was removed\n",
                      a->name, (unsigned)states, (unsigned)pending);
         snprintf(w->path, sizeof(w->path), "%s/owner", w->dir);
     }
-    f_mkdir(MAIL_STATE_DIR);
-    f_mkdir(w->dir);
-    if (f_open(&w->f, w->path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) {
-        UINT wr = 0;
-        f_write(&w->f, want, (UINT)wn, &wr);
-        f_close(&w->f);
+    (void)fs_mkdir(who, MAIL_STATE_DIR);
+    (void)fs_mkdir(who, w->dir);
+    if (fs_open(&w->f, who, w->path, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC) == FS_OK) {
+        size_t wr = 0;
+        fs_write(&w->f, want, (size_t)wn, &wr);
+        fs_close(&w->f);
     }
 }
 
@@ -324,7 +319,7 @@ static void logged_in(shell_t *sh, login_job_t *j) {
         return;
     }
     // The state stamp's working space first: an account saved is an account claimed.
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds a file handle, its FIL inside (psram.md §3.2)
     claim_work_t *cw = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*cw));
     const char *err = cw ? mail_store_add(files_cred(sh), &j->a) : "out of memory";
     if (err) {
@@ -1176,23 +1171,26 @@ static bool wire_name_ok(const char *name, size_t n) {
     return n && !memchr(name, '\r', n) && !memchr(name, '\n', n) && !memchr(name, '\0', n);
 }
 
-// The account's move-target file into names[] (text keeps them). -1 if it breaks a rule, 0 if
-// there is none.
-static __attribute__((noinline)) int read_targets(const char *account, char *text,
+// The account's move-target file into names[] (text keeps them), read as `who` (the sync's).
+// -1 if it breaks a rule, 0 if there is none.
+static __attribute__((noinline)) int read_targets(const fs_cred_t *who, const char *account,
+                                                  char *text,
                                                   const char *names[MAIL_TARGETS_MAX]) {
     char path[MAIL_SYNC_PATH_MAX];
     snprintf(path, sizeof(path), "%s/%s/folders", MAIL_STATE_DIR, account);
-    FIL f;
-    FRESULT fr = f_open(&f, path, FA_READ);
-    if (fr == FR_NO_FILE || fr == FR_NO_PATH)
+    fs_file_t f;
+    fs_err_t err = fs_open(&f, who, path, FS_O_READ);
+    if (err == FS_NOENT || err == FS_NOPATH)
         return 0;                           // no map yet
-    if (fr != FR_OK)
+    if (err != FS_OK)
         return -1;                          // there but unreadable: not "none" (#528, F044)
-    FSIZE_t size = f_size(&f);
-    UINT got = 0;
-    fr = size <= MAIL_TARGETS_FILE_MAX ? f_read(&f, text, (UINT)size, &got) : FR_DENIED;
-    f_close(&f);
-    if (fr != FR_OK)
+    uint64_t size = fs_size(&f);
+    size_t got = 0;
+    bool fits = size <= MAIL_TARGETS_FILE_MAX;
+    if (fits)
+        err = fs_read(&f, text, (size_t)size, &got);
+    fs_close(&f);
+    if (!fits || err != FS_OK)
         return -1;
     return mail_targets_parse(text, got, names);
 }
@@ -1220,7 +1218,7 @@ static void sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) 
     folders_t *fs = w->fs;
     pick_work_t *pw = w->pick;
     const char **names = w->targets;        // the file's names, then those LIST has (or NULL)
-    int n = read_targets(j->a.name, w->targets_text, names);
+    int n = read_targets(w->who, j->a.name, w->targets_text, names);
     w->targets_bad = n < 0;
     w->ntargets = n > 0 ? (unsigned)n : 0;
     if (w->targets_bad)
@@ -1916,14 +1914,14 @@ static void tab_accounts(shell_t *sh, shell_value_fn fn, void *arg) {
     (void)sh;
     if (!sdcard_mounted())
         return;
-    DIR d;
-    FILINFO fi;
-    if (f_opendir(&d, MAIL_ACCTS_DIR) != FR_OK)
+    fs_dir_t d;
+    fs_stat_t st;
+    if (fs_opendir(&d, &FS_SYSTEM, MAIL_ACCTS_DIR) != FS_OK)   // the store's own (store.c)
         return;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
-        if (!(fi.fattrib & AM_DIR) && mail_name_ok(fi.fname))
-            fn(fi.fname, NULL, arg);
-    f_closedir(&d);
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
+        if (st.kind != FS_KIND_DIR && mail_name_ok(st.name))
+            fn(st.name, NULL, arg);
+    fs_closedir(&d);
 }
 
 static const shell_values_t account_names = SHELL_VALUES_INIT(tab_accounts);
