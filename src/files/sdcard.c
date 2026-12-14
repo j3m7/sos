@@ -39,6 +39,7 @@
 #include "core/wdog.h"
 #include "fs/fat/freecount.h"
 #include "files/files.h"
+#include "files/path.h"
 #include "files/cardkey.h"
 #include "files/cardfs.h"
 #include "files/cardid.h"
@@ -47,7 +48,6 @@
 #include "files/fsck_plan.h"
 #include "files/fsck_repair.h"
 #include "files/readahead.h"
-#include "fs/fs_fresult.h"
 #if SOS_HAVE_DIRTABLE
 #include "fs/fat/dirtable_board.h"
 #endif
@@ -904,47 +904,62 @@ static void test_line(uint32_t n, char *line) {
 
 #define TEST_BLOCK 4096                 // written and read back at a time
 
-// The test itself, with `buf` (TEST_BLOCK bytes) from cmd_test().
+// "test file dated ...". Its own frame: the stat (288 bytes) is on the stack only while the
+// date is read, not under the rest of test_run()'s calls.
+static void __attribute__((noinline)) say_test_date(shell_t *sh, const fs_cred_t *who,
+                                                     const char *name) {
+    fs_stat_t st;
+    if (fs_stat(who, name, &st) == FS_OK) {
+        char date[TZSHOW_LEN];
+        if (st.mtime)
+            tzshow(st.mtime, TZSHOW_DATE_TIME, date, sizeof(date));
+        else                                // no clock: FAT's date 0, as FatFs gave it
+            tzshow_fat(0, 0, TZSHOW_DATE_TIME, date, sizeof(date));
+        shell_printf(sh, "test file dated %s\n", date);
+    }
+}
+
+// The test itself, with `buf` (TEST_BLOCK bytes) from cmd_test(), through the file layer as
+// `sh`.
 static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *buf) {
     const uint32_t lines_per_block = TEST_BLOCK / TEST_LINE;
     const char *name = CARD_SD_TEST_FILE;
-    FIL f;
-    FRESULT fr = fs_name_to_fresult(files_make_dirs(files_cred(sh), name, false));
-    if (fr == FR_OK)
-        fr = f_open(&f, name, FA_CREATE_ALWAYS | FA_WRITE);
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "open for write: %s\n", files_fr_str(fr));
+    const fs_cred_t *who = files_cred(sh);
+    fs_file_t f;
+    fs_err_t err = files_make_dirs(who, name, false);
+    if (err == FS_OK)
+        err = fs_open(&f, who, name, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "open for write: %s\n", fs_strerror(err));
         shell_job_failed(sh);
         return;
     }
     uint64_t t0 = time_us_64(), worst = 0;
-    for (uint32_t i = 0; i < blocks && fr == FR_OK; i++) {
+    for (uint32_t i = 0; i < blocks && err == FS_OK; i++) {
         for (uint32_t l = 0; l < lines_per_block; l++)
             test_line(i * lines_per_block + l, (char *)buf + l * TEST_LINE);
-        UINT bw;
+        size_t put;
         uint64_t b0 = time_us_64();
-        fr = f_write(&f, buf, TEST_BLOCK, &bw);
+        err = fs_write(&f, buf, TEST_BLOCK, &put);    // short: FS_NOSPC
         if (time_us_64() - b0 > worst)
             worst = time_us_64() - b0;
-        if (fr == FR_OK && bw != TEST_BLOCK)
-            fr = FILES_FULL;                // volume full
         wdog_feed();
     }
-    FRESULT cr = f_close(&f);
-    if (fr == FR_OK)
-        fr = cr;
+    fs_err_t cr = fs_close(&f);
+    if (err == FS_OK)
+        err = cr;
     uint64_t wus = time_us_64() - t0;
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "write: %s\n", files_fr_str(fr));
+    if (err != FS_OK) {
+        shell_eprintf(sh, "write: %s\n", fs_strerror(err));
         shell_job_failed(sh);
         return;
     }
-    fr = f_open(&f, name, FA_READ);
+    err = fs_open(&f, who, name, FS_O_READ);
     t0 = time_us_64();
-    bool ok = fr == FR_OK;
+    bool ok = err == FS_OK;
     for (uint32_t i = 0; i < blocks && ok; i++) {
-        UINT br;
-        ok = f_read(&f, buf, TEST_BLOCK, &br) == FR_OK && br == TEST_BLOCK;
+        size_t got;
+        ok = fs_read(&f, buf, TEST_BLOCK, &got) == FS_OK && got == TEST_BLOCK;
         char line[TEST_LINE];
         for (uint32_t l = 0; ok && l < lines_per_block; l++) {
             test_line(i * lines_per_block + l, line);
@@ -953,17 +968,13 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
         wdog_feed();
     }
     uint64_t rus = time_us_64() - t0;
-    f_close(&f);
-    FILINFO fi;
-    if (f_stat(name, &fi) == FR_OK) {
-        char date[TZSHOW_LEN];
-        tzshow_fat(fi.fdate, fi.ftime, TZSHOW_DATE_TIME, date, sizeof(date));
-        shell_printf(sh, "test file dated %s\n", date);
-    }
+    if (err == FS_OK)
+        fs_close(&f);
+    say_test_date(sh, who, name);
     if (keep)
         shell_printf(sh, "kept %s\n", name);
     else
-        f_unlink(name);
+        fs_remove(who, name);
     unsigned kb = (unsigned)(blocks * TEST_BLOCK / 1024);
     shell_printf(sh, "write %u KB: %llu ms (%llu KB/s), slowest 4 KB write %llu ms\n", kb,
                  wus / 1000, kb * 1000000ull / wus, worst / 1000);
@@ -2242,10 +2253,11 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
 // Reads only. Times the same sectors read one per card command (CMD17) and k per command (CMD18 +
 // CMD12), on the card alone and decrypted (read_volume(): the layer's read without its read-ahead,
 // #1007, so the rows measure the card and decryption as #357 did); then decryption alone.
-// `sd rbench dir PATH` times a real lookup scan: f_stat of a name that isn't in PATH, which reads
-// the whole directory through FatFs and the full layer, read-ahead included ("N sectors in M
-// reads": M card commands). That is one FatFs call that can't feed the watchdog: PATH must be
-// small enough to scan within SOS_WATCHDOG_MS (not a maildir with thousands of entries; #357).
+// `sd rbench dir PATH` times a real lookup scan: fs_stat() of a name that isn't in PATH, which
+// reads the whole directory through the file layer, FatFs and the full block layer, read-ahead
+// included ("N sectors in M reads": M card commands). That is one call that can't feed the
+// watchdog: PATH must be small enough to scan within SOS_WATCHDOG_MS (not a maildir with
+// thousands of entries; #357).
 
 #define RBENCH_MAX_K 64                     // sectors per command at most (32 KB buffer)
 
@@ -2268,26 +2280,34 @@ static void rbench_us_per_sector(shell_t *sh, uint64_t us, uint32_t n) {
 }
 
 static void rbench_dir(shell_t *sh, const char *dir) {
-    char path[FF_MAX_LFN + 1];
-    int len = snprintf(path, sizeof(path), "%s/rbench-no-such-name-7f3a", dir);
-    if (len < 0 || (size_t)len >= sizeof(path)) {
+    // `dir` as the file commands take it: against the shell's working directory (FatFs's own
+    // relative paths went from the root, where SOS's FatFs always stood).
+    static const char missing[] = "/rbench-no-such-name-7f3a";
+    char path[256];                         // as FatFs's longest name, FF_MAX_LFN + 1
+    bool ok = path_resolve(sh->cwd, dir, path, sizeof(path));
+    size_t len = ok ? strlen(path) : 0;
+    if (len && path[len - 1] == '/')
+        len--;                              // the root: "/" + missing, not "//"
+    if (!ok || len + sizeof(missing) > sizeof(path)) {
         shell_eprintf(sh, "sd rbench: path too long\n");
         shell_job_failed(sh);
         return;
     }
-    FILINFO fi;
+    memcpy(path + len, missing, sizeof(missing));
+    const fs_cred_t *who = files_cred(sh);
+    fs_stat_t st;
     for (int i = 0; i < 2; i++) {           // the second run: the same scan with the card warm
         uint64_t s0 = sdstat.since_boot.sectors_read;
         uint32_t c0 = io_stats.reads;
         uint64_t t0 = time_us_64();
-        FRESULT fr = f_stat(path, &fi);
+        fs_err_t err = fs_stat(who, path, &st);
         uint64_t us = time_us_64() - t0;
         uint64_t sectors = sdstat.since_boot.sectors_read - s0;
         uint32_t cmds = io_stats.reads - c0;
         wdog_feed();
-        if (fr != FR_NO_FILE) {
-            shell_eprintf(sh, "sd rbench: f_stat in %s gave %d, not \"no file\" (is it a "
-                              "directory?)\n", dir, (int)fr);
+        if (err != FS_NOENT) {
+            shell_eprintf(sh, "sd rbench: a lookup in %s gave \"%s\", not \"no such file\" (is it "
+                              "a directory?)\n", dir, fs_strerror(err));
             shell_job_failed(sh);
             return;
         }

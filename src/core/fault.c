@@ -72,7 +72,9 @@ static void __attribute__((noreturn, used)) __not_in_flash_func(hardfault_c)(con
 }
 
 // All code here runs on the main stack.
-static void __attribute__((naked)) __not_in_flash_func(hardfault_entry)(void) {
+// no_instrument_function: GCC would put SOS_STACK_TRACE's entry hook even here, ahead of the
+// assembly, on the stack that may have just overflowed (its limit not yet lifted).
+static void __attribute__((naked, no_instrument_function)) __not_in_flash_func(hardfault_entry)(void) {
     __asm volatile(
         "mov r0, sp\n"                  // the exception frame
         "movs r1, #0\n"

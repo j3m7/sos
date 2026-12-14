@@ -764,6 +764,12 @@ static void cmd_mem(shell_t *sh) {
     }
     shell_printf(sh, "stack: %u peak of %u bytes\n",
                  (unsigned)stackmon_peak(), (unsigned)stackmon_size());
+#ifdef SOS_STACK_TRACE
+    stack_trace_info_t st = stack_trace_info(STACK_TRACE_ANY);
+    if (st.depth)
+        shell_printf(sh, "trace: %u deepest instrumented, %u calls (mem stack trace)\n",
+                     (unsigned)st.depth, (unsigned)st.frames);
+#endif
 #if SOS_HAVE_LUA
     if (lua_core1_stack_peak())
         shell_printf(sh, "lua:   %u peak of %u bytes of core 1 stack (last script%s)\n",
@@ -884,6 +890,42 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
                                                             : ", from the next start");
 }
 
+#ifdef SOS_STACK_TRACE
+static void mem_stack_trace_one(shell_t *sh, stack_trace_kind_t kind) {
+    const char *name = kind == STACK_TRACE_ANY ? "any" : "thread";
+    stack_trace_info_t st = stack_trace_info(kind);
+    if (!st.depth) {
+        shell_printf(sh, "stack trace, %s: nothing since the last reset\n", name);
+        return;
+    }
+    shell_printf(sh, "stack trace, %s: %u bytes deepest instrumented (paint peak %u); %u calls, "
+                     "outermost first%s\n", name, (unsigned)st.depth, (unsigned)stackmon_peak(),
+                 (unsigned)st.frames, st.truncated ? ", the innermost missing" : "");
+    shell_printf(sh, "  depth function   called from\n");
+    stack_trace_frame_t f;
+    for (size_t i = 0; stack_trace_frame(kind, i, &f); i++)
+        shell_printf(sh, "  %5u 0x%08x 0x%08x\n", (unsigned)f.depth, (unsigned)f.fn,
+                     (unsigned)f.site);
+}
+
+// `mem stack trace` (core/stackmon.h): the chain at the deepest entry, then at the deepest one
+// with no interrupt active. Frozen while printed: these calls are shallower than the peak as a
+// rule, but an interrupt landing on them could still be a deepest point, and change it midway.
+static void mem_stack_trace(shell_t *sh) {
+    stack_trace_freeze(true);
+    mem_stack_trace_one(sh, STACK_TRACE_ANY);
+    stack_trace_info_t any = stack_trace_info(STACK_TRACE_ANY);
+    stack_trace_info_t thread = stack_trace_info(STACK_TRACE_THREAD);
+    if (any.depth && any.same && thread.depth == any.depth)
+        shell_printf(sh, "stack trace, thread: the same (no interrupt was active at the deepest "
+                         "point)\n");
+    else
+        mem_stack_trace_one(sh, STACK_TRACE_THREAD);
+    stack_trace_freeze(false);
+    shell_printf(sh, "names: tools/stack-attrib.py <the image's sos.elf> < this output\n");
+}
+#endif
+
 static void cmd_mem_test(shell_t *sh, char *args) {
     if (!require_admin(sh))
         return;
@@ -934,6 +976,12 @@ static void cmd_mem_test(shell_t *sh, char *args) {
                      (unsigned)stackmon_peak(), (unsigned)stackmon_size());
         return;
     }
+#ifdef SOS_STACK_TRACE
+    if (!strcmp(w1, "stack") && w2 && !strcmp(w2, "trace") && !w3) {
+        mem_stack_trace(sh);
+        return;
+    }
+#endif
     if (!strcmp(w1, "largest") && !w2) {      // heap_largest_free() against a search (#687)
         size_t lists = 0;
         unsigned lo = ~0u, hi = 0, sum = 0;
@@ -998,6 +1046,9 @@ static void cmd_mem_test(shell_t *sh, char *args) {
     shell_eprintf(sh, "       mem release [first [<seconds>]] | mem largest | mem stack reset "
                       "| mem stack sync\n");
     shell_eprintf(sh, "       mem limit [<name> <value> | <name> default | reset]\n");
+#ifdef SOS_STACK_TRACE
+    shell_eprintf(sh, "       mem stack trace\n");
+#endif
     shell_job_failed(sh);
 }
 #endif

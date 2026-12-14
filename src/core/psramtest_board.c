@@ -46,11 +46,10 @@
 #endif
 #if SOS_HAVE_FILES
 #include "core/cardpaths.h"
-#include "ff.h"
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "files/sdstat.h"
-#include "fs/fs_fresult.h"
+#include "fs/fs.h"
 #endif
 
 // The tool's area: one block of R_NEEDED bytes from the PSRAM pool (core/psheap.h), held while
@@ -88,7 +87,7 @@ static volatile uint32_t *ps(uint32_t off) {
     return (volatile uint32_t *)(PS_CACHED + off);
 }
 
-// The same place, for what takes a plain pointer (memcpy, f_write, the chase's scratch).
+// The same place, for what takes a plain pointer (memcpy, fs_write, the chase's scratch).
 static void *ps_mem(uint32_t off) {
     return (void *)(PS_CACHED + off);
 }
@@ -312,7 +311,7 @@ static void end_run(void) {
     flashop_set_pre_hook(NULL);
 #if SOS_HAVE_FILES
     if (r.m2_file)
-        f_unlink(M2_FILE);                 // also after Ctrl-C or a stop
+        fs_remove(&FS_SYSTEM, M2_FILE);    // also after Ctrl-C or a stop
     r.m2_file = false;
 #endif
     if (r.sram)
@@ -463,52 +462,51 @@ static step_t m2_config(shell_t *sh, bool stream, bool in_psram, uint32_t k) {
     // (files/readahead.c): read them last to first, so each one is a transfer into buf.
     bool backward = k == 1;
     sdcard_ctr_t c0 = sdstat.since_boot;
-    FIL f;
+    const fs_cred_t *who = files_cred(sh);
+    fs_file_t f;
     bool open = false;
     r.m2_file = true;
-    FRESULT fr = fs_name_to_fresult(files_make_dirs(files_cred(sh), M2_FILE, false));
-    if (fr == FR_OK) {
-        fr = f_open(&f, M2_FILE, FA_CREATE_ALWAYS | FA_WRITE);
-        open = fr == FR_OK;
+    fs_err_t err = files_make_dirs(who, M2_FILE, false);
+    if (err == FS_OK) {
+        err = fs_open(&f, who, M2_FILE, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+        open = err == FS_OK;
     }
     uint64_t wus = 0, rus = 0;
-    for (uint32_t c = 0; c < chunks && fr == FR_OK; c++) {
+    for (uint32_t c = 0; c < chunks && err == FS_OK; c++) {
         psramtest_fill(words(buf), chunk / 4, 1000 + c);
-        UINT bw = 0;
+        size_t put = 0;
         uint64_t t0 = time_us_64();
-        fr = f_write(&f, buf, chunk, &bw);
+        err = fs_write(&f, buf, chunk, &put);    // short: FS_NOSPC
         wus += time_us_64() - t0;
-        if (fr == FR_OK && bw != chunk)
-            fr = FR_DENIED;                // card full
         wdog_feed();
     }
-    if (open) {                            // closed whatever happened: FF_FS_LOCK holds a slot
-        FRESULT cr = f_close(&f);
+    if (open) {                            // closed whatever happened: a handle holds a slot
+        fs_err_t cr = fs_close(&f);
         open = false;
-        if (fr == FR_OK)
-            fr = cr;
+        if (err == FS_OK)
+            err = cr;
     }
     bool same = true;
-    if (fr == FR_OK) {
-        fr = f_open(&f, M2_FILE, FA_READ);
-        open = fr == FR_OK;
+    if (err == FS_OK) {
+        err = fs_open(&f, who, M2_FILE, FS_O_READ);
+        open = err == FS_OK;
     }
-    for (uint32_t i = 0; i < chunks && fr == FR_OK && same; i++) {
+    for (uint32_t i = 0; i < chunks && err == FS_OK && same; i++) {
         uint32_t c = backward ? chunks - 1 - i : i;
         if (backward)
-            fr = f_lseek(&f, (FSIZE_t)c * chunk);
-        if (fr != FR_OK)
+            err = fs_seek(&f, (uint64_t)c * chunk);
+        if (err != FS_OK)
             break;
-        UINT br = 0;
+        size_t got = 0;
         uint64_t t0 = time_us_64();
-        fr = f_read(&f, buf, chunk, &br);
+        err = fs_read(&f, buf, chunk, &got);
         rus += time_us_64() - t0;
-        same = fr == FR_OK && br == chunk &&
+        same = err == FS_OK && got == chunk &&
                psramtest_check(words(buf), chunk / 4, 1000 + c) == chunk / 4;
         wdog_feed();
     }
     if (open)
-        f_close(&f);
+        fs_close(&f);
     sdcard_ctr_t c1 = sdstat.since_boot;
     uint32_t fails = (c1.failed_reads - c0.failed_reads) + (c1.failed_writes - c0.failed_writes);
     shell_printf(sh, "m2 core1 %s buf %s %u sect: write %u KB/s, read%s %u KB/s, data %s, errors "
@@ -516,13 +514,13 @@ static step_t m2_config(shell_t *sh, bool stream, bool in_psram, uint32_t k) {
                  stream ? "stream" : "off", in_psram ? "psram" : "sram", (unsigned)k,
                  (unsigned)psramtest_kbps(M2_BYTES, wus), backward ? " (last to first)" : "",
                  (unsigned)psramtest_kbps(M2_BYTES, rus),
-                 fr != FR_OK ? "not checked" : same ? "ok" : "MISMATCH",
+                 err != FS_OK ? "not checked" : same ? "ok" : "MISMATCH",
                  (unsigned)(c1.crc - c0.crc), (unsigned)(c1.cmd - c0.cmd),
                  (unsigned)(c1.write - c0.write), (unsigned)(c1.timeout - c0.timeout),
                  (unsigned)(c1.failed_reads - c0.failed_reads),
                  (unsigned)(c1.failed_writes - c0.failed_writes),
-                 fr != FR_OK ? ", file: " : "", fr != FR_OK ? files_fr_str(fr) : "");
-    if (fr == FR_OK && same && !fails)
+                 err != FS_OK ? ", file: " : "", err != FS_OK ? fs_strerror(err) : "");
+    if (err == FS_OK && same && !fails)
         return MORE;
     shell_printf(sh, "m2: STOP: %s\n", !same ? "the data read back differs"
                  : fails ? "a transfer failed after the driver's retries" : "a file operation failed");
@@ -547,7 +545,7 @@ static step_t m2_step(shell_t *sh) {
     unsigned k = r.sub - 1;                // 0 .. 11: core 1 (2) x buffer (2) x sectors (3)
     if (k >= 12) {
         core1_stop();
-        f_unlink(M2_FILE);
+        fs_remove(&FS_SYSTEM, M2_FILE);
         r.m2_file = false;
         return DONE;
     }
