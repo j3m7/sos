@@ -3,7 +3,7 @@
 //
 // The directory tables on the board: see dirtable_board.h and docs/design/dir-table.md.
 
-#include "files/dirtable_board.h"
+#include "fs/fat/dirtable_board.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -14,7 +14,7 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "files/dirtable.h"
-#include "files/dirtable_ff.h"
+#include "fs/fat/dirtable_ff.h"
 
 static void *b_alloc(size_t n) { return heap_alloc_reserved(HEAP_DIRTABLE, n); }
 static void b_release(void *p) { heap_release(HEAP_DIRTABLE, p); }

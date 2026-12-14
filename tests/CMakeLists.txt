@@ -1393,11 +1393,11 @@ target_compile_options(fatfs_host PRIVATE -w)     # the library's code, not ours
 # The directory tables (#1008) on every volume, each answer checked against a scan
 # (SOS_DIRTABLE_VERIFY, design §9.4): every FatFs test below runs through them. SOS's side
 # is its own library, so it is warned about as SOS's code.
-# The removal trace (SOS_FSOPS_LOG, src/files/fsops_ff.h) is on too: every removal in every
+# The removal trace (SOS_FSOPS_LOG, src/fs/fat/fsops_ff.h) is on too: every removal in every
 # FatFs test is checked against its lookup, so a false MISMATCH fails them.
-add_library(dirtable_host STATIC ${SOS_ROOT}/src/files/dirtable_ff.c
+add_library(dirtable_host STATIC ${SOS_ROOT}/src/fs/fat/dirtable_ff.c
     ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c
-    ${SOS_ROOT}/src/files/fsops_ff.c dirtable_mismatch.c)
+    ${SOS_ROOT}/src/fs/fat/fsops_ff.c dirtable_mismatch.c)
 target_include_directories(dirtable_host PUBLIC ${SOS_ROOT}/src ${FATFS_DIR} ${SDCARD_DIR}/include)
 target_compile_definitions(dirtable_host PRIVATE SOS_DIRTABLE_VERIFY=1 SOS_DIRTABLE_HOST_ENV=1)
 target_compile_definitions(fatfs_host PRIVATE SOS_HAVE_DIRTABLE=1 SOS_HAVE_FSOPS=1)
@@ -1544,7 +1544,7 @@ target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
     -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
     -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
 add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
-# The removal trace's hooks and checks (src/files/fsops_ff.h): what each removal records, and
+# The removal trace's hooks and checks (src/fs/fat/fsops_ff.h): what each removal records, and
 # the MISMATCH latch for a removal that isn't the one looked up.
 add_executable(test_fsops test_fsops.c fsck_disk.c)
 target_include_directories(test_fsops PRIVATE ${SOS_ROOT}/src)
@@ -2122,9 +2122,9 @@ if (TARGET fatfs_host)
         target_compile_options(fatfs_fuzz PRIVATE -w -fsanitize-coverage=inline-8bit-counters,pc-table)
         # The removal trace as in fatfs_host: dirtable_mismatch.c is its port (and calls it).
         target_compile_definitions(fatfs_fuzz PRIVATE SOS_HAVE_DIRTABLE=1 SOS_HAVE_FSOPS=1)
-        add_library(dirtable_fuzz STATIC ${SOS_ROOT}/src/files/dirtable_ff.c
+        add_library(dirtable_fuzz STATIC ${SOS_ROOT}/src/fs/fat/dirtable_ff.c
             ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c
-            ${SOS_ROOT}/src/files/fsops_ff.c dirtable_mismatch.c)
+            ${SOS_ROOT}/src/fs/fat/fsops_ff.c dirtable_mismatch.c)
         target_include_directories(dirtable_fuzz PUBLIC ${SOS_ROOT}/src ${FATFS_DIR} ${SDCARD_DIR}/include)
         target_compile_options(dirtable_fuzz PRIVATE -fsanitize=fuzzer-no-link)
         target_compile_definitions(dirtable_fuzz PRIVATE SOS_DIRTABLE_VERIFY=1

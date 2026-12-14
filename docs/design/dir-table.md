@@ -251,7 +251,7 @@ something else fails:
   rest of SOS at 32 KB of heap, taken only while 16 KB more than the reserve stays free, and
   given back as soon as anything else is short. §12, decision 5.
 - **On a board with a PSRAM pool (the Pico Plus 2 W) the tables are all in it** (psram.md §7,
-  phase 2b; `src/files/dirtable_board.c` picks the pool once, at `dirtable_board_init()`). The
+  phase 2b; `src/fs/fat/dirtable_board.c` picks the pool once, at `dirtable_board_init()`). The
   rules above hold against that pool: a block is taken only while its largest free block keeps
   16 KB after it (the pool has no reserve), from that pool only (`heap_alloc_from()`, no fallback
   to SRAM: a table it can't hold isn't made, as when SRAM is short). SRAM's pressure and

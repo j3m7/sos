@@ -53,7 +53,7 @@
 
 // What the module needs from its host. alloc and release are the heap (SOS:
 // heap_alloc_reserved(HEAP_DIRTABLE, n) and heap_release(), or the PSRAM pool's on a board with
-// one, files/dirtable_board.c; the host tests: counted malloc); largest_free and reserve are that
+// one, fs/fat/dirtable_board.c; the host tests: counted malloc); largest_free and reserve are that
 // pool's (SRAM: core/heap.h's heap_largest_free() and heaptag.h's heap_reserve(); PSRAM: its
 // largest block and no reserve). busy_drop is called when dirtable_drop_all() arrives while a
 // table is in use (§5.4): no path does that today, so it is a bug; NULL asserts. own_pool: the

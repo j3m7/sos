@@ -24,7 +24,7 @@
 #include "f_util.h"
 #include "pico/stdlib.h"
 
-#include "files/dirtable_ff.h"
+#include "fs/fat/dirtable_ff.h"
 #include "files/files.h"
 #include "files/rm.h"
 #include "files/sdcard.h"

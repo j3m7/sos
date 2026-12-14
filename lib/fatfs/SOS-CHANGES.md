@@ -71,8 +71,10 @@ without the option behaves as FatFs without the hooks. Three hooks sit in an `if
 as an empty `if (...) ;` (its condition reads only locals): the compiler may lay out
 `dir_remove()`, `f_unlink()` and `f_mkdir()` a little differently. `#if`, not `#ifdef`: the
 firmware defines every `SOS_HAVE_<feature>` to 0 or 1 (cmake/features.cmake), and `ff.c` is
-compiled with the firmware's definitions. The logic is SOS's own, in `src/files/dirtable_ff.c`;
-the hooks only call it, at the points of the design's table:
+compiled with the firmware's definitions. The logic is SOS's own, in `src/fs/fat/dirtable_ff.c`;
+the hooks only call it, at the points of the design's table. `ff.c` includes its header by path,
+`"fs/fat/dirtable_ff.h"` (line 26; `src/files/` until #1198), and the removal trace's below as
+`"fs/fat/fsops_ff.h"` (line 32):
 
 - hook 1, `dir_find()`'s exFAT branch: the table answers, or the scan feeds a build and ends it;
 - hook 2, `dir_read()`: a build notes each entry's type;
@@ -94,7 +96,7 @@ and exports six of `ff.c`'s static functions to `dirtable_ff.c` (`ffx_*`). The h
 
 Every change is inside `#if SOS_HAVE_FSOPS` (`SOS_FO()` is empty and `SOS_FO_LEAVE(res)` is
 `(res)` without it), so a build without the option behaves as FatFs without the hooks. Two hooks
-(R3 in `f_unlink()` and `f_rename()`) sit in an `if`, left as an empty `if (...) ;`. The logic is in `src/files/fsops_ff.c`, which says what each hook records and checks:
+(R3 in `f_unlink()` and `f_rename()`) sit in an `if`, left as an empty `if (...) ;`. The logic is in `src/fs/fat/fsops_ff.c`, which says what each hook records and checks:
 
 - R3, `f_unlink()` and `f_rename()`: after the lookup, the set as read and the path(s);
 - R4, `f_open()` with `FA_CREATE_ALWAYS` on an existing file that has a cluster chain: the same,

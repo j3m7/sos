@@ -24,7 +24,7 @@
 #include "files/sdcard.h"
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
-#include "files/dirtable_ff.h"
+#include "fs/fat/dirtable_ff.h"
 #include "fsck_disk.h"
 #include "fs/fs_fat.h"
 #include "test.h"

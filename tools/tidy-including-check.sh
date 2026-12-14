@@ -27,7 +27,7 @@ bad() {
 # under tests/stubs/ stands in only in the host tests' database: the firmware's sources get the
 # SDK's header of the same name.
 whole_list=$(tools/tidy.sh --list 2>/dev/null) || exit 2
-for h in src/files/dirtable_ff.h src/shell/globexp.h src/core/heaptag.h lib/fatfs/source/ffconf.h \
+for h in src/fs/fat/dirtable_ff.h src/shell/globexp.h src/core/heaptag.h lib/fatfs/source/ffconf.h \
          tests/stubs/pico/stdlib.h; do
     listed=$(tools/tidy.sh --list --including "$h" 2>/dev/null | awk '{print $2}' | sort -u) ||
         exit 2
@@ -74,7 +74,7 @@ out=$(tools/tidy.sh --list --including src/no-such-header.h 2>&1) || exit 2
 printf '#!/bin/sh\nexit 1\n' >"$tmp/clang-scan-deps"
 chmod +x "$tmp/clang-scan-deps"
 whole=$(wc -l <<<"$whole_list")
-out=$(PATH="$tmp:$PATH" tools/tidy.sh --list --including src/files/dirtable_ff.h 2>"$tmp/err") ||
+out=$(PATH="$tmp:$PATH" tools/tidy.sh --list --including src/fs/fat/dirtable_ff.h 2>"$tmp/err") ||
     exit 2
 [[ $(wc -l <<<"$out") -eq $whole ]] || bad "a failed scan listed $(wc -l <<<"$out") of $whole pairs"
 grep -qF "scan failed: full check" "$tmp/err" || bad "a failed scan didn't say so"
