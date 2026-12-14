@@ -4,7 +4,9 @@ Status (2026-12-13): **draft**, reviewed twice by different agents the same day,
 findings folded in (§10). The user took the eight decisions in §8 the same day. The note
 follows the measurements in #1222, made with `load polls` (PR #1219). §2.1 comes from a survey
 of every poll in the loop, made on the same date. Phase A's board pass (the same day) timed the
-jobs from start to end and corrected §1, §4, §6 and phase A's goal (§7).
+jobs from start to end and corrected §1, §4, §6 and phase A's goal (§7). A ceiling test the same
+day (§4.1) showed what any wake can gain; with it the user split the wake sources over phases 1,
+1b and 3 (§8, the remark under decision 8).
 
 Terms:
 
@@ -49,14 +51,14 @@ dev-1. Reading the code behind each measurement:
   - **TCP room.** When the client is slow to acknowledge, the room comes back when lwIP's
     `sent` callback runs, which can be at any time in the 5 ms. `cat` over SSH is held here:
     phase A's budget hurry left its sleep as it was.
-  - `cp` hurries on every step that has work (`src/files/files.c:1181,1184`), yet #1222 had it
-    asleep 22%, over the same window. It hasn't been timed inside the job yet; phase 1's board
-    pass does that, with its counters (§3.2).
+  - `cp` hurries on every step that has work (`src/files/files.c:1181,1184`), and #1222 had it
+    asleep 22%, over the same window. Timed inside the job (§4.1), it doesn't sleep: one sleep
+    in 12.2 s. The card's speed decides it.
 - **Jobs that wait still take turns.** A `tail -f` that only waits is still a running background
   job, and takes its turn. A hash job beside two `tail -f` took **49% longer**.
 - **Core 1 waits too.** A Lua request is answered at most once per pass. Core 1's `__sev()` wakes
-  core 0's sleep without ending it, which caps requests at about 190 a second (from the code, not
-  measured).
+  core 0's sleep without ending it. Measured (§4.1): 1000 `sos.time()` calls take 2.84 s, about
+  350 a second (two requests per sleep, not one), and core 0 is asleep for 89% of it.
 - **`shell_hurry()` is one flag for the whole board**, and only shell jobs can set it.
 
 Goals:
@@ -225,20 +227,22 @@ either core may set, and the **earliest due time** the polls asked for in this p
 void loop_wake(uint32_t classes);
 // During a pass: this pass wants the next one to start no later than `at_us`.
 void loop_due(uint64_t at_us);
-// During a pass: the next pass should start at once (work is ready). shell_job_ready() calls it.
+// During a pass: the next pass should start at once (work is ready). shell_hurry() calls it,
+// shell_job_ready() from phase 2 (decision 4).
 void loop_due_now(void);
 
-// The main loop's side.
-void loop_pass_begin(void);             // takes the wake bits for this pass, clears the due time
-void loop_sleep(uint64_t now_us);       // sleeps until the due time, the cap, or a wake
+// The main loop's side. The clock and the wait are passed in, so the host tests run the sleep
+// on a fake clock; on the board they are time_us_64() and best_effort_wfe_or_timeout().
+uint32_t loop_pass_begin(void);         // takes the wake bits for this pass, clears the due time
+void loop_sleep(uint64_t (*clock)(void), void (*wait)(uint64_t until_us));
 ```
 
 At the end of a pass, `loop_sleep()` replaces `sleep_ms(5)`:
 
 ```c
-uint64_t until = min(due_us, now_us + LOOP_SLEEP_MAX_US);
-while (!wake_bits && time_us_64() < until)
-    best_effort_wfe_or_timeout(from_us_since_boot(until));
+uint64_t until = min(due_us, clock() + LOOP_SLEEP_MAX_US);
+while (!wake.bits && clock() < until)
+    wait(until);                        // best_effort_wfe_or_timeout(from_us_since_boot(until))
 ```
 
 - **No lost wakeups.** The bits are taken (read and cleared) at the top of a pass, before any poll
@@ -253,8 +257,11 @@ while (!wake_bits && time_us_64() < until)
     first wait can return early, which is harmless: the loop checks again.
   - Interrupts are enabled in thread mode, so `SEVONPEND` isn't needed.
 - **Ordering.** Setting bits is an atomic OR (`__atomic_fetch_or`, LDREX/STREX), since core 1 and
-  core 0's interrupts set them at once; that exclusives work across both cores on this RAM is
-  checked against the datasheet in phase 1. Taking them is an atomic exchange with acquire order
+  core 0's interrupts set them at once. The exclusives work across both cores on main SRAM, through
+  the RP2350's Global Exclusive Monitor (datasheet §2.1.6, pp. 25–27, checked in phase 1). Outside
+  0x20000000–0x20082000, PSRAM and XIP included, every exclusive fails and the loop never ends,
+  so the bits are a plain static in `.bss`. Each core's `SEV` reaches the other's event register,
+  and the flag is sticky (§3.3, p. 82). Taking them is an atomic exchange with acquire order
   (`__atomic_exchange_n(..., __ATOMIC_ACQUIRE)`), so core 0 reads `lua_req.pending` and other shared
   data only after the take. `loop_wake()` sets, then `__dsb()`, then `__sev()`; a `__dmb()` doesn't
   order the `SEV`. The SDK's spin locks (software on the RP2350, the default) never `__wfe()`
@@ -269,14 +276,18 @@ while (!wake_bits && time_us_64() < until)
   later than it does now and nothing timed can be late (decision 1). A longer cap is phase 3.
 - **If the alarm pool is full,** `best_effort_wfe_or_timeout()` busy-waits (SDK `time.c:561-564`),
   the same fallback `sleep_ms()` has.
-- **Counters (test builds, in `load polls`):** `__wfe()` returns, wakes by class, passes started
-  by a wake, a due time, a hurry or the cap, and the longest run of passes without a sleep. These
-  replace a separate measuring phase: the first board run of phase 1 shows the spurious-wake
+- **Counters (test builds, in `load polls`):** waits (calls of the wait, each at most one
+  `__wfe()`: none when the time has passed or the alarm pool is full), wakes by class, sleeps
+  ended or skipped by a wake (one set before the sleep skips it), by a due time or by the cap,
+  passes that found work ready and didn't sleep, and the longest run of passes without a sleep.
+  These replace a separate measuring phase: the first board run of phase 1 shows the spurious-wake
   cost, and the pass rate under traffic, before anything depends on them.
 
 ### 3.3 The wake sources
 
-Each source sets its class bits, and nothing else, in the callback it already has:
+Each source sets its class bits, and nothing else, in the callback it already has. Phase 1 adds
+core 1's; phase 1b the console and SSH input; phase 3 the rest (§8, the remark under
+decision 8):
 
 | Source | Callback or place | Context | Class |
 |---|---|---|---|
@@ -286,7 +297,7 @@ Each source sets its class bits, and nothing else, in the callback it already ha
 | TLS: connected, data in, connection lost | `tcp_connected_cb`, `tcp_recv_cb`, `tcp_err_cb` | lwIP | `WAKE_NET` |
 | NTS answer, DNS answer, `ping` reply, Wi-Fi scan result | `q_udp_recv`, the resolver's callbacks, `ping`'s `recv_cb`, `scan_result` | lwIP, CYW43 driver | `WAKE_NET` |
 | Wi-Fi link lost or back | `wifi_poll()`, when the polled link status changes | the loop | `WAKE_NET` |
-| A Lua request; Lua's output ring going from empty to not empty, or past half full | `request()` and `sos_lua_write()` in `lua_core1.c`, beside their `__sev()` | core 1 | `WAKE_CORE1` |
+| A Lua request; Lua's output after core 0 drained it all, or past half full; a prompt line run; a script's end | `request()`, `sos_lua_write()`, `run_repl()` and `core1_main()` in `lua_core1.c`, in place of their `__sev()` | core 1 | `WAKE_CORE1` |
 | Room or data that appears through the loop's own work: a detached shell's ring drained, background output shown, a chat post, a job ended | where it happens | the loop | `WAKE_LOOP` |
 
 - **Wakes merge.** Wakes that arrive during a pass set bits that the next pass takes all at once.
@@ -303,11 +314,20 @@ Each source sets its class bits, and nothing else, in the callback it already ha
 - **Core 1 sets its own bits; the sleep doesn't look at `lua_req.pending`.** A request that
   core 0 keeps open across passes (a Lua HTTP read waiting for the network) would otherwise stop
   the loop from ever sleeping. Its answer is woken by the TLS callback instead. Output wakes only
-  when the ring goes from empty to not empty, or past half full, so a `print` loop doesn't drive
-  passes back to back. That edge can be missed: core 0 may drain up to an old head while core 1
-  sees the ring not empty, or drain part of a ring past half full while core 1 waits in
-  `__wfe()` (`lua_core1.c:79-86`). So after draining, core 0 calls `loop_due_now()` if the ring
-  still holds bytes.
+  when core 0 had drained all there was (the tail at the old head), or the ring passed half
+  full, so a `print` loop wakes the loop once per drain, not once per write. The background drain
+  takes all there was when it started, and the terminal's as much as the terminal has room for,
+  so a script that prints all the time still gets a pass each pass, as output work should: one
+  with no terminal, whose lines go to the log, keeps core 0 running passes back to back while it
+  prints. One whose terminal is full waits for room and doesn't wake the loop. The edge can be
+  missed when core 0 drains while core 1 writes. Phase 1 closes it two ways (`lua_core1.c`, `lua_host.c`):
+  - The terminal's drain stores the tail, then reads the head again, and core 1 stores the head,
+    then reads the tail, with a barrier between each pair. So either core 0 sees the new bytes or
+    core 1 sees the drained tail and wakes.
+  - The background drain stops at the head it read first. After it, core 0 calls
+    `loop_due_now()` if the ring holds bytes.
+- **Core 1's other hand-overs wake too** (phase 1): a prompt line run, the names for Tab, and a
+  script's end. Each told core 0 with a `__sev()` that the old sleep slept through.
 - **Work found ready during a pass calls `loop_due_now()`**, like a hurrying job. That covers
   §3.1 and the other places §2.1 lists as ready with no flag: the TLS handshake between
   certificates, leftover typed input, pico-sshd's own `work_pending`, and Lua requests answered
@@ -493,26 +513,48 @@ From #1222's numbers and the causes in §1; the first four rows are phase A's me
 | `cat … \| sha256sum` asleep 20%: the pipeline's ring | Phase A (§3.1): 5.16 s to 4.20 s, no longer asleep |
 | `cat` in a detached shell asleep 29%: the 2 KB budget | Phase A: 5.87 s to 4.02 s, two sleeps |
 | `sha256sum` over SSH and the background `sha256sum \| wc`: no sleep in the job (#1222's 23% and 30% were the window's idle passes) | None needed |
-| `cat` over SSH asleep 40–55%: a slow client's TCP room | Phase 1 (the `sent` wake) |
-| `cp` asleep 22% over the window: not yet timed inside the job | Phase 1's counters, then fixed where it is |
+| `cat` over SSH asleep 40–55% | None from a wake: as fast with a 1 ms sleep (§4.1); Wi-Fi and TCP decide it |
+| `cp` asleep 22% over the window | None needed: no sleep in the job (§4.1) |
 | A background job waiting for a time takes turns: +49% | Phase 2 |
-| Lua requests capped at about 190 a second | Phase 1: limited by the pass time, not the sleep |
-| Input waits up to 5 ms for the pass (small next to Wi-Fi) | Phase 1 |
+| Lua requests: about 350 a second, core 0 asleep 89% of the time | Phase 1 (core 1's wake): 3.5× or more |
+| Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | Phase 1b (their wakes) |
 | Typing during another session's batch job: echo median 55 ms against 30 ms idle | Phase 1b (§3.5) |
 | Idle passes: about 190 a second | Phase 3: tens a second with a 100 ms cap |
+
+### 4.1 The ceiling (2026-12-13)
+
+What any wake design can gain is at most what a shorter fixed sleep gains. On dev-1, main
+(9e8439c3, phase A in) with the sleep at 5 ms and at 1 ms, timed inside the jobs:
+
+| Probe | 5 ms | 1 ms |
+|---|---|---|
+| 1000 Lua `sos.time()` calls (core 0 requests) | 2.84 s, 2.52 s asleep | 0.82 s |
+| Echo over SSH, idle (p50) | 23.0 ms | 19.8 ms |
+| `cat` of 645 KB over SSH | 6.1–7.4 s | 6.4–8.3 s |
+| `cp` of 520 KB into `/var/tmp` | 12.15–12.19 s, one sleep | 12.18–12.20 s |
+| Echo during a hash job in another session (p50) | 54.7 ms | 56.0 ms |
+| Idle passes | 192 a second, 332 µs each | 770 a second, 315 µs each |
+
+So waking on events pays for Lua requests, and a little for typing on an idle board. Transfers
+and card work are as fast without it, and typing during a batch job needs phase 1b's give-way,
+not a shorter sleep. A 1 ms fixed sleep would cost four times the idle passes, which is why the
+sleep stays at 5 ms and wakes come from events.
 
 ## 5. What changes where
 
 | File | Change |
 |---|---|
 | `src/ssh/sshd.c`, `src/ssh/detach.c`, `src/shell/shell_core.c` (phase A) | hurry when the budget ran out with room left, and when a later pipeline stage drained a ring |
-| `src/core/loopwake.[ch]` (new, phase 1) | the wake bits, the due time, `loop_sleep()`, the counters; pure C apart from `__wfe` and the clock, host tested |
-| `src/main.c` | `loop_pass_begin()` at the top of a pass; `loop_sleep()` instead of `sleep_ms(5)`; the console input callback |
-| `src/ssh/pico-sshd/server.c`, `src/tls/tls.c`, `src/time/nts.c`, `src/net/resolve.c`, `src/net/ping.c`, `src/net/wifi.c`, `src/lua/lua_core1.c` | `loop_wake()` in the callbacks and hand-overs of §3.3 |
+| `src/core/loopwake.[ch]` (new, phase 1) | the wake bits, the due time, `loop_sleep()`, the counters; pure C apart from the barriers and `sev`, the clock and the wait given by `main.c`, host tested |
+| `src/main.c` (phase 1) | `loop_pass_begin()` at the top of a pass; `loop_sleep()` instead of `sleep_ms(5)` |
+| `src/shell/shell_core.c`, `shell.h` (phase 1) | `shell_hurry()` calls `loop_due_now()`; `shell_hurry_take()` removed, as the loop no longer takes a flag |
+| `src/lua/lua_core1.c`, `src/lua/lua_host.c` (phase 1) | core 1's hand-overs wake the loop (§3.3); a background drain that leaves bytes calls `loop_due_now()` |
+| `src/ssh/pico-sshd/server.c`, `src/main.c` (phase 1b) | `WAKE_SSH_IN` in `ssh_server_accept`, `ssh_server_recv`, `ssh_server_err`, with decision 5's gap; `WAKE_CONSOLE` from the console input callback |
+| `src/ssh/pico-sshd/server.c`, `src/tls/tls.c`, `src/time/nts.c`, `src/net/resolve.c`, `src/net/ping.c`, `src/net/wifi.c` (phase 3) | the other wakes of §3.3 |
 | `src/shell/shell.h`, `shell_core.c`, `src/ssh/sshd.c`, `src/core/loopwake.[ch]` (phase 1b) | `shell_step_more()`; the typing state: shell slots with input waiting, and `WAKE_SSH_IN` or `WAKE_CONSOLE` during a step |
 | `src/ssh/pico-sshd/server.c` (phase 1b) | `wolfSSH_worker()` again while `rb_tcp_in` holds data, for shell sessions, within about 1 ms |
 | Every job with a step budget (phase 1b): `src/files/*.c` (`STEP_US`), `src/net/fetch.c`, `src/net/http.c` (5 ms), `src/man/man.c` (`MAN_STEP_US`), `src/time/tzzone.c` (`TZZONE_STEP_US`), the health job (`src/shell/shell.c`, `HEALTH_JOB_STEP_US`, and `health.c`'s budget), Lua's `sos.hashfile` (`src/lua/lua_hash.c`, run on core 0) | the loop condition becomes `shell_step_more()` |
-| `src/shell/shell.h`, `shell_core.c`, `script.c` (phase 2) | the four calls; the wait in `shell_job_t`; skipping in `poll_job()` and `bg_poll()`; pipelines and scripts as §3.4 says; `shell_hurry()` and `shell_hurry_take()` removed |
+| `src/shell/shell.h`, `shell_core.c`, `script.c` (phase 2) | the four calls; the wait in `shell_job_t`; skipping in `poll_job()` and `bg_poll()`; pipelines and scripts as §3.4 says; `shell_hurry()` removed |
 | `src/files/*.c`, `src/mail/mail_read.c`, phase A's callers (phase 2) | `shell_hurry()` renamed to `shell_job_ready()` |
 | Job commands (phase 2) | `tail -f` and `watch` wait for their time; the commands that stop when room runs out call `shell_job_wait_room()`; network jobs wait for `WAKE_NET` with their own timeout |
 | `docs/development.md`, `src/README.md` | the loop's sleep as it now works |
@@ -544,13 +586,15 @@ in.
   of §6, against today's sleep. Done when the line of two commands and the detached shell no
   longer sleep while their work is ready. (Before the board pass this said `sha256sum` over SSH
   and the piped background hash; inside the job, neither sleeps, §1.)
-- **1. The sleep and its wake sources** (§3.2, §3.3), with the cap still 5 ms and the counters in
-  the test build. #1225 lands first, so `ssh_server_poll` can be a wake source. Board: the probes
-  of §6. Done when the spurious-wake cost and the pass rate under traffic are known and
-  acceptable, the Lua rate is no longer capped near 190 a second, an idle board makes as many
-  passes as today, and `cp`'s sleep is explained.
-- **1b. Batch steps give way to typing** (§3.5), after phase 1, whose `WAKE_SSH_IN` and
-  `WAKE_CONSOLE` bits it uses during a step (decision 8). Board: the echo probe during a hash job in
+- **1. The sleep, with core 1's wake** (§3.2, §3.3), the cap still 5 ms and the counters in the
+  test build. One mechanism: `shell_hurry()` goes through `loop_due_now()`. Core 1's hand-overs
+  wake the loop: a request, its output, a prompt line, a script's end. The only source is core 1
+  (§8, the remark under decision 8). Board: the probes of §6 and the Lua loop. Done when the Lua
+  rate is near the 1 ms ceiling of §4.1 or past it, an idle board makes as many passes as today,
+  and nothing else got slower. (`cp`'s sleep is explained: there is none, §4.1.)
+- **1b. Batch steps give way to typing** (§3.5), after phase 1. It adds the `WAKE_SSH_IN` and
+  `WAKE_CONSOLE` sources it uses during a step, with decision 5's gap for sessions that haven't
+  logged in and `health`'s passes-per-second warning. Board: the echo probe during a hash job in
   another session, with A in the lower slot and in the higher; the hash job's time with and without
   typing; a paste of a few KB into a shell while a batch job runs; Ctrl-C on a batch job; typing
   during `cp`. Done when the echo median during a batch job is near the idle one, and the batch job
@@ -560,6 +604,8 @@ in.
   Board: the background probe with the +49% gone, a `tail -f | grep`, a script, a cron task, and
   Ctrl-C on a waiting job in the foreground and in the background.
 - **3. A longer sleep.**
+  - The rest of §3.3's wake sources: SSH output room, TLS, NTS, DNS, `ping`, the Wi-Fi scan and
+    link, and `WAKE_LOOP`, with the spurious-wake cost measured.
   - Every deadline in §2.1 is reported with `loop_due()`.
   - Every place that is ready with no flag calls `loop_due_now()`.
   - `log_msg()` wakes the loop once the log ring is half full.
@@ -597,6 +643,16 @@ Each phase is a PR, reviewed by a different agent, with a board pass on dev-1.
    unlisted wake. Not 250 ms, which would wake waiting jobs four times as often.
 8. **Batch steps give way to typing as phase 1b, after phase 1** (§3.5). SFTP slots don't
    count as typing; a step always does at least one round; the job's own session counts.
+
+   (Remark, 2026-12-13, the user's decision after the ceiling test of §4.1, changing how
+   decisions 6 and 8 are carried out: the wake sources are split over three phases. Phase 1 has
+   core 1's alone, the one with a measured gain, and routes `shell_hurry()` through
+   `loop_due_now()`, so the loop has one mechanism. Phase 1b adds `WAKE_SSH_IN` and
+   `WAKE_CONSOLE`, the bits it uses during a step, with decision 5's gap. Phase 3 adds the rest,
+   when a longer cap makes them needed and a lost wake shows. Why: at a 5 ms cap the other
+   sources gained about 3 ms of idle echo and nothing else (§4.1), while each is a change in an
+   interrupt or lwIP callback whose mistakes a 5 ms cap would hide. The order A, 1, 1b, 2, 3
+   stands.)
 
 ## 9. Risks
 

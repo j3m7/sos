@@ -595,11 +595,9 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg);
 // pass's 5 ms sleep, so a job that does one item a step isn't paced by the sleep (#1079). Every
 // poll still runs each pass, one step per job, in turn. Never from a step that waits (a network
 // read with nothing yet, a pager or editor waiting for keys, a timer, output room): that would
-// spin the loop for nothing. Any shell, foreground or background; the flag is the pass's.
+// spin the loop for nothing. Any shell, foreground or background: it calls loop_due_now()
+// (core/loopwake.h), which the next pass clears.
 void shell_hurry(shell_t *sh);
-// For the main loop, once a pass: true if a step asked for no sleep since the last call, which
-// clears it.
-bool shell_hurry_take(void);
 bool shell_job_running(const shell_t *sh);
 // A raw-mode job (shell_run_raw) owns the screen: nothing else should write to this shell.
 bool shell_raw_mode(const shell_t *sh);

@@ -302,6 +302,27 @@ TEST(names) {
     CHECK(exists("/dir/x"));
 }
 
+// fs_name_fold() is the backend's (decision 28). Both backends here fold ASCII letters to upper
+// case, as FatFs does, and leave a code point above U+FFFF alone; with no backend, as before
+// fs_init() or over a backend whose names are case-sensitive, nothing folds.
+TEST(name_fold) {
+    setup();
+    CHECK_EQ(fs_name_fold('a'), 'A');
+    CHECK_EQ(fs_name_fold('z'), 'Z');
+    CHECK_EQ(fs_name_fold('Q'), 'Q');
+    CHECK_EQ(fs_name_fold('1'), '1');
+    CHECK_EQ(fs_name_fold('_'), '_');
+    CHECK_EQ(fs_name_fold(0), 0);
+    CHECK_EQ(fs_name_fold(0x10428), 0x10428);                       // Deseret small letter
+    CHECK_EQ(fs_name_fold(0x10ffff), 0x10ffff);
+    CHECK_EQ(write_file(&FS_USER, "/Fold.txt", "f"), FS_OK);        // and names agree with it
+    CHECK(exists("/fOLD.TXT"));
+    fs_init(NULL);
+    CHECK_EQ(fs_name_fold('a'), 'a');
+    CHECK_EQ(fs_name_fold(0xe4), 0xe4);
+    setup();
+}
+
 TEST(seek_past_end) {
     setup();
     put("/f", "ab");
@@ -1306,6 +1327,7 @@ TEST_MAIN(
     RUN(handle_modes);
     RUN(open_errors);
     RUN(names);
+    RUN(name_fold);
     RUN(name_length_in_units);
     RUN(seek_past_end);
     RUN(truncate_at_position);

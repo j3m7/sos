@@ -16,7 +16,8 @@
 //     character above U+FFFF counts 2), FS_NAMETOOLONG. A name kept whose UTF-8 is over 255
 //     bytes is listed and stat'd as "?", as FatFs's get_fileinfo() gives it when it doesn't fit
 //     FILINFO's fname (FF_LFN_BUF 255). Names match with ASCII case folded; exFAT folds all of
-//     Unicode through its up-case table, which no test needs here.
+//     Unicode through its up-case table, which no test needs here. fs_name_fold() says the
+//     same: ASCII letters to upper case, as FatFs folds them, everything else itself.
 //   - A file or a missing name on the way: FS_NOPATH (FatFs never says "not a directory").
 //     fs_opendir() of a file or of a missing name: FS_NOPATH, as f_opendir() gives.
 //   - Opening a directory: FS_NOENT (FR_NO_FILE); with FS_O_CREATE, FS_ISDIR (FR_DENIED, which
@@ -180,6 +181,12 @@ static bool same_name(const char *a, const char *b) {
     for (; *a && fold(*a) == fold(*b); a++, b++) {
     }
     return fold(*a) == fold(*b);
+}
+
+// The backend's name_fold (fs_name_fold()): fold() above, in FatFs's direction (upper case),
+// so that an order by folded names (glob_compare()) is FatFs's for ASCII.
+static uint32_t m_name_fold(uint32_t c) {
+    return c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
 }
 
 static bool is_sep(char c) {
@@ -815,7 +822,7 @@ static fs_err_t m_key_of(const char *path, fs_key_t *key) {
     .dir_size = m_dir_size, .dir_id = m_dir_id, .dir_tell = m_dir_tell, .dir_seek = m_dir_seek,                 \
     .closedir = m_closedir, .mkdir = m_mkdir, .remove = m_remove, .rename = m_rename,       \
     .set_times = m_set_times, .set_mode = m_set_mode, .set_owner = m_set_owner,             \
-    .space = m_space, .card_id = m_card_id, .key_of = m_key_of
+    .space = m_space, .card_id = m_card_id, .key_of = m_key_of, .name_fold = m_name_fold
 
 const fs_backend_t fs_mem_backend = { .own_lock = false, MEM_OPS };
 static const fs_backend_t mem_backend_locking = { .own_lock = true, MEM_OPS };

@@ -72,6 +72,9 @@ typedef struct fs_backend {
     // The key of the file at `path` (FS_NOENT or FS_NOPATH when there is none), for the busy
     // checks and the log readers' rule before anything is changed.
     fs_err_t (*key_of)(const char *path, fs_key_t *key);
+    // One character's case fold as the backend compares names (fs_name_fold()); NULL for a
+    // backend whose names are case-sensitive (ext4): then each character is itself.
+    uint32_t (*name_fold)(uint32_t c);
 } fs_backend_t;
 
 #endif

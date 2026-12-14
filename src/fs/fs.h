@@ -196,6 +196,17 @@ fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
 fs_card_t fs_card_id(void);                     // the card mounted now (§4.3)
 void fs_close_owner(uint8_t owner);             // everything an owner has open (§4.6)
 
+// One character's case fold as the mounted backend compares names (decision 28): two names that
+// differ in case are one name on the card when their code points, one by one, fold alike. Over
+// FatFs a code point in the Basic Multilingual Plane goes through FatFs's up-case table
+// (ff_wtoupper()) and one above U+FFFF stays itself, as exFAT compares names; a backend whose
+// names are case-sensitive (ext4) gives c unchanged, as does the layer before fs_init(). For
+// callers that must agree with the card on which names are the same (mail_folder_same(), the
+// shell's patterns), so that they need no file system's header. Phase 4 makes names
+// case-sensitive and deletes the folding (§6). It reads no card, and any code point (or a stray
+// byte's value) is a valid argument.
+uint32_t fs_name_fold(uint32_t c);
+
 // A helper over fs_read(), not a layer call: one line into `buf` (`cap` bytes, at least 5),
 // with f_gets()'s exact rules in SOS's FatFs build (fs_gets.c): the '\n' kept, no CR
 // conversion, UTF-8 checked and invalid sequences dropped, and filling stops once fewer than

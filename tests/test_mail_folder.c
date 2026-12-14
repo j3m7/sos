@@ -11,6 +11,8 @@
 
 #include "test.h"
 
+#include "fs_fold_fat.h"
+
 static char out[MAIL_FOLDER_MAX + 1];
 
 static const char *map(const char *name, char delim) {
@@ -145,6 +147,7 @@ TEST(picking_trash_and_targets) {
 }
 
 int main(void) {
+    fs_fold_fat_init();                         // mail_folder_same() folds as the board's FatFs
     RUN(inbox_is_the_maildir);
     RUN(levels_and_delimiters);
     RUN(escapes_keep_names_apart);

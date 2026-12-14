@@ -311,6 +311,7 @@ set(SOS_SOURCES
     src/core/random.c
     src/core/wdog.c
     src/core/load.c
+    src/core/loopwake.c
     src/core/fault.c
     src/core/stackmon.c
     src/core/stackguard.c
@@ -434,6 +435,7 @@ set(SOS_SOURCES_FILES
     src/fs/fs.c                     # the file layer over its FatFs backend (src/fs/README.md):
     src/fs/fs_table.c               #   files.h's helpers and samepath on it so far (#1196)
     src/fs/fs_fat.c
+    src/fs/fs_fat_fold.c            #   its case fold for names (fs_name_fold())
     src/fs/fs_gets.c
     src/files/sdstat.c
     src/files/card_check.c
