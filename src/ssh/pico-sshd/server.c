@@ -1792,8 +1792,14 @@ void ssh_server_service(ssh_server_t *st)
 		   this one, so work that can't move (the shell's input full, the client's window
 		   shut) doesn't keep the loop awake. What unblocks it wakes the loop itself: an ACK,
 		   input, or the shell reading (sshd.c, ssh_session_input_ready()). wake-on-event.md §3.3. */
-		if (ss->work_pending && ss->cstate != CS_NONE && session_moved(&before, ss))
-			loop_due_now();
+		/* Before the login it is that session's own wake instead, so decision 5's gap holds a
+		   client that streams packets before logging in as it holds its input. */
+		if (ss->work_pending && ss->cstate != CS_NONE && session_moved(&before, ss)) {
+			if (ss->cstate == CS_ACCEPT)
+				loop_wake(WAKE_SSH_PRE);
+			else
+				loop_due_now();
+		}
 		/* rb_out handed output on (the client's window opened, or wolfSSH had room): room
 		   the shell's job may wait for, which no ACK will report if nothing was in flight. */
 		if (ss->cstate == CS_CONNECT && ss->rb_out.buf &&

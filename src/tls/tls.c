@@ -763,8 +763,10 @@ static void handshake_step(tls_conn_t *c) {
     // (WOLFSSL_ASYNC_CERT_YIELD, config/user_settings.h) so that the main loop runs: one
     // signature check per call instead of the whole chain. Nothing is pending anywhere; the next
     // call (next pass of the main loop) carries on with the next certificate.
+    // No event will come for it (wake-on-event.md §3.3): its own wake, so a job that called
+    // tls_poll() in its step and waits for WAKE_NET (fetch, http) is stepped again at once.
     if (err == WC_PENDING_E)
-        loop_due_now();                 // no event will come for it (wake-on-event.md §3.3)
+        loop_wake(WAKE_NET);
     if (err == WOLFSSL_ERROR_WANT_READ || err == WOLFSSL_ERROR_WANT_WRITE || err == WC_PENDING_E)
         return;
     wolf_error(c, "TLS handshake", err);

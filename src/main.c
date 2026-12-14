@@ -451,7 +451,10 @@ int main(void) {
                 sshd_retry_ms = 0;
             }
         }
-        if (!sshd_running() && wifi_up() && settings()->key_count)
+        // Only a retry still to come: with no host key (no root secret, the keys gate shut)
+        // sshd_retry_at stays as it was, and a time passed would keep the loop awake.
+        if (!sshd_running() && wifi_up() && settings()->key_count &&
+            !time_reached(sshd_retry_at))
             loop_due(to_us_since_boot(sshd_retry_at));
         POLL_MARK("timesync-start");
         // Without the Wi-Fi chip or a network to join, no boot check of the RTC will come.

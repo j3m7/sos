@@ -662,9 +662,12 @@ void nts_poll(void) {
     ke_poll();
     q_poll();
     int ke_was = ke.state, q_was = q.state;
+    bool sync_was = sy.active;
     sync_poll();
-    if ((int)ke.state != ke_was || (int)q.state != q_was)
-        loop_due_now();                         // the sync's next step started: its first poll
+    // The sync's next step started (its first poll), or it ended: timesync_poll(), earlier in the
+    // pass, takes the result in the next one.
+    if ((int)ke.state != ke_was || (int)q.state != q_was || sy.active != sync_was)
+        loop_due_now();
     // Answers wake the loop (WAKE_NET); the timeouts don't.
     if (ke.state == KE_RUNNING)
         loop_due(ke.started_us + (uint64_t)KE_TIMEOUT_MS * 1000 + 1);

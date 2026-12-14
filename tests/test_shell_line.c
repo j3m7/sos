@@ -4374,6 +4374,24 @@ TEST(busy_while_job_or_type_ahead) {
     CHECK(!shell_busy(&sh));
 }
 
+// Input typed during a job that ends in this pass runs in the next pass at once: nothing else
+// wakes the loop for it (it has been read), and the console's prompt brings no ACK.
+TEST(a_line_typed_during_a_job_that_ends_is_due_at_once) {
+    start(&io_plain);
+    job_steps = 2;
+    job_partial = false;
+    feed("job\rls\r");
+    (void)hurry_take();
+    while (shell_job_running(&sh)) {
+        CHECK(sh.ahead.len > 0);
+        feed("");
+    }
+    CHECK(sh.ahead.len > 0);                    // the job ended; "ls" still to run
+    CHECK(hurry_take());
+    feed("");                                   // "ls" runs
+    CHECK(!shell_busy(&sh));
+}
+
 TEST(full_type_ahead_leaves_input_unread) {
     static char lots[SHELL_LINE_MAX + 100];
     start(&io_plain);
@@ -4565,7 +4583,7 @@ TEST(a_job_with_items_ready_hurries_until_its_last_step) {
     CHECK(!hurry_take());                         // the job has ended: sleep again
 }
 
-TEST(a_waiting_job_never_hurries) {
+TEST(a_waiting_job_hurries_only_for_its_first_step) {
     start(&io_plain);
     (void)hurry_take();
     type("waitjob\r");
@@ -9055,6 +9073,7 @@ TEST_MAIN(
     RUN(ctrl_c_cancels_job);
     RUN(piped_commands_run_in_order);
     RUN(busy_while_job_or_type_ahead);
+    RUN(a_line_typed_during_a_job_that_ends_is_due_at_once);
     RUN(full_type_ahead_leaves_input_unread);
     RUN(shell_end_cancels_job);
     RUN(init_resets_job_and_cwd);
@@ -9102,7 +9121,7 @@ TEST_MAIN(
     RUN(raw_job_gets_rest_of_command_read);
     RUN(hurry_is_cleared_by_taking_it);
     RUN(a_job_with_items_ready_hurries_until_its_last_step);
-    RUN(a_waiting_job_never_hurries);
+    RUN(a_waiting_job_hurries_only_for_its_first_step);
     RUN(raw_input_is_bounded_per_pass);
     RUN(shell_end_cancels_raw_job);
     RUN(raw_mode_and_redraw);

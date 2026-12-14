@@ -2580,14 +2580,17 @@ static bool show_step(shell_t *sh, void *arg, bool cancel) {
     size_t left = space > 0 ? (size_t)space : 0;
     if (left > SHOW_PASS)
         left = SHOW_PASS;
+    bool took = false;
     while (left && h->len) {
         char buf[256];
         size_t n = holdbuf_get(h, buf, left < sizeof(buf) ? left : sizeof(buf));
         shell_write(sh, buf, n);
         left -= n;
+        took = true;
     }
-    if (h->len < h->cap)
-        loop_wake(WAKE_LOOP);           // room in the ring for a job that waits for it
+    if (took)
+        loop_wake(WAKE_LOOP);           // room in the ring for a job that waits for it; none
+                                        // when the client took nothing, or no pass would sleep
     return true;
 }
 
@@ -4473,6 +4476,8 @@ static void poll_fg(shell_t *sh) {
             poll_raw(sh);
         else
             poll_job(sh);
+        if (!sh->job.fn && sh->ahead.len)
+            loop_due_now();     // the job ended with input typed during it: the next pass
         return;
     }
     if (sh->ahead.len) {        // input typed during the last job

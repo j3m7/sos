@@ -193,7 +193,8 @@ void memhold_poll(void) {
     if (first_due_us && time_us_64() >= first_due_us) {
         first_due_us = 0;
         free_first();
-    }    if (first_due_us)
+    }
+    if (first_due_us)
         loop_due(first_due_us);
 }
 
