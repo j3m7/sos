@@ -944,6 +944,34 @@ built outside the repository. The `trng` check and the seed assume 0.5 bit per s
 seed counts 0.25 (`ENTROPY_SCALE_FACTOR` 4, [health §9.11](design/health.md)); a result under 0.5
 changes the check's cutoffs and the factor.
 
+## Measuring core 0's stack
+
+`mem`'s `stack:` peak is a command's own deepest path (its floor) plus whatever interrupt
+happened to land on it: the Wi-Fi receive path can add about 1,040 bytes, the alarm pool about
+500. One reading measures where the interrupts landed, so don't compare single readings. The
+method and the figures behind it are in [ext4.md §9.4](design/ext4.md).
+
+Before you measure, check the board:
+
+- `/sys/man` holds the 77 pages. After `sd format` it is empty; run `man install` (the image's
+  commit must be on GitHub), or `tar` archives nothing.
+- For the mail step, the card trusts both Gmail roots, GTS Root R1 and R4:
+  `tls roots add imap.gmail.com:993 http://i.pki.goog/r1.crt`, and `r4.crt`. Each only works
+  while the server serves that chain, so a run that fails on the certificate needs the other one.
+
+To check a pull request for a rise:
+
+1. Build main and the PR in Release with `-DSOS_TEST_COMMANDS=ON`, in separate build
+   directories.
+2. On one board, alternate the images: main, PR, main, PR, 5 runs of each. Run the scenario over
+   SSH with no other traffic, with `mem stack reset` before it, and read `mem` after it.
+3. Compare the minima. If the PR's minimum is higher, find what rose with the
+   [stack-trace build](#test-build-who-reached-the-stack-peak) before deciding anything.
+
+The worst case is held to 6 KB (6,144 bytes): the floor plus the deepest interrupt chain seen in
+10 traced runs with full traffic. Measure it once a phase, or when interrupt code (Wi-Fi, lwIP,
+the alarm pool) changes. Report the floor and the worst case with the number of runs.
+
 ## Test build: who reached the stack peak
 
 `mem`'s `stack:` line says how deep core 0's stack went, not what took it there.
@@ -1006,8 +1034,8 @@ To find what caused a peak:
   long chain of small frames grows more than a short one of big frames. On a near tie, this build
   can find another chain deepest than Release would. The tool's Release column corrects the
   chain it was given, but it can't find a chain this build didn't pick. The figures held to a
-  limit ([ext4.md §9.3](design/ext4.md)) come from an image without the option, over enough runs
-  to show their spread.
+  limit ([ext4.md §9.4](design/ext4.md)) come from an image without the option, taken as in
+  [measuring core 0's stack](#measuring-core-0s-stack).
 - **wolfSSL's Thumb-2 assembly files have no hooks.** The assembly in `thumb2-aes-asm_c.c`
   and `thumb2-curve25519_c.c` calls their helpers expecting registers a hooked call doesn't
   keep. With the hooks, AES-GCM gave wrong results: the boot's crypto check failed, the sealed

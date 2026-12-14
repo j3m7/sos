@@ -975,7 +975,8 @@ throughout), the highest of three runs:
 Under network load the same scenario varies by up to about 900 bytes from run to run, because the
 interrupt work lands at different depths: `tar` on dev-1 gave 4,364, 5,128 and 5,240 on main at
 aacd2faf (the layer built in, nothing calling it), and `cron run` on dev-1 gave 2,828 to 3,624 here.
-So a pull request compares the highest of three runs, not one. `tar` is over #918's 5 KB line here
+So a pull request compares the highest of three runs, not one. (Superseded by §9.4: the
+highest of three is a sample of the interrupts, not of the code.) `tar` is over #918's 5 KB line here
 too (5,152 on dev-1), as it was on aacd2faf: it was already there, and the layer isn't on its path
 yet. Decision 24's 4 KB applies to §10's workload above, not to these scenarios (dev-3's idle
 baseline alone reaches 4,232). The mail scenarios need an account kept on the board (`--mail`), and
@@ -985,6 +986,47 @@ baseline alone reaches 4,232). The mail scenarios need an account kept on the bo
 the call against `f_stat()`'s 996; `fs_readdir()` about 1,185 against `f_readdir()`'s 852;
 `fs_open()` 1,260 to 1,468 against `f_open()`'s 1,116. The FILINFO the backend converts from
 is most of the difference for the first two.
+
+### 9.4 How a stack figure is taken, 2026-12-14
+
+A validation after phase 2 (tar 20 times per board under four conditions, the mail step 14
+times on dev-1, the peaks attributed with the stack-trace build) found that a peak is two
+things added:
+
+- **the command's floor:** its own deepest path, which comes back to the byte from run to run
+  with no traffic (`tar czf`: 4,452 on dev-1, 4,384 to 4,424 on dev-3);
+- **an interrupt that lands on that path by chance:** the cyw43 receive interrupt running lwIP
+  up to a TCP ACK sent back out through the PIO SPI (about 1,040 bytes in Release), or the alarm
+  pool (about 500). With full traffic over SSH, `tar` reaches 5,208 in the median and 5,368 at
+  most on dev-1, and crosses 5,120 in 14 of 20 runs; with no traffic it stays at 4,452 in most
+  runs.
+
+So one reading, or the highest of three, measures where the interrupts landed, not the code. A
+pull request's figure is taken this way from 2026-12-14:
+
+1. **Per pull request, the floor.** Main's image and the PR's, on the same board, alternating
+   (main, PR, main, PR), 5 runs each, over SSH with no other traffic. Compare the minima: a
+   higher minimum on the PR is a rise, attributed with the stack-trace build
+   ([development.md](../development.md#test-build-who-reached-the-stack-peak)) before anything is
+   decided. Decision 24's 4 KB and the steps of §10's workload are floors taken this way.
+2. **Once a phase, or when interrupt code changes, the worst case:** the floor plus the deepest
+   interrupt chain in 10 traced full-traffic runs (the trace's `any` chain less its `thread`
+   part, in Release frames). **The worst case is held to 6 KB (6,144 bytes),** the user's
+   decision of 2026-12-14. It replaces #918's 5 KB, which was compared with single readings and
+   sits below main's worst case. Main's worst cases: `tar czf` about 5,492 (4,452 + 1,040); the
+   mail step 5,640, its highest reading. That leaves 2 KB of the 8 KB stack unused.
+3. **Before measuring:** `/sys/man` holds the 77 pages (`man install`; empty after an
+   `sd format`, when `tar` archives nothing); the image's commit is on GitHub (`man install`,
+   `timectl zone install`); the card trusts both of Gmail's roots, GTS Root R1 and R4, since the
+   server serves either chain (`tls roots add imap.gmail.com:993 http://i.pki.goog/r1.crt`, and
+   `r4.crt`, each while the server serves that chain).
+4. **Report the floor and the worst case** with the number of runs, not one reading.
+
+The mail step can't be run without traffic: its TLS sessions are the traffic. Its minimum is
+taken the same way; on dev-1 at bacd7808 it was 4,888 in 7 of 8 runs (4,900 in the eighth), and
+its highest of 14 runs was 5,640. The deepest thread-only path traced is `mail read` → load →
+`fs_stat()`, 4,496 in the traced build; the peaks are `mail accounts` → `mail_store_each()` →
+the sealed or plain open, with an interrupt on top.
 
 ## 10. Testing
 
@@ -1003,11 +1045,11 @@ is most of the difference for the first two.
   peak of about 3.2 KB during an SSH login (3.5 to 3.7 KB in §9.3). When the FatFs backend
   arrives, the deepest paths through `fs_stat()` and `fs_readdir()` are measured before and after
   with `tools/stack-depth.py`, and on both boards `mem`'s stack peak under a fixed workload: an
-  SSH login, `ls` of a large directory, an SFTP listing, `tar x`, a mail sync. The peak must stay
-  under 4 KB (the mail step: decision §12, 27); if it doesn't, the backend keeps one static
+  SSH login, `ls` of a large directory, an SFTP listing, `tar x`, a mail sync. The peak (since
+  2026-12-14, the floor of §9.4) must stay under 4 KB (the mail step: decision §12, 27); if it doesn't, the backend keeps one static
   `FILINFO` (288 bytes) instead of one on the stack. The workload and the figures are in §9.3, so
   that phase 3 runs the same workload over lwext4, whose own depth is about 1,900 to 2,080 bytes
-  below a call (H3).
+  below a call (H3). How a figure is taken, and the 6 KB worst-case limit, are in §9.4.
 - **Each caller's pull request** in phase 2 runs the commands it touches on dev-1 (encrypted
   card) and dev-3 (plain card), with a look at `mem`.
 
@@ -1132,6 +1174,11 @@ Decided during phase 2 (2026-12-13):
     layer) on the sync is also measured on its own: a `mem stack reset` after the sync's login,
     then the sync, and that reading is held to decision 24's 4 KB. The exception stands until
     mail's planned rework revisits the mail step's depth.
+    **Restated 2026-12-14** (the user's, after §9.4's validation): "no rise" means the minimum
+    of 5 runs, alternating main and the pull request on the same board, doesn't rise. One
+    reading can't show it: the same image gave 4,888 to 5,640 on dev-1. The rerun rule above is
+    replaced by this one. The baseline is main's minimum in the same session, not a fixed
+    figure (4,888 on dev-1 at bacd7808).
 28. **The layer gives the backend's case fold for names: `fs_name_fold()`** (§4.1). One
     character's fold as the mounted backend compares names, through a backend op; over FatFs
     exactly what callers did, `c > 0xffff ? c : ff_wtoupper(c)`, so names compare as before on
