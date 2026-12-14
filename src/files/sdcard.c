@@ -605,9 +605,9 @@ static void detect(void) {
 static DSTATUS (*lib_init)(sd_card_t *);
 
 static DSTATUS init_layer(sd_card_t *c) {
-    // The library calls init on every card_initialize(), also when the card is already up:
-    // detect only on a real initialization (or if the kind was forgotten), so a locked card is
-    // logged once per insertion rather than at every try.
+    // init runs on every card_initialize() and every FatFs disk_initialize() (its remounts),
+    // also when the card is already up: detect only on a real initialization (or if the kind
+    // was forgotten), so a locked card is logged once per insertion rather than at every try.
     bool was_up = !(c->state.m_Status & STA_NOINIT);
     if (!was_up) {
         refused_logged = false;             // another card, perhaps: its refusal is logged again
