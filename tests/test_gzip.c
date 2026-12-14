@@ -339,7 +339,7 @@ static void run(const char *line) {
 static void setup(void) {
     fs_mem_reset();
     fs_mem_set_capacity(CARD_ROOM);
-    fs_init(fs_mem_own_lock(false));    // the helpers on the layer reach this card
+    fs_init(fs_mem_own_lock(true));     // FatFs's lock, as the firmware's backend has it
     heap_free_now = 300 * 1024;
     low_after_rename = 0;
     zlib_at_start = 0;

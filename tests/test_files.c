@@ -362,7 +362,7 @@ static void setup(void) {
     fs_mem_reset();
     fs_mem_entry_sizes(true);
     fs_mem_watch(watch_syncs);
-    fs_init(fs_mem_own_lock(false));    // the helpers on the layer reach this card
+    fs_init(fs_mem_own_lock(true));     // FatFs's lock, as the firmware's backend has it
     nsyncs = 0;
     tick = 1000;
     card_in = true;
