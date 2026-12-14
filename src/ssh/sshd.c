@@ -54,6 +54,9 @@ static ssh_server_t *server;
 // burst of piped commands can't hold up the USB console and the other sessions for seconds.
 #define SESSION_POLL_OUTPUT_BUDGET 2048
 static uint32_t session_poll_output[SOS_SSH_MAX_SESSIONS];
+// The budget, not the session's output buffer, gave a job less room in this pass, once more than
+// half of it was used: the room is back at the next pass (session_ready()).
+static bool session_budget_cut[SOS_SSH_MAX_SESSIONS];
 static char hostkey_fingerprint[64];
 
 static const char banner[] = "\r\nSOS - Small/Secure OS\r\n\r\n";
@@ -218,7 +221,20 @@ static int session_write_space(void *ctx) {
     int space = ssh_session_write_space(ss);
     if (left < 0)
         left = 0;
+    if (left < space && left < SESSION_POLL_OUTPUT_BUDGET / 2)
+        session_budget_cut[ss->index] = true;
     return space < left ? space : left;
+}
+
+// After the pass's output was sent: the shell stopped at this pass's budget (a job was offered
+// less room than the buffer had, or the shell's output reached the budget, so its input waits),
+// and the next pass gives it room again, so it should come at once, not after the loop's sleep
+// (wake-on-event.md §3.1). Only after more than half the budget went out in this pass, so it
+// can't run on without progress, and a job that prints a little on every step still sleeps; not
+// when the buffer itself is short, as the job then waits for the client (the backlog hold).
+static bool session_ready(ssh_session_t *ss, unsigned i) {
+    bool stopped = session_budget_cut[i] || session_poll_output[i] >= SESSION_POLL_OUTPUT_BUDGET;
+    return stopped && !ssh_session_output_backlog(ss) && ssh_session_write_space(ss) > 0;
 }
 
 // The shell steps its foreground job only once this clears (shell_io_t.out_backlog).
@@ -545,6 +561,7 @@ void sshd_poll(void) {
         }
         if (s) {
             session_poll_output[i] = 0;
+            session_budget_cut[i] = false;
             shell_poll(&s->sh);
             if (attach_request[i])
                 session_attach(i, ss);
@@ -557,6 +574,8 @@ void sshd_poll(void) {
         chat_deliver(&s->sh);               // messages from the others, as far as they fit
         ss->busy = shell_fg_busy(&s->sh);   // a client's EOF waits for the foreground command
         ssh_session_send_output(ss);        // everything the shell wrote, in as few packets as fit
+        if (session_ready(ss, i))
+            shell_hurry(&s->sh);
     }
     detach_poll(time_us_64(), key_trusted);
 }
