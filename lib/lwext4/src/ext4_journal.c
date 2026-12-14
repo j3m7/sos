@@ -94,6 +94,11 @@ struct replay_arg {
 
 	/**@brief  Current trans_id we are on.*/
 	uint32_t this_trans_id;
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the first block that
+	 * couldn't be replayed (ENOMEM, EIO), which ends the recovery with
+	 * that error instead of skipping the block. */
+	int error;
 };
 
 /* Make sure we wrap around the log correctly! */
@@ -906,6 +911,8 @@ static void jbd_replay_block_tags(struct jbd_fs *jbd_fs,
 
 	(*this_block)++;
 	wrap(&jbd_fs->sb, *this_block);
+	if (arg->error)
+		return;
 
 	/* We replay this block only if the current transaction id
 	 * is equal or greater than that in revoke entry.*/
@@ -919,14 +926,17 @@ static void jbd_replay_block_tags(struct jbd_fs *jbd_fs,
 		 tag_info->block);
 
 	r = jbd_block_get(jbd_fs, &journal_block, *this_block);
-	if (r != EOK)
+	if (r != EOK) {
+		arg->error = r;
 		return;
+	}
 
 	/* We need special treatment for ext4 superblock. */
 	if (tag_info->block) {
 		r = ext4_block_get_noread(fs->bdev, &ext4_block, tag_info->block);
 		if (r != EOK) {
 			jbd_block_set(jbd_fs, &journal_block);
+			arg->error = r;
 			return;
 		}
 
@@ -939,7 +949,9 @@ static void jbd_replay_block_tags(struct jbd_fs *jbd_fs,
 					to_be32(JBD_MAGIC_NUMBER);
 
 		ext4_bcache_set_dirty(ext4_block.buf);
-		ext4_block_set(fs->bdev, &ext4_block);
+		r = ext4_block_set(fs->bdev, &ext4_block);
+		if (r != EOK)
+			arg->error = r;
 	} else {
 		uint16_t mount_count, state;
 		mount_count = ext4_get16(&fs->sb, mount_count);
@@ -952,8 +964,11 @@ static void jbd_replay_block_tags(struct jbd_fs *jbd_fs,
 		/* Mark system as mounted */
 		ext4_set16(&fs->sb, state, state);
 		r = ext4_sb_write(fs->bdev, &fs->sb);
-		if (r != EOK)
+		if (r != EOK) {
+			jbd_block_set(jbd_fs, &journal_block);
+			arg->error = r;
 			return;
+		}
 
 		/*Update mount count*/
 		ext4_set16(&fs->sb, mount_count, mount_count);
@@ -968,8 +983,10 @@ static void jbd_replay_block_tags(struct jbd_fs *jbd_fs,
  *         its transaction id.
  * @param  info  journal replay info
  * @param  block  block address to be replayed.*/
-static void jbd_add_revoke_block_tags(struct recover_info *info,
-				      ext4_fsblk_t block)
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): ENOMEM, not an assert, when the
+ * entry can't be allocated. */
+static int jbd_add_revoke_block_tags(struct recover_info *info,
+				     ext4_fsblk_t block)
 {
 	struct revoke_entry *revoke_entry;
 
@@ -979,16 +996,17 @@ static void jbd_add_revoke_block_tags(struct recover_info *info,
 	revoke_entry = jbd_revoke_entry_lookup(info, block);
 	if (revoke_entry) {
 		revoke_entry->trans_id = info->this_trans_id;
-		return;
+		return EOK;
 	}
 
 	revoke_entry = jbd_alloc_revoke_entry();
-	ext4_assert(revoke_entry);
+	if (!revoke_entry)
+		return ENOMEM;
 	revoke_entry->block = block;
 	revoke_entry->trans_id = info->this_trans_id;
 	RB_INSERT(jbd_revoke, &info->revoke_root, revoke_entry);
 
-	return;
+	return EOK;
 }
 
 static void jbd_destroy_revoke_tree(struct recover_info *info)
@@ -1011,9 +1029,9 @@ static void jbd_destroy_revoke_tree(struct recover_info *info)
  * @param  jbd_fs jbd filesystem
  * @param  header revoke block header
  * @param  info  journal replay info*/
-static void jbd_build_revoke_tree(struct jbd_fs *jbd_fs,
-				  struct jbd_bhdr *header,
-				  struct recover_info *info)
+static int jbd_build_revoke_tree(struct jbd_fs *jbd_fs,
+				 struct jbd_bhdr *header,
+				 struct recover_info *info)
 {
 	char *blocks_entry;
 	struct jbd_revoke_header *revoke_hdr =
@@ -1032,17 +1050,21 @@ static void jbd_build_revoke_tree(struct jbd_fs *jbd_fs,
 	blocks_entry = (char *)(revoke_hdr + 1);
 
 	for (i = 0;i < nr_entries;i++) {
+		int r;
 		if (record_len == 8) {
 			uint64_t *blocks =
 				(uint64_t *)blocks_entry;
-			jbd_add_revoke_block_tags(info, to_be64(*blocks));
+			r = jbd_add_revoke_block_tags(info, to_be64(*blocks));
 		} else {
 			uint32_t *blocks =
 				(uint32_t *)blocks_entry;
-			jbd_add_revoke_block_tags(info, to_be32(*blocks));
+			r = jbd_add_revoke_block_tags(info, to_be32(*blocks));
 		}
+		if (r != EOK)
+			return r;
 		blocks_entry += record_len;
 	}
+	return EOK;
 }
 
 static void jbd_debug_descriptor_block(struct jbd_fs *jbd_fs,
@@ -1153,9 +1175,14 @@ static int jbd_iterate_log(struct jbd_fs *jbd_fs,
 				replay_arg.info = info;
 				replay_arg.this_block = &this_block;
 				replay_arg.this_trans_id = this_trans_id;
+				replay_arg.error = EOK;
 
 				jbd_replay_descriptor_block(jbd_fs,
 						header, &replay_arg);
+				if (replay_arg.error != EOK) {
+					r = replay_arg.error;
+					log_end = true;
+				}
 			} else
 				jbd_debug_descriptor_block(jbd_fs,
 						header, &this_block);
@@ -1196,8 +1223,10 @@ static int jbd_iterate_log(struct jbd_fs *jbd_fs,
 					    this_block, this_trans_id);
 			if (action == ACTION_REVOKE) {
 				info->this_trans_id = this_trans_id;
-				jbd_build_revoke_tree(jbd_fs,
+				r = jbd_build_revoke_tree(jbd_fs,
 						header, info);
+				if (r != EOK)
+					log_end = true;
 			}
 			break;
 		default:
@@ -1241,11 +1270,11 @@ int jbd_recover(struct jbd_fs *jbd_fs)
 	if (r != EOK)
 		return r;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the revoke tree is freed
+	 * on every path, a failed revoke pass's too. */
 	r = jbd_iterate_log(jbd_fs, &info, ACTION_REVOKE);
-	if (r != EOK)
-		return r;
-
-	r = jbd_iterate_log(jbd_fs, &info, ACTION_RECOVER);
+	if (r == EOK)
+		r = jbd_iterate_log(jbd_fs, &info, ACTION_RECOVER);
 	if (r == EOK) {
 		/* If we successfully replay the journal,
 		 * clear EXT4_FINCOM_RECOVER flag on the
@@ -1291,14 +1320,24 @@ int jbd_journal_start(struct jbd_fs *jbd_fs,
 	uint32_t features_incompatible =
 			ext4_get32(&jbd_fs->inode_ref.fs->sb,
 				   features_incompatible);
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the flush's buffer,
+	 * before anything is written. */
+	journal->flush_buf = ext4_malloc(jbd_get32(&jbd_fs->sb, blocksize));
+	if (!journal->flush_buf)
+		return ENOMEM;
+
 	features_incompatible |= EXT4_FINCOM_RECOVER;
 	ext4_set32(&jbd_fs->inode_ref.fs->sb,
 			features_incompatible,
 			features_incompatible);
 	r = ext4_sb_write(jbd_fs->bdev,
 			&jbd_fs->inode_ref.fs->sb);
-	if (r != EOK)
+	if (r != EOK) {
+		ext4_free(journal->flush_buf);
+		journal->flush_buf = NULL;
 		return r;
+	}
 
 	journal->first = jbd_get32(&jbd_fs->sb, first);
 	journal->start = journal->first;
@@ -1316,10 +1355,14 @@ int jbd_journal_start(struct jbd_fs *jbd_fs,
 	TAILQ_INIT(&journal->cp_queue);
 	RB_INIT(&journal->block_rec_root);
 	journal->jbd_fs = jbd_fs;
+	journal->error = EOK;
 	jbd_journal_write_sb(journal);
 	r = jbd_write_sb(jbd_fs);
-	if (r != EOK)
+	if (r != EOK) {
+		ext4_free(journal->flush_buf);
+		journal->flush_buf = NULL;
 		return r;
+	}
 
 	jbd_fs->bdev->journal = journal;
 	return EOK;
@@ -1331,14 +1374,19 @@ static void jbd_trans_end_write(struct ext4_bcache *bc __unused,
 			  void *arg);
 
 /*
- * This routine is only suitable to committed transactions. */
-static void jbd_journal_flush_trans(struct jbd_trans *trans)
+ * This routine is only suitable to committed transactions.
+ *
+ * Changed by SOS (lib/lwext4/SOS-CHANGES.md): returns ENOMEM when its block
+ * buffer can't be allocated, and the journal block's read error (ENOMEM from
+ * the cache, or EIO), where it asserted; the journal keeps the error. */
+static int jbd_journal_flush_trans(struct jbd_trans *trans)
 {
 	struct jbd_buf *jbd_buf, *tmp;
 	struct jbd_journal *journal = trans->journal;
 	struct ext4_fs *fs = journal->jbd_fs->inode_ref.fs;
-	void *tmp_data = ext4_malloc(journal->block_size);
-	ext4_assert(tmp_data);
+	void *tmp_data = journal->flush_buf;
+	if (!tmp_data)
+		return journal->error = ENOMEM;
 
 	TAILQ_FOREACH_SAFE(jbd_buf, &trans->buf_queue, buf_node,
 			tmp) {
@@ -1354,7 +1402,11 @@ static void jbd_journal_flush_trans(struct jbd_trans *trans)
 			r = jbd_block_get(journal->jbd_fs,
 						&jbd_block,
 						jbd_buf->jbd_lba);
-			ext4_assert(r == EOK);
+			if (r != EOK) {
+				if (buf)
+					ext4_block_set(fs->bdev, &block);
+				return journal->error = r;
+			}
 			memcpy(tmp_data, jbd_block.data,
 					journal->block_size);
 			ext4_block_set(fs->bdev, &jbd_block);
@@ -1368,7 +1420,7 @@ static void jbd_journal_flush_trans(struct jbd_trans *trans)
 			ext4_block_set(fs->bdev, &block);
 	}
 
-	ext4_free(tmp_data);
+	return EOK;
 }
 
 static void
@@ -1384,12 +1436,16 @@ jbd_journal_skip_pure_revoke(struct jbd_journal *journal,
 	jbd_journal_write_sb(journal);
 }
 
-void
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): returns a flush's error, and
+ * stops there. */
+int
 jbd_journal_purge_cp_trans(struct jbd_journal *journal,
 			   bool flush,
 			   bool once)
 {
 	struct jbd_trans *trans;
+	if (journal->error)
+		return journal->error;
 	while ((trans = TAILQ_FIRST(&journal->cp_queue))) {
 		if (!trans->data_cnt) {
 			TAILQ_REMOVE(&journal->cp_queue,
@@ -1422,26 +1478,93 @@ jbd_journal_purge_cp_trans(struct jbd_journal *journal,
 					trans->trans_id;
 				jbd_journal_write_sb(journal);
 				break;
-			} else
-				jbd_journal_flush_trans(trans);
+			} else {
+				int r = jbd_journal_flush_trans(trans);
+				if (r != EOK)
+					return r;
+			}
 		}
 		if (once)
 			break;
 	}
+	return EOK;
+}
+
+static inline void
+jbd_trans_remove_block_rec(struct jbd_journal *journal,
+			   struct jbd_block_rec *block_rec,
+			   struct jbd_trans *trans);
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction's memory, freed
+ * without I/O or a look at the cache (ext4_umount_drop()). */
+void jbd_trans_drop(struct jbd_journal *journal, struct jbd_trans *trans)
+{
+	struct jbd_buf *jbd_buf, *tmp;
+	struct jbd_revoke_rec *rec, *tmp2;
+	struct jbd_block_rec *block_rec, *tmp3;
+	TAILQ_FOREACH_SAFE(jbd_buf, &trans->buf_queue, buf_node, tmp) {
+		TAILQ_REMOVE(&jbd_buf->block_rec->dirty_buf_queue, jbd_buf,
+			     dirty_buf_node);
+		TAILQ_REMOVE(&trans->buf_queue, jbd_buf, buf_node);
+		ext4_free(jbd_buf);
+	}
+	RB_FOREACH_SAFE(rec, jbd_revoke_tree, &trans->revoke_root, tmp2) {
+		RB_REMOVE(jbd_revoke_tree, &trans->revoke_root, rec);
+		ext4_free(rec);
+	}
+	LIST_FOREACH_SAFE(block_rec, &trans->tbrec_list, tbrec_node, tmp3)
+		jbd_trans_remove_block_rec(journal, block_rec, trans);
+	ext4_free(trans);
+}
+
+void jbd_journal_drop(struct jbd_journal *journal)
+{
+	struct jbd_trans *trans;
+	struct jbd_block_rec *block_rec;
+	while ((trans = TAILQ_FIRST(&journal->cp_queue))) {
+		TAILQ_REMOVE(&journal->cp_queue, trans, trans_node);
+		jbd_trans_drop(journal, trans);
+	}
+	/* Records a transaction gave up (an owner of NULL). */
+	while ((block_rec = RB_MIN(jbd_block, &journal->block_rec_root))) {
+		RB_REMOVE(jbd_block, &journal->block_rec_root, block_rec);
+		if (block_rec->trans)
+			LIST_REMOVE(block_rec, tbrec_node);
+		ext4_free(block_rec);
+	}
+	ext4_free(journal->flush_buf);
+	journal->flush_buf = NULL;
+}
+
+static int jbd_journal_stop_log(struct jbd_journal *journal);
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the flush's buffer is freed
+ * whatever the stop's result; a journal whose stop failed is not used
+ * again (its needs-recovery flag is left set). */
+int jbd_journal_stop(struct jbd_journal *journal)
+{
+	int r = jbd_journal_stop_log(journal);
+	ext4_free(journal->flush_buf);
+	journal->flush_buf = NULL;
+	return r;
 }
 
 /**@brief  Stop accessing the journal.
  * @param  journal current journal session
  * @return standard error code*/
-int jbd_journal_stop(struct jbd_journal *journal)
+static int jbd_journal_stop_log(struct jbd_journal *journal)
 {
 	int r;
 	struct jbd_fs *jbd_fs = journal->jbd_fs;
 	uint32_t features_incompatible;
 
 	/* Make sure that journalled content have reached
-	 * the disk.*/
-	jbd_journal_purge_cp_trans(journal, true, false);
+	 * the disk.
+	 * Changed by SOS (lib/lwext4/SOS-CHANGES.md): if it hasn't, the
+	 * needs-recovery flag stays set, so the next mount replays the log. */
+	r = jbd_journal_purge_cp_trans(journal, true, false);
+	if (r != EOK)
+		return r;
 
 	/* There should be no block record in this journal
 	 * session. */
@@ -1490,10 +1613,15 @@ static uint32_t jbd_journal_alloc_block(struct jbd_journal *journal,
 	wrap(&journal->jbd_fs->sb, journal->last);
 	
 	/* If there is no space left, flush just one journalled
-	 * transaction.*/
+	 * transaction.
+	 * Changed by SOS (lib/lwext4/SOS-CHANGES.md): if that fails the journal
+	 * keeps the error, which the callers check, where it asserted. */
 	if (journal->last == journal->start) {
-		jbd_journal_purge_cp_trans(journal, true, true);
-		ext4_assert(journal->last != journal->start);
+		int r = jbd_journal_purge_cp_trans(journal, true, true);
+		if (r == EOK && journal->last == journal->start)
+			r = EIO;
+		if (r != EOK && !journal->error)
+			journal->error = r;
 	}
 
 	return start_block;
@@ -1584,14 +1712,28 @@ jbd_trans_finish_callback(struct jbd_journal *journal,
 		if (jbd_buf) {
 			if (!revoke) {
 				int r;
+				/* Changed by SOS (lib/lwext4/SOS-CHANGES.md):
+				 * a block that can't be had (ENOMEM from the
+				 * cache, or EIO) leaves the rollback undone and
+				 * the error in the journal, where it asserted;
+				 * nothing commits or flushes after it. */
 				r = ext4_block_get_noread(fs->bdev,
 							&block,
 							block_rec->lba);
-				ext4_assert(r == EOK);
+				if (r != EOK) {
+					if (!journal->error)
+						journal->error = r;
+					return;
+				}
 				r = jbd_block_get(journal->jbd_fs,
 							&jbd_block,
 							jbd_buf->jbd_lba);
-				ext4_assert(r == EOK);
+				if (r != EOK) {
+					ext4_block_set(fs->bdev, &block);
+					if (!journal->error)
+						journal->error = r;
+					return;
+				}
 				memcpy(block.data, jbd_block.data,
 						journal->block_size);
 
@@ -1803,6 +1945,8 @@ static int jbd_trans_write_commit_block(struct jbd_trans *trans)
 	struct jbd_journal *journal = trans->journal;
 
 	commit_iblock = jbd_journal_alloc_block(journal, trans);
+	if (journal->error)
+		return journal->error;
 
 	rc = jbd_block_get_noread(journal->jbd_fs, &block, commit_iblock);
 	if (rc != EOK)
@@ -1925,6 +2069,10 @@ static int jbd_journal_prepare(struct jbd_journal *journal,
 again:
 		if (!desc_iblock) {
 			desc_iblock = jbd_journal_alloc_block(journal, trans);
+			if (journal->error) {
+				rc = journal->error;
+				break;
+			}
 			rc = jbd_block_get_noread(journal->jbd_fs, &desc_block, desc_iblock);
 			if (rc != EOK)
 				break;
@@ -1978,7 +2126,10 @@ again:
 		}
 
 		data_iblock = jbd_journal_alloc_block(journal, trans);
-		rc = jbd_block_get_noread(journal->jbd_fs, &data_block, data_iblock);
+		rc = journal->error;
+		if (rc == EOK)
+			rc = jbd_block_get_noread(journal->jbd_fs, &data_block,
+						  data_iblock);
 		if (rc != EOK) {
 			desc_iblock = 0;
 			ext4_bcache_clear_dirty(desc_block.buf);
@@ -2045,6 +2196,10 @@ jbd_journal_prepare_revoke(struct jbd_journal *journal,
 again:
 		if (!desc_iblock) {
 			desc_iblock = jbd_journal_alloc_block(journal, trans);
+			if (journal->error) {
+				rc = journal->error;
+				break;
+			}
 			rc = jbd_block_get_noread(journal->jbd_fs, &desc_block,
 						  desc_iblock);
 			if (rc != EOK)
@@ -2136,8 +2291,17 @@ static void jbd_trans_end_write(struct ext4_bcache *bc __unused,
 	struct jbd_journal *journal = trans->journal;
 	bool first_in_queue =
 		trans == TAILQ_FIRST(&journal->cp_queue);
-	if (res != EOK)
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a block that didn't reach
+	 * its home puts the journal in error, so that the log's start doesn't
+	 * move past its transaction (below, and the purge refuses): the log
+	 * keeps the copy, the journal's stop keeps the needs-recovery flag, and
+	 * the next mount puts the block home. Upstream counted it as written and
+	 * let the log forget it. */
+	if (res != EOK) {
 		trans->error = res;
+		if (!journal->error)
+			journal->error = res;
+	}
 
 	TAILQ_REMOVE(&trans->buf_queue, jbd_buf, buf_node);
 	TAILQ_REMOVE(&block_rec->dirty_buf_queue,
@@ -2158,7 +2322,7 @@ static void jbd_trans_end_write(struct ext4_bcache *bc __unused,
 	ext4_free(jbd_buf);
 
 	trans->written_cnt++;
-	if (trans->written_cnt == trans->data_cnt) {
+	if (trans->written_cnt == trans->data_cnt && !journal->error) {
 		/* If it is the first transaction on checkpoint queue,
 		 * we will shift the start of the journal to the next
 		 * transaction, and remove subsequent written
@@ -2189,6 +2353,13 @@ static int __jbd_journal_commit_trans(struct jbd_journal *journal,
 	int rc = EOK;
 	uint32_t last = journal->last;
 	struct jbd_revoke_rec *rec, *tmp;
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): nothing commits after the
+	 * journal's state is in doubt. */
+	if (journal->error) {
+		rc = journal->error;
+		goto Finish;
+	}
 
 	trans->trans_id = journal->alloc_trans_id;
 	rc = jbd_journal_prepare(journal, trans);

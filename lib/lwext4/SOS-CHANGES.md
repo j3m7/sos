@@ -182,3 +182,55 @@ looking, so a damaged extent that maps a free block, a group's structures, or an
 block counted it free twice and dropped it from the cache. Each block must be in use and pass
 `ext4_balloc_is_data()`; otherwise `EIO`, before anything changes in that group.
 `ext4_ialloc_free_inode()` likewise refuses an inode its bitmap shows free.
+
+### `src/ext4_journal.c`, `include/ext4_journal.h`: the journal's errors are returned
+
+docs/design/ext4.md §5.2, 2, and decisions 32 to 34; `tests/test_ext4_journal_nomem.c` checks
+it. Offer upstream.
+
+- Allocation failures. Building the revoke tree, replaying a block and rolling a transaction's
+  blocks back asserted when memory ran out, and an assert resets SOS's board. Each now returns
+  `ENOMEM`. Recovery ends at the first error and runs the replay only after the revoke pass
+  succeeded; the revoke tree is freed either way.
+- Recovery that leaves a block unreplayed. A block the replay couldn't read or write was
+  skipped, and `ext4_recover()` returned `EOK` and cleared the needs-recovery flag, so the
+  volume was left with half a transaction (the test found a block claimed twice). The first
+  such error now ends the replay, is returned, and leaves the flag set for the next mount.
+- Checkpoint writes that fail. A transaction's blocks are written to their places after it
+  commits; a failed write was counted as written, the log's tail moved past the transaction,
+  and its change was lost with no error. Now a failed write sets the journal's error: the tail
+  doesn't move, no further transaction commits, and `ext4_journal_stop()` returns the error
+  with the needs-recovery flag still set, so the next mount replays the log (decision 34).
+- The flush's buffer. Writing a transaction's blocks from the log at the journal's stop needed
+  a block-sized allocation then. It is now allocated by `ext4_journal_start()`, which fails
+  with `ENOMEM` before writing anything, and freed at the stop (decision 33: as Linux does, the
+  memory a commit needs is taken before it starts). With SOS's write-back off every block is
+  written as its transaction commits, so the stop never has a block to flush; the path is kept
+  correct, not tested.
+
+### `src/ext4.c`, `include/ext4.h`: a transaction that doesn't start ends the call
+
+docs/design/ext4.md decision 33. The first half is a fix to offer upstream; the hook is SOS's.
+
+Every writing call in `ext4.c` started its transaction and dropped the result. When the start
+failed (no memory) the call went on without a transaction, and its changes reached the volume
+outside the journal, where a cut can leave them half done. Each call now returns the error
+before it changes anything. A truncation that commits in steps returns the error if the
+caller's transaction can't be started again after them.
+
+`ext4_trans_start_hook`, if set, is asked before each transaction starts; a result other than
+`EOK` refuses it and the writing call returns that result. SOS's backend uses it to refuse a
+transaction when the memory left is below the reserve a commit needs, so that a commit doesn't
+fail for memory halfway.
+
+### `src/ext4.c`, `src/ext4_journal.c`, `src/ext4_bcache.c`: unmount without writing
+
+docs/design/ext4.md decisions 32 and 34. SOS's addition.
+
+After an error inside a transaction the card is read-only until the next mount, and that
+unmount must write nothing: not the cache's dirty blocks, not the journal's stop, not the
+superblock. `ext4_umount_drop()` frees the open transaction, the journal's transactions and
+block records (`jbd_trans_drop()`, `jbd_journal_drop()`) and every cached block
+(`ext4_bcache_drop_all()`), with no I/O, and lets go of the mount and its block device. The
+journal's needs-recovery flag stays as the card has it, so the next mount's recovery finishes
+whatever the log holds.

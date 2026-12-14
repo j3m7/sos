@@ -224,6 +224,11 @@ int ext4_bcache_init_dynamic(struct ext4_bcache *bc, uint32_t cnt,
  * @param   bc block cache descriptor.*/
 void ext4_bcache_cleanup(struct ext4_bcache *bc);
 
+/**@brief   Drop every buffer without writing any (Changed by SOS,
+ * lib/lwext4/SOS-CHANGES.md).
+ * @param   bc block cache descriptor*/
+void ext4_bcache_drop_all(struct ext4_bcache *bc);
+
 /**@brief   Dynamic de-initialization of block cache.
  * @param   bc block cache descriptor
  * @return  standard error code*/

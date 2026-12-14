@@ -110,6 +110,19 @@ struct jbd_journal {
 	RB_HEAD(jbd_block, jbd_block_rec) block_rec_root;
 
 	struct jbd_fs *jbd_fs;
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the first error that
+	 * left the journal's state in doubt (a flush, a rollback or a log
+	 * block that couldn't be had, for want of memory or a read). Nothing
+	 * commits or flushes through the journal after it; the caller drops
+	 * the cache and mounts again, recovering from the log. */
+	int error;
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the flush's block
+	 * buffer, allocated when the journal starts and freed when it stops,
+	 * so that a flush never allocates (as jbd2 makes its copies with
+	 * __GFP_NOFAIL). */
+	void *flush_buf;
 };
 
 int jbd_get_fs(struct ext4_fs *fs,
@@ -122,6 +135,11 @@ int jbd_recover(struct jbd_fs *jbd_fs);
 int jbd_journal_start(struct jbd_fs *jbd_fs,
 		      struct jbd_journal *journal);
 int jbd_journal_stop(struct jbd_journal *journal);
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): frees the journal's transactions,
+ * records and buffer without any I/O, for ext4_umount_drop(); the cache's
+ * write callbacks must already be detached. */
+void jbd_journal_drop(struct jbd_journal *journal);
+void jbd_trans_drop(struct jbd_journal *journal, struct jbd_trans *trans);
 struct jbd_trans *
 jbd_journal_new_trans(struct jbd_journal *journal);
 int jbd_trans_set_block_dirty(struct jbd_trans *trans,
@@ -135,7 +153,7 @@ void jbd_journal_free_trans(struct jbd_journal *journal,
 			    bool abort);
 int jbd_journal_commit_trans(struct jbd_journal *journal,
 			     struct jbd_trans *trans);
-void
+int
 jbd_journal_purge_cp_trans(struct jbd_journal *journal,
 			   bool flush,
 			   bool once);

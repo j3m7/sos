@@ -107,6 +107,13 @@ typedef struct ext4_dir {
 	uint64_t next_off;
 } ext4_dir;
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): called at the start of every
+ * journalled transaction, before anything is changed; a result other than EOK
+ * (ENOMEM) refuses the transaction, and the call that started it returns it.
+ * SOS's allocator budget refuses here while it can't leave room for a whole
+ * transaction (docs/design/ext4.md §12, 33). NULL: none. */
+extern int (*ext4_trans_start_hook)(void);
+
 /********************************MOUNT OPERATIONS****************************/
 
 /**@brief   Register block device.
@@ -150,6 +157,15 @@ int ext4_mount(const char *dev_name,
  *
  * @return  Standard error code */
 int ext4_umount(const char *mount_point);
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): lets a mount go with no I/O
+ * but the device's close: no journal stop, no cache flush, no superblock.
+ * The journal's state and the cache are freed, dirty blocks lost; a journal
+ * that was running keeps its needs-recovery flag on the card, so the next
+ * mount replays the log. For a mount whose state is in doubt (a journal
+ * error, an allocation failure inside a transaction: docs/design/ext4.md
+ * §12, 32 and 34), also after a failed ext4_journal_stop(). */
+int ext4_umount_drop(const char *mount_point);
 
 /**@brief   Starts journaling. Journaling start/stop functions are transparent
  *          and might be used on filesystems without journaling support.

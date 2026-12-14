@@ -91,6 +91,15 @@ void ext4_bcache_cleanup(struct ext4_bcache *bc)
 	}
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): drop every buffer without
+ * writing any (ext4_umount_drop()). */
+void ext4_bcache_drop_all(struct ext4_bcache *bc)
+{
+	struct ext4_buf *buf, *tmp;
+	RB_FOREACH_SAFE(buf, ext4_buf_lba, &bc->lba_root, tmp)
+		ext4_bcache_drop_buf(bc, buf);
+}
+
 int ext4_bcache_fini_dynamic(struct ext4_bcache *bc)
 {
 	memset(bc, 0, sizeof(struct ext4_bcache));
