@@ -957,7 +957,7 @@ two runs, on the image before any caller used the layer (19b02205). Without the 
 `--sync`: add, check, remove) dev-3 gives 4,800 and 5,464. So the peak isn't the sync's, and
 it isn't the TLS logins': measured per command, `mail check` reaches 3,860. It falls in
 mail-test's SSH steps, most likely `mail accounts` over SSH (decision §12, 27). Decision §12, 27
-holds this step to that baseline instead of 4 KB.
+held this step to that baseline instead of 4 KB (retired 2026-12-14, §9.4).
 
 **`tools/board/stack-measure.py`** (#918's scenarios, with SFTP uploads and pings running
 throughout), the highest of three runs:
@@ -994,11 +994,11 @@ times on dev-1, the peaks attributed with the stack-trace build) found that a pe
 things added:
 
 - **the command's floor:** its own deepest path, which comes back to the byte from run to run
-  with no traffic (`tar czf`: 4,452 on dev-1, 4,384 to 4,424 on dev-3);
+  with no traffic (`tar czf`: 4,452 on dev-1, 4,384 on dev-3);
 - **an interrupt that lands on that path by chance:** the cyw43 receive interrupt running lwIP
   up to a TCP ACK sent back out through the PIO SPI (about 1,040 bytes in Release), or the alarm
   pool (about 500). With full traffic over SSH, `tar` reaches 5,208 in the median and 5,368 at
-  most on dev-1, and crosses 5,120 in 14 of 20 runs; with no traffic it stays at 4,452 in most
+  most on dev-1, and reaches 5,120 or more in 14 of 20 runs; with no traffic it stays at 4,452 in most
   runs.
 
 So one reading, or the highest of three, measures where the interrupts landed, not the code.
@@ -1008,8 +1008,12 @@ From 2026-12-14 (the user's decisions):
    over SSH with no other traffic) plus the deepest interrupt chain in 10 traced full-traffic
    runs (the trace's `any` chain less its `thread` part, in Release frames). **It is held to
    6 KB (6,144 bytes).** That replaces #918's 5 KB, which was compared with single readings and
-   sits below main's worst case. Main's worst cases: `tar czf` about 5,492 (4,452 + 1,040); the
-   mail step 5,640, its highest reading. That leaves 2 KB of the 8 KB stack unused.
+   sits below main's worst case. Main's worst cases, floor + 1,040: `tar czf` about 5,492
+   (4,452 + 1,040); the mail step about 5,928 (4,888 + 1,040; its highest of 14 readings was
+   5,640). The mail step is the closest, about 216 bytes under the limit. The limit keeps at
+   least 2 KB of the 8 KB stack free. It also replaces decision 24's per-step 4 KB for §10's
+   workload, and the mail sync's own 4 KB (decision 27).
+   It is also checked when interrupt code (Wi-Fi, lwIP, the alarm pool) changes.
 2. **During a phase, static depth:** `tools/stack-depth.py` on the backend's entry points (for
    phase 3, lwext4's deepest: a journal commit, an extent-tree split) catches the large cases
    without the boards.
@@ -1024,7 +1028,7 @@ From 2026-12-14 (the user's decisions):
    `r4.crt`, each while the server serves that chain).
 
 The mail step can't be run without traffic: its TLS sessions are the traffic. Its minimum is
-taken the same way; on dev-1 at bacd7808 it was 4,888 in 7 of 8 runs (4,900 in the eighth), and
+taken the same way; on dev-1 at e00554b2 it was 4,888 in 7 of 8 runs (4,900 in the eighth), and
 its highest of 14 runs was 5,640. The deepest thread-only path traced is `mail read` → load →
 `fs_stat()`, 4,496 in the traced build; the peaks are `mail accounts` → `mail_store_each()` →
 the sealed or plain open, with an interrupt on top.
@@ -1046,12 +1050,12 @@ the sealed or plain open, with an interrupt on top.
   peak of about 3.2 KB during an SSH login (3.5 to 3.7 KB in §9.3). When the FatFs backend
   arrives, the deepest paths through `fs_stat()` and `fs_readdir()` are measured before and after
   with `tools/stack-depth.py`, and on both boards `mem`'s stack peak under a fixed workload: an
-  SSH login, `ls` of a large directory, an SFTP listing, `tar x`, a mail sync. The peak must stay
-  under 4 KB (the mail step: decision §12, 27); if it doesn't, the backend keeps one static
+  SSH login, `ls` of a large directory, an SFTP listing, `tar x`, a mail sync. In phase 2 the
+  peak had to stay under 4 KB (the mail step: decision §12, 27); if it didn't, the backend keeps one static
   `FILINFO` (288 bytes) instead of one on the stack. The workload and the figures are in §9.3, so
   that phase 3 runs the same workload over lwext4, whose own depth is about 1,900 to 2,080 bytes
-  below a call (H3). Since 2026-12-14 this is
-  checked once a phase, against §9.4's 6 KB worst case, not per pull request.
+  below a call (H3). Since 2026-12-14 the workload is checked once a phase, at its end,
+  against §9.4's 6 KB worst case, which replaces the 4 KB; not per pull request.
 - **Each caller's pull request** in phase 2 runs the commands it touches on dev-1 (encrypted
   card) and dev-3 (plain card), with a look at `mem`.
 
@@ -1142,7 +1146,8 @@ user:
 23. **Over FatFs a file's identity is its first data cluster** (§4.1), as Lua and the script
     reader compare it today; over ext4, the inode and generation, with the time compared too.
 24. **The FatFs backend's conversion stack is measured, not avoided** (§4.5, §10): under 4 KB
-    of peak, or a static `FILINFO`.
+    of peak, or a static `FILINFO`. (Since 2026-12-14 the 4 KB is replaced by §9.4's 6 KB
+    worst case, checked once a phase.)
 
 Decided during phase 2 (2026-12-12):
 
@@ -1156,7 +1161,7 @@ Decided during phase 2 (2026-12-12):
 
 Decided during phase 2 (2026-12-13):
 
-27. **The mail step is held to its baseline, 4,776 bytes on both boards: no rise** (§9.3, §10,
+27. **(Retired 2026-12-14, §9.4.) The mail step is held to its baseline, 4,776 bytes on both boards: no rise** (§9.3, §10,
     §13). The other steps of §10's workload keep decision 24's 4 KB. A single reading above the
     baseline is rerun: single runs have landed 64 to 196 bytes high on pull requests that don't
     touch mail, and the reruns came back at 4,776. The step passes when the reruns are at the
@@ -1179,7 +1184,8 @@ Decided during phase 2 (2026-12-13):
     **Retired 2026-12-14** (the user's, after §9.4's validation): one reading of the mail step
     ranged 4,888 to 5,640 on dev-1 with the same image, so "no rise" on one reading measured
     interrupt timing. The mail step joins §9.4's once-a-phase worst-case check (6 KB) and has
-    no baseline of its own; the rerun rule goes with it.
+    no baseline of its own; the rerun rule and the sync's own 4 KB go with it. `mem stack sync`
+    and `mail-test.py --sync-stack` stay, as tools for reading the sync's own depth.
 28. **The layer gives the backend's case fold for names: `fs_name_fold()`** (§4.1). One
     character's fold as the mounted backend compares names, through a backend op; over FatFs
     exactly what callers did, `c > 0xffff ? c : ff_wtoupper(c)`, so names compare as before on

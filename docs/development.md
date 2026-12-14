@@ -696,8 +696,9 @@ KB needed, 142 KB free)`, as under a big `tar x` with 3 SSH sessions) is neither
 the script prints `REFUSED  mail sync: <reason>`, skips the steps that need it, runs the rest, and
 exits 3 when nothing failed (0 all passed, 1 a step failed, 2 it couldn't run) (#712).
 `--sync-stack` with `--sync`, on a `SOS_TEST_COMMANDS` image, gives the run's `mail sync` a
-`mem stack sync` first and reports that sync's own stack peak, from the end of its login, against
-decision 27's 4 KB (docs/design/ext4.md §12).
+`mem stack sync` first and reports that sync's own stack peak, from the end of its login. The 4 KB it
+compares with was decision 27's, retired 2026-12-14 ([ext4.md §9.4](design/ext4.md#94-how-a-stack-figure-is-taken-2026-12-14)): read
+the figure, don't hold it to that line.
 With `--sync` the account's mail stays in `/var/mail/t1` (`rm` isn't recursive), and the next run
 goes on from it.
 ## Directory tables soak
@@ -753,7 +754,7 @@ adds a `held:` line.
 | `mem largest` | The largest free block as `mem` reads it from malloc's lists (`heap_largest_free()`, #687) and how long that took, beside the largest block a search with real `malloc` calls finds. The first must never be more than the second. |
 | `mem release first [<seconds>]` | Frees the block held first, now or that many seconds later: memory comes back while a command waits for an answer (the console can't take `mem release` then). |
 | `mem stack reset` | Not about the heap: paints core 0's unused stack again, as at boot, so `mem`'s `stack:` peak counts from now (#918: one peak per scenario, without a reboot). Prints the peak before. In a `-DSOS_STACK_TRACE=ON` image it clears the trace too. |
-| `mem stack sync` | Not about the heap: the next `mail sync` paints the stack again once its login is done, and prints `mail sync: stack: peak <n> of <size> bytes from its login's end` when its work ends: the sync's own peak, without the TLS login's (docs/design/ext4.md §12, decision 27; `tools/board/mail-test.py --sync-stack`). One sync only; one stopped with Ctrl-C or whose connection drops prints nothing. |
+| `mem stack sync` | Not about the heap: the next `mail sync` paints the stack again once its login is done, and prints `mail sync: stack: peak <n> of <size> bytes from its login's end` when its work ends: the sync's own peak, without the TLS login's (docs/design/ext4.md §12, decision 27, retired; `tools/board/mail-test.py --sync-stack`). One sync only; one stopped with Ctrl-C or whose connection drops prints nothing. |
 | `mem stack trace` | `-DSOS_STACK_TRACE=ON` images only: the chain of calls at the deepest point since the last reset, as addresses for `tools/stack-attrib.py` ([who reached the stack peak](#test-build-who-reached-the-stack-peak)). |
 | `mem limit [<name> <value> \| <name> default \| reset]` | Not a hold: the memory limits phase 2 of docs/design/psram.md raises by experiment (`core/memlimit.h`). Without arguments, lists them; `<value>` is a number with an optional `K` or `M`. In RAM only: never saved, back to the defaults at the next boot. |
 
@@ -949,7 +950,7 @@ changes the check's cutoffs and the factor.
 `mem`'s `stack:` peak is a command's own deepest path (its floor) plus whatever interrupt
 happened to land on it: the Wi-Fi receive path can add about 1,040 bytes, the alarm pool about
 500. One reading measures where the interrupts landed, so don't compare single readings. The
-method and the figures behind it are in [ext4.md §9.4](design/ext4.md).
+method and the figures behind it are in [ext4.md §9.4](design/ext4.md#94-how-a-stack-figure-is-taken-2026-12-14).
 
 Before you measure, check the board:
 
@@ -962,12 +963,18 @@ Before you measure, check the board:
 Measure the worst case once a phase, at its end, or when interrupt code (Wi-Fi, lwIP, the
 alarm pool) changes. It is held to 6 KB (6,144 bytes):
 
+The scenarios are `tools/board/stack-measure.py`'s and the mail step
+(`tools/board/mail-test.py --sync`).
+
 1. Build Release with `-DSOS_TEST_COMMANDS=ON` and flash it.
-2. Take the floor: run the scenario 5 times over SSH with no other traffic, with `mem stack
-   reset` before each run and `mem` after it, and keep the minimum.
-3. Add the deepest interrupt chain from 10 full-traffic runs of the
-   [stack-trace build](#test-build-who-reached-the-stack-peak): the `any` chain less its
-   `thread` part, in Release frames.
+2. Take each scenario's floor: run it 5 times over SSH with no other traffic, with `mem stack
+   reset` before each run and `mem` after it, and keep the minimum. The mail step has no
+   form without traffic (its TLS sessions are the traffic): take the minimum of its normal
+   runs.
+3. Flash the [stack-trace build](#test-build-who-reached-the-stack-peak) and run the scenarios
+   10 times with full traffic (SFTP uploads and pings over SSH, as `stack-measure.py` runs
+   them). Add the deepest interrupt chain to the floor: the `any` chain less its `thread`
+   part, in Release frames.
 4. Report the floor, the sum and the number of runs.
 
 Pull requests aren't measured on the board unless one puts a large buffer on core 0's stack or
@@ -1036,7 +1043,7 @@ To find what caused a peak:
   long chain of small frames grows more than a short one of big frames. On a near tie, this build
   can find another chain deepest than Release would. The tool's Release column corrects the
   chain it was given, but it can't find a chain this build didn't pick. The figures held to a
-  limit ([ext4.md §9.4](design/ext4.md)) come from an image without the option, taken as in
+  limit ([ext4.md §9.4](design/ext4.md#94-how-a-stack-figure-is-taken-2026-12-14)) come from an image without the option, taken as in
   [measuring core 0's stack](#measuring-core-0s-stack).
 - **wolfSSL's Thumb-2 assembly files have no hooks.** The assembly in `thumb2-aes-asm_c.c`
   and `thumb2-curve25519_c.c` calls their helpers expecting registers a hooked call doesn't
