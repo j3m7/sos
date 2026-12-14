@@ -812,9 +812,9 @@ in.
   a minute instead of every pass in cron and the log files changed nothing measurable. These
   ran on the image before the fixes from PR #1251's review; none of those fixes was timed on the
   board. Cron's minute, after the merge (main 8aa982de, with the user's permission for a
-  temporary entry): an entry `every 1m` ran four times, each start 60.000 s after the one before, the first about
-  10 ms past the minute by the host's clock; the entry was then deleted. Not checked on the
-  board: NTS's and health's times, the console's idle lock, sensors, power.
+  temporary entry): an entry `every 1m` ran four times, each start 60.000 s after the one
+  before, the first about 10 ms past the minute by the host's clock; the entry was then deleted.
+  Not checked on the board: NTS's and health's times, the console's idle lock, sensors, power.
 
 Each phase is a PR, reviewed by a different agent, with a board pass on dev-1.
 
