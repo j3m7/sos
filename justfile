@@ -81,6 +81,7 @@ lint:
     tools/lint-tests.sh
     tools/lint-messages.py
     tools/lint-console-only.py
+    tools/lint-fs-headers.py
 
 # clang-tidy on SOS's C sources (checks in .clang-tidy); extra arguments: only those files
 tidy *files:

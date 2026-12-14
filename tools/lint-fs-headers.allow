@@ -1,0 +1,23 @@
+# Files outside src/fs that still include FatFs's or lwext4's headers, while ext4 phase 2 moves
+# them onto the file layer or behind its FatFs backend (#1196-#1198): one per line,
+#   <file> | <the headers it includes, by name> | <why, and what takes it off>
+# tools/lint-fs-headers.py refuses any other such include, and an entry that is no longer true.
+# Entries only go: a pull request that moves a file takes its entry off. #1198 ends with none.
+
+# FatFs's own code, which goes behind the backend (#1198, item 1).
+src/files/sdcard.c | ff.h diskio.h | mount, format and the disk glue: FatFs's, behind the backend (#1198)
+src/files/cardfs.h | ff.h | the exFAT-only rule over f_mount() and f_mkfs(): FatFs's, behind the backend (#1198)
+src/files/freecount.h | ff.h | f_getfree() with the watchdog fed: FatFs's, behind the backend (#1198)
+src/files/fresult.h | ff.h | SOS's results in FRESULT; goes with fs_to_fresult()'s last user (#1198)
+src/files/ffx.h | ff.h | ff.c's internals for the directory tables and the removal trace (#1198)
+src/files/dirtable_ff.h | ff.h ffx.h | the directory tables' hooks in ff.c: FatFs's, behind the backend (#1198)
+src/files/fsops_ff.h | ff.h ffx.h | the removal trace's hooks in ff.c (test builds): behind the backend (#1198)
+src/files/fclose_wrap.c | ff.h | f_close()'s wrap stays FatFs's until phase 4 (decision 17): behind the backend (#1198)
+src/files/logreaders.h | ff.h | the readers' link-time wraps stay FatFs's until phase 4 (decision 17): behind the backend (#1198)
+src/core/psramtest_board.c | ff.h | the PSRAM test command's card test, on f_open() and f_write() (#1198)
+
+# Helpers and callers not moved yet.
+src/files/files.h | ff.h | the file commands' header still carries FatFs's types to its callers (#1196, #1198)
+src/files/glob_fs.c | ff.h | ff_wtoupper() for the name fold; fs_name_fold() takes it off (#1238)
+src/mail/folder.c | ff.h | ff_wtoupper() for folder names; fs_name_fold() takes it off (#1238)
+src/mail/mail_cmd.c | ff.h | mail's last FatFs include (#1197, #1237)
