@@ -54,6 +54,10 @@ bool fsterm_size_key(shell_t *sh, fsterm_t *t, int key, int *rows, int *cols);
 bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting);
 // As much of the next frame as the channel takes without waiting.
 void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr);
+// After fsterm_step(): when it next has something to do without a key (wake-on-event.md §3.4):
+// the size query's wait or expiry, a resize to ask about, the console's log count. 0 when it has
+// work now (a size query waiting for room); UINT64_MAX for none.
+uint64_t fsterm_due(const shell_t *sh, const fsterm_t *t);
 // On the way out: a row cut short goes out to its end (so the terminal never sees a cut
 // sequence), the bottom row is erased (the prompt goes there on a terminal without an alternate
 // screen), the cursor is shown again, autowrap on, back to the shell's screen. With `cancel` (the

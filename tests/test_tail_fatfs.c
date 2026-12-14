@@ -109,7 +109,14 @@ static shell_job_fn job;
 static void *job_arg;
 static shell_t sh;
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
+
+// The last wait a step asked for (wake-on-event.md §3.4): 0 for none. step() clears it.
+static uint64_t waited_until;
+void shell_job_wait_until(shell_t *s, uint64_t at_us) {
+    (void)s;
+    waited_until = at_us;
+}
 
 void shell_run_job(shell_t *s, shell_job_fn step, void *arg) {
     (void)s;
@@ -120,6 +127,7 @@ void shell_run_job(shell_t *s, shell_job_fn step, void *arg) {
 // One step, the clock moved on by `us` first. False once the job has ended.
 static bool step(uint64_t us) {
     now += us;
+    waited_until = 0;
     if (job && !job(&sh, job_arg, false))
         job = NULL;
     return job != NULL;
@@ -334,11 +342,15 @@ static void follows(BYTE fmt) {
     }
     CHECK(step(TAIL_POLL_US));
     CHECK_OUT("c0\nc1\nc2\nc3\nc4\nc5\n");
-    // Nothing new: nothing printed, and no poll before its time.
+    // Nothing new: nothing printed, and no poll before its time. Each step says when the next
+    // poll is, so the shell doesn't step it before then (wake-on-event.md §3.4).
+    CHECK(waited_until == now + TAIL_POLL_US);      // polled just now, all of it out
     clear();
     CHECK(append("/log.txt", "d\n") == FR_OK);
+    uint64_t due = waited_until;
     CHECK(step(TAIL_POLL_US / 10));
     CHECK_OUT("");
+    CHECK(waited_until == due);                     // still the same poll's time
     CHECK(step(TAIL_POLL_US));
     CHECK_OUT("d\n");
     // Truncated (a rotation): said, then from the start.
@@ -373,8 +385,11 @@ static void follows_a_burst(BYTE fmt) {
     numbered("/g.txt", 2000);                       // 20,000 bytes at once: TAIL_CHUNK a step
     CHECK(step(TAIL_POLL_US));
     int steps = 0;
-    while (out_len < 20000 && steps++ < 20)
+    while (out_len < 20000 && steps++ < 20) {
+        // The step before this one: more there, so no wait (or it read the last of it).
+        CHECK(waited_until == 0 || out_len == 20000);
         CHECK(step(0));                             // no waiting while there's more
+    }
     CHECK(out_len == 20000);
     CHECK(!strncmp(out, "line 0001\n", 10) && !strcmp(out + out_len - 10, "line 2000\n"));
     // A full terminal: it waits, and nothing is lost.
@@ -384,6 +399,7 @@ static void follows_a_burst(BYTE fmt) {
     CHECK(step(TAIL_POLL_US));
     CHECK(step(TAIL_POLL_US));
     CHECK_OUT("");
+    CHECK(waited_until == 0);                       // held for room: stepped every pass (phase 3)
     room = 4096;
     CHECK(step(0));
     CHECK_OUT("more\n");

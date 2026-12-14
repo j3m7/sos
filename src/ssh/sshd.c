@@ -596,7 +596,7 @@ void sshd_poll(void) {
         ss->busy = shell_fg_busy(&s->sh);   // a client's EOF waits for the foreground command
         ssh_session_send_output(ss);        // everything the shell wrote, in as few packets as fit
         if (session_ready(ss, i))
-            shell_hurry(&s->sh);
+            loop_due_now();                 // not a job's: the session's, after its poll
     }
     detach_poll(time_us_64(), key_trusted);
 }

@@ -497,7 +497,7 @@ static bool sums_step(shell_t *sh, void *arg, bool cancel) {
     // Files to read and room for their lines: no sleep (#1079). Not while waiting for what is
     // piped in or for the terminal.
     if (more && !j->from_pipe && !j->list_pipe && room_for(sh, OUT_ROOM))
-        shell_hurry(sh);
+        shell_job_ready(sh);
     return more ? true : job_end(j);
 }
 

@@ -40,12 +40,15 @@ loop:  wdog_feed        wifi_poll          sshd_start (once Wi-Fi and a trusted 
        lua_host_poll    cron_poll          log_flush               LED blink    loop_sleep
 ```
 
-`loop_sleep()` (`core/loopwake.h`) waits at most 5 ms, and not at all when a step found work ready
-(`shell_hurry()`). A wake ends it early: core 1 handing core 0 a Lua request, output or a finished
-script; console input; SSH input. Wakes from SSH connections that haven't logged in end a sleep
-at most once a millisecond (`docs/design/wake-on-event.md`, decision 5). Batch job steps loop on
-`loop_step_more()`, which ends a step early when someone types in a shell, so the keystroke is
-handled in the next pass rather than after the step's whole budget.
+`loop_sleep()` (`core/loopwake.h`) waits at most 5 ms, and not at all when a step found work
+ready (`shell_job_ready()`). A wake ends it early: core 1 handing core 0 a Lua request, output or a
+finished script; console input; SSH input. Wakes from SSH connections that haven't logged in end
+a sleep at most once a millisecond (`docs/design/wake-on-event.md`, decision 5). Batch job steps
+loop on `loop_step_more()`, which ends a step early when someone types in a shell, so the
+keystroke is handled in the next pass rather than after the step's whole budget. A job step can
+say what its next step waits for (`shell_job_wait_until()`, `shell_job_wait_event()`, `shell.h`):
+until then the shell doesn't step it, and a background job that waits takes no turn. `tail -f`,
+`watch`, the idle pager and `ping` between requests wait that way.
 
 ## Interrupt context
 

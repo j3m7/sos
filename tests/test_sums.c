@@ -331,7 +331,7 @@ static void pipe_in(const char *data, size_t len, bool fails) {
     failed_calls = empty_reads = 0;
 }
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (steps = 1;; steps++) {

@@ -124,7 +124,7 @@ void shell_job_failed(shell_t *sh) {
     W.failed++;
 }
 
-void shell_hurry(shell_t *sh) {         // the main loop's sleep (#1079): counted
+void shell_job_ready(shell_t *sh) {     // the main loop's sleep (#1079): counted
     (void)sh;
     W.hurries++;
 }

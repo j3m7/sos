@@ -124,7 +124,7 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
 }
 static int chain_tag;
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     if (as_chain) {

@@ -158,7 +158,7 @@ void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->ctx = ctx;
 }
 void shell_poll(shell_t *sh) { (void)sh; }
-void shell_hurry(shell_t *sh) { (void)sh; }      // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *sh) { (void)sh; }  // the main loop's sleep (#1079): none here
 bool shell_busy(const shell_t *sh) { (void)sh; return false; }
 bool shell_fg_busy(const shell_t *sh) { (void)sh; return false; }
 void shell_end_background(shell_t *sh, const char *why) { (void)sh; (void)why; }

@@ -77,7 +77,7 @@ typedef struct {
     bool opening_after_open;
     // shell_write_space()'s answer (stub_reset(): 4096); 0 is a full ring or a slow client.
     int write_space;
-    unsigned hurries;               // shell_hurry() calls (#1079)
+    unsigned hurries;               // shell_job_ready() calls (#1079)
 } stub_world_t;
 
 extern stub_world_t W;

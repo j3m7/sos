@@ -4,7 +4,7 @@
 // The main loop's sleep (docs/design/wake-on-event.md §3.2). A pass ends in loop_sleep(), which
 // waits until the next pass is due, at most LOOP_SLEEP_MAX_US, and returns at once when work has
 // arrived: a wake (loop_wake(), from any context on either core) or work found ready during the
-// pass (loop_due_now(), shell_hurry()). Pure C but for the barriers and the event signal; the
+// pass (loop_due_now(), shell_job_ready()). Pure C but for the barriers and the event signal; the
 // clock and the wait are the caller's (main.c gives the SDK's), so the logic is host tested
 // (tests/test_loopwake.c).
 //
@@ -46,7 +46,8 @@ void loop_wake(uint32_t classes);
 
 // During a pass: the next pass should start no later than `at_us`.
 void loop_due(uint64_t at_us);
-// During a pass: the next pass should start at once (work is ready). shell_hurry() calls it.
+// During a pass: the next pass should start at once (work is ready). shell_job_ready() calls
+// it.
 void loop_due_now(void);
 // When the next pass is due, as asked in this pass: 0 for at once, UINT64_MAX for no time asked.
 uint64_t loop_due_at(void);
@@ -57,6 +58,15 @@ uint64_t loop_due_at(void);
 // until the time given (it may return early; the SDK's best_effort_wfe_or_timeout()).
 uint32_t loop_pass_begin(void);
 void loop_sleep(uint64_t (*clock)(void), void (*wait)(uint64_t until_us));
+
+// Waits for jobs (§3.4): a job that waits for wakes of some classes keeps the pass it began to
+// wait in, loop_pass_now() (the count of loop_pass_begin() calls). loop_woken_since() is true once
+// a later pass has taken the bit of one of `classes`. A wake that comes during the step that set
+// the wait is taken by the next pass, so it counts; one taken by the pass the step ran in came
+// before the step, which saw its work. Kept per class, not per job, so a job its shell doesn't
+// poll in some pass still sees that pass's wakes.
+uint32_t loop_pass_now(void);
+bool loop_woken_since(uint32_t classes, uint32_t since);
 
 // A batch job step's loop condition (§3.5): true while the step should do another round. `t0_us`
 // is when the step began and `now_us` the time now, both on the caller's clock; `rounds` the

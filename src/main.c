@@ -535,9 +535,9 @@ int main(void) {
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_end(&sos_polltime, time_us_64());
 #endif
-        // No sleep after a pass in which work was found ready (a job's shell_hurry(), #1079): the
-        // next pass runs at once, every poll above in its turn. Otherwise the loop sleeps until a
-        // wake (core 1, the console, SSH input: core/loopwake.h) or for at most
+        // No sleep after a pass in which work was found ready (a job's shell_job_ready(),
+        // #1079): the next pass runs at once, every poll above in its turn. Otherwise the loop
+        // sleeps until a wake (core 1, the console, SSH input: core/loopwake.h) or for at most
         // LOOP_SLEEP_MAX_US, as sleep_ms(5) did.
         loop_sleep(loop_clock, loop_wait);
     }

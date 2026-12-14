@@ -8,7 +8,9 @@ jobs from start to end and corrected §1, §4, §6 and phase A's goal (§7). A c
 day (§4.1) showed what any wake can gain; with it the user split the wake sources over phases 1,
 1b and 3 (§8, the remark under decision 8). Phase 1b's build (the same day) settled what §3.5 left
 open: the helper's home and arguments, what "during a step" means, and the stepping session's own
-TCP input (§3.5, "As built").
+TCP input (§3.5, "As built"). Before phase 2 the user moved the room and network conversions to
+phase 3, with the wakes they wait for (§8, the remark under decision 4). Phase 2's build settled
+how a wake reaches a job that isn't polled in the pass that took it (§3.4, "As built").
 
 Terms:
 
@@ -17,7 +19,7 @@ Terms:
   cancel)` (`src/shell/shell.h:138`).
 - **Turn:** each shell steps one background job per pass, taking them in turn (`bg_poll()`).
 - **Hurry:** `shell_hurry()` (#1079), a step's way of saying it has more work ready, so the loop
-  skips its sleep.
+  skips its sleep. Phase 2 renamed it `shell_job_ready()` (decision 4).
 
 ## 1. The problem
 
@@ -426,6 +428,53 @@ the dead connection, and ends. A job never waits for an event that can't come.
 - **Without a call, a job behaves as today.** It is stepped every pass (in the foreground) or on
   its turn (in the background), and the loop sleeps up to the cap.
 
+**As built (phase 2):**
+
+- **A wake reaches a waiting job through the pass counter, not a compare in `shell_poll()`.**
+  `shell_poll()` isn't run for every shell in every pass, so marking the jobs from each pass's bits
+  could miss a wake. Instead `loop_pass_begin()` counts the passes and keeps, for each class, the
+  last pass that took its bit. A wait keeps the pass its step ran in (`loop_pass_now()`), and
+  `loop_woken_since(classes, pass)` ends it once a later pass took one of its bits. A wake taken by
+  the step's own pass came before the step, which saw its work; one during the step is taken by
+  the next pass, so it counts. The cost is 4 bytes per class and 24 per job context
+  (`shell_wait_t`). The counter is 32 bits: a class quiet for 2^30 passes is pulled forward, so
+  the comparison never wraps.
+- **The wait is `shell_wait_t` in `shell_job_t`:** a time, the classes and their pass, and
+  `ready`. The poller clears it before each step (`poll_job()`, `poll_raw()`, `bg_step()`,
+  `shell_sub_step()` for a script's line, `chain_step()` for each command), and `shell_run_job()`
+  clears it too.
+- **Where a job is held:** `poll_job()` after its input read, unless Ctrl-C or Ctrl-Z came;
+  `poll_raw()` unless a key came; `bg_poll()` passes over it. `shell_raw_key()` (a resize, a
+  terminal attached) clears it. While held, its time goes to `loop_due()`: every waiting
+  background job's in each pass, and a foreground job's held by its output backlog too. Cancels
+  call the step directly, so they are never held.
+- **Hurries from outside a step** (phase A's in `sshd_poll()` and `detach_poll()`, after the
+  shell's poll) call `loop_due_now()`, not `shell_job_ready()`, which would mark the foreground
+  job ready and end its wait.
+- **Pipelines:** a command counts as waiting when it set a wait, or when the command before it
+  waits and, in this step, it asked its ring for input (`shell_read_in()`), found none, wrote
+  nothing, and wasn't offered less than 256 bytes of room (a job short of room is stepped every
+  pass until phase 3). A reader with other work, such as Lua serving core 1, doesn't ask its ring
+  each step, so its writer's wait doesn't hold it. One that ended, or that had its ring end,
+  makes the line step again.
+- **A pager's producer and `watch`'s command don't pass their wait on.** They are stepped inside
+  the pager's or `watch`'s step (`shell_pipe_feed()`, `shell_capture_feed()`), which keeps its own
+  wait around them: the pager and `watch` don't wait while their command runs.
+- **Ticks:** a waiting line with a stage that ticks (`tee`, `>`) waits at most 0.5 s outside the
+  foreground, so its file is still synced within about 1.5 s. Its tick runs only in its steps
+  there (`bg_step()`, `shell_sub_step()`); the foreground ticks every pass.
+- **`shell_job_wait_room()` waits 1 ms on every channel and background ring for now**
+  (`SHELL_ROOM_WAIT_US`, the console's short time), and not at all into a ring, a capture or a
+  file. Phase 3 gives the channels their room classes. Nothing calls it in phase 2.
+- **The conversions:** `tail -f` waits for its next look (0.5 s), unless its output is held for
+  room. `watch` waits between runs, with its frame out, until the next run, the header's next
+  second, or fsterm's own times (`fsterm_due()`: the size question's wait and expiry, a resize,
+  the console's log count). The pager waits when idle with its frame out, for a key or fsterm's
+  times. `ping` waits between a reply and its next request. Each waits 1 s at most. The pager's
+  1 s progress line wasn't converted: it runs during a scan, which is work stepped every pass. A
+  `ping` waiting for its reply, `dmesg -w` waiting for log lines and `tail -f` waiting for room
+  wait for wakes that come in phase 3.
+
 **Wake classes, not one count (decision 2).** A waiting job names the classes it waits for. Each
 class has a bit: console, SSH input and SSH room for each slot, network, core 1, the loop's own.
 With 3 SSH slots that is 10 bits. A job's wait ends only
@@ -555,7 +604,7 @@ each job timed from start to end); the others are expected:
 | `sha256sum` over SSH and the background `sha256sum \| wc`: no sleep in the job (#1222's 23% and 30% were the window's idle passes) | None needed |
 | `cat` over SSH asleep 40–55% | None from a wake: as fast with a 1 ms sleep (§4.1); Wi-Fi and TCP decide it |
 | `cp` asleep 22% over the window | None needed: no sleep in the job (§4.1) |
-| A background job waiting for a time takes turns: +49% | Phase 2 |
+| A background job waiting for a time takes turns: +49% | Phase 2: a background hash of 1.9 MB beside two `tail -f` took 1.66 s on main against 1.11 s alone (+50%); with phase 2, 1.12 s (+1%). Beside a script whose line is `tail -f`: 1.39 s on main, 1.11 s |
 | Lua requests: about 350 a second, core 0 asleep 89% of the time | Phase 1 (core 1's wake): 1000 `sos.time()` calls 2.84 s to 0.29 s, about 3,500 a second |
 | Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | Phase 1b (their wakes): idle SSH echo median 17.9 ms (23.0 at 5 ms, §4.1); console 0.9 ms (main 2.2) |
 | Typing during another session's batch job: echo median 55 ms against 30 ms idle | Phase 1b (§3.5): 24.9 ms with the hasher in the lower slot, 24.6 in the higher; console echo during an SSH hash 3.9 ms (main 19.0). The hash takes 1–2% longer while someone types; during a 4 KB paste 2% in two runs, 25% in a first one not explained. Typing during `cp`: median 24 ms, but p90 286 ms, as a round is a card write (§3.5) |
@@ -595,9 +644,11 @@ sleep stays at 5 ms and wakes come from events.
 | `src/core/health.[ch]`, `health_board.c` (phase 1b) | the `load` check warns past `HEALTH_PASSES_WARN` passes a second |
 | `src/ssh/pico-sshd/server.c` (phase 1b) | `wolfSSH_worker()` again while `rb_tcp_in` holds data, for shell sessions, within about 1 ms |
 | Every job with a step budget (phase 1b): `src/files/*.c` (`STEP_US`), `src/net/fetch.c`, `src/net/http.c` (5 ms), `src/man/man.c` (`MAN_STEP_US`), `src/time/tzzone.c` (`TZZONE_STEP_US`), the health job (`src/shell/shell.c`, `HEALTH_JOB_STEP_US`, and `health.c`'s budget), Lua's `sos.hashfile` (`src/lua/lua_hash.c`, run on core 0) | the loop condition becomes `loop_step_more()` |
-| `src/shell/shell.h`, `shell_core.c`, `script.c` (phase 2) | the four calls; the wait in `shell_job_t`; skipping in `poll_job()` and `bg_poll()`; pipelines and scripts as §3.4 says; `shell_hurry()` removed |
+| `src/shell/shell.h`, `shell_core.c`, `pipe.[ch]` (phase 2) | the four calls; the wait in `shell_job_t`; skipping in `poll_job()`, `poll_raw()` and `bg_poll()`; pipelines and scripts as §3.4 says; `shell_hurry()` removed |
+| `src/core/loopwake.[ch]` (phase 2) | the pass counter and each class's last pass: `loop_pass_now()`, `loop_woken_since()` |
 | `src/files/*.c`, `src/mail/mail_read.c`, phase A's callers (phase 2) | `shell_hurry()` renamed to `shell_job_ready()` |
-| Job commands (phase 2) | `tail -f` and `watch` wait for their time; the commands that stop when room runs out call `shell_job_wait_room()`; network jobs wait for `WAKE_NET` with their own timeout |
+| Job commands (phase 2) | `tail -f`, `watch`, the idle pager and `ping`'s pause wait for their time (`src/files/tail.c`, `src/edit/watch.c`, `src/edit/view.c`, `src/edit/fsterm.[ch]`, `src/net/ping.c`) |
+| Job commands (phase 3) | the commands that stop when room runs out call `shell_job_wait_room()`; network jobs wait for `WAKE_NET` with their own timeout |
 | `docs/development.md`, `src/README.md` | the loop's sleep as it now works |
 
 ## 6. Measurements
@@ -641,12 +692,25 @@ in.
   during `cp`. Done when the echo median during a batch job is near the idle one, and the batch job
   loses only a few percent while someone types.
 - **2. Waits for jobs** (§3.4): the four calls and the rename of `shell_hurry()`'s callers, then
-  the conversions: `tail -f`, `watch`, the commands that wait for room, the network jobs.
+  the conversions that wait for a time: `tail -f`, `watch`, the idle pager, `ping`'s pause.
   Board: the background probe with the +49% gone, a `tail -f | grep`, a script, a cron task, and
-  Ctrl-C on a waiting job in the foreground and in the background.
+  Ctrl-C on a waiting job in the foreground and in the background. (Before the build this phase
+  also converted the commands that wait for room and the network jobs; they moved to phase 3, §8.)
+  Phase 2's board pass (2026-12-13, dev-1): the hash numbers in §4. Idle: 194 passes a second,
+  400 µs a pass (main 193, 436 µs). `tail -f | grep` showed a matching line 78–503 ms after it was
+  appended, as on main (its look every 0.5 s), and dropped the others; Ctrl-C gave the prompt back
+  in 9–15 ms, in the foreground and after `fg`; `kill` ended the waiting ones. `watch -n 1` drew
+  every second and left on `q`. The card had been reformatted, so the hash read a 640 KB file
+  put in `/var/tmp` for the pass, not `/sys/man`. #1241's missing done notice came from the
+  probe: its `run("")` drops what came before the line it sends, and the notice comes by itself at
+  the prompt. Read that way, every notice showed, on main and with phase 2. A cron task wasn't
+  run: adding one writes the cron table, outside `/var/tmp`.
 - **3. A longer sleep.**
   - The rest of §3.3's wake sources: SSH output room, TLS, NTS, DNS, `ping`, the Wi-Fi scan and
     link, and `WAKE_LOOP`, with the spurious-wake cost measured.
+  - With them, the conversions that wait for those wakes (moved from phase 2, §8): the commands
+    that stop when room runs out call `shell_job_wait_room()`, which gets each channel's room
+    class; the network jobs, `ping`'s reply and `dmesg -w` wait for their event.
   - Every deadline in §2.1 is reported with `loop_due()`.
   - Every place that is ready with no flag calls `loop_due_now()`.
   - `log_msg()` wakes the loop once the log ring is half full.
@@ -670,6 +734,13 @@ Each phase is a PR, reviewed by a different agent, with a board pass on dev-1.
    the watchdog's 8 s.
 4. **`shell_hurry()` is renamed at every caller** to `shell_job_ready()` in phase 2, and
    `shell_hurry()` and `shell_hurry_take()` are removed. Not kept as another name.
+
+   (Remark, 2026-12-13, the user's decision before phase 2's build: phase 2 has the four calls,
+   the rename and the conversions that wait for a time. The room and network conversions move
+   to phase 3, with the wakes they wait for. Why: phase 2 stops stepping a waiting job every
+   pass, and the wakes for room and the network come only in phase 3 (the remark under
+   decision 8), so those jobs would have waited until their deadline, up to 1 s each time. The
+   split under decision 8 was made with only the cap in view. A console room wait is 1 ms.)
 5. **Passes driven by remote peers: a minimum gap of 1 ms between passes woken by sessions that
    haven't logged in**, plus a `health` warning past a number of passes per second. Not a gap for
    every wake, and not none.

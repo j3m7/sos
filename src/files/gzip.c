@@ -452,7 +452,7 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
             return true;                    // zcat: the terminal is full
         }
     } while (loop_step_more(t0, time_us_64(), STEP_US, 1));
-    shell_hurry(sh);                        // the step's time is up, work isn't: no sleep (#1079)
+    shell_job_ready(sh);                    // the step's time is up, work isn't: no sleep (#1079)
     return true;
 }
 

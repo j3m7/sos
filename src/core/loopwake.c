@@ -17,6 +17,10 @@ static struct {
 static uint64_t due_us = UINT64_MAX;    // core 0 only: the main loop's pass
 static uint64_t gap_at;                 // a WAKE_SSH_PRE wake ends no sleep before this
 static loopwake_stats_t st;
+// The passes, counted by loop_pass_begin(), and the last one that took each class's bit: what a
+// job's wait compares with (loop_woken_since()).
+static uint32_t pass_no;
+static uint32_t class_pass[WAKE_CLASSES];
 
 // loop_step_more()'s step: its start, the bits then, and the stepping session's own bit.
 static uint64_t step_t0 = UINT64_MAX;
@@ -53,9 +57,18 @@ uint32_t loop_pass_begin(void) {
     // Taken before any poll runs: a wake from before this is found by the polls after it; one
     // during the pass leaves bits for loop_sleep() to see.
     uint32_t bits = __atomic_exchange_n(&wake.bits, 0, __ATOMIC_ACQUIRE);
+    pass_no++;
+    // A class quiet for 2^30 passes is pulled forward, one class a pass, so the comparison in
+    // loop_woken_since() never wraps: the oldest stays 2^30 + WAKE_CLASSES passes behind, and a
+    // wait from before that (none lasts so long) only ends early.
+    unsigned q = pass_no % WAKE_CLASSES;
+    if (pass_no - class_pass[q] > (1u << 30))
+        class_pass[q] = pass_no - (1u << 30);
     for (unsigned i = 0; i < WAKE_CLASSES; i++)
-        if (bits & (1u << i))
+        if (bits & (1u << i)) {
             st.wakes[i]++;
+            class_pass[i] = pass_no;
+        }
     due_us = UINT64_MAX;
     return bits;
 }
@@ -143,6 +156,21 @@ void loop_step_own(uint32_t own) {
 void loop_typing_check(unsigned which, bool (*typing)(uint32_t own)) {
     if (which < LOOP_TYPING_CHECKS)
         typing_check[which] = typing;
+}
+
+uint32_t loop_pass_now(void) {
+    return pass_no;
+}
+
+bool loop_woken_since(uint32_t classes, uint32_t since) {
+    classes &= (1u << WAKE_CLASSES) - 1;
+    while (classes) {
+        unsigned i = (unsigned)__builtin_ctz(classes);
+        classes &= classes - 1;
+        if ((int32_t)(class_pass[i] - since) > 0)
+            return true;
+    }
+    return false;
 }
 
 const loopwake_stats_t *loop_stats(void) {
