@@ -608,7 +608,7 @@ The cap is 100 ms (`LOOP_SLEEP_MAX_US`, decision 3). What brings each pass soone
     reply), SNTP's reply, `ping` (its DNS answer, a reply or an ICMP error to its request),
     Lua's DNS answer, a Wi-Fi scan result for one of our networks, and the link coming up or
     going (`wifi_poll()`).
-  - `WAKE_LOOP` from a background job's held output shown (when the client took some: a client
+  - `WAKE_LOOP` from a background job's held output shown (when the step passed some on: a client
     that stopped reading kept the loop awake before the review) or freed, a detached shell's
     budget used (room again next pass), a chat post, and every log message.
   - `WAKE_CONSOLE` also from the USB link's mount and unmount.
@@ -697,7 +697,7 @@ What the expectations didn't foresee, all in phase 3 (§3.7, §7):
 
 | Found | Measured | Outcome |
 |---|---|---|
-| Lua requests slower | 1000 `sos.time()` calls 0.357–0.367 s against main's 0.333–0.347 s (+5–8%): about 30 µs more work in each pass, spread over the polls' due reports | Missed; kept, with idle work down to an eighth |
+| Lua requests slower | 1000 `sos.time()` calls 0.357–0.367 s against main's 0.333–0.347 s (+5–8%): about 30 µs more work in each pass, spread over the polls' due reports | A cost, kept: idle work is down to an eighth |
 | `cat` over SSH stalled waiting for a room wake that didn't come | 5.0 s once against 2.3 s | Fixed before review (pico-sshd wakes the room when it hands output on) |
 | The review: HTTPS `fetch` and `http` held to their timeout after each certificate; the loop never sleeping when sshd can't start, or while a client that stopped reading has a background job's output to show | Not timed on the board | Fixed before merge (§3.7) |
 
