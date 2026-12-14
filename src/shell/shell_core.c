@@ -165,6 +165,9 @@ typedef struct {
     bool running;               // its job runs
     bool failed;                // it called shell_job_failed()
     bool raw;                   // it asked for raw mode (refused in a line)
+    // This step: shell_read_in() found its ring empty, not ended; it wrote or said something.
+    // A command that did the first and not the second waits on the one before it (chain_step()).
+    bool read_empty, wrote;
     char name[16];              // for messages
 } chain_cmd_t;
 
@@ -420,6 +423,8 @@ static void write_out(shell_t *sh, const char *buf, size_t len) {
     if (sh->jobs.cur && len)
         sh->jobs.cur->wrote = true;              // not waiting for room (bg_step())
     chain_t *c = sh->job.chain;
+    if (len && chain_cur(sh))
+        chain_cur(sh)->wrote = true;
     if (c && c->muted && chain_cur(sh))
         return;
     if (c && to_ring(sh))       // `c &&`: to_ring() checks it, but the analyzer loses track of it
@@ -497,6 +502,8 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
 void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
     if (sh->jobs.cur && len)
         sh->jobs.cur->wrote = true;
+    if (len && chain_cur(sh))
+        chain_cur(sh)->wrote = true;
     if (sh->job.chain && sh->job.chain->muted && chain_cur(sh))
         return;
     if (routed(sh)) {                       // a script's line: a message of the script's
@@ -1463,8 +1470,9 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
     }
     bool any = false;
     memset(c->ring_short, 0, sizeof(c->ring_short));
-    // The line waits only while every running command waits (§3.4): with its own wait, or, reading
-    // an empty ring, on the command before it, which waits.
+    // The line waits only while every running command waits (§3.4): with its own wait, or on the
+    // command before it, which waits, when it asked its ring for input, found none and wrote
+    // nothing. One that does other work (Lua, serving core 1) isn't held by its writer's wait.
     shell_wait_t line = {0};
     bool all_wait = true;
     bool waited[PIPE_CMDS_MAX] = {false};
@@ -1472,9 +1480,10 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
         chain_cmd_t *m = &c->cmd[k];
         if (!m->running)
             continue;
-        size_t was = k > 0 ? c->ring[k - 1].len : 0;
+        size_t was = k > 0 ? c->ring[k - 1].len : 0;   // what it found to read (§3.1's hurry)
         c->cur = k;
         sh->job.wait = (shell_wait_t){0};
+        m->read_empty = m->wrote = false;
         bool more = m->step(sh, m->arg, false);
         c->cur = -1;
         // It took bytes from a ring whose writer, earlier in this step, was offered under half
@@ -1491,8 +1500,8 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
         } else if (w.at && more) {
             waited[k] = true;
             wait_merge(&line, &w);
-        } else if (more && k > 0 && was == 0 && c->ring[k - 1].len == 0 && waited[k - 1] &&
-                   c->cmd[k - 1].running) {
+        } else if (more && k > 0 && m->read_empty && !m->wrote && c->ring[k - 1].len == 0 &&
+                   waited[k - 1] && c->cmd[k - 1].running) {
             waited[k] = true;               // nothing came, nor will before its writer's wait
         } else {
             all_wait = false;               // stepped every pass, as before; or it ended
@@ -1947,7 +1956,10 @@ int shell_read_in(shell_t *sh, void *buf, size_t len) {
     chain_t *c = sh->job.chain;
     if (!c || c->cur <= 0)
         return SHELL_IN_END;
-    return pipe_ring_get(&c->ring[c->cur - 1], buf, len);
+    int n = pipe_ring_get(&c->ring[c->cur - 1], buf, len);
+    if (!n)
+        c->cmd[c->cur].read_empty = true;   // it asked, and nothing has come yet
+    return n;
 }
 
 bool shell_input_piped(const shell_t *sh) {
@@ -2399,11 +2411,14 @@ static void bg_step(shell_t *sh, shell_bg_t *e, bool cancel) {
 // One step of one running background job a pass, in turn (§3.2). A job that waits takes no turn
 // (wake-on-event.md §3.4).
 static void bg_poll(shell_t *sh) {
+    bool held[SHELL_BG_MAX];
+    for (int k = 0; k < SHELL_BG_MAX; k++)  // each waiting job's time goes to loop_due()
+        held[k] = sh->jobs.tab[k].state == SHELL_BG_RUNNING && job_waits(&sh->jobs.tab[k].job);
     for (int i = 0; i < SHELL_BG_MAX; i++) {
         int k = (sh->jobs.turn + i) % SHELL_BG_MAX;
         // Not while `fg` shows what it held: it would add as fast as that drains.
         if (sh->jobs.tab[k].state == SHELL_BG_RUNNING && sh->jobs.tab[k].showing != SHOW_FG &&
-            !job_waits(&sh->jobs.tab[k].job)) {
+            !held[k]) {
             sh->jobs.turn = (unsigned char)((k + 1) % SHELL_BG_MAX);
             FSOPS_LINE(sh->jobs.tab[k].line);
             bg_step(sh, &sh->jobs.tab[k], false);
@@ -4358,8 +4373,10 @@ static void poll_fg(shell_t *sh) {
     for (int k = 0; sh->job.chain && k < sh->job.chain->n - 1; k++)
         pipe_tick(&sh->job.chain->seg[k]);
     if (sh->job.fn) {
-        if (sh->io->out_backlog && sh->io->out_backlog(sh->ctx))
+        if (sh->io->out_backlog && sh->io->out_backlog(sh->ctx)) {
+            (void)job_waits(&sh->job);  // its time still goes to loop_due()
             return;             // its output is still going out: step it once that has
+        }
         if (sh->job.key)
             poll_raw(sh);
         else

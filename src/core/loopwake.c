@@ -58,6 +58,12 @@ uint32_t loop_pass_begin(void) {
     // during the pass leaves bits for loop_sleep() to see.
     uint32_t bits = __atomic_exchange_n(&wake.bits, 0, __ATOMIC_ACQUIRE);
     pass_no++;
+    // A class quiet for 2^30 passes is pulled forward, one class a pass, so the comparison in
+    // loop_woken_since() never wraps: the oldest stays 2^30 + WAKE_CLASSES passes behind, and a
+    // wait from before that (none lasts so long) only ends early.
+    unsigned q = pass_no % WAKE_CLASSES;
+    if (pass_no - class_pass[q] > (1u << 30))
+        class_pass[q] = pass_no - (1u << 30);
     for (unsigned i = 0; i < WAKE_CLASSES; i++)
         if (bits & (1u << i)) {
             st.wakes[i]++;
@@ -161,8 +167,6 @@ bool loop_woken_since(uint32_t classes, uint32_t since) {
     while (classes) {
         unsigned i = (unsigned)__builtin_ctz(classes);
         classes &= classes - 1;
-        // Wraps: a class untouched for 2^31 passes (days) may read as new, which only steps a
-        // job early.
         if ((int32_t)(class_pass[i] - since) > 0)
             return true;
     }

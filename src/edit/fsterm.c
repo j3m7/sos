@@ -108,8 +108,9 @@ uint64_t fsterm_due(const shell_t *sh, const fsterm_t *t) {
     if (t->want_size && !t->size_asked)
         return 0;                       // the query goes out once there's room
     uint64_t due = UINT64_MAX;
-    if (t->size_asked) {
-        earliest(&due, t->size_wait_until);
+    if (t->size_asked) {                // the first frame's wait, while it lasts; the expiry
+        if (t->size_wait_until > time_us_64())
+            earliest(&due, t->size_wait_until);
         earliest(&due, t->size_expires);
     }
     earliest(&due, t->resize_at);

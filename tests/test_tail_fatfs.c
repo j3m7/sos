@@ -387,7 +387,8 @@ static void follows_a_burst(BYTE fmt) {
     CHECK(step(TAIL_POLL_US));
     int steps = 0;
     while (out_len < 20000 && steps++ < 20) {
-        CHECK(waited_until == 0 || out_len == 20000);   // more there: no wait
+        // The step before this one: more there, so no wait (or it read the last of it).
+        CHECK(waited_until == 0 || out_len == 20000);
         CHECK(step(0));                             // no waiting while there's more
     }
     CHECK(out_len == 20000);

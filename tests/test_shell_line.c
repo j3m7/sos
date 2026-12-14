@@ -2525,6 +2525,17 @@ TEST(a_line_waits_only_while_every_command_waits) {
     CHECK_EQ(nap_steps, naps + 1);
     type("\x03");
     CHECK(!sh.job.fn);
+    // A reader that doesn't ask its ring for input (as Lua serving core 1 doesn't) isn't held by
+    // its writer's wait: the line is stepped every pass, as before.
+    start(&io_plain);
+    pass_us = 5000;
+    nap_reset(1000);
+    type("nap 100 | rdstuck\r");
+    idle(2);
+    CHECK(sh.job.chain != NULL);
+    CHECK_EQ(sh.job.wait.at, 0);
+    type("\x03");
+    CHECK(!sh.job.fn);
     start(&io_plain);
     type("src 20000 | rd\r");
     for (int i = 0; i < 200 && sh.job.fn; i++) {
@@ -2591,6 +2602,11 @@ TEST(a_waiting_line_with_a_file_still_ticks) {
     CHECK(sh.jobs.tab[0].job.fn != NULL);
     uint64_t at = sh.jobs.tab[0].job.wait.at;
     CHECK(at != 0 && at <= fake_now_us + 500000);
+    int naps = nap_steps;
+    idle(90);                                   // 450 ms: still held
+    CHECK_EQ(nap_steps, naps);
+    idle(20);                                   // past 500 ms: stepped (and ticked), not at 10 s
+    CHECK_EQ(nap_steps, naps + 1);
     shell_end(&sh);
 }
 

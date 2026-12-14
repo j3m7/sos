@@ -436,18 +436,26 @@ the dead connection, and ends. A job never waits for an event that can't come.
   last pass that took its bit. A wait keeps the pass its step ran in (`loop_pass_now()`), and
   `loop_woken_since(classes, pass)` ends it once a later pass took one of its bits. A wake taken by
   the step's own pass came before the step, which saw its work; one during the step is taken by
-  the next pass, so it counts. The cost is 4 bytes per class and 24 per job context (`shell_wait_t`).
+  the next pass, so it counts. The cost is 4 bytes per class and 24 per job context
+  (`shell_wait_t`). The counter is 32 bits: a class quiet for 2^30 passes is pulled forward, so
+  the comparison never wraps.
 - **The wait is `shell_wait_t` in `shell_job_t`:** a time, the classes and their pass, and
   `ready`. The poller clears it before each step (`poll_job()`, `poll_raw()`, `bg_step()`,
   `shell_sub_step()` for a script's line, `chain_step()` for each command), and `shell_run_job()`
   clears it too.
 - **Where a job is held:** `poll_job()` after its input read, unless Ctrl-C or Ctrl-Z came;
   `poll_raw()` unless a key came; `bg_poll()` passes over it. `shell_raw_key()` (a resize, a
-  terminal attached) clears it. While held, its time goes to `loop_due()`. Cancels call the step
-  directly, so they are never held.
-- **Pipelines:** a command counts as waiting when it set a wait, or when it read an empty ring
-  that was empty before its step too and the command before it waits. One that ended, or that
-  had its ring end, makes the line step again.
+  terminal attached) clears it. While held, its time goes to `loop_due()`: every waiting
+  background job's in each pass, and a foreground job's held by its output backlog too. Cancels
+  call the step directly, so they are never held.
+- **Hurries from outside a step** (phase A's in `sshd_poll()` and `detach_poll()`, after the
+  shell's poll) call `loop_due_now()`, not `shell_job_ready()`, which would mark the foreground
+  job ready and end its wait.
+- **Pipelines:** a command counts as waiting when it set a wait, or when the command before it
+  waits and, in this step, it asked its ring for input (`shell_read_in()`), found none, and wrote
+  nothing. A reader with other work, such as Lua serving core 1, doesn't ask its ring each step,
+  so its writer's wait doesn't hold it. One that ended, or that had its ring end, makes the line
+  step again.
 - **A pager's producer and `watch`'s command don't pass their wait on.** They are stepped inside
   the pager's or `watch`'s step (`shell_pipe_feed()`, `shell_capture_feed()`), which keeps its own
   wait around them: the pager and `watch` don't wait while their command runs.

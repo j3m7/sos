@@ -86,6 +86,9 @@ TEST(due_says_when_it_next_has_work) {
     CHECK(fsterm_due(&sh, &term) == now + 500 * MS);
     fsterm_ask_size(&term);                     // another, behind the one asked
     CHECK(fsterm_due(&sh, &term) == now + 500 * MS);
+    uint64_t asked = now;
+    step_at(asked + 600 * MS);                  // no answer: drawing goes on; its expiry is left
+    CHECK(fsterm_due(&sh, &term) == asked + 3000 * MS);
     memset(&term, 0, sizeof(term));
     fsterm_ask_size(&term);                     // to send: work now
     CHECK(fsterm_due(&sh, &term) == 0);
