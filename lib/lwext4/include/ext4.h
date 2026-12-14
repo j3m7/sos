@@ -665,6 +665,44 @@ const ext4_direntry *ext4_dir_entry_next(ext4_dir *dir);
  * @param   dir Directory handle.*/
 void ext4_dir_entry_rewind(ext4_dir *dir);
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): accessors for a backend that
+ * keeps its own cursors (docs/design/ext4.md §15). */
+
+/**@brief   The mounted file system, for ext4_fs.h's calls.
+ *
+ * @param   mount_point Mount point.
+ *
+ * @return  The mount's file system, NULL if nothing is mounted there.*/
+struct ext4_fs *ext4_mount_fs(const char *mount_point);
+
+/**@brief   An inode's generation.
+ *
+ * @param   mount_point Mount point.
+ * @param   ino Inode number.
+ * @param   gen Its generation.
+ *
+ * @return  Standard error code.*/
+int ext4_inode_generation(const char *mount_point, uint32_t ino,
+			  uint32_t *gen);
+
+/**@brief   The first used entry at or after an offset in a directory.
+ *
+ * An offset from an earlier call stays good after the directory changes: the
+ * entry's block is read from its start.
+ *
+ * @param   mount_point Mount point.
+ * @param   dir_ino The directory's inode number.
+ * @param   off In: where to look from (0: the start). Out: where the next
+ *          call looks from.
+ * @param   ino The entry's inode number.
+ * @param   type The entry's type (EXT4_DE_*).
+ * @param   name The entry's name, NUL-terminated.
+ *
+ * @return  Standard error code: ENOENT past the last entry, ENOTDIR if the
+ *          inode isn't a directory.*/
+int ext4_dir_entry_at(const char *mount_point, uint32_t dir_ino, uint64_t *off,
+		      uint32_t *ino, uint8_t *type, char name[256]);
+
 
 #ifdef __cplusplus
 }

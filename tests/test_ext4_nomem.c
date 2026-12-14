@@ -141,7 +141,7 @@ int main(int argc, char **argv)
 
     static const uint8_t uuid[16] = {0x53, 0x4f, 0x53, 0xc0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
     ramdisk_t rd;
-    if (!ramdisk_open(&rd, IMAGE_BYTES) || ext4_format(&rd.bd, p, uuid) != EOK) {
+    if (!ramdisk_open(&rd, IMAGE_BYTES) || ext4_format(&rd.bd, p, uuid, NULL) != EOK) {
         fprintf(stderr, "format failed\n");
         return 1;
     }

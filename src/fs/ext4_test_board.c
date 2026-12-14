@@ -197,7 +197,7 @@ static void cmd_format(shell_t *sh, const char *arg, const char *arg2) {
                  "blocks\n", ext4_board_bytes() >> 20, ext4_board_start(),
                  (unsigned long)p->block_size);
     phase_start(small ? "format 1k" : "format 4k");
-    TIMED(ext4_format(bd, p, uuid));
+    TIMED(ext4_format(bd, p, uuid, NULL));
     phase_end(sh, NULL);
     close_card();
     if (ph.errors)

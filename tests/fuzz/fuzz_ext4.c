@@ -116,7 +116,7 @@ static bool make(base_t *b, bool cut_midway, uint8_t **out)
 {
     static const uint8_t uuid[16] = {0x53, 0x4f, 0x53, 0xf0};
     ramdisk_t rd;
-    if (!ramdisk_open(&rd, b->bytes) || ext4_format(&rd.bd, b->p, uuid) != EOK)
+    if (!ramdisk_open(&rd, b->bytes) || ext4_format(&rd.bd, b->p, uuid, NULL) != EOK)
         return false;
     *out = malloc((size_t)b->bytes);
     if (!*out)

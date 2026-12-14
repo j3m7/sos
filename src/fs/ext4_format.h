@@ -30,8 +30,10 @@ extern const ext4_format_params_t ext4_format_small;
 ext4_shape_want_t ext4_format_want(const ext4_format_params_t *p, uint64_t volume_bytes);
 
 // Formats the whole block device: ext4 with the journal, the features lwext4 makes and no
-// others, `uuid` as the volume's UUID. Returns lwext4's error number (EOK, 0, on success).
+// others, `uuid` as the volume's UUID and `hash_seed` as its directory hash's seed (random
+// words from `sd format`; NULL keeps lwext4's fixed seed, for tests). Returns lwext4's error
+// number (EOK, 0, on success).
 int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p,
-                const uint8_t uuid[16]);
+                const uint8_t uuid[16], const uint32_t hash_seed[4]);
 
 #endif

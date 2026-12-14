@@ -35,7 +35,8 @@ ext4_shape_want_t ext4_format_want(const ext4_format_params_t *p, uint64_t volum
     };
 }
 
-int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p, const uint8_t uuid[16])
+int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p, const uint8_t uuid[16],
+                const uint32_t hash_seed[4])
 {
     // ext4_mkfs() keeps its file system's state here for the call only: 1.1 KB, on the heap
     // and counted with the rest (ext4_mem.h).
@@ -56,6 +57,8 @@ int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p, const u
         .journal = true,
     };
     memcpy(info.uuid, uuid, sizeof info.uuid);
+    if (hash_seed)
+        memcpy(info.hash_seed, hash_seed, sizeof info.hash_seed);
     ext4_mem_big = p->block_size;
     int r = ext4_mkfs(fs, bd, &info, F_SET_EXT4);
     ext4_user_free(fs);

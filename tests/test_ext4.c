@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <ext4.h>
+#include <ext4_fs.h>
 
 #include "ext4_ramdisk.h"
 #include "fs/ext4_format.h"
@@ -82,7 +83,7 @@ static void format_and_check(const ext4_format_params_t *p, uint64_t bytes)
 {
     ramdisk_t rd;
     CHECK(ramdisk_open(&rd, bytes));
-    CHECK_EQ(ext4_format(&rd.bd, p, uuid), EOK);
+    CHECK_EQ(ext4_format(&rd.bd, p, uuid, NULL), EOK);
     char why[128] = "";
     CHECK_EQ(shape(&rd, p, why, sizeof why), EXT4_SHAPE_OK);
     if (why[0])
@@ -107,7 +108,7 @@ static void files_survive(const ext4_format_params_t *p)
 {
     ramdisk_t rd;
     CHECK(ramdisk_open(&rd, 64 * MB));
-    CHECK_EQ(ext4_format(&rd.bd, p, uuid), EOK);
+    CHECK_EQ(ext4_format(&rd.bd, p, uuid, NULL), EOK);
     size_t big_len = 3 * MB + 123;
     uint8_t *big = malloc(big_len);
     for (size_t i = 0; i < big_len; i++)
@@ -182,7 +183,7 @@ TEST(the_shape_check_refuses_what_sos_does_not_make)
     const ext4_format_params_t *p = &ext4_format_default;
     ramdisk_t rd;
     CHECK(ramdisk_open(&rd, 32 * MB));
-    CHECK_EQ(ext4_format(&rd.bd, p, uuid), EOK);
+    CHECK_EQ(ext4_format(&rd.bd, p, uuid, NULL), EOK);
     uint8_t *sb = rd.image + 1024;
     uint8_t saved[1024];
     memcpy(saved, sb, sizeof saved);
@@ -274,7 +275,7 @@ static void map_refusals(const ext4_format_params_t *p)
 {
     ramdisk_t rd;
     CHECK(ramdisk_open(&rd, 32 * MB));
-    CHECK_EQ(ext4_format(&rd.bd, p, uuid), EOK);
+    CHECK_EQ(ext4_format(&rd.bd, p, uuid, NULL), EOK);
     CHECK_EQ(shape(&rd, p, NULL, 0), EXT4_SHAPE_OK);
     uint8_t *ib = journal_iblock(&rd, p->block_size);
     uint32_t blocks = (uint32_t)(rd.bytes / p->block_size);
@@ -370,13 +371,192 @@ TEST(a_volume_from_linux_mkfs_with_sos_options_passes)
     ramdisk_close(&rd);
 }
 
+static uint32_t clock_now;
+static uint32_t the_clock(void)
+{
+    return clock_now;
+}
+
+// The time hook (lib/lwext4/SOS-CHANGES.md): a new inode takes the hook's time as its access,
+// change, modification and creation times, and the superblock its making time; without the
+// hook they stay 0, as upstream.
+TEST(new_inodes_take_the_hooks_time)
+{
+    ramdisk_t rd;
+    CHECK(ramdisk_open(&rd, 32 * MB));
+    clock_now = 1765000000;
+    ext4_time_hook = the_clock;
+    CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid, NULL), EOK);
+    mount_rw(&rd);
+    struct ext4_sblock *sb;
+    CHECK_EQ(ext4_get_sblock(MP, &sb), EOK);
+    CHECK_EQ(to_le32(sb->mkfs_time), 1765000000u);
+    uint32_t t = 0;
+    CHECK_EQ(ext4_mtime_get(MP "lost+found", &t), EOK);
+    CHECK_EQ(t, 1765000000u);
+    clock_now = 1765000100;
+    put(MP "f", "x", 1);
+    CHECK_EQ(ext4_dir_mk(MP "d"), EOK);
+    const char *paths[] = {MP "f", MP "d"};
+    for (size_t i = 0; i < 2; i++) {
+        CHECK_EQ(ext4_atime_get(paths[i], &t), EOK);
+        CHECK_EQ(t, 1765000100u);
+        CHECK_EQ(ext4_ctime_get(paths[i], &t), EOK);
+        CHECK_EQ(t, 1765000100u);
+        CHECK_EQ(ext4_mtime_get(paths[i], &t), EOK);
+        CHECK_EQ(t, 1765000100u);
+        CHECK_EQ(ext4_crtime_get(paths[i], &t), EOK);
+        CHECK_EQ(t, 1765000100u);
+    }
+    ext4_time_hook = NULL;
+    put(MP "g", "y", 1);
+    CHECK_EQ(ext4_mtime_get(MP "g", &t), EOK);
+    CHECK_EQ(t, 0u);
+    umount_rw();
+    check_clean(&rd);
+    ramdisk_close(&rd);
+}
+
+// The hash seed (lib/lwext4/SOS-CHANGES.md): the caller's, or lwext4's fixed one with none.
+TEST(the_hash_seed_is_the_callers)
+{
+    static const uint32_t seed[4] = {0xa1b2c3d4, 0x01020304, 0xdeadbeef, 0x5eed0001};
+    const uint32_t *want[2] = {seed, (const uint32_t[4]){0x11111111, 0x22222222, 0x33333333,
+                                                         0x44444444}};
+    for (int k = 0; k < 2; k++) {
+        ramdisk_t rd;
+        CHECK(ramdisk_open(&rd, 32 * MB));
+        CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid, k ? NULL : seed), EOK);
+        mount_rw(&rd);
+        struct ext4_sblock *sb;
+        CHECK_EQ(ext4_get_sblock(MP, &sb), EOK);
+        for (int i = 0; i < 4; i++)
+            CHECK_EQ(to_le32(sb->hash_seed[i]), want[k][i]);
+        // A large directory hashes its names with it, and e2fsck agrees.
+        CHECK_EQ(ext4_dir_mk(MP "many"), EOK);
+        char path[64];
+        for (int i = 0; i < 400; i++) {
+            snprintf(path, sizeof path, MP "many/a-long-file-name-%04d", i);
+            put(path, "z", 1);
+        }
+        umount_rw();
+        check_clean(&rd);
+        ramdisk_close(&rd);
+    }
+}
+
+static uint32_t inode_of(const char *path)
+{
+    ext4_file f;
+    if (ext4_fopen(&f, path, "rb") != EOK)
+        return 0;
+    uint32_t ino = f.inode;
+    ext4_fclose(&f);
+    return ino;
+}
+
+// The accessors (lib/lwext4/SOS-CHANGES.md): the mount's file system; a generation that tells a
+// reused inode from its last occupant; a directory's entries one at a time from an offset that
+// stays good when the entry it pointed at is removed.
+TEST(the_accessors)
+{
+    ramdisk_t rd;
+    CHECK(ramdisk_open(&rd, 32 * MB));
+    CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid, NULL), EOK);
+    mount_rw(&rd);
+    CHECK(ext4_mount_fs(MP) != NULL);
+    CHECK(ext4_mount_fs("/nothing/") == NULL);
+
+    // Generations: a reused inode number comes back with another generation.
+    int reused = 0;
+    uint32_t last_ino = 0, last_gen = 0;
+    for (int i = 0; i < 8; i++) {
+        put(MP "g", "x", 1);
+        uint32_t ino = inode_of(MP "g"), gen = 0;
+        CHECK(ino != 0);
+        CHECK_EQ(ext4_inode_generation(MP, ino, &gen), EOK);
+        CHECK(gen != 0);
+        if (ino == last_ino) {
+            reused++;
+            CHECK(gen != last_gen);
+        }
+        last_ino = ino;
+        last_gen = gen;
+        CHECK_EQ(ext4_fremove(MP "g"), EOK);
+    }
+    CHECK(reused > 0);
+
+    // Entries: all of them, once each, "." and ".." among them.
+    CHECK_EQ(ext4_dir_mk(MP "d"), EOK);
+    char path[64];
+    enum { N = 60 };
+    for (int i = 0; i < N; i++) {
+        snprintf(path, sizeof path, MP "d/entry-%02d", i);
+        put(path, "e", 1);
+    }
+    ext4_dir dh;
+    CHECK_EQ(ext4_dir_open(&dh, MP "d"), EOK);
+    uint32_t dir_ino = dh.f.inode;
+    CHECK_EQ(ext4_dir_close(&dh), EOK);
+    bool seen[N] = {false};
+    int dots = 0, total = 0;
+    uint64_t off = 0;
+    uint32_t ino;
+    uint8_t type;
+    char name[256];
+    int r;
+    while ((r = ext4_dir_entry_at(MP, dir_ino, &off, &ino, &type, name)) == EOK) {
+        total++;
+        int k;
+        if (!strcmp(name, ".") || !strcmp(name, ".."))
+            dots++;
+        else if (sscanf(name, "entry-%d", &k) == 1 && k >= 0 && k < N && !seen[k]) {
+            seen[k] = true;
+            CHECK_EQ(type, EXT4_DE_REG_FILE);
+        } else
+            CHECK(!"an unexpected or repeated entry");
+    }
+    CHECK_EQ(r, ENOENT);
+    CHECK_EQ(dots, 2);
+    CHECK_EQ(total, N + 2);
+
+    // An offset that falls inside a record gives the entry after it. Removing the entry at the
+    // offset and the one before it merges both into the record before them; a new name of 20
+    // characters (28 bytes) goes into that space, so its record covers the offset.
+    off = 0;
+    char before[256] = "", at[256] = "";
+    for (int i = 0; i < 10; i++)
+        CHECK_EQ(ext4_dir_entry_at(MP, dir_ino, &off, &ino, &type, before), EOK);
+    uint64_t saved = off;
+    CHECK_EQ(ext4_dir_entry_at(MP, dir_ino, &off, &ino, &type, at), EOK);
+    char after[256];
+    CHECK_EQ(ext4_dir_entry_at(MP, dir_ino, &off, &ino, &type, after), EOK);
+    char gone[300];
+    snprintf(gone, sizeof gone, MP "d/%s", at);
+    CHECK_EQ(ext4_fremove(gone), EOK);
+    snprintf(gone, sizeof gone, MP "d/%s", before);
+    CHECK_EQ(ext4_fremove(gone), EOK);
+    put(MP "d/new-entry-name-1234", "n", 1);
+    off = saved;
+    CHECK_EQ(ext4_dir_entry_at(MP, dir_ino, &off, &ino, &type, name), EOK);
+    CHECK(!strcmp(name, after));
+
+    // A file isn't a directory.
+    off = 0;
+    CHECK_EQ(ext4_dir_entry_at(MP, inode_of(MP "d/entry-00"), &off, &ino, &type, name),
+             ENOTDIR);
+    umount_rw();
+    check_clean(&rd);
+    ramdisk_close(&rd);
+}
+
 // Replace on rename (lib/lwext4/SOS-CHANGES.md): the old file moves to the name given, the new
 // one takes its place, in one transaction.
 TEST(rename_replaces_and_displaces)
 {
     ramdisk_t rd;
     CHECK(ramdisk_open(&rd, 32 * MB));
-    CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid), EOK);
+    CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid, NULL), EOK);
     mount_rw(&rd);
     CHECK_EQ(ext4_dir_mk(MP "d"), EOK);
     CHECK_EQ(ext4_dir_mk(MP "e"), EOK);
@@ -418,7 +598,7 @@ TEST(the_mount_gives_back_all_it_allocates)
 {
     ramdisk_t rd;
     CHECK(ramdisk_open(&rd, 32 * MB));
-    CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid), EOK);
+    CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid, NULL), EOK);
     ext4_mem_stats_t st;
     ext4_mem_stats(&st);
     CHECK_EQ(st.now, 0);
@@ -437,7 +617,7 @@ TEST(the_budget_refuses)
 {
     ramdisk_t rd;
     CHECK(ramdisk_open(&rd, 32 * MB));
-    CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid), EOK);
+    CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid, NULL), EOK);
     ext4_mem_reset_peak();
     ext4_mem_set_budget(6 * 1024);
     CHECK_EQ(ext4_device_register(&rd.bd, "sd"), EOK);
@@ -479,6 +659,9 @@ TEST_MAIN(
     RUN(the_journal_block_map_is_checked_at_1k);
     RUN(a_volume_from_linux_mkfs_defaults_is_refused);
     RUN(a_volume_from_linux_mkfs_with_sos_options_passes);
+    RUN(new_inodes_take_the_hooks_time);
+    RUN(the_hash_seed_is_the_callers);
+    RUN(the_accessors);
     RUN(rename_replaces_and_displaces);
     RUN(the_mount_gives_back_all_it_allocates);
     RUN(the_budget_refuses);

@@ -3727,6 +3727,87 @@ void ext4_dir_entry_rewind(ext4_dir *dir)
 	dir->next_off = 0;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): include/ext4.h's accessors. */
+struct ext4_fs *ext4_mount_fs(const char *mount_point)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	return mp && mp->mounted ? &mp->fs : NULL;
+}
+
+int ext4_inode_generation(const char *mount_point, uint32_t ino,
+			  uint32_t *gen)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	struct ext4_inode_ref ref;
+	int r;
+
+	if (!mp)
+		return ENOENT;
+	EXT4_MP_LOCK(mp);
+	r = ext4_fs_get_inode_ref(&mp->fs, ino, &ref);
+	if (r == EOK) {
+		*gen = ext4_inode_get_generation(ref.inode);
+		r = ext4_fs_put_inode_ref(&ref);
+	}
+	EXT4_MP_UNLOCK(mp);
+	return r;
+}
+
+int ext4_dir_entry_at(const char *mount_point, uint32_t dir_ino, uint64_t *off,
+		      uint32_t *ino, uint8_t *type, char name[256])
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	struct ext4_inode_ref ref;
+	struct ext4_dir_iter it;
+	uint32_t bs;
+	int r;
+
+	if (!mp)
+		return ENOENT;
+	EXT4_MP_LOCK(mp);
+	r = ext4_fs_get_inode_ref(&mp->fs, dir_ino, &ref);
+	if (r != EOK)
+		goto Unlock;
+	if (!ext4_inode_is_type(&mp->fs.sb, ref.inode,
+				EXT4_INODE_MODE_DIRECTORY)) {
+		r = ENOTDIR;
+		goto Put;
+	}
+
+	/* From the start of the offset's block: an entry removed since the
+	 * offset was given is merged into the one before it, so the offset
+	 * may now fall inside a record. Linux's readdir does the same. */
+	bs = ext4_sb_get_block_size(&mp->fs.sb);
+	r = ext4_dir_iterator_init(&it, &ref, *off - *off % bs);
+	while (r == EOK && it.curr &&
+	       (it.curr_off < *off || !ext4_dir_en_get_inode(it.curr)))
+		r = ext4_dir_iterator_next(&it);
+	if (r == EOK && !it.curr)
+		r = ENOENT;
+	if (r == EOK) {
+		uint16_t len = ext4_dir_en_get_name_len(&mp->fs.sb, it.curr);
+		if (len > 255) {
+			r = EIO;	/* a damaged entry */
+			goto Fini;
+		}
+		memcpy(name, it.curr->name, len);
+		name[len] = 0;
+		*ino = ext4_dir_en_get_inode(it.curr);
+		*type = ext4_dir_en_get_inode_type(&mp->fs.sb, it.curr);
+		*off = it.curr_off + ext4_dir_en_get_entry_len(it.curr);
+	}
+Fini:
+	ext4_dir_iterator_fini(&it);
+Put:
+	if (r == EOK)
+		r = ext4_fs_put_inode_ref(&ref);
+	else
+		ext4_fs_put_inode_ref(&ref);
+Unlock:
+	EXT4_MP_UNLOCK(mp);
+	return r;
+}
+
 /**
  * @}
  */

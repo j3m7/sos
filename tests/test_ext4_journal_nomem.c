@@ -408,7 +408,7 @@ int main(int argc, char **argv)
     }
     ramdisk_t rd;
     if (!ramdisk_open(&rd, IMAGE_BYTES) ||
-        ext4_format(&rd.bd, &ext4_format_default, uuid) != EOK) {
+        ext4_format(&rd.bd, &ext4_format_default, uuid, NULL) != EOK) {
         fprintf(stderr, "format failed\n");
         return 1;
     }

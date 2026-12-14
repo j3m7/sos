@@ -297,16 +297,24 @@ static void fill_sb(struct fs_aux_info *aux_info, struct ext4_mkfs_info *info)
 	sb->journal_backup_type = 1;
 	sb->journal_dev = to_le32(0);
 	sb->last_orphan = to_le32(0);
-	sb->hash_seed[0] = to_le32(0x11111111);
-	sb->hash_seed[1] = to_le32(0x22222222);
-	sb->hash_seed[2] = to_le32(0x33333333);
-	sb->hash_seed[3] = to_le32(0x44444444);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the caller's seed. */
+	if (info->hash_seed[0] | info->hash_seed[1] | info->hash_seed[2] |
+	    info->hash_seed[3]) {
+		for (int i = 0; i < 4; i++)
+			sb->hash_seed[i] = to_le32(info->hash_seed[i]);
+	} else {
+		sb->hash_seed[0] = to_le32(0x11111111);
+		sb->hash_seed[1] = to_le32(0x22222222);
+		sb->hash_seed[2] = to_le32(0x33333333);
+		sb->hash_seed[3] = to_le32(0x44444444);
+	}
 	sb->default_hash_version = EXT2_HTREE_HALF_MD4;
 	sb->checksum_type = 1;
 	sb->desc_size = to_le16(info->dsc_size);
 	sb->default_mount_opts = to_le32(0);
 	sb->first_meta_bg = to_le32(0);
-	sb->mkfs_time = to_le32(0);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the caller's time. */
+	sb->mkfs_time = to_le32(ext4_time_hook ? ext4_time_hook() : 0);
 
 	sb->reserved_blocks_count_hi = to_le32(0);
 	sb->min_extra_isize = to_le32(sizeof(struct ext4_inode) -

@@ -58,6 +58,9 @@
 
 #include <string.h>
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): include/ext4_fs.h. */
+uint32_t (*ext4_time_hook)(void);
+
 int ext4_fs_init(struct ext4_fs *fs, struct ext4_blockdev *bdev,
 		 bool read_only)
 {
@@ -934,6 +937,11 @@ int ext4_fs_alloc_inode(struct ext4_fs *fs, struct ext4_inode_ref *inode_ref,
 	/* Initialize i-node */
 	struct ext4_inode *inode = inode_ref->inode;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): one more than the
+	 * slot's last occupant's, so that the inode number and generation
+	 * name one file and not the one before it (upstream wrote 0). */
+	uint32_t generation = ext4_inode_get_generation(inode) + 1;
+
 	memset(inode, 0, inode_size);
 
 	uint32_t mode;
@@ -969,16 +977,22 @@ int ext4_fs_alloc_inode(struct ext4_fs *fs, struct ext4_inode_ref *inode_ref,
 	ext4_inode_set_uid(inode, 0);
 	ext4_inode_set_gid(inode, 0);
 	ext4_inode_set_size(inode, 0);
-	ext4_inode_set_access_time(inode, 0);
-	ext4_inode_set_change_inode_time(inode, 0);
-	ext4_inode_set_modif_time(inode, 0);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the caller's time. */
+	uint32_t now = ext4_time_hook ? ext4_time_hook() : 0;
+	ext4_inode_set_access_time(inode, now);
+	ext4_inode_set_change_inode_time(inode, now);
+	ext4_inode_set_modif_time(inode, now);
 	ext4_inode_set_del_time(inode, 0);
 	ext4_inode_set_blocks_count(&fs->sb, inode, 0);
 	ext4_inode_set_flags(inode, 0);
-	ext4_inode_set_generation(inode, 0);
+	ext4_inode_set_generation(inode, generation);
 	if (inode_size > EXT4_GOOD_OLD_INODE_SIZE) {
 		uint16_t size = ext4_get16(&fs->sb, want_extra_isize);
 		ext4_inode_set_extra_isize(&fs->sb, inode, size);
+		/* Changed by SOS: the creation time, where the inode has it. */
+		if (size >= offsetof(struct ext4_inode, crtime) +
+			    sizeof(inode->crtime) - EXT4_GOOD_OLD_INODE_SIZE)
+			ext4_inode_set_crtime(inode, now);
 	}
 
 	memset(inode->blocks, 0, sizeof(inode->blocks));

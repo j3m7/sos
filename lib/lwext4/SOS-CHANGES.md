@@ -234,3 +234,44 @@ block records (`jbd_trans_drop()`, `jbd_journal_drop()`) and every cached block
 (`ext4_bcache_drop_all()`), with no I/O, and lets go of the mount and its block device. The
 journal's needs-recovery flag stays as the card has it, so the next mount's recovery finishes
 whatever the log holds.
+
+### `src/ext4_fs.c`, `src/ext4_mkfs.c`, `include/ext4_fs.h`: a time hook
+
+docs/design/ext4.md §5.2, 4. Offer upstream (lwext4 has no time source at all).
+
+A new inode's access, change and modification times were 0, and so was the superblock's making
+time. `ext4_time_hook`, if set, gives the time (UTC seconds) they take, and the creation time
+too where the inode has room for it. Without it they stay 0. Later times are the file layer's
+to set (§4.4).
+
+### `src/ext4_mkfs.c`, `include/ext4_mkfs.h`: the directory hash's seed from the caller
+
+docs/design/ext4.md §5.2, 5. Offer upstream.
+
+`ext4_mkfs()` wrote the same four constants as every volume's hash seed, so anyone could
+make names that land in one hash bucket. `ext4_mkfs_info` gains `hash_seed`: the caller's
+words, or the old constants if all four are 0. `sd format` gives random words.
+
+### `src/ext4_fs.c`: a new inode's generation
+
+Found while adding the accessors below; offer upstream.
+
+Every inode lwext4 made had generation 0, so the inode number and generation (what NFS and SOS's
+file layer use to tell files apart, docs/design/ext4.md §4.1) named a file and whichever file
+had that inode before it alike. A new inode now takes its slot's previous generation plus one.
+Linux uses a random number instead; either differs from the last occupant's.
+
+### `src/ext4.c`, `include/ext4.h`: accessors for a backend with its own cursors
+
+docs/design/ext4.md §15. SOS's addition.
+
+SOS's directory handle has 128 bytes for the backend, and `ext4_dir` (about 300) holds a whole
+entry. The backend keeps the directory's inode, generation and an offset instead, and needs:
+
+- `ext4_mount_fs()`: the mount's `struct ext4_fs`, for `ext4_fs.h`'s calls;
+- `ext4_inode_generation()`: an inode's generation, by number;
+- `ext4_dir_entry_at()`: the first used entry at or after an offset, its name written into the
+  caller's 256 bytes, and the offset to look from next. The offset's block is read from its
+  start. An offset given before the directory changed can fall inside a newer, longer record.
+  Read there directly, the call returned `EIO` or a wrong entry. This is what Linux's readdir does
+  when a directory changes under it.
