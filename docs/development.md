@@ -977,10 +977,13 @@ To find what caused a peak:
    - its name, and where it was called from.
 
    Below each chain, it prints the chain's depth as Release builds it, and the functions without
-   the hooks that the innermost call calls. The Release figure takes each frame from the `.su`
-   files (GCC's clones, `foo.constprop.0`, included), the outermost call's too. It names what it
-   can't settle: a call inlined in the traced build that Release keeps out of line (`+0?`: its
-   Release frame isn't counted), and a call Release inlines into its caller.
+   the hooks that the innermost call calls. For the Release figure, the Release image decides
+   call by call whether the callee is out of line there: a direct call to it, or to a clone of
+   it (`foo.constprop.0`), from the Release function the code is in. If it is, its frame comes
+   from Release's `.su` files. If it isn't, it was inlined and adds nothing. The tool lists the
+   calls each way, and the tail calls, which it counts high. A frame it can't settle (no `.su`
+   figure, or a caller it couldn't place) is kept as traced and marked `?`. The two builds may be
+   in different checkouts of the same commit: paths are compared from each one's source tree.
 
 **Reading the result:**
 
