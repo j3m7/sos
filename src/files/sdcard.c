@@ -18,7 +18,6 @@
 #include "hardware/spi.h"
 #include "pico/stdlib.h"
 
-#include "diskio.h"
 #include "ff.h"
 #include "f_util.h"
 #include "hw_config.h"
@@ -160,20 +159,43 @@ static uint32_t get_num_sectors_cached(sd_card_t *c) {
     return lib_get_num_sectors(c);
 }
 
-// FatFs's CTRL_SYNC, with the driver's answer. The library's glue (lib/sdcard/src/glue.c,
-// v3.6.2) calls sync() and returns RES_OK whatever it said, so a failed stop of an open
-// multi-block write (CMD25) never reached FatFs: f_sync() and f_close() said FR_OK for bytes the
-// card may not have (#494). The link wraps disk_ioctl (CMakeLists.txt) and this answers
-// CTRL_SYNC itself; everything else goes to the library's.
-DRESULT __real_disk_ioctl(BYTE pdrv, BYTE cmd, void *buff);
-DRESULT __wrap_disk_ioctl(BYTE pdrv, BYTE cmd, void *buff);
-DRESULT __wrap_disk_ioctl(BYTE pdrv, BYTE cmd, void *buff) {
-    if (cmd != CTRL_SYNC)
-        return __real_disk_ioctl(pdrv, cmd, buff);
-    sd_card_t *c = sd_get_by_num(pdrv);
-    if (!c)
-        return RES_PARERR;
-    return card_sync(c) == SD_BLOCK_DEVICE_ERROR_NONE ? RES_OK : RES_ERROR;
+bool sdcard_sync(void) {
+    return card_sync(&card) == SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
+// Long calls (freecount_get(), sdcard.h): every block read is progress, so it feeds the watchdog.
+static bool long_call;              // core 0 only, as every card call
+
+void sdcard_long_call(bool on) {
+    long_call = on;
+}
+
+// The card through the driver itself, as the library's FatFs glue does it (lib/sdcard/src/
+// glue.c), so these say nothing to FatFs: the status (card detect read first), initialization
+// (the driver set up first), and the volume's sectors through the block hooks, decrypted or
+// encrypted on an encrypted card.
+static bool driver_init(void);
+
+static DSTATUS card_status(void) {
+    sd_card_detect(&card);                  // fast: a GPIO read
+    return card.state.m_Status;
+}
+
+static DSTATUS card_initialize(void) {
+    if (!driver_init())
+        return STA_NOINIT;
+    DSTATUS st = card_status();
+    if (st & STA_NODISK)
+        return st;
+    return card.init(&card);
+}
+
+static bool card_read(uint8_t *buf, uint32_t sector, uint32_t count) {
+    return card.read_blocks(&card, buf, sector, count) == SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
+static bool card_write(const uint8_t *buf, uint32_t sector, uint32_t count) {
+    return card.write_blocks(&card, buf, sector, count) == SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
 static struct { uint32_t writes, reads, sectors, last_sector, last_count; } io_stats;
@@ -394,7 +416,8 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
     ra.limit = c->state.sectors > off ? c->state.sectors - off : 0;
     ra_err = SD_BLOCK_DEVICE_ERROR_NONE;
     bool ok = readahead_read(&ra, buf, sector, count, ra_fetch, c);
-    freecount_on_read();                            // a count: progress (freecount.h)
+    if (long_call)
+        wdog_feed();                        // a long call: progress (sdcard_long_call())
     if (ok)
         return SD_BLOCK_DEVICE_ERROR_NONE;
     return ra_err != SD_BLOCK_DEVICE_ERROR_NONE ? ra_err : SD_BLOCK_DEVICE_ERROR_NO_DEVICE;
@@ -582,7 +605,7 @@ static void detect(void) {
 static DSTATUS (*lib_init)(sd_card_t *);
 
 static DSTATUS init_layer(sd_card_t *c) {
-    // The library calls init on every disk_initialize(), also when the card is already up:
+    // The library calls init on every card_initialize(), also when the card is already up:
     // detect only on a real initialization (or if the kind was forgotten), so a locked card is
     // logged once per insertion rather than at every try.
     bool was_up = !(c->state.m_Status & STA_NOINIT);
@@ -692,12 +715,12 @@ typedef enum {
 
 // Initialize the card if it isn't and find its kind, with the retries a mount gets: a card
 // locked for lack of a key is looked at again once there is one, one locked for lack of memory
-// is tried again, and one whose kind was forgotten is detected again. Afterwards disk_read(0)
+// is tried again, and one whose kind was forgotten is detected again. Afterwards card_read()
 // reads the volume (decrypted on an encrypted card). Used by mount() and by `sd check`.
 static card_open_t card_open(shell_t *sh) {
     if (detect_says_empty())
         return CARD_NONE;                   // no init attempt, no driver error lines (#451)
-    if (disk_initialize(0) & STA_NOINIT)
+    if (card_initialize() & STA_NOINIT)
         return CARD_NONE;
     if (card_kind == KIND_LOCKED && locked_without_key) {
         // The board has been set up since (it has an owner secret now): the answer, or at
@@ -1369,7 +1392,7 @@ static void format_answered(shell_t *sh, const char *answer) {
     // question waits, and the card may have been swapped (#559).
     card.state.m_Status |= STA_NOINIT;
     card.state.sectors = 0;
-    if (!(disk_initialize(0) & STA_NOINIT) &&
+    if (!(card_initialize() & STA_NOINIT) &&
         !cardid_same(format_cid, (const uint8_t *)&card.state.CID)) {
         shell_eprintf(sh, "not formatted: the card changed since the question (put the card "
                           "shown back, or run sd format again)\n");
@@ -1377,9 +1400,9 @@ static void format_answered(shell_t *sh, const char *answer) {
         heap_release(HEAP_FILES, work);
         return;
     }
-    if ((disk_status(0) & STA_NOINIT) ||
+    if ((card_status() & STA_NOINIT) ||
         !(format_plain ? start_plain(sh) : start_encrypted(sh))) {
-        if (disk_status(0) & STA_NOINIT)
+        if (card_status() & STA_NOINIT)
             shell_printf(sh, "format failed: no card\n");
         crypt_off();
         heap_release(HEAP_FILES, work);
@@ -1481,7 +1504,7 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
     // Make sure there's a card, and show what's on it now. A card unmounted by hand isn't
     // mounted for the question (#766): only initialized, to name it; a "yes" mounts it.
     if (unmounted_by_hand && !card.state.mounted) {
-        if (disk_initialize(0) & STA_NOINIT) {
+        if (card_initialize() & STA_NOINIT) {
             shell_printf(sh, "no card\n");
             return;
         }
@@ -1522,7 +1545,7 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
 // docs/design/sd-check.md has the design. The check runs only on an unmounted card, as a shell
 // job, with the `checking` flag set throughout: nothing mounts the card meanwhile (sdcard_mount(),
 // sdcard_mount_retry(), mount()) and the other `sd` commands refuse. The checker (files/fsck.c)
-// reads the volume through the layer (disk_read(0), decrypted on an encrypted card) and never
+// reads the volume through the layer (card_read(), decrypted on an encrypted card) and never
 // writes. Every way it ends goes through check_end(), which leaves the card as `sd unmount` does.
 //
 // `sd check fix` (design §10.3) is the same job around files/fsck_repair.h: the check, then the
@@ -1530,7 +1553,7 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
 // the question waits the job has ended but its memory is kept (fix_asking) and `checking` stays
 // set: the answer (on_fix_confirm()) goes on or ends through check_end(), and a question the
 // console drops unanswered (it locked itself) is ended by check_orphaned(). Repair writes one
-// sector at a time through the layer (disk_write(0): encrypted on an encrypted card, and through
+// sector at a time through the layer (card_write(): encrypted on an encrypted card, and through
 // `sd fault`'s hook in test builds), and stops at the first that fails.
 
 #define CHECK_STEP_US     20000             // work per job step, as files.c's STEP_US
@@ -1574,13 +1597,13 @@ static bool check_read(void *ctx, uint64_t lba, uint32_t count, uint8_t *buf) {
     (void)ctx;
     if (count == 0 || lba > UINT32_MAX - count)     // the driver takes 32-bit sector numbers
         return false;
-    return disk_read(0, buf, (LBA_t)lba, (UINT)count) == RES_OK;
+    return card_read(buf, (uint32_t)lba, count);
 }
 
-// Repair's writes, one sector each (fsck_repair.h). Anything but RES_OK stops the repair.
+// Repair's writes, one sector each (fsck_repair.h). A failed write stops the repair.
 static bool check_write(void *ctx, uint64_t lba, uint32_t count, const uint8_t *buf) {
     check_job_t *j = ctx;
-    if (count != 1 || lba > UINT32_MAX - count || disk_write(0, buf, (LBA_t)lba, 1) != RES_OK)
+    if (count != 1 || lba > UINT32_MAX - count || !card_write(buf, (uint32_t)lba, 1))
         return false;
     j->written++;
     return true;
@@ -2006,13 +2029,13 @@ bool sdcard_ext4_test_begin(uint64_t *sectors, char *why, size_t why_len) {
 bool sdcard_ext4_test_read(uint64_t lba, uint32_t count, uint8_t *buf) {
     if (!checking || count == 0 || lba > UINT32_MAX - count)
         return false;
-    return disk_read(0, buf, (LBA_t)lba, (UINT)count) == RES_OK;
+    return card_read(buf, (uint32_t)lba, count);
 }
 
 bool sdcard_ext4_test_write(uint64_t lba, uint32_t count, const uint8_t *buf) {
     if (!checking || count == 0 || lba > UINT32_MAX - count)
         return false;
-    return disk_write(0, buf, (LBA_t)lba, (UINT)count) == RES_OK;
+    return card_write(buf, (uint32_t)lba, count);
 }
 
 bool sdcard_ext4_test_sync(void) {

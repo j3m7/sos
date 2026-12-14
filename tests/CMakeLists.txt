@@ -186,6 +186,7 @@ set(FS_STUB_SRC ${FS_LAYER_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/fs_stub_backend.c
 set(FS_FAT_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_fat.c ${SOS_ROOT}/src/fs/fs_fat_fold.c
     ${SOS_ROOT}/src/files/logreaders.c
     ${SOS_ROOT}/src/files/fattime.c ${SOS_ROOT}/src/files/freecount.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/sdcard_long_call_stub.c
     ${SOS_ROOT}/src/time/timeconv.c ${CMAKE_CURRENT_SOURCE_DIR}/fs_fat_unwrapped.c)
 
 # src/files/files.c and rm.c: the file commands' words (`cat 'my file'`), ls's listing, and the card side
@@ -2374,7 +2375,7 @@ set(FS_FAT_TEST_SOURCES fsck_disk.c ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/f
     ${SOS_ROOT}/src/fs/fs_gets.c ${SOS_ROOT}/src/fs/fs_table.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/fclose_wrap.c
     ${SOS_ROOT}/src/files/fattime.c ${SOS_ROOT}/src/files/freecount.c
-    ${SOS_ROOT}/src/time/timeconv.c)
+    sdcard_long_call_stub.c ${SOS_ROOT}/src/time/timeconv.c)
 foreach(t test_fs_layer_fatfs test_fs_fat)
     if (t STREQUAL test_fs_layer_fatfs)
         add_executable(${t} test_fs_layer.c ${FS_FAT_TEST_SOURCES})

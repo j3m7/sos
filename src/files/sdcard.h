@@ -34,6 +34,16 @@ bool sdcard_mount_retry(void);
 // Is a card mounted now? Never mounts one.
 bool sdcard_mounted(void);
 
+// For the FatFs backend's disk glue (src/fs/fat/disk_ioctl.c): the driver's sync, which closes
+// a multi-block write it left open and waits for the card. False if it failed: a write said to
+// have worked may not be on the card (#494).
+bool sdcard_sync(void);
+
+// While on, every block read feeds the watchdog: for one call that reads the card for longer
+// than the watchdog allows but makes progress all along (f_getfree() counting free space).
+// Core 0 only.
+void sdcard_long_call(bool on);
+
 // Card detect (#191): watch the socket's switch on `gpio` (0..29, active low with the internal
 // pull-up), or -1 for none. Called once at boot from the configuration (sd_card_detect).
 void sdcard_detect_setup(int gpio);
