@@ -86,9 +86,13 @@ if (PYTHON3_EXE)
     add_test(NAME lint_messages COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-messages.py ${SOS_ROOT})
     # tools/lint-console-only.py: a SHELL_ADMIN command's page marks it console only (#542).
     add_test(NAME lint_console_only COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-console-only.py ${SOS_ROOT})
+    # tools/lint-fs-headers.py: FatFs's and lwext4's headers stay inside src/fs (#1198), on the
+    # tree and on planted files.
+    add_test(NAME lint_fs_headers COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-fs-headers.py ${SOS_ROOT})
+    add_test(NAME lint_fs_headers_check COMMAND ${SOS_ROOT}/tools/test/lint-fs-headers-test.sh)
 else()
     # Said, so a missing interpreter isn't a quietly shorter suite (CI fails on the warning, #551).
-    message(WARNING "python3 not found: the lint_messages and lint_console_only tests are skipped")
+    message(WARNING "python3 not found: the lint_messages, lint_console_only and lint_fs_headers tests are skipped")
 endif()
 
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
