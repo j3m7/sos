@@ -1200,9 +1200,9 @@ for dev-3 and, for the stack, the testing-methods validation's write-up.
   per open or the limit follows the figure. The log readers' rule is already the layer's
   (`fs_table_yield()`); over ext4 nothing else keeps it.
 - **Names in the ext4 build.** The backend is case-sensitive (`name_fold` NULL). `path.c`'s
-  dropping of trailing dots and spaces stays until phase 4 deletes it (§6): in the ext4 build
-  such names are refused or trimmed as now. The differential test draws names those rules
-  don't touch.
+  exFAT rules stay until phase 4 deletes them (§6): a new name ending in a space or a dot is
+  still refused, and protected paths still match without case or trailing dots, which only
+  protects more. The differential test draws names those rules don't touch.
 - **`FS_NOTDIR` ("not a directory")** is first seen over ext4; its words are the layer's
   already (#1253, #1255).
 - **"The suite"** in "done when": the host tests with the ext4 variants, and on dev-3 the
