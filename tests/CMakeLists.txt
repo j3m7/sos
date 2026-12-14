@@ -194,14 +194,14 @@ set(FS_FAT_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_fat.c ${SOS_ROOT}/src/fs/fs
     ${SOS_ROOT}/src/time/timeconv.c ${CMAKE_CURRENT_SOURCE_DIR}/fs_fat_unwrapped.c)
 
 # src/files/files.c and rm.c: the file commands' words (`cat 'my file'`), ls's listing, and the card side
-# of tee and `>` under the real src/shell/pipe.c (when a file being written is synced), with FatFs
-# and the SD card stood in for (tests/stubs, a card in memory); and src/shell/cmdcheck.c, the
-# command tables' rule.
+# of tee and `>` under the real src/shell/pipe.c (when a file being written is synced), over the
+# file layer's backend in memory (FS_MEM_SRC), the rest of the SD card stood in for (tests/stubs);
+# and src/shell/cmdcheck.c, the command tables' rule.
 add_executable(test_files ${SOS_ROOT}/src/core/loopwake.c test_files.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/rm.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/fileform.c
-    ${FS_STUB_SRC})
+    ${FS_MEM_SRC})
 target_include_directories(test_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME files COMMAND test_files)
 

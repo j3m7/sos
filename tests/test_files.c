@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Unit tests for src/files/files.c: the file commands' arguments, run from typed lines the way
-// the shell runs them (words_split(), then shell.c's dispatch), over a card in memory that
-// stands in for FatFs (tests/stubs/ff.h). And the command tables' rule (shell_tables_check(),
+// the shell runs them (words_split(), then shell.c's dispatch), over the file layer's backend in
+// memory (src/fs/fs_mem.c). And the command tables' rule (shell_tables_check(),
 // src/shell/cmdcheck.c) over files_commands and over tables made to break it. ls's listing, and
 // when a file that tee, `>` or cp is writing gets synced (#218), with the real src/shell/pipe.c
 // for the redirect. And files_install_part() (fetch's and gunzip's .part put in place), with
@@ -13,8 +13,6 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#include "ff.h"
-#include "f_util.h"
 #include "pico/stdlib.h"
 
 #include "core/heap.h"
@@ -22,72 +20,34 @@
 #include "files/files.h"
 #include "files/rm.h"
 #include "files/sdcard.h"
+#include "fs/fs_mem.h"
+#include "fs/fs_vol.h"
 #include "lua/lua_host.h"
 #include "shell/complete.h"
 #include "shell/fileform.h"
 #include "shell/script.h"
 #include "shell/shell.h"
 #include "shell/words.h"
-#include "fs_stub_backend.h"
 #include "test.h"
 #include "time/tzshow.h"
 
-// --- a card in memory, behind FatFs's functions -------------------------------------------------
-
-#define CARD_FILES 16
+// --- the card: the file layer's backend in memory (src/fs/fs_mem.c) ----------------------------
 
 // FatFs writes a file's directory entry (size, date) only at f_sync() and f_close(): until then
-// f_stat() and f_readdir() see the size it had, and a new file shows date and time zero.
-#define DATE_OLD  ((46u << 9) | (11u << 5) | 27u)     // 2026-11-27, a file already on the card
-#define TIME_OLD  ((17u << 11) | (42u << 5))          // 17:42
-#define DATE_NOW  ((46u << 9) | (11u << 5) | 28u)     // 2026-11-28, written out by sync or close
-#define TIME_NOW  ((9u << 11) | (5u << 5))            // 09:05
+// f_stat() and f_readdir() see the size it had, and a new file shows no date. fs_mem does the
+// same with fs_mem_entry_sizes() on (setup()), dating what it writes out by its clock (T_NOW).
+#define T_OLD 1795801320        // 2026-11-27 17:42 UTC, a file already on the card
+#define T_NOW 1795856700        // 2026-11-28 09:05 UTC, written out by sync or close
 
-static struct {
-    char path[256];             // absolute; "" for a free slot
-    bool dir;
-    char data[256];
-    size_t len;
-    size_t entry_len;           // the size in the directory entry
-    uint16_t fdate, ftime;      // the date in the directory entry
-} card[CARD_FILES];
-
+// The syncs the layer asked for (fs_mem_watch()): the file, its length then, the clock then.
 #define SYNCS_MAX 16
 typedef struct {
-    int slot;
-    size_t len;                 // the file's length then
-    uint64_t at;                // the clock then
+    fs_id_t id;
+    uint64_t len;
+    uint64_t at;
 } sync_t;
 static sync_t syncs[SYNCS_MAX];
 static int nsyncs;
-static FRESULT sync_result;     // what f_sync() returns
-static UINT read_max;           // f_read() reads at most this much (0: no limit)
-static int read_calls;          // f_read() calls since setup()
-
-static void card_clear(void) {
-    memset(card, 0, sizeof(card));
-}
-
-static int card_find(const char *path) {
-    for (int i = 0; i < CARD_FILES; i++)
-        if (card[i].path[0] && !strcmp(card[i].path, path))
-            return i;
-    return -1;
-}
-
-static int card_add(const char *path, bool dir, const char *data) {
-    for (int i = 0; i < CARD_FILES; i++)
-        if (!card[i].path[0]) {
-            snprintf(card[i].path, sizeof(card[i].path), "%s", path);
-            card[i].dir = dir;
-            snprintf(card[i].data, sizeof(card[i].data), "%s", data ? data : "");
-            card[i].len = card[i].entry_len = strlen(card[i].data);
-            card[i].fdate = DATE_OLD;
-            card[i].ftime = TIME_OLD;
-            return i;
-        }
-    return -1;
-}
 
 // The clock moves `tick` on each reading (cp's steps end on it), and the test moves it on.
 static uint64_t now, tick = 1000;
@@ -96,161 +56,71 @@ uint64_t time_us_64(void) {
     return now += tick;
 }
 
-FSIZE_t test_f_size(const FIL *fp) {
-    return card[fp->slot].len;
+static void watch_syncs(fs_mem_op_t op, fs_id_t id, uint64_t size) {
+    if (op == FS_MEM_SYNC && nsyncs < SYNCS_MAX)
+        syncs[nsyncs++] = (sync_t){id, size, now};
 }
 
-FRESULT f_open(FIL *fp, const char *path, uint8_t mode) {
-    int i = card_find(path);
-    if (i >= 0 && card[i].dir)
-        return FR_DENIED;
-    if (i >= 0 && (mode & FA_CREATE_NEW))
-        return FR_EXIST;                            // as FatFs: a new file only
-    if (mode & FA_WRITE) {
-        if (i < 0) {
-            if ((i = card_add(path, false, "")) < 0)
-                return FR_DENIED;
-            card[i].fdate = card[i].ftime = 0;      // new: the entry is written at sync
-        } else if ((mode & FA_OPEN_APPEND) != FA_OPEN_APPEND) {
-            card[i].len = 0;
-        }
-    } else if (i < 0) {
-        return FR_NO_FILE;
+// Every sync from the next one fails as the card's I/O does (FatFs's FR_DISK_ERR), or none does.
+static void syncs_fail(bool fail) {
+    if (fail)
+        fs_mem_fail_from(FS_MEM_SYNC, 1, FS_IO);
+    else
+        fs_mem_fail(FS_MEM_SYNC, 0, FS_OK);
+}
+
+// A file already on the card (dated T_OLD), or with `dir` a directory.
+static void card_add(const char *path, bool dir, const char *data) {
+    fs_mem_set_time(T_OLD);
+    if (dir)
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+    else
+        CHECK_EQ(fs_mem_put(path, data ? data : "", data ? strlen(data) : 0), FS_OK);
+    fs_mem_set_time(T_NOW);
+}
+
+static bool card_has(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
+}
+
+static bool card_dir(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK && st.kind == FS_KIND_DIR;
+}
+
+// The file's contents as a string (NULL if there is no such file), until the next call.
+static const char *card_data(const char *path) {
+    static char buf[4096];
+    size_t n = 0;
+    if (fs_mem_get(path, buf, sizeof(buf) - 1, &n) != FS_OK)
+        return NULL;
+    buf[n < sizeof(buf) - 1 ? n : sizeof(buf) - 1] = '\0';
+    return buf;
+}
+
+// The size the file's directory entry has (what ls shows), 0 if there is no such file.
+static uint64_t card_entry_len(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK ? st.size : 0;
+}
+
+// The file's identity (fs_file_id()), {0} if it can't be opened.
+static fs_id_t card_id(const char *path) {
+    fs_file_t f;
+    fs_id_t id = {0, 0};
+    if (fs_open(&f, &FS_SYSTEM, path, FS_O_READ) == FS_OK) {
+        CHECK_EQ(fs_file_id(&f, &id), FS_OK);
+        fs_close(&f);
     }
-    fp->slot = i;
-    fp->mode = mode;
-    fp->pos = (mode & FA_OPEN_APPEND) == FA_OPEN_APPEND ? card[i].len : 0;
-    return FR_OK;
+    return id;
 }
 
-static void entry_write(int i) {
-    card[i].entry_len = card[i].len;
-    card[i].fdate = DATE_NOW;
-    card[i].ftime = TIME_NOW;
-}
-
-FRESULT f_sync(FIL *fp) {
-    if (nsyncs < SYNCS_MAX)
-        syncs[nsyncs++] = (sync_t){fp->slot, card[fp->slot].len, now};
-    if (sync_result == FR_OK)
-        entry_write(fp->slot);
-    return sync_result;
-}
-
-FRESULT f_close(FIL *fp) {
-    if (fp->mode & FA_WRITE && card[fp->slot].path[0])
-        entry_write(fp->slot);
-    return FR_OK;
-}
-
-static uint32_t card_gen = 1;       // sdcard_generation() below
-// The card is pulled and put back after the step that made that many reads: between two passes
-// of the main loop, where the firmware mounts a card (shell_run_job() below moves card_gen).
-static int reads, swap_at_read;
-static bool swap_due;
-
-FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
-    read_calls++;
-    if (swap_at_read && ++reads == swap_at_read)
-        swap_due = true;
-    size_t left = card[fp->slot].len - fp->pos;
-    if (read_max && btr > read_max)
-        btr = read_max;
-    *br = btr < left ? btr : (UINT)left;
-    memcpy(buf, card[fp->slot].data + fp->pos, *br);
-    fp->pos += *br;
-    return FR_OK;
-}
-
-FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
-    size_t room = sizeof(card[0].data) - 1 - fp->pos;
-    *bw = btw < room ? btw : (UINT)room;
-    memcpy(card[fp->slot].data + fp->pos, buf, *bw);
-    fp->pos += *bw;
-    if (fp->pos > card[fp->slot].len)
-        card[fp->slot].len = fp->pos;
-    card[fp->slot].data[card[fp->slot].len] = '\0';
-    return FR_OK;
-}
-
-FRESULT f_stat(const char *path, FILINFO *fno) {
-    int i = card_find(path);
-    if (i < 0)
-        return FR_NO_FILE;
-    memset(fno, 0, sizeof(*fno));
-    fno->fsize = card[i].entry_len;
-    fno->fdate = card[i].fdate;
-    fno->ftime = card[i].ftime;
-    fno->fattrib = card[i].dir ? AM_DIR : 0;
-    const char *slash = strrchr(path, '/');
-    snprintf(fno->fname, sizeof(fno->fname), "%s", slash ? slash + 1 : path);
-    return FR_OK;
-}
-
-static char listing[256];       // the directory ls opened
-
-FRESULT f_opendir(DIR *dp, const char *path) {
-    if (strcmp(path, "/") && (card_find(path) < 0 || !card[card_find(path)].dir))
-        return FR_NO_PATH;
-    snprintf(listing, sizeof(listing), "%s", path);
-    dp->next = 0;
-    return FR_OK;
-}
-
-// The entries directly in `listing`, in the card's order.
-FRESULT f_readdir(DIR *dp, FILINFO *fno) {
-    size_t n = strcmp(listing, "/") ? strlen(listing) : 0;
-    for (; dp->next < CARD_FILES; dp->next++) {
-        const char *p = card[dp->next].path;
-        if (p[0] && !strncmp(p, listing, n) && p[n] == '/' && !strchr(p + n + 1, '/'))
-            return f_stat(card[dp->next++].path, fno);
-    }
-    fno->fname[0] = '\0';
-    return FR_OK;
-}
-
-FRESULT f_closedir(DIR *dp) {
-    (void)dp;
-    return FR_OK;
-}
-
-FRESULT f_mkdir(const char *path) {
-    if (card_find(path) >= 0)
-        return FR_EXIST;
-    return card_add(path, true, NULL) >= 0 ? FR_OK : FR_DENIED;
-}
-
-// Renames and deletes that fail on demand (files_install_part()): bit n of rename_fail fails the
-// n-th f_rename() since setup() (from 0) with FR_DENIED; unlink_fail fails every f_unlink().
-static unsigned rename_calls, rename_fail;
-static bool unlink_fail;
-
-FRESULT f_unlink(const char *path) {
-    if (unlink_fail)
-        return FR_DENIED;
-    int i = card_find(path);
-    if (i < 0)
-        return FR_NO_FILE;
-    card[i].path[0] = '\0';
-    return FR_OK;
-}
-
-FRESULT f_rename(const char *path_old, const char *path_new) {
-    if (rename_fail & (1u << rename_calls++))
-        return FR_DENIED;
-    int i = card_find(path_old);
-    if (i < 0)
-        return FR_NO_FILE;
-    if (card_find(path_new) >= 0)
-        return FR_EXIST;
-    snprintf(card[i].path, sizeof(card[i].path), "%s", path_new);
-    return FR_OK;
-}
-
-const char *FRESULT_str(FRESULT i) {
-    (void)i;
-    return "error";
-}
+// The card is pulled and put back after the step that made the read numbered swap_at_read since
+// setup(): between two passes of the main loop, where the firmware mounts a card
+// (shell_run_job() below).
+static unsigned swap_at_read;
+static bool swapped;
 
 bool sdcard_mount(shell_t *sh) {
     (void)sh;
@@ -262,10 +132,10 @@ bool sdcard_mounted(void) {
     return card_in;
 }
 
-// The mounted card (#446): a test bumps it to act out a card pulled and put back mid-job. A
-// card dropped has none, as the layer's fs_card_id() says after the board's fs_unmount().
-uint32_t sdcard_generation(void) {
-    return card_in ? card_gen : 0;
+// The card dropped: unmounted, as the board's fs_unmount() leaves it (fs_card_id() 0).
+static void card_drop(void) {
+    card_in = false;
+    fs_unmount();
 }
 
 // --- a shell: its output, and jobs run to the end at once ---------------------------------------
@@ -389,9 +259,9 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             CHECK(!"the job never ended");
             return;
         }
-        if (swap_due) {             // a card pulled and put back between steps
-            swap_due = false;
-            card_gen++;
+        if (swap_at_read && !swapped && fs_mem_calls(FS_MEM_READ) >= swap_at_read) {
+            swapped = true;         // a card pulled and put back between steps
+            fs_mem_card_change(true);
         }
     }
 }
@@ -489,19 +359,15 @@ static void run(const char *line) {
 }
 
 static void setup(void) {
-    card_clear();
-    fs_init(&fs_stub_backend);          // the helpers on the layer reach this card
+    fs_mem_reset();
+    fs_mem_entry_sizes(true);
+    fs_mem_watch(watch_syncs);
+    fs_init(fs_mem_own_lock(false));    // the helpers on the layer reach this card
     nsyncs = 0;
-    sync_result = FR_OK;
-    read_max = 0;
-    read_calls = 0;
-    rename_calls = rename_fail = 0;
-    unlink_fail = false;
     tick = 1000;
-    card_gen = 1;
     card_in = true;
-    reads = swap_at_read = 0;
-    swap_due = false;
+    swap_at_read = 0;
+    swapped = false;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -643,12 +509,12 @@ TEST(file_forms_over_several_files) {
     CHECK(failed_calls == 1);
     // head has its line from /big's first read: the rest of /big isn't read.
     card_add("/big", false, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n");
-    read_max = 4;
-    read_calls = 0;
+    fs_mem_read_max(4);
+    unsigned reads_before = fs_mem_calls(FS_MEM_READ);
     run("head 1 /big /plain");
     CHECK_OUT("==> /big <==\none\n\n==> /plain <==\nplain\n");
-    CHECK(read_calls <= 4);         // /big: 1 read; /plain: 2 reads and the one at its end
-    read_max = 0;
+    CHECK(fs_mem_calls(FS_MEM_READ) - reads_before <= 4);  // /big: 1 read; /plain: 2 and its end
+    fs_mem_read_max(0);
     // None readable: the total still shows, as GNU wc's.
     failed_calls = 0;
     run("wc nothing nada");
@@ -684,12 +550,12 @@ TEST(cp_and_mv_take_two_words_with_spaces) {
     setup();
     run("cp \"my file\" 'copy of it'");
     CHECK(!strncmp(out, "copied 6 bytes", 14));
-    CHECK(card_find("/copy of it") >= 0);
-    CHECK(!strcmp(card[card_find("/copy of it")].data, "hello\n"));
+    CHECK(card_has("/copy of it"));
+    CHECK(!strcmp(card_data("/copy of it"), "hello\n"));
     run("mv 'copy of it' moved\\ here");
     CHECK_OUT("");
-    CHECK(card_find("/copy of it") < 0);
-    CHECK(card_find("/moved here") >= 0);
+    CHECK(!card_has("/copy of it"));
+    CHECK(card_has("/moved here"));
     run("cp plain");
     CHECK_OUT("usage: cp <from> <to>, cp <from>... <dir>\n");
     run("cp plain ''");
@@ -706,16 +572,16 @@ TEST(cp_into_a_directory_with_a_space) {
     setup();
     card_add("/new dir", true, NULL);
     run("cp plain 'new dir'");
-    CHECK(card_find("/new dir/plain") >= 0);
+    CHECK(card_has("/new dir/plain"));
     run("mv 'my file' 'new dir'");
-    CHECK(card_find("/new dir/my file") >= 0);
+    CHECK(card_has("/new dir/my file"));
 }
 
 TEST(cd_takes_one_word) {
     setup();
     run("mkdir 'new dir'");
     CHECK_OUT("");
-    CHECK(card_find("/new dir") >= 0 && card[card_find("/new dir")].dir);
+    CHECK(card_dir("/new dir"));
     run("cd 'new dir'");
     CHECK_OUT("");
     CHECK(!strcmp(sh.cwd, "/new dir"));
@@ -726,14 +592,14 @@ TEST(cd_takes_one_word) {
     CHECK(!strcmp(sh.cwd, "/"));
     run("rm 'my file'");
     CHECK_OUT("");
-    CHECK(card_find("/my file") < 0);
+    CHECK(!card_has("/my file"));
     run("rm");
     CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
     run("mkdir");
     CHECK_OUT("usage: mkdir <dir>...\n");
     run("mkdir a ''");
     CHECK_OUT("usage: mkdir <dir>...\n");
-    CHECK(card_find("/a") < 0);
+    CHECK(!card_has("/a"));
 }
 
 // #987: several directories, a job; one that fails is reported and the rest are still made.
@@ -745,18 +611,18 @@ TEST(mkdir_makes_each_directory) {
     CHECK_EQ(failed_calls, 0);
     const char *made[] = {"/a", "/b c", "/d", "/e", "/f", "/g"};
     for (size_t i = 0; i < sizeof(made) / sizeof(made[0]); i++)
-        CHECK(card_find(made[i]) >= 0 && card[card_find(made[i])].dir);
+        CHECK(card_dir(made[i]));
     CHECK(job_steps >= 2);                      // MKDIR_STEP a step
     run("mkdir h a i");                         // a is there: said, then i still made
     CHECK(strstr(out, "mkdir: a: ") != NULL);
-    CHECK(card_find("/h") >= 0 && card_find("/i") >= 0);
+    CHECK(card_has("/h") && card_has("/i"));
     CHECK_EQ(failed_calls, 1);
     failed_calls = 0;
     sh.io = &io_ssh_files;
     run("mkdir j /sys/x k");                    // a protected path among them, from SSH
     sh.io = &io_console;
     CHECK(strstr(out, "mkdir: /sys/x: not allowed to change this path\n") != NULL);
-    CHECK(card_find("/j") >= 0 && card_find("/k") >= 0 && card_find("/sys/x") < 0);
+    CHECK(card_has("/j") && card_has("/k") && !card_has("/sys/x"));
     CHECK_EQ(failed_calls, 1);
 }
 
@@ -764,11 +630,13 @@ TEST(ls_takes_paths) {
     setup();
     run("ls 'my file'");
     CHECK_OUT("           6  my file\n");
+    unsigned opendirs = fs_mem_calls(FS_MEM_OPENDIR);
     run("ls");                      // the card's directories list now (#218): setup()'s two files
     CHECK_OUT("           6  2026-11-27 17:42 UTC     my file\n"
               "           6  2026-11-27 17:42 UTC     plain\n"
               "2 files, 0 directories, 12 bytes\n");
-    CHECK(!strcmp(listing, "/"));
+    // One directory opened: the root, the only one that holds setup()'s two files.
+    CHECK_EQ(fs_mem_calls(FS_MEM_OPENDIR) - opendirs, 1);
     run("ls a b");
     CHECK_OUT("ls: a: no such file\nls: b: no such file\n");
     run("ls /plain ''");
@@ -831,17 +699,20 @@ static const char *ls_line(const char *name) {
 
 TEST(ls_says_being_written_for_a_zero_date_and_keeps_the_columns) {
     setup();
-    int i = card_add("/new", false, "abc");
-    card[i].entry_len = 0;          // as FatFs leaves a file it is writing: size 0, no date
-    card[i].fdate = card[i].ftime = 0;
-    card_add("/sub", true, NULL);
-    card[card_find("/sub")].fdate = 0;
+    fs_file_t f;                    // as FatFs leaves a file it is writing: size 0, no date
+    size_t put;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/new", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_write(&f, "abc", 3, &put), FS_OK);
+    fs_mem_set_time(0);             // a directory made with no date
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sub"), FS_OK);
+    fs_mem_set_time(T_NOW);
     run("ls");
     CHECK(strstr(out, "           0  being written            new\n") != NULL);
     CHECK(strstr(out, "       <dir>                           sub/\n") != NULL);   // no date, no phrase
     const char *a = ls_line("plain"), *b = ls_line("new");
     CHECK(a && b && strchr(a, '\n') - a - 5 == strchr(b, '\n') - b - 3);   // names line up
     CHECK(strstr(out, "3 files, 1 directories, 12 bytes\n") != NULL);
+    fs_close(&f);
 }
 
 TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
@@ -872,7 +743,7 @@ TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
     CHECK_EQ(syncs[1].at - syncs[0].at, 1000000);
     pipe_end(&sh.job.pipe);
     CHECK_EQ(nsyncs, 2);            // the close writes the rest out, without a sync
-    CHECK_EQ(card[card_find("/log")].entry_len, 108);
+    CHECK_EQ(card_entry_len("/log"), 108);
     CHECK_OUT("");                  // nothing said, nothing passed on
 }
 
@@ -915,7 +786,7 @@ TEST(tee_ends_once_when_the_ticks_sync_fails) {
     tick = 0;
     CHECK(open_stages("| tee /log"));
     pipe_write(&sh.job.pipe, "a\n", 2);
-    sync_result = FR_DISK_ERR;
+    syncs_fail(true);
     now += 1000000;
     pipe_tick(&sh.job.pipe);            // said once, the line ends
     CHECK(sh.job.pipe.done);
@@ -928,7 +799,7 @@ TEST(tee_ends_once_when_the_ticks_sync_fails) {
 TEST(tee_ends_once_when_the_sync_fails) {
     setup();
     tick = 0;
-    sync_result = FR_DISK_ERR;
+    syncs_fail(true);
     CHECK(open_stages("| tee /log"));
     pipe_write(&sh.job.pipe, "a\n", 2);
     now += 1000000;
@@ -943,7 +814,7 @@ TEST(a_typed_redirect_writes_the_file_and_dates_it) {
     setup();
     run("echo hello there > /f");
     CHECK_OUT("");
-    CHECK(!strcmp(card[card_find("/f")].data, "hello there\n"));
+    CHECK(!strcmp(card_data("/f"), "hello there\n"));
     CHECK_EQ(nsyncs, 0);            // a short line: the close writes it out
     run("ls");
     CHECK(strstr(out, "          12  2026-11-28 09:05 UTC     f\n") != NULL);
@@ -960,16 +831,16 @@ TEST(cp_syncs_a_long_copy_once_a_second) {
     char data[201];
     fill(data, 200);
     card_add("/big", false, data);
-    read_max = 1;                   // a byte a read and 5 ms a clock reading: about 25 ms and
+    fs_mem_read_max(1);                   // a byte a read and 5 ms a clock reading: about 25 ms and
     tick = 5000;                    // 3 bytes a step, 67 steps, 1.7 s in all
     uint64_t start = now;
     run("cp big copy");
     CHECK(!strncmp(out, "copied 200 bytes", 16));
-    CHECK(!strcmp(card[card_find("/copy")].data, data));
+    CHECK(!strcmp(card_data("/copy"), data));
     CHECK_EQ(nsyncs, 1);            // once, at the second's mark, mid-copy
     CHECK(syncs[0].at - start >= 1000000 && syncs[0].at - start < 1000000 + 30000);
     CHECK(syncs[0].len > 0 && syncs[0].len < 200);
-    CHECK_EQ(syncs[0].slot, card_find("/copy"));
+    CHECK(syncs[0].id.ino != 0 && syncs[0].id.ino == card_id("/copy").ino);
 }
 
 TEST(cp_fails_when_the_sync_fails) {
@@ -977,14 +848,14 @@ TEST(cp_fails_when_the_sync_fails) {
     char data[201];
     fill(data, 200);
     card_add("/big", false, data);
-    read_max = 1;
+    fs_mem_read_max(1);
     tick = 5000;
-    sync_result = FR_DISK_ERR;
+    syncs_fail(true);
     run("cp big copy");
     CHECK(!strncmp(out, "cp: the card failed a read or write (sd shows the counts)\ncp: stopped after ",
                    strlen("cp: the card failed a read or write (sd shows the counts)\ncp: stopped after ")));
     CHECK(strstr(out, " of 200 bytes; partial copy removed\n") != NULL);
-    CHECK(card_find("/copy") < 0);
+    CHECK(!card_has("/copy"));
 }
 
 // --- a card pulled and put back mid-job (#446) -----------------------------------------------------
@@ -994,15 +865,15 @@ TEST(cp_stops_when_the_card_changes_and_deletes_nothing) {
     char data[201];
     fill(data, 200);
     card_add("/big", false, data);
-    read_max = 1;
+    fs_mem_read_max(1);
     tick = 5000;                    // 3 bytes a step
     swap_at_read = 20;              // pulled and put back after the 7th step
     run("cp big copy");
     CHECK(strstr(out, "cp: stopped after ") != NULL);
     CHECK(strstr(out, " of 200 bytes: the card changed\n") != NULL);
     CHECK(strstr(out, "partial copy removed") == NULL);
-    CHECK(card_find("/copy.part") >= 0);    // the name is the new card's: left alone
-    CHECK(card_find("/copy") < 0);
+    CHECK(card_has("/copy.part"));    // the name is the new card's: left alone
+    CHECK(!card_has("/copy"));
 }
 
 // cp writes <to>.part and installs it once whole (#556): a copy that fails leaves the old <to>
@@ -1013,24 +884,24 @@ TEST(cp_keeps_the_old_destination_and_never_clobbers_a_part) {
     fill(data, 200);
     card_add("/big", false, data);
     card_add("/copy", false, "the old copy");
-    read_max = 1;
+    fs_mem_read_max(1);
     tick = 5000;
-    sync_result = FR_DISK_ERR;                  // fails mid-copy
+    syncs_fail(true);                  // fails mid-copy
     run("cp big copy");
     CHECK(strstr(out, "partial copy removed") != NULL);
-    CHECK(card_find("/copy") >= 0 && !strcmp(card[card_find("/copy")].data, "the old copy"));
-    CHECK(card_find("/copy.part") < 0);
-    sync_result = FR_OK;
-    read_max = 0;
+    CHECK(card_has("/copy") && !strcmp(card_data("/copy"), "the old copy"));
+    CHECK(!card_has("/copy.part"));
+    syncs_fail(false);
+    fs_mem_read_max(0);
     run("cp big copy");                         // a whole copy replaces it
     CHECK(!strncmp(out, "copied 200 bytes", 16));
-    CHECK(!strcmp(card[card_find("/copy")].data, data));
-    CHECK(card_find("/copy.part") < 0 && card_find("/copy.old") < 0);
+    CHECK(!strcmp(card_data("/copy"), data));
+    CHECK(!card_has("/copy.part") && !card_has("/copy.old"));
     card_add("/other.part", false, "mine");
     run("cp big other");
     CHECK(strstr(out, "cp: other.part: exists (move or remove it)") != NULL);
-    CHECK(!strcmp(card[card_find("/other.part")].data, "mine"));
-    CHECK(card_find("/other") < 0);
+    CHECK(!strcmp(card_data("/other.part"), "mine"));
+    CHECK(!card_has("/other"));
 }
 
 TEST(holds_from_an_older_card_no_longer_count) {
@@ -1038,7 +909,7 @@ TEST(holds_from_an_older_card_no_longer_count) {
     files_hold_t old = files_hold();
     CHECK(files_busy());
     CHECK(old == files_card());
-    card_gen++;                     // pulled, and a card mounted again
+    fs_mem_card_change(true);       // pulled, and a card mounted again
     CHECK(!files_busy());           // the old card's holder doesn't keep sd format refusing
     files_hold_t now_hold = files_hold();
     CHECK(files_busy());
@@ -1052,7 +923,7 @@ TEST(holds_from_an_older_card_no_longer_count) {
     // `sd unmount` look at files_busy() before they mount (Reviewer's review of #453).
     files_hold_t held = files_hold();
     CHECK(files_busy());
-    card_in = false;
+    card_drop();
     CHECK(!files_busy());
     CHECK(files_card_changed(held));
 }
@@ -1060,12 +931,12 @@ TEST(holds_from_an_older_card_no_longer_count) {
 TEST(tee_after_the_card_changed_opens_nothing) {
     setup();
     CHECK(open_stages("| tee /log"));
-    card_gen++;                     // between the line's parse and its first output
+    fs_mem_card_change(true);       // between the line's parse and its first output
     pipe_write(&sh.job.pipe, "a\n", 2);
     CHECK(sh.job.pipe.done);
     pipe_end(&sh.job.pipe);
     CHECK(strstr(out, "tee: /log: the card changed\n") != NULL);
-    CHECK(card_find("/log") < 0);   // nothing made on the new card
+    CHECK(!card_has("/log"));   // nothing made on the new card
 }
 
 TEST(echo_and_pwd_still_get_the_joined_text) {
@@ -1080,11 +951,6 @@ TEST(echo_and_pwd_still_get_the_joined_text) {
 
 // --- files_install_part(): a finished .part put in place --------------------------------------
 
-static const char *card_data(const char *path) {
-    int i = card_find(path);
-    return i >= 0 ? card[i].data : NULL;
-}
-
 static files_install_t install(bool replace, const char **why) {
     out_clear();
     return files_install_part(&sh, "cmd", "output", "/f.part", "/f", replace, why);
@@ -1097,7 +963,7 @@ TEST(install_puts_the_part_in_place) {
     CHECK_EQ(install(false, &why), FILES_INSTALLED);
     CHECK(why == NULL);
     CHECK(!strcmp(card_data("/f"), "new"));
-    CHECK(card_find("/f.part") < 0);
+    CHECK(!card_has("/f.part"));
     CHECK_OUT("");
 
     setup();                                // replacing: moved aside, then removed
@@ -1105,8 +971,8 @@ TEST(install_puts_the_part_in_place) {
     card_add("/f.part", false, "new");
     CHECK_EQ(install(true, &why), FILES_INSTALLED);
     CHECK(!strcmp(card_data("/f"), "new"));
-    CHECK(card_find("/f.old") < 0 && card_find("/f.part") < 0);
-    CHECK_EQ(rename_calls, 2);
+    CHECK(!card_has("/f.old") && !card_has("/f.part"));
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 2);
     CHECK_OUT("");
 }
 
@@ -1124,7 +990,7 @@ TEST(install_refuses_without_replace_or_onto_a_directory) {
     card_add("/f.part", false, "new");
     CHECK_EQ(install(true, &why), FILES_NOT_INSTALLED);
     CHECK(!strcmp(why, "is a directory"));
-    CHECK_EQ(rename_calls, 0);
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 0);
 }
 
 // Step 1 fails (here because a .old is already there, which is never overwritten): both kept,
@@ -1149,18 +1015,18 @@ TEST(install_puts_the_old_file_back_when_the_part_cant_take_its_name) {
     setup();
     card_add("/f", false, "old");
     card_add("/f.part", false, "new");
-    rename_fail = 1u << 1;
+    fs_mem_fail(FS_MEM_RENAME, 2, FS_ACCES);   // the second rename
     CHECK_EQ(install(true, &why), FILES_NOT_INSTALLED);
     CHECK(why != NULL);
-    CHECK(!strcmp(card_data("/f"), "old") && card_find("/f.old") < 0);
+    CHECK(!strcmp(card_data("/f"), "old") && !card_has("/f.old"));
     CHECK(!strcmp(card_data("/f.part"), "new"));
     CHECK_OUT("");
 
     setup();                                // and without an old file
     card_add("/f.part", false, "new");
-    rename_fail = 1u << 0;
+    fs_mem_fail(FS_MEM_RENAME, 1, FS_ACCES);   // the first
     CHECK_EQ(install(true, &why), FILES_NOT_INSTALLED);
-    CHECK(card_find("/f") < 0 && !strcmp(card_data("/f.part"), "new"));
+    CHECK(!card_has("/f") && !strcmp(card_data("/f.part"), "new"));
 }
 
 // Steps 2 and the putting back both fail: the old file at .old, the new one in the .part.
@@ -1169,10 +1035,10 @@ TEST(install_keeps_both_when_the_old_file_cant_be_put_back) {
     setup();
     card_add("/f", false, "old");
     card_add("/f.part", false, "new");
-    rename_fail = (1u << 1) | (1u << 2);
+    fs_mem_fail_from(FS_MEM_RENAME, 2, FS_ACCES);  // the second and the third (the last)
     CHECK_EQ(install(true, &why), FILES_KEPT);
     CHECK(!strcmp(card_data("/f.old"), "old") && !strcmp(card_data("/f.part"), "new"));
-    CHECK(card_find("/f") < 0);
+    CHECK(!card_has("/f"));
     CHECK_OUT("cmd: the old file is in /f.old\ncmd: the output is in /f.part\n");
 }
 
@@ -1182,7 +1048,7 @@ TEST(install_says_when_the_old_file_cant_be_removed) {
     setup();
     card_add("/f", false, "old");
     card_add("/f.part", false, "new");
-    unlink_fail = true;
+    fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_ACCES);  // every remove
     CHECK_EQ(install(true, &why), FILES_INSTALLED);
     CHECK(!strcmp(card_data("/f"), "new") && !strcmp(card_data("/f.old"), "old"));
     CHECK_OUT("cmd: /f.old: read-only (the old file; remove it by hand)\n");
@@ -1215,21 +1081,21 @@ TEST(files_cred_follows_the_write_rule) {
 TEST(make_dirs_makes_as_its_cred) {
     setup();
     CHECK_EQ(files_make_dirs(&FS_USER, "/sys/man/ls.txt", false), FS_ACCES);
-    CHECK(card_find("/sys") < 0);
+    CHECK(!card_has("/sys"));
     CHECK_EQ(files_make_dirs(&FS_CONSOLE, "/sys/man/ls.txt", false), FS_OK);
-    CHECK(card_find("/sys") >= 0 && card[card_find("/sys")].dir);
-    CHECK(card_find("/sys/man") >= 0 && card_find("/sys/man/ls.txt") < 0);
+    CHECK(card_dir("/sys"));
+    CHECK(card_has("/sys/man") && !card_has("/sys/man/ls.txt"));
     CHECK_EQ(files_make_dirs(&FS_USER, "/sys/man", true), FS_OK);     // both there already
     CHECK_EQ(files_make_dirs(&FS_USER, "/sys/man/new", true), FS_ACCES);
-    CHECK(card_find("/sys/man/new") < 0);
+    CHECK(!card_has("/sys/man/new"));
     CHECK_EQ(files_make_dirs(&FS_SYSTEM, "/sys/man/new", true), FS_OK);
-    CHECK(card_find("/sys/man/new") >= 0);
+    CHECK(card_has("/sys/man/new"));
 
     CHECK_EQ(files_make_dirs(&FS_CONSOLE, "/var", true), FS_OK);
     CHECK_EQ(files_make_dirs(&FS_USER, "/var/inbox/a", true), FS_OK);
-    CHECK(card_find("/var/inbox/a") >= 0 && card[card_find("/var/inbox/a")].dir);
+    CHECK(card_dir("/var/inbox/a"));
     CHECK_EQ(files_make_dirs(&FS_USER, "/var/conf", true), FS_ACCES);
-    CHECK(card_find("/var/conf") < 0);
+    CHECK(!card_has("/var/conf"));
 
     card_add("/f", false, "a file");                                   // in the way
     CHECK_EQ(files_make_dirs(&FS_USER, "/f/g", true), FS_EXIST);
@@ -1256,11 +1122,11 @@ TEST(sync_if_due_syncs_a_layer_handle_once_a_second) {
     CHECK_EQ(synced_at, now);
     CHECK_EQ(files_sync_if_due(&f, &synced_at), FS_OK);
     CHECK_EQ(nsyncs, 1);                    // just synced
-    sync_result = FR_DISK_ERR;
+    syncs_fail(true);
     now += 1000000;
     CHECK_EQ(files_sync_if_due(&f, &synced_at), FS_IO);
     CHECK_EQ(nsyncs, 2);
-    sync_result = FR_OK;
+    syncs_fail(false);
     CHECK_EQ(fs_close(&f), FS_OK);
 }
 
@@ -1272,8 +1138,7 @@ TEST(shared_refusals_are_messages_and_fail_the_command) {
     run("cat '' > /f");                     // usage: an empty word
     CHECK(strstr(out, "usage: cat <file>...\n") != NULL);
     CHECK(messages >= 1 && failed_calls >= 1);
-    int i = card_find("/f");
-    CHECK(i < 0 || card[i].len == 0);       // the file got no message text
+    CHECK(!card_has("/f") || !*card_data("/f"));       // the file got no message text
     messages = failed_calls = 0;
     char line[SHELL_LINE_MAX + 1];
     char lng[201];
@@ -1287,8 +1152,7 @@ TEST(shared_refusals_are_messages_and_fail_the_command) {
     strcpy(sh.cwd, "/");
     CHECK(strstr(out, "path too long\n") != NULL);
     CHECK(messages >= 1 && failed_calls >= 1);
-    i = card_find("/g");
-    CHECK(i < 0 || card[i].len == 0);
+    CHECK(!card_has("/g") || !*card_data("/g"));
     messages = failed_calls = 0;
     sh.io = &io_ssh_files;
     run("mkdir /sys/x");                  // a protected path, from SSH
@@ -1305,8 +1169,7 @@ TEST(file_command_errors_are_messages) {
     run("ls /nosuch > /f");
     CHECK(strstr(out, "ls: /nosuch: ") != NULL);
     CHECK(messages >= 1 && failed_calls >= 1);
-    int i = card_find("/f");
-    CHECK(i < 0 || card[i].len == 0);
+    CHECK(!card_has("/f") || !*card_data("/f"));
     messages = failed_calls = 0;
     run("rm /nosuch");
     CHECK(strstr(out, "rm: /nosuch: ") != NULL && failed_calls == 1);
@@ -1328,23 +1191,23 @@ TEST(the_commands_change_a_protected_path_as_the_console) {
     failed_calls = 0;
     run("mkdir /sys/d");
     CHECK_OUT("");
-    CHECK(card_find("/sys/d") >= 0 && card[card_find("/sys/d")].dir);
+    CHECK(card_dir("/sys/d"));
     run("mv /plain /sys/d");
     CHECK_OUT("");
-    CHECK(card_find("/sys/d/plain") >= 0 && card_find("/plain") < 0);
+    CHECK(card_has("/sys/d/plain") && !card_has("/plain"));
     run("cp '/my file' /sys/copy");
     CHECK(!strncmp(out, "copied 6 bytes", 14));
-    CHECK(card_find("/sys/copy") >= 0 && !strcmp(card[card_find("/sys/copy")].data, "hello\n"));
-    CHECK(card_find("/sys/copy.part") < 0);
+    CHECK(card_has("/sys/copy") && !strcmp(card_data("/sys/copy"), "hello\n"));
+    CHECK(!card_has("/sys/copy.part"));
     run("echo hi > /sys/f");
     CHECK_OUT("");
-    CHECK(card_find("/sys/f") >= 0 && !strcmp(card[card_find("/sys/f")].data, "hi\n"));
+    CHECK(card_has("/sys/f") && !strcmp(card_data("/sys/f"), "hi\n"));
     run("echo more >> /sys/f");
-    CHECK(!strcmp(card[card_find("/sys/f")].data, "hi\nmore\n"));
+    CHECK(!strcmp(card_data("/sys/f"), "hi\nmore\n"));
     CHECK_EQ(failed_calls, 0);
     // The same through the layer as FS_USER is refused: what files_cred() keeps from SSH.
     CHECK_EQ(fs_mkdir(&FS_USER, "/sys/e"), FS_ACCES);
-    CHECK(card_find("/sys/e") < 0);
+    CHECK(!card_has("/sys/e"));
 }
 
 // Decision 25 (docs/design/ext4.md §4.2): a path with ':' or a control character is "invalid
@@ -1355,27 +1218,27 @@ TEST(a_colon_or_a_control_character_is_an_invalid_name) {
     failed_calls = 0;
     run("mkdir a:b");
     CHECK_OUT("mkdir: a:b: invalid name\n");
-    CHECK(card_find("/a:b") < 0);
+    CHECK(!card_has("/a:b"));
     run("cat a:b");
     CHECK_OUT("cat: a:b: invalid name\n");
     run("ls a:b");
     CHECK_OUT("ls: a:b: invalid name\n");
     run("mv plain p:q");
     CHECK_OUT("mv: plain to /p:q: invalid name\n");
-    CHECK(card_find("/plain") >= 0);
+    CHECK(card_has("/plain"));
     run("cp plain c:d");
     CHECK_OUT("cp: c:d: invalid name\n");
-    CHECK(card_find("/c:d.part") < 0 && card_find("/c:d") < 0);
+    CHECK(!card_has("/c:d.part") && !card_has("/c:d"));
     run("cd a:b");
     CHECK_OUT("cd: a:b: no such directory\n");
     run("mkdir x\001y");
     CHECK_OUT("mkdir: x\001y: invalid name\n");
-    CHECK(card_find("/x") < 0 && card_find("/x\001y") < 0);
+    CHECK(!card_has("/x") && !card_has("/x\001y"));
     CHECK_EQ(failed_calls, 7);
     const char *why = NULL;                 // `> a:b`
-    CHECK(pipe_file_open(&sh, "/a:b", false, card_gen, &why) == NULL);
+    CHECK(pipe_file_open(&sh, "/a:b", false, fs_card_id(), &why) == NULL);
     CHECK(why && !strcmp(why, "invalid name"));
-    CHECK(card_find("/a:b") < 0);
+    CHECK(!card_has("/a:b"));
 }
 
 static char tab_names[8][32];
@@ -1405,7 +1268,7 @@ TEST(tab_lists_a_directory_through_the_layer) {
     tab_n = 0;
     CHECK_EQ(shell_list_dir(&sh, "/none", tab_entry, &tab_n), COMPLETE_DIR_NONE);
     CHECK_EQ(tab_n, 0);
-    card_in = false;
+    card_drop();
     CHECK_EQ(shell_list_dir(&sh, "/d", tab_entry, &tab_n), COMPLETE_DIR_NONE);
     CHECK_EQ(tab_n, 0);
 }
