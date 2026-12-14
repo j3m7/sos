@@ -320,12 +320,25 @@ static void cancel(unsigned i) {
     states[i] = NULL;
 }
 
+// The loop's next pass by the next background check (or at once: one is due, or a check's next
+// step waits).
+static void poll_due(void) {
+    if (busy >= 0) {
+        loop_due_now();
+        return;
+    }
+    for (unsigned i = 0; i < count; i++)
+        if (entries[i].check->tier == HEALTH_BACKGROUND)
+            loop_due(due_us[i]);
+}
+
 void health_poll(void) {
     if (job.active)
-        return;
+        return;                         // `health run`: its job's steps; then the checks again
     if (busy >= 0) {
         if (step_once((unsigned)busy))
             busy = -1;
+        poll_due();
         return;
     }
     uint64_t now = now_us();
@@ -338,6 +351,7 @@ void health_poll(void) {
     }
     if (pick >= 0 && !step_once((unsigned)pick))
         busy = pick;
+    poll_due();
 }
 
 const char *health_run_now(const char *name) {

@@ -604,7 +604,7 @@ static void list_entry(tarjob_t *j) {
 // Print the waiting line when the channel has room for it. False while it waits.
 static bool flush_line(shell_t *sh, tarjob_t *j) {
     size_t need = j->line_len + 1 < 1024 ? j->line_len + 1 : 1024;   // "\n" becomes "\r\n"
-    if ((size_t)shell_write_space(sh) < need)
+    if (!shell_job_room(sh, (int)need))
         return false;
     shell_write(sh, j->line, j->line_len);
     j->line_len = 0;

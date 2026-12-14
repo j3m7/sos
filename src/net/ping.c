@@ -253,8 +253,11 @@ static bool advance(shell_t *sh, ping_run_t *r) {
         ok = r->dns_ok;
         addr = r->addr;
         cyw43_arch_lwip_end();
-        if (!done && now - r->start_us < DNS_TIMEOUT_US)
+        if (!done && now - r->start_us < DNS_TIMEOUT_US) {
+            if (sh)                 // the answer wakes the loop (WAKE_NET); the backstop doesn't
+                shell_job_wait_event(sh, WAKE_NET, r->start_us + DNS_TIMEOUT_US);
             return true;
+        }
         if (!done || !ok) {
             r->failure = !done ? "DNS lookup timed out"
                        : r->dns_refused ? net_resolve_refused() : "DNS lookup failed";
@@ -283,8 +286,11 @@ static bool advance(shell_t *sh, ping_run_t *r) {
     }
     if (r->state == P_WAITING) {
         check_reply(sh, r, now);
-        if (r->state == P_WAITING)
+        if (r->state == P_WAITING) {
+            if (sh)                 // its reply or error wakes the loop (recv_cb)
+                shell_job_wait_event(sh, WAKE_NET, r->sent_us + INTERVAL_US);
             return true;
+        }
     }
     // P_SETTLED: request `seq` is done with.
     if (r->seq >= r->count)
@@ -292,7 +298,7 @@ static bool advance(shell_t *sh, ping_run_t *r) {
     if (time_us_64() - r->sent_us >= INTERVAL_US)
         send_next(sh, r);
     else if (sh)                // nothing before the next request (wake-on-event.md §3.4; Lua's
-        shell_job_wait_until(sh, r->sent_us + INTERVAL_US);    // has no job); the reply's: phase 3
+        shell_job_wait_until(sh, r->sent_us + INTERVAL_US);    // has no job)
     return true;
 }
 

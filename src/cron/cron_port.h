@@ -16,6 +16,8 @@
 bool cron_port_clock_checked(void);
 // The time, UTC seconds since 1970.
 int64_t cron_port_now(void);
+// When the next UTC minute starts, on the main loop's clock (time_us_64()): its tick's pass.
+uint64_t cron_port_next_minute_us(void);
 // The saved zone's offset at t (seconds east of UTC): local = t + offset. 0 without a zone.
 int32_t cron_port_offset(int64_t t);
 // t (UTC) as shown to a person, "2026-12-03 03:15 CET", into buf.

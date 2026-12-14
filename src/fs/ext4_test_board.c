@@ -754,7 +754,7 @@ static bool work_job(shell_t *sh, void *arg, bool cancel) {
             shell_eprintf(sh, "ext4: stopped by hand\n");
         return job_done(sh, j, false);
     }
-    if (shell_write_space(sh) < STEP_ROOM)
+    if (!shell_job_room(sh, STEP_ROOM))
         return true;
     uint64_t t0 = time_us_64();
     bool more = true;

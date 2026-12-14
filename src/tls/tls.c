@@ -270,6 +270,16 @@ static err_t tcp_recv_cb(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t e
     return ERR_OK;
 }
 
+// Output room: the server acknowledged data. Nothing to do here but wake the loop, so a writer
+// that found no room tries again (wake-on-event.md §3.3).
+static err_t tcp_sent_cb(void *arg, struct tcp_pcb *pcb, u16_t len) {
+    (void)arg;
+    (void)pcb;
+    (void)len;
+    loop_wake(WAKE_NET);
+    return ERR_OK;
+}
+
 static void tcp_err_cb(void *arg, err_t err) {
     tls_conn_t *c = arg;
     c->pcb = NULL;                              // lwIP has freed it
@@ -634,6 +644,7 @@ static void start_connect(tls_conn_t *c) {
     if (pcb) {
         tcp_arg(pcb, c);
         tcp_recv(pcb, tcp_recv_cb);
+        tcp_sent(pcb, tcp_sent_cb);
         tcp_err(pcb, tcp_err_cb);
         // TLS records are written whole; with Nagle, a record waits for the previous one to be
         // acknowledged (e.g. the first request behind the handshake's Finished). A plain
@@ -752,6 +763,8 @@ static void handshake_step(tls_conn_t *c) {
     // (WOLFSSL_ASYNC_CERT_YIELD, config/user_settings.h) so that the main loop runs: one
     // signature check per call instead of the whole chain. Nothing is pending anywhere; the next
     // call (next pass of the main loop) carries on with the next certificate.
+    if (err == WC_PENDING_E)
+        loop_due_now();                 // no event will come for it (wake-on-event.md §3.3)
     if (err == WOLFSSL_ERROR_WANT_READ || err == WOLFSSL_ERROR_WANT_WRITE || err == WC_PENDING_E)
         return;
     wolf_error(c, "TLS handshake", err);
@@ -774,7 +787,10 @@ static void count_opening(void) {
     uint64_t now = time_us_64();
     unsigned n = 0;
     for (unsigned i = 0; i < TLS_MAX_CONNS; i++)
-        n += conns[i] && still_opening(conns[i], now);
+        if (conns[i] && still_opening(conns[i], now)) {
+            n++;
+            loop_due(conns[i]->deadline_us + 1);    // then it no longer counts, or times out
+        }
     heap_reserve_opening(n);
 }
 
@@ -1066,6 +1082,7 @@ void tls_close(tls_conn_t *c) {
     if (c->pcb) {
         tcp_arg(c->pcb, NULL);
         tcp_recv(c->pcb, NULL);
+        tcp_sent(c->pcb, NULL);
         tcp_err(c->pcb, NULL);
         tcpwnd_give_back(c->pcb, c->rx_window);  // a FIN when everything was taken
         if (tcp_close(c->pcb) != ERR_OK)

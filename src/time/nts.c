@@ -245,7 +245,7 @@ static void ke_poll(void) {
             return;
         }
         if (n == 0)
-            return;                             // try again next time round
+            return;                             // again once room wakes the loop (tls.c)
         ke.request_sent += (size_t)n;
     }
 
@@ -661,7 +661,15 @@ nts_sync_state_t nts_sync_result(int64_t *offset_us, int64_t *delay_us, const ch
 void nts_poll(void) {
     ke_poll();
     q_poll();
+    int ke_was = ke.state, q_was = q.state;
     sync_poll();
+    if ((int)ke.state != ke_was || (int)q.state != q_was)
+        loop_due_now();                         // the sync's next step started: its first poll
+    // Answers wake the loop (WAKE_NET); the timeouts don't.
+    if (ke.state == KE_RUNNING)
+        loop_due(ke.started_us + (uint64_t)KE_TIMEOUT_MS * 1000 + 1);
+    if (q.state == Q_RESOLVING || q.state == Q_WAITING)
+        loop_due(q.started_us + (uint64_t)QUERY_TIMEOUT_MS * 1000 + 1);
 }
 
 // --- status --------------------------------------------------------------------------------------

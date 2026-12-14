@@ -8,10 +8,12 @@
 // clock and the wait are the caller's (main.c gives the SDK's), so the logic is host tested
 // (tests/test_loopwake.c).
 //
-// The wake sources so far: core 1 (WAKE_CORE1: a Lua request, its output, a prompt line or a
-// script ending, lua_core1.c); console input (WAKE_CONSOLE, main.c); SSH input (WAKE_SSH_IN for a
-// logged-in session, WAKE_SSH_PRE before the login, pico-sshd/server.c). The others come with
-// phase 3 (the note's §8, the remark on decisions 6 and 8).
+// The wake sources: core 1 (WAKE_CORE1: a Lua request, its output, a prompt line or a script
+// ending, lua_core1.c); console input and the USB link (WAKE_CONSOLE, main.c); SSH input and
+// room (WAKE_SSH_IN and WAKE_SSH_ROOM for a logged-in shell, WAKE_SSH_SFTP, WAKE_SSH_PRE before
+// the login, pico-sshd/server.c); the network (WAKE_NET: TLS, NTS, SNTP, DNS, ping, the Wi-Fi
+// scan and link); the loop's own work (WAKE_LOOP: a ring drained, held output shown or freed, a
+// chat post, a log message).
 //
 // Batch job steps end early when someone types (§3.5): loop_step_more() is their loop condition.
 #ifndef SOS_LOOPWAKE_H
@@ -19,8 +21,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// The longest sleep: today's 5 ms, so no pass starts later than before (decision 1).
-#define LOOP_SLEEP_MAX_US 5000u
+// The longest sleep: 100 ms (decision 3; 1 s after a week of board use). Every poll with a time
+// says so with loop_due(), so nothing timed waits for the cap (wake-on-event.md §7, phase 3).
+#define LOOP_SLEEP_MAX_US 100000u
 
 // Wake classes (§3.3, decision 2): one bit each.
 #define WAKE_CORE1 (1u << 0)            // core 1 handed core 0 something (lua_core1.c)

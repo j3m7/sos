@@ -6,6 +6,7 @@
 #include "core/rngmaster.h"
 
 #include "core/log.h"
+#include "core/loopwake.h"
 
 // Where a seed asked for by the master itself comes from.
 typedef enum {
@@ -179,8 +180,12 @@ void rngmaster_force_due(void) {
 }
 
 rngmaster_poll_t rngmaster_poll(void) {
-    if ((source == RNGMASTER_UNSEEDED && !lost) || ops->now_us() < next_us)
+    if (source == RNGMASTER_UNSEEDED && !lost)
         return RNGMASTER_IDLE;
+    if (ops->now_us() < next_us) {
+        loop_due(next_us);              // ops->now_us() is the loop's clock (time_us_64())
+        return RNGMASTER_IDLE;
+    }
     if (lost ? remake(false) : rngmaster_reseed())
         return RNGMASTER_RESEEDED;
     failed_in_row++;

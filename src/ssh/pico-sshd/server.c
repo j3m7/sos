@@ -1705,8 +1705,12 @@ static void ssh_busy_log_service(ssh_server_t *st)
 
 	/* The usual case, without the lock: nothing refused since the last line (a count that
 	   changes just now is seen on the next pass). */
-	if (st->rejected_busy == st->busy_logged || now < st->busy_log_next_us)
+	if (st->rejected_busy == st->busy_logged)
 		return;
+	if (now < st->busy_log_next_us) {
+		loop_due(st->busy_log_next_us);
+		return;
+	}
 	cyw43_arch_lwip_begin();
 	count = st->rejected_busy - st->busy_logged;
 	st->busy_logged = st->rejected_busy;
@@ -1744,6 +1748,20 @@ static session_progress_t session_progress(const ssh_session_t *ss)
 	};
 }
 
+/* The session's deadlines, for the loop's sleep (wake-on-event.md §2.1): the login's grace, and
+   the drain's limits while closing. Its events wake the loop; these don't. */
+static void session_due(const ssh_session_t *ss)
+{
+	if (ss->cstate == CS_ACCEPT) {
+		bool full = ss->server->rejected_busy != ss->busy_at_accept;
+		loop_due(ss->accept_start_us +
+			 (full ? SSH_LOGIN_GRACE_BUSY_US : SSH_LOGIN_GRACE_US) + 1);
+	} else if (ss->cstate == CS_CLOSING) {
+		loop_due(ss->closing_deadline_us + 1);
+		loop_due(ss->closing_start_us + SSH_DRAIN_MAX_US + 1);
+	}
+}
+
 static bool session_moved(const session_progress_t *was, const ssh_session_t *ss)
 {
 	session_progress_t now = session_progress(ss);
@@ -1776,6 +1794,7 @@ void ssh_server_service(ssh_server_t *st)
 		   input, or the shell reading (sshd.c, ssh_session_input_ready()). wake-on-event.md §3.3. */
 		if (ss->work_pending && ss->cstate != CS_NONE && session_moved(&before, ss))
 			loop_due_now();
+		session_due(ss);
 	}
 	free_dead_all(st);
 }

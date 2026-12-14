@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/time.h>
 #include <time.h>
 
 #include "chat/chat.h"
@@ -16,6 +17,7 @@
 #include "files/sdcard.h"
 #include "fs/fs.h"
 #include "hardware/structs/powman.h"
+#include "pico/time.h"
 #include "time/timesync.h"
 #include "time/tzrule.h"
 #include "time/tzshow.h"
@@ -35,6 +37,13 @@ bool cron_port_clock_checked(void) {
 
 int64_t cron_port_now(void) {
     return (int64_t)time(NULL);
+}
+
+uint64_t cron_port_next_minute_us(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    uint64_t into = (uint64_t)(tv.tv_sec % 60) * 1000000u + (uint64_t)tv.tv_usec;
+    return time_us_64() + 60000000u - into;
 }
 
 int32_t cron_port_offset(int64_t t) {

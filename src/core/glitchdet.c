@@ -11,6 +11,7 @@
 
 #include "core/sensors.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/uptimereg.h"
 
 // POWMAN scratch registers 0 to 4 (general purpose; the boot ROM uses POWMAN's BOOT0-3, not
@@ -176,9 +177,12 @@ void glitchdet_start(unsigned setting) {
 void glitchdet_poll(void) {
     record_readings();                  // every pass (register writes), so it's never behind
     uint64_t now = time_us_64();
-    if (now < next_uptime_us)
+    if (now < next_uptime_us) {
+        loop_due(next_uptime_us);
         return;
+    }
     next_uptime_us = now + 1000000;
+    loop_due(next_uptime_us);
     uint32_t up = uptimereg_value(now);
     REG_UPTIME = up;
     if (!stable_marked && up >= GLITCHDET_STABLE_S) {

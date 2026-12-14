@@ -589,8 +589,10 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
     }
     // P_OUTPUT: the file to the output, as `cat` does it: as much as the output takes now.
     int space = shell_write_space(sh) / 2;          // room for "\n" -> "\r\n"
-    if (space < 64)
+    if (space < 64) {
+        shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
         return true;
+    }
     size_t want = space < (int)sizeof(v->ibuf) ? (size_t)space : sizeof(v->ibuf), got = 0;
     if (fs_read(&v->in, v->ibuf, want, &got) != FS_OK)
         return fail(v, "the view file can't be read", &replaced), replaced;

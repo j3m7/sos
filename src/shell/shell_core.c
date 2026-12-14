@@ -4330,6 +4330,8 @@ static void poll_raw(shell_t *sh) {
         total += (size_t)n;
     }
     wipe(buf, sizeof(buf));     // as above
+    if (total >= RAW_PASS_MAX)
+        loop_due_now();         // more may wait in the channel: the next pass reads it
     if (!sh->job.fn)               // key() must not end the job, but don't call NULL if it did
         return;
     if (!keyed && !total && job_held(&sh->job)) {
@@ -4391,6 +4393,8 @@ static void poll_job(shell_t *sh) {
         }
     }
     wipe(buf, sizeof(buf));                 // it may have held a password's bytes
+    if (total >= JOB_PASS_MAX)
+        loop_due_now();                     // more may wait in the channel: the next pass reads it
     if (stop && !cancel) {
         if (fg_stop(sh)) {                  // the prompt is back; typed-ahead input waits
             prompt(sh);
@@ -4418,8 +4422,6 @@ static void poll_job(shell_t *sh) {
     }
     sh->job.wait = (shell_wait_t){0};
     bool more = sh->job.fn(sh, sh->job.arg, cancel);
-    if (more && !cancel && sh->job.fn)
-        job_due(&sh->job);
     if (more && !cancel && sh->job.pipe.pending && sh->job.pipe.done) {
         end_job_quietly(sh);                // head has its lines, or the capture is full
         more = false;
@@ -4428,6 +4430,8 @@ static void poll_job(shell_t *sh) {
         page_early(sh);
         return;
     }
+    if (more && !cancel)
+        job_due(&sh->job);                  // when its next step is due
     if (!more || cancel) {
         sh->job.fn = NULL;
         sh->job.arg = NULL;
@@ -4508,11 +4512,19 @@ static void poll_fg(shell_t *sh) {
     if (sh->term.width_query == WQ_ASKED &&
         shell_now_us() - sh->term.width_asked_us >= WIDTH_WAIT_US)
         sh->term.width_query = WQ_DONE;      // no answer: 80 columns for this session
+    else if (sh->term.width_query == WQ_ASKED)
+        loop_due(sh->term.width_asked_us + WIDTH_WAIT_US);
+    // Input left for the next pass: typed ahead during a job that ended, or past this pass's
+    // lines. Nothing else wakes the loop for it (it's been read, or the wake was taken).
+    if (!sh->job.fn && (sh->ahead.len || lines_this_pass >= LINES_PER_PASS))
+        loop_due_now();
     edit_flush(sh);                     // this pass's input in one render (and a new width)
 }
 
 void shell_poll(shell_t *sh) {
     FSOPS_LINE(sh->job.fn ? sh->job.pipe.name : "");  // the running line, if any (test builds)
+    if (sh->job.fn && ticks(&sh->job))  // the foreground's tee and `>` sync a stalled stream
+        loop_due(shell_now_us() + TICK_WAIT_US);
     poll_fg(sh);
     bg_poll(sh);                        // one background step (jobs.md §3.2)
     bg_notice(sh);                      // at the prompt: a finished job's notice and output

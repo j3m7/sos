@@ -171,10 +171,12 @@ void chat_poll(void) {
     if (clock && !idle) {
         idle = true;
         idle_since_us = now_us();
+    }
+    if (clock && now_us() - idle_since_us < (uint64_t)CHAT_KEEP_S * 1000000u) {
+        // The hook's clock is the loop's (time_us_64()).
+        loop_due(idle_since_us + (uint64_t)CHAT_KEEP_S * 1000000u);
         return;
     }
-    if (clock && now_us() - idle_since_us < (uint64_t)CHAT_KEEP_S * 1000000u)
-        return;
     heap_release(HEAP_CHAT, ring);      // no pointer into it is held between calls (chat.h)
     ring = NULL;
     idle = false;

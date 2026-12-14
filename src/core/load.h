@@ -47,8 +47,11 @@ void load_pass_begin(load_t *l, uint64_t now_us);
 // (WAKE_SSH_PRE, core/loopwake.h). health's load check warns when they drive the loop.
 void load_pass_peer(load_t *l);
 // Just before the pass's sleep. `core1_busy`: core 1 runs a script and isn't waiting (sampled
-// now, weighed by this pass's wall time).
+// now, weighed by this pass's wall time). The board passes false and gives core 1's time with
+// load_core1_add(), sampled on a timer of its own: passes are too far apart to weigh by.
 void load_pass_end(load_t *l, uint64_t now_us, bool core1_busy);
+// Before load_pass_end(): core 1 was busy for `us` since the last call (its own sampling).
+void load_core1_add(load_t *l, uint32_t us);
 
 // A Q16 average as a whole percentage, rounded.
 unsigned load_percent(uint32_t q16);

@@ -519,7 +519,7 @@ static bool ls_step(shell_t *sh, void *arg, bool cancel) {
     ls_job_t *j = arg;
     bool finished = cancel;
     for (int i = 0; !finished && i < 16; i++) {     // up to 16 entries per pass
-        if (shell_write_space(sh) < LS_LINE_MAX)
+        if (!shell_job_room(sh, LS_LINE_MAX))
             return true;                            // wait for the client to read
         if (!j->open) {
             if (j->next >= j->n)
@@ -636,7 +636,7 @@ static bool mkdir_step(shell_t *sh, void *arg, bool cancel) {
     for (int k = 0; !stop && j->next < j->n && k < MKDIR_STEP &&
                     loop_step_more(t0, time_us_64(), STEP_US, (unsigned)k);
          k++) {
-        if (shell_write_space(sh) < 2 * PATH_LEN)
+        if (!shell_job_room(sh, 2 * PATH_LEN))
             return true;                    // wait for the client to read
         mkdir_one(sh, j->dir, j->names[j->next++]);
     }
@@ -760,7 +760,7 @@ static bool mv_step(shell_t *sh, void *arg, bool cancel) {
     for (int k = 0; !stop && j->next < j->n && k < MV_STEP &&
                     loop_step_more(t0, time_us_64(), STEP_US, (unsigned)k);
          k++) {
-        if (shell_write_space(sh) < 3 * PATH_LEN)
+        if (!shell_job_room(sh, 3 * PATH_LEN))
             return true;                    // wait for the client to read
         const char *a = j->names[j->next++];
         mv_one(sh, j->dir, a, j->names[j->n], j->n > 1);
@@ -958,8 +958,10 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
             continue;
         }
         int space = shell_write_space(sh) / 2;      // room for "\n" -> "\r\n"
-        if (space < 64)
-            return true;                            // wait for the client to read
+        if (space < 64) {                           // wait for the client to read
+            shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
+            return true;
+        }
         size_t n = space < (int)sizeof(j->buf) ? (size_t)space : sizeof(j->buf);
         size_t br;
         fs_err_t err = fs_read(&j->f, j->buf, n, &br);
@@ -1195,7 +1197,7 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
         if (!j->open) {
             if (j->next == j->n)
                 break;
-            if (shell_write_space(sh) < 3 * PATH_LEN)
+            if (!shell_job_room(sh, 3 * PATH_LEN))
                 return true;                        // wait for the client to read
             cp_open(sh, j, j->names[j->next++]);
             continue;

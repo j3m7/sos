@@ -567,8 +567,10 @@ static bool finish(shell_t *sh, tarc_t *j) {
 static bool send_queue(shell_t *sh, tarc_t *j) {
     while (j->q_len) {
         int space = shell_write_space(sh);
-        if (space <= 0)
+        if (space <= 0) {
+            shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
             return false;
+        }
         size_t n = (size_t)space < j->q_len ? (size_t)space : j->q_len;
         shell_write(sh, (const char *)j->q, n);
         memmove(j->q, j->q + n, j->q_len - n);

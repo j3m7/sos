@@ -48,11 +48,11 @@
 #include "core/countcheck_board.h"
 #include "core/fullcheck_board.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #include "core/memlimit.h"
 #include "core/polltime.h"
-#include "core/loopwake.h"
 #if SOS_HAVE_DIRTABLE
 #include "files/dirtable.h"
 #endif
@@ -1080,11 +1080,20 @@ static bool dmesg_follow_step(shell_t *sh, void *arg, bool cancel) {
     // Held in the background, it keeps up with the log whatever the room: what it keeps is the
     // newest (jobs.md §3.3), not the first few KB and then a pause.
     bool held = shell_output_held(sh);
-    for (int i = 0; i < 16 && (held || shell_write_space(sh) > 2 * (LOG_LINE_MAX + 2)); i++) {
+    for (int i = 0;; i++) {
+        if (i == 16) {                  // more may have come: the next pass, at once
+            shell_job_ready(sh);
+            break;
+        }
+        if (!held && !shell_job_room(sh, 2 * (LOG_LINE_MAX + 2) + 1))
+            break;
         int priority;
         bool lost;
-        if (!log_history_follow(&d->cursor, line, sizeof(line), &priority, &lost))
+        if (!log_history_follow(&d->cursor, line, sizeof(line), &priority, &lost)) {
+            // Every message logged wakes the loop (WAKE_LOOP, log.c).
+            shell_job_wait_event(sh, WAKE_LOOP, shell_now_us() + SHELL_WAIT_MAX_US);
             break;
+        }
         if (lost)
             shell_printf(sh, "[dmesg: some messages were overwritten before they were shown]\n");
         if (dmesg_wanted(d->only, priority))
@@ -2465,7 +2474,7 @@ static bool health_job(shell_t *sh, void *arg, bool cancel) {
         shell_eprintf(sh, "stopped\n");
         return false;
     }
-    if (shell_write_space(sh) < HEALTH_JOB_ROOM)
+    if (!shell_job_room(sh, HEALTH_JOB_ROOM))
         return true;                    // wait for the terminal to take the lines so far
     if (health_job_step(HEALTH_JOB_STEP_US, false))
         return true;
@@ -2515,7 +2524,7 @@ static bool trng_dump_job(shell_t *sh, void *arg, bool cancel) {
                       (unsigned)trng_dump.done, (unsigned)trng_dump.lines);
         return false;
     }
-    if (shell_write_space(sh) < TRNG_DUMP_ROOM)
+    if (!shell_job_room(sh, TRNG_DUMP_ROOM))
         return true;
     health_dump_step_t r = health_board_trng_dump_step(&trng_dump, health_print_line, sh);
     if (r == HEALTH_DUMP_STOPPED)

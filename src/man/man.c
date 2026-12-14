@@ -548,7 +548,7 @@ static bool scan_step(shell_t *sh, install_job_t *j, bool cancel) {
     }
     uint64_t t0 = time_us_64();
     for (unsigned round = 0; loop_step_more(t0, time_us_64(), MAN_STEP_US, round); round++) {
-        if (j->clean && shell_write_space(sh) < MAN_TOPIC_MAX + 48)
+        if (j->clean && !shell_job_room(sh, MAN_TOPIC_MAX + 48))
             return true;                    // wait for the client to read the list
         char topic[MAN_TOPIC_MAX + 1], name[MAN_NAME_CAP];
         bool end;
@@ -1274,7 +1274,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
     }
     // Phase 2: a line per page.
     for (int i = 0; i < MAN_PER_PASS; i++) {
-        if (shell_write_space(sh) < MAN_LIST_LINE)
+        if (!shell_job_room(sh, MAN_LIST_LINE))
             return true;                    // wait for the client to read
         if (j->next == j->count) {
             if (j->more)

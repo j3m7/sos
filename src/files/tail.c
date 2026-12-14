@@ -153,8 +153,10 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
 static bool drain(shell_t *sh, tail_job_t *j) {
     while (j->off < j->len) {
         int space = shell_write_space(sh) / 2;      // room for "\n" -> "\r\n"
-        if (space < 64)
+        if (space < 64) {
+            shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
             return false;
+        }
         size_t n = j->len - j->off < (size_t)space ? j->len - j->off : (size_t)space;
         shell_write(sh, j->buf + j->off, n);
         j->off += n;
@@ -211,7 +213,7 @@ static bool tail_step(shell_t *sh, void *arg, bool cancel) {
     if (!drain(sh, j))
         return true;                        // the terminal is full: wait
     if (!j->follow) {
-        if (shell_write_space(sh) < TAIL_MSG_ROOM)
+        if (!shell_job_room(sh, TAIL_MSG_ROOM))
             return true;                    // room for a header or a message: wait
         return load_next(sh, j) != LOAD_NONE ? true : tail_end(j, true, sh);
     }

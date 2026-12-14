@@ -122,6 +122,9 @@ bool cron_port_clock_checked(void) {
 int64_t cron_port_now(void) {
     return now_t;
 }
+uint64_t cron_port_next_minute_us(void) {
+    return 0;
+}
 static int64_t dst_at;               // non-zero: dst_step more from then on (a DST change)
 static int32_t dst_step = 3600;
 int32_t cron_port_offset(int64_t t) {

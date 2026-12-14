@@ -89,6 +89,10 @@
 #define SOS_CONSOLE_IDLE_LOCK_MIN 10
 #endif
 
+// How often the USB terminal's line state (DTR) is looked at while the console is logged in: it
+// has no interrupt, and a terminal gone for LOGIN_DISCONNECT_MS locks the console.
+#define CONSOLE_LINE_POLL_US 100000u
+
 // --- console -------------------------------------------------------------------------------------
 
 // The USB/UART console shell. stdio already translates "\n" to "\r\n".
@@ -219,8 +223,8 @@ static void log_last_reset(void) {
 // SDK's stdio_usb defines neither). A pulled cable isn't seen by itself (VBUS detection is forced
 // on), but the next host's enumeration is: the main loop locks an open console on each change.
 static volatile uint32_t usb_link_events;
-void tud_mount_cb(void) { usb_link_events++; }
-void tud_umount_cb(void) { usb_link_events++; }
+void tud_mount_cb(void) { usb_link_events++; loop_wake(WAKE_CONSOLE); }
+void tud_umount_cb(void) { usb_link_events++; loop_wake(WAKE_CONSOLE); }
 
 // The main loop's sleep (core/loopwake.h): the SDK's clock, and one wait for an event or until
 // the time. The first wait of a sleep adds an alarm, whose interrupt ends with __sev(), so it can
@@ -232,6 +236,36 @@ static uint64_t loop_clock(void) {
 static void loop_wait(uint64_t until_us) {
     (void)best_effort_wfe_or_timeout(from_us_since_boot(until_us));
 }
+
+#if SOS_HAVE_LUA
+// `load`'s core 1 figure (core/load.h): sampled on a timer of its own while a script runs, every
+// CORE1_SAMPLE_US, not once a pass: the loop sleeps far longer than a pass now, and a pass's
+// sample would weigh the whole sleep (wake-on-event.md §7, phase 3). Its alarm wakes the loop's
+// wait, which finds no wake bits and waits again.
+#define CORE1_SAMPLE_US 10000
+static repeating_timer_t core1_timer;
+static bool core1_timing;
+static volatile uint32_t core1_busy_us;     // added by the timer, taken by the pass
+
+static bool core1_sample(repeating_timer_t *t) {
+    (void)t;
+    if (lua_job.state == LJ_RUNNING && lua_beat.waiting == LUA_WAIT_NONE)
+        core1_busy_us += CORE1_SAMPLE_US;   // nothing interrupts this: the pass's take retries
+    return true;
+}
+
+// Core 1's busy time since the last call; the timer runs while a script may.
+static uint32_t core1_take(void) {
+    bool running = lua_job.state == LJ_START || lua_job.state == LJ_RUNNING;
+    if (running && !core1_timing) {
+        core1_timing = add_repeating_timer_us(-CORE1_SAMPLE_US, core1_sample, NULL, &core1_timer);
+    } else if (!running && core1_timing) {
+        cancel_repeating_timer(&core1_timer);
+        core1_timing = false;
+    }
+    return __atomic_exchange_n(&core1_busy_us, 0, __ATOMIC_RELAXED);
+}
+#endif
 
 // Console input arrived (USB: the stdio worker interrupt, while unread input waits; UART: the RX
 // interrupt, off until the console reads). Wakes the loop, and ends a batch step in favour of the
@@ -417,6 +451,8 @@ int main(void) {
                 sshd_retry_ms = 0;
             }
         }
+        if (!sshd_running() && wifi_up() && settings()->key_count)
+            loop_due(to_us_since_boot(sshd_retry_at));
         POLL_MARK("timesync-start");
         // Without the Wi-Fi chip or a network to join, no boot check of the RTC will come.
         timesync_network_possible(board_radio_ok() && settings()->wifi[0].ssid[0] != '\0');
@@ -462,6 +498,10 @@ int main(void) {
         }
         LOOP_SECTION("login");
         login_poll(&console_shell, usb, SOS_CONSOLE_IDLE_LOCK_MIN * 60000u);
+        // The terminal's line state has no interrupt: looked at this often while logged in,
+        // so a terminal that goes away locks the console about on time (login.h).
+        if (!login_locked())
+            loop_due(time_us_64() + CONSOLE_LINE_POLL_US);
         console_gate_set(login_locked());   // follows a login, a logout or a lock in this pass
         if (login_locked() && !locked_was)
             pin_release_all();          // pins `pin` drove: back to input, no pull (#442)
@@ -525,13 +565,13 @@ int main(void) {
             }
             next_blink = make_timeout_time_ms(ms);
         }
+        loop_due(to_us_since_boot(next_blink));
         // The pass's work ends here; the sleep is core 0's idle time (core/load.h). Core 1 is
-        // sampled: a script that runs and isn't waiting for anything is busy.
-        bool core1_busy = false;
+        // sampled on its own timer: a script that runs and isn't waiting for anything is busy.
 #if SOS_HAVE_LUA
-        core1_busy = lua_job.state == LJ_RUNNING && lua_beat.waiting == LUA_WAIT_NONE;
+        load_core1_add(&sos_load, core1_take());
 #endif
-        load_pass_end(&sos_load, time_us_64(), core1_busy);
+        load_pass_end(&sos_load, time_us_64(), false);
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_end(&sos_polltime, time_us_64());
 #endif

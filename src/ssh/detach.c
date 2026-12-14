@@ -274,6 +274,8 @@ void detach_poll(uint64_t now, bool (*trusted)(const uint8_t *key, size_t len)) 
         } else if (now - s->idle_us >= SSH_DETACH_KEEP_US) {
             release(i, "idle for 30 minutes");
         }
+        if (detached[i] && detached[i]->idle_us)    // the loop's next pass by then
+            loop_due(detached[i]->idle_us + SSH_DETACH_KEEP_US);
     }
 }
 

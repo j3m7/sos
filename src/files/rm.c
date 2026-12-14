@@ -171,7 +171,7 @@ static void delete_entry(shell_t *sh, rmr_job_t *j, bool dir) {
 static bool tree_step(shell_t *sh, rmr_job_t *j) {
     uint64_t t0 = time_us_64();
     for (int n = 0; n < STEP_MAX && loop_step_more(t0, time_us_64(), STEP_US, (unsigned)n); n++) {
-        if (shell_write_space(sh) < LINE_MAX)
+        if (!shell_job_room(sh, LINE_MAX))
             return true;                    // wait for the client to read
         fs_stat_t st;
         int err;
@@ -339,7 +339,7 @@ static bool rm_step(shell_t *sh, void *arg, bool cancel) {
     for (; j->next < j->n && !j->tree && k < RM_STEP &&
            loop_step_more(t0, time_us_64(), STEP_US, (unsigned)k);
          k++) {
-        if (shell_write_space(sh) < LINE_MAX)
+        if (!shell_job_room(sh, LINE_MAX))
             return true;                    // wait for the client to read
         rm_path(sh, j, j->names[j->next++]);
     }

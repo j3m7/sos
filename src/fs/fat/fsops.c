@@ -24,6 +24,7 @@
 #include "pico/stdlib.h"
 
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "files/sdcard.h"
 #include "fs/fat/fsops_ff.h"
 #include "time/timesync.h"
@@ -259,13 +260,17 @@ void fsops_poll(void) {
     if (state == LOG_FILLING) {
         FSOPS_OWNER("fsops-flush");
         fill_step();
+        if (state == LOG_FILLING)
+            loop_due_now();             // its next fill step: card work, no event
         return;
     }
     if (state != LOG_READY || s.seq == flushed)
         return;
     uint64_t now = time_us_64();
-    if (now < next_us && s.seq - flushed < FLUSH_SOON)
+    if (now < next_us && s.seq - flushed < FLUSH_SOON) {
+        loop_due(next_us);              // a record put in sooner than half full waits for this
         return;
+    }
     next_us = now + FLUSH_US;
     flush();
 }

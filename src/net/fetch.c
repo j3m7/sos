@@ -52,6 +52,9 @@
 #define BUF_SIZE      4096          // body bytes gathered before each write
 #define STEP_US       20000         // work per job step, as the file commands
 #define WAIT_SAY_US   2000000       // nothing yet after this long: say what it waits for
+// Waiting for the network: at the latest after this, for the progress line and the timeouts
+// (http.c): data, room and the end wake the loop, those don't.
+#define NET_WAIT_US   500000
 #define TYPE_MAX      64            // a longer Content-Type isn't shown in the status line
 #define ERROR_BODY    256           // body bytes shown after a status that isn't 2xx
 #if SOS_HAVE_FILES
@@ -416,6 +419,7 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
         return finish(sh, j, END_FAILED, FILES_CARD_CHANGED);
 #endif
     uint64_t t0 = time_us_64();
+    enum { NEXT_NOW, NEXT_ROOM, NEXT_NET } next = NEXT_NOW;   // what ended the step's rounds
     for (unsigned round = 0; loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
         if (j->phase == F_HEADERS) {
             http_state_t s = http_poll(j->req);
@@ -424,6 +428,7 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
                 return finish(sh, j, END_FAILED, http_error(j->req));
             if (s < HTTP_BODY) {
                 say_waiting(sh, j, s);
+                shell_job_wait_event(sh, WAKE_NET, time_us_64() + NET_WAIT_US);
                 return true;
             }
             if (!headers_in(sh, j))
@@ -436,8 +441,10 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
             int space = shell_write_space(sh);
             if (!shell_output_piped(sh))
                 space /= 2;                     // the terminal: room for "\n" -> "\r\n"
-            if (space <= 0)
+            if (space <= 0) {
+                next = NEXT_ROOM;
                 break;
+            }
             if ((size_t)space < want)
                 want = (size_t)space;
         }
@@ -447,8 +454,10 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
                 return finish(sh, j, END_FAILED, http_error(j->req));
             return finish(sh, j, END_DONE, NULL);
         }
-        if (n == 0)
+        if (n == 0) {
+            next = NEXT_NET;
             break;
+        }
         j->received += (size_t)n;
         if (j->to_out) {
             put_out(sh, j, (size_t)n);
@@ -464,6 +473,13 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
 #endif
     }
     draw_progress(sh, j);
+    // Data, room and the server's end wake the loop; the timeouts and the progress line don't.
+    if (next == NEXT_ROOM)
+        shell_job_wait_room(sh, time_us_64() + SHELL_WAIT_MAX_US);
+    else if (next == NEXT_NET)
+        shell_job_wait_event(sh, WAKE_NET, time_us_64() + NET_WAIT_US);
+    else
+        shell_job_ready(sh);                    // the budget ran out, or someone typed
     return true;
 }
 
