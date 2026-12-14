@@ -1490,11 +1490,11 @@ static void autorun_check(void) {
     }
     autorun_done = true;
     lua_stat_t st;
-    fs_err_t err = stat_at(AUTORUN_PATH, &st);
-    if (err != FS_OK) {
-        if (err != FS_NOENT && err != FS_NOPATH && err != FS_NOTDIR)  // no autorun.lua: quiet
+    fs_err_t found = stat_at(AUTORUN_PATH, &st);
+    if (found != FS_OK) {
+        if (found != FS_NOENT && found != FS_NOPATH && found != FS_NOTDIR)  // none: quiet
             log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH,
-                    fs_strerror(err));
+                    fs_strerror(found));
         return;
     }
     const char *why = fault_last() ? fault_last() : wdog_caused_reset() ? "watchdog timeout" : NULL;
