@@ -31,11 +31,17 @@ typedef enum {
     FS_CARD_POLL,
 } fs_card_event_t;
 
-// Mount the volume on the card the caller has opened. `kind` (kind_len bytes, may be 0) gets the
-// mounted volume's kind; `refusal` (refusal_len) the refused one's. A failed or refused mount
-// leaves nothing registered: no later call mounts a card behind the caller's back.
-fs_mount_t fs_mount(fs_why_t *why, char *kind, size_t kind_len, char *refusal, size_t refusal_len);
+// Mount the volume on the card the caller has opened. *kind (if kind isn't NULL) names the
+// mounted volume's kind, *refusal the refused one's; both are static strings, "" when there is
+// none, and stay valid for the caller to keep. A failed or refused mount leaves nothing
+// registered: no later call mounts a card behind the caller's back. The backend's card id has
+// moved on when it returns (fs_card_id()), so a handle opened right after it stays valid.
+fs_mount_t fs_mount(fs_why_t *why, const char **kind, const char **refusal);
 void fs_unmount(void);
+
+// The backend's words and code for "no card" (over FatFs FR_NOT_READY's), for a caller that
+// finds no card before it mounts and says so as a failed mount would ("mount failed: %s (%d)").
+void fs_no_card(fs_why_t *why);
 
 // The kind fs_format() makes ("exFAT"), and the work memory it needs (bytes): the caller
 // allocates it, so that a format refused for lack of memory says so before the card is touched.

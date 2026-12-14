@@ -205,7 +205,8 @@ fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
 // The mounted volume as `sd` shows it: its kind ("exFAT"), its size in bytes and the allocation
 // unit (a cluster), and with FS_VOLUME_FREE its free bytes, which over FatFs may count the whole
 // allocation bitmap once after a mount (the watchdog fed, freecount.h); without it free_bytes
-// is 0. FS_NOCARD when nothing is mounted; another failure fills *why.
+// is 0. FS_NOCARD when nothing is mounted. Every failure fills *why, FS_NOCARD's too, with the
+// backend's words ("free:   f_getfree failed: %s").
 typedef struct {
     char kind[8];
     uint64_t total, free_bytes;

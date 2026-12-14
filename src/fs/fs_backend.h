@@ -77,12 +77,14 @@ typedef struct fs_backend {
     // backend whose names are case-sensitive (ext4): then each character is itself.
     uint32_t (*name_fold)(uint32_t c);
     // The volume (fs_vol.h, fs_volume()). NULL in a backend without them: then fs_mount() fails
-    // with FS_NOCARD's words, fs_format() and fs_volume() say FS_NOCARD, and the rest do nothing.
-    // kind: what format() makes; format_work: the bytes of work memory it needs.
+    // with FS_NOCARD's words, fs_format() and fs_volume() say FS_NOCARD with them, and the rest
+    // do nothing. kind: what format() makes; format_work: the bytes of work memory it needs;
+    // no_card: its words for "no card" (fs_no_card()). mount() moves card_id() on itself, before
+    // it returns; mount(), format() and volume() fill *why on every failure, FS_NOCARD included.
     const char *kind;
     size_t format_work;
-    fs_mount_t (*mount)(fs_why_t *why, char *kind, size_t kind_len, char *refusal,
-                        size_t refusal_len);
+    fs_why_t no_card;
+    fs_mount_t (*mount)(fs_why_t *why, const char **kind, const char **refusal);
     void (*unmount)(void);
     fs_err_t (*format)(void *work, size_t work_len, fs_why_t *why);
     fs_err_t (*volume)(fs_volume_t *v, unsigned flags, fs_why_t *why);

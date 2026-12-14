@@ -614,11 +614,6 @@ static void why_nocard(fs_why_t *why) {
         *why = (fs_why_t){ fs_strerror(FS_NOCARD), 0 };
 }
 
-static void put_word(char *buf, size_t len) {
-    if (buf && len)
-        buf[0] = 0;
-}
-
 // A mount and an unmount start the card afresh (fs_vol.h): the table and the records go, and
 // the card seen is the backend's now, so the next call doesn't forget them again.
 static void restart_card(void) {
@@ -626,16 +621,25 @@ static void restart_card(void) {
     card_seen = backend ? backend->card_id() : 0;
 }
 
-fs_mount_t fs_mount(fs_why_t *why, char *kind, size_t kind_len, char *refusal,
-                    size_t refusal_len) {
-    put_word(kind, kind_len);
-    put_word(refusal, refusal_len);
+fs_mount_t fs_mount(fs_why_t *why, const char **kind, const char **refusal) {
+    const char *k = "", *r = "";
+    fs_why_t w = { 0 };
     fs_enter();
     fs_mount_t m = FS_MOUNT_FAILED;
     if (backend && backend->mount)
-        m = backend->mount(why, kind, kind_len, refusal, refusal_len);
+        m = backend->mount(&w, &k, &r);
     else
-        why_nocard(why);
+        why_nocard(&w);
+    if (!k)
+        k = "";
+    if (!r)
+        r = "";
+    if (kind)
+        *kind = k;
+    if (refusal)
+        *refusal = r;
+    if (why)
+        *why = w;
     restart_card();
     fs_leave();
     return m;
@@ -677,8 +681,17 @@ fs_err_t fs_volume(fs_volume_t *v, unsigned flags, fs_why_t *why) {
     fs_err_t err = FS_NOCARD;
     if (backend && backend->volume)
         err = backend->volume(v, flags, why);
+    else
+        why_nocard(why);
     fs_leave();
     return err;
+}
+
+void fs_no_card(fs_why_t *why) {
+    if (backend && backend->no_card.words)
+        *why = backend->no_card;
+    else
+        why_nocard(why);
 }
 
 void fs_card_event(fs_card_event_t e) {

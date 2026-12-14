@@ -827,56 +827,70 @@ static fs_err_t m_key_of(const char *path, fs_key_t *key) {
 
 static void forget_files(void);
 
-static void copy_word(char *buf, size_t len, const char *word) {
-    if (buf && len)
-        snprintf(buf, len, "%s", word);
+// A failure's why, as FatFs's backend gives FRESULT_str() and the FRESULT: here the code's
+// words and the code.
+static fs_err_t failed(fs_why_t *why, fs_err_t err) {
+    if (why)
+        *why = (fs_why_t){ fs_strerror(err), (int)err };
+    return err;
 }
 
-static fs_mount_t m_mount(fs_why_t *why, char *kind, size_t kind_len, char *refusal,
-                          size_t refusal_len) {
+// The card moves on: every lock and open count goes (a mount starts FatFs's lock afresh), and
+// the files with them unless they are kept.
+static void card_moves(bool keep_files) {
+    if (!keep_files)
+        forget_files();
+    root_opens = 0;
+    reader_records = 0;
+    for (int i = 0; i < FS_MEM_ENTRIES; i++) {
+        nodes[i].opens = nodes[i].lk_readers = 0;
+        nodes[i].lk_writer = false;
+    }
+    card++;
+}
+
+static fs_mount_t m_mount(fs_why_t *why, const char **kind, const char **refusal) {
     fs_err_t injected;
     if (hit(FS_MEM_MOUNT, &injected)) {
         mounted = false;
-        if (why)
-            *why = (fs_why_t){ fs_strerror(injected), (int)injected };
+        failed(why, injected);
         return FS_MOUNT_FAILED;
     }
+    card_moves(true);                   // a mount: every handle from before is stale
     if (refuse_kind) {
         mounted = false;
-        copy_word(refusal, refusal_len, refuse_kind);
+        *refusal = refuse_kind;
         return FS_MOUNT_REFUSED;
     }
     mounted = true;
-    card++;                             // a mount: every handle from before is stale
-    copy_word(kind, kind_len, FS_MEM_KIND);
+    *kind = FS_MEM_KIND;
     return FS_MOUNTED;
 }
 
 static void m_unmount(void) {
     calls[FS_MEM_UNMOUNT]++;
     mounted = false;
-    card++;
+    card_moves(true);
 }
 
 static fs_err_t m_format(void *work, size_t work_len, fs_why_t *why) {
-    CALL(FS_MEM_FORMAT);
-    if (!work || work_len < FS_MEM_FORMAT_WORK) {
-        if (why)
-            *why = (fs_why_t){ fs_strerror(FS_NOMEM), (int)FS_NOMEM };
-        return FS_NOMEM;
-    }
-    forget_files();
+    fs_err_t injected;
+    if (hit(FS_MEM_FORMAT, &injected))
+        return failed(why, injected);
+    if (!work || work_len < FS_MEM_FORMAT_WORK)
+        return failed(why, FS_NOMEM);
     mounted = false;
-    card++;
+    card_moves(false);
     return FS_OK;
 }
 
 static fs_err_t m_volume(fs_volume_t *v, unsigned flags, fs_why_t *why) {
-    (void)why;
-    CALL(FS_MEM_VOLUME);
+    fs_err_t injected;
+    if (hit(FS_MEM_VOLUME, &injected))
+        return failed(why, injected);
     if (!mounted)
-        return FS_NOCARD;
-    copy_word(v->kind, sizeof(v->kind), FS_MEM_KIND);
+        return failed(why, FS_NOCARD);
+    snprintf(v->kind, sizeof(v->kind), "%s", FS_MEM_KIND);
     v->total = capacity;
     v->unit = FS_MEM_UNIT;
     v->free_bytes = flags & FS_VOLUME_FREE ? capacity - used_bytes : 0;
@@ -896,7 +910,8 @@ static void m_card_event(fs_card_event_t e) {
     .closedir = m_closedir, .mkdir = m_mkdir, .remove = m_remove, .rename = m_rename,       \
     .set_times = m_set_times, .set_mode = m_set_mode, .set_owner = m_set_owner,             \
     .space = m_space, .card_id = m_card_id, .key_of = m_key_of, .name_fold = m_name_fold,   \
-    .kind = FS_MEM_KIND, .format_work = FS_MEM_FORMAT_WORK, .mount = m_mount,               \
+    .kind = FS_MEM_KIND, .format_work = FS_MEM_FORMAT_WORK,                                  \
+    .no_card = { "card not ready", (int)FS_NOCARD }, .mount = m_mount,                      \
     .unmount = m_unmount, .format = m_format, .volume = m_volume, .card_event = m_card_event
 
 const fs_backend_t fs_mem_backend = { .own_lock = false, MEM_OPS };
@@ -1016,15 +1031,7 @@ fs_err_t fs_mem_get(const char *path, void *buf, size_t cap, size_t *n) {
 }
 
 void fs_mem_card_change(bool keep_files) {
-    if (!keep_files)
-        forget_files();
-    root_opens = 0;
-    reader_records = 0;
-    for (int i = 0; i < FS_MEM_ENTRIES; i++) {
-        nodes[i].opens = nodes[i].lk_readers = 0;
-        nodes[i].lk_writer = false;
-    }
-    card++;
+    card_moves(keep_files);
 }
 
 void fs_mem_set_time(int64_t t) {
