@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "shell/charwidth.h"
 #include "shell/termtext.h"
 #include "ssh/sshd.h"
@@ -207,6 +208,7 @@ static void post(peer_t *from, int kind, const char *text) {
     strcpy(m->name, from->name);
     m->slot = from->id ? (int)from->slot : -1;
     clean(m->text, SHELL_LINE_MAX, text ? text : "");
+    loop_wake(WAKE_LOOP);               // every other shell delivers it in the next pass
 }
 
 // Posting now would overwrite a message that someone hasn't had yet, and that message is recent.

@@ -607,9 +607,12 @@ static void task_step(void) {
         return;
     }
     FSOPS_LINE(run->what);
+    run->sh.job.wait = (shell_wait_t){0};
     shell_sub_result_t res = shell_sub_step(&run->sh, &run->sub, false);
     if (res != SHELL_SUB_RUNS)
         task_end(res);
+    else
+        shell_job_due(&run->sh);        // stepped every pass; the passes come as its wait says
 }
 
 // Entry n is skipped while cron is off: said once per entry in an off period.

@@ -34,7 +34,18 @@
 #define WAKE_SSH_SLOTS 8                // slots with a bit of their own (SOS_SSH_MAX_SESSIONS)
 #define WAKE_SSH_IN(slot) (1u << (4 + (slot)))
 #define WAKE_SSH_IN_ALL (((1u << WAKE_SSH_SLOTS) - 1) << 4)
-#define WAKE_CLASSES (4 + WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
+// SSH output room freed for logged-in shell session `slot` (pico-sshd/server.c's sent callback,
+// and its poll for a send nothing else restarts). Input and room are separate classes: during a
+// transfer room comes with every ACK, and nothing that waits for input is woken by it (§3.3).
+#define WAKE_SSH_ROOM(slot) (1u << (4 + WAKE_SSH_SLOTS + (slot)))
+#define WAKE_SSH_ROOM_ALL (((1u << WAKE_SSH_SLOTS) - 1) << (4 + WAKE_SSH_SLOTS))
+// The network: a TLS connection opened, data in or lost; an NTS, DNS or ping answer; a Wi-Fi
+// scan result; the Wi-Fi link lost or back.
+#define WAKE_NET (1u << (4 + 2 * WAKE_SSH_SLOTS))
+// The loop's own work made room or data appear: a background or detached shell's ring drained,
+// background output shown, a chat post, a job ended.
+#define WAKE_LOOP (1u << (5 + 2 * WAKE_SSH_SLOTS))
+#define WAKE_CLASSES (6 + 2 * WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
 
 #define LOOP_GAP_US 1000u               // decision 5's gap
 

@@ -99,6 +99,12 @@ static void detached_logout(void *ctx) {
     ((ssh_shell_t *)ctx)->logged_out = true;
 }
 
+// Its room is back at the next pass (detach_poll()), or once attached (KEY_ATTACHED).
+static uint32_t detached_room_wake(void *ctx) {
+    (void)ctx;
+    return WAKE_LOOP;
+}
+
 // No terminal while detached: no cursor editing until a session attaches it again.
 static int detached_columns(void *ctx) {
     (void)ctx;
@@ -113,6 +119,7 @@ const shell_io_t detach_io = {
     .crlf = true,               // the ring holds what the terminal would have got
     .admin = false,
     .write_space = detached_write_space,
+    .room_wake = detached_room_wake,
     .columns = detached_columns,
     .detached = true,
 };
@@ -255,7 +262,7 @@ void detach_poll(uint64_t now, bool (*trusted)(const uint8_t *key, size_t len)) 
         // the ring (which keeps the newest) always takes more, so the next pass comes at once
         // (wake-on-event.md §3.1). A job that prints a little on every step still sleeps.
         if (!s->logged_out && s->pass_output > SSH_DETACH_BUDGET / 2)
-            loop_due_now();                 // not a job's: the shell's, after its poll
+            loop_wake(WAKE_LOOP);           // the shell's, after its poll: room next pass
         if (s->logged_out) {
             release(i, "logged out");
         } else if (trusted && !trusted(s->key, s->key_len)) {

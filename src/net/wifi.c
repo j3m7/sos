@@ -17,6 +17,7 @@
 #include "core/board.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/settings.h"
 #include "net/wifi_names.h"
 #include "net/wifi_pick.h"
@@ -271,6 +272,7 @@ static int scan_result(void *env, const cyw43_ev_scan_result_t *r) {
     } else if (r->rssi > scan_rx[i].rssi) {
         scan_rx[i].rssi = r->rssi;
     }
+    loop_wake(WAKE_NET);                // one of our networks: the poll may join it sooner
     return 0;
 }
 

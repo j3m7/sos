@@ -38,6 +38,9 @@ typedef struct {
     // foreground job's next step waits (as input does), so a job that keeps printing doesn't
     // fill the channel's buffer and leave a write to wait under it. NULL: never.
     bool (*out_backlog)(void *ctx);
+    // The wake classes (core/loopwake.h) that come when write_space() has more room: an SSH
+    // session's WAKE_SSH_ROOM(slot). NULL: none, so a job short of room waits SHELL_ROOM_WAIT_US.
+    uint32_t (*room_wake)(void *ctx);
     // The terminal's width in columns, for line editing (docs/design/line-editing.md §3): > 0
     // the width, 0 a terminal of unknown width (80 is assumed), -1 not a terminal (an SSH
     // session without a pty: no cursor editing). NULL: the console, whose width the shell asks
@@ -602,14 +605,14 @@ void shell_show_input(shell_t *sh);
 // cancels the job and drops it.
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg);
 // What a step about to return true (more to do) may say about its next step
-// (docs/design/wake-on-event.md §3.4). Without a call, the job is stepped every pass in the
-// foreground, on its turn in the background, as before. Several calls in one step combine: ready
+// (docs/design/wake-on-event.md §3.4). Without a call, the job is stepped again within 5 ms in
+// the foreground, and its turn in the background comes as soon, as the loop's old sleep paced it. Several calls in one step combine: ready
 // beats every wait; of the times, the earliest wins; an event wait with a time ends at either.
 // The wait lives in the job (it moves with it to and from the background) and is cleared at the
 // start of each step. Input ends any wait: Ctrl-C and Ctrl-Z, and every key of a raw-mode job.
 // Every cancel gets its step. A pipeline waits only while each of its running commands waits (a
 // command reading an empty ring waits on the one before it); a script's line passes its wait on to
-// the script. Cron steps its task every pass, wait or not.
+// the script. Cron steps its task every pass, wait or not, and its passes come as the wait says.
 //
 // Work is ready now: card or CPU work (the next entries of a directory, the next block of a file),
 // so the main loop skips this pass's sleep and the job isn't paced by it (#1079). Never from a step
@@ -620,14 +623,23 @@ void shell_job_ready(shell_t *sh);
 void shell_job_wait_until(shell_t *sh, uint64_t at_us);
 // Its output has no room: the shell picks the wait from where the output goes. None into a
 // pipeline's ring (the next command, stepped in the same job, empties it), a file or a capture;
-// else until `until_us` at the latest, and for now SHELL_ROOM_WAIT_US at most: the channels' room
-// has no wake yet (phase 3 gives each its class).
+// else until the channel's room wake (shell_io_t.room_wake: an SSH session's ACKs; a background
+// job's ring shown or freed) or `until_us`, and SHELL_ROOM_WAIT_US at most where nothing wakes
+// for the room (the console).
 #define SHELL_ROOM_WAIT_US 1000u
 void shell_job_wait_room(shell_t *sh, uint64_t until_us);
+// The longest wait without a timeout of the job's own (decision 7).
+#define SHELL_WAIT_MAX_US 1000000u
+// Room for `need` bytes? If not, the job waits for room (shell_job_wait_room(), up to
+// SHELL_WAIT_MAX_US) and the step returns true: `if (!shell_job_room(sh, LINE)) return true;`.
+bool shell_job_room(shell_t *sh, int need);
 // Until a wake of one of `classes` (core/loopwake.h's WAKE_*) comes, or `until_us`. The time is
 // required: the job's own timeout if it has one, else at most 1 s from now (decision 7), so a
 // lost or unlisted wake costs at most that.
 void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until_us);
+// After stepping a job outside the shell's own polls (cron's task): tell the loop when its next
+// step is due, as the step's wait says.
+void shell_job_due(shell_t *sh);
 bool shell_job_running(const shell_t *sh);
 // A raw-mode job (shell_run_raw) owns the screen: nothing else should write to this shell.
 bool shell_raw_mode(const shell_t *sh);

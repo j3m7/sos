@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "tls/tls.h"
+#include "core/loopwake.h"
 #include "net/resolve.h"
 #include "net/tcpwnd.h"
 
@@ -231,6 +232,7 @@ static void dns_found(const char *name, const ip_addr_t *addr, void *arg) {
         c->addr = *addr;
     c->dns_ok = addr != NULL;
     c->dns_done = true;
+    loop_wake(WAKE_NET);
 }
 
 static err_t tcp_connected_cb(void *arg, struct tcp_pcb *pcb, err_t err) {
@@ -240,6 +242,7 @@ static err_t tcp_connected_cb(void *arg, struct tcp_pcb *pcb, err_t err) {
         c->tcp_connected_us = time_us_64();
         c->connected = true;
     }
+    loop_wake(WAKE_NET);
     return ERR_OK;
 }
 
@@ -252,6 +255,7 @@ static err_t tcp_recv_cb(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t e
         if (!c->tcp_closed_us)
             c->tcp_closed_us = time_us_64();
         c->peer_closed = true;
+        loop_wake(WAKE_NET);
         return ERR_OK;
     }
     // The window only reopens as wolfSSL takes data (tcp_recved in io_recv), and rx holds
@@ -262,6 +266,7 @@ static err_t tcp_recv_cb(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t e
     for (struct pbuf *q = p; q; q = q->next)
         ssh_ringbuffer_add(&c->rx, q->payload, q->len, false);
     pbuf_free(p);
+    loop_wake(WAKE_NET);
     return ERR_OK;
 }
 
@@ -272,6 +277,7 @@ static void tcp_err_cb(void *arg, err_t err) {
     if (!c->tcp_closed_us)
         c->tcp_closed_us = time_us_64();
     c->tcp_failed = true;
+    loop_wake(WAKE_NET);
 }
 
 // --- wolfSSL I/O callbacks (main loop) -------------------------------------------------------

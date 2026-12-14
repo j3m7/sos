@@ -3,6 +3,7 @@
 
 #include "time/nts.h"
 #include "core/board.h"
+#include "core/loopwake.h"
 #include "net/resolve.h"
 
 #include <stdio.h>
@@ -298,6 +299,7 @@ static void q_dns_found(const char *name, const ip_addr_t *addr, void *arg) {
         q.addr = *addr;
     q.dns_ok = addr != NULL;
     q.dns_done = true;
+    loop_wake(WAKE_NET);
 }
 
 // lwIP context: keep the first datagram from the server; the main loop checks it.
@@ -313,6 +315,7 @@ static void q_udp_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_
         q.rx_len = pbuf_copy_partial(p, q_rx, p->tot_len, 0);
         q.rx_boot_us = time_us_64();
         q.got = true;
+        loop_wake(WAKE_NET);
     }
     pbuf_free(p);
 }

@@ -5,6 +5,7 @@
 
 #include "lua/lua_net.h"
 #include "core/board.h"
+#include "core/loopwake.h"
 #include "net/resolve.h"
 
 #include "pico/cyw43_arch.h"
@@ -41,6 +42,7 @@ static void dns_cb(const char *name, const ip_addr_t *addr, void *arg) {
         dns_addr = *addr;
     dns_ok = addr != NULL;
     dns_done = true;
+    loop_wake(WAKE_NET);
 }
 
 void lua_net_drop(void) {

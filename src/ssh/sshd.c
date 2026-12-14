@@ -255,6 +255,12 @@ static bool session_ready(ssh_session_t *ss, unsigned i) {
     return stopped && !ssh_session_output_backlog(ss) && ssh_session_write_space(ss) > 0;
 }
 
+// The session's room comes with its client's ACKs (pico-sshd's sent callback), and with the next
+// pass when the budget cut it (sshd_poll()).
+static uint32_t session_room_wake(void *ctx) {
+    return WAKE_SSH_ROOM(((ssh_session_t *)ctx)->index);
+}
+
 // The shell steps its foreground job only once this clears (shell_io_t.out_backlog).
 static bool session_out_backlog(void *ctx) {
     return ssh_session_output_backlog((ssh_session_t *)ctx);
@@ -280,6 +286,7 @@ static const shell_io_t session_io = {
     .admin = false,             // configuration changes only on the console
     .write_space = session_write_space,
     .out_backlog = session_out_backlog,
+    .room_wake = session_room_wake,
     .columns = session_columns,
 };
 
@@ -581,9 +588,12 @@ void sshd_poll(void) {
         if (s) {
             session_poll_output[i] = 0;
             session_budget_cut[i] = false;
+            uint32_t taken = ss->taken;
             loop_step_own(WAKE_SSH_IN(i));  // its own wakes don't end its steps
             shell_poll(&s->sh);
             loop_step_own(0);
+            if (ss->taken != taken && ssh_session_input_ready(ss))
+                loop_due_now();             // room for the input waiting behind what it read
             if (attach_request[i])
                 session_attach(i, ss);
             s = slot_shell[i];
@@ -595,8 +605,8 @@ void sshd_poll(void) {
         chat_deliver(&s->sh);               // messages from the others, as far as they fit
         ss->busy = shell_fg_busy(&s->sh);   // a client's EOF waits for the foreground command
         ssh_session_send_output(ss);        // everything the shell wrote, in as few packets as fit
-        if (session_ready(ss, i))
-            loop_due_now();                 // not a job's: the session's, after its poll
+        if (session_ready(ss, i))           // not a job's: the session's, after its poll; the
+            loop_wake(WAKE_SSH_ROOM(i));    // room is back next pass, for a job that waits for it
     }
     detach_poll(time_us_64(), key_trusted);
 }

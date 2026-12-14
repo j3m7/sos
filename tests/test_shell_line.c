@@ -4458,7 +4458,7 @@ TEST(a_job_with_items_ready_hurries_until_its_last_step) {
     start(&io_plain);
     (void)hurry_take();
     type("hurryjob\r");
-    CHECK_EQ(hurried_passes(), 2);                      // three items: no sleep after 1 and 2
+    CHECK_EQ(hurried_passes(), 3);          // its first step, then three items: none after 3
     CHECK(!hurry_take());                         // the job has ended: sleep again
 }
 
@@ -4466,7 +4466,7 @@ TEST(a_waiting_job_never_hurries) {
     start(&io_plain);
     (void)hurry_take();
     type("waitjob\r");
-    CHECK_EQ(hurried_passes(), 0);
+    CHECK_EQ(hurried_passes(), 1);                      // only for its first step
 }
 
 TEST(raw_input_is_bounded_per_pass) {

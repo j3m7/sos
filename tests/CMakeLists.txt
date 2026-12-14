@@ -861,7 +861,7 @@ add_test(NAME nts_ntp COMMAND test_nts_ntp)
 
 # src/time/nts.c: a sync (key exchange, then queries) against a fake TLS connection, lwIP and NTS
 # server, with stand-ins for the TLS exporter and AES-SIV (tests/stubs/nts); unchecked keys (#487).
-add_executable(test_nts_sync test_nts_sync.c ${SOS_ROOT}/src/time/nts.c
+add_executable(test_nts_sync test_nts_sync.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/time/nts.c
                ${SOS_ROOT}/src/time/nts_ke.c ${SOS_ROOT}/src/time/nts_ntp.c
                ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_nts_sync PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts
