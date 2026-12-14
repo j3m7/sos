@@ -31,9 +31,8 @@
 // no zone set, and SOS keeps zones display-only), so a file's date goes into its header as the
 // layer gives it, in UTC seconds.
 //
-// The card through the file layer (src/fs/fs.h), as the shell (files_cred()). Results reach
-// files_error() and files_error_at() as the FRESULT FatFs gave (fs/fs_fresult.h), so the words
-// stay theirs.
+// The card through the file layer (src/fs/fs.h), as the shell (files_cred()), its results worded
+// by fs_strerror().
 //
 // Memory: the job (two file handles, the walk, paths, two 4 KB buffers: ~14 KB) and, for `cz`,
 // zlib's ~54 KB (gzw_heap(), at the default settings). Refused when that would leave less than HEAP_KEEP free; and one at a
@@ -60,7 +59,6 @@
 #include "files/tar_parse.h"
 #include "files/tar_write.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #include "shell/progline.h"
 
 #define PATH_LEN    256             // FatFs long names are up to 255 characters
@@ -172,9 +170,9 @@ static bool put(tarc_t *j, const uint8_t *p, size_t n) {
         return false;
     }
     if (err == FS_OK)
-        err = files_sync_if_due_fs(&j->out, &j->synced_at);
+        err = files_sync_if_due(&j->out, &j->synced_at);
     if (err != FS_OK) {
-        j->stop = files_error(fs_to_fresult(err));
+        j->stop = fs_strerror(err);
         return false;
     }
     j->out_bytes += n;
@@ -242,7 +240,7 @@ static bool add_dir(shell_t *sh, tarc_t *j, const entry_t *e) {
     level_t *l = &j->level[j->depth];
     fs_err_t err = fs_opendir(&l->dir, files_cred(sh), j->abs);
     if (err != FS_OK) {
-        skip(sh, j, j->rel[0] ? j->rel : j->abs, files_error(fs_to_fresult(err)));
+        skip(sh, j, j->rel[0] ? j->rel : j->abs, fs_strerror(err));
         return true;
     }
     l->open = true;
@@ -278,14 +276,14 @@ static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
         return true;
     }
     // Being written: made and not yet synced, so its directory entry has no date yet (mtime 0
-    // over FatFs), the test `ls` makes (files_being_written() on a FILINFO).
+    // over FatFs), the test `ls` makes.
     if (!e->mtime) {
         skip(sh, j, j->rel, "being written, skipped");
         return true;
     }
-    FRESULT fr = fs_to_fresult(fs_open(&j->in, files_cred(sh), j->abs, FS_O_READ));
-    if (fr != FR_OK) {
-        skip(sh, j, j->rel, fr == FR_LOCKED ? "being written, skipped" : files_error(fr));
+    fs_err_t err = fs_open(&j->in, files_cred(sh), j->abs, FS_O_READ);
+    if (err != FS_OK) {
+        skip(sh, j, j->rel, err == FS_BUSY ? "being written, skipped" : fs_strerror(err));
         return true;
     }
     uint64_t size = fs_size(&j->in);
@@ -315,7 +313,7 @@ static bool copy_data(shell_t *sh, tarc_t *j) {
         fs_err_t err = fs_read(&j->in, j->buf, n, &br);
         if (err != FS_OK || br == 0) {
             say(sh, j, j->rel,
-                err != FS_OK ? files_error(fs_to_fresult(err)) : "shrank while read");
+                err != FS_OK ? fs_strerror(err) : "shrank while read");
             say(sh, j, j->rel, "padded with zeros to its size");
             j->shrank = true;
         }
@@ -362,10 +360,10 @@ static bool start_path(shell_t *sh, tarc_t *j) {
     }
     entry_t e = {.mtime = 0, .dir = true};  // the root has no directory entry to stat
     if (strcmp(j->abs, "/")) {
-        FRESULT fr = fs_to_fresult(stat_entry(files_cred(sh), j->abs, &e));
-        if (fr != FR_OK) {
-            skip(sh, j, arg, fr == FR_NO_FILE || fr == FR_NO_PATH ? "no such file or directory"
-                                                                  : files_error(fr));
+        fs_err_t err = stat_entry(files_cred(sh), j->abs, &e);
+        if (err != FS_OK) {
+            skip(sh, j, arg, err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR
+                                 ? "no such file or directory" : fs_strerror(err));
             return true;
         }
     }
@@ -395,7 +393,7 @@ static __attribute__((noinline)) bool read_entry(shell_t *sh, tarc_t *j, level_t
     fs_err_t err = fs_readdir(&l->dir, &st);
     if (err != FS_OK || !st.name[0]) {
         if (err != FS_OK)
-            skip(sh, j, name, files_error(fs_to_fresult(err)));
+            skip(sh, j, name, fs_strerror(err));
         pop(j);
         return false;
     }
@@ -438,7 +436,7 @@ static bool walk(shell_t *sh, tarc_t *j) {
     if (!l->open) {                         // the deeper levels are gone: there is room
         fs_err_t err = fs_opendir(&l->dir, files_cred(sh), j->abs);
         if (err != FS_OK) {
-            skip(sh, j, name, files_error(fs_to_fresult(err)));
+            skip(sh, j, name, fs_strerror(err));
             j->depth--;
             return true;
         }
@@ -540,11 +538,11 @@ static bool finish(shell_t *sh, tarc_t *j) {
         summary(sh, j, j->out_bytes, NULL);
         return job_end(sh, j);
     }
-    FRESULT fr = fs_to_fresult(fs_close(&j->out));
-    if (fr != FR_OK) {
+    fs_err_t err = fs_close(&j->out);
+    if (err != FS_OK) {
         fs_remove(files_cred(sh), j->part);
-        summary(sh, j, 0, files_error(fr));
-        shell_eprintf(sh, "tar: %s: %s\n", j->arg, files_error(fr));
+        summary(sh, j, 0, fs_strerror(err));
+        shell_eprintf(sh, "tar: %s: %s\n", j->arg, fs_strerror(err));
         shell_job_failed(sh);
         return job_end(sh, j);
     }
@@ -734,18 +732,17 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         return;
     }
     j->big = shell_job_owner(sh);
-    FRESULT fr = FR_OK;
+    fs_err_t err = FS_OK;
     if (to_out && !(j->q = heap_alloc(HEAP_FILES, QUEUE)))
-        fr = FR_NOT_ENOUGH_CORE;
+        err = FS_NOMEM;
     else if (!to_out)
-        fr = fs_name_to_fresult(fs_open(&j->out, who, part,       // never someone's .part (#556)
-                                        FS_O_WRITE | FS_O_CREATE | FS_O_EXCL));
-    if (fr != FR_OK) {
-        if (fr == FR_EXIST)
+        err = fs_open(&j->out, who, part,                   // never someone's .part (#556)
+                      FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+    if (err != FS_OK) {
+        if (err == FS_EXIST)
             files_part_exists(sh, "tar", path_basename(part));
         else
-            shell_eprintf(sh, "tar: %s: %s\n", path_basename(part),
-                          files_error_at(fr, FILES_CREATE, part));
+            shell_eprintf(sh, "tar: %s: %s\n", path_basename(part), fs_strerror(err));
         shell_job_failed(sh);
         if (gz)
             gzw_end(&j->gzw);

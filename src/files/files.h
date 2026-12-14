@@ -45,7 +45,7 @@ bool files_write_allowed(const shell_t *sh, const char *path);
 // files_write_allowed() refuses for the same shell.
 const fs_cred_t *files_cred(const shell_t *sh);
 
-// FatFs writes a file's directory entry (its size and date) only at f_sync() or f_close(), so
+// FatFs writes a file's directory entry (its size and date) only at a sync or a close, so
 // until then `ls` sees a new file at size 0 and date zero, and a reset loses what was written
 // (#218). Whoever writes a file for a while (tee and `>`, cp, SFTP uploads, tar, gzip) calls this
 // after each write that wrote something, with `*synced_at` set to time_us_64() at the open: it
@@ -53,19 +53,8 @@ const fs_cred_t *files_cred(const shell_t *sh);
 // it to now. When no sync is due it costs one clock read and a compare, so a fast writer is
 // unaffected; a sync costs a directory-sector write and a partial data-sector rewrite, at most
 // one a second per file.
-// Returns f_sync()'s result, or FR_OK when no sync was due.
-FRESULT files_sync_if_due(FIL *f, uint64_t *synced_at);
-// The same for a handle of the file layer (src/fs/fs.h), as tee, `>` and cp write: fs_sync()'s
-// result, or FS_OK when no sync was due. It takes files_sync_if_due()'s name once that has no
-// FatFs caller left (tar and gzip, #1196).
-fs_err_t files_sync_if_due_fs(fs_file_t *f, uint64_t *synced_at);
-
-// Is the file `fi` describes (from f_stat() or f_readdir()) being written: made and not yet
-// synced, so that its directory entry has no date yet? `ls` shows it as "being written"; `tar c`
-// skips it. A file being written that has been synced has its date, but FatFs's lock refuses to
-// open it a second time (FR_LOCKED) for as long as it is open for writing. `ls` reads the same
-// from the layer's fs_stat_t (no date: mtime 0); this FILINFO form is tar's until it moves.
-bool files_being_written(const FILINFO *fi);
+// Returns fs_sync()'s result, or FS_OK when no sync was due.
+fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at);
 
 // A finished `<dest>.part` (closed) put in place of `dest`: fetch's download, gunzip's output.
 // Returns FILES_INSTALLED when `part` is `dest` now. On a failure *why says why (static text),
@@ -88,8 +77,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
 // Make every directory above `path` (absolute; "/sys/man/ls.txt" makes /sys and /sys/man), and
 // with `self` true, `path` itself too, through the file layer as `who`. A directory that exists
 // already is fine, even where `who` may not change it. Returns FS_OK, or why one couldn't be
-// made (FS_EXIST if a file is in the way, FS_ACCES if `who` may not make it). Code still on
-// FatFs words the result through fs_name_to_fresult() (fs/fs_fresult.h).
+// made (FS_EXIST if a file is in the way, FS_ACCES if `who` may not make it).
 // Callers that write for a person still check files_write_allowed() first, so their refusal
 // says what it said; the layer's check applies inside too, with `who`.
 fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self);

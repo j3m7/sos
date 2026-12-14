@@ -5,7 +5,7 @@
 // FS_USER, SFTP's cred (docs/design/ext4.md §4.1). Compared with wolfSSH's FatFs port: reads and
 // writes go to the requested offset, "create" doesn't fail on an existing file, open files are
 // allocated as needed (and count as busy for `sd format`/`sd unmount`), and a file being written
-// is synced about once a second (files_sync_if_due_fs()), so `ls` shows an upload's progress and a
+// is synced about once a second (files_sync_if_due()), so `ls` shows an upload's progress and a
 // reset loses at most the last second of it. Every change also passes files_write_allowed(), as
 // the layer's own check (the same rule for FS_USER) comes after it.
 
@@ -47,7 +47,7 @@ _Static_assert(SFTP_FS_READ == FS_O_READ && SFTP_FS_WRITE == FS_O_WRITE,
 // The open files: one heap block each (the layer's fs_file_t, which holds FatFs's FIL), from the
 // open to the close. A layer handle must not move while it is open, and a block doesn't.
 static fs_file_t *open_files[SFTP_MAX_OPEN];
-// When each handle was opened or last synced (files_sync_if_due_fs()). Set at every open: a
+// When each handle was opened or last synced (files_sync_if_due()). Set at every open: a
 // read-only handle never reaches the sync (its write fails), so setting it costs nothing but
 // spares open() a branch. Parallel arrays keep the heap blocks the layer's size.
 static uint64_t synced_at[SFTP_MAX_OPEN];
@@ -202,7 +202,7 @@ static int write_at(int fd, const unsigned char *buf, int len, const unsigned in
     // Then, if bytes landed, a sync when the last one is a second old; its failure is the
     // write's. wolfsftp.c calls this once per SFTP write request (again only after a short write).
     if ((err != FS_OK && err != FS_NOSPC) ||
-        (n && files_sync_if_due_fs(f, &synced_at[fd]) != FS_OK))
+        (n && files_sync_if_due(f, &synced_at[fd]) != FS_OK))
         return -1;
     return (int)n;
 }

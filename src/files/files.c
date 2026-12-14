@@ -12,8 +12,7 @@
 // another job has open (FS_BUSY).
 //
 // FatFs's types are still here for the helpers that code not yet on the layer calls (files.h):
-// files_error(), files_fr_str() and files_error_at() word an FRESULT, and files_sync_if_due() and
-// files_being_written() take a FIL and a FILINFO for tar and gzip (#1196); #1198 ends them.
+// files_error(), files_fr_str() and files_error_at() word an FRESULT; #1198 ends them.
 
 #include "files/files.h"
 #include "fs/fat/freecount.h"
@@ -37,7 +36,6 @@
 #include "files/sdcard.h"
 #include "fs/fs.h"
 #include "fs/fs_fat_denied.h"
-#include "fs/fs_fresult.h"
 #include "shell/complete.h"
 #include "shell/fileform.h"
 #include "time/tzshow.h"
@@ -286,11 +284,7 @@ static bool sync_due(uint64_t *synced_at) {
     return true;
 }
 
-FRESULT files_sync_if_due(FIL *f, uint64_t *synced_at) {
-    return sync_due(synced_at) ? f_sync(f) : FR_OK;
-}
-
-fs_err_t files_sync_if_due_fs(fs_file_t *f, uint64_t *synced_at) {
+fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at) {
     return sync_due(synced_at) ? fs_sync(f) : FS_OK;
 }
 
@@ -334,8 +328,7 @@ fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
 //      one in the .part, and both are printed (FILES_KEPT).
 //   3. dest.old removed; if that fails it is only said (the new file is in place).
 // Without an old file only step 2 runs, and its failure is FILES_NOT_INSTALLED.
-// The words are files_error_at()'s, from the FRESULT FatFs gave (fs_name_to_fresult()), until
-// the callers move onto the layer and its words (#1196).
+// The words are fs_strerror()'s.
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
                                    const char *part, const char *dest, bool replace,
                                    const char **why) {
@@ -360,7 +353,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
         err = fs_rename(who, dest, old, 0);
         if (err != FS_OK) {
             files_say(sh, true, cmd, ": ", dest, ": can't move it aside to ", old, ": ",
-                      files_error_at(fs_name_to_fresult(err), FILES_CREATE, old), NULL);
+                      fs_strerror(err), NULL);
             files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
             *why = "not replaced";
             return FILES_KEPT;
@@ -369,7 +362,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
     }
     err = fs_rename(who, part, dest, 0);
     if (err != FS_OK) {
-        *why = files_error_at(fs_name_to_fresult(err), FILES_CREATE, dest);
+        *why = fs_strerror(err);
         if (aside && fs_rename(who, old, dest, 0) != FS_OK) {
             files_say(sh, true, cmd, ": the old file is in ", old, NULL);
             files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
@@ -378,8 +371,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
         return FILES_NOT_INSTALLED;
     }
     if (aside && (err = fs_remove(who, old)) != FS_OK)
-        files_say(sh, true, cmd, ": ", old, ": ",
-                  files_error_at(fs_name_to_fresult(err), FILES_DELETE, old),
+        files_say(sh, true, cmd, ": ", old, ": ", fs_strerror(err),
                   " (the old file; remove it by hand)", NULL);
     *why = NULL;
     return FILES_INSTALLED;
@@ -387,12 +379,10 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
 
 // --- ls ----------------------------------------------------------------------------------------
 
-bool files_being_written(const FILINFO *fi) {
-    return !(fi->fattrib & AM_DIR) && !fi->fdate;  // month 0: not yet written out
-}
-
-// The same test for an entry the file layer gave: over FatFs a file being written has no date
-// (mtime 0) until it is synced, as files_being_written() reads it from the FILINFO.
+// Is the file `st` describes being written: made and not yet synced? Over FatFs its directory
+// entry has no date (mtime 0) until it is synced, which `ls` shows as "being written"; `tar c`
+// skips it. A file being written that has been synced has its date, but the layer refuses to open
+// it a second time (FS_BUSY) for as long as it is open for writing.
 static bool being_written(const fs_stat_t *st) {
     return st->kind != FS_KIND_DIR && !st->mtime;
 }
@@ -429,7 +419,7 @@ static __attribute__((noinline)) ls_file_t ls_file(shell_t *sh, const char *arg,
     if (err == FS_OK && st.kind == FS_KIND_DIR)
         return LS_NOT_FILE;
     if (err != FS_OK) {
-        files_say(sh, true, "ls: ", arg, ": ", files_error(fs_to_fresult(err)), NULL);
+        files_say(sh, true, "ls: ", arg, ": ", fs_strerror(err), NULL);
         shell_job_failed(sh);
         return LS_FAILED;
     }
@@ -461,7 +451,7 @@ static __attribute__((noinline)) void ls_open_next(shell_t *sh, ls_job_t *j) {
     }
     fs_err_t err = fs_opendir(&j->dir, files_cred(sh), path);
     if (err != FS_OK) {
-        files_say(sh, true, "ls: ", arg, ": ", files_error(fs_to_fresult(err)), NULL);
+        files_say(sh, true, "ls: ", arg, ": ", fs_strerror(err), NULL);
         shell_job_failed(sh);
         j->next++;
         return;
@@ -483,8 +473,7 @@ static __attribute__((noinline)) void ls_entry(shell_t *sh, ls_job_t *j) {
     fs_err_t err = fs_readdir(&j->dir, &st);
     if (err != FS_OK || !st.name[0]) {
         if (err != FS_OK) {                         // a cut listing has no summary
-            files_say(sh, true, "ls: ", j->names[j->next], ": ",
-                      files_error(fs_to_fresult(err)), NULL);
+            files_say(sh, true, "ls: ", j->names[j->next], ": ", fs_strerror(err), NULL);
             shell_job_failed(sh);
         } else {
             shell_printf(sh, "%u files, %u directories, %llu bytes\n", j->files, j->dirs,
@@ -497,7 +486,7 @@ static __attribute__((noinline)) void ls_entry(shell_t *sh, ls_job_t *j) {
         return;
     }
     char date[TZSHOW_LEN];
-    if (!st.mtime)      // no date: an entry not yet written out (files_sync_if_due_fs())
+    if (!st.mtime)      // no date: an entry not yet written out (files_sync_if_due())
         snprintf(date, sizeof(date), "%-*s", TZSHOW_DATE_TIME_WIDTH,
                  being_written(&st) ? "being written" : "");
     else                // the card keeps UTC; shown in the saved zone (#672)
@@ -622,8 +611,7 @@ static void mkdir_one(shell_t *sh, const char *dir, const char *arg) {
         return;
     fs_err_t err = fs_mkdir(files_cred(sh), path);
     if (err != FS_OK) {
-        files_say(sh, true, "mkdir: ", arg, ": ",
-                  files_error_at(fs_name_to_fresult(err), FILES_CREATE, path), NULL);
+        files_say(sh, true, "mkdir: ", arg, ": ", fs_strerror(err), NULL);
         shell_job_failed(sh);
     }
 }
@@ -746,8 +734,7 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
     if (err != FS_OK) {
         // Both sides: a missing source and a taken destination fail here alike; dst is
         // resolved, so a move into a directory shows the name it would have taken.
-        files_say(sh, true, "mv: ", a, " to ", dst, ": ",
-                  files_error_at(fs_name_to_fresult(err), FILES_CREATE, dst), NULL);
+        files_say(sh, true, "mv: ", a, " to ", dst, ": ", fs_strerror(err), NULL);
         shell_job_failed(sh);
     }
 }
@@ -798,7 +785,7 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
 
 struct pipe_file {
     fs_file_t f;
-    uint64_t synced_at;         // opened or last synced (files_sync_if_due_fs())
+    uint64_t synced_at;         // opened or last synced (files_sync_if_due())
     bool dirty;                 // written since then
     files_hold_t hold;          // the files hold (files.h), given back at the close
 };
@@ -835,7 +822,7 @@ pipe_file_t *pipe_file_open(shell_t *sh, const char *path, bool append, uint32_t
     fs_err_t err = fs_open(&pf->f, files_cred(sh), path,
                            FS_O_WRITE | FS_O_CREATE | (append ? FS_O_APPEND : FS_O_TRUNC));
     if (err != FS_OK) {
-        *why = files_error_at(fs_name_to_fresult(err), FILES_CREATE, path);
+        *why = fs_strerror(err);
         heap_release(HEAP_FILES, pf);
         return NULL;
     }
@@ -850,27 +837,27 @@ const char *pipe_file_write(pipe_file_t *pf, const char *buf, size_t len) {
     fs_err_t err = fs_write(&pf->f, buf, len, &put);
     if (err == FS_OK && len) {
         uint64_t before = pf->synced_at;
-        err = files_sync_if_due_fs(&pf->f, &pf->synced_at);
+        err = files_sync_if_due(&pf->f, &pf->synced_at);
         pf->dirty = pf->synced_at == before;    // unless that write was synced
     }
-    return err == FS_OK ? NULL : files_error(fs_to_fresult(err));
+    return err == FS_OK ? NULL : fs_strerror(err);
 }
 
 const char *pipe_file_tick(pipe_file_t *pf) {
     if (!pf->dirty)
         return NULL;
     uint64_t before = pf->synced_at;
-    fs_err_t err = files_sync_if_due_fs(&pf->f, &pf->synced_at);
+    fs_err_t err = files_sync_if_due(&pf->f, &pf->synced_at);
     if (pf->synced_at != before)
         pf->dirty = false;
-    return err == FS_OK ? NULL : files_error(fs_to_fresult(err));
+    return err == FS_OK ? NULL : fs_strerror(err);
 }
 
 const char *pipe_file_close(pipe_file_t *pf) {
     fs_err_t err = fs_close(&pf->f);
     files_release(pf->hold);
     heap_release(HEAP_FILES, pf);
-    return err == FS_OK ? NULL : files_error(fs_to_fresult(err));
+    return err == FS_OK ? NULL : fs_strerror(err);
 }
 
 // --- cat ---------------------------------------------------------------------------------------
@@ -920,7 +907,7 @@ static void cat_open_next(shell_t *sh, cat_job_t *j) {
     if (!path_resolve(j->dir, arg, path, PATH_LEN))
         files_say(sh, true, j->who, ": ", arg, ": path too long", NULL);
     else if ((err = fs_open(&j->f, files_cred(sh), path, FS_O_READ)) != FS_OK)
-        files_say(sh, true, j->who, ": ", arg, ": ", files_error(fs_to_fresult(err)), NULL);
+        files_say(sh, true, j->who, ": ", arg, ": ", fs_strerror(err), NULL);
     if (err == FS_OK) {
         j->open = true;
         if (j->marks)
@@ -966,7 +953,7 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
         size_t br;
         fs_err_t err = fs_read(&j->f, j->buf, n, &br);
         if (err != FS_OK) {
-            const char *why = files_error(fs_to_fresult(err));
+            const char *why = fs_strerror(err);
             if (j->n > 1)                           // which file, when there are several
                 files_say(sh, true, "\n", j->who, ": ", j->names[j->next], ": ", why, NULL);
             else
@@ -1019,7 +1006,7 @@ typedef struct {
     char dst_path[PATH_LEN];
     char part_path[PATH_LEN + 8];   // <to>.part: written, then installed over <to> (#556)
     uint64_t done, size, t0;
-    uint64_t synced_at;             // opened or last synced (files_sync_if_due_fs())
+    uint64_t synced_at;             // opened or last synced (files_sync_if_due())
     uint8_t buf[COPY_CHUNK];
     files_hold_t hold;          // the files hold (files.h), given back at the end
     char **names;               // the sources, then the destination word: copied
@@ -1098,7 +1085,7 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
     }
     fs_err_t err = fs_open(&j->src, who, src, FS_O_READ);
     if (err != FS_OK) {
-        files_say(sh, true, "cp: ", a, ": ", files_error(fs_to_fresult(err)), NULL);
+        files_say(sh, true, "cp: ", a, ": ", fs_strerror(err), NULL);
         shell_job_failed(sh);
         return false;
     }
@@ -1122,8 +1109,7 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
         if (err == FS_EXIST)
             files_part_exists(sh, "cp", path_basename(j->part_path));
         else
-            files_say(sh, true, "cp: ", many ? j->dst_path : b, ": ",
-                      files_error_at(fs_name_to_fresult(err), FILES_CREATE, j->part_path), NULL);
+            files_say(sh, true, "cp: ", many ? j->dst_path : b, ": ", fs_strerror(err), NULL);
         shell_job_failed(sh);
         fs_close(&j->src);
         return false;
@@ -1137,8 +1123,7 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
 }
 
 // The open copy ends: whole (err FS_OK, not cancelled or gone: installed over <to>), or not.
-// The words for a failure are files_error()'s for the FRESULT FatFs gave (a short write's
-// FS_NOSPC is FILES_FULL, "the card is full").
+// The words for a failure are fs_strerror()'s (a short write's FS_NOSPC: "the card is full").
 static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool gone) {
     j->open = false;
     fs_close(&j->src);
@@ -1156,9 +1141,9 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
     } else if (cancel || err != FS_OK) {
         fs_remove(files_cred(sh), j->part_path);    // ours: the destination is untouched
         if (!cancel && many)
-            files_say(sh, true, "cp: ", a, ": ", files_error(fs_to_fresult(err)), NULL);
+            files_say(sh, true, "cp: ", a, ": ", fs_strerror(err), NULL);
         else if (!cancel)
-            shell_eprintf(sh, "cp: %s\n", files_error(fs_to_fresult(err)));
+            shell_eprintf(sh, "cp: %s\n", fs_strerror(err));
         shell_eprintf(sh, "cp: stopped after %llu of %llu bytes; partial copy removed\n",
                      (unsigned long long)j->done, (unsigned long long)j->size);
         shell_job_failed(sh);
@@ -1227,7 +1212,7 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
         not_reached(sh, "cp", cancel ? shell_stop_reason(sh) : FILES_CARD_CHANGED,
                     j->n - j->next, "source", "sources");
     } else if (j->open) {
-        fs_err_t err = files_sync_if_due_fs(&j->dst, &j->synced_at);
+        fs_err_t err = files_sync_if_due(&j->dst, &j->synced_at);
         if (err != FS_OK)
             cp_close(sh, j, err, false, false);     // the next step ends it, or opens the next
         else

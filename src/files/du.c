@@ -26,7 +26,6 @@
 #include "files/sdcard.h"
 #include "files/walk.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #include "shell/progline.h"
 
 #define PATH_LEN  WALK_PATH_LEN
@@ -230,13 +229,13 @@ static bool du_step(shell_t *sh, void *arg, bool cancel) {
         case WALK_ERROR:
             if (walk_depth(&j->walk) == 0 && !j->dirs && !j->files) {
                 say_error(sh, j->arg[j->cur], NULL,                         // the argument
-                          files_error(fs_to_fresult((fs_err_t)err)));
+                          fs_strerror((fs_err_t)err));
                 j->failed = true;
                 break;
             }
             say_error(sh, walk_path(&j->walk), err == WALK_TOO_LONG ? st.name : NULL,
                       err == WALK_TOO_LONG ? "path too long"
-                                           : files_error(fs_to_fresult((fs_err_t)err)));
+                                           : fs_strerror((fs_err_t)err));
             j->unread++;
             if (walk_depth(&j->walk) < before && walk_depth(&j->walk) > 0) {
                 // A directory that failed part way is off the walk without a WALK_LEAVE: what

@@ -12,7 +12,6 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #include "shell/script.h"
 
 static bool script_resolve(shell_t *sh, const char *name, char *path, size_t size) {
@@ -23,23 +22,22 @@ static bool script_resolve(shell_t *sh, const char *name, char *path, size_t siz
     return sdcard_mount(sh);
 }
 
-// What `path` is, as f_stat() said it: FR_OK and whether it is a directory and its time, or the
-// FRESULT for the words files_error() gives (fs/fs_fresult.h). The fs_stat_t (288 bytes) is this
-// frame's alone, not under the open and the read that follow.
-static __attribute__((noinline)) FRESULT stat_at(const fs_cred_t *who, const char *path,
-                                                 bool *dir, int64_t *mtime) {
+// What `path` is: FS_OK and whether it is a directory and its time, or why not. The fs_stat_t
+// (288 bytes) is this frame's alone, not under the open and the read that follow.
+static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const char *path,
+                                                  bool *dir, int64_t *mtime) {
     fs_stat_t st;
     fs_err_t err = fs_stat(who, path, &st);
     if (err != FS_OK)
-        return fs_to_fresult(err);
+        return err;
     // A directory named by itself, which after path_resolve() is the root alone: FatFs's f_stat()
     // reads no entry for it and said FR_INVALID_NAME ("invalid name", not "is a directory"),
     // where the layer gives an unnamed directory.
     if (st.kind == FS_KIND_DIR && !st.name[0])
-        return FR_INVALID_NAME;
+        return FS_INVAL;
     *dir = st.kind == FS_KIND_DIR;
     *mtime = st.mtime;
-    return FR_OK;
+    return FS_OK;
 }
 
 // Open, read, close: no handle is held between two lines (FF_FS_LOCK, script.h). Read as the
@@ -50,13 +48,13 @@ static int script_read_at(const shell_t *sh, const char *path, uint32_t off, cha
     const fs_cred_t *who = files_cred(sh);
     bool dir = false;
     int64_t mtime = 0;
-    FRESULT fr = stat_at(who, path, &dir, &mtime);
-    if (fr == FR_OK && dir) {
+    fs_err_t err = stat_at(who, path, &dir, &mtime);
+    if (err == FS_OK && dir) {
         *why = "is a directory";
         return -1;
     }
-    if (fr != FR_OK) {
-        *why = files_error(fr);
+    if (err != FS_OK) {
+        *why = fs_strerror(err);
         return -1;
     }
     // DMA target: the FIL inside the handle (psram.md §3.2)
@@ -65,9 +63,9 @@ static int script_read_at(const shell_t *sh, const char *path, uint32_t off, cha
         *why = "out of memory";
         return -1;
     }
-    fs_err_t err = fs_open(f, who, path, FS_O_READ);
+    err = fs_open(f, who, path, FS_O_READ);
     if (err != FS_OK) {
-        *why = files_error(fs_to_fresult(err));
+        *why = fs_strerror(err);
         heap_release(HEAP_FILES, f);
         return -1;
     }
@@ -88,7 +86,7 @@ static int script_read_at(const shell_t *sh, const char *path, uint32_t off, cha
     fs_close(f);
     heap_release(HEAP_FILES, f);
     if (err != FS_OK) {
-        *why = files_error(fs_to_fresult(err));
+        *why = fs_strerror(err);
         return -1;
     }
     return (int)got;

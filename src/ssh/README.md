@@ -191,7 +191,7 @@ reported failed removes and renames as successes.
 
 - **`sftp_fs.c`** provides the file functions, through the file layer as `FS_USER` too:
   positioned reads and writes (so resumed transfers work), overwriting, and correct error codes.
-  Uploads are synced about once a second while they run (`files_sync_if_due_fs()`, as `tee` and
+  Uploads are synced about once a second while they run (`files_sync_if_due()`, as `tee` and
   `cp` do), so `ls` shows their size meanwhile. Each open file is a heap block holding the layer's
   `fs_file_t` (680 bytes on the board).
 - **Write check:** every change passes `files_write_allowed()` (`files/`), so SFTP can't write
