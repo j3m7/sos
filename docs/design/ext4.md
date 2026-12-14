@@ -81,7 +81,7 @@ What it lacks or does differently, and who supplies it:
 | `O_EXCL` is never read; `O_CREAT` makes missing parent directories; `ext4_dir_mk()` succeeds on an existing directory | Callers that rely on "create only if new" would be wrong | The layer checks first (one core, so no race) |
 | No time source: a new inode's times are 0 (`ext4_fs.c:967-969`); nothing updates them | Files without dates | A patch for a time hook at creation; the layer sets the rest (§4.4) |
 | `ext4_ftruncate()` only shrinks; no seek past the end | | The layer writes zeros where a caller needs growth (SFTP `setstat`) |
-| A failed assert prints and loops forever (`ext4_debug.h:166-173`), and some asserts are the only check of a `malloc()` result (`ext4_journal.c:1340-1341`): with asserts off the null pointer is used | A short heap becomes a hang or worse | Patches: asserts to SOS's fatal path, the journal's allocation asserts to errors; otherwise, in a call that writes, read-only until the next mount (§5.2, decisions §12, 32 and 33) |
+| A failed assert prints and loops forever (`ext4_debug.h:166-173`), and some asserts are the only check of a `malloc()` result (`ext4_journal.c:1340-1341`): with asserts off the null pointer is used | A short heap becomes a hang or worse | Patches: asserts to SOS's fatal path, the journal's allocation asserts to errors; otherwise, in a call that writes, read-only until the next mount (§5.2, decisions §12, 32 to 34) |
 | Block numbers from extents, group descriptors and journal tags are used unchecked; the direct read and write path has no range check (`ext4_blockdev.c:292-318`) | A damaged or crafted card can send any block number down | The block glue checks every range (§5.3); fuzzing finds the rest (§10) |
 | Metadata checksums are verified but a mismatch only logs; `ext4_mkfs()` never makes a checksummed volume (`ext4_mkfs.c:783-791`) | Checksums protect nothing | SOS mounts only what its own format makes (§5.5) |
 | `ext4_mkfs()` initializes every group and zeroes every inode table (`ext4_mkfs.c:535-551`) | At the defaults a 64 GB card gets about 1 GiB of inode tables: about 9 minutes at 2 MB/s (estimated) | Fewer inodes (§5.6) |
@@ -228,7 +228,7 @@ An enum of SOS's own, one cause per code, with `fs_strerror()`: `FS_NOENT`, `FS_
 `FS_NOTDIR`, `FS_ISDIR`, `FS_NOTEMPTY`, `FS_ACCES`, `FS_BUSY` (open elsewhere), `FS_NOSPC`,
 `FS_NFILE` (the table is full), `FS_NAMETOOLONG`, `FS_INVAL`, `FS_IO`, `FS_NOMEM`, `FS_NOCARD`,
 `FS_STALE` (the card changed under the handle), `FS_CORRUPT`, `FS_ROFS` (over ext4, after an
-error inside a transaction: decision §12, 32), and two more (decision §12, 16):
+error while writing: decisions §12, 32 and 34), and two more (decision §12, 16):
 `FS_NOPATH` (a directory on the way is missing: "no such directory", which three messages say
 and three callers act on) and `FS_REVOKED` (a reader of a log file that was rotated: "the log
 file was rotated: open it again"). This ends #357 §5: `FR_DENIED` meaning three things.
@@ -531,7 +531,7 @@ encryption layer, the fault hook and the counters.
   three blocks and leaves the peaks as they are, and 2 did no better than 4 (§9.1).
 - **The cache threshold** (`CONFIG_BLOCK_DEV_CACHE_SIZE`): 8 to start. The hook refuses beyond a
   budget, so a runaway transaction fails with `FS_NOMEM` and doesn't take the heap; that
-  depends on patch 2, on the budget refusing at the start of a call that writes (decision
+  depends on patch 2, on the budget refusing at the start of each transaction (decision
   §12, 33), and on the card going read-only after a failure inside one (decision §12, 32).
 
 ### 5.5 Mount and unmount
@@ -1252,7 +1252,7 @@ None open: phase 3's plan's questions are decisions §12, 29 to 34.
   unlikely; E3 on the board confirms.
 - **Memory that depends on patch 7.** Without removal in steps, one call can hold 80 to
   135 KB (§9.1). Until the patch is in and measured, the hook's budget is what stops it, with
-  `FS_NOMEM` at the start of a call (decision §12, 33), or inside one with the transaction
+  `FS_NOMEM` at a transaction's start (decision §12, 33), or inside one with the transaction
   lost and the card read-only until the next mount (decision §12, 32). Decision 29's
   background removal steps must stay under the budget, so a step is refused at its start
   rather than failing inside; a step refused again and again backs off and is logged once,
@@ -1290,7 +1290,7 @@ backends.
 
 - **The directory handle's backend store (`FS_DIR_STORE`) stays 128 bytes.** lwext4's
   `ext4_dir` is about 300 bytes (it holds a whole entry), and a bigger store would add to every
-  listing's stack, `mail_store_each()`'s among them (the mail step, §9.4's closest). The backend
+  listing's stack, `mail_store_each()`'s among them (the mail step, the closest to §9.4's 6 KB). The backend
   keeps its own cursor (the directory's inode, generation and offset) and reads one entry at a
   time into the caller's `fs_stat_t`. lwext4's public calls can't do that, nor give an
   inode's generation (for keys and `fs_file_id()`), so one more patch joins §5.2's list in
@@ -1317,8 +1317,10 @@ backends.
   are checked in #1268 and treat the two alike where they mean "the place isn't there". The
   differential test counts them as one.
 - **After an error inside a transaction, read-only until the next mount** (decision §12,
-  32), and the budget refusing at the start of a call that writes (decision §12, 33): #1267.
-  The flush buffer allocated at the journal's start: #1266.
+  32), also after damage found in a writing call (decision §12, 34): #1267. The budget
+  refusing at each transaction's start (decision §12, 33): its hook in lwext4 in #1266, the
+  budget in #1267. The flush buffer allocated at the journal's start, and a failed checkpoint
+  write kept for recovery (decision §12, 34): #1266.
 - **Memory under a tag of its own** (§5.4): lwext4's allocations get a new heap tag, not
   `HEAP_FILES`, so `mem` shows the file system apart from the commands' buffers.
 - **"The suite"** in "done when": the host tests with the ext4 variants, and on the board the
