@@ -67,21 +67,29 @@ fs_err_t fs_fat_format(void *work, size_t work_len, fs_why_t *why) {
     return fr == FR_OK ? FS_OK : failed(why, fr);
 }
 
+// With the free count, FatFs is asked first (freecount_get(), as `sd info` asked f_getfree()):
+// a card FatFs saw go uninitialized is remounted there, or gives FatFs's own result. Without
+// it, nothing reads the card: the volume as last mounted.
+static void describe(fs_volume_t *v, const FATFS *fs) {
+    snprintf(v->kind, sizeof(v->kind), "%s", cardfs_name(fs->fs_type));
+    v->unit = (uint32_t)fs->csize * FF_MIN_SS;
+    v->total = (uint64_t)(fs->n_fatent - 2) * v->unit;
+}
+
 fs_err_t fs_fat_volume(fs_volume_t *v, unsigned flags, fs_why_t *why) {
+    if (flags & FS_VOLUME_FREE) {
+        DWORD free_clusters;
+        FATFS *fs;
+        FRESULT fr = freecount_get(DRIVE, &free_clusters, &fs);
+        if (fr != FR_OK)
+            return failed(why, fr);
+        describe(v, fs);
+        v->free_bytes = (uint64_t)free_clusters * v->unit;
+        return FS_OK;
+    }
     if (!fatfs.fs_type)                 // nothing mounted: as FatFs says it
         return failed(why, FR_NOT_ENABLED);
-    snprintf(v->kind, sizeof(v->kind), "%s", cardfs_name(fatfs.fs_type));
-    uint64_t cluster = (uint64_t)fatfs.csize * FF_MIN_SS;
-    v->unit = (uint32_t)cluster;
-    v->total = (uint64_t)(fatfs.n_fatent - 2) * cluster;
-    if (!(flags & FS_VOLUME_FREE))
-        return FS_OK;
-    DWORD free_clusters;
-    FATFS *fs;
-    FRESULT fr = freecount_get(DRIVE, &free_clusters, &fs);
-    if (fr != FR_OK)
-        return failed(why, fr);
-    v->free_bytes = (uint64_t)free_clusters * cluster;
+    describe(v, &fatfs);
     return FS_OK;
 }
 

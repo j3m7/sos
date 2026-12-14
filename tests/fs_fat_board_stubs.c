@@ -8,7 +8,9 @@
 //   own, which does), and sdcard_count_mount(): the tests give their own card ids.
 // - src/fs/fat/dirtable_board.c's card events: the board's directory tables aren't built here
 //   (tests/test_dirtable*.c drive the tables themselves).
-// - lib/sdcard's FRESULT_str(), weak: several tests word FRESULTs their own way.
+// - lib/sdcard's FRESULT_str(), weak: several tests word FRESULTs their own way. A test that
+//   wants FatFs's real words links lib/sdcard/src/f_util.c as a source, not from an archive (an
+//   archive's copy isn't pulled in once this one answers the reference).
 
 #include "f_util.h"
 #include "files/sdcard.h"

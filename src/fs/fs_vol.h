@@ -6,8 +6,8 @@
 // card through fs.h and finds it mounted or not (FS_NOCARD). No FatFs or lwext4 header: sdcard.c
 // says what happened in its own messages, from fs_why_t's words and the kinds below.
 //
-// Each call goes through the layer's entry pair (§4.6). A mount and an unmount forget the
-// open-file table: every handle open before is stale afterwards, as at a card change.
+// Each call goes through the layer's entry pair (§4.6). A mount, an unmount and a format forget
+// the open-file table: every handle open before is stale afterwards, as at a card change.
 
 #ifndef SOS_FS_FS_VOL_H
 #define SOS_FS_FS_VOL_H

@@ -756,7 +756,7 @@ static const char *by_hand_cause = "sd unmount";
 
 // Leave the unmounted card as `sd unmount` does: its key forgotten, and initialized afresh at
 // the next mount, so that a card reseated or swapped meanwhile is read again (its CID, its kind).
-// The volume must already be unregistered (f_unmount) and `mounted` false.
+// The volume must already be let go (fs_unmount()) and `mounted` false.
 static void forget_card(void) {
     crypt_off();
     card.state.m_Status |= STA_NOINIT;
