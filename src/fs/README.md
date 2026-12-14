@@ -180,6 +180,42 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   capacity in bytes are compiled out there, and `test_fs_fat` has their versions in clusters
   and what the shared tests don't reach.
 
+## `fs_ext4.c`: the lwext4 backend (host tested; the firmware's from #1271)
+
+The card as ext4 through lwext4 (§5, §15), `own_lock` false: lwext4 has no lock, so the layer's
+table is the referee. The card's code gives it the block device it opened, the format
+parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()` or
+`fs_format()`. The file's head comment lists each choice; in short:
+
+- **Paths are walked by the backend first**, entry by entry, and lwext4 is called only with a
+  canonical path (`/a/b`) and a call whose answer is known: lwext4 would make a create's
+  missing directories, say yes to a mkdir of a directory that is there, and can fail halfway
+  along a path after changing something. Names are case-sensitive and kept as given, up to 255
+  bytes; a file on the way is `FS_NOTDIR`. Links and special files are listed and never
+  followed or opened (§4.7).
+- **Read-only after an error** (decisions 32 to 34): after every lwext4 call the device's
+  `write_error` is read, since lwext4 can return `EOK` after its writes were refused. The card is
+  then read-only until the next mount (`FS_ROFS`; `fs_ext4_read_only()` says why), the unmount
+  writes nothing, and the next mount replays the journal. A later transaction of a call refused
+  by the budget, and damage found by a call that writes, do the same. Reads go on while the
+  cache can drop a clean block; after a failed commit the failed transaction's records hold the
+  cache, so with 8 blocks a read that needs another block says `FS_ROFS` too.
+- **The budget's reserve** (decision 33): a transaction starts only while the bytes lwext4
+  holds plus `FS_EXT4_RESERVE` fit the budget (`ext4_mem.h`). `test_fs_ext4 --reserve` measures
+  the most one transaction takes over a workload through the layer.
+- **Errors:** an `EIO` is `FS_IO` when the card failed a read or write during the call (the
+  device's calls are wrapped and counted), `FS_CORRUPT` when lwext4 or SOS's checks found damage.
+- **Times:** new inodes and a directory whose entries change take the clock's time inside
+  lwext4; a written file is stamped at its sync or close. 1970 to 2038, to the second.
+- **Directories** are read by a cursor (inode, generation, offset) in the 128-byte store, one
+  entry at a time straight into the caller's `fs_stat_t`; only an empty one is removed.
+
+`test_fs_layer_ext4` runs the layer's tests over it on an ext4 RAM disk, `e2fsck -fn` on every
+test's image; the tests split where exFAT's and ext4's rules differ, by `fs_name_fold()`.
+`test_fs_ext4` covers what they can't: read-only after write failures, after each allocation of
+a spread of calls failed in turn, after the budget refused partway and after damage; the
+reserve; the volume calls.
+
 ## `fs_mem.c`: the backend in memory (host tests only)
 
 An exFAT card as SOS's FatFs backend shows it, so that the layer's tests, and later the callers'

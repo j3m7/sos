@@ -315,3 +315,37 @@ entry. The backend keeps the directory's inode, generation and an offset instead
   start. An offset given before the directory changed can fall inside a newer, longer record.
   Read there directly, the call returned `EIO` or a wrong entry. This is what Linux's readdir does
   when a directory changes under it.
+
+### `src/ext4.c`: a directory stamped when its entries change
+
+docs/design/ext4.md §4.4. Offer upstream with the time hook.
+
+Linking or unlinking a name left the directory's modification and change times as they were
+(upstream's TODO: lwext4 had no clock). With `ext4_time_hook` set, both now take its time, in
+the transaction that changes the entry: a create, a removal, a rename (both directories) and a
+new directory's parent. Without the hook nothing changes.
+
+### `src/ext4.c`, `include/ext4.h`: an inode's modification time, by number
+
+docs/design/ext4.md §4.4. SOS's addition.
+
+`ext4_mtime_set()` finds the inode by its path, but a file open for writing is known by its
+inode, and its path may have changed since it opened (its directory renamed). The file layer
+stamps a written file when it closes, so `ext4_inode_mtime_set()` sets the modification time of
+an inode by number, in a transaction of its own; the change time becomes the time hook's.
+
+### `src/ext4_fs.c`: new files 0644, new directories 0755
+
+docs/design/ext4.md §4.5. SOS's default; not for upstream.
+
+lwext4 made files 0666 and directories 0777, as if no umask applied. SOS makes them as a umask
+of 022 gives on Linux, the modes the FatFs backend reports, so a card read on a computer gives
+nobody else write access. Symbolic links stay 0777 (SOS makes none).
+
+### `src/ext4.c`: a name of 255 bytes
+
+Found by the file layer's tests over the backend (#1267); offer upstream.
+
+`ext4_path_check()` looked for a name's end in its first 255 bytes only, so a name of exactly
+255 bytes (the longest ext4 holds, `EXT4_DIRECTORY_FILENAME_LEN`) read as no name at all: an
+open or a create of it was `ENOENT`. It now looks at one byte more.

@@ -2426,6 +2426,18 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
             COMMAND test_ext4_cuts --small --files 200 --stride ${sos_ext4_cut_cases}
             --offset ${o})
     endforeach()
+    # The file layer's tests over the lwext4 backend (src/fs/fs_ext4.c) on an ext4 RAM disk, every
+    # image checked with e2fsck -fn (tests/fs_layer_ext4_hooks.h); test_fs_ext4: what the shared
+    # tests don't reach (read-only after an error, the budget's reserve, the volume calls).
+    set(FS_EXT4_TEST_SOURCES ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_ext4.c
+        ${SOS_ROOT}/src/fs/fs_gets.c ${SOS_ROOT}/src/fs/fs_table.c ${SOS_ROOT}/src/files/path.c)
+    add_executable(test_fs_layer_ext4 test_fs_layer.c ${FS_EXT4_TEST_SOURCES})
+    target_compile_definitions(test_fs_layer_ext4 PRIVATE FS_LAYER_TEST_HOOKS="fs_layer_ext4_hooks.h")
+    target_link_libraries(test_fs_layer_ext4 PRIVATE sos_ext4_host)
+    add_test(NAME fs_layer_ext4 COMMAND test_fs_layer_ext4)
+    add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
+    target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
+    add_test(NAME fs_ext4 COMMAND test_fs_ext4)
     # Allocation failures: every allocation of the workload failed in turn (test_ext4_nomem.c).
     # A by-hand tool, not a test (decision 32, docs/design/ext4.md §12): built, not run by ctest.
     add_executable(test_ext4_nomem test_ext4_nomem.c)

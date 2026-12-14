@@ -952,7 +952,9 @@ int ext4_fs_alloc_inode(struct ext4_fs *fs, struct ext4_inode_ref *inode_ref,
 		 * 0777 (octal) == rwxrwxrwx
 		 */
 
-		mode = 0777;
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): 0755 and
+		 * 0644 below, as a umask of 022 gives on Linux. */
+		mode = 0755;
 		mode |= EXT4_INODE_MODE_DIRECTORY;
 	} else if (filetype == EXT4_DE_SYMLINK) {
 		/*
@@ -968,7 +970,7 @@ int ext4_fs_alloc_inode(struct ext4_fs *fs, struct ext4_inode_ref *inode_ref,
 		 * 0666 (octal) == rw-rw-rw-
 		 */
 
-		mode = 0666;
+		mode = 0644;
 		mode |= ext4_fs_correspond_inode_mode(filetype);
 	}
 	ext4_inode_set_mode(&fs->sb, inode, mode);
