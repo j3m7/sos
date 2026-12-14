@@ -11,7 +11,8 @@ open: the helper's home and arguments, what "during a step" means, and the stepp
 TCP input (§3.5, "As built"). Before phase 2 the user moved the room and network conversions to
 phase 3, with the wakes they wait for (§8, the remark under decision 4). Phase 2's build settled
 how a wake reaches a job that isn't polled in the pass that took it (§3.4, "As built"). Phase 3
-(2026-12-14) added the other wakes, reported every poll's time, and put the cap at 100 ms (§3.7); its board pass is in §7.
+(2026-12-14, PR #1251) added the other wakes, reported every poll's time, and put the cap at
+100 ms (§3.7); its board pass is in §7.
 
 Terms:
 
@@ -808,9 +809,12 @@ in.
   0.357–0.367 s against 0.333–0.347 s on main (+5–8%). A request costs a pass, and a pass does
   about 30 µs more work, spread over the polls' new due reports (every section moved by 5–10 µs
   between two builds of the same code, so no one poll stands out); reading the wall clock once
-  a minute instead of every pass in cron and the log files changed nothing measurable. Not
-  checked on the board: cron's minute (a task means writing the cron table), NTS's and health's
-  times, the console's idle lock, sensors, power.
+  a minute instead of every pass in cron and the log files changed nothing measurable. These
+  ran on the image before the review's fixes (§3.7); none of those fixes was timed on the board.
+  Cron's minute, after the merge (main 8aa982de, the user's leave for a temporary entry): an
+  entry `every 1m` ran four times, each start 60.000 s after the one before, the first about
+  10 ms past the minute by the host's clock; the entry was then deleted. Not checked on the
+  board: NTS's and health's times, the console's idle lock, sensors, power.
 
 Each phase is a PR, reviewed by a different agent, with a board pass on dev-1.
 
