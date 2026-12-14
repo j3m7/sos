@@ -40,14 +40,13 @@ static const char *page(lua_State *L, const char *path, uint32_t *resume, uint32
                         const uint8_t **data, uint32_t *len, int64_t *count) {
     (void)L;
     pages++;
-    FRESULT fr = lua_held_list(&held, path, resume, id, 1, 0, req_data, LUA_REQ_DATA, len,
-                               count);
+    int r = lua_held_list(&held, path, resume, id, 1, 0, req_data, LUA_REQ_DATA, len, count);
     *data = req_data;
-    if (fr == LUA_HELD_FILE_CHANGED)
+    if (r == LUA_HELD_FILE_CHANGED)
         return "the directory was replaced while being read";
-    if (fr == FR_NO_PATH || fr == FR_NO_FILE)
+    if (r == FS_NOPATH || r == FS_NOENT)
         return "no such directory";
-    return fr == FR_OK ? NULL : "failed";
+    return r == FS_OK ? NULL : "failed";
 }
 
 static void dir_close(lua_State *L, const char *path) {

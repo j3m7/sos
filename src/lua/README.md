@@ -154,8 +154,8 @@ service, not a Lua permission, #415). `sos.sd.info` is a health table (`LH_SD`) 
 `sdcard_info()`.
 
 Core 0 answers these requests through the file layer (`src/fs`, docs/design/ext4.md §8, phase
-2) as `FS_USER`, whoever started the script; nothing on core 1 calls it. Results keep FatFs's
-words (`files_error()` of the `FRESULT` each layer code came from, `fs_to_fresult()`).
+2) as `FS_USER`, whoever started the script; nothing on core 1 calls it. Results are worded by
+`fs_strerror()`.
 
 `sos.list` and `sos.dir` (#990) are built by **`lua_dir.c`** (pure Lua C API, tested on the host
 over `lua_held.c` on a FatFs image: `tests/test_lua_dir.c`) on a page function `lua_core1.c`

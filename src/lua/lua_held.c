@@ -101,8 +101,8 @@ void lua_held_removed(lua_held_t *h, const char *path) {
 }
 
 // Is `path` held as `kind`, on `card`? A held path on another card is let go: LUA_HELD_CARD_CHANGED.
-static FRESULT same(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t card,
-                    bool *held) {
+static int same(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t card,
+                bool *held) {
     *held = h->kind == kind && !strcmp(h->path, path);
     if (*held && h->card != card) {
         lua_held_release(h);
@@ -111,7 +111,7 @@ static FRESULT same(lua_held_t *h, lua_held_kind_t kind, const char *path, uint3
     }
     if (!*held)
         lua_held_release(h);
-    return FR_OK;
+    return FS_OK;
 }
 
 static void take(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t card) {
@@ -124,25 +124,25 @@ static void take(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t
     h->path[sizeof(h->path) - 1] = '\0';
 }
 
-FRESULT lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
-                      uint64_t now_us, void *buf, UINT cap, UINT *got) {
+int lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
+                  uint64_t now_us, void *buf, size_t cap, size_t *got) {
     uint32_t id;
     return lua_held_read_id(h, path, offset, card, now_us, 0, buf, cap, got, &id);
 }
 
-FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
-                         uint64_t now_us, uint32_t expect, void *buf, UINT cap, UINT *got,
-                         uint32_t *id) {
+int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
+                     uint64_t now_us, uint32_t expect, void *buf, size_t cap, size_t *got,
+                     uint32_t *id) {
     *got = 0;
     *id = 0;
     bool held;
-    FRESULT fr = same(h, LUA_HELD_FILE, path, card, &held);
-    if (fr != FR_OK)
-        return fr;
+    int r = same(h, LUA_HELD_FILE, path, card, &held);
+    if (r != FS_OK)
+        return r;
     h->used_us = now_us;
     if (held && h->ended && offset == h->pos) {
         *id = h->id;                            // the end, already reached: nothing more
-        return expect && h->id != expect ? LUA_HELD_FILE_CHANGED : FR_OK;
+        return expect && h->id != expect ? LUA_HELD_FILE_CHANGED : FS_OK;
     }
     if (!held || !h->open) {                    // new, or closed (its end, or idle): open
         lua_held_release(h);
@@ -152,7 +152,7 @@ FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint3
         fs_err_t err = fs_open(&h->f, &FS_USER, path, FS_O_READ);
         if (err != FS_OK) {
             h->kind = LUA_HELD_NONE;
-            return fs_to_fresult(err);
+            return err;
         }
         opened(h);
         // The identity: over FatFs the first cluster (fs_file_id(), decision 23). An empty file
@@ -175,21 +175,18 @@ FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint3
         if (err == FS_OK)
             h->pos = offset;
     }
-    if (err == FS_OK) {
-        size_t n = 0;
-        err = fs_read(&h->f, buf, cap, &n);
-        *got = (UINT)n;
-    }
+    if (err == FS_OK)
+        err = fs_read(&h->f, buf, cap, got);
     if (err != FS_OK) {
         lua_held_release(h);
-        return fs_to_fresult(err);
+        return err;
     }
     h->pos += *got;
     if (*got < cap) {                           // the end: let go of the file, keep the place
         close_open(h);
         h->ended = true;
     }
-    return FR_OK;
+    return FS_OK;
 }
 
 // Pack one entry; false if it doesn't fit.
@@ -235,26 +232,26 @@ static fs_err_t seek_place(lua_held_t *h, uint32_t resume) {
 
 // lua_held_list(); `retried`: this is the one retry by place after a kept directory failed, so
 // any error now is raised.
-static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
-                         uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
-                         uint32_t *used, int64_t *count, bool retried) {
+static int list_page(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
+                     uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
+                     uint32_t *used, int64_t *count, bool retried) {
     *used = 0;
     *count = 0;
     uint32_t expect = *id;
     bool held;
-    FRESULT fr = same(h, LUA_HELD_DIR, path, card, &held);
-    if (fr != FR_OK)
-        return fr;
+    int r = same(h, LUA_HELD_DIR, path, card, &held);
+    if (r != FS_OK)
+        return r;
     h->used_us = now_us;
     if (held && (*resume != h->pos || (expect && expect != h->id)))
         lua_held_release(h), held = false;      // another place: open it again and find it
     if (held && h->ended) {
         *id = h->id;
-        return FR_OK;                           // the end, already reached
+        return FS_OK;                           // the end, already reached
     }
     // Kept open from the last page: another writer (a shell, SFTP) may have grown the directory
-    // past the size the FatFs DIR opened with, which FatFs then reads as damage (FR_INT_ERR,
-    // FR_NO_FILE; FS_CORRUPT, FS_NOENT through the layer). Such an error closes it and reads on
+    // past the size the FatFs DIR opened with, which FatFs then reads as damage (FS_CORRUPT or
+    // FS_NOENT through the layer). Such an error closes it and reads on
     // by place, once, before it is believed.
     // Decided before the block below opens it: a directory opened for this page isn't kept.
     bool kept = held && h->open && !retried;
@@ -266,7 +263,7 @@ static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint
         fs_err_t err = fs_opendir(&h->d, &FS_USER, path);
         if (err != FS_OK) {
             h->kind = LUA_HELD_NONE;
-            return fs_to_fresult(err);
+            return err;
         }
         opened(h);
         // The identity (fs_dir_id()): over FatFs the first cluster (0 for the root). It stays
@@ -290,11 +287,11 @@ static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint
                 close_open(h);
                 h->ended = true;
                 *id = h->id;
-                return FR_OK;
+                return FS_OK;
             }
             if (err != FS_OK) {
                 lua_held_release(h);
-                return fs_to_fresult(err);
+                return err;
             }
         }
     }
@@ -302,7 +299,7 @@ static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint
     uint32_t last = 0;                          // the place after the last entry packed
     if (h->has_carry) {
         if (!pack(&h->carry, buf, cap, used))
-            return FR_OK;                       // can't happen: one entry fits a page
+            return FS_OK;                       // can't happen: one entry fits a page
         h->has_carry = false;
         last = h->carry_place;
         (*count)++;
@@ -317,7 +314,7 @@ static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint
         }
         if (err != FS_OK) {
             lua_held_release(h);
-            return fs_to_fresult(err);
+            return err;
         }
         if (!h->carry.name[0]) {                // the end: let go of the directory
             close_open(h);
@@ -337,11 +334,11 @@ static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint
         h->pos = last;
         *resume = last;
     }
-    return FR_OK;
+    return FS_OK;
 }
 
-FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
-                      uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
-                      uint32_t *used, int64_t *count) {
+int lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
+                  uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
+                  uint32_t *used, int64_t *count) {
     return list_page(h, path, resume, id, card, now_us, buf, cap, used, count, false);
 }

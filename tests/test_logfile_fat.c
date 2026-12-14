@@ -5,7 +5,7 @@
 // (ff.c built for the host, FF_FS_LOCK 16 as on the board), on a RAM disk (#493), with FatFs's
 // calls wrapped as in the firmware (fs/fat/logreaders.c, fclose_wrap.c). Failures that go away by
 // themselves pause the files instead of stopping them until a remount: every lock entry held
-// (FR_TOO_MANY_OPEN_FILES), a full card (FR_DENIED). Each resumes once the cause is gone, and the
+// (FS_NFILE), a full card (FS_NOSPC). Each resumes once the cause is gone, and the
 // line waiting reaches the file. A file that reaches LOGFILE_SIZE_MAX goes to <name>.1 with no
 // clock set (F182). Readers of the log files hold no lock slot: the files are written while they
 // read, and a rotation goes ahead, ending the readers of what it moves or removes.
@@ -35,12 +35,6 @@
 #include "test.h"
 
 // --- what logfile_fat.c uses besides FatFs ---------------------------------------------------------
-
-const char *files_error(FRESULT fr) {
-    static char text[32];
-    snprintf(text, sizeof(text), "FatFs error %d", fr);
-    return text;
-}
 
 // --- fake platform (the writer's other hooks) --------------------------------------------------------
 

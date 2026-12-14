@@ -24,7 +24,6 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 
 #define PATH_LEN        256
 #define TMP_SUFFIX      ".~edit"
@@ -75,21 +74,20 @@ static const char *size_text(char *buf, size_t cap, size_t n) {
 }
 
 // What is at `path` as `who` sees it: whether it is a directory, its size and modification time,
-// or why not, as the FRESULT FatFs gave (fs/fs_fresult.h), so the words stay files_error()'s. The
-// root is FR_INVALID_NAME, as f_stat() answered it ("edit: /: invalid name"). Not inlined: the
-// fs_stat_t (288 bytes) is in this frame only, not in edit_command()'s.
-static __attribute__((noinline)) FRESULT stat_at(const fs_cred_t *who, const char *path, bool *dir,
-                                                 uint64_t *size, int64_t *mtime) {
+// or why not. The root is FS_INVAL, as FatFs's f_stat() answered it ("edit: /: invalid name").
+// Not inlined: the fs_stat_t (288 bytes) is in this frame only, not in edit_command()'s.
+static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const char *path,
+                                                  bool *dir, uint64_t *size, int64_t *mtime) {
     if (!strcmp(path, "/"))
-        return FR_INVALID_NAME;
+        return FS_INVAL;
     fs_stat_t st;
     fs_err_t err = fs_stat(who, path, &st);
     if (err != FS_OK)
-        return fs_to_fresult(err);
+        return err;
     *dir = st.kind == FS_KIND_DIR;
     *size = st.size;
     *mtime = st.mtime;
-    return FR_OK;
+    return FS_OK;
 }
 
 // --- saving --------------------------------------------------------------------------------------
@@ -97,7 +95,7 @@ static __attribute__((noinline)) FRESULT stat_at(const fs_cred_t *who, const cha
 // What the file is now, for edit_t.known: false if it isn't there.
 static bool file_now(const fs_cred_t *who, const char *path, uint64_t *size, int64_t *mtime) {
     bool dir = false;
-    return stat_at(who, path, &dir, size, mtime) == FR_OK && !dir;
+    return stat_at(who, path, &dir, size, mtime) == FS_OK && !dir;
 }
 
 static void remember(shell_t *sh, edit_t *e) {
@@ -146,61 +144,60 @@ static void save(shell_t *sh, edit_t *e) {
     const fs_cred_t *who = files_cred(sh);
     files_hold_t hold = files_hold();
     // A new file only: <file>.~edit that isn't ours is someone's file, not a leftover (#539).
-    // Results are FatFs's as fs/fs_fresult.h gives them back, so the words stay files_error()'s:
-    // the open creates (a refusal is FR_DENIED, as FatFs gave it), a short write is FILES_FULL.
+    // A short write is FS_NOSPC: the card is full.
     const unsigned excl = FS_O_WRITE | FS_O_CREATE | FS_O_EXCL;
-    FRESULT fr = fs_name_to_fresult(fs_open(&e->file, who, tmp, excl));
-    if (fr == FR_EXIST && e->tmp_ours && fs_remove(who, tmp) == FS_OK)
-        fr = fs_name_to_fresult(fs_open(&e->file, who, tmp, excl));
-    if (fr == FR_EXIST) {
+    fs_err_t err = fs_open(&e->file, who, tmp, excl);
+    if (err == FS_EXIST && e->tmp_ours && fs_remove(who, tmp) == FS_OK)
+        err = fs_open(&e->file, who, tmp, excl);
+    if (err == FS_EXIST) {
         files_release(hold);
         snprintf(msg, sizeof(msg), "not saved: %s is in the way (move or remove it)",
                  path_basename(tmp));
         editor_saved(&e->ed, false, msg);
         return;
     }
-    if (fr == FR_OK) {
+    if (err == FS_OK) {
         size_t pos = 0, n;
-        while (fr == FR_OK && (n = editor_export(&e->ed, &pos, e->term.out, sizeof(e->term.out))) > 0) {
+        while (err == FS_OK && (n = editor_export(&e->ed, &pos, e->term.out, sizeof(e->term.out))) > 0) {
             size_t wrote;
-            fr = fs_to_fresult(fs_write(&e->file, e->term.out, n, &wrote));   // short: card full
-            if (fr == FR_OK && wrote != n)
-                fr = FILES_FULL;            // card full
+            err = fs_write(&e->file, e->term.out, n, &wrote);  // short: FS_NOSPC, the card full
+            if (err == FS_OK && wrote != n)
+                err = FS_NOSPC;
         }
-        FRESULT cr = fs_to_fresult(fs_close(&e->file));
-        if (fr == FR_OK)
-            fr = cr;
-        if (fr != FR_OK) {
+        fs_err_t cr = fs_close(&e->file);
+        if (err == FS_OK)
+            err = cr;
+        if (err != FS_OK) {
             fs_remove(who, tmp);
         } else {
             // FatFs can't rename over a file: remove the old one first. If the rename then
             // fails, the text is safe under the temporary name.
-            FRESULT ur = fs_name_to_fresult(fs_remove(who, e->path));
-            if (ur != FR_OK && ur != FR_NO_FILE) {
+            fs_err_t ur = fs_remove(who, e->path);
+            if (ur != FS_OK && ur != FS_NOENT) {
                 fs_remove(who, tmp);
-                fr = ur;
-            } else if ((fr = fs_name_to_fresult(fs_rename(who, tmp, e->path, 0))) != FR_OK) {
+                err = ur;
+            } else if ((err = fs_rename(who, tmp, e->path, 0)) != FS_OK) {
                 // Still "modified": quitting warns, and Ctrl-S tries again.
                 e->tmp_ours = true;
                 files_release(hold);
                 snprintf(msg, sizeof(msg), "only saved as %s: %s", path_basename(tmp),
-                         files_error_at(fr, FILES_CREATE, e->path));
+                         fs_strerror(err));
                 editor_saved(&e->ed, false, msg);
                 return;
             }
         }
     }
     files_release(hold);
-    if (fr == FR_OK) {
+    if (err == FS_OK) {
         e->card = now;                  // the file is on this card now
         e->tmp_ours = false;            // renamed away
         remember(sh, e);                // the next save compares with this one
     }
-    if (fr == FR_OK)
+    if (err == FS_OK)
         snprintf(msg, sizeof(msg), "saved, %lu bytes", (unsigned long)editor_saved_len(&e->ed));
     else
-        snprintf(msg, sizeof(msg), "not saved: %s", files_error(fr));
-    editor_saved(&e->ed, fr == FR_OK, msg);
+        snprintf(msg, sizeof(msg), "not saved: %s", fs_strerror(err));
+    editor_saved(&e->ed, err == FS_OK, msg);
 }
 
 // --- the job -------------------------------------------------------------------------------------
@@ -266,13 +263,13 @@ static bool stat_file(shell_t *sh, const char *path, bool quiet_missing, bool *e
     bool dir = false;
     uint64_t fsize = 0;
     int64_t mtime;
-    FRESULT fr = stat_at(files_cred(sh), path, &dir, &fsize, &mtime);
-    *exists = fr == FR_OK;
+    fs_err_t err = stat_at(files_cred(sh), path, &dir, &fsize, &mtime);
+    *exists = err == FS_OK;
     *size = 0;
-    if (fr == FR_NO_FILE && quiet_missing)
+    if (err == FS_NOENT && quiet_missing)
         return true;                        // a new file
-    if (fr != FR_OK) {
-        shell_printf(sh, "edit: %s: %s\n", path, files_error(fr));
+    if (err != FS_OK) {
+        shell_printf(sh, "edit: %s: %s\n", path, fs_strerror(err));
         return false;
     }
     if (dir) {
@@ -323,19 +320,19 @@ static bool read_file(shell_t *sh, edit_t *e, const char *path, size_t size) {
     }
     if (path) {
         size_t got = 0;
-        FRESULT fr = fs_to_fresult(fs_open(&e->file, files_cred(sh), path, FS_O_READ));
-        if (fr == FR_OK && fs_size(&e->file) != size) {     // grown since stat_file() (SFTP, HTTP)
+        fs_err_t err = fs_open(&e->file, files_cred(sh), path, FS_O_READ);
+        if (err == FS_OK && fs_size(&e->file) != size) {    // grown since stat_file() (SFTP, HTTP)
             fs_close(&e->file);
             shell_printf(sh, "edit: %s: changed while opening, try again\n", path);
             editor_free(&e->ed);
             return false;
         }
-        if (fr == FR_OK) {
-            fr = fs_to_fresult(fs_read(&e->file, fill, size, &got));
+        if (err == FS_OK) {
+            err = fs_read(&e->file, fill, size, &got);
             fs_close(&e->file);
         }
-        if (fr != FR_OK || got != size) {
-            shell_printf(sh, "edit: %s: %s\n", path, fr != FR_OK ? files_error(fr) : "short read");
+        if (err != FS_OK || got != size) {
+            shell_printf(sh, "edit: %s: %s\n", path, err != FS_OK ? fs_strerror(err) : "short read");
             editor_free(&e->ed);
             return false;
         }
