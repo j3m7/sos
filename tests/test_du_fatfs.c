@@ -20,6 +20,7 @@
 
 #include "core/log.h"
 #include "files/du.h"
+#include "fs/fs.h"
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "fsck_disk.h"
@@ -48,7 +49,16 @@ static BYTE fs_fmt;
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
 uint32_t sdcard_generation(void) { return gen; }
-uint32_t sdcard_cluster_bytes(void) { return (uint32_t)fsck_disk_fs()->csize * FF_MIN_SS; }
+// The card is fsck_disk's volume, mounted with its own FATFS rather than the backend's
+// (src/fs/fs_fat_vol.c, tests/test_fs_fat.c): du asks the layer for its cluster.
+fs_err_t __wrap_fs_volume(fs_volume_t *v, unsigned flags, fs_why_t *why);
+fs_err_t __wrap_fs_volume(fs_volume_t *v, unsigned flags, fs_why_t *why) {
+    (void)flags;
+    (void)why;
+    memset(v, 0, sizeof(*v));
+    v->unit = (uint32_t)fsck_disk_fs()->csize * FF_MIN_SS;
+    return FS_OK;
+}
 
 static char out[1 << 17];
 static size_t out_len;
@@ -201,7 +211,9 @@ static void card(BYTE fmt) {
     strcpy(sh.cwd, "/");
     cancel_at = no_room_every = card_change_at = 0;
     gen = 1;
-    cluster = sdcard_cluster_bytes();
+    fs_volume_t vol;
+    fs_volume(&vol, 0, NULL);
+    cluster = vol.unit;
 }
 
 static void card_end(void) {

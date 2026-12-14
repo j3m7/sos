@@ -17,7 +17,9 @@
 #include "fs/fat/fattime.h"
 #include "fs/fat/logreaders.h"
 #include "fs/fs.h"
+#include "fs/fs_fat.h"
 #include "fs/fs_fat_denied.h"
+#include "fs/fs_vol.h"
 
 #include "test.h"
 
@@ -452,6 +454,83 @@ TEST(name_fold) {
     CHECK(exists("/\xc3\x84RGER"));
 }
 
+// --- the volume (src/fs/fs_fat_vol.c) -------------------------------------------------------
+
+// The backend's own FATFS on drive 0, in place of the hooks' (fsck_disk's): unmounted, mounted
+// again, its kind and space as `sd info` gives them.
+TEST(volume_mount_unmount) {
+    setup();
+    put("/f", "x");
+    FATFS *theirs = fsck_disk_fs();
+    uint32_t unit = (uint32_t)theirs->csize * 512;
+    uint64_t total = (uint64_t)(theirs->n_fatent - 2) * unit;
+    fs_unmount();
+    fs_stat_t st;
+    fs_volume_t v;
+    fs_why_t why = { 0 };
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_NOCARD);
+    CHECK_EQ(fs_volume(&v, 0, &why), FS_NOCARD);
+    CHECK_EQ(why.code, FR_NOT_ENABLED);
+    CHECK(why.words != NULL);
+    const char *kind = NULL, *refusal = NULL;
+    CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
+    CHECK(strcmp(kind, "exFAT") == 0);
+    CHECK(strcmp(refusal, "") == 0);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(fs_volume(&v, 0, &why), FS_OK);
+    CHECK(strcmp(v.kind, "exFAT") == 0);
+    CHECK_EQ(v.unit, unit);
+    CHECK_EQ(v.total, total);
+    CHECK_EQ(v.free_bytes, 0);              // not asked
+    CHECK_EQ(fs_volume(&v, FS_VOLUME_FREE, &why), FS_OK);
+    CHECK(v.free_bytes > 0 && v.free_bytes < v.total);
+    uint64_t space_total, space_free;
+    CHECK_EQ(fs_space(&space_total, &space_free), FS_OK);   // the same count by both
+    CHECK_EQ(space_total, v.total);
+    CHECK_EQ(space_free, v.free_bytes);
+    fs_unmount();
+    hook_mount();
+}
+
+// A FAT32 card: refused and let go (no later path call reaches it); no volume at all: failed,
+// with FatFs's result.
+TEST(volume_refused_and_failed) {
+    setup();
+    fsck_disk_unmount();
+    fsck_disk_t *fat32 = fsck_disk_fat32(1);
+    CHECK(fat32 != NULL);
+    fsck_disk_attach(fat32);
+    fs_why_t why = { 0 };
+    const char *kind = NULL, *refusal = NULL;
+    CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNT_REFUSED);
+    CHECK(strcmp(refusal, "FAT32") == 0);
+    CHECK(strcmp(kind, "") == 0);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_NOCARD);
+    fsck_disk_attach(NULL);
+    fsck_disk_free(fat32);
+    fsck_disk_t *blank = fsck_disk_new(FSCK_DISK_SMALL_SECTORS);
+    CHECK(blank != NULL);
+    fsck_disk_attach(blank);
+    CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNT_FAILED);
+    CHECK_EQ(why.code, FR_NO_FILESYSTEM);
+    CHECK(why.words != NULL);
+    CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_NOCARD);
+    // Formatted: exFAT, and it mounts.
+    static uint8_t work[FS_FAT_FORMAT_WORK];
+    CHECK_EQ(fs_format_work(), sizeof work);
+    CHECK(strcmp(fs_format_kind(), "exFAT") == 0);
+    CHECK_EQ(fs_format(work, sizeof work, &why), FS_OK);
+    CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
+    CHECK(strcmp(kind, "exFAT") == 0);
+    CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
+    fs_unmount();
+    fsck_disk_attach(NULL);
+    fsck_disk_free(blank);
+    fsck_disk_attach(hook_disk);
+    hook_mount();
+}
+
 TEST_MAIN(
     RUN(denied_read_only);
     RUN(denied_directory);
@@ -472,4 +551,6 @@ TEST_MAIN(
     RUN(close_sync_fails);
     RUN(keys);
     RUN(name_fold);
+    RUN(volume_mount_unmount);
+    RUN(volume_refused_and_failed);
 )

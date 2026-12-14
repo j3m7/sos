@@ -308,7 +308,9 @@ static void run_du(shell_t *sh, int argc, char **argv) {
     }
     j->summary = summary;
     j->exact = exact;
-    j->cluster = sdcard_cluster_bytes();
+    fs_volume_t vol;
+    fs_volume(&vol, 0, NULL);               // its unit stays 0 if the card went meanwhile
+    j->cluster = vol.unit;
     j->cur = 0;
     j->who = files_cred(sh);
     walk_start(&j->walk, j->who, j->path[0]);

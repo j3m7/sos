@@ -74,7 +74,6 @@ typedef struct sd_card_state_t {
     uint32_t sectors;       // Assigned dynamically
 
     mutex_t mutex;
-    FATFS fatfs;
     bool mounted;
 #if FF_STR_VOLUME_ID
     char drive_prefix[32];

@@ -29,7 +29,8 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   the minute retry doesn't try when the switch says there's no card. The library's own detect
   support isn't used: it logs an error at every status check while the socket is empty. The pin
   is claimed in core/pins.h (`pins_claim(gpio, "SD card detect")`), so `pin` shows the owner.
-- **`card_open()`:** the part of a mount before `f_mount`: `card_initialize()` (which
+- **`card_open()`:** the part of a mount before the layer's (`fs_mount()`, `fs/fs_vol.h`):
+  `card_initialize()` (which
   detects the card's kind on a real initialization), then the retries for a card locked for
   lack of a key or of memory and the detection of a forgotten kind, and the refusal of a
   locked or unsupported card. `mount()` and `sd check` both start with it; afterwards
@@ -39,8 +40,8 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
 - **`sd check`** ([design](../../docs/design/sd-check.md)): console only, refused while the
   card is mounted or files are held. It sets `checking` for the whole check: `sdcard_mount()`
   and `sdcard_mount_retry()` then return false without touching the card, and the other `sd`
-  subcommands refuse. It unregisters FatFs's volume (a failed mount leaves it registered, and
-  any `f_*` call would remount from it), opens the card with `card_open()`, allocates the
+  subcommands refuse. It unmounts the layer's volume (`fs_unmount()`: nothing left for a path
+  call to mount the card from), opens the card with `card_open()`, allocates the
   checker's state and a 16 KB cluster window (8 KB, then 4 KB, if memory is short) from
   `HEAP_FILES`, and runs as a shell job of about 20 ms a step, reading through
   `card_read()`. `sdcard_owner_gone()` (`config reset`) sets `check_stop`, tested before every

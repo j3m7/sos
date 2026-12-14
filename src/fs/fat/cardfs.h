@@ -3,8 +3,9 @@
 //
 // Which card file systems SOS uses, and how `sd format` makes one (docs/design/exfat-only.md):
 // exFAT only. FatFs mounts FAT12/16/32 as well (no setting removes them), so the refusal is
-// SOS's own, in mount() (src/files/sdcard.c) after f_mount() and before anything is written.
-// Kept apart from sdcard.c so the host tests can run the rule over real FatFs images.
+// SOS's own, in the FatFs backend's fs_fat_mount() (src/fs/fs_fat_vol.c) after f_mount() and
+// before anything is written. Kept apart from it so the host tests can run the rule over real
+// FatFs images.
 
 #ifndef SOS_CARDFS_H
 #define SOS_CARDFS_H
@@ -13,10 +14,8 @@
 
 #include "ff.h"
 
-// The refusal, for mount(), `sd info` and `sd check` alike (design §7, 3); `%s` is
-// cardfs_name() of the card's format.
-#define CARDFS_REFUSED_FMT "sd: the card is %s; SOS uses exFAT cards only: 'sd format' on the " \
-                           "console erases and formats it, or format it as exFAT on a computer"
+// The refusal's words, CARDFS_REFUSED_FMT, are in fs/fs_fat.h, which has no FatFs header.
+#include "fs/fs_fat.h"
 
 // Does SOS use a volume FatFs mounted as `fs_type` (FATFS.fs_type: FS_FAT12 ... FS_EXFAT)?
 bool cardfs_usable(BYTE fs_type);

@@ -428,7 +428,7 @@ set(SOS_SOURCES_FILES
     src/shell/script.c
     src/files/sd_stubs.c
     src/files/sdcard.c
-    src/files/cardfs.c
+    src/fs/fat/cardfs.c
     src/fs/fat/fclose_wrap.c
     src/fs/fat/logreaders.c
     src/fs/fat/fattime.c
@@ -436,6 +436,7 @@ set(SOS_SOURCES_FILES
     src/fs/fs_table.c               #   files.h's helpers and samepath on it so far (#1196)
     src/fs/fs_fat.c
     src/fs/fs_fat_fold.c            #   its case fold for names (fs_name_fold())
+    src/fs/fs_fat_vol.c             #   its volume: mount, format, the space (fs_vol.h)
     src/fs/fs_gets.c
     src/fs/fat/disk_ioctl.c         #   FatFs's CTRL_SYNC with the driver's answer (#494)
     src/files/sdstat.c

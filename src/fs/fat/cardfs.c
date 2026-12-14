@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 
-#include "files/cardfs.h"
+#include "fs/fat/cardfs.h"
 
 #include <string.h>
 

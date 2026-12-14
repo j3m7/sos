@@ -56,3 +56,11 @@ them back and must cut them again.
 `src/files/sd_stubs.c` loses the two SDIO names it supplied (`sd_sdio_ctor()`,
 `rp2040_sdio_get_sd_status()`). Upstream's C23 fix (`3702c66`) was to three prototypes in
 `SdioCard.h`, so it has nothing left to fix here.
+
+### `sd_card_t` holds no FATFS
+
+Phase 2 of docs/design/ext4.md (#1198, decision Q3 (a)): the FatFs volume belongs to SOS's FatFs
+backend (`src/fs/fs_fat_vol.c`, its own static `FATFS`), not to the card. `sd_driver/sd_card.h`
+loses `sd_card_t`'s `FATFS fatfs` member, which only `src/files/sdcard.c` used: nothing in the
+library reads it. Keep this entry while the member is cut: an update from upstream brings it
+back.
