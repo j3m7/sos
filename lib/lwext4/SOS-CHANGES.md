@@ -315,3 +315,18 @@ entry. The backend keeps the directory's inode, generation and an offset instead
   start. An offset given before the directory changed can fall inside a newer, longer record.
   Read there directly, the call returned `EIO` or a wrong entry. This is what Linux's readdir does
   when a directory changes under it.
+
+### `src/ext4_dir_idx.c`, `src/ext4_extent.c`, `src/ext4_journal.c`: blocks taken without reading are zeroed
+
+Found by the nightly MemorySanitizer run (#1284). Offer upstream.
+
+Several places took a block from the cache without reading it, filled in part of it, and wrote
+the whole block, so the rest went to the card holding stale heap:
+
+- the dx root and its first leaf (`ext4_dir_dx_init`);
+- a leaf added by a dx split (`ext4_dir_dx_append_block`);
+- the journal's commit, descriptor and revoke blocks;
+- a new extent block, from a split or from growing the tree's depth.
+
+Each is now zeroed across the block size first, as Linux does at the same places. The other
+no-read sites already fill their whole block.

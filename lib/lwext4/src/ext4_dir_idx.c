@@ -393,8 +393,9 @@ int ext4_dir_dx_init(struct ext4_inode_ref *dir, struct ext4_inode_ref *parent)
 	struct ext4_dir_idx_root *root = (void *)block.data;
 	struct ext4_dir_idx_rinfo *info = &(root->info);
 
-	/* The block was not read: zero all of it, or the index slots past
-	 * count reach the card holding stale heap (#1284). */
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the block was not
+	 * read; zero all of it, or the index slots past count reach the card
+	 * holding stale heap. */
 	memset(block.data, 0, block_size);
 	struct ext4_dir_en *de;
 
@@ -446,10 +447,10 @@ int ext4_dir_dx_init(struct ext4_inode_ref *dir, struct ext4_inode_ref *parent)
 
 	/* Fill the whole block with empty entry */
 	struct ext4_dir_en *be = (void *)new_block.data;
-	memset(new_block.data, 0, block_size);
 
-	/* The block was not read: every field the checksum covers must be
-	 * set before the checksum is computed. */
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the block was not
+	 * read; zero it, then set the entry before its checksum. */
+	memset(new_block.data, 0, block_size);
 	ext4_dir_en_set_inode(be, 0);
 	ext4_dir_en_set_name_len(sb, be, 0);
 	ext4_dir_en_set_inode_type(sb, be, EXT4_DE_UNKNOWN);
@@ -957,7 +958,8 @@ static int ext4_dir_dx_append_block(struct ext4_inode_ref *ino_ref,
 	}
 
 	r = ext4_trans_block_get_noread(ino_ref->fs->bdev, b, fblk);
-	if (r == EOK) /* Not read: zero it (#1284). */
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): not read; zero it. */
+	if (r == EOK)
 		memset(b->data, 0, ext4_sb_get_block_size(&ino_ref->fs->sb));
 	return r;
 }
