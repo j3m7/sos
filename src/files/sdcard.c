@@ -2572,9 +2572,12 @@ void sdcard_command(shell_t *sh, char *args) {
 
 // --- for the `card` health check ----------------------------------------------------------------
 
-// While a card job holds the card, core 1 adds to the counters as core 0 reads them, and a
-// 64-bit total can be half written: copy until two copies in a row agree (card-jobs.md §5.4). A
-// few tries are plenty, since the copy takes far less time than a block read.
+// While a card job holds the card, core 1 adds to the counters as core 0 reads them: a 64-bit
+// total can be half written, and since_init and since_boot are added to one after the other. Copy
+// until two copies in a row agree (card-jobs.md §5.4): the counters only go up (an init's reset of
+// since_init aside), so two equal copies mean nothing was written between them. A few tries are
+// plenty, since a copy takes far less time than a block read; after 16, the last copy is returned
+// as it is.
 void sdcard_counters(sdcard_counters_t *out) {
     memcpy(out, &sdstat, sizeof(*out));
     for (int tries = 0; tries < 16; tries++) {
