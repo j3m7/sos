@@ -47,6 +47,8 @@ FUNC = re.compile(r"^([0-9a-f]+) <([^>]+)>:$")
 # if lower or same) is a branch, not a call.
 CALL = re.compile(r"\t(bl|b(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)?(?:\.[nw])?)"
                   r"\s+[0-9a-f]+ <([^>+]+)>")
+# A tail call by compare-and-branch (rare): cbz/cbnz reach only 126 bytes ahead.
+CBZ = re.compile(r"\t(cbn?z)\s+\w+, [0-9a-f]+ <([^>+]+)>")
 # find()'s answer when several of this image's functions could be the one asked for.
 AMBIGUOUS = object()
 
@@ -138,6 +140,10 @@ class Build:
                 return self.su[next(iter(keys))]
         return None
 
+    def candidates(self, sym, cands):
+        # Of cands, those that could be the function sym names in the other image.
+        return sorted(c for c in cands if base_name(c) == base_name(sym))
+
     def pick(self, sym, cands):
         # Of cands (this image's symbols), the one for the function sym names in the other image:
         # the same symbol, else the one clone of the same kind, else the only one of that base
@@ -160,9 +166,18 @@ class Build:
         i = bisect.bisect_right(self.starts, addr) - 1
         return self.starts[i] if i >= 0 else None
 
-    def callees(self, sym):
-        # The functions sym branches to directly: callee -> True if every such branch is a tail
-        # call (a b, not a bl). One objdump of the whole image, once.
+    def callees(self, host):
+        # The functions host's symbols (several when it isn't settled which one it is: what any
+        # of them calls) branch to directly: callee -> True if every such branch is a tail call
+        # (a b, not a bl).
+        out = {}
+        for sym in host:
+            for name, tail in self.callees_of(sym).items():
+                out[name] = out.get(name, True) and tail
+        return out
+
+    def callees_of(self, sym):
+        # One objdump of the whole image, once.
         if self.calls is None:
             self.calls, cur = collections.defaultdict(dict), None
             out = subprocess.run([self.args.objdump, "-d", "--no-show-raw-insn", self.elf],
@@ -172,7 +187,7 @@ class Build:
                 if m:
                     cur = m[2]
                     continue
-                m = CALL.search(line)
+                m = CALL.search(line) or CBZ.search(line)
                 if m and cur:
                     name = callee_name(m[2])
                     if name == cur:
@@ -241,48 +256,68 @@ def unhooked_callees(tool, elf, fn_name):
 
 
 def release_row(traced, release, sym, path, add, outermost, interrupt, indirect, host, notes,
-                site_fn=None):
+                site_fn=None, site_path=None):
     # What this call adds as Release builds the chain, and the Release function the code is in
-    # after it, as (symbol, frame or None). host is the one the code was in before it (None: not
-    # known). The decision is per caller, not per call site: if the Release function calls the
-    # callee anywhere, it is taken as out of line here too.
+    # after it, as (symbols, frame or None): several symbols when it isn't settled which of them
+    # it is. host is the one the code was in before it (None: not known). The decision is per
+    # caller, not per call site: if the Release function calls the callee anywhere, it is taken
+    # as out of line here too.
     t = traced.frame(sym, path)
     t_frame = t[0] if t else None
     # What wasn't the traced frame (below the outermost call, what was open before the hooks were
     # armed; for a handler, what the exception pushed) stays. The header copies' largest frame
     # can exceed what this copy added: never below 0.
-    gap = max(0, add - t_frame) if t_frame is not None else 0
+    if t_frame is not None:
+        gap = max(0, add - t_frame)
+    elif outermost or interrupt:
+        # Without its traced frame, what isn't the frame here (all that was open before, or the
+        # exception's registers) can't be told from it: the whole row is kept as it is.
+        notes["unknown"].append(f"{sym} (no traced .su figure)")
+        gap = add
+    else:
+        gap = 0                                 # a plain call: all it adds is its frame
     tail = False
     if outermost or interrupt or indirect:
         # Out of line in Release too, if it's there at all: the outermost call (what calls it
         # isn't in the chain), a handler (the vector table calls it), a call through a pointer.
-        r_sym = release.find(sym)
+        cands = sorted(release.by_base.get(base_name(sym), ()))
     elif host is None:
         notes["unknown"].append(f"{sym} (its caller's Release function isn't known)")
         return add, None, "?"
     else:
         callees = release.callees(host[0])
-        r_sym = release.pick(sym, sorted(callees))
-        tail = r_sym not in (None, AMBIGUOUS) and callees[r_sym]
+        cands = sorted(callees)
+    r_sym = release.pick(sym, cands)
     if r_sym is AMBIGUOUS:
-        notes["unknown"].append(f"{sym} (several Release functions could be it)")
-        return add, None, "?"
+        # Several Release functions could be it: carry them all on as the host, so the calls
+        # below are still looked up (in what any of them calls). Their frame, if they agree.
+        cands = release.candidates(sym, cands)
+        frames = {f[0] if f else None for f in (release.frame(c, path) for c in cands)}
+        if len(frames) == 1 and None not in frames:
+            r = frames.pop()
+            return gap + r, (tuple(cands), r), None
+        notes["unknown"].append(f"{sym} (one of {', '.join(cands)}, frames differ)")
+        return add, (tuple(cands), None), "?"
+    if not (outermost or interrupt or indirect) and r_sym is not None:
+        tail = callees[r_sym]
     if r_sym is None:
         # Inlined into host (or, outermost, into a caller below the chain) in Release: no frame
         # of its own.
         if add:
             notes["gone"].append(sym)
         if outermost and site_fn:
-            h = release.find(site_fn)           # the function it was called from holds it
-            if h is None or h is AMBIGUOUS:
+            # The function it was called from holds it.
+            cs = release.candidates(site_fn, release.by_base.get(base_name(site_fn), ()))
+            if not cs:
+                notes["unresolved"] = f"{sym}: {site_fn}, which calls it, isn't in the Release image"
                 return gap, None, None
-            r = release.frame(h, None)
-            return gap, (h, r[0] if r else None), None
+            r = release.frame(cs[0], site_path) if len(cs) == 1 else None
+            return gap, (tuple(cs), r[0] if r else None), None
         return gap, host, None
     r = release.frame(r_sym, path)
     if r is None:
         notes["unknown"].append(f"{sym} (no Release .su figure)")
-        return add, (r_sym, None), "?"
+        return add, ((r_sym,), None), "?"
     if add == 0:
         notes["outofline"].append(f"{sym} ({r[0]})")
     if "dynamic" in r[1] or (t and "dynamic" in t[1]):
@@ -294,8 +329,8 @@ def release_row(traced, release, sym, path, add, outermost, interrupt, indirect,
             notes["tail"].append(f"{sym} (its caller's frame not known: counted high)")
         else:
             rel_add -= host[1]
-            notes["tail"].append(f"{sym} (in place of {host[0]}'s {host[1]})")
-    return rel_add, (r_sym, r[0]), None
+            notes["tail"].append(f"{sym} (in place of {'/'.join(host[0])}'s {host[1]})")
+    return rel_add, ((r_sym,), r[0]), None
 
 
 def report(kind, head, frames, args, traced, release):
@@ -327,8 +362,10 @@ def report(kind, head, frames, args, traced, release):
             # The function the call site is in, out of line: the last of addr2line's levels.
             site_chain = names.get((site & ~1) - 1, []) if not interrupt else []
             site_fn = site_chain[-1][0] if site_chain else None
+            site_path = (traced.key_path(site_chain[-1][1].rsplit(":", 1)[0])
+                         if site_chain else None)
             rel_add, host, mark = release_row(traced, release, sym, path, add, i == 0, interrupt,
-                                              indirect, host, notes, site_fn)
+                                              indirect, host, notes, site_fn, site_path)
             rel = f"{rel_add:+d}" + (mark or "")
             rel_total += rel_add
         if interrupt:
@@ -350,6 +387,9 @@ def report(kind, head, frames, args, traced, release):
                   ", ".join(notes["gone"]))
         if notes["tail"]:
             print("  tail-called in Release: " + ", ".join(notes["tail"]))
+        if notes["unresolved"]:
+            print("  every call after the first is taken as traced, because of the first, " +
+                  notes["unresolved"])
         if notes["unknown"]:
             print("  taken as traced (?): " + ", ".join(notes["unknown"]))
     if last and last != "??":
