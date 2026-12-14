@@ -16,12 +16,8 @@
 
 #include "ff.h"
 
-// f_getfree(), with the watchdog fed at each sector read it makes (freecount_on_read()).
+// f_getfree(), with the watchdog fed at each sector read it makes (sdcard_long_call()).
 FRESULT freecount_get(const char *drive, DWORD *nclst, FATFS **fs);
-
-// Called by the card's read path after each read FatFs makes: feeds the watchdog while
-// freecount_get() runs.
-void freecount_on_read(void);
 
 // Sectors a count may read where it isn't worth a wait (an error being worded): the bitmap of
 // an SD card up to 128 GB or so.

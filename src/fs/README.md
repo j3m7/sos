@@ -155,6 +155,10 @@ first. The FIL and DIR live in the handles' storage (decision 14).
 - **Wraps:** the backend calls `f_open()`, `f_close()` and the rest by their names, and in the
   firmware gets `logreaders.c`'s, `fclose_wrap.c`'s (a close lets go of the file even when its
   sync fails, #494) and `fattime.c`'s wraps, as every caller does.
+- **The disk glue** (`fat/disk_ioctl.c`): the link wraps `disk_ioctl`, and `CTRL_SYNC` answers
+  `sdcard_sync()`'s result, which the library's glue drops (#494). The rest of the glue is the
+  library's (`lib/sdcard/src/glue.c`). `src/fs/fat/` holds FatFs's own code as it moves behind
+  the backend (#1198).
 - **Names' case** (`fs_fat_fold.c`): `name_fold` is `fs_fat_name_fold()`, FatFs's
   `ff_wtoupper()` for a code point in the BMP and one above it unchanged, as exFAT compares
   names. A file of its own, so that host tests of a caller that folds but reads no card link it

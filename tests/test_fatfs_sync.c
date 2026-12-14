@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A failed CTRL_SYNC reaches whoever closes or syncs a file (#494). The board's glue now returns
-// the SD driver's sync() answer (src/files/sdcard.c, __wrap_disk_ioctl); this checks the other
+// the SD driver's sync() answer (src/fs/fat/disk_ioctl.c, __wrap_disk_ioctl); this checks the other
 // half on FatFs itself: f_sync() and f_close() of a file with unsynced writes say FR_DISK_ERR
 // when the disk refuses the sync, which is what files_sync_if_due() and the log writer's
 // append() rely on to say "written".

@@ -48,7 +48,7 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
   whole card is 128 KB, too much to hold beside Wi-Fi, TLS and SSH. §6 handles this.
 - **The encryption layer** sits in `sdcard.c`'s block hooks. It is set up by `detect()`, which
   runs when the card is initialized (`init_layer()`), not when FatFs mounts it. So
-  `disk_initialize(0)` followed by `disk_read(0, …)` returns the decrypted volume with no FatFs
+  `card_initialize()` followed by `card_read()` returns the decrypted volume with no FatFs
   mount at all. An encrypted card reads exactly like a plain one, offset by 8192 sectors.
 - **Mount state:** `sdcard_mount()` is called on demand by `files.c`, SFTP (`ssh/sshd.c`), Lua,
   the editor, `man`, the TLS root loader (`tls/certstore.c`) and the log writer at start.
@@ -99,14 +99,14 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
      fails), and the log writer keeps lines in its buffers and writes them after the next mount. As
      whenever the card is out, lines that don't fit are dropped and counted (`log_file_lost()`).
 4. **Starting:** the part of `mount()` that comes before `f_mount` (sdcard.c, from
-   `disk_initialize(0)` through the `KIND_LOCKED`/`KIND_UNSUPPORTED` refusal) becomes one
+   `card_initialize()` through the `KIND_LOCKED`/`KIND_UNSUPPORTED` refusal) becomes one
    helper, `card_open()`, called by both `mount()` and the check. That way the check gets
    the same retries a mount does:
    - a card locked for lack of a key is looked at again once a key exists;
    - a card locked for lack of memory is tried again;
    - a card whose kind is `KIND_UNKNOWN` runs `detect()`.
 
-   After `sd unmount`, `STA_NOINIT` is set, so `disk_initialize(0)` is a real initialization:
+   After `sd unmount`, `STA_NOINIT` is set, so `card_initialize()` is a real initialization:
    `init_layer()` runs `detect()`, which opens an encrypted card's layer with the card key. A
    locked, unsupported or missing card ends the check with the reason (`kind_why`) and no
    problems reported.
@@ -158,7 +158,7 @@ FSInfo or allocation bitmap update in flight that it could disagree with or corr
   `HEAP_FILES`, and runs the checker as a shell job. Each job step calls `fsck_step()` with a
   budget sized for about 20 ms (like `files.c`'s `STEP_US`), so SSH, the console and the
   watchdog keep running. Ctrl-C ends the job (§2.5). The read callback is
-  `disk_read(0, …)`, and `io->sectors` is `get_num_sectors_layer()`: the card's size, less
+  `card_read()`, and `io->sectors` is `get_num_sectors_layer()`: the card's size, less
   8192 sectors on an encrypted card.
 - **Host:** `tests/test_fsck.c` runs the same code on image files (§8), and a fuzz target runs
   it on mutated images.

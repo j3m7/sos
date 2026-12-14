@@ -7,18 +7,11 @@
 
 #include <stdbool.h>
 
-#include "core/wdog.h"
-
-static bool counting;           // core 0 only, as every FatFs call
+#include "files/sdcard.h"
 
 FRESULT freecount_get(const char *drive, DWORD *nclst, FATFS **fs) {
-    counting = true;
+    sdcard_long_call(true);
     FRESULT fr = f_getfree(drive, nclst, fs);
-    counting = false;
+    sdcard_long_call(false);
     return fr;
-}
-
-void freecount_on_read(void) {
-    if (counting)
-        wdog_feed();
 }

@@ -3,7 +3,8 @@
 //
 // src/files/freecount.c: counting a card's free clusters feeds the watchdog at each sector read,
 // over real FatFs on a sparse 64 GB image formatted as `sd format` does (exFAT): after a mount
-// f_getfree() reads the bitmap. Reads outside a count don't feed it.
+// f_getfree() reads the bitmap. Reads outside a count don't feed it. The card's read path is
+// stood in for: sdcard_long_call() and the feed at each read, as src/files/sdcard.c has them.
 
 #include <stdint.h>
 #include <string.h>
@@ -12,10 +13,16 @@
 
 #include "core/wdog.h"
 #include "files/freecount.h"
+#include "files/sdcard.h"
 #include "fsck_disk.h"
 #include "test.h"
 
 static long reads, feeds;
+static bool long_call;
+
+void sdcard_long_call(bool on) {
+    long_call = on;
+}
 
 void wdog_feed(void) {
     feeds++;
@@ -24,7 +31,8 @@ void wdog_feed(void) {
 static void on_read(LBA_t sector) {
     (void)sector;
     reads++;
-    freecount_on_read();            // as src/files/sdcard.c's read path
+    if (long_call)                  // as src/files/sdcard.c's read path
+        wdog_feed();
 }
 
 #define GB64 (64ull * 1024 * 1024 * 2)

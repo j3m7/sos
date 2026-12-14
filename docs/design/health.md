@@ -1916,7 +1916,7 @@ and both wait for room in the shell's output. Phase 5 splits it:
 #969), so
 dev-1's encrypted exFAT card is checked as `sd check` checks it, through the decrypting layer.
 
-**The first step opens the card** (`card_open()`: `disk_initialize()`, the encrypted card's
+**The first step opens the card** (`card_open()`: `card_initialize()`, the encrypted card's
 header and key), as every mount and `sd check` already do in the main loop: up to hundreds of
 milliseconds once, an exception to the 10 ms rule for the same reason as theirs (it is one call
 into the driver), accepted on review like `crypto-ssh`'s 60 ms steps.
@@ -2616,8 +2616,8 @@ physical drive cannot work (3) after 4005 ms` and the board reset on the watchdo
 seconds later; main (f62c556) printed the same and carried on.
 
 **What reading the code shows.** A failed mount at 75 MHz costs about 4 s: `mount()` initialises
-the card twice (`card_open()`'s `disk_initialize()`, then `f_mount()`'s own), and each init dies in
-one of the driver's time-based waits (`sd_wait_ready()` or `sd_wait_token()`, `sd_command` 2000 ms)
+the card twice (`card_open()`'s `card_initialize()`, then `f_mount()`'s `disk_initialize()`), and
+each init dies in one of the driver's time-based waits (`sd_wait_ready()` or `sd_wait_token()`, `sd_command` 2000 ms)
 after `sd_spi_go_high_frequency()`. The command runs in `shell_poll()`, and in the same main-loop
 pass `logfile_poll()` (`main.c`) sees no card mounted and, a minute or more after its last
 retry, calls `retry_mount()` (`logfile.c`, the retry in `logfile_poll()`): `sdcard_mount_retry()`

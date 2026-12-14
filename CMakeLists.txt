@@ -437,6 +437,7 @@ set(SOS_SOURCES_FILES
     src/fs/fs_fat.c
     src/fs/fs_fat_fold.c            #   its case fold for names (fs_name_fold())
     src/fs/fs_gets.c
+    src/fs/fat/disk_ioctl.c         #   FatFs's CTRL_SYNC with the driver's answer (#494)
     src/files/sdstat.c
     src/files/card_check.c
     src/files/files.c
@@ -745,8 +746,8 @@ endif()
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
 if (SOS_HAVE_FILES)
-    # FatFs's CTRL_SYNC returns the SD driver's answer (src/files/sdcard.c; the library's glue
-    # drops it, #494).
+    # FatFs's CTRL_SYNC returns the SD driver's answer (src/fs/fat/disk_ioctl.c; the library's
+    # glue drops it, #494).
     target_link_options(sos PRIVATE -Wl,--wrap=disk_ioctl)
     # ...and f_close() releases the file's lock slot even when that sync fails
     # (src/files/fclose_wrap.c).

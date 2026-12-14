@@ -29,11 +29,13 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   the minute retry doesn't try when the switch says there's no card. The library's own detect
   support isn't used: it logs an error at every status check while the socket is empty. The pin
   is claimed in core/pins.h (`pins_claim(gpio, "SD card detect")`), so `pin` shows the owner.
-- **`card_open()`:** the part of a mount before `f_mount`: `disk_initialize(0)` (which
+- **`card_open()`:** the part of a mount before `f_mount`: `card_initialize()` (which
   detects the card's kind on a real initialization), then the retries for a card locked for
   lack of a key or of memory and the detection of a forgotten kind, and the refusal of a
   locked or unsupported card. `mount()` and `sd check` both start with it; afterwards
-  `disk_read(0, ...)` reads the volume, decrypted on an encrypted card.
+  `card_read()` reads the volume, decrypted on an encrypted card. These helpers
+  (`card_status()`, `card_initialize()`, `card_read()`, `card_write()`) call the driver and the
+  block hooks directly, as the library's FatFs glue does, so sdcard.c includes no `diskio.h`.
 - **`sd check`** ([design](../../docs/design/sd-check.md)): console only, refused while the
   card is mounted or files are held. It sets `checking` for the whole check: `sdcard_mount()`
   and `sdcard_mount_retry()` then return false without touching the card, and the other `sd`
@@ -41,7 +43,7 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   any `f_*` call would remount from it), opens the card with `card_open()`, allocates the
   checker's state and a 16 KB cluster window (8 KB, then 4 KB, if memory is short) from
   `HEAP_FILES`, and runs as a shell job of about 20 ms a step, reading through
-  `disk_read(0)`. `sdcard_owner_gone()` (`config reset`) sets `check_stop`, tested before every
+  `card_read()`. `sdcard_owner_gone()` (`config reset`) sets `check_stop`, tested before every
   step. Every end (finished, Ctrl-C, stopped, or refused once started) goes through
   `check_end()`: the memory wiped and freed, `crypt_off()`, `STA_NOINIT`, `checking` cleared,
   `unmounted_by_hand` set, and the last line printed and logged. The job's budget (sector
@@ -55,7 +57,7 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   `fsck_repair_confirm()` and runs the job again: the repair, then the final check. A question
   the console drops unanswered (it locks itself, which ends what runs on it) is ended by
   `check_orphaned()`, called from the `sd` commands, `sdcard_mount()` and the log writer's
-  retry. Writes go one sector at a time through `disk_write(0)`, so through the layer and
+  retry. Writes go one sector at a time through `card_write()`, so through the layer and
   `sd fault`'s hook; the first that fails stops the repair. `check_end()` syncs the driver
   after any write. Its lines are logged as `sd: check fix: ...`.
 - **`sd` command:** card information, a benchmark, and, on the console only, the SPI clock,
