@@ -183,6 +183,9 @@ add_test(NAME version COMMAND test_version)
 set(FS_LAYER_SRC ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_table.c)
 set(FS_STUB_SRC ${FS_LAYER_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/fs_stub_backend.c
     ${SOS_ROOT}/src/time/timeconv.c)
+# FS_MEM_SRC: the layer over its in-memory backend (src/fs/fs_mem.c), an exFAT card as the FatFs
+# backend shows it, with test hooks (fs_mem.h); the tests that had FatFs stand-ins move to it.
+set(FS_MEM_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_mem.c)
 set(FS_FAT_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_fat.c ${SOS_ROOT}/src/fs/fs_fat_fold.c
     ${SOS_ROOT}/src/fs/fs_fat_vol.c ${SOS_ROOT}/src/fs/fat/cardfs.c
     ${SOS_ROOT}/src/fs/fat/logreaders.c
