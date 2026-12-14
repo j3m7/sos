@@ -1,0 +1,563 @@
+# Card jobs on core 1: design note
+
+Status (2026-12-14): **draft**, reviewed once by a different agent the same day, with its
+findings folded in (among them §3.1: core 1 is never reset while a task runs). It came out
+of a conversation about an on-board ext4 checker. The user decided four things then:
+
+- the checker runs on core 1 while the card is unmounted;
+- the full check is the Plus 2 W's only, with a lighter check on the Pico 2 W;
+- card maintenance tasks are a family;
+- core 1 is a general-purpose task runner, not Lua's.
+
+After the review, the user answered the note's open questions the same day, each as
+recommended. All ten decisions are in §13.
+
+Terms:
+
+- **Task:** one piece of work that core 1 runs from start to end: a Lua script today; a card
+  job (below); later a wasm module, JavaScript or other runtimes (§13, 4).
+- **Runner:** the code on core 0 that owns core 1: it starts a task, watches it, stops it,
+  and parks core 1 when nothing runs (§3). No task kind owns core 1.
+- **Card job:** a task that works on the whole card while it is unmounted: a surface scan, a
+  capacity test, a file system check, maybe a format.
+- **Hold:** `sdcard.c`'s claim on the unmounted card, which `sd check` and the ext4 test command
+  take today (the `checking` flag, `sdcard.c:694`). While the card is held, nothing mounts it,
+  and the other `sd` commands refuse.
+
+## 1. Why
+
+Card maintenance takes a long time. `sd format` on a 64 GB card takes about 30 s with ext4
+(ext4.md §5.6). One read pass over the whole card takes hours (§6). Today such work either
+blocks the main loop or is cut into steps of a few ms that a shell job takes in turn:
+
+- **Blocking the main loop** stops SSH, the network and the console. Mount-time recovery and
+  `sd format` do this, and they feed the watchdog from the block hook to survive it
+  (`sdcard.c:127`, `sdcard.c:279`).
+- **Steps** keep the board responsive, but they turn every algorithm into a state machine.
+  `sd check` is one (sd-check.md §3), and so is its health-check form, with 6 ms steps
+  (`sdcard.h:110`). A checker that makes several passes over the card is hard to write and
+  review that way.
+
+Core 1 is free whenever no task runs, and it is held in reset 30 s after the last one ends
+(`lua_host.c:909`). A card job on core 1 can be written as a plain program: loops over the
+card, one pass after another. Core 0 keeps the main loop, the watchdog, SSH and the console.
+
+**Core 1 isn't Lua's.** Today the code reads as if it were: Lua's files start core 1
+(`lua_core1_start()`), park it (`lua_core1_stop()`), and lend it to `psram test`
+(`lua_core1_lend()`, test builds only). This note moves that ownership into a runner that
+belongs to no task kind (§3). Lua becomes the runner's first client, card jobs its second, and
+later runtimes plug in the same way. The card jobs (§5-§8) are the first users that aren't
+Lua, which is why the runner is built here.
+
+## 2. What exists to build on
+
+| Piece | Where | Use here |
+|---|---|---|
+| Launching core 1 on demand, its stack from the heap, `multicore_reset_core1()` to stop it | `lua_core1.c:2049-2072` | Moves into the runner (§3) |
+| Parking core 1 after 30 s with no script | `park_check()`, `lua_host.c:909` | Moves into the runner, for every task kind |
+| A non-Lua program on core 1, launched and reset by its own code | `psramtest_board.c:144-252` | Becomes a runner client, like any other task |
+| The hold, and raw access to the volume through it, decrypted on an encrypted card | `sdcard_ext4_test_begin/read/write/sync/end`, `sdcard.c:2012-2058` | Becomes the card job's block interface (§5.4) |
+| A job's state, cancel flag, heartbeat and output ring shared between the cores | `lua_bridge.h` (`lua_job_t`, `lua_beat_t`, `lua_out_t`) | The state, stop flag and heartbeat move into the runner (§3); a card job has rings of its own (§5.2) |
+| Waking core 0's loop from core 1 | `loop_wake(WAKE_CORE1)`, wake-on-event.md §3.3 | Output and the job's end |
+| Core 1 paused for flash writes | `flash_safe_execute_core_init()` | Called first thing on core 1 by the runner, as Lua and `psram test` do now |
+| The `core1` health check's heartbeat | health.md §9.5 | Fed by the job, per block |
+
+## 3. The core 1 runner
+
+A small module on core 0 (`src/core/core1.c`) that owns core 1, whatever it runs. It knows
+nothing about Lua, the card or any runtime. A task kind describes itself to it:
+
+```c
+typedef struct {
+    const char *name;               // for messages: "Lua", "sd scan", ...
+    void (*entry)(void *arg);       // runs on core 1; returns when the task is over
+    size_t stack;                   // the most stack the kind needs (at most CORE1_STACK)
+    bool resettable;                // may be reset while it runs (§3.1); false for most kinds
+} core1_kind_t;
+```
+
+**Core 1 stays warm between tasks.** The runner launches its own loop on core 1, as Lua's
+`core1_main()` is today (`lua_core1.c:2022-2034`): it waits for a task, calls the kind's
+`entry` on its one stack, marks the end, and waits again. There is one stack size,
+`CORE1_STACK` (32 KB, today's `LUA_CORE1_STACK`). A kind that needs more is refused at build
+time, so no task needs a relaunch to grow the stack. The stack comes from its own heap tag,
+`HEAP_CORE1`, in place of `HEAP_LUA` for Lua and `HEAP_HEALTH` for `psram test`.
+
+What it does, and who does it today:
+
+| The runner | Today |
+|---|---|
+| `core1_start(kind, arg)`: refuses if a task runs ("core 1 is running <name>"). If core 1 is parked, it takes the stack from the heap, launches the runner's loop, and waits up to 100 ms for `multicore_lockout_ready()`. Then it hands the task to the loop | `lua_core1_start()`, which doesn't wait for the lockout; `psram test`'s own `core1_start()`, which does (`psramtest_board.c:231-238`) |
+| On core 1, once per launch: `flash_safe_execute_core_init()`; painting the stack before each task | `core1_main()`, `core1_entry()`, each their own copy |
+| `core1_running()`, `core1_task_name()`, `core1_task_started()`: what runs now and since when, for refusals, `health`, `lua ps` | `lua_job.state`, `lua_core1_up()`, `lua_core1_lent()`, the script's name and `run_s` |
+| `core1_stop()` and `core1_stop_asked()`: the one cancel flag, which every kind polls, and when it was set | `lua_job.cancel`, Lua's only; read by the `core1` health check (`lua_check.c:37-49`) |
+| The heartbeat: a word the task adds to, and a "waiting" mark, read by the `core1` health check and by `load`'s core 1 figure | `lua_beat` (`lua_bridge.h`), Lua's only; `load` samples `lua_job.state` and `lua_beat.waiting` (`main.c:240-265`) |
+| `core1_wake()`: core 1 wakes core 0's loop | `loop_wake(WAKE_CORE1)`, called from Lua's code |
+| The task's end: `entry` returns, then the runner marks it done and wakes core 0 | `LJ_DONE` in `core1_main()` |
+| Parking: 30 s after the last task, whatever the kind, core 1 is reset from its idle loop and its stack freed | `park_check()` and `lua_core1_stop()`, Lua's only, which also only reset an idle core (`lua_core1.c:2064-2065`) |
+| `core1_up()`: whether the stack is allocated, for memory admission | `lua_core1_up()`, which `lua_mem_start_admit()` uses (`lua_host.c:1379`) |
+| The stack's size and peak, for the `stack` health check and `mem` | `LUA_CORE1_STACK` and `lua_core1_stack_peak()` (`health_board.c:84`, `shell.c:778-781`) |
+
+**What stays with each kind:** its own shared state with core 0 (Lua's request mailbox and
+output ring in `lua_bridge.h`, a card job's rings in §5.2), how it reacts to the stop, and its
+own rules for memory. A runtime that keeps a warm state between tasks (Lua's
+interactive prompt) holds core 1 for as long as that state lives, as one task.
+
+**One task at a time.** That's how core 1 works today, and the user doesn't want several at
+once yet. Cron's Lua entries that come due while core 1 is busy are refused and logged, as
+now, whatever kind is running.
+
+**What Lua gives up:** `lua_core1_start()`, `lua_core1_stop()`, `lua_core1_lend()`,
+`lua_core1_up()` and `park_check()` go. Lua calls `core1_start(&lua_kind, job)` for each
+script or prompt. The `core1` health check, the `stack` health check, `mem` and `load` read
+the runner's state, so their words change from "script" to "task" (health.md §9.5).
+`psram test` becomes a kind too, and its private launch code goes.
+
+### 3.1 No reset while a task runs
+
+`multicore_reset_core1()` powers the core off where it stands. Anything core 1 held then stays
+held: a mutex (malloc's, the SD driver's two, `card.state.mutex` and the SPI bus's), or the
+striped spin lock inside `mutex_enter`. The next caller on core 0 then waits forever, and the
+watchdog restarts the board. So the runner resets core 1 only when it is idle in the runner's
+loop, where it holds nothing. That's how parking works today, and why Lua never resets a
+running script (`lua_core1.c:2064-2065`; cron says the same, `cron.c:599-601`).
+
+The one exception is a kind that declares `resettable`: it holds no lock and allocates
+nothing, so a reset can't leave anything behind. Only `psram test` does that today. Lua and
+card jobs aren't resettable. A task of theirs that doesn't stop is reported by the `core1`
+health check, as a stuck script is today, and core 1 stays with it until the board restarts.
+
+## 4. The rules for card jobs
+
+1. **Only an unmounted card, held for the whole job.** The job takes the hold before core 1
+   starts and gives it back after core 1 has stopped. Nothing on core 0 touches the card
+   meanwhile, so the card passes from core to core with no lock. ext4.md §4.6's mutex isn't
+   needed: card jobs don't call the file layer. If that mutex is later built for core 1's
+   file calls, a hold still keeps everyone else out.
+2. **A card job allocates nothing on core 1.** Core 0 allocates the job's state, its
+   buffers and its working memory before the start, and frees them after the end; the runner
+   does the same for the stack. Card jobs then need no allocator of their own on core 1,
+   unlike a runtime such as Lua (`lua_mem.h`).
+3. **Core 1 calls only code that is safe on core 1.** That means the driver, the encryption
+   layer, the job's own code, and nothing that reaches `log_msg()`, the shells, the network or
+   `wdog_feed()`. `log_msg()` is the one to watch: its lock disables interrupts on the calling
+   core only (`main.c:155`), and `sdcard.c` calls it from the read and write paths a job
+   uses. §5.4 says how messages get out.
+4. **Every job can be stopped between blocks.** Ctrl-C, the shell going away, or the
+   configuration being erased ask the runner to stop the task, and the job checks for that
+   at least once per block it moves. Core 1 isn't reset to stop a job (§3.1). A job that's
+   slow to stop is inside one driver call, which ends within the driver's own timeouts
+   (§5.5).
+5. **The watchdog is core 0's.** No task on core 1 feeds it, and a stuck task never
+   restarts the board. The `core1` health check reports it instead, from the runner's
+   heartbeat (§3), as it does for a stuck script today (health.md, "`core1`: a heartbeat
+   while a script runs").
+6. **Core 1 runs one task** (§3). A card job is refused while any task runs, and other tasks
+   are refused while a card job runs.
+
+## 5. The frame
+
+### 5.1 Starting
+
+`sd <job> ...` on core 0, as a shell job:
+
+1. **Refuse** if the card is mounted ("run 'sd unmount' first") or held (`sd check`, a
+   format, another card job), or if a task is running on core 1 (`core1_running()`). A parked
+   core 1 is fine. Refuse too while an `sd fault` is armed (test builds): it would fire on
+   core 1, `sd fault reboot` included (`sdcard.c:2150-2152`).
+2. **Take the hold** (rule 1), in one of two modes:
+   - **Volume** (the ext4 check, a format): the card is opened as `sd check` opens it. An
+     encrypted card is decrypted with this board's key, and a card that `card_open()` refuses
+     (locked, another board's, an unknown format: `sdcard.c:732-738`) stays refused.
+   - **Raw** (`sd scan`, `sd probe`): the card is started, and its kind is not looked at. No
+     key is needed, so a locked card or another board's can be scanned or probed. Today's
+     hold has only the first mode (`sdcard_ext4_test_begin()` gives up on a refused card,
+     `sdcard.c:2025-2031`).
+3. **Allocate** the job's memory (rule 2). If that fails, give back the hold and say why.
+4. **Start the task:** `core1_start(&card_job_kind, job)`. The runner launches it and waits
+   for core 1 to accept flash lockouts (§3). If it refuses, free the memory, give back the
+   hold, and pass on its reason.
+
+### 5.2 Shared state
+
+Whether the task is running or over, and whether a stop was asked, is the runner's to say
+(§3). The card job's own part, in the style of `lua_bridge.h`:
+
+```c
+typedef struct {
+    const card_job_ops_t *ops;       // which job (§6-§8); set by core 0 before the start
+    void *work;                      // the job's working memory, allocated by core 0
+    size_t work_len;
+    uint64_t sectors;                // the view's size (§5.4)
+    // Progress, written by core 1, read by core 0 at any time (single words: no tearing):
+    volatile uint32_t pass, passes;
+    volatile uint64_t done, total;   // in the job's own unit (sectors, inodes, ...)
+    // Set by core 1 before its entry returns:
+    int result;                      // the job's verdict
+    char summary[160];
+} card_job_t;
+```
+
+There are two rings, each written by core 1 and drained by core 0:
+
+- **Report lines** for the shell (and the summary for the log), like `lua_out`, 2 KB.
+- **Log lines**: the driver's messages and the job's own warnings, as whole lines that core 0
+  passes to `log_msg()`. When the ring is full, lines are dropped and counted, and the summary
+  gives the count. The driver must never wait on core 0.
+
+Core 1 calls `core1_wake()` when a ring passes half full or was empty, as `sos_lua_write()`
+does today (`lua_core1.c:99-107`). The runner wakes core 0 at the task's end.
+
+### 5.3 Running
+
+The kind's `entry` calls the job's `run(job)` and returns. The runner has already done what
+every task needs on core 1 (flash lockouts, the painted stack), and it marks the end. The job
+adds to the runner's heartbeat once per block.
+
+The jobs here are loops with no deep recursion: directory trees are walked with an explicit
+stack in `work`. They run on the runner's one stack (§3), and `-fstack-usage` over the call
+graph (ext4.md H3) shows they fit it with room to spare. The runner reports the stack's peak
+per kind.
+
+### 5.4 Block access
+
+The hold's ext4-test calls become general, outside `SOS_EXT4_TEST`:
+
+| Call | What it reads |
+|---|---|
+| `sdcard_hold_read_raw(lba, n, buf)` | The card's own sectors: no decryption, the header included |
+| `sdcard_hold_read(lba, n, buf)` / `_write` | The volume: past the header and decrypted on an encrypted card, as the file system sees it |
+| `sdcard_hold_sync()` | The driver's sync |
+
+**What changes in `sdcard.c` for core 1:**
+
+- **Every log line in `sdcard.c` goes through one helper**, which writes to the card job's
+  log ring on core 1 (`get_core_num() == 1`) and calls `log_msg()` on core 0. The lines today
+  are in `put_out_error_message()`, `put_out_info_message()` and `error_message_printf()`
+  (`sdcard.c:98-123`); `read_blocks_logged()` (`sdcard.c:234`), the line a scan hits on every
+  bad read; `write_blocks_fed()` (`sdcard.c:285`); and the fault hooks (`sdcard.c:398`,
+  `sdcard.c:2154`). A lint keeps new `log_msg()` calls out of the paths core 1 runs.
+- **The bus counters** (`sdstat.h`) are written only by whichever core holds the card. While
+  a job runs, only the health checks read them (`sd info` is refused while the card is held,
+  `sdcard.c:2503-2507`). `sdcard_counters()` copies the whole structure (`sdcard.c:2575`),
+  whose four 64-bit totals (`since_init` and `since_boot`, each with sectors read and
+  written) can tear while core 1 writes them. It copies until two copies agree.
+- **DMA targets:** the blocks a job reads into must be in SRAM (`HEAP_INTERNAL`, as
+  `check_zalloc()` does, `sdcard.c:1921-1925`), since the driver's DMA doesn't reach PSRAM.
+  The full check's tables can be in PSRAM; its block buffers can't.
+- `wdog_feed()` in the read and write paths (`sdcard.c:279`, `sdcard.c:417`) is skipped on
+  core 1. `sdcard_long_call()` and the format's feeding are core 0's.
+- The encryption buffer `cs->buf` and the cipher state stay where they are. While the card is
+  held, only the holder uses them.
+
+**What core 0 must not do while a card job holds the card:**
+
+- `sdcard_poll()` already returns at once while `checking` is set (`sdcard.c:1106`).
+- `sdcard_owner_gone()` (`sdcard.c:2123`) calls `crypt_off()`, which frees the cipher state
+  that core 1 is using. With a card job running, it asks the job to stop and puts off
+  `crypt_off()` until the job's end (§5.5). It doesn't wait: it runs inside `config reset`,
+  next to a flash erase, and a wait of seconds there would come close to the watchdog. The
+  key stays in RAM until the job stops, at most one driver call later.
+- `sd speed <MHz>` and `sd fault` are refused while the card is held, as every `sd`
+  subcommand is already. An `sd fault` armed before the job is refused at its start (§5.1).
+
+The SPI driver polls its DMA and takes no interrupts (`lib/sdcard/sd_driver/SPI/my_spi.c`).
+It times out through `time_us_64()` and uses no alarms or `sleep_ms()`, and its DMA channels
+are claimed at its start. So it works from core 1 as written. This is still to be confirmed
+on a board in phase 1.
+
+### 5.5 Ending
+
+When the runner reports the task over, core 0 drains both rings, prints the summary, logs
+it, and then:
+
+1. Frees the job's memory. The runner keeps core 1 for its next task, or parks it after 30 s
+   (§3).
+2. Turns the encryption layer off if `sdcard_owner_gone()` asked for it meanwhile (§5.4).
+3. Ends the hold as `sd check` does: the card is left unmounted by hand, its key forgotten,
+   and the last line says "the card stays unmounted: 'sd mount' mounts it again".
+
+**Cancel:** Ctrl-C, `kill`, the shell going away, or `sdcard_owner_gone()` asks the runner
+to stop the task (`core1_stop()`). The job stops at its next block and reports what it got
+through.
+
+**A slow stop:** core 1 isn't reset to end a job (§3.1). A job that hasn't stopped is inside
+one driver call. On a card that stopped answering, that call ends within the driver's own
+timeouts: 3 tries of a read, each with 2 s command timeouts tried 3 times, so about 18 s with
+the driver's defaults (`sd_card_spi.c:898-907`, `lib/sdcard/sd_driver/sd_timeouts.c`). Until
+then, the shell shows "stopping (waiting for the card)". A job also stops by itself after 8
+failed reads in a row ("the card stopped answering"), so a pulled card doesn't take 18 s per
+block.
+
+A job that still hasn't stopped after a minute is a bug: core 1 is stuck in it. It is left
+there, as a stuck script is. The `core1` health check reports it, the card stays held, and a
+restart clears it.
+
+### 5.6 What the rest of the board sees
+
+| Who | Sees |
+|---|---|
+| `sd`, `sd info` | "in use: <job>, <done>/<total>, pass <i>/<n>". Today every `sd` subcommand is refused while the card is held (`sdcard.c:2503-2507`): `sd` and `sd info` get an exception that reads RAM only |
+| The other `sd` commands, file commands, SFTP | Refused as during `sd check`: "the card is in use by <job>" |
+| `card` health check | `busy`: "<job> running" (`sdcard_health_t.busy`) |
+| `core1` health check | The runner's heartbeat, which the job feeds (§3) |
+| Any other task: `lua`, cron's Lua entries, later runtimes | Refused by the runner: "core 1 is running <job>" |
+| The log writer | Waits, as it does while the card is unmounted. Messages wait in the 4 KB RAM history (`log.h:43`); in a long job the oldest are lost, and `log_file_lost()` counts them. The job's summary is logged last, after the hold ends |
+| `sd-check` health check | Doesn't start: it returns BUSY while `checking` is set (`sdcard.c:2069-2072`) |
+
+### 5.7 In the background
+
+A scan of a large card takes hours (§6), so a card job may run with `&`. It keeps running
+when the console's shell moves on, and `jobs` and `kill` work on it as on any shell job. A
+console that locks itself (a logout, or the idle timeout) doesn't end it: a command running
+at the console goes on behind the lock (`login.c:329-330`). Ctrl-C, `kill` and the job's own
+end are what stop it. `&` is allowed (§13, 6), from the console only (§13, 7).
+
+## 6. Job 1: surface scan (`sd scan`)
+
+**What it does:** reads every sector of the card, raw (`sdcard_hold_read_raw()`, §5.4), and
+reports what didn't read well. It writes nothing and doesn't decrypt, so it is the same on
+plain and encrypted cards, and the card's key isn't used.
+
+- **Reports:** ranges that failed after the driver's retries, ranges that needed retries,
+  and ranges slower than a threshold (a read taking over 10x the card's median time for its
+  size). It ends with the totals and the read speed.
+- **Unit:** 64 sectors (32 KB) per read, into one buffer. A second buffer would gain
+  nothing: each driver call waits for its own transfer to end (`my_spi.c:256-262`), so
+  reading and checking can't overlap. A failed read is retried one sector at a time, so the
+  report names the bad sectors themselves.
+- **Time:** at 1.7 MB/s (`man sd`, unencrypted reads), 32 GB takes about 5.2 h and 64 GB
+  about 10.5 h. So:
+  - Plain `sd scan` reads the whole card (§13, 8). `sd scan [<from> [<count>]]` scans a
+    range of sectors. On a cancel it prints the next
+    sector, so a scan can be resumed later from where it stopped.
+  - `sd scan used` (ext4, after the migration) reads only the blocks in use, from the block
+    bitmaps through the volume view. On a card that's 10 % full, that is a tenth of the time.
+- **Working memory:** the 32 KB buffer, in SRAM (§5.4), and the list of ranges, capped at
+  256 entries of 16 bytes with "and N more" (4 KB). About 36 KB. On the Pico 2 W it can drop
+  to about 8 KB with a 4 KB buffer, if 36 KB is too much next to the reserve.
+
+SD cards remap sectors inside their controller, so a sector that fails now may be remapped
+after it's rewritten, and one that reads fine may still be worn. The scan finds what reads
+badly **today**: a card that's failing, and the places to look in the file system for damage.
+A classic `badblocks` write test isn't offered. On an SD card it mostly adds wear.
+
+The scan is the first card job because it is the simplest. It proves the frame (§5), measures
+core 1's read speed, and is useful on its own.
+
+## 7. Job 2: capacity test (`sd probe`)
+
+**What it does:** finds counterfeit cards, which report more space than they have and wrap
+writes past their real size onto earlier sectors. It is destructive and runs before
+`sd format`, on a new card.
+
+- **Method:** writes a unique 512-byte pattern (a random run id with the sector number, under
+  a hash) to a sample of sectors spread over the whole card: every power of two, and 4,096
+  sectors spread evenly. Then it reads them all back. A wrapped write shows up as a sector
+  holding another sector's pattern. This is the method of `f3probe`, made smaller.
+- **Time:** about 8,200 sectors written and read: seconds, not hours. A full write and read
+  of every sector (`sd probe full`) is the thorough version: about 9 h to write 64 GB, plus
+  the read.
+- **After it:** the card's contents are gone. The header is overwritten too, so an encrypted
+  card is no longer encrypted. It asks for `yes` as `sd format` does, shows the card's
+  identity and size, and ends with "format the card next: 'sd format'".
+- **Working memory:** the list of sampled sectors and one sector: under 40 KB.
+
+## 8. Job 3: the ext4 check (`sd check`, after the migration)
+
+`sd check` becomes this job when ext4 replaces exFAT (ext4.md §7 has it reporting the mount
+state until then). It is read-only. Repair stays with `e2fsck` on a computer, with
+cryptsetup for an encrypted card (`man sd`, REPAIRS AND RECOVERY). Repair on the board is a
+separate decision for later.
+
+It checks only volumes of the shape that `sd format` makes (ext4.md §5.5): extents,
+`filetype`, `dir_index`, `sparse_super`, `large_file`, and an internal journal. A volume the
+shape check refuses isn't checked. It runs after journal recovery: the job mounts nothing, so
+a volume with needs-recovery set is reported as such ("recover it first: 'sd mount' replays
+the journal") and isn't checked.
+
+### 8.1 On both boards: the light check (§13, 2)
+
+Everything that can be judged from one structure at a time, with no state for the whole
+card:
+
+- **Superblock and group descriptors:** magic, sizes, counts against the partition, each
+  group's bitmap and table locations inside the group and not overlapping each other.
+- **Each group's bitmaps** against its descriptor's free counts, and their totals against the
+  superblock's. Padding bits past the end are set.
+- **Each inode in use**: mode, size against its blocks, the extent tree's headers, depths and
+  counts, and each extent inside the volume and clear of the group's metadata. Link count is
+  not zero. Times are not checked.
+- **Each directory**: block structure (`rec_len`, `name_len`, alignment), inode numbers in
+  range and in use, the entry's file type against the inode's mode, `.` and `..` first, the
+  `dir_index` root and its tree's limits and counts.
+- **The journal's superblock**: clean, and its size what `sd format` makes.
+
+It doesn't find blocks claimed by two inodes, blocks marked in use that nothing reaches
+(lost space), wrong link counts, or directories cut off from the root. Those need the full
+check.
+
+**Working memory:** one block buffer, a group's two bitmaps (8 KB at 4 KB blocks), and the
+directory walk's stack. About 24 KB of SRAM.
+
+### 8.2 On the Plus 2 W: the full check (§13, 2)
+
+The light check, plus the cross-references, with their tables in PSRAM:
+
+| Table | Size on a 64 GB card | Finds |
+|---|---|---|
+| Block ownership: one bit per block, set as inodes claim blocks | 16M blocks: 2 MB | A block claimed twice, a block in use but not in the bitmap, a block in the bitmap that nothing claims |
+| Link counts: one byte per inode (saturating) | 244,000 inodes: 240 KB | Links against the inode's count; inodes in use that no entry names |
+| Directory parents: inode to parent, for directories | 8 bytes per directory | Directories not reached from the root, loops |
+
+A block claimed twice is found in the first pass. Naming the second claimant takes a second
+pass over the inodes, made only when there is one.
+
+**Passes:** (1) inodes and their extents, filling ownership and the directory list;
+(2) directories, filling link counts and parents; (3) connectivity; (4) the bitmaps against
+ownership; (5) link counts against inodes. Passes 1 and 2 read the inode tables and every
+directory block: on a 64 GB card about 60 MB of tables, at about 1 MB/s decrypted, so about
+a minute, plus the directories.
+
+### 8.3 Tests
+
+These run on the host, over image files. The checker is pure C over a block-read callback,
+and it builds for the host as `sd check` does today (`tests/fsck_disk.c`).
+
+- **The judge is `e2fsck -fn`.** Images are made by `ext4_mkfs()` with SOS's parameters, then
+  damaged one structure at a time. Every damage that the full check reports, `e2fsck` reports
+  too. The light check reports a subset of it.
+- **No false reports:** images from ext4.md's H1 cut tests, after recovery, which `e2fsck`
+  passes, pass the checker too.
+- **Fuzzing:** mutated images (ext4.md H2), under ASan and UBSan. The checker parses
+  everything itself and doesn't use lwext4's parsers, because those trust what they read.
+
+## 9. `sd format`, and later candidates
+
+**`sd format` becomes a card job once `sd scan` has proved the frame** (§13, 9; phase 3 in
+§11). `ext4_mkfs()` and the inode tables take about 30 s on a 64 GB card, and SSH pauses
+meanwhile today. On core 1, the partition table, the encryption header and `ext4_mkfs()` (or
+`f_mkfs()`, whichever file system `sd format` makes by then) run as a card job under the
+hold. The file system code then runs on core 1 for that one call, while nothing on core 0
+uses it. The mount after it, and the skeleton of directories made through the file layer,
+stay on core 0. The question and the `yes` stay on core 0, before the job starts.
+
+These are not planned. Each is a card job that would fit the frame:
+
+- **`sd test`** (the benchmark), which today makes everything else wait.
+- **Erasing the card** before a format (SD erase commands), if the driver can send them over
+  SPI.
+- **Repair** on the board (§8).
+
+## 10. Size and cost
+
+Estimates, not measurements:
+
+| Piece | Lines | Image |
+|---|---|---|
+| The runner, with Lua and `psram test` moved onto it (§3) | 300-500, much of it moved | under 1 KB |
+| The card-job frame: rings, ending, `sdcard.c`'s core 1 paths | 500-700 | 3-4 KB |
+| `sd scan` | 250-350 | 1-2 KB |
+| `sd probe` | 300-400 | 1-2 KB |
+| The light ext4 check | 1,200-1,600 | 8-12 KB |
+| The full check (Plus 2 W builds only) | +1,000-1,500 | +6-10 KB |
+| Host tests and the fuzz target | 1,000+ | |
+
+RAM: nothing while no task runs and core 1 is parked. During a job: the runner's 32 KB
+stack, the one Lua uses today (§3); the rings (about 3 KB); and the job's own memory
+(§6-§8).
+
+## 11. Phases
+
+1. **The runner** (§3): Lua and `psram test` moved onto it, with no change in what they do.
+   Board work: scripts, the prompt, cron's Lua entries, `lua stop` on a stuck script, parking,
+   `load`'s core 1 figure, and the `core1` and `stack` health checks, as before. **Lua's speed
+   is measured before and after** (§11.1).
+2. **The card-job frame and `sd scan`**, on both boards. Board work: a scan of a whole card,
+   Ctrl-C, resuming, a scan with the card pulled partway, a scan during a flash write (a
+   settings change), `config reset` during a scan of an encrypted card, and a scan of a card
+   this board can't open. *Stop:* the driver doesn't work from core 1 without changes bigger
+   than §5.4's.
+3. **`sd format` as a card job** (§9). Board work: formats of both kinds of card, with SSH
+   sessions open throughout, and a format cut by a reset.
+4. **`sd probe`**, tried on a known counterfeit card if one can be had.
+5. **After the ext4 migration (ext4.md §8):** the light check on both boards, then the full
+   check on the Plus 2 W.
+
+### 11.1 Lua's speed, before and after the runner
+
+The runner sits on Lua's paths: the start, the heartbeat in the instruction hook, the stop
+flag the hook reads, the wake after a request, and the end. Lua must be no slower after the
+move. The measure is `tools/board/bench.py`'s `lua` group (`tools/board/bench.d/lua.py`), with
+figures added for the paths the runner touches:
+
+| Figure | What | Why |
+|---|---|---|
+| `lua.start` (exists) | `lua -e 'print(1)'` with core 1 already up | The runner's start and end |
+| `lua.start_cold` (new) | The same with core 1 parked: wait `LUA_CORE1_PARK_S` + 5 s, check that `mem` says core 1 is parked (`shell.c:781`), then time it. 3 samples | The launch, the stack and the lockout wait, which move into the runner |
+| `lua.request` (new) | 2,000 calls of `sos.time()`, timed inside the script with `sos.uptime()`, printed as microseconds per call | One mailbox round trip each (`LR_TIME`): the wake path, with no Wi-Fi round trip in the figure |
+| `lua.loop` (exists) | An arithmetic loop | The instruction hook, where the heartbeat and the stop flag move |
+| `lua.loop_inner` (new) | The same loop timed inside the script with `sos.uptime()` | The hook's cost alone, without the start or the network |
+| `lua.string`, `lua.hash`, `lua.print` (exist) | Strings; `sos.hash`, which makes 4 KB requests; the output ring | Requests with data, and output |
+
+`sos.uptime()` reads the chip's shared microsecond timer (`time_us_64()`, `lua_core1.c:311`),
+so a script can time itself without the network. That departs from bench.py's rule of one
+clock, the workstation's (`bench.py:22-25`), which is there to compare releases that lack
+`time`. These figures compare two builds of the same code on the same board, so the board's
+clock serves. The module says so where it takes them.
+
+**Besides the speed:**
+
+- The image's size and static RAM, from the build (§10 says the runner costs under 1 KB).
+- Free heap with core 1 parked and with it warm, from `mem`: the stack's heap tag changes
+  (§3), and the total must not.
+- `load`'s core 1 figure while a script runs, which reads the runner's state after the move.
+
+**Order:**
+
+1. The new figures land first, in their own PR, with no change to Lua or core 1. Their
+   "before" figures then come from the same benchmark code as the "after" ones.
+2. The baseline: `bench.py run --only lua` on main, on each board (dev-1 and dev-3), with the
+   usual `--repeat`.
+3. The runner's PR is run the same way, on the same boards and cards, from the same place.
+4. `bench.py compare` for each board. Any `lua.*` figure worse by more than the threshold
+   (5 %), with samples that don't overlap, is explained or fixed before the merge. The two
+   comparison tables go in the PR.
+
+`lua.print` goes through the shell and the network, so it varies more than the others
+(docs/benchmarks/README.md). A change in it alone isn't enough to stop the merge. Core 1
+stays warm between tasks (§13, 10), so `lua.start` is held to the same limit as the rest.
+
+## 12. Open questions
+
+None. The seven questions of the first draft were answered on 2026-12-14 (decisions 5 to 10
+in §13). The one about the Pico 2 W's light check was already settled by decision 2.
+
+## 13. Decisions
+
+The user's, 2026-12-14:
+
+1. **The on-board ext4 checker runs on core 1, with the card unmounted** (§8). This
+   replaces ext4.md's decision §12, 2 ("no checker on the board at first") for after the
+   migration; ext4.md §7 points here.
+2. **The full check is the Plus 2 W's only; the Pico 2 W gets a lighter check** (§8.1,
+   §8.2). Checking the Pico 2 W in passes over ranges is not planned.
+3. **Card maintenance tasks are treated as a family.** `badblocks` was named as another
+   example, so the frame is general (§5), not a checker's own path.
+4. **Core 1 is a general-purpose task runner, not Lua's** (§3). Lua is one workload; wasm,
+   JavaScript and others are planned as flash and RAM allow. fsck, and maybe format, are
+   things core 1 runs too. The "lend" language of today's code (core 1 being Lua's, given to
+   others) goes.
+
+Answers to the open questions, the same day, each as recommended:
+
+5. **The commands are `sd scan`, `sd probe` and `sd check`** (§6, §7, §8).
+6. **A card job may run in the background with `&`** (§5.7).
+7. **Every card job is console only**, as `sd check` and `sd unmount` are. A scan isn't
+   allowed from SSH.
+8. **Plain `sd scan` reads the whole card**, raw, so it works on any card. `sd scan used`
+   and a sector range are the faster forms (§6).
+9. **`sd format` becomes a card job after the runner and `sd scan` work on both boards**
+   (§9, phase 3 in §11). It isn't tied to the ext4 migration.
+10. **The runner is `src/core/core1.c` with `core1_*` calls, and keeps core 1 warm** for
+    30 s after a task, on one 32 KB stack (§3).

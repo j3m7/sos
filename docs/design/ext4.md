@@ -630,6 +630,11 @@ directory tables free about 72 KB.
 
 Decision §12, 2: **no checker on the board at first.**
 
+*Later (2026-12-14):* after the migration, an on-board checker runs on core 1 as a card job,
+read-only: a light check on both boards, a full one on the Plus 2 W
+([card-jobs.md](card-jobs.md) §8, decisions 1 and 2 there). Repair stays on a computer:
+`e2fsck`, through cryptsetup for an encrypted card (`man sd`, REPAIRS AND RECOVERY).
+
 - **What protects the card:** the journal covers metadata. A reset or a pulled card replays at
   the next mount. File contents written before the reset are whatever reached the card, as now.
 - **What `sd check` becomes:** it reports the mount's state (clean, recovered, or refused) and
