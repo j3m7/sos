@@ -1103,8 +1103,12 @@ static bool same_entry(const char *path, const fs_stat_t *st, void *arg) {
     return s->ok;
 }
 
+// `to` the same as `from`: the top entry itself (its kind and date), then everything under it.
 static bool same_tree(const char *from, const char *to) {
     same_t s = {strlen(from), to, true};
+    fs_stat_t top;
+    if (!card_exact(from, &top) || !same_entry(from, &top, &s))
+        return false;
     card_walk(from, same_entry, &s);
     return s.ok;
 }

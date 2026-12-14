@@ -7,8 +7,8 @@
 // (fs.c). What this file adds:
 //   - Paths: FatFs reads a path its own way where the layer's rules differ (path_ok()).
 //   - Errors: §4.2's table (fs_fat_map()), and the causes asked again: FR_DENIED by a look at
-//     the path (fs_fat_denied(), shared with the tests' stand-in backend), FR_INVALID_NAME by
-//     the name's length, a short f_write() as FS_NOSPC.
+//     the path (fs_fat_denied(), which test_fs_fat checks directly), FR_INVALID_NAME by the
+//     name's length, a short f_write() as FS_NOSPC.
 //   - The lock: FatFs's FF_FS_LOCK refuses conflicts itself while phase 2 runs (own_lock,
 //     fs_backend.h); logreaders.c's link-time wraps keep the log readers' rule under it, for the
 //     layer's opens as for everyone's. The open-file table's key is where the file's directory

@@ -197,10 +197,14 @@ read from `ff.c`. Its `name_fold` folds ASCII letters to upper case, as its name
 - **As a FIL does:** a handle knows the file's size from its open on, so a reader doesn't see
   what is appended after it opened; `fs_stat()` gives a directory's size and every identity as
   0; a close that fails lets go of the file (the firmware's `fclose_wrap.c`).
-- **Limits:** 64 entries (one more is `FS_NOSPC`), files' bytes up to a capacity (1 MiB unless
-  set), on the heap.
+- **Limits:** 64 entries unless a target defines `FS_MEM_ENTRIES` (one more is `FS_NOSPC`),
+  files' bytes up to a capacity (1 MiB unless set), on the heap.
 - **Hooks** (`fs_mem.h`): `fs_mem_reset()`; `fs_mem_fail()`, the nth call of a backend call
   fails with a given code; `fs_mem_calls()`; `fs_mem_set_capacity()`; `fs_mem_put()` and
   `fs_mem_get()`, a file in and back out, directories made as needed; `fs_mem_card_change()`,
   the same card mounted again or another; `fs_mem_set_time()`, the clock that stamps a written
-  file when it closes.
+  file when it closes. And for the tests that had FatFs stand-ins (#1198): `fs_mem_fail_from()`,
+  a failure that repeats; `fs_mem_read_max()`, short reads; `fs_mem_watch()`, a callback on each
+  file call; `fs_mem_entry_sizes()`, sizes as the directory entry has them until a sync or close;
+  `fs_mem_dirs_open()`, `fs_mem_open_files()` and `fs_mem_write_opens()`, what is open; and
+  `fs_mem_set_size()`, a size with no bytes behind it. `fs_mem_reset()` turns them all off.

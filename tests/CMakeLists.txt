@@ -1555,7 +1555,7 @@ add_test(NAME fsops COMMAND test_fsops)
 
 
 # src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
-# exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
+# exFAT; the rest of tar is test_tar's, on the layer's backend in memory (fs_mem.c).
 add_executable(test_tar_fatfs ${SOS_ROOT}/src/core/loopwake.c test_tar_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tar.c
     ${SOS_ROOT}/src/fs/fat/fattime.c
     ${SOS_ROOT}/src/files/tar_create.c ${SOS_ROOT}/src/files/tar_parse.c
@@ -1566,8 +1566,7 @@ add_executable(test_tar_fatfs ${SOS_ROOT}/src/core/loopwake.c test_tar_fatfs.c f
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/core/heaptag.c
     ${FS_FAT_SRC})
-# fatfs_host's ff.h and ffconf.h ahead of tests/stubs, whose ff.h is the in-memory card's;
-# the stubs give pico/stdlib.h.
+# fatfs_host's ff.h and ffconf.h; tests/stubs gives pico/stdlib.h.
 target_include_directories(test_tar_fatfs BEFORE PRIVATE ${FATFS_DIR}
     ${SDCARD_DIR}/include)
 target_include_directories(test_tar_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
@@ -1732,7 +1731,7 @@ set_tests_properties(fsck_repair_exfat_random fsck_repair_exfat_long_dir
 
 # src/ssh/sftp_fs.c over real FatFs: an SFTP RMDIR or REMOVE with an empty path (wolfSSH
 # resolves it to "/") changes nothing, on exFAT (#296). FatFs's own headers come
-# before tests/stubs, whose ff.h is test_sftp_fs's stand-in.
+# before tests/stubs.
 add_executable(test_sftp_empty_path ${SOS_ROOT}/src/core/loopwake.c test_sftp_empty_path.c fsck_disk.c
     ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c

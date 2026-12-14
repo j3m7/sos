@@ -322,7 +322,7 @@ writes its own stand-in for the `f_*` calls, with knobs of its own; the in-memor
 as exFAT does through FatFs (names match without case, trailing dots and spaces are dropped)
 and has the knobs as test hooks: a call that fails the nth time, counts per call, a size for
 the card, files put in and read back, the card changing. Each test moves to it with its
-module (#1196), keeping its checks. Tests that run on real FatFs today go on doing so, through
+module (#1196), keeping its checks (done in #1198: `tests/stubs/ff.h` is gone). Tests that run on real FatFs today go on doing so, through
 the FatFs backend.
 
 ### 4.6 The second core
