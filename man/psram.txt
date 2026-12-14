@@ -36,8 +36,9 @@ DESCRIPTION
     'psram load stream' or 'psram load chase' keeps core 1 busy in PSRAM
     until 'psram load off', for timing other work beside it by hand.
 
-    Core 1 must be free: no Lua script in the last 30 s. A test keeps core
-    1 for its whole run, and meanwhile 'lua' refuses to start a script.
+    Core 1 must be free: no Lua script or other task running. A test keeps
+    core 1 for its whole run, and a load until 'psram load off'; meanwhile
+    'lua' refuses to start a script ("core 1 is running psram test").
 
     'm3' runs once per boot. It erases the history sector about 60 times
     and each configuration slot about 30 times. It leaves test records in

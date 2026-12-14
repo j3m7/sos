@@ -450,7 +450,7 @@ TEST(core1_paths) {
     bgcheck_core1_in_t in = {false, false, BGCHECK_WAIT_NONE, 0, S(10), 0, NULL};
     bgcheck_judge_core1(&st, &in, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);
-    CHECK(is("no script running"));
+    CHECK(is("no task running"));
 
     in = (bgcheck_core1_in_t){true, false, BGCHECK_WAIT_NONE, 100, S(20), 2, "loop.lua"};
     bgcheck_judge_core1(&st, &in, &r);          // first sight
@@ -488,7 +488,7 @@ TEST(core1_paths) {
     in.now_us = S(175);
     bgcheck_judge_core1(&st, &in, &r);
     CHECK_EQ(r.status, HEALTH_FAIL);
-    CHECK(is("core 1 ignored stop for 40 s: no new script until it returns"));
+    CHECK(is("core 1 ignored stop for 40 s: no new task until it returns"));
 
     // It ends at last.
     in.running = false;
@@ -496,7 +496,7 @@ TEST(core1_paths) {
     st.run_s = 52;
     bgcheck_judge_core1(&st, &in, &r);
     CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(is("core 1 free again: script ended after 52 s"));
+    CHECK(is("core 1 free again: task ended after 52 s"));
     bgcheck_judge_core1(&st, &in, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);
 }

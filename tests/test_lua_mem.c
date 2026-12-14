@@ -15,10 +15,10 @@
 #include "lua.h"
 #include "lualib.h"
 
+#include "core/core1.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "lua/lua_bridge.h"
-#include "lua/lua_core1.h"
 #include "lua/lua_mem.h"
 #include "test.h"
 
@@ -241,11 +241,11 @@ TEST(start_check_with_core1_up) {
 }
 
 TEST(start_check_with_core1_parked) {
-    size_t need = LUA_CORE1_STACK + BLOCK + LUA_START_MIN + HEAP_RESERVE;
-    CHECK(lua_mem_start_check(false, need, LUA_CORE1_STACK, false, 0) == NULL);
+    size_t need = CORE1_STACK + BLOCK + LUA_START_MIN + HEAP_RESERVE;
+    CHECK(lua_mem_start_check(false, need, CORE1_STACK, false, 0) == NULL);
     CHECK(lua_mem_start_check(false, need - 1, need, false, 0) != NULL);
     // Enough free in all, but no single block for the stack.
-    const char *why = lua_mem_start_check(false, need * 2, LUA_CORE1_STACK - 1, false, 0);
+    const char *why = lua_mem_start_check(false, need * 2, CORE1_STACK - 1, false, 0);
     CHECK(why != NULL);
     CHECK(strcmp(why, LUA_START_REFUSED) == 0);
 }
@@ -327,7 +327,7 @@ TEST(refusals_raise_the_directory_tables_pressure) {
 // A script's start short of memory asks the directory tables first (#1008 §3.5): with core 1
 // parked, its stack and the rest fit once their 32 KB is back.
 TEST(a_start_short_of_memory_reclaims_the_directory_tables_first) {
-    size_t need = LUA_CORE1_STACK + BLOCK + LUA_START_MIN + HEAP_RESERVE;
+    size_t need = CORE1_STACK + BLOCK + LUA_START_MIN + HEAP_RESERVE;
     fake_heap(need - 20000);
     reclaims = 0;
     reclaimable = 0;

@@ -64,12 +64,15 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
     can't be interrupted until it returns.
 - **Memory:** the heap is shared with core 0 (malloc is mutex-protected). A custom allocator
   caps a script at 128 KB.
-- **Core 1's stack:** 32 KB, allocated from the heap when the first script runs (the SDK's
-  4 KB core 1 stack would be too small for Lua, and the scratch banks are core 0's stack).
-  Each script paints the unused part first, so `lua_core1_stack_peak()` (shown by `mem`)
-  reports how deep that script went.
-- **Flash writes:** `flash_safe_execute_core_init()` lets core 0 pause core 1 while it writes
-  flash.
+- **Core 1 itself is the runner's** (`core/core1.c`, docs/design/card-jobs.md §3), not Lua's:
+  Lua is one task kind (`lua_kind`, `lua_core1.h`). The runner launches core 1 on its 32 KB
+  stack from the heap (the SDK's 4 KB core 1 stack would be too small for Lua, and the scratch
+  banks are core 0's stack), paints the stack before each task so `core1_stack_peak()` (shown by
+  `mem`) reports how deep it went, lets core 0 pause core 1 for flash writes
+  (`flash_safe_execute_core_init()`), keeps core 1 warm between scripts and parks it 30 s after
+  the last. Whether a script runs, the stop asked of it and its heartbeat are the runner's
+  (`core1_task`); Lua's own state with core 0 (the request mailbox, the output ring, the job's
+  settings) stays in `lua_bridge.h`.
 
 ## `lua_host.c`: core 0's side
 
@@ -248,19 +251,14 @@ the host in `tests/test_health.c`). It only reads results; no check is run for a
 that fit with `next` and `more`, and core 1 asks again while `more` is set and joins the lists
 (a full registry with long texts is more than 4 KB; `tests/test_health_page.c`).
 
-## The `core1` health check: `lua_check.c`
+## The `core1` health check
 
-`lua_check_core1_step()` is the `core1` health check's step (docs/design/health.md §9.5;
-`core/health_board.c` lists it, only with `SOS_HAVE_LUA`, every 10 s; moved here from `core/` by
-#287). It reads, and `core/bgcheck.c` (`bgcheck_judge_core1()`) judges. The reads are the job's
-state (`lua_job`: running or not, `cancel`, the script's name, how long it has run) and the
-heartbeat in `lua_bridge.h` (`lua_beat`): core 1 adds one to `beats` each time its
+The check is the runner's (`core/core1.c`, `core1_check_step()`; docs/design/health.md §9.5).
+Lua feeds its heartbeat (`core1_task`): core 1 adds one to `beats` each time its
 instruction-count hook runs and in its own wait loops (`sos.sleep`, the timers), and sets
 `waiting` while it waits for core 0's answer, room in the output ring, or the prompt's next line
-(`LUA_WAIT_*`, asserted equal to `BGCHECK_WAIT_*`). A script that neither beats nor waits is
-inside one long C call: WARN after 30 s, FAIL when a stop was asked and nothing moved for 10 s
-(no new script can start until it returns); SKIP with no script running. In test builds
-`lua_check_dump()` gives `health state-dump` the line it reads.
+(`CORE1_WAIT_*`). The check names a script by `lua_kind`'s `detail()`: the file's name, `lua -e`
+or `lua prompt`.
 
 ## Dates: `lua_date.c`
 

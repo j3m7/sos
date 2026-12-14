@@ -341,6 +341,7 @@ set(SOS_SOURCES
     src/core/statecheck_board.c
     src/core/bgcheck.c
     src/core/bgcheck_board.c
+    src/core/core1.c
     src/core/fullcheck.c
     src/core/fullcheck_board.c
     src/core/countcheck.c
@@ -506,7 +507,6 @@ set(SOS_SOURCES_LUA
     src/lua/lua_guard.c
     src/lua/lua_hash.c
     src/lua/lua_health.c
-    src/lua/lua_check.c
     src/lua/lua_health_table.c
     src/lua/lua_info.c
     src/lua/lua_input.c
@@ -788,9 +788,9 @@ endif()
 # lwIP's init.c and tcp_in.c with SOS's patches (src/net/patches; the reasons are in each)
 include(cmake/lwip_patch.cmake)
 sos_lwip_patched()
-if (SOS_FEATURE_LUA)
-    target_link_libraries(sos pico_multicore)  # Lua on core 1 (also makes malloc mutex-protected)
-endif()
+# The core 1 runner (src/core/core1.c), built whatever runs on core 1: Lua, the card jobs, `psram
+# test`. Also makes malloc mutex-protected, which a task on core 1 needs.
+target_link_libraries(sos pico_multicore)
 
 pico_set_program_name(sos "SOS")
 pico_set_program_description(sos "Small/Secure OS")
@@ -965,7 +965,6 @@ if (SOS_TEST_COMMANDS)
         target_sources(sos PRIVATE src/core/psramtest.c src/core/psramtest_board.c)
         set_source_files_properties(src/core/psramtest.c src/core/psramtest_board.c PROPERTIES
             COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
-        target_link_libraries(sos pico_multicore)   # core 1 even without Lua
         target_compile_definitions(sos PRIVATE SOS_PSRAM_TEST=1)
         message(STATUS "SOS: this image has `psram`, the PSRAM measurements (SOS_PSRAM_TEST)")
     endif()

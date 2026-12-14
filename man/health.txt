@@ -55,7 +55,7 @@ DESCRIPTION
         glitch      every minute: WARN if the glitch detector's loop guard
                     left it off at this boot (see 'glitch')
         stack       every minute: WARN when core 0's stack peak is over 75 %
-                    of its size, or core 1's (Lua) of its 32 KB; FAIL over 90 %
+                    of its size, or core 1's of its 32 KB; FAIL over 90 %
         heap        every minute: WARN under 64 KB free (back to PASS only
                     above 96 KB); FAIL under 16 KB (see 'mem')
         chip-temp   every minute: WARN over 70 C, FAIL over 85 C (the die's
@@ -63,11 +63,11 @@ DESCRIPTION
         supply      every minute: the lowest VSYS since the last run; on USB
                     power WARN under 4.3 V, and FAIL under 3.0 V (see 'power');
                     WARN if the brownout detector isn't on at 0.946 V
-        core1       every 10 s while a Lua script runs: WARN when core 1 has
-                    run no Lua for 30 s and isn't waiting for anything (a long
-                    C call: Ctrl-C waits for it); FAIL when a stop was asked
-                    and nothing has moved for 10 s (no new script until the
-                    call returns, or a reboot)
+        core1       every 10 s while a task runs on core 1 (a Lua script,
+                    say): WARN when it has made no progress for 30 s and isn't
+                    waiting for anything (a long C call: Ctrl-C waits for it);
+                    FAIL when a stop was asked and nothing has moved for 10 s
+                    (no new task until the call returns, or a reboot)
         heap-sum    every 5 minutes: the heap's totals agree (what the
                     features hold is within what is in use; in use plus free
                     is the arena; on a Plus 2 W the same for the PSRAM pool);

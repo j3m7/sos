@@ -21,7 +21,7 @@
 #include "core/resetwhy.h"
 #include "time/timeconv.h"
 
-// --- resets: the last reset's reason, and boot loops from the history -----------------------------
+// --- resets: the last reset's reason, and boot loops from the history ----------------------------
 
 #define BGCHECK_LOOP_RESETS 3           // GLITCHDET_GUARD_RESETS: short runs in a row for a loop
 #define BGCHECK_STABLE_S    180         // GLITCHDET_STABLE_S: a run shorter than this is short
@@ -40,7 +40,7 @@ typedef struct {
 // sector off (the image overlaps it) or of a newer format. PASS otherwise.
 void bgcheck_judge_resets(const bgcheck_resets_t *in, health_result_t *out);
 
-// --- rtc-drift ------------------------------------------------------------------------------------
+// --- rtc-drift -----------------------------------------------------------------------------------
 
 #define BGCHECK_RTC_WARN_MPPM   20000   // a 32.768 kHz crystal's typical +-20 ppm
 #define BGCHECK_XOSC_WARN_MPPM  65000   // ABM8-272-T3: 30 tolerance + 30 stability + 5 aging
@@ -56,7 +56,7 @@ void bgcheck_judge_resets(const bgcheck_resets_t *in, health_result_t *out);
 // force is always named.
 void bgcheck_judge_drift(const timeconv_drift_t *d, health_result_t *out);
 
-// --- heap-sum: the heap's totals -------------------------------------------------------------------
+// --- heap-sum: the heap's totals -----------------------------------------------------------------
 
 typedef struct {
     size_t used, free, arena;           // mallinfo(): uordblks, fordblks, arena
@@ -79,7 +79,7 @@ typedef struct {
 // the heap's end short of start + arena. PASS otherwise.
 void bgcheck_judge_heap(const bgcheck_heap_t *h, health_result_t *out);
 
-// --- core1: the heartbeat of a script on core 1 ------------------------------------------------------
+// --- core1: the heartbeat of a task on core 1 (core/core1.h) -------------------------------------
 
 #define BGCHECK_CORE1_WARN_US (30u * 1000000)   // no beat while not waiting: a long C call
 #define BGCHECK_CORE1_STOP_US (10u * 1000000)   // no beat since a stop was asked: stuck
@@ -89,12 +89,12 @@ typedef enum { BGCHECK_WAIT_NONE, BGCHECK_WAIT_CORE0, BGCHECK_WAIT_OUTPUT, BGCHE
     bgcheck_wait_t;
 
 typedef struct {
-    bool running;                       // a script is between start and done
+    bool running;                       // a task is between start and done
     bool cancel;                        // a stop was asked (Ctrl-C, lua stop)
     bgcheck_wait_t waiting;
     uint32_t beats;                     // core 1's counter
     uint64_t now_us;
-    uint32_t run_s;                     // how long the script has been running
+    uint32_t run_s;                     // how long the task has been running
     const char *name;                   // "loop.lua", "lua -e", "lua prompt"
 } bgcheck_core1_in_t;
 
@@ -106,16 +106,16 @@ typedef struct {
     uint64_t moved_us;                  // when the beats last moved (or core 1 last waited)
     uint64_t stop_us;                   // when the stop was first seen; 0: none
     uint32_t run_s;
-    bool troubled;                      // this script was WARNed or FAILed
+    bool troubled;                      // this task was WARNed or FAILed
 } bgcheck_core1_state_t;
 
 // PASS while beating or waiting; WARN after 30 s without a beat, not waiting and no stop asked;
-// FAIL once a stop was asked 10 s ago and nothing has moved for 10 s; after a troubled script
-// ends, PASS once ("core 1 free again"); SKIP with no script.
+// FAIL once a stop was asked 10 s ago and nothing has moved for 10 s; after a troubled task
+// ends, PASS once ("core 1 free again"); SKIP with no task.
 void bgcheck_judge_core1(bgcheck_core1_state_t *st, const bgcheck_core1_in_t *in,
                          health_result_t *out);
 
-// --- supply: the brownout detector's setting ------------------------------------------------------
+// --- supply: the brownout detector's setting -----------------------------------------------------
 
 #define BGCHECK_BOD_MASK    0x1f1u      // VSEL (8:4) and EN (0)
 #define BGCHECK_BOD_DEFAULT 0x0b1u      // 0.946 V, on: its reset value; nothing in SOS writes it

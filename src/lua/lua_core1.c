@@ -12,8 +12,6 @@
 #include <strings.h>
 
 #include "hardware/sync.h"
-#include "pico/flash.h"
-#include "pico/multicore.h"
 #include "pico/stdlib.h"
 
 // First: the Lua headers keep the definitions it makes for them (as for the Lua sources).
@@ -23,8 +21,8 @@
 #include "lua.h"
 #include "lualib.h"
 
+#include "core/core1.h"
 #include "core/fault.h"
-#include "core/loopwake.h"
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
@@ -62,15 +60,15 @@ static lua_mem_t mem;               // the running script's memory (lua_mem.h)
 static void request(void) {
     lua_req.done = false;
     __dmb();
-    lua_beat.waiting = LUA_WAIT_CORE0;
+    core1_task.waiting = CORE1_WAIT_CORE0;
     lua_req.pending = true;
     __dmb();                            // pending before the wake: core 0 sees it after its take
-    loop_wake(WAKE_CORE1);              // ends core 0's sleep, not only its __wfe() (§3.2)
+    core1_wake();              // ends core 0's sleep, not only its __wfe() (§3.2)
     while (!lua_req.done)
         __wfe();
     __dmb();
     lua_req.pending = false;
-    lua_beat.waiting = LUA_WAIT_NONE;
+    core1_task.waiting = CORE1_WAIT_NONE;
 }
 
 void sos_lua_write(const char *s, size_t len) {
@@ -78,15 +76,15 @@ void sos_lua_write(const char *s, size_t len) {
     while (s < end) {
         uint32_t used = lua_out.head - lua_out.tail;
         if (used == LUA_OUT_SIZE) {             // full: core 0 drains (or discards) it
-            if (lua_job.cancel) {
-                lua_beat.waiting = LUA_WAIT_NONE;
+            if (core1_stop_asked()) {
+                core1_task.waiting = CORE1_WAIT_NONE;
                 return;
             }
-            lua_beat.waiting = LUA_WAIT_OUTPUT;
+            core1_task.waiting = CORE1_WAIT_OUTPUT;
             __wfe();
             continue;
         }
-        lua_beat.waiting = LUA_WAIT_NONE;
+        core1_task.waiting = CORE1_WAIT_NONE;
         size_t n = LUA_OUT_SIZE - used;
         if (n > (size_t)(end - s))
             n = (size_t)(end - s);
@@ -101,7 +99,7 @@ void sos_lua_write(const char *s, size_t len) {
         // print. Core 0's drain stores tail, then reads head again (lua_host.c), so with the
         // barriers either it sees these bytes or this sees its tail (wake-on-event.md §3.3).
         if (lua_out.tail == was || (used <= LUA_OUT_SIZE / 2 && used + n > LUA_OUT_SIZE / 2))
-            loop_wake(WAKE_CORE1);
+            core1_wake();
         else
             __sev();
         s += n;
@@ -118,11 +116,11 @@ static lua_State *main_L;               // the running script's state (its main 
 
 static void hook(lua_State *L, lua_Debug *ar);
 
-// Stop the script: Ctrl-C, or its shell has gone (lua_job.cancel). The error alone isn't enough,
-// since a script's pcall can catch it and carry on. So from now on the hook runs before every
-// instruction, in this thread and the main one, and raises the error again: the script ends as
-// soon as it runs any code outside a pcall, and its main chunk is never inside one. (Coroutines
-// copy the hook from the thread that creates them, and end the same way.)
+// Stop the script: Ctrl-C, or its shell has gone (core1_stop_asked()). The error alone isn't
+// enough, since a script's pcall can catch it and carry on. So from now on the hook runs before
+// every instruction, in this thread and the main one, and raises the error again: the script ends
+// as soon as it runs any code outside a pcall, and its main chunk is never inside one.
+// (Coroutines copy the hook from the thread that creates them, and end the same way.)
 static int interrupt(lua_State *L) {
     lua_sethook(L, hook, LUA_MASKCOUNT, 1);
     if (main_L && main_L != L)
@@ -133,15 +131,15 @@ static int interrupt(lua_State *L) {
 // The pattern matcher's own check (lstrlib_sos.c, #483): a match that backtracks runs in C,
 // where the hook never fires; this lets Ctrl-C and `lua stop` end it as they end a loop.
 void sos_lua_match_tick(lua_State *L) {
-    lua_beat.beats++;
-    if (lua_job.cancel)
+    core1_task.beats++;
+    if (core1_stop_asked())
         interrupt(L);
 }
 
 static void hook(lua_State *L, lua_Debug *ar) {
     (void)ar;
-    lua_beat.beats++;                       // the `core1` health check's heartbeat
-    if (lua_job.cancel)
+    core1_task.beats++;                       // the `core1` health check's heartbeat
+    if (core1_stop_asked())
         interrupt(L);
     else if (lua_gethookcount(L) != HOOK_EVERY)
         // The stop is over (the prompt's next line): back to the usual rate. The prompt resets
@@ -237,7 +235,7 @@ static int l_reboot(lua_State *L) {
     memcpy(lua_req.data, why, len);
     lua_req.data[len] = '\0';
     request();
-    if (lua_job.cancel)
+    if (core1_stop_asked())
         return interrupt(L);
     return fail(L);
 }
@@ -315,16 +313,16 @@ static int l_uptime(lua_State *L) {
 
 static int l_sleep(lua_State *L) {
     uint64_t until = lua_sleep_until(time_us_64(), (int64_t)luaL_checkinteger(L, 1));
-    lua_beat.waiting = LUA_WAIT_SLEEP;          // not busy: the load accounting (core/load.h)
+    core1_task.waiting = CORE1_WAIT_SLEEP;          // not busy: the load accounting (core/load.h)
     while (time_us_64() < until) {              // in 5 ms pieces, however long (#897)
-        if (lua_job.cancel) {
-            lua_beat.waiting = LUA_WAIT_NONE;
+        if (core1_stop_asked()) {
+            core1_task.waiting = CORE1_WAIT_NONE;
             return interrupt(L);
         }
-        lua_beat.beats++;
+        core1_task.beats++;
         sleep_ms(5);
     }
-    lua_beat.waiting = LUA_WAIT_NONE;
+    core1_task.waiting = CORE1_WAIT_NONE;
     return 0;
 }
 
@@ -403,7 +401,7 @@ static int l_read_chunk(lua_State *L) {
     lua_Integer expect = luaL_checkinteger(L, 3);
     if (off < 0 || off > 0xffffffff)
         return luaL_error(L, "a file past 4 GiB");
-    if (lua_job.cancel)
+    if (core1_stop_asked())
         return interrupt(L);
     if (read_chunk((uint32_t)off, (uint32_t)expect) < 0)
         return fail(L);
@@ -419,7 +417,7 @@ _Static_assert(LUA_READ_CHUNK == LUA_REQ_DATA, "a short chunk means the file's e
 static int range_chunk(lua_State *L, uint32_t offset, uint32_t expect, const char **data,
                        size_t *len, uint32_t *id) {
     set_path(L, 1);
-    if (lua_job.cancel)
+    if (core1_stop_asked())
         interrupt(L);                           // raises
     if (read_chunk(offset, expect) < 0) {
         fail(L);
@@ -502,7 +500,7 @@ static int l_copy(lua_State *L) {
         return luaL_error(L, "source and destination are the same");
     uint64_t done = 0;
     for (;;) {
-        if (lua_job.cancel)
+        if (core1_stop_asked())
             return interrupt(L);                // Ctrl-C: what was copied stays
         memcpy(lua_req.path, from, strlen(from) + 1);
         lua_req.type = LR_READ;
@@ -585,7 +583,7 @@ static int l_append(lua_State *L) { return write_file(L, true); }
 // sos.dir's and sos.list's pages (lua_dir.h): one LR_LIST each, after the place *resume.
 static const char *list_page(lua_State *L, const char *path, uint32_t *resume, uint32_t *id,
                              const uint8_t **data, uint32_t *len, int64_t *count) {
-    if (lua_job.cancel)
+    if (core1_stop_asked())
         interrupt(L);                           // raises
     if (path != lua_req.path)
         strcpy(lua_req.path, path);             // resolved already, shorter than LUA_PATH_MAX
@@ -642,7 +640,7 @@ static int l_mkdir(lua_State *L) { return simple(L, LR_MKDIR); }
 
 // A request answered "interrupted" because the script is being stopped: stop now.
 static void check_cancel(lua_State *L) {
-    if (lua_job.cancel)
+    if (core1_stop_asked())
         interrupt(L);
 }
 
@@ -1076,10 +1074,10 @@ static int run_timers(lua_State *L) {
             lua_pop(L, 1);
             return LUA_OK;                              // none left: the script ends normally
         }
-        lua_beat.waiting = LUA_WAIT_SLEEP;              // a timer's wait isn't busy (core/load.h)
+        core1_task.waiting = CORE1_WAIT_SLEEP;          // a timer's wait isn't busy (core/load.h)
         for (;;) {                                      // wait for it
-            if (lua_job.cancel) {
-                lua_beat.waiting = LUA_WAIT_NONE;
+            if (core1_stop_asked()) {
+                core1_task.waiting = CORE1_WAIT_NONE;
                 lua_pop(L, 1);
                 lua_pushliteral(L, "interrupted");
                 return LUA_ERRRUN;
@@ -1087,10 +1085,10 @@ static int run_timers(lua_State *L) {
             lua_Integer left = due - (lua_Integer)time_us_64();
             if (left <= 0)
                 break;
-            lua_beat.beats++;
+            core1_task.beats++;
             sleep_us(left < 5000 ? (uint64_t)left : 5000);
         }
-        lua_beat.waiting = LUA_WAIT_NONE;
+        core1_task.waiting = CORE1_WAIT_NONE;
         lua_rawgeti(L, -1, id);
         lua_getfield(L, -1, "every");
         lua_Integer every = lua_tointeger(L, -1);
@@ -1595,7 +1593,7 @@ static int l_setmetatable(lua_State *L) {
 // handler for an error raised by the hook with hooks still off, so a handler that looped
 // couldn't be stopped. The error object is returned unchanged instead.
 static int guarded_handler(lua_State *L) {
-    if (lua_job.cancel)
+    if (core1_stop_asked())
         return 1;
     lua_pushvalue(L, lua_upvalueindex(1));      // the script's handler
     lua_insert(L, 1);
@@ -1871,31 +1869,6 @@ static int l_load_script(lua_State *L) {
     return 1;
 }
 
-// --- core 1's stack ----------------------------------------------------------------------------
-
-#define STACK_PATTERN 0x5a5aa5a5u
-
-static uint32_t *stack;                 // LUA_CORE1_STACK bytes from the heap; grows down to here
-static size_t last_peak;                // the last script's, kept while the stack is given back
-
-// Fill the unused part of the stack with a pattern, so lua_core1_stack_peak() can see how deep
-// the script goes. Leaves a margin below the current frame for this function and interrupts.
-static void __attribute__((noinline)) stack_paint(void) {
-    uint32_t here;
-    uint32_t *limit = (uint32_t *)(((uintptr_t)&here - 256) & ~3u);
-    for (uint32_t *p = stack; p < limit; p++)
-        *p = STACK_PATTERN;
-}
-
-size_t lua_core1_stack_peak(void) {
-    if (!stack)
-        return last_peak;
-    const uint32_t *p = stack, *top = stack + LUA_CORE1_STACK / 4;
-    while (p < top && *p == STACK_PATTERN)
-        p++;
-    return (size_t)((uintptr_t)top - (uintptr_t)p);
-}
-
 // --- the interactive prompt (`lua` alone) ------------------------------------------------------
 //
 // One Lua state for the whole session. Each line comes from core 0 (lua_job.repl_line) and runs
@@ -1915,11 +1888,11 @@ static int l_repl_complete(lua_State *L) {
 static void run_repl(lua_State *L) {
     lua_pushnil(L);                                 // 2: unfinished statement (none)
     for (;;) {
-        lua_beat.waiting = LUA_WAIT_LINE;
+        core1_task.waiting = CORE1_WAIT_LINE;
         while (!lua_job.repl_cmd && !lua_job.repl_quit)
             __wfe();
         __dmb();
-        lua_beat.waiting = LUA_WAIT_NONE;
+        core1_task.waiting = CORE1_WAIT_NONE;
         if (lua_job.repl_quit)
             break;
         if (lua_job.repl_complete) {                // Tab: names, not a line (no code runs)
@@ -1933,7 +1906,7 @@ static void run_repl(lua_State *L) {
             lua_settop(L, 2);
             __dmb();
             lua_job.repl_cmd = false;
-            loop_wake(WAKE_CORE1);                  // the names are ready for core 0
+            core1_wake();                  // the names are ready for core 0
             continue;
         }
         // A Ctrl-C during the last line left the hook running every instruction (interrupt()).
@@ -1942,11 +1915,11 @@ static void run_repl(lua_State *L) {
             lua_pushnil(L);
             lua_replace(L, 2);
         }
-        lua_job.repl_incomplete = lua_repl_line(L, lua_job.repl_line, l_print, &lua_job.cancel);
+        lua_job.repl_incomplete = lua_repl_line(L, lua_job.repl_line, l_print, &core1_task.stop);
         lua_settop(L, 2);
         __dmb();
         lua_job.repl_cmd = false;
-        loop_wake(WAKE_CORE1);                      // the line has run: core 0 prompts again
+        core1_wake();                      // the line has run: core 0 prompts again
     }
     lua_job.ok = true;
 }
@@ -1973,7 +1946,6 @@ static void run_script(lua_State *L, void *status) {
 
 static void run_job(void) {
     uint64_t t0 = time_us_64();
-    stack_paint();
     lua_mem_begin(&mem, lua_job.mem_limit, lua_job.psram);
     lua_job.ok = false;
     lua_job.error[0] = '\0';
@@ -2019,54 +1991,25 @@ static void run_job(void) {
     lua_job.run_ms = (uint32_t)((time_us_64() - t0) / 1000);
 }
 
-static void core1_main(void) {
-    flash_safe_execute_core_init();     // let core 0 pause this core while it writes flash
-    for (;;) {
-        while (lua_job.state != LJ_START)
-            __wfe();
-        __dmb();
-        lua_job.state = LJ_RUNNING;
-        run_job();
-        lua_beat.waiting = LUA_WAIT_NONE;
-        __dmb();
-        lua_job.state = LJ_DONE;
-        loop_wake(WAKE_CORE1);                      // core 0 ends the job
-    }
+static void lua_entry(void *arg) {
+    (void)arg;
+    run_job();
 }
 
-#ifdef SOS_TEST_COMMANDS
-static volatile bool lent;              // core 1 runs `psram test`'s loops: no script starts
-
-void lua_core1_lend(bool on) { lent = on; }
-bool lua_core1_lent(void) { return lent; }
-#endif
-
-bool lua_core1_start(void) {
-#ifdef SOS_TEST_COMMANDS
-    if (lent)
-        return false;
-#endif
-    if (stack)
-        return true;
-    stack = heap_alloc_reserved(HEAP_LUA, LUA_CORE1_STACK);   // leaves HEAP_RESERVE (#710)
-    if (!stack)
-        return false;
-    multicore_launch_core1_with_stack(core1_main, stack, LUA_CORE1_STACK);
-    return true;
+// What the `core1` health check calls the task: the prompt, `lua -e`, or the script's file.
+static const char *lua_detail(void) {
+    if (lua_job.repl)
+        return "lua prompt";
+    if (lua_job.code)
+        return "lua -e";
+    const char *slash = strrchr(lua_job.path, '/');
+    return slash ? slash + 1 : lua_job.path;
 }
 
-bool lua_core1_up(void) {
-    return stack != NULL;
-}
-
-void lua_core1_stop(void) {
-    if (!stack)
-        return;
-    __dmb();
-    if (lua_job.state != LJ_IDLE)       // the caller's condition, checked again right here
-        return;
-    multicore_reset_core1();            // core 1 held in reset; nothing runs on the stack now
-    last_peak = lua_core1_stack_peak();
-    heap_release(HEAP_LUA, stack);
-    stack = NULL;
-}
+const core1_kind_t lua_kind = {
+    .name = "lua",
+    .entry = lua_entry,
+    .stack = CORE1_STACK,
+    .resettable = false,                // it allocates and takes locks (core1.h)
+    .detail = lua_detail,
+};
