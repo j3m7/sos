@@ -1345,7 +1345,9 @@ TEST(volume_unmount_and_mount) {
     CHECK_EQ(hook_put("/a.txt", "hello", 5), FS_OK);
     fs_file_t f;
     CHECK_EQ(fs_open(&f, &FS_USER, "/a.txt", FS_O_READ), FS_OK);
+    fs_card_t before = fs_card_id();
     fs_unmount();
+    CHECK_EQ(fs_card_id(), 0);                  // decision Q5: no card while unmounted
     char buf[8];
     size_t got;
     CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_STALE);
@@ -1361,6 +1363,8 @@ TEST(volume_unmount_and_mount) {
     CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
     CHECK(!strcmp(kind, "exFAT"));
     CHECK(!strcmp(refusal, ""));                // set, not left as it was
+    CHECK(fs_card_id() != 0);
+    CHECK(fs_card_id() != before);              // a new card, even the same one again
     CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_STALE);
     CHECK_EQ(fs_close(&f), FS_STALE);
     CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_OK);
@@ -1416,9 +1420,11 @@ TEST(volume_mount_failed) {
     CHECK(!strcmp(why.words, fs_strerror(FS_IO)));
     CHECK_EQ(why.code, (int)FS_IO);
     CHECK(!strcmp(kind, ""));
+    CHECK_EQ(fs_card_id(), 0);
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_NOCARD);
     CHECK_EQ(fs_mount(&why, NULL, NULL), FS_MOUNTED);   // the next try works
+    CHECK(fs_card_id() != 0);
 }
 
 // A volume SOS doesn't use: named, and nothing mounted.
@@ -1434,6 +1440,7 @@ TEST(volume_mount_refused) {
     CHECK(!strcmp(kind, ""));
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_NOCARD);
+    CHECK_EQ(fs_card_id(), 0);
     fs_volume_t v;
     why = (fs_why_t){ 0 };
     CHECK_EQ(fs_volume(&v, FS_VOLUME_FREE, &why), FS_NOCARD);
@@ -1464,6 +1471,7 @@ TEST(volume_format) {
     CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_OK);     // nothing changed
     fs_unmount();
     CHECK_EQ(fs_format(work, need, &why), FS_OK);
+    CHECK_EQ(fs_card_id(), 0);                  // left unmounted
     CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_NOCARD);      // not mounted afterwards
     fs_volume_t v;
     CHECK_EQ(fs_volume(&v, 0, &why), FS_NOCARD);

@@ -43,6 +43,10 @@ typedef struct {
 
 static const fs_backend_t *backend;
 static fs_card_t card_seen;             // the backend's card id at the last call
+// Let go by fs_unmount(), fs_format() or a mount that didn't mount, until a mount does:
+// fs_card_id() says 0 meanwhile (decision Q5). False at start: before the first mount the
+// backend's id is 0 already.
+static bool unmounted;
 static record_t records[FS_HANDLES];
 static uint32_t cookies;                // the last cookie given
 
@@ -78,6 +82,7 @@ static void follow_card(void) {
 void fs_init(const fs_backend_t *b) {
     fs_enter();
     backend = b;
+    unmounted = false;
     forget_all();
     card_seen = b ? b->card_id() : 0;
     fs_leave();
@@ -640,6 +645,7 @@ fs_mount_t fs_mount(fs_why_t *why, const char **kind, const char **refusal) {
         *refusal = r;
     if (why)
         *why = w;
+    unmounted = m != FS_MOUNTED;
     restart_card();
     fs_leave();
     return m;
@@ -649,6 +655,7 @@ void fs_unmount(void) {
     fs_enter();
     if (backend && backend->unmount)
         backend->unmount();
+    unmounted = true;
     restart_card();
     fs_leave();
 }
@@ -669,6 +676,7 @@ fs_err_t fs_format(void *work, size_t work_len, fs_why_t *why) {
         err = backend->format(work, work_len, why);
     else
         why_nocard(why);
+    unmounted = true;                   // until it is mounted
     restart_card();                     // whatever was open was on the old volume
     fs_leave();
     return err;
@@ -706,7 +714,7 @@ void fs_card_event(fs_card_event_t e) {
 fs_card_t fs_card_id(void) {
     fs_enter();
     follow_card();
-    fs_card_t id = card_seen;
+    fs_card_t id = unmounted ? 0 : card_seen;
     fs_leave();
     return id;
 }

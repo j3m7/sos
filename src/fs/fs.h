@@ -113,7 +113,10 @@ typedef struct {
     char name[256];                     // the last component, as UTF-8
 } fs_stat_t;
 
-typedef uint32_t fs_card_t;             // the card mounted now: moves on at every mount
+// The card mounted now: moves on at every mount, and is 0 while none is (before the first
+// mount, and after an unmount, a format or a mount that failed or was refused: decision Q5).
+// A card id kept from before is the same card only if it isn't 0 and fs_card_id() still says it.
+typedef uint32_t fs_card_t;
 
 // Handles and directory handles at once, files and directories together (§4.6 rule 4). More
 // is FS_NFILE. FatFs's own lock allows 16 objects, so this is above anything reachable today.

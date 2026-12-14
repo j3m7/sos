@@ -124,7 +124,7 @@ typedef struct pipe_file pipe_file_t;
 // after printing why ("tee: ..."). Run when the line is parsed, so a refusal comes before the
 // command runs; the file itself is opened only when output arrives (a typo in a later stage
 // must not truncate it). It mounts the card if it isn't, and sets *card to the card mounted then
-// (sdcard_generation()), for pipe_file_open().
+// (fs_card_id()), for pipe_file_open().
 bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size, uint32_t *card);
 #define PIPE_FILE_PATH 256      // a resolved path (files.c's PATH_LEN)
 

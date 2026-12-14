@@ -442,7 +442,7 @@ typedef struct {
     const shell_t *sh;                  // the shell it was asked in
     const fs_cred_t *who;               // its files_cred(), from the build: every file call of
                                         //   the build, the question and the send that follows
-    uint32_t gen;                       // sdcard_generation() at the build: the card it's on
+    fs_card_t gen;                      // fs_card_id() at the build: the card it's on
 } pending_t;
 
 static pending_t *pending;              // the one question waiting (HEAP_MAIL), or NULL
@@ -450,7 +450,8 @@ static uint32_t pending_seq;            // the last question's number
 
 // Whether p's files are on the card now in (not another card, nor the same one mounted again).
 static bool same_card(const pending_t *p) {
-    return sdcard_mounted() && sdcard_generation() == p->gen;
+    fs_card_t now = fs_card_id();           // 0: none mounted
+    return now && now == p->gen;
 }
 
 // A question replaced or never answered: its .eml is the record of nothing sent.
@@ -643,7 +644,7 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
         job_free(j);
         return;
     }
-    j->p->gen = sdcard_generation();
+    j->p->gen = fs_card_id();
     j->p->who = files_cred(sh);
     char out_dir[OUTBOX_PATH_MAX];
     if (!draft_file(account, draft, j->p->draft_path, sizeof(j->p->draft_path)) ||
@@ -1178,7 +1179,7 @@ typedef struct {
     mail_reply_mark_t mark;
     bool header_only, no_text;
     bool reserved;                          // j->path is our empty placeholder until committed
-    uint32_t gen;                           // sdcard_generation() when it was made (#526, F052)
+    fs_card_t gen;                          // fs_card_id() when it was made (#526, F052)
     // The draft being written (the quote step's state).
     char name[MAIL_DRAFT_NAME_MAX + 1];
     char path[OUTBOX_PATH_MAX], markp[OUTBOX_PATH_MAX + 4];
@@ -1315,7 +1316,7 @@ static void reply_free(reply_job_t *j) {
         stage_abort(&j->st);                // not committed: the draft never appears
     // The placeholder new_draft_name() made, on the card it was made on: after a card swap the
     // name is another card's file (F052).
-    if (j->reserved && sdcard_mounted() && sdcard_generation() == j->gen)
+    if (j->reserved && fs_card_id() && fs_card_id() == j->gen)
         (void)fs_remove(j->who, j->path);
     heap_release(HEAP_MAIL, j);
 }
@@ -1419,7 +1420,7 @@ static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *o
         return;
     }
     j->reserved = true;
-    j->gen = sdcard_generation();
+    j->gen = fs_card_id();
     if (!draft_file(j->account, j->name, j->path, sizeof(j->path)) ||
         !mark_of(j->path, j->markp, sizeof(j->markp))) {
         fail(sh, "mail reply", NULL, "the path is too long");

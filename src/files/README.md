@@ -228,7 +228,7 @@ its own working directory (`shell_t.cwd`).
   running jobs, SFTP transfers, a staged write while its `.new` is open (`stage.c`), Lua's
   held file (`lua/lua_held.c`) and mail's open messages, drafts and downloads (`mail/`) (#849). `files_holders()` is the count the refusals show. While a file is held it can't be removed or renamed, and the card
   can't be formatted or unmounted. A hold is the card it was taken on (`files_card()`, i.e.
-  `sdcard_generation()`): one from a card since pulled and mounted again no longer counts, so a
+  `fs_card_id()`, 0 while none is mounted): one from a card since pulled and mounted again no longer counts, so a
   forgotten holder (an idle SFTP handle, the pager) doesn't keep `sd format`, `sd check` or
   `sd unmount` refusing, and its late release doesn't release a newer holder (#446).
 - **A card that changes under a job (#446):** after a pull and a remount, a path names a file on

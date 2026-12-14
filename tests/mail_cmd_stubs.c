@@ -344,6 +344,14 @@ bool files_card_changed(files_card_t card) {
     return card != sdcard_generation();
 }
 
+// As files.c: the card mounted last, kept while none is.
+files_card_t files_card_last(void) {
+    static files_card_t last;
+    if (sdcard_generation())
+        last = sdcard_generation();
+    return last;
+}
+
 // The files holds (files/holds.h): counted as files.c does, per card (#849).
 
 files_hold_t files_hold(void) {

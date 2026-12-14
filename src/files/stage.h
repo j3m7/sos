@@ -51,7 +51,7 @@ typedef struct {
     char tmp[24];                       // the staging directory
     char name[12];                      // <n>
     char target[STAGE_PATH_MAX];
-    uint32_t card;                      // sdcard_generation() at stage_open() (#446)
+    fs_card_t card;                     // fs_card_id() at stage_open() (#446)
     uint32_t hold;                      // the files hold while .new is open (files/holds.h)
 } stage_t;
 
