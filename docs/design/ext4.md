@@ -1153,13 +1153,21 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
     covers it, #1273.)
 31. **tar's words for a skipped link:** "link skipped (SOS makes no links)", on both backends
     (§4.7).
+32. **After `ENOMEM`, the mount is not trusted** (§9.2's rule for a failed commit, widened).
+    Patch 2 stays as §5.2 lists it: the journal's two asserts on a failed allocation (the
+    recovery's revoke list and the flush's block buffer) return `ENOMEM`. A by-hand sweep that
+    failed each of H1's allocations in turn found other paths that leave the volume damaged if
+    it is then unmounted normally; they are not patched one by one. Instead, on an allocation
+    failure inside a transaction the backend stops writing, drops the cache unflushed and
+    mounts again with recovery, as after a reset, which H1's cuts showed the journal survives.
+    The call returns `FS_NOMEM`; the transaction in flight is lost.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-None open: phase 3's plan's questions are decisions §12, 29 to 31.
+None open: phase 3's plan's questions are decisions §12, 29 to 32.
 
 ## 14. Risks
 
@@ -1195,7 +1203,7 @@ validation's write-up.
 
 | Order | Issue | What |
 |---|---|---|
-| 1 | #1266 | §5.2's patches 2, 4 and 5 (`ENOMEM` from the journal and cache, the time hook, the hash seed), and the accessors the backend needs (below) |
+| 1 | #1266 | §5.2's patches 2, 4 and 5 (the journal's two asserts on a failed allocation return `ENOMEM`, the time hook, the hash seed), and the accessors the backend needs (below) |
 | 2 | #1267 | The backend, `src/fs/fs_ext4.c`, with the layer's tests over an ext4 RAM disk |
 | 3 | #1268 | The callers' tests on both backends; the differential test |
 | 4 | #1269 | `tar x` dates directories after its last entry (§4.4); tar's words for a link |
@@ -1237,6 +1245,8 @@ backends.
   that act on `FS_NOPATH` (cron, the certificate store, mail, the shell's patterns, `sums.c`)
   are checked in #1268 and treat the two alike where they mean "the place isn't there". The
   differential test counts them as one.
+- **After `ENOMEM`, drop and remount** (decision §12, 32), in #1267 beside the failed-commit
+  rule.
 - **Memory under a tag of its own** (§5.4): lwext4's allocations get a new heap tag, not
   `HEAP_FILES`, so `mem` shows the file system apart from the commands' buffers.
 - **"The suite"** in "done when": the host tests with the ext4 variants, and on the board the
@@ -1249,7 +1259,7 @@ backends.
   `tools/stack-attrib.py`, whose frames are larger and aren't compared. The validation
   write-up may refine how a reading is taken; #1273 follows it.
 
-**Put to the user and decided (2026-12-14):** decisions §12, 29 to 31.
+**Put to the user and decided (2026-12-14):** decisions §12, 29 to 32.
 
 **Not in phase 3:** the switch (phase 4: FatFs, the checker, the directory tables and the
 folding go), an on-board checker (§7; later a core 1 job), PSRAM phase 4. The Linux check by
