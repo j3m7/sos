@@ -609,6 +609,8 @@ The cap is 100 ms (`LOOP_SLEEP_MAX_US`, decision 3). What brings each pass soone
   - `WAKE_LOOP` from a background job's held output shown or freed, a detached shell's budget
     used (room again next pass), a chat post, and every log message.
   - `WAKE_CONSOLE` also from the USB link's mount and unmount.
+  - `WAKE_NET` also from the TLS handshake paused between certificates (`WC_PENDING_E`): no
+    event comes for it, and `fetch` and `http` wait for `WAKE_NET` in the step that polls it.
   - TLS now has a sent callback, which wakes the loop with `WAKE_NET`. So a TLS writer that
     found no room tries again at the next ACK, and §3.3's "waits for a time" isn't needed.
 - **Every timer in §2.1 is reported with `loop_due()`,** by the poll that keeps it: Wi-Fi (the
@@ -622,13 +624,14 @@ The cap is 100 ms (`LOOP_SLEEP_MAX_US`, decision 3). What brings each pass soone
   card's debounce, `mem release`'s delay, and the LED. Left out: the directory tables' 10-minute
   idle release, checked every pass, so at most a cap late.
 - **Work found ready calls `loop_due_now()`:** a job's first step (`shell_run_job()`), typed input
-  left for the next pass (past the four lines, or past 256 bytes read during a job), a health
-  check's next step and a second check due in the same pass, the log files past two flushes, the
-  removal trace's fill, the TLS handshake between certificates (`WC_PENDING_E`), NTS's next
-  sample, a cron task's start, and the login's password check (a step of 100 rounds).
+  left for the next pass (past the four lines, past 256 bytes read during a job, or typed during
+  a job that just ended), a health check's next step and a second check due in the same pass, the
+  log files past two flushes, the removal trace's fill, NTS's next sample and its end, a cron
+  task's start, and the login's password check (a step of 100 rounds).
   - **pico-sshd's `work_pending` hurries only after progress:** the session's state, its rings
     or the bytes it sent moved in its service. One left with input for its shell, once the shell
-    has read some, hurries too (`ssh_session_input_ready()`). Work that can't move waits for the
+    has read some, hurries too (`ssh_session_input_ready()`). Before the login the hurry is a
+    `WAKE_SSH_PRE` wake, so decision 5's gap holds it. Work that can't move waits for the
     event that unblocks it, so a stuck session doesn't keep the loop awake (§9).
 - **The polled hardware** has its own short times: the USB terminal's line state every 100 ms
   while the console is logged in, the card-detect pin every 100 ms while a card is in, the Wi-Fi
