@@ -1137,6 +1137,20 @@ Decided during phase 2 (2026-12-13):
     the seam until phase 4, which makes names case-sensitive on ext4 and deletes the folding
     code with this call (§6); a case-sensitive backend gives each character unchanged.
 
+On phase 3's plan (2026-12-14), each on the recommendation put to the user:
+
+29. **A long removal runs in the background** (§4.6 rule 5). Over ext4, `fs_remove()` of a
+    large file moves it into a hidden removal directory and returns; the main loop's card
+    poll truncates it in 1 MB steps, a checkpoint after each, until it is gone. Callers don't
+    change, and the file a replace displaces (§5.2, 3) goes the same way. Free space comes
+    back over the following passes, and the mount's staging sweep finishes what a reset
+    interrupted.
+30. **dev-1 in short slots for phase 3**: the Pico 2 W's stack figures (§9.3), its 8-block
+    SRAM cache and an encrypted card's bounce. Its card is reformatted as needed, and clean
+    main with an exFAT card goes back on after.
+31. **tar's words for a skipped link:** "link skipped (SOS makes no links)", on both backends
+    (§4.7).
+
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
 
@@ -1230,13 +1244,7 @@ backends.
   `tools/stack-attrib.py`, whose frames are larger and aren't compared. The validation
   write-up may refine how a reading is taken; #1273 follows it.
 
-**Open, put to the user (2026-12-14):**
-
-1. How a long removal stays bounded (§4.6 rule 5: "cut into steps the caller repeats"; about
-   40 s per GB, E4). `fs_remove()` has no way for a caller to repeat a step.
-2. dev-1 for the Pico 2 W's figures: the stack (§9.3 measures both boards), the 8-block SRAM
-   cache and an encrypted card's bounce. Phase 3's board authority covers dev-3 only.
-3. tar's new words for a skipped link (§4.7 names the change, not the words).
+**Put to the user and decided (2026-12-14):** decisions §12, 29 to 31.
 
 **Not in phase 3:** the switch (phase 4: FatFs, the checker, the directory tables and the
 folding go), an on-board checker (§7; later a core 1 job), PSRAM phase 4. The Linux check by
