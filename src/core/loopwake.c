@@ -7,8 +7,13 @@
 #include <string.h>
 
 // Set from any context on either core, taken once a pass by core 0. A plain static: in .bss, so in
-// main SRAM, where the global exclusive monitor makes the atomic OR safe across both cores.
-static uint32_t wake_bits;
+// main SRAM, where the global exclusive monitor makes the atomic OR safe across both cores. Alone
+// in its 16-byte reservation granule (datasheet §2.1.6), so stores to its neighbours don't make
+// the exclusives retry.
+static struct {
+    uint32_t bits;
+    uint32_t pad[3];
+} wake __attribute__((aligned(16)));
 static uint64_t due_us = UINT64_MAX;    // core 0 only: the main loop's pass
 static loopwake_stats_t st;
 
@@ -21,7 +26,7 @@ static inline void barrier_sev(void) {
 }
 
 void loop_wake(uint32_t classes) {
-    __atomic_fetch_or(&wake_bits, classes, __ATOMIC_RELEASE);
+    __atomic_fetch_or(&wake.bits, classes, __ATOMIC_RELEASE);
     barrier_sev();
 }
 
@@ -41,7 +46,7 @@ uint64_t loop_due_at(void) {
 uint32_t loop_pass_begin(void) {
     // Taken before any poll runs: a wake from before this is found by the polls after it; one
     // during the pass leaves bits for loop_sleep() to see.
-    uint32_t bits = __atomic_exchange_n(&wake_bits, 0, __ATOMIC_ACQUIRE);
+    uint32_t bits = __atomic_exchange_n(&wake.bits, 0, __ATOMIC_ACQUIRE);
     for (unsigned i = 0; i < WAKE_CLASSES; i++)
         if (bits & (1u << i))
             st.wakes[i]++;
@@ -69,7 +74,7 @@ void loop_sleep(uint64_t (*clock)(void), void (*wait)(uint64_t until_us)) {
     for (;;) {
         // A wake between this check and the wait has already set the event register with its
         // __sev(), so the wait returns at once and the bits are checked again.
-        if (__atomic_load_n(&wake_bits, __ATOMIC_RELAXED)) {
+        if (__atomic_load_n(&wake.bits, __ATOMIC_RELAXED)) {
             st.by_wake++;
             break;
         }

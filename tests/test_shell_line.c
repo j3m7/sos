@@ -26,6 +26,9 @@
 #include "shell/words.h"
 #include "test.h"
 #include "core/loopwake.h"
+#include "vt_model.h"
+#include "script_fake_fs.h"
+#include "stub_glob_fs.h"
 
 // The main loop's check at a pass's end (core/loopwake.h): did a step ask for no sleep? The next
 // pass's start clears it, as loop_pass_begin() does on the board.
@@ -34,9 +37,6 @@ static bool hurry_take(void) {
     (void)loop_pass_begin();
     return hurried;
 }
-#include "vt_model.h"
-#include "script_fake_fs.h"
-#include "stub_glob_fs.h"
 
 // --- fake channel ----------------------------------------------------------------------------
 

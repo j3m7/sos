@@ -157,6 +157,20 @@ TEST(the_longest_awake_run_is_kept) {
     CHECK_EQ(loop_stats()->awake_run_max, 4);
 }
 
+// A sleep a wake cuts short still waited: it ends the awake run as a full sleep does.
+TEST(a_sleep_ended_by_a_wake_ends_the_awake_run) {
+    start(0);
+    loop_due_now();
+    loop_sleep(fake_clock, fake_wait);
+    (void)loop_pass_begin();
+    CHECK_EQ(loop_stats()->awake_run, 1);
+    wake_on_wait = 1;
+    loop_sleep(fake_clock, fake_wait);
+    CHECK_EQ(loop_stats()->by_wake, 1);
+    CHECK_EQ(loop_stats()->awake_run, 0);
+    CHECK_EQ(loop_stats()->awake_run_max, 1);
+}
+
 TEST(a_reset_clears_the_counters_not_the_bits) {
     start(0);
     loop_wake(WAKE_CORE1);
@@ -178,5 +192,6 @@ TEST_MAIN(
     RUN(a_due_time_already_past_doesnt_wait);
     RUN(wakes_merge_into_one_pass);
     RUN(the_longest_awake_run_is_kept);
+    RUN(a_sleep_ended_by_a_wake_ends_the_awake_run);
     RUN(a_reset_clears_the_counters_not_the_bits);
 )

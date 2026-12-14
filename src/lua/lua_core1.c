@@ -74,7 +74,8 @@ static void request(void) {
 }
 
 void sos_lua_write(const char *s, size_t len) {
-    while (len) {
+    const char *end = s + len;
+    while (s < end) {
         uint32_t used = lua_out.head - lua_out.tail;
         if (used == LUA_OUT_SIZE) {             // full: core 0 drains (or discards) it
             if (lua_job.cancel) {
@@ -87,8 +88,8 @@ void sos_lua_write(const char *s, size_t len) {
         }
         lua_beat.waiting = LUA_WAIT_NONE;
         size_t n = LUA_OUT_SIZE - used;
-        if (n > len)
-            n = len;
+        if (n > (size_t)(end - s))
+            n = (size_t)(end - s);
         uint32_t was = lua_out.head;
         for (size_t i = 0; i < n; i++)
             lua_out.buf[(was + i) % LUA_OUT_SIZE] = s[i];
@@ -104,7 +105,6 @@ void sos_lua_write(const char *s, size_t len) {
         else
             __sev();
         s += n;
-        len -= n;
     }
 }
 

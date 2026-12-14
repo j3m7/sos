@@ -227,20 +227,22 @@ either core may set, and the **earliest due time** the polls asked for in this p
 void loop_wake(uint32_t classes);
 // During a pass: this pass wants the next one to start no later than `at_us`.
 void loop_due(uint64_t at_us);
-// During a pass: the next pass should start at once (work is ready). shell_job_ready() calls it.
+// During a pass: the next pass should start at once (work is ready). shell_hurry() calls it,
+// shell_job_ready() from phase 2 (decision 4).
 void loop_due_now(void);
 
-// The main loop's side.
-void loop_pass_begin(void);             // takes the wake bits for this pass, clears the due time
-void loop_sleep(uint64_t now_us);       // sleeps until the due time, the cap, or a wake
+// The main loop's side. The clock and the wait are passed in, so the host tests run the sleep
+// on a fake clock; on the board they are time_us_64() and best_effort_wfe_or_timeout().
+uint32_t loop_pass_begin(void);         // takes the wake bits for this pass, clears the due time
+void loop_sleep(uint64_t (*clock)(void), void (*wait)(uint64_t until_us));
 ```
 
 At the end of a pass, `loop_sleep()` replaces `sleep_ms(5)`:
 
 ```c
-uint64_t until = min(due_us, now_us + LOOP_SLEEP_MAX_US);
-while (!wake_bits && time_us_64() < until)
-    best_effort_wfe_or_timeout(from_us_since_boot(until));
+uint64_t until = min(due_us, clock() + LOOP_SLEEP_MAX_US);
+while (!wake_bits && clock() < until)
+    wait(until);                        // best_effort_wfe_or_timeout(from_us_since_boot(until))
 ```
 
 - **No lost wakeups.** The bits are taken (read and cleared) at the top of a pass, before any poll
@@ -274,8 +276,9 @@ while (!wake_bits && time_us_64() < until)
   later than it does now and nothing timed can be late (decision 1). A longer cap is phase 3.
 - **If the alarm pool is full,** `best_effort_wfe_or_timeout()` busy-waits (SDK `time.c:561-564`),
   the same fallback `sleep_ms()` has.
-- **Counters (test builds, in `load polls`):** `__wfe()` returns, wakes by class, passes started
-  by a wake, a due time, a hurry or the cap, and the longest run of passes without a sleep. These
+- **Counters (test builds, in `load polls`):** waits (calls of the wait, each one `__wfe()` or
+  more), wakes by class, sleeps ended by a wake, a due time or the cap, passes that found work
+  ready and didn't sleep, and the longest run of passes without a sleep. These
   replace a separate measuring phase: the first board run of phase 1 shows the spurious-wake
   cost, and the pass rate under traffic, before anything depends on them.
 
@@ -311,9 +314,11 @@ decision 8):
   core 0 keeps open across passes (a Lua HTTP read waiting for the network) would otherwise stop
   the loop from ever sleeping. Its answer is woken by the TLS callback instead. Output wakes only
   when core 0 had drained all there was (the tail at the old head), or the ring passed half
-  full, so a `print` loop wakes the loop once per drain, not once per write. Each drain empties
-  the ring, so a script that prints all the time still gets a pass each pass, as output work
-  should. The edge can be missed when core 0 drains while core 1 writes. Phase 1 closes it two
+  full, so a `print` loop wakes the loop once per drain, not once per write. The background drain
+  empties the ring, and the terminal's empties it as far as the terminal has room, so a script
+  that prints all the time still gets a pass each pass, as output work should: one with no
+  terminal, whose lines go to the log, keeps core 0 running passes back to back while it prints.
+  One whose terminal is full waits for room and doesn't wake the loop. The edge can be missed when core 0 drains while core 1 writes. Phase 1 closes it two
   ways (`lua_core1.c`, `lua_host.c`):
   - The terminal's drain stores the tail, then reads the head again, and core 1 stores the head,
     then reads the tail, with a barrier between each pair. So either core 0 sees the new bytes or
