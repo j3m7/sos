@@ -1968,6 +1968,9 @@ static int jbd_trans_write_commit_block(struct jbd_trans *trans)
 	if (rc != EOK)
 		return rc;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): not read; zero it, as
+	 * jbd2 does. */
+	memset(block.data, 0, journal->block_size);
 	header = (struct jbd_commit_header *)block.data;
 	jbd_set32(&header->header, magic, JBD_MAGIC_NUMBER);
 	jbd_set32(&header->header, blocktype, JBD_COMMIT_BLOCK);
@@ -2093,6 +2096,8 @@ again:
 			if (rc != EOK)
 				break;
 
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): not read; zero it. */
+			memset(desc_block.data, 0, journal->block_size);
 			bhdr = (struct jbd_bhdr *)desc_block.data;
 			jbd_set32(bhdr, magic, JBD_MAGIC_NUMBER);
 			jbd_set32(bhdr, blocktype, JBD_DESCRIPTOR_BLOCK);
@@ -2221,6 +2226,8 @@ again:
 			if (rc != EOK)
 				break;
 
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): not read; zero it. */
+			memset(desc_block.data, 0, journal->block_size);
 			bhdr = (struct jbd_bhdr *)desc_block.data;
 			jbd_set32(bhdr, magic, JBD_MAGIC_NUMBER);
 			jbd_set32(bhdr, blocktype, JBD_REVOKE_BLOCK);

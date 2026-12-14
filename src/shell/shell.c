@@ -30,6 +30,7 @@
 #include "core/bootkey.h"
 #include "core/chipinfo.h"
 #include "core/config.h"
+#include "core/core1.h"
 #include "core/decimal.h"
 #include "core/failflash.h"
 #include "core/fault.h"
@@ -93,7 +94,6 @@
 #endif
 #if SOS_HAVE_LUA
 #include "lua/lua_bridge.h"
-#include "lua/lua_core1.h"
 #include "lua/lua_host.h"
 #endif
 #include "net/fetch.h"
@@ -492,14 +492,10 @@ static void cmd_load(shell_t *sh) {
     const load_t *l = &sos_load;
     shell_printf(sh, "core 0:  %3u %% %3u %% %3u %%   (1, 5, 15 min)\n", load_percent(l->core0[0]),
                  load_percent(l->core0[1]), load_percent(l->core0[2]));
-#if SOS_HAVE_LUA
-    const char *lua = lua_job.state == LJ_RUNNING || lua_job.state == LJ_START
-                          ? "   (lua running)" : "   (lua idle)";
-#else
-    const char *lua = "";
-#endif
-    shell_printf(sh, "core 1:  %3u %% %3u %% %3u %%%s\n", load_percent(l->core1[0]),
-                 load_percent(l->core1[1]), load_percent(l->core1[2]), lua);
+    const char *task = core1_running() ? core1_task_name() : NULL;
+    shell_printf(sh, "core 1:  %3u %% %3u %% %3u %%   (%s%s)\n", load_percent(l->core1[0]),
+                 load_percent(l->core1[1]), load_percent(l->core1[2]), task ? task : "idle",
+                 task ? " running" : "");
     uint32_t last_avg = load_minute_avg_us(&l->last), cur_avg = load_minute_avg_us(&l->cur);
     if (l->last.passes)
         shell_printf(sh, "pass:    %lu.%lu ms avg, %lu ms max, %lu passes (last minute); ",
@@ -774,12 +770,11 @@ static void cmd_mem(shell_t *sh) {
         shell_printf(sh, "trace: %u deepest instrumented, %u calls (mem stack trace)\n",
                      (unsigned)st.depth, (unsigned)st.frames);
 #endif
-#if SOS_HAVE_LUA
-    if (lua_core1_stack_peak())
-        shell_printf(sh, "lua:   %u peak of %u bytes of core 1 stack (last script%s)\n",
-                     (unsigned)lua_core1_stack_peak(), (unsigned)LUA_CORE1_STACK,
-                     lua_core1_up() ? "" : ", parked: the stack is given back");
-#endif
+    if (core1_stack_peak())
+        shell_printf(sh, "core1: %u peak of %u bytes of core 1 stack (last task: %s%s)\n",
+                     (unsigned)core1_stack_peak(), (unsigned)CORE1_STACK,
+                     core1_stack_peak_kind(),
+                     core1_up() ? "" : ", parked: the stack is given back");
 #ifdef SOS_TEST_COMMANDS
     if (memhold_count_in(HEAP_POOL_SRAM))
         shell_printf(sh, "held:  %u in %d blocks by 'mem hold' (counted in other above)\n",

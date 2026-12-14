@@ -53,7 +53,6 @@
 
 
 lua_job_t lua_job;
-lua_beat_t lua_beat;
 lua_req_t lua_req;
 lua_out_t lua_out;
 
@@ -106,8 +105,18 @@ static uint32_t job_gen;
 // Read only by lua_host_bg_state() (cron's, card-only): with no card, GCC drops both (#1097).
 static uint32_t done_gen;
 static lua_bg_state_t done_state;
-static uint64_t idle_since_us;          // when the last job finished: core 1 is parked after
-                                        // LUA_CORE1_PARK_S of this (lua_core1_stop(), #657)
+
+// Where the script is: CORE1_IDLE while core 1 holds no script of ours; else the runner's state
+// (core/core1.h), from its start until finish() ends it.
+static int job_state(void) {
+    return core1_kind() == &lua_kind ? core1_task.state : CORE1_IDLE;
+}
+
+// Ask our script to stop (Ctrl-C, its shell gone, `lua stop`); nothing if core 1 runs none.
+static void job_stop(void) {
+    if (job_state() != CORE1_IDLE)
+        core1_stop();
+}
 
 // The script may still act: its shell is there, or it runs in the background. A script whose
 // shell has gone has been stopped and changes nothing more.
@@ -708,7 +717,7 @@ static bool serve_http_read(void) {
 
 // Returns true once the request is answered.
 static bool serve_http(void) {
-    if (lua_job.cancel || !script_alive()) {
+    if (core1_stop_asked() || !script_alive()) {
         http_drop();
         return !req_error("interrupted");
     }
@@ -721,7 +730,7 @@ static bool serve_http(void) {
 
 // sos.wifi.scan, sos.net.resolve, sos.ping (lua_net.c): true once answered.
 static bool serve_net(void) {
-    if (lua_job.cancel || !script_alive()) {
+    if (core1_stop_asked() || !script_alive()) {
         lua_net_drop();
         return !req_error("interrupted");
     }
@@ -747,9 +756,9 @@ static void serve(bool main_loop) {
         lua_req.result = 0;
         lua_req.error[0] = '\0';
         lua_req.len = 0;
-        if (stdin_piped && !lua_job.cancel && script_alive())
+        if (stdin_piped && !core1_stop_asked() && script_alive())
             return;
-        if (lua_job.cancel || !script_alive())
+        if (core1_stop_asked() || !script_alive())
             req_error("interrupted");
     } else if (lua_req.type == LR_INPUT) {
         // Asked from lua_step() (serve_input()) and answered by the person (input_answer());
@@ -757,7 +766,7 @@ static void serve(bool main_loop) {
         lua_req.result = 0;
         lua_req.error[0] = '\0';
         lua_req.len = 0;
-        if (lua_job.cancel || !script_alive())
+        if (core1_stop_asked() || !script_alive())
             req_error("interrupted");
         else if (input_nobody())
             req_error(input_nobody());
@@ -859,7 +868,7 @@ static void repl_hist_free(void) {
 }
 
 // The request payload and the output ring: one block, there from start_job() until finish().
-// Core 1 uses them only between LJ_START and LJ_DONE.
+// Core 1 uses them only between CORE1_START and CORE1_DONE.
 static bool alloc_buffers(void) {
     uint8_t *block = heap_alloc_reserved(HEAP_LUA, LUA_REQ_DATA + LUA_OUT_SIZE);  // #710
     if (!block)
@@ -893,7 +902,7 @@ static void finish(void) {
     input_asked = false;
     lua_job.args = NULL;
     lua_job.args_len = 0;
-    free_buffers();                     // core 1 is done with them: the job is LJ_DONE
+    free_buffers();                     // core 1 is done with them: the task is CORE1_DONE
     if (repl_hist && owner)             // (every path ends the question first: a guard), here
         shell_question_drop(owner, repl_answer);    // or in a stopped background job
     repl_hist_free();
@@ -902,16 +911,7 @@ static void finish(void) {
     background = false;
     stdin_piped = false;
     __dmb();
-    lua_job.state = LJ_IDLE;
-    idle_since_us = time_us_64();
-}
-
-// Park core 1 (give its 32 KB stack back) once no script has run for LUA_CORE1_PARK_S. Only
-// with the job idle and nobody about to start one; the next script launches it again.
-static void park_check(void) {
-    if (lua_job.state == LJ_IDLE && !owner && lua_core1_up() &&
-        time_us_64() - idle_since_us >= (uint64_t)LUA_CORE1_PARK_S * 1000000u)
-        lua_core1_stop();
+    core1_end();                        // core 1 is free; the runner parks it later (core1.h)
 }
 
 // --- background scripts --------------------------------------------------------------------------
@@ -981,16 +981,16 @@ static void bg_log_error(unsigned secs) {
 
 static void bg_poll(void) {
     bg_drain();
-    if (lua_job.state != LJ_DONE || lua_out.head != lua_out.tail)
+    if (job_state() != CORE1_DONE || lua_out.head != lua_out.tail)
         return;
     bg_flush_line();
     script_log_dropped();
     unsigned s = (unsigned)((time_us_64() - job_start_us) / 1000000);
     done_gen = job_gen;
-    done_state = lua_job.ok ? LUA_BG_OK : lua_job.cancel ? LUA_BG_STOPPED : LUA_BG_FAILED;
+    done_state = lua_job.ok ? LUA_BG_OK : core1_stop_asked() ? LUA_BG_STOPPED : LUA_BG_FAILED;
     if (lua_job.ok)
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: %s finished after %u s", job_desc, s);
-    else if (lua_job.cancel)
+    else if (core1_stop_asked())
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: %s stopped after %u s", job_desc, s);
     else
         bg_log_error(s);
@@ -1012,11 +1012,6 @@ void lua_host_poll(bool main_loop) {
     if (held.open)
         loop_due(held.used_us + LUA_HELD_IDLE_US);
 #endif
-    if (main_loop) {
-        park_check();
-        if (lua_job.state == LJ_IDLE && !owner && lua_core1_up())
-            loop_due(idle_since_us + (uint64_t)LUA_CORE1_PARK_S * 1000000u);
-    }
     if (lua_req.pending && !lua_req.done) {
         __dmb();                        // the payload after `pending`, as core 1 wrote them (#518)
         serve(main_loop);
@@ -1024,16 +1019,15 @@ void lua_host_poll(bool main_loop) {
     // At the prompt, the owner's shell is always either answering our question or running one of
     // our jobs (in the foreground or in the background). If it's doing neither, its session ended
     // (shell_end() cancelled the question, or shell_init() dropped it): close the prompt.
-    if (repl && owner && lua_job.state != LJ_IDLE && !repl_job_runs(owner) &&
+    if (repl && owner && job_state() != CORE1_IDLE && !repl_job_runs(owner) &&
         !shell_question_pending(owner, repl_answer)) {
         owner = NULL;
         lua_job.repl_quit = true;
-        lua_job.cancel = true;
-        __sev();
+        job_stop();
     }
     // The prompt ended while its shell waited for a line: stopped from elsewhere (`lua stop`).
     // Nothing on that shell would notice, so close it here and give the shell back.
-    if (repl && owner && lua_job.state == LJ_DONE && !repl_job_runs(owner)) {
+    if (repl && owner && job_state() == CORE1_DONE && !repl_job_runs(owner)) {
         shell_t *sh = owner;
         lua_out.tail = lua_out.head;
         shell_hide_input(sh);
@@ -1049,12 +1043,11 @@ void lua_host_poll(bool main_loop) {
     if (input_asked && owner && !shell_question_pending(owner, input_answer)) {
         input_asked = false;
         owner = NULL;
-        lua_job.cancel = true;
-        __sev();
+        job_stop();
     }
     // The script ended while its shell waited for the answer: stopped from elsewhere (`lua
     // stop`). Nothing on that shell would notice, so take the question back and say so.
-    if (input_asked && owner && lua_job.state == LJ_DONE) {
+    if (input_asked && owner && job_state() == CORE1_DONE) {
         shell_t *sh = owner;
         lua_out.tail = lua_out.head;
         shell_hide_input(sh);
@@ -1065,12 +1058,12 @@ void lua_host_poll(bool main_loop) {
         finish();
         return;
     }
-    if (background && lua_job.state != LJ_IDLE) {
+    if (background && job_state() != CORE1_IDLE) {
         bg_poll();
-    } else if (!owner && lua_job.state != LJ_IDLE) {
+    } else if (!owner && job_state() != CORE1_IDLE) {
         lua_out.tail = lua_out.head;            // nobody to show it to
         __sev();
-        if (lua_job.state == LJ_DONE)
+        if (job_state() == CORE1_DONE)
             finish();
     }
 }
@@ -1136,7 +1129,7 @@ static bool serve_input(shell_t *sh) {
     if (!lua_req.pending || lua_req.done)
         return false;
     __dmb();                            // the payload after `pending` (#518)
-    if (lua_req.type != LR_INPUT || lua_job.cancel || lua_out.head != lua_out.tail)
+    if (lua_req.type != LR_INPUT || core1_stop_asked() || lua_out.head != lua_out.tail)
         return false;                   // (a stopping script's is answered by serve())
     if (stdin_piped || shell_output_piped(sh)) {
         lua_req.len = 0;
@@ -1157,11 +1150,10 @@ static bool serve_input(shell_t *sh) {
 static void input_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     input_asked = false;
-    if (owner != sh || lua_job.state == LJ_IDLE)
+    if (owner != sh || job_state() == CORE1_IDLE)
         return;                         // (the script has gone: a guard)
     if (!answer) {
-        lua_job.cancel = true;
-        __sev();
+        job_stop();
         owner = NULL;                   // lua_host_poll() answers the request and finishes up
         return;
     }
@@ -1187,8 +1179,7 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
 static bool lua_step(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
     if (cancel) {                               // Ctrl-C, or the session ended
-        lua_job.cancel = true;
-        __sev();
+        job_stop();
         owner = NULL;                           // lua_host_poll() finishes up
         return false;
     }
@@ -1197,7 +1188,7 @@ static bool lua_step(shell_t *sh, void *arg, bool cancel) {
     drain(sh);
     if (serve_input(sh))                        // sos.input: the shell asks; input_answer()
         return false;                           // starts this job again
-    if (lua_job.state != LJ_DONE || lua_out.head != lua_out.tail)
+    if (job_state() != CORE1_DONE || lua_out.head != lua_out.tail)
         return true;
     if (!lua_job.ok) {                          // the script's error: a message, and what it
         shell_eprintf(sh, "lua: %s\n", lua_job.error);    // printed is incomplete
@@ -1231,7 +1222,7 @@ static bool repl_more;                          // the statement continues: ">> 
 #define REPL_TAB_WAIT_US 20000
 
 static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
-    if (owner != sh || !repl || lua_job.state != LJ_RUNNING || lua_job.repl_cmd || !lua_req.data)
+    if (owner != sh || !repl || job_state() != CORE1_RUNNING || lua_job.repl_cmd || !lua_req.data)
         return false;
     size_t s = sh->le.cursor;               // the name before the cursor (shell line editing)
     while (s > 0 && strchr(LUA_COMPLETE_CHARS, sh->le.text[s - 1]))
@@ -1281,21 +1272,20 @@ static bool repl_ended(shell_t *sh) {
 static bool repl_step(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
     if (cancel) {           // Ctrl-C (or the session ended: then lua_host_poll() closes the prompt)
-        lua_job.cancel = true;
-        __sev();
+        job_stop();
         repl_reset_next = true;
         repl_more = false;
         repl_ask(sh);
         return false;
     }
     lua_host_poll(false);
-    if (lua_job.state == LJ_DONE)
+    if (job_state() == CORE1_DONE)
         return repl_ended(sh);
     if (!repl_sent) {
         if (lua_job.repl_cmd)
             return true;                        // still stopping a line interrupted with Ctrl-C
         lua_out.tail = lua_out.head;            // what that line printed after Ctrl-C
-        lua_job.cancel = false;
+        core1_stop_clear();
         memcpy(lua_job.repl_line, repl_pending, sizeof(lua_job.repl_line));
         lua_job.repl_complete = false;          // a line, even after a Tab that timed out
         lua_job.repl_reset = repl_reset_next;
@@ -1325,7 +1315,7 @@ static bool repl_quit_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     lua_host_poll(false);
-    if (lua_job.state != LJ_DONE) {
+    if (job_state() != CORE1_DONE) {
         drain(sh);
         return true;
     }
@@ -1346,7 +1336,7 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (answer == SHELL_EOF || (answer && !repl_more && is_exit(answer))) {
         lua_job.repl_quit = true;
-        lua_job.cancel = true;                  // in case a line is still stopping
+        job_stop();                     // in case a line is still stopping
         __sev();
         shell_run_job(sh, repl_quit_step, NULL);
         return;
@@ -1372,25 +1362,15 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
 static const char *start_job(shell_t *sh, const char *code, const char *path, int nargs,
                              char *const *args, const char *cwd, bool bg, const char *tag,
                              bool psram) {
-    if (lua_job.state != LJ_IDLE)
+    if (job_state() != CORE1_IDLE)
         return "a script is already running (one at a time; see 'lua ps')";
     // Room for core 1's stack (if parked), the block and a state, above the reserve (#710); a
     // PSRAM script's state from the pool. The directory tables give way first (#1008).
-    const char *no_room = lua_mem_start_admit(lua_core1_up(), psram);
+    const char *no_room = lua_mem_start_admit(core1_up(), psram);
     if (no_room)
         return no_room;
-    bool launch = !lua_core1_up();
-#ifdef SOS_TEST_COMMANDS
-    if (lua_core1_lent())
-        return "core 1 is running 'psram test' or 'psram load' (psram load off frees it)";
-#endif
-    if (!lua_core1_start())
-        return LUA_START_REFUSED;
-    // Just launched: if the start fails below, park_check() parks it only LUA_CORE1_PARK_S from
-    // now, never while it may still be in its start-up code (idle_since_us is the last job's end,
-    // or 0 before the first).
-    if (launch)
-        idle_since_us = time_us_64();
+    if (core1_kind())                   // another kind's task: say whose
+        return core1_start(&lua_kind, NULL);
     if (!alloc_buffers())
         return LUA_START_REFUSED;
     memset(&lua_job, 0, sizeof(lua_job));
@@ -1440,9 +1420,19 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     job_start_us = time_us_64();
     if (!++job_gen)
         ++job_gen;
-    __dmb();
-    lua_job.state = LJ_START;
-    __sev();
+    const char *why = core1_start(&lua_kind, NULL);
+    if (why) {
+        heap_release(HEAP_LUA, owner_code);
+        owner_code = NULL;
+        lua_job.code = NULL;
+        heap_release(HEAP_LUA, owner_args);
+        owner_args = NULL;
+        lua_job.args = NULL;
+        owner = NULL;
+        background = false;
+        free_buffers();
+        return why;
+    }
     return NULL;
 }
 
@@ -1515,8 +1505,8 @@ static void autorun_check(void) {
 
 const char *lua_host_cwd(const shell_t **sh) {
     *sh = owner;
-    int state = lua_job.state;
-    if ((state != LJ_START && state != LJ_RUNNING) || !lua_job.cwd[0])
+    int state = job_state();
+    if ((state != CORE1_START && state != CORE1_RUNNING) || !lua_job.cwd[0])
         return NULL;
     return lua_job.cwd;
 }
@@ -1532,7 +1522,7 @@ const char *lua_host_start_bg(const char *path, const char *tag, uint32_t *handl
 }
 
 lua_bg_state_t lua_host_bg_state(uint32_t handle) {
-    if (handle == job_gen && lua_job.state != LJ_IDLE)
+    if (handle == job_gen && job_state() != CORE1_IDLE)
         return LUA_BG_RUNNING;
     if (handle == done_gen)
         return done_state;
@@ -1540,21 +1530,20 @@ lua_bg_state_t lua_host_bg_state(uint32_t handle) {
 }
 
 void lua_host_bg_stop(uint32_t handle) {
-    if (handle != job_gen || lua_job.state == LJ_IDLE || !background)
+    if (handle != job_gen || job_state() == CORE1_IDLE || !background)
         return;
-    lua_job.cancel = true;
-    __sev();
+    job_stop();
 }
 #endif // SOS_HAVE_FILES
 
 // --- the lua command ---------------------------------------------------------------------------
 
 bool lua_host_running(void) {
-    return lua_job.state != LJ_IDLE;
+    return job_state() != CORE1_IDLE;
 }
 
 uint32_t lua_host_job_seconds(void) {
-    return lua_job.state == LJ_IDLE ? 0 : (uint32_t)((time_us_64() - job_start_us) / 1000000);
+    return job_state() == CORE1_IDLE ? 0 : (uint32_t)((time_us_64() - job_start_us) / 1000000);
 }
 
 void lua_host_forget(shell_t *sh) {
@@ -1563,13 +1552,11 @@ void lua_host_forget(shell_t *sh) {
     owner = NULL;                               // lua_host_poll() finishes up
     if (input_asked) {                          // sos.input: its question went with the shell,
         input_asked = false;                    // and the script stops as with a running job
-        lua_job.cancel = true;
-        __sev();
+        job_stop();
     }
-    if (repl && lua_job.state != LJ_IDLE) {     // the prompt: its question was dropped
+    if (repl && job_state() != CORE1_IDLE) {     // the prompt: its question was dropped
         lua_job.repl_quit = true;
-        lua_job.cancel = true;
-        __sev();
+        job_stop();
     }
 }
 
@@ -1577,7 +1564,7 @@ void lua_host_forget(shell_t *sh) {
                                         // space and 60 characters
 
 static void lua_ps(shell_t *sh) {
-    if (lua_job.state == LJ_IDLE) {
+    if (job_state() == CORE1_IDLE) {
         shell_printf(sh, "no script running\n");
         return;
     }
@@ -1594,20 +1581,21 @@ static void lua_ps(shell_t *sh) {
     if (n > PS_ARGS_MAX)
         strcpy(words + PS_ARGS_MAX, "...");
     shell_printf(sh, "%s%s: %s, %s, for %u s, state in %s\n", job_desc, words, where,
-                 lua_job.cancel ? "stopping" : input_asked ? "waiting for an answer" : "running",
+                 core1_stop_asked() ? "stopping"
+                 : input_asked      ? "waiting for an answer"
+                                    : "running",
                  s, lua_job.psram ? "PSRAM" : "SRAM");
 }
 
 static void lua_stop(shell_t *sh) {
-    if (lua_job.state == LJ_IDLE) {
+    if (job_state() == CORE1_IDLE) {
         shell_eprintf(sh, "no script running\n");
         return;
     }
     shell_eprintf(sh, "stopping %s\n", job_desc);
     if (repl)
         lua_job.repl_quit = true;               // the prompt: leave it, not just the line
-    lua_job.cancel = true;
-    __sev();
+    job_stop();
 }
 
 #if SOS_HAVE_FILES

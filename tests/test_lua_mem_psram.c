@@ -21,7 +21,7 @@
 #include "core/heaptag.h"
 #include "core/psheap.h"
 #include "lua/lua_bridge.h"
-#include "lua/lua_core1.h"
+#include "core/core1.h"
 #include "lua/lua_mem.h"
 #include "test.h"
 
@@ -131,7 +131,7 @@ TEST(the_start_check_splits_the_pools) {
                   LUA_START_REFUSED_PSRAM));
     CHECK(!strcmp(lua_mem_start_check(true, sram - 1, 0, true, POOL), LUA_START_REFUSED));
     CHECK(lua_mem_start_check(true, sram, 0, false, POOL) != NULL);   // SRAM mode wants it there
-    CHECK(lua_mem_start_check(false, sram + LUA_CORE1_STACK, LUA_CORE1_STACK, true,
+    CHECK(lua_mem_start_check(false, sram + CORE1_STACK, CORE1_STACK, true,
                               LUA_START_MIN) == NULL);
 }
 

@@ -15,15 +15,13 @@
 #include "pico/stdlib.h"
 
 #include "core/bgcheck.h"
+#include "core/core1_check.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/heapwalk.h"
 #include "core/history.h"
 #include "core/log.h"
 #include "core/resetwhy.h"
-#if SOS_HAVE_LUA
-#include "lua/lua_check.h"
-#endif
 #include "time/rtc.h"
 #include "time/timesync.h"
 
@@ -299,8 +297,6 @@ void bgcheck_board_dump(health_print_fn print, void *arg) {
          (unsigned)h.a.arena, (unsigned)h.a.tags, (unsigned long)h.start, (unsigned long)h.end,
          (unsigned long)h.limit, (unsigned long)h.msplim);
 
-#if SOS_HAVE_LUA
-    lua_check_dump(print, arg);
-#endif
+    core1_check_dump(print, arg);
 }
 #endif

@@ -27,23 +27,21 @@
 #include "hardware/flash.h"
 #include "hardware/psram.h"
 #include "hardware/structs/qmi.h"
+#include "hardware/sync.h"
 #include "hardware/xip_cache.h"
 #include "pico/flash.h"
-#include "pico/multicore.h"
 #include "pico/stdlib.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
+#include "core/core1.h"
 #include "core/flashop.h"
 #include "core/heaptag.h"
 #include "core/history.h"
 #include "core/psramtest.h"
 #include "core/settings.h"
 #include "core/wdog.h"
-#if SOS_HAVE_LUA
-#include "lua/lua_core1.h"
-#endif
 #if SOS_HAVE_FILES
 #include "core/cardpaths.h"
 #include "files/files.h"
@@ -76,7 +74,7 @@ static uintptr_t area;
 #define R_NEEDED    (7 * MB)               // the highest region's end, rounded up: the area
 
 #define SRAM_BUF    (32 * KB)              // the SRAM side of the copies, M2's SRAM buffer
-#define CORE1_STACK (4 * KB)
+#define C1_STACK    (4 * KB)               // the most the tool's core 1 task uses
 #define CHASE_STRIDE 16u                   // words between chase nodes: 64 bytes, 8 cache lines
 #define CHASE_NODES (R_LOAD_N / CHASE_STRIDE)  // 16384: a power of two (the chase masks with it)
 _Static_assert((CHASE_NODES & (CHASE_NODES - 1)) == 0, "the chase masks node indices");
@@ -106,11 +104,10 @@ static volatile c1_mode_t c1_req;          // what core 1 is asked to do
 static volatile bool c1_stopped;           // core 1 has left its loop (C1_STOP seen)
 static volatile uint32_t c1_done;          // the writer's finished passes
 static volatile uint32_t c1_sink;          // keeps the loops' reads
-static uint32_t *c1_stack;
 static c1_mode_t c1_mode = C1_STOP;        // what was started (core 0's view)
 static bool ring_made;
-static bool lent;                          // core 1 is the tool's: `lua` refuses meanwhile
-static bool running;                       // a test runs (it keeps core 1 lent throughout)
+static bool held;                          // core 1 runs the tool's task: `lua` refuses meanwhile
+static bool running;                       // a test runs (it holds core 1 throughout)
 
 static const char *mode_name(c1_mode_t m) {
     return m == C1_STREAM ? "stream" : m == C1_CHASE ? "chase" : m == C1_WRITER ? "writer" : "off";
@@ -140,73 +137,106 @@ static void area_drop_if_idle(void) {
     area = 0;
 }
 
-static void core1_entry(void) {
-    flash_safe_execute_core_init();        // flash writes stop this core, as Lua's does
-    c1_mode_t m = c1_req;
+// The tool's task on core 1 (a task of the runner, core/core1.h): each mode core 0 asks for in
+// turn, until the runner's stop. Between modes it waits, so a test holds core 1 from its start to
+// its end and no script starts between its steps. It allocates nothing and takes no lock, so it
+// may be reset where it stands (resettable).
+static void c1_entry(void *arg) {
+    (void)arg;
     volatile uint32_t *load = ps(R_LOAD), *w = ps(R_WRITER);
-    uint32_t sink = 0;
-    if (m == C1_STREAM) {
-        // Read and write every word in turn, 1 MB round: a stream of misses and dirty lines.
-        while (c1_req == C1_STREAM)
-            for (uint32_t i = 0; i < R_LOAD_N && c1_req == C1_STREAM; i += 1024)
-                for (uint32_t j = i; j < i + 1024; j++)
-                    load[j] = load[j] + 1;
-    } else if (m == C1_CHASE) {
-        // Masked: a ring something else overwrote can't send core 1 outside the region.
-        uint32_t at = 0;
-        while (c1_req == C1_CHASE)
-            for (int k = 0; k < 1024; k++)
-                at = load[(at & (CHASE_NODES - 1)) * CHASE_STRIDE];
-        sink = at;
-    } else if (m == C1_WRITER) {
-        for (uint32_t v = 1; c1_req == C1_WRITER; v++) {
-            uint32_t i = 0;
-            while (i < R_WRITER_N && c1_req == C1_WRITER) {
-                uint32_t end = i + 256;
-                for (; i < end; i++)
-                    w[i] = psramtest_word(v, i);
+    for (;;) {
+        core1_task.waiting = CORE1_WAIT_CORE0;
+        while (c1_req == C1_STOP && !core1_stop_asked())
+            __wfe();
+        core1_task.waiting = CORE1_WAIT_NONE;
+        if (core1_stop_asked())
+            return;
+        c1_mode_t m = c1_req;
+        uint32_t sink = 0;
+        if (m == C1_STREAM) {
+            // Read and write every word in turn, 1 MB round: a stream of misses and dirty lines.
+            while (c1_req == C1_STREAM)
+                for (uint32_t i = 0; i < R_LOAD_N && c1_req == C1_STREAM; i += 1024) {
+                    for (uint32_t j = i; j < i + 1024; j++)
+                        load[j] = load[j] + 1;
+                    core1_task.beats++;
+                }
+        } else if (m == C1_CHASE) {
+            // Masked: a ring something else overwrote can't send core 1 outside the region.
+            uint32_t at = 0;
+            while (c1_req == C1_CHASE) {
+                for (int k = 0; k < 1024; k++)
+                    at = load[(at & (CHASE_NODES - 1)) * CHASE_STRIDE];
+                core1_task.beats++;
             }
-            if (i < R_WRITER_N)
-                break;                     // stopped inside the pass: not published
-            c1_done = v;
+            sink = at;
+        } else if (m == C1_WRITER) {
+            for (uint32_t v = 1; c1_req == C1_WRITER; v++) {
+                uint32_t i = 0;
+                while (i < R_WRITER_N && c1_req == C1_WRITER) {
+                    uint32_t end = i + 256;
+                    for (; i < end; i++)
+                        w[i] = psramtest_word(v, i);
+                    core1_task.beats++;
+                }
+                if (i < R_WRITER_N)
+                    break;                 // stopped inside the pass: not published
+                c1_done = v;
+            }
         }
+        c1_sink = sink;
+        __dmb();
+        c1_stopped = true;
+        // Until core 0 asks something else: the stop, or already the next mode (load_stop()
+        // returns once it sees c1_stopped, and a test may start the next mode before this).
+        while (c1_req == m && !core1_stop_asked())
+            __wfe();
     }
-    c1_sink = sink;
-    __dmb();
-    c1_stopped = true;
-    for (;;)
-        __wfe();
 }
 
-static void core1_stop(void);
+static const core1_kind_t test_kind = {
+    .name = "psram test", .entry = c1_entry, .stack = C1_STACK, .resettable = true,
+};
+static const core1_kind_t load_kind = {
+    .name = "psram load", .entry = c1_entry, .stack = C1_STACK, .resettable = true,
+};
+_Static_assert(C1_STACK <= CORE1_STACK, "the tool's task fits core 1's stack");
 
-// Take core 1 from Lua (NULL), or why not. A test takes it for the whole run, so a script can't
-// start between its steps and skew the figures; `psram load` for as long as the load runs.
-static const char *lend_core1(void) {
-    if (lent)
+// Hold core 1 for the tool, as a test's or a load's task: NULL, or why not ("core 1 is running
+// lua"). Core 1 waits in the task until a mode is asked of it.
+static const char *hold_core1(const core1_kind_t *kind) {
+    if (held)
         return NULL;
-#if SOS_HAVE_LUA
-    if (lua_core1_up())
-        return "core 1 is running Lua or not yet parked (30 s after the last script)";
-    lua_core1_lend(true);
-#endif
-    lent = true;
+    c1_req = C1_STOP;
+    const char *why = core1_start(kind, NULL);
+    if (why)
+        return why;
+    held = true;
     return NULL;
 }
 
-static void unlend_core1(void) {
-#if SOS_HAVE_LUA
-    if (lent)
-        lua_core1_lend(false);
-#endif
-    lent = false;
+// End the tool's task. One that doesn't return within 100 ms is reset where it stands: it holds
+// nothing (core/core1.h, resettable).
+static void release_core1(void) {
+    if (!held)
+        return;
+    core1_stop();
+    uint64_t until = time_us_64() + 100000;
+    while (core1_running() && time_us_64() < until)
+        tight_loop_contents();
+    if (core1_running())
+        core1_reset();
+    core1_end();
+    held = false;
 }
 
+static void load_stop(void);
+
 // Start core 1 in `m`. NULL, or why not.
-static const char *core1_start(c1_mode_t m) {
+static const char *load_start(c1_mode_t m) {
     if (c1_mode != C1_STOP)
         return "core 1 is busy with another load";
-    const char *why = lend_core1();
+    const char *why = hold_core1(running ? &test_kind : &load_kind);
     if (why)
         return why;
     if (m == C1_CHASE && !ring_made) {
@@ -216,44 +246,29 @@ static const char *core1_start(c1_mode_t m) {
     }
     if (m == C1_STREAM)
         ring_made = false;                 // the stream overwrites the ring
-    c1_stack = heap_alloc_reserved(HEAP_HEALTH, CORE1_STACK);
-    if (!c1_stack) {
-        if (!running)
-            unlend_core1();
-        return "no memory for core 1's stack";
-    }
-    c1_req = m;
     c1_stopped = false;
     c1_done = 0;
     __dmb();
-    multicore_launch_core1_with_stack(core1_entry, c1_stack, CORE1_STACK);
+    c1_req = m;
+    __sev();
     c1_mode = m;
-    // A flash op before core 1 has run flash_safe_execute_core_init() is refused
-    // (PICO_ERROR_NOT_PERMITTED): wait for it, so m3's case c can't fail on its first run.
-    uint64_t until = time_us_64() + 100000;
-    while (!multicore_lockout_ready() && time_us_64() < until)
-        tight_loop_contents();
-    if (!multicore_lockout_ready()) {
-        core1_stop();
-        return "core 1 didn't start";
-    }
     return NULL;
 }
 
-static void core1_stop(void) {
+static void load_stop(void) {
     if (c1_mode == C1_STOP)
         return;
     c1_req = C1_STOP;
     __dmb();
+    __sev();
     uint64_t until = time_us_64() + 100000;
     while (!c1_stopped && time_us_64() < until)
         tight_loop_contents();
-    multicore_reset_core1();               // whatever it was doing: held in reset now
-    heap_release(HEAP_HEALTH, c1_stack);
-    c1_stack = NULL;
+    if (!c1_stopped)
+        release_core1();                   // stuck in the mode: reset where it stands
     c1_mode = C1_STOP;
     if (!running)
-        unlend_core1();
+        release_core1();
     area_drop_if_idle();
 }
 
@@ -307,7 +322,7 @@ static bool m3_spent;                      // M3 ran since boot: its flash wear,
 #endif
 
 static void end_run(void) {
-    core1_stop();
+    load_stop();
     flashop_set_pre_hook(NULL);
 #if SOS_HAVE_FILES
     if (r.m2_file)
@@ -318,7 +333,7 @@ static void end_run(void) {
         heap_release(HEAP_HEALTH, r.sram);
     r.sram = NULL;
     running = false;
-    unlend_core1();
+    release_core1();
     area_drop_if_idle();
 }
 
@@ -544,14 +559,14 @@ static step_t m2_step(shell_t *sh) {
     }
     unsigned k = r.sub - 1;                // 0 .. 11: core 1 (2) x buffer (2) x sectors (3)
     if (k >= 12) {
-        core1_stop();
+        load_stop();
         fs_remove(&FS_SYSTEM, M2_FILE);
         r.m2_file = false;
         return DONE;
     }
     bool stream = k >= 6, in_psram = (k / 3) % 2;
     if (stream && c1_mode == C1_STOP) {
-        const char *why = core1_start(C1_STREAM);
+        const char *why = load_start(C1_STREAM);
         if (why) {
             shell_printf(sh, "m2: ABORT: %s\n", why);
             return STOP;
@@ -696,7 +711,7 @@ static step_t m3_step(shell_t *sh) {
     const char cs_name = (char)('a' + r.cs);
     if (r.run == 0 && r.cs == 2) {         // case (c): core 1 writes PSRAM throughout
         memset(ps_mem(R_WRITER), 0, R_WRITER_N * 4);
-        const char *why = core1_start(C1_WRITER);
+        const char *why = load_start(C1_WRITER);
         if (why) {
             shell_printf(sh, "m3: ABORT: %s\n", why);
             return STOP;
@@ -749,7 +764,7 @@ static step_t m3_step(shell_t *sh) {
     if (r.op == M3_JEDEC)
         snprintf(id, sizeof(id), ", id %02x%02x%02x", r.jedec[0], r.jedec[1], r.jedec[2]);
     if (r.cs == 2) {
-        core1_stop();                      // first: a pass may finish meanwhile
+        load_stop();                      // first: a pass may finish meanwhile
         uint32_t done = c1_done;
         uint32_t wbad = psramtest_check_writer(ps(R_WRITER), R_WRITER_N, done);
         if (wbad != R_WRITER_N) {
@@ -798,7 +813,7 @@ static step_t m4_step(shell_t *sh) {
     }
     c1_mode_t m = modes[r.sub++];
     if (m != C1_STOP) {
-        const char *why = core1_start(m);
+        const char *why = load_start(m);
         if (why) {
             shell_printf(sh, "m4: ABORT: %s\n", why);
             return STOP;
@@ -808,7 +823,7 @@ static step_t m4_step(shell_t *sh) {
     uint64_t us = 0;
     for (int i = 0; i < 8; i++)
         us += sha_us(r.sram, SRAM_BUF / 2);
-    core1_stop();
+    load_stop();
     shell_printf(sh, "m4 core 0 sha-256 with core 1 %s: %u KB/s\n", mode_name(m),
                  (unsigned)psramtest_kbps(8 * SRAM_BUF / 2, us));
     return MORE;
@@ -884,10 +899,10 @@ void psram_command(shell_t *sh, char *args) {
             shell_job_failed(sh);
             return;
         }
-        core1_stop();
+        load_stop();
         const char *why = m == C1_STOP ? NULL : area_take();
         if (!why && m != C1_STOP)
-            why = core1_start(m);
+            why = load_start(m);
         if (why) {
             area_drop_if_idle();
             shell_eprintf(sh, "psram load: %s\n", why);
@@ -918,7 +933,7 @@ void psram_command(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    const char *why = lend_core1();
+    const char *why = hold_core1(&test_kind);
     if (why) {
         shell_eprintf(sh, "psram test: %s\n", why);
         shell_job_failed(sh);
@@ -926,7 +941,7 @@ void psram_command(shell_t *sh, char *args) {
     }
     why = area_take();
     if (why) {
-        unlend_core1();
+        release_core1();
         shell_eprintf(sh, "psram test: %s\n", why);
         shell_job_failed(sh);
         return;
@@ -936,7 +951,7 @@ void psram_command(shell_t *sh, char *args) {
     ring_made = false;                     // M1's pattern and M2's stream overwrite it
     r.sram = heap_alloc_reserved(HEAP_HEALTH, SRAM_BUF);
     if (!r.sram) {
-        unlend_core1();
+        release_core1();
         area_drop_if_idle();
         shell_eprintf(sh, "psram test: no memory for its 32 KB buffer\n");
         shell_job_failed(sh);

@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "hardware/spi.h"
+#include "hardware/sync.h"
 #include "pico/stdlib.h"
 
 #include "hw_config.h"
@@ -26,6 +27,7 @@
 #include <wolfssl/wolfcrypt/random.h>
 
 #include "core/cardpaths.h"
+#include "core/core1.h"
 #include "core/decimal.h"
 #include "shell/pin_cmd.h"
 #include "time/tzshow.h"
@@ -163,7 +165,7 @@ bool sdcard_sync(void) {
 }
 
 // Long calls (freecount_get(), sdcard.h): every block read is progress, so it feeds the watchdog.
-static bool long_call;              // core 0 only, as every card call
+static bool long_call;              // set on core 0; core 1 never feeds the watchdog
 
 void sdcard_long_call(bool on) {
     long_call = on;
@@ -275,8 +277,8 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     io_stats.sectors += count;
     io_stats.last_sector = sector;
     io_stats.last_count = count;
-    if (formatting)
-        wdog_feed();
+    if (formatting && get_core_num() == 0)
+        wdog_feed();                        // core 0's: a card job on core 1 doesn't feed it
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
         SDSTAT_COUNT(sectors_written, count);
     } else {
@@ -413,7 +415,7 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
     ra.limit = c->state.sectors > off ? c->state.sectors - off : 0;
     ra_err = SD_BLOCK_DEVICE_ERROR_NONE;
     bool ok = readahead_read(&ra, buf, sector, count, ra_fetch, c);
-    if (long_call)
+    if (long_call && get_core_num() == 0)
         wdog_feed();                        // a long call: progress (sdcard_long_call())
     if (ok)
         return SD_BLOCK_DEVICE_ERROR_NONE;
@@ -2116,6 +2118,119 @@ int sdcard_check_health_step(bool cancel, fsck_result_t *res, bool *encrypted) {
     return r;
 }
 
+// --- a card job's hold (docs/design/card-jobs.md §5.1, §5.4, §5.5) ---------------------------
+//
+// The unmounted card for a card job on core 1, with `checking` set so that nothing mounts it and
+// the other `sd` commands refuse. Begun and ended on core 0; read and written from core 1 in
+// between, while core 0 leaves the card alone. Beside the ext4 test's calls above: ext4 folds
+// those into this hold.
+
+static volatile bool holding;           // sdcard_hold_begin() to sdcard_hold_end()
+// sdcard_owner_gone() during the hold: no more reads or writes, and the layer turned off at the
+// end. Set on core 0, read on core 1; kept after the end, for the job's last words, until the next
+// hold begins.
+static volatile bool hold_stop;
+static const core1_kind_t *hold_task;   // the task on core 1 that the hold is for (or NULL)
+static uint32_t hold_raw_sectors;       // the card's own size
+static uint32_t hold_volume_sectors;    // the volume's: Volume mode only, 0 in Raw mode
+static const char *hold_who;            // for the card's "unmounted by" (BY_HAND_FMT)
+
+bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kind_t *task,
+                       uint64_t *sectors, char *why, size_t why_len) {
+    *sectors = 0;
+    if (!holding)
+        hold_stop = false;                      // the last hold's, a refused begin's too
+    check_orphaned();
+    if (card.state.mounted) {
+        snprintf(why, why_len, "the card is mounted: run 'sd unmount' first");
+        return false;
+    }
+    if (checking || formatting) {
+        snprintf(why, why_len, "%s", checking ? "the card is in use" : "card being formatted");
+        return false;
+    }
+    checking = true;
+    holding = true;
+    hold_task = task;
+    hold_who = who;
+    hold_raw_sectors = hold_volume_sectors = 0;
+    fs_unmount();                               // nothing left for a path call to mount
+    // Initialized again for real, so a card swapped since it was last up (no card detect, a
+    // refused mount) is read afresh: its size, its CID. A multi-block write the driver left open
+    // is closed first.
+    if (!(card.state.m_Status & STA_NOINIT))
+        card_sync(&card);
+    forget_card();
+    const char *no = NULL;
+    if (mode == SDCARD_HOLD_VOLUME) {
+        card_open_t open = card_open(NULL);
+        if (open == CARD_READY) {
+            hold_volume_sectors = get_num_sectors_layer(&card);
+            hold_raw_sectors = get_num_sectors_cached(&card);
+        }
+        no = open == CARD_NONE ? "no card"
+           : open == CARD_REFUSED && kind_why ? kind_why : "the card's size can't be read";
+        *sectors = hold_volume_sectors;
+    } else {
+        // Started, its kind not used: a locked card, or another board's, is read as it is. The
+        // start detects the kind (and may log a locked card's warning); the layer is turned off
+        // straight after, so no key or layer memory is held through a long job, and a `config
+        // reset` meanwhile leaves the job alone (sdcard_owner_gone() finds no key).
+        bool up = !detect_says_empty() && !(card_initialize() & STA_NOINIT);
+        if (up) {
+            crypt_off();
+            hold_raw_sectors = get_num_sectors_cached(&card);
+        }
+        no = up ? "the card's size can't be read" : "no card";
+        *sectors = hold_raw_sectors;
+    }
+    if (*sectors)
+        return true;
+    snprintf(why, why_len, "%s", no);
+    sdcard_hold_end();
+    return false;
+}
+
+// count sectors from lba lie within `limit`, and the hold still reads and writes.
+static bool hold_reaches(uint64_t lba, uint32_t count, uint32_t limit) {
+    return holding && !hold_stop && count && lba <= limit && count <= limit - lba;
+}
+
+bool sdcard_hold_read_raw(uint64_t lba, uint32_t count, uint8_t *buf) {
+    return hold_reaches(lba, count, hold_raw_sectors) &&
+           read_blocks_logged(&card, buf, (uint32_t)lba, count) == SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
+bool sdcard_hold_read(uint64_t lba, uint32_t count, uint8_t *buf) {
+    return hold_reaches(lba, count, hold_volume_sectors) && card_read(buf, (uint32_t)lba, count);
+}
+
+bool sdcard_hold_write(uint64_t lba, uint32_t count, const uint8_t *buf) {
+    return hold_reaches(lba, count, hold_volume_sectors) && card_write(buf, (uint32_t)lba, count);
+}
+
+bool sdcard_hold_sync(void) {
+    return holding && !(card.state.m_Status & STA_NOINIT) &&
+           card_sync(&card) == SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
+bool sdcard_hold_stopped(void) {
+    return hold_stop;
+}
+
+void sdcard_hold_end(void) {
+    if (!holding)
+        return;
+    if (!(card.state.m_Status & STA_NOINIT))
+        card_sync(&card);
+    forget_card();                              // crypt_off(), put off by sdcard_owner_gone()
+    holding = false;
+    hold_task = NULL;
+    checking = false;
+    unmounted_by_hand = true;
+    by_hand_cause = hold_who ? hold_who : "a card job";
+}
+
 // --- owner change -------------------------------------------------------------------------------
 
 // The configuration was erased (`config reset`): the owner secret is gone, so an encrypted
@@ -2123,6 +2238,16 @@ int sdcard_check_health_step(bool cancel, fsck_result_t *res, bool *encrypted) {
 void sdcard_owner_gone(void) {
     if (card_kind != KIND_ENCRYPTED && card_kind != KIND_LOCKED)
         return;
+    // A card job's hold: core 1 may be inside the cipher that crypt_off() frees. Its reads and
+    // writes are refused from now, the task is asked to stop, and the layer goes off when the
+    // hold ends (sdcard_hold_end()); the key stays in RAM until then, at most one driver call.
+    // No wait: this runs inside `config reset`, next to a flash erase (card-jobs.md §5.4).
+    if (holding) {
+        hold_stop = true;
+        if (hold_task && core1_kind() == hold_task)
+            core1_stop();
+        return;
+    }
     // A check reads through the layer turned off below: it stops before its next step.
     if (checking)
         check_stop = true;
@@ -2571,8 +2696,22 @@ void sdcard_command(shell_t *sh, char *args) {
 
 // --- for the `card` health check ----------------------------------------------------------------
 
+// While a card job holds the card, core 1 adds to the counters as core 0 reads them: a 64-bit
+// total can be half written, and since_init and since_boot are added to one after the other. Copy
+// until two copies in a row agree (card-jobs.md §5.4): the counters only go up (an init's reset of
+// since_init aside), so two equal copies mean nothing was written between them. A few tries are
+// plenty, since a copy takes far less time than a block read; after 16, the last copy is returned
+// as it is.
 void sdcard_counters(sdcard_counters_t *out) {
-    *out = sdstat;
+    memcpy(out, &sdstat, sizeof(*out));
+    for (int tries = 0; tries < 16; tries++) {
+        sdcard_counters_t again;
+        __compiler_memory_barrier();        // read sdstat afresh, not the copy above
+        memcpy(&again, &sdstat, sizeof(again));
+        if (memcmp(out, &again, sizeof(again)) == 0)
+            break;
+        memcpy(out, &again, sizeof(*out));
+    }
     out->khz_set = spi.baud_rate / 1000;
     // The SPI block's divider, once the driver has set it up (a block still in reset isn't read);
     // after a failed initialisation, the clock asked for.

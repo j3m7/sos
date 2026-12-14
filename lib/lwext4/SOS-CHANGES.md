@@ -374,3 +374,18 @@ Found by the file layer's tests over the backend (#1267); offer upstream.
 `ext4_path_check()` looked for a name's end in its first 255 bytes only, so a name of exactly
 255 bytes (the longest ext4 holds, `EXT4_DIRECTORY_FILENAME_LEN`) read as no name at all: an
 open or a create of it was `ENOENT`. It now looks at one byte more.
+
+### `src/ext4_dir_idx.c`, `src/ext4_extent.c`, `src/ext4_journal.c`: blocks taken without reading are zeroed
+
+Found by the nightly MemorySanitizer run (#1284). Offer upstream.
+
+Several places took a block from the cache without reading it, filled in part of it, and wrote
+the whole block, so the rest went to the card holding stale heap:
+
+- the dx root and its first leaf (`ext4_dir_dx_init`);
+- a leaf added by a dx split (`ext4_dir_dx_append_block`);
+- the journal's commit, descriptor and revoke blocks;
+- a new extent block, from a split or from growing the tree's depth.
+
+Each is now zeroed across the block size first, as Linux does at the same places. The other
+no-read sites already fill their whole block.

@@ -165,7 +165,7 @@ All in **[console]**; each also works over SSH, except `pin` (rows 11-14: consol
 |---|---|---|
 | 1 | `version` | commit, board serial `F94525FD61D9A1CC`, chip revision A2, and how it is secured: secure boot, debug port, root secret, console-only setup (the key hash is `bootkey`'s, section 19) |
 | 2 | `uptime` | time since boot and the last reset's cause, then `load: core 0 N % N % N %, core 1 N % N % N % (1, 5, 15 min)` (#655) |
-| 2a | `load` | three lines (#655): `core 0:` and `core 1:` with each core's busy share over the last 1, 5 and 15 minutes (`(lua idle)` or `(lua running)` after core 1; an idle dev-1 shows core 0 under about 10 % and core 1 near 0), then `pass:` with the main loop's average and longest pass of the last complete minute and of the current one (`no complete minute yet` in the first minute after boot) |
+| 2a | `load` | three lines (#655): `core 0:` and `core 1:` with each core's busy share over the last 1, 5 and 15 minutes (`(idle)` or the task running, `(lua running)`, after core 1; an idle dev-1 shows core 0 under about 10 % and core 1 near 0), then `pass:` with the main loop's average and longest pass of the last complete minute and of the current one (`no complete minute yet` in the first minute after boot) |
 | 3 | `uptime history` | the recent resets, each with its cause and how long the board had been up, and RTC events such as `rtc set (no cal, 12.5 pF)` |
 | 4 | `temp` | chip temperature, lowest and highest since boot, then either `Calibrated ...` or `Uncalibrated:` |
 | 5 | `power` | supply voltage, and USB power present |

@@ -7,10 +7,10 @@
 
 #include <string.h>
 
+#include "core/core1.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "lua/lua_bridge.h"
-#include "lua/lua_core1.h"
 
 // heap_free() is core/heap.c's on the board; a host build without heap.c has no reserve to keep.
 #pragma weak heap_free
@@ -99,9 +99,9 @@ const char *lua_mem_start_check(bool core1_up, size_t heap_free_now, size_t larg
     size_t need = (size_t)LUA_REQ_DATA + LUA_OUT_SIZE + (psram ? 0 : LUA_START_MIN) +
                   heap_reserve();
     if (!core1_up) {
-        if (largest_free < LUA_CORE1_STACK)
+        if (largest_free < CORE1_STACK)
             return LUA_START_REFUSED;
-        need += LUA_CORE1_STACK;
+        need += CORE1_STACK;
     }
     if (heap_free_now < need)
         return LUA_START_REFUSED;

@@ -29,6 +29,7 @@
 #include "core/rngkeys.h"
 #include "core/rootsource.h"
 #include "core/consoleonly.h"
+#include "core/core1.h"
 #include "core/cryptoheap.h"
 #if SOS_BOARD_PLUS2
 #include "core/psheap.h"
@@ -58,7 +59,7 @@
 #include "mail/mailkey.h"
 #endif
 #if SOS_HAVE_LUA
-#include "lua/lua_bridge.h"
+#include "lua/lua_core1.h"
 #include "lua/lua_host.h"
 #endif
 #include "net/netrand.h"
@@ -237,8 +238,7 @@ static void loop_wait(uint64_t until_us) {
     (void)best_effort_wfe_or_timeout(from_us_since_boot(until_us));
 }
 
-#if SOS_HAVE_LUA
-// `load`'s core 1 figure (core/load.h): sampled on a timer of its own while a script runs, every
+// `load`'s core 1 figure (core/load.h): sampled on a timer of its own while a task runs, every
 // CORE1_SAMPLE_US, not once a pass: the loop sleeps far longer than a pass now, and a pass's
 // sample would weigh the whole sleep (wake-on-event.md §7, phase 3). Its alarm wakes the loop's
 // wait, which finds no wake bits and waits again.
@@ -249,14 +249,14 @@ static volatile uint32_t core1_busy_us;     // added by the timer, taken by the 
 
 static bool core1_sample(repeating_timer_t *t) {
     (void)t;
-    if (lua_job.state == LJ_RUNNING && lua_beat.waiting == LUA_WAIT_NONE)
+    if (core1_task.state == CORE1_RUNNING && core1_task.waiting == CORE1_WAIT_NONE)
         core1_busy_us += CORE1_SAMPLE_US;   // nothing interrupts this: the pass's take retries
     return true;
 }
 
-// Core 1's busy time since the last call; the timer runs while a script may.
+// Core 1's busy time since the last call; the timer runs while a task may.
 static uint32_t core1_take(void) {
-    bool running = lua_job.state == LJ_START || lua_job.state == LJ_RUNNING;
+    bool running = core1_running();
     if (running && !core1_timing) {
         core1_timing = add_repeating_timer_us(-CORE1_SAMPLE_US, core1_sample, NULL, &core1_timer);
     } else if (!running && core1_timing) {
@@ -265,7 +265,6 @@ static uint32_t core1_take(void) {
     }
     return __atomic_exchange_n(&core1_busy_us, 0, __ATOMIC_RELAXED);
 }
-#endif
 
 // Console input arrived (USB: the stdio worker interrupt, while unread input waits; UART: the RX
 // interrupt, off until the console reads). Wakes the loop, and ends a batch step in favour of the
@@ -519,6 +518,8 @@ int main(void) {
         LOOP_SECTION("lua");
         lua_host_poll(true);            // requests from a Lua script on core 1
 #endif
+        LOOP_SECTION("core1");
+        core1_poll();                   // core 1 parked once idle CORE1_PARK_S (core/core1.h)
 #if SOS_HAVE_FILES
         LOOP_SECTION("cron");
         cron_poll();                    // scheduled tasks: the minute's tick, the running task
@@ -555,7 +556,7 @@ int main(void) {
                 .clock_ok = timesync_clock_checked(),
             };
 #if SOS_HAVE_LUA
-            st.lua_running = lua_job.state == LJ_START || lua_job.state == LJ_RUNNING;
+            st.lua_running = core1_running() && core1_kind() == &lua_kind;
 #endif
             ledpat_t was = led_player.pat;
             uint32_t ms = ledpat_step(&led_player, &st, &on);
@@ -570,10 +571,8 @@ int main(void) {
         }
         loop_due(to_us_since_boot(next_blink));
         // The pass's work ends here; the sleep is core 0's idle time (core/load.h). Core 1 is
-        // sampled on its own timer: a script that runs and isn't waiting for anything is busy.
-#if SOS_HAVE_LUA
+        // sampled on its own timer: a task that runs and isn't waiting for anything is busy.
         load_core1_add(&sos_load, core1_take());
-#endif
         load_pass_end(&sos_load, time_us_64(), false);
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_end(&sos_polltime, time_us_64());

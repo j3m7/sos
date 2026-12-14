@@ -383,7 +383,7 @@ The list should stay short; each stand-in has an obvious "nothing" answer:
 | `chat_register()`, `chat_deliver()`, `chat_name()`, `chat_peers()`, `chat_wall_from()` | main loop, `shell.c`, `ssh/`, Lua | no-op, `""`, 0 |
 | `shell_page()`, `shell_page_growing()` (pager) | `shell_core.c` | print the text to the terminal, as without `\| more` |
 | `sshd_poll()`, `sshd_running()`, `sshd_info()` | main loop, `lua_health.c` | no-op, `false` |
-| `lua_host_poll()`, `lua_core1_stack_peak()`, the running job (`lua_job`) | main loop, `shell.c` (`mem`), `health_board.c`, `bgcheck_board.c` | no-op, 0, none |
+| `lua_host_poll()`, the running job (`lua_job`) | main loop, `shell.c` (`mem`), `health_board.c`, `bgcheck_board.c` | no-op, none |
 | `timesync_*` | `logfile_board.c`, `history_board.c`, `bgcheck_board.c`, `tls/`, Lua | stays: time is not optional |
 
 Anything larger than a stand-in belongs inside the feature. Two specific inversions:
@@ -669,7 +669,7 @@ other ranges; leave those out too.
    - **2b** (§4.3): the health checks' read steps moved to their features, cut between their
      own section markers: `hostkey` → `ssh/hostkey_check.c`; `card` and `sd-bus` →
      `files/card_check.c`; `wifi` and `net-pools` (and `health fault wifi`) →
-     `net/net_check.c`; `core1` → `lua/lua_check.c`; `sd-check`'s read step →
+     `net/net_check.c`; `core1` → `core/core1.c` (always built since the core 1 runner); `sd-check`'s read step →
      `files/fsck_check_board.c` and its judging (pure, still in `test_fullcheck`) →
      `files/fsck_check.c`, so `core/fullcheck.h` no longer includes `files/fsck.h`. The judging
      of the others stays in the core (`statecheck.c`, `countcheck.c`, `bgcheck.c`: pure, no
