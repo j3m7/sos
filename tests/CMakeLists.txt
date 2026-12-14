@@ -176,15 +176,12 @@ add_test(NAME version COMMAND test_version)
 
 # The file layer (src/fs) for host programs that build files.c's helpers or samepath.c on it
 # (#1196). FS_LAYER_SRC alone gives the creds to a test that stands in for the helpers; with
-# FS_STUB_SRC the layer reaches a test's FatFs stand-ins (tests/fs_stub_backend.c, temporary
-# like tests/stubs/ff.h), and with FS_FAT_SRC real FatFs on tests/fsck_disk.c through the
-# firmware's backend (tests/fs_fat_unwrapped.c: its __real_ calls without the wraps). Each test
-# gives its backend to fs_init() where it sets its card up.
+# FS_MEM_SRC the layer reaches its backend in memory, and with FS_FAT_SRC real FatFs on
+# tests/fsck_disk.c through the firmware's backend (tests/fs_fat_unwrapped.c: its __real_ calls
+# without the wraps). Each test gives its backend to fs_init() where it sets its card up.
 set(FS_LAYER_SRC ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_table.c)
-set(FS_STUB_SRC ${FS_LAYER_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/fs_stub_backend.c
-    ${SOS_ROOT}/src/time/timeconv.c)
 # FS_MEM_SRC: the layer over its in-memory backend (src/fs/fs_mem.c), an exFAT card as the FatFs
-# backend shows it, with test hooks (fs_mem.h); the tests that had FatFs stand-ins move to it.
+# backend shows it, with test hooks (fs_mem.h).
 set(FS_MEM_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_mem.c)
 set(FS_FAT_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_fat.c ${SOS_ROOT}/src/fs/fs_fat_fold.c
     ${SOS_ROOT}/src/fs/fs_fat_vol.c ${SOS_ROOT}/src/fs/fat/cardfs.c

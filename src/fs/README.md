@@ -180,14 +180,6 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   capacity in bytes are compiled out there, and `test_fs_fat` has their versions in clusters
   and what the shared tests don't reach.
 
-## The tests' stand-in backend (temporary)
-
-The host tests whose card is their own `f_*()` stand-ins (`tests/stubs/ff.h`) give the layer
-`tests/fs_stub_backend.c`, which answers as `fs_fat.c` over those stand-ins, so that a module's
-`f_*()` calls and the helpers' layer calls reach one card; the tests on real FatFs give it
-`fs_fat_backend` (with `tests/fs_fat_unwrapped.c` where FatFs isn't wrapped). The stand-ins and
-`tests/fs_stub_backend.c` go when those tests move to `fs_mem.c`.
-
 ## `fs_mem.c`: the backend in memory (host tests only)
 
 An exFAT card as SOS's FatFs backend shows it, so that the layer's tests, and later the callers'
