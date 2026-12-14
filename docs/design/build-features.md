@@ -383,7 +383,7 @@ The list should stay short; each stand-in has an obvious "nothing" answer:
 | `chat_register()`, `chat_deliver()`, `chat_name()`, `chat_peers()`, `chat_wall_from()` | main loop, `shell.c`, `ssh/`, Lua | no-op, `""`, 0 |
 | `shell_page()`, `shell_page_growing()` (pager) | `shell_core.c` | print the text to the terminal, as without `\| more` |
 | `sshd_poll()`, `sshd_running()`, `sshd_info()` | main loop, `lua_health.c` | no-op, `false` |
-| `lua_host_poll()`, the running job (`lua_job`) | main loop, `shell.c` (`mem`), `health_board.c`, `bgcheck_board.c` | no-op, 0, none |
+| `lua_host_poll()`, the running job (`lua_job`) | main loop, `shell.c` (`mem`), `health_board.c`, `bgcheck_board.c` | no-op, none |
 | `timesync_*` | `logfile_board.c`, `history_board.c`, `bgcheck_board.c`, `tls/`, Lua | stays: time is not optional |
 
 Anything larger than a stand-in belongs inside the feature. Two specific inversions:
