@@ -595,7 +595,7 @@ each job timed from start to end); the others are expected:
 | `sha256sum` over SSH and the background `sha256sum \| wc`: no sleep in the job (#1222's 23% and 30% were the window's idle passes) | None needed |
 | `cat` over SSH asleep 40–55% | None from a wake: as fast with a 1 ms sleep (§4.1); Wi-Fi and TCP decide it |
 | `cp` asleep 22% over the window | None needed: no sleep in the job (§4.1) |
-| A background job waiting for a time takes turns: +49% | Phase 2 |
+| A background job waiting for a time takes turns: +49% | Phase 2: a background hash of 1.9 MB beside two `tail -f` took 1.66 s on main against 1.11 s alone (+50%); with phase 2, 1.12 s (+1%). Beside a script whose line is `tail -f`: 1.39 s on main, 1.11 s |
 | Lua requests: about 350 a second, core 0 asleep 89% of the time | Phase 1 (core 1's wake): 1000 `sos.time()` calls 2.84 s to 0.29 s, about 3,500 a second |
 | Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | Phase 1b (their wakes): idle SSH echo median 17.9 ms (23.0 at 5 ms, §4.1); console 0.9 ms (main 2.2) |
 | Typing during another session's batch job: echo median 55 ms against 30 ms idle | Phase 1b (§3.5): 24.9 ms with the hasher in the lower slot, 24.6 in the higher; console echo during an SSH hash 3.9 ms (main 19.0). The hash takes 1–2% longer while someone types; during a 4 KB paste 2% in two runs, 25% in a first one not explained. Typing during `cp`: median 24 ms, but p90 286 ms, as a round is a card write (§3.5) |
@@ -687,6 +687,15 @@ in.
   Board: the background probe with the +49% gone, a `tail -f | grep`, a script, a cron task, and
   Ctrl-C on a waiting job in the foreground and in the background. (Before the build this phase
   also converted the commands that wait for room and the network jobs; they moved to phase 3, §8.)
+  Phase 2's board pass (2026-12-13, dev-1): the hash numbers in §4. Idle: 194 passes a second,
+  400 µs a pass (main 193, 436 µs). `tail -f | grep` showed a matching line 78–503 ms after it was
+  appended, as on main (its look every 0.5 s), and dropped the others; Ctrl-C gave the prompt back
+  in 9–15 ms, in the foreground and after `fg`; `kill` ended the waiting ones. `watch -n 1` drew
+  every second and left on `q`. The card had been reformatted, so the hash read a 640 KB file
+  put in `/var/tmp` for the pass, not `/sys/man`. #1241's missing done notice came from the
+  probe: its `run("")` drops what came before the line it sends, and the notice comes by itself at
+  the prompt. Read that way, every notice showed, on main and with phase 2. A cron task wasn't
+  run: adding one writes the cron table, outside `/var/tmp`.
 - **3. A longer sleep.**
   - The rest of §3.3's wake sources: SSH output room, TLS, NTS, DNS, `ping`, the Wi-Fi scan and
     link, and `WAKE_LOOP`, with the spurious-wake cost measured.
