@@ -429,9 +429,9 @@ set(SOS_SOURCES_FILES
     src/files/sd_stubs.c
     src/files/sdcard.c
     src/files/cardfs.c
-    src/files/fclose_wrap.c
-    src/files/logreaders.c
-    src/files/fattime.c
+    src/fs/fat/fclose_wrap.c
+    src/fs/fat/logreaders.c
+    src/fs/fat/fattime.c
     src/fs/fs.c                     # the file layer over its FatFs backend (src/fs/README.md):
     src/fs/fs_table.c               #   files.h's helpers and samepath on it so far (#1196)
     src/fs/fs_fat.c
@@ -441,7 +441,7 @@ set(SOS_SOURCES_FILES
     src/files/sdstat.c
     src/files/card_check.c
     src/files/files.c
-    src/files/freecount.c
+    src/fs/fat/freecount.c
     src/files/readahead.c
     src/files/script_fs.c
     src/cron/cron.c
@@ -750,13 +750,13 @@ if (SOS_HAVE_FILES)
     # glue drops it, #494).
     target_link_options(sos PRIVATE -Wl,--wrap=disk_ioctl)
     # ...and f_close() releases the file's lock slot even when that sync fails
-    # (src/files/fclose_wrap.c).
+    # (src/fs/fat/fclose_wrap.c).
     target_link_options(sos PRIVATE -Wl,--wrap=f_close)
     # ...and a log file's readers hold no lock slot, so the log writer appends while they read;
-    # what would free the file under them revokes them first (src/files/logreaders.c).
+    # what would free the file under them revokes them first (src/fs/fat/logreaders.c).
     target_link_options(sos PRIVATE -Wl,--wrap=f_open -Wl,--wrap=f_unlink -Wl,--wrap=f_rename
         -Wl,--wrap=f_truncate -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
-    # ...and get_fattime() answers a date pinned for one call (src/files/fattime.c): tar dates a
+    # ...and get_fattime() answers a date pinned for one call (src/fs/fat/fattime.c): tar dates a
     # file as it closes, without looking its name up again (#681).
     target_link_options(sos PRIVATE -Wl,--wrap=get_fattime)
 endif()

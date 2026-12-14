@@ -37,7 +37,7 @@
 #include "core/pins.h"
 #include "core/settings.h"
 #include "core/wdog.h"
-#include "files/freecount.h"
+#include "fs/fat/freecount.h"
 #include "files/files.h"
 #include "files/cardkey.h"
 #include "files/cardfs.h"

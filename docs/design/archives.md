@@ -433,7 +433,7 @@ continues.
   There is still one configuration, found the same way by FatFs and SOS.
 - **Since #681 a file is dated as its `.part` closes, not with `f_utime()`**, which looked the
   name up again: a full scan of the directory, FatFs having no index. FatFs writes a file's
-  directory entry, with the date from `get_fattime()`, when it closes it; `src/files/fattime.c`
+  directory entry, with the date from `get_fattime()`, when it closes it; `src/fs/fat/fattime.c`
   wraps `get_fattime()` (`-Wl,--wrap`) so that tar can pin the entry's date around that one
   `f_close()`. A write of nothing first marks the file changed, so that the close writes the
   entry even right after a periodic sync. Directories still get theirs through `f_utime()`.

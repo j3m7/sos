@@ -14,8 +14,8 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "files/fattime.h"
-#include "files/logreaders.h"
+#include "fs/fat/fattime.h"
+#include "fs/fat/logreaders.h"
 #include "fs/fs.h"
 #include "fs/fs_fat_denied.h"
 

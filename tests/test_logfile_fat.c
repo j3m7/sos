@@ -3,7 +3,7 @@
 //
 // The log writer (src/core/logfile.c) over its FatFs side (src/core/logfile_fat.c) on real FatFs
 // (ff.c built for the host, FF_FS_LOCK 16 as on the board), on a RAM disk (#493), with FatFs's
-// calls wrapped as in the firmware (files/logreaders.c, fclose_wrap.c). Failures that go away by
+// calls wrapped as in the firmware (fs/fat/logreaders.c, fclose_wrap.c). Failures that go away by
 // themselves pause the files instead of stopping them until a remount: every lock entry held
 // (FR_TOO_MANY_OPEN_FILES), a full card (FR_DENIED). Each resumes once the cause is gone, and the
 // line waiting reaches the file. A file that reaches LOGFILE_SIZE_MAX goes to <name>.1 with no
@@ -27,7 +27,7 @@
 #include "core/logger.h"
 #include "files/files.h"
 #include "files/fresult.h"
-#include "files/logreaders.h"
+#include "fs/fat/logreaders.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
 #include "fs/fs_fat.h"

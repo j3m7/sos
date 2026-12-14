@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Readers never hold the log files off (files/logreaders.h).
+// Readers never hold the log files off (fs/fat/logreaders.h).
 //
 // FatFs (FF_FS_LOCK) keeps one slot per open file; f_open() for writing is FR_LOCKED while any
 // FIL has it open, f_unlink() and f_rename() too. Every read-only f_open() is recorded here, with
@@ -37,7 +37,7 @@
 // Everything here runs on core 0, as all FatFs calls do (Lua's file calls are made for it there):
 // nothing here happens in the middle of another FatFs call.
 
-#include "files/logreaders.h"
+#include "fs/fat/logreaders.h"
 
 #include <stddef.h>
 #include <string.h>

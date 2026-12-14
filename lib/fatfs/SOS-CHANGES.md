@@ -109,7 +109,7 @@ and builds the directory tables' `ffx_*` wrappers for it too, plus `ffx_load_obj
 
 ### `source/ff.c`: `ffx_dir_seek()`, a directory seek (#1036)
 
-One public call, declared in `src/files/ffx.h`:
+One public call, declared in `src/fs/fat/ffx.h`:
 
     FRESULT ffx_dir_seek(DIR *dp, DWORD ofs);
 

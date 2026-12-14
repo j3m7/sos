@@ -68,7 +68,7 @@ Non-goals:
 - **Link-time wraps of the glue and FatFs** (`CMakeLists.txt:755-768`): `disk_ioctl` (#494),
   `f_close`, the log readers' seven `f_*` (`f_open`, `f_unlink`, `f_rename`, `f_truncate`,
   `f_read`, `f_lseek`, `f_gets`), and `get_fattime`, which the library defines
-  (`src/src/my_rtc.c:113`) and `src/files/fattime.c` wraps (#681). These don't depend on where
+  (`src/src/my_rtc.c:113`) and `src/fs/fat/fattime.c` wraps (#681). These don't depend on where
   the source lives and stay as they are.
 - **Workarounds in SOS's own code:** `get_num_sectors_cached` in `sdcard.c` (carlk3#125, #251).
 - **Other places that name the library:** `tests/CMakeLists.txt` (26 lines name

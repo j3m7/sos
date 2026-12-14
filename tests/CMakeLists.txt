@@ -184,8 +184,8 @@ set(FS_LAYER_SRC ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_table.c)
 set(FS_STUB_SRC ${FS_LAYER_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/fs_stub_backend.c
     ${SOS_ROOT}/src/time/timeconv.c)
 set(FS_FAT_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_fat.c ${SOS_ROOT}/src/fs/fs_fat_fold.c
-    ${SOS_ROOT}/src/files/logreaders.c
-    ${SOS_ROOT}/src/files/fattime.c ${SOS_ROOT}/src/files/freecount.c
+    ${SOS_ROOT}/src/fs/fat/logreaders.c
+    ${SOS_ROOT}/src/fs/fat/fattime.c ${SOS_ROOT}/src/fs/fat/freecount.c
     ${CMAKE_CURRENT_SOURCE_DIR}/sdcard_long_call_stub.c
     ${SOS_ROOT}/src/time/timeconv.c ${CMAKE_CURRENT_SOURCE_DIR}/fs_fat_unwrapped.c)
 
@@ -1475,9 +1475,9 @@ target_include_directories(test_path_fatfs PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
 add_test(NAME path_fatfs COMMAND test_path_fatfs)
 
-# src/files/freecount.c: a free-space count feeds the watchdog at each read (the exFAT bitmap
+# src/fs/fat/freecount.c: a free-space count feeds the watchdog at each read (the exFAT bitmap
 # of a 64 GB image), and only while it counts.
-add_executable(test_freecount test_freecount.c fsck_disk.c ${SOS_ROOT}/src/files/freecount.c)
+add_executable(test_freecount test_freecount.c fsck_disk.c ${SOS_ROOT}/src/fs/fat/freecount.c)
 target_include_directories(test_freecount PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_freecount PRIVATE fatfs_host)
 add_test(NAME freecount COMMAND test_freecount)
@@ -1535,9 +1535,9 @@ target_link_libraries(test_lua_dir PRIVATE fatfs_host lua_host)
 add_test(NAME lua_dir COMMAND test_lua_dir)
 
 # A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
-# f_close() wrapped as in the firmware (src/files/fclose_wrap.c): the lock slot is released.
-add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/files/fclose_wrap.c
-    ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/path.c)
+# f_close() wrapped as in the firmware (src/fs/fat/fclose_wrap.c): the lock slot is released.
+add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/fs/fat/fclose_wrap.c
+    ${SOS_ROOT}/src/fs/fat/logreaders.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_fatfs_sync PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_fatfs_sync PRIVATE fatfs_host)
 target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
@@ -1555,7 +1555,7 @@ add_test(NAME fsops COMMAND test_fsops)
 # src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
 # exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
 add_executable(test_tar_fatfs ${SOS_ROOT}/src/core/loopwake.c test_tar_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tar.c
-    ${SOS_ROOT}/src/files/fattime.c
+    ${SOS_ROOT}/src/fs/fat/fattime.c
     ${SOS_ROOT}/src/files/tar_create.c ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c
@@ -1573,7 +1573,7 @@ target_include_directories(test_tar_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/st
 target_compile_definitions(test_tar_fatfs PRIVATE
     ARCHIVES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/archives")
 target_link_libraries(test_tar_fatfs PRIVATE fatfs_host zlib_host)
-# FatFs's get_fattime() through src/files/fattime.c, as in the firmware: a file is dated as
+# FatFs's get_fattime() through src/fs/fat/fattime.c, as in the firmware: a file is dated as
 # its .part closes (#681).
 target_link_options(test_tar_fatfs PRIVATE -Wl,--wrap=get_fattime)
 add_test(NAME tar_fatfs COMMAND test_tar_fatfs)
@@ -1742,12 +1742,12 @@ target_include_directories(test_sftp_empty_path PRIVATE ${CMAKE_CURRENT_SOURCE_D
 target_link_libraries(test_sftp_empty_path PRIVATE fatfs_host)
 add_test(NAME sftp_empty_path COMMAND test_sftp_empty_path)
 # Readers of the log files as `cat`, SFTP, a script's held file and `tail -f` take them
-# (src/files/logreaders.c), over real FatFs with its calls wrapped as in the firmware.
+# (src/fs/fat/logreaders.c), over real FatFs with its calls wrapped as in the firmware.
 add_executable(test_logreaders_cmds ${SOS_ROOT}/src/core/loopwake.c test_logreaders_cmds.c fsck_disk.c
     ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c
     ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
-    ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/fclose_wrap.c
+    ${SOS_ROOT}/src/fs/fat/logreaders.c ${SOS_ROOT}/src/fs/fat/fclose_wrap.c
     ${SOS_ROOT}/src/lua/lua_held.c ${SOS_ROOT}/src/files/tail.c
     ${FS_FAT_SRC})
 target_include_directories(test_logreaders_cmds BEFORE PRIVATE ${FATFS_DIR} ${SDCARD_DIR}/include)
@@ -1891,11 +1891,11 @@ add_test(NAME samepath_fatfs COMMAND test_samepath_fatfs)
 # entry held and a full card pause the log files, and they resume by themselves; the 1 MB
 # cap (#493).
 # With FatFs's open, close, unlink, rename and truncate wrapped as in the firmware: readers of
-# the log files hold no lock slot (src/files/logreaders.c). The writer goes through the file
+# the log files hold no lock slot (src/fs/fat/logreaders.c). The writer goes through the file
 # layer's FatFs backend (FS_FAT_SRC, logreaders.c with it), as on the board.
 add_executable(test_logfile_fat test_logfile_fat.c fsck_disk.c ${SOS_ROOT}/src/core/logfile.c
     ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/logger.c
-    ${SOS_ROOT}/src/files/fclose_wrap.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/fs/fat/fclose_wrap.c ${SOS_ROOT}/src/files/path.c
     ${FS_FAT_SRC})
 target_include_directories(test_logfile_fat PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_logfile_fat PRIVATE fatfs_host)
@@ -1978,7 +1978,7 @@ add_test(NAME tar_write COMMAND test_tar_write)
 # compared ignoring case), with the real tar_parse.c, tar_write.c, gz.c, gzw.c, files.c and
 # bigjob.c; archives it makes are also listed and extracted by GNU tar and bsdtar.
 add_executable(test_tar ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
-    ${SOS_ROOT}/src/files/fattime.c
+    ${SOS_ROOT}/src/fs/fat/fattime.c
     ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
@@ -1992,7 +1992,7 @@ target_link_libraries(test_tar PRIVATE zlib_host)
 add_test(NAME tar COMMAND test_tar)
 # tar x at other `mem limit tar` counts (test builds only, #1111 phase 1c).
 add_executable(test_tar_limits ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
-    ${SOS_ROOT}/src/files/fattime.c
+    ${SOS_ROOT}/src/fs/fat/fattime.c
     ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
@@ -2375,8 +2375,8 @@ add_test(NAME fs_layer_own_lock COMMAND test_fs_layer_own_lock)
 set(FS_FAT_TEST_SOURCES fsck_disk.c ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_fat.c
     ${SOS_ROOT}/src/fs/fs_fat_fold.c
     ${SOS_ROOT}/src/fs/fs_gets.c ${SOS_ROOT}/src/fs/fs_table.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/fclose_wrap.c
-    ${SOS_ROOT}/src/files/fattime.c ${SOS_ROOT}/src/files/freecount.c
+    ${SOS_ROOT}/src/fs/fat/logreaders.c ${SOS_ROOT}/src/fs/fat/fclose_wrap.c
+    ${SOS_ROOT}/src/fs/fat/fattime.c ${SOS_ROOT}/src/fs/fat/freecount.c
     sdcard_long_call_stub.c ${SOS_ROOT}/src/time/timeconv.c)
 foreach(t test_fs_layer_fatfs test_fs_fat)
     if (t STREQUAL test_fs_layer_fatfs)
