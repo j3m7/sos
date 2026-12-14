@@ -295,7 +295,7 @@ static void write_text(shell_t *sh, install_job_t *j, const uint8_t *s, size_t n
     fs_err_t err = fs_write(&j->st.f, s, n, &wrote);
     if (err != FS_OK) {                     // FS_NOSPC: a short write, as FatFs's was
         shell_eprintf(sh, "man install: writing %s: %s\n", j->topic,
-                     err != FS_NOSPC ? files_error(fs_to_fresult(err)) : "card full");
+                     err != FS_NOSPC ? fs_strerror(err) : "card full");
         shell_job_failed(sh);
         drop_page(j);
         j->skipped++;
@@ -333,7 +333,7 @@ static bool keep_write(shell_t *sh, install_job_t *j, const void *s, size_t n) {
     if (err == FS_OK && wrote == n)
         return true;
     shell_eprintf(sh, "man install: writing " MAN_KEPT ": %s%s\n",
-                  err != FS_OK && err != FS_NOSPC ? files_error(fs_to_fresult(err)) : "card full",
+                  err != FS_OK && err != FS_NOSPC ? fs_strerror(err) : "card full",
                   j->copying ? " (the archive won't be kept)" : "");
     stage_abort(&j->kept);
     j->kept_open = false;
@@ -431,7 +431,7 @@ static bool clean_step(shell_t *sh, void *arg, bool cancel) {
         bool end;
         fs_err_t err = next_entry(&c->dir, topic, name, &end);
         if (err != FS_OK) {
-            shell_eprintf(sh, "man install: %s: %s\n", MAN_DIR, files_error(fs_to_fresult(err)));
+            shell_eprintf(sh, "man install: %s: %s\n", MAN_DIR, fs_strerror(err));
             return clean_end(sh, c, "reading the pages failed");
         }
         if (end)
@@ -444,7 +444,7 @@ static bool clean_step(shell_t *sh, void *arg, bool cancel) {
         err = fs_remove(files_cred(sh), path);
         if (err != FS_OK) {
             shell_eprintf(sh, "man install: %s: old page not removed: %s\n", path,
-                          files_error(fs_name_to_fresult(err)));
+                          fs_strerror(err));
             shell_job_failed(sh);
             continue;
         }
@@ -488,7 +488,7 @@ static void on_clean_answer(shell_t *sh, char *answer, void *arg) {
     fs_err_t err = fs_opendir(&c->dir, files_cred(sh), MAN_DIR);
     if (err != FS_OK) {
         shell_eprintf(sh, "man install --clean: %s: %s: nothing removed\n", MAN_DIR,
-                      files_error(fs_to_fresult(err)));
+                      fs_strerror(err));
         shell_job_failed(sh);
         heap_release(HEAP_FILES, c);
         return;
@@ -556,7 +556,7 @@ static bool scan_step(shell_t *sh, install_job_t *j, bool cancel) {
         if (err != FS_OK) {
             fs_closedir(&j->dir);
             shell_eprintf(sh, "man install: %s: %s (old pages not looked for)\n", MAN_DIR,
-                          files_error(fs_to_fresult(err)));
+                          fs_strerror(err));
             shell_job_failed(sh);
             return job_free(j);
         }
@@ -583,7 +583,7 @@ static bool scan_start(shell_t *sh, install_job_t *j) {
     fs_err_t err = fs_opendir(&j->dir, &FS_SYSTEM, MAN_DIR);   // the install's own (start_page())
     if (err != FS_OK) {
         shell_eprintf(sh, "man install: %s: %s (old pages not looked for)\n", MAN_DIR,
-                      files_error(fs_to_fresult(err)));
+                      fs_strerror(err));
         shell_job_failed(sh);
         return false;
     }
@@ -770,7 +770,7 @@ static int refill(shell_t *sh, install_job_t *j) {
     fs_err_t err = man_src_read(&j->src, j->buf, sizeof(j->buf), &br);
     if (err != FS_OK) {
         shell_eprintf(sh, "man install: %s: %s\n", archive_name(j),
-                      files_error(fs_to_fresult(err)));
+                      fs_strerror(err));
         shell_job_failed(sh);
         install_end(sh, j, false);
         return -1;
@@ -818,7 +818,7 @@ static bool pass_end(shell_t *sh, install_job_t *j) {
     fs_err_t err = fs_seek(&j->src, 0);
     if (err != FS_OK) {
         shell_eprintf(sh, "man install: %s: %s\n", archive_name(j),
-                      files_error(fs_to_fresult(err)));
+                      fs_strerror(err));
         shell_job_failed(sh);
         return install_end(sh, j, false);
     }
@@ -951,7 +951,7 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     fs_err_t err = fs_open(&j->src, files_cred(sh), j->src_path, FS_O_READ);
     if (err != FS_OK) {
         shell_eprintf(sh, "man install: %s: %s\n", j->src_path,
-                      files_error(fs_to_fresult(err)));
+                      fs_strerror(err));
         shell_job_failed(sh);
         job_free(j);
         return;
@@ -1017,7 +1017,7 @@ static bool download_done(shell_t *sh, install_job_t *j) {
     fs_err_t err = fs_open(&j->src, &FS_SYSTEM, j->src_path, FS_O_READ);
     if (err != FS_OK) {
         shell_eprintf(sh, "man install: %s: %s\n", j->src_path,
-                      files_error(fs_to_fresult(err)));
+                      fs_strerror(err));
         shell_job_failed(sh);
         return install_end(sh, j, false);
     }
@@ -1241,7 +1241,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
             bool end;
             fs_err_t err = next_entry(&j->dir, topic, name, &end);
             if (err != FS_OK) {
-                shell_eprintf(sh, "man: %s\n", files_error(fs_to_fresult(err)));
+                shell_eprintf(sh, "man: %s\n", fs_strerror(err));
                 shell_job_failed(sh);
                 return list_done(sh, j);
             }
@@ -1318,7 +1318,7 @@ static void list_pages(shell_t *sh) {
     const char *first = installed ? MAN_DIR : MAN_USER_DIR;
     fs_err_t err = fs_opendir(&j->dir, files_cred(sh), first);
     if (err != FS_OK) {
-        shell_eprintf(sh, "man: %s: %s\n", first, files_error(fs_to_fresult(err)));
+        shell_eprintf(sh, "man: %s: %s\n", first, fs_strerror(err));
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         return;
@@ -1370,7 +1370,7 @@ static void show_page(shell_t *sh, const char *topic) {
         return;
     }
     if (err != FS_OK) {
-        shell_eprintf(sh, "man: %s: %s\n", path, files_error(fs_to_fresult(err)));
+        shell_eprintf(sh, "man: %s: %s\n", path, fs_strerror(err));
         shell_job_failed(sh);
         return;
     }

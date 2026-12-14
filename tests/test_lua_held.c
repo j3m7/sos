@@ -18,6 +18,7 @@
 #include "fsck_disk.h"
 #include "fs/fs.h"
 #include "fs/fs_fat.h"
+#include "fs/fs_fat_int.h"
 #include "lua/lua_held.h"
 #include "test.h"
 
@@ -45,13 +46,13 @@ static DIR raw_dir(const char *path) {
 }
 
 // sos.read's loop (lua_core1.c read_file): chunks from 0 until one comes back empty.
-static size_t read_all(const char *path, uint32_t card, uint8_t *out, size_t cap, FRESULT *fr) {
+static size_t read_all(const char *path, uint32_t card, uint8_t *out, size_t cap, int *fr) {
     size_t total = 0;
     uint8_t buf[CHUNK];
     for (;;) {
-        UINT got = 0;
+        size_t got = 0;
         *fr = lua_held_read(&h, path, total, card, 0, buf, CHUNK, &got);
-        if (*fr != FR_OK || got == 0)
+        if (*fr != FS_OK || got == 0)
             return total;
         CHECK(total + got <= cap);
         memcpy(out + total, buf, got);
@@ -65,9 +66,9 @@ TEST(a_file_is_opened_once_and_read_whole) {
     CHECK(fsck_disk_put_file("/big.bin", 100000, 7));   // 25 chunks
     memset(&h, 0, sizeof(h));
     static uint8_t out[100000];
-    FRESULT fr;
+    int fr;
     CHECK_EQ(read_all("/big.bin", 1, out, sizeof(out), &fr), (size_t)100000);
-    CHECK_EQ(fr, FR_OK);
+    CHECK_EQ(fr, FS_OK);
     CHECK_EQ(h.opens, 1u);
     for (uint32_t i = 0; i < 100000; i += 997)
         CHECK_EQ(out[i], fsck_disk_pattern("/big.bin", 7, i));
@@ -76,11 +77,11 @@ TEST(a_file_is_opened_once_and_read_whole) {
     CHECK_EQ(read_all("/big.bin", 1, out, sizeof(out), &fr), (size_t)100000);
     CHECK_EQ(h.opens, 2u);
     // An offset that jumps: a seek, not a reopen.
-    UINT got;
+    size_t got;
     uint8_t buf[CHUNK];
-    CHECK_EQ(lua_held_read(&h, "/big.bin", 0, 1, 0, buf, CHUNK, &got), FR_OK);
-    CHECK_EQ(lua_held_read(&h, "/big.bin", 50000, 1, 0, buf, CHUNK, &got), FR_OK);
-    CHECK_EQ(got, (UINT)CHUNK);
+    CHECK_EQ(lua_held_read(&h, "/big.bin", 0, 1, 0, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(lua_held_read(&h, "/big.bin", 50000, 1, 0, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(got, (size_t)CHUNK);
     CHECK_EQ(buf[0], fsck_disk_pattern("/big.bin", 7, 50000));
     CHECK_EQ(h.opens, 3u);
     lua_held_release(&h);
@@ -94,9 +95,9 @@ TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
     CHECK(disk && mount(disk));
     CHECK(fsck_disk_put_file("/m.lua", 20000, 3));
     memset(&h, 0, sizeof(h));
-    UINT got;
+    size_t got;
     uint8_t buf[CHUNK];
-    CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 5, 0, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 5, 0, buf, CHUNK, &got), FS_OK);
     CHECK(h.open);
     // Another shell's rm or a download's replace, mid-read: refused, not spliced.
     CHECK_EQ(f_unlink("/m.lua"), FR_LOCKED);
@@ -106,7 +107,7 @@ TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
     CHECK(h.kind == LUA_HELD_NONE && !h.open);
     CHECK_EQ(f_unlink("/m.lua"), FR_OK);                // released: the lock is gone
     // A missing file: its error, nothing held.
-    CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 6, 0, buf, CHUNK, &got), FR_NO_FILE);
+    CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 6, 0, buf, CHUNK, &got), FS_NOENT);
     CHECK(h.kind == LUA_HELD_NONE && !h.open);
     fsck_disk_unmount();
     fsck_disk_free(disk);
@@ -131,7 +132,7 @@ TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
     for (;;) {
         uint32_t used;
         int64_t count;
-        CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, 0, buf, CHUNK, &used, &count), FR_OK);
+        CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, 0, buf, CHUNK, &used, &count), FS_OK);
         if (!count)
             break;
         pages++;
@@ -152,13 +153,13 @@ TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
     // A page asked from another place opens the directory again.
     uint32_t used, early = 10 * 32, no_id = 0;
     int64_t count;
-    CHECK_EQ(lua_held_list(&h, "/d", &early, &no_id, 1, 0, buf, CHUNK, &used, &count), FR_OK);
+    CHECK_EQ(lua_held_list(&h, "/d", &early, &no_id, 1, 0, buf, CHUNK, &used, &count), FS_OK);
     CHECK(count > 0);
     CHECK_EQ(h.opens, 2u);
     // Another request (a read) lets go of the directory.
-    UINT got;
+    size_t got;
     CHECK(fsck_disk_put_file("/f", 10, 1));
-    CHECK_EQ(lua_held_read(&h, "/f", 0, 1, 0, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(lua_held_read(&h, "/f", 0, 1, 0, buf, CHUNK, &got), FS_OK);
     CHECK(h.kind == LUA_HELD_FILE);
     lua_held_release(&h);
     fsck_disk_unmount();
@@ -173,10 +174,10 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
     CHECK(disk && mount(disk));
     CHECK(fsck_disk_put_file("/w.bin", 20000, 9));
     memset(&h, 0, sizeof(h));
-    UINT got;
+    size_t got;
     uint8_t buf[CHUNK];
     uint64_t t = 1000000;
-    CHECK_EQ(lua_held_read(&h, "/w.bin", 0, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(lua_held_read(&h, "/w.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
     lua_held_idle(&h, t + LUA_HELD_IDLE_US - 1);
     CHECK(h.open);                                      // not yet
     CHECK_EQ(f_rename("/w.bin", "/x.bin"), FR_LOCKED);
@@ -185,15 +186,15 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
     CHECK_EQ(f_rename("/w.bin", "/x.bin"), FR_OK);     // no longer locked
     CHECK_EQ(f_rename("/x.bin", "/w.bin"), FR_OK);
     t += 5000000;
-    CHECK_EQ(lua_held_read(&h, "/w.bin", CHUNK, 1, t, buf, CHUNK, &got), FR_OK);
-    CHECK_EQ(got, (UINT)CHUNK);                         // not taken for the end
+    CHECK_EQ(lua_held_read(&h, "/w.bin", CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(got, (size_t)CHUNK);                         // not taken for the end
     CHECK_EQ(buf[0], fsck_disk_pattern("/w.bin", 9, CHUNK));
     CHECK_EQ(h.opens, 2u);
     // Idle again, and the file removed meanwhile: the next chunk says so.
     lua_held_idle(&h, t + LUA_HELD_IDLE_US);
     CHECK_EQ(f_unlink("/w.bin"), FR_OK);
     CHECK_EQ(lua_held_read(&h, "/w.bin", 2 * CHUNK, 1, t + 3000000, buf, CHUNK, &got),
-             FR_NO_FILE);
+             FS_NOENT);
     CHECK(h.kind == LUA_HELD_NONE);
     // A directory listed in pages, idle between them: every entry still comes once.
     CHECK_EQ(f_mkdir("/e"), FR_OK);
@@ -210,7 +211,7 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
         uint32_t used;
         int64_t count;
         t += 3000000;
-        CHECK_EQ(lua_held_list(&h, "/e", &resume, &id, 1, t, buf, CHUNK, &used, &count), FR_OK);
+        CHECK_EQ(lua_held_list(&h, "/e", &resume, &id, 1, t, buf, CHUNK, &used, &count), FS_OK);
         lua_held_idle(&h, t + LUA_HELD_IDLE_US);        // closed between every two pages
         if (!count)
             break;
@@ -239,15 +240,15 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     CHECK(fsck_disk_put_file("/l.txt", 20000, 3));
     CHECK(fsck_disk_put_file("/other", 20000, 4));
     memset(&h, 0, sizeof(h));
-    UINT got;
+    size_t got;
     uint32_t id, id2;
     uint8_t buf[CHUNK];
     uint64_t t = 1000000;
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, 0, buf, CHUNK, &got, &id), FR_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, 0, buf, CHUNK, &got, &id), FS_OK);
     CHECK(id >= 2);
     // Another request between chunks (a read of another file), then the same file: read on.
-    CHECK_EQ(lua_held_read(&h, "/other", 0, 1, t, buf, CHUNK, &got), FR_OK);
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", CHUNK, 1, t, id, buf, CHUNK, &got, &id2), FR_OK);
+    CHECK_EQ(lua_held_read(&h, "/other", 0, 1, t, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", CHUNK, 1, t, id, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(id2, id);
     CHECK_EQ(buf[0], fsck_disk_pattern("/l.txt", 3, CHUNK));
     // Appended to while closed: read on, the new bytes included.
@@ -257,7 +258,7 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     UINT bw;
     CHECK_EQ(f_write(&f, "tail", 4, &bw), FR_OK);
     CHECK_EQ(f_close(&f), FR_OK);
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 20000, 1, t, id, buf, CHUNK, &got, &id2), FR_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 20000, 1, t, id, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(got, 4u);
     CHECK(!memcmp(buf, "tail", 4));
     // Replaced (another file renamed over it) while closed: refused, nothing read.
@@ -270,7 +271,7 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     CHECK_EQ(got, 0u);
     CHECK(h.kind == LUA_HELD_NONE);                    // nothing held after
     // Cut below the place reached: refused; at the place exactly: the end.
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, 0, buf, CHUNK, &got, &id), FR_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, 0, buf, CHUNK, &got, &id), FS_OK);
     lua_held_release(&h);
     CHECK_EQ(f_open(&f, "/l.txt", FA_WRITE), FR_OK);
     CHECK_EQ(f_lseek(&f, 5000), FR_OK);
@@ -278,10 +279,10 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     CHECK_EQ(f_close(&f), FR_OK);
     CHECK_EQ(lua_held_read_id(&h, "/l.txt", 2 * CHUNK, 1, t, id, buf, CHUNK, &got, &id2),
              LUA_HELD_FILE_CHANGED);
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 5000, 1, t, id, buf, CHUNK, &got, &id2), FR_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 5000, 1, t, id, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(got, 0u);
     // Without an identity to check (sos.read, require), as before: no refusal.
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, 0, buf, CHUNK, &got, &id2), FR_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, 0, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(id2, id);
     lua_held_release(&h);
     fsck_disk_unmount();
@@ -305,36 +306,36 @@ TEST(an_open_handle_holds_the_files) {
     }
     memset(&h, 0, sizeof(h));
     uint8_t buf[CHUNK];
-    UINT got;
+    size_t got;
     uint64_t t = 1000000;
-    CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(stub_holders, 1);              // open between requests
-    CHECK_EQ(lua_held_read(&h, "/a.bin", CHUNK, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(lua_held_read(&h, "/a.bin", CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(stub_holders, 1);              // the same handle, one hold
     lua_held_idle(&h, t + LUA_HELD_IDLE_US);
     CHECK_EQ(stub_holders, 0);              // idle: closed
-    CHECK_EQ(lua_held_read(&h, "/a.bin", 2 * CHUNK, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(lua_held_read(&h, "/a.bin", 2 * CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(stub_holders, 1);              // opened again at its place
-    CHECK_EQ(lua_held_read(&h, "/a.bin", 3 * CHUNK, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(lua_held_read(&h, "/a.bin", 3 * CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK(got < CHUNK);
     CHECK_EQ(stub_holders, 0);              // the end: closed
-    CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(stub_holders, 1);
-    CHECK_EQ(lua_held_read(&h, "/b.bin", 0, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(lua_held_read(&h, "/b.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(stub_holders, 0);              // another file: the first closed, b read to its end
-    CHECK_EQ(lua_held_read(&h, "/none", 0, 1, t, buf, CHUNK, &got), FR_NO_FILE);
+    CHECK_EQ(lua_held_read(&h, "/none", 0, 1, t, buf, CHUNK, &got), FS_NOENT);
     CHECK_EQ(stub_holders, 0);              // not opened: nothing held
     uint32_t used, r0 = 0, id0 = 0;
     int64_t count;
-    CHECK_EQ(lua_held_list(&h, "/d", &r0, &id0, 1, t, buf, 256, &used, &count), FR_OK);
+    CHECK_EQ(lua_held_list(&h, "/d", &r0, &id0, 1, t, buf, 256, &used, &count), FS_OK);
     CHECK(count > 0 && count < 40);
     CHECK_EQ(stub_holders, 1);              // a directory, between pages
-    CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(stub_holders, 1);              // the directory closed, the file opened
     CHECK_EQ(lua_held_read(&h, "/a.bin", CHUNK, 2, t, buf, CHUNK, &got), LUA_HELD_CARD_CHANGED);
     CHECK_EQ(stub_holders, 0);              // another card: let go
     r0 = id0 = 0;
-    CHECK_EQ(lua_held_list(&h, "/d", &r0, &id0, 1, t, buf, 256, &used, &count), FR_OK);
+    CHECK_EQ(lua_held_list(&h, "/d", &r0, &id0, 1, t, buf, 256, &used, &count), FS_OK);
     CHECK_EQ(stub_holders, 1);
     lua_held_release(&h);
     CHECK_EQ(stub_holders, 0);              // the job's end
@@ -346,12 +347,12 @@ TEST(an_open_handle_holds_the_files) {
     fsck_disk_free(disk);
 }
 
-// A file is read through the file layer (phase 2, #1196) with FatFs's results as before: the
-// identity is the first cluster FatFs's own FIL has; a missing file and a name FatFs refuses give
-// what f_open() gives. A ':' and a control character are where the layer differs (the user's
+// A file is read through the file layer (phase 2, #1196) with FatFs's results as the backend maps
+// them: the identity is the first cluster FatFs's own FIL has; a missing file and a name FatFs
+// refuses give what f_open() gives (fs_fat_map()). A ':' and a control character are where the layer differs (the user's
 // decision, 2026-12-12, with decision 16's messages): FatFs read a ':' as a drive name
 // (FR_INVALID_DRIVE) and ended the path at a control character, opening what came before it;
-// the layer refuses both paths (FR_INVALID_NAME, "invalid name").
+// the layer refuses both paths (FS_INVAL, "invalid name").
 TEST(a_file_read_through_the_layer_answers_as_fatfs) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && mount(disk));
@@ -359,9 +360,9 @@ TEST(a_file_read_through_the_layer_answers_as_fatfs) {
     CHECK_EQ(f_mkdir("/d"), FR_OK);
     memset(&h, 0, sizeof(h));
     uint8_t buf[CHUNK];
-    UINT got;
+    size_t got;
     uint32_t id;
-    CHECK_EQ(lua_held_read_id(&h, "/f.bin", 0, 1, 0, 0, buf, CHUNK, &got, &id), FR_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/f.bin", 0, 1, 0, 0, buf, CHUNK, &got, &id), FS_OK);
     FIL f;
     CHECK_EQ(f_open(&f, "/f.bin", FA_READ), FR_OK);
     CHECK_EQ(id, (uint32_t)f.obj.sclust);
@@ -372,15 +373,15 @@ TEST(a_file_read_through_the_layer_answers_as_fatfs) {
     for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
         FRESULT want = f_open(&f, paths[i], FA_READ);
         CHECK(want != FR_OK);
-        CHECK_EQ(lua_held_read(&h, paths[i], 0, 1, 0, buf, CHUNK, &got), want);
+        CHECK_EQ(lua_held_read(&h, paths[i], 0, 1, 0, buf, CHUNK, &got), fs_fat_map(want));
         CHECK(h.kind == LUA_HELD_NONE && !h.open);
     }
     CHECK_EQ(f_open(&f, "/a:b", FA_READ), FR_INVALID_DRIVE);
-    CHECK_EQ(lua_held_read(&h, "/a:b", 0, 1, 0, buf, CHUNK, &got), FR_INVALID_NAME);
-    CHECK_EQ(lua_held_read(&h, "/f.bin:x", 0, 1, 0, buf, CHUNK, &got), FR_INVALID_NAME);
+    CHECK_EQ(lua_held_read(&h, "/a:b", 0, 1, 0, buf, CHUNK, &got), FS_INVAL);
+    CHECK_EQ(lua_held_read(&h, "/f.bin:x", 0, 1, 0, buf, CHUNK, &got), FS_INVAL);
     CHECK_EQ(f_open(&f, "/f.bin\x01:x", FA_READ), FR_OK);          // FatFs: "/f.bin"
     f_close(&f);
-    CHECK_EQ(lua_held_read(&h, "/f.bin\x01:x", 0, 1, 0, buf, CHUNK, &got), FR_INVALID_NAME);
+    CHECK_EQ(lua_held_read(&h, "/f.bin\x01:x", 0, 1, 0, buf, CHUNK, &got), FS_INVAL);
     CHECK(h.kind == LUA_HELD_NONE && !h.open);
     fsck_disk_unmount();
     fsck_disk_free(disk);
@@ -405,19 +406,19 @@ static void between(between_t how) {
 
 // One page of `dir`: the names, up to `max`; the count.
 static int page_names(const char *dir, uint32_t *resume, uint32_t *id, char (*names)[80],
-                      int max, FRESULT *fr) {
+                      int max, int *fr) {
     static uint8_t buf[CHUNK];
     uint32_t used;
     int64_t count;
     *fr = lua_held_list(&h, dir, resume, id, 1, now_t, buf, CHUNK, &used, &count);
     const uint8_t *p = buf;
     int n = 0;
-    for (int64_t i = 0; *fr == FR_OK && i < count; i++) {
+    for (int64_t i = 0; *fr == FS_OK && i < count; i++) {
         if (n < max)
             snprintf(names[n++], 80, "%s", (const char *)p + 5);
         p += 5 + strlen((const char *)p + 5) + 1;
     }
-    return *fr == FR_OK ? (int)count : -1;
+    return *fr == FS_OK ? (int)count : -1;
 }
 
 static int index_of(const char *name) {
@@ -458,7 +459,7 @@ TEST(deleting_each_entry_given_skips_none) {
         static char names[300][80];
         uint32_t resume = 0, id = 0;
         int total = 0, pages = 0;
-        FRESULT fr;
+        int fr;
         int n;
         while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
             pages++;
@@ -475,7 +476,7 @@ TEST(deleting_each_entry_given_skips_none) {
             }
             between(hows[w]);
         }
-        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(fr, FS_OK);
         CHECK_EQ(total, DN);
         CHECK(pages > 3);
         if (hows[w] == KEEP)
@@ -506,7 +507,7 @@ TEST(deleting_entries_not_given_yet_skips_no_other) {
         memset(gone, 0, sizeof(gone));
         static char names[300][80];
         uint32_t resume = 0, id = 0;
-        FRESULT fr;
+        int fr;
         int n;
         while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
             for (int i = 0; i < n; i++) {
@@ -525,7 +526,7 @@ TEST(deleting_entries_not_given_yet_skips_no_other) {
                 }
             between(hows[w]);
         }
-        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(fr, FS_OK);
         for (int k = 0; k < DN; k++)
             CHECK(seen[k] != gone[k]);                  // each entry either came or went
         lua_held_release(&h);
@@ -547,7 +548,7 @@ TEST(entries_made_between_pages) {
         memset(&h, 0, sizeof(h));
         static char names[300][80];
         uint32_t resume = 0, id = 0;
-        FRESULT fr;
+        int fr;
         int n = page_names("/d", &resume, &id, names, 300, &fr);
         CHECK(n > 10 && n < DN);
         char p[96];
@@ -563,7 +564,7 @@ TEST(entries_made_between_pages) {
                 short_seen |= !strcmp(names[i], "short");
                 long_seen |= !strncmp(names[i], "a-new-entry", 11);
             }
-        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(fr, FS_OK);
         CHECK(!short_seen);
         CHECK(long_seen);
         lua_held_release(&h);
@@ -596,7 +597,7 @@ TEST(a_directory_that_grows_between_pages_goes_on) {
         uint32_t resume = 0, id = 0, used;
         int64_t count;
         CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
-                               &count), FR_OK);
+                               &count), FS_OK);
         CHECK(count > 0 && count < first);
         CHECK(h.open);
         DIR held_dir = raw_dir("/d");
@@ -620,7 +621,7 @@ TEST(a_directory_that_grows_between_pages_goes_on) {
         static bool seen[1550];
         memset(seen, 0, sizeof(seen));
         int got = (int)count, n;
-        FRESULT fr;
+        int fr;
         while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
             for (int i = 0; i < n; i++) {
                 int k = index_of(names[i]);
@@ -630,7 +631,7 @@ TEST(a_directory_that_grows_between_pages_goes_on) {
             }
             got += n;
         }
-        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(fr, FS_OK);
         CHECK_EQ(id, first_id);
         CHECK_EQ(got, total);
         for (int k = first; k < total; k++)
@@ -658,7 +659,7 @@ TEST(a_directory_grown_by_another_writer_reads_on) {
     uint32_t resume = 0, id = 0, used;
     int64_t count;
     CHECK_EQ(lua_held_list(&h, "/c", &resume, &id, 1, now_t, small, sizeof(small), &used,
-                           &count), FR_OK);
+                           &count), FS_OK);
     CHECK(h.open && raw_dir("/c").obj.stat == 2);
     CHECK(count > 0 && count < 10);
     static bool seen[300];
@@ -680,7 +681,7 @@ TEST(a_directory_grown_by_another_writer_reads_on) {
     uint32_t opens = h.opens;
     static char names[300][80];
     int n;
-    FRESULT fr;
+    int fr;
     while ((n = page_names("/c", &resume, &id, names, 300, &fr)) > 0)
         for (int i = 0; i < n; i++) {
             int k = index_of(names[i]);
@@ -688,7 +689,7 @@ TEST(a_directory_grown_by_another_writer_reads_on) {
             if (k >= 0 && k < 300)
                 seen[k] = true;
         }
-    CHECK_EQ(fr, FR_OK);
+    CHECK_EQ(fr, FS_OK);
     for (int k = 0; k < 10; k++)
         CHECK(seen[k]);
     CHECK(h.opens > opens);                             // it did open again
@@ -734,7 +735,7 @@ TEST(a_damaged_directory_is_raised_after_at_most_one_reopen) {
         memset(&h, 0, sizeof(h));
         static char names[300][80];
         uint32_t resume = 0, id = 0;
-        FRESULT fr;
+        int fr;
         CHECK(page_names("/d", &resume, &id, names, 300, &fr) > 0);
         CHECK(h.open && h.has_carry);
         damage_sector_after(&h, disk, 8);               // within the next page
@@ -745,7 +746,7 @@ TEST(a_damaged_directory_is_raised_after_at_most_one_reopen) {
         while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0)
             pages++;                                    // kept: what came before the damage
         CHECK_EQ(n, -1);
-        CHECK_EQ(fr, FR_INT_ERR);
+        CHECK_EQ(fr, FS_CORRUPT);
         CHECK_EQ(pages, idle ? 0 : 1);
         CHECK_EQ(h.opens, opens + 1);                   // idle: the page's open; kept: by place
         CHECK(h.kind == LUA_HELD_NONE && !h.open);
@@ -775,7 +776,7 @@ TEST(a_removed_carry_doesnt_come) {
         uint32_t resume = 0, id = 0, used;
         int64_t count;
         CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
-                               &count), FR_OK);
+                               &count), FS_OK);
         CHECK(h.has_carry);
         char carry[300], gone[300], p[320];
         snprintf(carry, sizeof(carry), "%s", h.carry.name);
@@ -798,13 +799,13 @@ TEST(a_removed_carry_doesnt_come) {
         static char names[300][80];
         int got = (int)count, n;
         bool came = false;
-        FRESULT fr;
+        int fr;
         while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
             for (int i = 0; i < n; i++)
                 came |= !strcmp(names[i], gone);
             got += n;
         }
-        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(fr, FS_OK);
         CHECK_EQ(got, w == 2 ? 40 : 39);                // every other entry, once
         CHECK(!came);
         lua_held_release(&h);
@@ -822,7 +823,7 @@ TEST(a_replaced_directory_is_refused) {
     memset(&h, 0, sizeof(h));
     static char names[300][80];
     uint32_t resume = 0, id = 0;
-    FRESULT fr;
+    int fr;
     CHECK(page_names("/d", &resume, &id, names, 300, &fr) > 0);
     lua_held_release(&h);                               // another request
     for (int i = 0; i < 200; i++) {
@@ -855,7 +856,7 @@ TEST(two_listings_in_turn_keep_their_places) {
     static char names[300][80];
     static bool seen_a[300], seen_b[300];
     uint32_t ra = 0, ia = 0, rb = 0, ib = 0;
-    FRESULT fr;
+    int fr;
     int na = 1, nb = 1, ta = 0, tb = 0;
     while (na > 0 || nb > 0) {
         if (na > 0 && (na = page_names("/a", &ra, &ia, names, 300, &fr)) > 0)
@@ -939,7 +940,7 @@ TEST(a_reopen_reads_from_the_place_not_the_start) {
         int total = 0, pages = 0;
         uint64_t worst_over = 0, last_reads = 0;
         uint32_t seeks0 = dirtable_ff_stats().seeks;
-        FRESULT fr;
+        int fr;
         int n;
         for (;;) {
             uint64_t before = fsck_disk_sectors_read[0];
@@ -960,7 +961,7 @@ TEST(a_reopen_reads_from_the_place_not_the_start) {
             }
             between(RELEASE);
         }
-        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(fr, FS_OK);
         CHECK_EQ(total, N);
         CHECK(pages > 20);
         // Without a table, the walk reads the chain's FAT sectors: one per 128 clusters passed.
@@ -1027,7 +1028,7 @@ TEST(a_place_at_or_past_the_end) {
     memset(&h, 0, sizeof(h));
     static char names[300][80];
     uint32_t resume = 0, id = 0;
-    FRESULT fr;
+    int fr;
     int total = 0, n;
     while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
         total += n;
@@ -1036,13 +1037,13 @@ TEST(a_place_at_or_past_the_end) {
     CHECK_EQ(total, 400);
     lua_held_release(&h);
     CHECK_EQ(page_names("/d", &resume, &id, names, 300, &fr), 0);   // at the end, reopened
-    CHECK_EQ(fr, FR_OK);
+    CHECK_EQ(fr, FS_OK);
     CHECK(resume < raw_dir("/d").obj.objsize);          // inside the directory's space
     uint32_t past = (uint32_t)raw_dir("/d").obj.objsize;      // the first place past it
     lua_held_release(&h);
     uint32_t r = past, i2 = id;
     CHECK_EQ(page_names("/d", &r, &i2, names, 300, &fr), 0);
-    CHECK_EQ(fr, FR_OK);
+    CHECK_EQ(fr, FS_OK);
     CHECK(h.kind == LUA_HELD_DIR && h.ended && !h.open);   // the end, by the seek
     lua_held_release(&h);
     fsck_disk_unmount();
@@ -1060,7 +1061,7 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
     memset(&h, 0, sizeof(h));
     static char names[300][80];
     uint32_t resume = 0, id = 0;
-    FRESULT fr;
+    int fr;
     int n = page_names("/d", &resume, &id, names, 300, &fr);
     CHECK(n > 0 && n < 400);
     CHECK_EQ(resume % 32, 0u);
@@ -1071,7 +1072,7 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         uint32_t r = bad[i], i2 = id;
         CHECK_EQ(page_names("/d", &r, &i2, names, 300, &fr), 0);
-        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(fr, FS_OK);
         CHECK_EQ(r, bad[i]);                            // the place stays as it was
         CHECK_EQ(i2, id);
         CHECK(h.kind == LUA_HELD_DIR && h.ended && !h.open);
@@ -1080,7 +1081,7 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
     }
     uint32_t r = resume, i2 = id;
     CHECK(page_names("/d", &r, &i2, names, 300, &fr) > 0);
-    CHECK_EQ(fr, FR_OK);
+    CHECK_EQ(fr, FS_OK);
     CHECK(!strcmp(names[0], want));
     lua_held_release(&h);
     fsck_disk_unmount();
@@ -1098,7 +1099,7 @@ TEST(a_remade_directory_with_the_same_first_cluster) {
         memset(&h, 0, sizeof(h));
         static char names[300][80];
         uint32_t resume = 0, id = 0;
-        FRESULT fr;
+        int fr;
         CHECK(page_names("/d", &resume, &id, names, 300, &fr) > 0);
         lua_held_release(&h);
         for (int i = 0; i < 200; i++) {
@@ -1125,7 +1126,7 @@ TEST(a_remade_directory_with_the_same_first_cluster) {
         uint32_t r = resume, i2 = id;
         {
             int n = page_names("/d", &r, &i2, names, 300, &fr);
-            CHECK_EQ(fr, FR_OK);
+            CHECK_EQ(fr, FS_OK);
             CHECK(longer ? n > 0 && !strcmp(names[0], want) : n == 0 && !want[0]);
         }
         CHECK_EQ(longer, raw_dir("/d").obj.objsize > resume);  // the place inside it, or past
@@ -1155,7 +1156,7 @@ TEST(a_place_inside_a_newer_longer_set) {
         memset(&h, 0, sizeof(h));
         static char names[600][80];
         uint32_t resume = 0, id = 0;
-        FRESULT fr;
+        int fr;
         int n = page_names("/d", &resume, &id, names, 600, &fr);
         CHECK(n > 10 && n < 1000);
         lua_held_release(&h);
@@ -1189,7 +1190,7 @@ TEST(a_place_inside_a_newer_longer_set) {
         CHECK(!strcmp(want, next));
         uint32_t r = resume, i2 = id;
         int m = page_names("/d", &r, &i2, names, 600, &fr);
-        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(fr, FS_OK);
         CHECK(m > 0 && !strcmp(names[0], want));
         for (int i = 0; i < m; i++)
             CHECK(strcmp(names[i], longname));

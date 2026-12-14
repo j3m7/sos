@@ -36,7 +36,6 @@
 #include "files/samepath.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #include "lua/lua_held.h"
 #endif
 #include "lua/lua_bridge.h"
@@ -154,28 +153,36 @@ static bool req_may_write(const char *path) {
 // (lua_held.h, #517); let go by any other request and by finish().
 static lua_held_t held;
 
+// A read or stat failure that means nothing is there: sos.read and sos.stat give
+// LUA_REQ_NOT_FOUND for it (a missing entry, a missing or file directory on the way, a name no
+// card can hold).
+static bool not_found(fs_err_t err) {
+    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR || err == FS_INVAL ||
+           err == FS_NAMETOOLONG;
+}
+
 static void serve_read(void) {
     char path[LUA_PATH_MAX];
-    UINT n = 0;
+    size_t n = 0;
     if (!req_path(path)) {
         lua_held_release(&held);
         return;
     }
     uint32_t id;
-    FRESULT fr = lua_held_read_id(&held, path, lua_req.offset, files_card(), time_us_64(),
-                                  lua_req.arg, lua_req.data, LUA_REQ_DATA, &n, &id);
-    if (fr == LUA_HELD_CARD_CHANGED) {
+    int r = lua_held_read_id(&held, path, lua_req.offset, files_card(), time_us_64(),
+                             lua_req.arg, lua_req.data, LUA_REQ_DATA, &n, &id);
+    if (r == LUA_HELD_CARD_CHANGED) {
         req_error(FILES_CARD_CHANGED);
         return;
     }
-    if (fr == LUA_HELD_FILE_CHANGED) {
+    if (r == LUA_HELD_FILE_CHANGED) {
         req_error("the file was replaced or cut while being read");
         return;
     }
     lua_req.arg = id;
-    if (fr != FR_OK) {
-        req_error(files_error(fr));
-        if (fr == FR_NO_FILE || fr == FR_NO_PATH || fr == FR_INVALID_NAME)
+    if (r != FS_OK) {
+        req_error(fs_strerror((fs_err_t)r));
+        if (not_found((fs_err_t)r))
             lua_req.result = LUA_REQ_NOT_FOUND;
         return;
     }
@@ -208,25 +215,24 @@ static void serve_write(void) {
     unsigned mode = FS_O_WRITE | FS_O_CREATE |
                     (lua_req.offset == LR_WRITE_FIRST ? FS_O_TRUNC
                      : lua_req.offset == LR_WRITE_NEW ? FS_O_EXCL : FS_O_APPEND);
-    // An open that creates: FS_NOSPC is FatFs's FR_DENIED, as files_error() words it.
-    FRESULT fr = fs_name_to_fresult(fs_open(&f, &FS_USER, path, mode));
-    if (fr == FR_EXIST) {
+    fs_err_t err = fs_open(&f, &FS_USER, path, mode);
+    if (err == FS_EXIST) {
         req_error("exists (move or remove it)");
         return;
     }
     size_t n = 0;
-    if (fr == FR_OK) {
+    if (err == FS_OK) {
         fs_err_t we = fs_write(&f, lua_req.data, lua_req.len, &n);
-        FRESULT cr = fs_to_fresult(fs_close(&f));
+        fs_err_t ce = fs_close(&f);
         // A short write (FS_NOSPC) is said after the close's own result, as before.
-        fr = we == FS_NOSPC ? FR_OK : fs_to_fresult(we);
-        if (fr == FR_OK)
-            fr = cr;
-        if (fr == FR_OK && n != lua_req.len)
-            fr = FILES_FULL;                    // card full
+        err = we == FS_NOSPC ? FS_OK : we;
+        if (err == FS_OK)
+            err = ce;
+        if (err == FS_OK && n != lua_req.len)
+            err = FS_NOSPC;                     // card full
     }
-    if (fr != FR_OK) {
-        req_error(files_error(fr));
+    if (err != FS_OK) {
+        req_error(fs_strerror(err));
         return;
     }
     lua_req.result = (int64_t)n;
@@ -240,18 +246,18 @@ static void serve_list(void) {
     }
     uint32_t used = 0;
     int64_t count = 0;
-    FRESULT fr = lua_held_list(&held, path, &lua_req.offset, &lua_req.arg, files_card(),
-                               time_us_64(), lua_req.data, LUA_REQ_DATA, &used, &count);
-    if (fr == LUA_HELD_CARD_CHANGED) {
+    int r = lua_held_list(&held, path, &lua_req.offset, &lua_req.arg, files_card(),
+                          time_us_64(), lua_req.data, LUA_REQ_DATA, &used, &count);
+    if (r == LUA_HELD_CARD_CHANGED) {
         req_error(FILES_CARD_CHANGED);
         return;
     }
-    if (fr == LUA_HELD_FILE_CHANGED) {
+    if (r == LUA_HELD_FILE_CHANGED) {
         req_error("the directory was replaced while being read");
         return;
     }
-    if (fr != FR_OK) {
-        req_error(files_error(fr));
+    if (r != FS_OK) {
+        req_error(fs_strerror((fs_err_t)r));
         return;
     }
     lua_req.len = used;
@@ -281,15 +287,14 @@ static void serve_dir_close(void) {
         lua_held_release(&held);
 }
 
-// sos.remove and sos.mkdir: fs_remove() or fs_mkdir(), as FS_USER. FS_NOSPC is FatFs's
-// FR_DENIED for these, as files_error() words it.
+// sos.remove and sos.mkdir: fs_remove() or fs_mkdir(), as FS_USER.
 static void serve_change(fs_err_t (*op)(const fs_cred_t *, const char *)) {
     char path[LUA_PATH_MAX];
     if (!req_path(path) || !req_may_write(path))
         return;
-    FRESULT fr = fs_name_to_fresult(op(&FS_USER, path));
-    if (fr != FR_OK)
-        req_error(files_error(fr));
+    fs_err_t err = op(&FS_USER, path);
+    if (err != FS_OK)
+        req_error(fs_strerror(err));
 }
 
 // What is at `path`: its size, time and kind in *st, or why not. Not inlined: the fs_stat_t
@@ -340,16 +345,16 @@ static void serve_rename(void) {
             req_error("a directory is in the way");
             return;
         }
-        FRESULT fr = fs_name_to_fresult(fs_remove(&FS_USER, to));
-        if (fr != FR_OK) {
-            req_error(files_error(fr));
+        fs_err_t err = fs_remove(&FS_USER, to);
+        if (err != FS_OK) {
+            req_error(fs_strerror(err));
             return;
         }
         removed = true;
     }
-    FRESULT fr = fs_name_to_fresult(fs_rename(&FS_USER, from, to, 0));
-    if (fr != FR_OK) {
-        req_error(files_error(fr));
+    fs_err_t err = fs_rename(&FS_USER, from, to, 0);
+    if (err != FS_OK) {
+        req_error(fs_strerror(err));
         if (removed)
             lua_req.result = LUA_REQ_RENAME_REMOVED;
     }
@@ -387,9 +392,8 @@ static void serve_stat(void) {
         // FatFs's FILINFO gave them.
         fs_err_t err = stat_at(path, &st);
         if (err != FS_OK) {
-            FRESULT fr = fs_to_fresult(err);
-            req_error(files_error(fr));
-            if (fr == FR_NO_FILE || fr == FR_NO_PATH || fr == FR_INVALID_NAME)
+            req_error(fs_strerror(err));
+            if (not_found(err))
                 lua_req.result = LUA_REQ_NOT_FOUND;
             return;
         }
@@ -1486,11 +1490,11 @@ static void autorun_check(void) {
     }
     autorun_done = true;
     lua_stat_t st;
-    FRESULT fr = fs_to_fresult(stat_at(AUTORUN_PATH, &st));
-    if (fr != FR_OK) {
-        if (fr != FR_NO_FILE && fr != FR_NO_PATH)   // no autorun.lua: nothing to say
+    fs_err_t err = stat_at(AUTORUN_PATH, &st);
+    if (err != FS_OK) {
+        if (err != FS_NOENT && err != FS_NOPATH && err != FS_NOTDIR)  // no autorun.lua: quiet
             log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH,
-                    files_error(fr));
+                    fs_strerror(err));
         return;
     }
     const char *why = fault_last() ? fault_last() : wdog_caused_reset() ? "watchdog timeout" : NULL;

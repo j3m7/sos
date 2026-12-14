@@ -235,18 +235,6 @@ const fs_cred_t *files_cred(const shell_t *s) {
     cred_asked_by = s;
     return cred;
 }
-const char *files_error(FRESULT fr) {
-    if (fr == FILES_FULL)
-        return "the card is full";
-    if (fr == FR_INVALID_NAME)
-        return "invalid name";
-    return fr == FR_DENIED ? "denied" : "error";
-}
-const char *files_error_at(FRESULT fr, files_op_t op, const char *path) {
-    (void)op;
-    (void)path;
-    return files_error(fr);
-}
 size_t heap_free(void) { return 512 * 1024; }
 
 // --- helpers ----------------------------------------------------------------------------------
@@ -480,7 +468,7 @@ TEST(the_card_is_reached_as_the_shells_cred) {
     CHECK(cred_asked_by == &sh);
     key('U');
     key(CTRL_S);
-    CHECK(!strcmp(message(), "not saved: denied"));
+    CHECK(!strcmp(message(), "not saved: read-only"));
     CHECK(!strcmp(text_of("/sys/x"), "old\n"));
     CHECK(find("/sys/x.~edit") < 0);
     cred = &FS_CONSOLE;
@@ -490,7 +478,7 @@ TEST(the_card_is_reached_as_the_shells_cred) {
     quit();
 }
 
-// The root is no file to edit, in f_stat()'s words (FR_INVALID_NAME), as before the layer.
+// The root is no file to edit, in FatFs's f_stat()'s words ("invalid name"), as before the layer.
 TEST(the_root_is_an_invalid_name) {
     reset();
     CHECK(!edit("/"));

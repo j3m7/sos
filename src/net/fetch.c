@@ -40,7 +40,6 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #endif
 #include "net/fetchline.h"
 #include "net/http.h"
@@ -213,19 +212,19 @@ static void put_out(shell_t *sh, fetch_job_t *j, size_t n) {
 }
 
 #if SOS_HAVE_FILES
-// Write the gathered body to the .part, hashing it. FR_OK, or why not, as files_error() words
-// it: a short write is FS_NOSPC, FILES_FULL, the card full (fs/fs_fresult.h).
-static FRESULT flush(fetch_job_t *j) {
+// Write the gathered body to the .part, hashing it. FS_OK, or why not: a short write is
+// FS_NOSPC, the card full.
+static fs_err_t flush(fetch_job_t *j) {
     if (!j->buf_len)
-        return FR_OK;
+        return FS_OK;
     size_t put;
     fs_err_t err = fs_write(&j->f, j->u.buf, j->buf_len, &put);
     if (err != FS_OK)
-        return fs_to_fresult(err);
+        return err;
     hash(j, j->u.buf, j->buf_len);
     j->written += j->buf_len;
     j->buf_len = 0;
-    return fs_to_fresult(files_sync_if_due(&j->f, &j->synced_at));
+    return files_sync_if_due(&j->f, &j->synced_at);
 }
 
 // The .part is complete and closed: put it in place of <file> (files_install_part(), which moves
@@ -286,12 +285,12 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
         print_summary(sh, j);
 #if SOS_HAVE_FILES
     } else if (how == END_DONE) {
-        FRESULT fr = flush(j);
-        FRESULT cr = fs_to_fresult(fs_close(&j->f));
+        fs_err_t err = flush(j);
+        fs_err_t cr = fs_close(&j->f);
         j->open = false;
-        if (fr == FR_OK)
-            fr = cr;
-        why = fr == FR_OK ? install(sh, j) : files_error(fr);
+        if (err == FS_OK)
+            err = cr;
+        why = err == FS_OK ? install(sh, j) : fs_strerror(err);
         if (why) {
             how = END_FAILED;
             shell_eprintf(sh, "fetch: %s: %s\n", j->path, why);
@@ -354,16 +353,13 @@ static bool headers_in(shell_t *sh, fetch_job_t *j) {
 #if SOS_HAVE_FILES
     if (!j->to_out) {
         // A new file only: a .part already there is someone's file, not ours to truncate or
-        // remove (#556). An open that creates: FS_NOSPC is FatFs's FR_DENIED, which
-        // files_error_at() looks at again for its words.
-        FRESULT fr = fs_name_to_fresult(fs_open(&j->f, j->who, j->part,
-                                                FS_O_WRITE | FS_O_CREATE | FS_O_EXCL));
-        if (fr != FR_OK) {
-            if (fr == FR_EXIST)
+        // remove (#556).
+        fs_err_t err = fs_open(&j->f, j->who, j->part, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+        if (err != FS_OK) {
+            if (err == FS_EXIST)
                 files_part_exists(sh, "fetch", j->part);
             else
-                shell_eprintf(sh, "fetch: %s: %s\n", j->part,
-                              files_error_at(fr, FILES_CREATE, j->part));
+                shell_eprintf(sh, "fetch: %s: %s\n", j->part, fs_strerror(err));
             return false;
         }
         j->open = j->created = true;
@@ -466,9 +462,9 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
 #if SOS_HAVE_FILES
         j->buf_len += (size_t)n;
         if (j->buf_len == sizeof(j->u.buf)) {
-            FRESULT fr = flush(j);
-            if (fr != FR_OK)
-                return finish(sh, j, END_FAILED, files_error(fr));
+            fs_err_t err = flush(j);
+            if (err != FS_OK)
+                return finish(sh, j, END_FAILED, fs_strerror(err));
         }
 #endif
     }

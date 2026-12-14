@@ -18,7 +18,6 @@
 #if SOS_HAVE_FILES                      // sos.hashfile reads the card
 #include "files/files.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #endif
 
 typedef struct {
@@ -135,10 +134,9 @@ static const char *open_file(const char *path) {
     if (err != FS_OK) {
         heap_release(HEAP_LUA, file);
         file = NULL;
-        FRESULT fr = fs_to_fresult(err);
-        if (fr == FR_NO_FILE && (!strcmp(path, "/") || is_dir(path)))
-            return "is a directory";            // FatFs says FR_NO_FILE for one
-        return files_error(fr);
+        if (err == FS_NOENT && (!strcmp(path, "/") || is_dir(path)))
+            return "is a directory";            // the FatFs backend says FS_NOENT for one
+        return fs_strerror(err);
     }
     file_hold = files_hold();
     return NULL;
@@ -155,7 +153,7 @@ const char *lua_hash_file(const char *path, uint8_t *buf, size_t cap, uint64_t b
         size_t n = 0;
         fs_err_t fe = fs_read(file, buf, cap, &n);
         if (fe != FS_OK)
-            err = files_error(fs_to_fresult(fe));
+            err = fs_strerror(fe);
         else if (n == 0 && *got == 0)
             close_file();                       // the end (said by a call that hashed nothing)
         else if (wc_HashUpdate(&ctx->u.hash, ctx->type, buf, (word32)n) != 0)

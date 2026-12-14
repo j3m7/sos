@@ -24,7 +24,6 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #endif
 
 #define PATH_LEN 256
@@ -54,18 +53,17 @@ static size_t read_file(void *ctx, size_t off, char *buf, size_t n) {
     return got;
 }
 
-// Whether `path` is a directory as `who` sees it, or why it can't be looked at, as the FRESULT
-// FatFs gave (fs/fs_fresult.h), so the words stay files_error()'s. The root is FR_INVALID_NAME,
-// as f_stat() answered it ("more: /: invalid name"). Not inlined: the fs_stat_t (288 bytes) is
-// in this frame only, not in edit_view_file()'s under the pager's start.
-static __attribute__((noinline)) FRESULT dir_at(const fs_cred_t *who, const char *path,
-                                                bool *dir) {
+// Whether `path` is a directory as `who` sees it, or why it can't be looked at. The root is
+// FS_INVAL, as FatFs's f_stat() answered it ("more: /: invalid name"). Not inlined: the
+// fs_stat_t (288 bytes) is in this frame only, not in edit_view_file()'s under the pager's start.
+static __attribute__((noinline)) fs_err_t dir_at(const fs_cred_t *who, const char *path,
+                                                 bool *dir) {
     if (!strcmp(path, "/"))
-        return FR_INVALID_NAME;
+        return FS_INVAL;
     fs_stat_t st;
     fs_err_t err = fs_stat(who, path, &st);
     *dir = err == FS_OK && st.kind == FS_KIND_DIR;
-    return fs_to_fresult(err);
+    return err;
 }
 #endif
 
@@ -206,18 +204,18 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
     // The shell's cred: `more`, `man` and `mail read` read as the shell that asked.
     const fs_cred_t *who = files_cred(sh);
     bool dir;
-    FRESULT fr = dir_at(who, path, &dir);
-    if (fr == FR_OK && dir) {
+    fs_err_t err = dir_at(who, path, &dir);
+    if (err == FS_OK && dir) {
         shell_eprintf(sh, "%s: %s: is a directory\n", name, path);
 
         shell_job_failed(sh);
         heap_release(HEAP_EDIT, v);
         return;
     }
-    if (fr == FR_OK)
-        fr = fs_to_fresult(fs_open(&v->file, who, path, FS_O_READ));
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "%s: %s: %s\n", name, path, files_error(fr));
+    if (err == FS_OK)
+        err = fs_open(&v->file, who, path, FS_O_READ);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "%s: %s: %s\n", name, path, fs_strerror(err));
 
         shell_job_failed(sh);
         heap_release(HEAP_EDIT, v);

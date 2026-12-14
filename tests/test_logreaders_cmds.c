@@ -222,20 +222,20 @@ static void lua_held_file(BYTE fmt) {
     static lua_held_t h;
     memset(&h, 0, sizeof(h));
     unsigned char buf[512];
-    UINT got;
-    CHECK_EQ(lua_held_read(&h, auth_log, 0, 1, 0, buf, sizeof(buf), &got), FR_OK);
+    size_t got;
+    CHECK_EQ(lua_held_read(&h, auth_log, 0, 1, 0, buf, sizeof(buf), &got), FS_OK);
     CHECK(h.open);
     CHECK_EQ(logreaders_count(), 1);
     lua_held_idle(&h, LUA_HELD_IDLE_US);                    // unused: closed
     CHECK(!h.open);
     CHECK_EQ(logreaders_count(), 0);
-    CHECK_EQ(lua_held_read(&h, auth_log, 512, 1, 0, buf, sizeof(buf), &got), FR_OK);
+    CHECK_EQ(lua_held_read(&h, auth_log, 512, 1, 0, buf, sizeof(buf), &got), FS_OK);
     CHECK_EQ(logreaders_count(), 1);
     rotate();
-    CHECK_EQ(lua_held_read(&h, auth_log, 1024, 1, 0, buf, sizeof(buf), &got), FILES_ROTATED);
+    CHECK_EQ(lua_held_read(&h, auth_log, 1024, 1, 0, buf, sizeof(buf), &got), FS_REVOKED);
     CHECK(!h.open);
     CHECK_EQ(lua_held_read(&h, LOGFILE_DIR "/auth.log.1", 0, 1, 0, buf, sizeof(buf), &got),
-             FR_OK);
+             FS_OK);
     CHECK_EQ(logreaders_count(), 1);
     lua_held_release(&h);                                   // the script's end
     finish();

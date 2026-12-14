@@ -1128,7 +1128,7 @@ TEST(the_calls_go_as_the_shell_or_the_system) {
     CHECK(!exists(CARD_SYS "/man.bundle"));
     answer("yes");
     CHECK(strstr(out, "man install: " CARD_MAN_DIR "/zz-old.txt: old page not removed: "
-                      "FatFs error 7\n") != NULL);        // FR_DENIED
+                      "read-only\n") != NULL);           // FS_ACCES
     CHECK(strstr(out, "man install: removed") == NULL);
     CHECK(old_kept() && others_kept());
     man("ls");                                          // read as a user: shown
@@ -1251,7 +1251,7 @@ TEST(a_card_error_while_the_pages_are_written) {
     serve(arc);
     src_reads_ok = 3;                                   // the write pass's 4th read fails
     man("install --clean");
-    CHECK(strstr(out, "FatFs error 1") != NULL);         // FR_DISK_ERR, named
+    CHECK(strstr(out, "the card failed a read or write") != NULL);     // FS_IO, named
     CHECK(strstr(out, "man install: 2 pages installed before it stopped") != NULL);
     CHECK(!strcmp(file_text(CARD_MAN_DIR "/ls.txt"), ls_page));
     CHECK(!exists(CARD_MAN_DIR "/long.txt"));

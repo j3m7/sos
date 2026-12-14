@@ -129,14 +129,6 @@ void files_release(files_hold_t hold) {
     holders--;
 }
 
-const char *files_error(FRESULT fr) {
-    switch ((FRESULT)fr) {
-    case FR_NO_FILE: return "no such file";
-    case FR_DISK_ERR: return "disk error";
-    default: return "error";
-    }
-}
-
 static char hex[2 * LUA_HASH_MAX + 1];
 
 // Run a whole hash, the message in pieces of `piece` bytes (as core 1 sends it, 4 KB each); the
@@ -314,7 +306,8 @@ static void files(void) {
     file_put(as, sizeof(as));
     reads = 0;
     read_fail_after = 3;
-    CHECK(!strcmp(run_file(LUA_HASH_SHA256, file_path, 4096, 1, &steps), "disk error"));
+    CHECK(!strcmp(run_file(LUA_HASH_SHA256, file_path, 4096, 1, &steps),
+                  "the card failed a read or write (sd shows the counts)"));
     CHECK_EQ(steps, 4);
     read_fail_after = 0;
     CHECK_EQ(open_files, 0);

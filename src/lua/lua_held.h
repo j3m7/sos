@@ -13,7 +13,7 @@
 // The card it was opened on is kept: a request on another card fails (FILES_CARD_CHANGED in
 // lua_host.c). The end of the file or directory closes it, as does any other request, an error,
 // and the job's end (lua_held_release()). While a file is held, FatFs's lock (FF_FS_LOCK)
-// refuses to remove or rename it: FR_LOCKED, not a spliced read. So that a script that reads a
+// refuses to remove or rename it: FS_BUSY, not a spliced read. So that a script that reads a
 // little and then waits (a timer, an HTTP reply) doesn't keep it locked, core 0 closes a handle
 // unused for LUA_HELD_IDLE_US (lua_held_idle()); the place is kept, and the next request opens
 // the file again and goes on from there. While open, the handle holds the files layer
@@ -22,7 +22,8 @@
 //
 // Files and directories are read through the file layer (src/fs, docs/design/ext4.md §8 phase 2)
 // as FS_USER: a script's reads are SFTP's, even when it was started on the console (lua_host.c,
-// req_may_write()). Results stay FatFs's FRESULTs (fs_to_fresult()), as files_error() words them.
+// req_may_write()). Results are the layer's (fs_strerror() words them), or one of lua_held's own
+// two below.
 //
 // No SDK, so the host tests run it on a FatFs image through the layer's FatFs backend
 // (tests/test_lua_held.c).
@@ -33,8 +34,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <stddef.h>
+
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #include "lua/lua_bridge.h"
 
 typedef enum { LUA_HELD_NONE, LUA_HELD_FILE, LUA_HELD_DIR } lua_held_kind_t;
@@ -62,13 +64,13 @@ typedef struct {
     uint32_t hold;          // the files hold while f or d is open (files/holds.h, #849)
 } lua_held_t;
 
-// The card changed under a held path: neither read nor list touches it then. FatFs's own answer
-// for a file or directory of an earlier mount, which a fresh open never gives.
-#define LUA_HELD_CARD_CHANGED FR_INVALID_OBJECT
-
+// The results of a read or a list: an fs_err_t (FS_OK, or the layer's failure), or one of these
+// two, below every fs_err_t, which no call of the layer gives.
+// The card changed under a held path: neither read nor list touches it then.
+#define LUA_HELD_CARD_CHANGED (-1)
 // The file isn't the one an earlier chunk came from (lua_held_read_id()): replaced, or cut
-// below the place reached. FatFs's FR_INVALID_PARAMETER, which a read never gives otherwise.
-#define LUA_HELD_FILE_CHANGED FR_INVALID_PARAMETER
+// below the place reached.
+#define LUA_HELD_FILE_CHANGED (-2)
 
 // Close whatever is held (no-op if nothing).
 void lua_held_release(lua_held_t *h);
@@ -92,22 +94,22 @@ void lua_held_suspend(lua_held_t *h);
 void lua_held_idle(lua_held_t *h, uint64_t now_us);
 
 // Up to `cap` bytes of `path` from `offset` into buf; *got 0 at the end. `card` is the card
-// mounted now (files_card()), `now_us` the time. Not FR_OK: nothing is held afterwards.
-FRESULT lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
-                      uint64_t now_us, void *buf, UINT cap, UINT *got);
+// mounted now (files_card()), `now_us` the time. Not FS_OK: nothing is held afterwards.
+int lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
+                  uint64_t now_us, void *buf, size_t cap, size_t *got);
 
 // The same, for a read in several requests with script code between them (sos.lines, #698),
 // where the file may be closed (idle, or another request) and opened again by name: *id is the
 // file's identity, its first cluster (0: empty). With `expect` not 0 (the *id an earlier chunk
 // gave), a file whose first cluster differs (replaced) or that is now shorter than `offset`
 // (cut) gives LUA_HELD_FILE_CHANGED and nothing; one appended to is read on.
-FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
-                         uint64_t now_us, uint32_t expect, void *buf, UINT cap, UINT *got,
-                         uint32_t *id);
+int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
+                     uint64_t now_us, uint32_t expect, void *buf, size_t cap, size_t *got,
+                     uint32_t *id);
 
 // One page of `path`'s entries, packed as sos.list's answer (lua_bridge.h: for each, its size
 // (4 bytes, capped), 1 if a directory, the name and a NUL) into buf: *used bytes, *count
-// entries; *count 0 at the end. Not FR_OK: nothing is held afterwards.
+// entries; *count 0 at the end. Not FS_OK: nothing is held afterwards.
 //
 // The page starts after the place *resume (0: the start; else what the last page set it to),
 // and *resume is set to the place after this page's last entry (fs_dir_tell() after it). A place
@@ -122,8 +124,8 @@ FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint3
 // A place is 32 bits (lua_req.offset), fs_dir_tell() 64: enough for FatFs (exFAT's directories
 // are at most 256 MB) and for ext4 directories under 4 GB. It is kept in the iterator's C state on
 // core 1 (lua_dir.c), never handed to the script.
-FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
-                      uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
-                      uint32_t *used, int64_t *count);
+int lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
+                  uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
+                  uint32_t *used, int64_t *count);
 
 #endif
