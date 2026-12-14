@@ -16,6 +16,9 @@
 #include "core/keyprov.h"
 #include "core/heap.h"
 #include "core/log.h"
+#ifdef SOS_TEST_COMMANDS
+#include "core/stackmon.h"
+#endif
 #include "ff.h"
 #include "files/sdcard.h"
 #include "files/files.h"
@@ -159,7 +162,26 @@ static int io_write(void *ctx, const uint8_t *buf, size_t n) {
     return tls_write(ctx, buf, n);
 }
 
+#ifdef SOS_TEST_COMMANDS
+// `mem stack sync` (docs/design/ext4.md §12, decision 27), test builds only: the stack peak of a
+// mail sync alone, without its TLS login's. mail_sync_cmd() takes the request (stackmon.h); the
+// sync's work repaints the stack when it first runs, the session logged in (sync_work()); and the
+// peak since is said when the work ends (stack_said()). A job that ends any other way (Ctrl-C,
+// the connection lost) says nothing. One mail job runs at a time.
+static enum { STACK_OFF, STACK_ARMED, STACK_COUNTING } stack_watch;
+
+static void stack_said(shell_t *sh) {
+    if (stack_watch == STACK_COUNTING)
+        shell_printf(sh, "mail sync: stack: peak %u of %u bytes from its login's end (mem stack "
+                         "sync)\n", (unsigned)stackmon_peak(), (unsigned)stackmon_size());
+    stack_watch = STACK_OFF;
+}
+#endif
+
 static void job_free(login_job_t *j) {
+#ifdef SOS_TEST_COMMANDS
+    stack_watch = STACK_OFF;                // a request not met goes with its job
+#endif
     if (j->work_end)
         j->work_end(j, false);
     if (j->m) {
@@ -464,6 +486,9 @@ static bool login_step_inner(shell_t *sh, void *arg, bool cancel) {
     mail_state_t st = mail_session_step(&j->s, now_ms());
     bool working = st == MAIL_S_READY || (st == MAIL_S_BUSY && j->work);
     if (working && (!j->work || j->work(sh, j))) {
+#ifdef SOS_TEST_COMMANDS
+        stack_said(sh);                     // the work is over: before the logout
+#endif
         mail_session_logout(&j->s, now_ms());
         st = mail_session_step(&j->s, now_ms());
     }
@@ -1402,6 +1427,12 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
     if (j->s.st != MAIL_S_READY)
         return false;
     if (w->phase == 0) {
+#ifdef SOS_TEST_COMMANDS
+        if (stack_watch == STACK_ARMED) {   // logged in: the sync's own work starts here
+            (void)stackmon_repaint();
+            stack_watch = STACK_COUNTING;
+        }
+#endif
         mail_session_handler(&j->s, &folders_handler, w->fs);
         imap_cmd_t *c = mail_session_command(&j->s, "LIST");
         if (!c) {
@@ -1488,6 +1519,9 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     login_job_t *j = new_job(sh, "mail sync");
     if (!j)
         return;
+#ifdef SOS_TEST_COMMANDS
+    stack_watch = stackmon_take_arm() ? STACK_ARMED : STACK_OFF;    // `mem stack sync`, once
+#endif
     const char *err = mail_store_load(name, &j->a);
     if (!err)
         err = mailkey_open(&j->a, j->pw, sizeof(j->pw));

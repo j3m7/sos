@@ -695,6 +695,9 @@ A command the board refuses up front for want of memory (`not enough free memory
 KB needed, 142 KB free)`, as under a big `tar x` with 3 SSH sessions) is neither a pass nor a fail:
 the script prints `REFUSED  mail sync: <reason>`, skips the steps that need it, runs the rest, and
 exits 3 when nothing failed (0 all passed, 1 a step failed, 2 it couldn't run) (#712).
+`--sync-stack` with `--sync`, on a `SOS_TEST_COMMANDS` image, gives the run's `mail sync` a
+`mem stack sync` first and reports that sync's own stack peak, from the end of its login, against
+decision 27's 4 KB (docs/design/ext4.md §12).
 With `--sync` the account's mail stays in `/var/mail/t1` (`rm` isn't recursive), and the next run
 goes on from it.
 ## Directory tables soak
@@ -750,6 +753,7 @@ adds a `held:` line.
 | `mem largest` | The largest free block as `mem` reads it from malloc's lists (`heap_largest_free()`, #687) and how long that took, beside the largest block a search with real `malloc` calls finds. The first must never be more than the second. |
 | `mem release first [<seconds>]` | Frees the block held first, now or that many seconds later: memory comes back while a command waits for an answer (the console can't take `mem release` then). |
 | `mem stack reset` | Not about the heap: paints core 0's unused stack again, as at boot, so `mem`'s `stack:` peak counts from now (#918: one peak per scenario, without a reboot). Prints the peak before. |
+| `mem stack sync` | Not about the heap: the next `mail sync` paints the stack again once its login is done, and prints `mail sync: stack: peak <n> of <size> bytes from its login's end` when its work ends: the sync's own peak, without the TLS login's (docs/design/ext4.md §12, decision 27; `tools/board/mail-test.py --sync-stack`). One sync only; one stopped with Ctrl-C or whose connection drops prints nothing. |
 | `mem limit [<name> <value> \| <name> default \| reset]` | Not a hold: the memory limits phase 2 of docs/design/psram.md raises by experiment (`core/memlimit.h`). Without arguments, lists them; `<value>` is a number with an optional `K` or `M`. In RAM only: never saved, back to the defaults at the next boot. |
 
 The limits `mem limit` sets, each between a floor and a ceiling:

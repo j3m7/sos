@@ -907,6 +907,14 @@ static void cmd_mem_test(shell_t *sh, char *args) {
                      (unsigned)before, (unsigned)stackmon_size(), (unsigned)stackmon_peak());
         return;
     }
+    // The next mail sync's own peak, without its TLS login's (decision 27, mail_cmd.c).
+    if (!strcmp(w1, "stack") && w2 && !strcmp(w2, "sync") && !w3) {
+        stackmon_arm();
+        shell_printf(sh, "stack: the next mail sync counts its own peak from its login's end and "
+                         "says it at its end (peak so far %u of %u bytes)\n",
+                     (unsigned)stackmon_peak(), (unsigned)stackmon_size());
+        return;
+    }
     if (!strcmp(w1, "largest") && !w2) {      // heap_largest_free() against a search (#687)
         size_t lists = 0;
         unsigned lo = ~0u, hi = 0, sum = 0;
@@ -969,7 +977,8 @@ static void cmd_mem_test(shell_t *sh, char *args) {
     shell_eprintf(sh, "usage: mem hold <KB> | mem hold leave <KB> | mem hold holes <count> <KB> "
                       "| mem hold psram <KB> | mem hold psram leave <KB>\n");
     shell_eprintf(sh, "       mem release [first [<seconds>]] | mem largest | mem stack reset "
-                      "| mem limit [<name> <value> | <name> default | reset]\n");
+                      "| mem stack sync\n");
+    shell_eprintf(sh, "       mem limit [<name> <value> | <name> default | reset]\n");
     shell_job_failed(sh);
 }
 #endif
@@ -2700,7 +2709,7 @@ static const shell_word_t mem_hold_psram_words[] = {W("leave"), END};
 static const shell_word_t mem_hold_words[] = {
     W("leave"), W("holes"), {"psram", mem_hold_psram_words, 0}, END};
 static const shell_word_t mem_release_words[] = {W("first"), END};
-static const shell_word_t mem_stack_words[] = {W("reset"), END};
+static const shell_word_t mem_stack_words[] = {W("reset"), W("sync"), END};
 static const shell_word_t mem_limit_value_words[] = {W("default"), END};
 static const shell_word_t mem_limit_words[] = {
     {"lua", mem_limit_value_words, 0}, {"lua-psram", mem_limit_value_words, 0},
