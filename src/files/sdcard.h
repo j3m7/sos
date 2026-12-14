@@ -126,8 +126,34 @@ sdcard_check_start_t sdcard_check_health_begin(char *why, size_t why_len);
 int sdcard_check_health_step(bool cancel, fsck_result_t *res, bool *encrypted);
 
 // After the configuration was erased: an encrypted card is unmounted and its key forgotten (the
-// owner secret it was opened with no longer exists). A running `sd check` on it stops.
+// owner secret it was opened with no longer exists). A running `sd check` on it stops. While a
+// card job holds the card, the job is asked to stop and the key is forgotten at the hold's end.
 void sdcard_owner_gone(void);
+
+// --- a card job's hold (docs/design/card-jobs.md §5.1, §5.4) ---
+//
+// The unmounted card, held from mounts and from the other `sd` commands until _end(), which
+// leaves it as `sd check` does: unmounted by hand (by `who`, a constant string such as "sd
+// scan"), its key forgotten. Begin and end on core 0; read, write and sync from the card job on
+// core 1 in between. Sectors are 512 bytes; buffers must be in SRAM (the driver's DMA doesn't
+// reach PSRAM). begin: false with why (mounted, in use, no card, refused in Volume mode).
+typedef enum {
+    SDCARD_HOLD_RAW,        // the card started, its kind not looked at: _read_raw() only
+    SDCARD_HOLD_VOLUME,     // opened as `sd check` opens it: _read(), _write(), and _read_raw()
+} sdcard_hold_mode_t;
+// *sectors: the view's size, the card's own in Raw mode, the volume's in Volume mode.
+bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, uint64_t *sectors, char *why,
+                       size_t why_len);
+// The card's own sectors, header included: no decryption, no read-ahead.
+bool sdcard_hold_read_raw(uint64_t lba, uint32_t count, uint8_t *buf);
+// The volume's sectors, as the file system sees them: past the header and decrypted (or
+// encrypted) on an encrypted card. Volume mode only.
+bool sdcard_hold_read(uint64_t lba, uint32_t count, uint8_t *buf);
+bool sdcard_hold_write(uint64_t lba, uint32_t count, const uint8_t *buf);
+bool sdcard_hold_sync(void);            // the driver's open multi-block write finished
+// sdcard_owner_gone() ran during the hold: every read and write fails from then on.
+bool sdcard_hold_stopped(void);
+void sdcard_hold_end(void);
 
 #ifdef SOS_EXT4_TEST
 // The ext4 test command's card (fs/ext4_board.h, docs/design/ext4.md §9): the unmounted card,
