@@ -191,6 +191,11 @@ TRACE_RAM void stack_trace_enter(void *fn, void *site, uintptr_t sp) {
         while (n && live[n - 1].sp < sp);
         live_dropped = 0;                   // they were below the last entry, so gone too
     }
+    // The same function at the same stack pointer as the top can't be open twice (a call needs
+    // a frame; a function isn't inlined into itself): the top is a leftover whose exit didn't
+    // come, and this entry takes its place.
+    if (n && live[n - 1].fn == (uintptr_t)fn && live[n - 1].sp == sp)
+        n--;
     bool kept = n < TRACE_MAX;
     if (kept) {
         live[n].fn = (uintptr_t)fn;
@@ -215,12 +220,28 @@ TRACE_RAM void stack_trace_exit(void *fn, uintptr_t sp) {
         return;
     uint32_t pm = trace_lock();
     unsigned n = live_n;
-    if (n && live[n - 1].fn == (uintptr_t)fn && live[n - 1].sp == sp) {
-        live_n = n - 1;                     // its own entry
-    } else if (live_dropped && (!n || sp < live[n - 1].sp)) {
-        live_dropped--;                     // a call the list had no room for
-    } else if (n && live[n - 1].fn == (uintptr_t)fn && sp < live[n - 1].sp) {
-        live_n = n - 1;                     // its own, with the stack lower at its exit (alloca)
+    if (live_dropped) {
+        // While calls the list had no room for are open, they are the innermost: the exit is
+        // one of theirs.
+        live_dropped--;
+    } else {
+        // GCC calls the exit hook either before the epilogue (the stack pointer as at entry) or
+        // as a tail call after it (the caller's, above it): the function's own entry is the most
+        // recent one of it at or below this stack pointer. What is above it was called from it
+        // and is over too, though some of it never ran its exit (a handler left another way).
+        bool found = false;
+        for (unsigned i = n; i-- > 0;) {
+            if (live[i].fn == (uintptr_t)fn && live[i].sp <= sp) {
+                live_n = i;
+                found = true;
+                break;
+            }
+            if (live[i].sp > sp)
+                break;                      // past its level: it isn't in the list
+        }
+        // Its own, with the stack lower at its exit (alloca).
+        if (!found && n && live[n - 1].fn == (uintptr_t)fn && sp < live[n - 1].sp)
+            live_n = n - 1;
     }
     // Anything else (a call entered before the hooks were armed) leaves the list as it is.
     trace_unlock(pm);

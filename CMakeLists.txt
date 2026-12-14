@@ -994,6 +994,14 @@ if (SOS_STACK_TRACE)
         message(FATAL_ERROR "SOS_STACK_TRACE needs SOS_TEST_COMMANDS=ON (test builds only)")
     endif()
     target_compile_options(sos PRIVATE $<$<COMPILE_LANGUAGE:C>:-finstrument-functions>)
+    # Not wolfSSL's Thumb-2 assembly in C files: their assembly calls the helpers in them
+    # (AES_encrypt_block, the field operations) with BL and expects registers the C convention
+    # lets a call change to come back as they were, which the hooks' call doesn't keep. Built
+    # with the hooks, AES-GCM gave wrong results: the boot's crypto check failed and the sealed
+    # configuration didn't open. Their functions are leaves with small frames; the trace shows
+    # them as code without hooks.
+    set_property(SOURCE ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC} APPEND PROPERTY
+        COMPILE_OPTIONS -fno-instrument-functions)
     target_compile_definitions(sos PRIVATE SOS_STACK_TRACE=1)
     message(STATUS "SOS: this image records the call chain at the stack peak (SOS_STACK_TRACE)")
 endif()

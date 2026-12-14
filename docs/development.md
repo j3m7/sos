@@ -1005,6 +1005,17 @@ To find what caused a peak:
   chain it was given, but it can't find a chain this build didn't pick. The figures held to a
   limit ([ext4.md §9.3](design/ext4.md)) come from an image without the option, over enough runs
   to show their spread.
+- **wolfSSL's Thumb-2 assembly files have no hooks.** The assembly in `thumb2-aes-asm_c.c`
+  and `thumb2-curve25519_c.c` calls their helpers expecting registers a hooked call doesn't
+  keep. With the hooks, AES-GCM gave wrong results: the boot's crypto check failed, the sealed
+  configuration didn't open, and the board asked for first-boot setup. If a traced image boots
+  into setup, don't answer it: flash an image without the option, and the configuration is
+  there again. The AES and field helpers show as code without the hooks.
+- **Calls that are over can be left in the list.** An exit hook that never runs (a handler
+  that leaves another way) leaves its call open. The hooks drop such entries when a later exit
+  or entry shows they're over. The tool drops the rest: a call's call site names its caller, so
+  rows between a call and its caller are listed as `left out`. A few calls inlined into `main`
+  can still appear at the start of a chain, adding 0 bytes.
 - **The list keeps 96 calls.** A deeper chain is marked `the innermost missing`.
 - **The image is about 570 KB bigger** than without the option.
 

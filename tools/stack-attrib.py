@@ -340,11 +340,48 @@ def release_row(traced, release, sym, path, add, outermost, interrupt, indirect,
     return rel_add, ((r_sym,), r[0]), None
 
 
+def drop_stale(frames, names, traced):
+    # The list can hold calls that are over: their exit never ran (a handler left another way),
+    # and no later entry could tell them from its callers. A call's call site names its caller
+    # (with what it is inlined in), so from the innermost call outwards the call before it must
+    # be one of those; rows between are leftovers. A function inlined into another gets the
+    # same call site as its host (the host's return address) at the same depth: such rows are
+    # one group, checked as one. A handler can land on anything. If no row is the caller, it is
+    # below the chain (main), and every row before is a leftover.
+    def name(fn):
+        dwarf = (names.get(fn & ~1) or [("??", "")])[0][0]
+        return {base_name(traced.syms.get(fn & ~1, dwarf)), base_name(dwarf)}
+
+    keep, stale = set(), []
+    i = len(frames) - 1
+    while i >= 0:
+        depth, _, site = frames[i]
+        i0 = i
+        while i0 > 0 and frames[i0 - 1][0] == depth and frames[i0 - 1][2] == site:
+            i0 -= 1
+        keep.update(range(i0, i + 1))
+        if i0 == 0:
+            break
+        if site >= 0xFFFFFF00:
+            i = i0 - 1
+            continue
+        callers = {base_name(f) for f, _ in names.get((site & ~1) - 1, [])}
+        j = next((j for j in range(i0 - 1, -1, -1) if name(frames[j][1]) & callers), None)
+        if j is None:
+            stale += range(0, i0)
+            break
+        stale += range(j + 1, i0)
+        i = j
+    stale_names = [sorted(name(frames[k][1]))[0] for k in sorted(stale)]
+    return [frames[k] for k in sorted(keep)], stale_names
+
+
 def report(kind, head, frames, args, traced, release):
     deepest, paint, calls = int(head[2]), int(head[3]), int(head[4])
     fns = sorted({fn & ~1 for _, fn, _ in frames})
     sites = sorted({(s & ~1) - 1 for _, _, s in frames if s and s < 0xFFFFFF00})
     names = resolve(args.addr2line, args.elf, fns + sites)
+    frames, stale = drop_stale(frames, names, traced)
 
     title = "deepest entry" if kind == "any" else "deepest entry with no interrupt active"
     print(f"{title}: {deepest} bytes; paint peak {paint}", end="")
@@ -384,6 +421,8 @@ def report(kind, head, frames, args, traced, release):
         # The outermost call's "+" would be everything below it: left blank.
         plus = "" if i == 0 else f"{add:+d}"
         print(f"{depth:5} {plus:>5}" + (f" {rel:>5}" if rel_col else "") + f"  {sym}  ({where})")
+    if stale:
+        print("  left out, calls that were over (their exits never ran): " + ", ".join(stale))
     if rel_col:
         print(f"as Release builds the same chain: {rel_total} bytes")
         if notes["outofline"]:
