@@ -687,14 +687,16 @@ TEST(judge_supply) {
 
 TEST(judge_load) {
     health_result_t r;
-    health_judge_load(12, 0, 48000, &r);
+    health_judge_load(12, 0, 48000, 190, &r);
     CHECK(r.status == HEALTH_PASS);
-    CHECK(strcmp(r.text, "core 0 12 %, core 1 0 %, pass max 48 ms") == 0);
-    health_judge_load(80, 100, 0, &r);
-    CHECK(r.status == HEALTH_PASS);                 // at the line, not over it; core 1 never warns
-    health_judge_load(81, 0, 2500000, &r);
+    CHECK(strcmp(r.text, "core 0 12 %, core 1 0 %, pass max 48 ms, 190 passes/s") == 0);
+    health_judge_load(80, 100, 0, 1000, &r);
+    CHECK(r.status == HEALTH_PASS);                 // at the lines, not over; core 1 never warns
+    health_judge_load(81, 0, 2500000, 190, &r);
     CHECK(r.status == HEALTH_WARN);
-    CHECK(strcmp(r.text, "core 0 81 %, core 1 0 %, pass max 2500 ms") == 0);
+    CHECK(strcmp(r.text, "core 0 81 %, core 1 0 %, pass max 2500 ms, 190 passes/s") == 0);
+    health_judge_load(30, 0, 1000, 1001, &r);       // passes driven back to back (decision 5)
+    CHECK(r.status == HEALTH_WARN);
 }
 
 TEST_MAIN(

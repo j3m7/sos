@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/sensors.h"
 
 static health_entry_t entries[HEALTH_MAX];
@@ -416,8 +417,8 @@ bool health_job_step(uint32_t budget_us, bool cancelled) {
             if (job.done)
                 job.done(i, job.arg);
         }
-        if (now_us() - t0 >= budget_us)
-            return true;
+        if (!loop_step_more(t0, now_us(), budget_us, 1))
+            return true;                // the budget, or someone typing (wake-on-event.md §3.5)
     }
 }
 
@@ -506,10 +507,16 @@ void health_judge_heap(size_t free_bytes, health_status_t was, health_result_t *
 }
 
 void health_judge_load(unsigned core0_pct, unsigned core1_pct, uint32_t max_pass_us,
-                       health_result_t *out) {
-    snprintf(out->text, sizeof(out->text), "core 0 %u %%, core 1 %u %%, pass max %lu ms",
-             core0_pct, core1_pct, (unsigned long)(max_pass_us / 1000));
-    out->status = core0_pct > HEALTH_LOAD_WARN_PCT ? HEALTH_WARN : HEALTH_PASS;
+                       uint32_t passes_per_s, health_result_t *out) {
+    // Held to what fits HEALTH_TEXT_MAX (a percentage is at most 100); the status uses them whole.
+    unsigned c0 = core0_pct > 999 ? 999 : core0_pct, c1 = core1_pct > 999 ? 999 : core1_pct;
+    unsigned long pps = passes_per_s > 99999 ? 99999 : passes_per_s;
+    snprintf(out->text, sizeof(out->text),
+             "core 0 %u %%, core 1 %u %%, pass max %lu ms, %lu passes/s", c0, c1,
+             (unsigned long)(max_pass_us / 1000), pps);
+    out->status = core0_pct > HEALTH_LOAD_WARN_PCT || passes_per_s > HEALTH_PASSES_WARN
+                      ? HEALTH_WARN
+                      : HEALTH_PASS;
 }
 
 void health_judge_temp(int tenths, health_result_t *out) {

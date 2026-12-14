@@ -233,10 +233,19 @@ static void loop_wait(uint64_t until_us) {
     (void)best_effort_wfe_or_timeout(from_us_since_boot(until_us));
 }
 
+// Console input arrived (USB: the stdio worker interrupt, while unread input waits; UART: the RX
+// interrupt, off until the console reads). Wakes the loop, and ends a batch step in favour of the
+// typing (wake-on-event.md §3.3, §3.5).
+static void console_input(void *param) {
+    (void)param;
+    loop_wake(WAKE_CONSOLE);
+}
+
 int main(void) {
     stackmon_paint();
     glitchdet_boot();                   // why we last reset, before anything else changes it
     stdio_init_all();
+    stdio_set_chars_available_callback(console_input, NULL);
     console_gate_set(true);             // the console is locked until shell/login.c says otherwise
 
     // Give a USB serial console a moment to attach so boot messages aren't lost.
@@ -508,7 +517,8 @@ int main(void) {
 #endif
         // No sleep after a pass in which work was found ready (a job's shell_hurry(), #1079): the
         // next pass runs at once, every poll above in its turn. Otherwise the loop sleeps until a
-        // wake (core 1's, core/loopwake.h) or for at most LOOP_SLEEP_MAX_US, as sleep_ms(5) did.
+        // wake (core 1, the console, SSH input: core/loopwake.h) or for at most
+        // LOOP_SLEEP_MAX_US, as sleep_ms(5) did.
         loop_sleep(loop_clock, loop_wait);
     }
 }

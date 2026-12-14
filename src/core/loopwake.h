@@ -8,9 +8,12 @@
 // clock and the wait are the caller's (main.c gives the SDK's), so the logic is host tested
 // (tests/test_loopwake.c).
 //
-// Phase 1 has one wake source, core 1 (WAKE_CORE1): a Lua request, its output, a prompt line or a
-// script ending (lua_core1.c). The others come with phases 1b and 3 (the note's §8, the remark on
-// decisions 6 and 8).
+// The wake sources so far: core 1 (WAKE_CORE1: a Lua request, its output, a prompt line or a
+// script ending, lua_core1.c); console input (WAKE_CONSOLE, main.c); SSH input (WAKE_SSH_IN for a
+// logged-in session, WAKE_SSH_PRE before the login, pico-sshd/server.c). The others come with
+// phase 3 (the note's §8, the remark on decisions 6 and 8).
+//
+// Batch job steps end early when someone types (§3.5): loop_step_more() is their loop condition.
 #ifndef SOS_LOOPWAKE_H
 #define SOS_LOOPWAKE_H
 #include <stdbool.h>
@@ -21,7 +24,17 @@
 
 // Wake classes (§3.3, decision 2): one bit each.
 #define WAKE_CORE1 (1u << 0)            // core 1 handed core 0 something (lua_core1.c)
-#define WAKE_CLASSES 1                  // bits in use (the counters' wakes by class)
+#define WAKE_CONSOLE (1u << 1)          // console input, USB or UART (main.c)
+// SSH from a connection not logged in yet: accepted, data in, lost. Passes it wakes are at least
+// LOOP_GAP_US apart, so a peer that hasn't logged in can't keep core 0 busy (decision 5).
+#define WAKE_SSH_PRE (1u << 2)
+// SSH for logged-in session `slot`: data in, connection lost (pico-sshd/server.c).
+#define WAKE_SSH_SLOTS 8                // slots with a bit of their own (SOS_SSH_MAX_SESSIONS)
+#define WAKE_SSH_IN(slot) (1u << (3 + (slot)))
+#define WAKE_SSH_IN_ALL (((1u << WAKE_SSH_SLOTS) - 1) << 3)
+#define WAKE_CLASSES (3 + WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
+
+#define LOOP_GAP_US 1000u               // decision 5's gap
 
 // Any context, either core: work of these classes has arrived for the loop. Sets the bits with
 // an atomic OR, then __dsb(), then __sev(), so a sleep that has checked the bits and is about to
@@ -43,6 +56,22 @@ uint64_t loop_due_at(void);
 uint32_t loop_pass_begin(void);
 void loop_sleep(uint64_t (*clock)(void), void (*wait)(uint64_t until_us));
 
+// A batch job step's loop condition (§3.5): true while the step should do another round. `t0_us`
+// is when the step began and `now_us` the time now, both on the caller's clock; `rounds` the
+// rounds done in this step. With 0 rounds it is true, so a step always does at least one. Past
+// that, false once `budget_us` has run out, or when typing waits:
+//  - a WAKE_CONSOLE or WAKE_SSH_IN came during this step, the stepping session's own excepted
+//    (its client's window adjusts for the job's output would end every step);
+//  - or the check set with loop_typing_check() says so (sshd: a shell session with input that
+//    no shell has read yet).
+// A job that ends its step here returns true (more to do), as when its budget runs out.
+bool loop_step_more(uint64_t t0_us, uint64_t now_us, uint64_t budget_us, unsigned rounds);
+// The stepping session's own wake bit (WAKE_SSH_IN(slot)), around its shell's poll; 0 after, and
+// for every other caller.
+void loop_step_own(uint32_t own);
+// The state check for loop_step_more(): `own` as loop_step_own() set it. NULL for none.
+void loop_typing_check(bool (*typing)(uint32_t own));
+
 // What started each pass, and the wait's work (`load polls`, test builds). Since the last reset.
 typedef struct {
     uint32_t passes;                    // loop_sleep() calls
@@ -52,6 +81,8 @@ typedef struct {
     uint32_t by_cap;                    // LOOP_SLEEP_MAX_US ended it
     uint32_t waits;                     // wait() calls (more than sleeps: early returns)
     uint32_t wakes[WAKE_CLASSES];       // passes that took each class's bit
+    uint32_t gap_holds;                 // waits held to decision 5's gap
+    uint32_t gave_way;                  // steps loop_step_more() ended for typing
     uint32_t awake_run;                 // passes in a row without a sleep, now
     uint32_t awake_run_max;             // ... the longest run
 } loopwake_stats_t;

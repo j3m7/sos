@@ -28,6 +28,7 @@
 #include <wolfssl/wolfcrypt/hash.h>
 
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
@@ -215,7 +216,7 @@ static read_t read_some(shell_t *sh, sums_job_t *j, size_t *got, const char **wh
 // Hash the open file (or the pipe) until it ends, the pipe has nothing more yet, or STEP_US has
 // passed since t0. On HASH_ERROR, *why says why and the file is closed.
 static hash_step_t hash_some(shell_t *sh, sums_job_t *j, uint64_t t0, const char **why) {
-    while (time_us_64() - t0 < STEP_US) {
+    for (unsigned round = 0; loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
         size_t br;
         read_t r = read_some(sh, j, &br, why);
         if (r == READ_ERROR)
@@ -283,7 +284,7 @@ static bool print_next(shell_t *sh, sums_job_t *j) {
 
 static bool print_step(shell_t *sh, sums_job_t *j) {
     uint64_t t0 = time_us_64();
-    while (time_us_64() - t0 < STEP_US) {
+    for (unsigned round = 0; loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
         if (!j->open && !room_for(sh, OUT_ROOM))
             return true;                // for what the next name may say
         if (!j->open && (j->from_pipe || !print_next(sh, j)))
@@ -431,7 +432,7 @@ static void check_summary(shell_t *sh, sums_job_t *j) {
 
 static bool check_step(shell_t *sh, sums_job_t *j) {
     uint64_t t0 = time_us_64();
-    while (time_us_64() - t0 < STEP_US) {
+    for (unsigned round = 0; loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
         if (!j->open) {
             if (!room_for(sh, OUT_ROOM))    // for what the next line may say
                 return true;

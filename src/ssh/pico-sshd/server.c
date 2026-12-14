@@ -106,6 +106,7 @@
 #include <wolfssh/internal.h>	/* ssh->error: see ssh_session_sftp() */
 
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "core/stackmon.h"
 #include "pico-sshd.h"
 #include "pico-sshd/log.h"
@@ -157,6 +158,9 @@
 #define SSH_STACK_INPUT 3096
 #define SSH_STACK_SEND 1952
 #define SSH_STACK_IRQ_RESERVE 2048
+/* A shell session's input: more wolfSSH_worker() calls in a pass while input waits, for up to
+   this long (ssh_session_service()). */
+#define SSH_INPUT_MORE_US 1000
 /* Connections that have not logged in within this time are dropped (like sshd LoginGraceTime),
    so idle or stalled clients cannot hold every session slot. */
 #define SSH_LOGIN_GRACE_US (30 * 1000 * 1000)
@@ -301,6 +305,14 @@ ssh_session_t *ssh_server_session(ssh_server_t *st, unsigned index)
 
 /* --- lwIP side (interrupt context): buffer input and flag work, nothing else ------------ */
 
+/* Input or a closed connection for the session: wake the main loop (wake-on-event.md §3.3). A
+   connection that hasn't logged in gets the class whose passes are spaced (decision 5). */
+static void session_wake(const ssh_session_t *ss)
+{
+	loop_wake(ss->cstate == CS_CONNECT && ss->index < WAKE_SSH_SLOTS ?
+		  WAKE_SSH_IN(ss->index) : WAKE_SSH_PRE);
+}
+
 static err_t ssh_server_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
 {
 	ssh_session_t *ss = (ssh_session_t*)arg;
@@ -333,6 +345,7 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH client closed connection from %s:%u",
 			IP_STR(&pcb->remote_ip), pcb->remote_port);
 		ss->peer_closed = true;
+		session_wake(ss);
 		return ERR_OK;
 	}
 	if (err != ERR_OK) {
@@ -341,6 +354,7 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 		LOG_MSG(LOG_WARNING, "ssh_server_recv: error received: %d", err);
 		pbuf_free(p);
 		ss->peer_closed = true;
+		session_wake(ss);
 		return ERR_OK;
 	}
 
@@ -354,6 +368,7 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 		else
 			ss->rx_held = p;
 		ss->work_pending = true;
+		session_wake(ss);
 		return ERR_OK;
 	}
 
@@ -370,6 +385,7 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 	pbuf_free(p);
 
 	ss->work_pending = true;
+	session_wake(ss);
 	return ERR_OK;
 }
 
@@ -401,6 +417,7 @@ static void ssh_server_err(void *arg, err_t err)
 	   wolfSSH session, which may be in use by thread context right now. */
 	ss->client = NULL;
 	ss->peer_closed = true;
+	session_wake(ss);
 
 	if (err == ERR_RST) {
 		LOG_MSG(LOG_ERR,"SSH client disconnected: connection reset");
@@ -811,6 +828,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	tcp_recv(pcb, ssh_server_recv);
 	tcp_poll(pcb, ssh_server_poll, SSH_CLIENT_POLL_TIME);
 	tcp_err(pcb, ssh_server_err);
+	loop_wake(WAKE_SSH_PRE);	/* its handshake starts in the next pass */
 	/* Like TCP_NODELAY in other SSH servers. With Nagle, a packet smaller than the MSS waits
 	   for the previous one to be ACKed, and clients delay ACKs (~40 ms): output written in
 	   small pieces (a shell job printing a file) then crawled at ~1 KB per round trip. */
@@ -1627,9 +1645,23 @@ static void ssh_session_service(ssh_session_t *ss)
 	if (ss->cstate == CS_CONNECT && ss->sftp) {
 		ssh_session_sftp(ss);
 	} else if (ss->cstate == CS_CONNECT) {
-		ssh_session_process_input(ss);
-		if (ss->cstate == CS_CONNECT)
+		/* wolfSSH_worker() handles one packet a call, so a keystroke behind a window
+		   adjust, a keepalive or a client's keystroke-timing chaff would wait a pass. Go on
+		   while input waits and goes in, within SSH_INPUT_MORE_US, so it reaches rb_in in
+		   the pass it came in (wake-on-event.md §3.5). */
+		uint64_t t0 = time_us_64();
+		for (;;) {
+			size_t before = ssh_ringbuffer_used(&ss->rb_tcp_in);
+			ssh_session_process_input(ss);
+			if (ss->cstate != CS_CONNECT)
+				break;
 			ssh_session_flush(ss);
+			size_t left = ssh_ringbuffer_used(&ss->rb_tcp_in);
+			if (ss->cstate != CS_CONNECT || !left || left >= before ||
+			    ssh_ringbuffer_free(&ss->rb_in) == 0 ||
+			    time_us_64() - t0 >= SSH_INPUT_MORE_US)
+				break;
+		}
 	}
 
 	/* wolfSSH may process only part of the buffered input per call: come back for the rest.

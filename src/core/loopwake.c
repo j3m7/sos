@@ -15,7 +15,13 @@ static struct {
     uint32_t pad[3];
 } wake __attribute__((aligned(16)));
 static uint64_t due_us = UINT64_MAX;    // core 0 only: the main loop's pass
+static uint64_t gap_at;                 // a WAKE_SSH_PRE wake ends no sleep before this
 static loopwake_stats_t st;
+
+// loop_step_more()'s step: its start, the bits then, and the stepping session's own bit.
+static uint64_t step_t0 = UINT64_MAX;
+static uint32_t step_bits, step_own;
+static bool (*typing_check)(uint32_t own);
 
 static inline void barrier_sev(void) {
 #if defined(__arm__)
@@ -74,25 +80,66 @@ void loop_sleep(uint64_t (*clock)(void), void (*wait)(uint64_t until_us)) {
     for (;;) {
         // A wake between this check and the wait has already set the event register with its
         // __sev(), so the wait returns at once and the bits are checked again.
-        if (__atomic_load_n(&wake.bits, __ATOMIC_RELAXED)) {
+        uint32_t bits = __atomic_load_n(&wake.bits, __ATOMIC_RELAXED);
+        uint64_t now = clock();
+        if (bits & ~WAKE_SSH_PRE) {
             st.by_wake++;
             break;
         }
-        if (clock() >= until) {
+        // Only a connection that hasn't logged in: not before the gap since its last pass.
+        if (bits && now >= gap_at) {
+            gap_at = now + LOOP_GAP_US;
+            st.by_wake++;
+            break;
+        }
+        if (now >= until) {
             if (for_due)
                 st.by_due++;
             else
                 st.by_cap++;
             break;
         }
+        uint64_t to = until;
+        if (bits && gap_at < to) {
+            to = gap_at;
+            st.gap_holds++;
+        }
         st.waits++;
         waited = true;
-        wait(until);
+        wait(to);
     }
     if (waited)
         st.awake_run = 0;
     else
         awake();
+}
+
+bool loop_step_more(uint64_t t0_us, uint64_t now_us, uint64_t budget_us, unsigned rounds) {
+    uint32_t bits = __atomic_load_n(&wake.bits, __ATOMIC_RELAXED);
+    if (t0_us != step_t0) {             // a new step: what came before it isn't this step's
+        step_t0 = t0_us;
+        step_bits = bits;
+    }
+    if (rounds == 0)
+        return true;
+    if (now_us - t0_us >= budget_us)
+        return false;
+    // Bits only gather during a pass (loop_pass_begin() clears them): the new ones came during
+    // this step.
+    uint32_t typed = bits & ~step_bits & (WAKE_CONSOLE | WAKE_SSH_IN_ALL) & ~step_own;
+    if (typed || (typing_check && typing_check(step_own))) {
+        st.gave_way++;
+        return false;
+    }
+    return true;
+}
+
+void loop_step_own(uint32_t own) {
+    step_own = own;
+}
+
+void loop_typing_check(bool (*typing)(uint32_t own)) {
+    typing_check = typing;
 }
 
 const loopwake_stats_t *loop_stats(void) {

@@ -14,6 +14,7 @@
 #include "pico/stdlib.h"
 
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #if SOS_HAVE_FILES                      // sos.hashfile reads the card
 #include "files/files.h"
 #include "fs/fs.h"
@@ -161,7 +162,7 @@ const char *lua_hash_file(const char *path, uint8_t *buf, size_t cap, uint64_t b
             err = "the hash failed";
         else
             *got += n;
-        if (n == 0 || time_us_64() - t0 >= budget_us)
+        if (n == 0 || !loop_step_more(t0, time_us_64(), budget_us, 1))
             break;
     }
     if (err)

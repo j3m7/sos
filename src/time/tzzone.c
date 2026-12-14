@@ -11,6 +11,7 @@
 #include "pico/stdlib.h"
 
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/settings.h"
 #if SOS_HAVE_FILES                  // the zones are read from the card's bundle; with no card,
                                     // only a zone saved before and `timectl zone utc`
@@ -417,7 +418,7 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
     if (p->phase == PLACE_SCAN) {
       for (;;) {
         if (tzbundle_scan_lines(&p->scan, TZZONE_SCAN_LINES, false)) {
-            if (time_us_64() - t0 >= TZZONE_STEP_US)
+            if (!loop_step_more(t0, time_us_64(), TZZONE_STEP_US, 1))
                 return PLACE_MORE;
             continue;
         }
@@ -607,7 +608,7 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
             shell_job_failed(sh);
             return false;
         }
-        if (c->got && time_us_64() - t0 >= TZZONE_STEP_US)
+        if (c->got && !loop_step_more(t0, time_us_64(), TZZONE_STEP_US, 1))
             return true;                    // more next pass
     }
     *complete = true;
@@ -833,7 +834,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
     if (j->inflated)
         return install_place(sh, j);
     uint64_t t0 = time_us_64();
-    while (time_us_64() - t0 < TZZONE_STEP_US) {
+    for (unsigned round = 0; loop_step_more(t0, time_us_64(), TZZONE_STEP_US, round); round++) {
         http_state_t s = http_poll(j->req);
         if (s == HTTP_FAILED) {
             shell_eprintf(sh, "timectl zone install: %s\n", http_error(j->req));

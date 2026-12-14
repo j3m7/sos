@@ -35,6 +35,7 @@
 
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/samepath.h"
@@ -169,7 +170,7 @@ static void delete_entry(shell_t *sh, rmr_job_t *j, bool dir) {
 // the client to read).
 static bool tree_step(shell_t *sh, rmr_job_t *j) {
     uint64_t t0 = time_us_64();
-    for (int n = 0; n < STEP_MAX && time_us_64() - t0 < STEP_US; n++) {
+    for (int n = 0; n < STEP_MAX && loop_step_more(t0, time_us_64(), STEP_US, (unsigned)n); n++) {
         if (shell_write_space(sh) < LINE_MAX)
             return true;                    // wait for the client to read
         fs_stat_t st;
@@ -335,7 +336,9 @@ static bool rm_step(shell_t *sh, void *arg, bool cancel) {
         return rm_stop(sh, j, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();             // paths until one starts a tree
     int k = 0;
-    for (; j->next < j->n && !j->tree && k < RM_STEP && time_us_64() - t0 < STEP_US; k++) {
+    for (; j->next < j->n && !j->tree && k < RM_STEP &&
+           loop_step_more(t0, time_us_64(), STEP_US, (unsigned)k);
+         k++) {
         if (shell_write_space(sh) < LINE_MAX)
             return true;                    // wait for the client to read
         rm_path(sh, j, j->names[j->next++]);

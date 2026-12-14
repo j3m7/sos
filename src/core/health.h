@@ -192,11 +192,15 @@ void health_judge_stack(size_t c0_peak, size_t c0_size, size_t c1_peak, size_t c
 #define HEALTH_HEAP_CLEAR (96u * 1024)
 void health_judge_heap(size_t free_bytes, health_status_t was, health_result_t *out);
 
-// load: core 0's 1-minute busy fraction (percent) WARNs over HEALTH_LOAD_WARN_PCT; the longest
-// pass of the last minute is in the text only (its threshold waits for board numbers, #655).
+// load: core 0's 1-minute busy fraction (percent) WARNs over HEALTH_LOAD_WARN_PCT, and the last
+// minute's passes a second over HEALTH_PASSES_WARN: about five times an idle board's, where
+// SSH peers that haven't logged in reach under decision 5's gap (wake-on-event.md §3.3). The
+// longest pass of the last minute is in the text only (its threshold waits for board numbers,
+// #655).
 #define HEALTH_LOAD_WARN_PCT 80
+#define HEALTH_PASSES_WARN 1000
 void health_judge_load(unsigned core0_pct, unsigned core1_pct, uint32_t max_pass_us,
-                       health_result_t *out);
+                       uint32_t passes_per_s, health_result_t *out);
 
 // chip-temp: tenths of a degree (SENSORS_NONE: SKIP). WARN over HEALTH_TEMP_WARN, FAIL over
 // HEALTH_TEMP_FAIL. The sensor reads the die, a few degrees off when uncalibrated.

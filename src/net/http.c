@@ -13,6 +13,7 @@
 
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "shell/termtext.h"
 #include "time/tzshow.h"
 
@@ -489,7 +490,7 @@ static bool http_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     uint64_t t0 = time_us_64();
-    while (time_us_64() - t0 < STEP_US) {
+    for (unsigned round = 0; loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
         http_state_t s = http_poll(j->req);
         if (s == HTTP_FAILED)
             return http_job_end(sh, j);

@@ -31,6 +31,7 @@
 #include <wolfssl/wolfcrypt/sha256.h>
 
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "files/bigjob.h"
 #include "files/sha256hw.h"
 #if SOS_HAVE_FILES                  // with no card, only `fetch <url> -`
@@ -415,7 +416,7 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
         return finish(sh, j, END_FAILED, FILES_CARD_CHANGED);
 #endif
     uint64_t t0 = time_us_64();
-    while (time_us_64() - t0 < STEP_US) {
+    for (unsigned round = 0; loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
         if (j->phase == F_HEADERS) {
             http_state_t s = http_poll(j->req);
             report_hops(sh, j);
