@@ -340,14 +340,27 @@ def release_row(traced, release, sym, path, add, outermost, interrupt, indirect,
     return rel_add, ((r_sym,), r[0]), None
 
 
+def hooked_at(traced, addr, cache={}):
+    # Whether the function holding addr calls the entry hook: its calls are in the list.
+    start = traced.function_at(addr)
+    if start is None:
+        return False
+    if start not in cache:
+        sym = traced.syms[start]
+        cache[start] = "__cyg_profile_func_enter" in disasm(traced.args.objdump, traced.elf, sym)
+    return cache[start]
+
+
 def drop_stale(frames, names, traced):
     # The list can hold calls that are over: their exit never ran (a handler left another way),
     # and no later entry could tell them from its callers. A call's call site names its caller
     # (with what it is inlined in), so from the innermost call outwards the call before it must
     # be one of those; rows between are leftovers. A function inlined into another gets the
     # same call site as its host (the host's return address) at the same depth: such rows are
-    # one group, checked as one. A handler can land on anything. If no row is the caller, it is
-    # below the chain (main), and every row before is a leftover.
+    # one group, checked as one. A handler can land on anything. A call site in code without the
+    # hooks (newlib's malloc calling __malloc_lock, the SDK's chain of shared interrupt handlers)
+    # names a caller that isn't in the list: it says nothing about the rows before. If no row is
+    # the caller, it is below the chain (main), and every row before is a leftover.
     def name(fn):
         dwarf = (names.get(fn & ~1) or [("??", "")])[0][0]
         return {base_name(traced.syms.get(fn & ~1, dwarf)), base_name(dwarf)}
@@ -362,7 +375,7 @@ def drop_stale(frames, names, traced):
         keep.update(range(i0, i + 1))
         if i0 == 0:
             break
-        if site >= 0xFFFFFF00:
+        if site >= 0xFFFFFF00 or not hooked_at(traced, (site & ~1) - 1):
             i = i0 - 1
             continue
         callers = {base_name(f) for f, _ in names.get((site & ~1) - 1, [])}

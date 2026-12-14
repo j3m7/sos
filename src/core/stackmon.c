@@ -119,6 +119,10 @@ static unsigned live_n;
 // Calls open now below the list's last entry that it had no room for: their exits pop nothing.
 static unsigned live_dropped;
 static trace_snap_t snaps[2];               // by stack_trace_kind_t
+// The thread snapshot was taken at the same entry as the "any" one: the deepest point had no
+// interrupt active. Not a comparison of depths: an interrupt can reach a depth first and thread
+// code the same depth later, and their chains differ.
+static bool snaps_same;
 static volatile bool frozen;
 // A value, not a flag: nothing before main() can leave it set by chance.
 static volatile uint32_t trace_armed;
@@ -207,10 +211,14 @@ TRACE_RAM void stack_trace_enter(void *fn, void *site, uintptr_t sp) {
     }
     live_n = n;
     if (!frozen) {
-        if (sp < snaps[STACK_TRACE_ANY].sp)
+        bool any = sp < snaps[STACK_TRACE_ANY].sp;
+        bool thread = !(ipsr & 0x1ffu) && sp < snaps[STACK_TRACE_THREAD].sp;
+        if (any)
             trace_take(&snaps[STACK_TRACE_ANY], n, !kept, sp);
-        if (!(ipsr & 0x1ffu) && sp < snaps[STACK_TRACE_THREAD].sp)
+        if (thread)
             trace_take(&snaps[STACK_TRACE_THREAD], n, !kept, sp);
+        if (any || thread)
+            snaps_same = any && thread;
     }
     trace_unlock(pm);
 }
@@ -268,6 +276,7 @@ stack_trace_info_t stack_trace_info(stack_trace_kind_t kind) {
         .depth = s->sp == UINTPTR_MAX ? 0 : (size_t)((uintptr_t)__StackTop - s->sp),
         .frames = s->n,
         .truncated = s->truncated,
+        .same = snaps_same,
     };
     trace_unlock(pm);
     return info;
@@ -293,6 +302,7 @@ void stack_trace_reset(void) {
         snaps[k].truncated = false;
         snaps[k].sp = UINTPTR_MAX;
     }
+    snaps_same = false;
     trace_unlock(pm);
 }
 #endif

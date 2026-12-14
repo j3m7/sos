@@ -60,6 +60,7 @@ typedef struct {
     size_t depth;       // the snapshot's deepest point; 0: none since the last reset
     size_t frames;      // calls in the snapshot, outermost first
     bool truncated;     // the chain was longer than the list: its innermost calls are missing
+    bool same;          // both snapshots were taken at one entry (no interrupt active there)
 } stack_trace_info_t;
 
 // The snapshots don't change while frozen, so that they can be printed in several calls.

@@ -897,7 +897,7 @@ static void mem_stack_trace(shell_t *sh) {
     mem_stack_trace_one(sh, STACK_TRACE_ANY);
     stack_trace_info_t any = stack_trace_info(STACK_TRACE_ANY);
     stack_trace_info_t thread = stack_trace_info(STACK_TRACE_THREAD);
-    if (any.depth && thread.depth == any.depth)
+    if (any.depth && any.same && thread.depth == any.depth)
         shell_printf(sh, "stack trace, thread: the same (no interrupt was active at the deepest "
                          "point)\n");
     else

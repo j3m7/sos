@@ -1002,6 +1002,13 @@ if (SOS_STACK_TRACE)
     # them as code without hooks.
     set_property(SOURCE ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC} APPEND PROPERTY
         COMPILE_OPTIONS -fno-instrument-functions)
+    # Nor the SDK's files with naked functions: GCC puts the entry hook's call in a naked
+    # function too, ahead of its assembly, and it overwrote the stack word core1_trampoline
+    # hands on (core 1's stack limit). SOS's own (hardfault_entry) is marked
+    # no_instrument_function.
+    set_property(SOURCE ${PICO_SDK_PATH}/src/rp2_common/pico_multicore/multicore.c
+        ${PICO_SDK_PATH}/src/rp2_common/pico_thread_local/thread_local.c APPEND PROPERTY
+        COMPILE_OPTIONS -fno-instrument-functions)
     target_compile_definitions(sos PRIVATE SOS_STACK_TRACE=1)
     message(STATUS "SOS: this image records the call chain at the stack peak (SOS_STACK_TRACE)")
 endif()

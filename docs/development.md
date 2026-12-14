@@ -1014,8 +1014,16 @@ To find what caused a peak:
 - **Calls that are over can be left in the list.** An exit hook that never runs (a handler
   that leaves another way) leaves its call open. The hooks drop such entries when a later exit
   or entry shows they're over. The tool drops the rest: a call's call site names its caller, so
-  rows between a call and its caller are listed as `left out`. A few calls inlined into `main`
-  can still appear at the start of a chain, adding 0 bytes.
+  rows between a call and its caller are listed as `left out`. A call site in code without the
+  hooks (newlib's `malloc`, the SDK's chain of shared interrupt handlers) says nothing about the
+  rows before it, so they're kept. A few calls inlined into `main` can still appear at the start
+  of a chain, adding 0 bytes. Two rare cases the hooks can't tell apart: a function calling
+  itself, with an interrupt in the few instructions of the inner call's exit, can lose the outer
+  call from the chain; a call past the list's 96 whose exit never runs leaves stale rows until a
+  shallower entry clears them.
+- **Naked functions have no hooks.** GCC puts the entry hook's call even in a naked function,
+  ahead of its assembly. SOS's `hardfault_entry` is marked `no_instrument_function`, and the
+  SDK's `multicore.c` and `thread_local.c` are built without the hooks.
 - **The list keeps 96 calls.** A deeper chain is marked `the innermost missing`.
 - **The image is about 570 KB bigger** than without the option.
 
