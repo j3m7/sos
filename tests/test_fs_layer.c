@@ -1346,8 +1346,12 @@ TEST(volume_unmount_and_mount) {
     fs_file_t f;
     CHECK_EQ(fs_open(&f, &FS_USER, "/a.txt", FS_O_READ), FS_OK);
     fs_card_t before = fs_card_id();
+    CHECK_EQ(fs_card_last(), before);
     fs_unmount();
     CHECK_EQ(fs_card_id(), 0);                  // decision Q5: no card while unmounted
+    CHECK_EQ(fs_card_last(), before);           // the card last mounted, kept
+    fs_unmount();                               // again: still that card
+    CHECK_EQ(fs_card_last(), before);
     char buf[8];
     size_t got;
     CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_STALE);
@@ -1365,6 +1369,7 @@ TEST(volume_unmount_and_mount) {
     CHECK(!strcmp(refusal, ""));                // set, not left as it was
     CHECK(fs_card_id() != 0);
     CHECK(fs_card_id() != before);              // a new card, even the same one again
+    CHECK_EQ(fs_card_last(), fs_card_id());
     CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_STALE);
     CHECK_EQ(fs_close(&f), FS_STALE);
     CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_OK);

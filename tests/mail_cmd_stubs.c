@@ -344,7 +344,7 @@ bool files_card_changed(files_card_t card) {
     return card != sdcard_generation();
 }
 
-// As files.c: the card mounted last, kept while none is.
+// As the layer's fs_card_last(): the card mounted last, kept while none is.
 files_card_t files_card_last(void) {
     static files_card_t last;
     if (sdcard_generation())

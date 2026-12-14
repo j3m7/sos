@@ -59,11 +59,7 @@ files_card_t files_card(void) {
 }
 
 files_card_t files_card_last(void) {
-    static files_card_t last;
-    fs_card_t now = fs_card_id();
-    if (now)
-        last = now;
-    return last;
+    return fs_card_last();
 }
 
 bool files_card_changed(files_card_t card) {

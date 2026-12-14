@@ -47,6 +47,14 @@ static fs_card_t card_seen;             // the backend's card id at the last cal
 // fs_card_id() says 0 meanwhile (decision Q5). False at start: before the first mount the
 // backend's id is 0 already.
 static bool unmounted;
+static fs_card_t last_mounted;          // the card id when the volume was last let go
+
+// The volume is let go: the card it was is kept for fs_card_last().
+static void let_go(void) {
+    if (!unmounted)
+        last_mounted = card_seen;
+    unmounted = true;
+}
 static record_t records[FS_HANDLES];
 static uint32_t cookies;                // the last cookie given
 
@@ -82,7 +90,10 @@ static void follow_card(void) {
 void fs_init(const fs_backend_t *b) {
     fs_enter();
     backend = b;
+    // Once, at start (the board's main.c; each host test's setup): the backend's own mount state
+    // is where it starts, mounted or before its first mount, so the layer starts as mounted.
     unmounted = false;
+    last_mounted = 0;
     forget_all();
     card_seen = b ? b->card_id() : 0;
     fs_leave();
@@ -645,7 +656,11 @@ fs_mount_t fs_mount(fs_why_t *why, const char **kind, const char **refusal) {
         *refusal = r;
     if (why)
         *why = w;
-    unmounted = m != FS_MOUNTED;
+    if (m == FS_MOUNTED) {
+        unmounted = false;
+    } else {
+        let_go();
+    }
     restart_card();
     fs_leave();
     return m;
@@ -655,7 +670,7 @@ void fs_unmount(void) {
     fs_enter();
     if (backend && backend->unmount)
         backend->unmount();
-    unmounted = true;
+    let_go();
     restart_card();
     fs_leave();
 }
@@ -676,7 +691,7 @@ fs_err_t fs_format(void *work, size_t work_len, fs_why_t *why) {
         err = backend->format(work, work_len, why);
     else
         why_nocard(why);
-    unmounted = true;                   // until it is mounted
+    let_go();                           // until it is mounted
     restart_card();                     // whatever was open was on the old volume
     fs_leave();
     return err;
@@ -715,6 +730,14 @@ fs_card_t fs_card_id(void) {
     fs_enter();
     follow_card();
     fs_card_t id = unmounted ? 0 : card_seen;
+    fs_leave();
+    return id;
+}
+
+fs_card_t fs_card_last(void) {
+    fs_enter();
+    follow_card();
+    fs_card_t id = unmounted ? last_mounted : card_seen;
     fs_leave();
     return id;
 }

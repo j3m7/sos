@@ -218,6 +218,10 @@ typedef struct {
 #define FS_VOLUME_FREE 0x01u
 fs_err_t fs_volume(fs_volume_t *v, unsigned flags, fs_why_t *why);
 fs_card_t fs_card_id(void);                     // the card mounted now (§4.3)
+// The card mounted last, also while none is mounted now (until the next mount), recorded as the
+// volume is let go: for work that stops at another mount but lets an unmount pass. 0 before the
+// first mount.
+fs_card_t fs_card_last(void);
 void fs_close_owner(uint8_t owner);             // everything an owner has open (§4.6)
 
 // One character's case fold as the mounted backend compares names (decision 28): two names that
