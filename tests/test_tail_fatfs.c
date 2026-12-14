@@ -46,7 +46,6 @@ static bool mounted = true;
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return mounted; }
 uint32_t sdcard_generation(void) { return gen; }
-uint32_t sdcard_cluster_bytes(void) { return 512; }
 
 static char out[1 << 16];
 static size_t out_len;

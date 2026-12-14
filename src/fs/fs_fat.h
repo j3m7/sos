@@ -11,6 +11,21 @@
 
 extern const fs_backend_t fs_fat_backend;
 
+// The refusal of a card that isn't exFAT, for sdcard.c's mount(), `sd info` and `sd check` alike
+// (docs/design/exfat-only.md §7, 3); `%s` is the refused kind fs_mount() names ("FAT32").
+#define CARDFS_REFUSED_FMT "sd: the card is %s; SOS uses exFAT cards only: 'sd format' on the " \
+                           "console erases and formats it, or format it as exFAT on a computer"
+
+// The work memory fs_format() needs over FatFs: bigger is faster (f_mkfs writes this much at
+// once).
+#define FS_FAT_FORMAT_WORK (32 * 1024)
+
+#ifdef SOS_TEST_COMMANDS
+// The mounted volume's root directory: its first sector, for `sd rbench` (0 when nothing is
+// mounted).
+uint32_t fs_fat_root_sector(void);
+#endif
+
 // The backend's name_fold (fs_name_fold()): FatFs's own up-case conversion, ff_wtoupper(), for a
 // code point in the Basic Multilingual Plane (FatFs folds UTF-16 units; a surrogate has no case),
 // one above it as itself. In a file of its own (fs_fat_fold.c), so that a host test of a caller

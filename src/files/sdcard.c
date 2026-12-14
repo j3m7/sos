@@ -18,8 +18,6 @@
 #include "hardware/spi.h"
 #include "pico/stdlib.h"
 
-#include "ff.h"
-#include "f_util.h"
 #include "hw_config.h"
 #include "my_debug.h"
 #include "sd_card.h"
@@ -37,11 +35,11 @@
 #include "core/pins.h"
 #include "core/settings.h"
 #include "core/wdog.h"
-#include "fs/fat/freecount.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/cardkey.h"
-#include "files/cardfs.h"
+#include "fs/fs_fat.h"
+#include "fs/fs_vol.h"
 #include "files/cardid.h"
 #include "files/fsck.h"
 #include "files/fsck_check.h"
@@ -363,9 +361,7 @@ static void ra_mounted(void) {
 
 static void crypt_off(void) {
     ra_off();
-#if SOS_HAVE_DIRTABLE
-    dirtable_board_card_off();          // §5.4: every path that remounts or rewrites passes here
-#endif
+    fs_card_event(FS_CARD_OFF);         // dirtable §5.4: every path that remounts or rewrites passes here
     crypt_free();
     card_kind = KIND_UNKNOWN;
     repair_header = false;
@@ -472,9 +468,11 @@ static void hex(char *out, const uint8_t *p, unsigned n) {
 }
 
 static const char *kind_why;    // why a locked or unsupported card can't be used
-// The format of the card the last mount attempt refused for not being exFAT (FS_FAT32, ...), or
-// 0: `sd info` names it. Cleared at every mount attempt.
-static BYTE refused_fs;
+// The kind of the card the last mount attempt refused for not being exFAT ("FAT32", ...), or
+// NULL: `sd info` names it. Cleared at every mount attempt.
+static const char *refused_kind;
+// The mounted volume's kind ("exFAT"), as the mount said: `sd info` and the health state.
+static const char *mounted_kind = "";
 // The refusal was logged since the card was last initialized for real: a mount without a shell
 // (the log writer's retry, every minute) logs it once per card, not at every try.
 static bool refused_logged;
@@ -645,9 +643,7 @@ static bool driver_init(void) {
         card.get_num_sectors = get_num_sectors_layer;
         lib_init = card.init;
         card.init = init_layer;
-#if SOS_HAVE_DIRTABLE
-        dirtable_board_init();
-#endif
+        fs_card_event(FS_CARD_UP);
         ready = true;
     }
     return ready;
@@ -684,10 +680,6 @@ static void say_card(shell_t *sh, int how, bool opened) {
     if (!opened)                            // cmd_info's own card: line isn't shown then
         shell_printf(sh, "card:   %s, %s (not opened)\n", card_type(), size);
     shell_printf(sh, "id:     %s\n", id);
-}
-
-static const char *fs_type(BYTE t) {
-    return cardfs_name(t);
 }
 
 static void sweep_say(const char *line, void *arg) {
@@ -786,59 +778,61 @@ static bool mount(shell_t *sh) {
         return false;
     }
     uint64_t t0 = time_us_64();
-    refused_fs = 0;
+    refused_kind = NULL;
     card_open_t open = card_open(sh);
     if (open == CARD_REFUSED) {
         last_mount_us = time_us_64();
         return false;
     }
-    // No card: no f_mount, which would leave the volume registered after failing, so that a
-    // later path call (SFTP, Lua, a cleanup) could mount a card put in meanwhile behind SOS's
-    // back: no sweep, no new generation, `mounted` false (#445 review). Said as f_mount would.
-    FRESULT fr = open == CARD_NONE ? FR_NOT_READY
-                                   : f_mount(&card.state.fatfs, sd_get_drive_prefix(&card), 1);
+    // No card: no fs_mount(), so that no volume is left for a later path call (SFTP, Lua, a
+    // cleanup) to mount a card put in meanwhile behind SOS's back: no sweep, no new
+    // generation, `mounted` false (#445 review). Said as a mount would (fs_no_card()).
+    fs_why_t why = { 0 };
+    const char *kind = "", *refusal = "";
+    fs_mount_t m = FS_MOUNT_FAILED;
+    if (open == CARD_NONE)
+        fs_no_card(&why);
+    else
+        m = fs_mount(&why, &kind, &refusal);
     last_mount_us = time_us_64();
-    last_mount_no_card = open == CARD_NONE || (fr != FR_OK && detect_says_empty());
+    last_mount_no_card = open == CARD_NONE || (m == FS_MOUNT_FAILED && detect_says_empty());
     uint32_t ms = (uint32_t)((last_mount_us - t0) / 1000);
-    if (fr != FR_OK && detect_says_empty()) {
+    if (m == FS_MOUNT_FAILED && detect_says_empty()) {
         // The switch already said so: no init was tried, so nothing failed (#451).
         if (sh)
             shell_eprintf(sh, "sd: no card in the socket (card detect)\n");
         return false;
     }
-    if (fr != FR_OK) {
-        if (open != CARD_NONE)
-            f_unmount(sd_get_drive_prefix(&card));     // unregister the failed volume
+    if (m == FS_MOUNT_FAILED) {                     // the backend let the failed volume go
         if (sh)
-            shell_eprintf(sh, "mount failed: %s (%d) after %lu ms\n", files_fr_str(fr), fr,
+            shell_eprintf(sh, "mount failed: %s (%d) after %lu ms\n", why.words, why.code,
                          (unsigned long)ms);
         else if (!quiet)
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                    "sd: mount failed: %s (%d)", files_fr_str(fr), fr);
+                    "sd: mount failed: %s (%d)", why.words, why.code);
         return false;
     }
-    if (!cardfs_usable(card.state.fatfs.fs_type)) {     // exFAT only (files/cardfs.h)
-        // Unregistered, so no later path call can mount it behind SOS's back (as for no card
-        // above), and the key forgotten: an encrypted card's layer isn't kept for a card that
-        // isn't used. Nothing was written: f_mount() only reads.
-        refused_fs = card.state.fatfs.fs_type;
-        f_unmount(sd_get_drive_prefix(&card));
+    if (m == FS_MOUNT_REFUSED) {                    // exFAT only (fs/fat/cardfs.h)
+        // Let go by the backend, so no later path call can mount it behind SOS's back (as for
+        // no card above), and the key forgotten: an encrypted card's layer isn't kept for a
+        // card that isn't used. Nothing was written: a mount only reads.
+        refused_kind = refusal;
         crypt_off();
         if (sh) {
-            shell_eprintf(sh, CARDFS_REFUSED_FMT "\n", fs_type(refused_fs));
+            shell_eprintf(sh, CARDFS_REFUSED_FMT "\n", refused_kind);
         } else if (!refused_logged) {
-            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, CARDFS_REFUSED_FMT, fs_type(refused_fs));
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, CARDFS_REFUSED_FMT, refused_kind);
         }
         refused_logged = true;
         return false;
     }
-    card.state.mounted = true;
-    mount_generation++;
+    card.state.mounted = true;                      // counted by the backend: sdcard_count_mount()
+    mounted_kind = kind;
     ra_mounted();
     if (card_kind == KIND_ENCRYPTED)
         repair_after_mount();
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
-            "sd: mounted %s%s in %lu ms", fs_type(card.state.fatfs.fs_type),
+            "sd: mounted %s%s in %lu ms", mounted_kind,
             card_kind == KIND_ENCRYPTED ? " (encrypted)" : "", (unsigned long)ms);
     // Settle and empty the staging directories (docs/design/fs-layout.md §4): a few small files
     // at most, before anything can stage a new one.
@@ -854,13 +848,13 @@ static void cmd_info(shell_t *sh) {
     }
     if (!mount(sh)) {
         say_card(sh, CARD_SAY_INFO, false);     // a card that can't be opened, named (#663)
-        if (refused_fs)                         // and why it isn't used (exfat-only.md §3.2)
-            shell_printf(sh, "volume: %s (not used: exFAT only)\n", fs_type(refused_fs));
+        if (refused_kind)                       // and why it isn't used (exfat-only.md §3.2)
+            shell_printf(sh, "volume: %s (not used: exFAT only)\n", refused_kind);
         return;
     }
-    FATFS *fs;
-    DWORD free_clusters;
-    FRESULT fr = freecount_get(sd_get_drive_prefix(&card), &free_clusters, &fs);
+    fs_volume_t vol;
+    fs_why_t why = { 0 };
+    fs_err_t err = fs_volume(&vol, FS_VOLUME_FREE, &why);
     uint64_t card_mb = (uint64_t)card.state.sectors * 512 / (1024 * 1024);
     shell_printf(sh, "card:   %s, %llu MB, SPI clock %lu kHz\n", card_type(),
                  (unsigned long long)card_mb, (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000));
@@ -881,14 +875,13 @@ static void cmd_info(shell_t *sh) {
     } else {
         shell_printf(sh, "crypt:  none (a plain card)\n");
     }
-    if (fr != FR_OK) {
-        shell_printf(sh, "free:   f_getfree failed: %s\n", files_fr_str(fr));
+    if (err != FS_OK) {
+        shell_printf(sh, "free:   f_getfree failed: %s\n", why.words);
         return;
     }
-    uint64_t csize = (uint64_t)fs->csize * 512;
-    shell_printf(sh, "volume: %s, %llu MB, %llu MB free, cluster %llu bytes\n",
-                 fs_type(fs->fs_type), (unsigned long long)((fs->n_fatent - 2) * csize >> 20),
-                 (unsigned long long)(free_clusters * csize >> 20), (unsigned long long)csize);
+    shell_printf(sh, "volume: %s, %llu MB, %llu MB free, cluster %llu bytes\n", vol.kind,
+                 (unsigned long long)(vol.total >> 20), (unsigned long long)(vol.free_bytes >> 20),
+                 (unsigned long long)vol.unit);
 }
 
 // Write then read back a test file, timing both. Feeds the watchdog between blocks.
@@ -1028,7 +1021,7 @@ static bool files_in_use(shell_t *sh) {
 // initializes the card afresh (a swapped card isn't the old one).
 static void drop_card(const char *why) {
     bool was = card.state.mounted;
-    f_unmount(sd_get_drive_prefix(&card));
+    fs_unmount();
     card.state.mounted = false;
     crypt_off();
     card.state.m_Status |= STA_NOINIT;
@@ -1104,9 +1097,7 @@ void sdcard_detect_setup(int gpio) {
 }
 
 void sdcard_poll(void) {
-#if SOS_HAVE_DIRTABLE
-    dirtable_board_poll();              // between FatFs calls: pressure, idle release (§3.5)
-#endif
+    fs_card_event(FS_CARD_POLL);        // between the card's calls: pressure, idle release
     settle_lost();
     if (detect_gpio < 0 || checking || formatting)
         return;
@@ -1160,18 +1151,16 @@ bool sdcard_info(sdcard_info_t *info) {
     *info = (sdcard_info_t){0};
     if (!sdcard_mount(NULL))
         return false;
-    FATFS *fs;
-    DWORD free_clusters;
-    FRESULT fr = freecount_get(sd_get_drive_prefix(&card), &free_clusters, &fs);
+    fs_volume_t vol;
+    bool free_ok = fs_volume(&vol, FS_VOLUME_FREE, NULL) == FS_OK;
     info->card = card_type();
     info->card_bytes = (uint64_t)card.state.sectors * 512;
     info->encrypted = card_kind == KIND_ENCRYPTED;
-    info->fs = fs_type(card.state.fatfs.fs_type);
-    if (fr == FR_OK) {
-        uint64_t csize = (uint64_t)fs->csize * 512;
-        info->total = (uint64_t)(fs->n_fatent - 2) * csize;
-        info->free = (uint64_t)free_clusters * csize;
-        info->cluster = (uint32_t)csize;
+    info->fs = mounted_kind;
+    if (free_ok) {
+        info->total = vol.total;
+        info->free = vol.free_bytes;
+        info->cluster = vol.unit;
         info->free_ok = true;
     }
     return true;
@@ -1181,12 +1170,12 @@ bool sdcard_mounted(void) {
     return card.state.mounted;
 }
 
-uint32_t sdcard_cluster_bytes(void) {
-    return card.state.mounted ? (uint32_t)card.state.fatfs.csize * FF_MIN_SS : 0;
-}
-
 uint32_t sdcard_generation(void) {
     return mount_generation;
+}
+
+void sdcard_count_mount(void) {
+    mount_generation++;
 }
 
 // The messages are a stderr's (shell_eprintf()), and a refusal fails the command
@@ -1240,7 +1229,7 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
     }
     if (files_in_use(sh))
         return;
-    f_unmount(sd_get_drive_prefix(&card));
+    fs_unmount();
     card.state.mounted = false;
     crypt_off();
     card.state.m_Status |= STA_NOINIT;      // next mount initializes the card at the new rate
@@ -1259,7 +1248,6 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
 
 // --- format --------------------------------------------------------------------------------------
 
-#define FORMAT_WORK_BYTES    (32 * 1024)    // bigger is faster (f_mkfs writes this much at once)
 
 static bool format_plain;                   // no encryption
 static uint8_t format_cid[CARDID_LEN];      // the card the question showed (#559)
@@ -1389,14 +1377,14 @@ static void format_answered(shell_t *sh, const char *answer) {
     }
     if (files_in_use(sh))
         return;
-    // DMA target: f_mkfs's work buffer (psram.md §3.2)
-    void *work = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, FORMAT_WORK_BYTES);
+    // DMA target: the format's work buffer (psram.md §3.2)
+    size_t work_len = fs_format_work();
+    void *work = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, work_len);
     if (!work) {
         shell_printf(sh, "not formatted: out of memory\n");
         return;
     }
-    const char *drive = sd_get_drive_prefix(&card);
-    f_unmount(drive);
+    fs_unmount();
     card.state.mounted = false;
     crypt_off();
     // Initialized again for real, so its CID is read again: card detect sleeps while the
@@ -1419,16 +1407,14 @@ static void format_answered(shell_t *sh, const char *answer) {
         heap_release(HEAP_FILES, work);
         return;
     }
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: formatting the card as exFAT%s",
-            format_plain ? "" : ", encrypted");
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: formatting the card as %s%s",
+            fs_format_kind(), format_plain ? "" : ", encrypted");
 
-    MKFS_PARM opt;
-    cardfs_mkfs_parm(&opt);
     uint64_t t0 = time_us_64();
     memset(&io_stats, 0, sizeof(io_stats));
     formatting = true;
-    // No FM_SFD: writes a new partition table with one partition over the whole card.
-    FRESULT fr = f_mkfs(drive, &opt, work, FORMAT_WORK_BYTES);
+    fs_why_t why = { 0 };
+    fs_err_t err = fs_format(work, work_len, &why);    // a new partition table, one partition
     formatting = false;
     uint32_t ms = (uint32_t)((time_us_64() - t0) / 1000);
     heap_release(HEAP_FILES, work);
@@ -1438,18 +1424,18 @@ static void format_answered(shell_t *sh, const char *answer) {
             (unsigned long)io_stats.sectors, (unsigned long)io_stats.last_sector,
             (unsigned long)io_stats.last_count);
     crypt_off();                            // mount() finds the card's kind again
-    if (fr != FR_OK) {
+    if (err != FS_OK) {
         sdcrypt_wipe(new_key, sizeof(new_key));
-        // FatFs's own text, not files_fr_str(): FILES_FULL is FR_MKFS_ABORTED (files/fresult.h),
-        // and here, from f_mkfs(), that value means what FatFs says.
+        // The backend's own words (FatFs's text, not files_fr_str(): FILES_FULL is
+        // FR_MKFS_ABORTED, files/fresult.h, and from f_mkfs() that value means what FatFs says).
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR,
-                "sd: format failed: %s (%d) after %lu ms", FRESULT_str(fr), fr,
+                "sd: format failed: %s (%d) after %lu ms", why.words, why.code,
                 (unsigned long)ms);
-        shell_printf(sh, "format failed: %s\n", FRESULT_str(fr));
+        shell_printf(sh, "format failed: %s\n", why.words);
         return;
     }
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
-            "sd: formatted as exFAT in %lu ms", (unsigned long)ms);
+            "sd: formatted as %s in %lu ms", fs_format_kind(), (unsigned long)ms);
     unmounted_by_hand = false;              // a confirmed format mounts the card it made (#766)
     if (mount(sh)) {
         shell_printf(sh, "formatted in %lu.%lu s\n", (unsigned long)(ms / 1000),
@@ -1936,9 +1922,9 @@ static check_job_t *check_begin(shell_t *sh, bool fix, char *why, size_t why_len
     checking = true;
     check_stop = false;
     check_fix = fix;
-    // A mount that failed leaves its volume registered with FatFs, and any f_* call would then
-    // try that mount again, reaching the card: unregister it (no card access).
-    f_unmount(sd_get_drive_prefix(&card));
+    // Nothing left mounted for a path call to reach the card through while the check runs (no
+    // card access).
+    fs_unmount();
     card_open_t open = card_open(NULL);
     if (open == CARD_NONE)
         return check_refused(sh, NULL, why, why_len, "no card");
@@ -1968,7 +1954,7 @@ static check_job_t *check_begin(shell_t *sh, bool fix, char *why, size_t why_len
     fsck_io_t io = {
         .read = check_read, .report = check_report, .write = fix ? check_write : NULL, .ctx = j,
         .sectors = sectors,
-        .upcase = ff_wtoupper,          // FatFs's own case folding, for exFAT's name hashes
+        .upcase = fs_fat_name_fold,     // FatFs's own case folding, for exFAT's name hashes
     };
     if (fix)
         j->r = fsck_repair_new(&io, j->mem, j->mem_len);
@@ -2025,7 +2011,7 @@ bool sdcard_ext4_test_begin(uint64_t *sectors, char *why, size_t why_len) {
         return false;
     }
     checking = true;
-    f_unmount(sd_get_drive_prefix(&card));      // a failed mount's volume: unregistered
+    fs_unmount();                               // nothing left for a path call to mount
     card_open_t open = card_open(NULL);
     *sectors = open == CARD_READY ? get_num_sectors_layer(&card) : 0;
     if (*sectors)
@@ -2132,7 +2118,7 @@ void sdcard_owner_gone(void) {
     if (checking)
         check_stop = true;
     if (card.state.mounted)
-        f_unmount(sd_get_drive_prefix(&card));
+        fs_unmount();
     card.state.mounted = false;
     crypt_off();
 }
@@ -2350,8 +2336,7 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
     // Contiguous sectors starting at the root directory's first sector. The root directory is
     // one cluster (64 sectors with 32 KB clusters), so most of them are other data: the timing
     // is the same, but the numbers aren't of directory sectors only.
-    FATFS *fs = &card.state.fatfs;
-    uint32_t start = (uint32_t)(fs->database + (LBA_t)(fs->dirbase - 2) * fs->csize);
+    uint32_t start = fs_fat_root_sector();
     uint32_t raw_off = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;
     if ((uint64_t)start + n + raw_off > card.state.sectors) {
         shell_eprintf(sh, "sd rbench: %lu sectors from %lu run past the card\n",
@@ -2592,7 +2577,7 @@ void sdcard_health_state(sdcard_health_t *out) {
     // Locked because the key doesn't open it: not for lack of a key yet (a board not set up)
     // or of memory, which mount() looks at again.
     out->locked = card_kind == KIND_LOCKED && !locked_without_key && !locked_no_memory;
-    out->fs = card.state.mounted ? fs_type(card.state.fatfs.fs_type) : NULL;
+    out->fs = card.state.mounted ? mounted_kind : NULL;
     out->busy = checking ? "sd check running"
               : formatting ? "card being formatted"
               : unmounted_by_hand ? "card unmounted by hand" : NULL;

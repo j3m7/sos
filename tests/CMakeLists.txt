@@ -184,9 +184,10 @@ set(FS_LAYER_SRC ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_table.c)
 set(FS_STUB_SRC ${FS_LAYER_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/fs_stub_backend.c
     ${SOS_ROOT}/src/time/timeconv.c)
 set(FS_FAT_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_fat.c ${SOS_ROOT}/src/fs/fs_fat_fold.c
+    ${SOS_ROOT}/src/fs/fs_fat_vol.c ${SOS_ROOT}/src/fs/fat/cardfs.c
     ${SOS_ROOT}/src/fs/fat/logreaders.c
     ${SOS_ROOT}/src/fs/fat/fattime.c ${SOS_ROOT}/src/fs/fat/freecount.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/sdcard_long_call_stub.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/fs_fat_board_stubs.c
     ${SOS_ROOT}/src/time/timeconv.c ${CMAKE_CURRENT_SOURCE_DIR}/fs_fat_unwrapped.c)
 
 # src/files/files.c and rm.c: the file commands' words (`cat 'my file'`), ls's listing, and the card side
@@ -1482,9 +1483,9 @@ target_include_directories(test_freecount PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_freecount PRIVATE fatfs_host)
 add_test(NAME freecount COMMAND test_freecount)
 
-# src/files/cardfs.c (#969): exFAT cards only. A FAT32 (or FAT16) image mounts in FatFs but is
+# src/fs/fat/cardfs.c (#969): exFAT cards only. A FAT32 (or FAT16) image mounts in FatFs but is
 # refused, with nothing written; `sd format`'s parameters make it an exFAT card that is used.
-add_executable(test_cardfs test_cardfs.c fsck_disk.c ${SOS_ROOT}/src/files/cardfs.c)
+add_executable(test_cardfs test_cardfs.c fsck_disk.c ${SOS_ROOT}/src/fs/fat/cardfs.c)
 target_include_directories(test_cardfs PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_cardfs PRIVATE fatfs_host)
 add_test(NAME cardfs COMMAND test_cardfs)
@@ -1837,6 +1838,7 @@ target_include_directories(test_du_fatfs BEFORE PRIVATE ${FATFS_DIR}
 target_include_directories(test_du_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_libraries(test_du_fatfs PRIVATE fatfs_host)
+target_link_options(test_du_fatfs PRIVATE -Wl,--wrap=fs_volume)
 add_test(NAME du_fatfs COMMAND test_du_fatfs)
 # src/files/tail.c on real FatFs (#715): tail [<n>] <file> reads only the end; tail -f
 # follows appends, starts over on truncation, ends when the file or the card is gone, retries
@@ -2373,11 +2375,11 @@ add_test(NAME fs_layer_own_lock COMMAND test_fs_layer_own_lock)
 # calls wrapped as in the firmware (logreaders.c, fclose_wrap.c, and fattime.c's get_fattime):
 # the hooks are tests/fs_layer_fat_hooks.h's. test_fs_fat: what the shared tests don't reach.
 set(FS_FAT_TEST_SOURCES fsck_disk.c ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_fat.c
-    ${SOS_ROOT}/src/fs/fs_fat_fold.c
+    ${SOS_ROOT}/src/fs/fs_fat_fold.c ${SOS_ROOT}/src/fs/fs_fat_vol.c ${SOS_ROOT}/src/fs/fat/cardfs.c
     ${SOS_ROOT}/src/fs/fs_gets.c ${SOS_ROOT}/src/fs/fs_table.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/fs/fat/logreaders.c ${SOS_ROOT}/src/fs/fat/fclose_wrap.c
     ${SOS_ROOT}/src/fs/fat/fattime.c ${SOS_ROOT}/src/fs/fat/freecount.c
-    sdcard_long_call_stub.c ${SOS_ROOT}/src/time/timeconv.c)
+    fs_fat_board_stubs.c ${SOS_ROOT}/src/time/timeconv.c)
 foreach(t test_fs_layer_fatfs test_fs_fat)
     if (t STREQUAL test_fs_layer_fatfs)
         add_executable(${t} test_fs_layer.c ${FS_FAT_TEST_SOURCES})

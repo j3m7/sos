@@ -13,10 +13,8 @@
 
 #include "ff.h"
 
-// The refusal, for mount(), `sd info` and `sd check` alike (design §7, 3); `%s` is
-// cardfs_name() of the card's format.
-#define CARDFS_REFUSED_FMT "sd: the card is %s; SOS uses exFAT cards only: 'sd format' on the " \
-                           "console erases and formats it, or format it as exFAT on a computer"
+// The refusal's words, CARDFS_REFUSED_FMT, are in fs/fs_fat.h, which has no FatFs header.
+#include "fs/fs_fat.h"
 
 // Does SOS use a volume FatFs mounted as `fs_type` (FATFS.fs_type: FS_FAT12 ... FS_EXFAT)?
 bool cardfs_usable(BYTE fs_type);

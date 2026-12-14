@@ -6,7 +6,7 @@
 // The layer has checked everything that is the same over every backend before a call comes here
 // (fs.c). What this file adds:
 //   - Paths: FatFs reads a path its own way where the layer's rules differ (path_ok()).
-//   - Errors: §4.2's table (map()), and the causes asked again: FR_DENIED by a look at the path
+//   - Errors: §4.2's table (fs_fat_map()), and the causes asked again: FR_DENIED by a look at the path
 //     (fs_fat_denied(), shared with files_error_at()), FR_INVALID_NAME by the name's length, a
 //     short f_write() as FS_NOSPC.
 //   - The lock: FatFs's FF_FS_LOCK refuses conflicts itself while phase 2 runs (own_lock,
@@ -20,6 +20,7 @@
 // logreaders.c's and fclose_wrap.c's wraps (CMakeLists.txt), and get_fattime through fattime.c's.
 
 #include "fs/fs_fat.h"
+#include "fs/fs_fat_int.h"
 
 #include <limits.h>
 #include <string.h>
@@ -107,7 +108,7 @@ static bool name_too_long(const char *path) {
 // FRESULT to fs_err_t (ext4.md §4.2). FR_DENIED and FR_INVALID_NAME are asked again by map_at()
 // and map_name() where the call has a path; without one, FR_DENIED is a handle used against its
 // mode, which the layer refuses before it gets here.
-static fs_err_t map(FRESULT fr) {
+fs_err_t fs_fat_map(FRESULT fr) {
     switch (fr) {
     case FR_OK:                  return FS_OK;
     case FR_DISK_ERR:            return FS_IO;
@@ -136,7 +137,7 @@ static fs_err_t map(FRESULT fr) {
 }
 
 static fs_err_t map_name(FRESULT fr, const char *path) {
-    return fr == FR_INVALID_NAME && name_too_long(path) ? FS_NAMETOOLONG : map(fr);
+    return fr == FR_INVALID_NAME && name_too_long(path) ? FS_NAMETOOLONG : fs_fat_map(fr);
 }
 
 // A result of a call that removes `path` (`removing`), or makes or writes it: FR_DENIED's cause
@@ -252,7 +253,7 @@ static fs_err_t fat_read(fs_file_store_t *s, void *buf, size_t n, size_t *got) {
     UINT br = 0;
     FRESULT fr = f_read(fil(s), buf, n > UINT_MAX ? UINT_MAX : (UINT)n, &br);
     *got = br;
-    return map(fr);
+    return fs_fat_map(fr);
 }
 
 // f_write() says a full card by writing short with FR_OK (files/fresult.h's FILES_FULL).
@@ -263,7 +264,7 @@ static fs_err_t fat_write(fs_file_store_t *s, const void *buf, size_t n, size_t 
     FRESULT fr = f_write(fil(s), buf, (UINT)n, &bw);
     *put = bw;
     if (fr != FR_OK)
-        return map(fr);
+        return fs_fat_map(fr);
     return bw < n ? FS_NOSPC : FS_OK;
 }
 
@@ -273,7 +274,7 @@ static fs_err_t fat_seek(fs_file_store_t *s, uint64_t pos) {
     FIL *fp = fil(s);
     FRESULT fr = f_lseek(fp, (FSIZE_t)pos);
     if (fr != FR_OK)
-        return map(fr);
+        return fs_fat_map(fr);
     return f_tell(fp) < pos && (fp->flag & FA_WRITE) ? FS_NOSPC : FS_OK;
 }
 
@@ -293,11 +294,11 @@ static fs_err_t fat_file_id(const fs_file_store_t *s, fs_id_t *id) {
 }
 
 static fs_err_t fat_truncate(fs_file_store_t *s) {
-    return map(f_truncate(fil(s)));
+    return fs_fat_map(f_truncate(fil(s)));
 }
 
 static fs_err_t fat_sync(fs_file_store_t *s) {
-    return map(f_sync(fil(s)));
+    return fs_fat_map(f_sync(fil(s)));
 }
 
 // With a time, as tar.c closes an extracted file (#681): FatFs writes the entry, and its date,
@@ -309,13 +310,13 @@ static fs_err_t fat_close(fs_file_store_t *s, const int64_t *mtime) {
     FIL *fp = fil(s);
     WORD fdate, ftime;
     if (!mtime || !timeconv_to_fat(*mtime, &fdate, &ftime))
-        return map(f_close(fp));
+        return fs_fat_map(f_close(fp));
     UINT bw;
     f_write(fp, "", 0, &bw);
     fattime_pin((uint32_t)fdate << 16 | ftime);
     FRESULT fr = f_close(fp);
     fattime_pin(0);
-    return map(fr);
+    return fs_fat_map(fr);
 }
 
 // --- names and directories ------------------------------------------------------------------
@@ -365,7 +366,7 @@ static fs_err_t fat_readdir(fs_dir_store_t *s, fs_stat_t *st) {
     FILINFO fi;
     FRESULT fr = f_readdir(&d->dir, &fi);
     if (fr != FR_OK)
-        return map(fr);
+        return fs_fat_map(fr);
     if (fi.fname[0])
         from_info(&fi, st);
     return FS_OK;
@@ -401,13 +402,13 @@ static fs_err_t fat_dir_seek(fs_dir_store_t *s, uint64_t pos) {
     fat_dir_t *d = fdir(s);
     d->ended = false;
     if (pos == 0)
-        return map(f_rewinddir(&d->dir));
+        return fs_fat_map(f_rewinddir(&d->dir));
     FRESULT fr = pos > UINT32_MAX ? FR_INT_ERR : ffx_dir_seek(&d->dir, (DWORD)pos);
     if (fr != FR_INT_ERR)
-        return map(fr);
+        return fs_fat_map(fr);
     fr = f_rewinddir(&d->dir);
     if (fr != FR_OK)
-        return map(fr);
+        return fs_fat_map(fr);
     d->ended = true;
     d->end_pos = pos;
     return FS_OK;
@@ -416,7 +417,7 @@ static fs_err_t fat_dir_seek(fs_dir_store_t *s, uint64_t pos) {
 static fs_err_t fat_closedir(fs_dir_store_t *s) {
     fat_dir_t *d = fdir(s);
     d->ended = false;
-    return map(f_closedir(&d->dir));
+    return fs_fat_map(f_closedir(&d->dir));
 }
 
 static fs_err_t fat_mkdir(const char *path) {
@@ -486,7 +487,7 @@ static fs_err_t fat_space(uint64_t *total, uint64_t *free_bytes) {
     FATFS *fs;
     FRESULT fr = freecount_get("", &free_clusters, &fs);
     if (fr != FR_OK)
-        return map(fr);
+        return fs_fat_map(fr);
     uint64_t cluster = (uint64_t)fs->csize * FF_MAX_SS;
     *total = (uint64_t)(fs->n_fatent - 2) * cluster;
     *free_bytes = (uint64_t)free_clusters * cluster;
@@ -514,6 +515,14 @@ static fs_err_t fat_key_of(const char *path, fs_key_t *key) {
 
 const fs_backend_t fs_fat_backend = {
     .own_lock = true,
+    .kind = "exFAT",                    // what format makes (fat/cardfs.c)
+    .format_work = FS_FAT_FORMAT_WORK,
+    .no_card = { "The physical drive cannot work", 3 },     // FRESULT_str(FR_NOT_READY)
+    .mount = fs_fat_mount,
+    .unmount = fs_fat_unmount,
+    .format = fs_fat_format,
+    .volume = fs_fat_volume,
+    .card_event = fs_fat_card_event,
     .open = fat_open,
     .read = fat_read,
     .write = fat_write,

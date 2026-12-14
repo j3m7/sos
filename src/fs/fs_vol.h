@@ -22,9 +22,10 @@ typedef enum {
     FS_MOUNT_REFUSED,                   // a volume SOS doesn't use: `refusal` names it ("FAT32")
 } fs_mount_t;
 
-// What the card's code saw, for the backend's own state below the volume: FS_CARD_UP once the
-// card is initialized again (before a mount), FS_CARD_OFF when it is gone or unmounted by hand
-// (the directory tables drop their memory), FS_CARD_POLL from the main loop's card poll.
+// What the card's code saw, for the backend's own state below the volume: FS_CARD_UP once, when
+// the card's driver starts (before the first mount), FS_CARD_OFF whenever the card's layer is
+// let go (unmounted, gone, formatted, refused: the directory tables drop their memory),
+// FS_CARD_POLL from the main loop's card poll.
 typedef enum {
     FS_CARD_UP,
     FS_CARD_OFF,

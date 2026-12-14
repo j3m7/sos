@@ -56,8 +56,6 @@ int sdcard_detect_gpio(void);
 // after `sd unmount`: a card put in is asked for). A pin read and a comparison when nothing changed.
 void sdcard_poll(void);
 
-// The mounted volume's cluster size in bytes (0 if none is mounted). Costs nothing.
-uint32_t sdcard_cluster_bytes(void);
 
 // When the last mount attempt ended (time since boot, us; 0: none yet), whoever asked and
 // however it ended: the log writer's quiet retry waits a minute after it (core/logfile.h).
@@ -82,6 +80,9 @@ typedef struct {
 bool sdcard_info(sdcard_info_t *info);
 // Changes every time a card is mounted (the same card again too).
 uint32_t sdcard_generation(void);
+// The file layer's backend counts a mount (fs/fs_fat_vol.c), before the layer reads the card id
+// (fs_backend.h: mount() moves card_id() on before it returns).
+void sdcard_count_mount(void);
 
 // What the `card` health check needs to know before it touches the card (it never mounts one):
 // whether a card is mounted and what it is, and whether anything else owns the card now. Reads

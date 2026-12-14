@@ -5,8 +5,6 @@
 # Entries only go: a pull request that moves a file takes its entry off. #1198 ends with none.
 
 # FatFs's own code, which goes behind the backend (#1198, item 1).
-src/files/sdcard.c | ff.h | mount and format: FatFs's, behind the backend (#1198)
-src/files/cardfs.h | ff.h | the exFAT-only rule over f_mount() and f_mkfs(): FatFs's, behind the backend (#1198)
 src/files/fresult.h | ff.h | SOS's results in FRESULT; goes with fs_to_fresult()'s last user (#1198)
 
 # Helpers and callers not moved yet.
