@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `mail list` and `mail read` (see mail_read.h).
+// `mail list` and `mail read` (see mail_read.h), through the file layer (src/fs) as the shell
+// that runs the command (files_cred()): the folder's state, its index and its messages are mail
+// data in /var/mail, the shell's own to read.
 
 #include "mail/mail_read.h"
 
@@ -11,11 +13,11 @@
 #include <strings.h>
 
 #include "core/heaptag.h"
-#include "ff.h"
 #include "files/files.h"
 #include "files/holds.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
+#include "fs/fs.h"
 #include "mail/account.h"
 #include "mail/folder.h"
 #include "mail/change.h"
@@ -55,16 +57,24 @@ static void put_out(shell_t *sh, const char *s) {
     shell_write(sh, out, termtext_flush(&t, out));
 }
 
+// Whether `path` is there. The stat on its own frame (noinline), off load()'s, which the
+// deepest mail chains pass through.
+static __attribute__((noinline)) bool there(const fs_cred_t *who, const char *path) {
+    fs_stat_t st;
+    return fs_stat(who, path, &st) == FS_OK;
+}
+
 // The folder's card name ("" for INBOX) from what the user typed: INBOX, a name as the server has
 // it (modified UTF-7) or as shown (UTF-8), with '/' or '.' between levels. The first whose state
-// file exists. False if none has been synced.
-static bool resolve(const char *account, const char *folder, char *mapped, size_t cap,
-                    char *state, size_t state_cap) {
+// file exists. False if none has been synced. On its own frame (noinline): its encoded name is
+// off load()'s, which holds the state file's handle.
+static __attribute__((noinline)) bool resolve(const fs_cred_t *who, const char *account,
+                                              const char *folder, char *mapped, size_t cap,
+                                              char *state, size_t state_cap) {
     if (!folder || !strcasecmp(folder, "INBOX")) {
         mapped[0] = '\0';
         snprintf(state, state_cap, "%s/%s/INBOX.state", MAIL_STATE_DIR, account);
-        FILINFO fi;
-        return f_stat(state, &fi) == FR_OK;
+        return there(who, state);
     }
     char enc[IMAP_TOKEN_MAX + 1];
     const char *forms[2] = {folder, NULL};
@@ -76,14 +86,14 @@ static bool resolve(const char *account, const char *folder, char *mapped, size_
             if (mail_folder_map(forms[f], strlen(forms[f]), delims[d], mapped, cap) || !mapped[0])
                 continue;
             int n = snprintf(state, state_cap, "%s/%s/%s.state", MAIL_STATE_DIR, account, mapped);
-            FILINFO fi;
-            if (n > 0 && (size_t)n < state_cap && f_stat(state, &fi) == FR_OK)
+            if (n > 0 && (size_t)n < state_cap && there(who, state))
                 return true;
         }
     return false;
 }
 
 typedef struct {
+    const fs_cred_t *who;               // the command's shell's (files_cred()), for every read
     char account[MAIL_NAME_MAX + 1];
     char maildir[MAIL_SYNC_PATH_MAX];
     char state[MAIL_SYNC_PATH_MAX];     // the state file (2d: written back by the changes)
@@ -94,7 +104,7 @@ typedef struct {
     // `mail list` only (#961): <folder>.idx, open while the list walks it from its end (its UIDs
     // strictly increase, the list's decrease, so one pass serves the whole list), and the scan
     // of a message the index doesn't have.
-    FIL ix;
+    fs_file_t ix;
     bool ix_open;
     files_hold_t ix_hold;
     uint32_t ix_pos;                    // the next record to look at is ix_pos - 1
@@ -117,25 +127,26 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
         shell_job_failed(sh);
         return NULL;
     }
+    const fs_cred_t *who = files_cred(sh);
     char mapped[MAIL_FOLDER_MAX + 1], state[MAIL_SYNC_PATH_MAX];
-    if (!resolve(account, folder, mapped, sizeof(mapped), state, sizeof(state))) {
+    if (!resolve(who, account, folder, mapped, sizeof(mapped), state, sizeof(state))) {
         shell_eprintf(sh, "%s: %s: %s hasn't been synced (mail sync %s%s%s)\n", cmd, account,
                       folder ? "that folder" : "INBOX", account, folder ? " " : "",
                       folder ? folder : "");
         shell_job_failed(sh);
         return NULL;
     }
-    FIL f;
-    if (f_open(&f, state, FA_READ) != FR_OK) {
+    fs_file_t f;                            // where the FIL was
+    if (fs_open(&f, who, state, FS_O_READ) != FS_OK) {
         shell_eprintf(sh, "%s: the folder's state can't be read\n", cmd);
         shell_job_failed(sh);
         return NULL;
     }
-    FSIZE_t size = f_size(&f);
+    uint64_t size = fs_size(&f);
     // The directory is writable from any shell: a state file larger than any real one is refused
     // before anything is allocated for it.
     if (size > MAIL_STATE_FILE_MAX) {
-        f_close(&f);
+        fs_close(&f);
         shell_eprintf(sh, "%s: the folder's state isn't valid (too large); sync it again\n", cmd);
         shell_job_failed(sh);
         return NULL;
@@ -146,29 +157,30 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     // Up to ~64 KB at the largest cap, held while the listing drains: it leaves HEAP_RESERVE
     // free for SSH logins and TLS (#764).
     size_t need = sizeof(list_job_t) + n * sizeof(mail_rec_t) + (size_t)size;
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds an fs_file_t, with FatFs's FIL in it (psram.md §3.2)
     list_job_t *j = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, need);
     if (j)
         memset(j, 0, need);
     else {
-        f_close(&f);
+        fs_close(&f);
         shell_eprintf(sh, "%s: not enough free memory for the folder's state (%u KB)\n", cmd,
                       (unsigned)((need + 1023) / 1024));
         shell_job_failed(sh);
         return NULL;
     }
     uint8_t *raw = (uint8_t *)&j->recs[n];
-    UINT got = 0;
-    FRESULT fr = f_read(&f, raw, (UINT)size, &got);
-    f_close(&f);
+    size_t got = 0;
+    fs_err_t err = fs_read(&f, raw, (size_t)size, &got);
+    fs_close(&f);
     j->st.cap = n;
     j->st.r = j->recs;
-    if (fr != FR_OK || mail_fstate_parse(raw, got, &j->st) != NULL) {
+    if (err != FS_OK || mail_fstate_parse(raw, got, &j->st) != NULL) {
         heap_release(HEAP_MAIL, j);
         shell_eprintf(sh, "%s: the folder's state isn't valid; sync it again\n", cmd);
         shell_job_failed(sh);
         return NULL;
     }
+    j->who = who;
     snprintf(j->account, sizeof(j->account), "%s", account);
     snprintf(j->state, sizeof(j->state), "%s", state);
     j->raw = raw;
@@ -222,7 +234,7 @@ static void index_close(list_job_t *j) {
     if (!j->ix_open)
         return;
     if (!files_card_changed(j->ix_hold))
-        f_close(&j->ix);                    // (another card's FIL is just forgotten)
+        fs_close(&j->ix);                   // (another card's handle is just forgotten)
     j->ix_open = false;
     files_release(j->ix_hold);
 }
@@ -233,15 +245,15 @@ static void index_open(list_job_t *j) {
     char path[MAIL_SYNC_PATH_MAX];
     uint8_t h[MAIL_INDEX_HEADER];
     uint32_t uv = 0, n = 0;
-    UINT got = 0;
+    size_t got = 0;
     if (!mail_index_path(j->state, false, path, sizeof(path)) ||
-        f_open(&j->ix, path, FA_READ) != FR_OK)
+        fs_open(&j->ix, j->who, path, FS_O_READ) != FS_OK)
         return;
     j->ix_open = true;
     j->ix_hold = files_hold();
-    if (f_read(&j->ix, h, sizeof(h), &got) != FR_OK || got != sizeof(h) ||
+    if (fs_read(&j->ix, h, sizeof(h), &got) != FS_OK || got != sizeof(h) ||
         mail_index_header_parse(h, &uv, &n) != NULL || uv != j->st.uidvalidity ||
-        !mail_index_size_ok(f_size(&j->ix), n)) {
+        !mail_index_size_ok(fs_size(&j->ix), n)) {
         index_close(j);
         return;
     }
@@ -260,10 +272,10 @@ static int index_find(list_job_t *j, const mail_rec_t *r, mail_summary_t *out) {
             return -1;
         uint8_t rec[MAIL_INDEX_RECORD];
         mail_index_rec_t x;
-        UINT got = 0;
-        if (f_lseek(&j->ix, MAIL_INDEX_HEADER + (FSIZE_t)(j->ix_pos - 1) * MAIL_INDEX_RECORD) !=
-                FR_OK ||
-            f_read(&j->ix, rec, sizeof(rec), &got) != FR_OK || got != sizeof(rec)) {
+        size_t got = 0;
+        if (fs_seek(&j->ix, MAIL_INDEX_HEADER + (uint64_t)(j->ix_pos - 1) * MAIL_INDEX_RECORD) !=
+                FS_OK ||
+            fs_read(&j->ix, rec, sizeof(rec), &got) != FS_OK || got != sizeof(rec)) {
             index_close(j);
             break;
         }
@@ -289,23 +301,24 @@ static int index_find(list_job_t *j, const mail_rec_t *r, mail_summary_t *out) {
 
 // Record r's summary from its file, through the scan. False if it isn't on the card (or is
 // empty): the list says so.
-// The path and the FIL on their own frame (noinline), apart from list_line's fields (#500).
+// The path and the file handle on their own frame (noinline), apart from list_line's fields
+// (#500).
 static __attribute__((noinline)) bool file_summary(list_job_t *j, const mail_rec_t *r,
                                                    mail_summary_t *out) {
     char path[MAIL_SYNC_PATH_MAX];
-    FIL f;
+    fs_file_t f;                            // where the FIL was
     size_t total = 0;
-    if (!msg_file(j, r, path, sizeof(path)) || f_open(&f, path, FA_READ) != FR_OK)
+    if (!msg_file(j, r, path, sizeof(path)) || fs_open(&f, j->who, path, FS_O_READ) != FS_OK)
         return false;
     mail_hdr_scan_init(&j->scan);
     while (!mail_hdr_scan_done(&j->scan)) {
-        UINT n = 0;
-        if (f_read(&f, j->piece, sizeof(j->piece), &n) != FR_OK || n == 0)
+        size_t n = 0;
+        if (fs_read(&f, j->piece, sizeof(j->piece), &n) != FS_OK || n == 0)
             break;
         mail_hdr_scan_feed(&j->scan, j->piece, n);
         total += n;
     }
-    f_close(&f);
+    fs_close(&f);
     if (!total)
         return false;
     mail_hdr_scan_finish(&j->scan);
