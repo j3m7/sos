@@ -43,7 +43,8 @@
 //   - Times: FAT's: 2-second steps from 1980 to 2107. A written file is stamped from the clock
 //     (fs_mem_set_time()) at fs_sync() and at its close; a created or emptied one has none until
 //     then; a directory is stamped when made, and not when its entries change (decision 21).
-//     fs_set_times() outside FAT's range is FS_INVAL (§4.4); fs_close_at() with one stamps none.
+//     fs_set_times() outside FAT's range is FS_INVAL (§4.4); fs_close_at() with one closes
+//     plainly, dated by the clock if written, as fs_fat.c's fat_close() does.
 //   - Identity (decision 23): over FatFs, a file's first data cluster, which a file gets with
 //     its first byte and loses when cut to empty: so ino comes from a counter when a file first
 //     holds data and is 0 while it is empty; gen is 0. A directory gets one when made and keeps
@@ -624,11 +625,11 @@ static fs_err_t m_close(fs_file_store_t *s, const int64_t *mtime) {
     int i = live(f->node, f->serial);
     if (i < 0)
         return result;                  // a revoked reader's file, removed since: nothing to do
-    if (mtime) {
+    if (mtime && fat_time(*mtime)) {
         nodes[i].mtime = fat_time(*mtime);
         nodes[i].entry_size = nodes[i].size;
     } else {
-        stamp(f, i);
+        stamp(f, i);                    // a date FAT can't hold: a plain close (fat_close())
     }
     if (f->locked && (f->flags & ~FS_O_READ))
         nodes[i].lk_writer = false;
