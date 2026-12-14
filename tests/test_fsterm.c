@@ -72,6 +72,26 @@ static void step_at(uint64_t t) {
 
 // --- tests ---------------------------------------------------------------------------------------
 
+// When it next has work without a key (fsterm_due(), wake-on-event.md §3.4): nothing once the
+// size is answered; a resize's question when it settles; the question's wait and expiry; at once
+// while a question waits to go out.
+TEST(due_says_when_it_next_has_work) {
+    setup();
+    CHECK(fsterm_due(&sh, &term) == UINT64_MAX);
+    uint64_t t0 = now;
+    CHECK(fsterm_resized(&term, KEY_RESIZED));
+    CHECK(fsterm_due(&sh, &term) == t0 + FSTERM_RESIZE_SETTLE_US);
+    step_at(t0 + FSTERM_RESIZE_SETTLE_US);      // asked now: its wait, then its expiry
+    CHECK_EQ(nasked, 1);
+    CHECK(fsterm_due(&sh, &term) == now + 500 * MS);
+    fsterm_ask_size(&term);                     // another, behind the one asked
+    CHECK(fsterm_due(&sh, &term) == now + 500 * MS);
+    memset(&term, 0, sizeof(term));
+    fsterm_ask_size(&term);                     // to send: work now
+    CHECK(fsterm_due(&sh, &term) == 0);
+}
+
+
 TEST(other_keys_are_not_a_resize) {
     setup();
     CHECK(!fsterm_resized(&term, 'a'));
@@ -149,4 +169,5 @@ TEST_MAIN(
     RUN(a_burst_asks_once_per_max_wait);
     RUN(many_at_once_ask_once);
     RUN(a_question_waits_for_the_last_answer);
+    RUN(due_says_when_it_next_has_work);
 )

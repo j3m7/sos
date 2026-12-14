@@ -956,7 +956,8 @@ shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *
     if (how == SHELL_FEED_QUIT)
         how = SHELL_FEED_CANCEL;
     p->capturing = true;
-    if (how == SHELL_FEED_STEP) {
+    shell_wait_t keep = sh->job.wait;       // the producer's wait isn't the pager's: it is fed
+    if (how == SHELL_FEED_STEP) {           // every step of the pager, as before
         more = step(sh, arg, false);
         if (more && p->done && !sh->ask.fn) {   // head has its lines, or the capture is full:
             step(sh, arg, true);                // ended silently
@@ -965,6 +966,7 @@ shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *
     } else {
         step(sh, arg, true);
     }
+    sh->job.wait = keep;
     p->capturing = false;
     if (how == SHELL_FEED_CANCEL) {
         pipe_drop(sh);
@@ -1194,6 +1196,7 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
     void *arg = p->prod_arg;
     bool more = false;
     p->capturing = true;
+    shell_wait_t keep = sh->job.wait;       // the command's wait isn't watch's: fed every step
     if (step) {
         more = step(sh, arg, cancel);
         if (more && p->done && !sh->ask.fn && !cancel) {     // a screen's worth: ended quietly
@@ -1201,6 +1204,7 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
             more = false;
         }
     }
+    sh->job.wait = keep;
     p->capturing = false;
     if (cancel) {
         pipe_drop(sh);
@@ -1347,6 +1351,94 @@ static void cmd_ended(shell_t *sh, chain_t *c, int k) {
         c->ring[k - 1].discard = true;
 }
 
+// --- waits (docs/design/wake-on-event.md §3.4) ----------------------------------------------
+
+// A waiting job whose line has a stage that ticks (tee, `>`: a stalled stream's sync) is stepped
+// at least this often, so its file is still synced within about SYNC_US's second and a half: the
+// tick runs in the job's step outside the foreground (bg_step(), shell_sub_step()).
+#define TICK_WAIT_US 500000u
+
+static void wait_for(shell_t *sh, uint64_t at, uint32_t on) {
+    shell_wait_t *w = &sh->job.wait;
+    if (!at)
+        at = 1;                         // due already: the earliest wins
+    if (!w->at || at < w->at)
+        w->at = at;
+    w->on |= on;
+    w->pass = loop_pass_now();
+}
+
+void shell_job_ready(shell_t *sh) {
+    sh->job.wait.ready = true;
+    loop_due_now();
+}
+
+void shell_job_wait_until(shell_t *sh, uint64_t at_us) {
+    wait_for(sh, at_us, 0);
+}
+
+void shell_job_wait_room(shell_t *sh, uint64_t until_us) {
+    // Where shell_write_space() would size it: a ring, a capture or a file waits for no one.
+    if (to_ring(sh))
+        return;
+    pipe_sink_t sink = sh->job.pipe.sink;
+    if ((sink == PIPE_SINK_PAGER || sink == PIPE_SINK_CAPTURE) && to_pipe(sh))
+        return;
+    if (sh->job.pipe.to_file && to_pipe(sh))
+        return;
+    uint64_t at = shell_now_us() + SHELL_ROOM_WAIT_US;
+    wait_for(sh, until_us < at ? until_us : at, 0);
+}
+
+void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until_us) {
+    wait_for(sh, until_us, classes);
+}
+
+// Combine `from` into `to`, as the calls that made it would.
+static void wait_merge(shell_wait_t *to, const shell_wait_t *from) {
+    if (from->ready)
+        to->ready = true;
+    if (!from->at)
+        return;
+    if (!to->at || from->at < to->at)
+        to->at = from->at;
+    to->on |= from->on;
+    to->pass = from->pass;
+}
+
+static bool ticks(const shell_job_t *j) {
+    if (pipe_ticks(&j->pipe))
+        return true;
+    for (int k = 0; j->chain && k < chain_n(j->chain) - 1; k++)
+        if (pipe_ticks(&j->chain->seg[k]))
+            return true;
+    return false;
+}
+
+// After a step that goes on, outside the foreground's own ticks: a line with a ticking stage
+// waits TICK_WAIT_US at most.
+static void wait_tick_cap(shell_t *sh) {
+    shell_wait_t *w = &sh->job.wait;
+    if (!w->at || w->ready || !ticks(&sh->job))
+        return;
+    uint64_t cap = shell_now_us() + TICK_WAIT_US;
+    if (w->at > cap)
+        w->at = cap;
+}
+
+// Is the job held by its wait now? Not once its time has come or a wake it waits for came after
+// the step that set it. While held, its time is the loop's due time (the cap is longer from
+// phase 3 on).
+static bool job_waits(const shell_job_t *j) {
+    const shell_wait_t *w = &j->wait;
+    if (!w->at || w->ready || shell_now_us() >= w->at)
+        return false;
+    if (w->on && loop_woken_since(w->on, w->pass))
+        return false;
+    loop_due(w->at);
+    return true;
+}
+
 // The line's job: one step of each command still running, in order.
 static bool chain_step(shell_t *sh, void *arg, bool cancel) {
     chain_t *c = arg;
@@ -1371,12 +1463,18 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
     }
     bool any = false;
     memset(c->ring_short, 0, sizeof(c->ring_short));
+    // The line waits only while every running command waits (§3.4): with its own wait, or, reading
+    // an empty ring, on the command before it, which waits.
+    shell_wait_t line = {0};
+    bool all_wait = true;
+    bool waited[PIPE_CMDS_MAX] = {false};
     for (int k = 0; k < chain_n(c); k++) {
         chain_cmd_t *m = &c->cmd[k];
         if (!m->running)
             continue;
         size_t was = k > 0 ? c->ring[k - 1].len : 0;
         c->cur = k;
+        sh->job.wait = (shell_wait_t){0};
         bool more = m->step(sh, m->arg, false);
         c->cur = -1;
         // It took bytes from a ring whose writer, earlier in this step, was offered under half
@@ -1385,7 +1483,20 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
         // so a reader that takes a few bytes a step can't keep the loop awake.
         if (k > 0 && c->ring_short[k - 1] && was >= c->ring[k - 1].len + PIPE_RING / 8 &&
             c->cmd[k - 1].running)
-            shell_hurry(sh);
+            shell_job_ready(sh);
+        shell_wait_t w = sh->job.wait;
+        if (w.ready) {
+            line.ready = true;
+            all_wait = false;
+        } else if (w.at && more) {
+            waited[k] = true;
+            wait_merge(&line, &w);
+        } else if (more && k > 0 && was == 0 && c->ring[k - 1].len == 0 && waited[k - 1] &&
+                   c->cmd[k - 1].running) {
+            waited[k] = true;               // nothing came, nor will before its writer's wait
+        } else {
+            all_wait = false;               // stepped every pass, as before; or it ended
+        }
         if (!more) {
             m->running = false;
             cmd_ended(sh, c, k);
@@ -1393,8 +1504,10 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
             // head in its filters, or its ring is over
             stop_quietly(sh, c, k, !m->failed);
             cmd_ended(sh, c, k);
+            all_wait = false;
         }
     }
+    sh->job.wait = all_wait ? line : (shell_wait_t){.ready = line.ready};
     for (int k = 0; k < chain_n(c); k++)
         any |= c->cmd[k].running;
     if (any)
@@ -1756,8 +1869,10 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
 }
 
 void shell_raw_key(shell_t *sh, int key) {
-    if (sh->job.fn && sh->job.key)
+    if (sh->job.fn && sh->job.key) {
+        sh->job.wait = (shell_wait_t){0};   // a key ends any wait (§3.4)
         sh->job.key(sh, key, sh->job.arg);
+    }
 }
 
 void shell_attached(shell_t *sh) {
@@ -1789,12 +1904,6 @@ void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
     prompt(sh);
 }
 
-// A step has more work ready: no sleep after this pass (#1079; core/loopwake.h).
-void shell_hurry(shell_t *sh) {
-    (void)sh;
-    loop_due_now();
-}
-
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     chain_t *c = sh->job.chain;
     if (c && c->starting && c->cur >= 0) {  // a command of a chain starts: its job is the line's
@@ -1807,6 +1916,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     sh->job.fn = step;
     sh->job.arg = arg;
     sh->job.key = NULL;
+    sh->job.wait = (shell_wait_t){0};
 }
 
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
@@ -2250,8 +2360,11 @@ static void bg_step(shell_t *sh, shell_bg_t *e, bool cancel) {
             pipe_tick(&sh->job.chain->seg[k]);
     }
     bool more = false;
+    sh->job.wait = (shell_wait_t){0};
     if (sh->job.fn) {
         more = sh->job.fn(sh, sh->job.arg, cancel);
+        if (more && !cancel)
+            wait_tick_cap(sh);
         // Offered less than a ring step and wrote nothing: a paced producer (cat, tar's
         // listing) wanting more room than is left, as good as paused (the 0 case above). A job
         // waiting on the network with a nearly full ring counts too: its next write would pause
@@ -2283,12 +2396,14 @@ static void bg_step(shell_t *sh, shell_bg_t *e, bool cancel) {
     bg_leave(sh, e);
 }
 
-// One step of one running background job a pass, in turn (§3.2).
+// One step of one running background job a pass, in turn (§3.2). A job that waits takes no turn
+// (wake-on-event.md §3.4).
 static void bg_poll(shell_t *sh) {
     for (int i = 0; i < SHELL_BG_MAX; i++) {
         int k = (sh->jobs.turn + i) % SHELL_BG_MAX;
         // Not while `fg` shows what it held: it would add as fast as that drains.
-        if (sh->jobs.tab[k].state == SHELL_BG_RUNNING && sh->jobs.tab[k].showing != SHOW_FG) {
+        if (sh->jobs.tab[k].state == SHELL_BG_RUNNING && sh->jobs.tab[k].showing != SHOW_FG &&
+            !job_waits(&sh->jobs.tab[k].job)) {
             sh->jobs.turn = (unsigned char)((k + 1) % SHELL_BG_MAX);
             FSOPS_LINE(sh->jobs.tab[k].line);
             bg_step(sh, &sh->jobs.tab[k], false);
@@ -3062,8 +3177,11 @@ shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel) {
         for (int k = 0; sh->job.chain && k < sh->job.chain->n - 1; k++)
             pipe_tick(&sh->job.chain->seg[k]);
         bool more = false;
+        sh->job.wait = (shell_wait_t){0};
         if (sh->job.fn) {
             more = sh->job.fn(sh, sh->job.arg, false);
+            if (more)
+                wait_tick_cap(sh);      // its ticks run here, only when the outer job steps
             if (more && sh->job.pipe.pending && sh->job.pipe.done) {
                 end_job_quietly(sh);    // head has its lines
                 more = false;
@@ -3076,7 +3194,9 @@ shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel) {
         }
         r = sub_settle(sh, more);
     }
+    shell_wait_t w = r == SHELL_SUB_RUNS ? sh->job.wait : (shell_wait_t){0};
     sub_leave(sh, s);
+    wait_merge(&sh->job.wait, &w);      // the line's wait is the script's (or cron's: unread)
     if (r != SHELL_SUB_RUNS)
         glob_release(&s->glob);
     return r;
@@ -4101,6 +4221,7 @@ static void raw_keys(shell_t *sh, const char *buf, size_t n) {
 #define RAW_PASS_MAX 256
 
 static void poll_raw(shell_t *sh) {
+    bool keyed = sh->ahead.len > 0;
     if (sh->ahead.len) {        // typed after the command that started the job, in the same read
         size_t len = sh->ahead.len;
         sh->ahead.len = 0;
@@ -4118,6 +4239,9 @@ static void poll_raw(shell_t *sh) {
     wipe(buf, sizeof(buf));     // as above
     if (!sh->job.fn)               // key() must not end the job, but don't call NULL if it did
         return;
+    if (!keyed && !total && job_waits(&sh->job))
+        return;                 // every key ends a raw job's wait
+    sh->job.wait = (shell_wait_t){0};
     if (!sh->job.fn(sh, sh->job.arg, false)) {
         sh->job.fn = NULL;
         sh->job.arg = NULL;
@@ -4190,6 +4314,9 @@ static void poll_job(shell_t *sh) {
             shell_printf(sh, "%s", mark);
         }
     }
+    if (!cancel && !stop && job_waits(&sh->job))
+        return;                             // Ctrl-C and Ctrl-Z end a wait; typeahead doesn't
+    sh->job.wait = (shell_wait_t){0};
     bool more = sh->job.fn(sh, sh->job.arg, cancel);
     if (more && !cancel && sh->job.pipe.pending && sh->job.pipe.done) {
         end_job_quietly(sh);                // head has its lines, or the capture is full

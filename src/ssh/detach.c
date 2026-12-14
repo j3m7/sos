@@ -254,7 +254,7 @@ void detach_poll(uint64_t now, bool (*trusted)(const uint8_t *key, size_t len)) 
         // the ring (which keeps the newest) always takes more, so the next pass comes at once
         // (wake-on-event.md §3.1). A job that prints a little on every step still sleeps.
         if (!s->logged_out && s->pass_output > SSH_DETACH_BUDGET / 2)
-            shell_hurry(&s->sh);
+            shell_job_ready(&s->sh);
         if (s->logged_out) {
             release(i, "logged out");
         } else if (trusted && !trusted(s->key, s->key_len)) {

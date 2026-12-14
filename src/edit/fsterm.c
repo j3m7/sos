@@ -99,6 +99,25 @@ bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting) {
     return now >= t->size_wait_until;
 }
 
+static void earliest(uint64_t *due, uint64_t at) {
+    if (at && at < *due)
+        *due = at;
+}
+
+uint64_t fsterm_due(const shell_t *sh, const fsterm_t *t) {
+    if (t->want_size && !t->size_asked)
+        return 0;                       // the query goes out once there's room
+    uint64_t due = UINT64_MAX;
+    if (t->size_asked) {
+        earliest(&due, t->size_wait_until);
+        earliest(&due, t->size_expires);
+    }
+    earliest(&due, t->resize_at);
+    if (sh->io->admin)
+        earliest(&due, t->next_log_check);
+    return due;
+}
+
 void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr) {
     int space;
     while (!screen_drawn(scr) && (space = shell_write_space(sh)) > 0) {

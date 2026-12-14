@@ -28,6 +28,7 @@
 #endif
 
 #define PATH_LEN 256
+#define VIEW_IDLE_US 1000000u           // the longest wait between idle steps (view_step())
 
 typedef struct {
     pager_t pg;
@@ -160,6 +161,14 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
     pager_set_log_waiting(&v->pg, waiting);
     if (draw)
         fsterm_send(sh, &v->term, &v->pg.scr);
+    // Idle, the frame out: nothing to do before a key or the terminal's own time
+    // (wake-on-event.md §3.4); VIEW_IDLE_US at most, as any wait without a time of its own.
+    // Not over a command that still runs (fed each step), nor during a scan.
+    if (draw && !v->live && !pager_busy(&v->pg) && screen_drawn(&v->pg.scr)) {
+        uint64_t at = shell_now_us() + VIEW_IDLE_US;
+        uint64_t term = fsterm_due(sh, &v->term);
+        shell_job_wait_until(sh, term < at ? term : at);
+    }
     return true;
 }
 

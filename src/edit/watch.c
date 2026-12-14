@@ -22,6 +22,7 @@
 #include "shell/words.h"
 
 #define WATCH_CAPTURE_MAX (16 * 1024)   // a screen's worth at most: rows x (cols + 1)
+#define WATCH_IDLE_US 1000000u          // the longest wait between steps (watch_step())
 
 typedef struct {
     watch_frame_t f;
@@ -184,6 +185,21 @@ static bool watch_step(shell_t *sh, void *arg, bool cancel) {
     int waiting = 0;
     if (fsterm_step(sh, &w->term, &waiting))
         fsterm_send(sh, &w->term, &w->scr);
+    // Between runs, with the frame out: nothing to do before the next run, the header's next
+    // second or the terminal's own time, or a key (wake-on-event.md §3.4). WATCH_IDLE_US at most,
+    // as any wait without a time of its own (decision 7).
+    if (!w->running && !w->now && screen_drawn(&w->scr)) {
+        uint64_t at = now + WATCH_IDLE_US;
+        uint64_t tick = ((uint64_t)up + 1) * 1000000;
+        uint64_t term = fsterm_due(sh, &w->term);
+        if (w->next < at)
+            at = w->next;
+        if (tick < at)
+            at = tick;
+        if (term < at)
+            at = term;
+        shell_job_wait_until(sh, at);
+    }
     return true;
 }
 

@@ -92,7 +92,8 @@ int shell_write_space(shell_t *sh) { (void)sh; return space; }
 static shell_job_fn job;
 static void *job_arg;
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
+void shell_job_wait_until(shell_t *s, uint64_t at_us) { (void)s; (void)at_us; }   // its waits: none
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     (void)sh;

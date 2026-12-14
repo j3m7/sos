@@ -158,6 +158,16 @@ typedef void (*shell_key_fn)(shell_t *sh, int key, void *arg);
 #define SHELL_HELD_MAX (16 * 1024)
 #define SHELL_JOB_LINE 48                   // the command line kept for `jobs` and notices
 
+// What a job's last step said about its next (shell_job_ready(), shell_job_wait_*()): not stepped
+// before `at` (0: no wait) unless a wake of a class in `on` came in a pass after `pass`
+// (loop_woken_since()); `ready` beats any wait.
+typedef struct {
+    uint64_t at;
+    uint32_t on;
+    uint32_t pass;
+    bool ready;
+} shell_wait_t;
+
 // What a line owns while it runs (shell_run_job): the foreground's is shell_t's own (`job`); a
 // background job's is parked in its entry and swapped in around its steps, so that inside a step
 // every shell call means what it always did (§3.1); a script's line parks the outer job's
@@ -183,6 +193,7 @@ typedef struct {
     struct shell_sub *route;
     uint32_t owner;             // the line's identity for what it holds board-wide (bigjob,
                                 // shell_job_owner()); 0: not yet
+    shell_wait_t wait;          // what its last step waits for (shell_job_wait_until() etc.)
 } shell_job_t;
 
 typedef enum { SHELL_BG_FREE, SHELL_BG_RUNNING, SHELL_BG_STOPPED, SHELL_BG_DONE } shell_bg_state_t;
@@ -590,14 +601,33 @@ void shell_show_input(shell_t *sh);
 // typed meanwhile is kept and processed afterwards (like a terminal's type-ahead); Ctrl-C
 // cancels the job and drops it.
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg);
-// A job step about to return true calls this when its next step has card or CPU work ready now
-// (the next entries of a directory, the next block of a file): the main loop then skips this
-// pass's 5 ms sleep, so a job that does one item a step isn't paced by the sleep (#1079). Every
-// poll still runs each pass, one step per job, in turn. Never from a step that waits (a network
-// read with nothing yet, a pager or editor waiting for keys, a timer, output room): that would
-// spin the loop for nothing. Any shell, foreground or background: it calls loop_due_now()
-// (core/loopwake.h), which the next pass clears.
-void shell_hurry(shell_t *sh);
+// What a step about to return true (more to do) may say about its next step
+// (docs/design/wake-on-event.md §3.4). Without a call, the job is stepped every pass in the
+// foreground, on its turn in the background, as before. Several calls in one step combine: ready
+// beats every wait; of the times, the earliest wins; an event wait with a time ends at either.
+// The wait lives in the job (it moves with it to and from the background) and is cleared at the
+// start of each step. Input ends any wait: Ctrl-C and Ctrl-Z, and every key of a raw-mode job.
+// Every cancel gets its step. A pipeline waits only while each of its running commands waits (a
+// command reading an empty ring waits on the one before it); a script's line passes its wait on to
+// the script. Cron steps its task every pass, wait or not.
+//
+// Work is ready now: card or CPU work (the next entries of a directory, the next block of a file),
+// so the main loop skips this pass's sleep and the job isn't paced by it (#1079). Never from a step
+// that waits for something (a network read with nothing yet, keys, a timer, output room): that
+// would spin the loop for nothing. It calls loop_due_now() (core/loopwake.h).
+void shell_job_ready(shell_t *sh);
+// Don't step it before `at_us` (shell_now_us()'s clock): `tail -f`'s next look, `watch`'s next run.
+void shell_job_wait_until(shell_t *sh, uint64_t at_us);
+// Its output has no room: the shell picks the wait from where the output goes. None into a
+// pipeline's ring (the next command, stepped in the same job, empties it), a file or a capture;
+// else until `until_us` at the latest, and for now SHELL_ROOM_WAIT_US at most: the channels' room
+// has no wake yet (phase 3 gives each its class).
+#define SHELL_ROOM_WAIT_US 1000u
+void shell_job_wait_room(shell_t *sh, uint64_t until_us);
+// Until a wake of one of `classes` (core/loopwake.h's WAKE_*) comes, or `until_us`. The time is
+// required: the job's own timeout if it has one, else at most 1 s from now (decision 7), so a
+// lost or unlisted wake costs at most that.
+void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until_us);
 bool shell_job_running(const shell_t *sh);
 // A raw-mode job (shell_run_raw) owns the screen: nothing else should write to this shell.
 bool shell_raw_mode(const shell_t *sh);

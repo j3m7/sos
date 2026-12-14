@@ -287,6 +287,8 @@ static bool advance(shell_t *sh, ping_run_t *r) {
         return false;
     if (time_us_64() - r->sent_us >= INTERVAL_US)
         send_next(sh, r);
+    else                        // nothing before the next request (wake-on-event.md §3.4); the
+        shell_job_wait_until(sh, r->sent_us + INTERVAL_US);    // reply's wait is phase 3's
     return true;
 }
 

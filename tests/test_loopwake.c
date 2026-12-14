@@ -353,6 +353,29 @@ TEST(sftp_traffic_doesnt_end_a_step) {
     CHECK(loop_step_more(9000, 9100, 5000, 1));
 }
 
+// A job's wait (§3.4): a wake of its classes taken by a pass after the one it began waiting in
+// ends it; one taken by that pass, or of another class, doesn't.
+TEST(a_wait_sees_the_wakes_of_later_passes_only) {
+    start(4000000);
+    loop_wake(WAKE_CORE1);
+    (void)loop_pass_begin();                    // the pass the job's step runs in
+    uint32_t since = loop_pass_now();
+    CHECK(!loop_woken_since(WAKE_CORE1, since));    // taken before the step: seen by it
+    loop_wake(WAKE_CONSOLE);                    // during the step: the next pass takes it
+    CHECK(!loop_woken_since(WAKE_CONSOLE, since));
+    (void)loop_pass_begin();
+    CHECK(loop_woken_since(WAKE_CONSOLE, since));
+    CHECK(loop_woken_since(WAKE_CORE1 | WAKE_CONSOLE, since));
+    CHECK(!loop_woken_since(WAKE_CORE1 | WAKE_SSH_IN(0), since));
+    for (int i = 0; i < 5; i++)                 // passes without its wake don't end it
+        (void)loop_pass_begin();
+    CHECK(!loop_woken_since(WAKE_SSH_IN(0), since));
+    loop_wake(WAKE_SSH_IN(0));
+    (void)loop_pass_begin();
+    CHECK(loop_woken_since(WAKE_SSH_IN(0), since));
+    CHECK(!loop_woken_since(0, since));
+}
+
 TEST_MAIN(
     RUN(an_idle_pass_sleeps_to_the_cap);
     RUN(work_ready_skips_the_sleep_and_the_next_pass_clears_it);
@@ -377,4 +400,5 @@ TEST_MAIN(
     RUN(input_waiting_in_a_shell_ends_the_step);
     RUN(console_input_unread_ends_the_step_whenever_it_came);
     RUN(sftp_traffic_doesnt_end_a_step);
+    RUN(a_wait_sees_the_wakes_of_later_passes_only);
 )

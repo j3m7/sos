@@ -393,7 +393,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
         num += (j->st.r[i].state & MAIL_REC_STORED) != 0;
     bool have = found || file_summary(j, r, &s);
     list_line(sh, j, r, num, have ? &s : NULL);
-    shell_hurry(sh);                        // the next message is ready: no sleep (#1079)
+    shell_job_ready(sh);                    // the next message is ready: no sleep (#1079)
     return true;
 }
 

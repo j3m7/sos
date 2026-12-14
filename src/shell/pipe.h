@@ -183,6 +183,8 @@ void pipe_move(pipeline_t *dst, const pipeline_t *src);
 
 // Once a main-loop pass while the line runs (shell_poll()): each stage's tick().
 void pipe_tick(pipeline_t *p);
+// Has it a stage that ticks (tee, `>`)?
+bool pipe_ticks(const pipeline_t *p);
 
 // Nothing more past the file stage, but the stream goes on into the file: the last tee stops
 // passing bytes on, or (a file earlier in the line) everything here is dropped. False when the

@@ -255,7 +255,7 @@ static bool du_step(shell_t *sh, void *arg, bool cancel) {
             break;
         }
     }
-    shell_hurry(sh);                        // the walk goes on: no sleep (#1079)
+    shell_job_ready(sh);                    // the walk goes on: no sleep (#1079)
     return true;
 }
 

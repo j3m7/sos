@@ -303,7 +303,7 @@ purpose:
 | `core/statecheck.c` | `statecheck_judge_card` | the same, for the state check |
 | `core/log.c` | `log_file_next`, `log_file_lost` | the RAM log's reader side for the log file: needs `log.c`'s own state |
 | `core/heaptag.c` | `heap_admits` | general: archive, man, mail and the time zones call it |
-| `shell/shell_core.c` | `shell_hurry` | general: mail calls it too |
+| `shell/shell_core.c` | `shell_job_ready` | general: mail calls it too |
 | `shell/pipe.c` | `pipe_file`, `pipe_is_stage` | the pipeline's API; the stages they serve are shared |
 | `shell/fileform.c`, `shell/progline.c` | `fileform_grep_text`, `progline_per_s` | small shared helpers |
 | `shell/pin_cmd.c`, `time/tzshow.c` | `pin_changed_mask`, `tzshow_parses` | one-line readers of the module's own state |

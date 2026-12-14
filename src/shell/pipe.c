@@ -112,6 +112,13 @@ void pipe_tick(pipeline_t *p) {
             st->f->tick(st);
 }
 
+bool pipe_ticks(const pipeline_t *p) {
+    for (const pipe_stage_t *st = p->first; st; st = st->next)
+        if (st->f->tick)
+            return true;
+    return false;
+}
+
 void pipe_end(pipeline_t *p) {
     // In order: what a stage flushes goes through the stages after it, which haven't ended yet.
     for (pipe_stage_t *st = p->first; st; st = st->next)

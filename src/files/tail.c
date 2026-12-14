@@ -216,12 +216,15 @@ static bool tail_step(shell_t *sh, void *arg, bool cancel) {
         return load_next(sh, j) != LOAD_NONE ? true : tail_end(j, true, sh);
     }
     uint64_t now = time_us_64();
-    if (now < j->next_us)
-        return true;                        // nothing to do until the next poll
+    if (now < j->next_us) {                 // nothing to do until the next poll: not stepped
+        shell_job_wait_until(sh, j->next_us);   // before it, so it takes no turn (#1222)
+        return true;
+    }
     j->next_us = now + TAIL_POLL_US;
     if (!poll_file(sh, j))
         return tail_end(j, false, sh);
-    drain(sh, j);
+    if (drain(sh, j) && j->next_us)         // all out, and nothing more there yet
+        shell_job_wait_until(sh, j->next_us);
     return true;
 }
 
