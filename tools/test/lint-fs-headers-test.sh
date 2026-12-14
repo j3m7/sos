@@ -38,7 +38,7 @@ fresh
 run
 [[ $status -eq 0 ]] || fail "clean tree: status $status: $out"
 
-# A file not on the list that includes ff.h: named with its line and the header.
+# A file that includes ff.h: named with its line and the header.
 fresh
 printf '#include <stdio.h>\n#include "ff.h"\n' >"$tmp/t/src/files/new.c"
 run

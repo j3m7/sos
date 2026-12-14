@@ -105,9 +105,9 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   `FS_NOMEM`, `FR_INVALID_PARAMETER` to `FS_INVAL`, `FILES_ROTATED` (a log reader the wraps
   revoked) to `FS_REVOKED`. No card: `FR_NOT_ENABLED` (unmounted), `FR_NOT_READY`,
   `FR_NO_FILESYSTEM` and `FR_INVALID_DRIVE` are `FS_NOCARD`. `FR_WRITE_PROTECTED` is `FS_ACCES`.
-- **Asked again:** `FR_DENIED` by a look at the path (`fs_fat_denied.h`): a removal of a read-only entry is `FS_ACCES`, of a directory
-  `FS_NOTEMPTY`; a create or write over a directory `FS_ISDIR`, over a read-only entry
-  `FS_ACCES`, and otherwise `FS_NOSPC`: the card full and an exFAT directory that can't take
+- **Asked again:** `FR_DENIED` by a look at the path (`fs_fat_denied.h`): a removal of a
+  read-only entry is `FS_ACCES`, of a directory `FS_NOTEMPTY`; a create or write over a
+  directory `FS_ISDIR`, over a read-only entry `FS_ACCES`, and otherwise `FS_NOSPC`: the card full and an exFAT directory that can't take
   another entry alike (decision 16), so the backend never counts free space for an error.
   `FR_INVALID_NAME` is `FS_NAMETOOLONG` when a name in the path is over 255 UTF-16 units (a
   character above U+FFFF counting 2), else `FS_INVAL`. A short `f_write()` is `FS_NOSPC` with
