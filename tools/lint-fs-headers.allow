@@ -18,6 +18,3 @@ src/core/psramtest_board.c | ff.h | the PSRAM test command's card test, on f_ope
 
 # Helpers and callers not moved yet.
 src/files/files.h | ff.h | the file commands' header still carries FatFs's types to its callers (#1196, #1198)
-src/files/glob_fs.c | ff.h | ff_wtoupper() for the name fold; fs_name_fold() takes it off (#1238)
-src/mail/folder.c | ff.h | ff_wtoupper() for folder names; fs_name_fold() takes it off (#1238)
-src/mail/mail_cmd.c | ff.h | mail's last FatFs include (#1197, #1237)
