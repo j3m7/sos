@@ -2,14 +2,15 @@
 
 Status (2026-12-14): **draft**, reviewed once by a different agent the same day, with its
 findings folded in (among them §3.1: core 1 is never reset while a task runs). It came out
-of a conversation about an on-board ext4 checker. The user decided four things then (§13):
+of a conversation about an on-board ext4 checker. The user decided four things then:
 
 - the checker runs on core 1 while the card is unmounted;
 - the full check is the Plus 2 W's only, with a lighter check on the Pico 2 W;
 - card maintenance tasks are a family;
 - core 1 is a general-purpose task runner, not Lua's.
 
-Everything else here is a proposal. §12 lists the questions that are still open.
+After the review, the user answered the note's open questions the same day, each as
+recommended. All ten decisions are in §13.
 
 Terms:
 
@@ -310,7 +311,7 @@ A scan of a large card takes hours (§6), so a card job may run with `&`. It kee
 when the console's shell moves on, and `jobs` and `kill` work on it as on any shell job. A
 console that locks itself (a logout, or the idle timeout) doesn't end it: a command running
 at the console goes on behind the lock (`login.c:329-330`). Ctrl-C, `kill` and the job's own
-end are what stop it. Whether to allow `&` is question 2 in §12.
+end are what stop it. `&` is allowed (§13, 6), from the console only (§13, 7).
 
 ## 6. Job 1: surface scan (`sd scan`)
 
@@ -327,7 +328,8 @@ plain and encrypted cards, and the card's key isn't used.
   report names the bad sectors themselves.
 - **Time:** at 1.7 MB/s (`man sd`, unencrypted reads), 32 GB takes about 5.2 h and 64 GB
   about 10.5 h. So:
-  - `sd scan [<from> [<count>]]` scans a range of sectors. On a cancel it prints the next
+  - Plain `sd scan` reads the whole card (§13, 8). `sd scan [<from> [<count>]]` scans a
+    range of sectors. On a cancel it prints the next
     sector, so a scan can be resumed later from where it stopped.
   - `sd scan used` (ext4, after the migration) reads only the blocks in use, from the block
     bitmaps through the volume view. On a card that's 10 % full, that is a tenth of the time.
@@ -430,17 +432,19 @@ and it builds for the host as `sd check` does today (`tests/fsck_disk.c`).
 - **Fuzzing:** mutated images (ext4.md H2), under ASan and UBSan. The checker parses
   everything itself and doesn't use lwext4's parsers, because those trust what they read.
 
-## 9. Later candidates
+## 9. `sd format`, and later candidates
+
+**`sd format` becomes a card job once `sd scan` has proved the frame** (§13, 9; phase 3 in
+§11). `ext4_mkfs()` and the inode tables take about 30 s on a 64 GB card, and SSH pauses
+meanwhile today. On core 1, the partition table, the encryption header and `ext4_mkfs()` (or
+`f_mkfs()`, whichever file system `sd format` makes by then) run as a card job under the
+hold. The file system code then runs on core 1 for that one call, while nothing on core 0
+uses it. The mount after it, and the skeleton of directories made through the file layer,
+stay on core 0. The question and the `yes` stay on core 0, before the job starts.
 
 These are not planned. Each is a card job that would fit the frame:
 
 - **`sd test`** (the benchmark), which today makes everything else wait.
-- **`sd format`**, the likeliest of these (the user named it). `ext4_mkfs()` and the inode
-  tables take about 30 s on a 64 GB card, and SSH pauses meanwhile today. On core 1, the
-  partition table, the encryption header and `ext4_mkfs()` would run as a card job under the
-  hold, so lwext4 runs on core 1 for that one call while nothing on core 0 uses it. The
-  mount after it, and the skeleton of directories made through the file layer, stay on
-  core 0. Question 6 in §12.
 - **Erasing the card** before a format (SD erase commands), if the driver can send them over
   SPI.
 - **Repair** on the board (§8).
@@ -459,8 +463,9 @@ Estimates, not measurements:
 | The full check (Plus 2 W builds only) | +1,000-1,500 | +6-10 KB |
 | Host tests and the fuzz target | 1,000+ | |
 
-RAM: nothing while no job runs. During a job: the core 1 stack (8 KB), the rings (about 3 KB),
-and the job's own memory (§6-§8).
+RAM: nothing while no task runs and core 1 is parked. During a job: the runner's 32 KB
+stack, the one Lua uses today (§3); the rings (about 3 KB); and the job's own memory
+(§6-§8).
 
 ## 11. Phases
 
@@ -473,8 +478,10 @@ and the job's own memory (§6-§8).
    settings change), `config reset` during a scan of an encrypted card, and a scan of a card
    this board can't open. *Stop:* the driver doesn't work from core 1 without changes bigger
    than §5.4's.
-3. **`sd probe`**, tried on a known counterfeit card if one can be had.
-4. **After the ext4 migration (ext4.md §8):** the light check on both boards, then the full
+3. **`sd format` as a card job** (§9). Board work: formats of both kinds of card, with SSH
+   sessions open throughout, and a format cut by a reset.
+4. **`sd probe`**, tried on a known counterfeit card if one can be had.
+5. **After the ext4 migration (ext4.md §8):** the light check on both boards, then the full
    check on the Plus 2 W.
 
 ### 11.1 Lua's speed, before and after the runner
@@ -518,24 +525,13 @@ clock serves. The module says so where it takes them.
    comparison tables go in the PR.
 
 `lua.print` goes through the shell and the network, so it varies more than the others
-(docs/benchmarks/README.md). A change in it alone isn't enough to stop the merge. If question 7
-(§12) ends with a fresh start for each script in place of a warm core 1, `lua.start` rises by
-design; its limit is then set with that decision.
+(docs/benchmarks/README.md). A change in it alone isn't enough to stop the merge. Core 1
+stays warm between tasks (§13, 10), so `lua.start` is held to the same limit as the rest.
 
 ## 12. Open questions
 
-1. **Command names:** `sd scan`, `sd probe`, and `sd check` kept for the ext4 checker.
-2. **Background jobs:** may a card job run with `&`, as §5.7 has it? Or is it a console
-   foreground job, as `sd check` is today?
-3. **Console only?** `sd check` is console only. A scan writes nothing, so it could be allowed
-   from SSH for an admin. The probe and anything that writes stay console only.
-4. **`sd scan`'s default:** the whole card, or only the blocks in use once ext4 is there?
-5. **The light check on the Pico 2 W:** is it worth its 8-12 KB of image, given that
-   `e2fsck` on a computer covers more?
-6. **`sd format` as a card job** (§9): now, with the ext4 switch, or later?
-7. **The runner's home and name:** `src/core/core1.c` with `core1_*` calls, as §3 has it?
-   §3 keeps core 1 warm between tasks for 30 s, as Lua does now. Starting fresh for each task
-   would be simpler, at the cost of one launch per task (§11.1).
+None. The seven questions of the first draft were answered on 2026-12-14 (decisions 5 to 10
+in §13). The one about the Pico 2 W's light check was already settled by decision 2.
 
 ## 13. Decisions
 
@@ -552,3 +548,16 @@ The user's, 2026-12-14:
    JavaScript and others are planned as flash and RAM allow. fsck, and maybe format, are
    things core 1 runs too. The "lend" language of today's code (core 1 being Lua's, given to
    others) goes.
+
+Answers to the open questions, the same day, each as recommended:
+
+5. **The commands are `sd scan`, `sd probe` and `sd check`** (§6, §7, §8).
+6. **A card job may run in the background with `&`** (§5.7).
+7. **Every card job is console only**, as `sd check` and `sd unmount` are. A scan isn't
+   allowed from SSH.
+8. **Plain `sd scan` reads the whole card**, raw, so it works on any card. `sd scan used`
+   and a sector range are the faster forms (§6).
+9. **`sd format` becomes a card job after the runner and `sd scan` work on both boards**
+   (§9, phase 3 in §11). It isn't tied to the ext4 migration.
+10. **The runner is `src/core/core1.c` with `core1_*` calls, and keeps core 1 warm** for
+    30 s after a task, on one 32 KB stack (§3).
