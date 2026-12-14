@@ -98,6 +98,18 @@ void fs_mem_card_change(bool keep_files);
 // The clock that stamps a written file at its close (UTC seconds; 0, the start, stamps none).
 void fs_mem_set_time(int64_t t);
 
+// Files open now: opens that succeeded and haven't closed (a card change forgets them, and a
+// handle from before it closing changes nothing). And the opens since fs_mem_reset() that asked
+// to write (any flag but FS_O_READ, as FatFs counts any mode bit but FA_READ), refused or not:
+// for a caller that only reads, 0.
+unsigned fs_mem_open_files(void);
+unsigned fs_mem_write_opens(void);
+
+// The size fs_stat() and fs_readdir() give the file at `path`, without the bytes behind it (a
+// size no test could hold, as exFAT's past 4 GB); its handles still see the bytes it holds.
+// Until any change to the file's size, or `size` 0.
+fs_err_t fs_mem_set_size(const char *path, uint64_t size);
+
 // The volume (fs/fs_vol.h). The card starts mounted (fs_mem_reset()); while it isn't, every path
 // call and space say FS_NOCARD. A mount moves the card id on and keeps the files; an unmount
 // moves it on too. A format empties the card and leaves it unmounted. fs_mem_fail() on

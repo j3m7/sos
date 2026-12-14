@@ -95,6 +95,7 @@ typedef struct {
     uint8_t *data;
     size_t size;
     size_t entry_size;                  // the size its directory entry has (fs_mem_entry_sizes())
+    uint64_t size_said;                 // fs_mem_set_size()'s, while not 0
     unsigned opens;                     // directory handles open on it
     unsigned lk_readers;                // with the lock: file handles that read it
     bool lk_writer;                     // ... and whether one writes it
@@ -113,6 +114,7 @@ typedef struct {
                                         //   FS_O_READ), while lk_gen is its node's
     uint32_t lk_gen;
     fs_card_t record;                   // with the lock, a reader: the card its record is on
+    fs_card_t opened_on;                // the card it was opened on (fs_mem_open_files())
 } mem_file_t;
 
 typedef struct {
@@ -137,6 +139,8 @@ static fs_card_t card = 1;              // never reset: a new card id at every r
 static bool mounted = true;
 static const char *refuse_kind;          // fs_mem_refuse()
 static int last_event = -1;
+static unsigned open_files;             // fs_mem_open_files()
+static unsigned write_opens;            // fs_mem_write_opens()
 static unsigned calls[FS_MEM_OPS];
 static unsigned fail_at[FS_MEM_OPS];    // the call count that fails; 0: none
 static bool fail_on[FS_MEM_OPS];        // ... and every one after it (fs_mem_fail_from())
@@ -348,6 +352,7 @@ static fs_err_t resize(node_t *nd, size_t size) {
     }
     used_bytes = used_bytes - nd->size + size;
     nd->size = size;
+    nd->size_said = 0;
     if (size == 0)
         nd->ino = 0;                    // no first cluster any more
     else if (nd->ino == 0)
@@ -363,7 +368,8 @@ static void fill_stat(int i, fs_stat_t *st) {
     }
     const node_t *nd = &nodes[i];
     st->kind = nd->dir ? FS_KIND_DIR : FS_KIND_FILE;
-    st->size = nd->dir ? 0 : entry_sizes ? nd->entry_size : nd->size;
+    st->size = nd->dir ? 0 : nd->size_said ? nd->size_said : entry_sizes ? nd->entry_size
+                                                                       : nd->size;
     st->mtime = nd->mtime;
     st->mode = nd->dir ? 0755 : 0644;
     if (strlen(nd->name) < sizeof st->name)
@@ -423,6 +429,8 @@ static void log_release(const char *path, int i) {
 // --- files ----------------------------------------------------------------------------------
 
 static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_key_t *key) {
+    if (flags & ~FS_O_READ)
+        write_opens++;
     CALL(FS_MEM_OPEN);
     bool reader = !(flags & (FS_O_WRITE | FS_O_TRUNC | FS_O_EXCL));
     if (lock_mode && reader && reader_records >= READER_RECORDS)
@@ -465,7 +473,8 @@ static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
     mem_file_t *f = file_of(s);
     *f = (mem_file_t){ .node = w.node, .serial = nodes[w.node].serial, .flags = flags,
                        .size = nodes[w.node].size, .written = written, .locked = lock_mode,
-                       .lk_gen = nodes[w.node].lk_gen };
+                       .lk_gen = nodes[w.node].lk_gen, .opened_on = card };
+    open_files++;
     if (lock_mode && reader) {
         reader_records++;
         f->record = card;
@@ -622,6 +631,9 @@ static fs_err_t m_close(fs_file_store_t *s, const int64_t *mtime) {
     if (f->record && f->record == card && reader_records)
         reader_records--;
     f->record = 0;
+    if (f->opened_on == card && open_files)
+        open_files--;
+    f->opened_on = 0;
     int i = live(f->node, f->serial);
     if (i < 0)
         return result;                  // a revoked reader's file, removed since: nothing to do
@@ -880,6 +892,7 @@ static void card_moves(bool keep_files) {
         forget_files();
     root_opens = 0;
     reader_records = 0;
+    open_files = 0;
     for (int i = 0; i < FS_MEM_ENTRIES; i++) {
         nodes[i].opens = nodes[i].lk_readers = 0;
         nodes[i].lk_writer = false;
@@ -973,6 +986,7 @@ void fs_mem_reset(void) {
     forget_files();
     root_opens = 0;
     reader_records = 0;
+    open_files = write_opens = 0;
     lock_mode = false;
     capacity = FS_MEM_CAPACITY;
     clock_now = 0;
@@ -1108,4 +1122,23 @@ void fs_mem_card_change(bool keep_files) {
 
 void fs_mem_set_time(int64_t t) {
     clock_now = t;
+}
+
+unsigned fs_mem_open_files(void) {
+    return open_files;
+}
+
+unsigned fs_mem_write_opens(void) {
+    return write_opens;
+}
+
+fs_err_t fs_mem_set_size(const char *path, uint64_t size) {
+    walk_t w;
+    fs_err_t err = named(path, &w);
+    if (err != FS_OK)
+        return err;
+    if (nodes[w.node].dir)
+        return FS_ISDIR;
+    nodes[w.node].size_said = size;
+    return FS_OK;
 }
