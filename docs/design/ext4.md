@@ -1172,46 +1172,71 @@ None open: the last one, the mail step, is decision §12, 27.
 
 ## 15. Phase 3 plan (2026-12-14)
 
-§8's item 3 as issues, each one pull request or a few. Host work first; the board work waits
-for dev-3 and, for the stack, the testing-methods validation's write-up.
+§8's item 3 as issues, each one pull request or a few. Host work comes first. The board work
+waits for the ext4 image (#1271, #1272); its stack figures also wait for the testing-methods
+validation's write-up.
 
 | Order | Issue | What |
 |---|---|---|
-| 1 | #1266 | §5.2's patches 2, 4 and 5: `ENOMEM` from the journal and cache, the time hook, the hash seed |
+| 1 | #1266 | §5.2's patches 2, 4 and 5 (`ENOMEM` from the journal and cache, the time hook, the hash seed), and the accessors the backend needs (below) |
 | 2 | #1267 | The backend, `src/fs/fs_ext4.c`, with the layer's tests over an ext4 RAM disk |
 | 3 | #1268 | The callers' tests on both backends; the differential test |
-| 4 | #1269 | `tar x` dates directories after its last entry (§4.4) |
-| 5 | #1270 | Lua's held files compare the time and size as well as the identity (§4.1) |
+| 4 | #1269 | `tar x` dates directories after its last entry (§4.4); tar's words for a link |
+| 5 | #1270 | Lua's held files compare the time, size and generation as well as the inode (§4.1) |
 | 6 | #1271 | The firmware's ext4 build (`SOS_FS_EXT4`): the glue, memory, mount, `sd check` and `sd info` |
 | 7 | #1272 | `sd format` makes ext4 (§5.6) |
-| 8 | #1273 | dev-3: the suite, core 0's stack, `readahead.c`, the soak |
+| 8 | #1273 | The boards: the suite, core 0's stack, `readahead.c`, the soak |
 
-4 and 5 don't depend on the backend's internals and can go in any time after 2.
+4 and 5 can be written after 2; their ext4 cases run once 3 has the callers' tests on both
+backends.
 
 **Choices inside the design, made here:**
 
-- **The directory handle stays 128 bytes.** lwext4's `ext4_dir` is about 300 bytes (it holds a
-  whole entry). The backend keeps its own cursor (the directory's inode, generation and offset)
-  and reads each entry through lwext4's iterator into the caller's `fs_stat_t`, so no listing
-  takes more stack (decision 27).
+- **The directory handle's backend store (`FS_DIR_STORE`) stays 128 bytes.** lwext4's
+  `ext4_dir` is about 300 bytes (it holds a whole entry), and a bigger store would add to every
+  listing's stack, `mail_store_each()`'s among them (decision 27's mail step). The backend
+  keeps its own cursor (the directory's inode, generation and offset) and reads one entry at a
+  time into the caller's `fs_stat_t`. lwext4's public calls can't do that, nor give an
+  inode's generation (for keys and `fs_file_id()`), so one more patch joins §5.2's list in
+  #1266: accessors for the mount's file system, an inode's generation, and the next entry at
+  a directory offset into the caller's buffer. Recorded in `SOS-CHANGES.md` like the rest.
 - **The table is the referee over ext4** (`own_lock` false, §4.3). The layer then looks a path
-  up (`key_of()`) before an open while files are open: `test_tar`'s lookup count goes from 132
-  to 244 that way on `fs_mem`. #1268 measures it over ext4, and either the layer looks up once
-  per open or the limit follows the figure. The log readers' rule is already the layer's
-  (`fs_table_yield()`); over ext4 nothing else keeps it.
-- **Names in the ext4 build.** The backend is case-sensitive (`name_fold` NULL). `path.c`'s
-  exFAT rules stay until phase 4 deletes them (§6): a new name ending in a space or a dot is
-  still refused, and protected paths still match without case or trailing dots, which only
-  protects more. The differential test draws names those rules don't touch.
-- **`FS_NOTDIR` ("not a directory")** is first seen over ext4; its words are the layer's
-  already (#1253, #1255).
-- **"The suite"** in "done when": the host tests with the ext4 variants, and on dev-3 the
-  board tests #1273 lists (smoke, mail, SFTP, `tar x`, Lua, the log's readers).
+  up (`key_of()`) before each open, remove and rename (both names) while files are open. On
+  `fs_mem` that takes `test_tar`'s lookups from 124 (its bound is 132) to 244. #1268 measures
+  it over ext4; either the layer looks up less, or the bound follows the figure. The log
+  readers' rule is already the layer's (`fs_table_yield()`); over ext4 nothing else keeps it.
+- **Names.** The ext4 backend is case-sensitive (`name_fold` NULL). The path refusals of
+  decision 25 (`:`, control characters) and the rest FatFs made (relative paths, `\`,
+  `"*<>?|`) are in the FatFs and memory backends today; #1267 moves them into `fs.c`, so that
+  every backend refuses alike. `path_name_check()` still refuses a name from an archive, a mail
+  or a download that ends in a space or a dot. The shell and SFTP pass names to the layer, so
+  over ext4 such a name is kept as typed, where FatFs trimmed it: what phase 4 makes the rule
+  (§6). The differential test draws names neither rule touches. Protected paths still match
+  without case or trailing dots, which only protects more.
+- **`FS_NOTDIR`.** FatFs and `fs_mem` say `FS_NOPATH` for a file on the way; ext4 says
+  `FS_NOTDIR`, whose words (`not a directory`) the layer already has (#1253, #1255). Callers
+  that act on `FS_NOPATH` (cron, the certificate store, mail, the shell's patterns, `sums.c`)
+  are checked in #1268 and treat the two alike where they mean "the place isn't there". The
+  differential test counts them as one.
+- **Memory under a tag of its own** (§5.4): lwext4's allocations get a new heap tag, not
+  `HEAP_FILES`, so `mem` shows the file system apart from the commands' buffers.
+- **"The suite"** in "done when": the host tests with the ext4 variants, and on the board the
+  tests #1273 lists (smoke, mail, SFTP, `tar x`, Lua, the log's readers).
 - **The soak:** 8 hours on dev-3 of a repeating load with an `sd fault` reset every 30
   minutes, every finished file read back after each recovery (#1273).
-- **Stack:** measured by the method the validation write-up names; until it is out, with no
-  traffic and the stack-trace build (`tools/stack-attrib.py`), not stack-measure's verdict
-  under traffic.
+- **Stack** (§9.3, §10): measured as §9.3 measures it (Release with `SOS_TEST_COMMANDS`,
+  `mem stack reset`, the same workload), so that the figures compare with §9.3's and with the
+  mail step's baseline. A step that rises is attributed with the stack-trace build and
+  `tools/stack-attrib.py`, whose frames are larger and aren't compared. The validation
+  write-up may refine how a reading is taken; #1273 follows it.
+
+**Open, put to the user (2026-12-14):**
+
+1. How a long removal stays bounded (§4.6 rule 5: "cut into steps the caller repeats"; about
+   40 s per GB, E4). `fs_remove()` has no way for a caller to repeat a step.
+2. dev-1 for the Pico 2 W's figures: the stack (§9.3 measures both boards), the 8-block SRAM
+   cache and an encrypted card's bounce. Phase 3's board authority covers dev-3 only.
+3. tar's new words for a skipped link (§4.7 names the change, not the words).
 
 **Not in phase 3:** the switch (phase 4: FatFs, the checker, the directory tables and the
 folding go), an on-board checker (§7; later a core 1 job), PSRAM phase 4. The Linux check by
