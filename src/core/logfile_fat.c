@@ -54,7 +54,7 @@ bool logfile_fat_append(const char *path, const char *data, size_t n, const char
     fs_file_t f;
     const unsigned mode = FS_O_WRITE | FS_O_CREATE | FS_O_APPEND;     // FA_OPEN_APPEND | FA_WRITE
     fs_err_t err = fs_open(&f, &FS_SYSTEM, path, mode);
-    if (err == FS_NOPATH && (err = make_dirs(path)) == FS_OK)
+    if ((err == FS_NOPATH || err == FS_NOTDIR) && (err = make_dirs(path)) == FS_OK)
         err = fs_open(&f, &FS_SYSTEM, path, mode);
     if (err != FS_OK) {
         *why = failed(err);
@@ -136,7 +136,7 @@ bool logfile_fat_save_rotated(int64_t unix_s, const char **why) {
     int len = snprintf(buf, sizeof(buf), "%lld\n", (long long)unix_s);
     const unsigned mode = FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC;      // FA_CREATE_ALWAYS | FA_WRITE
     fs_err_t err = fs_open(&f, &FS_SYSTEM, ROTATED_PATH, mode);
-    if (err == FS_NOPATH && (err = make_dirs(ROTATED_PATH)) == FS_OK)
+    if ((err == FS_NOPATH || err == FS_NOTDIR) && (err = make_dirs(ROTATED_PATH)) == FS_OK)
         err = fs_open(&f, &FS_SYSTEM, ROTATED_PATH, mode);
     if (err == FS_OK) {
         size_t done = 0;

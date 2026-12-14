@@ -32,9 +32,8 @@
 #define SOS_LUA_HELD_H
 
 #include <stdbool.h>
-#include <stdint.h>
-
 #include <stddef.h>
+#include <stdint.h>
 
 #include "fs/fs.h"
 #include "lua/lua_bridge.h"

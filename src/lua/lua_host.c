@@ -171,7 +171,7 @@ static void serve_read(void) {
     uint32_t id;
     int r = lua_held_read_id(&held, path, lua_req.offset, files_card(), time_us_64(),
                              lua_req.arg, lua_req.data, LUA_REQ_DATA, &n, &id);
-    if (r == LUA_HELD_CARD_CHANGED) {
+    if (r == LUA_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
         req_error(FILES_CARD_CHANGED);
         return;
     }
@@ -248,7 +248,7 @@ static void serve_list(void) {
     int64_t count = 0;
     int r = lua_held_list(&held, path, &lua_req.offset, &lua_req.arg, files_card(),
                           time_us_64(), lua_req.data, LUA_REQ_DATA, &used, &count);
-    if (r == LUA_HELD_CARD_CHANGED) {
+    if (r == LUA_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
         req_error(FILES_CARD_CHANGED);
         return;
     }
