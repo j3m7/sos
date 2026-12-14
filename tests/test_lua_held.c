@@ -14,7 +14,7 @@
 
 #include "ff.h"
 #include "files/dirtable_ff.h"
-#include "files/ffx.h"
+#include "fs/fat/ffx.h"
 #include "fsck_disk.h"
 #include "fs/fs.h"
 #include "fs/fs_fat.h"

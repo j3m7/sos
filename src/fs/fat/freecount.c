@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Counting free clusters with the watchdog fed (files/freecount.h).
+// Counting free clusters with the watchdog fed (fs/fat/freecount.h).
 
-#include "files/freecount.h"
+#include "fs/fat/freecount.h"
 
 #include <stdbool.h>
 

@@ -8,7 +8,7 @@
 // place of FatFs's internals:
 //   - The key for the open-file table: the stand-in FIL's `slot`, the test's file, which is the
 //     same for every handle of one file (FatFs's is where the file's entry is).
-//   - A close with a time: where the test links src/files/fattime.c (test_tar), its f_close()
+//   - A close with a time: where the test links src/fs/fat/fattime.c (test_tar), its f_close()
 //     dates the file by fattime_pinned() as FatFs's get_fattime() does, and the date is pinned
 //     for the close as fs_fat.c pins it, with no second lookup of the name (#681). Elsewhere the
 //     stand-ins date nothing at a close, so the time is set after it with f_utime() on the path
@@ -31,7 +31,7 @@
 
 #include "ff.h"
 
-#include "files/fattime.h"
+#include "fs/fat/fattime.h"
 #include "files/fresult.h"
 #include "files/sdcard.h"
 #include "fs/fs_fat_denied.h"
@@ -40,7 +40,7 @@
 #pragma weak f_lseek
 #pragma weak f_truncate
 #pragma weak f_utime
-#pragma weak fattime_pin                // src/files/fattime.c, where the test links it
+#pragma weak fattime_pin                // src/fs/fat/fattime.c, where the test links it
 
 #define NAME_MAX_UNITS 255              // FatFs's FF_MAX_LFN
 #define STUB_PATH_MAX 512

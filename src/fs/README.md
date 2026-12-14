@@ -20,7 +20,7 @@ number of handles that read it and whether one writes it. Readers of one file sh
   over FatFs where the file's directory entry is, as FatFs's own lock keys its slots; over ext4
   the inode number and generation. However a caller spelled the path (case, `..`, doubled
   slashes), the file's key is the same, so no open slips past another.
-- **Readers give way to the log** (`fs_table_yield()`), the rule `files/logreaders.c` keeps over
+- **Readers give way to the log** (`fs_table_yield()`), the rule `fs/fat/logreaders.c` keeps over
   FatFs today: the log writer never waits for a reader. Before it opens, removes, renames or
   cuts a file in `/sys/log`, the file's readers stand aside: an append lets them read on (they no
   longer block a writer, but still block a remove); anything that frees or rewrites what they
@@ -158,7 +158,8 @@ first. The FIL and DIR live in the handles' storage (decision 14).
 - **The disk glue** (`fat/disk_ioctl.c`): the link wraps `disk_ioctl`, and `CTRL_SYNC` answers
   `sdcard_sync()`'s result, which the library's glue drops (#494). The rest of the glue is the
   library's (`lib/sdcard/src/glue.c`). `src/fs/fat/` holds FatFs's own code as it moves behind
-  the backend (#1198).
+  the backend (#1198): so far the glue, the link wraps (`logreaders.c`, `fclose_wrap.c`,
+  `fattime.c`), `freecount.c` and `ffx.h`.
 - **Names' case** (`fs_fat_fold.c`): `name_fold` is `fs_fat_name_fold()`, FatFs's
   `ff_wtoupper()` for a code point in the BMP and one above it unchanged, as exFAT compares
   names. A file of its own, so that host tests of a caller that folds but reads no card link it

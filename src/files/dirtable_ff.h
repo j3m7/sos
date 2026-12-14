@@ -14,9 +14,9 @@
 
 #include "ff.h"
 #include "files/dirtable.h"
-#include "files/ffx.h"
+#include "fs/fat/ffx.h"
 
-// ---- Exported from ff.c by the patch: files/ffx.h ----
+// ---- Exported from ff.c by the patch: fs/fat/ffx.h ----
 
 // ---- Called from ff.c's hooks ----
 // Hook 9 (§4.7). dir_sdi(), before it follows the chain from *clst (the start cluster) for *ofs

@@ -26,11 +26,11 @@
 
 #include "ff.h"
 
-#include "files/fattime.h"
-#include "files/ffx.h"
-#include "files/freecount.h"
+#include "fs/fat/fattime.h"
+#include "fs/fat/ffx.h"
+#include "fs/fat/freecount.h"
 #include "files/fresult.h"
-#include "files/logreaders.h"
+#include "fs/fat/logreaders.h"
 #include "files/sdcard.h"
 #include "fs/fs_fat_denied.h"
 #include "time/timeconv.h"
