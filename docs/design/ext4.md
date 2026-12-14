@@ -81,7 +81,7 @@ What it lacks or does differently, and who supplies it:
 | `O_EXCL` is never read; `O_CREAT` makes missing parent directories; `ext4_dir_mk()` succeeds on an existing directory | Callers that rely on "create only if new" would be wrong | The layer checks first (one core, so no race) |
 | No time source: a new inode's times are 0 (`ext4_fs.c:967-969`); nothing updates them | Files without dates | A patch for a time hook at creation; the layer sets the rest (§4.4) |
 | `ext4_ftruncate()` only shrinks; no seek past the end | | The layer writes zeros where a caller needs growth (SFTP `setstat`) |
-| A failed assert prints and loops forever (`ext4_debug.h:166-173`), and some asserts are the only check of a `malloc()` result (`ext4_journal.c:1340-1341`): with asserts off the null pointer is used | A short heap becomes a hang or worse | Patches: asserts to SOS's fatal path, the journal's allocation asserts to errors; otherwise drop and remount (§5.2, decision §12, 32) |
+| A failed assert prints and loops forever (`ext4_debug.h:166-173`), and some asserts are the only check of a `malloc()` result (`ext4_journal.c:1340-1341`): with asserts off the null pointer is used | A short heap becomes a hang or worse | Patches: asserts to SOS's fatal path, the journal's allocation asserts to errors; otherwise read-only until the next mount (§5.2, decisions §12, 32 and 33) |
 | Block numbers from extents, group descriptors and journal tags are used unchecked; the direct read and write path has no range check (`ext4_blockdev.c:292-318`) | A damaged or crafted card can send any block number down | The block glue checks every range (§5.3); fuzzing finds the rest (§10) |
 | Metadata checksums are verified but a mismatch only logs; `ext4_mkfs()` never makes a checksummed volume (`ext4_mkfs.c:783-791`) | Checksums protect nothing | SOS mounts only what its own format makes (§5.5) |
 | `ext4_mkfs()` initializes every group and zeroes every inode table (`ext4_mkfs.c:535-551`) | At the defaults a 64 GB card gets about 1 GiB of inode tables: about 9 minutes at 2 MB/s (estimated) | Fewer inodes (§5.6) |
@@ -227,7 +227,8 @@ with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a lay
 An enum of SOS's own, one cause per code, with `fs_strerror()`: `FS_NOENT`, `FS_EXIST`,
 `FS_NOTDIR`, `FS_ISDIR`, `FS_NOTEMPTY`, `FS_ACCES`, `FS_BUSY` (open elsewhere), `FS_NOSPC`,
 `FS_NFILE` (the table is full), `FS_NAMETOOLONG`, `FS_INVAL`, `FS_IO`, `FS_NOMEM`, `FS_NOCARD`,
-`FS_STALE` (the card changed under the handle), `FS_CORRUPT`, and two more (decision §12, 16):
+`FS_STALE` (the card changed under the handle), `FS_CORRUPT`, `FS_ROFS` (over ext4, after an
+error inside a transaction: decision §12, 32), and two more (decision §12, 16):
 `FS_NOPATH` (a directory on the way is missing: "no such directory", which three messages say
 and three callers act on) and `FS_REVOKED` (a reader of a log file that was rotated: "the log
 file was rotated: open it again"). This ends #357 §5: `FR_DENIED` meaning three things.
@@ -460,12 +461,15 @@ Phase 1's list, with why and when to drop each, is `lib/lwext4/SOS-CHANGES.md`; 
 up. Of the ones expected before it:
 
 1. **Asserts** go to SOS's fatal path (log, then reset), not a loop.
-2. **The journal's asserts that an allocation failure can reach** return `ENOMEM` instead:
+2. **The journal's asserts that an allocation failure can reach** return an error instead:
    the recovery's revoke list (`ext4_journal.c:985-986`), the flush's block buffer and its
-   read of the journal block (`:1340-1341`, `:1355`), and the journal's block allocation after
-   a flush that failed (`:1496`). On the board an assert resets it before anything else can
-   act. Other allocation failures are met by dropping the cache and remounting (decision §12,
-   32).
+   read of the journal block (`:1340-1341`, `:1357`), the journal's block allocation after a
+   flush that failed (`:1496`), and an aborted transaction's rollback (`:1590`, `:1594`). On
+   the board an assert resets it before anything else can act. With them, a journal that met
+   such an error commits and flushes nothing more, its stop keeps the needs-recovery flag, and
+   recovery reports a block it couldn't replay instead of skipping it. The flush's block
+   buffer is allocated once when the journal starts (decision §12, 33). Other allocation
+   failures make the card read-only until the next mount (decision §12, 32).
 3. **Replace on rename:** removing the destination, linking the new name and unlinking the old
    in one transaction. Done as `ext4_frename_replace()`, with one change: the old file moves to
    a displaced name instead of being removed, since removing a long file takes several
@@ -520,8 +524,8 @@ encryption layer, the fault hook and the counters.
   three blocks and leaves the peaks as they are, and 2 did no better than 4 (§9.1).
 - **The cache threshold** (`CONFIG_BLOCK_DEV_CACHE_SIZE`): 8 to start. The hook refuses beyond a
   budget, so a runaway transaction fails with `FS_NOMEM` and doesn't take the heap; that
-  depends on patch 2 and on dropping the cache and remounting after an allocation failure
-  (decision §12, 32).
+  depends on patch 2, on the budget refusing at the start of a call that writes (decision
+  §12, 33), and on the card going read-only after a failure inside one (decision §12, 32).
 
 ### 5.5 Mount and unmount
 
@@ -931,8 +935,9 @@ below, on a plain card.
 - **Removal in steps** (E4).
 - **A directory past 64 blocks without an index is `EIO`** (the linear-walk patch), so the
   layer reports it as `FS_CORRUPT`.
-- **After a failed commit, the mount is not trusted:** unmount, then remount (the commit patch);
-  after an allocation failure likewise, without flushing (decision §12, 32).
+- **After a failed commit, the mount is not trusted** (the commit patch): the card goes
+  read-only until the next mount, as after an allocation failure inside a transaction
+  (decision §12, 32; phase 1 said unmount, then remount).
 - **The cache size is a setting per board** (decision §12, 12).
 
 ### 9.3 Phase 2 baseline: core 0's stack, 2026-12-12
@@ -1160,26 +1165,44 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
     covers it, #1273.)
 31. **tar's words for a skipped link:** "link skipped (SOS makes no links)", on both backends
     (§4.7).
-32. **After an allocation failure, the mount is not trusted** (§9.2's rule for a failed
-    commit, widened). Patch 2 is narrowed to the journal's asserts that an allocation failure
-    can reach (§5.2), which would reset the board before anything else could act. A by-hand
-    sweep (`tests/test_ext4_nomem.c`) that failed each of H1's allocations in turn found about
-    500 of 19,832 cases that ended with a damaged volume after a normal unmount, or with an
-    error other than `ENOMEM`; they have not been traced, and are not patched one by one.
-    Instead, after any allocation failure during a call, the backend stops writing, drops the
-    cache unflushed and mounts again with recovery, as after a reset. H1's cuts suggest the
-    journal recovers from that state; #1267's host test checks it on cases drawn from the
-    sweep's failures. The backend knows of the failure from its own allocation hook, not from
-    lwext4's return code, which is sometimes another error. The call returns `FS_NOMEM`; the
-    transaction in flight is lost, and open handles go stale as at a card change (§4.3), as
-    after a failed commit.
+32. **After an error inside a transaction, the card goes read-only until the next mount**
+    (reworded the same day: first a drop and an automatic remount, then, after a look at prior
+    art, read-only as Linux's jbd2 and ext4 do). Patch 2 is narrowed to the journal's asserts
+    that an allocation failure can reach (§5.2), which would reset the board before anything
+    else could act, plus recovery reporting a block it couldn't replay instead of skipping it.
+    A by-hand sweep (`tests/test_ext4_nomem.c`) that failed each of H1's allocations in turn
+    found about 500 of 19,832 cases that ended with a damaged volume after a normal unmount, or
+    with an error other than `ENOMEM`; they have not been traced, and are not patched one by
+    one. Instead, after an allocation failure during a call that writes (known from the
+    backend's own allocation hook, not from lwext4's return code, which is sometimes another
+    error), a failed commit, or a journal error:
+    - **Writes fail** with `FS_ROFS`, "the card is read-only after an error: sd unmount, then
+      sd mount" (the user's words), until the next mount. The call that met the error returns
+      `FS_NOMEM` or its own error; the transaction in flight is lost.
+    - **Reads go on**, as on Linux. A read may see the failed transaction's changes, which are
+      in the cache and won't be on the card after the next mount.
+    - **Nothing more is written:** no commit, no flush, and at unmount no journal stop, so the
+      needs-recovery flag stays set and the next mount replays the log. H1's cuts suggest the
+      journal recovers from that state; #1267's host test checks it on cases drawn from the
+      sweep's failures.
+    - **The way out** is `sd unmount` then `sd mount`, a card change or a reset. `sd info` and
+      one log line say why the card is read-only.
+33. **Two of Linux's measures, so that such errors are rare** (2026-12-14, after the same look
+    at prior art). jbd2 lets only the start of a transaction fail, and allocates what a commit
+    or a flush needs so that it can't fail (`__GFP_NOFAIL`). Here:
+    - **The flush's block buffer is allocated once, when the journal starts,** and kept until
+      it stops (patch 2), instead of at every flush.
+    - **The budget refuses at the start of a call that writes, not in the middle of it:**
+      before such a call the backend checks that the budget leaves a reserve, the most one
+      transaction has been measured to need, and refuses with `FS_NOMEM` before anything
+      changes. Inside the call, allocations may use the reserve. #1267 measures the reserve.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-None open: phase 3's plan's questions are decisions §12, 29 to 32.
+None open: phase 3's plan's questions are decisions §12, 29 to 33.
 
 ## 14. Risks
 
@@ -1196,9 +1219,10 @@ None open: phase 3's plan's questions are decisions §12, 29 to 32.
   unlikely; E3 on the board confirms.
 - **Memory that depends on patch 7.** Without removal in steps, one call can hold 80 to
   135 KB (§9.1). Until the patch is in and measured, the hook's budget is what stops it, with
-  `FS_NOMEM`, a remount and the transaction lost (decision §12, 32). Decision 29's background
-  removal steps must stay under the budget; a step that keeps failing stops and is logged
-  rather than remounting on every pass.
+  `FS_NOMEM` at the start of a call (decision §12, 33), or inside one with the transaction
+  lost and the card read-only until the next mount (decision §12, 32). Decision 29's
+  background removal steps must stay under the budget, so a step is refused at its start
+  rather than failing inside.
 - **The migration's size.** 650 call sites, mail a third of them. The layer over FatFs changes
   no behaviour, so it can go module by module with the suite as the check; it is also the part
   the user model needs whatever lies under it.
@@ -1259,8 +1283,9 @@ backends.
   that act on `FS_NOPATH` (cron, the certificate store, mail, the shell's patterns, `sums.c`)
   are checked in #1268 and treat the two alike where they mean "the place isn't there". The
   differential test counts them as one.
-- **After `ENOMEM`, drop and remount** (decision §12, 32), in #1267 beside the failed-commit
-  rule.
+- **After an error inside a transaction, read-only until the next mount** (decision §12,
+  32), and the budget refusing at the start of a call that writes (decision §12, 33): #1267.
+  The flush buffer allocated at the journal's start: #1266.
 - **Memory under a tag of its own** (§5.4): lwext4's allocations get a new heap tag, not
   `HEAP_FILES`, so `mem` shows the file system apart from the commands' buffers.
 - **"The suite"** in "done when": the host tests with the ext4 variants, and on the board the
@@ -1273,7 +1298,7 @@ backends.
   `tools/stack-attrib.py`, whose frames are larger and aren't compared. The validation
   write-up may refine how a reading is taken; #1273 follows it.
 
-**Put to the user and decided (2026-12-14):** decisions §12, 29 to 32.
+**Put to the user and decided (2026-12-14):** decisions §12, 29 to 33.
 
 **Not in phase 3:** the switch (phase 4: FatFs, the checker, the directory tables and the
 folding go), an on-board checker (§7; later a core 1 job), PSRAM phase 4. The Linux check by
