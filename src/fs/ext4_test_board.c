@@ -270,9 +270,9 @@ static void cmd_mount(shell_t *sh) {
         r = TIMED(ext4_journal_start(MP));
         phase_end(sh, NULL);
         if (r != EOK)
-            ext4_umount(MP);
+            ext4_umount_drop(MP);
     } else {
-        ext4_umount(MP);
+        ext4_umount_drop(MP);       // a recovery that failed: nothing more written
     }
     if (r != EOK) {
         shell_eprintf(sh, "ext4: mount failed: %s (%d)\n", err_name(r), r);
@@ -300,9 +300,14 @@ static void cmd_umount(shell_t *sh) {
     phase_start("umount");
     if (wb)
         TIMED(ext4_cache_write_back(MP, false));
-    TIMED(ext4_journal_stop(MP));
-    TIMED(ext4_umount(MP));
-    phase_end(sh, NULL);
+    // After an error inside a transaction lwext4 refuses every write (lib/lwext4/SOS-CHANGES.md):
+    // the mount is let go without writing, and the next mount's recovery finishes the log.
+    bool dropped = bd->write_error || TIMED(ext4_journal_stop(MP)) != EOK;
+    if (dropped)
+        TIMED(ext4_umount_drop(MP));
+    else
+        TIMED(ext4_umount(MP));
+    phase_end(sh, dropped ? "let go without writing" : NULL);
     mounted = false;
     close_card();
 }
