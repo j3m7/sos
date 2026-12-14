@@ -81,7 +81,7 @@ What it lacks or does differently, and who supplies it:
 | `O_EXCL` is never read; `O_CREAT` makes missing parent directories; `ext4_dir_mk()` succeeds on an existing directory | Callers that rely on "create only if new" would be wrong | The layer checks first (one core, so no race) |
 | No time source: a new inode's times are 0 (`ext4_fs.c:967-969`); nothing updates them | Files without dates | A patch for a time hook at creation; the layer sets the rest (§4.4) |
 | `ext4_ftruncate()` only shrinks; no seek past the end | | The layer writes zeros where a caller needs growth (SFTP `setstat`) |
-| A failed assert prints and loops forever (`ext4_debug.h:166-173`), and some asserts are the only check of a `malloc()` result (`ext4_journal.c:1340-1341`): with asserts off the null pointer is used | A short heap becomes a hang or worse | Patches: asserts to SOS's fatal path, the journal's allocation asserts to errors; otherwise read-only until the next mount (§5.2, decisions §12, 32 and 33) |
+| A failed assert prints and loops forever (`ext4_debug.h:166-173`), and some asserts are the only check of a `malloc()` result (`ext4_journal.c:1340-1341`): with asserts off the null pointer is used | A short heap becomes a hang or worse | Patches: asserts to SOS's fatal path, the journal's allocation asserts to errors; otherwise, in a call that writes, read-only until the next mount (§5.2, decisions §12, 32 and 33) |
 | Block numbers from extents, group descriptors and journal tags are used unchecked; the direct read and write path has no range check (`ext4_blockdev.c:292-318`) | A damaged or crafted card can send any block number down | The block glue checks every range (§5.3); fuzzing finds the rest (§10) |
 | Metadata checksums are verified but a mismatch only logs; `ext4_mkfs()` never makes a checksummed volume (`ext4_mkfs.c:783-791`) | Checksums protect nothing | SOS mounts only what its own format makes (§5.5) |
 | `ext4_mkfs()` initializes every group and zeroes every inode table (`ext4_mkfs.c:535-551`) | At the defaults a 64 GB card gets about 1 GiB of inode tables: about 9 minutes at 2 MB/s (estimated) | Fewer inodes (§5.6) |
@@ -250,8 +250,9 @@ Three messages change, each named in the pull request that moves its caller: an 
 directory that can't take another entry reports `FS_NOSPC` ("the card is full"; in practice it
 is the card), a name too long says so instead of "invalid name", and a path with `:` or a
 control character is "invalid name" (`FS_INVAL`), where FatFs read the `:` as a drive prefix and
-cut the path at the control character (decision §12, 25). `FS_NOPATH` over ext4 costs one
-look at the parent, after a failure only.
+cut the path at the control character (decision §12, 25). And one is new, over ext4 only:
+`FS_ROFS`, "the card is read-only after an error: sd unmount, then sd mount" (decision §12,
+32). `FS_NOPATH` over ext4 costs one look at the parent, after a failure only.
 
 ### 4.3 The open-file table
 
@@ -292,7 +293,8 @@ Dates on the card are UTC seconds. The layer stamps a file's modification time w
 handle closes, and a directory's when an entry in it changes, from the same clock FatFs's
 `get_fattime()` reads. `fs_close_at()` serves tar's files and `fs_set_times()` its directories
 and SFTP (`fattime_pin()` and `f_utime` today). Access times are not kept: each would be a
-write.
+write. While the card is read-only after an error (decision §12, 32), closing a written handle
+stamps nothing: the close frees the handle and its slot and returns `FS_ROFS`.
 
 - **Directories over FatFs are not stamped** (decision §12, 21). exFAT keeps a directory's date
   from when it was made, and stamping would add a lookup and a write to every create, remove and
@@ -468,8 +470,13 @@ up. Of the ones expected before it:
    the board an assert resets it before anything else can act. With them, a journal that met
    such an error commits and flushes nothing more, its stop keeps the needs-recovery flag, and
    recovery reports a block it couldn't replay instead of skipping it. The flush's block
-   buffer is allocated once when the journal starts (decision §12, 33). Other allocation
-   failures make the card read-only until the next mount (decision §12, 32).
+   buffer is allocated once when the journal starts (decision §12, 33). A failed write of a
+   checkpointed block to its home keeps the journal's copy and the error, where lwext4 counted
+   it as written and let the log forget it (decision §12, 34). The flush at the journal's stop
+   is unreachable with write-back off (decision §12, 12): every checkpointed block is written
+   as its transaction commits, so its patched error paths are a safeguard, not tested.
+   Other allocation failures during a call that writes make the card read-only until the next
+   mount (decision §12, 32).
 3. **Replace on rename:** removing the destination, linking the new name and unlinking the old
    in one transaction. Done as `ext4_frename_replace()`, with one change: the old file moves to
    a displaced name instead of being removed, since removing a long file takes several
@@ -531,6 +538,11 @@ encryption layer, the fault hook and the counters.
 
 - **Order:** `card_open()` as now; register the device; `ext4_mount()`; `ext4_recover()`;
   `ext4_journal_start()`; the staging sweep. Unmount: `ext4_journal_stop()`, `ext4_umount()`.
+- **Unmount while read-only after an error** (decision §12, 32) writes nothing: no journal
+  stop, no cache flush, no superblock. `ext4_umount()` can't do that (it flushes every dirty
+  cache block and writes the superblock, and if that write fails it returns before freeing the
+  cache), so the backend tears the mount down itself, dropping the cache unflushed. The
+  needs-recovery flag stays set, and the next mount replays the log.
 - **Recovery** runs inside the mount and can't be split. Like `f_mkfs()` today (`sdcard.c:128`),
   it feeds the watchdog from the block hook, and the main loop waits. The journal's size bounds
   how long (§5.6); phase 1 measures it (E2).
@@ -643,14 +655,17 @@ Decision §12, 2: **no checker on the board at first.**
 
 - **What protects the card:** the journal covers metadata. A reset or a pulled card replays at
   the next mount. File contents written before the reset are whatever reached the card, as now.
-- **What `sd check` becomes:** it reports the mount's state (clean, recovered, or refused) and
+- **What `sd check` becomes:** it reports the mount's state (clean, recovered, refused, or
+  read-only after an error, with why: decision §12, 32) and
   the superblock's error flag. The words `sd check fix` go.
 - **A plain card** can be checked and repaired with `e2fsck` on a computer.
 - **An encrypted card has no repair path.** If lwext4 refuses it or meets damage the journal
   doesn't cover, the way out is `sd format`. Later options, none planned: a host tool that
   opens an encrypted card for `e2fsck` given its key; a read-only checker on the board.
 - **Damage found while mounted** (a directory entry or extent that fails lwext4's checks):
-  `FS_CORRUPT` to the caller and one log line naming the path. The mount stays.
+  `FS_CORRUPT` to the caller and one log line naming the path. Found by a call that only
+  reads, the mount stays as it was; found inside a call that writes, the transaction is
+  abandoned partway and the card goes read-only until the next mount (decision §12, 34).
 
 ## 8. Phases
 
@@ -925,8 +940,8 @@ below, on a plain card.
 
 - **The Linux check by hand.** A card formatted by `sd format` mounts and passes `e2fsck` on
   Linux, and a Linux-made card is refused or accepted as §5.5 says. This one is yours.
-- **§5.2's patches 2, 4 and 5:** the journal's allocation asserts to `ENOMEM` (decision §12,
-  32), the time hook, and the hash seed. They go into phase 3.
+- **§5.2's patches 2, 4 and 5:** the journal's allocation asserts to errors (decisions §12,
+  32 to 34), the time hook, and the hash seed. They go into phase 3.
 
 **What phase 3 takes from this:**
 
@@ -1179,30 +1194,47 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
     - **Writes fail** with `FS_ROFS`, "the card is read-only after an error: sd unmount, then
       sd mount" (the user's words), until the next mount. The call that met the error returns
       `FS_NOMEM` or its own error; the transaction in flight is lost.
-    - **Reads go on**, as on Linux. A read may see the failed transaction's changes, which are
-      in the cache and won't be on the card after the next mount.
-    - **Nothing more is written:** no commit, no flush, and at unmount no journal stop, so the
-      needs-recovery flag stays set and the next mount replays the log. H1's cuts suggest the
+    - **Reads go on**, as on Linux, while the cache can make room by dropping a clean block.
+      The glue refuses every write while read-only, and lwext4 makes room by writing a dirty
+      block home, so once only dirty blocks are left, reads fail with `FS_ROFS` too. A read
+      may see the failed transaction's changes, which are in the cache and won't be on the
+      card after the next mount.
+    - **Nothing more is written:** no commit, no flush, and at unmount no journal stop (§5.5),
+      so the needs-recovery flag stays set and the next mount replays the log; patch 2's stop
+      would keep the flag in any case. H1's cuts suggest the
       journal recovers from that state; #1267's host test checks it on cases drawn from the
       sweep's failures.
     - **The way out** is `sd unmount` then `sd mount`, a card change or a reset. `sd info` and
       one log line say why the card is read-only.
 33. **Two of Linux's measures, so that such errors are rare** (2026-12-14, after the same look
-    at prior art). jbd2 lets only the start of a transaction fail, and allocates what a commit
-    or a flush needs so that it can't fail (`__GFP_NOFAIL`). Here:
+    at prior art). jbd2 lets a transaction fail for memory only at its start, and allocates
+    what a commit or a flush needs so that it can't fail (`__GFP_NOFAIL`). Here:
     - **The flush's block buffer is allocated once, when the journal starts,** and kept until
       it stops (patch 2), instead of at every flush.
-    - **The budget refuses at the start of a call that writes, not in the middle of it:**
-      before such a call the backend checks that the budget leaves a reserve, the most one
-      transaction has been measured to need, and refuses with `FS_NOMEM` before anything
-      changes. Inside the call, allocations may use the reserve. #1267 measures the reserve.
+    - **The budget refuses at the start of a transaction, not in the middle of it:** at
+      each transaction's start (a hook in lwext4's transaction start, patch 2, since one call
+      can run several transactions, a long truncation for one) the budget must leave a
+      reserve, the most one transaction has been measured to need, or the transaction is
+      refused with `ENOMEM` before anything changes. Inside it, allocations may use the
+      reserve. The first transaction of a call refused that way is `FS_NOMEM` with the card
+      still writable; a later one leaves the call's work part done, which is a failure inside
+      the call (decision 32). #1267 measures the reserve.
+34. **A transaction abandoned partway makes the card read-only, whatever the cause**
+    (2026-12-14, the user, one question at a time). Two more causes join decision 32's:
+    - **Damage found inside a call that writes** (§7), as Linux does with errors=remount-ro.
+    - **A failed write of a checkpointed block to its home.** lwext4 counted it as written,
+      moved the log's start past its transaction and freed it, so the update was lost for good
+      after the next reset. Now the journal keeps the error and the copy, the card goes
+      read-only, and the next mount replays the block (patch 2, #1266).
+
+
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-None open: phase 3's plan's questions are decisions §12, 29 to 33.
+None open: phase 3's plan's questions are decisions §12, 29 to 34.
 
 ## 14. Risks
 
@@ -1222,7 +1254,8 @@ None open: phase 3's plan's questions are decisions §12, 29 to 33.
   `FS_NOMEM` at the start of a call (decision §12, 33), or inside one with the transaction
   lost and the card read-only until the next mount (decision §12, 32). Decision 29's
   background removal steps must stay under the budget, so a step is refused at its start
-  rather than failing inside.
+  rather than failing inside; a step refused again and again backs off and is logged once,
+  not retried on every pass of the card poll.
 - **The migration's size.** 650 call sites, mail a third of them. The layer over FatFs changes
   no behaviour, so it can go module by module with the suite as the check; it is also the part
   the user model needs whatever lies under it.
@@ -1298,7 +1331,7 @@ backends.
   `tools/stack-attrib.py`, whose frames are larger and aren't compared. The validation
   write-up may refine how a reading is taken; #1273 follows it.
 
-**Put to the user and decided (2026-12-14):** decisions §12, 29 to 33.
+**Put to the user and decided (2026-12-14):** decisions §12, 29 to 34.
 
 **Not in phase 3:** the switch (phase 4: FatFs, the checker, the directory tables and the
 folding go), an on-board checker (§7; later a core 1 job), PSRAM phase 4. The Linux check by
