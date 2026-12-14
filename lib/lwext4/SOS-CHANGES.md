@@ -276,20 +276,24 @@ whatever the log holds.
 ### `src/ext4_blockdev.c`, `src/ext4_bcache.c`, `include/ext4_blockdev.h`, `include/ext4_bcache.h`: room for reads while writes are refused
 
 docs/design/ext4.md decision 32 (amended 2026-12-14); `tests/test_fs_ext4.c`
-(`readonly_after_write_failure`, and every read-only case of `allocation_failures`) checks it.
+(`readonly_after_write_failure`, and every read-only case of `allocation_failures`, which
+compares what is cached with the card after the drain) checks it.
 
 While `write_error` refuses writes, a dirty block can't go home, and the cache made room for a
 read only by writing one: once the failed transaction's dirty blocks filled the cache (7 of 8
 after a failed mkdir), every read that needed another block failed with `EROFS`.
 
-Now, when a read needs room (`ext4_block_cache_shake()`) and the oldest unused block is dirty
-while writes are refused, every unused dirty block is dropped at once, unwritten
-(`ext4_block_drop_unwritten()`), so that what is cached matches the card rather than a mix of
-the card and a transaction that will never reach it. A dirty block that was in use then goes
-when it is let go (`ext4_bcache_free()`). A block the journal waits on hears that its write
-failed, as from a failed flush. Nothing is dropped until a read needs the room, and the device
-counts what it dropped (`dropped_dirty`, cleared when it is opened) for the caller's log line.
-The next mount's recovery is unchanged: it replays from the log, not from the cache.
+Now, the first time a read needs room (`ext4_block_cache_shake()`) while writes are refused,
+the whole cache goes, unwritten (`ext4_block_drain()`), so that what is cached matches the card
+rather than a mix of the card and a transaction that will never reach it. Clean blocks go too:
+a failed call can leave a changed block clean (`ext4_trans_set_block_dirty()` failing, an error
+path that lets a block go unmarked). Blocks not in use go at once; those in use are marked
+`BC_DROP` and go when let go (`ext4_bcache_free()`), as does any block dirty after the drain. A
+block the journal waits on hears that its write failed, as from a failed flush. Nothing is
+dropped until a read needs the room. The device says it happened (`drained`) and counts the
+dirty blocks of the volume it dropped (`dropped_dirty`; journal blocks aren't counted), both
+cleared when it is opened, for the caller's log line. The next mount's recovery is unchanged:
+it replays from the log, not from the cache.
 
 ### `src/ext4_fs.c`, `src/ext4_mkfs.c`, `include/ext4_fs.h`: a time hook
 

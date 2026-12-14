@@ -170,7 +170,11 @@ fs_ext4_ro_t fs_ext4_read_only(void) {
 }
 
 uint32_t fs_ext4_dropped(void) {
-    return mounted && dev.bd ? dev.bd->dropped_dirty : 0;
+    return dev.bd ? dev.bd->dropped_dirty : 0;
+}
+
+bool fs_ext4_drained(void) {
+    return dev.bd && dev.bd->drained;
 }
 
 static int64_t now(void) {
@@ -319,8 +323,10 @@ static int resolve(const char *canon, uint32_t *ino) {
         uint32_t next = 0;
         uint8_t t = 0;
         int r = lookup(*ino, p, n, &next, &t);
+        // Each name was a directory a moment ago: missing now, or not a directory, the card is
+        // wrong (FS_CORRUPT, and read-only in a call that writes).
         if (r != EOK)
-            return r == ENOENT ? EIO : r;       // it was there a moment ago: the card is wrong
+            return r == ENOENT || r == ENOTDIR ? EIO : r;
         if (t != EXT4_DE_DIR)
             return EIO;
         *ino = next;

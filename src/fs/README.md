@@ -197,9 +197,9 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   `write_error` is read, since lwext4 can return `EOK` after its writes were refused. The card is
   then read-only until the next mount (`FS_ROFS`; `fs_ext4_read_only()` says why), the unmount
   writes nothing, and the next mount replays the journal. A later transaction of a call refused
-  by the budget, and damage found by a call that writes, do the same. Reads go on: when one
-  needs room in the cache and only dirty blocks are left, lwext4 drops them all unwritten, and
-  reads then see the card; `fs_ext4_dropped()` counts them for the card's log line.
+  by the budget, and damage found by a call that writes, do the same. Reads go on: the first
+  that needs room in the cache empties it, unwritten, and reads then see the card;
+  `fs_ext4_drained()` and `fs_ext4_dropped()` say so for the card's log line.
 - **The budget's reserve** (decision 33): a transaction starts only while the bytes lwext4
   holds plus `FS_EXT4_RESERVE` fit the budget (`ext4_mem.h`). `test_fs_ext4 --reserve` measures
   the most one transaction takes over a workload through the layer.

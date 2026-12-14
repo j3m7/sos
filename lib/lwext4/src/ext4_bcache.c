@@ -168,13 +168,12 @@ struct ext4_buf *ext4_buf_lowest_lru(struct ext4_bcache *bc)
 }
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_bcache.h. */
-struct ext4_buf *ext4_bcache_lowest_dirty_lru(struct ext4_bcache *bc)
+void ext4_bcache_mark_drop(struct ext4_bcache *bc)
 {
 	struct ext4_buf *buf;
-	RB_FOREACH(buf, ext4_buf_lru, &bc->lru_root)
-		if (ext4_bcache_test_flag(buf, BC_DIRTY))
-			return buf;
-	return NULL;
+	RB_FOREACH(buf, ext4_buf_lba, &bc->lba_root)
+		if (buf->refctr)
+			ext4_bcache_set_flag(buf, BC_DROP);
 }
 
 void ext4_bcache_drop_buf(struct ext4_bcache *bc, struct ext4_buf *buf)
@@ -308,12 +307,13 @@ int ext4_bcache_free(struct ext4_bcache *bc, struct ext4_block *b)
 	if (!buf->refctr) {
 		RB_INSERT(ext4_buf_lru, &bc->lru_root, buf);
 		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): once a read has
-		 * dropped dirty blocks for room while writes are refused
-		 * (ext4_block_cache_shake()), a dirty block that was in use
-		 * then goes too when it is let go, so that the cache keeps
-		 * matching the card. */
-		if (bc->bdev->write_error && bc->bdev->dropped_dirty &&
-		    ext4_bcache_test_flag(buf, BC_DIRTY)) {
+		 * emptied the cache while writes are refused
+		 * (ext4_block_cache_shake()), a block that was in use then
+		 * (BC_DROP), or one dirty since, goes when it is let go, so
+		 * that the cache keeps matching the card. */
+		if (ext4_bcache_test_flag(buf, BC_DROP) ||
+		    (bc->bdev->write_error && bc->bdev->drained &&
+		     ext4_bcache_test_flag(buf, BC_DIRTY))) {
 			ext4_block_drop_unwritten(bc->bdev, buf);
 			goto Finish;
 		}

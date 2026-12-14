@@ -5,9 +5,10 @@
 // through the layer on an ext4 RAM disk (tests/ext4_ramdisk.c):
 //   - read-only after an error (decisions 32 and 34): a card that fails its writes, every
 //     allocation of a spread of calls failed in turn, a later transaction refused by the budget,
-//     damage found by a call that writes. While read-only, writes are FS_ROFS, reads go on (or
-//     say FS_ROFS once only dirty blocks are cached), a written handle closes with FS_ROFS, and
-//     the unmount writes nothing; the next mount's recovery leaves a volume e2fsck calls clean;
+//     damage found by a call that writes. While read-only, writes are FS_ROFS, reads go on (the
+//     first that needs room empties the cache, which then matches the card), a written handle
+//     closes with FS_ROFS, and the unmount writes nothing; the next mount's recovery leaves a
+//     volume e2fsck calls clean;
 //   - the budget refusing at a transaction's start (decision 33), and the reserve it keeps,
 //     measured over a workload through the layer (`--reserve` prints the figure);
 //   - the volume calls (fs/fs_vol.h): mount, refusal, format, the volume's figures.
@@ -20,6 +21,7 @@
 #include <string.h>
 
 #include <ext4.h>
+#include <ext4_bcache.h>
 #include <ext4_blockdev.h>
 #include <ext4_dir.h>
 #include <ext4_dir_idx.h>
@@ -159,6 +161,27 @@ static void writes_refused(void) {
     CHECK(!exists("/ro-dir"));
 }
 
+// Cached blocks that differ from the card: once the cache was emptied while read-only
+// (decision 32), what it holds came from the card, so none may. The cache's tree functions are
+// lwext4's own (static there), generated here again to walk it.
+static int lba_cmp(struct ext4_buf *a, struct ext4_buf *b) {
+    return a->lba < b->lba ? -1 : a->lba > b->lba;
+}
+RB_GENERATE_INTERNAL(ext4_buf_lba, ext4_buf, lba_node, lba_cmp, static inline __attribute__((unused)))
+
+static unsigned cache_differs(void) {
+    struct ext4_buf *b;
+    unsigned differ = 0;
+    RB_FOREACH(b, ext4_buf_lba, &rd.bd.bc->lba_root) {
+        if (!ext4_bcache_test_flag(b, BC_UPTODATE))
+            continue;
+        if (ext4_bcache_test_flag(b, BC_DIRTY) ||
+            memcmp(b->data, rd.image + b->lba * rd.bd.lg_bsize, rd.bd.lg_bsize))
+            differ++;
+    }
+    return differ;
+}
+
 // --- handles --------------------------------------------------------------------------------
 
 // A seek past the end that fails leaves the handle's position.
@@ -210,6 +233,7 @@ TEST(readonly_after_write_failure) {
     CHECK(err != FS_OK);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
     CHECK_EQ(fs_ext4_dropped(), 0);             // nothing needed room yet
+    CHECK(!fs_ext4_drained());
     card_works();                               // the card is fine again: still read-only
     writes_refused();
     uint64_t before = rd.writes;
@@ -218,6 +242,8 @@ TEST(readonly_after_write_failure) {
     CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
     CHECK_EQ(st.size, 4);
     CHECK_EQ(fs_ext4_dropped(), 7);             // all the mkdir changed, the block in use too
+    CHECK(fs_ext4_drained());
+    CHECK_EQ(cache_differs(), 0);
     fs_file_t f;
     CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_READ), FS_OK);
     char buf[8];
@@ -414,7 +440,7 @@ static const op_t ops[] = {
 // unmount writes nothing, and the next mount's recovery leaves a clean volume. One that didn't
 // says FS_NOMEM, or got by, and the card is writable and clean.
 TEST(allocation_failures) {
-    unsigned cases = 0, read_only = 0, dropped = 0;
+    unsigned cases = 0, read_only = 0, drained = 0;
     for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
         setup();
         ops[i].prep();
@@ -437,8 +463,10 @@ TEST(allocation_failures) {
                 CHECK(err != FS_OK);
                 writes_refused();
                 reads_go_on();
-                if (fs_ext4_dropped())
-                    dropped++;
+                if (fs_ext4_drained()) {
+                    drained++;
+                    CHECK_EQ(cache_differs(), 0);
+                }
                 uint64_t writes = rd.writes;
                 fs_unmount();
                 CHECK_EQ(rd.writes, writes);
@@ -454,9 +482,9 @@ TEST(allocation_failures) {
             }
         }
     }
-    printf("  allocation failures: %u cases, %u left the card read-only, %u of them dropped"
-           " blocks to read\n", cases, read_only, dropped);
-    CHECK(dropped > 0);
+    printf("  allocation failures: %u cases, %u left the card read-only, %u of them emptied the"
+           " cache to read\n", cases, read_only, drained);
+    CHECK(drained > 0);
 }
 
 // --- the budget (decision 33) ---------------------------------------------------------------

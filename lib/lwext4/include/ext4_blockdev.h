@@ -136,15 +136,20 @@ struct ext4_blockdev {
 	int write_error;
 
 	/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): dirty blocks
-	 * dropped unwritten since the device was opened, to make room for a
-	 * read while writes are refused (ext4_block_cache_shake()).*/
+	 * of the volume dropped unwritten since the device was opened, when a
+	 * read needed room while writes are refused (ext4_block_cache_shake()).*/
 	uint32_t dropped_dirty;
+
+	/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): the cache was
+	 * emptied for a read while writes are refused; cleared when the device
+	 * is opened.*/
+	bool drained;
 };
 
 /**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): drop an unreferenced
- *          dirty buffer without writing it, while writes are refused. A
- *          journal that waits on it hears that its write failed, as from a
- *          failed flush. Counted in dropped_dirty.
+ *          buffer without writing it, while writes are refused. A journal
+ *          that waits on it hears that its write failed, as from a failed
+ *          flush. A dirty one of the volume is counted in dropped_dirty.
  * @param   bdev block device descriptor
  * @param   buf buffer*/
 void ext4_block_drop_unwritten(struct ext4_blockdev *bdev,

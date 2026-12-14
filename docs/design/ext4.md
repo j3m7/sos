@@ -1256,14 +1256,16 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       `FS_NOMEM` or its own error; the transaction in flight is lost.
     - **Reads go on**, as on Linux. Until a read needs room in the cache, it may see the failed
       transaction's changes, which are in the cache and won't be on the card after the next
-      mount. Amended 2026-12-14 (the user): **when a read needs room and only blocks the card
-      can't take are left, the failed transaction's blocks are dropped**, every dirty block at
-      once, unwritten, so that reads keep working and from then on see the card. Before, lwext4
-      made room only by writing a dirty block home, so reads failed with `FS_ROFS` once the
-      cache held only dirty blocks (7 of 8 after a failed mkdir). Nothing is dropped without
-      that pressure. The backend counts the dropped blocks (`fs_ext4_dropped()`), and the
-      card's code writes a log line when the count leaves 0 (§4.6, rule 6: the layer counts,
-      core 0 reports), with #1271.
+      mount. Amended 2026-12-14 (the user): **the first time a read needs room in the cache
+      while read-only, the failed transaction's blocks are dropped**, unwritten, so that reads
+      keep working and from then on see the card. Since a failed call can leave a changed block
+      clean as well as dirty (one that couldn't join its transaction, for one), the whole cache
+      goes: the blocks not in use at once, the rest when let go. Before, lwext4 made room only
+      by writing a dirty block home, so reads failed with `FS_ROFS` once the cache held only
+      dirty blocks (7 of 8 after a failed mkdir). Nothing is dropped without that pressure. The
+      backend says it happened (`fs_ext4_drained()`) and counts the dirty blocks dropped
+      (`fs_ext4_dropped()`), and the card's code writes a log line then (§4.6, rule 6: the
+      layer counts, core 0 reports), with #1271.
     - **Nothing more is written:** no commit, no flush, and at unmount no journal stop (§5.5),
       so the needs-recovery flag stays set and the next mount replays the log; patch 2's stop
       would keep the flag in any case. H1's cuts suggest the
