@@ -143,11 +143,6 @@ bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
 uint32_t sdcard_generation(void) { return 1; }
 
-const char *files_error(FRESULT fr) {
-    static char text[32];
-    snprintf(text, sizeof(text), "FatFs error %d", fr);
-    return text;
-}
 // files.c's rule: the console's shell is FS_CONSOLE, any other FS_USER. Counted: the --from
 // file is the person's, read and removed as their shell.
 static int creds_asked;
@@ -579,21 +574,19 @@ TEST(from_the_root_a_colon_or_a_directory_is_refused) {
     char want[96];
     start();
     tz("install --from /");
-    snprintf(want, sizeof(want), "timectl zone install: /: FatFs error %d\n", FR_INVALID_NAME);
+    snprintf(want, sizeof(want), "timectl zone install: /: invalid name\n");
     CHECK(strstr(out, want) != NULL);
     CHECK_EQ(failed_calls, 1);
     finish();
     start();
     tz("install --from " CARD_INBOX "/a:b");
-    snprintf(want, sizeof(want), "timectl zone install: " CARD_INBOX "/a:b: FatFs error %d\n",
-             FR_INVALID_NAME);
+    snprintf(want, sizeof(want), "timectl zone install: " CARD_INBOX "/a:b: invalid name\n");
     CHECK(strstr(out, want) != NULL);
     CHECK_EQ(failed_calls, 1);
     finish();
     start();                                            // a directory: no such file
     tz("install --from " CARD_INBOX);
-    snprintf(want, sizeof(want), "timectl zone install: " CARD_INBOX ": FatFs error %d\n",
-             FR_NO_FILE);
+    snprintf(want, sizeof(want), "timectl zone install: " CARD_INBOX ": no such file\n");
     CHECK(strstr(out, want) != NULL);
     finish();
 }
@@ -779,7 +772,8 @@ TEST(a_read_error_during_the_check_installs_nothing) {
         fail_reads_at = total - 8;                      // inside the scan: it ends 3 steps early
         before_step = fail_reads;
         tz(from ? "install --from " CARD_INBOX "/zones.bundle" : "install");
-        nothing_installed("reading the staged bundle: FatFs error 1; the card's is unchanged");
+        nothing_installed("reading the staged bundle: the card failed a read or write (sd shows "
+                          "the counts); the card's is unchanged");
         if (from)
             CHECK(exists(CARD_INBOX "/zones.bundle"));
         finish();
@@ -797,7 +791,7 @@ TEST(a_refused_commit_installs_nothing) {
     write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
     tz("install --from " CARD_INBOX "/zones.bundle");
     char want[64];
-    snprintf(want, sizeof(want), TZZONE_BUNDLE ": FatFs error %d", FR_LOCKED);
+    snprintf(want, sizeof(want), TZZONE_BUNDLE ": in use by another command");
     CHECK(strstr(out, want) != NULL);
     CHECK_EQ(failed_calls, 1);
     CHECK(strstr(out, "zones, in") == NULL);

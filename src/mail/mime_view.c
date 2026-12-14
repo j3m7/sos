@@ -465,7 +465,7 @@ static bool open_out(view_t *v, bool *replaced) {
         fs_mkdir(v->who, CARD_VAR_TMP);
         err = fs_open(&v->of, v->who, v->out, mode);
     }
-    if (err == FS_BUSY)                 // FatFs's FR_LOCKED, or the layer's open-file table
+    if (err == FS_BUSY)                 // open elsewhere: another session reads the message
         return fail(v, "the message is being read in another session", replaced);
     if (err != FS_OK)
         return fail(v, "the view file can't be written", replaced);

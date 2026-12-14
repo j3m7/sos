@@ -460,9 +460,8 @@ stage (docs/design/fs-layout.md §4):
 - **State:** the stage's own is in the caller's `stage_t` (ext4.md §4.6, rule 7), the layout
   check's failing path in a buffer the caller passes; only the name counter is shared, as a hint
   (a name is used only if its files aren't there, and `.new` is created only if new).
-- **Results** are FatFs's `FRESULT` still, made from the layer's (`fs/fs_fresult.h`: a short
-  write is `FILES_FULL`, a name the card has no room for `FR_DENIED`), so callers not on the
-  layer yet word them as before (#1196).
+- **Results** are the layer's `fs_err_t`, worded by `fs_strerror()`: a changed card is
+  `FS_STALE`, a target outside a staged tree `FS_INVAL`, a name taken `FS_EXIST`.
 - **`stage_close()`** (optional) closes it for a caller that checks the complete file first
   (`stage_new_path()`): `timectl zone install` reads the whole bundle before it commits.
 - **`stage_commit()`** runs steps 2-5 in one call: the `.dst` record (`new` or `replace`, then

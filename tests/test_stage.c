@@ -137,7 +137,7 @@ static fsck_disk_t *base_disk(bool replace) {
 static void commit_with_cut(fsck_disk_t *d, int64_t cut, uint32_t *writes) {
     CHECK(mount(d));
     stage_t st;
-    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FS_OK);
     for (uint32_t i = 0; i < NEW_SIZE; i++) {
         uint8_t b = byte_of(2, i);
         size_t w;
@@ -145,10 +145,10 @@ static void commit_with_cut(fsck_disk_t *d, int64_t cut, uint32_t *writes) {
     }
     fsck_disk_writes = 0;
     fsck_disk_cut_after = cut;
-    FRESULT fr = stage_commit(&st);
+    fs_err_t fr = stage_commit(&st);
     fsck_disk_cut_after = -1;
     if (cut < 0)
-        CHECK(fr == FR_OK);
+        CHECK(fr == FS_OK);
     if (writes)
         *writes = fsck_disk_writes;
     fsck_disk_unmount();                    // the power is gone: what's on the disk is all
@@ -245,7 +245,7 @@ TEST(cut_while_staging_leaves_the_old_file) {
     fsck_disk_t *d = base_disk(true);
     CHECK(mount(d));
     stage_t st;
-    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FS_OK);
     uint8_t b = 7;
     size_t w;
     CHECK(fs_write(&st.f, &b, 1, &w) == FS_OK);
@@ -263,7 +263,7 @@ TEST(abort_leaves_the_target) {
     fsck_disk_t *d = base_disk(true);
     CHECK(mount(d));
     stage_t st;
-    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FS_OK);
     stage_abort(&st);
     CHECK_EQ(which(TARGET), 1);
     CHECK_EQ(entries("/sys/tmp"), 0);
@@ -271,26 +271,26 @@ TEST(abort_leaves_the_target) {
     fsck_disk_free(d);
 }
 
-// stage_commit_new() (#556): a new file is put in place; an existing one is kept, FR_EXIST, and
+// stage_commit_new() (#556): a new file is put in place; an existing one is kept, FS_EXIST, and
 // the stage left empty.
 TEST(commit_new_never_replaces) {
     fsck_disk_t *d = base_disk(false);
     CHECK(mount(d));
     stage_t st;
     size_t w;
-    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FS_OK);
     CHECK(fs_write(&st.f, "x", 1, &w) == FS_OK && w == 1);
     CHECK(write_file(TARGET, OLD_SIZE, 1));     // made after the stage opened
-    CHECK_EQ(stage_commit_new(&st), FR_EXIST);
+    CHECK_EQ(stage_commit_new(&st), FS_EXIST);
     CHECK_EQ(which(TARGET), 1);
     CHECK_EQ(entries("/sys/tmp"), 0);
     CHECK(f_unlink(TARGET) == FR_OK);
-    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FS_OK);
     for (uint32_t i = 0; i < NEW_SIZE; i++) {
         uint8_t b = byte_of(2, i);
         CHECK(fs_write(&st.f, &b, 1, &w) == FS_OK && w == 1);
     }
-    CHECK_EQ(stage_commit_new(&st), FR_OK);
+    CHECK_EQ(stage_commit_new(&st), FS_OK);
     CHECK_EQ(which(TARGET), 2);
     CHECK_EQ(entries("/sys/tmp"), 0);
     fsck_disk_unmount();
@@ -305,21 +305,21 @@ TEST(a_card_change_leaves_the_staged_names_alone) {
         fsck_disk_t *d = base_disk(true);
         CHECK(mount(d));
         stage_t st;
-        CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
+        CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FS_OK);
         size_t w;
         uint8_t b = 7;
         CHECK(fs_write(&st.f, &b, 1, &w) == FS_OK);
         CHECK(fs_sync(&st.f) == FS_OK);
         if (how == 2)
-            CHECK_EQ(stage_close(&st), FR_OK);  // complete before the pull, as tz install does
+            CHECK_EQ(stage_close(&st), FS_OK);  // complete before the pull, as tz install does
         fsck_disk_unmount();                // pulled ...
         fsck_disk_t *other = fsck_disk_copy(d);
         CHECK(fsck_disk_mount(other));      // ... and a card with the same names put back
         card_gen++;
         if (how == 1)
-            CHECK_EQ(stage_close(&st), FR_INVALID_OBJECT);
+            CHECK_EQ(stage_close(&st), FS_STALE);
         else
-            CHECK_EQ(stage_commit(&st), FR_INVALID_OBJECT);
+            CHECK_EQ(stage_commit(&st), FS_STALE);
         stage_abort(&st);
         CHECK_EQ(which(TARGET), 1);         // the target untouched
         CHECK_EQ(entries("/sys/tmp"), 1);   // and the staged .new not deleted
@@ -339,29 +339,29 @@ TEST(a_stage_holds_the_files_while_open) {
     stage_t st;
     size_t w;
     for (int how = 0; how < 5; how++) {     // close+commit; commit; abort; commit_new refused;
-        CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);            // close, then abort
+        CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FS_OK);            // close, then abort
         CHECK_EQ(stub_holders, 1);
         CHECK(fs_write(&st.f, "x", 1, &w) == FS_OK);
         if (how == 0) {
-            CHECK_EQ(stage_close(&st), FR_OK);
+            CHECK_EQ(stage_close(&st), FS_OK);
             CHECK_EQ(stub_holders, 0);      // closed: nothing open any more
-            CHECK_EQ(stage_commit(&st), FR_OK);
+            CHECK_EQ(stage_commit(&st), FS_OK);
         } else if (how == 1) {
-            CHECK_EQ(stage_commit(&st), FR_OK);
+            CHECK_EQ(stage_commit(&st), FS_OK);
         } else if (how == 2) {
             stage_abort(&st);
         } else if (how == 3) {
-            CHECK_EQ(stage_commit_new(&st), FR_EXIST);      // TARGET exists
+            CHECK_EQ(stage_commit_new(&st), FS_EXIST);      // TARGET exists
             stage_abort(&st);               // as callers do after a failed commit
         } else {
-            CHECK_EQ(stage_close(&st), FR_OK);
+            CHECK_EQ(stage_close(&st), FS_OK);
             stage_abort(&st);
         }
         CHECK_EQ(stub_holders, 0);
         stage_abort(&st);                   // a second end gives nothing back
         CHECK_EQ(stub_holders, 0);
     }
-    CHECK_EQ(stage_open(&st, &FS_SYSTEM, "/home/x"), FR_INVALID_NAME);  // not opened: nothing held
+    CHECK_EQ(stage_open(&st, &FS_SYSTEM, "/home/x"), FS_INVAL);  // not opened: nothing held
     CHECK_EQ(stub_holders, 0);
     CHECK_EQ(stub_bad_releases, 0);
     fsck_disk_unmount();
@@ -375,7 +375,7 @@ TEST(a_card_change_drops_the_stages_hold) {
     fsck_disk_t *d = base_disk(true);
     CHECK(mount(d));
     stage_t st;
-    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FR_OK);
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FS_OK);
     CHECK_EQ(stub_holders, 1);
     fsck_disk_unmount();
     fsck_disk_t *other = fsck_disk_copy(d);
@@ -383,7 +383,7 @@ TEST(a_card_change_drops_the_stages_hold) {
     card_gen++;
     files_hold_t mine = files_hold();       // a holder on the new card
     CHECK_EQ(stub_holders, 1);
-    CHECK_EQ(stage_commit(&st), FR_INVALID_OBJECT);
+    CHECK_EQ(stage_commit(&st), FS_STALE);
     stage_abort(&st);
     CHECK_EQ(stub_holders, 1);              // the new card's holder still counts
     files_release(mine);
@@ -400,17 +400,17 @@ TEST(a_stage_works_as_its_cred) {
     fsck_disk_t *d = base_disk(false);
     CHECK(mount(d));
     stage_t st;
-    CHECK_EQ(stage_open(&st, &FS_USER, TARGET), FR_DENIED);         // /sys/tmp not made
+    CHECK_EQ(stage_open(&st, &FS_USER, TARGET), FS_ACCES);         // /sys/tmp not made
     CHECK(f_mkdir("/sys/tmp") == FR_OK);
-    CHECK_EQ(stage_open(&st, &FS_USER, TARGET), FR_DENIED);         // .new not made
+    CHECK_EQ(stage_open(&st, &FS_USER, TARGET), FS_ACCES);         // .new not made
     CHECK_EQ(stub_holders, 0);
     CHECK_EQ(entries("/sys/tmp"), 0);
     CHECK(f_mkdir("/var") == FR_OK);
     CHECK(f_mkdir("/var/mail") == FR_OK);
-    CHECK_EQ(stage_open(&st, &FS_USER, "/var/mail/state"), FR_OK);
+    CHECK_EQ(stage_open(&st, &FS_USER, "/var/mail/state"), FS_OK);
     size_t w;
     CHECK(fs_write(&st.f, "x", 1, &w) == FS_OK && w == 1);
-    CHECK_EQ(stage_commit(&st), FR_OK);
+    CHECK_EQ(stage_commit(&st), FS_OK);
     CHECK_EQ(entries("/var/tmp"), 0);
     FILINFO fi;
     CHECK(f_stat("/var/mail/state", &fi) == FR_OK && fi.fsize == 1);
@@ -607,7 +607,7 @@ TEST(a_file_in_the_layouts_way) {
     CHECK(f_mkdir("/var") == FR_OK);
     CHECK(write_file("/var/tmp", 10, 1));
     char where[STAGE_WHERE_MAX] = "x";
-    CHECK_EQ(stage_make_layout(&FS_SYSTEM, where, sizeof(where)), FR_EXIST);
+    CHECK_EQ(stage_make_layout(&FS_SYSTEM, where, sizeof(where)), FS_EXIST);
     CHECK(!strcmp(where, "/var/tmp"));
     fsck_disk_unmount();
     fsck_disk_free(d);
@@ -617,8 +617,8 @@ TEST(layout_made_on_a_new_card) {
     fsck_disk_t *d = fsck_disk_format(131072, FM_EXFAT, 1, 0);
     CHECK(d != NULL);
     CHECK(mount(d));
-    CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FR_OK);
-    CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FR_OK);     // again: nothing to do
+    CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);
+    CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);     // again: nothing to do
     static const char *const dirs[] = {
         "/sys/log", "/sys/man", "/sys/tz", "/sys/tmp", "/var/conf/tls", "/var/conf/mail",
         "/var/conf/tmp", "/var/mail/_state", "/var/lua/lib", "/var/inbox", "/var/tmp",

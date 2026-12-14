@@ -27,9 +27,7 @@
 // the stage keeps its state in the caller's stage_t, none in the module (ext4.md §4.6 rule 7)
 // but the name counter (stage.c says why).
 //
-// Results are FatFs's FRESULT still, as the layer's calls inside would have given them through
-// FatFs (fs/fs_fresult.h: a short write is FILES_FULL, a name the card has no room for FR_DENIED),
-// so the callers, not on the layer yet, word them as before (#1196; #1198 ends it).
+// Results are the layer's (fs_err_t, worded by fs_strerror()): a short write is FS_NOSPC.
 
 #ifndef SOS_STAGE_H
 #define SOS_STAGE_H
@@ -38,7 +36,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "files/fresult.h"
 #include "fs/fs.h"
 
 #define STAGE_PATH_MAX 256
@@ -59,35 +56,35 @@ typedef struct {
 const char *stage_dir_for(const char *target);
 
 // Step 1's start: make the staging directory if needed and open tmp/<n>.new for writing (write
-// with fs_write(&s->f, ...)), all as `who`, which every later step of this stage uses too. A
-// FatFs result: FR_OK, or why not (FR_INVALID_NAME: the target isn't in a staged tree). While
+// with fs_write(&s->f, ...)), all as `who`, which every later step of this stage uses too. FS_OK,
+// or why not (FS_INVAL: the target isn't in a staged tree). While
 // .new is open the stage holds the files layer (files_hold(), so `sd unmount`, `sd format` and
 // `sd check` refuse, #849): taken when it opens, given back when it closes, in stage_close(),
 // stage_abort() or a commit, whatever the outcome. A stage that is opened must end in one of
 // them (as its file handle must be closed anyway). The stage_t must not move while .new is
 // open: the layer knows a handle by its address.
-FRESULT stage_open(stage_t *s, const fs_cred_t *who, const char *target);
+fs_err_t stage_open(stage_t *s, const fs_cred_t *who, const char *target);
 
 // Step 1's end without committing: close .new, for a caller that checks the complete file
 // first (read it at stage_new_path()). Then stage_commit() or stage_abort(). On failure the
 // staged file is removed.
-FRESULT stage_close(stage_t *s);
+fs_err_t stage_close(stage_t *s);
 void stage_new_path(const stage_t *s, char *out, size_t cap);
 
 // A stage opened on a card that has since been pulled and mounted again (#446) touches no path
-// afterwards: stage_close() and stage_commit() return FR_INVALID_OBJECT and stage_abort() deletes
+// afterwards: stage_close() and stage_commit() return FS_STALE and stage_abort() deletes
 // nothing, since the staging directory's names are another card's now (whatever was staged on the
 // old card is the sweep's when it comes back).
 
-// The rest: close .new (step 1's end) unless stage_close() did, then steps 2-5. The target's directory must exist. FR_OK
+// The rest: close .new (step 1's end) unless stage_close() did, then steps 2-5. The target's directory must exist. FS_OK
 // once the new file is in place (a failure to delete .old or .dst afterwards is left for the
 // sweep); otherwise the target is as it was and the staged files are removed (as far as a failed
 // card allows: the sweep removes the rest).
-FRESULT stage_commit(stage_t *s);
+fs_err_t stage_commit(stage_t *s);
 
-// stage_commit() for a new file only: FR_EXIST if the target exists by now (it is kept and the
+// stage_commit() for a new file only: FS_EXIST if the target exists by now (it is kept and the
 // staged file removed), so a file made since the caller chose the name is never replaced (#556).
-FRESULT stage_commit_new(stage_t *s);
+fs_err_t stage_commit_new(stage_t *s);
 
 // Give up: close and delete .new. The target is untouched.
 void stage_abort(stage_t *s);
@@ -95,11 +92,11 @@ void stage_abort(stage_t *s);
 // The layout's directories (docs/design/fs-layout.md §2, §5), as `sd format` makes them on a new
 // card: /sys/{log,man,tz,tmp}, /var/conf/{tls,mail,tmp}, /var/mail/_state, /var/lua/lib,
 // /var/inbox and /var/tmp, made as `who`. Ones that exist are fine; a file where one goes is a
-// failure (FR_EXIST: every stage into it would fail later, #555). FR_OK, or the first failure,
+// failure (FS_EXIST: every stage into it would fail later, #555). FS_OK, or the first failure,
 // with the path that failed copied into `where` (`cap` bytes, cut to fit; "" when nothing
 // failed). STAGE_WHERE_MAX holds every path the layout makes.
 #define STAGE_WHERE_MAX 32
-FRESULT stage_make_layout(const fs_cred_t *who, char *where, size_t cap);
+fs_err_t stage_make_layout(const fs_cred_t *who, char *where, size_t cap);
 
 // At mount: settle and empty the three staging directories (the table in fs-layout.md §4), as
 // `who` (the firmware's FS_SYSTEM: the sweep acts on what the records say, checked).

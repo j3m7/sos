@@ -376,19 +376,13 @@ void files_release(files_hold_t hold) {
         stub_bad_releases++;
 }
 
-const char *files_error(FRESULT fr) {
-    static char buf[32];
-    snprintf(buf, sizeof(buf), "FatFs error %d", fr);
-    return fr == FR_NO_FILE || fr == FR_NO_PATH ? "no such file" : buf;
-}
-
 // files.c's rule: the console's cred for an admin shell, else a user's.
 const fs_cred_t *files_cred(const shell_t *sh) {
     return sh && sh->io && sh->io->admin ? &FS_CONSOLE : &FS_USER;
 }
 
-// FatFs's results as the layer's, for the stand-in below: fs_name_to_fresult() in store.c gives
-// the same FRESULT back.
+// FatFs's results as the layer's, for the stand-in below (FR_DENIED, whatever its cause, as a
+// full card).
 static fs_err_t from_fresult(FRESULT fr) {
     switch (fr) {
     case FR_OK:                  return FS_OK;

@@ -13,7 +13,6 @@
 #include "core/log.h"
 #include "files/files.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #include "mail/change.h"
 #include "mail/imap.h"
 #include "mail/store.h"
@@ -105,9 +104,9 @@ const char *mail_answered_keep(const fs_cred_t *who, const char *account, const 
         !kept_file(account, m, w->to, sizeof(w->to))) {
         why = PATH_LONG;
     } else {
-        FRESULT fr = fs_name_to_fresult(fs_mkdir(who, w->dir));
-        if (fr != FR_OK && fr != FR_EXIST) {
-            why = files_error(fr);
+        fs_err_t err = fs_mkdir(who, w->dir);
+        if (err != FS_OK && err != FS_EXIST) {
+            why = fs_strerror(err);
         } else {
             fs_stat_t *st = &w->st;
             if (fs_stat(who, w->to, st) == FS_OK) {
@@ -115,9 +114,9 @@ const char *mail_answered_keep(const fs_cred_t *who, const char *account, const 
             } else if (kept_list(who, &w->d, st, w->dir, NULL, 0, 0, NULL) >= MAIL_ANSWERED_MAX) {
                 why = TOO_MANY;
             } else {
-                fr = fs_name_to_fresult(fs_rename(who, mark, w->to, 0));
-                if (fr != FR_OK)
-                    why = files_error(fr);
+                err = fs_rename(who, mark, w->to, 0);
+                if (err != FS_OK)
+                    why = fs_strerror(err);
             }
         }
     }
