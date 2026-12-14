@@ -273,7 +273,7 @@ TEST(directory_handles_are_counted_per_session_and_in_all) {
     CHECK_EQ(sftp_fs_opendir(&dirs[3], "/d", &s2), 0);
     CHECK_EQ(sftp_fs_opendir(&dirs[4], "/d", &s3), -1);            // four in all
     CHECK_EQ(sftp_fs_dirs_open(), 4);
-    CHECK_EQ(fs_mem_dirs_open(), 4);
+    CHECK_EQ(fs_mem_dirs_open(NULL), 4);
     int fds[8], n = 0;
     while (n < 8 && (fds[n] = sftp_fs_open("/old", SFTP_FS_READ)) >= 0)
         n++;
@@ -290,7 +290,7 @@ TEST(directory_handles_are_counted_per_session_and_in_all) {
     CHECK_EQ(sftp_fs_closedir(&dirs[3], &s2), 0);
     CHECK_EQ(sftp_fs_closedir(&dirs[4], &s3), 0);
     CHECK_EQ(sftp_fs_dirs_open(), 0);
-    CHECK_EQ(fs_mem_dirs_open(), 0);
+    CHECK_EQ(fs_mem_dirs_open(NULL), 0);
     while (n > 0)
         CHECK_EQ(sftp_fs_close(fds[--n]), 0);
 }
@@ -507,7 +507,7 @@ TEST(the_root_is_no_entry_to_change) {
     CHECK_EQ(sftp_fs_settime("/", T_2025), -1);
     CHECK(sftp_fs_rmdir("/") != 0);
     CHECK(sftp_fs_remove("/") != 0);
-    CHECK_EQ(fs_mem_dirs_open(), 0);
+    CHECK_EQ(fs_mem_dirs_open(NULL), 0);
 }
 
 TEST_MAIN(
