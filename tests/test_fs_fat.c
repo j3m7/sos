@@ -111,7 +111,6 @@ TEST(denied_card_full) {
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
 }
 
-// files_error_at()'s words come from the same look (fs_fat_denied()).
 TEST(denied_causes_shared) {
     setup();
     put("/d/f", "x");

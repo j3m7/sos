@@ -174,11 +174,6 @@ bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
 uint32_t sdcard_generation(void) { return 1; }
 
-const char *files_error(FRESULT fr) {
-    static char text[32];
-    snprintf(text, sizeof(text), "FatFs error %d", fr);
-    return text;
-}
 files_hold_t files_hold(void) { return (files_hold_t){0}; }
 void files_release(files_hold_t hold) { (void)hold; }
 bool files_card_changed(files_hold_t hold) {

@@ -19,7 +19,7 @@
 #include "edit/editor.h"
 #include "edit/fsterm.h"
 #include "files/files.h"
-#include "files/fresult.h"
+#include "fs/fat/fresult.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
 #include "fs_stub_backend.h"
