@@ -20,14 +20,15 @@ ORDER = 50
 NEEDS_CARD = False
 FIGURES = [
     ("lua.start", "ms", "lower", "`lua -e 'print(1)'`"),
-    ("lua.start_cold", "ms", "lower", "`lua -e 'print(1)'` with core 1 parked"),
     ("lua.request", "us", "lower", "one sos.time() request to core 0, timed by the board"),
     ("lua.loop", "ms", "lower", "an arithmetic loop"),
     ("lua.loop_inner", "ms", "lower", "the arithmetic loop, timed by the board"),
     ("lua.string", "ms", "lower", "tostring, table.concat, gsub"),
     ("lua.hash", "KB/s", "higher", "sos.hash sha256, 4 KB at a time"),
     ("lua.print", "KB/s", "higher", "`print` of lines to the terminal"),
+    ("lua.start_cold", "ms", "lower", "`lua -e 'print(1)'` with core 1 parked"),
 ]
+PARK_S = 30                     # LUA_CORE1_PARK_S: core 1 is parked this long after a script
 
 
 def available(b):
@@ -43,9 +44,6 @@ def timed_ms(b, code, want, what, timeout=180):
     return once
 
 
-PARK_S = 30                     # LUA_CORE1_PARK_S: core 1 is parked this long after a script
-
-
 def board_timed(b, code, what, want=None):
     """The figure a script prints last on its one line, its own timing; `want`, if given, is
     the word before it (the answer, checked)."""
@@ -53,7 +51,7 @@ def board_timed(b, code, what, want=None):
         out = b.out(f"lua -e '{code}'", 180).strip()
         words = out.split()
         if not words or not re.fullmatch(r"\d+(\.\d+)?", words[-1]) or \
-                (want is not None and words[:-1] != [want]):
+                words[:-1] != ([want] if want is not None else []):
             raise benchlib.Failed(f"{what}: wrong answer", out[:200])
         return float(words[-1])
     return once
@@ -73,9 +71,11 @@ def cold_start(b, start):
 
 def run(b):
     start = timed_ms(b, "print(1)", "1", "lua start", 30)
-    start()                                         # core 1 may be parked: the first one wakes it
+    start()                         # core 1 may be parked: the first one wakes it (lua.start_cold
+                                    # times that case, at the end)
     b.add("lua.start", b.repeat(start, max(b.a.repeat, 5)))
 
+    # Timed by the board's clock, not the workstation's (the module's docstring says why).
     calls = 2000
     code = (f"local n={calls} local t0=sos.uptime() for i=1,n do sos.time() end "
             "print(string.format(\"%.3f\",(sos.uptime()-t0)*1e6/n))")
