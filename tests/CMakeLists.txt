@@ -1952,13 +1952,13 @@ target_link_libraries(test_gzw_psram PRIVATE zlib_host)
 add_test(NAME gzw_psram COMMAND test_gzw_psram only_the_decoder_window_goes_to_the_pool
     a_full_pool_sends_it_all_to_sram)
 
-# src/files/gzip.c: gunzip, zcat and gzip as commands, over the card in memory of tests/stubs,
-# with the real files.c, gz.c, gzw.c and bigjob.c.
+# src/files/gzip.c: gunzip, zcat and gzip as commands, over the file layer's backend in memory
+# (FS_MEM_SRC), with the real files.c, gz.c, gzw.c and bigjob.c.
 add_executable(test_gzip ${SOS_ROOT}/src/core/loopwake.c test_gzip.c ${SOS_ROOT}/src/files/gzip.c ${SOS_ROOT}/src/files/gz.c
     ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_STUB_SRC})
+    ${FS_MEM_SRC})
 target_include_directories(test_gzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_gzip PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
 target_link_libraries(test_gzip PRIVATE zlib_host)
