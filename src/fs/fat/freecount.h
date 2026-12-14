@@ -11,43 +11,9 @@
 #ifndef SOS_FREECOUNT_H
 #define SOS_FREECOUNT_H
 
-#include <stdbool.h>
-#include <stdint.h>
-
 #include "ff.h"
 
 // f_getfree(), with the watchdog fed at each sector read it makes (sdcard_long_call()).
 FRESULT freecount_get(const char *drive, DWORD *nclst, FATFS **fs);
-
-// Sectors a count may read where it isn't worth a wait (an error being worded): the bitmap of
-// an SD card up to 128 GB or so.
-#define FREECOUNT_CHEAP_SECTORS 1024
-
-// The card's free clusters into *n if FatFs keeps the count or counting reads at most
-// FREECOUNT_CHEAP_SECTORS; false (*n untouched) if it would read more. The root
-// directory names the volume (it takes no lock slot). Inline, for files.c's test builds over the
-// FatFs stand-ins (tests/stubs/ff.h, no FF_DEFINED): they don't model free space, never known.
-#ifndef FF_DEFINED
-static inline bool freecount_cheap(DWORD *n) {
-    (void)n;
-    return false;
-}
-#else
-static inline bool freecount_cheap(DWORD *n) {
-    DIR d;
-    if (f_opendir(&d, "/") != FR_OK)
-        return false;
-    FATFS *fs = d.obj.fs;
-    f_closedir(&d);
-    DWORD clusters = fs->n_fatent - 2;
-    bool known = fs->free_clst <= clusters;
-    // What a count reads: the bitmap, a bit a cluster.
-    uint64_t sectors = ((uint64_t)fs->n_fatent + 4095) / 4096;
-    if (!known && sectors > FREECOUNT_CHEAP_SECTORS)
-        return false;
-    FATFS *f;
-    return f_getfree("", n, &f) == FR_OK;
-}
-#endif
 
 #endif

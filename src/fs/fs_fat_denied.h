@@ -2,11 +2,10 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Why FatFs said FR_DENIED (#674, #357 §5): one code for several causes, told apart by a look
-// at the path after the call failed. Shared by the file layer's FatFs backend (fs_fat.c), which
-// turns the cause into an fs_err_t, and files_error_at() (src/files/files.c), which words it.
-//
-// Inline, as freecount_cheap() is: files.c is also built over the tests' FatFs stand-ins
-// (tests/stubs/ff.h) in many host programs, which can't link fs_fat.c. Core 0, the card mounted.
+// at the path after the call failed, and turned into an fs_err_t. Shared by the file layer's FatFs
+// backend (fs_fat.c) and the host tests' backend over their FatFs stand-ins
+// (tests/fs_stub_backend.c), which can't link fs_fat.c; inline for that, until the stand-ins go.
+// Core 0, the card mounted.
 
 #ifndef SOS_FS_FS_FAT_DENIED_H
 #define SOS_FS_FS_FAT_DENIED_H
@@ -27,7 +26,7 @@ typedef enum {
 // The cause of an FR_DENIED that a call gave for `path`: `removing` for f_unlink(path); else a
 // call that makes or writes path (f_open() to write, f_mkdir(), f_rename() onto it). One f_stat(),
 // never a count of free space: the two causes of NOROOM both read as a full card in the layer
-// (docs/design/ext4.md §12, 16), and files_error_at() asks freecount_cheap() which it was.
+// (docs/design/ext4.md §12, 16).
 static inline fs_fat_denied_t fs_fat_denied(bool removing, const char *path) {
     FILINFO fi;
     bool there = strcmp(path, "/") && f_stat(path, &fi) == FR_OK;

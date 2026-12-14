@@ -1259,11 +1259,8 @@ And `tools/lint-fs-headers.py`: outside `src/fs`, nothing includes FatFs's heade
 file layer alone ([ext4.md](design/ext4.md) §8 and §4.6, rule 1; #1198). It checks every
 `#include` in the `*.c` and `*.h` files of `src/` and `tools/`, whatever path comes before the
 name; the layer's own `fs/ext4_*.h` pass. `lib/`, `src/fs` and `tests/` aren't checked: the host
-tests drive the backends from below and go with them. While ext4 phase 2 runs, the files not moved
-yet are listed in `tools/lint-fs-headers.allow` as `<file> | <headers> | <why>`. The list only
-shrinks: an entry whose file no longer includes a header it lists, or is gone, fails the check, so
-the pull request that moves a file takes its entry off. The `lint_fs_headers` ctest runs it on the
-tree, and `lint_fs_headers_check` on planted files.
+tests drive the backends from below and go with them. There are no exceptions. The
+`lint_fs_headers` ctest runs it on the tree, and `lint_fs_headers_check` on planted files.
 
 And `tools/lint-printf.py`: `shell_printf()` and `shell_eprintf()` format into 256 bytes, so a
 longer message is cut (it still ends in a newline, and the first cut from each format is logged

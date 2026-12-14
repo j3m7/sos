@@ -6,9 +6,9 @@
 // The layer has checked everything that is the same over every backend before a call comes here
 // (fs.c). What this file adds:
 //   - Paths: FatFs reads a path its own way where the layer's rules differ (path_ok()).
-//   - Errors: §4.2's table (fs_fat_map()), and the causes asked again: FR_DENIED by a look at the path
-//     (fs_fat_denied(), shared with files_error_at()), FR_INVALID_NAME by the name's length, a
-//     short f_write() as FS_NOSPC.
+//   - Errors: §4.2's table (fs_fat_map()), and the causes asked again: FR_DENIED by a look at
+//     the path (fs_fat_denied(), shared with the tests' stand-in backend), FR_INVALID_NAME by
+//     the name's length, a short f_write() as FS_NOSPC.
 //   - The lock: FatFs's FF_FS_LOCK refuses conflicts itself while phase 2 runs (own_lock,
 //     fs_backend.h); logreaders.c's link-time wraps keep the log readers' rule under it, for the
 //     layer's opens as for everyone's. The open-file table's key is where the file's directory
@@ -30,7 +30,7 @@
 #include "fs/fat/fattime.h"
 #include "fs/fat/ffx.h"
 #include "fs/fat/freecount.h"
-#include "files/fresult.h"
+#include "fs/fat/fresult.h"
 #include "fs/fat/logreaders.h"
 #include "files/sdcard.h"
 #include "fs/fs_fat_denied.h"
@@ -256,7 +256,7 @@ static fs_err_t fat_read(fs_file_store_t *s, void *buf, size_t n, size_t *got) {
     return fs_fat_map(fr);
 }
 
-// f_write() says a full card by writing short with FR_OK (files/fresult.h's FILES_FULL).
+// f_write() says a full card by writing short with FR_OK (fat/fresult.h's FILES_FULL).
 static fs_err_t fat_write(fs_file_store_t *s, const void *buf, size_t n, size_t *put) {
     if (n > UINT_MAX)
         return FS_INVAL;

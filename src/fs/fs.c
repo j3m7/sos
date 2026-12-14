@@ -769,11 +769,10 @@ void fs_close_owner(uint8_t owner) {
 
 // --- errors ---------------------------------------------------------------------------------
 
-// The words are today's, so that no message changes when a caller moves onto the layer: each is
-// what files_error() (src/files/files.c) prints for the FRESULT the code comes from, or, for
-// the causes FR_DENIED hides, what files_error_at() prints once it has looked. FS_NOMEM and
-// FS_STALE fall through files_error() to FatFs's own text (FRESULT_str() in lib/sdcard). Only
-// FS_NOTDIR and FS_NAMETOOLONG are new (§4.2: "a name too long says so").
+// The words are those the file commands gave for FatFs's results before the layer (#1198 took
+// out the FatFs wording): for the causes FR_DENIED hid, the words its look at the card gave, and
+// for FS_NOMEM and FS_STALE, FatFs's own text. FS_NOTDIR and FS_NAMETOOLONG were new (§4.2: "a
+// name too long says so").
 static const char *const words[] = {
     [FS_OK] = "Succeeded",
     [FS_NOENT] = "no such file",

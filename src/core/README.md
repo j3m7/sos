@@ -93,7 +93,7 @@ The log's messages also go to the SD card, one file per facility in `/sys/log` (
   files like a failed write.
 - **The card side** (`logfile_fat.c`: append, rotate, `.rotated`) goes through the file layer
   (`src/fs`) as `FS_SYSTEM`: SOS's own files at fixed paths in the protected `/sys/log`. Its
-  results are worded as FatFs's were (`fs/fs_fresult.h`). The layer never writes the log, so the
+  results are worded by `fs_strerror()`. The layer never writes the log, so the
   writer never runs inside a layer call. The readers' rule stays in `fs/fat/logreaders.c`'s wraps
   until FatFs goes (docs/design/ext4.md, decision 17): the backend's FatFs calls go through them.
 - **Host tested** with the real `log.c` and a fake card (`tests/test_logfile.c`), and over the

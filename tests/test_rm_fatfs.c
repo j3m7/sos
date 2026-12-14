@@ -10,9 +10,10 @@
 // a full lock table) keeping their parents, a card change, a slow client, Ctrl-C and a session
 // that ends. Output is cut at 256 bytes per printf and log lines at LOG_LINE_MAX, as on the board.
 //
-// And FR_DENIED's causes told apart (#674, files_error_at()) where real FatFs gives them: rm of a
-// non-empty directory, a read-only file or directory; `>` onto a directory or a read-only file;
-// mkdir and cp on a full card; a new name in a full FAT16 root directory; mv onto a name taken.
+// And FR_DENIED's causes told apart (#674, the FatFs backend's look) where real FatFs gives
+// them: rm of a non-empty directory, a read-only file or directory; `>` onto a directory or a
+// read-only file; mkdir and cp on a full card; a new name in a full FAT16 root directory; mv onto
+// a name taken.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -1592,35 +1593,12 @@ TEST(long_names_are_never_cut_from_a_line) {
     long_name_lines(FM_EXFAT);
 }
 
-// A refused create on a 64 GB card whose free count FatFs doesn't keep (exFAT after a mount): the
-// bitmap is short, so it is counted and the cause is named.
-static void unknown_count_is_not_scanned(BYTE fmt) {
-    fsck_disk_t *d = fsck_disk_format(64ull * 1024 * 1024 * 2, fmt, 1, 0);
-    CHECK(d != NULL);
-    if (!d)
-        return;
-    CHECK(fsck_disk_mount(d));
-    fsck_disk_reads_left = 1000000;
-    const char *why = files_error_at(FR_DENIED, FILES_CREATE, "/new");
-    int64_t reads = 1000000 - fsck_disk_reads_left;
-    fsck_disk_reads_left = -1;
-    CHECK(!strcmp(why, "its directory can't take another entry"));
-    CHECK(reads <= 1024);
-    fsck_disk_unmount();
-    fsck_disk_free(d);
-}
-
-TEST(a_refused_create_never_counts_a_whole_fat) {
-    unknown_count_is_not_scanned(FM_EXFAT);
-}
-
 TEST_MAIN(
     fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(walk_visits_each_entry_once);
     RUN(rm_reads_a_large_directory_twice);
     RUN(cp_to_a_254_character_name);
     RUN(long_names_are_never_cut_from_a_line);
-    RUN(a_refused_create_never_counts_a_whole_fat);
     RUN(rm_r_deletes_a_tree);
     RUN(rm_r_a_directory_bigger_than_a_step);
     RUN(rm_r_refusals_delete_nothing);

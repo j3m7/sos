@@ -1323,7 +1323,7 @@ TEST(strerror_words) {
         for (int o = FS_OK; o < e; o++)
             CHECK(strcmp(w, fs_strerror((fs_err_t)o)));            // one cause, one text
     }
-    // Today's words (files_error(), files_error_at()).
+    // The words the file commands gave before the layer, for the causes FR_DENIED hid too.
     CHECK(!strcmp(fs_strerror(FS_NOENT), "no such file"));
     CHECK(!strcmp(fs_strerror(FS_NOPATH), "no such directory"));
     CHECK(!strcmp(fs_strerror(FS_BUSY), "in use by another command"));

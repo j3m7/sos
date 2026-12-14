@@ -10,9 +10,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "ff.h"
-
-#include "files/fresult.h"
 #include "files/holds.h"
 #include "fs/fs.h"
 
@@ -81,29 +78,6 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
 // Callers that write for a person still check files_write_allowed() first, so their refusal
 // says what it said; the layer's check applies inside too, with `who`.
 fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self);
-
-// A short description of a FatFs result (FRESULT) or FILES_FULL, e.g. "no such file". For
-// FR_DENIED, which has several causes, files_error_at() tells them apart where it can.
-const char *files_error(FRESULT fr);
-
-// FatFs's own text for a result (FRESULT_str()), or SOS's for FILES_FULL: for the messages that
-// show FatFs's wording (`sd`). Only `sd format` calls FRESULT_str() itself, on f_mkfs()'s result,
-// the one place FR_MKFS_ABORTED means what FatFs says.
-const char *files_fr_str(FRESULT fr);
-
-// What the FatFs call that gave a result was doing to `path`, for files_error_at().
-typedef enum {
-    FILES_DELETE,       // f_unlink(path)
-    FILES_CREATE,       // f_open() for writing, f_mkdir(), or f_rename() onto path
-} files_op_t;
-
-// files_error(fr), but for FR_DENIED a look at `path` and the card says which cause it was:
-// deleting, "read-only" or "directory not empty"; creating, "is a directory", "read-only", "the
-// card is full" or "its directory can't take another entry" (both, when the card's free space
-// isn't known and counting it would read more than FREECOUNT_CHEAP_SECTORS: never a long scan
-// for a message).
-// Core 0, the card mounted.
-const char *files_error_at(FRESULT fr, files_op_t op, const char *path);
 
 // A line of pieces (strings, then NULL), with a newline added: to the messages (err) or the
 // output. In pieces, so a long name isn't cut at shell_printf()'s 256 bytes (#884); a line

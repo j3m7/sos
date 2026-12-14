@@ -105,10 +105,9 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   `FS_NOMEM`, `FR_INVALID_PARAMETER` to `FS_INVAL`, `FILES_ROTATED` (a log reader the wraps
   revoked) to `FS_REVOKED`. No card: `FR_NOT_ENABLED` (unmounted), `FR_NOT_READY`,
   `FR_NO_FILESYSTEM` and `FR_INVALID_DRIVE` are `FS_NOCARD`. `FR_WRITE_PROTECTED` is `FS_ACCES`.
-- **Asked again:** `FR_DENIED` by a look at the path (`fs_fat_denied.h`, which
-  `files_error_at()` uses too): a removal of a read-only entry is `FS_ACCES`, of a directory
-  `FS_NOTEMPTY`; a create or write over a directory `FS_ISDIR`, over a read-only entry
-  `FS_ACCES`, and otherwise `FS_NOSPC`: the card full and an exFAT directory that can't take
+- **Asked again:** `FR_DENIED` by a look at the path (`fs_fat_denied.h`): a removal of a
+  read-only entry is `FS_ACCES`, of a directory `FS_NOTEMPTY`; a create or write over a
+  directory `FS_ISDIR`, over a read-only entry `FS_ACCES`, and otherwise `FS_NOSPC`: the card full and an exFAT directory that can't take
   another entry alike (decision 16), so the backend never counts free space for an error.
   `FR_INVALID_NAME` is `FS_NAMETOOLONG` when a name in the path is over 255 UTF-16 units (a
   character above U+FFFF counting 2), else `FS_INVAL`. A short `f_write()` is `FS_NOSPC` with
@@ -181,21 +180,13 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   capacity in bytes are compiled out there, and `test_fs_fat` has their versions in clusters
   and what the shared tests don't reach.
 
-## `fs_fresult.h`: back to FatFs's results (temporary, #1198 deletes it)
-
-While phase 2 moves callers one module at a time, a helper on the layer can return to code still
-on FatFs, which words results with `files_error()` and `files_error_at()`. `fs_to_fresult()` gives
-the `FRESULT` the FatFs backend made each code from, so those words stay the same; the causes
-`FR_DENIED` hid come back as `FR_DENIED`, and `files_error_at()` looks again as before.
-`FS_NOSPC` came from two results: a short write (`FILES_FULL`, `fs_to_fresult()`) and a refused
-create, remove or rename (`FR_DENIED`, `fs_name_to_fresult()`), whose words for a full card and a
-full directory `files_error_at()` tells apart.
+## The tests' stand-in backend (temporary)
 
 The host tests whose card is their own `f_*()` stand-ins (`tests/stubs/ff.h`) give the layer
 `tests/fs_stub_backend.c`, which answers as `fs_fat.c` over those stand-ins, so that a module's
 `f_*()` calls and the helpers' layer calls reach one card; the tests on real FatFs give it
-`fs_fat_backend` (with `tests/fs_fat_unwrapped.c` where FatFs isn't wrapped). Both go with the
-stand-ins (#1198).
+`fs_fat_backend` (with `tests/fs_fat_unwrapped.c` where FatFs isn't wrapped). The stand-ins and
+`tests/fs_stub_backend.c` go when those tests move to `fs_mem.c`.
 
 ## `fs_mem.c`: the backend in memory (host tests only)
 

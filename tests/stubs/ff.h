@@ -70,8 +70,8 @@ FRESULT f_closedir(DIR *dp);
 FRESULT f_mkdir(const char *path);
 FRESULT f_unlink(const char *path);
 FRESULT f_rename(const char *path_old, const char *path_new);
-// The doubles don't model a card's free space: the count is unknown here (src/fs/fat/freecount.h's
-// freecount_cheap() says so without FF_DEFINED). Real FatFs (tests/fsck_disk.c) tests it.
+// The doubles don't model a card's free space: the count is unknown here. Real FatFs
+// (tests/fsck_disk.c) tests it.
 typedef uint32_t DWORD;
 typedef struct FATFS FATFS;
 typedef uint64_t LBA_t;          // FF_LBA64, as the library's ffconf.h sets it

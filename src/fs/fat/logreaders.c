@@ -42,7 +42,7 @@
 #include <stddef.h>
 #include <string.h>
 
-#include "files/fresult.h"
+#include "fs/fat/fresult.h"
 #include "files/path.h"
 
 FRESULT __real_f_open(FIL *fp, const TCHAR *path, BYTE mode);

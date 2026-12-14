@@ -217,9 +217,7 @@ its own working directory (`shell_t.cwd`).
   `mkdir`, `mv`, `cp`'s `.part` and tee's file go through `fs_mkdir()`, `fs_rename()`,
   `fs_remove()` and `fs_open()`. `pipe_file_open()` takes the line's shell for it. Each command
   still checks `files_write_allowed()` first, and words a failure with `fs_strerror()`.
-  `files_sync_if_due()` syncs a layer handle about once a second. `files_error()` and
-  `files_error_at()` keep FatFs's `FRESULT` for the modules that still word one (stage.c, mail,
-  and the rest), until #1198.
+  `files_sync_if_due()` syncs a layer handle about once a second.
 
 - **Jobs:** `ls`, `cat` and `cp` run as shell jobs, a bounded amount of work per main-loop pass
   (see `shell/`). Ctrl-C stops them, and a stopped `cp` removes its partial copy.
@@ -358,9 +356,8 @@ includes, no SOS warnings).
   The .part is installed (`files_install_part()`) only after `gz_finish()` or `gzw_done()`; an
   error, Ctrl-C or the session ending deletes it. Refused when the heap would keep less than
   64 KB free. The card through the file layer (`src/fs`, #1196), as the shell
-  (`files_cred(sh)`): `fs_file_t` handles in the job, failures worded as before through
-  `fs_to_fresult()`/`fs_name_to_fresult()`; the root is still not looked up. `tests/test_gzip.c`
-  runs all three over a card in memory.
+  (`files_cred(sh)`): `fs_file_t` handles in the job, failures worded by `fs_strerror()`; the
+  root is still not looked up. `tests/test_gzip.c` runs all three over a card in memory.
 - **Pipes** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 2; #345): `-c` (gunzip
   and gzip) writes to the command's output instead of a `.part` (`to_out`, zcat's only way) and
   never deletes the input. After a `|`, all three are flagged `SHELL_STDIN`: with no file or

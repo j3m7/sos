@@ -10,12 +10,8 @@
 // directory. The commands reach the card through the file layer (src/fs), as their shell
 // (files_cred()); FatFs's lock under it (FF_FS_LOCK) refuses to open, delete or rename a file
 // another job has open (FS_BUSY).
-//
-// FatFs's types are still here for the helpers that code not yet on the layer calls (files.h):
-// files_error(), files_fr_str() and files_error_at() word an FRESULT; #1198 ends them.
 
 #include "files/files.h"
-#include "fs/fat/freecount.h"
 #include "files/partname.h"
 
 #include <assert.h>
@@ -26,8 +22,6 @@
 
 #include "pico/stdlib.h"
 
-#include "f_util.h"
-
 #include "core/heaptag.h"
 #include "core/loopwake.h"
 #include "files/path.h"
@@ -35,7 +29,6 @@
 #include "files/samepath.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#include "fs/fs_fat_denied.h"
 #include "shell/complete.h"
 #include "shell/fileform.h"
 #include "time/tzshow.h"
@@ -132,53 +125,6 @@ static bool may_write(shell_t *sh, const char *cmd, const char *path) {
 }
 
 // --- helpers ---------------------------------------------------------------------------------
-
-const char *files_error(FRESULT fr) {
-    if (fr == FILES_FULL)
-        return "the card is full";
-    if (fr == FILES_ROTATED)
-        return "the log file was rotated: open it again";
-    switch (fr) {
-    case FR_NO_FILE:      return "no such file";
-    case FR_NO_PATH:      return "no such directory";
-    case FR_EXIST:        return "already exists";
-    case FR_DENIED:       return "denied (read-only, a directory, or no room for it)";
-    case FR_LOCKED:       return "in use by another command";
-    case FR_INVALID_NAME: return "invalid name";
-    case FR_NOT_READY:    return "card not ready";
-    case FR_DISK_ERR:     return "the card failed a read or write (sd shows the counts)";
-    case FR_INT_ERR:      return "the file system is damaged (sd check looks)";
-    case FR_TOO_MANY_OPEN_FILES: return "too many files open at once";
-    default:              return files_fr_str(fr);
-    }
-}
-
-const char *files_fr_str(FRESULT fr) {
-    if (fr == FILES_ROTATED)
-        return "the log file was rotated: open it again";
-    return fr == FILES_FULL ? "the card is full" : FRESULT_str(fr);
-}
-
-// FatFs gives FR_DENIED for several causes in one call (#674, #357): a look tells them apart
-// (fs_fat_denied(), shared with the file layer's FatFs backend). Of the two causes of "no room",
-// only the words here need to know which: freecount_cheap() says, when it can cheaply.
-const char *files_error_at(FRESULT fr, files_op_t op, const char *path) {
-    if (fr != FR_DENIED || !path)
-        return files_error(fr);
-    switch (fs_fat_denied(op == FILES_DELETE, path)) {
-    case FS_FAT_DENIED_READONLY: return "read-only";
-    case FS_FAT_DENIED_NOTEMPTY: return "directory not empty";
-    case FS_FAT_DENIED_ISDIR:    return "is a directory";
-    case FS_FAT_DENIED_UNKNOWN:  return "denied (read-only, or a directory that isn't empty)";
-    case FS_FAT_DENIED_NOROOM:   break;
-    }
-    DWORD free_clusters;
-    if (!freecount_cheap(&free_clusters))
-        return "the card is full, or its directory can't take another entry";
-    if (free_clusters == 0)
-        return "the card is full";
-    return "its directory can't take another entry";
-}
 
 void files_say(shell_t *sh, int err, ...) {
     void (*put)(shell_t *, const char *, size_t) = err ? shell_ewrite : shell_write;

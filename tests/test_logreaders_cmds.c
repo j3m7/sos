@@ -26,7 +26,7 @@
 #include "core/logfile_fat.h"
 #include "files/files.h"
 #include "fs/fat/logreaders.h"
-#include "files/fresult.h"
+#include "fs/fat/fresult.h"
 #include "files/sdcard.h"
 #include "files/tail.h"
 #include "shell/shell.h"
