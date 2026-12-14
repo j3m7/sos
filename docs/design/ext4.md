@@ -703,7 +703,8 @@ both rewrite the FatFs paths in `tests/CMakeLists.txt` (sd-vendor.md §6).
    each and compares what the layer returns (directory times apart while the backends differ:
    §4.4). Board runs on dev-3. Also from phase 2's decisions: `tar x` sets directories' dates
    after its last entry (§4.4); Lua's held files compare the modification time as well as the
-   identity (§4.1); core 0's stack peak is measured again on phase 2's workload (§10).
+   identity (§4.1); core 0's stack: static depth during the phase, and §9.4's worst-case
+   check over lwext4 at its end (§15).
    *Done when:* a build with the ext4 backend passes the suite and a soak on dev-3.
    The plan and its issues (#1266 to #1273): §15.
 4. **Switch and delete** (§6, §11). ext4 becomes the only backend; the boards' cards are
@@ -1173,7 +1174,7 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
     change, and the file a replace displaces (§5.2, 3) goes the same way. Free space comes
     back over the following passes, and the mount's staging sweep finishes what a reset
     interrupted.
-30. **dev-1 in short slots for phase 3**: the Pico 2 W's stack figures (§9.3), its 8-block
+30. **dev-1 in short slots for phase 3**: the Pico 2 W's stack check (§9.4), its 8-block
     SRAM cache, and ext4 over an encrypted card. Its card is reformatted as needed, and clean
     main with an exFAT card goes back on after. (Corrected the same day: the bounce of §5.3
     happens only for buffers in PSRAM, which the Pico 2 W lacks; an encrypted card on dev-3
@@ -1269,19 +1270,18 @@ None open: phase 3's plan's questions are decisions §12, 29 to 34.
 ## 15. Phase 3 plan (2026-12-14)
 
 §8's item 3 as issues, each one pull request or a few. Host work comes first. The board work
-waits for the ext4 image (#1271, #1272); its stack figures also wait for the testing-methods
-validation's write-up.
+waits for the ext4 image (#1271, #1272).
 
 | Order | Issue | What |
 |---|---|---|
-| 1 | #1266 | §5.2's patches 2, 4 and 5 (the journal's two asserts on a failed allocation return `ENOMEM`, the time hook, the hash seed), and the accessors the backend needs (below) |
+| 1 | #1266 | §5.2's patches 2, 4 and 5 (the journal's errors returned instead of asserts, and its lost checkpoint writes, decisions 32 to 34; the time hook; the hash seed), and the accessors the backend needs (below) |
 | 2 | #1267 | The backend, `src/fs/fs_ext4.c`, with the layer's tests over an ext4 RAM disk |
 | 3 | #1268 | The callers' tests on both backends; the differential test |
 | 4 | #1269 | `tar x` dates directories after its last entry (§4.4); tar's words for a link |
 | 5 | #1270 | Lua's held files compare the time, size and generation as well as the inode (§4.1) |
 | 6 | #1271 | The firmware's ext4 build (`SOS_FS_EXT4`): the glue, memory, mount, `sd check` and `sd info` |
 | 7 | #1272 | `sd format` makes ext4 (§5.6) |
-| 8 | #1273 | The boards: the suite, core 0's stack, `readahead.c`, the soak |
+| 8 | #1273 | The boards: the suite, the end-of-phase stack check, `readahead.c`, the soak |
 
 4 and 5 can be written after 2; their ext4 cases run once 3 has the callers' tests on both
 backends.
@@ -1290,7 +1290,7 @@ backends.
 
 - **The directory handle's backend store (`FS_DIR_STORE`) stays 128 bytes.** lwext4's
   `ext4_dir` is about 300 bytes (it holds a whole entry), and a bigger store would add to every
-  listing's stack, `mail_store_each()`'s among them (decision 27's mail step). The backend
+  listing's stack, `mail_store_each()`'s among them (the mail step, §9.4's closest). The backend
   keeps its own cursor (the directory's inode, generation and offset) and reads one entry at a
   time into the caller's `fs_stat_t`. lwext4's public calls can't do that, nor give an
   inode's generation (for keys and `fs_file_id()`), so one more patch joins §5.2's list in
@@ -1325,11 +1325,13 @@ backends.
   tests #1273 lists (smoke, mail, SFTP, `tar x`, Lua, the log's readers).
 - **The soak:** 8 hours on dev-3 of a repeating load with an `sd fault` reset every 30
   minutes, every finished file read back after each recovery (#1273).
-- **Stack** (§9.3, §10): measured as §9.3 measures it (Release with `SOS_TEST_COMMANDS`,
-  `mem stack reset`, the same workload), so that the figures compare with §9.3's and with the
-  mail step's baseline. A step that rises is attributed with the stack-trace build and
-  `tools/stack-attrib.py`, whose frames are larger and aren't compared. The validation
-  write-up may refine how a reading is taken; #1273 follows it.
+- **Stack** (§9.4): during the phase, static depth only: `tools/stack-depth.py` on lwext4's
+  deepest entry points (a journal commit, an extent-tree split), in the pull request that adds
+  the path. No pull request is measured on the boards unless it puts a large buffer on core
+  0's stack or adds a deep path; then floors are compared, main's and the PR's alternating, 5
+  runs each. At the end of the phase (#1273), one worst-case check over lwext4, the mail step
+  included: the floor (the minimum of 5 no-traffic runs) plus the deepest interrupt chain from
+  10 traced full-traffic runs, held to 6 KB (6,144 bytes).
 
 **Put to the user and decided (2026-12-14):** decisions §12, 29 to 34.
 
