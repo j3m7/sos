@@ -24,6 +24,7 @@
 #include "lualib.h"
 
 #include "core/fault.h"
+#include "core/loopwake.h"
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
@@ -63,7 +64,8 @@ static void request(void) {
     __dmb();
     lua_beat.waiting = LUA_WAIT_CORE0;
     lua_req.pending = true;
-    __sev();
+    __dmb();                            // pending before the wake: core 0 sees it after its take
+    loop_wake(WAKE_CORE1);              // ends core 0's sleep, not only its __wfe() (§3.2)
     while (!lua_req.done)
         __wfe();
     __dmb();
@@ -72,7 +74,8 @@ static void request(void) {
 }
 
 void sos_lua_write(const char *s, size_t len) {
-    while (len) {
+    const char *end = s + len;
+    while (s < end) {
         uint32_t used = lua_out.head - lua_out.tail;
         if (used == LUA_OUT_SIZE) {             // full: core 0 drains (or discards) it
             if (lua_job.cancel) {
@@ -85,15 +88,23 @@ void sos_lua_write(const char *s, size_t len) {
         }
         lua_beat.waiting = LUA_WAIT_NONE;
         size_t n = LUA_OUT_SIZE - used;
-        if (n > len)
-            n = len;
+        if (n > (size_t)(end - s))
+            n = (size_t)(end - s);
+        uint32_t was = lua_out.head;
         for (size_t i = 0; i < n; i++)
-            lua_out.buf[(lua_out.head + i) % LUA_OUT_SIZE] = s[i];
+            lua_out.buf[(was + i) % LUA_OUT_SIZE] = s[i];
         __dmb();
-        lua_out.head += (uint32_t)n;
-        __sev();
+        lua_out.head = was + (uint32_t)n;
+        __dmb();
+        // Core 0 had drained all there was (tail at the old head), or the ring just passed half
+        // full: wake its loop. Not on every write, so a print loop doesn't make one pass a
+        // print. Core 0's drain stores tail, then reads head again (lua_host.c), so with the
+        // barriers either it sees these bytes or this sees its tail (wake-on-event.md §3.3).
+        if (lua_out.tail == was || (used <= LUA_OUT_SIZE / 2 && used + n > LUA_OUT_SIZE / 2))
+            loop_wake(WAKE_CORE1);
+        else
+            __sev();
         s += n;
-        len -= n;
     }
 }
 
@@ -1922,7 +1933,7 @@ static void run_repl(lua_State *L) {
             lua_settop(L, 2);
             __dmb();
             lua_job.repl_cmd = false;
-            __sev();
+            loop_wake(WAKE_CORE1);                  // the names are ready for core 0
             continue;
         }
         // A Ctrl-C during the last line left the hook running every instruction (interrupt()).
@@ -1935,7 +1946,7 @@ static void run_repl(lua_State *L) {
         lua_settop(L, 2);
         __dmb();
         lua_job.repl_cmd = false;
-        __sev();
+        loop_wake(WAKE_CORE1);                      // the line has run: core 0 prompts again
     }
     lua_job.ok = true;
 }
@@ -2019,7 +2030,7 @@ static void core1_main(void) {
         lua_beat.waiting = LUA_WAIT_NONE;
         __dmb();
         lua_job.state = LJ_DONE;
-        __sev();
+        loop_wake(WAKE_CORE1);                      // core 0 ends the job
     }
 }
 
