@@ -801,7 +801,8 @@ shows that print. Measure one scenario per reset: `load polls reset`, run the sc
 | Column | What it is |
 |---|---|
 | first line | seconds counted, passes, the passes' average and longest work time, and how long ago the longest pass ended |
-| `between passes` | the time from one pass's end to the next one's start: the 5 ms sleep, or almost nothing after a hurried pass |
+| `between passes` | the time from one pass's end to the next one's start: the sleep (5 ms at most, shorter when a wake ends it), or almost nothing after a hurried pass |
+| `sleeps` | what ended each pass's sleep (`core/loopwake.h`): `ready` (no sleep: a step had work), `woken` (a wake, from core 1 in phase 1), `due`, `cap` (the 5 ms); the waits made (more than the sleeps: a wait can return early); the longest run of passes without a sleep; and the passes that took core 1's wake |
 | `runs` | passes the section ran in |
 | `avg us`, `max us` | its time per run, average and longest |
 | `slow` | its runs of 1 ms or more |
@@ -809,7 +810,8 @@ shows that print. Measure one scenario per reset: `load polls reset`, run the sc
 | `longest` | its part of the longest pass: the row that is large there is the poll that made it |
 
 The timing itself costs one `time_us_64()` read per section, a few microseconds per pass, and
-1.1 KB of RAM. Interrupt time is counted in whichever section it lands in, as `load` counts it.
+1.1 KB of RAM. The `sleeps` counters are kept in every build (a few words); only test builds show
+them. Interrupt time is counted in whichever section it lands in, as `load` counts it.
 
 ## Test commands: PSRAM measurements (Plus 2 W)
 

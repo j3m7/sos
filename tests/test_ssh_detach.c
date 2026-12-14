@@ -21,6 +21,15 @@
 #include "shell/words.h"
 #include "ssh/detach.h"
 #include "test.h"
+#include "core/loopwake.h"
+
+// The main loop's check at a pass's end (core/loopwake.h): did a step ask for no sleep? The next
+// pass's start clears it, as loop_pass_begin() does on the board.
+static bool hurry_take(void) {
+    bool hurried = loop_due_at() == 0;
+    (void)loop_pass_begin();
+    return hurried;
+}
 
 // --- fake channels ---------------------------------------------------------------------------
 
@@ -711,17 +720,17 @@ TEST(budget_used_hurries_the_next_pass) {
     shell_run_job(&s->sh, job_step, &j);
     const char *why = NULL;
     CHECK(detach_shell(s, 0, &why));
-    (void)shell_hurry_take();
+    (void)hurry_take();
     detach_poll(1, NULL);
     CHECK_EQ(s->pass_output, SSH_DETACH_BUDGET);
-    CHECK(shell_hurry_take());
+    CHECK(hurry_take());
     detach_poll(2, NULL);                           // still held to it
-    CHECK(shell_hurry_take());
+    CHECK(hurry_take());
     j.fill = false;
     j.text = "a line\n";
     detach_poll(3, NULL);
     CHECK(s->pass_output > 0 && s->pass_output <= SSH_DETACH_BUDGET / 2);
-    CHECK(!shell_hurry_take());
+    CHECK(!hurry_take());
     finish();
 }
 

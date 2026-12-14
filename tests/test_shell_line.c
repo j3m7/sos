@@ -25,6 +25,15 @@
 #include "shell/shell.h"
 #include "shell/words.h"
 #include "test.h"
+#include "core/loopwake.h"
+
+// The main loop's check at a pass's end (core/loopwake.h): did a step ask for no sleep? The next
+// pass's start clears it, as loop_pass_begin() does on the board.
+static bool hurry_take(void) {
+    bool hurried = loop_due_at() == 0;
+    (void)loop_pass_begin();
+    return hurried;
+}
 #include "vt_model.h"
 #include "script_fake_fs.h"
 #include "stub_glob_fs.h"
@@ -2348,11 +2357,11 @@ TEST(chain_passes_the_bytes_exactly_and_paces_the_writer) {
 // wake-on-event.md §3.1: passes after which the loop skips its sleep, stepping the line until it
 // ends or `max` passes, as the main loop takes the flag.
 static int chain_hurries(int max) {
-    (void)shell_hurry_take();
+    (void)hurry_take();
     int n = 0;
     for (int i = 0; i < max && sh.job.fn; i++) {
         type("");
-        n += shell_hurry_take();
+        n += hurry_take();
     }
     return n;
 }
@@ -4129,20 +4138,20 @@ TEST(raw_job_gets_rest_of_command_read) {
 // pass's (taking it clears it).
 TEST(hurry_is_cleared_by_taking_it) {
     start(&io_plain);
-    (void)shell_hurry_take();
-    CHECK(!shell_hurry_take());
+    (void)hurry_take();
+    CHECK(!hurry_take());
     shell_hurry(&sh);
-    CHECK(shell_hurry_take());
-    CHECK(!shell_hurry_take());                         // the next pass sleeps again
+    CHECK(hurry_take());
+    CHECK(!hurry_take());                         // the next pass sleeps again
 }
 
 // Polls until the job ends, taking the flag after each pass as the main loop does: how many
 // passes asked for no sleep.
 static int hurried_passes(void) {
-    int hurried = shell_hurry_take();                   // the pass that started it
+    int hurried = hurry_take();                   // the pass that started it
     for (int i = 0; i < 20 && shell_job_running(&sh); i++) {
         feed("");
-        hurried += shell_hurry_take();
+        hurried += hurry_take();
     }
     CHECK(!shell_job_running(&sh));
     return hurried;
@@ -4150,15 +4159,15 @@ static int hurried_passes(void) {
 
 TEST(a_job_with_items_ready_hurries_until_its_last_step) {
     start(&io_plain);
-    (void)shell_hurry_take();
+    (void)hurry_take();
     type("hurryjob\r");
     CHECK_EQ(hurried_passes(), 2);                      // three items: no sleep after 1 and 2
-    CHECK(!shell_hurry_take());                         // the job has ended: sleep again
+    CHECK(!hurry_take());                         // the job has ended: sleep again
 }
 
 TEST(a_waiting_job_never_hurries) {
     start(&io_plain);
-    (void)shell_hurry_take();
+    (void)hurry_take();
     type("waitjob\r");
     CHECK_EQ(hurried_passes(), 0);
 }

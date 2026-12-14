@@ -40,6 +40,7 @@
 #include "core/stackmon.h"
 #include "core/wdog.h"
 #include "core/load.h"
+#include "core/loopwake.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #include "core/polltime.h"
@@ -221,6 +222,17 @@ static volatile uint32_t usb_link_events;
 void tud_mount_cb(void) { usb_link_events++; }
 void tud_umount_cb(void) { usb_link_events++; }
 
+// The main loop's sleep (core/loopwake.h): the SDK's clock, and one wait for an event or until
+// the time. The first wait of a sleep adds an alarm, whose interrupt ends with __sev(), so it can
+// return early; loop_sleep() checks again. With the alarm pool full it busy-waits, as sleep_ms().
+static uint64_t loop_clock(void) {
+    return time_us_64();
+}
+
+static void loop_wait(uint64_t until_us) {
+    (void)best_effort_wfe_or_timeout(from_us_since_boot(until_us));
+}
+
 int main(void) {
     stackmon_paint();
     glitchdet_boot();                   // why we last reset, before anything else changes it
@@ -352,6 +364,7 @@ int main(void) {
     load_init(&sos_load, time_us_64());
     for (;;) {
         wdog_feed();
+        (void)loop_pass_begin();        // the wakes before this pass: its polls find their work
         load_pass_begin(&sos_load, time_us_64());
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_begin(&sos_polltime, time_us_64());
@@ -493,10 +506,9 @@ int main(void) {
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_end(&sos_polltime, time_us_64());
 #endif
-        // No sleep after a pass in which a job step had more card or CPU work ready
-        // (shell_hurry, #1079): the next pass runs at once, every poll above in its turn. An idle
-        // board, or one whose jobs only wait, still sleeps.
-        if (!shell_hurry_take())
-            sleep_ms(5);
+        // No sleep after a pass in which work was found ready (a job's shell_hurry(), #1079): the
+        // next pass runs at once, every poll above in its turn. Otherwise the loop sleeps until a
+        // wake (core 1's, core/loopwake.h) or for at most LOOP_SLEEP_MAX_US, as sleep_ms(5) did.
+        loop_sleep(loop_clock, loop_wait);
     }
 }

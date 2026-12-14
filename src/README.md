@@ -37,8 +37,12 @@ boot:  stack paint, stdio, log, watchdog, clock from RTC, wolfSSL/wolfSSH,
 loop:  wdog_feed        wifi_poll          sshd_start (once Wi-Fi and a trusted key exist)
        timesync_poll    nts_poll           shell_poll + chat_deliver (console)
        sshd_poll (SSH sessions, each: shell_poll + chat_deliver)
-       lua_host_poll    cron_poll          log_flush               LED blink    sleep 5 ms
+       lua_host_poll    cron_poll          log_flush               LED blink    loop_sleep
 ```
+
+`loop_sleep()` (`core/loopwake.h`) waits at most 5 ms, and not at all when a step found work ready
+(`shell_hurry()`). A wake ends it early: in phase 1 of `docs/design/wake-on-event.md`, only core 1
+wakes it, when Lua hands core 0 a request, output or a finished script.
 
 ## Interrupt context
 

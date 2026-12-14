@@ -26,6 +26,7 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "core/settings.h"
 #include "core/wdog.h"
@@ -943,6 +944,11 @@ static void bg_drain(void) {
         bg_line[bg_len++] = ((unsigned char)c < 0x20 && c != '\t') || c == 0x7f ? '.' : c;
     }
     __sev();                                    // core 1 may be waiting for room
+    // Core 1 wrote while this drained: it saw the ring not empty, so it didn't wake the loop
+    // (sos_lua_write()). The rest goes at the next pass, at once (wake-on-event.md §3.3).
+    __dmb();
+    if (lua_out.head != lua_out.tail)
+        loop_due_now();
 }
 
 // The error on its own line (WARNING); its traceback, if any, a line at a time (INFO).

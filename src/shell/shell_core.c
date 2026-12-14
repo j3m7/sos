@@ -21,6 +21,7 @@
 
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "files/bigjob.h"
 #include "files/fsops.h"
 #if SOS_HAVE_FILES
@@ -1788,17 +1789,10 @@ void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
     prompt(sh);
 }
 
-static bool hurry;                          // a step asked for no sleep this pass (#1079)
-
+// A step has more work ready: no sleep after this pass (#1079; core/loopwake.h).
 void shell_hurry(shell_t *sh) {
     (void)sh;
-    hurry = true;
-}
-
-bool shell_hurry_take(void) {
-    bool h = hurry;
-    hurry = false;
-    return h;
+    loop_due_now();
 }
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {

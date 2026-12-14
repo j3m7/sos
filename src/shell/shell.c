@@ -52,6 +52,7 @@
 #include "core/memhold.h"
 #include "core/memlimit.h"
 #include "core/polltime.h"
+#include "core/loopwake.h"
 #if SOS_HAVE_DIRTABLE
 #include "files/dirtable.h"
 #endif
@@ -533,6 +534,14 @@ static void cmd_load_polls(shell_t *sh) {
                      (unsigned long)(s10 / 10), (unsigned long)(s10 % 10),
                      (unsigned long)p->sleep_max_us, (unsigned long)p->sleeps);
     }
+    // What ended each sleep (core/loopwake.h): work ready, a wake, a due time, or the cap.
+    const loopwake_stats_t *w = loop_stats();
+    shell_printf(sh, "sleeps: %lu passes: %lu ready, %lu woken, %lu due, %lu cap; %lu waits; "
+                     "longest awake run %lu; core 1 wakes %lu\n",
+                 (unsigned long)w->passes, (unsigned long)w->by_due_now,
+                 (unsigned long)w->by_wake, (unsigned long)w->by_due, (unsigned long)w->by_cap,
+                 (unsigned long)w->waits, (unsigned long)w->awake_run_max,
+                 (unsigned long)w->wakes[0]);
     shell_printf(sh, "%-13s %9s %9s %9s %7s %7s %9s\n", "section", "runs", "avg us", "max us",
                  "slow", "share", "longest");
     for (unsigned i = 0; i < p->count; i++) {
@@ -2211,6 +2220,7 @@ static void run_load(shell_t *sh, char *args) {
         }
         if (strcmp(w2, "reset") == 0) {
             polltime_reset(&sos_polltime, time_us_64());
+            loop_stats_reset();
             shell_printf(sh, "load polls: counting from now\n");
             return;
         }
