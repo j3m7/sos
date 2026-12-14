@@ -1254,11 +1254,16 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
     - **Writes fail** with `FS_ROFS`, "the card is read-only after an error: sd unmount, then
       sd mount" (the user's words), until the next mount. The call that met the error returns
       `FS_NOMEM` or its own error; the transaction in flight is lost.
-    - **Reads go on**, as on Linux, while the cache can make room by dropping a clean block.
-      The glue refuses every write while read-only, and lwext4 makes room by writing a dirty
-      block home, so once only dirty blocks are left, reads fail with `FS_ROFS` too. A read
-      may see the failed transaction's changes, which are in the cache and won't be on the
-      card after the next mount.
+    - **Reads go on**, as on Linux. Until a read needs room in the cache, it may see the failed
+      transaction's changes, which are in the cache and won't be on the card after the next
+      mount. Amended 2026-12-14 (the user): **when a read needs room and only blocks the card
+      can't take are left, the failed transaction's blocks are dropped**, every dirty block at
+      once, unwritten, so that reads keep working and from then on see the card. Before, lwext4
+      made room only by writing a dirty block home, so reads failed with `FS_ROFS` once the
+      cache held only dirty blocks (7 of 8 after a failed mkdir). Nothing is dropped without
+      that pressure. The backend counts the dropped blocks (`fs_ext4_dropped()`), and the
+      card's code writes a log line when the count leaves 0 (§4.6, rule 6: the layer counts,
+      core 0 reports), with #1271.
     - **Nothing more is written:** no commit, no flush, and at unmount no journal stop (§5.5),
       so the needs-recovery flag stays set and the next mount replays the log; patch 2's stop
       would keep the flag in any case. H1's cuts suggest the

@@ -9,13 +9,15 @@
 //     of a create, says EOK to a mkdir of a directory that exists, and can make a directory and
 //     then fail on the rest of the path, which leaves the card refusing writes (#1266). So every
 //     path is read here first: '/' and '\' separate, empty components and "." are skipped, ".."
-//     goes up through the directory's own ".." entry, a name over 255 bytes is FS_NAMETOOLONG, a
+//     goes up by the path's text (as lwext4 reads it), a name over 255 bytes is FS_NAMETOOLONG, a
 //     missing directory on the way FS_NOPATH and a file on the way FS_NOTDIR. lwext4 gets the
 //     path back in canonical form ("/a/b"), and only calls whose answer is known: a create of a
 //     name that is missing in a directory that is there, a removal of a name that is there.
 //     Names are case-sensitive (name_fold NULL). A path that names a directory itself (the
 //     root, or one ending in '/', "." or "..") is refused by open, remove and rename
-//     (FS_INVAL) and is FS_EXIST to mkdir, as in the other backends.
+//     (FS_INVAL) and is FS_EXIST to mkdir, as in the other backends. A missing name with a '/'
+//     after it can only become a directory, as on Linux: mkdir makes it, a create is FS_ISDIR, a
+//     file renamed onto it FS_NOTDIR.
 //   - Links and special files (§4.7): listed and stat'd as they are, never followed (the walk
 //     reads entries, and goes on only through directories), refused by open (FS_INVAL),
 //     removed and renamed as names.
@@ -123,7 +125,8 @@ static uint32_t dev_failures;
 // One call's bookkeeping (call_start(), call_end()).
 static uint32_t call_failures;          // dev_failures at its start
 static unsigned call_trans;             // transactions started in it
-static bool call_refused_late;          // the budget refused one after the first
+static bool call_changed;               // one of them, ended, changed a block
+static bool call_refused_late;          // the budget refused one after a change
 static bool call_refusing;              // the device refused writes already at its start
 
 static char path_a[FS_EXT4_PATH_MAX], path_b[FS_EXT4_PATH_MAX];
@@ -143,18 +146,31 @@ static int wrap_bwrite(struct ext4_blockdev *bdev, const void *buf, uint64_t blk
     return r;
 }
 
+// The device interface whose calls are wrapped, given back its own when another is attached.
+static struct ext4_blockdev_iface *wrapped;
+
 void fs_ext4_attach(const fs_ext4_device_t *d) {
+    if (wrapped) {
+        wrapped->bread = dev_bread;
+        wrapped->bwrite = dev_bwrite;
+        wrapped = NULL;
+    }
     dev = d ? *d : (fs_ext4_device_t){ 0 };
-    if (dev.bd && dev.bd->bdif->bread != wrap_bread) {
-        dev_bread = dev.bd->bdif->bread;
-        dev_bwrite = dev.bd->bdif->bwrite;
-        dev.bd->bdif->bread = wrap_bread;
-        dev.bd->bdif->bwrite = wrap_bwrite;
+    if (dev.bd) {
+        wrapped = dev.bd->bdif;
+        dev_bread = wrapped->bread;
+        dev_bwrite = wrapped->bwrite;
+        wrapped->bread = wrap_bread;
+        wrapped->bwrite = wrap_bwrite;
     }
 }
 
 fs_ext4_ro_t fs_ext4_read_only(void) {
     return ro;
+}
+
+uint32_t fs_ext4_dropped(void) {
+    return mounted && dev.bd ? dev.bd->dropped_dirty : 0;
 }
 
 static int64_t now(void) {
@@ -167,12 +183,17 @@ static uint32_t time_hook(void) {
     return t < 0 ? 0 : t > TIME_MAX ? TIME_MAX : (uint32_t)t;
 }
 
-// lwext4's transaction start (ext4_trans_start_hook): the budget's reserve (decision 33).
+// lwext4's transaction start (ext4_trans_start_hook): the budget's reserve (decision 33). A
+// refusal leaves the call's work part done only if an earlier transaction of the call changed
+// something: lwext4 starts some that change nothing (a removal's outer one, ext4_dir_rm()'s
+// walk). The mount's trans_changed is the last transaction's until this one starts.
 static int trans_hook(void) {
+    if (call_trans && ext4_mount_fs(MP)->trans_changed)
+        call_changed = true;
     ext4_mem_stats_t s;
     ext4_mem_stats(&s);
     if (s.budget && (s.now > s.budget || s.budget - s.now < FS_EXT4_RESERVE)) {
-        if (call_trans)
+        if (call_changed)
             call_refused_late = true;
         return ENOMEM;
     }
@@ -193,6 +214,7 @@ static void go_read_only(fs_ext4_ro_t why) {
 static void call_start(void) {
     call_failures = dev_failures;
     call_trans = 0;
+    call_changed = false;
     call_refused_late = false;
     call_refusing = dev.bd && dev.bd->write_error;
 }
@@ -225,7 +247,8 @@ static fs_err_t map(int r) {
 // The end of every lwext4 call: its result mapped, and the card read-only if the call left the
 // device refusing writes (whatever lwext4 returned: an EOK is FS_ROFS, since its writes were
 // refused), if the budget refused a later transaction of it, or if a call that writes found
-// damage. A call made while read-only already keeps its own result: a read that needed no write.
+// damage. A call made while read-only already keeps its own result: a read that needed no write
+// (call_refusing, from the call_start() just before it).
 static fs_err_t call_end(int r, bool writes) {
     fs_err_t err = map(r);
     if (dev.bd && dev.bd->write_error) {
@@ -247,6 +270,7 @@ typedef struct {
     uint32_t parent;                    // the directory its last name is in
     uint8_t type;                       // EXT4_DE_* of ino
     bool origin;                        // a directory itself: the root, or after '/', ".", ".."
+    bool dir_only;                      // missing, with a separator after: only a directory
     size_t name;                        // the last name's offset in the canonical path
 } at_t;
 
@@ -281,6 +305,29 @@ static int lookup(uint32_t dir, const char *name, size_t len, uint32_t *ino, uin
 // Reads `path` (absolute: the layer checked it) into `buf` as lwext4 is to see it, and says
 // what it names. Every failure is a lookup's, before anything is changed; damage found on the
 // way of a call that `writes` makes the card read-only all the same (decision 34).
+// The directory a canonical path ("/a/b", every name on it a directory just walked) names. ".."
+// goes up by the text, as lwext4 will read the path, not through the directory's own ".." entry,
+// which a damaged card may have wrong.
+static int resolve(const char *canon, uint32_t *ino) {
+    *ino = ROOT_INO;
+    for (const char *p = canon;;) {
+        while (*p == '/')
+            p++;
+        if (!*p)
+            return EOK;
+        size_t n = strcspn(p, "/");
+        uint32_t next = 0;
+        uint8_t t = 0;
+        int r = lookup(*ino, p, n, &next, &t);
+        if (r != EOK)
+            return r == ENOENT ? EIO : r;       // it was there a moment ago: the card is wrong
+        if (t != EXT4_DE_DIR)
+            return EIO;
+        *ino = next;
+        p += n;
+    }
+}
+
 static fs_err_t walk(const char *path, char *buf, at_t *at, bool writes) {
     if (!mounted)
         return FS_NOCARD;
@@ -304,16 +351,15 @@ static fs_err_t walk(const char *path, char *buf, at_t *at, bool writes) {
         bool dotdot = n == 2 && p[0] == '.' && p[1] == '.';
         if (dot || dotdot) {
             if (dotdot && at->ino != ROOT_INO) {
-                uint32_t up = 0;
-                uint8_t t = 0;
-                int r = lookup(at->ino, "..", 2, &up, &t);
-                if (r != EOK)
-                    return call_end(r, writes);
                 while (o > 1 && buf[o - 1] != '/')
                     o--;
                 if (o > 1)
                     o--;
                 buf[o] = 0;
+                uint32_t up = 0;
+                int r = resolve(buf, &up);
+                if (r != EOK)
+                    return call_end(r, writes);
                 at->ino = up;
                 at->type = EXT4_DE_DIR;
                 at->parent = 0;                 // unknown, and not needed: an origin
@@ -343,10 +389,16 @@ static fs_err_t walk(const char *path, char *buf, at_t *at, bool writes) {
         at->type = r == EOK ? t : 0;
         p += n;
     }
-    // A trailing separator after a name: the name must be a directory, and is named itself.
+    // A trailing separator after a name: the name must be a directory. One that is there is named
+    // itself; a missing one can only be made a directory (mkdir), as on Linux.
     size_t len = strlen(path);
-    if (len > 1 && is_sep(path[len - 1]) && !at->origin)
+    if (len > 1 && is_sep(path[len - 1]) && !at->origin) {
+        if (!at->ino) {
+            at->dir_only = true;
+            return FS_OK;
+        }
         at->origin = true;
+    }
     if (at->origin && !at->ino)
         return FS_NOENT;
     if (at->origin && at->type != EXT4_DE_DIR)
@@ -432,6 +484,8 @@ static fs_err_t e_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
             return FS_EXIST;
     } else if (!(flags & FS_O_CREATE)) {
         return FS_NOENT;
+    } else if (at.dir_only) {
+        return FS_ISDIR;                        // a file can't be made with a '/' after it
     }
     bool truncates = at.ino && (flags & FS_O_TRUNC);
     if (ro && ((flags & FS_O_WRITE) || truncates || !at.ino))
@@ -493,6 +547,7 @@ static fs_err_t extend(e4_file_t *h, uint64_t pos) {
     void *zeros = ext4_user_calloc(1, chunk);
     if (!zeros)
         return FS_NOMEM;
+    uint64_t was = h->f.fpos;
     h->f.fpos = h->f.fsize;
     fs_err_t err = FS_OK;
     while (err == FS_OK && h->f.fpos < pos) {
@@ -508,16 +563,39 @@ static fs_err_t extend(e4_file_t *h, uint64_t pos) {
             err = FS_NOSPC;
     }
     ext4_user_free(zeros);
+    if (err != FS_OK)
+        h->f.fpos = was;                        // a failed seek leaves the position
     return err;
+}
+
+static bool writes(const e4_file_t *h) {
+    return h->f.flags & (O_WRONLY | O_RDWR);
+}
+
+// The file's size. A handle that only reads asks the inode, as ext4_fread() does, since another
+// handle may have written since; it falls back on the size it knows if the inode can't be read.
+static uint64_t size_now(const e4_file_t *h) {
+    struct ext4_fs *fs = ext4_mount_fs(MP);
+    if (writes(h) || !fs)
+        return h->f.fsize;
+    struct ext4_inode_ref ref;
+    if (ext4_fs_get_inode_ref(fs, h->f.inode, &ref) != EOK)
+        return h->f.fsize;
+    uint64_t size = h->f.fsize;
+    if (ext4_inode_get_generation(ref.inode) == h->gen)
+        size = ext4_inode_get_size(&fs->sb, ref.inode);
+    ext4_fs_put_inode_ref(&ref);
+    return size;
 }
 
 static fs_err_t e_seek(fs_file_store_t *s, uint64_t pos) {
     e4_file_t *h = hfile(s);
+    h->f.fsize = size_now(h);
     if (pos <= h->f.fsize) {
         h->f.fpos = pos;
         return FS_OK;
     }
-    if (!(h->f.flags & (O_WRONLY | O_RDWR))) {
+    if (!writes(h)) {
         h->f.fpos = h->f.fsize;                 // open to read: it stops at the end
         return FS_OK;
     }
@@ -529,7 +607,7 @@ static uint64_t e_tell(const fs_file_store_t *s) {
 }
 
 static uint64_t e_size(const fs_file_store_t *s) {
-    return chfile(s)->f.fsize;
+    return size_now(chfile(s));
 }
 
 static fs_err_t e_file_id(const fs_file_store_t *s, fs_id_t *id) {
@@ -556,7 +634,7 @@ static fs_err_t e_sync(fs_file_store_t *s) {
         return FS_OK;
     if (ro)
         return FS_ROFS;
-    fs_err_t err = stamp(h->f.inode, now());
+    fs_err_t err = stamp(h->f.inode, time_hook());
     if (err == FS_OK)
         h->written = false;
     return err;
@@ -571,7 +649,7 @@ static fs_err_t e_close(fs_file_store_t *s, const int64_t *mtime) {
         if (ro)
             err = FS_ROFS;
         else
-            err = stamp(h->f.inode, given ? *mtime : now());
+            err = stamp(h->f.inode, given ? *mtime : time_hook());
     }
     ext4_fclose(&h->f);
     h->written = false;
@@ -662,10 +740,14 @@ static uint64_t e_dir_size(const fs_dir_store_t *s) {
     struct ext4_fs *fs = ext4_mount_fs(MP);
     if (!fs)
         return 0;
+    const e4_dir_t *d = chdir_(s);
     struct ext4_inode_ref ref;
-    if (ext4_fs_get_inode_ref(fs, chdir_(s)->ino, &ref) != EOK)
+    if (ext4_fs_get_inode_ref(fs, d->ino, &ref) != EOK)
         return 0;
-    uint64_t size = ext4_inode_get_size(&fs->sb, ref.inode);
+    uint64_t size = 0;                          // a stale handle's directory has none (dir_same())
+    if (ext4_inode_get_generation(ref.inode) == d->gen && ext4_inode_get_links_cnt(ref.inode) &&
+        ext4_inode_is_type(&fs->sb, ref.inode, EXT4_INODE_MODE_DIRECTORY))
+        size = ext4_inode_get_size(&fs->sb, ref.inode);
     ext4_fs_put_inode_ref(&ref);
     return size;
 }
@@ -761,6 +843,8 @@ static fs_err_t e_rename(const char *from, const char *to) {
         return b.ino == a.ino ? FS_INVAL : FS_EXIST;
     if (b.ino)
         return b.ino == a.ino && !strcmp(path_a, path_b) ? FS_OK : FS_EXIST;
+    if (b.dir_only && a.type != EXT4_DE_DIR)
+        return FS_NOTDIR;                       // a file can't take a name with '/' after it
     size_t la = strlen(path_a);
     if (a.type == EXT4_DE_DIR && !strncmp(path_b, path_a, la) && path_b[la] == '/')
         return FS_INVAL;
@@ -956,6 +1040,7 @@ static fs_err_t e_format(void *work, size_t work_len, fs_why_t *why) {
         why_set(why, fs_ext4_backend.no_card.words, fs_ext4_backend.no_card.code);
         return FS_NOCARD;
     }
+    ext4_time_hook = time_hook;                 // the volume's and the new inodes' times
     uint8_t uuid[16];
     uint32_t seed[4];
     if (dev.random) {

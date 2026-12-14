@@ -50,6 +50,11 @@ typedef enum {
 } fs_ext4_ro_t;
 fs_ext4_ro_t fs_ext4_read_only(void);
 
+// Blocks of changes dropped unwritten while read-only, since the mount: when a read needs room
+// in the cache and only blocks the card can't take are left, they all go at once, and the
+// cache then matches the card (decision 32). The card's code logs it when it moves from 0.
+uint32_t fs_ext4_dropped(void);
+
 // The reserve the budget keeps for one transaction (decision 33): a transaction starts only
 // while the bytes lwext4 holds plus this stay within the budget (ext4_mem.h). Measured over
 // the host workload (tests/test_fs_ext4.c, `--reserve`); see the figure's comment there.

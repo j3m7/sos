@@ -100,6 +100,7 @@ int ext4_block_init(struct ext4_blockdev *bdev)
 		   bdev->bdif->bwrite);
 
 	bdev->write_error = 0;	/* Changed by SOS: a new mount writes */
+	bdev->dropped_dirty = 0;
 	if (bdev->bdif->ph_refctr) {
 		bdev->bdif->ph_refctr++;
 		return EOK;
@@ -190,6 +191,32 @@ int ext4_block_flush_lba(struct ext4_blockdev *bdev, uint64_t lba)
 	return r;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_blockdev.h. */
+void ext4_block_drop_unwritten(struct ext4_blockdev *bdev,
+			       struct ext4_buf *buf)
+{
+	struct ext4_bcache *bc = bdev->bc;
+	bool dont_shake = bc->dont_shake;
+	if (buf->end_write) {
+		bc->dont_shake = true;
+		buf->end_write(bc, buf, EROFS, buf->end_write_arg);
+		bc->dont_shake = dont_shake;
+		buf->end_write = NULL;
+		buf->end_write_arg = NULL;
+	}
+	ext4_bcache_drop_buf(bc, buf);
+	bdev->dropped_dirty++;
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): every unreferenced dirty
+ * block, dropped without a write. */
+static void ext4_block_drop_dirty(struct ext4_blockdev *bdev)
+{
+	struct ext4_buf *buf;
+	while ((buf = ext4_bcache_lowest_dirty_lru(bdev->bc)))
+		ext4_block_drop_unwritten(bdev, buf);
+}
+
 int ext4_block_cache_shake(struct ext4_blockdev *bdev)
 {
 	int r = EOK;
@@ -204,6 +231,18 @@ int ext4_block_cache_shake(struct ext4_blockdev *bdev)
 
 		buf = ext4_buf_lowest_lru(bdev->bc);
 		ext4_assert(buf);
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): while writes are
+		 * refused, a dirty block can't go home, so room for a read is
+		 * made by dropping every unreferenced dirty block at once,
+		 * unwritten: what is cached then matches the card, not a mix
+		 * of the card and a transaction that will never reach it. A
+		 * dirty block in use now goes when it is let go
+		 * (ext4_bcache_free()). */
+		if (bdev->write_error &&
+		    ext4_bcache_test_flag(buf, BC_DIRTY)) {
+			ext4_block_drop_dirty(bdev);
+			continue;
+		}
 		if (ext4_bcache_test_flag(buf, BC_DIRTY)) {
 			r = ext4_block_flush_buf(bdev, buf);
 			if (r != EOK)

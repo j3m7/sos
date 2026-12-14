@@ -239,6 +239,12 @@ int ext4_bcache_fini_dynamic(struct ext4_bcache *bc);
  * @return  buffer with the lowest LRU counter*/
 struct ext4_buf *ext4_buf_lowest_lru(struct ext4_bcache *bc);
 
+/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): the least recently
+ *          used unreferenced buffer that is dirty, or NULL.
+ * @param   bc block cache descriptor
+ * @return  buffer, or NULL*/
+struct ext4_buf *ext4_bcache_lowest_dirty_lru(struct ext4_bcache *bc);
+
 /**@brief   Drop unreferenced buffer from bcache.
  * @param   bc block cache descriptor
  * @param   buf buffer*/

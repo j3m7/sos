@@ -1487,6 +1487,7 @@ static int ext4_remove_orig_reference(const char *path, uint32_t name_off,
 	r = ext4_dir_remove_entry(parent_ref, path, len);
 	if (r != EOK)
 		goto Finish;
+	ext4_dir_stamp(parent_ref);	/* Changed by SOS: a rename's source */
 
 	if (ext4_inode_is_type(&mp->fs.sb, child_ref->inode,
 			       EXT4_INODE_MODE_DIRECTORY)) {

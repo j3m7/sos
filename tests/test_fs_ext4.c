@@ -21,6 +21,8 @@
 
 #include <ext4.h>
 #include <ext4_blockdev.h>
+#include <ext4_dir.h>
+#include <ext4_dir_idx.h>
 #include <ext4_fs.h>
 #include <ext4_inode.h>
 #include <ext4_types.h>
@@ -157,14 +159,48 @@ static void writes_refused(void) {
     CHECK(!exists("/ro-dir"));
 }
 
+// --- handles --------------------------------------------------------------------------------
+
+// A seek past the end that fails leaves the handle's position.
+TEST(failed_extension_keeps_position) {
+    setup();
+    CHECK_EQ(write_file("/f", "0123456789", 10), FS_OK);
+    fs_file_t w;
+    CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_seek(&w, 5), FS_OK);
+    ext4_mem_stats_t m;
+    ext4_mem_stats(&m);
+    ext4_mem_set_budget(m.now + 3 * 4096);      // room for the zeros, not for a transaction
+    CHECK_EQ(fs_seek(&w, 100000), FS_NOMEM);
+    ext4_mem_set_budget(0);
+    CHECK_EQ(fs_tell(&w), 5);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    CHECK_EQ(fs_close(&w), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// A stale directory handle (its directory removed and made again) has no size.
+TEST(stale_directory_size) {
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    fs_dir_t d;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+    CHECK(fs_dir_size(&d) > 0);
+    CHECK_EQ(fs_remove(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_dir_size(&d), 0);
+    fs_stat_t st;
+    CHECK_EQ(fs_readdir(&d, &st), FS_STALE);
+    fs_closedir(&d);
+}
+
 // --- read-only after an error ---------------------------------------------------------------
 
 // A card that stops taking writes in the middle of a call: the call fails, the card is
-// read-only, and the unmount writes nothing. Here the failure is the commit's: the failed
-// transaction's records hold 7 of the cache's 8 blocks and the 8th is dirty, so a read that
-// needs another block can't make room without a write, and says FS_ROFS (decision 32: "once
-// only dirty blocks are left, reads fail with FS_ROFS too"). readonly_reads_go_on has a failure
-// that leaves the cache free.
+// read-only, and the unmount writes nothing. Here the failure is the commit's, which leaves 7
+// of the cache's 8 blocks dirty with the lost mkdir. The first read that needs room drops them
+// all unwritten (decision 32), and from then on reads see the card: "/a" as written, no "/d".
 TEST(readonly_after_write_failure) {
     setup();
     CHECK_EQ(write_file("/a", "kept", 4), FS_OK);
@@ -173,12 +209,25 @@ TEST(readonly_after_write_failure) {
     fs_err_t err = fs_mkdir(&FS_USER, "/d");
     CHECK(err != FS_OK);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+    CHECK_EQ(fs_ext4_dropped(), 0);             // nothing needed room yet
     card_works();                               // the card is fine again: still read-only
     writes_refused();
-    fs_file_t f;
+    uint64_t before = rd.writes;
     fs_stat_t st;
-    CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_READ), FS_ROFS);
-    CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_ROFS);
+    CHECK_EQ(fs_stat(&FS_USER, "/d", &st), FS_NOENT);
+    CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
+    CHECK_EQ(st.size, 4);
+    CHECK_EQ(fs_ext4_dropped(), 7);             // all the mkdir changed, the block in use too
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_READ), FS_OK);
+    char buf[8];
+    size_t n = 0;
+    CHECK_EQ(fs_read(&f, buf, sizeof buf, &n), FS_OK);
+    CHECK_EQ(n, 4);
+    CHECK(!memcmp(buf, "kept", 4));
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);   // still, until the next mount
+    CHECK_EQ(rd.writes, before);                // the drop wrote nothing
     uint64_t writes = rd.writes;
     fs_unmount();
     CHECK_EQ(rd.writes, writes);                // no journal stop, no flush, no superblock
@@ -271,6 +320,31 @@ static void prep_files(void) {
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
     CHECK_EQ(write_file("/d/g", "g", 1), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);
+    CHECK_EQ(write_file("/r", big + 1, 64u << 10), FS_OK);
+}
+
+// What the read-only card still reads: "/r", which no call above touches, whole, and the root's
+// listing. Each says FS_OK, the cache making room by dropping blocks it can't write (decision
+// 32), and nothing reaches the card.
+static void reads_go_on(void) {
+    uint64_t writes = rd.writes;
+    fs_file_t r;
+    CHECK_EQ(fs_open(&r, &FS_USER, "/r", FS_O_READ), FS_OK);
+    static uint8_t buf[64u << 10];
+    size_t n = 0;
+    CHECK_EQ(fs_read(&r, buf, sizeof buf, &n), FS_OK);
+    CHECK_EQ(n, sizeof buf);
+    CHECK(!memcmp(buf, big + 1, sizeof buf));
+    CHECK_EQ(fs_close(&r), FS_OK);
+    fs_dir_t d;
+    fs_stat_t st;
+    unsigned seen = 0;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_OK);
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
+        seen++;
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    CHECK(seen >= 3);                           // "/r", "/e", "lost+found" at least
+    CHECK_EQ(rd.writes, writes);
 }
 
 static fs_err_t op_create(void) {
@@ -340,7 +414,7 @@ static const op_t ops[] = {
 // unmount writes nothing, and the next mount's recovery leaves a clean volume. One that didn't
 // says FS_NOMEM, or got by, and the card is writable and clean.
 TEST(allocation_failures) {
-    unsigned cases = 0, read_only = 0;
+    unsigned cases = 0, read_only = 0, dropped = 0;
     for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
         setup();
         ops[i].prep();
@@ -362,6 +436,9 @@ TEST(allocation_failures) {
                             (unsigned long long)k);
                 CHECK(err != FS_OK);
                 writes_refused();
+                reads_go_on();
+                if (fs_ext4_dropped())
+                    dropped++;
                 uint64_t writes = rd.writes;
                 fs_unmount();
                 CHECK_EQ(rd.writes, writes);
@@ -377,7 +454,9 @@ TEST(allocation_failures) {
             }
         }
     }
-    printf("  allocation failures: %u cases, %u left the card read-only\n", cases, read_only);
+    printf("  allocation failures: %u cases, %u left the card read-only, %u of them dropped"
+           " blocks to read\n", cases, read_only, dropped);
+    CHECK(dropped > 0);
 }
 
 // --- the budget (decision 33) ---------------------------------------------------------------
@@ -404,35 +483,76 @@ TEST(budget_refuses_at_the_start) {
     CHECK_EQ(fsck(), 0);
 }
 
-// A later transaction of a call refused: the call's work is part done, which is a failure
-// inside it, and the card read-only. A 3 MB removal runs in 1 MB steps, a transaction each.
+// A later transaction of a call refused. If an earlier one changed something, the call's work is
+// part done, which is a failure inside it, and the card read-only; if none did, nothing was done
+// and the card stays writable. A 3 MB removal commits an empty transaction, then truncates in
+// 1 MB steps, a transaction each; removing an empty directory runs three, of which only the
+// last, the unlink, changes anything.
 static int (*backend_hook)(void);
-static unsigned hook_calls;
+static unsigned hook_calls, refuse_at;
 
-static int refuse_second(void) {
-    if (++hook_calls == 2)
+static int refuse_nth(void) {
+    if (++hook_calls == refuse_at)
         ext4_mem_set_budget(1);
     return backend_hook();
 }
 
-TEST(budget_refuses_partway) {
-    setup();
-    static uint8_t mb3[3u << 20];
-    memset(mb3, 0x5A, sizeof mb3);
-    CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+static fs_err_t refused_at(unsigned n, fs_err_t (*run)(void)) {
     backend_hook = ext4_trans_start_hook;
-    ext4_trans_start_hook = refuse_second;
+    ext4_trans_start_hook = refuse_nth;
     hook_calls = 0;
-    CHECK_EQ(fs_remove(&FS_USER, "/big"), FS_NOMEM);
+    refuse_at = n;
+    fs_err_t err = run();
     ext4_trans_start_hook = backend_hook;
     ext4_mem_set_budget(0);
-    CHECK(hook_calls >= 2);
+    CHECK(hook_calls >= n);
+    return err;
+}
+
+static uint8_t mb3[3u << 20];
+
+static fs_err_t remove_big(void) {
+    return fs_remove(&FS_USER, "/big");
+}
+
+static fs_err_t remove_empty(void) {
+    return fs_remove(&FS_USER, "/e");
+}
+
+TEST(budget_refuses_partway) {
+    memset(mb3, 0x5A, sizeof mb3);
+    fs_stat_t st;
+    // The removal's second transaction: the empty one came first, nothing is done.
+    setup();
+    CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(refused_at(2, remove_big), FS_NOMEM);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);
+    CHECK_EQ(st.size, sizeof mb3);
+    // Its third: the first 1 MB step was done.
+    setup();
+    CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(refused_at(3, remove_big), FS_NOMEM);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_REFUSED_PARTWAY);
     writes_refused();
     uint64_t writes = rd.writes;
     fs_unmount();
     CHECK_EQ(rd.writes, writes);
     recover_and_check();
+    mount_or_die();
+    CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);    // part done: still there, shorter
+    CHECK(st.size < sizeof mb3);
+    // An empty directory's removal, refused at its second and third.
+    for (unsigned n = 2; n <= 3; n++) {
+        setup();
+        CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);
+        CHECK_EQ(refused_at(n, remove_empty), FS_NOMEM);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        CHECK(exists("/e"));
+        CHECK_EQ(remove_empty(), FS_OK);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
 }
 
 // Emptying a file as it opens goes through the journal. lwext4's open starts a transaction only
@@ -499,6 +619,39 @@ TEST(damage_in_a_call_that_writes) {
     // The test wrote its damage to the card itself (outside a transaction), so e2fsck would
     // find it: the card mounts again, writable, and that is all.
     mount_or_die();
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+}
+
+// A directory whose ".." names the wrong directory: ".." in a path goes up by the path's text,
+// which is what lwext4 reads, so the walk checks the directory the call will act on.
+TEST(dotdot_by_the_path) {
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/a"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/a/b"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/c"), FS_OK);
+    CHECK_EQ(write_file("/c/x", "x", 1), FS_OK);
+    fs_stat_t b, c;
+    CHECK_EQ(fs_stat(&FS_USER, "/a/b", &b), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/c", &c), FS_OK);
+    struct ext4_fs *fs = ext4_mount_fs("/");
+    struct ext4_inode_ref ref;
+    CHECK_EQ(ext4_fs_get_inode_ref(fs, b.id.ino, &ref), EOK);
+    if (ext4_inode_has_flag(ref.inode, EXT4_INODE_FLAG_INDEX)) {
+        CHECK_EQ(ext4_dir_dx_reset_parent_inode(&ref, c.id.ino), EOK);
+    } else {
+        struct ext4_dir_search_result res;
+        CHECK_EQ(ext4_dir_find_entry(&res, &ref, "..", 2), EOK);
+        ext4_dir_en_set_inode(res.dentry, c.id.ino);
+        ext4_dir_set_csum(&ref, (void *)res.block.data);
+        ext4_bcache_set_dirty(res.block.buf);
+        CHECK_EQ(ext4_dir_destroy_result(&ref, &res), EOK);
+    }
+    CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/a/b/../x", &st), FS_NOENT);    // "/a/x", not "/c/x"
+    CHECK_EQ(write_file("/a/b/../y", "y", 1), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/a/y", &st), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/c/y", &st), FS_NOENT);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
 }
 
@@ -640,12 +793,19 @@ TEST(volume_calls) {
     CHECK(fs_card_id() != 0 && fs_card_id() != before);
     CHECK(exists("/f"));
 
-    // A format empties it, and leaves it unmounted.
+    // A format empties it, and leaves it unmounted; it dates the root by the clock, whether or
+    // not a mount came first.
     fs_unmount();
+    ext4_time_hook = NULL;
+    clock_now = 1700000500;
     CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
+    clock_now = 1700000000;
     CHECK_EQ(fs_card_id(), 0);
     mount_or_die();
     CHECK(!exists("/f"));
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1700000500);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
 }
@@ -687,6 +847,8 @@ TEST_MAIN(
         printf("%zu\n", measure_reserve());
         return 0;
     }
+    RUN(failed_extension_keeps_position);
+    RUN(stale_directory_size);
     RUN(readonly_after_write_failure);
     RUN(readonly_close_of_written_handle);
     RUN(readonly_reads_go_on);
@@ -694,6 +856,7 @@ TEST_MAIN(
     RUN(budget_refuses_partway);
     RUN(truncating_open_is_journalled);
     RUN(damage_in_a_call_that_writes);
+    RUN(dotdot_by_the_path);
     RUN(card_read_failure_is_io);
     RUN(reserve_covers_a_transaction);
     RUN(volume_calls);

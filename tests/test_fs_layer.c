@@ -529,6 +529,31 @@ TEST(dir_id) {
     CHECK_EQ(st.id.ino, ext4_rules() ? idd.ino : 0);
 }
 
+// A missing name with a separator after it: mkdir makes the directory, everywhere. Over ext4 it
+// can only be a directory, as on Linux: a create is FS_ISDIR, a file renamed onto it FS_NOTDIR;
+// FatFs (and fs_mem) drop the separator.
+TEST(trailing_separator) {
+    setup();
+    fs_stat_t st;
+    fs_file_t f;
+    CHECK_EQ(fs_mkdir(&FS_USER, "/n/"), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/n", &st), FS_OK);
+    CHECK_EQ(st.kind, FS_KIND_DIR);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/n/"), FS_EXIST);
+    CHECK_EQ(fs_stat(&FS_USER, "/m/", &st), FS_NOENT);
+    put("/n/s", "s");
+    if (ext4_rules()) {
+        CHECK_EQ(fs_open(&f, &FS_USER, "/m/", FS_O_WRITE | FS_O_CREATE), FS_ISDIR);
+        CHECK_EQ(fs_rename(&FS_USER, "/n/s", "/n/s2/", 0), FS_NOTDIR);
+        CHECK_EQ(fs_rename(&FS_USER, "/n", "/n2/", 0), FS_OK);
+        CHECK_EQ(fs_stat(&FS_USER, "/n2/s", &st), FS_OK);
+    } else {
+        CHECK_EQ(fs_rename(&FS_USER, "/n/s", "/n/s2/", 0), FS_OK);
+        CHECK_EQ(fs_stat(&FS_USER, "/n/s2", &st), FS_OK);
+    }
+    CHECK_EQ(fs_stat(&FS_USER, "/m", &st), FS_NOENT);
+}
+
 // A written file gets the clock's time when it closes (or syncs); none before. FAT's dates go in
 // 2-second steps.
 TEST(times) {
@@ -563,6 +588,21 @@ TEST(times) {
         CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);
         CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
         CHECK_EQ(st.mtime, 1700000200);
+        CHECK_EQ(fs_mkdir(&FS_USER, "/a"), FS_OK);  // a rename stamps both directories
+        CHECK_EQ(fs_mkdir(&FS_USER, "/b"), FS_OK);
+        put("/a/x", "x");
+        hook_set_time(1700001000);
+        CHECK_EQ(fs_rename(&FS_USER, "/a/x", "/b/x", 0), FS_OK);
+        CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
+        CHECK_EQ(st.mtime, 1700001000);
+        CHECK_EQ(fs_stat(&FS_USER, "/b", &st), FS_OK);
+        CHECK_EQ(st.mtime, 1700001000);
+        hook_set_time(-5);                          // a clock before 1970 stamps 0, unwrapped
+        CHECK_EQ(fs_open(&f, &FS_USER, "/b/x", FS_O_WRITE), FS_OK);
+        CHECK_EQ(fs_write(&f, "y", 1, &n), FS_OK);
+        CHECK_EQ(fs_close(&f), FS_OK);
+        CHECK_EQ(fs_stat(&FS_USER, "/b/x", &st), FS_OK);
+        CHECK_EQ(st.mtime, 0);
         return;
     }
     hook_set_time(1700000001);
@@ -1019,7 +1059,14 @@ TEST(log_append_reads_on) {
     size_t n;
     CHECK_EQ(fs_write(&w, "two\n", 4, &n), FS_OK);
     // The reader knows the size it opened with, as a FIL does: the append is for its next open.
-    // Over ext4 it reads the file as it is now.
+    // Over ext4 it reads the file as it is now, and seeks and sizes it so.
+    if (ext4_rules()) {
+        CHECK_EQ(fs_size(&r), 8);
+        CHECK_EQ(fs_seek(&r, 6), FS_OK);
+        CHECK_EQ(fs_tell(&r), 6);
+        CHECK(!strcmp(read_rest(&r), "o\n"));
+        CHECK_EQ(fs_seek(&r, 0), FS_OK);
+    }
     CHECK(!strcmp(read_rest(&r), ext4_rules() ? "one\ntwo\n" : "one\n"));
     CHECK_EQ(fs_seek(&r, 0), FS_OK);
     CHECK_EQ(fs_close(&w), FS_OK);
@@ -1687,6 +1734,7 @@ TEST_MAIN(
 #endif
     RUN(file_id);
     RUN(dir_id);
+    RUN(trailing_separator);
     RUN(times);
     RUN(close_at);
     RUN(stat_kinds);

@@ -273,6 +273,24 @@ mount that failed leaves nothing to let go (`ENODEV`). The
 journal's needs-recovery flag stays as the card has it, so the next mount's recovery finishes
 whatever the log holds.
 
+### `src/ext4_blockdev.c`, `src/ext4_bcache.c`, `include/ext4_blockdev.h`, `include/ext4_bcache.h`: room for reads while writes are refused
+
+docs/design/ext4.md decision 32 (amended 2026-12-14); `tests/test_fs_ext4.c`
+(`readonly_after_write_failure`, and every read-only case of `allocation_failures`) checks it.
+
+While `write_error` refuses writes, a dirty block can't go home, and the cache made room for a
+read only by writing one: once the failed transaction's dirty blocks filled the cache (7 of 8
+after a failed mkdir), every read that needed another block failed with `EROFS`.
+
+Now, when a read needs room (`ext4_block_cache_shake()`) and the oldest unused block is dirty
+while writes are refused, every unused dirty block is dropped at once, unwritten
+(`ext4_block_drop_unwritten()`), so that what is cached matches the card rather than a mix of
+the card and a transaction that will never reach it. A dirty block that was in use then goes
+when it is let go (`ext4_bcache_free()`). A block the journal waits on hears that its write
+failed, as from a failed flush. Nothing is dropped until a read needs the room, and the device
+counts what it dropped (`dropped_dirty`, cleared when it is opened) for the caller's log line.
+The next mount's recovery is unchanged: it replays from the log, not from the cache.
+
 ### `src/ext4_fs.c`, `src/ext4_mkfs.c`, `include/ext4_fs.h`: a time hook
 
 docs/design/ext4.md §5.2, 4. Offer upstream (lwext4 has no time source at all).
@@ -322,8 +340,9 @@ docs/design/ext4.md §4.4. Offer upstream with the time hook.
 
 Linking or unlinking a name left the directory's modification and change times as they were
 (upstream's TODO: lwext4 had no clock). With `ext4_time_hook` set, both now take its time, in
-the transaction that changes the entry: a create, a removal, a rename (both directories) and a
-new directory's parent. Without the hook nothing changes.
+the transaction that changes the entry: a create, a removal, a rename (both directories, the
+source's in `ext4_remove_orig_reference()`) and a new directory's parent. Without the hook
+nothing changes.
 
 ### `src/ext4.c`, `include/ext4.h`: an inode's modification time, by number
 
