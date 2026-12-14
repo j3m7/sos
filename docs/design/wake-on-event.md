@@ -672,12 +672,12 @@ longest awake run shows that.
 ## 4. Expected and measured
 
 Each row is a cost from #1222 or a phase's probe, what the note expected of the change, and what
-dev-1's board pass measured (each job timed from start to end, against main on the same day;
-cron's minute on main after phase 3's merge). The expectations are the note's own before each
-pass: the first draft (2026-12-13), the revision after the ceiling test (§4.1), and each phase's
-"done when" (§7). Phase A's first two rows are the exception: their costs were found at its
-pass, and their expectation is the goal it was rewritten to then. Verdicts: **met**, **better**,
-**missed**, **no cost** (no time lost to the cost expected), and **partly checked**.
+dev-1's board pass measured (each job timed from start to end, against main on the same day; cron's
+minute on main and the other timers on a probe image, after phase 3's merge, §7). The expectations
+are the note's own before each pass: the first draft (2026-12-13), the revision after the ceiling
+test (§4.1), and each phase's "done when" (§7). Phase A's first two rows are the exception: their
+costs were found at its pass, and their expectation is the goal it was rewritten to then. Verdicts:
+**met**, **better**, **missed** and **no cost** (no time lost to the cost expected).
 
 | Cost before | Phase | Expected | Measured | Verdict |
 |---|---|---|---|---|
@@ -691,7 +691,7 @@ pass, and their expectation is the goal it was rewritten to then. Verdicts: **me
 | Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | 1b (their wakes) | No figure given; the ceiling's 1 ms sleep gave 19.8 ms against 23.0 at 5 ms (§4.1) | Idle SSH echo median 17.9 ms; console 0.9 ms (main 2.2). At phase 3's pass 20.3 ms against main's 19.3 (§7) | Better than the ceiling |
 | Typing during another session's batch job: echo median 55 ms against 30 ms idle | 1b (§3.5) | The echo median near the idle one; the batch job a few percent slower while someone types | 24.9 ms with the hasher in the lower slot, 24.6 in the higher; console echo during an SSH hash 3.9 ms (main 19.0). The hash 1–2% slower while someone types; during a 4 KB paste 2% in two runs, but 25% in a first one, not explained. Typing during `cp`: median 24 ms, but p90 286 ms, as a round is a card write | Met, with the 25% run and `cp`'s p90 open |
 | Idle passes: about 190 a second | 3 (§3.7) | Tens a second with a 100 ms cap | 12 a second (main 191), each ended by a due time, none by the cap; 0.11 s of work in 10 s against 0.91 s | Met |
-| Everything timed in the loop | 3 | Still on time: the LED, cron's minute, NTS, the health checks, the console's idle lock, sensors; power, if #39 has a meter | Cron's minute: an `every 1m` entry ran four times 60.000 s apart, about 10 ms past the minute. The LED, NTS, health, the idle lock, sensors and power not checked on the board | Partly checked |
+| Everything timed in the loop | 3 | Still on time: the LED, cron's minute, NTS, the health checks, the console's idle lock, sensors; power, if #39 has a meter | Cron's minute: an `every 1m` entry ran four times 60.000 s apart, about 10 ms past the minute. Over 14 minutes (§7): sensors' readings median 73 µs late (88, worst 0.9 ms), the health checks median 81 µs (190 runs), the LED's steps about 0.65 ms in 60-step averages (840 steps, after the pass's other polls), the idle lock 1 ms (at ms resolution). The larger delays were other work holding the loop, except one reading 0.9 ms late. NTS's timeouts and 24-hour sync weren't reached; power not checked | Met (NTS's timers and power not checked) |
 
 What the expectations didn't foresee, all in phase 3 (§3.7, §7):
 
@@ -831,8 +831,19 @@ in.
   board. Cron's minute, after the merge (main 8aa982de, with the user's permission for a
   temporary entry): an entry `every 1m` ran four times, each start 60.000 s after the one
   before, the first about 10 ms past the minute by the host's clock; the entry was then deleted.
-  Not checked on the board: the LED, NTS's and health's times, the console's idle lock, sensors,
-  power.
+  The other timers, the same day (main 95ec82ab as a test image, with a local patch, not committed,
+  that logged how late each fired against its due time; 14 minutes, read back from the card's
+  `/sys/log`): sensors' readings 65–937 µs late, median 73 µs, in 88; the background health checks
+  median 81 µs in 190; the LED's steps about 0.65 ms in 60-step averages (840 steps), as they come
+  after the pass's other polls; the console's idle lock 1 ms after its 10 minutes, at the probe's ms
+  resolution. A timer the loop didn't know about would come up to a cap (100 ms) late. The larger
+  delays: checks due in the same pass run in turn, up to 8.5 ms; a health check 105 ms late behind
+  `crypto-ssh`'s 96 ms known-answer run; one 353 ms late behind timesync's wait of up to 1 s for a
+  second boundary before it writes the RTC (since November; timesync.c), and an LED step 220 ms late
+  in the window that held two of those waits; one sensors reading 0.9 ms late, with nothing in the
+  logs to explain it. Four NTS syncs asked for by hand took their four samples about 50 ms apart and
+  logged the RTC written 4–5 ms past the second boundary; NTS's own timers, its timeouts (only on a
+  failure) and its 24-hour sync, weren't reached. Not checked: power.
 
 Each phase is a PR, reviewed by a different agent, with a board pass on dev-1.
 
