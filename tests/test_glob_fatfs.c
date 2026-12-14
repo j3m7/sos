@@ -321,7 +321,7 @@ TEST(the_reader_opens_as_its_shell) {
 // as FatFs's FR_INVALID_DRIVE did, in decision 25's words: "invalid name".
 TEST(a_colon_or_a_control_character_refuses_the_line) {
     card();
-    CHECK_EXPANDS("cat a:b/*", "error: can't read /a:b: invalid name");     // FR_INVALID_NAME
+    CHECK_EXPANDS("cat a:b/*", "error: can't read /a:b: invalid name");
     CHECK_EXPANDS("cat /logs:x/*.log", "error: can't read /logs:x: invalid name");
     CHECK_EXPANDS("cat /lo\x01gs/*", "error: can't read /lo\x01gs: invalid name");
     CHECK_EXPANDS("cat /none/*", "cat /none/*");    // any other missing directory: no match
