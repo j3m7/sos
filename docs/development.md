@@ -752,8 +752,9 @@ adds a `held:` line.
 | `mem release` | Frees all of it, in both pools. |
 | `mem largest` | The largest free block as `mem` reads it from malloc's lists (`heap_largest_free()`, #687) and how long that took, beside the largest block a search with real `malloc` calls finds. The first must never be more than the second. |
 | `mem release first [<seconds>]` | Frees the block held first, now or that many seconds later: memory comes back while a command waits for an answer (the console can't take `mem release` then). |
-| `mem stack reset` | Not about the heap: paints core 0's unused stack again, as at boot, so `mem`'s `stack:` peak counts from now (#918: one peak per scenario, without a reboot). Prints the peak before. |
+| `mem stack reset` | Not about the heap: paints core 0's unused stack again, as at boot, so `mem`'s `stack:` peak counts from now (#918: one peak per scenario, without a reboot). Prints the peak before. In a `-DSOS_STACK_TRACE=ON` image it clears the trace too. |
 | `mem stack sync` | Not about the heap: the next `mail sync` paints the stack again once its login is done, and prints `mail sync: stack: peak <n> of <size> bytes from its login's end` when its work ends: the sync's own peak, without the TLS login's (docs/design/ext4.md §12, decision 27; `tools/board/mail-test.py --sync-stack`). One sync only; one stopped with Ctrl-C or whose connection drops prints nothing. |
+| `mem stack trace` | `-DSOS_STACK_TRACE=ON` images only: the chain of calls at the deepest point since the last reset, as addresses for `tools/stack-attrib.py` ([who reached the stack peak](#test-build-who-reached-the-stack-peak)). |
 | `mem limit [<name> <value> \| <name> default \| reset]` | Not a hold: the memory limits phase 2 of docs/design/psram.md raises by experiment (`core/memlimit.h`). Without arguments, lists them; `<value>` is a number with an optional `K` or `M`. In RAM only: never saved, back to the defaults at the next boot. |
 
 The limits `mem limit` sets, each between a floor and a ceiling:
@@ -939,6 +940,64 @@ ea_non_iid -v dev2.bin 1
 built outside the repository. The `trng` check and the seed assume 0.5 bit per sample, and the
 seed counts 0.25 (`ENTROPY_SCALE_FACTOR` 4, [health §9.11](design/health.md)); a result under 0.5
 changes the check's cutoffs and the factor.
+
+## Test build: who reached the stack peak
+
+`mem`'s `stack:` line says how deep core 0's stack went, not what took it there.
+`-DSOS_STACK_TRACE=ON` (with `-DSOS_TEST_COMMANDS=ON`; off by default) answers the second
+question. Every C file is compiled with `-finstrument-functions`: SOS's own, the SDK's, wolfSSL,
+wolfSSH, lwIP, the SD driver and zlib. Each time a function is entered deeper than any before
+it, the chain of calls open at that moment is kept
+([src/core/stackmon.h](../src/core/stackmon.h)). Two chains are kept:
+
+- **any:** the deepest entry, interrupt handlers included. A handler sits in the chain on top of
+  the code it landed on.
+- **thread:** the deepest entry with no interrupt active.
+
+If the two differ, the deepest point was an interrupt landing on a path, and the thread chain is
+that path's own deepest point. If they are the same, the path got there by itself.
+
+To find what caused a peak:
+
+1. Build the traced image in a directory of its own, so that you keep the ELF that matches it:
+   `just build-in build-trace -DCMAKE_BUILD_TYPE=Release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_TRACE=ON`.
+   Flash it.
+2. For depths as Release has them, build the same commit without the option as well, with
+   GCC's frame sizes:
+   `just build-in build-release-su -DCMAKE_BUILD_TYPE=Release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_USAGE=ON`.
+   You don't flash this one.
+3. On the console, `mem stack reset`: it clears both chains with the paint. `mem stack sync`
+   clears them too, so the next `mail sync`'s own peak can be traced.
+4. Run the scenario.
+5. `mem stack trace`, and save its output to a file.
+6. `tools/stack-attrib.py --release build-release-su build-trace/sos.elf < that-file`. For each
+   call, outermost first, it prints:
+   - the stack in use once the call was entered;
+   - what its frame added, in the traced build and in Release;
+   - its name, and where it was called from.
+
+   Below each chain, it prints the chain's depth as Release builds it, and the functions without
+   the hooks that the innermost call calls.
+
+**Reading the result:**
+
+- **The trace sees only instrumented code.** newlib, libgcc, the boot ROM and assembly have no
+  hooks. The paint peak can be deeper than the trace's deepest point by what that code used, and
+  by the hooks' own frames. `printf` and its kin are the SDK's (`__wrap_vsnprintf`), built from
+  source, so they are traced; what isn't is mostly newlib's string functions (`memcpy`,
+  `strlen`), with small frames, and libgcc's arithmetic.
+  The tool names the uninstrumented functions the innermost call calls; `tools/stack-depth.py`
+  gives their frames.
+- **Name paths with this build; measure them without it.** The hooks make every call slower, so
+  interrupts land at other moments than in Release. A single run here is one sample, not the
+  spread. The hooks also turn every leaf function into a non-leaf, so frames grow unevenly: a
+  long chain of small frames grows more than a short one of big frames. On a near tie, this build
+  can find another chain deepest than Release would. The tool's Release column corrects the
+  chain it was given, but it can't find a chain this build didn't pick. The figures held to a
+  limit ([ext4.md §9.3](design/ext4.md)) come from an image without the option, over enough runs
+  to show their spread.
+- **The list keeps 96 calls.** A deeper chain is marked `the innermost missing`.
+- **The image is about 570 KB bigger** than without the option.
 
 ## Test build: FatFs removal trace
 

@@ -8,10 +8,18 @@
 #ifdef SOS_TEST_COMMANDS
 #include "hardware/sync.h"
 #endif
+#ifdef SOS_STACK_TRACE
+#include "hardware/regs/addressmap.h"
+#include "hardware/regs/sio.h"
+#endif
 
 #define PATTERN 0x5a5aa5a5u
 
 extern uint32_t __StackBottom[], __StackTop[];   // the region's ends (linker script)
+
+#ifdef SOS_STACK_TRACE
+static void trace_arm(void);
+#endif
 
 void __attribute__((noinline)) stackmon_paint(void) {
     uint32_t here;
@@ -19,6 +27,9 @@ void __attribute__((noinline)) stackmon_paint(void) {
     uint32_t *limit = (uint32_t *)(((uintptr_t)&here - 256) & ~3u);
     for (uint32_t *p = __StackBottom; p < limit; p++)
         *p = PATTERN;
+#ifdef SOS_STACK_TRACE
+    trace_arm();
+#endif
 }
 
 #ifdef SOS_TEST_COMMANDS
@@ -33,6 +44,9 @@ size_t __attribute__((noinline)) stackmon_repaint(void) {
     for (uint32_t *p = __StackBottom; p < limit; p++)
         *p = PATTERN;
     restore_interrupts(saved);
+#ifdef SOS_STACK_TRACE
+    stack_trace_reset();
+#endif
     return before;
 }
 
@@ -70,3 +84,191 @@ size_t stackmon_room(void) {
         lim = (uintptr_t)__StackBottom;     // no guard set: the region's end
     return sp > lim ? (size_t)(sp - lim) : 0;
 }
+
+#ifdef SOS_STACK_TRACE
+// --- attribution (stackmon.h, SOS_STACK_TRACE) ------------------------------------------------
+//
+// The hooks run on every call of every instrumented function, on both cores, in interrupts and
+// while flash is off (a flash write runs from RAM with XIP disabled): so they and what they touch
+// are in RAM, they call nothing (no memcpy: the copies are loops the compiler is told not to turn
+// into calls), and they do nothing until stackmon_paint() has armed them, on core 1, or on any
+// stack but core 0's main one (the fault handler's own stack, for one). Interrupts are off for
+// the few instructions that change the list, so an interrupt's calls go on top of the thread's.
+
+#define TRACE_MAX 96
+#define TRACE_ARMED 0x57ac7aceu
+#define TRACE_RAM __attribute__((no_instrument_function, noinline, used, \
+                                 section(".time_critical.stacktrace"), \
+                                 optimize("no-tree-loop-distribute-patterns")))
+#define TRACE_TRAMPOLINE __attribute__((naked, no_instrument_function, used, \
+                                        section(".time_critical.stacktrace")))
+
+typedef struct {
+    uintptr_t fn, site, sp;
+} trace_entry_t;
+
+typedef struct {
+    trace_entry_t e[TRACE_MAX];
+    unsigned n;
+    bool truncated;
+    uintptr_t sp;                           // its deepest stack pointer; UINTPTR_MAX: none yet
+} trace_snap_t;
+
+static trace_entry_t live[TRACE_MAX];       // the calls open now, outermost first
+static unsigned live_n;
+// Calls open now below the list's last entry that it had no room for: their exits pop nothing.
+static unsigned live_dropped;
+static trace_snap_t snaps[2];               // by stack_trace_kind_t
+static volatile bool frozen;
+// A value, not a flag: nothing before main() can leave it set by chance.
+static volatile uint32_t trace_armed;
+
+#define CORE_NUM (*(volatile const uint32_t *)(SIO_BASE + SIO_CPUID_OFFSET))
+
+static inline __attribute__((always_inline, no_instrument_function)) uint32_t trace_lock(void) {
+    uint32_t pm;
+    __asm volatile("mrs %0, primask\n cpsid i" : "=r"(pm) : : "memory");
+    return pm;
+}
+
+static inline __attribute__((always_inline, no_instrument_function)) void trace_unlock(uint32_t pm) {
+    __asm volatile("msr primask, %0" : : "r"(pm) : "memory");
+}
+
+static inline __attribute__((always_inline, no_instrument_function)) bool trace_ours(uintptr_t sp) {
+    return trace_armed == TRACE_ARMED && CORE_NUM == 0 && sp >= (uintptr_t)__StackBottom &&
+           sp <= (uintptr_t)__StackTop;
+}
+
+static inline __attribute__((always_inline, no_instrument_function))
+void trace_take(trace_snap_t *s, unsigned n, bool truncated, uintptr_t sp) {
+    for (unsigned i = 0; i < n; i++) {
+        s->e[i].fn = live[i].fn;
+        s->e[i].site = live[i].site;
+        s->e[i].sp = live[i].sp;
+    }
+    s->n = n;
+    s->truncated = truncated;
+    s->sp = sp;
+}
+
+void stack_trace_enter(void *fn, void *site, uintptr_t sp);
+void stack_trace_exit(void *fn, uintptr_t sp);
+
+// GCC calls these in each instrumented function: the entry after its prologue, the exit before
+// its epilogue, so the stack pointer is the function's, its frame included. The trampolines pass
+// it on unchanged, with the return address left for the C half.
+TRACE_TRAMPOLINE void __cyg_profile_func_enter(void *fn, void *site) {
+    (void)fn;
+    (void)site;
+    __asm volatile("mov r2, sp\n"
+                   "b stack_trace_enter\n");
+}
+
+TRACE_TRAMPOLINE void __cyg_profile_func_exit(void *fn, void *site) {
+    (void)fn;
+    (void)site;
+    __asm volatile("mov r1, sp\n"
+                   "b stack_trace_exit\n");
+}
+
+TRACE_RAM void stack_trace_enter(void *fn, void *site, uintptr_t sp) {
+    if (!trace_ours(sp))
+        return;
+    uint32_t ipsr;
+    __asm volatile("mrs %0, ipsr" : "=r"(ipsr));
+    uint32_t pm = trace_lock();
+    unsigned n = live_n;
+    // A call above this one that left without its exit (a longjmp past it) is no longer open:
+    // its stack pointer is below this one's. An equal one is a function inlined into its
+    // caller, which shares the caller's frame.
+    if (n && live[n - 1].sp < sp) {
+        do
+            n--;
+        while (n && live[n - 1].sp < sp);
+        live_dropped = 0;                   // they were below the last entry, so gone too
+    }
+    bool kept = n < TRACE_MAX;
+    if (kept) {
+        live[n].fn = (uintptr_t)fn;
+        live[n].site = (uintptr_t)site;
+        live[n].sp = sp;
+        n++;
+    } else {
+        live_dropped++;
+    }
+    live_n = n;
+    if (!frozen) {
+        if (sp < snaps[STACK_TRACE_ANY].sp)
+            trace_take(&snaps[STACK_TRACE_ANY], n, !kept, sp);
+        if (!(ipsr & 0x1ffu) && sp < snaps[STACK_TRACE_THREAD].sp)
+            trace_take(&snaps[STACK_TRACE_THREAD], n, !kept, sp);
+    }
+    trace_unlock(pm);
+}
+
+TRACE_RAM void stack_trace_exit(void *fn, uintptr_t sp) {
+    if (!trace_ours(sp))
+        return;
+    uint32_t pm = trace_lock();
+    unsigned n = live_n;
+    if (n && live[n - 1].fn == (uintptr_t)fn && live[n - 1].sp == sp) {
+        live_n = n - 1;                     // its own entry
+    } else if (live_dropped && (!n || sp < live[n - 1].sp)) {
+        live_dropped--;                     // a call the list had no room for
+    } else if (n && live[n - 1].fn == (uintptr_t)fn && sp < live[n - 1].sp) {
+        live_n = n - 1;                     // its own, with the stack lower at its exit (alloca)
+    }
+    // Anything else (a call entered before the hooks were armed) leaves the list as it is.
+    trace_unlock(pm);
+}
+
+static void __attribute__((no_instrument_function)) trace_arm(void) {
+    live_n = 0;
+    live_dropped = 0;
+    for (int k = 0; k < 2; k++) {
+        snaps[k].n = 0;
+        snaps[k].sp = UINTPTR_MAX;
+    }
+    trace_armed = TRACE_ARMED;
+}
+
+void stack_trace_freeze(bool f) {
+    frozen = f;
+}
+
+stack_trace_info_t stack_trace_info(stack_trace_kind_t kind) {
+    uint32_t pm = trace_lock();
+    const trace_snap_t *s = &snaps[kind];
+    stack_trace_info_t info = {
+        .depth = s->sp == UINTPTR_MAX ? 0 : (size_t)((uintptr_t)__StackTop - s->sp),
+        .frames = s->n,
+        .truncated = s->truncated,
+    };
+    trace_unlock(pm);
+    return info;
+}
+
+bool stack_trace_frame(stack_trace_kind_t kind, size_t i, stack_trace_frame_t *out) {
+    uint32_t pm = trace_lock();
+    const trace_snap_t *s = &snaps[kind];
+    bool ok = i < s->n;
+    if (ok) {
+        out->fn = s->e[i].fn;
+        out->site = s->e[i].site;
+        out->depth = (size_t)((uintptr_t)__StackTop - s->e[i].sp);
+    }
+    trace_unlock(pm);
+    return ok;
+}
+
+void stack_trace_reset(void) {
+    uint32_t pm = trace_lock();
+    for (int k = 0; k < 2; k++) {
+        snaps[k].n = 0;
+        snaps[k].truncated = false;
+        snaps[k].sp = UINTPTR_MAX;
+    }
+    trace_unlock(pm);
+}
+#endif

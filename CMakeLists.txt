@@ -983,6 +983,28 @@ if (SOS_TEST_COMMANDS)
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
+# Attribution of core 0's stack peak (src/core/stackmon.h): every C file is compiled with
+# -finstrument-functions, and `mem stack trace` prints the chain of calls at the deepest point an
+# instrumented function reached; tools/stack-attrib.py names it. TEST ONLY: every call is slower,
+# frames are a little larger and the image grows, so this build explains a peak; the figures held
+# to a limit (docs/design/ext4.md §9.3) come from an image without it.
+option(SOS_STACK_TRACE "TEST ONLY: record the call chain at core 0's stack peak (needs SOS_TEST_COMMANDS)" OFF)
+if (SOS_STACK_TRACE)
+    if (NOT SOS_TEST_COMMANDS)
+        message(FATAL_ERROR "SOS_STACK_TRACE needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    target_compile_options(sos PRIVATE $<$<COMPILE_LANGUAGE:C>:-finstrument-functions>)
+    target_compile_definitions(sos PRIVATE SOS_STACK_TRACE=1)
+    message(STATUS "SOS: this image records the call chain at the stack peak (SOS_STACK_TRACE)")
+endif()
+# GCC's frame size of every function, in a .su file beside each object: tools/stack-attrib.py
+# --release reads a build without SOS_STACK_TRACE made with it, and the traced build's own (which
+# always has them). The code is the same with or without it.
+option(SOS_STACK_USAGE "Write each function's frame size (.su files) beside the objects" OFF)
+if (SOS_STACK_USAGE OR SOS_STACK_TRACE)
+    target_compile_options(sos PRIVATE $<$<COMPILE_LANGUAGE:C>:-fstack-usage>)
+endif()
+
 # The FatFs removal trace (src/files/fsops.h), for the directory tables' soak: every removal is
 # recorded with the name it looked up, the set it clears and the command behind it, to
 # /sys/log/fsops.log and `sd fsops`; a removal of another set than the one looked up (a MISMATCH)
