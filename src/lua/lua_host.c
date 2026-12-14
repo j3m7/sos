@@ -1004,8 +1004,10 @@ void lua_host_poll(bool main_loop) {
     loop_due(autorun_due());
 #endif
     held_idle();                                // not left locked while the script waits
+#if SOS_HAVE_FILES
     if (held.open)
         loop_due(held.used_us + LUA_HELD_IDLE_US);
+#endif
     if (main_loop) {
         park_check();
         if (lua_job.state == LJ_IDLE && !owner && lua_core1_up())
