@@ -1223,15 +1223,15 @@ backends.
   it over ext4; either the layer looks up less, or the bound follows the figure. The log
   readers' rule is already the layer's (`fs_table_yield()`); over ext4 nothing else keeps it.
 - **Names.** The ext4 backend is case-sensitive (`name_fold` NULL). The path refusals of
-  decision 25 (`:`, control characters) and the rest FatFs makes (relative paths, `"*<>?|`)
-  are in the FatFs and memory backends today; #1267 moves them into `fs.c`, so that every
-  backend refuses alike. `\` stays a separator, as in both backends now, until phase 4
-  (§6); the ext4 backend reads it the same way. Phase 4 also drops `"*<>?|` from the
-  refusals, which only FAT needed (§6). `path_name_check()` still refuses a name from an archive, a mail
-  or a download that ends in a space or a dot. The shell and SFTP pass names to the layer, so
-  over ext4 such a name is kept as typed, where FatFs trimmed it: what phase 4 makes the rule
-  (§6). The differential test draws names neither rule touches. Protected paths still match
-  without case or trailing dots, which only protects more.
+  decision 25 (`:`, control characters) and the rest FatFs makes (relative paths, `"*<>?|`) are
+  in the FatFs and memory backends today; #1267 moves them into `fs.c`, so that every backend
+  refuses alike. `\` stays a separator, as in both backends now, until phase 4 (§6); the ext4
+  backend reads it the same way. Phase 4 also drops `"*<>?|` from the refusals, which only FAT
+  needed (§6). `path_name_check()` still refuses a name from an archive, a mail or a download
+  that ends in a space or a dot. The shell and SFTP pass names to the layer, so over ext4 such a
+  name is kept as typed, where FatFs trimmed it: what phase 4 makes the rule (§6). The
+  differential test draws names neither rule touches. Protected paths still match without case
+  or trailing dots, which only protects more.
 - **`FS_NOTDIR`.** FatFs and `fs_mem` say `FS_NOPATH` for a file on the way; ext4 says
   `FS_NOTDIR`, whose words (`not a directory`) the layer already has (#1253, #1255). Callers
   that act on `FS_NOPATH` (cron, the certificate store, mail, the shell's patterns, `sums.c`)
