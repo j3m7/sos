@@ -99,7 +99,7 @@ sd_card_t *sd_get_by_num(size_t num) { return num == 0 ? &card : NULL; }
 // goes to the card job's sink (sdcard_log_core1()), or is dropped and counted when there is none.
 // tools/lint-sd-log.py keeps the log's own calls out of the rest of the card's code.
 
-static sdcard_log_sink_t core1_sink;
+static volatile sdcard_log_sink_t core1_sink;
 static volatile uint32_t core1_dropped;
 
 void sdcard_log_core1(sdcard_log_sink_t sink) {
@@ -110,19 +110,27 @@ uint32_t sdcard_log_core1_dropped(void) {
     return core1_dropped;
 }
 
+// Core 1's part, kept out of sd_log() so that core 0's stack never holds its line: GCC reserves a
+// function's whole frame on entry, whichever branch runs.
+static __attribute__((noinline)) void sd_log_core1(int priority, const char *fmt, va_list args) {
+    sdcard_log_sink_t sink = core1_sink;        // read once: core 0 may clear it meanwhile
+    if (!sink) {
+        core1_dropped++;
+        return;
+    }
+    char line[256];                             // on core 1's stack (core/core1.h)
+    vsnprintf(line, sizeof(line), fmt, args);
+    sink(priority, line);
+}
+
 static void sd_log(int priority, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void sd_log(int priority, const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
-    if (get_core_num() == 0) {
+    if (get_core_num() == 0)
         log_vmsg(priority, fmt, args);
-    } else if (core1_sink) {
-        char line[256];                     // core 1's stack (core/core1.h), not core 0's
-        vsnprintf(line, sizeof(line), fmt, args);
-        core1_sink(priority, line);
-    } else {
-        core1_dropped++;
-    }
+    else
+        sd_log_core1(priority, fmt, args);
     va_end(args);
 }
 
