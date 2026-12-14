@@ -9,7 +9,8 @@
 #
 #   - any mention of the log's own functions (log_msg, log_vmsg, log_vmsg_prefixed, ...), called
 #     or not, so a macro or a function pointer that names one counts too;
-#   - any call of stdio's output (printf, vprintf, puts, putchar, stdio_*), as unsafe there.
+#   - any call of stdio's output (printf, fprintf, puts, putc, fwrite, stdio_*, ...), as unsafe
+#     there.
 #
 # The one exception is the log_vmsg() call inside sd_log()'s body in sdcard.c, its core 0 branch.
 # A file in the list that is missing fails the check, so a rename can't empty it unseen. It is a
@@ -32,7 +33,7 @@ FILES = ["src/files/sdcard.c", "src/files/sdcrypt.c", "src/files/readahead.c",
          "src/files/sdstat.c", "src/files/sdfault.c"]
 HELPER_FILE, HELPER, ALLOWED = "src/files/sdcard.c", "sd_log", "log_vmsg"
 LOG = re.compile(r"\blog_(?:msg|vmsg\w*)\b")
-STDIO = re.compile(r"\b(?:v?printf|puts|putchar|stdio_\w+)\s*\(")
+STDIO = re.compile(r"\b(?:f?v?printf|f?puts|f?putc|putchar|fwrite|stdio_\w+)\s*\(")
 # A comment, a string, or a character literal (not a C23 digit separator such as 1'000).
 LITERAL = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"'
                      r"|(?<![0-9A-Za-z_])'(?:\\.|[^'\\\n])*'", re.S)
