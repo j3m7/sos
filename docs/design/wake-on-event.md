@@ -10,7 +10,8 @@ day (§4.1) showed what any wake can gain; with it the user split the wake sourc
 open: the helper's home and arguments, what "during a step" means, and the stepping session's own
 TCP input (§3.5, "As built"). Before phase 2 the user moved the room and network conversions to
 phase 3, with the wakes they wait for (§8, the remark under decision 4). Phase 2's build settled
-how a wake reaches a job that isn't polled in the pass that took it (§3.4, "As built").
+how a wake reaches a job that isn't polled in the pass that took it (§3.4, "As built"). Phase 3
+(2026-12-14) added the other wakes, reported every poll's time, and put the cap at 100 ms (§3.7).
 
 Terms:
 
@@ -592,6 +593,73 @@ The job still moves, one round per pass. Phase 1b's board pass measures how much
   `load polls` keeps measuring the time between passes.
 - **Interrupt handlers still only buffer data and set flags.** Each new line sets one more.
 
+### 3.7 The longer sleep (phase 3, as built)
+
+The cap is 100 ms (`LOOP_SLEEP_MAX_US`, decision 3). What brings each pass sooner:
+
+- **The wakes of §3.3,** all of them now:
+  - `WAKE_SSH_ROOM(slot)` from pico-sshd's sent callback, and its poll's retry of a refused
+    send. Before the login it is `WAKE_SSH_PRE`'s, and an SFTP session's is `WAKE_SSH_SFTP`.
+  - `WAKE_NET` from TLS (connected, data in, lost, a DNS answer), NTS (its DNS answer and
+    reply), SNTP's reply, `ping` (its DNS answer, a reply or an ICMP error to its request),
+    Lua's DNS answer, a Wi-Fi scan result for one of our networks, and the link coming up or
+    going (`wifi_poll()`).
+  - `WAKE_LOOP` from a background job's held output shown or freed, a detached shell's budget
+    used (room again next pass), a chat post, and every log message.
+  - `WAKE_CONSOLE` also from the USB link's mount and unmount.
+  - TLS now has a sent callback, which wakes the loop with `WAKE_NET`. So a TLS writer that
+    found no room tries again at the next ACK, and §3.3's "waits for a time" isn't needed.
+- **Every timer in §2.1 is reported with `loop_due()`,** by the poll that keeps it: Wi-Fi (the
+  scan, the join, the backoff, the DNS check, the keepalive, the SSID list), the SSH start's
+  retry, time sync (its retry, the periodic sync, SNTP's timeout), NTS (the key exchange's 20 s,
+  the query's 5 s), sensors, health's checks, the master DRBG's reseed, the glitch detector's
+  second, TLS's handshake deadlines, the shell's width question and `tee`'s tick, the console's
+  disconnect and idle locks, chat's ring, SSH's login grace and drain limits and busy log, a
+  detached shell's 30 minutes, Lua's autorun, held handle and park, cron's minute, retry, task
+  limit and Lua grace, the log files' flush, rotation and retries, the removal trace's flush, the
+  card's debounce, `mem release`'s delay, and the LED. Left out: the directory tables' 10-minute
+  idle release, checked every pass, so at most a cap late.
+- **Work found ready calls `loop_due_now()`:** a job's first step (`shell_run_job()`), typed input
+  left for the next pass (past the four lines, or past 256 bytes read during a job), a health
+  check's next step and a second check due in the same pass, the log files past two flushes, the
+  removal trace's fill, the TLS handshake between certificates (`WC_PENDING_E`), NTS's next
+  sample, a cron task's start, and the login's password check (a step of 100 rounds).
+  - **pico-sshd's `work_pending` hurries only after progress:** the session's state, its rings
+    or the bytes it sent moved in its service. One left with input for its shell, once the shell
+    has read some, hurries too (`ssh_session_input_ready()`). Work that can't move waits for the
+    event that unblocks it, so a stuck session doesn't keep the loop awake (§9).
+- **The polled hardware** has its own short times: the USB terminal's line state every 100 ms
+  while the console is logged in, the card-detect pin every 100 ms while a card is in, the Wi-Fi
+  link every 100 ms while joining and every second while up. BOOTSEL in `rootsecret burn` is
+  read by its job, stepped every 5 ms (below).
+- **`load` samples core 1 on a timer** (10 ms) while a script may run, not once a pass
+  (`load_core1_add()`). Its alarm ends a `__wfe()`, which finds no wake and waits again.
+
+**Jobs.** A step that called none of the four calls is stepped again within 5 ms
+(`SHELL_STEP_AGAIN_US`): the old sleep, so a job not converted keeps its pace while the loop
+sleeps longer. Its time goes to `loop_due()` after each step, in the foreground, in the
+background (every running job's, each pass) and for cron's task (`shell_job_due()`). Converted:
+
+- **Room:** `shell_job_room(sh, need)`, at every "no room: return true" in the commands, and
+  `shell_job_wait_room()` where they size their writes (`cat`, `zcat`, `tar`, `tail`, `fetch`,
+  `http`, the mail view). The wait is the channel's room class (`shell_io_t.room_wake`): an SSH
+  session's `WAKE_SSH_ROOM(slot)`, which sshd also wakes when the budget cut the room (it is back
+  next pass); a detached shell's `WAKE_LOOP`; a background job's ring `WAKE_LOOP`. A channel
+  without one (none ever runs short: the console has no `write_space`) waits 1 ms.
+- **The network:** `fetch` and `http` wait for `WAKE_NET` when nothing came, at most 0.5 s
+  (`fetch`'s progress line) or 1 s; when their step's budget ran out they say they are ready.
+  `ping` waits for its DNS answer and its reply. `dmesg -w` waits for a log message.
+- **Not converted, so stepped every 5 ms as before:** mail's jobs (their steps mix network waits
+  with card work, and telling them apart is a change to the mail state machines), the Lua job,
+  raw-mode jobs other than the pager and `watch` (the editor), `rootsecret burn`, and the jobs
+  bounded by a step budget that don't say they are ready (`man`, the zone install, `sd check`,
+  `health run`).
+
+**Where this differs from §3.3 and §7:** every log message wakes the loop, not only past half
+the ring: `dmesg -w` waits for its lines, and a message logged in interrupt context reaches the
+console then, not a cap later. A loop that logs every pass would never sleep; the counters'
+longest awake run shows that.
+
 ## 4. Expected gains
 
 From #1222's numbers and the causes in §1. Rows with a phase's board numbers are measured (dev-1,
@@ -648,7 +716,10 @@ sleep stays at 5 ms and wakes come from events.
 | `src/core/loopwake.[ch]` (phase 2) | the pass counter and each class's last pass: `loop_pass_now()`, `loop_woken_since()` |
 | `src/files/*.c`, `src/mail/mail_read.c`, phase A's callers (phase 2) | `shell_hurry()` renamed to `shell_job_ready()` |
 | Job commands (phase 2) | `tail -f`, `watch`, the idle pager and `ping`'s pause wait for their time (`src/files/tail.c`, `src/edit/watch.c`, `src/edit/view.c`, `src/edit/fsterm.[ch]`, `src/net/ping.c`) |
-| Job commands (phase 3) | the commands that stop when room runs out call `shell_job_wait_room()`; network jobs wait for `WAKE_NET` with their own timeout |
+| Job commands (phase 3) | the commands that stop when room runs out call `shell_job_room()` or `shell_job_wait_room()`; `fetch`, `http`, `ping` and `dmesg -w` wait for their wake (§3.7) |
+| Every poll with a timer (phase 3) | reports it with `loop_due()`; work left ready calls `loop_due_now()` (§3.7) |
+| `src/shell/shell.h`, `shell_core.c`, `sshd.c`, `detach.c` (phase 3) | `shell_io_t.room_wake`; `shell_job_room()`, `shell_job_due()`; a step that says nothing is due within 5 ms |
+| `src/main.c`, `src/core/load.[ch]` (phase 3) | core 1's load on a timer of its own (`load_core1_add()`); the cap at 100 ms (`loopwake.h`) |
 | `docs/development.md`, `src/README.md` | the loop's sleep as it now works |
 
 ## 6. Measurements
