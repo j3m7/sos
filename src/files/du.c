@@ -20,6 +20,7 @@
 #include "pico/stdlib.h"
 
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
@@ -203,7 +204,7 @@ static bool du_step(shell_t *sh, void *arg, bool cancel) {
     if (files_card_changed(j->hold))
         return du_end(sh, j, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();
-    for (int n = 0; n < STEP_MAX && time_us_64() - t0 < STEP_US; n++) {
+    for (int n = 0; n < STEP_MAX && loop_step_more(t0, time_us_64(), STEP_US, (unsigned)n); n++) {
         if (shell_write_space(sh) < LINE_MAX)
             return true;                    // wait for the client to read
         fs_stat_t st;

@@ -233,10 +233,36 @@ static void loop_wait(uint64_t until_us) {
     (void)best_effort_wfe_or_timeout(from_us_since_boot(until_us));
 }
 
+// Console input arrived (USB: the stdio worker interrupt, while unread input waits; UART: the RX
+// interrupt, off until the console reads). Wakes the loop, and ends a batch step in favour of the
+// typing (wake-on-event.md §3.3, §3.5).
+static void console_input(void *param) {
+    (void)param;
+    loop_wake(WAKE_CONSOLE);
+}
+
+// Console input that the console hasn't read yet, for loop_step_more(): a keystroke that came
+// before a batch step began still ends it, until the console's poll reads it. The counts are read
+// without the stdio lock: a hint. USB input counts only with a terminal attached (DTR): stdio
+// reads it only then, and bytes a host left without DTR would otherwise hold every batch step on
+// the board to a round a pass until a terminal came.
+static bool console_typing(uint32_t own) {
+    (void)own;                          // the console's own input counts too: it may be a Ctrl-C
+    if (stdio_usb_connected() && tud_cdc_available())
+        return true;
+#ifdef uart_default
+    if (uart_is_readable(uart_default))
+        return true;
+#endif
+    return false;
+}
+
 int main(void) {
     stackmon_paint();
     glitchdet_boot();                   // why we last reset, before anything else changes it
     stdio_init_all();
+    stdio_set_chars_available_callback(console_input, NULL);
+    loop_typing_check(LOOP_TYPING_CONSOLE, console_typing);
     console_gate_set(true);             // the console is locked until shell/login.c says otherwise
 
     // Give a USB serial console a moment to attach so boot messages aren't lost.
@@ -364,8 +390,11 @@ int main(void) {
     load_init(&sos_load, time_us_64());
     for (;;) {
         wdog_feed();
-        (void)loop_pass_begin();        // the wakes before this pass: its polls find their work
+        // The wakes before this pass: its polls find their work.
+        uint32_t woke = loop_pass_begin();
         load_pass_begin(&sos_load, time_us_64());
+        if (woke == WAKE_SSH_PRE)       // a peer not logged in drives the loop (decision 5)
+            load_pass_peer(&sos_load);
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_begin(&sos_polltime, time_us_64());
 #endif
@@ -508,7 +537,8 @@ int main(void) {
 #endif
         // No sleep after a pass in which work was found ready (a job's shell_hurry(), #1079): the
         // next pass runs at once, every poll above in its turn. Otherwise the loop sleeps until a
-        // wake (core 1's, core/loopwake.h) or for at most LOOP_SLEEP_MAX_US, as sleep_ms(5) did.
+        // wake (core 1, the console, SSH input: core/loopwake.h) or for at most
+        // LOOP_SLEEP_MAX_US, as sleep_ms(5) did.
         loop_sleep(loop_clock, loop_wait);
     }
 }

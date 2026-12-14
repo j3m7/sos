@@ -82,6 +82,23 @@ TEST(minute_statistics_roll_at_the_boundary) {
     CHECK(l.cur.passes < 400 && l.cur.max_us == 2000);
 }
 
+// Passes only a peer that hasn't logged in woke are counted with the minute's, and roll with it.
+TEST(peer_passes_roll_with_the_minute) {
+    load_t l;
+    load_init(&l, 0);
+    uint64_t t = 0;
+    for (int i = 0; i < 3000; i++) {
+        load_pass_begin(&l, t);
+        load_pass_peer(&l);
+        load_pass_end(&l, t + 300, false);
+        t += 1000;
+    }
+    CHECK(l.cur.peer_passes == 3000 && l.last.peer_passes == 0);
+    run(&l, t, 60, 300, 4700, never);                     // past the minute, no peer
+    CHECK(l.last.peer_passes == 3000);                    // the first minute's, all of them
+    CHECK(l.cur.peer_passes == 0);
+}
+
 TEST(a_pass_longer_than_a_second_counts_for_each_second) {
     load_t l;
     load_init(&l, 0);
@@ -98,7 +115,7 @@ TEST(percent_rounds) {
     CHECK(load_percent(32768) == 50);
     CHECK(load_percent(327) == 0);                        // 0.499 %
     CHECK(load_percent(328) == 1);                        // 0.5 %
-    load_minute_t m = {0, 0, 0};
+    load_minute_t m = {0};
     CHECK(load_minute_avg_us(&m) == 0);
 }
 
@@ -108,6 +125,7 @@ TEST_MAIN(
     RUN(full_load_for_fifteen_minutes_stays_at_one_hundred);
     RUN(core_one_is_weighed_by_the_pass_wall_time);
     RUN(minute_statistics_roll_at_the_boundary);
+    RUN(peer_passes_roll_with_the_minute);
     RUN(a_pass_longer_than_a_second_counts_for_each_second);
     RUN(percent_rounds);
 )

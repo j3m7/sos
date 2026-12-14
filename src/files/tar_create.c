@@ -50,6 +50,7 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/gzw.h"
@@ -620,7 +621,7 @@ static bool create_step(shell_t *sh, void *arg, bool cancel) {
             return true;                    // wait for the next command to read
         if (!advance(sh, j))
             return false;
-    } while (time_us_64() - t0 < STEP_US);
+    } while (loop_step_more(t0, time_us_64(), STEP_US, 1));
     draw(sh, j);
     shell_hurry(sh);                        // the step's time is up, work isn't: no sleep (#1079)
     return true;

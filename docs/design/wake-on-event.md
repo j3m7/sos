@@ -6,7 +6,9 @@ follows the measurements in #1222, made with `load polls` (PR #1219). §2.1 come
 of every poll in the loop, made on the same date. Phase A's board pass (the same day) timed the
 jobs from start to end and corrected §1, §4, §6 and phase A's goal (§7). A ceiling test the same
 day (§4.1) showed what any wake can gain; with it the user split the wake sources over phases 1,
-1b and 3 (§8, the remark under decision 8).
+1b and 3 (§8, the remark under decision 8). Phase 1b's build (the same day) settled what §3.5 left
+open: the helper's home and arguments, what "during a step" means, and the stepping session's own
+TCP input (§3.5, "As built").
 
 Terms:
 
@@ -292,7 +294,7 @@ decision 8):
 | Source | Callback or place | Context | Class |
 |---|---|---|---|
 | Console input (USB and UART) | a new `stdio_set_chars_available_callback()` handler | USB stdio worker interrupt; UART RX interrupt | `WAKE_CONSOLE` |
-| SSH: connection accepted, data in, connection lost | `ssh_server_accept`, `ssh_server_recv`, `ssh_server_err` | lwIP (CYW43 background interrupt) | `WAKE_SSH_IN(slot)` |
+| SSH: connection accepted, data in, connection lost | `ssh_server_accept`, `ssh_server_recv`, `ssh_server_err` | lwIP (CYW43 background interrupt) | `WAKE_SSH_IN(slot)` for a logged-in shell; `WAKE_SSH_SFTP` for SFTP, not typing (decision 8); `WAKE_SSH_PRE` before the login (decision 5's gap) |
 | SSH: output room freed | `ssh_server_sent`, and `ssh_server_poll` only for a blocked send (#1225, §2.1) | lwIP | `WAKE_SSH_ROOM(slot)` |
 | TLS: connected, data in, connection lost | `tcp_connected_cb`, `tcp_recv_cb`, `tcp_err_cb` | lwIP | `WAKE_NET` |
 | NTS answer, DNS answer, `ping` reply, Wi-Fi scan result | `q_udp_recv`, the resolver's callbacks, `ping`'s `recv_cb`, `scan_result` | lwIP, CYW43 driver | `WAKE_NET` |
@@ -309,6 +311,13 @@ decision 8):
   haven't logged in. A stream of small packets from such a client could keep core 0 near 100%,
   running passes whose polls mostly have nothing to do. Decision 5 sets a minimum gap for wakes
   from sessions that haven't logged in, and `health` warns past a number of passes per second.
+  As built (phase 1b): such connections wake with their own class, `WAKE_SSH_PRE`. A sleep that
+  only it would end lasts until `LOOP_GAP_US` (1 ms) after the last pass it started, never past
+  the cap or a due time. The loop counts the passes that nothing but such a wake started
+  (`load_pass_peer()`), and `health`'s `load` check warns past 200 of them a second over the
+  last minute (`HEALTH_PEER_PASSES_WARN`). Under the gap they reach about 1000; a login takes a
+  few dozen. Not a threshold on all passes: Lua, an SFTP upload or a hurried job raise those for
+  good reason, and the gap keeps a peer's below any line that would leave them alone.
   `ping`'s raw pcb receives any ICMP while it runs, a smaller source of the same kind; it gets
   the same gap.
 - **Core 1 sets its own bits; the sleep doesn't look at `lua_req.pending`.** A request that
@@ -496,6 +505,37 @@ loops already. The `rounds` argument keeps the rule in either form.
 A pasted or piped flood of input into a shell would make every step give way after one round.
 The job still moves, one round per pass. Phase 1b's board pass measures how much that costs.
 
+**As built (phase 1b):**
+
+- **The helper is `loop_step_more(t0_us, now_us, budget_us, rounds)` in `core/loopwake.h`,** not
+  `shell_step_more()` in the shell. Lua's `sos.hashfile`, the health job, `tzzone.c` and the
+  network jobs step too, and their host tests don't link the shell. The caller passes the time,
+  so each module keeps its own clock (the host tests fake it). The do-while loops pass 1 for
+  `rounds`.
+- **"During a step" is since the step's first check.** The bits gather through the whole pass,
+  so a keystroke that an earlier poll of the pass has handled already would otherwise end every
+  later step. `loop_step_more()` keeps the bits it saw at the step's first call (a new `t0_us`
+  starts a new step) and counts only the ones that came after.
+- **For the stepping session, only `rb_in` counts.** Its `rb_tcp_in` fills with its client's
+  window adjusts for the job's own output, the same reason its own `WAKE_SSH_IN` doesn't count.
+  Its typed input reaches `rb_in` in the next service; its shell reads that before the next step
+  (`poll_job()`), Ctrl-C included.
+- **The typing state is read live,** through checks `sshd.c` (`typing_waits()`) and `main.c`
+  (`console_typing()`: the UART's receive count, and USB CDC's while a terminal holds DTR, as
+  stdio reads it only then) register, not once after the
+  service: the console's steps run before `sshd_poll()` in the pass. The console needs its
+  check as SSH does: a key that came before a step began has no wake in it, and without the
+  check only the step running when it came would give way.
+- **Input its shell can't read yet doesn't count** (`ssh_session_input_waiting()`). While a
+  session's output fills `rb_out` past its reserve, `ssh_session_read()` holds its input back. A
+  client that stops reading (suspended, say) would otherwise hold every batch step on the board
+  to a round a pass for as long as it stays connected.
+- **SFTP has its own class,** `WAKE_SSH_SFTP`, which ends no step: an upload's segments aren't
+  typing (decision 8).
+- **The extra `wolfSSH_worker()` calls** check the time after each call, so a rekey whose two
+  packets come together now runs both in one pass, and a paste costs up to 1 ms per shell
+  session per pass. Both are bounded, and both happened a pass later before.
+
 ### 3.6 What doesn't change
 
 - **The watchdog** is still fed once a pass. A longer cap (phase 3) must stay far below its 8 s.
@@ -505,8 +545,8 @@ The job still moves, one round per pass. Phase 1b's board pass measures how much
 
 ## 4. Expected gains
 
-From #1222's numbers and the causes in §1; the first four rows are phase A's measurements
-(§1), the others are expected:
+From #1222's numbers and the causes in §1. Rows with a phase's board numbers are measured (dev-1,
+each job timed from start to end); the others are expected:
 
 | Measured cost | Phase that addresses it |
 |---|---|
@@ -516,9 +556,9 @@ From #1222's numbers and the causes in §1; the first four rows are phase A's me
 | `cat` over SSH asleep 40–55% | None from a wake: as fast with a 1 ms sleep (§4.1); Wi-Fi and TCP decide it |
 | `cp` asleep 22% over the window | None needed: no sleep in the job (§4.1) |
 | A background job waiting for a time takes turns: +49% | Phase 2 |
-| Lua requests: about 350 a second, core 0 asleep 89% of the time | Phase 1 (core 1's wake): 3.5× or more |
-| Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | Phase 1b (their wakes) |
-| Typing during another session's batch job: echo median 55 ms against 30 ms idle | Phase 1b (§3.5) |
+| Lua requests: about 350 a second, core 0 asleep 89% of the time | Phase 1 (core 1's wake): 1000 `sos.time()` calls 2.84 s to 0.29 s, about 3,500 a second |
+| Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | Phase 1b (their wakes): idle SSH echo median 17.9 ms (23.0 at 5 ms, §4.1); console 0.9 ms (main 2.2) |
+| Typing during another session's batch job: echo median 55 ms against 30 ms idle | Phase 1b (§3.5): 24.9 ms with the hasher in the lower slot, 24.6 in the higher; console echo during an SSH hash 3.9 ms (main 19.0). The hash takes 1–2% longer while someone types; during a 4 KB paste 2% in two runs, 25% in a first one not explained. Typing during `cp`: median 24 ms, but p90 286 ms, as a round is a card write (§3.5) |
 | Idle passes: about 190 a second | Phase 3: tens a second with a 100 ms cap |
 
 ### 4.1 The ceiling (2026-12-13)
@@ -551,9 +591,10 @@ sleep stays at 5 ms and wakes come from events.
 | `src/lua/lua_core1.c`, `src/lua/lua_host.c` (phase 1) | core 1's hand-overs wake the loop (§3.3); a background drain that leaves bytes calls `loop_due_now()` |
 | `src/ssh/pico-sshd/server.c`, `src/main.c` (phase 1b) | `WAKE_SSH_IN` in `ssh_server_accept`, `ssh_server_recv`, `ssh_server_err`, with decision 5's gap; `WAKE_CONSOLE` from the console input callback |
 | `src/ssh/pico-sshd/server.c`, `src/tls/tls.c`, `src/time/nts.c`, `src/net/resolve.c`, `src/net/ping.c`, `src/net/wifi.c` (phase 3) | the other wakes of §3.3 |
-| `src/shell/shell.h`, `shell_core.c`, `src/ssh/sshd.c`, `src/core/loopwake.[ch]` (phase 1b) | `shell_step_more()`; the typing state: shell slots with input waiting, and `WAKE_SSH_IN` or `WAKE_CONSOLE` during a step |
+| `src/core/loopwake.[ch]`, `src/ssh/sshd.c` (phase 1b) | `loop_step_more()`; the typing state: shell slots with input waiting, and `WAKE_SSH_IN` or `WAKE_CONSOLE` during a step |
+| `src/core/health.[ch]`, `health_board.c` (phase 1b) | the `load` check warns past `HEALTH_PASSES_WARN` passes a second |
 | `src/ssh/pico-sshd/server.c` (phase 1b) | `wolfSSH_worker()` again while `rb_tcp_in` holds data, for shell sessions, within about 1 ms |
-| Every job with a step budget (phase 1b): `src/files/*.c` (`STEP_US`), `src/net/fetch.c`, `src/net/http.c` (5 ms), `src/man/man.c` (`MAN_STEP_US`), `src/time/tzzone.c` (`TZZONE_STEP_US`), the health job (`src/shell/shell.c`, `HEALTH_JOB_STEP_US`, and `health.c`'s budget), Lua's `sos.hashfile` (`src/lua/lua_hash.c`, run on core 0) | the loop condition becomes `shell_step_more()` |
+| Every job with a step budget (phase 1b): `src/files/*.c` (`STEP_US`), `src/net/fetch.c`, `src/net/http.c` (5 ms), `src/man/man.c` (`MAN_STEP_US`), `src/time/tzzone.c` (`TZZONE_STEP_US`), the health job (`src/shell/shell.c`, `HEALTH_JOB_STEP_US`, and `health.c`'s budget), Lua's `sos.hashfile` (`src/lua/lua_hash.c`, run on core 0) | the loop condition becomes `loop_step_more()` |
 | `src/shell/shell.h`, `shell_core.c`, `script.c` (phase 2) | the four calls; the wait in `shell_job_t`; skipping in `poll_job()` and `bg_poll()`; pipelines and scripts as §3.4 says; `shell_hurry()` removed |
 | `src/files/*.c`, `src/mail/mail_read.c`, phase A's callers (phase 2) | `shell_hurry()` renamed to `shell_job_ready()` |
 | Job commands (phase 2) | `tail -f` and `watch` wait for their time; the commands that stop when room runs out call `shell_job_wait_room()`; network jobs wait for `WAKE_NET` with their own timeout |

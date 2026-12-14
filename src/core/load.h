@@ -21,6 +21,7 @@ typedef struct {
     uint32_t passes;
     uint64_t work_us;                   // sum of the passes' work time
     uint32_t max_us;                    // the longest pass's work time
+    uint32_t peer_passes;               // passes only an SSH peer not logged in woke (load_pass_peer)
 } load_minute_t;
 
 typedef struct {
@@ -42,6 +43,9 @@ extern load_t sos_load;
 void load_init(load_t *l, uint64_t now_us);
 // At the top of a pass, before any work.
 void load_pass_begin(load_t *l, uint64_t now_us);
+// After load_pass_begin(): only an SSH connection that hasn't logged in woke this pass
+// (WAKE_SSH_PRE, core/loopwake.h). health's load check warns when they drive the loop.
+void load_pass_peer(load_t *l);
 // Just before the pass's sleep. `core1_busy`: core 1 runs a script and isn't waiting (sampled
 // now, weighed by this pass's wall time).
 void load_pass_end(load_t *l, uint64_t now_us, bool core1_busy);

@@ -104,7 +104,8 @@ static health_step_t check_load(void **state, bool cancel, health_result_t *out)
     (void)state;
     if (!cancel)
         health_judge_load(load_percent(sos_load.core0[0]), load_percent(sos_load.core1[0]),
-                          sos_load.last.max_us, out);
+                          sos_load.last.max_us, sos_load.last.passes / 60,
+                          sos_load.last.peer_passes / 60, out);
     return HEALTH_DONE;
 }
 

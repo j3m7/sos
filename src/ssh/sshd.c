@@ -24,6 +24,7 @@
 #include "core/config.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/settings.h"
 #if SOS_HAVE_FILES
 #include "files/sdcard.h"
@@ -152,6 +153,22 @@ static int auth_cb(void *ctx, const byte *login, word32 login_len,
 
 static void free_shell(ssh_shell_t *s, const char *reason);
 
+_Static_assert(SOS_SSH_MAX_SESSIONS <= WAKE_SSH_SLOTS, "a wake bit for each SSH slot");
+
+// Typing waits (wake-on-event.md §3.5): a logged-in shell session has input that its shell can
+// read now and hasn't (ssh_session_input_waiting(); SFTP isn't typing). For the stepping session
+// itself only decrypted input counts: its TCP buffer fills with the client's window adjusts for
+// the job's own output, which would end every step. A batch job step asks through
+// loop_step_more(), so it gives way to the keystroke.
+static bool typing_waits(uint32_t own) {
+    if (!server)
+        return false;
+    for (unsigned i = 0; i < server->max_sessions; i++)
+        if (ssh_session_input_waiting(ssh_server_session(server, i), own == WAKE_SSH_IN(i)))
+            return true;
+    return false;
+}
+
 bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
     if (server)
         return true;
@@ -183,6 +200,7 @@ bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
         server = NULL;
         return false;
     }
+    loop_typing_check(LOOP_TYPING_SSH, typing_waits);
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
             "sshd: listening on port %u (up to %u sessions), host key %s %s",
             server->port, server->max_sessions, SSH_KEY_TYPE, hostkey_fingerprint);
@@ -507,6 +525,7 @@ void sshd_stop(void) {
     }
     ssh_server_destroy(server);         // closes the connections and the listener
     server = NULL;
+    loop_typing_check(LOOP_TYPING_SSH, NULL);
     hostkey_fingerprint[0] = '\0';
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: stopped");
 }
@@ -562,7 +581,9 @@ void sshd_poll(void) {
         if (s) {
             session_poll_output[i] = 0;
             session_budget_cut[i] = false;
+            loop_step_own(WAKE_SSH_IN(i));  // its own wakes don't end its steps
             shell_poll(&s->sh);
+            loop_step_own(0);
             if (attach_request[i])
                 session_attach(i, ss);
             s = slot_shell[i];

@@ -687,14 +687,19 @@ TEST(judge_supply) {
 
 TEST(judge_load) {
     health_result_t r;
-    health_judge_load(12, 0, 48000, &r);
+    health_judge_load(12, 0, 48000, 190, 0, &r);
     CHECK(r.status == HEALTH_PASS);
-    CHECK(strcmp(r.text, "core 0 12 %, core 1 0 %, pass max 48 ms") == 0);
-    health_judge_load(80, 100, 0, &r);
-    CHECK(r.status == HEALTH_PASS);                 // at the line, not over it; core 1 never warns
-    health_judge_load(81, 0, 2500000, &r);
+    CHECK(strcmp(r.text, "core 0 12 %, core 1 0 %, pass max 48 ms, 190 passes/s") == 0);
+    health_judge_load(80, 100, 0, 3500, 200, &r);
+    CHECK(r.status == HEALTH_PASS);    // at the lines, not over; core 1 and the pass rate never warn
+    health_judge_load(81, 0, 2500000, 190, 0, &r);
     CHECK(r.status == HEALTH_WARN);
-    CHECK(strcmp(r.text, "core 0 81 %, core 1 0 %, pass max 2500 ms") == 0);
+    CHECK(strcmp(r.text, "core 0 81 %, core 1 0 %, pass max 2500 ms, 190 passes/s") == 0);
+    health_judge_load(30, 0, 1000, 1150, 960, &r);  // a peer not logged in drives them (decision 5)
+    CHECK(r.status == HEALTH_WARN);
+    CHECK(strcmp(r.text, "SSH not logged in drives 960 of 1150 passes/s; core 0 30 %") == 0);
+    health_judge_load(999999, 0, 0, 999999, 999999, &r);    // the worst case still fits
+    CHECK(strcmp(r.text, "SSH not logged in drives 99999 of 99999 passes/s; core 0 999 %") == 0);
 }
 
 TEST_MAIN(

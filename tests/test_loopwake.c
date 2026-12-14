@@ -12,6 +12,7 @@ static unsigned waits;
 static uint64_t last_until;
 static unsigned early_returns;          // the next waits return without moving the clock
 static unsigned wake_on_wait;           // the wait numbered this (1 = the first) delivers a wake
+static uint32_t wake_class = WAKE_CORE1;   // ... of this class
 
 static uint64_t fake_clock(void) {
     return now_us;
@@ -22,7 +23,7 @@ static void fake_wait(uint64_t until_us) {
     last_until = until_us;
     if (wake_on_wait && waits == wake_on_wait) {
         now_us += 100;                  // part of the way, then core 1's request
-        loop_wake(WAKE_CORE1);
+        loop_wake(wake_class);
         return;
     }
     if (early_returns) {
@@ -39,8 +40,12 @@ static void start(uint64_t t) {
     waits = 0;
     last_until = 0;
     early_returns = wake_on_wait = 0;
+    wake_class = WAKE_CORE1;
     (void)loop_pass_begin();
     loop_stats_reset();
+    loop_step_own(0);
+    loop_typing_check(LOOP_TYPING_SSH, NULL);
+    loop_typing_check(LOOP_TYPING_CONSOLE, NULL);
 }
 
 TEST(an_idle_pass_sleeps_to_the_cap) {
@@ -181,6 +186,173 @@ TEST(a_reset_clears_the_counters_not_the_bits) {
     CHECK_EQ(loop_pass_begin(), WAKE_CORE1);
 }
 
+// --- decision 5's gap -----------------------------------------------------------------------
+// The gap's time stays from one test to the next: each starts a second further on.
+
+// A connection that hasn't logged in wakes the loop at once the first time; a second wake from it
+// within LOOP_GAP_US waits out the gap.
+TEST(a_wake_before_login_is_held_to_the_gap) {
+    start(1000000);
+    wake_class = WAKE_SSH_PRE;
+    wake_on_wait = 1;
+    loop_sleep(fake_clock, fake_wait);
+    CHECK_EQ(loop_stats()->by_wake, 1);
+    CHECK_EQ(now_us, 1000100);                          // at once
+    (void)loop_pass_begin();
+    now_us += 200;                                      // the pass's work
+    loop_wake(WAKE_SSH_PRE);                            // the next packet, during the pass
+    wake_on_wait = 0;
+    waits = 0;
+    loop_sleep(fake_clock, fake_wait);
+    CHECK_EQ(loop_stats()->by_wake, 2);
+    CHECK_EQ(now_us, 1000100 + LOOP_GAP_US);            // not before the gap
+    CHECK_EQ(last_until, 1000100 + LOOP_GAP_US);
+    CHECK_EQ(loop_stats()->gap_holds, 1);
+}
+
+// Any other class ends the sleep at once, gap or not.
+TEST(another_wake_isnt_held_by_the_gap) {
+    start(2000000);
+    loop_wake(WAKE_SSH_PRE);
+    loop_sleep(fake_clock, fake_wait);
+    (void)loop_pass_begin();
+    loop_wake(WAKE_SSH_PRE);
+    wake_class = WAKE_SSH_IN(0);
+    wake_on_wait = 1;
+    waits = 0;
+    loop_sleep(fake_clock, fake_wait);
+    CHECK_EQ(waits, 1);
+    CHECK_EQ(now_us, 2000100);                          // the logged-in session's wake, at once
+    CHECK_EQ(loop_stats()->by_wake, 2);
+}
+
+// A due time before the gap ends the sleep at the due time.
+TEST(a_due_time_before_the_gap_ends_the_sleep) {
+    start(3000000);
+    loop_wake(WAKE_SSH_PRE);
+    loop_sleep(fake_clock, fake_wait);                  // gap until 3001000
+    (void)loop_pass_begin();
+    now_us = 3000990;
+    loop_due(3001000 - 5);
+    loop_wake(WAKE_SSH_PRE);
+    loop_sleep(fake_clock, fake_wait);
+    CHECK_EQ(now_us, 3000995);                          // the due time came first
+    CHECK_EQ(loop_stats()->by_due, 1);
+}
+
+// --- loop_step_more() ----------------------------------------------------------------------
+
+static bool typing_now;
+static uint32_t typing_own;
+static bool fake_typing(uint32_t own) {
+    typing_own = own;
+    return typing_now;
+}
+
+TEST(a_step_does_one_round_whatever_happens) {
+    start(0);
+    loop_typing_check(LOOP_TYPING_SSH, fake_typing);
+    typing_now = true;
+    CHECK(loop_step_more(1000, 1000 + 99999, 5000, 0));  // past the budget, typing: still one
+    CHECK(!loop_step_more(1000, 1000 + 99999, 5000, 1));
+    CHECK_EQ(loop_stats()->gave_way, 0);                // that was the budget
+    CHECK(loop_step_more(2000, 2000, 5000, 0));         // within it, typing: one round, then not
+    CHECK(!loop_step_more(2000, 2100, 5000, 1));
+    CHECK_EQ(loop_stats()->gave_way, 1);
+    typing_now = false;
+}
+
+TEST(a_step_ends_with_its_budget) {
+    start(0);
+    CHECK(loop_step_more(1000, 1000, 5000, 0));
+    CHECK(loop_step_more(1000, 5999, 5000, 3));
+    CHECK(!loop_step_more(1000, 6000, 5000, 4));
+    CHECK_EQ(loop_stats()->gave_way, 0);
+}
+
+// Typing that came during the step ends it; what came before the step doesn't (the polls before
+// it have handled that).
+TEST(typing_during_the_step_ends_it) {
+    start(0);
+    loop_wake(WAKE_SSH_IN(1));                          // before the step: handled already
+    CHECK(loop_step_more(2000, 2000, 5000, 0));
+    CHECK(loop_step_more(2000, 2100, 5000, 1));
+    loop_wake(WAKE_CORE1);                              // not typing
+    CHECK(loop_step_more(2000, 2200, 5000, 2));
+    loop_wake(WAKE_CONSOLE);
+    CHECK(!loop_step_more(2000, 2300, 5000, 3));
+    CHECK_EQ(loop_stats()->gave_way, 1);
+    CHECK(loop_step_more(3000, 3000, 5000, 0));         // the next step starts afresh
+    CHECK(loop_step_more(3000, 3100, 5000, 1));
+}
+
+// A do-while step's first check comes after its first round: that's when its step begins.
+TEST(a_step_checked_first_after_a_round_starts_then) {
+    start(0);
+    loop_wake(WAKE_CONSOLE);
+    CHECK(loop_step_more(4000, 4100, 5000, 1));
+    loop_wake(WAKE_SSH_IN(0));
+    CHECK(!loop_step_more(4000, 4200, 5000, 2));
+}
+
+// The stepping session's own SSH wakes don't end its steps (its client's window adjusts); the
+// others' do.
+TEST(the_stepping_sessions_own_wake_doesnt_count) {
+    start(0);
+    loop_step_own(WAKE_SSH_IN(2));
+    CHECK(loop_step_more(5000, 5000, 5000, 0));
+    loop_wake(WAKE_SSH_IN(2));
+    CHECK(loop_step_more(5000, 5100, 5000, 1));
+    loop_wake(WAKE_SSH_IN(0));
+    CHECK(!loop_step_more(5000, 5200, 5000, 2));
+    loop_step_own(0);
+}
+
+// The state check: input no shell has read yet, given the stepping session.
+TEST(input_waiting_in_a_shell_ends_the_step) {
+    start(0);
+    loop_typing_check(LOOP_TYPING_SSH, fake_typing);
+    loop_step_own(WAKE_SSH_IN(1));
+    CHECK(loop_step_more(6000, 6000, 5000, 0));
+    CHECK(loop_step_more(6000, 6100, 5000, 1));
+    CHECK_EQ(typing_own, WAKE_SSH_IN(1));
+    typing_now = true;
+    CHECK(!loop_step_more(6000, 6200, 5000, 2));
+    CHECK_EQ(loop_stats()->gave_way, 1);
+    typing_now = false;
+    loop_step_own(0);
+}
+
+// The console's state check: a keystroke from before the step, still unread, ends it, though its
+// wake came before the step began. Either check is enough.
+static bool console_unread;
+static bool fake_console(uint32_t own) {
+    (void)own;
+    return console_unread;
+}
+
+TEST(console_input_unread_ends_the_step_whenever_it_came) {
+    start(0);
+    loop_typing_check(LOOP_TYPING_SSH, fake_typing);
+    loop_typing_check(LOOP_TYPING_CONSOLE, fake_console);
+    loop_wake(WAKE_CONSOLE);
+    console_unread = true;
+    CHECK(loop_step_more(7000, 7000, 5000, 0));
+    CHECK(!loop_step_more(7000, 7100, 5000, 1));
+    console_unread = false;                             // the console read it
+    CHECK(loop_step_more(8000, 8000, 5000, 0));
+    CHECK(loop_step_more(8000, 8100, 5000, 1));
+}
+
+// An SFTP session's traffic isn't typing (decision 8): its class ends no step.
+TEST(sftp_traffic_doesnt_end_a_step) {
+    start(0);
+    CHECK(loop_step_more(9000, 9000, 5000, 0));
+    loop_wake(WAKE_SSH_SFTP);
+    loop_wake(WAKE_SSH_PRE);
+    CHECK(loop_step_more(9000, 9100, 5000, 1));
+}
+
 TEST_MAIN(
     RUN(an_idle_pass_sleeps_to_the_cap);
     RUN(work_ready_skips_the_sleep_and_the_next_pass_clears_it);
@@ -194,4 +366,15 @@ TEST_MAIN(
     RUN(the_longest_awake_run_is_kept);
     RUN(a_sleep_ended_by_a_wake_ends_the_awake_run);
     RUN(a_reset_clears_the_counters_not_the_bits);
+    RUN(a_wake_before_login_is_held_to_the_gap);
+    RUN(another_wake_isnt_held_by_the_gap);
+    RUN(a_due_time_before_the_gap_ends_the_sleep);
+    RUN(a_step_does_one_round_whatever_happens);
+    RUN(a_step_ends_with_its_budget);
+    RUN(typing_during_the_step_ends_it);
+    RUN(a_step_checked_first_after_a_round_starts_then);
+    RUN(the_stepping_sessions_own_wake_doesnt_count);
+    RUN(input_waiting_in_a_shell_ends_the_step);
+    RUN(console_input_unread_ends_the_step_whenever_it_came);
+    RUN(sftp_traffic_doesnt_end_a_step);
 )

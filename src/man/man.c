@@ -38,6 +38,7 @@
 #include "core/cardpaths.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "core/repo_url.h"
 #include "core/version.h"
 #include "edit/edit.h"
@@ -425,7 +426,7 @@ static bool clean_step(shell_t *sh, void *arg, bool cancel) {
     if (files_card_changed(c->hold))
         return clean_end(sh, c, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();
-    while (time_us_64() - t0 < MAN_STEP_US) {
+    for (unsigned round = 0; loop_step_more(t0, time_us_64(), MAN_STEP_US, round); round++) {
         char topic[MAN_TOPIC_MAX + 1], name[MAN_NAME_CAP];
         bool end;
         fs_err_t err = next_entry(&c->dir, topic, name, &end);
@@ -546,7 +547,7 @@ static bool scan_step(shell_t *sh, install_job_t *j, bool cancel) {
         return job_free(j);
     }
     uint64_t t0 = time_us_64();
-    while (time_us_64() - t0 < MAN_STEP_US) {
+    for (unsigned round = 0; loop_step_more(t0, time_us_64(), MAN_STEP_US, round); round++) {
         if (j->clean && shell_write_space(sh) < MAN_TOPIC_MAX + 48)
             return true;                    // wait for the client to read the list
         char topic[MAN_TOPIC_MAX + 1], name[MAN_NAME_CAP];
@@ -832,7 +833,7 @@ static bool pass_end(shell_t *sh, install_job_t *j) {
 static bool unpack_step(shell_t *sh, install_job_t *j) {
     unpack_t *u = j->u;
     uint64_t t0 = time_us_64();
-    while (time_us_64() - t0 < MAN_STEP_US) {
+    for (unsigned round = 0; loop_step_more(t0, time_us_64(), MAN_STEP_US, round); round++) {
         if (u->tar_ended)
             u->cur_len = 0;                 // after the tar's end: inflated for the CRC, dropped
         if (!u->cur_len) {
@@ -1030,7 +1031,7 @@ static bool download_done(shell_t *sh, install_job_t *j) {
 // The download: the body into the stage of MAN_KEPT, nothing else written.
 static bool download_step(shell_t *sh, install_job_t *j) {
     uint64_t t0 = time_us_64();
-    while (time_us_64() - t0 < MAN_STEP_US) {
+    for (unsigned round = 0; loop_step_more(t0, time_us_64(), MAN_STEP_US, round); round++) {
         http_state_t s = http_poll(j->req);
         if (s == HTTP_FAILED) {
             shell_eprintf(sh, "man install: %s: %s\n", j->url, http_error(j->req));

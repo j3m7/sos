@@ -30,6 +30,7 @@
 #include "f_util.h"
 
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "files/path.h"
 #include "files/rm.h"
 #include "files/samepath.h"
@@ -627,7 +628,8 @@ static bool mkdir_step(shell_t *sh, void *arg, bool cancel) {
     const char *stop = cancel ? shell_stop_reason(sh)
                        : files_card_changed(j->hold) ? FILES_CARD_CHANGED : NULL;
     uint64_t t0 = time_us_64();
-    for (int k = 0; !stop && j->next < j->n && k < MKDIR_STEP && time_us_64() - t0 < STEP_US;
+    for (int k = 0; !stop && j->next < j->n && k < MKDIR_STEP &&
+                    loop_step_more(t0, time_us_64(), STEP_US, (unsigned)k);
          k++) {
         if (shell_write_space(sh) < 2 * PATH_LEN)
             return true;                    // wait for the client to read
@@ -750,7 +752,9 @@ static bool mv_step(shell_t *sh, void *arg, bool cancel) {
     const char *stop = cancel ? shell_stop_reason(sh)
                        : files_card_changed(j->hold) ? FILES_CARD_CHANGED : NULL;
     uint64_t t0 = time_us_64();
-    for (int k = 0; !stop && j->next < j->n && k < MV_STEP && time_us_64() - t0 < STEP_US; k++) {
+    for (int k = 0; !stop && j->next < j->n && k < MV_STEP &&
+                    loop_step_more(t0, time_us_64(), STEP_US, (unsigned)k);
+         k++) {
         if (shell_write_space(sh) < 3 * PATH_LEN)
             return true;                    // wait for the client to read
         const char *a = j->names[j->next++];
@@ -934,7 +938,8 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
     cat_job_t *j = arg;
     bool finished = cancel;
     uint64_t t0 = time_us_64();
-    while (!finished && time_us_64() - t0 < STEP_US) {
+    for (unsigned round = 0; !finished && loop_step_more(t0, time_us_64(), STEP_US, round);
+         round++) {
         if (!j->open) {
             if (j->next >= j->n) {
                 if (j->marks)                       // the files' end (pipe.h)
@@ -1180,7 +1185,8 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
     // A card pulled and put back since the start (#446): stop.
     bool gone = !cancel && files_card_changed(j->hold);
     uint64_t t0 = time_us_64();
-    while (!cancel && !gone && time_us_64() - t0 < STEP_US) {
+    for (unsigned round = 0;
+         !cancel && !gone && loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
         if (!j->open) {
             if (j->next == j->n)
                 break;
