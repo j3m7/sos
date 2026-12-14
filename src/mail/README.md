@@ -42,8 +42,7 @@ only) deletes the file. One mail session runs at a time on the board (a TLS conn
 `_set_sent()` and `_remove()`); reads are SOS's own, of its settings for any shell's mail, and go
 as `FS_SYSTEM` (as tls reads its roots). `change.c` and `answered.c` work under `/var/mail` as the cred of the shell that
 started the mail work (`files_cred()`): `mail_change_t.who`, and a `who` argument to
-`mail_targets_add()` and the `mail_answered_*()` calls. Results are worded as FatFs's were
-(`fs/fs_fresult.h`). `mail_read.c` (`mail list`, `mail read` and the other commands' message
+`mail_targets_add()` and the `mail_answered_*()` calls. Results are worded by `fs_strerror()`. `mail_read.c` (`mail list`, `mail read` and the other commands' message
 lookup), `mime_view.c` (the render and its view file in `/var/tmp`) and `mail_save.c` go through
 the layer as the shell that runs the command (`files_cred()`), taken once when the job starts.
 `mail_send.c` (`mail compose`, `mail drafts`, `mail send`, `mail reply`) does the same: `mail send`

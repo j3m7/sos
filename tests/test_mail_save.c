@@ -148,7 +148,7 @@ static void card(void) {
         layer_backend = fs_fat_backend;
         layer_backend.card_id = one_mount;
         fs_init(&layer_backend);            // stage.c's calls go through the layer to this card
-        CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FR_OK);
+        CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);
         CHECK(f_mkdir("/var/mail/a") == FR_OK);
         CHECK(f_mkdir("/var/mail/a/cur") == FR_OK);
     }

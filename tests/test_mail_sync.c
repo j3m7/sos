@@ -2016,8 +2016,7 @@ TEST(a_sync_goes_as_its_cred) {
     state_file = "/var/conf/box/_state/INBOX.state";
     FILINFO fi;
     CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
-    CHECK(!strcmp(mail_sync_error(y), "the folder's directories can't be made: denied (read-only, "
-                                      "a directory, or no room for it)"));
+    CHECK(!strcmp(mail_sync_error(y), "the folder's directories can't be made: read-only"));
     CHECK(f_stat("/var/conf", &fi) == FR_NO_FILE);
     who = &FS_CONSOLE;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
@@ -2029,8 +2028,7 @@ TEST(a_sync_goes_as_its_cred) {
     add(12, 0, "three");
     who = &FS_USER;
     CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
-    CHECK(!strcmp(mail_sync_error(y), "the folder's state can't be saved: denied (read-only, a "
-                                      "directory, or no room for it)"));
+    CHECK(!strcmp(mail_sync_error(y), "the folder's state can't be saved: read-only"));
     CHECK(!on_card(12, 0));
     CHECK_EQ(files_in_sub("/tmp"), 0);
     CHECK(load());

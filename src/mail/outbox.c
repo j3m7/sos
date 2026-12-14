@@ -14,7 +14,6 @@
 
 #include "files/holds.h"
 #include "files/stage.h"
-#include "fs/fs_fresult.h"
 
 #define CHUNK 512
 
@@ -44,7 +43,7 @@ struct outbox_build {
     char out_dir[OUTBOX_PATH_MAX];
     char wbuf[CHUNK];                   // the .eml on its way to the card
     size_t wlen;
-    FRESULT wfr;                        // the first write failure (FR_OK: none)
+    fs_err_t werr;                      // the first write failure (FS_OK: none)
     unsigned preview_lines;
     size_t preview_len;
     char rbuf[CHUNK];
@@ -55,15 +54,19 @@ size_t outbox_build_size(void) {
     return sizeof(outbox_build_t);
 }
 
-static const char *fr_text(FRESULT fr) {
-    if (fr == FILES_FULL)
-        return "the card is full";
-    switch (fr) {
-    case FR_DENIED: return "denied (read-only, a directory, or no room for it)";
-    case FR_NO_FILE: return "no such file";
-    case FR_NO_PATH: return "no such directory";
-    case FR_DISK_ERR: return "card error";
-    case FR_NOT_READY: return "no card";
+// A result's words: fs_strerror()'s for a missing name, a refusal or a full card; this file's
+// own for the card's failures and for the rest.
+static const char *err_text(fs_err_t err) {
+    switch (err) {
+    case FS_NOSPC:
+    case FS_NOENT:
+    case FS_NOPATH:
+    case FS_NOTDIR:
+    case FS_ACCES:
+    case FS_ISDIR:
+    case FS_NOTEMPTY: return fs_strerror(err);
+    case FS_IO: return "card error";
+    case FS_NOCARD: return "no card";
     default: return "file system error";
     }
 }
@@ -116,9 +119,9 @@ static __attribute__((noinline)) bool there(const fs_cred_t *who, const char *pa
     return fs_stat(who, path, &st) == FS_OK;
 }
 
-// Each directory of p that isn't there, made as `who`. A name that is there already is passed,
-// as FatFs's FR_EXIST passed it: the layer refuses a protected one (/var) to `who` before it
-// looks (FS_ACCES), so that refusal counts as "there" when the name is. (files_make_dirs()'s
+// Each directory of p that isn't there, made as `who`. A name that is there already is passed
+// (FS_EXIST): the layer refuses a protected one (/var) to `who` before it looks (FS_ACCES), so
+// that refusal counts as "there" when the name is. (files_make_dirs()'s
 // rule, but a file in the way passes here as it did: the stage then fails on it.)
 static fs_err_t make_dirs(const fs_cred_t *who, const char *p) {
     char buf[OUTBOX_PATH_MAX];
@@ -163,14 +166,14 @@ static void digest(const draft_t *d, uint8_t out[WC_SHA256_DIGEST_SIZE]) {
 // --- the .eml writer -----------------------------------------------------------------------------
 
 static void flush(outbox_build_t *b) {
-    if (!b->wlen || b->wfr != FR_OK)
+    if (!b->wlen || b->werr != FS_OK)
         return;
     size_t wrote = 0;
-    FRESULT fr = fs_to_fresult(fs_write(&b->stage.f, b->wbuf, b->wlen, &wrote));
-    if (fr == FR_OK && wrote != b->wlen)
-        fr = FILES_FULL;                    // short: full
-    if (fr != FR_OK)
-        b->wfr = fr;
+    fs_err_t err = fs_write(&b->stage.f, b->wbuf, b->wlen, &wrote);
+    if (err == FS_OK && wrote != b->wlen)
+        err = FS_NOSPC;                     // short: full
+    if (err != FS_OK)
+        b->werr = err;
     b->wlen = 0;
 }
 
@@ -235,7 +238,7 @@ bool outbox_build_start(outbox_build_t *b, const fs_cred_t *who, const char *dra
     b->who = who;
     b->o = *o;
     b->phase = P_PARSE1;
-    b->wfr = FR_OK;
+    b->werr = FS_OK;
     if (strlen(draft_path) >= sizeof(b->draft_path) ||
         strlen(out_dir) + 1 + 36 + 1 > sizeof(env->eml)) {     // dir / <32 hex>.eml NUL
         fail(b, "a path is too long", NULL);
@@ -243,9 +246,9 @@ bool outbox_build_start(outbox_build_t *b, const fs_cred_t *who, const char *dra
     }
     strcpy(b->draft_path, draft_path);
     strcpy(b->out_dir, out_dir);
-    FRESULT fr = fs_to_fresult(fs_open(&b->draft, who, draft_path, FS_O_READ));
-    if (fr != FR_OK) {
-        fail(b, "the draft can't be opened", fr == FR_NO_FILE ? "no such draft" : fr_text(fr));
+    fs_err_t err = fs_open(&b->draft, who, draft_path, FS_O_READ);
+    if (err != FS_OK) {
+        fail(b, "the draft can't be opened", err == FS_NOENT ? "no such draft" : err_text(err));
         return false;
     }
     b->draft_open = true;
@@ -260,9 +263,9 @@ bool outbox_build_start(outbox_build_t *b, const fs_cred_t *who, const char *dra
 static bool feed(outbox_build_t *b) {
     for (size_t taken = 0; taken < OUTBOX_STEP_READ; taken += CHUNK) {
         size_t got = 0;
-        FRESULT fr = fs_to_fresult(fs_read(&b->draft, b->rbuf, CHUNK, &got));
-        if (fr != FR_OK) {
-            fail(b, "the draft can't be read", fr_text(fr));
+        fs_err_t err = fs_read(&b->draft, b->rbuf, CHUNK, &got);
+        if (err != FS_OK) {
+            fail(b, "the draft can't be read", err_text(err));
             return false;
         }
         if (got == 0) {
@@ -294,11 +297,11 @@ static void begin_message(outbox_build_t *b) {
     memcpy(b->env->eml, b->out_dir, dl);
     b->env->eml[dl] = '/';
     memcpy(b->env->eml + dl + 1, name, 37);
-    FRESULT fr = fs_name_to_fresult(make_dirs(b->who, b->out_dir));
-    if (fr == FR_OK)
-        fr = stage_open(&b->stage, b->who, b->env->eml);       // under /var/mail/_out
-    if (fr != FR_OK) {
-        fail(b, "the message can't be written", fr_text(fr));
+    fs_err_t err = make_dirs(b->who, b->out_dir);
+    if (err == FS_OK)
+        err = stage_open(&b->stage, b->who, b->env->eml);      // under /var/mail/_out
+    if (err != FS_OK) {
+        fail(b, "the message can't be written", err_text(err));
         return;
     }
     b->stage_open = true;
@@ -322,9 +325,8 @@ static void begin_message(outbox_build_t *b) {
 static void finish_message(outbox_build_t *b) {
     mail_msg_end(&b->msg);
     flush(b);
-    if (b->wfr != FR_OK) {
-        fail(b, "the message can't be written",
-             fr_text(b->wfr));
+    if (b->werr != FS_OK) {
+        fail(b, "the message can't be written", err_text(b->werr));
         return;
     }
     uint8_t digest2[WC_SHA256_DIGEST_SIZE];
@@ -337,10 +339,10 @@ static void finish_message(outbox_build_t *b) {
     wc_Sha256Free(&b->sha);
     b->sha_open = false;
     draft_close(b);
-    FRESULT fr = stage_commit(&b->stage);
+    fs_err_t err = stage_commit(&b->stage);
     b->stage_open = false;
-    if (fr != FR_OK) {
-        fail(b, "the message can't be written", fr_text(fr));
+    if (err != FS_OK) {
+        fail(b, "the message can't be written", err_text(err));
         return;
     }
     // The envelope, from the second parse: what is shown and what RCPT TO uses.

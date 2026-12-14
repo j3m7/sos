@@ -514,8 +514,7 @@ TEST(the_send_goes_as_its_cred) {
         r = outbox_build_step(b);
     CHECK_EQ(r, OUTBOX_FAILED);
     CHECK(!strcmp(outbox_build_error(b),
-                  "the message can't be written: denied (read-only, a directory, or no room for "
-                  "it)"));
+                  "the message can't be written: read-only"));
     outbox_build_end(b);
     no_holds_left();
     CHECK(!exists(CONF_OUT));

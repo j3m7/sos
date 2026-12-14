@@ -13,7 +13,6 @@
 #include "core/heaptag.h"
 #include "files/stage.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #include "mail/imap.h"
 #include "mail/maildir.h"
 #include "mail/state.h"
@@ -88,19 +87,19 @@ static const char *staged_write(const fs_cred_t *who, const char *path, const vo
     stage_t *stage = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*stage));
     if (!stage)
         return "out of memory";
-    FRESULT fr = stage_open(stage, who, path);             // under /var/mail (change.h)
-    if (fr == FR_OK) {
+    fs_err_t err = stage_open(stage, who, path);           // under /var/mail (change.h)
+    if (err == FS_OK) {
         size_t wrote = 0;
-        fr = fs_to_fresult(fs_write(&stage->f, data, n, &wrote));
-        if (fr == FR_OK && wrote != n)
-            fr = FILES_FULL;
-        if (fr == FR_OK)
-            fr = stage_commit(stage);
+        err = fs_write(&stage->f, data, n, &wrote);
+        if (err == FS_OK && wrote != n)
+            err = FS_NOSPC;
+        if (err == FS_OK)
+            err = stage_commit(stage);
         else
             stage_abort(stage);
     }
     heap_release(HEAP_MAIL, stage);
-    return fr == FR_OK ? NULL : "the change can't be written to the card";
+    return err == FS_OK ? NULL : "the change can't be written to the card";
 }
 
 static const char *save(const mail_change_t *c, loaded_t *l) {

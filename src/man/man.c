@@ -49,7 +49,6 @@
 #include "files/bigjob.h"
 #include "files/gz.h"
 #include "files/tar_parse.h"
-#include "fs/fs_fresult.h"
 #include "man/man_topic.h"
 #include "net/http.h"
 #include <wolfssl/wolfcrypt/settings.h>
@@ -247,10 +246,10 @@ static void drop_page(install_job_t *j) {
 static void finish_page(shell_t *sh, install_job_t *j) {
     if (!j->f_open)
         return;
-    FRESULT fr = stage_commit(&j->st);     // the old page stays until the new one replaces it
+    fs_err_t err = stage_commit(&j->st);     // the old page stays until the new one replaces it
     j->f_open = false;
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "man install: %s: %s\n", j->st.target, files_error(fr));
+    if (err != FS_OK) {
+        shell_eprintf(sh, "man install: %s: %s\n", j->st.target, fs_strerror(err));
         shell_job_failed(sh);
         j->skipped++;
     } else {
@@ -269,18 +268,18 @@ static void start_page(shell_t *sh, install_job_t *j, const char *topic) {
         // /sys is written by SOS from any shell, but only from the fixed source (the firmware's
         // own commit; docs/design/fs-layout.md §3.1), so there is no files_write_allowed() here,
         // and the layer is told it is the system writing.
-        FRESULT fr = fs_name_to_fresult(files_make_dirs(&FS_SYSTEM, MAN_DIR, true));
-        if (fr != FR_OK) {
-            shell_eprintf(sh, "man install: %s: %s\n", MAN_DIR, files_error(fr));
+        fs_err_t err = files_make_dirs(&FS_SYSTEM, MAN_DIR, true);
+        if (err != FS_OK) {
+            shell_eprintf(sh, "man install: %s: %s\n", MAN_DIR, fs_strerror(err));
             shell_job_failed(sh);
             j->failed = true;
             return;
         }
         j->dir_made = true;
     }
-    FRESULT fr = stage_open(&j->st, &FS_SYSTEM, final);     // the fixed source, as above
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "man install: %s: %s\n", final, files_error(fr));
+    fs_err_t err = stage_open(&j->st, &FS_SYSTEM, final);     // the fixed source, as above
+    if (err != FS_OK) {
+        shell_eprintf(sh, "man install: %s: %s\n", final, fs_strerror(err));
         shell_job_failed(sh);
         j->skipped++;
         return;
@@ -315,9 +314,9 @@ __attribute__((weak)) fs_err_t man_src_read(fs_file_t *f, void *buf, size_t n, s
 // Open the stage of MAN_KEPT. For --from, a failure only means nothing is kept (the pages come
 // first); for a download it ends the install (the caller says so).
 static bool keep_open(shell_t *sh, install_job_t *j) {
-    FRESULT fr = stage_open(&j->kept, &FS_SYSTEM, MAN_KEPT);   // the fixed source (start_page())
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "man install: " MAN_KEPT ": %s%s\n", files_error(fr),
+    fs_err_t err = stage_open(&j->kept, &FS_SYSTEM, MAN_KEPT);   // the fixed source (start_page())
+    if (err != FS_OK) {
+        shell_eprintf(sh, "man install: " MAN_KEPT ": %s%s\n", fs_strerror(err),
                       j->copying ? " (the archive won't be kept)" : "");
         return false;
     }
@@ -619,10 +618,10 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
         if (!complete) {
             stage_abort(&j->kept);          // only a complete install's archive is kept
         } else {
-            FRESULT fr = stage_commit(&j->kept);
-            if (fr != FR_OK) {
+            fs_err_t err = stage_commit(&j->kept);
+            if (err != FS_OK) {
                 shell_eprintf(sh, "man install: " MAN_KEPT ": %s (the archive isn't kept)\n",
-                              files_error(fr));
+                              fs_strerror(err));
                 shell_job_failed(sh);
             }
         }
@@ -1004,20 +1003,19 @@ static bool download_done(shell_t *sh, install_job_t *j) {
         shell_job_failed(sh);
         return install_end(sh, j, false);
     }
-    FRESULT fr = stage_close(&j->kept);    // (removes the staged file if it fails)
-    if (fr != FR_OK) {
+    fs_err_t err = stage_close(&j->kept);    // (removes the staged file if it fails)
+    if (err != FS_OK) {
         j->kept_open = false;
         shell_eprintf(sh, "man install: writing " MAN_KEPT ": %s: nothing installed\n",
-                      files_error(fr));
+                      fs_strerror(err));
         shell_job_failed(sh);
         return install_end(sh, j, false);
     }
     stage_new_path(&j->kept, j->src_path, sizeof(j->src_path));
     // The install's own download, staged as FS_SYSTEM (keep_open()): read the same way.
-    fs_err_t err = fs_open(&j->src, &FS_SYSTEM, j->src_path, FS_O_READ);
+    err = fs_open(&j->src, &FS_SYSTEM, j->src_path, FS_O_READ);
     if (err != FS_OK) {
-        shell_eprintf(sh, "man install: %s: %s\n", j->src_path,
-                      fs_strerror(err));
+        shell_eprintf(sh, "man install: %s: %s\n", j->src_path, fs_strerror(err));
         shell_job_failed(sh);
         return install_end(sh, j, false);
     }
@@ -1341,8 +1339,7 @@ static __attribute__((noinline)) fs_err_t page_at(shell_t *sh, const char *path,
     return err;
 }
 
-// No such page there: the file is missing, or a directory on the way (FatFs's FR_NO_FILE and
-// FR_NO_PATH; FS_NOTDIR is FR_NO_PATH too, fs/fs_fresult.h).
+// No such page there: the file is missing, or a directory on the way (or a file where one goes).
 static bool no_page(fs_err_t err) {
     return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
 }

@@ -24,7 +24,6 @@
 #include "files/stage.h"
 #include "files/sdcard.h"
 #include "files/gz.h"
-#include "fs/fs_fresult.h"
 #include "net/http.h"
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
@@ -375,13 +374,13 @@ static bool place_begin(shell_t *sh, place_t *p, stage_t *st, const char *saved)
     p->active = true;
     snprintf(p->saved, sizeof(p->saved), "%s", saved);
     char staged[STAGE_PATH_MAX];
-    FRESULT fr = stage_close(st);
+    fs_err_t err = stage_close(st);
     stage_new_path(st, staged, sizeof(staged));
     // The staged copy is read as the stage wrote it: as its cred (FS_SYSTEM, the fixed source).
-    if (fr == FR_OK && (fr = fs_to_fresult(fs_open(&p->f, &st->who, staged, FS_O_READ))) == FR_OK)
+    if (err == FS_OK && (err = fs_open(&p->f, &st->who, staged, FS_O_READ)) == FS_OK)
         p->f_open = true;
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "timectl zone install: %s: %s\n", staged, files_error(fr));
+    if (err != FS_OK) {
+        shell_eprintf(sh, "timectl zone install: %s: %s\n", staged, fs_strerror(err));
         place_failed(sh, p);
         return false;
     }
@@ -427,7 +426,7 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
         p->f_open = false;
         if (!whole) {                       // a read error ended the scan, not the file's end
             shell_eprintf(sh, "timectl zone install: reading the staged bundle: %s; the card's is "
-                              "unchanged\n", files_error(FR_DISK_ERR));
+                              "unchanged\n", fs_strerror(FS_IO));
             return place_failed(sh, p);
         }
         if (p->found.skipped || !p->found.zones) {
@@ -442,14 +441,14 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
     }
     if (p->phase == PLACE_COMMIT) {
         // From the fixed source, as man install (fs-layout.md §3.1): the system writing.
-        FRESULT fr = fs_name_to_fresult(files_make_dirs(&FS_SYSTEM, TZZONE_DIR, true));
-        if (fr != FR_OK) {
-            shell_eprintf(sh, "timectl zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
+        fs_err_t err = files_make_dirs(&FS_SYSTEM, TZZONE_DIR, true);
+        if (err != FS_OK) {
+            shell_eprintf(sh, "timectl zone install: " TZZONE_BUNDLE ": %s\n", fs_strerror(err));
             return place_failed(sh, p);
         }
-        fr = stage_commit(p->st);
-        if (fr != FR_OK) {                  // the target as it was, the staged copy removed
-            shell_eprintf(sh, "timectl zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
+        err = stage_commit(p->st);
+        if (err != FS_OK) {                  // the target as it was, the staged copy removed
+            shell_eprintf(sh, "timectl zone install: " TZZONE_BUNDLE ": %s\n", fs_strerror(err));
             p->active = false;
             shell_job_failed(sh);
             return PLACE_FAILED;
@@ -501,9 +500,9 @@ static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_
         return false;
     }
     const char *bad = NULL;                 // why it isn't a bundle
-    FRESULT fr = FR_OK;
+    fs_err_t err = FS_OK;
     size_t total = 0;
-    while (!bad && fr == FR_OK) {
+    while (!bad && err == FS_OK) {
         size_t made = 0, before = len;
         if (!gz_feed(&w->gz, &gz, &len, w->out, sizeof(w->out), &made)) {
             bad = w->gz.error;
@@ -514,27 +513,27 @@ static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_
             break;
         }
         size_t wrote = 0;
-        if (made && (fr = fs_to_fresult(fs_write(&st->f, w->out, made, &wrote))) == FR_OK &&
+        if (made && (err = fs_write(&st->f, w->out, made, &wrote)) == FS_OK &&
             wrote != made)
-            fr = FILES_FULL;                // card full (fs_write() says it: FS_NOSPC)
+            err = FS_NOSPC;                  // card full
         if (!len && !gz_pending(&w->gz))
             break;
         if (!made && len == before)         // no progress (not expected): stop, don't spin
             bad = "the decoder stalled";
     }
-    if (!bad && fr == FR_OK && !gz_finish(&w->gz))
+    if (!bad && err == FS_OK && !gz_finish(&w->gz))
         bad = w->gz.error;
     if (bad) {
         shell_eprintf(sh, "timectl zone install: %s: not a zone bundle (%s); the card's is "
                           "unchanged\n", what, bad);
         shell_job_failed(sh);
-    } else if (fr != FR_OK) {
-        shell_eprintf(sh, "timectl zone install: staging " TZZONE_BUNDLE ": %s\n", files_error(fr));
+    } else if (err != FS_OK) {
+        shell_eprintf(sh, "timectl zone install: staging " TZZONE_BUNDLE ": %s\n", fs_strerror(err));
         shell_job_failed(sh);
     }
     gz_end(&w->gz);
     heap_release(HEAP_FILES, w);
-    return !bad && fr == FR_OK;
+    return !bad && err == FS_OK;
 }
 
 typedef enum { FROM_COPY, FROM_BEGIN, FROM_PLACE } from_phase_t;
@@ -569,7 +568,7 @@ static bool from_end(from_job_t *c) {
 // The copy, or the inflate (in one step: at most TZZONE_GZ_MAX in, TZZONE_SIZE_MAX out), into the
 // stage. False (said, the job ended) if it fails; true when the stage is complete, or still not.
 static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
-    FRESULT fr = FR_OK;
+    fs_err_t err = FS_OK;
     *complete = false;
     if (c->gzipped) {
         // The whole file in memory, then inflated as a download is.
@@ -583,9 +582,9 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
         } else {
             memcpy(gz, c->buf, c->got);
             if (c->got < c->size)
-                fr = fs_to_fresult(fs_read(&c->in, gz + c->got, (size_t)c->size - c->got, &more));
-            if (fr != FR_OK) {
-                shell_eprintf(sh, "timectl zone install: %s: %s\n", c->src, files_error(fr));
+                err = fs_read(&c->in, gz + c->got, (size_t)c->size - c->got, &more);
+            if (err != FS_OK) {
+                shell_eprintf(sh, "timectl zone install: %s: %s\n", c->src, fs_strerror(err));
                 shell_job_failed(sh);
             } else {
                 ok = inflate_into(sh, c->src, gz, c->got + more, &c->out);
@@ -598,13 +597,13 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
     uint64_t t0 = time_us_64();
     while (c->got) {                        // a plain bundle: copied, its first block read already
         size_t wrote = 0;
-        fr = fs_to_fresult(fs_write(&c->out.f, c->buf, c->got, &wrote));
-        if (fr == FR_OK && wrote != c->got)
-            fr = FILES_FULL;                // card full
-        if (fr == FR_OK)
-            fr = fs_to_fresult(fs_read(&c->in, c->buf, sizeof(c->buf), &c->got));
-        if (fr != FR_OK) {
-            shell_eprintf(sh, "timectl zone install: copying %s: %s\n", c->src, files_error(fr));
+        err = fs_write(&c->out.f, c->buf, c->got, &wrote);
+        if (err == FS_OK && wrote != c->got)
+            err = FS_NOSPC;                  // card full
+        if (err == FS_OK)
+            err = fs_read(&c->in, c->buf, sizeof(c->buf), &c->got);
+        if (err != FS_OK) {
+            shell_eprintf(sh, "timectl zone install: copying %s: %s\n", c->src, fs_strerror(err));
             shell_job_failed(sh);
             return false;
         }
@@ -646,21 +645,21 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
     return from_end(c);
 }
 
-// The file given (`--from`), as f_stat() answered for it: FR_OK and its size; FR_NO_FILE for a
-// directory; and a directory named by itself (the root), which the layer answers unnamed,
-// FR_INVALID_NAME, as f_stat() said (it reads no entry for it), so the words stay. (A ':' or a
+// The file given (`--from`), as FatFs's f_stat() answered for it: FS_OK and its size; FS_NOENT
+// for a directory; and a directory named by itself (the root), which the layer answers unnamed,
+// FS_INVAL, as f_stat() said (it reads no entry for it), so the words stay. (A ':' or a
 // control character is FS_INVAL, "invalid name": decision §12, 25.) In a frame of its own: the
 // fs_stat_t is 288 bytes (stage.c's kind_at()).
-static __attribute__((noinline)) FRESULT stat_given(const fs_cred_t *who, const char *path,
+static __attribute__((noinline)) fs_err_t stat_given(const fs_cred_t *who, const char *path,
                                                     uint64_t *size) {
     fs_stat_t st;
     fs_err_t err = fs_stat(who, path, &st);
     if (err != FS_OK)
-        return fs_to_fresult(err);
+        return err;
     if (st.kind == FS_KIND_DIR)
-        return st.name[0] ? FR_NO_FILE : FR_INVALID_NAME;
+        return st.name[0] ? FS_NOENT : FS_INVAL;
     *size = st.size;
-    return FR_OK;
+    return FS_OK;
 }
 
 // `timectl zone install --from <file>` (console only: the only shell that may name the source of a
@@ -688,8 +687,8 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
     // The person's file, read as the console's shell (files_cred(): FS_CONSOLE).
     const fs_cred_t *who = files_cred(sh);
     uint64_t size = 0;
-    FRESULT fr = stat_given(who, src, &size);
-    if (fr == FR_OK && size > TZZONE_SIZE_MAX) {
+    fs_err_t err = stat_given(who, src, &size);
+    if (err == FS_OK && size > TZZONE_SIZE_MAX) {
         shell_eprintf(sh, "timectl zone install: %s: over " TZZONE_SIZE_TEXT ": not a zone bundle\n",
                       src);
         shell_job_failed(sh);
@@ -698,30 +697,30 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
     // On the heap, not the stack: the file handles, the stage, the buffer and the place are over
     // the frame limit. A job from here: the copy and the check run in steps (#1033).
     // DMA target: embeds FILs, in its fs_file_ts (psram.md §3.2)
-    from_job_t *c = fr == FR_OK ? heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*c)) : NULL;
-    if (fr == FR_OK && !c) {
+    from_job_t *c = err == FS_OK ? heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*c)) : NULL;
+    if (err == FS_OK && !c) {
         shell_eprintf(sh, "timectl zone install: out of memory\n");
         shell_job_failed(sh);
         return;
     }
-    if (fr == FR_OK && (fr = fs_to_fresult(fs_open(&c->in, who, src, FS_O_READ))) == FR_OK) {
+    if (err == FS_OK && (err = fs_open(&c->in, who, src, FS_O_READ)) == FS_OK) {
         c->in_open = true;
-        fr = fs_to_fresult(fs_read(&c->in, c->buf, sizeof(c->buf), &c->got));
+        err = fs_read(&c->in, c->buf, sizeof(c->buf), &c->got);
     }
     // gzip's first two bytes. A plain bundle never starts with 0x1f: its first line is its
     // version line ("# tzdata ...", time/tzbundle.h).
-    bool gzipped = fr == FR_OK && c->got >= 2 && (uint8_t)c->buf[0] == 0x1f &&
+    bool gzipped = err == FS_OK && c->got >= 2 && (uint8_t)c->buf[0] == 0x1f &&
                    (uint8_t)c->buf[1] == 0x8b;
     bool staged = false;
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "timectl zone install: %s: %s\n", src, files_error(fr));
+    if (err != FS_OK) {
+        shell_eprintf(sh, "timectl zone install: %s: %s\n", src, fs_strerror(err));
         shell_job_failed(sh);
     } else if (gzipped && size > TZZONE_GZ_MAX) {
         shell_eprintf(sh, "timectl zone install: %s: over %u KB gzipped: not a zone bundle\n", src,
                       TZZONE_GZ_MAX / 1024);
         shell_job_failed(sh);
-    } else if ((fr = stage_open(&c->out, &FS_SYSTEM, TZZONE_BUNDLE)) != FR_OK) {   // fixed source
-        shell_eprintf(sh, "timectl zone install: staging " TZZONE_BUNDLE ": %s\n", files_error(fr));
+    } else if ((err = stage_open(&c->out, &FS_SYSTEM, TZZONE_BUNDLE)) != FS_OK) {   // fixed source
+        shell_eprintf(sh, "timectl zone install: staging " TZZONE_BUNDLE ": %s\n", fs_strerror(err));
         shell_job_failed(sh);
     } else {
         staged = true;
@@ -795,9 +794,9 @@ static bool install_done(shell_t *sh, install_job_t *j) {
         shell_job_failed(sh);
         return install_end(j);
     }
-    FRESULT fr = stage_open(&j->st, &FS_SYSTEM, TZZONE_BUNDLE);    // the fixed source
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "timectl zone install: staging " TZZONE_BUNDLE ": %s\n", files_error(fr));
+    fs_err_t err = stage_open(&j->st, &FS_SYSTEM, TZZONE_BUNDLE);    // the fixed source
+    if (err != FS_OK) {
+        shell_eprintf(sh, "timectl zone install: staging " TZZONE_BUNDLE ": %s\n", fs_strerror(err));
         shell_job_failed(sh);
         return install_end(j);
     }

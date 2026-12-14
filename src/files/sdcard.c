@@ -1436,8 +1436,7 @@ static void format_answered(shell_t *sh, const char *answer) {
     crypt_off();                            // mount() finds the card's kind again
     if (err != FS_OK) {
         sdcrypt_wipe(new_key, sizeof(new_key));
-        // The backend's own words (FatFs's text, not files_fr_str(): FILES_FULL is
-        // FR_MKFS_ABORTED, files/fresult.h, and from f_mkfs() that value means what FatFs says).
+        // The backend's own words (FatFs's text for f_mkfs()'s result).
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR,
                 "sd: format failed: %s (%d) after %lu ms", why.words, why.code,
                 (unsigned long)ms);
@@ -1455,12 +1454,12 @@ static void format_answered(shell_t *sh, const char *answer) {
         // console mkdir.
         // A fixed list: the firmware's to make (FS_SYSTEM).
         char where[STAGE_WHERE_MAX];
-        FRESULT lr = stage_make_layout(&FS_SYSTEM, where, sizeof(where));
-        if (lr == FR_OK)
+        fs_err_t lr = stage_make_layout(&FS_SYSTEM, where, sizeof(where));
+        if (lr == FS_OK)
             shell_printf(sh, "made /sys and /var (the layout SOS keeps its data in)\n");
         else
             shell_printf(sh, "making /sys and /var failed: %s: %s\n", where[0] ? where : "?",
-                         lr == FR_EXIST ? "a file is in the way" : files_fr_str(lr));
+                         lr == FS_EXIST ? "a file is in the way" : fs_strerror(lr));
         cmd_info(sh);
     }
     if (!format_plain)

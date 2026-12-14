@@ -4,8 +4,7 @@
 // Syncing one folder to the card (see sync.h), through the file layer (src/fs) as the cred the
 // sync was started with (opts.who: the shell that runs `mail sync`, files_cred()), for every
 // name it makes, reads, writes, renames or removes: all of it mail data under /var/mail and its
-// staging directory /var/tmp. Results are worded as FatFs's were (fs/fs_fresult.h, fr_text()),
-// so the words stay.
+// staging directory /var/tmp. The layer's results are worded by err_text().
 
 #include "mail/sync.h"
 
@@ -15,7 +14,6 @@
 #include "files/holds.h"
 #include "files/stage.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #include "mail/index.h"
 #include "mail/maildir.h"
 
@@ -68,7 +66,7 @@ struct mail_sync {
     fs_file_t f;                        // where the FIL was
     bool f_open, write_failed;
     files_hold_t f_hold;                // the files hold while f is open (#849)
-    FRESULT write_fr;                   // why write_failed
+    fs_err_t write_err;                 // why write_failed
     bool too_much;                      // more than the sync may be (P7): the batch is cut (a
                                         // message over its own limit is only skipped, #484)
     struct {
@@ -168,18 +166,23 @@ static void fail(mail_sync_t *y, const char *what, const char *detail) {
     y->phase = PH_FAILED;
 }
 
-static const char *fr_text(FRESULT fr) {
-    if (fr == FILES_FULL)
-        return "the card is full";
-    switch (fr) {
-    case FR_DENIED: return "denied (read-only, a directory, or no room for it)";
-    case FR_NO_PATH: return "no such directory";
-    case FR_NO_FILE: return "no such file";
-    case FR_EXIST: return "it exists";
-    case FR_DISK_ERR: return "card error";
-    case FR_NOT_READY: return "no card";
-    case FR_INVALID_NAME: return "not a valid name";
-    case FR_LOCKED: return "the file is open";
+// A result's words: fs_strerror()'s for a missing name, a refusal or a full card; this file's
+// own for the rest.
+static const char *err_text(fs_err_t err) {
+    switch (err) {
+    case FS_NOSPC:
+    case FS_NOPATH:
+    case FS_NOTDIR:
+    case FS_NOENT:
+    case FS_ACCES:
+    case FS_ISDIR:
+    case FS_NOTEMPTY: return fs_strerror(err);
+    case FS_EXIST: return "it exists";
+    case FS_IO: return "card error";
+    case FS_NOCARD: return "no card";
+    case FS_INVAL:
+    case FS_NAMETOOLONG: return "not a valid name";
+    case FS_BUSY: return "the file is open";
     default: return "file system error";
     }
 }
@@ -195,15 +198,15 @@ static __attribute__((noinline)) bool there(const fs_cred_t *who, const char *pa
     return fs_stat(who, path, &st) == FS_OK;
 }
 
-// Make each directory of `p` that isn't there, as `who`. A name that is there already is passed,
-// as FatFs's FR_EXIST passed it: the layer refuses a protected one (/var) to `who` before it
-// looks (FS_ACCES), so that refusal counts as "there" when the name is. (outbox.c's make_dirs();
-// a file in the way passes as it did, and the opendir of tmp/ or the state's stage then fails.)
-static FRESULT make_dirs(const fs_cred_t *who, const char *p) {
+// Make each directory of `p` that isn't there, as `who`. A name that is there already is passed
+// (FS_EXIST): the layer refuses a protected one (/var) to `who` before it looks (FS_ACCES), so
+// that refusal counts as "there" when the name is. (outbox.c's make_dirs(); a file in the way
+// passes as it did, and the opendir of tmp/ or the state's stage then fails.)
+static fs_err_t make_dirs(const fs_cred_t *who, const char *p) {
     char buf[MAIL_SYNC_PATH_MAX];
     size_t n = strlen(p);
     if (n >= sizeof(buf))
-        return FR_INVALID_NAME;
+        return FS_INVAL;
     memcpy(buf, p, n + 1);
     for (size_t i = 1; i <= n; i++) {
         if (buf[i] != '/' && buf[i] != '\0')
@@ -215,9 +218,9 @@ static FRESULT make_dirs(const fs_cred_t *who, const char *p) {
             err = FS_EXIST;
         buf[i] = c;
         if (err != FS_OK && err != FS_EXIST)
-            return fs_name_to_fresult(err);
+            return err;
     }
-    return FR_OK;
+    return FS_OK;
 }
 
 // The file of a record (or of a message about to be: flags as the name will hold them).
@@ -312,12 +315,12 @@ static void write_out(mail_sync_t *y) {
         return;
     size_t wrote = 0;
     uint64_t t0 = y->o.clock_us ? y->o.clock_us() : 0;
-    FRESULT fr = fs_to_fresult(fs_write(&y->f, y->wbuf, y->wlen, &wrote));
+    fs_err_t err = fs_write(&y->f, y->wbuf, y->wlen, &wrote);
     if (y->o.clock_us)
         y->stats.write_us += y->o.clock_us() - t0;
-    if (fr != FR_OK || wrote != y->wlen) {
+    if (err != FS_OK || wrote != y->wlen) {
         y->write_failed = true;
-        y->write_fr = fr != FR_OK ? fr : FILES_FULL;    // short: full
+        y->write_err = err != FS_OK ? err : FS_NOSPC;   // short: full
     }
     y->wlen = 0;
 }
@@ -397,13 +400,13 @@ static void file_opened(mail_sync_t *y) {
     y->f_hold = files_hold();
 }
 
-static FRESULT file_shut(mail_sync_t *y) {
+static fs_err_t file_shut(mail_sync_t *y) {
     if (!y->f_open)
-        return FR_OK;
-    FRESULT fr = fs_to_fresult(fs_close(&y->f));
+        return FS_OK;
+    fs_err_t err = fs_close(&y->f);
     y->f_open = false;
     files_release(y->f_hold);
-    return fr;
+    return err;
 }
 
 static void dir_opened(mail_sync_t *y) {
@@ -447,26 +450,26 @@ static bool card_same(mail_sync_t *y) {
 
 // --- the summary index: its files (#961, mail/index.h) --------------------------------------------
 
-static FRESULT ix_open(mail_sync_t *y, fs_file_t *f, bool *open, files_hold_t *hold, bool pending,
-                       unsigned flags) {
+static fs_err_t ix_open(mail_sync_t *y, fs_file_t *f, bool *open, files_hold_t *hold,
+                        bool pending, unsigned flags) {
     char p[MAIL_SYNC_PATH_MAX];
     if (!mail_index_path(y->o.state_file, pending, p, sizeof(p)))
-        return FR_INVALID_NAME;
-    FRESULT fr = fs_name_to_fresult(fs_open(f, y->o.who, p, flags));
-    if (fr == FR_OK) {
+        return FS_INVAL;
+    fs_err_t err = fs_open(f, y->o.who, p, flags);
+    if (err == FS_OK) {
         *open = true;
         *hold = files_hold();
     }
-    return fr;
+    return err;
 }
 
-static FRESULT ix_close(fs_file_t *f, bool *open, files_hold_t hold) {
+static fs_err_t ix_close(fs_file_t *f, bool *open, files_hold_t hold) {
     if (!*open)
-        return FR_OK;
-    FRESULT fr = fs_to_fresult(fs_close(f));
+        return FS_OK;
+    fs_err_t err = fs_close(f);
     *open = false;
     files_release(hold);
-    return fr;
+    return err;
 }
 
 static void ix_unlink(mail_sync_t *y, bool pending) {
@@ -511,37 +514,37 @@ static uint32_t ix_flush(mail_sync_t *y, fs_file_t *f) {
     bool open = false;
     files_hold_t hold = 0;
     uint32_t have = 0;
-    FRESULT fr = ix_open(y, f, &open, &hold, true, FS_O_READ | FS_O_WRITE);
-    bool fresh = fr != FR_OK || !ix_header(y, f, true, &have) || have >= MAIL_STATE_MAX;
+    fs_err_t err = ix_open(y, f, &open, &hold, true, FS_O_READ | FS_O_WRITE);
+    bool fresh = err != FS_OK || !ix_header(y, f, true, &have) || have >= MAIL_STATE_MAX;
     if (fresh) {
         ix_close(f, &open, hold);
         ix_unlink(y, true);
         have = 0;
-        fr = ix_open(y, f, &open, &hold, true, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+        err = ix_open(y, f, &open, &hold, true, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
     }
-    if (fr == FR_OK) {
+    if (err == FS_OK) {
         size_t wrote = 0;
         if (fresh) {
             uint8_t h[MAIL_INDEX_HEADER];
             mail_index_header_write(h, y->st.uidvalidity, 0);
-            fr = fs_to_fresult(fs_write(f, h, sizeof(h), &wrote));
-            if (fr == FR_OK && wrote != sizeof(h))
-                fr = FILES_FULL;
+            err = fs_write(f, h, sizeof(h), &wrote);
+            if (err == FS_OK && wrote != sizeof(h))
+                err = FS_NOSPC;
         } else {
-            fr = fs_to_fresult(fs_seek(f, MAIL_INDEX_HEADER + (uint64_t)have * MAIL_INDEX_RECORD));
-            if (fr == FR_OK)
-                fr = fs_to_fresult(fs_truncate(f));     // a cut append's partial record
+            err = fs_seek(f, MAIL_INDEX_HEADER + (uint64_t)have * MAIL_INDEX_RECORD);
+            if (err == FS_OK)
+                err = fs_truncate(f);                   // a cut append's partial record
         }
         size_t bytes = (size_t)n * MAIL_INDEX_RECORD;
-        if (fr == FR_OK)
-            fr = fs_to_fresult(fs_write(f, y->file, bytes, &wrote));
-        if (fr == FR_OK && wrote != bytes)
-            fr = FILES_FULL;
-        FRESULT cf = ix_close(f, &open, hold);
-        if (fr == FR_OK)
-            fr = cf;
+        if (err == FS_OK)
+            err = fs_write(f, y->file, bytes, &wrote);
+        if (err == FS_OK && wrote != bytes)
+            err = FS_NOSPC;
+        fs_err_t cf = ix_close(f, &open, hold);
+        if (err == FS_OK)
+            err = cf;
     }
-    return fr == FR_OK ? have : UINT32_MAX;
+    return err == FS_OK ? have : UINT32_MAX;
 }
 
 // The scan's summary of message uid, waiting in `file`. True when `file` is full (flush it).
@@ -560,12 +563,12 @@ static bool ix_add(mail_sync_t *y, uint32_t uid) {
 // --- the state file ------------------------------------------------------------------------------
 
 // One record of the state file open in f, at index i.
-static FRESULT read_rec(fs_file_t *f, uint32_t i, uint8_t rec[MAIL_STATE_RECORD]) {
+static fs_err_t read_rec(fs_file_t *f, uint32_t i, uint8_t rec[MAIL_STATE_RECORD]) {
     size_t got = 0;
-    FRESULT fr = fs_to_fresult(fs_seek(f, MAIL_STATE_HEADER + (uint64_t)i * MAIL_STATE_RECORD));
-    if (fr == FR_OK)
-        fr = fs_to_fresult(fs_read(f, rec, MAIL_STATE_RECORD, &got));
-    return fr == FR_OK && got != MAIL_STATE_RECORD ? FR_INT_ERR : fr;
+    fs_err_t err = fs_seek(f, MAIL_STATE_HEADER + (uint64_t)i * MAIL_STATE_RECORD);
+    if (err == FS_OK)
+        err = fs_read(f, rec, MAIL_STATE_RECORD, &got);
+    return err == FS_OK && got != MAIL_STATE_RECORD ? FS_CORRUPT : err;
 }
 
 // A state with more records than the account keeps now (its cap was lowered: mail remove, then
@@ -577,23 +580,23 @@ static bool load_trimmed(mail_sync_t *y, fs_file_t *f) {
     uint8_t rec[MAIL_STATE_HEADER];
     size_t got = 0;
     uint32_t count = 0, pending = 0, last = 0;
-    FRESULT fr = fs_to_fresult(fs_read(f, rec, MAIL_STATE_HEADER, &got));
-    if (fr == FR_OK && got != MAIL_STATE_HEADER)
-        fr = FR_INT_ERR;
-    const char *bad = fr == FR_OK ? mail_fstate_header(rec, &y->st, &count) : NULL;
-    if (!bad && fr == FR_OK &&
+    fs_err_t err = fs_read(f, rec, MAIL_STATE_HEADER, &got);
+    if (err == FS_OK && got != MAIL_STATE_HEADER)
+        err = FS_CORRUPT;
+    const char *bad = err == FS_OK ? mail_fstate_header(rec, &y->st, &count) : NULL;
+    if (!bad && err == FS_OK &&
         fs_size(f) != MAIL_STATE_HEADER + (uint64_t)count * MAIL_STATE_RECORD)
         bad = "the size doesn't match the record count";
     mail_rec_t r;
-    for (uint32_t i = 0; !bad && fr == FR_OK && i < count; i++) {   // check, count the changes
-        fr = read_rec(f, i, rec);
-        if (fr == FR_OK && !(bad = mail_fstate_record(rec, &y->st, last, &r))) {
+    for (uint32_t i = 0; !bad && err == FS_OK && i < count; i++) {   // check, count the changes
+        err = read_rec(f, i, rec);
+        if (err == FS_OK && !(bad = mail_fstate_record(rec, &y->st, last, &r))) {
             last = r.uid;
             pending += mail_rec_pending(&r);
         }
     }
-    if (fr != FR_OK) {
-        fail(y, "the folder's state can't be read", fr_text(fr));
+    if (err != FS_OK) {
+        fail(y, "the folder's state can't be read", err_text(err));
         return false;
     }
     if (bad) {                              // as mail_fstate_parse() leaves a bad file
@@ -611,7 +614,7 @@ static bool load_trimmed(mail_sync_t *y, fs_file_t *f) {
     uint32_t skip_pending = pending - keep_pending, skip_rest = rest > keep_rest ? rest - keep_rest : 0;
     uint32_t seen_pending = 0, seen_rest = 0;
     for (uint32_t i = 0; i < count; i++) {          // oldest dropped first, of each kind
-        if ((fr = read_rec(f, i, rec)) != FR_OK)
+        if ((err = read_rec(f, i, rec)) != FS_OK)
             break;
         mail_fstate_record(rec, &y->st, 0, &r);
         bool keep = mail_rec_pending(&r) ? seen_pending++ >= skip_pending
@@ -619,9 +622,9 @@ static bool load_trimmed(mail_sync_t *y, fs_file_t *f) {
         if (keep)
             y->st.r[y->st.n++] = r;
     }
-    if (fr != FR_OK) {
+    if (err != FS_OK) {
         y->st.n = 0;
-        fail(y, "the folder's state can't be read", fr_text(fr));
+        fail(y, "the folder's state can't be read", err_text(err));
         return false;
     }
     y->stats.trimmed = count - y->st.n;
@@ -637,11 +640,11 @@ static bool load_state(mail_sync_t *y) {
     fs_file_t f;                            // where the FIL was
     y->st.n = 0;
     y->st.uidvalidity = 0;
-    FRESULT fr = fs_to_fresult(fs_open(&f, y->o.who, y->o.state_file, FS_O_READ));
-    if (fr == FR_NO_FILE || fr == FR_NO_PATH)
+    fs_err_t err = fs_open(&f, y->o.who, y->o.state_file, FS_O_READ);
+    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR)
         return true;
-    if (fr != FR_OK) {
-        fail(y, "the folder's state can't be read", fr_text(fr));
+    if (err != FS_OK) {
+        fail(y, "the folder's state can't be read", err_text(err));
         return false;
     }
     size_t got = 0;
@@ -650,10 +653,10 @@ static bool load_state(mail_sync_t *y) {
         fs_close(&f);
         return ok;
     }
-    fr = fs_to_fresult(fs_read(&f, y->file, y->file_cap, &got));
+    err = fs_read(&f, y->file, y->file_cap, &got);
     fs_close(&f);
-    if (fr != FR_OK) {
-        fail(y, "the folder's state can't be read", fr_text(fr));
+    if (err != FS_OK) {
+        fail(y, "the folder's state can't be read", err_text(err));
         return false;
     }
     if (mail_fstate_parse(y->file, got, &y->st) != NULL) {
@@ -688,19 +691,19 @@ static bool save_state(mail_sync_t *y) {
     }
     uint64_t t0 = y->o.clock_us ? y->o.clock_us() : 0;
     stage_t stage;
-    FRESULT fr = stage_open(&stage, y->o.who, y->o.state_file);    // under /var/mail (sync.h)
-    if (fr == FR_OK) {
+    fs_err_t err = stage_open(&stage, y->o.who, y->o.state_file);   // under /var/mail (sync.h)
+    if (err == FS_OK) {
         size_t wrote = 0;
-        fr = fs_to_fresult(fs_write(&stage.f, y->file, n, &wrote));
-        if (fr == FR_OK && wrote != n)
-            fr = FILES_FULL;
-        if (fr == FR_OK)
-            fr = stage_commit(&stage);
+        err = fs_write(&stage.f, y->file, n, &wrote);
+        if (err == FS_OK && wrote != n)
+            err = FS_NOSPC;
+        if (err == FS_OK)
+            err = stage_commit(&stage);
         else
             stage_abort(&stage);
     }
-    if (fr != FR_OK) {
-        fail(y, "the folder's state can't be saved", fr_text(fr));
+    if (err != FS_OK) {
+        fail(y, "the folder's state can't be saved", err_text(err));
         return false;
     }
     y->since_save = 0;
@@ -793,23 +796,23 @@ static bool send(mail_sync_t *y, imap_cmd_t *c, uint32_t now_ms) {
 static void step_dirs(mail_sync_t *y) {
     char p[MAIL_SYNC_PATH_MAX];
     static const char *const subs[] = {"/tmp", "/new", "/cur"};
-    FRESULT fr = make_dirs(y->o.who, y->o.maildir);
-    for (size_t k = 0; fr == FR_OK && k < 3; k++)
-        fr = path(p, y->o.maildir, subs[k], NULL) ? make_dirs(y->o.who, p) : FR_INVALID_NAME;
-    if (fr == FR_OK) {
+    fs_err_t err = make_dirs(y->o.who, y->o.maildir);
+    for (size_t k = 0; err == FS_OK && k < 3; k++)
+        err = path(p, y->o.maildir, subs[k], NULL) ? make_dirs(y->o.who, p) : FS_INVAL;
+    if (err == FS_OK) {
         // The state file's directory.
         size_t n = strlen(y->o.state_file);
         const char *slash = strrchr(y->o.state_file, '/');
         if (!slash || n >= sizeof(p))
-            fr = FR_INVALID_NAME;
+            err = FS_INVAL;
         else {
             memcpy(p, y->o.state_file, (size_t)(slash - y->o.state_file));
             p[slash - y->o.state_file] = '\0';
-            fr = make_dirs(y->o.who, p);
+            err = make_dirs(y->o.who, p);
         }
     }
-    if (fr != FR_OK) {
-        fail(y, "the folder's directories can't be made", fr_text(fr));
+    if (err != FS_OK) {
+        fail(y, "the folder's directories can't be made", err_text(err));
         return;
     }
     if (!path(p, y->o.maildir, "/tmp", NULL) || fs_opendir(&y->d, y->o.who, p) != FS_OK) {
@@ -1351,10 +1354,9 @@ static void send_batch(mail_sync_t *y, uint32_t now_ms) {
         fail(y, "a message's file name doesn't fit", NULL);
         return;
     }
-    FRESULT fr = fs_name_to_fresult(
-        fs_open(&y->f, y->o.who, y->dl_tmp, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC));
-    if (fr != FR_OK) {
-        stop_now(y, fr_text(fr));
+    fs_err_t err = fs_open(&y->f, y->o.who, y->dl_tmp, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+    if (err != FS_OK) {
+        stop_now(y, err_text(err));
         return;
     }
     file_opened(y);
@@ -1547,25 +1549,25 @@ static void finish_part(mail_sync_t *y) {
         if (keep)
             write_out(y);                   // its last bytes
         y->wlen = 0;
-        FRESULT fr = file_shut(y);
-        if (fr != FR_OK && !y->write_failed) {
+        fs_err_t err = file_shut(y);
+        if (err != FS_OK && !y->write_failed) {
             y->write_failed = true;
-            y->write_fr = fr;
+            y->write_err = err;
         }
         keep = keep && !y->write_failed;
     }
     if (keep) {
         char cur[MAIL_SYNC_PATH_MAX];
-        FRESULT fr = msg_path(y, cur, "/cur/", y->batch[to].uid, y->batch[to].flags)
-                         ? fs_name_to_fresult(fs_rename(y->o.who, y->dl_tmp, cur, 0))
-                         : FR_INVALID_NAME;
-        if (fr == FR_EXIST) {               // there already (a state lost after its download)
+        fs_err_t err = msg_path(y, cur, "/cur/", y->batch[to].uid, y->batch[to].flags)
+                           ? fs_rename(y->o.who, y->dl_tmp, cur, 0)
+                           : FS_INVAL;
+        if (err == FS_EXIST) {              // there already (a state lost after its download)
             (void)fs_remove(y->o.who, y->dl_tmp);
-            fr = FR_OK;
+            err = FS_OK;
         }
-        if (fr != FR_OK) {
+        if (err != FS_OK) {
             (void)fs_remove(y->o.who, y->dl_tmp);
-            fail(y, "a message can't be moved into cur/", fr_text(fr));
+            fail(y, "a message can't be moved into cur/", err_text(err));
             mail_session_release(y->s);
             return;
         }
@@ -1611,13 +1613,12 @@ static void finish_part(mail_sync_t *y) {
     for (unsigned k = 0; k < y->nbatch; k++)
         more = more || !y->batch[k].taken;
     if (more && !y->too_much && !y->write_failed) {
-        FRESULT fr = fs_name_to_fresult(
-            fs_open(&y->f, y->o.who, y->dl_tmp, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC));
-        if (fr == FR_OK) {
+        fs_err_t err = fs_open(&y->f, y->o.who, y->dl_tmp, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+        if (err == FS_OK) {
             file_opened(y);
         } else {
             y->write_failed = true;
-            y->write_fr = fr;
+            y->write_err = err;
         }
     }
     mail_session_release(y->s);
@@ -1638,7 +1639,7 @@ static void cut_batch(mail_sync_t *y) {
     if (y->o.clock_us)
         y->stats.dl_us += y->o.clock_us() - y->dl_t0;
     const char *why = y->write_failed
-                          ? fr_text(y->write_fr)
+                          ? err_text(y->write_err)
                       : y->too_much
                           ? "the per-sync limit of downloads was reached; the next sync goes on"
                       : y->late && !y->stop
@@ -1673,7 +1674,7 @@ static void downloaded(mail_sync_t *y) {
     y->nbatch = 0;
     y->batch_limits = 0;
     if (y->write_failed) {
-        stop_now(y, fr_text(y->write_fr));
+        stop_now(y, err_text(y->write_err));
         return;
     }
     if (y->too_much) {
@@ -1733,7 +1734,7 @@ static void ix_begin(mail_sync_t *y) {
     y->ix_idx_n = y->ix_idx_kept = 0;
     y->ix_i = y->ix_n = y->ix_last = 0;
     y->phase = PH_IX_IDX;
-    if (ix_open(y, &y->ix.fa, &y->ix_fa_open, &y->ix_fa_hold, false, FS_O_READ) != FR_OK)
+    if (ix_open(y, &y->ix.fa, &y->ix_fa_open, &y->ix_fa_hold, false, FS_O_READ) != FS_OK)
         return;
     if (ix_header(y, &y->ix.fa, false, &y->ix_n)) {
         y->ix_idx_ok = true;
@@ -1780,7 +1781,7 @@ static void ix_step_idx(mail_sync_t *y) {
     // Then .idx.new's.
     y->phase = PH_IX_NEW;
     y->ix_i = y->ix_n = 0;
-    if (ix_open(y, &y->ix.fa, &y->ix_fa_open, &y->ix_fa_hold, true, FS_O_READ) == FR_OK &&
+    if (ix_open(y, &y->ix.fa, &y->ix_fa_open, &y->ix_fa_hold, true, FS_O_READ) == FS_OK &&
         !ix_header(y, &y->ix.fa, true, &y->ix_n))
         ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
 }
@@ -1912,7 +1913,7 @@ static void ix_merge_begin(mail_sync_t *y) {
     uint8_t h[MAIL_INDEX_HEADER];
     size_t wrote = 0;
     if (!mail_index_path(y->o.state_file, false, p, sizeof(p)) ||
-        stage_open(&y->ix.stage, y->o.who, p) != FR_OK) {
+        stage_open(&y->ix.stage, y->o.who, p) != FS_OK) {
         ix_end(y);                          // .idx.new stays for the next sync's merge
         return;
     }
@@ -1923,13 +1924,13 @@ static void ix_merge_begin(mail_sync_t *y) {
         return;
     }
     if (y->ix_idx_ok &&
-        (ix_open(y, &y->ix.fa, &y->ix_fa_open, &y->ix_fa_hold, false, FS_O_READ) != FR_OK ||
+        (ix_open(y, &y->ix.fa, &y->ix_fa_open, &y->ix_fa_hold, false, FS_O_READ) != FS_OK ||
          fs_seek(&y->ix.fa, MAIL_INDEX_HEADER) != FS_OK)) {
         ix_end(y);
         return;
     }
     if (y->ix_map_n &&
-        ix_open(y, &y->ix.fb, &y->ix_fb_open, &y->ix_fb_hold, true, FS_O_READ) != FR_OK) {
+        ix_open(y, &y->ix.fb, &y->ix_fb_open, &y->ix_fb_hold, true, FS_O_READ) != FS_OK) {
         ix_end(y);
         return;
     }
@@ -2003,12 +2004,12 @@ static void ix_step_merge(mail_sync_t *y) {
     uint8_t h[MAIL_INDEX_HEADER];
     size_t wrote = 0;
     mail_index_header_write(h, y->st.uidvalidity, y->ix_out);
-    FRESULT fr = fs_to_fresult(fs_seek(&y->ix.stage.f, 0));
-    if (fr == FR_OK)
-        fr = fs_to_fresult(fs_write(&y->ix.stage.f, h, sizeof(h), &wrote));
-    if (fr == FR_OK && wrote != sizeof(h))
-        fr = FILES_FULL;
-    if (fr != FR_OK) {
+    fs_err_t err = fs_seek(&y->ix.stage.f, 0);
+    if (err == FS_OK)
+        err = fs_write(&y->ix.stage.f, h, sizeof(h), &wrote);
+    if (err == FS_OK && wrote != sizeof(h))
+        err = FS_NOSPC;
+    if (err != FS_OK) {
         ix_end(y);
         return;
     }
@@ -2016,8 +2017,8 @@ static void ix_step_merge(mail_sync_t *y) {
     ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
     ix_close(&y->ix.fb, &y->ix_fb_open, y->ix_fb_hold);
     y->ix_stage_open = false;
-    fr = stage_commit(&y->ix.stage);
-    if (fr == FR_OK) {
+    err = stage_commit(&y->ix.stage);
+    if (err == FS_OK) {
         ix_unlink(y, true);                 // merged: a cut before this merges it again
         y->stats.index_records = y->ix_out;
     }

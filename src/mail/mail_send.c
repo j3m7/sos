@@ -41,7 +41,6 @@
 #include "files/sdcard.h"
 #include "files/stage.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #include "mail/account.h"
 #include "mail/answered.h"
 #include "mail/change.h"
@@ -136,9 +135,9 @@ static __attribute__((noinline)) bool there(const fs_cred_t *who, const char *pa
     return fs_stat(who, path, &st) == FS_OK;
 }
 
-// Each directory of p that isn't there, made as `who`. A name that is there already is passed,
-// as FatFs's FR_EXIST passed it: the layer refuses a protected one (/var) to `who` before it
-// looks (FS_ACCES), so that refusal counts as "there" when the name is. (files_make_dirs()'s
+// Each directory of p that isn't there, made as `who`. A name that is there already is passed
+// (FS_EXIST): the layer refuses a protected one (/var) to `who` before it looks (FS_ACCES), so
+// that refusal counts as "there" when the name is. (files_make_dirs()'s
 // rule, but a file in the way passes here as it did: the draft's write then fails on it.)
 static fs_err_t make_dirs(const fs_cred_t *who, const char *p) {
     char buf[OUTBOX_PATH_MAX];
@@ -293,21 +292,20 @@ static bool compose_draft(shell_t *sh, const char *account, const char *draft,
             log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
                     "mail compose: %s: a reply mark left by a draft no longer there was removed "
                     "(its message isn't marked \\Answered)", name);
-        FRESULT fr = fs_name_to_fresult(make_dirs(who, dir));
-        if (fr == FR_OK)
-            fr = stage_open(&w->st, who, path);
-        if (fr == FR_OK) {
+        fs_err_t err = make_dirs(who, dir);
+        if (err == FS_OK)
+            err = stage_open(&w->st, who, path);
+        if (err == FS_OK) {
             size_t wr = 0;
-            fr = fs_to_fresult(fs_write(&w->st.f, draft_template, sizeof(draft_template) - 1,
-                                        &wr));
-            if (fr == FR_OK && wr != sizeof(draft_template) - 1)
-                fr = FILES_FULL;
-            if (fr == FR_OK)
-                fr = stage_commit(&w->st);
+            err = fs_write(&w->st.f, draft_template, sizeof(draft_template) - 1, &wr);
+            if (err == FS_OK && wr != sizeof(draft_template) - 1)
+                err = FS_NOSPC;
+            if (err == FS_OK)
+                err = stage_commit(&w->st);
             else
                 stage_abort(&w->st);
         }
-        if (fr != FR_OK) {
+        if (err != FS_OK) {
             fail(sh, "mail compose", name, "the draft can't be written");
             return false;
         }
@@ -1189,7 +1187,7 @@ typedef struct {
     bool view_open;
     files_hold_t view_hold;                 // the files hold while view is open (#849)
     mail_quote_t q;
-    FRESULT fr;                             // the first write error
+    fs_err_t err;                           // the first write error
     char out[512];
     size_t out_len;
     char in[REPLY_STEP_BYTES];
@@ -1255,11 +1253,11 @@ static bool reply_head(shell_t *sh, reply_job_t *j, const char *path, const mail
 }
 
 static void reply_flush(reply_job_t *j) {
-    if (j->fr == FR_OK && j->out_len) {
+    if (j->err == FS_OK && j->out_len) {
         size_t w = 0;
-        j->fr = fs_to_fresult(fs_write(&j->st.f, j->out, j->out_len, &w));
-        if (j->fr == FR_OK && w != j->out_len)
-            j->fr = FILES_FULL;             // card full
+        j->err = fs_write(&j->st.f, j->out, j->out_len, &w);
+        if (j->err == FS_OK && w != j->out_len)
+            j->err = FS_NOSPC;              // card full
     }
     j->out_len = 0;
 }
@@ -1287,18 +1285,18 @@ static const char *write_mark(const fs_cred_t *who, const reply_job_t *j) {
     stage_t *st = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*st));
     if (!st)
         return "out of memory";
-    FRESULT fr = stage_open(st, who, j->markp);
+    fs_err_t err = stage_open(st, who, j->markp);
     size_t w = 0;
-    if (fr == FR_OK)
-        fr = fs_to_fresult(fs_write(&st->f, text, n, &w));
-    if (fr == FR_OK && w != n)
-        fr = FILES_FULL;
-    if (fr == FR_OK)
-        fr = stage_commit(st);
+    if (err == FS_OK)
+        err = fs_write(&st->f, text, n, &w);
+    if (err == FS_OK && w != n)
+        err = FS_NOSPC;
+    if (err == FS_OK)
+        err = stage_commit(st);
     else
         stage_abort(st);
     heap_release(HEAP_MAIL, st);
-    return fr == FR_OK ? NULL : "the mark can't be written";
+    return err == FS_OK ? NULL : "the mark can't be written";
 }
 
 // Close the render's text, if open, and give back its files hold (once).
@@ -1367,10 +1365,10 @@ static bool reply_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     size_t got = 0;
-    FRESULT fr = FR_OK;
-    if (j->view_open && j->fr == FR_OK && !j->q.cut) {
-        fr = fs_to_fresult(fs_read(&j->view, j->in, sizeof(j->in), &got));
-        if (fr == FR_OK && got) {
+    fs_err_t err = FS_OK;
+    if (j->view_open && j->err == FS_OK && !j->q.cut) {
+        err = fs_read(&j->view, j->in, sizeof(j->in), &got);
+        if (err == FS_OK && got) {
             mail_quote_feed(&j->q, j->in, got);
             return true;                    // the next piece next step
         }
@@ -1378,18 +1376,17 @@ static bool reply_step(shell_t *sh, void *arg, bool cancel) {
     bool cut = j->view_open && mail_quote_end(&j->q);
     view_close(j);
     reply_flush(j);
-    if (j->fr == FR_OK && fr != FR_OK)
-        j->fr = fr;
-    if (j->fr == FR_OK)
-        j->fr = stage_commit(&j->st);       // replaces the placeholder
+    if (j->err == FS_OK && err != FS_OK)
+        j->err = err;
+    if (j->err == FS_OK)
+        j->err = stage_commit(&j->st);      // replaces the placeholder
     else
         stage_abort(&j->st);
     j->st_open = false;
-    if (j->fr == FR_OK)
+    if (j->err == FS_OK)
         j->reserved = false;                // the draft now: not ours to remove
-    if (j->fr != FR_OK) {
-        fail(sh, "mail reply", j->name,
-             files_error(j->fr));
+    if (j->err != FS_OK) {
+        fail(sh, "mail reply", j->name, fs_strerror(j->err));
         reply_free(j);
         return false;
     }
@@ -1428,9 +1425,9 @@ static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *o
         return;
     }
     (void)fs_remove(j->who, j->markp);      // a removed draft's: not this one's
-    j->fr = stage_open(&j->st, j->who, j->path);
-    if (j->fr != FR_OK) {
-        fail(sh, "mail reply", j->name, files_error(j->fr));
+    j->err = stage_open(&j->st, j->who, j->path);
+    if (j->err != FS_OK) {
+        fail(sh, "mail reply", j->name, fs_strerror(j->err));
         reply_free(j);
         return;
     }
