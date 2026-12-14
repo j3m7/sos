@@ -35,6 +35,16 @@ the accounts and says when a password no longer opens, never showing it; `mail r
 only) deletes the file. One mail session runs at a time on the board (a TLS connection and
 `HEAP_MAIL`).
 
+`store.c`, `change.c` and `answered.c` go through the file layer (`src/fs`, docs/design/ext4.md §8,
+#1197); the rest of mail still calls FatFs. The account files are the console's, in the protected
+`/var/conf`. Writes come only from console-only commands (`mail add`, `mail remove`,
+`mail sent`) and go as the shell (`files_cred()`, a `who` argument to `mail_store_add()`,
+`_set_sent()` and `_remove()`); reads are SOS's own, of its settings for any shell's mail, and go
+as `FS_SYSTEM` (as tls reads its roots). `change.c` and `answered.c` work under `/var/mail` as the cred of the shell that
+started the mail work (`files_cred()`): `mail_change_t.who`, and a `who` argument to
+`mail_targets_add()` and the `mail_answered_*()` calls. Results are worded as FatFs's were
+(`fs/fs_fresult.h`).
+
 ## `sync.c`, `state.c`, `maildir.c`: copying a folder to the card (2c)
 
 `sync.c` syncs one folder over a logged-in session and FatFs, read-only on the server in 2c
@@ -85,7 +95,7 @@ them (`name_flags`) to find the file.
 ## `change.c` and the push: changes made here (2d)
 
 `mail flag|delete|move` and `mail read`'s `\\Seen` go through `change.c` (host-buildable; a
-step hook lets `test_mail_change` and `fuzz_mail_sync` cut before every card step): a flag is
+step hook lets `test_mail_change` and `fuzz_mail_push` cut before every card step): a flag is
 saved as a change in `pending` first, then the file renamed, then its name saved; a delete or
 move saves the record as DELETE or MOVE (no longer STORED), then deletes the file. So a cut never
 loses a change or leaves a STORED record without its file; the reconcile pass adopts a renamed

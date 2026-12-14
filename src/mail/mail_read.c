@@ -394,8 +394,9 @@ void mail_list_cmd(shell_t *sh, const char *account, const char *folder) {
 
 // --- changes made here (2d, email-sync.md §6a): mail/change.c, with the lock ------------------------
 
-static mail_change_t change_of(const list_job_t *j) {
-    mail_change_t c = {.maildir = j->maildir, .state_file = j->state};
+// As the shell that runs the command (files_cred()).
+static mail_change_t change_of(shell_t *sh, const list_job_t *j) {
+    mail_change_t c = {.who = files_cred(sh), .maildir = j->maildir, .state_file = j->state};
     return c;
 }
 
@@ -457,7 +458,7 @@ void mail_read_cmd(shell_t *sh, const char *account, const char *number, const c
     char path[MAIL_SYNC_PATH_MAX];
     bool ok = r != NULL;
     if (ok && !(r->state & MAIL_REC_HEADER_ONLY)) {         // read: \Seen (not a header only)
-        mail_change_t c = change_of(j);
+        mail_change_t c = change_of(sh, j);
         uint32_t uid = r->uid;
         mail_change_flag(&c, uid, IMAP_FLAG_SEEN, true);
         heap_release(HEAP_MAIL, j);                         // its file's name may have changed
@@ -504,7 +505,7 @@ void mail_flag_cmd(shell_t *sh, const char *account, const char *number, const c
     list_job_t *j = load(sh, "mail flag", account, folder);
     mail_rec_t *r = j ? message(sh, "mail flag", j, number) : NULL;
     if (r) {
-        mail_change_t c = change_of(j);
+        mail_change_t c = change_of(sh, j);
         if (said(sh, "mail flag", mail_change_flag(&c, r->uid, words[w].flag, words[w].value)))
             shell_printf(sh, "mail: message %s %s; sent at the next sync\n", number, what);
     }
@@ -552,7 +553,7 @@ static void delete_answer(shell_t *sh, char *answer, void *arg) {
     list_job_t *j = load(sh, "mail delete", asks[k].account,
                          asks[k].has_folder ? asks[k].folder : NULL);
     if (j) {
-        mail_change_t c = change_of(j);
+        mail_change_t c = change_of(sh, j);
         if (said(sh, "mail delete",
                  mail_change_delete_permanent(&c, asks[k].uid, asks[k].uidvalidity)))
             shell_printf(sh, "mail: deleted here; deleted for good on the server at the next "
@@ -582,7 +583,7 @@ static void delete_now(shell_t *sh, const char *account, const char *number, con
         return;
     }
     if (r) {
-        mail_change_t c = change_of(j);
+        mail_change_t c = change_of(sh, j);
         if (said(sh, "mail delete", mail_change_delete(&c, r->uid)))
             shell_printf(sh, "mail: message %s deleted here; moved to Trash at the next sync\n",
                          number);
@@ -601,7 +602,7 @@ bool mail_move_local(shell_t *sh, const char *account, const char *number, const
     mail_rec_t *r = j ? message(sh, "mail move", j, number) : NULL;
     bool ok = false;
     if (r) {
-        mail_change_t c = change_of(j);
+        mail_change_t c = change_of(sh, j);
         ok = said(sh, "mail move", mail_change_move(&c, r->uid, target));
     }
     heap_release(HEAP_MAIL, j);

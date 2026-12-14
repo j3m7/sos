@@ -11,6 +11,7 @@
 #include <stdbool.h>
 
 #include "core/cardpaths.h"
+#include "fs/fs.h"
 #include "mail/account.h"
 
 #define MAIL_DIR       CARD_MAIL            // the mail itself (docs/design/fs-layout.md §2)
@@ -29,19 +30,24 @@ extern const char mail_store_oom[];
 // True if a file named `name` is in the accounts directory (valid or not).
 bool mail_store_exists(const char *name);
 
-// Write a new account (with its sealed password): the accounts directory is made if missing, the
-// file is written under a temporary name and renamed into place, so a cut write never leaves a
-// half account. Refuses an account that exists. NULL, or what's wrong.
-const char *mail_store_add(const mail_account_t *a);
+// The calls that change the accounts directory (add, set_sent, remove) do it as `who`, the shell
+// that asked (files_cred(): FS_CONSOLE, as only the console's commands call them); the reads
+// (load, exists, each) go as FS_SYSTEM, SOS reading its own settings for any shell's mail.
+
+// Write a new account (with its sealed password) as `who`: the accounts directory is made if
+// missing, the file is written under a temporary name and renamed into place, so a cut write
+// never leaves a half account. Refuses an account that exists. NULL, or what's wrong.
+const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a);
 
 // Change the account's sent= setting (append: the board APPENDs to Sent after a send; false:
 // the server files its own copy). The file is rewritten through files/stage.h, so a power cut
-// leaves the old file or the new one. *changed: false if it already had that setting (nothing
-// written). NULL, or what's wrong.
-const char *mail_store_set_sent(const char *name, bool append, bool *changed);
+// leaves the old file or the new one, as `who`. *changed: false if it already had that setting
+// (nothing written). NULL, or what's wrong.
+const char *mail_store_set_sent(const fs_cred_t *who, const char *name, bool append,
+                                bool *changed);
 
-// Remove the account file (not the mail under /var/mail/<name>). NULL, or what's wrong.
-const char *mail_store_remove(const char *name);
+// Remove the account file (not the mail under /var/mail/<name>) as `who`. NULL, or what's wrong.
+const char *mail_store_remove(const fs_cred_t *who, const char *name);
 
 // Each file in the accounts directory, in directory order, at most MAIL_ACCOUNTS_MAX: its name,
 // and either the parsed account (err NULL) or why it doesn't parse. Returns NULL, or why the

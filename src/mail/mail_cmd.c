@@ -209,8 +209,16 @@ static void tls_failed(shell_t *sh, login_job_t *j) {
 typedef struct {
     char dir[MAIL_SYNC_PATH_MAX], have[MAIL_HOST_MAX + MAIL_USER_MAX + 4];
     char path[MAIL_SYNC_PATH_MAX + 264];    // dir, '/' and a long file name
-    FILINFO fi;
-    DIR d;
+    union {
+        struct {
+            FILINFO fi;
+            DIR d;
+        };                                  // claim_state()'s own listing, closed before
+        struct {
+            fs_stat_t st;
+            fs_dir_t d;
+        } drop;                             // then mail_answered_drop_all()'s, on the file layer
+    };
     FIL f;                                  // the owner stamp, then each state file
 } claim_work_t;
 
@@ -268,7 +276,8 @@ static void claim_state(shell_t *sh, const mail_account_t *a, claim_work_t *w) {
                 states += state;
         }
         f_closedir(&w->d);
-        mail_answered_drop_all(a->name, &w->d, &w->fi, w->path, sizeof(w->path));   // #915
+        mail_answered_drop_all(files_cred(sh), a->name, &w->drop.d, &w->drop.st, w->path,
+                               sizeof(w->path));                                    // #915
         shell_printf(sh, "mail add: '%s' was another mailbox before: its sync state here (%u "
                          "folder(s), %u local change(s) not sent) was removed\n",
                      a->name, (unsigned)states, (unsigned)pending);
@@ -295,7 +304,7 @@ static void logged_in(shell_t *sh, login_job_t *j) {
     // The state stamp's working space first: an account saved is an account claimed.
     // DMA target: embeds a FIL (psram.md §3.2)
     claim_work_t *cw = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*cw));
-    const char *err = cw ? mail_store_add(&j->a) : "out of memory";
+    const char *err = cw ? mail_store_add(files_cred(sh), &j->a) : "out of memory";
     if (err) {
         heap_release(HEAP_MAIL, cw);
         fail(sh, "mail add", j->a.name, err);
@@ -1462,7 +1471,8 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
 // before the sync's own blocks and the connection take the room it counted (#915).
 static void sync_kept_answers(shell_t *sh, const char *account) {
     mail_answered_result_t r;
-    if (mail_answered_flush(account, &r) != NULL || r.applied + r.dropped + r.left == 0)
+    if (mail_answered_flush(files_cred(sh), account, &r) != NULL ||
+        r.applied + r.dropped + r.left == 0)
         return;
     shell_printf(sh, "mail sync: %s: replies sent earlier: %u marked \\Answered", account,
                  r.applied);
@@ -1569,7 +1579,7 @@ static int target_index(shell_t *sh, const char *account, const char *name) {
     char path[MAIL_SYNC_PATH_MAX];
     snprintf(path, sizeof(path), "%s/%s/folders", MAIL_STATE_DIR, account);
     int index = -1;
-    const char *why = mail_targets_add(path, name, &index, NULL, NULL);
+    const char *why = mail_targets_add(files_cred(sh), path, name, &index, NULL, NULL);
     if (why)
         shell_eprintf(sh, "mail move: %s\n", why);
     return why ? -1 : index;
@@ -1731,7 +1741,7 @@ static void confirm_remove(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     const char *name = remove_name;
     if (answer && (!strcmp(trim(answer), "y") || !strcmp(trim(answer), "yes"))) {
-        const char *err = mail_store_remove(name);
+        const char *err = mail_store_remove(files_cred(sh), name);
         if (err)
             fail(sh, "mail remove", name, err);
         else {
@@ -1772,7 +1782,7 @@ static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
         return;
     }
     bool changed = false;
-    const char *err = mail_store_set_sent(name, append, &changed);
+    const char *err = mail_store_set_sent(files_cred(sh), name, append, &changed);
     if (err) {
         fail(sh, "mail sent", name, err);
         return;
