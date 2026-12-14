@@ -424,8 +424,9 @@ static void write_out(shell_t *sh, const char *buf, size_t len) {
     if (sh->jobs.cur && len)
         sh->jobs.cur->wrote = true;              // not waiting for room (bg_step())
     chain_t *c = sh->job.chain;
-    if (len && chain_cur(sh))
-        chain_cur(sh)->wrote = true;
+    chain_cmd_t *cur = len ? chain_cur(sh) : NULL;
+    if (cur)
+        cur->wrote = true;
     if (c && c->muted && chain_cur(sh))
         return;
     if (c && to_ring(sh))       // `c &&`: to_ring() checks it, but the analyzer loses track of it
@@ -503,8 +504,9 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
 void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
     if (sh->jobs.cur && len)
         sh->jobs.cur->wrote = true;
-    if (len && chain_cur(sh))
-        chain_cur(sh)->wrote = true;
+    chain_cmd_t *cur = len ? chain_cur(sh) : NULL;
+    if (cur)
+        cur->wrote = true;
     if (sh->job.chain && sh->job.chain->muted && chain_cur(sh))
         return;
     if (routed(sh)) {                       // a script's line: a message of the script's
