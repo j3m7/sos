@@ -544,8 +544,8 @@ The job still moves, one round per pass. Phase 1b's board pass measures how much
 
 ## 4. Expected gains
 
-From #1222's numbers and the causes in §1; the first four rows are phase A's measurements
-(§1), the others are expected:
+From #1222's numbers and the causes in §1. Rows with a phase's board numbers are measured (dev-1,
+each job timed from start to end); the others are expected:
 
 | Measured cost | Phase that addresses it |
 |---|---|
@@ -555,9 +555,9 @@ From #1222's numbers and the causes in §1; the first four rows are phase A's me
 | `cat` over SSH asleep 40–55% | None from a wake: as fast with a 1 ms sleep (§4.1); Wi-Fi and TCP decide it |
 | `cp` asleep 22% over the window | None needed: no sleep in the job (§4.1) |
 | A background job waiting for a time takes turns: +49% | Phase 2 |
-| Lua requests: about 350 a second, core 0 asleep 89% of the time | Phase 1 (core 1's wake): 3.5× or more |
-| Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | Phase 1b (their wakes) |
-| Typing during another session's batch job: echo median 55 ms against 30 ms idle | Phase 1b (§3.5) |
+| Lua requests: about 350 a second, core 0 asleep 89% of the time | Phase 1 (core 1's wake): 1000 `sos.time()` calls 2.84 s to 0.29 s, about 3,500 a second |
+| Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | Phase 1b (their wakes): idle SSH echo median 17.9 ms (23.0 at 5 ms, §4.1); console 0.9 ms (main 2.2) |
+| Typing during another session's batch job: echo median 55 ms against 30 ms idle | Phase 1b (§3.5): 24.9 ms with the hasher in the lower slot, 24.6 in the higher; console echo during an SSH hash 3.9 ms (main 19.0). The hash takes 1–2% longer while someone types, about 2% during a 4 KB paste. Typing during `cp`: median 24 ms, but p90 286 ms, as a round is a card write (§3.5) |
 | Idle passes: about 190 a second | Phase 3: tens a second with a 100 ms cap |
 
 ### 4.1 The ceiling (2026-12-13)
