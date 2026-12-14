@@ -2126,15 +2126,16 @@ int sdcard_check_health_step(bool cancel, fsck_result_t *res, bool *encrypted) {
 
 static volatile bool holding;           // sdcard_hold_begin() to sdcard_hold_end()
 // sdcard_owner_gone() during the hold: no more reads or writes, and the layer turned off at the
-// end. Set on core 0, read on core 1.
+// end. Set on core 0, read on core 1; kept after the end, for the job's last words, until the next
+// hold begins.
 static volatile bool hold_stop;
-static sdcard_hold_mode_t hold_mode;
+static const core1_kind_t *hold_task;   // the task on core 1 that the hold is for (or NULL)
 static uint32_t hold_raw_sectors;       // the card's own size
 static uint32_t hold_volume_sectors;    // the volume's: Volume mode only, 0 in Raw mode
 static const char *hold_who;            // for the card's "unmounted by" (BY_HAND_FMT)
 
-bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, uint64_t *sectors, char *why,
-                       size_t why_len) {
+bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kind_t *task,
+                       uint64_t *sectors, char *why, size_t why_len) {
     *sectors = 0;
     check_orphaned();
     if (card.state.mounted) {
@@ -2148,10 +2149,13 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, uint64_t *secto
     checking = true;
     holding = true;
     hold_stop = false;
-    hold_mode = mode;
+    hold_task = task;
     hold_who = who;
     hold_raw_sectors = hold_volume_sectors = 0;
     fs_unmount();                               // nothing left for a path call to mount
+    // Initialized again for real, so a card swapped since it was last up (no card detect, a
+    // refused mount) is read afresh: its size, its CID.
+    forget_card();
     const char *no = NULL;
     if (mode == SDCARD_HOLD_VOLUME) {
         card_open_t open = card_open(NULL);
@@ -2163,10 +2167,15 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, uint64_t *secto
            : open == CARD_REFUSED && kind_why ? kind_why : "the card's size can't be read";
         *sectors = hold_volume_sectors;
     } else {
-        // Started, its kind not looked at: a locked card, or another board's, is read as it is.
+        // Started, its kind not used: a locked card, or another board's, is read as it is. The
+        // start detects the kind (and may log a locked card's warning); the layer is turned off
+        // straight after, so no key or layer memory is held through a long job, and a `config
+        // reset` meanwhile leaves the job alone (sdcard_owner_gone() finds no key).
         bool up = !detect_says_empty() && !(card_initialize() & STA_NOINIT);
-        if (up)
+        if (up) {
+            crypt_off();
             hold_raw_sectors = get_num_sectors_cached(&card);
+        }
         no = up ? "the card's size can't be read" : "no card";
         *sectors = hold_raw_sectors;
     }
@@ -2211,7 +2220,7 @@ void sdcard_hold_end(void) {
         card_sync(&card);
     forget_card();                              // crypt_off(), put off by sdcard_owner_gone()
     holding = false;
-    hold_stop = false;
+    hold_task = NULL;
     checking = false;
     unmounted_by_hand = true;
     by_hand_cause = hold_who ? hold_who : "a card job";
@@ -2230,7 +2239,8 @@ void sdcard_owner_gone(void) {
     // No wait: this runs inside `config reset`, next to a flash erase (card-jobs.md §5.4).
     if (holding) {
         hold_stop = true;
-        core1_stop();
+        if (hold_task && core1_kind() == hold_task)
+            core1_stop();
         return;
     }
     // A check reads through the layer turned off below: it stops before its next step.

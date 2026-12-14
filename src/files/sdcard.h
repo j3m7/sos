@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/core1.h"
 #include "files/fsck.h"
 #include "files/sdstat.h"
 #include "shell/shell.h"
@@ -135,15 +136,20 @@ void sdcard_owner_gone(void);
 // The unmounted card, held from mounts and from the other `sd` commands until _end(), which
 // leaves it as `sd check` does: unmounted by hand (by `who`, a constant string such as "sd
 // scan"), its key forgotten. Begin and end on core 0; read, write and sync from the card job on
-// core 1 in between. Sectors are 512 bytes; buffers must be in SRAM (the driver's DMA doesn't
-// reach PSRAM). begin: false with why (mounted, in use, no card, refused in Volume mode).
+// core 1 in between, the task of kind `task` (core/core1.h; NULL for a holder on core 0). End
+// the hold only once that task has ended. Sectors are 512 bytes; buffers must be in SRAM (the
+// driver's DMA doesn't reach PSRAM). The card is initialized afresh at every begin. begin:
+// false with why (mounted, in use, no card, refused in Volume mode).
+//
+// Core 1 may use it only with sd_log() in place (its log lines) and no `sd fault` armed (it
+// would fire there): the card job's frame checks the second before it starts (card-jobs.md §5.1).
 typedef enum {
-    SDCARD_HOLD_RAW,        // the card started, its kind not looked at: _read_raw() only
+    SDCARD_HOLD_RAW,        // the card started, its kind not used, no key held: _read_raw() only
     SDCARD_HOLD_VOLUME,     // opened as `sd check` opens it: _read(), _write(), and _read_raw()
 } sdcard_hold_mode_t;
 // *sectors: the view's size, the card's own in Raw mode, the volume's in Volume mode.
-bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, uint64_t *sectors, char *why,
-                       size_t why_len);
+bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kind_t *task,
+                       uint64_t *sectors, char *why, size_t why_len);
 // The card's own sectors, header included: no decryption, no read-ahead.
 bool sdcard_hold_read_raw(uint64_t lba, uint32_t count, uint8_t *buf);
 // The volume's sectors, as the file system sees them: past the header and decrypted (or
@@ -151,7 +157,8 @@ bool sdcard_hold_read_raw(uint64_t lba, uint32_t count, uint8_t *buf);
 bool sdcard_hold_read(uint64_t lba, uint32_t count, uint8_t *buf);
 bool sdcard_hold_write(uint64_t lba, uint32_t count, const uint8_t *buf);
 bool sdcard_hold_sync(void);            // the driver's open multi-block write finished
-// sdcard_owner_gone() ran during the hold: every read and write fails from then on.
+// sdcard_owner_gone() ran during the hold: every read and write fails from then on, and the
+// task of kind `task` was asked to stop. Still true after _end(), until the next begin.
 bool sdcard_hold_stopped(void);
 void sdcard_hold_end(void);
 

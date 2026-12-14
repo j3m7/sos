@@ -61,14 +61,16 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   retry. Writes go one sector at a time through `card_write()`, so through the layer and
   `sd fault`'s hook; the first that fails stops the repair. `check_end()` syncs the driver
   after any write. Its lines are logged as `sd: check fix: ...`.
-- **A card job's hold** (`sdcard_hold_*`, [card-jobs.md](../../docs/design/card-jobs.md)
-  §5.1, §5.4): the unmounted card for a job on core 1, with `checking` set as for `sd check`.
-  Raw mode starts the card without refusing its kind (a locked card or another board's is
-  read as it is); Volume mode opens it with `card_open()`. `sdcard_hold_read_raw()` reads the
-  card's own sectors through `read_blocks_logged()`; `_read()` and `_write()` go through
-  `card_read()` and `card_write()`, so through the layer. Every call checks the view's size.
-  `sdcard_owner_gone()` during a hold sets `hold_stop`, which refuses every later read and
-  write, and asks the task on core 1 to stop (`core1_stop()`); `crypt_off()` waits for
+- **A card job's hold** (`sdcard_hold_*`, [card-jobs.md](../../docs/design/card-jobs.md) §5.1,
+  §5.4): the unmounted card for a job on core 1, with `checking` set as for `sd check`. Every
+  begin initializes the card afresh (`forget_card()` first). Raw mode starts the card without
+  refusing its kind (a locked card or another board's is read as it is) and turns the layer off
+  straight after, so no key is held; Volume mode opens it with `card_open()`.
+  `sdcard_hold_read_raw()` reads the card's own sectors through `read_blocks_logged()`;
+  `_read()` and `_write()` go through `card_read()` and `card_write()`, so through the layer.
+  Every call checks the view's size. `sdcard_owner_gone()` during a hold sets `hold_stop`, which
+  refuses every later read and write, and asks the hold's task on core 1 to stop
+  (`core1_stop()`, only when that task is the one running); `crypt_off()` waits for
   `sdcard_hold_end()`, since core 1 may be inside the cipher. `_end()` leaves the card as
   `sd check` does, unmounted by hand by the job's command. Beside it, the ext4 test's
   `sdcard_ext4_test_*` (test builds), which ext4 folds into it.
