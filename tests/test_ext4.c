@@ -550,6 +550,22 @@ TEST(the_accessors)
     ramdisk_close(&rd);
 }
 
+static uint64_t dir_size(const char *path)
+{
+    ext4_dir d;
+    if (ext4_dir_open(&d, path) != EOK)
+        return 0;
+    uint64_t size = d.f.fsize;
+    ext4_dir_close(&d);
+    return size;
+}
+
+static const char *long_name(char *out, size_t len, const char *dir, int i)
+{
+    snprintf(out, len, "%s/%04d-%0200d", dir, i, 0);
+    return out;
+}
+
 // Refusals and a full card leave the card writable (lib/lwext4/SOS-CHANGES.md, "no writes after
 // an error"): only an error after a change makes the device refuse writes.
 TEST(refusals_and_a_full_card_leave_it_writable)
@@ -569,6 +585,19 @@ TEST(refusals_and_a_full_card_leave_it_writable)
     CHECK_EQ(ext4_frename_replace(MP "f", MP "a", MP "displaced"), EISDIR);
     CHECK_EQ(rd.bd.write_error, 0);
 
+    CHECK_EQ(ext4_dir_mk(MP "disp"), EOK);
+    put(MP "g", "g", 1);
+    put(MP "h", "h", 1);
+    // A directory one long name short of a new block: how many fit, learned in a probe.
+    char lname[300];
+    int fit = 0;
+    CHECK_EQ(ext4_dir_mk(MP "probe"), EOK);
+    for (uint64_t sz0 = dir_size(MP "probe"); fit < 100 && dir_size(MP "probe") == sz0; fit++)
+        put(long_name(lname, sizeof lname, MP "probe", fit), "x", 1);
+    CHECK_EQ(ext4_dir_mk(MP "edge"), EOK);
+    for (int i = 0; i < fit - 1; i++)
+        put(long_name(lname, sizeof lname, MP "edge", i), "x", 1);
+
     // Fill it.
     static uint8_t chunk[64 * 1024];
     memset(chunk, 0xa5, sizeof chunk);
@@ -586,6 +615,64 @@ TEST(refusals_and_a_full_card_leave_it_writable)
     CHECK_EQ(ext4_dir_mk(MP "b"), ENOSPC);
     CHECK_EQ(ext4_fopen(&f, MP "c", "wb"), ENOSPC);
     CHECK_EQ(rd.bd.write_error, 0);
+
+    // Across the threshold: room made two blocks at a time; at each step, calls that add one
+    // or several names (missing parents, a replace's two) succeed or are refused whole, and the
+    // device never refuses writes.
+    ext4_file big;
+    CHECK_EQ(ext4_fopen(&big, MP "big", "r+"), EOK);
+    uint64_t size = total;
+    int made = 0, refused = 0;
+    for (int k = 0; size >= 8192 && k < 200; k++) {
+        size -= 8192;
+        CHECK_EQ(ext4_ftruncate(&big, size), EOK);
+        char path[64], disp[64];
+        snprintf(path, sizeof path, MP "p%d/q/r", k);
+        r = ext4_dir_mk(path);
+        CHECK(r == EOK || r == ENOSPC);
+        r == EOK ? made++ : refused++;
+        snprintf(path, sizeof path, MP "n%d", k);
+        r = ext4_fopen(&f, path, "wb");
+        CHECK(r == EOK || r == ENOSPC);
+        if (r == EOK) {
+            ext4_fclose(&f);
+            snprintf(disp, sizeof disp, MP "disp/%d", k);
+            r = ext4_frename_replace(path, MP "g", disp);
+            CHECK(r == EOK || r == ENOSPC);
+        }
+        r == EOK ? made++ : refused++;
+        CHECK_EQ(rd.bd.write_error, 0);
+        if (rd.bd.write_error)
+            break;
+        struct ext4_mount_stats st;
+        CHECK_EQ(ext4_mount_point_stats(MP, &st), EOK);
+        if (st.free_blocks_count > 200)
+            break;
+    }
+    // Exactly 16 free blocks, room for one name: a replace into "edge" (whose next name needs
+    // a new block) adds two, and is refused before its first change.
+    struct ext4_mount_stats st;
+    for (int k = 0; k < 200; k++) {
+        CHECK_EQ(ext4_mount_point_stats(MP, &st), EOK);
+        if (st.free_blocks_count == 16)
+            break;
+        size_t w;
+        if (st.free_blocks_count > 16) {
+            CHECK_EQ(ext4_fseek(&big, 0, SEEK_END), EOK);
+            CHECK_EQ(ext4_fwrite(&big, chunk, 4096, &w), EOK);
+        } else {
+            size -= 4096;
+            CHECK_EQ(ext4_ftruncate(&big, size), EOK);
+        }
+        size = ext4_fsize(&big);
+    }
+    CHECK_EQ(st.free_blocks_count, 16);
+    CHECK_EQ(ext4_frename_replace(MP "h", MP "g",
+                                  long_name(lname, sizeof lname, MP "edge", fit - 1)), ENOSPC);
+    CHECK_EQ(rd.bd.write_error, 0);
+    CHECK_EQ(ext4_fclose(&big), EOK);
+    CHECK(made > 0);
+    CHECK(refused > 0);
 
     // Room again: everything works, and the volume is clean.
     CHECK_EQ(ext4_fremove(MP "big"), EOK);

@@ -214,20 +214,40 @@ static int ext4_has_children(bool *has_children, struct ext4_inode_ref *enode)
 	return EOK;
 }
 
-/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a create or a new name refused
- * (ENOSPC) before it changes anything when the card is nearly full. Running
- * out halfway would abort a transaction that has changed blocks, and the card
- * would refuse writes until the next mount: a full card is ordinary, an error
- * isn't. Enough blocks for a new directory's block, the parent's growth and an
- * index or extent split. */
-#define EXT4_ROOM_BLOCKS 8
-static int ext4_room_to_add(struct ext4_fs *fs, bool inode)
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): creates and new names refused
+ * (ENOSPC) before a call changes anything when the card is nearly full.
+ * Running out halfway would abort a transaction that has changed blocks, and
+ * the card would refuse writes until the next mount: a full card is ordinary,
+ * an error isn't. Checked once per call, for all the names it adds. Per name:
+ * a new directory's blocks (an index root and a leaf), the parent's growth, an
+ * index split, and extent nodes for each new block down a deep tree. */
+#define EXT4_ROOM_BLOCKS_PER_NAME 16
+static int ext4_room_to_add(struct ext4_fs *fs, uint32_t inodes,
+			    uint32_t names)
 {
-	if (inode && ext4_get32(&fs->sb, free_inodes_count) == 0)
+	if (ext4_get32(&fs->sb, free_inodes_count) < inodes)
 		return ENOSPC;
-	if (ext4_sb_get_free_blocks_cnt(&fs->sb) < EXT4_ROOM_BLOCKS)
+	if (ext4_sb_get_free_blocks_cnt(&fs->sb) <
+	    (uint64_t)EXT4_ROOM_BLOCKS_PER_NAME * names)
 		return ENOSPC;
 	return EOK;
+}
+
+/* Changed by SOS: the path's components from here on (a create makes each
+ * one that is missing). */
+static uint32_t ext4_path_parts(const char *path)
+{
+	uint32_t n = 0;
+	bool in = false;
+	for (; *path; path++) {
+		if (*path == '/')
+			in = false;
+		else if (!in) {
+			in = true;
+			n++;
+		}
+	}
+	return n;
 }
 
 static int ext4_link(struct ext4_mountpoint *mp, struct ext4_inode_ref *parent,
@@ -1125,6 +1145,7 @@ static int ext4_generic_open2(ext4_file *f, const char *path, int flags,
 	if (parent_inode)
 		*parent_inode = ref.index;
 
+	bool room_checked = false;	/* Changed by SOS */
 	len = ext4_path_check(path, &is_goal);
 	while (1) {
 
@@ -1151,10 +1172,15 @@ static int ext4_generic_open2(ext4_file *f, const char *path, int flags,
 				break;
 
 			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): no room
-			 * is refused before anything changes. */
-			r = ext4_room_to_add(fs, true);
-			if (r != EOK)
-				break;
+			 * is refused before anything changes: at the first
+			 * missing part, for it and every part after it. */
+			if (!room_checked) {
+				uint32_t n = ext4_path_parts(path);
+				r = ext4_room_to_add(fs, n, n);
+				if (r != EOK)
+					break;
+				room_checked = true;
+			}
 
 			/*O_CREAT allows create new entry*/
 			struct ext4_inode_ref child_ref;
@@ -1303,8 +1329,10 @@ static int ext4_generic_open(ext4_file *f, const char *path, const char *flags,
 	return r;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): room, whether to check for room
+ * first (false: the caller checked, before its first change). */
 static int ext4_create_hardlink(const char *path,
-		struct ext4_inode_ref *child_ref, bool rename)
+		struct ext4_inode_ref *child_ref, bool rename, bool room)
 {
 	bool is_goal = false;
 	uint32_t inode_mode = EXT4_INODE_MODE_DIRECTORY;
@@ -1350,7 +1378,7 @@ static int ext4_create_hardlink(const char *path,
 				break;
 
 			/* Changed by SOS: as at a create. */
-			r = ext4_room_to_add(&mp->fs, false);
+			r = room ? ext4_room_to_add(&mp->fs, 0, 1) : EOK;
 			if (r != EOK)
 				break;
 
@@ -1502,7 +1530,7 @@ int ext4_flink(const char *path, const char *hardlink_path)
 		goto Finish;
 	}
 
-	r = ext4_create_hardlink(hardlink_path, &child_ref, false);
+	r = ext4_create_hardlink(hardlink_path, &child_ref, false, true);
 
 Finish:
 	if (child_loaded)
@@ -1565,7 +1593,7 @@ int ext4_frename(const char *path, const char *new_path)
 
 	child_loaded = true;
 
-	r = ext4_create_hardlink(new_path, &child_ref, true);
+	r = ext4_create_hardlink(new_path, &child_ref, true, true);
 	if (r != EOK)
 		goto Finish;
 
@@ -1673,15 +1701,20 @@ int ext4_frename_replace(const char *path, const char *new_path,
 	}
 
 	/* The old file to the name the caller gave, the new one to its
-	 * place, the new one's old name gone: one transaction. */
-	r = ext4_create_hardlink(displaced, &dest_ref, true);
+	 * place, the new one's old name gone: one transaction.
+	 * Changed by SOS (lib/lwext4/SOS-CHANGES.md): room for both new
+	 * names, before the first change. */
+	r = ext4_room_to_add(&mp->fs, 0, 2);
+	if (r != EOK)
+		goto Finish;
+	r = ext4_create_hardlink(displaced, &dest_ref, true, false);
 	if (r != EOK)
 		goto Finish;
 	r = ext4_remove_orig_reference(new_path, dname_off, &dparent_ref,
 				       &dest_ref);
 	if (r != EOK)
 		goto Finish;
-	r = ext4_create_hardlink(new_path, &child_ref, true);
+	r = ext4_create_hardlink(new_path, &child_ref, true, false);
 	if (r != EOK)
 		goto Finish;
 	r = ext4_remove_orig_reference(path, name_off, &parent_ref, &child_ref);

@@ -252,10 +252,12 @@ leave the mount registered.
 
 A full card mustn't count as an error. A create allocated its inode before finding no block for
 the directory or the parent's growth, so `ENOSPC` came after a change and the card would refuse
-writes. A create or a new name (`ext4_room_to_add()`) is now refused with `ENOSPC` before
-anything changes when there's no free inode or fewer than 8 free blocks (a new directory's
-block, the parent's growth, an index or extent split). On a nearly full card a create is so
-refused a little early; writing to an existing file isn't affected.
+writes. A call that adds names (`ext4_room_to_add()`) is now refused with `ENOSPC` before
+it changes anything unless there are a free inode and 16 free blocks for each name it adds: a
+create's missing parents, checked at the first, and both of `ext4_frename_replace()`'s names
+(a new directory's index root and leaf, the parent's growth, an index split, extent nodes down a
+deep tree). On a nearly full card (under 64 KB free at 4 KB blocks) a create is so refused a
+little early; writing to an existing file isn't affected.
 
 ### `src/ext4.c`, `src/ext4_journal.c`, `src/ext4_bcache.c`: unmount without writing
 
