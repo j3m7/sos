@@ -752,3 +752,14 @@ host's wolfCrypt by `tests/test_selftest.c`).
 `stackmon_paint()`, the first call in `main()`, fills the unused part of the core 0 stack with
 a pattern. `stackmon_peak()` finds the deepest point that has been overwritten since, and `mem`
 shows it. Interrupt handlers use the same 8 KB stack.
+
+With `-DSOS_STACK_TRACE=ON` (test builds), the image is compiled with `-finstrument-functions`,
+and the hooks here (`__cyg_profile_func_enter`/`_exit`) keep the list of calls open on core 0.
+Whenever an entry is deeper than any before it, they copy the list. A second copy is kept for
+entries made with no interrupt active (IPSR 0). `mem stack trace` prints both chains. The hooks are in RAM and call nothing, because they also run while flash is off. They do
+nothing before `stackmon_paint()`, on core 1, or on another stack (the fault handler's).
+GCC often calls the exit hook after the function's epilogue, where the stack pointer is the
+caller's, so an exit pops the function's most recent entry at or below its stack pointer.
+wolfSSL's Thumb-2 assembly files are built without the hooks: their assembly calls helpers that
+must keep registers a hooked call doesn't.
+See docs/development.md, "Test build: who reached the stack peak".

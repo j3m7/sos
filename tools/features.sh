@@ -70,6 +70,9 @@ combos=(
     # self-check). These two keep the build without them: alone, and with the test commands.
     "no-dirtable:-DSOS_FEATURE_DIRTABLE=OFF"
     "no-dirtable-test:-DSOS_FEATURE_DIRTABLE=OFF -DSOS_TEST_COMMANDS=ON"
+    # The stack peak's call chains (SOS_STACK_TRACE, docs/development.md): every C file built with
+    # -finstrument-functions, in the Release image it is used with.
+    "release-stack-trace:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_TRACE=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, never flashed from here
 )
 

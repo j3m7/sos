@@ -3,7 +3,7 @@
 //
 // The few ff.c internals SOS's FatFs glue uses, exported by SOS's changes to lib/fatfs/source/ff.c
 // (lib/fatfs/SOS-CHANGES.md) as thin wrappers around its static functions (built when
-// SOS_HAVE_DIRTABLE or SOS_HAVE_FSOPS is set): files/dirtable_ff.c and files/fsops_ff.c.
+// SOS_HAVE_DIRTABLE or SOS_HAVE_FSOPS is set): fs/fat/dirtable_ff.c and fs/fat/fsops_ff.c.
 
 #ifndef SOS_FFX_H
 #define SOS_FFX_H

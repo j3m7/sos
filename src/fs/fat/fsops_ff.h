@@ -27,7 +27,7 @@
 // state for reading.
 //
 // This file is pure C over ff.c's exported internals: the host tests compile it into every
-// FatFs test (a false MISMATCH fails them). files/fsops.c is the firmware's side: the log file,
+// FatFs test (a false MISMATCH fails them). fs/fat/fsops.c is the firmware's side: the log file,
 // `sd fsops` and the contexts' setters.
 
 #ifndef SOS_FSOPS_FF_H
@@ -95,21 +95,17 @@ FRESULT fsops_ff_ftrunc(FIL *fp);
 FRESULT fsops_ff_leave(FRESULT res);
 
 // ---- For SOS and the tests ----
-// Who is calling FatFs: the owner (a poller's name, set by the main loop; clears the line) and
-// the line (a command line, set by the shell). Copied into each record (cut to 15 and 23
-// bytes), never pointed to.
-void fsops_owner(const char *owner);
-void fsops_line(const char *line);
+// fsops_owner(), fsops_line() and fsops_latched() are declared in files/fsops.h, which SOS's
+// callers include without FatFs's headers.
 fsops_stats_t fsops_ff_stats(void);
 // Record seq if the ring still holds it, else NULL.
 const fsops_rec_t *fsops_ff_rec(uint32_t seq);
-bool fsops_latched(void);
 const char *fsops_kind_name(int kind);
 const char *fsops_why_name(int why);
 // Forget everything, the latch included (host tests only).
 void fsops_ff_reset(void);
 
-// ---- Provided by the user of this file (files/fsops.c; tests/dirtable_mismatch.c) ----
+// ---- Provided by the user of this file (fs/fat/fsops.c; tests/dirtable_mismatch.c) ----
 uint64_t fsops_port_now_us(void);
 // A MISMATCH was recorded (rec), the latch is set.
 void fsops_port_mismatch(const fsops_rec_t *rec);

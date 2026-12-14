@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The FatFs removal trace's records and checks (files/fsops_ff.h says what and why). FatFs runs
+// The FatFs removal trace's records and checks (fs/fat/fsops_ff.h says what and why). FatFs runs
 // on core 0 only and isn't reentrant (FF_FS_REENTRANT 0): one call at a time, so one intent.
 
-#include "files/fsops_ff.h"
+#include "fs/fat/fsops_ff.h"
+#include "files/fsops.h"
 
 #include <stdio.h>
 #include <string.h>

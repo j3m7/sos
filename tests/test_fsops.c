@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The FatFs removal trace (src/files/fsops_ff.h, SOS_FSOPS_LOG): each hook's record through
+// The FatFs removal trace (src/fs/fat/fsops_ff.h, SOS_FSOPS_LOG): each hook's record through
 // FatFs's own calls (f_unlink(), f_rename(), f_open() FA_CREATE_ALWAYS, f_truncate()), none
 // for a file just created, the context copied into it, and the checks: a removal at another
 // place, of another set, a chain that isn't the object's or one too many, a removal with no
@@ -15,8 +15,9 @@
 #include <string.h>
 
 #include "ff.h"
-#include "files/dirtable_ff.h"
-#include "files/fsops_ff.h"
+#include "fs/fat/dirtable_ff.h"
+#include "fs/fat/fsops_ff.h"
+#include "files/fsops.h"
 #include "fsck_disk.h"
 #include "test.h"
 

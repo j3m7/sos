@@ -524,8 +524,8 @@ set(SOS_SOURCES_LUA
 # hooks themselves are in the patched ff.c, #if SOS_HAVE_DIRTABLE) and SOS's side of it.
 set(SOS_SOURCES_DIRTABLE
     src/files/dirtable.c
-    src/files/dirtable_board.c
-    src/files/dirtable_ff.c
+    src/fs/fat/dirtable_board.c
+    src/fs/fat/dirtable_ff.c
 )
 # MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
 set(SOS_SOURCES_MAIL
@@ -605,7 +605,7 @@ sos_board_apply(sos)
 # The directory tables' self-check in Debug images (docs/design/dir-table.md §9.4, §12 decision
 # 10): every table answer repeated with a scan. Release images are the fast ones.
 if (SOS_FEATURE_DIRTABLE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set_property(SOURCE src/files/dirtable_ff.c src/files/dirtable_board.c APPEND PROPERTY
+    set_property(SOURCE src/fs/fat/dirtable_ff.c src/fs/fat/dirtable_board.c APPEND PROPERTY
         COMPILE_DEFINITIONS SOS_DIRTABLE_VERIFY=1)
 endif()
 # wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
@@ -986,6 +986,43 @@ if (SOS_TEST_COMMANDS)
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
+# Attribution of core 0's stack peak (src/core/stackmon.h): every C file is compiled with
+# -finstrument-functions, and `mem stack trace` prints the chain of calls at the deepest point an
+# instrumented function reached; tools/stack-attrib.py names it. TEST ONLY: every call is slower,
+# frames are a little larger and the image grows, so this build explains a peak; the figures held
+# to a limit (docs/design/ext4.md §9.3) come from an image without it.
+option(SOS_STACK_TRACE "TEST ONLY: record the call chain at core 0's stack peak (needs SOS_TEST_COMMANDS)" OFF)
+if (SOS_STACK_TRACE)
+    if (NOT SOS_TEST_COMMANDS)
+        message(FATAL_ERROR "SOS_STACK_TRACE needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    target_compile_options(sos PRIVATE $<$<COMPILE_LANGUAGE:C>:-finstrument-functions>)
+    # Not wolfSSL's Thumb-2 assembly in C files: their assembly calls the helpers in them
+    # (AES_encrypt_block, the field operations) with BL and expects registers the C convention
+    # lets a call change to come back as they were, which the hooks' call doesn't keep. Built
+    # with the hooks, AES-GCM gave wrong results: the boot's crypto check failed and the sealed
+    # configuration didn't open. Their functions are leaves with small frames; the trace shows
+    # them as code without hooks.
+    set_property(SOURCE ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC} APPEND PROPERTY
+        COMPILE_OPTIONS -fno-instrument-functions)
+    # Nor the SDK's files with naked functions: GCC puts the entry hook's call in a naked
+    # function too, ahead of its assembly, and it overwrote the stack word core1_trampoline
+    # hands on (core 1's stack limit). SOS's own (hardfault_entry) is marked
+    # no_instrument_function.
+    set_property(SOURCE ${PICO_SDK_PATH}/src/rp2_common/pico_multicore/multicore.c
+        ${PICO_SDK_PATH}/src/rp2_common/pico_thread_local/thread_local.c APPEND PROPERTY
+        COMPILE_OPTIONS -fno-instrument-functions)
+    target_compile_definitions(sos PRIVATE SOS_STACK_TRACE=1)
+    message(STATUS "SOS: this image records the call chain at the stack peak (SOS_STACK_TRACE)")
+endif()
+# GCC's frame size of every function, in a .su file beside each object: tools/stack-attrib.py
+# --release reads a build without SOS_STACK_TRACE made with it, and the traced build's own (which
+# always has them). The code is the same with or without it.
+option(SOS_STACK_USAGE "Write each function's frame size (.su files) beside the objects" OFF)
+if (SOS_STACK_USAGE OR SOS_STACK_TRACE)
+    target_compile_options(sos PRIVATE $<$<COMPILE_LANGUAGE:C>:-fstack-usage>)
+endif()
+
 # The FatFs removal trace (src/files/fsops.h), for the directory tables' soak: every removal is
 # recorded with the name it looked up, the set it clears and the command behind it, to
 # /sys/log/fsops.log and `sd fsops`; a removal of another set than the one looked up (a MISMATCH)
@@ -1000,8 +1037,8 @@ if (SOS_FSOPS_LOG)
         message(FATAL_ERROR "SOS_FSOPS_LOG=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
             "none: configure with -DSOS_FSOPS_LOG=OFF (docs/design/build-targets.md §4)")
     endif()
-    target_sources(sos PRIVATE src/files/fsops.c src/files/fsops_ff.c)
-    set_source_files_properties(src/files/fsops.c src/files/fsops_ff.c
+    target_sources(sos PRIVATE src/fs/fat/fsops.c src/fs/fat/fsops_ff.c)
+    set_source_files_properties(src/fs/fat/fsops.c src/fs/fat/fsops_ff.c
         PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     target_compile_definitions(sos PRIVATE SOS_HAVE_FSOPS=1)
     message(WARNING "SOS: TEST BUILD: this image traces FatFs removals (SOS_FSOPS_LOG)")
@@ -1091,7 +1128,7 @@ if (SOS_STACK_PROTECTOR)
         src/core/memhold.c src/core/memlimit.c                  # SOS_TEST_COMMANDS
         src/core/trng_dump.c                                    # SOS_TEST_COMMANDS
         src/files/sdfault.c                                     # SOS_TEST_COMMANDS
-        src/files/fsops.c src/files/fsops_ff.c                  # SOS_FSOPS_LOG
+        src/fs/fat/fsops.c src/fs/fat/fsops_ff.c                  # SOS_FSOPS_LOG
         src/core/rootburn.c src/core/rootburn_board.c           # SOS_BURN_IMAGE
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c
