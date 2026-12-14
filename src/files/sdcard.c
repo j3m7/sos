@@ -2137,6 +2137,8 @@ static const char *hold_who;            // for the card's "unmounted by" (BY_HAN
 bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kind_t *task,
                        uint64_t *sectors, char *why, size_t why_len) {
     *sectors = 0;
+    if (!holding)
+        hold_stop = false;                      // the last hold's, a refused begin's too
     check_orphaned();
     if (card.state.mounted) {
         snprintf(why, why_len, "the card is mounted: run 'sd unmount' first");
@@ -2148,13 +2150,15 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
     }
     checking = true;
     holding = true;
-    hold_stop = false;
     hold_task = task;
     hold_who = who;
     hold_raw_sectors = hold_volume_sectors = 0;
     fs_unmount();                               // nothing left for a path call to mount
     // Initialized again for real, so a card swapped since it was last up (no card detect, a
-    // refused mount) is read afresh: its size, its CID.
+    // refused mount) is read afresh: its size, its CID. A multi-block write the driver left open
+    // is closed first.
+    if (!(card.state.m_Status & STA_NOINIT))
+        card_sync(&card);
     forget_card();
     const char *no = NULL;
     if (mode == SDCARD_HOLD_VOLUME) {

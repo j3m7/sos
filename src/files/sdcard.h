@@ -158,7 +158,8 @@ bool sdcard_hold_read(uint64_t lba, uint32_t count, uint8_t *buf);
 bool sdcard_hold_write(uint64_t lba, uint32_t count, const uint8_t *buf);
 bool sdcard_hold_sync(void);            // the driver's open multi-block write finished
 // sdcard_owner_gone() ran during the hold: every read and write fails from then on, and the
-// task of kind `task` was asked to stop. Still true after _end(), until the next begin.
+// task of kind `task` was asked to stop. Still true after _end(), until the next begin (even a
+// refused one).
 bool sdcard_hold_stopped(void);
 void sdcard_hold_end(void);
 
