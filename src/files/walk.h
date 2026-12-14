@@ -72,7 +72,6 @@ typedef enum {
                     // named. A directory that fails gets no WALK_LEAVE: its entries not given are
                     // skipped, and the walk goes on with the next entry of its parent. The start
                     // path missing is an error too (FS_NOENT or FS_NOPATH), then WALK_END.
-                    // Callers that word FatFs's results go through fs_to_fresult().
     WALK_MORE,      // a step taken with nothing to give (an entry read past, ".", ".."): call
                     // again
     WALK_END,       // all done (walk_stop() still due)

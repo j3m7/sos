@@ -1468,8 +1468,8 @@ TEST(a_full_card_says_so) {
 }
 
 // FAT16's root directory has a fixed number of entries: one more name doesn't fit, with room on
-// the card. Not "the card is full".
-TEST(a_full_directory_says_so) {
+// the card. The layer says FS_NOSPC for both causes (ext4.md §12, decision 16): "the card is full".
+TEST(a_full_directory_says_the_card_is_full) {
     disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_FAT, 1, 0);
     CHECK(disk != NULL);
     if (!disk)
@@ -1492,7 +1492,7 @@ TEST(a_full_directory_says_so) {
     }
     CHECK(made > 100 && made < 2000);
     run("mkdir /one-more");
-    CHECK_OUT("mkdir: /one-more: its directory can't take another entry\n");
+    CHECK_OUT("mkdir: /one-more: the card is full\n");
     card_end();
 }
 
@@ -1656,5 +1656,5 @@ TEST_MAIN(
     RUN(rm_r_long_lines_are_whole);
     RUN(fr_denied_says_which_cause);
     RUN(a_full_card_says_so);
-    RUN(a_full_directory_says_so);
+    RUN(a_full_directory_says_the_card_is_full);
 )

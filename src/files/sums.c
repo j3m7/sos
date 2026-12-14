@@ -14,8 +14,7 @@
 // block is taken when a file is opened and released when it's closed, which every end path
 // goes through (close_file()). The text (names shown, the list's lines, which names a list may
 // give) is sums_parse.c's. Files are read through the file layer as the shell (files_cred()),
-// their handles in the job where the FILs were; results are worded as FatFs's were
-// (fs/fs_fresult.h).
+// their handles in the job where the FILs were; results are worded by fs_strerror().
 
 #include "files/sums.h"
 
@@ -35,7 +34,6 @@
 #include "files/sha256hw.h"
 #include "files/sums_parse.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 
 #define PATH_LEN    256         // FatFs long names are up to 255 characters
 #define STEP_US     20000       // work per job step before letting the main loop run
@@ -171,7 +169,7 @@ static const char *open_file(const fs_cred_t *who, sums_job_t *j, const char *pa
         return "is a directory";
     if (err != FS_OK) {
         *missing = err == FS_NOENT || err == FS_NOPATH;
-        return files_error(fs_to_fresult(err));
+        return fs_strerror(err);
     }
     const char *why = start_hash(j);
     if (why)
@@ -205,7 +203,7 @@ static read_t read_some(shell_t *sh, sums_job_t *j, size_t *got, const char **wh
     size_t br;
     fs_err_t err = fs_read(&j->f, j->buf, sizeof(j->buf), &br);
     if (err != FS_OK) {
-        *why = files_error(fs_to_fresult(err));
+        *why = fs_strerror(err);
         close_file(j);
         return READ_ERROR;
     }
@@ -359,7 +357,7 @@ static next_t check_next(shell_t *sh, sums_job_t *j) {
             size_t br;
             fs_err_t err = fs_read(&j->list, to, room, &br);
             if (err != FS_OK) {
-                say(sh, j->alg->cmd, j->list_name, files_error(fs_to_fresult(err)));
+                say(sh, j->alg->cmd, j->list_name, fs_strerror(err));
                 return NEXT_END;
             }
             j->lines.len += br;
@@ -606,7 +604,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         }
         fs_err_t err = fs_open(&j->list, files_cred(sh), path, FS_O_READ);
         if (err != FS_OK) {
-            say(sh, alg->cmd, j->list_name, files_error(fs_to_fresult(err)));
+            say(sh, alg->cmd, j->list_name, fs_strerror(err));
             shell_job_failed(sh);
             heap_release(HEAP_FILES, j);
             return;

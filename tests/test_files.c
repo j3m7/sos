@@ -1185,8 +1185,7 @@ TEST(install_says_when_the_old_file_cant_be_removed) {
     unlink_fail = true;
     CHECK_EQ(install(true, &why), FILES_INSTALLED);
     CHECK(!strcmp(card_data("/f"), "new") && !strcmp(card_data("/f.old"), "old"));
-    CHECK_OUT("cmd: /f.old: denied (read-only, or a directory that isn't empty) "
-              "(the old file; remove it by hand)\n");
+    CHECK_OUT("cmd: /f.old: read-only (the old file; remove it by hand)\n");
 }
 
 // files_cred(): the layer's cred for a shell, by files_write_allowed()'s rule (#1196). Only the
@@ -1237,10 +1236,9 @@ TEST(make_dirs_makes_as_its_cred) {
     CHECK_EQ(files_make_dirs(&FS_USER, "relative", true), FS_INVAL);
 }
 
-// files_sync_if_due_fs() (#1196, fetch's .part): files_sync_if_due()'s rule for a handle of the
-// layer: a sync once a second has passed since the open or the last sync, not before, and the
-// sync's failure comes back.
-TEST(sync_if_due_fs_syncs_a_layer_handle_once_a_second) {
+// files_sync_if_due() (#1196, fetch's .part): a sync once a second has passed since the open or
+// the last sync, not before, and the sync's failure comes back.
+TEST(sync_if_due_syncs_a_layer_handle_once_a_second) {
     setup();
     tick = 0;
     fs_file_t f;
@@ -1249,18 +1247,18 @@ TEST(sync_if_due_fs_syncs_a_layer_handle_once_a_second) {
     uint64_t synced_at = now;
     CHECK_EQ(fs_write(&f, "ab", 2, &put), FS_OK);
     now += 999999;
-    CHECK_EQ(files_sync_if_due_fs(&f, &synced_at), FS_OK);
+    CHECK_EQ(files_sync_if_due(&f, &synced_at), FS_OK);
     CHECK_EQ(nsyncs, 0);                    // not a second yet
     now += 1;
-    CHECK_EQ(files_sync_if_due_fs(&f, &synced_at), FS_OK);
+    CHECK_EQ(files_sync_if_due(&f, &synced_at), FS_OK);
     CHECK_EQ(nsyncs, 1);
     CHECK_EQ(syncs[0].len, 2);
     CHECK_EQ(synced_at, now);
-    CHECK_EQ(files_sync_if_due_fs(&f, &synced_at), FS_OK);
+    CHECK_EQ(files_sync_if_due(&f, &synced_at), FS_OK);
     CHECK_EQ(nsyncs, 1);                    // just synced
     sync_result = FR_DISK_ERR;
     now += 1000000;
-    CHECK_EQ(files_sync_if_due_fs(&f, &synced_at), FS_IO);
+    CHECK_EQ(files_sync_if_due(&f, &synced_at), FS_IO);
     CHECK_EQ(nsyncs, 2);
     sync_result = FR_OK;
     CHECK_EQ(fs_close(&f), FS_OK);
@@ -1454,5 +1452,5 @@ TEST_MAIN(
     RUN(cp_keeps_the_old_destination_and_never_clobbers_a_part);
     RUN(files_cred_follows_the_write_rule);
     RUN(make_dirs_makes_as_its_cred);
-    RUN(sync_if_due_fs_syncs_a_layer_handle_once_a_second);
+    RUN(sync_if_due_syncs_a_layer_handle_once_a_second);
 )

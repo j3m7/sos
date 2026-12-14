@@ -40,12 +40,6 @@ uint64_t time_us_64(void) {
     return now_us += step_us;
 }
 
-const char *files_error(FRESULT fr) {
-    static char buf[32];
-    snprintf(buf, sizeof(buf), "FatFs error %d", fr);
-    return buf;
-}
-
 bool sdcard_mount(shell_t *sh) {
     (void)sh;
     return mount_ok;
@@ -327,9 +321,9 @@ TEST(the_reader_opens_as_its_shell) {
 // as FatFs's FR_INVALID_DRIVE did, in decision 25's words: "invalid name".
 TEST(a_colon_or_a_control_character_refuses_the_line) {
     card();
-    CHECK_EXPANDS("cat a:b/*", "error: can't read /a:b: FatFs error 6");     // FR_INVALID_NAME
-    CHECK_EXPANDS("cat /logs:x/*.log", "error: can't read /logs:x: FatFs error 6");
-    CHECK_EXPANDS("cat /lo\x01gs/*", "error: can't read /lo\x01gs: FatFs error 6");
+    CHECK_EXPANDS("cat a:b/*", "error: can't read /a:b: invalid name");
+    CHECK_EXPANDS("cat /logs:x/*.log", "error: can't read /logs:x: invalid name");
+    CHECK_EXPANDS("cat /lo\x01gs/*", "error: can't read /lo\x01gs: invalid name");
     CHECK_EXPANDS("cat /none/*", "cat /none/*");    // any other missing directory: no match
     card_end();
 }

@@ -30,13 +30,6 @@
 
 // --- what script_fs.c needs around it -------------------------------------------------------
 
-// The FRESULT itself, so that a check sees the result files_error() would word.
-const char *files_error(FRESULT fr) {
-    static char buf[32];
-    snprintf(buf, sizeof(buf), "FatFs error %d", fr);
-    return buf;
-}
-
 static bool mount_ok = true;
 bool sdcard_mount(shell_t *sh) {
     (void)sh;
@@ -236,37 +229,37 @@ TEST(the_same_file_is_the_same_identity_and_a_change_is_not) {
     card_end();
 }
 
-// The failures, each the FRESULT f_stat(), f_open() or f_read() gave, so files_error()'s words.
+// The failures, in fs_strerror()'s words.
 TEST(failures_keep_their_results) {
     card();
     CHECK(f_mkdir("/dir") == FR_OK);
     script_id_t id;
     CHECK_EQ(read_at("/none.sh", 0, &id), -1);
-    CHECK(!strcmp(why, "FatFs error 4"));           // FR_NO_FILE: "no such file"
+    CHECK(!strcmp(why, "no such file"));
     CHECK_EQ(read_at("/nodir/s.sh", 0, &id), -1);
-    CHECK(!strcmp(why, "FatFs error 5"));           // FR_NO_PATH: "no such directory"
+    CHECK(!strcmp(why, "no such directory"));
     CHECK_EQ(read_at("/dir", 0, &id), -1);
     CHECK(!strcmp(why, "is a directory"));
     CHECK_EQ(read_at("/", 0, &id), -1);             // the root: f_stat() has no entry for it
-    CHECK(!strcmp(why, "FatFs error 6"));           // FR_INVALID_NAME: "invalid name"
+    CHECK(!strcmp(why, "invalid name"));
     // A ':' was FatFs's drive prefix (FR_INVALID_DRIVE); "invalid name" now (decision 25).
     CHECK_EQ(read_at("/a:b.sh", 0, &id), -1);
-    CHECK(!strcmp(why, "FatFs error 6"));
+    CHECK(!strcmp(why, "invalid name"));
     char longname[300] = "/";
-    memset(longname + 1, 'x', 260);                 // over 255: FR_INVALID_NAME as before
+    memset(longname + 1, 'x', 260);                 // over 255 (decision 16)
     CHECK_EQ(read_at(longname, 0, &id), -1);
-    CHECK(!strcmp(why, "FatFs error 6"));
+    CHECK(!strcmp(why, "name too long"));
 
-    // A file open to write elsewhere: FatFs's lock (the layer's table first) says FR_LOCKED.
+    // A file open to write elsewhere: the layer's table (FatFs's lock behind it) says FS_BUSY.
     put("/w.sh", "echo\n");
     fs_file_t w;
     CHECK_EQ(fs_open(&w, &FS_USER, "/w.sh", FS_O_WRITE), FS_OK);
     CHECK_EQ(read_at("/w.sh", 0, &id), -1);
-    CHECK(!strcmp(why, "FatFs error 16"));          // FR_LOCKED: "in use by another command"
+    CHECK(!strcmp(why, "in use by another command"));
     CHECK_EQ(fs_close(&w), FS_OK);
     CHECK_EQ(read_at("/w.sh", 0, &id), 5);
 
-    // A read the card fails: FR_DISK_ERR.
+    // A read the card fails: FS_IO.
     put("/s.sh", "echo hi\n");
     fsck_disk_unmount();
     CHECK(fsck_disk_mount(disk));               // nothing cached
@@ -274,7 +267,7 @@ TEST(failures_keep_their_results) {
     fsck_disk_reads_left = 0;
     CHECK_EQ(read_at("/s.sh", 0, &id), -1);
     fsck_disk_reads_left = -1;
-    CHECK(!strcmp(why, "FatFs error 1"));
+    CHECK(!strcmp(why, "the card failed a read or write (sd shows the counts)"));
     card_end();
 }
 

@@ -15,9 +15,8 @@
 // (files_install_part()). gzip works the same way the other way round: <name> to
 // <name>.gz.part, renamed to <name>.gz at the end of the input.
 //
-// The card through the file layer (src/fs/fs.h), as the shell (files_cred()). Results reach
-// files_error() and files_error_at() as the FRESULT FatFs gave (fs/fs_fresult.h), so the words
-// stay theirs.
+// The card through the file layer (src/fs/fs.h), as the shell (files_cred()), its results worded
+// by fs_strerror().
 //
 // Memory: the job (two file handles, three paths, the two buffers: ~10 KB) and zlib's: ~40 KB to
 // decode (GZ_HEAP), ~54 KB to encode (GZW_HEAP). The decoder's 32 KB window goes to the PSRAM pool
@@ -45,7 +44,6 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 
 #define PATH_LEN    256             // FatFs long names are up to 255 characters
 #define STEP_US     20000           // work per job step before letting the main loop run
@@ -88,13 +86,13 @@ typedef struct {
 // --- one file ------------------------------------------------------------------------------------
 
 // Close the file being decoded. Without `keep_output`, delete the .part (as the shell `sh`).
-static FRESULT close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
+static fs_err_t close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
     if (!j->from_pipe)
         fs_close(&j->in);
-    FRESULT fr = FR_OK;
+    fs_err_t err = FS_OK;
     if (!j->to_out) {
-        fr = fs_to_fresult(fs_close(&j->out));
-        if ((!keep_output || fr != FR_OK) && !files_card_changed(j->hold))
+        err = fs_close(&j->out);
+        if ((!keep_output || err != FS_OK) && !files_card_changed(j->hold))
             fs_remove(files_cred(sh), j->part_path);    // (else the name is on another card
                                                         // now, #446)
     }
@@ -103,7 +101,7 @@ static FRESULT close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
     else
         gz_end(&j->gz);
     j->open = false;
-    return fr;
+    return err;
 }
 
 static void file_failed(shell_t *sh, gzjob_t *j, const char *why) {
@@ -119,11 +117,11 @@ static void file_done(shell_t *sh, gzjob_t *j) {
     bool zeros = !j->gzip && j->gz.trailing_zeros;
     uint64_t in_bytes = j->gzip ? j->gzw.in_total : j->gz.in_total;
     uint64_t out_bytes = j->gzip ? j->gzw.out_total : j->gz.out_total;
-    FRESULT fr = close_file(sh, j, true);
+    fs_err_t err = close_file(sh, j, true);
     if (j->to_out)
         return;
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error(fr));
+    if (err != FS_OK) {
+        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, fs_strerror(err));
         shell_job_failed(sh);
         return;
     }
@@ -139,9 +137,8 @@ static void file_done(shell_t *sh, gzjob_t *j) {
     }
     if (zeros)
         shell_eprintf(sh, "gunzip: %s: ignoring trailing zeros\n", j->arg);
-    if (!j->keep && (fr = fs_name_to_fresult(fs_remove(files_cred(sh), j->in_path))) != FR_OK)
-        shell_eprintf(sh, "%s: %s: not deleted: %s\n", j->cmd, j->arg,
-                      files_error_at(fr, FILES_DELETE, j->in_path));
+    if (!j->keep && (err = fs_remove(files_cred(sh), j->in_path)) != FS_OK)
+        shell_eprintf(sh, "%s: %s: not deleted: %s\n", j->cmd, j->arg, fs_strerror(err));
     uint64_t us = time_us_64() - j->t0;
     unsigned long long ms = (unsigned long long)(us / 1000);
     if (j->gzip) {                          // speed: of the input, as for gunzip's output
@@ -272,20 +269,19 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
         }
     }
     const fs_cred_t *who = files_cred(sh);
-    FRESULT fr = fs_to_fresult(fs_open(&j->in, who, j->in_path, FS_O_READ));
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error(fr));
+    fs_err_t err = fs_open(&j->in, who, j->in_path, FS_O_READ);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, fs_strerror(err));
         return false;
     }
     // A new .part only: one already there is someone's file (#556).
-    if (!j->to_out && (fr = fs_name_to_fresult(fs_open(&j->out, who, j->part_path,
-                                                       FS_O_WRITE | FS_O_CREATE | FS_O_EXCL)))
-                      != FR_OK) {
-        if (fr == FR_EXIST)
+    if (!j->to_out && (err = fs_open(&j->out, who, j->part_path,
+                                     FS_O_WRITE | FS_O_CREATE | FS_O_EXCL)) != FS_OK) {
+        if (err == FS_EXIST)
             files_part_exists(sh, j->cmd, path_basename(j->part_path));
         else
             shell_eprintf(sh, "%s: %s: %s\n", j->cmd, path_basename(j->part_path),
-                          files_error_at(fr, FILES_CREATE, j->part_path));
+                          fs_strerror(err));
         fs_close(&j->in);
         return false;
     }
@@ -318,9 +314,9 @@ static bool put_out(shell_t *sh, gzjob_t *j) {
         return false;
     }
     if (err == FS_OK)
-        err = files_sync_if_due_fs(&j->out, &j->synced_at);
+        err = files_sync_if_due(&j->out, &j->synced_at);
     if (err != FS_OK) {
-        file_failed(sh, j, files_error(fs_to_fresult(err)));
+        file_failed(sh, j, fs_strerror(err));
         return false;
     }
     j->out_pos += n;
@@ -373,7 +369,7 @@ static bool advance(shell_t *sh, gzjob_t *j) {
         size_t br;
         fs_err_t err = fs_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
         if (err != FS_OK) {
-            file_failed(sh, j, files_error(fs_to_fresult(err)));
+            file_failed(sh, j, fs_strerror(err));
             return true;
         }
         j->in_pos = 0;

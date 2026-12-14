@@ -190,16 +190,6 @@ void files_release(files_hold_t hold) {
     holders--;
 }
 
-const char *files_error(FRESULT fr) {
-    switch ((FRESULT)fr) {
-    case FR_NO_FILE: return "no such file";
-    case FR_NO_PATH: return "no such directory";
-    case FR_DISK_ERR: return "disk error";
-    case FR_INVALID_NAME: return "invalid name";
-    default:         return "error";
-    }
-}
-
 // files.c's rule (FS_CONSOLE for an admin shell, else FS_USER), and which shell asked last.
 static int cred_calls;
 static const shell_t *cred_shell;
@@ -584,7 +574,7 @@ TEST(a_read_error_is_said) {
     memset(data, 'x', sizeof(data));
     card_put("/long", data, sizeof(data));
     run("sha256sum long abc");
-    CHECK_OUT("sha256sum: long: disk error\nsha256sum: abc: disk error\n");
+    CHECK_OUT("sha256sum: long: the card failed a read or write (sd shows the counts)\nsha256sum: abc: the card failed a read or write (sd shows the counts)\n");
 }
 
 TEST(output_waits_for_room) {
@@ -858,7 +848,7 @@ TEST(check_read_error_of_a_listed_file) {
     read_result = FR_DISK_ERR;
     read_fail_after = 2;                // the list, then the file's first block
     run("sha256sum -c SUMS");
-    CHECK_OUT("long: disk error\nsha256sum: SUMS: disk error\n0 OK, 1 unreadable\n");
+    CHECK_OUT("long: the card failed a read or write (sd shows the counts)\nsha256sum: SUMS: the card failed a read or write (sd shows the counts)\n0 OK, 1 unreadable\n");
 }
 
 // --- the SHA-256 block --------------------------------------------------------------------------
@@ -926,7 +916,7 @@ TEST(a_read_error_releases_the_block) {
     read_result = FR_DISK_ERR;
     read_fail_after = 1;
     run("sha256sum long");
-    CHECK_OUT("sha256sum: long: disk error\n");
+    CHECK_OUT("sha256sum: long: the card failed a read or write (sd shows the counts)\n");
     CHECK_EQ(fake_sha256.abandoned, 1);
 }
 

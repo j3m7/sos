@@ -15,7 +15,6 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 
 #define GLOB_PATH_LEN 256       // as the file commands: FatFs long names are up to 255 characters
 // A line's reading stops past this, well inside the 8 s watchdog: GLOB_SCAN_MAX bounds the
@@ -79,14 +78,14 @@ static glob_open_t dir_open(glob_fs_t *fs, const char *path) {
     // A ':' (FatFs's drive prefix, FR_INVALID_DRIVE) or a control character (where FatFs cut the
     // path) refused the line, and still does, in decision 25's words (ext4.md §12): "invalid name".
     if (err == FS_INVAL && odd_name(r->path)) {
-        failed(r, files_error(FR_INVALID_NAME));
+        failed(r, fs_strerror(err));
         return GLOB_OPEN_FAILED;
     }
     // Not there, or a file: FatFs's FR_NO_PATH, FR_NO_FILE and FR_INVALID_NAME, the last now
     // FS_INVAL or FS_NAMETOOLONG.
     if (err == FS_NOPATH || err == FS_NOENT || err == FS_INVAL || err == FS_NAMETOOLONG)
         return GLOB_OPEN_NONE;
-    failed(r, files_error(fs_to_fresult(err)));
+    failed(r, fs_strerror(err));
     return GLOB_OPEN_FAILED;
 }
 
@@ -97,7 +96,7 @@ static const char *dir_next(glob_fs_t *fs, bool *dir) {
         return NULL;
     fs_err_t err = fs_readdir(&r->dir, &r->st);
     if (err != FS_OK) {
-        failed(r, files_error(fs_to_fresult(err)));
+        failed(r, fs_strerror(err));
         return NULL;
     }
     if (!r->st.name[0])

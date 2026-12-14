@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // See tail.h. The card is read through the file layer as the shell (files_cred()); results are
-// worded as FatFs's were (fs/fs_fresult.h), so the messages keep their words.
+// worded by fs_strerror().
 
 #include "files/tail.h"
 
@@ -19,7 +19,6 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 
 #define PATH_LEN     256
 #define LINES_MAX    999999ul       // as `| tail <n>`
@@ -55,39 +54,38 @@ static size_t last_lines(const char *buf, size_t len, unsigned long want) {
     return i;
 }
 
-// What `path` is, as f_stat() said it: FR_OK with whether it is a directory and its size, or the
-// FRESULT for files_error()'s words (fs/fs_fresult.h). Not inlined: the fs_stat_t (288 bytes)
-// is this frame's alone, not under the read that follows.
-static __attribute__((noinline)) FRESULT stat_at(const fs_cred_t *who, const char *path,
-                                                 bool *dir, uint64_t *size) {
+// What `path` is: FS_OK with whether it is a directory and its size, or why not. Not inlined:
+// the fs_stat_t (288 bytes) is this frame's alone, not under the read that follows.
+static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const char *path,
+                                                  bool *dir, uint64_t *size) {
     fs_stat_t st;
     fs_err_t err = fs_stat(who, path, &st);
     if (err != FS_OK)
-        return fs_to_fresult(err);
+        return err;
     // A directory named by itself, which after path_resolve() is the root alone: FatFs's f_stat()
     // reads no entry for it and said FR_INVALID_NAME ("invalid name", not "is a directory"),
     // where the layer gives an unnamed directory.
     if (st.kind == FS_KIND_DIR && !st.name[0])
-        return FR_INVALID_NAME;
+        return FS_INVAL;
     *dir = st.kind == FS_KIND_DIR;
     *size = st.size;
-    return FR_OK;
+    return FS_OK;
 }
 
 // Read buf from the file at `pos`, up to `max` bytes, as `who`; the file is closed again before
 // returning. The handle is on this frame, where the FIL was: it is never held between steps.
-static FRESULT read_at(const fs_cred_t *who, tail_job_t *j, uint64_t pos, size_t max,
-                       size_t *got) {
+static fs_err_t read_at(const fs_cred_t *who, tail_job_t *j, uint64_t pos, size_t max,
+                        size_t *got) {
     fs_file_t f;
     *got = 0;
     fs_err_t err = fs_open(&f, who, j->path, FS_O_READ);
     if (err != FS_OK)
-        return fs_to_fresult(err);
+        return err;
     err = fs_seek(&f, pos);
     if (err == FS_OK)
         err = fs_read(&f, j->buf, max, got);
     fs_err_t cr = fs_close(&f);
-    return fs_to_fresult(err != FS_OK ? err : cr);
+    return err != FS_OK ? err : cr;
 }
 
 static bool tail_end(tail_job_t *j, bool ok, shell_t *sh) {
@@ -114,18 +112,17 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
     const fs_cred_t *who = files_cred(sh);
     bool dir = false;
     uint64_t size = 0;
-    FRESULT fr = stat_at(who, j->path, &dir, &size);
-    if (fr == FR_OK && dir)
-        fr = FR_DENIED;
+    fs_err_t err = stat_at(who, j->path, &dir, &size);
+    if (err == FS_OK && dir)
+        err = FS_ISDIR;
     size_t got = 0;
     uint64_t from = 0;
-    if (fr == FR_OK) {
+    if (err == FS_OK) {
         from = size > TAIL_FILE_READ ? size - TAIL_FILE_READ : 0;
-        fr = read_at(who, j, from, TAIL_FILE_READ, &got);
+        err = read_at(who, j, from, TAIL_FILE_READ, &got);
     }
-    if (fr != FR_OK) {
-        files_say(sh, true, "tail: ", j->name, ": ",
-                  fr == FR_DENIED ? "is a directory" : files_error(fr), NULL);
+    if (err != FS_OK) {
+        files_say(sh, true, "tail: ", j->name, ": ", fs_strerror(err), NULL);
         j->failed = true;
         return LOAD_SKIPPED;
     }
@@ -174,13 +171,13 @@ static bool poll_file(shell_t *sh, tail_job_t *j) {
     const fs_cred_t *who = files_cred(sh);
     bool dir = false;
     uint64_t size = 0;
-    FRESULT fr = stat_at(who, j->path, &dir, &size);
-    if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
+    fs_err_t err = stat_at(who, j->path, &dir, &size);
+    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR) {
         files_say(sh, true, "tail: ", j->name, ": gone", NULL);
         return false;
     }
-    if (fr != FR_OK) {
-        files_say(sh, true, "tail: ", j->name, ": ", files_error(fr), NULL);
+    if (err != FS_OK) {
+        files_say(sh, true, "tail: ", j->name, ": ", fs_strerror(err), NULL);
         return false;
     }
     if (size < j->pos) {
@@ -191,11 +188,11 @@ static bool poll_file(shell_t *sh, tail_job_t *j) {
         return true;
     uint64_t more = size - j->pos;
     size_t got;
-    fr = read_at(who, j, j->pos, more < TAIL_CHUNK ? (size_t)more : TAIL_CHUNK, &got);
-    if (fr == FR_LOCKED)                    // another writer holds it (FS_BUSY): the next poll
+    err = read_at(who, j, j->pos, more < TAIL_CHUNK ? (size_t)more : TAIL_CHUNK, &got);
+    if (err == FS_BUSY)                     // another writer holds it: the next poll
         return true;
-    if (fr != FR_OK) {
-        files_say(sh, true, "tail: ", j->name, ": ", files_error(fr), NULL);
+    if (err != FS_OK) {
+        files_say(sh, true, "tail: ", j->name, ": ", fs_strerror(err), NULL);
         return false;
     }
     j->pos += got;

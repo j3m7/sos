@@ -216,11 +216,10 @@ its own working directory (`shell_t.cwd`).
   `fs_file_t` handles in their jobs (internal RAM: the FatFs `FIL` inside is a DMA target), and
   `mkdir`, `mv`, `cp`'s `.part` and tee's file go through `fs_mkdir()`, `fs_rename()`,
   `fs_remove()` and `fs_open()`. `pipe_file_open()` takes the line's shell for it. Each command
-  still checks `files_write_allowed()` first, and words a failure as before: the layer's code is
-  turned back into FatFs's `FRESULT` (`fs_to_fresult()`, `fs_name_to_fresult()`) for
-  `files_error()` and `files_error_at()`. `files_error()`, `files_error_at()`,
-  `files_sync_if_due()` (a `FIL`) and `files_being_written()` (a `FILINFO`) keep FatFs's types
-  for the modules not yet on the layer (tar, gzip and the rest), until #1198.
+  still checks `files_write_allowed()` first, and words a failure with `fs_strerror()`.
+  `files_sync_if_due()` syncs a layer handle about once a second. `files_error()` and
+  `files_error_at()` keep FatFs's `FRESULT` for the modules that still word one (stage.c, mail,
+  and the rest), until #1198.
 
 - **Jobs:** `ls`, `cat` and `cp` run as shell jobs, a bounded amount of work per main-loop pass
   (see `shell/`). Ctrl-C stops them, and a stopped `cp` removes its partial copy.
@@ -257,8 +256,7 @@ its own working directory (`shell_t.cwd`).
   may not change (`/var` for a user); one `who` may not make is `FS_ACCES`. `man install` and
   `timectl zone install` pass `FS_SYSTEM` (fixed sources), `tls roots add`, `sd test` and
   `psram` (console-only commands) their shell's cred, and `mail add`'s account store
-  `FS_CONSOLE`. Callers still on FatFs word the result through `fs_name_to_fresult()`
-  (`fs/fs_fresult.h`, until #1198).
+  `FS_CONSOLE`.
 - **`files_install_part()`** and **`samepath`** look names up and rename them through the layer
   (`files_install_part()` with `files_cred(sh)`); `samepath_stat_t` holds an `fs_stat_t`.
 

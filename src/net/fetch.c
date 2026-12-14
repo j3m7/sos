@@ -225,7 +225,7 @@ static FRESULT flush(fetch_job_t *j) {
     hash(j, j->u.buf, j->buf_len);
     j->written += j->buf_len;
     j->buf_len = 0;
-    return fs_to_fresult(files_sync_if_due_fs(&j->f, &j->synced_at));
+    return fs_to_fresult(files_sync_if_due(&j->f, &j->synced_at));
 }
 
 // The .part is complete and closed: put it in place of <file> (files_install_part(), which moves

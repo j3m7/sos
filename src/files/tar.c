@@ -43,8 +43,7 @@
 //
 // The card through the file layer (src/fs/fs.h), as the shell (files_cred()): every name comes
 // from the archive or the command line, so a protected path is the console's alone, as
-// files_write_allowed() says first. Results reach files_error() and files_error_at() as the
-// FRESULT FatFs gave (fs/fs_fresult.h), so the words stay theirs.
+// files_write_allowed() says first. Results are worded by fs_strerror().
 //
 // Memory: the job (two file handles, the parser with its name and pax buffers, two 4 KB buffers,
 // paths: ~22 KB) and, for a gzipped archive, zlib's ~40 KB, refused at the start when that would
@@ -76,7 +75,6 @@
 #include "files/sdcard.h"
 #include "files/tar_parse.h"
 #include "fs/fs.h"
-#include "fs/fs_fresult.h"
 #include "shell/progline.h"
 #include "time/tzshow.h"
 
@@ -342,7 +340,7 @@ static bool make_parents(shell_t *sh, tarjob_t *j, const char *name) {
             }
             err = fs_mkdir(who, dir);
             if (err != FS_OK) {
-                skip(sh, j, name, files_error_at(fs_name_to_fresult(err), FILES_CREATE, dir));
+                skip(sh, j, name, fs_strerror(err));
                 return false;
             }
             seen_add(sh, j, dir);
@@ -369,11 +367,11 @@ static way_t in_the_way(shell_t *sh, tarjob_t *j) {
     size_t tlen = strlen(j->target);
     const fs_cred_t *who = files_cred(sh);
     uint8_t kind;
-    FRESULT fr = fs_to_fresult(kind_at(who, j->dest, &kind));
-    if (fr == FR_NO_FILE)
+    fs_err_t err = kind_at(who, j->dest, &kind);
+    if (err == FS_NOENT)
         return WAY_CLEAR;
-    if (fr != FR_OK) {
-        skip(sh, j, name, files_error(fr));
+    if (err != FS_OK) {
+        skip(sh, j, name, fs_strerror(err));
         return WAY_SKIP;
     }
     char *stored = j->work;
@@ -475,11 +473,11 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     const fs_cred_t *who = files_cred(sh);
     j->replace = false;
     if (dir) {
-        FRESULT fr = fs_name_to_fresult(fs_mkdir(who, j->dest));
-        if (fr == FR_EXIST && in_the_way(sh, j) != WAY_CLEAR)
+        fs_err_t err = fs_mkdir(who, j->dest);
+        if (err == FS_EXIST && in_the_way(sh, j) != WAY_CLEAR)
             return;                         // merged, or skipped
-        if (fr != FR_OK) {
-            skip(sh, j, name, files_error_at(fr, FILES_CREATE, j->dest));
+        if (err != FS_OK) {
+            skip(sh, j, name, fs_strerror(err));
             return;
         }
         seen_add(sh, j, j->dest);
@@ -495,15 +493,14 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     if ((seen_has(j, j->dest) || !parent_made(j)) && in_the_way(sh, j) == WAY_SKIP)
         return;
     // FS_O_EXCL: never someone's .part (#556).
-    FRESULT fr = fs_name_to_fresult(fs_open(&j->out, who, j->part,
-                                            FS_O_WRITE | FS_O_CREATE | FS_O_EXCL));
-    if (fr != FR_OK) {
-        if (fr == FR_EXIST) {               // named, whole (#886): a long name's is cut (partname.h)
+    fs_err_t err = fs_open(&j->out, who, j->part, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+    if (err != FS_OK) {
+        if (err == FS_EXIST) {              // named, whole (#886): a long name's is cut (partname.h)
             say_with(sh, j, name[0] ? name : "(a name too long to show)", path_basename(j->part),
                      "exists (move or remove it)");
             j->skipped++;
         } else {
-            skip(sh, j, name, files_error_at(fr, FILES_CREATE, j->part));
+            skip(sh, j, name, fs_strerror(err));
         }
         return;
     }
@@ -520,10 +517,10 @@ static void end_file(shell_t *sh, tarjob_t *j) {
     // Closed with the entry's date, in the close's own write of the directory entry (#681): no
     // lookup of the name afterwards. A date FAT can't hold closes plainly, and the file keeps
     // the extraction's.
-    FRESULT fr = fs_to_fresult(fs_close_at(&j->out, j->mtime));
-    if (fr != FR_OK) {
+    fs_err_t err = fs_close_at(&j->out, j->mtime);
+    if (err != FS_OK) {
         fs_remove(who, j->part);
-        skip(sh, j, entry, files_error(fr));
+        skip(sh, j, entry, fs_strerror(err));
         return;
     }
     const char *why = NULL;
@@ -531,15 +528,15 @@ static void end_file(shell_t *sh, tarjob_t *j) {
     if (!j->replace) {
         // Nothing was in the way when the entry started (or it wasn't asked, see start_entry()):
         // the rename alone, which refuses a name that exists.
-        fr = fs_name_to_fresult(fs_rename(who, j->part, j->dest, 0));
-        way_t way = fr == FR_EXIST ? in_the_way(sh, j) : WAY_CLEAR;
+        err = fs_rename(who, j->part, j->dest, 0);
+        way_t way = err == FS_EXIST ? in_the_way(sh, j) : WAY_CLEAR;
         if (way == WAY_SKIP) {
             fs_remove(who, j->part);
             return;                         // skipped, and said why
         }
-        if (fr != FR_OK && way != WAY_REPLACE) {
+        if (err != FS_OK && way != WAY_REPLACE) {
             r = FILES_NOT_INSTALLED;
-            why = files_error(fr);
+            why = fs_strerror(err);
         }
     }
     if (j->replace)
@@ -753,7 +750,7 @@ static bool refill(shell_t *sh, tarjob_t *j) {
     } else {
         fs_err_t err = fs_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
         if (err != FS_OK)
-            return finish(sh, j, files_error(fs_to_fresult(err)));
+            return finish(sh, j, fs_strerror(err));
         j->arc_read += br;
     }
     j->eof = br == 0;
@@ -795,9 +792,9 @@ static bool advance(shell_t *sh, tarjob_t *j) {
             if (err == FS_NOSPC)            // a short write: FatFs's FR_OK with fewer bytes
                 return finish(sh, j, "card full");
             if (err == FS_OK)
-                err = files_sync_if_due_fs(&j->out, &j->synced_at);
+                err = files_sync_if_due(&j->out, &j->synced_at);
             if (err != FS_OK)
-                return finish(sh, j, files_error(fs_to_fresult(err)));
+                return finish(sh, j, fs_strerror(err));
             if (tar_entry_done(&j->tar))
                 end_file(sh, j);
         }
@@ -1006,7 +1003,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     if (err == FS_OK && (err = fs_read(&j->in, j->in_buf, sizeof(j->in_buf), &br)) != FS_OK)
         fs_close(&j->in);
     if (err != FS_OK) {
-        shell_eprintf(sh, "tar: %s: %s\n", argv[2], files_error(fs_to_fresult(err)));
+        shell_eprintf(sh, "tar: %s: %s\n", argv[2], fs_strerror(err));
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         bigjob_end(shell_job_owner(sh));
