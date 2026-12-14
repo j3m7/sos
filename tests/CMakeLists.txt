@@ -206,10 +206,10 @@ target_include_directories(test_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs 
 add_test(NAME files COMMAND test_files)
 
 # src/ssh/sftp_fs.c: the SFTP server's file functions (when an upload's file is synced, #224),
-# with the real src/files/files.c behind them, over the same stand-ins as test_files.
+# with the real src/files/files.c behind them, over the layer's backend in memory (FS_MEM_SRC).
 add_executable(test_sftp_fs ${SOS_ROOT}/src/core/loopwake.c test_sftp_fs.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_STUB_SRC})
+    ${FS_MEM_SRC})
 target_include_directories(test_sftp_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
 add_test(NAME sftp_fs COMMAND test_sftp_fs)
