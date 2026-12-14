@@ -16,6 +16,9 @@
 #include "core/keyprov.h"
 #include "core/heap.h"
 #include "core/log.h"
+#ifdef SOS_TEST_COMMANDS
+#include "core/stackmon.h"
+#endif
 #include "ff.h"
 #include "files/sdcard.h"
 #include "files/files.h"
@@ -159,7 +162,26 @@ static int io_write(void *ctx, const uint8_t *buf, size_t n) {
     return tls_write(ctx, buf, n);
 }
 
+#ifdef SOS_TEST_COMMANDS
+// `mem stack sync` (docs/design/ext4.md §12, decision 27), test builds only: the stack peak of a
+// mail sync alone, without its TLS login's. mail_sync_cmd() takes the request (stackmon.h); the
+// sync's work repaints the stack when it first runs, the session logged in (sync_work()); and the
+// peak since is said when the work ends (stack_said()). A job that ends any other way (Ctrl-C,
+// the connection lost) says nothing. One mail job runs at a time.
+static enum { STACK_OFF, STACK_ARMED, STACK_COUNTING } stack_watch;
+
+static void stack_said(shell_t *sh) {
+    if (stack_watch == STACK_COUNTING)
+        shell_printf(sh, "mail sync: stack: peak %u of %u bytes from its login's end (mem stack "
+                         "sync)\n", (unsigned)stackmon_peak(), (unsigned)stackmon_size());
+    stack_watch = STACK_OFF;
+}
+#endif
+
 static void job_free(login_job_t *j) {
+#ifdef SOS_TEST_COMMANDS
+    stack_watch = STACK_OFF;                // a request not met goes with its job
+#endif
     if (j->work_end)
         j->work_end(j, false);
     if (j->m) {
@@ -464,6 +486,9 @@ static bool login_step_inner(shell_t *sh, void *arg, bool cancel) {
     mail_state_t st = mail_session_step(&j->s, now_ms());
     bool working = st == MAIL_S_READY || (st == MAIL_S_BUSY && j->work);
     if (working && (!j->work || j->work(sh, j))) {
+#ifdef SOS_TEST_COMMANDS
+        stack_said(sh);                     // the work is over: before the logout
+#endif
         mail_session_logout(&j->s, now_ms());
         st = mail_session_step(&j->s, now_ms());
     }
@@ -1030,6 +1055,7 @@ typedef struct {
 } sync_target_t;
 
 typedef struct {
+    const fs_cred_t *who;               // the command's shell's (files_cred()): every folder's sync
     folders_t *fs;                      // LIST's answer until the targets are chosen (HEAP_MAIL)
     struct pick_work *pick;             // the Trash and targets' choice, freed with fs (HEAP_MAIL):
                                         // taken with the rest at the admission, not after login
@@ -1401,6 +1427,12 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
     if (j->s.st != MAIL_S_READY)
         return false;
     if (w->phase == 0) {
+#ifdef SOS_TEST_COMMANDS
+        if (stack_watch == STACK_ARMED) {   // logged in: the sync's own work starts here
+            (void)stackmon_repaint();
+            stack_watch = STACK_COUNTING;
+        }
+#endif
         mail_session_handler(&j->s, &folders_handler, w->fs);
         imap_cmd_t *c = mail_session_command(&j->s, "LIST");
         if (!c) {
@@ -1449,7 +1481,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
         return true;
     }
     mail_sync_opts_t o = {
-        .folder = t->name, .folder_len = t->len, .maildir = t->maildir,
+        .who = w->who, .folder = t->name, .folder_len = t->len, .maildir = t->maildir,
         .state_file = t->state, .cap = j->a.cap, .bytes_cap = left, .clock_us = clock_us,
         .card_gen = sdcard_generation, .gen = w->gen,
         .deadline = true, .deadline_ms = w->deadline_ms,
@@ -1487,6 +1519,9 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     login_job_t *j = new_job(sh, "mail sync");
     if (!j)
         return;
+#ifdef SOS_TEST_COMMANDS
+    stack_watch = stackmon_take_arm() ? STACK_ARMED : STACK_OFF;    // `mem stack sync`, once
+#endif
     const char *err = mail_store_load(name, &j->a);
     if (!err)
         err = mailkey_open(&j->a, j->pw, sizeof(j->pw));
@@ -1534,7 +1569,7 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
         if (w) {
             w->fs = fs;
             w->pick = pick;
-            // DMA target: embeds FILs (psram.md §3.2)
+            // DMA target: embeds fs_file_ts, with FatFs's FILs in them (psram.md §3.2)
             w->y = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, mail_sync_size(j->a.cap));
         }
         if (!w || !fs || !pick || !w->y)
@@ -1555,6 +1590,7 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     }
     if (folder)
         strcpy(w->only, folder);
+    w->who = files_cred(sh);                // the sync's file calls, all of them (sync.h)
     w->gen = sdcard_generation();           // the card the account came from
     w->deadline_ms = now_ms() + sync_limit_ms();    // from the job's start, login included
     j->pw_len = strlen(j->pw);

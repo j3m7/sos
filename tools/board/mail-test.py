@@ -8,7 +8,13 @@
 # password appears nowhere: not in any output, the account file, dmesg or the logs. Then the
 # account is removed again.
 #
-#   SOS_CONSOLE_PASSWORD=... tools/board/mail-test.py --who NAME [--folders] [--sync [--cap N]]
+#   SOS_CONSOLE_PASSWORD=... tools/board/mail-test.py --who NAME [--folders] [--sync [--cap N]
+#                            [--sync-stack]]
+#
+# --sync-stack, on a SOS_TEST_COMMANDS image (docs/design/ext4.md §12, decision 27): `mem stack
+# sync` before the run's `mail sync`, so that sync counts core 0's stack peak from the end of its
+# login (the TLS login's depth left out) and prints it at its end; the run reports that peak
+# against decision 27's 4 KB. Without it the run and its checks are as before.
 #
 # The test account comes from a file of three lines, MAIL_TEST_HOST=, MAIL_TEST_USER= and
 # MAIL_TEST_APP_PASSWORD=, at ~/.config/sos/mail-test.env (or $MAIL_TEST_ENV), mode 600, outside
@@ -855,6 +861,27 @@ def changes_steps(ch, run, a, cfg):
 
 
 
+SYNC_STACK = re.compile(r"^mail sync: stack: peak (\d+) of (\d+) bytes", re.M)
+
+
+def sync_stack_arm(ch, run):
+    """--sync-stack: `mem stack sync` (a SOS_TEST_COMMANDS image), for the next mail sync."""
+    out = cmd(ch, run, "mem stack sync")
+    run.check("mem stack sync: the next mail sync counts its own stack peak",
+              "the next mail sync" in out, "" if "the next mail sync" in out else
+              "is this a SOS_TEST_COMMANDS image?")
+
+
+def sync_stack_report(run, out):
+    """--sync-stack: the peak the sync printed at its end, against decision 27's 4 KB."""
+    m = SYNC_STACK.search(out)
+    run.check("mail sync: its own stack peak, from its login's end", m is not None)
+    if m:
+        peak = int(m.group(1))
+        run.note(f"sync-only stack peak: {peak} of {m.group(2)} bytes; decision 27's 4096: "
+                 + ("within" if peak <= 4096 else f"over by {peak - 4096} (rerun to confirm)"))
+
+
 def sync_steps(ch, run, a, cfg):
     """--sync: Ctrl-C mid-sync, a sync, list, read and the rest. A sync the board refuses up front
     for want of memory is reported as refused, and the steps that need it are skipped (#712)."""
@@ -879,12 +906,16 @@ def sync_steps(ch, run, a, cfg):
                  "exercised this time")
     out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/tmp")
     run.check("no tmp/ leftovers after Ctrl-C", "0 files" in out or "no such file" in out)
+    if a.sync_stack:
+        sync_stack_arm(ch, run)
     t0 = time.monotonic()
     out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=a.sync_timeout)
     why = refusal(out)
     if why:                                     # the steps below need this sync (#712)
         run.refuse("mail sync", why)
         return
+    if a.sync_stack:
+        sync_stack_report(run, out)
     run.check("mail sync: an INBOX line",
               re.search(r"^INBOX: \d+ new.*kept of \d+ on the server", out, re.M) is not None,
               f"{time.monotonic() - t0:.0f} s")
@@ -1400,6 +1431,10 @@ def main():
                     "serial in boards.conf)")
     ap.add_argument("--folders", action="store_true", help="also mail folders")
     ap.add_argument("--sync", action="store_true", help="also mail sync, list and read")
+    ap.add_argument("--sync-stack", action="store_true",
+                    help="with --sync, on a SOS_TEST_COMMANDS image: mem stack sync before the "
+                         "run's mail sync, and the stack peak of the sync alone, from its login's "
+                         "end, reported against decision 27's 4 KB (docs/design/ext4.md §12)")
     ap.add_argument("--changes", action="store_true",
                     help="with --sync: flag, move, delete and a permanent delete in Trash, "
                          "only of this run's own messages in the sos-test folder (2d)")
@@ -1464,6 +1499,8 @@ def main():
         ap.error("--reply-kept goes with --reply")
     if a.sync_edge and not a.reply_kept:
         ap.error("--sync-edge goes with --reply-kept")
+    if a.sync_stack and not a.sync:
+        ap.error("--sync-stack goes with --sync")
 
     env = os.environ.get("MAIL_TEST_ENV", os.path.expanduser("~/.config/sos/mail-test.env"))
     if not os.path.exists(env):
