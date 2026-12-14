@@ -78,6 +78,10 @@ static int ext4_bdif_bread(struct ext4_blockdev *bdev, void *buf,
 static int ext4_bdif_bwrite(struct ext4_blockdev *bdev, const void *buf,
 			    uint64_t blk_id, uint32_t blk_cnt)
 {
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): nothing reaches the card
+	 * after an error inside a transaction or in the journal. */
+	if (bdev->write_error)
+		return EROFS;
 	ext4_bdif_lock(bdev);
 	int r = bdev->bdif->bwrite(bdev, buf, blk_id, blk_cnt);
 	bdev->bdif->bwrite_ctr++;
@@ -95,6 +99,7 @@ int ext4_block_init(struct ext4_blockdev *bdev)
 		   bdev->bdif->bread &&
 		   bdev->bdif->bwrite);
 
+	bdev->write_error = 0;	/* Changed by SOS: a new mount writes */
 	if (bdev->bdif->ph_refctr) {
 		bdev->bdif->ph_refctr++;
 		return EOK;

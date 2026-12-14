@@ -116,7 +116,7 @@ static bool make(base_t *b, bool cut_midway, uint8_t **out)
 {
     static const uint8_t uuid[16] = {0x53, 0x4f, 0x53, 0xf0};
     ramdisk_t rd;
-    if (!ramdisk_open(&rd, b->bytes) || ext4_format(&rd.bd, b->p, uuid) != EOK)
+    if (!ramdisk_open(&rd, b->bytes) || ext4_format(&rd.bd, b->p, uuid, NULL) != EOK)
         return false;
     *out = malloc((size_t)b->bytes);
     if (!*out)
@@ -247,7 +247,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (ext4_device_register(&rd.bd, "sd") != EOK)
         abort();
     if (ext4_mount("sd", MP, false) == EOK) {
-        if (ext4_recover(MP) == EOK && ext4_journal_start(MP) == EOK) {
+        bool started = ext4_recover(MP) == EOK && ext4_journal_start(MP) == EOK;
+        if (started) {
             walked = 0;
             walk(MP, 0);
             put(MP "many/new", 3000, 3);
@@ -256,9 +257,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             ext4_fremove(MP "many/a-rather-long-name-to-fill-blocks-001");
             ext4_dir_mk(MP "etc/made");
             ext4_dir_rm(MP "etc/deep");
-            ext4_journal_stop(MP);
         }
-        ext4_umount(MP);
+        // As the backend does (lib/lwext4/SOS-CHANGES.md): after a failed recovery or journal
+        // start, once the device refuses writes, or when the stop fails, the mount is let go
+        // without writing.
+        if (!started || rd.bd.write_error || ext4_journal_stop(MP) != EOK)
+            ext4_umount_drop(MP);
+        else
+            ext4_umount(MP);
     }
     ext4_device_unregister("sd");
     ext4_mem_set_budget(0);

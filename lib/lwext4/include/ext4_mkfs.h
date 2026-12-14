@@ -64,6 +64,9 @@ struct ext4_mkfs_info {
 	uint32_t bg_desc_reserve_blocks;
 	uint16_t dsc_size;
 	uint8_t uuid[UUID_SIZE];
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the directory hash's
+	 * seed; all zero keeps upstream's four constants. */
+	uint32_t hash_seed[4];
 	bool journal;
 	const char *label;
 };

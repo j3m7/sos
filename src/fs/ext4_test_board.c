@@ -197,7 +197,7 @@ static void cmd_format(shell_t *sh, const char *arg, const char *arg2) {
                  "blocks\n", ext4_board_bytes() >> 20, ext4_board_start(),
                  (unsigned long)p->block_size);
     phase_start(small ? "format 1k" : "format 4k");
-    TIMED(ext4_format(bd, p, uuid));
+    TIMED(ext4_format(bd, p, uuid, NULL));
     phase_end(sh, NULL);
     close_card();
     if (ph.errors)
@@ -260,6 +260,7 @@ static void cmd_mount(shell_t *sh) {
     phase_start("mount");
     int r = TIMED(ext4_mount(DEV, MP, false));
     phase_end(sh, NULL);
+    bool mounted_ok = r == EOK;     // a failed mount leaves nothing to let go
     if (r == EOK) {
         phase_start("recover");
         r = TIMED(ext4_recover(MP));
@@ -270,9 +271,9 @@ static void cmd_mount(shell_t *sh) {
         r = TIMED(ext4_journal_start(MP));
         phase_end(sh, NULL);
         if (r != EOK)
-            ext4_umount(MP);
-    } else {
-        ext4_umount(MP);
+            ext4_umount_drop(MP);
+    } else if (mounted_ok) {
+        ext4_umount_drop(MP);       // a recovery that failed: nothing more written
     }
     if (r != EOK) {
         shell_eprintf(sh, "ext4: mount failed: %s (%d)\n", err_name(r), r);
@@ -300,9 +301,14 @@ static void cmd_umount(shell_t *sh) {
     phase_start("umount");
     if (wb)
         TIMED(ext4_cache_write_back(MP, false));
-    TIMED(ext4_journal_stop(MP));
-    TIMED(ext4_umount(MP));
-    phase_end(sh, NULL);
+    // After an error inside a transaction lwext4 refuses every write (lib/lwext4/SOS-CHANGES.md):
+    // the mount is let go without writing, and the next mount's recovery finishes the log.
+    bool dropped = bd->write_error || TIMED(ext4_journal_stop(MP)) != EOK;
+    if (dropped)
+        TIMED(ext4_umount_drop(MP));
+    else
+        TIMED(ext4_umount(MP));
+    phase_end(sh, dropped ? "let go without writing" : NULL);
     mounted = false;
     close_card();
 }

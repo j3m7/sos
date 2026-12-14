@@ -182,3 +182,136 @@ looking, so a damaged extent that maps a free block, a group's structures, or an
 block counted it free twice and dropped it from the cache. Each block must be in use and pass
 `ext4_balloc_is_data()`; otherwise `EIO`, before anything changes in that group.
 `ext4_ialloc_free_inode()` likewise refuses an inode its bitmap shows free.
+
+### `src/ext4_journal.c`, `include/ext4_journal.h`: the journal's errors are returned
+
+docs/design/ext4.md §5.2, 2, and decisions 32 to 34; `tests/test_ext4_journal_nomem.c` checks
+it. Offer upstream.
+
+- Allocation failures. Building the revoke tree, replaying a block and rolling a transaction's
+  blocks back asserted when memory ran out, and an assert resets SOS's board. Each now returns
+  `ENOMEM`. Recovery ends at the first error and runs the replay only after the revoke pass
+  succeeded; the revoke tree is freed either way. A rollback that can't get its block leaves the
+  block's record with the older transaction whose buffer it holds, as a finished one does;
+  freed with the failing transaction, the record left that buffer pointing at freed memory.
+- Recovery that leaves a block unreplayed. A block the replay couldn't read or write was
+  skipped, and `ext4_recover()` returned `EOK` and cleared the needs-recovery flag, so the
+  volume was left with half a transaction (the test found a block claimed twice). The first
+  such error now ends the replay, is returned, and leaves the flag set for the next mount.
+- Checkpoint writes that fail. A transaction's blocks are written to their places after it
+  commits; a failed write was counted as written, the log's tail moved past the transaction,
+  and its change was lost with no error. Now a failed write sets the journal's error: the tail
+  doesn't move, no further transaction commits, and `ext4_journal_stop()` returns the error
+  with the needs-recovery flag still set, so the next mount replays the log (decision 34).
+- The flush's buffer. Writing a transaction's blocks from the log at the journal's stop needed
+  a block-sized allocation then. It is now allocated by `ext4_journal_start()`, which fails
+  with `ENOMEM` before writing anything, and freed at the stop (decision 33: as Linux does, the
+  memory a commit needs is taken before it starts). With SOS's write-back off every block is
+  written as its transaction commits, so the stop never has a block to flush; the path is kept
+  correct, not tested.
+
+### `src/ext4.c`, `include/ext4.h`: a transaction that doesn't start ends the call
+
+docs/design/ext4.md decision 33. The first half is a fix to offer upstream; the hook is SOS's.
+
+Every writing call in `ext4.c` started its transaction and dropped the result. When the start
+failed (no memory) the call went on without a transaction, and its changes reached the volume
+outside the journal, where a cut can leave them half done. Each call now returns the error
+before it changes anything. A truncation that commits in steps returns the error if the
+caller's transaction can't be started again after them.
+
+`ext4_trans_start_hook`, if set, is asked before each transaction starts; a result other than
+`EOK` refuses it and the writing call returns that result. SOS's backend uses it to refuse a
+transaction when the memory left is below the reserve a commit needs, so that a commit doesn't
+fail for memory halfway.
+
+### `src/ext4_blockdev.c`, `src/ext4_trans.c`, `src/ext4.c`, `src/ext4_journal.c`: no writes after an error
+
+docs/design/ext4.md decisions 32 and 34; `tests/test_ext4_journal_nomem.c` (the removal with
+each allocation failed) checks it. Offer upstream: Linux's journal abort does the same.
+
+lwext4 kept writing after an error inside a transaction, and what it wrote was half a change:
+
+- An abort rolls back only the blocks an older transaction also holds; a block the aborted one
+  changed first stays changed, and dirty, in the cache. With write-back on (`ext4_dir_rm()`
+  turns it on), the call's own closing flush wrote it to the card.
+- A block that couldn't join its transaction (`jbd_trans_set_block_dirty()`, ENOMEM) was left
+  out of it, most callers drop that result, and the transaction committed without the change,
+  which the flush then wrote outside the journal. The test found a block bitmap so written: a
+  block marked used that nothing owns.
+
+Now the block device's `write_error` refuses every write (`EROFS`) after any of: an abort of a
+transaction that marked a block dirty (`ext4_fs.trans_changed`), a block that couldn't join its
+transaction, a commit that failed, or an error the journal keeps (`jbd_journal_fail()`). A
+refusal before any change (the budget's hook, a name that exists) leaves the card writable. The
+next mount clears it. Since lwext4 drops some results (a flush's, among others), a call can
+return `EOK` after its writes were refused: the caller reads `write_error` after each call, and
+lets the mount go with `ext4_umount_drop()` (below) if it is set. `ext4_umount()` does the same
+itself when the device refuses writes, and returns `EROFS`: it would otherwise fail halfway and
+leave the mount registered.
+
+A full card mustn't count as an error. A create allocated its inode before finding no block for
+the directory or the parent's growth, so `ENOSPC` came after a change and the card would refuse
+writes. A call that adds names (`ext4_room_to_add()`) is now refused with `ENOSPC` before
+it changes anything unless there are a free inode and 16 free blocks for each name it adds: a
+create's missing parents, checked at the first, and both of `ext4_frename_replace()`'s names
+(a new directory's index root and leaf, the parent's growth, an index split, extent nodes down a
+deep tree). On a nearly full card (under 64 KB free at 4 KB blocks) a create is so refused a
+little early; writing to an existing file isn't affected.
+
+### `src/ext4.c`, `src/ext4_journal.c`, `src/ext4_bcache.c`: unmount without writing
+
+docs/design/ext4.md decisions 32 and 34. SOS's addition.
+
+After an error inside a transaction the card is read-only until the next mount, and that
+unmount must write nothing: not the cache's dirty blocks, not the journal's stop, not the
+superblock. `ext4_umount_drop()` frees the open transaction, the journal's transactions and
+block records (`jbd_journal_drop()`: every buffer first, then every record, since a record
+holds buffers of several transactions) and every cached block
+(`ext4_bcache_drop_all()`), with no I/O, and lets go of the mount and its block device. A
+mount that failed leaves nothing to let go (`ENODEV`). The
+journal's needs-recovery flag stays as the card has it, so the next mount's recovery finishes
+whatever the log holds.
+
+### `src/ext4_fs.c`, `src/ext4_mkfs.c`, `include/ext4_fs.h`: a time hook
+
+docs/design/ext4.md §5.2, 4. Offer upstream (lwext4 has no time source at all).
+
+A new inode's access, change and modification times were 0, and so was the superblock's making
+time. `ext4_time_hook`, if set, gives the time (UTC seconds) they take, and the creation time
+too where the inode has room for it. Without it they stay 0. Later times are the file layer's
+to set (§4.4). lwext4 writes no epoch bits, so from 2038 Linux reads its times as before 1970;
+a limit kept for now.
+
+### `src/ext4_mkfs.c`, `include/ext4_mkfs.h`: the directory hash's seed from the caller
+
+docs/design/ext4.md §5.2, 5. Offer upstream.
+
+`ext4_mkfs()` wrote the same four constants as every volume's hash seed, so anyone could
+make names that land in one hash bucket. `ext4_mkfs_info` gains `hash_seed`: the caller's
+words, or the old constants if all four are 0. `sd format` is to give random words (#1272);
+the tests give none.
+
+### `src/ext4_fs.c`: a new inode's generation
+
+Found while adding the accessors below; offer upstream.
+
+Every inode lwext4 made had generation 0, so the inode number and generation (what NFS and SOS's
+file layer use to tell files apart, docs/design/ext4.md §4.1) named a file and whichever file
+had that inode before it alike. A new inode now takes its slot's previous generation plus one.
+Linux uses a random number instead; either differs from the last occupant's.
+
+### `src/ext4.c`, `include/ext4.h`: accessors for a backend with its own cursors
+
+docs/design/ext4.md §15. SOS's addition.
+
+SOS's directory handle has 128 bytes for the backend, and `ext4_dir` (about 300) holds a whole
+entry. The backend keeps the directory's inode, generation and an offset instead, and needs:
+
+- `ext4_mount_fs()`: the mount's `struct ext4_fs`, for `ext4_fs.h`'s calls;
+- `ext4_inode_generation()`: an inode's generation, by number;
+- `ext4_dir_entry_at()`: the first used entry at or after an offset, its name written into the
+  caller's 256 bytes, and the offset to look from next. The offset's block is read from its
+  start. An offset given before the directory changed can fall inside a newer, longer record.
+  Read there directly, the call returned `EIO` or a wrong entry. This is what Linux's readdir does
+  when a directory changes under it.

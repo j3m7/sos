@@ -24,6 +24,9 @@ typedef struct {
     // Called for each write before it lands, with its first sector, count and data.
     void (*on_write)(void *ctx, uint64_t sector, uint32_t count, const void *buf);
     void *on_write_ctx;
+    // Write faults: the writes numbered fail_write_from to fail_write_from + fail_write_count - 1
+    // (counted as `writes`, from 1) fail with EIO and change nothing. 0: none.
+    uint64_t fail_write_from, fail_write_count;
 } ramdisk_t;
 
 // A zeroed image of `bytes` (a multiple of 512). The test registers rd->bd with lwext4.
@@ -37,6 +40,11 @@ void ramdisk_close(ramdisk_t *rd);
 int ramdisk_e2fsck(const ramdisk_t *rd, char *out, size_t out_len);
 // Is e2fsck on this machine? The tests that need it say so when it isn't.
 bool ramdisk_have_e2fsck(void);
+
+// The allocator's backend (src/fs/ext4_mem.h) in the tests: every allocation counted in
+// ramdisk_allocs, and the one that makes it ramdisk_alloc_fail_at (0: none) fails.
+extern uint64_t ramdisk_allocs;
+extern uint64_t ramdisk_alloc_fail_at;
 
 // The shape check's reader over the image (ext4_shape_read_fn).
 bool ramdisk_shape_read(void *ctx, uint64_t off, void *buf, size_t len);

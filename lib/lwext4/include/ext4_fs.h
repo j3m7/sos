@@ -53,8 +53,16 @@ extern "C" {
 #include <stdint.h>
 #include <stdbool.h>
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the time, in UTC seconds, a new
+ * inode's access, change, modification and creation times take (and
+ * ext4_mkfs()'s superblock's). NULL: 0, as upstream. */
+extern uint32_t (*ext4_time_hook)(void);
+
 struct ext4_fs {
 	bool read_only;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the open transaction
+	 * has marked a block dirty. */
+	bool trans_changed;
 
 	struct ext4_blockdev *bdev;
 	struct ext4_sblock sb;

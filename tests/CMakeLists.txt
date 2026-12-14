@@ -2405,7 +2405,7 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
     add_library(lwext4_host STATIC ${LWEXT4_SOURCES})
     target_include_directories(lwext4_host SYSTEM PUBLIC ${LWEXT4_INCLUDES})
     target_compile_options(lwext4_host PRIVATE -w)
-    add_library(sos_ext4_host STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c)
+    add_library(sos_ext4_host STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c ext4_workload.c)
     target_include_directories(sos_ext4_host PUBLIC ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(sos_ext4_host PUBLIC lwext4_host)
     add_executable(test_ext4 test_ext4.c)
@@ -2426,6 +2426,15 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
             COMMAND test_ext4_cuts --small --files 200 --stride ${sos_ext4_cut_cases}
             --offset ${o})
     endforeach()
+    # Allocation failures: every allocation of the workload failed in turn (test_ext4_nomem.c).
+    # A by-hand tool, not a test (decision 32, docs/design/ext4.md §12): built, not run by ctest.
+    add_executable(test_ext4_nomem test_ext4_nomem.c)
+    target_link_libraries(test_ext4_nomem PRIVATE sos_ext4_host)
+    # The journal under allocation failure (§5.2, patch 2): recovery and the journal's stop with
+    # each of their allocations failed in turn (test_ext4_journal_nomem.c).
+    add_executable(test_ext4_journal_nomem test_ext4_journal_nomem.c)
+    target_link_libraries(test_ext4_journal_nomem PRIVATE sos_ext4_host)
+    add_test(NAME ext4_journal_nomem COMMAND test_ext4_journal_nomem)
     # H2, fuzzing: damaged images through the shape check and lwext4 (fuzz/fuzz_ext4.c). The
     # libFuzzer program links its own lwext4 and SOS ext4 code, built for coverage, so that the
     # fuzzer steers by the paths taken inside them.

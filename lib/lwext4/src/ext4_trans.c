@@ -55,9 +55,21 @@ int ext4_trans_set_block_dirty(struct ext4_buf *buf)
 		.buf = buf
 	};
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): an abort after this
+	 * leaves a change in the cache (lwext4 rolls back only blocks an
+	 * older transaction holds), so nothing more may be written. */
+	if (fs->curr_trans)
+		fs->trans_changed = true;
 	if (fs->jbd_journal && fs->curr_trans) {
 		struct jbd_trans *trans = fs->curr_trans;
-		return jbd_trans_set_block_dirty(trans, &block);
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a block that
+		 * can't join its transaction (ENOMEM) would leave it to commit
+		 * without that change, and most callers drop this result. The
+		 * card takes no more writes, so the commit fails instead. */
+		r = jbd_trans_set_block_dirty(trans, &block);
+		if (r != EOK)
+			fs->bdev->write_error = EROFS;
+		return r;
 	}
 #endif
 	ext4_bcache_set_dirty(buf);

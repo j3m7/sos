@@ -214,6 +214,42 @@ static int ext4_has_children(bool *has_children, struct ext4_inode_ref *enode)
 	return EOK;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): creates and new names refused
+ * (ENOSPC) before a call changes anything when the card is nearly full.
+ * Running out halfway would abort a transaction that has changed blocks, and
+ * the card would refuse writes until the next mount: a full card is ordinary,
+ * an error isn't. Checked once per call, for all the names it adds. Per name:
+ * a new directory's blocks (an index root and a leaf), the parent's growth, an
+ * index split, and extent nodes for each new block down a deep tree. */
+#define EXT4_ROOM_BLOCKS_PER_NAME 16
+static int ext4_room_to_add(struct ext4_fs *fs, uint32_t inodes,
+			    uint32_t names)
+{
+	if (ext4_get32(&fs->sb, free_inodes_count) < inodes)
+		return ENOSPC;
+	if (ext4_sb_get_free_blocks_cnt(&fs->sb) <
+	    (uint64_t)EXT4_ROOM_BLOCKS_PER_NAME * names)
+		return ENOSPC;
+	return EOK;
+}
+
+/* Changed by SOS: the path's components from here on (a create makes each
+ * one that is missing). */
+static uint32_t ext4_path_parts(const char *path)
+{
+	uint32_t n = 0;
+	bool in = false;
+	for (; *path; path++) {
+		if (*path == '/')
+			in = false;
+		else if (!in) {
+			in = true;
+			n++;
+		}
+	}
+	return n;
+}
+
 static int ext4_link(struct ext4_mountpoint *mp, struct ext4_inode_ref *parent,
 		     struct ext4_inode_ref *ch, const char *n,
 		     uint32_t len, bool rename)
@@ -463,6 +499,15 @@ int ext4_umount(const char *mount_point)
 	if (!mp)
 		return ENODEV;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a device that refuses
+	 * writes can't take the superblock or the cache's blocks; the
+	 * unmount would fail halfway and leave the mount registered. It is
+	 * let go without writing, and says so. */
+	if (mp->mounted && mp->fs.bdev && mp->fs.bdev->write_error) {
+		r = ext4_umount_drop(mount_point);
+		return r == EOK ? EROFS : r;
+	}
+
 	r = ext4_fs_fini(&mp->fs);
 	if (r != EOK)
 		goto Finish;
@@ -474,6 +519,40 @@ int ext4_umount(const char *mount_point)
 
 	r = ext4_block_fini(mp->fs.bdev);
 Finish:
+	mp->fs.bdev->fs = NULL;
+	return r;
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+int ext4_umount_drop(const char *mount_point)
+{
+	struct ext4_mountpoint *mp = 0;
+	for (int i = 0; i < CONFIG_EXT4_MOUNTPOINTS_COUNT; ++i) {
+		if (s_mp[i].mounted && !strcmp(s_mp[i].name, mount_point)) {
+			mp = &s_mp[i];
+			break;
+		}
+	}
+	/* A mount that failed left its name in an unmounted slot, and maybe
+	 * no cache: nothing to let go. */
+	if (!mp || !mp->fs.bdev || !mp->fs.bdev->bc)
+		return ENODEV;
+
+	struct ext4_bcache *bc = mp->fs.bdev->bc;
+#if CONFIG_JOURNALING_ENABLE
+	/* The mount's own journal: a failed stop has already let go of
+	 * fs.jbd_journal, and left its transactions behind. */
+	if (ext4_sb_feature_com(&mp->fs.sb, EXT4_FCOM_HAS_JOURNAL))
+		jbd_journal_drop(&mp->jbd_journal, mp->fs.curr_trans);
+	mp->fs.curr_trans = NULL;
+	mp->fs.jbd_journal = NULL;
+	mp->fs.jbd_fs = NULL;
+#endif
+	/* Every buffer goes, written or not: their write callbacks never run. */
+	ext4_bcache_drop_all(bc);
+	mp->mounted = 0;
+	ext4_bcache_fini_dynamic(bc);
+	int r = ext4_block_fini(mp->fs.bdev);
 	mp->fs.bdev->fs = NULL;
 	return r;
 }
@@ -618,6 +697,9 @@ Finish:
 	return r;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+int (*ext4_trans_start_hook)(void);
+
 __unused
 static int __ext4_trans_start(struct ext4_mountpoint *mp)
 {
@@ -626,12 +708,16 @@ static int __ext4_trans_start(struct ext4_mountpoint *mp)
 	if (mp->fs.jbd_journal && !mp->fs.curr_trans) {
 		struct jbd_journal *journal = mp->fs.jbd_journal;
 		struct jbd_trans *trans;
+		if (ext4_trans_start_hook &&
+		    (r = ext4_trans_start_hook()) != EOK)
+			goto Finish;
 		trans = jbd_journal_new_trans(journal);
 		if (!trans) {
 			r = ENOMEM;
 			goto Finish;
 		}
 		mp->fs.curr_trans = trans;
+		mp->fs.trans_changed = false;	/* Changed by SOS */
 	}
 Finish:
 	return r;
@@ -647,6 +733,10 @@ static int __ext4_trans_stop(struct ext4_mountpoint *mp)
 		struct jbd_trans *trans = mp->fs.curr_trans;
 		r = jbd_journal_commit_trans(journal, trans);
 		mp->fs.curr_trans = NULL;
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a commit that
+		 * fails leaves its changes in the cache, unjournalled. */
+		if (r != EOK)
+			mp->fs.bdev->write_error = EROFS;
 	}
 	return r;
 }
@@ -657,6 +747,13 @@ static void __ext4_trans_abort(struct ext4_mountpoint *mp)
 	if (mp->fs.jbd_journal && mp->fs.curr_trans) {
 		struct jbd_journal *journal = mp->fs.jbd_journal;
 		struct jbd_trans *trans = mp->fs.curr_trans;
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the abort rolls
+		 * back only blocks an older transaction holds, so a change it
+		 * leaves in the cache must not be written (decision 32). An
+		 * abort before any change (a refusal) leaves the card
+		 * writable. Set before the abort's own work. */
+		if (mp->fs.trans_changed)
+			mp->fs.bdev->write_error = EROFS;
 		jbd_journal_free_trans(journal, trans, true);
 		mp->fs.curr_trans = NULL;
 	}
@@ -899,7 +996,10 @@ static int ext4_trunc_inode(struct ext4_mountpoint *mp,
 
 		inode_size -= CONFIG_MAX_TRUNCATE_SIZE;
 
-		ext4_trans_start(mp);
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md) */
+		r = ext4_trans_start(mp);
+		if (r != EOK)
+			goto Finish;
 		r = ext4_fs_get_inode_ref(fs, index, &inode_ref);
 		if (r != EOK) {
 			ext4_trans_abort(mp);
@@ -932,7 +1032,10 @@ static int ext4_trunc_inode(struct ext4_mountpoint *mp,
 
 		inode_size = new_size;
 
-		ext4_trans_start(mp);
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md) */
+		r = ext4_trans_start(mp);
+		if (r != EOK)
+			goto Finish;
 		r = ext4_fs_get_inode_ref(fs, index, &inode_ref);
 		if (r != EOK) {
 			ext4_trans_abort(mp);
@@ -953,8 +1056,13 @@ static int ext4_trunc_inode(struct ext4_mountpoint *mp,
 
 Finish:
 
-	if (has_trans)
-		ext4_trans_start(mp);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the caller's
+	 * transaction that doesn't start again is the call's error. */
+	if (has_trans) {
+		int r2 = ext4_trans_start(mp);
+		if (r == EOK)
+			r = r2;
+	}
 
 	return r;
 }
@@ -1037,6 +1145,7 @@ static int ext4_generic_open2(ext4_file *f, const char *path, int flags,
 	if (parent_inode)
 		*parent_inode = ref.index;
 
+	bool room_checked = false;	/* Changed by SOS */
 	len = ext4_path_check(path, &is_goal);
 	while (1) {
 
@@ -1061,6 +1170,17 @@ static int ext4_generic_open2(ext4_file *f, const char *path, int flags,
 
 			if (!(f->flags & O_CREAT))
 				break;
+
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): no room
+			 * is refused before anything changes: at the first
+			 * missing part, for it and every part after it. */
+			if (!room_checked) {
+				uint32_t n = ext4_path_parts(path);
+				r = ext4_room_to_add(fs, n, n);
+				if (r != EOK)
+					break;
+				room_checked = true;
+			}
 
 			/*O_CREAT allows create new entry*/
 			struct ext4_inode_ref child_ref;
@@ -1188,8 +1308,13 @@ static int ext4_generic_open(ext4_file *f, const char *path, const char *flags,
 	else
 		filetype = EXT4_DE_DIR;
 
-	if (iflags & O_CREAT)
-		ext4_trans_start(mp);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	if (iflags & O_CREAT) {
+		r = ext4_trans_start(mp);
+		if (r != EOK)
+			return r;
+	}
 
 	r = ext4_generic_open2(f, path, iflags, filetype, parent_inode,
 				name_off);
@@ -1204,8 +1329,10 @@ static int ext4_generic_open(ext4_file *f, const char *path, const char *flags,
 	return r;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): room, whether to check for room
+ * first (false: the caller checked, before its first change). */
 static int ext4_create_hardlink(const char *path,
-		struct ext4_inode_ref *child_ref, bool rename)
+		struct ext4_inode_ref *child_ref, bool rename, bool room)
 {
 	bool is_goal = false;
 	uint32_t inode_mode = EXT4_INODE_MODE_DIRECTORY;
@@ -1248,6 +1375,11 @@ static int ext4_create_hardlink(const char *path,
 			ext4_dir_destroy_result(&ref, &result);
 
 			if (r != ENOENT || !is_goal)
+				break;
+
+			/* Changed by SOS: as at a create. */
+			r = room ? ext4_room_to_add(&mp->fs, 0, 1) : EOK;
+			if (r != EOK)
 				break;
 
 			/*Link with root dir.*/
@@ -1378,7 +1510,11 @@ int ext4_flink(const char *path, const char *hardlink_path)
 
 	child_inode = f.inode;
 	ext4_fclose(&f);
-	ext4_trans_start(mp);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	r = ext4_trans_start(mp);
+	if (r != EOK)
+		goto Finish;
 
 	/*We have file to unlink. Load it.*/
 	r = ext4_fs_get_inode_ref(&mp->fs, child_inode, &child_ref);
@@ -1394,7 +1530,7 @@ int ext4_flink(const char *path, const char *hardlink_path)
 		goto Finish;
 	}
 
-	r = ext4_create_hardlink(hardlink_path, &child_ref, false);
+	r = ext4_create_hardlink(hardlink_path, &child_ref, false, true);
 
 Finish:
 	if (child_loaded)
@@ -1437,7 +1573,11 @@ int ext4_frename(const char *path, const char *new_path)
 
 	child_inode = f.inode;
 	ext4_fclose(&f);
-	ext4_trans_start(mp);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	r = ext4_trans_start(mp);
+	if (r != EOK)
+		goto Finish;
 
 	/*Load parent*/
 	r = ext4_fs_get_inode_ref(&mp->fs, parent_inode, &parent_ref);
@@ -1453,7 +1593,7 @@ int ext4_frename(const char *path, const char *new_path)
 
 	child_loaded = true;
 
-	r = ext4_create_hardlink(new_path, &child_ref, true);
+	r = ext4_create_hardlink(new_path, &child_ref, true, true);
 	if (r != EOK)
 		goto Finish;
 
@@ -1528,7 +1668,11 @@ int ext4_frename_replace(const char *path, const char *new_path,
 		return EOK;
 	}
 
-	ext4_trans_start(mp);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	r = ext4_trans_start(mp);
+	if (r != EOK)
+		goto Finish;
 
 	r = ext4_fs_get_inode_ref(&mp->fs, parent_inode, &parent_ref);
 	if (r != EOK)
@@ -1557,15 +1701,20 @@ int ext4_frename_replace(const char *path, const char *new_path,
 	}
 
 	/* The old file to the name the caller gave, the new one to its
-	 * place, the new one's old name gone: one transaction. */
-	r = ext4_create_hardlink(displaced, &dest_ref, true);
+	 * place, the new one's old name gone: one transaction.
+	 * Changed by SOS (lib/lwext4/SOS-CHANGES.md): room for both new
+	 * names, before the first change. */
+	r = ext4_room_to_add(&mp->fs, 0, 2);
+	if (r != EOK)
+		goto Finish;
+	r = ext4_create_hardlink(displaced, &dest_ref, true, false);
 	if (r != EOK)
 		goto Finish;
 	r = ext4_remove_orig_reference(new_path, dname_off, &dparent_ref,
 				       &dest_ref);
 	if (r != EOK)
 		goto Finish;
-	r = ext4_create_hardlink(new_path, &child_ref, true);
+	r = ext4_create_hardlink(new_path, &child_ref, true, false);
 	if (r != EOK)
 		goto Finish;
 	r = ext4_remove_orig_reference(path, name_off, &parent_ref, &child_ref);
@@ -1659,7 +1808,13 @@ int ext4_fremove(const char *path)
 
 	child_inode = f.inode;
 	ext4_fclose(&f);
-	ext4_trans_start(mp);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	r = ext4_trans_start(mp);
+	if (r != EOK) {
+		EXT4_MP_UNLOCK(mp);
+		return r;
+	}
 
 	/*Load parent*/
 	r = ext4_fs_get_inode_ref(&mp->fs, parent_inode, &parent);
@@ -1765,10 +1920,15 @@ int ext4_fopen2(ext4_file *file, const char *path, int flags)
 	EXT4_MP_LOCK(mp);
 	ext4_block_cache_write_back(mp->fs.bdev, 1);
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	r = EOK;
 	if (flags & O_CREAT)
-		ext4_trans_start(mp);
+		r = ext4_trans_start(mp);
 
-	r = ext4_generic_open2(file, path, flags, filetype, NULL, NULL);
+	if (r == EOK)
+		r = ext4_generic_open2(file, path, flags, filetype, NULL,
+				       NULL);
 
 	if (flags & O_CREAT) {
 		if (r == EOK)
@@ -1846,8 +2006,11 @@ int ext4_ftruncate(ext4_file *f, uint64_t size)
 
 	EXT4_MP_LOCK(f->mp);
 
-	ext4_trans_start(f->mp);
-	r = ext4_ftruncate_no_lock(f, size);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	r = ext4_trans_start(f->mp);
+	if (r == EOK)
+		r = ext4_ftruncate_no_lock(f, size);
 	if (r != EOK)
 		ext4_trans_abort(f->mp);
 	else
@@ -2053,7 +2216,13 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 		return EOK;
 
 	EXT4_MP_LOCK(file->mp);
-	ext4_trans_start(file->mp);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	r = ext4_trans_start(file->mp);
+	if (r != EOK) {
+		EXT4_MP_UNLOCK(file->mp);
+		return r;
+	}
 
 	struct ext4_fs *const fs = &file->mp->fs;
 	struct ext4_sblock *const sb = &file->mp->fs.sb;
@@ -2296,7 +2465,11 @@ static int ext4_trans_get_inode_ref(const char *path,
 	if (r != EOK)
 		return r;
 
-	ext4_trans_start(mp);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	r = ext4_trans_start(mp);
+	if (r != EOK)
+		return r;
 
 	r = ext4_fs_get_inode_ref(&mp->fs, f.inode, inode_ref);
 	if (r != EOK) {
@@ -2837,7 +3010,11 @@ int ext4_fsymlink(const char *target, const char *path)
 
 	EXT4_MP_LOCK(mp);
 	ext4_block_cache_write_back(mp->fs.bdev, 1);
-	ext4_trans_start(mp);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	r = ext4_trans_start(mp);
+	if (r != EOK)
+		goto Finish;
 
 	r = ext4_generic_open2(&f, path, O_RDWR | O_CREAT, filetype, NULL, NULL);
 	if (r == EOK)
@@ -2945,7 +3122,11 @@ int ext4_mknod(const char *path, int filetype, uint32_t dev)
 
 	EXT4_MP_LOCK(mp);
 	ext4_block_cache_write_back(mp->fs.bdev, 1);
-	ext4_trans_start(mp);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	r = ext4_trans_start(mp);
+	if (r != EOK)
+		goto Finish;
 
 	r = ext4_generic_open2(&f, path, O_RDWR | O_CREAT, filetype, NULL, NULL);
 	if (r == EOK) {
@@ -3003,7 +3184,11 @@ int ext4_setxattr(const char *path, const char *name, size_t name_len,
 
 	inode = f.inode;
 	ext4_fclose(&f);
-	ext4_trans_start(mp);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	r = ext4_trans_start(mp);
+	if (r != EOK)
+		goto Finish;
 
 	r = ext4_fs_get_inode_ref(&mp->fs, inode, &inode_ref);
 	if (r != EOK)
@@ -3175,7 +3360,11 @@ int ext4_removexattr(const char *path, const char *name, size_t name_len)
 
 	inode = f.inode;
 	ext4_fclose(&f);
-	ext4_trans_start(mp);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+	 * doesn't start ends the call before it changes anything. */
+	r = ext4_trans_start(mp);
+	if (r != EOK)
+		goto Finish;
 
 	r = ext4_fs_get_inode_ref(&mp->fs, inode, &inode_ref);
 	if (r != EOK)
@@ -3297,7 +3486,12 @@ int ext4_dir_rm(const char *path)
 				goto End;
 			}
 
-			ext4_trans_start(mp);
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a
+			 * transaction that doesn't start ends the call before
+			 * it changes anything. */
+			r = ext4_trans_start(mp);
+			if (r != EOK)
+				goto End;
 
 			/*Get up directory inode when ".." entry*/
 			if ((it.curr->name_len == 2) &&
@@ -3443,7 +3637,14 @@ End:
 			goto Finish;
 		}
 
-		ext4_trans_start(mp);
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
+		 * doesn't start ends the call before it changes anything. */
+		r = ext4_trans_start(mp);
+		if (r != EOK) {
+			ext4_fs_put_inode_ref(&parent);
+			ext4_fs_put_inode_ref(&act);
+			goto Finish;
+		}
 
 		/* In this place all directories should be
 		 * unlinked.
@@ -3606,6 +3807,87 @@ Finish:
 void ext4_dir_entry_rewind(ext4_dir *dir)
 {
 	dir->next_off = 0;
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): include/ext4.h's accessors. */
+struct ext4_fs *ext4_mount_fs(const char *mount_point)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	return mp && mp->mounted ? &mp->fs : NULL;
+}
+
+int ext4_inode_generation(const char *mount_point, uint32_t ino,
+			  uint32_t *gen)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	struct ext4_inode_ref ref;
+	int r;
+
+	if (!mp)
+		return ENOENT;
+	EXT4_MP_LOCK(mp);
+	r = ext4_fs_get_inode_ref(&mp->fs, ino, &ref);
+	if (r == EOK) {
+		*gen = ext4_inode_get_generation(ref.inode);
+		r = ext4_fs_put_inode_ref(&ref);
+	}
+	EXT4_MP_UNLOCK(mp);
+	return r;
+}
+
+int ext4_dir_entry_at(const char *mount_point, uint32_t dir_ino, uint64_t *off,
+		      uint32_t *ino, uint8_t *type, char name[256])
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	struct ext4_inode_ref ref;
+	struct ext4_dir_iter it;
+	uint32_t bs;
+	int r;
+
+	if (!mp)
+		return ENOENT;
+	EXT4_MP_LOCK(mp);
+	r = ext4_fs_get_inode_ref(&mp->fs, dir_ino, &ref);
+	if (r != EOK)
+		goto Unlock;
+	if (!ext4_inode_is_type(&mp->fs.sb, ref.inode,
+				EXT4_INODE_MODE_DIRECTORY)) {
+		r = ENOTDIR;
+		goto Put;
+	}
+
+	/* From the start of the offset's block: an entry removed since the
+	 * offset was given is merged into the one before it, so the offset
+	 * may now fall inside a record. Linux's readdir does the same. */
+	bs = ext4_sb_get_block_size(&mp->fs.sb);
+	r = ext4_dir_iterator_init(&it, &ref, *off - *off % bs);
+	while (r == EOK && it.curr &&
+	       (it.curr_off < *off || !ext4_dir_en_get_inode(it.curr)))
+		r = ext4_dir_iterator_next(&it);
+	if (r == EOK && !it.curr)
+		r = ENOENT;
+	if (r == EOK) {
+		uint16_t len = ext4_dir_en_get_name_len(&mp->fs.sb, it.curr);
+		if (len > 255) {
+			r = EIO;	/* a damaged entry */
+			goto Fini;
+		}
+		memcpy(name, it.curr->name, len);
+		name[len] = 0;
+		*ino = ext4_dir_en_get_inode(it.curr);
+		*type = ext4_dir_en_get_inode_type(&mp->fs.sb, it.curr);
+		*off = it.curr_off + ext4_dir_en_get_entry_len(it.curr);
+	}
+Fini:
+	ext4_dir_iterator_fini(&it);
+Put:
+	if (r == EOK)
+		r = ext4_fs_put_inode_ref(&ref);
+	else
+		ext4_fs_put_inode_ref(&ref);
+Unlock:
+	EXT4_MP_UNLOCK(mp);
+	return r;
 }
 
 /**

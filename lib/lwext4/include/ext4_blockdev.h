@@ -129,6 +129,11 @@ struct ext4_blockdev {
 	struct ext4_fs *fs;
 
 	void *journal;
+
+	/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): not 0 after an
+	 * error inside a transaction or in the journal; every write is then
+	 * refused (EROFS) until the device is opened again.*/
+	int write_error;
 };
 
 /**@brief   Static initialization of the block device.*/

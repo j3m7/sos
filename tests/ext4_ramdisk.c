@@ -17,10 +17,15 @@
 
 #include "fs/ext4_mem.h"
 
-// The tests' backend for src/fs/ext4_mem.c: the C library's heap.
+// The tests' backend for src/fs/ext4_mem.c: the C library's heap, with a failure on request.
+uint64_t ramdisk_allocs;
+uint64_t ramdisk_alloc_fail_at;
+
 void *ext4_mem_raw_alloc(size_t n, bool big)
 {
     (void)big;
+    if (++ramdisk_allocs == ramdisk_alloc_fail_at)
+        return NULL;
     return malloc(n);
 }
 
@@ -66,6 +71,9 @@ static int rd_bwrite(struct ext4_blockdev *bd, const void *buf, uint64_t blk, ui
     ramdisk_t *rd = of(bd);
     rd->writes++;
     if (!in_range(rd, blk, cnt))
+        return EIO;
+    if (rd->fail_write_from && rd->writes >= rd->fail_write_from &&
+        rd->writes - rd->fail_write_from < rd->fail_write_count)
         return EIO;
     if (rd->on_write)
         rd->on_write(rd->on_write_ctx, blk, cnt, buf);
