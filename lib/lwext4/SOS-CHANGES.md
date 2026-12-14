@@ -246,7 +246,16 @@ transaction, a commit that failed, or an error the journal keeps (`jbd_journal_f
 refusal before any change (the budget's hook, a name that exists) leaves the card writable. The
 next mount clears it. Since lwext4 drops some results (a flush's, among others), a call can
 return `EOK` after its writes were refused: the caller reads `write_error` after each call, and
-lets the mount go with `ext4_umount_drop()` (below) if it is set.
+lets the mount go with `ext4_umount_drop()` (below) if it is set. `ext4_umount()` does the same
+itself when the device refuses writes, and returns `EROFS`: it would otherwise fail halfway and
+leave the mount registered.
+
+A full card mustn't count as an error. A create allocated its inode before finding no block for
+the directory or the parent's growth, so `ENOSPC` came after a change and the card would refuse
+writes. A create or a new name (`ext4_room_to_add()`) is now refused with `ENOSPC` before
+anything changes when there's no free inode or fewer than 8 free blocks (a new directory's
+block, the parent's growth, an index or extent split). On a nearly full card a create is so
+refused a little early; writing to an existing file isn't affected.
 
 ### `src/ext4.c`, `src/ext4_journal.c`, `src/ext4_bcache.c`: unmount without writing
 
@@ -257,7 +266,8 @@ unmount must write nothing: not the cache's dirty blocks, not the journal's stop
 superblock. `ext4_umount_drop()` frees the open transaction, the journal's transactions and
 block records (`jbd_journal_drop()`: every buffer first, then every record, since a record
 holds buffers of several transactions) and every cached block
-(`ext4_bcache_drop_all()`), with no I/O, and lets go of the mount and its block device. The
+(`ext4_bcache_drop_all()`), with no I/O, and lets go of the mount and its block device. A
+mount that failed leaves nothing to let go (`ENODEV`). The
 journal's needs-recovery flag stays as the card has it, so the next mount's recovery finishes
 whatever the log holds.
 

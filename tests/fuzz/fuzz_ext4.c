@@ -258,9 +258,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             ext4_dir_mk(MP "etc/made");
             ext4_dir_rm(MP "etc/deep");
         }
-        // As the backend does (lib/lwext4/SOS-CHANGES.md): once the device refuses writes,
-        // or the journal's stop fails, the mount is let go without writing.
-        if (rd.bd.write_error || (started && ext4_journal_stop(MP) != EOK))
+        // As the backend does (lib/lwext4/SOS-CHANGES.md): after a failed recovery or journal
+        // start, once the device refuses writes, or when the stop fails, the mount is let go
+        // without writing.
+        if (!started || rd.bd.write_error || ext4_journal_stop(MP) != EOK)
             ext4_umount_drop(MP);
         else
             ext4_umount(MP);

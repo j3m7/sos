@@ -242,7 +242,7 @@ static bool start_and_stop(const uint8_t *formatted, unsigned *starts_failed)
 // The removal keeps write-back on, so its earlier transactions are still in memory, sharing
 // block records with the one that fails; a failed rollback must leave them intact (ASan). Then
 // the next mount's recovery leaves a clean volume.
-static bool aborts(const uint8_t *formatted, unsigned *calls_failed)
+static bool aborts(const uint8_t *formatted, unsigned *calls_failed, unsigned *refusing)
 {
     uint8_t *img = malloc(IMAGE_BYTES);
     if (!img)
@@ -283,6 +283,8 @@ static bool aborts(const uint8_t *formatted, unsigned *calls_failed)
             let_go();
         } else {
             ++*calls_failed;
+            if (rd.bd.write_error)
+                ++*refusing;
             if (!drop(&rd, "aborts, allocation", n)) {
                 free(img);
                 return false;
@@ -527,16 +529,17 @@ int main(int argc, char **argv)
             ok = recovery_cut(cut, scratch, k + 1, &failed_runs);
         }
     }
-    unsigned starts_failed = 0, calls_failed = 0, stops_failed = 0;
+    unsigned starts_failed = 0, calls_failed = 0, refusing = 0, stops_failed = 0;
     if (ok)
         ok = hook_refuses(formatted);
     if (ok)
         ok = start_and_stop(formatted, &starts_failed);
     if (ok)
-        ok = aborts(formatted, &calls_failed);
-    if (ok && (!starts_failed || !calls_failed)) {
-        fprintf(stderr, "no allocation failed the journal's start (%u) or a removal (%u)\n",
-                starts_failed, calls_failed);
+        ok = aborts(formatted, &calls_failed, &refusing);
+    if (ok && (!starts_failed || !calls_failed || !refusing)) {
+        fprintf(stderr, "no allocation failed the journal's start (%u) or a removal (%u), or "
+                "none left the device refusing writes (%u)\n", starts_failed, calls_failed,
+                refusing);
         ok = false;
     }
     if (ok)
@@ -547,9 +550,10 @@ int main(int argc, char **argv)
         ok = false;
     }
     printf("%zu writes, %u cuts recovered with failures (%u recoveries failed cleanly); "
-           "start: %u failed, writing nothing; removal: %u failed and let go; write faults: %u "
+           "start: %u failed, writing nothing; removal: %u failed and let go (%u refusing writes); "
+           "write faults: %u "
            "stops failed with the flag kept; refusals at transaction start: %s\n", n_writes,
-           sampled, failed_runs, starts_failed, calls_failed, stops_failed,
+           sampled, failed_runs, starts_failed, calls_failed, refusing, stops_failed,
            ok ? "ok" : "FAILED");
     for (size_t i = 0; i < n_writes; i++)
         free(writes[i].data);

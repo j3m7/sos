@@ -214,6 +214,22 @@ static int ext4_has_children(bool *has_children, struct ext4_inode_ref *enode)
 	return EOK;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a create or a new name refused
+ * (ENOSPC) before it changes anything when the card is nearly full. Running
+ * out halfway would abort a transaction that has changed blocks, and the card
+ * would refuse writes until the next mount: a full card is ordinary, an error
+ * isn't. Enough blocks for a new directory's block, the parent's growth and an
+ * index or extent split. */
+#define EXT4_ROOM_BLOCKS 8
+static int ext4_room_to_add(struct ext4_fs *fs, bool inode)
+{
+	if (inode && ext4_get32(&fs->sb, free_inodes_count) == 0)
+		return ENOSPC;
+	if (ext4_sb_get_free_blocks_cnt(&fs->sb) < EXT4_ROOM_BLOCKS)
+		return ENOSPC;
+	return EOK;
+}
+
 static int ext4_link(struct ext4_mountpoint *mp, struct ext4_inode_ref *parent,
 		     struct ext4_inode_ref *ch, const char *n,
 		     uint32_t len, bool rename)
@@ -463,6 +479,15 @@ int ext4_umount(const char *mount_point)
 	if (!mp)
 		return ENODEV;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a device that refuses
+	 * writes can't take the superblock or the cache's blocks; the
+	 * unmount would fail halfway and leave the mount registered. It is
+	 * let go without writing, and says so. */
+	if (mp->mounted && mp->fs.bdev && mp->fs.bdev->write_error) {
+		r = ext4_umount_drop(mount_point);
+		return r == EOK ? EROFS : r;
+	}
+
 	r = ext4_fs_fini(&mp->fs);
 	if (r != EOK)
 		goto Finish;
@@ -483,12 +508,14 @@ int ext4_umount_drop(const char *mount_point)
 {
 	struct ext4_mountpoint *mp = 0;
 	for (int i = 0; i < CONFIG_EXT4_MOUNTPOINTS_COUNT; ++i) {
-		if (!strcmp(s_mp[i].name, mount_point)) {
+		if (s_mp[i].mounted && !strcmp(s_mp[i].name, mount_point)) {
 			mp = &s_mp[i];
 			break;
 		}
 	}
-	if (!mp || !mp->fs.bdev)
+	/* A mount that failed left its name in an unmounted slot, and maybe
+	 * no cache: nothing to let go. */
+	if (!mp || !mp->fs.bdev || !mp->fs.bdev->bc)
 		return ENODEV;
 
 	struct ext4_bcache *bc = mp->fs.bdev->bc;
@@ -700,15 +727,15 @@ static void __ext4_trans_abort(struct ext4_mountpoint *mp)
 	if (mp->fs.jbd_journal && mp->fs.curr_trans) {
 		struct jbd_journal *journal = mp->fs.jbd_journal;
 		struct jbd_trans *trans = mp->fs.curr_trans;
-		jbd_journal_free_trans(journal, trans, true);
-		mp->fs.curr_trans = NULL;
 		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the abort rolls
 		 * back only blocks an older transaction holds, so a change it
 		 * leaves in the cache must not be written (decision 32). An
 		 * abort before any change (a refusal) leaves the card
-		 * writable. */
+		 * writable. Set before the abort's own work. */
 		if (mp->fs.trans_changed)
 			mp->fs.bdev->write_error = EROFS;
+		jbd_journal_free_trans(journal, trans, true);
+		mp->fs.curr_trans = NULL;
 	}
 }
 
@@ -1123,6 +1150,12 @@ static int ext4_generic_open2(ext4_file *f, const char *path, int flags,
 			if (!(f->flags & O_CREAT))
 				break;
 
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): no room
+			 * is refused before anything changes. */
+			r = ext4_room_to_add(fs, true);
+			if (r != EOK)
+				break;
+
 			/*O_CREAT allows create new entry*/
 			struct ext4_inode_ref child_ref;
 			r = ext4_fs_alloc_inode(fs, &child_ref,
@@ -1314,6 +1347,11 @@ static int ext4_create_hardlink(const char *path,
 			ext4_dir_destroy_result(&ref, &result);
 
 			if (r != ENOENT || !is_goal)
+				break;
+
+			/* Changed by SOS: as at a create. */
+			r = ext4_room_to_add(&mp->fs, false);
+			if (r != EOK)
 				break;
 
 			/*Link with root dir.*/

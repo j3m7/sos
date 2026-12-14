@@ -260,6 +260,7 @@ static void cmd_mount(shell_t *sh) {
     phase_start("mount");
     int r = TIMED(ext4_mount(DEV, MP, false));
     phase_end(sh, NULL);
+    bool mounted_ok = r == EOK;     // a failed mount leaves nothing to let go
     if (r == EOK) {
         phase_start("recover");
         r = TIMED(ext4_recover(MP));
@@ -271,7 +272,7 @@ static void cmd_mount(shell_t *sh) {
         phase_end(sh, NULL);
         if (r != EOK)
             ext4_umount_drop(MP);
-    } else {
+    } else if (mounted_ok) {
         ext4_umount_drop(MP);       // a recovery that failed: nothing more written
     }
     if (r != EOK) {

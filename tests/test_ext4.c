@@ -550,6 +550,52 @@ TEST(the_accessors)
     ramdisk_close(&rd);
 }
 
+// Refusals and a full card leave the card writable (lib/lwext4/SOS-CHANGES.md, "no writes after
+// an error"): only an error after a change makes the device refuse writes.
+TEST(refusals_and_a_full_card_leave_it_writable)
+{
+    ramdisk_t rd;
+    CHECK(ramdisk_open(&rd, 32 * MB));
+    CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid, NULL), EOK);
+    mount_rw(&rd);
+    ext4_file f;
+    // lwext4's own refusals; the file layer adds its own before these calls (an existing
+    // directory, a missing parent: lwext4 succeeds at the first and makes the second).
+    CHECK_EQ(ext4_dir_mk(MP "a"), EOK);
+    put(MP "f", "f", 1);
+    CHECK_EQ(ext4_frename(MP "missing", MP "other"), ENOENT);
+    CHECK_EQ(ext4_fremove(MP "missing"), ENOENT);
+    // Refused after its transaction started, before any change.
+    CHECK_EQ(ext4_frename_replace(MP "f", MP "a", MP "displaced"), EISDIR);
+    CHECK_EQ(rd.bd.write_error, 0);
+
+    // Fill it.
+    static uint8_t chunk[64 * 1024];
+    memset(chunk, 0xa5, sizeof chunk);
+    CHECK_EQ(ext4_fopen(&f, MP "big", "wb"), EOK);
+    size_t done = sizeof chunk;
+    int r = EOK;
+    uint64_t total = 0;
+    while (r == EOK && done == sizeof chunk) {
+        r = ext4_fwrite(&f, chunk, sizeof chunk, &done);
+        total += done;
+    }
+    CHECK_EQ(ext4_fclose(&f), EOK);
+    CHECK(total > 16 * MB);
+    CHECK_EQ(rd.bd.write_error, 0);
+    CHECK_EQ(ext4_dir_mk(MP "b"), ENOSPC);
+    CHECK_EQ(ext4_fopen(&f, MP "c", "wb"), ENOSPC);
+    CHECK_EQ(rd.bd.write_error, 0);
+
+    // Room again: everything works, and the volume is clean.
+    CHECK_EQ(ext4_fremove(MP "big"), EOK);
+    CHECK_EQ(ext4_dir_mk(MP "b"), EOK);
+    put(MP "c", "c", 1);
+    umount_rw();
+    check_clean(&rd);
+    ramdisk_close(&rd);
+}
+
 // Replace on rename (lib/lwext4/SOS-CHANGES.md): the old file moves to the name given, the new
 // one takes its place, in one transaction.
 TEST(rename_replaces_and_displaces)
@@ -662,6 +708,7 @@ TEST_MAIN(
     RUN(new_inodes_take_the_hooks_time);
     RUN(the_hash_seed_is_the_callers);
     RUN(the_accessors);
+    RUN(refusals_and_a_full_card_leave_it_writable);
     RUN(rename_replaces_and_displaces);
     RUN(the_mount_gives_back_all_it_allocates);
     RUN(the_budget_refuses);
