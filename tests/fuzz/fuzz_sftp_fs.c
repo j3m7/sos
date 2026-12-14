@@ -8,10 +8,13 @@
 //
 // Input: a list of operations (open, pread, pwrite, close, remove, rename, rmdir, and under one
 // op byte mkdir and SETSTAT/FSETSTAT's: setstat_check, settime, truncate by path; ftruncate,
-// fsettime, fsetstat_check by handle, #676), each a byte and its arguments from the input, run against a card in memory behind FatFs's functions
-// (tests/stubs/ff.h), with the real src/files/files.c and path.c behind sftp_fs.c. Checked:
-//   - nothing that changes the card reaches FatFs with a protected path on the exFAT card. The
-//     check (tests/fuzz/fat_model.h) is written apart from src/files/path.c,
+// fsettime, fsetstat_check by handle, #676), each a byte and its arguments from the input, run
+// against the file layer's backend in memory (src/fs/fs_mem.c, an exFAT card as SOS's FatFs
+// backend shows it, with FatFs's lock; a small one, so a client can fill it), with the real
+// src/files/files.c and path.c behind sftp_fs.c. An op byte may make the card fail its next write
+// and its next sync (fs_mem_fail()). Checked:
+//   - nothing that changes the card reaches the backend with a protected path on the exFAT
+//     card. The check (tests/fuzz/fat_model.h) is written apart from src/files/path.c,
 //     from how FatFs itself reads a path: a drive prefix, '\' as '/', the end at a control
 //     character, "." and ".." (no dot entries on exFAT), trailing spaces and dots
 //     dropped, ASCII case folded. Paths arrive as wolfSSH passes them on (take_path());
@@ -24,203 +27,100 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ff.h"
-#include "f_util.h"
 #include "pico/stdlib.h"
 
 #include "files/files.h"
 #include "files/sdcard.h"
+#include "fs/fs_backend.h"
+#include "fs/fs_mem.h"
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
 
-#include "../fs_stub_backend.h"
 #include "fat_model.h"
 #include "fuzz.h"
 
-// --- how FatFs reads a path (fat_model.h) --------------------------------------------------------
+#define CAPACITY 4096u                  // the card's bytes for files
 
-// Nothing that changes the card may reach FatFs with a protected path.
+// --- the card: fs_mem, its calls that change it checked first (fat_model.h) -------------------
+
+// Nothing that changes the card may reach the backend with a protected path.
 static void check_unprotected(const char *path, bool new_name) {
     if (fat_path_protected(path, new_name))
         abort();                          // a client changed a protected path
 }
 
-// What the card stand-in files a path under: as FatFs reads it on the board's exFAT card.
-#define CARD_PATH 256
+static const fs_backend_t *mem;         // fs_mem's own-lock table
+static fs_backend_t checked;            // the same, with the checks in front
 
-static bool card_path(const char *path, bool new_name, char out[CARD_PATH]) {
-    return fat_path(path, new_name, out, CARD_PATH) && strcmp(out, "/");
+static fs_err_t c_open(fs_file_store_t *f, const char *path, unsigned flags, fs_key_t *key) {
+    if (flags & ~FS_O_READ)             // any flag but read may create, empty or write it
+        check_unprotected(path, false);
+    return mem->open(f, path, flags, key);
 }
 
-// --- a card in memory, behind FatFs's functions ------------------------------------------------
+static fs_err_t c_mkdir(const char *path) {
+    check_unprotected(path, false);
+    return mem->mkdir(path);
+}
 
-#define CARD_FILES 6
-#define FILE_MAX   512
+static fs_err_t c_remove(const char *path) {
+    check_unprotected(path, false);
+    return mem->remove(path);
+}
 
-static struct {
-    bool used;
-    char path[CARD_PATH];
-    uint8_t data[FILE_MAX];
-    size_t len;
-} card[CARD_FILES];
+static fs_err_t c_rename(const char *from, const char *to) {
+    check_unprotected(from, false);
+    check_unprotected(to, true);
+    return mem->rename(from, to);
+}
 
-static FRESULT fail_with;               // what the next write or sync returns
+static fs_err_t c_set_times(const char *path, int64_t mtime) {
+    check_unprotected(path, false);
+    return mem->set_times(path, mtime);
+}
+
+static fs_err_t c_set_mode(const char *path, unsigned mode) {
+    check_unprotected(path, false);
+    return mem->set_mode(path, mode);
+}
+
+static fs_err_t c_set_owner(const char *path, uint16_t uid, uint16_t gid) {
+    check_unprotected(path, false);
+    return mem->set_owner(path, uid, gid);
+}
+
+static void card_reset(void) {
+    fs_mem_reset();
+    fs_mem_set_capacity(CAPACITY);
+    mem = fs_mem_own_lock(true);        // FatFs's lock, as the firmware's backend
+    checked = *mem;
+    checked.open = c_open;
+    checked.mkdir = c_mkdir;
+    checked.remove = c_remove;
+    checked.rename = c_rename;
+    checked.set_times = c_set_times;
+    checked.set_mode = c_set_mode;
+    checked.set_owner = c_set_owner;
+    fs_init(&checked);
+}
+
+// The next write and the next sync fail with FS_IO, or neither. sftp_fs.c stops
+// at the first failure, so this is every write and sync of the operation.
+static void card_fail(bool fail) {
+    fs_mem_fail(FS_MEM_WRITE, fail ? 1 : 0, FS_IO);
+    fs_mem_fail(FS_MEM_SYNC, fail ? 1 : 0, FS_IO);
+}
+
+// --- what files.c needs besides the layer ----------------------------------------------------
+
 static uint64_t now;
 
 uint64_t time_us_64(void) {
     return now;
 }
 
-static int card_find(const char *p) {
-    for (int i = 0; i < CARD_FILES; i++)
-        if (card[i].used && !strcmp(card[i].path, p))
-            return i;
-    return -1;
-}
-
-FSIZE_t test_f_size(const FIL *fp) {
-    return card[fp->slot].len;
-}
-
-FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
-    if (mode & (FA_WRITE | FA_CREATE_NEW | FA_CREATE_ALWAYS | FA_OPEN_ALWAYS))
-        check_unprotected(path, false);
-    char p[CARD_PATH];
-    if (!card_path(path, false, p))
-        return FR_INVALID_NAME;
-    int i = card_find(p);
-    if (i < 0) {
-        if (!(mode & (FA_CREATE_ALWAYS | FA_OPEN_ALWAYS | FA_CREATE_NEW)))
-            return FR_NO_FILE;
-        for (i = 0; i < CARD_FILES && card[i].used; i++)
-            ;
-        if (i == CARD_FILES)
-            return FR_DENIED;
-        card[i].used = true;
-        strcpy(card[i].path, p);
-        card[i].len = 0;
-    } else if ((mode & FA_OPEN_APPEND) != FA_OPEN_APPEND && (mode & FA_CREATE_ALWAYS)) {
-        card[i].len = 0;
-    }
-    fp->slot = i;
-    fp->mode = mode;
-    fp->pos = (mode & FA_OPEN_APPEND) == FA_OPEN_APPEND ? card[i].len : 0;
-    return FR_OK;
-}
-
-FRESULT f_close(FIL *fp) {
-    (void)fp;
-    return FR_OK;
-}
-
-FRESULT f_lseek(FIL *fp, FSIZE_t ofs) {
-    if (ofs > FILE_MAX)
-        return FR_DENIED;               // "the card is full"
-    fp->pos = ofs;
-    return FR_OK;
-}
-
-FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
-    if (!(fp->mode & FA_READ))
-        return FR_DENIED;
-    size_t len = card[fp->slot].len;
-    size_t left = len > fp->pos ? len - (size_t)fp->pos : 0;
-    *br = btr < left ? btr : (UINT)left;
-    memcpy(buf, card[fp->slot].data + fp->pos, *br);
-    fp->pos += *br;
-    return FR_OK;
-}
-
-FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
-    if (!(fp->mode & FA_WRITE))
-        return FR_DENIED;
-    if (fail_with != FR_OK)
-        return fail_with;
-    size_t room = fp->pos < FILE_MAX ? FILE_MAX - (size_t)fp->pos : 0;
-    *bw = btw < room ? btw : (UINT)room;
-    memcpy(card[fp->slot].data + fp->pos, buf, *bw);
-    fp->pos += *bw;
-    if (fp->pos > card[fp->slot].len)
-        card[fp->slot].len = (size_t)fp->pos;
-    return FR_OK;
-}
-
-FRESULT f_sync(FIL *fp) {
-    (void)fp;
-    return fail_with;
-}
-
-FRESULT f_truncate(FIL *fp) {
-    if (!(fp->mode & FA_WRITE))
-        return FR_DENIED;
-    if (fp->pos < card[fp->slot].len)
-        card[fp->slot].len = (size_t)fp->pos;
-    return FR_OK;
-}
-
-FRESULT f_utime(const char *path, const FILINFO *fno) {
-    (void)fno;
-    check_unprotected(path, false);
-    char p[CARD_PATH];
-    if (!card_path(path, false, p))
-        return FR_INVALID_NAME;
-    return card_find(p) >= 0 ? FR_OK : FR_NO_FILE;
-}
-
-FRESULT f_unlink(const char *path) {
-    check_unprotected(path, false);
-    char p[CARD_PATH];
-    if (!card_path(path, false, p))
-        return FR_INVALID_NAME;
-    int i = card_find(p);
-    if (i < 0)
-        return FR_NO_FILE;
-    card[i].used = false;               // (an open handle keeps its slot number: harmless here)
-    return FR_OK;
-}
-
-FRESULT f_rename(const char *path_old, const char *path_new) {
-    check_unprotected(path_old, false);
-    check_unprotected(path_new, true);
-    char from[CARD_PATH], to[CARD_PATH];
-    if (!card_path(path_old, false, from) || !card_path(path_new, true, to))
-        return FR_INVALID_NAME;
-    int i = card_find(from);
-    if (i < 0)
-        return FR_NO_FILE;
-    if (card_find(to) >= 0)
-        return FR_EXIST;
-    strcpy(card[i].path, to);
-    return FR_OK;
-}
-
-FRESULT f_mkdir(const char *path) {
-    check_unprotected(path, false);
-    return FR_DENIED;                   // (directories aren't modelled)
-}
-
-// The card's files (SETSTAT's functions need the path to exist; sftp_fs_rename()'s
-// samepath_move() sees them too). Directories aren't modelled.
-FRESULT f_stat(const char *path, FILINFO *fno) {
-    char p[CARD_PATH];
-    if (!card_path(path, false, p))
-        return FR_INVALID_NAME;
-    int i = card_find(p);
-    if (i < 0)
-        return FR_NO_FILE;
-    memset(fno, 0, sizeof(*fno));
-    fno->fsize = card[i].len;
-    const char *name = strrchr(p, '/');
-    snprintf(fno->fname, sizeof(fno->fname), "%s", name ? name + 1 : p);
-    return FR_OK;
-}
-FRESULT f_opendir(DIR *dp, const char *path) { (void)dp; (void)path; return FR_NO_PATH; }
-FRESULT f_readdir(DIR *dp, FILINFO *fno) { (void)dp; fno->fname[0] = '\0'; return FR_OK; }
-FRESULT f_closedir(DIR *dp) { (void)dp; return FR_OK; }
-const char *FRESULT_str(FRESULT i) { (void)i; return "error"; }
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
-uint32_t sdcard_generation(void) { return 1; }
 void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
 void shell_printf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
 int shell_write_space(shell_t *sh) { (void)sh; return 1024; }
@@ -333,15 +233,13 @@ static int take_fd(const uint8_t **data, size_t *size) {
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-    memset(card, 0, sizeof(card));
-    fs_init(&fs_stub_backend);          // the helpers on the layer reach this card
-    fail_with = FR_OK;
+    card_reset();
     now = 1000000;
     bool opened[8] = {false};
     for (unsigned ops = 0; size && ops < 64; ops++) {
         uint8_t op = fuzz_byte(&data, &size);
         now += (uint64_t)(op >> 4) * 150000;           // up to 2.25 s between operations
-        fail_with = (op & 0x08) && (op >> 7) ? FR_DISK_ERR : FR_OK;
+        card_fail((op & 0x08) && (op >> 7));
         switch (op & 7) {
         case 0: {
             int flags = fuzz_byte(&data, &size) | (fuzz_byte(&data, &size) & 0x80) << 1;
@@ -432,7 +330,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         }
         }
     }
-    fail_with = FR_OK;
+    card_fail(false);
     for (int fd = 0; fd < 8; fd++)
         if (opened[fd] && sftp_fs_close(fd) != 0)
             abort();

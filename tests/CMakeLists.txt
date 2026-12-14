@@ -1144,11 +1144,12 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_compile_options(wolfssh_host PRIVATE -w)
 
     # wolfSSH's SFTP server as the firmware builds it: wolfsftp.c through src/ssh/sftp_wolf.c,
-    # with SOS's file functions. Its users add these, the include directories, and a card (FatFs
-    # over memory, the shell output): their own, or tests/fuzz/memcard.c.
+    # with SOS's file functions, over the layer's backend in memory (FS_MEM_SRC). Its users add
+    # these, the include directories, and the rest of a card (fs_mem set up, the shell output):
+    # tests/fuzz/memcard.c.
     set(WOLFSSH_HOST_SFTP_SRC ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/sftp_wolf.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
-        ${SOS_ROOT}/src/core/heaptag.c ${FS_STUB_SRC})
+        ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
     # wolfSSH 1.6.0's GetAndCleanPath() copies an empty path with memcpy(r, NULL, 0) (fuzz_sftp,
     # tests/fuzz/corpus/sftp/crash-empty-path): undefined, harmless, upstream's. UBSan's nonnull
     # check is off for wolfsftp.c alone; a copy of more than nothing from NULL still faults (ASan).
@@ -2187,11 +2188,11 @@ if (SOS_FUZZ)
 endif()
 sos_fuzz(tar ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/tar_write.c  # tar's input
     ${SOS_ROOT}/src/files/path.c)
-# SSH and SFTP (#296). sftp_fs: what a logged-in client asks of the card, over the same
-# stand-ins as test_sftp_fs (the card in memory is the target's own).
+# SSH and SFTP (#296). sftp_fs: what a logged-in client asks of the card, over the layer's
+# backend in memory as test_sftp_fs (FS_MEM_SRC), behind the target's own checks.
 sos_fuzz(sftp_fs ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_STUB_SRC})
+    ${FS_MEM_SRC})
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
 # The shell's paths: path_resolve() and path_is_protected() against how FatFs reads the result
 # on exFAT (tests/fuzz/fat_model.h).

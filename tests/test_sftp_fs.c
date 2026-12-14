@@ -316,8 +316,8 @@ TEST(read_past_eof_leaves_the_size) {
 }
 
 // F115: a seek that stops short (a full card) fails the write instead of landing elsewhere.
-// Over FatFs, f_lseek() stops short with FR_OK, which the FatFs backend answers FS_NOSPC
-// (fs_fat.c's fat_seek()): fs_mem.c's seek is set to fail so.
+// Over FatFs, f_lseek() stops short and says it is done, which the FatFs backend answers
+// FS_NOSPC (fs_fat.c's fat_seek()): fs_mem.c's seek is set to fail so.
 TEST(a_short_seek_fails_the_write) {
     setup();
     int fd = sftp_fs_open("/old", SFTP_FS_READ | SFTP_FS_WRITE);
