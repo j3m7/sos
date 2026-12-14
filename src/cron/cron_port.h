@@ -24,7 +24,7 @@ void cron_port_show(int64_t t, char *buf, unsigned len);
 // reset`): a new rule restarts the tick (cron_tick()), as a clock step does.
 uint32_t cron_port_zone(void);
 
-// The mounted card's generation (sdcard_generation()); 0 with no card mounted.
+// The mounted card's id (fs_card_id()); 0 with no card mounted.
 uint32_t cron_port_card(void);
 
 // Files on the card, for /var/conf/cron.tab and its .part and .old (cron.c writes the table

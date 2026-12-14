@@ -14,6 +14,7 @@
 #include "core/resetwhy.h"
 #include "core/settings.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
 #include "hardware/structs/powman.h"
 #include "time/timesync.h"
 #include "time/tzrule.h"
@@ -50,7 +51,7 @@ uint32_t cron_port_zone(void) {
 }
 
 uint32_t cron_port_card(void) {
-    return sdcard_mounted() ? sdcard_generation() : 0;
+    return fs_card_id();                // 0 while none is mounted, as the port asks
 }
 
 bool cron_port_off(void) {

@@ -37,6 +37,8 @@ typedef enum {
 // none, and stay valid for the caller to keep. A failed or refused mount leaves nothing
 // registered: no later call mounts a card behind the caller's back. The backend's card id has
 // moved on when it returns (fs_card_id()), so a handle opened right after it stays valid.
+// Until the next good mount, after an unmount, a format, or a mount that failed or was refused,
+// fs_card_id() is 0.
 fs_mount_t fs_mount(fs_why_t *why, const char **kind, const char **refusal);
 void fs_unmount(void);
 

@@ -262,9 +262,10 @@ bool sdcard_mounted(void) {
     return card_in;
 }
 
-// The mounted card (#446): a test bumps it to act out a card pulled and put back mid-job.
+// The mounted card (#446): a test bumps it to act out a card pulled and put back mid-job. A
+// card dropped has none, as the layer's fs_card_id() says after the board's fs_unmount().
 uint32_t sdcard_generation(void) {
-    return card_gen;
+    return card_in ? card_gen : 0;
 }
 
 // --- a shell: its output, and jobs run to the end at once ---------------------------------------

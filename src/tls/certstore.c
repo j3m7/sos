@@ -436,7 +436,7 @@ static bool info_key(info_cache_t *key) {
     if (stat_file(&key->size, &key->mtime) != FS_OK)
         return false;
     memcpy(key->hash, settings()->certs_hash, sizeof(key->hash));
-    key->card = sdcard_generation();
+    key->card = fs_card_id();
     key->clock_set = timesync_clock_set();
     return true;
 }

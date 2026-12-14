@@ -105,9 +105,9 @@ typedef struct {
     // on at or past deadline_ms, on the clock mail_sync_step() is given (now_ms).
     bool deadline;
     uint32_t deadline_ms;
-    // The card the sync began on: card_gen() (sdcard_generation()) must still say gen before
-    // each step, else the sync fails at once and writes nothing more: another card (or the same
-    // one mounted again) is not where its open files and its state belong. NULL: not checked.
+    // The card the sync began on: card_gen() (files_card_last()) must still say gen before each
+    // step, else the sync fails at once and writes nothing more: another card (or the same one
+    // mounted again) is not where its open files and its state belong. NULL: not checked.
     uint32_t (*card_gen)(void);
     uint32_t gen;
     // Pushing local changes (2d, email-sync.md §6a). Names as LIST gave them; the caller passes

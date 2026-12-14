@@ -113,7 +113,10 @@ typedef struct {
     char name[256];                     // the last component, as UTF-8
 } fs_stat_t;
 
-typedef uint32_t fs_card_t;             // the card mounted now: moves on at every mount
+// The card mounted now: moves on at every mount, and is 0 while none is (before the first
+// mount, and after an unmount, a format or a mount that failed or was refused: decision Q5).
+// A card id kept from before is the same card only if it isn't 0 and fs_card_id() still says it.
+typedef uint32_t fs_card_t;
 
 // Handles and directory handles at once, files and directories together (§4.6 rule 4). More
 // is FS_NFILE. FatFs's own lock allows 16 objects, so this is above anything reachable today.
@@ -215,6 +218,10 @@ typedef struct {
 #define FS_VOLUME_FREE 0x01u
 fs_err_t fs_volume(fs_volume_t *v, unsigned flags, fs_why_t *why);
 fs_card_t fs_card_id(void);                     // the card mounted now (§4.3)
+// The card mounted last, also while none is mounted now (until the next mount), recorded as the
+// volume is let go: for work that stops at another mount but lets an unmount pass. 0 before the
+// first mount.
+fs_card_t fs_card_last(void);
 void fs_close_owner(uint8_t owner);             // everything an owner has open (§4.6)
 
 // One character's case fold as the mounted backend compares names (decision 28): two names that

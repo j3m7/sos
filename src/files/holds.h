@@ -19,8 +19,13 @@
 // FILES_CARD_CHANGED. (FatFs itself refuses the old card's open files and directories.) Steps
 // within one pass need no check: the card can't change under a running call.
 typedef uint32_t files_card_t;
-files_card_t files_card(void);                  // the mounted card now (sdcard_generation())
+files_card_t files_card(void);                  // the mounted card now (fs_card_id(); 0: none)
 bool files_card_changed(files_card_t card);     // unmounted, or mounted again, since `card`
+// The card mounted last, also while none is mounted now (until the next mount): for work that
+// stops at another mount but lets an unmount pass, as the mount count did before the layer's card
+// id said 0 while unmounted (decision Q5): the log writer waits for a new mount, and a mail sync
+// stops on another card but fails its writes on none. 0 before the first mount.
+files_card_t files_card_last(void);
 #define FILES_CARD_CHANGED "the card changed"
 
 // Whatever keeps a file or directory open from one main-loop pass to the next holds the files

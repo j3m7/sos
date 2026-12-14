@@ -122,7 +122,8 @@ static bool exists(const fs_cred_t *who, const char *path) {
 
 // The card changed since stage_open(): unmounted, or mounted again (#446).
 static bool card_changed(const stage_t *s) {
-    return !sdcard_mounted() || sdcard_generation() != s->card;
+    fs_card_t now = fs_card_id();           // 0: none mounted
+    return !now || now != s->card;
 }
 
 // Close .new if it is open, and give back the files hold taken when it opened (#849). Once only:
@@ -141,7 +142,7 @@ static FRESULT close_new(stage_t *s) {
 FRESULT stage_open(stage_t *s, const fs_cred_t *who, const char *target) {
     memset(s, 0, sizeof(*s));
     s->who = *who;
-    s->card = sdcard_generation();
+    s->card = fs_card_id();
     const char *tmp = stage_dir_for(target);
     if (!tmp || strlen(target) >= sizeof(s->target))
         return FR_INVALID_NAME;

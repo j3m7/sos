@@ -1069,7 +1069,7 @@ typedef struct {
     unsigned ntargets;
     bool targets_bad;                   // the targets file broke a rule: no move pushed
     uint64_t bytes;                     // downloaded by the folders done so far (P7 is per sync)
-    uint32_t gen;                       // sdcard_generation() when the account was read
+    files_card_t gen;                   // files_card_last() when the account was read
     uint32_t deadline_ms;               // now_ms() when the sync's time limit is up
     bool late_logged;                   // its log line written (one per sync)
     bool failed;
@@ -1449,7 +1449,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
             return true;
         }
         folders_map(w->fs);
-        if (sdcard_generation() != w->gen) {    // the targets file below is the card's
+        if (files_card_last() != w->gen) {      // the targets file below is the card's
             fail(sh, "mail sync", j->a.name, "the card changed during the sync");
             return true;
         }
@@ -1481,7 +1481,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
     mail_sync_opts_t o = {
         .who = w->who, .folder = t->name, .folder_len = t->len, .maildir = t->maildir,
         .state_file = t->state, .cap = j->a.cap, .bytes_cap = left, .clock_us = clock_us,
-        .card_gen = sdcard_generation, .gen = w->gen,
+        .card_gen = files_card_last, .gen = w->gen,
         .deadline = true, .deadline_ms = w->deadline_ms,
         .trash = w->trash[0] ? w->trash : NULL,
         .in_trash = w->trash_marked && w->trash[0] && !strcmp(w->trash, t->name),
@@ -1589,7 +1589,7 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     if (folder)
         strcpy(w->only, folder);
     w->who = files_cred(sh);                // the sync's file calls, all of them (sync.h)
-    w->gen = sdcard_generation();           // the card the account came from
+    w->gen = files_card_last();             // the card the account came from
     w->deadline_ms = now_ms() + sync_limit_ms();    // from the job's start, login included
     j->pw_len = strlen(j->pw);
     j->work = sync_work;
