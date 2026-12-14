@@ -679,6 +679,7 @@ both rewrite the FatFs paths in `tests/CMakeLists.txt` (sd-vendor.md §6).
    after its last entry (§4.4); Lua's held files compare the modification time as well as the
    identity (§4.1); core 0's stack peak is measured again on phase 2's workload (§10).
    *Done when:* a build with the ext4 backend passes the suite and a soak on dev-3.
+   The plan and its issues (#1266 to #1273): §15.
 4. **Switch and delete** (§6, §11). ext4 becomes the only backend; the boards' cards are
    reformatted; the FatFs-only code and its tests go. *Done when:* §6's table is empty.
 5. **Permissions**: the user model's note. The layer starts checking `who` against modes.
@@ -1168,3 +1169,50 @@ None open: the last one, the mail step, is decision §12, 27.
 - **Main-loop stalls at mount** after an unclean stop (E2), bounded by the journal's size.
 - **Carrying patches** against an upstream that is moving: each one offered upstream, the list
   kept short and in one file.
+
+## 15. Phase 3 plan (2026-12-14)
+
+§8's item 3 as issues, each one pull request or a few. Host work first; the board work waits
+for dev-3 and, for the stack, the testing-methods validation's write-up.
+
+| Order | Issue | What |
+|---|---|---|
+| 1 | #1266 | §5.2's patches 2, 4 and 5: `ENOMEM` from the journal and cache, the time hook, the hash seed |
+| 2 | #1267 | The backend, `src/fs/fs_ext4.c`, with the layer's tests over an ext4 RAM disk |
+| 3 | #1268 | The callers' tests on both backends; the differential test |
+| 4 | #1269 | `tar x` dates directories after its last entry (§4.4) |
+| 5 | #1270 | Lua's held files compare the time and size as well as the identity (§4.1) |
+| 6 | #1271 | The firmware's ext4 build (`SOS_FS_EXT4`): the glue, memory, mount, `sd check` and `sd info` |
+| 7 | #1272 | `sd format` makes ext4 (§5.6) |
+| 8 | #1273 | dev-3: the suite, core 0's stack, `readahead.c`, the soak |
+
+4 and 5 don't depend on the backend's internals and can go in any time after 2.
+
+**Choices inside the design, made here:**
+
+- **The directory handle stays 128 bytes.** lwext4's `ext4_dir` is about 300 bytes (it holds a
+  whole entry). The backend keeps its own cursor (the directory's inode, generation and offset)
+  and reads each entry through lwext4's iterator into the caller's `fs_stat_t`, so no listing
+  takes more stack (decision 27).
+- **The table is the referee over ext4** (`own_lock` false, §4.3). The layer then looks a path
+  up (`key_of()`) before an open while files are open: `test_tar`'s lookup count goes from 132
+  to 244 that way on `fs_mem`. #1268 measures it over ext4, and either the layer looks up once
+  per open or the limit follows the figure. The log readers' rule is already the layer's
+  (`fs_table_yield()`); over ext4 nothing else keeps it.
+- **Names in the ext4 build.** The backend is case-sensitive (`name_fold` NULL). `path.c`'s
+  dropping of trailing dots and spaces stays until phase 4 deletes it (§6): in the ext4 build
+  such names are refused or trimmed as now. The differential test draws names those rules
+  don't touch.
+- **`FS_NOTDIR` ("not a directory")** is first seen over ext4; its words are the layer's
+  already (#1253, #1255).
+- **"The suite"** in "done when": the host tests with the ext4 variants, and on dev-3 the
+  board tests #1273 lists (smoke, mail, SFTP, `tar x`, Lua, the log's readers).
+- **The soak:** 8 hours on dev-3 of a repeating load with an `sd fault` reset every 30
+  minutes, every finished file read back after each recovery (#1273).
+- **Stack:** measured by the method the validation write-up names; until it is out, with no
+  traffic and the stack-trace build (`tools/stack-attrib.py`), not stack-measure's verdict
+  under traffic.
+
+**Not in phase 3:** the switch (phase 4: FatFs, the checker, the directory tables and the
+folding go), an on-board checker (§7; later a core 1 job), PSRAM phase 4. The Linux check by
+hand of §9.2 is the user's.
