@@ -224,6 +224,9 @@ uint32_t sdcard_generation(void) { return 1; }
 void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
 void shell_printf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
 int shell_write_space(shell_t *sh) { (void)sh; return 1024; }
+bool shell_job_room(shell_t *sh, int need) { return shell_write_space(sh) >= need; }
+void shell_job_wait_room(shell_t *sh, uint64_t until_us) { (void)sh; (void)until_us; }
+uint64_t shell_now_us(void) { return 0; }
 void shell_job_ready(shell_t *sh) { (void)sh; }  // the main loop's sleep (#1079): none here
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)step; (void)arg; }
 

@@ -371,7 +371,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
     // A line at most: waits while there's no room for one (a slow client, a full ring into the
     // next command, a background job's held output), so nothing is cut or pushed out, and a
     // step that waits never hurries the main loop (#1079).
-    if (!cancel && shell_write_space(sh) < LIST_LINE_MAX)
+    if (!cancel && !shell_job_room(sh, LIST_LINE_MAX))
         return true;
     while (!cancel && j->i > 0 && !(j->st.r[j->i - 1].state & MAIL_REC_STORED))
         j->i--;                             // deleted or moved here: not listed

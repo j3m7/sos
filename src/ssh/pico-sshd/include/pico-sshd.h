@@ -119,6 +119,9 @@ typedef struct ssh_session_t {
 	uint32_t session_id;               /* unique per login (server->logins at login time) */
 	volatile bool work_pending;        /* (irq) input arrived, data acknowledged, or a poll
 	                                      tick while send_blocked */
+	uint32_t sent;                     /* bytes handed to TCP (send_cb): progress, for the
+	                                      service's hurry (ssh_server_service()) */
+	uint32_t taken;                    /* bytes the shell read (ssh_session_read()) */
 	volatile bool send_blocked;        /* the last send was refused with nothing of the session
 	                                      queued in TCP (lwIP's heap short): no sent callback
 	                                      will come, so the poll retries it (#1225) */
@@ -252,6 +255,10 @@ bool ssh_session_output_backlog(ssh_session_t *ss);
    output flow control doesn't count. Thread context; the TCP side is read without the lock, a
    hint for a batch step giving way to typing (wake-on-event.md §3.5). */
 bool ssh_session_input_waiting(const ssh_session_t *ss, bool decrypted_only);
+/* A logged-in shell session has input that only waits for room in rb_in: decrypted in wolfSSH,
+   or still in TCP's buffer. Once its shell has read some (`taken` moved), the next pass's service
+   moves it on, and nothing else wakes the loop for it. Thread context. */
+bool ssh_session_input_ready(const ssh_session_t *ss);
 /* Send what ssh_session_write() queued. Call after the session's shell has run. */
 void ssh_session_send_output(ssh_session_t *ss);
 

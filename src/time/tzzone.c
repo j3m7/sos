@@ -247,7 +247,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
     if (cancel)
         return list_end(j);
     for (int i = 0; i < 16; i++) {
-        if (shell_write_space(sh) < TZZONE_LIST_LINE)
+        if (!shell_job_room(sh, TZZONE_LIST_LINE))
             return true;                    // wait for the client to read
         bool too_long;
         if (!tzbundle_next_line(&j->lines, j->line, &too_long)) {

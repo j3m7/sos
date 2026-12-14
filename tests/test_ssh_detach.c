@@ -25,10 +25,10 @@
 
 // The main loop's check at a pass's end (core/loopwake.h): did a step ask for no sleep? The next
 // pass's start clears it, as loop_pass_begin() does on the board.
+// The next pass at once: work ready (loop_due_now()), or room back (WAKE_LOOP).
 static bool hurry_take(void) {
     bool hurried = loop_due_at() == 0;
-    (void)loop_pass_begin();
-    return hurried;
+    return (loop_pass_begin() & WAKE_LOOP) || hurried;
 }
 
 // --- fake channels ---------------------------------------------------------------------------

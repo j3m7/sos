@@ -11,6 +11,7 @@
 
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "cron/cron_port.h"
 #include "cron/cron_sched.h"
 #include "files/fsops.h"
@@ -506,6 +507,7 @@ static void latch_marker(void) {
 // Starts entry n now; a refusal (no memory, a Lua script that can't start) is logged.
 static void task_start(unsigned n) {
     latch_marker();
+    loop_due_now();                 // its first step, or the next in the queue
     entry_t *e = &tab[n - 1];
     char shown[WHAT_SHOWN + 1];
     what_shown(e->what, shown, sizeof(shown));
@@ -607,9 +609,12 @@ static void task_step(void) {
         return;
     }
     FSOPS_LINE(run->what);
+    run->sh.job.wait = (shell_wait_t){0};
     shell_sub_result_t res = shell_sub_step(&run->sh, &run->sub, false);
     if (res != SHELL_SUB_RUNS)
         task_end(res);
+    else
+        shell_job_due(&run->sh);        // stepped every pass; the passes come as its wait says
 }
 
 // Entry n is skipped while cron is off: said once per entry in an off period.
@@ -688,6 +693,18 @@ static void check_marker(void) {
             n, crash, n, n, why ? "; not saved: " : "", why ? why : "");
 }
 
+// The loop's next pass by cron's next time but the minute (wake-on-event.md §2.1): the table's
+// retry, the task's limit, a Lua task's stop grace. A Lua task's end wakes the loop (core 1).
+static void poll_due(void) {
+    if (st.unread)
+        loop_due(st.unread_us + CRON_RETRY_US);
+    if (!run)
+        return;
+    loop_due(run->start_us + (uint64_t)run->limit * 60u * 1000000u);
+    if (run->lua && run->stop[0])
+        loop_due(run->stop_us + CRON_LUA_GRACE_S * 1000000ull);
+}
+
 void cron_poll(void) {
     latch_marker();
     uint32_t card = cron_port_card();
@@ -713,11 +730,13 @@ void cron_poll(void) {
     if (!cron_port_off())
         for (int i = 0; i < CRON_MAX; i++)
             tab[i].off_said = false;
+    poll_due();
     if (!cron_port_clock_checked()) {
         st.clock.set = false;
         st.minute = -1;
         return;
     }
+    loop_due(cron_port_next_minute_us());   // the next minute's tick
     int64_t now = cron_port_now();
     int64_t minute = now >= 0 ? now / 60 : -1 - (-1 - now) / 60;
     if (minute == st.minute)

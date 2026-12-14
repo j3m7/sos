@@ -17,6 +17,7 @@
 #include "core/board.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/settings.h"
 #include "net/wifi_names.h"
 #include "net/wifi_pick.h"
@@ -39,6 +40,10 @@
 // ~20 minutes later the router's ARP entry expired and nobody could reach it. Sending once a
 // minute kept broadcasts arriving. One broadcast frame each time.
 #define KEEPALIVE_MS        60000
+// The link status has no event: looked at this often while joining (the scan's end, the join's
+// outcome), and while up (a lost link is seen within this; lwIP's own timers don't need it).
+#define JOIN_POLL_US        100000u
+#define UP_POLL_US          1000000u
 
 // Broadcom ioctls the driver has no names for (WLC_GET_RATE 12, WLC_GET_PHY_NOISE 135), in its
 // encoding: number << 1, bit 0 set for a write.
@@ -271,6 +276,7 @@ static int scan_result(void *env, const cyw43_ev_scan_result_t *r) {
     } else if (r->rssi > scan_rx[i].rssi) {
         scan_rx[i].rssi = r->rssi;
     }
+    loop_wake(WAKE_NET);                // one of our networks: the poll may join it sooner
     return 0;
 }
 
@@ -483,6 +489,7 @@ static bool move_to_strongest(void) {
 
 static void connected(void) {
     char ip[16];
+    loop_wake(WAKE_NET);                // jobs that wait for the network
     cyw43_arch_lwip_begin();
     apply_dns();
     ip4addr_ntoa_r(netif_ip4_addr(sta()), ip, sizeof(ip));
@@ -679,6 +686,32 @@ void wifi_names_stop(void) {
     heap_release(HEAP_WIFI, n);
 }
 
+// The next pass by the time wifi_poll() has something to do (wake-on-event.md §2.1).
+static void poll_due(void) {
+    uint64_t now = time_us_64();
+    if (names)
+        loop_due(to_us_since_boot(names_until));
+    if (names_scanning)
+        loop_due(now + JOIN_POLL_US);
+    switch (state) {
+    case W_OFF:
+        break;
+    case W_WAIT:
+        loop_due(to_us_since_boot(deadline));
+        break;
+    case W_UP:
+        loop_due(now + UP_POLL_US);
+        if (wifi_static_dns() || static_active)
+            loop_due(to_us_since_boot(next_dns_check));
+        if (keepalive)
+            loop_due(to_us_since_boot(next_keepalive));
+        break;
+    default:                            // scanning, joining, verifying: the deadlines are later
+        loop_due(now + JOIN_POLL_US);
+        break;
+    }
+}
+
 void wifi_poll(void) {
     int link;
     if (names_scanning && !cyw43_wifi_scan_active(&cyw43_state))
@@ -756,6 +789,7 @@ void wifi_poll(void) {
             cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
             switch_tries = 0;
             begin_attempt();
+            loop_wake(WAKE_NET);        // jobs that wait for the network see it's gone
         } else if (keepalive && time_reached(next_keepalive)) {
             cyw43_arch_lwip_begin();
             etharp_gratuitous(sta());
@@ -768,6 +802,7 @@ void wifi_poll(void) {
             begin_attempt();
         break;
     }
+    poll_due();
 }
 
 void wifi_set_keepalive(bool on) {

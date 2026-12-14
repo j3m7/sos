@@ -40,15 +40,21 @@ loop:  wdog_feed        wifi_poll          sshd_start (once Wi-Fi and a trusted 
        lua_host_poll    cron_poll          log_flush               LED blink    loop_sleep
 ```
 
-`loop_sleep()` (`core/loopwake.h`) waits at most 5 ms, and not at all when a step found work
-ready (`shell_job_ready()`). A wake ends it early: core 1 handing core 0 a Lua request, output or a
-finished script; console input; SSH input. Wakes from SSH connections that haven't logged in end
-a sleep at most once a millisecond (`docs/design/wake-on-event.md`, decision 5). Batch job steps
-loop on `loop_step_more()`, which ends a step early when someone types in a shell, so the
-keystroke is handled in the next pass rather than after the step's whole budget. A job step can
-say what its next step waits for (`shell_job_wait_until()`, `shell_job_wait_event()`, `shell.h`):
-until then the shell doesn't step it, and a background job that waits takes no turn. `tail -f`,
-`watch`, the idle pager and `ping` between requests wait that way.
+`loop_sleep()` (`core/loopwake.h`) waits at most 100 ms, until the earliest time a poll asked for
+(`loop_due()`), and not at all when work was found ready (`loop_due_now()`, `shell_job_ready()`).
+Every poll with a timer reports it that way, so nothing timed waits for the cap. A wake ends the
+sleep early: core 1 handing core 0 a Lua request, output or a finished script; console input; SSH
+input and output room; the network (TLS, NTS, SNTP, DNS, `ping`, the Wi-Fi scan and link); and
+the loop's own work (a ring drained, held output shown, a chat post, a log message). Wakes from
+SSH connections that haven't logged in end a sleep at most once a millisecond
+(`docs/design/wake-on-event.md`, decision 5). Batch job steps loop on `loop_step_more()`, which
+ends a step early when someone types in a shell, so the keystroke is handled in the next pass
+rather than after the step's whole budget. A job step can say what its next step waits for
+(`shell_job_wait_until()`, `shell_job_wait_room()`, `shell_job_wait_event()`, `shell.h`): until
+then the shell doesn't step it, and a background job that waits takes no turn. A step that says
+nothing is stepped again within 5 ms, the old sleep. `tail -f`, `watch`, the idle pager, `ping`,
+`dmesg -w`, `fetch`, `http` and the commands that stop when their output has no room wait that
+way.
 
 ## Interrupt context
 

@@ -494,8 +494,10 @@ static bool http_step(shell_t *sh, void *arg, bool cancel) {
         http_state_t s = http_poll(j->req);
         if (s == HTTP_FAILED)
             return http_job_end(sh, j);
-        if (s < HTTP_BODY)
+        if (s < HTTP_BODY) {                    // the answer wakes the loop; the timeouts don't
+            shell_job_wait_event(sh, WAKE_NET, time_us_64() + SHELL_WAIT_MAX_US);
             return true;
+        }
         if (!j->shown) {
             // The status line: `head`'s output, with the headers; for `get`/`post` a message,
             // so that a pipe carries the body alone (`http get <url> | sha256sum`).
@@ -512,18 +514,23 @@ static bool http_step(shell_t *sh, void *arg, bool cancel) {
             j->shown = true;
         }
         int space = shell_write_space(sh) / 2;          // room for "\n" -> "\r\n"
-        if (space < 64)
+        if (space < 64) {
+            shell_job_wait_room(sh, time_us_64() + SHELL_WAIT_MAX_US);
             return true;                                // wait for the client to read
+        }
         size_t want = (size_t)space < sizeof(j->buf) ? (size_t)space : sizeof(j->buf);
         int n = http_read(j->req, j->buf, want);
         if (n < 0)
             return http_job_end(sh, j);
-        if (n == 0)
+        if (n == 0) {
+            shell_job_wait_event(sh, WAKE_NET, time_us_64() + SHELL_WAIT_MAX_US);
             return true;
+        }
         size_t t = printable(j, (size_t)n);
         if (t)
             shell_write(sh, j->text, t);
     }
+    shell_job_ready(sh);                        // the budget ran out, or someone typed
     return true;
 }
 

@@ -301,8 +301,10 @@ static bool put_out(shell_t *sh, gzjob_t *j) {
         int space = shell_write_space(sh);
         if (!shell_output_piped(sh))
             space /= 2;
-        if (space < 64)
-            return true;                    // wait for the client to read
+        if (space < 64) {                   // wait for the client to read
+            shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
+            return true;
+        }
         if (n > (size_t)space)
             n = (size_t)space;
         shell_write(sh, (const char *)j->out_buf + j->out_pos, n);

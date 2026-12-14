@@ -861,7 +861,7 @@ add_test(NAME nts_ntp COMMAND test_nts_ntp)
 
 # src/time/nts.c: a sync (key exchange, then queries) against a fake TLS connection, lwIP and NTS
 # server, with stand-ins for the TLS exporter and AES-SIV (tests/stubs/nts); unchecked keys (#487).
-add_executable(test_nts_sync test_nts_sync.c ${SOS_ROOT}/src/time/nts.c
+add_executable(test_nts_sync test_nts_sync.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/time/nts.c
                ${SOS_ROOT}/src/time/nts_ke.c ${SOS_ROOT}/src/time/nts_ntp.c
                ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_nts_sync PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts
@@ -2476,3 +2476,38 @@ foreach(t test_du_fatfs test_gzip test_logreaders_cmds test_samepath_fatfs test_
         target_sources(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub_rm_cwd.c)
     endif()
 endforeach()
+
+# Phase 3 of wake-on-event: commands wait for room (stub_shell_waits.c); polls report their
+# times and wakes to the loop (loopwake.c).
+target_sources(test_du_fatfs PRIVATE stub_shell_waits.c)
+target_sources(test_files PRIVATE stub_shell_waits.c)
+target_sources(test_gzip PRIVATE stub_shell_waits.c)
+target_sources(test_logreaders_cmds PRIVATE stub_shell_waits.c)
+target_sources(test_mail_cmd_psram PRIVATE stub_shell_waits.c)
+target_sources(test_mail_cmd PRIVATE stub_shell_waits.c)
+target_sources(test_man_install PRIVATE stub_shell_waits.c)
+target_sources(test_mime_view PRIVATE stub_shell_waits.c)
+target_sources(test_rm_fatfs PRIVATE stub_shell_waits.c)
+target_sources(test_samepath_fatfs PRIVATE stub_shell_waits.c)
+target_sources(test_sftp_empty_path PRIVATE stub_shell_waits.c)
+target_sources(test_sftp_fs PRIVATE stub_shell_waits.c)
+target_sources(test_sftp_readdir_wolfssh PRIVATE stub_shell_waits.c)
+target_sources(test_sftp_setstat_fatfs PRIVATE stub_shell_waits.c)
+target_sources(test_sftp_setstat_wolfssh PRIVATE stub_shell_waits.c)
+target_sources(test_sshd_authlog PRIVATE stub_shell_waits.c)
+target_sources(test_sshd_drain PRIVATE stub_shell_waits.c)
+target_sources(test_sshd_lifecycle PRIVATE stub_shell_waits.c)
+target_sources(test_sshd_poll PRIVATE stub_shell_waits.c)
+target_sources(test_sshd_rings PRIVATE stub_shell_waits.c)
+target_sources(test_sshd_write_wait PRIVATE stub_shell_waits.c)
+target_sources(test_tail_fatfs PRIVATE stub_shell_waits.c)
+target_sources(test_tar_fatfs PRIVATE stub_shell_waits.c)
+target_sources(test_tar_limits PRIVATE stub_shell_waits.c)
+target_sources(test_tar PRIVATE stub_shell_waits.c)
+target_sources(test_tz_install PRIVATE stub_shell_waits.c)
+target_sources(test_wolfssh_host PRIVATE stub_shell_waits.c)
+target_sources(test_logfile_fat PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
+target_sources(test_logfile PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
+target_sources(test_log PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
+target_sources(test_memhold_psram PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
+target_sources(test_rngmaster PRIVATE ${SOS_ROOT}/src/core/loopwake.c)

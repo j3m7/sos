@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "tls/tls.h"
+#include "core/loopwake.h"
 #include "net/resolve.h"
 #include "net/tcpwnd.h"
 
@@ -231,6 +232,7 @@ static void dns_found(const char *name, const ip_addr_t *addr, void *arg) {
         c->addr = *addr;
     c->dns_ok = addr != NULL;
     c->dns_done = true;
+    loop_wake(WAKE_NET);
 }
 
 static err_t tcp_connected_cb(void *arg, struct tcp_pcb *pcb, err_t err) {
@@ -240,6 +242,7 @@ static err_t tcp_connected_cb(void *arg, struct tcp_pcb *pcb, err_t err) {
         c->tcp_connected_us = time_us_64();
         c->connected = true;
     }
+    loop_wake(WAKE_NET);
     return ERR_OK;
 }
 
@@ -252,6 +255,7 @@ static err_t tcp_recv_cb(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t e
         if (!c->tcp_closed_us)
             c->tcp_closed_us = time_us_64();
         c->peer_closed = true;
+        loop_wake(WAKE_NET);
         return ERR_OK;
     }
     // The window only reopens as wolfSSL takes data (tcp_recved in io_recv), and rx holds
@@ -262,6 +266,17 @@ static err_t tcp_recv_cb(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t e
     for (struct pbuf *q = p; q; q = q->next)
         ssh_ringbuffer_add(&c->rx, q->payload, q->len, false);
     pbuf_free(p);
+    loop_wake(WAKE_NET);
+    return ERR_OK;
+}
+
+// Output room: the server acknowledged data. Nothing to do here but wake the loop, so a writer
+// that found no room tries again (wake-on-event.md §3.3).
+static err_t tcp_sent_cb(void *arg, struct tcp_pcb *pcb, u16_t len) {
+    (void)arg;
+    (void)pcb;
+    (void)len;
+    loop_wake(WAKE_NET);
     return ERR_OK;
 }
 
@@ -272,6 +287,7 @@ static void tcp_err_cb(void *arg, err_t err) {
     if (!c->tcp_closed_us)
         c->tcp_closed_us = time_us_64();
     c->tcp_failed = true;
+    loop_wake(WAKE_NET);
 }
 
 // --- wolfSSL I/O callbacks (main loop) -------------------------------------------------------
@@ -628,6 +644,7 @@ static void start_connect(tls_conn_t *c) {
     if (pcb) {
         tcp_arg(pcb, c);
         tcp_recv(pcb, tcp_recv_cb);
+        tcp_sent(pcb, tcp_sent_cb);
         tcp_err(pcb, tcp_err_cb);
         // TLS records are written whole; with Nagle, a record waits for the previous one to be
         // acknowledged (e.g. the first request behind the handshake's Finished). A plain
@@ -746,6 +763,10 @@ static void handshake_step(tls_conn_t *c) {
     // (WOLFSSL_ASYNC_CERT_YIELD, config/user_settings.h) so that the main loop runs: one
     // signature check per call instead of the whole chain. Nothing is pending anywhere; the next
     // call (next pass of the main loop) carries on with the next certificate.
+    // No event will come for it (wake-on-event.md §3.3): its own wake, so a job that called
+    // tls_poll() in its step and waits for WAKE_NET (fetch, http) is stepped again at once.
+    if (err == WC_PENDING_E)
+        loop_wake(WAKE_NET);
     if (err == WOLFSSL_ERROR_WANT_READ || err == WOLFSSL_ERROR_WANT_WRITE || err == WC_PENDING_E)
         return;
     wolf_error(c, "TLS handshake", err);
@@ -768,7 +789,10 @@ static void count_opening(void) {
     uint64_t now = time_us_64();
     unsigned n = 0;
     for (unsigned i = 0; i < TLS_MAX_CONNS; i++)
-        n += conns[i] && still_opening(conns[i], now);
+        if (conns[i] && still_opening(conns[i], now)) {
+            n++;
+            loop_due(conns[i]->deadline_us + 1);    // then it no longer counts, or times out
+        }
     heap_reserve_opening(n);
 }
 
@@ -1060,6 +1084,7 @@ void tls_close(tls_conn_t *c) {
     if (c->pcb) {
         tcp_arg(c->pcb, NULL);
         tcp_recv(c->pcb, NULL);
+        tcp_sent(c->pcb, NULL);
         tcp_err(c->pcb, NULL);
         tcpwnd_give_back(c->pcb, c->rx_window);  // a FIN when everything was taken
         if (tcp_close(c->pcb) != ERR_OK)

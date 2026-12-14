@@ -16,6 +16,7 @@
 
 #include "core/history.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/settings.h"
 #include "time/nts.h"
 #include "time/rtc.h"
@@ -370,6 +371,7 @@ void sos_sntp_set_time(unsigned int sec, unsigned int us) {
     sntp_reply.at_us = time_us_64();
     __dmb();
     sntp_reply.ready = true;
+    loop_wake(WAKE_NET);
 }
 
 // The local clock, used for the request's transmit timestamp (which the reply must echo) and
@@ -614,9 +616,11 @@ void timesync_network_up(void) {
         boot_check();
     }
     if (nts_running || sntp_running)
+        return;                                 // timesync_poll() and nts_poll() say when
+    if (retry_at_us && time_us_64() < retry_at_us) {
+        loop_due(retry_at_us);
         return;
-    if (retry_at_us && time_us_64() < retry_at_us)
-        return;
+    }
     if (source == SRC_NONE) {
         start_nts(WHY_UNSET);
         return;
@@ -631,6 +635,8 @@ void timesync_network_up(void) {
     uint64_t interval = periodic_interval_us();
     if (interval && time_us_64() - periodic_us >= interval)
         start_nts(WHY_PERIODIC);
+    else if (interval)
+        loop_due(periodic_us + interval);
 }
 
 bool timesync_request_nts(void) {
@@ -707,6 +713,8 @@ void timesync_poll(void) {
     }
     if (sntp_running)
         sntp_done();
+    if (sntp_running)                           // its reply wakes the loop; else its timeout
+        loop_due(sntp_started_us + (uint64_t)SNTP_TIMEOUT_MS * 1000);
 }
 
 static void print_duration(shell_t *sh, uint64_t us) {

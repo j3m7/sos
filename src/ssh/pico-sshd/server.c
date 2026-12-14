@@ -317,6 +317,17 @@ static void session_wake(const ssh_session_t *ss)
 	loop_wake(cls);
 }
 
+/* Output room for the session (an ACK, or the poll's retry of a refused send): its own class
+   for a logged-in shell, so a job waiting for input isn't woken by every ACK of a transfer. */
+static void session_wake_room(const ssh_session_t *ss)
+{
+	uint32_t cls = WAKE_SSH_PRE;
+	if (ss->cstate == CS_CONNECT)
+		cls = ss->sftp ? WAKE_SSH_SFTP :
+		      ss->index < WAKE_SSH_SLOTS ? WAKE_SSH_ROOM(ss->index) : WAKE_SSH_PRE;
+	loop_wake(cls);
+}
+
 static err_t ssh_server_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
 {
 	ssh_session_t *ss = (ssh_session_t*)arg;
@@ -326,6 +337,7 @@ static err_t ssh_server_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
 	if (ss) {
 		ss->work_pending = true;	/* send buffer space freed: retry pending output */
 		ss->output_taken = true;	/* the client is reading (#902) */
+		session_wake_room(ss);
 	}
 	return ERR_OK;
 }
@@ -403,8 +415,10 @@ static err_t ssh_server_poll(void *arg, struct tcp_pcb *pcb)
 	   will come for it. A send refused with data queued is restarted by the sent callback, input
 	   by the recv callback, and the deadlines are checked every pass; an idle session is left
 	   alone (#1225). See send_cb(). */
-	if (ss && ss->send_blocked)
+	if (ss && ss->send_blocked) {
 		ss->work_pending = true;
+		session_wake_room(ss);
+	}
 	return ERR_OK;
 }
 
@@ -914,8 +928,10 @@ static int send_cb(WOLFSSH* ssh, void* buf, word32 buf_len, void *ctx)
 	/* Read by the poll callback, in interrupt context: set and cleared under the lock. Only
 	   with nothing queued: then no ACK, and so no sent callback, will restart the send. */
 	ss->send_blocked = err != ERR_OK && tcp_sndqueuelen(ss->client) == 0;
-	if (err == ERR_OK)
+	if (err == ERR_OK) {
 		tcp_output(ss->client);
+		ss->sent += len;
+	}
 	cyw43_arch_lwip_end();
 
 	/* I/O callbacks report WS_CBIO_ERR_* codes. WS_WANT_WRITE is not one: wolfSSH treated it
@@ -1689,8 +1705,12 @@ static void ssh_busy_log_service(ssh_server_t *st)
 
 	/* The usual case, without the lock: nothing refused since the last line (a count that
 	   changes just now is seen on the next pass). */
-	if (st->rejected_busy == st->busy_logged || now < st->busy_log_next_us)
+	if (st->rejected_busy == st->busy_logged)
 		return;
+	if (now < st->busy_log_next_us) {
+		loop_due(st->busy_log_next_us);
+		return;
+	}
 	cyw43_arch_lwip_begin();
 	count = st->rejected_busy - st->busy_logged;
 	st->busy_logged = st->rejected_busy;
@@ -1710,13 +1730,83 @@ static void ssh_busy_log_service(ssh_server_t *st)
 }
 
 
+/* What a session's service moves: its state, its buffers, what it sent. */
+typedef struct {
+	int cstate;
+	size_t tcp_in, in, out;
+	uint32_t sent;
+} session_progress_t;
+
+static session_progress_t session_progress(const ssh_session_t *ss)
+{
+	return (session_progress_t){
+		.cstate = (int)ss->cstate,
+		.tcp_in = ss->rb_tcp_in.buf ? ssh_ringbuffer_used(&ss->rb_tcp_in) : 0,
+		.in = ss->rb_in.buf ? ssh_ringbuffer_used(&ss->rb_in) : 0,
+		.out = ss->rb_out.buf ? ssh_ringbuffer_used(&ss->rb_out) : 0,
+		.sent = ss->sent,
+	};
+}
+
+/* The session's deadlines, for the loop's sleep (wake-on-event.md §2.1): the login's grace, and
+   the drain's limits while closing. Its events wake the loop; these don't. */
+static void session_due(const ssh_session_t *ss)
+{
+	if (ss->cstate == CS_ACCEPT) {
+		bool full = ss->server->rejected_busy != ss->busy_at_accept;
+		loop_due(ss->accept_start_us +
+			 (full ? SSH_LOGIN_GRACE_BUSY_US : SSH_LOGIN_GRACE_US) + 1);
+	} else if (ss->cstate == CS_CLOSING) {
+		loop_due(ss->closing_deadline_us + 1);
+		loop_due(ss->closing_start_us + SSH_DRAIN_MAX_US + 1);
+	}
+}
+
+static bool session_moved(const session_progress_t *was, const ssh_session_t *ss)
+{
+	session_progress_t now = session_progress(ss);
+	return now.cstate != was->cstate || now.tcp_in != was->tcp_in || now.in != was->in ||
+	       now.out != was->out || now.sent != was->sent;
+}
+
+bool ssh_session_input_ready(const ssh_session_t *ss)
+{
+	return ss && ss->cstate == CS_CONNECT && !ss->sftp && ss->ssh && ss->rb_in.buf &&
+	       ssh_ringbuffer_free(&ss->rb_in) > 0 &&
+	       (wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) > 0 ||
+		ssh_ringbuffer_used(&ss->rb_tcp_in) > 0);
+}
+
+
 void ssh_server_service(ssh_server_t *st)
 {
 	if (!st)
 		return;
 	ssh_busy_log_service(st);
-	for (unsigned i = 0; i < st->max_sessions; i++)
-		ssh_session_service(&st->sessions[i]);
+	for (unsigned i = 0; i < st->max_sessions; i++) {
+		ssh_session_t *ss = &st->sessions[i];
+		session_progress_t before = session_progress(ss);
+		ssh_session_service(ss);
+		/* Work the service left for the next pass (more input to decrypt, a reply to send)
+		   has no event behind it: the next pass comes at once, but only after progress in
+		   this one, so work that can't move (the shell's input full, the client's window
+		   shut) doesn't keep the loop awake. What unblocks it wakes the loop itself: an ACK,
+		   input, or the shell reading (sshd.c, ssh_session_input_ready()). wake-on-event.md §3.3. */
+		/* Before the login it is that session's own wake instead, so decision 5's gap holds a
+		   client that streams packets before logging in as it holds its input. */
+		if (ss->work_pending && ss->cstate != CS_NONE && session_moved(&before, ss)) {
+			if (ss->cstate == CS_ACCEPT)
+				loop_wake(WAKE_SSH_PRE);
+			else
+				loop_due_now();
+		}
+		/* rb_out handed output on (the client's window opened, or wolfSSH had room): room
+		   the shell's job may wait for, which no ACK will report if nothing was in flight. */
+		if (ss->cstate == CS_CONNECT && ss->rb_out.buf &&
+		    ssh_ringbuffer_used(&ss->rb_out) < before.out)
+			session_wake_room(ss);
+		session_due(ss);
+	}
 	free_dead_all(st);
 }
 
@@ -2027,6 +2117,7 @@ int ssh_session_read(ssh_session_t *ss, char *buf, int length)
 
 	/* rb_in is filled by ssh_session_process_input(), also in thread context. */
 	ssh_ringbuffer_read(&ss->rb_in, (uint8_t*)buf, len);
+	ss->taken += (uint32_t)len;
 
 	return (int)len;
 }

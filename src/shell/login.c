@@ -7,6 +7,8 @@
 
 #include <string.h>
 
+#include "core/loopwake.h"
+
 static const login_hooks_t *hooks;
 static bool locked = true;              // locked until login_start() decides otherwise
 static unsigned failures;               // answers counted since the last right one
@@ -131,8 +133,11 @@ static bool login_job(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     if (waiting) {
-        if (hooks->now_ms() < not_before)
+        uint64_t now = hooks->now_ms();
+        if (now < not_before) {
+            shell_job_wait_until(sh, shell_now_us() + (not_before - now) * 1000u);
             return true;
+        }
         waiting = false;
         shell_discard_input(sh);        // typed during the wait: never an answer
         ask_now(sh);
@@ -146,11 +151,14 @@ static bool login_job(shell_t *sh, void *arg, bool cancel) {
         if (!started)
             return wrong(sh);
         checking = true;
+        shell_job_ready(sh);
         return true;
     }
     int r = hooks->check_step();
-    if (r == LOGIN_MORE)
+    if (r == LOGIN_MORE) {
+        shell_job_ready(sh);            // the hash's next rounds
         return true;
+    }
     checking = false;
     if (r != LOGIN_RIGHT)
         return wrong(sh);
@@ -381,6 +389,12 @@ void login_poll(shell_t *console, bool connected, uint32_t idle_limit_ms) {
         auto_lock(console, "the terminal was disconnected");
     } else if (idle_limit_ms && now - last_activity >= idle_limit_ms) {
         auto_lock(console, "idle");
+    } else {                            // the loop's next pass by then
+        uint64_t us = shell_now_us();
+        if (dropping)
+            loop_due(us + (drop_since + LOGIN_DISCONNECT_MS - now) * 1000u);
+        if (idle_limit_ms)
+            loop_due(us + (last_activity + idle_limit_ms - now) * 1000u);
     }
 }
 

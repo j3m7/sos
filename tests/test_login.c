@@ -61,6 +61,8 @@ static int steps_left;
 static const char *begun_with;          // the buffer check_begin was given (to see it wiped)
 
 static uint64_t h_now(void) { return now; }
+// The shell's clock is the same fake one (a held password wait is a job wait on it).
+uint64_t shell_now_us(void) { return now * 1000; }
 static bool h_has(void) { return password != NULL; }
 static bool h_begin(const char *pw) {
     begins++;

@@ -8,10 +8,12 @@
 // clock and the wait are the caller's (main.c gives the SDK's), so the logic is host tested
 // (tests/test_loopwake.c).
 //
-// The wake sources so far: core 1 (WAKE_CORE1: a Lua request, its output, a prompt line or a
-// script ending, lua_core1.c); console input (WAKE_CONSOLE, main.c); SSH input (WAKE_SSH_IN for a
-// logged-in session, WAKE_SSH_PRE before the login, pico-sshd/server.c). The others come with
-// phase 3 (the note's §8, the remark on decisions 6 and 8).
+// The wake sources: core 1 (WAKE_CORE1: a Lua request, its output, a prompt line or a script
+// ending, lua_core1.c); console input and the USB link (WAKE_CONSOLE, main.c); SSH input and
+// room (WAKE_SSH_IN and WAKE_SSH_ROOM for a logged-in shell, WAKE_SSH_SFTP, WAKE_SSH_PRE before
+// the login, pico-sshd/server.c); the network (WAKE_NET: TLS, NTS, SNTP, DNS, ping, the Wi-Fi
+// scan and link); the loop's own work (WAKE_LOOP: a ring drained, held output shown or freed, a
+// chat post, a log message).
 //
 // Batch job steps end early when someone types (§3.5): loop_step_more() is their loop condition.
 #ifndef SOS_LOOPWAKE_H
@@ -19,8 +21,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// The longest sleep: today's 5 ms, so no pass starts later than before (decision 1).
-#define LOOP_SLEEP_MAX_US 5000u
+// The longest sleep: 100 ms (decision 3; 1 s after a week of board use). Every poll with a time
+// says so with loop_due(), so nothing timed waits for the cap (wake-on-event.md §7, phase 3).
+#define LOOP_SLEEP_MAX_US 100000u
 
 // Wake classes (§3.3, decision 2): one bit each.
 #define WAKE_CORE1 (1u << 0)            // core 1 handed core 0 something (lua_core1.c)
@@ -34,7 +37,18 @@
 #define WAKE_SSH_SLOTS 8                // slots with a bit of their own (SOS_SSH_MAX_SESSIONS)
 #define WAKE_SSH_IN(slot) (1u << (4 + (slot)))
 #define WAKE_SSH_IN_ALL (((1u << WAKE_SSH_SLOTS) - 1) << 4)
-#define WAKE_CLASSES (4 + WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
+// SSH output room freed for logged-in shell session `slot` (pico-sshd/server.c's sent callback,
+// and its poll for a send nothing else restarts). Input and room are separate classes: during a
+// transfer room comes with every ACK, and nothing that waits for input is woken by it (§3.3).
+#define WAKE_SSH_ROOM(slot) (1u << (4 + WAKE_SSH_SLOTS + (slot)))
+#define WAKE_SSH_ROOM_ALL (((1u << WAKE_SSH_SLOTS) - 1) << (4 + WAKE_SSH_SLOTS))
+// The network: a TLS connection opened, data in or lost; an NTS, DNS or ping answer; a Wi-Fi
+// scan result; the Wi-Fi link lost or back.
+#define WAKE_NET (1u << (4 + 2 * WAKE_SSH_SLOTS))
+// The loop's own work made room or data appear: a background or detached shell's ring drained,
+// background output shown, a chat post, a job ended.
+#define WAKE_LOOP (1u << (5 + 2 * WAKE_SSH_SLOTS))
+#define WAKE_CLASSES (6 + 2 * WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
 
 #define LOOP_GAP_US 1000u               // decision 5's gap
 

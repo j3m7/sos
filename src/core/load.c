@@ -75,6 +75,10 @@ void load_pass_end(load_t *l, uint64_t now_us, bool core1_busy) {
     roll_minute(l, now_us);
 }
 
+void load_core1_add(load_t *l, uint32_t us) {
+    l->core1_us += us;
+}
+
 void load_pass_peer(load_t *l) {
     l->cur.peer_passes++;
 }

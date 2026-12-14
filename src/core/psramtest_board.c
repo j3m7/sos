@@ -825,7 +825,7 @@ static bool psram_job(shell_t *sh, void *arg, bool cancel) {
         end_run();
         return false;
     }
-    if (shell_write_space(sh) < STEP_ROOM)
+    if (!shell_job_room(sh, STEP_ROOM))
         return true;
     while (r.m < 4 && !(r.want & (1u << r.m)))
         r.m++;

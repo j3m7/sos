@@ -539,7 +539,25 @@ static void nap_reset(int steps) {
     nap_event = nap_ready = false;
 }
 
+// "roomjob": prints a line once its output has room for 64 bytes (shell_job_room()).
+static int room_steps;
+static bool fake_roomjob(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    room_steps++;
+    if (!shell_job_room(s, 64))
+        return true;
+    shell_write(s, "room\n", 5);
+    return false;
+}
+
 static int nap_command(shell_t *s, const char *cmd) {
+    if (!strcmp(cmd, "roomjob")) {
+        room_steps = 0;
+        shell_run_job(s, fake_roomjob, NULL);
+        return 1;
+    }
     if (!strncmp(cmd, "nap ", 4)) {
         nap_ms = (unsigned)atoi(cmd + 4);
         shell_run_job(s, fake_nap, NULL);
@@ -1235,6 +1253,13 @@ static int fake_write_space(void *ctx) { (void)ctx; return fake_space; }
 static const shell_io_t io_space = {
     .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = false,
     .write_space = fake_write_space,
+};
+
+// An SSH session's room comes with its own class (sshd.c's session_room_wake()).
+static uint32_t fake_room_wake(void *ctx) { (void)ctx; return WAKE_SSH_ROOM(0); }
+static const shell_io_t io_room = {
+    .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = false,
+    .write_space = fake_write_space, .room_wake = fake_room_wake,
 };
 
 static bool fake_backlog;
@@ -2629,6 +2654,84 @@ TEST(a_waiting_line_with_a_file_still_ticks) {
     idle(20);                                   // past 500 ms: stepped (and ticked), not at 10 s
     CHECK_EQ(nap_steps, naps + 1);
     shell_end(&sh);
+}
+
+// Phase 3: a job's next step tells the loop when it is due. A job that said nothing is due within
+// 5 ms (the old sleep); a waiting one at its time; a new one at once.
+TEST(a_jobs_next_step_is_the_loops_due_time) {
+    start(&io_plain);
+    pass_us = 0;
+    fake_now_us = 1000000;
+    job_steps = 3;
+    job_silent = 1000;
+    (void)loop_pass_begin();
+    type("job\r");
+    CHECK_EQ(loop_due_at(), 0);                 // its first step: the next pass
+    (void)loop_pass_begin();
+    feed("");                                   // a step that says nothing
+    CHECK_EQ(loop_due_at(), fake_now_us + 5000);
+    for (int i = 0; i < 10 && sh.job.fn; i++)
+        type("");
+    job_silent = 0;
+    nap_reset(3);
+    type("nap 100\r");
+    (void)loop_pass_begin();
+    feed("");
+    CHECK_EQ(loop_due_at(), fake_now_us + 100000);
+    (void)loop_pass_begin();
+    feed("");                                   // held: still its time
+    CHECK_EQ(loop_due_at(), fake_now_us + 100000);
+    type("\x03");
+}
+
+// Room on an SSH channel comes with its room class: a job short of room waits for it, not for
+// input, and for 1 s at the latest.
+TEST(a_job_short_of_room_waits_for_its_channels_room_wake) {
+    start(&io_room);
+    pass_us = 5000;
+    fake_space = 0;
+    (void)loop_pass_begin();
+    type("roomjob\r");
+    idle(1);
+    CHECK_EQ(room_steps, 1);
+    CHECK_EQ(sh.job.wait.on, WAKE_SSH_ROOM(0));
+    idle(10);
+    CHECK_EQ(room_steps, 1);                    // held
+    loop_wake(WAKE_SSH_IN(0));                  // input is not room
+    (void)loop_pass_begin();
+    idle(2);
+    CHECK_EQ(room_steps, 1);
+    loop_wake(WAKE_SSH_ROOM(0));
+    (void)loop_pass_begin();
+    idle(1);
+    CHECK_EQ(room_steps, 2);                    // woken: still no room, waits again
+    idle(210);                                  // past 1 s without a wake
+    CHECK_EQ(room_steps, 3);
+    fake_space = 1000;
+    loop_wake(WAKE_SSH_ROOM(0));
+    (void)loop_pass_begin();
+    idle(1);
+    CHECK_EQ(room_steps, 4);
+    CHECK(!sh.job.fn);
+    fake_space = -1;
+}
+
+// A channel with no room wake (the console) waits SHELL_ROOM_WAIT_US.
+TEST(a_job_short_of_room_without_a_room_wake_waits_a_short_time) {
+    start(&io_space);
+    pass_us = 500;
+    fake_space = 0;
+    type("roomjob\r");
+    idle(1);
+    CHECK_EQ(room_steps, 1);
+    CHECK_EQ(sh.job.wait.on, 0u);
+    CHECK(sh.job.wait.at <= fake_now_us + SHELL_ROOM_WAIT_US);
+    idle(1);
+    CHECK_EQ(room_steps, 1);                    // 0.5 ms on: held
+    idle(2);
+    CHECK_EQ(room_steps, 2);                    // past 1 ms
+    type("\x03");
+    fake_space = -1;
 }
 
 // --- lines of several commands (docs/design/binary-pipes.md) -------------------------------
@@ -4271,6 +4374,24 @@ TEST(busy_while_job_or_type_ahead) {
     CHECK(!shell_busy(&sh));
 }
 
+// Input typed during a job that ends in this pass runs in the next pass at once: nothing else
+// wakes the loop for it (it has been read), and the console's prompt brings no ACK.
+TEST(a_line_typed_during_a_job_that_ends_is_due_at_once) {
+    start(&io_plain);
+    job_steps = 2;
+    job_partial = false;
+    feed("job\rls\r");
+    (void)hurry_take();
+    while (shell_job_running(&sh)) {
+        CHECK(sh.ahead.len > 0);
+        feed("");
+    }
+    CHECK(sh.ahead.len > 0);                    // the job ended; "ls" still to run
+    CHECK(hurry_take());
+    feed("");                                   // "ls" runs
+    CHECK(!shell_busy(&sh));
+}
+
 TEST(full_type_ahead_leaves_input_unread) {
     static char lots[SHELL_LINE_MAX + 100];
     start(&io_plain);
@@ -4458,15 +4579,15 @@ TEST(a_job_with_items_ready_hurries_until_its_last_step) {
     start(&io_plain);
     (void)hurry_take();
     type("hurryjob\r");
-    CHECK_EQ(hurried_passes(), 2);                      // three items: no sleep after 1 and 2
+    CHECK_EQ(hurried_passes(), 3);          // its first step, then three items: none after 3
     CHECK(!hurry_take());                         // the job has ended: sleep again
 }
 
-TEST(a_waiting_job_never_hurries) {
+TEST(a_waiting_job_hurries_only_for_its_first_step) {
     start(&io_plain);
     (void)hurry_take();
     type("waitjob\r");
-    CHECK_EQ(hurried_passes(), 0);
+    CHECK_EQ(hurried_passes(), 1);                      // only for its first step
 }
 
 TEST(raw_input_is_bounded_per_pass) {
@@ -8952,6 +9073,7 @@ TEST_MAIN(
     RUN(ctrl_c_cancels_job);
     RUN(piped_commands_run_in_order);
     RUN(busy_while_job_or_type_ahead);
+    RUN(a_line_typed_during_a_job_that_ends_is_due_at_once);
     RUN(full_type_ahead_leaves_input_unread);
     RUN(shell_end_cancels_job);
     RUN(init_resets_job_and_cwd);
@@ -8971,6 +9093,9 @@ TEST_MAIN(
     RUN(a_scripts_line_waits_as_the_script);
     RUN(a_key_ends_a_raw_jobs_wait);
     RUN(a_waiting_line_with_a_file_still_ticks);
+    RUN(a_jobs_next_step_is_the_loops_due_time);
+    RUN(a_job_short_of_room_waits_for_its_channels_room_wake);
+    RUN(a_job_short_of_room_without_a_room_wake_waits_a_short_time);
     RUN(chain_takes_a_command_that_is_not_a_job);
     RUN(chain_ring_over_32_kb_is_a_failure);
     RUN(chain_messages_skip_the_pipe);
@@ -8996,7 +9121,7 @@ TEST_MAIN(
     RUN(raw_job_gets_rest_of_command_read);
     RUN(hurry_is_cleared_by_taking_it);
     RUN(a_job_with_items_ready_hurries_until_its_last_step);
-    RUN(a_waiting_job_never_hurries);
+    RUN(a_waiting_job_hurries_only_for_its_first_step);
     RUN(raw_input_is_bounded_per_pass);
     RUN(shell_end_cancels_raw_job);
     RUN(raw_mode_and_redraw);

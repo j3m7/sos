@@ -48,11 +48,11 @@
 #include "core/countcheck_board.h"
 #include "core/fullcheck_board.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #include "core/memlimit.h"
 #include "core/polltime.h"
-#include "core/loopwake.h"
 #if SOS_HAVE_DIRTABLE
 #include "files/dirtable.h"
 #endif
@@ -543,15 +543,19 @@ static void cmd_load_polls(shell_t *sh) {
                  (unsigned long)w->waits, (unsigned long)w->awake_run_max,
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_CORE1)]);
     // Passes that took each class's bit: SSH summed over the slots.
-    uint32_t ssh_in = 0;
-    for (unsigned i = 0; i < WAKE_SSH_SLOTS; i++)
+    uint32_t ssh_in = 0, ssh_room = 0;
+    for (unsigned i = 0; i < WAKE_SSH_SLOTS; i++) {
         ssh_in += w->wakes[__builtin_ctz(WAKE_SSH_IN(i))];
-    shell_printf(sh, "wakes: console %lu, ssh %lu, sftp %lu, ssh before login %lu (%lu held to the "
-                     "gap); steps that gave way to typing %lu\n",
+        ssh_room += w->wakes[__builtin_ctz(WAKE_SSH_ROOM(i))];
+    }
+    shell_printf(sh, "wakes: console %lu, ssh %lu, ssh room %lu, sftp %lu, ssh before login %lu "
+                     "(%lu held to the gap), net %lu, loop %lu; steps that gave way to typing "
+                     "%lu\n",
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_CONSOLE)], (unsigned long)ssh_in,
-                 (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_SFTP)],
+                 (unsigned long)ssh_room, (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_SFTP)],
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_PRE)],
-                 (unsigned long)w->gap_holds, (unsigned long)w->gave_way);
+                 (unsigned long)w->gap_holds, (unsigned long)w->wakes[__builtin_ctz(WAKE_NET)],
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_LOOP)], (unsigned long)w->gave_way);
     shell_printf(sh, "%-13s %9s %9s %9s %7s %7s %9s\n", "section", "runs", "avg us", "max us",
                  "slow", "share", "longest");
     for (unsigned i = 0; i < p->count; i++) {
@@ -1080,11 +1084,20 @@ static bool dmesg_follow_step(shell_t *sh, void *arg, bool cancel) {
     // Held in the background, it keeps up with the log whatever the room: what it keeps is the
     // newest (jobs.md §3.3), not the first few KB and then a pause.
     bool held = shell_output_held(sh);
-    for (int i = 0; i < 16 && (held || shell_write_space(sh) > 2 * (LOG_LINE_MAX + 2)); i++) {
+    for (int i = 0;; i++) {
+        if (i == 16) {                  // more may have come: the next pass, at once
+            shell_job_ready(sh);
+            break;
+        }
+        if (!held && !shell_job_room(sh, 2 * (LOG_LINE_MAX + 2) + 1))
+            break;
         int priority;
         bool lost;
-        if (!log_history_follow(&d->cursor, line, sizeof(line), &priority, &lost))
+        if (!log_history_follow(&d->cursor, line, sizeof(line), &priority, &lost)) {
+            // Every message logged wakes the loop (WAKE_LOOP, log.c).
+            shell_job_wait_event(sh, WAKE_LOOP, shell_now_us() + SHELL_WAIT_MAX_US);
             break;
+        }
         if (lost)
             shell_printf(sh, "[dmesg: some messages were overwritten before they were shown]\n");
         if (dmesg_wanted(d->only, priority))
@@ -2465,7 +2478,7 @@ static bool health_job(shell_t *sh, void *arg, bool cancel) {
         shell_eprintf(sh, "stopped\n");
         return false;
     }
-    if (shell_write_space(sh) < HEALTH_JOB_ROOM)
+    if (!shell_job_room(sh, HEALTH_JOB_ROOM))
         return true;                    // wait for the terminal to take the lines so far
     if (health_job_step(HEALTH_JOB_STEP_US, false))
         return true;
@@ -2515,7 +2528,7 @@ static bool trng_dump_job(shell_t *sh, void *arg, bool cancel) {
                       (unsigned)trng_dump.done, (unsigned)trng_dump.lines);
         return false;
     }
-    if (shell_write_space(sh) < TRNG_DUMP_ROOM)
+    if (!shell_job_room(sh, TRNG_DUMP_ROOM))
         return true;
     health_dump_step_t r = health_board_trng_dump_step(&trng_dump, health_print_line, sh);
     if (r == HEALTH_DUMP_STOPPED)

@@ -81,6 +81,10 @@ static char job_tag[48];
 // logging in a loop doesn't push everything else (failed logins, warnings) out of the log
 // history. Always the user facility, tagged with the script.
 #define SCRIPT_LOG_PER_SEC 10
+
+// A network request not answered yet is served again after this at the latest: its answer wakes
+// the loop (WAKE_NET), its timeouts don't.
+#define LUA_NET_POLL_US 100000u
 static log_quota_t script_quota;
 
 static void script_log_dropped(void) {
@@ -761,8 +765,10 @@ static void serve(bool main_loop) {
             return;
         lua_req.result = 0;
         lua_req.error[0] = '\0';
-        if (!serve_http())
-            return;                             // not yet: again next pass
+        if (!serve_http()) {                    // not yet: again next pass, which its data
+            loop_due(time_us_64() + LUA_NET_POLL_US);   // wakes (WAKE_NET); its timeouts don't
+            return;
+        }
         http_started = false;
     } else if (lua_req.type == LR_SCAN || lua_req.type == LR_RESOLVE ||
                lua_req.type == LR_PING) {
@@ -770,8 +776,10 @@ static void serve(bool main_loop) {
             return;
         lua_req.result = 0;
         lua_req.error[0] = '\0';
-        if (!serve_net())
+        if (!serve_net()) {                     // as above
+            loop_due(time_us_64() + LUA_NET_POLL_US);
             return;
+        }
     } else {
         lua_req.result = 0;
         lua_req.error[0] = '\0';
@@ -987,15 +995,24 @@ static void bg_poll(void) {
 
 #if SOS_HAVE_FILES
 static void autorun_check(void);
+static uint64_t autorun_due(void);
 #endif
 
 void lua_host_poll(bool main_loop) {
 #if SOS_HAVE_FILES
     autorun_check();                            // the card's autorun.lua
+    loop_due(autorun_due());
 #endif
     held_idle();                                // not left locked while the script waits
-    if (main_loop)
+#if SOS_HAVE_FILES
+    if (held.open)
+        loop_due(held.used_us + LUA_HELD_IDLE_US);
+#endif
+    if (main_loop) {
         park_check();
+        if (lua_job.state == LJ_IDLE && !owner && lua_core1_up())
+            loop_due(idle_since_us + (uint64_t)LUA_CORE1_PARK_S * 1000000u);
+    }
     if (lua_req.pending && !lua_req.done) {
         __dmb();                        // the payload after `pending`, as core 1 wrote them (#518)
         serve(main_loop);
@@ -1443,6 +1460,11 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
 
 static bool autorun_done;
 static uint64_t autorun_next_us = AUTORUN_DELAY_US;
+
+// When autorun_check() next has something to do: UINT64_MAX once it is done.
+static uint64_t autorun_due(void) {
+    return autorun_done ? UINT64_MAX : autorun_next_us;
+}
 
 static void autorun_check(void) {
     uint64_t now = time_us_64();

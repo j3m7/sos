@@ -32,6 +32,7 @@
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/pins.h"
 #include "core/settings.h"
 #include "core/wdog.h"
@@ -1059,6 +1060,9 @@ static void settle_lost(void) {
 // SJ1 from a socket without a card, so it is used only when the configuration names the pin.
 // The pin is polled from the main loop and debounced; a change starts a mount or drops one.
 #define DETECT_STABLE_US 50000              // the same reading this long counts as a change
+// With a card in, the pin is looked at this often at least (it has no interrupt), so a card
+// taken out is dropped soon; without one, at the loop's longest sleep.
+#define DETECT_POLL_US 100000u
 
 static bool detect_raw;
 static uint64_t detect_raw_since;
@@ -1106,10 +1110,16 @@ void sdcard_poll(void) {
     if (raw != detect_raw) {
         detect_raw = raw;
         detect_raw_since = now;
+        loop_due(now + DETECT_STABLE_US);
         return;
     }
-    if (raw == detect_present || now - detect_raw_since < DETECT_STABLE_US)
+    if (raw == detect_present || now - detect_raw_since < DETECT_STABLE_US) {
+        if (raw != detect_present)
+            loop_due(detect_raw_since + DETECT_STABLE_US);
+        else if (detect_present)
+            loop_due(now + DETECT_POLL_US);
         return;
+    }
     detect_present = raw;
     if (!raw) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card taken out");
@@ -1744,7 +1754,7 @@ static void plan_line(void *ctx, const char *s) {
 // The check is done (FSCK_PLAN): its summary, the plan, and the question, which ends the job
 // with `checking` still set.
 static bool fix_plan(shell_t *sh, check_job_t *j) {
-    if (shell_write_space(sh) < CHECK_ROOM)
+    if (!shell_job_room(sh, CHECK_ROOM))
         return true;                        // the plan waits for room (the next step is free)
     const fsck_result_t *chk = fsck_repair_check(j->r);
     const fsck_plan_t *p = fsck_repair_plan(j->r);
@@ -1837,7 +1847,7 @@ static bool check_step(shell_t *sh, void *arg, bool cancel) {
     if (check_stop)     // before any read or write: the layer is off (sdcard_owner_gone())
         return j->r ? fix_stop(sh, j, "stopped: " CHECK_LOCKED)
                     : check_end(sh, j, "stopped: " CHECK_LOCKED);
-    if (shell_write_space(sh) < CHECK_ROOM)
+    if (!shell_job_room(sh, CHECK_ROOM))
         return true;                        // wait for the terminal to take the report lines
     int r = check_work(j);
     if (r == FSCK_MORE)
