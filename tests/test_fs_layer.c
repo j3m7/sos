@@ -10,7 +10,8 @@
 // below, so a second target can run this file over another backend by defining
 // FS_LAYER_TEST_HOOKS as a header with the same functions: test_fs_layer_fatfs, over the FatFs
 // backend (tests/fs_layer_fat_hooks.h). A header without a hook says so with a capability macro,
-// and the tests that need it are compiled out: HOOK_BYTE_SPACE 0, no capacity set in bytes.
+// and the tests that need it are compiled out: HOOK_BYTE_SPACE 0, no capacity set in bytes;
+// HOOK_VOLUME 0, no volume calls (fs/fs_vol.h, fs_volume()).
 //
 // Built twice: test_fs_layer with the memory backend as it is (own_lock false: the layer's table
 // refuses conflicts), and test_fs_layer_own_lock with FS_LAYER_TEST_OWN_LOCK, where the memory
@@ -22,6 +23,7 @@
 #include <string.h>
 
 #include "fs/fs.h"
+#include "fs/fs_vol.h"
 
 #include "test.h"
 
@@ -38,6 +40,19 @@
 
 #define HOOK_CAPACITY FS_MEM_CAPACITY
 #define HOOK_BYTE_SPACE 1               // hook_set_capacity(), and space counted in bytes
+#define HOOK_VOLUME 1                   // the volume calls, and the hooks below them
+
+static void hook_mount_fails(fs_err_t err) {
+    fs_mem_fail(FS_MEM_MOUNT, 1, err);
+}
+
+static void hook_refuse(const char *kind) {
+    fs_mem_refuse(kind);
+}
+
+static int hook_last_card_event(void) {
+    return fs_mem_last_card_event();
+}
 
 static void setup(void) {
     fs_mem_reset();
@@ -1320,6 +1335,154 @@ TEST(strerror_words) {
     CHECK(!strcmp(fs_strerror((fs_err_t)99), "Unknown"));
 }
 
+// --- the volume (fs/fs_vol.h, fs_volume()) ------------------------------------------------
+
+#if HOOK_VOLUME
+// An unmount makes every handle stale and every path call FS_NOCARD; a mount gives the volume
+// back with its files, and the handles from before stay stale.
+TEST(volume_unmount_and_mount) {
+    setup();
+    CHECK_EQ(hook_put("/a.txt", "hello", 5), FS_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a.txt", FS_O_READ), FS_OK);
+    fs_unmount();
+    char buf[8];
+    size_t got;
+    CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_STALE);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_NOCARD);
+    fs_volume_t v;
+    fs_why_t why = { 0 };
+    CHECK_EQ(fs_volume(&v, 0, &why), FS_NOCARD);
+    fs_file_t g;
+    CHECK_EQ(fs_open(&g, &FS_USER, "/b.txt", FS_O_WRITE | FS_O_CREATE), FS_NOCARD);
+
+    char kind[8] = "x", refusal[8] = "x";
+    CHECK_EQ(fs_mount(&why, kind, sizeof kind, refusal, sizeof refusal), FS_MOUNTED);
+    CHECK(!strcmp(kind, "exFAT"));
+    CHECK(!strcmp(refusal, ""));                // cleared, not left as it was
+    CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_STALE);
+    CHECK_EQ(fs_close(&f), FS_STALE);
+    CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_OK);
+    CHECK_EQ(st.size, 5);
+    // A mount of a mounted volume: the handles go stale again.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a.txt", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_mount(&why, NULL, 0, NULL, 0), FS_MOUNTED);
+    CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_STALE);
+}
+
+TEST(volume_mount_failed) {
+    setup();
+    fs_unmount();
+    hook_mount_fails(FS_IO);
+    fs_why_t why = { 0 };
+    char kind[8] = "x";
+    CHECK_EQ(fs_mount(&why, kind, sizeof kind, NULL, 0), FS_MOUNT_FAILED);
+    CHECK(why.words != NULL);
+    CHECK(!strcmp(why.words, fs_strerror(FS_IO)));
+    CHECK_EQ(why.code, (int)FS_IO);
+    CHECK(!strcmp(kind, ""));
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_NOCARD);
+    CHECK_EQ(fs_mount(&why, NULL, 0, NULL, 0), FS_MOUNTED);     // the next try works
+}
+
+// A volume SOS doesn't use: named, and nothing mounted.
+TEST(volume_mount_refused) {
+    setup();
+    CHECK_EQ(hook_put("/a.txt", "hello", 5), FS_OK);
+    fs_unmount();
+    hook_refuse("FAT32");
+    fs_why_t why = { 0 };
+    char kind[8] = "x", refusal[8] = "";
+    CHECK_EQ(fs_mount(&why, kind, sizeof kind, refusal, sizeof refusal), FS_MOUNT_REFUSED);
+    CHECK(!strcmp(refusal, "FAT32"));
+    CHECK(!strcmp(kind, ""));
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_NOCARD);
+    hook_refuse(NULL);
+    CHECK_EQ(fs_mount(&why, NULL, 0, NULL, 0), FS_MOUNTED);
+    CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_OK);
+}
+
+// The format's kind and work memory are known without a card; a format empties the card and
+// leaves it unmounted; too little work memory changes nothing.
+TEST(volume_format) {
+    setup();
+    CHECK(!strcmp(fs_format_kind(), "exFAT"));
+    size_t need = fs_format_work();
+    CHECK(need > 0);
+    CHECK_EQ(hook_put("/a.txt", "hello", 5), FS_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a.txt", FS_O_READ), FS_OK);
+    fs_unmount();
+    static uint8_t work[65536];
+    CHECK(need <= sizeof work);
+    fs_why_t why = { 0 };
+    CHECK_EQ(fs_format(work, need - 1, &why), FS_NOMEM);
+    CHECK(why.words != NULL);
+    CHECK_EQ(fs_mount(&why, NULL, 0, NULL, 0), FS_MOUNTED);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_OK);     // nothing changed
+    fs_unmount();
+    CHECK_EQ(fs_format(work, need, &why), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_NOCARD);      // not mounted afterwards
+    CHECK_EQ(fs_mount(&why, NULL, 0, NULL, 0), FS_MOUNTED);
+    CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_NOENT);
+    size_t got;
+    char buf[8];
+    CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_STALE);
+}
+
+TEST(volume_space) {
+    setup();
+    hook_set_capacity(1000000);
+    CHECK_EQ(hook_put("/a.txt", "hello", 5), FS_OK);
+    fs_volume_t v;
+    fs_why_t why = { 0 };
+    CHECK_EQ(fs_volume(&v, 0, &why), FS_OK);
+    CHECK(!strcmp(v.kind, "exFAT"));
+    CHECK_EQ(v.total, 1000000);
+    CHECK(v.unit > 0);
+    CHECK_EQ(v.free_bytes, 0);                  // not asked for
+    CHECK_EQ(fs_volume(&v, FS_VOLUME_FREE, &why), FS_OK);
+    CHECK_EQ(v.free_bytes, 1000000 - 5);
+    uint64_t total, free_bytes;
+    CHECK_EQ(fs_space(&total, &free_bytes), FS_OK);         // the same as fs_space()'s
+    CHECK_EQ(total, v.total);
+    CHECK_EQ(free_bytes, v.free_bytes);
+}
+
+TEST(volume_card_event) {
+    setup();
+    CHECK_EQ(hook_last_card_event(), -1);
+    fs_card_event(FS_CARD_OFF);
+    CHECK_EQ(hook_last_card_event(), (int)FS_CARD_OFF);
+    fs_card_event(FS_CARD_POLL);
+    CHECK_EQ(hook_last_card_event(), (int)FS_CARD_POLL);
+}
+#endif
+
+// No backend (or one without the volume calls): as with no card, and nothing breaks.
+TEST(volume_no_backend) {
+    fs_init(NULL);
+    fs_why_t why = { 0 };
+    char kind[8] = "x", refusal[8] = "x";
+    CHECK_EQ(fs_mount(&why, kind, sizeof kind, refusal, sizeof refusal), FS_MOUNT_FAILED);
+    CHECK(why.words != NULL && !strcmp(why.words, fs_strerror(FS_NOCARD)));
+    CHECK(!strcmp(kind, "") && !strcmp(refusal, ""));
+    fs_unmount();
+    fs_card_event(FS_CARD_UP);
+    CHECK(!strcmp(fs_format_kind(), ""));
+    CHECK_EQ(fs_format_work(), 0);
+    uint8_t work[16];
+    why = (fs_why_t){ 0 };
+    CHECK_EQ(fs_format(work, sizeof work, &why), FS_NOCARD);
+    CHECK(why.words != NULL);
+    fs_volume_t v;
+    CHECK_EQ(fs_volume(&v, FS_VOLUME_FREE, &why), FS_NOCARD);
+}
+
 TEST_MAIN(
     RUN(open_write_read);
     RUN(open_flags_invalid);
@@ -1365,6 +1528,15 @@ TEST_MAIN(
     RUN(closed_and_copied_handles);
     RUN(close_owner);
     RUN(no_backend);
+#if HOOK_VOLUME
+    RUN(volume_unmount_and_mount);
+    RUN(volume_mount_failed);
+    RUN(volume_mount_refused);
+    RUN(volume_format);
+    RUN(volume_space);
+    RUN(volume_card_event);
+#endif
+    RUN(volume_no_backend);
     RUN(backend_errors);
     RUN(gets_lines);
     RUN(gets_empty_file);

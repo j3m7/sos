@@ -13,6 +13,7 @@
 // can reach but through the calls (§4.6 rule 1).
 
 #include "fs/fs.h"
+#include "fs/fs_vol.h"
 
 #include <assert.h>
 #include <string.h>
@@ -603,6 +604,88 @@ fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes) {
     fs_err_t err = backend ? backend->space(total, free_bytes) : FS_NOCARD;
     fs_leave();
     return err;
+}
+
+// --- the volume (fs_vol.h) -------------------------------------------------------------------
+
+// No backend, or one without the volume calls: as with no card.
+static void why_nocard(fs_why_t *why) {
+    if (why)
+        *why = (fs_why_t){ fs_strerror(FS_NOCARD), 0 };
+}
+
+static void put_word(char *buf, size_t len) {
+    if (buf && len)
+        buf[0] = 0;
+}
+
+// A mount and an unmount start the card afresh (fs_vol.h): the table and the records go, and
+// the card seen is the backend's now, so the next call doesn't forget them again.
+static void restart_card(void) {
+    forget_all();
+    card_seen = backend ? backend->card_id() : 0;
+}
+
+fs_mount_t fs_mount(fs_why_t *why, char *kind, size_t kind_len, char *refusal,
+                    size_t refusal_len) {
+    put_word(kind, kind_len);
+    put_word(refusal, refusal_len);
+    fs_enter();
+    fs_mount_t m = FS_MOUNT_FAILED;
+    if (backend && backend->mount)
+        m = backend->mount(why, kind, kind_len, refusal, refusal_len);
+    else
+        why_nocard(why);
+    restart_card();
+    fs_leave();
+    return m;
+}
+
+void fs_unmount(void) {
+    fs_enter();
+    if (backend && backend->unmount)
+        backend->unmount();
+    restart_card();
+    fs_leave();
+}
+
+// Fixed for the backend: no card is read, so no entry pair.
+const char *fs_format_kind(void) {
+    return backend && backend->kind ? backend->kind : "";
+}
+
+size_t fs_format_work(void) {
+    return backend ? backend->format_work : 0;
+}
+
+fs_err_t fs_format(void *work, size_t work_len, fs_why_t *why) {
+    fs_enter();
+    fs_err_t err = FS_NOCARD;
+    if (backend && backend->format)
+        err = backend->format(work, work_len, why);
+    else
+        why_nocard(why);
+    restart_card();                     // whatever was open was on the old volume
+    fs_leave();
+    return err;
+}
+
+fs_err_t fs_volume(fs_volume_t *v, unsigned flags, fs_why_t *why) {
+    memset(v, 0, sizeof(*v));
+    fs_enter();
+    follow_card();
+    fs_err_t err = FS_NOCARD;
+    if (backend && backend->volume)
+        err = backend->volume(v, flags, why);
+    fs_leave();
+    return err;
+}
+
+void fs_card_event(fs_card_event_t e) {
+    fs_enter();
+    if (backend && backend->card_event)
+        backend->card_event(e);
+    fs_leave();
 }
 
 fs_card_t fs_card_id(void) {

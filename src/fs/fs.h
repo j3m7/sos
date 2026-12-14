@@ -51,6 +51,14 @@ typedef enum {
 // The words for a code ("no such file"); never NULL.
 const char *fs_strerror(fs_err_t err);
 
+// Why a volume call failed (fs_volume(), fs/fs_vol.h), in the backend's own words and code, for
+// the messages that print both ("mount failed: %s (%d)"): over FatFs FRESULT_str() and the
+// FRESULT, over lwext4 its error's words and errno. words is never NULL once a call has failed.
+typedef struct {
+    const char *words;
+    int code;
+} fs_why_t;
+
 // Who asks (§4.1). The layer uses it for today's rule only: a protected path
 // (path_is_protected()) is changed only with FS_CRED_CONSOLE or FS_CRED_SYSTEM. `owner` says
 // whose handles an open makes (§4.6 rule 4): core 0's for everything in phase 2.
@@ -193,6 +201,18 @@ fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime);
 fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode);
 fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid);
 fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
+
+// The mounted volume as `sd` shows it: its kind ("exFAT"), its size in bytes and the allocation
+// unit (a cluster), and with FS_VOLUME_FREE its free bytes, which over FatFs may count the whole
+// allocation bitmap once after a mount (the watchdog fed, freecount.h); without it free_bytes
+// is 0. FS_NOCARD when nothing is mounted; another failure fills *why.
+typedef struct {
+    char kind[8];
+    uint64_t total, free_bytes;
+    uint32_t unit;
+} fs_volume_t;
+#define FS_VOLUME_FREE 0x01u
+fs_err_t fs_volume(fs_volume_t *v, unsigned flags, fs_why_t *why);
 fs_card_t fs_card_id(void);                     // the card mounted now (§4.3)
 void fs_close_owner(uint8_t owner);             // everything an owner has open (§4.6)
 

@@ -39,6 +39,7 @@ typedef enum {
     FS_MEM_READDIR, FS_MEM_DIR_SIZE, FS_MEM_DIR_TELL, FS_MEM_DIR_SEEK, FS_MEM_CLOSEDIR,
     FS_MEM_MKDIR, FS_MEM_REMOVE, FS_MEM_RENAME, FS_MEM_SET_TIMES, FS_MEM_SET_MODE,
     FS_MEM_SET_OWNER, FS_MEM_SPACE, FS_MEM_CARD_ID, FS_MEM_KEY_OF, FS_MEM_DIR_ID,
+    FS_MEM_MOUNT, FS_MEM_UNMOUNT, FS_MEM_FORMAT, FS_MEM_VOLUME, FS_MEM_CARD_EVENT,
     FS_MEM_OPS
 } fs_mem_op_t;
 
@@ -70,5 +71,18 @@ void fs_mem_card_change(bool keep_files);
 
 // The clock that stamps a written file at its close (UTC seconds; 0, the start, stamps none).
 void fs_mem_set_time(int64_t t);
+
+// The volume (fs/fs_vol.h). The card starts mounted (fs_mem_reset()); while it isn't, every path
+// call and space say FS_NOCARD. A mount moves the card id on and keeps the files; an unmount
+// moves it on too. A format empties the card and leaves it unmounted. fs_mem_fail() on
+// FS_MEM_MOUNT makes the next mount FS_MOUNT_FAILED, its why the code's words and the code;
+// fs_mem_refuse() makes every mount FS_MOUNT_REFUSED naming `kind` until it is called with NULL.
+#define FS_MEM_KIND "exFAT"
+#define FS_MEM_FORMAT_WORK 4096u
+#define FS_MEM_UNIT 32768u
+void fs_mem_refuse(const char *kind);
+bool fs_mem_mounted(void);
+// The last card event the layer passed on, -1 for none since fs_mem_reset().
+int fs_mem_last_card_event(void);
 
 #endif

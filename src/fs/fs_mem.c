@@ -68,6 +68,7 @@
 
 #include "fs/fs_mem.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -129,6 +130,9 @@ static uint64_t capacity = FS_MEM_CAPACITY, used_bytes;
 static int64_t clock_now;
 static uint32_t serials, inos;
 static fs_card_t card = 1;              // never reset: a new card id at every reset too
+static bool mounted = true;
+static const char *refuse_kind;          // fs_mem_refuse()
+static int last_event = -1;
 static unsigned calls[FS_MEM_OPS];
 static unsigned fail_at[FS_MEM_OPS];    // the call count that fails; 0: none
 static fs_err_t fail_err[FS_MEM_OPS];
@@ -244,6 +248,8 @@ static bool is_dot(const char *s, size_t n) {
 }
 
 static fs_err_t walk(const char *path, walk_t *w) {
+    if (!mounted)
+        return FS_NOCARD;               // every path call comes through here
     if (!path || !is_sep(*path))
         return FS_INVAL;
     *w = (walk_t){ .dir = ROOT, .node = ROOT, .origin = true };
@@ -787,6 +793,8 @@ static fs_err_t m_set_owner(const char *path, uint16_t uid, uint16_t gid) {
 
 static fs_err_t m_space(uint64_t *total, uint64_t *free_bytes) {
     CALL(FS_MEM_SPACE);
+    if (!mounted)
+        return FS_NOCARD;
     *total = capacity;
     *free_bytes = capacity - used_bytes;
     return FS_OK;
@@ -815,6 +823,71 @@ static fs_err_t m_key_of(const char *path, fs_key_t *key) {
 }
 
 // The two tables differ only in own_lock: fs_mem_own_lock() picks one.
+// --- the volume ------------------------------------------------------------------------------
+
+static void forget_files(void);
+
+static void copy_word(char *buf, size_t len, const char *word) {
+    if (buf && len)
+        snprintf(buf, len, "%s", word);
+}
+
+static fs_mount_t m_mount(fs_why_t *why, char *kind, size_t kind_len, char *refusal,
+                          size_t refusal_len) {
+    fs_err_t injected;
+    if (hit(FS_MEM_MOUNT, &injected)) {
+        mounted = false;
+        if (why)
+            *why = (fs_why_t){ fs_strerror(injected), (int)injected };
+        return FS_MOUNT_FAILED;
+    }
+    if (refuse_kind) {
+        mounted = false;
+        copy_word(refusal, refusal_len, refuse_kind);
+        return FS_MOUNT_REFUSED;
+    }
+    mounted = true;
+    card++;                             // a mount: every handle from before is stale
+    copy_word(kind, kind_len, FS_MEM_KIND);
+    return FS_MOUNTED;
+}
+
+static void m_unmount(void) {
+    calls[FS_MEM_UNMOUNT]++;
+    mounted = false;
+    card++;
+}
+
+static fs_err_t m_format(void *work, size_t work_len, fs_why_t *why) {
+    CALL(FS_MEM_FORMAT);
+    if (!work || work_len < FS_MEM_FORMAT_WORK) {
+        if (why)
+            *why = (fs_why_t){ fs_strerror(FS_NOMEM), (int)FS_NOMEM };
+        return FS_NOMEM;
+    }
+    forget_files();
+    mounted = false;
+    card++;
+    return FS_OK;
+}
+
+static fs_err_t m_volume(fs_volume_t *v, unsigned flags, fs_why_t *why) {
+    (void)why;
+    CALL(FS_MEM_VOLUME);
+    if (!mounted)
+        return FS_NOCARD;
+    copy_word(v->kind, sizeof(v->kind), FS_MEM_KIND);
+    v->total = capacity;
+    v->unit = FS_MEM_UNIT;
+    v->free_bytes = flags & FS_VOLUME_FREE ? capacity - used_bytes : 0;
+    return FS_OK;
+}
+
+static void m_card_event(fs_card_event_t e) {
+    calls[FS_MEM_CARD_EVENT]++;
+    last_event = (int)e;
+}
+
 #define MEM_OPS                                                                             \
     .open = m_open, .read = m_read, .write = m_write, .seek = m_seek, .tell = m_tell,       \
     .size = m_size, .file_id = m_file_id, .truncate = m_truncate, .sync = m_sync,           \
@@ -822,7 +895,9 @@ static fs_err_t m_key_of(const char *path, fs_key_t *key) {
     .dir_size = m_dir_size, .dir_id = m_dir_id, .dir_tell = m_dir_tell, .dir_seek = m_dir_seek,                 \
     .closedir = m_closedir, .mkdir = m_mkdir, .remove = m_remove, .rename = m_rename,       \
     .set_times = m_set_times, .set_mode = m_set_mode, .set_owner = m_set_owner,             \
-    .space = m_space, .card_id = m_card_id, .key_of = m_key_of, .name_fold = m_name_fold
+    .space = m_space, .card_id = m_card_id, .key_of = m_key_of, .name_fold = m_name_fold,   \
+    .kind = FS_MEM_KIND, .format_work = FS_MEM_FORMAT_WORK, .mount = m_mount,               \
+    .unmount = m_unmount, .format = m_format, .volume = m_volume, .card_event = m_card_event
 
 const fs_backend_t fs_mem_backend = { .own_lock = false, MEM_OPS };
 static const fs_backend_t mem_backend_locking = { .own_lock = true, MEM_OPS };
@@ -850,7 +925,22 @@ void fs_mem_reset(void) {
     clock_now = 0;
     memset(calls, 0, sizeof calls);
     memset(fail_at, 0, sizeof fail_at);
+    mounted = true;
+    refuse_kind = NULL;
+    last_event = -1;
     card++;
+}
+
+void fs_mem_refuse(const char *kind) {
+    refuse_kind = kind;
+}
+
+bool fs_mem_mounted(void) {
+    return mounted;
+}
+
+int fs_mem_last_card_event(void) {
+    return last_event;
 }
 
 void fs_mem_fail(fs_mem_op_t op, unsigned nth, fs_err_t err) {
