@@ -267,9 +267,11 @@ def release_row(traced, release, sym, path, add, outermost, interrupt, indirect,
     # What wasn't the traced frame (below the outermost call, what was open before the hooks were
     # armed; for a handler, what the exception pushed) stays. The header copies' largest frame
     # can exceed what this copy added: never below 0.
+    whole = False                               # the row kept as traced, frame included
     if t_frame is not None:
         gap = max(0, add - t_frame)
     elif outermost or interrupt:
+        whole = True
         # Without its traced frame, what isn't the frame here (all that was open before, or the
         # exception's registers) can't be told from it: the whole row is kept as it is.
         notes["unknown"].append(f"{sym} (no traced .su figure)")
@@ -282,7 +284,8 @@ def release_row(traced, release, sym, path, add, outermost, interrupt, indirect,
         # isn't in the chain), a handler (the vector table calls it), a call through a pointer.
         cands = sorted(release.by_base.get(base_name(sym), ()))
     elif host is None:
-        notes["unknown"].append(f"{sym} (its caller's Release function isn't known)")
+        if not notes["unresolved"]:             # else said once, for the first row
+            notes["unknown"].append(f"{sym} (its caller's Release function isn't known)")
         return add, None, "?"
     else:
         callees = release.callees(host[0])
@@ -295,6 +298,8 @@ def release_row(traced, release, sym, path, add, outermost, interrupt, indirect,
         frames = {f[0] if f else None for f in (release.frame(c, path) for c in cands)}
         if len(frames) == 1 and None not in frames:
             r = frames.pop()
+            if whole:
+                return add, (tuple(cands), r), "?"
             return gap + r, (tuple(cands), r), None
         notes["unknown"].append(f"{sym} (one of {', '.join(cands)}, frames differ)")
         return add, (tuple(cands), None), "?"
@@ -322,6 +327,8 @@ def release_row(traced, release, sym, path, add, outermost, interrupt, indirect,
         notes["outofline"].append(f"{sym} ({r[0]})")
     if "dynamic" in r[1] or (t and "dynamic" in t[1]):
         notes["unknown"].append(f"{sym} (dynamic frame)")
+    if whole:
+        return add, ((r_sym,), r[0]), "?"     # its Release frame is in add already, as traced
     rel_add = gap + r[0]
     if tail:
         # Its caller's frame is gone before it runs: it takes that frame's place.
