@@ -393,7 +393,9 @@ int ext4_dir_dx_init(struct ext4_inode_ref *dir, struct ext4_inode_ref *parent)
 	struct ext4_dir_idx_root *root = (void *)block.data;
 	struct ext4_dir_idx_rinfo *info = &(root->info);
 
-	memset(root, 0, sizeof(struct ext4_dir_idx_root));
+	/* The block was not read: zero all of it, or the index slots past
+	 * count reach the card holding stale heap (#1284). */
+	memset(block.data, 0, block_size);
 	struct ext4_dir_en *de;
 
 	/* Initialize dot entries */
@@ -444,6 +446,7 @@ int ext4_dir_dx_init(struct ext4_inode_ref *dir, struct ext4_inode_ref *parent)
 
 	/* Fill the whole block with empty entry */
 	struct ext4_dir_en *be = (void *)new_block.data;
+	memset(new_block.data, 0, block_size);
 
 	/* The block was not read: every field the checksum covers must be
 	 * set before the checksum is computed. */
@@ -953,7 +956,10 @@ static int ext4_dir_dx_append_block(struct ext4_inode_ref *ino_ref,
 		return EIO;
 	}
 
-	return ext4_trans_block_get_noread(ino_ref->fs->bdev, b, fblk);
+	r = ext4_trans_block_get_noread(ino_ref->fs->bdev, b, fblk);
+	if (r == EOK) /* Not read: zero it (#1284). */
+		memset(b->data, 0, ext4_sb_get_block_size(&ino_ref->fs->sb));
+	return r;
 }
 
 /**@brief Split directory entries to two parts preventing node overflow.

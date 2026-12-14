@@ -1072,6 +1072,8 @@ static int ext4_ext_split_node(struct ext4_inode_ref *inode_ref,
 						  newblock);
 		if (ret != EOK)
 			goto cleanup;
+		/* Not read: zero it (#1284). */
+		memset(bh.data, 0, ext4_sb_get_block_size(&inode_ref->fs->sb));
 
 		if (i == depth) {
 			/* start copy from next extent */
@@ -1414,7 +1416,8 @@ static int ext4_ext_grow_indepth(struct ext4_inode_ref *inode_ref,
 		return err;
 	}
 
-	/* move top-level index/leaf into new block */
+	/* Not read: zero it, then move top-level index/leaf into it (#1284). */
+	memset(bh.data, 0, ext4_sb_get_block_size(&inode_ref->fs->sb));
 	memmove(bh.data, inode_ref->inode->blocks,
 		sizeof(inode_ref->inode->blocks));
 
