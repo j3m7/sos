@@ -810,9 +810,9 @@ in.
   about 30 µs more work, spread over the polls' new due reports (every section moved by 5–10 µs
   between two builds of the same code, so no one poll stands out); reading the wall clock once
   a minute instead of every pass in cron and the log files changed nothing measurable. These
-  ran on the image before the review's fixes (§3.7); none of those fixes was timed on the board.
-  Cron's minute, after the merge (main 8aa982de, the user's leave for a temporary entry): an
-  entry `every 1m` ran four times, each start 60.000 s after the one before, the first about
+  ran on the image before the fixes from PR #1251's review; none of those fixes was timed on the
+  board. Cron's minute, after the merge (main 8aa982de, with the user's permission for a
+  temporary entry): an entry `every 1m` ran four times, each start 60.000 s after the one before, the first about
   10 ms past the minute by the host's clock; the entry was then deleted. Not checked on the
   board: NTS's and health's times, the console's idle lock, sensors, power.
 
