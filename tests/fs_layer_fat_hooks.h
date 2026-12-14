@@ -31,6 +31,7 @@
 #include "time/timeconv.h"
 
 #define HOOK_BYTE_SPACE 0
+#define HOOK_VOLUME 0                   // the backend's volume calls come in #1198 part 2's C2
 
 static fsck_disk_t *hook_disk;
 static uint32_t hook_generation = 1;
