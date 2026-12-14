@@ -1378,6 +1378,18 @@ warns about a few things GCC doesn't.
 compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that
 fails here fails locally too. Its jobs, side by side:
 
+- **what the PR changes:** first, a few seconds. On a pull request whose every file is under
+  `docs/`, the two host-test jobs below are skipped, and a skipped job satisfies a required
+  check: such a PR finishes in about two minutes rather than fifteen. The exception is
+  `docs/commands.md`, which is generated from `man/` and checked by the host test `man-bundle`.
+  A file anywhere else, including a top-level or `src/` `README.md`, runs everything. A push
+  to `main` and the nightly run always run everything, so the release gate, which reads
+  `main`'s runs, never sees a skip. If this job fails, the host jobs run.
+  The features and clang-tidy shards aren't skipped: a matrix job skipped by `if:` reports
+  under its unexpanded name (`features ${{ matrix.shard }}/6`), so the required `features 1/6`
+  would never report. On a docs PR they take about a minute each (ccache, and no changed
+  sources for clang-tidy).
+
 - **host tests and lint:** `just test` and `just lint`. A host suite skipped for a missing
   dependency (a CMake warning locally) fails the job, and so does any compiler warning
   (`warning:` in the log, counted as `tools/features.sh` counts them; no `-Werror`, #195).
