@@ -11,7 +11,8 @@ open: the helper's home and arguments, what "during a step" means, and the stepp
 TCP input (§3.5, "As built"). Before phase 2 the user moved the room and network conversions to
 phase 3, with the wakes they wait for (§8, the remark under decision 4). Phase 2's build settled
 how a wake reaches a job that isn't polled in the pass that took it (§3.4, "As built"). Phase 3
-(2026-12-14) added the other wakes, reported every poll's time, and put the cap at 100 ms (§3.7); its board pass is in §7.
+(2026-12-14, PR #1251) added the other wakes, reported every poll's time, and put the cap at
+100 ms (§3.7); its board pass is in §7.
 
 Terms:
 
@@ -598,31 +599,34 @@ The job still moves, one round per pass. Phase 1b's board pass measures how much
 The cap is 100 ms (`LOOP_SLEEP_MAX_US`, decision 3). What brings each pass sooner:
 
 - **The wakes of §3.3,** all of them now:
-  - `WAKE_SSH_ROOM(slot)` from pico-sshd's sent callback, its poll's retry of a refused
-    send, and its service when it handed output on from the session's buffer (the client's
-    window opened with nothing in flight, so no ACK would report the room: the board pass found
-    `cat` stepped at the next 100 ms pass then, 5.0 s once against 2.3 s). Before the login it is `WAKE_SSH_PRE`'s, and an SFTP session's is `WAKE_SSH_SFTP`.
+  - `WAKE_SSH_ROOM(slot)` from pico-sshd's sent callback, its poll's retry of a refused send, and
+    its service when it handed output on from the session's buffer (the client's window opened with
+    nothing in flight, so no ACK would report the room: the board pass found `cat` stepped at the
+    next 100 ms pass then, 5.0 s once against 2.3 s). Before the login it is `WAKE_SSH_PRE`'s, and
+    an SFTP session's is `WAKE_SSH_SFTP`.
   - `WAKE_NET` from TLS (connected, data in, lost, a DNS answer), NTS (its DNS answer and
     reply), SNTP's reply, `ping` (its DNS answer, a reply or an ICMP error to its request),
     Lua's DNS answer, a Wi-Fi scan result for one of our networks, and the link coming up or
     going (`wifi_poll()`).
-  - `WAKE_LOOP` from a background job's held output shown or freed, a detached shell's budget
-    used (room again next pass), a chat post, and every log message.
+  - `WAKE_LOOP` from a background job's held output shown (when the step passed some on: a client
+    that stopped reading kept the loop awake before the review) or freed, a detached shell's
+    budget used (room again next pass), a chat post, and every log message.
   - `WAKE_CONSOLE` also from the USB link's mount and unmount.
   - `WAKE_NET` also from the TLS handshake paused between certificates (`WC_PENDING_E`): no
     event comes for it, and `fetch` and `http` wait for `WAKE_NET` in the step that polls it.
   - TLS now has a sent callback, which wakes the loop with `WAKE_NET`. So a TLS writer that
     found no room tries again at the next ACK, and §3.3's "waits for a time" isn't needed.
-- **Every timer in §2.1 is reported with `loop_due()`,** by the poll that keeps it: Wi-Fi (the
-  scan, the join, the backoff, the DNS check, the keepalive, the SSID list), the SSH start's
-  retry, time sync (its retry, the periodic sync, SNTP's timeout), NTS (the key exchange's 20 s,
+- **Every timer in §2.1 is reported with `loop_due()`,** by the poll that keeps it: Wi-Fi (the scan,
+  the join, the backoff, the DNS check, the keepalive, the SSID list), the SSH start's retry (only
+  while it is still to come: with no host key it stays past, which kept the loop awake before the
+  review), time sync (its retry, the periodic sync, SNTP's timeout), NTS (the key exchange's 20 s,
   the query's 5 s), sensors, health's checks, the master DRBG's reseed, the glitch detector's
   second, TLS's handshake deadlines, the shell's width question and `tee`'s tick, the console's
   disconnect and idle locks, chat's ring, SSH's login grace and drain limits and busy log, a
-  detached shell's 30 minutes, Lua's autorun, held handle and park, cron's minute, retry, task
-  limit and Lua grace, the log files' flush, rotation and retries, the removal trace's flush, the
-  card's debounce, `mem release`'s delay, and the LED. Left out: the directory tables' 10-minute
-  idle release, checked every pass, so at most a cap late.
+  detached shell's 30 minutes, Lua's autorun, held handle and park, cron's minute, retry, task limit
+  and Lua grace, the log files' flush, rotation and retries, the removal trace's flush, the card's
+  debounce, `mem release`'s delay, and the LED. Left out: the directory tables' 10-minute idle
+  release, checked every pass, so at most a cap late.
 - **Work found ready calls `loop_due_now()`:** a job's first step (`shell_run_job()`), typed input
   left for the next pass (past the four lines, past 256 bytes read during a job, or typed during
   a job that just ended), a health check's next step and a second check due in the same pass, the
@@ -665,23 +669,37 @@ the ring: `dmesg -w` waits for its lines, and a message logged in interrupt cont
 console then, not a cap later. A loop that logs every pass would never sleep; the counters'
 longest awake run shows that.
 
-## 4. Expected gains
+## 4. Expected and measured
 
-From #1222's numbers and the causes in §1. Rows with a phase's board numbers are measured (dev-1,
-each job timed from start to end); the others are expected:
+Each row is a cost from #1222 or a phase's probe, what the note expected of the change, and what
+dev-1's board pass measured (each job timed from start to end, against main on the same day;
+cron's minute on main after phase 3's merge). The expectations are the note's own before each
+pass: the first draft (2026-12-13), the revision after the ceiling test (§4.1), and each phase's
+"done when" (§7). Phase A's first two rows are the exception: their costs were found at its
+pass, and their expectation is the goal it was rewritten to then. Verdicts: **met**, **better**,
+**missed**, **no cost** (no time lost to the cost expected), and **partly checked**.
 
-| Measured cost | Phase that addresses it |
-|---|---|
-| `cat … \| sha256sum` asleep 20%: the pipeline's ring | Phase A (§3.1): 5.16 s to 4.20 s, no longer asleep |
-| `cat` in a detached shell asleep 29%: the 2 KB budget | Phase A: 5.87 s to 4.02 s, two sleeps |
-| `sha256sum` over SSH and the background `sha256sum \| wc`: no sleep in the job (#1222's 23% and 30% were the window's idle passes) | None needed |
-| `cat` over SSH asleep 40–55% | None from a wake: as fast with a 1 ms sleep (§4.1); Wi-Fi and TCP decide it |
-| `cp` asleep 22% over the window | None needed: no sleep in the job (§4.1) |
-| A background job waiting for a time takes turns: +49% | Phase 2: a background hash of 1.9 MB beside two `tail -f` took 1.66 s on main against 1.11 s alone (+50%); with phase 2, 1.12 s (+1%). Beside a script whose line is `tail -f`: 1.39 s on main, 1.11 s |
-| Lua requests: about 350 a second, core 0 asleep 89% of the time | Phase 1 (core 1's wake): 1000 `sos.time()` calls 2.84 s to 0.29 s, about 3,500 a second |
-| Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | Phase 1b (their wakes): idle SSH echo median 17.9 ms (23.0 at 5 ms, §4.1); console 0.9 ms (main 2.2) |
-| Typing during another session's batch job: echo median 55 ms against 30 ms idle | Phase 1b (§3.5): 24.9 ms with the hasher in the lower slot, 24.6 in the higher; console echo during an SSH hash 3.9 ms (main 19.0). The hash takes 1–2% longer while someone types; during a 4 KB paste 2% in two runs, 25% in a first one not explained. Typing during `cp`: median 24 ms, but p90 286 ms, as a round is a card write (§3.5) |
-| Idle passes: about 190 a second | Phase 3: 12 a second (main 191), each ended by a due time, none by the cap; 0.11 s of work in 10 s against 0.91 s |
+| Cost before | Phase | Expected | Measured | Verdict |
+|---|---|---|---|---|
+| `cat … \| sha256sum` asleep 20%: the pipeline's ring | A (§3.1) | Found at phase A's pass; the goal then: no longer asleep while its work is ready | 5.16 s to 4.20 s, no longer asleep | Met |
+| `cat` in a detached shell asleep 29%: the 2 KB budget | A | Found at the pass, with the same goal | 5.87 s to 4.02 s, two sleeps | Met |
+| `sha256sum` over SSH asleep 23%, the background `sha256sum \| wc` 30% | A | Little time asleep (the first draft) | No sleep in either job: #1222's figures were the window's idle passes (§1) | No cost |
+| `cat` over SSH asleep 40–55% | 1 (first draft), then none | Phase 1's `sent` wake for the client's TCP room (first draft); after §4.1, nothing to gain | As fast with a 1 ms sleep (§4.1): Wi-Fi and TCP decide it. Phase 3, after its room fix (§3.7): 2.22–2.71 s in six runs against main's 2.24–4.56 s in eight | No cost: asleep, but no slower for it |
+| `cp` asleep 22% over the window | 1, then none | Found by phase 1's counters and fixed where it is | The ceiling test, before phase 1, found no sleep in the job (§4.1) | No cost |
+| A background job waiting for a time takes turns: +49% | 2 (§3.4) | The +49% gone | A 1.9 MB hash beside two `tail -f`: 1.66 s on main, 1.12 s (1.11 s alone). Beside a script whose line is `tail -f`: 1.39 s, 1.11 s | Met |
+| Lua requests: about 350 a second, core 0 asleep 89% | 1 (core 1's wake) | 3.5× or more, near the 1 ms ceiling of §4.1 (0.82 s) or past it | 1000 `sos.time()` calls 2.84 s to 0.29 s, about 3,500 a second | Better |
+| Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | 1b (their wakes) | No figure given; the ceiling's 1 ms sleep gave 19.8 ms against 23.0 at 5 ms (§4.1) | Idle SSH echo median 17.9 ms; console 0.9 ms (main 2.2). At phase 3's pass 20.3 ms against main's 19.3 (§7) | Better than the ceiling |
+| Typing during another session's batch job: echo median 55 ms against 30 ms idle | 1b (§3.5) | The echo median near the idle one; the batch job a few percent slower while someone types | 24.9 ms with the hasher in the lower slot, 24.6 in the higher; console echo during an SSH hash 3.9 ms (main 19.0). The hash 1–2% slower while someone types; during a 4 KB paste 2% in two runs, but 25% in a first one, not explained. Typing during `cp`: median 24 ms, but p90 286 ms, as a round is a card write | Met, with the 25% run and `cp`'s p90 open |
+| Idle passes: about 190 a second | 3 (§3.7) | Tens a second with a 100 ms cap | 12 a second (main 191), each ended by a due time, none by the cap; 0.11 s of work in 10 s against 0.91 s | Met |
+| Everything timed in the loop | 3 | Still on time: the LED, cron's minute, NTS, the health checks, the console's idle lock, sensors; power, if #39 has a meter | Cron's minute: an `every 1m` entry ran four times 60.000 s apart, about 10 ms past the minute. The LED, NTS, health, the idle lock, sensors and power not checked on the board | Partly checked |
+
+What the expectations didn't foresee, all in phase 3 (§3.7, §7):
+
+| Found | Measured | Outcome |
+|---|---|---|
+| Lua requests slower | 1000 `sos.time()` calls 0.357–0.367 s against main's 0.333–0.347 s (+5–8%): about 30 µs more work in each pass, spread over the polls' due reports | A cost, kept: idle work is down to an eighth |
+| `cat` over SSH stalled waiting for a room wake that didn't come | 5.0 s once against 2.3 s | Fixed before review (pico-sshd wakes the room when it hands output on) |
+| The review: HTTPS `fetch` and `http` held to their timeout after each certificate; the loop never sleeping when sshd can't start, or while a client that stopped reading has a background job's output to show | Not timed on the board | Fixed before merge (§3.7) |
 
 ### 4.1 The ceiling (2026-12-13)
 
@@ -808,9 +826,13 @@ in.
   0.357–0.367 s against 0.333–0.347 s on main (+5–8%). A request costs a pass, and a pass does
   about 30 µs more work, spread over the polls' new due reports (every section moved by 5–10 µs
   between two builds of the same code, so no one poll stands out); reading the wall clock once
-  a minute instead of every pass in cron and the log files changed nothing measurable. Not
-  checked on the board: cron's minute (a task means writing the cron table), NTS's and health's
-  times, the console's idle lock, sensors, power.
+  a minute instead of every pass in cron and the log files changed nothing measurable. These
+  ran on the image before the fixes from PR #1251's review; none of those fixes was timed on the
+  board. Cron's minute, after the merge (main 8aa982de, with the user's permission for a
+  temporary entry): an entry `every 1m` ran four times, each start 60.000 s after the one
+  before, the first about 10 ms past the minute by the host's clock; the entry was then deleted.
+  Not checked on the board: the LED, NTS's and health's times, the console's idle lock, sensors,
+  power.
 
 Each phase is a PR, reviewed by a different agent, with a board pass on dev-1.
 
