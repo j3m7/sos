@@ -82,6 +82,13 @@ void fs_init(const fs_backend_t *b) {
     fs_leave();
 }
 
+// Outside the entry pair: it reads only `backend`, which fs_init() sets once at start, and the
+// backend's fold depends on c alone (no card, no state). Callers fold every character of a
+// name, so once the pair holds a mutex (§4.6) it would be taken once a character for nothing.
+uint32_t fs_name_fold(uint32_t c) {
+    return backend && backend->name_fold ? backend->name_fold(c) : c;
+}
+
 static int record_free(void) {
     for (int i = 0; i < FS_HANDLES; i++)
         if (!records[i].cookie)

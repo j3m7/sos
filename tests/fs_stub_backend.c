@@ -19,6 +19,9 @@
 //     through the layer defines them, and one that doesn't gets FS_IO with a message here.
 //   - No identity (fs_file_id() and fs_dir_id() give 0), no directory size, no space: the
 //     stand-ins keep none.
+//   - The case fold for names (fs_name_fold()): ASCII letters to upper case, as fs_mem.c's. The
+//     stand-ins have no up-case table (FatFs's ffunicode.c isn't linked), and no test that uses
+//     them folds a name through the layer.
 
 #include "fs_stub_backend.h"
 
@@ -446,6 +449,10 @@ static fs_err_t stub_key_of(const char *path, fs_key_t *key) {
     return FS_OK;
 }
 
+static uint32_t stub_name_fold(uint32_t c) {
+    return c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
+}
+
 const fs_backend_t fs_stub_backend = {
     .own_lock = true,
     .open = stub_open,
@@ -475,4 +482,5 @@ const fs_backend_t fs_stub_backend = {
     .space = stub_space,
     .card_id = stub_card_id,
     .key_of = stub_key_of,
+    .name_fold = stub_name_fold,
 };

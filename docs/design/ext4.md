@@ -87,7 +87,7 @@ What it lacks or does differently, and who supplies it:
 | `ext4_mkfs()` initializes every group and zeroes every inode table (`ext4_mkfs.c:535-551`) | At the defaults a 64 GB card gets about 1 GiB of inode tables: about 9 minutes at 2 MB/s (estimated) | Fewer inodes (§5.6) |
 | The cache's size is a threshold, not a limit: when every buffer is referenced it allocates another (`ext4_bcache.c:244-251`); the journal holds a reference on every block a transaction dirtied (`ext4_journal.c:1670`) | Peak memory follows the largest transaction | Measured in phase 1 (§9, E3); the layer bounds what one call may change |
 | No fsck | `sd check` has nothing to run | Decision §12, 2: none on the board at first (§7) |
-| Names compare by bytes; paths need the mount point's prefix; a name is at most 254 bytes | Case matters, unlike today | The layer adds the prefix; the folding code goes (§6) |
+| Names compare by bytes; paths need the mount point's prefix; a name is at most 254 bytes | Case matters, unlike today | The layer adds the prefix; the folding code goes (§6), and until then folds through `fs_name_fold()`, the backend's (decision §12, 28) |
 
 ## 3. Constraints
 
@@ -170,6 +170,7 @@ fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint
 fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
 fs_card_t fs_card_id(void);                       // the card mounted now (§4.3)
 void fs_close_owner(uint8_t owner);               // everything an owner has open (§4.6)
+uint32_t fs_name_fold(uint32_t c);                // one character's case fold, the backend's
 ```
 
 Open flags: `FS_O_READ`, `FS_O_WRITE`; `FS_O_CREATE` (create if missing), with `FS_O_EXCL`
@@ -214,6 +215,12 @@ with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a lay
   callers keep their own checks before the call, so the order of their messages doesn't
   change. The user model then replaces the rule with modes behind the same signatures.
 - **No current directory** in the layer; the shell keeps its own, as now.
+- **`fs_name_fold()`** is one character's case fold as the mounted backend compares names
+  (decision §12, 28), a backend op (`name_fold`): over FatFs `ff_wtoupper()` for a code point
+  in the BMP and a code point above U+FFFF unchanged, which is what `mail/folder.c` and
+  `glob_fs.c` did with FatFs's own call; a backend without the op (ext4) gives the character
+  unchanged. It reads no card and doesn't go through the entry pair (§4.6): it only reads the
+  backend pointer `fs_init()` set at start. Phase 4 deletes it with the folding (§6).
 
 ### 4.2 Errors
 
@@ -607,7 +614,7 @@ Phase 4 deletes; each row is confirmed when it is removed.
 | `logreaders.c`'s wraps, `fclose_wrap.c` | The link-time wraps | The readers' rule, in the layer (§4.3) |
 | `fs_file_t` and `fs_dir_t` | The FatFs backend's `FIL` and `DIR` inside them (decision §12, 14) | The layer's part and lwext4's |
 | `stage.c` | The `.dst` record, `.old`, and the sweep's table, once patch 3 passes the cut tests | Write to a temporary name, rename over the target; a sweep that empties the staging directories |
-| `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c`, tar's clash check | Case folding, trailing dots and spaces, `\` as a separator | Refusing control characters; `samepath` by inode identity |
+| `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c`, tar's clash check | Case folding (with `fs_name_fold()` and the backends' `name_fold`, decision §12, 28), trailing dots and spaces, `\` as a separator | Refusing control characters; `samepath` by inode identity |
 | `freecount.c` | The bitmap count and its watchdog feeding | The superblock's free count |
 | `fattime.c`, `timeconv_to_fat()` | All | UTC seconds |
 | `readahead.c` | Probably: it serves FatFs's single-sector directory reads | Decided by E6 |
@@ -1120,6 +1127,14 @@ Decided during phase 2 (2026-12-13):
     layer) on the sync is also measured on its own: a `mem stack reset` after the sync's login,
     then the sync, and that reading is held to decision 24's 4 KB. The exception stands until
     mail's planned rework revisits the mail step's depth.
+28. **The layer gives the backend's case fold for names: `fs_name_fold()`** (§4.1). One
+    character's fold as the mounted backend compares names, through a backend op; over FatFs
+    exactly what callers did, `c > 0xffff ? c : ff_wtoupper(c)`, so names compare as before on
+    the board and on the host. `mail/folder.c` (`mail_folder_same()`) and `glob_fs.c` (the
+    shell's patterns) call it instead of `ff_wtoupper()`: the fold was their last reason to
+    include `ff.h`, and phase 2 is done when nothing outside `src/fs` does (§8, #1198). It is
+    the seam until phase 4, which makes names case-sensitive on ext4 and deletes the folding
+    code with this call (§6); a case-sensitive backend gives each character unchanged.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.

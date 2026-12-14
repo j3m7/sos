@@ -78,6 +78,12 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
   phase 4). The layer knows an open handle by its address: a copy of one is stale. A file
   handle holds its table key and ticket, whose types are in `fs_types.h`, so `fs.h` doesn't
   include `fs_table.h`: nothing outside the layer reads the table (§4.6, rule 1).
+- **The case fold** (`fs_name_fold()`, decision 28): one character folded as the backend
+  compares names, from its `name_fold`, for callers that must agree with the card on which
+  names are one (`mail_folder_same()`, the shell's patterns) without including `ff.h`. A
+  backend without one (ext4's names are case-sensitive), or no backend yet, gives the character
+  unchanged. It skips the entry pair: it reads only the backend pointer, set once at start, and
+  is called once a character. Phase 4 deletes it with the folding.
 
 ## `fs_gets.c`: one line (pure C)
 
@@ -149,6 +155,10 @@ first. The FIL and DIR live in the handles' storage (decision 14).
 - **Wraps:** the backend calls `f_open()`, `f_close()` and the rest by their names, and in the
   firmware gets `logreaders.c`'s, `fclose_wrap.c`'s (a close lets go of the file even when its
   sync fails, #494) and `fattime.c`'s wraps, as every caller does.
+- **Names' case** (`fs_fat_fold.c`): `name_fold` is `fs_fat_name_fold()`, FatFs's
+  `ff_wtoupper()` for a code point in the BMP and one above it unchanged, as exFAT compares
+  names. A file of its own, so that host tests of a caller that folds but reads no card link it
+  with `ffunicode.c` alone (`tests/fs_fold_fat.h`).
 - **What it can't do:** modes and owners (`fs_set_mode()` and `fs_set_owner()` check the name and
   change nothing), links, an identity from `fs_stat()`, directory dates, an atomic replace.
 - **Tests:** `test_fs_layer_fatfs` runs `tests/test_fs_layer.c` over it on an exFAT RAM disk,
@@ -179,7 +189,7 @@ An exFAT card as SOS's FatFs backend shows it, so that the layer's tests, and la
 dropped, names up to 255 UTF-16 units, `FS_NOPATH` for a missing directory on the way, a short
 write as `FS_NOSPC`, FAT's 2-second times from 1980, and a file's identity as its first cluster
 (0 while empty). The file's head comment lists each choice made where FatFs's answer had to be
-read from `ff.c`.
+read from `ff.c`. Its `name_fold` folds ASCII letters to upper case, as its names match.
 
 - **Its own lock, on request:** `fs_mem_own_lock(true)` gives the backend with `own_lock` set,
   which then refuses conflicts as FatFs's lock does (16 objects, the root directory not one of

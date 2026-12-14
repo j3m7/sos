@@ -7,6 +7,7 @@
 // name, levels joined with its delimiter (so two server names never share a directory).
 // mail_folder_same() is reflexive and symmetric.
 
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,12 +16,18 @@
 #include "mail/mutf7.h"
 
 #include "fuzz.h"
+#include "fs_fold_fat.h"
 
 static int hexval(char c) {
     return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    static bool ready;
+    if (!ready) {
+        fs_fold_fat_init();                     // mail_folder_same() folds as the board's FatFs
+        ready = true;
+    }
     char delim = (char)fuzz_byte(&data, &size);
     if (delim && (delim < 0x20 || delim > 0x7e))
         delim = '/';
