@@ -18,7 +18,7 @@ each feature's read steps live in that feature (#287, build features phase 2b).
 
 Since docs/design/build-features.md phase 2b (2026-11-28) the reads of the checks that belong to
 a feature live in that feature: `hostkey` in `ssh/hostkey_check.c`, `card` and `sd-bus` in
-`files/card_check.c`, `wifi` and `net-pools` in `net/net_check.c`, `core1` in `lua/lua_check.c`,
+`files/card_check.c`, `wifi` and `net-pools` in `net/net_check.c`, `core1` in `core/core1.c`,
 and `sd-check` (with its judging) in `files/fsck_check.c` and `files/fsck_check_board.c`. The
 sections below name the `*_board.c` files they were first written in.
 Tracking issue: #233. Revised after Reviewer's review
@@ -35,8 +35,8 @@ them instead of replacing them:
   the reset. Only the first two are logged at boot (`main.c`); `uptime` shows all three.
 - **Sensors:** `sensors_temp_stats()` and `sensors_vsys_stats()` (last, min, max and when),
   `sensors_usb_power()`. Read every 10 s by `sensors_poll()`.
-- **Memory:** `stackmon_peak()` for core 0 (painted at boot), `lua_core1_stack_peak()` for the
-  32 KB Lua stack on core 1 (painted when a script starts). Core 0's stack is also guarded:
+- **Memory:** `stackmon_peak()` for core 0 (painted at boot), `core1_stack_peak()` for the
+  32 KB stack of core 1's runner (painted when a task starts; card-jobs.md §3). Core 0's stack is also guarded:
   `PICO_USE_STACK_GUARDS` (MSPLIM), and `fault.c` reports a stack overflow. Heap:
   `heap_info()`, `heap_free()`, and use by feature from `heaptag.h`.
 - **Stored state:** the config records carry a CRC and are sealed (AES-GCM). `config.c` picks
@@ -1396,6 +1396,11 @@ and the first rule broken with the chunk's address and the four words around it.
 nothing. The pure part (`heapwalk.c`) is host tested over synthetic arenas.
 
 #### `core1`: a heartbeat while a script runs
+
+*Since card-jobs.md §3 (the core 1 runner):* the heartbeat, the stop flag and the running state
+are the runner's (`core/core1.c`), shared by every task kind on core 1, and the check's words say
+"task" where they said "script" ("no task running", "no new task until it returns"). A Lua
+script is named as before. What follows was written when core 1 ran only Lua.
 
 **What a stuck core 1 does to the board today** (Reviewer's question), from `lua_core1.c` and
 `lua_host.c`:

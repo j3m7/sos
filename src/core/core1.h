@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The core 1 runner (docs/design/card-jobs.md §3): the one owner of core 1, whatever it runs. It
+// starts a task, watches it, asks it to stop, and parks core 1 when nothing has run for a while.
+// It knows nothing about Lua, the card or any runtime: a task kind describes itself with a
+// core1_kind_t, and keeps its own shared state with core 0 (Lua's mailbox and output ring in
+// lua/lua_bridge.h).
+//
+// One task at a time. Its life: core 0 starts it (CORE1_START); core 1 runs the kind's entry
+// (CORE1_RUNNING); the entry returns and the runner marks it over (CORE1_DONE) and wakes core 0's
+// loop; core 0 collects what the task left (its output, its verdict) and ends it (core1_end():
+// CORE1_IDLE). Only then may another task start.
+//
+// Core 1 stays warm between tasks, in the runner's loop on its one CORE1_STACK stack from the
+// heap, and is parked (held in reset, its stack given back) CORE1_PARK_S after the last task
+// ended. Core 1 is never reset while a task runs (§3.1): it may hold a mutex (malloc's, the SD
+// driver's), which would then stay held, and core 0 would wait on it forever. A kind that holds no
+// lock and allocates nothing may say so (resettable), and only it can be reset by its client.
+
+#ifndef SOS_CORE1_H
+#define SOS_CORE1_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/loopwake.h"
+
+#define CORE1_STACK (32 * 1024)         // core 1's one stack, from the heap (HEAP_CORE1)
+#define CORE1_PARK_S 30                 // idle seconds after a task before core 1 is parked
+
+typedef struct {
+    const char *name;                   // for messages: "lua", "psram test", ...
+    void (*entry)(void *arg);           // runs on core 1; returns when the task is over
+    size_t stack;                       // the most stack the kind needs (at most CORE1_STACK)
+    bool resettable;                    // may be reset while it runs (§3.1); false for most kinds
+    // What runs, more closely than `name` (the script's name), for the `core1` health check;
+    // NULL: the name. Called on core 0.
+    const char *(*detail)(void);
+} core1_kind_t;
+
+enum { CORE1_IDLE, CORE1_START, CORE1_RUNNING, CORE1_DONE };
+
+// What the task is waiting for, if anything (the heartbeat, below). The `core1` health check says
+// it, and `load` doesn't count a waiting core 1 as busy.
+enum { CORE1_WAIT_NONE, CORE1_WAIT_CORE0, CORE1_WAIT_OUTPUT, CORE1_WAIT_LINE, CORE1_WAIT_SLEEP };
+
+// Shared between the cores. Single words: no tearing.
+typedef struct {
+    volatile int state;                 // core 0: IDLE -> START, DONE -> IDLE; core 1: the rest
+    volatile bool stop;                 // core 0 asks the task to stop; every kind polls it
+    // The heartbeat, for the `core1` health check (docs/design/health.md §9.5): the task adds one
+    // to `beats` as it makes progress (Lua's instruction hook, a card job's block), and sets
+    // `waiting` while it waits for something. A task inside one long call does neither.
+    volatile uint32_t beats;
+    volatile uint8_t waiting;
+} core1_task_t;
+
+extern core1_task_t core1_task;
+
+// Start a task of `kind` with `arg`: NULL, or why not ("core 1 is running lua"). If core 1 is
+// parked, its stack is taken from the heap (leaving the reserve) and it is launched, and this
+// waits up to 100 ms for it to accept flash lockouts.
+const char *core1_start(const core1_kind_t *kind, void *arg);
+// The task has ended (CORE1_DONE) and its client has collected it: core 1 is free again.
+void core1_end(void);
+// The task's kind while one holds core 1 (from its start until core1_end()), else NULL.
+const core1_kind_t *core1_kind(void);
+// A task has started and not yet ended (CORE1_START or CORE1_RUNNING).
+bool core1_running(void);
+// The task's name for messages (its kind's), or NULL.
+const char *core1_task_name(void);
+// Seconds since the task started; 0 with none.
+uint32_t core1_task_seconds(void);
+
+// Ask the task to stop (Ctrl-C, its shell gone, `lua stop`). It stops at its next check.
+void core1_stop(void);
+// The stop is over though the task goes on: Lua's prompt, where Ctrl-C stops a line, not the
+// prompt.
+void core1_stop_clear(void);
+static inline bool core1_stop_asked(void) {
+    return core1_task.stop;
+}
+
+// Core 1 wakes core 0's loop: a request, output, the task's end.
+static inline void core1_wake(void) {
+    loop_wake(WAKE_CORE1);
+}
+
+// A resettable kind's client: reset core 1 where it stands and give its stack back, whatever the
+// task was doing (§3.1). The task is then over (CORE1_DONE). False, and nothing done, for a kind
+// that isn't resettable.
+bool core1_reset(void);
+
+// The main loop: parks core 1 once it has been idle CORE1_PARK_S, and says when that's due.
+void core1_poll(void);
+// Is core 1 up (its stack allocated)? For memory admission (lua_mem_start_admit()).
+bool core1_up(void);
+// Deepest use of core 1's stack by the running or last task, in bytes; 0 before the first. Kept
+// while core 1 is parked. The last task's kind, or NULL before the first.
+size_t core1_stack_peak(void);
+const char *core1_stack_peak_kind(void);
+
+#endif

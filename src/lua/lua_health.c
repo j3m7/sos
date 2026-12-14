@@ -52,7 +52,7 @@
 #include "tls/certstore.h"
 #endif
 #include "tls/tls_roots.h"
-#include "lua/lua_core1.h"
+#include "core/core1.h"
 #include "net/wifi.h"
 #include "net/wifistat.h"
 #include "time/rtc.h"
@@ -142,8 +142,8 @@ static void mem_table(lua_info_t *w) {
     lua_info_int(w, "size", (int64_t)stackmon_size());
     lua_info_close(w);
     lua_info_open(w, "core1_stack");
-    lua_info_int(w, "peak", (int64_t)lua_core1_stack_peak());
-    lua_info_int(w, "size", LUA_CORE1_STACK);
+    lua_info_int(w, "peak", (int64_t)core1_stack_peak());
+    lua_info_int(w, "size", CORE1_STACK);
     lua_info_close(w);
 }
 

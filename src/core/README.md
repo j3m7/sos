@@ -126,6 +126,21 @@ holds now and its peak; `mem` lists them. Notes:
   SDK, the SD card and Wi-Fi drivers) plus malloc's bookkeeping per block.
 - **New code** should allocate through a tag, adding one to `heap_tag_t` if none fits.
 
+## The core 1 runner (`core1.c`)
+
+Core 1's one owner, whatever it runs (docs/design/card-jobs.md §3): Lua (`lua/lua_core1.c`'s
+`lua_kind`) and `psram test` today, card jobs next. A task kind is a `core1_kind_t` (a name, an
+entry that runs on core 1, the stack it needs, whether it may be reset); `core1_start()` launches
+core 1 on its 32 KB stack (`HEAP_CORE1`) if it is parked, waits for it to accept flash lockouts,
+and hands it the task. Core 1 runs the entry from the runner's loop; when it returns, the task is
+`CORE1_DONE` and core 0's loop is woken; the client collects it and calls `core1_end()`. One task
+at a time: `core1_start()` refuses with "core 1 is running <name>". The stop flag, the heartbeat
+and the wait marks are `core1_task`'s, shared by every kind. `core1_poll()`, from the main loop,
+parks core 1 (held in reset, the stack given back) 30 s after the last task ended. Core 1 is
+reset only while idle in the runner's loop, or in a task whose kind says `resettable` (it holds
+no lock): a reset elsewhere could leave malloc's or the SD driver's mutex held (§3.1). The
+`core1` health check's reads are here too.
+
 ## Crypto heap (`cryptoheap.c`)
 
 Every allocation wolfSSL, wolfCrypt and wolfSSH make goes through counting allocators
@@ -671,7 +686,7 @@ host's wolfCrypt by `tests/test_selftest.c`).
   `/var/conf/tls` and `/var/conf/tls/roots.pem` (2 KB per step, under `files_hold()`), yielding to `sd check`,
   a format, a card unmounted by hand and open files (`sdcard_health_state()`, `files_busy()`).
 - **The background tier** (phase 4, docs/design/health.md §9.5), judged in `bgcheck.c`
-  (`tests/test_bgcheck.c`) and read in `bgcheck_board.c` (`core1` in `lua/lua_check.c`); none
+  (`tests/test_bgcheck.c`) and read in `bgcheck_board.c` (`core1` in `core/core1.c`); none
   holds a gate:
   - `resets` (boot) uses `resetwhy.c`'s one decoding of the last reset (fault record, watchdog
     REASON, POWMAN CHIP_RESET: power-on, reboot, reset pin, brownout, watchdog timeout, fault,
@@ -680,9 +695,9 @@ host's wolfCrypt by `tests/test_selftest.c`).
     detector). It also judges the reset history (`history.c`, below): WARN on three short runs
     in a row (under 180 s, none a reboot asked for).
   - `supply` WARNs if the brownout detector's register isn't its default (on, 0.946 V).
-  - `core1` (every 10 s): the heartbeat `lua_core1.c` keeps in `lua_beat` (the hook and the
-    wait loops count; requests, output and the prompt set `waiting`). WARN after 30 s without a
-    beat, FAIL 10 s after an ignored stop.
+  - `core1` (every 10 s): the heartbeat the task on core 1 keeps in the runner's `core1_task`
+    (`core1.c`; Lua's hook and wait loops count, its requests, output and prompt set `waiting`).
+    WARN after 30 s without a beat, FAIL 10 s after an ignored stop.
   - `heap-sum` (every 5 min): `heap_snapshot()` (mallinfo and sbrk(0) under the heap's lock)
     against the tags' sum, the arena and the stack guard (MSPLIM).
   - `rtc-drift` (every 10 min): `timesync_drift()`, what the last sync measured

@@ -65,6 +65,7 @@ static const char *const names[HEAP_TAGS] = {
     [HEAP_DIRTABLE] = "dirtable",
     [HEAP_CHAT] = "chat",
     [HEAP_CERTS] = "certs",
+    [HEAP_CORE1] = "core1",
 };
 
 // The tags whose only users are a feature's own files (CMakeLists.txt, SOS_SOURCES_<NAME>).
@@ -84,6 +85,7 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_DIRTABLE] = SOS_HAVE_DIRTABLE,
     [HEAP_CHAT] = true,
     [HEAP_CERTS] = true,                // TLS is always built (build-targets.md: NET always on)
+    [HEAP_CORE1] = true,                // the runner is always built (core/core1.c)
 };
 
 static void grew(heap_tag_t tag, heap_pool_t pool, size_t n) {

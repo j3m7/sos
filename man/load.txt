@@ -8,7 +8,7 @@ DESCRIPTION
     Three lines, from any shell:
 
         core 0:   12 %   9 %   7 %   (1, 5, 15 min)
-        core 1:    0 %   0 %   3 %   (lua idle)
+        core 1:    0 %   0 %   3 %   (idle)
         pass:    6.1 ms avg, 48 ms max, 9832 passes (last minute); now ...
 
     Core 0 runs everything but Lua as one loop of passes, each ending in a
@@ -16,10 +16,12 @@ DESCRIPTION
     next item ready): its figures are the share of time spent outside that
     sleep, averaged over the last 1, 5 and 15 minutes (as Unix load averages
     are smoothed, but these are percentages of one core, not a count of
-    waiting processes: the board has no scheduler). Core 1 runs Lua: it
-    counts as busy while a script runs and isn't waiting for core 0, for room
-    for its output, for a line at the prompt, or in sos.sleep or a timer's
-    wait; it is sampled once per pass of core 0.
+    waiting processes: the board has no scheduler). Core 1 runs one task at
+    a time, a Lua script for one, and its line names the task running ('lua
+    running') or says 'idle': it counts as busy while a task runs and isn't
+    waiting for something (a script waiting for core 0, for room for its
+    output, for a line at the prompt, or in sos.sleep or a timer's wait); it
+    is sampled every 10 ms while a task runs.
 
     The 'pass' line is about responsiveness: the longest pass is what makes
     SSH typing lag, delays Wi-Fi handling and, past 8 seconds, resets the

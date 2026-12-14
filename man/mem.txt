@@ -28,9 +28,10 @@ DESCRIPTION
     and chat messages, about 6 KB, held only while chat is in use. A build
     without Lua, mail or the directory tables leaves their tags out
     ('version' shows the features line).
-    After a Lua script has run, also how deep the last script went into core
-    1's 32 KB stack. That stack is heap, counted under 'lua' while a script
-    runs and for 30 s after; then core 1 is parked and the 32 KB come back.
+    After a task has run on core 1 (a Lua script, say), also how deep the
+    last task went into core 1's 32 KB stack, and which kind it was. That
+    stack is heap, counted under 'core1' while a task runs and for 30 s
+    after; then core 1 is parked and the 32 KB come back.
 
     The heap is about 380 KB and is shared: an SSH session uses up to ~100 KB
     while transferring, a TLS handshake needs about 64 KB free, a Lua script

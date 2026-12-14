@@ -9,9 +9,10 @@
 //   psram load <stream|chase|off>  keep core 1 streaming or chasing pointers in PSRAM (M4's
 //                              half measured from outside: an SSH transfer, `load`)
 //
-// Core 1 must be parked (no Lua script for 30 s); while the tool has it, no script starts
-// (lua_core1_lend()). The command blocks the main loop for one bounded step at a time and feeds
-// the watchdog; SSH sessions and the network wait during each step. Not for a board in use.
+// Core 1 must be free (no task running, core/core1.h); the tool then holds it as one task of the
+// core 1 runner for a whole test or load, so no script starts meanwhile. The command blocks the
+// main loop for one bounded step at a time and feeds the watchdog; SSH sessions and the network
+// wait during each step. Not for a board in use.
 
 #ifndef SOS_PSRAMTEST_BOARD_H
 #define SOS_PSRAMTEST_BOARD_H
