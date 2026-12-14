@@ -959,18 +959,20 @@ Before you measure, check the board:
   `tls roots add imap.gmail.com:993 http://i.pki.goog/r1.crt`, and `r4.crt`. Each only works
   while the server serves that chain, so a run that fails on the certificate needs the other one.
 
-To check a pull request for a rise:
+Measure the worst case once a phase, at its end, or when interrupt code (Wi-Fi, lwIP, the
+alarm pool) changes. It is held to 6 KB (6,144 bytes):
 
-1. Build main and the PR in Release with `-DSOS_TEST_COMMANDS=ON`, in separate build
-   directories.
-2. On one board, alternate the images: main, PR, main, PR, 5 runs of each. Run the scenario over
-   SSH with no other traffic, with `mem stack reset` before it, and read `mem` after it.
-3. Compare the minima. If the PR's minimum is higher, find what rose with the
-   [stack-trace build](#test-build-who-reached-the-stack-peak) before deciding anything.
+1. Build Release with `-DSOS_TEST_COMMANDS=ON` and flash it.
+2. Take the floor: run the scenario 5 times over SSH with no other traffic, with `mem stack
+   reset` before each run and `mem` after it, and keep the minimum.
+3. Add the deepest interrupt chain from 10 full-traffic runs of the
+   [stack-trace build](#test-build-who-reached-the-stack-peak): the `any` chain less its
+   `thread` part, in Release frames.
+4. Report the floor, the sum and the number of runs.
 
-The worst case is held to 6 KB (6,144 bytes): the floor plus the deepest interrupt chain seen in
-10 traced runs with full traffic. Measure it once a phase, or when interrupt code (Wi-Fi, lwIP,
-the alarm pool) changes. Report the floor and the worst case with the number of runs.
+Pull requests aren't measured on the board unless one puts a large buffer on core 0's stack or
+adds a deep path. For those, alternate main's image and the PR's on one board, 5 runs each, and
+compare the minima.
 
 ## Test build: who reached the stack peak
 
