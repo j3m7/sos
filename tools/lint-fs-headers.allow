@@ -8,7 +8,6 @@
 src/files/sdcard.c | ff.h | mount and format: FatFs's, behind the backend (#1198)
 src/files/cardfs.h | ff.h | the exFAT-only rule over f_mount() and f_mkfs(): FatFs's, behind the backend (#1198)
 src/files/fresult.h | ff.h | SOS's results in FRESULT; goes with fs_to_fresult()'s last user (#1198)
-src/core/psramtest_board.c | ff.h | the PSRAM test command's card test, on f_open() and f_write() (#1198)
 
 # Helpers and callers not moved yet.
 src/files/files.h | ff.h | the file commands' header still carries FatFs's types to its callers (#1196, #1198)
