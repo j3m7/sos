@@ -47,21 +47,24 @@ const fs_cred_t *files_cred(const shell_t *sh);
 
 // FatFs writes a file's directory entry (its size and date) only at f_sync() or f_close(), so
 // until then `ls` sees a new file at size 0 and date zero, and a reset loses what was written
-// (#218). Whoever writes a file for a while (tee and `>`, cp, SFTP uploads) calls this after each
-// write that wrote something, with `*synced_at` set to time_us_64() at the open: it syncs the file
-// when `*synced_at` (the open, or the last sync) is a second old, and then sets it to now. When no
-// sync is due it costs one clock read and a compare, so a fast writer is unaffected; a sync costs
-// a directory-sector write and a partial data-sector rewrite, at most one a second per file.
+// (#218). Whoever writes a file for a while (tee and `>`, cp, SFTP uploads, tar, gzip) calls this
+// after each write that wrote something, with `*synced_at` set to time_us_64() at the open: it
+// syncs the file when `*synced_at` (the open, or the last sync) is a second old, and then sets
+// it to now. When no sync is due it costs one clock read and a compare, so a fast writer is
+// unaffected; a sync costs a directory-sector write and a partial data-sector rewrite, at most
+// one a second per file.
 // Returns f_sync()'s result, or FR_OK when no sync was due.
 FRESULT files_sync_if_due(FIL *f, uint64_t *synced_at);
-// The same for a handle of the file layer (src/fs/fs.h): fs_sync()'s result, or FS_OK when no
-// sync was due. It takes files_sync_if_due()'s name once that has no FatFs caller left (#1196).
+// The same for a handle of the file layer (src/fs/fs.h), as tee, `>` and cp write: fs_sync()'s
+// result, or FS_OK when no sync was due. It takes files_sync_if_due()'s name once that has no
+// FatFs caller left (tar and gzip, #1196).
 fs_err_t files_sync_if_due_fs(fs_file_t *f, uint64_t *synced_at);
 
 // Is the file `fi` describes (from f_stat() or f_readdir()) being written: made and not yet
 // synced, so that its directory entry has no date yet? `ls` shows it as "being written"; `tar c`
 // skips it. A file being written that has been synced has its date, but FatFs's lock refuses to
-// open it a second time (FR_LOCKED) for as long as it is open for writing.
+// open it a second time (FR_LOCKED) for as long as it is open for writing. `ls` reads the same
+// from the layer's fs_stat_t (no date: mtime 0); this FILINFO form is tar's until it moves.
 bool files_being_written(const FILINFO *fi);
 
 // A finished `<dest>.part` (closed) put in place of `dest`: fetch's download, gunzip's output.

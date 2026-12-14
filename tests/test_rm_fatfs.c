@@ -1399,10 +1399,10 @@ static void denied_causes(BYTE fmt) {
     run("rm /rodir");
     CHECK_OUT("rm: /rodir: read-only\n");
     const char *why = NULL;                 // `> path`
-    CHECK(pipe_file_open("/d", false, 1, &why) == NULL);
+    CHECK(pipe_file_open(&sh, "/d", false, 1, &why) == NULL);
     CHECK(why && !strcmp(why, "is a directory"));
     why = NULL;
-    CHECK(pipe_file_open("/ro", true, 1, &why) == NULL);
+    CHECK(pipe_file_open(&sh, "/ro", true, 1, &why) == NULL);
     CHECK(why && !strcmp(why, "read-only"));
     run("mkdir /d");
     CHECK_OUT("mkdir: /d: already exists\n");
@@ -1453,7 +1453,7 @@ static void card_full(BYTE fmt) {
     CHECK_HAS("cp: the card is full\n");
     CHECK(!exists("/copy") && !exists("/copy.part"));
     const char *why = NULL;
-    pipe_file_t *pf = pipe_file_open("/small", true, 1, &why);
+    pipe_file_t *pf = pipe_file_open(&sh, "/small", true, 1, &why);
     CHECK(pf != NULL);
     static char lots[1 << 16];
     why = pf ? pipe_file_write(pf, lots, sizeof(lots)) : NULL;

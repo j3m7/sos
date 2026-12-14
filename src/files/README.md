@@ -204,6 +204,17 @@ its own working directory (`shell_t.cwd`).
   the count (an empty word counts as missing) and prints the command's usage line;
   `resolve()` makes each word absolute against the working directory. `pwd` and `echo` take the
   joined text (`run`). `tests/test_files.c` runs them from typed lines over a card in memory.
+- **The card:** through the file layer (`src/fs`, #1196), as the command's shell
+  (`files_cred(sh)`): `ls` and Tab list with `fs_opendir()`/`fs_readdir()` (the dates from the
+  entry's UTC seconds, a file being written as one with none), `cat` and `cp` read and write
+  `fs_file_t` handles in their jobs (internal RAM: the FatFs `FIL` inside is a DMA target), and
+  `mkdir`, `mv`, `cp`'s `.part` and tee's file go through `fs_mkdir()`, `fs_rename()`,
+  `fs_remove()` and `fs_open()`. `pipe_file_open()` takes the line's shell for it. Each command
+  still checks `files_write_allowed()` first, and words a failure as before: the layer's code is
+  turned back into FatFs's `FRESULT` (`fs_to_fresult()`, `fs_name_to_fresult()`) for
+  `files_error()` and `files_error_at()`. `files_error()`, `files_error_at()`,
+  `files_sync_if_due()` (a `FIL`) and `files_being_written()` (a `FILINFO`) keep FatFs's types
+  for the modules not yet on the layer (tar, gzip and the rest), until #1198.
 
 - **Jobs:** `ls`, `cat` and `cp` run as shell jobs, a bounded amount of work per main-loop pass
   (see `shell/`). Ctrl-C stops them, and a stopped `cp` removes its partial copy.

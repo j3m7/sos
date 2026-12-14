@@ -149,7 +149,9 @@ bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint
 
 static const char *card_open_fails;         // the open fails with this text (NULL: it works)
 
-pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t gen, const char **why) {
+pipe_file_t *pipe_file_open(shell_t *s, const char *path, bool append, uint32_t gen,
+                            const char **why) {
+    CHECK(s == &sh);                        // the line's shell: files.c opens as it
     CHECK_EQ(gen, 1);
     if (card_open_fails) {
         *why = card_open_fails;

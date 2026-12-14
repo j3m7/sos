@@ -128,12 +128,14 @@ typedef struct pipe_file pipe_file_t;
 bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size, uint32_t *card);
 #define PIPE_FILE_PATH 256      // a resolved path (files.c's PATH_LEN)
 
-// Open the checked `path`: replaced, or appended to. Holds the card's files (files_hold()) until
+// Open the checked `path`: replaced, or appended to, as the shell `sh` (the line's: files.c
+// opens through the file layer with files_cred(sh)). Holds the card's files (files_hold()) until
 // pipe_file_close(). NULL with *why set to the error as text: it prints nothing itself, because
 // it runs inside the line (on the first output), where a message would re-enter the stages.
 // Refused ("the card changed") if the card isn't `card` (pipe_file_check()'s) any more: after a
 // card is pulled and one is put back, `path` names a file on the card mounted then (#446).
-pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card, const char **why);
+pipe_file_t *pipe_file_open(shell_t *sh, const char *path, bool append, uint32_t card,
+                            const char **why);
 
 // Write `len` bytes (all of them or an error). NULL when written, else the error as text.
 const char *pipe_file_write(pipe_file_t *f, const char *buf, size_t len);

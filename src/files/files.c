@@ -7,12 +7,19 @@
 // shell job: a bounded amount of work per main-loop pass, so SSH sessions, the console and the
 // watchdog keep going, and Ctrl-C cancels. Output is sized by the channel's free space, so a slow
 // SSH client slows the command down instead of losing output. Each shell has its own working
-// directory. FatFs (FF_FS_LOCK) refuses to open, delete or rename a file another job has open.
+// directory. The commands reach the card through the file layer (src/fs), as their shell
+// (files_cred()); FatFs's lock under it (FF_FS_LOCK) refuses to open, delete or rename a file
+// another job has open (FS_BUSY).
+//
+// FatFs's types are still here for the helpers that code not yet on the layer calls (files.h):
+// files_error(), files_fr_str() and files_error_at() word an FRESULT, and files_sync_if_due() and
+// files_being_written() take a FIL and a FILINFO for tar and gzip (#1196); #1198 ends them.
 
 #include "files/files.h"
 #include "files/freecount.h"
 #include "files/partname.h"
 
+#include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,7 +27,6 @@
 
 #include "pico/stdlib.h"
 
-#include "ff.h"
 #include "f_util.h"
 
 #include "core/heaptag.h"
@@ -194,11 +200,18 @@ static bool resolve(shell_t *sh, const char *arg, char *out) {
     return sdcard_mount(sh);                // says why, and fails the command, if it can't
 }
 
-static bool is_dir(const char *path) {
+// What is at `path`, looked up as `who`: its kind (fs_kind_t), or -1 if the lookup failed (no
+// such name, or any other reason, as a failed f_stat() was taken before). Not inlined: the
+// fs_stat_t (288 bytes) is this frame's alone, not its callers', which go on to deeper calls.
+static __attribute__((noinline)) int kind_at(const fs_cred_t *who, const char *path) {
+    fs_stat_t st;
+    return fs_stat(who, path, &st) == FS_OK ? st.kind : -1;
+}
+
+static bool is_dir(const fs_cred_t *who, const char *path) {
     if (!strcmp(path, "/"))
-        return true;                // f_stat can't stat the root
-    FILINFO fi;
-    return f_stat(path, &fi) == FR_OK && (fi.fattrib & AM_DIR);
+        return true;                // not looked up, as before (FatFs's f_stat() refused it)
+    return kind_at(who, path) == FS_KIND_DIR;
 }
 
 // cp/mv to a directory: the destination is <dir>/<basename of the source>. Unless that directory
@@ -210,7 +223,8 @@ static bool into_dir(shell_t *sh, const char *src, char *dst, samepath_t *same,
     samepath_stat_t ds;
     *same = samepath_move_stat(src, dst, ss, &ds);
     // As is_dir(dst): a path too long to compare is looked up by itself.
-    bool dir = *same == SAMEPATH_TOO_LONG ? is_dir(dst) : ds.found && ds.st.kind == FS_KIND_DIR;
+    bool dir = *same == SAMEPATH_TOO_LONG ? is_dir(files_cred(sh), dst)
+                                          : ds.found && ds.st.kind == FS_KIND_DIR;
     if (!dir || *same == SAMEPATH_SAME || *same == SAMEPATH_RESPELLED)
         return true;
     char d[PATH_LEN];
@@ -371,11 +385,17 @@ bool files_being_written(const FILINFO *fi) {
     return !(fi->fattrib & AM_DIR) && !fi->fdate;  // month 0: not yet written out
 }
 
+// The same test for an entry the file layer gave: over FatFs a file being written has no date
+// (mtime 0) until it is synced, as files_being_written() reads it from the FILINFO.
+static bool being_written(const fs_stat_t *st) {
+    return st->kind != FS_KIND_DIR && !st->mtime;
+}
+
 // The paths one after another (#986): a file's line, or a directory's listing, under a
 // `<path>:` heading when there are several (GNU ls's). A path that can't be listed is reported
 // and the rest still listed; the job then ends as failed.
 typedef struct {
-    DIR dir;
+    fs_dir_t dir;
     bool open;                  // dir is names[next]'s listing
     bool shown;                 // something was listed: a blank line before a heading
     bool after_dir;             // a listing just ended: a blank line before a file's line
@@ -388,29 +408,36 @@ typedef struct {
     files_hold_t hold;          // the files hold (files.h), given back at the end
 } ls_job_t;
 
-// One path's line (a file, after `before`), or its error. NOT_FILE for a directory, which the
-// caller lists.
 typedef enum { LS_SHOWN, LS_FAILED, LS_NOT_FILE } ls_file_t;
-static ls_file_t ls_file(shell_t *sh, const char *arg, const char *path, const char *before) {
-    if (is_dir(path))
+
+// One path's line (a file, after `before`), or its error. NOT_FILE for a directory, which the
+// caller lists. One lookup, as the shell: a directory, a file's line and the error all come from
+// it (the root, which isn't looked up, is a directory). Not inlined: the fs_stat_t (288 bytes)
+// is this frame's alone, not under the caller's opendir.
+static __attribute__((noinline)) ls_file_t ls_file(shell_t *sh, const char *arg,
+                                                   const char *path, const char *before) {
+    if (!strcmp(path, "/"))
         return LS_NOT_FILE;
-    FILINFO fi;
-    FRESULT fr = f_stat(path, &fi);
-    if (fr != FR_OK) {
-        files_say(sh, true, "ls: ", arg, ": ", files_error(fr), NULL);
+    fs_stat_t st;
+    fs_err_t err = fs_stat(files_cred(sh), path, &st);
+    if (err == FS_OK && st.kind == FS_KIND_DIR)
+        return LS_NOT_FILE;
+    if (err != FS_OK) {
+        files_say(sh, true, "ls: ", arg, ": ", files_error(fs_to_fresult(err)), NULL);
         shell_job_failed(sh);
         return LS_FAILED;
     }
     char head[32];
-    snprintf(head, sizeof(head), "%12llu  ", (unsigned long long)fi.fsize);
-    files_say(sh, false, before, head, printable(fi.fname), NULL);
+    snprintf(head, sizeof(head), "%12llu  ", (unsigned long long)st.size);
+    files_say(sh, false, before, head, printable(st.name), NULL);
     return LS_SHOWN;
 }
 
 // names[next]: open it to list (a heading first when there are several, after a blank line
 // when something was shown, as GNU ls), or show a file's line, or say why not and go past it.
-// One path a call, so each takes one of ls_step()'s entries, with room checked for it.
-static void ls_open_next(shell_t *sh, ls_job_t *j) {
+// One path a call, so each takes one of ls_step()'s entries, with room checked for it. Not
+// inlined: its path buffer is not on ls_step()'s frame under ls_entry().
+static __attribute__((noinline)) void ls_open_next(shell_t *sh, ls_job_t *j) {
     const char *arg = j->names[j->next];
     char path[PATH_LEN];
     if (!path_resolve(j->cwd, arg, path, PATH_LEN)) {
@@ -426,9 +453,9 @@ static void ls_open_next(shell_t *sh, ls_job_t *j) {
         j->next++;
         return;
     }
-    FRESULT fr = f_opendir(&j->dir, path);
-    if (fr != FR_OK) {
-        files_say(sh, true, "ls: ", arg, ": ", files_error(fr), NULL);
+    fs_err_t err = fs_opendir(&j->dir, files_cred(sh), path);
+    if (err != FS_OK) {
+        files_say(sh, true, "ls: ", arg, ": ", files_error(fs_to_fresult(err)), NULL);
         shell_job_failed(sh);
         j->next++;
         return;
@@ -440,6 +467,46 @@ static void ls_open_next(shell_t *sh, ls_job_t *j) {
     j->open = true;
     j->files = j->dirs = 0;
     j->bytes = 0;
+}
+
+// The open listing's next entry: its line, or the listing's end (its summary, or why it was
+// cut). Not inlined: the fs_stat_t (288 bytes) and the line's buffers are this frame's, not
+// ls_step()'s, which also calls ls_open_next() and its lookups.
+static __attribute__((noinline)) void ls_entry(shell_t *sh, ls_job_t *j) {
+    fs_stat_t st;
+    fs_err_t err = fs_readdir(&j->dir, &st);
+    if (err != FS_OK || !st.name[0]) {
+        if (err != FS_OK) {                         // a cut listing has no summary
+            files_say(sh, true, "ls: ", j->names[j->next], ": ",
+                      files_error(fs_to_fresult(err)), NULL);
+            shell_job_failed(sh);
+        } else {
+            shell_printf(sh, "%u files, %u directories, %llu bytes\n", j->files, j->dirs,
+                         (unsigned long long)j->bytes);
+        }
+        fs_closedir(&j->dir);
+        j->open = false;
+        j->after_dir = true;
+        j->next++;
+        return;
+    }
+    char date[TZSHOW_LEN];
+    if (!st.mtime)      // no date: an entry not yet written out (files_sync_if_due_fs())
+        snprintf(date, sizeof(date), "%-*s", TZSHOW_DATE_TIME_WIDTH,
+                 being_written(&st) ? "being written" : "");
+    else                // the card keeps UTC; shown in the saved zone (#672)
+        tzshow(st.mtime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
+    char head[32 + TZSHOW_LEN];     // size and date; the name after it, whole (#884)
+    if (st.kind == FS_KIND_DIR) {
+        snprintf(head, sizeof(head), "%12s  %s  ", "<dir>", date);
+        files_say(sh, false, head, printable(st.name), "/", NULL);
+        j->dirs++;
+    } else {
+        snprintf(head, sizeof(head), "%12llu  %s  ", (unsigned long long)st.size, date);
+        files_say(sh, false, head, printable(st.name), NULL);
+        j->files++;
+        j->bytes += st.size;
+    }
 }
 
 static bool ls_step(shell_t *sh, void *arg, bool cancel) {
@@ -455,46 +522,14 @@ static bool ls_step(shell_t *sh, void *arg, bool cancel) {
                 ls_open_next(sh, j);
             continue;
         }
-        FILINFO fi;
-        FRESULT fr = f_readdir(&j->dir, &fi);
-        if (fr != FR_OK || !fi.fname[0]) {
-            if (fr != FR_OK) {                      // a cut listing has no summary
-                files_say(sh, true, "ls: ", j->names[j->next], ": ", files_error(fr), NULL);
-                shell_job_failed(sh);
-            } else {
-                shell_printf(sh, "%u files, %u directories, %llu bytes\n", j->files, j->dirs,
-                             (unsigned long long)j->bytes);
-            }
-            f_closedir(&j->dir);
-            j->open = false;
-            j->after_dir = true;
-            j->next++;
-            continue;
-        }
-        char date[TZSHOW_LEN];
-        if (!fi.fdate)      // month 0: an entry not yet written out (files_sync_if_due())
-            snprintf(date, sizeof(date), "%-*s", TZSHOW_DATE_TIME_WIDTH,
-                     files_being_written(&fi) ? "being written" : "");
-        else                // the card keeps UTC; shown in the saved zone (#672)
-            tzshow_fat(fi.fdate, fi.ftime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
-        char head[32 + TZSHOW_LEN];     // size and date; the name after it, whole (#884)
-        if (fi.fattrib & AM_DIR) {
-            snprintf(head, sizeof(head), "%12s  %s  ", "<dir>", date);
-            files_say(sh, false, head, printable(fi.fname), "/", NULL);
-            j->dirs++;
-        } else {
-            snprintf(head, sizeof(head), "%12llu  %s  ", (unsigned long long)fi.fsize, date);
-            files_say(sh, false, head, printable(fi.fname), NULL);
-            j->files++;
-            j->bytes += fi.fsize;
-        }
+        ls_entry(sh, j);
     }
     if (!finished) {
         shell_hurry(sh);                            // more entries ready: no sleep (#1079)
         return true;
     }
     if (j->open)                                    // cancelled
-        f_closedir(&j->dir);
+        fs_closedir(&j->dir);
     heap_release(HEAP_FILES, (void *)j->names);
     return job_done(j, j->hold);
 }
@@ -526,6 +561,9 @@ static void cmd_ls(shell_t *sh, int n, const char *const *paths) {
 // --- cd / pwd / mkdir / mv / echo ---------------------------------------------------------
 
 static void cmd_cd(shell_t *sh, const char *arg) {
+    // A command always has its shell. Said for clang's analyzer: files_cred() below accepts no
+    // shell (SFTP, Lua), and without this it takes that test as a sign sh may be NULL here.
+    assert(sh);
     char path[PATH_LEN];
     if (!resolve(sh, arg ? arg : "/", path))
         return;
@@ -535,7 +573,7 @@ static void cmd_cd(shell_t *sh, const char *arg) {
         shell_job_failed(sh);
         return;
     }
-    if (!is_dir(path)) {
+    if (!is_dir(files_cred(sh), path)) {
         shell_eprintf(sh, "cd: %s: no such directory\n", arg);
         shell_job_failed(sh);
         return;
@@ -553,7 +591,7 @@ static void not_reached(shell_t *sh, const char *cmd, const char *why, int rest,
     files_say(sh, true, cmd, ": stopped (", why, "): ", c, " not reached", NULL);
 }
 
-// mkdir <dir>...: a job, MKDIR_STEP directories a step. One f_mkdir() in a large directory is a
+// mkdir <dir>...: a job, MKDIR_STEP directories a step. One fs_mkdir() in a large directory is a
 // scan, a cluster taken and that cluster cleared: a line of 256 of them (globbing, #987) mustn't
 // hold the main loop past the watchdog. A directory that can't be made is reported and the rest
 // still made; the command then fails, as POSIX mkdir does. Ctrl-C stops between directories.
@@ -576,9 +614,10 @@ static void mkdir_one(shell_t *sh, const char *dir, const char *arg) {
     }
     if (!may_write(sh, "mkdir", path))
         return;
-    FRESULT fr = f_mkdir(path);
-    if (fr != FR_OK) {
-        files_say(sh, true, "mkdir: ", arg, ": ", files_error_at(fr, FILES_CREATE, path), NULL);
+    fs_err_t err = fs_mkdir(files_cred(sh), path);
+    if (err != FS_OK) {
+        files_say(sh, true, "mkdir: ", arg, ": ",
+                  files_error_at(fs_name_to_fresult(err), FILES_CREATE, path), NULL);
         shell_job_failed(sh);
     }
 }
@@ -648,7 +687,7 @@ static bool sources_fit(shell_t *sh, const char *cmd, int argc, char **argv) {
         shell_job_failed(sh);
         return false;
     }
-    if (!is_dir(dir)) {
+    if (!is_dir(files_cred(sh), dir)) {
         files_say(sh, true, cmd, ": ", to, ": not a directory (several sources go into one)",
                   NULL);
         shell_job_failed(sh);
@@ -696,12 +735,12 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
         shell_job_failed(sh);
         return;
     }
-    FRESULT fr = f_rename(src, dst);
-    if (fr != FR_OK) {
+    fs_err_t err = fs_rename(files_cred(sh), src, dst, 0);
+    if (err != FS_OK) {
         // Both sides: a missing source and a taken destination fail here alike; dst is
         // resolved, so a move into a directory shows the name it would have taken.
-        files_say(sh, true, "mv: ", a, " to ", dst, ": ", files_error_at(fr, FILES_CREATE, dst),
-                  NULL);
+        files_say(sh, true, "mv: ", a, " to ", dst, ": ",
+                  files_error_at(fs_name_to_fresult(err), FILES_CREATE, dst), NULL);
         shell_job_failed(sh);
     }
 }
@@ -749,8 +788,8 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
 // --- tee (a pipeline stage, shell/pipe.h) -----------------------------------------------------
 
 struct pipe_file {
-    FIL f;
-    uint64_t synced_at;         // opened or last synced (files_sync_if_due())
+    fs_file_t f;
+    uint64_t synced_at;         // opened or last synced (files_sync_if_due_fs())
     bool dirty;                 // written since then
     files_hold_t hold;          // the files hold (files.h), given back at the close
 };
@@ -771,21 +810,23 @@ bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size, uin
 }
 
 // `path` was resolved and checked by pipe_file_check(), on `card`: a card that has gone since
-// fails in f_open(), and one put back in its place is refused here (#446).
-pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card, const char **why) {
+// fails in fs_open(), and one put back in its place is refused here (#446). Opened as `sh`.
+pipe_file_t *pipe_file_open(shell_t *sh, const char *path, bool append, uint32_t card,
+                            const char **why) {
     if (files_card_changed(card)) {
         *why = FILES_CARD_CHANGED;
         return NULL;
     }
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds a FIL, in the layer's handle (psram.md §3.2)
     pipe_file_t *pf = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*pf));
     if (!pf) {
         *why = "out of memory";
         return NULL;
     }
-    FRESULT fr = f_open(&pf->f, path, FA_WRITE | (append ? FA_OPEN_APPEND : FA_CREATE_ALWAYS));
-    if (fr != FR_OK) {
-        *why = files_error_at(fr, FILES_CREATE, path);
+    fs_err_t err = fs_open(&pf->f, files_cred(sh), path,
+                           FS_O_WRITE | FS_O_CREATE | (append ? FS_O_APPEND : FS_O_TRUNC));
+    if (err != FS_OK) {
+        *why = files_error_at(fs_name_to_fresult(err), FILES_CREATE, path);
         heap_release(HEAP_FILES, pf);
         return NULL;
     }
@@ -794,34 +835,33 @@ pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card, const 
     return pf;
 }
 
+// A short write is FS_NOSPC (the card full), worded as FILES_FULL was.
 const char *pipe_file_write(pipe_file_t *pf, const char *buf, size_t len) {
-    UINT bw;
-    FRESULT fr = f_write(&pf->f, buf, (UINT)len, &bw);
-    if (fr == FR_OK && bw != len)
-        fr = FILES_FULL;                // card full
-    if (fr == FR_OK && len) {
+    size_t put;
+    fs_err_t err = fs_write(&pf->f, buf, len, &put);
+    if (err == FS_OK && len) {
         uint64_t before = pf->synced_at;
-        fr = files_sync_if_due(&pf->f, &pf->synced_at);
+        err = files_sync_if_due_fs(&pf->f, &pf->synced_at);
         pf->dirty = pf->synced_at == before;    // unless that write was synced
     }
-    return fr == FR_OK ? NULL : files_error(fr);
+    return err == FS_OK ? NULL : files_error(fs_to_fresult(err));
 }
 
 const char *pipe_file_tick(pipe_file_t *pf) {
     if (!pf->dirty)
         return NULL;
     uint64_t before = pf->synced_at;
-    FRESULT fr = files_sync_if_due(&pf->f, &pf->synced_at);
+    fs_err_t err = files_sync_if_due_fs(&pf->f, &pf->synced_at);
     if (pf->synced_at != before)
         pf->dirty = false;
-    return fr == FR_OK ? NULL : files_error(fr);
+    return err == FS_OK ? NULL : files_error(fs_to_fresult(err));
 }
 
 const char *pipe_file_close(pipe_file_t *pf) {
-    FRESULT fr = f_close(&pf->f);
+    fs_err_t err = fs_close(&pf->f);
     files_release(pf->hold);
     heap_release(HEAP_FILES, pf);
-    return fr == FR_OK ? NULL : files_error(fr);
+    return err == FS_OK ? NULL : files_error(fs_to_fresult(err));
 }
 
 // --- cat ---------------------------------------------------------------------------------------
@@ -850,7 +890,7 @@ char **files_copy_names(int n, const char *const *names) {
 // POSIX cat does. A file form's (`marks`) tells the line's first stage where each file starts
 // and ends (shell_file_mark()), and moves on when that stage wants no more of one.
 typedef struct {
-    FIL f;
+    fs_file_t f;
     bool open;                  // f is a file of names[], names[next]
     bool marks;                 // a file form's: shell_file_mark() around each file
     int next, n;                // names[next] is the file printed or opened next, of n
@@ -867,12 +907,12 @@ typedef struct {
 static void cat_open_next(shell_t *sh, cat_job_t *j) {
     const char *arg = j->names[j->next];
     char path[PATH_LEN];
-    FRESULT fr = FR_INVALID_NAME;
+    fs_err_t err = FS_INVAL;
     if (!path_resolve(j->dir, arg, path, PATH_LEN))
         files_say(sh, true, j->who, ": ", arg, ": path too long", NULL);
-    else if ((fr = f_open(&j->f, path, FA_READ)) != FR_OK)
-        files_say(sh, true, j->who, ": ", arg, ": ", files_error(fr), NULL);
-    if (fr == FR_OK) {
+    else if ((err = fs_open(&j->f, files_cred(sh), path, FS_O_READ)) != FS_OK)
+        files_say(sh, true, j->who, ": ", arg, ": ", files_error(fs_to_fresult(err)), NULL);
+    if (err == FS_OK) {
         j->open = true;
         if (j->marks)
             shell_file_mark(sh, arg, j->n > 1);
@@ -883,7 +923,7 @@ static void cat_open_next(shell_t *sh, cat_job_t *j) {
 }
 
 static void cat_close(shell_t *sh, cat_job_t *j) {
-    f_close(&j->f);
+    fs_close(&j->f);
     j->open = false;
     if (j->marks)
         shell_file_mark(sh, NULL, j->n > 1);
@@ -910,26 +950,26 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
         int space = shell_write_space(sh) / 2;      // room for "\n" -> "\r\n"
         if (space < 64)
             return true;                            // wait for the client to read
-        UINT n = space < (int)sizeof(j->buf) ? (UINT)space : sizeof(j->buf);
-        UINT br;
-        FRESULT fr = f_read(&j->f, j->buf, n, &br);
-        if (fr != FR_OK) {
+        size_t n = space < (int)sizeof(j->buf) ? (size_t)space : sizeof(j->buf);
+        size_t br;
+        fs_err_t err = fs_read(&j->f, j->buf, n, &br);
+        if (err != FS_OK) {
+            const char *why = files_error(fs_to_fresult(err));
             if (j->n > 1)                           // which file, when there are several
-                files_say(sh, true, "\n", j->who, ": ", j->names[j->next], ": ",
-                          files_error(fr), NULL);
+                files_say(sh, true, "\n", j->who, ": ", j->names[j->next], ": ", why, NULL);
             else
-                shell_eprintf(sh, "\n%s: %s\n", j->who, files_error(fr));
+                shell_eprintf(sh, "\n%s: %s\n", j->who, why);
             shell_job_failed(sh);
         }
-        if (fr == FR_OK && br > 0)
+        if (err == FS_OK && br > 0)
             shell_write(sh, j->buf, br);
-        if (fr != FR_OK || br == 0 || (j->marks && shell_file_skip(sh)))
+        if (err != FS_OK || br == 0 || (j->marks && shell_file_skip(sh)))
             cat_close(sh, j);                       // error, end of file, or enough of it
     }
     if (!finished)
         return true;
     if (j->open)                                    // cancelled
-        f_close(&j->f);
+        fs_close(&j->f);
     heap_release(HEAP_FILES, (void *)j->names);
     return job_done(j, j->hold);
 }
@@ -939,7 +979,7 @@ static void cat_start(shell_t *sh, const char *who, int n, const char *const *na
                       bool marks) {
     if (!sdcard_mount(sh))                  // says why, and fails the command
         return;
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds a FIL, in the layer's handle (psram.md §3.2)
     cat_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **copy = j ? files_copy_names(n, names) : NULL;
     if (!copy) {
@@ -963,11 +1003,11 @@ void files_cat(shell_t *sh, const char *who, const char *arg) {
 // --- cp ----------------------------------------------------------------------------------------
 
 typedef struct {
-    FIL src, dst;
+    fs_file_t src, dst;
     char dst_path[PATH_LEN];
     char part_path[PATH_LEN + 8];   // <to>.part: written, then installed over <to> (#556)
     uint64_t done, size, t0;
-    uint64_t synced_at;             // opened or last synced (files_sync_if_due())
+    uint64_t synced_at;             // opened or last synced (files_sync_if_due_fs())
     uint8_t buf[COPY_CHUNK];
     files_hold_t hold;          // the files hold (files.h), given back at the end
     char **names;               // the sources, then the destination word: copied
@@ -1000,8 +1040,10 @@ static bool cp_made(const cp_job_t *j, uint32_t h) {
     return false;
 }
 
-// Open the next source and its <to>.part. False (said, the command failed) if it can't be.
+// Open the next source and its <to>.part, as the shell. False (said, the command failed) if it
+// can't be.
 static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
+    const fs_cred_t *who = files_cred(sh);
     const char *b = j->names[j->n];
     bool many = j->n > 1;
     char src[PATH_LEN];
@@ -1035,61 +1077,62 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
         return false;
     }
     // A path too long to compare wasn't looked at in full: it is looked up by itself.
-    FILINFO sfi;
-    bool dir = same == SAMEPATH_TOO_LONG ? f_stat(src, &sfi) == FR_OK && (sfi.fattrib & AM_DIR)
+    bool dir = same == SAMEPATH_TOO_LONG ? kind_at(who, src) == FS_KIND_DIR
                                          : ss.found && ss.st.kind == FS_KIND_DIR;
     if (strcmp(src, "/") == 0 || dir) {
         files_say(sh, true, "cp: ", a, ": is a directory (cp copies files)", NULL);
         shell_job_failed(sh);
         return false;
     }
-    FRESULT fr = f_open(&j->src, src, FA_READ);
-    if (fr != FR_OK) {
-        files_say(sh, true, "cp: ", a, ": ", files_error(fr), NULL);
+    fs_err_t err = fs_open(&j->src, who, src, FS_O_READ);
+    if (err != FS_OK) {
+        files_say(sh, true, "cp: ", a, ": ", files_error(fs_to_fresult(err)), NULL);
         shell_job_failed(sh);
         return false;
     }
-    FILINFO dfi;
-    bool there = f_stat(j->dst_path, &dfi) == FR_OK;
-    if (there && (dfi.fattrib & AM_DIR)) {
+    int kind = kind_at(who, j->dst_path);
+    bool there = kind >= 0;
+    if (kind == FS_KIND_DIR) {
         files_say(sh, true, "cp: ", many ? j->dst_path : b, ": is a directory", NULL);
         shell_job_failed(sh);
-        f_close(&j->src);
+        fs_close(&j->src);
         return false;
     }
     if (there && many && cp_made(j, stored_hash(j->dst_path))) {
         files_say(sh, true, "cp: ", a, ": will not overwrite just-created ", j->dst_path, NULL);
         shell_job_failed(sh);
-        f_close(&j->src);
+        fs_close(&j->src);
         return false;
     }
     // A new file only: a <to>.part already there is someone's, not ours to overwrite.
-    fr = f_open(&j->dst, j->part_path, FA_WRITE | FA_CREATE_NEW);
-    if (fr != FR_OK) {
-        if (fr == FR_EXIST)
+    err = fs_open(&j->dst, who, j->part_path, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+    if (err != FS_OK) {
+        if (err == FS_EXIST)
             files_part_exists(sh, "cp", path_basename(j->part_path));
         else
             files_say(sh, true, "cp: ", many ? j->dst_path : b, ": ",
-                      files_error_at(fr, FILES_CREATE, j->part_path), NULL);
+                      files_error_at(fs_name_to_fresult(err), FILES_CREATE, j->part_path), NULL);
         shell_job_failed(sh);
-        f_close(&j->src);
+        fs_close(&j->src);
         return false;
     }
     j->done = 0;
-    j->size = f_size(&j->src);
+    j->size = fs_size(&j->src);
     j->t0 = time_us_64();
     j->synced_at = j->t0;
     j->open = true;
     return true;
 }
 
-// The open copy ends: whole (fr FR_OK, not cancelled or gone: installed over <to>), or not.
-static void cp_close(shell_t *sh, cp_job_t *j, FRESULT fr, bool cancel, bool gone) {
+// The open copy ends: whole (err FS_OK, not cancelled or gone: installed over <to>), or not.
+// The words for a failure are files_error()'s for the FRESULT FatFs gave (a short write's
+// FS_NOSPC is FILES_FULL, "the card is full").
+static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool gone) {
     j->open = false;
-    f_close(&j->src);
-    FRESULT cr = f_close(&j->dst);
-    if (fr == FR_OK)
-        fr = cr;
+    fs_close(&j->src);
+    fs_err_t cr = fs_close(&j->dst);
+    if (err == FS_OK)
+        err = cr;
     const char *a = j->names[j->next - 1];
     bool many = j->n > 1;
     if (gone) {
@@ -1098,12 +1141,12 @@ static void cp_close(shell_t *sh, cp_job_t *j, FRESULT fr, bool cancel, bool gon
         shell_eprintf(sh, "cp: stopped after %llu of %llu bytes: " FILES_CARD_CHANGED "\n",
                      (unsigned long long)j->done, (unsigned long long)j->size);
         shell_job_failed(sh);
-    } else if (cancel || fr != FR_OK) {
-        f_unlink(j->part_path);                     // ours: the destination is untouched
+    } else if (cancel || err != FS_OK) {
+        fs_remove(files_cred(sh), j->part_path);    // ours: the destination is untouched
         if (!cancel && many)
-            files_say(sh, true, "cp: ", a, ": ", files_error(fr), NULL);
+            files_say(sh, true, "cp: ", a, ": ", files_error(fs_to_fresult(err)), NULL);
         else if (!cancel)
-            shell_eprintf(sh, "cp: %s\n", files_error(fr));
+            shell_eprintf(sh, "cp: %s\n", files_error(fs_to_fresult(err)));
         shell_eprintf(sh, "cp: stopped after %llu of %llu bytes; partial copy removed\n",
                      (unsigned long long)j->done, (unsigned long long)j->size);
         shell_job_failed(sh);
@@ -1113,7 +1156,7 @@ static void cp_close(shell_t *sh, cp_job_t *j, FRESULT fr, bool cancel, bool gon
                                                true, &why);
         if (r != FILES_INSTALLED) {
             if (r == FILES_NOT_INSTALLED)
-                f_unlink(j->part_path);
+                fs_remove(files_cred(sh), j->part_path);
             files_say(sh, true, "cp: ", j->dst_path, ": ", why, NULL);
             shell_job_failed(sh);
             return;
@@ -1146,26 +1189,23 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
             cp_open(sh, j, j->names[j->next++]);
             continue;
         }
-        UINT br, bw;
-        FRESULT fr = f_read(&j->src, j->buf, sizeof(j->buf), &br);
-        if (fr == FR_OK && br == 0) {
-            cp_close(sh, j, FR_OK, false, false);   // whole: installed
+        size_t br, bw;
+        fs_err_t err = fs_read(&j->src, j->buf, sizeof(j->buf), &br);
+        if (err == FS_OK && br == 0) {
+            cp_close(sh, j, FS_OK, false, false);   // whole: installed
             continue;
         }
-        if (fr == FR_OK) {
-            fr = f_write(&j->dst, j->buf, br, &bw);
-            if (fr == FR_OK && bw != br)
-                fr = FILES_FULL;                    // card full
-        }
-        if (fr != FR_OK) {
-            cp_close(sh, j, fr, false, false);
+        if (err == FS_OK)
+            err = fs_write(&j->dst, j->buf, br, &bw);   // short: FS_NOSPC, the card full
+        if (err != FS_OK) {
+            cp_close(sh, j, err, false, false);
             continue;
         }
         j->done += br;
     }
     if (cancel || gone) {
         if (j->open) {
-            cp_close(sh, j, FR_OK, cancel, gone);   // (it says so and fails the command)
+            cp_close(sh, j, FS_OK, cancel, gone);   // (it says so and fails the command)
         } else {
             if (gone)
                 shell_eprintf(sh, "cp: stopped: " FILES_CARD_CHANGED "\n");
@@ -1174,9 +1214,9 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
         not_reached(sh, "cp", cancel ? shell_stop_reason(sh) : FILES_CARD_CHANGED,
                     j->n - j->next, "source", "sources");
     } else if (j->open) {
-        FRESULT fr = files_sync_if_due(&j->dst, &j->synced_at);
-        if (fr != FR_OK)
-            cp_close(sh, j, fr, false, false);      // the next step ends it, or opens the next
+        fs_err_t err = files_sync_if_due_fs(&j->dst, &j->synced_at);
+        if (err != FS_OK)
+            cp_close(sh, j, err, false, false);     // the next step ends it, or opens the next
         else
             shell_hurry(sh);                        // the copy goes on: no sleep (#1079)
         return true;
@@ -1192,7 +1232,7 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
     if (!path_args(sh, argc, argv, 2, argc - 1, "cp <from> <to>, cp <from>... <dir>") ||
         !sources_fit(sh, "cp", argc, argv))
         return;
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds two FILs, in the layer's handles (psram.md §3.2)
     cp_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **copy = j ? files_copy_names(argc - 1, (const char *const *)argv + 1) : NULL;
     if (!copy) {
@@ -1218,22 +1258,22 @@ complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn
     char path[PATH_LEN];
     if (!sdcard_mounted() || !path_resolve(sh->cwd, dir, path, sizeof(path)))
         return COMPLETE_DIR_NONE;
-    DIR d;
-    if (f_opendir(&d, path) != FR_OK)
+    fs_dir_t d;
+    if (fs_opendir(&d, files_cred(sh), path) != FS_OK)
         return COMPLETE_DIR_NONE;
     complete_dir_t r = COMPLETE_DIR_ALL;
-    FILINFO fi;
+    fs_stat_t st;
     for (unsigned n = 0;; n++) {
-        if (f_readdir(&d, &fi) != FR_OK || !fi.fname[0])
+        if (fs_readdir(&d, &st) != FS_OK || !st.name[0])
             break;
         if (n == TAB_DIR_MAX) {
             r = COMPLETE_DIR_PART;
             break;
         }
-        if (strcmp(fi.fname, ".") && strcmp(fi.fname, ".."))
-            fn(fi.fname, fi.fattrib & AM_DIR, arg);
+        if (strcmp(st.name, ".") && strcmp(st.name, ".."))
+            fn(st.name, st.kind == FS_KIND_DIR, arg);
     }
-    f_closedir(&d);
+    fs_closedir(&d);
     return r;
 }
 
