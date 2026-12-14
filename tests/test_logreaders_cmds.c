@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Readers of the log files (src/files/logreaders.c) as the commands hold them, over real FatFs
+// Readers of the log files (src/fs/fat/logreaders.c) as the commands hold them, over real FatFs
 // with its calls wrapped as in the firmware: `cat` (src/files/files.c), waiting for room with the
 // file open as a paused background `cat &` does, SFTP (src/ssh/sftp_fs.c) and a script's held
 // file. None holds the writer off (its slot goes back when the writer needs the file), each gets
@@ -25,7 +25,7 @@
 #include "core/logfile.h"
 #include "core/logfile_fat.h"
 #include "files/files.h"
-#include "files/logreaders.h"
+#include "fs/fat/logreaders.h"
 #include "files/fresult.h"
 #include "files/sdcard.h"
 #include "files/tail.h"

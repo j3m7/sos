@@ -37,7 +37,7 @@
 #include <stdint.h>
 
 #include "ff.h"
-#include "files/ffx.h"
+#include "fs/fat/ffx.h"
 
 typedef enum {
     FSOPS_UNLINK = 1,           // R3: f_unlink() looked up its object

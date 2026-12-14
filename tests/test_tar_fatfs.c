@@ -4,7 +4,7 @@
 // tar xf on real FatFs (#557, F077): the host-compiled ff.c, built with lib/fatfs's ffconf.h as
 // the firmware is (FF_USE_CHMOD 1), over an exFAT RAM disk (tests/fsck_disk.c). The
 // extracted directories carry the archive's dates through f_utime(), the files through the date
-// pinned as their .part closes (src/files/fattime.c, #681), and the gzipped archive's trailer is
+// pinned as their .part closes (src/fs/fat/fattime.c, #681), and the gzipped archive's trailer is
 // checked on the way. tests/test_tar.c covers the rest of tar on
 // the in-memory card of tests/stubs; here only what a stub can't show: FatFs's own dates.
 

@@ -3,7 +3,7 @@
 //
 // get_fattime() with a date pinned for one FatFs call (fattime.h, #681).
 
-#include "files/fattime.h"
+#include "fs/fat/fattime.h"
 
 static uint32_t pinned;
 

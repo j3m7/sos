@@ -171,7 +171,7 @@ scanning the directory ([design](../../docs/design/dir-table.md)). **On by defau
   and cluster jump is repeated with a scan; a difference logs "dirtable self-check: ..." (error),
   drops every table and uses the scan's answer.
 - **The directory seek in `lib/fatfs/source/ff.c`** (#1036, always built): `ffx_dir_seek()`
-  (`ffx.h`), a seek in an open directory by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings
+  (`fs/fat/ffx.h`), a seek in an open directory by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings
   that open a directory again go to their place with it (`src/lua/lua_held.c`); `dir_sdi()`
   walks the chain to it, or jumps by the table's map.
 - **The directory size fix in `lib/fatfs/source/ff.c`** (#1083, a FatFs fix, so the host tests'

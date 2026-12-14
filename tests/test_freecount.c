@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/files/freecount.c: counting a card's free clusters feeds the watchdog at each sector read,
+// src/fs/fat/freecount.c: counting a card's free clusters feeds the watchdog at each sector read,
 // over real FatFs on a sparse 64 GB image formatted as `sd format` does (exFAT): after a mount
 // f_getfree() reads the bitmap. Reads outside a count don't feed it. The card's read path is
 // stood in for: sdcard_long_call() and the feed at each read, as src/files/sdcard.c has them.
@@ -12,7 +12,7 @@
 #include "ff.h"
 
 #include "core/wdog.h"
-#include "files/freecount.h"
+#include "fs/fat/freecount.h"
 #include "files/sdcard.h"
 #include "fsck_disk.h"
 #include "test.h"

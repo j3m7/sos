@@ -16,7 +16,7 @@
 // files_being_written() take a FIL and a FILINFO for tar and gzip (#1196); #1198 ends them.
 
 #include "files/files.h"
-#include "files/freecount.h"
+#include "fs/fat/freecount.h"
 #include "files/partname.h"
 
 #include <assert.h>

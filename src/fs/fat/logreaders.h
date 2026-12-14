@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Readers never hold the log files off (files/logreaders.c).
+// Readers never hold the log files off (fs/fat/logreaders.c).
 //
 // With FF_FS_LOCK, a file open for reading can't be opened for writing: the log writer's append
 // failed (FR_LOCKED) while any command, SFTP client or Lua script had a log file open, and every
@@ -11,7 +11,7 @@
 // free or rewrite the file's clusters (f_unlink(), f_rename(), f_truncate(), an open for writing
 // other than an append) revokes them too: their next f_read(), f_lseek() or f_gets() fails with
 // FILES_ROTATED. f_close() takes the record away. Linked with -Wl,--wrap= for f_open, f_unlink,
-// f_rename, f_truncate, f_read, f_lseek and f_gets, and f_close's wrap (files/fclose_wrap.c,
+// f_rename, f_truncate, f_read, f_lseek and f_gets, and f_close's wrap (fs/fat/fclose_wrap.c,
 // which calls logreaders_close()).
 
 #ifndef SOS_LOGREADERS_H
