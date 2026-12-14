@@ -176,6 +176,7 @@ typedef struct chain {
     chain_cmd_t cmd[PIPE_CMDS_MAX];
     pipeline_t seg[PIPE_CMDS_MAX - 1];
     pipe_ring_t ring[PIPE_CMDS_MAX - 1];
+    bool ring_short[PIPE_CMDS_MAX - 1]; // this step, ring[k]'s writer was offered under half of it
 } chain_t;
 
 // How many commands (n, kept in range for the analyzer's sake: run_chain() checks it).
@@ -1368,13 +1369,20 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     bool any = false;
+    memset(c->ring_short, 0, sizeof(c->ring_short));
     for (int k = 0; k < chain_n(c); k++) {
         chain_cmd_t *m = &c->cmd[k];
         if (!m->running)
             continue;
+        size_t was = k > 0 ? c->ring[k - 1].len : 0;
         c->cur = k;
         bool more = m->step(sh, m->arg, false);
         c->cur = -1;
+        // It took bytes from a ring whose writer, earlier in this step, was offered under half
+        // of it: that writer has room again, so the next pass comes at once, not after the
+        // loop's sleep (wake-on-event.md §3.1). Only when bytes moved, so it can't run on.
+        if (k > 0 && c->ring_short[k - 1] && c->ring[k - 1].len < was && c->cmd[k - 1].running)
+            shell_hurry(sh);
         if (!more) {
             m->running = false;
             cmd_ended(sh, c, k);
@@ -1886,7 +1894,12 @@ static int route_space(shell_t *sh);
 int shell_write_space(shell_t *sh) {
     if (to_ring(sh)) {                      // into the next command: the ring's room
         chain_t *c = sh->job.chain;
-        return c->seg[c->cur].done ? PIPE_RING : (int)pipe_ring_room(&c->ring[c->cur]);
+        if (c->seg[c->cur].done)
+            return PIPE_RING;
+        size_t room = pipe_ring_room(&c->ring[c->cur]);
+        if (room < PIPE_RING / 2)
+            c->ring_short[c->cur] = true;   // chain_step(): if the reader drains it, hurry
+        return (int)room;
     }
     // A capture waits for no channel; the pager over a running producer writes to the channel
     // between the producer's steps, and waits for it.

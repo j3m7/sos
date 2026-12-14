@@ -446,6 +446,7 @@ static char rd_got[40000];
 static size_t rd_len;
 static int rd_cancels;
 static bool rd_quick, rd_echo;                // rdecho: a line out for each piece read
+static int rd_reads = 4;                      // reads of up to 600 bytes a step (rd_slow: 1)
 
 static bool fake_rd(shell_t *s, void *arg, bool cancel) {
     (void)arg;
@@ -453,7 +454,7 @@ static bool fake_rd(shell_t *s, void *arg, bool cancel) {
         rd_cancels++;
         return false;
     }
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < rd_reads; i++) {
         char buf[600];
         int n = shell_read_in(s, buf, sizeof(buf));
         if (n == 0)
@@ -516,11 +517,13 @@ static int chain_command(shell_t *s, const char *cmd) {
         shell_job_failed(s);
         return 1;
     }
-    if (!strcmp(cmd, "rd") || !strcmp(cmd, "rdq") || !strcmp(cmd, "rdecho")) {
+    if (!strcmp(cmd, "rd") || !strcmp(cmd, "rdq") || !strcmp(cmd, "rdecho") ||
+        !strcmp(cmd, "rdslow") || !strcmp(cmd, "rdstuck")) {
         if (!shell_input_piped(s)) {
             shell_printf(s, "usage: <command> | rd\n");
             return 1;
         }
+        rd_reads = !strcmp(cmd, "rdslow") ? 1 : !strcmp(cmd, "rdstuck") ? 0 : 4;
         rd_quick = !strcmp(cmd, "rdq");
         rd_echo = !strcmp(cmd, "rdecho");
         rd_len = 0;
@@ -1024,7 +1027,9 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
     {"rd", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdq", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdno", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
-    {"rdecho", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN}, {0}};
+    {"rdecho", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"rdslow", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"rdstuck", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN}, {0}};
 // The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_script[] = {
@@ -2338,6 +2343,52 @@ TEST(chain_passes_the_bytes_exactly_and_paces_the_writer) {
     CHECK_OUT("src 20000 | rd\nrd: 20000 bytes\nsos> ");
     CHECK(sh.job.chain == NULL && !sh.job.fn && !piped_now());
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// wake-on-event.md §3.1: passes after which the loop skips its sleep, stepping the line until it
+// ends or `max` passes, as the main loop takes the flag.
+static int chain_hurries(int max) {
+    (void)shell_hurry_take();
+    int n = 0;
+    for (int i = 0; i < max && sh.job.fn; i++) {
+        type("");
+        n += shell_hurry_take();
+    }
+    return n;
+}
+
+// A reader that keeps up: its writer always has room, and nothing hurries the line.
+TEST(chain_with_room_to_spare_sleeps_between_passes) {
+    start(&io_space);
+    fake_space = 100000;
+    type("src 20000 | rd\r");
+    CHECK_EQ(chain_hurries(200), 0);
+    CHECK_EQ(rd_len, 20000);
+}
+
+// A reader slower than its writer: once the writer is offered under half the ring, every step in
+// which the reader drains it hurries, so the writer's room comes back without a sleep.
+TEST(chain_reader_draining_a_short_ring_hurries) {
+    start(&io_space);
+    fake_space = 100000;
+    type("src 40000 | rdslow\r");
+    int hurried = chain_hurries(400);
+    CHECK(!sh.job.fn);
+    CHECK_EQ(rd_len, 40000);
+    CHECK(hurried > 0);
+    CHECK(hurried < 40000 / 600);                   // not before the ring has filled
+}
+
+// A reader that takes nothing: the writer's ring stays full, and with no bytes moved the line
+// doesn't hurry, however short the writer's room.
+TEST(chain_with_a_stuck_reader_does_not_hurry) {
+    start(&io_space);
+    fake_space = 100000;
+    type("src 40000 | rdstuck\r");
+    CHECK_EQ(chain_hurries(50), 0);
+    CHECK(sh.job.fn != NULL);
+    type("\x03");
+    CHECK(!sh.job.fn);
 }
 
 // A producer that isn't a job writes everything at once: the ring takes it (up to 32 KB).
@@ -8599,6 +8650,9 @@ TEST_MAIN(
     RUN(redraw_during_job_keeps_output);
     RUN(write_space);
     RUN(chain_passes_the_bytes_exactly_and_paces_the_writer);
+    RUN(chain_with_room_to_spare_sleeps_between_passes);
+    RUN(chain_reader_draining_a_short_ring_hurries);
+    RUN(chain_with_a_stuck_reader_does_not_hurry);
     RUN(chain_takes_a_command_that_is_not_a_job);
     RUN(chain_ring_over_32_kb_is_a_failure);
     RUN(chain_messages_skip_the_pipe);
