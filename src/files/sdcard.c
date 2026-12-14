@@ -904,6 +904,18 @@ static void test_line(uint32_t n, char *line) {
 
 #define TEST_BLOCK 4096                 // written and read back at a time
 
+// "test file dated ...". Its own frame: the stat (288 bytes) is on the stack only while the
+// date is read, not under the rest of test_run()'s calls.
+static void __attribute__((noinline)) say_test_date(shell_t *sh, const fs_cred_t *who,
+                                                     const char *name) {
+    fs_stat_t st;
+    if (fs_stat(who, name, &st) == FS_OK && st.mtime) {
+        char date[TZSHOW_LEN];
+        tzshow(st.mtime, TZSHOW_DATE_TIME, date, sizeof(date));
+        shell_printf(sh, "test file dated %s\n", date);
+    }
+}
+
 // The test itself, with `buf` (TEST_BLOCK bytes) from cmd_test(), through the file layer as
 // `sh`.
 static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *buf) {
@@ -955,12 +967,7 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
     uint64_t rus = time_us_64() - t0;
     if (err == FS_OK)
         fs_close(&f);
-    fs_stat_t st;
-    if (fs_stat(who, name, &st) == FS_OK && st.mtime) {
-        char date[TZSHOW_LEN];
-        tzshow(st.mtime, TZSHOW_DATE_TIME, date, sizeof(date));
-        shell_printf(sh, "test file dated %s\n", date);
-    }
+    say_test_date(sh, who, name);
     if (keep)
         shell_printf(sh, "kept %s\n", name);
     else
