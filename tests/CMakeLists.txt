@@ -1979,35 +1979,34 @@ add_executable(test_tar_write test_tar_write.c ${SOS_ROOT}/src/files/tar_write.c
 target_include_directories(test_tar_write PRIVATE ${SOS_ROOT}/src)
 add_test(NAME tar_write COMMAND test_tar_write)
 
-# src/files/tar.c: tar tf, xf, cf and czf as commands, over a card in memory (tests/stubs; names
-# compared ignoring case), with the real tar_parse.c, tar_write.c, gz.c, gzw.c, files.c and
-# bigjob.c; archives it makes are also listed and extracted by GNU tar and bsdtar.
+# src/files/tar.c: tar tf, xf, cf and czf as commands, over the file layer's backend in memory
+# (FS_MEM_SRC, with room for 4200 entries; names compared ignoring case), with the real
+# tar_parse.c, tar_write.c, gz.c, gzw.c, files.c and bigjob.c; archives it makes are also listed
+# and extracted by GNU tar and bsdtar.
 add_executable(test_tar ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
-    ${SOS_ROOT}/src/fs/fat/fattime.c
     ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_STUB_SRC})
+    ${FS_MEM_SRC})
 target_include_directories(test_tar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_compile_definitions(test_tar PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
+target_compile_definitions(test_tar PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}" FS_MEM_ENTRIES=4200)
 target_link_libraries(test_tar PRIVATE zlib_host)
 add_test(NAME tar COMMAND test_tar)
 # tar x at other `mem limit tar` counts (test builds only, #1111 phase 1c).
 add_executable(test_tar_limits ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
-    ${SOS_ROOT}/src/fs/fat/fattime.c
     ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/memlimit.c
-    ${FS_STUB_SRC})
+    ${FS_MEM_SRC})
 target_include_directories(test_tar_limits PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_tar_limits PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}"
-    SOS_TEST_COMMANDS=1)
+    SOS_TEST_COMMANDS=1 FS_MEM_ENTRIES=4200)
 target_link_libraries(test_tar_limits PRIVATE zlib_host)
 add_test(NAME tar_limits COMMAND test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 
