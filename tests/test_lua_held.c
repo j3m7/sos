@@ -13,7 +13,7 @@
 #include <string.h>
 
 #include "ff.h"
-#include "files/dirtable_ff.h"
+#include "fs/fat/dirtable_ff.h"
 #include "fs/fat/ffx.h"
 #include "fsck_disk.h"
 #include "fs/fs.h"

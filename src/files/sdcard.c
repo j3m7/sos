@@ -49,7 +49,7 @@
 #include "files/readahead.h"
 #include "fs/fs_fresult.h"
 #if SOS_HAVE_DIRTABLE
-#include "files/dirtable_board.h"
+#include "fs/fat/dirtable_board.h"
 #endif
 #include "files/stage.h"
 #include "files/sdcrypt.h"

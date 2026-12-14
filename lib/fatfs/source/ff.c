@@ -23,13 +23,13 @@
 #include "ff.h"			/* Declarations of FatFs API */
 #include "diskio.h"		/* Declarations of device I/O functions */
 #if SOS_HAVE_DIRTABLE	/* SOS: directory tables, #1008 (lib/fatfs/SOS-CHANGES.md) */
-#include "files/dirtable_ff.h"
+#include "fs/fat/dirtable_ff.h"
 #define SOS_DT(x)	x
 #else
 #define SOS_DT(x)
 #endif
 #if SOS_HAVE_FSOPS	/* SOS: the removal trace, test builds only (lib/fatfs/SOS-CHANGES.md) */
-#include "files/fsops_ff.h"
+#include "fs/fat/fsops_ff.h"
 #define SOS_FO(x)	x
 #define SOS_FO_LEAVE(res)	fsops_ff_leave(res)
 #else
@@ -2513,7 +2513,7 @@ static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
 
 
 
-#if SOS_HAVE_DIRTABLE || SOS_HAVE_FSOPS	/* SOS: ff.c's internals for src/files/dirtable_ff.c and fsops_ff.c (lib/fatfs/SOS-CHANGES.md) */
+#if SOS_HAVE_DIRTABLE || SOS_HAVE_FSOPS	/* SOS: ff.c's internals for src/fs/fat/dirtable_ff.c and fsops_ff.c (lib/fatfs/SOS-CHANGES.md) */
 FRESULT ffx_dir_sdi (DIR* dp, DWORD ofs) { return dir_sdi(dp, ofs); }
 FRESULT ffx_dir_next (DIR* dp, int stretch) { return dir_next(dp, stretch); }
 FRESULT ffx_dir_read_file (DIR* dp) { return DIR_READ_FILE(dp); }
@@ -2521,7 +2521,7 @@ FRESULT ffx_move_window (FATFS* fs, LBA_t sect) { return move_window(fs, sect); 
 WORD ffx_xname_sum (const WCHAR* name) { return xname_sum(name); }
 DWORD ffx_get_fat (FFOBJID* obj, DWORD clst) { return get_fat(obj, clst); }
 #endif
-#if SOS_HAVE_FSOPS	/* SOS: for src/files/fsops_ff.c (lib/fatfs/SOS-CHANGES.md) */
+#if SOS_HAVE_FSOPS	/* SOS: for src/fs/fat/fsops_ff.c (lib/fatfs/SOS-CHANGES.md) */
 FRESULT ffx_load_obj_xdir (DIR* dp, const FFOBJID* obj) { return load_obj_xdir(dp, obj); }
 #endif
 

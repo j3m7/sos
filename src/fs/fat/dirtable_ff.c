@@ -4,7 +4,7 @@
 // The directory tables' side of FatFs (#1008): see dirtable_ff.h and docs/design/dir-table.md
 // §4-§5. Everything here runs inside a FatFs call, on the core that runs FatFs.
 
-#include "files/dirtable_ff.h"
+#include "fs/fat/dirtable_ff.h"
 #include "files/namehash.h"
 
 #ifdef SOS_DIRTABLE_HOST_ENV
