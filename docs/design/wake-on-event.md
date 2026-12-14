@@ -3,7 +3,8 @@
 Status (2026-12-13): **draft**, reviewed twice by different agents the same day, with their
 findings folded in (§10). The user took the eight decisions in §8 the same day. The note
 follows the measurements in #1222, made with `load polls` (PR #1219). §2.1 comes from a survey
-of every poll in the loop, made on the same date.
+of every poll in the loop, made on the same date. Phase A's board pass (2026-12-14) timed the
+jobs from start to end and corrected §1, §4, §6 and phase A's goal (§7).
 
 Terms:
 
@@ -20,21 +21,37 @@ Every pass ends with `sleep_ms(5)` unless a step hurried. #1222 measured what th
 dev-1. Reading the code behind each measurement:
 
 - **Jobs that stop hurrying sleep the full 5 ms, even when their work is ready again at the next
-  pass.** Busy jobs spent 20–33% of their time asleep. Three different causes:
+  pass.** #1222 put busy jobs at 20–33% of their time asleep, but it took the time asleep over
+  the whole `load polls` window, which also holds the idle passes before and after the job, each
+  with its sleep. Timed from the job's start to its end instead (phase A's board pass,
+  2026-12-14, dev-1, `/sys/man/*` three times over):
+  - `sha256sum` over SSH, its lines to the client: no sleep in the job. Its room check never
+    failed, as it writes about 135 bytes a step, far under the 2 KB budget. #1222's 23% came
+    from 2.7 MB of mail no longer on the card, timed over the window.
+  - The background `sha256sum … | wc`: no sleep in the job either. `wc` there is a filter stage
+    of the hash's own line (`src/shell/pipe.c`), not a command after it with a ring, so its room
+    is the background job's held output, which `wc` never fills.
+  - `cat … | sha256sum`, a real chain: asleep 20% (1.03 s of 5.16 s). Neither command hurries.
+  - `cat` in a detached shell: asleep 29% (1.72 s of 5.87 s).
+  - `cat` over SSH: asleep 40–55% (4.1 s of 10.2 s, 7.6 s of 13.9 s).
+
+  The causes, from the code and from what phase A changed (§3.1):
   - **The SSH output budget.** A session may write 2 KB per pass (`SESSION_POLL_OUTPUT_BUDGET`,
     `src/ssh/sshd.c:55`), and `session_write_space()` reports only what is left of it
-    (`sshd.c:213-221`). Once a pass has taken about 1 KB, `sha256sum`'s `room_for()` fails
-    (`src/files/sums.c:127-130`), so it doesn't hurry (`sums.c:486-488`). The loop then sleeps
-    5 ms, although the room comes back at the very next pass. No interrupt is involved.
-  - **A pipeline's ring.** In `sha256sum … | wc`, the hash's room is the room in the ring to
-    `wc` (`shell_core.c:1886-1890`). `chain_step()` steps `wc`, which empties that ring, only
-    after the hash's step (`shell_core.c:1371-1384`). So the hash sees a full ring, doesn't
-    hurry, and the pass ends asleep. No interrupt is involved here either.
+    (`sshd.c:213-221`). A job that writes more than that a pass stops at the budget, and the loop
+    sleeps 5 ms, although the room comes back at the very next pass. A detached shell has the
+    same budget (`detach.c`, `SSH_DETACH_BUDGET`) and no client behind it, so the budget is all
+    that holds it. No interrupt is involved.
+  - **A pipeline's ring.** In a line of several commands, `chain_step()` steps each command in
+    turn (`shell_core.c`). A writer that finds its ring short of room stops, and the reader
+    after it empties the ring in the same step, but nothing says the writer has room again, so
+    the pass ends asleep. No interrupt is involved here either.
   - **TCP room.** When the client is slow to acknowledge, the room comes back when lwIP's
-    `sent` callback runs, which can be at any time in the 5 ms.
-  - `cp` hurries on every step that has work (`src/files/files.c:1181,1184`), yet it spent 22%
-    of its time asleep. That cause is still unknown; phase 1's counters (§3.2) are meant to find
-    it.
+    `sent` callback runs, which can be at any time in the 5 ms. `cat` over SSH is held here:
+    phase A's budget hurry left its sleep as it was.
+  - `cp` hurries on every step that has work (`src/files/files.c:1181,1184`), yet #1222 had it
+    asleep 22%, over the same window. It hasn't been timed inside the job yet; phase 1's board
+    pass does that, with its counters (§3.2).
 - **Jobs that wait still take turns.** A `tail -f` that only waits is still a running background
   job, and takes its turn. A hash job beside two `tail -f` took **49% longer**.
 - **Core 1 waits too.** A Lua request is answered at most once per pass. Core 1's `__sev()` wakes
@@ -461,14 +478,16 @@ The job still moves, one round per pass. Phase 1b's board pass measures how much
 
 ## 4. Expected gains
 
-From #1222's numbers and the causes in §1, before any measurement of the change:
+From #1222's numbers and the causes in §1; the first three rows are phase A's measurements
+(§1), the others are expected:
 
 | Measured cost | Phase that addresses it |
 |---|---|
-| `sha256sum` over SSH asleep 23% of its time: the 2 KB budget | Phase A (§3.1) |
-| Background `sha256sum \| wc` asleep 30%: the pipeline's ring | Phase A |
-| A slow client's TCP room | Phase 1 (the `sent` wake) |
-| `cp` asleep 22%: cause not known | Found by phase 1's counters, then fixed where it is |
+| `cat … \| sha256sum` asleep 20%: the pipeline's ring | Phase A (§3.1): 5.16 s to 4.20 s, no longer asleep |
+| `cat` in a detached shell asleep 29%: the 2 KB budget | Phase A: 5.87 s to 4.02 s, two sleeps |
+| `sha256sum` over SSH and the background `sha256sum \| wc`: no sleep in the job (#1222's 23% and 30% were the window's idle passes) | None needed |
+| `cat` over SSH asleep 40–55%: a slow client's TCP room | Phase 1 (the `sent` wake) |
+| `cp` asleep 22% over the window: not yet timed inside the job | Phase 1's counters, then fixed where it is |
 | A background job waiting for a time takes turns: +49% | Phase 2 |
 | Lua requests capped at about 190 a second | Phase 1: limited by the pass time, not the sleep |
 | Input waits up to 5 ms for the pass (small next to Wi-Fi) | Phase 1 |
@@ -496,9 +515,16 @@ From #1222's numbers and the causes in §1, before any measurement of the change
 Every phase runs #1222's probes again on dev-1:
 
 - echo latency over SSH, idle and during a hash job;
-- `sha256sum` and `cp` over SSH (job time, and the time asleep between passes);
+- `sha256sum`, `cat` and `cp` over SSH, and `cat` in a detached shell (job time, and the time
+  asleep inside the job);
+- `cat … | sha256sum`, a line of two commands;
 - the background hash job alone, beside two `tail -f`, and with its output into `wc`;
 - `load polls` on an idle board (passes per second, work per pass).
+
+The time asleep is taken from the job's start to its end, not over the `load polls` window:
+the window also holds the idle passes around the job, each with a 5 ms sleep (§1). Until
+phase 1's counters, a test image that logs each SSH shell's busy span with the loop's sleeps in
+it does this.
 
 Phase 1 adds its counters (§3.2), the Lua request rate (a loop of `sos.time()` calls), and passes
 per second during an SSH transfer and under a flood of packets from a client that hasn't logged
@@ -508,8 +534,9 @@ in.
 
 - **A. Work ready inside the loop** (§3.1). No new module and no interrupt changes: hurry where
   the budget ran out with room left, and where a pipeline stage drained a ring. Board: the probes
-  of §6, against today's sleep. Done when `sha256sum` over SSH and the piped background hash spend
-  little time asleep.
+  of §6, against today's sleep. Done when the line of two commands and the detached shell no
+  longer sleep while their work is ready. (Before the board pass this said `sha256sum` over SSH
+  and the piped background hash; inside the job, neither sleeps, §1.)
 - **1. The sleep and its wake sources** (§3.2, §3.3), with the cap still 5 ms and the counters in
   the test build. #1225 lands first, so `ssh_server_poll` can be a wake source. Board: the probes
   of §6. Done when the spurious-wake cost and the pass rate under traffic are known and
