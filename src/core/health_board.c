@@ -59,12 +59,8 @@
 #include "files/card_check.h"
 #include "files/fsck_check.h"
 #endif
-#if SOS_HAVE_LUA
-#endif
 #include "net/net_check.h"
 #include "ssh/hostkey_check.h"
-#if SOS_HAVE_LUA
-#endif
 
 #define SEED_PERIOD_S 60                // the background seed checks: once a minute
 

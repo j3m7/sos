@@ -41,6 +41,7 @@ static uint64_t idle_since_us;          // when the last task ended, or core 1 w
 static uint32_t *stack;                 // CORE1_STACK bytes from the heap; grows down to here
 static size_t last_peak;                // the last task's, kept while the stack is given back
 static const char *peak_kind;           // whose it is
+static bool painted;                    // a task was handed to core 1 on this stack (painted)
 
 // Fill the unused part of the stack with a pattern, so core1_stack_peak() can see how deep the
 // task goes. Leaves a margin below the current frame for this function and interrupts.
@@ -52,7 +53,7 @@ static void __attribute__((noinline)) stack_paint(void) {
 }
 
 size_t core1_stack_peak(void) {
-    if (!stack)
+    if (!stack || !painted)
         return last_peak;
     const uint32_t *p = stack, *top = stack + CORE1_STACK / 4;
     while (p < top && *p == STACK_PATTERN)
@@ -90,7 +91,9 @@ static void core1_main(void) {
 // in a resettable task.
 static void park(void) {
     multicore_reset_core1();            // nothing runs on the stack now
-    last_peak = core1_stack_peak();
+    if (painted)                        // not a launch that failed: its stack holds old heap
+        last_peak = core1_stack_peak();
+    painted = false;
     heap_release(HEAP_CORE1, stack);
     stack = NULL;
 }
@@ -122,8 +125,8 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     kind = k;
     task_arg = arg;
     peak_kind = k->name;
-    core1_task.stop = false;
-    core1_task.beats = 0;
+    core1_task.stop = false;            // (beats run on across tasks: the check takes differences)
+    painted = true;                     // core 1 paints the stack before the entry
     core1_task.waiting = CORE1_WAIT_NONE;
     started_us = time_us_64();
     __dmb();

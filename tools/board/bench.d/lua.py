@@ -28,7 +28,7 @@ FIGURES = [
     ("lua.print", "KB/s", "higher", "`print` of lines to the terminal"),
     ("lua.start_cold", "ms", "lower", "`lua -e 'print(1)'` with core 1 parked"),
 ]
-PARK_S = 30                     # LUA_CORE1_PARK_S: core 1 is parked this long after a script
+PARK_S = 30                     # CORE1_PARK_S: core 1 is parked this long after a task
 
 
 def available(b):
@@ -58,7 +58,7 @@ def board_timed(b, code, what, want=None):
 
 
 def cold_start(b, start):
-    """`start` timed once core 1 is parked, which `mem` shows (shell.c, the lua: line)."""
+    """`start` timed once core 1 is parked, which `mem` shows (shell.c, its core 1 line)."""
     def once():
         time.sleep(PARK_S + 5)
         mem = b.out("mem")
@@ -111,6 +111,6 @@ def run(b):
                               check=lambda o: None if o.count("x" * 78) == lines
                               else f"{o.count('x' * 78)} lines, not {lines}"))
 
-    # Last, as it waits: core 1 parked again before each sample (lua_core1.h, LUA_CORE1_PARK_S).
+    # Last, as it waits: core 1 parked again before each sample (core/core1.h, CORE1_PARK_S).
     b.add("lua.start_cold", b.repeat(cold_start(b, start), 1 if b.a.quick else 3),
           extra={"park_wait_s": PARK_S + 5})

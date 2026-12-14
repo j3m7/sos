@@ -518,6 +518,7 @@ int main(void) {
         LOOP_SECTION("lua");
         lua_host_poll(true);            // requests from a Lua script on core 1
 #endif
+        LOOP_SECTION("core1");
         core1_poll();                   // core 1 parked once idle CORE1_PARK_S (core/core1.h)
 #if SOS_HAVE_FILES
         LOOP_SECTION("cron");

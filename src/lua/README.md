@@ -22,7 +22,8 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   `mem`), allocated by core 0 when a script starts and freed when it has ended. Core 0 sets the
   pointers before it starts the job and clears them only after core 1 has reported it done, so
   core 1 never sees them change. With no script running they cost nothing.
-- **A cancel flag** that core 0 sets on Ctrl-C, or when the session ends.
+- **The stop** that core 0 asks on Ctrl-C, or when the session ends, is the core 1 runner's
+  (`core1_stop()`, `core1_stop_asked()` in `core/core1.h`).
 - **Hand-over:** one side writes the data, then sets the flag after a memory barrier
   (`__dmb`); the other side sees the flag, then reads the data. `__sev`/`__wfe` wake the
   waiting core.

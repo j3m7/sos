@@ -187,8 +187,10 @@ static void c1_entry(void *arg) {
         c1_sink = sink;
         __dmb();
         c1_stopped = true;
-        while (c1_req != C1_STOP && !core1_stop_asked())
-            __wfe();                       // a mode core 1 doesn't know: wait for the stop
+        // Until core 0 asks something else: the stop, or already the next mode (load_stop()
+        // returns once it sees c1_stopped, and a test may start the next mode before this).
+        while (c1_req == m && !core1_stop_asked())
+            __wfe();
     }
 }
 

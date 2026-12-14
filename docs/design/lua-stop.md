@@ -4,6 +4,9 @@ Status (2026-12-01): final, decided by the Reviewer (the user left this one to t
 (§3A) with a copied, patched `lstrlib.c` (§5), built (PR pending); B is parked. Part of #415 (the Lua
 security model); audit F005.
 
+*Since card-jobs.md §3 (the core 1 runner):* `lua_job.cancel` is the runner's stop flag
+(`core1_stop_asked()`) and `lua_beat` its heartbeat (`core1_task`); the mechanism is unchanged.
+
 ## 1. The problem
 
 A script stops cooperatively. Ctrl-C and `lua stop` set `lua_job.cancel`. Core 1 notices it in
