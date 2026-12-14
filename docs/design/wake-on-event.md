@@ -666,23 +666,35 @@ the ring: `dmesg -w` waits for its lines, and a message logged in interrupt cont
 console then, not a cap later. A loop that logs every pass would never sleep; the counters'
 longest awake run shows that.
 
-## 4. Expected gains
+## 4. Expected and measured
 
-From #1222's numbers and the causes in §1. Rows with a phase's board numbers are measured (dev-1,
-each job timed from start to end); the others are expected:
+Each row is a cost from #1222 or a phase's probe, what the note expected of the change, and what
+dev-1's board pass measured (each job timed from start to end, against main on the same day).
+The expectations are the note's own before each pass: the first draft (2026-12-13), the
+revision after the ceiling test (§4.1), and each phase's "done when" (§7). Verdicts: **met**,
+**better**, **missed**, **no cost** (the expected cost wasn't there), and **partly checked**.
 
-| Measured cost | Phase that addresses it |
-|---|---|
-| `cat … \| sha256sum` asleep 20%: the pipeline's ring | Phase A (§3.1): 5.16 s to 4.20 s, no longer asleep |
-| `cat` in a detached shell asleep 29%: the 2 KB budget | Phase A: 5.87 s to 4.02 s, two sleeps |
-| `sha256sum` over SSH and the background `sha256sum \| wc`: no sleep in the job (#1222's 23% and 30% were the window's idle passes) | None needed |
-| `cat` over SSH asleep 40–55% | None from a wake: as fast with a 1 ms sleep (§4.1); Wi-Fi and TCP decide it |
-| `cp` asleep 22% over the window | None needed: no sleep in the job (§4.1) |
-| A background job waiting for a time takes turns: +49% | Phase 2: a background hash of 1.9 MB beside two `tail -f` took 1.66 s on main against 1.11 s alone (+50%); with phase 2, 1.12 s (+1%). Beside a script whose line is `tail -f`: 1.39 s on main, 1.11 s |
-| Lua requests: about 350 a second, core 0 asleep 89% of the time | Phase 1 (core 1's wake): 1000 `sos.time()` calls 2.84 s to 0.29 s, about 3,500 a second |
-| Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | Phase 1b (their wakes): idle SSH echo median 17.9 ms (23.0 at 5 ms, §4.1); console 0.9 ms (main 2.2) |
-| Typing during another session's batch job: echo median 55 ms against 30 ms idle | Phase 1b (§3.5): 24.9 ms with the hasher in the lower slot, 24.6 in the higher; console echo during an SSH hash 3.9 ms (main 19.0). The hash takes 1–2% longer while someone types; during a 4 KB paste 2% in two runs, 25% in a first one not explained. Typing during `cp`: median 24 ms, but p90 286 ms, as a round is a card write (§3.5) |
-| Idle passes: about 190 a second | Phase 3: 12 a second (main 191), each ended by a due time, none by the cap; 0.11 s of work in 10 s against 0.91 s |
+| Cost before | Phase | Expected | Measured | Verdict |
+|---|---|---|---|---|
+| `cat … \| sha256sum` asleep 20%: the pipeline's ring | A (§3.1) | No longer asleep while its work is ready | 5.16 s to 4.20 s, no longer asleep | Met |
+| `cat` in a detached shell asleep 29%: the 2 KB budget | A | The same | 5.87 s to 4.02 s, two sleeps | Met |
+| `sha256sum` over SSH asleep 23%, the background `sha256sum \| wc` 30% | A | Asleep less (the first draft) | No sleep in either job: #1222's figures were the window's idle passes (§1) | No cost |
+| `cat` over SSH asleep 40–55% | 1, then none | Phase 1's `sent` wake for the client's TCP room (first draft); after §4.1, nothing to gain | As fast with a 1 ms sleep (§4.1): Wi-Fi and TCP decide it. With phase 3, 2.22–2.71 s in six runs against main's 2.24–4.56 s in eight | No cost |
+| `cp` asleep 22% over the window | 1, then none | Found by phase 1's counters and fixed where it is | No sleep in the job (§4.1) | No cost |
+| A background job waiting for a time takes turns: +49% | 2 (§3.4) | The +49% gone | A 1.9 MB hash beside two `tail -f`: 1.66 s on main, 1.12 s (1.11 s alone). Beside a script whose line is `tail -f`: 1.39 s, 1.11 s | Met |
+| Lua requests: about 350 a second, core 0 asleep 89% | 1 (core 1's wake) | 3.5× or more, near the 1 ms ceiling of §4.1 (0.82 s) or past it | 1000 `sos.time()` calls 2.84 s to 0.29 s, about 3,500 a second | Better |
+| Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | 1b (their wakes) | No figure given; the ceiling's 1 ms sleep gave 19.8 ms against 23.0 at 5 ms (§4.1) | Idle SSH echo median 17.9 ms; console 0.9 ms (main 2.2) | Met |
+| Typing during another session's batch job: echo median 55 ms against 30 ms idle | 1b (§3.5) | The echo median near the idle one; the batch job a few percent slower while someone types | 24.9 ms with the hasher in the lower slot, 24.6 in the higher; console echo during an SSH hash 3.9 ms (main 19.0). The hash 1–2% slower while someone types; during a 4 KB paste 2% in two runs, but 25% in a first one, not explained. Typing during `cp`: median 24 ms, but p90 286 ms, as a round is a card write | Met, with the 25% run and `cp`'s p90 open |
+| Idle passes: about 190 a second | 3 (§3.7) | Tens a second with a 100 ms cap | 12 a second (main 191), each ended by a due time, none by the cap; 0.11 s of work in 10 s against 0.91 s | Better |
+| Everything timed in the loop | 3 | Still on time: the LED, cron's minute, NTS, the health checks, the console's idle lock, sensors | Cron's minute: an `every 1m` entry ran four times 60.000 s apart, about 10 ms past the minute. The rest not checked on the board | Partly checked |
+
+What no expectation foresaw, all in phase 3 (§3.7, §7):
+
+| Found | Measured | Outcome |
+|---|---|---|
+| Lua requests slower: phase 1's "nothing else got slower" | 1000 `sos.time()` calls 0.357–0.367 s against main's 0.333–0.347 s (+5–8%): about 30 µs more work in each pass, spread over the polls' due reports | Missed; kept, with idle work down to an eighth |
+| `cat` over SSH stalled waiting for a room wake that didn't come | 5.0 s once against 2.3 s | Fixed before review (pico-sshd wakes the room when it hands output on) |
+| The review: HTTPS `fetch` and `http` held to their timeout after each certificate; the loop never sleeping when sshd can't start | Not timed on the board | Fixed before merge |
 
 ### 4.1 The ceiling (2026-12-13)
 
