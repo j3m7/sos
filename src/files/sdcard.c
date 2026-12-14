@@ -39,6 +39,7 @@
 #include "core/wdog.h"
 #include "fs/fat/freecount.h"
 #include "files/files.h"
+#include "files/path.h"
 #include "files/cardkey.h"
 #include "files/cardfs.h"
 #include "files/cardid.h"
@@ -47,7 +48,6 @@
 #include "files/fsck_plan.h"
 #include "files/fsck_repair.h"
 #include "files/readahead.h"
-#include "fs/fs_fresult.h"
 #if SOS_HAVE_DIRTABLE
 #include "files/dirtable_board.h"
 #endif
@@ -909,9 +909,12 @@ static void test_line(uint32_t n, char *line) {
 static void __attribute__((noinline)) say_test_date(shell_t *sh, const fs_cred_t *who,
                                                      const char *name) {
     fs_stat_t st;
-    if (fs_stat(who, name, &st) == FS_OK && st.mtime) {
+    if (fs_stat(who, name, &st) == FS_OK) {
         char date[TZSHOW_LEN];
-        tzshow(st.mtime, TZSHOW_DATE_TIME, date, sizeof(date));
+        if (st.mtime)
+            tzshow(st.mtime, TZSHOW_DATE_TIME, date, sizeof(date));
+        else                                // no clock: FAT's date 0, as FatFs gave it
+            tzshow_fat(0, 0, TZSHOW_DATE_TIME, date, sizeof(date));
         shell_printf(sh, "test file dated %s\n", date);
     }
 }
@@ -2251,9 +2254,10 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
 // CMD12), on the card alone and decrypted (read_volume(): the layer's read without its read-ahead,
 // #1007, so the rows measure the card and decryption as #357 did); then decryption alone.
 // `sd rbench dir PATH` times a real lookup scan: fs_stat() of a name that isn't in PATH, which
-// reads the whole directory through the file layer, FatFs and the full block layer, read-ahead included ("N sectors in M
-// reads": M card commands). That is one call that can't feed the watchdog: PATH must be
-// small enough to scan within SOS_WATCHDOG_MS (not a maildir with thousands of entries; #357).
+// reads the whole directory through the file layer, FatFs and the full block layer, read-ahead
+// included ("N sectors in M reads": M card commands). That is one call that can't feed the
+// watchdog: PATH must be small enough to scan within SOS_WATCHDOG_MS (not a maildir with
+// thousands of entries; #357).
 
 #define RBENCH_MAX_K 64                     // sectors per command at most (32 KB buffer)
 
@@ -2276,13 +2280,20 @@ static void rbench_us_per_sector(shell_t *sh, uint64_t us, uint32_t n) {
 }
 
 static void rbench_dir(shell_t *sh, const char *dir) {
+    // `dir` as the file commands take it: against the shell's working directory (FatFs's own
+    // relative paths went from the root, where SOS's FatFs always stood).
+    static const char missing[] = "/rbench-no-such-name-7f3a";
     char path[256];                         // as FatFs's longest name, FF_MAX_LFN + 1
-    int len = snprintf(path, sizeof(path), "%s/rbench-no-such-name-7f3a", dir);
-    if (len < 0 || (size_t)len >= sizeof(path)) {
+    bool ok = path_resolve(sh->cwd, dir, path, sizeof(path));
+    size_t len = ok ? strlen(path) : 0;
+    if (len && path[len - 1] == '/')
+        len--;                              // the root: "/" + missing, not "//"
+    if (!ok || len + sizeof(missing) > sizeof(path)) {
         shell_eprintf(sh, "sd rbench: path too long\n");
         shell_job_failed(sh);
         return;
     }
+    memcpy(path + len, missing, sizeof(missing));
     const fs_cred_t *who = files_cred(sh);
     fs_stat_t st;
     for (int i = 0; i < 2; i++) {           // the second run: the same scan with the card warm

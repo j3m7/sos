@@ -1001,7 +1001,7 @@ large-directory numbers). It only reads, and works on the console only.
 | Command | What it does |
 |---|---|
 | `sd rbench [N]` | Reads N sectors (a multiple of 64 up to 4096; default 256) from the root directory's start, 1 to 64 sectors per card command, and prints ms per sector on the card alone and decrypted, then decryption alone. The decrypted row reads past the read-ahead (#1007), so it measures the card and decryption only. |
-| `sd rbench dir <path>` | Times two full lookup scans of `<path>` (an `f_stat` of a name that isn't there): sectors read, card reads, ms. This goes through FatFs and the read-ahead, as a real lookup does. |
+| `sd rbench dir <path>` | Times two full lookup scans of `<path>` (an `fs_stat()` of a name that isn't there; `<path>` resolved against the working directory): sectors read, card reads, ms. This goes through the file layer, FatFs and the read-ahead, as a real lookup does. |
 
 A scan is one FatFs call that can't feed the watchdog, so `<path>` must be small enough to
 scan within `SOS_WATCHDOG_MS`: a few thousand entries is fine, a maildir near #357's limit
