@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "hardware/spi.h"
+#include "hardware/sync.h"
 #include "pico/stdlib.h"
 
 #include "hw_config.h"
@@ -205,7 +206,7 @@ bool sdcard_sync(void) {
 }
 
 // Long calls (freecount_get(), sdcard.h): every block read is progress, so it feeds the watchdog.
-static bool long_call;              // core 0 only, as every card call
+static bool long_call;              // set on core 0; core 1 never feeds the watchdog
 
 void sdcard_long_call(bool on) {
     long_call = on;
@@ -317,8 +318,8 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     io_stats.sectors += count;
     io_stats.last_sector = sector;
     io_stats.last_count = count;
-    if (formatting)
-        wdog_feed();
+    if (formatting && get_core_num() == 0)
+        wdog_feed();                        // core 0's: a card job on core 1 doesn't feed it
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
         SDSTAT_COUNT(sectors_written, count);
     } else {
@@ -455,7 +456,7 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
     ra.limit = c->state.sectors > off ? c->state.sectors - off : 0;
     ra_err = SD_BLOCK_DEVICE_ERROR_NONE;
     bool ok = readahead_read(&ra, buf, sector, count, ra_fetch, c);
-    if (long_call)
+    if (long_call && get_core_num() == 0)
         wdog_feed();                        // a long call: progress (sdcard_long_call())
     if (ok)
         return SD_BLOCK_DEVICE_ERROR_NONE;
@@ -2613,8 +2614,22 @@ void sdcard_command(shell_t *sh, char *args) {
 
 // --- for the `card` health check ----------------------------------------------------------------
 
+// While a card job holds the card, core 1 adds to the counters as core 0 reads them: a 64-bit
+// total can be half written, and since_init and since_boot are added to one after the other. Copy
+// until two copies in a row agree (card-jobs.md §5.4): the counters only go up (an init's reset of
+// since_init aside), so two equal copies mean nothing was written between them. A few tries are
+// plenty, since a copy takes far less time than a block read; after 16, the last copy is returned
+// as it is.
 void sdcard_counters(sdcard_counters_t *out) {
-    *out = sdstat;
+    memcpy(out, &sdstat, sizeof(*out));
+    for (int tries = 0; tries < 16; tries++) {
+        sdcard_counters_t again;
+        __compiler_memory_barrier();        // read sdstat afresh, not the copy above
+        memcpy(&again, &sdstat, sizeof(again));
+        if (memcmp(out, &again, sizeof(again)) == 0)
+            break;
+        memcpy(out, &again, sizeof(*out));
+    }
     out->khz_set = spi.baud_rate / 1000;
     // The SPI block's divider, once the driver has set it up (a block still in reset isn't read);
     // after a failed initialisation, the clock asked for.
