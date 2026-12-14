@@ -1030,6 +1030,7 @@ typedef struct {
 } sync_target_t;
 
 typedef struct {
+    const fs_cred_t *who;               // the command's shell's (files_cred()): every folder's sync
     folders_t *fs;                      // LIST's answer until the targets are chosen (HEAP_MAIL)
     struct pick_work *pick;             // the Trash and targets' choice, freed with fs (HEAP_MAIL):
                                         // taken with the rest at the admission, not after login
@@ -1449,7 +1450,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
         return true;
     }
     mail_sync_opts_t o = {
-        .folder = t->name, .folder_len = t->len, .maildir = t->maildir,
+        .who = w->who, .folder = t->name, .folder_len = t->len, .maildir = t->maildir,
         .state_file = t->state, .cap = j->a.cap, .bytes_cap = left, .clock_us = clock_us,
         .card_gen = sdcard_generation, .gen = w->gen,
         .deadline = true, .deadline_ms = w->deadline_ms,
@@ -1534,7 +1535,7 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
         if (w) {
             w->fs = fs;
             w->pick = pick;
-            // DMA target: embeds FILs (psram.md §3.2)
+            // DMA target: embeds fs_file_ts, with FatFs's FILs in them (psram.md §3.2)
             w->y = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, mail_sync_size(j->a.cap));
         }
         if (!w || !fs || !pick || !w->y)
@@ -1555,6 +1556,7 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     }
     if (folder)
         strcpy(w->only, folder);
+    w->who = files_cred(sh);                // the sync's file calls, all of them (sync.h)
     w->gen = sdcard_generation();           // the card the account came from
     w->deadline_ms = now_ms() + sync_limit_ms();    // from the job's start, login included
     j->pw_len = strlen(j->pw);

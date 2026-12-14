@@ -44,6 +44,7 @@ static mail_sync_result_t sync_once(void) {
     free(y);
     y = malloc(mail_sync_size(500));
     mail_sync_opts_t o = {
+        .who = &FS_USER,
         .folder = "INBOX", .folder_len = 5, .maildir = MAILDIR, .state_file = STATE, .cap = 500,
         .trash = trash, .in_trash = in_trash, .targets = targets, .ntargets = ntargets,
     };
@@ -64,7 +65,8 @@ static void fresh(void) {
     }
     disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(fsck_disk_mount(disk));
-    fs_init(&fs_fat_backend);           // stage.c's calls go through the layer to this card
+    fs_init(&fs_fat_backend);           // the sync's calls go through the layer to this card
+    f_mkdir("/var");                    // as sd format makes it: protected, not the sync's to make
     fake_imap_free(&srv);
     fake_imap_init(&srv);
     trash = NULL;

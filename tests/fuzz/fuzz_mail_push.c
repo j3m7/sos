@@ -410,7 +410,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     fsck_disk_t *disk = fsck_disk_copy(base);
     if (!disk || !fsck_disk_mount(disk))
         FAIL("the card copy doesn't mount");
-    fs_init(&fs_fat_backend);           // stage.c's calls go through the layer to this card
+    fs_init(&fs_fat_backend);           // the sync's calls go through the layer to this card
+    f_mkdir("/var");                    // as sd format makes it: protected, not the sync's to make
 
     fake_imap_init(&srv);
     srv.choose = choose;
@@ -499,6 +500,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         if (!y)
             FAIL("out of memory");
         mail_sync_opts_t o = {
+            .who = &FS_USER,
             .folder = folder, .folder_len = strlen(folder), .maildir = MAILDIR, .state_file = STATE,
             .cap = cap, .size_cap = 4096, .bytes_cap = 1u << 20,
             .trash = trash, .in_trash = in_trash, .targets = targets, .ntargets = ntargets,

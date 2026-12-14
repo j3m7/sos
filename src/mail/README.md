@@ -35,8 +35,8 @@ the accounts and says when a password no longer opens, never showing it; `mail r
 only) deletes the file. One mail session runs at a time on the board (a TLS connection and
 `HEAP_MAIL`).
 
-`store.c`, `change.c`, `answered.c`, `mail_read.c`, `mime_view.c`, `mail_save.c`, `outbox.c` and
-`mail_send.c` go through the file layer (`src/fs`, docs/design/ext4.md §8, #1197); the rest of mail still calls FatFs. The account files are the console's, in the protected
+`store.c`, `change.c`, `answered.c`, `mail_read.c`, `mime_view.c`, `mail_save.c`, `outbox.c`,
+`mail_send.c` and `sync.c` go through the file layer (`src/fs`, docs/design/ext4.md §8, #1197); the rest of mail still calls FatFs. The account files are the console's, in the protected
 `/var/conf`. Writes come only from console-only commands (`mail add`, `mail remove`,
 `mail sent`) and go as the shell (`files_cred()`, a `who` argument to `mail_store_add()`,
 `_set_sent()` and `_remove()`); reads are SOS's own, of its settings for any shell's mail, and go
@@ -49,11 +49,13 @@ the layer as the shell that runs the command (`files_cred()`), taken once when t
 `mail_send.c` (`mail compose`, `mail drafts`, `mail send`, `mail reply`) does the same: `mail send`
 keeps its shell's cred with the question (`pending_t.who`) for the build, the send that follows
 and the settle, and passes it to every `outbox_*()` call that touches the card (a `who`
-argument).
+argument). `sync.c` goes as `mail sync`'s shell (cron's runner shell for a cron job), whose cred
+`mail_cmd.c` takes once when the command starts and gives every folder's sync
+(`mail_sync_opts_t.who`).
 
 ## `sync.c`, `state.c`, `maildir.c`: copying a folder to the card (2c)
 
-`sync.c` syncs one folder over a logged-in session and FatFs, read-only on the server in 2c
+`sync.c` syncs one folder over a logged-in session and the file layer, read-only on the server in 2c
 (`EXAMINE`): the Maildir and the state's directory made, leftovers in `tmp/` deleted, the state
 read (a file that doesn't parse is no state), a new UIDVALIDITY empties the local copy, `FETCH
 <from>:* (UID FLAGS RFC822.SIZE)` lists the newest `cap`, what left the list is deleted, and

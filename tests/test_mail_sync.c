@@ -41,6 +41,7 @@ static int last_steps;                                  // steps the last sync t
 static int save_now_at_step = -1;   // Ctrl-C as mail_cmd does it: mail_sync_save_now() then end
 static int gen_at_step = -1;        // the card's generation moves after that step
 static bool saved_now;              // what mail_sync_save_now() said
+static const fs_cred_t *who = &FS_USER; // sync_once's opts.who: an SSH shell's unless a test says
 static uint64_t fake_us;
 static uint64_t tick_clock(void) {
     return fake_us += 1000;                             // a millisecond a reading
@@ -108,6 +109,7 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
     free(y);
     y = malloc(mail_sync_size(cap));
     mail_sync_opts_t o = {
+        .who = who,
         .folder = "INBOX", .folder_len = 5, .maildir = maildir, .state_file = state_file,
         .cap = cap, .size_cap = size_cap, .bytes_cap = bytes_cap,
         .clock_us = with_clock ? tick_clock : NULL,
@@ -205,6 +207,7 @@ static void fresh_card(void) {
     }
     disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(mount(disk));
+    f_mkdir("/var");                    // as sd format makes it: protected, not the sync's to make
     srv.n = 0;
     srv.uidvalidity = 1000;
     srv.lie = 0;
@@ -213,6 +216,7 @@ static void fresh_card(void) {
     backfill = 0;
     backfill_ms = step_ms = 0;
     stop_at_step = save_now_at_step = gen_at_step = -1;
+    who = &FS_USER;
 }
 
 TEST(a_first_sync_and_the_next) {
@@ -517,6 +521,7 @@ TEST(a_cap_cut_saves_then_ends_the_session) {
     free(y);
     y = malloc(mail_sync_size(cap));
     mail_sync_opts_t o = {
+        .who = &FS_USER,
         .folder = "INBOX", .folder_len = 5, .maildir = maildir, .state_file = state_file,
         .cap = cap, .bytes_cap = 5000,
     };
@@ -562,6 +567,7 @@ static mail_sync_result_t sync_trickled(uint32_t limit_ms, unsigned *steps, int 
     free(y);
     y = malloc(mail_sync_size(cap));
     mail_sync_opts_t o = {
+        .who = &FS_USER,
         .folder = "INBOX", .folder_len = 5, .maildir = maildir, .state_file = state_file,
         .cap = cap, .deadline = true, .deadline_ms = now + limit_ms,
     };
@@ -1414,7 +1420,7 @@ TEST(the_open_files_hold_the_files_layer) {
         ;
     free(y);
     y = malloc(mail_sync_size(cap));
-    mail_sync_opts_t o = {.folder = "INBOX", .folder_len = 5, .maildir = maildir,
+    mail_sync_opts_t o = {.who = &FS_USER, .folder = "INBOX", .folder_len = 5, .maildir = maildir,
                           .state_file = state_file, .cap = cap};
     CHECK(mail_sync_start(y, &sess, &o));
     bool held = false;
@@ -1999,6 +2005,44 @@ TEST(a_card_change_in_the_index_pass) {
     CHECK(cut > 5);
 }
 
+// Every file call goes as opts.who (ext4.md §4.6 rule 9): a folder in the protected /var/conf is
+// refused to an SSH shell's sync, made and synced for the console's, and an SSH shell's sync of it
+// then writes nothing there. A sync without a cred isn't started.
+TEST(a_sync_goes_as_its_cred) {
+    fresh_card();
+    add(10, 0, "one");
+    add(11, 0, "two");
+    maildir = "/var/conf/box";
+    state_file = "/var/conf/box/_state/INBOX.state";
+    FILINFO fi;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+    CHECK(!strcmp(mail_sync_error(y), "the folder's directories can't be made: denied (read-only, "
+                                      "a directory, or no room for it)"));
+    CHECK(f_stat("/var/conf", &fi) == FR_NO_FILE);
+    who = &FS_CONSOLE;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 2);
+    CHECK(on_card(10, 0) && on_card(11, 0));
+    CHECK(load());
+    CHECK_EQ(loaded.n, 2);
+    CHECK_EQ(files_in("/var/conf/tmp"), 0);             // staged there, and committed
+    add(12, 0, "three");
+    who = &FS_USER;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+    CHECK(!strcmp(mail_sync_error(y), "the folder's state can't be saved: denied (read-only, a "
+                                      "directory, or no room for it)"));
+    CHECK(!on_card(12, 0));
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    CHECK(load());
+    CHECK_EQ(loaded.n, 2);
+    mail_sync_opts_t o = {.folder = "INBOX", .folder_len = 5, .maildir = maildir,
+                          .state_file = state_file, .cap = cap};
+    CHECK(!mail_sync_start(y, &sess, &o));
+    CHECK(!strcmp(mail_sync_error(y), "the sync's options aren't valid"));
+    maildir = "/var/mail/work";
+    state_file = "/var/mail/_state/work/INBOX.state";
+}
+
 int main(void) {
     RUN(a_first_sync_and_the_next);
     RUN(the_cap_keeps_the_newest);
@@ -2034,6 +2078,7 @@ int main(void) {
     RUN(a_renamed_file_and_a_lost_state);
     RUN(other_files_are_left_alone);
     RUN(the_open_files_hold_the_files_layer);
+    RUN(a_sync_goes_as_its_cred);
     RUN(a_changed_card_is_never_written);
     RUN(an_unreadable_state_fails_the_folder);
     RUN(batches_of_messages);
