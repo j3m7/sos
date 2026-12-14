@@ -365,7 +365,8 @@ costs a rewrite if left for later:
    memory, in that order, so its handles are still there to close.
 5. **Every call is bounded** (§3), since the other core may be waiting for it. A call that
    could run long (removing a large file, a directory with many entries) is cut into steps
-   the caller repeats, as `LR_LIST`'s pages are today.
+   the caller repeats, as `LR_LIST`'s pages are today. A large file's removal is the
+   exception: the layer finishes it in the background, in steps of its own (decision §12, 29).
 6. **The layer calls out to a short, fixed list:** the heap, the clock, the block device, the
    watchdog. Each has to be safe from either core. It never writes the log from inside a
    call (the log is a file: that is the layer calling itself); it returns the error, and
@@ -614,7 +615,7 @@ Phase 4 deletes; each row is confirmed when it is removed.
 | `logreaders.c`'s wraps, `fclose_wrap.c` | The link-time wraps | The readers' rule, in the layer (§4.3) |
 | `fs_file_t` and `fs_dir_t` | The FatFs backend's `FIL` and `DIR` inside them (decision §12, 14) | The layer's part and lwext4's |
 | `stage.c` | The `.dst` record, `.old`, and the sweep's table, once patch 3 passes the cut tests | Write to a temporary name, rename over the target; a sweep that empties the staging directories |
-| `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c`, tar's clash check | Case folding (with `fs_name_fold()` and the backends' `name_fold`, decision §12, 28), trailing dots and spaces, `\` as a separator | Refusing control characters; `samepath` by inode identity |
+| `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c`, tar's clash check | Case folding (with `fs_name_fold()` and the backends' `name_fold`, decision §12, 28), trailing dots and spaces, `\` as a separator, refusing FAT's `"*<>?|` (in `fs.c` from phase 3) | Refusing control characters and `:` (decision §12, 25); `samepath` by inode identity |
 | `freecount.c` | The bitmap count and its watchdog feeding | The superblock's free count |
 | `fattime.c`, `timeconv_to_fat()` | All | UTC seconds |
 | `readahead.c` | Probably: it serves FatFs's single-sector directory reads | Decided by E6 |
@@ -1146,8 +1147,10 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
     back over the following passes, and the mount's staging sweep finishes what a reset
     interrupted.
 30. **dev-1 in short slots for phase 3**: the Pico 2 W's stack figures (§9.3), its 8-block
-    SRAM cache and an encrypted card's bounce. Its card is reformatted as needed, and clean
-    main with an exFAT card goes back on after.
+    SRAM cache, and ext4 over an encrypted card. Its card is reformatted as needed, and clean
+    main with an exFAT card goes back on after. (Corrected the same day: the bounce of §5.3
+    happens only for buffers in PSRAM, which the Pico 2 W lacks; an encrypted card on dev-3
+    covers it, #1273.)
 31. **tar's words for a skipped link:** "link skipped (SOS makes no links)", on both backends
     (§4.7).
 
@@ -1156,7 +1159,7 @@ flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-None open: the last one, the mail step, is decision §12, 27.
+None open: phase 3's plan's questions are decisions §12, 29 to 31.
 
 ## 14. Risks
 
@@ -1220,9 +1223,11 @@ backends.
   it over ext4; either the layer looks up less, or the bound follows the figure. The log
   readers' rule is already the layer's (`fs_table_yield()`); over ext4 nothing else keeps it.
 - **Names.** The ext4 backend is case-sensitive (`name_fold` NULL). The path refusals of
-  decision 25 (`:`, control characters) and the rest FatFs made (relative paths, `\`,
-  `"*<>?|`) are in the FatFs and memory backends today; #1267 moves them into `fs.c`, so that
-  every backend refuses alike. `path_name_check()` still refuses a name from an archive, a mail
+  decision 25 (`:`, control characters) and the rest FatFs makes (relative paths, `"*<>?|`)
+  are in the FatFs and memory backends today; #1267 moves them into `fs.c`, so that every
+  backend refuses alike. `\` stays a separator, as in both backends now, until phase 4
+  (§6); the ext4 backend reads it the same way. Phase 4 also drops `"*<>?|` from the
+  refusals, which only FAT needed (§6). `path_name_check()` still refuses a name from an archive, a mail
   or a download that ends in a space or a dot. The shell and SFTP pass names to the layer, so
   over ext4 such a name is kept as typed, where FatFs trimmed it: what phase 4 makes the rule
   (§6). The differential test draws names neither rule touches. Protected paths still match
