@@ -241,7 +241,7 @@ At the end of a pass, `loop_sleep()` replaces `sleep_ms(5)`:
 
 ```c
 uint64_t until = min(due_us, clock() + LOOP_SLEEP_MAX_US);
-while (!wake_bits && clock() < until)
+while (!wake.bits && clock() < until)
     wait(until);                        // best_effort_wfe_or_timeout(from_us_since_boot(until))
 ```
 
@@ -276,10 +276,11 @@ while (!wake_bits && clock() < until)
   later than it does now and nothing timed can be late (decision 1). A longer cap is phase 3.
 - **If the alarm pool is full,** `best_effort_wfe_or_timeout()` busy-waits (SDK `time.c:561-564`),
   the same fallback `sleep_ms()` has.
-- **Counters (test builds, in `load polls`):** waits (calls of the wait, each one `__wfe()` or
-  more), wakes by class, sleeps ended by a wake, a due time or the cap, passes that found work
-  ready and didn't sleep, and the longest run of passes without a sleep. These
-  replace a separate measuring phase: the first board run of phase 1 shows the spurious-wake
+- **Counters (test builds, in `load polls`):** waits (calls of the wait, each at most one
+  `__wfe()`: none when the time has passed or the alarm pool is full), wakes by class, sleeps
+  ended or skipped by a wake (one set before the sleep skips it), by a due time or by the cap,
+  passes that found work ready and didn't sleep, and the longest run of passes without a sleep.
+  These replace a separate measuring phase: the first board run of phase 1 shows the spurious-wake
   cost, and the pass rate under traffic, before anything depends on them.
 
 ### 3.3 The wake sources
@@ -315,11 +316,11 @@ decision 8):
   the loop from ever sleeping. Its answer is woken by the TLS callback instead. Output wakes only
   when core 0 had drained all there was (the tail at the old head), or the ring passed half
   full, so a `print` loop wakes the loop once per drain, not once per write. The background drain
-  empties the ring, and the terminal's empties it as far as the terminal has room, so a script
-  that prints all the time still gets a pass each pass, as output work should: one with no
-  terminal, whose lines go to the log, keeps core 0 running passes back to back while it prints.
-  One whose terminal is full waits for room and doesn't wake the loop. The edge can be missed when core 0 drains while core 1 writes. Phase 1 closes it two
-  ways (`lua_core1.c`, `lua_host.c`):
+  takes all there was when it started, and the terminal's as much as the terminal has room for,
+  so a script that prints all the time still gets a pass each pass, as output work should: one
+  with no terminal, whose lines go to the log, keeps core 0 running passes back to back while it
+  prints. One whose terminal is full waits for room and doesn't wake the loop. The edge can be
+  missed when core 0 drains while core 1 writes. Phase 1 closes it two ways (`lua_core1.c`, `lua_host.c`):
   - The terminal's drain stores the tail, then reads the head again, and core 1 stores the head,
     then reads the tail, with a barrier between each pair. So either core 0 sees the new bytes or
     core 1 sees the drained tail and wakes.
