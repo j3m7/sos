@@ -1299,6 +1299,13 @@ name; the layer's own `fs/ext4_*.h` pass. `lib/`, `src/fs` and `tests/` aren't c
 tests drive the backends from below and go with them. There are no exceptions. The
 `lint_fs_headers` ctest runs it on the tree, and `lint_fs_headers_check` on planted files.
 
+And `tools/lint-sd-log.py`: the card's code that a card job runs on core 1 (`sdcard.c`,
+`sdcrypt.c`, `readahead.c`, `sdstat.c`, `sdfault.c`) calls none of the log's own functions
+(`log_msg()`, `log_vmsg()`, ...) outside `sd_log()`, which sends core 1's lines to the job's sink
+instead: `log_msg()` isn't safe from core 1 ([card-jobs.md](design/card-jobs.md) §5.4). Comments
+and strings don't count. The `lint_sd_log` ctest runs it on the tree, and `lint_sd_log_check` on
+planted files.
+
 And `tools/lint-printf.py`: `shell_printf()` and `shell_eprintf()` format into 256 bytes, so a
 longer message is cut (it still ends in a newline, and the first cut from each format is logged
 at debug level: `log history debug`, then `dmesg`). It flags a format over 200 bytes in either

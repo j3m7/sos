@@ -92,16 +92,50 @@ size_t sd_get_num(void) { return 1; }
 #pragma GCC diagnostic pop
 sd_card_t *sd_get_by_num(size_t num) { return num == 0 ? &card : NULL; }
 
-// The library's messages (weak hooks, silent by default) go to the system log, except during a
-// quiet mount (sdcard_mount_retry()): a missing card would otherwise say so every minute.
+// --- the log (docs/design/card-jobs.md §5.4) ----------------------------------------------------
+//
+// Every log line of this file goes through sd_log(): log_msg() isn't safe from core 1 (main.c),
+// where a card job calls the driver. On core 0 a line goes to log_msg() as before. On core 1 it
+// goes to the card job's sink (sdcard_log_core1()), or is dropped and counted when there is none.
+// tools/lint-sd-log.py keeps the log's own calls out of the rest of the card's code.
+
+static sdcard_log_sink_t core1_sink;
+static volatile uint32_t core1_dropped;
+
+void sdcard_log_core1(sdcard_log_sink_t sink) {
+    core1_sink = sink;
+}
+
+uint32_t sdcard_log_core1_dropped(void) {
+    return core1_dropped;
+}
+
+static void sd_log(int priority, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void sd_log(int priority, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    if (get_core_num() == 0) {
+        log_vmsg(priority, fmt, args);
+    } else if (core1_sink) {
+        char line[256];                     // core 1's stack (core/core1.h), not core 0's
+        vsnprintf(line, sizeof(line), fmt, args);
+        core1_sink(priority, line);
+    } else {
+        core1_dropped++;
+    }
+    va_end(args);
+}
+
+// The library's messages (weak hooks, silent by default) go to the system log (sd_log()), except
+// during a quiet mount (sdcard_mount_retry()): a missing card would otherwise say so every minute.
 static bool quiet;
 void put_out_error_message(const char *s) {
     if (!quiet)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: %s", s);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: %s", s);
 }
 void put_out_info_message(const char *s) {
     if (!quiet)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "sd: %s", s);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_INFO, "sd: %s", s);
 }
 
 // --- the bus's counters, for the `sd-bus` health check (docs/design/health.md §9.9) -------------
@@ -231,9 +265,9 @@ static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t s
     } else {
         SDSTAT_COUNT(failed_reads, 1);
         sdstat.last_error = (int)r;
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR,
-                "sd: reading %lu sectors at %lu failed (%d)", (unsigned long)count,
-                (unsigned long)sector, (int)r);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR,
+               "sd: reading %lu sectors at %lu failed (%d)", (unsigned long)count,
+               (unsigned long)sector, (int)r);
         note_failure(r);
     }
     return r;
@@ -282,9 +316,9 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     } else {
         SDSTAT_COUNT(failed_writes, 1);
         sdstat.last_error = (int)r;
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR,
-                "sd: writing %lu sectors at %lu failed (%d)", (unsigned long)count,
-                (unsigned long)sector, (int)r);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR,
+               "sd: writing %lu sectors at %lu failed (%d)", (unsigned long)count,
+               (unsigned long)sector, (int)r);
         note_failure(r);
     }
     return r;
@@ -395,9 +429,9 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
     // or not the read-ahead holds it, and the card isn't read: what the caller sees (health.md
     // §9.9). The read-ahead isn't touched, so the reads after it behave as they would have.
     if (sdfault_read()) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: fault: reading %lu sectors at %lu failed "
-                "on purpose, the card not read (sd fault)", (unsigned long)count,
-                (unsigned long)sector);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: fault: reading %lu sectors at %lu failed "
+               "on purpose, the card not read (sd fault)", (unsigned long)count,
+               (unsigned long)sector);
         SDSTAT_COUNT(failed_reads, 1);
         sdstat.last_error = (int)SD_BLOCK_DEVICE_ERROR_CRC;
         return SD_BLOCK_DEVICE_ERROR_CRC;
@@ -526,9 +560,9 @@ static void repair_after_mount(void) {
     bool fixed = read_blocks_logged(&card, cs->buf, SDCRYPT_BACKUP, 1) == SD_BLOCK_DEVICE_ERROR_NONE &&
                  sdcrypt_is_header(cs->buf) &&
                  write_blocks_fed(&card, cs->buf, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE;
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-            "sd: the card's header was damaged; %s from its backup copy",
-            fixed ? "rewrote it" : "using it (rewriting sector 0 failed)");
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+           "sd: the card's header was damaged; %s from its backup copy",
+           fixed ? "rewrote it" : "using it (rewriting sector 0 failed)");
 }
 
 // A card that can't be looked at for lack of memory. Not known to be plain, so not usable as
@@ -540,7 +574,7 @@ static void no_memory(const char *why, bool *logged) {
     locked_no_memory = true;
     kind_why = why;
     if (!*logged)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s", kind_why);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s", kind_why);
     *logged = true;
 }
 
@@ -596,7 +630,7 @@ static void detect(void) {
     if (card_kind != KIND_ENCRYPTED)
         crypt_free();                       // only an open encrypted card keeps the memory
     if (kind_why)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s", kind_why);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s", kind_why);
 }
 
 // Every card initialization finds the card's kind again, so the layer always matches the card
@@ -685,7 +719,7 @@ static void say_card(shell_t *sh, int how, bool opened) {
 
 static void sweep_say(const char *line, void *arg) {
     (void)arg;
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s", line);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s", line);
 }
 
 // `sd check` is running (docs/design/sd-check.md §2): nothing else may reach the card, so
@@ -809,8 +843,8 @@ static bool mount(shell_t *sh) {
             shell_eprintf(sh, "mount failed: %s (%d) after %lu ms\n", why.words, why.code,
                          (unsigned long)ms);
         else if (!quiet)
-            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                    "sd: mount failed: %s (%d)", why.words, why.code);
+            sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+                   "sd: mount failed: %s (%d)", why.words, why.code);
         return false;
     }
     if (m == FS_MOUNT_REFUSED) {                    // exFAT only (fs/fat/cardfs.h)
@@ -822,7 +856,7 @@ static bool mount(shell_t *sh) {
         if (sh) {
             shell_eprintf(sh, CARDFS_REFUSED_FMT "\n", refused_kind);
         } else if (!refused_logged) {
-            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, CARDFS_REFUSED_FMT, refused_kind);
+            sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, CARDFS_REFUSED_FMT, refused_kind);
         }
         refused_logged = true;
         return false;
@@ -832,13 +866,13 @@ static bool mount(shell_t *sh) {
     ra_mounted();
     if (card_kind == KIND_ENCRYPTED)
         repair_after_mount();
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
-            "sd: mounted %s%s in %lu ms", mounted_kind,
-            card_kind == KIND_ENCRYPTED ? " (encrypted)" : "", (unsigned long)ms);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
+           "sd: mounted %s%s in %lu ms", mounted_kind,
+           card_kind == KIND_ENCRYPTED ? " (encrypted)" : "", (unsigned long)ms);
     // Settle and empty the staging directories (docs/design/fs-layout.md §4): a few small files
     // at most, before anything can stage a new one.
     if (stage_sweep(&FS_SYSTEM, sweep_say, NULL))     // as the records say: the firmware's
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: staged files left in place; see above");
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: staged files left in place; see above");
     return true;
 }
 
@@ -1028,7 +1062,7 @@ static void drop_card(const char *why) {
     card.state.m_Status |= STA_NOINIT;
     card.state.sectors = 0;
     if (was)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s: unmounted", why);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s: unmounted", why);
 }
 
 // The block hooks saw a "not there" error: ask the card (CMD13, after closing any open
@@ -1044,8 +1078,8 @@ static void settle_lost(void) {
         return;
     card_sync(&card);
     if (card.sd_test_com(&card)) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: a read or write failed but the card "
-                "answers: kept mounted");
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: a read or write failed but the card "
+               "answers: kept mounted");
         return;
     }
     drop_card("the card stopped answering (taken out?)");
@@ -1084,8 +1118,8 @@ void sdcard_detect_setup(int gpio) {
     // another setting or feature holds (`pin` shows who).
     if (gpio < 0 || gpio > 29 || !pins_claim((unsigned)gpio, DETECT_OWNER)) {
         if (gpio >= 0)
-            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: card detect: GPIO%d is %s's; not used",
-                    gpio, pins_owner((unsigned)gpio) ? pins_owner((unsigned)gpio) : "nobody");
+            sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: card detect: GPIO%d is %s's; not used",
+                   gpio, pins_owner((unsigned)gpio) ? pins_owner((unsigned)gpio) : "nobody");
         detect_gpio = -1;
         return;
     }
@@ -1096,8 +1130,8 @@ void sdcard_detect_setup(int gpio) {
     busy_wait_us(100);                      // the pull-up charges the line
     detect_raw = detect_present = detect_read();
     detect_raw_since = time_us_64();
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "sd: card detect on GPIO%d: card %s", gpio,
-            detect_present ? "in" : "out");
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_INFO, "sd: card detect on GPIO%d: card %s", gpio,
+           detect_present ? "in" : "out");
 }
 
 void sdcard_poll(void) {
@@ -1122,12 +1156,12 @@ void sdcard_poll(void) {
     }
     detect_present = raw;
     if (!raw) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card taken out");
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card taken out");
         drop_card("card taken out");
         card_lost = false;
         return;
     }
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card put in");
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card put in");
     // After `sd unmount` (or `sd check`), a card put in is the hand asking for it again. It may
     // be another card than the one unmounted, so the line names the card it mounted (#872).
     bool by_hand = unmounted_by_hand;
@@ -1135,8 +1169,8 @@ void sdcard_poll(void) {
     if (driver_init() && mount(NULL) && by_hand) {
         char id[CARDID_TEXT_MAX];
         cardid_text((const uint8_t *)&card.state.CID, id, sizeof(id));
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card put in after sd unmount: mounted %s",
-                id);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card put in after sd unmount: mounted %s",
+               id);
     }
 }
 
@@ -1275,8 +1309,8 @@ static bool start_encrypted(shell_t *sh) {
     // refused, before anything is written, while a check holding either gate fails.
     const char *held = health_keys_ready(HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO);
     if (held) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: encrypted format refused: health check %s "
-                "failed", held);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: encrypted format refused: health check %s "
+               "failed", held);
         shell_printf(sh, "format refused: health check %s failed (see `health`); nothing was "
                          "written\n", held);
         return false;
@@ -1372,7 +1406,7 @@ static void show_new_key(shell_t *sh) {
     shell_write(sh, line, n);
     sdcrypt_wipe(line, sizeof(line));
     sdcrypt_wipe(new_key, sizeof(new_key));
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: the new card's key was shown on the console");
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: the new card's key was shown on the console");
 }
 
 static void format_answered(shell_t *sh, const char *answer) {
@@ -1417,8 +1451,8 @@ static void format_answered(shell_t *sh, const char *answer) {
         heap_release(HEAP_FILES, work);
         return;
     }
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: formatting the card as %s%s",
-            fs_format_kind(), format_plain ? "" : ", encrypted");
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: formatting the card as %s%s",
+           fs_format_kind(), format_plain ? "" : ", encrypted");
 
     uint64_t t0 = time_us_64();
     memset(&io_stats, 0, sizeof(io_stats));
@@ -1428,23 +1462,23 @@ static void format_answered(shell_t *sh, const char *answer) {
     formatting = false;
     uint32_t ms = (uint32_t)((time_us_64() - t0) / 1000);
     heap_release(HEAP_FILES, work);
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
-            "sd: format did %lu reads, %lu writes (%lu sectors), last write %lu+%lu",
-            (unsigned long)io_stats.reads, (unsigned long)io_stats.writes,
-            (unsigned long)io_stats.sectors, (unsigned long)io_stats.last_sector,
-            (unsigned long)io_stats.last_count);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_INFO,
+           "sd: format did %lu reads, %lu writes (%lu sectors), last write %lu+%lu",
+           (unsigned long)io_stats.reads, (unsigned long)io_stats.writes,
+           (unsigned long)io_stats.sectors, (unsigned long)io_stats.last_sector,
+           (unsigned long)io_stats.last_count);
     crypt_off();                            // mount() finds the card's kind again
     if (err != FS_OK) {
         sdcrypt_wipe(new_key, sizeof(new_key));
         // The backend's own words (FatFs's text for f_mkfs()'s result).
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR,
-                "sd: format failed: %s (%d) after %lu ms", why.words, why.code,
-                (unsigned long)ms);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR,
+               "sd: format failed: %s (%d) after %lu ms", why.words, why.code,
+               (unsigned long)ms);
         shell_printf(sh, "format failed: %s\n", why.words);
         return;
     }
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
-            "sd: formatted as %s in %lu ms", fs_format_kind(), (unsigned long)ms);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
+           "sd: formatted as %s in %lu ms", fs_format_kind(), (unsigned long)ms);
     unmounted_by_hand = false;              // a confirmed format mounts the card it made (#766)
     if (mount(sh)) {
         shell_printf(sh, "formatted in %lu.%lu s\n", (unsigned long)(ms / 1000),
@@ -1500,8 +1534,8 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
     const char *held = format_plain ? NULL
                                     : health_gate(HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO);
     if (held) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: encrypted format refused: health check %s "
-                "failed", held);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: encrypted format refused: health check %s "
+               "failed", held);
         shell_printf(sh, "the card can't be encrypted now: health check %s failed (see `health`; "
                          "`sd format plain` isn't refused)\n", held);
         return;
@@ -1667,7 +1701,7 @@ static void check_progress(check_job_t *j) {
             shell_printf(j->sh, "%s\n", head);
         // Logged too: with the last line's entry it times the check (dmesg), and it reaches the
         // log files once the card is mounted again.
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "sd: %s: %s", check_tag(), head);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_INFO, "sd: %s: %s", check_tag(), head);
     }
     if (res->passes > 1 && j->sh)
         shell_eprintf(j->sh, "pass %lu/%lu\n", (unsigned long)res->pass,
@@ -1725,7 +1759,7 @@ static bool check_finish(shell_t *sh, check_job_t *j, bool ok, const char *fmt, 
     }
     if (sh)                                 // nothing else mounts it now (#766)
         shell_printf(sh, "the card stays unmounted: 'sd mount' mounts it again\n");
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s: %s", check_tag(), line);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s: %s", check_tag(), line);
     check_fix = false;
     return false;
 }
@@ -1758,11 +1792,11 @@ static bool fix_plan(shell_t *sh, check_job_t *j) {
     const fsck_result_t *chk = fsck_repair_check(j->r);
     const fsck_plan_t *p = fsck_repair_plan(j->r);
     shell_printf(sh, "%s\n", chk->summary);
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: %s", chk->summary);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: %s", chk->summary);
     fsck_plan_show(p, chk->cluster_bytes, chk->problems > 0, plan_line, sh);
     char brief[2 * FSCK_PLAN_LINE_MAX];
     fsck_plan_brief(p, brief, sizeof(brief));
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: plan: %s", brief);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: plan: %s", brief);
     if (!fsck_plan_writes(p))
         return check_done(sh, j, "nothing to repair");
     shell_printf(sh, "Ctrl-C stops the repair: wherever it stops, the card is no worse than "
@@ -1793,8 +1827,8 @@ static bool fix_next(shell_t *sh, check_job_t *j, int r) {
             return check_end(sh, j, "the repair is done (%lu sector%s written), but the final "
                              "check failed: %s", w, w == 1 ? "" : "s", why);
         shell_eprintf(sh, "%lu sector%s written before it stopped\n", w, w == 1 ? "" : "s");
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: %lu sector%s written before it "
-                "stopped", w, w == 1 ? "" : "s");
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: %lu sector%s written before it "
+               "stopped", w, w == 1 ? "" : "s");
         return check_end(sh, j, "stopped: %s; " CHECK_NO_WORSE, why);
     }
     // FSCK_DONE: what was written, anything left to repair (there shouldn't be), the final check.
@@ -1802,12 +1836,12 @@ static bool fix_next(shell_t *sh, check_job_t *j, int r) {
     fsck_done_line(fsck_repair_done(j->r), fsck_repair_check(j->r)->cluster_bytes, (uint32_t)w,
                    line, sizeof(line));
     shell_printf(sh, "repaired: %s\n", line);
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: repaired: %s", line);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: repaired: %s", line);
     const fsck_plan_t *left = fsck_repair_left(j->r);
     if (fsck_plan_writes(left)) {
         fsck_plan_brief(left, line, sizeof(line));
         shell_printf(sh, "still to repair: %s (run sd check fix again)\n", line);
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: check fix: still to repair: %s", line);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: check fix: still to repair: %s", line);
     }
     return check_done(sh, j, "after repair: %s", fsck_repair_result(j->r)->summary);
 }
@@ -2151,9 +2185,9 @@ static block_dev_err_t fault_fire(sd_card_t *c, sdfault_action_t a, uint32_t sec
         card_sync(c);
         fault_test_reset(n);
     }
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-            "sd: fault: write %lu (%lu sectors at %lu) not written, failed on purpose (sd fault)",
-            (unsigned long)n, (unsigned long)count, (unsigned long)sector);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+           "sd: fault: write %lu (%lu sectors at %lu) not written, failed on purpose (sd fault)",
+           (unsigned long)n, (unsigned long)count, (unsigned long)sector);
     return SD_BLOCK_DEVICE_ERROR_WRITE;
 }
 
@@ -2215,8 +2249,8 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
         }
         shell_printf(sh, "armed: card read %lu from now fails, the card not read\n",
                      (unsigned long)n);
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: read armed at card read %lu "
-                "(test command)", (unsigned long)n);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: read armed at card read %lu "
+               "(test command)", (unsigned long)n);
         return;
     }
     sdfault_mode_t mode = !what ? SDFAULT_OFF
@@ -2234,8 +2268,8 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     else
         shell_printf(sh, "armed: the board resets before card write %lu from now\n",
                      (unsigned long)n);
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: %s armed at card write %lu (test command)",
-            what, (unsigned long)n);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: %s armed at card write %lu (test command)",
+           what, (unsigned long)n);
 }
 #if SOS_HAVE_DIRTABLE
 #define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|off]|rbench [N|dir PATH]|dirtable [on|off|stats]"
@@ -2470,8 +2504,8 @@ static void cmd_detect(shell_t *sh, const char *arg) {
             return;
         settings()->sd_card_detect = off ? 0 : (uint8_t)(g + 1);
         shell_save_settings(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: sd card detect %s%s",
-                off ? "off" : "GPIO", off ? "" : arg);
+        sd_log(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: sd card detect %s%s",
+               off ? "off" : "GPIO", off ? "" : arg);
         sdcard_detect_setup(off ? -1 : (int)g);
         if (off)
             shell_printf(sh, "card detect: off\n");

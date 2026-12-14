@@ -12,6 +12,12 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
 
 - **Hardware:** `sdcard.c` supplies the library's hardware configuration (`hw_config.h`):
   SPI0 (SCK GP18, MOSI GP19, MISO GP16, CS GP17) at 25 MHz.
+- **Log lines:** every line of `sdcard.c` goes through `sd_log()`, which knows its core
+  ([card-jobs.md](../../docs/design/card-jobs.md) §5.4): on core 0 it calls `log_vmsg()`; on
+  core 1, where a card job calls the driver and `log_msg()` isn't safe, it hands the formatted
+  line to the job's sink (`sdcard_log_core1()`), or drops and counts it when there is none
+  (`sdcard_log_core1_dropped()`). `tools/lint-sd-log.py` keeps the log's own calls out of the
+  card's core 1 code (`sdcard.c`, `sdcrypt.c`, `readahead.c`, `sdstat.c`, `sdfault.c`).
 - **Mounting:** `sdcard_mount()` mounts the card the first time something needs it: a file
   command, SFTP, or the TLS root certificates. Not after `sd unmount` (or `sd check`): then
   `mount()` refuses everyone until `sd mount`, a card put in (card detect) or a confirmed
