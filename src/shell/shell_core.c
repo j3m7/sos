@@ -165,9 +165,10 @@ typedef struct {
     bool running;               // its job runs
     bool failed;                // it called shell_job_failed()
     bool raw;                   // it asked for raw mode (refused in a line)
-    // This step: shell_read_in() found its ring empty, not ended; it wrote or said something.
-    // A command that did the first and not the second waits on the one before it (chain_step()).
-    bool read_empty, wrote;
+    // This step: shell_read_in() found its ring empty, not ended; it wrote or said something; it
+    // was offered little room for its output. A command that did the first and neither of the
+    // others waits on the one before it (chain_step()).
+    bool read_empty, wrote, short_room;
     char name[16];              // for messages
 } chain_cmd_t;
 
@@ -1409,8 +1410,9 @@ static void wait_merge(shell_wait_t *to, const shell_wait_t *from) {
         return;
     if (!to->at || from->at < to->at)
         to->at = from->at;
+    if (!to->on)                        // else the earlier pass: no wake in between is missed
+        to->pass = from->pass;
     to->on |= from->on;
-    to->pass = from->pass;
 }
 
 static bool ticks(const shell_job_t *j) {
@@ -1483,7 +1485,7 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
         size_t was = k > 0 ? c->ring[k - 1].len : 0;   // what it found to read (§3.1's hurry)
         c->cur = k;
         sh->job.wait = (shell_wait_t){0};
-        m->read_empty = m->wrote = false;
+        m->read_empty = m->wrote = m->short_room = false;
         bool more = m->step(sh, m->arg, false);
         c->cur = -1;
         // It took bytes from a ring whose writer, earlier in this step, was offered under half
@@ -1500,8 +1502,8 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
         } else if (w.at && more) {
             waited[k] = true;
             wait_merge(&line, &w);
-        } else if (more && k > 0 && m->read_empty && !m->wrote && c->ring[k - 1].len == 0 &&
-                   waited[k - 1] && c->cmd[k - 1].running) {
+        } else if (more && k > 0 && m->read_empty && !m->wrote && !m->short_room &&
+                   c->ring[k - 1].len == 0 && waited[k - 1] && c->cmd[k - 1].running) {
             waited[k] = true;               // nothing came, nor will before its writer's wait
         } else {
             all_wait = false;               // stepped every pass, as before; or it ended
@@ -2009,7 +2011,21 @@ bool shell_fg_busy(const shell_t *sh) {
 
 static int route_space(shell_t *sh);
 
+static int write_space(shell_t *sh);
+
+// A command of a line offered little room counts as held for room, not as waiting on its writer
+// (chain_step()): until phase 3, a job short of room is stepped every pass.
+#define SHORT_ROOM 256
+
 int shell_write_space(shell_t *sh) {
+    int n = write_space(sh);
+    chain_cmd_t *m = chain_cur(sh);
+    if (m && n < SHORT_ROOM)
+        m->short_room = true;
+    return n;
+}
+
+static int write_space(shell_t *sh) {
     if (to_ring(sh)) {                      // into the next command: the ring's room
         chain_t *c = sh->job.chain;
         if (c->seg[c->cur].done)

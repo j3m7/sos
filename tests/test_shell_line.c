@@ -457,12 +457,16 @@ static int rd_cancels;
 static bool rd_quick, rd_echo;                // rdecho: a line out for each piece read
 static int rd_reads = 4;                      // reads of up to 600 bytes a step (rd_slow: 1)
 
+static bool rd_room;                        // "rdroom": asks for room first, as a printer does
+
 static bool fake_rd(shell_t *s, void *arg, bool cancel) {
     (void)arg;
     if (cancel) {
         rd_cancels++;
         return false;
     }
+    if (rd_room)
+        (void)shell_write_space(s);
     for (int i = 0; i < rd_reads; i++) {
         char buf[600];
         int n = shell_read_in(s, buf, sizeof(buf));
@@ -587,7 +591,7 @@ static int chain_command(shell_t *s, const char *cmd) {
         return 1;
     }
     if (!strcmp(cmd, "rd") || !strcmp(cmd, "rdq") || !strcmp(cmd, "rdecho") ||
-        !strcmp(cmd, "rdslow") || !strcmp(cmd, "rdstuck")) {
+        !strcmp(cmd, "rdslow") || !strcmp(cmd, "rdstuck") || !strcmp(cmd, "rdroom")) {
         if (!shell_input_piped(s)) {
             shell_printf(s, "usage: <command> | rd\n");
             return 1;
@@ -595,6 +599,7 @@ static int chain_command(shell_t *s, const char *cmd) {
         rd_reads = !strcmp(cmd, "rdslow") ? 1 : !strcmp(cmd, "rdstuck") ? 0 : 4;
         rd_quick = !strcmp(cmd, "rdq");
         rd_echo = !strcmp(cmd, "rdecho");
+        rd_room = !strcmp(cmd, "rdroom");
         rd_len = 0;
         rd_cancels = 0;
         shell_run_job(s, fake_rd, NULL);
@@ -1098,7 +1103,8 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
     {"rdno", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdecho", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdslow", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
-    {"rdstuck", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN}, {0}};
+    {"rdstuck", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"rdroom", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN}, {0}};
 // The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_script[] = {
@@ -2536,6 +2542,21 @@ TEST(a_line_waits_only_while_every_command_waits) {
     CHECK_EQ(sh.job.wait.at, 0);
     type("\x03");
     CHECK(!sh.job.fn);
+    // Nor is one offered no room for its output: held for room, it is stepped every pass (room
+    // waits are phase 3's). With room, the same reader waits on its writer.
+    for (int room = 0; room < 2; room++) {
+        start(&io_space);
+        fake_space = room ? 4096 : 0;
+        pass_us = 5000;
+        nap_reset(1000);
+        type("nap 100 | rdroom\r");
+        idle(2);
+        CHECK(sh.job.chain != NULL);
+        CHECK(room ? sh.job.wait.at != 0 : sh.job.wait.at == 0);
+        type("\x03");
+        CHECK(!sh.job.fn);
+    }
+    fake_space = -1;
     start(&io_plain);
     type("src 20000 | rd\r");
     for (int i = 0; i < 200 && sh.job.fn; i++) {

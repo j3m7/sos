@@ -452,10 +452,11 @@ the dead connection, and ends. A job never waits for an event that can't come.
   shell's poll) call `loop_due_now()`, not `shell_job_ready()`, which would mark the foreground
   job ready and end its wait.
 - **Pipelines:** a command counts as waiting when it set a wait, or when the command before it
-  waits and, in this step, it asked its ring for input (`shell_read_in()`), found none, and wrote
-  nothing. A reader with other work, such as Lua serving core 1, doesn't ask its ring each step,
-  so its writer's wait doesn't hold it. One that ended, or that had its ring end, makes the line
-  step again.
+  waits and, in this step, it asked its ring for input (`shell_read_in()`), found none, wrote
+  nothing, and wasn't offered less than 256 bytes of room (a job short of room is stepped every
+  pass until phase 3). A reader with other work, such as Lua serving core 1, doesn't ask its ring
+  each step, so its writer's wait doesn't hold it. One that ended, or that had its ring end,
+  makes the line step again.
 - **A pager's producer and `watch`'s command don't pass their wait on.** They are stepped inside
   the pager's or `watch`'s step (`shell_pipe_feed()`, `shell_capture_feed()`), which keeps its own
   wait around them: the pager and `watch` don't wait while their command runs.
