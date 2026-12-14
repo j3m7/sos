@@ -294,7 +294,7 @@ decision 8):
 | Source | Callback or place | Context | Class |
 |---|---|---|---|
 | Console input (USB and UART) | a new `stdio_set_chars_available_callback()` handler | USB stdio worker interrupt; UART RX interrupt | `WAKE_CONSOLE` |
-| SSH: connection accepted, data in, connection lost | `ssh_server_accept`, `ssh_server_recv`, `ssh_server_err` | lwIP (CYW43 background interrupt) | `WAKE_SSH_IN(slot)` once logged in; `WAKE_SSH_PRE` before (decision 5's gap) |
+| SSH: connection accepted, data in, connection lost | `ssh_server_accept`, `ssh_server_recv`, `ssh_server_err` | lwIP (CYW43 background interrupt) | `WAKE_SSH_IN(slot)` for a logged-in shell; `WAKE_SSH_SFTP` for SFTP, not typing (decision 8); `WAKE_SSH_PRE` before the login (decision 5's gap) |
 | SSH: output room freed | `ssh_server_sent`, and `ssh_server_poll` only for a blocked send (#1225, §2.1) | lwIP | `WAKE_SSH_ROOM(slot)` |
 | TLS: connected, data in, connection lost | `tcp_connected_cb`, `tcp_recv_cb`, `tcp_err_cb` | lwIP | `WAKE_NET` |
 | NTS answer, DNS answer, `ping` reply, Wi-Fi scan result | `q_udp_recv`, the resolver's callbacks, `ping`'s `recv_cb`, `scan_result` | lwIP, CYW43 driver | `WAKE_NET` |
@@ -313,9 +313,11 @@ decision 8):
   from sessions that haven't logged in, and `health` warns past a number of passes per second.
   As built (phase 1b): such connections wake with their own class, `WAKE_SSH_PRE`. A sleep that
   only it would end lasts until `LOOP_GAP_US` (1 ms) after the last pass it started, never past
-  the cap or a due time. `health`'s `load` check warns past 1000 passes a second over the last
-  minute (`HEALTH_PASSES_WARN`): about five times an idle board's 190, and what such a peer
-  reaches under the gap.
+  the cap or a due time. The loop counts the passes that nothing but such a wake started
+  (`load_pass_peer()`), and `health`'s `load` check warns past 200 of them a second over the
+  last minute (`HEALTH_PEER_PASSES_WARN`). Under the gap they reach about 1000; a login takes a
+  few dozen. Not a threshold on all passes: Lua, an SFTP upload or a hurried job raise those for
+  good reason, and the gap keeps a peer's below any line that would leave them alone.
   `ping`'s raw pcb receives any ICMP while it runs, a smaller source of the same kind; it gets
   the same gap.
 - **Core 1 sets its own bits; the sleep doesn't look at `lua_req.pending`.** A request that
@@ -518,11 +520,20 @@ The job still moves, one round per pass. Phase 1b's board pass measures how much
   window adjusts for the job's own output, the same reason its own `WAKE_SSH_IN` doesn't count.
   Its typed input reaches `rb_in` in the next service; its shell reads that before the next step
   (`poll_job()`), Ctrl-C included.
-- **The typing state is read live,** through a check `sshd.c` registers (`typing_waits()`), not
-  once after the service: the console's steps run before `sshd_poll()` in the pass.
-- **A shell that doesn't read its input** (its output still going out, `out_backlog`) keeps
-  bytes in its `rb_in`, so the others' steps give way after one round until it reads them. They
-  still move a round per pass.
+- **The typing state is read live,** through checks `sshd.c` (`typing_waits()`) and `main.c`
+  (`console_typing()`: the USB CDC and UART receive counts) register, not once after the
+  service: the console's steps run before `sshd_poll()` in the pass. The console needs its
+  check as SSH does: a key that came before a step began has no wake in it, and without the
+  check only the step running when it came would give way.
+- **Input its shell can't read yet doesn't count** (`ssh_session_input_waiting()`). While a
+  session's output fills `rb_out` past its reserve, `ssh_session_read()` holds its input back. A
+  client that stops reading (suspended, say) would otherwise hold every batch step on the board
+  to a round a pass for as long as it stays connected.
+- **SFTP has its own class,** `WAKE_SSH_SFTP`, which ends no step: an upload's segments aren't
+  typing (decision 8).
+- **The extra `wolfSSH_worker()` calls** check the time after each call, so a rekey whose two
+  packets come together now runs both in one pass, and a paste costs up to 1 ms per shell
+  session per pass. Both are bounded, and both happened a pass later before.
 
 ### 3.6 What doesn't change
 

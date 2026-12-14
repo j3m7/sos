@@ -44,7 +44,8 @@ static void start(uint64_t t) {
     (void)loop_pass_begin();
     loop_stats_reset();
     loop_step_own(0);
-    loop_typing_check(NULL);
+    loop_typing_check(LOOP_TYPING_SSH, NULL);
+    loop_typing_check(LOOP_TYPING_CONSOLE, NULL);
 }
 
 TEST(an_idle_pass_sleeps_to_the_cap) {
@@ -250,11 +251,14 @@ static bool fake_typing(uint32_t own) {
 
 TEST(a_step_does_one_round_whatever_happens) {
     start(0);
-    loop_wake(WAKE_CONSOLE);
-    loop_typing_check(fake_typing);
+    loop_typing_check(LOOP_TYPING_SSH, fake_typing);
     typing_now = true;
     CHECK(loop_step_more(1000, 1000 + 99999, 5000, 0));  // past the budget, typing: still one
     CHECK(!loop_step_more(1000, 1000 + 99999, 5000, 1));
+    CHECK_EQ(loop_stats()->gave_way, 0);                // that was the budget
+    CHECK(loop_step_more(2000, 2000, 5000, 0));         // within it, typing: one round, then not
+    CHECK(!loop_step_more(2000, 2100, 5000, 1));
+    CHECK_EQ(loop_stats()->gave_way, 1);
     typing_now = false;
 }
 
@@ -307,7 +311,7 @@ TEST(the_stepping_sessions_own_wake_doesnt_count) {
 // The state check: input no shell has read yet, given the stepping session.
 TEST(input_waiting_in_a_shell_ends_the_step) {
     start(0);
-    loop_typing_check(fake_typing);
+    loop_typing_check(LOOP_TYPING_SSH, fake_typing);
     loop_step_own(WAKE_SSH_IN(1));
     CHECK(loop_step_more(6000, 6000, 5000, 0));
     CHECK(loop_step_more(6000, 6100, 5000, 1));
@@ -317,6 +321,36 @@ TEST(input_waiting_in_a_shell_ends_the_step) {
     CHECK_EQ(loop_stats()->gave_way, 1);
     typing_now = false;
     loop_step_own(0);
+}
+
+// The console's state check: a keystroke from before the step, still unread, ends it, though its
+// wake came before the step began. Either check is enough.
+static bool console_unread;
+static bool fake_console(uint32_t own) {
+    (void)own;
+    return console_unread;
+}
+
+TEST(console_input_unread_ends_the_step_whenever_it_came) {
+    start(0);
+    loop_typing_check(LOOP_TYPING_SSH, fake_typing);
+    loop_typing_check(LOOP_TYPING_CONSOLE, fake_console);
+    loop_wake(WAKE_CONSOLE);
+    console_unread = true;
+    CHECK(loop_step_more(7000, 7000, 5000, 0));
+    CHECK(!loop_step_more(7000, 7100, 5000, 1));
+    console_unread = false;                             // the console read it
+    CHECK(loop_step_more(8000, 8000, 5000, 0));
+    CHECK(loop_step_more(8000, 8100, 5000, 1));
+}
+
+// An SFTP session's traffic isn't typing (decision 8): its class ends no step.
+TEST(sftp_traffic_doesnt_end_a_step) {
+    start(0);
+    CHECK(loop_step_more(9000, 9000, 5000, 0));
+    loop_wake(WAKE_SSH_SFTP);
+    loop_wake(WAKE_SSH_PRE);
+    CHECK(loop_step_more(9000, 9100, 5000, 1));
 }
 
 TEST_MAIN(
@@ -341,4 +375,6 @@ TEST_MAIN(
     RUN(a_step_checked_first_after_a_round_starts_then);
     RUN(the_stepping_sessions_own_wake_doesnt_count);
     RUN(input_waiting_in_a_shell_ends_the_step);
+    RUN(console_input_unread_ends_the_step_whenever_it_came);
+    RUN(sftp_traffic_doesnt_end_a_step);
 )

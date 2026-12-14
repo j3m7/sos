@@ -507,16 +507,21 @@ void health_judge_heap(size_t free_bytes, health_status_t was, health_result_t *
 }
 
 void health_judge_load(unsigned core0_pct, unsigned core1_pct, uint32_t max_pass_us,
-                       uint32_t passes_per_s, health_result_t *out) {
+                       uint32_t passes_per_s, uint32_t peer_passes_per_s, health_result_t *out) {
     // Held to what fits HEALTH_TEXT_MAX (a percentage is at most 100); the status uses them whole.
     unsigned c0 = core0_pct > 999 ? 999 : core0_pct, c1 = core1_pct > 999 ? 999 : core1_pct;
     unsigned long pps = passes_per_s > 99999 ? 99999 : passes_per_s;
+    unsigned long peer = peer_passes_per_s > 99999 ? 99999 : peer_passes_per_s;
+    if (peer_passes_per_s > HEALTH_PEER_PASSES_WARN) {
+        snprintf(out->text, sizeof(out->text),
+                 "SSH not logged in drives %lu of %lu passes/s; core 0 %u %%", peer, pps, c0);
+        out->status = HEALTH_WARN;
+        return;
+    }
     snprintf(out->text, sizeof(out->text),
              "core 0 %u %%, core 1 %u %%, pass max %lu ms, %lu passes/s", c0, c1,
              (unsigned long)(max_pass_us / 1000), pps);
-    out->status = core0_pct > HEALTH_LOAD_WARN_PCT || passes_per_s > HEALTH_PASSES_WARN
-                      ? HEALTH_WARN
-                      : HEALTH_PASS;
+    out->status = core0_pct > HEALTH_LOAD_WARN_PCT ? HEALTH_WARN : HEALTH_PASS;
 }
 
 void health_judge_temp(int tenths, health_result_t *out) {

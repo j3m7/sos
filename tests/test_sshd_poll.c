@@ -9,11 +9,15 @@
 //     callback: the poll is what retries it, and the output then goes out;
 //   - a send stalled on a full TCP send buffer, data queued, is left to the client's ACK: the
 //     poll doesn't flag it, so a client that stops reading costs no poll work.
+// And the main loop's wakes (wake-on-event.md §3.3, §3.5): a connection wakes it as WAKE_SSH_PRE
+// until it has logged in, then as its slot's WAKE_SSH_IN; packets queued behind one another all
+// reach the shell in one pass; ssh_session_input_waiting() says when typed input waits.
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/loopwake.h"
 #include "fuzz/fake_lwip.h"
 #include "fuzz/sshd_harness.h"
 #include "pico-sshd.h"
@@ -114,6 +118,15 @@ static void app_writes(ssh_session_t *ss, size_t len) {
     ssh_session_send_output(ss);
 }
 
+// A CHANNEL_DATA message for channel 0 carrying `text`, queued.
+static void channel_data(const char *text) {
+    uint8_t b[128], *p = b;
+    *p++ = 94;                                      // CHANNEL_DATA
+    p = put32(p, 0);
+    p = putstr(p, text, strlen(text));
+    msg(b, (size_t)(p - b));
+}
+
 static void end(void) {
     fake_all_ack();
     passes(6);
@@ -186,8 +199,85 @@ TEST(a_send_stalled_on_a_full_buffer_is_restarted_by_the_ack) {
     end();
 }
 
+TEST(a_connection_wakes_the_loop_by_its_login_state) {
+    (void)loop_pass_begin();
+    ssh_session_t *ss = logged_in();                // its handshake woke the loop as a peer
+    (void)ss;
+    (void)loop_pass_begin();
+    channel_data("ls\r");
+    deliver();
+    fake_irq();                                     // the recv callback
+    CHECK_EQ(loop_pass_begin(), WAKE_SSH_IN(0));    // logged in: its slot's bit, no gap
+    end();
+    (void)loop_pass_begin();
+}
+
+TEST(a_peer_not_logged_in_wakes_with_the_gapped_class) {
+    (void)loop_pass_begin();
+    sh_begin(SH_LOGGED_IN);
+    static const uint8_t connect[] = {0x00, 0};
+    const uint8_t *d = connect;
+    size_t n = sizeof(connect);
+    sh_event(&d, &n);
+    fake_irq();                                     // the accept callback
+    CHECK_EQ(loop_pass_begin(), WAKE_SSH_PRE);      // accepted
+    passes(2);
+    end();
+    (void)loop_pass_begin();
+}
+
+// Packets queued behind one another reach rb_in in one pass (§3.5), not one a pass.
+TEST(queued_packets_all_reach_the_shell_in_one_pass) {
+    ssh_session_t *ss = logged_in();
+    char buf[64];
+    while (ssh_session_read(ss, buf, sizeof(buf)) > 0)
+        ;
+    channel_data("one ");
+    channel_data("two ");
+    channel_data("three\r");
+    deliver();
+    fake_irq();
+    CHECK(!ssh_session_input_waiting(ss, true));    // still encrypted
+    CHECK(ssh_session_input_waiting(ss, false));
+    ssh_server_service(sh_server());                // one service, without the harness's app
+    CHECK(ssh_session_input_waiting(ss, true));
+    int got = ssh_session_read(ss, buf, sizeof(buf) - 1);
+    CHECK(got > 0);
+    buf[got > 0 ? got : 0] = '\0';
+    CHECK(strcmp(buf, "one two three\r") == 0);
+    CHECK(!ssh_session_input_waiting(ss, false));   // read: nothing waits
+    end();
+    (void)loop_pass_begin();
+}
+
+// Input that output flow control holds back isn't "waiting": the shell can't read it yet.
+TEST(input_held_back_for_output_isnt_waiting) {
+    ssh_session_t *ss = logged_in();
+    char buf[64];
+    while (ssh_session_read(ss, buf, sizeof(buf)) > 0)
+        ;
+    channel_data("x");
+    deliver();
+    fake_irq();
+    ssh_server_service(sh_server());
+    CHECK(ssh_session_input_waiting(ss, true));
+    static char out[16384];
+    memset(out, 'o', sizeof(out));
+    int room = ssh_session_write_space(ss);         // output queued, not yet sent: rb_out full
+    CHECK(room > 0 && room <= (int)sizeof(out));
+    CHECK_EQ(ssh_session_write(ss, out, room), room);
+    CHECK(!ssh_session_input_waiting(ss, true));    // rb_out past its reserve: held back
+    CHECK_EQ(ssh_session_read(ss, buf, sizeof(buf)), 0);
+    end();
+    (void)loop_pass_begin();
+}
+
 TEST_MAIN(
     RUN(an_idle_session_gets_no_work_from_the_poll);
     RUN(a_send_short_of_heap_with_nothing_in_flight_is_retried_by_the_poll);
     RUN(a_send_stalled_on_a_full_buffer_is_restarted_by_the_ack);
+    RUN(a_connection_wakes_the_loop_by_its_login_state);
+    RUN(a_peer_not_logged_in_wakes_with_the_gapped_class);
+    RUN(queued_packets_all_reach_the_shell_in_one_pass);
+    RUN(input_held_back_for_output_isnt_waiting);
 )

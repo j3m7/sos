@@ -247,6 +247,11 @@ int ssh_session_write_space(ssh_session_t *ss);
    back) and it is still going out: the client is reading, not stalled or gone. Code that prints
    in steps waits for this to clear, so the buffer doesn't fill under it. */
 bool ssh_session_output_backlog(ssh_session_t *ss);
+/* A logged-in shell session has input its shell can read now: decrypted (rb_in), or still in
+   TCP's buffer (rb_tcp_in) unless `decrypted_only`. Input ssh_session_read() holds back for
+   output flow control doesn't count. Thread context; the TCP side is read without the lock, a
+   hint for a batch step giving way to typing (wake-on-event.md §3.5). */
+bool ssh_session_input_waiting(const ssh_session_t *ss, bool decrypted_only);
 /* Send what ssh_session_write() queued. Call after the session's shell has run. */
 void ssh_session_send_output(ssh_session_t *ss);
 

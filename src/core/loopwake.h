@@ -28,11 +28,13 @@
 // SSH from a connection not logged in yet: accepted, data in, lost. Passes it wakes are at least
 // LOOP_GAP_US apart, so a peer that hasn't logged in can't keep core 0 busy (decision 5).
 #define WAKE_SSH_PRE (1u << 2)
-// SSH for logged-in session `slot`: data in, connection lost (pico-sshd/server.c).
+// SSH for a logged-in SFTP session: not typing (decision 8), so it ends no batch step.
+#define WAKE_SSH_SFTP (1u << 3)
+// SSH for logged-in shell session `slot`: data in, connection lost (pico-sshd/server.c).
 #define WAKE_SSH_SLOTS 8                // slots with a bit of their own (SOS_SSH_MAX_SESSIONS)
-#define WAKE_SSH_IN(slot) (1u << (3 + (slot)))
-#define WAKE_SSH_IN_ALL (((1u << WAKE_SSH_SLOTS) - 1) << 3)
-#define WAKE_CLASSES (3 + WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
+#define WAKE_SSH_IN(slot) (1u << (4 + (slot)))
+#define WAKE_SSH_IN_ALL (((1u << WAKE_SSH_SLOTS) - 1) << 4)
+#define WAKE_CLASSES (4 + WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
 
 #define LOOP_GAP_US 1000u               // decision 5's gap
 
@@ -62,15 +64,20 @@ void loop_sleep(uint64_t (*clock)(void), void (*wait)(uint64_t until_us));
 // that, false once `budget_us` has run out, or when typing waits:
 //  - a WAKE_CONSOLE or WAKE_SSH_IN came during this step, the stepping session's own excepted
 //    (its client's window adjusts for the job's output would end every step);
-//  - or the check set with loop_typing_check() says so (sshd: a shell session with input that
-//    no shell has read yet).
+//  - or a check set with loop_typing_check() says so: input that no shell has read yet and its
+//    shell can read now (sshd: a shell session's; main.c: the console's). Unlike the wakes, this
+//    holds for a keystroke that came before the step, until its shell reads it.
 // A job that ends its step here returns true (more to do), as when its budget runs out.
 bool loop_step_more(uint64_t t0_us, uint64_t now_us, uint64_t budget_us, unsigned rounds);
 // The stepping session's own wake bit (WAKE_SSH_IN(slot)), around its shell's poll; 0 after, and
 // for every other caller.
 void loop_step_own(uint32_t own);
-// The state check for loop_step_more(): `own` as loop_step_own() set it. NULL for none.
-void loop_typing_check(bool (*typing)(uint32_t own));
+// The state checks for loop_step_more(), one for each source: `own` as loop_step_own() set it.
+// NULL for none.
+#define LOOP_TYPING_SSH 0
+#define LOOP_TYPING_CONSOLE 1
+#define LOOP_TYPING_CHECKS 2
+void loop_typing_check(unsigned which, bool (*typing)(uint32_t own));
 
 // What started each pass, and the wait's work (`load polls`, test builds). Since the last reset.
 typedef struct {

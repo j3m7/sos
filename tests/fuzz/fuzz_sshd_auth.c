@@ -101,6 +101,11 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length) {
 }
 int ssh_session_write_space(ssh_session_t *ss) { (void)ss; return 1024; }
 bool ssh_session_output_backlog(ssh_session_t *ss) { (void)ss; return false; }
+bool ssh_session_input_waiting(const ssh_session_t *ss, bool decrypted_only) {
+    (void)ss;
+    (void)decrypted_only;
+    return false;
+}
 void ssh_session_send_output(ssh_session_t *ss) { (void)ss; }
 err_t ssh_session_disconnect(ssh_session_t *ss) {
     stub_disconnects++;

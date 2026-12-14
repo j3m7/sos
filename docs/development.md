@@ -807,7 +807,7 @@ shows that print. Measure one scenario per reset: `load polls reset`, run the sc
 | first line | seconds counted, passes, the passes' average and longest work time, and how long ago the longest pass ended |
 | `between passes` | the time from one pass's end to the next one's start: the sleep (5 ms at most, shorter when a wake ends it), or almost nothing after a hurried pass |
 | `sleeps` | what ended each pass's sleep (`core/loopwake.h`): `ready` (no sleep: a step had work), `woken` (a wake: core 1, the console or SSH), `due`, `cap` (the 5 ms); the waits made (more than the sleeps: a wait can return early); the longest run of passes without a sleep; and the passes that took core 1's wake |
-| `wakes` | the passes that took the console's wake, a logged-in SSH session's (all slots), and one from a connection not logged in yet; the waits held to decision 5's 1 ms gap for those; and the batch steps that `loop_step_more()` ended because someone typed |
+| `wakes` | the passes that took the console's wake, a logged-in SSH shell session's (all slots), an SFTP session's, and one from a connection not logged in yet; the waits held to decision 5's 1 ms gap for those; and the batch steps that `loop_step_more()` ended because someone typed |
 | `runs` | passes the section ran in |
 | `avg us`, `max us` | its time per run, average and longest |
 | `slow` | its runs of 1 ms or more |

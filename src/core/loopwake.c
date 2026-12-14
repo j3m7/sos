@@ -21,7 +21,7 @@ static loopwake_stats_t st;
 // loop_step_more()'s step: its start, the bits then, and the stepping session's own bit.
 static uint64_t step_t0 = UINT64_MAX;
 static uint32_t step_bits, step_own;
-static bool (*typing_check)(uint32_t own);
+static bool (*typing_check[LOOP_TYPING_CHECKS])(uint32_t own);
 
 static inline void barrier_sev(void) {
 #if defined(__arm__)
@@ -127,7 +127,9 @@ bool loop_step_more(uint64_t t0_us, uint64_t now_us, uint64_t budget_us, unsigne
     // Bits only gather during a pass (loop_pass_begin() clears them): the new ones came during
     // this step.
     uint32_t typed = bits & ~step_bits & (WAKE_CONSOLE | WAKE_SSH_IN_ALL) & ~step_own;
-    if (typed || (typing_check && typing_check(step_own))) {
+    for (unsigned i = 0; !typed && i < LOOP_TYPING_CHECKS; i++)
+        typed = typing_check[i] && typing_check[i](step_own);
+    if (typed) {
         st.gave_way++;
         return false;
     }
@@ -138,8 +140,9 @@ void loop_step_own(uint32_t own) {
     step_own = own;
 }
 
-void loop_typing_check(bool (*typing)(uint32_t own)) {
-    typing_check = typing;
+void loop_typing_check(unsigned which, bool (*typing)(uint32_t own)) {
+    if (which < LOOP_TYPING_CHECKS)
+        typing_check[which] = typing;
 }
 
 const loopwake_stats_t *loop_stats(void) {

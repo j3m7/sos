@@ -241,11 +241,26 @@ static void console_input(void *param) {
     loop_wake(WAKE_CONSOLE);
 }
 
+// Console input that the console hasn't read yet, for loop_step_more(): a keystroke that came
+// before a batch step began still ends it, until the console's poll reads it. The counts are read
+// without the stdio lock: a hint.
+static bool console_typing(uint32_t own) {
+    (void)own;                          // the console's own input counts too: it may be a Ctrl-C
+    if (tud_cdc_available())
+        return true;
+#ifdef uart_default
+    if (uart_is_readable(uart_default))
+        return true;
+#endif
+    return false;
+}
+
 int main(void) {
     stackmon_paint();
     glitchdet_boot();                   // why we last reset, before anything else changes it
     stdio_init_all();
     stdio_set_chars_available_callback(console_input, NULL);
+    loop_typing_check(LOOP_TYPING_CONSOLE, console_typing);
     console_gate_set(true);             // the console is locked until shell/login.c says otherwise
 
     // Give a USB serial console a moment to attach so boot messages aren't lost.
@@ -373,8 +388,11 @@ int main(void) {
     load_init(&sos_load, time_us_64());
     for (;;) {
         wdog_feed();
-        (void)loop_pass_begin();        // the wakes before this pass: its polls find their work
+        // The wakes before this pass: its polls find their work.
+        uint32_t woke = loop_pass_begin();
         load_pass_begin(&sos_load, time_us_64());
+        if (woke == WAKE_SSH_PRE)       // a peer not logged in drives the loop (decision 5)
+            load_pass_peer(&sos_load);
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_begin(&sos_polltime, time_us_64());
 #endif

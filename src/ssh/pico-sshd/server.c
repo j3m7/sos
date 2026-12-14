@@ -306,11 +306,15 @@ ssh_session_t *ssh_server_session(ssh_server_t *st, unsigned index)
 /* --- lwIP side (interrupt context): buffer input and flag work, nothing else ------------ */
 
 /* Input or a closed connection for the session: wake the main loop (wake-on-event.md §3.3). A
-   connection that hasn't logged in gets the class whose passes are spaced (decision 5). */
+   connection that hasn't logged in gets the class whose passes are spaced (decision 5); an SFTP
+   session one that isn't typing (decision 8). */
 static void session_wake(const ssh_session_t *ss)
 {
-	loop_wake(ss->cstate == CS_CONNECT && ss->index < WAKE_SSH_SLOTS ?
-		  WAKE_SSH_IN(ss->index) : WAKE_SSH_PRE);
+	uint32_t cls = WAKE_SSH_PRE;
+	if (ss->cstate == CS_CONNECT)
+		cls = ss->sftp ? WAKE_SSH_SFTP :
+		      ss->index < WAKE_SSH_SLOTS ? WAKE_SSH_IN(ss->index) : WAKE_SSH_PRE;
+	loop_wake(cls);
 }
 
 static err_t ssh_server_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
@@ -1912,6 +1916,17 @@ int ssh_session_write_space(ssh_session_t *ss)
 	if (!ss || ss->cstate != CS_CONNECT || ss->output_stalled || ss->peer_closed)
 		return 0;
 	return (int)ssh_ringbuffer_free(&ss->rb_out);
+}
+
+bool ssh_session_input_waiting(const ssh_session_t *ss, bool decrypted_only)
+{
+	if (!ss || ss->cstate != CS_CONNECT || ss->sftp || !ss->rb_out.buf)
+		return false;
+	/* What ssh_session_read() holds back: the shell can't take it yet (output flow control). */
+	if (ssh_ringbuffer_free(&ss->rb_out) < ss->rb_out.size / SSH_OUTPUT_RESERVE_DIV)
+		return false;
+	return ssh_ringbuffer_used(&ss->rb_in) > 0 ||
+	       (!decrypted_only && ssh_ringbuffer_used(&ss->rb_tcp_in) > 0);
 }
 
 bool ssh_session_output_backlog(ssh_session_t *ss)

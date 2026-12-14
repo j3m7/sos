@@ -216,7 +216,8 @@ static read_t read_some(shell_t *sh, sums_job_t *j, size_t *got, const char **wh
 // Hash the open file (or the pipe) until it ends, the pipe has nothing more yet, or STEP_US has
 // passed since t0. On HASH_ERROR, *why says why and the file is closed.
 static hash_step_t hash_some(shell_t *sh, sums_job_t *j, uint64_t t0, const char **why) {
-    for (unsigned round = 0; loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
+    // From round 1: the step may have spent its budget before this (its t0 is the step's).
+    for (unsigned round = 1; loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
         size_t br;
         read_t r = read_some(sh, j, &br, why);
         if (r == READ_ERROR)

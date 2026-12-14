@@ -546,9 +546,10 @@ static void cmd_load_polls(shell_t *sh) {
     uint32_t ssh_in = 0;
     for (unsigned i = 0; i < WAKE_SSH_SLOTS; i++)
         ssh_in += w->wakes[__builtin_ctz(WAKE_SSH_IN(i))];
-    shell_printf(sh, "wakes: console %lu, ssh %lu, ssh before login %lu (%lu held to the gap); "
-                     "steps that gave way to typing %lu\n",
+    shell_printf(sh, "wakes: console %lu, ssh %lu, sftp %lu, ssh before login %lu (%lu held to the "
+                     "gap); steps that gave way to typing %lu\n",
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_CONSOLE)], (unsigned long)ssh_in,
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_SFTP)],
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_PRE)],
                  (unsigned long)w->gap_holds, (unsigned long)w->gave_way);
     shell_printf(sh, "%-13s %9s %9s %9s %7s %7s %9s\n", "section", "runs", "avg us", "max us",
