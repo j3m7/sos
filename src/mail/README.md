@@ -36,7 +36,7 @@ only) deletes the file. One mail session runs at a time on the board (a TLS conn
 `HEAP_MAIL`).
 
 `store.c`, `change.c`, `answered.c`, `mail_read.c`, `mime_view.c`, `mail_save.c`, `outbox.c`,
-`mail_send.c` and `sync.c` go through the file layer (`src/fs`, docs/design/ext4.md §8, #1197); the rest of mail still calls FatFs. The account files are the console's, in the protected
+`mail_send.c`, `sync.c` and `mail_cmd.c` go through the file layer (`src/fs`, docs/design/ext4.md §8, #1197); only `folder.c` still includes FatFs's header, for `ff_wtoupper()`. The account files are the console's, in the protected
 `/var/conf`. Writes come only from console-only commands (`mail add`, `mail remove`,
 `mail sent`) and go as the shell (`files_cred()`, a `who` argument to `mail_store_add()`,
 `_set_sent()` and `_remove()`); reads are SOS's own, of its settings for any shell's mail, and go
@@ -51,7 +51,10 @@ keeps its shell's cred with the question (`pending_t.who`) for the build, the se
 and the settle, and passes it to every `outbox_*()` call that touches the card (a `who`
 argument). `sync.c` goes as `mail sync`'s shell (cron's runner shell for a cron job), whose cred
 `mail_cmd.c` takes once when the command starts and gives every folder's sync
-(`mail_sync_opts_t.who`).
+(`mail_sync_opts_t.who`), and with which it reads the account's move targets file. `mail_cmd.c`'s
+own calls: `mail add`'s claim of the sync state (the owner stamp, the old mailbox's states
+removed) goes as the shell (an admin shell's: `FS_CONSOLE`); Tab's account names list the
+accounts directory as `FS_SYSTEM`, as `store.c` reads it.
 
 ## `sync.c`, `state.c`, `maildir.c`: copying a folder to the card (2c)
 
