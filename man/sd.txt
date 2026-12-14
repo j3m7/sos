@@ -138,7 +138,7 @@ DESCRIPTION
     is given; a PC sees an encrypted card as unformatted. When an encrypted
     format finishes it shows the card's id and data key, ONCE: store the key
     offline, it is the only way to read the card if the board is lost or its
-    configuration erased (tools/host/sdcrypt.c, or cryptsetup). It can't be
+    configuration erased (see REPAIRS AND RECOVERY). It can't be
     shown again later. Old files on the card aren't erased: what was written
     unencrypted before stays readable until overwritten. The new card gets
     the directories SOS keeps its data in, /sys and /var (/sys/log, /sys/man,
@@ -181,6 +181,54 @@ CARD TAKEN OUT
     seeing both) mounts it, as 'sd mount' would; the log says 'card put in
     after sd unmount: mounted' with the card's name and serial number,
     which may be another card's than the one unmounted.
+
+REPAIRS AND RECOVERY
+    'sd check fix' leaves some damage alone (cross-linked files, broken
+    chains, damaged directory entries), and a board that is lost or whose
+    configuration was erased can't open its cards at all. For either, take
+    the card to a Linux PC: 'sd unmount' first, or power the board off. You
+    need cryptsetup and exfatprogs (fsck.exfat) on the PC. An encrypted card
+    also needs the data key 'sd format' showed: without it, the card can't
+    be opened anywhere.
+
+    Find the card's device with 'lsblk' (here /dev/sdX: check it, a wrong
+    device is someone else's disk). A plain card is checked directly:
+
+        sudo fsck.exfat -n /dev/sdX1      check only, change nothing
+        sudo fsck.exfat /dev/sdX1         repair, asking before each fix
+
+    An encrypted card is opened with cryptsetup's plain mode, which
+    decrypts as the board does: XTS-AES-128, 512-byte sectors, the volume
+    from sector 8192. 'sdcrypt info /dev/sdX' (tools/host/sdcrypt.c) reads
+    the card's header and prints the same line. Put the 64 hex digits in a
+    file only you can read, then:
+
+        xxd -r -p key.txt > key.bin
+        sudo cryptsetup open --type plain --cipher aes-xts-plain64 \
+            --key-size 256 --offset 8192 --key-file key.bin /dev/sdX sos
+        sudo losetup -f --show -P /dev/mapper/sos
+
+    losetup prints a loop device, say /dev/loop0; the card's partition is
+    then /dev/loop0p1. Plain mode doesn't check the key: a wrong one opens
+    too and reads as noise, so losetup finds no partition and fsck.exfat
+    finds no file system. Check that the key file holds the key 'sd
+    format' printed for this card (its card id says which).
+
+        sudo fsck.exfat -n /dev/loop0p1   check only, change nothing
+        sudo fsck.exfat /dev/loop0p1      repair, asking before each fix
+
+    Repairs go through the mapping, so the card stays encrypted as the
+    board expects. To copy files off instead, mount it read-only:
+    'sudo mount -o ro /dev/loop0p1 /mnt', then 'sudo umount /mnt'. When
+    done, in this order:
+
+        sudo losetup -d /dev/loop0
+        sudo cryptsetup close sos
+        shred -u key.bin key.txt          if the key is kept elsewhere
+
+    Put the card back and 'sd mount' (or reset the board), then 'sd check'
+    to see what is left. A card from a lost board can't go back into
+    another board: copy its files off, then 'sd format' it there.
 
 SEE ALSO
     ls, config, rootsecret
