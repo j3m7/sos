@@ -292,7 +292,9 @@ path that lets a block go unmarked). Blocks not in use go at once; those in use 
 block the journal waits on hears that its write failed, as from a failed flush. Nothing is
 dropped until a read needs the room. The device says it happened (`drained`) and counts the
 dirty blocks of the volume it dropped (`dropped_dirty`; journal blocks aren't counted), both
-cleared when it is opened, for the caller's log line. The next mount's recovery is unchanged:
+cleared when it is opened, for the caller's log line. The drain can happen inside the call that
+met the error, which may go on changing blocks after it; the caller clears `drained` when that
+call ends (SOS's backend does), so that the next read that needs room drains again. The next mount's recovery is unchanged:
 it replays from the log, not from the cache.
 
 ### `src/ext4_fs.c`, `src/ext4_mkfs.c`, `include/ext4_fs.h`: a time hook

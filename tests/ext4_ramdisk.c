@@ -19,12 +19,12 @@
 
 // The tests' backend for src/fs/ext4_mem.c: the C library's heap, with a failure on request.
 uint64_t ramdisk_allocs;
-uint64_t ramdisk_alloc_fail_at;
+uint64_t ramdisk_alloc_fail_at, ramdisk_alloc_fail_also;
 
 void *ext4_mem_raw_alloc(size_t n, bool big)
 {
     (void)big;
-    if (++ramdisk_allocs == ramdisk_alloc_fail_at)
+    if (++ramdisk_allocs == ramdisk_alloc_fail_at || ramdisk_allocs == ramdisk_alloc_fail_also)
         return NULL;
     return malloc(n);
 }

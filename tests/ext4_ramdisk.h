@@ -42,9 +42,10 @@ int ramdisk_e2fsck(const ramdisk_t *rd, char *out, size_t out_len);
 bool ramdisk_have_e2fsck(void);
 
 // The allocator's backend (src/fs/ext4_mem.h) in the tests: every allocation counted in
-// ramdisk_allocs, and the one that makes it ramdisk_alloc_fail_at (0: none) fails.
+// ramdisk_allocs, and the ones that make it ramdisk_alloc_fail_at or ramdisk_alloc_fail_also
+// (0: none) fail.
 extern uint64_t ramdisk_allocs;
-extern uint64_t ramdisk_alloc_fail_at;
+extern uint64_t ramdisk_alloc_fail_at, ramdisk_alloc_fail_also;
 
 // The shape check's reader over the image (ext4_shape_read_fn).
 bool ramdisk_shape_read(void *ctx, uint64_t off, void *buf, size_t len);

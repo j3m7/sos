@@ -349,6 +349,21 @@ static void prep_files(void) {
     CHECK_EQ(write_file("/r", big + 1, 64u << 10), FS_OK);
 }
 
+// Reads of blocks not cached, straight through lwext4's cache, one at a time until one needs
+// room: the first read that does, whatever the calls before it touched. Ordinary eviction
+// would drop stale blocks too if pressed further, so it stops there.
+static void press_cache(void) {
+    for (uint64_t lba = 200; lba < 200 + 2 * rd.bd.bc->cnt; lba++) {
+        uint32_t held = rd.bd.bc->ref_blocks;
+        struct ext4_block b;
+        CHECK_EQ(ext4_block_get(&rd.bd, &b, lba), EOK);
+        CHECK_EQ(ext4_block_set(&rd.bd, &b), EOK);
+        if (rd.bd.bc->ref_blocks <= held)
+            return;                             // room was made
+    }
+    CHECK(!"no read needed room");
+}
+
 // What the read-only card still reads: "/r", which no call above touches, whole, and the root's
 // listing. Each says FS_OK, the cache making room by dropping blocks it can't write (decision
 // 32), and nothing reaches the card.
@@ -485,6 +500,55 @@ TEST(allocation_failures) {
     printf("  allocation failures: %u cases, %u left the card read-only, %u of them emptied the"
            " cache to read\n", cases, read_only, drained);
     CHECK(drained > 0);
+}
+
+// A second allocation failure later in a call that emptied the cache partway (a read inside it
+// needed room after the first failure): the call can go on changing blocks it leaves clean, so
+// the next read that needs room empties the cache again, and from then on it matches the card.
+TEST(two_allocation_failures) {
+    unsigned cases = 0, again = 0;
+    for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
+        setup();
+        ops[i].prep();
+        uint64_t before = ramdisk_allocs;
+        CHECK_EQ(ops[i].run(), FS_OK);
+        uint64_t allocs = ramdisk_allocs - before;
+        for (uint64_t k = 1; k <= allocs; k++) {
+            setup();
+            ops[i].prep();
+            uint64_t base = ramdisk_allocs;
+            ramdisk_alloc_fail_at = base + k;
+            ops[i].run();
+            ramdisk_alloc_fail_at = 0;
+            if (!fs_ext4_drained())
+                continue;                       // no drain inside the call
+            uint64_t span = ramdisk_allocs - base;
+            for (uint64_t j = k + 1; j <= span + 2; j++) {
+                setup();
+                ops[i].prep();
+                base = ramdisk_allocs;
+                ramdisk_alloc_fail_at = base + k;
+                ramdisk_alloc_fail_also = base + j;
+                fs_err_t err = ops[i].run();
+                ramdisk_alloc_fail_at = ramdisk_alloc_fail_also = 0;
+                cases++;
+                CHECK(err != FS_OK);
+                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+                press_cache();
+                CHECK(rd.bd.drained);           // emptied again after the call
+                CHECK_EQ(cache_differs(), 0);
+                reads_go_on();
+                CHECK(exists("/r"));
+                again++;
+                uint64_t writes = rd.writes;
+                fs_unmount();
+                CHECK_EQ(rd.writes, writes);
+                recover_and_check();
+            }
+        }
+    }
+    printf("  two allocation failures: %u cases, %u emptied the cache again\n", cases, again);
+    CHECK(cases > 0);
 }
 
 // --- the budget (decision 33) ---------------------------------------------------------------
@@ -890,4 +954,5 @@ TEST_MAIN(
     RUN(volume_calls);
     RUN(volume_refusals);
     RUN(allocation_failures);
+    RUN(two_allocation_failures);
 )

@@ -1260,7 +1260,9 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       while read-only, the failed transaction's blocks are dropped**, unwritten, so that reads
       keep working and from then on see the card. Since a failed call can leave a changed block
       clean as well as dirty (one that couldn't join its transaction, for one), the whole cache
-      goes: the blocks not in use at once, the rest when let go. Before, lwext4 made room only
+      goes: the blocks not in use at once, the rest when let go. If that first read was inside the
+      call that met the error, which can go on changing blocks after it, the next read that
+      needs room after the call empties the cache again. Before, lwext4 made room only
       by writing a dirty block home, so reads failed with `FS_ROFS` once the cache held only
       dirty blocks (7 of 8 after a failed mkdir). Nothing is dropped without that pressure. The
       backend says it happened (`fs_ext4_drained()`) and counts the dirty blocks dropped

@@ -142,7 +142,8 @@ struct ext4_blockdev {
 
 	/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): the cache was
 	 * emptied for a read while writes are refused; cleared when the device
-	 * is opened.*/
+	 * is opened, or by the caller to have it emptied again at the next read
+	 * that needs room.*/
 	bool drained;
 };
 

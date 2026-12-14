@@ -173,8 +173,12 @@ uint32_t fs_ext4_dropped(void) {
     return dev.bd ? dev.bd->dropped_dirty : 0;
 }
 
+// Whether a read emptied the cache while read-only since the mount: lwext4's flag is cleared
+// again at the end of the call that made the card read-only (call_end()), so it is kept here.
+static bool drained;
+
 bool fs_ext4_drained(void) {
-    return dev.bd && dev.bd->drained;
+    return drained || (dev.bd && dev.bd->drained);
 }
 
 static int64_t now(void) {
@@ -258,6 +262,14 @@ static fs_err_t call_end(int r, bool writes) {
     if (dev.bd && dev.bd->write_error) {
         if (!call_refusing && err == FS_OK)
             err = FS_ROFS;
+        // The call that met the error may have emptied the cache partway (a read that needed
+        // room), then gone on changing blocks it can leave clean. The next read that needs room
+        // empties it again (decision 32), and the cache matches the card from then on: no call
+        // after this one changes anything.
+        if (!call_refusing && dev.bd->drained) {
+            drained = true;
+            dev.bd->drained = false;
+        }
         go_read_only(FS_EXT4_RO_WRITE_ERROR);
     } else if (call_refused_late) {
         go_read_only(FS_EXT4_RO_REFUSED_PARTWAY);
@@ -1028,6 +1040,7 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
     block_size = ext4_mount_point_stats(MP, &st) == EOK ? st.block_size : 4096;
     ext4_mem_big = block_size;
     ro = FS_EXT4_WRITABLE;
+    drained = false;
     if (++card_gen == 0)
         card_gen = 1;
     *kind = "ext4";
