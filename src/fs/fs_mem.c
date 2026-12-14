@@ -34,7 +34,9 @@
 //     it stops at the end, as f_lseek() does.
 //   - A handle knows the file's size from its open on, and changes it by its own writes, seeks
 //     and cuts alone, as a FIL keeps objsize: a reader of a log file sees nothing appended after
-//     it opened.
+//     it opened. With fs_mem_entry_sizes(), fs_stat() and fs_readdir() give the size the file's
+//     directory entry has, which FatFs writes at f_sync() and f_close() (sync_fs() after
+//     FA_MODIFIED) and not at each f_write(): a file being written shows what it had then.
 //   - A directory's size: 96 bytes an entry (exFAT's three 32-byte entries for a short name), from
 //     fs_dir_size(); fs_stat() and fs_readdir() give a directory 0, as f_stat() and f_readdir()
 //     do.
@@ -91,6 +93,7 @@ typedef struct {
     int64_t mtime;
     uint8_t *data;
     size_t size;
+    size_t entry_size;                  // the size its directory entry has (fs_mem_entry_sizes())
     unsigned opens;                     // directory handles open on it
     unsigned lk_readers;                // with the lock: file handles that read it
     bool lk_writer;                     // ... and whether one writes it
@@ -135,13 +138,19 @@ static const char *refuse_kind;          // fs_mem_refuse()
 static int last_event = -1;
 static unsigned calls[FS_MEM_OPS];
 static unsigned fail_at[FS_MEM_OPS];    // the call count that fails; 0: none
+static bool fail_on[FS_MEM_OPS];        // ... and every one after it (fs_mem_fail_from())
 static fs_err_t fail_err[FS_MEM_OPS];
+static size_t read_max;                 // fs_mem_read_max(); 0: no limit
+static fs_mem_watch_fn *watcher;        // fs_mem_watch()
+static bool entry_sizes;                // fs_mem_entry_sizes()
+static unsigned dirs_most;              // fs_mem_dirs_open()'s most
 
 // Counts the call; true (with *err) when it is the one set to fail.
 static bool hit(fs_mem_op_t op, fs_err_t *err) {
     calls[op]++;
-    if (fail_at[op] && calls[op] == fail_at[op]) {
-        fail_at[op] = 0;
+    if (fail_at[op] && (calls[op] == fail_at[op] || (fail_on[op] && calls[op] > fail_at[op]))) {
+        if (!fail_on[op])
+            fail_at[op] = 0;
         *err = fail_err[op];
         return true;
     }
@@ -169,6 +178,16 @@ static mem_dir_t *dir_of(fs_dir_store_t *s) {
 
 static const mem_dir_t *cdir_of(const fs_dir_store_t *s) {
     return (const mem_dir_t *)(const void *)s;
+}
+
+static int live(int node, uint32_t serial);
+
+// fs_mem_watch()'s call, for a handle whose file is still there.
+static void watch(fs_mem_op_t op, const fs_file_store_t *s) {
+    const mem_file_t *f = cfile_of(s);
+    int i = watcher ? live(f->node, f->serial) : -1;
+    if (i >= 0)
+        watcher(op, (fs_id_t){ nodes[i].ino, 0 }, f->size);
 }
 
 static int64_t fat_time(int64_t t) {
@@ -343,7 +362,7 @@ static void fill_stat(int i, fs_stat_t *st) {
     }
     const node_t *nd = &nodes[i];
     st->kind = nd->dir ? FS_KIND_DIR : FS_KIND_FILE;
-    st->size = nd->dir ? 0 : nd->size;
+    st->size = nd->dir ? 0 : entry_sizes ? nd->entry_size : nd->size;
     st->mtime = nd->mtime;
     st->mode = nd->dir ? 0755 : 0644;
     if (strlen(nd->name) < sizeof st->name)
@@ -428,6 +447,7 @@ static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
             return FS_EXIST;
         if (flags & FS_O_TRUNC) {
             resize(nd, 0);
+            nd->entry_size = 0;
             nd->mtime = 0;
             written = true;
         }
@@ -460,7 +480,10 @@ static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
 }
 
 static fs_err_t m_read(fs_file_store_t *s, void *buf, size_t n, size_t *got) {
+    watch(FS_MEM_READ, s);
     CALL(FS_MEM_READ);
+    if (read_max && n > read_max)
+        n = read_max;
     mem_file_t *f = file_of(s);
     int i = live(f->node, f->serial);
     if (i < 0)
@@ -476,6 +499,7 @@ static fs_err_t m_read(fs_file_store_t *s, void *buf, size_t n, size_t *got) {
 }
 
 static fs_err_t m_write(fs_file_store_t *s, const void *buf, size_t n, size_t *put) {
+    watch(FS_MEM_WRITE, s);
     CALL(FS_MEM_WRITE);
     mem_file_t *f = file_of(s);
     int i = live(f->node, f->serial);
@@ -506,6 +530,7 @@ static fs_err_t m_write(fs_file_store_t *s, const void *buf, size_t n, size_t *p
 }
 
 static fs_err_t m_seek(fs_file_store_t *s, uint64_t pos) {
+    watch(FS_MEM_SEEK, s);
     CALL(FS_MEM_SEEK);
     mem_file_t *f = file_of(s);
     int i = live(f->node, f->serial);
@@ -551,6 +576,7 @@ static fs_err_t m_file_id(const fs_file_store_t *s, fs_id_t *id) {
 }
 
 static fs_err_t m_truncate(fs_file_store_t *s) {
+    watch(FS_MEM_TRUNCATE, s);
     CALL(FS_MEM_TRUNCATE);
     mem_file_t *f = file_of(s);
     int i = live(f->node, f->serial);
@@ -565,13 +591,18 @@ static fs_err_t m_truncate(fs_file_store_t *s) {
     return FS_OK;
 }
 
+// The directory entry written, as f_sync() and f_close() write it: the time if the handle
+// wrote, and the size.
 static void stamp(mem_file_t *f, int i) {
     if (f->written)
         nodes[i].mtime = fat_time(clock_now);
+    if (f->written || (f->flags & ~FS_O_READ))
+        nodes[i].entry_size = nodes[i].size;
     f->written = false;
 }
 
 static fs_err_t m_sync(fs_file_store_t *s) {
+    watch(FS_MEM_SYNC, s);
     CALL(FS_MEM_SYNC);
     mem_file_t *f = file_of(s);
     int i = live(f->node, f->serial);
@@ -584,6 +615,7 @@ static fs_err_t m_sync(fs_file_store_t *s) {
 // A close set to fail fails after it has let go of the file (fclose_wrap.c).
 static fs_err_t m_close(fs_file_store_t *s, const int64_t *mtime) {
     fs_err_t result = FS_OK;
+    watch(FS_MEM_CLOSE, s);
     hit(FS_MEM_CLOSE, &result);
     mem_file_t *f = file_of(s);
     if (f->record && f->record == card && reader_records)
@@ -592,10 +624,12 @@ static fs_err_t m_close(fs_file_store_t *s, const int64_t *mtime) {
     int i = live(f->node, f->serial);
     if (i < 0)
         return result;                  // a revoked reader's file, removed since: nothing to do
-    if (mtime)
+    if (mtime) {
         nodes[i].mtime = fat_time(*mtime);
-    else
+        nodes[i].entry_size = nodes[i].size;
+    } else {
         stamp(f, i);
+    }
     if (f->locked && (f->flags & ~FS_O_READ))
         nodes[i].lk_writer = false;
     else if (f->locked && f->lk_gen == nodes[i].lk_gen && nodes[i].lk_readers)
@@ -636,6 +670,9 @@ static fs_err_t m_opendir(fs_dir_store_t *s, const char *path) {
         root_opens++;
     else
         nodes[w.node].opens++;
+    unsigned now_open = fs_mem_dirs_open(NULL);
+    if (now_open > dirs_most)
+        dirs_most = now_open;
     return FS_OK;
 }
 
@@ -940,6 +977,11 @@ void fs_mem_reset(void) {
     clock_now = 0;
     memset(calls, 0, sizeof calls);
     memset(fail_at, 0, sizeof fail_at);
+    memset(fail_on, 0, sizeof fail_on);
+    read_max = 0;
+    watcher = NULL;
+    entry_sizes = false;
+    dirs_most = 0;
     mounted = true;
     refuse_kind = NULL;
     last_event = -1;
@@ -960,7 +1002,35 @@ int fs_mem_last_card_event(void) {
 
 void fs_mem_fail(fs_mem_op_t op, unsigned nth, fs_err_t err) {
     fail_at[op] = nth ? calls[op] + nth : 0;
+    fail_on[op] = false;
     fail_err[op] = err;
+}
+
+void fs_mem_fail_from(fs_mem_op_t op, unsigned nth, fs_err_t err) {
+    fs_mem_fail(op, nth, err);
+    fail_on[op] = nth != 0;
+}
+
+void fs_mem_read_max(size_t n) {
+    read_max = n;
+}
+
+void fs_mem_watch(fs_mem_watch_fn *fn) {
+    watcher = fn;
+}
+
+void fs_mem_entry_sizes(bool on) {
+    entry_sizes = on;
+}
+
+unsigned fs_mem_dirs_open(unsigned *most) {
+    unsigned n = root_opens;
+    for (int i = 0; i < FS_MEM_ENTRIES; i++)
+        if (nodes[i].used)
+            n += nodes[i].opens;
+    if (most)
+        *most = dirs_most;
+    return n;
 }
 
 unsigned fs_mem_calls(fs_mem_op_t op) {
@@ -1011,6 +1081,7 @@ fs_err_t fs_mem_put(const char *path, const void *data, size_t n) {
         return err;
     if (n)
         memcpy(nd->data, data, n);
+    nd->entry_size = n;
     nd->mtime = fat_time(clock_now);
     return FS_OK;
 }
