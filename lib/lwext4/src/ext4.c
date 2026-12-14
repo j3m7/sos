@@ -493,12 +493,11 @@ int ext4_umount_drop(const char *mount_point)
 
 	struct ext4_bcache *bc = mp->fs.bdev->bc;
 #if CONFIG_JOURNALING_ENABLE
-	if (mp->fs.curr_trans) {
-		jbd_trans_drop(&mp->jbd_journal, mp->fs.curr_trans);
-		mp->fs.curr_trans = NULL;
-	}
+	/* The mount's own journal: a failed stop has already let go of
+	 * fs.jbd_journal, and left its transactions behind. */
 	if (ext4_sb_feature_com(&mp->fs.sb, EXT4_FCOM_HAS_JOURNAL))
-		jbd_journal_drop(&mp->jbd_journal);
+		jbd_journal_drop(&mp->jbd_journal, mp->fs.curr_trans);
+	mp->fs.curr_trans = NULL;
 	mp->fs.jbd_journal = NULL;
 	mp->fs.jbd_fs = NULL;
 #endif
@@ -651,10 +650,10 @@ Finish:
 	return r;
 }
 
-__unused
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
 int (*ext4_trans_start_hook)(void);
 
+__unused
 static int __ext4_trans_start(struct ext4_mountpoint *mp)
 {
 	int r = EOK;
@@ -671,6 +670,7 @@ static int __ext4_trans_start(struct ext4_mountpoint *mp)
 			goto Finish;
 		}
 		mp->fs.curr_trans = trans;
+		mp->fs.trans_changed = false;	/* Changed by SOS */
 	}
 Finish:
 	return r;
@@ -686,6 +686,10 @@ static int __ext4_trans_stop(struct ext4_mountpoint *mp)
 		struct jbd_trans *trans = mp->fs.curr_trans;
 		r = jbd_journal_commit_trans(journal, trans);
 		mp->fs.curr_trans = NULL;
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a commit that
+		 * fails leaves its changes in the cache, unjournalled. */
+		if (r != EOK)
+			mp->fs.bdev->write_error = EROFS;
 	}
 	return r;
 }
@@ -698,6 +702,13 @@ static void __ext4_trans_abort(struct ext4_mountpoint *mp)
 		struct jbd_trans *trans = mp->fs.curr_trans;
 		jbd_journal_free_trans(journal, trans, true);
 		mp->fs.curr_trans = NULL;
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the abort rolls
+		 * back only blocks an older transaction holds, so a change it
+		 * leaves in the cache must not be written (decision 32). An
+		 * abort before any change (a refusal) leaves the card
+		 * writable. */
+		if (mp->fs.trans_changed)
+			mp->fs.bdev->write_error = EROFS;
 	}
 }
 

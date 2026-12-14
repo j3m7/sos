@@ -8,9 +8,11 @@
 //   test_ext4_cuts.c rebuilds them), recovered with each of the recovery's allocations failed
 //   in turn. ext4_recover() fails (ENOMEM) instead of asserting; mounted again with memory, the
 //   recovery finishes and e2fsck finds nothing.
-// - Stopping the journal: after the workload, each allocation of ext4_journal_stop() failed in
-//   turn. No assert; if the stop fails, the needs-recovery flag is still set, and the next
-//   mount's recovery leaves a clean volume.
+// - Starting the journal with each of its allocations failed in turn: it fails before writing
+//   anything (the flush's buffer is allocated there, decision 33). The stop allocates nothing.
+// - A call failing inside its transaction (a directory's removal, each allocation failed in
+//   turn), then the mount let go with ext4_umount_drop(): nothing written, nothing freed twice,
+//   and the next mount's recovery leaves a clean volume.
 // - Checkpoint writes that fail (decision 34): three writes failed (the RAM disk's write
 //   faults) while a file is written and a directory made and removed, the window moved over
 //   their writes. The journal's stop succeeds, or fails with the needs-recovery flag kept, and
@@ -170,7 +172,77 @@ static bool recovery_cut(uint8_t *cut, uint8_t *scratch, size_t k, unsigned *fai
 }
 
 // After the workload, the stop and the unmount with allocation n failing, for every n.
-static bool stop_fails(const uint8_t *formatted, unsigned *flag_kept)
+// The journal's start with each of its allocations failed in turn: it fails before writing
+// anything, and the volume is as it was. Then its stop, which allocates nothing (the flush's
+// buffer is the start's): checked, so that a change that adds one is seen.
+static bool start_and_stop(const uint8_t *formatted, unsigned *starts_failed)
+{
+    uint8_t *img = malloc(IMAGE_BYTES);
+    if (!img)
+        exit(2);
+    for (uint64_t n = 1;; n++) {
+        memcpy(img, formatted, IMAGE_BYTES);
+        ramdisk_t rd;
+        ramdisk_wrap(&rd, img, IMAGE_BYTES);
+        int r = mount_only(&rd);
+        if (r == EOK)
+            r = ext4_recover(MP);
+        if (r != EOK) {
+            fprintf(stderr, "start: mount failed: %d\n", r);
+            free(img);
+            return false;
+        }
+        uint64_t w0 = rd.writes;
+        ramdisk_allocs = 0;
+        ramdisk_alloc_fail_at = n;
+        r = ext4_journal_start(MP);
+        bool reached = ramdisk_allocs >= n;
+        ramdisk_alloc_fail_at = 0;
+        if (r != EOK) {
+            ++*starts_failed;
+            if (rd.writes != w0) {
+                fprintf(stderr, "start, allocation %llu: failed (%d) after writing %llu "
+                        "blocks\n", (unsigned long long)n, r,
+                        (unsigned long long)(rd.writes - w0));
+                free(img);
+                return false;
+            }
+            let_go();
+            if (!recovers_clean(&rd, "start, allocation", (size_t)n)) {
+                free(img);
+                return false;
+            }
+            continue;
+        }
+        if (!reached) {
+            // Started with every allocation it made: now the stop, after the workload.
+            ext4_workload_t w = {.files = FILES};
+            ext4_workload_run(&w);
+            ramdisk_allocs = 0;
+            r = ext4_journal_stop(MP);
+            let_go();
+            if (w.failed || r != EOK || ramdisk_allocs) {
+                fprintf(stderr, "stop: %d workload calls failed, the stop gave %d and made "
+                        "%llu allocations (none expected)\n", w.failed, r,
+                        (unsigned long long)ramdisk_allocs);
+                free(img);
+                return false;
+            }
+            break;
+        }
+        ext4_journal_stop(MP);
+        let_go();
+    }
+    free(img);
+    return true;
+}
+
+// A call that fails inside its transaction, then the mount let go without writing
+// (ext4_umount_drop()): a directory's removal, with each of its allocations failed in turn.
+// The removal keeps write-back on, so its earlier transactions are still in memory, sharing
+// block records with the one that fails; a failed rollback must leave them intact (ASan). Then
+// the next mount's recovery leaves a clean volume.
+static bool aborts(const uint8_t *formatted, unsigned *calls_failed)
 {
     uint8_t *img = malloc(IMAGE_BYTES);
     if (!img)
@@ -182,40 +254,46 @@ static bool stop_fails(const uint8_t *formatted, unsigned *flag_kept)
         int r = mount_only(&rd);
         if (r == EOK && (r = ext4_recover(MP)) == EOK)
             r = ext4_journal_start(MP);
-        ext4_workload_t w = {.files = FILES};
         if (r == EOK)
-            ext4_workload_run(&w);
-        if (r != EOK || w.failed) {
-            fprintf(stderr, "stop: the workload failed: %d, %d calls\n", r, w.failed);
+            r = ext4_dir_mk(MP "d");
+        for (int i = 0; r == EOK && i < 8; i++) {
+            char path[64];
+            ext4_file f;
+            snprintf(path, sizeof path, MP "d/f%d", i);
+            if ((r = ext4_fopen(&f, path, "wb")) == EOK) {
+                r = ext4_fwrite(&f, "xyz", 3, NULL);
+                ext4_fclose(&f);
+            }
+        }
+        if (r != EOK) {
+            fprintf(stderr, "aborts: setup failed: %d\n", r);
             free(img);
             return false;
         }
         ramdisk_allocs = 0;
         ramdisk_alloc_fail_at = n;
-        int rs = ext4_journal_stop(MP);
+        r = ext4_dir_rm(MP "d");
         bool reached = ramdisk_allocs >= n;
         ramdisk_alloc_fail_at = 0;
-        if (rs == EOK)
+        // A call can return EOK after a change it made was refused (lwext4 drops some
+        // results, a flush's among them); the backend reads the device's refusal after each
+        // call, as here.
+        if (r == EOK && !rd.bd.write_error) {
+            ext4_journal_stop(MP);
             let_go();
-        else if (!drop(&rd, "stop, allocation", n)) {
+        } else {
+            ++*calls_failed;
+            if (!drop(&rd, "aborts, allocation", n)) {
+                free(img);
+                return false;
+            }
+        }
+        if (!recovers_clean(&rd, "aborts, allocation", (size_t)n)) {
             free(img);
             return false;
         }
         if (!reached)
             break;
-        if (rs != EOK) {
-            if (!(incompat(&rd) & INCOMPAT_RECOVER)) {
-                fprintf(stderr, "stop, allocation %llu: failed (%d) but cleared the "
-                        "needs-recovery flag\n", (unsigned long long)n, rs);
-                free(img);
-                return false;
-            }
-            ++*flag_kept;
-        }
-        if (!recovers_clean(&rd, "stop, allocation", (size_t)n)) {
-            free(img);
-            return false;
-        }
     }
     free(img);
     return true;
@@ -449,11 +527,18 @@ int main(int argc, char **argv)
             ok = recovery_cut(cut, scratch, k + 1, &failed_runs);
         }
     }
-    unsigned flag_kept = 0, stops_failed = 0;
+    unsigned starts_failed = 0, calls_failed = 0, stops_failed = 0;
     if (ok)
         ok = hook_refuses(formatted);
     if (ok)
-        ok = stop_fails(formatted, &flag_kept);
+        ok = start_and_stop(formatted, &starts_failed);
+    if (ok)
+        ok = aborts(formatted, &calls_failed);
+    if (ok && (!starts_failed || !calls_failed)) {
+        fprintf(stderr, "no allocation failed the journal's start (%u) or a removal (%u)\n",
+                starts_failed, calls_failed);
+        ok = false;
+    }
     if (ok)
         ok = write_faults(formatted, &stops_failed);
     if (ok && !stops_failed) {
@@ -462,8 +547,9 @@ int main(int argc, char **argv)
         ok = false;
     }
     printf("%zu writes, %u cuts recovered with failures (%u recoveries failed cleanly); "
-           "stop: %u failed with the flag kept; write faults: %u stops failed with the flag "
-           "kept; refusals at transaction start: %s\n", n_writes, sampled, failed_runs, flag_kept, stops_failed,
+           "start: %u failed, writing nothing; removal: %u failed and let go; write faults: %u "
+           "stops failed with the flag kept; refusals at transaction start: %s\n", n_writes,
+           sampled, failed_runs, starts_failed, calls_failed, stops_failed,
            ok ? "ok" : "FAILED");
     for (size_t i = 0; i < n_writes; i++)
         free(writes[i].data);

@@ -136,10 +136,10 @@ int jbd_journal_start(struct jbd_fs *jbd_fs,
 		      struct jbd_journal *journal);
 int jbd_journal_stop(struct jbd_journal *journal);
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): frees the journal's transactions,
- * records and buffer without any I/O, for ext4_umount_drop(); the cache's
- * write callbacks must already be detached. */
-void jbd_journal_drop(struct jbd_journal *journal);
-void jbd_trans_drop(struct jbd_journal *journal, struct jbd_trans *trans);
+ * the open one (curr, or NULL) among them, its records and its buffer without
+ * any I/O, for ext4_umount_drop(); the cache's blocks are dropped after, so
+ * their write callbacks never run. */
+void jbd_journal_drop(struct jbd_journal *journal, struct jbd_trans *curr);
 struct jbd_trans *
 jbd_journal_new_trans(struct jbd_journal *journal);
 int jbd_trans_set_block_dirty(struct jbd_trans *trans,

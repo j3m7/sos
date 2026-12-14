@@ -191,7 +191,9 @@ it. Offer upstream.
 - Allocation failures. Building the revoke tree, replaying a block and rolling a transaction's
   blocks back asserted when memory ran out, and an assert resets SOS's board. Each now returns
   `ENOMEM`. Recovery ends at the first error and runs the replay only after the revoke pass
-  succeeded; the revoke tree is freed either way.
+  succeeded; the revoke tree is freed either way. A rollback that can't get its block leaves the
+  block's record with the older transaction whose buffer it holds, as a finished one does;
+  freed with the failing transaction, the record left that buffer pointing at freed memory.
 - Recovery that leaves a block unreplayed. A block the replay couldn't read or write was
   skipped, and `ext4_recover()` returned `EOK` and cleared the needs-recovery flag, so the
   volume was left with half a transaction (the test found a block claimed twice). The first
@@ -223,6 +225,29 @@ caller's transaction can't be started again after them.
 transaction when the memory left is below the reserve a commit needs, so that a commit doesn't
 fail for memory halfway.
 
+### `src/ext4_blockdev.c`, `src/ext4_trans.c`, `src/ext4.c`, `src/ext4_journal.c`: no writes after an error
+
+docs/design/ext4.md decisions 32 and 34; `tests/test_ext4_journal_nomem.c` (the removal with
+each allocation failed) checks it. Offer upstream: Linux's journal abort does the same.
+
+lwext4 kept writing after an error inside a transaction, and what it wrote was half a change:
+
+- An abort rolls back only the blocks an older transaction also holds; a block the aborted one
+  changed first stays changed, and dirty, in the cache. With write-back on (`ext4_dir_rm()`
+  turns it on), the call's own closing flush wrote it to the card.
+- A block that couldn't join its transaction (`jbd_trans_set_block_dirty()`, ENOMEM) was left
+  out of it, most callers drop that result, and the transaction committed without the change,
+  which the flush then wrote outside the journal. The test found a block bitmap so written: a
+  block marked used that nothing owns.
+
+Now the block device's `write_error` refuses every write (`EROFS`) after any of: an abort of a
+transaction that marked a block dirty (`ext4_fs.trans_changed`), a block that couldn't join its
+transaction, a commit that failed, or an error the journal keeps (`jbd_journal_fail()`). A
+refusal before any change (the budget's hook, a name that exists) leaves the card writable. The
+next mount clears it. Since lwext4 drops some results (a flush's, among others), a call can
+return `EOK` after its writes were refused: the caller reads `write_error` after each call, and
+lets the mount go with `ext4_umount_drop()` (below) if it is set.
+
 ### `src/ext4.c`, `src/ext4_journal.c`, `src/ext4_bcache.c`: unmount without writing
 
 docs/design/ext4.md decisions 32 and 34. SOS's addition.
@@ -230,7 +255,8 @@ docs/design/ext4.md decisions 32 and 34. SOS's addition.
 After an error inside a transaction the card is read-only until the next mount, and that
 unmount must write nothing: not the cache's dirty blocks, not the journal's stop, not the
 superblock. `ext4_umount_drop()` frees the open transaction, the journal's transactions and
-block records (`jbd_trans_drop()`, `jbd_journal_drop()`) and every cached block
+block records (`jbd_journal_drop()`: every buffer first, then every record, since a record
+holds buffers of several transactions) and every cached block
 (`ext4_bcache_drop_all()`), with no I/O, and lets go of the mount and its block device. The
 journal's needs-recovery flag stays as the card has it, so the next mount's recovery finishes
 whatever the log holds.
@@ -242,7 +268,8 @@ docs/design/ext4.md §5.2, 4. Offer upstream (lwext4 has no time source at all).
 A new inode's access, change and modification times were 0, and so was the superblock's making
 time. `ext4_time_hook`, if set, gives the time (UTC seconds) they take, and the creation time
 too where the inode has room for it. Without it they stay 0. Later times are the file layer's
-to set (§4.4).
+to set (§4.4). lwext4 writes no epoch bits, so from 2038 Linux reads its times as before 1970;
+a limit kept for now.
 
 ### `src/ext4_mkfs.c`, `include/ext4_mkfs.h`: the directory hash's seed from the caller
 
@@ -250,7 +277,8 @@ docs/design/ext4.md §5.2, 5. Offer upstream.
 
 `ext4_mkfs()` wrote the same four constants as every volume's hash seed, so anyone could
 make names that land in one hash bucket. `ext4_mkfs_info` gains `hash_seed`: the caller's
-words, or the old constants if all four are 0. `sd format` gives random words.
+words, or the old constants if all four are 0. `sd format` is to give random words (#1272);
+the tests give none.
 
 ### `src/ext4_fs.c`: a new inode's generation
 

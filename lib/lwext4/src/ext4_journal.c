@@ -108,6 +108,16 @@ do {									\
 		var -= (jbd_get32((sb), maxlen) - jbd_get32((sb), first));	\
 } while (0)
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the journal's first error is
+ * kept, and nothing more is written to the card (as Linux's journal abort). */
+static int jbd_journal_fail(struct jbd_journal *journal, int r)
+{
+	if (!journal->error)
+		journal->error = r;
+	journal->jbd_fs->bdev->write_error = EROFS;
+	return journal->error;
+}
+
 static inline int32_t
 trans_id_diff(uint32_t x, uint32_t y)
 {
@@ -1386,7 +1396,7 @@ static int jbd_journal_flush_trans(struct jbd_trans *trans)
 	struct ext4_fs *fs = journal->jbd_fs->inode_ref.fs;
 	void *tmp_data = journal->flush_buf;
 	if (!tmp_data)
-		return journal->error = ENOMEM;
+		return jbd_journal_fail(journal, ENOMEM);
 
 	TAILQ_FOREACH_SAFE(jbd_buf, &trans->buf_queue, buf_node,
 			tmp) {
@@ -1405,7 +1415,7 @@ static int jbd_journal_flush_trans(struct jbd_trans *trans)
 			if (r != EOK) {
 				if (buf)
 					ext4_block_set(fs->bdev, &block);
-				return journal->error = r;
+				return jbd_journal_fail(journal, r);
 			}
 			memcpy(tmp_data, jbd_block.data,
 					journal->block_size);
@@ -1490,21 +1500,17 @@ jbd_journal_purge_cp_trans(struct jbd_journal *journal,
 	return EOK;
 }
 
-static inline void
-jbd_trans_remove_block_rec(struct jbd_journal *journal,
-			   struct jbd_block_rec *block_rec,
-			   struct jbd_trans *trans);
-
-/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction's memory, freed
- * without I/O or a look at the cache (ext4_umount_drop()). */
-void jbd_trans_drop(struct jbd_journal *journal, struct jbd_trans *trans)
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction's buffers and
+ * revoke records, freed without I/O or a look at the cache; its block records
+ * are left to jbd_journal_drop(). */
+static void jbd_trans_drop_bufs(struct jbd_trans *trans)
 {
 	struct jbd_buf *jbd_buf, *tmp;
 	struct jbd_revoke_rec *rec, *tmp2;
-	struct jbd_block_rec *block_rec, *tmp3;
 	TAILQ_FOREACH_SAFE(jbd_buf, &trans->buf_queue, buf_node, tmp) {
-		TAILQ_REMOVE(&jbd_buf->block_rec->dirty_buf_queue, jbd_buf,
-			     dirty_buf_node);
+		if (jbd_buf->block_rec)
+			TAILQ_REMOVE(&jbd_buf->block_rec->dirty_buf_queue,
+				     jbd_buf, dirty_buf_node);
 		TAILQ_REMOVE(&trans->buf_queue, jbd_buf, buf_node);
 		ext4_free(jbd_buf);
 	}
@@ -1512,25 +1518,30 @@ void jbd_trans_drop(struct jbd_journal *journal, struct jbd_trans *trans)
 		RB_REMOVE(jbd_revoke_tree, &trans->revoke_root, rec);
 		ext4_free(rec);
 	}
-	LIST_FOREACH_SAFE(block_rec, &trans->tbrec_list, tbrec_node, tmp3)
-		jbd_trans_remove_block_rec(journal, block_rec, trans);
-	ext4_free(trans);
 }
 
-void jbd_journal_drop(struct jbd_journal *journal)
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the journal's memory, the open
+ * transaction's (curr, or NULL) with it, freed without I/O (ext4_umount_drop()).
+ * A block record can hold buffers of several transactions, whichever owns it,
+ * so every buffer goes first, then every record, then the transactions. */
+void jbd_journal_drop(struct jbd_journal *journal, struct jbd_trans *curr)
 {
-	struct jbd_trans *trans;
+	struct jbd_trans *trans, *tmp;
 	struct jbd_block_rec *block_rec;
-	while ((trans = TAILQ_FIRST(&journal->cp_queue))) {
-		TAILQ_REMOVE(&journal->cp_queue, trans, trans_node);
-		jbd_trans_drop(journal, trans);
-	}
-	/* Records a transaction gave up (an owner of NULL). */
+	if (curr)
+		jbd_trans_drop_bufs(curr);
+	TAILQ_FOREACH(trans, &journal->cp_queue, trans_node)
+		jbd_trans_drop_bufs(trans);
 	while ((block_rec = RB_MIN(jbd_block, &journal->block_rec_root))) {
 		RB_REMOVE(jbd_block, &journal->block_rec_root, block_rec);
-		if (block_rec->trans)
-			LIST_REMOVE(block_rec, tbrec_node);
 		ext4_free(block_rec);
+	}
+	/* The transactions' lists of records name freed memory now: they
+	 * aren't walked again. */
+	ext4_free(curr);
+	TAILQ_FOREACH_SAFE(trans, &journal->cp_queue, trans_node, tmp) {
+		TAILQ_REMOVE(&journal->cp_queue, trans, trans_node);
+		ext4_free(trans);
 	}
 	ext4_free(journal->flush_buf);
 	journal->flush_buf = NULL;
@@ -1620,8 +1631,8 @@ static uint32_t jbd_journal_alloc_block(struct jbd_journal *journal,
 		int r = jbd_journal_purge_cp_trans(journal, true, true);
 		if (r == EOK && journal->last == journal->start)
 			r = EIO;
-		if (r != EOK && !journal->error)
-			journal->error = r;
+		if (r != EOK)
+			jbd_journal_fail(journal, r);
 	}
 
 	return start_block;
@@ -1716,13 +1727,17 @@ jbd_trans_finish_callback(struct jbd_journal *journal,
 				 * a block that can't be had (ENOMEM from the
 				 * cache, or EIO) leaves the rollback undone and
 				 * the error in the journal, where it asserted;
-				 * nothing commits or flushes after it. */
+				 * nothing commits or flushes after it. The
+				 * record still goes back to the transaction
+				 * whose buffer it holds, as below, so this
+				 * one's end doesn't free it. */
 				r = ext4_block_get_noread(fs->bdev,
 							&block,
 							block_rec->lba);
 				if (r != EOK) {
-					if (!journal->error)
-						journal->error = r;
+					jbd_trans_change_ownership(block_rec,
+							jbd_buf->trans);
+					jbd_journal_fail(journal, r);
 					return;
 				}
 				r = jbd_block_get(journal->jbd_fs,
@@ -1730,8 +1745,9 @@ jbd_trans_finish_callback(struct jbd_journal *journal,
 							jbd_buf->jbd_lba);
 				if (r != EOK) {
 					ext4_block_set(fs->bdev, &block);
-					if (!journal->error)
-						journal->error = r;
+					jbd_trans_change_ownership(block_rec,
+							jbd_buf->trans);
+					jbd_journal_fail(journal, r);
 					return;
 				}
 				memcpy(block.data, jbd_block.data,
@@ -2299,8 +2315,7 @@ static void jbd_trans_end_write(struct ext4_bcache *bc __unused,
 	 * let the log forget it. */
 	if (res != EOK) {
 		trans->error = res;
-		if (!journal->error)
-			journal->error = res;
+		jbd_journal_fail(journal, res);
 	}
 
 	TAILQ_REMOVE(&trans->buf_queue, jbd_buf, buf_node);
