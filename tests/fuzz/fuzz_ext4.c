@@ -247,7 +247,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (ext4_device_register(&rd.bd, "sd") != EOK)
         abort();
     if (ext4_mount("sd", MP, false) == EOK) {
-        if (ext4_recover(MP) == EOK && ext4_journal_start(MP) == EOK) {
+        bool started = ext4_recover(MP) == EOK && ext4_journal_start(MP) == EOK;
+        if (started) {
             walked = 0;
             walk(MP, 0);
             put(MP "many/new", 3000, 3);
@@ -256,9 +257,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             ext4_fremove(MP "many/a-rather-long-name-to-fill-blocks-001");
             ext4_dir_mk(MP "etc/made");
             ext4_dir_rm(MP "etc/deep");
-            ext4_journal_stop(MP);
         }
-        ext4_umount(MP);
+        // As the backend does (lib/lwext4/SOS-CHANGES.md): once the device refuses writes,
+        // or the journal's stop fails, the mount is let go without writing.
+        if (rd.bd.write_error || (started && ext4_journal_stop(MP) != EOK))
+            ext4_umount_drop(MP);
+        else
+            ext4_umount(MP);
     }
     ext4_device_unregister("sd");
     ext4_mem_set_budget(0);
