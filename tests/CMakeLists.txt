@@ -490,12 +490,12 @@ add_test(NAME watch_frame COMMAND test_watch_frame)
 add_executable(test_fsterm test_fsterm.c ${SOS_ROOT}/src/edit/fsterm.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_fsterm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME fsterm COMMAND test_fsterm)
-# src/edit/edit.c: `edit <file>` on a card in memory (tests/stubs/ff.h, under the file layer's
-# stub backend): saving through <file>.~edit, what a leftover means, a file changed since it was
+# src/edit/edit.c: `edit <file>` through the file layer over its card in memory (src/fs/fs_mem.c,
+# FS_MEM_SRC): saving through <file>.~edit, what a leftover means, a file changed since it was
 # opened, 64-bit sizes (#539), a full card, the shell's cred.
 add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_STUB_SRC})
+    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release)
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
@@ -1019,22 +1019,22 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     add_test(NAME pwverify COMMAND test_pwverify)
 
     # src/lua/lua_hash.c: sos.hash, sos.hmac and sos.hashfile's core 0 side, against published
-    # test vectors; sos.hashfile's file from a card in memory (tests/stubs), reached through the
-    # file layer (tests/fs_stub_backend.c).
+    # test vectors; sos.hashfile's file through the file layer over its card in memory
+    # (src/fs/fs_mem.c, FS_MEM_SRC).
     add_executable(test_lua_hash ${SOS_ROOT}/src/core/loopwake.c test_lua_hash.c ${SOS_ROOT}/src/lua/lua_hash.c
-        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/path.c ${FS_STUB_SRC})
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
     target_include_directories(test_lua_hash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src)
     target_link_libraries(test_lua_hash PRIVATE wolfcrypt_host)
     add_test(NAME lua_hash COMMAND test_lua_hash)
 
-    # src/files/sums.c: sha1sum, sha256sum, sha512sum and -c, over a card in memory (tests/stubs),
-    # which the file layer reaches through tests/fs_stub_backend.c (FS_STUB_SRC).
+    # src/files/sums.c: sha1sum, sha256sum, sha512sum and -c, through the file layer over its
+    # card in memory (src/fs/fs_mem.c, FS_MEM_SRC).
     add_executable(test_sums ${SOS_ROOT}/src/core/loopwake.c test_sums.c ${SOS_ROOT}/src/files/sums.c
         ${SOS_ROOT}/src/files/sums_parse.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/files/sha256hw.c fake_sha256.c
         ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${FS_STUB_SRC})
+        ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${FS_MEM_SRC})
     target_include_directories(test_sums PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_link_libraries(test_sums PRIVATE wolfcrypt_host)
@@ -1187,12 +1187,12 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
 
     # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
     # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489). The
-    # file layer reaches the test's FatFs stand-ins (FS_STUB_SRC, which brings timeconv.c).
+    # file layer reaches its card in memory (src/fs/fs_mem.c, FS_MEM_SRC).
     add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
-        ${SOS_ROOT}/src/files/path.c ${FS_STUB_SRC})
+        ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
     target_include_directories(test_certstore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src)
     target_compile_definitions(test_certstore PRIVATE
