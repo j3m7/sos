@@ -59,9 +59,32 @@ def resolve(tool, elf, addrs):
     return names
 
 
+def load_syms(tool, elf):
+    # Function address -> the ELF's symbol: GCC's clones keep their suffix there
+    # (foo.constprop.0), as in the .su files, where DWARF (addr2line) says foo.
+    syms = {}
+    out = subprocess.run([tool, elf], check=True, capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        p = line.split()
+        if len(p) == 3 and p[1] in "tTwW":
+            syms.setdefault(int(p[0], 16) & ~1, p[2])
+    return syms
+
+
+def base_name(sym):
+    return sym.split(".", 1)[0]         # foo.isra.0.constprop.0 -> foo
+
+
+def clone_name(sym):
+    # The ELF numbers its clones (foo.constprop.0), the .su files don't (foo.constprop).
+    return re.sub(r"\.\d+(?=\.|$)", "", sym)
+
+
 def load_su(build_dir):
-    # (file's base name, function) -> (bytes, kind); a name alone where it's unique.
-    by_file, by_name = {}, collections.defaultdict(set)
+    # (source's full path, symbol) -> (bytes, kind); the paths are the compiler's, relative to
+    # the build directory, made absolute without resolving links, as addr2line gives them.
+    by_key, by_sym, by_base = {}, collections.defaultdict(set), collections.defaultdict(set)
+    build_dir = os.path.abspath(build_dir)      # lexically: a build directory is often a link
     for root, _, files in os.walk(build_dir):
         for f in files:
             if not f.endswith(".su"):
@@ -70,22 +93,34 @@ def load_su(build_dir):
                 for line in fh:
                     m = SU.match(line)
                     if m:
-                        key = (os.path.basename(m[1]), m[2])
-                        by_file[key] = (int(m[3]), m[4])
-                        by_name[m[2]].add(key)
-    if not by_file:
+                        key = (os.path.normpath(os.path.join(build_dir, m[1])), clone_name(m[2]))
+                        # A function in a header has one copy per file that uses it: the
+                        # largest frame of them.
+                        frame = (int(m[3]), m[4])
+                        if key not in by_key or frame[0] > by_key[key][0]:
+                            by_key[key] = frame
+                        by_sym[key[1]].add(key)
+                        by_base[(key[0], base_name(m[2]))].add(key)
+                        by_base[(None, base_name(m[2]))].add(key)
+    if not by_key:
         sys.exit(f"stack-attrib: no .su files under {build_dir}: configure it with "
                  "-DSOS_STACK_USAGE=ON")
-    return by_file, by_name
+    return by_key, by_sym, by_base
 
 
-def su_frame(su, name, path):
-    by_file, by_name = su
-    key = (os.path.basename(path.split(":")[0]), name)
-    if key in by_file:
-        return by_file[key]
-    if len(by_name.get(name, ())) == 1:
-        return by_file[next(iter(by_name[name]))]
+def su_frame(su, sym, path):
+    # The frame of symbol sym, defined in path, or None. The other build may have cloned the
+    # function another way (foo in one, foo.constprop.0 in the other): then the one function of
+    # that name in that file, or in the whole image.
+    by_key, by_sym, by_base = su
+    path = os.path.normpath(path) if path else None
+    sym = clone_name(sym)
+    if (path, sym) in by_key:
+        return by_key[(path, sym)]
+    for keys in (by_base.get((path, base_name(sym)), ()), by_sym.get(sym, ()),
+                 by_base.get((None, base_name(sym)), ())):
+        if len(keys) == 1:
+            return by_key[next(iter(keys))]
     return None
 
 
@@ -109,7 +144,7 @@ def unhooked_callees(tool, elf, fn_name):
     return out
 
 
-def report(kind, head, frames, args, traced_su, release_su):
+def report(kind, head, frames, args, syms, traced_su, release_su):
     deepest, paint, calls = int(head[2]), int(head[3]), int(head[4])
     fns = sorted({fn & ~1 for _, fn, _ in frames})
     sites = sorted({(s & ~1) - 1 for _, _, s in frames if s and s < 0xFFFFFF00})
@@ -122,41 +157,61 @@ def report(kind, head, frames, args, traced_su, release_su):
     rel_col = release_su is not None
     print(f"{'depth':>5} {'+':>5}" + (f" {'rel +':>5}" if rel_col else "") +
           "  function  (called from)")
-    prev, rel_total, unknown, last = None, None, [], None
+    prev, rel_total, unknown, inlined, gone, last = None, None, [], [], [], None
+    outermost = True
     for depth, fn, site in frames:
-        add = None if prev is None else depth - prev
+        add = depth if prev is None else depth - prev
         prev = depth
-        fname, fpath = (names.get(fn & ~1) or [("??", "")])[0]
-        last = fname
+        dwarf = names.get(fn & ~1) or [("??", "")]
+        # The ELF's symbol (a clone's suffix included) for the lookups; DWARF's name if none.
+        sym = syms.get(fn & ~1, dwarf[0][0])
+        fpath = dwarf[0][1].rsplit(":", 1)[0]
+        last = sym
         rel = ""
         if rel_col:
-            if add is None:
-                rel_total = depth                 # what was open before the hooks were armed
-            elif add == 0:
-                rel = "+0"                        # inlined: no frame of its own
+            r = su_frame(release_su, sym, fpath)
+            if add == 0:
+                # Inlined into its caller here, so no frame of its own. If Release has it out of
+                # line, it may have a frame there that this chain doesn't count.
+                rel = "+0"
+                if r and r[0]:
+                    rel = "+0?"
+                    inlined.append(f"{sym} ({r[0]})")
+                rel_add = 0
             else:
-                t, r = su_frame(traced_su, fname, fpath), su_frame(release_su, fname, fpath)
+                t = su_frame(traced_su, sym, fpath)
                 if t is None:
-                    unknown.append(fname)
+                    unknown.append(sym)
                     rel_add = add
                 else:
-                    # What isn't the frame (the registers an exception pushes) stays as it is; a
-                    # function inlined away in Release has no frame there.
+                    # What isn't the frame stays as it is: below the outermost call, what was
+                    # open before the hooks were armed; for a handler, the registers the
+                    # exception pushed. A function inlined away in Release has no frame there.
                     rel_add = add - t[0] + (r[0] if r else 0)
+                    if r is None:
+                        gone.append(sym)
                     if "dynamic" in t[1] or (r and "dynamic" in r[1]):
-                        unknown.append(fname + " (dynamic frame)")
-                rel = f"{rel_add:+d}"
-                rel_total += rel_add
+                        unknown.append(sym + " (dynamic frame)")
+            rel = rel or f"{rel_add:+d}"
+            rel_total = rel_add if rel_total is None else rel_total + rel_add
         if site >= 0xFFFFFF00:
             where = f"interrupt entry, EXC_RETURN 0x{site:08x}"
         else:
             chain = names.get((site & ~1) - 1, [])
             # Innermost first: the call itself, then the functions it was inlined into.
             where = " in ".join(f"{f} {os.path.basename(l)}" for f, l in chain) or f"0x{site:08x}"
-        print(f"{depth:5} {'' if add is None else f'{add:+d}':>5}" +
-              (f" {rel:>5}" if rel_col else "") + f"  {fname}  ({where})")
+        # The outermost call's "+" would be everything below it: left blank.
+        plus = "" if outermost else f"{add:+d}"
+        outermost = False
+        print(f"{depth:5} {plus:>5}" + (f" {rel:>5}" if rel_col else "") + f"  {sym}  ({where})")
     if rel_col:
         print(f"as Release builds the same chain: {rel_total} bytes")
+        if inlined:
+            print("  inlined here but out of line in Release, maybe with a frame there (not "
+                  "counted): " + ", ".join(inlined))
+        if gone:
+            print("  inlined into their callers in Release, so counted there or not at all: " +
+                  ", ".join(gone))
         if unknown:
             print("  frames taken as traced (not in the .su files): " + ", ".join(unknown))
     if last and last != "??":
@@ -176,6 +231,7 @@ def main():
                          "-DSOS_STACK_USAGE=ON: frames as Release builds them")
     ap.add_argument("--addr2line", default="arm-none-eabi-addr2line")
     ap.add_argument("--objdump", default="arm-none-eabi-objdump")
+    ap.add_argument("--nm", default="arm-none-eabi-nm")
     args = ap.parse_args()
 
     traces, cur, same = {}, None, False
@@ -196,13 +252,14 @@ def main():
     if not traces:
         sys.exit("stack-attrib: no `mem stack trace` output on stdin")
 
+    syms = load_syms(args.nm, args.elf)
     traced_su = release_su = None
     if args.release:
         traced_su = load_su(os.path.dirname(os.path.abspath(args.elf)))
         release_su = load_su(args.release)
     for kind in ("any", "thread"):
         if kind in traces:
-            report(kind, *traces[kind], args, traced_su, release_su)
+            report(kind, *traces[kind], args, syms, traced_su, release_su)
         elif kind == "thread" and same:
             print("deepest entry with no interrupt active: the same (no interrupt was active at "
                   "the deepest point)")

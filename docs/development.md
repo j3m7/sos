@@ -977,7 +977,10 @@ To find what caused a peak:
    - its name, and where it was called from.
 
    Below each chain, it prints the chain's depth as Release builds it, and the functions without
-   the hooks that the innermost call calls.
+   the hooks that the innermost call calls. The Release figure takes each frame from the `.su`
+   files (GCC's clones, `foo.constprop.0`, included), the outermost call's too. It names what it
+   can't settle: a call inlined in the traced build that Release keeps out of line (`+0?`: its
+   Release frame isn't counted), and a call Release inlines into its caller.
 
 **Reading the result:**
 

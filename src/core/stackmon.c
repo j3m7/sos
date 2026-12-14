@@ -181,7 +181,10 @@ TRACE_RAM void stack_trace_enter(void *fn, void *site, uintptr_t sp) {
     unsigned n = live_n;
     // A call above this one that left without its exit (a longjmp past it) is no longer open:
     // its stack pointer is below this one's. An equal one is a function inlined into its
-    // caller, which shares the caller's frame.
+    // caller, which shares the caller's frame. What this misses: a longjmp out of g back into its
+    // caller f leaves g's entry, and f's next call h prunes it only if h's frame is smaller than
+    // g's. Otherwise g stays in the chain between f and h (as if inlined into f there, when the
+    // frames are equal) until an entry above it. Only Lua longjmps, and it runs on core 1.
     if (n && live[n - 1].sp < sp) {
         do
             n--;
