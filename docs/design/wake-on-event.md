@@ -3,7 +3,7 @@
 Status (2026-12-13): **draft**, reviewed twice by different agents the same day, with their
 findings folded in (§10). The user took the eight decisions in §8 the same day. The note
 follows the measurements in #1222, made with `load polls` (PR #1219). §2.1 comes from a survey
-of every poll in the loop, made on the same date. Phase A's board pass (2026-12-14) timed the
+of every poll in the loop, made on the same date. Phase A's board pass (the same day) timed the
 jobs from start to end and corrected §1, §4, §6 and phase A's goal (§7).
 
 Terms:
@@ -24,7 +24,7 @@ dev-1. Reading the code behind each measurement:
   pass.** #1222 put busy jobs at 20–33% of their time asleep, but it took the time asleep over
   the whole `load polls` window, which also holds the idle passes before and after the job, each
   with its sleep. Timed from the job's start to its end instead (phase A's board pass,
-  2026-12-14, dev-1, `/sys/man/*` three times over):
+  2026-12-13, dev-1, `/sys/man/*` three times over):
   - `sha256sum` over SSH, its lines to the client: no sleep in the job. Its room check never
     failed, as it writes about 135 bytes a step, far under the 2 KB budget. #1222's 23% came
     from 2.7 MB of mail no longer on the card, timed over the window.
@@ -38,7 +38,7 @@ dev-1. Reading the code behind each measurement:
   The causes, from the code and from what phase A changed (§3.1):
   - **The SSH output budget.** A session may write 2 KB per pass (`SESSION_POLL_OUTPUT_BUDGET`,
     `src/ssh/sshd.c:55`), and `session_write_space()` reports only what is left of it
-    (`sshd.c:213-221`). A job that writes more than that a pass stops at the budget, and the loop
+    (`sshd.c:218-228`). A job that writes more than that a pass stops at the budget, and the loop
     sleeps 5 ms, although the room comes back at the very next pass. A detached shell has the
     same budget (`detach.c`, `SSH_DETACH_BUDGET`) and no client behind it, so the budget is all
     that holds it. No interrupt is involved.
@@ -94,7 +94,7 @@ batch job loses more, 25 ms at the median; that is phase 1b (§3.5), after phase
 | TLS `connected`, `recv` and `err` callbacks; TLS has no `sent` callback | `src/tls/tls.c:236,246,268,630` | HTTPS, mail, `fetch` and NTS key exchange. |
 | NTS's UDP receive (`q_udp_recv`), DNS answers, `ping`'s raw receive, the Wi-Fi scan result | `src/time/nts.c:304`, `src/net/resolve.c:51-55`, `src/net/ping.c:105,346`, `src/net/wifi.c:248` | Answers arriving. |
 | Core 1's request: `lua_req.pending = true; __sev();`, and its output ring | `src/lua/lua_core1.c:61-72,74-97` | Already signals; core 1 also sets the wake flag (§3.3). |
-| `shell_hurry()`, 13 callers (12 in `src/files/`, one in `src/mail/mail_read.c`) | `src/shell/shell_core.c:1783-1792` | Becomes the "ready" answer of a step (§3.4). |
+| `shell_hurry()`, 16 callers (12 in `src/files/`, one in `src/mail/mail_read.c`, and phase A's in `sshd.c`, `detach.c` and `chain_step()`) | `src/shell/shell_core.c:1793-1802` | Becomes the "ready" answer of a step (§3.4). |
 | Job stepping: `poll_fg()`, `poll_job()`, `bg_poll()`, `chain_step()`, `shell_sub_step()` | `src/shell/shell_core.c` | Where waits are kept and honoured (§3.4). |
 | `load` and `load polls`: the time asleep and the time between passes | `src/core/load.c`, `src/core/polltime.c` | Show the effect, unchanged. |
 
@@ -197,15 +197,22 @@ Nothing found needs a call at least every 5 ms to be correct. A longer sleep cha
 The first two causes in §1 involve no interrupt, so they need no new sleep. They need the code
 that knows the work is ready to say so through today's `shell_hurry()`:
 
-- **`sshd_poll()`:** a session that used up its budget in this pass while its output buffer
-  still had room hurries. The room is there again at the next pass.
-- **`chain_step()`:** when a later stage took bytes from a ring that an earlier stage found short
-  of room in the same step, the job hurries. The earlier stage has room again.
-- The same for detached shells, which drain 2 KB per pass with no connection behind them.
+- **`sshd_poll()`:** after a session's output has been sent, its shell hurries if it stopped at
+  this pass's budget: a job was offered less room than the output buffer had, once more than
+  half the budget was used, or the shell's output reached the budget, so its input waits. Only
+  while the buffer has room and no backlog holds the job (`ssh_session_output_backlog()`). The
+  room is there again at the next pass.
+- **`detach_poll()`:** a detached shell that wrote more than half its budget in the pass
+  hurries. Its ring keeps the newest bytes, so it always takes more.
+- **`chain_step()`:** when a command took at least an eighth of a ring (512 bytes) whose writer,
+  earlier in the same step, was offered under half of it, the line hurries. The writer has room
+  again.
 
-These are a few lines each, and they can be measured against today's `sleep_ms(5)` before
-anything else changes. They're also the cases where a ready flag could stay set without progress
-(§9), so each hurries only when the consumer actually took bytes in that pass.
+These are a few lines each, measured against today's `sleep_ms(5)` before anything else changes
+(§1, §4). They're also the cases where a ready flag could stay set without progress (§9), so
+each needs bytes to have moved in that pass: more than half the budget written for a session or
+a detached shell, an eighth of the ring read in a line. A job that prints a little on every step
+still sleeps, and a reader that takes a few bytes a step can't keep the loop awake.
 
 ### 3.2 The loop's sleep (phase 1)
 
@@ -312,8 +319,8 @@ Each source sets its class bits, and nothing else, in the callback it already ha
 
 ### 3.4 Jobs: saying what a step waits for (phase 2)
 
-The step's signature stays, so every job command keeps working. The 13 callers of
-`shell_hurry()`, and phase A's new ones, are renamed to `shell_job_ready()` (decision 4). A step
+The step's signature stays, so every job command keeps working. The 16 callers of
+`shell_hurry()`, phase A's three included, are renamed to `shell_job_ready()` (decision 4). A step
 that returns `true` (more to do) may first call:
 
 ```c
@@ -478,7 +485,7 @@ The job still moves, one round per pass. Phase 1b's board pass measures how much
 
 ## 4. Expected gains
 
-From #1222's numbers and the causes in §1; the first three rows are phase A's measurements
+From #1222's numbers and the causes in §1; the first four rows are phase A's measurements
 (§1), the others are expected:
 
 | Measured cost | Phase that addresses it |
@@ -582,6 +589,10 @@ Each phase is a PR, reviewed by a different agent, with a board pass on dev-1.
 6. **Order: phase A first**, since it addresses two of the three measured sleep causes with no
    interrupt work, and is measured against today's sleep. Then phases 1, 1b (decision 8), 2
    and 3.
+   (Remark, 2026-12-13: phase A's board pass found that two of those three measured causes,
+   `sha256sum` over SSH and the piped background hash, were the measuring window's idle passes,
+   not sleeps in the jobs (§1). Phase A still addressed the budget and the ring, where `cat` in
+   a detached shell and a line of two commands slept. The order stands; the reason changed.)
 7. **The longest event wait without its own timeout: 1 s**, a job's worst case after a lost or
    unlisted wake. Not 250 ms, which would wake waiting jobs four times as often.
 8. **Batch steps give way to typing as phase 1b, after phase 1** (§3.5). SFTP slots don't

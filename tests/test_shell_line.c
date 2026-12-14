@@ -2376,7 +2376,9 @@ TEST(chain_reader_draining_a_short_ring_hurries) {
     CHECK(!sh.job.fn);
     CHECK_EQ(rd_len, 40000);
     CHECK(hurried > 0);
-    CHECK(hurried < 40000 / 600);                   // not before the ring has filled
+    // Not before the ring passed half full: the writer runs about 57 steps (700 bytes each), and
+    // gains 100 bytes a step on the reader, so about 20 of them come first.
+    CHECK(hurried < 45);
 }
 
 // A reader that takes nothing: the writer's ring stays full, and with no bytes moved the line

@@ -1380,8 +1380,10 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
         c->cur = -1;
         // It took bytes from a ring whose writer, earlier in this step, was offered under half
         // of it: that writer has room again, so the next pass comes at once, not after the
-        // loop's sleep (wake-on-event.md §3.1). Only when bytes moved, so it can't run on.
-        if (k > 0 && c->ring_short[k - 1] && c->ring[k - 1].len < was && c->cmd[k - 1].running)
+        // loop's sleep (wake-on-event.md §3.1). Only when at least an eighth of the ring moved,
+        // so a reader that takes a few bytes a step can't keep the loop awake.
+        if (k > 0 && c->ring_short[k - 1] && was >= c->ring[k - 1].len + PIPE_RING / 8 &&
+            c->cmd[k - 1].running)
             shell_hurry(sh);
         if (!more) {
             m->running = false;

@@ -702,6 +702,29 @@ TEST(write_space_budget_per_pass) {
     CHECK_EQ(r.cancels, 1);
 }
 
+// wake-on-event.md §3.1: a detached shell held to its budget hurries the next pass (its ring
+// always takes more); one that prints a little on each step still sleeps.
+TEST(budget_used_hurries_the_next_pass) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    job_t j = {.run = true, .fill = true};
+    shell_run_job(&s->sh, job_step, &j);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 0, &why));
+    (void)shell_hurry_take();
+    detach_poll(1, NULL);
+    CHECK_EQ(s->pass_output, SSH_DETACH_BUDGET);
+    CHECK(shell_hurry_take());
+    detach_poll(2, NULL);                           // still held to it
+    CHECK(shell_hurry_take());
+    j.fill = false;
+    j.text = "a line\n";
+    detach_poll(3, NULL);
+    CHECK(s->pass_output > 0 && s->pass_output <= SSH_DETACH_BUDGET / 2);
+    CHECK(!shell_hurry_take());
+    finish();
+}
+
 // --- cleanup ---------------------------------------------------------------------------------
 
 TEST(idle_shell_freed_after_keep_time) {
@@ -1204,6 +1227,7 @@ TEST_MAIN(
     RUN(attach_without_drops_shows_all);
     RUN(attach_ring_without_newline_after_drop);
     RUN(write_space_budget_per_pass);
+    RUN(budget_used_hurries_the_next_pass);
     RUN(idle_shell_freed_after_keep_time);
     RUN(busy_shell_kept_and_idle_clock_restarts);
     RUN(untrusted_key_frees);
