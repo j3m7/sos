@@ -61,7 +61,7 @@ static void watch_syncs(fs_mem_op_t op, fs_id_t id, uint64_t size) {
         syncs[nsyncs++] = (sync_t){id, size, now};
 }
 
-// Every sync from the next one fails as the card's I/O does (FatFs's FR_DISK_ERR), or none does.
+// Every sync from the next one fails as the card's I/O does (FS_IO), or none does.
 static void syncs_fail(bool fail) {
     if (fail)
         fs_mem_fail_from(FS_MEM_SYNC, 1, FS_IO);
