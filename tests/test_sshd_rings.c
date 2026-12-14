@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/loopwake.h"
 #include "fuzz/fake_lwip.h"
 #include "fuzz/sshd_harness.h"
 #include "pico-sshd.h"
@@ -135,6 +136,36 @@ TEST(an_sftp_session_gets_none) {
     sh_end();
 }
 
+// An SFTP session's traffic wakes the loop with its own class, which ends no batch step, and it
+// never has input "waiting" for a shell (wake-on-event.md §3.5, decision 8).
+TEST(an_sftp_sessions_traffic_isnt_typing) {
+    nmsgs = 0;
+    channel_open(0);
+    channel_request(0, true);
+    sftp_init();
+    sh_begin(SH_LOGGED_IN);
+    send_all();
+    CHECK_EQ(sh_reached(), SH_SFTP);
+    ssh_session_t *ss = session0();
+    (void)loop_pass_begin();
+    nmsgs = 0;
+    sftp_init();                                    // more channel data from the client
+    static uint8_t e[4 + sizeof(msgs)];
+    e[0] = 0x10;
+    e[1] = (uint8_t)(nmsgs >> 8);
+    e[2] = (uint8_t)nmsgs;
+    e[3] = 0;
+    memcpy(e + 4, msgs, nmsgs);
+    const uint8_t *d = e;
+    size_t n = 4 + nmsgs;
+    sh_event(&d, &n);
+    fake_irq();                                     // the recv callback
+    CHECK_EQ(loop_pass_begin(), WAKE_SSH_SFTP);
+    CHECK(!ssh_session_input_waiting(ss, false));
+    sh_end();
+    (void)loop_pass_begin();
+}
+
 // A shell asked for on the SFTP channel after the subsystem: the session is still served as SFTP
 // alone (logged in), without the shell's buffers.
 TEST(an_sftp_session_asking_for_a_shell_stays_sftp) {
@@ -172,6 +203,7 @@ TEST(a_second_channel_on_an_sftp_connection_ends_it) {
 TEST_MAIN(
     RUN(a_shell_login_gets_the_shell_buffers);
     RUN(an_sftp_session_gets_none);
+    RUN(an_sftp_sessions_traffic_isnt_typing);
     RUN(an_sftp_session_asking_for_a_shell_stays_sftp);
     RUN(a_second_channel_on_an_sftp_connection_ends_it);
 )

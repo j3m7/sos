@@ -243,10 +243,12 @@ static void console_input(void *param) {
 
 // Console input that the console hasn't read yet, for loop_step_more(): a keystroke that came
 // before a batch step began still ends it, until the console's poll reads it. The counts are read
-// without the stdio lock: a hint.
+// without the stdio lock: a hint. USB input counts only with a terminal attached (DTR): stdio
+// reads it only then, and bytes a host left without DTR would otherwise hold every batch step on
+// the board to a round a pass until a terminal came.
 static bool console_typing(uint32_t own) {
     (void)own;                          // the console's own input counts too: it may be a Ctrl-C
-    if (tud_cdc_available())
+    if (stdio_usb_connected() && tud_cdc_available())
         return true;
 #ifdef uart_default
     if (uart_is_readable(uart_default))

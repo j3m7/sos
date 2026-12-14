@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "core/loopwake.h"
 #include "fake_sha256.h"
 
 #include "ff.h"
@@ -488,6 +489,26 @@ TEST(a_big_file_is_hashed_over_many_steps) {
     CHECK(steps > 10);                  // 4 KB per read, 20 ms per step, 1 ms per clock read
 }
 
+// Someone typing the whole time (wake-on-event.md §3.5): every step gives way after one round,
+// but each still hashes, so the job ends, one read a step, not stalled.
+static bool always_typing(uint32_t own) {
+    (void)own;
+    return true;
+}
+
+TEST(a_hash_still_moves_while_someone_types) {
+    setup();
+    static char million[1000000];
+    memset(million, 'a', sizeof(million));
+    card_put("/big", million, sizeof(million));
+    loop_typing_check(LOOP_TYPING_SSH, always_typing);
+    run("sha256sum big");
+    loop_typing_check(LOOP_TYPING_SSH, NULL);
+    CHECK_OUT(MILLION256 "  big\n");
+    CHECK(steps >= 1000000 / 4096);     // a read a step
+    CHECK(steps < 1000000 / 4096 + 10);
+}
+
 // A '\\' separates like '/' (FatFs, path_resolve()), so the file 'a\\b' names is /a/b; the
 // name is still said as typed, escaped.
 TEST(names_with_backslash_are_escaped_and_control_characters_refused) {
@@ -920,6 +941,7 @@ TEST_MAIN(
     RUN(names_with_a_pipe_in_are_files);
     RUN(ctrl_c_stops_hashing_a_pipe);
     RUN(a_big_file_is_hashed_over_many_steps);
+    RUN(a_hash_still_moves_while_someone_types);
     RUN(names_with_backslash_are_escaped_and_control_characters_refused);
     RUN(a_read_error_is_said);
     RUN(files_are_opened_as_the_shell);

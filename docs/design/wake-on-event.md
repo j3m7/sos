@@ -521,7 +521,8 @@ The job still moves, one round per pass. Phase 1b's board pass measures how much
   Its typed input reaches `rb_in` in the next service; its shell reads that before the next step
   (`poll_job()`), Ctrl-C included.
 - **The typing state is read live,** through checks `sshd.c` (`typing_waits()`) and `main.c`
-  (`console_typing()`: the USB CDC and UART receive counts) register, not once after the
+  (`console_typing()`: the UART's receive count, and USB CDC's while a terminal holds DTR, as
+  stdio reads it only then) register, not once after the
   service: the console's steps run before `sshd_poll()` in the pass. The console needs its
   check as SSH does: a key that came before a step began has no wake in it, and without the
   check only the step running when it came would give way.
@@ -557,7 +558,7 @@ each job timed from start to end); the others are expected:
 | A background job waiting for a time takes turns: +49% | Phase 2 |
 | Lua requests: about 350 a second, core 0 asleep 89% of the time | Phase 1 (core 1's wake): 1000 `sos.time()` calls 2.84 s to 0.29 s, about 3,500 a second |
 | Console and SSH input waits up to 5 ms for the pass: about 3 ms of the idle echo | Phase 1b (their wakes): idle SSH echo median 17.9 ms (23.0 at 5 ms, §4.1); console 0.9 ms (main 2.2) |
-| Typing during another session's batch job: echo median 55 ms against 30 ms idle | Phase 1b (§3.5): 24.9 ms with the hasher in the lower slot, 24.6 in the higher; console echo during an SSH hash 3.9 ms (main 19.0). The hash takes 1–2% longer while someone types, about 2% during a 4 KB paste. Typing during `cp`: median 24 ms, but p90 286 ms, as a round is a card write (§3.5) |
+| Typing during another session's batch job: echo median 55 ms against 30 ms idle | Phase 1b (§3.5): 24.9 ms with the hasher in the lower slot, 24.6 in the higher; console echo during an SSH hash 3.9 ms (main 19.0). The hash takes 1–2% longer while someone types; during a 4 KB paste 2% in two runs, 25% in a first one not explained. Typing during `cp`: median 24 ms, but p90 286 ms, as a round is a card write (§3.5) |
 | Idle passes: about 190 a second | Phase 3: tens a second with a 100 ms cap |
 
 ### 4.1 The ceiling (2026-12-13)
