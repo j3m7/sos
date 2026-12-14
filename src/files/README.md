@@ -157,6 +157,9 @@ together (#357, #1007).
 
 ## `dirtable.c`, `dirtable_ff.c`, `dirtable_board.c`: directory tables (#1008, `SOS_FEATURE_DIRTABLE`)
 
+`dirtable_ff.c` and `dirtable_board.c` are in `src/fs/fat/` since #1198 (FatFs's code, behind the
+backend); `dirtable.c` stays here.
+
 An in-RAM index of large directories, so FatFs finds a name or a free run of entries without
 scanning the directory ([design](../../docs/design/dir-table.md)). **On by default** since
 2026-12-06 (§11 phase 5); `-DSOS_FEATURE_DIRTABLE=OFF` builds without them.

@@ -25,6 +25,7 @@
 
 #include "core/log.h"
 #include "files/sdcard.h"
+#include "fs/fat/fsops_ff.h"
 #include "time/timesync.h"
 
 #define LOG_PATH "/sys/log/fsops.log"

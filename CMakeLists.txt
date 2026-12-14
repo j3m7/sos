@@ -524,8 +524,8 @@ set(SOS_SOURCES_LUA
 # hooks themselves are in the patched ff.c, #if SOS_HAVE_DIRTABLE) and SOS's side of it.
 set(SOS_SOURCES_DIRTABLE
     src/files/dirtable.c
-    src/files/dirtable_board.c
-    src/files/dirtable_ff.c
+    src/fs/fat/dirtable_board.c
+    src/fs/fat/dirtable_ff.c
 )
 # MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
 set(SOS_SOURCES_MAIL
@@ -605,7 +605,7 @@ sos_board_apply(sos)
 # The directory tables' self-check in Debug images (docs/design/dir-table.md §9.4, §12 decision
 # 10): every table answer repeated with a scan. Release images are the fast ones.
 if (SOS_FEATURE_DIRTABLE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set_property(SOURCE src/files/dirtable_ff.c src/files/dirtable_board.c APPEND PROPERTY
+    set_property(SOURCE src/fs/fat/dirtable_ff.c src/fs/fat/dirtable_board.c APPEND PROPERTY
         COMPILE_DEFINITIONS SOS_DIRTABLE_VERIFY=1)
 endif()
 # wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
@@ -1000,8 +1000,8 @@ if (SOS_FSOPS_LOG)
         message(FATAL_ERROR "SOS_FSOPS_LOG=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
             "none: configure with -DSOS_FSOPS_LOG=OFF (docs/design/build-targets.md §4)")
     endif()
-    target_sources(sos PRIVATE src/files/fsops.c src/files/fsops_ff.c)
-    set_source_files_properties(src/files/fsops.c src/files/fsops_ff.c
+    target_sources(sos PRIVATE src/fs/fat/fsops.c src/fs/fat/fsops_ff.c)
+    set_source_files_properties(src/fs/fat/fsops.c src/fs/fat/fsops_ff.c
         PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     target_compile_definitions(sos PRIVATE SOS_HAVE_FSOPS=1)
     message(WARNING "SOS: TEST BUILD: this image traces FatFs removals (SOS_FSOPS_LOG)")
@@ -1091,7 +1091,7 @@ if (SOS_STACK_PROTECTOR)
         src/core/memhold.c src/core/memlimit.c                  # SOS_TEST_COMMANDS
         src/core/trng_dump.c                                    # SOS_TEST_COMMANDS
         src/files/sdfault.c                                     # SOS_TEST_COMMANDS
-        src/files/fsops.c src/files/fsops_ff.c                  # SOS_FSOPS_LOG
+        src/fs/fat/fsops.c src/fs/fat/fsops_ff.c                  # SOS_FSOPS_LOG
         src/core/rootburn.c src/core/rootburn_board.c           # SOS_BURN_IMAGE
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The FatFs removal trace's board side (SOS_FSOPS_LOG, test builds only; files/fsops_ff.h is
+// The FatFs removal trace's board side (SOS_FSOPS_LOG, test builds only; fs/fat/fsops_ff.h is
 // what is recorded and checked): the records go to /sys/log/fsops.log (preallocated, see
 // fsops_command()) from the main loop, a
 // MISMATCH is logged at once and latches the card read-only (files/sdcard.c refuses every
@@ -13,11 +13,18 @@
 #ifndef SOS_FSOPS_H
 #define SOS_FSOPS_H
 
-#if defined(SOS_HAVE_FSOPS) && SOS_HAVE_FSOPS   // host builds of shell and cron: none
-
 #include <stdbool.h>
 
-#include "files/fsops_ff.h"
+// The trace's calls for SOS (src/fs/fat/fsops_ff.c), in every build that links it: who is
+// calling FatFs, the owner (a poller's name, set by the main loop; clears the line) and the line
+// (a command line, set by the shell), copied into each record (cut to 15 and 23 bytes), never
+// pointed to; and whether a MISMATCH latched the card read-only.
+void fsops_owner(const char *owner);
+void fsops_line(const char *line);
+bool fsops_latched(void);
+
+#if defined(SOS_HAVE_FSOPS) && SOS_HAVE_FSOPS   // host builds of shell and cron: none
+
 #include "shell/shell.h"
 
 #define FSOPS_OWNER(o) fsops_owner(o)
