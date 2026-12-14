@@ -628,8 +628,8 @@ fs_mount_t fs_mount(fs_why_t *why, const char **kind, const char **refusal) {
     fs_mount_t m = FS_MOUNT_FAILED;
     if (backend && backend->mount)
         m = backend->mount(&w, &k, &r);
-    else
-        why_nocard(&w);
+    if (m == FS_MOUNT_FAILED && !w.words)
+        why_nocard(&w);                 // no backend, or one that said nothing
     if (!k)
         k = "";
     if (!r)
@@ -688,6 +688,8 @@ fs_err_t fs_volume(fs_volume_t *v, unsigned flags, fs_why_t *why) {
 }
 
 void fs_no_card(fs_why_t *why) {
+    if (!why)
+        return;
     if (backend && backend->no_card.words)
         *why = backend->no_card;
     else
