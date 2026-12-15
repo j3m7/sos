@@ -1439,7 +1439,7 @@ JSON, hashing a few hundred KB) is well under a second.
 
 | Status | When | Text (example) |
 |---|---|---|
-| PASS | a script runs and `beats` moved since the last run | `loop.lua running 42 s, 9800 hooks/s` |
+| PASS | a task runs and `beats` moved since the last run | `loop.lua running 42 s, 9800 hooks/s`; the word is the task kind's (`core1_kind_t.beat`): `sd scan running 6 s, 36 blocks/s`, `psram load running 6 s, 512 chunks/s` |
 | PASS | core 1 is waiting for core 0, the output or a line | `loop.lua waiting for core 0 (http) for 12 s` |
 | WARN | no beat for 30 s, not waiting, no stop asked | `loop.lua in one C call for 31 s: Ctrl-C waits for it` |
 | FAIL | a stop was asked 10 s ago or more, and no beat since and still running | `core 1 ignored stop for 40 s: no new script until it returns` (seen on dev-1: the stuck call returning frees core 1 again, and the check says so; a call that never returns needs a reboot; the pattern matcher, the one such call known, checks for a stop itself since #483 and beats while it runs, and resetting core 1 for any other is designed in docs/design/lua-stop.md, parked) |

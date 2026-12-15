@@ -2012,4 +2012,5 @@ const core1_kind_t lua_kind = {
     .stack = CORE1_STACK,
     .resettable = false,                // it allocates and takes locks (core1.h)
     .detail = lua_detail,
+    .beat = "hooks",
 };

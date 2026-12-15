@@ -196,9 +196,11 @@ static void c1_entry(void *arg) {
 
 static const core1_kind_t test_kind = {
     .name = "psram test", .entry = c1_entry, .stack = C1_STACK, .resettable = true,
+    .beat = "chunks",
 };
 static const core1_kind_t load_kind = {
     .name = "psram load", .entry = c1_entry, .stack = C1_STACK, .resettable = true,
+    .beat = "chunks",
 };
 _Static_assert(C1_STACK <= CORE1_STACK, "the tool's task fits core 1's stack");
 

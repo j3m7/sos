@@ -38,6 +38,9 @@ typedef struct {
     // What runs, more closely than `name` (the script's name), for the `core1` health check;
     // NULL: the name. Called on core 0.
     const char *(*detail)(void);
+    // What a beat is, for the `core1` health check's "<n> hooks/s": "hooks" (Lua's instruction
+    // hook), "blocks" (a card job), "chunks"; NULL: "beats".
+    const char *beat;
 } core1_kind_t;
 
 enum { CORE1_IDLE, CORE1_START, CORE1_RUNNING, CORE1_DONE };

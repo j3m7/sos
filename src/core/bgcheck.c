@@ -288,8 +288,8 @@ void bgcheck_judge_core1(bgcheck_core1_state_t *st, const bgcheck_core1_in_t *in
         set(out, HEALTH_PASS, "%.16s waiting for %s, running %lu s", name,
             what[in->waiting <= BGCHECK_WAIT_SLEEP ? in->waiting : 0], (unsigned long)in->run_s);
     } else if (dt && delta) {
-        set(out, HEALTH_PASS, "%.16s running %lu s, %lu hooks/s", name, (unsigned long)in->run_s,
-            (unsigned long)((uint64_t)delta * 1000000 / dt));
+        set(out, HEALTH_PASS, "%.16s running %lu s, %lu %.8s/s", name, (unsigned long)in->run_s,
+            (unsigned long)((uint64_t)delta * 1000000 / dt), in->beat ? in->beat : "beats");
     } else {
         set(out, HEALTH_PASS, "%.16s running %lu s", name, (unsigned long)in->run_s);
     }
