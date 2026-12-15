@@ -1884,6 +1884,14 @@ target_include_directories(test_glob_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_libraries(test_glob_fatfs PRIVATE fatfs_host)
 add_test(NAME glob_fatfs COMMAND test_glob_fatfs)
+# glob_fs.c through the file layer's backend in memory (FS_MEM_SRC), and over ext4 as its twin
+# (#1268): a file where the pattern needs a directory has no matches on both backends.
+add_executable(test_glob_fs test_glob_fs.c ${SOS_ROOT}/src/files/glob_fs.c
+    ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${FS_MEM_SRC})
+target_include_directories(test_glob_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME glob_fs COMMAND test_glob_fs)
 # src/files/script_fs.c, `sh <file>`'s card reader, on real FatFs through the file layer's FatFs
 # backend: reads from an offset, the identity script.c compares (decision 23), the results its
 # failures are worded from, the shell's cred.
@@ -2559,3 +2567,41 @@ target_sources(test_logfile PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_log PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_memhold_psram PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_rngmaster PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
+
+# The callers' tests over ext4 (#1268; docs/design/ext4.md §8, item 3): a test written over the
+# file layer's backend in memory built a second time as <name>_ext4, with tests/fs_mem_ext4.c in
+# place of src/fs/fs_mem.c: fs_mem.h's hooks over the lwext4 backend on an ext4 RAM disk, every
+# image checked with e2fsck -fn. Made last, so that each twin has every source its test was given.
+# SOS_EXT4_TWIN_TEST is defined in the twins, for the few checks that differ by backend in a
+# way the test can't read from the layer (fs_name_fold() tells names apart).
+function(sos_ext4_twin t)
+    if (NOT TARGET sos_ext4_host)
+        return()
+    endif()
+    get_target_property(srcs ${t} SOURCES)
+    list(FILTER srcs EXCLUDE REGEX "/src/fs/fs_mem\\.c$")
+    add_executable(${t}_ext4 ${srcs} ${CMAKE_CURRENT_SOURCE_DIR}/fs_mem_ext4.c
+        ${SOS_ROOT}/src/fs/fs_ext4.c)
+    foreach(p INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_LIBRARIES LINK_OPTIONS)
+        get_target_property(v ${t} ${p})
+        if (v)
+            set_property(TARGET ${t}_ext4 PROPERTY ${p} ${v})
+        endif()
+    endforeach()
+    target_compile_definitions(${t}_ext4 PRIVATE SOS_EXT4_TWIN_TEST=1)
+    target_link_libraries(${t}_ext4 PRIVATE sos_ext4_host)
+    string(REGEX REPLACE "^test_" "" name ${t})
+    add_test(NAME ${name}_ext4 COMMAND ${t}_ext4)
+endfunction()
+sos_ext4_twin(test_sums)
+sos_ext4_twin(test_certstore)
+sos_ext4_twin(test_lua_hash)
+sos_ext4_twin(test_edit_cmd)
+sos_ext4_twin(test_gzip)
+sos_ext4_twin(test_files)
+sos_ext4_twin(test_sftp_fs)
+if (TARGET test_sftp_readdir_wolfssh)
+    sos_ext4_twin(test_sftp_readdir_wolfssh)
+    sos_ext4_twin(test_sftp_setstat_wolfssh)
+endif()
+sos_ext4_twin(test_glob_fs)

@@ -42,7 +42,9 @@
 //     do.
 //   - Times: FAT's: 2-second steps from 1980 to 2107. A written file is stamped from the clock
 //     (fs_mem_set_time()) at fs_sync() and at its close; a created or emptied one has none until
-//     then; a directory is stamped when made, and not when its entries change (decision 21).
+//     then; a directory is stamped when made, and not when its entries change (decision 21),
+//     unless fs_mem_stamp_dirs() asks for ext4's way: then also when an entry is made in it,
+//     removed from it, or renamed into or out of it (§4.4).
 //     fs_set_times() outside FAT's range is FS_INVAL (§4.4); fs_close_at() with one closes
 //     plainly, dated by the clock if written, as fs_fat.c's fat_close() does.
 //   - Identity (decision 23): over FatFs, a file's first data cluster, which a file gets with
@@ -149,6 +151,7 @@ static size_t read_max;                 // fs_mem_read_max(); 0: no limit
 static fs_mem_watch_fn *watcher;        // fs_mem_watch()
 static bool entry_sizes;                // fs_mem_entry_sizes()
 static unsigned dirs_most;              // fs_mem_dirs_open()'s most
+static bool stamp_dirs;                 // fs_mem_stamp_dirs()
 
 // Counts the call; true (with *err) when it is the one set to fail.
 static bool hit(fs_mem_op_t op, fs_err_t *err) {
@@ -332,6 +335,13 @@ static int node_new(int parent, const char *name, bool dir) {
     return NONE;
 }
 
+// An entry in directory `dir` changed: with fs_mem_stamp_dirs(), the directory takes the clock's
+// time, as the ext4 backend stamps it (§4.4). The root has no date here.
+static void dir_changed(int dir) {
+    if (stamp_dirs && dir >= 0)
+        nodes[dir].mtime = fat_time(clock_now);
+}
+
 static void node_free(int i) {
     used_bytes -= nodes[i].size;
     free(nodes[i].data);
@@ -468,6 +478,7 @@ static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
         w.node = node_new(w.dir, w.name, false);
         if (w.node == NONE)
             return FS_NOSPC;
+        dir_changed(w.dir);
         written = true;
     }
     mem_file_t *f = file_of(s);
@@ -755,7 +766,10 @@ static fs_err_t m_mkdir(const char *path) {
         return err;
     if (w.node != NONE)
         return FS_EXIST;                // the origin too: f_mkdir() finds it there
-    return node_new(w.dir, w.name, true) == NONE ? FS_NOSPC : FS_OK;
+    if (node_new(w.dir, w.name, true) == NONE)
+        return FS_NOSPC;
+    dir_changed(w.dir);
+    return FS_OK;
 }
 
 static bool has_entries(int dir) {
@@ -789,6 +803,7 @@ static fs_err_t m_remove(const char *path) {
     if (nd->dir && has_entries(w.node))
         return FS_NOTEMPTY;
     node_free(w.node);
+    dir_changed(w.dir);
     return FS_OK;
 }
 
@@ -811,6 +826,9 @@ static fs_err_t m_rename(const char *from, const char *to) {
         return FS_EXIST;
     nd->parent = wt.dir;
     strcpy(nd->name, wt.name);
+    dir_changed(wf.dir);
+    if (wt.dir != wf.dir)
+        dir_changed(wt.dir);
     return FS_OK;
 }
 
@@ -997,6 +1015,7 @@ void fs_mem_reset(void) {
     watcher = NULL;
     entry_sizes = false;
     dirs_most = 0;
+    stamp_dirs = false;
     mounted = true;
     refuse_kind = NULL;
     last_event = -1;
@@ -1032,6 +1051,10 @@ void fs_mem_read_max(size_t n) {
 
 void fs_mem_watch(fs_mem_watch_fn *fn) {
     watcher = fn;
+}
+
+void fs_mem_stamp_dirs(bool on) {
+    stamp_dirs = on;
 }
 
 void fs_mem_entry_sizes(bool on) {
