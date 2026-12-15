@@ -1379,6 +1379,10 @@ backends.
   listing's order is the hash's, not creation order: `ls` keeps the directory's order in
   phase 3 (the user's choice, the same day), so its output looks shuffled over ext4. Each step
   hashes the names of a leaf (about 100 at 4 KB); its cost on the board is measured in #1273.
+   Two limits, both accepted: after a seek, entries whose 64-bit hashes tie are passed over but
+   the first (Linux's cookie has the same limit; it takes a 63-bit collision); and a directory
+   whose index lwext4 found damaged and cleared is scanned whole at every step (up to 64
+   blocks), slow but only on a damaged volume, which `sd check` is for.
 - **The table is the referee over ext4** (`own_lock` false, §4.3). The layer then looks a path
   up (`key_of()`) before each open, remove and rename (both names) while files are open. On
   `fs_mem` that takes `test_tar`'s lookups from 124 (its bound is 132) to 244. #1268 measures

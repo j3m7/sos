@@ -404,3 +404,7 @@ to the next leaf only while that leaf could hold a smaller key (its first hash, 
 marking a leaf that continues the previous one's hash, isn't past the best found). A directory
 without an index, or with one that can't be read, is scanned block by block, up to the linear
 walk's 64 blocks. An entry keeps its key when it moves, so a cursor by key gives each once.
+
+`ext4_dir_dx_next_block()`, which the walk calls on every step, now refuses an index node it
+loads whose count is 0 or past its limit (`EXT4_ERR_BAD_DX_DIR`) instead of reading past the
+block; upstream trusted it, as `find_entry` still does for the nodes on the way to a leaf.

@@ -725,6 +725,17 @@ static int ext4_dir_dx_next_block(struct ext4_inode_ref *inode_ref,
 					blk);
 		}
 
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): an index node
+		 * whose count is 0 or past its limit is damage, not read past
+		 * the block (listings walk this on every step). */
+		struct ext4_dir_idx_climit *cl =
+		    (void *)((struct ext4_dir_idx_node *)b.data)->entries;
+		uint16_t n_cnt = ext4_dir_dx_climit_get_count(cl);
+		if (n_cnt == 0 || n_cnt > ext4_dir_dx_climit_get_limit(cl)) {
+			ext4_block_set(inode_ref->fs->bdev, &b);
+			return EXT4_ERR_BAD_DX_DIR;
+		}
+
 		p++;
 
 		/* Don't forget to put old block (prevent memory leak) */
@@ -1615,7 +1626,8 @@ static int dir_after_dx(struct ext4_inode_ref *ref, struct dir_after *a)
 	r = ext4_dir_dx_get_leaf(&hi, ref, &root, &dx_block, dx_blocks);
 	if (r != EOK) {
 		ext4_block_set(fs->bdev, &root);
-		return r == EXT4_ERR_BAD_DX_DIR ? r : EIO;
+		/* No memory is said as such, not as a card error. */
+		return r == EXT4_ERR_BAD_DX_DIR || r == ENOMEM ? r : EIO;
 	}
 	for (;;) {
 		uint32_t leaf = ext4_dir_dx_entry_get_block(dx_block->position);
