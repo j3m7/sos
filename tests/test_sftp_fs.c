@@ -400,7 +400,11 @@ TEST(remove_and_rmdir_check_the_type) {
 // --- SETSTAT and FSETSTAT (#676) ----------------------------------------------------------------
 
 #define T_2025 1764590405u          // 2025-12-01 12:00:05 UTC
+#ifdef SOS_EXT4_TWIN_TEST
+#define MTIME_2025 T_2025          // ext4 keeps the second
+#else
 #define MTIME_2025 (T_2025 - 1)    // as FAT keeps it, in 2-second steps: 12:00:04
+#endif
 
 TEST(settime_sets_the_modification_time) {
     setup();
@@ -408,6 +412,7 @@ TEST(settime_sets_the_modification_time) {
     CHECK_EQ(card_mtime("/old"), MTIME_2025);
     CHECK_EQ(sftp_fs_settime("/missing", T_2025), -1);
     // A time FAT can't hold: accepted, the date left (as tar does; scp -p would say "Failure").
+    // sftp_fs.c leaves it on either backend, ext4's too, which could hold it.
     CHECK_EQ(sftp_fs_settime("/old", 100), 0);
     CHECK_EQ(card_mtime("/old"), MTIME_2025);
     int fd = sftp_fs_open("/old", SFTP_FS_WRITE);
