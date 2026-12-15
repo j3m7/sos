@@ -43,7 +43,7 @@ static lua_held_t held;
 static uint8_t req_data[LUA_REQ_DATA];
 static int pages, closes;
 
-static const char *page(lua_State *L, const char *path, uint32_t *resume, uint32_t *id,
+static const char *page(lua_State *L, const char *path, uint64_t *resume, uint32_t *id,
                         const uint8_t **data, uint32_t *len, int64_t *count) {
     (void)L;
     pages++;

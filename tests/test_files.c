@@ -392,6 +392,53 @@ static void setup(void) {
             fprintf(stderr, "  output: \"%s\"\n  wanted: \"%s\"\n", out, (expected));       \
     } while (0)
 
+// ls lists a directory in its own order (the user's choice for phase 3, 2026-12-15): over ext4 that
+// is hash order, so there each run of entry lines (those that start with a space) is compared
+// sorted; headings, totals and messages stay where they are. Over FAT, exactly.
+#ifdef SOS_EXT4_TWIN_TEST
+static int line_cmp(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static void runs_sorted(const char *in, char *outbuf, size_t cap) {
+    static char copy[8192];
+    static char *lines[256];
+    snprintf(copy, sizeof copy, "%s", in);
+    size_t n = 0;
+    for (char *p = copy; *p && n < 256;) {
+        lines[n++] = p;
+        char *nl = strchr(p, '\n');
+        if (!nl)
+            break;
+        *nl = 0;
+        p = nl + 1;
+    }
+    for (size_t i = 0; i < n;) {
+        size_t j = i;
+        while (j < n && lines[j][0] == ' ')
+            j++;
+        if (j > i + 1)
+            qsort(lines + i, j - i, sizeof *lines, line_cmp);
+        i = j > i ? j : i + 1;
+    }
+    size_t used = 0;
+    outbuf[0] = 0;
+    for (size_t i = 0; i < n && used < cap; i++)
+        used += (size_t)snprintf(outbuf + used, cap - used, "%s\n", lines[i]);
+}
+
+#define CHECK_LS(expected) do {                                                             \
+        static char got_[8192], want_[8192];                                                \
+        runs_sorted(out, got_, sizeof got_);                                                \
+        runs_sorted((expected), want_, sizeof want_);                                       \
+        CHECK(!strcmp(got_, want_));                                                        \
+        if (strcmp(got_, want_))                                                            \
+            fprintf(stderr, "  output: \"%s\"\n  wanted: \"%s\"\n", out, (expected));       \
+    } while (0)
+#else
+#define CHECK_LS(expected) CHECK_OUT(expected)
+#endif
+
 // --- the tables' rule ----------------------------------------------------------------------------
 
 static void t_run(shell_t *s, char *args) { (void)s; (void)args; }
@@ -643,7 +690,7 @@ TEST(ls_takes_paths) {
     CHECK_OUT("           6  my file\n");
     unsigned opendirs = fs_mem_calls(FS_MEM_OPENDIR);
     run("ls");                      // the card's directories list now (#218): setup()'s two files
-    CHECK_OUT(ROOT_LF
+    CHECK_LS(ROOT_LF
               "           6  2026-11-27 17:42 UTC     my file\n"
               "           6  2026-11-27 17:42 UTC     plain\n"
               "2 files, " FAT_OR_EXT4("0", "1") " directories, 12 bytes\n");
@@ -663,7 +710,7 @@ TEST(ls_lists_several_paths) {
     card_add("/d/x", false, "xx\n");
     failed_calls = 0;
     run("ls /plain /d nothing / /plain");     // GNU's blank lines: before a heading after any
-    CHECK_OUT("           6  plain\n"            // output, and between a listing and a file
+    CHECK_LS("           6  plain\n"             // output, and between a listing and a file
               "\n/d:\n"
               "           3  2026-11-27 17:42 UTC     x\n"
               "1 files, 0 directories, 3 bytes\n"
@@ -686,13 +733,13 @@ TEST(ls_shows_the_saved_zone) {
     setup();
     tzshow_source(madrid);
     run("ls");
-    CHECK_OUT(ROOT_LF
+    CHECK_LS(ROOT_LF
               "           6  2026-11-27 18:42 CET     my file\n"
               "           6  2026-11-27 18:42 CET     plain\n"
               "2 files, " FAT_OR_EXT4("0", "1") " directories, 12 bytes\n");
     tzshow_source(kolkata);
     run("ls");
-    CHECK_OUT(ROOT_LF
+    CHECK_LS(ROOT_LF
               "           6  2026-11-27 23:12 +0530   my file\n"
               "           6  2026-11-27 23:12 +0530   plain\n"
               "2 files, " FAT_OR_EXT4("0", "1") " directories, 12 bytes\n");
@@ -1281,8 +1328,12 @@ TEST(tab_lists_a_directory_through_the_layer) {
     tab_n = 0;
     CHECK_EQ(shell_list_dir(&sh, "d", tab_entry, &tab_n), COMPLETE_DIR_ALL);
     CHECK_EQ(tab_n, 2);
-    CHECK(!strcmp(tab_names[0], "x") && !tab_dirs[0]);
-    CHECK(!strcmp(tab_names[1], "sub") && tab_dirs[1]);
+    int xi = !strcmp(tab_names[0], "x") ? 0 : 1;    // the directory's order: hash order over ext4
+    CHECK(!strcmp(tab_names[xi], "x") && !tab_dirs[xi]);
+    CHECK(!strcmp(tab_names[1 - xi], "sub") && tab_dirs[1 - xi]);
+#ifndef SOS_EXT4_TWIN_TEST
+    CHECK_EQ(xi, 0);                                // over FAT, the order they were made in
+#endif
     tab_n = 0;
     CHECK_EQ(shell_list_dir(&sh, "/none", tab_entry, &tab_n), COMPLETE_DIR_NONE);
     CHECK_EQ(tab_n, 0);

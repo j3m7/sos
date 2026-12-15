@@ -242,10 +242,10 @@ static bool pack(const fs_stat_t *st, uint8_t *buf, uint32_t cap, uint32_t *used
 // after the place is seen, one in a freed slot before it isn't (tests/test_lua_held.c). That
 // holds because a request that can make an entry in the held directory lets go of it first
 // (lua_host.c serve()): an open FatFs DIR doesn't see its directory grow past the size it opened
-// with. A directory's places stay under 4 GB (exFAT's directories are at most 256 MB).
-static uint32_t entry_place(const lua_held_t *h) {
-    uint64_t at = fs_dir_tell(&h->d);
-    return at > UINT32_MAX ? UINT32_MAX : (uint32_t)at;
+// with. Over ext4 the place is the entry's hash key (listings go in hash order): an entry made or
+// deleted anywhere leaves the others' keys, so the rule holds there too, whatever moves.
+static uint64_t entry_place(const lua_held_t *h) {
+    return fs_dir_tell(&h->d);
 }
 
 // A directory just opened again, moved to the place (#1036): fs_dir_seek() gets there by the
@@ -258,13 +258,13 @@ static uint32_t entry_place(const lua_held_t *h) {
 // multiple of FatFs's 32-byte entries. One the backend refuses (FS_INVAL: not a place it gave,
 // which only a damaged iterator on core 1 could send) ends the listing, as a place past the end
 // does, rather than reading as "invalid name".
-static fs_err_t seek_place(lua_held_t *h, uint32_t resume) {
+static fs_err_t seek_place(lua_held_t *h, uint64_t resume) {
     return fs_dir_seek(&h->d, resume);
 }
 
 // lua_held_list(); `retried`: this is the one retry by place after a kept directory failed, so
 // any error now is raised.
-static int list_page(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
+static int list_page(lua_held_t *h, const char *path, uint64_t *resume, uint32_t *id,
                      uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
                      uint32_t *used, int64_t *count, bool retried) {
     *used = 0;
@@ -328,7 +328,7 @@ static int list_page(lua_held_t *h, const char *path, uint32_t *resume, uint32_t
         }
     }
     *id = h->id;
-    uint32_t last = 0;                          // the place after the last entry packed
+    uint64_t last = 0;                          // the place after the last entry packed
     if (h->has_carry) {
         if (!pack(&h->carry, buf, cap, used))
             return FS_OK;                       // can't happen: one entry fits a page
@@ -353,7 +353,7 @@ static int list_page(lua_held_t *h, const char *path, uint32_t *resume, uint32_t
             h->ended = true;
             break;
         }
-        uint32_t at = entry_place(h);
+        uint64_t at = entry_place(h);
         if (!pack(&h->carry, buf, cap, used)) {
             h->has_carry = true;                // the first of the next page
             h->carry_place = at;
@@ -369,7 +369,7 @@ static int list_page(lua_held_t *h, const char *path, uint32_t *resume, uint32_t
     return FS_OK;
 }
 
-int lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
+int lua_held_list(lua_held_t *h, const char *path, uint64_t *resume, uint32_t *id,
                   uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
                   uint32_t *used, int64_t *count) {
     return list_page(h, path, resume, id, card, now_us, buf, cap, used, count, false);

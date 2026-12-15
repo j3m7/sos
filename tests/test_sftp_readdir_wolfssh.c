@@ -276,6 +276,34 @@ static void name_text(uint32_t id, char *out, size_t cap) {
     }
 }
 
+#ifdef SOS_EXT4_TWIN_TEST
+// `in`'s lines sorted, into `out`: a listing over ext4 comes in the directory's own order, hash
+// order (the user's choice for phase 3, 2026-12-15), so the twin compares its lines as a set.
+static int line_cmp(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static void lines_sorted(const char *in, char *out, size_t cap) {
+    static char copy[4096];
+    static char *lines[64];
+    snprintf(copy, sizeof copy, "%s", in);
+    size_t n = 0;
+    for (char *p = copy; *p && n < 64;) {
+        lines[n++] = p;
+        char *nl = strchr(p, '\n');
+        if (!nl)
+            break;
+        *nl = 0;
+        p = nl + 1;
+    }
+    qsort(lines, n, sizeof *lines, line_cmp);
+    size_t used = 0;
+    out[0] = 0;
+    for (size_t i = 0; i < n && used < cap; i++)
+        used += (size_t)snprintf(out + used, cap - used, "%s\n", lines[i]);
+}
+#endif
+
 // The ATTRS reply to `id` as text, or "" if there is none.
 static void attrs_reply(uint32_t id, char *out, size_t cap) {
     out[0] = 0;
@@ -421,13 +449,29 @@ TEST(entries_say_what_the_fatfs_port_said) {
         "arc.txt|-rwxr-xr-x   ?          0          0        6 Nov 28 12:00 arc.txt|"
         "flags=13 size=6 perm=0100755 atime=1795867200 mtime=1795867200\n",
         sub_line);
+    static const char notime[] =
+        "notime.txt|-rwxr-xr-x   ?          0          0        2 Nov 30 00:00 notime.txt|"
+        "flags=13 size=2 perm=0100755 atime=312768000 mtime=312768000\n";
+#ifdef SOS_EXT4_TWIN_TEST
+    // Both replies' entries as one set: in hash order, which name the second reply holds
+    // depends on the order.
+    static char both[4096], want[4096], got_sorted[4096], want_sorted[4096];
+    name_text(2, both, sizeof(both));
+    name_text(3, text, sizeof(text));
+    CHECK(strchr(text, '\n') == strrchr(text, '\n') && text[0]);     // one entry, as over FAT
+    size_t at = strlen(both);
+    snprintf(both + at, sizeof(both) - at, "%s", text);
+    snprintf(want, sizeof(want), "%s%s", listing, notime);
+    lines_sorted(both, got_sorted, sizeof got_sorted);
+    lines_sorted(want, want_sorted, sizeof want_sorted);
+    CHECK_STR_EQ(got_sorted, want_sorted);
+#else
     name_text(2, text, sizeof(text));
     CHECK_STR_EQ(text, listing);
     name_text(3, text, sizeof(text));
     // the port: Nov 30 12:00, atime=mtime=312811200
-    CHECK_STR_EQ(text,
-        "notime.txt|-rwxr-xr-x   ?          0          0        2 Nov 30 00:00 notime.txt|"
-        "flags=13 size=2 perm=0100755 atime=312768000 mtime=312768000\n");
+    CHECK_STR_EQ(text, notime);
+#endif
     attrs_reply(4, text, sizeof(text));     // the port: perm=0100000
     CHECK_STR_EQ(text, "flags=13 size=5 perm=0100755 atime=1795867200 mtime=1795867200");
     attrs_reply(5, text, sizeof(text));     // "/": a directory, no stat

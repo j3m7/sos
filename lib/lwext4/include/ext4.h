@@ -715,6 +715,26 @@ int ext4_inode_mtime_set(const char *mount_point, uint32_t ino,
 int ext4_dir_entry_at(const char *mount_point, uint32_t dir_ino, uint64_t *off,
 		      uint32_t *ino, uint8_t *type, char name[256]);
 
+/**@brief   The used entry after a key (major hash, minor hash, inode) in a
+ *          directory, for a listing in hash order: entries that move when
+ *          the index splits a leaf keep their keys, so a listing whose
+ *          cursor is the last key it gave meets each once. Changed by SOS
+ *          (lib/lwext4/SOS-CHANGES.md).
+ *
+ * @param   mount_point  the mount
+ * @param   dir_ino      the directory's inode
+ * @param   first        no cursor: the entry with the smallest key
+ * @param   major, minor the cursor's hashes in; the entry's out
+ * @param   ino          the cursor's inode in; the entry's out
+ * @param   type         the entry's EXT4_DE_* type
+ * @param   name         its name, NUL-terminated
+ *
+ * @return  Standard error code: ENOENT past the last entry, ENOTDIR if the
+ *          inode isn't a directory.*/
+int ext4_dir_entry_after(const char *mount_point, uint32_t dir_ino, bool first,
+			 uint32_t *major, uint32_t *minor, uint32_t *ino,
+			 uint8_t *type, char name[256]);
+
 
 #ifdef __cplusplus
 }

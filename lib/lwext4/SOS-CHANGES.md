@@ -389,3 +389,22 @@ the whole block, so the rest went to the card holding stale heap:
 
 Each is now zeroed across the block size first, as Linux does at the same places. The other
 no-read sites already fill their whole block.
+
+### `src/ext4_dir_idx.c`, `src/ext4.c`, `include/ext4_dir_idx.h`, `include/ext4.h`: a listing in hash order
+
+docs/design/ext4.md §15. SOS's addition; Linux's readdir of an indexed directory works the same
+way.
+
+`ext4_dir_entry_at()` gives entries by offset. A creation that splits an index leaf moves half
+of its entries to a new block at the end, so a listing open across creations met them again.
+`ext4_dir_entry_after()` (and `ext4_dir_entry_after_key()` on an inode reference) gives the used
+entry with the smallest key (major hash, minor hash, inode) after a cursor: it walks the index
+from the leaf the cursor's hash leads to, scanning each leaf and hashing its names, and goes on
+to the next leaf only while that leaf could hold a smaller key (its first hash, the low bit
+marking a leaf that continues the previous one's hash, isn't past the best found). A directory
+without an index, or with one that can't be read, is scanned block by block, up to the linear
+walk's 64 blocks. An entry keeps its key when it moves, so a cursor by key gives each once.
+
+`ext4_dir_dx_next_block()`, which the walk calls on every step, now refuses an index node it
+loads whose count is 0 or past its limit (`EXT4_ERR_BAD_DX_DIR`) instead of reading past the
+block; upstream trusted it, as `find_entry` still does for the nodes on the way to a leaf.

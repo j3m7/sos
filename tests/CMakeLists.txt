@@ -2662,10 +2662,7 @@ if (TARGET test_tz_install)
     sos_ext4_twin(test_man_install)
 endif()
 sos_ext4_twin(test_lua_held)
-# Over ext4, a_loop_that_writes_into_its_directory is left out: entries made in the directory
-# being listed split its index (dir_index) and move entries already given to a block further on,
-# so the listing gives them again (found by this twin, #1268; not fixed yet).
-sos_ext4_twin(test_lua_dir --except a_loop_that_writes_into_its_directory)
+sos_ext4_twin(test_lua_dir)
 sos_ext4_twin(test_mime_view)
 sos_ext4_twin(test_mail_save)
 if (TARGET test_mail_outbox)

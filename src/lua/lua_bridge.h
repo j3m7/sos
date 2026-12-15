@@ -85,9 +85,9 @@ typedef enum {
     LR_TIME,                        // -> result: seconds since 1970 (0 if the clock isn't set)
     LR_READ,                        // path, offset -> data/len (len 0: end of file)
     LR_WRITE,                       // path, data/len, offset: LR_WRITE_* (below)
-    LR_LIST,                        // path, offset: the place to go on from (0: the start),
+    LR_LIST,                        // path, place: the place to go on from (0: the start),
                                     // arg: the directory's identity (0: none) -> data: entries,
-                                    // result: count, offset: the next place, arg: the identity
+                                    // result: count, place: the next place, arg: the identity
                                     // (lua_held_list(), #990)
     LR_DIR_CLOSE,                   // path: a sos.dir loop over it has ended: let go of it if
                                     // it is what core 0 holds (nothing else is let go)
@@ -165,6 +165,8 @@ typedef struct {
     lua_req_type_t type;
     char path[LUA_PATH_MAX];
     uint32_t offset;
+    uint64_t place;                 // LR_LIST: the place to go on from, and the next (64 bits:
+                                    // fs_dir_tell(), over ext4 a hash key)
     uint32_t arg;                   // LR_INFO: the table's argument
     lua_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (all 0: none),
                                     // answered with this one's (lua_held_read_id(), #698)
@@ -194,7 +196,7 @@ typedef struct {
 } lua_stat_t;
 
 // LR_LIST packs entries into data as: uint32 size, uint8 is_dir, name, NUL; result = count,
-// len = bytes used. A listing that doesn't fit continues with the offset and arg the last answer
+// len = bytes used. A listing that doesn't fit continues with the place and arg the last answer
 // gave: a place in the directory, not a count, so deleting entries between pages skips none.
 
 // LR_HTTP_REQUEST packs the headers into data as http_resp_t stores them: "name:value\n" each,

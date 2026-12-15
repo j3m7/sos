@@ -582,19 +582,19 @@ static int l_write(lua_State *L) { return write_file(L, false); }
 static int l_append(lua_State *L) { return write_file(L, true); }
 
 // sos.dir's and sos.list's pages (lua_dir.h): one LR_LIST each, after the place *resume.
-static const char *list_page(lua_State *L, const char *path, uint32_t *resume, uint32_t *id,
+static const char *list_page(lua_State *L, const char *path, uint64_t *resume, uint32_t *id,
                              const uint8_t **data, uint32_t *len, int64_t *count) {
     if (core1_stop_asked())
         interrupt(L);                           // raises
     if (path != lua_req.path)
         strcpy(lua_req.path, path);             // resolved already, shorter than LUA_PATH_MAX
     lua_req.type = LR_LIST;
-    lua_req.offset = *resume;
+    lua_req.place = *resume;
     lua_req.arg = *id;
     request();
     if (lua_req.result < 0)
         return lua_req.error;
-    *resume = lua_req.offset;
+    *resume = lua_req.place;
     *id = lua_req.arg;
     *data = lua_req.data;
     *len = lua_req.len;
