@@ -56,7 +56,9 @@ typedef struct {
     uint8_t *buf;                       // SCAN_BLOCK * SCAN_SECTOR bytes
     // The card's size in sectors (0: not known). A read of several sectors never takes in the
     // last one: on some cards it fails, and the driver then can't read until the card is
-    // started again (dev-3's SDU1, 2026-12-14), so the last sector is read alone.
+    // started again (dev-3's SDU1, 2026-12-14), so the last sector is read alone. The driver
+    // now splits such a read itself (lib/sdcard/SOS-CHANGES.md, #1293); this keeps the scan's
+    // own reads clear of it whatever driver it runs on.
     uint64_t card_sectors;
 
     // The scan's own.

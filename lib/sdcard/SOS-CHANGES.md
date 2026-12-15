@@ -34,6 +34,17 @@ card model.
 The file's debug lines print `__LINE__` (compiled in for the `sd-bus` health counter,
 CMakeLists.txt), so a change that adds or removes lines changes the image's code.
 
+### `sd_driver/SPI/sd_card_spi.c`: a multi-block read never takes in the card's last sector
+
+On dev-3's card (SDU1), a multi-block read (CMD18) that ends at the last sector gets all its
+data, but the card's read-ahead runs past the end and its stop (CMD12) answers "parameter
+error" (R1 0x40). `sd_read_blocks()` takes that as a failed read and retries it, and from then
+on the card answers reads near its end without sending data (2 s timeouts each) until it is
+started again (#1293, traced byte by byte on dev-3). `sd_read_blocks()` now reads such a request
+as two: the sectors before the last as one, then the last alone, so the read-ahead never passes
+the end. `tests/test_sd_read_end.c` runs the changed function against a card that behaves so.
+Upstream has the same path; remove this entry when a release avoids it.
+
 ### `sd_driver/SPI/sd_card_spi.c`: the card's last sector can be written
 
 `sd_write_blocks()` refused a write whose end reached the card's size (`end_address >=

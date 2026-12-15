@@ -1536,6 +1536,25 @@ add_executable(test_sd_write_retry test_sd_write_retry.c)
 target_include_directories(test_sd_write_retry PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME sd_write_retry COMMAND test_sd_write_retry)
 
+# The library's read entry, sd_read_blocks(), cut out the same way (SOS's change: a multi-block
+# read never takes in the card's last sector, #1293), run by tests/test_sd_read_end.c against a
+# card whose read-ahead past its end spoils the stop, as dev-3's SDU1 does.
+string(FIND "${sd_spi_src}" "\nstatic block_dev_err_t sd_read_blocks(" at)
+if (at LESS 0)
+    message(FATAL_ERROR "${SDCARD_SPI_C} no longer defines sd_read_blocks(): "
+        "tests/test_sd_read_end.c must follow the library")
+endif()
+string(SUBSTRING "${sd_spi_src}" ${at} -1 rest)
+string(FIND "${rest}" "\n}\n" end)
+math(EXPR end "${end} + 3")
+string(SUBSTRING "${rest}" 0 ${end} sd_read_fns)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/sd_read_fns.inc.tmp "${sd_read_fns}")
+configure_file(${CMAKE_CURRENT_BINARY_DIR}/sd_read_fns.inc.tmp
+    ${CMAKE_CURRENT_BINARY_DIR}/sd_read_fns.inc COPYONLY)
+add_executable(test_sd_read_end test_sd_read_end.c)
+target_include_directories(test_sd_read_end PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME sd_read_end COMMAND test_sd_read_end)
+
 # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517),
 # through the file layer's FatFs backend.
 add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c
