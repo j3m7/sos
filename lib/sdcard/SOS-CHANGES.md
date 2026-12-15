@@ -34,6 +34,15 @@ card model.
 The file's debug lines print `__LINE__` (compiled in for the `sd-bus` health counter,
 CMakeLists.txt), so a change that adds or removes lines changes the image's code.
 
+### `sd_driver/SPI/sd_card_spi.c`: the card's last sector can be written
+
+`sd_write_blocks()` refused a write whose end reached the card's size (`end_address >=
+sectors`), so the last sector could never be written: `sd probe` found it on dev-3, the driver
+answering `SD_BLOCK_DEVICE_ERROR_PARAMETER` (4) without asking the card. The check is now `>`, as
+`in_sd_read_blocks()`'s is. `tests/test_sd_write_retry.c` (`the_last_sector_is_written`) writes
+the last sector alone and at the end of a run. Upstream has the same line; remove this entry when
+a release fixes it.
+
 ### SPI only: the SDIO paths are cut
 
 Phase 3 of docs/design/sd-vendor.md (#1192). SOS's slot is on SPI (`src/files/sdcard.c`) and the
