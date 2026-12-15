@@ -84,6 +84,23 @@ int ext4_dir_dx_find_entry(struct ext4_dir_search_result *result,
 			   struct ext4_inode_ref *inode_ref, size_t name_len,
 			   const char *name);
 
+/**@brief The used entry with the smallest key (major hash, minor hash,
+ *        inode) after a cursor, for a listing in hash order: an entry that
+ *        moves when a leaf splits keeps its key. Changed by SOS
+ *        (lib/lwext4/SOS-CHANGES.md).
+ * @param dir    Directory i-node
+ * @param first  No cursor: the smallest key
+ * @param major  In: the cursor's major hash; out: the entry's
+ * @param minor  In: the cursor's minor hash; out: the entry's
+ * @param ino    In: the cursor's inode; out: the entry's
+ * @param type   Out: the entry's type (EXT4_DE_*)
+ * @param name   Out: its name, NUL-terminated (256 bytes)
+ * @return EOK, ENOENT past the last, EIO for damage, or another error
+ */
+int ext4_dir_entry_after_key(struct ext4_inode_ref *dir, bool first,
+			     uint32_t *major, uint32_t *minor, uint32_t *ino,
+			     uint8_t *type, char name[256]);
+
 /**@brief Add new entry to indexed directory
  * @param parent Directory i-node
  * @param child  I-node to be referenced from directory entry

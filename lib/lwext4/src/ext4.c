@@ -3938,6 +3938,39 @@ Unlock:
 	return r;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a listing in hash order. */
+int ext4_dir_entry_after(const char *mount_point, uint32_t dir_ino, bool first,
+			 uint32_t *major, uint32_t *minor, uint32_t *ino,
+			 uint8_t *type, char name[256])
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	struct ext4_inode_ref ref;
+	int r;
+
+	if (!mp)
+		return ENOENT;
+	EXT4_MP_LOCK(mp);
+	r = ext4_fs_get_inode_ref(&mp->fs, dir_ino, &ref);
+	if (r != EOK)
+		goto Unlock;
+	if (!ext4_inode_is_type(&mp->fs.sb, ref.inode,
+				EXT4_INODE_MODE_DIRECTORY))
+		r = ENOTDIR;
+	else
+		r = ext4_dir_entry_after_key(&ref, first, major, minor, ino,
+					     type, name);
+	if (r == EOK || r == ENOENT) {
+		int r2 = ext4_fs_put_inode_ref(&ref);
+		if (r2 != EOK)
+			r = r2;
+	} else {
+		ext4_fs_put_inode_ref(&ref);
+	}
+Unlock:
+	EXT4_MP_UNLOCK(mp);
+	return r;
+}
+
 /**
  * @}
  */

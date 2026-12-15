@@ -1511,6 +1511,107 @@ TEST(volume_refusals) {
     fs_ext4_attach(&d);
 }
 
+
+// --- listings in hash order (the user's choice, 2026-12-15) ----------------------------------
+
+// Whether `name` is in names[0..n).
+static bool among(char (*names)[48], int n, const char *name) {
+    for (int i = 0; i < n; i++)
+        if (!strcmp(names[i], name))
+            return true;
+    return false;
+}
+
+// A listing open while files are made in its directory gives every entry that was there when it
+// began once: the creations split the index's leaves, moving entries to later blocks, which a
+// listing by offset met again. New entries may or may not appear, but once at most. The same
+// with the listing stopped and resumed by its place (fs_dir_tell(), fs_dir_seek(): Lua's pages).
+TEST(listing_while_creating_gives_each_once) {
+    static char seen[3000][48];
+    for (int by_place = 0; by_place <= 1; by_place++) {
+        setup();
+        CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+        char path[64];
+        int made = 0;
+        for (; made < 300; made++) {
+            snprintf(path, sizeof path, "/d/a-mail-like-file-name-%05d.eml", made);
+            CHECK_EQ(write_file(path, "x", 1), FS_OK);
+        }
+        fs_dir_t d;
+        fs_stat_t st;
+        CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+        int n = 0, repeats = 0;
+        for (;;) {
+            CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+            if (!st.name[0])
+                break;
+            repeats += among(seen, n, st.name);
+            if (n < 3000)
+                snprintf(seen[n++], 48, "%.47s", st.name);
+            uint64_t place = fs_dir_tell(&d);
+            if (by_place)
+                CHECK_EQ(fs_closedir(&d), FS_OK);
+            for (int k = 0; k < 2 && made < 1500; k++, made++) {
+                snprintf(path, sizeof path, "/d/a-mail-like-file-name-%05d.eml", made);
+                CHECK_EQ(write_file(path, "x", 1), FS_OK);
+            }
+            if (by_place) {
+                CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+                CHECK_EQ(fs_dir_seek(&d, place), FS_OK);
+            }
+        }
+        CHECK_EQ(fs_closedir(&d), FS_OK);
+        CHECK_EQ(repeats, 0);
+        for (int i = 0; i < 300; i++) {
+            snprintf(path, sizeof path, "a-mail-like-file-name-%05d.eml", i);
+            CHECK(among(seen, n, path));
+        }
+        CHECK(made == 1500);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
+}
+
+// The end stays the end: an entry made after it isn't given by the same handle, unless it seeks.
+// A seek to 0 starts again; one to a place goes on after the entry it was taken at.
+TEST(listing_end_and_places) {
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(write_file("/d/a", "x", 1), FS_OK);
+    CHECK_EQ(write_file("/d/b", "x", 1), FS_OK);
+    fs_dir_t d;
+    fs_stat_t st;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_dir_tell(&d), 0);
+    CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+    char first[8];
+    snprintf(first, sizeof first, "%.7s", st.name);
+    uint64_t after_first = fs_dir_tell(&d);
+    CHECK(after_first != 0);
+    CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+    CHECK(st.name[0] && strcmp(st.name, first));
+    CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+    CHECK_EQ(st.name[0], 0);
+    CHECK_EQ(write_file("/d/c", "x", 1), FS_OK);
+    CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+    CHECK_EQ(st.name[0], 0);                    // still the end
+    CHECK_EQ(fs_dir_seek(&d, 0), FS_OK);
+    int n = 0;
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
+        n++;
+    CHECK_EQ(n, 3);
+    CHECK_EQ(fs_dir_seek(&d, after_first), FS_OK);
+    n = 0;
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0]) {
+        CHECK(strcmp(st.name, first));
+        n++;
+    }
+    CHECK_EQ(n, 2);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
 TEST_MAIN(
     if (argc > 1 && !strcmp(argv[1], "--reserve")) {
         printf("%zu\n", measure_reserve());
@@ -1540,6 +1641,8 @@ TEST_MAIN(
     RUN(truncating_open_is_journalled);
     RUN(damage_in_a_call_that_writes);
     RUN(dotdot_by_the_path);
+    RUN(listing_while_creating_gives_each_once);
+    RUN(listing_end_and_places);
     RUN(card_read_failure_is_io);
     RUN(reserve_covers_a_transaction);
     RUN(volume_calls);

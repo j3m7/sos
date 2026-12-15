@@ -1302,15 +1302,24 @@ TEST(cf_skips) {
     CHECK(!card_has_part());
     check_released();
     // A directory read error: said, the rest archived.
-    // The read that reaches rnd.bin fails: the 5th, after /t's a.txt, empty and emptydir and
-    // emptydir's end (the walk goes into a directory as it meets it; entries come in the order
-    // they were made).
+    // Over FAT the read that reaches rnd.bin fails: the 5th, after /t's a.txt, empty and emptydir
+    // and emptydir's end (the walk goes into a directory as it meets it; entries come in the
+    // order they were made).
+    // Over ext4 the entries come in hash order (the directory's own: the user's choice,
+    // 2026-12-15), and the 5th read is inside t/emptydir: that directory's read fails, said the
+    // same way, and the rest of t is archived around it.
     fs_mem_fail(FS_MEM_READDIR, 5, FS_IO);
     run("tar cf x.tar t");
     fs_mem_fail(FS_MEM_READDIR, 0, FS_OK);
+#ifdef SOS_EXT4_TWIN_TEST
+    CHECK_HAS("tar: t/emptydir: the card failed a read or write (sd shows the counts)\n");
+    CHECK_HAS("x.tar: 7 files, 16 directories, 3 skipped: ");
+    CHECK_HAS("), 61440 bytes made\n");
+#else
     CHECK_HAS("tar: t: the card failed a read or write (sd shows the counts)\n");
     CHECK_HAS("x.tar: 2 files, 2 directories, 1 skipped: ");
     CHECK_HAS("), 10240 bytes made\n");
+#endif
     check_released();
     // Nothing to archive: nothing made.
     run("tar cf y.tar nope t/new.log");
