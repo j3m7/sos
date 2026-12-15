@@ -459,7 +459,8 @@ TEST(entries_say_what_the_fatfs_port_said) {
     name_text(2, both, sizeof(both));
     name_text(3, text, sizeof(text));
     CHECK(strchr(text, '\n') == strrchr(text, '\n') && text[0]);     // one entry, as over FAT
-    strncat(both, text, sizeof(both) - strlen(both) - 1);
+    size_t at = strlen(both);
+    snprintf(both + at, sizeof(both) - at, "%s", text);
     snprintf(want, sizeof(want), "%s%s", listing, notime);
     lines_sorted(both, got_sorted, sizeof got_sorted);
     lines_sorted(want, want_sorted, sizeof want_sorted);
