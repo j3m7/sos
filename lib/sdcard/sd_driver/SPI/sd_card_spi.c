@@ -894,6 +894,18 @@ static block_dev_err_t in_sd_read_blocks(sd_card_t *sd_card_p, uint8_t *buffer,
 static block_dev_err_t sd_read_blocks(sd_card_t *sd_card_p, uint8_t *buffer,
                                       uint32_t data_address, uint32_t num_rd_blks) {
     TRACE_PRINTF("sd_read_blocks(0x%p, 0x%lx, 0x%lx)\n", buffer, data_address, num_rd_blks);
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): a multi-block read never takes in the card's
+    // last sector. The card's read-ahead runs past the end, its stop (CMD12) answers "parameter
+    // error", and a read retried after that gets no data near the end until the card is started
+    // again. The sectors before it are read as one, then the last alone.
+    if (num_rd_blks > 1 &&
+        (uint64_t)data_address + num_rd_blks == (uint64_t)sd_card_p->state.sectors) {
+        block_dev_err_t first = sd_read_blocks(sd_card_p, buffer, data_address, num_rd_blks - 1);
+        if (first != SD_BLOCK_DEVICE_ERROR_NONE)
+            return first;
+        return sd_read_blocks(sd_card_p, buffer + (num_rd_blks - 1) * sd_block_size,
+                              data_address + num_rd_blks - 1, 1);
+    }
     sd_acquire(sd_card_p);
     unsigned retries = sd_timeouts.sd_command_retries;
     block_dev_err_t status;
