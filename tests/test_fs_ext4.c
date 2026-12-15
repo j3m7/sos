@@ -1742,6 +1742,7 @@ TEST(mount_info_says_what_the_mount_found) {
     CHECK_EQ(write_file("/a", data, sizeof data), FS_OK);
     uint64_t writes = rd.writes - w0;
     unsigned replays = 0;
+    bool last_whole = false;                                // the last cut that replayed
     for (uint64_t k = 1; k <= writes; k++) {
         fs_unmount();
         memcpy(rd.image, cut, IMAGE_BYTES);
@@ -1756,6 +1757,7 @@ TEST(mount_info_says_what_the_mount_found) {
         CHECK(!mi.error_flag);
         if (mi.recovered) {
             replays++;
+            last_whole = false;
             fs_stat_t st;
             if (fs_stat(&FS_USER, "/a", &st) == FS_OK && st.size == sizeof data) {
                 fs_file_t f;
@@ -1765,6 +1767,7 @@ TEST(mount_info_says_what_the_mount_found) {
                 CHECK_EQ(fs_read(&f, back, sizeof back, &n), FS_OK);
                 fs_close(&f);
                 CHECK_MEM(back, data, sizeof data);
+                last_whole = n == sizeof data;
             }
         }
         fs_unmount();
@@ -1772,6 +1775,7 @@ TEST(mount_info_says_what_the_mount_found) {
     }
     printf("  %u of %llu cuts replayed a log\n", replays, (unsigned long long)writes);
     CHECK(replays > 0);
+    CHECK(last_whole);                                      // its commit was the write's last
     mount_or_die();
     fs_unmount();
     CHECK_EQ(rd.image[1024 + 0x3A] & 0x03, 0x01);           // clean, no error

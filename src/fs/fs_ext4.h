@@ -52,9 +52,8 @@ fs_ext4_ro_t fs_ext4_read_only(void);
 
 // What the last mount found (`sd check`, design §7): a log in the journal that it replayed (the
 // board reset or the card came out while writing), and, as read before lwext4 changed it, the
-// superblock's
-// error flag (set by Linux or a computer's check after damage; lwext4 keeps it as it finds it,
-// lib/lwext4/SOS-CHANGES.md).
+// superblock's error flag (set by Linux or a computer's check after damage; lwext4 keeps it as
+// it finds it, lib/lwext4/SOS-CHANGES.md).
 typedef struct {
     bool recovered;
     bool error_flag;

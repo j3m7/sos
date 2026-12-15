@@ -942,7 +942,11 @@ static void ext4_background(void) {
     bool more = false;
     fs_background(&more);
     if (more) {
-        next_us = now + EXT4_STEP_US;
+        // Refused steps in a row wait longer, by time too (10 ms doubling, up to 5 s), so a
+        // refusal that lasts (a bad sector, memory held) doesn't wake the loop 100 times a second.
+        uint32_t refused = fs_ext4_removal_refused();
+        uint64_t wait = (uint64_t)EXT4_STEP_US << (refused < 9 ? refused : 9);
+        next_us = now + (wait < 5000000u ? wait : 5000000u);
         loop_due(next_us);
     }
 }
