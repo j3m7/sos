@@ -103,14 +103,21 @@ int lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t car
 // `expect` may be `mark`. With `expect` not NULL nor all 0 (the *mark the previous chunk gave),
 // the file gives LUA_HELD_FILE_CHANGED and nothing when
 //   - its identity differs, inode and generation (over FatFs the first cluster): replaced;
-//   - it is now shorter than `offset`: cut;
+//   - it is now shorter than `offset`, or than it was at the previous chunk: cut, or rewritten
+//     shorter (no append shrinks a file);
 //   - its size is what it was but its time moved (#1270): rewritten in place, which over ext4
 //     keeps the identity (docs/design/ext4.md §4.1).
-// One appended to is read on: it grew, and the next chunk compares with this one's mark. So a
-// rewrite in place that leaves the file longer goes unnoticed over ext4, as one that gets the
-// same first cluster back can over FatFs; and so does a same-size rewrite within the time's
-// step (ext4's second, FatFs's 2 s). An empty file over FatFs has no first cluster (0), which
-// an append then gives it: harmless, as its first chunk is the end and no later one compares.
+// One that grew is read on, as an append, and the next chunk compares with this one's mark.
+// So, plainly:
+//   - unnoticed: a rewrite in place to a longer size (over ext4 always; over FatFs when it gets
+//     the same first cluster back), and a same-size rewrite within the time's step (ext4's
+//     second, FatFs's 2 s);
+//   - refused as a rewrite: a file re-dated without a change of size (an empty append over
+//     FatFs such as sos.append(path, ""), an SFTP setstat, tar setting times);
+//   - refused past 4 GiB: the size is capped there (UINT32_MAX), so an append to a file
+//     already over 4 GiB keeps the size and moves the time.
+// An empty file over FatFs has no first cluster (0), which an append then gives it: harmless,
+// as its first chunk is the end and no later one compares.
 int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
                      uint64_t now_us, const lua_file_mark_t *expect, void *buf, size_t cap,
                      size_t *got, lua_file_mark_t *mark);

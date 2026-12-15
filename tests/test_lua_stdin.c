@@ -40,22 +40,31 @@ static int fake_read(lua_State *L) {
 // sos.lines's chunk reader (#698) over a fake file: `file` (or, with gen_size, a generated one:
 // 64-byte lines), `file_id` its inode. Its mark (lua_file_mark_t) is that, generation 3, its
 // size and time 5. After `replace_after` chunks the file changes as `replace_how` says: another
-// inode (renamed over it), another generation, or another time (rewritten in place); any change
-// of the mark refuses here, the rules being lua_held.c's. `missing`: no such file.
+// inode (renamed over it), another generation, another time (rewritten in place), or 4096 bytes
+// more and another time (appended to). It is checked by lua_held.c's rules; `stale_expects`
+// counts chunks whose expected mark isn't the one the previous chunk gave. `missing`: no such
+// file.
 static const char *file;
 static size_t gen_size;
 static uint32_t file_id;
 static int chunk_calls, replace_after;
-static enum { REPLACE_INO, REPLACE_GEN, REPLACE_TIME } replace_how;
-static bool missing;
+static enum { REPLACE_INO, REPLACE_GEN, REPLACE_TIME, REPLACE_APPEND } replace_how;
+static bool missing, appended;
+static lua_file_mark_t last_mark;
+static int stale_expects;
 
 static lua_file_mark_t fake_mark(void) {
     bool after = replace_after && chunk_calls > replace_after;
     if (after && replace_how == REPLACE_INO)
         file_id = 99;
+    if (after && replace_how == REPLACE_APPEND && !appended) {
+        gen_size += 4096;
+        appended = true;
+    }
     size_t size = gen_size ? gen_size : file ? strlen(file) : 0;
+    bool redated = after && (replace_how == REPLACE_TIME || replace_how == REPLACE_APPEND);
     return (lua_file_mark_t){file_id, after && replace_how == REPLACE_GEN ? 4 : 3,
-                             (uint32_t)size, after && replace_how == REPLACE_TIME ? 6 : 5};
+                             (uint32_t)size, redated ? 6 : 5};
 }
 
 static char gen_byte(size_t off) {
@@ -73,7 +82,13 @@ static int fake_bytes(lua_Integer off, const lua_file_mark_t *expect, char *buf,
     }
     static const lua_file_mark_t none;
     *mark = fake_mark();
-    if (memcmp(expect, &none, sizeof(none)) && memcmp(expect, mark, sizeof(*mark))) {
+    bool check = memcmp(expect, &none, sizeof(none)) != 0;
+    if (check && memcmp(expect, &last_mark, sizeof(last_mark)))
+        stale_expects++;
+    last_mark = *mark;
+    if (check && (expect->ino != mark->ino || expect->gen != mark->gen ||
+                  mark->size < expect->size ||
+                  (mark->size == expect->size && mark->mtime != expect->mtime))) {
         *err = "the file was replaced or cut while being read";
         return -1;
     }
@@ -230,9 +245,10 @@ static const char *run_file(const char *code, const char *content, bool *raised)
     file = content;
     gen_size = 0;
     file_id = 7;
-    chunk_calls = replace_after = 0;
+    chunk_calls = replace_after = stale_expects = 0;
     replace_how = REPLACE_INO;
-    missing = false;
+    missing = appended = false;
+    memset(&last_mark, 0, sizeof(last_mark));
     return run(code, none, false, raised);
 }
 
@@ -304,6 +320,31 @@ TEST(file_lines_carry_the_whole_mark) {
                             &raised);
         CHECK(raised && strstr(r, "replaced or cut"));
     }
+}
+
+// Appended to between chunks: read on, through sos.lines and through sos.read's range, each
+// chunk carrying the previous one's mark (the append's), not the first's.
+TEST(an_append_between_chunks_is_read_on) {
+    static const char *const none[] = {NULL};
+    bool raised;
+    file = NULL;
+    run_file("", "", &raised);
+    gen_size = 3 * 4096;
+    replace_after = 1;
+    replace_how = REPLACE_APPEND;
+    const char *r = run("n = 0 for l in sos.lines('/f.txt') do n = n + 1 end out = n", none,
+                        false, &raised);
+    CHECK(!raised);
+    CHECK(!strcmp(r, "256"));                   // 4 x 4096 bytes of 64-byte lines
+    CHECK_EQ(stale_expects, 0);
+    run_file("", "", &raised);
+    gen_size = 3 * 4096;
+    replace_after = 1;
+    replace_how = REPLACE_APPEND;
+    r = run("out = #sos.read('/f.txt', 0, 32768)", none, false, &raised);
+    CHECK(!raised);
+    CHECK(!strcmp(r, "16384"));
+    CHECK_EQ(stale_expects, 0);
 }
 
 // A file far larger than a script's memory, in constant memory: 1 MB of 64-byte lines.
@@ -417,6 +458,7 @@ TEST_MAIN(
     RUN(file_lines_raise_on_a_missing_file_a_long_line_and_a_bad_path);
     RUN(file_lines_refuse_a_file_replaced_midway);
     RUN(file_lines_carry_the_whole_mark);
+    RUN(an_append_between_chunks_is_read_on);
     RUN(file_lines_read_a_big_file_in_constant_memory);
     RUN(lines_join_chunks_and_keep_the_last_line);
     RUN(read_passes_through_and_ends_with_nil);

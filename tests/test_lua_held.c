@@ -278,7 +278,7 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
              LUA_HELD_FILE_CHANGED);
     CHECK_EQ(got, 0u);
     CHECK(h.kind == LUA_HELD_NONE);                    // nothing held after
-    // Cut below the place reached: refused; at the place exactly: the end.
+    // Cut, below the place reached or not: refused, whatever the time (no append shrinks it).
     CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
     lua_held_release(&h);
     CHECK_EQ(f_open(&f, "/l.txt", FA_WRITE), FR_OK);
@@ -287,10 +287,10 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     CHECK_EQ(f_close(&f), FR_OK);
     CHECK_EQ(lua_held_read_id(&h, "/l.txt", 2 * CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
              LUA_HELD_FILE_CHANGED);
-    // The cut was made at the same time stamp (the test's clock stands still), so its size
-    // moved and its time didn't: read on from the place.
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 5000, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
-    CHECK_EQ(got, 0u);
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 5000, 1, t, &id, buf, CHUNK, &got, &id2),
+             LUA_HELD_FILE_CHANGED);
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             LUA_HELD_FILE_CHANGED);
     // Without a mark to check (sos.read, require), as before: no refusal.
     CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(id2.ino, id.ino);
@@ -344,6 +344,50 @@ TEST(a_file_rewritten_in_place_is_refused) {
     CHECK_EQ(id.ino, id2.ino);
     CHECK(id.mtime != id2.mtime);
     CHECK(!memcmp(buf, "new!", 4));
+    lua_held_release(&h);
+    // Rewritten in place shorter, to a size still past the place (20000 bytes, one chunk read,
+    // then 10000): refused, not two versions spliced.
+    CHECK(fsck_disk_put_file("/s.txt", 20000, 4));
+    CHECK_EQ(lua_held_read_id(&h, "/s.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    lua_held_release(&h);
+    fsck_disk_fattime = 46u << 25 | 11u << 21 | 29u << 16;
+    CHECK_EQ(f_open(&f, "/s.txt", FA_WRITE), FR_OK);
+    CHECK_EQ(f_lseek(&f, 10000), FR_OK);
+    CHECK_EQ(f_truncate(&f), FR_OK);
+    CHECK_EQ(f_close(&f), FR_OK);
+    fsck_disk_fattime = 0;
+    CHECK_EQ(lua_held_read_id(&h, "/s.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             LUA_HELD_FILE_CHANGED);
+    CHECK(h.kind == LUA_HELD_NONE);
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
+// The end, already reached (the file closed, its place kept): a request there answers from the
+// held mark without opening the file again, and still compares it.
+TEST(the_end_reached_compares_the_mark) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(disk && mount(disk));
+    CHECK(fsck_disk_put_file("/e.txt", CHUNK + 100, 3));
+    memset(&h, 0, sizeof(h));
+    size_t got;
+    lua_file_mark_t id, id2;
+    uint8_t buf[CHUNK];
+    CHECK_EQ(lua_held_read_id(&h, "/e.txt", 0, 1, 0, NULL, buf, CHUNK, &got, &id), FS_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/e.txt", CHUNK, 1, 0, &id, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK_EQ(got, 100u);
+    CHECK(h.ended && !h.open);
+    uint32_t opens = h.opens;
+    memset(&id2, 0, sizeof(id2));
+    CHECK_EQ(lua_held_read_id(&h, "/e.txt", CHUNK + 100, 1, 0, &id, buf, CHUNK, &got, &id2),
+             FS_OK);
+    CHECK_EQ(got, 0u);
+    CHECK(!memcmp(&id2, &id, sizeof(id)));
+    CHECK_EQ(h.opens, opens);                           // not opened again
+    lua_file_mark_t other = id;
+    other.gen++;
+    CHECK_EQ(lua_held_read_id(&h, "/e.txt", CHUNK + 100, 1, 0, &other, buf, CHUNK, &got, &id2),
+             LUA_HELD_FILE_CHANGED);
     lua_held_release(&h);
     fsck_disk_unmount();
     fsck_disk_free(disk);
@@ -1264,6 +1308,7 @@ TEST_MAIN(
     RUN(an_open_handle_holds_the_files);
     RUN(identity_refuses_a_replaced_or_cut_file);
     RUN(a_file_rewritten_in_place_is_refused);
+    RUN(the_end_reached_compares_the_mark);
     RUN(a_file_is_opened_once_and_read_whole);
     RUN(a_held_file_cant_be_replaced_and_a_card_change_refuses);
     RUN(a_file_read_through_the_layer_answers_as_fatfs);

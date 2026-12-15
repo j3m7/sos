@@ -151,7 +151,8 @@ static bool file_changed(const lua_file_mark_t *was, const lua_file_mark_t *now,
     if (!was || !memcmp(was, &none, sizeof(none)))
         return false;                           // nothing to compare (sos.read, require)
     return was->ino != now->ino || was->gen != now->gen     // replaced
-           || offset > size                                  // cut
+           || offset > size                                  // cut below the place
+           || now->size < was->size                          // cut: no append shrinks it
            || (now->size == was->size && now->mtime != was->mtime);    // rewritten in place
 }
 
@@ -199,7 +200,6 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
         lua_held_release(h);                    // not the file the earlier chunks came from
         return LUA_HELD_FILE_CHANGED;
     }
-    *mark = h->mark;
     fs_err_t err = FS_OK;
     if (offset != h->pos) {
         err = fs_seek(&h->f, offset);       // past the end of a file open to read: at the end
@@ -212,6 +212,7 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
         lua_held_release(h);
         return err;
     }
+    *mark = h->mark;
     h->pos += *got;
     if (*got < cap) {                           // the end: let go of the file, keep the place
         close_open(h);
