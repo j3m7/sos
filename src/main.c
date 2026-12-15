@@ -50,6 +50,7 @@
 #if SOS_HAVE_FILES
 #include "cron/cron.h"
 #include "core/logfile.h"
+#include "files/card_job.h"
 #include "files/cardkey.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
@@ -517,6 +518,10 @@ int main(void) {
 #if SOS_HAVE_LUA
         LOOP_SECTION("lua");
         lua_host_poll(true);            // requests from a Lua script on core 1
+#endif
+#if SOS_HAVE_FILES
+        LOOP_SECTION("card job");
+        card_job_poll();                // a card job its shell let go of (files/card_job.h)
 #endif
         LOOP_SECTION("core1");
         core1_poll();                   // core 1 parked once idle CORE1_PARK_S (core/core1.h)

@@ -429,6 +429,9 @@ set(SOS_SOURCES_FILES
     src/shell/script.c
     src/files/sd_stubs.c
     src/files/sdcard.c
+    src/files/card_job.c            # the card-job frame on core 1 (card-jobs.md §5)
+    src/files/scan.c                #   sd scan's reading and judging, and its command:
+    src/files/sd_scan.c
     src/fs/fat/cardfs.c
     src/fs/fat/fclose_wrap.c
     src/fs/fat/logreaders.c
