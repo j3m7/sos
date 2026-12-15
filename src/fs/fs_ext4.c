@@ -1137,10 +1137,11 @@ static fs_err_t e_background(bool *more) {
     }
     if (err == FS_OK)
         err = rm_step(ino);
-    // A step fails only for memory, the card, or a full card's room; any other answer is an
-    // entry no step will remove (a name typed as a file on a directory, ...): damage, found in a
-    // call that writes (decision 34), and the queue would stop at it for good.
-    if (err != FS_OK && err != FS_NOMEM && err != FS_IO && err != FS_NOSPC && !ro) {
+    // A step fails only for memory, the card (failed, or gone), or a full card's room; any other
+    // answer is an entry no step will remove (a name typed as a file on a directory, ...): damage,
+    // found in a call that writes (decision 34), and the queue would stop at it for good.
+    if (err != FS_OK && err != FS_NOMEM && err != FS_IO && err != FS_NOSPC && err != FS_NOCARD &&
+        err != FS_ROFS && !ro) {
         go_read_only(FS_EXT4_RO_DAMAGE);
         err = FS_CORRUPT;
     }
