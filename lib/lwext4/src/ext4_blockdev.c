@@ -100,6 +100,8 @@ int ext4_block_init(struct ext4_blockdev *bdev)
 		   bdev->bdif->bwrite);
 
 	bdev->write_error = 0;	/* Changed by SOS: a new mount writes */
+	bdev->dropped_dirty = 0;
+	bdev->drained = false;
 	if (bdev->bdif->ph_refctr) {
 		bdev->bdif->ph_refctr++;
 		return EOK;
@@ -190,6 +192,43 @@ int ext4_block_flush_lba(struct ext4_blockdev *bdev, uint64_t lba)
 	return r;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_blockdev.h. */
+void ext4_block_drop_unwritten(struct ext4_blockdev *bdev,
+			       struct ext4_buf *buf)
+{
+	struct ext4_bcache *bc = bdev->bc;
+	bool dont_shake = bc->dont_shake;
+	if (buf->end_write) {
+		bc->dont_shake = true;
+		buf->end_write(bc, buf, EROFS, buf->end_write_arg);
+		bc->dont_shake = dont_shake;
+		buf->end_write = NULL;
+		buf->end_write_arg = NULL;
+	}
+	/* A journal block (BC_TMP) isn't the volume's: not counted. */
+	if (ext4_bcache_test_flag(buf, BC_DIRTY) &&
+	    !ext4_bcache_test_flag(buf, BC_TMP))
+		bdev->dropped_dirty++;
+	ext4_bcache_drop_buf(bc, buf);
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the cache emptied, without a
+ * write, so that what it holds next is read from the card. A failed call
+ * can leave a changed block clean as well as dirty (a block that couldn't
+ * join its transaction, an error path that lets a block go unmarked), so
+ * every block goes: those unreferenced now, the rest when let go
+ * (BC_DROP). Unreferenced buffers are taken one at a time from the LRU
+ * tree rather than walked, so that a callback can't pull one from under
+ * the walk. The caller clears `drained` to have it done again. */
+static void ext4_block_drain(struct ext4_blockdev *bdev)
+{
+	struct ext4_buf *buf;
+	ext4_bcache_mark_drop(bdev->bc);
+	while ((buf = ext4_buf_lowest_lru(bdev->bc)))
+		ext4_block_drop_unwritten(bdev, buf);
+	bdev->drained = true;
+}
+
 int ext4_block_cache_shake(struct ext4_blockdev *bdev)
 {
 	int r = EOK;
@@ -204,6 +243,21 @@ int ext4_block_cache_shake(struct ext4_blockdev *bdev)
 
 		buf = ext4_buf_lowest_lru(bdev->bc);
 		ext4_assert(buf);
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): while writes are
+		 * refused, the first time a read needs room the whole cache
+		 * goes, unwritten (ext4_block_drain()): what is cached then
+		 * matches the card, not a mix of the card and a transaction
+		 * that will never reach it. After that, a dirty block (none
+		 * is expected) is dropped rather than written. */
+		if (bdev->write_error && !bdev->drained) {
+			ext4_block_drain(bdev);
+			continue;
+		}
+		if (bdev->write_error &&
+		    ext4_bcache_test_flag(buf, BC_DIRTY)) {
+			ext4_block_drop_unwritten(bdev, buf);
+			continue;
+		}
 		if (ext4_bcache_test_flag(buf, BC_DIRTY)) {
 			r = ext4_block_flush_buf(bdev, buf);
 			if (r != EOK)

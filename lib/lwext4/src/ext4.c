@@ -250,6 +250,19 @@ static uint32_t ext4_path_parts(const char *path)
 	return n;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a directory whose entries
+ * change gets the hook's time as its modification and change time, in the
+ * same transaction (upstream left it as a TODO, having no clock). */
+static void ext4_dir_stamp(struct ext4_inode_ref *dir)
+{
+	if (!ext4_time_hook)
+		return;
+	uint32_t now = ext4_time_hook();
+	ext4_inode_set_modif_time(dir->inode, now);
+	ext4_inode_set_change_inode_time(dir->inode, now);
+	dir->dirty = true;
+}
+
 static int ext4_link(struct ext4_mountpoint *mp, struct ext4_inode_ref *parent,
 		     struct ext4_inode_ref *ch, const char *n,
 		     uint32_t len, bool rename)
@@ -262,6 +275,7 @@ static int ext4_link(struct ext4_mountpoint *mp, struct ext4_inode_ref *parent,
 	int r = ext4_dir_add_entry(parent, n, len, ch);
 	if (r != EOK)
 		return r;
+	ext4_dir_stamp(parent);	/* Changed by SOS */
 
 	/* Fill new dir -> add '.' and '..' entries.
 	 * Also newly allocated inode should have 0 link count.
@@ -362,6 +376,7 @@ static int ext4_unlink(struct ext4_mountpoint *mp,
 	rc = ext4_dir_remove_entry(parent, name, name_len);
 	if (rc != EOK)
 		return rc;
+	ext4_dir_stamp(parent);	/* Changed by SOS */
 
 	bool is_dir = ext4_inode_is_type(&mp->fs.sb, child->inode,
 					 EXT4_INODE_MODE_DIRECTORY);
@@ -862,7 +877,10 @@ static int ext4_path_check(const char *path, bool *is_goal)
 {
 	int i;
 
-	for (i = 0; i < EXT4_DIRECTORY_FILENAME_LEN; ++i) {
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): <=, so that a name of
+	 * EXT4_DIRECTORY_FILENAME_LEN bytes, the longest ext4 holds, is read
+	 * to its end (upstream's < returned 0 for it: no name at all). */
+	for (i = 0; i <= EXT4_DIRECTORY_FILENAME_LEN; ++i) {
 
 		if (path[i] == '/') {
 			*is_goal = false;
@@ -1469,6 +1487,7 @@ static int ext4_remove_orig_reference(const char *path, uint32_t name_off,
 	r = ext4_dir_remove_entry(parent_ref, path, len);
 	if (r != EOK)
 		goto Finish;
+	ext4_dir_stamp(parent_ref);	/* Changed by SOS: a rename's source */
 
 	if (ext4_inode_is_type(&mp->fs.sb, child_ref->inode,
 			       EXT4_INODE_MODE_DIRECTORY)) {
@@ -3830,6 +3849,35 @@ int ext4_inode_generation(const char *mount_point, uint32_t ino,
 	if (r == EOK) {
 		*gen = ext4_inode_get_generation(ref.inode);
 		r = ext4_fs_put_inode_ref(&ref);
+	}
+	EXT4_MP_UNLOCK(mp);
+	return r;
+}
+
+int ext4_inode_mtime_set(const char *mount_point, uint32_t ino,
+			 uint32_t mtime)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	struct ext4_inode_ref ref;
+	int r;
+
+	if (!mp)
+		return ENOENT;
+	if (mp->fs.read_only)
+		return EROFS;
+	EXT4_MP_LOCK(mp);
+	r = ext4_trans_start(mp);
+	if (r == EOK) {
+		r = ext4_fs_get_inode_ref(&mp->fs, ino, &ref);
+		if (r != EOK) {
+			ext4_trans_abort(mp);
+		} else {
+			ext4_inode_set_modif_time(ref.inode, mtime);
+			ext4_inode_set_change_inode_time(ref.inode,
+				ext4_time_hook ? ext4_time_hook() : mtime);
+			ref.dirty = true;
+			r = ext4_trans_put_inode_ref(mp, &ref);
+		}
 	}
 	EXT4_MP_UNLOCK(mp);
 	return r;

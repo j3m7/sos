@@ -46,6 +46,8 @@ typedef enum {
     FS_STALE,                           // the card changed under the handle, or it is closed
     FS_REVOKED,                         // a reader of a log file that was rotated
     FS_CORRUPT,                         // the file system is damaged
+    FS_ROFS,                            // over ext4: read-only after an error, until the next
+                                        //   mount (decisions 32 and 34)
 } fs_err_t;
 
 // The words for a code ("no such file"); never NULL.

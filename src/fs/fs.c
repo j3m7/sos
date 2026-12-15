@@ -204,6 +204,19 @@ static fs_err_t clear_to_change(const char *path, bool yield) {
     return !backend->own_lock && fs_table_busy(key) ? FS_BUSY : FS_OK;
 }
 
+// The paths every backend refuses alike (ext4.md §15, decision 25): one not absolute, and one
+// with a control character, DEL or one of "*:<>?| (FatFs read a ':' as a drive and cut a path
+// at a control character; the rest FAT can't hold, until phase 4 keeps only the first two).
+// '/' and '\' both separate, in every backend.
+static bool path_ok(const char *path) {
+    if (*path != '/' && *path != '\\')
+        return false;
+    for (const unsigned char *p = (const unsigned char *)path; *p; p++)
+        if (*p < 0x20 || *p == 0x7F || (*p < 0x80 && strchr("\"*:<>?|", *p)))
+            return false;
+    return true;
+}
+
 static bool flags_valid(unsigned flags) {
     if (flags & ~(FS_O_READ | FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_TRUNC | FS_O_APPEND))
         return false;
@@ -315,6 +328,8 @@ fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned 
         err = FS_ACCES;
     else if (!backend)
         err = FS_NOCARD;
+    else if (!path_ok(path))
+        err = FS_INVAL;
     else
         err = file_open(f, who, path, flags);
     fs_leave();
@@ -445,7 +460,7 @@ fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st) {
     memset(st, 0, sizeof *st);
     fs_enter();
     follow_card();
-    fs_err_t err = backend ? backend->stat(path, st) : FS_NOCARD;
+    fs_err_t err = !backend ? FS_NOCARD : !path_ok(path) ? FS_INVAL : backend->stat(path, st);
     fs_leave();
     return err;
 }
@@ -469,7 +484,7 @@ fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path) {
     fs_err_t err = FS_NOCARD;
     if (backend) {
         int rec = record_free();
-        err = rec < 0 ? FS_NFILE : backend->opendir(&d->store, path);
+        err = rec < 0 ? FS_NFILE : !path_ok(path) ? FS_INVAL : backend->opendir(&d->store, path);
         if (err == FS_OK)
             record_fill(rec, &d->part, d, who, true);
     }
@@ -542,7 +557,7 @@ static fs_err_t change_ready(const fs_cred_t *who, const char *path) {
     if (!may_change(who, path))
         return FS_ACCES;
     follow_card();
-    return backend ? FS_OK : FS_NOCARD;
+    return !backend ? FS_NOCARD : path_ok(path) ? FS_OK : FS_INVAL;
 }
 
 fs_err_t fs_mkdir(const fs_cred_t *who, const char *path) {
@@ -574,6 +589,8 @@ fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsig
     fs_err_t err = change_ready(who, from);
     if (err == FS_OK && !may_change(who, to))
         err = FS_ACCES;
+    if (err == FS_OK && !path_ok(to))
+        err = FS_INVAL;
     if (err == FS_OK && flags != 0)
         err = FS_INVAL;
     if (err == FS_OK)
@@ -788,11 +805,12 @@ static const char *const words[] = {
     [FS_NAMETOOLONG] = "name too long",
     [FS_INVAL] = "invalid name",
     [FS_IO] = "the card failed a read or write (sd shows the counts)",
-    [FS_NOMEM] = "LFN working buffer could not be allocated",
+    [FS_NOMEM] = "not enough memory for the file system",
     [FS_NOCARD] = "card not ready",
     [FS_STALE] = "The file/directory object is invalid",
     [FS_REVOKED] = "the log file was rotated: open it again",
     [FS_CORRUPT] = "the file system is damaged (sd check looks)",
+    [FS_ROFS] = "the card is read-only after an error: sd unmount, then sd mount",
 };
 
 const char *fs_strerror(fs_err_t err) {

@@ -685,6 +685,18 @@ struct ext4_fs *ext4_mount_fs(const char *mount_point);
 int ext4_inode_generation(const char *mount_point, uint32_t ino,
 			  uint32_t *gen);
 
+/**@brief   Set an inode's modification time, in a transaction of its own;
+ *          its change time becomes the time hook's (ext4_fs.h), or mtime
+ *          without one. For a file open for writing, known by its inode.
+ *
+ * @param   mount_point Mount point.
+ * @param   ino Inode number.
+ * @param   mtime The modification time.
+ *
+ * @return  Standard error code.*/
+int ext4_inode_mtime_set(const char *mount_point, uint32_t ino,
+			 uint32_t mtime);
+
 /**@brief   The first used entry at or after an offset in a directory.
  *
  * An offset from an earlier call stays good after the directory changes: the

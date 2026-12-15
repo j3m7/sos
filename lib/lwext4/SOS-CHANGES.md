@@ -273,6 +273,30 @@ mount that failed leaves nothing to let go (`ENODEV`). The
 journal's needs-recovery flag stays as the card has it, so the next mount's recovery finishes
 whatever the log holds.
 
+### `src/ext4_blockdev.c`, `src/ext4_bcache.c`, `include/ext4_blockdev.h`, `include/ext4_bcache.h`: room for reads while writes are refused
+
+docs/design/ext4.md decision 32 (amended 2026-12-14); `tests/test_fs_ext4.c`
+(`readonly_after_write_failure`, and every read-only case of `allocation_failures`, which
+compares what is cached with the card after the drain) checks it.
+
+While `write_error` refuses writes, a dirty block can't go home, and the cache made room for a
+read only by writing one: once the failed transaction's dirty blocks filled the cache (7 of 8
+after a failed mkdir), every read that needed another block failed with `EROFS`.
+
+Now, the first time a read needs room (`ext4_block_cache_shake()`) while writes are refused,
+the whole cache goes, unwritten (`ext4_block_drain()`), so that what is cached matches the card
+rather than a mix of the card and a transaction that will never reach it. Clean blocks go too:
+a failed call can leave a changed block clean (`ext4_trans_set_block_dirty()` failing, an error
+path that lets a block go unmarked). Blocks not in use go at once; those in use are marked
+`BC_DROP` and go when let go (`ext4_bcache_free()`), as does any block dirty after the drain. A
+block the journal waits on hears that its write failed, as from a failed flush. Nothing is
+dropped until a read needs the room. The device says it happened (`drained`) and counts the
+dirty blocks of the volume it dropped (`dropped_dirty`; journal blocks aren't counted), both
+cleared when it is opened, for the caller's log line. The drain can happen inside the call that
+met the error, which may go on changing blocks after it; the caller clears `drained` when that
+call ends (SOS's backend does), so that the next read that needs room drains again. The next mount's recovery is unchanged:
+it replays from the log, not from the cache.
+
 ### `src/ext4_fs.c`, `src/ext4_mkfs.c`, `include/ext4_fs.h`: a time hook
 
 docs/design/ext4.md §5.2, 4. Offer upstream (lwext4 has no time source at all).
@@ -315,6 +339,41 @@ entry. The backend keeps the directory's inode, generation and an offset instead
   start. An offset given before the directory changed can fall inside a newer, longer record.
   Read there directly, the call returned `EIO` or a wrong entry. This is what Linux's readdir does
   when a directory changes under it.
+
+### `src/ext4.c`: a directory stamped when its entries change
+
+docs/design/ext4.md §4.4. Offer upstream with the time hook.
+
+Linking or unlinking a name left the directory's modification and change times as they were
+(upstream's TODO: lwext4 had no clock). With `ext4_time_hook` set, both now take its time, in
+the transaction that changes the entry: a create, a removal, a rename (both directories, the
+source's in `ext4_remove_orig_reference()`) and a new directory's parent. Without the hook
+nothing changes.
+
+### `src/ext4.c`, `include/ext4.h`: an inode's modification time, by number
+
+docs/design/ext4.md §4.4. SOS's addition.
+
+`ext4_mtime_set()` finds the inode by its path, but a file open for writing is known by its
+inode, and its path may have changed since it opened (its directory renamed). The file layer
+stamps a written file when it closes, so `ext4_inode_mtime_set()` sets the modification time of
+an inode by number, in a transaction of its own; the change time becomes the time hook's.
+
+### `src/ext4_fs.c`: new files 0644, new directories 0755
+
+docs/design/ext4.md §4.5. SOS's default; not for upstream.
+
+lwext4 made files 0666 and directories 0777, as if no umask applied. SOS makes them as a umask
+of 022 gives on Linux, the modes the FatFs backend reports, so a card read on a computer gives
+nobody else write access. Symbolic links stay 0777 (SOS makes none).
+
+### `src/ext4.c`: a name of 255 bytes
+
+Found by the file layer's tests over the backend (#1267); offer upstream.
+
+`ext4_path_check()` looked for a name's end in its first 255 bytes only, so a name of exactly
+255 bytes (the longest ext4 holds, `EXT4_DIRECTORY_FILENAME_LEN`) read as no name at all: an
+open or a create of it was `ENOENT`. It now looks at one byte more.
 
 ### `src/ext4_dir_idx.c`, `src/ext4_extent.c`, `src/ext4_journal.c`: blocks taken without reading are zeroed
 

@@ -134,7 +134,27 @@ struct ext4_blockdev {
 	 * error inside a transaction or in the journal; every write is then
 	 * refused (EROFS) until the device is opened again.*/
 	int write_error;
+
+	/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): dirty blocks
+	 * of the volume dropped unwritten since the device was opened, when a
+	 * read needed room while writes are refused (ext4_block_cache_shake()).*/
+	uint32_t dropped_dirty;
+
+	/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): the cache was
+	 * emptied for a read while writes are refused; cleared when the device
+	 * is opened, or by the caller to have it emptied again at the next read
+	 * that needs room.*/
+	bool drained;
 };
+
+/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): drop an unreferenced
+ *          buffer without writing it, while writes are refused. A journal
+ *          that waits on it hears that its write failed, as from a failed
+ *          flush. A dirty one of the volume is counted in dropped_dirty.
+ * @param   bdev block device descriptor
+ * @param   buf buffer*/
+void ext4_block_drop_unwritten(struct ext4_blockdev *bdev,
+			       struct ext4_buf *buf);
 
 /**@brief   Static initialization of the block device.*/
 #define EXT4_BLOCKDEV_STATIC_INSTANCE(__name, __bsize, __bcnt, __open, __bread,\

@@ -156,12 +156,16 @@ struct ext4_bcache {
  *              when no one references it.
  *  - BC_TMP: Buffer will be dropped once its refctr
  *            reaches zero.
+ *  - BC_DROP: Changed by SOS (lib/lwext4/SOS-CHANGES.md): buffer will be
+ *            dropped, unwritten, once its refctr reaches zero: it was in
+ *            use when the cache was emptied while writes are refused.
  */
 enum bcache_state_bits {
 	BC_UPTODATE,
 	BC_DIRTY,
 	BC_FLUSH,
-	BC_TMP
+	BC_TMP,
+	BC_DROP
 };
 
 #define ext4_bcache_set_flag(buf, b)    \
@@ -238,6 +242,11 @@ int ext4_bcache_fini_dynamic(struct ext4_bcache *bc);
  * @param   bc block cache descriptor
  * @return  buffer with the lowest LRU counter*/
 struct ext4_buf *ext4_buf_lowest_lru(struct ext4_bcache *bc);
+
+/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): mark every buffer in
+ *          use BC_DROP.
+ * @param   bc block cache descriptor*/
+void ext4_bcache_mark_drop(struct ext4_bcache *bc);
 
 /**@brief   Drop unreferenced buffer from bcache.
  * @param   bc block cache descriptor
