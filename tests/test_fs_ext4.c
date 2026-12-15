@@ -957,7 +957,7 @@ TEST(queue_goes_past_an_entry_it_cannot_cut) {
     CHECK_EQ(write_file("/b", mb3, 3u << 19), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/q"), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/b"), FS_OK);
-    char queued[64];
+    char queued[sizeof "/.removing/" + 255];
     first_queued(queued, sizeof queued);
     CHECK(queued[0] != 0);
     inode_edit(queued, EXT4_INODE_FLAG_IMMUTABLE, NULL);
@@ -977,7 +977,7 @@ TEST(blocks_past_the_size_are_damage) {
         setup();
         CHECK_EQ(write_file("/a", mb3, sizeof mb3), FS_OK);
         CHECK_EQ(fs_remove(&FS_USER, "/a"), FS_OK);
-        char queued[64];
+        char queued[sizeof "/.removing/" + 255];
         first_queued(queued, sizeof queued);
         inode_edit(queued, 0, &size);
         bool more = false;
