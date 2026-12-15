@@ -19,7 +19,8 @@ static lua_dir_close_fn close_fn;
 
 typedef struct {
     char path[LUA_PATH_MAX];
-    uint32_t resume, id;                    // where the next page starts, the directory's identity
+    uint64_t resume;                        // where the next page starts (fs_dir_tell())
+    uint32_t id;                            // the directory's identity
     bool done;                              // the directory's end was reached
     bool closed;                            // the loop ended early: no more pages
     uint32_t at, len;                       // the next entry in `page`, the bytes there
@@ -110,7 +111,8 @@ int lua_dir_open(lua_State *L, const char *path) {
 }
 
 int lua_dir_list(lua_State *L, const char *path) {
-    uint32_t resume = 0, id = 0;
+    uint64_t resume = 0;
+    uint32_t id = 0;
     lua_newtable(L);
     lua_Integer n = 0;
     for (;;) {

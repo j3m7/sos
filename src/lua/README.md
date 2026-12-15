@@ -169,9 +169,9 @@ after the last entry, `lua_held_list()`), carried by core 1 with the directory's
 directory opened again (after idle, another request, the other loop of a nested pair) goes to
 its place with `fs_dir_seek()` (over FatFs `ffx_dir_seek()`, SOS's change to
 `lib/fatfs/source/ff.c`, #1036): by the cluster chain, or the directory table's map, not by
-reading every entry before it. The place goes back to the layer as it came out of it; it is 32
-bits in the request (`fs_dir_tell()` gives 64), which FatFs's directories and ext4's under 4 GB
-fit, and one the layer refuses ends the listing. `sos.dir`'s iterator is
+reading every entry before it. The place goes back to the layer as it came out of it, all 64
+bits of `fs_dir_tell()` in the request (over ext4 it is a hash key, docs/design/ext4.md §15), and
+one the layer refuses ends the listing. `sos.dir`'s iterator is
 the `for`'s to-be-closed value: a loop ended early sends `LR_DIR_CLOSE`, which closes core 0's
 directory if it is that one. Core 0 keeps the directory open across an `LR_REMOVE` of one of its
 entries (`lua_held_is_child()`).

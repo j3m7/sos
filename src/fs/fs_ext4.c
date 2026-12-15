@@ -43,10 +43,13 @@
 //     closes as fs_close() does.
 //   - Identity (decision 23): a file's and a directory's are the inode number and generation,
 //     from open, stat, readdir and key_of(), and the open-file table's key is the same pair.
-//   - Directory handles keep a cursor (the directory's inode, generation and an offset), not
-//     lwext4's ext4_dir (about 300 bytes; FS_DIR_STORE is 128), and read each entry straight into
-//     the caller's fs_stat_t (ext4_dir_entry_at(), #1266). fs_dir_tell() and fs_dir_seek() are
-//     the offset. "." and ".." are not listed.
+//   - Directory handles keep a cursor (the directory's inode, generation and the key of the last
+//     entry given), not lwext4's ext4_dir (about 300 bytes; FS_DIR_STORE is 128), and read each
+//     entry straight into the caller's fs_stat_t. Listings go in hash order
+//     (ext4_dir_entry_after()): a creation that splits an index leaf moves entries to a later
+//     block but keeps their keys, so a listing open across creations gives each entry that was
+//     there once (by offset it gave moved ones again). fs_dir_tell() and fs_dir_seek() are the
+//     key, 64 bits. "." and ".." are not listed.
 //   - A seek past the end of a file open to write extends it with zeros (lwext4 refuses one), a
 //     block at a time from a block the allocator lends; open only to read, it stops at the end.
 //   - Removing a directory: only an empty one (§5.2's rule: ext4_dir_rm() removes a whole tree
@@ -101,9 +104,15 @@ typedef struct {
     bool written;                       // since the last stamp
 } e4_file_t;
 
+// A listing goes in hash order (ext4_dir_entry_after()): the cursor is the key of the entry last
+// given, which a split of the index's leaves doesn't change, so every entry there when the listing
+// began is given once (the user's choice, 2026-12-15). `pos` is that key as fs_dir_tell() gives
+// it: 0 at the start, else (major hash << 32 | minor hash) + 1.
 typedef struct {
     uint32_t ino, gen;
-    uint64_t off;                       // where the next entry is looked for
+    uint64_t pos;                       // the last entry's key, as above; 0: none yet
+    uint32_t last_ino;                  // its inode: the key's last part (UINT32_MAX after a seek)
+    bool ended;                         // the end was met: it stays the end until a seek
 } e4_dir_t;
 
 _Static_assert(sizeof(e4_file_t) <= sizeof(fs_file_store_t), "a file's state fits its handle");
@@ -789,16 +798,19 @@ static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st) {
     e4_dir_t *d = hdir(s);
     st->name[0] = 0;
     fs_err_t err = dir_same(d);
-    if (err != FS_OK)
+    if (err != FS_OK || d->ended)
         return err;
     for (;;) {
-        uint32_t ino = 0;
+        bool first = d->pos == 0;
+        uint32_t major = first ? 0 : (uint32_t)((d->pos - 1) >> 32);
+        uint32_t minor = first ? 0 : (uint32_t)(d->pos - 1);
+        uint32_t ino = d->last_ino;
         uint8_t type = 0;
-        uint64_t off = d->off;
         call_start();
-        int r = ext4_dir_entry_at(MP, d->ino, &off, &ino, &type, st->name);
+        int r = ext4_dir_entry_after(MP, d->ino, first, &major, &minor, &ino, &type, st->name);
         if (r == ENOENT) {
             st->name[0] = 0;
+            d->ended = true;
             return call_end(EOK, false);        // the end, and it stays the end
         }
         err = call_end(r, false);
@@ -806,7 +818,8 @@ static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st) {
             st->name[0] = 0;
             return err;
         }
-        d->off = off;
+        d->pos = ((uint64_t)major << 32 | minor) + 1;
+        d->last_ino = ino;
         if (!strcmp(st->name, ".") || !strcmp(st->name, "..") ||
             (d->ino == ROOT_INO && !strcmp(st->name, RM_NAME)))
             continue;
@@ -841,11 +854,16 @@ static fs_err_t e_dir_id(const fs_dir_store_t *s, fs_id_t *id) {
 }
 
 static uint64_t e_dir_tell(const fs_dir_store_t *s) {
-    return chdir_(s)->off;
+    return chdir_(s)->pos;
 }
 
+// Any value is a place: the listing goes on after the key it names, every entry with that key
+// passed over (a key is 64 bits of hash: two names that share one are left to chance).
 static fs_err_t e_dir_seek(fs_dir_store_t *s, uint64_t pos) {
-    hdir(s)->off = pos;
+    e4_dir_t *d = hdir(s);
+    d->pos = pos;
+    d->last_ino = pos ? UINT32_MAX : 0;
+    d->ended = false;
     return FS_OK;
 }
 

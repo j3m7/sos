@@ -208,8 +208,11 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   device's calls are wrapped and counted), `FS_CORRUPT` when lwext4 or SOS's checks found damage.
 - **Times:** new inodes and a directory whose entries change take the clock's time inside
   lwext4; a written file is stamped at its sync or close. 1970 to 2038, to the second.
-- **Directories** are read by a cursor (inode, generation, offset) in the 128-byte store, one
-  entry at a time straight into the caller's `fs_stat_t`; only an empty one is removed.
+- **Directories** are read by a cursor (inode, generation, the last entry's hash key) in the
+  128-byte store, one entry at a time straight into the caller's `fs_stat_t`, in hash order: an
+  entry that a creation moves to another block keeps its key, so a listing open across
+  creations gives each entry that was there once. `fs_dir_tell()` is the key (64 bits). Only an
+  empty directory is removed.
 - **A long removal in the background** (decision 29): a file whose blocks reach past 1 MB
   (`FS_EXT4_STEP`) is renamed into `/.removing` and the call returns; `fs_background()`, from
   the card poll, cuts it 1 MB a call until it is gone, and every mount looks there again. The

@@ -725,6 +725,17 @@ static int ext4_dir_dx_next_block(struct ext4_inode_ref *inode_ref,
 					blk);
 		}
 
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): an index node
+		 * whose count is 0 or past its limit is damage, not read past
+		 * the block (listings walk this on every step). */
+		struct ext4_dir_idx_climit *cl =
+		    (void *)((struct ext4_dir_idx_node *)b.data)->entries;
+		uint16_t n_cnt = ext4_dir_dx_climit_get_count(cl);
+		if (n_cnt == 0 || n_cnt > ext4_dir_dx_climit_get_limit(cl)) {
+			ext4_block_set(inode_ref->fs->bdev, &b);
+			return EXT4_ERR_BAD_DX_DIR;
+		}
+
 		p++;
 
 		/* Don't forget to put old block (prevent memory leak) */
@@ -1469,6 +1480,219 @@ int ext4_dir_dx_reset_parent_inode(struct ext4_inode_ref *dir,
 	ext4_trans_set_block_dirty(block.buf);
 
 	return ext4_block_set(dir->fs->bdev, &block);
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a listing in hash order.
+ * The entry after a key (major hash, minor hash, inode), so that a
+ * listing's cursor is the last key it gave: entries that move when a
+ * leaf splits keep their keys, and are given once. */
+
+/* A linear walk's longest, as ext4_dir.c's EXT4_DIR_LINEAR_MAX. */
+#define DIR_AFTER_LINEAR_MAX 64
+
+struct dir_after {
+	bool first;			/* no cursor: the smallest key */
+	uint32_t major, minor, ino;	/* the cursor */
+	bool found;
+	uint32_t b_major, b_minor, b_ino; /* the best so far */
+	uint8_t b_type;
+	char *name;			/* its name, 256 bytes */
+};
+
+static bool dir_key_less(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t b1,
+			 uint32_t b2, uint32_t b3)
+{
+	if (a1 != b1)
+		return a1 < b1;
+	if (a2 != b2)
+		return a2 < b2;
+	return a3 < b3;
+}
+
+/* Every used entry of one directory block measured against the cursor
+ * and the best so far. A record that doesn't fit its block is EIO. */
+static int dir_after_scan(struct ext4_sblock *sb,
+			  const struct ext4_hash_info *hi, uint8_t *data,
+			  uint32_t bs, struct dir_after *a)
+{
+	uint32_t off = 0;
+
+	while (off + 8 <= bs) {
+		struct ext4_dir_en *de = (void *)(data + off);
+		uint16_t rl = ext4_dir_en_get_entry_len(de);
+		if (rl < 8 || (rl & 3) || rl > bs - off)
+			return EIO;
+		uint32_t ino = ext4_dir_en_get_inode(de);
+		uint16_t nl = ext4_dir_en_get_name_len(sb, de);
+		if (ino && nl) {
+			if (nl > 255 || 8u + nl > rl)
+				return EIO;
+			uint32_t major, minor;
+			int r = ext2_htree_hash((const char *)de->name, nl,
+						hi->seed, hi->hash_version,
+						&major, &minor);
+			if (r != EOK)
+				return r;
+			bool after = a->first ||
+				     dir_key_less(a->major, a->minor, a->ino,
+						  major, minor, ino);
+			if (after &&
+			    (!a->found ||
+			     dir_key_less(major, minor, ino, a->b_major,
+					  a->b_minor, a->b_ino))) {
+				a->found = true;
+				a->b_major = major;
+				a->b_minor = minor;
+				a->b_ino = ino;
+				a->b_type = ext4_dir_en_get_inode_type(sb, de);
+				memcpy(a->name, de->name, nl);
+				a->name[nl] = 0;
+			}
+		}
+		off += rl;
+	}
+	return EOK;
+}
+
+/* One block of the directory, by its number in it, scanned. */
+static int dir_after_block(struct ext4_inode_ref *ref,
+			   const struct ext4_hash_info *hi, uint32_t iblock,
+			   struct dir_after *a)
+{
+	struct ext4_fs *fs = ref->fs;
+	ext4_fsblk_t fblk;
+	struct ext4_block b;
+	int r = ext4_fs_get_inode_dblk_idx(ref, iblock, &fblk, false);
+	if (r != EOK)
+		return r;
+	if (!fblk)
+		return EIO;		/* a hole: as ext4_dir.c reads one */
+	r = ext4_trans_block_get(fs->bdev, &b, fblk);
+	if (r != EOK)
+		return r;
+	r = dir_after_scan(&fs->sb, hi, b.data, ext4_sb_get_block_size(&fs->sb),
+			   a);
+	int r2 = ext4_block_set(fs->bdev, &b);
+	return r != EOK ? r : r2;
+}
+
+/* A directory without an index: every block (it is one, on the volumes
+ * SOS mounts), keys by the superblock's hash. */
+static int dir_after_linear(struct ext4_inode_ref *ref, struct dir_after *a)
+{
+	struct ext4_sblock *sb = &ref->fs->sb;
+	struct ext4_hash_info hi;
+	uint32_t bs = ext4_sb_get_block_size(sb);
+	uint64_t blocks = ext4_inode_get_size(sb, ref->inode) / bs;
+
+	if (blocks > DIR_AFTER_LINEAR_MAX)
+		return EIO;
+	hi.hash_version = ext4_get8(sb, default_hash_version);
+	if (hi.hash_version <= EXT2_HTREE_TEA &&
+	    ext4_sb_check_flag(sb, EXT4_SUPERBLOCK_FLAGS_UNSIGNED_HASH))
+		hi.hash_version += 3;
+	hi.seed = ext4_get8(sb, hash_seed);
+	for (uint32_t i = 0; i < blocks; i++) {
+		int r = dir_after_block(ref, &hi, i, a);
+		if (r != EOK)
+			return r;
+	}
+	return EOK;
+}
+
+/* An indexed directory: from the leaf the cursor's hash leads to, leaf by
+ * leaf in hash order, until the next leaf starts past the best found.
+ * EXT4_ERR_BAD_DX_DIR: the index can't be read. */
+static int dir_after_dx(struct ext4_inode_ref *ref, struct dir_after *a)
+{
+	struct ext4_fs *fs = ref->fs;
+	ext4_fsblk_t root_addr;
+	struct ext4_block root;
+	struct ext4_hash_info hi;
+	struct ext4_dir_idx_block dx_blocks[2];
+	struct ext4_dir_idx_block *dx_block;
+	int r = ext4_fs_get_inode_dblk_idx(ref, 0, &root_addr, false);
+	if (r != EOK)
+		return r;
+	r = ext4_trans_block_get(fs->bdev, &root, root_addr);
+	if (r != EOK)
+		return r;
+	if (ext4_dir_hinfo_init(&hi, &root, &fs->sb, 0, NULL) != EOK) {
+		ext4_block_set(fs->bdev, &root);
+		return EXT4_ERR_BAD_DX_DIR;
+	}
+	hi.hash = a->first ? 0 : a->major;
+	hi.minor_hash = 0;
+	r = ext4_dir_dx_get_leaf(&hi, ref, &root, &dx_block, dx_blocks);
+	if (r != EOK) {
+		ext4_block_set(fs->bdev, &root);
+		/* No memory is said as such, not as a card error. */
+		return r == EXT4_ERR_BAD_DX_DIR || r == ENOMEM ? r : EIO;
+	}
+	for (;;) {
+		uint32_t leaf = ext4_dir_dx_entry_get_block(dx_block->position);
+		r = dir_after_block(ref, &hi, leaf, a);
+		if (r != EOK)
+			break;
+		/* An odd hash: the next leaf whatever its start (no collision
+		 * test); ENOENT when it moved there, EOK past the last. */
+		r = ext4_dir_dx_next_block(ref, 1, dx_block, dx_blocks);
+		if (r == EOK)
+			break;
+		if (r != ENOENT)
+			break;
+		r = EOK;
+		/* The leaf's first hash: in its index entry, or, for the first
+		 * entry of an index node (which holds the count), its parent's.
+		 * The low bit marks a leaf that goes on with the previous one's
+		 * hash. */
+		uint32_t start;
+		if (dx_block->position == dx_block->entries && dx_block > dx_blocks)
+			start = ext4_dir_dx_entry_get_hash((dx_block - 1)->position);
+		else
+			start = ext4_dir_dx_entry_get_hash(dx_block->position);
+		if (a->found && a->b_major < (start & ~1u))
+			break;
+	}
+	for (struct ext4_dir_idx_block *t = dx_blocks; t <= dx_block; t++) {
+		int r2 = ext4_block_set(fs->bdev, &t->b);
+		if (r == EOK && r2 != EOK)
+			r = r2;
+	}
+	return r;
+}
+
+int ext4_dir_entry_after_key(struct ext4_inode_ref *dir, bool first,
+			     uint32_t *major, uint32_t *minor, uint32_t *ino,
+			     uint8_t *type, char name[256])
+{
+	struct dir_after a = {
+		.first = first,
+		.major = *major,
+		.minor = *minor,
+		.ino = *ino,
+		.name = name,
+	};
+	int r = EXT4_ERR_BAD_DX_DIR;
+
+#if CONFIG_DIR_INDEX_ENABLE
+	if (ext4_sb_feature_com(&dir->fs->sb, EXT4_FCOM_DIR_INDEX) &&
+	    ext4_inode_has_flag(dir->inode, EXT4_INODE_FLAG_INDEX))
+		r = dir_after_dx(dir, &a);
+#endif
+	if (r == EXT4_ERR_BAD_DX_DIR) {
+		a.found = false;
+		r = dir_after_linear(dir, &a);
+	}
+	if (r != EOK)
+		return r;
+	if (!a.found)
+		return ENOENT;
+	*major = a.b_major;
+	*minor = a.b_minor;
+	*ino = a.b_ino;
+	*type = a.b_type;
+	return EOK;
 }
 
 /**

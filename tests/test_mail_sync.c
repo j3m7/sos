@@ -3,7 +3,11 @@
 //
 // src/mail/sync.c end to end: a session against a small IMAP server (tests/mail_fake_server.c: it
 // answers each command line as it arrives, from a message list the test changes between syncs),
-// and a real FatFs card in RAM (tests/fsck_disk.c).
+// and a card the sync reaches through the file layer, as in the firmware, and the test looks at
+// and changes through it too. Built three ways: over the layer's card in memory (src/fs/fs_mem.c),
+// over ext4 (its twin), and with MAIL_SYNC_FATFS over the FatFs backend (src/fs/fs_fat.c) on an
+// exFAT image in RAM (tests/fsck_disk.c), where a swapped card is compared sector by sector and
+// the power cuts after each write (the_index_through_power_cuts) also run.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -11,9 +15,14 @@
 #include <string.h>
 
 #include "files/sdcard.h"
+#include "fs/fs.h"
+#ifdef MAIL_SYNC_FATFS
 #include "files/stage.h"
 #include "fs/fs_fat.h"
 #include "fsck_disk.h"
+#else
+#include "fs/fs_mem.h"
+#endif
 #include "mail_fake_server.h"
 #include "mail/index.h"
 #include "mail/maildir.h"
@@ -29,7 +38,9 @@ static fake_imap_t srv;
 
 static mail_session_t sess;
 static uint32_t now = 1000;
+#ifdef MAIL_SYNC_FATFS
 static fsck_disk_t *disk;
+#endif
 static mail_sync_t *y;
 static unsigned cap = 500;
 static uint32_t size_cap, bytes_cap;
@@ -63,6 +74,11 @@ static bool holds_see_swap;
 uint32_t sdcard_generation(void) {
     return holds_see_swap ? gen_now : 1;
 }
+static int most_holders;                                // the most holds at once in a sync
+static unsigned swap_at, swap_steps;
+static bool swapped;                                    // swap_card() has run
+
+#ifdef MAIL_SYNC_FATFS
 // A mount, as the firmware's: each is a new card to the file layer (src/fs), which stage.c's
 // calls go through, so a handle left open by a cut or a swap is forgotten.
 static bool mount(fsck_disk_t *d) {
@@ -71,16 +87,66 @@ static bool mount(fsck_disk_t *d) {
     fs_init(&fs_fat_backend);
     return true;
 }
-static int most_holders;                                // the most holds at once in a sync
-static unsigned swap_at, swap_steps;
 static fsck_disk_t *other_card;
+
+// What the card holds now, remembered; card_unchanged(): nothing on it written since.
+static void card_mark(void) {
+    fsck_disk_snapshot(other_card ? other_card : disk);
+}
+static bool card_unchanged(void) {
+    return fsck_disk_changed(other_card ? other_card : disk, NULL, 0) == 0;
+}
+
 static void swap_card(void) {
     fsck_disk_unmount();
     other_card = fsck_disk_copy(disk);
     CHECK(mount(other_card));
-    fsck_disk_snapshot(other_card);
+    swapped = true;
+    card_mark();
     gen_now++;
 }
+
+// The card that was in before the swap mounted again.
+static void swap_back(void) {
+    fsck_disk_unmount();
+    fsck_disk_free(other_card);
+    other_card = NULL;
+    CHECK(mount(disk));
+    swapped = false;
+}
+#else
+// The card's changing calls the layer made (an open to write counts, refused or not).
+static unsigned card_changes(void) {
+    static const fs_mem_op_t ops[] = {
+        FS_MEM_WRITE, FS_MEM_TRUNCATE, FS_MEM_SYNC, FS_MEM_MKDIR, FS_MEM_REMOVE, FS_MEM_RENAME,
+        FS_MEM_SET_TIMES, FS_MEM_SET_MODE, FS_MEM_SET_OWNER, FS_MEM_FORMAT,
+    };
+    unsigned n = fs_mem_write_opens();
+    for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++)
+        n += fs_mem_calls(ops[i]);
+    return n;
+}
+static unsigned marked;
+
+// card_unchanged(): no call that changes the card since card_mark().
+static void card_mark(void) {
+    marked = card_changes();
+}
+static bool card_unchanged(void) {
+    return card_changes() == marked;
+}
+
+// The same card in again (the copy FatFs's build mounts): the layer sees another card.
+static void swap_card(void) {
+    fs_mem_card_change(true);
+    swapped = true;
+    card_mark();
+    gen_now++;
+}
+static void swap_back(void) {
+    swapped = false;
+}
+#endif
 
 static const char *maildir = "/var/mail/work";
 static const char *state_file = "/var/mail/_state/work/INBOX.state";
@@ -148,7 +214,7 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
             srv.in_pos = srv.in_len;                    // what was in flight is lost too
             srv.closed = true;
         }
-        if (swap_at && !other_card && mail_sync_stats(y)->downloaded >= swap_at &&
+        if (swap_at && !swapped && mail_sync_stats(y)->downloaded >= swap_at &&
             after++ == swap_steps)
             swap_card();
     }
@@ -160,23 +226,57 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
     return r;
 }
 
+// The card looked at and changed through the file layer, as the system.
+static bool card_read(const char *p, void *buf, size_t room, size_t *got) {
+    fs_file_t f;
+    *got = 0;
+    if (fs_open(&f, &FS_SYSTEM, p, FS_O_READ) != FS_OK)
+        return false;
+    fs_err_t e = fs_read(&f, buf, room, got);
+    fs_close(&f);
+    return e == FS_OK;
+}
+
+// `n` bytes of `data` as the file at p (made or emptied first), or at its end with `append`.
+static bool card_write(const char *p, const void *data, size_t n, bool append) {
+    fs_file_t f;
+    size_t put = 0;
+    unsigned how = FS_O_WRITE | (append ? FS_O_APPEND : FS_O_CREATE | FS_O_TRUNC);
+    if (fs_open(&f, &FS_SYSTEM, p, how) != FS_OK)
+        return false;
+    fs_err_t e = n ? fs_write(&f, data, n, &put) : FS_OK;
+    return fs_close(&f) == FS_OK && e == FS_OK && put == n;
+}
+
+static bool exists(const char *p) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, p, &st) == FS_OK;
+}
+
+static bool card_rm(const char *p) {
+    return fs_remove(&FS_SYSTEM, p) == FS_OK;
+}
+
+static bool card_mv(const char *from, const char *to) {
+    return fs_rename(&FS_SYSTEM, from, to, 0) == FS_OK;
+}
+
 static bool on_card(uint32_t uid, unsigned flags) {
     char name[MAIL_FILE_NAME_MAX + 1], p[128];
-    FILINFO fi;
     mail_maildir_name(uid, srv.uidvalidity, flags & 0x1f, name, sizeof(name));
     snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
-    return f_stat(p, &fi) == FR_OK;
+    return exists(p);
 }
 
 static unsigned files_in(const char *dir) {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    static fs_stat_t st;
     unsigned n = 0;
-    if (f_opendir(&d, dir) != FR_OK)
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
         return 0;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
         n++;
-    f_closedir(&d);
+    fs_closedir(&d);
     return n;
 }
 
@@ -191,23 +291,27 @@ static mail_fstate_t loaded = {.cap = MAIL_STATE_MAX, .r = recs};
 
 static bool load(void) {
     static uint8_t buf[MAIL_STATE_FILE_MAX];
-    FIL f;
-    UINT got = 0;
-    if (f_open(&f, STATE, FA_READ) != FR_OK)
+    size_t got = 0;
+    if (!card_read(STATE, buf, sizeof(buf), &got))
         return false;
-    f_read(&f, buf, sizeof(buf), &got);
-    f_close(&f);
     return mail_fstate_parse(buf, got, &loaded) == NULL;
 }
 
 static void fresh_card(void) {
+#ifdef MAIL_SYNC_FATFS
     if (disk) {
         fsck_disk_unmount();
         fsck_disk_free(disk);
     }
     disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(mount(disk));
-    f_mkdir("/var");                    // as sd format makes it: protected, not the sync's to make
+#else
+    fs_mem_reset();
+    fs_mem_set_capacity(16u << 20);
+    fs_init(fs_mem_own_lock(false));
+#endif
+    // As sd format makes it: protected, not the sync's to make.
+    CHECK(fs_mkdir(&FS_SYSTEM, "/var") == FS_OK);
     srv.n = 0;
     srv.uidvalidity = 1000;
     srv.lie = 0;
@@ -238,12 +342,9 @@ TEST(a_first_sync_and_the_next) {
     char name[64], p[128];
     mail_maildir_name(11, 1000, 0, name, sizeof(name));
     snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
-    FIL f;
     char got[256] = "";
-    UINT n = 0;
-    CHECK(f_open(&f, p, FA_READ) == FR_OK);
-    f_read(&f, got, sizeof(got) - 1, &n);
-    f_close(&f);
+    size_t n = 0;
+    CHECK(card_read(p, got, sizeof(got) - 1, &n));
     CHECK(!strcmp(got, srv.msgs[1].text));
 
     // Next: 11 gone on the server, 13 new, 10 now flagged (its file keeps its name).
@@ -361,12 +462,9 @@ static bool files_are_their_messages(void) {
         mail_maildir_name(loaded.r[i].uid, loaded.uidvalidity, loaded.r[i].name_flags, name,
                           sizeof(name));
         snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
-        FIL f;
-        UINT len = 0;
-        if (f_open(&f, p, FA_READ) != FR_OK)
+        size_t len = 0;
+        if (!card_read(p, got, sizeof(got), &len))
             return false;
-        f_read(&f, got, sizeof(got), &len);
-        f_close(&f);
         if (len != n || memcmp(got, body, n) != 0) {
             printf("  %s: not its message\n", name);
             return false;
@@ -615,9 +713,7 @@ TEST(the_time_limit_cuts_a_trickled_batch) {
     CHECK_EQ(stub_bad_releases, 0);
 
     // A tmp/batch.part left anyway (a reset mid-download) goes at the next sync's start.
-    FIL f;
-    CHECK_EQ(f_open(&f, "/var/mail/work/tmp/batch.part", FA_WRITE | FA_CREATE_ALWAYS), FR_OK);
-    f_close(&f);
+    CHECK(card_write("/var/mail/work/tmp/batch.part", "", 0, false));
     CHECK_EQ(files_in_sub("/tmp"), 1);
     // The next sync goes on: only the messages not yet there, in time this time.
     srv.log_len = 0;
@@ -680,23 +776,17 @@ TEST(a_lost_or_broken_state) {
     add(1, 0, "a");
     add(2, 0, "b");
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    FIL f;                                              // someone writes rubbish into it
-    UINT w;
-    CHECK(f_open(&f, STATE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    f_write(&f, "junk", 4, &w);
-    f_close(&f);
+    CHECK(card_write(STATE, "junk", 4, false));         // someone writes rubbish into it
     char leftover[128];
     snprintf(leftover, sizeof(leftover), "%s/tmp/leftover", maildir);
-    CHECK(f_open(&f, leftover, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    f_close(&f);
+    CHECK(card_write(leftover, "", 0, false));
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // starts again; the files were there
     CHECK(load());
     CHECK_EQ(loaded.n, 2);
     CHECK_EQ(files_in_sub("/cur"), 2);
     CHECK_EQ(files_in_sub("/tmp"), 0);              // the leftover is gone
-    FILINFO fi;
     CHECK_EQ(files_in("/var/tmp"), 0);                  // nothing left staged
-    CHECK(f_stat(STATE, &fi) == FR_OK);
+    CHECK(exists(STATE));
 }
 
 TEST(a_message_gone_meanwhile) {
@@ -713,12 +803,9 @@ static bool card_file_is(uint32_t uid, const char *want) {
     char name[64], p[128], got[512] = "";
     mail_maildir_name(uid, srv.uidvalidity, 0, name, sizeof(name));
     snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
-    FIL f;
-    UINT n = 0;
-    if (f_open(&f, p, FA_READ) != FR_OK)
+    size_t n = 0;
+    if (!card_read(p, got, sizeof(got) - 1, &n))
         return false;
-    f_read(&f, got, sizeof(got) - 1, &n);
-    f_close(&f);
     return !strcmp(got, want);
 }
 
@@ -912,13 +999,12 @@ static bool records_have_files(void) {
         return true;                                    // no state: nothing to have
     for (uint32_t i = 0; i < loaded.n; i++) {
         char name[MAIL_FILE_NAME_MAX + 1], p[160];
-        FILINFO fi;
         if (!(loaded.r[i].state & MAIL_REC_STORED))
             continue;
         mail_maildir_name(loaded.r[i].uid, loaded.uidvalidity, loaded.r[i].name_flags, name,
                           sizeof(name));
         snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
-        if (f_stat(p, &fi) != FR_OK)
+        if (!exists(p))
             return false;
     }
     return true;
@@ -952,7 +1038,7 @@ TEST(a_lost_state_and_a_new_uidvalidity) {             // find 2
     cap = 1;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(on_card(2, 0));
-    f_unlink(STATE);
+    card_rm(STATE);
     srv.uidvalidity = 1001;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(on_card(2, 0));                               // the new one (UIDVALIDITY 1001)
@@ -964,7 +1050,7 @@ TEST(a_lost_state_and_changed_flags) {
     fresh_card();
     add(1, 0, "a");
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    f_unlink(STATE);
+    card_rm(STATE);
     srv.msgs[0].flags = IMAP_FLAG_SEEN;                 // downloaded again under another name
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(on_card(1, IMAP_FLAG_SEEN) && !on_card(1, 0));
@@ -1024,11 +1110,7 @@ TEST(a_state_over_a_lowered_cap_is_trimmed) {
         mail_fstate_find(&loaded, u)->pending = (uint16_t)(IMAP_FLAG_SEEN | (IMAP_FLAG_SEEN << 8));
     static uint8_t buf[MAIL_STATE_FILE_MAX];
     size_t n = mail_fstate_write(&loaded, buf, sizeof(buf));
-    FIL f;
-    UINT w = 0;
-    CHECK(n > 0 && f_open(&f, STATE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, buf, (UINT)n, &w) == FR_OK && w == n);
-    f_close(&f);
+    CHECK(n > 0 && card_write(STATE, buf, n, false));
     cap = 10;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->trimmed, 10);
@@ -1053,11 +1135,7 @@ TEST(pending_changes_over_a_lowered_cap) {
         mail_fstate_find(&loaded, u)->pending = (uint16_t)(IMAP_FLAG_SEEN | (IMAP_FLAG_SEEN << 8));
     static uint8_t buf[MAIL_STATE_FILE_MAX];
     size_t n = mail_fstate_write(&loaded, buf, sizeof(buf));
-    FIL f;
-    UINT w = 0;
-    CHECK(n > 0 && f_open(&f, STATE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, buf, (UINT)n, &w) == FR_OK && w == n);
-    f_close(&f);
+    CHECK(n > 0 && card_write(STATE, buf, n, false));
     cap = 10;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->trimmed, 10);
@@ -1076,18 +1154,12 @@ TEST(a_broken_state_over_the_cap) {
     cap = 20;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     static uint8_t buf[MAIL_STATE_FILE_MAX];
-    UINT got = 0;
-    FIL f;
-    CHECK(f_open(&f, STATE, FA_READ) == FR_OK);
-    f_read(&f, buf, sizeof(buf), &got);
-    f_close(&f);
+    size_t got = 0;
+    CHECK(card_read(STATE, buf, sizeof(buf), &got));
     CHECK(got == MAIL_STATE_HEADER + 20 * MAIL_STATE_RECORD);
     memcpy(buf + MAIL_STATE_HEADER + 5 * MAIL_STATE_RECORD,    // record 5's UID becomes 1:
            buf + MAIL_STATE_HEADER, 4);                         // out of order
-    UINT w = 0;
-    CHECK(f_open(&f, STATE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, buf, got, &w) == FR_OK && w == got);
-    f_close(&f);
+    CHECK(card_write(STATE, buf, got, false));
     cap = 10;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(mail_sync_stats(y)->state_broken);
@@ -1095,9 +1167,7 @@ TEST(a_broken_state_over_the_cap) {
     CHECK(load() && loaded.n == 10);                    // started again: the newest 10
     CHECK(records_have_files());
 
-    CHECK(f_open(&f, STATE, FA_WRITE | FA_OPEN_APPEND) == FR_OK);   // a size that doesn't
-    CHECK(f_write(&f, "xx", 2, &w) == FR_OK);                       // match its count
-    f_close(&f);
+    CHECK(card_write(STATE, "xx", 2, true));            // a size that doesn't match its count
     cap = 5;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(mail_sync_stats(y)->state_broken);
@@ -1109,11 +1179,7 @@ TEST(a_broken_state_is_reported) {
     add(1, 0, "a");
     cap = 8;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    FIL f;
-    UINT w = 0;
-    CHECK(f_open(&f, STATE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, "not a state", 11, &w) == FR_OK);
-    f_close(&f);
+    CHECK(card_write(STATE, "not a state", 11, false));
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(mail_sync_stats(y)->state_broken);
 }
@@ -1123,11 +1189,7 @@ static void save_loaded(void) {
     static uint8_t buf[MAIL_STATE_FILE_MAX];
     size_t n = mail_fstate_write(&loaded, buf, sizeof(buf));
     CHECK(n > 0);
-    FIL f;
-    UINT w = 0;
-    CHECK(f_open(&f, STATE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, buf, (UINT)n, &w) == FR_OK && w == n);
-    f_close(&f);
+    CHECK(card_write(STATE, buf, n, false));
 }
 
 // Record uid's file in cur/ removed (an rm over SSH, a repair).
@@ -1138,7 +1200,7 @@ static void remove_file_of(uint32_t uid) {
     char name[64], p[160];
     mail_maildir_name(uid, loaded.uidvalidity, r ? r->name_flags : 0, name, sizeof(name));
     snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
-    CHECK(f_unlink(p) == FR_OK);
+    CHECK(card_rm(p));
 }
 
 // #531 (F040): a message whose file has gone from cur/ while its record stayed is downloaded
@@ -1253,21 +1315,18 @@ TEST(a_renamed_file_is_adopted_and_a_duplicate_deleted) {
     char from[160], to[160];
     snprintf(from, sizeof(from), "%s/cur/1.1000.sos;2,", maildir);
     snprintf(to, sizeof(to), "%s/cur/1.1000.sos;2,S", maildir);
-    CHECK(f_rename(from, to) == FR_OK);                 // read elsewhere: renamed with S
+    CHECK(card_mv(from, to));                 // read elsewhere: renamed with S
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->adopted, 1);
     CHECK_EQ(mail_sync_stats(y)->cleaned, 0);
-    FILINFO fi;
-    CHECK(f_stat(to, &fi) == FR_OK);                    // kept
+    CHECK(exists(to));                                  // kept
     CHECK(load() && loaded.r[0].name_flags == IMAP_FLAG_SEEN);
     CHECK(records_have_files());
     // A copy under the old name next to it (the record's file now has S): deleted.
-    FIL f;
-    CHECK(f_open(&f, from, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    f_close(&f);
+    CHECK(card_write(from, "", 0, false));
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->cleaned, 1);
-    CHECK(f_stat(from, &fi) != FR_OK && f_stat(to, &fi) == FR_OK);
+    CHECK(!exists(from) && exists(to));
 }
 
 // #433: the data goes to the card in 4 KB blocks; messages across and exactly on a block edge
@@ -1286,12 +1345,11 @@ TEST(large_messages_through_the_write_buffer) {
         char name[64], p[160];
         mail_maildir_name(srv.msgs[i].uid, srv.uidvalidity, 0, name, sizeof(name));
         snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
-        FIL f;
-        UINT r = 0;
-        CHECK(f_open(&f, p, FA_READ) == FR_OK);
-        CHECK_EQ(f_size(&f), n);
-        f_read(&f, got, sizeof(got), &r);
-        f_close(&f);
+        size_t r = 0;
+        fs_stat_t st;
+        CHECK(fs_stat(&FS_SYSTEM, p, &st) == FS_OK);
+        CHECK_EQ(st.size, n);
+        CHECK(card_read(p, got, sizeof(got), &r));
         CHECK_EQ(r, n);
         CHECK(!memcmp(got, body, n));
     }
@@ -1304,13 +1362,13 @@ TEST(a_lost_state_keeps_what_is_there) {
     add(1, 0, "a");
     add(2, IMAP_FLAG_SEEN, "b");
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    f_unlink(STATE);
+    card_rm(STATE);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->downloaded, 0);
     CHECK_EQ(mail_sync_stats(y)->adopted, 2);
     CHECK_EQ(files_in_sub("/cur"), 2);
     CHECK(records_have_files());
-    f_unlink(STATE);
+    card_rm(STATE);
     srv.lie = FAKE_FETCH_NO;                            // the server would refuse every download
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     srv.lie = 0;
@@ -1328,8 +1386,8 @@ TEST(a_renamed_file_and_a_lost_state) {
     char from[160], to[160];
     snprintf(from, sizeof(from), "%s/cur/1.1000.sos;2,", maildir);
     snprintf(to, sizeof(to), "%s/cur/1.1000.sos;2,D", maildir);
-    CHECK(f_rename(from, to) == FR_OK);
-    f_unlink(STATE);
+    CHECK(card_mv(from, to));
+    card_rm(STATE);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     printf("  downloaded %u adopted %u cleaned %u\n", (unsigned)mail_sync_stats(y)->downloaded,
            (unsigned)mail_sync_stats(y)->adopted, (unsigned)mail_sync_stats(y)->cleaned);
@@ -1351,19 +1409,16 @@ TEST(a_changed_card_is_never_written) {
         swap_at = 1;
         swap_steps = steps % 3;                         // between messages and inside one
         CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
-        CHECK(other_card != NULL);
+        CHECK(swapped);
         CHECK(strstr(mail_sync_error(y), "the card changed during the sync") != NULL);
-        CHECK_EQ(fsck_disk_changed(other_card, NULL, 0), 0);
+        CHECK(card_unchanged());
         mail_sync_end(y);                               // again: still nothing
         CHECK(!mail_sync_save_now(y));
-        CHECK_EQ(fsck_disk_changed(other_card, NULL, 0), 0);
+        CHECK(card_unchanged());
         CHECK_EQ(stub_holders, 0);
         CHECK_EQ(stub_bad_releases, 0);
         holds_see_swap = false;
-        fsck_disk_unmount();
-        fsck_disk_free(other_card);
-        other_card = NULL;
-        CHECK(mount(disk));
+        swap_back();
         swap_at = 0;
     }
 
@@ -1371,9 +1426,9 @@ TEST(a_changed_card_is_never_written) {
     add(1, 0, "m");
     gen_now = 8;
     gen_begun = 7;
-    fsck_disk_snapshot(disk);
+    card_mark();
     CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
-    CHECK_EQ(fsck_disk_changed(disk, NULL, 0), 0);
+    CHECK(card_unchanged());
     gen_begun = 8;                                      // the next sync, on this card
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(on_card(1, 0));
@@ -1388,11 +1443,11 @@ TEST(an_unreadable_state_fails_the_folder) {
     add(2, 0, "b");
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     add(3, 0, "c");
-    FIL hold;                                           // open for writing: FF_FS_LOCK refuses
-    CHECK(f_open(&hold, STATE, FA_WRITE | FA_OPEN_EXISTING) == FR_OK);
+    fs_file_t hold;                                     // open for writing: the layer refuses
+    CHECK(fs_open(&hold, &FS_SYSTEM, STATE, FS_O_WRITE) == FS_OK);
     CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
     CHECK(strstr(mail_sync_error(y), "the folder's state can't be read") != NULL);
-    f_close(&hold);
+    fs_close(&hold);
     CHECK(load());
     CHECK_EQ(loaded.n, 2);                              // as it was
     CHECK(!on_card(3, 0));
@@ -1443,13 +1498,10 @@ TEST(other_files_are_left_alone) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     char p[160];
     snprintf(p, sizeof(p), "%s/cur/notes.txt", maildir);
-    FIL f;
-    CHECK(f_open(&f, p, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    f_close(&f);
+    CHECK(card_write(p, "", 0, false));
     srv.n = 0;                                          // the folder emptied: 1's file goes
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    FILINFO fi;
-    CHECK(f_stat(p, &fi) == FR_OK);                     // not a name of ours
+    CHECK(exists(p));                                   // not a name of ours
     CHECK(!on_card(1, 0));
 }
 
@@ -1458,23 +1510,15 @@ TEST(other_files_are_left_alone) {
 #define IDX     "/var/mail/_state/work/INBOX.idx"
 #define IDX_NEW "/var/mail/_state/work/INBOX.idx.new"
 
-static bool exists(const char *p) {
-    FILINFO fi;
-    return f_stat(p, &fi) == FR_OK;
-}
-
 // The summary `mail list` makes of record r's file: its first 16 KB through the scan.
 static bool summary_of_file(const mail_rec_t *r, mail_summary_t *out) {
     char name[MAIL_FILE_NAME_MAX + 1], p[160];
     static char buf[MAIL_HDR_WINDOW];
     mail_maildir_name(r->uid, loaded.uidvalidity, r->name_flags, name, sizeof(name));
     snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
-    FIL f;
-    UINT got = 0;
-    if (f_open(&f, p, FA_READ) != FR_OK)
+    size_t got = 0;
+    if (!card_read(p, buf, sizeof(buf), &got))
         return false;
-    f_read(&f, buf, sizeof(buf), &got);
-    f_close(&f);
     mail_hdr_scan_t s;
     mail_hdr_scan_init(&s);
     mail_hdr_scan_feed(&s, buf, got);
@@ -1494,12 +1538,9 @@ static bool file_is_message(const mail_rec_t *m) {
     char name[MAIL_FILE_NAME_MAX + 1], p[160];
     mail_maildir_name(m->uid, loaded.uidvalidity, m->name_flags, name, sizeof(name));
     snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
-    FIL f;
-    UINT got = 0;
-    if (f_open(&f, p, FA_READ) != FR_OK)
+    size_t got = 0;
+    if (!card_read(p, buf, sizeof(buf) - 1, &got))
         return false;
-    f_read(&f, buf, sizeof(buf) - 1, &got);
-    f_close(&f);
     for (unsigned i = 0; i < srv.n; i++)
         if (srv.msgs[i].uid == m->uid)
             return got == strlen(srv.msgs[i].text) && !memcmp(buf, srv.msgs[i].text, got);
@@ -1517,12 +1558,9 @@ static bool index_check(int want) {
     uint32_t stored = 0;
     for (uint32_t i = 0; i < loaded.n; i++)
         stored += (loaded.r[i].state & MAIL_REC_STORED) != 0;
-    FIL f;
-    UINT got = 0;
-    if (f_open(&f, IDX, FA_READ) != FR_OK)
+    size_t got = 0;
+    if (!card_read(IDX, buf, sizeof(buf), &got))
         return want == -2 || (want <= 0 && stored == 0);
-    f_read(&f, buf, sizeof(buf), &got);
-    f_close(&f);
     uint32_t uv = 0, n = 0, last = 0;
     if (got < MAIL_INDEX_HEADER || mail_index_header_parse(buf, &uv, &n) ||
         uv != loaded.uidvalidity || !mail_index_size_ok(got, n) ||
@@ -1551,11 +1589,7 @@ static bool index_is_complete(int want) {
 }
 
 static void put_file(const char *p, const void *data, size_t n) {
-    FIL f;
-    UINT w = 0;
-    CHECK(f_open(&f, p, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, data, (UINT)n, &w) == FR_OK && w == n);
-    f_close(&f);
+    CHECK(card_write(p, data, n, false));
 }
 
 static void add_n(uint32_t from, uint32_t n) {
@@ -1582,12 +1616,12 @@ TEST(the_index_follows_the_folder) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->index_made, 1);
     CHECK(index_is_complete(3));                        // 11's record dropped, 13's in
-    FILINFO before, after;
-    CHECK(f_stat(IDX, &before) == FR_OK);
+    fs_stat_t before, after;
+    CHECK(fs_stat(&FS_SYSTEM, IDX, &before) == FS_OK);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // nothing new
     CHECK_EQ(mail_sync_stats(y)->index_records, 3);
-    CHECK(f_stat(IDX, &after) == FR_OK);
-    CHECK_EQ(before.fsize, after.fsize);
+    CHECK(fs_stat(&FS_SYSTEM, IDX, &after) == FS_OK);
+    CHECK_EQ(before.size, after.size);
     CHECK(index_is_complete(3));
     // A header-only message (over the size cap) has its record too.
     size_cap = 60;
@@ -1623,7 +1657,7 @@ TEST(the_backfill_completes_the_index) {
     fresh_card();
     add_n(1, 7);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    CHECK(f_unlink(IDX) == FR_OK);
+    CHECK(card_rm(IDX));
     backfill = 3;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->index_backfilled, 3);
@@ -1631,11 +1665,8 @@ TEST(the_backfill_completes_the_index) {
     CHECK(load());
     // The newest three.
     static uint8_t b[MAIL_INDEX_HEADER + 3 * MAIL_INDEX_RECORD];
-    FIL f;
-    UINT got = 0;
-    CHECK(f_open(&f, IDX, FA_READ) == FR_OK);
-    f_read(&f, b, sizeof(b), &got);
-    f_close(&f);
+    size_t got = 0;
+    CHECK(card_read(IDX, b, sizeof(b), &got));
     mail_index_rec_t r;
     CHECK(!mail_index_rec_parse(b + MAIL_INDEX_HEADER, &r) && r.uid == 5);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
@@ -1647,7 +1678,7 @@ TEST(the_backfill_completes_the_index) {
     // A lost state: the files are adopted, and the backfill makes their records.
     backfill = 0;
     // An empty file gets no record: `mail list` shows it as not on the card, as before.
-    CHECK(f_unlink(IDX) == FR_OK);
+    CHECK(card_rm(IDX));
     CHECK(load());
     char name[MAIL_FILE_NAME_MAX + 1], p[160];
     mail_maildir_name(loaded.r[2].uid, loaded.uidvalidity, loaded.r[2].name_flags, name,
@@ -1657,7 +1688,7 @@ TEST(the_backfill_completes_the_index) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->index_backfilled, 6);
     CHECK(index_is_complete(6));
-    CHECK(f_unlink(STATE) == FR_OK && f_unlink(IDX) == FR_OK);
+    CHECK(card_rm(STATE) && card_rm(IDX));
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->adopted, 7);
     CHECK_EQ(mail_sync_stats(y)->index_backfilled, 6);
@@ -1668,14 +1699,11 @@ TEST(the_backfill_completes_the_index) {
 // the wrong size, or a .idx.new with a cut last record or another UIDVALIDITY.
 TEST(an_index_from_any_shell) {
     static uint8_t b[MAIL_INDEX_HEADER + 8 * MAIL_INDEX_RECORD];
-    FIL f;
-    UINT got = 0;
+    size_t got = 0;
     fresh_card();
     add_n(1, 5);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    CHECK(f_open(&f, IDX, FA_READ) == FR_OK);
-    f_read(&f, b, sizeof(b), &got);
-    f_close(&f);
+    CHECK(card_read(IDX, b, sizeof(b), &got));
     CHECK_EQ(got, MAIL_INDEX_HEADER + 5 * MAIL_INDEX_RECORD);
     static uint8_t w[sizeof(b)];
     // Not sorted: records 1 and 2 swapped.
@@ -1716,7 +1744,7 @@ TEST(an_index_from_any_shell) {
     CHECK(index_is_complete(5));
     // .idx.new with its count not 0, and with a cut last record.
     uint8_t h[MAIL_INDEX_HEADER];
-    CHECK(f_unlink(IDX) == FR_OK);
+    CHECK(card_rm(IDX));
     mail_index_header_write(h, srv.uidvalidity, 1);
     memcpy(w, h, sizeof(h));
     memcpy(w + MAIL_INDEX_HEADER, b + MAIL_INDEX_HEADER, MAIL_INDEX_RECORD);
@@ -1724,7 +1752,7 @@ TEST(an_index_from_any_shell) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->index_backfilled, 5);
     CHECK(index_is_complete(5));
-    CHECK(f_unlink(IDX) == FR_OK);
+    CHECK(card_rm(IDX));
     mail_index_header_write(h, srv.uidvalidity, 0);
     memcpy(w, h, sizeof(h));
     memcpy(w + MAIL_INDEX_HEADER, b + MAIL_INDEX_HEADER, 2 * MAIL_INDEX_RECORD);
@@ -1772,11 +1800,8 @@ TEST(the_index_after_a_stop_anywhere) {
     add_n(1, 23);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     static uint8_t keep[MAIL_INDEX_HEADER + 23 * MAIL_INDEX_RECORD];
-    FIL f;
-    UINT got = 0;
-    CHECK(f_open(&f, IDX, FA_READ) == FR_OK);
-    f_read(&f, keep, sizeof(keep), &got);
-    f_close(&f);
+    size_t got = 0;
+    CHECK(card_read(IDX, keep, sizeof(keep), &got));
     uint8_t h[MAIL_INDEX_HEADER];
     mail_index_header_write(h, srv.uidvalidity, 4);     // the oldest 4 only
     memcpy(keep, h, sizeof(h));
@@ -1815,7 +1840,7 @@ TEST(the_time_limit_holds_the_backfill) {
     fresh_card();
     add_n(1, 5);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    CHECK(f_unlink("/var/mail/_state/work/INBOX.idx") == FR_OK);
+    CHECK(card_rm("/var/mail/_state/work/INBOX.idx"));
     unsigned steps;
     int held;
     CHECK_EQ(sync_trickled(0, &steps, &held), MAIL_SYNC_DONE);
@@ -1833,7 +1858,7 @@ TEST(the_backfill_runs_for_its_time) {
     fresh_card();
     add_n(1, 40);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    CHECK(f_unlink(IDX) == FR_OK);
+    CHECK(card_rm(IDX));
     // 100 ms a step and a 1 s budget: a few messages a sync, each one a few steps.
     step_ms = 100;
     backfill_ms = 1000;
@@ -1862,7 +1887,7 @@ TEST(the_backfill_runs_for_its_time) {
     backfill_ms = 0;
     add_n(41, FAKE_IMAP_MSGS_MAX - 40);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    CHECK(f_unlink(IDX) == FR_OK);
+    CHECK(card_rm(IDX));
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->index_backfilled, FAKE_IMAP_MSGS_MAX);
     CHECK(index_is_complete(-1));
@@ -1882,17 +1907,18 @@ static void ix_setup_backfill(void) {
     fresh_card();
     add_n(1, 15);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    FIL f;
-    UINT got = 0;
-    CHECK(f_open(&f, IDX, FA_READ) == FR_OK);
-    f_read(&f, keep, sizeof(keep), &got);
-    f_close(&f);
+    size_t got = 0;
+    CHECK(card_read(IDX, keep, sizeof(keep), &got));
     uint8_t h[MAIL_INDEX_HEADER];
     mail_index_header_write(h, srv.uidvalidity, 4);
     memcpy(keep, h, sizeof(h));
     put_file(IDX, keep, MAIL_INDEX_HEADER + 4 * MAIL_INDEX_RECORD);
     add_n(16, 3);
 }
+
+#ifdef MAIL_SYNC_FATFS
+// The power cuts below are FatFs's build's alone: the image (tests/fsck_disk.c) stops taking
+// writes after a given one, which neither the layer's card in memory nor its ext4 twin can.
 
 // The reviewer's find: a lost state, a new UIDVALIDITY, and an old .idx.new left with records
 // of UIDs the server now gives to other messages.
@@ -1901,16 +1927,13 @@ static void ix_setup_stale_new(void) {
     fresh_card();
     add_n(1, 12);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    FIL f;
-    UINT got = 0;
-    CHECK(f_open(&f, IDX, FA_READ) == FR_OK);
-    f_read(&f, b, sizeof(b), &got);
-    f_close(&f);
+    size_t got = 0;
+    CHECK(card_read(IDX, b, sizeof(b), &got));
     uint8_t h[MAIL_INDEX_HEADER];
     mail_index_header_write(h, srv.uidvalidity, 0);  // the old one's, count 0: a .idx.new
     memcpy(b, h, sizeof(h));
     put_file(IDX_NEW, b, got);
-    CHECK(f_unlink(IDX) == FR_OK && f_unlink(STATE) == FR_OK);
+    CHECK(card_rm(IDX) && card_rm(STATE));
     srv.uidvalidity = 3000;
     srv.n = 0;
     char subj[32];
@@ -1959,6 +1982,7 @@ TEST(the_index_through_power_cuts) {
     ix_power_cuts(ix_setup_backfill, "backfill and merge");
     ix_power_cuts(ix_setup_stale_new, "an old .idx.new");
 }
+#endif
 
 // Ctrl-C as mail_cmd.c does it (mail_sync_save_now(), then mail_sync_end()) at every step: the
 // index is always right, and the next sync completes it. Inside the index pass the state is
@@ -2014,10 +2038,10 @@ TEST(a_sync_goes_as_its_cred) {
     add(11, 0, "two");
     maildir = "/var/conf/box";
     state_file = "/var/conf/box/_state/INBOX.state";
-    FILINFO fi;
     CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
     CHECK(!strcmp(mail_sync_error(y), "the folder's directories can't be made: read-only"));
-    CHECK(f_stat("/var/conf", &fi) == FR_NO_FILE);
+    fs_stat_t st;
+    CHECK(fs_stat(&FS_SYSTEM, "/var/conf", &st) == FS_NOENT);
     who = &FS_CONSOLE;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->downloaded, 2);
@@ -2097,7 +2121,9 @@ int main(void) {
     RUN(a_new_uidvalidity_drops_the_index);
     RUN(the_index_after_a_stop_anywhere);
     RUN(the_index_after_a_dropped_link);
+#ifdef MAIL_SYNC_FATFS
     RUN(the_index_through_power_cuts);
+#endif
     RUN(the_index_after_save_now_anywhere);
     RUN(a_card_change_in_the_index_pass);
     free(y);
