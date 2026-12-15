@@ -393,8 +393,23 @@ TEST(entries_say_what_the_fatfs_port_said) {
     // The FatFs port's listing, but for the two cases the user's decision changed (each line
     // says what the port said): the files without the archive bit (noarc.txt, ro.txt) and the
     // date of 0 with a time (notime.txt). The size is the low 32 bits, as the port sent it.
-    name_text(2, text, sizeof(text));
-    CHECK_STR_EQ(text,
+    // A directory's size is the space it takes (docs/design/ext4.md §4.1, fs_stat_t): none on
+    // FatFs (the port said 0, as fs_mem does), its blocks over ext4.
+    fs_stat_t sub;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/t/sub", &sub), FS_OK);
+#ifdef SOS_EXT4_TWIN_TEST
+    CHECK(sub.size > 0);
+#else
+    CHECK_EQ(sub.size, 0);
+#endif
+    char sub_line[256], sub_attrs[96], listing[1024];
+    snprintf(sub_attrs, sizeof(sub_attrs),
+             "flags=13 size=%llu perm=040755 atime=1795867200 mtime=1795867200",
+             (unsigned long long)sub.size);
+    snprintf(sub_line, sizeof(sub_line),
+             "sub|drwxr-xr-x   ?          0          0 %8llu Nov 28 12:00 sub|%s\n",
+             (unsigned long long)sub.size, sub_attrs);
+    snprintf(listing, sizeof(listing), "%s%s",
         "undated.txt|-rwxr-xr-x   ?          0          0        3 Nov 30 00:00 undated.txt|"
         "flags=13 size=3 perm=0100755 atime=312768000 mtime=312768000\n"
         // the port: -r--r--r--, perm=0100444
@@ -404,9 +419,10 @@ TEST(entries_say_what_the_fatfs_port_said) {
         "noarc.txt|-rwxr-xr-x   ?          0          0        5 Nov 28 12:00 noarc.txt|"
         "flags=13 size=5 perm=0100755 atime=1795867200 mtime=1795867200\n"
         "arc.txt|-rwxr-xr-x   ?          0          0        6 Nov 28 12:00 arc.txt|"
-        "flags=13 size=6 perm=0100755 atime=1795867200 mtime=1795867200\n"
-        "sub|drwxr-xr-x   ?          0          0        0 Nov 28 12:00 sub|"
-        "flags=13 size=0 perm=040755 atime=1795867200 mtime=1795867200\n");
+        "flags=13 size=6 perm=0100755 atime=1795867200 mtime=1795867200\n",
+        sub_line);
+    name_text(2, text, sizeof(text));
+    CHECK_STR_EQ(text, listing);
     name_text(3, text, sizeof(text));
     // the port: Nov 30 12:00, atime=mtime=312811200
     CHECK_STR_EQ(text,
@@ -417,7 +433,7 @@ TEST(entries_say_what_the_fatfs_port_said) {
     attrs_reply(5, text, sizeof(text));     // "/": a directory, no stat
     CHECK_STR_EQ(text, "flags=4 perm=040000");
     attrs_reply(6, text, sizeof(text));
-    CHECK_STR_EQ(text, "flags=13 size=0 perm=040755 atime=1795867200 mtime=1795867200");
+    CHECK_STR_EQ(text, sub_attrs);
     attrs_reply(7, text, sizeof(text));     // missing: FAILURE
     CHECK_STR_EQ(text, "");
     CHECK_EQ(status_of(7), FX_FAILURE);
