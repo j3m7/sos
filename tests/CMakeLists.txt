@@ -233,6 +233,14 @@ add_executable(test_scan test_scan.c ${SOS_ROOT}/src/files/scan.c)
 target_include_directories(test_scan PRIVATE ${SOS_ROOT}/src)
 add_test(NAME scan COMMAND test_scan)
 
+# src/files/probe.c: `sd probe`'s writing, reading and judging (card-jobs.md §7), against a fake
+# card that says it is bigger than it is (wrapping its writes, or dropping those past its end):
+# the samples, the patterns, the real size from what came back, giving up, a stop, `full`, and the
+# cap on listed ranges.
+add_executable(test_probe test_probe.c ${SOS_ROOT}/src/files/probe.c)
+target_include_directories(test_probe PRIVATE ${SOS_ROOT}/src)
+add_test(NAME probe COMMAND test_probe)
+
 # src/files/namehash.c: the FNV-1a hash of an up-cased exFAT name (the dir tables' key, #1008;
 # sd check's repeated names, #999).
 add_executable(test_namehash test_namehash.c ${SOS_ROOT}/src/files/namehash.c)

@@ -210,6 +210,21 @@ reads in a row. `sd_scan.c` is
 the card job: the arguments, `sdcard_hold_read_raw()` and `sdstat` for the reads and retries,
 the progress, the line that says where to go on from, and the summary.
 
+## `probe.c`, `sd_probe.c`: `sd probe` (card-jobs.md §7; `probe.c` pure C, host tested)
+
+`probe.c` writes and judges: each sample (sector 0, the powers of two, up to 4,096 spaced by a
+power of two, the last sector; or every sector with `full`, in 64-sector blocks) gets its own pattern from the
+run id and its sector number in pass 1, and is read back in pass 2 as good, overwritten (another
+sample's pattern: the card wraps), lost or failed. The real size comes from the gcd of the distances
+overwritten samples' data came, or from the first lost or failed sample when every one after it
+is bad too; a card that fails 8 reads or writes in a row is given up on, and where it began
+failing is the size it seems to have. Consecutive samples of one kind make one range, 256 lines at most; a stop is
+seen before every read and write, and 8 failures in a row give up. `sd_probe.c` is the card
+job: the question and its `yes` with the card already held (`sdcard_say_held()`), the run id
+(`get_rand_64()`), `sdcard_hold_write_raw()` and `_read_raw()`, the summary and the verdict.
+The frame's `pass_names` and `last` are the probe's: "pass 1/2 writing", and "format the card
+next: 'sd format'".
+
 ## `dirtable.c`, `dirtable_ff.c`, `dirtable_board.c`: directory tables (#1008, `SOS_FEATURE_DIRTABLE`)
 
 `dirtable_ff.c` and `dirtable_board.c` are in `src/fs/fat/` since #1198 (FatFs's code, behind the
