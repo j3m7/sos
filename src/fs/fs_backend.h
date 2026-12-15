@@ -63,6 +63,9 @@ typedef struct fs_backend {
     fs_err_t (*mkdir)(const char *path);
     fs_err_t (*remove)(const char *path);
     fs_err_t (*rename)(const char *from, const char *to);
+    // fs_rename() with FS_RENAME_REPLACE: an existing file at `to` replaced in one step. NULL in
+    // a backend that can't (FatFs, fs_mem): then FS_INVAL.
+    fs_err_t (*replace)(const char *from, const char *to);
     fs_err_t (*set_times)(const char *path, int64_t mtime);
     fs_err_t (*set_mode)(const char *path, unsigned mode);
     fs_err_t (*set_owner)(const char *path, uint16_t uid, uint16_t gid);
@@ -89,6 +92,9 @@ typedef struct fs_backend {
     fs_err_t (*format)(void *work, size_t work_len, fs_why_t *why);
     fs_err_t (*volume)(fs_volume_t *v, unsigned flags, fs_why_t *why);
     void (*card_event)(fs_card_event_t e);
+    // fs_background(): one bounded step of work left from earlier calls; *more when there is
+    // more. NULL in a backend that leaves none.
+    fs_err_t (*background)(bool *more);
 } fs_backend_t;
 
 #endif

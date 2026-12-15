@@ -199,8 +199,11 @@ fs_err_t fs_closedir(fs_dir_t *d);
 
 fs_err_t fs_mkdir(const fs_cred_t *who, const char *path);
 fs_err_t fs_remove(const fs_cred_t *who, const char *path);     // a file or an empty directory
-// `flags` is reserved for phase 3's atomic replace of an existing name; 0 for now, else
-// FS_INVAL. An existing `to` is FS_EXIST.
+// An existing `to` is FS_EXIST, unless `flags` has FS_RENAME_REPLACE: then a file at `to` is
+// replaced by `from` in one step, a cut leaving one or the other (docs/design/ext4.md §5.2, 3).
+// Only files: onto a directory FS_ISDIR, a directory onto a file FS_NOTDIR. Only over ext4:
+// FS_INVAL from a backend that can't (FatFs). Any other flag: FS_INVAL.
+#define FS_RENAME_REPLACE 0x01u
 fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags);
 fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime);
 fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode);

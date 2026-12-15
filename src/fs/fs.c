@@ -581,8 +581,8 @@ fs_err_t fs_remove(const fs_cred_t *who, const char *path) {
 }
 
 // Both names are checked for open files: the source is moved away from its readers, and an
-// existing destination would be replaced (phase 3's atomic replace; FS_EXIST from the backend
-// now). Only the source's log readers are revoked, as logreaders.c does.
+// existing destination may be replaced (FS_RENAME_REPLACE; else FS_EXIST from the backend). Only
+// the source's log readers are revoked, as logreaders.c does.
 fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags) {
     assert(to);
     fs_enter();
@@ -591,14 +591,14 @@ fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsig
         err = FS_ACCES;
     if (err == FS_OK && !path_ok(to))
         err = FS_INVAL;
-    if (err == FS_OK && flags != 0)
+    if (err == FS_OK && ((flags & ~FS_RENAME_REPLACE) != 0 || (flags && !backend->replace)))
         err = FS_INVAL;
     if (err == FS_OK)
         err = clear_to_change(from, true);
     if (err == FS_OK)
         err = clear_to_change(to, false);
     if (err == FS_OK)
-        err = backend->rename(from, to);
+        err = flags ? backend->replace(from, to) : backend->rename(from, to);
     fs_leave();
     return err;
 }
@@ -741,6 +741,15 @@ void fs_card_event(fs_card_event_t e) {
     if (backend && backend->card_event)
         backend->card_event(e);
     fs_leave();
+}
+
+fs_err_t fs_background(bool *more) {
+    *more = false;
+    fs_enter();
+    follow_card();
+    fs_err_t err = backend && backend->background ? backend->background(more) : FS_OK;
+    fs_leave();
+    return err;
 }
 
 fs_card_t fs_card_id(void) {
