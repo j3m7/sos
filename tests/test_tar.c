@@ -90,6 +90,21 @@ static void card_put(const char *path, const char *name) {
     CHECK(card_add(path, false, d, n));
 }
 
+// Does the card tell names apart by case (the layer's fs_name_fold(), after setup())? Over ext4
+// (the twin, SOS_EXT4_TWIN_TEST) it does, and a name differing only in case is a file of its own;
+// over the backend in memory, as over exFAT, it is the same name, and tar's clash check skips it.
+static bool card_cased(void) {
+    return fs_name_fold('a') == 'a';
+}
+
+// The longest path the card takes: ext4's backend stops at FS_EXT4_PATH_MAX - 1 bytes.
+#ifdef SOS_EXT4_TWIN_TEST
+#include "fs/fs_ext4.h"
+#define CARD_PATH_MOST (FS_EXT4_PATH_MAX - 1)
+#else
+#define CARD_PATH_MOST (CARD_PATH - 1)
+#endif
+
 // Is `path` on the card (any case)?
 static bool card_has(const char *path) {
     fs_stat_t st;
@@ -813,14 +828,21 @@ TEST(xf_safety_rules) {
     CHECK_HAS("tar: trail.: not a valid FAT name\n");
     CHECK_HAS("tar: ctl?.txt: not a valid FAT name\n");
     CHECK_HAS("tar: back\\..\\slash.txt: not a valid FAT name\n");
-    CHECK_HAS("tar: README.TXT: same name as Readme.txt on FAT\n");
+    if (!card_cased())
+        CHECK_HAS("tar: README.TXT: same name as Readme.txt on FAT\n");
     CHECK_HAS("tar: hl: link skipped (SOS makes no links)\n");
     CHECK_HAS("tar: sl: link skipped (SOS makes no links)\n");
     CHECK_HAS("tar: cdev: character device skipped\n");
     CHECK_HAS("tar: bdev: block device skipped\n");
     CHECK_HAS("tar: fifo: FIFO skipped\n");
     CHECK_HAS("/../../long-up.txt: unsafe path\n");
-    CHECK_HAS("6 files, 3 directories, 13 skipped: ");    // same.txt twice
+    if (card_cased()) {                      // README.TXT is a name of its own
+        CHECK_NOT("README.TXT");
+        CHECK_HAS("7 files, 3 directories, 12 skipped: ");    // same.txt twice
+        CHECK(card_text("/t/README.TXT", "second\n"));
+    } else {
+        CHECK_HAS("6 files, 3 directories, 13 skipped: ");    // same.txt twice
+    }
     CHECK(card_text("/t/abs.txt", "abs\n"));
     CHECK(card_text("/t/ok/x/y.txt", "y\n"));
     CHECK(card_text("/t/Readme.txt", "first\n"));
@@ -1234,11 +1256,12 @@ TEST(cf_names_as_given) {
     CHECK_HAS("tar: ../t/a.txt: unsafe path\n");
     CHECK_HAS("tar: nope: no such file or directory\n");
     CHECK_HAS("e.tar: 1 files, 0 directories, 2 skipped: ");
-    // The whole card from the root.
+    // The whole card from the root (with ext4's lost+found, a directory more).
     strcpy(sh.cwd, "/");
     run("tar cf /t/emptydir/all.tar /");
     CHECK_HAS("tar: t/emptydir/all.tar.part: the archive itself, skipped\n");
-    CHECK_HAS("/t/emptydir/all.tar: 10 files, 16 directories, ");
+    CHECK_HAS(card_has("/lost+found") ? "/t/emptydir/all.tar: 10 files, 17 directories, "
+                                      : "/t/emptydir/all.tar: 10 files, 16 directories, ");
     check_released();
 }
 
@@ -1330,16 +1353,19 @@ TEST(cf_depth_and_name_limits) {
                             {"w/after", false, (const uint8_t *)"0", 1, C_T0}};
     CHECK(tt_check("tar", a, len, w, sizeof(w) / sizeof(w[0])));
     // A name longer than tar xf can restore (#557: "/" + the name under 256 bytes): skipped,
-    // with what's below it. (Components of 250: the second makes 503.)
+    // with what's below it. (Components of 250: the second makes 503.) Over ext4 a path stops at
+    // 511 bytes (CARD_PATH_MOST): there the second is the deepest, with nothing below it.
     char name[CARD_PATH] = "/n";
     card_mk(name, true, "", 0);
-    for (int d = 0; d < 3; d++) {
+    for (int d = 0; d < 3 && strlen(name) + 1 + 250 <= CARD_PATH_MOST; d++) {
         strcat(name, "/");
         memset(name + strlen(name), 'a' + d, 250);
         card_mk(name, true, "", 0);
     }
-    strcat(name, "/ffffffffffff");
-    card_mk(name, false, "x", 1);
+    if (strlen(name) + 13 <= CARD_PATH_MOST) {
+        strcat(name, "/ffffffffffff");
+        card_mk(name, false, "x", 1);
+    }
     run("tar cf b.tar n");
     CHECK_HAS("tar: n/aaaa");
     CHECK_HAS("bbbb: name too long, skipped\n");
@@ -1493,8 +1519,14 @@ TEST(xf_decides_at_the_rename_in_a_new_directory) {
     card_add("/c.tar", false, a, n);
     card_mk("/out", true, "", 0);
     run("tar xf /c.tar -C /out");
-    CHECK_HAS("tar: d/README.TXT: same name as d/Readme.txt on FAT\n");
-    CHECK_HAS("3 files, 1 directories, 1 skipped: ");
+    if (card_cased()) {                      // over ext4 README.TXT is a name of its own
+        CHECK_NOT("README.TXT");
+        CHECK_HAS("4 files, 1 directories, 0 skipped: ");
+        CHECK(card_text("/out/d/README.TXT", "second\n"));
+    } else {
+        CHECK_HAS("tar: d/README.TXT: same name as d/Readme.txt on FAT\n");
+        CHECK_HAS("3 files, 1 directories, 1 skipped: ");
+    }
     CHECK(card_text("/out/d/Readme.txt", "first\n"));
     CHECK(card_text("/out/d/same.txt", "two\n"));
     CHECK(!card_has("/out/d/same.txt.old"));
@@ -2056,6 +2088,8 @@ TEST(xf_dates_directories_after_the_last_entry) {
     static uint8_t a[64 << 10];
     for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
         setup();
+        if (!ext4_way && card_cased())
+            continue;                       // ext4 always stamps ext4's way
         fs_mem_stamp_dirs(ext4_way);
         size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
         card_add("/a.tar", false, a, n);
@@ -2093,6 +2127,8 @@ TEST(xf_dates_16_directories_after_the_last_entry) {
     static uint8_t a[64 << 10];
     for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
         setup();
+        if (!ext4_way && card_cased())
+            continue;                       // ext4 always stamps ext4's way
         fs_mem_stamp_dirs(ext4_way);
         size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
         card_add("/a.tar", false, a, n);
@@ -2132,6 +2168,8 @@ TEST(xf_dates_a_directory_whose_entry_comes_after_its_files) {
     static uint8_t a[64 << 10];
     for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
         setup();
+        if (!ext4_way && card_cased())
+            continue;                       // ext4 always stamps ext4's way
         fs_mem_stamp_dirs(ext4_way);
         size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
         card_add("/a.tar", false, a, n);
@@ -2166,6 +2204,8 @@ TEST(xf_dates_a_directory_listed_twice_by_its_later_entry) {
     static uint8_t a[64 << 10];
     for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
         setup();
+        if (!ext4_way && card_cased())
+            continue;                       // ext4 always stamps ext4's way
         fs_mem_stamp_dirs(ext4_way);
         size_t n = archive_of(a, sizeof(a), e, k);
         card_add("/a.tar", false, a, n);
@@ -2252,9 +2292,14 @@ TEST(xf_remembers_paths_across_blocks) {
     card_add("/m.tar", false, a, n);
     card_mk("/out", true, "", 0);
     run("tar xf /m.tar -C /out");
-    CHECK_HAS("tar: d/F0007.TXT: same name as d/f0007.txt on FAT\n");     // block 0
-    CHECK_HAS("tar: d/F1090.txt: same name as d/f1090.txt on FAT\n");     // block 2
-    CHECK_HAS("1101 files, 1 directories, 2 skipped: ");                    // f0600 twice: replaced
+    if (card_cased()) {                     // over ext4 no clash: files of their own
+        CHECK_HAS("1103 files, 1 directories, 0 skipped: ");                // f0600 twice: replaced
+        CHECK(card_text("/out/d/F0007.TXT", "x") && card_text("/out/d/F1090.txt", "x"));
+    } else {
+        CHECK_HAS("tar: d/F0007.TXT: same name as d/f0007.txt on FAT\n"); // block 0
+        CHECK_HAS("tar: d/F1090.txt: same name as d/f1090.txt on FAT\n"); // block 2
+        CHECK_HAS("1101 files, 1 directories, 2 skipped: ");                // f0600 twice: replaced
+    }
     CHECK_NOT("too many names");
     CHECK(files_most > 3 * 4096);                                           // three blocks held
     CHECK(!card_has_part());
@@ -2275,9 +2320,14 @@ TEST(xf_remembers_at_most_4096_paths) {
     CHECK_HAS("tar: too many names to remember (4096): from here an existing file is replaced "
               "only with -f, and case clashes aren't caught\n");
     CHECK_NOT("tar: d/f0010.txt");                                          // remembered: replaced
-    CHECK_HAS("tar: d/F4000.TXT: same name as d/f4000.txt on FAT\n");     // block 7, the last
     CHECK_HAS("tar: d/f4098.txt: exists (-f replaces it)\n");             // past the cap
-    CHECK_HAS("4101 files, 1 directories, 2 skipped: ");
+    if (card_cased()) {                     // over ext4 F4000.TXT is a file of its own
+        CHECK_HAS("4102 files, 1 directories, 1 skipped: ");
+        CHECK(card_text("/out/d/F4000.TXT", "x"));
+    } else {
+        CHECK_HAS("tar: d/F4000.TXT: same name as d/f4000.txt on FAT\n"); // block 7, the last
+        CHECK_HAS("4101 files, 1 directories, 2 skipped: ");
+    }
     size_t most = files_most;
     CHECK(!card_has_part());
     check_released();
@@ -2320,8 +2370,13 @@ TEST(xf_remembers_what_the_heap_allows) {
               "only with -f, and case clashes aren't caught\n");
     CHECK_NOT("tar: d/f0005.txt");              // remembered: the later one wins, as before
     CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");   // not remembered: the first wins
-    CHECK_HAS("tar: d/F1050.TXT: exists (-f replaces it)\n");   // a clash, not caught as one
-    CHECK_HAS("1101 files, 1 directories, 2 skipped: ");
+    if (card_cased()) {                         // over ext4 F1050.TXT is a file of its own
+        CHECK_HAS("1102 files, 1 directories, 1 skipped: ");
+        CHECK(card_text("/out/d/F1050.TXT", "x"));
+    } else {
+        CHECK_HAS("tar: d/F1050.TXT: exists (-f replaces it)\n");   // a clash, not caught as one
+        CHECK_HAS("1101 files, 1 directories, 2 skipped: ");
+    }
     CHECK(files_most <= job + 2 * hash_block() + 512);    // two blocks, never a third
     int said = said_at;
     CHECK(said > 0);
@@ -2370,8 +2425,13 @@ TEST(xf_remembers_what_mem_limit_tar_sets) {
     run("tar xf /m.tar -C /out");
     CHECK_NOT("too many names");
     CHECK_NOT("tar: d/f4098.txt");                                          // remembered: replaced
-    CHECK_HAS("tar: d/F4000.TXT: same name as d/f4000.txt on FAT\n");
-    CHECK_HAS("4102 files, 1 directories, 1 skipped: ");
+    if (card_cased()) {                     // over ext4 F4000.TXT is a file of its own
+        CHECK_HAS("4103 files, 1 directories, 0 skipped: ");
+        CHECK(card_text("/out/d/F4000.TXT", "x"));
+    } else {
+        CHECK_HAS("tar: d/F4000.TXT: same name as d/f4000.txt on FAT\n");
+        CHECK_HAS("4102 files, 1 directories, 1 skipped: ");
+    }
     CHECK(files_most >= job + 9 * hash_block());                             // a ninth block
     CHECK(files_most <= job + 9 * hash_block() + 512);
     check_released();
