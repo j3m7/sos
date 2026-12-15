@@ -1180,8 +1180,9 @@ static __attribute__((noinline)) int read_targets(const fs_cred_t *who, const ch
     snprintf(path, sizeof(path), "%s/%s/folders", MAIL_STATE_DIR, account);
     fs_file_t f;
     fs_err_t err = fs_open(&f, who, path, FS_O_READ);
-    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR)
-        return 0;                           // no map yet (a file on the way: FS_NOTDIR on ext4)
+    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR || err == FS_ISDIR)
+        return 0;                           // no map yet (a file on the way: FS_NOTDIR on ext4;
+                                            //   a directory in its place: FS_ISDIR)
     if (err != FS_OK)
         return -1;                          // there but unreadable: not "none" (#528, F044)
     uint64_t size = fs_size(&f);

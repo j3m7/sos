@@ -46,7 +46,8 @@ static loaded_t *load(const fs_cred_t *who, const char *state_file, const char *
     fs_file_t f;                // where the FIL was
     fs_err_t opened = fs_open(&f, who, state_file, FS_O_READ);
     if (opened != FS_OK) {      // only no file is final: the card's errors may pass (#915)
-        *why = opened == FS_NOENT || opened == FS_NOPATH || opened == FS_NOTDIR ? NOT_SYNCED
+        *why = opened == FS_NOENT || opened == FS_NOPATH || opened == FS_NOTDIR ||
+                       opened == FS_ISDIR ? NOT_SYNCED
                                                                                : UNREADABLE;
         return NULL;
     }
