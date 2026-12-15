@@ -4,6 +4,7 @@
 #ifndef SOS_FS_EXT4_FORMAT_H
 #define SOS_FS_EXT4_FORMAT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "fs/ext4_shape.h"
@@ -35,5 +36,21 @@ ext4_shape_want_t ext4_format_want(const ext4_format_params_t *p, uint64_t volum
 // number (EOK, 0, on success).
 int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p,
                 const uint8_t uuid[16], const uint32_t hash_seed[4]);
+
+// `sd format`'s partition table (ext4.md §5.6): one partition over the card from 4 MB
+// (EXT4_PART_START sectors, aligned as FatFs's format aligns), type 0x83 (Linux), with LBA-only
+// CHS fields, `disk_id` as the disk's signature. Fills `mbr` (512 bytes) and gives the
+// partition's first sector and length. False, `mbr` untouched, for a volume too small for one of
+// EXT4_PART_MIN sectors or too large for a table of 32-bit sectors.
+#define EXT4_PART_START 8192u
+#define EXT4_PART_MIN   (64u * 2048u)       // 64 MB
+bool ext4_part_table(uint8_t mbr[512], uint64_t volume_sectors, uint32_t disk_id,
+                     uint64_t *start, uint64_t *count);
+
+// The partition a volume's sector 0 names: its first entry, when the sector holds a table
+// (0x55AA) whose first entry is used and lies inside the volume; else the whole volume. As the
+// card's glue reads it (ext4_card.c).
+void ext4_part_find(const uint8_t mbr[512], uint64_t volume_sectors, uint64_t *start,
+                    uint64_t *count);
 
 #endif

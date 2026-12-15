@@ -1612,6 +1612,101 @@ TEST(listing_end_and_places) {
     CHECK_EQ(fsck(), 0);
 }
 
+// `sd format`'s partition table (ext4_part_table(), ext4.md §5.6): one partition from 4 MB to
+// the card's end, which the glue's reading (ext4_part_find()) finds; ext4 formatted inside it
+// passes the shape check for its size and e2fsck. A card too small or too large has no table,
+// and a sector 0 without one is the whole volume.
+TEST(partition_table) {
+    uint8_t mbr[512];
+    uint64_t start = 0, count = 0;
+    const uint64_t volume = 80u * 2048u;                    // an 80 MB card
+    CHECK(ext4_part_table(mbr, volume, 0x12345678, &start, &count));
+    CHECK_EQ(start, (uint64_t)EXT4_PART_START);
+    CHECK_EQ(count, volume - EXT4_PART_START);
+    CHECK_EQ(start % 8192, 0);                              // 4 MB aligned
+    CHECK_EQ(mbr[446 + 4], 0x83);
+    CHECK_EQ(mbr[510], 0x55);
+    CHECK_EQ(mbr[511], 0xAA);
+    CHECK_EQ((uint32_t)mbr[440] | (uint32_t)mbr[441] << 8 | (uint32_t)mbr[442] << 16 |
+                 (uint32_t)mbr[443] << 24, 0x12345678u);
+    for (int i = 1; i < 4; i++)                             // one entry only
+        CHECK_EQ(mbr[446 + 16 * i + 4], 0);
+    uint64_t s2, c2;
+    ext4_part_find(mbr, volume, &s2, &c2);
+    CHECK_EQ(s2, start);
+    CHECK_EQ(c2, count);
+
+    uint8_t untouched[512];
+    memset(untouched, 0xA5, sizeof untouched);
+    memcpy(mbr, untouched, sizeof mbr);
+    CHECK(!ext4_part_table(mbr, EXT4_PART_START + EXT4_PART_MIN - 1, 1, &start, &count));
+    CHECK(!ext4_part_table(mbr, (uint64_t)UINT32_MAX + 1, 1, &start, &count));
+    CHECK_MEM(mbr, untouched, sizeof mbr);
+    CHECK(ext4_part_table(mbr, EXT4_PART_START + EXT4_PART_MIN, 1, &start, &count));
+    CHECK_EQ(count, (uint64_t)EXT4_PART_MIN);
+
+    memset(mbr, 0, sizeof mbr);                             // no table: the whole volume
+    ext4_part_find(mbr, volume, &s2, &c2);
+    CHECK_EQ(s2, 0);
+    CHECK_EQ(c2, volume);
+    CHECK(ext4_part_table(mbr, volume, 1, &start, &count));
+    mbr[446 + 12] = 0xFF;                                   // past the volume: the whole volume
+    mbr[446 + 13] = 0xFF;
+    mbr[446 + 14] = 0xFF;
+    ext4_part_find(mbr, volume, &s2, &c2);
+    CHECK_EQ(s2, 0);
+    CHECK_EQ(c2, volume);
+
+    // ext4 inside the partition, through a device over the whole card with the partition's
+    // offset, as the glue's covers it: the format must stay inside the partition.
+    fs_unmount();
+    uint8_t *card = calloc(volume, 512);
+    CHECK(card != NULL);
+    if (!card)
+        return;
+    CHECK(ext4_part_table(card, volume, 1, &start, &count));
+    static ramdisk_t whole, part;
+    ramdisk_wrap(&whole, card, volume * 512);
+    whole.bd.part_offset = start * 512;
+    whole.bd.part_size = count * 512;
+    ramdisk_wrap(&part, card + start * 512, count * 512);   // the partition's bytes, to read
+    fs_ext4_device_t d = {
+        .bd = &whole.bd,
+        .params = &ext4_format_default,
+        .bytes = count * 512,
+        .read = ramdisk_shape_read,
+        .read_ctx = &part,
+        .now = now,
+    };
+    ext4_mem_set_budget(0);
+    fs_ext4_attach(&d);
+    fs_init(&fs_ext4_backend);
+    fs_why_t why = { 0 };
+    CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
+    const char *kind = "", *refusal = "";
+    CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
+    CHECK(!strcmp(kind, "ext4"));
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys"), FS_OK);
+    fs_unmount();
+    char out[512];
+    ext4_shape_want_t want = ext4_format_want(&ext4_format_default, count * 512);
+    CHECK_EQ(ext4_shape_check(&want, ramdisk_shape_read, &part, out, sizeof out), EXT4_SHAPE_OK);
+    uint8_t again[512];                                     // the table as written: nothing
+    CHECK(ext4_part_table(again, volume, 1, &s2, &c2));     // before the partition was touched
+    CHECK_MEM(card, again, 512);
+    for (uint64_t i = 1; i < start; i++)                    // the gap before it is still zero
+        CHECK_EQ(card[i * 512] | card[i * 512 + 511], 0);
+    if (ramdisk_have_e2fsck()) {
+        char fsck_out[4096];
+        int status = ramdisk_e2fsck(&part, fsck_out, sizeof fsck_out);
+        if (status != 0)
+            fprintf(stderr, "e2fsck -fn says %d:\n%s\n", status, fsck_out);
+        CHECK_EQ(status, 0);
+    }
+    fs_ext4_attach(NULL);
+    free(card);
+}
+
 TEST_MAIN(
     if (argc > 1 && !strcmp(argv[1], "--reserve")) {
         printf("%zu\n", measure_reserve());
@@ -1647,6 +1742,7 @@ TEST_MAIN(
     RUN(reserve_covers_a_transaction);
     RUN(volume_calls);
     RUN(volume_refusals);
+    RUN(partition_table);
     RUN(allocation_failures);
     RUN(two_allocation_failures);
 )
