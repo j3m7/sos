@@ -221,8 +221,9 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   removed at once when it is short. FatFs and `fs_mem` can't: `FS_INVAL`.
 - **Emptying a long file** (#1297): an `FS_O_TRUNC` open of a file of one name whose blocks
   reach past 1 MB makes a new empty file with its mode, owner and time, and replaces it in one
-  transaction; the old one goes to `/.removing`. The file's identity changes (a new inode). On a
-  full card, or a file with a second name, it is cut in the call as before. `fs_truncate()`
+  transaction; the old one goes to `/.removing`. The file's identity changes (a new inode), and
+  its directory's time moves. On a full card, or a file with a second name or flags that keep it
+  from being cut (append-only, immutable), it is cut in the call as before. `fs_truncate()`
   refuses a cut that would free more than 1 MB (`FS_INVAL`): a cut keeps the identity, so it
   can't swap.
 

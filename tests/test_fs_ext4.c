@@ -1101,6 +1101,56 @@ TEST(long_truncating_open_swaps) {
     CHECK_EQ(fsck(), 0);
 }
 
+// The open-file table follows the swap: a reader of the file makes the emptying open FS_BUSY
+// (nothing swapped); with other files open, the table takes the new file's key, so a second
+// writer is refused and the old key holds nothing. A reader of a log file stands aside and is
+// revoked, as for any rewrite, and never reads the old blocks the background cuts.
+TEST(swap_with_files_open) {
+    memset(mb3, 0x5A, sizeof mb3);
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/log"), FS_OK);
+    CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(write_file("/other", "o", 1), FS_OK);
+    fs_stat_t before, st;
+    CHECK_EQ(fs_stat(&FS_USER, "/big", &before), FS_OK);
+    fs_file_t r, w, w2, other;
+    CHECK_EQ(fs_open(&r, &FS_USER, "/big", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&w, &FS_USER, "/big", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_BUSY);
+    CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);
+    CHECK(st.id.ino == before.id.ino && st.size == sizeof mb3);
+    CHECK_EQ(fs_close(&r), FS_OK);
+    CHECK_EQ(fs_open(&other, &FS_USER, "/other", FS_O_READ), FS_OK);   // the table in use
+    CHECK_EQ(fs_open(&w, &FS_USER, "/big", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);
+    CHECK(st.id.ino != before.id.ino);
+    CHECK_EQ(fs_open(&w2, &FS_USER, "/big", FS_O_WRITE), FS_BUSY);
+    CHECK_EQ(fs_open(&r, &FS_USER, "/big", FS_O_READ), FS_BUSY);
+    CHECK_EQ(fs_close(&w), FS_OK);
+    CHECK_EQ(fs_open(&r, &FS_USER, "/big", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_close(&r), FS_OK);
+    CHECK_EQ(run_background(), 3);
+    // A log file's reader, revoked by the writer's emptying open.
+    fs_file_t lf;
+    CHECK_EQ(fs_open(&lf, &FS_SYSTEM, "/sys/log/big", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    size_t put = 0;
+    CHECK_EQ(fs_write(&lf, mb3, sizeof mb3, &put), FS_OK);
+    CHECK_EQ(fs_close(&lf), FS_OK);
+    CHECK_EQ(fs_open(&r, &FS_USER, "/sys/log/big", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&w, &FS_SYSTEM, "/sys/log/big", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC),
+             FS_OK);
+    CHECK_EQ(run_background(), 3);
+    uint8_t b[16];
+    size_t got = 0;
+    CHECK_EQ(fs_read(&r, b, sizeof b, &got), FS_REVOKED);
+    CHECK_EQ(got, 0);
+    CHECK_EQ(fs_close(&r), FS_OK);
+    CHECK_EQ(fs_close(&w), FS_OK);
+    CHECK_EQ(fs_close(&other), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
 // A file whose blocks reach one step or less is cut in place, and keeps its identity; so is one
 // with another name (the swap would leave the other name on the old contents).
 TEST(short_or_linked_truncating_open_cuts_in_place) {
@@ -1480,6 +1530,7 @@ TEST_MAIN(
     RUN(blocks_past_the_size_are_damage);
     RUN(replace_displaces_to_the_background);
     RUN(long_truncating_open_swaps);
+    RUN(swap_with_files_open);
     RUN(short_or_linked_truncating_open_cuts_in_place);
     RUN(full_card_truncates_in_the_call);
     RUN(long_cut_is_refused);

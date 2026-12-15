@@ -1407,9 +1407,10 @@ backends.
   `/.removing` with the old one's mode, owner and modification time, and renames it over the
   old in one transaction (`ext4_frename_replace()`), which sends the old to the background.
   Each of its transactions is a call of its own, so a refusal leaves the file as it was. The
-  file's identity changes; the layer's table follows the open's key. A file with a second name
-  (the swap would leave the other name on the old contents) or one on a full card is cut in
-  the call, as before. `fs_truncate()` keeps the identity, so a cut that would free more than a
+  file's identity changes; the layer's table follows the open's key; the directory's time
+  moves, as for any rename. A file with a second name (the swap would leave the other name on
+  the old contents), flags that keep it from being cut, or on a full card is cut in the call,
+  as before. `fs_truncate()` keeps the identity, so a cut that would free more than a
   step is `FS_INVAL`; only SFTP's setstat size could ask for one.
 - **`FS_NOTDIR`.** FatFs and `fs_mem` say `FS_NOPATH` for a file on the way; ext4 says
   `FS_NOTDIR`, whose words (`not a directory`) the layer already has (#1253, #1255). Callers
