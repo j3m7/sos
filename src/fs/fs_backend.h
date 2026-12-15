@@ -67,6 +67,9 @@ typedef struct fs_backend {
     // a backend that can't (FatFs, fs_mem): then FS_INVAL.
     fs_err_t (*replace)(const char *from, const char *to);
     fs_err_t (*set_times)(const char *path, int64_t mtime);
+    // Whether the card holds `mtime` (UTC seconds) as a modification time: set_times() says
+    // FS_INVAL for one it can't. Depends on the time alone (no card, no state); fs_time_ok().
+    bool (*time_ok)(int64_t mtime);
     fs_err_t (*set_mode)(const char *path, unsigned mode);
     fs_err_t (*set_owner)(const char *path, uint16_t uid, uint16_t gid);
     fs_err_t (*space)(uint64_t *total, uint64_t *free_bytes);

@@ -406,21 +406,50 @@ TEST(remove_and_rmdir_check_the_type) {
 #define MTIME_2025 (T_2025 - 1)    // as FAT keeps it, in 2-second steps: 12:00:04
 #endif
 
+// A time the card can't hold: FAT's dates start in 1980, ext4's 32-bit times end in 2038.
+#ifdef SOS_EXT4_TWIN_TEST
+#define UNHELD 0x80000000u          // 2038-01-19 03:14:08 UTC
+#else
+#define UNHELD 100u                 // 1970
+#endif
+#define T_1975 157766400u           // 1975-01-01 00:00:00 UTC
+
 TEST(settime_sets_the_modification_time) {
     setup();
     CHECK_EQ(sftp_fs_settime("/old", T_2025), 0);
     CHECK_EQ(card_mtime("/old"), MTIME_2025);
     CHECK_EQ(sftp_fs_settime("/missing", T_2025), -1);
-    // A time FAT can't hold: accepted, the date left (as tar does; scp -p would say "Failure").
-    // sftp_fs.c leaves it on either backend, ext4's too, which could hold it.
-    CHECK_EQ(sftp_fs_settime("/old", 100), 0);
+    // A time the card can't hold: accepted, the date left (as tar does; scp -p would say
+    // "Failure").
+    CHECK_EQ(sftp_fs_settime("/old", UNHELD), 0);
     CHECK_EQ(card_mtime("/old"), MTIME_2025);
     int fd = sftp_fs_open("/old", SFTP_FS_WRITE);
     int before = syncs();
-    CHECK_EQ(sftp_fs_fsettime(fd, 1), 0);
+    CHECK_EQ(sftp_fs_fsettime(fd, UNHELD), 0);
     CHECK_EQ(syncs(), before);                              // nothing to do: not even a sync
     CHECK_EQ(card_mtime("/old"), MTIME_2025);
     CHECK_EQ(sftp_fs_close(fd), 0);
+}
+
+// A date before 1980: over ext4, which holds it, it is set (the user's decision 5 of
+// 2026-12-14); over FAT it is left, as any it can't hold.
+TEST(settime_before_1980) {
+    setup();
+    CHECK_EQ(sftp_fs_settime("/old", T_2025), 0);
+    CHECK_EQ(sftp_fs_settime("/old", T_1975), 0);
+#ifdef SOS_EXT4_TWIN_TEST
+    CHECK_EQ(card_mtime("/old"), T_1975);
+#else
+    CHECK_EQ(card_mtime("/old"), MTIME_2025);
+#endif
+    int fd = sftp_fs_open("/old", SFTP_FS_WRITE);
+    CHECK_EQ(sftp_fs_fsettime(fd, T_1975 + 2), 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+#ifdef SOS_EXT4_TWIN_TEST
+    CHECK_EQ(card_mtime("/old"), T_1975 + 2);
+#else
+    CHECK_EQ(card_mtime("/old"), MTIME_2025);
+#endif
 }
 
 // A handle's file is synced first, so the close (which stamps a modified file) leaves the time.
@@ -536,6 +565,7 @@ TEST_MAIN(
     RUN(exclusive_without_create_creates_nothing);
     RUN(remove_and_rmdir_check_the_type);
     RUN(settime_sets_the_modification_time);
+    RUN(settime_before_1980);
     RUN(fsettime_syncs_then_sets_the_time);
     RUN(truncate_cuts_or_extends_with_zeros);
     RUN(ftruncate_needs_a_handle_open_for_writing);

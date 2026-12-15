@@ -583,6 +583,8 @@ TEST(times) {
         CHECK_EQ(fs_set_times(&FS_USER, "/f", 1000), FS_OK);
         CHECK_EQ(fs_set_times(&FS_USER, "/f", -1), FS_INVAL);           // before 1970
         CHECK_EQ(fs_set_times(&FS_USER, "/f", 0x80000000ll), FS_INVAL);  // after 2038
+        CHECK(fs_time_ok(0) && fs_time_ok(1000) && fs_time_ok(0x7FFFFFFFll));
+        CHECK(!fs_time_ok(-1) && !fs_time_ok(0x80000000ll));
         CHECK_EQ(fs_set_times(&FS_USER, "/missing", 1600000000), FS_NOENT);
         hook_set_time(1700000200);
         CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);
@@ -629,6 +631,8 @@ TEST(times) {
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
     CHECK_EQ(st.mtime, 1600000000);
     CHECK_EQ(fs_set_times(&FS_USER, "/f", 1000), FS_INVAL);         // before 1980 (§4.4)
+    CHECK(fs_time_ok(1600000000) && fs_time_ok(0x80000000ll));      // FAT's run to 2107
+    CHECK(!fs_time_ok(1000) && !fs_time_ok(-1));
     CHECK_EQ(fs_set_times(&FS_USER, "/missing", 1600000000), FS_NOENT);
 }
 

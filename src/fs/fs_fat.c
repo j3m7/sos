@@ -468,6 +468,11 @@ static fs_err_t fat_set_times(const char *path, int64_t mtime) {
     return map_name(f_utime(path, &fi), path);
 }
 
+static bool fat_time_ok(int64_t mtime) {
+    uint16_t fdate, ftime;
+    return timeconv_to_fat(mtime, &fdate, &ftime);
+}
+
 // Mode and owner are fixed over FatFs (§4.5): the name must be there, and nothing changes.
 static fs_err_t exists(const char *path) {
     if (!path_ok(path))
@@ -555,6 +560,7 @@ const fs_backend_t fs_fat_backend = {
     .remove = fat_remove,
     .rename = fat_rename,
     .set_times = fat_set_times,
+    .time_ok = fat_time_ok,
     .set_mode = fat_set_mode,
     .set_owner = fat_set_owner,
     .space = fat_space,

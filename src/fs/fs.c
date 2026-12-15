@@ -106,6 +106,11 @@ uint32_t fs_name_fold(uint32_t c) {
     return backend && backend->name_fold ? backend->name_fold(c) : c;
 }
 
+// Outside the entry pair, as fs_name_fold(): the backend's answer depends on the time alone.
+bool fs_time_ok(int64_t mtime) {
+    return backend && backend->time_ok && backend->time_ok(mtime);
+}
+
 static int record_free(void) {
     for (int i = 0; i < FS_HANDLES; i++)
         if (!records[i].cookie)
