@@ -20,6 +20,8 @@
 //   - fs_mem_put(), fs_mem_get(): lwext4 itself, beside the layer; put stamps with the clock.
 //   - fs_mem_card_change(): unmounted and mounted again, the same image or the formatted one.
 //   - fs_mem_entry_sizes(): nothing. ext4's stat gives the size now, as the backend always does.
+//   - fs_mem_stamp_dirs(): ext4 stamps a directory whenever an entry in it changes (§4.4), as
+//     fs_mem does with it on: on changes nothing; off (FatFs's way) stops the run.
 //   - fs_mem_set_size(): a size past the file's bytes is the inode's size set beside lwext4,
 //     without blocks (a sparse file): handles see zeros past the bytes, where fs_mem's see only
 //     the bytes it holds. 0 changes nothing (fs_mem's override cleared); a size below the bytes
@@ -588,6 +590,11 @@ void fs_mem_watch(fs_mem_watch_fn *fn) {
 
 void fs_mem_entry_sizes(bool on) {
     (void)on;
+}
+
+void fs_mem_stamp_dirs(bool on) {
+    if (!on)
+        unsupported("fs_mem_stamp_dirs(false)");
 }
 
 unsigned fs_mem_dirs_open(unsigned *most) {

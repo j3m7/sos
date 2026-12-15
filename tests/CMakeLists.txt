@@ -2590,9 +2590,10 @@ target_sources(test_rngmaster PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 # The callers' tests over ext4 (#1268; docs/design/ext4.md §8, item 3): a test written over the
 # file layer's backend in memory built a second time as <name>_ext4, with tests/fs_mem_ext4.c in
 # place of src/fs/fs_mem.c: fs_mem.h's hooks over the lwext4 backend on an ext4 RAM disk, every
-# image checked with e2fsck -fn. Made last, so that each twin has every source its test was given.
-# SOS_EXT4_TWIN_TEST is defined in the twins, for the few checks that differ by backend in a
-# way the test can't read from the layer (fs_name_fold() tells names apart).
+# image checked with e2fsck -fn. Made last, so that each twin has every source its test was given;
+# arguments after the target are the test's own. SOS_EXT4_TWIN_TEST is defined in the twins, for
+# the few checks that differ by backend in a way the test can't read from the layer
+# (fs_name_fold() tells names apart).
 function(sos_ext4_twin t)
     if (NOT TARGET sos_ext4_host)
         return()
@@ -2610,13 +2611,15 @@ function(sos_ext4_twin t)
     target_compile_definitions(${t}_ext4 PRIVATE SOS_EXT4_TWIN_TEST=1)
     target_link_libraries(${t}_ext4 PRIVATE sos_ext4_host)
     string(REGEX REPLACE "^test_" "" name ${t})
-    add_test(NAME ${name}_ext4 COMMAND ${t}_ext4)
+    add_test(NAME ${name}_ext4 COMMAND ${t}_ext4 ${ARGN})
 endfunction()
 sos_ext4_twin(test_sums)
 sos_ext4_twin(test_certstore)
 sos_ext4_twin(test_lua_hash)
 sos_ext4_twin(test_edit_cmd)
 sos_ext4_twin(test_gzip)
+sos_ext4_twin(test_tar)
+sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)
 sos_ext4_twin(test_sftp_fs)
 if (TARGET test_sftp_readdir_wolfssh)
