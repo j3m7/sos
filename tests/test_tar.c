@@ -97,6 +97,16 @@ static bool card_cased(void) {
     return fs_name_fold('a') == 'a';
 }
 
+// Does the backend stamp a directory as its entries change? ext4 does (the twin); the backend in
+// memory does only after fs_mem_stamp_dirs(true), as exFAT doesn't. Not something the layer says.
+static bool stamps_dirs(void) {
+#ifdef SOS_EXT4_TWIN_TEST
+    return true;
+#else
+    return false;
+#endif
+}
+
 // The longest path the card takes: ext4's backend stops at FS_EXT4_PATH_MAX - 1 bytes.
 #ifdef SOS_EXT4_TWIN_TEST
 #include "fs/fs_ext4.h"
@@ -1354,7 +1364,8 @@ TEST(cf_depth_and_name_limits) {
     CHECK(tt_check("tar", a, len, w, sizeof(w) / sizeof(w[0])));
     // A name longer than tar xf can restore (#557: "/" + the name under 256 bytes): skipped,
     // with what's below it. (Components of 250: the second makes 503.) Over ext4 a path stops at
-    // 511 bytes (CARD_PATH_MOST): there the second is the deepest, with nothing below it.
+    // 511 bytes (CARD_PATH_MOST): there the second is the deepest, and a short file below it is
+    // what's skipped with it.
     char name[CARD_PATH] = "/n";
     card_mk(name, true, "", 0);
     for (int d = 0; d < 3 && strlen(name) + 1 + 250 <= CARD_PATH_MOST; d++) {
@@ -1362,10 +1373,11 @@ TEST(cf_depth_and_name_limits) {
         memset(name + strlen(name), 'a' + d, 250);
         card_mk(name, true, "", 0);
     }
-    if (strlen(name) + 13 <= CARD_PATH_MOST) {
+    if (strlen(name) + 13 <= CARD_PATH_MOST)
         strcat(name, "/ffffffffffff");
-        card_mk(name, false, "x", 1);
-    }
+    else
+        strcat(name, "/f");
+    card_mk(name, false, "x", 1);
     run("tar cf b.tar n");
     CHECK_HAS("tar: n/aaaa");
     CHECK_HAS("bbbb: name too long, skipped\n");
@@ -2096,7 +2108,7 @@ TEST(xf_dates_directories_after_the_last_entry) {
     static uint8_t a[64 << 10];
     for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
         setup();
-        if (!ext4_way && card_cased())
+        if (!ext4_way && stamps_dirs())
             continue;                       // ext4 always stamps ext4's way
         fs_mem_stamp_dirs(ext4_way);
         size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
@@ -2135,7 +2147,7 @@ TEST(xf_dates_16_directories_after_the_last_entry) {
     static uint8_t a[64 << 10];
     for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
         setup();
-        if (!ext4_way && card_cased())
+        if (!ext4_way && stamps_dirs())
             continue;                       // ext4 always stamps ext4's way
         fs_mem_stamp_dirs(ext4_way);
         size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
@@ -2176,7 +2188,7 @@ TEST(xf_dates_a_directory_whose_entry_comes_after_its_files) {
     static uint8_t a[64 << 10];
     for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
         setup();
-        if (!ext4_way && card_cased())
+        if (!ext4_way && stamps_dirs())
             continue;                       // ext4 always stamps ext4's way
         fs_mem_stamp_dirs(ext4_way);
         size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
@@ -2212,7 +2224,7 @@ TEST(xf_dates_a_directory_listed_twice_by_its_later_entry) {
     static uint8_t a[64 << 10];
     for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
         setup();
-        if (!ext4_way && card_cased())
+        if (!ext4_way && stamps_dirs())
             continue;                       // ext4 always stamps ext4's way
         fs_mem_stamp_dirs(ext4_way);
         size_t n = archive_of(a, sizeof(a), e, k);
