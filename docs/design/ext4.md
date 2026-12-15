@@ -1364,6 +1364,21 @@ backends.
   inode's generation (for keys and `fs_file_id()`), so one more patch joins §5.2's list in
   #1266: accessors for the mount's file system, an inode's generation, and the next entry at
   a directory offset into the caller's buffer. Recorded in `SOS-CHANGES.md` like the rest.
+- **Listings in hash order** (the user's choice, 2026-12-15; this replaces the offset cursor
+  above). The callers' twins found that a listing open while files were made in its directory
+  gave some names twice: a creation that splits an index leaf moves half its entries to a new
+  block at the end, which a cursor by offset meets again (19 repeats in 1,200 creations on the
+  host). Linux lists an indexed directory in hash order for this reason. So does the backend now:
+  its cursor is the key of the last entry given (major hash, minor hash, inode), and each
+  `fs_readdir()` asks lwext4 for the smallest key after it (`ext4_dir_entry_after()`, a patch:
+  it walks the index from the cursor's leaf and stops once the next leaf starts past the best
+  found; a directory without an index, one block on SOS's volumes, is scanned whole). A key
+  doesn't change when its entry moves, so every entry there when the listing began is given
+  once; one made during it may or may not be. `fs_dir_tell()` and `fs_dir_seek()` give and take
+  the key, 64 bits, and Lua's listing place (`lua_req.place`) is 64 bits with it. Over ext4 a
+  listing's order is the hash's, not creation order: `ls` keeps the directory's order in
+  phase 3 (the user's choice, the same day), so its output looks shuffled over ext4. Each step
+  hashes the names of a leaf (about 100 at 4 KB); its cost on the board is measured in #1273.
 - **The table is the referee over ext4** (`own_lock` false, §4.3). The layer then looks a path
   up (`key_of()`) before each open, remove and rename (both names) while files are open. On
   `fs_mem` that takes `test_tar`'s lookups from 124 (its bound is 132) to 244. #1268 measures

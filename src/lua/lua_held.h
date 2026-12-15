@@ -58,7 +58,7 @@ typedef struct {
     fs_dir_t d;             // DIR
     fs_stat_t carry;        // DIR: an entry read that didn't fit in the last page
     bool has_carry;
-    uint32_t carry_place;   // DIR: the place after carry (fs_dir_tell())
+    uint64_t carry_place;   // DIR: the place after carry (fs_dir_tell())
     uint32_t opens;         // fs_open/fs_opendir calls since boot (for the tests)
     uint32_t hold;          // the files hold while f or d is open (files/holds.h, #849)
 } lua_held_t;
@@ -136,10 +136,10 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
 // *id not 0 (what an earlier page gave), a directory that isn't that one any more (removed and
 // made again, renamed over) gives LUA_HELD_FILE_CHANGED and nothing; *id is set to this one's.
 //
-// A place is 32 bits (lua_req.offset), fs_dir_tell() 64: enough for FatFs (exFAT's directories
-// are at most 256 MB) and for ext4 directories under 4 GB. It is kept in the iterator's C state on
-// core 1 (lua_dir.c), never handed to the script.
-int lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
+// A place is fs_dir_tell()'s 64 bits (lua_req.place): over FatFs a byte offset, over ext4 a hash
+// key (listings in hash order). It is kept in the iterator's C state on core 1 (lua_dir.c), never
+// handed to the script.
+int lua_held_list(lua_held_t *h, const char *path, uint64_t *resume, uint32_t *id,
                   uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
                   uint32_t *used, int64_t *count);
 

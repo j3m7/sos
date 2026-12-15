@@ -179,7 +179,9 @@ TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
     static bool seen[N];
     memset(seen, 0, sizeof(seen));
     uint8_t buf[CHUNK];
-    uint32_t n = 0, pages = 0, resume = 0, id = 0, after_first = 0;
+    uint64_t resume = 0;
+    uint32_t n = 0, pages = 0, id = 0;
+    uint64_t after_first = 0;
     for (;;) {
         uint32_t used;
         int64_t count;
@@ -204,7 +206,8 @@ TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
     CHECK_EQ(h.opens, 1u);
     CHECK(!h.open);
     // A page asked from another place (an earlier one) opens the directory again.
-    uint32_t used, early = after_first, no_id = 0;
+    uint32_t used, no_id = 0;
+    uint64_t early = after_first;
     int64_t count;
     CHECK_EQ(lua_held_list(&h, "/d", &early, &no_id, 1, 0, buf, CHUNK, &used, &count), FS_OK);
     CHECK(count > 0);
@@ -257,7 +260,8 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
     }
     static bool seen[N];
     memset(seen, 0, sizeof(seen));
-    uint32_t n = 0, resume = 0, id = 0;
+    uint64_t resume = 0;
+    uint32_t n = 0, id = 0;
     for (;;) {
         uint32_t used;
         int64_t count;
@@ -452,7 +456,8 @@ TEST(an_open_handle_holds_the_files) {
     CHECK_EQ(stub_holders, 0);              // another file: the first closed, b read to its end
     CHECK_EQ(lua_held_read(&h, "/none", 0, 1, t, buf, CHUNK, &got), FS_NOENT);
     CHECK_EQ(stub_holders, 0);              // not opened: nothing held
-    uint32_t used, r0 = 0, id0 = 0;
+    uint32_t used, id0 = 0;
+    uint64_t r0 = 0;
     int64_t count;
     CHECK_EQ(lua_held_list(&h, "/d", &r0, &id0, 1, t, buf, 256, &used, &count), FS_OK);
     CHECK(count > 0 && count < 40);
@@ -535,7 +540,7 @@ static void between(between_t how) {
 }
 
 // One page of `dir`: the names, up to `max`; the count.
-static int page_names(const char *dir, uint32_t *resume, uint32_t *id, char (*names)[80],
+static int page_names(const char *dir, uint64_t *resume, uint32_t *id, char (*names)[80],
                       int max, int *fr) {
     static uint8_t buf[CHUNK];
     uint32_t used;
@@ -586,7 +591,8 @@ TEST(deleting_each_entry_given_skips_none) {
         static bool seen[DN];
         memset(seen, 0, sizeof(seen));
         static char names[300][80];
-        uint32_t resume = 0, id = 0;
+        uint64_t resume = 0;
+        uint32_t id = 0;
         int total = 0, pages = 0;
         int fr;
         int n;
@@ -628,7 +634,8 @@ TEST(deleting_entries_not_given_yet_skips_no_other) {
         memset(seen, 0, sizeof(seen));
         memset(gone, 0, sizeof(gone));
         static char names[300][80];
-        uint32_t resume = 0, id = 0;
+        uint64_t resume = 0;
+        uint32_t id = 0;
         int fr;
         int n;
         while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
@@ -669,7 +676,8 @@ TEST(entries_made_between_pages) {
         make_entries("/d", DN, 0);
         memset(&h, 0, sizeof(h));
         static char names[300][80];
-        uint32_t resume = 0, id = 0;
+        uint64_t resume = 0;
+        uint32_t id = 0;
         int fr;
         int n = page_names("/d", &resume, &id, names, 300, &fr);
         CHECK(n > 10 && n < DN);
@@ -716,7 +724,8 @@ TEST(a_directory_that_grows_between_pages_goes_on) {
             CHECK(fsck_disk_put_file("/after", 4096, 3));
         memset(&h, 0, sizeof(h));
         static uint8_t small[256];
-        uint32_t resume = 0, id = 0, used;
+        uint64_t resume = 0;
+        uint32_t id = 0, used;
         int64_t count;
         CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
                                &count), FS_OK);
@@ -778,7 +787,8 @@ TEST(a_directory_grown_by_another_writer_reads_on) {
     }
     memset(&h, 0, sizeof(h));
     static uint8_t small[256];
-    uint32_t resume = 0, id = 0, used;
+    uint64_t resume = 0;
+    uint32_t id = 0, used;
     int64_t count;
     CHECK_EQ(lua_held_list(&h, "/c", &resume, &id, 1, now_t, small, sizeof(small), &used,
                            &count), FS_OK);
@@ -856,7 +866,8 @@ TEST(a_damaged_directory_is_raised_after_at_most_one_reopen) {
         }
         memset(&h, 0, sizeof(h));
         static char names[300][80];
-        uint32_t resume = 0, id = 0;
+        uint64_t resume = 0;
+        uint32_t id = 0;
         int fr;
         CHECK(page_names("/d", &resume, &id, names, 300, &fr) > 0);
         CHECK(h.open && h.has_carry);
@@ -902,7 +913,8 @@ TEST(a_removed_carry_doesnt_come) {
         }
         memset(&h, 0, sizeof(h));
         static uint8_t small[256];
-        uint32_t resume = 0, id = 0, used;
+        uint64_t resume = 0;
+        uint32_t id = 0, used;
         int64_t count;
         CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
                                &count), FS_OK);
@@ -950,7 +962,8 @@ TEST(a_replaced_directory_is_refused) {
     make_entries("/d", 200, 0);
     memset(&h, 0, sizeof(h));
     static char names[300][80];
-    uint32_t resume = 0, id = 0;
+    uint64_t resume = 0;
+    uint32_t id = 0;
     int fr;
     CHECK(page_names("/d", &resume, &id, names, 300, &fr) > 0);
     lua_held_release(&h);                               // another request
@@ -968,7 +981,8 @@ TEST(a_replaced_directory_is_refused) {
     CHECK_EQ(fs_dir_id(&d, &did), FS_OK);
     CHECK(did.ino != id);                               // another first cluster (inode)
     fs_closedir(&d);
-    uint32_t r = resume, i2 = id;
+    uint64_t r = resume;
+    uint32_t i2 = id;
     CHECK_EQ(page_names("/d", &r, &i2, names, 300, &fr), -1);
     CHECK_EQ(fr, LUA_HELD_FILE_CHANGED);
     CHECK(h.kind == LUA_HELD_NONE && !h.open);
@@ -983,7 +997,8 @@ TEST(two_listings_in_turn_keep_their_places) {
     memset(&h, 0, sizeof(h));
     static char names[300][80];
     static bool seen_a[300], seen_b[300];
-    uint32_t ra = 0, ia = 0, rb = 0, ib = 0;
+    uint64_t ra = 0, rb = 0;
+    uint32_t ia = 0, ib = 0;
     int fr;
     int na = 1, nb = 1, ta = 0, tb = 0;
     while (na > 0 || nb > 0) {
@@ -1032,7 +1047,7 @@ TEST(a_child_of_the_held_directory) {
 // The first name a listing of `dir` going on from `resume` gave before #1036, which read the
 // directory from its start up to the place: the first entry whose set starts at or after it ("" at
 // the end).
-static void readup_first(const char *dir, uint32_t resume, char *out, size_t cap) {
+static void readup_first(const char *dir, uint64_t resume, char *out, size_t cap) {
     DIR d;
     FILINFO fi;
     out[0] = '\0';
@@ -1064,7 +1079,8 @@ TEST(a_reopen_reads_from_the_place_not_the_start) {
         static bool seen[N];
         memset(seen, 0, sizeof(seen));
         static char names[300][80];
-        uint32_t resume = 0, id = 0;
+        uint64_t resume = 0;
+        uint32_t id = 0;
         int total = 0, pages = 0;
         uint64_t worst_over = 0, last_reads = 0;
         uint32_t seeks0 = dirtable_ff_stats().seeks;
@@ -1155,7 +1171,8 @@ TEST(a_place_at_or_past_the_end) {
     make_entries("/d", 400, 0);
     memset(&h, 0, sizeof(h));
     static char names[300][80];
-    uint32_t resume = 0, id = 0;
+    uint64_t resume = 0;
+    uint32_t id = 0;
     int fr;
     int total = 0, n;
     while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
@@ -1169,7 +1186,8 @@ TEST(a_place_at_or_past_the_end) {
     CHECK(resume < raw_dir("/d").obj.objsize);          // inside the directory's space
     uint32_t past = (uint32_t)raw_dir("/d").obj.objsize;      // the first place past it
     lua_held_release(&h);
-    uint32_t r = past, i2 = id;
+    uint64_t r = past;
+    uint32_t i2 = id;
     CHECK_EQ(page_names("/d", &r, &i2, names, 300, &fr), 0);
     CHECK_EQ(fr, FS_OK);
     CHECK(h.kind == LUA_HELD_DIR && h.ended && !h.open);   // the end, by the seek
@@ -1188,7 +1206,8 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
     make_entries("/d", 400, 0);
     memset(&h, 0, sizeof(h));
     static char names[300][80];
-    uint32_t resume = 0, id = 0;
+    uint64_t resume = 0;
+    uint32_t id = 0;
     int fr;
     int n = page_names("/d", &resume, &id, names, 300, &fr);
     CHECK(n > 0 && n < 400);
@@ -1196,9 +1215,10 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
     lua_held_release(&h);
     char want[FF_LFN_BUF + 1];
     readup_first("/d", resume, want, sizeof(want));
-    const uint32_t bad[] = { resume + 1, resume - 31, (uint32_t)raw_dir("/d").obj.objsize + 1 };
+    const uint64_t bad[] = { resume + 1, resume - 31, raw_dir("/d").obj.objsize + 1 };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
-        uint32_t r = bad[i], i2 = id;
+        uint64_t r = bad[i];
+        uint32_t i2 = id;
         CHECK_EQ(page_names("/d", &r, &i2, names, 300, &fr), 0);
         CHECK_EQ(fr, FS_OK);
         CHECK_EQ(r, bad[i]);                            // the place stays as it was
@@ -1207,7 +1227,8 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
         CHECK_EQ(stub_holders, 0);                      // nothing held
         lua_held_release(&h);
     }
-    uint32_t r = resume, i2 = id;
+    uint64_t r = resume;
+    uint32_t i2 = id;
     CHECK(page_names("/d", &r, &i2, names, 300, &fr) > 0);
     CHECK_EQ(fr, FS_OK);
     CHECK(!strcmp(names[0], want));
@@ -1226,7 +1247,8 @@ TEST(a_remade_directory_with_the_same_first_cluster) {
         make_entries("/d", 200, 0);
         memset(&h, 0, sizeof(h));
         static char names[300][80];
-        uint32_t resume = 0, id = 0;
+        uint64_t resume = 0;
+        uint32_t id = 0;
         int fr;
         CHECK(page_names("/d", &resume, &id, names, 300, &fr) > 0);
         lua_held_release(&h);
@@ -1251,7 +1273,8 @@ TEST(a_remade_directory_with_the_same_first_cluster) {
         f_closedir(&d);
         char want[FF_LFN_BUF + 1];
         readup_first("/d", resume, want, sizeof(want));
-        uint32_t r = resume, i2 = id;
+        uint64_t r = resume;
+    uint32_t i2 = id;
         {
             int n = page_names("/d", &r, &i2, names, 300, &fr);
             CHECK_EQ(fr, FS_OK);
@@ -1283,7 +1306,8 @@ TEST(a_place_inside_a_newer_longer_set) {
         }
         memset(&h, 0, sizeof(h));
         static char names[600][80];
-        uint32_t resume = 0, id = 0;
+        uint64_t resume = 0;
+        uint32_t id = 0;
         int fr;
         int n = page_names("/d", &resume, &id, names, 600, &fr);
         CHECK(n > 10 && n < 1000);
@@ -1316,7 +1340,8 @@ TEST(a_place_inside_a_newer_longer_set) {
         char next[16];
         snprintf(next, sizeof(next), "s%04d", k + 1 + over);
         CHECK(!strcmp(want, next));
-        uint32_t r = resume, i2 = id;
+        uint64_t r = resume;
+    uint32_t i2 = id;
         int m = page_names("/d", &r, &i2, names, 600, &fr);
         CHECK_EQ(fr, FS_OK);
         CHECK(m > 0 && !strcmp(names[0], want));
