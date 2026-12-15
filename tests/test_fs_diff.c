@@ -299,8 +299,12 @@ static void moved(const char *from, const char *to) {
         if (!slots[i].open || strncmp(p, from, lf) || (p[lf] && p[lf] != '/'))
             continue;
         char rest[64];
-        snprintf(rest, sizeof rest, "%s", p + lf);
-        snprintf(p, sizeof slots[i].path, "%s%s", to, rest);
+        size_t lr = strlen(p + lf), lt = strlen(to);
+        if (lt + lr >= sizeof slots[i].path)
+            continue;                   // can't happen: paths are three short names at most
+        memcpy(rest, p + lf, lr + 1);
+        memcpy(p, to, lt);
+        memcpy(p + lt, rest, lr + 1);
     }
 }
 
