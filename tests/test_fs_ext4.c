@@ -1136,9 +1136,12 @@ TEST(swap_with_files_open) {
     size_t put = 0;
     CHECK_EQ(fs_write(&lf, mb3, sizeof mb3, &put), FS_OK);
     CHECK_EQ(fs_close(&lf), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/sys/log/big", &before), FS_OK);
     CHECK_EQ(fs_open(&r, &FS_USER, "/sys/log/big", FS_O_READ), FS_OK);
     CHECK_EQ(fs_open(&w, &FS_SYSTEM, "/sys/log/big", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC),
              FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/sys/log/big", &st), FS_OK);
+    CHECK(st.id.ino != before.id.ino);          // swapped, not cut in place
     CHECK_EQ(run_background(), 3);
     uint8_t b[16];
     size_t got = 0;
