@@ -56,4 +56,11 @@ fs_err_t fs_format(void *work, size_t work_len, fs_why_t *why);
 
 void fs_card_event(fs_card_event_t e);
 
+// Work left from earlier calls, one bounded step a call, for the main loop's card poll: over
+// ext4, a large file's removal (decision 29), cut 1 MB at a time. *more while there is more:
+// call again on a later pass. A step refused (FS_NOMEM, FS_IO) is tried again later, after a
+// wait the backend counts in calls; an error that left the card read-only ends the work until
+// the next mount. Nothing to do (no card, or a backend that leaves no work): FS_OK, *more false.
+fs_err_t fs_background(bool *more);
+
 #endif

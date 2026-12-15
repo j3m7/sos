@@ -809,10 +809,45 @@ TEST(rename_names) {
     CHECK(!strcmp(st.name, "A2"));
     CHECK_EQ(fs_rename(&FS_USER, "/nope", "/c", 0), FS_NOENT);
     CHECK_EQ(fs_rename(&FS_USER, "/b", "/x/b", 0), FS_NOPATH);
-    CHECK_EQ(fs_rename(&FS_USER, "/b", "/c", 1), FS_INVAL);          // reserved for phase 3
+    CHECK_EQ(fs_rename(&FS_USER, "/b", "/c", 2), FS_INVAL);          // no such flag
     CHECK(exists("/b"));
     CHECK_EQ(fs_rename(&FS_USER, "/d", "/e", 0), FS_OK);             // a directory, with its files
     CHECK(exists("/e/A2"));
+}
+
+// FS_RENAME_REPLACE: over ext4 a file replaces a file in one step; a backend that can't says
+// FS_INVAL and changes nothing.
+TEST(rename_replace) {
+    setup();
+    put("/a", "1");
+    put("/b", "2");
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);
+    if (!ext4_rules()) {
+        CHECK_EQ(fs_rename(&FS_USER, "/a", "/b", FS_RENAME_REPLACE), FS_INVAL);
+        CHECK_EQ(fs_rename(&FS_USER, "/a", "/c", FS_RENAME_REPLACE), FS_INVAL);
+        CHECK(!strcmp(got("/a"), "1"));
+        CHECK(!strcmp(got("/b"), "2"));
+        return;
+    }
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/b", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_rename(&FS_USER, "/a", "/b", FS_RENAME_REPLACE), FS_BUSY);   // its file is open
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_rename(&FS_USER, "/a", "/b", FS_RENAME_REPLACE), FS_OK);
+    CHECK(!exists("/a"));
+    CHECK(!strcmp(got("/b"), "1"));
+    CHECK_EQ(fs_rename(&FS_USER, "/b", "/c", FS_RENAME_REPLACE), FS_OK);     // nothing there
+    CHECK(!strcmp(got("/c"), "1"));
+    CHECK_EQ(fs_rename(&FS_USER, "/c", "/c", FS_RENAME_REPLACE), FS_OK);     // onto itself
+    CHECK_EQ(fs_rename(&FS_USER, "/c", "/d", FS_RENAME_REPLACE), FS_ISDIR);
+    CHECK_EQ(fs_rename(&FS_USER, "/d", "/c", FS_RENAME_REPLACE), FS_NOTDIR);
+    CHECK_EQ(fs_rename(&FS_USER, "/d", "/e", FS_RENAME_REPLACE), FS_EXIST);
+    CHECK(!strcmp(got("/c"), "1"));
+    CHECK(exists("/d") && exists("/e"));
+    bool more = true;
+    CHECK_EQ(fs_background(&more), FS_OK);       // the short file displaced went at once
+    CHECK(!more);
 }
 
 TEST(mode_and_owner) {
@@ -1742,6 +1777,7 @@ TEST_MAIN(
     RUN(dir_tell_seek);
     RUN(remove_names);
     RUN(rename_names);
+    RUN(rename_replace);
     RUN(mode_and_owner);
     RUN(write_check_each_call);
     RUN(write_check_open_flags);

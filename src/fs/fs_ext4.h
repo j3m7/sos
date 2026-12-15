@@ -57,6 +57,15 @@ fs_ext4_ro_t fs_ext4_read_only(void);
 uint32_t fs_ext4_dropped(void);
 bool fs_ext4_drained(void);             // the cache was emptied so (the log line's trigger)
 
+// A removal step (decision 29): a file whose blocks reach past it is removed in the background,
+// by fs_background(), which cuts this much from it each call. lwext4's truncation step too.
+#define FS_EXT4_STEP (1024u * 1024u)
+
+// fs_background()'s steps refused in a row since the last that went through (0 then): by the
+// budget at a step's start (decision 33), or by the card. Each refusal doubles the calls let
+// pass before the next try, up to 64. The card's code logs it once when it moves from 0.
+uint32_t fs_ext4_removal_refused(void);
+
 // The reserve the budget keeps for one transaction (decision 33): a transaction starts only
 // while the bytes lwext4 holds plus this stay within the budget (ext4_mem.h). Measured over
 // the host workload (tests/test_fs_ext4.c, `--reserve`); see the figure's comment there.

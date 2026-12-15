@@ -137,8 +137,8 @@ renaming the new one leaves neither name. `ext4_frename_replace(path, new_path, 
 does it in one transaction: the file at `new_path` moves to `displaced`, the file at `path`
 takes its place, and `path` goes. The old file is moved rather than removed because removing a
 file longer than one truncation step takes several transactions (below), which can't sit inside
-the rename's; the caller removes `displaced` afterwards, and the file layer's mount-time sweep
-removes any a cut left. Only files: a directory on either side is `EISDIR`. No destination: a
+the rename's; the caller removes `displaced` afterwards: SOS's backend names it in its removal
+directory, which it looks in at every mount, so one a cut left is removed then. Only files: a directory on either side is `EISDIR`. No destination: a
 plain rename. The same file on both names: nothing. Not for upstream as it stands (the displaced
 name is SOS's way); upstream would want a rename that frees the old file in the same
 transaction when it is short.
