@@ -2109,7 +2109,8 @@ TEST(xf_dates_16_directories_after_the_last_entry) {
                         (long long)want);
         }
         CHECK_EQ(log_lines, 2);
-        CHECK(strstr(log_first, "more than 16 directories") != NULL);
+        CHECK(strstr(log_first,
+                     "tar: over 16 directories: the rest may not keep the archive's dates") != NULL);
         CHECK(log_last == strstr(log_last, "tar: 20 files, 20 directories, 0 skipped, "));
         check_released();
     }

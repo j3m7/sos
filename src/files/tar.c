@@ -107,10 +107,8 @@
 // Directories dated after the last entry: 16 paths and dates, 264 bytes each (4.2 KB of the job,
 // in SRAM with the rest of it). Past them, a directory is dated as it is made.
 #define DIR_DATES   16
-// Logged once when a run makes more directories than it can date at its end (proposed words,
-// not yet settled: #1269).
-#define DIR_DATES_PAST "tar: more than %u directories made: from here a directory may keep " \
-                       "the time it was extracted, not the archive's"
+// Logged once when a run makes more directories than it can date at its end.
+#define DIR_DATES_PAST "tar: over %u directories: the rest may not keep the archive's dates"
 #define PART        ".part"
 
 typedef struct {
