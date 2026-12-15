@@ -2483,6 +2483,16 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
     add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
     target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
     add_test(NAME fs_ext4 COMMAND test_fs_ext4)
+    # The differential test (#1268): the same random calls through the layer on FatFs and on
+    # lwext4, each on its RAM disk, compared call by call (tests/test_fs_diff.c). ctest runs a
+    # fixed set of seeds; --seeds, --from and --steps for longer runs by hand.
+    add_executable(test_fs_diff test_fs_diff.c ${FS_FAT_TEST_SOURCES} ${SOS_ROOT}/src/fs/fs_ext4.c)
+    target_include_directories(test_fs_diff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+    target_link_libraries(test_fs_diff PRIVATE fatfs_host sos_ext4_host)
+    target_link_options(test_fs_diff PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
+        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate -Wl,--wrap=f_read
+        -Wl,--wrap=f_lseek -Wl,--wrap=f_gets -Wl,--wrap=get_fattime)
+    add_test(NAME fs_diff COMMAND test_fs_diff)
     # Allocation failures: every allocation of the workload failed in turn (test_ext4_nomem.c).
     # A by-hand tool, not a test (decision 32, docs/design/ext4.md §12): built, not run by ctest.
     add_executable(test_ext4_nomem test_ext4_nomem.c)

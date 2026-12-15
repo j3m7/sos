@@ -297,6 +297,7 @@ TEST(readonly_reads_go_on) {
     setup();
     fill_big();
     CHECK_EQ(write_file("/big", big, sizeof big), FS_OK);
+    CHECK_EQ(write_file("/w", big, 0), FS_OK);  // there before: an open that makes it is a change
     fs_file_t w;
     CHECK_EQ(fs_open(&w, &FS_USER, "/w", FS_O_WRITE | FS_O_CREATE), FS_OK);
     card_fails_writes();

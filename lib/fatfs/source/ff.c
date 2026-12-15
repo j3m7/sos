@@ -3862,7 +3862,9 @@ FRESULT f_open (
 					fs->dirbuf[XDIR_GenFlags] = 1;
 					res = store_xdir(&dj);
 					if (res == FR_OK && fp->obj.sclust != 0) {	/* Remove the cluster chain if exist */
+						sc = fs->winsect;	/* SOS: the entry's sector, for fp->dir_sect after remove_chain() moves the window (lib/fatfs/SOS-CHANGES.md) */
 						res = remove_chain(&fp->obj, fp->obj.sclust, 0);
+						if (res == FR_OK) res = move_window(fs, sc);	/* SOS: as the FAT branch does */
 						fs->last_clst = fp->obj.sclust - 1;		/* Reuse the cluster hole */
 					}
 				} else

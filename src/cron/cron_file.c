@@ -26,7 +26,7 @@ int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
     }
     int n = -1;
     fs_err_t err = fs_open(f, CRON_CRED, path, FS_O_READ);
-    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR) {
+    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR || err == FS_ISDIR) {
         n = CRON_FILE_NONE;
     } else if (err != FS_OK) {
         *why = "can't be opened";

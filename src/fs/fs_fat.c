@@ -199,7 +199,7 @@ static __attribute__((noinline)) fs_err_t existing_file(const char *path) {
     FRESULT fr = f_stat(path, &fi);
     if (fr != FR_OK)
         return map_name(fr, path);
-    return fi.fattrib & AM_DIR ? FS_NOENT : FS_OK;      // f_open() of a directory: FR_NO_FILE
+    return fi.fattrib & AM_DIR ? FS_ISDIR : FS_OK;
 }
 
 // The flags as FatFs's modes: CREATE alone is FA_OPEN_ALWAYS, with EXCL FA_CREATE_NEW, with
@@ -240,6 +240,13 @@ static fs_err_t fat_open(fs_file_store_t *s, const char *path, unsigned flags, f
         if (fr != FR_OK)
             f_close(fp);
     }
+    // f_open() of a directory is FR_NO_FILE: asked again, it is FS_ISDIR, as over ext4.
+    if (fr == FR_NO_FILE && existing_file(path) == FS_ISDIR)
+        return FS_ISDIR;
+    // FatFs's lock answers before FA_CREATE_NEW looks: a file open elsewhere is there, so a
+    // create that must be new is FS_EXIST, as over ext4.
+    if (fr == FR_LOCKED && (flags & FS_O_EXCL))
+        return FS_EXIST;
     if (fr != FR_OK)
         return map_at(fr, false, path);
     LBA_t sect;
@@ -260,6 +267,9 @@ static fs_err_t fat_read(fs_file_store_t *s, void *buf, size_t n, size_t *got) {
 static fs_err_t fat_write(fs_file_store_t *s, const void *buf, size_t n, size_t *put) {
     if (n > UINT_MAX)
         return FS_INVAL;
+    *put = 0;
+    if (n == 0)
+        return FS_OK;           // f_write() marks the file changed even so: no change, no stamp
     UINT bw = 0;
     FRESULT fr = f_write(fil(s), buf, (UINT)n, &bw);
     *put = bw;

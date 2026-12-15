@@ -477,7 +477,9 @@ TEST(a_file_read_through_the_layer_answers_as_fatfs) {
     for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
         FRESULT want = f_open(&f, paths[i], FA_READ);
         CHECK(want != FR_OK);
-        CHECK_EQ(lua_held_read(&h, paths[i], 0, 1, 0, buf, CHUNK, &got), fs_fat_map(want));
+        // A directory: FR_NO_FILE asked again, FS_ISDIR on every backend.
+        fs_err_t want_err = !strcmp(paths[i], "/d") ? FS_ISDIR : fs_fat_map(want);
+        CHECK_EQ(lua_held_read(&h, paths[i], 0, 1, 0, buf, CHUNK, &got), want_err);
         CHECK(h.kind == LUA_HELD_NONE && !h.open);
     }
     CHECK_EQ(f_open(&f, "/a:b", FA_READ), FR_INVALID_DRIVE);

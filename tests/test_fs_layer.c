@@ -265,7 +265,7 @@ TEST(open_errors) {
     CHECK_EQ(fs_open(&f, &FS_USER, "/nodir/f", FS_O_WRITE | FS_O_CREATE), FS_NOPATH);
     bool e4 = ext4_rules();
     CHECK_EQ(fs_open(&f, &FS_USER, "/d/f/g", FS_O_READ), e4 ? FS_NOTDIR : FS_NOPATH);  // a file
-    CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_READ), e4 ? FS_ISDIR : FS_NOENT);  // FR_NO_FILE
+    CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_READ), FS_ISDIR);     // FatFs: FR_NO_FILE, asked
     CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_WRITE | FS_O_CREATE), FS_ISDIR);
     CHECK_EQ(fs_open(&f, &FS_USER, "/", FS_O_READ), FS_INVAL);
     CHECK_EQ(fs_open(&f, &FS_USER, "d/f", FS_O_READ), FS_INVAL);      // not absolute
@@ -734,7 +734,7 @@ TEST(mkdir_and_list) {
     CHECK_EQ(fs_closedir(&d), FS_OK);
     bool e4 = ext4_rules();
     CHECK_EQ(fs_opendir(&d, &FS_USER, "/d/a"), e4 ? FS_NOTDIR : FS_NOPATH);  // f_opendir()'s
-    CHECK_EQ(fs_opendir(&d, &FS_USER, "/nope"), e4 ? FS_NOENT : FS_NOPATH);
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/nope"), FS_NOPATH);       // "no such directory"
 }
 
 // Lua's listing pages (#1036): a place to come back to.
@@ -992,6 +992,24 @@ TEST(table_refusal_changes_nothing) {
     CHECK_EQ(fs_close(&r), FS_OK);
 }
 
+// An emptying open of a file with contents keys the table by the file, as any other open does:
+// two such files open at once don't clash, and one conflicts with its own reader. (FatFs on
+// exFAT took the key from where freeing the chain left its window: lib/fatfs/SOS-CHANGES.md.)
+TEST(table_emptying_opens_key_by_the_file) {
+    setup();
+    put("/d1/a", "one");
+    put("/d2/a", "two");
+    fs_file_t a, b, r;
+    CHECK_EQ(fs_open(&a, &FS_USER, "/d1/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_open(&b, &FS_USER, "/d2/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_close(&b), FS_OK);
+    CHECK_EQ(fs_open(&r, &FS_USER, "/d1/a", FS_O_READ), FS_BUSY);
+    CHECK_EQ(fs_close(&a), FS_OK);
+    CHECK_EQ(fs_open(&r, &FS_USER, "/d1/a", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&a, &FS_USER, "/d1/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_BUSY);
+    CHECK_EQ(fs_close(&r), FS_OK);
+}
+
 TEST(table_remove_rename_busy) {
     setup();
     put("/f", "abc");
@@ -1001,9 +1019,9 @@ TEST(table_remove_rename_busy) {
     CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_BUSY);
     CHECK_EQ(fs_remove(&FS_USER, ext4_rules() ? "/./f" : "/F"), FS_BUSY);
     CHECK_EQ(fs_rename(&FS_USER, "/f", "/h", 0), FS_BUSY);
-    // An open destination: the layer's busy check, or with a backend's own lock, its answer
-    // for any existing destination (FatFs's lock looks at the source only).
-    CHECK_EQ(fs_rename(&FS_USER, "/g", "/f", 0), hook_own_lock() ? FS_EXIST : FS_BUSY);
+    // An open destination: a plain rename can't take its name, so FS_EXIST on every backend;
+    // the layer checks a destination only for a replace (FatFs's lock looks at the source only).
+    CHECK_EQ(fs_rename(&FS_USER, "/g", "/f", 0), FS_EXIST);
     CHECK_EQ(fs_rename(&FS_USER, "/g", "/h", 0), FS_OK);             // others go on
     CHECK_EQ(fs_remove(&FS_USER, "/h"), FS_OK);
     CHECK(exists("/f"));
@@ -1783,6 +1801,7 @@ TEST_MAIN(
     RUN(write_check_open_flags);
     RUN(table_conflicts);
     RUN(table_refusal_changes_nothing);
+    RUN(table_emptying_opens_key_by_the_file);
     RUN(table_remove_rename_busy);
     RUN(table_full);
     RUN(table_empty_skips_lookup);

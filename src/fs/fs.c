@@ -160,8 +160,9 @@ static fs_err_t table_err(fs_table_result_t r) {
     return r == FS_TABLE_OK ? FS_OK : r == FS_TABLE_BUSY ? FS_BUSY : FS_NFILE;
 }
 
+// FS_NOTDIR too: over ext4 a file on the way, where FatFs says FS_NOPATH.
 static bool not_found(fs_err_t err) {
-    return err == FS_NOENT || err == FS_NOPATH;
+    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
 }
 
 // Whether a failed lookup (other than "not found") of a path in /sys/log, made only for the
@@ -256,16 +257,24 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
         return FS_NFILE;
     // A writer for the table: anything that changes the file's contents. For the log readers'
     // rule, as logreaders.c has it: a writer that only appends lets them read on; any other
-    // (a rewrite, an emptying, a create-only-if-new) revokes them.
+    // (a rewrite, an emptying) revokes them. A create-only-if-new looks nothing up (new_only,
+    // below): it fails on a file that is there, so no reader is revoked by it. (FatFs's own
+    // wrap of f_open still revokes them for FA_CREATE_NEW, which the layer doesn't see.)
     bool write = flags & (FS_O_WRITE | FS_O_TRUNC);
-    bool yields = flags & (FS_O_WRITE | FS_O_TRUNC | FS_O_EXCL);
-    bool append_only = (flags & FS_O_APPEND) && !(flags & (FS_O_TRUNC | FS_O_EXCL));
+    bool yields = flags & (FS_O_WRITE | FS_O_TRUNC);
+    bool append_only = (flags & FS_O_APPEND) && !(flags & FS_O_TRUNC);
     bool log = path_is_in_log_dir(path);
 
     fs_ticket_t ticket = { 0 };
     fs_key_t key = { 0, 0 };
     bool own_lock = backend->own_lock;
-    if (fs_table_in_use() > 0 && (!own_lock || (log && yields))) {
+    // A create that must be new needs no look: a file there is FS_EXIST from the backend before
+    // anything changes, and one not there is open nowhere. Only a full table is refused first,
+    // so that nothing is made that the table can't take.
+    bool new_only = (flags & (FS_O_CREATE | FS_O_EXCL)) == (FS_O_CREATE | FS_O_EXCL);
+    if (new_only && !own_lock && fs_table_in_use() >= FS_TABLE_ENTRIES)
+        return FS_NFILE;
+    if (!new_only && fs_table_in_use() > 0 && (!own_lock || (log && yields))) {
         fs_err_t err = backend->key_of(path, &key);
         if (err == FS_OK) {
             if (log && yields)
@@ -595,7 +604,9 @@ fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsig
         err = FS_INVAL;
     if (err == FS_OK)
         err = clear_to_change(from, true);
-    if (err == FS_OK)
+    // The name taken matters only to a replace: a plain rename onto it is FS_EXIST, which the
+    // backend says after the source's own answers, as FatFs does.
+    if (err == FS_OK && flags)
         err = clear_to_change(to, false);
     if (err == FS_OK)
         err = flags ? backend->replace(from, to) : backend->rename(from, to);
