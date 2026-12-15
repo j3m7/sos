@@ -13,14 +13,16 @@
 //     is the referee, and a conflict is FS_BUSY from the layer where FatFs's lock said FS_BUSY.
 //   - Failures, counts, the read limit, the watch, open files and directories: in the wrapper,
 //     with fs_mem.c's rules (a failed call changes nothing, but a close lets go of the file).
-//   - The capacity: counted from the blocks in use after the format, so that space() and a write
-//     that would pass it (FS_NOSPC, short) answer as fs_mem's card of that size does. In blocks,
-//     metadata included, where fs_mem counts the files' bytes.
+//   - The capacity: as fs_mem counts it, the files' bytes (no blocks, no metadata), kept in a
+//     ledger the wrapper moves at each write, truncate, emptying open, seek past the end, removal
+//     and put. space() gives that card, and a write past it is short with FS_NOSPC.
 //   - fs_mem_put(), fs_mem_get(): lwext4 itself, beside the layer; put stamps with the clock.
 //   - fs_mem_card_change(): unmounted and mounted again, the same image or the formatted one.
 //   - fs_mem_entry_sizes(): nothing. ext4's stat gives the size now, as the backend always does.
-//   - fs_mem_set_size(): the inode's size set beside lwext4, without blocks (a sparse file):
-//     handles see zeros past the bytes, where fs_mem's see only the bytes it holds.
+//   - fs_mem_set_size(): a size past the file's bytes is the inode's size set beside lwext4,
+//     without blocks (a sparse file): handles see zeros past the bytes, where fs_mem's see only
+//     the bytes it holds. 0 changes nothing (fs_mem's override cleared); a size below the bytes
+//     has no counterpart (an inode can't say less than its blocks hold) and stops the run.
 //   - fs_mem_refuse(): ext4 refuses only what its shape check refuses: a test that asks stops
 //     the run, naming the hook.
 
@@ -43,7 +45,7 @@
 
 static ramdisk_t rd;
 static uint8_t *formatted;
-static uint64_t used_at_format;        // bytes in use just after the format
+static uint64_t used_bytes;            // the files' bytes, as fs_mem counts them
 static int64_t clock_now;
 static bool started;
 
@@ -91,12 +93,14 @@ static void watched(fs_mem_op_t op, const fs_file_store_t *f) {
     watch(op, id, fs_ext4_backend.size(f));
 }
 
-static uint64_t in_use(void) {
-    uint64_t total = 0, free_bytes = 0;
-    if (fs_ext4_backend.space(&total, &free_bytes) != FS_OK)
-        return 0;
-    uint64_t used = total - free_bytes;
-    return used > used_at_format ? used - used_at_format : 0;
+// The size of the file at `path`, 0 when there is none or it isn't a file.
+static uint64_t file_size(const char *path) {
+    fs_stat_t st;
+    return fs_ext4_backend.stat(path, &st) == FS_OK && st.kind == FS_KIND_FILE ? st.size : 0;
+}
+
+static void ledger(uint64_t before, uint64_t after) {
+    used_bytes = used_bytes - (before < used_bytes ? before : used_bytes) + after;
 }
 
 static fs_err_t w_open(fs_file_store_t *f, const char *path, unsigned flags, fs_key_t *key) {
@@ -105,9 +109,13 @@ static fs_err_t w_open(fs_file_store_t *f, const char *path, unsigned flags, fs_
         write_opens++;
     if (hit(FS_MEM_OPEN, &err))
         return err;
+    uint64_t before = flags & FS_O_TRUNC ? file_size(path) : 0;
     err = fs_ext4_backend.open(f, path, flags, key);
-    if (err == FS_OK)
+    if (err == FS_OK) {
         files_now++;
+        if (flags & FS_O_TRUNC)
+            ledger(before, fs_ext4_backend.size(f));
+    }
     return err;
 }
 
@@ -128,16 +136,14 @@ static fs_err_t w_write(fs_file_store_t *f, const void *buf, size_t n, size_t *p
         *put = 0;
         return err;
     }
-    // The capacity: what fits of the bytes past the file's end, the rest FS_NOSPC.
+    // The capacity, as fs_mem's: what fits of the bytes past the file's end, the rest FS_NOSPC.
     uint64_t pos = fs_ext4_backend.tell(f), size = fs_ext4_backend.size(f);
-    uint64_t grows = pos + n > size ? pos + n - size : 0;
-    uint64_t used = in_use();
+    uint64_t left = capacity > used_bytes ? capacity - used_bytes : 0;
     size_t room = n;
-    if (grows && used + grows > capacity) {
-        uint64_t left = capacity > used ? capacity - used : 0;
-        room = (size_t)(n - (grows - left < n ? grows - left : n));
-    }
+    if (pos + n > size && pos + n - size > left)
+        room = pos + left > size ? (size_t)(size + left - pos) : 0;
     err = fs_ext4_backend.write(f, buf, room, put);
+    ledger(size, fs_ext4_backend.size(f));
     if (err == FS_OK && room < n)
         err = FS_NOSPC;
     return err;
@@ -146,7 +152,12 @@ static fs_err_t w_write(fs_file_store_t *f, const void *buf, size_t n, size_t *p
 static fs_err_t w_seek(fs_file_store_t *f, uint64_t pos) {
     fs_err_t err;
     watched(FS_MEM_SEEK, f);
-    return hit(FS_MEM_SEEK, &err) ? err : fs_ext4_backend.seek(f, pos);
+    if (hit(FS_MEM_SEEK, &err))
+        return err;
+    uint64_t before = fs_ext4_backend.size(f);
+    err = fs_ext4_backend.seek(f, pos);             // past the end of a writer: zeros
+    ledger(before, fs_ext4_backend.size(f));
+    return err;
 }
 
 static uint64_t w_tell(const fs_file_store_t *f) {
@@ -167,7 +178,12 @@ static fs_err_t w_file_id(const fs_file_store_t *f, fs_id_t *id) {
 static fs_err_t w_truncate(fs_file_store_t *f) {
     fs_err_t err;
     watched(FS_MEM_TRUNCATE, f);
-    return hit(FS_MEM_TRUNCATE, &err) ? err : fs_ext4_backend.truncate(f);
+    if (hit(FS_MEM_TRUNCATE, &err))
+        return err;
+    uint64_t before = fs_ext4_backend.size(f);
+    err = fs_ext4_backend.truncate(f);
+    ledger(before, fs_ext4_backend.size(f));
+    return err;
 }
 
 static fs_err_t w_sync(fs_file_store_t *f) {
@@ -203,11 +219,7 @@ static fs_err_t w_opendir(fs_dir_store_t *d, const char *path) {
 
 static fs_err_t w_readdir(fs_dir_store_t *d, fs_stat_t *st) {
     fs_err_t err;
-    if (hit(FS_MEM_READDIR, &err)) {
-        st->name[0] = 0;
-        return err;
-    }
-    return fs_ext4_backend.readdir(d, st);
+    return hit(FS_MEM_READDIR, &err) ? err : fs_ext4_backend.readdir(d, st);
 }
 
 static uint64_t w_dir_size(const fs_dir_store_t *d) {
@@ -246,7 +258,13 @@ static fs_err_t w_mkdir(const char *path) {
 
 static fs_err_t w_remove(const char *path) {
     fs_err_t err;
-    return hit(FS_MEM_REMOVE, &err) ? err : fs_ext4_backend.remove(path);
+    if (hit(FS_MEM_REMOVE, &err))
+        return err;
+    uint64_t before = file_size(path);
+    err = fs_ext4_backend.remove(path);
+    if (err == FS_OK)
+        ledger(before, 0);
+    return err;
 }
 
 static fs_err_t w_rename(const char *from, const char *to) {
@@ -278,9 +296,8 @@ static fs_err_t w_space(uint64_t *total, uint64_t *free_bytes) {
     err = fs_ext4_backend.space(&t, &f);
     if (err != FS_OK)
         return err;
-    uint64_t used = in_use();
     *total = capacity;
-    *free_bytes = capacity > used ? capacity - used : 0;
+    *free_bytes = capacity > used_bytes ? capacity - used_bytes : 0;
     if (*free_bytes > f)
         *free_bytes = f;
     return FS_OK;
@@ -299,8 +316,11 @@ static fs_err_t w_key_of(const char *path, fs_key_t *key) {
 static fs_mount_t w_mount(fs_why_t *why, const char **kind, const char **refusal) {
     fs_err_t err;
     if (hit(FS_MEM_MOUNT, &err)) {
-        why->words = fs_strerror(err);
-        why->code = (int)err;
+        if (why)
+            *why = (fs_why_t){ fs_strerror(err), (int)err };
+        fs_ext4_backend.unmount();                  // a failed mount leaves nothing mounted
+        mounted_now = false;
+        dirs_now = files_now = 0;
         return FS_MOUNT_FAILED;
     }
     fs_mount_t m = fs_ext4_backend.mount(why, kind, refusal);
@@ -319,19 +339,20 @@ static void w_unmount(void) {
 static fs_err_t w_format(void *work, size_t work_len, fs_why_t *why) {
     fs_err_t err;
     if (hit(FS_MEM_FORMAT, &err)) {
-        why->words = fs_strerror(err);
-        why->code = (int)err;
+        if (why)
+            *why = (fs_why_t){ fs_strerror(err), (int)err };
         return err;
     }
     mounted_now = false;
+    used_bytes = 0;
     return fs_ext4_backend.format(work, work_len, why);
 }
 
 static fs_err_t w_volume(fs_volume_t *v, unsigned flags, fs_why_t *why) {
     fs_err_t err;
     if (hit(FS_MEM_VOLUME, &err)) {
-        why->words = fs_strerror(err);
-        why->code = (int)err;
+        if (why)
+            *why = (fs_why_t){ fs_strerror(err), (int)err };
         return err;
     }
     return fs_ext4_backend.volume(v, flags, why);
@@ -387,6 +408,12 @@ static void at_exit(void) {
         _exit(1);
 }
 
+static void damaged(void) {
+    started = false;                                // said once: not again at exit
+    fprintf(stderr, "fs_mem_ext4: the test before this reset left the image damaged\n");
+    exit(1);
+}
+
 static void start(void) {
     if (!ramdisk_open(&rd, IMAGE_BYTES)) {
         fprintf(stderr, "fs_mem_ext4: no memory for the RAM disk\n");
@@ -419,13 +446,11 @@ void fs_mem_reset(void) {
     if (!started)
         start();
     else if (check_image() != 0)
-        exit(1);
+        damaged();
     memcpy(rd.image, formatted, IMAGE_BYTES);
     clock_now = 0;
     mount_or_die();
-    uint64_t total = 0, free_bytes = 0;
-    (void)fs_ext4_backend.space(&total, &free_bytes);
-    used_at_format = total - free_bytes;
+    used_bytes = 0;
     memset(calls, 0, sizeof calls);
     memset(fail_at, 0, sizeof fail_at);
     memset(fail_on, 0, sizeof fail_on);
@@ -495,10 +520,19 @@ static fs_err_t make_dirs(const char *path) {
     return FS_OK;
 }
 
+static uint32_t clamped(int64_t t) {
+    return t < 0 ? 0 : t > 0x7FFFFFFF ? 0x7FFFFFFF : (uint32_t)t;
+}
+
 fs_err_t fs_mem_put(const char *path, const void *data, size_t n) {
+    if (path[0] != '/')
+        return FS_INVAL;
+    if (ext4_inode_exist(path, EXT4_DE_DIR) == EOK)
+        return FS_ISDIR;
     fs_err_t err = make_dirs(path);
     if (err != FS_OK)
         return err;
+    uint64_t before = file_size(path);
     ext4_file f;
     if (ext4_fopen(&f, path, "wb") != EOK)
         return FS_IO;
@@ -507,13 +541,15 @@ fs_err_t fs_mem_put(const char *path, const void *data, size_t n) {
     ext4_fclose(&f);
     if (r != EOK || wc != n)
         return FS_IO;
-    if (clock_now > 0)
-        (void)ext4_mtime_set(path, (uint32_t)clock_now);
+    ledger(before, n);
+    (void)ext4_mtime_set(path, clamped(clock_now));
     return FS_OK;
 }
 
 fs_err_t fs_mem_get(const char *path, void *buf, size_t cap, size_t *n) {
     *n = 0;
+    if (ext4_inode_exist(path, EXT4_DE_DIR) == EOK)
+        return FS_ISDIR;
     ext4_file f;
     if (ext4_fopen(&f, path, "rb") != EOK)
         return FS_NOENT;
@@ -524,11 +560,18 @@ fs_err_t fs_mem_get(const char *path, void *buf, size_t cap, size_t *n) {
     return r == EOK ? FS_OK : FS_IO;
 }
 
+// While unmounted, the card stays so: the next mount finds it.
 void fs_mem_card_change(bool keep_files) {
+    bool was = mounted_now;
     fs_ext4_backend.unmount();
-    if (!keep_files)
+    if (!keep_files) {
         memcpy(rd.image, formatted, IMAGE_BYTES);
-    mount_or_die();
+        used_bytes = 0;
+    }
+    if (was)
+        mount_or_die();
+    else
+        mounted_now = false;
     dirs_now = files_now = 0;
 }
 
@@ -550,7 +593,12 @@ fs_err_t fs_mem_set_size(const char *path, uint64_t size) {
     if (ext4_fopen2(&f, path, O_RDONLY) != EOK)
         return FS_NOENT;
     uint32_t ino = f.inode;
+    uint64_t bytes = ext4_fsize(&f);
     ext4_fclose(&f);
+    if (size == 0)
+        return FS_OK;
+    if (size < bytes)
+        unsupported("fs_mem_set_size() below the file's bytes");
     struct ext4_inode_ref ref;
     if (ext4_fs_get_inode_ref(ext4_mount_fs("/"), ino, &ref) != EOK)
         return FS_IO;
