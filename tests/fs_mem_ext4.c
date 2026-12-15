@@ -454,6 +454,10 @@ static fs_err_t w_volume(fs_volume_t *v, unsigned flags, fs_why_t *why) {
     return fs_ext4_backend.volume(v, flags, why);
 }
 
+static bool w_time_ok(int64_t mtime) {
+    return fs_ext4_backend.time_ok(mtime);
+}
+
 static void w_card_event(fs_card_event_t e) {
     calls[FS_MEM_CARD_EVENT]++;
     last_event = (int)e;
@@ -467,7 +471,8 @@ const fs_backend_t fs_mem_backend = {
     .close = w_close, .stat = w_stat, .opendir = w_opendir, .readdir = w_readdir,
     .dir_size = w_dir_size, .dir_id = w_dir_id, .dir_tell = w_dir_tell, .dir_seek = w_dir_seek,
     .closedir = w_closedir, .mkdir = w_mkdir, .remove = w_remove, .rename = w_rename,
-    .set_times = w_set_times, .set_mode = w_set_mode, .set_owner = w_set_owner,
+    .set_times = w_set_times, .time_ok = w_time_ok, .set_mode = w_set_mode,
+    .set_owner = w_set_owner,
     .space = w_space, .card_id = w_card_id, .key_of = w_key_of, .name_fold = NULL,
     .kind = "ext4", .format_work = 0, .no_card = { "card not ready", 19 },
     .mount = w_mount, .unmount = w_unmount, .format = w_format, .volume = w_volume,

@@ -844,6 +844,10 @@ static fs_err_t m_set_times(const char *path, int64_t mtime) {
     return FS_OK;
 }
 
+static bool m_time_ok(int64_t mtime) {
+    return fat_time(mtime) != 0;
+}
+
 static fs_err_t m_set_mode(const char *path, unsigned mode) {
     (void)mode;
     CALL(FS_MEM_SET_MODE);
@@ -977,7 +981,8 @@ static void m_card_event(fs_card_event_t e) {
     .close = m_close, .stat = m_stat, .opendir = m_opendir, .readdir = m_readdir,           \
     .dir_size = m_dir_size, .dir_id = m_dir_id, .dir_tell = m_dir_tell, .dir_seek = m_dir_seek,                 \
     .closedir = m_closedir, .mkdir = m_mkdir, .remove = m_remove, .rename = m_rename,       \
-    .set_times = m_set_times, .set_mode = m_set_mode, .set_owner = m_set_owner,             \
+    .set_times = m_set_times, .time_ok = m_time_ok, .set_mode = m_set_mode,                 \
+    .set_owner = m_set_owner,                                                               \
     .space = m_space, .card_id = m_card_id, .key_of = m_key_of, .name_fold = m_name_fold,   \
     .kind = FS_MEM_KIND, .format_work = FS_MEM_FORMAT_WORK,                                  \
     .no_card = { "card not ready", (int)FS_NOCARD }, .mount = m_mount,                      \

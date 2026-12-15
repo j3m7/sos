@@ -1,24 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for src/lua/lua_held.c on a FatFs image: a file read in chunks is opened once and
-// read in order; a directory listed in pages is opened once and every entry comes once; a card
-// change refuses the next chunk; the held file can't be replaced meanwhile (FR_LOCKED); after
-// release nothing is held (#517). Files and directories are read through the file layer's FatFs
-// backend (src/fs/fs_fat.c), as in the firmware; the tests look at the card with FatFs itself.
+// Unit tests for src/lua/lua_held.c: a file read in chunks is opened once and read in order; a
+// directory listed in pages is opened once and every entry comes once; a card change refuses the
+// next chunk; the held file can't be replaced meanwhile (FS_BUSY); after release nothing is held
+// (#517). Files and directories are read through the file layer, as in the firmware, and the
+// tests change the card through it too. Built three ways: over the layer's card in memory
+// (src/fs/fs_mem.c), over ext4 (its twin), and with LUA_TEST_FATFS over the FatFs backend
+// (src/fs/fs_fat.c) on an exFAT image, where the tests of FatFs's directory layout (contiguous
+// directories, slots, damage, the seek to a place, #1036) also run and look at the card with
+// FatFs itself.
 
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "fs/fs.h"
+#ifdef LUA_TEST_FATFS
 #include "ff.h"
 #include "fs/fat/dirtable_ff.h"
 #include "fs/fat/ffx.h"
 #include "fsck_disk.h"
-#include "fs/fs.h"
 #include "fs/fs_fat.h"
 #include "fs/fs_fat_int.h"
+#else
+#include "fs/fs_mem.h"
+#endif
+#include "layer_files.h"
 #include "lua/lua_held.h"
 #include "test.h"
 
@@ -26,6 +35,11 @@
 
 static lua_held_t h;
 
+// 2026-12-28 and 2026-12-29, 00:00 UTC: a day after the files were made, and the next.
+#define DAY_LATER  1798416000
+#define DAY_LATER2 1798502400
+
+#ifdef LUA_TEST_FATFS
 // A mount, as the firmware's: a new card to the file layer, which lua_held.c's reads go
 // through, so a handle a test leaves open is forgotten (the card's generation stays the same).
 static bool mount(fsck_disk_t *d) {
@@ -35,6 +49,47 @@ static bool mount(fsck_disk_t *d) {
     return true;
 }
 
+static fsck_disk_t *card_disk;
+#endif
+
+// An empty card, mounted, the layer on it; card_end() lets it go.
+static void card_new(void) {
+#ifdef LUA_TEST_FATFS
+    card_disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(card_disk && mount(card_disk));
+#else
+    fs_mem_reset();
+    fs_mem_set_capacity(16u << 20);
+    fs_mem_set_time(1798329600);        // 2026-12-27 00:00 UTC: files made now have a time
+    fs_init(fs_mem_own_lock(false));
+#endif
+}
+
+static void card_end(void) {
+#ifdef LUA_TEST_FATFS
+    fsck_disk_unmount();
+    fsck_disk_free(card_disk);
+    card_disk = NULL;
+#endif
+}
+
+// The file at `path` opened to write (append: at its end), `n` bytes of `data` written at `at`
+// (unless append), cut there if `cut`, closed with `mtime` as its time.
+static void change(const char *path, bool append, uint64_t at, const char *data, size_t n,
+                   bool cut, int64_t mtime) {
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, path, FS_O_WRITE | (append ? FS_O_APPEND : 0u)), FS_OK);
+    if (!append)
+        CHECK_EQ(fs_seek(&f, at), FS_OK);
+    size_t put = 0;
+    if (n)
+        CHECK_EQ(fs_write(&f, data, n, &put), FS_OK);
+    if (cut)
+        CHECK_EQ(fs_truncate(&f), FS_OK);
+    CHECK_EQ(fs_close_at(&f, mtime), FS_OK);
+}
+
+#ifdef LUA_TEST_FATFS
 // FatFs's own DIR of `path`, opened and closed beside lua_held.c's (whose DIR is inside the file
 // layer's handle): its first cluster, size and contiguity, as the held one read them.
 static DIR raw_dir(const char *path) {
@@ -44,6 +99,7 @@ static DIR raw_dir(const char *path) {
     f_closedir(&d);
     return d;
 }
+#endif
 
 // sos.read's loop (lua_core1.c read_file): chunks from 0 until one comes back empty.
 static size_t read_all(const char *path, uint32_t card, uint8_t *out, size_t cap, int *fr) {
@@ -61,9 +117,8 @@ static size_t read_all(const char *path, uint32_t card, uint8_t *out, size_t cap
 }
 
 TEST(a_file_is_opened_once_and_read_whole) {
-    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && mount(disk));
-    CHECK(fsck_disk_put_file("/big.bin", 100000, 7));   // 25 chunks
+    card_new();
+    CHECK(layer_put_file("/big.bin", 100000, 7, 0));   // 25 chunks
     memset(&h, 0, sizeof(h));
     static uint8_t out[100000];
     int fr;
@@ -71,7 +126,7 @@ TEST(a_file_is_opened_once_and_read_whole) {
     CHECK_EQ(fr, FS_OK);
     CHECK_EQ(h.opens, 1u);
     for (uint32_t i = 0; i < 100000; i += 997)
-        CHECK_EQ(out[i], fsck_disk_pattern("/big.bin", 7, i));
+        CHECK_EQ(out[i], layer_pattern("/big.bin", 7, i));
     CHECK(!h.open);                                     // the end let go of the file
     // Read again from the start: opened again (the end closed it).
     CHECK_EQ(read_all("/big.bin", 1, out, sizeof(out), &fr), (size_t)100000);
@@ -82,59 +137,57 @@ TEST(a_file_is_opened_once_and_read_whole) {
     CHECK_EQ(lua_held_read(&h, "/big.bin", 0, 1, 0, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(lua_held_read(&h, "/big.bin", 50000, 1, 0, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(got, (size_t)CHUNK);
-    CHECK_EQ(buf[0], fsck_disk_pattern("/big.bin", 7, 50000));
+    CHECK_EQ(buf[0], layer_pattern("/big.bin", 7, 50000));
     CHECK_EQ(h.opens, 3u);
     lua_held_release(&h);
     CHECK(h.kind == LUA_HELD_NONE && !h.open);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    card_end();
 }
 
 TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
-    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && mount(disk));
-    CHECK(fsck_disk_put_file("/m.lua", 20000, 3));
+    card_new();
+    CHECK(layer_put_file("/m.lua", 20000, 3, 0));
     memset(&h, 0, sizeof(h));
     size_t got;
     uint8_t buf[CHUNK];
     CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 5, 0, buf, CHUNK, &got), FS_OK);
     CHECK(h.open);
     // Another shell's rm or a download's replace, mid-read: refused, not spliced.
-    CHECK_EQ(f_unlink("/m.lua"), FR_LOCKED);
-    CHECK_EQ(f_rename("/m.lua", "/n.lua"), FR_LOCKED);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/m.lua"), FS_BUSY);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/m.lua", "/n.lua", 0), FS_BUSY);
     // The card changed (another generation): the next chunk is refused and nothing stays held.
     CHECK_EQ(lua_held_read(&h, "/m.lua", CHUNK, 6, 0, buf, CHUNK, &got), LUA_HELD_CARD_CHANGED);
     CHECK(h.kind == LUA_HELD_NONE && !h.open);
-    CHECK_EQ(f_unlink("/m.lua"), FR_OK);                // released: the lock is gone
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/m.lua"), FS_OK);                // released: the lock is gone
     // A missing file: its error, nothing held.
     CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 6, 0, buf, CHUNK, &got), FS_NOENT);
     CHECK(h.kind == LUA_HELD_NONE && !h.open);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    card_end();
 }
 
 // sos.list's loop (lua_core1.c l_list): pages from the running count until one is empty.
 TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
-    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && mount(disk));
-    CHECK_EQ(f_mkdir("/d"), FR_OK);
+    card_new();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
     enum { N = 600 };                                   // long names: several pages
     for (int i = 0; i < N; i++) {
         char p[64];
         snprintf(p, sizeof(p), "/d/a-rather-long-file-name-%04d.txt", i);
-        CHECK(fsck_disk_put_file(p, 10, (uint32_t)i));
+        CHECK(layer_put_file(p, 10, (uint32_t)i, 0));
     }
     memset(&h, 0, sizeof(h));
     static bool seen[N];
     memset(seen, 0, sizeof(seen));
     uint8_t buf[CHUNK];
-    uint32_t n = 0, pages = 0, resume = 0, id = 0;
+    uint32_t n = 0, pages = 0, resume = 0, id = 0, after_first = 0;
     for (;;) {
         uint32_t used;
         int64_t count;
         CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, 0, buf, CHUNK, &used, &count), FS_OK);
         if (!count)
             break;
+        if (!pages)
+            after_first = resume;           // a place the backend gave (FatFs: a byte offset)
         pages++;
         const uint8_t *p = buf;
         for (int64_t i = 0; i < count; i++) {
@@ -150,29 +203,27 @@ TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
     CHECK(pages > 1);
     CHECK_EQ(h.opens, 1u);
     CHECK(!h.open);
-    // A page asked from another place opens the directory again.
-    uint32_t used, early = 10 * 32, no_id = 0;
+    // A page asked from another place (an earlier one) opens the directory again.
+    uint32_t used, early = after_first, no_id = 0;
     int64_t count;
     CHECK_EQ(lua_held_list(&h, "/d", &early, &no_id, 1, 0, buf, CHUNK, &used, &count), FS_OK);
     CHECK(count > 0);
     CHECK_EQ(h.opens, 2u);
     // Another request (a read) lets go of the directory.
     size_t got;
-    CHECK(fsck_disk_put_file("/f", 10, 1));
+    CHECK(layer_put_file("/f", 10, 1, 0));
     CHECK_EQ(lua_held_read(&h, "/f", 0, 1, 0, buf, CHUNK, &got), FS_OK);
     CHECK(h.kind == LUA_HELD_FILE);
     lua_held_release(&h);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    card_end();
 }
 
 // A script that reads a chunk and then waits doesn't keep the file locked: after
 // LUA_HELD_IDLE_US the handle is closed, the file can go, and the next chunk opens it again at
 // the right place (or says it's gone).
 TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
-    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && mount(disk));
-    CHECK(fsck_disk_put_file("/w.bin", 20000, 9));
+    card_new();
+    CHECK(layer_put_file("/w.bin", 20000, 9, 0));
     memset(&h, 0, sizeof(h));
     size_t got;
     uint8_t buf[CHUNK];
@@ -180,29 +231,29 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
     CHECK_EQ(lua_held_read(&h, "/w.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
     lua_held_idle(&h, t + LUA_HELD_IDLE_US - 1);
     CHECK(h.open);                                      // not yet
-    CHECK_EQ(f_rename("/w.bin", "/x.bin"), FR_LOCKED);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/w.bin", "/x.bin", 0), FS_BUSY);
     lua_held_idle(&h, t + LUA_HELD_IDLE_US);
     CHECK(!h.open);
-    CHECK_EQ(f_rename("/w.bin", "/x.bin"), FR_OK);     // no longer locked
-    CHECK_EQ(f_rename("/x.bin", "/w.bin"), FR_OK);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/w.bin", "/x.bin", 0), FS_OK);     // no longer locked
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/x.bin", "/w.bin", 0), FS_OK);
     t += 5000000;
     CHECK_EQ(lua_held_read(&h, "/w.bin", CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(got, (size_t)CHUNK);                         // not taken for the end
-    CHECK_EQ(buf[0], fsck_disk_pattern("/w.bin", 9, CHUNK));
+    CHECK_EQ(buf[0], layer_pattern("/w.bin", 9, CHUNK));
     CHECK_EQ(h.opens, 2u);
     // Idle again, and the file removed meanwhile: the next chunk says so.
     lua_held_idle(&h, t + LUA_HELD_IDLE_US);
-    CHECK_EQ(f_unlink("/w.bin"), FR_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/w.bin"), FS_OK);
     CHECK_EQ(lua_held_read(&h, "/w.bin", 2 * CHUNK, 1, t + 3000000, buf, CHUNK, &got),
              FS_NOENT);
     CHECK(h.kind == LUA_HELD_NONE);
     // A directory listed in pages, idle between them: every entry still comes once.
-    CHECK_EQ(f_mkdir("/e"), FR_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/e"), FS_OK);
     enum { N = 300 };
     for (int i = 0; i < N; i++) {
         char p[64];
         snprintf(p, sizeof(p), "/e/another-long-entry-name-%04d.dat", i);
-        CHECK(fsck_disk_put_file(p, 1, (uint32_t)i));
+        CHECK(layer_put_file(p, 1, (uint32_t)i, 0));
     }
     static bool seen[N];
     memset(seen, 0, sizeof(seen));
@@ -227,18 +278,16 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
     }
     CHECK_EQ(n, (uint32_t)N);
     lua_held_release(&h);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    card_end();
 }
 
 // sos.lines (#698): chunks with script code between them, the file closed (idle) and opened
 // again by name each time. The previous chunk's mark refuses a replaced file and a cut one (no
 // splice); an appended one is read on.
 TEST(identity_refuses_a_replaced_or_cut_file) {
-    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && mount(disk));
-    CHECK(fsck_disk_put_file("/l.txt", 20000, 3));
-    CHECK(fsck_disk_put_file("/other", 20000, 4));
+    card_new();
+    CHECK(layer_put_file("/l.txt", 20000, 3, 0));
+    CHECK(layer_put_file("/other", 20000, 4, 0));
     memset(&h, 0, sizeof(h));
     size_t got;
     lua_file_mark_t id, id2;
@@ -252,17 +301,11 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     CHECK_EQ(lua_held_read(&h, "/other", 0, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(lua_held_read_id(&h, "/l.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
     CHECK(!memcmp(&id2, &id, sizeof(id)));
-    CHECK_EQ(buf[0], fsck_disk_pattern("/l.txt", 3, CHUNK));
+    CHECK_EQ(buf[0], layer_pattern("/l.txt", 3, CHUNK));
     // Appended to while closed, a day later: read on, the new bytes included (it grew, so its
     // new time is an append's), and the next chunk carries the new mark.
     lua_held_idle(&h, t + LUA_HELD_IDLE_US);
-    fsck_disk_fattime = 46u << 25 | 11u << 21 | 28u << 16;
-    FIL f;
-    CHECK_EQ(f_open(&f, "/l.txt", FA_WRITE | FA_OPEN_APPEND), FR_OK);
-    UINT bw;
-    CHECK_EQ(f_write(&f, "tail", 4, &bw), FR_OK);
-    CHECK_EQ(f_close(&f), FR_OK);
-    fsck_disk_fattime = 0;
+    change("/l.txt", true, 0, "tail", 4, false, DAY_LATER);
     CHECK_EQ(lua_held_read_id(&h, "/l.txt", 20000, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(got, 4u);
     CHECK(!memcmp(buf, "tail", 4));
@@ -271,8 +314,8 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     CHECK(id2.mtime != id.mtime);
     // Replaced (another file renamed over it) while closed: refused, nothing read.
     lua_held_release(&h);
-    CHECK_EQ(f_unlink("/l.txt"), FR_OK);
-    CHECK_EQ(f_rename("/other", "/l.txt"), FR_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/l.txt"), FS_OK);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/other", "/l.txt", 0), FS_OK);
     got = 99;
     CHECK_EQ(lua_held_read_id(&h, "/l.txt", 2 * CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
              LUA_HELD_FILE_CHANGED);
@@ -281,10 +324,7 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     // Cut, below the place reached or not: refused, whatever the time (no append shrinks it).
     CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
     lua_held_release(&h);
-    CHECK_EQ(f_open(&f, "/l.txt", FA_WRITE), FR_OK);
-    CHECK_EQ(f_lseek(&f, 5000), FR_OK);
-    CHECK_EQ(f_truncate(&f), FR_OK);
-    CHECK_EQ(f_close(&f), FR_OK);
+    change("/l.txt", false, 5000, NULL, 0, true, DAY_LATER);
     CHECK_EQ(lua_held_read_id(&h, "/l.txt", 2 * CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
              LUA_HELD_FILE_CHANGED);
     CHECK_EQ(lua_held_read_id(&h, "/l.txt", 5000, 1, t, &id, buf, CHUNK, &got, &id2),
@@ -295,17 +335,15 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(id2.ino, id.ino);
     lua_held_release(&h);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    card_end();
 }
 
 // #1270: a rewrite in place keeps the identity (over ext4 always; over FatFs when the bytes are
 // written over without a truncate, as here): the same size with another time is refused. And
 // the generation is compared with the inode.
 TEST(a_file_rewritten_in_place_is_refused) {
-    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && mount(disk));
-    CHECK(fsck_disk_put_file("/r.txt", 3 * CHUNK, 3));
+    card_new();
+    CHECK(layer_put_file("/r.txt", 3 * CHUNK, 3, 0));
     memset(&h, 0, sizeof(h));
     size_t got;
     lua_file_mark_t id, id2;
@@ -327,13 +365,7 @@ TEST(a_file_rewritten_in_place_is_refused) {
     // Written over in place a day later, the same size: the identity stays, the time moved.
     CHECK_EQ(lua_held_read_id(&h, "/r.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
     lua_held_release(&h);
-    fsck_disk_fattime = 46u << 25 | 11u << 21 | 28u << 16;
-    FIL f;
-    CHECK_EQ(f_open(&f, "/r.txt", FA_WRITE), FR_OK);
-    UINT bw;
-    CHECK_EQ(f_write(&f, "new!", 4, &bw), FR_OK);
-    CHECK_EQ(f_close(&f), FR_OK);
-    fsck_disk_fattime = 0;
+    change("/r.txt", false, 0, "new!", 4, false, DAY_LATER);
     got = 99;
     CHECK_EQ(lua_held_read_id(&h, "/r.txt", 2 * CHUNK, 1, t, &id2, buf, CHUNK, &got, &id),
              LUA_HELD_FILE_CHANGED);
@@ -347,28 +379,21 @@ TEST(a_file_rewritten_in_place_is_refused) {
     lua_held_release(&h);
     // Rewritten in place shorter, to a size still past the place (20000 bytes, one chunk read,
     // then 10000): refused, not two versions spliced.
-    CHECK(fsck_disk_put_file("/s.txt", 20000, 4));
+    CHECK(layer_put_file("/s.txt", 20000, 4, 0));
     CHECK_EQ(lua_held_read_id(&h, "/s.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
     lua_held_release(&h);
-    fsck_disk_fattime = 46u << 25 | 11u << 21 | 29u << 16;
-    CHECK_EQ(f_open(&f, "/s.txt", FA_WRITE), FR_OK);
-    CHECK_EQ(f_lseek(&f, 10000), FR_OK);
-    CHECK_EQ(f_truncate(&f), FR_OK);
-    CHECK_EQ(f_close(&f), FR_OK);
-    fsck_disk_fattime = 0;
+    change("/s.txt", false, 10000, NULL, 0, true, DAY_LATER2);
     CHECK_EQ(lua_held_read_id(&h, "/s.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
              LUA_HELD_FILE_CHANGED);
     CHECK(h.kind == LUA_HELD_NONE);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    card_end();
 }
 
 // The end, already reached (the file closed, its place kept): a request there answers from the
 // held mark without opening the file again, and still compares it.
 TEST(the_end_reached_compares_the_mark) {
-    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && mount(disk));
-    CHECK(fsck_disk_put_file("/e.txt", CHUNK + 100, 3));
+    card_new();
+    CHECK(layer_put_file("/e.txt", CHUNK + 100, 3, 0));
     memset(&h, 0, sizeof(h));
     size_t got;
     lua_file_mark_t id, id2;
@@ -389,8 +414,7 @@ TEST(the_end_reached_compares_the_mark) {
     CHECK_EQ(lua_held_read_id(&h, "/e.txt", CHUNK + 100, 1, 0, &other, buf, CHUNK, &got, &id2),
              LUA_HELD_FILE_CHANGED);
     lua_held_release(&h);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    card_end();
 }
 
 // The files hold (#849): held while the file or directory is open, given back at every close
@@ -398,15 +422,14 @@ TEST(the_end_reached_compares_the_mark) {
 extern int stub_holders, stub_bad_releases;
 
 TEST(an_open_handle_holds_the_files) {
-    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && mount(disk));
-    CHECK(fsck_disk_put_file("/a.bin", 3 * CHUNK + 10, 1));
-    CHECK(fsck_disk_put_file("/b.bin", 10, 2));
-    CHECK(f_mkdir("/d") == FR_OK);
+    card_new();
+    CHECK(layer_put_file("/a.bin", 3 * CHUNK + 10, 1, 0));
+    CHECK(layer_put_file("/b.bin", 10, 2, 0));
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
     char name[32];
     for (int i = 0; i < 40; i++) {          // more than one page of entries
         snprintf(name, sizeof(name), "/d/entry-with-a-long-name-%02d", i);
-        CHECK(fsck_disk_put_file(name, 1, 3));
+        CHECK(layer_put_file(name, 1, 3, 0));
     }
     memset(&h, 0, sizeof(h));
     uint8_t buf[CHUNK];
@@ -447,10 +470,10 @@ TEST(an_open_handle_holds_the_files) {
     lua_held_idle(&h, t + 10 * LUA_HELD_IDLE_US);
     CHECK_EQ(stub_holders, 0);
     CHECK_EQ(stub_bad_releases, 0);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    card_end();
 }
 
+#ifdef LUA_TEST_FATFS
 // A file is read through the file layer (phase 2, #1196) with FatFs's results as the backend maps
 // them: the identity is the first cluster FatFs's own FIL has; a missing file and a name FatFs
 // refuses give what f_open() gives (fs_fat_map()). A ':' and a control character are where the layer differs (the user's
@@ -492,6 +515,7 @@ TEST(a_file_read_through_the_layer_answers_as_fatfs) {
     fsck_disk_unmount();
     fsck_disk_free(disk);
 }
+#endif
 
 // --- deleting while listing (#990) ---------------------------------------------------------
 
@@ -536,15 +560,15 @@ static int index_of(const char *name) {
 
 #define DN 500
 static void make_entries(const char *dir, int n, int dirs_every) {
-    CHECK_EQ(f_mkdir(dir), FR_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, dir), FS_OK);
     for (int i = 0; i < n; i++) {
         char p[96];
         if (dirs_every && i % dirs_every == 0) {
             snprintf(p, sizeof(p), "%s/entry-with-a-long-name-%04d.d", dir, i);
-            CHECK_EQ(f_mkdir(p), FR_OK);
+            CHECK_EQ(fs_mkdir(&FS_SYSTEM, p), FS_OK);
         } else {
             snprintf(p, sizeof(p), "%s/entry-with-a-long-name-%04d.txt", dir, i);
-            CHECK(fsck_disk_put_file(p, 3, (uint32_t)i));
+            CHECK(layer_put_file(p, 3, (uint32_t)i, 0));
         }
     }
 }
@@ -555,8 +579,7 @@ static void make_entries(const char *dir, int n, int dirs_every) {
 TEST(deleting_each_entry_given_skips_none) {
     static const between_t hows[] = {KEEP, IDLE, RELEASE};
     for (int w = 0; w < 3; w++) {
-        fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk && mount(disk));
+        card_new();
         make_entries("/d", DN, 5);                      // every 5th a directory
         memset(&h, 0, sizeof(h));
         now_t = 1000000;
@@ -577,7 +600,7 @@ TEST(deleting_each_entry_given_skips_none) {
                 char p[96];
                 snprintf(p, sizeof(p), "/d/%.79s", names[i]);
                 CHECK(lua_held_is_child(&h, p));
-                CHECK_EQ(f_unlink(p), FR_OK);           // the open directory stays valid
+                CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);           // the open directory stays valid
                 total++;
             }
             between(hows[w]);
@@ -587,15 +610,9 @@ TEST(deleting_each_entry_given_skips_none) {
         CHECK(pages > 3);
         if (hows[w] == KEEP)
             CHECK_EQ(h.opens, 1u);                      // never opened again
-        DIR d;
-        FILINFO fi;
-        CHECK_EQ(f_opendir(&d, "/d"), FR_OK);
-        CHECK_EQ(f_readdir(&d, &fi), FR_OK);
-        CHECK(!fi.fname[0]);                            // empty
-        f_closedir(&d);
+        CHECK_EQ(layer_entries("/d"), 0);              // empty
         lua_held_release(&h);
-        fsck_disk_unmount();
-        fsck_disk_free(disk);
+        card_end();
     }
 }
 
@@ -604,8 +621,7 @@ TEST(deleting_each_entry_given_skips_none) {
 TEST(deleting_entries_not_given_yet_skips_no_other) {
     static const between_t hows[] = {KEEP, RELEASE};
     for (int w = 0; w < 2; w++) {
-        fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk && mount(disk));
+        card_new();
         make_entries("/d", DN, 0);
         memset(&h, 0, sizeof(h));
         static bool seen[DN], gone[DN];
@@ -627,7 +643,7 @@ TEST(deleting_entries_not_given_yet_skips_no_other) {
                 if (!seen[k] && !gone[k]) {
                     char p[96];
                     snprintf(p, sizeof(p), "/d/entry-with-a-long-name-%04d.txt", k);
-                    CHECK_EQ(f_unlink(p), FR_OK);
+                    CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
                     gone[k] = true;
                 }
             between(hows[w]);
@@ -636,11 +652,11 @@ TEST(deleting_entries_not_given_yet_skips_no_other) {
         for (int k = 0; k < DN; k++)
             CHECK(seen[k] != gone[k]);                  // each entry either came or went
         lua_held_release(&h);
-        fsck_disk_unmount();
-        fsck_disk_free(disk);
+        card_end();
     }
 }
 
+#ifdef LUA_TEST_FATFS
 // Entries made between two pages: one in a slot freed before the place isn't seen; one past it
 // (a name too long for any freed slot goes after the last entry) is. Making an entry in the held
 // directory lets go of it (lua_host.c), so it is opened again by its place: let go at once, or
@@ -861,21 +877,28 @@ TEST(a_damaged_directory_is_raised_after_at_most_one_reopen) {
         fsck_disk_free(disk);
     }
 }
+#endif
 
 // The entry read for the next page (the carry) removed before that page: it doesn't come. Its
-// name as given, or in another ASCII case with a trailing dot (FatFs's own matching), drops it
-// from the open directory; a name that can't be compared here (another case of a non-ASCII
-// letter) closes the directory, to be opened again by its place; removing another entry (one of
-// the first page) keeps the carry.
+// name as given, or (on FAT) in another ASCII case with a trailing dot (FatFs's own matching),
+// drops it from the open directory; a name that can't be compared here (another case of a
+// non-ASCII letter, FatFs only) closes the directory, to be opened again by its place; removing
+// another entry (one of the first page) keeps the carry.
 TEST(a_removed_carry_doesnt_come) {
     for (int w = 0; w < 4; w++) {
-        fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk && mount(disk));
-        CHECK_EQ(f_mkdir("/d"), FR_OK);
+#if defined(SOS_EXT4_TWIN_TEST)
+        if (w == 1 || w == 3)                           // ext4 matches names as written
+            continue;
+#elif !defined(LUA_TEST_FATFS)
+        if (w == 3)                                     // fs_mem folds ASCII only
+            continue;
+#endif
+        card_new();
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
         for (int i = 0; i < 40; i++) {
             char p[96];
             snprintf(p, sizeof(p), w == 3 ? "/d/\xc3\xa9ntry-%04d" : "/d/entry-%04d", i);
-            CHECK(fsck_disk_put_file(p, 1, (uint32_t)i));
+            CHECK(layer_put_file(p, 1, (uint32_t)i, 0));
         }
         memset(&h, 0, sizeof(h));
         static uint8_t small[256];
@@ -897,7 +920,7 @@ TEST(a_removed_carry_doesnt_come) {
         if (w == 2)                                     // another entry, from the first page
             snprintf(carry, sizeof(carry), "%s", (const char *)small + 5);
         snprintf(p, sizeof(p), "/d/%s", carry);
-        CHECK_EQ(f_unlink(p), FR_OK);
+        CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
         snprintf(gone, sizeof(gone), "%s", w == 2 ? carry : h.carry.name);
         lua_held_removed(&h, p);
         CHECK_EQ(h.open, w != 3);
@@ -915,16 +938,15 @@ TEST(a_removed_carry_doesnt_come) {
         CHECK_EQ(got, w == 2 ? 40 : 39);                // every other entry, once
         CHECK(!came);
         lua_held_release(&h);
-        fsck_disk_unmount();
-        fsck_disk_free(disk);
+        card_end();
     }
 }
 
-// A directory removed and made again between pages (on another first cluster) isn't read on:
+// A directory removed and made again between pages (on another first cluster, or inode) isn't
+// read on:
 // LUA_HELD_FILE_CHANGED, nothing held.
 TEST(a_replaced_directory_is_refused) {
-    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && mount(disk));
+    card_new();
     make_entries("/d", 200, 0);
     memset(&h, 0, sizeof(h));
     static char names[300][80];
@@ -935,27 +957,27 @@ TEST(a_replaced_directory_is_refused) {
     for (int i = 0; i < 200; i++) {
         char p[96];
         snprintf(p, sizeof(p), "/d/entry-with-a-long-name-%04d.txt", i);
-        CHECK_EQ(f_unlink(p), FR_OK);
+        CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
     }
-    CHECK_EQ(f_unlink("/d"), FR_OK);
-    CHECK(fsck_disk_put_file("/filler", 256 * 1024, 4));   // takes the freed clusters
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/d"), FS_OK);
+    CHECK(layer_put_file("/filler", 256 * 1024, 4, 0));   // takes the freed clusters (inode)
     make_entries("/d", 200, 0);
-    DIR d;
-    CHECK_EQ(f_opendir(&d, "/d"), FR_OK);
-    CHECK(d.obj.sclust != id);                          // another first cluster
-    f_closedir(&d);
+    fs_dir_t d;
+    fs_id_t did = {0, 0};
+    CHECK_EQ(fs_opendir(&d, &FS_SYSTEM, "/d"), FS_OK);
+    CHECK_EQ(fs_dir_id(&d, &did), FS_OK);
+    CHECK(did.ino != id);                               // another first cluster (inode)
+    fs_closedir(&d);
     uint32_t r = resume, i2 = id;
     CHECK_EQ(page_names("/d", &r, &i2, names, 300, &fr), -1);
     CHECK_EQ(fr, LUA_HELD_FILE_CHANGED);
     CHECK(h.kind == LUA_HELD_NONE && !h.open);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    card_end();
 }
 
 // Two listings in turn (nested loops): each keeps its own place, so neither repeats or skips.
 TEST(two_listings_in_turn_keep_their_places) {
-    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk && mount(disk));
+    card_new();
     make_entries("/a", 300, 0);
     make_entries("/b", 300, 0);
     memset(&h, 0, sizeof(h));
@@ -983,8 +1005,7 @@ TEST(two_listings_in_turn_keep_their_places) {
     CHECK_EQ(ta, 300);
     CHECK_EQ(tb, 300);
     lua_held_release(&h);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    card_end();
 }
 
 TEST(a_child_of_the_held_directory) {
@@ -1005,6 +1026,7 @@ TEST(a_child_of_the_held_directory) {
     memset(&h, 0, sizeof(h));
 }
 
+#ifdef LUA_TEST_FATFS
 // ---------------------------------------------------------------- the seek to the place (#1036)
 
 // The first name a listing of `dir` going on from `resume` gave before #1036, which read the
@@ -1306,6 +1328,24 @@ TEST(a_place_inside_a_newer_longer_set) {
     }
 }
 
+#endif
+// FatFs's directory layout: run only over the FatFs backend.
+static void fatfs_layout_tests(void) {
+#ifdef LUA_TEST_FATFS
+    RUN(a_file_read_through_the_layer_answers_as_fatfs);
+    RUN(entries_made_between_pages);
+    RUN(a_directory_that_grows_between_pages_goes_on);
+    RUN(a_directory_grown_by_another_writer_reads_on);
+    RUN(a_damaged_directory_is_raised_after_at_most_one_reopen);
+    RUN(a_reopen_reads_from_the_place_not_the_start);
+    RUN(the_seek_at_the_end_of_a_directory);
+    RUN(a_place_at_or_past_the_end);
+    RUN(a_place_that_is_no_place_ends_the_listing);
+    RUN(a_remade_directory_with_the_same_first_cluster);
+    RUN(a_place_inside_a_newer_longer_set);
+#endif
+}
+
 TEST_MAIN(
     RUN(an_open_handle_holds_the_files);
     RUN(identity_refuses_a_replaced_or_cut_file);
@@ -1313,23 +1353,13 @@ TEST_MAIN(
     RUN(the_end_reached_compares_the_mark);
     RUN(a_file_is_opened_once_and_read_whole);
     RUN(a_held_file_cant_be_replaced_and_a_card_change_refuses);
-    RUN(a_file_read_through_the_layer_answers_as_fatfs);
     RUN(a_directory_is_opened_once_and_each_entry_comes_once);
     RUN(an_idle_handle_is_closed_and_reopened_at_its_place);
     RUN(deleting_each_entry_given_skips_none);
     RUN(deleting_entries_not_given_yet_skips_no_other);
-    RUN(entries_made_between_pages);
-    RUN(a_directory_that_grows_between_pages_goes_on);
-    RUN(a_directory_grown_by_another_writer_reads_on);
-    RUN(a_damaged_directory_is_raised_after_at_most_one_reopen);
     RUN(a_removed_carry_doesnt_come);
     RUN(a_replaced_directory_is_refused);
     RUN(two_listings_in_turn_keep_their_places);
     RUN(a_child_of_the_held_directory);
-    RUN(a_reopen_reads_from_the_place_not_the_start);
-    RUN(the_seek_at_the_end_of_a_directory);
-    RUN(a_place_at_or_past_the_end);
-    RUN(a_place_that_is_no_place_ends_the_listing);
-    RUN(a_remade_directory_with_the_same_first_cluster);
-    RUN(a_place_inside_a_newer_longer_set);
+    fatfs_layout_tests();
 )
