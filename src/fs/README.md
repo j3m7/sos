@@ -253,9 +253,10 @@ The image built with `-DSOS_FS_EXT4=ON` (off by default) gives `fs_init()` the e
   - `sd format` (#1272): after the layer starts the card (plain, or encrypted with its new key),
     `ext4_card_format_prepare()` writes the partition table (`ext4_part_table()` in
     `ext4_format.c`: one partition from 4 MB to the card's end, type 0x83, as the glue's
-    `ext4_part_find()` reads it), clears the partition's first 4 KB, and attaches the device
-    with no budget. `fs_format()` then makes ext4 inside it (§5.6), the watchdog fed from the
-    layer's reads and writes while formatting. The mount after it sets the budget again.
+    `ext4_part_find()` reads it), clears the partition's first 4 KB and the volume's last sector
+    (a computer's backup GPT), and attaches the device with the mount's budget. `fs_format()`
+    then makes ext4 inside it (§5.6), the watchdog fed from the layer's reads and writes while
+    formatting. A card too small (68 MB plain, 72 MB encrypted) is refused before the question.
   - `sd check` says "not in the ext4 build yet" until the next part of #1271.
   - A buffer in PSRAM goes through SRAM in the layer (`files/bounce.h`).
 - **`ext4_mem_board.c`:** lwext4's allocator on the SOS heap under its own tag, `ext4` in `mem`

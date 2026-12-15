@@ -1657,17 +1657,21 @@ TEST(partition_table) {
     CHECK_EQ(s2, 0);
     CHECK_EQ(c2, volume);
 
-    // ext4 inside the partition, through a view of it, as the glue's device covers it.
+    // ext4 inside the partition, through a device over the whole card with the partition's
+    // offset, as the glue's covers it: the format must stay inside the partition.
     fs_unmount();
     uint8_t *card = calloc(volume, 512);
     CHECK(card != NULL);
     if (!card)
         return;
     CHECK(ext4_part_table(card, volume, 1, &start, &count));
-    static ramdisk_t part;
-    ramdisk_wrap(&part, card + start * 512, count * 512);
+    static ramdisk_t whole, part;
+    ramdisk_wrap(&whole, card, volume * 512);
+    whole.bd.part_offset = start * 512;
+    whole.bd.part_size = count * 512;
+    ramdisk_wrap(&part, card + start * 512, count * 512);   // the partition's bytes, to read
     fs_ext4_device_t d = {
-        .bd = &part.bd,
+        .bd = &whole.bd,
         .params = &ext4_format_default,
         .bytes = count * 512,
         .read = ramdisk_shape_read,
@@ -1687,9 +1691,11 @@ TEST(partition_table) {
     char out[512];
     ext4_shape_want_t want = ext4_format_want(&ext4_format_default, count * 512);
     CHECK_EQ(ext4_shape_check(&want, ramdisk_shape_read, &part, out, sizeof out), EXT4_SHAPE_OK);
-    uint8_t again[512];                                     // the table as written: the format
-    CHECK(ext4_part_table(again, volume, 1, &s2, &c2));     // stayed inside the partition
+    uint8_t again[512];                                     // the table as written: nothing
+    CHECK(ext4_part_table(again, volume, 1, &s2, &c2));     // before the partition was touched
     CHECK_MEM(card, again, 512);
+    for (uint64_t i = 1; i < start; i++)                    // the gap before it is still zero
+        CHECK_EQ(card[i * 512] | card[i * 512 + 511], 0);
     if (ramdisk_have_e2fsck()) {
         char fsck_out[4096];
         int status = ramdisk_e2fsck(&part, fsck_out, sizeof fsck_out);

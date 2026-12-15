@@ -54,6 +54,7 @@
 #ifdef SOS_FS_EXT4
 #include "files/bounce.h"
 #include "fs/ext4_card.h"
+#include "fs/ext4_format.h"
 #endif
 #if SOS_HAVE_DIRTABLE
 #include "fs/fat/dirtable_board.h"
@@ -1676,6 +1677,22 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
     }
     // The card shown is the one the answer formats (#559).
     memcpy(format_cid, &card.state.CID, CARDID_LEN);
+#ifdef SOS_FS_EXT4
+    // Before the question, so a card too small is refused before anything is written: the
+    // partition starts at 4 MB and holds 64 MB at least (ext4_part_table()), and an encrypted
+    // card's volume starts past its 4 MB header area.
+    {
+        uint64_t raw = get_num_sectors_cached(&card);
+        uint64_t off = format_plain ? 0 : SDCRYPT_OFFSET;
+        if (raw < off + EXT4_PART_START + EXT4_PART_MIN) {
+            shell_printf(sh, "not formatted: the card is too small: ext4 needs %lu MB plain, "
+                             "%lu MB encrypted\n",
+                         (unsigned long)((EXT4_PART_START + EXT4_PART_MIN) / 2048),
+                         (unsigned long)((SDCRYPT_OFFSET + EXT4_PART_START + EXT4_PART_MIN) / 2048));
+            return;
+        }
+    }
+#endif
     // One line per shell_printf (its buffer is 256 bytes). One-line prompt: log lines redraw
     // only the input line.
     if (format_plain) {

@@ -24,9 +24,10 @@ bool ext4_card_attach(fs_why_t *why);
 
 // `sd format` in the ext4 build (§5.6), on the card the layer has started for it (plain, or
 // encrypted with its new key): writes the partition table (ext4_part_table()) and clears the
-// partition's first 4 KB, then attaches the device over the partition, with no budget for the
-// format (the next mount's attach sets it again). fs_format() then makes ext4 inside it. False
-// with why when the card is too small or large, or can't be written.
+// partition's first 4 KB and the volume's last sector, then attaches the device over the
+// partition, with the mount's cache threshold and budget. fs_format() then makes ext4 inside it.
+// False with why when the card is too small (sd format refuses that before its question) or
+// can't be written.
 bool ext4_card_format_prepare(fs_why_t *why);
 
 #endif
