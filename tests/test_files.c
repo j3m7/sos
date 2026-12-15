@@ -39,6 +39,17 @@
 #define T_OLD 1795801320        // 2026-11-27 17:42 UTC, a file already on the card
 #define T_NOW 1795856700        // 2026-11-28 09:05 UTC, written out by sync or close
 
+// What differs over ext4 (the _ext4 twin, #1268): its root holds lost+found, made with the image
+// and undated, which ls lists first and counts; and a file being written has its size now and the
+// date it was made (ext4 keeps both in the inode, not in an entry written at sync), so ls shows
+// those where FatFs's zero date says "being written".
+#ifdef SOS_EXT4_TWIN_TEST
+#define FAT_OR_EXT4(fat, ext4) ext4
+#else
+#define FAT_OR_EXT4(fat, ext4) fat
+#endif
+#define ROOT_LF FAT_OR_EXT4("", "       <dir>                           lost+found/\n")
+
 // The syncs the layer asked for (fs_mem_watch()): the file, its length then, the clock then.
 #define SYNCS_MAX 16
 typedef struct {
@@ -632,9 +643,10 @@ TEST(ls_takes_paths) {
     CHECK_OUT("           6  my file\n");
     unsigned opendirs = fs_mem_calls(FS_MEM_OPENDIR);
     run("ls");                      // the card's directories list now (#218): setup()'s two files
-    CHECK_OUT("           6  2026-11-27 17:42 UTC     my file\n"
+    CHECK_OUT(ROOT_LF
+              "           6  2026-11-27 17:42 UTC     my file\n"
               "           6  2026-11-27 17:42 UTC     plain\n"
-              "2 files, 0 directories, 12 bytes\n");
+              "2 files, " FAT_OR_EXT4("0", "1") " directories, 12 bytes\n");
     // One directory opened: the root, the only one that holds setup()'s two files.
     CHECK_EQ(fs_mem_calls(FS_MEM_OPENDIR) - opendirs, 1);
     run("ls a b");
@@ -657,10 +669,11 @@ TEST(ls_lists_several_paths) {
               "1 files, 0 directories, 3 bytes\n"
               "ls: nothing: no such file\n"
               "\n/:\n"
+              ROOT_LF
               "           6  2026-11-27 17:42 UTC     my file\n"
               "           6  2026-11-27 17:42 UTC     plain\n"
               "       <dir>  2026-11-27 17:42 UTC     d/\n"
-              "2 files, 1 directories, 12 bytes\n"
+              "2 files, " FAT_OR_EXT4("1", "2") " directories, 12 bytes\n"
               "\n           6  plain\n");
     CHECK(failed_calls == 1);
 }
@@ -673,14 +686,16 @@ TEST(ls_shows_the_saved_zone) {
     setup();
     tzshow_source(madrid);
     run("ls");
-    CHECK_OUT("           6  2026-11-27 18:42 CET     my file\n"
+    CHECK_OUT(ROOT_LF
+              "           6  2026-11-27 18:42 CET     my file\n"
               "           6  2026-11-27 18:42 CET     plain\n"
-              "2 files, 0 directories, 12 bytes\n");
+              "2 files, " FAT_OR_EXT4("0", "1") " directories, 12 bytes\n");
     tzshow_source(kolkata);
     run("ls");
-    CHECK_OUT("           6  2026-11-27 23:12 +0530   my file\n"
+    CHECK_OUT(ROOT_LF
+              "           6  2026-11-27 23:12 +0530   my file\n"
               "           6  2026-11-27 23:12 +0530   plain\n"
-              "2 files, 0 directories, 12 bytes\n");
+              "2 files, " FAT_OR_EXT4("0", "1") " directories, 12 bytes\n");
     tzshow_source(NULL);
 }
 
@@ -707,11 +722,13 @@ TEST(ls_says_being_written_for_a_zero_date_and_keeps_the_columns) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sub"), FS_OK);
     fs_mem_set_time(T_NOW);
     run("ls");
-    CHECK(strstr(out, "           0  being written            new\n") != NULL);
+    CHECK(strstr(out, FAT_OR_EXT4("           0  being written            new\n",
+                                  "           3  2026-11-28 09:05 UTC     new\n")) != NULL);
     CHECK(strstr(out, "       <dir>                           sub/\n") != NULL);   // no date, no phrase
     const char *a = ls_line("plain"), *b = ls_line("new");
     CHECK(a && b && strchr(a, '\n') - a - 5 == strchr(b, '\n') - b - 3);   // names line up
-    CHECK(strstr(out, "3 files, 1 directories, 12 bytes\n") != NULL);
+    CHECK(strstr(out, FAT_OR_EXT4("3 files, 1 directories, 12 bytes\n",
+                                  "3 files, 2 directories, 15 bytes\n")) != NULL);
     fs_close(&f);
 }
 
@@ -721,7 +738,8 @@ TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
     CHECK(open_stages("> /log"));
     pipe_write(&sh.job.pipe, "a\n", 2);  // opens the file: the second starts now
     run("ls");
-    CHECK(strstr(out, "           0  being written            log\n") != NULL);
+    CHECK(strstr(out, FAT_OR_EXT4("           0  being written            log\n",
+                                  "           2  2026-11-28 09:05 UTC     log\n")) != NULL);
     now += 999999;
     pipe_write(&sh.job.pipe, "b\n", 2);
     CHECK_EQ(nsyncs, 0);            // not before a second has passed
