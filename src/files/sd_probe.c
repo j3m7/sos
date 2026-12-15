@@ -112,7 +112,11 @@ static void run(card_job_t *job) {
              (unsigned long long)wrong, (unsigned long long)p->overwritten,
              (unsigned long long)p->lost, (unsigned long long)p->failed);
     uint64_t holds = probe_smaller(p);
-    if (holds)
+    if (holds && probe_rough(p))
+        snprintf(job->verdict, sizeof(job->verdict),
+                 "the card is smaller than it says: it seems to hold at most about %s, not %s; "
+                 "'sd probe full' gives its size", progline_size(real, holds * PROBE_SECTOR), size);
+    else if (holds)
         snprintf(job->verdict, sizeof(job->verdict),
                  "the card is smaller than it says: it seems to hold about %s, not %s",
                  progline_size(real, holds * PROBE_SECTOR), size);
@@ -196,7 +200,8 @@ void sd_probe_command(shell_t *sh, const char *arg, bool extra) {
     // One line per shell_printf (its buffer is 256 bytes), as `sd format` asks.
     sdcard_say_held(sh);
     if (full) {
-        shell_printf(sh, "This writes test data over every sector of the card and reads it back,\n");
+        shell_printf(sh, "This writes test data over every sector of the card and reads it "
+                         "back,\n");
         shell_printf(sh, "to find a card that is smaller than it says (a counterfeit).\n");
     } else {
         shell_printf(sh, "This writes test data over %llu sectors spread across the whole card\n",

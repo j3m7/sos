@@ -71,6 +71,7 @@ probe_kind_t probe_judge(const uint8_t *buf, uint64_t run, uint64_t lba, uint64_
 // --- the samples -------------------------------------------------------------------------------
 
 typedef struct {
+    uint64_t step;                      // the spread's (spread_step())
     uint64_t pow;                       // the next power of two
     uint64_t idx;                       // the next of the spread: idx * step
     bool end_done;                      // the last sector given
@@ -87,8 +88,12 @@ static uint64_t spread_step(uint64_t n) {
 }
 
 // The next sample above the last one given, in ascending order: false after the last.
+static samples_t samples_of(const probe_t *p) {
+    return (samples_t){.step = spread_step(p->sectors), .pow = 1};
+}
+
 static bool next_sample(const probe_t *p, samples_t *it, uint64_t *out) {
-    uint64_t n = p->sectors, step = spread_step(n);
+    uint64_t n = p->sectors, step = it->step;
     for (;;) {
         uint64_t a = it->pow < n ? it->pow : UINT64_MAX;
         uint64_t b = it->idx * step < n ? it->idx * step : UINT64_MAX;
@@ -250,7 +255,7 @@ static bool write_pass(probe_t *p) {
             p->progress(p->ctx, 1, done);
         }
     } else {
-        samples_t it = {.pow = 1};
+        samples_t it = samples_of(p);
         uint64_t lba;
         while (next_sample(p, &it, &lba)) {
             if (stop_asked(p))
@@ -312,7 +317,7 @@ static bool read_pass(probe_t *p) {
             p->progress(p->ctx, 2, done);
         }
     } else {
-        samples_t it = {.pow = 1};
+        samples_t it = samples_of(p);
         uint64_t lba;
         while (next_sample(p, &it, &lba)) {
             if (stop_asked(p))
@@ -335,7 +340,7 @@ void probe_start(probe_t *p) {
         p->samples = p->sectors;
         return;
     }
-    samples_t it = {.pow = 1};
+    samples_t it = samples_of(p);
     uint64_t lba;
     while (next_sample(p, &it, &lba))
         p->samples++;
@@ -345,6 +350,11 @@ bool probe_run(probe_t *p) {
     bool done = write_pass(p) && read_pass(p);
     close_range(p);
     return done;
+}
+
+bool probe_rough(const probe_t *p) {
+    uint64_t size = probe_smaller(p);
+    return size && size == p->wrap && (size & (size - 1));
 }
 
 uint64_t probe_smaller(const probe_t *p) {

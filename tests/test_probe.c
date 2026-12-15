@@ -218,6 +218,7 @@ TEST(a_card_of_an_odd_size_that_wraps) {
     CHECK(probe_run(&p));
     CHECK(p.overwritten > 1000);
     CHECK_EQ(probe_smaller(&p), 8388608u);
+    CHECK(!probe_rough(&p));
     fresh(124735488, 16777216, true, false);    // "64 GB", 8 GB real
     CHECK(probe_run(&p));
     CHECK_EQ(probe_smaller(&p), 16777216u);
@@ -231,6 +232,7 @@ TEST(a_wrap_at_no_power_of_two) {
     uint64_t size = probe_smaller(&p);
     CHECK(size > 0 && size < 62333952);
     CHECK_EQ(size % 8000000, 0u);
+    CHECK(probe_rough(&p));                 // said as "at most"
 }
 
 TEST(a_card_whose_writes_fail_past_its_end) {

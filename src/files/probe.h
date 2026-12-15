@@ -16,13 +16,13 @@
 //   failed       unreadable after the driver's retries
 //
 // The samples: sector 0, every power of two, every multiple of the spread's step, and the last
-// sector, in ascending order. The step is the least power of two that keeps the spread to
-// PROBE_SPREAD sectors at most (2,049 to 4,096 of them), so a card that wraps at a power of two
-// of at least the step brings two samples together, one wrap apart, and its size comes out
+// sector, in ascending order: minutes. The step is the least power of two that keeps the spread
+// to PROBE_SPREAD sectors at most (2,049 to 4,096 of them), so a card that wraps at a power of
+// two of at least the step brings two samples together, one wrap apart, and its size comes out
 // exact. One that wraps at another size brings fewer together, or none: its size comes out as a
-// whole number of wraps (too big), or it passes; `full` finds it and its size. Minutes. With `full`, every sector of the card, in
-// PROBE_BLOCK-sector reads and writes (hours). The card's last sector is written and read alone,
-// as `sd scan` reads it (files/scan.h).
+// whole number of wraps, too big (probe_rough()), or it passes; `full` finds it and its size.
+// With `full`, every sector of the card, in PROBE_BLOCK-sector reads and writes (hours). The
+// card's last sector is written and read alone, as `sd scan` reads it (files/scan.h).
 //
 // Problems on consecutive samples of one kind make one range, reported (through `line`) when it
 // closes; lines stop after PROBE_LINES_MAX ranges, with one line to say so, and the counts go on.
@@ -90,9 +90,13 @@ void probe_start(probe_t *p);
 bool probe_run(probe_t *p);
 
 // The card's real size in sectors when the problems say it is smaller than it says: overwritten
-// samples (it wraps: the gcd of their distances, a whole number of wraps), or every sample from the first lost or failed one on bad (writes past its
-// end go nowhere). 0 when they don't say so: no problems, or scattered ones.
+// samples (it wraps: the gcd of their distances, a whole number of wraps), or every sample from
+// the first lost or failed one on bad (writes past its end go nowhere). 0 when they don't say
+// so: no problems, or scattered ones.
 uint64_t probe_smaller(const probe_t *p);
+// probe_smaller()'s size is a wrap's gcd that isn't a power of two: at most the real size, maybe
+// several wraps (a card that wraps at an odd size, or a stray overwritten sector).
+bool probe_rough(const probe_t *p);
 
 // The pattern of sector `lba` in run `run`, and how `buf` compares with it: PROBE_GOOD, or
 // PROBE_OVERWRITTEN with *from the sector whose pattern it holds, or PROBE_LOST. For the tests.

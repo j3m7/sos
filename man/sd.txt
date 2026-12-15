@@ -161,17 +161,18 @@ DESCRIPTION
     answering while writing, at sector ...'), and the size it seems to have
     is shown too, 'unless it was taken out'. The samples are spaced for a
     card that wraps at a power of two; one that wraps elsewhere may pass, or
-    show a size too big, and 'sd probe full' finds it. It takes minutes (3
-    to 5 on an 8 GB card): sectors spread across a card are slow to write
-    one at a time. 'sd probe full' writes and reads every sector instead:
-    hours (about 9 for 64 GB, plus the reading). It erases the card, its
-    encryption header too, so it asks for 'yes' first, naming the card, and
-    it's meant for a new card before 'sd format': the last line says 'format
-    the card next: 'sd format''. Like 'sd scan' it runs on core 1,
-    unmounted, console only, in the background with '&'; Ctrl-C stops it,
-    and a stopped probe starts again from the start. Problems are listed as
-    found, consecutive samples of one kind on one line ('sectors A-B (n
-    sampled)'), and the summary is logged.
+    show a size that is only an upper bound ('at most about'), and 'sd probe
+    full' finds it and its size. It takes minutes (3 to 5 on an 8 GB card):
+    sectors spread across a card are slow to write one at a time. 'sd probe
+    full' writes and reads every sector instead: hours (about 9 for 64 GB,
+    plus the reading). It erases the card, its encryption header too, so it
+    asks for 'yes' first, naming the card, and it's meant for a new card
+    before 'sd format': the last line says 'format the card next: 'sd
+    format''. Like 'sd scan' it runs on core 1, unmounted, console only, in
+    the background with '&'; Ctrl-C stops it, and a stopped probe starts
+    again from the start. Problems are listed as found, consecutive samples
+    of one kind on one line ('sectors A-B (n sampled)'), and the summary is
+    logged.
 
     'sd test [<KB> [keep]]' is a write and read benchmark: 4 to 65536 KB,
     default 256; everything else waits until it finishes. 'keep' leaves
