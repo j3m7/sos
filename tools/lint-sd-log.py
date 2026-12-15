@@ -28,10 +28,11 @@ root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file
 os.chdir(root)
 
 # What core 1 runs of the card: the driver's hooks and block paths, the hold, the encryption
-# layer, the read-ahead, the bus counters, `sd fault`, and `sd scan`'s job. (card_job.c's core 1
+# layer, the read-ahead, the bus counters, `sd fault`, and the jobs of `sd scan` and `sd probe`. (card_job.c's core 1
 # part, the rings, logs nothing; its core 0 part calls log_msg() and isn't listed.)
 FILES = ["src/files/sdcard.c", "src/files/sdcrypt.c", "src/files/readahead.c",
-         "src/files/sdstat.c", "src/files/sdfault.c", "src/files/scan.c", "src/files/sd_scan.c"]
+         "src/files/sdstat.c", "src/files/sdfault.c", "src/files/scan.c", "src/files/sd_scan.c",
+         "src/files/probe.c", "src/files/sd_probe.c"]
 HELPER_FILE, HELPER, ALLOWED = "src/files/sdcard.c", "sd_log", "log_vmsg"
 LOG = re.compile(r"\blog_(?:msg|vmsg\w*)\b")
 STDIO = re.compile(r"\b(?:f?v?printf|f?puts|f?putc|putchar|fwrite|stdio_\w+)\s*\(")

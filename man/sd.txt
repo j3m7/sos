@@ -1,5 +1,5 @@
 NAME
-    sd - the SD card: information, speed, unmounting, check, scan, test, format
+    sd - the SD card: info, speed, unmounting, check, scan, probe, test, format
 
 SYNOPSIS
     sd
@@ -10,6 +10,7 @@ SYNOPSIS
     sd check                              (console only)
     sd check fix                          (console only)
     sd scan [<from> [<count>]]            (console only)
+    sd probe [full]                       (console only)
     sd test [<KB> [keep]]                 (console only)
     sd format [plain]                     (console only)
     sd detect [<gpio> | off]              (change: console only)
@@ -147,6 +148,25 @@ DESCRIPTION
     answering. Afterwards the card stays unmounted until 'sd mount'. Cards
     remap worn sectors inside themselves, so a scan shows what reads badly
     today, not every worn sector; it writes nothing, to add no wear.
+
+    'sd probe' finds a counterfeit card: one that says it holds more than it
+    does, and puts writes past its real size over earlier sectors, or
+    nowhere. It writes test data over about 4,100 sectors spread across the
+    whole card (every power of two, 4,096 spread evenly, the first and the
+    last), then reads them all back: a sector that holds another sector's
+    data, or lost what was written, gives the card away, and the real size
+    it seems to have is shown ('the card is smaller than it says: it seems
+    to hold about 8.0 GB, not 128 GB'). It takes minutes (3 to 5 on an 8 GB
+    card): sectors spread across a card are slow to write one at a time. 'sd
+    probe full' writes and reads every sector instead: hours (about 9 for 64
+    GB, plus the reading). It erases the card, its encryption header too, so
+    it asks for 'yes' first, naming the card, and it's meant for a new card
+    before 'sd format': the last line says 'format the card next: 'sd
+    format''. Like 'sd scan' it runs on core 1, unmounted, console only, in
+    the background with '&'; Ctrl-C stops it, and a stopped probe starts
+    again from the start. Problems are listed as found, consecutive samples
+    of one kind on one line ('sectors A-B (n sampled)'), and the summary is
+    logged.
 
     'sd test [<KB> [keep]]' is a write and read benchmark: 4 to 65536 KB,
     default 256; everything else waits until it finishes. 'keep' leaves
