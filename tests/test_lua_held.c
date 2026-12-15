@@ -232,8 +232,8 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
 }
 
 // sos.lines (#698): chunks with script code between them, the file closed (idle) and opened
-// again by name each time. The identity from the first chunk refuses a replaced file and a cut
-// one (no splice); an appended one is read on.
+// again by name each time. The previous chunk's mark refuses a replaced file and a cut one (no
+// splice); an appended one is read on.
 TEST(identity_refuses_a_replaced_or_cut_file) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && mount(disk));
@@ -241,49 +241,153 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     CHECK(fsck_disk_put_file("/other", 20000, 4));
     memset(&h, 0, sizeof(h));
     size_t got;
-    uint32_t id, id2;
+    lua_file_mark_t id, id2;
     uint8_t buf[CHUNK];
     uint64_t t = 1000000;
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, 0, buf, CHUNK, &got, &id), FS_OK);
-    CHECK(id >= 2);
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    CHECK(id.ino >= 2);
+    CHECK_EQ(id.size, 20000u);
+    CHECK(id.mtime != 0);
     // Another request between chunks (a read of another file), then the same file: read on.
     CHECK_EQ(lua_held_read(&h, "/other", 0, 1, t, buf, CHUNK, &got), FS_OK);
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", CHUNK, 1, t, id, buf, CHUNK, &got, &id2), FS_OK);
-    CHECK_EQ(id2, id);
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK(!memcmp(&id2, &id, sizeof(id)));
     CHECK_EQ(buf[0], fsck_disk_pattern("/l.txt", 3, CHUNK));
-    // Appended to while closed: read on, the new bytes included.
+    // Appended to while closed, a day later: read on, the new bytes included (it grew, so its
+    // new time is an append's), and the next chunk carries the new mark.
     lua_held_idle(&h, t + LUA_HELD_IDLE_US);
+    fsck_disk_fattime = 46u << 25 | 11u << 21 | 28u << 16;
     FIL f;
     CHECK_EQ(f_open(&f, "/l.txt", FA_WRITE | FA_OPEN_APPEND), FR_OK);
     UINT bw;
     CHECK_EQ(f_write(&f, "tail", 4, &bw), FR_OK);
     CHECK_EQ(f_close(&f), FR_OK);
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 20000, 1, t, id, buf, CHUNK, &got, &id2), FS_OK);
+    fsck_disk_fattime = 0;
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 20000, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(got, 4u);
     CHECK(!memcmp(buf, "tail", 4));
+    CHECK_EQ(id2.ino, id.ino);
+    CHECK_EQ(id2.size, 20004u);
+    CHECK(id2.mtime != id.mtime);
     // Replaced (another file renamed over it) while closed: refused, nothing read.
     lua_held_release(&h);
     CHECK_EQ(f_unlink("/l.txt"), FR_OK);
     CHECK_EQ(f_rename("/other", "/l.txt"), FR_OK);
     got = 99;
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 2 * CHUNK, 1, t, id, buf, CHUNK, &got, &id2),
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 2 * CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
              LUA_HELD_FILE_CHANGED);
     CHECK_EQ(got, 0u);
     CHECK(h.kind == LUA_HELD_NONE);                    // nothing held after
-    // Cut below the place reached: refused; at the place exactly: the end.
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, 0, buf, CHUNK, &got, &id), FS_OK);
+    // Cut, below the place reached or not: refused, whatever the time (no append shrinks it).
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
     lua_held_release(&h);
     CHECK_EQ(f_open(&f, "/l.txt", FA_WRITE), FR_OK);
     CHECK_EQ(f_lseek(&f, 5000), FR_OK);
     CHECK_EQ(f_truncate(&f), FR_OK);
     CHECK_EQ(f_close(&f), FR_OK);
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 2 * CHUNK, 1, t, id, buf, CHUNK, &got, &id2),
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 2 * CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
              LUA_HELD_FILE_CHANGED);
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 5000, 1, t, id, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 5000, 1, t, &id, buf, CHUNK, &got, &id2),
+             LUA_HELD_FILE_CHANGED);
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             LUA_HELD_FILE_CHANGED);
+    // Without a mark to check (sos.read, require), as before: no refusal.
+    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK_EQ(id2.ino, id.ino);
+    lua_held_release(&h);
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
+// #1270: a rewrite in place keeps the identity (over ext4 always; over FatFs when the bytes are
+// written over without a truncate, as here): the same size with another time is refused. And
+// the generation is compared with the inode.
+TEST(a_file_rewritten_in_place_is_refused) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(disk && mount(disk));
+    CHECK(fsck_disk_put_file("/r.txt", 3 * CHUNK, 3));
+    memset(&h, 0, sizeof(h));
+    size_t got;
+    lua_file_mark_t id, id2;
+    uint8_t buf[CHUNK];
+    uint64_t t = 1000000;
+    CHECK_EQ(lua_held_read_id(&h, "/r.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    // Unchanged across an idle close: read on, the same mark.
+    lua_held_idle(&h, t + LUA_HELD_IDLE_US);
+    CHECK(!h.open);
+    CHECK_EQ(lua_held_read_id(&h, "/r.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK_EQ(got, (size_t)CHUNK);
+    CHECK(!memcmp(&id2, &id, sizeof(id)));
+    // Another generation (an ext4 inode freed and used again): refused.
+    lua_file_mark_t other = id;
+    other.gen++;
+    CHECK_EQ(lua_held_read_id(&h, "/r.txt", 2 * CHUNK, 1, t, &other, buf, CHUNK, &got, &id2),
+             LUA_HELD_FILE_CHANGED);
+    CHECK(h.kind == LUA_HELD_NONE);
+    // Written over in place a day later, the same size: the identity stays, the time moved.
+    CHECK_EQ(lua_held_read_id(&h, "/r.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
+    lua_held_release(&h);
+    fsck_disk_fattime = 46u << 25 | 11u << 21 | 28u << 16;
+    FIL f;
+    CHECK_EQ(f_open(&f, "/r.txt", FA_WRITE), FR_OK);
+    UINT bw;
+    CHECK_EQ(f_write(&f, "new!", 4, &bw), FR_OK);
+    CHECK_EQ(f_close(&f), FR_OK);
+    fsck_disk_fattime = 0;
+    got = 99;
+    CHECK_EQ(lua_held_read_id(&h, "/r.txt", 2 * CHUNK, 1, t, &id2, buf, CHUNK, &got, &id),
+             LUA_HELD_FILE_CHANGED);
     CHECK_EQ(got, 0u);
-    // Without an identity to check (sos.read, require), as before: no refusal.
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, 0, buf, CHUNK, &got, &id2), FS_OK);
-    CHECK_EQ(id2, id);
+    CHECK(h.kind == LUA_HELD_NONE);
+    // Read again from the start, it is the file as it is now.
+    CHECK_EQ(lua_held_read_id(&h, "/r.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    CHECK_EQ(id.ino, id2.ino);
+    CHECK(id.mtime != id2.mtime);
+    CHECK(!memcmp(buf, "new!", 4));
+    lua_held_release(&h);
+    // Rewritten in place shorter, to a size still past the place (20000 bytes, one chunk read,
+    // then 10000): refused, not two versions spliced.
+    CHECK(fsck_disk_put_file("/s.txt", 20000, 4));
+    CHECK_EQ(lua_held_read_id(&h, "/s.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    lua_held_release(&h);
+    fsck_disk_fattime = 46u << 25 | 11u << 21 | 29u << 16;
+    CHECK_EQ(f_open(&f, "/s.txt", FA_WRITE), FR_OK);
+    CHECK_EQ(f_lseek(&f, 10000), FR_OK);
+    CHECK_EQ(f_truncate(&f), FR_OK);
+    CHECK_EQ(f_close(&f), FR_OK);
+    fsck_disk_fattime = 0;
+    CHECK_EQ(lua_held_read_id(&h, "/s.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             LUA_HELD_FILE_CHANGED);
+    CHECK(h.kind == LUA_HELD_NONE);
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
+// The end, already reached (the file closed, its place kept): a request there answers from the
+// held mark without opening the file again, and still compares it.
+TEST(the_end_reached_compares_the_mark) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(disk && mount(disk));
+    CHECK(fsck_disk_put_file("/e.txt", CHUNK + 100, 3));
+    memset(&h, 0, sizeof(h));
+    size_t got;
+    lua_file_mark_t id, id2;
+    uint8_t buf[CHUNK];
+    CHECK_EQ(lua_held_read_id(&h, "/e.txt", 0, 1, 0, NULL, buf, CHUNK, &got, &id), FS_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/e.txt", CHUNK, 1, 0, &id, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK_EQ(got, 100u);
+    CHECK(h.ended && !h.open);
+    uint32_t opens = h.opens;
+    memset(&id2, 0, sizeof(id2));
+    CHECK_EQ(lua_held_read_id(&h, "/e.txt", CHUNK + 100, 1, 0, &id, buf, CHUNK, &got, &id2),
+             FS_OK);
+    CHECK_EQ(got, 0u);
+    CHECK(!memcmp(&id2, &id, sizeof(id)));
+    CHECK_EQ(h.opens, opens);                           // not opened again
+    lua_file_mark_t other = id;
+    other.gen++;
+    CHECK_EQ(lua_held_read_id(&h, "/e.txt", CHUNK + 100, 1, 0, &other, buf, CHUNK, &got, &id2),
+             LUA_HELD_FILE_CHANGED);
     lua_held_release(&h);
     fsck_disk_unmount();
     fsck_disk_free(disk);
@@ -361,12 +465,12 @@ TEST(a_file_read_through_the_layer_answers_as_fatfs) {
     memset(&h, 0, sizeof(h));
     uint8_t buf[CHUNK];
     size_t got;
-    uint32_t id;
-    CHECK_EQ(lua_held_read_id(&h, "/f.bin", 0, 1, 0, 0, buf, CHUNK, &got, &id), FS_OK);
+    lua_file_mark_t id;
+    CHECK_EQ(lua_held_read_id(&h, "/f.bin", 0, 1, 0, NULL, buf, CHUNK, &got, &id), FS_OK);
     FIL f;
     CHECK_EQ(f_open(&f, "/f.bin", FA_READ), FR_OK);
-    CHECK_EQ(id, (uint32_t)f.obj.sclust);
-    CHECK(id >= 2);
+    CHECK_EQ(id.ino, (uint32_t)f.obj.sclust);
+    CHECK(id.ino >= 2);
     f_close(&f);
     lua_held_release(&h);
     static const char *const paths[] = {"/none", "/d", "/d/none/x", "/no/x", "/a*b", "/"};
@@ -1203,6 +1307,8 @@ TEST(a_place_inside_a_newer_longer_set) {
 TEST_MAIN(
     RUN(an_open_handle_holds_the_files);
     RUN(identity_refuses_a_replaced_or_cut_file);
+    RUN(a_file_rewritten_in_place_is_refused);
+    RUN(the_end_reached_compares_the_mark);
     RUN(a_file_is_opened_once_and_read_whole);
     RUN(a_held_file_cant_be_replaced_and_a_card_change_refuses);
     RUN(a_file_read_through_the_layer_answers_as_fatfs);

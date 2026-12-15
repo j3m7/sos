@@ -153,7 +153,7 @@ void sdcard_owner_gone(void);
 // Core 1 may use it only with sd_log() in place (its log lines) and no `sd fault` armed (it
 // would fire there): the card job's frame checks the second before it starts (card-jobs.md §5.1).
 typedef enum {
-    SDCARD_HOLD_RAW,        // the card started, its kind not used, no key held: _read_raw() only
+    SDCARD_HOLD_RAW,        // the card started, its kind not used, no key held: the _raw() calls
     SDCARD_HOLD_VOLUME,     // opened as `sd check` opens it: _read(), _write(), and _read_raw()
 } sdcard_hold_mode_t;
 // *sectors: the view's size, the card's own in Raw mode, the volume's in Volume mode.
@@ -161,6 +161,10 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
                        uint64_t *sectors, char *why, size_t why_len);
 // The card's own sectors, header included: no decryption, no read-ahead.
 bool sdcard_hold_read_raw(uint64_t lba, uint32_t count, uint8_t *buf);
+bool sdcard_hold_write_raw(uint64_t lba, uint32_t count, const uint8_t *buf);
+// The held card's one line before a question ("The card: <id>, <size>."), as `sd format` shows
+// it. Core 0.
+void sdcard_say_held(shell_t *sh);
 // The volume's sectors, as the file system sees them: past the header and decrypted (or
 // encrypted) on an encrypted card. Volume mode only.
 bool sdcard_hold_read(uint64_t lba, uint32_t count, uint8_t *buf);

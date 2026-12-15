@@ -265,6 +265,22 @@ TEST(the_last_block_kept_but_seen_failing) {
     CHECK_EQ(sent_total, 8);
 }
 
+// The card's last sector is written, alone or at the end of a run; past it is refused
+// (lib/sdcard/SOS-CHANGES.md: the end check was off by one).
+TEST(the_last_sector_is_written) {
+    fresh(-1, F_NONE);
+    CHECK_EQ(put(SECTORS - 1, 1, 'a'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(holds(SECTORS - 1, 1, 'a'));
+    fresh(-1, F_NONE);
+    CHECK_EQ(put(SECTORS - 8, 8, 'b'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(holds(SECTORS - 8, 8, 'b'));
+    CHECK(written_only(SECTORS - 8, SECTORS));
+    fresh(-1, F_NONE);
+    CHECK_EQ(put(SECTORS - 1, 2, 'c'), SD_BLOCK_DEVICE_ERROR_PARAMETER);
+    CHECK_EQ(put(SECTORS, 1, 'c'), SD_BLOCK_DEVICE_ERROR_PARAMETER);
+    CHECK(written_only(0, 0));
+}
+
 TEST_MAIN(
     RUN(a_write_without_faults);
     RUN(a_rejected_block_is_sent_again);
@@ -275,4 +291,5 @@ TEST_MAIN(
     RUN(a_count_past_the_request_fails_the_write);
     RUN(no_count_retries_from_the_failed_block);
     RUN(the_last_block_kept_but_seen_failing);
+    RUN(the_last_sector_is_written);
 )

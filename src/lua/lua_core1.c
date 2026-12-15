@@ -358,7 +358,7 @@ static int read_file(lua_State *L) {
     luaL_buffinit(L, &b);
     for (uint32_t off = 0;; off += lua_req.len) {
         lua_req.type = LR_READ;
-        lua_req.arg = 0;                        // no identity to check (sos.lines's, #698)
+        memset(&lua_req.mark, 0, sizeof(lua_req.mark));    // nothing to check (sos.lines's, #698)
         lua_req.offset = off;
         request();
         if (lua_req.result < 0) {
@@ -374,13 +374,13 @@ static int read_file(lua_State *L) {
     return 0;
 }
 
-// One LR_READ of path's chunk at `offset`, checked against `expect` (lua_held_read_id(): 0 for
-// none). Result < 0 on failure (lua_req.error says why); else lua_req.len bytes in lua_req.data,
-// and lua_req.arg the file's identity.
-static int64_t read_chunk(uint32_t offset, uint32_t expect) {
+// One LR_READ of path's chunk at `offset`, checked against `expect` (lua_held_read_id(): all 0
+// for none). Result < 0 on failure (lua_req.error says why); else lua_req.len bytes in
+// lua_req.data, and lua_req.mark this chunk's mark.
+static int64_t read_chunk(uint32_t offset, const lua_file_mark_t *expect) {
     lua_req.type = LR_READ;
     lua_req.offset = offset;
-    lua_req.arg = expect;
+    lua_req.mark = *expect;
     request();
     return lua_req.result;
 }
@@ -393,39 +393,40 @@ static int l_read(lua_State *L) {
     return 1;
 }
 
-// sos.lines's chunk reader (lua_stdin.h): chunk(path, offset, id) -> the bytes there ("" at
-// the end) and the file's identity, or nil and why. Not in the sos table.
+// sos.lines's chunk reader (lua_stdin.h): chunk(path, offset, id, stamp) -> the bytes there
+// ("" at the end) and the file's mark as two integers (lua_mark_push()), or nil and why. Not in
+// the sos table.
 static int l_read_chunk(lua_State *L) {
     set_path(L, 1);
     lua_Integer off = luaL_checkinteger(L, 2);
-    lua_Integer expect = luaL_checkinteger(L, 3);
+    lua_file_mark_t expect = lua_mark_check(L, 3);
     if (off < 0 || off > 0xffffffff)
         return luaL_error(L, "a file past 4 GiB");
     if (core1_stop_asked())
         return interrupt(L);
-    if (read_chunk((uint32_t)off, (uint32_t)expect) < 0)
+    if (read_chunk((uint32_t)off, &expect) < 0)
         return fail(L);
     lua_pushlstring(L, (const char *)lua_req.data, lua_req.len);
-    lua_pushinteger(L, (lua_Integer)lua_req.arg);
-    return 2;
+    lua_mark_push(L, &lua_req.mark);
+    return 3;
 }
 
 _Static_assert(LUA_READ_CHUNK == LUA_REQ_DATA, "a short chunk means the file's end");
 
 // sos.read(path, offset)'s chunk reader (lua_read_chunk_fn, lua_stdin.h): the path is the
 // argument at 1. The bytes stay in lua_req.data until the next request.
-static int range_chunk(lua_State *L, uint32_t offset, uint32_t expect, const char **data,
-                       size_t *len, uint32_t *id) {
+static int range_chunk(lua_State *L, uint32_t offset, lua_file_mark_t *mark, const char **data,
+                       size_t *len) {
     set_path(L, 1);
     if (core1_stop_asked())
         interrupt(L);                           // raises
-    if (read_chunk(offset, expect) < 0) {
+    if (read_chunk(offset, mark) < 0) {
         fail(L);
         return -1;
     }
     *data = (const char *)lua_req.data;
     *len = lua_req.len;
-    *id = lua_req.arg;
+    *mark = lua_req.mark;
     return 0;
 }
 
@@ -504,7 +505,7 @@ static int l_copy(lua_State *L) {
             return interrupt(L);                // Ctrl-C: what was copied stays
         memcpy(lua_req.path, from, strlen(from) + 1);
         lua_req.type = LR_READ;
-        lua_req.arg = 0;                        // no identity to check (sos.lines's, #698)
+        memset(&lua_req.mark, 0, sizeof(lua_req.mark));    // nothing to check (sos.lines's, #698)
         lua_req.offset = (uint32_t)done;
         request();
         if (lua_req.result < 0) {

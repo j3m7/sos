@@ -340,6 +340,8 @@ typedef struct {
     fs_err_t (*run)(void);
 } op_t;
 
+static uint8_t mb3[3u << 20];
+
 static void prep_files(void) {
     fill_big();
     CHECK_EQ(write_file("/f", big, 200u << 10), FS_OK);
@@ -438,6 +440,30 @@ static fs_err_t op_times(void) {
     return fs_set_times(&FS_USER, "/d/g", 1500000000);
 }
 
+// A file of 1.5 MB, long enough to be removed in the background (decision 29).
+static void prep_long(void) {
+    prep_files();
+    CHECK_EQ(write_file("/long", mb3, 3u << 19), FS_OK);
+}
+
+static void prep_queued(void) {
+    prep_long();
+    CHECK_EQ(fs_remove(&FS_USER, "/long"), FS_OK);
+}
+
+static fs_err_t op_remove_long(void) {
+    return fs_remove(&FS_USER, "/long");
+}
+
+static fs_err_t op_step(void) {
+    bool more = false;
+    return fs_background(&more);
+}
+
+static fs_err_t op_replace(void) {
+    return fs_rename(&FS_USER, "/f", "/long", FS_RENAME_REPLACE);
+}
+
 static const op_t ops[] = {
     { "create and write 64 KB", prep_files, op_create },
     { "mkdir", prep_files, op_mkdir },
@@ -448,6 +474,9 @@ static const op_t ops[] = {
     { "truncate", prep_files, op_truncate },
     { "extend by a seek", prep_files, op_extend },
     { "set a time", prep_files, op_times },
+    { "remove 1.5 MB to the background", prep_long, op_remove_long },
+    { "a background step", prep_queued, op_step },
+    { "replace 1.5 MB", prep_long, op_replace },
 };
 
 // Every allocation of each call above failed in turn (decision 32's sweep, through the layer).
@@ -577,9 +606,10 @@ TEST(budget_refuses_at_the_start) {
 
 // A later transaction of a call refused. If an earlier one changed something, the call's work is
 // part done, which is a failure inside it, and the card read-only; if none did, nothing was done
-// and the card stays writable. A 3 MB removal commits an empty transaction, then truncates in
-// 1 MB steps, a transaction each; removing an empty directory runs three, of which only the
-// last, the unlink, changes anything.
+// and the card stays writable. Emptying a 3 MB file as it opens truncates in 1 MB steps, a
+// transaction each; removing an empty directory runs three, of
+// which only the last, the unlink, changes anything. A long removal (decision 29) makes the
+// removal directory, then renames the file into it: two calls, each refused at its start.
 static int (*backend_hook)(void);
 static unsigned hook_calls, refuse_at;
 
@@ -601,10 +631,12 @@ static fs_err_t refused_at(unsigned n, fs_err_t (*run)(void)) {
     return err;
 }
 
-static uint8_t mb3[3u << 20];
-
 static fs_err_t remove_big(void) {
     return fs_remove(&FS_USER, "/big");
+}
+
+static fs_err_t empty_big(void) {
+    return write_file("/big", "", 0);
 }
 
 static fs_err_t remove_empty(void) {
@@ -614,17 +646,17 @@ static fs_err_t remove_empty(void) {
 TEST(budget_refuses_partway) {
     memset(mb3, 0x5A, sizeof mb3);
     fs_stat_t st;
-    // The removal's second transaction: the empty one came first, nothing is done.
+    // Emptying it: the first step refused, nothing is done.
     setup();
     CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
-    CHECK_EQ(refused_at(2, remove_big), FS_NOMEM);
+    CHECK_EQ(refused_at(1, empty_big), FS_NOMEM);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
     CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);
     CHECK_EQ(st.size, sizeof mb3);
-    // Its third: the first 1 MB step was done.
+    // The second: the first 1 MB step was done.
     setup();
     CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
-    CHECK_EQ(refused_at(3, remove_big), FS_NOMEM);
+    CHECK_EQ(refused_at(2, empty_big), FS_NOMEM);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_REFUSED_PARTWAY);
     writes_refused();
     uint64_t writes = rd.writes;
@@ -634,6 +666,18 @@ TEST(budget_refuses_partway) {
     mount_or_die();
     CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);    // part done: still there, shorter
     CHECK(st.size < sizeof mb3);
+    // A long removal, refused at the removal directory's making and at the rename.
+    for (unsigned n = 1; n <= 2; n++) {
+        setup();
+        CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+        CHECK_EQ(refused_at(n, remove_big), FS_NOMEM);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);
+        CHECK_EQ(st.size, sizeof mb3);
+        CHECK_EQ(remove_big(), FS_OK);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
     // An empty directory's removal, refused at its second and third.
     for (unsigned n = 2; n <= 3; n++) {
         setup();
@@ -645,6 +689,344 @@ TEST(budget_refuses_partway) {
         fs_unmount();
         CHECK_EQ(fsck(), 0);
     }
+}
+
+// --- the background removal (decision 29) ---------------------------------------------------
+
+// The removal directory's own blocks, which stay once a removal made it.
+static const uint64_t rm_dir_bytes = 2 * 4096;
+
+static uint64_t free_now(void) {
+    uint64_t total = 0, free_bytes = 0;
+    CHECK_EQ(fs_space(&total, &free_bytes), FS_OK);
+    return free_bytes;
+}
+
+// fs_background() until it says there is no more: the calls that did a step.
+static unsigned run_background(void) {
+    unsigned steps = 0;
+    for (bool more = true; more;) {
+        CHECK_EQ(fs_background(&more), FS_OK);
+        if (more)
+            steps++;
+        if (steps > 100) {
+            CHECK(!"fs_background() without end");
+            break;
+        }
+    }
+    return steps;
+}
+
+// Whether the root's listing shows `name`.
+static bool listed(const char *name) {
+    fs_dir_t d;
+    fs_stat_t st;
+    bool seen = false;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_OK);
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
+        seen |= !strcmp(st.name, name);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    return seen;
+}
+
+TEST(long_removal_in_the_background) {
+    memset(mb3, 0x5A, sizeof mb3);
+    setup();
+    CHECK_EQ(run_background(), 0);              // the mount looked: nothing queued
+    uint64_t free0 = free_now() - rm_dir_bytes;
+    CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+    uint64_t free1 = free_now();
+    CHECK(free1 + sizeof mb3 <= free0 + rm_dir_bytes);
+    CHECK_EQ(fs_remove(&FS_USER, "/big"), FS_OK);
+    CHECK(!exists("/big"));
+    CHECK(!listed(".removing"));
+    CHECK(free_now() <= free1);                 // its space not back yet
+    // 3 MB in 1 MB steps: two cuts and the removal of the last.
+    CHECK_EQ(run_background(), 3);
+    CHECK_EQ(free_now(), free0);
+    CHECK_EQ(fs_ext4_removal_refused(), 0);
+    // A short file goes in the call.
+    CHECK_EQ(write_file("/small", mb3, 100u << 10), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/small"), FS_OK);
+    CHECK_EQ(run_background(), 0);
+    CHECK_EQ(free_now(), free0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// The removal directory is the backend's: no path reaches it, and the root's listing leaves it
+// out. One of the same name elsewhere is an ordinary name.
+TEST(removal_directory_is_hidden) {
+    setup();
+    CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/big"), FS_OK);       // makes it, with a file in it
+    fs_stat_t st;
+    fs_file_t f;
+    fs_dir_t d;
+    CHECK_EQ(fs_stat(&FS_USER, "/.removing", &st), FS_ACCES);
+    CHECK_EQ(fs_stat(&FS_USER, "/.removing/0", &st), FS_ACCES);
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/.removing", &st), FS_ACCES);
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/.removing"), FS_ACCES);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/.removing/0", FS_O_READ), FS_ACCES);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/.removing/x", FS_O_WRITE | FS_O_CREATE), FS_ACCES);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/.removing"), FS_ACCES);
+    CHECK_EQ(fs_remove(&FS_USER, "/.removing/0"), FS_ACCES);
+    CHECK_EQ(fs_remove(&FS_USER, "/.removing"), FS_ACCES);
+    CHECK_EQ(write_file("/g", "x", 1), FS_OK);
+    CHECK_EQ(fs_rename(&FS_USER, "/g", "/.removing/g", 0), FS_ACCES);
+    CHECK_EQ(fs_rename(&FS_USER, "/.removing/0", "/h", 0), FS_ACCES);
+    CHECK_EQ(fs_rename(&FS_USER, "/.removing", "/h", 0), FS_ACCES);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/d/../.removing", &st), FS_ACCES);
+    CHECK_EQ(fs_stat(&FS_USER, "\\.removing", &st), FS_ACCES);
+    CHECK_EQ(fs_set_times(&FS_USER, "/.removing", 1600000000), FS_ACCES);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d/.removing"), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/d/.removing", &st), FS_OK);
+    CHECK(!listed(".removing"));
+    CHECK(listed("g"));
+    CHECK_EQ(run_background(), 3);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// What was queued survives an unmount, a reset and the next mount: each mount looks again.
+TEST(removal_goes_on_after_a_mount) {
+    memset(mb3, 0x5A, sizeof mb3);
+    setup();
+    uint64_t free0 = free_now() - rm_dir_bytes;
+    CHECK_EQ(write_file("/a", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(write_file("/b", mb3, 3u << 19), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/a"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/b"), FS_OK);
+    bool more = false;
+    CHECK_EQ(fs_background(&more), FS_OK);              // one step
+    CHECK(more);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    mount_or_die();
+    CHECK_EQ(fs_background(&more), FS_OK);              // one more, then a reset
+    CHECK(more);
+    uint8_t *cut = malloc(IMAGE_BYTES);                 // the card as the reset leaves it
+    CHECK(cut != NULL);
+    if (!cut)
+        return;
+    memcpy(cut, rd.image, IMAGE_BYTES);
+    fs_unmount();
+    memcpy(rd.image, cut, IMAGE_BYTES);
+    free(cut);
+    mount_or_die();
+    // /a had 3 steps and /b 2; two were taken.
+    CHECK_EQ(run_background(), 3);
+    CHECK_EQ(free_now(), free0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    // A card whose queue the mount must find, while nothing is queued before it: the work done,
+    // then the card as a reset just after a removal left it.
+    setup();
+    CHECK_EQ(write_file("/a", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/a"), FS_OK);
+    cut = malloc(IMAGE_BYTES);
+    CHECK(cut != NULL);
+    if (!cut)
+        return;
+    memcpy(cut, rd.image, IMAGE_BYTES);
+    CHECK_EQ(run_background(), 3);
+    fs_unmount();
+    memcpy(rd.image, cut, IMAGE_BYTES);
+    free(cut);
+    mount_or_die();
+    CHECK_EQ(run_background(), 3);
+    CHECK_EQ(free_now(), free0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// Fills the card with /fill until a write says FS_NOSPC.
+static void fill_card(void) {
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/fill", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    for (;;) {
+        size_t put = 0;
+        fs_err_t err = fs_write(&f, mb3, 64u << 10, &put);
+        if (err != FS_OK) {
+            CHECK_EQ(err, FS_NOSPC);
+            break;
+        }
+    }
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+// On a full card the rename into the removal directory can't take a name, nor the directory be
+// made: the file is removed in the call, as before.
+TEST(full_card_removes_in_the_call) {
+    for (int made = 0; made <= 1; made++) {
+        setup();
+        if (made) {                             // the removal directory there already
+            CHECK_EQ(write_file("/x", mb3, sizeof mb3), FS_OK);
+            CHECK_EQ(fs_remove(&FS_USER, "/x"), FS_OK);
+            CHECK_EQ(run_background(), 3);
+        }
+        CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+        fill_card();
+        uint64_t free1 = free_now();
+        CHECK_EQ(fs_remove(&FS_USER, "/big"), FS_OK);
+        CHECK(!exists("/big"));
+        CHECK(free_now() >= free1 + sizeof mb3);        // freed in the call
+        CHECK_EQ(run_background(), 0);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
+}
+
+// A step refused at its start (decision 33) leaves the card writable, and backs off: the next
+// try after 2 calls, then 4, and so on to 64. The count of refusals in a row is the log's.
+TEST(refused_steps_back_off) {
+    setup();
+    CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/big"), FS_OK);
+    bool more = false;
+    ext4_mem_set_budget(1);
+    for (unsigned k = 1; k <= 8; k++) {
+        CHECK_EQ(fs_background(&more), FS_NOMEM);
+        CHECK(more);
+        CHECK_EQ(fs_ext4_removal_refused(), k);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        unsigned wait = 1u << (k < 6 ? k : 6);
+        for (unsigned i = 0; i < wait; i++) {
+            CHECK_EQ(fs_background(&more), FS_OK);      // waiting: nothing tried
+            CHECK(more);
+        }
+    }
+    ext4_mem_set_budget(0);
+    CHECK_EQ(run_background(), 3);
+    CHECK_EQ(fs_ext4_removal_refused(), 0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// An inode changed behind the backend, as another system could leave it: a flag set, or a size.
+static void inode_edit(const char *path, uint32_t flag, const uint64_t *size) {
+    ext4_file f;
+    CHECK_EQ(ext4_fopen2(&f, path, O_RDONLY), EOK);
+    uint32_t ino = f.inode;
+    ext4_fclose(&f);
+    struct ext4_inode_ref ref;                  // outside the journal, then written at once
+    CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), ino, &ref), EOK);
+    if (flag)
+        ext4_inode_set_flag(ref.inode, flag);
+    if (size)
+        ext4_inode_set_size(ref.inode, *size);
+    ref.dirty = true;
+    CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    CHECK_EQ(ext4_cache_flush("/"), EOK);
+}
+
+// The path of the first entry in the removal directory, read through lwext4 (no path of the
+// layer's reaches it); "" when it has none.
+static void first_queued(char *path, size_t cap) {
+    uint64_t off = 0;
+    uint32_t dir = 0, ino = 0;
+    uint8_t type = 0;
+    char name[256];
+    // The directory's inode from its entry in the root.
+    for (off = 0; ext4_dir_entry_at("/", EXT4_INODE_ROOT_INDEX, &off, &dir, &type, name) == EOK;)
+        if (!strcmp(name, ".removing"))
+            break;
+    for (off = 0; ext4_dir_entry_at("/", dir, &off, &ino, &type, name) == EOK;)
+        if (strcmp(name, ".") && strcmp(name, "..")) {
+            snprintf(path, cap, "/.removing/%s", name);
+            return;
+        }
+    path[0] = 0;
+}
+
+// An entry no step can remove doesn't hold up the rest. One whose flags forbid cutting it is
+// refused in the call, as before, and never queued; one that gets such a flag after it was
+// queued is left there, and the files behind it go on.
+TEST(queue_goes_past_an_entry_it_cannot_cut) {
+    memset(mb3, 0x5A, sizeof mb3);
+    setup();
+    uint64_t free0 = free_now() - rm_dir_bytes;
+    CHECK_EQ(write_file("/a", mb3, sizeof mb3), FS_OK);
+    inode_edit("/a", EXT4_INODE_FLAG_IMMUTABLE, NULL);
+    CHECK(fs_remove(&FS_USER, "/a") != FS_OK);
+    CHECK(exists("/a"));
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    // Queued first, then made immutable: left, and /b behind it removed.
+    CHECK_EQ(write_file("/q", mb3, 3u << 19), FS_OK);    // 1.5 MB each: the card is 16 MB
+    CHECK_EQ(write_file("/b", mb3, 3u << 19), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/q"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/b"), FS_OK);
+    char queued[sizeof "/.removing/" + 255];
+    first_queued(queued, sizeof queued);
+    CHECK(queued[0] != 0);
+    inode_edit(queued, EXT4_INODE_FLAG_IMMUTABLE, NULL);
+    uint64_t before = free_now();
+    CHECK_EQ(run_background(), 2);              // /b's two steps; /q is passed over
+    CHECK_EQ(free_now(), before + (3u << 19));
+    CHECK(free_now() < free0);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// Blocks more than a step past a queued file's size: damage, and the card read-only, rather than
+// freeing them all in one transaction (or, at a size of 0, not at all).
+TEST(blocks_past_the_size_are_damage) {
+    for (uint64_t size = 0; size <= 4096; size += 4096) {
+        setup();
+        CHECK_EQ(write_file("/a", mb3, sizeof mb3), FS_OK);
+        CHECK_EQ(fs_remove(&FS_USER, "/a"), FS_OK);
+        char queued[sizeof "/.removing/" + 255];
+        first_queued(queued, sizeof queued);
+        inode_edit(queued, 0, &size);
+        bool more = false;
+        CHECK_EQ(fs_background(&more), FS_CORRUPT);
+        CHECK(!more);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_DAMAGE);
+        fs_unmount();
+    }
+}
+
+// A file with another name is only unlinked: its blocks stay with the other name.
+TEST(linked_file_is_unlinked) {
+    setup();
+    CHECK_EQ(write_file("/a", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(ext4_flink("/a", "/b"), EOK);
+    uint64_t free1 = free_now();
+    CHECK_EQ(fs_remove(&FS_USER, "/a"), FS_OK);
+    CHECK_EQ(run_background(), 0);
+    CHECK_EQ(free_now(), free1);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/b", &st), FS_OK);
+    CHECK_EQ(st.size, sizeof mb3);
+    CHECK_EQ(fs_remove(&FS_USER, "/b"), FS_OK);         // the last name: the background's
+    CHECK_EQ(run_background(), 3);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// A replace hands the file it displaces to the background when it is long, and removes it at
+// once when it is short.
+TEST(replace_displaces_to_the_background) {
+    memset(mb3, 0x5A, sizeof mb3);
+    setup();
+    uint64_t free0 = free_now() - rm_dir_bytes;
+    CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(write_file("/new", "new", 3), FS_OK);
+    CHECK_EQ(fs_rename(&FS_USER, "/new", "/big", FS_RENAME_REPLACE), FS_OK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);
+    CHECK_EQ(st.size, 3);
+    CHECK(!exists("/new"));
+    CHECK_EQ(run_background(), 3);
+    CHECK_EQ(write_file("/new", "newer", 5), FS_OK);
+    CHECK_EQ(fs_rename(&FS_USER, "/new", "/big", FS_RENAME_REPLACE), FS_OK);
+    CHECK_EQ(run_background(), 0);
+    CHECK_EQ(fs_remove(&FS_USER, "/big"), FS_OK);
+    CHECK_EQ(free_now(), free0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
 }
 
 // Emptying a file as it opens goes through the journal. lwext4's open starts a transaction only
@@ -946,6 +1328,15 @@ TEST_MAIN(
     RUN(readonly_reads_go_on);
     RUN(budget_refuses_at_the_start);
     RUN(budget_refuses_partway);
+    RUN(long_removal_in_the_background);
+    RUN(removal_directory_is_hidden);
+    RUN(removal_goes_on_after_a_mount);
+    RUN(full_card_removes_in_the_call);
+    RUN(refused_steps_back_off);
+    RUN(linked_file_is_unlinked);
+    RUN(queue_goes_past_an_entry_it_cannot_cut);
+    RUN(blocks_past_the_size_are_damage);
+    RUN(replace_displaces_to_the_background);
     RUN(truncating_open_is_journalled);
     RUN(damage_in_a_call_that_writes);
     RUN(dotdot_by_the_path);

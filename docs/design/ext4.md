@@ -1379,6 +1379,28 @@ backends.
   name is kept as typed, where FatFs trimmed it: what phase 4 makes the rule (§6). The
   differential test draws names neither rule touches. Protected paths still match without case
   or trailing dots, which only protects more.
+- **The background removal and the replace (decision 29), #1267's second pull request.** The
+  removal directory is the backend's own, `/.removing` in the root (the user's choice,
+  2026-12-14), not among the staging directories: the staging sweep empties those, and the layer
+  doesn't know the card's layout. It is left out of the root's listing, and every path into it
+  is `FS_ACCES`. A file goes there when its blocks reach past one truncation step (1 MB) and it
+  has no other name; a shorter one, or one with another name, is removed in the call. The steps
+  run from a layer call, `fs_background()`, one 1 MB cut a call, which the card poll makes
+  (#1271); every mount looks in the directory again, which is how a reset's leftovers are
+  finished (in place of the staging sweep). A step refused backs off, 2 calls doubling to 64, and
+  `fs_ext4_removal_refused()` counts refusals in a row for #1271's log line. Space waiting there
+  isn't free: a write may say `FS_NOSPC` until the steps run. On a full card the rename can't
+  take a name there (`ext4_room_to_add()`), so the file is removed in the call, as before; a
+  replace there is `FS_NOSPC`, since both of its names need room. A file whose flags forbid
+  cutting it (append-only, immutable: another system's) is never queued, and lwext4 refuses its
+  removal as before; one that gets such a flag after it was queued is passed over, so one entry
+  can't hold up the rest. Any other step failure but memory, the card or room, and blocks more
+  than a step past a queued file's size, are damage: the card goes read-only (decision 34).
+  A non-directory named `/.removing` is damage likewise (SOS formats its cards). A replace is
+  `FS_OK` once its rename commits, whatever removing a short displaced file then meets.
+  `fs_rename()`'s `FS_RENAME_REPLACE` replaces a file through `ext4_frename_replace()`, and the
+  file it displaces goes the same way; FatFs and `fs_mem` say `FS_INVAL`. No caller uses the
+  replace yet (`stage.c` as it is until the replace passes the cut tests, §2).
 - **`FS_NOTDIR`.** FatFs and `fs_mem` say `FS_NOPATH` for a file on the way; ext4 says
   `FS_NOTDIR`, whose words (`not a directory`) the layer already has (#1253, #1255). Callers
   that act on `FS_NOPATH` (cron, the certificate store, mail, the shell's patterns, `sums.c`)
