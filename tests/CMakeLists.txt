@@ -1652,17 +1652,24 @@ target_include_directories(test_mail_folder_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE
 target_link_libraries(test_mail_folder_fatfs PRIVATE fatfs_host)
 add_test(NAME mail_folder_fatfs COMMAND test_mail_folder_fatfs)
 # src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
-# FatFs card in RAM.
-add_executable(test_mail_sync test_mail_sync.c mail_fake_server.c fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
+# card through the file layer: its card in memory (FS_MEM_SRC, room for 1024 entries; over ext4
+# as its twin), and as test_mail_sync_fatfs a FatFs card in RAM (MAIL_SYNC_FATFS), with the
+# swapped card compared sector by sector and the power cuts after each write.
+set(MAIL_SYNC_SOURCES test_mail_sync.c mail_fake_server.c ${SOS_ROOT}/src/mail/sync.c
     ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
-    ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
-    ${SOS_ROOT}/src/files/fsck_exfat.c
-    ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES}
-    ${FS_FAT_SRC})
+    ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES})
+add_executable(test_mail_sync ${MAIL_SYNC_SOURCES} ${FS_MEM_SRC})
 target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_mail_sync PRIVATE fatfs_host)
+target_compile_definitions(test_mail_sync PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME mail_sync COMMAND test_mail_sync)
+add_executable(test_mail_sync_fatfs ${MAIL_SYNC_SOURCES} fsck_disk.c ${SOS_ROOT}/src/files/fsck.c
+    ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c ${FS_FAT_SRC})
+target_include_directories(test_mail_sync_fatfs PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_mail_sync_fatfs PRIVATE MAIL_SYNC_FATFS=1)
+target_link_libraries(test_mail_sync_fatfs PRIVATE fatfs_host)
+add_test(NAME mail_sync_fatfs COMMAND test_mail_sync_fatfs)
 # src/mail/change.c and sync.c's push (2d): local changes, a cut before each card step, and
 # what the next sync sends, against the fake server; through the file layer over its card in
 # memory (over ext4 as its twin).
@@ -2668,3 +2675,4 @@ sos_ext4_twin(test_mail_change)
 if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
 endif()
+sos_ext4_twin(test_mail_sync)
