@@ -1401,6 +1401,16 @@ backends.
   `fs_rename()`'s `FS_RENAME_REPLACE` replaces a file through `ext4_frename_replace()`, and the
   file it displaces goes the same way; FatFs and `fs_mem` say `FS_INVAL`. No caller uses the
   replace yet (`stage.c` as it is until the replace passes the cut tests, §2).
+- **Emptying a long file** (#1297, the user's choice, 2026-12-14): decision 29 bounds a removal
+  but not an `FS_O_TRUNC` open, which lwext4 cuts in the call (about 40 ms a megabyte). An
+  emptying open of a file of one name whose blocks reach past a step makes a new empty file in
+  `/.removing` with the old one's mode, owner and modification time, and renames it over the
+  old in one transaction (`ext4_frename_replace()`), which sends the old to the background.
+  Each of its transactions is a call of its own, so a refusal leaves the file as it was. The
+  file's identity changes; the layer's table follows the open's key. A file with a second name
+  (the swap would leave the other name on the old contents) or one on a full card is cut in
+  the call, as before. `fs_truncate()` keeps the identity, so a cut that would free more than a
+  step is `FS_INVAL`; only SFTP's setstat size could ask for one.
 - **`FS_NOTDIR`.** FatFs and `fs_mem` say `FS_NOPATH` for a file on the way; ext4 says
   `FS_NOTDIR`, whose words (`not a directory`) the layer already has (#1253, #1255). Callers
   that act on `FS_NOPATH` (cron, the certificate store, mail, the shell's patterns, `sums.c`)

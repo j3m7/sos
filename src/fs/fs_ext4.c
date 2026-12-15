@@ -61,6 +61,11 @@
 //     rename can't take a name (ENOSPC, ext4_room_to_add()), so the file is removed in the call,
 //     as before. The space comes back as the steps run: until then fs_space() doesn't count it,
 //     and a write may say FS_NOSPC.
+//   - Emptying a long file (#1297): an FS_O_TRUNC open of a file of one name whose blocks reach
+//     past a step swaps in a new empty file (swap_empty()) with the old one's mode, owner and
+//     time, and the old one goes to the removal directory: the call stays short, and the file's
+//     identity is new. A file with another name, or one on a full card, is cut in the call.
+//     fs_truncate() refuses a cut freeing more than a step (FS_INVAL): it keeps the identity.
 // Paths are canonicalised into two static buffers (FS_EXT4_PATH_MAX each), not on the stack:
 // the layer's entry pair serialises every call (§4.6).
 
@@ -506,6 +511,12 @@ static fs_err_t stamp(uint32_t ino, int64_t t) {
 
 // --- files ----------------------------------------------------------------------------------
 
+// The background removal's, below.
+static int inode_reach(uint32_t ino, uint64_t *mapped, uint64_t *size, uint32_t *links,
+                       bool *fixed);
+static int long_removal(uint32_t ino, bool *is_long);
+static fs_err_t swap_empty(uint32_t old);
+
 static fs_err_t e_open(fs_file_store_t *s, const char *path, unsigned flags, fs_key_t *key) {
     e4_file_t *h = hfile(s);
     memset(h, 0, sizeof *h);
@@ -531,10 +542,24 @@ static fs_err_t e_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
     bool truncates = at.ino && (flags & FS_O_TRUNC);
     if (ro && ((flags & FS_O_WRITE) || truncates || !at.ino))
         return FS_ROFS;
+    bool in_place = truncates;
+    if (truncates) {
+        bool is_long = false;
+        call_start();
+        err = call_end(long_removal(at.ino, &is_long), true);
+        if (err == FS_OK && is_long)
+            err = swap_empty(at.ino);
+        if (err == FS_OK && is_long)
+            in_place = false;                   // path_a names an empty file now
+        else if (err != FS_OK && err != FS_NOSPC)
+            return err;
+        // FS_NOSPC: a full card has no room for a second inode, so the file is cut in the call,
+        // as before.
+    }
     int of = !(flags & FS_O_WRITE) ? O_RDONLY : (flags & FS_O_READ) ? O_RDWR : O_WRONLY;
     if (!at.ino)
         of |= O_CREAT;                          // its directory is there: walk() saw it
-    if (truncates)
+    if (in_place)
         of |= O_TRUNC;                          // in transactions of its own (ext4_trunc_inode)
     call_start();
     int r = ext4_fopen2(&h->f, path_a, of);
@@ -657,12 +682,25 @@ static fs_err_t e_file_id(const fs_file_store_t *s, fs_id_t *id) {
     return FS_OK;
 }
 
+// A cut that would free blocks more than one step (FS_EXT4_STEP) past the position is FS_INVAL
+// (#1297, decision 2 of 2026-12-14): lwext4 frees them in the call, about 40 ms a megabyte. An
+// emptying open swaps the inode instead (swap_empty()); a cut keeps the file's identity, so it
+// can't. Only SFTP's setstat size asks for a large one.
 static fs_err_t e_truncate(fs_file_store_t *s) {
     e4_file_t *h = hfile(s);
     if (ro)
         return FS_ROFS;
     if (h->f.fpos >= size_now(h))
         return FS_OK;                           // nothing cut: no change to stamp, as FatFs
+    uint64_t mapped = 0, size = 0;
+    uint32_t links = 0;
+    bool fixed = false;
+    call_start();
+    fs_err_t err = call_end(inode_reach(h->f.inode, &mapped, &size, &links, &fixed), false);
+    if (err != FS_OK)
+        return err;
+    if (mapped > h->f.fpos && mapped - h->f.fpos > FS_EXT4_STEP)
+        return FS_INVAL;
     call_start();
     int r = ext4_ftruncate(&h->f, h->f.fpos);
     h->written = true;
@@ -941,6 +979,72 @@ static fs_err_t to_background(void) {
     if (err == FS_OK)
         rm_pending = true;
     return err;
+}
+
+// An inode's mode, owner and modification time, as swap_empty() copies them.
+static int inode_attrs(uint32_t ino, uint32_t *mode, uint32_t *uid, uint32_t *gid,
+                       uint32_t *mtime) {
+    struct ext4_fs *fs = ext4_mount_fs(MP);
+    if (!fs)
+        return ENODEV;
+    struct ext4_inode_ref ref;
+    int r = ext4_fs_get_inode_ref(fs, ino, &ref);
+    if (r != EOK)
+        return r;
+    *mode = ext4_inode_get_mode(&fs->sb, ref.inode);
+    *uid = ext4_inode_get_uid(ref.inode);
+    *gid = ext4_inode_get_gid(ref.inode);
+    *mtime = ext4_inode_get_modif_time(ref.inode);
+    return ext4_fs_put_inode_ref(&ref);
+}
+
+// `path_a`, file `old` of one name with more than one step to free, emptied without cutting it
+// (#1297, decision 2 of 2026-12-14): a new empty file is made in the removal directory, given
+// `old`'s mode, owner and modification time, and renamed over `path_a` in one transaction
+// (ext4_frename_replace()), which moves `old` into the removal directory for fs_background() to
+// cut. The file's identity changes (a new inode): the caller's open gives the new key. Bounded:
+// a few small transactions, whatever the file's size. FS_NOSPC: no room for the new inode or a
+// name (a full card); `path_a` is as it was. A failure after the new file was made leaves it in
+// the removal directory, where the background removes it.
+static fs_err_t swap_empty(uint32_t old) {
+    char made[RM_PATH_MAX], to[RM_PATH_MAX];
+    uint32_t dir = 0, mode = 0, uid = 0, gid = 0, mtime = 0;
+    call_start();
+    fs_err_t err = call_end(inode_attrs(old, &mode, &uid, &gid, &mtime), true);
+    if (err == FS_OK)
+        err = rm_dir(&dir);
+    if (err == FS_OK)
+        err = rm_free_name(dir, made);
+    if (err != FS_OK)
+        return err;
+    ext4_file f;
+    call_start();
+    int r = ext4_fopen2(&f, made, O_WRONLY | O_CREAT);
+    uint32_t ino = r == EOK ? f.inode : 0;
+    if (r == EOK)
+        r = ext4_fclose(&f);
+    err = call_end(r, true);
+    if (err != FS_OK)
+        return err;
+    rm_pending = true;
+    // A transaction each, a call each: a refusal at the start of one leaves a whole file in the
+    // removal directory, which is no harm done.
+    call_start();
+    err = call_end(ext4_mode_set(made, mode & 07777), true);
+    if (err == FS_OK) {
+        call_start();
+        err = call_end(ext4_owner_set(made, uid, gid), true);
+    }
+    if (err == FS_OK) {
+        call_start();
+        err = call_end(ext4_inode_mtime_set(MP, ino, mtime), true);
+    }
+    if (err == FS_OK)
+        err = rm_free_name(dir, to);
+    if (err != FS_OK)
+        return err;
+    call_start();
+    return call_end(ext4_frename_replace(made, path_a, to), true);
 }
 
 static fs_err_t e_remove(const char *path) {

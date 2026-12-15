@@ -461,6 +461,14 @@ static fs_err_t op_step(void) {
     return fs_background(&more);
 }
 
+static fs_err_t op_empty_long(void) {
+    fs_file_t f;
+    fs_err_t err = fs_open(&f, &FS_USER, "/long", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+    if (err != FS_OK)
+        return err;
+    return fs_close(&f);
+}
+
 static fs_err_t op_replace(void) {
     return fs_rename(&FS_USER, "/f", "/long", FS_RENAME_REPLACE);
 }
@@ -478,6 +486,7 @@ static const op_t ops[] = {
     { "remove 1.5 MB to the background", prep_long, op_remove_long },
     { "a background step", prep_queued, op_step },
     { "replace 1.5 MB", prep_long, op_replace },
+    { "empty 1.5 MB by a swap", prep_long, op_empty_long },
 };
 
 // Every allocation of each call above failed in turn (decision 32's sweep, through the layer).
@@ -607,12 +616,13 @@ TEST(budget_refuses_at_the_start) {
 
 // A later transaction of a call refused. If an earlier one changed something, the call's work is
 // part done, which is a failure inside it, and the card read-only; if none did, nothing was done
-// and the card stays writable. Emptying a 3 MB file as it opens truncates in 1 MB steps, a
-// transaction each; removing an empty directory runs three, of
+// and the card stays writable. Emptying a 3 MB file with a second name as it opens truncates in
+// 1 MB steps, a transaction each; removing an empty directory runs three, of
 // which only the last, the unlink, changes anything. A long removal (decision 29) makes the
 // removal directory, then renames the file into it: two calls, each refused at its start.
 static int (*backend_hook)(void);
 static unsigned hook_calls, refuse_at;
+static unsigned run_background(void);
 
 static int refuse_nth(void) {
     if (++hook_calls == refuse_at)
@@ -647,9 +657,11 @@ static fs_err_t remove_empty(void) {
 TEST(budget_refuses_partway) {
     memset(mb3, 0x5A, sizeof mb3);
     fs_stat_t st;
-    // Emptying it: the first step refused, nothing is done.
+    // Emptying a file with a second name, so that it is cut in place (#1297): the first step
+    // refused, nothing is done.
     setup();
     CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(ext4_flink("/big", "/big2"), EOK);
     CHECK_EQ(refused_at(1, empty_big), FS_NOMEM);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
     CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);
@@ -657,6 +669,7 @@ TEST(budget_refuses_partway) {
     // The second: the first 1 MB step was done.
     setup();
     CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(ext4_flink("/big", "/big2"), EOK);
     CHECK_EQ(refused_at(2, empty_big), FS_NOMEM);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_REFUSED_PARTWAY);
     writes_refused();
@@ -667,6 +680,22 @@ TEST(budget_refuses_partway) {
     mount_or_die();
     CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);    // part done: still there, shorter
     CHECK(st.size < sizeof mb3);
+    // Emptying it with one name: the swap (#1297), six calls of a transaction each (the removal
+    // directory, the new file, its mode, owner and time, the replace), each refused at its start.
+    // The file is as it was, and a new file left in the removal directory goes in the background.
+    for (unsigned n = 1; n <= 6; n++) {
+        setup();
+        CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+        CHECK_EQ(refused_at(n, empty_big), FS_NOMEM);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);
+        CHECK_EQ(st.size, sizeof mb3);
+        CHECK_EQ(run_background(), n >= 3 ? 1 : 0);
+        CHECK_EQ(empty_big(), FS_OK);
+        CHECK_EQ(run_background(), 3);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
     // A long removal, refused at the removal directory's making and at the rename.
     for (unsigned n = 1; n <= 2; n++) {
         setup();
@@ -1030,6 +1059,118 @@ TEST(replace_displaces_to_the_background) {
     CHECK_EQ(fsck(), 0);
 }
 
+// --- emptying a long file (#1297) -------------------------------------------------------------
+
+// An emptying open of a file whose blocks reach past one step swaps in a new empty file with
+// the old one's mode, owner and time (a new identity), and the old one's blocks go in the
+// background. The open's handle is on the new file.
+TEST(long_truncating_open_swaps) {
+    memset(mb3, 0x5A, sizeof mb3);
+    setup();
+    uint64_t free0 = free_now() - rm_dir_bytes;
+    CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/big", 0640), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/big", 1001, 1002), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_USER, "/big", 1600000000), FS_OK);
+    fs_stat_t before, now_st;
+    CHECK_EQ(fs_stat(&FS_USER, "/big", &before), FS_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/big", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_size(&f), 0);
+    fs_id_t id;
+    CHECK_EQ(fs_file_id(&f, &id), FS_OK);
+    CHECK(id.ino != before.id.ino || id.gen != before.id.gen);
+    CHECK_EQ(fs_stat(&FS_USER, "/big", &now_st), FS_OK);
+    CHECK_EQ(now_st.size, 0);
+    CHECK(now_st.id.ino == id.ino && now_st.id.gen == id.gen);
+    CHECK_EQ(now_st.mode, 0640);
+    CHECK_EQ(now_st.uid, 1001);
+    CHECK_EQ(now_st.gid, 1002);
+    CHECK_EQ(now_st.mtime, 1600000000);
+    CHECK(!listed(".removing"));
+    size_t put = 0;
+    CHECK_EQ(fs_write(&f, "short", 5, &put), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/big", &now_st), FS_OK);
+    CHECK_EQ(now_st.size, 5);
+    CHECK_EQ(now_st.mtime, clock_now);          // stamped at its close, as an emptied file is
+    CHECK_EQ(run_background(), 3);              // the old 3 MB, as a removal frees them
+    CHECK_EQ(fs_remove(&FS_USER, "/big"), FS_OK);
+    CHECK_EQ(free_now(), free0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// A file whose blocks reach one step or less is cut in place, and keeps its identity; so is one
+// with another name (the swap would leave the other name on the old contents).
+TEST(short_or_linked_truncating_open_cuts_in_place) {
+    memset(mb3, 0x5A, sizeof mb3);
+    setup();
+    CHECK_EQ(write_file("/short", mb3, FS_EXT4_STEP), FS_OK);
+    CHECK_EQ(write_file("/a", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(ext4_flink("/a", "/b"), EOK);
+    const char *paths[] = { "/short", "/a" };
+    for (size_t i = 0; i < 2; i++) {
+        fs_stat_t before;
+        CHECK_EQ(fs_stat(&FS_USER, paths[i], &before), FS_OK);
+        fs_file_t f;
+        CHECK_EQ(fs_open(&f, &FS_USER, paths[i], FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+        fs_id_t id;
+        CHECK_EQ(fs_file_id(&f, &id), FS_OK);
+        CHECK(id.ino == before.id.ino && id.gen == before.id.gen);
+        CHECK_EQ(fs_size(&f), 0);
+        CHECK_EQ(fs_close(&f), FS_OK);
+    }
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/b", &st), FS_OK);
+    CHECK_EQ(st.size, 0);                       // the other name sees the cut
+    CHECK_EQ(run_background(), 0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// On a full card there is no room for the new inode: the file is cut in the call, as before.
+TEST(full_card_truncates_in_the_call) {
+    memset(mb3, 0x5A, sizeof mb3);
+    setup();
+    CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+    fs_stat_t before;
+    CHECK_EQ(fs_stat(&FS_USER, "/big", &before), FS_OK);
+    fill_card();
+    uint64_t free1 = free_now();
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/big", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    fs_id_t id;
+    CHECK_EQ(fs_file_id(&f, &id), FS_OK);
+    CHECK(id.ino == before.id.ino && id.gen == before.id.gen);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(free_now() >= free1 + sizeof mb3);    // freed in the call
+    CHECK_EQ(run_background(), 0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// fs_truncate() keeps the file's identity, so a cut freeing more than one step is refused
+// (FS_INVAL) and changes nothing; one step or less goes through.
+TEST(long_cut_is_refused) {
+    memset(mb3, 0x5A, sizeof mb3);
+    setup();
+    CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/big", FS_O_READ | FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_seek(&f, sizeof mb3 - FS_EXT4_STEP - 4096), FS_OK);
+    CHECK_EQ(fs_truncate(&f), FS_INVAL);
+    CHECK_EQ(fs_size(&f), sizeof mb3);
+    CHECK_EQ(fs_seek(&f, sizeof mb3 - FS_EXT4_STEP), FS_OK);
+    CHECK_EQ(fs_truncate(&f), FS_OK);
+    CHECK_EQ(fs_size(&f), sizeof mb3 - FS_EXT4_STEP);
+    CHECK_EQ(fs_seek(&f, 0), FS_OK);
+    CHECK_EQ(fs_truncate(&f), FS_INVAL);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
 // Emptying a file as it opens goes through the journal. lwext4's open starts a transaction only
 // for O_CREAT, which the backend gives only for a missing file; the truncation starts its own.
 static unsigned started;
@@ -1338,6 +1479,10 @@ TEST_MAIN(
     RUN(queue_goes_past_an_entry_it_cannot_cut);
     RUN(blocks_past_the_size_are_damage);
     RUN(replace_displaces_to_the_background);
+    RUN(long_truncating_open_swaps);
+    RUN(short_or_linked_truncating_open_cuts_in_place);
+    RUN(full_card_truncates_in_the_call);
+    RUN(long_cut_is_refused);
     RUN(truncating_open_is_journalled);
     RUN(damage_in_a_call_that_writes);
     RUN(dotdot_by_the_path);
