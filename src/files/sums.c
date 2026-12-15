@@ -152,23 +152,17 @@ static const char *start_hash(sums_job_t *j) {
     return NULL;
 }
 
-// Whether `path` is a directory, by a look at it as `who`. Not inlined: the fs_stat_t (288 bytes)
-// is this frame's alone.
-static __attribute__((noinline)) bool is_dir(const fs_cred_t *who, const char *path) {
-    fs_stat_t st;
-    return fs_stat(who, path, &st) == FS_OK && st.kind == FS_KIND_DIR;
-}
-
-// Open `path` for hashing, as `who`. NULL on success, else why not (FatFs's FR_NO_FILE for a
-// directory, the layer's FS_NOENT, is said as such); *missing for no such file or directory.
+// Open `path` for hashing, as `who`. NULL on success, else why not (a directory, FS_ISDIR, is
+// said as such); *missing for no such file or directory, a file on the way included (FS_NOPATH
+// over FatFs, FS_NOTDIR over ext4).
 static const char *open_file(const fs_cred_t *who, sums_job_t *j, const char *path,
                              bool *missing) {
     *missing = false;
     fs_err_t err = fs_open(&j->f, who, path, FS_O_READ);
-    if (err == FS_NOENT && (!strcmp(path, "/") || is_dir(who, path)))
+    if (err == FS_ISDIR)
         return "is a directory";
     if (err != FS_OK) {
-        *missing = err == FS_NOENT || err == FS_NOPATH;
+        *missing = err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
         return fs_strerror(err);
     }
     const char *why = start_hash(j);

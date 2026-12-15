@@ -1884,6 +1884,14 @@ target_include_directories(test_glob_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_libraries(test_glob_fatfs PRIVATE fatfs_host)
 add_test(NAME glob_fatfs COMMAND test_glob_fatfs)
+# glob_fs.c through the file layer's backend in memory (FS_MEM_SRC), and over ext4 as its twin
+# (#1268): a file where the pattern needs a directory has no matches on both backends.
+add_executable(test_glob_fs test_glob_fs.c ${SOS_ROOT}/src/files/glob_fs.c
+    ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${FS_MEM_SRC})
+target_include_directories(test_glob_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME glob_fs COMMAND test_glob_fs)
 # src/files/script_fs.c, `sh <file>`'s card reader, on real FatFs through the file layer's FatFs
 # backend: reads from an offset, the identity script.c compares (decision 23), the results its
 # failures are worded from, the shell's cred.
@@ -2456,6 +2464,16 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
     add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
     target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
     add_test(NAME fs_ext4 COMMAND test_fs_ext4)
+    # The differential test (#1268): the same random calls through the layer on FatFs and on
+    # lwext4, each on its RAM disk, compared call by call (tests/test_fs_diff.c). ctest runs a
+    # fixed set of seeds; --seeds, --from and --steps for longer runs by hand.
+    add_executable(test_fs_diff test_fs_diff.c ${FS_FAT_TEST_SOURCES} ${SOS_ROOT}/src/fs/fs_ext4.c)
+    target_include_directories(test_fs_diff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+    target_link_libraries(test_fs_diff PRIVATE fatfs_host sos_ext4_host)
+    target_link_options(test_fs_diff PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
+        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate -Wl,--wrap=f_read
+        -Wl,--wrap=f_lseek -Wl,--wrap=f_gets -Wl,--wrap=get_fattime)
+    add_test(NAME fs_diff COMMAND test_fs_diff)
     # Allocation failures: every allocation of the workload failed in turn (test_ext4_nomem.c).
     # A by-hand tool, not a test (decision 32, docs/design/ext4.md §12): built, not run by ctest.
     add_executable(test_ext4_nomem test_ext4_nomem.c)
@@ -2583,3 +2601,10 @@ sos_ext4_twin(test_edit_cmd)
 sos_ext4_twin(test_gzip)
 sos_ext4_twin(test_tar)
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
+sos_ext4_twin(test_files)
+sos_ext4_twin(test_sftp_fs)
+if (TARGET test_sftp_readdir_wolfssh)
+    sos_ext4_twin(test_sftp_readdir_wolfssh)
+    sos_ext4_twin(test_sftp_setstat_wolfssh)
+endif()
+sos_ext4_twin(test_glob_fs)

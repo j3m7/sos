@@ -82,8 +82,9 @@ static glob_open_t dir_open(glob_fs_t *fs, const char *path) {
         return GLOB_OPEN_FAILED;
     }
     // Not there, or a file: FatFs's FR_NO_PATH, FR_NO_FILE and FR_INVALID_NAME, the last now
-    // FS_INVAL or FS_NAMETOOLONG.
-    if (err == FS_NOPATH || err == FS_NOENT || err == FS_INVAL || err == FS_NAMETOOLONG)
+    // FS_INVAL or FS_NAMETOOLONG; over ext4 a file, itself or on the way, is FS_NOTDIR.
+    if (err == FS_NOPATH || err == FS_NOTDIR || err == FS_NOENT || err == FS_INVAL ||
+        err == FS_NAMETOOLONG)
         return GLOB_OPEN_NONE;
     failed(r, fs_strerror(err));
     return GLOB_OPEN_FAILED;

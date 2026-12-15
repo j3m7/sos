@@ -26,7 +26,7 @@ int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
     }
     int n = -1;
     fs_err_t err = fs_open(f, CRON_CRED, path, FS_O_READ);
-    if (err == FS_NOENT || err == FS_NOPATH) {
+    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR || err == FS_ISDIR) {
         n = CRON_FILE_NONE;
     } else if (err != FS_OK) {
         *why = "can't be opened";
@@ -72,9 +72,12 @@ const char *cron_port_write(const char *path, const char *buf, size_t len) {
     return why;
 }
 
-// 0, CRON_FILE_NONE for a name that isn't there (or a directory on the way), or -1.
+// 0, CRON_FILE_NONE for a name that isn't there (or a directory on the way, missing or a file:
+// FS_NOPATH over FatFs, FS_NOTDIR for a file over ext4), or -1.
 static int name_result(fs_err_t err) {
-    return err == FS_OK ? 0 : err == FS_NOENT || err == FS_NOPATH ? CRON_FILE_NONE : -1;
+    if (err == FS_OK)
+        return 0;
+    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR ? CRON_FILE_NONE : -1;
 }
 
 int cron_port_rename(const char *from, const char *to) {

@@ -67,7 +67,7 @@ static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
     }
     fs_file_t f;                                // where the FIL was: this frame's own
     fs_err_t err = fs_open(&f, READER, CERTSTORE_FILE, FS_O_READ);
-    if (err == FS_NOENT || err == FS_NOPATH) {
+    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR || err == FS_ISDIR) {
         *why = "no such file";
         return ST_MISSING;
     }
@@ -122,7 +122,7 @@ static bool present(const char **why) {
     uint64_t size;
     int64_t mtime;
     fs_err_t err = stat_file(&size, &mtime);
-    if (err == FS_NOENT || err == FS_NOPATH) {
+    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR) {
         *why = "no such file";
         return false;
     }

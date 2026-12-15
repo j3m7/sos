@@ -198,7 +198,7 @@ TEST(append_without_create) {
     CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/sys/log/new", FS_O_WRITE | FS_O_APPEND), FS_NOENT);
     CHECK(!exists("/sys/log/new"));
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/log/dir"), FS_OK);
-    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/sys/log/dir", FS_O_WRITE | FS_O_APPEND), FS_NOENT);
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/sys/log/dir", FS_O_WRITE | FS_O_APPEND), FS_ISDIR);
     CHECK_EQ(fs_open(&r, &FS_USER, "/sys/log/x", FS_O_READ), FS_OK);
     CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/sys/log/x", FS_O_WRITE | FS_O_APPEND), FS_OK);
     CHECK_EQ(fs_tell(&f), 2);

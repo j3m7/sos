@@ -550,7 +550,7 @@ static fs_err_t e_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
     }
     if (flags & FS_O_APPEND)
         h->f.fpos = h->f.fsize;                 // once, here: not at each write
-    h->written = truncates;
+    h->written = truncates || !at.ino;          // made or emptied: stamped at its close, as FatFs
     *key = (fs_key_t){ h->f.inode, h->gen };
     return FS_OK;
 }
@@ -661,6 +661,8 @@ static fs_err_t e_truncate(fs_file_store_t *s) {
     e4_file_t *h = hfile(s);
     if (ro)
         return FS_ROFS;
+    if (h->f.fpos >= size_now(h))
+        return FS_OK;                           // nothing cut: no change to stamp, as FatFs
     call_start();
     int r = ext4_ftruncate(&h->f, h->f.fpos);
     h->written = true;
@@ -721,7 +723,7 @@ static fs_err_t e_opendir(fs_dir_store_t *s, const char *path) {
     if (err != FS_OK)
         return err;
     if (!at.ino)
-        return FS_NOENT;
+        return FS_NOPATH;                // as FatFs: "no such directory"
     if (at.type != EXT4_DE_DIR)
         return FS_NOTDIR;
     call_start();
