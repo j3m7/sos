@@ -36,22 +36,31 @@
 // pipe), the rate and the current entry's directory. Every message clears it first.
 //
 // Dates: the card keeps UTC (time/README.md), as the header does, so the date is stored as it
-// is. A file gets it as its .part closes (fs_close_at(): no lookup), a directory as it is made
-// (fs_set_times()). Over FatFs nothing dates a directory afterwards (ext4.md §12, decision 21),
-// so the files extracted into it later leave its date as set; over ext4 they would not, and
-// tar will set directories' dates after its last entry instead (§4.4, phase 3).
+// is. A file gets it as its .part closes (fs_close_at(): no lookup). A directory is dated after
+// the last entry (fs_set_times()), as GNU tar does: over ext4 every entry made in a directory
+// stamps it (ext4.md §4.4), so a date set as it is made would not last. A directory this run
+// made gets the date of its directory entry, also one that comes after the directory was made
+// (by make_parents() for an earlier name, find -depth's order), and the later one of an entry
+// listed twice, as GNU tar does; one that was there before the run keeps its own, as does one
+// made on the way that has no entry of its own. The run keeps the first DIR_DATES of them (path
+// and date) in the job; past that one is dated as its entry comes and the log says so once, so
+// over ext4 the rest keep the extraction's date. Over FatFs nothing dates a directory afterwards
+// (§12, decision 21), so there a date set at the end is the same as one set as the entry comes.
+// A stopped run sets the dates it kept too, unless the card changed (its paths are another
+// card's).
 //
 // The card through the file layer (src/fs/fs.h), as the shell (files_cred()): every name comes
 // from the archive or the command line, so a protected path is the console's alone, as
 // files_write_allowed() says first. Results are worded by fs_strerror().
 //
 // Memory: the job (two file handles, the parser with its name and pax buffers, two 4 KB buffers,
-// paths: ~22 KB) and, for a gzipped archive, zlib's ~40 KB, refused at the start when that would
-// leave less than HEAP_KEEP free; one at a time across the shells (files/bigjob.h). Then the
-// hashes of the paths created: 8 bytes each, in 4 KB blocks as needed, up to 4096 (32 KB; a test
-// build's `mem limit tar` sets another count), in the PSRAM pool on a board with one. A block
-// that would leave less than HEAP_KEEP free in SRAM isn't taken, and the run says it can't
-// remember more paths: on a busy heap that can come before 4096 (#687).
+// paths, the DIR_DATES directories' paths and dates: ~26 KB) and, for a gzipped archive, zlib's
+// ~40 KB, refused at the start when that would leave less than HEAP_KEEP free; one at a time
+// across the shells (files/bigjob.h). Then the hashes of the paths created: 8 bytes each, in
+// 4 KB blocks as needed, up to 4096 (32 KB; a test build's `mem limit tar` sets another count),
+// in the PSRAM pool on a board with one. A block that would leave less than HEAP_KEEP free in
+// SRAM isn't taken, and the run says it can't remember more paths: on a busy heap that can come
+// before 4096 (#687).
 
 #include "files/tar.h"
 
@@ -95,7 +104,17 @@
 #define SEEN_BLOCKS (MEMLIMIT_TAR_PATHS_DEFAULT / SEEN_BLOCK)
 #endif
 #define LINE_MAX    (2 * TAR_NAME_MAX + 96)
+// Directories dated after the last entry: 16 paths and dates, 264 bytes each (4.2 KB of the job,
+// in SRAM with the rest of it). Past them, a directory is dated as it is made.
+#define DIR_DATES   16
+// Logged once when a run makes more directories than it can date at its end.
+#define DIR_DATES_PAST "tar: over %u directories: the rest may not keep the archive's dates"
 #define PART        ".part"
+
+typedef struct {
+    int64_t mtime;
+    char path[PATH_LEN];
+} dir_date_t;
 
 typedef struct {
     bool list, force, verbose;
@@ -109,6 +128,7 @@ typedef struct {
     bool out_open;                  // the current entry's .part is open
     bool replace;                   // and it may replace an existing file at its end
     bool said_strip, said_seen;     // "removing leading /" and the hashes' limit said once
+    bool said_dates;                // DIR_DATES passed, logged once
     fs_file_t in, out;              // the archive (not from a pipe), the current .part
     char arc[PATH_LEN];             // the archive, absolute
     char target[PATH_LEN];          // -C, or the working directory
@@ -127,6 +147,8 @@ typedef struct {
     size_t seen_blocks;             // the most this run takes (`mem limit tar`, at its start)
     size_t seen_n;                  // hashes kept, the last block's filling first
     uint64_t synced_at;
+    dir_date_t dates[DIR_DATES];    // directories made from an entry, dated after the last one
+    size_t dates_n;
     const uint8_t *cur;             // tar bytes not yet given to the parser
     size_t cur_len;
     size_t in_pos, in_len;          // gzipped: in_buf[in_pos..in_len) read, not yet decoded
@@ -304,6 +326,40 @@ static void stored_name(const fs_cred_t *who, const tarjob_t *j, const char *pat
     }
 }
 
+// --- directories' dates ------------------------------------------------------------------------
+
+// The directory j->dest, made by this run, has an entry dated `mtime`: kept, to be dated after
+// the last entry. One already kept takes the later entry's date, as GNU tar gives it; past
+// DIR_DATES, dated now (and the log says so once). A date the card can't hold is refused
+// (FS_INVAL) and the directory keeps the extraction's, as any failure here leaves it: the result
+// is not looked at.
+static void date_dir(tarjob_t *j, const fs_cred_t *who, int64_t mtime) {
+    for (size_t i = 0; i < j->dates_n; i++) {
+        if (!strcmp(j->dates[i].path, j->dest)) {
+            j->dates[i].mtime = mtime;
+            return;
+        }
+    }
+    if (j->dates_n < DIR_DATES) {
+        dir_date_t *d = &j->dates[j->dates_n++];
+        d->mtime = mtime;
+        strcpy(d->path, j->dest);
+        return;
+    }
+    if (!j->said_dates)
+        log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_DATES_PAST, (unsigned)DIR_DATES);
+    j->said_dates = true;
+    fs_set_times(who, j->dest, mtime);
+}
+
+// After the last entry, or a stop: the kept directories dated. Not on another card.
+static void date_dirs(shell_t *sh, tarjob_t *j) {
+    if (!files_card_changed(j->hold))
+        for (size_t i = 0; i < j->dates_n; i++)
+            fs_set_times(files_cred(sh), j->dates[i].path, j->dates[i].mtime);
+    j->dates_n = 0;
+}
+
 // --- extracting --------------------------------------------------------------------------------
 
 // The directories above j->dest, created where missing. False after saying why (skipped).
@@ -357,6 +413,7 @@ static bool make_parents(shell_t *sh, tarjob_t *j, const char *name) {
 typedef enum {
     WAY_CLEAR,                      // nothing at j->dest
     WAY_SKIP,                       // skipped and said why, or a directory merged into
+    WAY_OURS,                       // a directory entry for a directory this run made: merged
     WAY_REPLACE,                    // a file this run made, or -f: replace it (j->replace set)
 } way_t;
 
@@ -389,7 +446,7 @@ static way_t in_the_way(shell_t *sh, tarjob_t *j) {
     if (dir) {
         if (!is_dir)
             skip(sh, j, name, "a file is in the way");
-        return WAY_SKIP;                       // an existing directory: merged
+        return is_dir && ours ? WAY_OURS : WAY_SKIP;   // an existing directory: merged
     }
     if (is_dir) {
         skip(sh, j, name, "is a directory");
@@ -474,17 +531,17 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     j->replace = false;
     if (dir) {
         fs_err_t err = fs_mkdir(who, j->dest);
-        if (err == FS_EXIST && in_the_way(sh, j) != WAY_CLEAR)
+        way_t way = err == FS_EXIST ? in_the_way(sh, j) : WAY_CLEAR;
+        if (way == WAY_OURS)                // made earlier in this run (make_parents(), or an
+            date_dir(j, who, e->mtime);     // earlier entry): this entry's date, as GNU tar
+        if (way != WAY_CLEAR)
             return;                         // merged, or skipped
         if (err != FS_OK) {
             skip(sh, j, name, fs_strerror(err));
             return;
         }
         seen_add(sh, j, j->dest);
-        // The entry's date (UTC, as the card keeps it), set as the directory is made. A date
-        // FAT can't hold is refused (FS_INVAL) and the directory keeps the extraction's, as
-        // any failure here leaves it: the result is not looked at.
-        fs_set_times(who, j->dest, e->mtime);
+        date_dir(j, who, e->mtime);         // the entry's date (UTC, as the card keeps it)
         j->dirs++;
         if (j->verbose)
             say(sh, j, j->rel, "directory");
@@ -660,6 +717,7 @@ static bool finish(shell_t *sh, tarjob_t *j, const char *why) {
             fs_remove(files_cred(sh), j->part);
         j->out_open = false;
     }
+    date_dirs(sh, j);
     summary(sh, j, why);
     if (why) {
         shell_eprintf(sh, "stopped: %s\n", why);

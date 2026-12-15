@@ -78,6 +78,11 @@ void fs_mem_watch(fs_mem_watch_fn *fn);
 // and at the close of a handle that wrote it, and by fs_mem_put(). Off, the size now.
 void fs_mem_entry_sizes(bool on);
 
+// With `on`, a directory is stamped with the clock whenever an entry is made in it, removed from
+// it, or renamed into or out of it, as the ext4 backend stamps one (docs/design/ext4.md §4.4);
+// off, as FatFs, only when it is made (decision 21). fs_mem_reset() turns it off.
+void fs_mem_stamp_dirs(bool on);
+
 // Directory handles open now, and in *most (if not NULL) the most open at once since
 // fs_mem_reset(). A card change forgets them, as a mount does FatFs's.
 unsigned fs_mem_dirs_open(unsigned *most);
