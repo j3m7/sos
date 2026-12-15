@@ -2115,6 +2115,73 @@ TEST(xf_dates_16_directories_after_the_last_entry) {
     }
 }
 
+// A directory's own entry after its files (find -depth's order): the run made the directory on
+// the way to the first file (make_parents()), and its entry, when it comes, gives it the date,
+// set after the last entry. So does an entry after a directory made on the way to a
+// subdirectory's file. A directory that was there before the run still keeps its own date.
+TEST(xf_dates_a_directory_whose_entry_comes_after_its_files) {
+    static const entry_t e[] = {
+        {"p/q/f.txt", "f\n", T_ARC},
+        {"p/q", NULL, T_ARC + 2},
+        {"p/g.txt", "g\n", T_ARC + 4},
+        {"p", NULL, T_ARC + 6},
+        {"old/h.txt", "h\n", T_ARC + 8},
+        {"old", NULL, T_ARC + 10},
+    };
+    static uint8_t a[64 << 10];
+    for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
+        setup();
+        fs_mem_stamp_dirs(ext4_way);
+        size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
+        card_add("/a.tar", false, a, n);
+        card_add("/out", true, "", 0);
+        CHECK(card_put_at("/out/old", true, "", 0, T_ARC - 1000));
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS("3 files, 2 directories, 0 skipped: ");
+        CHECK_EQ(card_mtime("/out/p/q"), T_ARC + 2);
+        CHECK_EQ(card_mtime("/out/p"), T_ARC + 6);
+        CHECK_EQ(card_mtime("/out/old"), ext4_way ? T_NOW : T_ARC - 1000);
+        CHECK_EQ(log_lines, 1);
+        check_released();
+    }
+}
+
+// A directory listed twice: the later entry's date wins, and it takes one place among the 16
+// kept, not two: with 15 more directories, every one is dated after the last entry and the log
+// has the summary alone.
+TEST(xf_dates_a_directory_listed_twice_by_its_later_entry) {
+    static entry_t e[3 + 2 * 15];
+    static char names[2 * 15][16];
+    size_t k = 0;
+    e[k++] = (entry_t){"d", NULL, T_ARC};
+    e[k++] = (entry_t){"d/f.txt", "f\n", T_ARC};
+    e[k++] = (entry_t){"d", NULL, T_ARC + 100};
+    for (unsigned i = 0; i < 15; i++) {
+        snprintf(names[2 * i], sizeof(names[0]), "e%02u", i);
+        snprintf(names[2 * i + 1], sizeof(names[0]), "e%02u/f.txt", i);
+        e[k++] = (entry_t){names[2 * i], NULL, T_ARC + 2 * i};
+        e[k++] = (entry_t){names[2 * i + 1], "f\n", T_ARC};
+    }
+    static uint8_t a[64 << 10];
+    for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
+        setup();
+        fs_mem_stamp_dirs(ext4_way);
+        size_t n = archive_of(a, sizeof(a), e, k);
+        card_add("/a.tar", false, a, n);
+        card_add("/out", true, "", 0);
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS("16 files, 16 directories, 0 skipped: ");
+        CHECK_EQ(card_mtime("/out/d"), T_ARC + 100);
+        for (unsigned i = 0; i < 15; i++) {
+            char path[32];
+            snprintf(path, sizeof(path), "/out/e%02u", i);
+            CHECK_EQ(card_mtime(path), T_ARC + 2 * i);
+        }
+        CHECK_EQ(log_lines, 1);
+        check_released();
+    }
+}
+
 // A stopped run dates the directories it made all the same (Ctrl-C here); after a card change
 // their paths are another card's, and none is dated.
 TEST(xf_dates_directories_when_stopped) {
@@ -2373,6 +2440,8 @@ TEST_MAIN(
     RUN(xf_dates_directories_after_the_last_entry);
     RUN(xf_dates_16_directories_after_the_last_entry);
     RUN(xf_dates_directories_when_stopped);
+    RUN(xf_dates_a_directory_whose_entry_comes_after_its_files);
+    RUN(xf_dates_a_directory_listed_twice_by_its_later_entry);
     RUN(xf_remembers_paths_across_blocks);
     RUN(xf_remembers_at_most_4096_paths);
     RUN(xf_remembers_what_the_heap_allows);
