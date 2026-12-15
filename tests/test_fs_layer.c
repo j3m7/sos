@@ -265,7 +265,7 @@ TEST(open_errors) {
     CHECK_EQ(fs_open(&f, &FS_USER, "/nodir/f", FS_O_WRITE | FS_O_CREATE), FS_NOPATH);
     bool e4 = ext4_rules();
     CHECK_EQ(fs_open(&f, &FS_USER, "/d/f/g", FS_O_READ), e4 ? FS_NOTDIR : FS_NOPATH);  // a file
-    CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_READ), e4 ? FS_ISDIR : FS_NOENT);  // FR_NO_FILE
+    CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_READ), FS_ISDIR);     // FatFs: FR_NO_FILE, asked
     CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_WRITE | FS_O_CREATE), FS_ISDIR);
     CHECK_EQ(fs_open(&f, &FS_USER, "/", FS_O_READ), FS_INVAL);
     CHECK_EQ(fs_open(&f, &FS_USER, "d/f", FS_O_READ), FS_INVAL);      // not absolute

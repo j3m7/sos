@@ -20,8 +20,8 @@
 //     same: ASCII letters to upper case, as FatFs folds them, everything else itself.
 //   - A file or a missing name on the way: FS_NOPATH (FatFs never says "not a directory").
 //     fs_opendir() of a file or of a missing name: FS_NOPATH, as f_opendir() gives.
-//   - Opening a directory: FS_NOENT (FR_NO_FILE); with FS_O_CREATE, FS_ISDIR (FR_DENIED, which
-//     the FatFs backend asks about again). CREATE|EXCL on a file: FS_EXIST.
+//   - Opening a directory: FS_ISDIR, with FS_O_CREATE or without (the FatFs backend asks again
+//     after FR_NO_FILE and FR_DENIED). CREATE|EXCL on a file: FS_EXIST.
 //   - Removing a non-empty directory: FS_NOTEMPTY. One open as a directory handle is removed or
 //     renamed all the same: FatFs's lock knows a directory handle by the directory's own first
 //     cluster, and f_unlink() and f_rename() look for its entry in its parent, which never

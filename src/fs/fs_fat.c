@@ -243,6 +243,10 @@ static fs_err_t fat_open(fs_file_store_t *s, const char *path, unsigned flags, f
     // f_open() of a directory is FR_NO_FILE: asked again, it is FS_ISDIR, as over ext4.
     if (fr == FR_NO_FILE && existing_file(path) == FS_ISDIR)
         return FS_ISDIR;
+    // FatFs's lock answers before FA_CREATE_NEW looks: a file open elsewhere is there, so a
+    // create that must be new is FS_EXIST, as over ext4.
+    if (fr == FR_LOCKED && (flags & FS_O_EXCL))
+        return FS_EXIST;
     if (fr != FR_OK)
         return map_at(fr, false, path);
     LBA_t sect;
