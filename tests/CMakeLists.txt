@@ -844,12 +844,12 @@ target_compile_definitions(test_cron_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_CRON_P
 target_link_options(test_cron_psram PRIVATE -Wl,--wrap=heap_alloc)
 add_test(NAME cron_psram COMMAND test_cron_psram)
 
-# src/cron/cron_file.c: cron's table files through the file layer's FatFs backend on an exFAT
-# image, and the cred they're changed with (FS_CONSOLE: the table is the console's).
-add_executable(test_cron_file test_cron_file.c fsck_disk.c ${SOS_ROOT}/src/cron/cron_file.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_FAT_SRC})
+# src/cron/cron_file.c: cron's table files through the file layer, over its card in memory
+# (FS_MEM_SRC; over ext4 as its twin), and the cred they're changed with (FS_CONSOLE: the table
+# is the console's).
+add_executable(test_cron_file test_cron_file.c ${SOS_ROOT}/src/cron/cron_file.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_cron_file PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_cron_file PRIVATE fatfs_host)
 target_link_options(test_cron_file PRIVATE -Wl,--wrap=fs_open -Wl,--wrap=fs_mkdir
     -Wl,--wrap=fs_rename -Wl,--wrap=fs_remove)
 add_test(NAME cron_file COMMAND test_cron_file)
@@ -1808,41 +1808,43 @@ target_include_directories(test_sftp_setstat_fatfs PRIVATE ${CMAKE_CURRENT_SOURC
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
 target_link_libraries(test_sftp_setstat_fatfs PRIVATE fatfs_host)
 add_test(NAME sftp_setstat_fatfs COMMAND test_sftp_setstat_fatfs)
-# src/man/man.c's install on real FatFs, with a scripted HTTP client: the firmware's commit
+# src/man/man.c's install through the file layer over its card in memory (FS_MEM_SRC, room for
+# 256 entries: /sys/man's 70 old pages; over ext4 as its twin), with a scripted HTTP client: the
+# firmware's commit
 # only (no main fallback), the archive cap, a --from file that isn't an archive kept (#498);
 # the gzipped tar checked whole before any page is written, and the download's SHA-256
 if (TARGET wolfcrypt_host)
     # against the firmware's (#991). wolfCrypt hashes the download.
-    add_executable(test_man_install ${SOS_ROOT}/src/core/loopwake.c test_man_install.c fsck_disk.c
+    add_executable(test_man_install ${SOS_ROOT}/src/core/loopwake.c test_man_install.c
         ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
         ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/gz.c
-        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/bigjob.c ${FS_FAT_SRC})
-    target_include_directories(test_man_install BEFORE PRIVATE ${FATFS_DIR}
-        ${SDCARD_DIR}/include)
+        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/bigjob.c
+        ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
+    target_compile_definitions(test_man_install PRIVATE FS_MEM_ENTRIES=256)
     target_include_directories(test_man_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
-    target_link_libraries(test_man_install PRIVATE fatfs_host zlib_host wolfcrypt_host)
+    target_link_libraries(test_man_install PRIVATE zlib_host wolfcrypt_host)
     add_test(NAME man_install COMMAND test_man_install)
 endif()
-# src/time/tzzone.c's install on real FatFs, with a scripted HTTP client (#994): the commit's
-# tz/zones.bundle.gz downloaded whole, checked against the embedded SHA-256, inflated onto the
-# card; caps, heap checks, damaged and hostile files, Ctrl-C, and --from plain or gzipped.
+# src/time/tzzone.c's install through the file layer over its card in memory (FS_MEM_SRC; over
+# ext4 as its twin), with a scripted HTTP client (#994): the commit's tz/zones.bundle.gz
+# downloaded whole, checked against the embedded SHA-256, inflated onto the card; caps, heap
+# checks, damaged and hostile files, Ctrl-C, and --from plain or gzipped.
 if (TARGET wolfcrypt_host)
-    add_executable(test_tz_install ${SOS_ROOT}/src/core/loopwake.c test_tz_install.c fsck_disk.c
+    add_executable(test_tz_install ${SOS_ROOT}/src/core/loopwake.c test_tz_install.c
         ${SOS_ROOT}/src/time/tzzone.c ${SOS_ROOT}/src/time/tzbundle.c
         ${SOS_ROOT}/src/time/tzrule.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
-        ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/fs/fs_gets.c ${FS_FAT_SRC})
-    target_include_directories(test_tz_install BEFORE PRIVATE ${FATFS_DIR}
-        ${SDCARD_DIR}/include)
+        ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/fs/fs_gets.c
+        ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
     target_include_directories(test_tz_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
     target_compile_definitions(test_tz_install PRIVATE
         TZ_BUNDLE="${SOS_ROOT}/tz/zones.bundle" TZ_BUNDLE_GZ="${SOS_ROOT}/tz/zones.bundle.gz")
-    target_link_libraries(test_tz_install PRIVATE fatfs_host zlib_host wolfcrypt_host)
+    target_link_libraries(test_tz_install PRIVATE zlib_host wolfcrypt_host)
     add_test(NAME tz_install COMMAND test_tz_install)
 endif()
 # src/files/rm.c and walk.c on real FatFs, through the file layer's FatFs backend (#675, #1196):
@@ -1911,16 +1913,14 @@ add_executable(test_glob_fs test_glob_fs.c ${SOS_ROOT}/src/files/glob_fs.c
     ${FS_MEM_SRC})
 target_include_directories(test_glob_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME glob_fs COMMAND test_glob_fs)
-# src/files/script_fs.c, `sh <file>`'s card reader, on real FatFs through the file layer's FatFs
-# backend: reads from an offset, the identity script.c compares (decision 23), the results its
-# failures are worded from, the shell's cred.
-add_executable(test_script_fs test_script_fs.c fsck_disk.c ${SOS_ROOT}/src/files/script_fs.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_FAT_SRC})
-target_include_directories(test_script_fs BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
+# src/files/script_fs.c, `sh <file>`'s card reader, through the file layer over its card in
+# memory (FS_MEM_SRC; over ext4 as its twin): reads from an offset, the identity script.c
+# compares (decision 23), the results its failures are worded from, the shell's cred.
+add_executable(test_script_fs test_script_fs.c ${SOS_ROOT}/src/files/script_fs.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
 target_include_directories(test_script_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_libraries(test_script_fs PRIVATE fatfs_host)
 add_test(NAME script_fs COMMAND test_script_fs)
 # src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
 # over real FatFs (which takes the rename and loses the tree), on exFAT.
@@ -2627,3 +2627,9 @@ if (TARGET test_sftp_readdir_wolfssh)
     sos_ext4_twin(test_sftp_setstat_wolfssh)
 endif()
 sos_ext4_twin(test_glob_fs)
+sos_ext4_twin(test_cron_file)
+sos_ext4_twin(test_script_fs)
+if (TARGET test_tz_install)
+    sos_ext4_twin(test_tz_install)
+    sos_ext4_twin(test_man_install)
+endif()
