@@ -182,6 +182,7 @@ static const unsigned open_flags[] = {
     FS_O_READ | FS_O_WRITE,
     FS_O_WRITE | FS_O_CREATE | FS_O_APPEND,
     FS_O_READ | FS_O_WRITE | FS_O_CREATE,
+    FS_O_WRITE | FS_O_APPEND,
 };
 
 typedef struct {
@@ -290,6 +291,19 @@ static void kinds(char *out, size_t cap, const char *from, const char *to) {
     snprintf(out, cap, "%c%c %c%c", kind_of(pf), kind_of(from), kind_of(pt), kind_of(to));
 }
 
+// A rename that went through: the handles' paths under its old name follow it.
+static void moved(const char *from, const char *to) {
+    size_t lf = strlen(from);
+    for (unsigned i = 0; i < SLOTS; i++) {
+        char *p = slots[i].path;
+        if (!slots[i].open || strncmp(p, from, lf) || (p[lf] && p[lf] != '/'))
+            continue;
+        char rest[64];
+        snprintf(rest, sizeof rest, "%s", p + lf);
+        snprintf(p, sizeof slots[i].path, "%s%s", to, rest);
+    }
+}
+
 static void close_slot(char *out, size_t cap, unsigned s) {
     fs_err_t err = fs_close(&slots[s].f);
     slots[s].open = false;
@@ -382,8 +396,10 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
             break;                      // into itself: the callers' check (#492), not FatFs's
         char before[64];
         kinds(before, sizeof before, path, to);
-        snprintf(out, cap, "rename %s %s (%s): %s", path, to, before,
-                 code(fs_rename(&FS_USER, path, to, 0)));
+        fs_err_t renamed = fs_rename(&FS_USER, path, to, 0);
+        if (renamed == FS_OK)
+            moved(path, to);
+        snprintf(out, cap, "rename %s %s (%s): %s", path, to, before, code(renamed));
         return;
     case 13: {
         fs_stat_t st;
@@ -481,7 +497,7 @@ int main(int argc, char **argv) {
         if (compare(seed, steps) != 0) {
             test_failures++;
             if (++failed == stop) {
-                fprintf(stderr, "test_fs_diff: stopping after 5 seeds that differ\n");
+                fprintf(stderr, "test_fs_diff: stopping after %u seeds that differ\n", stop);
                 break;
             }
         }

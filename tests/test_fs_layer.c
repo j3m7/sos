@@ -992,6 +992,24 @@ TEST(table_refusal_changes_nothing) {
     CHECK_EQ(fs_close(&r), FS_OK);
 }
 
+// An emptying open of a file with contents keys the table by the file, as any other open does:
+// two such files open at once don't clash, and one conflicts with its own reader. (FatFs on
+// exFAT took the key from where freeing the chain left its window: lib/fatfs/SOS-CHANGES.md.)
+TEST(table_emptying_opens_key_by_the_file) {
+    setup();
+    put("/d1/a", "one");
+    put("/d2/a", "two");
+    fs_file_t a, b, r;
+    CHECK_EQ(fs_open(&a, &FS_USER, "/d1/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_open(&b, &FS_USER, "/d2/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_close(&b), FS_OK);
+    CHECK_EQ(fs_open(&r, &FS_USER, "/d1/a", FS_O_READ), FS_BUSY);
+    CHECK_EQ(fs_close(&a), FS_OK);
+    CHECK_EQ(fs_open(&r, &FS_USER, "/d1/a", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&a, &FS_USER, "/d1/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_BUSY);
+    CHECK_EQ(fs_close(&r), FS_OK);
+}
+
 TEST(table_remove_rename_busy) {
     setup();
     put("/f", "abc");
@@ -1783,6 +1801,7 @@ TEST_MAIN(
     RUN(write_check_open_flags);
     RUN(table_conflicts);
     RUN(table_refusal_changes_nothing);
+    RUN(table_emptying_opens_key_by_the_file);
     RUN(table_remove_rename_busy);
     RUN(table_full);
     RUN(table_empty_skips_lookup);

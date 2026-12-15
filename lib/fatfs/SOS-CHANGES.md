@@ -131,3 +131,14 @@ clusters, or none at all for a contiguous directory. Never the directory's own s
 Not inside `#if SOS_HAVE_DIRTABLE`: Lua listings are there whether the directory tables are built
 or not (`-DSOS_FEATURE_DIRTABLE=OFF`). The call needs nothing of theirs, and is faster with a
 table only because `dir_sdi()` is.
+
+### `source/ff.c`: an emptying open on exFAT keeps its entry's sector
+
+`f_open()` with `FA_CREATE_ALWAYS` of an existing exFAT file frees its chain with
+`remove_chain()`, which moves the window to the allocation bitmap, and `fp->dir_sect` was then
+taken from the window: the bitmap's sector, not the entry's. FatFs's own lock keys by the
+directory and the entry's offset and was right, but SOS keys its open-file table and the log
+readers by `fp->dir_sect` and `fp->dir_ptr` (`logreaders_entry_of()`): two emptied files could
+share a key (a false `FS_BUSY`), and an emptied file wasn't under its own key. Found by the
+differential test (#1268). The exFAT branch now saves the sector and moves the window back after
+`remove_chain()`, as the FAT branch does.

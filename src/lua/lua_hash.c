@@ -117,13 +117,6 @@ static void close_file(void) {
     files_release(file_hold);
 }
 
-// Is `path` a directory? Not inlined: the fs_stat_t (288 bytes) is in this frame only, and only
-// after an open failed.
-static __attribute__((noinline)) bool is_dir(const char *path) {
-    fs_stat_t st;
-    return fs_stat(&FS_USER, path, &st) == FS_OK && st.kind == FS_KIND_DIR;
-}
-
 // Open `path` for LUA_HASH_FILE. NULL, or why not.
 static const char *open_file(const char *path) {
     // DMA target: an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
@@ -134,9 +127,7 @@ static const char *open_file(const char *path) {
     if (err != FS_OK) {
         heap_release(HEAP_LUA, file);
         file = NULL;
-        if (err == FS_NOENT && (!strcmp(path, "/") || is_dir(path)))
-            return "is a directory";            // the FatFs backend says FS_NOENT for one
-        return fs_strerror(err);
+        return fs_strerror(err);                // a directory: FS_ISDIR, "is a directory"
     }
     file_hold = files_hold();
     return NULL;

@@ -257,10 +257,12 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
         return FS_NFILE;
     // A writer for the table: anything that changes the file's contents. For the log readers'
     // rule, as logreaders.c has it: a writer that only appends lets them read on; any other
-    // (a rewrite, an emptying, a create-only-if-new) revokes them.
+    // (a rewrite, an emptying) revokes them. A create-only-if-new looks nothing up (new_only,
+    // below): it fails on a file that is there, so no reader is revoked by it. (FatFs's own
+    // wrap of f_open still revokes them for FA_CREATE_NEW, which the layer doesn't see.)
     bool write = flags & (FS_O_WRITE | FS_O_TRUNC);
-    bool yields = flags & (FS_O_WRITE | FS_O_TRUNC | FS_O_EXCL);
-    bool append_only = (flags & FS_O_APPEND) && !(flags & (FS_O_TRUNC | FS_O_EXCL));
+    bool yields = flags & (FS_O_WRITE | FS_O_TRUNC);
+    bool append_only = (flags & FS_O_APPEND) && !(flags & FS_O_TRUNC);
     bool log = path_is_in_log_dir(path);
 
     fs_ticket_t ticket = { 0 };

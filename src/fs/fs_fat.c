@@ -267,6 +267,9 @@ static fs_err_t fat_read(fs_file_store_t *s, void *buf, size_t n, size_t *got) {
 static fs_err_t fat_write(fs_file_store_t *s, const void *buf, size_t n, size_t *put) {
     if (n > UINT_MAX)
         return FS_INVAL;
+    *put = 0;
+    if (n == 0)
+        return FS_OK;           // f_write() marks the file changed even so: no change, no stamp
     UINT bw = 0;
     FRESULT fr = f_write(fil(s), buf, (UINT)n, &bw);
     *put = bw;
