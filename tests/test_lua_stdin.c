@@ -38,29 +38,42 @@ static int fake_read(lua_State *L) {
 }
 
 // sos.lines's chunk reader (#698) over a fake file: `file` (or, with gen_size, a generated one:
-// 64-byte lines), `file_id` its identity. After `replace_after` chunks the file is another one
-// (a new identity), as if renamed over it; `missing`: no such file.
+// 64-byte lines), `file_id` its inode. Its mark (lua_file_mark_t) is that, generation 3, its
+// size and time 5. After `replace_after` chunks the file changes as `replace_how` says: another
+// inode (renamed over it), another generation, or another time (rewritten in place); any change
+// of the mark refuses here, the rules being lua_held.c's. `missing`: no such file.
 static const char *file;
 static size_t gen_size;
 static uint32_t file_id;
 static int chunk_calls, replace_after;
+static enum { REPLACE_INO, REPLACE_GEN, REPLACE_TIME } replace_how;
 static bool missing;
+
+static lua_file_mark_t fake_mark(void) {
+    bool after = replace_after && chunk_calls > replace_after;
+    if (after && replace_how == REPLACE_INO)
+        file_id = 99;
+    size_t size = gen_size ? gen_size : file ? strlen(file) : 0;
+    return (lua_file_mark_t){file_id, after && replace_how == REPLACE_GEN ? 4 : 3,
+                             (uint32_t)size, after && replace_how == REPLACE_TIME ? 6 : 5};
+}
 
 static char gen_byte(size_t off) {
     return off % 64 == 63 ? '\n' : (char)('a' + off / 64 % 26);
 }
 
-// The fake file's bytes at `off`, checked against `expect`: 0 and up to 4096 bytes in buf, or
-// -1 and why in *err.
-static int fake_bytes(lua_Integer off, lua_Integer expect, char *buf, size_t *n, const char **err) {
+// The fake file's bytes at `off`, checked against `expect` (all 0: none): 0 and up to 4096 bytes
+// in buf and its mark in *mark, or -1 and why in *err.
+static int fake_bytes(lua_Integer off, const lua_file_mark_t *expect, char *buf, size_t *n,
+                      lua_file_mark_t *mark, const char **err) {
     chunk_calls++;
     if (missing) {
         *err = "no such file";
         return -1;
     }
-    if (replace_after && chunk_calls > replace_after)
-        file_id = 99;
-    if (expect && expect != (lua_Integer)file_id) {
+    static const lua_file_mark_t none;
+    *mark = fake_mark();
+    if (memcmp(expect, &none, sizeof(none)) && memcmp(expect, mark, sizeof(*mark))) {
         *err = "the file was replaced or cut while being read";
         return -1;
     }
@@ -73,34 +86,35 @@ static int fake_bytes(lua_Integer off, lua_Integer expect, char *buf, size_t *n,
 
 static int fake_chunk(lua_State *L) {
     const char *path = luaL_checkstring(L, 1);
-    lua_Integer off = luaL_checkinteger(L, 2), expect = luaL_checkinteger(L, 3);
+    lua_Integer off = luaL_checkinteger(L, 2);
+    lua_file_mark_t expect = lua_mark_check(L, 3), mark;
     CHECK(!strcmp(path, "/f.txt"));
     char buf[4096];
     size_t n;
     const char *err;
-    if (fake_bytes(off, expect, buf, &n, &err) < 0) {
+    if (fake_bytes(off, &expect, buf, &n, &mark, &err) < 0) {
         lua_pushnil(L);
         lua_pushstring(L, err);
         return 2;
     }
     lua_pushlstring(L, buf, n);
-    lua_pushinteger(L, file_id);
-    return 2;
+    lua_mark_push(L, &mark);
+    return 3;
 }
 
 // sos.read's raw chunk (lua_read_chunk_fn): the path at 1, the bytes in a static buffer.
-static int fake_range_chunk(lua_State *L, uint32_t off, uint32_t expect, const char **data,
-                            size_t *len, uint32_t *id) {
+static int fake_range_chunk(lua_State *L, uint32_t off, lua_file_mark_t *mark,
+                            const char **data, size_t *len) {
     CHECK(!strcmp(luaL_checkstring(L, 1), "/f.txt"));
     static char buf[4096];
     const char *err;
-    if (fake_bytes(off, expect, buf, len, &err) < 0) {
+    lua_file_mark_t expect = *mark;
+    if (fake_bytes(off, &expect, buf, len, mark, &err) < 0) {
         lua_pushnil(L);
         lua_pushstring(L, err);
         return -1;
     }
     *data = buf;
-    *id = file_id;
     return 0;
 }
 
@@ -217,6 +231,7 @@ static const char *run_file(const char *code, const char *content, bool *raised)
     gen_size = 0;
     file_id = 7;
     chunk_calls = replace_after = 0;
+    replace_how = REPLACE_INO;
     missing = false;
     return run(code, none, false, raised);
 }
@@ -272,6 +287,23 @@ TEST(file_lines_refuse_a_file_replaced_midway) {
     const char *r = run("n = 0 for l in sos.lines('/f.txt') do assert(#l == 63) n = n + 1 end",
                         none, false, &raised);
     CHECK(raised && strstr(r, "replaced or cut"));
+}
+
+// The whole mark goes from chunk to chunk (#1270), both of its integers: another generation, or
+// another time, is refused too.
+TEST(file_lines_carry_the_whole_mark) {
+    static const char *const none[] = {NULL};
+    for (int how = REPLACE_GEN; how <= REPLACE_TIME; how++) {
+        bool raised;
+        file = NULL;
+        run_file("", "", &raised);
+        gen_size = 3 * 4096;
+        replace_after = 2;
+        replace_how = how;
+        const char *r = run("n = 0 for l in sos.lines('/f.txt') do n = n + 1 end", none, false,
+                            &raised);
+        CHECK(raised && strstr(r, "replaced or cut"));
+    }
 }
 
 // A file far larger than a script's memory, in constant memory: 1 MB of 64-byte lines.
@@ -361,9 +393,17 @@ TEST(read_range_failures_return_nil_and_why) {
     CHECK(!strcmp(run_gen("local s, e = sos.read('/f.txt', 0, 12000) "
                           "out = tostring(s) .. ',' .. e", 20000, 1, &raised),
                   "nil,the file was replaced or cut while being read"));
+    // Rewritten in place (#1270): the mark's time differs, the same answer.
+    static const char *const none[] = {NULL};
+    run_file("", "", &raised);
+    gen_size = 20000;
+    replace_after = 1;
+    replace_how = REPLACE_TIME;
+    CHECK(!strcmp(run("local s, e = sos.read('/f.txt', 0, 12000) out = tostring(s) .. ',' .. e",
+                      none, false, &raised),
+                  "nil,the file was replaced or cut while being read"));
     run_file("", "", &raised);
     missing = true;
-    static const char *const none[] = {NULL};
     CHECK(!strcmp(run("local s, e = sos.read('/f.txt', 0) out = tostring(s) .. ',' .. e", none,
                       false, &raised), "nil,no such file"));
     missing = false;
@@ -376,6 +416,7 @@ TEST_MAIN(
     RUN(file_lines_follow_the_line_rules);
     RUN(file_lines_raise_on_a_missing_file_a_long_line_and_a_bad_path);
     RUN(file_lines_refuse_a_file_replaced_midway);
+    RUN(file_lines_carry_the_whole_mark);
     RUN(file_lines_read_a_big_file_in_constant_memory);
     RUN(lines_join_chunks_and_keep_the_last_line);
     RUN(read_passes_through_and_ends_with_nil);

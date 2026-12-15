@@ -126,23 +126,49 @@ static void take(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t
 
 int lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
                   uint64_t now_us, void *buf, size_t cap, size_t *got) {
-    uint32_t id;
-    return lua_held_read_id(h, path, offset, card, now_us, 0, buf, cap, got, &id);
+    lua_file_mark_t mark;
+    return lua_held_read_id(h, path, offset, card, now_us, NULL, buf, cap, got, &mark);
+}
+
+// `path`'s modification time, its halves xored (lua_file_mark_t), into *mtime. The fs_stat_t
+// (288 bytes) is this frame's alone, not under the open file's reads.
+static __attribute__((noinline)) fs_err_t mark_time(const char *path, uint32_t *mtime) {
+    fs_stat_t st;
+    *mtime = 0;
+    fs_err_t err = fs_stat(&FS_USER, path, &st);
+    if (err != FS_OK)
+        return err;
+    uint64_t t = (uint64_t)st.mtime;
+    *mtime = (uint32_t)(t ^ (t >> 32));
+    return FS_OK;
+}
+
+// Is the file as `now` found it not the one `was` (the previous chunk's mark) came from, for a
+// read at `offset` of a file `size` bytes long? (lua_held_read_id())
+static bool file_changed(const lua_file_mark_t *was, const lua_file_mark_t *now,
+                         uint64_t offset, uint64_t size) {
+    static const lua_file_mark_t none;
+    if (!was || !memcmp(was, &none, sizeof(none)))
+        return false;                           // nothing to compare (sos.read, require)
+    return was->ino != now->ino || was->gen != now->gen     // replaced
+           || offset > size                                  // cut
+           || (now->size == was->size && now->mtime != was->mtime);    // rewritten in place
 }
 
 int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
-                     uint64_t now_us, uint32_t expect, void *buf, size_t cap, size_t *got,
-                     uint32_t *id) {
+                     uint64_t now_us, const lua_file_mark_t *expect, void *buf, size_t cap,
+                     size_t *got, lua_file_mark_t *mark) {
     *got = 0;
-    *id = 0;
     bool held;
     int r = same(h, LUA_HELD_FILE, path, card, &held);
     if (r != FS_OK)
         return r;
     h->used_us = now_us;
     if (held && h->ended && offset == h->pos) {
-        *id = h->id;                            // the end, already reached: nothing more
-        return expect && h->id != expect ? LUA_HELD_FILE_CHANGED : FS_OK;
+        if (file_changed(expect, &h->mark, 0, 0))     // the end, already reached: nothing more
+            return LUA_HELD_FILE_CHANGED;
+        *mark = h->mark;
+        return FS_OK;
     }
     if (!held || !h->open) {                    // new, or closed (its end, or idle): open
         lua_held_release(h);
@@ -155,20 +181,25 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
             return err;
         }
         opened(h);
-        // The identity: over FatFs the first cluster (fs_file_id(), decision 23). An empty file
-        // has none (0), which reads as "no check" next time; harmless, as a loop over it ends at
-        // the end with its first chunk. A rewrite in place (`>` on the same name) that gets the
-        // same first cluster back goes unnoticed: FatFs's next-free hint makes that unlikely,
-        // not impossible.
+        // The mark (lua_file_mark_t). The time is read with the file open: nobody can open it
+        // to write meanwhile (FS_BUSY), so it is this open's.
         fs_id_t fid = {0, 0};
         fs_file_id(&h->f, &fid);
-        h->id = fid.ino;
+        uint64_t size = fs_size(&h->f);
+        h->mark.ino = fid.ino;
+        h->mark.gen = fid.gen;
+        h->mark.size = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;
+        err = mark_time(path, &h->mark.mtime);
+        if (err != FS_OK) {
+            lua_held_release(h);
+            return err;
+        }
     }
-    if (expect && (h->id != expect || offset > fs_size(&h->f))) {
+    if (file_changed(expect, &h->mark, offset, fs_size(&h->f))) {
         lua_held_release(h);                    // not the file the earlier chunks came from
         return LUA_HELD_FILE_CHANGED;
     }
-    *id = h->id;
+    *mark = h->mark;
     fs_err_t err = FS_OK;
     if (offset != h->pos) {
         err = fs_seek(&h->f, offset);       // past the end of a file open to read: at the end
