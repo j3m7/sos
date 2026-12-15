@@ -318,7 +318,7 @@ static fs_err_t fat_sync(fs_file_store_t *s) {
 // which lets go of the file's lock even when the sync fails (#494).
 static fs_err_t fat_close(fs_file_store_t *s, const int64_t *mtime) {
     FIL *fp = fil(s);
-    uint16_t fdate, ftime;
+    WORD fdate, ftime;
     if (!mtime || !timeconv_to_fat(*mtime, &fdate, &ftime))
         return fs_fat_map(f_close(fp));
     UINT bw;
@@ -469,7 +469,7 @@ static fs_err_t fat_set_times(const char *path, int64_t mtime) {
 }
 
 static bool fat_time_ok(int64_t mtime) {
-    WORD fdate, ftime;
+    uint16_t fdate, ftime;
     return timeconv_to_fat(mtime, &fdate, &ftime);
 }
 
