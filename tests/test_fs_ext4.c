@@ -1707,6 +1707,91 @@ TEST(partition_table) {
     free(card);
 }
 
+// What the mount found (`sd check`, design §7). A clean card is neither replayed nor flagged. A
+// card as a reset leaves it with nothing written since the mount (copied while mounted, idle)
+// has the needs-recovery flag and the log's start set, but no transaction: not "replayed". A
+// write cut at each of its card writes leaves, at some cuts, committed transactions the mount
+// replays, and then the file is whole. The error bit a computer's check set is
+// reported and kept, by a mount and by a clean unmount; with a journal the clean bit stays set
+// while mounted, as Linux keeps it.
+TEST(mount_info_says_what_the_mount_found) {
+    setup();
+    fs_ext4_mount_info_t mi = fs_ext4_mount_info();
+    CHECK(!mi.recovered);
+    CHECK(!mi.error_flag);
+    uint8_t *cut = malloc(IMAGE_BYTES);
+    CHECK(cut != NULL);
+    if (!cut)
+        return;
+
+    fs_unmount();                                           // a clean stop, and a mount with
+    mount_or_die();                                         // nothing to make (/.removing is)
+    memcpy(cut, rd.image, IMAGE_BYTES);                     // then an idle reset
+    fs_unmount();
+    memcpy(rd.image, cut, IMAGE_BYTES);
+    mount_or_die();
+    mi = fs_ext4_mount_info();
+    CHECK(!mi.recovered);
+    CHECK(!mi.error_flag);
+
+    // A write cut at each of its card writes in turn, as a power cut would: some cuts leave a
+    // committed log the next mount replays, and then the file is there whole.
+    static const char data[] = "kept";
+    memcpy(cut, rd.image, IMAGE_BYTES);                     // the card before the write
+    uint64_t w0 = rd.writes;
+    CHECK_EQ(write_file("/a", data, sizeof data), FS_OK);
+    uint64_t writes = rd.writes - w0;
+    unsigned replays = 0;
+    bool last_whole = false;                                // the last cut that replayed
+    for (uint64_t k = 1; k <= writes; k++) {
+        fs_unmount();
+        memcpy(rd.image, cut, IMAGE_BYTES);
+        mount_or_die();
+        rd.fail_write_from = rd.writes + k;
+        rd.fail_write_count = 1000000;
+        (void)write_file("/a", data, sizeof data);
+        fs_unmount();                                       // read-only: writes nothing more
+        rd.fail_write_from = rd.fail_write_count = 0;
+        mount_or_die();
+        mi = fs_ext4_mount_info();
+        CHECK(!mi.error_flag);
+        if (mi.recovered) {
+            replays++;
+            last_whole = false;
+            fs_stat_t st;
+            if (fs_stat(&FS_USER, "/a", &st) == FS_OK && st.size == sizeof data) {
+                fs_file_t f;
+                char back[sizeof data] = { 0 };
+                size_t n = 0;
+                CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_READ), FS_OK);
+                CHECK_EQ(fs_read(&f, back, sizeof back, &n), FS_OK);
+                fs_close(&f);
+                CHECK_MEM(back, data, sizeof data);
+                last_whole = n == sizeof data;
+            }
+        }
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
+    printf("  %u of %llu cuts replayed a log\n", replays, (unsigned long long)writes);
+    CHECK(replays > 0);
+    CHECK(last_whole);                                      // its commit was the write's last
+    mount_or_die();
+    fs_unmount();
+    CHECK_EQ(rd.image[1024 + 0x3A] & 0x03, 0x01);           // clean, no error
+    CHECK_EQ(fsck(), 0);
+
+    rd.image[1024 + 0x3A] |= 0x02;                          // a computer's check found errors
+    mount_or_die();
+    mi = fs_ext4_mount_info();
+    CHECK(!mi.recovered);
+    CHECK(mi.error_flag);
+    CHECK_EQ(rd.image[1024 + 0x3A] & 0x03, 0x03);           // mounted: error kept, clean bit too
+    fs_unmount();
+    CHECK_EQ(rd.image[1024 + 0x3A] & 0x03, 0x03);
+    free(cut);
+}
+
 TEST_MAIN(
     if (argc > 1 && !strcmp(argv[1], "--reserve")) {
         printf("%zu\n", measure_reserve());
@@ -1742,6 +1827,7 @@ TEST_MAIN(
     RUN(reserve_covers_a_transaction);
     RUN(volume_calls);
     RUN(volume_refusals);
+    RUN(mount_info_says_what_the_mount_found);
     RUN(partition_table);
     RUN(allocation_failures);
     RUN(two_allocation_failures);

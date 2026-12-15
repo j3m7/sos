@@ -257,7 +257,14 @@ The image built with `-DSOS_FS_EXT4=ON` (off by default) gives `fs_init()` the e
     (a computer's backup GPT), and attaches the device with the mount's budget. `fs_format()`
     then makes ext4 inside it (§5.6), the watchdog fed from the layer's reads and writes while
     formatting. A card too small (68 MB plain, 72 MB encrypted) is refused before the question.
-  - `sd check` says "not in the ext4 build yet" until the next part of #1271.
+  - `sd check` reports what the mount found (§7): the journal replayed or not
+    (`fs_ext4_mount_info()`, read from the superblock before lwext4 changes it), writable or
+    read-only after an error and why, and the superblock's error flag; `sd check fix` points to
+    `e2fsck` on a computer. `sd info` adds a `state:` line. lwext4 keeps the error flag as it
+    finds it, as Linux does (lib/lwext4/SOS-CHANGES.md).
+  - The card's poll (`sdcard_poll()`) runs `fs_background()` a step at a time while a long
+    removal waits, and logs, each once when it starts: read-only after an error, the cache
+    dropped unwritten while read-only, a removal held back.
   - A buffer in PSRAM goes through SRAM in the layer (`files/bounce.h`).
 - **`ext4_mem_board.c`:** lwext4's allocator on the SOS heap under its own tag, `ext4` in `mem`
   (`HEAP_EXT4`; block-sized blocks `HEAP_BULK`), and its asserts on SOS's fatal path. It is
