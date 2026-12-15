@@ -904,6 +904,90 @@ TEST(refused_steps_back_off) {
     CHECK_EQ(fsck(), 0);
 }
 
+// An inode changed behind the backend, as another system could leave it: a flag set, or a size.
+static void inode_edit(const char *path, uint32_t flag, const uint64_t *size) {
+    ext4_file f;
+    CHECK_EQ(ext4_fopen2(&f, path, O_RDONLY), EOK);
+    uint32_t ino = f.inode;
+    ext4_fclose(&f);
+    struct ext4_inode_ref ref;                  // outside the journal, then written at once
+    CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), ino, &ref), EOK);
+    if (flag)
+        ext4_inode_set_flag(ref.inode, flag);
+    if (size)
+        ext4_inode_set_size(ref.inode, *size);
+    ref.dirty = true;
+    CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    CHECK_EQ(ext4_cache_flush("/"), EOK);
+}
+
+// The path of the first entry in the removal directory, read through lwext4 (no path of the
+// layer's reaches it); "" when it has none.
+static void first_queued(char *path, size_t cap) {
+    uint64_t off = 0;
+    uint32_t dir = 0, ino = 0;
+    uint8_t type = 0;
+    char name[256];
+    // The directory's inode from its entry in the root.
+    for (off = 0; ext4_dir_entry_at("/", EXT4_INODE_ROOT_INDEX, &off, &dir, &type, name) == EOK;)
+        if (!strcmp(name, ".removing"))
+            break;
+    for (off = 0; ext4_dir_entry_at("/", dir, &off, &ino, &type, name) == EOK;)
+        if (strcmp(name, ".") && strcmp(name, "..")) {
+            snprintf(path, cap, "/.removing/%s", name);
+            return;
+        }
+    path[0] = 0;
+}
+
+// An entry no step can remove doesn't hold up the rest. One whose flags forbid cutting it is
+// refused in the call, as before, and never queued; one that gets such a flag after it was
+// queued is left there, and the files behind it go on.
+TEST(queue_goes_past_an_entry_it_cannot_cut) {
+    memset(mb3, 0x5A, sizeof mb3);
+    setup();
+    uint64_t free0 = free_now() - rm_dir_bytes;
+    CHECK_EQ(write_file("/a", mb3, sizeof mb3), FS_OK);
+    inode_edit("/a", EXT4_INODE_FLAG_IMMUTABLE, NULL);
+    CHECK(fs_remove(&FS_USER, "/a") != FS_OK);
+    CHECK(exists("/a"));
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    // Queued first, then made immutable: left, and /b behind it removed.
+    CHECK_EQ(write_file("/q", mb3, 3u << 19), FS_OK);    // 1.5 MB each: the card is 16 MB
+    CHECK_EQ(write_file("/b", mb3, 3u << 19), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/q"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/b"), FS_OK);
+    char queued[64];
+    first_queued(queued, sizeof queued);
+    CHECK(queued[0] != 0);
+    inode_edit(queued, EXT4_INODE_FLAG_IMMUTABLE, NULL);
+    uint64_t before = free_now();
+    CHECK_EQ(run_background(), 2);              // /b's two steps; /q is passed over
+    CHECK_EQ(free_now(), before + (3u << 19));
+    CHECK(free_now() < free0);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// Blocks more than a step past a queued file's size: damage, and the card read-only, rather than
+// freeing them all in one transaction (or, at a size of 0, not at all).
+TEST(blocks_past_the_size_are_damage) {
+    for (uint64_t size = 0; size <= 4096; size += 4096) {
+        setup();
+        CHECK_EQ(write_file("/a", mb3, sizeof mb3), FS_OK);
+        CHECK_EQ(fs_remove(&FS_USER, "/a"), FS_OK);
+        char queued[64];
+        first_queued(queued, sizeof queued);
+        inode_edit(queued, 0, &size);
+        bool more = false;
+        CHECK_EQ(fs_background(&more), FS_CORRUPT);
+        CHECK(!more);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_DAMAGE);
+        fs_unmount();
+    }
+}
+
 // A file with another name is only unlinked: its blocks stay with the other name.
 TEST(linked_file_is_unlinked) {
     setup();
@@ -1250,6 +1334,8 @@ TEST_MAIN(
     RUN(full_card_removes_in_the_call);
     RUN(refused_steps_back_off);
     RUN(linked_file_is_unlinked);
+    RUN(queue_goes_past_an_entry_it_cannot_cut);
+    RUN(blocks_past_the_size_are_damage);
     RUN(replace_displaces_to_the_background);
     RUN(truncating_open_is_journalled);
     RUN(damage_in_a_call_that_writes);
