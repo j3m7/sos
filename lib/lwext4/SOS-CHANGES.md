@@ -414,6 +414,16 @@ block; upstream trusted it, as `find_entry` still does for the nodes on the way 
 docs/design/ext4.md §7 (#1271). Upstream wrote the state as `ERROR_FS` at every mount and as
 `VALID_FS` at a clean unmount, using the error bit to mean "mounted": after any reset the volume
 said it had errors, and a clean unmount wiped an error Linux or `e2fsck` had recorded. Now, as
-Linux does, a mount clears `VALID_FS` and an unmount sets it, and `ERROR_FS` is left as it was,
-so `sd check` can report it. `e2fsck` on a computer still sees a volume not unmounted cleanly
-(no `VALID_FS`) and checks it.
+Linux does (`ext4_setup_super()`), the error bit is left as it was, so `sd check` can report it,
+and the clean bit is cleared while mounted only on a volume without a journal; with one (SOS's),
+the needs-recovery flag says the volume wasn't unmounted, and `e2fsck -p` on a computer replays
+the journal without a full check. An unmount sets the clean bit and keeps the error bit.
+
+### `src/ext4_journal.c`, `include/ext4_journal.h`: whether recovery replayed a log
+
+`jbd_recover_replayed` is true after a `jbd_recover()` whose scan found one or more committed
+transactions and replayed them. Neither the needs-recovery flag nor the journal superblock's
+`start` can say so: lwext4 sets both at every writable mount (the journal start) and clears them
+only at a clean journal stop, so a reset with nothing written, or SOS's teardown after an error
+(which writes nothing), leaves them set with nothing to replay. `sd check` reports a replay from
+this.

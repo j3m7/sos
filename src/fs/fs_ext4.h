@@ -50,8 +50,9 @@ typedef enum {
 } fs_ext4_ro_t;
 fs_ext4_ro_t fs_ext4_read_only(void);
 
-// What the volume said at the last mount, before lwext4 changed it (`sd check`, design §7): a
-// journal it replayed (the board reset or the card came out while writing), and the superblock's
+// What the last mount found (`sd check`, design §7): a log in the journal that it replayed (the
+// board reset or the card came out while writing), and, as read before lwext4 changed it, the
+// superblock's
 // error flag (set by Linux or a computer's check after damage; lwext4 keeps it as it finds it,
 // lib/lwext4/SOS-CHANGES.md).
 typedef struct {

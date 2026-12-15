@@ -82,6 +82,7 @@
 #include <ext4_errno.h>
 #include <ext4_fs.h>
 #include <ext4_inode.h>
+#include <ext4_journal.h>
 #include <ext4_super.h>
 #include <ext4_types.h>
 
@@ -1444,18 +1445,14 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
         *refusal = refusal_words;
         return FS_MOUNT_REFUSED;
     }
-    // What the volume said before lwext4 touched it: a journal to replay (incompat 0x4), and
-    // the error flag (s_state 0x2), which lwext4 keeps as it finds it (lib/lwext4/SOS-CHANGES.md).
-    uint8_t incompat[4], state[2];
-    if (!shape_read(NULL, 1024 + 0x60, incompat, sizeof incompat) ||
-        !shape_read(NULL, 1024 + 0x3A, state, sizeof state)) {
+    // The superblock's error flag (s_state 0x2), which lwext4 keeps as it finds it
+    // (lib/lwext4/SOS-CHANGES.md); whether the journal is replayed is known after recovery.
+    uint8_t state[2];
+    if (!shape_read(NULL, 1024 + 0x3A, state, sizeof state)) {
         why_set(why, errno_words(EIO), EIO);
         return FS_MOUNT_FAILED;
     }
-    mount_info = (fs_ext4_mount_info_t){
-        .recovered = (incompat[0] & 0x04) != 0,
-        .error_flag = (state[0] & 0x02) != 0,
-    };
+    mount_info = (fs_ext4_mount_info_t){ .error_flag = (state[0] & 0x02) != 0 };
     dev.bd->write_error = 0;
     int r = ext4_device_register(dev.bd, DEV);
     if (r != EOK) {
@@ -1469,6 +1466,7 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
     if (r == EOK) {
         mounted = true;
         r = ext4_recover(MP);
+        mount_info.recovered = r == EOK && jbd_recover_replayed;   // a log was there, replayed
         if (r == EOK)
             r = ext4_journal_start(MP);
     }

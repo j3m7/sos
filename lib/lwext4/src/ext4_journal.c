@@ -1266,11 +1266,18 @@ static int jbd_iterate_log(struct jbd_fs *jbd_fs,
 /**@brief  Replay journal.
  * @param  jbd_fs jbd filesystem
  * @return standard error code*/
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): whether the last
+ * jbd_recover() replayed a log (one or more committed transactions were
+ * found and replayed), for `sd check`; the needs-recovery flag, and the
+ * log's start, are set at every writable mount. */
+bool jbd_recover_replayed;
+
 int jbd_recover(struct jbd_fs *jbd_fs)
 {
 	int r;
 	struct recover_info info;
 	struct jbd_sb *sb = &jbd_fs->sb;
+	jbd_recover_replayed = false;
 	if (!sb->start)
 		return EOK;
 
@@ -1306,6 +1313,8 @@ int jbd_recover(struct jbd_fs *jbd_fs)
 		jbd_fs->dirty = true;
 		r = ext4_sb_write(jbd_fs->bdev,
 				  &jbd_fs->inode_ref.fs->sb);
+		/* The scan counted the committed transactions. */
+		jbd_recover_replayed = r == EOK && info.trans_cnt > 0;
 	}
 	jbd_destroy_revoke_tree(&info);
 	return r;

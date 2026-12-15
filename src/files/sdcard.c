@@ -895,33 +895,56 @@ static const char *ro_words(fs_ext4_ro_t ro) {
     }
 }
 
-// The mounted ext4 card, from the poll: a long file's removal goes on a step at a time
-// (fs_background(), decision 29), and what the backend counts is logged, each once when it
-// starts (the layer never writes the log, §4.6): read-only after an error, the cache dropped
-// unwritten while read-only, the removal held back.
-static void ext4_poll(void) {
+// What the ext4 backend counts, logged from the poll, each once per mount when it starts (the
+// layer never writes the log, §4.6): read-only after an error, the cache dropped unwritten while
+// read-only, a long removal held back. Looked at before a lost card is settled, so a card that
+// went read-only as it was pulled out still says so.
+static void ext4_logs(void) {
+    static fs_card_t seen;                  // the mount the flags below are for
     static bool ro_logged, drained_logged, held_logged;
-    if (!card.state.mounted || checking || formatting)
-        return;
-    bool more = false;
-    fs_background(&more);
-    if (more)
-        loop_due(time_us_64() + 10000);    // the next step soon, the loop's other work between
+    fs_card_t now = fs_card_id();           // 0 while unmounted: the last mount's state stays
+    if (now && now != seen) {
+        seen = now;
+        ro_logged = drained_logged = held_logged = false;
+    }
     fs_ext4_ro_t ro = fs_ext4_read_only();
-    if (ro != FS_EXT4_WRITABLE && !ro_logged)
+    if (ro != FS_EXT4_WRITABLE && !ro_logged) {
         sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: the card is read-only until the next mount: %s",
                ro_words(ro));
-    ro_logged = ro != FS_EXT4_WRITABLE;
-    bool drained = fs_ext4_drained();
-    if (drained && !drained_logged)
+        ro_logged = true;
+    }
+    if (fs_ext4_drained() && !drained_logged) {
         sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: read-only card: %lu blocks of changes were "
                "dropped unwritten to make room for reads", (unsigned long)fs_ext4_dropped());
-    drained_logged = drained;
-    bool held = fs_ext4_removal_refused() > 0;
-    if (held && !held_logged)
+        drained_logged = true;
+    }
+    if (fs_ext4_removal_refused() > 0 && !held_logged) {
         sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: removing a long file in the background is "
                "held back (out of memory or a card error); it goes on when it can");
-    held_logged = held;
+        held_logged = true;
+    }
+}
+
+// A long file's removal goes on a step at a time (fs_background(), decision 29): a step every
+// EXT4_STEP_US at most, however often the loop comes round, so the loop's other work runs
+// between them. The backend's own back-off after a refusal counts these calls.
+#define EXT4_STEP_US 10000u
+
+static void ext4_background(void) {
+    static uint64_t next_us;
+    if (!card.state.mounted || checking || formatting)
+        return;
+    uint64_t now = time_us_64();
+    if (now < next_us) {
+        loop_due(next_us);
+        return;
+    }
+    bool more = false;
+    fs_background(&more);
+    if (more) {
+        next_us = now + EXT4_STEP_US;
+        loop_due(next_us);
+    }
 }
 #endif
 
@@ -1303,9 +1326,12 @@ void sdcard_detect_setup(int gpio) {
 
 void sdcard_poll(void) {
     fs_card_event(FS_CARD_POLL);        // between the card's calls: pressure, idle release
+#ifdef SOS_FS_EXT4
+    ext4_logs();
+#endif
     settle_lost();
 #ifdef SOS_FS_EXT4
-    ext4_poll();
+    ext4_background();
 #endif
     if (detect_gpio < 0 || checking || formatting)
         return;

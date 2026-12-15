@@ -132,6 +132,8 @@ int jbd_inode_bmap(struct jbd_fs *jbd_fs,
 		   ext4_lblk_t iblock,
 		   ext4_fsblk_t *fblock);
 int jbd_recover(struct jbd_fs *jbd_fs);
+/* Changed by SOS: the last jbd_recover() replayed a log (SOS-CHANGES.md). */
+extern bool jbd_recover_replayed;
 int jbd_journal_start(struct jbd_fs *jbd_fs,
 		      struct jbd_journal *journal);
 int jbd_journal_stop(struct jbd_journal *journal);
