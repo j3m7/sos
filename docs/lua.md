@@ -124,7 +124,7 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | Function | |
 |---|---|
 | `sos.read(path [, offset [, n]])` | the file's contents as a string; with `offset` (from 0; below 4 GiB), up to `n` bytes from there (0 to 32768, 32768 by default: a range takes twice `n` of the script's 128 KB at most while it's read): `""` at or past the end, and all from one version of the file (#698) |
-| `sos.lines(path)` | an iterator over a file's lines, by `sos.stdin.lines()`'s rules, read 4 KB at a time, so a file of any size goes through in constant memory. It raises an error for a missing file, a line over 16384 bytes, and a file replaced or cut while the loop runs (it never mixes two versions); a file appended to meanwhile is read on |
+| `sos.lines(path)` | an iterator over a file's lines, by `sos.stdin.lines()`'s rules, read 4 KB at a time, so a file of any size goes through in constant memory. It raises an error for a missing file, a line over 16384 bytes, and a file replaced, cut or rewritten in place at the same or a smaller size while the loop runs; a file appended to meanwhile is read on (so one rewritten in place to a longer size goes unnoticed: see "Reading files" below) |
 | `sos.write(path, s)`, `sos.append(path, s)` | write / append (through `files_write_allowed()`) |
 | `sos.list([path])` | every entry in one table: `{ {name=, size=, dir=}, ... }`, or `nil` and why. The whole table must fit in the script's 128 KB: about 500 entries with 30-character names, fewer with longer ones (it then fails with "not enough memory"). Use `sos.dir` for a directory that may be larger |
 | `sos.dir([path])` | an iterator over a directory's entries, each `{name=, size=, dir=}`: `for e in sos.dir("/var/mail/inbox/cur") do ... end`. It holds one 4 KB page of entries at a time, so a directory of any size goes through in the memory of a small one (#990). The loop may remove the entries it is given, or any others: every remaining entry still comes once, none skipped or repeated. An entry made meanwhile may or may not come (one another session makes during the loop, from the shell or over SFTP, may well not), and one removed after its page was read still comes. It raises an error for a missing directory, a card change, and a directory replaced while the loop runs. A `break` or an error ends the loop and lets core 0 close the directory at once (the iterator is the `for`'s to-be-closed value); an iterator called by hand, outside a `for`, leaves it closed after about two seconds instead |
@@ -668,10 +668,20 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   reading it, and for about two seconds after the last piece. A script that then reads on gets
   the file opened again at its place, or an error if it's gone. A card changed mid-read fails the read with "the card changed".
   `sos.lines` and `sos.read` with an offset also check, each time the file is opened again, that
-  it's the same file (its first cluster) and not shorter than the place reached: otherwise "the
-  file was replaced or cut while being read". That catches a replacement (a `.part` renamed
-  over it, as SOS's commands replace files) and a cut below the place reached; a rewrite in
-  place (`>` on the same name) that gets the same first cluster back may go unnoticed.
+  it's the same file (its first cluster over FatFs, its inode and generation over ext4), not
+  smaller than when it was last opened nor than the place reached, and not saved again at
+  the same size (#1270): otherwise "the file was replaced or cut while being read". That
+  catches a replacement (a `.part` renamed over it, as SOS's commands replace files), a cut,
+  and a rewrite in place (`>` on the same name) to the same or a smaller size. A file that grew
+  is read on, as an append. So:
+  - **unnoticed:** a rewrite in place to a longer size (always over ext4; over FatFs when it
+    gets the same first cluster back), and one at the same size within the same second (2 s
+    over FatFs);
+  - **refused as a rewrite:** a file re-dated without a change of size: an empty append over
+    FatFs (`sos.append(path, "")`), an SFTP setstat, `tar` setting times;
+  - **refused past 4 GiB:** the size is counted only up to 4 GiB, so an append to a file
+    already over 4 GiB looks like a re-date and is refused.
+
   A listing goes on from where its last entry sits in the directory, not from a count, so
   removing entries between pages (the loop's own, or another shell's) skips none, whether core 0
   kept the directory open or opened it again (#990). Removing an entry of the directory being

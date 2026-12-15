@@ -148,15 +148,26 @@ typedef enum {
 #define LR_RENAME_REPLACE 1
 #define LR_RENAME_FINISH  2
 
+// A file as a chunked read's open found it (LR_READ, lua_held_read_id(), #698, #1270): the
+// next chunk, which may open the file again by name, compares it with this to see a file
+// replaced, cut or rewritten in place between the two. 16 bytes; all 0: nothing to compare.
+typedef struct {
+    uint32_t ino, gen;              // fs_file_id(): over ext4 the inode and generation; over
+                                    // FatFs the first cluster (0: empty) and 0
+    uint32_t size;                  // fs_size(), UINT32_MAX for 4 GiB or more (a chunked read
+                                    // stops there)
+    uint32_t mtime;                 // fs_stat()'s, its two halves xored: compared for equality
+} lua_file_mark_t;
+
 typedef struct {
     volatile bool pending;          // core 1 -> core 0: request ready
     volatile bool done;             // core 0 -> core 1: answer ready
     lua_req_type_t type;
     char path[LUA_PATH_MAX];
     uint32_t offset;
-    uint32_t arg;                   // LR_INFO: the table's argument. LR_READ: the identity an
-                                    // earlier chunk gave (0: none), answered with this one's
-                                    // (lua_held_read_id(), #698)
+    uint32_t arg;                   // LR_INFO: the table's argument
+    lua_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (all 0: none),
+                                    // answered with this one's (lua_held_read_id(), #698)
     uint32_t len;
     const void *opts;               // LR_HTTP_REQUEST: core 1's http_opts_t, and the strings it
                                     // points at, which core 0 reads while core 1 waits

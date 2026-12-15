@@ -51,9 +51,9 @@ typedef struct {
     uint32_t card;          // the card it was opened on (files_card())
     uint64_t pos;           // FILE: the next byte; DIR: the place after the last entry handed
                             // out (lua_held_list(): 0 at the start)
-    uint32_t id;            // its identity when opened (fs_file_id(), lua_held_read_id();
-                            // fs_dir_id(), lua_held_list()): over FatFs its first cluster, a
-                            // directory's 0 for the root
+    uint32_t id;            // DIR: its identity when opened (fs_dir_id(), lua_held_list()):
+                            // over FatFs its first cluster, 0 for the root
+    lua_file_mark_t mark;   // FILE: the file as it was when opened (lua_held_read_id())
     fs_file_t f;            // FILE
     fs_dir_t d;             // DIR
     fs_stat_t carry;        // DIR: an entry read that didn't fit in the last page
@@ -67,8 +67,8 @@ typedef struct {
 // two, below every fs_err_t, which no call of the layer gives.
 // The card changed under a held path: neither read nor list touches it then.
 #define LUA_HELD_CARD_CHANGED (-1)
-// The file isn't the one an earlier chunk came from (lua_held_read_id()): replaced, or cut
-// below the place reached.
+// The file isn't the one an earlier chunk came from (lua_held_read_id()): replaced, cut below
+// the place reached, or rewritten in place.
 #define LUA_HELD_FILE_CHANGED (-2)
 
 // Close whatever is held (no-op if nothing).
@@ -98,13 +98,29 @@ int lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t car
                   uint64_t now_us, void *buf, size_t cap, size_t *got);
 
 // The same, for a read in several requests with script code between them (sos.lines, #698),
-// where the file may be closed (idle, or another request) and opened again by name: *id is the
-// file's identity, its first cluster (0: empty). With `expect` not 0 (the *id an earlier chunk
-// gave), a file whose first cluster differs (replaced) or that is now shorter than `offset`
-// (cut) gives LUA_HELD_FILE_CHANGED and nothing; one appended to is read on.
+// where the file may be closed (idle, or another request) and opened again by name: *mark is the
+// file as the open this chunk came from found it (lua_file_mark_t), set only on FS_OK, so
+// `expect` may be `mark`. With `expect` not NULL nor all 0 (the *mark the previous chunk gave),
+// the file gives LUA_HELD_FILE_CHANGED and nothing when
+//   - its identity differs, inode and generation (over FatFs the first cluster): replaced;
+//   - it is now shorter than `offset`, or than it was at the open the previous chunk came from:
+//     cut, or rewritten shorter (no append shrinks a file);
+//   - its size is what it was but its time moved (#1270): rewritten in place, which over ext4
+//     keeps the identity (docs/design/ext4.md §4.1).
+// One that grew is read on, as an append, and the next chunk compares with this one's mark.
+// So, plainly:
+//   - unnoticed: a rewrite in place to a longer size (over ext4 always; over FatFs when it gets
+//     the same first cluster back), and a same-size rewrite within the time's step (ext4's
+//     second, FatFs's 2 s);
+//   - refused as a rewrite: a file re-dated without a change of size (an empty append over
+//     FatFs such as sos.append(path, ""), an SFTP setstat, tar setting times);
+//   - refused past 4 GiB: the size is capped there (UINT32_MAX), so an append to a file
+//     already over 4 GiB keeps the size and moves the time.
+// An empty file over FatFs has no first cluster (0), which an append then gives it: harmless,
+// as its first chunk is the end and no later one compares.
 int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
-                     uint64_t now_us, uint32_t expect, void *buf, size_t cap, size_t *got,
-                     uint32_t *id);
+                     uint64_t now_us, const lua_file_mark_t *expect, void *buf, size_t cap,
+                     size_t *got, lua_file_mark_t *mark);
 
 // One page of `path`'s entries, packed as sos.list's answer (lua_bridge.h: for each, its size
 // (4 bytes, capped), 1 if a directory, the name and a NUL) into buf: *used bytes, *count
