@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The mail commands as typed (#516): src/mail/mail_cmd.c, mail_send.c and mail_read.c with the
-// rest of src/mail/, a card in RAM and the fake IMAP and SMTP servers behind a stand-in for TLS
-// (mail_cmd_stubs.c). Under ASan and UBSan with the other host tests, so the jobs' lifetimes
+// rest of src/mail/, the file layer over its card in memory (src/fs/fs_mem.c; over ext4 as its
+// twin) and the fake IMAP and SMTP servers behind a stand-in for TLS (mail_cmd_stubs.c). Under ASan and UBSan with the other host tests, so the jobs' lifetimes
 // across steps (the questions, Ctrl-C, the send's envelope, the Sent copy's early failures) are
 // checked as the board runs them.
 
@@ -18,7 +18,8 @@
 #ifdef SOS_MAIL_PSRAM
 #include "core/psheap.h"
 #endif
-#include "ff.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "mail/account.h"
 #include "mail/answered.h"
 #include "mail/change.h"
@@ -47,23 +48,18 @@
 #define OUTDIR  CARD_MAIL_OUT "/" ACCOUNT
 
 static void write_file(const char *path, const char *text) {
-    FIL f;
-    UINT w;
-    size_t n = strlen(text);
-    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, text, (UINT)n, &w) == FR_OK && w == n);
-    f_close(&f);
+    CHECK_EQ(fs_mem_put(path, text, strlen(text)), FS_OK);
 }
 
 static unsigned files_in(const char *dir) {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    static fs_stat_t fi;
     unsigned n = 0;
-    if (f_opendir(&d, dir) != FR_OK)
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
         return 0;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0])
         n++;
-    f_closedir(&d);
+    fs_closedir(&d);
     return n;
 }
 
@@ -73,11 +69,11 @@ static void mkdirs(const char *path) {
     for (char *s = p + 1; *s; s++) {
         if (*s == '/') {
             *s = '\0';
-            f_mkdir(p);
+            (void)fs_mkdir(&FS_SYSTEM, p);
             *s = '/';
         }
     }
-    f_mkdir(p);
+    (void)fs_mkdir(&FS_SYSTEM, p);
 }
 
 // A card with account t1 (IMAP and SMTP at the fake servers), sent copies kept by the server
@@ -346,20 +342,20 @@ TEST(list_reads_a_long_header_whole) {
     world(false);
     three_messages();
     CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    static fs_stat_t fi;
     unsigned k = 0;
-    CHECK(f_opendir(&d, CARD_MAIL "/" ACCOUNT "/cur") == FR_OK);
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+    CHECK_EQ(fs_opendir(&d, &FS_SYSTEM, CARD_MAIL "/" ACCOUNT "/cur"), FS_OK);
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
         char path[320];
-        snprintf(path, sizeof(path), "%s/%s", CARD_MAIL "/" ACCOUNT "/cur", fi.fname);
+        snprintf(path, sizeof(path), "%s/%s", CARD_MAIL "/" ACCOUNT "/cur", fi.name);
         gmail_shaped(path, ++k);
     }
-    f_closedir(&d);
+    fs_closedir(&d);
     CHECK_EQ(k, 3u);
     // The index (#961) still has what sync downloaded: without it the list reads the files; then
     // the next sync's backfill makes it again from the files, and the list shows the same.
-    CHECK(f_unlink(CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx") == FR_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx"), FS_OK);
     for (int pass = 0; pass < 2; pass++) {
         if (pass)
             CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
@@ -448,21 +444,21 @@ static bool old_header_ended(const char *buf, size_t n) {
 }
 
 static size_t old_read_head(const char *path, char *buf) {
-    FIL f;
+    fs_file_t f;
     size_t got = 0;
-    if (f_open(&f, path, FA_READ) != FR_OK)
+    if (fs_open(&f, &FS_SYSTEM, path, FS_O_READ) != FS_OK)
         return 0;
     while (got < OLD_READ) {
-        UINT n = 0;
+        size_t n = 0;
         size_t want = OLD_READ - got < 2048 ? OLD_READ - got : 2048;
-        if (f_read(&f, buf + got, (UINT)want, &n) != FR_OK || n == 0)
+        if (fs_read(&f, buf + got, want, &n) != FS_OK || n == 0)
             break;
         size_t from = got > 2 ? got - 2 : 0;
         got += n;
         if (old_header_ended(buf + from, got - from))
             break;
     }
-    f_close(&f);
+    fs_close(&f);
     return got;
 }
 
@@ -474,13 +470,12 @@ static void old_list(void) {
     static mail_rec_t recs[MAIL_STATE_MAX];
     static char buf[OLD_READ + 1];
     mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
-    FIL f;
-    UINT got = 0;
+    size_t got = 0;
     size_t n = 0;
     old_out[0] = '\0';
-    CHECK(f_open(&f, CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state", FA_READ) == FR_OK);
-    f_read(&f, raw, sizeof(raw), &got);
-    f_close(&f);
+    CHECK_EQ(fs_mem_get(CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state", raw, sizeof(raw), &got), FS_OK);
+    if (got > sizeof(raw))
+        got = sizeof(raw);
     CHECK(mail_fstate_parse(raw, got, &st) == NULL);
     tzrule_t tz = *tzshow_rule();
     unsigned long num = 0;
@@ -533,11 +528,7 @@ static void old_list(void) {
 }
 
 static void put_bytes(const char *path, const char *data, size_t n) {
-    FIL f;
-    UINT w = 0;
-    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, data, (UINT)n, &w) == FR_OK && w == n);
-    f_close(&f);
+    CHECK_EQ(fs_mem_put(path, data, n), FS_OK);
 }
 
 // The headers the cases are made of: what senders send, and what they shouldn't.
@@ -628,11 +619,10 @@ TEST(list_prints_what_it_printed_before) {
     static uint8_t raw[MAIL_STATE_FILE_MAX];
     static mail_rec_t recs[MAIL_STATE_MAX];
     mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
-    FIL f;
-    UINT got = 0;
-    CHECK(f_open(&f, CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state", FA_READ) == FR_OK);
-    f_read(&f, raw, sizeof(raw), &got);
-    f_close(&f);
+    size_t got = 0;
+    CHECK_EQ(fs_mem_get(CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state", raw, sizeof(raw), &got), FS_OK);
+    if (got > sizeof(raw))
+        got = sizeof(raw);
     CHECK(mail_fstate_parse(raw, got, &st) == NULL);
     CHECK_EQ(st.n, total);
     uint32_t seed = 961;
@@ -644,7 +634,7 @@ TEST(list_prints_what_it_printed_before) {
     }
     const char *idx = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx";
     for (int zone = 0; zone < 2; zone++) {
-        CHECK(f_unlink(idx) == FR_OK);              // sync's is of the files before (or zone 0)
+        CHECK_EQ(fs_remove(&FS_SYSTEM, idx), FS_OK);              // sync's is of the files before (or zone 0)
         tzshow_source(zone ? madrid : NULL);
         old_list();
         for (int pass = 0; pass < 2; pass++) {      // from the files, then from the index
@@ -672,20 +662,20 @@ TEST(list_prints_what_it_printed_before) {
 
 // The folder index's header: its UIDVALIDITY and count, and whether its size matches the count.
 static bool index_header(const char *path, uint32_t *uv, uint32_t *n) {
-    FIL f;
+    fs_file_t f;
     uint8_t h[MAIL_INDEX_HEADER];
-    UINT got = 0;
-    if (f_open(&f, path, FA_READ) != FR_OK)
+    size_t got = 0;
+    if (fs_open(&f, &FS_SYSTEM, path, FS_O_READ) != FS_OK)
         return false;
-    bool ok = f_read(&f, h, sizeof(h), &got) == FR_OK && got == sizeof(h) &&
-              mail_index_header_parse(h, uv, n) == NULL && mail_index_size_ok(f_size(&f), *n);
-    f_close(&f);
+    bool ok = fs_read(&f, h, sizeof(h), &got) == FS_OK && got == sizeof(h) &&
+              mail_index_header_parse(h, uv, n) == NULL && mail_index_size_ok(fs_size(&f), *n);
+    fs_close(&f);
     return ok;
 }
 
 // #1101 review: `mail list` takes no mail lock and keeps INBOX.idx open between its steps, so a
 // list paused mid-walk (a pager, a full pipe, a background job) can hold it while a whole sync
-// runs. Under FF_FS_LOCK that sync can't rename .idx away (the merge's commit) or unlink it (a new
+// runs. With .idx open (FatFs's lock, or the layer's table) that sync can't rename .idx away (the merge's commit) or unlink it (a new
 // UIDVALIDITY). The sync must still end as it would, leave .idx as it was, keep .idx.new for the
 // next sync, and leave nothing staged; the list then finishes; and the next sync, with .idx free,
 // makes it right. Run with new mail, and with a new UIDVALIDITY (whose stale .idx no list uses).
@@ -704,8 +694,8 @@ TEST(a_sync_while_a_list_holds_the_index) {
         W.out_len = 0;
         W.out[0] = '\0';
         CHECK(!MAIL_STEPS(5, "mail", "list", ACCOUNT));
-        FIL probe;
-        CHECK(f_open(&probe, idx, FA_WRITE) == FR_LOCKED);
+        fs_file_t probe;
+        CHECK_EQ(fs_open(&probe, &FS_SYSTEM, idx, FS_O_WRITE), FS_BUSY);
         shell_job_fn job = W.sh.job.fn;
         void *arg = W.sh.job.arg;
         int holds = stub_holders;
@@ -1035,8 +1025,8 @@ TEST(folders_lists_the_server) {
 }
 
 // mail folders over names FAT would take for one, and a name longer than the parser keeps (#564):
-// all three of Work, work and WORK are left out, whatever the LIST order (the third used to stay
-// eligible); Mail is kept; the cut name is refused for its length, and its card name is never
+// on FAT all three of Work, work and WORK are left out, whatever the LIST order (the third used
+// to stay eligible), and over ext4, which keeps case, all three are kept; Mail is kept; the cut name is refused for its length, and its card name is never
 // read (it was never written: an uninitialised strlen, found by MemorySanitizer).
 static bool folder_line(const char *name, const char *note) {
     char want[400];
@@ -1057,13 +1047,20 @@ TEST(folders_case_groups_and_a_cut_name) {
     CHECK(MAIL("mail", "folders", ACCOUNT));
     static const char clash[] = "  (not kept on the card: the same name as another folder apart "
                                 "from case (FAT can't keep both))";
+#ifdef SOS_EXT4_TWIN_TEST
+    (void)clash;                                        // ext4 keeps case: three folders
+    CHECK(folder_line("Work", ""));
+    CHECK(folder_line("work", ""));
+    CHECK(folder_line("WORK", ""));
+#else
     CHECK(folder_line("Work", clash));
     CHECK(folder_line("work", clash));
     CHECK(folder_line("WORK", clash));
+#endif
     CHECK(folder_line("Mail", ""));
     CHECK(strstr(W.out, "(not kept on the card: the server's name is too long)") != NULL);
     CHECK_EQ(W.failed, 0u);
-    if (W.failed || !folder_line("WORK", clash))
+    if (W.failed || !folder_line("Mail", ""))
         show_output();
     stub_done();
 }
@@ -1073,8 +1070,8 @@ TEST(folders_case_groups_and_a_cut_name) {
 // (its commit fails) doesn't lose the other card's draft-N (F052: the placeholder is removed
 // only on the card it was made on).
 static bool exists_on_card(const char *path) {
-    FILINFO fi;
-    return f_stat(path, &fi) == FR_OK;
+    fs_stat_t fi;
+    return fs_stat(&FS_SYSTEM, path, &fi) == FS_OK;
 }
 
 TEST(reply_reuses_an_empty_placeholder) {
@@ -1091,8 +1088,8 @@ TEST(reply_reuses_an_empty_placeholder) {
     CHECK(MAIL("mail", "reply", ACCOUNT, "1"));
     CHECK(stub_said("draft draft-1"));
     CHECK(!exists_on_card(DRAFTS "/draft-2"));
-    FILINFO fi;
-    CHECK(f_stat(DRAFTS "/draft-1", &fi) == FR_OK && fi.fsize > 0);
+    fs_stat_t fi;
+    CHECK(fs_stat(&FS_SYSTEM, DRAFTS "/draft-1", &fi) == FS_OK && fi.size > 0);
     if (!stub_said("draft draft-1"))
         show_output();
     stub_done();
@@ -1105,7 +1102,7 @@ TEST(reply_on_a_swapped_card_leaves_its_draft) {
     CHECK(MAIL("mail", "reply", ACCOUNT, "1"));         // how many steps a reply takes
     unsigned whole = W.steps;
     CHECK(whole >= 2);
-    CHECK(f_unlink(DRAFTS "/draft-1") == FR_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, DRAFTS "/draft-1"), FS_OK);
     W.swap_at_step = whole - 1;                         // just before the commit
     W.out_len = 0;
     W.out[0] = '\0';
@@ -1163,16 +1160,12 @@ static void write_state(const char *path, uint32_t pending_uid) {
     static uint8_t buf[MAIL_STATE_HEADER + 3 * MAIL_STATE_RECORD];
     size_t n = mail_fstate_write(&st, buf, sizeof(buf));
     CHECK(n > 0);
-    FIL f;
-    UINT w = 0;
-    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, buf, (UINT)n, &w) == FR_OK);
-    f_close(&f);
+    CHECK_EQ(fs_mem_put(path, buf, n), FS_OK);
 }
 
 static bool exists_file(const char *path) {
-    FILINFO fi;
-    return f_stat(path, &fi) == FR_OK;
+    fs_stat_t fi;
+    return fs_stat(&FS_SYSTEM, path, &fi) == FS_OK;
 }
 
 #define NEW1_STATE CARD_MAIL_STATE "/new1"
@@ -1196,11 +1189,10 @@ TEST(add_drops_another_mailboxs_state) {
     CHECK(!exists_file(NEW1_STATE "/INBOX.idx") && !exists_file(NEW1_STATE "/INBOX.idx.new"));
     CHECK(exists_file(NEW1_STATE "/notes.txt"));
     char own[128] = "";
-    FIL f;
-    UINT got = 0;
-    CHECK(f_open(&f, NEW1_STATE "/owner", FA_READ) == FR_OK);
-    f_read(&f, own, sizeof(own) - 1, &got);
-    f_close(&f);
+    size_t got = 0;
+    CHECK_EQ(fs_mem_get(NEW1_STATE "/owner", own, sizeof(own) - 1, &got), FS_OK);
+    if (got > sizeof(own) - 1)
+        got = sizeof(own) - 1;
     CHECK(!strcmp(own, "imap.example.com\nme@example.com\n"));
     stub_done();
 }
@@ -1603,9 +1595,9 @@ TEST(reply_mark_kept_when_short) {
     CHECK(stub_said("isn't marked so yet: "));
     CHECK(stub_said("(the next mail sync marks it)"));
     CHECK_EQ(files_in(KEPT_DIR), 1u);
-    FILINFO fi;
-    CHECK(f_stat(DRAFTS "/re.re", &fi) != FR_OK);
-    f_unlink(DRAFTS "/re");
+    fs_stat_t fi;
+    CHECK(fs_stat(&FS_SYSTEM, DRAFTS "/re.re", &fi) != FS_OK);
+    (void)fs_remove(&FS_SYSTEM, DRAFTS "/re");
     CHECK(MAIL("mail", "compose", ACCOUNT, "re"));  // the name again: removes a stale <draft>.re
     CHECK_EQ(files_in(KEPT_DIR), 1u);
     W.out_len = 0;
@@ -1619,12 +1611,12 @@ TEST(reply_mark_kept_when_short) {
 // A final reason (here the folder never synced on this card): the mark goes, said, nothing kept.
 TEST(reply_mark_dropped_when_final) {
     replied();
-    CHECK(f_unlink(CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state") == FR_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state"), FS_OK);
     CHECK(MAIL("mail", "send", ACCOUNT, "re"));
     CHECK(stub_said("isn't marked so: the folder hasn't been synced"));
     CHECK_EQ(files_in(KEPT_DIR), 0u);
-    FILINFO fi;
-    CHECK(f_stat(DRAFTS "/re.re", &fi) != FR_OK);
+    fs_stat_t fi;
+    CHECK(fs_stat(&FS_SYSTEM, DRAFTS "/re.re", &fi) != FS_OK);
     stub_done();
 }
 
@@ -1664,10 +1656,10 @@ static void kept_mark(const char *name, const char *folder, uint32_t uid, uint32
 // next draft of that name removes it, and the log says so (#915 review).
 TEST(compose_logs_an_orphan_mark) {
     replied();
-    CHECK(f_unlink(DRAFTS "/re") == FR_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, DRAFTS "/re"), FS_OK);
     CHECK(MAIL("mail", "compose", ACCOUNT, "re"));
-    FILINFO fi;
-    CHECK(f_stat(DRAFTS "/re.re", &fi) != FR_OK);
+    fs_stat_t fi;
+    CHECK(fs_stat(&FS_SYSTEM, DRAFTS "/re.re", &fi) != FS_OK);
     CHECK(strstr(W.log, "a reply mark left by a draft no longer there was removed") != NULL);
     stub_done();
 }
@@ -1681,11 +1673,10 @@ TEST(kept_mark_on_a_full_folder_at_the_edge) {
     const char *sp = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state";
     static uint8_t buf[MAIL_STATE_FILE_MAX];
     static mail_rec_t recs[MAIL_STATE_MAX];
-    FIL f;
-    UINT got = 0;
-    CHECK(f_open(&f, sp, FA_READ) == FR_OK);
-    CHECK(f_read(&f, buf, sizeof(buf), &got) == FR_OK);
-    f_close(&f);
+    size_t got = 0;
+    CHECK_EQ(fs_mem_get(sp, buf, sizeof(buf), &got), FS_OK);
+    if (got > sizeof(buf))
+        got = sizeof(buf);
     mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
     CHECK(mail_fstate_parse(buf, got, &st) == NULL);
     for (uint32_t uid = 1000; st.n < MAIL_STATE_MAX; uid++) {
@@ -1697,10 +1688,7 @@ TEST(kept_mark_on_a_full_folder_at_the_edge) {
         st.uidnext = 1000 + MAIL_STATE_MAX;
     size_t n = mail_fstate_write(&st, buf, sizeof(buf));
     CHECK(n > 0);
-    UINT wr = 0;
-    CHECK(f_open(&f, sp, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, buf, (UINT)n, &wr) == FR_OK && wr == n);
-    f_close(&f);
+    CHECK_EQ(fs_mem_put(sp, buf, n), FS_OK);
     kept_mark("0000004d-11-811c9dc5.re", "", 11, st.uidvalidity);
     W.out_len = 0;
     W.out[0] = '\0';
@@ -1712,7 +1700,7 @@ TEST(kept_mark_on_a_full_folder_at_the_edge) {
 }
 
 // Marks left in place for a reason that may pass (here their folder's state is open elsewhere:
-// FR_LOCKED) don't hold back those behind them: the next sync starts past them (#915 review).
+// FS_BUSY) don't hold back those behind them: the next sync starts past them (#915 review).
 TEST(kept_marks_stuck_dont_block_the_rest) {
     synced();
     for (unsigned i = 1; i <= MAIL_ANSWERED_PER_SYNC; i++) {
@@ -1721,9 +1709,9 @@ TEST(kept_marks_stuck_dont_block_the_rest) {
         kept_mark(name, ".Held", i, 1);
     }
     kept_mark("0000004d-11-811c9dc5.re", "", 11, W.imap.uidvalidity);
-    FIL held;
-    CHECK(f_open(&held, CARD_MAIL_STATE "/" ACCOUNT "/.Held.state",
-                 FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    fs_file_t held;
+    CHECK_EQ(fs_open(&held, &FS_SYSTEM, CARD_MAIL_STATE "/" ACCOUNT "/.Held.state",
+                     FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
     W.out_len = 0;
     W.out[0] = '\0';
     CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
@@ -1733,7 +1721,7 @@ TEST(kept_marks_stuck_dont_block_the_rest) {
     CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
     CHECK(stub_said("replies sent earlier: 1 marked \\Answered, 4 for a later sync"));
     CHECK(strstr(W.imap.log, "UID STORE 11 +FLAGS (\\Answered)") != NULL);
-    f_close(&held);
+    fs_close(&held);
     CHECK_EQ(files_in(KEPT_DIR), (unsigned)MAIL_ANSWERED_PER_SYNC);
     stub_done();
 }
