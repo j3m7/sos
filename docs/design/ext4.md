@@ -616,7 +616,13 @@ figures (decision §12, 12):
   to 4 MB. `ext4_mkfs()` writes none, so `sd format` writes it and lwext4 formats inside it.
 - **Encrypted cards:** unchanged above the file system: the header, the key shown once, then the
   format through the layer.
-- **The watchdog** is fed from the block hook for the length of the call, as now.
+- **The watchdog** is fed from the block hook for the length of the call, as now, and on through
+  the mount and the skeleton after it: over ext4 a mkdir is about 18 block writes, 0.4 to 0.9 s
+  each on dev-3's card just after a format, and the skeleton's 16 took longer than 8 s there.
+- **The journal isn't zeroed:** `ext4_mkfs()` writes its superblock only, so its blocks keep the
+  last volume's transactions. Each format numbers its transactions from a new random start
+  (the UUID's first four bytes) so that a replay after a reset can't run on into the last
+  volume's (`lib/lwext4/SOS-CHANGES.md`); numbered from 1 each time, it did on dev-3.
 - **The skeleton** (`/sys`, `/var` and their directories) is made as now, owned by uid 0.
 
 ### 5.7 Configuration

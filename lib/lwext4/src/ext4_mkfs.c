@@ -709,7 +709,9 @@ static int create_journal_inode(struct ext4_fs *fs,
 		jbd_sb->maxlen = to_be32(info->journal_blocks);
 		jbd_sb->nr_users = to_be32(1);
 		jbd_sb->first = to_be32(1);
-		jbd_sb->sequence = to_be32(1);
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the caller's. */
+		jbd_sb->sequence = to_be32(info->journal_sequence ?
+					   info->journal_sequence : 1);
 
 		ext4_bcache_set_dirty(blk.buf);
 		ret = ext4_block_set(fs->bdev, &blk);

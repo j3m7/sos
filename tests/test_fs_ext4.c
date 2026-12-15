@@ -1792,6 +1792,72 @@ TEST(mount_info_says_what_the_mount_found) {
     free(cut);
 }
 
+// A new format over an old volume, and a reset between two of its first transactions. lwext4
+// moves the journal's start past each transaction once it is written in place, and
+// ext4_mkfs() leaves the journal's blocks as they were. Numbered from 1 at every format, the
+// same calls on the new volume wrote the same journal blocks with the same numbers, and after a
+// reset the replay ran on into the old volume's later transactions and wrote them back (dev-3: a
+// reset during `sd format`'s layout gave back the previous format's /var). The numbers now
+// start from the UUID, random at each format.
+static uint32_t random_state = 12345;
+
+static void counter_random(void *buf, size_t n) {
+    uint8_t *p = buf;
+    for (size_t i = 0; i < n; i++) {
+        random_state = random_state * 1103515245u + 12345u;
+        p[i] = (uint8_t)(random_state >> 16);
+    }
+}
+
+TEST(a_new_format_forgets_the_old_journal) {
+    static const char *const dirs[] = {
+        "/sys", "/sys/log", "/sys/man", "/sys/tz", "/sys/tmp", "/var", "/var/conf",
+        "/var/conf/tls", "/var/conf/mail", "/var/conf/tmp", "/var/mail", "/var/mail/_state",
+    };
+    const unsigned all = sizeof dirs / sizeof dirs[0], before = 6;
+    setup();
+    fs_unmount();
+    fs_ext4_device_t d = device(&ext4_format_default);
+    d.random = counter_random;
+    fs_ext4_attach(&d);
+    fs_init(&fs_ext4_backend);
+    fs_why_t why = { 0 };
+    int64_t old_time = clock_now;
+    CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);              // the old volume
+    mount_or_die();
+    for (unsigned i = 0; i < all; i++)
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, dirs[i]), FS_OK);
+    fs_unmount();
+    clock_now += 600;
+    CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);              // the new one, over it
+    mount_or_die();
+    for (unsigned i = 0; i < before; i++)                   // the same calls, up to the reset
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, dirs[i]), FS_OK);
+    uint8_t *cut = malloc(IMAGE_BYTES);
+    CHECK(cut != NULL);
+    if (!cut)
+        return;
+    memcpy(cut, rd.image, IMAGE_BYTES);                     // the card at the reset
+    fs_unmount();
+    memcpy(rd.image, cut, IMAGE_BYTES);
+    free(cut);
+    mount_or_die();
+    for (unsigned i = 0; i < all; i++) {
+        fs_stat_t st;
+        fs_err_t r = fs_stat(&FS_USER, dirs[i], &st);
+        if (i < before) {
+            CHECK_EQ(r, FS_OK);
+            CHECK(st.mtime != old_time);                    // the new volume's
+        } else {
+            CHECK(r == FS_NOENT || r == FS_NOPATH);         // not the old volume's, back
+        }
+    }
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    clock_now -= 600;
+    fs_ext4_attach(NULL);
+}
+
 TEST_MAIN(
     if (argc > 1 && !strcmp(argv[1], "--reserve")) {
         printf("%zu\n", measure_reserve());
@@ -1828,6 +1894,7 @@ TEST_MAIN(
     RUN(volume_calls);
     RUN(volume_refusals);
     RUN(mount_info_says_what_the_mount_found);
+    RUN(a_new_format_forgets_the_old_journal);
     RUN(partition_table);
     RUN(allocation_failures);
     RUN(two_allocation_failures);

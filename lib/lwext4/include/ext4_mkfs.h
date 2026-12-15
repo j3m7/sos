@@ -67,6 +67,9 @@ struct ext4_mkfs_info {
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the directory hash's
 	 * seed; all zero keeps upstream's four constants. */
 	uint32_t hash_seed[4];
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the journal's first
+	 * transaction sequence; 0 keeps upstream's 1. */
+	uint32_t journal_sequence;
 	bool journal;
 	const char *label;
 };
