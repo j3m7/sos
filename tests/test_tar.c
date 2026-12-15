@@ -1482,10 +1482,18 @@ TEST(xf_looks_names_up_few_times) {
     run("tar xf /a.tar -C /out");
     CHECK_HAS("40 files, 1 directories, 0 skipped: ");
     // The directory: its mkdir; each file: its .part's create and the rename; the archive's
-    // own opening and the target's checks are a handful more.
+    // own opening and the target's checks are a handful more. Where the layer's table is the
+    // referee (over ext4, own_lock false) it looks one name up per file besides: the rename's
+    // source, which must not be open (none before the .part's create, FS_O_EXCL, and none of
+    // the free name, which a plain rename can't take).
+#ifdef SOS_EXT4_TWIN_TEST
+    const unsigned most = 40 * 4 + 12;
+#else
+    const unsigned most = 40 * 3 + 12;
+#endif
     unsigned looked = lookups();
-    CHECK(looked <= 40 * 3 + 12);
-    if (looked > 40 * 3 + 12)
+    CHECK(looked <= most);
+    if (looked > most)
         fprintf(stderr, "  %u lookups for 40 files\n", looked);
     CHECK(same_tree("/src/d", "/out/d"));
     CHECK(!card_has_part());
