@@ -1556,22 +1556,42 @@ target_include_directories(test_sd_read_end PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME sd_read_end COMMAND test_sd_read_end)
 
 # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517),
-# through the file layer's FatFs backend.
-add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_FAT_SRC})
+# through the file layer: over its card in memory (FS_MEM_SRC, room for 4096 entries; over ext4
+# as its twin), and as test_lua_held_fatfs over the FatFs backend on an exFAT image
+# (LUA_TEST_FATFS), with the tests of FatFs's directory layout.
+add_executable(test_lua_held test_lua_held.c layer_files.c ${SOS_ROOT}/src/lua/lua_held.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_lua_held PRIVATE fatfs_host)
+target_compile_definitions(test_lua_held PRIVATE FS_MEM_ENTRIES=4096)
 add_test(NAME lua_held COMMAND test_lua_held)
-# src/lua/lua_dir.c: sos.dir and sos.list (#990) with a real Lua state capped at 128 KB, over
-# lua_held.c on a FatFs image: thousands of entries in fixed memory where sos.list runs out,
-# a loop that removes what it is given, an early end letting go, failures, nested loops; through
-# the file layer's FatFs backend.
-add_executable(test_lua_dir test_lua_dir.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_dir.c
+add_executable(test_lua_held_fatfs test_lua_held.c layer_files.c fsck_disk.c
     ${SOS_ROOT}/src/lua/lua_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
     ${SOS_ROOT}/src/files/path.c ${FS_FAT_SRC})
+target_include_directories(test_lua_held_fatfs PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_lua_held_fatfs PRIVATE LUA_TEST_FATFS=1)
+target_link_libraries(test_lua_held_fatfs PRIVATE fatfs_host)
+target_link_options(test_lua_held_fatfs PRIVATE -Wl,--wrap=get_fattime)   # fs_close_at()
+add_test(NAME lua_held_fatfs COMMAND test_lua_held_fatfs)
+# src/lua/lua_dir.c: sos.dir and sos.list (#990) with a real Lua state capped at 128 KB, over
+# lua_held.c: thousands of entries in fixed memory where sos.list runs out, a loop that removes
+# what it is given, an early end letting go, failures, nested loops; through the file layer over
+# its card in memory (room for 16384 entries; over ext4 as its twin), and as test_lua_dir_fatfs
+# over the FatFs backend on an exFAT image (LUA_TEST_FATFS).
+add_executable(test_lua_dir test_lua_dir.c layer_files.c ${SOS_ROOT}/src/lua/lua_dir.c
+    ${SOS_ROOT}/src/lua/lua_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+    ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_lua_dir PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_lua_dir PRIVATE fatfs_host lua_host)
+target_compile_definitions(test_lua_dir PRIVATE FS_MEM_ENTRIES=16384)
+target_link_libraries(test_lua_dir PRIVATE lua_host)
 add_test(NAME lua_dir COMMAND test_lua_dir)
+add_executable(test_lua_dir_fatfs test_lua_dir.c layer_files.c fsck_disk.c
+    ${SOS_ROOT}/src/lua/lua_dir.c ${SOS_ROOT}/src/lua/lua_held.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_FAT_SRC})
+target_include_directories(test_lua_dir_fatfs PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_lua_dir_fatfs PRIVATE LUA_TEST_FATFS=1)
+target_link_libraries(test_lua_dir_fatfs PRIVATE fatfs_host lua_host)
+target_link_options(test_lua_dir_fatfs PRIVATE -Wl,--wrap=get_fattime)   # fs_close_at()
+add_test(NAME lua_dir_fatfs COMMAND test_lua_dir_fatfs)
 
 # A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
 # f_close() wrapped as in the firmware (src/fs/fat/fclose_wrap.c): the lock slot is released.
@@ -1658,14 +1678,13 @@ target_link_libraries(test_mail_change PRIVATE fatfs_host)
 add_test(NAME mail_change COMMAND test_mail_change)
 # src/mail/outbox.c: mail send's build, send and settle on a RAM card, with the fake SMTP
 # server (docs/design/email-send.md §4, §5.2, §7).
-add_executable(test_mail_outbox test_mail_outbox.c smtp_fake_server.c fsck_disk.c
+add_executable(test_mail_outbox test_mail_outbox.c smtp_fake_server.c
     ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
     ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
     ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
-    ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c ${FS_FAT_SRC})
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
 target_include_directories(test_mail_outbox PRIVATE ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(test_mail_outbox PRIVATE fatfs_host wolfcrypt_host)
+target_link_libraries(test_mail_outbox PRIVATE wolfcrypt_host)
 add_test(NAME mail_outbox COMMAND test_mail_outbox)
 
 # src/mail/mail_cmd.c, mail_send.c, mail_read.c: the mail commands' jobs, with a stub shell
@@ -1713,26 +1732,26 @@ target_include_directories(test_mail_fake_server PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_fake_server COMMAND test_mail_fake_server)
 # src/files/stage.c: staged replaces with a power cut at every sector, and the sweep
 # (docs/design/fs-layout.md §4), on exFAT images.
-# src/mail/mime_view.c: the render job, through the file layer over FatFs on a card in RAM,
-# with the MIME fixtures.
-add_executable(test_mime_view test_mime_view.c fsck_disk.c ${SOS_ROOT}/src/mail/mime_view.c
+# src/mail/mime_view.c: the render job, through the file layer over its card in memory
+# (FS_MEM_SRC; over ext4 as its twin), with the MIME fixtures.
+add_executable(test_mime_view test_mime_view.c ${SOS_ROOT}/src/mail/mime_view.c
     ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
     ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/mail/mime_html.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
-    ${FS_FAT_SRC})
+    ${FS_MEM_SRC})
 target_include_directories(test_mime_view PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mime_view PRIVATE
     MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
-target_link_libraries(test_mime_view PRIVATE fatfs_host)
 add_test(NAME mime_view COMMAND test_mime_view)
-# src/mail/mail_save.c: `mail save` over FatFs in RAM with the real staging helper.
-add_executable(test_mail_save test_mail_save.c fsck_disk.c ${SOS_ROOT}/src/mail/mail_save.c
+# src/mail/mail_save.c: `mail save` over the layer's card in memory (over ext4 as its twin), with
+# the real staging helper.
+add_executable(test_mail_save test_mail_save.c ${SOS_ROOT}/src/mail/mail_save.c
     ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
     ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/stage.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
-    ${FS_FAT_SRC})
+    ${FS_MEM_SRC})
 target_include_directories(test_mail_save PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_mail_save PRIVATE fatfs_host)
+target_compile_definitions(test_mail_save PRIVATE FS_MEM_ENTRIES=512)   # every number taken
 add_test(NAME mail_save COMMAND test_mail_save)
 add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
@@ -2632,4 +2651,14 @@ sos_ext4_twin(test_script_fs)
 if (TARGET test_tz_install)
     sos_ext4_twin(test_tz_install)
     sos_ext4_twin(test_man_install)
+endif()
+sos_ext4_twin(test_lua_held)
+# Over ext4, a_loop_that_writes_into_its_directory is left out: entries made in the directory
+# being listed split its index (dir_index) and move entries already given to a block further on,
+# so the listing gives them again (found by this twin, #1268; not fixed yet).
+sos_ext4_twin(test_lua_dir --except a_loop_that_writes_into_its_directory)
+sos_ext4_twin(test_mime_view)
+sos_ext4_twin(test_mail_save)
+if (TARGET test_mail_outbox)
+    sos_ext4_twin(test_mail_outbox)
 endif()

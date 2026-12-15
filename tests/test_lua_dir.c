@@ -2,8 +2,10 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // sos.dir and sos.list (src/lua/lua_dir.c, #990) with a real Lua state, over core 0's listing
-// (src/lua/lua_held.c) on a FatFs image through the file layer's FatFs backend, as the firmware
-// wires them: a page is one
+// (src/lua/lua_held.c) through the file layer, as the firmware wires them. Built three ways: over
+// the layer's card in memory (src/fs/fs_mem.c), over ext4 (its twin), and with LUA_TEST_FATFS
+// over the FatFs backend on an exFAT image, where a directory's FAT layout is checked too. A
+// page is one
 // lua_held_list(), a loop ended early lets go of its directory (LR_DIR_CLOSE), a removal lets go
 // of whatever is held unless it removes an entry of the directory held (lua_host.c's rule), and
 // so does any other request. The script's memory is capped at 128 KB, as on the board: sos.dir
@@ -19,10 +21,15 @@
 #include "lua.h"
 #include "lualib.h"
 
+#include "fs/fs.h"
+#ifdef LUA_TEST_FATFS
 #include "ff.h"
 #include "fsck_disk.h"
-#include "fs/fs.h"
 #include "fs/fs_fat.h"
+#else
+#include "fs/fs_mem.h"
+#endif
+#include "layer_files.h"
 #include "lua/lua_bridge.h"
 #include "lua/lua_dir.h"
 #include "lua/lua_held.h"
@@ -61,9 +68,9 @@ static int l_remove(lua_State *L) {
     const char *path = luaL_checkstring(L, 1);
     if (!lua_held_is_child(&held, path))
         lua_held_release(&held);
-    FRESULT fr = f_unlink(path);
-    if (fr != FR_OK)
-        return luaL_error(L, "remove %s: %d", path, (int)fr);
+    fs_err_t err = fs_remove(&FS_SYSTEM, path);
+    if (err != FS_OK)
+        return luaL_error(L, "remove %s: %s", path, fs_strerror(err));
     lua_held_removed(&held, path);
     return 0;
 }
@@ -76,7 +83,7 @@ static int l_write(lua_State *L) {
     const char *path = luaL_checkstring(L, 1);
     if (!keep_on_write && (!strcmp(held.path, path) || lua_held_is_child(&held, path)))
         lua_held_release(&held);
-    if (!fsck_disk_put_file(path, 100, 1))
+    if (!layer_put_file(path, 100, 1, 0))
         return luaL_error(L, "write %s failed", path);
     return 0;
 }
@@ -150,41 +157,48 @@ static const char *run(lua_State *L, const char *code, lua_Integer *result) {
     return NULL;
 }
 
+#ifdef LUA_TEST_FATFS
 static fsck_disk_t *disk;
+#endif
 
 static void start(void) {
+#ifdef LUA_TEST_FATFS
     disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && fsck_disk_mount(disk));
     fs_init(&fs_fat_backend);           // lua_held.c's listing goes through the layer
+#else
+    fs_mem_reset();
+    fs_mem_set_capacity(16u << 20);
+    fs_mem_set_time(1798329600);        // 2026-12-27 00:00 UTC: files made now have a time
+    fs_init(fs_mem_own_lock(false));
+#endif
     memset(&held, 0, sizeof(held));
     pages = closes = 0;
 }
 
 static void finish(void) {
     lua_held_release(&held);
+#ifdef LUA_TEST_FATFS
     fsck_disk_unmount();
     fsck_disk_free(disk);
+#endif
+}
+
+static void mkdir_ok(const char *dir) {
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, dir), FS_OK);
 }
 
 static void make_files(const char *dir, int n) {
-    CHECK_EQ(f_mkdir(dir), FR_OK);
+    mkdir_ok(dir);
     for (int i = 0; i < n; i++) {
         char p[96];
         snprintf(p, sizeof(p), "%s/a-mail-like-file-name-%05d.eml", dir, i);
-        CHECK(fsck_disk_put_file(p, (uint32_t)(i % 7), (uint32_t)i));
+        CHECK(layer_put_file(p, (uint32_t)(i % 7), (uint32_t)i, 0));
     }
 }
 
 static int left_in(const char *dir) {
-    DIR d;
-    FILINFO fi;
-    int n = 0;
-    if (f_opendir(&d, dir) != FR_OK)
-        return -1;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
-        n++;
-    f_closedir(&d);
-    return n;
+    return layer_entries(dir);
 }
 
 // --- tests -----------------------------------------------------------------------------------
@@ -256,8 +270,8 @@ TEST(sos_dir_reads_thousands_in_fixed_memory) {
 TEST(a_loop_that_removes_what_it_is_given) {
     start();
     make_files("/d", 1200);
-    CHECK_EQ(f_mkdir("/d/sub-a"), FR_OK);
-    CHECK_EQ(f_mkdir("/d/sub-b"), FR_OK);
+    mkdir_ok("/d/sub-a");
+    mkdir_ok("/d/sub-b");
     lua_State *L = new_state();
     lua_Integer n = 0;
     const char *e = run(L, "local n = 0\n"
@@ -287,24 +301,27 @@ TEST(a_loop_that_removes_what_it_is_given) {
     finish();
 }
 
-// A loop that writes a file per entry into the directory it lists, from a fresh small one: its
-// entries contiguous, with no FAT chain (obj.stat 2). Each write lets go of the directory, so the
-// growth is seen when it opens again by its place: every original once, no error. Kept open, the
-// DIR goes by the size it opened with and fails past it (FR_INT_ERR), which reopens it too.
+// A loop that writes a file per entry into the directory it lists, from a fresh small one (over
+// FatFs its entries contiguous, with no FAT chain: obj.stat 2). Each write lets go of the
+// directory, so the growth is seen when it opens again by its place: every original once, no
+// error. Kept open, FatFs's DIR goes by the size it opened with and fails past it (FR_INT_ERR),
+// which reopens it too.
 TEST(a_loop_that_writes_into_its_directory) {
     for (int w = 0; w < 2; w++) {
         start();
         keep_on_write = w == 1;
-        CHECK_EQ(f_mkdir("/c"), FR_OK);
+        mkdir_ok("/c");
         for (int i = 0; i < 200; i++) {
             char p[96];
             snprintf(p, sizeof(p), "/c/a-mail-like-file-name-%05d.eml", i);
-            CHECK(fsck_disk_put_file(p, 0, (uint32_t)i));
+            CHECK(layer_put_file(p, 0, (uint32_t)i, 0));
         }
+#ifdef LUA_TEST_FATFS
         DIR d;
         CHECK_EQ(f_opendir(&d, "/c"), FR_OK);
         CHECK_EQ(d.obj.stat, 2);
         f_closedir(&d);
+#endif
         lua_State *L = new_state();
         lua_Integer n = 0;
         const char *e = run(L, "local n, seen = 0, {}\n"
@@ -340,7 +357,7 @@ TEST(an_early_end_lets_go_of_the_directory) {
     CHECK_EQ(n, 3);
     CHECK_EQ(closes, 1);
     CHECK(held.kind == LUA_HELD_NONE && !held.open);
-    CHECK_EQ(f_rename("/d", "/d2"), FR_OK);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/d", "/d2", 0), FS_OK);
     const char *e = run(L, "for e in sos.dir('/d2') do error('body failed') end", NULL);
     CHECK(e != NULL && strstr(e, "body failed") != NULL);
     CHECK_EQ(closes, 2);
@@ -362,7 +379,7 @@ TEST(failures_raise) {
     CHECK(run(L, "local t, why = sos.list('/none') assert(t == nil and why) return 0", NULL)
           == NULL);
     make_files("/d", 300);
-    CHECK(fsck_disk_put_file("/filler", 128 * 1024, 1));
+    CHECK(layer_put_file("/filler", 128 * 1024, 1, 0));
     // Replaced after the first page: removed, a file takes its clusters, made again.
     e = run(L, "local n = 0\n"
                "for e in sos.dir('/d') do\n"
@@ -374,21 +391,25 @@ TEST(failures_raise) {
     finish();
 }
 
-// replace(): /d removed (its files first), another file on its clusters, /d made again.
+// replace(): /d removed (its files first), another file on its clusters (its inode over ext4),
+// /d made again.
 static int l_replace(lua_State *L) {
     (void)L;
     lua_held_release(&held);
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    static fs_stat_t st;
     char p[300];
-    CHECK_EQ(f_opendir(&d, "/d"), FR_OK);
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
-        snprintf(p, sizeof(p), "/d/%s", fi.fname);
-        CHECK_EQ(f_unlink(p), FR_OK);
+    for (;;) {                          // the first entry each time: no listing changed under it
+        CHECK_EQ(fs_opendir(&d, &FS_SYSTEM, "/d"), FS_OK);
+        bool more = fs_readdir(&d, &st) == FS_OK && st.name[0];
+        fs_closedir(&d);
+        if (!more)
+            break;
+        snprintf(p, sizeof(p), "/d/%s", st.name);
+        CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
     }
-    f_closedir(&d);
-    CHECK_EQ(f_unlink("/d"), FR_OK);
-    CHECK(fsck_disk_put_file("/taker", 64 * 1024, 2));
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/d"), FS_OK);
+    CHECK(layer_put_file("/taker", 64 * 1024, 2, 0));
     make_files("/d", 300);
     return 0;
 }
@@ -419,7 +440,7 @@ TEST(nested_loops_keep_their_places) {
 TEST(sos_list_gives_every_entry) {
     start();
     make_files("/d", 300);                              // several pages, within its limit
-    CHECK_EQ(f_mkdir("/d/sub"), FR_OK);
+    mkdir_ok("/d/sub");
     lua_State *L = new_state();
     lua_Integer n = 0;
     CHECK(run(L, "local t = sos.list('/d') local dirs, seen = 0, {}\n"
