@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // lwext4 on the board's card (docs/design/ext4.md §5.3, §5.4), for phase 1's test command
-// (fs/ext4_test_board.c): the block device over the card layer, the allocator's backend on the
-// SOS heap, and the fatal path for lwext4's asserts.
+// (fs/ext4_test_board.c): the block device over the card layer. The allocator's backend and the
+// fatal path for lwext4's asserts are ext4_mem_board.c's, shared with the ext4 build.
 //
 // The block device covers the volume's first partition when sector 0 holds a partition table
 // with one, else the whole volume (the layer's sectors: decrypted on an encrypted card). Every
@@ -44,7 +44,7 @@ void ext4_board_io(ext4_board_io_t *out);
 void ext4_board_io_reset(void);
 
 // Where the allocator's big blocks go (ext4.md §5.4: HEAP_BULK), or forced into SRAM, for
-// E3's comparison of the two on a board with PSRAM.
+// E3's comparison of the two on a board with PSRAM (ext4_mem_board.c).
 void ext4_board_big_in_sram(bool sram);
 
 // The cache's blocks referenced at most since mount (lwext4's max_ref_blocks).

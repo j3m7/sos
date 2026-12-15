@@ -979,7 +979,7 @@ if (SOS_TEST_COMMANDS)
     if (SOS_EXT4_TEST)
         include(${CMAKE_CURRENT_LIST_DIR}/cmake/lwext4.cmake)
         set(SOS_EXT4_BOARD_SOURCES ${SOS_EXT4_SOURCES} src/fs/ext4_board.c
-            src/fs/ext4_test_board.c)
+            src/fs/ext4_mem_board.c src/fs/ext4_test_board.c)
         target_sources(sos PRIVATE ${LWEXT4_SOURCES} ${SOS_EXT4_BOARD_SOURCES})
         set_source_files_properties(${SOS_EXT4_BOARD_SOURCES} PROPERTIES
             COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
@@ -990,6 +990,31 @@ if (SOS_TEST_COMMANDS)
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
+endif()
+
+# The card as ext4 (docs/design/ext4.md §8, phase 3; #1271): -DSOS_FS_EXT4=ON gives the file layer
+# lwext4's backend (fs/fs_ext4.h) over the card layer (fs/ext4_card.h) in place of FatFs's. Off by
+# default: the FatFs build is unchanged. FatFs's code is still linked (`sd check`'s exFAT checker
+# and the commands that reach it) until phase 4 takes it out; nothing mounts the card with it.
+option(SOS_FS_EXT4 "The card as ext4 through lwext4 (phase 3; not yet for a board in use)" OFF)
+if (SOS_FS_EXT4)
+    if (NOT SOS_HAVE_FILES)
+        message(FATAL_ERROR "SOS_FS_EXT4 needs the card (SOS_HAVE_FILES)")
+    endif()
+    if (SOS_EXT4_TEST)
+        message(FATAL_ERROR "SOS_FS_EXT4 and SOS_EXT4_TEST are one or the other: the test command "
+                            "holds the card the ext4 build mounts")
+    endif()
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/lwext4.cmake)
+    set(SOS_FS_EXT4_SOURCES ${SOS_EXT4_SOURCES} src/fs/fs_ext4.c src/fs/ext4_card.c
+        src/fs/ext4_mem_board.c src/files/bounce.c)
+    target_sources(sos PRIVATE ${LWEXT4_SOURCES} ${SOS_FS_EXT4_SOURCES})
+    set_source_files_properties(${SOS_FS_EXT4_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+    target_include_directories(sos SYSTEM PRIVATE ${LWEXT4_INCLUDES})
+    target_link_libraries(sos pico_rand)
+    target_compile_definitions(sos PRIVATE SOS_FS_EXT4=1 CONFIG_HAVE_OWN_ASSERT=1)
+    message(STATUS "SOS: the card is ext4 in this image (SOS_FS_EXT4)")
 endif()
 # Attribution of core 0's stack peak (src/core/stackmon.h): every C file is compiled with
 # -finstrument-functions, and `mem stack trace` prints the chain of calls at the deepest point an

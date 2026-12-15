@@ -39,7 +39,7 @@
 #endif
 // Asserts stay on. On the host, as the C library's assert(): the tests and the fuzzer stop on
 // one. The firmware builds with CONFIG_HAVE_OWN_ASSERT=1, so that a failed one reaches
-// ext4_assert_failed(), SOS's fatal path (fs/ext4_board.c; ext4.md §5.2, 1), whatever NDEBUG
+// ext4_assert_failed(), SOS's fatal path (fs/ext4_mem_board.c; ext4.md §5.2, 1), whatever NDEBUG
 // says.
 #ifndef CONFIG_DEBUG_ASSERT
 #define CONFIG_DEBUG_ASSERT 1
@@ -48,9 +48,11 @@
 #define CONFIG_HAVE_OWN_ASSERT 0
 #endif
 
-// The cache's threshold in blocks; the mount can give another (ext4.md §5.4). The board's test
-// build reads it from a variable at mount and format (`ext4 set cache`, fs/ext4_test_board.c).
-#ifdef SOS_EXT4_TEST
+// The cache's threshold in blocks; the mount can give another (ext4.md §5.4). The board's
+// images read it from a variable at mount and format: the ext4 build's per board
+// (core/memlimit.h, fs/ext4_card.c), the test build's from `ext4 set cache`
+// (fs/ext4_test_board.c).
+#if defined(SOS_EXT4_TEST) || defined(SOS_FS_EXT4)
 extern unsigned ext4_cache_blocks;
 #define CONFIG_BLOCK_DEV_CACHE_SIZE ext4_cache_blocks
 #endif

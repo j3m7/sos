@@ -181,7 +181,7 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   capacity in bytes are compiled out there, and `test_fs_fat` has their versions in clusters
   and what the shared tests don't reach.
 
-## `fs_ext4.c`: the lwext4 backend (host tested; the firmware's from #1271)
+## `fs_ext4.c`: the lwext4 backend (host tested; in the firmware with `SOS_FS_EXT4`)
 
 The card as ext4 through lwext4 (§5, §15), `own_lock` false: lwext4 has no lock, so the layer's
 table is the referee. The card's code gives it the block device it opened, the format
@@ -236,6 +236,27 @@ test's image; the tests split where exFAT's and ext4's rules differ, by `fs_name
 a spread of calls failed in turn (the background removal's among them), after the budget
 refused partway and after damage; the reserve; the volume calls; the background removal,
 the replace, and emptying a long file.
+
+## `ext4_card.c`, `ext4_mem_board.c`: lwext4 on the board (#1271)
+
+The image built with `-DSOS_FS_EXT4=ON` (off by default) gives `fs_init()` the ext4 backend.
+
+- **`ext4_card.c`:** lwext4's block device over the card layer's volume (`sdcard_volume_*()` in
+  `files/sdcard.h`), over the first partition when sector 0 has one, else the whole volume.
+  - `sdcard.c`'s mount attaches it (`ext4_card_attach()`) before `fs_mount()`, with this board's
+    format parameters, cache threshold and budget (`core/memlimit.h`'s `ext4-cache` and
+    `ext4-budget`: 8 blocks and 64 KB on the Pico 2 W, 64 and 512 KB on the Plus 2 W; `mem
+    limit` changes them in test builds, read at the next mount).
+  - Sectors outside the partition are `EIO` and a log line.
+  - The watchdog is fed from the layer through a recovery inside the mount (a long call), not on
+    every block, so I/O that loops still meets it.
+  - `sd format` and `sd check` say "not in the ext4 build yet" until #1272 and the next part of
+    #1271.
+  - A buffer in PSRAM goes through SRAM in the layer (`files/bounce.h`).
+- **`ext4_mem_board.c`:** lwext4's allocator on the SOS heap under its own tag, `ext4` in `mem`
+  (`HEAP_EXT4`; block-sized blocks `HEAP_BULK`), and its asserts on SOS's fatal path. It is
+  shared with phase 1's test command (`ext4_board.c`, `ext4_test_board.c`, `SOS_EXT4_TEST`);
+  the two options are one or the other.
 
 ## `fs_mem.c`: the backend in memory (host tests only)
 

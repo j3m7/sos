@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// lwext4 on the board's card (fs/ext4_board.h).
+// lwext4 on the board's card for phase 1's test command (fs/ext4_board.h); the allocator's
+// backend and the asserts' fatal path are in ext4_mem_board.c.
 
 #include "fs/ext4_board.h"
 
@@ -15,41 +16,13 @@
 #include <ext4_debug.h>
 #include <ext4_errno.h>
 
-#include "core/fault.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/wdog.h"
 #include "files/sdcard.h"
-#include "fs/ext4_mem.h"
 
 #define SECTOR      512u
 #define BOUNCE      4096u               // the SRAM buffer for PSRAM buffers (ext4.md §5.3)
-
-// --- lwext4's asserts ---------------------------------------------------------------------------
-
-// A failed assert is a bug or damage lwext4 didn't expect: the fatal path, which records it and
-// resets (ext4.md §5.2, 1). The card's state is whatever reached it; the journal replays at the
-// next mount.
-void ext4_assert_failed(const char *file, int line) {
-    sos_panic("lwext4: assert failed at %s:%d", file, line);
-}
-
-// --- the allocator's backend (fs/ext4_mem.h) ----------------------------------------------------
-
-static bool big_in_sram;
-
-void ext4_board_big_in_sram(bool sram) {
-    big_in_sram = sram;
-}
-
-void *ext4_mem_raw_alloc(size_t n, bool big) {
-    // Big blocks are the cache's and the journal's block buffers: no keys (ext4.md §5.4).
-    return heap_alloc_in(HEAP_FILES, big && !big_in_sram ? HEAP_BULK : HEAP_FAST, n);
-}
-
-void ext4_mem_raw_free(void *p) {
-    heap_release(HEAP_FILES, p);
-}
 
 // --- the block device ---------------------------------------------------------------------------
 

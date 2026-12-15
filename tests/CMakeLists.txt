@@ -226,6 +226,12 @@ add_executable(test_readahead test_readahead.c ${SOS_ROOT}/src/files/readahead.c
 target_include_directories(test_readahead PRIVATE ${SOS_ROOT}/src)
 add_test(NAME readahead COMMAND test_readahead)
 
+# src/files/bounce.c (docs/design/ext4.md §5.3): card sectors through an SRAM buffer, against a
+# fake card: the chunks, the buffer the card is given, and a failed chunk.
+add_executable(test_bounce test_bounce.c ${SOS_ROOT}/src/files/bounce.c)
+target_include_directories(test_bounce PRIVATE ${SOS_ROOT}/src)
+add_test(NAME bounce COMMAND test_bounce)
+
 # src/files/scan.c: `sd scan`'s reading and judging (card-jobs.md §6), against a fake card: bad
 # sectors named and merged, the driver's retries, slow blocks against the median, giving up after
 # failed reads in a row, and the cap on listed ranges.
@@ -751,6 +757,8 @@ endif()
 # src/core/heaptag.c: heap use by feature (the `mem` command's breakdown).
 add_executable(test_heaptag test_heaptag.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_heaptag PRIVATE ${SOS_ROOT}/src)
+# The full build: the ext4 tag is built too (SOS_FS_EXT4, an image's option).
+target_compile_definitions(test_heaptag PRIVATE SOS_FS_EXT4=1)
 add_test(NAME heaptag COMMAND test_heaptag)
 # The PSRAM pool (docs/design/psram.md §4.6): TLSF over a buffer, alone and under heaptag.c
 # (SOS_PSHEAP_SRC, set at the top).
