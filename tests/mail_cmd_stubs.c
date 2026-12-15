@@ -20,12 +20,11 @@
 #include "core/random.h"
 #include "core/settings.h"
 #include "edit/edit.h"
-#include "ff.h"
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/sdcard.h"
-#include "fs/fs_fat.h"
-#include "fsck_disk.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "mail/account.h"
 #include "mail/mail_cmd.h"
 #include "mail/mailkey.h"
@@ -33,7 +32,7 @@
 #include "tls/tls.h"
 
 stub_world_t W;
-static fsck_disk_t *disk;
+static bool card_in;                // the card in memory (fs_mem.h), mounted
 static unsigned reads_this_step;
 static size_t written_this_step;
 static uint64_t clock_us = 1000000;
@@ -309,31 +308,27 @@ void stub_reset(void) {
     fake_imap_free(&W.imap);
     fake_imap_init(&W.imap);
     fake_smtp_init(&W.smtp);
-    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    if (disk)
-        fsck_disk_mount(disk);
-    fs_init(&fs_fat_backend);           // stage.c's calls go through the layer to this card
+    fs_mem_reset();
+    fs_mem_set_capacity(32u << 20);
+    fs_init(fs_mem_own_lock(false));    // stage.c's calls go through the layer to this card
+    card_in = true;
 }
 
 void stub_done(void) {
-    if (disk) {
-        fsck_disk_unmount();
-        fsck_disk_free(disk);
-        disk = NULL;
-    }
+    card_in = false;
 }
 
 bool sdcard_mount(shell_t *sh) {
     (void)sh;
-    return disk != NULL;
+    return card_in;
 }
 
 bool sdcard_mounted(void) {
-    return disk != NULL;
+    return card_in;
 }
 
 uint32_t sdcard_generation(void) {
-    return disk ? W.gen : 0;
+    return card_in ? W.gen : 0;
 }
 
 files_card_t files_card(void) {
@@ -381,27 +376,7 @@ const fs_cred_t *files_cred(const shell_t *sh) {
     return sh && sh->io && sh->io->admin ? &FS_CONSOLE : &FS_USER;
 }
 
-// FatFs's results as the layer's, for the stand-in below (FR_DENIED, whatever its cause, as a
-// full card).
-static fs_err_t from_fresult(FRESULT fr) {
-    switch (fr) {
-    case FR_OK:                  return FS_OK;
-    case FR_NO_FILE:             return FS_NOENT;
-    case FR_NO_PATH:             return FS_NOPATH;
-    case FR_EXIST:               return FS_EXIST;
-    case FR_DENIED:              return FS_NOSPC;
-    case FR_LOCKED:              return FS_BUSY;
-    case FR_TOO_MANY_OPEN_FILES: return FS_NFILE;
-    case FR_INVALID_NAME:        return FS_INVAL;
-    case FR_INT_ERR:             return FS_CORRUPT;
-    case FR_NOT_ENOUGH_CORE:     return FS_NOMEM;
-    case FR_NOT_READY:           return FS_NOCARD;
-    case FR_INVALID_OBJECT:      return FS_STALE;
-    default:                     return FS_IO;
-    }
-}
-
-// As files.c's, on FatFs: the layer's write check doesn't apply here.
+// As files.c's, made as FS_SYSTEM: the caller's write check doesn't apply here.
 fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
     (void)who;
     char p[256];
@@ -418,10 +393,10 @@ fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
         if (p[i] == '/' || p[i] == '\0') {
             char c = p[i];
             p[i] = '\0';
-            FRESULT fr = f_mkdir(p);
+            fs_err_t err = fs_mkdir(&FS_SYSTEM, p);
             p[i] = c;
-            if (fr != FR_OK && fr != FR_EXIST)
-                return from_fresult(fr);
+            if (err != FS_OK && err != FS_EXIST)
+                return err;
         }
     }
     return FS_OK;
@@ -429,14 +404,14 @@ fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
 
 void files_cat(shell_t *sh, const char *who, const char *arg) {
     (void)who;
-    FIL f;
-    if (f_open(&f, arg, FA_READ) != FR_OK)
+    fs_file_t f;
+    if (fs_open(&f, &FS_SYSTEM, arg, FS_O_READ) != FS_OK)
         return;
     char buf[512];
-    UINT got;
-    while (f_read(&f, buf, sizeof(buf), &got) == FR_OK && got)
+    size_t got;
+    while (fs_read(&f, buf, sizeof(buf), &got) == FS_OK && got)
         shell_write(sh, buf, got);
-    f_close(&f);
+    fs_close(&f);
 }
 
 const char *bigjob_try_begin(const char *name, const void *owner) {
