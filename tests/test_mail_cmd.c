@@ -1715,11 +1715,23 @@ TEST(kept_marks_stuck_dont_block_the_rest) {
     W.out_len = 0;
     W.out[0] = '\0';
     CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+#ifdef SOS_EXT4_TWIN_TEST
+    // Over ext4 a listing is in hash order (docs/design/ext4.md §15): the good mark is among the
+    // first sync's four or the second's, and either way the stuck ones don't hold it back.
+    bool first = stub_said("replies sent earlier: 1 marked \\Answered, 4 for a later sync");
+    CHECK(first || stub_said("replies sent earlier: 0 marked \\Answered, 5 for a later sync"));
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    CHECK(stub_said(first ? "replies sent earlier: 0 marked \\Answered, 4 for a later sync"
+                          : "replies sent earlier: 1 marked \\Answered, 4 for a later sync"));
+#else
     CHECK(stub_said("replies sent earlier: 0 marked \\Answered, 5 for a later sync"));
     W.out_len = 0;
     W.out[0] = '\0';
     CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
     CHECK(stub_said("replies sent earlier: 1 marked \\Answered, 4 for a later sync"));
+#endif
     CHECK(strstr(W.imap.log, "UID STORE 11 +FLAGS (\\Answered)") != NULL);
     fs_close(&held);
     CHECK_EQ(files_in(KEPT_DIR), (unsigned)MAIL_ANSWERED_PER_SYNC);
