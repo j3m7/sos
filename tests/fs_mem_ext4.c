@@ -184,6 +184,7 @@ static fs_err_t w_open(fs_file_store_t *f, const char *path, unsigned flags, fs_
     err = fs_ext4_backend.open(f, path, flags, key);
     if (err == FS_OK) {
         files_now++;
+        set_writer(f, false);                      // a handle the layer dropped unclosed
         if (flags & FS_O_WRITE)
             set_writer(f, true);
         if (flags & FS_O_TRUNC) {
@@ -702,8 +703,15 @@ fs_err_t fs_mem_set_size(const char *path, uint64_t size) {
     uint32_t ino = f.inode;
     uint64_t bytes = ext4_fsize(&f);
     ext4_fclose(&f);
-    if (size == 0)
-        return FS_OK;
+    int i = faked_at(ino);
+    if (i >= 0)
+        bytes = faked[i].bytes;
+    if (size == 0) {                                // fs_mem's override cleared: the real size
+        if (i < 0)
+            return FS_OK;
+        unfake(ino);
+        size = bytes;
+    }
     if (size < bytes)
         unsupported("fs_mem_set_size() below the file's bytes");
     struct ext4_inode_ref ref;
@@ -713,8 +721,7 @@ fs_err_t fs_mem_set_size(const char *path, uint64_t size) {
     ref.dirty = true;
     if (ext4_fs_put_inode_ref(&ref) != EOK || ext4_cache_flush("/") != EOK)
         return FS_IO;
-    int i = faked_at(ino);
-    if (i < 0) {
+    if (size > bytes && i < 0) {
         if (faked_n == FAKED)
             unsupported("more than 8 files fs_mem_set_size() grew");
         i = (int)faked_n++;
