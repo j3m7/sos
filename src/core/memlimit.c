@@ -24,6 +24,10 @@ static const memlimit_info_t info[MEMLIMIT_COUNT] = {
                               MEMLIMIT_GZIP_WINDOW_MIN, MEMLIMIT_GZIP_WINDOW_MAX},
     [MEMLIMIT_GZIP_MEM] = {"gzip-mem", "level", MEMLIMIT_GZIP_MEM_DEFAULT, MEMLIMIT_GZIP_MEM_MIN,
                            MEMLIMIT_GZIP_MEM_MAX},
+    [MEMLIMIT_EXT4_CACHE] = {"ext4-cache", "blocks", MEMLIMIT_EXT4_CACHE_DEFAULT,
+                             MEMLIMIT_EXT4_CACHE_MIN, MEMLIMIT_EXT4_CACHE_MAX},
+    [MEMLIMIT_EXT4_BUDGET] = {"ext4-budget", "bytes", MEMLIMIT_EXT4_BUDGET_DEFAULT,
+                              MEMLIMIT_EXT4_BUDGET_MIN, MEMLIMIT_EXT4_BUDGET_MAX},
 };
 
 static uint32_t now[MEMLIMIT_COUNT];        // 0: the default

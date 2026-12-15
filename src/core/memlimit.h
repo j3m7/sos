@@ -5,9 +5,10 @@
 #define SOS_MEMLIMIT_H
 
 // The memory limits phase 2 of docs/design/psram.md raises by experiment (§7, "Tunable limits in
-// test builds"): Lua's heap, the directory tables' budget, the paths tar remembers and gzip's
-// deflate settings. A release build uses the defaults below as compiled constants (memlimit_get()
-// is inline and folds to them). A test build (-DSOS_TEST_COMMANDS=ON) can change them at run
+// test builds"): Lua's heap, the directory tables' budget, the paths tar remembers, gzip's
+// deflate settings, and lwext4's cache and budget in the ext4 build (read at each mount). A
+// release build uses the defaults below as compiled constants (memlimit_get() is inline and folds
+// to them). A test build (-DSOS_TEST_COMMANDS=ON) can change them at run
 // time with `mem limit` (memlimit.c): in RAM only, never saved, back to the defaults at the next
 // boot. Each user reads its limit when it starts (a script, a tar, gzip's encoder for each file
 // it compresses), so a running one keeps the limit it started with; the directory tables apply
@@ -28,6 +29,8 @@ typedef enum {
     MEMLIMIT_TAR_PATHS,     // paths `tar x` remembers (files/tar.c), a multiple of 512
     MEMLIMIT_GZIP_WINDOW,   // deflate's window in bytes, a power of two (files/gzw.c)
     MEMLIMIT_GZIP_MEM,      // deflate's memLevel, 1 to 9 (files/gzw.c)
+    MEMLIMIT_EXT4_CACHE,    // lwext4's cache threshold in blocks, read at mount (fs/ext4_card.c)
+    MEMLIMIT_EXT4_BUDGET,   // bytes lwext4 may hold (fs/ext4_mem.h), set at mount
     MEMLIMIT_COUNT
 } memlimit_t;
 
@@ -48,6 +51,21 @@ typedef enum {
 #define MEMLIMIT_GZIP_MEM_DEFAULT     6u
 #define MEMLIMIT_GZIP_MEM_MIN         1u
 #define MEMLIMIT_GZIP_MEM_MAX         9u
+// The ext4 build's per board (docs/design/ext4.md §5.4, decisions 8 and 12): the Pico 2 W keeps an
+// 8-block cache in SRAM within a 64 KB budget; the Plus 2 W a 64-block cache in PSRAM (256 KB at
+// 4 KB blocks), with room beside it for the journal's and directories' blocks. SOS_BOARD_PLUS2 is
+// 0 or 1 on every firmware source (cmake/board.cmake); the host builds take the Pico 2 W's.
+#if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
+#define MEMLIMIT_EXT4_CACHE_DEFAULT   64u
+#define MEMLIMIT_EXT4_BUDGET_DEFAULT  (512u * 1024u)
+#else
+#define MEMLIMIT_EXT4_CACHE_DEFAULT   8u
+#define MEMLIMIT_EXT4_BUDGET_DEFAULT  (64u * 1024u)
+#endif
+#define MEMLIMIT_EXT4_CACHE_MIN       2u
+#define MEMLIMIT_EXT4_CACHE_MAX       256u
+#define MEMLIMIT_EXT4_BUDGET_MIN      (32u * 1024u)
+#define MEMLIMIT_EXT4_BUDGET_MAX      (4u * 1024u * 1024u)
 
 static inline uint32_t memlimit_default(memlimit_t id) {
     switch (id) {
@@ -57,6 +75,8 @@ static inline uint32_t memlimit_default(memlimit_t id) {
     case MEMLIMIT_TAR_PATHS:   return MEMLIMIT_TAR_PATHS_DEFAULT;
     case MEMLIMIT_GZIP_WINDOW: return MEMLIMIT_GZIP_WINDOW_DEFAULT;
     case MEMLIMIT_GZIP_MEM:    return MEMLIMIT_GZIP_MEM_DEFAULT;
+    case MEMLIMIT_EXT4_CACHE:  return MEMLIMIT_EXT4_CACHE_DEFAULT;
+    case MEMLIMIT_EXT4_BUDGET: return MEMLIMIT_EXT4_BUDGET_DEFAULT;
     default:                   return 0;
     }
 }
@@ -68,8 +88,9 @@ uint32_t memlimit_get(memlimit_t id);
 
 // What `mem limit` lists and takes.
 typedef struct {
-    const char *name;       // as typed: "lua", "dirtable", "tar", "gzip-window", "gzip-mem"
-    const char *unit;       // "bytes", "paths", "level"
+    const char *name;       // as typed: "lua", "dirtable", "tar", "gzip-window", "gzip-mem",
+                            // "ext4-cache", "ext4-budget"
+    const char *unit;       // "bytes", "paths", "level", "blocks"
     uint32_t def, min, max;
 } memlimit_info_t;
 

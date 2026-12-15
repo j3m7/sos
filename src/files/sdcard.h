@@ -176,6 +176,20 @@ bool sdcard_hold_sync(void);            // the driver's open multi-block write f
 bool sdcard_hold_stopped(void);
 void sdcard_hold_end(void);
 
+#ifdef SOS_FS_EXT4
+// The card's volume for the ext4 backend (fs/ext4_card.h, docs/design/ext4.md §5.3): the
+// layer's sectors, as the file system sees them (past the header, decrypted and encrypted on an
+// encrypted card), through `sd fault`'s hooks and the counters, by 512-byte sector. Core 0, while
+// the card is open for a mount, mounted, or being formatted; refused while a check or a card job
+// holds it. A buffer in PSRAM goes through SRAM (files/bounce.h): the layer's own buffer on an
+// encrypted card, a 4 KB one taken at mount on a plain card on a board with PSRAM. False on any
+// error, sectors outside the volume included.
+uint64_t sdcard_volume_sectors(void);
+bool sdcard_volume_read(uint64_t lba, uint32_t count, void *buf);
+bool sdcard_volume_write(uint64_t lba, uint32_t count, const void *buf);
+bool sdcard_volume_sync(void);          // the driver's open multi-block write finished
+#endif
+
 #ifdef SOS_EXT4_TEST
 // The ext4 test command's card (fs/ext4_board.h, docs/design/ext4.md §9): the unmounted card,
 // opened as `sd check` opens it and held from mounts until _end(), which leaves it unmounted by

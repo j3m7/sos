@@ -175,6 +175,19 @@ together (#357, #1007).
 - **Tests:** `tests/test_readahead.c` against a fake card: commands per scan, the volume's end,
   failures, and random reads and writes checked against the card's contents.
 
+## `bounce.c`: card sectors through SRAM (pure C, host tested)
+
+The card's transfers reach SRAM only (psram.md §3.2). Under ext4, lwext4 hands the layer its
+cache blocks (PSRAM on the Plus 2 W) and callers' own buffers. So `sdcard_volume_read()` and
+`_write()` (the `SOS_FS_EXT4` build) send a PSRAM buffer through an SRAM one, a chunk at a time.
+- **Which SRAM buffer:** on an encrypted card the layer's own, `cs->buf`. On a plain card, a
+  4 KB one taken at mount on a board with PSRAM, and given back with the layer's memory.
+- **Encrypted writes:** an encrypted card's writes need no copy, since they are encrypted into
+  `cs->buf` anyway.
+- **Read-ahead:** it is off in that build: lwext4 reads whole blocks (ext4.md §9.2, E6).
+- **Tests:** `tests/test_bounce.c` against a fake card: every length over three chunks, that
+  the card only ever sees the SRAM buffer, and a failed chunk stops the call.
+
 ## `card_job.c`: the card-job frame on core 1 ([card-jobs.md](../../docs/design/card-jobs.md) §5)
 
 A card job is a long job on the unmounted card, run as a task on core 1 (`core/core1.h`) while

@@ -40,6 +40,8 @@ typedef enum {
                     // `cert add` job (tls/certadd.c). Keys and the TLS connections stay HEAP_NET.
                     // Named "certs"
     HEAP_CORE1,     // core 1's stack while core 1 is up, whatever it runs (core/core1.h)
+    HEAP_EXT4,      // the ext4 file system: lwext4's cache blocks and state (fs/ext4_mem.h);
+                    // block-sized ones bulk (docs/design/ext4.md §5.4)
     HEAP_TAGS
 } heap_tag_t;
 

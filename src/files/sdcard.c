@@ -10,6 +10,7 @@
 
 #include "files/sdcard.h"
 
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +51,10 @@
 #include "files/fsck_plan.h"
 #include "files/fsck_repair.h"
 #include "files/readahead.h"
+#ifdef SOS_FS_EXT4
+#include "files/bounce.h"
+#include "fs/ext4_card.h"
+#endif
 #if SOS_HAVE_DIRTABLE
 #include "fs/fat/dirtable_board.h"
 #endif
@@ -389,8 +394,18 @@ static bool repair_header;      // opened from the backup: rewrite sector 0 once
 
 static uint32_t mount_generation;   // counts mounts, for sdcard_generation()
 static int ra_kind = -1;            // the card_kind and mount `ra` holds sectors of
+#ifndef SOS_FS_EXT4
 static uint32_t ra_generation;
 static block_dev_err_t ra_err;      // the last fetch's error, for read_blocks_layer()
+#endif
+
+#ifdef SOS_FS_EXT4
+// A plain card's SRAM buffer for the ext4 backend's PSRAM buffers (sdcard_volume_read()), from
+// the mount on a board with PSRAM until the layer's memory goes (crypt_off()). An encrypted card
+// uses the layer's own (cs->buf).
+#define VOL_BOUNCE 4096u
+static uint8_t *vol_bounce;
+#endif
 
 static void ra_off(void) {
     if (ra.buf)
@@ -398,14 +413,50 @@ static void ra_off(void) {
     heap_release(HEAP_FILES, ra.buf);
     readahead_init(&ra);
     ra_kind = -1;
+#ifdef SOS_FS_EXT4
+    heap_release(HEAP_FILES, vol_bounce);       // a plain card's sectors: nothing secret
+    vol_bounce = NULL;
+#endif
 }
 
 // The card was mounted: the buffer, taken now rather than at the first scan so it doesn't pin the
 // middle of the heap later. Without the memory, reads go a sector at a time.
 static void ra_mounted(void) {
+#ifndef SOS_FS_EXT4
     if (!ra.buf)    // DMA target (psram.md §3.2)
         ra.buf = heap_alloc_reserved_in(HEAP_FILES, HEAP_INTERNAL, READAHEAD_BYTES);
+#endif
 }
+
+#ifdef SOS_FS_EXT4
+static bool in_psram(const void *p) {
+    return heap_pool_ready(HEAP_POOL_PSRAM) && heap_pool_of(p) == HEAP_POOL_PSRAM;
+}
+
+// The SRAM buffer a PSRAM buffer goes through, and its sectors; NULL when there is none.
+static uint8_t *vol_sram(uint32_t *sectors) {
+    if (card_kind == KIND_ENCRYPTED && cs) {
+        *sectors = sizeof(cs->buf) / SDCRYPT_SECTOR;
+        return cs->buf;
+    }
+    *sectors = VOL_BOUNCE / BOUNCE_SECTOR;
+    // Taken at mount (vol_open()); again here if the layer let it go since (a reinitialized
+    // card turns the layer off and on), so that a mounted card isn't cut off from PSRAM.
+    if (!vol_bounce)
+        vol_bounce = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, VOL_BOUNCE);
+    return vol_bounce;
+}
+
+// Taken before the backend mounts the card: a plain card on a board with PSRAM gets its SRAM
+// buffer (DMA target, psram.md §3.2). False when there's no memory for it.
+static bool vol_open(void) {
+    if (card_kind == KIND_ENCRYPTED || !heap_pool_ready(HEAP_POOL_PSRAM) || vol_bounce)
+        return true;
+    vol_bounce = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, VOL_BOUNCE);
+    return vol_bounce != NULL;
+}
+
+#endif
 
 static void crypt_off(void) {
     ra_off();
@@ -428,10 +479,12 @@ static block_dev_err_t read_volume(sd_card_t *c, uint8_t *buf, uint32_t sector, 
     return r;
 }
 
+#ifndef SOS_FS_EXT4
 static bool ra_fetch(void *ctx, uint8_t *buf, uint32_t sector, uint32_t count) {
     ra_err = read_volume(ctx, buf, sector, count);
     return ra_err == SD_BLOCK_DEVICE_ERROR_NONE;
 }
+#endif
 
 static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t sector,
                                          uint32_t count) {
@@ -450,6 +503,13 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
         return SD_BLOCK_DEVICE_ERROR_CRC;
     }
 #endif
+#ifdef SOS_FS_EXT4
+    // No read-ahead under ext4 (docs/design/ext4.md §9.2, E6): lwext4 reads whole blocks.
+    block_dev_err_t r = read_volume(c, buf, sector, count);
+    if (long_call && get_core_num() == 0)
+        wdog_feed();
+    return r;
+#else
     if (ra_kind != (int)card_kind || ra_generation != mount_generation) {
         readahead_drop(&ra);
         ra.failed = false;                  // a new mount tries read-ahead again
@@ -465,6 +525,7 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
     if (ok)
         return SD_BLOCK_DEVICE_ERROR_NONE;
     return ra_err != SD_BLOCK_DEVICE_ERROR_NONE ? ra_err : SD_BLOCK_DEVICE_ERROR_NO_DEVICE;
+#endif
 }
 
 // The volume's sectors, encrypted on an encrypted card.
@@ -820,6 +881,19 @@ bool sdcard_last_mount_no_card(void) {
     return last_mount_no_card;
 }
 
+// A volume the backend refused (FS_MOUNT_REFUSED), with the backend's words for it: the mount's
+// message, and `sd info`'s volume line.
+#ifdef SOS_FS_EXT4
+// ext4 of another shape than `sd format` makes (fs/ext4_shape.h, docs/design/ext4.md §5.5):
+// what differs, and the way out.
+#define REFUSED_FMT "sd: the card's ext4 volume isn't one SOS makes (%s): 'sd format' on the " \
+                    "console erases and formats it"
+#define REFUSED_INFO "volume: ext4 (not used: %s)\n"
+#else
+#define REFUSED_FMT CARDFS_REFUSED_FMT         // exFAT only (fs/fat/cardfs.h)
+#define REFUSED_INFO "volume: %s (not used: exFAT only)\n"
+#endif
+
 static bool mount(shell_t *sh) {
     if (card.state.mounted)
         return true;
@@ -845,8 +919,17 @@ static bool mount(shell_t *sh) {
     fs_mount_t m = FS_MOUNT_FAILED;
     if (open == CARD_NONE)
         fs_no_card(&why);
+#ifdef SOS_FS_EXT4
+    else if (!vol_open())
+        why = (fs_why_t){ "not enough memory for the card's buffer (4 KB)", ENOMEM };
+    else if (ext4_card_attach(&why))            // the device, over the volume opened above
+        m = fs_mount(&why, &kind, &refusal);
+    if (m == FS_MOUNTED)
+        sdcard_count_mount();                   // the layer reads the new card id as this returns
+#else
     else
         m = fs_mount(&why, &kind, &refusal);
+#endif
     last_mount_us = time_us_64();
     last_mount_no_card = open == CARD_NONE || (m == FS_MOUNT_FAILED && detect_says_empty());
     uint32_t ms = (uint32_t)((last_mount_us - t0) / 1000);
@@ -865,16 +948,16 @@ static bool mount(shell_t *sh) {
                    "sd: mount failed: %s (%d)", why.words, why.code);
         return false;
     }
-    if (m == FS_MOUNT_REFUSED) {                    // exFAT only (fs/fat/cardfs.h)
+    if (m == FS_MOUNT_REFUSED) {
         // Let go by the backend, so no later path call can mount it behind SOS's back (as for
         // no card above), and the key forgotten: an encrypted card's layer isn't kept for a
         // card that isn't used. Nothing was written: a mount only reads.
         refused_kind = refusal;
         crypt_off();
         if (sh) {
-            shell_eprintf(sh, CARDFS_REFUSED_FMT "\n", refused_kind);
+            shell_eprintf(sh, REFUSED_FMT "\n", refused_kind);
         } else if (!refused_logged) {
-            sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, CARDFS_REFUSED_FMT, refused_kind);
+            sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, REFUSED_FMT, refused_kind);
         }
         refused_logged = true;
         return false;
@@ -902,7 +985,7 @@ static void cmd_info(shell_t *sh) {
     if (!mount(sh)) {
         say_card(sh, CARD_SAY_INFO, false);     // a card that can't be opened, named (#663)
         if (refused_kind)                       // and why it isn't used (exfat-only.md §3.2)
-            shell_printf(sh, "volume: %s (not used: exFAT only)\n", refused_kind);
+            shell_printf(sh, REFUSED_INFO, refused_kind);
         return;
     }
     fs_volume_t vol;
@@ -2082,6 +2165,58 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     if (j)
         shell_run_job(sh, check_step, j);
 }
+
+#ifdef SOS_FS_EXT4
+// --- the ext4 backend's volume (files/sdcard.h, fs/ext4_card.h, docs/design/ext4.md §5.3) -------
+
+static bool vol_reaches(uint64_t lba, uint32_t count) {
+    if (checking || count == 0 || (card.state.m_Status & STA_NOINIT))
+        return false;
+    uint64_t n = get_num_sectors_layer(&card);
+    return lba <= n && count <= n - lba;
+}
+
+static bool vol_read(void *ctx, uint8_t *buf, uint32_t sector, uint32_t count) {
+    (void)ctx;
+    return card_read(buf, sector, count);
+}
+
+static bool vol_write(void *ctx, const uint8_t *buf, uint32_t sector, uint32_t count) {
+    (void)ctx;
+    return card_write(buf, sector, count);
+}
+
+uint64_t sdcard_volume_sectors(void) {
+    return checking || (card.state.m_Status & STA_NOINIT) ? 0 : get_num_sectors_layer(&card);
+}
+
+bool sdcard_volume_read(uint64_t lba, uint32_t count, void *buf) {
+    if (!vol_reaches(lba, count))
+        return false;
+    if (!in_psram(buf))
+        return card_read(buf, (uint32_t)lba, count);
+    uint32_t n;
+    uint8_t *sram = vol_sram(&n);
+    // On an encrypted card the layer decrypts in the SRAM buffer, and the plaintext is copied out.
+    return sram && bounce_read(buf, (uint32_t)lba, count, sram, n, vol_read, NULL);
+}
+
+bool sdcard_volume_write(uint64_t lba, uint32_t count, const void *buf) {
+    if (!vol_reaches(lba, count))
+        return false;
+    // An encrypted card's sectors are encrypted into the layer's SRAM buffer and sent from there
+    // (write_volume()): the caller's buffer is only read, wherever it is.
+    if (!in_psram(buf) || card_kind == KIND_ENCRYPTED)
+        return card_write(buf, (uint32_t)lba, count);
+    uint32_t n;
+    uint8_t *sram = vol_sram(&n);
+    return sram && bounce_write(buf, (uint32_t)lba, count, sram, n, vol_write, NULL);
+}
+
+bool sdcard_volume_sync(void) {
+    return !(card.state.m_Status & STA_NOINIT) && card_sync(&card) == SD_BLOCK_DEVICE_ERROR_NONE;
+}
+#endif
 
 #ifdef SOS_EXT4_TEST
 // --- the ext4 test command's card (fs/ext4_board.h, docs/design/ext4.md §9) ---------------------
