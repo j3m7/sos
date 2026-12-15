@@ -160,7 +160,8 @@ static __attribute__((noinline)) bool is_dir(const fs_cred_t *who, const char *p
 }
 
 // Open `path` for hashing, as `who`. NULL on success, else why not (FatFs's FR_NO_FILE for a
-// directory, the layer's FS_NOENT, is said as such); *missing for no such file or directory.
+// directory, the layer's FS_NOENT, is said as such); *missing for no such file or directory,
+// a file on the way included (FS_NOPATH over FatFs, FS_NOTDIR over ext4).
 static const char *open_file(const fs_cred_t *who, sums_job_t *j, const char *path,
                              bool *missing) {
     *missing = false;
@@ -168,7 +169,7 @@ static const char *open_file(const fs_cred_t *who, sums_job_t *j, const char *pa
     if (err == FS_NOENT && (!strcmp(path, "/") || is_dir(who, path)))
         return "is a directory";
     if (err != FS_OK) {
-        *missing = err == FS_NOENT || err == FS_NOPATH;
+        *missing = err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
         return fs_strerror(err);
     }
     const char *why = start_hash(j);
