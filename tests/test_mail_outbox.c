@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/outbox.c on a RAM card (fsck_disk.c) with the fake SMTP server (docs/design/
+// src/mail/outbox.c through the file layer over its card in memory (src/fs/fs_mem.c; over ext4
+// as its twin) with the fake SMTP server (docs/design/
 // email-send.md §4, §5.2, §7): the build from a draft file, the envelope it leaves, the send bound
 // to the built bytes (a changed or grown .eml never gets its dot), a draft that changes between
 // the parses, Ctrl-C mid-build, and the files after each outcome.
@@ -14,10 +15,9 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
-#include "ff.h"
 #include "files/sdcard.h"
-#include "fs/fs_fat.h"
-#include "fsck_disk.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "mail/outbox.h"
 #include "mail/smtp.h"
 #include "smtp_fake_server.h"
@@ -28,57 +28,49 @@
 #define OUT    "/var/mail/_out/t1"
 #define DRAFT  DRAFTS "/hello"
 
-static fsck_disk_t *disk;
 static outbox_build_t *b;
 static outbox_env_t env;
 
+static void mkdir_(const char *path) {
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+}
+
 static void fresh_card(void) {
-    if (disk) {
-        fsck_disk_unmount();
-        fsck_disk_free(disk);
-    }
-    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(fsck_disk_mount(disk));
-    fs_init(&fs_fat_backend);           // stage.c's calls go through the layer to this card
-    f_mkdir("/var");
-    f_mkdir("/var/mail");
-    f_mkdir("/var/mail/_drafts");
-    f_mkdir(DRAFTS);
-    f_mkdir("/var/tmp");
+    fs_mem_reset();
+    fs_mem_set_capacity(16u << 20);
+    fs_init(fs_mem_own_lock(false));    // stage.c's calls go through the layer to this card
+    mkdir_("/var");
+    mkdir_("/var/mail");
+    mkdir_("/var/mail/_drafts");
+    mkdir_(DRAFTS);
+    mkdir_("/var/tmp");
 }
 
 static void write_file(const char *path, const char *text, size_t n) {
-    FIL f;
-    UINT w;
-    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, text, (UINT)n, &w) == FR_OK && w == n);
-    f_close(&f);
+    CHECK_EQ(fs_mem_put(path, text, n), FS_OK);
 }
 
 static size_t read_file(const char *path, char *out, size_t cap) {
-    FIL f;
-    UINT got = 0;
-    if (f_open(&f, path, FA_READ) != FR_OK)
+    size_t n = 0;
+    if (fs_mem_get(path, out, cap, &n) != FS_OK)
         return 0;
-    f_read(&f, out, (UINT)cap, &got);
-    f_close(&f);
-    return got;
+    return n < cap ? n : cap;
 }
 
 static bool exists(const char *path) {
-    FILINFO fi;
-    return f_stat(path, &fi) == FR_OK;
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
 }
 
 static unsigned files_in(const char *dir) {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    fs_stat_t st;
     unsigned n = 0;
-    if (f_opendir(&d, dir) != FR_OK)
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
         return 0;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
         n++;
-    f_closedir(&d);
+    fs_closedir(&d);
     return n;
 }
 
@@ -187,9 +179,9 @@ TEST(drafts_it_refuses) {
     CHECK(strstr(outbox_build_error(b), "no such draft") != NULL);
 }
 
-// The draft can't change between the two parses: the build holds it open, and FatFs's lock
-// (FF_FS_LOCK) refuses anyone opening it for writing meanwhile (SFTP, an editor, Lua). The digest
-// comparison stays behind that as a second line.
+// The draft can't change between the two parses: the build holds it open, and the layer's table
+// refuses anyone opening it for writing meanwhile (SFTP, an editor, Lua). The digest comparison
+// stays behind that as a second line.
 TEST(the_draft_is_held_during_the_build) {
     fresh_card();
     write_file(DRAFT, draft, sizeof(draft) - 1);
@@ -199,9 +191,9 @@ TEST(the_draft_is_held_during_the_build) {
     CHECK(outbox_build_start(b, &FS_USER, DRAFT, OUT, &o, &env));
     CHECK_EQ(outbox_build_step(b), OUTBOX_RUNNING);     // the first parse done, the second next
     CHECK_EQ(stub_holders, 2);                          // the draft read, the .eml staged
-    FIL f;
-    CHECK(f_open(&f, DRAFT, FA_WRITE | FA_OPEN_EXISTING) == FR_LOCKED);
-    CHECK(f_unlink(DRAFT) == FR_LOCKED);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, DRAFT, FS_O_WRITE), FS_BUSY);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, DRAFT), FS_BUSY);
     outbox_result_t r = OUTBOX_RUNNING;
     while (r == OUTBOX_RUNNING)
         r = outbox_build_step(b);
@@ -209,8 +201,8 @@ TEST(the_draft_is_held_during_the_build) {
     CHECK(!strcmp(env.rcpt[1], "bo@example.org"));
     outbox_build_end(b);
     no_holds_left();
-    CHECK(f_open(&f, DRAFT, FA_WRITE | FA_OPEN_EXISTING) == FR_OK);     // free again
-    f_close(&f);
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, DRAFT, FS_O_WRITE), FS_OK);       // free again
+    fs_close(&f);
 }
 
 TEST(stopped_mid_build) {
@@ -455,18 +447,18 @@ TEST(the_mark_is_made_before_the_send) {
     CHECK(outbox_maybe_sent(&FS_USER, DRAFT));
 }
 
-// F039: a draft that can't be removed (open elsewhere, FF_FS_LOCK) keeps its mark.
+// F039: a draft that can't be removed (open elsewhere: FS_BUSY) keeps its mark.
 TEST(a_draft_held_open_keeps_its_mark) {
     fresh_card();
     write_file(DRAFT, draft, sizeof(draft) - 1);
     CHECK_EQ(build(NULL), OUTBOX_DONE);
     CHECK(outbox_mark_inflight(&FS_USER, &env, DRAFT));
-    FIL held;
-    CHECK(f_open(&held, DRAFT, FA_READ) == FR_OK);
+    fs_file_t held;
+    CHECK_EQ(fs_open(&held, &FS_SYSTEM, DRAFT, FS_O_READ), FS_OK);
     const char *left = outbox_settle(&FS_USER, &env, DRAFT, SMTP_SENT, false);
     CHECK(left && strstr(left, "the draft couldn't be removed"));
     CHECK(exists(DRAFT) && outbox_maybe_sent(&FS_USER, DRAFT));
-    f_close(&held);
+    fs_close(&held);
 }
 
 // F046: a draft edited (another shell) between the build and the settle is kept, not deleted:
@@ -502,8 +494,8 @@ TEST(maybe_sent_marks_the_draft) {
 #define CONF_OUT   "/var/conf/out"
 TEST(the_send_goes_as_its_cred) {
     fresh_card();
-    f_mkdir("/var/conf");
-    f_mkdir("/var/conf/d");
+    mkdir_("/var/conf");
+    mkdir_("/var/conf/d");
     write_file(CONF_DRAFT, draft, sizeof(draft) - 1);
     mail_msg_opts_t o = opts();
     free(b);
