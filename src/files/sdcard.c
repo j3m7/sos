@@ -327,7 +327,7 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     io_stats.sectors += count;
     io_stats.last_sector = sector;
     io_stats.last_count = count;
-    if (formatting && get_core_num() == 0)
+    if ((formatting || long_call) && get_core_num() == 0)
         wdog_feed();                        // core 0's: a card job on core 1 doesn't feed it
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
         SDSTAT_COUNT(sectors_written, count);
@@ -922,10 +922,20 @@ static bool mount(shell_t *sh) {
 #ifdef SOS_FS_EXT4
     else if (!vol_open())
         why = (fs_why_t){ "not enough memory for the card's buffer (4 KB)", ENOMEM };
-    else if (ext4_card_attach(&why))            // the device, over the volume opened above
+    else if (ext4_card_attach(&why)) {          // the device, over the volume opened above
+        // A recovery inside the mount is one long call: every block read or written feeds the
+        // watchdog until it returns (docs/design/ext4.md §5.5).
+        bool was_long = long_call;
+        long_call = true;
         m = fs_mount(&why, &kind, &refusal);
-    if (m == FS_MOUNTED)
-        sdcard_count_mount();                   // the layer reads the new card id as this returns
+        long_call = was_long;
+    }
+    if (m == FS_MOUNTED) {
+        sdcard_count_mount();                   // sdcard_generation(): `card` health's
+    } else {
+        heap_release(HEAP_FILES, vol_bounce);   // only a mounted card keeps it
+        vol_bounce = NULL;
+    }
 #else
     else
         m = fs_mount(&why, &kind, &refusal);
@@ -1613,6 +1623,15 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
 }
 
 static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
+#ifdef SOS_FS_EXT4
+    // Until `sd format` makes ext4 (#1272): its FatFs format, through a device attached for the
+    // card as it was before the format, would leave nothing this build mounts.
+    (void)mode;
+    (void)extra;
+    shell_eprintf(sh, "sd format: not in the ext4 build yet\n");
+    shell_job_failed(sh);
+    return;
+#endif
     if (!sh->io->admin) {
         shell_eprintf(sh, "the card can only be formatted on the serial console\n");
         shell_job_failed(sh);           // `&&` doesn't go on (#542)
@@ -2140,6 +2159,14 @@ void sdcard_say_held(shell_t *sh) {
 }
 
 static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
+#ifdef SOS_FS_EXT4
+    // Until `sd check` reports ext4's state (#1271's next part): its checker is exFAT's.
+    (void)arg;
+    (void)arg2;
+    shell_eprintf(sh, "sd check: not in the ext4 build yet\n");
+    shell_job_failed(sh);
+    return;
+#endif
     bool fix = arg && !strcmp(arg, "fix");
     if ((arg && !fix) || arg2) {
         shell_eprintf(sh, "usage: sd check [fix]\n");
@@ -2214,7 +2241,8 @@ bool sdcard_volume_write(uint64_t lba, uint32_t count, const void *buf) {
 }
 
 bool sdcard_volume_sync(void) {
-    return !(card.state.m_Status & STA_NOINIT) && card_sync(&card) == SD_BLOCK_DEVICE_ERROR_NONE;
+    return !checking && !(card.state.m_Status & STA_NOINIT) &&
+           card_sync(&card) == SD_BLOCK_DEVICE_ERROR_NONE;
 }
 #endif
 
@@ -2283,6 +2311,10 @@ static check_job_t *health_check_job;
 sdcard_check_start_t sdcard_check_health_begin(char *why, size_t why_len) {
     check_orphaned();
     why[0] = '\0';
+#ifdef SOS_FS_EXT4
+    snprintf(why, why_len, "not in the ext4 build yet");    // exFAT's checker (cmd_check())
+    return SDCARD_CHECK_NOT_OPENED;
+#endif
     if (checking || formatting) {
         const char *job = hold_busy();
         snprintf(why, why_len, "%s", job ? job : checking ? "sd check running"

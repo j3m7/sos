@@ -9,7 +9,6 @@
 #include <string.h>
 #include <time.h>
 
-#include "pico.h"
 #include "pico/rand.h"
 
 #include <ext4_blockdev.h>
@@ -17,7 +16,6 @@
 
 #include "core/log.h"
 #include "core/memlimit.h"
-#include "core/wdog.h"
 #include "files/sdcard.h"
 #include "fs/ext4_format.h"
 #include "fs/ext4_mem.h"
@@ -53,15 +51,8 @@ static bool inside(uint64_t blk, uint32_t cnt) {
     return false;
 }
 
-// A recovery inside the mount, and a format, are one long call: every block is progress.
-static void fed(void) {
-    if (get_core_num() == 0)
-        wdog_feed();
-}
-
 static int bd_bread(struct ext4_blockdev *bd, void *buf, uint64_t blk, uint32_t cnt) {
     (void)bd;
-    fed();
     if (!inside(blk, cnt))
         return EIO;
     return sdcard_volume_read(blk, cnt, buf) ? EOK : EIO;
@@ -69,7 +60,6 @@ static int bd_bread(struct ext4_blockdev *bd, void *buf, uint64_t blk, uint32_t 
 
 static int bd_bwrite(struct ext4_blockdev *bd, const void *buf, uint64_t blk, uint32_t cnt) {
     (void)bd;
-    fed();
     if (!inside(blk, cnt))
         return EIO;
     return sdcard_volume_write(blk, cnt, buf) ? EOK : EIO;

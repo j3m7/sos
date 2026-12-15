@@ -245,7 +245,10 @@ The image built with `-DSOS_FS_EXT4=ON` (off by default) gives `fs_init()` the e
     `ext4-budget`: 8 blocks and 64 KB on the Pico 2 W, 64 and 512 KB on the Plus 2 W; `mem
     limit` changes them in test builds, read at the next mount).
   - Sectors outside the partition are `EIO` and a log line.
-  - The watchdog is fed on every call on core 0, through a recovery inside the mount.
+  - The watchdog is fed from the layer through a recovery inside the mount (a long call), not on
+    every block, so I/O that loops still meets it.
+  - `sd format` and `sd check` say "not in the ext4 build yet" until #1272 and the next part of
+    #1271.
   - A buffer in PSRAM goes through SRAM in the layer (`files/bounce.h`).
 - **`ext4_mem_board.c`:** lwext4's allocator on the SOS heap under its own tag, `ext4` in `mem`
   (`HEAP_EXT4`; block-sized blocks `HEAP_BULK`), and its asserts on SOS's fatal path. It is
