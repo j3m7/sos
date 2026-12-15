@@ -1556,22 +1556,42 @@ target_include_directories(test_sd_read_end PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME sd_read_end COMMAND test_sd_read_end)
 
 # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517),
-# through the file layer's FatFs backend.
-add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_FAT_SRC})
+# through the file layer: over its card in memory (FS_MEM_SRC, room for 4096 entries; over ext4
+# as its twin), and as test_lua_held_fatfs over the FatFs backend on an exFAT image
+# (LUA_TEST_FATFS), with the tests of FatFs's directory layout.
+add_executable(test_lua_held test_lua_held.c layer_files.c ${SOS_ROOT}/src/lua/lua_held.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_lua_held PRIVATE fatfs_host)
+target_compile_definitions(test_lua_held PRIVATE FS_MEM_ENTRIES=4096)
 add_test(NAME lua_held COMMAND test_lua_held)
-# src/lua/lua_dir.c: sos.dir and sos.list (#990) with a real Lua state capped at 128 KB, over
-# lua_held.c on a FatFs image: thousands of entries in fixed memory where sos.list runs out,
-# a loop that removes what it is given, an early end letting go, failures, nested loops; through
-# the file layer's FatFs backend.
-add_executable(test_lua_dir test_lua_dir.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_dir.c
+add_executable(test_lua_held_fatfs test_lua_held.c layer_files.c fsck_disk.c
     ${SOS_ROOT}/src/lua/lua_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
     ${SOS_ROOT}/src/files/path.c ${FS_FAT_SRC})
+target_include_directories(test_lua_held_fatfs PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_lua_held_fatfs PRIVATE LUA_TEST_FATFS=1)
+target_link_libraries(test_lua_held_fatfs PRIVATE fatfs_host)
+target_link_options(test_lua_held_fatfs PRIVATE -Wl,--wrap=get_fattime)   # fs_close_at()
+add_test(NAME lua_held_fatfs COMMAND test_lua_held_fatfs)
+# src/lua/lua_dir.c: sos.dir and sos.list (#990) with a real Lua state capped at 128 KB, over
+# lua_held.c: thousands of entries in fixed memory where sos.list runs out, a loop that removes
+# what it is given, an early end letting go, failures, nested loops; through the file layer over
+# its card in memory (room for 16384 entries; over ext4 as its twin), and as test_lua_dir_fatfs
+# over the FatFs backend on an exFAT image (LUA_TEST_FATFS).
+add_executable(test_lua_dir test_lua_dir.c layer_files.c ${SOS_ROOT}/src/lua/lua_dir.c
+    ${SOS_ROOT}/src/lua/lua_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+    ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_lua_dir PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_lua_dir PRIVATE fatfs_host lua_host)
+target_compile_definitions(test_lua_dir PRIVATE FS_MEM_ENTRIES=16384)
+target_link_libraries(test_lua_dir PRIVATE lua_host)
 add_test(NAME lua_dir COMMAND test_lua_dir)
+add_executable(test_lua_dir_fatfs test_lua_dir.c layer_files.c fsck_disk.c
+    ${SOS_ROOT}/src/lua/lua_dir.c ${SOS_ROOT}/src/lua/lua_held.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_FAT_SRC})
+target_include_directories(test_lua_dir_fatfs PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_lua_dir_fatfs PRIVATE LUA_TEST_FATFS=1)
+target_link_libraries(test_lua_dir_fatfs PRIVATE fatfs_host lua_host)
+target_link_options(test_lua_dir_fatfs PRIVATE -Wl,--wrap=get_fattime)   # fs_close_at()
+add_test(NAME lua_dir_fatfs COMMAND test_lua_dir_fatfs)
 
 # A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
 # f_close() wrapped as in the firmware (src/fs/fat/fclose_wrap.c): the lock slot is released.
@@ -2627,3 +2647,10 @@ if (TARGET test_sftp_readdir_wolfssh)
     sos_ext4_twin(test_sftp_setstat_wolfssh)
 endif()
 sos_ext4_twin(test_glob_fs)
+sos_ext4_twin(test_lua_held)
+# Over ext4, a_loop_that_writes_into_its_directory is left out: entries made in the directory
+# being listed split its index (dir_index) and move entries already given to a block further on,
+# so the listing gives them again (found by this twin, #1268; not fixed yet).
+sos_ext4_twin(test_lua_dir sos_dir_reads_thousands_in_fixed_memory
+    a_loop_that_removes_what_it_is_given an_early_end_lets_go_of_the_directory failures_raise
+    nested_loops_keep_their_places sos_list_gives_every_entry)
