@@ -219,13 +219,20 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
 - **Replace on rename:** `fs_rename()` with `FS_RENAME_REPLACE` replaces a file in one
   transaction (`ext4_frename_replace()`); the file it displaces goes to `/.removing`, and is
   removed at once when it is short. FatFs and `fs_mem` can't: `FS_INVAL`.
+- **Emptying a long file** (#1297): an `FS_O_TRUNC` open of a file of one name whose blocks
+  reach past 1 MB makes a new empty file with its mode, owner and time, and replaces it in one
+  transaction; the old one goes to `/.removing`. The file's identity changes (a new inode), and
+  its directory's time moves. On a full card, or a file with a second name or flags that keep it
+  from being cut (append-only, immutable), it is cut in the call as before. `fs_truncate()`
+  refuses a cut that would free more than 1 MB (`FS_INVAL`): a cut keeps the identity, so it
+  can't swap.
 
 `test_fs_layer_ext4` runs the layer's tests over it on an ext4 RAM disk, `e2fsck -fn` on every
 test's image; the tests split where exFAT's and ext4's rules differ, by `fs_name_fold()`.
 `test_fs_ext4` covers what they can't: read-only after write failures, after each allocation of
 a spread of calls failed in turn (the background removal's among them), after the budget
-refused partway and after damage; the reserve; the volume calls; the background removal and
-the replace.
+refused partway and after damage; the reserve; the volume calls; the background removal,
+the replace, and emptying a long file.
 
 ## `fs_mem.c`: the backend in memory (host tests only)
 

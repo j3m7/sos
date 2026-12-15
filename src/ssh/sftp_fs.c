@@ -19,7 +19,6 @@
 #include "core/heaptag.h"
 #include "files/files.h"
 #include "files/samepath.h"
-#include "time/timeconv.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssh/error.h>              // WS_PERMISSIONS
@@ -350,20 +349,15 @@ int sftp_fs_truncate(const char *path, uint64_t size) {
     return sftp_fs_close(fd) == 0 ? r : -1;
 }
 
-// Whether FAT can hold the time: from 1980 to 2107, which fs_set_times() over FatFs takes.
-static bool fat_time(uint32_t mtime) {
-    uint16_t fdate, ftime;
-    return timeconv_to_fat(mtime, &fdate, &ftime);
-}
-
-// A time FAT can't hold (before 1980; 0 or 1 from reproducible-build trees) is accepted and the
-// date left as it is, as tar does: failing it would fail the whole request, after the size and
-// mode were applied, and scp -p would say so. The layer's fs_set_times() refuses such a time
-// (FS_INVAL), so it isn't asked.
+// A time the card can't hold (over FatFs before 1980, as 0 or 1 from reproducible-build trees;
+// over ext4 after 2038) is accepted and the date left as it is, as tar does: failing it would
+// fail the whole request, after the size and mode were applied, and scp -p would say so. The
+// layer's fs_set_times() refuses such a time (FS_INVAL), so it isn't asked. One the card holds
+// is set: over ext4 a date before 1980 too (the user's decision 5 of 2026-12-14).
 int sftp_fs_settime(const char *path, uint32_t mtime) {
     if (!changeable(path))
         return -1;
-    if (!fat_time(mtime))
+    if (!fs_time_ok(mtime))
         return 0;
     return fs_set_times(&FS_USER, path, mtime) == FS_OK ? 0 : -1;
 }
@@ -374,7 +368,7 @@ int sftp_fs_fsettime(int fd, uint32_t mtime) {
     fs_file_t *f = get(fd);
     if (!f || !changeable(paths[fd]))
         return -1;
-    if (!fat_time(mtime))
+    if (!fs_time_ok(mtime))
         return 0;
     // Written data's own stamp first, or the close would put the current time over this one.
     if (fs_sync(f) != FS_OK)

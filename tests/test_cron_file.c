@@ -2,20 +2,19 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // src/cron/cron_file.c: cron_port.h's files (/var/conf/cron.tab and its .part and .old) through
-// the file layer's FatFs backend, on a real FatFs exFAT image: each call's result as cron.c reads
-// it (a length, CRON_FILE_NONE, -1 with its words, NULL or why a write failed), and the cred every
-// call asks with, FS_CONSOLE (the table is the console's, in protected /var/conf).
+// the file layer, over its card in memory (src/fs/fs_mem.c) and, as its twin, over ext4: each
+// call's result as cron.c reads it (a length, CRON_FILE_NONE, -1 with its words, NULL or why a
+// write failed), and the cred every call asks with, FS_CONSOLE (the table is the console's, in
+// protected /var/conf).
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "cron/cron_port.h"
-#include "ff.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#include "fs/fs_fat.h"
-#include "fsck_disk.h"
+#include "fs/fs_mem.h"
 
 #include "test.h"
 
@@ -64,31 +63,28 @@ fs_err_t __wrap_fs_remove(const fs_cred_t *who, const char *path) {
     return __real_fs_remove(who, path);
 }
 
-static fsck_disk_t *disk;
-
-// An empty exFAT card, mounted, the layer on it.
+// An empty card, mounted, the layer on it.
 static void fresh(void) {
-    if (disk) {
-        fsck_disk_unmount();
-        fsck_disk_free(disk);
-    }
-    disk = fsck_disk_format(131072, FM_EXFAT, 1, 0);
-    CHECK(disk != NULL);
-    CHECK(fsck_disk_mount(disk));
-    fs_init(&fs_fat_backend);
+    fs_mem_reset();
+    fs_init(fs_mem_own_lock(false));
     card = true;
     calls = console_calls = 0;
 }
 
-// What path holds, read straight through FatFs: its length, or -1 if it isn't there.
+// What path holds, read straight from the card: its length, or -1 if it isn't there.
 static int on_card(const char *path, char *buf, size_t size) {
-    FIL f;
-    if (f_open(&f, path, FA_READ) != FR_OK)
+    size_t n = 0;
+    if (fs_mem_get(path, buf, size, &n) != FS_OK)
         return -1;
-    UINT got = 0;
-    FRESULT fr = f_read(&f, buf, (UINT)size, &got);
-    f_close(&f);
-    return fr == FR_OK ? (int)got : -1;
+    return (int)n;
+}
+
+// A directory made beside cron_file.c, not counted among its calls.
+static void dir(const char *path) {
+    unsigned c = calls, cc = console_calls;
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+    calls = c;
+    console_calls = cc;
 }
 
 TEST(read_missing) {
@@ -97,12 +93,12 @@ TEST(read_missing) {
     const char *why = NULL;
     CHECK_EQ(cron_port_read(TAB, buf, sizeof(buf), &why), CRON_FILE_NONE);     // no /var
     CHECK(why == NULL);
-    CHECK_EQ(f_mkdir("/var"), FR_OK);
-    CHECK_EQ(f_mkdir("/var/conf"), FR_OK);
+    dir("/var");
+    dir("/var/conf");
     CHECK_EQ(cron_port_read(TAB, buf, sizeof(buf), &why), CRON_FILE_NONE);     // no file
     CHECK(why == NULL);
-    // A directory by the name reads as no file, as FatFs's f_open() says FR_NO_FILE for it.
-    CHECK_EQ(f_mkdir(TAB), FR_OK);
+    // A directory by the name reads as no file (the layer says FS_ISDIR for it).
+    dir(TAB);
     CHECK_EQ(cron_port_read(TAB, buf, sizeof(buf), &why), CRON_FILE_NONE);
     CHECK(why == NULL);
 }
@@ -148,16 +144,14 @@ TEST(write_refused) {
     CHECK(why && !strcmp(why, "no card"));
     fresh();
     // /var a file: its mkdir says it exists, so /var/conf is the one that can't be made.
-    FIL f;
-    CHECK_EQ(f_open(&f, "/var", FA_WRITE | FA_CREATE_NEW), FR_OK);
-    CHECK_EQ(f_close(&f), FR_OK);
+    CHECK_EQ(fs_mem_put("/var", "", 0), FS_OK);
     why = cron_port_write(TAB, "x\n", 2);
     CHECK(why && !strcmp(why, "/var/conf can't be made"));
     // The target a directory: it can't be opened to write.
     fresh();
-    CHECK_EQ(f_mkdir("/var"), FR_OK);
-    CHECK_EQ(f_mkdir("/var/conf"), FR_OK);
-    CHECK_EQ(f_mkdir(TAB), FR_OK);
+    dir("/var");
+    dir("/var/conf");
+    dir(TAB);
     why = cron_port_write(TAB, "x\n", 2);
     CHECK(why && !strcmp(why, "can't be written"));
 }

@@ -180,7 +180,10 @@ fs_err_t fs_seek(fs_file_t *f, uint64_t pos);   // past the end of a written fil
 uint64_t fs_tell(const fs_file_t *f);           // 0 on a stale handle, as fs_size()
 uint64_t fs_size(const fs_file_t *f);
 fs_err_t fs_file_id(const fs_file_t *f, fs_id_t *id);
-fs_err_t fs_truncate(fs_file_t *f);             // at the position
+// At the position. Over ext4 a cut that would free more than 1 MB is FS_INVAL (#1297): lwext4
+// frees blocks in the call. (An FS_O_TRUNC open of such a file is bounded: the backend swaps in
+// a new empty file, whose identity is new.)
+fs_err_t fs_truncate(fs_file_t *f);
 fs_err_t fs_sync(fs_file_t *f);
 fs_err_t fs_close(fs_file_t *f);
 // Closed with this modification time (UTC seconds), for a handle opened to write, written or
@@ -239,6 +242,12 @@ void fs_close_owner(uint8_t owner);             // everything an owner has open 
 // case-sensitive and deletes the folding (§6). It reads no card, and any code point (or a stray
 // byte's value) is a valid argument.
 uint32_t fs_name_fold(uint32_t c);
+
+// Whether the backend holds `mtime` (UTC seconds) as a file's modification time, which
+// fs_set_times() would otherwise refuse with FS_INVAL: over FatFs 1980 to 2107 (FAT's dates, in
+// local time), over ext4 1970 to 2038. For callers that leave a date they can't keep rather than
+// fail (SFTP's setstat, as tar does). False before fs_init(). It reads no card.
+bool fs_time_ok(int64_t mtime);
 
 // A helper over fs_read(), not a layer call: one line into `buf` (`cap` bytes, at least 5),
 // with f_gets()'s exact rules in SOS's FatFs build (fs_gets.c): the '\n' kept, no CR
