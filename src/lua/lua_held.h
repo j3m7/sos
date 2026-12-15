@@ -103,8 +103,8 @@ int lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t car
 // `expect` may be `mark`. With `expect` not NULL nor all 0 (the *mark the previous chunk gave),
 // the file gives LUA_HELD_FILE_CHANGED and nothing when
 //   - its identity differs, inode and generation (over FatFs the first cluster): replaced;
-//   - it is now shorter than `offset`, or than it was at the previous chunk: cut, or rewritten
-//     shorter (no append shrinks a file);
+//   - it is now shorter than `offset`, or than it was at the open the previous chunk came from:
+//     cut, or rewritten shorter (no append shrinks a file);
 //   - its size is what it was but its time moved (#1270): rewritten in place, which over ext4
 //     keeps the identity (docs/design/ext4.md §4.1).
 // One that grew is read on, as an append, and the next chunk compares with this one's mark.

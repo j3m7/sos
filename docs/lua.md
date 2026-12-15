@@ -669,7 +669,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   the file opened again at its place, or an error if it's gone. A card changed mid-read fails the read with "the card changed".
   `sos.lines` and `sos.read` with an offset also check, each time the file is opened again, that
   it's the same file (its first cluster over FatFs, its inode and generation over ext4), not
-  smaller than when the last piece was read nor than the place reached, and not saved again at
+  smaller than when it was last opened nor than the place reached, and not saved again at
   the same size (#1270): otherwise "the file was replaced or cut while being read". That
   catches a replacement (a `.part` renamed over it, as SOS's commands replace files), a cut,
   and a rewrite in place (`>` on the same name) to the same or a smaller size. A file that grew
