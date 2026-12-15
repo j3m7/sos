@@ -40,6 +40,7 @@
 #include "core/wdog.h"
 #include "files/files.h"
 #include "files/path.h"
+#include "files/card_job.h"
 #include "files/cardkey.h"
 #include "fs/fs_fat.h"
 #include "fs/fs_vol.h"
@@ -53,6 +54,7 @@
 #include "fs/fat/dirtable_board.h"
 #endif
 #include "files/stage.h"
+#include "files/sd_scan.h"
 #include "files/sdcrypt.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/fault.h"
@@ -737,6 +739,11 @@ static void sweep_say(const char *line, void *arg) {
 // (check_end()).
 static bool checking;
 #define CHECKING_MSG "the card is being checked (sd check)"
+// Why the card can't be reached now that `checking` is set: CHECKING_MSG, or the card job's
+// hold (card-jobs.md §5.6). Below the hold.
+static const char *busy_msg(void);
+// "<job> running" while a card job holds the card, else NULL.
+static const char *hold_busy(void);
 // The configuration was erased during the check (sdcard_owner_gone()): the layer is off, so the
 // check would read ciphertext. Tested before every step.
 static bool check_stop;
@@ -1238,7 +1245,7 @@ static bool mount_card(shell_t *sh) {
     check_orphaned();
     if (checking) {
         if (sh)
-            shell_eprintf(sh, CHECKING_MSG "\n");
+            shell_eprintf(sh, "%s\n", busy_msg());
         return false;
     }
     settle_lost();
@@ -1425,7 +1432,7 @@ static void format_answered(shell_t *sh, const char *answer) {
         return;
     }
     if (checking) {
-        shell_eprintf(sh, CHECKING_MSG "\n");
+        shell_eprintf(sh, "%s\n", busy_msg());
         shell_job_failed(sh);
         return;
     }
@@ -2018,6 +2025,19 @@ static check_job_t *check_begin(shell_t *sh, bool fix, char *why, size_t why_len
     return j;
 }
 
+// `sd scan` (card-jobs.md §6): console only, as every card job (§13, 7); the rest is the frame's
+// (files/card_job.c) and the scan's (files/sd_scan.c).
+static void cmd_scan(shell_t *sh, const char *arg, const char *arg2, bool extra) {
+    if (!sh->io->admin) {
+        shell_eprintf(sh, "the card can only be scanned on the serial console\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (files_in_use(sh))
+        return;
+    sd_scan_command(sh, arg, arg2, extra);
+}
+
 static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     bool fix = arg && !strcmp(arg, "fix");
     if ((arg && !fix) || arg2) {
@@ -2111,7 +2131,9 @@ sdcard_check_start_t sdcard_check_health_begin(char *why, size_t why_len) {
     check_orphaned();
     why[0] = '\0';
     if (checking || formatting) {
-        snprintf(why, why_len, "%s", checking ? "sd check running" : "card being formatted");
+        const char *job = hold_busy();
+        snprintf(why, why_len, "%s", job ? job : checking ? "sd check running"
+                                                          : "card being formatted");
         return SDCARD_CHECK_BUSY;
     }
     if (card.state.mounted)
@@ -2176,6 +2198,24 @@ static const core1_kind_t *hold_task;   // the task on core 1 that the hold is f
 static uint32_t hold_raw_sectors;       // the card's own size
 static uint32_t hold_volume_sectors;    // the volume's: Volume mode only, 0 in Raw mode
 static const char *hold_who;            // for the card's "unmounted by" (BY_HAND_FMT)
+
+// "<job> running": the `card` health check's busy, and the `sd-check` check's (card-jobs.md
+// §5.6). Core 0 only.
+static const char *hold_busy(void) {
+    static char busy[48];
+    if (!holding || !hold_who)
+        return NULL;
+    snprintf(busy, sizeof(busy), "%s running", hold_who);
+    return busy;
+}
+
+static const char *busy_msg(void) {
+    static char msg[48];
+    if (!holding || !hold_who)
+        return CHECKING_MSG;
+    snprintf(msg, sizeof(msg), "the card is in use by %s", hold_who);
+    return msg;
+}
 
 bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kind_t *task,
                        uint64_t *sectors, char *why, size_t why_len) {
@@ -2668,7 +2708,13 @@ void sdcard_command(shell_t *sh, char *args) {
 #endif
     check_orphaned();
     if (checking) {
-        shell_eprintf(sh, CHECKING_MSG "\n");
+        // `sd` and `sd info` while a card job runs: its progress, from RAM (card-jobs.md §5.6).
+        char progress[CARD_JOB_LINE];
+        if ((!sub || !strcmp(sub, "info")) && !arg && card_job_progress(progress, sizeof(progress))) {
+            shell_printf(sh, "in use: %s\n", progress);
+            return;
+        }
+        shell_eprintf(sh, "%s\n", busy_msg());
         shell_job_failed(sh);
         return;
     }
@@ -2687,6 +2733,8 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_format(sh, arg, arg2);
     else if (!strcmp(sub, "check"))
         cmd_check(sh, arg, arg2);
+    else if (!strcmp(sub, "scan"))
+        cmd_scan(sh, arg, arg2, strtok(NULL, " ") != NULL);
     else if (!strcmp(sub, "detect"))
         cmd_detect(sh, arg);
 #ifdef SOS_TEST_COMMANDS
@@ -2731,7 +2779,7 @@ void sdcard_command(shell_t *sh, char *args) {
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [plain]|"
-                          "mount|unmount|check [fix]|detect" SD_USAGE_FAULT "]\n");
+                          "mount|unmount|check [fix]|scan [<from> [<count>]]|detect" SD_USAGE_FAULT "]\n");
         shell_job_failed(sh);
     }
 }
@@ -2768,7 +2816,8 @@ void sdcard_health_state(sdcard_health_t *out) {
     // or of memory, which mount() looks at again.
     out->locked = card_kind == KIND_LOCKED && !locked_without_key && !locked_no_memory;
     out->fs = card.state.mounted ? mounted_kind : NULL;
-    out->busy = checking ? "sd check running"
+    out->busy = hold_busy() ? hold_busy()
+              : checking ? "sd check running"
               : formatting ? "card being formatted"
               : unmounted_by_hand ? "card unmounted by hand" : NULL;
     out->generation = mount_generation;

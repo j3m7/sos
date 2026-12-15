@@ -175,6 +175,41 @@ together (#357, #1007).
 - **Tests:** `tests/test_readahead.c` against a fake card: commands per scan, the volume's end,
   failures, and random reads and writes checked against the card's contents.
 
+## `card_job.c`: the card-job frame on core 1 ([card-jobs.md](../../docs/design/card-jobs.md) §5)
+
+A card job is a long job on the unmounted card, run as a task on core 1 (`core/core1.h`) while
+a shell job on core 0 shows it. `card_job_begin()` refuses on a shell other than the console,
+while another job runs, while a task runs on core 1, and while an `sd fault` is armed (it would
+fire on core 1); then it takes the card's hold (`sdcard_hold_begin()`, Raw or Volume as the job
+says) and the job's memory in one block from `HEAP_FILES`, in SRAM (a DMA target), zeroed.
+`card_job_run()` sets `sd_log()`'s core 1 sink and starts the task; each job's task kind is its
+own (`CARD_JOB_KIND("sd scan")`), so core 1's busy messages and the `core1` check name the
+command ("sd scan running 6 s, 117 blocks/s").
+
+Two rings of whole lines, 2 KB each, written by core 1 and read by core 0: report lines for the
+shell (`card_job_say()`, which waits for room unless a stop was asked), and log lines from the
+driver (the sink, never waited on: a full ring drops the line and counts it, and the summary's
+log line says how many). Core 1 wakes core 0 (`core1_wake()`) when a ring was empty or passes
+half full. The shell job draws a progress line (`shell/progline.h`) twice a second, and shows
+and logs the summary when the task ends; then the memory is wiped and freed and the hold ends,
+leaving the card unmounted by hand. A cancel (Ctrl-C, `kill`, the session's end) asks the task
+to stop and waits `CARD_JOB_STOP_WAIT_MS` for it; one that hasn't stopped by then is left to
+`card_job_poll()` (main loop), which finishes it and logs its summary, after "stopping (waiting
+for the card)". While a job runs, `sd` and `sd info` show `card_job_progress()`; other card
+users are told "the card is in use by <job>"; the `card` health check is busy with "<job>
+running".
+
+## `scan.c`, `sd_scan.c`: `sd scan` (card-jobs.md §6; `scan.c` pure C, host tested)
+
+`scan.c` reads and judges: 64 sectors a read, a failed read read again one sector at a time,
+retries seen in the driver's counters around each read (a failed block whose sectors all read
+alone counts as retried), a stop asked seen before every read, slow reads (not retried)
+against the median of the full reads so far (a histogram of quarter octaves), problems merged
+into ranges and reported as each range closes, 256 lines at most, and a stop after 8 failed
+reads in a row. `sd_scan.c` is
+the card job: the arguments, `sdcard_hold_read_raw()` and `sdstat` for the reads and retries,
+the progress, the line that says where to go on from, and the summary.
+
 ## `dirtable.c`, `dirtable_ff.c`, `dirtable_board.c`: directory tables (#1008, `SOS_FEATURE_DIRTABLE`)
 
 `dirtable_ff.c` and `dirtable_board.c` are in `src/fs/fat/` since #1198 (FatFs's code, behind the

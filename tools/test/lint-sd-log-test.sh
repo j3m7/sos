@@ -34,7 +34,7 @@ static const char c = '"', d = '\'';
 static const int n = 1'000;
 void f(void) { sd_log(1, "x"); shell_printf(sh, "x"); snprintf(b, 1, "x"); }
 C
-    for f in sdcrypt readahead sdstat sdfault; do echo '// clean' >"$tmp/t/src/files/$f.c"; done
+    for f in sdcrypt readahead sdstat sdfault scan sd_scan; do echo '// clean' >"$tmp/t/src/files/$f.c"; done
     echo 'void g(void) { log_msg(1, "fine here"); printf("too"); }' >"$tmp/t/src/core/other.c"
 }
 run() {

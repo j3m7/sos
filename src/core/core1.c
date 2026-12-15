@@ -216,6 +216,7 @@ static void gather(bgcheck_core1_in_t *in) {
         .now_us = time_us_64(),
         .run_s = core1_task_seconds(),
         .name = !k ? NULL : k->detail ? k->detail() : k->name,
+        .beat = k ? k->beat : NULL,
     };
 }
 

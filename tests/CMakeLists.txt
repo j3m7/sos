@@ -226,6 +226,13 @@ add_executable(test_readahead test_readahead.c ${SOS_ROOT}/src/files/readahead.c
 target_include_directories(test_readahead PRIVATE ${SOS_ROOT}/src)
 add_test(NAME readahead COMMAND test_readahead)
 
+# src/files/scan.c: `sd scan`'s reading and judging (card-jobs.md §6), against a fake card: bad
+# sectors named and merged, the driver's retries, slow blocks against the median, giving up after
+# failed reads in a row, and the cap on listed ranges.
+add_executable(test_scan test_scan.c ${SOS_ROOT}/src/files/scan.c)
+target_include_directories(test_scan PRIVATE ${SOS_ROOT}/src)
+add_test(NAME scan COMMAND test_scan)
+
 # src/files/namehash.c: the FNV-1a hash of an up-cased exFAT name (the dir tables' key, #1008;
 # sd check's repeated names, #999).
 add_executable(test_namehash test_namehash.c ${SOS_ROOT}/src/files/namehash.c)
