@@ -90,9 +90,12 @@ if (PYTHON3_EXE)
     # tree and on planted files.
     add_test(NAME lint_fs_headers COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-fs-headers.py ${SOS_ROOT})
     add_test(NAME lint_fs_headers_check COMMAND ${SOS_ROOT}/tools/test/lint-fs-headers-test.sh)
+    # tools/lint-sd-log.py: the card's core 1 code logs through sd_log() (card-jobs.md §5.4).
+    add_test(NAME lint_sd_log COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-sd-log.py ${SOS_ROOT})
+    add_test(NAME lint_sd_log_check COMMAND ${SOS_ROOT}/tools/test/lint-sd-log-test.sh)
 else()
     # Said, so a missing interpreter isn't a quietly shorter suite (CI fails on the warning, #551).
-    message(WARNING "python3 not found: the lint_messages, lint_console_only and lint_fs_headers tests are skipped")
+    message(WARNING "python3 not found: the lint_messages, lint_console_only, lint_fs_headers and lint_sd_log tests are skipped")
 endif()
 
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.

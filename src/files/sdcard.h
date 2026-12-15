@@ -126,6 +126,15 @@ sdcard_check_start_t sdcard_check_health_begin(char *why, size_t why_len);
 #define SDCARD_CHECK_ENDED (-1)
 int sdcard_check_health_step(bool cancel, fsck_result_t *res, bool *encrypted);
 
+// The card's log lines from core 1 (docs/design/card-jobs.md §5.4): log_msg() isn't safe there,
+// so while a card job runs on core 1 its lines (the driver's errors, a failed read) go to `sink`,
+// whole and formatted (most begin "sd: "), with the priority log_msg() would have had. Set on
+// core 0 before the job starts, and NULL after it ends; without a sink, core 1's lines are
+// dropped and counted. Lines from core 0 go to log_msg() as always.
+typedef void (*sdcard_log_sink_t)(int priority, const char *line);
+void sdcard_log_core1(sdcard_log_sink_t sink);
+uint32_t sdcard_log_core1_dropped(void);   // since boot
+
 // After the configuration was erased: an encrypted card is unmounted and its key forgotten (the
 // owner secret it was opened with no longer exists). A running `sd check` on it stops. While a
 // card job holds the card, the job is asked to stop and the key is forgotten at the hold's end.
