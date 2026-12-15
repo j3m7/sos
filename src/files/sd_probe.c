@@ -65,6 +65,23 @@ static void run(card_job_t *job) {
     uint64_t us = time_us_64() - t0;
     char size[PROGLINE_FMT], took[PROGLINE_FMT], real[PROGLINE_FMT], what[64];
     progline_size(size, job->sectors * PROBE_SECTOR);
+    if (!finished && p->gave_up) {
+        // Failing from some sector on is how a card that errors past its real end looks; so does
+        // a card taken out, which the verdict allows for.
+        snprintf(job->summary, sizeof(job->summary),
+                 "the card stopped answering while %s, at sector %llu (%llu of %llu sectors)",
+                 p->pass == 1 ? "writing" : "reading", (unsigned long long)p->fail_from,
+                 (unsigned long long)p->at, (unsigned long long)p->samples);
+        uint64_t holds = p->pass == 2 ? probe_smaller(p) : 0;
+        if (!holds)
+            holds = p->fail_from < job->sectors ? p->fail_from : 0;
+        if (holds)
+            snprintf(job->verdict, sizeof(job->verdict),
+                     "the card seems smaller than it says: about %s, not %s, unless it was taken "
+                     "out", progline_size(real, holds * PROBE_SECTOR), size);
+        job->failed = true;
+        return;
+    }
     if (!finished) {
         if (p->pass == 1)
             snprintf(job->summary, sizeof(job->summary),

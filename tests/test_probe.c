@@ -18,6 +18,7 @@
 static struct {
     uint64_t says, real;                // sectors reported, sectors it has
     bool wraps;                         // past `real`: wraps (else: writes go nowhere)
+    bool write_errs, read_errs;         // ...or writes, or reads, past `real` fail
     uint64_t bad_read;                  // this sector never reads (UINT64_MAX: none)
     uint64_t dead_from_io;              // every read and write fails from this many on
     unsigned stop_after;                // a stop asked after this many reads and writes
@@ -74,7 +75,7 @@ static bool io_ok(uint64_t lba, uint32_t n) {
 
 static bool wr(void *ctx, uint64_t lba, uint32_t n, const uint8_t *b) {
     (void)ctx;
-    if (!io_ok(lba, n))
+    if (!io_ok(lba, n) || (fk.write_errs && lba + n > fk.real))
         return false;
     for (uint32_t i = 0; i < n; i++) {
         uint64_t at;
@@ -86,7 +87,7 @@ static bool wr(void *ctx, uint64_t lba, uint32_t n, const uint8_t *b) {
 
 static bool rd(void *ctx, uint64_t lba, uint32_t n, uint8_t *b) {
     (void)ctx;
-    if (!io_ok(lba, n))
+    if (!io_ok(lba, n) || (fk.read_errs && lba + n > fk.real))
         return false;
     for (uint32_t i = 0; i < n; i++) {
         if (lba + i == fk.bad_read)
@@ -209,6 +210,48 @@ TEST(a_card_that_drops_writes_past_its_end) {
     CHECK(strstr(fk.lines[0], "sampled): lost what was written") != NULL);
 }
 
+// Reported sizes as cards report them, not powers of two: the spread's step is one, so the
+// samples still meet one wrap apart (the review of #1301: an evenly divided spread missed them).
+TEST(a_card_of_an_odd_size_that_wraps) {
+    fresh(62333952, 8388608, true, false);  // "32 GB", 4 GB real
+    CHECK(p.samples <= PROBE_SPREAD + 40);
+    CHECK(probe_run(&p));
+    CHECK(p.overwritten > 1000);
+    CHECK_EQ(probe_smaller(&p), 8388608u);
+    fresh(124735488, 16777216, true, false);    // "64 GB", 8 GB real
+    CHECK(probe_run(&p));
+    CHECK_EQ(probe_smaller(&p), 16777216u);
+}
+
+// A wrap at no power of two: few samples meet, and the size is a whole number of wraps, too big
+// (probe.h); `full` gives it exactly (full_wraps_and_names_the_ranges, 600 of 1000).
+TEST(a_wrap_at_no_power_of_two) {
+    fresh(62333952, 8000000, true, false);
+    CHECK(probe_run(&p));
+    uint64_t size = probe_smaller(&p);
+    CHECK(size > 0 && size < 62333952);
+    CHECK_EQ(size % 8000000, 0u);
+}
+
+TEST(a_card_whose_writes_fail_past_its_end) {
+    fresh(64 * GB, 8 * GB, false, false);
+    fk.write_errs = true;
+    CHECK(!probe_run(&p));
+    CHECK(p.gave_up);
+    CHECK_EQ(p.pass, 1u);
+    CHECK_EQ(p.fail_from, 8 * GB);          // the first sample past the end
+}
+
+TEST(a_card_whose_reads_fail_past_its_end) {
+    fresh(64 * GB, 8 * GB, false, false);
+    fk.read_errs = true;
+    CHECK(!probe_run(&p));
+    CHECK(p.gave_up);
+    CHECK_EQ(p.pass, 2u);
+    CHECK_EQ(p.fail_from, 8 * GB);
+    CHECK_EQ(probe_smaller(&p), 8 * GB);
+}
+
 TEST(scattered_problems_say_no_size) {
     fresh(64 * GB, 64 * GB, false, false);
     fk.bad_read = 64 * GB / PROBE_SPREAD * 100;     // a sample in the middle
@@ -291,6 +334,10 @@ TEST_MAIN(
     RUN(a_small_card_with_many_samples);
     RUN(a_card_that_wraps);
     RUN(a_card_that_drops_writes_past_its_end);
+    RUN(a_card_of_an_odd_size_that_wraps);
+    RUN(a_wrap_at_no_power_of_two);
+    RUN(a_card_whose_writes_fail_past_its_end);
+    RUN(a_card_whose_reads_fail_past_its_end);
     RUN(scattered_problems_say_no_size);
     RUN(only_the_last_sector_bad_is_no_size);
     RUN(gives_up_on_a_card_that_stops_answering);

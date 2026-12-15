@@ -72,18 +72,26 @@ probe_kind_t probe_judge(const uint8_t *buf, uint64_t run, uint64_t lba, uint64_
 
 typedef struct {
     uint64_t pow;                       // the next power of two
-    uint32_t idx;                       // the next of the spread
+    uint64_t idx;                       // the next of the spread: idx * step
     bool end_done;                      // the last sector given
     bool any;
     uint64_t last;
 } samples_t;
 
+// The spread's step: the least power of two s with n / s <= PROBE_SPREAD (rounded up).
+static uint64_t spread_step(uint64_t n) {
+    uint64_t s = 1;
+    while (s < UINT64_MAX / 2 && (n + s - 1) / s > PROBE_SPREAD)
+        s *= 2;
+    return s;
+}
+
 // The next sample above the last one given, in ascending order: false after the last.
 static bool next_sample(const probe_t *p, samples_t *it, uint64_t *out) {
-    uint64_t n = p->sectors;
+    uint64_t n = p->sectors, step = spread_step(n);
     for (;;) {
         uint64_t a = it->pow < n ? it->pow : UINT64_MAX;
-        uint64_t b = it->idx < PROBE_SPREAD ? (uint64_t)it->idx * n / PROBE_SPREAD : UINT64_MAX;
+        uint64_t b = it->idx * step < n ? it->idx * step : UINT64_MAX;
         uint64_t c = it->end_done ? UINT64_MAX : n - 1;
         uint64_t m = a < b ? a : b;
         m = m < c ? m : c;
@@ -160,9 +168,13 @@ static void judged(probe_t *p, uint64_t lba, probe_kind_t kind, uint64_t from) {
         return;
     case PROBE_OVERWRITTEN: {
         p->overwritten++;
-        uint64_t shift = from > lba ? from - lba : lba - from;
-        if (!p->min_shift || shift < p->min_shift)
-            p->min_shift = shift;
+        uint64_t a = from > lba ? from - lba : lba - from, b = p->wrap;
+        while (b) {                     // gcd: every distance is a whole number of wraps
+            uint64_t t = a % b;
+            a = b;
+            b = t;
+        }
+        p->wrap = a;
         break;
     }
     case PROBE_LOST:
@@ -196,12 +208,14 @@ static bool stop_asked(probe_t *p) {
     return p->stopped;
 }
 
-// A read or write's outcome, counted toward giving up: false once it has.
-static bool counted(probe_t *p, bool ok) {
+// A read or write's outcome at lba, counted toward giving up: false once it has.
+static bool counted(probe_t *p, bool ok, uint64_t lba) {
     if (ok) {
         p->in_row = 0;
         return true;
     }
+    if (!p->in_row)
+        p->fail_from = lba;
     if (++p->in_row >= PROBE_GIVE_UP)
         p->gave_up = true;
     return !p->gave_up;
@@ -229,7 +243,7 @@ static bool write_pass(probe_t *p) {
             uint32_t n = span(p, lba);
             for (uint32_t i = 0; i < n; i++)
                 probe_fill(p->buf + i * PROBE_SECTOR, p->run, lba + i);
-            if (!counted(p, p->write(p->ctx, lba, n, p->buf)))
+            if (!counted(p, p->write(p->ctx, lba, n, p->buf), lba))
                 return ended(p, 1, done);
             lba += n;
             done += n;
@@ -242,14 +256,14 @@ static bool write_pass(probe_t *p) {
             if (stop_asked(p))
                 return ended(p, 1, done);
             probe_fill(p->buf, p->run, lba);
-            if (!counted(p, p->write(p->ctx, lba, 1, p->buf)))
+            if (!counted(p, p->write(p->ctx, lba, 1, p->buf), lba))
                 return ended(p, 1, done);
             done++;
             p->progress(p->ctx, 1, done);
         }
     }
     // A write the card didn't take shows in the reading: lost, or another sample's.
-    if (!counted(p, p->sync(p->ctx)))
+    if (!counted(p, p->sync(p->ctx), p->sectors))
         return ended(p, 1, done);
     return true;
 }
@@ -259,9 +273,9 @@ static bool read_alone(probe_t *p, uint64_t lba) {
     uint64_t from = 0;
     if (!p->read(p->ctx, lba, 1, p->buf)) {
         judged(p, lba, PROBE_FAILED, 0);
-        return counted(p, false);
+        return counted(p, false, lba);
     }
-    counted(p, true);
+    counted(p, true, lba);
     probe_kind_t k = probe_judge(p->buf, p->run, lba, p->sectors, &from);
     judged(p, lba, k, from);
     return true;
@@ -275,7 +289,7 @@ static bool read_pass(probe_t *p) {
                 return ended(p, 2, done);
             uint32_t n = span(p, lba);
             if (p->read(p->ctx, lba, n, p->buf)) {
-                counted(p, true);
+                counted(p, true, lba);
                 for (uint32_t i = 0; i < n; i++) {
                     uint64_t from = 0;
                     probe_kind_t k = probe_judge(p->buf + i * PROBE_SECTOR, p->run, lba + i,
@@ -283,7 +297,7 @@ static bool read_pass(probe_t *p) {
                     judged(p, lba + i, k, from);
                 }
             } else {
-                if (!counted(p, false))
+                if (!counted(p, false, lba))
                     return ended(p, 2, done);
                 // The block failed: each sector alone, to name the bad ones.
                 for (uint32_t i = 0; i < n; i++) {
@@ -336,7 +350,7 @@ bool probe_run(probe_t *p) {
 uint64_t probe_smaller(const probe_t *p) {
     uint64_t size = 0;
     if (p->overwritten)
-        size = p->min_shift;
+        size = p->wrap;
     // Every sample from the first bad one on is bad: writes past the real end went nowhere. One
     // bad sample alone (the last sector, say) is a fault, not a size.
     if (p->first_bad != UINT64_MAX && p->first_bad > 0 && !p->good_after_bad &&

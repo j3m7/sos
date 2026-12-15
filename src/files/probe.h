@@ -15,10 +15,14 @@
 //   lost         anything else: what was written didn't stay
 //   failed       unreadable after the driver's retries
 //
-// The samples: sector 0, every power of two, PROBE_SPREAD sectors spread evenly, and the last
-// sector, in ascending order (about 4,100 sectors: seconds). With `full`, every sector of the
-// card, in PROBE_BLOCK-sector reads and writes (hours). The card's last sector is written and
-// read alone, as `sd scan` reads it (files/scan.h).
+// The samples: sector 0, every power of two, every multiple of the spread's step, and the last
+// sector, in ascending order. The step is the least power of two that keeps the spread to
+// PROBE_SPREAD sectors at most (2,049 to 4,096 of them), so a card that wraps at a power of two
+// of at least the step brings two samples together, one wrap apart, and its size comes out
+// exact. One that wraps at another size brings fewer together, or none: its size comes out as a
+// whole number of wraps (too big), or it passes; `full` finds it and its size. Minutes. With `full`, every sector of the card, in
+// PROBE_BLOCK-sector reads and writes (hours). The card's last sector is written and read alone,
+// as `sd scan` reads it (files/scan.h).
 //
 // Problems on consecutive samples of one kind make one range, reported (through `line`) when it
 // closes; lines stop after PROBE_LINES_MAX ranges, with one line to say so, and the counts go on.
@@ -64,8 +68,9 @@ typedef struct {
     uint64_t at;
     bool stopped, gave_up;
     uint32_t in_row;                    // failed reads or writes in a row
+    uint64_t fail_from;                 // ...the sector the run of them started at
     // The card's real size as the problems show it, in sectors (probe_smaller()).
-    uint64_t min_shift;                 // the least distance an overwritten sample's data came
+    uint64_t wrap;                      // the gcd of the distances overwritten samples' data came
     uint64_t first_bad;                 // the lowest lost or failed sample (UINT64_MAX: none)
     uint64_t good_after_bad;            // good samples above first_bad
     uint32_t ranges;                    // ranges closed, listed or not
@@ -74,19 +79,18 @@ typedef struct {
     uint64_t open_first, open_last;     // its first and last sample
     uint64_t open_count;
     uint64_t open_from_first, open_from_last;   // overwritten: whose data they hold
-    uint64_t last_sample;               // the sample judged before this one (merging)
-    bool any_judged;
 } probe_t;
 
 // Ready `p` to run: zeroes the probe's own fields, keeps the caller's, counts the samples.
 void probe_start(probe_t *p);
 
 // Both passes, as far as they go: true when both finished (whatever they found), false when
-// stopped (p->stopped) or the card stopped answering (p->gave_up); p->pass and p->at say where.
+// stopped (p->stopped) or the card stopped answering (p->gave_up, from sector p->fail_from on);
+// p->pass and p->at say where.
 bool probe_run(probe_t *p);
 
 // The card's real size in sectors when the problems say it is smaller than it says: overwritten
-// samples (it wraps), or every sample from the first lost or failed one on bad (writes past its
+// samples (it wraps: the gcd of their distances, a whole number of wraps), or every sample from the first lost or failed one on bad (writes past its
 // end go nowhere). 0 when they don't say so: no problems, or scattered ones.
 uint64_t probe_smaller(const probe_t *p);
 

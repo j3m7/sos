@@ -153,6 +153,17 @@ static void release(card_job_t *j) {
     heap_release(HEAP_FILES, j);
 }
 
+// An `sd fault` armed would fire on core 1 (test builds): the refusal, or NULL.
+static const char *fault_armed(void) {
+#ifdef SOS_TEST_COMMANDS
+    uint32_t read_at, reads;
+    sdfault_read_state(&read_at, &reads);
+    if (sdfault_state()->armed != SDFAULT_OFF || read_at)
+        return "an sd fault is armed, and it would fire on core 1: 'sd fault off' first";
+#endif
+    return NULL;
+}
+
 card_job_t *card_job_begin(shell_t *sh, const card_job_ops_t *ops, size_t work_len) {
     const char *refused = NULL;
     char why[96];
@@ -162,13 +173,9 @@ card_job_t *card_job_begin(shell_t *sh, const card_job_ops_t *ops, size_t work_l
     } else if (core1_running()) {
         snprintf(why, sizeof(why), "core 1 is running %s", core1_task_name());
         refused = why;
+    } else {
+        refused = fault_armed();
     }
-#ifdef SOS_TEST_COMMANDS
-    uint32_t read_at, reads;
-    sdfault_read_state(&read_at, &reads);
-    if (!refused && (sdfault_state()->armed != SDFAULT_OFF || read_at))
-        refused = "an sd fault is armed, and it would fire on core 1: 'sd fault off' first";
-#endif
     if (refused) {
         shell_eprintf(sh, "%s\n", refused);
         shell_job_failed(sh);
@@ -342,8 +349,16 @@ static bool step(shell_t *sh, void *arg, bool cancel) {
 }
 
 void card_job_run(shell_t *sh, card_job_t *j) {
+    // Again: a question between begin and run (sd probe's) leaves time to arm one.
+    const char *no = fault_armed();
+    if (no) {
+        card_job_abandon(j);
+        shell_eprintf(sh, "%s\n", no);
+        shell_job_failed(sh);
+        return;
+    }
     sdcard_log_core1(log_sink);
-    const char *no = core1_start(&j->ops->kind, j);
+    no = core1_start(&j->ops->kind, j);
     if (no) {
         sdcard_log_core1(NULL);
         card_job_abandon(j);
