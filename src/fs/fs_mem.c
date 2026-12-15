@@ -451,7 +451,7 @@ static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
         if (err != FS_OK)
             return err;
         if (nd->dir)
-            return flags & FS_O_CREATE ? FS_ISDIR : FS_NOENT;
+            return FS_ISDIR;
         if ((flags & FS_O_CREATE) && (flags & FS_O_EXCL))
             return FS_EXIST;
         if (flags & FS_O_TRUNC) {

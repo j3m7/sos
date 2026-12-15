@@ -734,7 +734,7 @@ TEST(mkdir_and_list) {
     CHECK_EQ(fs_closedir(&d), FS_OK);
     bool e4 = ext4_rules();
     CHECK_EQ(fs_opendir(&d, &FS_USER, "/d/a"), e4 ? FS_NOTDIR : FS_NOPATH);  // f_opendir()'s
-    CHECK_EQ(fs_opendir(&d, &FS_USER, "/nope"), e4 ? FS_NOENT : FS_NOPATH);
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/nope"), FS_NOPATH);       // "no such directory"
 }
 
 // Lua's listing pages (#1036): a place to come back to.
@@ -1001,9 +1001,9 @@ TEST(table_remove_rename_busy) {
     CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_BUSY);
     CHECK_EQ(fs_remove(&FS_USER, ext4_rules() ? "/./f" : "/F"), FS_BUSY);
     CHECK_EQ(fs_rename(&FS_USER, "/f", "/h", 0), FS_BUSY);
-    // An open destination: the layer's busy check, or with a backend's own lock, its answer
-    // for any existing destination (FatFs's lock looks at the source only).
-    CHECK_EQ(fs_rename(&FS_USER, "/g", "/f", 0), hook_own_lock() ? FS_EXIST : FS_BUSY);
+    // An open destination: a plain rename can't take its name, so FS_EXIST on every backend;
+    // the layer checks a destination only for a replace (FatFs's lock looks at the source only).
+    CHECK_EQ(fs_rename(&FS_USER, "/g", "/f", 0), FS_EXIST);
     CHECK_EQ(fs_rename(&FS_USER, "/g", "/h", 0), FS_OK);             // others go on
     CHECK_EQ(fs_remove(&FS_USER, "/h"), FS_OK);
     CHECK(exists("/f"));
