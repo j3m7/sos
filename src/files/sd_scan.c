@@ -45,6 +45,11 @@ static uint64_t now_us(void *ctx) {
     return time_us_64();
 }
 
+static bool stop(void *ctx) {
+    (void)ctx;
+    return card_job_stop_asked();
+}
+
 static void say(void *ctx, const char *text) {
     card_job_say(ctx, "%s", text);
 }
@@ -56,27 +61,32 @@ static void run(card_job_t *job) {
     s->retries = retries;
     s->now_us = now_us;
     s->line = say;
+    s->stop = stop;
     s->ctx = job;
     s->buf = w->buf;
     s->card_sectors = job->sectors;
     scan_start(s);
     uint64_t lba = w->from, end = w->from + w->count;
     uint64_t t0 = time_us_64();
-    while (lba < end && !card_job_stop_asked()) {
+    while (lba < end) {
         uint32_t n = end - lba < SCAN_BLOCK ? (uint32_t)(end - lba) : SCAN_BLOCK;
-        if (!scan_block(s, lba, n))
-            break;                              // the card stopped answering
-        lba += n;
+        bool on = scan_block(s, lba, n);
+        lba = s->next;                          // past what was judged, if it stopped mid-block
         job->done = lba - w->from;
+        if (!on)
+            break;                              // stopped, or the card stopped answering
     }
     scan_finish(s);
     uint64_t us = time_us_64() - t0;
     uint64_t scanned = lba - w->from;
     if (lba < end) {
         unsigned pct = (unsigned)(scanned * 100 / w->count);
-        card_job_say(job, "%s at sector %llu (%u%%): 'sd scan %llu' goes on from there",
+        char more[24] = "";                     // a range given: the rest of it, not the card
+        if (end < job->sectors)
+            snprintf(more, sizeof(more), " %llu", (unsigned long long)(end - lba));
+        card_job_say(job, "%s at sector %llu (%u%%): 'sd scan %llu%s' goes on from there",
                      s->gave_up ? "the card stopped answering" : "stopped",
-                     (unsigned long long)lba, pct, (unsigned long long)lba);
+                     (unsigned long long)lba, pct, (unsigned long long)lba, more);
     }
     char size[PROGLINE_FMT], took[PROGLINE_FMT], rate[PROGLINE_FMT], problems[96];
     if (s->failed || s->retried || s->slow)

@@ -122,8 +122,17 @@ static bool read_counted(scan_t *s, uint64_t lba, uint32_t n, uint32_t *retries,
     return ok;
 }
 
+static bool stop_asked(scan_t *s) {
+    if (!s->stopped && s->stop && s->stop(s->ctx))
+        s->stopped = true;
+    return s->stopped;
+}
+
 bool scan_block(scan_t *s, uint64_t lba, uint32_t n) {
     if (s->gave_up || n == 0 || n > SCAN_BLOCK)
+        return false;
+    s->next = lba;
+    if (stop_asked(s))
         return false;
     if (n > 1 && s->card_sectors && lba + n == s->card_sectors)   // the last sector alone (scan.h)
         return scan_block(s, lba, n - 1) && scan_block(s, lba + n - 1, 1);
@@ -131,9 +140,10 @@ bool scan_block(scan_t *s, uint64_t lba, uint32_t n) {
     uint64_t us;
     if (read_counted(s, lba, n, &retries, &us)) {
         s->in_row = 0;
+        s->next = lba + n;
         if (retries)
             problem(s, SCAN_RETRIED, lba, n, retries, 0);
-        if (n == SCAN_BLOCK) {
+        else if (n == SCAN_BLOCK) {                 // a retried read is slow for that reason
             uint32_t median = scan_median_us(s);
             bool slow = s->timed >= SCAN_MEDIAN_MIN && us > (uint64_t)median * SCAN_SLOW_X;
             s->hist[bucket(us)]++;
@@ -148,19 +158,32 @@ bool scan_block(scan_t *s, uint64_t lba, uint32_t n) {
         return false;
     }
     // The block failed: each sector alone, to name the bad ones.
+    uint32_t block_retries = retries;
+    bool named = false;
     for (uint32_t i = 0; i < n; i++) {
-        if (read_counted(s, lba + i, 1, &retries, &us)) {
+        if (stop_asked(s))
+            return false;
+        bool ok = read_counted(s, lba + i, 1, &retries, &us);
+        s->next = lba + i + 1;
+        if (ok) {
             s->in_row = 0;
-            if (retries)
+            if (retries) {
                 problem(s, SCAN_RETRIED, lba + i, 1, retries, 0);
+                named = true;
+            }
             continue;
         }
         problem(s, SCAN_FAILED, lba + i, 1, 0, 0);
+        named = true;
         if (++s->in_row >= SCAN_GIVE_UP) {
             s->gave_up = true;
             return false;
         }
     }
+    // Every sector read alone: the block's failure was the fault, a passing one. Its retries
+    // are the driver's and the scan's own reading again.
+    if (!named)
+        problem(s, SCAN_RETRIED, lba, n, block_retries + 1, 0);
     return true;
 }
 

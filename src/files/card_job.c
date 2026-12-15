@@ -279,8 +279,12 @@ static void draw_progress(shell_t *sh, const card_job_t *j) {
         snprintf(head, sizeof(head), "%u%% %llu of %llu %s", pct, (unsigned long long)done,
                  (unsigned long long)total, j->ops->unit);
     }
-    if (done && total > done)
-        snprintf(tail, sizeof(tail), ", %s left", progline_time(a, us * (total - done) / done));
+    if (done && total > done) {
+        // us * left / done, without the product's overflow on a big card's long scan.
+        uint64_t left = total - done;
+        uint64_t est = us / done * left + us % done * left / done;
+        snprintf(tail, sizeof(tail), ", %s left", progline_time(a, est));
+    }
     progline_draw(&prog, sh, head, tail[0] ? tail : NULL);
 }
 

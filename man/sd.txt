@@ -131,17 +131,19 @@ DESCRIPTION
     'sd scan' reads every sector of the unmounted card, raw (no decryption,
     so it works the same on a plain card, an encrypted one, a locked one or
     another board's), and reports what didn't read well, as it finds it:
-    sectors that failed after the driver's retries, reads that needed the
-    driver's retries, and reads over 10 times slower than the median. It
-    ends with the totals and the read speed, and the summary is logged.
-    Nothing is written. 'sd scan <from> [<count>]' scans that range of
-    sectors; Ctrl-C stops a scan and says the sector to go on from ('sd
-    scan <that sector>'). At about 2 MB/s a whole card takes about an hour
-    for 8 GB. It runs on core 1, so the board stays usable: 'sd' shows its
-    progress, other card users are told "the card is in use by sd scan",
-    and 'sd scan ... &' runs it in the background ('jobs', 'kill'). A Lua
-    script can't run meanwhile (core 1 is busy), and a scan refuses to start
-    while one runs. After 8 failed reads in a row it stops: the card stopped
+    sectors that failed after the driver's retries, reads that needed
+    retries (the driver's, or a failed read whose sectors then read one by
+    one), and reads over 10 times slower than the median. It ends with the
+    totals and the read speed, and the summary is logged. Nothing is
+    written. 'sd scan <from> [<count>]' scans that range of sectors; Ctrl-C
+    stops a scan and says how to go on from the first sector not yet read
+    ('sd scan <that sector>', with the rest of the count when a range was
+    given). At about 2 MB/s a whole card takes about an hour for 8 GB. It
+    runs on core 1, so the board stays usable: 'sd' shows its progress,
+    other card users are told "the card is in use by sd scan", and 'sd scan
+    ... &' runs it in the background ('jobs', 'kill'). A Lua script can't
+    run meanwhile (core 1 is busy), and a scan refuses to start while one
+    runs. After 8 failed reads in a row it stops: the card stopped
     answering. Afterwards the card stays unmounted until 'sd mount'. Cards
     remap worn sectors inside themselves, so a scan shows what reads badly
     today, not every worn sector; it writes nothing, to add no wear.

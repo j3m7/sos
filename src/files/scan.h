@@ -9,15 +9,18 @@
 // Each problem is one of:
 //
 //   failed   a sector unreadable after the driver's retries
-//   retried  a read that worked only after the driver retried (its error counters went up)
-//   slow     a full block read that took over SCAN_SLOW_X times the median of those so far
-//            (judged once SCAN_MEDIAN_MIN of them have been timed)
+//   retried  a read that worked only after the driver retried (its error counters went up), or
+//            a block that failed but whose sectors then all read alone
+//   slow     a full block read, not retried, that took over SCAN_SLOW_X times the median of
+//            those so far (judged once SCAN_MEDIAN_MIN of them have been timed)
 //
 // Next problems of the same kind on adjacent sectors make one range; a range is reported (one
 // line, through `line`) once it is closed: by a problem elsewhere, another kind, or the scan's
 // end (scan_finish()). Lines stop after SCAN_LINES_MAX ranges, with one line to say so; the
 // counts go on. After SCAN_GIVE_UP failed reads in a row the card is taken to have stopped
-// answering, and scan_block() says so (gave_up) instead of reading on.
+// answering, and scan_block() says so (gave_up) instead of reading on. A stop asked (`stop`) is
+// seen before every read, so a failed block's slow sector-by-sector reads end at the next one.
+// `next` is where to go on from after either: the first sector not yet judged.
 
 #ifndef SOS_FILES_SCAN_H
 #define SOS_FILES_SCAN_H
@@ -47,6 +50,8 @@ typedef struct {
     uint64_t (*now_us)(void *ctx);
     // A report line, without its newline.
     void (*line)(void *ctx, const char *text);
+    // True when a stop was asked (NULL: never).
+    bool (*stop)(void *ctx);
     void *ctx;
     uint8_t *buf;                       // SCAN_BLOCK * SCAN_SECTOR bytes
     // The card's size in sectors (0: not known). A read of several sectors never takes in the
@@ -59,6 +64,8 @@ typedef struct {
     uint32_t ranges;                    // ranges closed, listed or not
     uint32_t in_row;                    // failed reads in a row
     bool gave_up;
+    bool stopped;                       // `stop` said so
+    uint64_t next;                      // the first sector not yet judged
     bool open;                          // a range is open: below
     scan_kind_t open_kind;
     uint64_t open_start;
@@ -73,7 +80,7 @@ typedef struct {
 void scan_start(scan_t *s);
 
 // Scan `n` sectors (1 to SCAN_BLOCK) from `lba`. False when the scan should stop: the card
-// stopped answering (s->gave_up). Problems close and report ranges as they come. Every read
+// stopped answering (s->gave_up) or a stop was asked (s->stopped). Problems close and report ranges as they come. Every read
 // calls `read`, so a caller that beats a heartbeat there beats through a failed block's slow
 // sector-by-sector reads too.
 bool scan_block(scan_t *s, uint64_t lba, uint32_t n);
