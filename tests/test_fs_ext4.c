@@ -1707,6 +1707,44 @@ TEST(partition_table) {
     free(card);
 }
 
+// What the volume said at the mount (`sd check`, design §7): a clean card is neither recovered
+// nor flagged; a card as a reset left it (copied while mounted, after a write) replays its
+// journal, and isn't flagged for it (lwext4 keeps the error bit as it finds it); the error bit
+// a computer's check set is reported, and kept by a clean unmount.
+TEST(mount_info_says_what_the_volume_said) {
+    setup();
+    fs_ext4_mount_info_t mi = fs_ext4_mount_info();
+    CHECK(!mi.recovered);
+    CHECK(!mi.error_flag);
+
+    static const char data[] = "kept";
+    CHECK_EQ(write_file("/a", data, sizeof data), FS_OK);
+    uint8_t *cut = malloc(IMAGE_BYTES);                     // the card as a reset leaves it
+    CHECK(cut != NULL);
+    if (!cut)
+        return;
+    memcpy(cut, rd.image, IMAGE_BYTES);
+    fs_unmount();
+    memcpy(rd.image, cut, IMAGE_BYTES);
+    free(cut);
+    mount_or_die();
+    mi = fs_ext4_mount_info();
+    CHECK(mi.recovered);
+    CHECK(!mi.error_flag);
+    fs_unmount();
+    CHECK_EQ(rd.image[1024 + 0x3A] & 0x03, 0x01);           // clean, no error
+    CHECK_EQ(fsck(), 0);
+
+    rd.image[1024 + 0x3A] |= 0x02;                          // a computer's check found errors
+    mount_or_die();
+    mi = fs_ext4_mount_info();
+    CHECK(!mi.recovered);
+    CHECK(mi.error_flag);
+    CHECK_EQ(rd.image[1024 + 0x3A] & 0x03, 0x02);           // mounted: not clean, error kept
+    fs_unmount();
+    CHECK_EQ(rd.image[1024 + 0x3A] & 0x03, 0x03);           // clean again, error still kept
+}
+
 TEST_MAIN(
     if (argc > 1 && !strcmp(argv[1], "--reserve")) {
         printf("%zu\n", measure_reserve());
@@ -1742,6 +1780,7 @@ TEST_MAIN(
     RUN(reserve_covers_a_transaction);
     RUN(volume_calls);
     RUN(volume_refusals);
+    RUN(mount_info_says_what_the_volume_said);
     RUN(partition_table);
     RUN(allocation_failures);
     RUN(two_allocation_failures);

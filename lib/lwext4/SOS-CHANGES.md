@@ -408,3 +408,12 @@ walk's 64 blocks. An entry keeps its key when it moves, so a cursor by key gives
 `ext4_dir_dx_next_block()`, which the walk calls on every step, now refuses an index node it
 loads whose count is 0 or past its limit (`EXT4_ERR_BAD_DX_DIR`) instead of reading past the
 block; upstream trusted it, as `find_entry` still does for the nodes on the way to a leaf.
+
+### `src/ext4_fs.c`: the superblock's state bits as Linux keeps them
+
+docs/design/ext4.md §7 (#1271). Upstream wrote the state as `ERROR_FS` at every mount and as
+`VALID_FS` at a clean unmount, using the error bit to mean "mounted": after any reset the volume
+said it had errors, and a clean unmount wiped an error Linux or `e2fsck` had recorded. Now, as
+Linux does, a mount clears `VALID_FS` and an unmount sets it, and `ERROR_FS` is left as it was,
+so `sd check` can report it. `e2fsck` on a computer still sees a volume not unmounted cleanly
+(no `VALID_FS`) and checks it.

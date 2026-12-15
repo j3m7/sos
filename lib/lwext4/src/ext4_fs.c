@@ -119,7 +119,12 @@ int ext4_fs_init(struct ext4_fs *fs, struct ext4_blockdev *bdev,
 
 	if (!fs->read_only) {
 		/* Mark system as mounted */
-		ext4_set16(&fs->sb, state, EXT4_SUPERBLOCK_STATE_ERROR_FS);
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): as Linux does,
+		 * the clean bit is cleared while mounted and the error bit
+		 * kept as it was, so that the error bit means errors. */
+		ext4_set16(&fs->sb, state,
+			   ext4_get16(&fs->sb, state) &
+			       ~EXT4_SUPERBLOCK_STATE_VALID_FS);
 		r = ext4_sb_write(fs->bdev, &fs->sb);
 		if (r != EOK)
 			return r;
@@ -136,7 +141,10 @@ int ext4_fs_fini(struct ext4_fs *fs)
 	ext4_assert(fs);
 
 	/*Set superblock state*/
-	ext4_set16(&fs->sb, state, EXT4_SUPERBLOCK_STATE_VALID_FS);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the clean bit set,
+	 * the error bit kept. */
+	ext4_set16(&fs->sb, state,
+		   ext4_get16(&fs->sb, state) | EXT4_SUPERBLOCK_STATE_VALID_FS);
 
 	if (!fs->read_only)
 		return ext4_sb_write(fs->bdev, &fs->sb);

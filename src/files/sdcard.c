@@ -54,6 +54,7 @@
 #ifdef SOS_FS_EXT4
 #include "files/bounce.h"
 #include "fs/ext4_card.h"
+#include "fs/fs_ext4.h"
 #include "fs/ext4_format.h"
 #endif
 #if SOS_HAVE_DIRTABLE
@@ -882,6 +883,48 @@ bool sdcard_last_mount_no_card(void) {
     return last_mount_no_card;
 }
 
+#ifdef SOS_FS_EXT4
+// Why the card is read-only until the next mount (fs_ext4_read_only(); decisions 32 to 34): for
+// `sd check`, `sd info` and the log line.
+static const char *ro_words(fs_ext4_ro_t ro) {
+    switch (ro) {
+    case FS_EXT4_RO_WRITE_ERROR:     return "a write to the card failed";
+    case FS_EXT4_RO_REFUSED_PARTWAY: return "out of memory partway through a change";
+    case FS_EXT4_RO_DAMAGE:          return "damage found while changing the card";
+    default:                         return "?";
+    }
+}
+
+// The mounted ext4 card, from the poll: a long file's removal goes on a step at a time
+// (fs_background(), decision 29), and what the backend counts is logged, each once when it
+// starts (the layer never writes the log, §4.6): read-only after an error, the cache dropped
+// unwritten while read-only, the removal held back.
+static void ext4_poll(void) {
+    static bool ro_logged, drained_logged, held_logged;
+    if (!card.state.mounted || checking || formatting)
+        return;
+    bool more = false;
+    fs_background(&more);
+    if (more)
+        loop_due(time_us_64() + 10000);    // the next step soon, the loop's other work between
+    fs_ext4_ro_t ro = fs_ext4_read_only();
+    if (ro != FS_EXT4_WRITABLE && !ro_logged)
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: the card is read-only until the next mount: %s",
+               ro_words(ro));
+    ro_logged = ro != FS_EXT4_WRITABLE;
+    bool drained = fs_ext4_drained();
+    if (drained && !drained_logged)
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: read-only card: %lu blocks of changes were "
+               "dropped unwritten to make room for reads", (unsigned long)fs_ext4_dropped());
+    drained_logged = drained;
+    bool held = fs_ext4_removal_refused() > 0;
+    if (held && !held_logged)
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: removing a long file in the background is "
+               "held back (out of memory or a card error); it goes on when it can");
+    held_logged = held;
+}
+#endif
+
 // A volume the backend refused (FS_MOUNT_REFUSED), with the backend's words for it: the mount's
 // message, and `sd info`'s volume line.
 #ifdef SOS_FS_EXT4
@@ -1026,9 +1069,21 @@ static void cmd_info(shell_t *sh) {
         shell_printf(sh, "free:   f_getfree failed: %s\n", why.words);
         return;
     }
-    shell_printf(sh, "volume: %s, %llu MB, %llu MB free, cluster %llu bytes\n", vol.kind,
+#ifdef SOS_FS_EXT4
+    const char *unit = "block";
+#else
+    const char *unit = "cluster";
+#endif
+    shell_printf(sh, "volume: %s, %llu MB, %llu MB free, %s %llu bytes\n", vol.kind,
                  (unsigned long long)(vol.total >> 20), (unsigned long long)(vol.free_bytes >> 20),
-                 (unsigned long long)vol.unit);
+                 unit, (unsigned long long)vol.unit);
+#ifdef SOS_FS_EXT4
+    fs_ext4_ro_t ro = fs_ext4_read_only();
+    if (ro == FS_EXT4_WRITABLE)
+        shell_printf(sh, "state:  writable\n");
+    else
+        shell_printf(sh, "state:  read-only until the next mount: %s\n", ro_words(ro));
+#endif
 }
 
 // Write then read back a test file, timing both. Feeds the watchdog between blocks.
@@ -1249,6 +1304,9 @@ void sdcard_detect_setup(int gpio) {
 void sdcard_poll(void) {
     fs_card_event(FS_CARD_POLL);        // between the card's calls: pressure, idle release
     settle_lost();
+#ifdef SOS_FS_EXT4
+    ext4_poll();
+#endif
     if (detect_gpio < 0 || checking || formatting)
         return;
     uint64_t now = time_us_64();
@@ -2176,11 +2234,47 @@ void sdcard_say_held(shell_t *sh) {
 
 static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
 #ifdef SOS_FS_EXT4
-    // Until `sd check` reports ext4's state (#1271's next part): its checker is exFAT's.
-    (void)arg;
-    (void)arg2;
-    shell_eprintf(sh, "sd check: not in the ext4 build yet\n");
-    shell_job_failed(sh);
+    // Over ext4 it reports what the mount found (docs/design/ext4.md §7): the journal replayed
+    // or not, read-only after an error or not, and the superblock's error flag. Repair is a
+    // computer's e2fsck.
+    if (arg && !strcmp(arg, "fix") && !arg2) {
+        shell_eprintf(sh, "sd check: 'fix' is gone over ext4: repair a plain card with e2fsck "
+                          "on a computer\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (arg || arg2) {
+        shell_eprintf(sh, "usage: sd check\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (unmounted_by_hand && !card.state.mounted) {
+        shell_printf(sh, "card:   unmounted by hand ('sd mount' mounts it again)\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (!mount(sh)) {                           // the mount's own refusal or failure, said
+        say_card(sh, CARD_SAY_INFO, false);
+        if (refused_kind)
+            shell_printf(sh, REFUSED_INFO, refused_kind);
+        shell_job_failed(sh);
+        return;
+    }
+    fs_ext4_mount_info_t mi = fs_ext4_mount_info();
+    fs_ext4_ro_t ro = fs_ext4_read_only();
+    shell_printf(sh, "sd check: ext4, %s\n", mi.recovered
+                 ? "mounted after replaying the journal (the board reset or the card came out "
+                   "while writing)"
+                 : "mounted clean");
+    if (ro == FS_EXT4_WRITABLE)
+        shell_printf(sh, "sd check: writable\n");
+    else
+        shell_printf(sh, "sd check: read-only until the next mount: %s\n", ro_words(ro));
+    if (mi.error_flag)
+        shell_printf(sh, "sd check: the volume's error flag is set: check a plain card with "
+                         "e2fsck on a computer; an encrypted one has no repair but 'sd format'\n");
+    if (ro != FS_EXT4_WRITABLE || mi.error_flag)
+        shell_job_failed(sh);
     return;
 #endif
     bool fix = arg && !strcmp(arg, "fix");

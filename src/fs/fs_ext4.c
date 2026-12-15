@@ -143,6 +143,7 @@ static fs_ext4_device_t dev;
 static bool registered, mounted;
 static fs_card_t card_gen;              // moves on at every mount
 static fs_ext4_ro_t ro;
+static fs_ext4_mount_info_t mount_info;     // read from the superblock before the mount
 static uint32_t block_size;
 
 // The device's calls, wrapped: the failures of the card itself, for map()'s EIO.
@@ -202,6 +203,10 @@ void fs_ext4_attach(const fs_ext4_device_t *d) {
 
 fs_ext4_ro_t fs_ext4_read_only(void) {
     return ro;
+}
+
+fs_ext4_mount_info_t fs_ext4_mount_info(void) {
+    return mount_info;
 }
 
 uint32_t fs_ext4_dropped(void) {
@@ -1439,6 +1444,18 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
         *refusal = refusal_words;
         return FS_MOUNT_REFUSED;
     }
+    // What the volume said before lwext4 touched it: a journal to replay (incompat 0x4), and
+    // the error flag (s_state 0x2), which lwext4 keeps as it finds it (lib/lwext4/SOS-CHANGES.md).
+    uint8_t incompat[4], state[2];
+    if (!shape_read(NULL, 1024 + 0x60, incompat, sizeof incompat) ||
+        !shape_read(NULL, 1024 + 0x3A, state, sizeof state)) {
+        why_set(why, errno_words(EIO), EIO);
+        return FS_MOUNT_FAILED;
+    }
+    mount_info = (fs_ext4_mount_info_t){
+        .recovered = (incompat[0] & 0x04) != 0,
+        .error_flag = (state[0] & 0x02) != 0,
+    };
     dev.bd->write_error = 0;
     int r = ext4_device_register(dev.bd, DEV);
     if (r != EOK) {

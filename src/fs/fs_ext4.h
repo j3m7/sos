@@ -50,6 +50,16 @@ typedef enum {
 } fs_ext4_ro_t;
 fs_ext4_ro_t fs_ext4_read_only(void);
 
+// What the volume said at the last mount, before lwext4 changed it (`sd check`, design §7): a
+// journal it replayed (the board reset or the card came out while writing), and the superblock's
+// error flag (set by Linux or a computer's check after damage; lwext4 keeps it as it finds it,
+// lib/lwext4/SOS-CHANGES.md).
+typedef struct {
+    bool recovered;
+    bool error_flag;
+} fs_ext4_mount_info_t;
+fs_ext4_mount_info_t fs_ext4_mount_info(void);
+
 // Blocks of changes dropped unwritten while read-only, since the mount (kept after the unmount,
 // until the next): the first time a read needs room in the cache while read-only, the whole
 // cache goes, unwritten, and from then on it matches the card (decision 32). The card's code
