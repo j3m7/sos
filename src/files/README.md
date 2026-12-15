@@ -203,9 +203,10 @@ running".
 
 `scan.c` reads and judges: 64 sectors a read, a failed read read again one sector at a time,
 retries seen in the driver's counters around each read (a failed block whose sectors all read
-alone counts as retried), a stop asked seen before every read, slow reads (not retried) against the median of the
-full reads so far (a histogram of quarter octaves), problems merged into ranges and reported as
-each range closes, 256 lines at most, and a stop after 8 failed reads in a row. `sd_scan.c` is
+alone counts as retried), a stop asked seen before every read, slow reads (not retried)
+against the median of the full reads so far (a histogram of quarter octaves), problems merged
+into ranges and reported as each range closes, 256 lines at most, and a stop after 8 failed
+reads in a row. `sd_scan.c` is
 the card job: the arguments, `sdcard_hold_read_raw()` and `sdstat` for the reads and retries,
 the progress, the line that says where to go on from, and the summary.
 

@@ -80,9 +80,9 @@ typedef struct {
 void scan_start(scan_t *s);
 
 // Scan `n` sectors (1 to SCAN_BLOCK) from `lba`. False when the scan should stop: the card
-// stopped answering (s->gave_up) or a stop was asked (s->stopped). Problems close and report ranges as they come. Every read
-// calls `read`, so a caller that beats a heartbeat there beats through a failed block's slow
-// sector-by-sector reads too.
+// stopped answering (s->gave_up) or a stop was asked (s->stopped). Problems close and report
+// ranges as they come. Every read calls `read`, so a caller that beats a heartbeat there beats
+// through a failed block's slow sector-by-sector reads too.
 bool scan_block(scan_t *s, uint64_t lba, uint32_t n);
 
 // The scan's end, finished or stopped: reports the open range, if any.

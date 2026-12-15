@@ -243,6 +243,17 @@ TEST(a_stop_is_seen_between_sector_reads) {
     CHECK_EQ(s.failed, 2u);
 }
 
+TEST(a_stop_between_the_last_sectors_reads) {
+    fresh();
+    fk.end_quirk = true;
+    s.card_sectors = CARD;
+    fk.stop_after = 1;                      // asked after the end's first read: 63 sectors
+    CHECK(!scan_block(&s, CARD - SCAN_BLOCK, SCAN_BLOCK));
+    CHECK(s.stopped);
+    CHECK_EQ(fk.reads, 1u);
+    CHECK_EQ(s.next, (uint64_t)CARD - 1);   // the last sector, not yet read
+}
+
 TEST(lines_stop_at_the_cap) {
     fresh();
     for (int i = 0; i < 4096; i += 2)
@@ -280,6 +291,7 @@ TEST_MAIN(
     RUN(a_passing_block_failure_is_retried);
     RUN(a_retried_block_is_not_also_slow);
     RUN(a_stop_is_seen_between_sector_reads);
+    RUN(a_stop_between_the_last_sectors_reads);
     RUN(lines_stop_at_the_cap);
     RUN(median_quarter_octaves);
 )
