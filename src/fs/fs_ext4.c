@@ -1428,6 +1428,7 @@ const fs_backend_t fs_ext4_backend = {
     .replace = e_replace,
     .background = e_background,
     .set_times = e_set_times,
+    .time_ok = time_ok,
     .set_mode = e_set_mode,
     .set_owner = e_set_owner,
     .space = e_space,

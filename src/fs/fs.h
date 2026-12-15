@@ -240,6 +240,12 @@ void fs_close_owner(uint8_t owner);             // everything an owner has open 
 // byte's value) is a valid argument.
 uint32_t fs_name_fold(uint32_t c);
 
+// Whether the backend holds `mtime` (UTC seconds) as a file's modification time, which
+// fs_set_times() would otherwise refuse with FS_INVAL: over FatFs 1980 to 2107 (FAT's dates, in
+// local time), over ext4 1970 to 2038. For callers that leave a date they can't keep rather than
+// fail (SFTP's setstat, as tar does). False before fs_init(). It reads no card.
+bool fs_time_ok(int64_t mtime);
+
 // A helper over fs_read(), not a layer call: one line into `buf` (`cap` bytes, at least 5),
 // with f_gets()'s exact rules in SOS's FatFs build (fs_gets.c): the '\n' kept, no CR
 // conversion, UTF-8 checked and invalid sequences dropped, and filling stops once fewer than
