@@ -1264,7 +1264,8 @@ static block_dev_err_t sd_write_blocks(sd_card_t *sd_card_p, uint8_t const buffe
     uint32_t end_address = data_address + num_wrt_blks;
 
     // Check if the end address is within the device's boundaries
-    if (end_address >= sd_card_p->state.sectors)
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): `>`, as the read's check: the last sector too.
+    if (end_address > sd_card_p->state.sectors)
         return SD_BLOCK_DEVICE_ERROR_PARAMETER;
 
     // Acquire the SD card
