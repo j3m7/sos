@@ -820,6 +820,62 @@ TEST(removal_goes_on_after_a_mount) {
     CHECK_EQ(free_now(), free0);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
+    // A card whose queue the mount must find, while nothing is queued before it: the work done,
+    // then the card as a reset just after a removal left it.
+    setup();
+    CHECK_EQ(write_file("/a", mb3, sizeof mb3), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/a"), FS_OK);
+    cut = malloc(IMAGE_BYTES);
+    CHECK(cut != NULL);
+    if (!cut)
+        return;
+    memcpy(cut, rd.image, IMAGE_BYTES);
+    CHECK_EQ(run_background(), 3);
+    fs_unmount();
+    memcpy(rd.image, cut, IMAGE_BYTES);
+    free(cut);
+    mount_or_die();
+    CHECK_EQ(run_background(), 3);
+    CHECK_EQ(free_now(), free0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// Fills the card with /fill until a write says FS_NOSPC.
+static void fill_card(void) {
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/fill", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    for (;;) {
+        size_t put = 0;
+        fs_err_t err = fs_write(&f, mb3, 64u << 10, &put);
+        if (err != FS_OK) {
+            CHECK_EQ(err, FS_NOSPC);
+            break;
+        }
+    }
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+// On a full card the rename into the removal directory can't take a name, nor the directory be
+// made: the file is removed in the call, as before.
+TEST(full_card_removes_in_the_call) {
+    for (int made = 0; made <= 1; made++) {
+        setup();
+        if (made) {                             // the removal directory there already
+            CHECK_EQ(write_file("/x", mb3, sizeof mb3), FS_OK);
+            CHECK_EQ(fs_remove(&FS_USER, "/x"), FS_OK);
+            CHECK_EQ(run_background(), 3);
+        }
+        CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
+        fill_card();
+        uint64_t free1 = free_now();
+        CHECK_EQ(fs_remove(&FS_USER, "/big"), FS_OK);
+        CHECK(!exists("/big"));
+        CHECK(free_now() >= free1 + sizeof mb3);        // freed in the call
+        CHECK_EQ(run_background(), 0);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
 }
 
 // A step refused at its start (decision 33) leaves the card writable, and backs off: the next
@@ -1191,6 +1247,7 @@ TEST_MAIN(
     RUN(long_removal_in_the_background);
     RUN(removal_directory_is_hidden);
     RUN(removal_goes_on_after_a_mount);
+    RUN(full_card_removes_in_the_call);
     RUN(refused_steps_back_off);
     RUN(linked_file_is_unlinked);
     RUN(replace_displaces_to_the_background);
