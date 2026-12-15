@@ -454,6 +454,27 @@ TEST(reads_give_their_handles_back) {
         CHECK_EQ(certstore_setup_cost(), card_len);     // a stat holds no handle either
 }
 
+// A file where the file's directory should be: no file, as a missing one (FatFs says FS_NOPATH,
+// ext4 FS_NOTDIR, #1268). Not approved, there are no extra roots, rather than a file that
+// isn't approved; approve says there is no file.
+TEST(a_file_on_the_way_is_no_file) {
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    card_write(0);
+    card_remove();
+    CHECK_EQ(fs_remove(&FS_CONSOLE, CARD_TLS_DIR), FS_OK);
+    CHECK_EQ(fs_mem_put(CARD_TLS_DIR, "x", 1), FS_OK);
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    const char *why = NULL;
+    CHECK_EQ(certstore_add_base(&buf, &len, &why), CERTSTORE_BASE_NONE);
+    CHECK(buf == NULL);
+    CHECK_EQ(certstore_setup_cost(), 0);
+    approve();
+    CHECK(job_failed);
+    CHECK(strstr(out, CERTSTORE_FILE ": no such file\n") != NULL);
+    CHECK_EQ(fs_remove(&FS_CONSOLE, CARD_TLS_DIR), FS_OK);
+}
+
 int main(void) {
     wolfSSL_Init();
     fs_mem_reset();
@@ -476,6 +497,7 @@ int main(void) {
     RUN(load_skips_expired);
     RUN(info_is_cached_until_something_changes);
     RUN(reads_give_their_handles_back);
+    RUN(a_file_on_the_way_is_no_file);
     wolfSSL_Cleanup();
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;

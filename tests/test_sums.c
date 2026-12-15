@@ -669,6 +669,12 @@ TEST(check_ignore_missing) {
     card_add("/NONE", ABC256 "  x\n" ABC256 "  y\n");
     run("sha256sum --ignore-missing -c NONE");
     CHECK_OUT("sha256sum: NONE: no file was verified (all missing)\n");
+    // A file on the way is missing too: FatFs says FS_NOPATH, ext4 FS_NOTDIR (#1268).
+    card_add("/UNDER", ABC256 "  abc/x\n");
+    run("sha256sum -c UNDER");
+    CHECK_OUT("abc/x: missing\n0 OK, 1 missing\n");
+    run("sha256sum --ignore-missing -c UNDER");
+    CHECK_OUT("sha256sum: UNDER: no file was verified (all missing)\n");
 }
 
 TEST(check_with_no_usable_line) {
