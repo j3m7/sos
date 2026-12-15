@@ -177,9 +177,8 @@ static void serve_read(void) {
         lua_held_release(&held);
         return;
     }
-    uint32_t id;
     int r = lua_held_read_id(&held, path, lua_req.offset, files_card(), time_us_64(),
-                             lua_req.arg, lua_req.data, LUA_REQ_DATA, &n, &id);
+                             &lua_req.mark, lua_req.data, LUA_REQ_DATA, &n, &lua_req.mark);
     if (r == LUA_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
         req_error(FILES_CARD_CHANGED);
         return;
@@ -188,7 +187,6 @@ static void serve_read(void) {
         req_error("the file was replaced or cut while being read");
         return;
     }
-    lua_req.arg = id;
     if (r != FS_OK) {
         req_error(fs_strerror((fs_err_t)r));
         if (not_found((fs_err_t)r))

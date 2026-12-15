@@ -343,7 +343,7 @@ tar czf <archive> [-C <dir>] <path>...
 |---|---|---|
 | `0`, `\0`, `7` (file) | extracted | yes |
 | `5` (directory) | created | yes |
-| `1` (hard link), `2` (symlink) | skipped: `<name>: link skipped (FAT has no links)` | no |
+| `1` (hard link), `2` (symlink) | skipped: `<name>: link skipped (SOS makes no links)` | no |
 | `3`, `4`, `6` (devices, FIFO) | skipped: `<name>: <type> skipped` | no |
 | `L`, `K`, `x`, `g` | used as §6.1 | `x` for long names |
 | anything else | skipped with its type letter | no |

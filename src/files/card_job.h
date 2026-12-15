@@ -13,9 +13,9 @@
 //
 // On core 1, in ops.run: card_job_say() for report lines, card_job_beat() once a block, and
 // card_job_stop_asked() before each block. The driver's own log lines come through sd_log()'s
-// sink (files/sdcard.h) into the job's log ring. Before returning, run sets job->result and
-// job->summary. The frame prints and logs the summary, frees the memory, and ends the hold,
-// leaving the card unmounted by hand.
+// sink (files/sdcard.h) into the job's log ring. Before returning, run sets job->failed,
+// job->summary and maybe job->verdict. The frame prints and logs them, frees the memory, and
+// ends the hold, leaving the card unmounted by hand; ops->last is the last line.
 //
 // A cancel (Ctrl-C, `kill`, the session's end) asks the task to stop. If it hasn't within
 // CARD_JOB_STOP_WAIT_MS (one driver call on a card that stopped answering can take ~18 s),
@@ -52,6 +52,8 @@ typedef struct {
     sdcard_hold_mode_t mode;            // the hold it takes (files/sdcard.h)
     const char *unit;                   // done/total's unit, "sectors"
     uint32_t unit_bytes;                // bytes in a unit for the progress line; 0: no sizes
+    const char *const *pass_names;      // "writing", "reading": the progress line's, per pass
+    const char *last;                   // the last line; NULL: "the card stays unmounted: ..."
     void (*run)(card_job_t *job);       // on core 1
 } card_job_ops_t;
 
@@ -72,6 +74,7 @@ struct card_job {
     // Set by core 1 before run returns.
     bool failed;                        // the job's verdict: the command fails
     char summary[CARD_JOB_LINE];
+    char verdict[CARD_JOB_LINE];        // a line after the summary, said and logged; "": none
     // The frame's own.
     card_job_ring_t report, log;
     volatile uint32_t log_dropped;

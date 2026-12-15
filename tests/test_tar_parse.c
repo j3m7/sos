@@ -493,7 +493,7 @@ TEST(kinds_skipped) {
     CHECK(tar_kind_skipped(TAR_FILE, '0', buf, sizeof(buf)) == NULL);
     CHECK(tar_kind_skipped(TAR_DIR, '5', buf, sizeof(buf)) == NULL);
     CHECK(!strcmp(tar_kind_skipped(TAR_SYMLINK, '2', buf, sizeof(buf)),
-                  "link skipped (FAT has no links)"));
+                  "link skipped (SOS makes no links)"));
     CHECK(!strcmp(tar_kind_skipped(TAR_FIFO, '6', buf, sizeof(buf)), "FIFO skipped"));
     CHECK(!strcmp(tar_kind_skipped(TAR_OTHER, 'S', buf, sizeof(buf)), "type 'S' skipped"));
     CHECK(!strcmp(tar_kind_skipped(TAR_OTHER, '\x1b', buf, sizeof(buf)), "type 0x1b skipped"));

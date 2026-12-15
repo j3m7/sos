@@ -54,6 +54,7 @@
 #include "fs/fat/dirtable_board.h"
 #endif
 #include "files/stage.h"
+#include "files/sd_probe.h"
 #include "files/sd_scan.h"
 #include "files/sdcrypt.h"
 #ifdef SOS_TEST_COMMANDS
@@ -2038,6 +2039,23 @@ static void cmd_scan(shell_t *sh, const char *arg, const char *arg2, bool extra)
     sd_scan_command(sh, arg, arg2, extra);
 }
 
+// `sd probe [full]` (card-jobs.md §7): console only, as `sd scan`; the rest is the frame's and
+// the probe's (files/sd_probe.c).
+static void cmd_probe(shell_t *sh, const char *arg, bool extra) {
+    if (!sh->io->admin) {
+        shell_eprintf(sh, "the card can only be probed on the serial console\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (files_in_use(sh))
+        return;
+    sd_probe_command(sh, arg, extra);
+}
+
+void sdcard_say_held(shell_t *sh) {
+    say_card(sh, CARD_SAY_ASK, false);
+}
+
 static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     bool fix = arg && !strcmp(arg, "fix");
     if ((arg && !fix) || arg2) {
@@ -2285,6 +2303,11 @@ bool sdcard_hold_read_raw(uint64_t lba, uint32_t count, uint8_t *buf) {
 
 bool sdcard_hold_read(uint64_t lba, uint32_t count, uint8_t *buf) {
     return hold_reaches(lba, count, hold_volume_sectors) && card_read(buf, (uint32_t)lba, count);
+}
+
+bool sdcard_hold_write_raw(uint64_t lba, uint32_t count, const uint8_t *buf) {
+    return hold_reaches(lba, count, hold_raw_sectors) &&
+           write_blocks_fed(&card, buf, (uint32_t)lba, count) == SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
 bool sdcard_hold_write(uint64_t lba, uint32_t count, const uint8_t *buf) {
@@ -2735,6 +2758,8 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_check(sh, arg, arg2);
     else if (!strcmp(sub, "scan"))
         cmd_scan(sh, arg, arg2, strtok(NULL, " ") != NULL);
+    else if (!strcmp(sub, "probe"))
+        cmd_probe(sh, arg, arg2 != NULL);
     else if (!strcmp(sub, "detect"))
         cmd_detect(sh, arg);
 #ifdef SOS_TEST_COMMANDS
@@ -2779,7 +2804,7 @@ void sdcard_command(shell_t *sh, char *args) {
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [plain]|"
-                          "mount|unmount|check [fix]|scan [<from> [<count>]]|detect" SD_USAGE_FAULT "]\n");
+                          "mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|detect" SD_USAGE_FAULT "]\n");
         shell_job_failed(sh);
     }
 }

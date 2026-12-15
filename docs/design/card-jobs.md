@@ -352,12 +352,14 @@ writes past their real size onto earlier sectors. It is destructive and runs bef
 `sd format`, on a new card.
 
 - **Method:** writes a unique 512-byte pattern (a random run id with the sector number, under
-  a hash) to a sample of sectors spread over the whole card: every power of two, and 4,096
-  sectors spread evenly. Then it reads them all back. A wrapped write shows up as a sector
-  holding another sector's pattern. This is the method of `f3probe`, made smaller.
-- **Time:** about 8,200 sectors written and read: seconds, not hours. A full write and read
-  of every sector (`sd probe full`) is the thorough version: about 9 h to write 64 GB, plus
-  the read.
+  a hash) to a sample of sectors spread over the whole card: every power of two, and up to
+  4,096 sectors spaced by a power of two (so a wrap at a power of two brings two together).
+  Then it reads them all back. A wrapped write shows up as a sector holding another sector's
+  pattern. This is the method of `f3probe`, made smaller.
+- **Time:** about 8,200 sectors written and read: minutes, not hours (2.5 to 5 min on dev-3's
+  8 GB card, 2026-12-14: single sectors spread over a card are slow to write). A full write
+  and read of every sector (`sd probe full`) is the thorough version: about 9 h to write
+  64 GB, plus the read.
 - **After it:** the card's contents are gone. The header is overwritten too, so an encrypted
   card is no longer encrypted. It asks for `yes` as `sd format` does, shows the card's
   identity and size, and ends with "format the card next: 'sd format'".

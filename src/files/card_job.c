@@ -29,7 +29,8 @@ _Static_assert((CARD_JOB_RING & (CARD_JOB_RING - 1)) == 0, "the rings' size is a
 static card_job_t *job;                 // from card_job_begin() to finish()
 static shell_t *owner;                  // the shell that shows it, until it lets it go
 static progline_t prog;
-static uint64_t started_us;
+static uint32_t prog_pass;              // the pass the progress line's rate is timed from
+static uint64_t pass_us;
 
 // --- the rings: whole lines, each ended by '\n', written by core 1 and read by core 0 ----------
 
@@ -152,6 +153,17 @@ static void release(card_job_t *j) {
     heap_release(HEAP_FILES, j);
 }
 
+// An `sd fault` armed would fire on core 1 (test builds): the refusal, or NULL.
+static const char *fault_armed(void) {
+#ifdef SOS_TEST_COMMANDS
+    uint32_t read_at, reads;
+    sdfault_read_state(&read_at, &reads);
+    if (sdfault_state()->armed != SDFAULT_OFF || read_at)
+        return "an sd fault is armed, and it would fire on core 1: 'sd fault off' first";
+#endif
+    return NULL;
+}
+
 card_job_t *card_job_begin(shell_t *sh, const card_job_ops_t *ops, size_t work_len) {
     const char *refused = NULL;
     char why[96];
@@ -161,13 +173,9 @@ card_job_t *card_job_begin(shell_t *sh, const card_job_ops_t *ops, size_t work_l
     } else if (core1_running()) {
         snprintf(why, sizeof(why), "core 1 is running %s", core1_task_name());
         refused = why;
+    } else {
+        refused = fault_armed();
     }
-#ifdef SOS_TEST_COMMANDS
-    uint32_t read_at, reads;
-    sdfault_read_state(&read_at, &reads);
-    if (!refused && (sdfault_state()->armed != SDFAULT_OFF || read_at))
-        refused = "an sd fault is armed, and it would fire on core 1: 'sd fault off' first";
-#endif
     if (refused) {
         shell_eprintf(sh, "%s\n", refused);
         shell_job_failed(sh);
@@ -239,8 +247,11 @@ static void finish(shell_t *sh) {
     core1_end();
     char summary[CARD_JOB_LINE];
     snprintf(summary, sizeof(summary), "%s", j->summary[0] ? j->summary : "ended");
+    char verdict[CARD_JOB_LINE];
+    snprintf(verdict, sizeof(verdict), "%s", j->verdict);
     bool failed = j->failed;
     const char *name = j->ops->name;
+    const char *last = j->ops->last;
     uint32_t dropped = j->log_dropped;
     job = NULL;
     owner = NULL;
@@ -250,17 +261,23 @@ static void finish(shell_t *sh) {
         progline_clear(&prog, sh);
         if (failed) {
             shell_eprintf(sh, "%s\n", summary);
+            if (verdict[0])
+                shell_eprintf(sh, "%s\n", verdict);
             shell_job_failed(sh);
         } else {
             shell_printf(sh, "%s\n", summary);
+            if (verdict[0])
+                shell_printf(sh, "%s\n", verdict);
         }
-        shell_printf(sh, "the card stays unmounted: 'sd mount' mounts it again\n");
+        shell_printf(sh, "%s\n", last ? last : "the card stays unmounted: 'sd mount' mounts it again");
     }
     if (dropped)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s: %s (%lu of its log lines dropped)",
                 name, summary, (unsigned long)dropped);
     else
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s: %s", name, summary);
+    if (verdict[0])
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s: %s", name, verdict);
 }
 
 static void draw_progress(shell_t *sh, const card_job_t *j) {
@@ -268,15 +285,25 @@ static void draw_progress(shell_t *sh, const card_job_t *j) {
         return;
     uint64_t done = j->done, total = j->total;
     unsigned pct = total ? (unsigned)(done * 100 / total) : 0;
-    char head[96], tail[48] = "", a[PROGLINE_FMT], b[PROGLINE_FMT], c[PROGLINE_FMT];
-    uint64_t us = time_us_64() - started_us;
+    char head[128], tail[48] = "", a[PROGLINE_FMT], b[PROGLINE_FMT], c[PROGLINE_FMT];
+    char pass[40] = "";
+    uint32_t i = j->pass, n = j->passes;
+    if (n > 1 && i >= 1 && i <= n)
+        snprintf(pass, sizeof(pass), "pass %lu/%lu%s%s, ", (unsigned long)i, (unsigned long)n,
+                 j->ops->pass_names ? " " : "", j->ops->pass_names ? j->ops->pass_names[i - 1] : "");
+    // The rate since this pass started (done counts this pass's units).
+    if (i != prog_pass) {
+        prog_pass = i;
+        pass_us = time_us_64();
+    }
+    uint64_t us = time_us_64() - pass_us;
     if (j->ops->unit_bytes) {
         uint64_t bytes = done * j->ops->unit_bytes;
-        snprintf(head, sizeof(head), "%u%% %s of %s, %s/s", pct, progline_size(a, bytes),
+        snprintf(head, sizeof(head), "%s%u%% %s of %s, %s/s", pass, pct, progline_size(a, bytes),
                  progline_size(b, total * j->ops->unit_bytes),
                  progline_size(c, (uint64_t)progline_rate_kbs(bytes, us) * 1024));
     } else {
-        snprintf(head, sizeof(head), "%u%% %llu of %llu %s", pct, (unsigned long long)done,
+        snprintf(head, sizeof(head), "%s%u%% %llu of %llu %s", pass, pct, (unsigned long long)done,
                  (unsigned long long)total, j->ops->unit);
     }
     if (done && total > done) {
@@ -322,8 +349,16 @@ static bool step(shell_t *sh, void *arg, bool cancel) {
 }
 
 void card_job_run(shell_t *sh, card_job_t *j) {
+    // Again: a question between begin and run (sd probe's) leaves time to arm one.
+    const char *no = fault_armed();
+    if (no) {
+        card_job_abandon(j);
+        shell_eprintf(sh, "%s\n", no);
+        shell_job_failed(sh);
+        return;
+    }
     sdcard_log_core1(log_sink);
-    const char *no = core1_start(&j->ops->kind, j);
+    no = core1_start(&j->ops->kind, j);
     if (no) {
         sdcard_log_core1(NULL);
         card_job_abandon(j);
@@ -332,7 +367,8 @@ void card_job_run(shell_t *sh, card_job_t *j) {
         return;
     }
     owner = sh;
-    started_us = time_us_64();
+    prog_pass = 0;
+    pass_us = time_us_64();
     progline_start(&prog, sh, true);
     shell_run_job(sh, step, NULL);
 }

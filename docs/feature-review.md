@@ -584,7 +584,7 @@ Keep one SSH session open beside the console.
     /review/bad.tar`, `put dmg.tgz /review/dmg.tgz`, `bye`.
 11. **[console]** `tar tf /review/pkg.tgz`
     You should see: one line per entry with its type (`d`, `-`, `l`), size, UTC date and name;
-    the link reads `pkg/link -> README  (link skipped (FAT has no links))`. The gzip is
+    the link reads `pkg/link -> README  (link skipped (SOS makes no links))`. The gzip is
     recognised without `z`.
 12. `tar tf /review/pkg.tgz | grep docs/`
     You should see: only the `pkg/docs/` and `pkg/docs/a.txt` lines.

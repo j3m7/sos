@@ -448,9 +448,9 @@ void shell_term_ctl(shell_t *s, const char *seq) {
     shell_ewrite(s, "<CL>", 4);
 }
 
-// The log: each line tar writes (user facility, info), the last one kept.
+// The log: each line tar writes (user facility, info), the first and the last one kept.
 static unsigned log_lines;
-static char log_last[LOG_LINE_MAX + 1];
+static char log_first[LOG_LINE_MAX + 1], log_last[LOG_LINE_MAX + 1];
 
 void log_msg(int priority, const char *fmt, ...) {
     CHECK_EQ(priority, SOS_LOG_USER | SOS_LOG_INFO);
@@ -458,6 +458,8 @@ void log_msg(int priority, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(log_last, sizeof(log_last), fmt, ap);
     va_end(ap);
+    if (!log_lines)
+        strcpy(log_first, log_last);
     log_lines++;
 }
 
@@ -548,7 +550,7 @@ static void setup(void) {
     tick = 1000;
     term_cols = -1;
     log_lines = 0;
-    log_last[0] = '\0';
+    log_first[0] = log_last[0] = '\0';
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -759,7 +761,7 @@ TEST(tf_lists_and_says_what_xf_would_skip) {
     run("tar tf l.tar");
     CHECK_HAS("p            0  2026-03-04 05:06 UTC     dir/fifo  (FIFO skipped)\n");
     CHECK_HAS("l            0  2026-03-04 05:06 UTC     dir/sym -> lines.txt  "
-              "(link skipped (FAT has no links))\n");
+              "(link skipped (SOS makes no links))\n");
     CHECK_HAS("h            0  2026-03-04 05:06 UTC     dir/lines.txt -> dir/hard  (link skipped");
     tzshow_source(tokyo);                   // the saved zone, named (#672)
     run("tar tf u.tar");
@@ -812,8 +814,8 @@ TEST(xf_safety_rules) {
     CHECK_HAS("tar: ctl?.txt: not a valid FAT name\n");
     CHECK_HAS("tar: back\\..\\slash.txt: not a valid FAT name\n");
     CHECK_HAS("tar: README.TXT: same name as Readme.txt on FAT\n");
-    CHECK_HAS("tar: hl: link skipped (FAT has no links)\n");
-    CHECK_HAS("tar: sl: link skipped (FAT has no links)\n");
+    CHECK_HAS("tar: hl: link skipped (SOS makes no links)\n");
+    CHECK_HAS("tar: sl: link skipped (SOS makes no links)\n");
     CHECK_HAS("tar: cdev: character device skipped\n");
     CHECK_HAS("tar: bdev: block device skipped\n");
     CHECK_HAS("tar: fifo: FIFO skipped\n");
@@ -2000,6 +2002,223 @@ TEST(one_log_line_at_the_end) {
     check_released();
 }
 
+// --- directories' dates, after the last entry (#1269) -------------------------------------------
+
+// An entry of an archive: a directory (data NULL) or a file, and its date.
+typedef struct {
+    const char *name, *data;
+    int64_t mtime;
+} entry_t;
+
+// The archive of the n entries `e` into a[], its length returned.
+static size_t archive_of(uint8_t *a, size_t cap, const entry_t *e, size_t n) {
+    size_t len = 0;
+    for (size_t k = 0; k < n; k++) {
+        size_t size = e[k].data ? strlen(e[k].data) : 0;
+        CHECK(len + 2048 + size + 10240 < cap);
+        len += tarw_header(a + len, e[k].name, !e[k].data, size, e[k].mtime);
+        if (size) {
+            memcpy(a + len, e[k].data, size);
+            memset(a + len + size, 0, tarw_pad(size));
+            len += size + tarw_pad(size);
+        }
+    }
+    size_t end = (size_t)tarw_end(len);
+    memset(a + len, 0, end);
+    return len + end;
+}
+
+// The date of `path` on the card, -1 for none.
+static int64_t card_mtime(const char *path) {
+    fs_stat_t st;
+    return card_exact(path, &st) ? st.mtime : -1;
+}
+
+#define T_ARC 1700000000        // 2023-11-14 22:13:20 UTC: the archives' dates below
+
+// Each directory the run makes from an entry has the archive's date at the end, also when files
+// and directories were made in it after it: a backend that stamps a directory whenever an entry
+// in it changes (ext4's way, fs_mem_stamp_dirs()) and one that doesn't (FatFs's) give the same
+// dates. A directory that was there keeps its own date where the backend leaves it alone, and
+// never takes the archive's; one made on the way to a name (make_parents()) has the time it was
+// extracted. The log has the summary alone.
+TEST(xf_dates_directories_after_the_last_entry) {
+    static const entry_t e[] = {
+        {"d", NULL, T_ARC},
+        {"d/e", NULL, T_ARC + 2},
+        {"d/f.txt", "f\n", T_ARC + 4},
+        {"d/e/g.txt", "g\n", T_ARC + 6},
+        {"d/x/y.txt", "y\n", T_ARC + 8},       // d/x: made on the way, by make_parents()
+        {"old", NULL, T_ARC + 10},              // there already: merged into
+        {"old/h.txt", "h\n", T_ARC + 12},
+        {"d/e/later", NULL, T_ARC + 14},        // a directory made in d/e after it
+    };
+    static uint8_t a[64 << 10];
+    for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
+        setup();
+        fs_mem_stamp_dirs(ext4_way);
+        size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
+        card_add("/a.tar", false, a, n);
+        card_add("/out", true, "", 0);
+        CHECK(card_put_at("/out/old", true, "", 0, T_ARC - 1000));
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS("4 files, 4 directories, 0 skipped: ");
+        CHECK_EQ(card_mtime("/out/d"), T_ARC);
+        CHECK_EQ(card_mtime("/out/d/e"), T_ARC + 2);
+        CHECK_EQ(card_mtime("/out/d/e/later"), T_ARC + 14);
+        CHECK_EQ(card_mtime("/out/d/f.txt"), T_ARC + 4);
+        CHECK_EQ(card_mtime("/out/d/e/g.txt"), T_ARC + 6);
+        CHECK_EQ(card_mtime("/out/d/x"), T_NOW);
+        CHECK_EQ(card_mtime("/out/old"), ext4_way ? T_NOW : T_ARC - 1000);
+        CHECK_EQ(card_mtime("/out/old/h.txt"), T_ARC + 12);
+        CHECK_EQ(log_lines, 1);
+        CHECK(log_first == strstr(log_first, "tar: 4 files, 4 directories, 0 skipped, "));
+        check_released();
+    }
+}
+
+// The first DIR_DATES (16) directories made from entries are dated after the last entry; past
+// them, a directory is dated as it is made, and the log says so once. Where the backend stamps
+// directories as their entries change (ext4's way), those keep the time they were extracted;
+// over FatFs's way every directory still has the archive's date, as before #1269.
+TEST(xf_dates_16_directories_after_the_last_entry) {
+    static entry_t e[2 * 20];
+    static char names[2 * 20][16];
+    for (unsigned k = 0; k < 20; k++) {
+        snprintf(names[2 * k], sizeof(names[0]), "d%02u", k);
+        snprintf(names[2 * k + 1], sizeof(names[0]), "d%02u/f.txt", k);
+        e[2 * k] = (entry_t){names[2 * k], NULL, T_ARC + 2 * k};
+        e[2 * k + 1] = (entry_t){names[2 * k + 1], "f\n", T_ARC};
+    }
+    static uint8_t a[64 << 10];
+    for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
+        setup();
+        fs_mem_stamp_dirs(ext4_way);
+        size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
+        card_add("/a.tar", false, a, n);
+        card_add("/out", true, "", 0);
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS("20 files, 20 directories, 0 skipped: ");
+        for (unsigned k = 0; k < 20; k++) {
+            char path[32];
+            snprintf(path, sizeof(path), "/out/d%02u", k);
+            int64_t want = k < 16 || !ext4_way ? T_ARC + 2 * k : T_NOW;
+            CHECK_EQ(card_mtime(path), want);
+            if (card_mtime(path) != want)
+                fprintf(stderr, "  %s: %lld, wanted %lld\n", path, (long long)card_mtime(path),
+                        (long long)want);
+        }
+        CHECK_EQ(log_lines, 2);
+        CHECK(strstr(log_first,
+                     "tar: over 16 directories: the rest may not keep the archive's dates") != NULL);
+        CHECK(log_last == strstr(log_last, "tar: 20 files, 20 directories, 0 skipped, "));
+        check_released();
+    }
+}
+
+// A directory's own entry after its files (find -depth's order): the run made the directory on
+// the way to the first file (make_parents()), and its entry, when it comes, gives it the date,
+// set after the last entry. So does an entry after a directory made on the way to a
+// subdirectory's file. A directory that was there before the run still keeps its own date.
+TEST(xf_dates_a_directory_whose_entry_comes_after_its_files) {
+    static const entry_t e[] = {
+        {"p/q/f.txt", "f\n", T_ARC},
+        {"p/q", NULL, T_ARC + 2},
+        {"p/g.txt", "g\n", T_ARC + 4},
+        {"p", NULL, T_ARC + 6},
+        {"old/h.txt", "h\n", T_ARC + 8},
+        {"old", NULL, T_ARC + 10},
+    };
+    static uint8_t a[64 << 10];
+    for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
+        setup();
+        fs_mem_stamp_dirs(ext4_way);
+        size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
+        card_add("/a.tar", false, a, n);
+        card_add("/out", true, "", 0);
+        CHECK(card_put_at("/out/old", true, "", 0, T_ARC - 1000));
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS("3 files, 2 directories, 0 skipped: ");
+        CHECK_EQ(card_mtime("/out/p/q"), T_ARC + 2);
+        CHECK_EQ(card_mtime("/out/p"), T_ARC + 6);
+        CHECK_EQ(card_mtime("/out/old"), ext4_way ? T_NOW : T_ARC - 1000);
+        CHECK_EQ(log_lines, 1);
+        check_released();
+    }
+}
+
+// A directory listed twice: the later entry's date wins, and it takes one place among the 16
+// kept, not two: with 15 more directories, every one is dated after the last entry and the log
+// has the summary alone.
+TEST(xf_dates_a_directory_listed_twice_by_its_later_entry) {
+    static entry_t e[3 + 2 * 15];
+    static char names[2 * 15][16];
+    size_t k = 0;
+    e[k++] = (entry_t){"d", NULL, T_ARC};
+    e[k++] = (entry_t){"d/f.txt", "f\n", T_ARC};
+    e[k++] = (entry_t){"d", NULL, T_ARC + 100};
+    for (unsigned i = 0; i < 15; i++) {
+        snprintf(names[2 * i], sizeof(names[0]), "e%02u", i);
+        snprintf(names[2 * i + 1], sizeof(names[0]), "e%02u/f.txt", i);
+        e[k++] = (entry_t){names[2 * i], NULL, T_ARC + 2 * i};
+        e[k++] = (entry_t){names[2 * i + 1], "f\n", T_ARC};
+    }
+    static uint8_t a[64 << 10];
+    for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
+        setup();
+        fs_mem_stamp_dirs(ext4_way);
+        size_t n = archive_of(a, sizeof(a), e, k);
+        card_add("/a.tar", false, a, n);
+        card_add("/out", true, "", 0);
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS("16 files, 16 directories, 0 skipped: ");
+        CHECK_EQ(card_mtime("/out/d"), T_ARC + 100);
+        for (unsigned i = 0; i < 15; i++) {
+            char path[32];
+            snprintf(path, sizeof(path), "/out/e%02u", i);
+            CHECK_EQ(card_mtime(path), T_ARC + 2 * i);
+        }
+        CHECK_EQ(log_lines, 1);
+        check_released();
+    }
+}
+
+// A stopped run dates the directories it made all the same (Ctrl-C here); after a card change
+// their paths are another card's, and none is dated.
+TEST(xf_dates_directories_when_stopped) {
+    static const entry_t e[] = {
+        {"d", NULL, T_ARC},
+        {"d/f.txt", "f\n", T_ARC},
+        {"d/g.txt", "g\n", T_ARC},
+        {"d/h.txt", "h\n", T_ARC},
+    };
+    static uint8_t a[64 << 10];
+    size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
+    setup();
+    fs_mem_stamp_dirs(true);
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    cancel_after = 3;
+    tick = 20000;                           // a piece of work a step
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("stopped: Ctrl-C\n");
+    CHECK(card_has("/out/d/f.txt"));
+    CHECK_EQ(card_mtime("/out/d"), T_ARC);
+    check_released();
+
+    setup();
+    fs_mem_stamp_dirs(true);
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    swap_after = 3;
+    tick = 20000;
+    run("tar xf /a.tar -C /out");
+    CHECK(swapped);
+    CHECK(card_has("/out/d/f.txt"));
+    CHECK_EQ(card_mtime("/out/d"), T_NOW);
+    check_released();
+}
+
 // --- the hashes of the paths created, in 4 KB blocks (#687) -------------------------------------
 
 // A plain archive: directory d, then `files` files d/f0000.txt ..., then the extra `more` entries.
@@ -2219,6 +2438,11 @@ TEST_MAIN(
     RUN(no_progress_line_without_a_terminal_with_v_into_a_pipe_or_listing);
     RUN(cf_draws_a_progress_line_and_says_its_rate);
     RUN(one_log_line_at_the_end);
+    RUN(xf_dates_directories_after_the_last_entry);
+    RUN(xf_dates_16_directories_after_the_last_entry);
+    RUN(xf_dates_directories_when_stopped);
+    RUN(xf_dates_a_directory_whose_entry_comes_after_its_files);
+    RUN(xf_dates_a_directory_listed_twice_by_its_later_entry);
     RUN(xf_remembers_paths_across_blocks);
     RUN(xf_remembers_at_most_4096_paths);
     RUN(xf_remembers_what_the_heap_allows);

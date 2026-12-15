@@ -409,7 +409,7 @@ const char *tar_kind_skipped(tar_kind_t kind, char type, char *buf, size_t n) {
         return NULL;
     case TAR_HARDLINK:
     case TAR_SYMLINK:
-        return "link skipped (FAT has no links)";
+        return "link skipped (SOS makes no links)";
     case TAR_CHARDEV:
         return "character device skipped";
     case TAR_BLOCKDEV:

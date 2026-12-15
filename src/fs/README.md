@@ -174,7 +174,8 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   names. A file of its own, so that host tests of a caller that folds but reads no card link it
   with `ffunicode.c` alone (`tests/fs_fold_fat.h`).
 - **What it can't do:** modes and owners (`fs_set_mode()` and `fs_set_owner()` check the name and
-  change nothing), links, an identity from `fs_stat()`, directory dates, an atomic replace.
+  change nothing), links, an identity from `fs_stat()`, directory dates, an atomic replace
+  (`FS_RENAME_REPLACE` is `FS_INVAL`).
 - **Tests:** `test_fs_layer_fatfs` runs `tests/test_fs_layer.c` over it on an exFAT RAM disk,
   FatFs wrapped as in the firmware (`tests/fs_layer_fat_hooks.h`); the two tests that set a
   capacity in bytes are compiled out there, and `test_fs_fat` has their versions in clusters
@@ -209,12 +210,22 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   lwext4; a written file is stamped at its sync or close. 1970 to 2038, to the second.
 - **Directories** are read by a cursor (inode, generation, offset) in the 128-byte store, one
   entry at a time straight into the caller's `fs_stat_t`; only an empty one is removed.
+- **A long removal in the background** (decision 29): a file whose blocks reach past 1 MB
+  (`FS_EXT4_STEP`) is renamed into `/.removing` and the call returns; `fs_background()`, from
+  the card poll, cuts it 1 MB a call until it is gone, and every mount looks there again. The
+  directory is the backend's: out of the root's listing, every path into it `FS_ACCES`. Its
+  space comes back as the steps run. A step refused backs off (2 calls, doubling to 64), and
+  `fs_ext4_removal_refused()` counts the refusals in a row for the card's log line.
+- **Replace on rename:** `fs_rename()` with `FS_RENAME_REPLACE` replaces a file in one
+  transaction (`ext4_frename_replace()`); the file it displaces goes to `/.removing`, and is
+  removed at once when it is short. FatFs and `fs_mem` can't: `FS_INVAL`.
 
 `test_fs_layer_ext4` runs the layer's tests over it on an ext4 RAM disk, `e2fsck -fn` on every
 test's image; the tests split where exFAT's and ext4's rules differ, by `fs_name_fold()`.
 `test_fs_ext4` covers what they can't: read-only after write failures, after each allocation of
-a spread of calls failed in turn, after the budget refused partway and after damage; the
-reserve; the volume calls.
+a spread of calls failed in turn (the background removal's among them), after the budget
+refused partway and after damage; the reserve; the volume calls; the background removal and
+the replace.
 
 ## `fs_mem.c`: the backend in memory (host tests only)
 
