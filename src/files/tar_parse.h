@@ -122,7 +122,7 @@ bool tar_finish(tar_t *t);
 const char *tar_name_clean(const char *name, char *out, size_t n, bool *stripped);
 
 // What a refused or skipped entry of kind `kind` (type letter `type`) is said to be, when its
-// kind alone makes it skipped: "link skipped (FAT has no links)", "character device skipped",
+// kind alone makes it skipped: "link skipped (SOS makes no links)", "character device skipped",
 // ...; "type 'S' skipped" for the others. NULL for files and directories. `buf` (at least 24
 // bytes) holds the text for the last case.
 const char *tar_kind_skipped(tar_kind_t kind, char type, char *buf, size_t n);
