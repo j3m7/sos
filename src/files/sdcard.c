@@ -506,7 +506,7 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
 #ifdef SOS_FS_EXT4
     // No read-ahead under ext4 (docs/design/ext4.md §9.2, E6): lwext4 reads whole blocks.
     block_dev_err_t r = read_volume(c, buf, sector, count);
-    if (long_call && get_core_num() == 0)
+    if ((long_call || formatting) && get_core_num() == 0)
         wdog_feed();
     return r;
 #else
@@ -1532,10 +1532,11 @@ static void format_answered(shell_t *sh, const char *answer) {
     }
     if (files_in_use(sh))
         return;
-    // DMA target: the format's work buffer (psram.md §3.2)
+    // DMA target: the format's work buffer (psram.md §3.2). None over ext4: lwext4's own
+    // allocator holds what its format needs.
     size_t work_len = fs_format_work();
-    void *work = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, work_len);
-    if (!work) {
+    void *work = work_len ? heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, work_len) : NULL;
+    if (work_len && !work) {
         shell_printf(sh, "not formatted: out of memory\n");
         return;
     }
@@ -1569,7 +1570,13 @@ static void format_answered(shell_t *sh, const char *answer) {
     memset(&io_stats, 0, sizeof(io_stats));
     formatting = true;
     fs_why_t why = { 0 };
+#ifdef SOS_FS_EXT4
+    // The partition table, written here; then ext4 inside the partition (docs/design/ext4.md
+    // §5.6).
+    fs_err_t err = ext4_card_format_prepare(&why) ? fs_format(work, work_len, &why) : FS_IO;
+#else
     fs_err_t err = fs_format(work, work_len, &why);    // a new partition table, one partition
+#endif
     formatting = false;
     uint32_t ms = (uint32_t)((time_us_64() - t0) / 1000);
     heap_release(HEAP_FILES, work);
@@ -1623,15 +1630,6 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
 }
 
 static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
-#ifdef SOS_FS_EXT4
-    // Until `sd format` makes ext4 (#1272): its FatFs format, through a device attached for the
-    // card as it was before the format, would leave nothing this build mounts.
-    (void)mode;
-    (void)extra;
-    shell_eprintf(sh, "sd format: not in the ext4 build yet\n");
-    shell_job_failed(sh);
-    return;
-#endif
     if (!sh->io->admin) {
         shell_eprintf(sh, "the card can only be formatted on the serial console\n");
         shell_job_failed(sh);           // `&&` doesn't go on (#542)
@@ -1682,10 +1680,11 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
     // only the input line.
     if (format_plain) {
         shell_printf(sh, "This erases the whole card (all partitions) and formats it as "
-                         "exFAT, not\n");
+                         "%s, not\n", fs_format_kind());
         shell_printf(sh, "encrypted: anyone with the card can read it.\n");
     } else {
-        shell_printf(sh, "This erases the whole card (all partitions) and formats it as exFAT,\n");
+        shell_printf(sh, "This erases the whole card (all partitions) and formats it as %s,\n",
+                     fs_format_kind());
         shell_printf(sh, "encrypted with a new key that this device keeps. A PC can't read it.\n");
         shell_printf(sh, "The card's key is shown once, when the format finishes: store it\n");
         shell_printf(sh, "offline for recovery. It's the only way to read the card after this\n");

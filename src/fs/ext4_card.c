@@ -109,10 +109,6 @@ static int64_t now(void) {
     return (int64_t)time(NULL);
 }
 
-static uint32_t le32(const uint8_t *p) {
-    return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
 bool ext4_card_attach(fs_why_t *why) {
     uint64_t volume = sdcard_volume_sectors();
     if (!volume) {
@@ -123,16 +119,7 @@ bool ext4_card_attach(fs_why_t *why) {
         *why = (fs_why_t){ "the card's first sector can't be read", EIO };
         return false;
     }
-    part.start = 0;
-    part.count = volume;
-    const uint8_t *e = ph_buf + 446;
-    if (ph_buf[510] == 0x55 && ph_buf[511] == 0xAA && e[4] != 0) {
-        uint64_t s = le32(e + 8), n = le32(e + 12);
-        if (s > 0 && n > 0 && s < volume && n <= volume - s) {
-            part.start = s;
-            part.count = n;
-        }
-    }
+    ext4_part_find(ph_buf, volume, &part.start, &part.count);
     iface.ph_bcnt = part.start + part.count;
     bdev.part_offset = part.start * SECTOR;
     bdev.part_size = part.count * SECTOR;
@@ -148,5 +135,36 @@ bool ext4_card_attach(fs_why_t *why) {
         .now = now,
     };
     fs_ext4_attach(&d);
+    return true;
+}
+
+bool ext4_card_format_prepare(fs_why_t *why) {
+    uint64_t volume = sdcard_volume_sectors(), start, count;
+    if (!volume) {
+        *why = (fs_why_t){ fs_ext4_backend.no_card.words, fs_ext4_backend.no_card.code };
+        return false;
+    }
+    uint32_t disk_id;
+    random_fill(&disk_id, sizeof disk_id);
+    if (!ext4_part_table(ph_buf, volume, disk_id, &start, &count)) {
+        *why = (fs_why_t){ volume > UINT32_MAX ? "the card is too large for a partition table"
+                                               : "the card is too small (64 MB at least)", EINVAL };
+        return false;
+    }
+    if (!sdcard_volume_write(0, 1, ph_buf)) {
+        *why = (fs_why_t){ "the partition table can't be written", EIO };
+        return false;
+    }
+    // The partition's first 4 KB: whatever another file system left before ext4's superblock
+    // (an exFAT boot sector) goes, so nothing reads the volume as both.
+    memset(ph_buf, 0, sizeof ph_buf);
+    for (uint64_t i = 0; i < 8; i++)
+        if (!sdcard_volume_write(start + i, 1, ph_buf)) {
+            *why = (fs_why_t){ "the partition's start can't be written", EIO };
+            return false;
+        }
+    if (!ext4_card_attach(why))                 // reads the table back, as a mount will
+        return false;
+    ext4_mem_set_budget(0);                     // the format's needs aren't the mount's (§5.4)
     return true;
 }

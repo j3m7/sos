@@ -17,10 +17,16 @@
 
 #include "fs/fs_backend.h"
 
-// Attaches the device over the card the layer has open (before fs_mount(); fs_format() once
-// `sd format` makes ext4, #1272): reads
+// Attaches the device over the card the layer has open (before fs_mount()): reads
 // sector 0 for the partition, and sets the cache threshold and the budget from core/memlimit.h.
 // False with why when the volume can't be read.
 bool ext4_card_attach(fs_why_t *why);
+
+// `sd format` in the ext4 build (§5.6), on the card the layer has started for it (plain, or
+// encrypted with its new key): writes the partition table (ext4_part_table()) and clears the
+// partition's first 4 KB, then attaches the device over the partition, with no budget for the
+// format (the next mount's attach sets it again). fs_format() then makes ext4 inside it. False
+// with why when the card is too small or large, or can't be written.
+bool ext4_card_format_prepare(fs_why_t *why);
 
 #endif

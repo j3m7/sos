@@ -64,3 +64,57 @@ int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p, const u
     ext4_user_free(fs);
     return r;
 }
+
+static void le32_put(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t le32_get(const uint8_t *p)
+{
+    return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+bool ext4_part_table(uint8_t mbr[512], uint64_t volume_sectors, uint32_t disk_id,
+                     uint64_t *start, uint64_t *count)
+{
+    if (volume_sectors < (uint64_t)EXT4_PART_START + EXT4_PART_MIN ||
+        volume_sectors > UINT32_MAX)
+        return false;
+    memset(mbr, 0, 512);
+    le32_put(mbr + 440, disk_id);
+    uint8_t *e = mbr + 446;
+    e[0] = 0x00;                            // not bootable
+    e[1] = 0xFE;                            // CHS: past what CHS holds, LBA only
+    e[2] = 0xFF;
+    e[3] = 0xFF;
+    e[4] = 0x83;                            // Linux
+    e[5] = 0xFE;
+    e[6] = 0xFF;
+    e[7] = 0xFF;
+    *start = EXT4_PART_START;
+    *count = volume_sectors - EXT4_PART_START;
+    le32_put(e + 8, (uint32_t)*start);
+    le32_put(e + 12, (uint32_t)*count);
+    mbr[510] = 0x55;
+    mbr[511] = 0xAA;
+    return true;
+}
+
+void ext4_part_find(const uint8_t mbr[512], uint64_t volume_sectors, uint64_t *start,
+                    uint64_t *count)
+{
+    *start = 0;
+    *count = volume_sectors;
+    const uint8_t *e = mbr + 446;
+    if (mbr[510] != 0x55 || mbr[511] != 0xAA || e[4] == 0)
+        return;
+    uint64_t s = le32_get(e + 8), n = le32_get(e + 12);
+    if (s > 0 && n > 0 && s < volume_sectors && n <= volume_sectors - s) {
+        *start = s;
+        *count = n;
+    }
+}
