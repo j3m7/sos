@@ -73,6 +73,10 @@ combos=(
     # The stack peak's call chains (SOS_STACK_TRACE, docs/development.md): every C file built with
     # -finstrument-functions, in the Release image it is used with.
     "release-stack-trace:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_TRACE=ON"
+    # The card as ext4 (docs/design/ext4.md §8, phase 3; SOS_FS_EXT4): the Pico 2 W's Release
+    # image, and the Plus 2 W's with the test commands (PSRAM's bounce, `mem limit`'s ext4 ones).
+    "ext4-release:--preset release -DSOS_FS_EXT4=ON"
+    "plus2w-ext4-test:--features-of plus2w -DSOS_FS_EXT4=ON -DSOS_TEST_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, never flashed from here
 )
 
