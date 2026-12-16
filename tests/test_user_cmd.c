@@ -317,6 +317,19 @@ TEST(key_add_the_old_form_says_how_to_write_it) {
     CHECK(!pending_answer);                         // no question was asked either
 }
 
+// A user may be named like a key type's start ("sk-bob"): a list of users, unless no user has the
+// word, and then it is the old form.
+TEST(key_add_for_a_user_named_like_a_key_type) {
+    fresh(true);
+    run("user", "add sk-bob");
+    CHECK_EQ(failed, 0);
+    run("key", "add sk-bob " KEY_A);
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(config.key_count, 1);
+    run("key", "add ecdsa-sha2-nistp256 AAAA");
+    CHECK(said("usage: key add <users>") && failed == 1);
+}
+
 TEST(key_add_refuses_unknown_users_and_bad_lines) {
     fresh(true);
     run("key", "add alice " KEY_A);
@@ -384,6 +397,10 @@ TEST(key_trusted_twice_gains_the_users) {
     run("key", "add root,alice " KEY_A);            // nothing new: still one key, both users
     CHECK_EQ(config.key_count, 1);
     CHECK_EQ(config.keys[0].uid_count, 2);
+    CHECK(said("nothing changed"));
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(saved, 0);                             // not saved, not logged
+    CHECK_EQ(logged[0], 0);
 }
 
 TEST(key_limits) {
@@ -413,7 +430,7 @@ TEST(key_del_removes_a_key) {
     CHECK_EQ(config.key_count, 1);
     CHECK(!strcmp(config.keys[0].comment, "desk"));
     CHECK(said("removed key 1"));
-    CHECK(strstr(logged, "trusted key 1 removed"));
+    CHECK(strstr(logged, "trusted key 1 (laptop) removed"));
     CHECK(!said("warning"));
     run("key", "del 1");
     CHECK_EQ(config.key_count, 0);
@@ -493,6 +510,7 @@ TEST_MAIN(
     RUN(key_add_with_a_line);
     RUN(key_add_is_console_only);
     RUN(key_add_the_old_form_says_how_to_write_it);
+    RUN(key_add_for_a_user_named_like_a_key_type);
     RUN(key_add_refuses_unknown_users_and_bad_lines);
     RUN(key_add_without_a_line_asks_for_it);
     RUN(key_trusted_twice_gains_the_users);

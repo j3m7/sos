@@ -333,8 +333,8 @@ void settings_init(void) {
                     "config: the stored hostname is empty or invalid; using \"%s\"", live.hostname);
         if (repaired & CONFIG_REPAIRED_FIELDS)
             log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
-                    "config: some stored settings were out of range and load as their "
-                    "defaults (the rest as stored)");
+                    "config: some stored settings were out of range, or a user or key was bad, "
+                    "and load as their defaults or are dropped (the rest as stored)");
         if (config_stored(&store) == CONFIG_STORED_PLAIN) {
             // From older firmware or a provisioning image: store it sealed, and erase the
             // plain copy (config_save does both). A plain record has no owner secret, so this

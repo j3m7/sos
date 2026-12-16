@@ -132,7 +132,9 @@ static const char *apply_key(sos_config_t *cfg, const char *value, char *msg, si
                               "ssh-ed25519 AAAA... laptop";
     size_t wl = strcspn(value, " \t");
     const char *line = value + wl + strspn(value + wl, " \t");
-    if (!strncmp(value, "ssh-", 4) || !strncmp(value, "ecdsa-", 6) || !strncmp(value, "sk-", 3)) {
+    // A key type, not a user (names can't start "ssh-"; the others are not names in practice).
+    if (!strncmp(value, "ssh-", 4) || !strncmp(value, "ecdsa-sha2-", 11) ||
+        !strncmp(value, "sk-ssh-", 7) || !strncmp(value, "sk-ecdsa-", 9)) {
         snprintf(msg, msglen, "no users before the key: %s", how);
         return msg;
     }
@@ -144,8 +146,8 @@ static const char *apply_key(sos_config_t *cfg, const char *value, char *msg, si
     const char *err = config_key_parse(line, &key);
     if (err)
         return err;
-    // The names, checked all before any user is made, so a bad one leaves nothing behind (the
-    // caller drops the configuration then anyway).
+    // The names, checked all before any user is made, so a bad name makes none (a full list
+    // can still leave earlier ones made; the caller drops the configuration on any error).
     char list[CONFIG_KEY_USERS_MAX * (CONFIG_USER_NAME_MAX + 1) + 2];
     if (wl >= sizeof(list))
         return "too many users for one key (root and 7 others)";

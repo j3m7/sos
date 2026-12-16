@@ -370,6 +370,9 @@ TEST(ssh_key_without_users_says_how_to_write_it) {
     CHECK(e && strstr(e, "users first"));
     e = parse("ssh_key = ssh-rsa AAAAB3NzaC1yc2E me\n", &cfg);
     CHECK(e && strstr(e, "users first"));
+    // A name that starts like a key type is a name (ssh- aside, which is refused as one).
+    CHECK(!parse("ssh_key = sk-bob " KEY "\n", &cfg));
+    CHECK(!strcmp(cfg.users[0].name, "sk-bob"));
     e = parse("ssh_key = root\n", &cfg);                // users and no key
     CHECK(e && strstr(e, "users and a key expected"));
     e = parse("ssh_key =\n", &cfg);

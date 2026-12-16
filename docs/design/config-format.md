@@ -299,7 +299,6 @@ low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14
 | 31 | | `ext4_group_kb` | u16, 0 or 16..4096: a group's size limit in KB of file data, 0 = the default, 256 (#1324; added without a schema bump: older readers carry it) |
 | 32 | | `ext4_group_ms` | u16, 0 or 100..30000: a group's age limit in ms, 0 = the default, 1000 (#1324; added without a schema bump: older readers carry it) |
 | 33 | | `ext4_group_blocks` | u8, 0 or 4..64: the changed blocks a group may hold, 0 = the board's default, 16 on the Plus 2 W and 8 on the Pico 2 W (#1324; added without a schema bump: older readers carry it) |
-
 | 34 | | a user (repeated, ≤ 7) | uid (u16, 1000..65533), name (1..16 bytes: a lowercase letter, then lowercase letters, digits, `_` or `-`; not `root`, `console`, `cron`, `lua`, `ssh` and digits, or `ssh-` and anything) (schema 13; root is uid 0 and is not stored) |
 | 35 | | `next_uid` | u16: the uid the next user gets, never lower than 1000 or a stored user's uid plus one; 65534 means none are left (schema 13; 0 or absent: 1000) |
 | 36 | | a trusted key (repeated, ≤ 8) | blob length (u8, 1..128), blob, comment length (u8, ..40, no NUL), comment, then its users' uids (u16 each, 1..8, each a stored user or 0 for root, none twice) (schema 13) |
