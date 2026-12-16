@@ -48,10 +48,14 @@ const config_tlv_field_t config_tlv_fields[] = {
     {27, CONFIG_TLV_U8, 0, F(ip_prefix)},
     {28, CONFIG_TLV_BYTES, CONFIG_TLV_KM_NO, F(ip_gateway)},
     {29, CONFIG_TLV_U8, 0, F(cron_off)},                 // #673
+    {30, CONFIG_TLV_U8, 0, F(ext4_group_mode)},          // #1324
+    {31, CONFIG_TLV_U16, 0, F(ext4_group_kb)},
+    {32, CONFIG_TLV_U16, 0, F(ext4_group_ms)},
+    {33, CONFIG_TLV_U8, 0, F(ext4_group_blocks)},
 };
 const size_t config_tlv_field_count = sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]);
-_Static_assert(sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]) <= 32,
-               "the decoder's seen-mask has 32 bits");
+_Static_assert(sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]) <= 64,
+               "the decoder's seen-mask has 64 bits");
 
 // Value bytes of one list entry at most: a key (blob length, blob, comment), a network (SSID
 // length, SSID, passphrase).
@@ -113,7 +117,7 @@ size_t config_tlv_worst_case(void) {
 int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c,
                       unsigned *repaired) {
     uint8_t *base = (uint8_t *)c;
-    uint32_t seen = 0;
+    uint64_t seen = 0;
     size_t at = 0;
     while (at < len) {
         if (len - at < 4)
@@ -141,9 +145,9 @@ int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c
         size_t idx = (size_t)(f - config_tlv_fields);
         bool list = f->kind == CONFIG_TLV_KEY || f->kind == CONFIG_TLV_NET;
         if (!list) {
-            if (seen & (1u << idx))
+            if (seen & (1ull << idx))
                 return CONFIG_TLV_BAD;      // twice: which one?
-            seen |= 1u << idx;
+            seen |= 1ull << idx;
         }
         if (!allowed(tag, sealed) || f->kind == CONFIG_TLV_RETIRED)
             continue;                       // dropped: never held here, or no longer used

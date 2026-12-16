@@ -114,6 +114,22 @@ typedef struct ext4_dir {
  * transaction (docs/design/ext4.md §12, 33). NULL: none. */
 extern int (*ext4_trans_start_hook)(void);
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction held open across
+ * calls, a group (docs/design/ext4.md §16). Every writing call here starts a
+ * transaction and stops it. While the hold is on, a start joins the transaction
+ * left open (or starts one) and a stop leaves it open. A start made with the
+ * hold off commits the one left open before starting its own. An abort under
+ * the hold drops the whole group if the call changed a block, and leaves the
+ * group as it was if it didn't.
+ * ext4_trans_hold(): the hold, on or off; the caller sets it around one call.
+ * ext4_trans_group_blocks(): the blocks the group holds; -1 when none is open.
+ * ext4_trans_group_commit(): commits it now; EOK when none is open.
+ * ext4_trans_group_abort(): drops it, as a failed call's transaction. */
+void ext4_trans_hold(const char *mount_point, bool on);
+int ext4_trans_group_blocks(const char *mount_point);
+int ext4_trans_group_commit(const char *mount_point);
+void ext4_trans_group_abort(const char *mount_point);
+
 /********************************MOUNT OPERATIONS****************************/
 
 /**@brief   Register block device.

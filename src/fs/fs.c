@@ -763,6 +763,15 @@ void fs_card_event(fs_card_event_t e) {
     fs_leave();
 }
 
+fs_err_t fs_sync_all(void) {
+    fs_enter();
+    follow_card();
+    fs_err_t err = unmounted || !backend ? FS_NOCARD
+                   : backend->sync_all ? backend->sync_all() : FS_OK;
+    fs_leave();
+    return err;
+}
+
 fs_err_t fs_background(bool *more) {
     *more = false;
     fs_enter();

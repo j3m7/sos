@@ -295,6 +295,10 @@ low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14
 | 27 | | `ip_prefix` | u8, 0 or 8..30: its prefix length, 0 = DHCP (#610; added without a schema bump: older readers carry it) |
 | 28 | | `ip_gateway` | bytes, 4: the static gateway (#610; added without a schema bump: older readers carry it) |
 | 29 | | `cron_off` | u8: `cron off` (1), kept across reboots (#673; added without a schema bump: older readers carry it) |
+| 30 | | `ext4_group_mode` | u8, 0..3: write grouping over ext4 (`sd group`, [ext4.md](ext4.md) §16): 0 = the default (3), 1 = off, 2 = grouped and a close commits, 3 = grouped and a close doesn't (#1324; added without a schema bump: older readers carry it) |
+| 31 | | `ext4_group_kb` | u16, 0 or 16..4096: a group's size limit in KB of file data, 0 = the default, 256 (#1324; added without a schema bump: older readers carry it) |
+| 32 | | `ext4_group_ms` | u16, 0 or 100..30000: a group's age limit in ms, 0 = the default, 1000 (#1324; added without a schema bump: older readers carry it) |
+| 33 | | `ext4_group_blocks` | u8, 0 or 4..64: the changed blocks a group may hold, 0 = the board's default, 16 on the Plus 2 W and 8 on the Pico 2 W (#1324; added without a schema bump: older readers carry it) |
 
 Strings are stored without a terminator and must not contain NUL. Reading:
 

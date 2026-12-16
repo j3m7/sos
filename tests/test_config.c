@@ -2639,6 +2639,87 @@ TEST(tlv_sd_card_detect) {
     CHECK(config_sd_card_detect_ok(0));
 }
 
+// Write grouping's four settings (#1324, tags 30 to 33): 0 or absent means the board's default;
+// saved and loaded, sealed and plain; a value out of its range isn't saved, and one found in a
+// record goes back to unset alone. Older firmware carries the tags as unknown fields, so no
+// schema bump.
+TEST(tlv_ext4_group) {
+    static tlv_buf_t t;
+    sos_config_t c, d;
+    bool loaded;
+    blank_flash();
+    tlv_base(&t);
+    CHECK_EQ(load_tlv(&store, &t, &c, &loaded), 0);
+    CHECK(loaded);
+    CHECK(!c.ext4_group_mode && !c.ext4_group_kb && !c.ext4_group_ms && !c.ext4_group_blocks);
+    // Each range's two ends, through a plain record and a sealed save.
+    static const struct {
+        uint8_t mode, blocks;
+        uint16_t kb, ms;
+    } ok[] = {
+        {CONFIG_EXT4_GROUP_OFF, CONFIG_EXT4_GROUP_BLOCKS_MIN, CONFIG_EXT4_GROUP_KB_MIN,
+         CONFIG_EXT4_GROUP_MS_MIN},
+        {CONFIG_EXT4_GROUP_SYNC, CONFIG_EXT4_GROUP_BLOCKS_MAX, CONFIG_EXT4_GROUP_KB_MAX,
+         CONFIG_EXT4_GROUP_MS_MAX},
+        {CONFIG_EXT4_GROUP_CLOSE, 0, 1024, 0},                  // some set, some not
+    };
+    for (size_t i = 0; i < sizeof(ok) / sizeof(ok[0]); i++) {
+        uint8_t kb[2] = {(uint8_t)ok[i].kb, (uint8_t)(ok[i].kb >> 8)};
+        uint8_t ms[2] = {(uint8_t)ok[i].ms, (uint8_t)(ok[i].ms >> 8)};
+        blank_flash();
+        tlv_base(&t);
+        tlv_add(&t, 30, &ok[i].mode, 1);
+        tlv_add(&t, 31, kb, 2);
+        tlv_add(&t, 32, ms, 2);
+        tlv_add(&t, 33, &ok[i].blocks, 1);
+        CHECK_EQ(load_tlv(&store, &t, &c, &loaded), 0);
+        CHECK(loaded && c.ext4_group_mode == ok[i].mode && c.ext4_group_kb == ok[i].kb &&
+              c.ext4_group_ms == ok[i].ms && c.ext4_group_blocks == ok[i].blocks);
+        sealed_start();
+        CHECK(config_save(&sealed_store, &c));
+        CHECK(config_load(&sealed_store, &d, NULL));
+        CHECK(d.ext4_group_mode == ok[i].mode && d.ext4_group_kb == ok[i].kb &&
+              d.ext4_group_ms == ok[i].ms && d.ext4_group_blocks == ok[i].blocks);
+    }
+    // Out of range: not saved.
+    blank_flash();
+    sos_config_t e;
+    config_defaults(&e);
+    CHECK(config_ext4_group_ok(&e));
+    e.ext4_group_mode = CONFIG_EXT4_GROUP_MODE_MAX + 1;
+    CHECK(!config_save(&store, &e));
+    e.ext4_group_mode = 0;
+    e.ext4_group_kb = CONFIG_EXT4_GROUP_KB_MIN - 1;
+    CHECK(!config_save(&store, &e));
+    e.ext4_group_kb = CONFIG_EXT4_GROUP_KB_MAX + 1;
+    CHECK(!config_save(&store, &e));
+    e.ext4_group_kb = 0;
+    e.ext4_group_ms = CONFIG_EXT4_GROUP_MS_MIN - 1;
+    CHECK(!config_save(&store, &e));
+    e.ext4_group_ms = CONFIG_EXT4_GROUP_MS_MAX + 1;
+    CHECK(!config_save(&store, &e));
+    e.ext4_group_ms = 0;
+    e.ext4_group_blocks = CONFIG_EXT4_GROUP_BLOCKS_MIN - 1;
+    CHECK(!config_save(&store, &e));
+    e.ext4_group_blocks = CONFIG_EXT4_GROUP_BLOCKS_MAX + 1;
+    CHECK(!config_save(&store, &e));
+    e.ext4_group_blocks = 0;
+    CHECK(config_save(&store, &e));
+    // Out of range in a record: that field alone goes back to unset, and the load says so.
+    uint8_t bad_blocks = CONFIG_EXT4_GROUP_BLOCKS_MAX + 1, mode = CONFIG_EXT4_GROUP_CLOSE;
+    uint8_t kb[2] = {0x00, 0x02};                               // 512
+    blank_flash();
+    tlv_base(&t);
+    tlv_add(&t, 30, &mode, 1);
+    tlv_add(&t, 31, kb, 2);
+    tlv_add(&t, 33, &bad_blocks, 1);
+    CHECK_EQ(load_tlv(&store, &t, &c, &loaded), CONFIG_REPAIRED_FIELDS);
+    CHECK(loaded);
+    CHECK_EQ(c.ext4_group_blocks, 0);
+    CHECK_EQ(c.ext4_group_mode, CONFIG_EXT4_GROUP_CLOSE);
+    CHECK_EQ(c.ext4_group_kb, 512);
+}
+
 // Newer firmware's fields that don't fit in carry[] can't be written back: the record is kept
 // and not used. In a record of this firmware's own schema they make it invalid.
 TEST(tlv_carry_overflow) {
@@ -3271,6 +3352,7 @@ TEST_MAIN(
     RUN(tlv_fields_of_the_wrong_kind_are_dropped);
     RUN(tlv_unknown_fields_are_carried);
     RUN(tlv_sd_card_detect);
+    RUN(tlv_ext4_group);
     RUN(tlv_carry_overflow);
     RUN(tlv_newer_record_not_taken_exactly_is_kept);
     RUN(tlv_verifier_fields_come_together);

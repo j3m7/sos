@@ -542,6 +542,11 @@ static void retry_later(const char *why, bool wrong_password) {
     deadline = make_timeout_time_ms(delay_ms);
 }
 
+void wifi_stop(void) {
+    if (board_radio_ok())
+        cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+}
+
 void wifi_apply_power(void) {
     if (!board_radio_ok())          // the chip's driver didn't start (#546)
         return;

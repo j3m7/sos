@@ -24,7 +24,10 @@ extern const fs_backend_t fs_ext4_backend;
 // fs_format(): the block device over the card it opened, the parameters `sd format` makes a
 // volume with (and the shape check accepts), the volume's size, and the shape check's reader.
 // `random` fills a format's UUID and directory hash seed (NULL: fixed values, for tests); `now`
-// is the clock in UTC seconds (NULL: 0). The device's read and write calls are wrapped so the
+// is the clock in UTC seconds (NULL: 0); `ticks_ms` counts milliseconds, wrapping, for a
+// group's age; `flush` finishes what the card's driver still holds of the writes it was given
+// (an SD card's multi-block write stays open after its last block), false when that failed
+// (NULL: the device holds nothing). The device's read and write calls are wrapped so the
 // backend can tell a card that failed (FS_IO) from damage lwext4 found (FS_CORRUPT).
 typedef struct {
     struct ext4_blockdev *bd;
@@ -34,6 +37,8 @@ typedef struct {
     void *read_ctx;
     void (*random)(void *buf, size_t n);
     int64_t (*now)(void);
+    uint32_t (*ticks_ms)(void);         // a running clock for a group's age; NULL: none (below)
+    bool (*flush)(void);                // a sync's last step; NULL: nothing to finish
 } fs_ext4_device_t;
 
 // Copied; NULL lets go of the device (fs_mount() then fails with the no-card words). Call it
@@ -80,6 +85,57 @@ uint32_t fs_ext4_removal_refused(void);
 // while the bytes lwext4 holds plus this stay within the budget (ext4_mem.h). Measured over
 // the host workload (tests/test_fs_ext4.c, `--reserve`); see the figure's comment there.
 #define FS_EXT4_RESERVE (24u * 1024u)
+
+// --- write grouping (docs/design/ext4.md §16; decisions 35 to 46) -----------------------------
+//
+// Calls share one journal transaction, a group, committed at a limit, at a sync, at a call that
+// doesn't join, and at unmount. File data goes to the card in the call; what waits is the
+// bookkeeping. A write is on the card once it is synced (fs_sync() on any handle, or
+// fs_sync_all()), or within the limits.
+typedef enum {
+    FS_EXT4_GROUP_OFF,                  // one transaction a call
+    FS_EXT4_GROUP_CLOSE,                // grouped; the close of a written handle commits
+    FS_EXT4_GROUP_SYNC,                 // grouped; only a sync or a limit commits (the default)
+} fs_ext4_group_mode_t;
+
+typedef struct {
+    fs_ext4_group_mode_t mode;
+    uint32_t kb;                        // file data written into a group
+    uint32_t ms;                        // its age
+    uint32_t blocks;                    // changed blocks it may hold in memory
+} fs_ext4_group_t;
+
+#define FS_EXT4_GROUP_KB        256u
+#define FS_EXT4_GROUP_KB_MIN    16u
+#define FS_EXT4_GROUP_KB_MAX    4096u
+#define FS_EXT4_GROUP_MS        1000u
+#define FS_EXT4_GROUP_MS_MIN    100u
+#define FS_EXT4_GROUP_MS_MAX    30000u
+#define FS_EXT4_GROUP_BLOCKS    16u     // the Plus 2 W's; the Pico 2 W's is 8 (the card's code)
+#define FS_EXT4_GROUP_BLOCKS_MIN 4u
+#define FS_EXT4_GROUP_BLOCKS_MAX 64u
+
+// The settings, each limit brought into its range. They are read when a call joins, so a change
+// needs no remount; a group open under the old ones ends at the next limit, sync or call that
+// doesn't join. Until set: FS_EXT4_GROUP_SYNC with the defaults above.
+void fs_ext4_group_set(const fs_ext4_group_t *g);
+fs_ext4_group_t fs_ext4_group_get(void);
+
+// Milliseconds until the open group reaches its age and fs_background() commits it: 0 when it
+// has, or when the device has no clock; UINT32_MAX when no group is open. The card's code asks
+// to be woken then.
+uint32_t fs_ext4_group_wait_ms(void);
+
+// Since the mount (kept after the unmount, until the next): groups committed; and what was in
+// groups that were lost when the card went read-only (decision 45): bytes of file data written
+// by calls that had returned FS_OK, and the other changes such calls made (names made, removed
+// or renamed, times). The card's code logs the loss when either moves.
+typedef struct {
+    uint32_t commits;
+    uint64_t lost_bytes;
+    uint32_t lost_changes;
+} fs_ext4_group_stats_t;
+fs_ext4_group_stats_t fs_ext4_group_stats(void);
 
 // The longest path the backend takes, its terminator included: one longer is FS_NAMETOOLONG.
 #define FS_EXT4_PATH_MAX 512

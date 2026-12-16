@@ -24,4 +24,11 @@ bool wdog_caused_reset(void);
 // watchdog timeout (wdog_caused_reset()), so /autorun.lua runs after it.
 void wdog_reboot(void) __attribute__((noreturn));
 
+// Stop for good, as `poweroff --halt` does once the card is unmounted: core 0 stays here,
+// feeding the watchdog (a halt is not a hang) and blinking the LED five times a second, a
+// pattern no running board shows (core/ledpat.h), until a reset or a power cycle. Nothing else
+// runs again: no shell, no polls. The caller has put everything away first (the card, the
+// network, core 1). Doesn't return.
+void wdog_halt(void) __attribute__((noreturn));
+
 #endif

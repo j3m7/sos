@@ -899,15 +899,25 @@ static const char *ro_words(fs_ext4_ro_t ro) {
 
 // What the ext4 backend counts, logged from the poll, each once per mount when it starts (the
 // layer never writes the log, §4.6): read-only after an error, the cache dropped unwritten while
-// read-only, a long removal held back. Looked at before a lost card is settled, so a card that
-// went read-only as it was pulled out still says so.
+// read-only, a long removal held back, a group of calls lost with the error (decision 45: the
+// calls had returned, and a commit made by the poll has no caller to tell). Looked at before a
+// lost card is settled, so a card that went read-only as it was pulled out still says so.
 static void ext4_logs(void) {
     static fs_card_t seen;                  // the mount the flags below are for
-    static bool ro_logged, drained_logged, held_logged;
+    static bool ro_logged, drained_logged, held_logged, lost_logged;
     fs_card_t now = fs_card_id();           // 0 while unmounted: the last mount's state stays
     if (now && now != seen) {
         seen = now;
-        ro_logged = drained_logged = held_logged = false;
+        ro_logged = drained_logged = held_logged = lost_logged = false;
+    }
+    fs_ext4_group_stats_t gs = fs_ext4_group_stats();
+    if ((gs.lost_bytes || gs.lost_changes) && !lost_logged) {
+        // A card goes read-only once per mount, so the loss is whole when it is first seen.
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: not saved: the last %llu KB written and %lu "
+               "other change%s (files made, removed or renamed since the last commit)",
+               (unsigned long long)((gs.lost_bytes + 1023) / 1024),
+               (unsigned long)gs.lost_changes, gs.lost_changes == 1 ? "" : "s");
+        lost_logged = true;
     }
     fs_ext4_ro_t ro = fs_ext4_read_only();
     if (ro != FS_EXT4_WRITABLE && !ro_logged) {
@@ -930,6 +940,11 @@ static void ext4_logs(void) {
 // A long file's removal goes on a step at a time (fs_background(), decision 29): a step every
 // EXT4_STEP_US at most, however often the loop comes round, so the loop's other work runs
 // between them. The backend's own back-off after a refusal counts these calls.
+//
+// The same call commits a group of writes that has reached its age (docs/design/ext4.md §16),
+// and that doesn't wait for a removal's pace: between steps the group is committed by itself.
+// While one is open the next pass comes no later than its age; one opened later in this pass
+// is seen by the next, which the loop's cap brings within 100 ms.
 #define EXT4_STEP_US 10000u
 
 static void ext4_background(void) {
@@ -939,18 +954,24 @@ static void ext4_background(void) {
     uint64_t now = time_us_64();
     if (now < next_us) {
         loop_due(next_us);
-        return;
+        if (fs_ext4_group_wait_ms() == 0)
+            (void)fs_sync_all();            // a failure is the read-only card's, logged above
+    } else {
+        bool more = false;
+        fs_background(&more);
+        if (more) {
+            // Refused steps in a row wait longer, by time too (10 ms doubling, up to 5 s), so a
+            // refusal that lasts (a bad sector, memory held) doesn't wake the loop 100 times a
+            // second.
+            uint32_t refused = fs_ext4_removal_refused();
+            uint64_t wait = (uint64_t)EXT4_STEP_US << (refused < 9 ? refused : 9);
+            next_us = now + (wait < 5000000u ? wait : 5000000u);
+            loop_due(next_us);
+        }
     }
-    bool more = false;
-    fs_background(&more);
-    if (more) {
-        // Refused steps in a row wait longer, by time too (10 ms doubling, up to 5 s), so a
-        // refusal that lasts (a bad sector, memory held) doesn't wake the loop 100 times a second.
-        uint32_t refused = fs_ext4_removal_refused();
-        uint64_t wait = (uint64_t)EXT4_STEP_US << (refused < 9 ? refused : 9);
-        next_us = now + (wait < 5000000u ? wait : 5000000u);
-        loop_due(next_us);
-    }
+    uint32_t group_ms = fs_ext4_group_wait_ms();
+    if (group_ms != UINT32_MAX)
+        loop_due(now + (uint64_t)(group_ms ? group_ms : 1) * 1000u);
 }
 #endif
 
@@ -990,6 +1011,9 @@ static bool mount(shell_t *sh) {
     fs_why_t why = { 0 };
     const char *kind = "", *refusal = "";
     fs_mount_t m = FS_MOUNT_FAILED;
+#ifdef SOS_FS_EXT4
+    ext4_card_group_apply(settings());          // write grouping, as the configuration has it
+#endif
     if (open == CARD_NONE)
         fs_no_card(&why);
 #ifdef SOS_FS_EXT4
@@ -1117,6 +1141,14 @@ static void cmd_info(shell_t *sh) {
         shell_printf(sh, "state:  writable\n");
     else
         shell_printf(sh, "state:  read-only until the next mount: %s\n", ro_words(ro));
+    fs_ext4_group_t g = fs_ext4_group_get();
+    if (g.mode == FS_EXT4_GROUP_OFF)
+        shell_printf(sh, "writes: each call committed by itself ('sd group')\n");
+    else
+        shell_printf(sh, "writes: grouped, committed every %lu KB, %lu ms or %lu blocks, at a "
+                         "sync%s ('sd group')\n", (unsigned long)g.kb, (unsigned long)g.ms,
+                     (unsigned long)g.blocks,
+                     g.mode == FS_EXT4_GROUP_CLOSE ? " and at a close" : "");
 #endif
 }
 
@@ -1669,6 +1701,7 @@ static void format_answered(shell_t *sh, const char *answer) {
 #ifdef SOS_FS_EXT4
     // The partition table, written here; then ext4 inside the partition (docs/design/ext4.md
     // §5.6).
+    ext4_card_group_apply(settings());
     fs_err_t err = ext4_card_format_prepare(&why) ? fs_format(work, work_len, &why) : FS_IO;
 #else
     fs_err_t err = fs_format(work, work_len, &why);    // a new partition table, one partition
@@ -3040,6 +3073,119 @@ static void cmd_detect(shell_t *sh, const char *arg) {
                  detect_present ? "in" : "out", gpio_get((uint)detect_gpio));
 }
 
+#ifdef SOS_FS_EXT4
+// `sd group`: write grouping over ext4 (docs/design/ext4.md §16, #1324). Calls share one journal
+// commit, made at a limit (file data written, age, changed blocks held), at a sync, and in the
+// "close" mode at the close of a written file. The four settings are the configuration's
+// (decision 42): shown to any session, changed on the console, in force at once.
+static const char *group_mode_word(fs_ext4_group_mode_t m) {
+    return m == FS_EXT4_GROUP_OFF ? "off" : m == FS_EXT4_GROUP_CLOSE ? "close" : "sync";
+}
+
+static void group_show(shell_t *sh) {
+    const sos_config_t *c = settings();
+    fs_ext4_group_t g = ext4_card_group(c);
+    static const char *const means[] = {
+        "every call is committed by itself",
+        "calls share a commit; the close of a written file commits",
+        "calls share a commit; a close doesn't commit, a sync does",
+    };
+    shell_printf(sh, "mode:    %s%s: %s\n", group_mode_word(g.mode),
+                 c->ext4_group_mode ? "" : " (default)", means[g.mode]);
+    shell_printf(sh, "size:    %lu KB%s\n", (unsigned long)g.kb,
+                 c->ext4_group_kb ? "" : " (default)");
+    shell_printf(sh, "age:     %lu ms%s\n", (unsigned long)g.ms,
+                 c->ext4_group_ms ? "" : " (default)");
+    shell_printf(sh, "blocks:  %lu%s\n", (unsigned long)g.blocks,
+                 c->ext4_group_blocks ? "" : " (default)");
+    if (card.state.mounted)
+        shell_printf(sh, "commits: %lu since the mount\n",
+                     (unsigned long)fs_ext4_group_stats().commits);
+}
+
+// A limit's value: digits within the range, or "default" (0: unset). False for anything else.
+static bool group_value(const char *s, unsigned min, unsigned max, unsigned *out) {
+    if (!strcmp(s, "default")) {
+        *out = 0;
+        return true;
+    }
+    char *end;
+    unsigned long v = strtoul(s, &end, 10);
+    if (!*s || *end || strlen(s) > 6 || v < min || v > max)
+        return false;
+    *out = (unsigned)v;
+    return true;
+}
+
+static void cmd_group(shell_t *sh, const char *what, const char *value) {
+    if (!what) {
+        group_show(sh);
+        return;
+    }
+    // The four as they would be: 0 in a field means unset, the board's default.
+    sos_config_t *c = settings();
+    unsigned mode = c->ext4_group_mode, kb = c->ext4_group_kb, ms = c->ext4_group_ms,
+             blocks = c->ext4_group_blocks;
+    bool ok = false;
+    if (!strcmp(what, "default") && !value) {
+        mode = kb = ms = blocks = 0;
+        ok = true;
+    } else if (!value) {
+        ;
+    } else if (!strcmp(what, "mode")) {
+        ok = true;
+        if (!strcmp(value, "off"))
+            mode = CONFIG_EXT4_GROUP_OFF;
+        else if (!strcmp(value, "close"))
+            mode = CONFIG_EXT4_GROUP_CLOSE;
+        else if (!strcmp(value, "sync"))
+            mode = CONFIG_EXT4_GROUP_SYNC;
+        else if (!strcmp(value, "default"))
+            mode = 0;
+        else
+            ok = false;
+    } else if (!strcmp(what, "size")) {
+        ok = group_value(value, CONFIG_EXT4_GROUP_KB_MIN, CONFIG_EXT4_GROUP_KB_MAX, &kb);
+    } else if (!strcmp(what, "age")) {
+        ok = group_value(value, CONFIG_EXT4_GROUP_MS_MIN, CONFIG_EXT4_GROUP_MS_MAX, &ms);
+    } else if (!strcmp(what, "blocks")) {
+        ok = group_value(value, CONFIG_EXT4_GROUP_BLOCKS_MIN, CONFIG_EXT4_GROUP_BLOCKS_MAX,
+                         &blocks);
+    }
+    if (!ok) {
+        shell_eprintf(sh, "usage: sd group [mode off|close|sync | size <KB, %u to %u> | "
+                          "age <ms, %u to %u> | blocks <%u to %u> | default]   "
+                          "('default' as a value: the board's)\n",
+                      CONFIG_EXT4_GROUP_KB_MIN, CONFIG_EXT4_GROUP_KB_MAX, CONFIG_EXT4_GROUP_MS_MIN,
+                      CONFIG_EXT4_GROUP_MS_MAX, CONFIG_EXT4_GROUP_BLOCKS_MIN,
+                      CONFIG_EXT4_GROUP_BLOCKS_MAX);
+        shell_job_failed(sh);
+        return;
+    }
+    if (!shell_require_admin(sh))
+        return;
+    c->ext4_group_mode = (uint8_t)mode;
+    c->ext4_group_kb = (uint16_t)kb;
+    c->ext4_group_ms = (uint16_t)ms;
+    c->ext4_group_blocks = (uint8_t)blocks;
+    shell_save_settings(sh);
+    fs_ext4_group_t g = ext4_card_group(c);
+    sd_log(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: sd group: mode %s, %lu KB, %lu ms, %lu blocks",
+           group_mode_word(g.mode), (unsigned long)g.kb, (unsigned long)g.ms,
+           (unsigned long)g.blocks);
+    // In force from the next call that writes; a group open under the old settings ends at its
+    // next limit or sync.
+    ext4_card_group_apply(c);
+    group_show(sh);
+}
+#endif
+
+#ifdef SOS_FS_EXT4
+#define SD_USAGE_GROUP "|group"
+#else
+#define SD_USAGE_GROUP ""
+#endif
+
 void sdcard_command(shell_t *sh, char *args) {
     char *sub = args ? strtok(args, " ") : NULL;
     char *arg = sub ? strtok(NULL, " ") : NULL;
@@ -3084,6 +3230,10 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_probe(sh, arg, arg2 != NULL);
     else if (!strcmp(sub, "detect"))
         cmd_detect(sh, arg);
+#ifdef SOS_FS_EXT4
+    else if (!strcmp(sub, "group"))
+        cmd_group(sh, arg, arg2);
+#endif
 #ifdef SOS_TEST_COMMANDS
     else if (!strcmp(sub, "fault"))
         cmd_fault(sh, arg, arg2);
@@ -3119,16 +3269,45 @@ void sdcard_command(shell_t *sh, char *args) {
             shell_job_failed(sh);
             return;
         }
-        unmounted_by_hand = true;           // no quiet remount (sdcard_mount_retry) under the hand
-        by_hand_cause = "sd unmount";
-        card_lost = false;
-        drop_card("sd unmount");
+        sdcard_unmount_by_hand("sd unmount");   // no quiet remount under the hand
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [plain]|"
-                          "mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|detect" SD_USAGE_FAULT "]\n");
+                          "mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|detect"
+                          SD_USAGE_GROUP SD_USAGE_FAULT "]\n");
         shell_job_failed(sh);
     }
+}
+
+// --- sync, poweroff, reboot ---------------------------------------------------------------------
+
+const char *sdcard_commit(void) {
+    if (!card.state.mounted || checking || formatting)
+        return NULL;                        // nothing of the file system's is held back
+    fs_err_t err = fs_sync_all();
+    return err == FS_OK ? NULL : fs_strerror(err);
+}
+
+bool sdcard_read_only(void) {
+#ifdef SOS_FS_EXT4
+    return card.state.mounted && !checking && !formatting &&
+           fs_ext4_read_only() != FS_EXT4_WRITABLE;
+#else
+    return false;
+#endif
+}
+
+const char *sdcard_busy(void) {
+    return hold_busy() ? hold_busy()
+         : checking ? "sd check running"
+         : formatting ? "card being formatted" : NULL;
+}
+
+void sdcard_unmount_by_hand(const char *cause) {
+    unmounted_by_hand = true;               // no quiet remount (sdcard_mount_retry())
+    by_hand_cause = cause;
+    card_lost = false;
+    drop_card(cause);
 }
 
 // --- for the `card` health check ----------------------------------------------------------------

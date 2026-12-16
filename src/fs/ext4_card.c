@@ -10,6 +10,7 @@
 #include <time.h>
 
 #include "pico/rand.h"
+#include "pico/time.h"
 
 #include <ext4_blockdev.h>
 #include <ext4_errno.h>
@@ -109,6 +110,17 @@ static int64_t now(void) {
     return (int64_t)time(NULL);
 }
 
+// A group's age clock: milliseconds since boot, wrapping after 49 days (the backend takes
+// differences).
+static uint32_t ticks_ms(void) {
+    return to_ms_since_boot(get_absolute_time());
+}
+
+void ext4_card_group_apply(const sos_config_t *c) {
+    fs_ext4_group_t g = ext4_card_group(c);
+    fs_ext4_group_set(&g);
+}
+
 bool ext4_card_attach(fs_why_t *why) {
     uint64_t volume = sdcard_volume_sectors();
     if (!volume) {
@@ -133,6 +145,8 @@ bool ext4_card_attach(fs_why_t *why) {
         .read_ctx = NULL,
         .random = random_fill,
         .now = now,
+        .ticks_ms = ticks_ms,
+        .flush = sdcard_volume_sync,
     };
     fs_ext4_attach(&d);
     return true;

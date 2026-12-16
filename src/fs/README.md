@@ -204,6 +204,19 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
 - **The budget's reserve** (decision 33): a transaction starts only while the bytes lwext4
   holds plus `FS_EXT4_RESERVE` fit the budget (`ext4_mem.h`). `test_fs_ext4 --reserve` measures
   the most one transaction takes over a workload through the layer.
+- **Write grouping** (§16, decisions 35 to 46; #1324): calls that write share one journal
+  transaction, a group, instead of each paying a commit's 11 card writes. A write, a create, a
+  time stamp, `mkdir`, the removal of a short file or an empty directory and a plain rename
+  join it; every other writing call commits it first and runs alone. It is committed at a
+  limit (`fs_ext4_group_t`: file data in KB, age in ms, changed blocks held; checked after
+  each joined call, the age by `fs_background()`), at `fs_sync()` on any handle and
+  `fs_sync_all()` (which then have the card's driver finish its open write: the device's
+  `flush`), at the close of a written handle in the mode where closes commit, when the
+  budget is short of the reserve, and at unmount. A group that holds blocks a removal freed is
+  committed before a call that may allocate: lwext4 would hand them out again, and the new
+  data would reach the card before the commit that frees them. A failure inside a joined call
+  loses the whole group and leaves the card read-only; `fs_ext4_group_stats()` counts what
+  was lost for the card's log line. Off: `FS_EXT4_GROUP_OFF`, one transaction a call.
 - **Errors:** an `EIO` is `FS_IO` when the card failed a read or write during the call (the
   device's calls are wrapped and counted), `FS_CORRUPT` when lwext4 or SOS's checks found damage.
 - **Times:** new inodes and a directory whose entries change take the clock's time inside
@@ -235,7 +248,12 @@ test's image; the tests split where exFAT's and ext4's rules differ, by `fs_name
 `test_fs_ext4` covers what they can't: read-only after write failures, after each allocation of
 a spread of calls failed in turn (the background removal's among them), after the budget
 refused partway and after damage; the reserve; the volume calls; the background removal,
-the replace, and emptying a long file.
+the replace, and emptying a long file; and grouping: each limit, each mode's close, the syncs,
+the freed-blocks rule, a group lost to an error, and allocation failures inside a group. Its
+older cases run with grouping off (they count one transaction a call). `test_fs_ext4_cuts`
+cuts three workloads through the layer after every block-device write, in each mode and at
+the limits' ends: staged files with deletes among them, appends, and files rewritten in place;
+every cut is mounted, checked against what a sync had promised, and given to `e2fsck`.
 
 ## `ext4_card.c`, `ext4_mem_board.c`: lwext4 on the board (#1271)
 
@@ -247,6 +265,11 @@ The image built with `-DSOS_FS_EXT4=ON` (off by default) gives `fs_init()` the e
     format parameters, cache threshold and budget (`core/memlimit.h`'s `ext4-cache` and
     `ext4-budget`: 8 blocks and 64 KB on the Pico 2 W, 64 and 512 KB on the Plus 2 W; `mem
     limit` changes them in test builds, read at the next mount).
+  - Write grouping's settings come from the configuration (`ext4_card_group()`: an unset field
+    is the board's default, 16 blocks on the Plus 2 W and 8 on the Pico 2 W), given to the
+    backend at each mount and when `sd group` changes one; the group's age clock is the time
+    since boot. The card poll's `ext4_background()` asks the loop for a pass at a group's age,
+    and logs what a lost group held (`sd: not saved: ...`).
   - Sectors outside the partition are `EIO` and a log line.
   - The watchdog is fed from the layer through a recovery inside the mount (a long call), not on
     every block, so I/O that loops still meets it.

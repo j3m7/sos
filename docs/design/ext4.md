@@ -5,7 +5,8 @@ Status (2026-12-12): phase 1 (#1188) is done and its results are §9.2. Phase 2 
 phases 3 to 5 have none yet. The user made the decisions in §12 on 2026-12-11 and 2026-12-12,
 the last twelve (13 to 24) on the plan for phase 2; no question is open. lwext4 was read at
 commit `b2d8fe0` (2026-11-21); every statement about it below is from that reading unless
-marked measured or estimated.
+marked measured or estimated. Decisions 35 to 46 (2026-12-15) are on grouping writes into one
+transaction (#1324); §16 is their design, with what the implementation measured.
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -295,6 +296,8 @@ handle closes, and a directory's when an entry in it changes, from the same cloc
 and SFTP (`fattime_pin()` and `f_utime` today). Access times are not kept: each would be a
 write. While the card is read-only after an error (decision §12, 32), closing a written handle
 stamps nothing: the close frees the handle and its slot and returns `FS_ROFS`.
+Over ext4 the stamp at a close joins the open group and is not a commit of its own unless the
+mode says closes commit (§16; decision §12, 36).
 
 - **Directories over FatFs are not stamped** (decision §12, 21). exFAT keeps a directory's date
   from when it was made, and stamping would add a lookup and a write to every create, remove and
@@ -491,6 +494,15 @@ up. Of the ones expected before it:
    touches. A smaller step, and a checkpoint after each, in lwext4 or in the layer's own loop
    (§4.6, rule 5).
 
+8. **A transaction held open across calls** (§16; decision §12, 35). lwext4 starts and stops a
+   transaction inside each of its calls. With a hold set by the backend, a stop leaves the
+   transaction open as a group, and the next joined call adds to it; a start made without the
+   hold commits the group first. Calls to commit a group, to drop one, and to count the blocks
+   it holds go with it.
+9. **The journal superblock is not written when it would not change** (§16; decision §12,
+   44). The write at a commit repeats what the last checkpoint left on the card whenever no
+   earlier transaction waits to be written home, which with write-back off is always.
+
 Not a patch, a rule for the layer: **`ext4_dir_rm()` removes a whole tree in one transaction**
 (28 KB of small allocations for 550 entries in the host run, and at 1 KB blocks 57 KB of it
 stayed allocated until unmount). `fs_remove()` checks that a directory is empty first.
@@ -529,6 +541,8 @@ encryption layer, the fault hook and the counters.
   takes the threshold as a number at mount (`ext4.c:426`). On a Plus 2 W the cache's blocks
   are in PSRAM and can be many; on a Pico 2 W a threshold of 4 lowers steady use by two or
   three blocks and leaves the peaks as they are, and 2 did no better than 4 (§9.1).
+  The blocks a group may hold are per board too: 16 on the Plus 2 W, 8 on the Pico 2 W
+  (§16; decision §12, 39).
 - **The cache threshold** (`CONFIG_BLOCK_DEV_CACHE_SIZE`): 8 to start. The hook refuses beyond a
   budget, so a runaway transaction fails with `FS_NOMEM` and doesn't take the heap; that
   depends on patch 2, on the budget refusing at the start of each transaction (decision
@@ -1080,6 +1094,18 @@ the sealed or plain open, with an interrupt on top.
   cases don't.
 - **`e2fsck` as the judge:** every host test that writes an ext4 image ends by checking it. CI's
   containers need `e2fsprogs`.
+- **Cuts through the file layer** (§16; `tests/test_fs_ext4_cuts.c`): a workload run through
+  `fs_*` on an ext4 RAM disk, cut after every block-device write; each cut is mounted, every
+  file checked against what was synced before the cut, and the image given to `e2fsck`. One
+  workload appends to several files in turn with syncs among them; another writes files as
+  `.part`, renames them and deletes them, and holds a file under its final name to being
+  whole; a third writes files again in place (an emptying open, as an upload over a file
+  makes), each time with a group open. `ctest` runs the first two in the default mode and at
+  8 blocks, the second also with closes that commit, with grouping off and at the ranges' two
+  ends, and the third in the default mode, with closes that commit and at the smallest
+  limits: about 11,000 cuts, none bad. That each can fail was checked by hand: with the
+  freed-blocks rule taken out the second fails 378 of its 716 cuts, and with lwext4's
+  truncation taking the open group for its caller's (§16) the third fails 225 of 594.
 - **Fuzzing stays** after phase 1: the image fuzzer joins the regular set; findings go where the
   others do.
 - **The open-file table and the PSRAM bounce** each get unit tests of their own: the first is
@@ -1305,13 +1331,68 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       read-only, and the next mount replays the block (patch 2, #1266).
 
 
+On grouping writes (2026-12-15, #1324), one at a time, each put to the user with the measured
+effect of its values (§16):
+
+35. **Calls may share one transaction** ("a group"). lwext4 ran one journal transaction per
+    call, 11 card writes and about 60 ms each on dev-3 whatever the call's size. The promise
+    that goes with it: a write is on the card once it is synced, or within the group's limits
+    (decisions 37 to 39). First accepted with "once its file is closed or synced"; the close
+    went the same day (decision 36). Write-back stays off (decision 12).
+36. **One mode setting with three values:** off (one transaction per call, as before);
+    grouped, closes commit; grouped, closes don't commit. The default on both boards is
+    grouped, closes don't commit (the user's choice, against the recommendation of closes
+    commit): 200 files of 4 KB took 12 to 13 s over SFTP on dev-3 against 39 to 48 s with
+    closes committing, and 30 s on exFAT. A close alone then promises nothing.
+37. **A group's size: 256 KB on both boards,** settable from 16 KB to 4 MB. 4 KB appends:
+    63 KB/s off, 757 KB/s at 256 KB, 880 KB/s at 1 MB on dev-3. Size costs no memory (file
+    data goes straight to the card) and no latency.
+38. **A group's age: 1 s on both boards,** settable from 100 ms to 30 s. It matters to writers
+    that never sync; the long writers sync once a second already (`files_sync_if_due()`).
+39. **The blocks a group may hold: 16 on the Plus 2 W, 8 on the Pico 2 W,** settable from 4 to
+    64. Below 4 every call commits. No workload measured held more than 10. The Pico 2 W's
+    value is from host runs with its cache and budget (peak 47 KB of the 64 KB, no
+    allocation refused) and is confirmed on dev-1 before the change merges.
+40. **A sync always commits, and there is a `sync` command.** `fs_sync()` on any handle
+    commits the whole group; `sync` does it with no handle, from any session. Neither is a
+    setting.
+41. **Deletes, `mkdir`, `rmdir` and plain renames join a group,** on the condition that a cut
+    test through the layer passes, which it does with one rule: **a group that holds freed
+    blocks is committed before any call that may allocate.** Without it the test failed (379
+    of 726 cuts): a later file was given the blocks a delete had freed before the group
+    committed, and since file data goes straight to the card, a reset showed that data in the
+    file not yet deleted, and once in a directory (`e2fsck` exit 12). A rename no longer
+    commits first: a rename and the file it names commit together, so a reset leaves the old
+    state or the whole new file.
+42. **The settings live in the board's configuration** (the sealed record in flash): the
+    mode, the size, the age and the block limit. Nothing is stored on the card: the
+    superblock's mount-options field is Linux's namespace, and cards stay with their boards
+    (decision 7).
+43. **`poweroff` gets the board ready to lose power.** It flushes the logs, commits, waits up
+    to 10 s for open files to end, unmounts the card and says it is safe; if files are still
+    open after that it refuses and leaves the card mounted, with everything written so far
+    committed. `sd mount` or `reboot` undoes it. Any session may run it, as `reboot`.
+    `poweroff --halt` then halts the board until a reset or a power cycle, and is the serial
+    console's only.
+44. **The journal superblock is not written when it would not change** (§5.2, 9): one card
+    write less per commit, and half the writes to the block every commit rewrites. The card's
+    contents are the same at every instant with and without it.
+45. **A failed background commit is reported as any failed transaction is** (decisions 32 and
+    34: read-only until the next mount, the log line, `sd info`), plus one log line saying how
+    many KB of written data were not saved. Which files they were is not tracked. `sync` gives
+    the failure to whoever ran it, and `poweroff` does not say safe.
+46. **No SFTP `fsync` request and no Lua `sos.sync()` in this change.** wolfSSH's SFTP server
+    handles no extended requests; `sync` in a session and the 1 s limit cover both until
+    something needs more.
+
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-None open: phase 3's plan's questions are decisions §12, 29 to 34.
+None open: phase 3's plan's questions are decisions §12, 29 to 34, and the grouping's are 35
+to 46.
 
 ## 14. Risks
 
@@ -1468,3 +1549,198 @@ backends.
 **Not in phase 3:** the switch (phase 4: FatFs, the checker, the directory tables and the
 folding go), an on-board checker (§7; later a core 1 job), PSRAM phase 4. The Linux check by
 hand of §9.2 is the user's.
+
+## 16. Write grouping (2026-12-15, #1324)
+
+Phase 3's A/B on dev-3 (Plus 2 W, encrypted card) found writes over ext4 several times slower
+than exFAT's. The cause, measured on the host and on dev-3 with the same counts: lwext4 runs
+one journal transaction per call, and a transaction is 11 card writes whatever the call's
+size: 5 to the log, 2 of the journal's superblock, 3 home (group descriptors, block bitmap,
+inode table) and 1 of data. A 4 KB append writes 38 KB and starts 8 write commands, about
+60 ms. The decisions are §12, 35 to 46. This section is the design they make, as implemented;
+the figures under Measured say which are the prototype's and which the implementation's.
+
+**The group.** The backend holds one transaction open across calls and commits it at a limit
+(§5.2, 8). File data never waits: lwext4 sends whole blocks of file data to the card inside
+the call. What a group holds back is the bookkeeping the calls changed (bitmaps, group
+descriptors, the inode table, directory and extent blocks), which stays in the cache until
+the commit.
+
+**What joins:** `fs_write()`; an open that makes a file; a time stamp (a close's, and
+`fs_set_times()`); `fs_remove()` of an empty directory, or of a file short enough to go in
+the call (decision 29's long ones go to the background as before); `fs_mkdir()`; a plain
+`fs_rename()`. Every other writing call is a transaction of its own as before, and commits
+the open group first: a replace, a truncation, an emptying open, `fs_set_mode()` and
+`fs_set_owner()`, each step of the background removal.
+
+**What commits a group:**
+
+- a limit: its size, its age or its blocks (below);
+- `fs_sync()` on any handle, and the `sync` command: the whole group, not one file's part.
+  A sync then has the card's driver finish its write (`fs_ext4_device_t.flush`): the SD
+  driver leaves a multi-block write open after its last block, and until it is closed the
+  card may not have programmed what it was sent. The commits made at a limit don't ask for
+  this; the next read, or write elsewhere on the card, closes it. A failure there is a write that
+  failed: the sync fails and the card is read-only;
+- a close of a handle opened for writing, in the mode where closes commit;
+- a call that doesn't join;
+- the freed-blocks rule (below);
+- the budget: a joined call asks for the reserve at its own start, as any transaction does
+  (decision 33), so a group that left less than the reserve is committed before the call;
+- unmount, `sd unmount`, `poweroff` and `reboot`. `reboot` flushed the logs and reset 100 ms
+  later; it now commits between the two.
+
+**The promise.** A write is on the card once it is synced, or within the limits. After a
+reset the card is as some commit left it: consistent, and at most the limits older than the
+calls that had returned. In the default mode a close promises nothing by itself; the log
+files' lines, which a close used to put on the card, follow within the age.
+
+| Limit | Default | Range | What it bounds |
+|---|---|---|---|
+| Size | 256 KB | 16 KB to 4 MB | File data written into the group |
+| Age | 1 s | 100 ms to 30 s | Time since the group opened |
+| Blocks | 16 (Plus 2 W), 8 (Pico 2 W) | 4 to 64 | Changed bookkeeping blocks held in memory |
+
+The size and the blocks are checked after each joined call, so one call can pass them. The
+age is checked by the card poll's `fs_background()`, so a command that holds the main loop
+delays it; while a group is open the poll asks to be woken at the age.
+
+| Mode | `sd group mode` | A close of a handle opened for writing |
+|---|---|---|
+| Off | `off` | Each call is its own transaction, as before |
+| Grouped, closes commit | `close` | Commits the group |
+| Grouped, closes don't commit (default) | `sync` | Stamps a written file in the group and returns |
+
+**Freed blocks.** A delete or an `rmdir` frees blocks inside the group. lwext4's allocator
+would give them out again at once, and the new owner's data goes straight to the card, while
+on the card the old owner still has them until the commit. So a group that holds frees is
+committed before any call that may allocate: a write, a create, a `mkdir`, a rename. Deletes
+in a row share a group, which is where their gain is; a delete followed by a write costs one
+commit.
+
+**The emptying open** (an upload over a file, `sd test`, a mail download). lwext4's open
+starts no transaction for it; its truncation does. A review of the implementation, with a
+random workload cut at random writes, found two faults there that the implementation's own
+tests had passed. lwext4's truncation took the open group for its caller's transaction and
+cut the file inside it, so the freed blocks were given out again with no commit between: the
+freed-blocks fault, by another door. And once the truncation committed the group first, two
+commits were made inside the open's write-back bracket, where lwext4 lost track of the second
+one's checkpoint: the log's start stayed behind for the rest of the mount, and the next
+recovery after a reset replayed everything since, an old extent block over newer file data
+included. The second is a fault upstream. Both are fixed in lwext4
+(`lib/lwext4/SOS-CHANGES.md`), each with a host test that fails without its fix.
+
+**Renames.** A staged file (`.part`, close, rename) is safe because its data is on the card
+before the commit that names it, and the commit is whole or absent: after a reset the old
+state, or the whole file under its final name. The cut test holds exactly that (§10).
+
+**Errors.** A failure inside a joined call abandons the group, and decisions 32 and 34 apply:
+the card is read-only until the next mount. Calls earlier in the group that had returned
+`FS_OK` are lost with it, which the promise allows. A commit made by the card poll has no
+caller: it is reported as decision 45 says. Handles with unsynced writes get `FS_ROFS` from
+their next write, sync or close (§4.4).
+
+**The settings** are fields of the board's configuration (decision 42, config-format.md tags
+30 to 33): the mode, the size, the age, the block limit. An unset field means the board's
+default. `sd group` shows them with the commits since the mount; on the serial console
+`sd group mode off|close|sync|default`, `size <KB>`, `age <ms>`, `blocks <n>` and
+`sd group default` change them. A change is saved, logged, and applies from the next call:
+no remount. `sd info` and `config` each show a line.
+
+**The commands.**
+
+- `sync`: commits the group; says nothing when it worked, and the error when it didn't. Any
+  session. It doesn't write the log files' lines still in memory; `poweroff` and `reboot` do.
+- `poweroff`: flushes the logs, commits, waits up to 10 s for open files to end (it can be
+  interrupted), unmounts the card as `sd unmount` does (no quiet remount) and says it is
+  safe to cut power. Still-open files after 10 s: it says what holds them and stops, the card
+  mounted and committed. While `sd check`, a format or a card job has the card it is refused
+  at once, with nothing unmounted. Any session. `sd mount` or `reboot` brings the card back.
+  On a card that is read-only after an error the commit can't be made, and waiting changes
+  nothing: it says that what the card hadn't committed is lost, unmounts it all the same, and
+  ends as failed.
+- `poweroff --halt`: the same, then the board stops until a reset or a power cycle: the Wi-Fi
+  link down, the LED blinking five times a second, the watchdog fed. It also waits for a
+  script on core 1. The serial console only. USB stays up, so `tools/flash.sh` still resets
+  the board.
+
+**What a failed commit reports** (decision 45). The card goes read-only as after any failed
+transaction, and the log says once per mount how much was not saved: the KB of file data
+written into the lost group and the count of its other changes (files made, removed or
+renamed). `sd info` shows the card read-only and why, as after any write error.
+
+**The journal superblock** (§5.2, 9). It records where the log starts and the sequence
+expected there. lwext4 writes it at a commit ("starts at this transaction, sequence T") and
+again after the checkpoint ("starts past it, sequence T+1"). With write-back off the
+checkpoint follows the commit at once, so the next commit's write says what the card already
+has. Counted on the host: 234 of 470 journal-superblock writes were byte for byte what the
+card held with grouping off, 25 of 52 with 64 KB groups, 17 of 36 with 256 KB groups. The
+patch writes only when the start, the sequence or another field has changed.
+
+**Measured.** Card writes per call, from the prototype's host probe over `fs_ext4` on a RAM
+disk with the Plus 2 W's cache (64 blocks); every run ended with a clean `e2fsck`:
+
+| Call | Off | Default mode |
+|---|---|---|
+| 4 KB append | 11.00 | 1.16 |
+| 32 KB write | 11.00 | 2.28 |
+| Create, write 4 KB, close | 31 | 1.35 |
+| The same as `.part`, then renamed | 38.85 | 1.38 |
+| Delete of a 4 KB file | 16 | 0.18 |
+| `mkdir` | 20 | 7.3 |
+| `rmdir` | 16 | 3.3 |
+
+With the Pico 2 W's cache and budget (8 blocks, 64 KB) a small file is 1.60, a delete 0.60,
+and `mkdir` and `rmdir` gain nothing; why they don't is not looked into.
+
+On the boards, with this change's image (test commands on, the card encrypted), the modes
+switched at run time with `sd group`; every file was read back and compared. dev-3 is the
+Plus 2 W, dev-1 the Pico 2 W; pairs are two passes; the exFAT column is phase 3's A/B on
+dev-3:
+
+| Test | dev-3 off | dev-3 closes commit | dev-3 default | dev-3 exFAT | dev-1 off | dev-1 default (8 blocks) | dev-1 16 blocks |
+|---|---|---|---|---|---|---|---|
+| `sd test`, 4 KB appends | 65 KB/s | 758 KB/s | 768, 768 KB/s | | 91 KB/s | 773 KB/s | 776 KB/s |
+| SFTP 16 MB put | 84.1 s | 55.8 s | 53.1, 51.2 s | 59.9 s | 84.0 s | 59.2 s | 60.2 s |
+| SFTP 200 files of 4 KB put | 43.1 s | 27.9 s | 10.9, 10.7 s | 30.0 s | 54.0 s | 34.2 s | 33.4 s |
+| SFTP 200 files rm | 23.6 s | 5.3 s | 5.5, 5.5 s | 12.0 s | 64.3 s | 31.2 s | 33.5 s |
+| `tar xzf`, 77 files | 20.6 s | 9.2 s | 2.39, 2.38 s | 6.8 s | 22.0 s | 13.3 s | 13.2 s |
+| `rm -r` of those | 6.75 s | 0.17 s | 0.31, 0.31 s | | 12.3 s | 6.25 s | 4.96 s |
+| lwext4's memory, peak | | | | | 47.2 KB | 55.9 KB | 55.9 KB |
+
+The Pico 2 W's block limit: 16 gains nothing over 8 on dev-1 (the commits of the run are 206
+and 210, the peak the same 55.9 KB of the 64 KB budget), and 4, measured on the image before
+the review's fixes, was near off for small files (200 puts 60 s, `tar xzf` 21.7 s). So 8
+stands. Why dev-1's small files stay three to five times slower than dev-3's with grouping on
+is not looked into.
+
+A reset in the middle (`sd fault reboot`, a test command that resets the board before its Nth
+card write), on both boards: at 7 points of a copy and its sync, and at 5 points of a file
+being uploaded over itself with a group open. Every time the card mounted writable (clean, or
+after replaying the journal) with no error flag, what had been synced read back whole, the
+file being copied was absent or whole, and the file being rewritten held only its own bytes
+(all of them, or none). `sync` with nothing held commits nothing; a small write waits for it
+or for the age. `poweroff` was checked on both boards (the refusals, the 10 s wait for an SFTP
+transfer, the unmount, `sd mount` after it), `--halt` on dev-3.
+
+What these don't show: the 16 MB put varies from run to run (51 to 66 s on dev-3 in the
+default mode across the night's runs); nothing was run for longer than a few minutes, which
+is the soak's part. The prototype's per-setting tables are in #1324.
+
+**Done when**, and where each stands:
+
+- the cut workloads are host tests (§10): three are, with about 11,000 cuts;
+- `readonly_close_of_written_handle` holds the new promise: it has a grouped twin;
+- a reset on the board in the middle of a group leaves a card that mounts, checks clean and
+  has what was synced: above, both boards;
+- the Pico 2 W's block limit is confirmed on dev-1 with `mem`'s figures: above;
+- the suite passes on both boards in the default mode and in off: 106 or 107 of its 111
+  cases pass in each mode on each board, and the rest fail the same way on the image before
+  this change (dev-3): they expect an exFAT volume, a card with the time-zone bundle, the
+  manual and `roots.pem` on it, and names matched without regard to case. The suite has not
+  been taught about ext4 cards; that is its own work.
+
+**Not in this change:** an SFTP `fsync` request and a Lua `sos.sync()` (decision 46); a
+replace joining a group; anything for files whose removal goes to the background; the
+review's random workload as a test of the suite (it found both of the emptying open's
+faults; the suite has a fixed workload for each instead).

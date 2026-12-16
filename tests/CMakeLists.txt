@@ -2519,6 +2519,29 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
     add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
     target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
     add_test(NAME fs_ext4 COMMAND test_fs_ext4)
+    # Cuts through the layer with calls grouped (#1324, docs/design/ext4.md §16): staged files
+    # with deletes among them, appends, and files rewritten in place, cut after every
+    # block-device write (test_fs_ext4_cuts.c). The staged workload in each mode and at the
+    # Pico 2 W's block limit and the range's two ends; each a few hundred to a few thousand
+    # cuts, so the larger are split into cases.
+    add_executable(test_fs_ext4_cuts test_fs_ext4_cuts.c ${FS_EXT4_TEST_SOURCES})
+    target_link_libraries(test_fs_ext4_cuts PRIVATE sos_ext4_host)
+    add_test(NAME fs_ext4_cuts_staged COMMAND test_fs_ext4_cuts)
+    add_test(NAME fs_ext4_cuts_staged_8_blocks COMMAND test_fs_ext4_cuts --blocks 8)
+    add_test(NAME fs_ext4_cuts_staged_close COMMAND test_fs_ext4_cuts --mode close)
+    add_test(NAME fs_ext4_cuts_staged_largest COMMAND test_fs_ext4_cuts --kb 4096 --blocks 64)
+    foreach(o RANGE 3)
+        add_test(NAME fs_ext4_cuts_staged_off_${o}
+            COMMAND test_fs_ext4_cuts --mode off --stride 4 --offset ${o})
+        add_test(NAME fs_ext4_cuts_staged_smallest_${o}
+            COMMAND test_fs_ext4_cuts --kb 16 --blocks 4 --stride 4 --offset ${o})
+    endforeach()
+    add_test(NAME fs_ext4_cuts_appends COMMAND test_fs_ext4_cuts --appends)
+    add_test(NAME fs_ext4_cuts_appends_8_blocks COMMAND test_fs_ext4_cuts --appends --blocks 8)
+    add_test(NAME fs_ext4_cuts_rewrites COMMAND test_fs_ext4_cuts --rewrites)
+    add_test(NAME fs_ext4_cuts_rewrites_close COMMAND test_fs_ext4_cuts --rewrites --mode close)
+    add_test(NAME fs_ext4_cuts_rewrites_smallest
+        COMMAND test_fs_ext4_cuts --rewrites --kb 16 --blocks 4)
     # The differential test (#1268): the same random calls through the layer on FatFs and on
     # lwext4, each on its RAM disk, compared call by call (tests/test_fs_diff.c). ctest runs a
     # fixed set of seeds; --seeds, --from and --steps for longer runs by hand.

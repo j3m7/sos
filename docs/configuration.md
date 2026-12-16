@@ -62,6 +62,7 @@ Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (paste ~/.ssh/id_ed25519.pu
 | `timectl cal <ppm>` / `timectl cal off` | RTC calibration: how fast the RTC runs, in ppm (default off; see [RTC calibration](time.md#rtc-calibration)) |
 | `temp cal <degrees>` / `temp cal off` | chip temperature calibration: what a thermometer beside the board reads (default off; see [Chip temperature calibration](system.md#chip-temperature-calibration)) |
 | `timectl server <name>` / `timectl server default` | NTS server: host name or IPv4 address / back to `SOS_NTS_SERVER` |
+| `sd group mode\|size\|age\|blocks <value>` / `sd group default` | on an ext4 card, how calls that write share a commit of the journal (default: closes don't commit, 256 KB, 1 s, 16 blocks on the Plus 2 W and 8 on the Pico 2 W; in force at once; `man sd`, WRITE GROUPING) |
 | `passwd` | set or change the console password |
 | `logout` | on the console: lock it again |
 | `config reset` | erase everything: no Wi-Fi network, no trusted keys, no console password, hostname back to `sos`; locks the board's encrypted SD cards |

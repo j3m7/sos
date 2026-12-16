@@ -15,8 +15,8 @@
 #include "files/sdstat.h"
 #include "shell/shell.h"
 
-// `sd [info|test [KB [keep]]|speed [MHz]|format [plain]|mount|unmount|check [fix]]`;
-// test, speed <MHz>, format, mount, unmount and check need an admin channel. While `sd check` or
+// `sd [info|test [KB [keep]]|speed [MHz]|format [plain]|mount|unmount|check [fix]|group ...]`;
+// test, speed <MHz>, format, mount, unmount, check and a change with group need an admin channel. While `sd check` or
 // `sd check fix` runs (docs/design/sd-check.md), its question included, the others refuse.
 void sdcard_command(shell_t *sh, char *args);
 
@@ -39,6 +39,27 @@ bool sdcard_mounted(void);
 // a multi-block write it left open and waits for the card. False if it failed: a write said to
 // have worked may not be on the card (#494).
 bool sdcard_sync(void);
+
+// What the card's file system holds back goes to the card (fs_sync_all(): over ext4 the open
+// group of writes, docs/design/ext4.md §16): the `sync` command, and `reboot` and `poweroff`
+// before they go on. Never mounts. NULL when it is there, or when there was nothing to do (no
+// card mounted, or a check or a format has the card); else why not, in words.
+const char *sdcard_commit(void);
+
+// The mounted card takes no more writes until the next mount: over ext4, after an error (`sd
+// info` says which). What it hadn't committed by then is lost, and waiting won't change that:
+// `poweroff` goes on to unmount it. Never true over FatFs.
+bool sdcard_read_only(void);
+
+// What has the card and can't be waited out in seconds ("sd check running", "card being
+// formatted", "<card job> running"), else NULL: `poweroff` refuses then.
+const char *sdcard_busy(void);
+
+// Unmounts the card as `sd unmount` does: the key forgotten, and no quiet remount until `sd
+// mount`, a card put in or a reboot. `cause` (a constant string: "sd unmount", "poweroff") is
+// what the log line and a later refused mount say. The caller has looked at files_busy() and
+// sdcard_busy().
+void sdcard_unmount_by_hand(const char *cause);
 
 // While on, every block read feeds the watchdog: for one call that reads the card for longer
 // than the watchdog allows but makes progress all along (f_getfree() counting free space).
