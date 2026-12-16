@@ -5,9 +5,9 @@
 // into RAM, edited there, and written back on Ctrl-S through a temporary file, so an interrupted
 // save never leaves half a file under the real name.
 //
-// The editor runs as a raw-mode shell job: keys arrive through edit_key(), and each main-loop pass
-// edit_step() sends as much of the screen update as the channel takes without waiting. The
-// terminal side (the alternate screen, the size query, held log messages) is fsterm.c.
+// The editor is a view of the full-screen host (fshost.c), which runs it as a raw-mode shell job:
+// keys arrive through edit_key(), and the host sends the screen and owns the terminal side (the
+// alternate screen, the size query, held log messages).
 
 #include "edit/edit.h"
 
@@ -19,7 +19,7 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "edit/editor.h"
-#include "edit/fsterm.h"
+#include "edit/fshost.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
@@ -38,7 +38,6 @@
 
 typedef struct {
     editor_t ed;
-    fsterm_t term;                  // its out[] is the save buffer too
     char path[PATH_LEN];
     fs_file_t file;                 // the file read in, or <file>.~edit written
     bool quit;
@@ -55,8 +54,9 @@ typedef struct {
     bool tmp_ours;
 } edit_t;
 
-// The editor's own block back to the heap, zeroed first: it holds text of the file too (the save
-// and draw buffer, the screen's row); editor_free() zeroes the text's blocks the same way.
+// The editor's own block back to the heap, zeroed first: it may hold text of the file too (the
+// find and replace strings, the status line); editor_free() zeroes the text's blocks the same way,
+// and the host its own (the save and draw buffer, the row scratch).
 static void edit_release(edit_t *e) {
     volatile unsigned char *v = (volatile unsigned char *)e;
     for (size_t n = sizeof(*e); n--;)
@@ -114,7 +114,8 @@ static bool changed_since(shell_t *sh, const edit_t *e) {
     return !e->known || size != e->known_size || mtime != e->known_mtime;
 }
 
-static void save(shell_t *sh, edit_t *e) {
+// `buf`: the host's terminal buffer, free while a key is handled (nothing is drawn meanwhile).
+static void save(shell_t *sh, edit_t *e, char *buf, size_t cap) {
     char tmp[PATH_LEN + sizeof(TMP_SUFFIX)];
     char msg[PATH_LEN + 96];    // whole: editor_message() cuts it on a character boundary (#886)
     snprintf(tmp, sizeof(tmp), "%s%s", e->path, TMP_SUFFIX);
@@ -158,9 +159,9 @@ static void save(shell_t *sh, edit_t *e) {
     }
     if (err == FS_OK) {
         size_t pos = 0, n;
-        while (err == FS_OK && (n = editor_export(&e->ed, &pos, e->term.out, sizeof(e->term.out))) > 0) {
+        while (err == FS_OK && (n = editor_export(&e->ed, &pos, buf, cap)) > 0) {
             size_t wrote;
-            err = fs_write(&e->file, e->term.out, n, &wrote);  // short: FS_NOSPC, the card full
+            err = fs_write(&e->file, buf, n, &wrote);  // short: FS_NOSPC, the card full
             if (err == FS_OK && wrote != n)
                 err = FS_NOSPC;
         }
@@ -200,52 +201,51 @@ static void save(shell_t *sh, edit_t *e) {
     editor_saved(&e->ed, err == FS_OK, msg);
 }
 
-// --- the job -------------------------------------------------------------------------------------
+// --- the view ----------------------------------------------------------------------------------
 
-static void edit_key(shell_t *sh, int key, void *arg) {
-    edit_t *e = arg;
-    if (e->quit)
-        return;
-    int rows, cols;
-    if (fsterm_attached(sh, &e->term, &e->ed.scr, key))
-        return;
-    if (fsterm_resized(&e->term, key))
-        return;
-    if (fsterm_size_key(sh, &e->term, key, &rows, &cols)) {
-        if (rows)
-            editor_resize(&e->ed, rows, cols);
-        return;
-    }
+static void edit_key(fshost_t *h, void *self, int key) {
+    edit_t *e = self;
     switch (editor_key(&e->ed, key)) {
     case EDITOR_SAVE:
-        save(sh, e);
+        save(fshost_shell(h), e, h->term.out, sizeof(h->term.out));
         break;
     case EDITOR_QUIT:
-        e->quit = true;
+        fshost_close(h, 0);
         break;
     case EDITOR_RESIZE:
-        fsterm_ask_size(&e->term);
+        fshost_ask_size(h);
         break;
     case EDITOR_NONE:
         break;
     }
 }
 
-static bool edit_step(shell_t *sh, void *arg, bool cancel) {
-    edit_t *e = arg;
-    if (cancel || e->quit) {
-        fsterm_leave(sh, &e->ed.scr, cancel);
-        editor_free(&e->ed);
-        edit_release(e);
-        return false;
-    }
-    int waiting = e->ed.log_waiting;
-    bool draw = fsterm_step(sh, &e->term, &waiting);
-    editor_set_log_waiting(&e->ed, waiting);
-    if (draw)
-        fsterm_send(sh, &e->term, &e->ed.scr);
-    return true;
+static void edit_resize(void *self, int rows, int cols) {
+    editor_resize(&((edit_t *)self)->ed, rows, cols);
 }
+
+static void edit_log_waiting(void *self, int n) {
+    editor_set_log_waiting(&((edit_t *)self)->ed, n);
+}
+
+static void edit_message(void *self, const char *msg) {
+    editor_message(&((edit_t *)self)->ed, msg);
+}
+
+static void edit_free(void *self) {
+    edit_t *e = self;
+    editor_free(&e->ed);
+    edit_release(e);
+}
+
+// No step: the editor has nothing to do without a key.
+static const fsview_ops_t edit_ops = {
+    .key = edit_key,
+    .resize = edit_resize,
+    .log_waiting = edit_log_waiting,
+    .message = edit_message,
+    .free = edit_free,
+};
 
 // --- the command ---------------------------------------------------------------------------------
 
@@ -420,6 +420,8 @@ void edit_command(shell_t *sh, int argc, char **argv) {
     else if (is_new)
         editor_message(&e->ed, "new file; Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-R replace, "
                                "Ctrl-L redraw");
-    fsterm_enter(sh, &e->term);
-    shell_run_raw(sh, edit_step, edit_key, e);
+    if (!fshost_run(sh, &edit_ops, e, &e->ed.scr)) {
+        shell_printf(sh, "edit: out of memory\n");
+        edit_free(e);
+    }
 }

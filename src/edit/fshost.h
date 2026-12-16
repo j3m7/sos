@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+
+#ifndef SOS_FSHOST_H
+#define SOS_FSHOST_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "edit/fsterm.h"
+#include "edit/screen.h"
+#include "shell/shell.h"
+
+// The full-screen host (#963): one raw-mode shell job (shell_run_raw) that holds a small stack of
+// views, so one full-screen program can open another (the pager on a message, the editor on a
+// draft) and get back to where it was. Keys go to the top view; when it closes, the view under
+// it gets its result and is redrawn whole. The host owns the terminal side (fsterm.c) and the one
+// row scratch every view's screen draws with (only the top view draws). `edit`, `more`, `man`,
+// the pipe pager and `watch` are one-view users of it.
+//
+// A view is the program's own state (`self`, its own memory), its screen, and these callbacks.
+
+#define FSHOST_DEPTH   4                // views on the stack at most
+#define FSHOST_IDLE_US 1000000u         // the longest wait between steps (wake-on-event.md §3.4)
+#define FSHOST_MSG_MAX (SHELL_LINE_MAX + 128)   // a closing view's message: watch's holds its line
+
+// What a view's step says about its next work without a key: now, or no time of its own.
+#define FSHOST_NOW  0
+#define FSHOST_NONE UINT64_MAX
+
+typedef struct fshost fshost_t;
+
+typedef struct {
+    // A key (keys.h) for the top view. The host has taken the terminal's own keys (a new
+    // terminal, a resize, the size answer) first.
+    void (*key)(fshost_t *h, void *self, int key);
+    // Once a pass, while on top, before the frame: its work without a key (a command it follows,
+    // a scan). Returns when it next has such work (shell_now_us()'s clock): FSHOST_NOW,
+    // a time, or FSHOST_NONE. NULL: FSHOST_NONE.
+    uint64_t (*step)(fshost_t *h, void *self);
+    // The terminal's size (the answer to the size query): every view, so one uncovered later is
+    // laid out for it.
+    void (*resize)(void *self, int rows, int cols);
+    // The console's held log messages, for its status row (while on top). NULL: not shown.
+    void (*log_waiting)(void *self, int n);
+    // Something for its message line: an open refused, or what a view above said as it closed.
+    // NULL: dropped.
+    void (*message)(void *self, const char *msg);
+    // The view above it closed with this result. NULL: ignored.
+    void (*result)(fshost_t *h, void *self, int result);
+    // It is closing: end what it runs (the pager's command, watch's run) while its screen is still
+    // the terminal's. `cancel`: the session is gone. NULL: nothing to end.
+    void (*stop)(fshost_t *h, void *self, bool cancel);
+    // After stop and after its screen is gone: free everything (its state included).
+    void (*free)(void *self);
+} fsview_ops_t;
+
+typedef struct {
+    const fsview_ops_t *ops;
+    void *self;
+    screen_t *scr;                      // the view's screen (in its own state)
+} fsview_t;
+
+struct fshost {
+    shell_t *sh;
+    fsterm_t term;
+    fsview_t stack[FSHOST_DEPTH];
+    int depth;
+    bool closing;                       // the top view asked to close (fshost_close)
+    int result;                         // ... with this, for the view under it
+    int rows, cols;                     // the terminal's size, once it has answered (else 0)
+    int log_waiting;
+    char msg[FSHOST_MSG_MAX];           // what the last closing view said (fshost_say)
+    bool msg_failed;                    // ... and that the command failed with it
+    char row[SCREEN_ROW_BYTES];         // the one row scratch every view's screen draws with
+};
+
+// Start the job with `self` as its first view, on the shell's terminal. False if there's no
+// memory for the host: nothing is shown, and `self` is still the caller's to free.
+bool fshost_run(shell_t *sh, const fsview_ops_t *ops, void *self, screen_t *scr);
+
+// Open a view on top of the current one (from a view's key or step). False, with the reason in
+// the current view's message line, if the stack is full: `self` is still the caller's.
+bool fshost_open(fshost_t *h, const fsview_ops_t *ops, void *self, screen_t *scr);
+
+// The top view is done (from its key or step): after this callback, it is stopped, its screen
+// given back (or the next one shown), freed, and the view under it gets `result`. Keys meanwhile
+// are dropped. Once only per view.
+void fshost_close(fshost_t *h, int result);
+
+// From a closing view's stop: what to say. On the bottom view, after the terminal is the shell's
+// again, on the shell's error output (and with `failed` the command fails); on a view above
+// another, in the next one's message line.
+void fshost_say(fshost_t *h, bool failed, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+
+// Ask the terminal for its size again (Ctrl-L, a view's "resize").
+void fshost_ask_size(fshost_t *h);
+// The top view's message line, as fsview_ops_t.message.
+void fshost_message(fshost_t *h, const char *msg);
+// The shell the host runs on.
+static inline shell_t *fshost_shell(const fshost_t *h) {
+    return h->sh;
+}
+// Views on the stack (1 while only the first one is open).
+static inline int fshost_depth(const fshost_t *h) {
+    return h->depth;
+}
+
+// The job's two callbacks (shell_run_raw), for tests.
+bool fshost_step(shell_t *sh, void *arg, bool cancel);
+void fshost_key(shell_t *sh, int key, void *arg);
+
+#endif

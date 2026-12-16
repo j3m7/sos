@@ -415,6 +415,7 @@ set(SOS_SOURCES
     src/ssh/hostkey_check.c
     src/ssh/hostkey_record.c
     src/chat/chat.c
+    src/edit/fshost.c
     src/edit/fsterm.c
     src/edit/pager.c
     src/edit/screen.c
