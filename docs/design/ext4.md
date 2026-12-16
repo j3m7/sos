@@ -7,6 +7,8 @@ the last twelve (13 to 24) on the plan for phase 2; no question is open. lwext4 
 commit `b2d8fe0` (2026-11-21); every statement about it below is from that reading unless
 marked measured or estimated. Decisions 35 to 46 (2026-12-15) are on grouping writes into one
 transaction (#1324); §16 is their design, with what the implementation measured.
+Phase 3's code is merged and its validation on the boards is §9.5 (2026-12-16); the soak waits
+for phase 4 and the PSRAM work (decision 47, #1329).
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -661,7 +663,7 @@ Phase 4 deletes; each row is confirmed when it is removed.
 | `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c`, tar's clash check | Case folding (with `fs_name_fold()` and the backends' `name_fold`, decision §12, 28), trailing dots and spaces, `\` as a separator, refusing FAT's `"*<>?|` (in `fs.c` from phase 3) | Refusing control characters and `:` (decision §12, 25); `samepath` by inode identity |
 | `freecount.c` | The bitmap count and its watchdog feeding | The superblock's free count |
 | `fattime.c`, `timeconv_to_fat()` | All | UTC seconds |
-| `readahead.c` | Probably: it serves FatFs's single-sector directory reads | Decided by E6 |
+| `readahead.c` | Open (#1333): it halves a file read 512 bytes at a time, which lwext4 sends to the card a sector at a time, and nothing else measured (§9.5) | Until then, in the FatFs build only |
 | `cardfs.c` | The exFAT rule | The same shape of rule for ext4 (§5.5) |
 | `fsops*.c` (the removal trace, test builds) | All: it traces `ff.c` | |
 | `tests/` | `fsck` and `dirtable` tests and fuzzers, `fat_model.h`, the FatFs fake | Every behaviour test, on the layer |
@@ -732,7 +734,9 @@ both rewrite the FatFs paths in `tests/CMakeLists.txt` (sd-vendor.md §6).
    after its last entry (§4.4); Lua's held files compare the modification time as well as the
    identity (§4.1); core 0's stack: static depth during the phase, and §9.4's worst-case
    check over lwext4 at its end (§15).
-   *Done when:* a build with the ext4 backend passes the suite and a soak on dev-3.
+   *Done when:* a build with the ext4 backend passes the suite on the boards, with the
+   end-of-phase stack check (§9.5). The soak on dev-3 that this item first asked for as well
+   is run after phase 4 and the PSRAM work instead (decision §12, 47).
    The plan and its issues (#1266 to #1273): §15.
 4. **Switch and delete** (§6, §11). ext4 becomes the only backend; the boards' cards are
    reformatted; the FatFs-only code and its tests go. *Done when:* §6's table is empty.
@@ -956,7 +960,8 @@ their metadata separately. dev-1, 4 KB blocks, cache 8, a 32 MB file (KB/s):
   105 ms at 1 KB with cache 32 (dev-1); 108 ms on dev-3.
 - **SRAM against PSRAM on dev-3:** the bounce costs 4 to 15 % (writes 545 against 570 KB/s;
   per-file metadata 58 against 67 ms). That is under the 12 to 24 % estimated.
-- **Not measured:** `readahead.c`, which works under FatFs; phase 3 decides whether it stays.
+- **Not measured:** `readahead.c`, which works under FatFs; phase 3 decides whether it stays
+  (measured in §9.5).
 
 **E7. Resets on the board.** 50 resets on dev-1 at random card writes during a write load (the
 `sd fault` hook). Each one was followed by a mount, recovery and a check of every finished file.
@@ -1084,6 +1089,186 @@ taken the same way; on dev-1 at e00554b2 it was 4,888 in 7 of 8 runs (4,900 in t
 its highest of 14 runs was 5,640. The deepest thread-only path traced is `mail read` → load →
 `fs_stat()`, 4,496 in the traced build; the peaks are `mail accounts` → `mail_store_each()` →
 the sealed or plain open, with an interrupt on top.
+
+### 9.5 Phase 3 on the boards, 2026-12-16
+
+The validation issue's work (#1273), on main at 236d09d4, which has write grouping (§16):
+Release images built with `-DSOS_FS_EXT4=ON -DSOS_TEST_COMMANDS=ON`, grouping at its defaults.
+dev-1 (Pico 2 W: an 8-block cache in SRAM, a 64 KB budget) ran on an encrypted card. dev-3
+(Plus 2 W: 64 blocks in PSRAM) ran everything twice, on an encrypted card and on a plain one.
+Each card was formatted for the run and then given the 79 man pages, the time zone bundle and
+the mail servers' roots. The soak wasn't run (decision §12, 47).
+
+**The suite.** Every case passed on all three:
+
+| | dev-1, encrypted | dev-3, encrypted | dev-3, plain |
+|---|---|---|---|
+| `tools/board/smoke.py` | 112 of 112 | 112 of 112 | 112 of 112 |
+| `mail-test.py --folders --sync --changes --send --append --reply` | 111 of 111 | 111 of 111 | 111 of 111 |
+| The rest of #1273's list | 10 of 10 | 10 of 10 | 10 of 10 |
+| `health run card` | PASS, `ext4 encrypted` | PASS, `ext4 encrypted` | PASS, `ext4 plain` |
+
+The rest of the list: an 8 MB file sent and fetched back by SFTP and compared; `tar xzf` of the
+man pages' archive, `tar xf` of 300 files and `tar xzf` of 40 files in nested directories, each
+tree fetched back by SFTP and compared with its source; a Lua held file (`sos.lines`) read
+across an append, a shorter rewrite, and a removal with the name made again; the log's readers
+giving way to the writer and across a rotation; the card still writable at the end. These ran
+from a script outside the repo.
+
+The suite needed three changes to the tools and none to the firmware. `smoke.py` and
+`stack-measure.py` take `volume: ext4` as well as exFAT. The pattern case used `*.TXT` for
+files named `.txt`, which matches on exFAT only, so it uses `*.txt` now, and a new case checks
+each backend's answer to `*.TXT` (`invalid name` over ext4, which matches a name's case
+exactly). And a formatted card holds no manual, no time zones and no `roots.pem`: four cases
+fail until they are put back.
+
+**Stack: the floors** (§9.4): the minimum of 5 runs over SSH with nothing else on the network,
+in bytes, with FatFs's figure for the same step where §9.3 or §9.4 has one (§9.3's are
+single readings).
+
+| Step | dev-1 | dev-3, encrypted | dev-3, plain | FatFs: dev-1, dev-3 |
+|---|---|---|---|---|
+| SSH login (and `version`) | 3,480 | 3,480 | 3,480 | 3,720, 3,456 |
+| `ls` of a directory of 300 files | 3,412 | 2,996 | 2,996 | 2,852, 2,784 |
+| SFTP `ls -l` of it | 3,480 | 3,480 | 3,480 | 3,520, 3,720 |
+| `tar xzf` of the man pages, removed again | 3,784 | 3,236 | 3,236 | 3,236, 3,168 |
+| `tar czf` and `tar cf` of `/sys/man` | 4,696 | 4,180 | 4,180 | 4,452, 4,384 |
+| `tar xf` of the 300 files, removed again | 3,680 | 3,180 | 3,180 | |
+| `cp` of a 2 MB file, then `sha256sum` | 4,212 | 3,996 | 3,996 | |
+| SFTP put, get and remove of 1 MB | 3,480 | 3,480 | 3,480 | |
+| `wc` of a pattern's 30 files among the 300 | 3,256 | 3,128 | 3,136 | |
+| `sd unmount`, `sd mount`, `sd info` | 4,380 | 4,380 | 4,296 | |
+| The mail step | 4,968 | 4,880 | 4,880 | 4,888, 4,776 |
+
+On dev-3 a step comes back to the byte (`tar`: 4,180 in all ten runs), and the figures are
+within about 200 bytes of FatFs's (`tar` 200 lower, `ls` 200 higher): ext4 adds little to core
+0's deepest paths there. dev-1's readings are 400 to 550 bytes higher on the steps that use the
+card most, and they move from run to run (`tar`: 4,696 to 5,032), which they didn't over FatFs.
+The traced image shows why: an interrupt lands in every run on dev-1. `tar`'s own deepest path
+there is 4,164 bytes in Release frames, level with dev-3's 4,136, and the traced run with no
+other traffic still had the receive interrupt's chain (808 bytes) on top of a card read at its
+peak. dev-1's steps are long (`tar` 21 s against 6 s on dev-3, `tar xf` of 300 files 143 s
+against 12 s) and nearly all of that time is card reads with their decryption, so the interrupts
+that arrive anyway nearly always find one. dev-1's column is therefore not a floor in §9.4's
+sense: on the card-heavy steps it holds an interrupt of up to 550 bytes.
+
+**Stack: the worst case.** §9.4's rule: the floor plus the deepest interrupt chain in 10 traced
+runs of `tar` under full traffic, the chain counted in Release frames. The deepest chain is the
+one §9.4 found, the cyw43 receive interrupt (`low_priority_irq_handler`) through lwIP's TCP
+input to an ACK sent out through the PIO SPI: 872 to 1,088 bytes on dev-1, where all 10 runs
+had it at their peak, and 936 to 976 on dev-3, where 4 of 10 did.
+
+| | dev-1 | dev-3 (the encrypted card's floors) | FatFs on dev-1 (§9.4) |
+|---|---|---|---|
+| Deepest interrupt chain | 1,088 | 976 | about 1,040 |
+| The mail step | 4,968 + 1,088 = 6,056 | 4,880 + 976 = 5,856 | 5,928 |
+| `tar czf` and `tar cf` | 4,696 + 1,088 = 5,784 | 4,180 + 976 = 5,156 | 5,492 |
+| `sd mount` and `sd info` | 4,380 + 1,088 = 5,468 | 4,380 + 976 = 5,356 | |
+| Highest reading in any run | 5,332 | 5,560 | 5,640 |
+
+Every case is under 6 KB (6,144 bytes). The mail step on dev-1 is the closest: 88 bytes under,
+where FatFs left 216. Its floor reads 80 bytes higher than over FatFs and the deepest chain seen
+is 48 bytes longer. dev-1's sums count an interrupt twice where the floor already holds one
+(above). By the traces, the mail step's own deepest paths are `mail read` down to a card read
+(4,636 bytes in Release frames, dev-1) and `mail accounts` through `mailseal_open()` and
+`seal_open()` into AES-GCM (4,800, dev-3; no file system call is in it), which with dev-1's
+chain gives 5,888. Either way the mail step has 100 to 250 bytes left on the Pico 2 W, as it
+had before ext4, and what phase 4 or the user model adds to that path has to fit in it. The
+highest readings were a traced `tar` under full traffic on dev-1 and one mail step on dev-3's
+plain card (the other four read 4,880).
+
+**Listings in hash order** (decision of 2026-12-15: a listing follows the directory index's
+hash order, so that names made during it aren't repeated). The time for a whole listing of a
+directory of n files with 45-character names, the median of three:
+
+| | n = 100 | n = 300 | n = 1,500 |
+|---|---|---|---|
+| dev-3: `ls` | 0.14 s (1.4 ms an entry) | 0.48 s (1.6 ms) | 5.9 s (3.9 ms) |
+| dev-3: Lua's `sos.dir` | 0.15 s | 0.40 s | 5.2 s |
+| dev-3: SFTP `ls`, with its session's 0.3 to 0.5 s | 0.54 s | 1.2 s | 10 to 12 s |
+| dev-3: one file by a pattern, less the same by name | 0.1 s | 0.33 s | refused |
+| dev-1: `ls` | 0.36 s (3.6 ms) | 1.67 s (5.6 ms) | not run |
+| dev-1: Lua's `sos.dir` | 0.36 s | 1.53 s | not run |
+| dev-1: SFTP `ls` | 4.6 to 5.0 s | 16.5 to 17.2 s | not run |
+| dev-1 over exFAT (main): `ls` | 0.06 s (0.6 ms) | 0.16 s (0.5 ms) | 0.76 s (0.5 ms) |
+| dev-1 over exFAT: Lua's `sos.dir` | 0.07 s | 0.14 s | 0.53 s |
+| dev-1 over exFAT: SFTP `ls` | 0.9 to 1.8 s | 2.2 to 2.9 s | 17 s |
+| dev-1 over exFAT: one file by a pattern | 0.03 s | 0.09 s | 0.3 s |
+| Making the files (`tar xf`): dev-3, dev-1, dev-1 over exFAT | 1.5, 22, 6.1 s | 5.4, 91, 12 s | 54 s, not run, 54 s |
+
+Over exFAT, with its directory tables and read-ahead, an entry costs 0.5 ms on dev-1 at every
+size. Over ext4 it costs 1.1 to 1.6 ms on dev-3 while the directory's blocks and its files'
+inodes fit the cache. Card reads are little of that (a cold `ls` of 300 reads 31 blocks, below,
+and takes about what a repeat does), so it is the step itself: each one looks its key up in the
+index again and goes through a leaf's names. Past the cache the files' inodes, reached in hash
+order, cost a card read each: 3.9 ms an entry at 1,500 files on dev-3, and on dev-1 from the
+start (318 block reads for 300 entries, below). At 1,500 entries the shell's patterns are
+refused on dev-3, `too slow reading /p3l/d1500 for the patterns (2 s at most)`: the 2 s limit of
+`glob_fs.c` was set for exFAT, where 1,024 entries read in 0.2 to 0.4 s. An SFTP listing on
+dev-1 takes 55 ms an entry (8 to 11 ms over exFAT). None of this is a failure of the listing (no
+name was missed or repeated in any run); the cost is #1335.
+
+**What ext4 reads from the card, and `readahead.c`.** A test image counted the glue's read
+calls (`sdcard_volume_read()`), with the card unmounted and mounted before each command so
+that the cache starts empty. A block is 8 sectors.
+
+| Command | dev-3, plain (64 blocks) | dev-1 (8 blocks) |
+|---|---|---|
+| `ls` of 300 files | 0.52 s: 31 blocks | 1.79 s: 318 blocks |
+| `wc` of a pattern's 30 files among them | 0.14 s: 31 blocks, 60 single sectors | 2.99 s: 958 blocks, 61 single sectors |
+| `sha256sum` of a 2 MB file | 1.30 s: 516 blocks | 2.44 s: 524 blocks |
+| `cat` of it into `wc` | 4.77 s: 4,096 single sectors, 4 blocks | 7.00 s: 4,096 single sectors, 12 blocks |
+| `tar czf` of `/sys/man` (79 files) | 1.76 s: 40 blocks, 169 single sectors, 53 longer reads | 9.27 s: 1,769 blocks, 169 single sectors, 53 longer reads |
+| `tar cf` of the 300 files | 5.54 s: 34 blocks, 901 single sectors | 50.5 s: 10,839 blocks, 902 single sectors |
+
+Two things follow.
+
+*lwext4 does read single sectors.* The glue's comment had it reading whole blocks only. Metadata
+does come a block at a time, through the cache. But a file read in pieces smaller than a block
+goes to the card a sector at a time, past the cache (`ext4_fread()` calls
+`ext4_block_readbytes()` for the part of a block): `cat`'s 512-byte reads make one card read
+each, all in sequence, which is the case `readahead.c` serves. With read-ahead switched on under
+ext4 in a second test image, that `cat` took 2.44 s instead of 4.77 on dev-3 and 3.81 s instead
+of 7.00 on dev-1; the other five commands took what they had (`tar cf` on dev-3 5.5 and 6.7 s in
+its two runs, with two of its reads in sequence). A caller that reads a block at a time doesn't
+need it: `sha256sum` reads the same 2 MB in 1.30 s with its hashing. So read-ahead under ext4
+buys back what the 512-byte readers lose, for 4 KB of the files' heap while a card is mounted,
+and reading a block at a time in those callers would buy the same. The ext4 build stays without
+read-ahead for now; the choice is #1333.
+
+*dev-1's cache doesn't hold a path walk.* With 64 blocks dev-3 reads each metadata block once.
+With 8, dev-1 reads about one block for every entry it lists, 22 for every man page it
+archives and 36 for every small file: the blocks on the way to a file (each directory's index
+and leaf, the inodes) are pushed out between one call and the next and read again, at about
+4 ms a block on the encrypted card. That is where dev-1's times come from (`tar cf` of the 300
+files: 50 s against 5.5 s; `tar xf` of them 143 s against 12 s; SFTP `ls -l` of them 15 s
+against 2 s), and what the exFAT rows above are compared with. Decision §12, 12 chose 8
+blocks to keep the Pico 2 W within its 64 KB, and §9.2 had the cost in kind (a `stat` 6.3 ms
+with 8 blocks against 0.55 with 64); these are its size on whole commands. The choice
+stands; whether to revisit it is #1331.
+
+**Found on the way.** Beyond the suite:
+
+- **On dev-1, uploads fail while a large removal runs, and the card can go read-only**
+  (#1334). With `rm -r` of a 600-file directory in one SSH session, 22 of 37 SFTP uploads of
+  320 KB from another ended in the client's `Failure`, five leaving a short file, with nothing
+  in the log; in one of three runs the removal then ended with `not enough memory for the file
+  system` and the card read-only until the next mount. A test image's counters give the cause:
+  the 64 KB budget (decision §12, 8) less the 24 KB a transaction must find free at its start
+  (decision §12, 33) leaves 40,960 bytes; during the removal lwext4 held up to 46,104, so 11
+  transactions were refused at their start (`FS_NOMEM`, the card writable, as designed), and
+  one allocation was refused inside a transaction (decision §12, 32's read-only). With 300
+  files nothing was refused. The design's figures had one writer at a time; two don't fit on
+  the Pico 2 W. Not tried on dev-3.
+- **dev-1's memory peak** over the validation was 64,656 of the budget's 65,536 bytes.
+- **`tar x` dates an entry 1970** when its header's date can't be parsed (#1330): the parser
+  uses 0, which is a real date over ext4.
+- **The health check's `sd-check` row** still says `not in the ext4 build yet`
+  (`sdcard.c`). What it reports over ext4 changes the words a user sees, so it is the
+  user's to decide.
+- **The log's readers across a rotation** behaved differently on the two boards and passed on
+  both: on dev-3 the reader got `read error: the text can't be read past here`, and on dev-1
+  the pager went on showing the lines it had already read.
 
 ## 10. Testing
 
@@ -1384,6 +1569,13 @@ effect of its values (§16):
 46. **No SFTP `fsync` request and no Lua `sos.sync()` in this change.** wolfSSH's SFTP server
     handles no extended requests; `sync` in a session and the 1 s limit cover both until
     something needs more.
+47. **The soak waits for the switch and the PSRAM work** (2026-12-16). Phase 3's validation
+    on the boards (§9.5) ends without the 8-hour soak of §15: the user has tested ext4 in use,
+    expects more changes to the write path and the memory layout first, and wants the soak run
+    once, overnight, on the code as it will stay: after phase 4 has removed FatFs and after
+    the PSRAM work ([psram.md](psram.md)). The soak's plan stands as §15 has it, with one
+    change that grouping brings: a file counts as finished once it is synced or older than
+    the group's age, not at its close (decision 36).
 
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
@@ -1391,8 +1583,8 @@ flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-None open: phase 3's plan's questions are decisions §12, 29 to 34, and the grouping's are 35
-to 46.
+None open: phase 3's plan's questions are decisions §12, 29 to 34, the grouping's are 35
+to 46, and 47 is when the soak runs.
 
 ## 14. Risks
 
@@ -1535,7 +1727,8 @@ backends.
 - **"The suite"** in "done when": the host tests with the ext4 variants, and on the board the
   tests #1273 lists (smoke, mail, SFTP, `tar x`, Lua, the log's readers).
 - **The soak:** 8 hours on dev-3 of a repeating load with an `sd fault` reset every 30
-  minutes, every finished file read back after each recovery (#1273).
+  minutes, every finished file read back after each recovery (#1273). Not run in phase 3:
+  it follows phase 4 and the PSRAM work (decision §12, 47; #1329).
 - **Stack** (§9.4): during the phase, static depth only: `tools/stack-depth.py` on lwext4's
   deepest entry points (a journal commit, an extent-tree split), in the pull request that adds
   the path. No pull request is measured on the boards unless it puts a large buffer on core

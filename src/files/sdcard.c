@@ -508,7 +508,8 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
     }
 #endif
 #ifdef SOS_FS_EXT4
-    // No read-ahead under ext4 (docs/design/ext4.md §9.2, E6): lwext4 reads whole blocks.
+    // No read-ahead under ext4 for now (docs/design/ext4.md §9.5): lwext4 reads metadata a
+    // block at a time, and a sector at a time only for a file read in pieces under a block.
     block_dev_err_t r = read_volume(c, buf, sector, count);
     if ((long_call || formatting) && get_core_num() == 0)
         wdog_feed();
