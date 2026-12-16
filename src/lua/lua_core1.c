@@ -556,7 +556,7 @@ static int l_stat(lua_State *L) {
     lua_setfield(L, -2, "size");
     lua_pushboolean(L, st.dir);
     lua_setfield(L, -2, "dir");
-    if (st.time) {
+    if (st.dated) {
         lua_pushinteger(L, (lua_Integer)st.time);
         lua_setfield(L, -2, "time");
     }

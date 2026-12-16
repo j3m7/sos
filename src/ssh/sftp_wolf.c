@@ -13,7 +13,8 @@
 //
 // What a client sees is what the FatFs port showed (listing, attributes, sizes, times, status
 // codes), with two changes the user decided on 2026-12-12 (ext4.md §8, SFTP), as the layer has
-// no FAT attributes and no "no date" apart from 0: see sftp_attrs() below.
+// no FAT attributes and no "no date" apart from 0 (over FatFs; over ext4 0 is 1970-01-01, a
+// date: fs_dated()): see sftp_attrs() below.
 
 #include <errno.h>
 #include <string.h>
@@ -209,14 +210,15 @@ static struct dirent *sftp_readdir(sftp_dir_t *d) {
 //     writes has, the archive bit, gives 0100755; a file without it listed as ---------- or
 //     -r--r--r--. Directories are 040755, as before whatever their bits.
 //   - no date is SFTP_NO_DATE, which the port gave when the time was 0 too (always, from
-//     exFAT); a date of 0 with a time gave that time on 1979-11-30.
+//     exFAT); a date of 0 with a time gave that time on 1979-11-30. Over FatFs only: over ext4
+//     a time of 0 is a date, 1970-01-01, sent as it is (fs_dated(); decision of 2026-12-14).
 static void sftp_attrs(const fs_stat_t *st, WS_SFTP_FILEATRB *atr) {
     WMEMSET(atr, 0, sizeof(WS_SFTP_FILEATRB));
     atr->flags = WOLFSSH_FILEATRB_SIZE | WOLFSSH_FILEATRB_PERM | WOLFSSH_FILEATRB_TIME;
     atr->sz[0] = (word32)st->size;
     atr->sz[1] = 0;
     atr->per = st->kind == FS_KIND_DIR ? 040755 : 0100755;
-    atr->mtime = st->mtime ? (word32)st->mtime : SFTP_NO_DATE;
+    atr->mtime = fs_dated(st->mtime) ? (word32)st->mtime : SFTP_NO_DATE;   // ext4: 0 is 1970
     atr->atime = atr->mtime;
 }
 

@@ -430,6 +430,15 @@ TEST(entries_say_what_the_fatfs_port_said) {
 #else
     CHECK_EQ(sub.size, 0);
 #endif
+    // A date of 0: SFTP's "no date" (1979-11-30, what the port's mktime() made of it) over FAT;
+    // over ext4 0 is 1970-01-01, a date, sent as it is (fs_dated(); decision of 2026-12-14).
+#ifdef SOS_EXT4_TWIN_TEST
+#define NO_DATE "0"
+#define NO_DATE_LS "Jan  1 00:00"
+#else
+#define NO_DATE "312768000"
+#define NO_DATE_LS "Nov 30 00:00"
+#endif
     char sub_line[256], sub_attrs[96], listing[1024];
     snprintf(sub_attrs, sizeof(sub_attrs),
              "flags=13 size=%llu perm=040755 atime=1795867200 mtime=1795867200",
@@ -438,8 +447,8 @@ TEST(entries_say_what_the_fatfs_port_said) {
              "sub|drwxr-xr-x   ?          0          0 %8llu Nov 28 12:00 sub|%s\n",
              (unsigned long long)sub.size, sub_attrs);
     snprintf(listing, sizeof(listing), "%s%s",
-        "undated.txt|-rwxr-xr-x   ?          0          0        3 Nov 30 00:00 undated.txt|"
-        "flags=13 size=3 perm=0100755 atime=312768000 mtime=312768000\n"
+        "undated.txt|-rwxr-xr-x   ?          0          0        3 " NO_DATE_LS " undated.txt|"
+        "flags=13 size=3 perm=0100755 atime=" NO_DATE " mtime=" NO_DATE "\n"
         // the port: -r--r--r--, perm=0100444
         "ro.txt|-rwxr-xr-x   ?          0          0        4 Nov 28 12:00 ro.txt|"
         "flags=13 size=4 perm=0100755 atime=1795867200 mtime=1795867200\n"
@@ -450,8 +459,8 @@ TEST(entries_say_what_the_fatfs_port_said) {
         "flags=13 size=6 perm=0100755 atime=1795867200 mtime=1795867200\n",
         sub_line);
     static const char notime[] =
-        "notime.txt|-rwxr-xr-x   ?          0          0        2 Nov 30 00:00 notime.txt|"
-        "flags=13 size=2 perm=0100755 atime=312768000 mtime=312768000\n";
+        "notime.txt|-rwxr-xr-x   ?          0          0        2 " NO_DATE_LS " notime.txt|"
+        "flags=13 size=2 perm=0100755 atime=" NO_DATE " mtime=" NO_DATE "\n";
 #ifdef SOS_EXT4_TWIN_TEST
     // Both replies' entries as one set: in hash order, which name the second reply holds
     // depends on the order.
@@ -485,9 +494,9 @@ TEST(entries_say_what_the_fatfs_port_said) {
     attrs_reply(9, text, sizeof(text));     // FSTAT; the port: perm=0100444
     CHECK_STR_EQ(text, "flags=13 size=4 perm=0100755 atime=1795867200 mtime=1795867200");
     attrs_reply(10, text, sizeof(text));    // no date: what mktime() made of it
-    CHECK_STR_EQ(text, "flags=13 size=3 perm=0100755 atime=312768000 mtime=312768000");
+    CHECK_STR_EQ(text, "flags=13 size=3 perm=0100755 atime=" NO_DATE " mtime=" NO_DATE);
     attrs_reply(11, text, sizeof(text));    // the port: atime=mtime=312811200
-    CHECK_STR_EQ(text, "flags=13 size=2 perm=0100755 atime=312768000 mtime=312768000");
+    CHECK_STR_EQ(text, "flags=13 size=2 perm=0100755 atime=" NO_DATE " mtime=" NO_DATE);
     attrs_reply(12, text, sizeof(text));    // under 3 characters: wolfSSH's "/", no stat
     CHECK_STR_EQ(text, "flags=4 perm=040000");
     sh_end();

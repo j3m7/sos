@@ -208,7 +208,7 @@ static bool emit_zeros(tarc_t *j, size_t n) {
 // --- entries -----------------------------------------------------------------------------------
 
 // What the walk and the paths given need of an entry, from the layer's fs_stat_t: the date (UTC
-// seconds, 0 for none: a file being written) and the kind.
+// seconds; over FatFs 0 is none, a file being written: fs_dated()) and the kind.
 typedef struct {
     int64_t mtime;
     bool dir;
@@ -276,8 +276,8 @@ static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
         return true;
     }
     // Being written: made and not yet synced, so its directory entry has no date yet (mtime 0
-    // over FatFs), the test `ls` makes.
-    if (!e->mtime) {
+    // over FatFs), the test `ls` makes. Over ext4 0 is a date (fs_dated()).
+    if (!fs_dated(e->mtime)) {
         skip(sh, j, j->rel, "being written, skipped");
         return true;
     }

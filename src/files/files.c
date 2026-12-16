@@ -327,10 +327,11 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
 
 // Is the file `st` describes being written: made and not yet synced? Over FatFs its directory
 // entry has no date (mtime 0) until it is synced, which `ls` shows as "being written"; `tar c`
-// skips it. A file being written that has been synced has its date, but the layer refuses to open
-// it a second time (FS_BUSY) for as long as it is open for writing.
+// skips it. Over ext4 a file has its date from the start, and 0 is a date (fs_dated()). A file
+// being written that has been synced has its date, but the layer refuses to open it a second
+// time (FS_BUSY) for as long as it is open for writing.
 static bool being_written(const fs_stat_t *st) {
-    return st->kind != FS_KIND_DIR && !st->mtime;
+    return st->kind != FS_KIND_DIR && !fs_dated(st->mtime);
 }
 
 // The paths one after another (#986): a file's line, or a directory's listing, under a
@@ -432,7 +433,7 @@ static __attribute__((noinline)) void ls_entry(shell_t *sh, ls_job_t *j) {
         return;
     }
     char date[TZSHOW_LEN];
-    if (!st.mtime)      // no date: an entry not yet written out (files_sync_if_due())
+    if (!fs_dated(st.mtime))    // no date: an entry not yet written out (files_sync_if_due())
         snprintf(date, sizeof(date), "%-*s", TZSHOW_DATE_TIME_WIDTH,
                  being_written(&st) ? "being written" : "");
     else                // the card keeps UTC; shown in the saved zone (#672)
