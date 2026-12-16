@@ -639,7 +639,7 @@ Phase 4 deletes; each row is confirmed when it is removed.
 | Where | Goes | Stays |
 |---|---|---|
 | FatFs, wherever [sd-vendor.md](sd-vendor.md) §2 and §3 have put it by then (`lib/fatfs`, its configuration included), and `ffx.h` | All | The SPI driver in `lib/sdcard` |
-| `fsck*.c` (with `fsck_check*.c`, the health check that runs it), `sd check fix` | All (§7) | `sd check` as a report of the mount's state; a health check on it |
+| `fsck*.c` (with `fsck_check*.c`, the health check that runs it), `sd check fix`'s repair | All (§7); the word `fix` stays and says it isn't implemented yet | `sd check` as a report of the mount's state; a health check on it |
 | `dirtable*.c`, `SOS_FEATURE_DIRTABLE`, #1170 | All, if E5 shows indexed directories do the job | |
 | `logreaders.c`'s wraps, `fclose_wrap.c` | The link-time wraps | The readers' rule, in the layer (§4.3) |
 | `fs_file_t` and `fs_dir_t` | The FatFs backend's `FIL` and `DIR` inside them (decision §12, 14) | The layer's part and lwext4's |
@@ -669,7 +669,8 @@ read-only: a light check on both boards, a full one on the Plus 2 W
   the next mount. File contents written before the reset are whatever reached the card, as now.
 - **What `sd check` becomes:** it reports the mount's state (clean, recovered, refused, or
   read-only after an error, with why: decision §12, 32) and
-  the superblock's error flag. The words `sd check fix` go.
+  the superblock's error flag. `sd check fix` stays in the usage and says it isn't implemented
+  yet, until the on-board check (card-jobs.md) comes (the user's call, 2026-12-15).
 - **A plain card** can be checked and repaired with `e2fsck` on a computer.
 - **An encrypted card has no repair path.** If lwext4 refuses it or meets damage the journal
   doesn't cover, the way out is `sd format`. Later options, none planned: a host tool that
