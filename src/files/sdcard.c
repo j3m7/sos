@@ -1140,7 +1140,7 @@ static void __attribute__((noinline)) say_test_date(shell_t *sh, const fs_cred_t
     fs_stat_t st;
     if (fs_stat(who, name, &st) == FS_OK) {
         char date[TZSHOW_LEN];
-        if (st.mtime)
+        if (fs_dated(st.mtime))
             tzshow(st.mtime, TZSHOW_DATE_TIME, date, sizeof(date));
         else                                // no clock: FAT's date 0, as FatFs gave it
             tzshow_fat(0, 0, TZSHOW_DATE_TIME, date, sizeof(date));

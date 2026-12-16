@@ -248,6 +248,12 @@ uint32_t fs_name_fold(uint32_t c);
 // local time), over ext4 1970 to 2038. For callers that leave a date they can't keep rather than
 // fail (SFTP's setstat, as tar does). False before fs_init(). It reads no card.
 bool fs_time_ok(int64_t mtime);
+// Whether `mtime` from fs_stat() or fs_readdir() is a date, not "none": 0 is none only on a
+// backend that can't hold it (FatFs: a file made and not yet synced, which `ls` shows as
+// "being written"). Over ext4 0 is 1970-01-01, the date of every entry in an archive made with
+// `tar --mtime=@0` (the man pages' bundle): shown and archived as it is (decision of
+// 2026-12-14, ls shows ext4's dates as they are).
+bool fs_dated(int64_t mtime);
 
 // A helper over fs_read(), not a layer call: one line into `buf` (`cap` bytes, at least 5),
 // with f_gets()'s exact rules in SOS's FatFs build (fs_gets.c): the '\n' kept, no CR

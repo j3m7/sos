@@ -276,8 +276,8 @@ static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
         return true;
     }
     // Being written: made and not yet synced, so its directory entry has no date yet (mtime 0
-    // over FatFs), the test `ls` makes.
-    if (!e->mtime) {
+    // over FatFs), the test `ls` makes. Over ext4 0 is a date (fs_dated()).
+    if (!fs_dated(e->mtime)) {
         skip(sh, j, j->rel, "being written, skipped");
         return true;
     }

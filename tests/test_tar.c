@@ -97,6 +97,13 @@ static bool card_cased(void) {
     return fs_name_fold('a') == 'a';
 }
 
+// What differs over ext4 (the twin): the first argument over FatFs (fs_mem), the second over ext4.
+#ifdef SOS_EXT4_TWIN_TEST
+#define FAT_OR_EXT4(fat, ext4) ext4
+#else
+#define FAT_OR_EXT4(fat, ext4) fat
+#endif
+
 // Does the backend stamp a directory as its entries change? ext4 does (the twin); the backend in
 // memory does only after fs_mem_stamp_dirs(true), as exFAT doesn't. Not something the layer says.
 static bool stamps_dirs(void) {
@@ -1043,6 +1050,13 @@ TEST(usage_dirs_memory_one_at_a_time) {
     card_put("/sub/x.tar", "tar/b256.tar");
     run("tar -xf x.tar -C .");
     CHECK(card_text("/sub/b256.txt", "base-256 size\n"));
+    // The archive one directory up, as `tar xf ../man.tgz` run in /tmp: found there, extracted
+    // here.
+    card_add("/sub/in", true, "", 0);
+    strcpy(sh.cwd, "/sub/in");
+    run("tar xf ../x.tar");
+    CHECK(card_text("/sub/in/b256.txt", "base-256 size\n"));
+    CHECK(card_has("/sub/x.tar"));
     check_released();
 }
 
@@ -1289,12 +1303,18 @@ TEST(cf_skips) {
     run("tar cf t/self.tar t");
     CHECK_HAS("tar: t/self.tar: already exists (-f replaces it)\n");
     run("tar cf t/self.tar t -f");
+    // Over ext4 new.log's date of 0 is 1970-01-01, a date (fs_dated()): archived, not skipped.
+#ifdef SOS_EXT4_TWIN_TEST
+    e[n++] = (tt_entry_t){"t/new.log", false, (const uint8_t *)"growing", 7, 0};
+    CHECK(!strstr(out, "t/new.log: being written"));
+#else
     CHECK_HAS("tar: t/new.log: being written, skipped\n");
+#endif
     CHECK_HAS("tar: t/open.log: being written, skipped\n");
     CHECK_HAS("tar: t/self.tar: the archive itself, skipped\n");
     CHECK_HAS("tar: t/self.tar.part: the archive itself, skipped\n");
-    CHECK_HAS("self.tar: 6 files, ");
-    CHECK_HAS(", 4 skipped: ");
+    CHECK_HAS(FAT_OR_EXT4("self.tar: 6 files, ", "self.tar: 7 files, "));
+    CHECK_HAS(FAT_OR_EXT4(", 4 skipped: ", ", 3 skipped: "));
     size_t len;
     const uint8_t *a = card_data("/t/self.tar", &len);
     CHECK(len > 3);
@@ -1313,7 +1333,7 @@ TEST(cf_skips) {
     fs_mem_fail(FS_MEM_READDIR, 0, FS_OK);
 #ifdef SOS_EXT4_TWIN_TEST
     CHECK_HAS("tar: t/emptydir: the card failed a read or write (sd shows the counts)\n");
-    CHECK_HAS("x.tar: 7 files, 16 directories, 3 skipped: ");
+    CHECK_HAS("x.tar: 8 files, 16 directories, 2 skipped: ");   // new.log archived
     CHECK_HAS("), 61440 bytes made\n");
 #else
     CHECK_HAS("tar: t: the card failed a read or write (sd shows the counts)\n");
@@ -1322,7 +1342,7 @@ TEST(cf_skips) {
 #endif
     check_released();
     // Nothing to archive: nothing made.
-    run("tar cf y.tar nope t/new.log");
+    run("tar cf y.tar nope t/open.log");
     CHECK_HAS("tar: nothing to archive; y.tar not made\n");
     CHECK(!card_has("/y.tar") && !card_has_part());
     check_released();

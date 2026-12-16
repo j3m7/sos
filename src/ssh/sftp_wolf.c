@@ -216,7 +216,7 @@ static void sftp_attrs(const fs_stat_t *st, WS_SFTP_FILEATRB *atr) {
     atr->sz[0] = (word32)st->size;
     atr->sz[1] = 0;
     atr->per = st->kind == FS_KIND_DIR ? 040755 : 0100755;
-    atr->mtime = st->mtime ? (word32)st->mtime : SFTP_NO_DATE;
+    atr->mtime = fs_dated(st->mtime) ? (word32)st->mtime : SFTP_NO_DATE;   // ext4: 0 is 1970
     atr->atime = atr->mtime;
 }
 

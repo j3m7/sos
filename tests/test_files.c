@@ -48,7 +48,10 @@
 #else
 #define FAT_OR_EXT4(fat, ext4) fat
 #endif
-#define ROOT_LF FAT_OR_EXT4("", "       <dir>                           lost+found/\n")
+// lost+found is made by the format, with the twin's clock at 0: 1970-01-01, which ext4 holds and
+// ls shows as it is (fs_dated()), in the zone shown.
+#define ROOT_LF_AT(when) FAT_OR_EXT4("", "       <dir>  " when "lost+found/\n")   // when: padded
+#define ROOT_LF ROOT_LF_AT("1970-01-01 00:00 UTC     ")
 
 // The syncs the layer asked for (fs_mem_watch()): the file, its length then, the clock then.
 #define SYNCS_MAX 16
@@ -733,13 +736,13 @@ TEST(ls_shows_the_saved_zone) {
     setup();
     tzshow_source(madrid);
     run("ls");
-    CHECK_LS(ROOT_LF
+    CHECK_LS(ROOT_LF_AT("1970-01-01 01:00 CET     ")
               "           6  2026-11-27 18:42 CET     my file\n"
               "           6  2026-11-27 18:42 CET     plain\n"
               "2 files, " FAT_OR_EXT4("0", "1") " directories, 12 bytes\n");
     tzshow_source(kolkata);
     run("ls");
-    CHECK_LS(ROOT_LF
+    CHECK_LS(ROOT_LF_AT("1970-01-01 05:30 +0530   ")
               "           6  2026-11-27 23:12 +0530   my file\n"
               "           6  2026-11-27 23:12 +0530   plain\n"
               "2 files, " FAT_OR_EXT4("0", "1") " directories, 12 bytes\n");
@@ -771,13 +774,27 @@ TEST(ls_says_being_written_for_a_zero_date_and_keeps_the_columns) {
     run("ls");
     CHECK(strstr(out, FAT_OR_EXT4("           0  being written            new\n",
                                   "           3  2026-11-28 09:05 UTC     new\n")) != NULL);
-    CHECK(strstr(out, "       <dir>                           sub/\n") != NULL);   // no date, no phrase
+    CHECK(strstr(out, FAT_OR_EXT4("       <dir>                           sub/\n",   // no date,
+                                  "       <dir>  1970-01-01 00:00 UTC     sub/\n")) != NULL);   // no phrase
     const char *a = ls_line("plain"), *b = ls_line("new");
     CHECK(a && b && strchr(a, '\n') - a - 5 == strchr(b, '\n') - b - 3);   // names line up
     CHECK(strstr(out, FAT_OR_EXT4("3 files, 1 directories, 12 bytes\n",
                                   "3 files, 2 directories, 15 bytes\n")) != NULL);
     fs_close(&f);
 }
+
+#ifdef SOS_EXT4_TWIN_TEST
+// Over ext4 0 is a date, 1970-01-01, which every page of the man bundle has (`tar --mtime=@0`):
+// ls shows it, not "being written" (decision of 2026-12-14; FatFs can't hold it).
+TEST(ls_shows_a_zero_date_over_ext4) {
+    setup();
+    card_add("/old", false, "abc");
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/old", 0), FS_OK);
+    run("ls");
+    CHECK(strstr(out, "           3  1970-01-01 00:00 UTC     old\n") != NULL);
+    CHECK(strstr(out, "being written") == NULL);
+}
+#endif
 
 TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
     setup();
@@ -1364,6 +1381,9 @@ TEST_MAIN(
     RUN(missing_names_take_a_step_each);
     RUN(ls_shows_the_saved_zone);
     RUN(ls_says_being_written_for_a_zero_date_and_keeps_the_columns);
+#ifdef SOS_EXT4_TWIN_TEST
+    RUN(ls_shows_a_zero_date_over_ext4);
+#endif
     RUN(redirect_syncs_the_file_once_a_second_and_not_before);
     RUN(a_stalled_stream_is_synced_by_the_tick_within_a_second);
     RUN(tee_ends_once_when_the_ticks_sync_fails);
