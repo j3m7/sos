@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # Write a provisioning file by asking questions: the Wi-Fi networks, the hostname, the SSH keys
-# to trust (offering the public keys in ~/.ssh), the console password, the time zone, and, if
+# to trust, for root and an everyday user (offering the public keys in ~/.ssh), the console password, the time zone, and, if
 # wanted, the optional settings. The fields and their limits are those of provision.conf.example
 # and tools/host/mkconfig.c; what is left blank is left out of the file and gets the board's
 # default. The file holds passwords: it is written readable by you alone (mode 600), whole or
@@ -21,7 +21,7 @@ out=${1:-$root/provision.conf}
 [[ -t 0 ]] || { echo "setup-provision: needs a terminal to ask its questions" >&2; exit 2; }
 
 lines=()         # the file's "name = value" lines, in order
-ssid='' pw='' host='' pick='' cpw='' tz='' v=''     # the answers (ask assigns them by name)
+ssid='' pw='' host='' pick='' cpw='' tz='' v='' euser=''     # the answers (ask assigns them by name)
 say() { printf '%s\n' "$@"; }
 add() { lines+=("$1 = $2"); }
 
@@ -84,7 +84,24 @@ done
 echo
 
 # SSH keys: the public keys in ~/.ssh of a type the board takes, by number, or pasted lines.
+# Each is trusted for root and, if one is named, an everyday user: the board's users are root
+# and the names in the keys' lines (more can be added on the console with `user add`).
 say "== SSH login: the public keys to trust (ssh-ed25519 or ecdsa-sha2-nistp256, up to 8)"
+say "Each key logs in as root, and as one everyday user if you name one (a lowercase letter," \
+    "then lowercase letters, digits, _ or -; up to 16 characters; not root)."
+user_re='^[a-z][a-z0-9_-]{0,15}$'
+default_user=${USER:-${LOGNAME:-}}
+[[ $default_user =~ $user_re ]] || default_user=
+while :; do
+    if [[ -n $default_user ]]; then ask euser "Everyday user (- for none: root only)" "$default_user"
+    else ask euser "Everyday user (blank: root only)"; fi
+    [[ $euser == - ]] && euser=
+    [[ -z $euser ]] && break
+    [[ $euser =~ $user_re && $euser != root && $euser != console && $euser != cron &&
+       $euser != lua && ! $euser =~ ^ssh[0-9]+$ && $euser != ssh-* ]] && break
+    say "Not a name the board takes."
+done
+key_users=root${euser:+,$euser}
 key_re='^(ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/]+=*( .*)?$'
 found=() ; shown=()
 for f in "$HOME"/.ssh/*.pub; do
@@ -121,7 +138,7 @@ while ((${#keys[@]} < 8)); do
         say "Neither numbers from the list nor an ssh-ed25519 or ecdsa-sha2-nistp256 line."
     fi
 done
-for k in "${keys[@]}"; do add ssh_key "$k"; done
+for k in "${keys[@]}"; do add ssh_key "$key_users $k"; done
 ((${#keys[@]} > 0)) || say "(No key: nobody can log in over SSH; the serial console only.)"
 echo
 

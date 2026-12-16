@@ -295,15 +295,37 @@ void settings_init(void) {
     store.now = now_utc;
 #ifdef SOS_TEST_CONFIG_SCHEMA_BUMP
     log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
-            "config: TEST BUILD: writes schema 13 (SOS_TEST_CONFIG_SCHEMA_BUMP); normal images "
+            "config: TEST BUILD: writes schema 14 (SOS_TEST_CONFIG_SCHEMA_BUMP); normal images "
             "will keep these records and not load them until the sectors are restored");
 #endif
 
     uint32_t seq;
-    unsigned repaired;
+    config_dropped_t dropped;
     config_slot_info_t newer;
-    if (config_load_repaired(&store, &live, &seq, &repaired)) {
+    if (config_load_dropped(&store, &live, &seq, &dropped)) {
+        unsigned repaired = dropped.repaired;
         log_msg(SOS_LOG_AUTH | SOS_LOG_INFO, "config: loaded (revision %lu)", (unsigned long)seq);
+        // Trusted keys from a record that predates users: dropped, since nothing says whom
+        // they were for (docs/design/users.md §4.4). The record is saved again below, so this
+        // is said once.
+        if (dropped.old_keys)
+            log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
+                    "config: %u trusted key%s from before users %s dropped; add one with "
+                    "'key add root <key>' on the console (no SSH logins until then)",
+                    dropped.old_keys, dropped.old_keys == 1 ? "" : "s",
+                    dropped.old_keys == 1 ? "was" : "were");
+        if (dropped.bad_users)
+            log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
+                    "config: stored users dropped: %u (a bad or repeated name or uid)",
+                    dropped.bad_users);
+        if (dropped.bad_keys)
+            log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
+                    "config: stored keys dropped: %u (malformed, repeated, or listed for no "
+                    "user that exists)", dropped.bad_keys);
+        if (dropped.bad_key_users)
+            log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
+                    "config: stored key users dropped: %u (no such user)",
+                    dropped.bad_key_users);
         // A field the stored record has no valid value for (written without setup or mkconfig):
         // its default is in use, and the record isn't rewritten until something else saves.
         if (repaired & CONFIG_REPAIRED_HOSTNAME)

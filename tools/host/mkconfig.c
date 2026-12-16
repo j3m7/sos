@@ -122,6 +122,69 @@ static const char *apply_wifi(wifi_list_t *w, const char *name, const char *valu
     return set_text(w->nets[i].password, sizeof(w->nets[0].password), value, config_check_password);
 }
 
+// ssh_key = <users> <authorized_keys line> (docs/design/users.md §4.5): the users the key may log
+// in as, separated by commas ("root", or a name that makes the user), then the key's line. A
+// name other than root makes the user if an earlier line hasn't, so users are made in the
+// order the file names them. The same key on two lines is one key listed for both lines' users.
+// A line with no users (its first word is the key's type) is refused, saying how to write it.
+static const char *apply_key(sos_config_t *cfg, const char *value, char *msg, size_t msglen) {
+    static const char how[] = "write the users first, comma-separated: ssh_key = root,alice "
+                              "ssh-ed25519 AAAA... laptop";
+    size_t wl = strcspn(value, " \t");
+    const char *line = value + wl + strspn(value + wl, " \t");
+    if (!strncmp(value, "ssh-", 4) || !strncmp(value, "ecdsa-", 6) || !strncmp(value, "sk-", 3)) {
+        snprintf(msg, msglen, "no users before the key: %s", how);
+        return msg;
+    }
+    if (!wl || !*line) {
+        snprintf(msg, msglen, "users and a key expected: %s", how);
+        return msg;
+    }
+    config_key_t key;
+    const char *err = config_key_parse(line, &key);
+    if (err)
+        return err;
+    // The names, checked all before any user is made, so a bad one leaves nothing behind (the
+    // caller drops the configuration then anyway).
+    char list[CONFIG_KEY_USERS_MAX * (CONFIG_USER_NAME_MAX + 1) + 2];
+    if (wl >= sizeof(list))
+        return "too many users for one key (root and 7 others)";
+    memcpy(list, value, wl);
+    list[wl] = '\0';
+    char *names[CONFIG_KEY_USERS_MAX + 1];
+    unsigned n = 0;
+    for (char *p = list;;) {
+        char *comma = strchr(p, ',');
+        if (comma)
+            *comma = '\0';
+        if (n == CONFIG_KEY_USERS_MAX)
+            return "too many users for one key (root and 7 others)";
+        if (!*p) {
+            snprintf(msg, msglen, "an empty name in the list of users: %s", how);
+            return msg;
+        }
+        if (strcmp(p, "root") && (err = config_check_username(p))) {
+            snprintf(msg, msglen, "user %s: %s", p, err);
+            return msg;
+        }
+        names[n++] = p;
+        if (!comma)
+            break;
+        p = comma + 1;
+    }
+    for (unsigned i = 0; i < n; i++) {
+        int uid = config_user_find(cfg, names[i]);
+        if (uid < 0) {
+            uint16_t made;
+            if ((err = config_user_add(cfg, names[i], &made)))
+                return err;
+            uid = made;
+        }
+        key.uids[key.uid_count++] = (uint16_t)uid;
+    }
+    return config_key_add(cfg, &key);
+}
+
 static const char *apply(sos_config_t *cfg, const char *name, const char *value, char *msg,
                          size_t msglen) {
     if (!strcmp(name, "tz"))
@@ -157,11 +220,8 @@ static const char *apply(sos_config_t *cfg, const char *name, const char *value,
     }
     if (!strcmp(name, "nts_server"))
         return set_text(cfg->ntp_server, sizeof(cfg->ntp_server), value, config_check_ntp_server);
-    if (!strcmp(name, "ssh_key")) {
-        config_key_t key;
-        const char *err = config_key_parse(value, &key);
-        return err ? err : config_key_add(cfg, &key);
-    }
+    if (!strcmp(name, "ssh_key"))
+        return apply_key(cfg, value, msg, msglen);
     if (!strcmp(name, "console_password"))
         return set_text(cfg->console_password, sizeof(cfg->console_password), value,
                         config_check_console_password);
@@ -379,7 +439,7 @@ int main(int argc, char **argv) {
     for (unsigned i = 1; i < config_wifi_count(&cfg); i++)
         printf(", then %s (%s)", cfg.wifi[i].ssid,
                cfg.wifi[i].password[0] ? "password set" : "open");
-    printf(", %u trusted key(s)", cfg.key_count);
+    printf(", %u user(s) besides root, %u trusted key(s)", cfg.user_count, cfg.key_count);
     if (cfg.tz_name[0])
         printf(", time zone %s", cfg.tz_name);
     printf("\n");

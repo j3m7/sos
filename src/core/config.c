@@ -39,7 +39,7 @@ _Static_assert(offsetof(record_header_t, format) == CONFIG_FORMAT_OFFSET,
 // A record fits in one slot: CONFIG_TLV_WORST_CASE (checked below, and against
 // config_tlv_worst_case() by tests/test_config.c); config_save() refuses one that wouldn't.
 #define PAYLOAD_MAX (CONFIG_SLOT_SIZE - HEADER_LEN - SEALER_OVERHEAD)
-_Static_assert(CONFIG_TLV_WORST_CASE <= PAYLOAD_MAX, "the longest schema 11 payload fits, sealed");
+_Static_assert(CONFIG_TLV_WORST_CASE <= PAYLOAD_MAX, "the longest payload fits a slot, sealed");
 
 // The first schema this firmware reads: 11, the first field payload. Schema 10 (stage 1's raw
 // struct) is no longer read since stage 5 of #351: such a record is a bad header.
@@ -61,9 +61,14 @@ static bool migrate(sos_config_t *c, unsigned from) {
             // 11 -> 12: the SSH user name (tag 4) is retired; nothing reads it. Its value was
             // already left out at decoding.
             break;
-#ifdef SOS_TEST_CONFIG_SCHEMA_BUMP
         case 12:
-            // 12 -> 13: test builds only (config.h); nothing changes.
+            // 12 -> 13: users. The trusted keys of a schema 12 record (tag 5, retired) have no
+            // user and nothing here guesses one, so they were dropped at decoding and counted
+            // (docs/design/users.md §4.4). Everything else stays.
+            break;
+#ifdef SOS_TEST_CONFIG_SCHEMA_BUMP
+        case 13:
+            // 13 -> 14: test builds only (config.h); nothing changes.
             break;
 #endif
         default:
@@ -126,6 +131,254 @@ bool config_sd_card_detect_ok(unsigned stored) {
            (stored <= CONFIG_SD_CARD_DETECT_MAX && !pins_reserved(stored - 1));
 }
 
+
+// --- users (docs/design/users.md §4.1, §4.3) -----------------------------------------------------
+
+#define USERNAME_ROOT "root"
+
+// Does name only hold what a user's name may: a lowercase letter, then lowercase letters,
+// digits, '_' or '-'?
+static const char *username_shape(const char *name) {
+    size_t n = strlen(name);
+    if (n == 0 || n > CONFIG_USER_NAME_MAX)
+        return "a user name is 1 to 16 characters";
+    if (name[0] < 'a' || name[0] > 'z')
+        return "a user name starts with a lowercase letter";
+    for (size_t i = 1; i < n; i++) {
+        char ch = name[i];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'))
+            return "a user name has only lowercase letters, digits, '_' and '-'";
+    }
+    return NULL;
+}
+
+const char *config_check_username(const char *name) {
+    const char *err = username_shape(name);
+    if (err)
+        return err;
+    if (!strcmp(name, USERNAME_ROOT))
+        return "root is always there";
+    // The names the system shows for what isn't a user (who, the log, cron's lines): a session
+    // is "ssh1", "ssh2", ...
+    if (!strcmp(name, "console") || !strcmp(name, "cron") || !strcmp(name, "lua"))
+        return "that name is what the system shows for something that isn't a user";
+    if (!strncmp(name, "ssh", 3)) {
+        const char *rest = name + 3;
+        bool digits = *rest != '\0';
+        for (const char *d = rest; *d; d++)
+            digits = digits && *d >= '0' && *d <= '9';
+        if (digits)
+            return "that name is what the system shows for an SSH session";
+        if (!strncmp(name, "ssh-", 4))
+            return "a name starting 'ssh-' could be read as a key type";
+    }
+    return NULL;
+}
+
+unsigned config_next_uid(const sos_config_t *cfg) {
+    unsigned n = cfg->next_uid ? cfg->next_uid : CONFIG_UID_FIRST;
+    return n > CONFIG_UID_LAST ? 0 : n;
+}
+
+int config_user_find(const sos_config_t *cfg, const char *name) {
+    if (!strcmp(name, USERNAME_ROOT))
+        return CONFIG_UID_ROOT;
+    for (unsigned i = 0; i < cfg->user_count && i < CONFIG_MAX_USERS; i++)
+        if (!strcmp(cfg->users[i].name, name))
+            return cfg->users[i].uid;
+    return -1;
+}
+
+const char *config_user_name(const sos_config_t *cfg, uint16_t uid) {
+    if (uid == CONFIG_UID_ROOT)
+        return USERNAME_ROOT;
+    for (unsigned i = 0; i < cfg->user_count && i < CONFIG_MAX_USERS; i++)
+        if (cfg->users[i].uid == uid)
+            return cfg->users[i].name;
+    return NULL;
+}
+
+const char *config_user_add(sos_config_t *cfg, const char *name, uint16_t *uid) {
+    const char *err = config_check_username(name);
+    if (err)
+        return err;
+    if (config_user_find(cfg, name) >= 0)
+        return "there is a user with that name";
+    if (cfg->user_count >= CONFIG_MAX_USERS)
+        return "the user list is full (7 users besides root)";
+    unsigned next = config_next_uid(cfg);
+    if (!next)
+        return "no user ids are left";
+    config_user_t *u = &cfg->users[cfg->user_count++];
+    memset(u, 0, sizeof(*u));
+    u->uid = (uint16_t)next;
+    strcpy(u->name, name);
+    cfg->next_uid = (uint16_t)(next + 1);       // never goes back, so the uid isn't given out twice
+    if (uid)
+        *uid = u->uid;
+    return NULL;
+}
+
+const char *config_user_remove(sos_config_t *cfg, const char *name, unsigned *keys_removed) {
+    unsigned gone = 0;
+    if (keys_removed)
+        *keys_removed = 0;
+    if (!strcmp(name, USERNAME_ROOT))
+        return "root can't be removed";
+    unsigned at = 0;
+    while (at < cfg->user_count && strcmp(cfg->users[at].name, name))
+        at++;
+    if (at == cfg->user_count)
+        return "there is no such user";
+    uint16_t uid = cfg->users[at].uid;
+    // Their keys lose them; a key left with nobody goes (design §4.2). Walked from the end so
+    // that a removal doesn't move the ones still to be looked at.
+    for (unsigned k = cfg->key_count; k-- > 0;) {
+        bool removed = false;
+        if (config_key_has_user(&cfg->keys[k], uid))
+            config_key_remove_user(cfg, k, uid, &removed);
+        gone += removed;
+    }
+    memmove(&cfg->users[at], &cfg->users[at + 1],
+            (cfg->user_count - at - 1u) * sizeof(cfg->users[0]));
+    cfg->user_count--;
+    memset(&cfg->users[cfg->user_count], 0, sizeof(cfg->users[0]));
+    if (keys_removed)
+        *keys_removed = gone;
+    return NULL;
+}
+
+unsigned config_user_key_count(const sos_config_t *cfg, uint16_t uid) {
+    unsigned n = 0;
+    for (unsigned k = 0; k < cfg->key_count && k < CONFIG_MAX_KEYS; k++)
+        n += config_key_has_user(&cfg->keys[k], uid);
+    return n;
+}
+
+// Is a user table as a record may hold it: valid names and uids, none twice, and a next_uid above
+// all of them?
+static bool users_valid_table(const sos_config_t *c) {
+    if (c->user_count > CONFIG_MAX_USERS)
+        return false;
+    if (c->next_uid != 0 && (c->next_uid < CONFIG_UID_FIRST || c->next_uid > CONFIG_UID_EXHAUSTED))
+        return false;
+    for (unsigned i = 0; i < c->user_count; i++) {
+        const config_user_t *u = &c->users[i];
+        if (u->uid < CONFIG_UID_FIRST || u->uid > CONFIG_UID_LAST || c->next_uid <= u->uid ||
+            !terminated(u->name, sizeof(u->name)) || config_check_username(u->name))
+            return false;
+        for (unsigned j = 0; j < i; j++)
+            if (c->users[j].uid == u->uid || !strcmp(c->users[j].name, u->name))
+                return false;
+    }
+    return true;
+}
+
+// Is every key listed for at least one user, only for users that exist, none twice in a list,
+// and no blob twice?
+static bool users_valid_keys(const sos_config_t *c) {
+    for (unsigned k = 0; k < c->key_count; k++) {
+        const config_key_t *key = &c->keys[k];
+        if (key->uid_count < 1 || key->uid_count > CONFIG_KEY_USERS_MAX)
+            return false;
+        for (unsigned i = 0; i < key->uid_count; i++) {
+            if (!config_user_name(c, key->uids[i]))
+                return false;
+            for (unsigned j = 0; j < i; j++)
+                if (key->uids[j] == key->uids[i])
+                    return false;
+        }
+        for (unsigned j = 0; j < k; j++)
+            if (c->keys[j].len == key->len && !memcmp(c->keys[j].blob, key->blob, key->len))
+                return false;
+    }
+    return true;
+}
+
+static bool users_valid(const sos_config_t *c) {
+    return users_valid_table(c) && users_valid_keys(c);
+}
+
+// A decoded configuration's users and keys, as far as they break the rules above: the bad entry
+// goes, not the record (design D6; docs/design/users.md §4.3). A user whose name breaks the
+// rule or whose uid or name is there twice; a uid on a key that no user has (root aside); a key
+// left with no uid, or one already there. Then next_uid is brought above every uid. Counts what
+// went in *d; returns CONFIG_REPAIRED_FIELDS if anything did.
+static unsigned users_repair(sos_config_t *c, config_dropped_t *d) {
+    unsigned r = 0;
+    unsigned kept = 0;
+    for (unsigned i = 0; i < c->user_count; i++) {
+        const config_user_t *u = &c->users[i];
+        bool ok = u->uid >= CONFIG_UID_FIRST && u->uid <= CONFIG_UID_LAST &&
+                  !config_check_username(u->name);
+        for (unsigned j = 0; ok && j < kept; j++)
+            ok = c->users[j].uid != u->uid && strcmp(c->users[j].name, u->name);
+        if (!ok) {
+            d->bad_users++;
+            r = CONFIG_REPAIRED_FIELDS;
+            continue;
+        }
+        if (kept != i)
+            c->users[kept] = *u;
+        kept++;
+    }
+    for (unsigned i = kept; i < c->user_count; i++)
+        memset(&c->users[i], 0, sizeof(c->users[i]));
+    c->user_count = (uint8_t)kept;
+
+    // The next uid: 0 or in range, and above every uid there is.
+    unsigned floor = 0;
+    for (unsigned i = 0; i < kept; i++)
+        if (c->users[i].uid >= floor)
+            floor = c->users[i].uid + 1u;
+    if (c->next_uid > CONFIG_UID_EXHAUSTED) {
+        c->next_uid = CONFIG_UID_EXHAUSTED;     // a value no uid can follow: none are given out
+        r = CONFIG_REPAIRED_FIELDS;
+    } else if (c->next_uid != 0 && c->next_uid < CONFIG_UID_FIRST) {
+        c->next_uid = 0;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (c->next_uid < floor) {
+        c->next_uid = (uint16_t)floor;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+
+    unsigned keys = 0;
+    for (unsigned k = 0; k < c->key_count; k++) {
+        config_key_t *key = &c->keys[k];
+        unsigned n = 0;
+        for (unsigned i = 0; i < key->uid_count; i++) {
+            bool ok = config_user_name(c, key->uids[i]) != NULL;
+            for (unsigned j = 0; ok && j < n; j++)
+                ok = key->uids[j] != key->uids[i];
+            if (!ok) {
+                d->bad_key_users++;
+                r = CONFIG_REPAIRED_FIELDS;
+                continue;
+            }
+            key->uids[n++] = key->uids[i];
+        }
+        for (unsigned i = n; i < CONFIG_KEY_USERS_MAX; i++)
+            key->uids[i] = 0;
+        key->uid_count = (uint8_t)n;
+        bool twice = false;
+        for (unsigned j = 0; j < keys && !twice; j++)
+            twice = c->keys[j].len == key->len && !memcmp(c->keys[j].blob, key->blob, key->len);
+        if (!n || twice) {
+            d->bad_keys++;
+            r = CONFIG_REPAIRED_FIELDS;
+            continue;
+        }
+        if (keys != k)
+            c->keys[keys] = *key;
+        keys++;
+    }
+    for (unsigned k = keys; k < c->key_count; k++)
+        memset(&c->keys[k], 0, sizeof(c->keys[k]));
+    c->key_count = (uint8_t)keys;
+    return r;
+}
+
 // Is a configuration within bounds? (config_priv.h)
 bool config_contents_valid(const sos_config_t *c) {
     if (c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX || c->wifi_powersave > 1 ||
@@ -170,7 +423,7 @@ bool config_contents_valid(const sos_config_t *c) {
         if (c->keys[i].len == 0 || c->keys[i].len > CONFIG_KEY_BLOB_MAX ||
             !terminated(c->keys[i].comment, sizeof(c->keys[i].comment)))
             return false;
-    return true;
+    return users_valid(c);
 }
 
 
@@ -327,10 +580,11 @@ static bool open_payload(const config_store_t *store, const uint8_t *record, uin
 // A format 3 record (the magic and CONFIG_FORMAT_3 checked): its kind, *info from the header.
 // For PLAIN and SEALED, *tmp holds the configuration (schema info->schema, checked; fields of a
 // newer schema this firmware doesn't know in tmp->carry) and *repaired gets the
-// CONFIG_REPAIRED_FIELDS bit if fields were set back to their defaults; otherwise *tmp is wiped.
+// CONFIG_REPAIRED_FIELDS bit if fields were set back to their defaults (and d what was left out
+// of the users and keys); otherwise *tmp is wiped.
 static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t *record,
                                      config_slot_info_t *info, sos_config_t *tmp,
-                                     unsigned *repaired) {
+                                     config_dropped_t *d) {
     record_header_t h;
     memcpy(&h, record, sizeof(h));
     info->sealed = (h.flags & FLAG_SEALED) != 0;
@@ -386,13 +640,14 @@ static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t 
         len = h.payload_len - SEALER_OVERHEAD;
     }
     unsigned r = 0;
-    int rc = config_tlv_decode(payload, len, sealed, tmp, &r);
+    memset(d, 0, sizeof(*d));
+    int rc = config_tlv_decode(payload, len, sealed, tmp, &r, d);
     if (sealed)
         config_wipe(&io, sizeof(io));
     if (rc == CONFIG_TLV_OK && !verifier_consistent(tmp))
         rc = CONFIG_TLV_BAD;
     if (rc == CONFIG_TLV_OK)
-        r |= repair_values(tmp);
+        r |= repair_values(tmp) | users_repair(tmp, d);
     // A newer firmware's record this firmware can't take exactly as it is (its lists grew, a
     // field grew or holds a value only the newer firmware allows, its fields don't fit in
     // carry[]) is kept and not used: loading it repaired would write the change back under the
@@ -410,8 +665,7 @@ static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t 
         tmp->carry_schema = h.schema;
         tmp->carry_min_schema = h.min_schema;
     }
-    if (repaired)
-        *repaired = r;
+    d->repaired = r;
     return sealed ? CONFIG_SLOT_SEALED : CONFIG_SLOT_PLAIN;
 }
 
@@ -424,9 +678,10 @@ static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t 
 // is wiped).
 static config_slot_kind_t slot_inspect(const config_store_t *store, unsigned slot,
                                        config_slot_info_t *info, sos_config_t *out,
-                                       unsigned *repaired) {
+                                       config_dropped_t *dropped) {
     sos_config_t *tmp = &scratch.cfg;
-    unsigned r = 0;
+    config_dropped_t d;
+    memset(&d, 0, sizeof(d));
     const uint8_t *record = store->read(store->ctx, slot);
     memset(info, 0, sizeof(*info));
     uint32_t magic;
@@ -456,7 +711,7 @@ static config_slot_kind_t slot_inspect(const config_store_t *store, unsigned slo
         return info->kind = CONFIG_SLOT_BAD_HEADER;
     }
     if (format == CONFIG_FORMAT_3) {
-        kind = f3_inspect(store, record, info, tmp, &r);
+        kind = f3_inspect(store, record, info, tmp, &d);
         from = info->schema;
     } else {
         return info->kind = CONFIG_SLOT_BAD_HEADER;
@@ -465,8 +720,8 @@ static config_slot_kind_t slot_inspect(const config_store_t *store, unsigned slo
         kind = CONFIG_SLOT_INVALID;
     if ((kind == CONFIG_SLOT_PLAIN || kind == CONFIG_SLOT_SEALED) && out) {
         memcpy(out, tmp, sizeof(*out));
-        if (repaired)
-            *repaired = r;
+        if (dropped)
+            *dropped = d;
     }
     config_wipe(&scratch, sizeof(scratch));
     return info->kind = kind;
@@ -608,23 +863,24 @@ static unsigned repair_fields(sos_config_t *cfg) {
     return repaired;
 }
 
-bool config_load_repaired(const config_store_t *store, sos_config_t *cfg, uint32_t *seq,
-                          unsigned *repaired) {
+bool config_load_dropped(const config_store_t *store, sos_config_t *cfg, uint32_t *seq,
+                         config_dropped_t *dropped) {
     slots_t s;
     config_defaults(cfg);
-    if (repaired)
-        *repaired = 0;
+    config_dropped_t d;
+    memset(&d, 0, sizeof(d));
+    if (dropped)
+        *dropped = d;
     scan(store, &s);
     config_slot_info_t info;
-    unsigned fields = 0;
-    if (s.newest < 0 || stored_kind(slot_inspect(store, (unsigned)s.newest, &info, cfg,
-                                                 &fields)) == CONFIG_STORED_NONE) {
+    if (s.newest < 0 || stored_kind(slot_inspect(store, (unsigned)s.newest, &info, cfg, &d)) ==
+                            CONFIG_STORED_NONE) {
         config_defaults(cfg);
         return false;
     }
-    unsigned fixed = repair_fields(cfg) | fields;
-    if (repaired)
-        *repaired = fixed;
+    d.repaired |= repair_fields(cfg);
+    if (dropped)
+        *dropped = d;
     // This byte was padding before it became rtc_offset. A value out of range can only be left
     // over from that, so it means "none" instead of making the whole record invalid.
     if (cfg->rtc_offset < CONFIG_RTC_OFFSET_MIN || cfg->rtc_offset > CONFIG_RTC_OFFSET_MAX)
@@ -639,6 +895,15 @@ bool config_load_repaired(const config_store_t *store, sos_config_t *cfg, uint32
     if (seq)
         *seq = info.seq;
     return true;
+}
+
+bool config_load_repaired(const config_store_t *store, sos_config_t *cfg, uint32_t *seq,
+                          unsigned *repaired) {
+    config_dropped_t d;
+    bool ok = config_load_dropped(store, cfg, seq, &d);
+    if (repaired)
+        *repaired = ok ? d.repaired : 0;
+    return ok;
 }
 
 bool config_load(const config_store_t *store, sos_config_t *cfg, uint32_t *seq) {
@@ -1074,20 +1339,62 @@ const char *config_key_type(const config_key_t *key, char *buf, size_t buflen) {
 }
 
 bool config_key_find(const sos_config_t *cfg, const uint8_t *blob, size_t len) {
-    for (unsigned i = 0; i < cfg->key_count; i++)
+    return config_key_index(cfg, blob, len) >= 0;
+}
+
+int config_key_index(const sos_config_t *cfg, const uint8_t *blob, size_t len) {
+    for (unsigned i = 0; i < cfg->key_count && i < CONFIG_MAX_KEYS; i++)
         if (cfg->keys[i].len == len && !memcmp(cfg->keys[i].blob, blob, len))
+            return (int)i;
+    return -1;
+}
+
+bool config_key_has_user(const config_key_t *key, uint16_t uid) {
+    for (unsigned i = 0; i < key->uid_count && i < CONFIG_KEY_USERS_MAX; i++)
+        if (key->uids[i] == uid)
             return true;
     return false;
+}
+
+bool config_key_listed(const sos_config_t *cfg, const uint8_t *blob, size_t len, uint16_t uid) {
+    int i = config_key_index(cfg, blob, len);
+    return i >= 0 && config_key_has_user(&cfg->keys[i], uid);
 }
 
 const char *config_key_add(sos_config_t *cfg, const config_key_t *key) {
     if (key->len == 0 || key->len > CONFIG_KEY_BLOB_MAX)
         return "invalid key";
-    if (config_key_find(cfg, key->blob, key->len))
-        return "key is already trusted";
-    if (cfg->key_count >= CONFIG_MAX_KEYS)
-        return "key list is full (8 keys)";
-    cfg->keys[cfg->key_count++] = *key;
+    if (key->uid_count == 0 || key->uid_count > CONFIG_KEY_USERS_MAX)
+        return "a key is trusted for at least one user";
+    for (unsigned i = 0; i < key->uid_count; i++)
+        if (!config_user_name(cfg, key->uids[i]))
+            return "there is no such user";
+    int at = config_key_index(cfg, key->blob, key->len);
+    if (at < 0) {
+        if (cfg->key_count >= CONFIG_MAX_KEYS)
+            return "key list is full (8 keys)";
+        at = cfg->key_count++;
+        cfg->keys[at] = *key;
+        config_key_t *k = &cfg->keys[at];
+        // Each user once, in the order given.
+        unsigned n = 0;
+        for (unsigned i = 0; i < key->uid_count; i++) {
+            bool seen = false;
+            for (unsigned j = 0; j < n; j++)
+                seen = seen || k->uids[j] == key->uids[i];
+            if (!seen)
+                k->uids[n++] = key->uids[i];
+        }
+        for (unsigned i = n; i < CONFIG_KEY_USERS_MAX; i++)
+            k->uids[i] = 0;
+        k->uid_count = (uint8_t)n;
+        return NULL;
+    }
+    // Already trusted: the key gains the users it didn't have, and keeps its comment.
+    config_key_t *k = &cfg->keys[at];
+    for (unsigned i = 0; i < key->uid_count; i++)
+        if (!config_key_has_user(k, key->uids[i]))
+            k->uids[k->uid_count++] = key->uids[i];
     return NULL;
 }
 
@@ -1098,6 +1405,26 @@ bool config_key_remove(sos_config_t *cfg, unsigned index) {
             (cfg->key_count - index - 1) * sizeof(cfg->keys[0]));
     cfg->key_count--;
     memset(&cfg->keys[cfg->key_count], 0, sizeof(cfg->keys[0]));
+    return true;
+}
+
+bool config_key_remove_user(sos_config_t *cfg, unsigned index, uint16_t uid, bool *key_removed) {
+    if (key_removed)
+        *key_removed = false;
+    if (index >= cfg->key_count || !config_key_has_user(&cfg->keys[index], uid))
+        return false;
+    config_key_t *k = &cfg->keys[index];
+    unsigned at = 0;
+    while (k->uids[at] != uid)
+        at++;
+    memmove(&k->uids[at], &k->uids[at + 1], (k->uid_count - at - 1u) * sizeof(k->uids[0]));
+    k->uid_count--;
+    k->uids[k->uid_count] = 0;
+    if (k->uid_count == 0) {
+        config_key_remove(cfg, index);
+        if (key_removed)
+            *key_removed = true;
+    }
     return true;
 }
 

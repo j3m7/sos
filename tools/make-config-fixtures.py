@@ -24,7 +24,11 @@
 #   f3-s10-{plain,sealed}.bin        schema 10: stage 1's payload, the raw struct (2292 bytes)
 #   f3-s11-{plain,sealed}.bin        schema 11: tag-length-value, encoded here from the tag table
 #                                    in the design note (not from config_tlv.c)
-#   f3-s13-{plain,sealed}.bin        schema 13, min_schema 11: as schema 11 plus three fields a
+#   f3-s12-{plain,sealed}.bin        schema 12, min_schema 11: as schema 11 less the retired SSH
+#                                    user name (tag 4). Its trusted keys (tag 5) have no users
+#   f3-s13-{plain,sealed}.bin        schema 13, min_schema 13: users and the keys listed for them
+#                                    (tags 34 to 36, docs/design/users.md §4.3) in place of tag 5
+#   f3-s14-{plain,sealed}.bin        schema 14, min_schema 11: as schema 11 plus three fields a
 #                                    newer firmware added (ids 300, 301 SECRET, 302 PROVISION)
 # Writer "fixture", saved_at 1764400000.
 #
@@ -226,6 +230,11 @@ TAGS = [
     (18, "temp_offset", "i16"), (19, "wifi_extra", "nets"), (20, "log_rotate_days", "u16"),
     (21, "log_rotate_minute", "u16"), (22, "tz_name", "str"), (23, "tz_rule", "str"),
 ]
+# Users and the keys' users (schema 13): (uid, name) and, for each of the two keys of VALUES, the
+# uids it is listed for. next_uid is the uid after the last one given out.
+USERS = [(1000, b"alice"), (1001, b"bob")]
+NEXT_UID = 1002
+KEY_UIDS = [[0, 1000], [1001]]
 NEWER_FIELDS = [(300, b"a newer setting"), (301 | SECRET, b"a newer secret"),
                 (302 | PROVISION, b"provision me")]
 
@@ -242,11 +251,15 @@ def allowed(tag, sealed):
     return True
 
 
-def tlv_payload(sealed, newer=False):
+def tlv_payload(sealed, newer=False, schema=11):
     out = b""
     for tag, name, kind in TAGS:
         if not allowed(tag, sealed):
             continue
+        if schema >= 12 and tag == 4:
+            continue                    # the SSH user name, retired in schema 12
+        if schema >= 13 and tag == 5:
+            continue                    # the keys of schema 12 had no users: gone in 13
         v = VALUES[name]
         if kind == "str":
             text = v.split(b"\0", 1)[0]
@@ -269,6 +282,19 @@ def tlv_payload(sealed, newer=False):
                     break
                 password = e[33:97].split(b"\0", 1)[0]
                 out += tlv(tag, bytes([len(ssid)]) + ssid + password)
+    if schema >= 13:
+        # The table's last three fields, after tag 23 (and the zero ones between): the users,
+        # the next uid, the keys with their uids.
+        for uid, name in USERS:
+            out += tlv(34, struct.pack("<H", uid) + name)
+        out += tlv(35, struct.pack("<H", NEXT_UID))
+        v = VALUES["keys"]
+        for k in range(VALUES["key_count"][0]):
+            e = v[k * KEY_SIZE:(k + 1) * KEY_SIZE]
+            blen = struct.unpack("<H", e[0:2])[0]
+            comment = e[130:171].split(b"\0", 1)[0]
+            out += tlv(36, bytes([blen]) + e[2:2 + blen] + bytes([len(comment)]) + comment
+                       + b"".join(struct.pack("<H", u) for u in KEY_UIDS[k]))
     if newer:
         for tag, value in NEWER_FIELDS:
             if allowed(tag, sealed):
@@ -305,7 +331,11 @@ def main():
         files = {
             "f3-s10-%s.bin" % kind: record3(20, 10, 10, sealed, payload(2292, sealed), 0x40),
             "f3-s11-%s.bin" % kind: record3(21, 11, 11, sealed, tlv_payload(sealed), 0x50),
-            "f3-s13-%s.bin" % kind: record3(22, 13, 11, sealed, tlv_payload(sealed, True), 0x60),
+            "f3-s12-%s.bin" % kind: record3(23, 12, 11, sealed,
+                                            tlv_payload(sealed, schema=12), 0x70),
+            "f3-s13-%s.bin" % kind: record3(24, 13, 13, sealed,
+                                            tlv_payload(sealed, schema=13), 0x80),
+            "f3-s14-%s.bin" % kind: record3(22, 14, 11, sealed, tlv_payload(sealed, True), 0x60),
         }
         for name, data in files.items():
             with open(os.path.join(out, name), "wb") as f:

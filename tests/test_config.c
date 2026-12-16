@@ -117,7 +117,7 @@ static void decode_saved(const config_store_t *st, unsigned slot, sos_config_t *
     memset(c, 0, sizeof(*c));
     unsigned repaired = 0;
     CHECK(rd16(slot, 12) >= 11);                    // what config_save() writes: fields
-    CHECK_EQ(config_tlv_decode(payload, len, sealed, c, &repaired), CONFIG_TLV_OK);
+    CHECK_EQ(config_tlv_decode(payload, len, sealed, c, &repaired, NULL), CONFIG_TLV_OK);
 }
 
 // Write *c into `slot` as a raw record: legacy (format 1/2, `length` bytes) or format 3 schema
@@ -134,7 +134,11 @@ static void raw_from_cfg(const sos_config_t *c, config_raw_t *r) {
     memcpy(r->hostname, c->hostname, sizeof(r->hostname));
     strcpy(r->ssh_user, "admin");
     r->key_count = c->key_count;
-    memcpy(r->keys, c->keys, sizeof(r->keys));
+    for (unsigned i = 0; i < CONFIG_MAX_KEYS; i++) {
+        r->keys[i].len = c->keys[i].len;
+        memcpy(r->keys[i].blob, c->keys[i].blob, sizeof(r->keys[i].blob));
+        memcpy(r->keys[i].comment, c->keys[i].comment, sizeof(r->keys[i].comment));
+    }
     r->ntp_sync_hours = c->ntp_sync_hours;
     memcpy(r->ntp_server, c->ntp_server, sizeof(r->ntp_server));
     memcpy(r->certs_hash, c->certs_hash, sizeof(r->certs_hash));
@@ -232,6 +236,13 @@ static void to_schema10(const config_store_t *st, unsigned slot) {
 // ...and by the fourth (before wifi_country existed).
 #define V4_LENGTH 1640
 
+// Add a key listed for root alone: what most of these tests need a trusted key to be.
+static const char *key_add_root(sos_config_t *c, config_key_t *k) {
+    k->uid_count = 1;
+    k->uids[0] = CONFIG_UID_ROOT;
+    return config_key_add(c, k);
+}
+
 static void sample(sos_config_t *c, const char *ssid) {
     config_defaults(c);
     strcpy(c->wifi[0].ssid, ssid);
@@ -239,7 +250,7 @@ static void sample(sos_config_t *c, const char *ssid) {
     strcpy(c->hostname, "pico");
     config_key_t k;
     CHECK(config_key_parse(ED25519_LINE, &k) == NULL);
-    CHECK(config_key_add(c, &k) == NULL);
+    CHECK(key_add_root(c, &k) == NULL);
 }
 
 // --- storage ------------------------------------------------------------------------------------
@@ -772,13 +783,18 @@ TEST(key_list_add_find_remove) {
     config_defaults(&c);
     CHECK(config_key_parse(ED25519_LINE, &ed) == NULL);
     CHECK(config_key_parse(ECDSA_LINE, &ec) == NULL);
-    CHECK(config_key_add(&c, &ed) == NULL);
-    CHECK(config_key_add(&c, &ec) == NULL);
-    CHECK(config_key_add(&c, &ed) != NULL);                                 // duplicate
+    CHECK_EQ(ed.uid_count, 0);                                              // the parser lists no one
+    CHECK(config_key_add(&c, &ed) != NULL);                                 // a key needs a user
+    CHECK(key_add_root(&c, &ed) == NULL);
+    CHECK(key_add_root(&c, &ec) == NULL);
+    CHECK(key_add_root(&c, &ed) == NULL);                                   // again: nothing changes
     CHECK_EQ(c.key_count, 2);
+    CHECK_EQ(c.keys[0].uid_count, 1);
     CHECK(config_key_find(&c, ed.blob, ed.len));
     CHECK(config_key_find(&c, ec.blob, ec.len));
     CHECK(!config_key_find(&c, ed.blob, ed.len - 1));                       // prefix isn't a match
+    CHECK_EQ(config_key_index(&c, ec.blob, ec.len), 1);
+    CHECK_EQ(config_key_index(&c, ed.blob, ed.len - 1), -1);
     CHECK(config_key_remove(&c, 0));
     CHECK_EQ(c.key_count, 1);
     CHECK(!config_key_find(&c, ed.blob, ed.len));
@@ -797,7 +813,7 @@ TEST(remove_keeps_order) {
         k.blob[k.len - 1] = (uint8_t)i;
         k.comment[0] = (char)('a' + i);
         k.comment[1] = '\0';
-        CHECK(config_key_add(&c, &k) == NULL);
+        CHECK(key_add_root(&c, &k) == NULL);
     }
     CHECK(config_key_remove(&c, 0));
     CHECK_EQ(c.key_count, 2);
@@ -812,11 +828,254 @@ TEST(key_list_capacity) {
     CHECK(config_key_parse(ED25519_LINE, &k) == NULL);
     for (int i = 0; i < CONFIG_MAX_KEYS; i++) {
         k.blob[k.len - 1] = (uint8_t)i;                                     // distinct keys
-        CHECK(config_key_add(&c, &k) == NULL);
+        CHECK(key_add_root(&c, &k) == NULL);
     }
     k.blob[k.len - 1] = 0xee;
-    CHECK(config_key_add(&c, &k) != NULL);                                  // full
+    CHECK(key_add_root(&c, &k) != NULL);                                    // full
     CHECK_EQ(c.key_count, CONFIG_MAX_KEYS);
+    // A key already there still gains users when the list is full.
+    uint16_t uid;
+    CHECK(config_user_add(&c, "alice", &uid) == NULL);
+    k.blob[k.len - 1] = 3;
+    k.uids[0] = uid;
+    CHECK(config_key_add(&c, &k) == NULL);
+    CHECK_EQ(c.key_count, CONFIG_MAX_KEYS);
+    CHECK_EQ(c.keys[3].uid_count, 2);
+}
+
+// --- users (docs/design/users.md §4.1) -----------------------------------------------------------
+
+TEST(user_names_follow_the_rule) {
+    static const char *const good[] = {
+        "a", "alice", "jmartinez", "a1", "a_b", "a-b", "x0123456789abcde",     // 16 characters
+        "ssh", "sshd", "ssh1a", "consolex", "cro", "lu", "rooter", "r",
+    };
+    for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++)
+        CHECK(config_check_username(good[i]) == NULL);
+    static const char *const bad[] = {
+        "", "root", "console", "cron", "lua", "ssh0", "ssh1", "ssh12", "ssh007",
+        "ssh-", "ssh-ed25519", "ssh-x", "Alice", "ALICE", "1abc", "_a", "-a", "a b", "a.b", "a@b",
+        "a+b", "x0123456789abcdef",                                            // 17 characters
+        "\xc3\xa9", "al\xc3\xad" "ce", "a\tb", "a/b",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK(config_check_username(bad[i]) != NULL);
+}
+
+TEST(user_add_gives_stable_uids) {
+    sos_config_t c;
+    config_defaults(&c);
+    uint16_t uid = 0;
+    CHECK_EQ(config_next_uid(&c), 1000);
+    CHECK(config_user_add(&c, "alice", &uid) == NULL);
+    CHECK_EQ(uid, 1000);
+    CHECK(config_user_add(&c, "bob", &uid) == NULL);
+    CHECK_EQ(uid, 1001);
+    CHECK_EQ(c.user_count, 2);
+    CHECK_EQ(config_user_find(&c, "alice"), 1000);
+    CHECK_EQ(config_user_find(&c, "bob"), 1001);
+    CHECK_EQ(config_user_find(&c, "root"), 0);
+    CHECK_EQ(config_user_find(&c, "carol"), -1);
+    CHECK(!strcmp(config_user_name(&c, 0), "root"));
+    CHECK(!strcmp(config_user_name(&c, 1001), "bob"));
+    CHECK(config_user_name(&c, 1002) == NULL);
+    CHECK(config_user_add(&c, "alice", NULL) != NULL);                      // taken
+    CHECK(config_user_add(&c, "root", NULL) != NULL);
+    CHECK(config_user_add(&c, "Carol", NULL) != NULL);
+    CHECK_EQ(c.user_count, 2);
+    CHECK_EQ(config_next_uid(&c), 1002);
+}
+
+// A removed user's uid is not given again: the next user gets a new one.
+TEST(user_uid_is_never_reused) {
+    sos_config_t c;
+    config_defaults(&c);
+    uint16_t uid;
+    CHECK(config_user_add(&c, "alice", &uid) == NULL);
+    CHECK(config_user_add(&c, "bob", &uid) == NULL);
+    CHECK_EQ(uid, 1001);
+    CHECK(config_user_remove(&c, "bob", NULL) == NULL);                     // the newest one
+    CHECK(config_user_add(&c, "carol", &uid) == NULL);
+    CHECK_EQ(uid, 1002);
+    CHECK(config_user_remove(&c, "alice", NULL) == NULL);
+    CHECK(config_user_remove(&c, "carol", NULL) == NULL);
+    CHECK_EQ(c.user_count, 0);
+    CHECK(config_user_add(&c, "alice", &uid) == NULL);                      // the name may come back
+    CHECK_EQ(uid, 1003);                                                    // the uid does not
+    // It holds through a save and a load.
+    blank_flash();
+    CHECK(config_save(&store, &c));
+    sos_config_t b;
+    CHECK(config_load(&store, &b, NULL));
+    CHECK(config_user_add(&b, "bob", &uid) == NULL);
+    CHECK_EQ(uid, 1004);
+    CHECK_EQ(config_next_uid(&b), 1005);
+}
+
+TEST(user_limits) {
+    sos_config_t c;
+    config_defaults(&c);
+    char name[8];
+    for (unsigned i = 0; i < CONFIG_MAX_USERS; i++) {
+        snprintf(name, sizeof(name), "user%u", i);
+        CHECK(config_user_add(&c, name, NULL) == NULL);
+    }
+    CHECK_EQ(c.user_count, 7);
+    const char *err = config_user_add(&c, "eighth", NULL);
+    CHECK(err && strstr(err, "full"));
+    CHECK_EQ(c.user_count, 7);
+    CHECK_EQ(config_next_uid(&c), 1007);                                    // a refusal gives nothing out
+    // The last uids: 65533 is the last one given out; then none are left.
+    config_defaults(&c);
+    c.next_uid = CONFIG_UID_LAST;
+    uint16_t uid;
+    CHECK(config_user_add(&c, "late", &uid) == NULL);
+    CHECK_EQ(uid, CONFIG_UID_LAST);
+    CHECK_EQ(config_next_uid(&c), 0);
+    err = config_user_add(&c, "later", NULL);
+    CHECK(err && strstr(err, "no user ids"));
+    CHECK_EQ(c.user_count, 1);
+}
+
+// A key can be listed for several users (decision 3), and a key already trusted gains users
+// instead of being stored twice.
+TEST(key_listed_for_two_users) {
+    sos_config_t c;
+    config_defaults(&c);
+    uint16_t alice, bob;
+    CHECK(config_user_add(&c, "alice", &alice) == NULL);
+    CHECK(config_user_add(&c, "bob", &bob) == NULL);
+    config_key_t k, again;
+    CHECK(config_key_parse(ED25519_LINE, &k) == NULL);
+    again = k;
+    k.uid_count = 2;
+    k.uids[0] = CONFIG_UID_ROOT;
+    k.uids[1] = alice;
+    CHECK(config_key_add(&c, &k) == NULL);
+    CHECK_EQ(c.key_count, 1);
+    CHECK_EQ(c.keys[0].uid_count, 2);
+    CHECK(config_key_listed(&c, k.blob, k.len, 0));
+    CHECK(config_key_listed(&c, k.blob, k.len, alice));
+    CHECK(!config_key_listed(&c, k.blob, k.len, bob));
+    CHECK(!config_key_listed(&c, k.blob, k.len - 1, 0));
+    CHECK(config_key_find(&c, k.blob, k.len));
+    // The same key again, for bob and alice: one key, with bob added once; its comment stays.
+    again.uid_count = 2;
+    again.uids[0] = bob;
+    again.uids[1] = alice;
+    strcpy(again.comment, "another label");
+    CHECK(config_key_add(&c, &again) == NULL);
+    CHECK_EQ(c.key_count, 1);
+    CHECK_EQ(c.keys[0].uid_count, 3);
+    CHECK(!strcmp(c.keys[0].comment, "alice@laptop"));
+    CHECK(config_key_listed(&c, k.blob, k.len, bob));
+    CHECK_EQ(config_user_key_count(&c, 0), 1);
+    CHECK_EQ(config_user_key_count(&c, bob), 1);
+    // The same user twice in one call is listed once.
+    config_key_t ec;
+    CHECK(config_key_parse(ECDSA_LINE, &ec) == NULL);
+    ec.uid_count = 3;
+    ec.uids[0] = ec.uids[1] = alice;
+    ec.uids[2] = CONFIG_UID_ROOT;
+    CHECK(config_key_add(&c, &ec) == NULL);
+    CHECK_EQ(c.keys[1].uid_count, 2);
+    CHECK_EQ(c.keys[1].uids[0], alice);
+    CHECK_EQ(c.keys[1].uids[1], 0);
+    // A user that doesn't exist, and no user at all, are refused: nothing changes.
+    config_key_t third = k;
+    third.blob[third.len - 1] ^= 1;
+    third.uid_count = 1;
+    third.uids[0] = 4242;
+    CHECK(config_key_add(&c, &third) != NULL);
+    third.uid_count = 0;
+    CHECK(config_key_add(&c, &third) != NULL);
+    third.uid_count = 2;
+    third.uids[0] = 0;
+    third.uids[1] = 4242;
+    CHECK(config_key_add(&c, &third) != NULL);
+    CHECK_EQ(c.key_count, 2);
+    // An unknown user is refused for a key already there as well.
+    again.uid_count = 1;
+    again.uids[0] = 4242;
+    CHECK(config_key_add(&c, &again) != NULL);
+    CHECK_EQ(c.keys[0].uid_count, 3);
+}
+
+TEST(key_remove_user_removes_the_key_with_its_last) {
+    sos_config_t c;
+    config_defaults(&c);
+    uint16_t alice;
+    CHECK(config_user_add(&c, "alice", &alice) == NULL);
+    config_key_t k;
+    CHECK(config_key_parse(ED25519_LINE, &k) == NULL);
+    k.uid_count = 2;
+    k.uids[0] = CONFIG_UID_ROOT;
+    k.uids[1] = alice;
+    CHECK(config_key_add(&c, &k) == NULL);
+    bool gone = true;
+    CHECK(!config_key_remove_user(&c, 0, 4242, &gone));                     // not listed for them
+    CHECK(!gone);
+    CHECK(!config_key_remove_user(&c, 1, alice, &gone));                    // no such key
+    CHECK(config_key_remove_user(&c, 0, CONFIG_UID_ROOT, &gone));
+    CHECK(!gone);
+    CHECK_EQ(c.key_count, 1);
+    CHECK_EQ(c.keys[0].uid_count, 1);
+    CHECK_EQ(c.keys[0].uids[0], alice);
+    CHECK_EQ(c.keys[0].uids[1], 0);                                         // no stale entry
+    CHECK(!config_key_listed(&c, k.blob, k.len, 0));
+    CHECK(config_key_listed(&c, k.blob, k.len, alice));
+    CHECK(config_key_remove_user(&c, 0, alice, &gone));
+    CHECK(gone);
+    CHECK_EQ(c.key_count, 0);
+    CHECK(!config_key_find(&c, k.blob, k.len));
+    CHECK(fixture_zero(&c.keys[0], sizeof(c.keys[0])));
+}
+
+// Removing a user takes them off every key, and removes the keys they were the only user of;
+// a key shared with someone else stays, listed for the other.
+TEST(user_remove_with_a_shared_key) {
+    sos_config_t c;
+    config_defaults(&c);
+    uint16_t alice, bob;
+    CHECK(config_user_add(&c, "alice", &alice) == NULL);
+    CHECK(config_user_add(&c, "bob", &bob) == NULL);
+    config_key_t k1, k2, k3;
+    CHECK(config_key_parse(ED25519_LINE, &k1) == NULL);
+    CHECK(config_key_parse(ECDSA_LINE, &k2) == NULL);
+    k3 = k1;
+    k3.blob[k3.len - 1] ^= 1;
+    strcpy(k3.comment, "third");
+    k1.uid_count = 2;                       // root and alice
+    k1.uids[0] = 0;
+    k1.uids[1] = alice;
+    k2.uid_count = 1;                       // alice alone
+    k2.uids[0] = alice;
+    k3.uid_count = 2;                       // bob and alice
+    k3.uids[0] = bob;
+    k3.uids[1] = alice;
+    CHECK(config_key_add(&c, &k1) == NULL);
+    CHECK(config_key_add(&c, &k2) == NULL);
+    CHECK(config_key_add(&c, &k3) == NULL);
+    CHECK_EQ(config_user_key_count(&c, alice), 3);
+    unsigned keys_removed = 99;
+    CHECK(config_user_remove(&c, "alice", &keys_removed) == NULL);
+    CHECK_EQ(keys_removed, 1);                                              // k2 only
+    CHECK_EQ(c.user_count, 1);
+    CHECK_EQ(c.key_count, 2);
+    CHECK(config_key_listed(&c, k1.blob, k1.len, 0));                       // root's, as it was
+    CHECK(!config_key_listed(&c, k1.blob, k1.len, alice));
+    CHECK(!config_key_find(&c, k2.blob, k2.len));
+    CHECK(config_key_listed(&c, k3.blob, k3.len, bob));
+    CHECK(!strcmp(c.keys[1].comment, "third"));                             // the order kept
+    CHECK_EQ(c.keys[0].uid_count, 1);
+    CHECK_EQ(c.keys[1].uid_count, 1);
+    CHECK(fixture_zero(&c.keys[2], sizeof(c.keys[2])));
+    CHECK(fixture_zero(&c.users[1], sizeof(c.users[1])));
+    // Root can't be removed, and an unknown name isn't a user.
+    CHECK(config_user_remove(&c, "root", &keys_removed) != NULL);
+    CHECK_EQ(keys_removed, 0);
+    CHECK(config_user_remove(&c, "carol", NULL) != NULL);
+    CHECK_EQ(c.key_count, 2);
 }
 
 TEST(crc32_known_value) {
@@ -2257,6 +2516,9 @@ TEST(tlv_table_rules) {
     // key_count, and the padding the compiler puts after it before keys[].
     memset(covered + offsetof(sos_config_t, key_count), 1,
            offsetof(sos_config_t, keys) - offsetof(sos_config_t, key_count));
+    // user_count, and the padding before users[] and after next_uid.
+    memset(covered + offsetof(sos_config_t, user_count), 1,
+           offsetof(sos_config_t, users) - offsetof(sos_config_t, user_count));
     // The padding between the last field (sd_card_detect, one byte) and carry_schema.
     size_t last_end = offsetof(sos_config_t, sd_card_detect) + 1;
     memset(covered + last_end, 1, offsetof(sos_config_t, carry_schema) - last_end);
@@ -2286,6 +2548,18 @@ static void fill_everything(sos_config_t *c) {
         memset(c->keys[i].comment, (int)('a' + i), CONFIG_KEY_COMMENT_MAX);
     }
     c->key_count = CONFIG_MAX_KEYS;
+    // Seven users with names of the longest length, every key listed for all of them and root.
+    for (unsigned i = 0; i < CONFIG_MAX_USERS; i++) {
+        char name[CONFIG_USER_NAME_MAX + 1];
+        memset(name, (int)('a' + i), CONFIG_USER_NAME_MAX);
+        name[CONFIG_USER_NAME_MAX] = 0;
+        CHECK(config_user_add(c, name, NULL) == NULL);
+    }
+    for (unsigned i = 0; i < CONFIG_MAX_KEYS; i++) {
+        c->keys[i].uid_count = CONFIG_KEY_USERS_MAX;
+        for (unsigned j = 0; j < CONFIG_KEY_USERS_MAX; j++)
+            c->keys[i].uids[j] = j ? c->users[j - 1].uid : CONFIG_UID_ROOT;
+    }
     c->ntp_sync_hours = CONFIG_NTP_SYNC_HOURS_MAX;
     memset(c->ntp_server, 'n', CONFIG_NTP_SERVER_MAX);
     memset(c->certs_hash, 0xc5, sizeof(c->certs_hash));
@@ -2448,9 +2722,9 @@ TEST(tlv_field_repair) {
     tlv_str(&t, 3, longhost);
     tlv_str(&t, 4, "admin");
     uint8_t key_bad[] = { 200, 1, 2, 3 };       // blob length past the value
-    tlv_add(&t, 5, key_bad, sizeof(key_bad));
-    uint8_t key_ok[] = { 3, 1, 2, 3, 'c', 'm' };
-    tlv_add(&t, 5, key_ok, sizeof(key_ok));
+    tlv_add(&t, 36, key_bad, sizeof(key_bad));
+    uint8_t key_ok[] = { 3, 1, 2, 3, 2, 'c', 'm', 0, 0 };     // blob, comment, listed for root
+    tlv_add(&t, 36, key_ok, sizeof(key_ok));
     CHECK_EQ(load_tlv(&store, &t, &c, &loaded), CONFIG_REPAIRED_FIELDS | CONFIG_REPAIRED_HOSTNAME);
     CHECK(loaded);
     CHECK(!strcmp(c.hostname, "sos"));
@@ -2563,17 +2837,17 @@ TEST(tlv_unknown_fields_are_carried) {
     tlv_str(&t, 300, "a newer setting");
     tlv_str(&t, 301 | CONFIG_TAG_SECRET, "a newer secret");
     tlv_str(&t, 302 | CONFIG_TAG_PROVISION, "provision me");
-    put_tlv(&sealed_store, 0, t.b, t.n, 13, 11, 5);
+    put_tlv(&sealed_store, 0, t.b, t.n, 14, 11, 5);
     CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_SEALED);
     CHECK(config_load(&sealed_store, &c, NULL));
-    CHECK_EQ(c.carry_schema, 13);
+    CHECK_EQ(c.carry_schema, 14);
     CHECK_EQ(c.carry_min_schema, 11);
     CHECK(c.carry_len > 0);
     // Saved sealed: the newer firmware's fields come back, the provisioning one doesn't.
     strcpy(c.hostname, "changed");
     CHECK(config_save(&sealed_store, &c));          // slot 1
-    CHECK_EQ(rd16(1, 12), 13);
-    CHECK_EQ(rd16(1, 14), 11);
+    CHECK_EQ(rd16(1, 12), 14);
+    CHECK_EQ(rd16(1, 14), CONFIG_SCHEMA_MIN_WRITE);        // its fields and this firmware's: 13
     CHECK(config_load(&sealed_store, &d, NULL));
     CHECK(!strcmp(d.hostname, "changed"));
     CHECK_EQ(d.carry_len, c.carry_len);
@@ -2593,7 +2867,7 @@ TEST(tlv_unknown_fields_are_carried) {
     CHECK(config_save(&store, &d));
     CHECK(slot_contains(0, "a newer setting"));
     CHECK(!slot_contains(0, "a newer secret"));
-    CHECK_EQ(rd16(0, 12), 13);
+    CHECK_EQ(rd16(0, 12), 14);
 }
 
 // The card-detect pin (#191, tag 24): stored plus one, so a 0 means "not wired"; saved and
@@ -2729,10 +3003,10 @@ TEST(tlv_carry_overflow) {
     blank_flash();
     tlv_base(&t);
     tlv_add(&t, 400, big, sizeof(big) - 4);         // exactly fills carry[]
-    put_tlv(&store, 0, t.b, t.n, 13, 11, 1);
+    put_tlv(&store, 0, t.b, t.n, 14, 11, 1);
     CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_PLAIN);
     tlv_add(&t, 401, big, 1);
-    put_tlv(&store, 0, t.b, t.n, 13, 11, 1);
+    put_tlv(&store, 0, t.b, t.n, 14, 11, 1);
     CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_NEWER);
     put_tlv(&store, 0, t.b, t.n, 11, 11, 1);
     CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_INVALID);
@@ -2744,7 +3018,7 @@ TEST(tlv_carry_overflow) {
 // record of this firmware's own schema makes it invalid.
 TEST(tlv_newer_record_not_taken_exactly_is_kept) {
     static tlv_buf_t t;
-    uint8_t key[] = { 1, 7 };
+    uint8_t key[] = { 1, 7, 0, 0, 0 };              // a key: blob {7}, no comment, root
     char longhost[CONFIG_HOSTNAME_MAX + 9];
     memset(longhost, 'h', sizeof(longhost) - 1);
     longhost[sizeof(longhost) - 1] = 0;
@@ -2753,7 +3027,7 @@ TEST(tlv_newer_record_not_taken_exactly_is_kept) {
         tlv_base(&t);
         if (c == 0)
             for (unsigned i = 0; i <= CONFIG_MAX_KEYS; i++)
-                tlv_add(&t, 5, key, sizeof(key));
+                tlv_add(&t, 36, key, sizeof(key));
         if (c == 1) {
             t.n = 0;
             tlv_str(&t, 1, "HomeNet");
@@ -2766,7 +3040,7 @@ TEST(tlv_newer_record_not_taken_exactly_is_kept) {
         sos_config_t a, b;
         sample(&a, "older");
         CHECK(config_save(&store, &a));             // slot 0, seq 1: an older record
-        put_tlv(&store, 1, t.b, t.n, 13, 11, 2);    // slot 1: the newer firmware's
+        put_tlv(&store, 1, t.b, t.n, 14, 11, 2);    // slot 1: the newer firmware's
         static uint8_t newer[CONFIG_SLOT_SIZE];
         memcpy(newer, flash.slot[1], sizeof(newer));
         CHECK_EQ(kind_of(&store, 1), CONFIG_SLOT_NEWER);
@@ -2792,14 +3066,14 @@ TEST(tlv_newer_record_missing_a_field_loads) {
     tlv_str(&t, 2, "correct horse");
     tlv_str(&t, 3, "pico");                         // no tag 4
     blank_flash();
-    put_tlv(&store, 0, t.b, t.n, 13, 11, 1);
+    put_tlv(&store, 0, t.b, t.n, 14, 11, 1);
     CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_PLAIN);
     sos_config_t c;
     unsigned repaired = 99;
     CHECK(config_load_repaired(&store, &c, NULL, &repaired));
-    CHECK_EQ(repaired, 0);                          // schema 12: no user name to default
+    CHECK_EQ(repaired, 0);                          // no user name to default
     CHECK(!strcmp(c.wifi[0].ssid, "HomeNet"));
-    CHECK_EQ(c.carry_schema, 13);
+    CHECK_EQ(c.carry_schema, 14);
 }
 
 // The console verifier's three fields come together or not at all: a record where they don't
@@ -2842,7 +3116,7 @@ TEST(tlv_verifier_fields_come_together) {
         load_tlv(&sealed_store, &t, &c, &loaded);
         CHECK(!loaded);
         CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_INVALID);
-        put_tlv(&sealed_store, 0, t.b, t.n, 13, 11, 1);
+        put_tlv(&sealed_store, 0, t.b, t.n, 14, 11, 1);
         CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_NEWER);
     }
     // A salt of the wrong size is dropped by the decoder: then the three don't agree either.
@@ -3030,39 +3304,625 @@ TEST(golden_f3_plain_records) {
         CHECK_EQ(seq, 20 + i);
         CHECK_EQ(repaired, 0);
         fixture_check_config(&c, 2292, false);
-        CHECK(config_needs_upgrade(&store));        // older than schema 12
-        static uint8_t mine[CONFIG_SLOT_SIZE], want[CONFIG_SLOT_SIZE];
+        fixture_check_keyless(&c);                  // its two keys had no users: dropped
+        CHECK(config_needs_upgrade(&store));        // older than schema 13
+        static uint8_t mine[CONFIG_SLOT_SIZE], want[CONFIG_SLOT_SIZE], tmp[CONFIG_SLOT_SIZE];
         size_t len = config_tlv_encode(&c, false, mine, sizeof(mine));
         if (i == 1) {
-            // Schema 12 writes the schema 11 fields exactly, less the retired SSH user name
-            // (tag 4): what a schema 11 reader, tested against this fixture, reads as it is.
-            size_t wlen = fixture_tlv_without(flash.slot[0] + F3_HEADER, rd32(0, 16), 4, want);
-            CHECK(wlen < rd32(0, 16));
+            // This encoder writes the schema 11 fields exactly, less the retired SSH user name
+            // (tag 4) and the keys (tag 5, retired in schema 13).
+            size_t tlen = fixture_tlv_without(flash.slot[0] + F3_HEADER, rd32(0, 16), 4, tmp);
+            size_t wlen = fixture_tlv_without(tmp, tlen, 5, want);
+            CHECK(wlen < tlen);
             CHECK_EQ(len, wlen);
             CHECK_MEM(mine, want, len);
         }
     }
 }
 
-// Schema 13 with min_schema 11: loads, and the newer firmware's fields are carried: the plain
-// one and the provisioning one in a plain record (the secret one was dropped), written back
-// with the record's own schema.
-TEST(golden_f3_newer_plain_record_is_carried) {
+// Schema 12 (min 11), as the release before users wrote it: every setting loads, and the two
+// trusted keys (tag 5) are dropped and counted: nothing says whom they were for (§4.4).
+TEST(golden_f3_schema12_loses_its_keys_only) {
+    blank_flash();
+    CHECK(fixture_load_f3("f3-s12-plain.bin", flash.slot[0]) > 36);
+    config_slot_info_t info;
+    config_slot_info(&store, 0, &info);
+    CHECK_EQ(info.kind, CONFIG_SLOT_PLAIN);
+    CHECK_EQ(info.schema, 12);
+    CHECK_EQ(info.min_schema, 11);
+    static sos_config_t c;
+    config_dropped_t d;
+    CHECK(config_load_dropped(&store, &c, NULL, &d));
+    CHECK_EQ(d.old_keys, 2);
+    CHECK_EQ(d.repaired, 0);                        // not a repair: the record is fine
+    CHECK_EQ(d.bad_users + d.bad_keys + d.bad_key_users, 0);
+    fixture_check_config(&c, 2292, false);          // every other setting, as the generator set it
+    fixture_check_keyless(&c);
+    CHECK(config_needs_upgrade(&store));
+    // Saved again (the boot does): a record of this schema, with no tag 5 and nothing to drop.
+    CHECK(config_save(&store, &c));                 // slot 1
+    CHECK_EQ(rd16(1, 12), CONFIG_SCHEMA);
+    CHECK_EQ(rd16(1, 14), CONFIG_SCHEMA_MIN_WRITE);
+    static sos_config_t again;
+    CHECK(config_load_dropped(&store, &again, NULL, &d));
+    CHECK_EQ(d.old_keys, 0);
+    fixture_check_config(&again, 2292, false);
+    CHECK_EQ(again.key_count, 0);
+}
+
+// Schema 13 (min 13), the users and keys of §4.3 written by the generator from the design
+// note: loads as it says, and this encoder writes the same payload byte for byte.
+TEST(golden_f3_schema13_plain_record) {
     blank_flash();
     CHECK(fixture_load_f3("f3-s13-plain.bin", flash.slot[0]) > 36);
+    config_slot_info_t info;
+    config_slot_info(&store, 0, &info);
+    CHECK_EQ(info.kind, CONFIG_SLOT_PLAIN);
+    CHECK_EQ(info.schema, 13);
+    CHECK_EQ(info.min_schema, 13);
+    static sos_config_t c;
+    config_dropped_t d;
+    CHECK(config_load_dropped(&store, &c, NULL, &d));
+    CHECK_EQ(d.repaired, 0);
+    CHECK_EQ(d.old_keys + d.bad_users + d.bad_keys + d.bad_key_users, 0);
+    fixture_check_config(&c, 2292, false);
+    fixture_check_users13(&c);
+    CHECK(!config_needs_upgrade(&store));
+    CHECK(config_key_listed(&c, c.keys[0].blob, c.keys[0].len, 1000));
+    CHECK(!config_key_listed(&c, c.keys[1].blob, c.keys[1].len, 1000));
+    static uint8_t mine[CONFIG_SLOT_SIZE];
+    size_t len = config_tlv_encode(&c, false, mine, sizeof(mine));
+    CHECK_EQ(len, rd32(0, 16));
+    CHECK_MEM(mine, flash.slot[0] + F3_HEADER, len);
+}
+
+// Schema 14 with min_schema 11: loads, and the newer firmware's fields are carried: the plain
+// one and the provisioning one in a plain record (the secret one was dropped), written back
+// with the record's own schema. (Its old keys, tag 5, are dropped as in any record.)
+TEST(golden_f3_newer_plain_record_is_carried) {
+    blank_flash();
+    CHECK(fixture_load_f3("f3-s14-plain.bin", flash.slot[0]) > 36);
     static sos_config_t c;
     CHECK(config_load(&store, &c, NULL));
     fixture_check_config(&c, 2292, false);
-    CHECK_EQ(c.carry_schema, 13);
+    fixture_check_keyless(&c);
+    CHECK_EQ(c.carry_schema, 14);
     CHECK_EQ(c.carry_min_schema, 11);
     CHECK(config_save(&store, &c));                 // slot 1
-    CHECK_EQ(rd16(1, 12), 13);
-    CHECK_EQ(rd16(1, 14), 11);
+    CHECK_EQ(rd16(1, 12), 14);
+    CHECK_EQ(rd16(1, 14), CONFIG_SCHEMA_MIN_WRITE);        // this firmware's fields are in it
     CHECK(slot_contains(1, "a newer setting"));
     CHECK(slot_contains(1, "provision me"));
     CHECK(!slot_contains(1, "a newer secret"));
 }
 
+
+// --- users and keys in the record (docs/design/users.md §4.3) -----------------------------------
+
+// A user entry (tag 34: uid, name), and a key entry (tag 36: blob length, blob, comment length,
+// comment, the uids), built by hand so that a test can break either.
+static void tlv_user(tlv_buf_t *t, uint16_t uid, const char *name) {
+    uint8_t v[2 + 64];
+    size_t n = strlen(name);
+    CHECK(n <= 64);
+    v[0] = (uint8_t)uid;
+    v[1] = (uint8_t)(uid >> 8);
+    memcpy(v + 2, name, n);
+    tlv_add(t, 34, v, 2 + n);
+}
+
+static void tlv_ukey(tlv_buf_t *t, unsigned blob_byte, const char *comment, const uint16_t *uids,
+                     unsigned n) {
+    uint8_t v[1 + 8 + 1 + 40 + 2 * 12];
+    size_t at = 0, cl = strlen(comment);
+    v[at++] = 8;
+    memset(v + at, (int)blob_byte, 8);
+    at += 8;
+    v[at++] = (uint8_t)cl;
+    memcpy(v + at, comment, cl);
+    at += cl;
+    CHECK(n <= 12);
+    for (unsigned i = 0; i < n; i++) {
+        v[at++] = (uint8_t)uids[i];
+        v[at++] = (uint8_t)(uids[i] >> 8);
+    }
+    tlv_add(t, 36, v, at);
+}
+
+static void tlv_next_uid(tlv_buf_t *t, uint16_t v) {
+    tlv_add(t, 35, &v, 2);
+}
+
+// A schema 13 record of these fields in slot 0 of `st`, loaded as the board would.
+static bool load13(const config_store_t *st, const tlv_buf_t *t, sos_config_t *c,
+                   config_dropped_t *d) {
+    put_tlv(st, 0, t->b, t->n, 13, 13, 1);
+    memset(flash.slot[1], 0xff, CONFIG_SLOT_SIZE);
+    return config_load_dropped(st, c, NULL, d);
+}
+
+// The record: users, the next uid and keys with their uids round trip, sealed and plain, and
+// the payload is the bytes of §4.3.
+TEST(users_and_keys_round_trip) {
+    static sos_config_t a, b;
+    sealed_start();
+    sample(&a, "home");
+    memset(a.keys, 0, sizeof(a.keys));
+    a.key_count = 0;
+    uint16_t alice, bob;
+    CHECK(config_user_add(&a, "alice", &alice) == NULL);
+    CHECK(config_user_add(&a, "bob", &bob) == NULL);
+    CHECK(config_user_add(&a, "carol", NULL) == NULL);
+    CHECK(config_user_remove(&a, "carol", NULL) == NULL);   // the uid 1002 stays used up
+    config_key_t ed, ec;
+    CHECK(config_key_parse(ED25519_LINE, &ed) == NULL);
+    CHECK(config_key_parse(ECDSA_LINE, &ec) == NULL);
+    ed.uid_count = 3;
+    ed.uids[0] = alice;
+    ed.uids[1] = CONFIG_UID_ROOT;
+    ed.uids[2] = bob;
+    CHECK(config_key_add(&a, &ed) == NULL);
+    ec.uid_count = 1;
+    ec.uids[0] = bob;
+    CHECK(config_key_add(&a, &ec) == NULL);
+
+    CHECK(config_save(&sealed_store, &a));
+    CHECK_EQ(rd16(0, 12), 13);
+    CHECK_EQ(rd16(0, 14), 13);
+    CHECK(config_load(&sealed_store, &b, NULL));
+    CHECK_MEM(&b, &a, sizeof(a));
+    CHECK_EQ(b.keys[0].uids[0], alice);                     // each key's order of users kept
+    CHECK_EQ(b.keys[0].uids[1], 0);
+    CHECK_EQ(b.keys[0].uids[2], bob);
+    CHECK_EQ(config_next_uid(&b), 1003);
+
+    blank_flash();
+    CHECK(config_save(&store, &a));
+    CHECK(config_load(&store, &b, NULL));
+    CHECK_MEM(&b, &a, sizeof(a));
+
+    // The bytes: tag 34 (uid, name) for each user, tag 35 the next uid, tag 36 for each key
+    // (blob length, blob, comment length, comment, uids), after the fields before them.
+    static uint8_t enc[CONFIG_SLOT_SIZE];
+    size_t len = config_tlv_encode(&a, false, enc, sizeof(enc));
+    static const uint8_t users[] = {
+        34, 0, 7, 0, 0xe8, 0x03, 'a', 'l', 'i', 'c', 'e',
+        34, 0, 5, 0, 0xe9, 0x03, 'b', 'o', 'b',
+        35, 0, 2, 0, 0xeb, 0x03,
+    };
+    CHECK(len > sizeof(users) + 100);
+    size_t at = len;
+    // The two keys come last; find the users before them.
+    bool found = false;
+    for (size_t i = 0; i + sizeof(users) <= len; i++)
+        found = found || !memcmp(enc + i, users, sizeof(users));
+    CHECK(found);
+    CHECK(enc[at - 1] == 0x03 && enc[at - 2] == 0xe9);      // the last key's only uid: bob
+    // tag 5 is never written.
+    for (size_t i = 0; i + 4 <= len;) {
+        uint16_t tag = (uint16_t)(enc[i] | enc[i + 1] << 8);
+        CHECK(tag != 5 && tag != 4);
+        i += 4 + (size_t)(enc[i + 2] | enc[i + 3] << 8);
+    }
+}
+
+// A configuration with no users writes none of tags 34 and 35 and keeps nothing for them.
+TEST(no_users_writes_no_user_fields) {
+    static sos_config_t a, b;
+    blank_flash();
+    config_defaults(&a);
+    strcpy(a.wifi[0].ssid, "x");
+    CHECK(config_save(&store, &a));
+    CHECK(config_load(&store, &b, NULL));
+    CHECK_EQ(b.user_count, 0);
+    CHECK_EQ(b.next_uid, 0);
+    CHECK_EQ(config_next_uid(&b), 1000);
+    static uint8_t enc[CONFIG_SLOT_SIZE];
+    size_t len = config_tlv_encode(&a, false, enc, sizeof(enc));
+    for (size_t i = 0; i + 4 <= len;) {
+        uint16_t tag = (uint16_t)(enc[i] | enc[i + 1] << 8);
+        CHECK(tag < 34);
+        i += 4 + (size_t)(enc[i + 2] | enc[i + 3] << 8);
+    }
+}
+
+// Each bad user entry is dropped by itself: the record loads, with a flag for the repair and a
+// count; what else it holds (the network, the owner secret) is as stored.
+TEST(users_bad_entries_are_dropped_one_by_one) {
+    static const struct { uint16_t uid; const char *name; } bad[] = {
+        {1005, "Alice"}, {1005, "root"}, {1005, "console"}, {1005, "cron"}, {1005, "lua"},
+        {1005, "ssh1"}, {1005, "ssh12"}, {1005, "ssh-ed25519"}, {1005, "1abc"}, {1005, "a b"},
+        {1005, "a.b"}, {1005, "x0123456789abcdef"},         // 17 characters
+        {999, "low"}, {0, "zero"}, {65534, "nobody"}, {65535, "max"},
+        {1005, ""},                                          // no name at all
+    };
+    static tlv_buf_t t;
+    uint8_t owner[32];
+    memset(owner, 0x77, sizeof(owner));
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        sealed_start();
+        tlv_base(&t);
+        tlv_add(&t, 12 | CONFIG_TAG_SECRET, owner, sizeof(owner));
+        tlv_user(&t, 1000, "alice");
+        tlv_user(&t, bad[i].uid, bad[i].name);
+        tlv_user(&t, 1001, "bob");
+        tlv_next_uid(&t, 1006);
+        static sos_config_t c;
+        config_dropped_t d;
+        CHECK(load13(&sealed_store, &t, &c, &d));
+        CHECK_EQ(d.bad_users, 1);
+        CHECK_EQ(d.repaired, CONFIG_REPAIRED_FIELDS);
+        CHECK_EQ(c.user_count, 2);                          // the other two, in their order
+        CHECK_EQ(c.users[0].uid, 1000);
+        CHECK(!strcmp(c.users[0].name, "alice"));
+        CHECK_EQ(c.users[1].uid, 1001);
+        CHECK(!strcmp(c.users[1].name, "bob"));
+        CHECK(fixture_zero(&c.users[2], sizeof(c.users) - 2 * sizeof(c.users[0])));
+        CHECK_EQ(c.next_uid, 1006);
+        CHECK(!strcmp(c.wifi[0].ssid, "HomeNet"));          // not the whole record
+        CHECK_EQ(c.owner_secret[0], 0x77);
+    }
+    // The same uid twice, the same name twice: the second one goes.
+    sealed_start();
+    tlv_base(&t);
+    tlv_user(&t, 1000, "alice");
+    tlv_user(&t, 1000, "bob");
+    tlv_user(&t, 1001, "alice");
+    tlv_user(&t, 1002, "carol");
+    tlv_next_uid(&t, 1003);
+    static sos_config_t c;
+    config_dropped_t d;
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(d.bad_users, 2);
+    CHECK_EQ(c.user_count, 2);
+    CHECK(!strcmp(c.users[0].name, "alice"));
+    CHECK(!strcmp(c.users[1].name, "carol"));
+    CHECK_EQ(c.users[1].uid, 1002);
+    // Malformed entries (no name, a NUL in the name, an odd size) go the same way.
+    tlv_base(&t);
+    tlv_add(&t, 34, "\xe8", 1);
+    tlv_add(&t, 34, "\xe8\x03", 2);
+    tlv_add(&t, 34, "\xe8\x03" "a\0b", 5);
+    tlv_user(&t, 1001, "ok");
+    tlv_next_uid(&t, 1002);
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(d.bad_users, 3);
+    CHECK_EQ(c.user_count, 1);
+    CHECK(!strcmp(c.users[0].name, "ok"));
+    CHECK_EQ(d.repaired, CONFIG_REPAIRED_FIELDS);
+}
+
+// A key's uids that no user has are dropped from it (root's 0 is always a user's), and a key
+// left with none goes; a key with no uid at all, a malformed one, or one already there goes.
+TEST(users_bad_key_entries_are_dropped_one_by_one) {
+    static tlv_buf_t t;
+    static sos_config_t c;
+    config_dropped_t d;
+    sealed_start();
+    tlv_base(&t);
+    tlv_user(&t, 1000, "alice");
+    tlv_next_uid(&t, 1001);
+    const uint16_t ok[] = { 0, 1000 }, ghost[] = { 0, 1234, 1000 }, only_ghost[] = { 1234 },
+                   twice[] = { 1000, 1000, 0 }, none[] = { 0 }, nine[] = { 0, 1000, 1, 2, 3, 4, 5, 6, 7 };
+    tlv_ukey(&t, 1, "fine", ok, 2);
+    tlv_ukey(&t, 2, "ghost", ghost, 3);                     // 1234 is no user: dropped from it
+    tlv_ukey(&t, 3, "gone", only_ghost, 1);                 // nobody left: the key goes
+    tlv_ukey(&t, 4, "twice", twice, 3);                     // alice twice: once
+    tlv_ukey(&t, 1, "again", ok, 2);                        // the blob of the first: goes
+    tlv_ukey(&t, 5, "no users", none, 0);                   // not one uid: malformed
+    tlv_ukey(&t, 6, "nine", nine, 9);                       // more than a key can list: malformed
+    tlv_ukey(&t, 7, "root", none, 1);                       // root alone is a user
+    tlv_add(&t, 36, "\x08", 1);                             // a length and nothing else
+    tlv_add(&t, 36, "\x08\x01\x01\x01\x01\x01\x01\x01\x01\x00\x00", 11);    // a uid of one byte
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(d.repaired, CONFIG_REPAIRED_FIELDS);
+    CHECK_EQ(d.bad_key_users, 3);                           // 1234 twice, and the repeated 1000
+    CHECK_EQ(d.bad_keys, 6);                                // "gone", "again", the 4 malformed
+    CHECK_EQ(c.key_count, 4);
+    CHECK(!strcmp(c.keys[0].comment, "fine"));
+    CHECK_EQ(c.keys[0].uid_count, 2);
+    CHECK(!strcmp(c.keys[1].comment, "ghost"));
+    CHECK_EQ(c.keys[1].uid_count, 2);
+    CHECK_EQ(c.keys[1].uids[0], 0);
+    CHECK_EQ(c.keys[1].uids[1], 1000);
+    CHECK_EQ(c.keys[1].uids[2], 0);                         // nothing stale after them
+    CHECK(!strcmp(c.keys[2].comment, "twice"));
+    CHECK_EQ(c.keys[2].uid_count, 2);
+    CHECK_EQ(c.keys[2].uids[0], 1000);
+    CHECK_EQ(c.keys[2].uids[1], 0);
+    CHECK(!strcmp(c.keys[3].comment, "root"));
+    CHECK_EQ(c.keys[3].uid_count, 1);
+    CHECK(fixture_zero(&c.keys[4], sizeof(c.keys) - 4 * sizeof(c.keys[0])));
+    // What loaded is what a save accepts, and reads back the same.
+    CHECK(config_save(&sealed_store, &c));
+    static sos_config_t back;
+    CHECK(config_load_dropped(&sealed_store, &back, NULL, &d));
+    CHECK_EQ(d.repaired, 0);
+    CHECK_MEM(&back, &c, sizeof(c));
+}
+
+// A user dropped for a bad name takes its uid off the keys: a key listed for it alone goes.
+TEST(a_dropped_user_leaves_its_keys) {
+    static tlv_buf_t t;
+    static sos_config_t c;
+    config_dropped_t d;
+    sealed_start();
+    tlv_base(&t);
+    tlv_user(&t, 1000, "BAD");
+    tlv_user(&t, 1001, "bob");
+    tlv_next_uid(&t, 1002);
+    const uint16_t alone[] = { 1000 }, both[] = { 1000, 1001 };
+    tlv_ukey(&t, 1, "alone", alone, 1);
+    tlv_ukey(&t, 2, "both", both, 2);
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(d.bad_users, 1);
+    CHECK_EQ(d.bad_keys, 1);
+    CHECK_EQ(d.bad_key_users, 2);       // 1000 off "alone" and off "both"
+    CHECK_EQ(c.key_count, 1);
+    CHECK(!strcmp(c.keys[0].comment, "both"));
+    CHECK_EQ(c.keys[0].uid_count, 1);
+    CHECK_EQ(c.keys[0].uids[0], 1001);
+}
+
+// The next uid: missing, or not above every uid, is brought up; below 1000 or above 65534 is
+// brought in range. A uid is never given out twice even then.
+TEST(users_next_uid_is_repaired) {
+    static tlv_buf_t t;
+    static sos_config_t c;
+    config_dropped_t d;
+    static const struct { int stored; unsigned users; unsigned want; bool repaired; } cases[] = {
+        {-1, 0, 0, false},                  // no users, nothing stored: the default
+        {1000, 0, 1000, false},             // users all gone, the number kept
+        {1500, 0, 1500, false},
+        {-1, 2, 1002, true},                // users and no next uid
+        {1001, 2, 1002, true},              // not above the last uid
+        {1002, 2, 1002, false},
+        {2000, 2, 2000, false},             // above is fine: uids given out and removed
+        {5, 0, 0, true},                    // below the first uid
+        {5, 2, 1002, true},
+        {65534, 0, 65534, false},           // none left
+        {65535, 0, 65534, true},            // not a uid anybody can follow
+        {65535, 2, 65534, true},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        sealed_start();
+        tlv_base(&t);
+        if (cases[i].users)
+            tlv_user(&t, 1000, "alice");
+        if (cases[i].users > 1)
+            tlv_user(&t, 1001, "bob");
+        if (cases[i].stored >= 0)
+            tlv_next_uid(&t, (uint16_t)cases[i].stored);
+        CHECK(load13(&sealed_store, &t, &c, &d));
+        CHECK_EQ(c.next_uid, cases[i].want);
+        CHECK_EQ(d.repaired != 0, cases[i].repaired);
+        CHECK_EQ(c.user_count, cases[i].users);
+    }
+}
+
+// More users or keys than there is room for is a malformed list: the record is refused (kept,
+// when it is a newer firmware's). The limits themselves (7 users, 8 keys) are fine.
+TEST(users_and_keys_past_their_limits) {
+    static tlv_buf_t t;
+    static sos_config_t c;
+    config_dropped_t d;
+    char name[8];
+    const uint16_t root[] = { 0 };
+    sealed_start();
+    tlv_base(&t);
+    for (unsigned i = 0; i < CONFIG_MAX_USERS; i++) {
+        snprintf(name, sizeof(name), "u%u", i);
+        tlv_user(&t, (uint16_t)(1000 + i), name);
+    }
+    tlv_next_uid(&t, 1007);
+    for (unsigned i = 0; i < CONFIG_MAX_KEYS; i++)
+        tlv_ukey(&t, i + 1, "k", root, 1);
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(c.user_count, CONFIG_MAX_USERS);
+    CHECK_EQ(c.key_count, CONFIG_MAX_KEYS);
+    CHECK_EQ(d.repaired, 0);
+    // An eighth user.
+    tlv_user(&t, 1007, "u7");
+    put_tlv(&sealed_store, 0, t.b, t.n, 13, 13, 1);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_INVALID);
+    put_tlv(&sealed_store, 0, t.b, t.n, 14, 13, 1);         // the same from newer firmware
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_NEWER);
+    // A ninth key.
+    tlv_base(&t);
+    tlv_next_uid(&t, 1000);
+    for (unsigned i = 0; i <= CONFIG_MAX_KEYS; i++)
+        tlv_ukey(&t, i + 1, "k", root, 1);
+    put_tlv(&sealed_store, 0, t.b, t.n, 13, 13, 1);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_INVALID);
+    put_tlv(&sealed_store, 0, t.b, t.n, 14, 13, 1);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_NEWER);
+    // A newer firmware's record with a bad user entry isn't loaded and repaired: kept.
+    tlv_base(&t);
+    tlv_user(&t, 1000, "Bad");
+    tlv_next_uid(&t, 1001);
+    put_tlv(&sealed_store, 0, t.b, t.n, 14, 13, 1);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_NEWER);
+}
+
+// A save refuses a configuration a load would repair: nothing is written.
+TEST(users_save_refuses_what_a_load_would_drop) {
+    static sos_config_t a;
+    blank_flash();
+    sample(&a, "x");
+    uint16_t alice;
+    CHECK(config_user_add(&a, "alice", &alice) == NULL);
+    CHECK(config_save(&store, &a));
+    static uint8_t before[2][CONFIG_SLOT_SIZE];
+    memcpy(before, flash.slot, sizeof(before));
+    static sos_config_t b;
+    for (int c = 0; c < 12; c++) {
+        b = a;
+        switch (c) {
+        case 0: strcpy(b.users[0].name, "Alice"); break;
+        case 1: strcpy(b.users[0].name, "root"); break;
+        case 2: b.users[0].uid = 5; break;
+        case 3: b.users[0].uid = 0; break;
+        case 4: b.next_uid = b.users[0].uid; break;             // not above the uid
+        case 5: b.next_uid = 0; break;
+        case 6: b.user_count = CONFIG_MAX_USERS + 1; break;
+        case 7: b.keys[0].uid_count = 0; break;                  // a key with no user
+        case 8: b.keys[0].uids[0] = 4242; break;                 // a user that doesn't exist
+        case 9: b.keys[0].uid_count = 2; b.keys[0].uids[1] = 0; break;   // root twice
+        case 10: {                                               // two users with a name
+            b.user_count = 2;
+            b.users[1] = b.users[0];
+            b.users[1].uid++;
+            b.next_uid += 1;
+            break;
+        }
+        default: {                                               // the same key twice
+            b.key_count = 2;
+            b.keys[1] = b.keys[0];
+            break;
+        }
+        }
+        CHECK(!config_save(&store, &b));
+        CHECK_MEM(flash.slot, before, sizeof(before));
+    }
+    // Names, in full: unterminated.
+    b = a;
+    memset(b.users[0].name, 'a', sizeof(b.users[0].name));
+    CHECK(!config_save(&store, &b));
+    CHECK(config_save(&store, &a));
+}
+
+// Records from before users: every schema carries its keys in tag 5, all counted and dropped,
+// and a record with more of them than a record could hold is malformed as before.
+TEST(old_keys_tag_is_counted_and_dropped) {
+    static tlv_buf_t t;
+    static sos_config_t c;
+    config_dropped_t d;
+    uint8_t key[] = { 1, 7 };                                // a blob {7}, no comment
+    sealed_start();
+    for (unsigned schema = 11; schema <= 12; schema++) {
+        tlv_base(&t);
+        tlv_str(&t, 5, "\x01\x01");
+        tlv_add(&t, 5, key, sizeof(key));
+        tlv_add(&t, 5, "garbage that isn't a key", 24);       // counted all the same
+        put_tlv(&sealed_store, 0, t.b, t.n, (uint16_t)schema, 11, 1);
+        CHECK(config_load_dropped(&sealed_store, &c, NULL, &d));
+        CHECK_EQ(d.old_keys, 3);
+        CHECK_EQ(d.repaired, 0);
+        CHECK_EQ(c.key_count, 0);
+        CHECK_EQ(c.user_count, 0);
+        CHECK(!strcmp(c.wifi[0].ssid, "HomeNet"));
+        CHECK(config_needs_upgrade(&sealed_store));
+    }
+    tlv_base(&t);
+    for (unsigned i = 0; i <= CONFIG_MAX_KEYS; i++)
+        tlv_add(&t, 5, key, sizeof(key));
+    put_tlv(&sealed_store, 0, t.b, t.n, 12, 11, 1);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_INVALID);
+    // A record that holds both old keys and the new ones keeps the new ones.
+    tlv_base(&t);
+    tlv_add(&t, 5, key, sizeof(key));
+    tlv_user(&t, 1000, "alice");
+    tlv_next_uid(&t, 1001);
+    const uint16_t alice[] = { 1000 };
+    tlv_ukey(&t, 9, "new", alice, 1);
+    put_tlv(&sealed_store, 0, t.b, t.n, 13, 13, 1);
+    CHECK(config_load_dropped(&sealed_store, &c, NULL, &d));
+    CHECK_EQ(d.old_keys, 1);
+    CHECK_EQ(c.key_count, 1);
+    CHECK(!strcmp(c.keys[0].comment, "new"));
+}
+
+// The sizes: the record's worst case (7 users, 8 keys listed for all 8 users, every other
+// field at its longest) is what the macro says, it fits a sealed slot, and a configuration with
+// everything full saves and loads.
+TEST(users_worst_case_size) {
+    CHECK_EQ(config_tlv_worst_case(), CONFIG_TLV_WORST_CASE);
+    CHECK(config_tlv_worst_case() <= CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD);
+    // docs/design/users.md §4.3 and config-format.md: 3,735 of the 4,032 a sealed slot holds
+    // (296 more than before users: 7 users, the next uid, 8 keys with 8 uids and a comment's length).
+    CHECK_EQ(config_tlv_worst_case(), 3735);
+    // The terms this step added, by themselves: 7 users (tag, length, uid, name), the next uid, and
+    // 8 keys with 8 uids each.
+    static sos_config_t a;
+    config_defaults(&a);
+    static uint8_t enc[CONFIG_SLOT_SIZE];
+    size_t base = config_tlv_encode(&a, false, enc, sizeof(enc));
+    CHECK_EQ(base, 4u + 3);                                  // the hostname alone
+    static sos_config_t full;
+    fill_everything(&full);
+    size_t with_all = config_tlv_encode(&full, true, enc, sizeof(enc));
+    CHECK(with_all <= config_tlv_worst_case());
+    memset(full.users, 0, sizeof(full.users));
+    full.user_count = 0;
+    full.next_uid = 0;
+    for (unsigned i = 0; i < CONFIG_MAX_KEYS; i++) {
+        full.keys[i].uid_count = 1;
+        full.keys[i].uids[0] = 0;
+    }
+    size_t smaller = config_tlv_encode(&full, true, enc, sizeof(enc));
+    // The users (7 x 22), the next uid (6) and 7 more uids on each of 8 keys (7 x 2 x 8).
+    CHECK_EQ(with_all - smaller, 7u * 22 + 6 + 8u * 7 * 2);
+    // The whole configuration at its fullest, sealed: saved, and it reads back.
+    sealed_start();
+    fill_everything(&full);
+    CHECK(config_save(&sealed_store, &full));
+    CHECK_EQ(rd16(0, 14), CONFIG_SCHEMA_MIN_WRITE);
+    static sos_config_t back;
+    CHECK(config_load(&sealed_store, &back, NULL));
+    CHECK_EQ(back.user_count, CONFIG_MAX_USERS);
+    CHECK_EQ(back.key_count, CONFIG_MAX_KEYS);
+    for (unsigned i = 0; i < CONFIG_MAX_KEYS; i++)
+        CHECK_EQ(back.keys[i].uid_count, CONFIG_KEY_USERS_MAX);
+}
+
+// `config reset` starts the uids over (§4.1): the empty configuration has no users and no
+// next uid.
+TEST(erase_starts_the_uids_again) {
+    static sos_config_t a, b;
+    sealed_start();
+    sample(&a, "x");
+    CHECK(config_user_add(&a, "alice", NULL) == NULL);
+    CHECK(config_user_add(&a, "bob", NULL) == NULL);
+    CHECK(config_save(&sealed_store, &a));
+    CHECK(config_erase(&sealed_store));
+    CHECK(!config_load(&sealed_store, &b, NULL));           // nothing left: the defaults
+    CHECK_EQ(b.user_count, 0);
+    uint16_t uid;
+    CHECK(config_user_add(&b, "alice", &uid) == NULL);
+    CHECK_EQ(uid, 1000);
+}
+
+// A record from newer firmware that lists a key for a user (schema 14, min 13) is used by this
+// firmware: min_schema 13 is within what it reads, and its users and keys are as stored.
+TEST(newer_schema_with_users_loads) {
+    static tlv_buf_t t;
+    static sos_config_t c;
+    sealed_start();
+    tlv_base(&t);
+    tlv_user(&t, 1000, "alice");
+    tlv_next_uid(&t, 1001);
+    const uint16_t alice[] = { 1000 };
+    tlv_ukey(&t, 1, "k", alice, 1);
+    tlv_str(&t, 300, "something newer");
+    put_tlv(&sealed_store, 0, t.b, t.n, 14, 13, 1);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_SEALED);
+    CHECK(config_load(&sealed_store, &c, NULL));
+    CHECK_EQ(c.user_count, 1);
+    CHECK_EQ(c.key_count, 1);
+    CHECK_EQ(c.carry_schema, 14);
+    CHECK_EQ(c.carry_min_schema, 13);
+}
+
+// A record that needs more than this firmware knows (min_schema 15 here) is kept, users or not.
+TEST(schema_13_is_not_newer) {
+    static tlv_buf_t t;
+    sealed_start();
+    tlv_base(&t);
+    put_tlv(&sealed_store, 0, t.b, t.n, 13, 13, 1);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_SEALED);
+    put_tlv(&sealed_store, 0, t.b, t.n, 14, 14, 1);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_NEWER);
+}
 
 // --- the owner secret is kept only once stored (#372) ------------------------------------------
 
@@ -3369,5 +4229,27 @@ TEST_MAIN(
     RUN(config_reset_empty_record_and_newer_slot);
     RUN(golden_legacy_records_refused);
     RUN(golden_f3_plain_records);
+    RUN(golden_f3_schema12_loses_its_keys_only);
+    RUN(golden_f3_schema13_plain_record);
     RUN(golden_f3_newer_plain_record_is_carried);
+    RUN(user_names_follow_the_rule);
+    RUN(user_add_gives_stable_uids);
+    RUN(user_uid_is_never_reused);
+    RUN(user_limits);
+    RUN(key_listed_for_two_users);
+    RUN(key_remove_user_removes_the_key_with_its_last);
+    RUN(user_remove_with_a_shared_key);
+    RUN(users_and_keys_round_trip);
+    RUN(no_users_writes_no_user_fields);
+    RUN(users_bad_entries_are_dropped_one_by_one);
+    RUN(users_bad_key_entries_are_dropped_one_by_one);
+    RUN(a_dropped_user_leaves_its_keys);
+    RUN(users_next_uid_is_repaired);
+    RUN(users_and_keys_past_their_limits);
+    RUN(users_save_refuses_what_a_load_would_drop);
+    RUN(old_keys_tag_is_counted_and_dropped);
+    RUN(users_worst_case_size);
+    RUN(erase_starts_the_uids_again);
+    RUN(newer_schema_with_users_loads);
+    RUN(schema_13_is_not_newer);
 )

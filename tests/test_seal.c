@@ -253,7 +253,7 @@ TEST(configuration_sealed_with_aes_gcm) {
     CHECK(seal_open(&ctx, slots[1], 32, slots[1] + 36, stored, opened));
     unsigned repaired = 0;
     memset(&by_hand, 0, sizeof(by_hand));
-    CHECK_EQ(config_tlv_decode(opened, stored - SEALER_OVERHEAD, true, &by_hand, &repaired),
+    CHECK_EQ(config_tlv_decode(opened, stored - SEALER_OVERHEAD, true, &by_hand, &repaired, NULL),
              CONFIG_TLV_OK);
     CHECK_EQ(repaired, 0);
     CHECK_MEM(&by_hand, &a, sizeof(a));
@@ -601,9 +601,10 @@ TEST(golden_sealed_legacy_records_refused) {
 }
 
 // Format 3 sealed fixtures: stage 1's schema 10 is no longer read (stage 5: a bad header);
-// stage 2's schema 11 opens and loads, and its plaintext is exactly what this encoder writes
-// (less tag 4); schema 13 (min 11) carries the newer firmware's plain and secret fields, not
-// the provisioning one.
+// stage 2's schema 11 and schema 12 open and load, their keys (tag 5, no users) dropped, and
+// their plaintext less the keys is exactly what this encoder writes (less tag 4); schema 13 is
+// this firmware's: the users and keys of docs/design/users.md §4.3; schema 14 (min 11) carries
+// the newer firmware's plain and secret fields, not the provisioning one.
 TEST(golden_f3_sealed_records) {
     start();
     const config_store_t store = { s_read, s_write, NULL, &sealer, true, NULL, NULL };
@@ -612,8 +613,8 @@ TEST(golden_f3_sealed_records) {
     config_slot_info_t s10;
     config_slot_info(&store, 0, &s10);
     CHECK_EQ(s10.kind, CONFIG_SLOT_BAD_HEADER);
-    static const char *const names[] = { NULL, "f3-s11-sealed.bin" };
-    for (unsigned i = 1; i < 2; i++) {
+    static const char *const names[] = { NULL, "f3-s11-sealed.bin", "f3-s12-sealed.bin" };
+    for (unsigned i = 1; i < 3; i++) {
         memset(slots, 0xff, sizeof(slots));
         CHECK(fixture_load_f3(names[i], slots[0]) > 36);
         config_slot_info_t info;
@@ -621,27 +622,49 @@ TEST(golden_f3_sealed_records) {
         CHECK_EQ(info.kind, CONFIG_SLOT_SEALED);
         CHECK_EQ(info.schema, 10 + i);
         static sos_config_t c;
-        CHECK(config_load(&store, &c, NULL));
+        config_dropped_t d;
+        CHECK(config_load_dropped(&store, &c, NULL, &d));
+        CHECK_EQ(d.old_keys, 2);
+        CHECK_EQ(d.repaired, 0);
         fixture_check_config(&c, 2292, true);
-        if (i == 1) {
-            static uint8_t opened[CONFIG_SLOT_SIZE], mine[CONFIG_SLOT_SIZE],
-                want[CONFIG_SLOT_SIZE];
-            uint32_t stored;
-            memcpy(&stored, slots[0] + 16, 4);
-            CHECK(seal_open(&ctx, slots[0], 32, slots[0] + 36, stored, opened));
-            size_t len = config_tlv_encode(&c, true, mine, sizeof(mine));
-            // Schema 12: the schema 11 fields less the retired SSH user name (tag 4).
-            size_t wlen = fixture_tlv_without(opened, stored - SEALER_OVERHEAD, 4, want);
-            CHECK_EQ(len, wlen);
-            CHECK_MEM(mine, want, len);
-        }
+        fixture_check_keyless(&c);
+        static uint8_t opened[CONFIG_SLOT_SIZE], mine[CONFIG_SLOT_SIZE], tmp[CONFIG_SLOT_SIZE],
+            want[CONFIG_SLOT_SIZE];
+        uint32_t stored;
+        memcpy(&stored, slots[0] + 16, 4);
+        CHECK(seal_open(&ctx, slots[0], 32, slots[0] + 36, stored, opened));
+        size_t len = config_tlv_encode(&c, true, mine, sizeof(mine));
+        // The fields as they were less the retired SSH user name (tag 4) and the keys (tag 5).
+        size_t tlen = fixture_tlv_without(opened, stored - SEALER_OVERHEAD, 4, tmp);
+        size_t wlen = fixture_tlv_without(tmp, tlen, 5, want);
+        CHECK_EQ(len, wlen);
+        CHECK_MEM(mine, want, len);
     }
     memset(slots, 0xff, sizeof(slots));
     CHECK(fixture_load_f3("f3-s13-sealed.bin", slots[0]) > 36);
+    {
+        static sos_config_t c;
+        config_dropped_t d;
+        CHECK(config_load_dropped(&store, &c, NULL, &d));
+        CHECK_EQ(d.repaired, 0);
+        CHECK_EQ(d.old_keys + d.bad_users + d.bad_keys + d.bad_key_users, 0);
+        fixture_check_config(&c, 2292, true);
+        fixture_check_users13(&c);
+        static uint8_t opened[CONFIG_SLOT_SIZE], mine[CONFIG_SLOT_SIZE];
+        uint32_t stored;
+        memcpy(&stored, slots[0] + 16, 4);
+        CHECK(seal_open(&ctx, slots[0], 32, slots[0] + 36, stored, opened));
+        size_t len = config_tlv_encode(&c, true, mine, sizeof(mine));
+        CHECK_EQ(len, stored - SEALER_OVERHEAD);
+        CHECK_MEM(mine, opened, len);
+    }
+    memset(slots, 0xff, sizeof(slots));
+    CHECK(fixture_load_f3("f3-s14-sealed.bin", slots[0]) > 36);
     static sos_config_t c;
     CHECK(config_load(&store, &c, NULL));
     fixture_check_config(&c, 2292, true);
-    CHECK_EQ(c.carry_schema, 13);
+    fixture_check_keyless(&c);
+    CHECK_EQ(c.carry_schema, 14);
     CHECK(config_save(&store, &c));                 // slot 1, sealed
     static uint8_t opened[CONFIG_SLOT_SIZE];
     uint32_t stored;

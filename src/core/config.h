@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Persistent device configuration: Wi-Fi network and power saving, hostname, trusted SSH public
-// keys, time sync, approved TLS roots.
+// Persistent device configuration: Wi-Fi network and power saving, hostname, users, trusted SSH
+// public keys (each listed for one or more users), time sync, approved TLS roots.
 //
 // Stored as one record in two alternating flash slots (A/B), sealed on the device (see "storage"
 // below; the format is docs/design/config-format.md). Each save goes to the slot not
@@ -26,6 +26,15 @@
 #define CONFIG_HOSTNAME_MAX  32
 #define CONFIG_DEFAULT_HOSTNAME "sos"
 #define CONFIG_MAX_KEYS      8
+// Users (docs/design/users.md §4.1): root is implicit (uid 0, never stored) and up to 7 others
+// are kept. A key can be listed for root and for every other user.
+#define CONFIG_MAX_USERS     7
+#define CONFIG_KEY_USERS_MAX (1 + CONFIG_MAX_USERS)
+#define CONFIG_USER_NAME_MAX 16
+#define CONFIG_UID_ROOT      0
+#define CONFIG_UID_FIRST     1000       // the first uid given out
+#define CONFIG_UID_LAST      65533      // the last one: 65534 is "nobody" (users.md §7), 65535 no uid
+#define CONFIG_UID_EXHAUSTED 65534      // what next_uid holds once uid 65533 has been given out
 #define CONFIG_KEY_BLOB_MAX  128    // SSH wire-format public key (Ed25519 51, ECDSA P-256 104)
 #define CONFIG_KEY_COMMENT_MAX 40
 #define CONFIG_NTP_SYNC_HOURS_MAX 720       // 30 days
@@ -76,11 +85,21 @@
 #define CONFIG_WIFI_EXTRA 4
 #define CONFIG_WIFI_NETS  (1 + CONFIG_WIFI_EXTRA)
 
+// A trusted key: it may log in as the users it is listed for, at least one (docs/design/
+// users.md §4.2). A key left with no user is removed.
 typedef struct {
     uint16_t len;                               // blob length; 0 = unused entry
     uint8_t blob[CONFIG_KEY_BLOB_MAX];          // as in authorized_keys, base64-decoded
-    char comment[CONFIG_KEY_COMMENT_MAX + 1];
+    char comment[CONFIG_KEY_COMMENT_MAX + 1];   // a label for the key ("laptop"), not a person
+    uint8_t uid_count;                          // how many of uids[] are used
+    uint16_t uids[CONFIG_KEY_USERS_MAX];        // the users it is listed for: 0 is root; in the order given
 } config_key_t;
+
+// A user other than root: a stable uid and a name (config_check_username()).
+typedef struct {
+    uint16_t uid;                               // CONFIG_UID_FIRST.. ; 0 = unused entry
+    char name[CONFIG_USER_NAME_MAX + 1];
+} config_user_t;
 
 // A Wi-Fi network: SSID (empty = unused entry) and passphrase (empty = open network).
 typedef struct {
@@ -98,6 +117,14 @@ typedef struct {
     char hostname[CONFIG_HOSTNAME_MAX + 1];
     uint8_t key_count;
     config_key_t keys[CONFIG_MAX_KEYS];
+    // The users besides root, in the order they were made; used entries come first. Edit them
+    // with the config_user_*() functions. next_uid is the uid the next user gets: 0 = not yet
+    // given out (CONFIG_UID_FIRST). It only goes up, so a removed user's uid is never given to
+    // someone else while this configuration lives (docs/design/users.md §4.1); use
+    // config_next_uid().
+    uint8_t user_count;
+    config_user_t users[CONFIG_MAX_USERS];
+    uint16_t next_uid;
     uint16_t ntp_sync_hours;                    // periodic NTS sync interval; 0 = off
     char ntp_server[CONFIG_NTP_SERVER_MAX + 1]; // NTS-KE server; empty = build default (SOS_NTS_SERVER)
     // SHA-256 of the approved /certs/roots.pem (extra TLS roots on the SD card); all zero = none.
@@ -203,21 +230,24 @@ static inline unsigned config_glitch_mode(unsigned stored) {
 // min_schema is at most this (its unknown fields carried, see carry[]), else it is kept and not
 // loaded (CONFIG_SLOT_NEWER). Schema 11: tag-length-value; 12: the same fields without the
 // retired SSH user name (tag 4), which no reader needs (#351 stage 3). A schema 11 reader can
-// still use a schema 12 record: min_schema stays 11. Records from before the field payload
-// (formats 1/2, and format 3 schema 10) are not read since stage 5 of #351: bad headers.
+// still use a schema 12 record: min_schema stays 11. 13: users, and keys that are listed for
+// users (docs/design/users.md §4.3): the meaning of a trusted key changed, so min_schema is 13
+// and older firmware keeps the record and starts unconfigured; a schema 12 record loads with
+// its keys dropped (§4.4). Records from before the field payload (formats 1/2, and format 3
+// schema 10) are not read since stage 5 of #351: bad headers.
 #ifndef SOS_TEST_CONFIG_SCHEMA_BUMP
-#define CONFIG_SCHEMA 12
-// The oldest schema a reader must understand to use what this firmware writes: 11, the first
-// tag-length-value payload (schema 10 firmware took the raw struct and can't read it).
-#define CONFIG_SCHEMA_MIN_WRITE 11
+#define CONFIG_SCHEMA 13
+// The oldest schema a reader must understand to use what this firmware writes: 13, the first
+// with users (a reader that doesn't know them must not use the keys).
+#define CONFIG_SCHEMA_MIN_WRITE 13
 #else
 // TEST BUILDS ONLY (-DSOS_TEST_CONFIG_SCHEMA_BUMP=ON, refused without SOS_TEST_COMMANDS and in
-// release builds): reads and writes schema 13 with min_schema 13, the same fields as 12, so
+// release builds): reads and writes schema 14 with min_schema 14, the same fields as 13, so
 // that every normal image sees its records as a newer firmware's (CONFIG_SLOT_NEWER). It exists
 // to put a board in the downgrade-guard state without flashing an image below the board floor
 // (#372).
-#define CONFIG_SCHEMA 13
-#define CONFIG_SCHEMA_MIN_WRITE 13
+#define CONFIG_SCHEMA 14
+#define CONFIG_SCHEMA_MIN_WRITE 14
 #endif
 #define CONFIG_WRITER_LEN 8                 // the writer field: the firmware's commit, cut short
 
@@ -332,6 +362,22 @@ bool config_load(const config_store_t *store, sos_config_t *cfg, uint32_t *seq);
 bool config_load_repaired(const config_store_t *store, sos_config_t *cfg, uint32_t *seq,
                           unsigned *repaired);
 
+// What loading left out of a record, for the boot log. A user or a key entry that is bad is
+// dropped by itself (and CONFIG_REPAIRED_FIELDS is set); the keys of a record from before users
+// are dropped whole, each counted in old_keys, since nothing says whom they were for
+// (docs/design/users.md §4.4).
+typedef struct {
+    unsigned repaired;          // CONFIG_REPAIRED_* bits, as config_load_repaired()
+    unsigned old_keys;          // trusted keys of a schema 12 (or older) record, dropped
+    unsigned bad_users;         // user entries dropped: a bad or taken name or uid
+    unsigned bad_keys;          // key entries dropped: malformed, twice, or left with no user
+    unsigned bad_key_users;     // uids dropped from keys because no such user exists
+} config_dropped_t;
+
+// config_load_repaired(), and *dropped (if not NULL) says what was left out of the record.
+bool config_load_dropped(const config_store_t *store, sos_config_t *cfg, uint32_t *seq,
+                         config_dropped_t *dropped);
+
 // Save cfg to the slot not holding the newest valid record, as format 3, schema CONFIG_SCHEMA.
 // Returns false, writing nothing, if cfg's contents are out of bounds (config_check_* and the
 // field limits), and false if the write failed or the written record doesn't read back as
@@ -420,21 +466,69 @@ bool config_wifi_remove(sos_config_t *cfg, unsigned index);
 // Move network `index` to the front; the others keep their order. False if out of range.
 bool config_wifi_prefer(sos_config_t *cfg, unsigned index);
 
+// --- users --------------------------------------------------------------------------------------
+// docs/design/users.md §4.1. Root is always there with uid 0 and is not in the table.
+
+// NULL if name can be a user's: 1 to 16 characters, a lowercase letter and then lowercase
+// letters, digits, '_' or '-'. Refused: "root", the names the system shows for things that
+// aren't users (console, cron, lua, ssh and digits) and anything starting "ssh-" (so that a
+// key's type is never read as a user). Otherwise a short reason.
+const char *config_check_username(const char *name);
+
+// The uid the next user would get, or 0 if there are no more to give out.
+unsigned config_next_uid(const sos_config_t *cfg);
+
+// The uid of the user called name ("root" is 0), or -1.
+int config_user_find(const sos_config_t *cfg, const char *name);
+
+// The name of uid ("root" for 0), or NULL if nobody has it.
+const char *config_user_name(const sos_config_t *cfg, uint16_t uid);
+
+// Make a user. NULL on success, with *uid (if not NULL) the new uid; otherwise a reason (a bad
+// or taken name, 7 users already, no uids left).
+const char *config_user_add(sos_config_t *cfg, const char *name, uint16_t *uid);
+
+// Remove a user: their uid goes from every key's list, and a key left with no user is removed
+// with it. *keys_removed (if not NULL) gets how many keys went. NULL on success, otherwise a
+// reason (root, or no such user). The uid is not given out again.
+const char *config_user_remove(sos_config_t *cfg, const char *name, unsigned *keys_removed);
+
+// How many keys list uid.
+unsigned config_user_key_count(const sos_config_t *cfg, uint16_t uid);
+
+// --- keys ---------------------------------------------------------------------------------------
+
 // Parse an authorized_keys line: "<type> <base64> [comment]". Supported types: ssh-ed25519,
 // ecdsa-sha2-nistp256. Returns NULL on success, otherwise a short reason.
+// The key lists no user yet (uid_count 0): the caller says whom it is for.
 const char *config_key_parse(const char *line, config_key_t *key);
 
 // Key type name from the blob ("ssh-ed25519", ...), or "?" if malformed.
 const char *config_key_type(const config_key_t *key, char *buf, size_t buflen);
 
-// Add a key. Returns NULL on success, otherwise a reason (duplicate, list full).
+// Add a key for the users in key->uids (at least one; each root or a user the configuration
+// has). A key that is already trusted isn't stored twice: it gains the users (the comment stays
+// as it was). Returns NULL on success, otherwise a reason (no user, an unknown one, list full).
 const char *config_key_add(sos_config_t *cfg, const config_key_t *key);
+
+// The index of the trusted key with this blob, or -1.
+int config_key_index(const sos_config_t *cfg, const uint8_t *blob, size_t len);
 
 // Remove key `index` (0-based), keeping the order of the rest. False if out of range.
 bool config_key_remove(sos_config_t *cfg, unsigned index);
 
-// True if blob matches one of the configured keys.
+// Stop listing key `index` for uid. The key goes when no user is left (*key_removed, if not
+// NULL, says so). False if the key is out of range or isn't listed for that user.
+bool config_key_remove_user(sos_config_t *cfg, unsigned index, uint16_t uid, bool *key_removed);
+
+// Is this key listed for uid?
+bool config_key_has_user(const config_key_t *key, uint16_t uid);
+
+// True if blob matches one of the configured keys, whoever it is listed for.
 bool config_key_find(const sos_config_t *cfg, const uint8_t *blob, size_t len);
+
+// True if blob is a configured key listed for uid: what a login as that user needs.
+bool config_key_listed(const sos_config_t *cfg, const uint8_t *blob, size_t len, uint16_t uid);
 
 // --- helpers (exposed for tests) ----------------------------------------------------------------
 

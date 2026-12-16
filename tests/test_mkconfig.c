@@ -13,6 +13,8 @@
 #include "test.h"
 
 #define KEY "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDj0pL9cW2vAC8YN5tBpXkS1x0rG0jB1q6VZ8kq2m3Yd me@host"
+// A second key, another type, and the same one with a letter changed (key_n() makes more).
+#define KEY2 "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBJYwefdIfYjG5Vfsih2eq16zeCC4jakEGQKVYqHlpaPeH1gxQ8yWgi4r8BeoggJql5W6m/HevYH2MLYXoo94v8= bob@desk"
 
 static const uint8_t *rd(void *ctx, unsigned slot) {
     return (const uint8_t *)ctx + slot * CONFIG_SLOT_SIZE;
@@ -39,7 +41,7 @@ TEST(full_file_loads_like_on_the_device) {
                  "wifi_country = US\n"
                  "hostname = bench1\n"
                  "ssh_user = dev\n"
-                 "ssh_key = " KEY "\n"
+                 "ssh_key = root,alice " KEY "\n"
                  "nts_server = time.example.org\n"
                  "nts_sync_hours = 24\n"
                  "rtc_cal_ppm = 92\n"
@@ -58,6 +60,12 @@ TEST(full_file_loads_like_on_the_device) {
     // ssh_user = dev: retired, accepted and ignored (an old file still parses).
     CHECK_EQ(back.key_count, 1);
     CHECK(!strcmp(back.keys[0].comment, "me@host"));
+    CHECK_EQ(back.user_count, 1);                       // alice, made by the key's line
+    CHECK(!strcmp(back.users[0].name, "alice"));
+    CHECK_EQ(back.users[0].uid, 1000);
+    CHECK_EQ(back.keys[0].uid_count, 2);
+    CHECK_EQ(back.keys[0].uids[0], 0);
+    CHECK_EQ(back.keys[0].uids[1], 1000);
     CHECK(!strcmp(back.ntp_server, "time.example.org"));
     CHECK_EQ(back.ntp_sync_hours, 24);
     CHECK_EQ(back.rtc_offset, 21);                      // 92 ppm fast: 21 steps of 4.34 ppm
@@ -94,10 +102,8 @@ TEST(errors_name_the_line) {
     CHECK(e && strstr(e, "unknown setting"));
     e = parse("just some words\n", &cfg);
     CHECK(e && strstr(e, "line 1"));
-    e = parse("ssh_key = ssh-ed25519 AAAA\n", &cfg);
+    e = parse("ssh_key = root ssh-ed25519 AAAA\n", &cfg);
     CHECK(e && strstr(e, "ssh_key"));
-    e = parse("ssh_key = " KEY "\nssh_key = " KEY "\n", &cfg);
-    CHECK(e && strstr(e, "line 2") && strstr(e, "already"));
     e = parse("wifi_powersave = maybe\n", &cfg);
     CHECK(e != NULL);
     e = parse("wifi_country = usa\n", &cfg);
@@ -278,6 +284,154 @@ TEST(record_file_is_private) {
     CHECK(!mkconfig_write("no-such-dir/mkconfig-test.bin", image));
 }
 
+
+// --- ssh_key = <users> <line> (docs/design/users.md §4.5) -----------------------------------------
+
+// KEY with one letter of its data changed: the i-th distinct key.
+static const char *key_n(unsigned i) {
+    static char line[sizeof(KEY) + 1];
+    static const char alphabet[] = "ABCDEFGHIJKLMNOP";
+    snprintf(line, sizeof(line), "%s", KEY);
+    line[sizeof("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID") + 3] = alphabet[i % 16];
+    return line;
+}
+
+TEST(ssh_key_users_make_the_users_in_file_order) {
+    sos_config_t cfg, back;
+    CHECK(!parse("wifi_ssid = net\n"
+                 "ssh_key = zed,root " KEY "\n"
+                 "ssh_key = amy,zed " KEY2 "\n", &cfg));
+    CHECK_EQ(cfg.user_count, 2);
+    CHECK(!strcmp(cfg.users[0].name, "zed"));           // the order of the file, not of the names
+    CHECK_EQ(cfg.users[0].uid, 1000);
+    CHECK(!strcmp(cfg.users[1].name, "amy"));
+    CHECK_EQ(cfg.users[1].uid, 1001);
+    CHECK_EQ(cfg.key_count, 2);
+    CHECK_EQ(cfg.keys[0].uid_count, 2);
+    CHECK_EQ(cfg.keys[0].uids[0], 1000);                // each key's users in the order written
+    CHECK_EQ(cfg.keys[0].uids[1], 0);
+    CHECK_EQ(cfg.keys[1].uid_count, 2);
+    CHECK_EQ(cfg.keys[1].uids[0], 1001);
+    CHECK_EQ(cfg.keys[1].uids[1], 1000);                // zed again: the same user, not a new one
+    CHECK_EQ(config_next_uid(&cfg), 1002);
+    // The record reads back as it was built, and loads on a board as the file says.
+    static uint8_t image[MKCONFIG_IMAGE_SIZE];
+    CHECK(mkconfig_image(&cfg, image));
+    const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
+    CHECK(config_load(&store, &back, NULL));
+    CHECK_MEM(&back, &cfg, sizeof(cfg));
+    config_slot_info_t info;
+    config_slot_info(&store, 0, &info);
+    CHECK_EQ(info.schema, CONFIG_SCHEMA);
+    CHECK_EQ(info.min_schema, CONFIG_SCHEMA_MIN_WRITE);
+}
+
+TEST(ssh_key_for_root_alone_makes_no_user) {
+    sos_config_t cfg;
+    CHECK(!parse("ssh_key = root " KEY "\n", &cfg));
+    CHECK_EQ(cfg.user_count, 0);
+    CHECK_EQ(cfg.next_uid, 0);
+    CHECK_EQ(cfg.key_count, 1);
+    CHECK_EQ(cfg.keys[0].uid_count, 1);
+    CHECK_EQ(cfg.keys[0].uids[0], 0);
+    CHECK(!strcmp(cfg.keys[0].comment, "me@host"));
+    // Extra blanks between the users and the key are fine, and root named twice is once.
+    CHECK(!parse("ssh_key =   root,root \t " KEY "\n", &cfg));
+    CHECK_EQ(cfg.keys[0].uid_count, 1);
+}
+
+// The same key on two lines is one key, listed for the users of both (the first line's comment
+// stays).
+TEST(ssh_key_twice_is_merged) {
+    sos_config_t cfg;
+    CHECK(!parse("ssh_key = root,alice " KEY "\n"
+                 "ssh_key = bob,alice ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDj0pL9cW2vAC8YN5tBpXkS1"
+                 "x0rG0jB1q6VZ8kq2m3Yd other\n"
+                 "ssh_key = root " KEY "\n", &cfg));
+    CHECK_EQ(cfg.key_count, 1);
+    CHECK(!strcmp(cfg.keys[0].comment, "me@host"));
+    CHECK_EQ(cfg.keys[0].uid_count, 3);
+    CHECK_EQ(cfg.keys[0].uids[0], 0);
+    CHECK_EQ(cfg.keys[0].uids[1], 1000);
+    CHECK_EQ(cfg.keys[0].uids[2], 1001);
+    CHECK_EQ(cfg.user_count, 2);
+}
+
+TEST(ssh_key_without_users_says_how_to_write_it) {
+    sos_config_t cfg;
+    const char *e = parse("wifi_ssid = net\nssh_key = " KEY "\n", &cfg);
+    CHECK(e && strstr(e, "line 2") && strstr(e, "ssh_key"));
+    CHECK(strstr(e, "users first") && strstr(e, "ssh_key = root,alice ssh-ed25519"));
+    CHECK_EQ(cfg.key_count, 0);
+    CHECK_EQ(cfg.user_count, 0);
+    e = parse("ssh_key = " KEY2 "\n", &cfg);
+    CHECK(e && strstr(e, "users first"));
+    e = parse("ssh_key = ssh-ed25519 AAAA\n", &cfg);    // not a whole key either
+    CHECK(e && strstr(e, "users first"));
+    e = parse("ssh_key = ssh-rsa AAAAB3NzaC1yc2E me\n", &cfg);
+    CHECK(e && strstr(e, "users first"));
+    e = parse("ssh_key = root\n", &cfg);                // users and no key
+    CHECK(e && strstr(e, "users and a key expected"));
+    e = parse("ssh_key =\n", &cfg);
+    CHECK(e && strstr(e, "users and a key expected"));
+    e = parse("ssh_key = root,,alice " KEY "\n", &cfg);
+    CHECK(e && strstr(e, "an empty name"));
+    e = parse("ssh_key = ,root " KEY "\n", &cfg);
+    CHECK(e && strstr(e, "an empty name"));
+    e = parse("ssh_key = root, " KEY "\n", &cfg);       // a space ends the list: this is no list
+    CHECK(e != NULL);
+}
+
+TEST(ssh_key_refuses_bad_user_names) {
+    static const char *const bad[] = {
+        "Alice", "1abc", "a b", "ssh1", "ssh-ed25519", "console", "cron", "lua", "x0123456789abcdef",
+        "alice.", "al@ce",
+    };
+    sos_config_t cfg;
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char text[512];
+        snprintf(text, sizeof(text), "ssh_key = root,%s " KEY "\n", bad[i]);
+        const char *e = parse(text, &cfg);
+        CHECK(e && strstr(e, "line 1") && strstr(e, "ssh_key"));
+    }
+}
+
+// The first `keys` lines: u0..u6 each with a key of their own, then root's.
+static void key_lines(char *text, size_t size, unsigned keys) {
+    text[0] = '\0';
+    for (unsigned i = 0; i < keys; i++) {
+        char who[8] = "root";
+        if (i < 7)
+            snprintf(who, sizeof(who), "u%u", i);
+        snprintf(text + strlen(text), size - strlen(text), "ssh_key = %s %s\n", who, key_n(i));
+    }
+}
+
+TEST(ssh_key_limits) {
+    sos_config_t cfg;
+    char text[4096];
+    // Seven users, each with a key of their own, and root's: eight keys.
+    key_lines(text, sizeof(text), 8);
+    CHECK(!parse(text, &cfg));
+    CHECK_EQ(cfg.user_count, 7);
+    CHECK_EQ(cfg.key_count, 8);
+    // An eighth user, or a ninth key.
+    key_lines(text, sizeof(text), 8);
+    snprintf(text + strlen(text), sizeof(text) - strlen(text), "ssh_key = u7,root %s\n", key_n(0));
+    const char *e = parse(text, &cfg);
+    CHECK(e && strstr(e, "line 9") && strstr(e, "full"));
+    key_lines(text, sizeof(text), 8);
+    snprintf(text + strlen(text), sizeof(text) - strlen(text), "ssh_key = root %s\n", key_n(8));
+    e = parse(text, &cfg);
+    CHECK(e && strstr(e, "line 9") && strstr(e, "full"));
+    // One key for root and all seven users.
+    snprintf(text, sizeof(text), "ssh_key = root,a,b,c,d,e,f,g %s\n", KEY);
+    CHECK(!parse(text, &cfg));
+    CHECK_EQ(cfg.keys[0].uid_count, 8);
+    snprintf(text, sizeof(text), "ssh_key = root,a,b,c,d,e,f,g,h %s\n", KEY);
+    CHECK(parse(text, &cfg) != NULL);
+}
+
 TEST_MAIN(
     RUN(sd_card_detect_line);
     RUN(time_zone_line);
@@ -290,4 +444,10 @@ TEST_MAIN(
     RUN(empty_file_gives_defaults);
     RUN(errors_name_the_line);
     RUN(record_file_is_private);
+    RUN(ssh_key_users_make_the_users_in_file_order);
+    RUN(ssh_key_for_root_alone_makes_no_user);
+    RUN(ssh_key_twice_is_merged);
+    RUN(ssh_key_without_users_says_how_to_write_it);
+    RUN(ssh_key_refuses_bad_user_names);
+    RUN(ssh_key_limits);
 )
