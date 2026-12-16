@@ -8,7 +8,7 @@ commit `b2d8fe0` (2026-11-21); every statement about it below is from that readi
 marked measured or estimated. Decisions 35 to 46 (2026-12-15) are on grouping writes into one
 transaction (#1324); §16 is their design, with what the implementation measured.
 Phase 3's code is merged and its validation on the boards is §9.5 (2026-12-16); the soak waits
-for phase 4 and the PSRAM work (decision 47, #1329), and §13 has one question open since.
+for phase 4 and the PSRAM work (decision 47, #1329).
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -1282,7 +1282,7 @@ with 64); these are its size on whole commands. The choice stands; whether to re
 - **`tar x` dates an entry 1970** when its header's date can't be parsed (#1330): the parser
   uses 0, which is a real date over ext4.
 - **The health check's `sd-check` row** still says `not in the ext4 build yet` (`sdcard.c`).
-  What it reports over ext4 changes the words a user sees, so it is the user's to decide.
+  It stays so until the on-board check exists (decision §12, 48).
 - **The log's readers across a rotation** did two things, in different runs: on dev-3's
   encrypted card the reader got `read error: the text can't be read past here`; on dev-1 and on
   dev-3's plain card the pager went on showing the lines it had already read. The case passes
@@ -1597,6 +1597,11 @@ On phase 3's validation (2026-12-16):
     the PSRAM work ([psram.md](psram.md)). The soak's plan stands as §15 has it, with one
     change that grouping brings: a file counts as finished once it is synced or older than
     the group's age, not at its close (decision 36).
+48. **The health check's `sd-check` row keeps its words over ext4 until the on-board check
+    exists** (2026-12-16): `not in the ext4 build yet`, as `sd check fix` says it isn't
+    implemented yet (§7). The row reports a check's result once
+    [card-jobs.md](card-jobs.md)'s ext4 check can give one; it doesn't repeat `sd check`'s
+    report of the mount's state meanwhile.
 
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
@@ -1604,9 +1609,8 @@ flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-One, from §9.5: what the health check's `sd-check` row reports over ext4 (it says `not in the
-ext4 build yet`). Phase 3's plan's questions are decisions §12, 29 to 34, the grouping's are 35
-to 46, and 47 is when the soak runs.
+None open: phase 3's plan's questions are decisions §12, 29 to 34, the grouping's are 35
+to 46, and the validation's are 47 (when the soak runs) and 48 (the health check's row).
 
 ## 14. Risks
 
