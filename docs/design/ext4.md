@@ -655,7 +655,7 @@ Phase 4 deletes; each row is confirmed when it is removed.
 | Where | Goes | Stays |
 |---|---|---|
 | FatFs, wherever [sd-vendor.md](sd-vendor.md) §2 and §3 have put it by then (`lib/fatfs`, its configuration included), and `ffx.h` | All | The SPI driver in `lib/sdcard` |
-| `fsck*.c` (with `fsck_check*.c`, the health check that runs it), `sd check fix`'s repair | All (§7); the word `fix` stays and says it isn't implemented yet | `sd check` as a report of the mount's state; a health check on it |
+| `fsck*.c` (with what `fsck_check*.c`, the health check, does to run it), `sd check fix`'s repair | All (§7); the word `fix` stays and says it isn't implemented yet | `sd check` as a report of the mount's state; the health check's `sd-check` row, skipped with `not checked: not in the ext4 build yet` until the on-board check (decision §12, 48) |
 | `dirtable*.c`, `SOS_FEATURE_DIRTABLE`, #1170 | All, if E5 shows indexed directories do the job | |
 | `logreaders.c`'s wraps, `fclose_wrap.c` | The link-time wraps | The readers' rule, in the layer (§4.3) |
 | `fs_file_t` and `fs_dir_t` | The FatFs backend's `FIL` and `DIR` inside them (decision §12, 14) | The layer's part and lwext4's |
@@ -686,7 +686,8 @@ read-only: a light check on both boards, a full one on the Plus 2 W
 - **What `sd check` becomes:** it reports the mount's state (clean, recovered, refused, or
   read-only after an error, with why: decision §12, 32) and
   the superblock's error flag. `sd check fix` stays in the usage and says it isn't implemented
-  yet, until the on-board check (card-jobs.md) comes (the user's call, 2026-12-15).
+  yet, until the on-board check (card-jobs.md) comes (the user's call, 2026-12-15). The health
+  check's `sd-check` row stays skipped until then too (decision §12, 48).
 - **A plain card** can be checked and repaired with `e2fsck` on a computer.
 - **An encrypted card has no repair path.** If lwext4 refuses it or meets damage the journal
   doesn't cover, the way out is `sd format`. Later options, none planned: a host tool that
@@ -1281,8 +1282,8 @@ with 64); these are its size on whole commands. The choice stands; whether to re
   boots before it, one of them with a single session's commands only.
 - **`tar x` dates an entry 1970** when its header's date can't be parsed (#1330): the parser
   uses 0, which is a real date over ext4.
-- **The health check's `sd-check` row** still says `not in the ext4 build yet` (`sdcard.c`).
-  It stays so until the on-board check exists (decision §12, 48).
+- **The health check's `sd-check` row** is still skipped with `not checked: not in the ext4
+  build yet`. It stays so until the on-board check exists (decision §12, 48).
 - **The log's readers across a rotation** did two things, in different runs: on dev-3's
   encrypted card the reader got `read error: the text can't be read past here`; on dev-1 and on
   dev-3's plain card the pager went on showing the lines it had already read. The case passes
@@ -1598,10 +1599,10 @@ On phase 3's validation (2026-12-16):
     change that grouping brings: a file counts as finished once it is synced or older than
     the group's age, not at its close (decision 36).
 48. **The health check's `sd-check` row keeps its words over ext4 until the on-board check
-    exists** (2026-12-16): `not in the ext4 build yet`, as `sd check fix` says it isn't
-    implemented yet (§7). The row reports a check's result once
-    [card-jobs.md](card-jobs.md)'s ext4 check can give one; it doesn't repeat `sd check`'s
-    report of the mount's state meanwhile.
+    exists** (2026-12-16): SKIP, `not checked: not in the ext4 build yet`, as `sd check fix`
+    says it isn't implemented yet (§7). It doesn't repeat `sd check`'s report of the mount's
+    state meanwhile. What it reports afterwards is settled with
+    [card-jobs.md](card-jobs.md)'s ext4 check (§8 there).
 
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
