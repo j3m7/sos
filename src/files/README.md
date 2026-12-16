@@ -150,6 +150,11 @@ FatFs reads directories, the FAT and the allocation bitmap one sector per call, 
 was one card command: 0.78 ms a sector on dev-1 (encrypted), against 0.46 ms each for 8 read
 together (#357, #1007).
 
+Under ext4 it is on too (docs/design/ext4.md §9.5; decision 49 there): lwext4 reads its
+metadata a block (8 sectors) at a time through its cache, which passes through untouched, but a
+file read in pieces under a block reaches the card a sector per call, in sequence. A `cat` of a
+2 MB file took 2.4 s with it against 4.8 s without on dev-3.
+
 - **When:** a single-sector read of the sector after the last one, or just past the run held,
   reads the next 8 in one command and keeps them; the reads that follow come from RAM. A read
   that doesn't follow on (a FAT lookup) reads only its sector, so random access costs what it

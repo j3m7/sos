@@ -398,10 +398,8 @@ static bool repair_header;      // opened from the backup: rewrite sector 0 once
 
 static uint32_t mount_generation;   // counts mounts, for sdcard_generation()
 static int ra_kind = -1;            // the card_kind and mount `ra` holds sectors of
-#ifndef SOS_FS_EXT4
 static uint32_t ra_generation;
 static block_dev_err_t ra_err;      // the last fetch's error, for read_blocks_layer()
-#endif
 
 #ifdef SOS_FS_EXT4
 // A plain card's SRAM buffer for the ext4 backend's PSRAM buffers (sdcard_volume_read()), from
@@ -426,10 +424,8 @@ static void ra_off(void) {
 // The card was mounted: the buffer, taken now rather than at the first scan so it doesn't pin the
 // middle of the heap later. Without the memory, reads go a sector at a time.
 static void ra_mounted(void) {
-#ifndef SOS_FS_EXT4
     if (!ra.buf)    // DMA target (psram.md §3.2)
         ra.buf = heap_alloc_reserved_in(HEAP_FILES, HEAP_INTERNAL, READAHEAD_BYTES);
-#endif
 }
 
 #ifdef SOS_FS_EXT4
@@ -483,12 +479,29 @@ static block_dev_err_t read_volume(sd_card_t *c, uint8_t *buf, uint32_t sector, 
     return r;
 }
 
-#ifndef SOS_FS_EXT4
 static bool ra_fetch(void *ctx, uint8_t *buf, uint32_t sector, uint32_t count) {
     ra_err = read_volume(ctx, buf, sector, count);
     return ra_err == SD_BLOCK_DEVICE_ERROR_NONE;
 }
-#endif
+
+// A read through the read-ahead: FatFs's every read, and under ext4 the single-sector ones
+// (read_blocks_layer()). Its own function, not inlined, so that the reads that go straight to
+// the card don't carry its frame.
+static __attribute__((noinline)) block_dev_err_t read_ahead(sd_card_t *c, uint8_t *buf,
+                                                            uint32_t sector, uint32_t count) {
+    if (ra_kind != (int)card_kind || ra_generation != mount_generation) {
+        readahead_drop(&ra);
+        ra.failed = false;                  // a new mount tries read-ahead again
+        ra_kind = (int)card_kind;
+        ra_generation = mount_generation;
+    }
+    uint32_t off = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;
+    ra.limit = c->state.sectors > off ? c->state.sectors - off : 0;
+    ra_err = SD_BLOCK_DEVICE_ERROR_NONE;
+    if (readahead_read(&ra, buf, sector, count, ra_fetch, c))
+        return SD_BLOCK_DEVICE_ERROR_NONE;
+    return ra_err != SD_BLOCK_DEVICE_ERROR_NONE ? ra_err : SD_BLOCK_DEVICE_ERROR_NO_DEVICE;
+}
 
 static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t sector,
                                          uint32_t count) {
@@ -508,29 +521,29 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
     }
 #endif
 #ifdef SOS_FS_EXT4
-    // No read-ahead under ext4 for now (docs/design/ext4.md §9.5): lwext4 reads metadata a
-    // block at a time through its cache; file data that isn't a whole block it reads in whole
-    // sectors, past the cache (a 512-byte read is one sector).
-    block_dev_err_t r = read_volume(c, buf, sector, count);
+    // lwext4 reads metadata a block at a time through its cache: those reads, and every other
+    // of more than a sector, go straight to the card, as deep as they were without read-ahead
+    // (core 0's stack, docs/design/ext4.md §9.5). The read-ahead only ever answers or fetches
+    // for one sector, so it misses nothing: a failed read drops what it holds, as it would
+    // there. File data that isn't a whole block lwext4 reads in whole sectors, past its cache:
+    // a file read 512 bytes at a time is one sector per call, in sequence, and those go through
+    // the read-ahead (decision §12, 49).
+    block_dev_err_t r;
+    if (count == 1) {
+        r = read_ahead(c, buf, sector, count);
+    } else {
+        r = read_volume(c, buf, sector, count);
+        if (r != SD_BLOCK_DEVICE_ERROR_NONE)
+            readahead_drop(&ra);
+    }
     if ((long_call || formatting) && get_core_num() == 0)
-        wdog_feed();
+        wdog_feed();                        // lwext4's format reads as well as writes
     return r;
 #else
-    if (ra_kind != (int)card_kind || ra_generation != mount_generation) {
-        readahead_drop(&ra);
-        ra.failed = false;                  // a new mount tries read-ahead again
-        ra_kind = (int)card_kind;
-        ra_generation = mount_generation;
-    }
-    uint32_t off = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;
-    ra.limit = c->state.sectors > off ? c->state.sectors - off : 0;
-    ra_err = SD_BLOCK_DEVICE_ERROR_NONE;
-    bool ok = readahead_read(&ra, buf, sector, count, ra_fetch, c);
+    block_dev_err_t r = read_ahead(c, buf, sector, count);
     if (long_call && get_core_num() == 0)
         wdog_feed();                        // a long call: progress (sdcard_long_call())
-    if (ok)
-        return SD_BLOCK_DEVICE_ERROR_NONE;
-    return ra_err != SD_BLOCK_DEVICE_ERROR_NONE ? ra_err : SD_BLOCK_DEVICE_ERROR_NO_DEVICE;
+    return r;
 #endif
 }
 

@@ -663,7 +663,7 @@ Phase 4 deletes; each row is confirmed when it is removed.
 | `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c`, tar's clash check | Case folding (with `fs_name_fold()` and the backends' `name_fold`, decision §12, 28), trailing dots and spaces, `\` as a separator, refusing FAT's `"*<>?|` (in `fs.c` from phase 3) | Refusing control characters and `:` (decision §12, 25); `samepath` by inode identity |
 | `freecount.c` | The bitmap count and its watchdog feeding | The superblock's free count |
 | `fattime.c`, `timeconv_to_fat()` | All | UTC seconds |
-| `readahead.c` | Open (#1333): it halves a file read 512 bytes at a time, which lwext4 sends to the card a sector at a time, and nothing else measured (§9.5) | Until then, in the FatFs build only |
+| `readahead.c` | Nothing | All of it, under ext4 as under FatFs (decision §12, 49): lwext4 sends a file read 512 bytes at a time to the card a sector at a time, and read-ahead halves that (§9.5) |
 | `cardfs.c` | The exFAT rule | The same shape of rule for ext4 (§5.5) |
 | `fsops*.c` (the removal trace, test builds) | All: it traces `ff.c` | |
 | `tests/` | `fsck` and `dirtable` tests and fuzzers, `fat_model.h`, the FatFs fake | Every behaviour test, on the layer |
@@ -1249,8 +1249,7 @@ five commands took what they had, within a single run's spread (`tar cf` on dev-
 with two of its reads in sequence, so not read-ahead's doing). A caller that reads a block at a
 time doesn't need it: `sha256sum` reads the same 2 MB in 1.30 s with its hashing. So read-ahead
 under ext4 buys back what the 512-byte readers lose, for 4 KB of the files' heap while a card is
-mounted, and reading a block at a time in those callers would buy the same. The ext4 build stays
-without read-ahead for now; the choice is #1333.
+mounted, and reading a block at a time in those callers would buy the same. The user chose read-ahead on under ext4 (decision §12, 49; #1333).
 
 *dev-1's cache doesn't hold a path walk.* With 64 blocks dev-3 reads each metadata block once.
 With 8, dev-1 reads about one block for every entry it lists, 22 for every man page it archives
@@ -1601,8 +1600,15 @@ On phase 3's validation (2026-12-16):
 48. **The health check's `sd-check` row keeps its words over ext4 until the on-board check
     exists** (2026-12-16): SKIP, `not checked: not in the ext4 build yet`, as `sd check fix`
     says it isn't implemented yet (§7). It doesn't repeat `sd check`'s report of the mount's
-    state meanwhile. What it reports afterwards is settled with
+        state meanwhile. What it reports afterwards is settled with
     [card-jobs.md](card-jobs.md)'s ext4 check (§8 there).
+49. **Read-ahead is on under ext4** (2026-12-16, #1333), of §9.5's choices: on, the readers
+    of small pieces changed to read a block at a time, a buffer per handle in the layer, or
+    nothing. `readahead.c` stays after phase 4, with its 4 KB of the files' heap while a card
+    is mounted, which the FatFs build already spends. It covers every reader of small pieces
+    in sequence without their being found one by one; a reader that wants more than it gives
+    (`cat`, with its 512-byte buffer) can still be given a block-sized buffer later.
+
 
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
@@ -1611,7 +1617,8 @@ flash stays the sealed record, not littlefs.
 ## 13. Questions for the user
 
 None open: phase 3's plan's questions are decisions §12, 29 to 34, the grouping's are 35
-to 46, and the validation's are 47 (when the soak runs) and 48 (the health check's row).
+to 46, and the validation's are 47 (when the soak runs), 48 (the health check's row) and
+49 (read-ahead).
 
 ## 14. Risks
 
