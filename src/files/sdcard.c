@@ -219,8 +219,10 @@ bool sdcard_sync(void) {
 // Long calls (freecount_get(), sdcard.h): every block read is progress, so it feeds the watchdog.
 static bool long_call;              // set on core 0; core 1 never feeds the watchdog
 
-void sdcard_long_call(bool on) {
+bool sdcard_long_call(bool on) {
+    bool was = long_call;
     long_call = on;
+    return was;
 }
 
 // The card through the driver itself, as the library's FatFs glue does it (lib/sdcard/src/
@@ -1052,8 +1054,13 @@ static bool mount(shell_t *sh) {
            "sd: mounted %s%s in %lu ms", mounted_kind,
            card_kind == KIND_ENCRYPTED ? " (encrypted)" : "", (unsigned long)ms);
     // Settle and empty the staging directories (docs/design/fs-layout.md §4): a few small files
-    // at most, before anything can stage a new one.
-    if (stage_sweep(&FS_SYSTEM, sweep_say, NULL))     // as the records say: the firmware's
+    // at most, before anything can stage a new one. Part of the mount, so a long call too: over
+    // ext4 each rename or removal is a journal transaction of several block writes.
+    bool was_long = long_call;
+    long_call = true;
+    unsigned left = stage_sweep(&FS_SYSTEM, sweep_say, NULL);  // as the records say: the firmware's
+    long_call = was_long;
+    if (left)
         sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: staged files left in place; see above");
     return true;
 }
@@ -1687,6 +1694,12 @@ static void format_answered(shell_t *sh, const char *answer) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
            "sd: formatted as %s in %lu ms", fs_format_kind(), (unsigned long)ms);
     unmounted_by_hand = false;              // a confirmed format mounts the card it made (#766)
+    // The mount and the layout's directories below are the format's too: one main-loop pass, so
+    // every block read and write feeds the watchdog, as the format's did. Over ext4 a mkdir is
+    // about 18 block writes, 0.4 to 0.9 s a mkdir on dev-3's card just after a format, and the
+    // layout makes 16 directories: there they took longer than SOS_WATCHDOG_MS.
+    bool was_long = long_call;
+    long_call = true;
     if (mount(sh)) {
         shell_printf(sh, "formatted in %lu.%lu s\n", (unsigned long)(ms / 1000),
                      (unsigned long)(ms % 1000 / 100));
@@ -1703,6 +1716,7 @@ static void format_answered(shell_t *sh, const char *answer) {
                          lr == FS_EXIST ? "a file is in the way" : fs_strerror(lr));
         cmd_info(sh);
     }
+    long_call = was_long;
     if (!format_plain)
         show_new_key(sh);
 }

@@ -18,8 +18,9 @@
 #include "fs/fat/dirtable_board.h"
 #endif
 
-void sdcard_long_call(bool on) {
+bool sdcard_long_call(bool on) {
     (void)on;
+    return false;
 }
 
 void sdcard_count_mount(void) {

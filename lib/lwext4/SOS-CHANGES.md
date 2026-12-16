@@ -427,3 +427,17 @@ transactions and replayed them. Neither the needs-recovery flag nor the journal 
 only at a clean journal stop, so a reset with nothing written, or SOS's teardown after an error
 (which writes nothing), leaves them set with nothing to replay. `sd check` reports a replay from
 this.
+
+### `src/ext4_mkfs.c`, `include/ext4_mkfs.h`: the journal's first sequence from the caller
+
+Found on dev-3 (phase 3, #1273); offer upstream.
+
+`ext4_mkfs()` writes the journal's superblock and leaves the journal's other blocks as they
+were, and it numbered every volume's transactions from 1. A new volume over an old one then
+wrote its first transactions where the old volume's first ones were, with the same numbers;
+after a reset, the replay went on from the new volume's last transaction into the old volume's
+next ones, whose numbers follow, and wrote the old volume's blocks back. On dev-3 a reset
+during `sd format`'s layout gave back the previous format's directories. `ext4_mkfs_info`
+gains `journal_sequence`: the first transaction's number, or 1 if 0. `ext4_format()` gives the
+UUID's first four bytes, random at each `sd format`, so an old volume's numbers don't follow
+the new one's. Linux's `mke2fs` zeroes the journal by default instead.

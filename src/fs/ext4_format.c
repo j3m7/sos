@@ -59,6 +59,15 @@ int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p, const u
     memcpy(info.uuid, uuid, sizeof info.uuid);
     if (hash_seed)
         memcpy(info.hash_seed, hash_seed, sizeof info.hash_seed);
+    // The journal's transactions are numbered from the UUID's first four bytes, a new start at
+    // each format: ext4_mkfs() writes the journal's superblock only, and the blocks after it
+    // keep the last volume's transactions. Numbered from 1 each time, as upstream does, a
+    // replay after a reset ran on from the new volume's last transaction into the old volume's
+    // next ones and wrote them back (seen on dev-3 after a reset during `sd format`'s layout).
+    // Linux's mke2fs zeroes the journal by default instead (here 4 MB, 1024 blocks, at each
+    // format).
+    info.journal_sequence = (uint32_t)uuid[0] | (uint32_t)uuid[1] << 8 |
+                            (uint32_t)uuid[2] << 16 | (uint32_t)uuid[3] << 24;
     ext4_mem_big = p->block_size;
     int r = ext4_mkfs(fs, bd, &info, F_SET_EXT4);
     ext4_user_free(fs);
