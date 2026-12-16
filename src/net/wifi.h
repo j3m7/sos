@@ -31,6 +31,11 @@ void wifi_poll(void);
 // use that comes into reach isn't noticed: only a new attempt (this, or a dropped link) looks.
 void wifi_reconnect(void);
 
+// Leave the network for good (`poweroff --halt`): the link goes down and nothing brings it back,
+// since the caller stops the main loop, and wifi_poll() with it. The chip stays on: the LED is
+// its pin.
+void wifi_stop(void);
+
 // Apply the power-saving setting (settings()->wifi_powersave) to the radio: takes effect at once.
 void wifi_apply_power(void);
 

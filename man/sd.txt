@@ -14,6 +14,10 @@ SYNOPSIS
     sd test [<KB> [keep]]                 (console only)
     sd format [plain]                     (console only)
     sd detect [<gpio> | off]              (change: console only)
+    sd group                              (ext4 cards)
+    sd group mode off | close | sync      (console only)
+    sd group size <KB> | age <ms> | blocks <n>   (console only)
+    sd group default                      (console only)
 
 DESCRIPTION
     'sd' (or 'sd info') shows the card and volume information, the SPI clock,
@@ -229,6 +233,47 @@ CARD TAKEN OUT
     after sd unmount: mounted' with the card's name and serial number,
     which may be another card's than the one unmounted.
 
+WRITE GROUPING
+    On an ext4 card every change goes through the file system's journal,
+    and a commit of the journal costs about ten card writes whatever the
+    change's size. So calls that write share a commit: a group. A file's
+    data goes to the card as it is written; what waits for the commit is
+    the bookkeeping (sizes, names, which blocks are used). A group is
+    committed when it reaches a limit, at a sync ('sync', or a program's
+    own), when a call that can't join comes (a rename over an existing
+    file, a truncation, a change of mode or owner), and at 'sd unmount',
+    'poweroff' and 'reboot'. After a power cut or a reset the card is as
+    its last commit left it: consistent, and missing at most what the
+    limits allow.
+
+    'sd group' shows the four settings and the commits since the mount.
+    They are saved in the board's configuration, changed on the console,
+    and in force at once:
+
+        sd group mode sync    calls share a commit; closing a file doesn't
+                              commit, a sync does (the default)
+        sd group mode close   calls share a commit; closing a written file
+                              commits
+        sd group mode off     every call is committed by itself: slowest,
+                              and nothing waits
+        sd group size <KB>    commit after this much file data, 16 to 4096
+                              (default 256)
+        sd group age <ms>     commit a group this old, 100 to 30000
+                              (default 1000)
+        sd group blocks <n>   commit when this many changed blocks are held
+                              in memory, 4 to 64 (default 16 on the Pico
+                              Plus 2 W, 8 on the Pico 2 W)
+        sd group default      all four back to the defaults
+
+    'default' as a value puts one setting back. With the default mode a
+    4 KB append costs about a tenth of what it does with 'off', and many
+    small files are stored several times faster; a file is on the card
+    for sure within a second of its last write, or at once after 'sync'.
+    Larger sizes and ages gain little more and put more at risk. If the
+    card fails while a group is open, the card goes read-only as after any
+    failed write, and the log says how much was not saved ('sd: not saved:
+    the last <n> KB written and <m> other changes').
+
 REPAIRS AND RECOVERY
     'sd check fix' leaves some damage alone (cross-linked files, broken
     chains, damaged directory entries), and a board that is lost or whose
@@ -278,4 +323,4 @@ REPAIRS AND RECOVERY
     another board: copy its files off, then 'sd format' it there.
 
 SEE ALSO
-    ls, config, rootsecret
+    ls, sync, poweroff, config, rootsecret

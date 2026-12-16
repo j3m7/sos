@@ -27,9 +27,11 @@
 #include <ext4_dir_idx.h>
 #include <ext4_fs.h>
 #include <ext4_inode.h>
+#include <ext4_journal.h>
 #include <ext4_types.h>
 
 #include "ext4_ramdisk.h"
+#include "fs/ext4_card.h"
 #include "fs/ext4_format.h"
 #include "fs/ext4_mem.h"
 #include "fs/fs.h"
@@ -48,6 +50,12 @@ static int64_t now(void) {
     return clock_now;
 }
 
+static uint32_t ticks_now;              // the group's age clock; a case moves it by hand
+
+static uint32_t ticks(void) {
+    return ticks_now;
+}
+
 static fs_ext4_device_t device(const ext4_format_params_t *p) {
     return (fs_ext4_device_t){
         .bd = &rd.bd,
@@ -56,6 +64,7 @@ static fs_ext4_device_t device(const ext4_format_params_t *p) {
         .read = ramdisk_shape_read,
         .read_ctx = &rd,
         .now = now,
+        .ticks_ms = ticks,
     };
 }
 
@@ -69,8 +78,15 @@ static void mount_or_die(void) {
     }
 }
 
+// The cases down to the grouping ones are about one call's transaction: what a failure inside
+// it leaves, what the budget refuses, what a cut replays. They run with grouping off, where a
+// call's transaction is its own, as it was before §16; setup_grouped() is for the rest.
+static const fs_ext4_group_t group_off = { FS_EXT4_GROUP_OFF, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS,
+                                           FS_EXT4_GROUP_BLOCKS };
+
 // A freshly formatted card, mounted, nothing failing.
 static void setup(void) {
+    fs_ext4_group_set(&group_off);
     ext4_mem_set_budget(0);
     ramdisk_alloc_fail_at = 0;
     rd.fail_write_from = rd.fail_write_count = 0;
@@ -1861,6 +1877,575 @@ TEST(a_new_format_forgets_the_old_journal) {
     fs_ext4_attach(NULL);
 }
 
+// --- write grouping (design §16; decisions 35 to 46) -----------------------------------------
+
+static void setup_grouped(fs_ext4_group_mode_t mode, uint32_t kb, uint32_t blocks) {
+    setup();
+    fs_ext4_group_set(&(fs_ext4_group_t){ mode, kb, FS_EXT4_GROUP_MS, blocks });
+}
+
+static void setup_default(void) {
+    setup_grouped(FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_BLOCKS);
+}
+
+static uint32_t commits(void) {
+    return fs_ext4_group_stats().commits;
+}
+
+// The board loses power now: the card keeps what it holds, and the next mount recovers it.
+static void power_cut(void) {
+    uint8_t *card = malloc(IMAGE_BYTES);
+    if (!card)
+        exit(1);
+    memcpy(card, rd.image, IMAGE_BYTES);
+    fs_unmount();                               // what it writes is undone below
+    memcpy(rd.image, card, IMAGE_BYTES);
+    free(card);
+    fs_ext4_device_t d = device(&ext4_format_default);
+    fs_ext4_attach(&d);
+    mount_or_die();
+}
+
+// `n` bytes of `big` from `off` at `path`, or false.
+static bool holds_from(const char *path, size_t off, size_t n) {
+    static uint8_t got[sizeof big];
+    fs_file_t f;
+    fs_stat_t st;
+    if (fs_stat(&FS_USER, path, &st) != FS_OK || st.size != n)
+        return false;
+    if (fs_open(&f, &FS_USER, path, FS_O_READ) != FS_OK)
+        return false;
+    size_t rc = 0;
+    fs_err_t err = fs_read(&f, got, sizeof got, &rc);
+    fs_close(&f);
+    return err == FS_OK && rc == n && !memcmp(got, big + off, n);
+}
+
+static bool holds(const char *path, size_t n) {
+    return holds_from(path, 0, n);
+}
+
+TEST(group_settings_are_brought_into_range) {
+    fs_ext4_group_set(&(fs_ext4_group_t){ (fs_ext4_group_mode_t)9, 1, 1, 1 });
+    fs_ext4_group_t g = fs_ext4_group_get();
+    CHECK_EQ(g.mode, FS_EXT4_GROUP_SYNC);
+    CHECK_EQ(g.kb, FS_EXT4_GROUP_KB_MIN);
+    CHECK_EQ(g.ms, FS_EXT4_GROUP_MS_MIN);
+    CHECK_EQ(g.blocks, FS_EXT4_GROUP_BLOCKS_MIN);
+    fs_ext4_group_set(&(fs_ext4_group_t){ FS_EXT4_GROUP_CLOSE, 1u << 30, 1u << 30, 1u << 30 });
+    g = fs_ext4_group_get();
+    CHECK_EQ(g.mode, FS_EXT4_GROUP_CLOSE);
+    CHECK_EQ(g.kb, FS_EXT4_GROUP_KB_MAX);
+    CHECK_EQ(g.ms, FS_EXT4_GROUP_MS_MAX);
+    CHECK_EQ(g.blocks, FS_EXT4_GROUP_BLOCKS_MAX);
+}
+
+// Appends share a transaction until the group holds its size in file data: until then each is
+// one card write, its data.
+TEST(grouped_appends_commit_at_the_size) {
+    setup_default();
+    fill_big();
+    fs_file_t f;
+    size_t n;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    uint64_t before = rd.writes;
+    for (int i = 0; i < 63; i++)
+        CHECK_EQ(fs_write(&f, big + i * 4096, 4096, &n), FS_OK);
+    CHECK_EQ(rd.writes - before, 63);
+    CHECK_EQ(commits(), 0);
+    CHECK_EQ(fs_write(&f, big + 63 * 4096, 4096, &n), FS_OK);   // 256 KB
+    CHECK_EQ(commits(), 1);
+    CHECK_EQ(fs_ext4_group_wait_ms(), UINT32_MAX);              // none open
+    power_cut();
+    CHECK(holds("/a", 256u << 10));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// The blocks a group may hold end it too: with the least, a few small files; with many, none.
+TEST(grouped_small_files_commit_at_the_blocks) {
+    setup_grouped(FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_BLOCKS_MIN);
+    fill_big();
+    CHECK_EQ(write_file("/a", big, 4096), FS_OK);
+    CHECK_EQ(write_file("/b", big, 4096), FS_OK);
+    CHECK_EQ(write_file("/c", big, 4096), FS_OK);
+    CHECK(commits() >= 1);
+    setup_grouped(FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_BLOCKS_MAX);
+    CHECK_EQ(write_file("/a", big, 4096), FS_OK);
+    CHECK_EQ(write_file("/b", big, 4096), FS_OK);
+    CHECK_EQ(write_file("/c", big, 4096), FS_OK);
+    CHECK_EQ(commits(), 0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// fs_background() commits a group once it is as old as the setting, not before.
+TEST(group_commits_at_its_age) {
+    setup_default();
+    bool more;
+    CHECK_EQ(fs_ext4_group_wait_ms(), UINT32_MAX);
+    CHECK_EQ(write_file("/a", "abc", 3), FS_OK);
+    CHECK_EQ(fs_ext4_group_wait_ms(), FS_EXT4_GROUP_MS);
+    ticks_now += FS_EXT4_GROUP_MS - 1;
+    CHECK_EQ(fs_background(&more), FS_OK);
+    CHECK_EQ(commits(), 0);
+    CHECK_EQ(fs_ext4_group_wait_ms(), 1);
+    ticks_now += 1;
+    CHECK_EQ(fs_ext4_group_wait_ms(), 0);
+    CHECK_EQ(fs_background(&more), FS_OK);
+    CHECK_EQ(commits(), 1);
+    CHECK_EQ(fs_ext4_group_wait_ms(), UINT32_MAX);
+    power_cut();
+    CHECK(exists("/a"));
+    // The clock wraps: an age is a difference.
+    ticks_now = UINT32_MAX - 10;
+    CHECK_EQ(write_file("/b", "abc", 3), FS_OK);
+    ticks_now += FS_EXT4_GROUP_MS;              // past zero
+    CHECK_EQ(fs_ext4_group_wait_ms(), 0);
+    CHECK_EQ(fs_background(&more), FS_OK);
+    CHECK_EQ(commits(), 1);                     // since this mount
+}
+
+// A sync on one handle puts every handle's writes on the card.
+TEST(sync_commits_every_handles_writes) {
+    setup_default();
+    fill_big();
+    fs_file_t a, b;
+    size_t n;
+    CHECK_EQ(fs_open(&a, &FS_USER, "/a", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_open(&b, &FS_USER, "/b", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_write(&a, big, 5000, &n), FS_OK);
+    CHECK_EQ(fs_write(&b, big, 70000, &n), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(commits(), 0);
+    CHECK_EQ(fs_sync(&a), FS_OK);
+    CHECK_EQ(commits(), 1);
+    CHECK_EQ(fs_sync(&a), FS_OK);               // nothing new: nothing committed
+    CHECK_EQ(commits(), 1);
+    CHECK_EQ(fs_write(&b, big + 70000, 10, &n), FS_OK);
+    CHECK_EQ(fs_sync(&a), FS_OK);               // `a` wrote nothing since, `b` did
+    CHECK_EQ(commits(), 2);
+    power_cut();
+    CHECK(holds("/a", 5000));
+    CHECK(holds("/b", 70010));
+    CHECK(exists("/d"));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// In the default mode a close promises nothing: a reset straight after it may lose the file.
+// In the mode where closes commit, the file is there.
+TEST(close_commits_only_in_its_mode) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/c", big, 4096), FS_OK);
+    CHECK_EQ(commits(), 0);
+    power_cut();
+    CHECK(!exists("/c"));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    setup_grouped(FS_EXT4_GROUP_CLOSE, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_BLOCKS);
+    CHECK_EQ(write_file("/c", big, 4096), FS_OK);
+    CHECK_EQ(commits(), 1);
+    fs_file_t r;
+    CHECK_EQ(fs_open(&r, &FS_USER, "/c", FS_O_READ), FS_OK);
+    CHECK_EQ(write_file("/d", big, 10), FS_OK);
+    CHECK_EQ(commits(), 2);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);  // in a group
+    CHECK_EQ(fs_close(&r), FS_OK);              // a reader's close commits nothing
+    CHECK_EQ(commits(), 2);
+    power_cut();
+    CHECK(holds("/c", 4096));
+    CHECK(holds("/d", 10));
+    CHECK(!exists("/e"));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+TEST(sync_all_commits_with_no_handle) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(fs_sync_all(), FS_OK);             // nothing to commit
+    CHECK_EQ(commits(), 0);
+    CHECK_EQ(write_file("/a", big, 9000), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(commits(), 1);
+    power_cut();
+    CHECK(holds("/a", 9000));
+    fs_unmount();
+    CHECK_EQ(fs_sync_all(), FS_NOCARD);
+    CHECK_EQ(fsck(), 0);
+}
+
+TEST(unmount_commits_the_group) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/a", big, 9000), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    fs_ext4_device_t d = device(&ext4_format_default);
+    fs_ext4_attach(&d);
+    mount_or_die();
+    CHECK_EQ(fs_ext4_mount_info().recovered, false);    // a clean stop
+    CHECK(holds("/a", 9000));
+    CHECK(exists("/d"));
+}
+
+// A writing call that doesn't join is a transaction of its own, after the group's commit.
+TEST(a_call_that_does_not_join_commits_first) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/a", big, 9000), FS_OK);
+    CHECK_EQ(commits(), 0);
+    CHECK_EQ(fs_set_times(&FS_USER, "/a", 1600000000), FS_OK);  // a time joins
+    CHECK_EQ(commits(), 0);
+    CHECK_EQ(fs_set_mode(&FS_USER, "/a", 0600), FS_OK);         // a mode doesn't
+    CHECK_EQ(commits(), 1);
+    CHECK_EQ(fs_ext4_group_wait_ms(), UINT32_MAX);
+    power_cut();
+    CHECK(holds("/a", 9000));
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1600000000);
+    CHECK_EQ(st.mode, 0600);
+    // Switched to off with a group open: the next writing call ends it the same way.
+    CHECK_EQ(write_file("/b", big, 10), FS_OK);
+    CHECK_EQ(commits(), 0);
+    fs_ext4_group_set(&group_off);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(commits(), 1);
+    power_cut();
+    CHECK(holds("/b", 10));
+    CHECK(exists("/d"));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// Deletes share a group; a group that holds what they freed is committed before a call that
+// may allocate, so that nothing is written into blocks the card still gives to the deleted.
+TEST(freed_blocks_wait_for_their_commit) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/a", big, 40000), FS_OK);
+    CHECK_EQ(write_file("/b", big, 40000), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(commits(), 1);
+    CHECK_EQ(fs_remove(&FS_USER, "/a"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(commits(), 1);                     // both in one group
+    fs_stat_t st;
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/b", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_close_at(&f, 1600000000), FS_OK);       // a stamp allocates nothing
+    CHECK_EQ(commits(), 1);
+    CHECK_EQ(write_file("/c", big + 3, 40000), FS_OK);  // a create: the frees go first
+    CHECK_EQ(commits(), 2);
+    power_cut();                                // the deletes are on the card, "/c" is not
+    CHECK(!exists("/a"));
+    CHECK(!exists("/d"));
+    CHECK(!exists("/c"));
+    CHECK(holds("/b", 40000));
+    CHECK_EQ(fs_stat(&FS_USER, "/b", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1600000000);
+    // The other order needs no commit: a file made and deleted in one group.
+    CHECK_EQ(write_file("/e", big, 40000), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/e"), FS_OK);
+    CHECK_EQ(commits(), 0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// A staged file: after a reset, nothing, or the whole file under its final name.
+TEST(staged_file_is_whole_or_absent) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/s.part", big, 100000), FS_OK);
+    CHECK_EQ(fs_rename(&FS_USER, "/s.part", "/s.bin", 0), FS_OK);
+    CHECK_EQ(commits(), 0);
+    power_cut();
+    CHECK(!exists("/s.part"));
+    CHECK(!exists("/s.bin"));
+    CHECK_EQ(write_file("/s.part", big, 100000), FS_OK);
+    CHECK_EQ(fs_rename(&FS_USER, "/s.part", "/s.bin", 0), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    power_cut();
+    CHECK(!exists("/s.part"));
+    CHECK(holds("/s.bin", 100000));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// A commit that fails loses the group: the card is read-only, what the group held is counted
+// for the log line, a handle with unsynced writes says FS_ROFS, and the next mount is clean.
+TEST(a_lost_group_is_counted) {
+    setup_default();
+    fill_big();
+    fs_file_t w;
+    size_t n;
+    CHECK_EQ(write_file("/a", big, 8192), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_open(&w, &FS_USER, "/w", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_write(&w, big, 1000, &n), FS_OK);
+    card_fails_writes();
+    CHECK(fs_sync_all() != FS_OK);
+    card_works();
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+    fs_ext4_group_stats_t st = fs_ext4_group_stats();
+    CHECK_EQ(st.commits, 0);
+    CHECK_EQ(st.lost_bytes, 9192);
+    CHECK_EQ(st.lost_changes, 4);               // two creates, a close's stamp, a mkdir
+    CHECK_EQ(fs_sync_all(), FS_ROFS);
+    CHECK_EQ(fs_sync(&w), FS_ROFS);
+    CHECK_EQ(fs_close(&w), FS_ROFS);
+    writes_refused();
+    uint64_t writes = rd.writes;
+    fs_unmount();
+    CHECK_EQ(rd.writes, writes);                // nothing more written
+    recover_and_check();
+    fs_ext4_device_t d = device(&ext4_format_default);
+    fs_ext4_attach(&d);
+    mount_or_die();
+    CHECK(!exists("/a"));
+    CHECK(!exists("/d"));
+    CHECK(!exists("/w"));
+    CHECK_EQ(fs_ext4_group_stats().lost_bytes, 0);      // a new mount, a new count
+}
+
+// readonly_close_of_written_handle's promise with calls grouped (§16): what was synced before
+// the failure is on the card after recovery, what was written after it is not, and the handle
+// that wrote it is told at its next write, sync and close.
+TEST(grouped_readonly_close_of_written_handle) {
+    setup_default();
+    fs_file_t w, r;
+    size_t n;
+    CHECK_EQ(fs_open(&w, &FS_USER, "/w", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_write(&w, "abc", 3, &n), FS_OK);
+    CHECK_EQ(fs_sync(&w), FS_OK);
+    CHECK_EQ(fs_write(&w, "def", 3, &n), FS_OK);        // returned, and only in the group
+    card_fails_writes();
+    CHECK(fs_sync_all() != FS_OK);
+    card_works();
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+    CHECK_EQ(fs_write(&w, "g", 1, &n), FS_ROFS);
+    CHECK_EQ(fs_sync(&w), FS_ROFS);
+    CHECK_EQ(fs_close(&w), FS_ROFS);
+    CHECK_EQ(fs_close(&w), FS_STALE);                   // closed all the same
+    recover_and_check();
+    fs_ext4_device_t d = device(&ext4_format_default);
+    fs_ext4_attach(&d);
+    mount_or_die();
+    CHECK_EQ(fs_open(&r, &FS_USER, "/w", FS_O_READ), FS_OK);
+    char buf[8];
+    CHECK_EQ(fs_read(&r, buf, sizeof buf, &n), FS_OK);
+    CHECK_EQ(n, 3);                                     // what was synced
+    CHECK(!memcmp(buf, "abc", 3));
+    CHECK_EQ(fs_close(&r), FS_OK);
+}
+
+// An emptying open of a short file with a group open (found in review, #1324): it starts no
+// transaction in ext4_fopen2(), and lwext4's truncation took the group for its caller's, so
+// the blocks it freed were in the group with no commit before the next allocation. Now the
+// truncation commits the group and runs in its own transaction.
+TEST(grouped_emptying_open_commits_the_group) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/a", big, 40000), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    uint32_t c0 = commits();
+    CHECK_EQ(write_file("/z", big, 10), FS_OK);         // a group is open
+    CHECK_EQ(commits(), c0);
+    fs_file_t f;
+    size_t n;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK(commits() > c0);
+    CHECK_EQ(fs_ext4_group_wait_ms(), UINT32_MAX);      // and the emptying is committed too
+    CHECK_EQ(fs_write(&f, big + 100000, 40000, &n), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    power_cut();
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
+    CHECK(st.size == 0 || holds_from("/a", 100000, 40000));
+    CHECK(holds("/z", 10));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// The emptying open's two commits (the group's, then the truncation's) are made with lwext4's
+// cache holding writes back (ext4_fopen2()), so both wait for their checkpoint, and here both
+// hold the same blocks: the inode table's, the bitmap's, the group descriptors'. lwext4 then
+// left the second in the queue for good: the log's start never moved again, and the next
+// mount after a cut replayed every transaction since, old extent blocks over newer file data
+// included (found by the review's random workload; lib/lwext4/SOS-CHANGES.md).
+TEST(grouped_emptying_open_leaves_no_checkpoint_waiting) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/a", big, 40000), FS_OK);
+    CHECK_EQ(write_file("/z", big, 10), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    fs_file_t f;
+    size_t n;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/z", FS_O_WRITE | FS_O_APPEND), FS_OK);
+    CHECK_EQ(fs_write(&f, big, 9000, &n), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(fs_ext4_group_wait_ms() != UINT32_MAX);       // a group is open, with only those blocks
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK(TAILQ_EMPTY(&ext4_mount_fs("/")->jbd_journal->cp_queue));
+    CHECK_EQ(fs_close(&f), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// The same, with the freed blocks going to another file: after a cut the emptied file is
+// empty, and never holds the other file's data.
+TEST(grouped_emptying_open_then_another_file) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/a", big, 40000), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(write_file("/z", big, 10), FS_OK);         // a group is open
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(write_file("/b", big + 200000, 40000), FS_OK);
+    power_cut();
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
+    CHECK_EQ(st.size, 0);
+    CHECK(!exists("/b") || holds_from("/b", 200000, 40000));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// The commit the freed-blocks rule makes before a call fails: what the group held is counted
+// as lost, as when any other commit fails (found in review).
+TEST(grouped_loss_is_counted_when_the_rules_commit_fails) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/b", big, 100), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(write_file("/c", big, 5000), FS_OK);       // 5000 bytes and changes in the group
+    CHECK_EQ(fs_remove(&FS_USER, "/b"), FS_OK);         // frees
+    card_fails_writes();
+    fs_err_t err = write_file("/d", big, 10);           // may allocate: commits first, which fails
+    card_works();
+    CHECK(err != FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+    fs_ext4_group_stats_t st = fs_ext4_group_stats();
+    CHECK_EQ(st.lost_bytes, 5000);
+    CHECK(st.lost_changes >= 3);
+    recover_and_check();
+}
+
+// The card's settings from the configuration's fields (fs/ext4_card.h): an unset field is the
+// board's default (here the host's, the Pico 2 W's 8 blocks), a set one is taken as it is, and
+// the stored modes are the backend's three.
+TEST(group_settings_from_the_configuration) {
+    sos_config_t c;
+    memset(&c, 0, sizeof c);
+    fs_ext4_group_t g = ext4_card_group(&c);
+    CHECK_EQ(g.mode, FS_EXT4_GROUP_SYNC);
+    CHECK_EQ(g.kb, FS_EXT4_GROUP_KB);
+    CHECK_EQ(g.ms, FS_EXT4_GROUP_MS);
+    CHECK_EQ(g.blocks, EXT4_CARD_GROUP_BLOCKS);
+    CHECK_EQ(EXT4_CARD_GROUP_BLOCKS, 8);
+    c.ext4_group_mode = CONFIG_EXT4_GROUP_OFF;
+    c.ext4_group_kb = 1024;
+    c.ext4_group_ms = 5000;
+    c.ext4_group_blocks = 32;
+    g = ext4_card_group(&c);
+    CHECK_EQ(g.mode, FS_EXT4_GROUP_OFF);
+    CHECK_EQ(g.kb, 1024);
+    CHECK_EQ(g.ms, 5000);
+    CHECK_EQ(g.blocks, 32);
+    c.ext4_group_mode = CONFIG_EXT4_GROUP_CLOSE;
+    CHECK_EQ(ext4_card_group(&c).mode, FS_EXT4_GROUP_CLOSE);
+    c.ext4_group_mode = CONFIG_EXT4_GROUP_SYNC;
+    CHECK_EQ(ext4_card_group(&c).mode, FS_EXT4_GROUP_SYNC);
+    // Every value the configuration accepts is one the backend takes unchanged.
+    c.ext4_group_kb = CONFIG_EXT4_GROUP_KB_MAX;
+    c.ext4_group_ms = CONFIG_EXT4_GROUP_MS_MIN;
+    c.ext4_group_blocks = CONFIG_EXT4_GROUP_BLOCKS_MIN;
+    g = ext4_card_group(&c);
+    fs_ext4_group_set(&g);
+    fs_ext4_group_t got = fs_ext4_group_get();
+    CHECK(got.kb == g.kb && got.ms == g.ms && got.blocks == g.blocks && got.mode == g.mode);
+}
+
+// A group that left less than the reserve is committed before the next call joins, which then
+// starts a transaction of its own and asks the budget (decision 33): refused or not, at its
+// start, with the card writable.
+TEST(a_group_short_of_the_reserve_is_committed) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/a", big, 9000), FS_OK);
+    CHECK_EQ(commits(), 0);
+    ext4_mem_set_budget(held() + FS_EXT4_RESERVE - 1);
+    fs_err_t err = fs_mkdir(&FS_USER, "/d");
+    CHECK(err == FS_OK || err == FS_NOMEM);
+    CHECK_EQ(commits(), 1);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    ext4_mem_set_budget(0);
+    power_cut();
+    CHECK(holds("/a", 9000));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// decision 32's sweep again with calls that join: every allocation of each call and of the
+// sync after it failed in turn, with the preparation's own changes still in the open group.
+TEST(grouped_allocation_failures) {
+    unsigned cases = 0, read_only = 0, lost = 0;
+    for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
+        setup_default();
+        ops[i].prep();
+        uint64_t before = ramdisk_allocs;
+        CHECK_EQ(ops[i].run(), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        uint64_t allocs = ramdisk_allocs - before;
+        for (uint64_t k = 1; k <= allocs; k++) {
+            setup_default();
+            ops[i].prep();
+            ramdisk_alloc_fail_at = ramdisk_allocs + k;
+            fs_err_t err = ops[i].run();
+            if (err == FS_OK)
+                err = fs_sync_all();
+            ramdisk_alloc_fail_at = 0;
+            cases++;
+            if (fs_ext4_read_only() != FS_EXT4_WRITABLE) {
+                read_only++;
+                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+                if (err == FS_OK)
+                    fprintf(stderr, "%s, allocation %llu: FS_OK while read-only\n", ops[i].name,
+                            (unsigned long long)k);
+                CHECK(err != FS_OK);
+                fs_ext4_group_stats_t st = fs_ext4_group_stats();
+                if (st.lost_bytes || st.lost_changes)
+                    lost++;
+                writes_refused();
+                uint64_t writes = rd.writes;
+                fs_unmount();
+                CHECK_EQ(rd.writes, writes);
+                recover_and_check();
+            } else {
+                if (err != FS_OK && err != FS_NOMEM)
+                    fprintf(stderr, "%s, allocation %llu: %s\n", ops[i].name,
+                            (unsigned long long)k, fs_strerror(err));
+                CHECK(err == FS_OK || err == FS_NOMEM);
+                CHECK_EQ(fs_mkdir(&FS_USER, "/after"), FS_OK);
+                fs_unmount();
+                CHECK_EQ(fsck(), 0);
+            }
+        }
+    }
+    printf("  grouped allocation failures: %u cases, %u left the card read-only, %u of them lost"
+           " earlier calls' changes\n", cases, read_only, lost);
+    CHECK(read_only > 0);
+    CHECK(lost > 0);
+}
+
+
 TEST_MAIN(
     if (argc > 1 && !strcmp(argv[1], "--reserve")) {
         printf("%zu\n", measure_reserve());
@@ -1901,4 +2486,24 @@ TEST_MAIN(
     RUN(partition_table);
     RUN(allocation_failures);
     RUN(two_allocation_failures);
+    RUN(group_settings_are_brought_into_range);
+    RUN(grouped_appends_commit_at_the_size);
+    RUN(grouped_small_files_commit_at_the_blocks);
+    RUN(group_commits_at_its_age);
+    RUN(sync_commits_every_handles_writes);
+    RUN(close_commits_only_in_its_mode);
+    RUN(sync_all_commits_with_no_handle);
+    RUN(unmount_commits_the_group);
+    RUN(a_call_that_does_not_join_commits_first);
+    RUN(freed_blocks_wait_for_their_commit);
+    RUN(staged_file_is_whole_or_absent);
+    RUN(a_lost_group_is_counted);
+    RUN(grouped_readonly_close_of_written_handle);
+    RUN(grouped_emptying_open_commits_the_group);
+    RUN(grouped_emptying_open_leaves_no_checkpoint_waiting);
+    RUN(grouped_emptying_open_then_another_file);
+    RUN(grouped_loss_is_counted_when_the_rules_commit_fails);
+    RUN(group_settings_from_the_configuration);
+    RUN(a_group_short_of_the_reserve_is_committed);
+    RUN(grouped_allocation_failures);
 )

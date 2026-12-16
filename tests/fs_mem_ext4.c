@@ -280,6 +280,10 @@ static fs_err_t w_sync(fs_file_store_t *f) {
     return hit(FS_MEM_SYNC, &err) ? err : fs_ext4_backend.sync(f);
 }
 
+static fs_err_t w_sync_all(void) {
+    return fs_ext4_backend.sync_all();
+}
+
 static fs_err_t w_close(fs_file_store_t *f, const int64_t *mtime) {
     fs_err_t err;
     watched(FS_MEM_CLOSE, f);
@@ -468,7 +472,7 @@ const fs_backend_t fs_mem_backend = {
     .own_lock = false,
     .open = w_open, .read = w_read, .write = w_write, .seek = w_seek, .tell = w_tell,
     .size = w_size, .file_id = w_file_id, .truncate = w_truncate, .sync = w_sync,
-    .close = w_close, .stat = w_stat, .opendir = w_opendir, .readdir = w_readdir,
+    .sync_all = w_sync_all, .close = w_close, .stat = w_stat, .opendir = w_opendir, .readdir = w_readdir,
     .dir_size = w_dir_size, .dir_id = w_dir_id, .dir_tell = w_dir_tell, .dir_seek = w_dir_seek,
     .closedir = w_closedir, .mkdir = w_mkdir, .remove = w_remove, .rename = w_rename,
     .set_times = w_set_times, .time_ok = w_time_ok, .set_mode = w_set_mode,

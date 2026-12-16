@@ -222,6 +222,149 @@ bool fs_ext4_drained(void) {
     return drained || (dev.bd && dev.bd->drained);
 }
 
+// --- write grouping (design §16) ------------------------------------------------------------
+//
+// lwext4 starts and stops a transaction inside each writing call. Around a call that joins,
+// the backend sets lwext4's hold (ext4_trans_hold()), under which the call's transaction is
+// the one left open and stays open: a group. A writing call made without the hold commits the
+// group first, inside lwext4's transaction start, so calls that don't join need no code here.
+
+static fs_ext4_group_t group = { FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS,
+                                 FS_EXT4_GROUP_BLOCKS };
+static fs_ext4_group_stats_t group_stats;
+static uint64_t group_bytes;            // file data written into the open group by calls that
+                                        // returned FS_OK: what a loss of the group loses
+static uint32_t group_changes;          // the other changes such calls put in it
+static uint32_t group_since;            // ticks_ms() when it opened
+static bool group_freed;                // it holds blocks a delete freed (group_join())
+static bool group_held;                 // one was left open by the last call that joined
+
+static uint32_t clamp(uint32_t v, uint32_t lo, uint32_t hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+void fs_ext4_group_set(const fs_ext4_group_t *g) {
+    bool known = g->mode == FS_EXT4_GROUP_OFF || g->mode == FS_EXT4_GROUP_CLOSE;
+    group.mode = known ? g->mode : FS_EXT4_GROUP_SYNC;
+    group.kb = clamp(g->kb, FS_EXT4_GROUP_KB_MIN, FS_EXT4_GROUP_KB_MAX);
+    group.ms = clamp(g->ms, FS_EXT4_GROUP_MS_MIN, FS_EXT4_GROUP_MS_MAX);
+    group.blocks = clamp(g->blocks, FS_EXT4_GROUP_BLOCKS_MIN, FS_EXT4_GROUP_BLOCKS_MAX);
+}
+
+fs_ext4_group_t fs_ext4_group_get(void) {
+    return group;
+}
+
+fs_ext4_group_stats_t fs_ext4_group_stats(void) {
+    return group_stats;
+}
+
+static bool group_is_open(void) {
+    return mounted && ext4_trans_group_blocks(MP) >= 0;
+}
+
+uint32_t fs_ext4_group_wait_ms(void) {
+    if (!group_is_open() || ro)
+        return UINT32_MAX;
+    if (!dev.ticks_ms)
+        return 0;
+    uint32_t age = dev.ticks_ms() - group_since;
+    return age >= group.ms ? 0 : group.ms - age;
+}
+
+// The open group committed now (lwext4's error number; EOK when none is open). A commit that
+// fails sets the device's write_error, which call_end() reads: the caller is inside a call.
+static int group_commit(void) {
+    ext4_trans_hold(MP, false);
+    if (!group_is_open())
+        return EOK;
+    int r = ext4_trans_group_commit(MP);
+    group_held = false;
+    if (r == EOK && !dev.bd->write_error) {
+        group_stats.commits++;
+        group_bytes = 0;
+        group_changes = 0;
+    }
+    return r;
+}
+
+// At a call's end: a group that was left open and is gone without a commit made here was
+// committed inside lwext4, by the transaction start of a call that didn't join. (One that a
+// failure took leaves write_error set, and go_read_only() counts what it held.)
+static void group_settle(void) {
+    if (!group_held || group_is_open())
+        return;
+    group_held = false;
+    if (dev.bd && !dev.bd->write_error) {
+        group_stats.commits++;
+        group_bytes = 0;
+        group_changes = 0;
+    }
+}
+
+// What a joining call does to the volume's blocks.
+typedef enum {
+    GROUP_PLAIN,                        // neither (a time stamp)
+    GROUP_ALLOCS,                       // may allocate: a write, a create, a mkdir, a rename
+    GROUP_FREES,                        // frees, and allocates nothing: a delete, an rmdir
+} group_use_t;
+
+// Before a call that joins; group_joined() after it, always. Nothing in the off mode: the call
+// is then a transaction of its own, which commits a group left from another mode.
+//
+// Freed blocks: lwext4's allocator would give out again at once the blocks a delete freed in
+// this group, and the new owner's data goes straight to the card, while on the card the old
+// owner has them until the commit. A reset in between would show that data in the file not yet
+// deleted, or in a directory (found by the cut test, tests/test_fs_ext4_cuts.c). So a group
+// that holds frees is committed before a call that may allocate.
+//
+// The budget: a transaction starts only with the reserve left (decision 33, trans_hook()). A
+// call that joins starts none, so a group that left less than the reserve is committed here,
+// and the call then starts its own, which asks the hook.
+static void group_join(group_use_t use) {
+    if (group.mode == FS_EXT4_GROUP_OFF)
+        return;
+    if (group_is_open()) {
+        ext4_mem_stats_t s;
+        ext4_mem_stats(&s);
+        bool short_of = s.budget && (s.now > s.budget || s.budget - s.now < FS_EXT4_RESERVE);
+        if ((group_freed && use == GROUP_ALLOCS) || short_of)
+            group_commit();             // its failure: write_error, which refuses the call's start
+    }
+    // A group whose commit just failed is gone, and what it held stays counted for
+    // go_read_only(), which the call's end reaches.
+    if (!group_is_open() && !dev.bd->write_error) {
+        group_bytes = 0;
+        group_changes = 0;
+        group_freed = false;
+        group_since = dev.ticks_ms ? dev.ticks_ms() : 0;
+    }
+    if (use == GROUP_FREES)
+        group_freed = true;
+    ext4_trans_hold(MP, true);
+}
+
+// After the call: `r` is its result, `n` the bytes of file data it wrote. Commits at the size
+// and block limits (the age is fs_background()'s). The result to give call_end().
+static int group_joined(int r, size_t n) {
+    if (group.mode == FS_EXT4_GROUP_OFF)
+        return r;
+    ext4_trans_hold(MP, false);
+    if (!group_is_open())
+        return r;                       // the call's failure took the group, or it never opened
+    group_held = true;
+    group_bytes += n;                   // also what a write put before the card was full
+    if (r == EOK && !n)
+        group_changes++;
+    if (group_bytes >= (uint64_t)group.kb * 1024 ||
+        ext4_trans_group_blocks(MP) >= (int)group.blocks) {
+        int c = group_commit();
+        if (r == EOK)
+            r = c;
+    }
+    return r;
+}
+
 static int64_t now(void) {
     return dev.now ? dev.now() : 0;
 }
@@ -258,6 +401,16 @@ static void go_read_only(fs_ext4_ro_t why) {
     // The device refuses every write from now on, as after a failed transaction (#1266).
     if (dev.bd && !dev.bd->write_error)
         dev.bd->write_error = EROFS;
+    // A group still open will never be committed, and one whose commit failed is gone: what
+    // earlier calls put in it is lost (decision 45), and its blocks are dropped so that they can
+    // leave the cache with the rest (decision 32).
+    group_stats.lost_bytes += group_bytes;
+    group_stats.lost_changes += group_changes;
+    group_bytes = 0;
+    group_changes = 0;
+    group_held = false;
+    if (mounted)
+        ext4_trans_group_abort(MP);
 }
 
 static void call_start(void) {
@@ -299,6 +452,7 @@ static fs_err_t map(int r) {
 // damage. A call made while read-only already keeps its own result: a read that needed no write
 // (call_refusing, from the call_start() just before it).
 static fs_err_t call_end(int r, bool writes) {
+    group_settle();
     fs_err_t err = map(r);
     if (dev.bd && dev.bd->write_error) {
         if (!call_refusing && err == FS_OK)
@@ -519,9 +673,20 @@ static bool time_ok(int64_t t) {
     return t >= 0 && t <= TIME_MAX;
 }
 
+// Joins the group; the caller commits it or not (e_sync(), e_close()).
 static fs_err_t stamp(uint32_t ino, int64_t t) {
     call_start();
-    return call_end(ext4_inode_mtime_set(MP, ino, (uint32_t)t), true);
+    group_join(GROUP_PLAIN);
+    int r = ext4_inode_mtime_set(MP, ino, (uint32_t)t);
+    return call_end(group_joined(r, 0), true);
+}
+
+// The open group committed, as a call of its own.
+static fs_err_t commit_now(void) {
+    if (!group_is_open())
+        return FS_OK;
+    call_start();
+    return call_end(group_commit(), true);
 }
 
 // --- files ----------------------------------------------------------------------------------
@@ -576,9 +741,13 @@ static fs_err_t e_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
     if (!at.ino)
         of |= O_CREAT;                          // its directory is there: walk() saw it
     if (in_place)
-        of |= O_TRUNC;                          // in transactions of its own (ext4_trunc_inode)
+        of |= O_TRUNC;                          // its own transactions, after the group's commit
     call_start();
+    if (!at.ino)
+        group_join(GROUP_ALLOCS);               // a create joins; an emptying open doesn't
     int r = ext4_fopen2(&h->f, path_a, of);
+    if (!at.ino)
+        r = group_joined(r, 0);
     err = call_end(r, !at.ino || truncates);
     if (err == FS_OK) {
         call_start();
@@ -613,7 +782,9 @@ static fs_err_t e_write(fs_file_store_t *s, const void *buf, size_t n, size_t *p
         return FS_ROFS;
     size_t wc = 0;
     call_start();
+    group_join(GROUP_ALLOCS);
     int r = ext4_fwrite(&h->f, buf, n, &wc);
+    r = group_joined(r, wc);
     *put = wc;
     if (wc)
         h->written = true;
@@ -637,7 +808,9 @@ static fs_err_t extend(e4_file_t *h, uint64_t pos) {
         size_t n = left < chunk ? (size_t)left : chunk;
         size_t wc = 0;
         call_start();
+        group_join(GROUP_ALLOCS);
         int r = ext4_fwrite(&h->f, zeros, n, &wc);
+        r = group_joined(r, wc);
         if (wc)
             h->written = true;
         err = call_end(r, true);
@@ -725,16 +898,29 @@ static fs_err_t e_truncate(fs_file_store_t *s) {
 
 // With the cache writing through (decision 12) every write is on the card when its call
 // returns; a sync stamps the file's time.
+// A sync commits the whole group, this handle's part and every other's (decision 40), also
+// when this handle has nothing to stamp: its writes may be in the group, synced or not.
 static fs_err_t e_sync(fs_file_store_t *s) {
     e4_file_t *h = hfile(s);
-    if (!h->written)
-        return FS_OK;
+    if (ro)
+        return h->written ? FS_ROFS : FS_OK;
+    if (h->written) {
+        fs_err_t err = stamp(h->f.inode, time_hook());
+        if (err != FS_OK)
+            return err;
+        h->written = false;
+    }
+    return commit_now();
+}
+
+// fs_sync_all(): the same with no handle. Read-only after an error, nothing more reaches the
+// card, and the caller is told so.
+static fs_err_t e_sync_all(void) {
+    if (!mounted)
+        return FS_NOCARD;
     if (ro)
         return FS_ROFS;
-    fs_err_t err = stamp(h->f.inode, time_hook());
-    if (err == FS_OK)
-        h->written = false;
-    return err;
+    return commit_now();
 }
 
 // While read-only, a written handle stamps nothing: it closes, and says FS_ROFS (§4.4).
@@ -747,6 +933,12 @@ static fs_err_t e_close(fs_file_store_t *s, const int64_t *mtime) {
             err = FS_ROFS;
         else
             err = stamp(h->f.inode, given ? *mtime : time_hook());
+    }
+    // In the mode where closes commit, a closed file is on the card (decision 36).
+    if (group.mode == FS_EXT4_GROUP_CLOSE && !ro && writes(h)) {
+        fs_err_t ce = commit_now();
+        if (err == FS_OK)
+            err = ce;
     }
     ext4_fclose(&h->f);
     h->written = false;
@@ -888,7 +1080,8 @@ static fs_err_t e_mkdir(const char *path) {
     if (ro)
         return FS_ROFS;
     call_start();
-    return call_end(ext4_dir_mk(path_a), true);
+    group_join(GROUP_ALLOCS);
+    return call_end(group_joined(ext4_dir_mk(path_a), 0), true);
 }
 
 // Whether directory `ino` has an entry besides "." and "..".
@@ -1099,7 +1292,8 @@ static fs_err_t e_remove(const char *path) {
         if (err != FS_OK)
             return err;
         call_start();
-        return call_end(ext4_dir_rm(path_a), true);
+        group_join(GROUP_FREES);
+        return call_end(group_joined(ext4_dir_rm(path_a), 0), true);
     }
     bool is_long = false;
     call_start();
@@ -1113,7 +1307,10 @@ static fs_err_t e_remove(const char *path) {
         // A full card: no name to spare, so the file goes in this call, as lwext4 removes it.
     }
     call_start();
-    return call_end(ext4_fremove(path_a), true);
+    if (is_long)                                // the full card's case: steps of its own
+        return call_end(ext4_fremove(path_a), true);
+    group_join(GROUP_FREES);
+    return call_end(group_joined(ext4_fremove(path_a), 0), true);
 }
 
 // `path_a` onto `path_b`, whose file (`displaced`, a file: the caller checked) moves to the
@@ -1182,8 +1379,10 @@ static fs_err_t rename_(const char *from, const char *to, bool replace) {
         return FS_INVAL;
     if (ro)
         return FS_ROFS;
+    // A plain rename joins: the file it names and the name commit together (decision 41).
     call_start();
-    return call_end(ext4_frename(path_a, path_b), true);
+    group_join(GROUP_ALLOCS);
+    return call_end(group_joined(ext4_frename(path_a, path_b), 0), true);
 }
 
 static fs_err_t e_rename(const char *from, const char *to) {
@@ -1263,6 +1462,13 @@ static fs_err_t rm_step(uint32_t ino) {
 
 static fs_err_t e_background(bool *more) {
     *more = false;
+    // A group past its age is committed, whatever the mode is now. Its failure makes the card
+    // read-only, and nobody is waiting for the result: the card's code logs it (decision 45).
+    if (mounted && !ro && fs_ext4_group_wait_ms() == 0) {
+        fs_err_t err = commit_now();
+        if (err != FS_OK)
+            return err;
+    }
     if (!mounted || ro || !rm_pending)
         return FS_OK;
     *more = true;
@@ -1402,6 +1608,11 @@ static void why_set(fs_why_t *why, const char *words, int code) {
 static void let_go(void) {
     if (mounted) {
         bool drop = ro || dev.bd->write_error;
+        if (!drop && group_is_open()) {         // an unmount commits the group
+            call_start();
+            call_end(group_commit(), true);
+            drop = ro || dev.bd->write_error;
+        }
         if (!drop && ext4_journal_stop(MP) != EOK)
             drop = true;
         if (drop || dev.bd->write_error)
@@ -1482,6 +1693,11 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
     ext4_mem_big = block_size;
     ro = FS_EXT4_WRITABLE;
     drained = false;
+    group_stats = (fs_ext4_group_stats_t){ 0 };
+    group_bytes = 0;
+    group_changes = 0;
+    group_freed = false;
+    group_held = false;
     rm_pending = true;                          // the first fs_background() looks
     rm_refused = rm_wait = 0;
     if (++card_gen == 0)
@@ -1562,6 +1778,7 @@ const fs_backend_t fs_ext4_backend = {
     .file_id = e_file_id,
     .truncate = e_truncate,
     .sync = e_sync,
+    .sync_all = e_sync_all,
     .close = e_close,
     .stat = e_stat,
     .opendir = e_opendir,

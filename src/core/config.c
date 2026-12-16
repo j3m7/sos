@@ -108,6 +108,19 @@ static bool terminated(const char *s, size_t size) {
     return memchr(s, '\0', size) != NULL;
 }
 
+// A stored value that is unset (0) or within its range.
+static bool unset_or_within(unsigned v, unsigned min, unsigned max) {
+    return v == 0 || (v >= min && v <= max);
+}
+
+bool config_ext4_group_ok(const sos_config_t *c) {
+    return c->ext4_group_mode <= CONFIG_EXT4_GROUP_MODE_MAX &&
+           unset_or_within(c->ext4_group_kb, CONFIG_EXT4_GROUP_KB_MIN, CONFIG_EXT4_GROUP_KB_MAX) &&
+           unset_or_within(c->ext4_group_ms, CONFIG_EXT4_GROUP_MS_MIN, CONFIG_EXT4_GROUP_MS_MAX) &&
+           unset_or_within(c->ext4_group_blocks, CONFIG_EXT4_GROUP_BLOCKS_MIN,
+                           CONFIG_EXT4_GROUP_BLOCKS_MAX);
+}
+
 bool config_sd_card_detect_ok(unsigned stored) {
     return stored == 0 ||
            (stored <= CONFIG_SD_CARD_DETECT_MAX && !pins_reserved(stored - 1));
@@ -118,7 +131,7 @@ bool config_contents_valid(const sos_config_t *c) {
     if (c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX || c->wifi_powersave > 1 ||
         c->log_rotate_days > CONFIG_LOG_ROTATE_DAYS_MAX ||
         c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX || c->key_count > CONFIG_MAX_KEYS ||
-        !config_sd_card_detect_ok(c->sd_card_detect))
+        !config_sd_card_detect_ok(c->sd_card_detect) || !config_ext4_group_ok(c))
         return false;
     if (!terminated(c->ntp_server, sizeof(c->ntp_server)) ||
         (c->ntp_server[0] && config_check_ntp_server(c->ntp_server)) ||
@@ -235,6 +248,23 @@ static unsigned repair_values(sos_config_t *c) {
     }
     if (c->log_rotate_days > CONFIG_LOG_ROTATE_DAYS_MAX) {
         c->log_rotate_days = 0;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (c->ext4_group_mode > CONFIG_EXT4_GROUP_MODE_MAX) {
+        c->ext4_group_mode = 0;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (!unset_or_within(c->ext4_group_kb, CONFIG_EXT4_GROUP_KB_MIN, CONFIG_EXT4_GROUP_KB_MAX)) {
+        c->ext4_group_kb = 0;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (!unset_or_within(c->ext4_group_ms, CONFIG_EXT4_GROUP_MS_MIN, CONFIG_EXT4_GROUP_MS_MAX)) {
+        c->ext4_group_ms = 0;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (!unset_or_within(c->ext4_group_blocks, CONFIG_EXT4_GROUP_BLOCKS_MIN,
+                         CONFIG_EXT4_GROUP_BLOCKS_MAX)) {
+        c->ext4_group_blocks = 0;
         r = CONFIG_REPAIRED_FIELDS;
     }
     if (c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX) {

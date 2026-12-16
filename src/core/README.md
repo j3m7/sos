@@ -574,6 +574,11 @@ timeout, then starts the hardware watchdog. The main loop calls `wdog_feed()` on
 If a pass takes longer than `SOS_WATCHDOG_MS` (default 8000; `0` disables it), the chip
 resets. After such a reset, `uptime` and the boot log say so.
 
+`wdog_reboot()` (`reboot`, Lua's `sos.reboot()`) flushes the log files, commits what the card's
+file system holds back (`fs_sync_all()`: over ext4, the open group of writes) and resets.
+`wdog_halt()` is `poweroff --halt`'s end: core 0 stays in it, feeding the watchdog and blinking
+the LED five times a second, until a reset or a power cycle.
+
 ## Fault record (`fault.c`)
 
 A hard fault or an SDK panic stores a record in the watchdog's scratch registers 0-3 (they

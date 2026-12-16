@@ -184,7 +184,16 @@ fs_err_t fs_file_id(const fs_file_t *f, fs_id_t *id);
 // frees blocks in the call. (An FS_O_TRUNC open of such a file is bounded: the backend swaps in
 // a new empty file, whose identity is new.)
 fs_err_t fs_truncate(fs_file_t *f);
+// The file's written data and its time on the card when it returns. Over ext4 it commits every
+// change made so far, by any handle and any call (docs/design/ext4.md §16): until a sync, a
+// write is only promised to reach the card within the backend's limits, and in its default mode
+// a close promises no more than that.
 fs_err_t fs_sync(fs_file_t *f);
+// The same with no handle: every change made so far is on the card when it returns (the `sync`
+// command, `poweroff`, a reboot). Over FatFs it does nothing: a file's data is written when its
+// handle is synced or closed. FS_NOCARD when nothing is mounted; FS_ROFS while the card is
+// read-only after an error, when nothing more reaches it.
+fs_err_t fs_sync_all(void);
 fs_err_t fs_close(fs_file_t *f);
 // Closed with this modification time (UTC seconds), for a handle opened to write, written or
 // not; a handle opened only to read closes as fs_close() does.

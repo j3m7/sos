@@ -42,6 +42,20 @@
 #define CONFIG_TEMP_OFFSET_MAX 150          // tenths of a degree: the chip temperature's
                                             // calibration is at most 15.0 degrees either way
 #define CONFIG_SD_CARD_DETECT_MAX 30        // sd_card_detect: GPIO29 plus one
+// Write grouping over ext4 (docs/design/ext4.md §16; fs/fs_ext4.h has the same ranges, which
+// fs/ext4_card.c checks). The mode as stored: 0 = not chosen (the default, which is
+// CONFIG_EXT4_GROUP_SYNC), then off, grouped with closes that commit, grouped with closes that
+// don't.
+#define CONFIG_EXT4_GROUP_OFF        1
+#define CONFIG_EXT4_GROUP_CLOSE      2
+#define CONFIG_EXT4_GROUP_SYNC       3
+#define CONFIG_EXT4_GROUP_MODE_MAX   3
+#define CONFIG_EXT4_GROUP_KB_MIN     16
+#define CONFIG_EXT4_GROUP_KB_MAX     4096
+#define CONFIG_EXT4_GROUP_MS_MIN     100
+#define CONFIG_EXT4_GROUP_MS_MAX     30000
+#define CONFIG_EXT4_GROUP_BLOCKS_MIN 4
+#define CONFIG_EXT4_GROUP_BLOCKS_MAX 64
 #define CONFIG_OWNER_SECRET_LEN 32
 #define CONFIG_CONSOLE_PW_MIN 8
 #define CONFIG_CONSOLE_PW_MAX 64
@@ -151,6 +165,15 @@ typedef struct {
     uint8_t ip_gateway[4];
     // Scheduled tasks (#673, cron/cron.h): 1 = `cron off`, kept across reboots; 0 = on.
     uint8_t cron_off;
+    // Write grouping over ext4 (#1324, docs/design/ext4.md §16; `sd group`): the mode
+    // (CONFIG_EXT4_GROUP_*), and a group's limits: the file data written into it in KB, its age
+    // in ms, the changed blocks it holds. 0 in any of them = not set, which means the board's
+    // default (fs/ext4_card.c: closes don't commit, 256 KB, 1 s, 16 blocks on the Plus 2 W and
+    // 8 on the Pico 2 W). The ext4 build reads them; the FatFs build keeps them.
+    uint8_t ext4_group_mode;
+    uint8_t ext4_group_blocks;
+    uint16_t ext4_group_kb;
+    uint16_t ext4_group_ms;
     // Everything above is the configuration. What follows isn't a setting: it is what a
     // record from newer firmware held that this firmware doesn't know (fields with tags it has
     // no entry for), carried through load and save unchanged so that newer firmware finds them
@@ -285,6 +308,8 @@ bool config_needs_upgrade(const config_store_t *store);
 // that isn't one of SOS's fixed pins (core/pins.h: pins_reserved())? Out of it: invalid at save,
 // repaired to 0 at load.
 bool config_sd_card_detect_ok(unsigned stored);
+// The write-grouping fields: each unset (0) or within its range (CONFIG_EXT4_GROUP_*).
+bool config_ext4_group_ok(const sos_config_t *c);
 
 // Defaults: hostname "sos", no Wi-Fi, no keys.
 void config_defaults(sos_config_t *cfg);

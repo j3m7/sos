@@ -1,0 +1,41 @@
+NAME
+    poweroff - get the board ready to lose power
+
+SYNOPSIS
+    poweroff
+    poweroff --halt                       (console only)
+
+DESCRIPTION
+    The board has no power switch: it stops when its power is cut. Cutting
+    it at any moment never damages an ext4 card, but it can lose the last
+    second or so of writes (see 'sync'). 'poweroff' leaves nothing to lose:
+
+    1. The log files' lines still in memory are written, and everything the
+       card's file system holds back is committed, as 'sync' does.
+    2. Open files get up to 10 s to end: a file command, an SFTP transfer,
+       a file a script is reading, mail. It says what it is waiting for;
+       Ctrl-C stops the wait, and nothing is unmounted.
+    3. The card is unmounted as 'sd unmount' does, and it says 'the card is
+       unmounted: safe to cut power'.
+
+    If files are still open after 10 s it is refused, saying what holds
+    them. What was written is on the card by then, and the card stays
+    mounted. It is refused at once while 'sd check', a format or a card job
+    ('sd scan', 'sd probe') has the card: nothing is unmounted, and power
+    should stay on until that ends.
+
+    After 'poweroff' the board still runs, without its card: file commands,
+    SFTP, scripts and the log files fail or wait as after 'sd unmount', and
+    the LED shows 3 short blinks. 'sd mount' on the console or 'reboot'
+    brings the card back. Any session may run it; a scheduled task may too.
+
+    'poweroff --halt' does the same and then stops the board: the Wi-Fi
+    link goes down (SSH sessions end without a goodbye), no command is
+    taken any more, and the LED blinks fast and evenly, five times a
+    second, until a reset or a power cycle. It also waits for a Lua script
+    on core 1 to end, and is refused if one still runs after 10 s (a card
+    job is refused at once, as above). Serial console only: it takes the
+    board away from everyone.
+
+SEE ALSO
+    sync, reboot, sd, led

@@ -87,6 +87,9 @@
 #include "files/rm.h"
 #include "files/script_fs.h"
 #include "files/sdcard.h"
+#ifdef SOS_FS_EXT4
+#include "fs/ext4_card.h"
+#endif
 #include "files/sums.h"
 #include "files/tail.h"
 #include "files/tar.h"
@@ -456,6 +459,10 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");
         shell_printf(sh, "sd mount          mount it again after sd unmount\n");
         shell_printf(sh, "sd check          check the unmounted card's file system (reads only)\n");
+#ifdef SOS_FS_EXT4
+        shell_printf(sh, "sd group mode|size|age|blocks <value>  how writes share a commit "
+                         "(sd group: shows)\n");
+#endif
         shell_printf(sh, "sd test [KB [keep]]  write/read benchmark (everything else waits)\n");
 #endif
         shell_printf(sh, "health run [<name>]|full  run the self-checks now (full: the slow ones too)\n");
@@ -476,6 +483,11 @@ static void cmd_help(shell_t *sh) {
     }
     shell_printf(sh, "clear             clear the screen and its scrollback (Ctrl-L: the screen)\n");
     shell_printf(sh, "logout            end this session (also Ctrl-D)\n");
+#if SOS_HAVE_FILES
+    shell_printf(sh, "sync              write what the card still holds back\n");
+#endif
+    shell_printf(sh, "poweroff          unmount the card: safe to cut power (--halt, console: "
+                     "and stop)\n");
     shell_printf(sh, "reboot            restart the device\n");
 }
 
@@ -1840,6 +1852,17 @@ static void cmd_config(shell_t *sh, char *args) {
         shell_printf(sh, "card detect:   GPIO%u\n", c->sd_card_detect - 1u);
     else
         shell_printf(sh, "card detect:   off\n");
+#ifdef SOS_FS_EXT4
+    // Write grouping (`sd group`): the four settings, or the board's defaults.
+    fs_ext4_group_t wg = ext4_card_group(c);
+    bool wg_set = c->ext4_group_mode || c->ext4_group_kb || c->ext4_group_ms ||
+                  c->ext4_group_blocks;
+    shell_printf(sh, "write groups:  mode %s, %lu KB, %lu ms, %lu blocks%s\n",
+                 wg.mode == FS_EXT4_GROUP_OFF ? "off"
+                 : wg.mode == FS_EXT4_GROUP_CLOSE ? "close" : "sync",
+                 (unsigned long)wg.kb, (unsigned long)wg.ms, (unsigned long)wg.blocks,
+                 wg_set ? "" : " (default)");
+#endif
 #endif
     if (!settings_persistent())
         shell_printf(sh, "warning:       flash storage unavailable; changes aren't saved\n");
@@ -2449,6 +2472,151 @@ static void run_reboot(shell_t *sh, char *args) {
     wdog_reboot();
 }
 
+#if SOS_HAVE_FILES
+// `sync`: what the card's file system holds back goes to the card now (over ext4, the open group
+// of writes: docs/design/ext4.md §16, decision 40). Any session; silent when it worked, as
+// Unix's.
+static void run_sync(shell_t *sh, char *args) {
+    if (args) {
+        shell_eprintf(sh, "usage: sync\n");
+        shell_job_failed(sh);
+        return;
+    }
+    const char *why = sdcard_commit();
+    if (why) {
+        shell_eprintf(sh, "sync: not written: %s\n", why);
+        shell_job_failed(sh);
+    }
+}
+#endif
+
+// `poweroff [--halt]`: gets the board ready to lose power (docs/design/ext4.md §16, decision 43).
+// The log files' lines and every write held back go to the card; open files get up to
+// POWEROFF_WAIT_US to end; then the card is unmounted as `sd unmount` does, and it is safe to
+// cut power. Files still open then: it says so and stops, the card mounted and committed. Any
+// session. With --halt (console only) the board then stops until a reset or a power cycle
+// (wdog_halt()); for that, core 1 must be idle too: nothing would serve a script's requests.
+#define POWEROFF_WAIT_US 10000000u
+#define POWEROFF_POLL_US 100000u
+
+typedef struct {
+    bool halt;
+    uint64_t until_us;
+} poweroff_t;
+static poweroff_t poweroff;             // one at a time: poweroff_running
+
+static bool poweroff_running;
+
+// What still holds the board from a power cut, in words; NULL when nothing does.
+static const char *poweroff_held(const poweroff_t *p, char *buf, size_t len) {
+#if SOS_HAVE_FILES
+    if (sdcard_mounted() && files_busy()) {
+        snprintf(buf, len, "%d holder%s of open files (a file command, an SFTP transfer, a "
+                 "script's read, mail or a write being saved)", files_holders(),
+                 files_holders() == 1 ? "" : "s");
+        return buf;
+    }
+#endif
+    if (p->halt && core1_running()) {
+        snprintf(buf, len, "%s running on core 1", core1_task_name() ? core1_task_name() : "a task");
+        return buf;
+    }
+    return NULL;
+}
+
+static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
+    poweroff_t *p = arg;
+    char held[160];
+    if (cancel) {
+        shell_eprintf(sh, "poweroff: interrupted; nothing was unmounted\n");
+        poweroff_running = false;
+        return false;
+    }
+#if SOS_HAVE_FILES
+    const char *busy = sdcard_busy();   // a check, a format or a card job: not a matter of seconds
+#else
+    const char *busy = NULL;
+#endif
+    const char *why = busy ? busy : poweroff_held(p, held, sizeof(held));
+    if (why && !busy && shell_now_us() < p->until_us) {
+        shell_job_wait_until(sh, shell_now_us() + POWEROFF_POLL_US);
+        return true;
+    }
+    poweroff_running = false;
+#if SOS_HAVE_FILES
+    logfile_flush();
+    const char *err = sdcard_commit();
+    if (err) {
+        shell_eprintf(sh, "poweroff: the card didn't take what was written (%s); not safe to "
+                          "cut power yet: see 'sd info'\n", err);
+        shell_job_failed(sh);
+        return false;
+    }
+#endif
+    if (busy) {
+        shell_eprintf(sh, "poweroff: refused: %s. Nothing was unmounted: not safe to cut power "
+                          "until it ends\n", busy);
+        shell_job_failed(sh);
+        return false;
+    }
+    if (why) {
+        shell_eprintf(sh, "poweroff: refused: %s after 10 s. What was written is on the card, "
+                          "and the card is still mounted\n", why);
+        shell_job_failed(sh);
+        return false;
+    }
+#if SOS_HAVE_FILES
+    // Also when the card isn't mounted: the log writer's retry would mount it (and write) after
+    // the line below said it was safe.
+    sdcard_unmount_by_hand("poweroff");
+#endif
+    if (!p->halt) {
+        shell_printf(sh, "the card is unmounted: safe to cut power ('sd mount' on the console or "
+                         "'reboot' brings the card back)\n");
+        return false;
+    }
+    shell_printf(sh, "halted: safe to cut power (a reset or a power cycle starts the board)\n");
+    log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "halted");
+    wifi_stop();
+    sleep_ms(100);                      // the lines above reach the console, as reboot's do
+    wdog_halt();
+}
+
+static void run_poweroff(shell_t *sh, char *args) {
+    bool halt = args && !strcmp(args, "--halt");
+    if (args && !halt) {
+        shell_eprintf(sh, "usage: poweroff [--halt]\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (halt && !sh->io->admin) {
+        shell_eprintf(sh, "poweroff --halt: on the serial console only ('poweroff' alone works "
+                          "here: it unmounts the card and leaves the board running)\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (poweroff_running) {
+        shell_eprintf(sh, "poweroff: another session's is waiting for open files\n");
+        shell_job_failed(sh);
+        return;
+    }
+    const char *who = chat_name(sh);
+    log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "poweroff%s (from %s%s%s)", halt ? " --halt" : "",
+            sh->io->name, who && strcmp(who, sh->io->name) ? " " : "",
+            who && strcmp(who, sh->io->name) ? who : "");
+#if SOS_HAVE_FILES
+    // First of all, so that a power cut during the wait loses nothing written before it.
+    logfile_flush();
+    (void)sdcard_commit();              // looked at again, and reported, at the end
+#endif
+    poweroff = (poweroff_t){ .halt = halt, .until_us = shell_now_us() + POWEROFF_WAIT_US };
+    poweroff_running = true;
+    char held[160];
+    if (poweroff_held(&poweroff, held, sizeof(held)))
+        shell_eprintf(sh, "poweroff: waiting up to 10 s for %s (Ctrl-C stops)\n", held);
+    shell_run_job(sh, poweroff_step, &poweroff);
+}
+
 // --- health: self-checks (core/health.h) ---
 
 #define HEALTH_JOB_STEP_US 20000        // work per job step, as sd check's CHECK_STEP_US
@@ -2755,6 +2923,16 @@ static const shell_word_t rootsecret_words[] = {
     {"burn", (const shell_word_t[]){W("plan"), W("rehearse"), END}, SHELL_ADMIN},
     END};
 #if SOS_HAVE_FILES
+#ifdef SOS_FS_EXT4
+static const shell_word_t sd_group_words[] = {
+    {"mode", (const shell_word_t[]){W("off"), W("close"), W("sync"), W("default"), END},
+     SHELL_ADMIN},
+    {"size", (const shell_word_t[]){W("default"), END}, SHELL_ADMIN},
+    {"age", (const shell_word_t[]){W("default"), END}, SHELL_ADMIN},
+    {"blocks", (const shell_word_t[]){W("default"), END}, SHELL_ADMIN},
+    {"default", NULL, SHELL_ADMIN},
+    END};
+#endif
 static const shell_word_t sd_words[] = {
     W("info"),
     W("speed"),
@@ -2763,6 +2941,9 @@ static const shell_word_t sd_words[] = {
     {"mount", NULL, SHELL_ADMIN},
     {"unmount", NULL, SHELL_ADMIN},
     {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ADMIN},
+#ifdef SOS_FS_EXT4
+    {"group", sd_group_words, 0},
+#endif
 #ifdef SOS_TEST_COMMANDS
     {"fault", (const shell_word_t[]){W("fail"), W("reboot"), W("read"), W("off"), END},
      SHELL_ADMIN},
@@ -2817,6 +2998,7 @@ static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W
 #endif
                                            END};
 static const shell_word_t uptime_words[] = {W("history"), END};
+static const shell_word_t poweroff_words[] = {{"--halt", NULL, SHELL_ADMIN}, END};
 #ifdef SOS_TEST_COMMANDS
 static const shell_word_t load_polls_words[] = {W("reset"), END};
 static const shell_word_t load_words[] = {
@@ -2904,6 +3086,10 @@ static const shell_cmd_t commands[] = {
 #endif
     {"wc", NULL, run_wc, NULL, SHELL_PATH | SHELL_GLOB},
     {"echo", cmd_echo, NULL, NULL, 0},
+#if SOS_HAVE_FILES
+    {"sync", run_sync, NULL, NULL, 0},
+#endif
+    {"poweroff", run_poweroff, NULL, poweroff_words, 0},
     {"reboot", run_reboot, NULL, NULL, 0},
     END};
 #undef W

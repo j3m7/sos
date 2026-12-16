@@ -11,9 +11,13 @@ DESCRIPTION
         on, short dark gap  a Lua script is running
         1 brief blink       all is well (the heartbeat)
 
+    Fast, even blinking, five times a second, is not one of these: the
+    board was stopped with 'poweroff --halt' and it is safe to cut its
+    power. A reset or a power cycle starts it again.
+
     There is no 'led' command: the board picks the pattern itself. See
     'health', THE LED, for when a change shows, what a stopped pattern means,
     and the log lines ("led: ...") each change writes.
 
 SEE ALSO
-    health, sd, wifi, time, lua, dmesg
+    health, sd, wifi, time, lua, dmesg, poweroff

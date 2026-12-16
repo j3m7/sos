@@ -49,6 +49,9 @@ typedef struct fs_backend {
     fs_err_t (*file_id)(const fs_file_store_t *f, fs_id_t *id);
     fs_err_t (*truncate)(fs_file_store_t *f);
     fs_err_t (*sync)(fs_file_store_t *f);
+    // fs_sync_all(): everything written so far put on the card, with no handle. NULL in a
+    // backend that holds nothing back outside its handles (FatFs, fs_mem): then FS_OK.
+    fs_err_t (*sync_all)(void);
     fs_err_t (*close)(fs_file_store_t *f, const int64_t *mtime);
 
     // Names and directories.

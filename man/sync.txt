@@ -1,0 +1,27 @@
+NAME
+    sync - write what the card's file system still holds back
+
+SYNOPSIS
+    sync
+
+DESCRIPTION
+    On an ext4 card, calls that write share one commit of the file system's
+    journal (see 'sd', WRITE GROUPING): a file's data goes to the card as it
+    is written, but the bookkeeping that makes it part of the file (its
+    size, its name, the blocks it uses) waits for the commit, which comes
+    within a second or 256 KB by default. After a power cut the card is as
+    the last commit left it.
+
+    'sync' commits now. When it returns without a message, everything
+    written before it is on the card: files written, made, renamed and
+    removed, by any session, SFTP, mail, a script or the log files. It says
+    nothing when it worked. It fails with the reason when the card didn't
+    take the commit (the card is then read-only until the next mount; see
+    'sd info'). With no card mounted, or on an exFAT card, where nothing is
+    held back, it does nothing.
+
+    It does not flush the log files' lines still in memory; 'poweroff' and
+    'reboot' do both.
+
+SEE ALSO
+    poweroff, reboot, sd
