@@ -128,7 +128,7 @@ static uint16_t get_u16(const uint8_t *p) {
 
 int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c,
                       unsigned *repaired, config_dropped_t *dropped) {
-    config_dropped_t none;
+    config_dropped_t none = {0};
     if (!dropped)
         dropped = &none;
     uint8_t *base = (uint8_t *)c;

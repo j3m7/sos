@@ -231,9 +231,17 @@ static void on_key_line(shell_t *sh, char *answer, void *arg) {
         shell_eprintf(sh, "nothing added\n");
 }
 
+#define KEY_ADD_USAGE "usage: key add <users> [<line>], the users first: key add root,alice " \
+                      "ssh-ed25519 AAAA... laptop\n"
+
 static void key_add(shell_t *sh, char *rest) {
     const sos_config_t *c = settings();
-    const char *users = rest ? rest : "";
+    if (!rest) {
+        shell_eprintf(sh, "%s", KEY_ADD_USAGE);
+        shell_job_failed(sh);
+        return;
+    }
+    const char *users = rest;
     while (*users == ' ')
         users++;
     size_t wl = strcspn(users, " ");
@@ -241,8 +249,7 @@ static void key_add(shell_t *sh, char *rest) {
     while (*line == ' ')
         line++;
     if (!wl || looks_like_key_type(c, users, wl)) {
-        shell_eprintf(sh, "usage: key add <users> [<line>], the users first: key add root,alice "
-                          "ssh-ed25519 AAAA... laptop\n");
+        shell_eprintf(sh, "%s", KEY_ADD_USAGE);
         shell_job_failed(sh);
         return;
     }

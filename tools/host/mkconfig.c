@@ -165,7 +165,8 @@ static const char *apply_key(sos_config_t *cfg, const char *value, char *msg, si
             snprintf(msg, msglen, "an empty name in the list of users: %s", how);
             return msg;
         }
-        if (strcmp(p, "root") && (err = config_check_username(p))) {
+        err = strcmp(p, "root") ? config_check_username(p) : NULL;
+        if (err) {
             snprintf(msg, msglen, "user %s: %s", p, err);
             return msg;
         }
