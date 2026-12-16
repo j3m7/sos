@@ -1,7 +1,8 @@
 # Users and root: design note
 
 Status (2026-12-16): **draft, nothing built.** The user decided every question of §2 on
-2026-12-16; nothing is open.
+2026-12-16. A review of the note against the code followed; what it changed is in the text,
+and the one question it raised for the user is §3.1.
 This note covers identity only: who a session is, and what root may do over SSH. Keeping
 ordinary users apart from each other (file owners and modes, mail, reading) is a later note,
 after ext4 is the only file system ([ext4.md](ext4.md) §8, step 5).
@@ -43,10 +44,38 @@ session has today.
 
 - **Decision 11:** `sd check` needs an unmounted card, so in practice it stays on the console
   with `sd unmount`.
-- **Decision 12:** the board tools that read the prompt (five places in `tools/board` name
-  `sos> `) take both.
+- **Decision 12:** the board tools that read the prompt (`tools/board` names `sos> ` in three
+  files) take both.
 - **Decision 13** matters only if the `user-commands` branch merges first. It gives the console
   `/var/conf/bin` and SSH sessions `/var/bin`, by channel.
+
+### 3.1 Open: how far the log rule goes
+
+Decisions 5 and 11 keep the log out of a root SSH session's reach. The review found that the
+list isn't complete, and that it can't be made complete on the board:
+
+| Way | What it does to the log |
+|---|---|
+| `sd probe` | erases the whole card, as a format does |
+| `sd scan`, `sd probe`, any card job | leaves the card unmounted when it ends: the log stops reaching it until `sd mount` on the console or a reboot |
+| `mv /sys /s`, then `rm -r /s/log` | the log directory's rule names what is under `/sys/log`, not `/sys/log` or `/sys` themselves |
+| the test builds' `ext4`, `sd fault`, `crash` | erase or break the card |
+| `poweroff` (any session, and cron, today) | unmounts the card and leaves the board running. Its own line reaches the card first, so the log shows who did it, then nothing until the reboot |
+| a clock step (`timectl set`, `timectl sync sntp`, or a time server and a root of root's own) | wrong times on later lines; a step forward also brings the date-based rotation on, and two of them rotate a file's contents away |
+| `sd speed` | can break the card's link, which stops the log as a failed card does |
+
+Proposed:
+
+1. **Card jobs stay on the console**, with decision 11's three: `sd scan`, `sd probe` and
+   `sd check`. That is the rule [card-jobs.md](card-jobs.md) §13 already states.
+2. **Every test build's command stays on the console.** They are for development boards.
+3. **`/sys` and `/sys/log` themselves are protected as the log's files are** (§8.2).
+4. **The rest is accepted and said plainly:** the rule stops a root session from quietly
+   editing the log or turning it down. It doesn't stop one from leaving a visible gap
+   (`poweroff`, then a reboot) or from stepping the clock. Every clock step made by a command
+   is logged with the old time, the new one and who made it (§8.4), so a reader can see it. A
+   log nobody on the board can touch needs a copy kept off the board, which is a feature of its
+   own.
 
 ## 4. Users and keys in the configuration
 
@@ -55,11 +84,15 @@ session has today.
 - `root` always exists, with uid 0. It isn't stored and can't be removed or renamed.
 - Up to 7 other users. A user is a name and a uid.
 - A name is 1 to 16 characters: a lowercase letter, then lowercase letters, digits, `_` or `-`.
-  `root` and `console` are refused.
+  Refused: `root`, the names the system shows for things that aren't users (`console`, `cron`,
+  `lua`, `ssh` followed by digits), and any name starting with `ssh-`, so that a key's type is
+  never read as a user (§4.5).
 - Uids start at 1000 and are never used twice while a configuration lives: the record keeps the
   next one to give out. A removed user's uid therefore can't come back as someone else, which
-  matters once files have owners. `config reset` starts again at 1000; what that means for a
-  card formatted under the old configuration is the later note's question.
+  matters once files have owners. `config reset` and a new provisioning start again at 1000,
+  so a card written under the old configuration will name the wrong owners under the new one.
+  Nothing checks owners yet; the later note has to solve it (an id for the configuration that
+  the card records, for one).
 - There are no groups. A user's gid is their uid.
 
 ### 4.2 Keys
@@ -84,10 +117,13 @@ New fields, at the next free tags when this is built:
 | the next uid | u16 |
 | a trusted key (repeated, at most 8) | blob length (u8), blob, comment length (u8), comment, then its uids (u16 each, one at least) |
 
-Tag 5, today's trusted key, is retired: no reader uses it (§4.4). A record is refused
-whole for a key with a uid no user has (0 aside), a uid or a name twice, or a name that breaks
-§4.1's rule. `CONFIG_TLV_WORST_CASE` grows by about 300 bytes and must still fit a sealed slot;
-the static check says so at build time.
+Tag 5, today's trusted key, is retired: no reader uses it (§4.4). A bad entry is dropped by
+itself and the boot log says so, as [config-format.md](config-format.md) §4.1 does for every
+field: a user whose name breaks §4.1's rule or whose uid or name is there twice, a uid on a key
+that no user has (0 aside), and a key left with no uid. The record isn't refused for them: it
+also holds the owner secret and the console password. It is refused whole only when its list
+of fields is malformed, as today. `CONFIG_TLV_WORST_CASE` grows by about 300 bytes, to about 3,740 of the 4,032 a sealed slot
+holds; the static check says so at build time.
 
 The test build that fakes a newer record (`SOS_TEST_CONFIG_SCHEMA_BUMP`) moves from 13 to 14.
 
@@ -102,8 +138,9 @@ console or it is provisioned again, as a board with no trusted key behaves today
 
 - **`provision.conf`:** `ssh_key = <users> <authorized_keys line>`, the users separated by
   commas: `ssh_key = root,alice ssh-ed25519 AAAA... laptop`. Each name other than `root` makes
-  the user, in the file's order. A line with no user list is refused, saying how to write it:
-  a file from before doesn't silently make root keys.
+  the user, in the file's order. A line with no user list (its first word is a key type) is
+  refused, saying how to write it: a file from before doesn't silently make root keys. The
+  same key on two lines is one key with both lines' users.
 - **`setup`:** its last question becomes "a public key for root". Other users are added
   afterwards with `user add`.
 - A console-only board takes no provisioning file, as today.
@@ -122,14 +159,25 @@ Public keys only, as today. No passwords over SSH.
 
 ### 5.2 What a session is bound to
 
-The session's user comes from the request whose signature was verified, not from any earlier
-one. pico-sshd calls `auth_cb()` before wolfSSH has checked a signature, and a client may offer
-several keys, and in principle several names, before the one it signs with. Today
-`user_auth_result_cb()` records the key of the verified request. It records that request's
-user name beside it, and the session's uid is resolved from the two at its start. (Today the
-name shown is read from wolfSSH when the session is accepted; that stays for display only.)
+The decision is made where the signature has been checked. pico-sshd calls `auth_cb()` before
+wolfSSH has verified anything, and calls `user_auth_result_cb()` after, with the verified
+request's name and key; that callback can refuse the login. So:
 
-This is a small change to the copied pico-sshd, with an upstream twin if upstream wants it.
+- `auth_cb()` answers as §5.1 says. This only tells a client which key to sign with.
+- `user_auth_result_cb()` makes the same check again on the verified request and refuses the
+  login if it fails. It records the user beside the key it records today.
+- The name is compared by its length, not as a C string: wolfSSH gives a length and no
+  terminator.
+- A key too long for the session's record makes the login fail. Today it is silently not
+  recorded.
+- `session_start()` and the SFTP start check the recorded user and key once more, and end the
+  session if either is missing.
+
+wolfSSH (1.6.0, the pinned version) fixes the name at a connection's first request and
+disconnects a client that sends another, so the name can't change between the question and the
+signature. The design doesn't depend on that.
+
+These are small changes to the copied pico-sshd, with an upstream twin if upstream wants it.
 
 ### 5.3 When users and keys change
 
@@ -137,12 +185,18 @@ This is a small change to the copied pico-sshd, with an upstream twin if upstrea
 SFTP, when its key is no longer listed for its user, whatever caused it (`key del`, `user del`,
 `config reset`). Its shell is freed, not detached, as today.
 
-### 5.4 Detached shells
+### 5.4 Detached shells and `attach`
 
-Today only the key that started a shell may see or attach to it. With one key for two users
-that isn't enough: a root shell must not be reachable from the same key logged in as an
-ordinary user. The rule becomes the same user and the same key. Root sees what every detached
-shell runs, as the console does today.
+Today a shell belongs to the key that started it, and every test is on the key alone. With one
+key for two users that isn't enough: a root shell must not be reachable from the same key
+logged in as an ordinary user. Every such test becomes the same user and the same key:
+
+- the greeting's list of detached shells, and `attach`'s own list;
+- `attach d<n>`, and `attach <n>`, which takes over a live session;
+- what `ssh` shows of a detached shell's command (root sees every one, as the console does);
+- the test that frees a detached shell whose key has gone, which becomes §5.3's: a detached
+  shell is freed when its key is no longer listed for its user. A detached root shell never
+  runs on with rights nobody holds any more.
 
 ### 5.5 On the client
 
@@ -165,7 +219,8 @@ board's auth log says which it was.
   the shell is bound: the console's is root, an SSH shell's is its session's user.
 
 `shell_require_admin()` becomes `shell_require_root()`, with `shell_require_console()` beside
-it for §8.2's list. The command tables' `SHELL_ADMIN` becomes `SHELL_ROOT`, with
+it for §8.2's list. The checks that read the bit directly today, about as many again, go
+through the same two, so that one test (§12) can see every gate. The command tables' `SHELL_ADMIN` becomes `SHELL_ROOT`, with
 `SHELL_CONSOLE` for the words that stay; Tab and `help` offer a word only where it would run.
 
 ### 6.2 Which uses are which
@@ -180,8 +235,8 @@ stay as they are:
 
 ### 6.3 Names shown
 
-`who`, `ssh`, the chat and the log name a session by its user (`alice`, `alice/2` for a second
-login), where they show the key's comment today. `ssh` and `key list` still show the comment,
+`who`, `ssh`, the chat and the log name a session by its user, with its slot as today
+(`alice/2` is alice on session 2), where they show the key's comment today. `ssh` and `key list` still show the comment,
 as the key's label. The console stays `console`.
 
 ## 7. The file credential
@@ -190,16 +245,26 @@ as the key's label. The console stays `console`.
 
 - **A shell's credential** is its user's: `files_cred(sh)` returns it, so the 26 files that call
   it don't change. Its flag says whether it may change protected paths: `FS_CRED_ROOT`, for
-  root on any channel, where `FS_CRED_CONSOLE` is today. The log directory needs the console
-  as well (§8.2), so the console's credential carries both flags.
+  root on any channel, where `FS_CRED_CONSOLE` is today. The log's paths need the console as
+  well (§8.2), so the console's credential carries both flags.
+- **Credentials live in a small fixed table**, one per user, the console's and the unprivileged
+  one beside them. Jobs keep the pointer `files_cred()` gave them (a download, a mail sync, a
+  tree walk), and a job can outlive its shell's memory. A pointer into the table never dangles;
+  a removed user's entry stays, with no rights, until the board restarts.
 - **Privilege is the flag, never `uid == 0`.** A credential with uid 0 and no flag has no
   rights beyond a user's. That is what lets root's scripts run unprivileged.
-- **SFTP** uses one fixed credential today and doesn't know its session. Its calls take the
-  credential of the session being served; the SSH server serves one at a time, from the main
-  loop.
-- **Lua scripts** keep today's unprivileged credential whoever started them, the console
-  included (decision 8).
-- **Cron's runner** keeps it too. The table itself is written with root's.
+- **`files_write_allowed()`** takes the same credential. It is the file commands' check before
+  the layer's own, and SFTP's second gate.
+- **SFTP** uses one fixed credential today, and wolfSSH's file calls carry no session. The
+  server sets "the session being served" around each SFTP step (it serves one at a time, from
+  the main loop), and the SFTP calls take that session's credential. With none set they take
+  the unprivileged one.
+- **Lua scripts** keep the unprivileged credential whoever started them, the console included
+  (decision 8).
+- **Cron's runner** keeps it too. The table file is written with root's, where the console's
+  is named today.
+- **The unprivileged credential gets a uid of its own** (65534, "nobody") where it has 0 today,
+  before anything gives uid 0 a meaning on the card.
 - **Nothing checks owners or modes yet**, and nothing limits reading. A file made by `alice`
   can be changed by `bob`, as today.
 
@@ -209,11 +274,20 @@ as the key's label. The console stays `console`.
 
 Everything that is console only today and isn't in §8.2: the Wi-Fi and network settings, the
 trusted roots, the clock and time zone settings, users and keys, the hostname, mail accounts,
-scheduled tasks, the card's maintenance commands (not all: §8.2), the pins, the
+scheduled tasks, some of the card's commands, the pins, the
 glitch detector, the calibrations, `health run` and `health full`, the manual's `--clean` and
-`--from` installs, the test builds' commands, and writes to `/sys` and `/var/conf` outside the
-log directory. Of the card's commands that is `sd test`, `speed`, `scan`, `probe`, `detect`
-and `dirtable`.
+`--from` installs (below), and writes to `/sys` and `/var/conf` outside the log's paths. Of the
+card's commands that is `sd test`, `speed`, `detect` and `dirtable` (the others: §8.2, §3.1).
+
+Two things this makes possible for the first time, and their rules:
+
+- **Two root sessions at once.** `mail add`, `mail remove` and `tls roots add` keep one
+  question's state in one place, because only the console could ask. A second one started
+  while the first is open is refused, saying who has it.
+- **`--from` and a shared card.** `man install --from` and `timectl zone install --from` take
+  a file from `/var/inbox`, which every user can write, and install it unchecked. They take a
+  file only from `/sys` or `/var/conf`, as `sh` does in a root shell (§8.3). Root puts it
+  there over SFTP; `/var/inbox` is no longer needed for it.
 
 Reasons given today for keeping some of these at the board no longer hold once a root login
 exists: `mail add` asks for a password, which an SSH session carries encrypted; `health full`
@@ -228,11 +302,14 @@ and `sd test` take the CPU for a while, which root may decide to do.
 | `passwd` | The console's own password |
 | `rootsecret forget`, `rootsecret burn` | The burn needs the BOOTSEL button held; forgetting loses everything sealed |
 | `log console`, `log history`, `log file`, `log rotate` | The log is the record of what root did. A root session can read it and can't turn it down or rotate it away |
-| Changes under `/sys/log` | The same. The firmware writes the log files; file commands and SFTP change them only on the console |
-| `sd format`, `sd unmount`, `sd mount` (and so `sd check`) | A format erases the log files; an unmount stops the log reaching the card |
+| Changes to `/sys/log`, to what is under it, and to `/sys` itself | The same. The firmware writes the log files; file commands and SFTP change them only on the console. The directories count too, both names of a rename: otherwise `/sys` could be renamed and the log removed under its new name |
+| `sd format`, `sd unmount`, `sd mount` | A format erases the log files; an unmount stops the log reaching the card |
+| `sd check`, `sd scan`, `sd probe` (proposed, §3.1) | They take the card from the file system; a probe erases it |
+| `poweroff --halt` | As today: it stops the board, and only someone there can start it again |
+| The test builds' commands (proposed, §3.1) | Several erase or break the card; they are for development boards |
 
-This is a limit on what a stolen root key can hide, not on what it can do, and it holds only
-as far as this list goes.
+This is a limit on what a stolen root key can hide, not on what it can do. It stops quiet
+changes to the log. §3.1 lists what it doesn't stop.
 
 ### 8.3 Scripts
 
@@ -248,8 +325,10 @@ as far as this list goes.
 ### 8.4 The record of changes
 
 Lines such as `config: trusted key added (laptop)` don't say who did it. Each change that needs
-root is logged to the auth facility with the user, the key's number and comment, and the
-address: `config: trusted key added (laptop) for alice, by root (key 2 desk) from 192.168.1.20`.
+root is logged to the auth facility with the user, the key's fingerprint and comment, and the
+address: `config: trusted key added (laptop) for alice, by root (SHA256:R8wH... desk) from
+192.168.1.20`. Not the key's number, which changes when another key is removed. `key del`
+names the removed key the same way, since two root sessions can renumber under each other.
 On the console: `by root on the console`. One helper makes the tail, so no command words it
 itself.
 
@@ -268,8 +347,8 @@ key del <n> <user>            (root) stop listing it for that user
 
 - `user` and `key list` are open to everyone, as `key list` is today.
 - `key add` with a key the board already trusts adds the users to it; it doesn't store the
-  blob twice.
-- The greeting says who the session is: `logged in as root (key 2 desk)`.
+  blob twice. It doesn't make a user: a name that isn't one is refused.
+- The greeting says who the session is: `logged in as root (key desk)`.
 
 ## 10. What doesn't change
 
@@ -287,7 +366,8 @@ So this note gives "root, and everyone else as before", not users protected from
 
 - **RAM:** about 270 bytes in the live configuration (7 users, and up to 8 uids for each of 8
   keys), and about 24 bytes per shell.
-- **Flash:** the record's worst case grows by about 300 bytes of its 4 KB slot.
+- **Flash:** the record's worst case grows by about 300 bytes, leaving about 290 of a sealed
+  slot's 4,032.
 - **Code:** small. The checks exist; they change which question they ask.
 
 ## 12. Tests
@@ -297,20 +377,26 @@ So this note gives "root, and everyone else as before", not users protected from
   one key for two users; and one table-driven test that runs every gated command as the
   console, as root over SSH and as a user, against the lists of §8.1 and §8.2.
 - **Lint:** `tools/lint-console-only.py` and the manual pages' marks take three values: any,
-  root, console only. `docs/commands.md`'s *Where* column follows.
+  root, console only. `docs/commands.md`'s *Where* column follows. The lint sees whole
+  commands only; the forms inside a command are the table-driven test's.
 - **Board:** two users and root on one board; steps 1 and 2 below on a board without a card,
-  steps 3 and 4 on one with a card.
+  steps 3 to 5 on one with a card.
 
 ## 13. Build plan
 
-Each step is a PR that leaves the board usable, and only the last changes anyone's rights.
+Each step is a PR that leaves the board usable, and only the last gives anyone new rights.
 
 1. **The record and the commands** (§4, §9): users, keys with users, schema 13, old keys
-   dropped, `mkconfig` and the provisioning file, `setup`, `config`. Login still ignores the
-   name.
+   dropped, `config`, `setup`; `mkconfig`, `provision.conf.example`, `tools/setup-provision.sh`
+   and the config fixtures. Login still ignores the name.
 2. **Login and the shell's identity** (§5, §6): the name must match, the session and its shell
-   have a user, the names shown, the prompt, sessions ending, the attach rule. `admin` splits
-   into `console` and root, and root's rights are still the console's alone.
-3. **The file credential** (§7): per shell, and per SFTP session. No new rights yet.
-4. **The gates** (§8): root over SSH gets root's rights; the console-only list; the script
-   rule; the record of changes; the manual pages, the lint and the docs.
+   have a user, the names shown, sessions ending, the attach rules. `admin` splits into
+   `console` and root, behind the two helpers, and root's rights are still the console's alone.
+   `tools/test/ssh-hw-test.sh` asserts today that any name logs in; it and the board tools'
+   targets change here.
+3. **The file credential** (§7): the table, per shell and per SFTP session. No new rights yet.
+4. **What protects the log and the console, first** (§8.2, §8.3): the log's paths, the script
+   rule, `--from`'s paths, one question at a time. Each of these only narrows what a shell may
+   do.
+5. **The gates** (§8.1): root over SSH gets root's rights; the prompt; the record of changes;
+   the manual pages, the lint and the docs.
