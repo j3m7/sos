@@ -25,6 +25,10 @@ text in RAM (`edit_view()`).
   restarts the frame if something changes in between (a row cut short goes out to its end first,
   so the terminal never sees a cut sequence). Typing a character in the editor sends one text
   row, the status bar and the cursor.
+- **The row scratch** a row is rendered into and sent from (`SCREEN_ROW_BYTES`) is the caller's
+  (`screen_set_row()`): the full-screen host gives every view's screen its one buffer, as only
+  the top view draws. `screen_finish_row()` hands over the rest of a row cut short, to send before
+  another screen draws with the same buffer.
 
 ## `editor.c`: the editor's text and keys (pure C, host tested)
 
@@ -51,9 +55,45 @@ text in RAM (`edit_view()`).
   and the arrows as in the editor. One status row: name, `lines a-b[/total]` and a percentage or
   `END`; it shows the search prompt or a message instead.
 
+## `fshost.c`: the full-screen host (#963)
+
+One raw-mode shell job (`shell_run_raw()`) that holds a stack of up to 4 views, so one
+full-screen program can open another (the pager on a message, the editor on a draft) and get
+back to where it was. `edit`, `more`, `man`, the pipe pager and `watch` are one-view users of it;
+the mail reader (#967) will be the first to stack them.
+
+- **A view** is the program's own state, its screen, and callbacks (`fsview_ops_t`): a key; a
+  step once a pass while on top, which returns when it next has work without a key (now, a
+  time, or none); a resize; the held log count and a message for its status row; the result of
+  the view above it; stop (end what it runs: the pager's command, `watch`'s run, while its screen
+  is still shown); free.
+- **Keys** go to the top view, after the host has taken the terminal's own: a new terminal
+  (`KEY_ATTACHED`, the top view redrawn whole), a window change and the size answer. A new size
+  goes to every view, so one uncovered later is already laid out for it. Ctrl-L stays a view's
+  key: it asks the host for the size (`fshost_ask_size()`).
+- **Each pass** the host steps the top view, counts the console's held log messages for it, and
+  sends as much of its frame as the channel takes. With the frame out and no work now, it makes
+  the job's one wait (wake-on-event.md §3.4): the earliest of the view's own time, the terminal's
+  (`fsterm_due()`) and 1 s. Views below the top aren't stepped. The editor has no time of its
+  own, so between keys it waits too (it was stepped every pass before the host).
+- **Closing** (`fshost_close()`, from a view's key or step) happens in the next step: the view is
+  stopped, a row of its cut short goes out to its end, and it is freed. The view under it gets
+  the result and is redrawn whole. If it was the last, the terminal is given back first, and
+  what the view said as it closed (`fshost_say()`, such as `watch`'s refused run) is printed to
+  the shell after it; on a view above another, it goes to the next one's message line. The
+  session's end (the job's cancel) stops every view from the top down, gives the screen back
+  once, and frees them, silently.
+- **Opening** a view on top (`fshost_open()`) first sends a row the current view has cut short
+  to its end. A full stack refuses with a message on the current view. A view that can't get
+  its own memory is the opener's to refuse; the view under it stays.
+- **Memory:** about 9 KB while it runs: the row scratch (6.4 KB), the terminal buffer (2 KB),
+  and a closing view's message; zeroed when it is given back (it held what the views showed,
+  and the editor's saves go through the terminal buffer). A view's own screen keeps only its row
+  hashes and frame state (about 1 KB).
+
 ## `fsterm.c`: the terminal side of a full-screen job
 
-Shared by `edit.c` and `view.c`: the alternate screen with autowrap off (so a wide character
+Held by the host, one per job: the alternate screen with autowrap off (so a wide character
 can't push a row onto the next one; rows are erased before they're drawn, so a full row keeps its
 last character); the size query on start and Ctrl-L (the cursor is moved to row and column 999
 and asked where it is, `ESC [ 6 n`; the answer is the size, and the first frame waits up to 0.5 s
@@ -64,7 +104,7 @@ once a second, for the status bar; and giving the screen back at the end.
 ## `edit.c`: the `edit` command
 
 - Reads the file whole, straight into the editor's buffer (`editor_open()`, so there's never a
-  second copy), then runs the editor as a raw-mode shell job (`shell_run_raw()`).
+  second copy), then runs the editor as the host's first view (`fshost_run()`).
 - **Memory:** the buffer is allocated whole when the file is opened, for the file plus 32 KB of
   typing room (`GROWTH`), so it never has to grow while typing (a realloc would hold the old and
   the new block together) and a small file costs little while an editor sits open. The room is
@@ -89,7 +129,7 @@ once a second, for the status bar; and giving the screen back at the end.
   Reads happen inside the job's step, so a search through a large file holds the main loop for
   as long as the card takes (about a second per megabyte, measured 0.4 s for 414 KB on dev-1).
 - **Memory:** about 25 KB while it runs, whatever the file's size (the 16 KB window, the
-  screen's row scratch, the terminal buffer, the file handle); small enough that it doesn't apply
+  host's row scratch and terminal buffer, the file handle); small enough that it doesn't apply
   the editor's heap reserve check. `edit_view()` holds the copy of the text besides.
 - **Long lines:** a line longer than the window is read again from the card for every row it
   is on in every frame (the next line is found by scanning it). A file without newlines, such as
@@ -110,7 +150,7 @@ once a second, for the status bar; and giving the screen back at the end.
 
 ## `watch.c`, `watch_frame.c`: `watch [-n <seconds>] <line>` (#718)
 
-A raw-mode job on fsterm.c and screen.c, like the pager. Every interval (0.5 to 60 s, 2 s by
+A view of the host on screen.c, like the pager. Every interval (0.5 to 60 s, 2 s by
 default) it runs the line through `shell_capture_start()` (shell_core.c): the line is split and
 run as typed, stages included, with the pipeline's sink set to `PIPE_SINK_CAPTURE`, a fixed
 block of rows × (cols + 1) bytes (16 KB at most). `paging` and `capturing` are set as the pager
@@ -121,6 +161,6 @@ starts a full-screen program or asks a question is ended at once and watch leave
 `| more` and stages that don't parse are refused by the command before the screen is taken (a
 throwaway `pipe_open()`). A run still going at the interval is left to finish (`slow` in the
 header). The frame (`watch_frame.c`, pure, host tested) is the header row, then the output's
-lines, cut at the edge, laid out by screen.c. Memory: the job's state (about 9 KB: the screen's
-row scratch and the terminal buffer) plus the frame shown and the run under way: two captures,
+lines, cut at the edge, laid out by screen.c. Memory: the host (about 9 KB: the row scratch and
+the terminal buffer) plus the frame shown and the run under way: two captures,
 so up to 2 × rows × (cols + 1), 32 KB at most.
