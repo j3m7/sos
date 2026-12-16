@@ -1,0 +1,36 @@
+NAME
+    user - the users of the board, and their uids
+
+SYNOPSIS
+    user
+    user list
+    user add <name>      (console only)
+    user del <name>      (console only)
+
+DESCRIPTION
+    'user' lists the users with their uids and the number of trusted keys
+    each is listed for: root, uid 0, which always exists and can't be
+    removed, then the others in the order they were made. A user is a name and
+    a uid; there are no groups and no passwords. The configuration holds root
+    and up to 7 other users.
+
+    'user add <name>' makes a user with the next uid, from 1000 up, and no key
+    yet: 'key add <name> <line>' trusts one for it. A name is 1 to 16
+    characters: a lowercase letter, then lowercase letters, digits, '_' or
+    '-'. Refused: 'root', the names the system shows for things that aren't
+    users ('console', 'cron', 'lua', 'ssh' followed by digits) and any name
+    starting with 'ssh-', so that a key's type is never read as a user.
+
+    'user del <name>' removes a user. Each trusted key listed for it stops
+    being listed for it, and a key that was listed for no one else is removed
+    (its open SSH and SFTP sessions end, as with 'key del'). The uid of a
+    removed user is not given to another user while the configuration lives
+    (the record keeps the next one): 'config reset' and provisioning start at
+    1000 again.
+
+    Users are kept in the saved configuration. Today they change nothing at
+    login: any user name is accepted with any trusted key, and everyone who
+    gets in has the same rights.
+
+SEE ALSO
+    key, setup, config, ssh
