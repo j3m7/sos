@@ -2280,15 +2280,16 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
 #ifdef SOS_FS_EXT4
     // Over ext4 it reports what the mount found (docs/design/ext4.md §7): the journal replayed
     // or not, read-only after an error or not, and the superblock's error flag. Repair is a
-    // computer's e2fsck.
+    // computer's e2fsck until an on-board check comes, as a card job on core 1
+    // (docs/design/card-jobs.md): `fix` stays in the usage for it.
     if (arg && !strcmp(arg, "fix") && !arg2) {
-        shell_eprintf(sh, "sd check: 'fix' is gone over ext4: repair a plain card with e2fsck "
-                          "on a computer\n");
+        shell_eprintf(sh, "sd check: 'fix' isn't implemented over ext4 yet: until then, repair a "
+                          "plain card with e2fsck on a computer\n");
         shell_job_failed(sh);
         return;
     }
     if (arg || arg2) {
-        shell_eprintf(sh, "usage: sd check\n");
+        shell_eprintf(sh, "usage: sd check [fix]\n");
         shell_job_failed(sh);
         return;
     }
