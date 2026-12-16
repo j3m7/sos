@@ -210,7 +210,8 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   join it; every other writing call commits it first and runs alone. It is committed at a
   limit (`fs_ext4_group_t`: file data in KB, age in ms, changed blocks held; checked after
   each joined call, the age by `fs_background()`), at `fs_sync()` on any handle and
-  `fs_sync_all()`, at the close of a written handle in the mode where closes commit, when the
+  `fs_sync_all()` (which then have the card's driver finish its open write: the device's
+  `flush`), at the close of a written handle in the mode where closes commit, when the
   budget is short of the reserve, and at unmount. A group that holds blocks a removal freed is
   committed before a call that may allocate: lwext4 would hand them out again, and the new
   data would reach the card before the commit that frees them. A failure inside a joined call

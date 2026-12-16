@@ -2399,9 +2399,10 @@ static void crash_brownout(shell_t *sh) {
             "above the core supply");
 #if SOS_HAVE_FILES
     logfile_flush();
+    (void)sdcard_commit();              // over ext4 the lines wait in the open group until this
 #endif
-    // Holds the main loop on purpose, as wdog_reboot() does: the flush above hands the log lines
-    // to the card, and this gives them time to reach it before the reset loses what's in RAM.
+    // Holds the main loop on purpose, as wdog_reboot() does: the lines above reach the console
+    // before the reset.
     sleep_ms(100);
     uint32_t was = powman_hw->bod;
     powman_hw->bod = POWMAN_PASSWORD_BITS | (0x11u << POWMAN_BOD_VSEL_LSB) | POWMAN_BOD_EN_BITS;
@@ -2423,6 +2424,7 @@ static void crash_canary(shell_t *sh) {
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "crash canary (test): overrunning a stack buffer");
 #if SOS_HAVE_FILES
     logfile_flush();
+    (void)sdcard_commit();
 #endif
     sleep_ms(100);
     fault_test_canary();
@@ -2546,12 +2548,17 @@ static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
 #if SOS_HAVE_FILES
     logfile_flush();
     const char *err = sdcard_commit();
-    if (err) {
+    // A card that is read-only after an error takes nothing more: what it didn't commit is lost
+    // whether power stays or not, so the card is unmounted all the same, and the loss said.
+    bool lost = err && sdcard_read_only();
+    if (err && !lost) {
         shell_eprintf(sh, "poweroff: the card didn't take what was written (%s); not safe to "
                           "cut power yet: see 'sd info'\n", err);
         shell_job_failed(sh);
         return false;
     }
+#else
+    bool lost = false;
 #endif
     if (busy) {
         shell_eprintf(sh, "poweroff: refused: %s. Nothing was unmounted: not safe to cut power "
@@ -2560,17 +2567,23 @@ static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     if (why) {
-        shell_eprintf(sh, "poweroff: refused: %s after 10 s. What was written is on the card, "
-                          "and the card is still mounted\n", why);
+        shell_eprintf(sh, "poweroff: refused: %s after 10 s. %s, and the card is still mounted\n",
+                      why, lost ? "The card is read-only after an error (see 'sd info')"
+                                : "What was written is on the card");
         shell_job_failed(sh);
         return false;
     }
 #if SOS_HAVE_FILES
+    if (lost)
+        shell_eprintf(sh, "poweroff: the card is read-only after an error: what it hadn't "
+                          "committed by then is lost (the log says how much)\n");
     // Also when the card isn't mounted: the log writer's retry would mount it (and write) after
     // the line below said it was safe.
     sdcard_unmount_by_hand("poweroff");
 #endif
     if (!p->halt) {
+        if (lost)
+            shell_job_failed(sh);
         shell_printf(sh, "the card is unmounted: safe to cut power ('sd mount' on the console or "
                          "'reboot' brings the card back)\n");
         return false;

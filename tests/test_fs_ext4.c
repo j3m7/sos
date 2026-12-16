@@ -56,6 +56,15 @@ static uint32_t ticks(void) {
     return ticks_now;
 }
 
+// The driver's part of a sync (fs_ext4_device_t.flush): counted, and failing when a case says.
+static unsigned flushes;
+static bool flush_fails;
+
+static bool flush(void) {
+    flushes++;
+    return !flush_fails;
+}
+
 static fs_ext4_device_t device(const ext4_format_params_t *p) {
     return (fs_ext4_device_t){
         .bd = &rd.bd,
@@ -65,6 +74,7 @@ static fs_ext4_device_t device(const ext4_format_params_t *p) {
         .read_ctx = &rd,
         .now = now,
         .ticks_ms = ticks,
+        .flush = flush,
     };
 }
 
@@ -90,6 +100,7 @@ static void setup(void) {
     ext4_mem_set_budget(0);
     ramdisk_alloc_fail_at = 0;
     rd.fail_write_from = rd.fail_write_count = 0;
+    flush_fails = false;
     if (!formatted) {
         if (!ramdisk_open(&rd, IMAGE_BYTES))
             exit(1);
@@ -2338,6 +2349,171 @@ TEST(grouped_loss_is_counted_when_the_rules_commit_fails) {
     recover_and_check();
 }
 
+// The commit lwext4 makes of the open group at the start of a call that does
+// not join (__ext4_trans_start) fails. The call fails, the card is read-only, the group is
+// counted as lost, and the card recovers clean.
+TEST(grouped_commit_failing_at_a_nonjoining_calls_start) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/keep", big, 100), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(write_file("/a", big, 9000), FS_OK);       // in the open group
+    CHECK_EQ(commits(), 0 + 1);
+    card_fails_writes();
+    fs_err_t err = fs_set_mode(&FS_USER, "/keep", 0600); // doesn't join: commits the group first
+    card_works();
+    CHECK(err != FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+    fs_ext4_group_stats_t st = fs_ext4_group_stats();
+    CHECK_EQ(st.lost_bytes, 9000);
+    CHECK(st.lost_changes >= 2);
+    CHECK_EQ(fs_sync_all(), FS_ROFS);
+    recover_and_check();
+}
+
+// A joining call refused before it changed a block (a name that exists)
+// leaves the open group as it was: the card stays writable, nothing is lost, and a sync
+// commits what the group held.
+TEST(grouped_refused_call_leaves_the_group) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/a", big, 9000), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(commits(), 0);
+    CHECK(fs_mkdir(&FS_USER, "/d") != FS_OK);           // exists: refused, nothing changed
+    CHECK(fs_mkdir(&FS_USER, "/nowhere/d") != FS_OK);   // no parent
+    CHECK(fs_remove(&FS_USER, "/missing") != FS_OK);
+    CHECK(fs_rename(&FS_USER, "/missing", "/m2", 0) != FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    CHECK_EQ(fs_ext4_group_stats().lost_changes, 0);
+    CHECK_EQ(commits(), 0);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(commits(), 1);
+    power_cut();
+    CHECK(holds("/a", 9000));
+    CHECK(exists("/d"));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// The same on a full card, where the refusal comes from inside lwext4, after the call joined
+// the group: no room for a new directory. Nothing of the call's was changed, so the group
+// stays (__ext4_trans_abort()), the card stays writable, and a sync commits what it held.
+TEST(grouped_call_refused_for_room_leaves_the_group) {
+    setup_default();
+    fill_card();
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    uint32_t c0 = commits();
+    CHECK_EQ(fs_set_times(&FS_USER, "/fill", 1600000000), FS_OK);   // opens a group
+    CHECK(fs_ext4_group_wait_ms() != UINT32_MAX);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/dir"), FS_NOSPC);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    CHECK_EQ(fs_ext4_group_stats().lost_changes, 0);
+    CHECK_EQ(commits(), c0);
+    CHECK(fs_ext4_group_wait_ms() != UINT32_MAX);                   // still open
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(commits(), c0 + 1);
+    power_cut();
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/fill", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1600000000);
+    CHECK(!exists("/dir"));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// One write, or one allocation, fails inside a call that does not join while a
+// group is open: each in turn, so that some land in the commit of the group that lwext4 makes at
+// the call's start (__ext4_trans_start). Either the card is read-only and the loss counted, or
+// the call worked and the group is on the card after a power cut.
+TEST(grouped_one_failure_in_a_nonjoining_calls_commit) {
+    unsigned ro_cases = 0, ok_cases = 0;
+    for (int kind = 0; kind < 2; kind++) {
+        for (unsigned k = 1; k <= 40; k++) {
+            setup_default();
+            fill_big();
+            CHECK_EQ(write_file("/keep", big, 100), FS_OK);
+            CHECK_EQ(fs_sync_all(), FS_OK);
+            CHECK_EQ(write_file("/a", big, 9000), FS_OK);   // in the open group
+            CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+            if (kind == 0) {
+                rd.fail_write_from = rd.writes + k;
+                rd.fail_write_count = 1;
+            } else {
+                ramdisk_alloc_fail_at = ramdisk_allocs + k;
+            }
+            fs_err_t err = fs_set_mode(&FS_USER, "/keep", 0600);
+            card_works();
+            ramdisk_alloc_fail_at = 0;
+            if (fs_ext4_read_only() != FS_EXT4_WRITABLE) {
+                ro_cases++;
+                CHECK(err != FS_OK);
+                recover_and_check();
+                continue;
+            }
+            ok_cases++;
+            if (err == FS_OK) {
+                power_cut();
+                CHECK(holds("/a", 9000));
+                CHECK(exists("/d"));
+            }
+            fs_unmount();
+            CHECK_EQ(fsck(), 0);
+        }
+    }
+    printf("  (%u read-only, %u writable)\n", ro_cases, ok_cases);
+    CHECK(ro_cases > 0);
+}
+
+// An rmdir alone frees a block (the directory's own): the group that holds it is committed
+// before a call that may allocate, as after a file's removal.
+TEST(grouped_rmdir_frees_wait_for_their_commit) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(commits(), 1);
+    CHECK_EQ(fs_remove(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(commits(), 1);
+    CHECK_EQ(write_file("/c", big, 40000), FS_OK);      // a create: the rmdir's frees go first
+    CHECK_EQ(commits(), 2);
+    power_cut();
+    CHECK(!exists("/d"));
+    CHECK(!exists("/c"));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// A sync's last step is the driver's: it finishes the write the card still holds open, also
+// when no group is open (an earlier commit at a limit may be what it holds). Writes and closes
+// ask for nothing. Its failure is a write's: the sync fails and the card is read-only.
+TEST(grouped_sync_finishes_the_drivers_write) {
+    setup_default();
+    fill_big();
+    unsigned before = flushes;
+    CHECK_EQ(write_file("/a", big, 9000), FS_OK);
+    CHECK_EQ(flushes, before);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(flushes, before + 1);
+    CHECK_EQ(fs_sync_all(), FS_OK);                     // nothing held back: still asked
+    CHECK_EQ(flushes, before + 2);
+    fs_file_t f;
+    size_t put = 0;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_WRITE | FS_O_APPEND), FS_OK);
+    CHECK_EQ(fs_write(&f, big, 100, &put), FS_OK);
+    CHECK_EQ(fs_sync(&f), FS_OK);                       // a handle's sync too
+    CHECK_EQ(flushes, before + 3);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(flushes, before + 3);
+    CHECK_EQ(write_file("/b", big, 100), FS_OK);
+    flush_fails = true;
+    CHECK_EQ(fs_sync_all(), FS_IO);
+    flush_fails = false;
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+    CHECK_EQ(fs_sync_all(), FS_ROFS);
+    recover_and_check();
+}
+
 // The card's settings from the configuration's fields (fs/ext4_card.h): an unset field is the
 // board's default (here the host's, the Pico 2 W's 8 blocks), a set one is taken as it is, and
 // the stored modes are the backend's three.
@@ -2505,5 +2681,11 @@ TEST_MAIN(
     RUN(grouped_loss_is_counted_when_the_rules_commit_fails);
     RUN(group_settings_from_the_configuration);
     RUN(a_group_short_of_the_reserve_is_committed);
+    RUN(grouped_rmdir_frees_wait_for_their_commit);
+    RUN(grouped_sync_finishes_the_drivers_write);
+    RUN(grouped_commit_failing_at_a_nonjoining_calls_start);
+    RUN(grouped_refused_call_leaves_the_group);
+    RUN(grouped_call_refused_for_room_leaves_the_group);
+    RUN(grouped_one_failure_in_a_nonjoining_calls_commit);
     RUN(grouped_allocation_failures);
 )

@@ -146,6 +146,7 @@ bool ext4_card_attach(fs_why_t *why) {
         .random = random_fill,
         .now = now,
         .ticks_ms = ticks_ms,
+        .flush = sdcard_volume_sync,
     };
     fs_ext4_attach(&d);
     return true;

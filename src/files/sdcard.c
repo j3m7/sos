@@ -3288,6 +3288,15 @@ const char *sdcard_commit(void) {
     return err == FS_OK ? NULL : fs_strerror(err);
 }
 
+bool sdcard_read_only(void) {
+#ifdef SOS_FS_EXT4
+    return card.state.mounted && !checking && !formatting &&
+           fs_ext4_read_only() != FS_EXT4_WRITABLE;
+#else
+    return false;
+#endif
+}
+
 const char *sdcard_busy(void) {
     return hold_busy() ? hold_busy()
          : checking ? "sd check running"

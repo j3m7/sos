@@ -46,6 +46,11 @@ bool sdcard_sync(void);
 // card mounted, or a check or a format has the card); else why not, in words.
 const char *sdcard_commit(void);
 
+// The mounted card takes no more writes until the next mount: over ext4, after an error (`sd
+// info` says which). What it hadn't committed by then is lost, and waiting won't change that:
+// `poweroff` goes on to unmount it. Never true over FatFs.
+bool sdcard_read_only(void);
+
 // What has the card and can't be waited out in seconds ("sd check running", "card being
 // formatted", "<card job> running"), else NULL: `poweroff` refuses then.
 const char *sdcard_busy(void);

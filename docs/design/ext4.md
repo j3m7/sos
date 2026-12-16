@@ -1576,7 +1576,12 @@ the open group first: a replace, a truncation, an emptying open, `fs_set_mode()`
 **What commits a group:**
 
 - a limit: its size, its age or its blocks (below);
-- `fs_sync()` on any handle, and the `sync` command: the whole group, not one file's part;
+- `fs_sync()` on any handle, and the `sync` command: the whole group, not one file's part.
+  A sync then has the card's driver finish its write (`fs_ext4_device_t.flush`): the SD
+  driver leaves a multi-block write open after its last block, and until it is closed the
+  card may not have programmed what it was sent. The commits made at a limit don't ask for
+  this; the next read, or write elsewhere on the card, closes it. A failure there is a write that
+  failed: the sync fails and the card is read-only;
 - a close of a handle opened for writing, in the mode where closes commit;
 - a call that doesn't join;
 - the freed-blocks rule (below);
@@ -1651,6 +1656,9 @@ no remount. `sd info` and `config` each show a line.
   safe to cut power. Still-open files after 10 s: it says what holds them and stops, the card
   mounted and committed. While `sd check`, a format or a card job has the card it is refused
   at once, with nothing unmounted. Any session. `sd mount` or `reboot` brings the card back.
+  On a card that is read-only after an error the commit can't be made, and waiting changes
+  nothing: it says that what the card hadn't committed is lost, unmounts it all the same, and
+  ends as failed.
 - `poweroff --halt`: the same, then the board stops until a reset or a power cycle: the Wi-Fi
   link down, the LED blinking five times a second, the watchdog fed. It also waits for a
   script on core 1. The serial console only. USB stays up, so `tools/flash.sh` still resets

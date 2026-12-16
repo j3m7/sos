@@ -328,8 +328,10 @@ static void group_join(group_use_t use) {
         ext4_mem_stats_t s;
         ext4_mem_stats(&s);
         bool short_of = s.budget && (s.now > s.budget || s.budget - s.now < FS_EXT4_RESERVE);
+        // Its failure sets write_error: the device refuses the call's writes from then on, and
+        // the call's end turns the result into FS_ROFS (call_end()).
         if ((group_freed && use == GROUP_ALLOCS) || short_of)
-            group_commit();             // its failure: write_error, which refuses the call's start
+            group_commit();
     }
     // A group whose commit just failed is gone, and what it held stays counted for
     // go_read_only(), which the call's end reaches.
@@ -689,6 +691,21 @@ static fs_err_t commit_now(void) {
     return call_end(group_commit(), true);
 }
 
+// A sync's last step, after its commit: the card's driver finishes the write it holds open.
+// Until then the card may not have programmed the last blocks it was sent, and a sync's promise
+// is that they are there when it returns. Also with no group open: an earlier commit, made at
+// a limit, may be what the driver still holds. A failure is a write that failed: read-only from
+// here, as after any other (decision 32).
+static fs_err_t commit_and_flush(void) {
+    fs_err_t err = commit_now();
+    if (err != FS_OK || !dev.flush || dev.flush())
+        return err;
+    if (dev.bd && !dev.bd->write_error)
+        dev.bd->write_error = EIO;
+    go_read_only(FS_EXT4_RO_WRITE_ERROR);
+    return FS_IO;
+}
+
 // --- files ----------------------------------------------------------------------------------
 
 // The background removal's, below.
@@ -899,7 +916,8 @@ static fs_err_t e_truncate(fs_file_store_t *s) {
 // With the cache writing through (decision 12) every write is on the card when its call
 // returns; a sync stamps the file's time.
 // A sync commits the whole group, this handle's part and every other's (decision 40), also
-// when this handle has nothing to stamp: its writes may be in the group, synced or not.
+// when this handle has nothing to stamp: its writes may be in the group, synced or not. Then
+// the driver finishes its write (commit_and_flush()).
 static fs_err_t e_sync(fs_file_store_t *s) {
     e4_file_t *h = hfile(s);
     if (ro)
@@ -910,7 +928,7 @@ static fs_err_t e_sync(fs_file_store_t *s) {
             return err;
         h->written = false;
     }
-    return commit_now();
+    return commit_and_flush();
 }
 
 // fs_sync_all(): the same with no handle. Read-only after an error, nothing more reaches the
@@ -920,7 +938,7 @@ static fs_err_t e_sync_all(void) {
         return FS_NOCARD;
     if (ro)
         return FS_ROFS;
-    return commit_now();
+    return commit_and_flush();
 }
 
 // While read-only, a written handle stamps nothing: it closes, and says FS_ROFS (§4.4).

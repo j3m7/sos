@@ -24,6 +24,11 @@ DESCRIPTION
     ('sd scan', 'sd probe') has the card: nothing is unmounted, and power
     should stay on until that ends.
 
+    A card that went read-only after an error (see 'sd info') takes no
+    more writes: what it hadn't committed by then is lost, with power or
+    without. 'poweroff' says so, unmounts it all the same, and ends as
+    failed.
+
     After 'poweroff' the board still runs, without its card: file commands,
     SFTP, scripts and the log files fail or wait as after 'sd unmount', and
     the LED shows 3 short blinks. 'sd mount' on the console or 'reboot'

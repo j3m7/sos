@@ -63,7 +63,10 @@ bool logfile_fat_append(const char *path, const char *data, size_t n, const char
     size_t done = 0;
     err = fs_write(&f, data, n, &done);
     bool over = fs_size(&f) >= LOGFILE_SIZE_MAX;
-    fs_err_t cr = fs_close(&f);             // syncs: the lines are on the card when it returns
+    // Over FatFs the close syncs: the lines are on the card when it returns. Over ext4 they are
+    // in the open group until its next commit (docs/design/ext4.md §16): within a second, or at
+    // a `sync`, `reboot` or `poweroff`.
+    fs_err_t cr = fs_close(&f);
     if (err == FS_OK && done != n)
         err = FS_NOSPC;                     // the card is full
     if (err == FS_OK)
