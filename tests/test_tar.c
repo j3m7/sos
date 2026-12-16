@@ -1342,7 +1342,7 @@ TEST(cf_skips) {
 #endif
     check_released();
     // Nothing to archive: nothing made.
-    run("tar cf y.tar nope t/open.log");
+    run(FAT_OR_EXT4("tar cf y.tar nope t/new.log", "tar cf y.tar nope t/open.log"));
     CHECK_HAS("tar: nothing to archive; y.tar not made\n");
     CHECK(!card_has("/y.tar") && !card_has_part());
     check_released();

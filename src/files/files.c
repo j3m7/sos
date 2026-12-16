@@ -327,8 +327,9 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
 
 // Is the file `st` describes being written: made and not yet synced? Over FatFs its directory
 // entry has no date (mtime 0) until it is synced, which `ls` shows as "being written"; `tar c`
-// skips it. Over ext4 a file has its date from the start, and 0 is a date (fs_dated()). A file being written that has been synced has its date, but the layer refuses to open
-// it a second time (FS_BUSY) for as long as it is open for writing.
+// skips it. Over ext4 a file has its date from the start, and 0 is a date (fs_dated()). A file
+// being written that has been synced has its date, but the layer refuses to open it a second
+// time (FS_BUSY) for as long as it is open for writing.
 static bool being_written(const fs_stat_t *st) {
     return st->kind != FS_KIND_DIR && !fs_dated(st->mtime);
 }

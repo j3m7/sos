@@ -208,7 +208,7 @@ static bool emit_zeros(tarc_t *j, size_t n) {
 // --- entries -----------------------------------------------------------------------------------
 
 // What the walk and the paths given need of an entry, from the layer's fs_stat_t: the date (UTC
-// seconds, 0 for none: a file being written) and the kind.
+// seconds; over FatFs 0 is none, a file being written: fs_dated()) and the kind.
 typedef struct {
     int64_t mtime;
     bool dir;
