@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // tests/test_tls_yield.c's server side (also tests/test_tls_keyupdate.c's): a certificate chain
-// and a TLS 1.3 server, both OpenSSL, over memory. In a file of its own because OpenSSL's headers and wolfSSL's can't be
+// and a TLS server (1.3 unless told otherwise), both OpenSSL, over memory. In a file of its own because OpenSSL's headers and wolfSSL's can't be
 // included together.
 
 #ifndef SOS_TLS_YIELD_SERVER_H
@@ -40,6 +40,11 @@ typedef struct yield_server yield_server_t;
 // A server that sends chain[0..n) (leaf first) with the leaf's key; tamper: one byte of the
 // signature of chain[1] flipped.
 yield_server_t *yield_server_new(const yield_cert_t *chain, int n, bool tamper);
+// What the servers made from now on speak: TLS 1.3 only (as at the start), 1.2 only (a server
+// without TLS 1.3, as cdn.kernel.org), both, or 1.1 only (older than anything SOS offers; false
+// if this OpenSSL can't). no_ems: a TLS 1.2 server that doesn't take the extended master secret.
+typedef enum { Y_V13, Y_V12, Y_V12_13, Y_V11 } yield_versions_t;
+bool yield_server_versions(yield_versions_t v, bool no_ems);
 void yield_server_step(yield_server_t *s);                         // handshake or nothing
 int yield_server_take(yield_server_t *s, char *buf, int sz);        // bytes for the client
 int yield_server_give(yield_server_t *s, const char *buf, int sz);  // bytes from the client

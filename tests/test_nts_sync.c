@@ -218,7 +218,9 @@ tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *o,
                         uint32_t timeout_ms, tls_use_t use) {
     (void)host;
     (void)timeout_ms;
-    if (port != NTS_KE_PORT || !o || !o->alpn || strcmp(o->alpn, NTS_KE_ALPN) || use != TLS_SYSTEM)
+    // tls13_only: NTS-KE never goes below TLS 1.3 (RFC 8915, section 3).
+    if (port != NTS_KE_PORT || !o || !o->alpn || strcmp(o->alpn, NTS_KE_ALPN) ||
+        use != TLS_SYSTEM || !o->tls13_only)
         return NULL;
     struct tls_conn *c = calloc(1, sizeof(*c));
     if (!c)

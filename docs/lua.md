@@ -302,6 +302,7 @@ The response also says how long the request took, for scripts that check a serve
 | `redirects` | how many redirects were followed (0 without the `redirects` option) |
 | `headers_ms` | from the start of the request (DNS, TCP and TLS included, and every hop of a redirect) until the status line and headers were in |
 | `elapsed_ms` | from the start until the end of the body, as the script received it: the body comes to core 1 4 KB per main-loop pass, so a large one adds a few milliseconds per 4 KB |
+| `tls.version` | `"1.3"`, or `"1.2"` when the server has no TLS 1.3 |
 | `tls.handshake_ms` | the TLS handshake, from the TCP connection to the handshake done |
 | `tls.longest_step_us` | the longest single wolfSSL call, in microseconds: how long the main loop was held up at most |
 | `tls.heap_peak` | the most heap wolfSSL used at once, in bytes |

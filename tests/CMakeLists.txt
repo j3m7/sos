@@ -1255,7 +1255,9 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # config/user_settings.h): the firmware's wolfSSL client against an OpenSSL server over
     # memory, with a fresh chain of letsencrypt.org's shape; the verdicts must not change.
     if (TARGET OpenSSL::SSL)
-        add_executable(test_tls_yield test_tls_yield.c tls_yield_server.c)
+        add_executable(test_tls_yield test_tls_yield.c tls_yield_server.c
+            ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/tls/tls_versions.c)
+        target_include_directories(test_tls_yield PRIVATE ${SOS_ROOT}/src)
         target_link_libraries(test_tls_yield PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
         add_test(NAME tls_yield COMMAND test_tls_yield)
         # KeyUpdate requests while the client can't send (wolfssl-*-keyupdate.patch).

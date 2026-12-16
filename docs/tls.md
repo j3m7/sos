@@ -14,7 +14,10 @@ loaded. `tls roots approve` names why a certificate can't be used (expired, not 
 
 ### Adding a site's root: `tls roots add`
 
-When a site fails with "no trusted root", run this on the console:
+A site that fails with "the server accepts neither TLS 1.3 nor TLS 1.2", "found no cipher
+suite, group or signature in common with SOS" or "the server's TLS 1.2 lacks..." can't be
+reached at all: no root helps ([TLS versions](#tls-versions) below, and `man tls`). When a
+site fails with "no trusted root", run this on the console:
 
 ```
 sos> tls roots add www.python.org
@@ -148,6 +151,8 @@ Decisions recorded on 2026-12-01 (#499), answering the external audit's question
   by `tls roots approve` and `tls roots add` with the reason. wolfSSL's defaults were RSA 1024
   and ECC 224. SHA-1 stays compiled: `sha1sum` and Lua's `sos.hash` use it. Public CAs haven't
   issued SHA-1-signed certificates for years, and TLS 1.3 never signs a handshake with it.
+  Since 2026-12-16 the same holds over TLS 1.2: SHA-1 signatures are neither offered nor
+  accepted there ([TLS versions](#tls-versions)).
 - **Serial number 0 is accepted (#1145):** RFC 5280 has CAs issue positive serial numbers,
   and wolfSSL refuses a certificate whose serial is 0 unless told otherwise. Roots in use have
   it (Go Daddy Root Certificate Authority - G2 and Starfield's two G2 roots, among others), so
@@ -169,12 +174,57 @@ Decisions recorded on 2026-12-01 (#499), answering the external audit's question
   `sos.http` can be pointed at any host directly; that's by design, and its scripts run with
   SFTP's rights.
 
+## TLS versions
+
+Decided on 2026-12-16 (#1326). Until then SOS spoke TLS 1.3 only, and a server without it
+(cdn.kernel.org, for one) couldn't be reached at all.
+
+- **TLS 1.3, and TLS 1.2 for a server that has no 1.3.** `http`, `fetch`, mail (IMAP and
+  SMTP), Lua's `sos.http` and `tls roots add` all fall back. Nothing older than 1.2 is built.
+  There is no setting to turn TLS 1.2 off.
+- **Time sync (NTS) stays on TLS 1.3 alone.** Its standard requires it (RFC 8915, section 3:
+  "Implementations MUST NOT negotiate TLS versions earlier than 1.3"). Its hello offers
+  nothing a TLS 1.2 server could accept, and a server without TLS 1.3 gets "the server
+  doesn't accept TLS 1.3, which this connection requires".
+- **You can tell when TLS 1.2 was used:** the log has `tls: <host> has no TLS 1.3: connected
+  with TLS 1.2` each time (info), `http` names the version in its last line, and a script
+  reads `tls.version` in the response.
+- **TLS 1.2 as RFC 9325 has it,** and no more of it than that:
+
+  | | SOS | RFC 9325 |
+  |---|---|---|
+  | Cipher suites | ECDHE (X25519 or P-256; a server's answer on any other curve is refused, which takes a patch to wolfSSL) with AES-GCM or ChaCha20-Poly1305, ECDSA or RSA certificates: six suites. No CBC, no RSA key exchange, no finite-field Diffie-Hellman, no ChaCha20 suite numbers of before RFC 7905 | §4.1, §4.2: forward secrecy, AEAD |
+  | Extended master secret (RFC 7627) | offered, and a server that doesn't take it is refused | §3.5: must be supported. Refusing is RFC 7627 §5.2's advice for a client that needn't reach legacy servers |
+  | `renegotiation_info` (RFC 5746) | sent, and a server that doesn't acknowledge it is refused. SOS never renegotiates | §3.5: required of clients |
+  | Handshake signatures | SHA-256, 384, 512 with ECDSA, RSA-PSS or RSA PKCS #1, and Ed25519. No SHA-1, SHA-224 or MD5, offered or accepted. (Certificates are another matter: the 2026-12-01 decision above) | §4.5 |
+  | Downgrade | a TLS 1.3 server made to look like a TLS 1.2 one is refused (the mark in its hello, RFC 8446 §4.1.3) | §3.1.3 |
+  | Compression, session tickets, resumption, truncated HMAC | not built | §3.3, §3.4, §4.6 |
+
+  One departure, of order only: wolfSSL lists the ECDSA and AES-256 suites first, where §4.2.1
+  would have ECDHE-RSA with AES-128-GCM first. The server chooses.
+- **What that refuses:** a TLS 1.2 server on a library too old for the extended master secret
+  (OpenSSL before 1.1.0) or with only CBC or RSA-key-exchange suites. Measured from a
+  workstation on 2026-12-16 with the firmware's wolfSSL build: cdn.kernel.org connects over
+  TLS 1.2; twelve other sites and mail servers (Gmail, Fastmail, Yahoo, Microsoft 365
+  among them) still get TLS 1.3; badssl.com's own TLS 1.2 test server is refused for the
+  extended master secret. One more, from wolfSSL: a TLS 1.2 server that sends a warning alert
+  before its hello (an old one that doesn't know the host name, say) is refused as if the
+  alert were fatal.
+- **Cost:** 29.6 KB of flash (Pico 2 W, release build). On the Plus 2 W a TLS 1.3 handshake
+  now peaks at 21.8 KB of wolfSSL heap, 0.9 KB more than before; a TLS 1.2 one peaks lower,
+  at 20.0 KB, uses less stack (3.7 KB against 4.0 KB) and holds the main loop no longer in
+  any one step (27 to 28 ms either way). #1326 has the first measurements.
+
+`tests/test_tls_yield.c` makes these handshakes against OpenSSL servers of each kind and
+reads the two hellos byte by byte; `config/user_settings.h` and `src/tls/tls_versions.c` are
+where it is set.
+
 ## HTTPS client
 
 The device can make HTTPS requests: from Lua scripts with `sos.http` (see [Lua scripts](lua.md#https)), and from any shell
 with `http get|head <url>` and `http post <url> <text>`, mostly for testing. Every request uses
-TLS 1.3 with the server certificate checked against the trusted roots
-([above](#trusted-root-certificates)), and redirects aren't followed (`fetch` follows them). The `http` command
+TLS 1.3, or TLS 1.2 when the server has no 1.3 ([TLS versions](#tls-versions)), with the server
+certificate checked against the trusted roots ([above](#trusted-root-certificates)), and redirects aren't followed (`fetch` follows them). The `http` command
 filters what the server sends before it reaches the terminal (no escape sequences, invisible or
 bidi characters); `sos.http` gives a script the bytes as they are.
 

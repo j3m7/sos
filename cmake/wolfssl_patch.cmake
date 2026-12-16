@@ -4,6 +4,8 @@
 #   src/tls13.c, src/internal.c: wolfssl-tls13-keyupdate.patch, wolfssl-internal-keyupdate.patch,
 #     upstream commit ee392600 (one KeyUpdate response owed while output is waiting, sent by the
 #     next write), backported to v5.9.4-stable;
+#   src/internal.c, after that: wolfssl-internal-tls12-curve.patch, SOS's own: a TLS 1.2 server's
+#     ECDHE curve must be one the client offered;
 #   wolfcrypt/src/sp_cortexm.c: wolfssl-sp-sqr-carry.patch, upstream commit eee215bc (the carry
 #     of each doubled product column in sp_384_sqr_12 and sp_3072_sqr_12).
 #
@@ -26,18 +28,23 @@ function(sos_wolfssl_patched root src_var)
     set(src ${${src_var}})
     foreach(spec
             "src/tls13.c|${SOS_WOLFSSL_TLS13_UPSTREAM_SHA256}|wolfssl-tls13-keyupdate.patch"
-            "src/internal.c|${SOS_WOLFSSL_INTERNAL_UPSTREAM_SHA256}|wolfssl-internal-keyupdate.patch"
+            "src/internal.c|${SOS_WOLFSSL_INTERNAL_UPSTREAM_SHA256}|wolfssl-internal-keyupdate.patch,wolfssl-internal-tls12-curve.patch"
             "wolfcrypt/src/sp_cortexm.c|${SOS_WOLFSSL_SP_CORTEXM_UPSTREAM_SHA256}|wolfssl-sp-sqr-carry.patch")
         string(REPLACE "|" ";" parts "${spec}")
         list(GET parts 0 rel)
         list(GET parts 1 sha)
-        list(GET parts 2 patch)
+        list(GET parts 2 names)         # one patch, or several with commas: applied in order
+        string(REPLACE "," ";" names "${names}")
+        set(patches "")
+        foreach(name ${names})
+            list(APPEND patches ${SOS_WOLFSSL_PATCHES}/${name})
+        endforeach()
         list(FIND src ${root}/${rel} at)
         if (at EQUAL -1)
             message(FATAL_ERROR "${root}/${rel} isn't in the wolfSSL sources to patch")
         endif()
         sos_patch_copy(${root}/${rel} ${CMAKE_BINARY_DIR}/wolfssl_patched/${rel} ${sha}
-            cmake/wolfssl_patch.cmake out ${SOS_WOLFSSL_PATCHES}/${patch})
+            cmake/wolfssl_patch.cmake out ${patches})
         list(REMOVE_AT src ${at})
         list(APPEND src ${out})
     endforeach()

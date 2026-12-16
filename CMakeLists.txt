@@ -395,6 +395,8 @@ set(SOS_SOURCES
     src/net/dns_stats.c
     src/net/ping_msg.c
     src/tls/tls.c
+    src/tls/tls_errtext.c
+    src/tls/tls_versions.c
     src/tls/tls_cmd.c
     src/tls/tls_admit.c
     src/tls/tls_roots.c

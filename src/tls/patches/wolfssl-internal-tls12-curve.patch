@@ -1,0 +1,28 @@
+SOS's own change to wolfSSL v5.9.4-stable (not an upstream commit), applied to internal.c after
+wolfssl-internal-keyupdate.patch.
+
+What it changes: a TLS 1.2 client refuses a ServerKeyExchange whose ECDHE curve it did not offer
+in supported_groups (ECC_CURVE_ERROR), before any work on that curve. Upstream's
+GetEcDiffieHellmanKea() only asks whether the curve is compiled in, so a server could answer with
+P-384 or P-521 to a client that offered X25519 and P-256 (RFC 8422, section 5.4, has the server
+choose from the client's list). SOS offers only the two curves it has fast code for (tls.c): a
+P-521 operation takes about 1.4 s on the RP2350. TLS 1.3 has this check already (key shares).
+tests/test_tls_yield.c: tls12_curve_not_offered_is_refused.
+
+Drop this once wolfSSL checks the curve itself.
+
+--- src/internal.c
++++ src/internal.c
+@@ -36366,6 +36366,12 @@
+     if ((curveOid = CheckCurveId(b)) < 0) {
+         return ECC_CURVE_ERROR;
+     }
++#ifdef HAVE_SUPPORTED_CURVES
++    /* SOS: only a curve this client offered in supported_groups (RFC 8422, section 5.4) */
++    if (!TLSX_SupportedCurve_IsSupported(ssl, b)) {
++        return ECC_CURVE_ERROR;
++    }
++#endif
+     ssl->ecdhCurveOID = (word32) curveOid;
+ #if defined(WOLFSSL_TLS13) || defined(HAVE_FFDHE)
+     ssl->namedGroup = 0;
