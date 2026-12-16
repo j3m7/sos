@@ -1835,8 +1835,11 @@ TEST(a_new_format_forgets_the_old_journal) {
         CHECK_EQ(fs_mkdir(&FS_SYSTEM, dirs[i]), FS_OK);
     uint8_t *cut = malloc(IMAGE_BYTES);
     CHECK(cut != NULL);
-    if (!cut)
+    if (!cut) {
+        clock_now -= 600;
+        fs_ext4_attach(NULL);
         return;
+    }
     memcpy(cut, rd.image, IMAGE_BYTES);                     // the card at the reset
     fs_unmount();
     memcpy(rd.image, cut, IMAGE_BYTES);

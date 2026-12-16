@@ -10,8 +10,8 @@
 #include "files/sdcard.h"
 
 FRESULT freecount_get(const char *drive, DWORD *nclst, FATFS **fs) {
-    sdcard_long_call(true);
+    bool was = sdcard_long_call(true);
     FRESULT fr = f_getfree(drive, nclst, fs);
-    sdcard_long_call(false);
+    sdcard_long_call(was);
     return fr;
 }

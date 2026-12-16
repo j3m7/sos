@@ -440,4 +440,4 @@ next ones, whose numbers follow, and wrote the old volume's blocks back. On dev-
 during `sd format`'s layout gave back the previous format's directories. `ext4_mkfs_info`
 gains `journal_sequence`: the first transaction's number, or 1 if 0. `ext4_format()` gives the
 UUID's first four bytes, random at each `sd format`, so an old volume's numbers don't follow
-the new one's. Linux's `mke2fs` zeroes the journal instead.
+the new one's. Linux's `mke2fs` zeroes the journal by default instead.

@@ -20,8 +20,10 @@
 static long reads, feeds;
 static bool long_call;
 
-void sdcard_long_call(bool on) {
+bool sdcard_long_call(bool on) {
+    bool was = long_call;
     long_call = on;
+    return was;
 }
 
 void wdog_feed(void) {

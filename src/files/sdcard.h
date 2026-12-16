@@ -42,8 +42,8 @@ bool sdcard_sync(void);
 
 // While on, every block read feeds the watchdog: for one call that reads the card for longer
 // than the watchdog allows but makes progress all along (f_getfree() counting free space).
-// Core 0 only.
-void sdcard_long_call(bool on);
+// Core 0 only. Returns what it was, for the caller to put back: long calls nest.
+bool sdcard_long_call(bool on);
 
 // Card detect (#191): watch the socket's switch on `gpio` (0..29, active low with the internal
 // pull-up), or -1 for none. Called once at boot from the configuration (sd_card_detect).

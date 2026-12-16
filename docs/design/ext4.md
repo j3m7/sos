@@ -618,7 +618,8 @@ figures (decision §12, 12):
   format through the layer.
 - **The watchdog** is fed from the block hook for the length of the call, as now, and on through
   the mount and the skeleton after it: over ext4 a mkdir is about 18 block writes, 0.4 to 0.9 s
-  each on dev-3's card just after a format, and the skeleton's 16 took longer than 8 s there.
+  a mkdir on dev-3's card just after a format, and the skeleton's 16 took longer than 8 s there.
+  The mount's staging sweep is a long call too, like the rest of the mount.
 - **The journal isn't zeroed:** `ext4_mkfs()` writes its superblock only, so its blocks keep the
   last volume's transactions. Each format numbers its transactions from a new random start
   (the UUID's first four bytes) so that a replay after a reset can't run on into the last

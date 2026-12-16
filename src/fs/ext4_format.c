@@ -64,7 +64,8 @@ int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p, const u
     // keep the last volume's transactions. Numbered from 1 each time, as upstream does, a
     // replay after a reset ran on from the new volume's last transaction into the old volume's
     // next ones and wrote them back (seen on dev-3 after a reset during `sd format`'s layout).
-    // Linux's mke2fs zeroes the journal instead (4 MB here, 1024 blocks, to write at each format).
+    // Linux's mke2fs zeroes the journal by default instead (here 4 MB, 1024 blocks, at each
+    // format).
     info.journal_sequence = (uint32_t)uuid[0] | (uint32_t)uuid[1] << 8 |
                             (uint32_t)uuid[2] << 16 | (uint32_t)uuid[3] << 24;
     ext4_mem_big = p->block_size;

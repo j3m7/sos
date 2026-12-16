@@ -219,8 +219,10 @@ bool sdcard_sync(void) {
 // Long calls (freecount_get(), sdcard.h): every block read is progress, so it feeds the watchdog.
 static bool long_call;              // set on core 0; core 1 never feeds the watchdog
 
-void sdcard_long_call(bool on) {
+bool sdcard_long_call(bool on) {
+    bool was = long_call;
     long_call = on;
+    return was;
 }
 
 // The card through the driver itself, as the library's FatFs glue does it (lib/sdcard/src/
@@ -1693,8 +1695,8 @@ static void format_answered(shell_t *sh, const char *answer) {
            "sd: formatted as %s in %lu ms", fs_format_kind(), (unsigned long)ms);
     unmounted_by_hand = false;              // a confirmed format mounts the card it made (#766)
     // The mount and the layout's directories below are the format's too: one main-loop pass, so
-    // every block read and write feeds the watchdog, as the format's did. A mkdir is about 18
-    // block writes over ext4, 0.4 to 0.9 s each on dev-3's card just after a format, and the
+    // every block read and write feeds the watchdog, as the format's did. Over ext4 a mkdir is
+    // about 18 block writes, 0.4 to 0.9 s a mkdir on dev-3's card just after a format, and the
     // layout makes 16 directories: there they took longer than SOS_WATCHDOG_MS.
     bool was_long = long_call;
     long_call = true;
