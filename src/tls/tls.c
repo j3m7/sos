@@ -34,6 +34,8 @@
 #if SOS_HAVE_FILES
 #include "tls/certstore.h"
 #endif
+#include "tls/tls_errtext.h"
+#include "tls/tls_versions.h"
 #include "tls/trust.h"
 
 #ifdef SOS_TLS_PROFILE
@@ -95,13 +97,14 @@ struct tls_conn {
     void *chain_arg;
     bool chain_given;               // chain_fn has been called (once per connection)
     bool relax_dates;               // tls_opts_t.relax_dates (honoured for TLS_SYSTEM only)
+    bool tls13_only;                // tls_opts_t.tls13_only: no TLS 1.2 for this one (NTS-KE)
     bool refused_dates, refused_other;  // verify_cb() refused a certificate: on dates, otherwise
 
     WOLFSSL_CTX *ctx;
     WOLFSSL *ssl;
     int64_t heap_base;
     tls_stats_t stats;
-    char error[96];
+    char error[TLS_ERROR_MAX];
 #ifdef SOS_TLS_PROFILE
     tls_prof_t prof;
 #endif
@@ -149,52 +152,17 @@ static void fail(tls_conn_t *c, const char *fmt, ...) {
     c->state = TLS_FAILED;
 }
 
-// What a wolfSSL error means, for the ones a person meets and can act on. wolfSSL's own table
-// of error texts is not built (NO_ERROR_STRINGS in config/user_settings.h: about 20 KB for
-// some hundreds of messages, nearly all about things this firmware doesn't do). Any other
-// error is reported by its number, which wolfSSL's documentation lists.
-static const char *error_text(int err) {
-    switch (err) {
-    case ASN_NO_SIGNER_E:
-        return "the server's certificate isn't signed by a root this firmware trusts";
-    case ASN_AFTER_DATE_E:
-        return "the server's certificate has expired (or this board's clock is ahead)";
-    case ASN_BEFORE_DATE_E:
-        return "the server's certificate isn't valid yet (is this board's clock set?)";
-    case DOMAIN_NAME_MISMATCH:
-        return "the server's certificate is for another host name";
-    case ASN_SIG_CONFIRM_E:
-    case VERIFY_CERT_ERROR:
-        return "the server's certificate failed verification";
-    case RSA_KEY_SIZE_E:
-    case ECC_KEY_SIZE_E:
-        return "a certificate's key is too small (RSA under 2048 bits, ECC under 256)";
-    case ASN_SELF_SIGNED_E:
-        return "the server's certificate is self-signed";
-    case FATAL_ERROR:
-        return "the server sent a fatal TLS alert";
-    case SOCKET_ERROR_E:
-    case SOCKET_PEER_CLOSED_E:
-        return "the connection failed or was closed";
-    case VERSION_ERROR:
-    case UNSUPPORTED_PROTO_VERSION:
-        return "the server doesn't offer TLS 1.3";
-    case MATCH_SUITE_ERROR:
-    case ECC_CURVE_ERROR:
-        return "no cipher suite or key exchange group in common with the server";
-    case MEMORY_E:
-        return "out of memory";
-    default:
-        return NULL;
-    }
-}
-
+// The words are tls_errtext.c's. A fatal alert is told by what the server sent, which wolfSSL
+// keeps: a server with no TLS version in common answers the hello with one.
 static void wolf_error(tls_conn_t *c, const char *what, int err) {
-    const char *text = error_text(err);
-    if (text)
-        fail(c, "%s: %s (%d)", what, text, err);
-    else
-        fail(c, "%s failed: wolfSSL error %d", what, err);
+    int alert = -1;
+    WOLFSSL_ALERT_HISTORY seen;
+    if (err == FATAL_ERROR && c->ssl && wolfSSL_get_alert_history(c->ssl, &seen) == WOLFSSL_SUCCESS)
+        alert = seen.last_rx.code;
+    char words[sizeof(c->error)];
+    tls_error_format(words, sizeof(words), what, err, alert, c->state == TLS_HANDSHAKE,
+                     c->tls13_only);
+    fail(c, "%s", words);
     // Servers give up on slow clients (time.cloudflare.com: 2 s without progress), so say how
     // long this one waited. A time at such a limit means our side stalled: a lost packet not
     // yet resent (see LWIP_TCP_RTO_TIME in lwipopts.h), or a blocked main loop.
@@ -675,7 +643,9 @@ static bool setup_session(tls_conn_t *c) {
         }
         wolf_initialised = true;
     }
-    c->ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+    // TLS 1.3, and for a server without it TLS 1.2, unless this connection must not go below
+    // 1.3 (NTS-KE): tls_versions.h.
+    c->ctx = tls_versions_ctx_new(c->tls13_only);
     if (!c->ctx) {
         fail(c, "out of memory");
         return false;
@@ -749,10 +719,16 @@ static void handshake_step(tls_conn_t *c) {
             }
         }
         c->stats.handshake_us = time_us_64() - c->connected_us;
+        c->stats.tls12 = wolfSSL_GetVersion(c->ssl) == WOLFSSL_TLSV1_2;
+        // Said in the log each time: a server without TLS 1.3 is one to know about.
+        if (c->stats.tls12)
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "tls: %s has no TLS 1.3: connected with "
+                    "TLS 1.2", c->host);
         const char *group = wolfSSL_get_curve_name(c->ssl);
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "tls: handshake done, key exchange group %s, "
-                "wolfSSL heap peak %u, largest block %u", group ? group : "?",
-                (unsigned)c->stats.heap_peak, (unsigned)c->stats.largest_block);
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "tls: handshake done, TLS 1.%c, key exchange "
+                "group %s, wolfSSL heap peak %u, largest block %u", c->stats.tls12 ? '2' : '3',
+                group ? group : "?", (unsigned)c->stats.heap_peak,
+                (unsigned)c->stats.largest_block);
         c->state = TLS_READY;
 #ifdef SOS_TLS_PROFILE
         prof_report(c, "done");
@@ -854,6 +830,7 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         c->chain_fn = o->chain_fn;
         c->chain_arg = o->chain_arg;
         c->relax_dates = o->relax_dates;
+        c->tls13_only = o->tls13_only;
     }
 
 #if SOS_HAVE_FILES

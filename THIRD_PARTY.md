@@ -219,7 +219,7 @@ reach it. Not reported upstream unless an item says so.
       build (`tests/test_wolfssh_host.c` fails each key allocation of an ECDH key exchange in
       turn).
 12. Two wolfSSL upstream commits made after v5.9.4-stable, carried as patches until a wolfSSL
-    release has them (`cmake/wolfssl_patch.cmake`, checked against each file's SHA-256; the
+    release has them, and one change of SOS's own (`cmake/wolfssl_patch.cmake`, checked against each file's SHA-256; the
     patched copies take the place of upstream's files in the firmware and the host tests; each
     patch's header names its commit and what it leaves out):
     - `src/tls/patches/wolfssl-tls13-keyupdate.patch` and `wolfssl-internal-keyupdate.patch`,
@@ -227,6 +227,9 @@ reach it. Not reported upstream unless an item says so.
       be sent, a TLS 1.3 KeyUpdate asking for one in return leaves a single response owed, which
       the next write sends ahead of its data (RFC 8446 Section 4.6.3), instead of queueing one
       response per request (`tests/test_tls_keyupdate.c`, against OpenSSL);
+    - `src/tls/patches/wolfssl-internal-tls12-curve.patch`, SOS's own and not an upstream
+      commit, applied to `internal.c` after the one above: a TLS 1.2 client refuses a
+      ServerKeyExchange on an ECDHE curve it didn't offer (`tests/test_tls_yield.c`);
     - `src/tls/patches/wolfssl-sp-sqr-carry.patch`, commit eee215bc: the
       Thumb-2 `sp_384_sqr_12()` and `sp_3072_sqr_12()` keep the carry of each doubled product
       column (8 instructions removed from each, as upstream).

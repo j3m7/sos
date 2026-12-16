@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// TLS 1.3 client connections over lwIP (raw TCP API), using wolfSSL with custom I/O callbacks.
+// TLS client connections over lwIP (raw TCP API), using wolfSSL with custom I/O callbacks: TLS
+// 1.3, or TLS 1.2 with a server that has no 1.3 (#1326) unless the connection was opened with
+// tls_opts_t.tls13_only.
 // Non-blocking: tls_open() starts DNS, TCP connect and the handshake, and tls_poll(), called
 // from the main loop, advances them. Main loop only (lwIP callbacks only buffer data).
 //
@@ -43,6 +45,7 @@ typedef struct {
     uint32_t longest_step_us;   // longest single wolfSSL call (main loop blocked that long)
     size_t heap_peak;           // most wolfSSL heap in use at once since tls_open()
     size_t largest_block;       // the largest single wolfSSL/wolfSSH block made meanwhile (#687)
+    bool tls12;                 // the handshake ended in TLS 1.2: the server has no TLS 1.3
     bool dates_unchecked;       // certificate dates skipped (clock not set, or relax_dates)
     // The handshake was refused on certificate dates alone (ASN_BEFORE_DATE_E or
     // ASN_AFTER_DATE_E, and no other certificate error): what NTS retries with dates relaxed.
@@ -92,6 +95,9 @@ typedef struct {
     // NTS-KE's one retry after a refusal on dates with the clock unverified
     // (docs/design/time-trust.md §3.2). Signatures and the host name are still checked.
     bool relax_dates;
+    // TLS 1.3 or nothing: a server that offers only TLS 1.2 is refused. NTS-KE sets it (RFC
+    // 8915, section 3: no TLS version earlier than 1.3 may be negotiated).
+    bool tls13_only;
     // The TCP receive window in bytes, and so this connection's receive buffer: 0 for
     // SOS_TCP_WND_SMALL (8 segments), as most connections have; at most TCP_WND (bulk
     // downloads: fetch, #678). The buffer is allocated with the connection.

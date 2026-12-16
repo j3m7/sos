@@ -24,8 +24,8 @@
  * HAVE_ED25519_MAKE_KEY (on-device host key generation), debug logging only with
  * SOS_WOLF_DEBUG rather than in every non-NDEBUG build, WOLFSSH_TERM + NO_TERMIOS so
  * interactive sessions with a pty request are accepted, WOLFSSL_MLKEM_DYNAMIC_KEYS to keep
- * ML-KEM key buffers on the heap rather than the stack. TLS: a TLS 1.3 client (no
- * WOLFCRYPT_ONLY, NO_WOLFSSL_SERVER, WOLFSSL_NO_TLS12) with SNI, ALPN and the keying-material
+ * ML-KEM key buffers on the heap rather than the stack. TLS: a TLS 1.3 and 1.2 client (no
+ * WOLFCRYPT_ONLY, NO_WOLFSSL_SERVER) with SNI, ALPN and the keying-material
  * exporter, P-384 for certificate chains, and AES-SIV (with CMAC/CTR/direct AES) for NTS.
  *
  * Example wolfSSL user settings with #if 0/1 gates to enable/disable algorithms and features.
@@ -45,9 +45,34 @@ extern "C"
 #include <time.h>
 #define TARGET_EMBEDDED
 
-/* TLS client (src/tls/tls.c) over lwIP through custom I/O callbacks: TLS 1.3 only, no server. */
+/* TLS client (src/tls/tls.c) over lwIP through custom I/O callbacks, no server: TLS 1.3, and
+   TLS 1.2 for the servers that have no 1.3 (#1326, decided 2026-12-16; cdn.kernel.org is one).
+   Which connection may go down to 1.2 is src/tls/tls_versions.c's (never NTS-KE: RFC 8915,
+   section 3). TLS 1.2 is built to RFC 9325:
+   - WOLFSSL_AEAD_ONLY: ECDHE with AES-GCM or ChaCha20-Poly1305 and nothing else (sections 4.1,
+     4.2). No CBC suite, so no SHA-1 MAC; no static RSA or DHE either (WOLFSSL_STATIC_RSA
+     unset, NO_DH).
+   - NO_OLD_POLY1305: not the ChaCha20 suite numbers of before RFC 7905 (0xcc13, 0xcc14).
+   - HAVE_EXTENDED_MASTER: the extended master secret (RFC 7627; section 3.5 has "MUST
+     support"). tls_versions.c goes further and refuses a server without it, which RFC 7627
+     (section 5.2) says a client should do unless it means to work with legacy servers.
+   - HAVE_SERVER_RENEGOTIATION_INFO: the hello carries renegotiation_info (RFC 5746), and
+     wolfSSL refuses a TLS 1.2 server that doesn't acknowledge it, its default with this
+     option (section 3.5: "It is not safe for a client to connect to a TLS 1.2 server that
+     does not support renegotiation_info"). SOS never renegotiates (no
+     HAVE_SECURE_RENEGOTIATION).
+   - NO_OLD_TLS, below: nothing before 1.2 (section 3.1.1), and with it no SHA-1 signature
+     offered or taken (section 4.5; no WOLFSSL_ALLOW_TLS_SHA1).
+   - Not built at all: TLS compression (section 3.3; no HAVE_LIBZ), session tickets and
+     resumption (HAVE_SESSION_TICKET unset, NO_SESSION_CACHE), truncated HMAC (section 4.6).
+   tests/test_tls_yield.c reads the hello this build sends and holds it to these, list by
+   list. The order of the TLS 1.2 suites is wolfSSL's (ECDSA and AES-256 first), not section
+   4.2.1's "ECDHE-RSA with AES-128-GCM first"; the server picks among suites of one kind. */
 #define NO_WOLFSSL_SERVER
-#define WOLFSSL_NO_TLS12
+#define WOLFSSL_AEAD_ONLY
+#define NO_OLD_POLY1305
+#define HAVE_EXTENDED_MASTER
+#define HAVE_SERVER_RENEGOTIATION_INFO
 #define HAVE_SNI
 #define HAVE_ALPN
 #define HAVE_KEYING_MATERIAL    /* TLS exporter: NTS-KE derives its keys with it */
@@ -439,7 +464,8 @@ extern time_t ssh_server_my_time(time_t *);
 /* ------------------------------------------------------------------------- */
 /* Sha. SHA-1 stays compiled: `sha1sum` and Lua's sos.hash offer it, and wolfSSL hashes
    certificate key IDs with it. Certificates signed with SHA-1 aren't issued by public CAs any
-   more; TLS 1.3 handshake signatures never use it (#499, audit F132). */
+   more; TLS 1.3 handshake signatures never use it, and TLS 1.2's are neither offered nor taken
+   with it here (NO_OLD_TLS without WOLFSSL_ALLOW_TLS_SHA1; #499, audit F132). */
 #undef NO_SHA
 #if 1
     /* 1k smaller, but 25% slower */

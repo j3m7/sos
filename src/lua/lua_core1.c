@@ -751,7 +751,9 @@ static void push_stats(lua_State *L, const lua_http_stats_t *s) {
     set_int(L, "elapsed_ms", s->elapsed_ms);
     if (!s->tls)
         return;
-    lua_createtable(L, 0, 4);
+    lua_createtable(L, 0, 6);
+    lua_pushstring(L, s->tls12 ? "1.2" : "1.3");
+    lua_setfield(L, -2, "version");
     set_int(L, "handshake_ms", s->handshake_us / 1000);
     set_int(L, "longest_step_us", s->longest_step_us);
     set_int(L, "heap_peak", s->heap_peak);
