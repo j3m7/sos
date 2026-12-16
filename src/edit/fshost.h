@@ -75,9 +75,14 @@ struct fshost {
     char row[SCREEN_ROW_BYTES];         // the one row scratch every view's screen draws with
 };
 
-// Start the job with `self` as its first view, on the shell's terminal. False if there's no
-// memory for the host: nothing is shown, and `self` is still the caller's to free.
-bool fshost_run(shell_t *sh, const fsview_ops_t *ops, void *self, screen_t *scr);
+// The host's memory (about 9 KB, internal RAM: the editor's saves go through its terminal
+// buffer to the card), taken before the first view's own, so what a view sizes from the heap's
+// free space (the editor's text, the pager's window) is counted without it. NULL if short.
+fshost_t *fshost_new(void);
+// Start the job with `self` as its first view, on the shell's terminal.
+void fshost_run(fshost_t *h, shell_t *sh, const fsview_ops_t *ops, void *self, screen_t *scr);
+// A host that won't run (the first view couldn't start): given back. NULL is ignored.
+void fshost_discard(fshost_t *h);
 
 // Open a view on top of the current one (from a view's key or step). False, with the reason in
 // the current view's message line, if the stack is full: `self` is still the caller's.
@@ -91,7 +96,8 @@ void fshost_close(fshost_t *h, int result);
 // From a closing view's stop: what to say. On the bottom view, after the terminal is the shell's
 // again, on the shell's error output (and with `failed` the command fails); on a view above
 // another, in the next one's message line.
-void fshost_say(fshost_t *h, bool failed, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+void fshost_say(fshost_t *h, bool failed, const char *fmt, ...)
+    __attribute__((format(printf, 3, 4)));
 
 // Ask the terminal for its size again (Ctrl-L, a view's "resize").
 void fshost_ask_size(fshost_t *h);

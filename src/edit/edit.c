@@ -40,7 +40,6 @@ typedef struct {
     editor_t ed;
     char path[PATH_LEN];
     fs_file_t file;                 // the file read in, or <file>.~edit written
-    bool quit;
     files_card_t card;              // the card the file is on: opened from, or last saved to
     files_card_t warned;            // a save on this other card was refused once (#446)
     // The file as it was when opened or last saved (#539): a save first checks it is still so,
@@ -341,33 +340,21 @@ static bool read_file(shell_t *sh, edit_t *e, const char *path, size_t size) {
     return true;
 }
 
-void edit_command(shell_t *sh, int argc, char **argv) {
-    if (argc != 2 || !*argv[1]) {           // the file is one word (quoted, it may hold spaces)
-        shell_printf(sh, "usage: edit <file>\n");
-        return;
-    }
-    const char *file = argv[1];
-    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
-    edit_t *e = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*e));
-    if (!e) {
-        shell_printf(sh, "edit: out of memory\n");
-        return;
-    }
+// Open the file in the editor and run it as the host's first view. False after saying why: `e`
+// and the host are the caller's to free.
+static bool start(shell_t *sh, edit_t *e, const char *file, fshost_t *h) {
     if (!path_resolve(sh->cwd, file, e->path, sizeof(e->path))) {
         shell_printf(sh, "path too long\n");
-        edit_release(e);
-        return;
+        return false;
     }
     if (strlen(e->path) + sizeof(TMP_SUFFIX) > PATH_LEN) {
         shell_printf(sh, "edit: path too long\n");
-        edit_release(e);
-        return;
+        return false;
     }
     bool exists;
     size_t size;
     if (!sdcard_mount(sh) || !stat_file(sh, e->path, true, &exists, &size)) {
-        edit_release(e);
-        return;
+        return false;
     }
     e->card = files_card();
     // A save interrupted (power lost) between removing the old file and renaming the new one
@@ -397,8 +384,7 @@ void edit_command(shell_t *sh, int argc, char **argv) {
         ok = read_file(sh, e, exists ? e->path : NULL, size);
     }
     if (!ok) {
-        edit_release(e);
-        return;
+        return false;
     }
     bool is_new = !exists && !recovered;
     remember(sh, e);                        // the file as opened (#539)
@@ -420,8 +406,26 @@ void edit_command(shell_t *sh, int argc, char **argv) {
     else if (is_new)
         editor_message(&e->ed, "new file; Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-R replace, "
                                "Ctrl-L redraw");
-    if (!fshost_run(sh, &edit_ops, e, &e->ed.scr)) {
+    fshost_run(h, sh, &edit_ops, e, &e->ed.scr);
+    return true;
+}
+
+void edit_command(shell_t *sh, int argc, char **argv) {
+    if (argc != 2 || !*argv[1]) {           // the file is one word (quoted, it may hold spaces)
+        shell_printf(sh, "usage: edit <file>\n");
+        return;
+    }
+    // The host first: what the text may take (text_limit()) is counted with its memory gone.
+    fshost_t *h = fshost_new();
+    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
+    edit_t *e = h ? heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*e)) : NULL;
+    if (!e) {
         shell_printf(sh, "edit: out of memory\n");
-        edit_free(e);
+        fshost_discard(h);
+        return;
+    }
+    if (!start(sh, e, argv[1], h)) {
+        edit_release(e);
+        fshost_discard(h);
     }
 }

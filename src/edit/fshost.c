@@ -22,8 +22,9 @@ static void host_release(fshost_t *h) {
     heap_release(HEAP_EDIT, h);
 }
 
+// Called only with a view on the stack (the job ends with the last one).
 static fsview_t *top(fshost_t *h) {
-    return &h->stack[h->depth - 1];
+    return &h->stack[h->depth > 0 ? h->depth - 1 : 0];
 }
 
 static void push(fshost_t *h, const fsview_ops_t *ops, void *self, screen_t *scr) {
@@ -33,15 +34,20 @@ static void push(fshost_t *h, const fsview_ops_t *ops, void *self, screen_t *scr
     h->stack[h->depth++] = (fsview_t){ .ops = ops, .self = self, .scr = scr };
 }
 
-bool fshost_run(shell_t *sh, const fsview_ops_t *ops, void *self, screen_t *scr) {
-    fshost_t *h = heap_zalloc(HEAP_EDIT, sizeof(*h));
-    if (!h)
-        return false;
+fshost_t *fshost_new(void) {
+    return heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(fshost_t));
+}
+
+void fshost_discard(fshost_t *h) {
+    if (h)
+        host_release(h);
+}
+
+void fshost_run(fshost_t *h, shell_t *sh, const fsview_ops_t *ops, void *self, screen_t *scr) {
     h->sh = sh;
     push(h, ops, self, scr);
     fsterm_enter(sh, &h->term);
     shell_run_raw(sh, fshost_step, fshost_key, h);
-    return true;
 }
 
 void fshost_message(fshost_t *h, const char *msg) {
@@ -135,10 +141,14 @@ bool fshost_step(shell_t *sh, void *arg, bool cancel) {
     if (h->closing)
         return pop(h);                  // the next pass draws the view under it
     fsview_t *v = top(h);
+    int depth = h->depth;
     uint64_t due = v->ops->step ? v->ops->step(h, v->self) : FSHOST_NONE;
     if (h->closing)
         return pop(h);
-    v = top(h);                         // its step may have opened another
+    if (h->depth != depth) {            // its step opened another: that one's first step next
+        v = top(h);
+        due = FSHOST_NOW;
+    }
     int waiting = h->log_waiting;
     bool draw = fsterm_step(sh, &h->term, &waiting);
     h->log_waiting = waiting;
@@ -148,7 +158,9 @@ bool fshost_step(shell_t *sh, void *arg, bool cancel) {
         fsterm_send(sh, &h->term, v->scr);
     // Idle, the frame out: nothing to do before a key, the view's own time or the terminal's
     // (wake-on-event.md §3.4); FSHOST_IDLE_US at most, as any wait without a time of its own.
-    if (draw && due != FSHOST_NOW && screen_drawn(v->scr)) {
+    // Also while a size question waits for its answer with the frame already out (a resize,
+    // Ctrl-L): the answer is a key, and fsterm_due() holds the question's own times.
+    if (due != FSHOST_NOW && screen_drawn(v->scr)) {
         uint64_t at = shell_now_us() + FSHOST_IDLE_US;
         uint64_t term = fsterm_due(sh, &h->term);
         if (due < at)

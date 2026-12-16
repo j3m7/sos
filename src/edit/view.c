@@ -176,20 +176,24 @@ static const fsview_ops_t view_ops = {
 // Start the job on a source that is ready. Frees `v` (and its text, not the shell's) and says so
 // if the pager can't start.
 static bool run(shell_t *sh, view_t *v, const char *name, pager_source_t src) {
+    // The host first, so the window is sized with its memory gone.
+    fshost_t *h = fshost_new();
+    if (!h) {
+        shell_eprintf(sh, "%s: out of memory\n", name);
+        shell_job_failed(sh);
+        view_free(v);
+        return false;
+    }
     if (!pager_init(&v->pg, name, src, 0)) {    // its window leaves HEAP_RESERVE free (#541)
         shell_eprintf(sh, "%s: not enough free memory for the pager (closing an SSH session "
                           "may help)\n", name);
 
         shell_job_failed(sh);
         view_free(v);
+        fshost_discard(h);
         return false;
     }
-    if (!fshost_run(sh, &view_ops, v, &v->pg.scr)) {
-        shell_eprintf(sh, "%s: out of memory\n", name);
-        shell_job_failed(sh);
-        view_free(v);
-        return false;
-    }
+    fshost_run(h, sh, &view_ops, v, &v->pg.scr);
     return true;
 }
 

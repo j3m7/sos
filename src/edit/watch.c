@@ -2,10 +2,10 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // `watch [-n <seconds>] <line>` (#718, docs/design/jobs.md §5): a view of the full-screen host
-// (fshost.c), like the pager, that runs <line> every interval with its output captured (shell_capture_start()), and
-// shows the last run's output under a header. The line's command, if it becomes a job, is
-// stepped once a pass from here (shell_capture_feed()), as the pager steps its producer. The
-// frame is watch_frame.c.
+// (fshost.c), like the pager, that runs <line> every interval with its output captured
+// (shell_capture_start()), and shows the last run's output under a header. The line's command,
+// if it becomes a job, is stepped once a pass from here (shell_capture_feed()), as the pager
+// steps its producer. The frame is watch_frame.c.
 
 #include "edit/watch.h"
 
@@ -290,10 +290,13 @@ void watch_command(shell_t *sh, int argc, char **argv) {
     w->f.line = w->line;
     w->f.interval = interval;
     w->now = true;                          // the first run at the first step
-    screen_init(&w->scr, begin, render, cursor, w);
-    if (!fshost_run(sh, &watch_ops, w, &w->scr)) {
+    fshost_t *h = fshost_new();
+    if (!h) {
         shell_eprintf(sh, "watch: out of memory\n");
         shell_job_failed(sh);
         heap_release(HEAP_EDIT, w);
+        return;
     }
+    screen_init(&w->scr, begin, render, cursor, w);
+    fshost_run(h, sh, &watch_ops, w, &w->scr);
 }

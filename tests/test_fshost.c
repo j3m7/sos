@@ -30,8 +30,9 @@ uint64_t time_us_64(void) {
 uint64_t shell_now_us(void) {
     return now;
 }
+static int logs_held;                       // the console's held log messages
 int log_pending(void) {
-    return 0;
+    return logs_held;
 }
 void shell_term_flush(shell_t *sh) {
     (void)sh;
@@ -71,8 +72,10 @@ void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) 
     job_arg = arg;
 }
 static int host_blocks;                     // the host's block, while it is held
-void *heap_zalloc(heap_tag_t tag, size_t n) {
+static heap_class_t host_class = HEAP_FAST;
+void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
     (void)tag;
+    host_class = cls;
     host_blocks++;
     return calloc(1, n);
 }
@@ -96,6 +99,7 @@ static void out_write(void *ctx, const char *buf, int len) {
     }
 }
 static const shell_io_t io = {.name = "ssh", .write = out_write};
+static const shell_io_t console = {.name = "console", .write = out_write, .admin = true};
 static shell_t sh;
 
 // --- the fake views ------------------------------------------------------------------------------
@@ -113,6 +117,7 @@ typedef struct {
     int log_waiting;
     uint64_t due;                       // what its step returns
     int steps;
+    bool close_in_step, open_in_step;   // its next step closes it, or opens another
     int stops, cancelled;
     const char *say;                    // what it says as it closes
     bool fail;
@@ -124,6 +129,7 @@ static fake_t fakes[NFAKE];
 static int freed[NFAKE];                // each fake's frees
 static int nopened;                     // fakes handed out
 static int order[16], norder;           // the frees, in order
+static char events[64];                 // stops (S<n>) and frees (F<n>), in order
 
 static int index_of(const fake_t *f) {
     return (int)(f - fakes);
@@ -161,9 +167,18 @@ static void fake_key(fshost_t *h, void *self, int key) {
     }
 }
 static uint64_t fake_step(fshost_t *h, void *self) {
-    (void)h;
     fake_t *f = self;
     f->steps++;
+    if (f->close_in_step) {
+        f->close_in_step = false;
+        fshost_close(h, f->close_result);
+    }
+    if (f->open_in_step) {
+        f->open_in_step = false;
+        fake_t *g = new_fake("upper");
+        if (!fshost_open(h, &fake_ops, g, &g->scr))
+            freed[index_of(g)]++;
+    }
     return f->due;
 }
 static void fake_resize(void *self, int rows, int cols) {
@@ -186,6 +201,7 @@ static void fake_stop(fshost_t *h, void *self, bool cancel) {
     fake_t *f = self;
     f->stops++;
     f->cancelled += cancel;
+    snprintf(events + strlen(events), sizeof(events) - strlen(events), "S%d", index_of(f));
     if (f->say)
         fshost_say(h, f->fail, "%s: %s", f->name, f->say);
 }
@@ -193,6 +209,7 @@ static void fake_free(void *self) {
     fake_t *f = self;
     freed[index_of(f)]++;
     order[norder++] = index_of(f);
+    snprintf(events + strlen(events), sizeof(events) - strlen(events), "F%d", index_of(f));
 }
 static const fsview_ops_t fake_ops = {
     .key = fake_key,
@@ -246,10 +263,12 @@ static void answer_size(unsigned short rows, unsigned short cols) {
     key(KEY_CURSOR_POS);
 }
 
-// The bottom view started, the size answered, the first frame out.
-static fake_t *start(void) {
+// The bottom view started on `on`, the size answered, the first frame out.
+static fake_t *start_on(const shell_io_t *on) {
     memset(&sh, 0, sizeof(sh));
-    sh.io = &io;
+    sh.io = on;
+    events[0] = '\0';
+    logs_held = 0;
     memset(freed, 0, sizeof(freed));
     nopened = norder = 0;
     screen_len = 0;
@@ -260,13 +279,20 @@ static fake_t *start(void) {
     now = 1000 * MS;
     host_blocks = 0;
     fake_t *f = new_fake("base");
-    CHECK(fshost_run(&sh, &fake_ops, f, &f->scr));
+    fshost_t *h = fshost_new();
+    CHECK(h != NULL);
+    CHECK_EQ(host_class, HEAP_INTERNAL);    // the editor's saves go through it to the card
+    fshost_run(h, &sh, &fake_ops, f, &f->scr);
     CHECK(job != NULL);
     pass();                             // the size question goes out
     answer_size(24, 80);
     pass();                             // the first frame
     CHECK(screen_drawn(&f->scr));
     return f;
+}
+
+static fake_t *start(void) {
+    return start_on(&io);
 }
 
 static bool shows(const char *s) {
@@ -358,10 +384,7 @@ TEST(a_cancel_stops_and_frees_every_view_from_the_top) {
         CHECK_EQ(fakes[i].cancelled, 1);
         CHECK_EQ(freed[i], 1);
     }
-    CHECK_EQ(norder, 3);
-    CHECK_EQ(order[0], 2);
-    CHECK_EQ(order[1], 1);
-    CHECK_EQ(order[2], 0);
+    CHECK(!strcmp(events, "S2S1S0F2F1F0"));    // every stop before any free
     CHECK_EQ(err[0], '\0');
     CHECK(!failed);
     CHECK_EQ(host_blocks, 0);
@@ -458,15 +481,95 @@ TEST(a_new_terminal_redraws_the_top_view) {
     job(&sh, job_arg, true);
 }
 
-// The console's held log count goes to the top view each pass.
+// The console's held log count goes to the top view; a view below isn't told until it's on top.
 TEST(the_log_count_goes_to_the_top_view) {
-    fake_t *base = start();
-    (void)base;
+    fake_t *base = start_on(&console);
     key('o');
     fake_t *up = &fakes[1];
-    up->log_waiting = -1;
+    logs_held = 3;
+    now += FSHOST_IDLE_US;                  // the next count is due
+    base->log_waiting = -1;
     pass();
-    CHECK_EQ(up->log_waiting, 0);
+    CHECK_EQ(up->log_waiting, 3);
+    CHECK_EQ(base->log_waiting, -1);
+    key('q');
+    pass();                                 // the close
+    pass();
+    CHECK_EQ(base->log_waiting, 3);
+    job(&sh, job_arg, true);
+}
+
+// A view closes from its own step (watch's refused run): it's closed in that same step, and the
+// one under it is shown.
+TEST(a_view_can_close_from_its_step) {
+    fake_t *base = start();
+    key('o');
+    fake_t *up = &fakes[1];
+    pass();
+    up->close_in_step = true;
+    up->close_result = 5;
+    CHECK(pass());
+    CHECK_EQ(freed[1], 1);
+    CHECK_EQ(base->result, 5);
+    screen_len = 0;
+    pass();
+    CHECK(shows("<base>"));
+    base->close_in_step = true;
+    CHECK(!pass());                         // the last: the job ends
+    CHECK_EQ(host_blocks, 0);
+}
+
+// A view opened from a step gets its first step at once: no wait on the opener's time.
+TEST(a_view_opened_from_a_step_is_stepped_next) {
+    fake_t *base = start();
+    base->due = FSHOST_NONE;
+    base->open_in_step = true;
+    pass();
+    CHECK_EQ(fshost_depth(host()), 2);
+    CHECK_EQ(wait_at, 0u);
+    pass();
+    CHECK_EQ(fakes[1].steps, 1);
+    job(&sh, job_arg, true);
+}
+
+// A row the closing view had cut short goes out whole before the view under it draws.
+TEST(a_row_cut_short_goes_out_whole_when_a_view_closes) {
+    start();
+    key('o');
+    fake_t *up = &fakes[1];
+    pass();
+    memset(up->row_text, 'u', 60);
+    up->row_text[60] = '\0';
+    screen_changed(&up->scr);
+    pass_room = 30;
+    pass();
+    CHECK(up->scr.row_sent < up->scr.row_len);
+    key('q');
+    screen_len = 0;
+    pass_room = 0;                          // the rest goes out whatever the room
+    pass();                                 // the close
+    size_t us = 0;
+    for (size_t i = 0; i < screen_len; i++)
+        us += screen_out[i] == 'u';
+    CHECK(us > 0);
+    CHECK_EQ(freed[1], 1);
+    pass_room = 4096;
+    job(&sh, job_arg, true);
+}
+
+// The terminal's own time (a resize's question) comes before the view's: the wait is the
+// earlier one. With the frame out and a question waiting for its answer, it still waits.
+TEST(the_terminal_time_can_come_first) {
+    fake_t *base = start();
+    base->due = now + 800 * MS;
+    key(KEY_RESIZED);
+    pass();
+    CHECK_EQ(wait_at, now + FSTERM_RESIZE_SETTLE_US);
+    now += FSTERM_RESIZE_SETTLE_US;
+    pass();                                 // the question goes out; the frame is still out
+    CHECK(wait_at != 0u);
+    CHECK(wait_at <= now + 800 * MS);
+    answer_size(24, 80);
     job(&sh, job_arg, true);
 }
 
@@ -480,4 +583,8 @@ TEST_MAIN(
     RUN(a_row_cut_short_goes_out_whole_before_another_view_draws);
     RUN(a_new_terminal_redraws_the_top_view);
     RUN(the_log_count_goes_to_the_top_view);
+    RUN(a_view_can_close_from_its_step);
+    RUN(a_view_opened_from_a_step_is_stepped_next);
+    RUN(a_row_cut_short_goes_out_whole_when_a_view_closes);
+    RUN(the_terminal_time_can_come_first);
 )
