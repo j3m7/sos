@@ -57,9 +57,13 @@ int ext4_trans_set_block_dirty(struct ext4_buf *buf)
 
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): an abort after this
 	 * leaves a change in the cache (lwext4 rolls back only blocks an
-	 * older transaction holds), so nothing more may be written. */
-	if (fs->curr_trans)
+	 * older transaction holds), so nothing more may be written.
+	 * call_changed: the same for the call in progress, which under a
+	 * hold shares its transaction with earlier calls (ext4.h). */
+	if (fs->curr_trans) {
 		fs->trans_changed = true;
+		fs->call_changed = true;
+	}
 	if (fs->jbd_journal && fs->curr_trans) {
 		struct jbd_trans *trans = fs->curr_trans;
 		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a block that

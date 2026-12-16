@@ -63,6 +63,14 @@ struct ext4_fs {
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the open transaction
 	 * has marked a block dirty. */
 	bool trans_changed;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction held open
+	 * across calls (ext4.h, ext4_trans_hold()). trans_hold: the call in
+	 * progress joins the open transaction and leaves it open. group_open:
+	 * curr_trans was left open so. call_changed: the call in progress has
+	 * marked a block dirty. */
+	bool trans_hold;
+	bool group_open;
+	bool call_changed;
 
 	struct ext4_blockdev *bdev;
 	struct ext4_sblock sb;

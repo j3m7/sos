@@ -1323,6 +1323,13 @@ int jbd_recover(struct jbd_fs *jbd_fs)
 static void jbd_journal_write_sb(struct jbd_journal *journal)
 {
 	struct jbd_fs *jbd_fs = journal->jbd_fs;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): nothing to write when
+	 * the superblock in memory says this already and is itself on the
+	 * card (not dirty). */
+	if (!jbd_fs->dirty &&
+	    jbd_get32(&jbd_fs->sb, start) == journal->start &&
+	    jbd_get32(&jbd_fs->sb, sequence) == journal->trans_id)
+		return;
 	jbd_set32(&jbd_fs->sb, start, journal->start);
 	jbd_set32(&jbd_fs->sb, sequence, journal->trans_id);
 	jbd_fs->dirty = true;
@@ -2321,8 +2328,6 @@ static void jbd_trans_end_write(struct ext4_bcache *bc __unused,
 	struct jbd_trans *trans = jbd_buf->trans;
 	struct jbd_block_rec *block_rec = jbd_buf->block_rec;
 	struct jbd_journal *journal = trans->journal;
-	bool first_in_queue =
-		trans == TAILQ_FIRST(&journal->cp_queue);
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a block that didn't reach
 	 * its home puts the journal in error, so that the log's start doesn't
 	 * move past its transaction (below, and the purge refuses): the log
@@ -2358,8 +2363,15 @@ static void jbd_trans_end_write(struct ext4_bcache *bc __unused,
 		 * we will shift the start of the journal to the next
 		 * transaction, and remove subsequent written
 		 * transactions from checkpoint queue until we find
-		 * an unwritten one. */
-		if (first_in_queue) {
+		 * an unwritten one.
+		 *
+		 * Changed by SOS (lib/lwext4/SOS-CHANGES.md): asked here, not
+		 * at the function's start. The callback above ends the writes
+		 * of older transactions that hold this block, and the first in
+		 * the queue may have completed and left there: this one, first
+		 * now, was then never taken off, and the log's start stayed
+		 * behind it for the rest of the mount. */
+		if (trans == TAILQ_FIRST(&journal->cp_queue)) {
 			journal->start = trans->start_iblock +
 				trans->alloc_blocks;
 			wrap(&journal->jbd_fs->sb, journal->start);

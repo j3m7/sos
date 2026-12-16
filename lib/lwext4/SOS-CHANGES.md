@@ -441,3 +441,72 @@ during `sd format`'s layout gave back the previous format's directories. `ext4_m
 gains `journal_sequence`: the first transaction's number, or 1 if 0. `ext4_format()` gives the
 UUID's first four bytes, random at each `sd format`, so an old volume's numbers don't follow
 the new one's. Linux's `mke2fs` zeroes the journal by default instead.
+
+### `src/ext4.c`, `src/ext4_trans.c`, `include/ext4.h`, `include/ext4_fs.h`: a transaction held open across calls
+
+docs/design/ext4.md §5.2, 8 and §16 (#1324). SOS's addition; Linux's jbd2 does the same with
+its running transaction.
+
+Every writing call starts a transaction and commits it when it stops: 11 card writes for one
+block of file data. `ext4_trans_hold()` turns a hold on or off; the caller sets it around one
+call. While it is on, `__ext4_trans_start()` joins the transaction left open (or starts one)
+and `__ext4_trans_stop()` leaves it open (`group_open`) instead of committing: a group. A call
+made with the hold off commits the group first, then runs in its own transaction as before, so
+calls that don't know about groups keep their meaning. `ext4_trans_group_commit()` commits the
+group now, `ext4_trans_group_blocks()` says how many blocks it holds (-1 when none is open),
+and `ext4_trans_group_abort()` drops it as a failed call's transaction is dropped.
+
+An abort under the hold: `ext4_trans_set_block_dirty()` now also sets `call_changed`, which
+`ext4_trans_hold(true)` clears. A joining call that fails before it changed a block (a refusal:
+no such file, no room) leaves the group as it was. One that fails after changing a block takes
+the whole group with it, as the rule for one call's transaction already says (no writes after
+an error, above): its blocks and the earlier calls' are in the cache with no way to take only
+its own back. `ext4_umount_drop()` clears the hold and the group with the transaction.
+
+`ext4_trunc_inode()` took any open transaction for its caller's and cut the file inside it.
+A group left open by earlier calls is not the caller's unless the caller holds it: an emptying
+open (`O_TRUNC` without `O_CREAT`, which starts no transaction of its own) cut the file inside
+the group, with none of the care below for the blocks it freed. Now the transaction counts as
+the caller's only when no group is open or the hold is on; otherwise the truncation starts its
+own, which commits the group first. That commit and the truncation's are both made inside
+`ext4_fopen2()`'s write-back bracket, which is what met the checkpoint fault below.
+
+What lwext4 doesn't know, and the caller must keep (SOS: `src/fs/fs_ext4.c`): a group that
+holds blocks a removal freed is committed before a call that may allocate. lwext4 frees a block
+in the bitmap at once and file data isn't journalled, so a new file's data written over a
+freed block reaches the card before the commit that frees it; a reset in between leaves the
+old file, not yet removed, with the new file's data.
+
+### `src/ext4_journal.c`: the journal's superblock isn't written when it says the same
+
+docs/design/ext4.md §5.2, 9 and §16 (#1324). Offer upstream.
+
+`jbd_journal_write_sb()` wrote the journal's superblock whenever a commit or a checkpoint asked.
+With write-back off (SOS's setting), each commit is followed at once by its checkpoint, whose
+write leaves the superblock on the card with the start and sequence the next commit then sets
+again: the same block written twice per transaction. Now the call returns when the copy in
+memory isn't dirty and already holds the journal's start and sequence. A superblock that
+differs in either, or that something else has changed (`dirty`), is written as before.
+
+### `src/ext4_journal.c`: a transaction that completes inside another's last write leaves the queue
+
+docs/design/ext4.md §16 (#1324). A fault upstream: offer the fix.
+
+`jbd_trans_end_write()` asked whether its transaction was the first in the checkpoint queue at
+its start, then called `jbd_trans_finish_callback()`, which ends the writes of older
+transactions that hold the same block. When that completed the first in the queue, it left
+the queue and this transaction became the first; when this one then completed too, the stale
+answer said "not first", so it was never taken off. Every later transaction queued behind it,
+and the log's start stayed where it was for the rest of the mount. Nothing showed until a
+reset: the next mount then replayed every transaction since, and an old copy of a metadata
+block (an extent block) went over a block that had since been freed, with no revoke record
+(none is written for a block whose transaction lwext4 believes checkpointed), and given to a
+file as data.
+
+It needs two committed transactions waiting for their checkpoint that share a block, the
+newer one's last write being of a shared block. With write-back off SOS checkpoints each
+commit at once, so the queue never held two, until a group's commit and a truncation's were
+both made inside `ext4_fopen2()`'s write-back bracket (an emptying open with a group open,
+above). Found by the review's random workload with power cuts; the regression test is
+`grouped_emptying_open_leaves_no_checkpoint_waiting` in `tests/test_fs_ext4.c`. Now the
+question is asked where the answer is used, after the callback.

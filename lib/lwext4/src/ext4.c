@@ -560,6 +560,8 @@ int ext4_umount_drop(const char *mount_point)
 	if (ext4_sb_feature_com(&mp->fs.sb, EXT4_FCOM_HAS_JOURNAL))
 		jbd_journal_drop(&mp->jbd_journal, mp->fs.curr_trans);
 	mp->fs.curr_trans = NULL;
+	mp->fs.group_open = false;	/* Changed by SOS: no group either */
+	mp->fs.trans_hold = false;
 	mp->fs.jbd_journal = NULL;
 	mp->fs.jbd_fs = NULL;
 #endif
@@ -720,6 +722,21 @@ static int __ext4_trans_start(struct ext4_mountpoint *mp)
 {
 	int r = EOK;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a call that doesn't
+	 * join commits the group left open before it starts its own
+	 * transaction. A commit that fails leaves its changes in the cache,
+	 * unjournalled, as in __ext4_trans_stop(). */
+	if (mp->fs.jbd_journal && mp->fs.curr_trans && mp->fs.group_open &&
+	    !mp->fs.trans_hold) {
+		struct jbd_trans *held = mp->fs.curr_trans;
+		mp->fs.group_open = false;
+		mp->fs.curr_trans = NULL;
+		r = jbd_journal_commit_trans(mp->fs.jbd_journal, held);
+		if (r != EOK) {
+			mp->fs.bdev->write_error = EROFS;
+			return r;
+		}
+	}
 	if (mp->fs.jbd_journal && !mp->fs.curr_trans) {
 		struct jbd_journal *journal = mp->fs.jbd_journal;
 		struct jbd_trans *trans;
@@ -743,9 +760,16 @@ static int __ext4_trans_stop(struct ext4_mountpoint *mp)
 {
 	int r = EOK;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a joining call leaves
+	 * the transaction open. */
+	if (mp->fs.jbd_journal && mp->fs.curr_trans && mp->fs.trans_hold) {
+		mp->fs.group_open = true;
+		return EOK;
+	}
 	if (mp->fs.jbd_journal && mp->fs.curr_trans) {
 		struct jbd_journal *journal = mp->fs.jbd_journal;
 		struct jbd_trans *trans = mp->fs.curr_trans;
+		mp->fs.group_open = false;
 		r = jbd_journal_commit_trans(journal, trans);
 		mp->fs.curr_trans = NULL;
 		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a commit that
@@ -759,9 +783,16 @@ static int __ext4_trans_stop(struct ext4_mountpoint *mp)
 __unused
 static void __ext4_trans_abort(struct ext4_mountpoint *mp)
 {
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a joining call that
+	 * changed nothing (a refusal) leaves the group as it was. One that
+	 * changed a block takes the group with it, below. */
+	if (mp->fs.jbd_journal && mp->fs.curr_trans && mp->fs.trans_hold &&
+	    mp->fs.group_open && !mp->fs.call_changed)
+		return;
 	if (mp->fs.jbd_journal && mp->fs.curr_trans) {
 		struct jbd_journal *journal = mp->fs.jbd_journal;
 		struct jbd_trans *trans = mp->fs.curr_trans;
+		mp->fs.group_open = false;
 		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the abort rolls
 		 * back only blocks an older transaction holds, so a change it
 		 * leaves in the cache must not be written (decision 32). An
@@ -772,6 +803,48 @@ static void __ext4_trans_abort(struct ext4_mountpoint *mp)
 		jbd_journal_free_trans(journal, trans, true);
 		mp->fs.curr_trans = NULL;
 	}
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+void ext4_trans_hold(const char *mount_point, bool on)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	if (!mp)
+		return;
+	mp->fs.trans_hold = on;
+	if (on)
+		mp->fs.call_changed = false;
+}
+
+int ext4_trans_group_blocks(const char *mount_point)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	if (!mp || !mp->fs.jbd_journal || !mp->fs.curr_trans ||
+	    !mp->fs.group_open)
+		return -1;
+	return mp->fs.curr_trans->data_cnt;
+}
+
+void ext4_trans_group_abort(const char *mount_point)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	if (!mp)
+		return;
+	mp->fs.trans_hold = false;
+	if (mp->fs.jbd_journal && mp->fs.curr_trans && mp->fs.group_open)
+		__ext4_trans_abort(mp);
+}
+
+int ext4_trans_group_commit(const char *mount_point)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	int r = EOK;
+	if (!mp)
+		return ENOENT;
+	mp->fs.trans_hold = false;
+	if (mp->fs.jbd_journal && mp->fs.curr_trans && mp->fs.group_open)
+		r = __ext4_trans_stop(mp);
+	return r;
 }
 
 int ext4_journal_start(const char *mount_point __unused)
@@ -944,7 +1017,12 @@ static int ext4_trunc_inode(struct ext4_mountpoint *mp,
 	struct ext4_fs *const fs = &mp->fs;
 	struct ext4_inode_ref inode_ref;
 	uint64_t inode_size;
-	bool has_trans = mp->fs.jbd_journal && mp->fs.curr_trans;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a group left open by
+	 * earlier calls isn't this caller's transaction unless the caller
+	 * holds it. Without the hold the truncation starts its own, which
+	 * commits the group first. */
+	bool has_trans = mp->fs.jbd_journal && mp->fs.curr_trans &&
+			 (!mp->fs.group_open || mp->fs.trans_hold);
 	r = ext4_fs_get_inode_ref(fs, index, &inode_ref);
 	if (r != EOK)
 		return r;
