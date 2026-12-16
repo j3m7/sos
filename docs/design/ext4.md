@@ -8,7 +8,7 @@ commit `b2d8fe0` (2026-11-21); every statement about it below is from that readi
 marked measured or estimated. Decisions 35 to 46 (2026-12-15) are on grouping writes into one
 transaction (#1324); §16 is their design, with what the implementation measured.
 Phase 3's code is merged and its validation on the boards is §9.5 (2026-12-16); the soak waits
-for phase 4 and the PSRAM work (decision 47, #1329).
+for phase 4 and the PSRAM work (decision 47, #1329), and §13 has one question open since.
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -1220,7 +1220,7 @@ line's reading may take 2 s (`glob_fs.c`), a limit set for exFAT, where 1,024 en
 0.2 to 0.4 s: over ext4 it comes first (dev-3 at 1,500: `too slow reading /p3l/d1500 for the
 patterns (2 s at most)`), and it will refuse directories under 1,024 entries that exFAT expands.
 Where that starts wasn't measured: at dev-1's 5.6 ms an entry, near 350. An SFTP listing on
-dev-1 takes 46 to 55 ms an entry (8 to 13 ms over exFAT). None of this is a failure of the
+dev-1 takes 46 to 57 ms an entry (8 to 13 ms over exFAT). None of this is a failure of the
 listing (no name was missed or repeated in any run); the cost is #1335.
 
 **What ext4 reads from the card, and `readahead.c`.** A test image counted the glue's read calls
@@ -1256,11 +1256,12 @@ With 8, dev-1 reads about one block for every entry it lists, 22 for every man p
 and 36 for every small file: the blocks on the way to a file (each directory's index and leaf,
 the inodes) are pushed out between one call and the next and read again, at about 4 ms a block
 on the encrypted card. That accounts for the commands counted (`tar cf` of the 300 files: 50 s
-against 5.5 s), and is the likely cause of the others not counted (`tar xf` of them 91 s against
-5.4 s; SFTP `ls -l` of them 15 s against 2 s), which the exFAT rows above are compared with.
-Decision §12, 12 chose 8 blocks to keep the Pico 2 W within its 64 KB, and §9.2 had the cost in
-kind (a `stat` 6.3 ms with 8 blocks against 0.55 with 64); these are its size on whole commands.
-The choice stands; whether to revisit it is #1331.
+against 5.5 s), and is the likely cause of the others not counted (`tar xf` of the listing
+table's 300 files 91 s against 5.4 s; SFTP `ls -l` of the floors' 300 files 15 s against 2 s),
+which the exFAT rows above are compared with. Decision §12, 12 chose 8 blocks to keep the Pico 2
+W within its 64 KB, and §9.2 had the cost in kind (a `stat` 6.3 ms with 8 blocks against 0.55
+with 64); these are its size on whole commands. The choice stands; whether to revisit it is
+#1331.
 
 **Found on the way.** Beyond the suite:
 
@@ -1272,10 +1273,10 @@ The choice stands; whether to revisit it is #1331.
   budget (decision §12, 8) less the 24 KB a transaction must find free at its start (decision
   §12, 33) leaves 40,960 bytes, and at rest lwext4 already holds 29 to 42 KB. In the counted run
   11 transactions were refused at their start (`FS_NOMEM`, the card writable, as designed) with
-  41,904 to 46,104 bytes held, and one allocation was refused inside a transaction (decision
-  §12, 32's read-only; `sd info` then says `a write to the card failed`, though none did). With
-  300 files and the same two sessions nothing was refused. Not run: a 600-file removal alone,
-  and any of it on dev-3, so how far this reaches isn't known.
+  up to 46,104 bytes held (41,904 at the last), and one allocation was refused inside a
+  transaction (decision §12, 32's read-only; `sd info` then says `a write to the card failed`,
+  though none did). With 300 files and the same two sessions nothing was refused. Not run: a
+  600-file removal alone, and any of it on dev-3, so how far this reaches isn't known.
 - **dev-1's memory peak** was 64,656 of the budget's 65,536 bytes in that run, and 64,536 in two
   boots before it, one of them with a single session's commands only.
 - **`tar x` dates an entry 1970** when its header's date can't be parsed (#1330): the parser
@@ -1287,7 +1288,6 @@ The choice stands; whether to revisit it is #1331.
   dev-3's plain card the pager went on showing the lines it had already read. The case passes
   either way (it checks that the log goes on being written and rotates), so it says nothing
   about which is right.
-
 ## 10. Testing
 
 - **The layer** (phase 2): the existing behaviour tests, moved from `f_*` to `fs_*`. Their
@@ -1587,6 +1587,7 @@ effect of its values (§16):
 46. **No SFTP `fsync` request and no Lua `sos.sync()` in this change.** wolfSSH's SFTP server
     handles no extended requests; `sync` in a session and the 1 s limit cover both until
     something needs more.
+
 On phase 3's validation (2026-12-16):
 
 47. **The soak waits for the switch and the PSRAM work** (2026-12-16). Phase 3's validation
