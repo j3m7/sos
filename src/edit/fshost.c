@@ -22,9 +22,15 @@ static void host_release(fshost_t *h) {
     heap_release(HEAP_EDIT, h);
 }
 
-// Called only with a view on the stack (the job ends with the last one).
+// The top view's place. There is always one while the job runs (it ends with the last), and
+// never more than FSHOST_DEPTH (fshost_open()); kept in range for the analyzer all the same.
+static int top_index(const fshost_t *h) {
+    int i = h->depth - 1;
+    return i < 0 ? 0 : i >= FSHOST_DEPTH ? FSHOST_DEPTH - 1 : i;
+}
+
 static fsview_t *top(fshost_t *h) {
-    return &h->stack[h->depth > 0 ? h->depth - 1 : 0];
+    return &h->stack[top_index(h)];
 }
 
 static void push(fshost_t *h, const fsview_ops_t *ops, void *self, screen_t *scr) {
@@ -123,11 +129,11 @@ static bool pop(fshost_t *h) {
 // console only, fsterm_leave()), then every view freed. Nothing is said.
 static void cancel_all(fshost_t *h) {
     shell_t *sh = h->sh;
-    for (int i = h->depth - 1; i >= 0; i--)
+    for (int i = top_index(h); i >= 0; i--)
         if (h->stack[i].ops->stop)
             h->stack[i].ops->stop(h, h->stack[i].self, true);
     fsterm_leave(sh, top(h)->scr, true);
-    for (int i = h->depth - 1; i >= 0; i--)
+    for (int i = top_index(h); i >= 0; i--)
         h->stack[i].ops->free(h->stack[i].self);
     host_release(h);
 }
@@ -184,7 +190,7 @@ void fshost_key(shell_t *sh, int key, void *arg) {
         if (rows) {
             h->rows = rows;
             h->cols = cols;
-            for (int i = 0; i < h->depth; i++)
+            for (int i = 0; i <= top_index(h); i++)
                 h->stack[i].ops->resize(h->stack[i].self, rows, cols);
         }
         return;
