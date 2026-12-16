@@ -1,8 +1,8 @@
 # Users and root: design note
 
-Status (2026-12-16): **draft, nothing built.** The user decided every question of §2 on
-2026-12-16. A review of the note against the code followed; what it changed is in the text,
-and the one question it raised for the user is §3.1.
+Status (2026-12-16): **design only, nothing built.** The user decided every question of §2 on
+2026-12-16, the last after a review of the note against the code (§3). Nothing is open. The
+build of §13 waits for the user's word.
 This note covers identity only: who a session is, and what root may do over SSH. Keeping
 ordinary users apart from each other (file owners and modes, mail, reading) is a later note,
 after ext4 is the only file system ([ext4.md](ext4.md) §8, step 5).
@@ -30,52 +30,31 @@ session has today.
 | 2 | What the SSH login name does | It selects the user, and the key must be listed for that user. A key alone never decides: with several keys in an agent, nobody becomes root by the order the client offered them in |
 | 3 | One key for several users | Allowed, as in Unix. An owner with one key lists it for `root` and for their own user and chooses with the name. This protects against accidents, not against a stolen key |
 | 4 | What the console is | `root`, behind today's console password. It stays the way back: removing the last root key can't lock the owner out |
-| 5 | What stays on the console | `setup`, `config reset`, `passwd`, `rootsecret forget` and `burn`, the log levels, and changes to the log files (§8.2). The rest of what is console only today moves to root |
-| 6 | Root's rights over SFTP | The same as in root's shell: an SFTP session as root may change `/sys` and `/var/conf` (not the log files) |
+| 5 | What stays on the console | Only what sets a board up or brings it back: `setup`, `config reset`, `passwd`, `rootsecret forget` and `burn`, and `poweroff --halt` (§8.2). Everything else that is console only today moves to root |
+| 6 | Root's rights over SFTP | The same as in root's shell: an SFTP session as root may change `/sys` and `/var/conf` |
 | 7 | Who manages users and keys | Root only. A user adding or removing their own keys comes later, if wanted |
 | 8 | Scripts in a root shell | `sh <file>` runs only a file in `/sys` or `/var/conf`, as `cron add` already requires. Lua scripts stay unprivileged whoever starts them |
 | 9 | The log's record of changes | Every change that needs root says who made it: the user, the key and where from |
 | 10 | What an existing board's keys become | Nothing: they are dropped (§4.4). Only the development boards run SOS, and they are provisioned again |
-| 11 | `sd format`, `sd unmount`, `sd mount` | They stay on the console, with decision 5's list: a format erases the log files and an unmount stops the log reaching the card |
+| 11 | The log, and what root may do to it | Anything. Root means absolute control of the board: root may turn the log down, change its files, format or unmount the card. A log that root can't touch would need a copy kept off the board (syslog), which is a feature of its own (§3) |
 | 12 | A prompt that shows root | `sos# ` in a root shell, `sos> ` otherwise |
 | 13 | The command directory of the `user-commands` branch | It follows the user, not the channel: root's is `/var/conf/bin` on the console and over SSH (§3) |
 
 ## 3. Notes on the decisions
 
-- **Decision 11:** `sd check` needs an unmounted card, so in practice it stays on the console
-  with `sd unmount`.
+- **Decision 11** replaced an earlier answer. The first design kept the log levels, the log
+  files and `sd format`, `unmount` and `mount` on the console, so that a root session over
+  SSH couldn't hide what it did. The review showed that the list could not be completed on the
+  board: a card job leaves the card unmounted and `sd probe` erases it, `poweroff` (open to
+  every session) unmounts it, and root can step the clock or name a time server of its own,
+  which falsifies the times and brings rotation on. A rule with those gaps protects little, so
+  it was dropped whole (the user, 2026-12-16).
+- **What that gives:** after a `poweroff`, root can mount the card again from afar (`sd mount`),
+  where today only the console or a reboot can.
 - **Decision 12:** the board tools that read the prompt (`tools/board` names `sos> ` in three
   files) take both.
 - **Decision 13** matters only if the `user-commands` branch merges first. It gives the console
   `/var/conf/bin` and SSH sessions `/var/bin`, by channel.
-
-### 3.1 Open: how far the log rule goes
-
-Decisions 5 and 11 keep the log out of a root SSH session's reach. The review found that the
-list isn't complete, and that it can't be made complete on the board:
-
-| Way | What it does to the log |
-|---|---|
-| `sd probe` | erases the whole card, as a format does |
-| `sd scan`, `sd probe`, any card job | leaves the card unmounted when it ends: the log stops reaching it until `sd mount` on the console or a reboot |
-| `mv /sys /s`, then `rm -r /s/log` | the log directory's rule names what is under `/sys/log`, not `/sys/log` or `/sys` themselves |
-| the test builds' `ext4`, `sd fault`, `crash` | erase or break the card |
-| `poweroff` (any session, and cron, today) | unmounts the card and leaves the board running. Its own line reaches the card first, so the log shows who did it, then nothing until the reboot |
-| a clock step (`timectl set`, `timectl sync sntp`, or a time server and a root of root's own) | wrong times on later lines; a step forward also brings the date-based rotation on, and two of them rotate a file's contents away |
-| `sd speed` | can break the card's link, which stops the log as a failed card does |
-
-Proposed:
-
-1. **Card jobs stay on the console**, with decision 11's three: `sd scan`, `sd probe` and
-   `sd check`. That is the rule [card-jobs.md](card-jobs.md) §13 already states.
-2. **Every test build's command stays on the console.** They are for development boards.
-3. **`/sys` and `/sys/log` themselves are protected as the log's files are** (§8.2).
-4. **The rest is accepted and said plainly:** the rule stops a root session from quietly
-   editing the log or turning it down. It doesn't stop one from leaving a visible gap
-   (`poweroff`, then a reboot) or from stepping the clock. Every clock step made by a command
-   is logged with the old time, the new one and who made it (§8.4), so a reader can see it. A
-   log nobody on the board can touch needs a copy kept off the board, which is a feature of its
-   own.
 
 ## 4. Users and keys in the configuration
 
@@ -245,10 +224,9 @@ as the key's label. The console stays `console`.
 
 - **A shell's credential** is its user's: `files_cred(sh)` returns it, so the 26 files that call
   it don't change. Its flag says whether it may change protected paths: `FS_CRED_ROOT`, for
-  root on any channel, where `FS_CRED_CONSOLE` is today. The log's paths need the console as
-  well (§8.2), so the console's credential carries both flags.
-- **Credentials live in a small fixed table**, one per user, the console's and the unprivileged
-  one beside them. Jobs keep the pointer `files_cred()` gave them (a download, a mail sync, a
+  root on any channel, where `FS_CRED_CONSOLE` is today. No path needs the console itself.
+- **Credentials live in a small fixed table**, one per user, root's and the unprivileged one
+  beside them. Jobs keep the pointer `files_cred()` gave them (a download, a mail sync, a
   tree walk), and a job can outlive its shell's memory. A pointer into the table never dangles;
   a removed user's entry stays, with no rights, until the board restarts.
 - **Privilege is the flag, never `uid == 0`.** A credential with uid 0 and no flag has no
@@ -274,24 +252,26 @@ as the key's label. The console stays `console`.
 
 Everything that is console only today and isn't in §8.2: the Wi-Fi and network settings, the
 trusted roots, the clock and time zone settings, users and keys, the hostname, mail accounts,
-scheduled tasks, some of the card's commands, the pins, the
-glitch detector, the calibrations, `health run` and `health full`, the manual's `--clean` and
-`--from` installs (below), and writes to `/sys` and `/var/conf` outside the log's paths. Of the
-card's commands that is `sd test`, `speed`, `detect` and `dirtable` (the others: §8.2, §3.1).
+scheduled tasks, every `sd` command, the log levels and rotation, the pins, the glitch
+detector, the calibrations, `health run` and `health full`, the manual's `--clean` and `--from`
+installs (below), the test builds' commands, and every write to `/sys` and `/var/conf`, the
+log files included.
+
+Reasons given today for keeping some of these at the board no longer hold once a root login
+exists: `mail add` asks for a password, which an SSH session carries encrypted; `health full`
+and `sd test` take the CPU for a while, which root may decide to do; `sd unmount` is for
+taking the card out, which root may ask someone else to do.
 
 Two things this makes possible for the first time, and their rules:
 
 - **Two root sessions at once.** `mail add`, `mail remove` and `tls roots add` keep one
   question's state in one place, because only the console could ask. A second one started
-  while the first is open is refused, saying who has it.
+  while the first is open is refused, saying who has it. Every other command whose gate
+  moves is checked for the same when it moves.
 - **`--from` and a shared card.** `man install --from` and `timectl zone install --from` take
   a file from `/var/inbox`, which every user can write, and install it unchecked. They take a
   file only from `/sys` or `/var/conf`, as `sh` does in a root shell (§8.3). Root puts it
   there over SFTP; `/var/inbox` is no longer needed for it.
-
-Reasons given today for keeping some of these at the board no longer hold once a root login
-exists: `mail add` asks for a password, which an SSH session carries encrypted; `health full`
-and `sd test` take the CPU for a while, which root may decide to do.
 
 ### 8.2 Stays on the console
 
@@ -301,15 +281,10 @@ and `sd test` take the CPU for a while, which root may decide to do.
 | `config reset` | It destroys the owner secret and every key, and it is the way back from a lockout |
 | `passwd` | The console's own password |
 | `rootsecret forget`, `rootsecret burn` | The burn needs the BOOTSEL button held; forgetting loses everything sealed |
-| `log console`, `log history`, `log file`, `log rotate` | The log is the record of what root did. A root session can read it and can't turn it down or rotate it away |
-| Changes to `/sys/log`, to what is under it, and to `/sys` itself | The same. The firmware writes the log files; file commands and SFTP change them only on the console. The directories count too, both names of a rename: otherwise `/sys` could be renamed and the log removed under its new name |
-| `sd format`, `sd unmount`, `sd mount` | A format erases the log files; an unmount stops the log reaching the card |
-| `sd check`, `sd scan`, `sd probe` (proposed, §3.1) | They take the card from the file system; a probe erases it |
 | `poweroff --halt` | As today: it stops the board, and only someone there can start it again |
-| The test builds' commands (proposed, §3.1) | Several erase or break the card; they are for development boards |
 
-This is a limit on what a stolen root key can hide, not on what it can do. It stops quiet
-changes to the log. §3.1 lists what it doesn't stop.
+These are about setting a board up and getting it back, not about limiting root. Root has
+absolute control of a running board, the log included (decision 11).
 
 ### 8.3 Scripts
 
@@ -357,7 +332,7 @@ Until the later note, an ordinary user has what an SSH session has today, no les
 - the whole card outside `/sys` and `/var/conf`, other users' files included, and
   `/var/lua/autorun.lua`, which runs at boot;
 - every mail account;
-- `reboot`, `lua stop`, `cron stop`, `wall`, `logger`;
+- `reboot`, `poweroff`, `lua stop`, `cron stop`, `wall`, `logger`;
 - reading everything, the auth log and `/var/conf` included.
 
 So this note gives "root, and everyone else as before", not users protected from each other.
@@ -395,8 +370,7 @@ Each step is a PR that leaves the board usable, and only the last gives anyone n
    `tools/test/ssh-hw-test.sh` asserts today that any name logs in; it and the board tools'
    targets change here.
 3. **The file credential** (§7): the table, per shell and per SFTP session. No new rights yet.
-4. **What protects the log and the console, first** (§8.2, §8.3): the log's paths, the script
-   rule, `--from`'s paths, one question at a time. Each of these only narrows what a shell may
-   do.
+4. **The rules that narrow, first** (§8.1, §8.3): the script rule, `--from`'s paths, one
+   question at a time. Each of these only narrows what a shell may do.
 5. **The gates** (§8.1): root over SSH gets root's rights; the prompt; the record of changes;
    the manual pages, the lint and the docs.
