@@ -65,6 +65,22 @@ def no_hash(cmd):
     return check
 
 
+def glob_case(ssh):
+    """A pattern in the other case: exFAT's names match without regard to case, so *.TXT gives
+    the .txt files; ext4's names are case-sensitive (docs/design/ext4.md §15, "Names"), so it
+    matches nothing and the command gets the pattern as it was typed."""
+    ext4 = re.search(r"^volume: +ext4", ssh.run("sd"), re.M) is not None
+    out = ssh.run("wc /smoke-pipes/*.TXT")
+    if ext4:
+        want = [r"\*\.TXT: invalid name"]
+    else:
+        want = [r"^\d+ \d+ \d+ /smoke-pipes/h\.txt\n\d+ \d+ \d+ /smoke-pipes/t\.txt\n"
+                r"\d+ \d+ \d+ total$"]
+    missing = [p for p in want if not re.search(p, out, re.M)]
+    kind = "ext4" if ext4 else "exFAT"
+    return (not missing), "" if not missing else f"on {kind}, no match for {missing[0]!r}: {out[:200]!r}"
+
+
 # (name, command, patterns) or (name, check function taking the SSH channel), in order.
 STEPS = [
     ("grep", lines_all_match("dmesg | grep sshd", r"sshd")),
@@ -93,8 +109,9 @@ STEPS = [
     ("grep several", lines_all_match("grep -n sshd /smoke-pipes/t.txt /smoke-pipes/t.txt", r"^/smoke-pipes/t\.txt:\d+:.*sshd")),
     ("ls several", ("ls /smoke-pipes/ /", [r"^/smoke-pipes/:$", r"^/:$"])),
     # #970: patterns expanded into the names that match, sorted.
-    ("glob wc", ("wc /smoke-pipes/*.TXT",
+    ("glob wc", ("wc /smoke-pipes/*.txt",
                  [r"^\d+ \d+ \d+ /smoke-pipes/h\.txt\n\d+ \d+ \d+ /smoke-pipes/t\.txt\n\d+ \d+ \d+ total$"])),
+    ("glob case", glob_case),
     ("glob dirs", ("ls /smoke-pip*/", [r"\bt\.txt\b", r"\bh\.txt\b"])),
     ("glob no match", ("cat /smoke-pipes/*.none", [r"\*\.none: invalid name"])),
     ("glob ambiguous", ("help > /smoke-pipes/*.txt", [r"ambiguous redirect: /smoke-pipes/\*\.txt"])),
