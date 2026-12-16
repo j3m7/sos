@@ -14,7 +14,7 @@ subsystems is visible at the top of the file.
 | [`files/`](files/README.md) | SD card, FatFs file commands, path handling and the write check, checksums, gzip and tar, `sd check` and the card's health checks |
 | [`edit/`](edit/README.md) | Full-screen text editor (`edit`) |
 | [`time/`](time/README.md) | RTC, system clock, NTS (authenticated NTP) and SNTP, time zones |
-| [`tls/`](tls/README.md) | TLS 1.3 client, its trusted root certificates and adding one (`tls roots add`) |
+| [`tls/`](tls/README.md) | TLS client (1.3, and 1.2 for servers without it), its trusted root certificates and adding one (`tls roots add`) |
 | [`lua/`](lua/README.md) | Lua scripts on core 1 |
 | [`cron/`](cron/README.md) | Scheduled tasks: the `cron` table, its tick, the runner that runs one task at a time with its output in the log |
 | [`chat/`](chat/README.md) | Messages between the people logged in: `wall`, `chat`, `who` |

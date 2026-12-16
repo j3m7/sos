@@ -167,7 +167,7 @@ without the network stack, the SSH server and the TLS client cannot be reached o
 | Option | What it contains | Needs |
 |---|---|---|
 | `NET` | Wi-Fi (`net/wifi*`, `wifistat.c`), lwIP, CYW43, `net`, `wifi`, `ping`, SNTP; the `wifi` and `net-pools` checks | |
-| `TLS` | `tls/`: TLS 1.3 client, built-in roots, `tls` command | NET |
+| `TLS` | `tls/`: TLS client, built-in roots, `tls` command | NET |
 | `HTTP` | `net/http*`, `http` and `fetch` (`net/fetch.c`) | TLS (plain HTTP also goes through the TLS slots) |
 | `NTS` | `time/nts*`, `nts` command, `time server` | TLS |
 | `SSH` | `ssh/`, wolfSSH, host key, `ssh` command, SSH keys in `setup`; the `hostkey` and `crypto-ssh` checks | NET |
@@ -421,7 +421,7 @@ src/<subsystem>/sources.cmake   that subsystem's source list, per feature
 
 ```cmake
 sos_feature(NET     "Wi-Fi, lwIP, ping, SNTP")
-sos_feature(TLS     "TLS 1.3 client" NEEDS NET)
+sos_feature(TLS     "TLS client" NEEDS NET)
 sos_feature(SSH     "SSH server" NEEDS NET)
 sos_feature(EDITOR  "Full-screen editor" NEEDS PAGER FILES)
 sos_feature(ARCHIVE "gzip, gunzip, zcat, tar" NEEDS FILES)

@@ -462,10 +462,11 @@ static bool http_job_end(shell_t *sh, http_job_t *j) {
         shell_job_failed(sh);
     } else {
         const tls_stats_t *ts = http_tls_stats(r);
-        shell_eprintf(sh, "--- %d, %llu bytes, %u ms (headers after %u ms; TLS handshake %u ms, "
-                     "wolfSSL heap peak %u KB, largest block %u)\n",
+        shell_eprintf(sh, "--- %d, %llu bytes, %u ms (headers after %u ms; TLS 1.%c handshake "
+                     "%u ms, wolfSSL heap peak %u KB, largest block %u)\n",
                      r->resp.status, (unsigned long long)r->resp.body_received,
                      (unsigned)http_elapsed_ms(r), (unsigned)http_headers_ms(r),
+                     ts && ts->tls12 ? '2' : '3',
                      ts ? (unsigned)(ts->handshake_us / 1000) : 0,
                      ts ? (unsigned)((ts->heap_peak + 1023) / 1024) : 0,
                      ts ? (unsigned)ts->largest_block : 0);

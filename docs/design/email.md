@@ -58,7 +58,8 @@ some, `CAPABILITY` (IMAP) or `EHLO` (SMTP) to list login methods; the table says
 So:
 - **The TLS 1.3-only rule (`WOLFSSL_NO_TLS12`) isn't a blocker** as far as a host can tell:
   every server probed negotiated TLS 1.3 with X25519 or P-256 and AES-GCM, which the board
-  offers. Password login was confirmed for Gmail, Fastmail, iCloud and Yahoo only.
+  offers. (The rule went on 2026-12-16: mail falls back to TLS 1.2 with a server that has no
+  1.3, like every connection but NTS; [docs/tls.md](../tls.md#tls-versions).) Password login was confirmed for Gmail, Fastmail, iCloud and Yahoo only.
 - **Roots:** only Fastmail chains to a built-in root. For the others the person runs
   `tls roots add <host>:993` once on the console: the existing workflow, nothing new to
   build. But AIA found the root for only about half of sites in #304; where it doesn't, the

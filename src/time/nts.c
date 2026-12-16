@@ -208,7 +208,9 @@ static bool ke_begin(const char *host, bool relax_dates) {
     ke.request_len = nts_ke_build_request(ke.request, sizeof(ke.request));
     // cookies and keys: secret (psram.md §3.3)
     ke.response = heap_alloc_in(HEAP_TIME, HEAP_INTERNAL, NTS_KE_RESPONSE_MAX);
-    tls_opts_t o = {.alpn = NTS_KE_ALPN, .relax_dates = relax_dates};
+    // TLS 1.3 or nothing (RFC 8915, section 3: "Implementations MUST NOT negotiate TLS
+    // versions earlier than 1.3"), though the rest of SOS takes TLS 1.2 from a server without 1.3.
+    tls_opts_t o = {.alpn = NTS_KE_ALPN, .relax_dates = relax_dates, .tls13_only = true};
     ke.tls = tls_open_ex(ke.host, NTS_KE_PORT, &o, KE_TIMEOUT_MS, TLS_SYSTEM);
     if (!ke.response || !ke.tls) {
         fail("out of memory");

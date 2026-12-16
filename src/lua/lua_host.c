@@ -673,6 +673,7 @@ static void http_stats(void) {
     if (ts) {                                   // always, for https:// (the only scheme)
         s.tls = true;
         s.dates_unchecked = ts->dates_unchecked;
+        s.tls12 = ts->tls12;
         s.handshake_us = clamp_u32(ts->handshake_us);
         s.longest_step_us = ts->longest_step_us;
         s.heap_peak = clamp_u32(ts->heap_peak);

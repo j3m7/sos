@@ -32,9 +32,9 @@ runs SOS day to day, with secure boot on.
   The card is encrypted with XTS-AES-128 under a key derived from the board's root secret.
   SOS uses exFAT cards. The board formats the card itself (`sd format`, encrypted or
   plain), and `sd check` checks the file system and repairs it, with no computer needed.
-- **HTTPS:** a TLS 1.3 client that checks certificates against a small list of trusted roots,
-  to which you can add your own. `fetch` downloads to the card or into a pipe, and `http`
-  makes single requests.
+- **HTTPS:** a TLS client (1.3, and 1.2 for servers without it) that checks certificates
+  against a small list of trusted roots, to which you can add your own. `fetch` downloads to
+  the card or into a pipe, and `http` makes single requests.
 - **E-mail:** IMAP and SMTP accounts over TLS. You can:
   - copy mail to the card, then read, flag, move and delete it;
   - write, reply to and send plain-text mail.

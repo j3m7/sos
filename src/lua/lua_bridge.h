@@ -213,6 +213,7 @@ typedef struct {
     uint32_t elapsed_ms;            // request started -> end of the body
     bool tls;                       // the rest is there (a TLS connection was made)
     bool dates_unchecked;           // certificate dates skipped: the clock wasn't set
+    bool tls12;                     // TLS 1.2: the server has no TLS 1.3 (tls_stats_t)
     uint32_t handshake_us;          // TCP connected -> TLS handshake done
     uint32_t longest_step_us;       // longest single wolfSSL call
     uint32_t heap_peak;             // most wolfSSL heap in use at once, in bytes

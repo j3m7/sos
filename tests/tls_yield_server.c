@@ -125,10 +125,36 @@ static X509 *tampered(X509 *x) {
     return t;
 }
 
+static yield_versions_t versions = Y_V13;
+static bool versions_no_ems;
+
+bool yield_server_versions(yield_versions_t v, bool no_ems) {
+    versions = v;
+    versions_no_ems = no_ems;
+    if (v != Y_V11)
+        return true;
+    SSL_CTX *probe = SSL_CTX_new(TLS_server_method());     // built without TLS 1.1?
+    bool ok = probe && SSL_CTX_set_min_proto_version(probe, TLS1_1_VERSION) == 1 &&
+              SSL_CTX_set_max_proto_version(probe, TLS1_1_VERSION) == 1;
+    SSL_CTX_free(probe);
+    return ok;
+}
+
 yield_server_t *yield_server_new(const yield_cert_t *chain, int n, bool tamper) {
     yield_server_t *s = calloc(1, sizeof(*s));
     s->ctx = SSL_CTX_new(TLS_server_method());
-    SSL_CTX_set_min_proto_version(s->ctx, TLS1_3_VERSION);
+    static const int lowest[] = {[Y_V13] = TLS1_3_VERSION, [Y_V12] = TLS1_2_VERSION,
+                                 [Y_V12_13] = TLS1_2_VERSION, [Y_V11] = TLS1_1_VERSION};
+    static const int highest[] = {[Y_V13] = TLS1_3_VERSION, [Y_V12] = TLS1_2_VERSION,
+                                  [Y_V12_13] = TLS1_3_VERSION, [Y_V11] = TLS1_1_VERSION};
+    if (versions == Y_V11) {                    // OpenSSL's default level refuses TLS 1.1
+        SSL_CTX_set_security_level(s->ctx, 0);
+        SSL_CTX_set_cipher_list(s->ctx, "ALL:@SECLEVEL=0");
+    }
+    SSL_CTX_set_min_proto_version(s->ctx, lowest[versions]);
+    SSL_CTX_set_max_proto_version(s->ctx, highest[versions]);
+    if (versions_no_ems)
+        SSL_CTX_set_options(s->ctx, SSL_OP_NO_EXTENDED_MASTER_SECRET);
     if (SSL_CTX_use_certificate(s->ctx, certs[chain[0]]) != 1 ||
         SSL_CTX_use_PrivateKey(s->ctx, keys[chain[0]]) != 1) {
         fprintf(stderr, "server certificate setup failed\n");
