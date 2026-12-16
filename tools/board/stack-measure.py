@@ -134,7 +134,7 @@ def prep_nested(c, depth=4):
 SCENARIOS = [
     Scenario("idle, traffic only (the baseline)", [20], timeout=40),
     Scenario("sd mount after sd unmount (the card's whole mount)", where="console",
-             prep=prep_unmount, expect=r"(?m)^volume: +exFAT", card_quiet=True),
+             prep=prep_unmount, expect=r"(?m)^volume: +(exFAT|ext4)", card_quiet=True),
     Scenario("mail send of a reply (\\Answered on the original)", needs="mail", prep=prep_send,
              expect=r"mail send: sent to 1 recipient"),
     Scenario("mail check (a TLS login)", needs="mail", timeout=90,
