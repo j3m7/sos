@@ -370,7 +370,11 @@ TEST(ssh_key_without_users_says_how_to_write_it) {
     CHECK(e && strstr(e, "users first"));
     e = parse("ssh_key = ssh-rsa AAAAB3NzaC1yc2E me\n", &cfg);
     CHECK(e && strstr(e, "users first"));
-    // A name that starts like a key type is a name (ssh- aside, which is refused as one).
+    // The other key types' beginnings too, whatever follows; "sk-bob" doesn't start like one.
+    e = parse("ssh_key = ecdsa-sha2-x " KEY "\n", &cfg);
+    CHECK(e && strstr(e, "users first"));
+    e = parse("ssh_key = sk-ssh-x " KEY "\n", &cfg);
+    CHECK(e && strstr(e, "users first"));
     CHECK(!parse("ssh_key = sk-bob " KEY "\n", &cfg));
     CHECK(!strcmp(cfg.users[0].name, "sk-bob"));
     e = parse("ssh_key = root\n", &cfg);                // users and no key
@@ -387,7 +391,7 @@ TEST(ssh_key_without_users_says_how_to_write_it) {
 
 TEST(ssh_key_refuses_bad_user_names) {
     static const char *const bad[] = {
-        "Alice", "1abc", "a b", "ssh1", "ssh-ed25519", "console", "cron", "lua", "x0123456789abcdef",
+        "Alice", "1abc", "a b", "ssh", "ssh1", "ssh-ed25519", "sk-ssh-x", "console", "cron", "lua", "x0123456789abcdef",
         "alice.", "al@ce",
     };
     sos_config_t cfg;

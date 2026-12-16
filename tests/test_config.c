@@ -848,13 +848,14 @@ TEST(key_list_capacity) {
 TEST(user_names_follow_the_rule) {
     static const char *const good[] = {
         "a", "alice", "jmartinez", "a1", "a_b", "a-b", "x0123456789abcde",     // 16 characters
-        "ssh", "sshd", "ssh1a", "consolex", "cro", "lu", "rooter", "r",
+        "sshd", "ssh1a", "ssh_1", "consolex", "cro", "lu", "rooter", "r",
+        "sk-bob", "sk", "ecdsa", "ecdsa-sha2",              // not how a key type starts
     };
     for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++)
         CHECK(config_check_username(good[i]) == NULL);
     static const char *const bad[] = {
-        "", "root", "console", "cron", "lua", "ssh0", "ssh1", "ssh12", "ssh007",
-        "ssh-", "ssh-ed25519", "ssh-x", "Alice", "ALICE", "1abc", "_a", "-a", "a b", "a.b", "a@b",
+        "", "root", "console", "cron", "lua", "ssh", "ssh0", "ssh1", "ssh12", "ssh007",
+        "ssh-", "ssh-ed25519", "ssh-x", "ecdsa-sha2-x", "ecdsa-sha2-", "sk-ssh-x", "sk-ecdsa-x", "Alice", "ALICE", "1abc", "_a", "-a", "a b", "a.b", "a@b",
         "a+b", "x0123456789abcdef",                                            // 17 characters
         "\xc3\xa9", "al\xc3\xad" "ce", "a\tb", "a/b",
     };
@@ -3590,6 +3591,18 @@ TEST(users_bad_entries_are_dropped_one_by_one) {
     CHECK_EQ(c.user_count, 1);
     CHECK(!strcmp(c.users[0].name, "ok"));
     CHECK_EQ(d.repaired, CONFIG_REPAIRED_FIELDS);
+    // A dropped entry's uid isn't given out again: with the record's next uid lost, the next
+    // one goes above it all the same.
+    tlv_base(&t);
+    tlv_user(&t, 1000, "alice");
+    tlv_user(&t, 1004, "Bad");
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(d.bad_users, 1);
+    CHECK_EQ(c.user_count, 1);
+    CHECK_EQ(c.next_uid, 1005);
+    uint16_t uid = 0;
+    CHECK(config_user_add(&c, "bob", &uid) == NULL);
+    CHECK_EQ(uid, 1005);
 }
 
 // A key's uids that no user has are dropped from it (root's 0 is always a user's), and a key
@@ -3913,7 +3926,7 @@ TEST(newer_schema_with_users_loads) {
     CHECK_EQ(c.carry_min_schema, 13);
 }
 
-// A record that needs more than this firmware knows (min_schema 15 here) is kept, users or not.
+// A record that needs more than this firmware knows (min_schema 14 here) is kept, users or not.
 TEST(schema_13_is_not_newer) {
     static tlv_buf_t t;
     sealed_start();

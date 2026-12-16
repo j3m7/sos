@@ -132,9 +132,8 @@ static const char *apply_key(sos_config_t *cfg, const char *value, char *msg, si
                               "ssh-ed25519 AAAA... laptop";
     size_t wl = strcspn(value, " \t");
     const char *line = value + wl + strspn(value + wl, " \t");
-    // A key type, not a user (names can't start "ssh-"; the others are not names in practice).
-    if (!strncmp(value, "ssh-", 4) || !strncmp(value, "ecdsa-sha2-", 11) ||
-        !strncmp(value, "sk-ssh-", 7) || !strncmp(value, "sk-ecdsa-", 9)) {
+    // A key's type, not a user: no name starts like one (config_check_username).
+    if (config_key_type_word(value)) {
         snprintf(msg, msglen, "no users before the key: %s", how);
         return msg;
     }

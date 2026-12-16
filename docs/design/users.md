@@ -64,8 +64,9 @@ session has today.
 - Up to 7 other users. A user is a name and a uid.
 - A name is 1 to 16 characters: a lowercase letter, then lowercase letters, digits, `_` or `-`.
   Refused: `root`, the names the system shows for things that aren't users (`console`, `cron`,
-  `lua`, `ssh` followed by digits), and any name starting with `ssh-`, so that a key's type is
-  never read as a user (§4.5).
+  `lua`, `ssh` alone or followed by digits), and any name that starts as a key's type does
+  (`ssh-`, `ecdsa-sha2-`, `sk-ssh-`, `sk-ecdsa-`), so that a key's type is never read as a
+  user (§4.5).
 - Uids start at 1000 and are never used twice while a configuration lives: the record keeps the
   next one to give out. A removed user's uid therefore can't come back as someone else, which
   matters once files have owners. `config reset` and a new provisioning start again at 1000,

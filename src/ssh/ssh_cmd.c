@@ -162,23 +162,6 @@ static void key_list(shell_t *sh) {
         print_key(sh, i, &c->keys[i]);
 }
 
-// A key type, not a list of users: what comes first in a `key add` of before users. "ssh-" can't
-// start a name (config_check_username); the others are only taken for a key type when no user
-// has the word as its name.
-static bool looks_like_key_type(const sos_config_t *c, const char *word, size_t len) {
-    if (!strncmp(word, "ssh-", 4))
-        return true;
-    if (strncmp(word, "ecdsa-sha2-", 11) && strncmp(word, "sk-ssh-", 7) &&
-        strncmp(word, "sk-ecdsa-", 9))
-        return false;
-    char name[CONFIG_USER_NAME_MAX + 1];
-    if (len > CONFIG_USER_NAME_MAX)
-        return true;
-    memcpy(name, word, len);
-    name[len] = '\0';
-    return config_user_find(c, name) < 0;
-}
-
 // Parse and add one authorized_keys line for the users in `users` (names, comma-separated; root
 // among them). A key already trusted gains the users. Returns true if the key was added or
 // gained a user.
@@ -192,7 +175,10 @@ bool key_add_line(shell_t *sh, const char *line, const char *users) {
     if (!err)
         err = config_key_parse(line, &key);
     int had = err ? -1 : config_key_index(c, key.blob, key.len);
-    unsigned before = had >= 0 ? c->keys[had].uid_count : 0;
+    config_key_t gained = {0};          // only its uids are used: the users the key didn't have
+    for (unsigned i = 0; !err && i < n; i++)
+        if (had < 0 || !config_key_has_user(&c->keys[had], uids[i]))
+            gained.uids[gained.uid_count++] = uids[i];
     if (!err) {
         memcpy(key.uids, uids, n * sizeof(uids[0]));
         key.uid_count = (uint8_t)n;
@@ -204,18 +190,19 @@ bool key_add_line(shell_t *sh, const char *line, const char *users) {
         return false;
     }
     int at = config_key_index(settings(), key.blob, key.len);
-    if (had >= 0 && settings()->keys[at].uid_count == before) {
+    if (!gained.uid_count) {
         shell_eprintf(sh, "already trusted for these users; nothing changed\n");
         return true;
     }
     shell_save_settings(sh);
     shell_eprintf(sh, had >= 0 ? "already trusted, now listed for these users:\n" : "trusted:\n");
     print_key(sh, (unsigned)at, &settings()->keys[at]);
+    // The log says whom the change concerned: the users this line gave the key.
     char names[USERS_TEXT_MAX];
-    users_text(settings(), &settings()->keys[at], names, sizeof(names));
+    users_text(settings(), &gained, names, sizeof(names));
     const char *comment = settings()->keys[at].comment;
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: trusted key %s (%s) for %s",
-            had >= 0 ? "gained users" : "added", comment[0] ? comment : "no comment", names);
+            had >= 0 ? "also listed" : "added", comment[0] ? comment : "no comment", names);
     return true;
 }
 
@@ -248,7 +235,8 @@ static void key_add(shell_t *sh, char *rest) {
     const char *line = users + wl;
     while (*line == ' ')
         line++;
-    if (!wl || looks_like_key_type(c, users, wl)) {
+    // A key's type first: the `key add <line>` of before users. No user's name starts like one.
+    if (!wl || config_key_type_word(users)) {
         shell_eprintf(sh, "%s", KEY_ADD_USAGE);
         shell_job_failed(sh);
         return;
@@ -295,10 +283,12 @@ static void key_del(shell_t *sh, char *rest) {
     char comment[CONFIG_KEY_COMMENT_MAX + 1];
     snprintf(comment, sizeof(comment), "%s", c->keys[index].comment);
     if (!user) {
+        char names[USERS_TEXT_MAX];
+        users_text(c, &c->keys[index], names, sizeof(names));
         config_key_remove(c, index);
         shell_save_settings(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: trusted key %ld (%s) removed", n,
-                comment[0] ? comment : "no comment");
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: trusted key %ld (%s) removed (it was for %s)",
+                n, comment[0] ? comment : "no comment", names);
         shell_eprintf(sh, "removed key %ld\n", n);
     } else {
         int uid = config_user_find(c, user);

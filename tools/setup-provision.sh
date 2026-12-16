@@ -89,16 +89,21 @@ echo
 say "== SSH login: the public keys to trust (ssh-ed25519 or ecdsa-sha2-nistp256, up to 8)"
 say "Each key logs in as root, and as one everyday user if you name one (a lowercase letter," \
     "then lowercase letters, digits, _ or -; up to 16 characters; not root)."
+# The board's rule for a name (config_check_username in src/core/config.c; mkconfig applies it).
 user_re='^[a-z][a-z0-9_-]{0,15}$'
+user_ok() {
+    [[ $1 =~ $user_re && $1 != root && $1 != console && $1 != cron && $1 != lua &&
+       ! $1 =~ ^ssh[0-9]*$ && $1 != ssh-* && $1 != ecdsa-sha2-* && $1 != sk-ssh-* &&
+       $1 != sk-ecdsa-* ]]
+}
 default_user=${USER:-${LOGNAME:-}}
-[[ $default_user =~ $user_re ]] || default_user=
+user_ok "$default_user" || default_user=
 while :; do
     if [[ -n $default_user ]]; then ask euser "Everyday user (- for none: root only)" "$default_user"
     else ask euser "Everyday user (blank: root only)"; fi
     [[ $euser == - ]] && euser=
     [[ -z $euser ]] && break
-    [[ $euser =~ $user_re && $euser != root && $euser != console && $euser != cron &&
-       $euser != lua && ! $euser =~ ^ssh[0-9]+$ && $euser != ssh-* ]] && break
+    user_ok "$euser" && break
     say "Not a name the board takes."
 done
 key_users=root${euser:+,$euser}

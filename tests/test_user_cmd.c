@@ -168,7 +168,8 @@ TEST(user_add_and_del_are_console_only) {
 
 TEST(user_add_refuses_what_the_rule_refuses) {
     static const char *const bad[] = {"root", "Alice", "1abc", "console", "cron", "lua", "ssh1",
-                                      "ssh-x", "a.b", "abcdefghijklmnopq"};
+                                      "ssh", "ssh-x", "ecdsa-sha2-x", "sk-ssh-x", "sk-ecdsa-x",
+                                      "a.b", "abcdefghijklmnopq"};
     fresh(true);
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         char args[64];
@@ -317,8 +318,7 @@ TEST(key_add_the_old_form_says_how_to_write_it) {
     CHECK(!pending_answer);                         // no question was asked either
 }
 
-// A user may be named like a key type's start ("sk-bob"): a list of users, unless no user has the
-// word, and then it is the old form.
+// A name is never taken for a key's type: none may start as one does, and "sk-bob" doesn't.
 TEST(key_add_for_a_user_named_like_a_key_type) {
     fresh(true);
     run("user", "add sk-bob");
@@ -328,6 +328,11 @@ TEST(key_add_for_a_user_named_like_a_key_type) {
     CHECK_EQ(config.key_count, 1);
     run("key", "add ecdsa-sha2-nistp256 AAAA");
     CHECK(said("usage: key add <users>") && failed == 1);
+    run("key", "add sk-ssh-ed25519@openssh.com AAAA");
+    CHECK(said("usage: key add <users>") && failed == 1);
+    run("key", "add sk-ecdsa-x " KEY_A);            // short enough for a name, and still a type
+    CHECK(said("usage: key add <users>") && failed == 1);
+    CHECK_EQ(config.key_count, 1);
 }
 
 TEST(key_add_refuses_unknown_users_and_bad_lines) {
@@ -392,7 +397,8 @@ TEST(key_trusted_twice_gains_the_users) {
     CHECK_EQ(config.keys[0].uids[0], 0);
     CHECK_EQ(config.keys[0].uids[1], 1000);
     CHECK(said("already trusted"));
-    CHECK(strstr(logged, "gained users"));
+    // The log names the user the key gained, not the one it had.
+    CHECK(strstr(logged, "trusted key also listed (laptop) for alice\n"));
     CHECK_EQ(saved, 1);
     run("key", "add root,alice " KEY_A);            // nothing new: still one key, both users
     CHECK_EQ(config.key_count, 1);
@@ -430,7 +436,7 @@ TEST(key_del_removes_a_key) {
     CHECK_EQ(config.key_count, 1);
     CHECK(!strcmp(config.keys[0].comment, "desk"));
     CHECK(said("removed key 1"));
-    CHECK(strstr(logged, "trusted key 1 (laptop) removed"));
+    CHECK(strstr(logged, "trusted key 1 (laptop) removed (it was for root)"));
     CHECK(!said("warning"));
     run("key", "del 1");
     CHECK_EQ(config.key_count, 0);

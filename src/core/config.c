@@ -162,17 +162,24 @@ const char *config_check_username(const char *name) {
     // is "ssh1", "ssh2", ...
     if (!strcmp(name, "console") || !strcmp(name, "cron") || !strcmp(name, "lua"))
         return "that name is what the system shows for something that isn't a user";
+    // "ssh" is the SSH channel's own name, "ssh2" a session's.
     if (!strncmp(name, "ssh", 3)) {
-        const char *rest = name + 3;
-        bool digits = *rest != '\0';
-        for (const char *d = rest; *d; d++)
+        bool digits = true;
+        for (const char *d = name + 3; *d; d++)
             digits = digits && *d >= '0' && *d <= '9';
         if (digits)
             return "that name is what the system shows for an SSH session";
-        if (!strncmp(name, "ssh-", 4))
-            return "a name starting 'ssh-' could be read as a key type";
     }
+    if (config_key_type_word(name))
+        return "a name starting like a key type could be read as one";
     return NULL;
+}
+
+// The beginnings of the public key types OpenSSH writes: ssh-ed25519, ssh-rsa,
+// ecdsa-sha2-nistp256, sk-ssh-ed25519@openssh.com, sk-ecdsa-sha2-nistp256@openssh.com.
+bool config_key_type_word(const char *word) {
+    return !strncmp(word, "ssh-", 4) || !strncmp(word, "ecdsa-sha2-", 11) ||
+           !strncmp(word, "sk-ssh-", 7) || !strncmp(word, "sk-ecdsa-", 9);
 }
 
 unsigned config_next_uid(const sos_config_t *cfg) {
@@ -302,11 +309,18 @@ static bool users_valid(const sos_config_t *c) {
 // A decoded configuration's users and keys, as far as they break the rules above: the bad entry
 // goes, not the record (design D6; docs/design/users.md §4.3). A user whose name breaks the
 // rule or whose uid or name is there twice; a uid on a key that no user has (root aside); a key
-// left with no uid, or one already there. Then next_uid is brought above every uid. Counts what
+// left with no uid, or one already there. And next_uid is brought above every uid the record names. Counts what
 // went in *d; returns CONFIG_REPAIRED_FIELDS if anything did.
 static unsigned users_repair(sos_config_t *c, config_dropped_t *d) {
     unsigned r = 0;
     unsigned kept = 0;
+    // The next uid goes above every uid the record names, a dropped entry's too: it may have
+    // been somebody's, and a uid isn't given out twice.
+    unsigned floor = 0;
+    for (unsigned i = 0; i < c->user_count; i++)
+        if (c->users[i].uid >= CONFIG_UID_FIRST && c->users[i].uid <= CONFIG_UID_LAST &&
+            c->users[i].uid >= floor)
+            floor = c->users[i].uid + 1u;
     for (unsigned i = 0; i < c->user_count; i++) {
         const config_user_t *u = &c->users[i];
         bool ok = u->uid >= CONFIG_UID_FIRST && u->uid <= CONFIG_UID_LAST &&
@@ -326,11 +340,7 @@ static unsigned users_repair(sos_config_t *c, config_dropped_t *d) {
         memset(&c->users[i], 0, sizeof(c->users[i]));
     c->user_count = (uint8_t)kept;
 
-    // The next uid: 0 or in range, and above every uid there is.
-    unsigned floor = 0;
-    for (unsigned i = 0; i < kept; i++)
-        if (c->users[i].uid >= floor)
-            floor = c->users[i].uid + 1u;
+    // The next uid: 0 or in range, and above every uid the record named.
     if (c->next_uid > CONFIG_UID_EXHAUSTED) {
         c->next_uid = CONFIG_UID_EXHAUSTED;     // a value no uid can follow: none are given out
         r = CONFIG_REPAIRED_FIELDS;

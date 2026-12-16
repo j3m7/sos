@@ -18,8 +18,9 @@ DESCRIPTION
     yet: 'key add <name> <line>' trusts one for it. A name is 1 to 16
     characters: a lowercase letter, then lowercase letters, digits, '_' or
     '-'. Refused: 'root', the names the system shows for things that aren't
-    users ('console', 'cron', 'lua', 'ssh' followed by digits) and any name
-    starting with 'ssh-', so that a key's type is never read as a user.
+    users ('console', 'cron', 'lua', 'ssh' alone or followed by digits) and
+    any name that starts as a key's type does ('ssh-', 'ecdsa-sha2-',
+    'sk-ssh-', 'sk-ecdsa-'), so that a key's type is never read as a user.
 
     'user del <name>' removes a user. Each trusted key listed for it stops
     being listed for it, and a key that was listed for no one else is removed

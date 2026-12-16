@@ -306,8 +306,8 @@ void settings_init(void) {
         unsigned repaired = dropped.repaired;
         log_msg(SOS_LOG_AUTH | SOS_LOG_INFO, "config: loaded (revision %lu)", (unsigned long)seq);
         // Trusted keys from a record that predates users: dropped, since nothing says whom
-        // they were for (docs/design/users.md §4.4). The record is saved again below, so this
-        // is said once.
+        // they were for (docs/design/users.md §4.4). The record is saved again below when it
+        // can be (sealed, the health check passing), and then this is said once.
         if (dropped.old_keys)
             log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                     "config: %u trusted key%s from before users %s dropped; add one with "

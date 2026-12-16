@@ -471,9 +471,14 @@ bool config_wifi_prefer(sos_config_t *cfg, unsigned index);
 
 // NULL if name can be a user's: 1 to 16 characters, a lowercase letter and then lowercase
 // letters, digits, '_' or '-'. Refused: "root", the names the system shows for things that
-// aren't users (console, cron, lua, ssh and digits) and anything starting "ssh-" (so that a
-// key's type is never read as a user). Otherwise a short reason.
+// aren't users (console, cron, lua, ssh, ssh and digits) and anything that starts as a key's
+// type does (config_key_type_word(), so that a key's type is never read as a user). Otherwise a
+// short reason.
 const char *config_check_username(const char *name);
+
+// Does word start as a public key's type does ("ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-")?
+// No user's name does, so the first word of "<users> <key line>" is never taken for the other.
+bool config_key_type_word(const char *word);
 
 // The uid the next user would get, or 0 if there are no more to give out.
 unsigned config_next_uid(const sos_config_t *cfg);
