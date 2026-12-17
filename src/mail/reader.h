@@ -5,10 +5,12 @@
 // [<folder>]`, a full-screen list of the messages a folder has on the card, newest first, over the
 // full-screen host (src/edit/README.md). It opens a folder, reads a message in the pager, marks a
 // message seen, unread, flagged, deleted or undeleted (the change is pushed at the next sync,
-// mail/change.h), syncs the folder shown (`$`) and moves a message to another folder (`s`). It
-// adds no mail logic of its own: the rows are mailbox.h's, a message is rendered by the render
-// `mail read` runs (mime_view.h), the sync and the move are `mail sync` and `mail move`'s own
-// code (mail_cmd.h), those two under shell_capture_call(), and a change is change.h's. It holds
+// mail/change.h), syncs the folder shown (`$`), moves a message to another folder (`s`), and
+// answers, answers to all or writes a message (`r`, `g`, `m`: the editor on a draft, then the
+// send question). It adds no mail logic of its own: the rows are mailbox.h's, a message is
+// rendered by the render `mail read` runs (mime_view.h), the sync, the move, the reply and the
+// send are `mail sync`, `mail move`, `mail reply` and `mail send`'s own code (mail_cmd.h,
+// mail_send.h), under shell_capture_call(), and a change is change.h's. It holds
 // nothing at rest (no file, no mail lock), so an idle reader never blocks `sd unmount` or another
 // shell's mail command.
 
