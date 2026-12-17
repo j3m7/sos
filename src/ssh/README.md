@@ -199,7 +199,7 @@ system (`WOLFSSH_USER_FILESYSTEM`): `sftp_wolf.c` defines every file macro `wolf
 FatFs port, used until #1196, ignored the request's file offset, couldn't overwrite a file, and
 reported failed removes and renames as successes.
 
-- **Directories and attributes** go through the file layer (`fs/`), as `FS_USER`: listings
+- **Directories and attributes** go through the file layer (`fs/`), as the credential of the session being served (below): listings
   (`fs_opendir()`, `fs_readdir()`; an open directory is a heap block, since wolfSSH copies its
   handles and a layer handle must stay where it was opened) and STAT, LSTAT, FSTAT
   (`fs_stat()`). What a client sees is what the FatFs port showed: sizes' low 32 bits, every
@@ -207,13 +207,23 @@ reported failed removes and renames as successes.
   2026-12-12: every file is `-rwxr-xr-x` (the port said `----------` or `-r--r--r--` for one
   without FAT's archive bit), and a date of 0 lists as 1979-11-30 00:00, whatever the time.
 
-- **`sftp_fs.c`** provides the file functions, through the file layer as `FS_USER` too:
+- **`sftp_fs.c`** provides the file functions, through the file layer too:
   positioned reads and writes (so resumed transfers work), overwriting, and correct error codes.
   Uploads are synced about once a second while they run (`files_sync_if_due()`, as `tee` and
   `cp` do), so `ls` shows their size meanwhile. Each open file is a heap block holding the layer's
   `fs_file_t` (680 bytes on the board).
-- **Write check:** every change passes `files_write_allowed()` (`files/`), so SFTP can't write
-  `/sys`, `/var` itself or `/var/conf`.
+- **Write check:** every change passes the layer's write rule (`fs_may_change()`) with the
+  session's credential, so SFTP can't write `/sys`, `/var` itself or `/var/conf`, whoever logged
+  in: a root session over SFTP has uid 0 and no flag, as root's shell over SSH (step 5 of
+  docs/design/users.md §13 gives root the flag, in `shell_user_is_root()`).
+- **The session being served:** wolfSSH's file calls carry no session, so pico-sshd calls
+  `sftp_step_cb` with the session before each SFTP step and with NULL after it (`sshd.c` sets it),
+  and `sftp_fs_serving()` names the session's user to `sftp_fs.c`, whose every call is then made as
+  that user's credential (`files_cred_of(uid, false)`). With none named, `FS_USER`. The login is
+  checked (`ssh_login_valid()`) when the session is named, at the start of the step and before
+  any file call: a session whose key is no longer listed for its user, or never was recorded
+  (the pass in which the handshake finishes, before `sshd_poll()` has checked the login), gets
+  every call refused, and `sshd_poll()` ends it.
 - **Open files:** files a transfer has open count as in use (`files_hold()`/`files_release()`),
   like a running `cp`. A client that disconnects mid-transfer releases them.
 

@@ -8,7 +8,7 @@
 //               SSH, SFTP and Lua can read it but never write it (files/path.h).
 //   /var        the owner's settings and data. /var/conf (settings: trusted roots, mail
 //               accounts) is console-only; /var/mail, /var/lua and /var/inbox are writable from
-//               any shell.
+//               any shell. `--from` installs take their file from /sys or /var/conf only.
 //
 // Everything else on the card is the user's own. SOS mounts exFAT cards only, whose entries have
 // one name each and no 8.3 alias: a protected component is matched by itself, in any case
@@ -41,7 +41,7 @@
 #define CARD_LUA            CARD_VAR "/lua"
 #define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (lua/lua_port.h)
 #define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (lua/lua_host.c)
-#define CARD_INBOX          CARD_VAR "/inbox"       // uploads for a console install (--from)
+#define CARD_INBOX          CARD_VAR "/inbox"       // uploads; the console moves one to /var/conf, checks its hash, then --from
 #define CARD_USER_MAN       CARD_VAR "/man"         // the user's own pages (man/man.c, #979)
 #define CARD_VAR_TMP        CARD_VAR "/tmp"         // staging for /var/mail and /var/lua
 

@@ -3,9 +3,11 @@
 //
 // src/fs/fs_fat.c, the file layer's FatFs backend, where test_fs_layer.c's shared tests don't
 // reach: FR_DENIED's causes asked again, names too long, a log reader revoked by a writer that
-// isn't on the layer yet (FILES_ROTATED), the root and other directories named by themselves,
-// a directory seek past its end, paths FatFs would read its own way, the card's space and a full
-// card in clusters, no card, a close whose sync fails, and the open-file table's key.
+// isn't on the layer yet (FILES_ROTATED), a directory seek past its end, paths FatFs would read
+// its own way, the card's space and a full card in clusters, a handle whose card was unmounted,
+// a close whose sync fails, and the open-file table's key. (Directories named by themselves,
+// an append without create and no card are test_fs_layer.c's and test_fs_ext4.c's now, in
+// ext4's reading.)
 //
 // Over an exFAT RAM disk with FatFs wrapped as in the firmware, as test_fs_layer_fatfs: its
 // hooks (fs_layer_fat_hooks.h) are used here too.
@@ -189,48 +191,7 @@ TEST(rotated_by_a_caller_off_the_layer) {
     CHECK_EQ(logreaders_count(), 0);
 }
 
-// An append without create opens what is there, at its end, and makes nothing; its readers read
-// on (the wrap tells an append by FA_OPEN_APPEND).
-TEST(append_without_create) {
-    setup();
-    put("/sys/log/x", "ab");
-    fs_file_t f, r;
-    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/sys/log/new", FS_O_WRITE | FS_O_APPEND), FS_NOENT);
-    CHECK(!exists("/sys/log/new"));
-    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/log/dir"), FS_OK);
-    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/sys/log/dir", FS_O_WRITE | FS_O_APPEND), FS_ISDIR);
-    CHECK_EQ(fs_open(&r, &FS_USER, "/sys/log/x", FS_O_READ), FS_OK);
-    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/sys/log/x", FS_O_WRITE | FS_O_APPEND), FS_OK);
-    CHECK_EQ(fs_tell(&f), 2);
-    char buf[4];
-    size_t n;
-    CHECK_EQ(fs_read(&r, buf, sizeof buf, &n), FS_OK);
-    CHECK_EQ(n, 2);
-    CHECK_EQ(fs_close(&f), FS_OK);
-    CHECK_EQ(fs_close(&r), FS_OK);
-}
-
 // --- directories ----------------------------------------------------------------------------
-
-TEST(directories_named_by_themselves) {
-    setup();
-    put("/d/f", "x");
-    static const char *const paths[] = { "/", "//", "/.", "/d/..", "/d/.", "\\" };
-    for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
-        fs_stat_t st;
-        memset(&st, 0x55, sizeof st);
-        CHECK_EQ(fs_stat(&FS_USER, paths[i], &st), FS_OK);
-        CHECK_EQ(st.kind, FS_KIND_DIR);
-        CHECK_EQ(st.mode, 0755);
-        CHECK_EQ(st.name[0], 0);
-        CHECK_EQ(st.size, 0);
-        CHECK_EQ(st.mtime, 0);
-    }
-    fs_stat_t st;
-    CHECK_EQ(fs_stat(&FS_USER, "/x/..", &st), FS_NOPATH);
-    CHECK_EQ(fs_stat(&FS_USER, "/d/f/..", &st), FS_NOPATH);
-    CHECK_EQ(fs_stat(&FS_USER, "/a*b", &st), FS_INVAL);
-}
 
 static int count_rest(fs_dir_t *d) {
     fs_stat_t st;
@@ -347,23 +308,6 @@ TEST(times_convert) {
     CHECK_EQ(fs_close_at(&f, 1000), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
     CHECK_EQ(st.mtime, 1500000000);
-}
-
-TEST(no_card) {
-    setup();
-    put("/f", "x");
-    fsck_disk_unmount();                    // f_mount(NULL): FatFs's volume unregistered
-    fs_stat_t st;
-    fs_file_t f;
-    fs_dir_t d;
-    uint64_t total, free_bytes;
-    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_NOCARD);
-    CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_NOCARD);
-    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_NOCARD);
-    CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_NOCARD);
-    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_NOCARD);
-    CHECK_EQ(fs_space(&total, &free_bytes), FS_NOCARD);
-    hook_mount();
 }
 
 // The card unmounted under an open handle, and not mounted again yet: FatFs finds the handle's
@@ -538,14 +482,11 @@ TEST_MAIN(
     RUN(names_too_long);
     RUN(paths_fatfs_reads_otherwise);
     RUN(rotated_by_a_caller_off_the_layer);
-    RUN(append_without_create);
-    RUN(directories_named_by_themselves);
     RUN(dir_seek_past_end);
     RUN(dir_id_first_cluster);
     RUN(dir_size_root);
     RUN(space_in_clusters);
     RUN(times_convert);
-    RUN(no_card);
     RUN(unmounted_under_a_handle);
     RUN(close_sync_fails);
     RUN(keys);

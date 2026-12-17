@@ -11,6 +11,9 @@ the console's shell root and any other channel's nobody (`SHELL_UID_NOBODY`, no 
 session sets its login's user with `shell_set_user()`. cron's and Lua's shells keep no user.
 `shell_is_root()` is a root user on the console, and for now nothing else is root: a root shell
 over SSH is refused exactly what any SSH shell is refused (step 5 of the design changes that).
+The rule is one function, `shell_user_is_root(uid, console)`, which the shell's commands
+(`shell_is_root()`) and the file credential (`files_cred()`, `files_cred_of()`: a shell's and
+SFTP's, which has no shell) both ask, so step 5 changes that one body for both.
 `shell_is_console()` is the channel alone. `shell_rights()` is both as the `SHELL_ROOT` and
 `SHELL_CONSOLE` bits, which Tab and a script's check use.
 

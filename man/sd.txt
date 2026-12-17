@@ -330,5 +330,10 @@ REPAIRS AND RECOVERY
     to see what is left. A card from a lost board can't go back into
     another board: copy its files off, then 'sd format' it there.
 
+    One question at a time: while another shell has an 'sd format' question
+    open, it says 'busy: <who> has a question open: try again when it is
+    answered' (<who> is 'console', or a login's 'name/slot') and asks
+    nothing.
+
 SEE ALSO
     ls, sync, poweroff, config, rootsecret

@@ -138,11 +138,12 @@ includes the file system's headers once the migration is done.
 ```c
 typedef struct {
     uint16_t uid, gid;                    // who asks
-    uint8_t flags;                        // FS_CRED_CONSOLE, FS_CRED_SYSTEM
+    uint8_t flags;                        // FS_CRED_ROOT, FS_CRED_SYSTEM
     uint8_t owner;                        // whose handles these are (§4.6, rule 4)
 } fs_cred_t;
-extern const fs_cred_t FS_CONSOLE;        // the file commands in an admin shell (the console)
-extern const fs_cred_t FS_USER;           // SSH shells, SFTP, Lua scripts
+extern const fs_cred_t FS_ROOT;           // root's: the file commands on the console
+extern const fs_cred_t FS_USER;           // "nobody": Lua scripts, cron's runner, no shell
+// Whose credential is whose, a record per user: users.md §7 (files_cred(), files_cred_of()).
 extern const fs_cred_t FS_SYSTEM;         // the firmware writing from fixed sources
 
 fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags);
@@ -215,8 +216,8 @@ with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a lay
   only for today's rule: `files_write_allowed()`'s test moves inside `fs_open()` (to write),
   `fs_remove()`, `fs_rename()` (both names), `fs_mkdir()`, `fs_set_times()`, `fs_set_mode()`
   and `fs_set_owner()` (decision §12, 18), so no caller can forget it. A path that isn't
-  protected, or a cred that says console or system, passes. A shell's cred comes from
-  `files_cred(sh)`: `FS_CONSOLE` for an admin shell, else `FS_USER`. While phase 2 runs,
+  protected, or a cred that says root or system, passes. A shell's cred comes from
+  `files_cred(sh)`: its user's, with root's flag where docs/design/users.md §7 gives it. While phase 2 runs,
   callers keep their own checks before the call, so the order of their messages doesn't
   change. The user model then replaces the rule with modes behind the same signatures.
 - **No current directory** in the layer; the shell keeps its own, as now.
@@ -2410,4 +2411,20 @@ and nothing else.
 To settle in the pull request that meets it: whether `du`'s figure equals the blocks an ext4
 card loses (extents and index blocks are the card's, not the file's); whether `tar xf -f` over
 ext4 still passes through an `.old` name; what refuses `rmdir /` over ext4 and what `tail /`
-says there. (Settled in the second: the in-memory card lists in the order of its slots, above.)
+says there. (Settled in the second: the in-memory card lists in the order of its slots, above.
+Settled in the fourth: `tar xf -f` over ext4 still passes through `.old`, since the three steps
+of `files_install_part()` are the layer's whatever the card; `test_tar`'s
+`a_254_byte_names_temporary_and_old_name_are_cut` runs them on the twin too, a `.old` already
+there included. What refuses `rmdir /` over ext4: SFTP's
+`rmdir` and `remove` never reach the card, since `sftp_fs.c`'s `entry_kind()` refuses an entry
+whose stat has no name, as the root's has none; the layer's `fs_remove()` of the root reaches the
+backend's remove, which refuses any path that names a directory by itself (`FS_INVAL`), the root
+among them. `test_sftp_fs`'s `the_root_is_no_entry_to_change` holds both, on the in-memory card
+and the twin: no changing call reaches the card for the SFTP ones. Settled in the fifth: `du`'s figure is what an
+ext4 card lost but for the blocks of an extent tree, which no size shows: `du` counts a file's or
+a directory's size rounded up to a block, and lwext4 makes a directory two blocks (an index root
+and a leaf) and keeps the blocks it grew to when its entries go; a directory grown block by block
+between its files' blocks needs a block of extents past its inode's four, which `du` doesn't
+count. `test_du`'s twin holds it exactly, against ext4's free blocks and each entry's
+`i_blocks` (`fs_mem_ext4_blocks()`). `tail /` over ext4 says "invalid name", as over FatFs:
+`tail.c` gives that answer itself for a directory named by itself, the root, so it stays.)

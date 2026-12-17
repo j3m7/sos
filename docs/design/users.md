@@ -1,10 +1,11 @@
 # Users and root: design note
 
-Status (2026-12-16): **steps 1 and 2 of §13 are built** (the record and the commands, §4 and §9;
-login by user, the shell's identity, and the names shown, §5, §6 and part of §9); everyone's rights
-are as they were, and steps 3 to 5 are not built. The user decided every
-question of §2 on 2026-12-16, the last after a review of the note against the code (§3).
-Nothing is open.
+Status (2026-12-17): **steps 1 to 4 of §13 are built** (the record and the commands, §4 and §9;
+login by user, the shell's identity, and the names shown, §5, §6 and part of §9; the file
+credential, §7; the rules that narrow, §8.1 and §8.3); everyone's rights are as they were or
+narrower, and step 5 is not built. The user
+decided every question of §2 on 2026-12-16, the last after a review of the note against the code
+(§3). Nothing is open.
 This note covers identity only: who a session is, and what root may do over SSH. Keeping
 ordinary users apart from each other (file owners and modes, mail, reading) is a later note,
 after ext4 is the only file system ([ext4.md](ext4.md) §8, step 5).
@@ -227,7 +228,7 @@ as the key's label. The console stays `console`.
 
 - **A shell's credential** is its user's: `files_cred(sh)` returns it, so the 26 files that call
   it don't change. Its flag says whether it may change protected paths: `FS_CRED_ROOT`, for
-  root on any channel, where `FS_CRED_CONSOLE` is today. No path needs the console itself.
+  root on any channel, where `FS_CRED_CONSOLE` was. No path needs the console itself.
 - **Credentials live in a small fixed table**, one per user, root's and the unprivileged one
   beside them. Jobs keep the pointer `files_cred()` gave them (a download, a mail sync, a
   tree walk), and a job can outlive its shell's memory. A pointer into the table never dangles;
@@ -235,7 +236,8 @@ as the key's label. The console stays `console`.
 - **Privilege is the flag, never `uid == 0`.** A credential with uid 0 and no flag has no
   rights beyond a user's. That is what lets root's scripts run unprivileged.
 - **`files_write_allowed()`** takes the same credential. It is the file commands' check before
-  the layer's own, and SFTP's second gate.
+  the layer's own. SFTP, which has no shell, asks the same rule (`fs_may_change()`) with its
+  session's credential.
 - **SFTP** uses one fixed credential today, and wolfSSH's file calls carry no session. The
   server sets "the session being served" around each SFTP step (it serves one at a time, from
   the main loop), and the SFTP calls take that session's credential. With none set they take
@@ -274,7 +276,15 @@ Two things this makes possible for the first time, and their rules:
 - **`--from` and a shared card.** `man install --from` and `timectl zone install --from` take
   a file from `/var/inbox`, which every user can write, and install it unchecked. They take a
   file only from `/sys` or `/var/conf`, as `sh` does in a root shell (§8.3). Root puts it
-  there over SFTP; `/var/inbox` is no longer needed for it.
+  there over SFTP once step 5 gives SFTP root's file rights. Until then only the console writes
+  there, so the host tools (`tools/man-install.sh`, `tools/tz-install.sh`) upload into
+  `/var/inbox` as before, print the file's SHA-256, and print what the console does next, in
+  this order: `mv` the file to `/var/conf` FIRST (after it no other user can change it), then
+  `sha256sum` it there and compare with the printed hash (if it differs, `rm` it and upload
+  again), and only then `--from` it. The place by itself does not exclude a file another user
+  wrote: a user can put a file of the known name in the inbox before the move. The hash check
+  does, until step 5. After step 5 the tools can upload straight into `/var/conf` when the SFTP
+  session is root's, which needs no hash check, and `/var/inbox` is no longer needed for it.
 
 ### 8.2 Stays on the console
 
@@ -293,7 +303,9 @@ absolute control of a running board, the log included (decision 11).
 
 - **`sh <file>` in a root shell** runs the file only from `/sys` or `/var/conf`, where only
   root writes. From anywhere else it is refused, saying to copy it there first. Otherwise a
-  root shell would run, with root's rights, lines that any user could have written. The
+  root shell would run, with root's rights, lines that any user could have written. The rule
+  makes the copy an act of root's, after which no other user can change the file; it does not
+  say the copy is the file root meant, so root reads what it copies (or checks its hash). The
   console is a root shell, so this is a change there too.
 - **`sh <file>` in a user's shell** is as today.
 - **Lua** never has root's rights, so `lua <file>` runs any file from any shell, as today.
@@ -374,6 +386,15 @@ Each step is a PR that leaves the board usable, and only the last gives anyone n
    targets change here.
 3. **The file credential** (§7): the table, per shell and per SFTP session. No new rights yet.
 4. **The rules that narrow, first** (§8.1, §8.3): the script rule, `--from`'s paths, one
-   question at a time. Each of these only narrows what a shell may do.
+   question at a time. Each of these only narrows what a shell may do. Built 2026-12-17: all
+   three are written against `shell_is_root()`, never "is the console", so step 5's one-line
+   change to `shell_user_is_root()` covers root over SSH. The script rule is in the file
+   adapter's resolver (`script_resolve()`), the `--from` rule in `install_from()` of `man.c` and
+   `tzzone.c`, both over `path_is_root_only()` (cron's check, renamed); one question at a time
+   is `shell_question_taken()` (`src/shell/question.c`), asked by every flow that keeps one
+   question's state in a static (§8.1's three, and `tls roots approve`, `wifi set` and `wifi
+   add`, `key add <users>`, `sd format` and `man install --clean`, which the audit found keep one
+   too). The refusal names the holder as §6.3 does: `console`, or `alice/2` (the shell has the
+   session's slot for it).
 5. **The gates** (§8.1): root over SSH gets root's rights; the prompt; the record of changes;
    the manual pages, the lint and the docs.

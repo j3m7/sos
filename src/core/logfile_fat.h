@@ -3,8 +3,8 @@
 //
 // The log files' card side (core/logfile.h's hooks that touch the card): append, rotate, the
 // time of the last rotation, and whether the last failure was only for a while. Through the file
-// layer (src/fs) as FS_SYSTEM, so tests/test_logfile_fat.c runs it with the writer over the
-// layer's FatFs backend on real FatFs (FF_FS_LOCK as on the board), wrapped as in the firmware.
+// layer (src/fs) as FS_SYSTEM, so tests/test_logfile_fs.c runs it with the writer over the
+// layer's card in memory, and over ext4 as its twin.
 
 #ifndef SOS_LOGFILE_FAT_H
 #define SOS_LOGFILE_FAT_H

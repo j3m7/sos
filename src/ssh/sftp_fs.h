@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // File functions for wolfSSH's SFTP server (see src/ssh/sftp_wolf.c), on the SD card through the
-// file layer (src/fs), as FS_USER (docs/design/ext4.md §4.1).
+// file layer (src/fs), as the credential of the session being served (docs/design/users.md §7).
 
 #ifndef SOS_SFTP_FS_H
 #define SOS_SFTP_FS_H
@@ -33,6 +33,18 @@
 // order; only a resumed or odd transfer leaves one at all.
 #define SFTP_FS_GAP_MAX (1024 * 1024)
 
+// The session being served. wolfSSH's file calls carry none, so the SSH server (sshd.c) names it
+// around each SFTP step: its user's uid, and whether its login is still valid (a key listed for
+// that user, checked at the start of the step). Every call in a step is then made as that user's
+// credential (files_cred_of(uid, false): no shell, so not the console), and fails in a step
+// for a login that isn't valid. With none named the calls are made as FS_USER, the unprivileged
+// credential. One step at a time: the server serves one session at a time, from the main loop.
+void sftp_fs_serving(uint16_t uid, bool login_valid);
+void sftp_fs_serving_end(void);
+// The credential the calls are made with now: the session's, FS_USER with none named, NULL for a
+// session whose login isn't valid (nothing is served then).
+const fs_cred_t *sftp_fs_cred(void);
+
 // `flags` are the SFTP_FS_* above. Returns a descriptor, or -1. Each open file is a heap block
 // (the layer's fs_file_t), at most SFTP_MAX_OPEN with the directory handles (sftp_fs.c).
 int sftp_fs_open(const char *path, int flags);
@@ -41,7 +53,7 @@ int sftp_fs_open(const char *path, int flags);
 int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offset);
 int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int *offset);
 int sftp_fs_close(int fd);
-// Directory handles (OPENDIR, CLOSE), opened through the file layer as FS_USER. Each holds a
+// Directory handles (OPENDIR, CLOSE), opened through the file layer as the session's credential. Each holds a
 // FatFs lock slot while open, so they are counted: SFTP_MAX_DIRS_SESSION per session (`session`
 // names it: wolfSSH's WOLFSSH), and SFTP_MAX_DIRS in all, within SFTP_MAX_OPEN with the open
 // files (sftp_fs.c). opendir returns 0, or -1 (refused, or the layer failed); closedir gives one
@@ -61,8 +73,8 @@ int sftp_fs_rmdir(const char *path);
 
 // SETSTAT and FSETSTAT (sftp_wolf.c, #676). FAT keeps one time per entry, the modification time,
 // and has no owner or Unix permissions: sizes and modification times are set; owner and
-// permission changes, and access times, are accepted and ignored. Every one passes
-// files_write_allowed() for the path (a handle's: the one it was opened with), and the path must
+// permission changes, and access times, are accepted and ignored. Every one passes the write
+// rule (fs_may_change()) for the path (a handle's: the one it was opened with), and the path must
 // exist as an entry: not the root, nor a path ending in "." or "..", which FatFs can't stat. Each
 // returns 0, or -1 on failure.
 int sftp_fs_setstat_check(const char *path);    // for an owner or permission change
