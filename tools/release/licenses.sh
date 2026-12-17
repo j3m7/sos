@@ -105,8 +105,9 @@ done
 lwext4_var='${LWEXT4_DIR}/'
 [[ -s $lwext4_list && -s $lwext4_users ]] ||
     { echo "licenses: no $lwext4_list or no $lwext4_users" >&2; exit 1; }
-[[ $(grep -c 'LWEXT4_SOURCES' "$lwext4_list") == 1 ]] ||
-    { echo "licenses: $lwext4_list names LWEXT4_SOURCES more than once: one list is read" >&2; exit 1; }
+named=$(grep -c 'LWEXT4_SOURCES' "$lwext4_list" || true)
+[[ $named == 1 ]] ||
+    { echo "licenses: $lwext4_list names LWEXT4_SOURCES $named times: the list is read where it is set, once" >&2; exit 1; }
 built_list=$(awk '/^set\(LWEXT4_SOURCES/ { on = 1; sub(/^set\(LWEXT4_SOURCES/, "") }
     on { sub(/#.*/, ""); end = sub(/\).*/, ""); for (i = 1; i <= NF; i++) print $i; if (end) exit }' \
     "$lwext4_list")
