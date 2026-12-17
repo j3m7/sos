@@ -10,7 +10,23 @@
 #ifndef SOS_MAIL_READ_H
 #define SOS_MAIL_READ_H
 
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "fs/fs.h"
 #include "shell/shell.h"
+
+// Where a folder is, as `mail list` finds it (the mail reader opens a folder the same way): from
+// what the user typed (INBOX, the server's name in modified UTF-7, or the name as shown, with '/'
+// or '.' between levels), the folder's card name into `mapped` ("" for INBOX) and its state file
+// into `state`, as `who`. False if none of those spellings has been synced. Keep the name as it
+// was typed for anything sent to the server (`mail sync`'s folder argument accepts the server's
+// name, the shown name or INBOX, mail_cmd.c only_matches()), not `mapped`, which is the card's.
+bool mail_folder_resolve(const fs_cred_t *who, const char *account, const char *folder,
+                         char *mapped, size_t cap, char *state, size_t state_cap);
+// The folder's Maildir ("/var/mail/<account>[/<mapped>]") from the account and `mapped`. False
+// if it doesn't fit in `cap`.
+bool mail_folder_maildir(const char *account, const char *mapped, char *out, size_t cap);
 
 void mail_list_cmd(shell_t *sh, const char *account, const char *folder);
 void mail_read_cmd(shell_t *sh, const char *account, const char *number, const char *folder,
