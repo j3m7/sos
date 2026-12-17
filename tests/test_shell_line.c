@@ -136,7 +136,7 @@ static int job_ask_step;                    // the step that asks a question (0:
 static int job_silent;                      // steps from the first that print nothing
 static int piped_seen = -1;                 // shell_output_piped() in the last "probe" or job step
 static int job_space;                       // shell_write_space() its last step saw
-static int call_seen = -1;                  // shell_captured_call() in the last job step
+static int call_seen = -1;                  // shell_captured_for_view() in the last job step
 static int pending_seen = -1;               // shell_question_pending(fake_answer) in the last step
 static void fake_answer(shell_t *sh, char *answer, void *arg);
 
@@ -162,7 +162,7 @@ static bool wait_step(shell_t *sh, void *arg, bool cancel) {
 static bool fake_job(shell_t *sh, void *arg, bool cancel) {
     CHECK(arg == &job_arg_token);
     piped_seen = shell_output_piped(sh);
-    call_seen = shell_captured_call(sh);
+    call_seen = shell_captured_for_view(sh);
     pending_seen = shell_question_pending(sh, fake_answer);
     job_calls++;
     if (cancel) {
@@ -3694,7 +3694,7 @@ typedef struct {
 static hand_t hands[4];
 static int hand_calls[4], hand_cancels[4];
 static const char *hand_nested;             // what a capture started from a step was told
-static int hand_seen_call[4];               // shell_captured_call() in each job's last step
+static int hand_seen_call[4];               // shell_captured_for_view() in each job's last step
 static int entry_seen_call = -1;            // ... and in the entry
 
 static int hand_id(const hand_t *h) {
@@ -3710,7 +3710,7 @@ static bool hand_step(shell_t *s, void *arg, bool cancel) {
         return false;
     }
     shell_printf(s, "job %d step %d\n", id, ++h->n);
-    hand_seen_call[id] = shell_captured_call(s);
+    hand_seen_call[id] = shell_captured_for_view(s);
     if (h->n == 1 && h->fail)
         shell_job_failed(s);
     if (h->n == 1 && h->early == THEN_RAW)
@@ -3763,7 +3763,7 @@ static void entry_fail(shell_t *s, void *arg) {
 }
 
 static void entry_hand(shell_t *s, void *arg) {
-    entry_seen_call = shell_captured_call(s);
+    entry_seen_call = shell_captured_for_view(s);
     shell_printf(s, "entry\n");
     shell_run_job(s, hand_step, arg);
 }
@@ -3972,18 +3972,18 @@ TEST(capture_cancel_in_every_state) {
     CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
     CHECK(hand_calls[1] == 1 && hand_cancels[1] == 1 && heap_tag_used(HEAP_EDIT) == 0);
     // A step that returns true although it started a job: the job it started is the capture's
-    // (the first, ended once); nothing is left running or parked after a cancel.
+    // (the first is not stepped or ended again); nothing is left running or parked after a cancel.
     hand_reset();
     hands[0] = (hand_t){.steps = 1, .then = THEN_JOB_AND_GO_ON};
     hands[1] = (hand_t){.steps = 5};
     CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
     CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
-    CHECK(hand_cancels[0] == 1 && hand_calls[1] == 0);
+    CHECK(hand_cancels[0] == 0 && hand_calls[1] == 0);
     HOST_INTACT();
     CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
     CHECK(hand_calls[1] == 1 && hand_cancels[1] == 0);
     CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
-    CHECK(hand_cancels[0] == 1 && hand_cancels[1] == 1 && !piped_now());
+    CHECK(hand_cancels[0] == 0 && hand_cancels[1] == 1 && !piped_now());
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
     CHECK_OUT("");
     HOST_INTACT();
@@ -4077,47 +4077,47 @@ TEST(capture_failure_is_the_captures_not_the_hosts) {
     type("\x11");
 }
 
-TEST(shell_captured_call_tells_the_captures_apart) {
+TEST(shell_captured_for_view_tells_the_captures_apart) {
     start(&io_plain);
-    CHECK(!shell_captured_call(&sh));                       // a real line, nothing running
+    CHECK(!shell_captured_for_view(&sh));                       // a real line, nothing running
     type("raw\r");
     clear_out();
     char *text;
     size_t len;
     bool failed;
     const char *why;
-    CHECK(!shell_captured_call(&sh));                       // the host alone
+    CHECK(!shell_captured_for_view(&sh));                       // the host alone
     // A watched line: false in its steps, though the output is piped.
     job_steps = 2;
     job_partial = false;
     char line[] = "job";
     call_seen = -1;
     CHECK(shell_capture_start(&sh, line, 4096) == NULL);
-    CHECK(!shell_captured_call(&sh));
+    CHECK(!shell_captured_for_view(&sh));
     CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
-    CHECK(piped_seen == 1 && call_seen == 0 && !shell_captured_call(&sh));
+    CHECK(piped_seen == 1 && call_seen == 0 && !shell_captured_for_view(&sh));
     CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
     heap_release(HEAP_EDIT, text);
-    CHECK(!shell_captured_call(&sh));
+    CHECK(!shell_captured_for_view(&sh));
     // A C entry: true in the entry, its job and the job handed over to; false when it is over.
     hand_reset();
     hands[0] = (hand_t){.steps = 1, .then = THEN_JOB};
     hands[1] = (hand_t){.steps = 1};
     CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
-    CHECK(entry_seen_call == 1 && shell_captured_call(&sh));
+    CHECK(entry_seen_call == 1 && shell_captured_for_view(&sh));
     CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
-    CHECK(hand_seen_call[0] == 1 && shell_captured_call(&sh));
+    CHECK(hand_seen_call[0] == 1 && shell_captured_for_view(&sh));
     CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
     CHECK(hand_seen_call[1] == 1);
     heap_release(HEAP_EDIT, text);
-    CHECK(!shell_captured_call(&sh));
+    CHECK(!shell_captured_for_view(&sh));
     // Cancelled, refused: false after, too.
     CHECK(shell_capture_call(&sh, entry_say, say_hello, 64) == NULL);
-    CHECK(shell_captured_call(&sh));
+    CHECK(shell_captured_for_view(&sh));
     CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
-    CHECK(!shell_captured_call(&sh));
+    CHECK(!shell_captured_for_view(&sh));
     CHECK(shell_capture_call(&sh, entry_raw, NULL, 64) != NULL);
-    CHECK(!shell_captured_call(&sh));
+    CHECK(!shell_captured_for_view(&sh));
     type("\x11");
 }
 
@@ -9739,7 +9739,7 @@ TEST_MAIN(
     RUN(capture_cancel_in_every_state);
     RUN(capture_refuses_a_question_or_a_raw_job_from_a_later_job_too);
     RUN(capture_failure_is_the_captures_not_the_hosts);
-    RUN(shell_captured_call_tells_the_captures_apart);
+    RUN(shell_captured_for_view_tells_the_captures_apart);
     RUN(capture_call_full_block_ends_the_job_and_the_one_after);
     RUN(capture_while_one_runs_is_refused);
     RUN(full_screen_job_gets_ctrl_z_and_shift_keys);

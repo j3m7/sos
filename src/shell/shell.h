@@ -528,7 +528,7 @@ const char *shell_capture_call(shell_t *sh, shell_capture_fn fn, void *arg, size
 // `watch` line (shell_capture_start()), a real line. The mail commands need it where
 // shell_output_piped() is true for a capture too: that means "a line with stages" to them (no
 // editor, text to the output), and the reader's own captured run is not that.
-bool shell_captured_call(const shell_t *sh);
+bool shell_captured_for_view(const shell_t *sh);
 
 // Whether a typed line asks for the background: its text (trailing spaces aside) ends in a word
 // '&' of its own, " &" or the whole line "&". A quoted or escaped '&' (`say '&'`, `say \&`) is a
@@ -571,8 +571,8 @@ typedef enum {
 //
 // A job may start a second job (`mail reply`: render, then a quote step, then the editor; `mail
 // send`: build, a question, the send): whenever sh->job.fn is set after a step, whatever the step
-// returned, that job is the captured one and is stepped from the next pass (a step that returned
-// true is ended first, once). The caller sees MORE all the while, and its own job (sh->job: step,
+// returned, that job is the captured one and is stepped from the next pass (a step that replaced itself
+// returns true, as mime_view.h's rule has it: it is not called again). The caller sees MORE all the while, and its own job (sh->job: step,
 // key, failed, wait) is put aside around every step and never replaced. A job's failure
 // (shell_job_failed()) is *failed of the capture, never the host's. A raw-mode job or a question
 // started at any step of any job is refused as at the start: the capture ends, GONE, *why says "it

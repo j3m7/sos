@@ -1280,12 +1280,12 @@ const char *shell_capture_call(shell_t *sh, shell_capture_fn fn, void *arg, size
     const char *why = capture_open(sh, cap);
     if (why)
         return why;
-    p->call = true;                         // for shell_captured_call(); pipe_reset() clears it
+    p->call = true;                         // for shell_captured_for_view(); pipe_reset() clears it
     capture_call_t c = {fn, arg};
     return capture_launch(sh, capture_enter, &c);
 }
 
-bool shell_captured_call(const shell_t *sh) {
+bool shell_captured_for_view(const shell_t *sh) {
     return sh->job.pipe.sink == PIPE_SINK_CAPTURE && sh->job.pipe.call;
 }
 
@@ -1314,10 +1314,8 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
         next = NULL;
         raw = false;
     }
-    if (next && more) {                     // it started a job and says it goes on, a step that is
-        capture_end(sh, step, arg);         // no longer its own: the job it started is the capture's
-        more = false;                       // from here, whatever the step returned
-    }
+    if (next)                               // a step that replaced itself says "go on" (mime_view.h):
+        more = false;                       // the job it started is the capture's, whatever it returned
     if (more && p->done && !sh->ask.fn && !cancel) {     // a screen's worth: ended quietly
         capture_end(sh, step, arg);
         more = false;
