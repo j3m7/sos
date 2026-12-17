@@ -2030,23 +2030,22 @@ if (TARGET wolfcrypt_host)
     target_link_libraries(test_tz_install PRIVATE zlib_host wolfcrypt_host)
     add_test(NAME tz_install COMMAND test_tz_install)
 endif()
-# src/files/rm.c and walk.c on real FatFs, through the file layer's FatFs backend (#675, #1196):
-# rm -r deletes a tree while reading it,
+# src/files/rm.c and walk.c through the file layer over its card in memory (#675, #1196), and
+# over ext4 as test_rm_ext4 (sos_ext4_twin below): rm -r deletes a tree while reading it,
 # deeper than the walk keeps open and wider than a step; refusals delete nothing (a working
-# directory however spelled, another shell's, another rm -r's tree); what can't go stays with
-# its parents (a full lock table too); a card change, a slow client, Ctrl-C and a session
-# ending close everything; rm deletes as its shell, and ':' or a control character is an invalid
-# name (decision 25). exFAT.
-add_executable(test_rm_fatfs ${SOS_ROOT}/src/core/loopwake.c test_rm_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/rm.c
+# directory however spelled, another shell's, a script's, another rm -r's tree); what can't go
+# stays with its parents (an open file, a removal the card fails, a path too long); a card
+# change, a slow client, Ctrl-C and a session ending close everything; rm deletes as its shell,
+# and ':' or a control character is an invalid name (decision 25); mv and cp into a directory,
+# long names, the full card.
+add_executable(test_rm ${SOS_ROOT}/src/core/loopwake.c test_rm.c ${SOS_ROOT}/src/files/rm.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_FAT_SRC})
-target_include_directories(test_rm_fatfs BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
-target_include_directories(test_rm_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${FS_MEM_SRC})
+target_include_directories(test_rm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_libraries(test_rm_fatfs PRIVATE fatfs_host)
-add_test(NAME rm_fatfs COMMAND test_rm_fatfs)
+target_compile_definitions(test_rm PRIVATE FS_MEM_ENTRIES=1024)   # 672 in one tree
+add_test(NAME rm COMMAND test_rm)
 # src/files/du.c on the walker, on real FatFs (#680): the space used is what the card lost
 # making the tree (files rounded to clusters, directories' own clusters); per directory and
 # -s lines, -b, arguments, an unreadable name, a directory bigger than a step, a slow client,
@@ -2784,7 +2783,7 @@ target_sources(test_mail_cmd_psram_pico2 PRIVATE stub_shell_waits.c)
 target_sources(test_mail_cmd PRIVATE stub_shell_waits.c)
 target_sources(test_man_install PRIVATE stub_shell_waits.c)
 target_sources(test_mime_view PRIVATE stub_shell_waits.c)
-target_sources(test_rm_fatfs PRIVATE stub_shell_waits.c)
+target_sources(test_rm PRIVATE stub_shell_waits.c)
 target_sources(test_samepath_fatfs PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_empty_path PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_fs PRIVATE stub_shell_waits.c)
@@ -2843,6 +2842,7 @@ sos_ext4_twin(test_gzip)
 sos_ext4_twin(test_tar)
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)
+sos_ext4_twin(test_rm)
 sos_ext4_twin(test_sftp_fs)
 if (TARGET test_sftp_readdir_wolfssh)
     sos_ext4_twin(test_sftp_readdir_wolfssh)
