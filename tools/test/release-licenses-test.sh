@@ -130,18 +130,22 @@ if [[ $got == 0 && -s $tmp/out/$bundle ]]; then
         grep -qF -- "$want" "$lw" || missing+=" [$want]"
     done
     if [[ -z $missing ]] && ! grep -q 'ext4_xattr\.c ====\|^#include\|^#define' "$lw" &&
-       cmp -s "$d/lwext4-gpl-2.0.txt" lib/lwext4/LICENSE; then
+       cmp -s "$d/lwext4-gpl-2.0.txt" "$root/lib/lwext4/LICENSE"; then
         ok "lwext4.txt has each file's own notice, and its GPL text is upstream's LICENSE"
     else
         fail "lwext4's notices: missing$missing, or code or ext4_xattr.c in $lw, or another GPL text"
     fi
     # The sections are in the C locale's order whatever the caller's is, so the bundle's bytes
     # are the same wherever it is made: ext4.c before ext4_balloc.c ('.' sorts before '_' in C,
-    # after it in en_US.UTF-8, which run() asks for where the machine has it).
+    # after it in en_US.UTF-8, which run() asks for). A machine without that locale can't show
+    # the difference, and says so.
     sections=$(grep '^==== lwext4: ' "$lw")
-    if [[ $(grep -n 'src/ext4\.c ====' <<< "$sections" | cut -d: -f1) -lt \
-          $(grep -n 'src/ext4_balloc\.c ====' <<< "$sections" | cut -d: -f1) ]]; then
-        ok "lwext4.txt's sections are in the C locale's order"
+    first=$(grep -n 'src/ext4\.c ====' <<< "$sections" | cut -d: -f1)
+    second=$(grep -n 'src/ext4_balloc\.c ====' <<< "$sections" | cut -d: -f1)
+    if [[ $utf8 == C ]]; then
+        echo "skipped: lwext4.txt's order under another locale (this machine has no en_US.UTF-8)"
+    elif [[ -n $first && -n $second && $first -lt $second ]]; then
+        ok "lwext4.txt's sections are in the C locale's order, made under $utf8"
     else
         fail "lwext4.txt's sections aren't in the C locale's order"; echo "$sections" | head -5
     fi
@@ -193,12 +197,19 @@ with_list 's|${LWEXT4_DIR}/src/ext4_trans.c)|${LWEXT4_DIR}/src/ext4-new.c ${LWEX
 LWEXT4_LIST=$list refused "lwext4: two files on a line, one without a notice" "$tmp/out-lw-two"
 with_list 's|^set(LWEXT4_SOURCES$|set(LWEXT4_FILES|'
 LWEXT4_LIST=$list refused "lwext4: no list read" "$tmp/out-lw-none"
+{ cat "$root/cmake/lwext4.cmake"; echo 'list(APPEND LWEXT4_SOURCES ${LWEXT4_DIR}/blockdev/linux/file_dev.c)'; } > "$list"
+LWEXT4_LIST=$list refused "lwext4: a file appended to the list" "$tmp/out-lw-append"
 printf 'target_sources(sos PRIVATE ${LWEXT4_SOURCES} ${LWEXT4_XATTR_SOURCES})\n' > "$tmp/users.txt"
 LWEXT4_USERS=$tmp/users.txt refused "lwext4: the image builds ext4_xattr.c" "$tmp/out-lw-users"
+printf 'target_sources(sos PRIVATE ${LWEXT4_DIR}/src/ext4_xattr.c)\n' > "$tmp/users.txt"
+LWEXT4_USERS=$tmp/users.txt refused "lwext4: the image builds ext4_xattr.c by its path" "$tmp/out-lw-path"
+LWEXT4_USERS=$tmp/none.txt refused "lwext4: no file to read the image's sources from" "$tmp/out-lw-nousers"
+LWEXT4_LIST=$tmp/none.cmake refused "lwext4: no list file" "$tmp/out-lw-nolist"
 }
-with_list 's|^$||'
+# shellcheck disable=SC2016
+with_list 's|^    ${LWEXT4_DIR}/src/ext4_fs.c$|    # a comment in the list\n&  # and one after a name|'
 out=$(LWEXT4_LIST=$list run "$tmp/out-lw-same"); got=$?
-if [[ $got == 0 ]]; then ok "lwext4: the list as it is, read from another file"
+if [[ $got == 0 ]]; then ok "lwext4: the list as it is, with comments in it, read from another file"
 else fail "lwext4: the real list refused: exit $got"; echo "$out" | sed 's/^/  /'; fi
 
 # package.sh refuses a bundle without each text it lists: the list is this bundle's, so a text

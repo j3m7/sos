@@ -98,12 +98,17 @@ for f in "$lwext4"/src/*.c "$lwext4"/include/*.h "$lwext4"/include/misc/*.h; do
 done
 # Every file of LWEXT4_SOURCES (cmake/lwext4.cmake), the list an image builds, is among them:
 # one added there under a directory the loop above doesn't read stops here instead of shipping
-# without its notice. ext4_xattr.c is in a list of its own, which no image may use until this
-# script takes its notice too.
+# without its notice. The list is named once in its file, so nothing is added to it out of this
+# check's sight. ext4_xattr.c is in a list of its own, and CMakeLists.txt may name neither it
+# nor that list until this script takes its notice too.
 # shellcheck disable=SC2016  # ${LWEXT4_DIR} is CMake's text, matched as it stands
 lwext4_var='${LWEXT4_DIR}/'
+[[ -s $lwext4_list && -s $lwext4_users ]] ||
+    { echo "licenses: no $lwext4_list or no $lwext4_users" >&2; exit 1; }
+[[ $(grep -c 'LWEXT4_SOURCES' "$lwext4_list") == 1 ]] ||
+    { echo "licenses: $lwext4_list names LWEXT4_SOURCES more than once: one list is read" >&2; exit 1; }
 built_list=$(awk '/^set\(LWEXT4_SOURCES/ { on = 1; sub(/^set\(LWEXT4_SOURCES/, "") }
-    on { end = sub(/\).*/, ""); for (i = 1; i <= NF; i++) print $i; if (end) exit }' \
+    on { sub(/#.*/, ""); end = sub(/\).*/, ""); for (i = 1; i <= NF; i++) print $i; if (end) exit }' \
     "$lwext4_list")
 built=0
 while read -r s; do
@@ -115,8 +120,8 @@ while read -r s; do
     built=$((built + 1))
 done <<< "$built_list"
 ((built >= 1)) || { echo "licenses: no lwext4 sources read from cmake/lwext4.cmake" >&2; exit 1; }
-if grep -q 'LWEXT4_XATTR_SOURCES' "$lwext4_users"; then
-    echo "licenses: CMakeLists.txt uses LWEXT4_XATTR_SOURCES, and ext4_xattr.c's notice isn't taken" >&2
+if grep -q 'LWEXT4_XATTR_SOURCES\|ext4_xattr' "$lwext4_users"; then
+    echo "licenses: $lwext4_users builds ext4_xattr.c, and its notice isn't taken" >&2
     exit 1
 fi
 take "$lwext4/LICENSE" lwext4-gpl-2.0
