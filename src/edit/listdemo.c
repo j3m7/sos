@@ -371,10 +371,14 @@ static void demo_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, boo
         return;
     }
     if (key == 'w') {
+#if SOS_HAVE_FILES
         char why[160];
         d->editing = edit_file_show(h, "listdemo.txt", why, sizeof(why));
         if (!d->editing)
             list_message(l, why);
+#else
+        list_message(l, "no card in this build: the editor opens a file on it");
+#endif
         return;
     }
     if (key == 'e') {
