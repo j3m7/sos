@@ -3101,6 +3101,59 @@ static bool sub_asked(const shell_t *sh) {
     return sh->jobs.cur ? sh->jobs.cur->ask.fn != NULL : sh->ask.fn != NULL;
 }
 
+// The dispatch with its gate (users.md §8, one layer under the bodies' own): the command in
+// `tables` named argv[0], refused unless the shell's rights hold the SHELL_ROOT / SHELL_CONSOLE
+// flag of the command, or of the subcommand words typed after it (the same walk of the words the
+// script and cron check makes, sub_check_cmd()). Refused with the helpers' words, naming the
+// words up to the one that is flagged; the command's own check still runs when it is allowed.
+// False if there is no such command (run_line() says so).
+bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv) {
+    const char *cmd = argv[0];
+    for (const shell_cmd_t *const *t = tables; t && *t; t++)
+        for (const shell_cmd_t *c = *t; c->name; c++) {
+            if (strcmp(cmd, c->name))
+                continue;
+            unsigned granted = shell_rights(sh);
+            unsigned need = c->flags & (SHELL_ROOT | SHELL_CONSOLE);
+            int upto = 0;
+            if (!(need & ~granted)) {
+                need = 0;
+                const shell_word_t *list = c->words;
+                for (int j = 1; j < argc && argv[j] && list && !(list->flags & SHELL_VALUES); j++) {
+                    const shell_word_t *found = NULL;
+                    for (const shell_word_t *x = list; x->name && !found; x++)
+                        if (!strcmp(x->name, argv[j]))
+                            found = x;
+                    if (!found)
+                        break;
+                    if (found->flags & (SHELL_ROOT | SHELL_CONSOLE) & ~granted) {
+                        need = found->flags & (SHELL_ROOT | SHELL_CONSOLE);
+                        upto = j;
+                        break;
+                    }
+                    list = found->words;
+                }
+            }
+            if (need & ~granted) {
+                char what[96];
+                size_t n = 0;
+                for (int k = 0; k <= upto && n < sizeof(what); k++)
+                    n += (size_t)snprintf(what + n, sizeof(what) - n, k ? " %.24s" : "%.24s", argv[k]);
+                if (need & SHELL_CONSOLE & ~granted)
+                    shell_refuse_console(sh, what);
+                else
+                    shell_refuse_root(sh, what);
+                return true;
+            }
+            if (c->runv)
+                c->runv(sh, argc, argv);
+            else
+                c->run(sh, words_join(argc, argv));
+            return true;
+        }
+    return false;
+}
+
 #if SOS_HAVE_FILES
 // What only the card's commands call: the file marks (files.c), and a script's or cron's line
 // (script.c, cron.c), checked and run here. With no card, nothing calls them (#1097).

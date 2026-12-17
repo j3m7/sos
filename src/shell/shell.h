@@ -495,6 +495,10 @@ bool shell_jobs_warn(shell_t *sh, const char *who, const char *rest);
 // says so on the terminal (a wrong argument count is the handler's to say: true). Implemented by
 // the command module (shell.c); shell_core.c (line editing) calls it.
 bool shell_execute(shell_t *sh, int argc, char **argv);
+// shell_execute()'s lookup, with the gate on the SHELL_ROOT / SHELL_CONSOLE flags of the command and
+// its subcommand words (shell_core.c): refuses a shell without the rights, as the bodies' own checks
+// do. True if the command exists, whether it ran or was refused.
+bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv);
 
 // Show `len` bytes of `text`, a HEAP_EDIT block that the callee owns from here on, in the pager
 // under `name` (`<command> | more`). Implemented by the command module (shell.c); shell_core.c

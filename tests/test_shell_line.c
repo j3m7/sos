@@ -8303,6 +8303,76 @@ TEST(a_script_runs_what_the_users_rights_allow) {
     shell_end(&sh);
 }
 
+// The dispatch's own gate (shell_dispatch(), users.md §8): a command, or a subcommand word typed
+// after it, flagged SHELL_ROOT or SHELL_CONSOLE is refused to a shell without that right before
+// its body runs. A table of the three kinds of word, run as the three actors: the console, root
+// over SSH and an ordinary user.
+static void dispatch_body(shell_t *s, int argc, char **argv) {
+    shell_printf(s, "<ran");
+    for (int i = 0; i < argc; i++)
+        shell_printf(s, " %s", argv[i]);
+    shell_printf(s, ">\n");
+}
+static const shell_word_t dispatch_sub[] = {
+    {"read", NULL, 0}, {"change", NULL, SHELL_ROOT}, {"wipe", NULL, SHELL_CONSOLE},
+    {"deep", (const shell_word_t[]){{"more", NULL, SHELL_ROOT}, {NULL, NULL, 0}}, 0},
+    {NULL, NULL, 0}};
+static const shell_cmd_t dispatch_cmds[] = {
+    {"anyc", NULL, dispatch_body, dispatch_sub, 0},
+    {"rootc", NULL, dispatch_body, NULL, SHELL_ROOT},
+    {"consolec", NULL, dispatch_body, NULL, SHELL_CONSOLE},
+    {NULL, NULL, NULL, NULL, 0}};
+static const shell_cmd_t *const dispatch_tables[] = {dispatch_cmds, NULL};
+
+TEST(the_dispatch_refuses_a_word_the_shell_has_no_right_to) {
+    static const struct {
+        const char *line;
+        bool console, root_ssh, user;          // who runs it
+    } rows[] = {
+        {"anyc", true, true, true},         {"anyc read", true, true, true},
+        {"anyc change", true, true, false}, {"anyc wipe", true, false, false},
+        {"anyc deep more", true, true, false}, {"anyc deep", true, true, true},
+        {"rootc", true, true, false},       {"rootc x y", true, true, false},
+        {"consolec", true, false, false},
+    };
+    static const struct {
+        const shell_io_t *io;
+        uint16_t uid;
+        const char *user;
+    } actors[] = {{&io_admin, 0, "root"}, {&io_noterm, 0, "root"}, {&io_noterm, 1000, "alice"}};
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+        for (unsigned a = 0; a < 3; a++) {
+            start_as(actors[a].io, actors[a].uid, actors[a].user);
+            clear_out();
+            char text[48], *argv[8];
+            snprintf(text, sizeof(text), "%s", rows[i].line);
+            int argc = 0;
+            for (char *w = strtok(text, " "); w && argc < 7; w = strtok(NULL, " "))
+                argv[argc++] = w;
+            argv[argc] = NULL;
+            CHECK(shell_dispatch(&sh, dispatch_tables, argc, argv));
+            bool allowed = a == 0 ? rows[i].console : a == 1 ? rows[i].root_ssh : rows[i].user;
+            char ran[64];
+            snprintf(ran, sizeof(ran), "<ran %s", argv[0]);
+            if (allowed) {
+                CHECK_HAS(ran);
+                CHECK_LACKS("needs root");
+                CHECK_LACKS("only on the serial console");
+            } else {
+                CHECK_LACKS("<ran");
+                CHECK_HAS(a == 2 && strstr(rows[i].line, "wipe") == NULL &&
+                          strcmp(rows[i].line, "consolec")
+                              ? "needs root: log in as root"
+                              : "only on the serial console");
+            }
+            shell_end(&sh);
+        }
+    start_as(&io_admin, 0, "root");
+    char nosuch[] = "nosuch", *none[] = {nosuch, NULL};
+    CHECK(!shell_dispatch(&sh, dispatch_tables, 1, none));      // no such command: false
+    shell_end(&sh);
+}
+
 TEST(tab_follows_the_users_rights_and_the_channels) {
     // setup is the console's (SHELL_CONSOLE): never offered over SSH, root or not.
     // `timectl sync sntp` is root's (SHELL_ROOT): offered to root on either channel, to nobody else.
@@ -9536,6 +9606,7 @@ TEST_MAIN(
     RUN(the_prompt_shows_root);
     RUN(a_script_runs_what_the_users_rights_allow);
     RUN(tab_follows_the_users_rights_and_the_channels);
+    RUN(the_dispatch_refuses_a_word_the_shell_has_no_right_to);
     RUN(a_script_changed_while_running_stops);
     RUN(scripts_nest_four_deep_at_most);
     RUN(ctrl_c_and_kill_stop_a_script_at_its_line);

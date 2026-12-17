@@ -3159,18 +3159,7 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len) {
 }
 
 bool shell_execute(shell_t *sh, int argc, char **argv) {
-    // The console's lock was checked on the raw line (run_line(), login_gate()).
-    // A `runv` handler gets the words; a `run` handler the rest joined, single-spaced (NULL
-    // without any).
-    const char *cmd = argv[0];
-    for (const shell_cmd_t *const *t = command_tables; *t; t++)
-        for (const shell_cmd_t *c = *t; c->name; c++)
-            if (!strcmp(cmd, c->name)) {
-                if (c->runv)
-                    c->runv(sh, argc, argv);
-                else
-                    c->run(sh, words_join(argc, argv));
-                return true;
-            }
-    return false;                           // run_line() says so, on the terminal
+    // The console's lock was checked on the raw line (run_line(), login_gate()); the rights of
+    // the words are checked by shell_dispatch(), which looks the command up in the tables.
+    return shell_dispatch(sh, command_tables, argc, argv);   // false: run_line() says so
 }
