@@ -342,10 +342,11 @@ class Ssh(_Channel):
         text = self.wait_for(r"(?:" + re.escape(PROMPT) + r"$|Permission denied[^\n]*)", 20)
         if "Permission denied" in text:
             name = self._login_name()
+            picked = "" if self.user else f"Without --user, ssh logs in as {name!r}. "
             raise Error(
                 f"ssh login to {self.host} refused for the name {name!r}: the board has no such "
                 "user, or this machine's key is not listed for it (the board does not say which). "
-                f"Without --user, ssh logs in as {name!r}. Give --user <name> for a user the key is "
+                f"{picked}Give --user <name> for a user the key is "
                 "listed for (the board's console: `user` lists the users, `key list` the keys), "
                 "or add one: `user add <name>`, `key add <name> <key>`.")
         self.drain(quiet=0.5, limit=3.0)
