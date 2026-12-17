@@ -2310,14 +2310,17 @@ change in that pull request and not in step 5 or 7:
 
 Where the in-memory card now gives ext4's answer, the FAT side and the `#ifdef` go. A branch
 stays only where the two cards differ for a reason that is no rule of ext4's. As that pull
-request settled it, two do. The in-memory card lists in the order of its slots, not ext4's hash
-order: the shared tests compare listings as sets, and one case in `test_tar.c`, which fails the
+request settled it, two reasons do. The in-memory card lists in the order of its slots (the
+order its entries were made in, while none is removed), not ext4's hash order. So the twin
+compares listings as sets, and the in-memory run keeps the checks of order it had, which say
+that `ls`, the shell's completion and SFTP's replies give a directory's entries as they come
+(`test_files.c`, `test_sftp_readdir_wolfssh.c`); and one case in `test_tar.c`, which fails the
 fifth read of a directory and so depends on which entry comes fifth, keeps a branch. And an
 ext4 root has `lost+found` where the in-memory card starts empty: `test_files.c` keeps one
 macro for the counts and lines that differ by it. The longest path is the same on both now
-(511 bytes), and a directory's size is whole 4096-byte blocks on both, so those branches went
-(the differential test leaves a directory's size out: an ext4 directory keeps the blocks it
-grew to).
+(511 bytes), and so is a small directory's size (two 4096-byte blocks, which the differential
+test compares; past a block of entries the in-memory card's figure is only near the card's),
+so those branches went.
 `test_tar.c`'s count of calls differed only because the in-memory side asked for FatFs's lock,
 which the same pull request stopped, so that branch went too, and `card_cased()` with it:
 `test_fs_layer.c` alone still calls `fs_name_fold()`, and is edited again in step 7 when it
@@ -2364,8 +2367,8 @@ names the package. CI installs it already.
 - **The fold's tests change before step 7.** Those over the in-memory card change in this
   step, with the card (the table in §18.2). Those over FatFs's fold change in step 5:
   `fs_fat_fold.c` goes there and `ffunicode.c` in step 6, and from step 5 `fs_name_fold()` is
-  the identity in every image. Step 7 removes what is by then dead, and the two tests that
-  still call it are edited then.
+  the identity in every image. Step 7 removes what is by then dead, and `test_fs_layer.c`,
+  the one test that still calls it, is edited then.
 - **Step 5 takes `timeconv_to_fat()`**, which §6 lists and §17's row doesn't name, with its
   cases in `test_timeconv`.
 - **Step 4 needs this step's moves first.** Every FatFs test runs through the tables

@@ -4,7 +4,7 @@
 // Unit tests for src/ssh/sftp_fs.c, the SFTP server's file functions, with the real
 // src/files/files.c behind them: when an upload's file is synced (files_sync_if_due(), #224),
 // and that reads and errors behave as before. The card is the file layer's backend in memory
-// (src/fs/fs_mem.c, an exFAT card as SOS's FatFs backend shows it, with FatFs's lock): its
+// (src/fs/fs_mem.c, an ext4 card as SOS's ext4 backend shows it): its
 // counts say how often the layer synced, its failures stand in for the card's, and the clock
 // moves only when a test moves it.
 

@@ -419,8 +419,8 @@ TEST(entries_say_what_the_fatfs_port_said) {
     // The FatFs port's listing, but for the two cases the user's decision changed (each line
     // says what the port said): the files without the archive bit (noarc.txt, ro.txt) and the
     // date of 0 with a time (notime.txt). The size is the low 32 bits, as the port sent it.
-    // A directory's size is the space it takes (docs/design/ext4.md §4.1, fs_stat_t): none on
-    // FatFs (the port said 0, as fs_mem does), its blocks over ext4.
+    // A directory's size is the space it takes (docs/design/ext4.md §4.1, fs_stat_t): its
+    // blocks (the FatFs port said 0).
     fs_stat_t sub;
     CHECK_EQ(fs_stat(&FS_SYSTEM, "/t/sub", &sub), FS_OK);
     CHECK(sub.size > 0);
@@ -462,6 +462,14 @@ TEST(entries_say_what_the_fatfs_port_said) {
     lines_sorted(both, got_sorted, sizeof got_sorted);
     lines_sorted(want, want_sorted, sizeof want_sorted);
     CHECK_STR_EQ(got_sorted, want_sorted);
+#ifndef SOS_EXT4_TWIN_TEST
+    // On the card in memory the order is the one the entries were made in: the first reply
+    // holds all but the last, the second that one.
+    name_text(2, text, sizeof(text));
+    CHECK_STR_EQ(text, listing);
+    name_text(3, text, sizeof(text));
+    CHECK_STR_EQ(text, notime);
+#endif
     attrs_reply(4, text, sizeof(text));     // the port: perm=0100000
     CHECK_STR_EQ(text, "flags=13 size=5 perm=0100755 atime=1795867200 mtime=1795867200");
     attrs_reply(5, text, sizeof(text));     // "/": a directory, no stat

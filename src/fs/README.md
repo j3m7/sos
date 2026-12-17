@@ -310,11 +310,13 @@ each rule.
 
 - **Held to ext4 by a test:** `tests/test_fs_diff.c` runs the same random calls through the
   layer on `fs_mem` and on an ext4 RAM disk and compares them call by call (decision 51). A
-  rule changed in one backend and not the other fails there.
+  rule changed in one backend and not the other fails there, for the calls and names the test
+  draws; its head comment lists what it doesn't.
 - **What it doesn't model** (a test that needs one runs on the ext4 RAM disk, as a twin through
   `tests/fs_mem_ext4.c`): `lost+found`; listings in hash order (here: the order of its slots);
   space in blocks; the background removal of large files and the new identity of an emptied
-  long one; read-only after an error; the memory budget.
+  long one; read-only after an error; the memory budget; the size of a directory past a block
+  of entries; links; the ext4 backend's own volume calls.
 - **Its own lock, on request**, until FatFs goes (§17 step 7): `fs_mem_own_lock(true)` gives
   the backend with `own_lock` set, which then refuses conflicts as FatFs's lock does (16
   objects, the root directory not one of them; a writer excludes everything; a remove or rename

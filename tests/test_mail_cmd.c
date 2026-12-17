@@ -1045,9 +1045,8 @@ TEST(folders_case_groups_and_a_cut_name) {
     longname[sizeof(longname) - 1] = '\0';
     CHECK(fake_imap_add_box(&W.imap, longname, false) != NULL);
     CHECK(MAIL("mail", "folders", ACCOUNT));
-    static const char clash[] = "  (not kept on the card: the same name as another folder apart "
-                                "from case (FAT can't keep both))";
-    (void)clash;                                        // ext4 keeps case: three folders
+    // The card keeps case: three folders, and no word of a clash.
+    CHECK(strstr(W.out, "apart from case") == NULL);
     CHECK(folder_line("Work", ""));
     CHECK(folder_line("work", ""));
     CHECK(folder_line("WORK", ""));

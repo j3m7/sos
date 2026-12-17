@@ -79,6 +79,12 @@ static fs_err_t c_rename(const char *from, const char *to) {
     return mem->rename(from, to);
 }
 
+static fs_err_t c_replace(const char *from, const char *to) {
+    check_unprotected(from, false);
+    check_unprotected(to, true);
+    return mem->replace(from, to);
+}
+
 static fs_err_t c_set_times(const char *path, int64_t mtime) {
     check_unprotected(path, false);
     return mem->set_times(path, mtime);
@@ -103,6 +109,7 @@ static void card_reset(void) {
     checked.mkdir = c_mkdir;
     checked.remove = c_remove;
     checked.rename = c_rename;
+    checked.replace = c_replace;
     checked.set_times = c_set_times;
     checked.set_mode = c_set_mode;
     checked.set_owner = c_set_owner;

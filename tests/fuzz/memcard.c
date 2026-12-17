@@ -112,6 +112,13 @@ static fs_err_t g_rename(const char *from, const char *to) {
     return mem->rename(from, to);
 }
 
+// A replace changes both names as a rename does, and the file at the new one besides.
+static fs_err_t g_replace(const char *from, const char *to) {
+    guard("replace", from, false);
+    guard("replace", to, true);
+    return mem->replace(from, to);
+}
+
 static fs_err_t g_set_times(const char *path, int64_t mtime) {
     guard("set_times", path, false);
     return mem->set_times(path, mtime);
@@ -141,6 +148,7 @@ void memcard_reset(void) {
     guarded.mkdir = g_mkdir;
     guarded.remove = g_remove;
     guarded.rename = g_rename;
+    guarded.replace = g_replace;
     guarded.set_times = g_set_times;
     guarded.set_mode = g_set_mode;
     guarded.set_owner = g_set_owner;

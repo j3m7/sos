@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Unit tests for src/files/tar.c: tar tf and tar xf as the shell runs them, over the file layer's
-// backend in memory (src/fs/fs_mem.c; names compared ignoring case, as FAT does), with the
+// backend in memory (src/fs/fs_mem.c; names are their bytes, as on ext4), with the
 // real tar_parse.c, gz.c, files.c, bigjob.c and zlib, on the archives of tests/data/archives/tar/.
 // Listing (plain and gzipped, paced by the terminal); extracting GNU, pax, ustar, v7 and bsdtar
 // archives with their dates; the safety rules on crafted archives (.., leading /, FAT names, case
@@ -42,7 +42,7 @@
 // --- the card: the file layer's backend in memory (src/fs/fs_mem.c) ----------------------------
 
 // FS_MEM_ENTRIES is 4200 for this program (tests/CMakeLists.txt): room for an archive past the
-// 4096 paths tar remembers (#687). Names compare ignoring case, as FAT's do.
+// 4096 paths tar remembers (#687).
 #define CARD_PATH  1100
 #define CARD_ROOM  (64u << 20)  // the card's size unless a test fills it (fs_mem_set_capacity())
 #define NOW_DATE ((2026 - 1980) << 9 | 11 << 5 | 27)    // what FatFs dates a file it closes
@@ -98,7 +98,7 @@ static void card_put(const char *path, const char *name) {
 // card in memory with it.
 #define CARD_PATH_MOST (FS_MEM_PATH_MAX - 1)
 
-// Is `path` on the card (any case)?
+// Is `path` on the card?
 static bool card_has(const char *path) {
     fs_stat_t st;
     return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;

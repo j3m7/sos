@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // `sh <file>`'s card reader (src/files/script_fs.c) through the file layer, over its card in
-// memory (src/fs/fs_mem.c, which answers as FatFs on exFAT) and, as its twin, over ext4. The
+// memory (src/fs/fs_mem.c, which answers as the ext4 backend does) and, as its twin, over ext4. The
 // reader is taken from the command: script_command() is stood in for, and keeps the script_fs_t
 // the command passes it. What it reads, the code its failures are worded from, and the identity
 // script.c compares between two reads (decision 23: the file's id as fs_file_id() gives it, the

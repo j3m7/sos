@@ -12,17 +12,29 @@
 // prints the seed, the step and both lines.
 //
 // Compared: the code each call returns (FS_NOPATH and FS_NOTDIR are two), the bytes read, sizes
-// (a file's while it is open to write too), kinds, times (a directory's too), modes and owners,
+// (a file's while it is open to write, and a directory's), kinds, times, modes and owners,
 // whether an entry has an identity and whether a handle's is its path's, and listings as sets.
-// The names are plain ones, ones that differ only in case or in a dot or a space at the end,
-// and one long enough to reach the limit on a whole path; "." and "..", '\' as a separator and
-// a '/' at the end come up now and then.
+// After every step the root is asked what it is, so its time, mode and owner are compared at
+// each one. The names are plain ones, ones that differ only in case or in a dot or a space at
+// the end, one of 250 bytes with one of 8 and one of 9 (two long ones and the first fit a whole
+// path, with the second they don't), and now and then ".", "..", the ext4 backend's own
+// ".removing", and names of 255 and 256 bytes; '\' separates now and then, and a '/' ends a
+// path. A close is now and then fs_close_at(), with a time the card holds or one it doesn't, and
+// a rename now and then a replace of one file by another in a directory below the root.
 //
 // What isn't compared, since the card in memory doesn't model it (fs_mem.c's list):
-//   - The value of an identity, and a directory's size.
+//   - The value of an identity.
 //   - The order of a listing: hash order on ext4, the slots' in memory.
 //   - lost+found, in ext4's root.
-//   - Space: neither card fills here.
+//   - Space: neither card fills here. No file reaches the size at which the ext4 backend
+//     removes or empties in the background, and no directory outgrows a block.
+// And one thing set by hand: the root in memory is given the time the ext4 image was made at.
+//
+// What the sequences don't draw, so that a rule about it could change on one side unseen here:
+// fs_dir_tell() and fs_dir_seek(), a directory handle held while its directory is removed,
+// mount, unmount, format and a card change, and a ".." after names that fill the path (the
+// length counted again). tests/test_fs_layer.c, which runs on both backends, has the handles,
+// the volume calls are each backend's own (fs_mem.c's list).
 //
 // ctest runs a fixed set of seeds. By hand: test_fs_diff --seeds N [--from S] [--steps K].
 
@@ -151,27 +163,34 @@ static uint32_t below(uint32_t n) {
 // The pool of names. The same names serve as files and directories, so that a file on the way, a
 // directory where a file is wanted and the reverse all come up. Beside three plain names, one
 // for each rule of exFAT's that ext4 hasn't: "A" is not "a", "b." is not "b", "c " is not "c".
-// LONG is 250 bytes: two fit a path and three don't (FS_EXT4_PATH_MAX).
+// LONG is 250 bytes: under two of them a name of 8 bytes makes a path of 511, the longest, and
+// one of 9 a path too long (FS_EXT4_PATH_MAX), so the limit is met from both sides.
 #define L10 "LLLLLLLLLL"
 #define L50 L10 L10 L10 L10 L10
 #define LONG L50 L50 L50 L50 L50
-static const char *const pool[] = { "a", "b", "c", "A", "b.", "c ", LONG };
+static const char *const pool[] = { "a", "b", "c", "A", "b.", "c ", "12345678", "123456789", LONG };
+// The longest name and one byte more.
+#define N50 "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN"
+#define N255 N50 N50 N50 N50 N50 "NNNNN"
+#define N256 "M" N255
 #define POOL (sizeof pool / sizeof *pool)
 #define PATH 800                        // three long names and their separators
 
 _Static_assert(sizeof LONG - 1 == 250, "the long name's length");
+_Static_assert(sizeof N255 - 1 == 255 && sizeof N256 - 1 == 256, "the longest name, and one more");
 _Static_assert(FS_MEM_PATH_MAX == FS_EXT4_PATH_MAX, "the in-memory card's longest path is ext4's");
 
-// A path for the trace: the long name written short.
+// A path for the trace: a run of one character (the long names) written short.
 static const char *shown(const char *path) {
     static char out[4][PATH];
     static unsigned turn;
     char *o = out[turn++ % 4];
     size_t len = 0;
-    for (const char *p = path; *p && len + 8 < PATH;) {
-        if (!strncmp(p, LONG, sizeof LONG - 1)) {
-            len += (size_t)snprintf(o + len, PATH - len, "<long>");
-            p += sizeof LONG - 1;
+    for (const char *p = path; *p && len + 16 < PATH;) {
+        size_t run = strspn(p, (const char[]){ *p, 0 });
+        if (run >= 16) {
+            len += (size_t)snprintf(o + len, PATH - len, "<%cx%zu>", *p, run);
+            p += run;
         } else {
             o[len++] = *p++;
         }
@@ -180,15 +199,18 @@ static const char *shown(const char *path) {
     return o;
 }
 
-// A path of one to three names from the pool. Now and then a name is "." or "..", a separator is
-// '\', or the path ends in '/': the spellings the backends read themselves.
+// A path of one to three names from the pool. Now and then a name is ".", "..", the ext4
+// backend's own directory or one at the limit of a name's length, a separator is '\', or the
+// path ends in '/': the spellings the backends read themselves.
 static void random_path(char *out, size_t cap) {
     unsigned depth = 1 + below(3);
     size_t len = 0;
     for (unsigned i = 0; i < depth; i++) {
-        unsigned odd = below(40);
-        unsigned pick = below(POOL + 2);    // the long name three times as often: three deep
-        const char *name = odd == 0 ? ".." : odd == 1 ? "." : pool[pick < POOL ? pick : POOL - 1];
+        unsigned odd = below(48);
+        unsigned pick = below(POOL + 3);    // the long name four times as often: three deep
+        const char *name = odd == 0 ? ".." : odd == 1 ? "." : odd == 2 ? ".removing"
+                         : odd == 3 ? N255 : odd == 4 ? N256
+                         : pool[pick < POOL ? pick : POOL - 1];
         char sep = i > 0 && below(16) == 0 ? '\\' : '/';
         len += (size_t)snprintf(out + len, cap - len, "%c%s", sep, name);
     }
@@ -230,14 +252,11 @@ static uint32_t hash(const uint8_t *p, size_t n) {
     return h;
 }
 
-// What fs_stat() and fs_readdir() say of an entry, but a directory's size and the identity's
-// value (the header).
+// What fs_stat() and fs_readdir() say of an entry, but the identity's value (the header).
 static void stat_words(char *out, size_t cap, const fs_stat_t *st) {
-    char size[24] = "";
-    if (st->kind == FS_KIND_FILE)
-        snprintf(size, sizeof size, " %llu", (unsigned long long)st->size);
-    snprintf(out, cap, "%s%s t%lld m%o u%u g%u%s",
-             st->kind == FS_KIND_FILE ? "file" : st->kind == FS_KIND_DIR ? "dir" : "other", size,
+    snprintf(out, cap, "%s %llu t%lld m%o u%u g%u%s",
+             st->kind == FS_KIND_FILE ? "file" : st->kind == FS_KIND_DIR ? "dir" : "other",
+             (unsigned long long)st->size,
              (long long)st->mtime, (unsigned)st->mode, (unsigned)st->uid, (unsigned)st->gid,
              st->id.ino ? "" : " no-id");
 }
@@ -304,10 +323,29 @@ static void kinds(char *out, size_t cap, const char *from, const char *to) {
     snprintf(out, cap, "%c%c %c%c", kind_of(pf), kind_of(from), kind_of(pt), kind_of(to));
 }
 
+// One close in four gives the file a time: one the card holds, or one it doesn't (a plain close).
 static void close_slot(char *out, size_t cap, unsigned s) {
-    fs_err_t err = fs_close(&slots[s].f);
+    static const int64_t times[] = { 0, -1, T0 - 1000, 0x7FFFFFFF, 0x80000000ll };
+    unsigned pick = below(4 * sizeof times / sizeof *times);
     slots[s].open = false;
-    snprintf(out, cap, "close %u: %s", s, code(err));
+    if (pick < sizeof times / sizeof *times) {
+        fs_err_t err = fs_close_at(&slots[s].f, times[pick]);
+        snprintf(out, cap, "close %u at %lld: %s", s, (long long)times[pick], code(err));
+    } else {
+        snprintf(out, cap, "close %u: %s", s, code(fs_close(&slots[s].f)));
+    }
+}
+
+// What the root is, after a step: its time moves when an entry in it changes and at the first
+// replace, and a path that names it may change its mode, owner or time.
+static void root_words(char *line) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(&FS_USER, "/", &st);
+    char words[96] = "";
+    if (err == FS_OK)
+        stat_words(words, sizeof words, &st);
+    size_t len = strlen(line);
+    snprintf(line + len, LINE - len, " | / %s %s", code(err), words);
 }
 
 // One step: what it did and what came back, in words that must be the same on both sides.
@@ -400,8 +438,29 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
         return;
     case 12:
     case 13: {
+        if (below(6) == 0) {
+            // A replace that displaces a file below the root: two files in a directory of the
+            // pool, one onto the other. The first on a card makes the ext4 backend's removal
+            // directory, and the root's time moves with it; random paths seldom get there.
+            char a[PATH], b[PATH];
+            const char *d = pool[below(POOL - 1)];      // any but the long one
+            snprintf(path, sizeof path, "/%s", d);
+            snprintf(a, sizeof a, "/%s/%s", d, pool[below(3)]);
+            snprintf(b, sizeof b, "/%s/%s", d, pool[3 + below(3)]);
+            fs_err_t made = fs_mkdir(&FS_USER, path), put[2];
+            for (int i = 0; i < 2; i++) {
+                fs_file_t f;
+                put[i] = fs_open(&f, &FS_USER, i ? b : a, FS_O_WRITE | FS_O_CREATE);
+                if (put[i] == FS_OK)
+                    put[i] = fs_close(&f);
+            }
+            fs_err_t replaced = fs_rename(&FS_USER, a, b, FS_RENAME_REPLACE);
+            snprintf(out, cap, "pair %s %s: mkdir %s, files %s %s, replace %s", shown(a),
+                     shown(b), code(made), code(put[0]), code(put[1]), code(replaced));
+            return;
+        }
         random_path(to, sizeof to);
-        unsigned flags = below(4) == 0 ? FS_RENAME_REPLACE : 0;
+        unsigned flags = below(2) == 0 ? FS_RENAME_REPLACE : 0;
         char before[64];
         kinds(before, sizeof before, path, to);
         fs_err_t renamed = fs_rename(&FS_USER, path, to, flags);
@@ -467,8 +526,10 @@ static void run(side_t side, uint32_t seed, unsigned steps, char (*trace)[LINE])
     rng = 0x9E3779B97F4A7C15ull ^ ((uint64_t)seed * 0x100000001B3ull);
     if (rng == 0)
         rng = 1;
-    for (unsigned k = 0; k < steps; k++)
+    for (unsigned k = 0; k < steps; k++) {
         step(trace[k], LINE, seed, k);
+        root_words(trace[k]);
+    }
     // The end: every handle closed, then the root listed, and each name of the pool under it.
     for (unsigned s = 0; s < SLOTS; s++) {
         if (slots[s].open)
@@ -487,27 +548,27 @@ static void run(side_t side, uint32_t seed, unsigned steps, char (*trace)[LINE])
 static bool full;                       // --full: every step before a difference, not three
 
 static int compare(uint32_t seed, unsigned steps) {
-    static char (*fat)[LINE], (*ext)[LINE];
+    static char (*mem)[LINE], (*ext)[LINE];
     static unsigned have;
     unsigned lines = steps + (unsigned)END_LINES;
     if (lines > have) {
-        free(fat);
+        free(mem);
         free(ext);
-        fat = calloc(lines, LINE);
+        mem = calloc(lines, LINE);
         ext = calloc(lines, LINE);
-        if (!fat || !ext)
+        if (!mem || !ext)
             exit(1);
         have = lines;
     }
-    run(MEM, seed, steps, fat);
+    run(MEM, seed, steps, mem);
     run(EXT4, seed, steps, ext);
     int status = ext4_finish(seed);
     for (unsigned k = 0; k < lines; k++) {
-        if (strcmp(fat[k], ext[k]) != 0) {
+        if (strcmp(mem[k], ext[k]) != 0) {
             fprintf(stderr, "test_fs_diff: seed %u, step %u:\n  memory: %s\n  ext4:   %s\n", seed,
-                    k, fat[k], ext[k]);
+                    k, mem[k], ext[k]);
             for (unsigned j = full || k < 3 ? 0 : k - 3; j < k; j++)
-                fprintf(stderr, "  (step %u: %s)\n", j, fat[j]);
+                fprintf(stderr, "  (step %u: %s)\n", j, mem[j]);
             return 1;
         }
     }

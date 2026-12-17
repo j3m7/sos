@@ -10,7 +10,8 @@
 // doesn't.
 //
 // Limits: 64 entries (files and directories, the root apart; one more is FS_NOSPC, as a card
-// with no inode left), and a capacity for the files' bytes, 1 MiB unless a test sets another. Files live on the heap. A test program that needs more entries (tar's, past
+// with no inode left), and a capacity for the files' bytes, 1 MiB unless a test sets another.
+// Files live on the heap. A test program that needs more entries (tar's, past
 // the 4096 paths it remembers) defines FS_MEM_ENTRIES for its whole target.
 
 #ifndef SOS_FS_FS_MEM_H
