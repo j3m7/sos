@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// du (src/files/du.c, #680) over the tree walker on real FatFs: the host-compiled ff.c with the
-// firmware's ffconf.h, over an exFAT RAM disk (tests/fsck_disk.c). The space-used figure is
-// checked against what the card itself lost (f_getfree() before and after the tree was made):
-// files rounded up to clusters, and directories' own clusters, long names included. Also: per
-// directory lines and -s, -b, a file and several paths as arguments, a missing path, a name whose
-// path is too long, a directory bigger than one step, a slow client, Ctrl-C and a card change.
+// du (src/files/du.c, #680) over the tree walker, through the file layer over its card in memory
+// (src/fs/fs_mem.c), and over ext4 as test_du_ext4 (tests/fs_mem_ext4.c): per directory lines
+// and -s, -b, a file and several paths as arguments, a missing path, a name whose path is too
+// long, a directory bigger than one step, a slow client, Ctrl-C and a card change, and the
+// layer's refusal of a ':' or a control character. On the twin alone, the space-used figure is
+// checked against what the ext4 card itself lost (its free blocks before and after the tree was
+// made, tests/fs_mem_ext4.h): files rounded up to blocks, and directories' own blocks, a
+// directory that grew and was emptied again included.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -14,8 +16,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ff.h"
-#include "f_util.h"
 #include "pico/stdlib.h"
 
 #include "core/log.h"
@@ -23,8 +23,11 @@
 #include "fs/fs.h"
 #include "files/files.h"
 #include "files/sdcard.h"
-#include "fsck_disk.h"
-#include "fs/fs_fat.h"
+#include "fs/fs_mem.h"
+#include "fs/fs_vol.h"
+#ifdef SOS_EXT4_TWIN_TEST
+#include "fs_mem_ext4.h"
+#endif
 #include "shell/charwidth.h"
 #include "shell/shell.h"
 #include "test.h"
@@ -37,28 +40,8 @@ uint64_t time_us_64(void) {
     return now += 100;
 }
 
-const char *FRESULT_str(FRESULT i) {
-    static char buf[32];
-    snprintf(buf, sizeof(buf), "FatFs error %d", (int)i);
-    return buf;
-}
-
-static uint32_t gen = 1;
-static BYTE fs_fmt;
-
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
-uint32_t sdcard_generation(void) { return gen; }
-// The card is fsck_disk's volume, mounted with its own FATFS rather than the backend's
-// (src/fs/fs_fat_vol.c, tests/test_fs_fat.c): du asks the layer for its cluster.
-fs_err_t __wrap_fs_volume(fs_volume_t *v, unsigned flags, fs_why_t *why);
-fs_err_t __wrap_fs_volume(fs_volume_t *v, unsigned flags, fs_why_t *why) {
-    (void)flags;
-    (void)why;
-    memset(v, 0, sizeof(*v));
-    v->unit = (uint32_t)fsck_disk_fs()->csize * FF_MIN_SS;
-    return FS_OK;
-}
 
 static char out[1 << 17];
 static size_t out_len;
@@ -117,19 +100,15 @@ void shell_job_failed(shell_t *s) {
 static int asks;
 static int no_room_every;       // every n-th ask says no room (0: never)
 static int card_change_at;      // the ask that changes the card (0: none)
-static fsck_disk_t *disk;
 
-// A card change as the firmware sees it: between two steps, and only by a mount, which FatFs
-// makes afresh (every open DIR invalid). The ask says no room, so the step ends there.
+// A card change as the firmware sees it: between two steps, and only by a mount, after which
+// every open directory is stale. The ask says no room, so the step ends there.
 int shell_write_space(shell_t *sh) {
     (void)sh;
     asks++;
     bool changed = card_change_at && asks == card_change_at;
-    if (changed) {
-        fsck_disk_unmount();
-        CHECK(fsck_disk_mount(disk));
-        gen = 2;
-    }
+    if (changed)
+        fs_mem_card_change(true);
     blocked = no_room_every && asks % no_room_every == 0;
     // A change ends the step but isn't a full terminal: the next step's stop message is written
     // without asking, as at any stop.
@@ -199,41 +178,39 @@ static void run(const char *line) {
 
 // --- the card -------------------------------------------------------------------------------
 
-static uint32_t cluster;
+static uint32_t cluster;           // the card's unit: an ext4 block
 
-static void card(BYTE fmt) {
-    fs_fmt = fmt;
-    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, fmt, 1, 0);
-    CHECK(disk != NULL);
-    CHECK(fsck_disk_mount(disk));
+static void card(void) {
+    fs_mem_reset();
+    fs_mem_set_capacity(64u << 20);
+    fs_mem_set_time(1798329600);            // 2026-12-27 00:00 UTC
+    fs_init(fs_mem_own_lock(false));        // no lock of its own, as ext4: the layer referees
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_ssh;
     strcpy(sh.cwd, "/");
     cancel_at = no_room_every = card_change_at = 0;
-    gen = 1;
     fs_volume_t vol;
-    fs_volume(&vol, 0, NULL);
+    fs_why_t why = { 0 };
+    CHECK_EQ(fs_volume(&vol, 0, &why), FS_OK);
     cluster = vol.unit;
+    CHECK_EQ(cluster, 4096);
 }
 
 static void card_end(void) {
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    CHECK_EQ(fs_mem_dirs_open(NULL), 0);    // du holds no directory once it has ended
 }
 
-static uint64_t free_bytes(void) {
-    DWORD n;
-    FATFS *fs;
-    CHECK(f_getfree("", &n, &fs) == FR_OK);
-    return (uint64_t)n * cluster;
-}
-
+// A file of `size` bytes, its contents a pattern.
 static void put(const char *path, uint32_t size) {
-    CHECK(fsck_disk_put_file(path, size, 1));
+    static uint8_t buf[1 << 16];
+    CHECK(size <= sizeof(buf));
+    for (uint32_t i = 0; i < size; i++)
+        buf[i] = (uint8_t)(i * 7 + 1);
+    CHECK_EQ(fs_mem_put(path, buf, size), FS_OK);
 }
 
 static void dir(const char *path) {
-    CHECK(f_mkdir(path) == FR_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
 }
 
 // `n` files of `size` bytes in `path`, long names (several directory slots each).
@@ -245,6 +222,7 @@ static void wide(const char *path, int n, uint32_t size) {
     }
 }
 
+#ifdef SOS_EXT4_TWIN_TEST
 // The figures of du -s -b's line for `path`: bytes and space used.
 static bool sums(const char *path, uint64_t *bytes, uint64_t *used) {
     char line[300];
@@ -257,68 +235,117 @@ static bool sums(const char *path, uint64_t *bytes, uint64_t *used) {
     *used = u;
     return true;
 }
+#endif
 
 // --- the tests ------------------------------------------------------------------------------
 
-// What the card lost making the tree is what du says it takes.
-static void used_is_what_the_card_lost(BYTE fmt) {
-    card(fmt);
-    uint64_t before = free_bytes();
+#ifdef SOS_EXT4_TWIN_TEST
+static uint64_t rounded(uint64_t n) {
+    return (n + cluster - 1) / cluster * cluster;
+}
+
+// What ext4 holds for `path` past what du counts for it: the blocks of its extent tree, which
+// no size shows (the four extents in the inode take none). du counts a file's size and a
+// directory's, rounded up to a block, a directory at least one.
+static uint64_t extent_blocks(const char *path, bool is_dir) {
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, path, &st), FS_OK);
+    uint64_t counted = rounded(st.size);
+    if (is_dir && counted == 0)
+        counted = cluster;
+    uint64_t held = fs_mem_ext4_blocks(path);
+    CHECK(held >= counted);
+    return held - counted;
+}
+
+// What du says a tree takes is what the ext4 card lost making it, its free blocks before and
+// after (tests/fs_mem_ext4.h), but for the blocks of an extent tree: ext4's, held past a file's
+// or directory's size, which du doesn't see (docs/design/ext4.md §18, settled in the fifth). A
+// small tree takes none; a directory of 600 entries, grown block by block between its files'
+// blocks, has more pieces than its inode's four extents and takes one.
+TEST(du_used_is_what_the_card_lost) {
+    card();
+    uint64_t before = fs_mem_ext4_free_bytes();
     dir("/t");
     put("/t/a", 100);
-    put("/t/B", cluster);                   // exactly a cluster; an 8.3 name, one slot on FAT
+    put("/t/B", cluster);                   // exactly a block
     put("/t/zero", 0);
     dir("/t/sub");
     put("/t/sub/c", cluster + 1);
     dir("/t/sub/deeper");
     put("/t/sub/deeper/x", 3 * cluster - 1);
-    dir("/t/wide");
-    wide("/t/wide", 600, 10);               // a directory several clusters long
     dir("/t/emptydir");
-    uint64_t lost = before - free_bytes();
+    uint64_t lost = before - fs_mem_ext4_free_bytes();
     uint64_t bytes, used;
     CHECK(sums("/t", &bytes, &used));
-    CHECK_EQ(bytes, 100 + cluster + 0 + (cluster + 1) + (3 * cluster - 1) + 600 * 10);
+    CHECK_EQ(bytes, 100 + cluster + 0 + (cluster + 1) + (3 * cluster - 1));
+    // 1+1+0+2+3 data blocks; 4 directories, each made by lwext4 with an index root and a leaf
+    CHECK_EQ(used, 7 * cluster + 4 * 2 * cluster);
     CHECK_EQ(used, lost);
-    if (used != lost)
-        fprintf(stderr, "  du says %llu, the card lost %llu (cluster %u)\n",
-                (unsigned long long)used, (unsigned long long)lost, (unsigned)cluster);
+    CHECK_HAS(" (5 files, 4 directories)\n");
+
+    dir("/t/wide");
+    wide("/t/wide", 600, 10);
+    lost = before - fs_mem_ext4_free_bytes();
+    CHECK(sums("/t", &bytes, &used));
+    CHECK_EQ(bytes, 100 + cluster + 0 + (cluster + 1) + (3 * cluster - 1) + 600 * 10);
+    uint64_t extents = extent_blocks("/t", true) + extent_blocks("/t/sub", true) +
+                       extent_blocks("/t/sub/deeper", true) + extent_blocks("/t/emptydir", true) +
+                       extent_blocks("/t/wide", true);
+    const char *files[] = { "/t/a", "/t/B", "/t/zero", "/t/sub/c", "/t/sub/deeper/x" };
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+        CHECK_EQ(extent_blocks(files[i], false), 0);
+    char p[300];
+    for (int i = 0; i < 600; i++) {
+        snprintf(p, sizeof(p), "/t/wide/a file with a long name %04d.txt", i);
+        CHECK_EQ(extent_blocks(p, false), 0);
+    }
+    CHECK_EQ(extents, cluster);             // the wide directory's one
+    CHECK_EQ(used + extents, lost);
+    if (used + extents != lost)
+        fprintf(stderr, "  du says %llu, extents %llu, the card lost %llu (block %u)\n",
+                (unsigned long long)used, (unsigned long long)extents, (unsigned long long)lost,
+                (unsigned)cluster);
     CHECK_HAS(" (605 files, 5 directories)\n");
     CHECK_EQ(failed_calls, 0);
     card_end();
 }
 
-TEST(du_used_is_what_the_card_lost) {
-    used_is_what_the_card_lost(FM_EXFAT);
-}
-
-// exFAT: a directory keeps the clusters it grew to when its entries are deleted, and records
-// them; du counts what is recorded (the card lost it all), not what the entries left would take.
-TEST(du_counts_an_exfat_directorys_recorded_clusters) {
-    card(FM_EXFAT);
-    uint64_t before = free_bytes();
+// An ext4 directory keeps the blocks it grew to when its entries are deleted, and its size says
+// so: du counts that size (the card lost it all), not what the entries left would take.
+TEST(du_counts_the_blocks_an_emptied_directory_keeps) {
+    card();
+    uint64_t before = fs_mem_ext4_free_bytes();
     dir("/t");
     dir("/t/shrunk");
-    wide("/t/shrunk", 600, 0);              // several clusters of entries, no file data
+    wide("/t/shrunk", 600, 0);              // several blocks of entries, no file data
     char p[300];
     for (int i = 0; i < 600; i++) {
         snprintf(p, sizeof(p), "/t/shrunk/a file with a long name %04d.txt", i);
-        CHECK(f_unlink(p) == FR_OK);
+        CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
     }
-    uint64_t lost = before - free_bytes();
-    CHECK(lost > 3 * (uint64_t)cluster);    // /t and the several of /t/shrunk
+    uint64_t lost = before - fs_mem_ext4_free_bytes();
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/t/shrunk", &st), FS_OK);
+    CHECK(st.size > 3 * (uint64_t)cluster); // the blocks it grew to, kept
     uint64_t bytes, used;
     CHECK(sums("/t", &bytes, &used));
     CHECK_EQ(bytes, 0);
-    CHECK_EQ(used, lost);
-    if (used != lost)
-        fprintf(stderr, "  du says %llu, the card lost %llu (cluster %u)\n",
-                (unsigned long long)used, (unsigned long long)lost, (unsigned)cluster);
+    CHECK_EQ(used, 2 * cluster + st.size);  // /t's two blocks and all of /t/shrunk's
+    uint64_t extents = extent_blocks("/t", true) + extent_blocks("/t/shrunk", true);
+    CHECK_EQ(used + extents, lost);
+    if (used + extents != lost)
+        fprintf(stderr, "  du says %llu, extents %llu, the card lost %llu (block %u)\n",
+                (unsigned long long)used, (unsigned long long)extents, (unsigned long long)lost,
+                (unsigned)cluster);
+    run("du -s /t");
+    CHECK_HAS("  /t (0 files, 2 directories)\n");
     card_end();
 }
+#endif
 
-static void lines(BYTE fmt) {
-    card(fmt);
+static void lines(void) {
+    card();
     dir("/t");
     dir("/t/a");
     dir("/t/a/b");
@@ -354,12 +381,12 @@ static void lines(BYTE fmt) {
 }
 
 TEST(du_lines_and_arguments) {
-    lines(FM_EXFAT);
+    lines();
 }
 
 // A name whose path doesn't fit: said, counted as unreadable, the rest summed, the command fails.
-static void too_long(BYTE fmt) {
-    card(fmt);
+static void too_long(void) {
+    card();
     char p[400] = "/t";
     dir(p);
     put("/t/short", 10);
@@ -381,13 +408,13 @@ static void too_long(BYTE fmt) {
 }
 
 TEST(du_reports_what_it_cannot_read) {
-    too_long(FM_EXFAT);
+    too_long();
 }
 
 // More entries than a step, a slow client (nothing written without room: the stub checks),
 // Ctrl-C with the total so far, and a card change.
-static void big_and_stopped(BYTE fmt) {
-    card(fmt);
+static void big_and_stopped(void) {
+    card();
     dir("/w");
     wide("/w", 600, 1);
     dir("/w/sub");
@@ -412,14 +439,14 @@ static void big_and_stopped(BYTE fmt) {
 }
 
 TEST(du_big_slow_and_stopped) {
-    big_and_stopped(FM_EXFAT);
+    big_and_stopped();
 }
 
 // Decision 25 (docs/design/ext4.md §12): a path with ':' or a control character is "invalid
-// name", where FatFs read a drive in the ':' (FR_INVALID_DRIVE, its own words) and cut the path at
-// the control character. The argument fails as a missing one does.
-static void odd_names(BYTE fmt) {
-    card(fmt);
+// name", over every backend (FatFs read a drive in the ':' and cut the path at the control
+// character). The argument fails as a missing one does.
+static void odd_names(void) {
+    card();
     dir("/d");
     run("du a:b");
     CHECK_OUT("du: a:b: invalid name\n");
@@ -431,13 +458,14 @@ static void odd_names(BYTE fmt) {
 }
 
 TEST(du_a_colon_or_a_control_character_is_an_invalid_name) {
-    odd_names(FM_EXFAT);
+    odd_names();
 }
 
 TEST_MAIN(
-    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
+#ifdef SOS_EXT4_TWIN_TEST
     RUN(du_used_is_what_the_card_lost);
-    RUN(du_counts_an_exfat_directorys_recorded_clusters);
+    RUN(du_counts_the_blocks_an_emptied_directory_keeps);
+#endif
     RUN(du_lines_and_arguments);
     RUN(du_reports_what_it_cannot_read);
     RUN(du_big_slow_and_stopped);

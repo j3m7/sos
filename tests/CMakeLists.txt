@@ -1897,21 +1897,19 @@ target_include_directories(test_rm_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_libraries(test_rm_fatfs PRIVATE fatfs_host)
 add_test(NAME rm_fatfs COMMAND test_rm_fatfs)
-# src/files/du.c on the walker, on real FatFs (#680): the space used is what the card lost
-# making the tree (files rounded to clusters, directories' own clusters); per directory and
-# -s lines, -b, arguments, an unreadable name, a directory bigger than a step, a slow client,
-# Ctrl-C and a card change. exFAT.
-add_executable(test_du_fatfs ${SOS_ROOT}/src/core/loopwake.c test_du_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/du.c
+# src/files/du.c on the walker (#680) through the file layer over its card in memory (FS_MEM_SRC),
+# and over ext4 as its twin: per directory and -s lines, -b, arguments, an unreadable name, a
+# directory bigger than a step, a slow client, Ctrl-C, a card change and the layer's refusals. On
+# the twin alone, the space used is what the ext4 card lost making the tree (files rounded to
+# blocks, directories' own blocks, an emptied directory's kept ones).
+add_executable(test_du ${SOS_ROOT}/src/core/loopwake.c test_du.c ${SOS_ROOT}/src/files/du.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_FAT_SRC})
-target_include_directories(test_du_fatfs BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
-target_include_directories(test_du_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${FS_MEM_SRC})
+target_include_directories(test_du PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_libraries(test_du_fatfs PRIVATE fatfs_host)
-target_link_options(test_du_fatfs PRIVATE -Wl,--wrap=fs_volume)
-add_test(NAME du_fatfs COMMAND test_du_fatfs)
+target_compile_definitions(test_du PRIVATE FS_MEM_ENTRIES=1024)
+add_test(NAME du COMMAND test_du)
 # src/files/tail.c (#715) through the file layer over its card in memory (FS_MEM_SRC), and over
 # ext4 as its twin: tail [<n>] <file> reads only the end; tail -f follows appends, starts over
 # on truncation, ends when the file or the card is gone, retries a file another writer holds
@@ -2596,7 +2594,7 @@ endforeach()
 # src/files/rm_cwd.c (linked with every files.c) asks for the other shells, scripts and the Lua
 # script: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
 # program that links files.c without either fails to build.
-foreach(t test_du_fatfs test_gzip test_logreaders_cmds test_samepath_fatfs
+foreach(t test_du test_gzip test_logreaders_cmds test_samepath_fatfs
           test_sftp_fs test_sshd_authlog test_sshd_write_wait
           test_tail test_tar test_tar_limits test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
@@ -2610,7 +2608,7 @@ endforeach()
 
 # Phase 3 of wake-on-event: commands wait for room (stub_shell_waits.c); polls report their
 # times and wakes to the loop (loopwake.c).
-target_sources(test_du_fatfs PRIVATE stub_shell_waits.c)
+target_sources(test_du PRIVATE stub_shell_waits.c)
 target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
 target_sources(test_logreaders_cmds PRIVATE stub_shell_waits.c)
@@ -2681,6 +2679,7 @@ if (TARGET test_sftp_readdir_wolfssh)
 endif()
 sos_ext4_twin(test_glob_fs)
 sos_ext4_twin(test_tail)
+sos_ext4_twin(test_du)
 sos_ext4_twin(test_cron_file)
 sos_ext4_twin(test_script_fs)
 if (TARGET test_tz_install)
