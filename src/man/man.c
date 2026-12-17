@@ -81,21 +81,15 @@
 #define MAN_GONE_TEXT   160             // the names `removed N old pages:` lists
 #define MAN_CLEAN_MAX   64              // pages one `man install --clean` question lists
 
-// How to install from a file when the board can't download: the archive goes in the inbox over
-// SFTP (every user writes it), and root moves it into /var/conf, where --from takes it from
-// (users.md §8.1). The move comes first: after it no other user can change the file, so its hash
-// is checked there, against what the tool printed on the host; the place alone excludes nothing,
-// since another user could have put a file of that name in the inbox. Not one call:
-// shell_eprintf() formats at most 255 bytes.
+// How to install from a file when the board can't download: root puts the archive in /var/conf,
+// where no other user can change it (tools/man-install.sh root@<host> does, over SFTP, and runs
+// the install), and --from takes it from there (users.md §8.1). Not one call: shell_eprintf()
+// formats at most 255 bytes.
 static void from_hint(shell_t *sh) {
-    shell_eprintf(sh, "tools/man-install.sh <host> puts the archive on the card (in " CARD_INBOX
-                      ") and prints its SHA-256; then on the console, in this order:\n");
-    shell_eprintf(sh, "  mv " CARD_INBOX "/man.tgz " CARD_CONF "/man.tgz\n"
-                      "  sha256sum " CARD_CONF "/man.tgz\n");
-    shell_eprintf(sh, "the same hash as the tool printed? If not: rm " CARD_CONF "/man.tgz and "
-                      "upload again. If so:\n"
-                      "  man install --from " CARD_CONF "/man.tgz\n"
-                      "  rm " CARD_CONF "/man.tgz\n");
+    shell_eprintf(sh, "from this machine, as root: tools/man-install.sh root@<host> puts the "
+                      "archive in " CARD_CONF " and installs it\n");
+    shell_eprintf(sh, "or put it in " CARD_CONF "/man.tgz yourself (root over SFTP) and, as "
+                      "root: man install --from " CARD_CONF "/man.tgz\n");
 }
 
 static void how_to_install(shell_t *sh) {
@@ -510,6 +504,8 @@ static void on_clean_answer(shell_t *sh, char *answer, void *arg) {
         return;
     }
     c->hold = files_hold();
+    shell_log_change(sh, "man install --clean: %u old page%s removed from " MAN_DIR, c->n,
+                     c->n == 1 ? "" : "s");
     shell_run_job(sh, clean_step, c);
 }
 
@@ -646,6 +642,8 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
     if (complete)                           // the bundle kept before #991: nothing reads it now
         fs_remove(&FS_SYSTEM, MAN_OLD_KEPT);    // (the install's, as start_page() writes)
     if (ok) {
+        shell_log_change(sh, "man install: %u page%s installed in " MAN_DIR, j->pages,
+                         j->pages == 1 ? "" : "s");
         shell_eprintf(sh, "man install: %u page%s installed in " MAN_DIR "%s\n", j->pages,
                      j->pages == 1 ? "" : "s", j->skipped ? " (some skipped, see above)" : "");
         if (j->pages)

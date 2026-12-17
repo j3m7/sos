@@ -45,19 +45,15 @@
 #define TZZONE_STEP_US  20000                       // most of a main-loop pass a job takes
 #define TZZONE_LIST_LINE (TZBUNDLE_LINE_MAX + 8)    // a listing line: "  name  rule\r\n"
 
-// How to install the bundle from a file, when there's none to download or none on the card: the
-// tool uploads it to the inbox over SFTP (every user writes it) and prints its SHA-256; root moves
-// it into /var/conf FIRST, where no other user can change it, then checks the hash there and only
-// then installs (users.md §8.1). The place alone excludes nothing: another user could have put a
-// file of that name in the inbox. Not one call: shell_eprintf() formats at most 255 bytes.
+// How to install the bundle from a file, when there's none to download or none on the card: root
+// puts it in /var/conf, where no other user can change it (tools/tz-install.sh root@<host> does,
+// over SFTP, and runs the install), and `--from` takes it from there (users.md §8.1). Not one
+// call: shell_eprintf() formats at most 255 bytes.
 static void from_hint(shell_t *sh) {
-    shell_eprintf(sh, "tools/tz-install.sh <host> puts the bundle on the card (in " CARD_INBOX
-                      ") and prints its SHA-256; then on the console, in this order:\n");
-    shell_eprintf(sh, "  mv " CARD_INBOX "/zones.bundle " CARD_CONF "/\n"
-                      "  sha256sum " CARD_CONF "/zones.bundle\n");
-    shell_eprintf(sh, "the same hash as the tool printed? If not: rm " CARD_CONF "/zones.bundle and "
-                      "upload again. If so:\n"
-                      "  timectl zone install --from " CARD_CONF "/zones.bundle\n");
+    shell_eprintf(sh, "from this machine, as root: tools/tz-install.sh root@<host> puts the "
+                      "bundle in " CARD_CONF " and installs it\n");
+    shell_eprintf(sh, "or put it in " CARD_CONF "/zones.bundle yourself (root over SFTP) and, as "
+                      "root: timectl zone install --from " CARD_CONF "/zones.bundle\n");
 }
 
 // A line of the file handle ctx (an fs_file_t), as f_gets() gave it (fs_gets(): the same pieces
@@ -467,6 +463,8 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
         p->phase = PLACE_REPORT;
         return PLACE_MORE;                  // the report next pass: the commit had this one
     }
+    shell_log_change(sh, "timectl zone install: tzdata %s, %u zones, in " TZZONE_BUNDLE,
+                     p->found.version, p->found.zones);
     shell_eprintf(sh, "timectl zone install: tzdata %s, %u zones, in " TZZONE_BUNDLE "\n",
                   p->found.version, p->found.zones);
     place_report_zone(sh, p);
@@ -674,9 +672,8 @@ static __attribute__((noinline)) fs_err_t stat_given(const fs_cred_t *who, const
 
 // `timectl zone install --from <file>` (a root shell only: the only one that may name the source
 // of a /sys file, docs/design/fs-layout.md §3.1; and the file must be in /sys or /var/conf, where
-// only root writes, users.md §8.1): a bundle someone put on the card (tools/tz-install.sh puts it
-// in /var/inbox over SFTP, and root moves it to /var/conf and checks its hash against the one the
-// tool printed: from_hint()), plain or gzipped (zones.bundle.gz,
+// only root writes, users.md §8.1): a bundle root put on the card (tools/tz-install.sh puts it in
+// /var/conf over SFTP as root and runs this: from_hint()), plain or gzipped (zones.bundle.gz,
 // what the download is; told apart by gzip's first two bytes). It is copied (or inflated) into
 // /sys/tmp (staged), checked as a download is, and the file given is removed once the bundle is in
 // place. A --from file isn't checked against the firmware's hash: it is whatever root put there.

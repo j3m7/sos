@@ -109,7 +109,7 @@ def want(name, got, expected):
         bad.append(f"{name}: got {got!r}, expected {expected!r}")
 
 seen_707 = ("mail sync t1 INBOX\nmail sync: t1: not enough free memory for a sync "
-            "(146 KB needed, 142 KB free)\nsos> ")
+            "(146 KB needed, 142 KB free)\nsos# ")
 want("the sync's refusal", mt.refusal(seen_707),
      "not enough free memory for a sync (146 KB needed, 142 KB free)")
 want("send's refusal", mt.refusal("mail send: not enough free memory for a connection (not sent)\n"),
@@ -342,6 +342,73 @@ print("\n".join(bad) if bad else "ok")
 PY
 )
 [[ $out == ok ]] || fail "trng-dump.py: $out"
+
+# tools/board/rootrun.py (what tools/man-install.sh and tz-install.sh run as root over `ssh -T`):
+# every line is typed, in order, even after one that failed; the status says whether each printed
+# what was expected; a login that isn't root's is refused before any connection; and both prompts
+# end a command (boardio.PROMPT_RE: "sos> " for a user, "sos# " for root).
+out=$(python3 -I - "$root/tools/board" <<'PY'
+import importlib.util, io, sys, contextlib
+sys.path.insert(0, sys.argv[1])
+import boardio
+spec = importlib.util.spec_from_file_location("rootrun", sys.argv[1] + "/rootrun.py")
+rr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rr)
+bad = []
+def want(name, got, expected):
+    if got != expected:
+        bad.append(f"{name}: got {got!r}, expected {expected!r}")
+class Fake:
+    typed = []
+    answers = {}
+    def __init__(self, host, user=None, extra=()):
+        Fake.host, Fake.user = host, user
+    def login(self):
+        pass
+    def run(self, line, timeout=30):
+        Fake.typed.append(line)
+        return Fake.answers.get(line, "")
+    def close(self):
+        Fake.typed.append("(closed)")
+boardio.Ssh = Fake
+def run(args):
+    Fake.typed = []
+    err = io.StringIO()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+        rc = rr.main(["rootrun.py"] + args)
+    return rc, err.getvalue()
+Fake.answers = {"man install --from /var/conf/man.tgz": "man install: 74 pages installed in /sys/man"}
+rc, _ = run(["root@sos", "man install --from /var/conf/man.tgz", r"pages? installed in /sys/man$",
+             "rm /var/conf/man.tgz", ""])
+want("all as expected", rc, 0)
+want("the lines, in order", Fake.typed, ["man install --from /var/conf/man.tgz",
+                                          "rm /var/conf/man.tgz", "(closed)"])
+want("as root on the host", (Fake.host, Fake.user), ("sos", "root"))
+Fake.answers = {"man install --from /var/conf/man.tgz": "man install --from: needs root: log in as root"}
+rc, err = run(["root@sos", "man install --from /var/conf/man.tgz", r"pages? installed", "rm /x", ""])
+want("a wrong answer: status 1", rc, 1)
+want("the cleanup line still ran", Fake.typed, ["man install --from /var/conf/man.tgz", "rm /x", "(closed)"])
+Fake.answers = {"rm /x": "rm: /x: no such file"}
+rc, err = run(["root@sos", "rm /x", ""])
+want("an empty expectation refuses an error's words", rc, 1)
+rc, err = run(["alice@sos", "rm /x", ""])
+want("a login that isn't root's: status 2", rc, 2)
+want("and nothing typed", Fake.typed, [])
+want("prompts", [boardio.ends_with_prompt("a\nsos> "), boardio.ends_with_prompt("a\nsos# "),
+                 boardio.ends_with_prompt("a\nsos"), boardio.ends_with_prompt("sos> a")],
+     [True, True, False, False])
+print("\n".join(bad) if bad else "ok")
+PY
+)
+[[ $out == ok ]] || fail "rootrun.py: $out"
+
+# man-install.sh and tz-install.sh say that root is needed, and touch nothing, for any other login
+# (the name is read from `ssh -G`: no connection is made).
+for tool in man-install tz-install; do
+    out=$("$root/tools/$tool.sh" nobody@board.invalid 2>&1); rc=$?
+    [[ $rc -eq 2 && $out == *"only root may write"* && $out == *"$tool.sh root@board.invalid"* ]] ||
+        fail "$tool.sh with another login: rc $rc: $out"
+done
 
 if [[ $failed -eq 0 ]]; then
     echo "board scripts: all passed"
