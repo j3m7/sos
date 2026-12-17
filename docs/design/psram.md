@@ -184,7 +184,8 @@ package and under its glitch detector and debug lock (docs/security/). So:
   - shells: the console's and the SSH sessions' (`ssh_shell_t` embeds a `shell_t`, whose line
     editor holds what is typed, passwords included, `detach.h:28`, `lineedit.c:135-152`);
   - mail: accounts, login, and `send_job_t`'s separately allocated `j->imap`, `j->m` and `j->p`,
-    which carry the encoded login (`mail_send.c:576`, `:810`);
+    which carry the encoded login (`mail_send.c:576`, `:810`). The outbox build's SHA-256 state
+    is not one of these: it hashes the message's text, which goes to the card, and no key (#1166);
   - an http request's output buffer (`http.c:78`), which holds the caller's headers (tokens);
   - NTS cookies and keys, the configuration and its sealing buffers, the root secret and anything
     derived from it.
@@ -277,6 +278,12 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
   not its PSRAM one, so a raised PSRAM limit can never take SRAM beyond what the program may take
   today. It counts a fallback in `mem`. On the `pico2` family every `HEAP_BULK` request is a
   fallback, under today's limits, which is why the Pico 2 W behaves exactly as now.
+- **A block that took no reserve before** (a plain `heap_alloc()`) would start keeping it on a
+  Pico 2 W through the fallback above, and dropping the directory tables when refused. Such a block
+  uses `heap_alloc_bulk_unreserved()` instead: the pool, or else `heap_alloc()` as before, counted
+  but raising no pressure, and on a Pico 2 W `heap_alloc()` alone (#1163's certificates but the
+  roots file, which keeps the reserve on a board with a pool: §7, 3d). The detached shells' ring
+  (#1164) uses it too.
 - **No per-block fallback for one-pool programs.** A program whose memory must stay in one pool
   (Lua's state, §6) chooses the pool when it starts and doesn't fall back block by block.
 - **Pressure is per pool.** A refusal in SRAM tells the SRAM directory tables to give memory back,
@@ -365,8 +372,8 @@ the source constants):
 | tar, gzip | the job structures (`tarjob_t` 21 KB, `tarc_t` 15 KB, `gzjob_t` 10 KB) | | fast until M2: they embed `FIL`s and DMA buffers (§3.2) |
 | Directory tables | all of it (`dirtable_board.c`'s allocator) | 32 KB budget | bulk (§7 phase 2) |
 | Mail | the folder list 30 KB (`mail folders`' table and the sync's, `folders_t`), the sync's targets' choice 3 KB (`pick_work_t`), move 32 KB (`move_work_t`, a `folders_t` and the names typed), the reply head's strings 16 KB (`reply.c`'s `head_work_t`) | 33 KB of a sync's check | bulk (phase 3, #1161) |
-| Mail | the sync's work state 13 KB (`sync_work_t`: its targets file is `f_read` into `targets_text`), the reply fields 33 KB (`reply_fields_t`: `hdr` is `f_read`'s buffer) | | internal: §3.2 wins over the "bulk" this row said before #1161; phase 4 (#1166) splits the buffer out and moves the rest |
-| Mail | reply job 14 KB (embeds a `FIL` and a `stage_t` with another, `mail_send.c:1110-1134`, `files/stage.h:39`), drafts 15 KB (`buf` is an `f_read` target, `:303-318`), the MIME viewer 26.6 KB plus the parser (`FIL in, of` and `ibuf`, `mime_view.c:45`, `:76`), save 7 KB | | after M2, or with the `FIL` and read buffer split out (§3.2, phase 4) |
+| Mail | the blocks that hold file handles or are a file's buffer: the sync's work state 13 KB and folder state (`mail_sync_size()`), the list job and the folder state a change loads (16 B a message), the reply job 14 KB and fields 33 KB, the MIME viewer 26.6 KB plus the parser, save 7 KB, the outbox build 17.5 KB, the move's targets 18 KB | | `FS_HEAP_FILES` (`fs/fs.h`, phase 4, #1166): bulk on the Plus 2 W's ext4 build, where a handle has no sector buffer and the glue bounces PSRAM buffers (ext4.md §5.3); internal on the Pico 2 W (a fallback would keep the reserve these never kept) and on FatFs builds (#1351). Moved whole, no split |
+| Mail | drafts 15 KB (wiped before it is freed), the small blocks with a handle (`stage_t`, `send_job_t`, the outbox source, compose, the kept marks) | | internal: the wipe (§3.3); the rest are 1-4 KB |
 | Mail | accounts, login, `send_job_t`'s `j->imap`, `j->m` and `j->p` | | internal (§3.3) |
 | Shell, pager | `\| more`'s capture, `watch`'s capture, a chain's pipe rings (4 KB each), glob name lists | `\| more`'s and the rings grow with use to 32 KB; `watch`'s is fixed; the glob list's names reach 8 KB, plus its arrays | bulk (phase 3, #1162): copied in and out, never a file's buffer; on core 0's main loop only |
 | Editor, pager | the editor's text, the pager's window | up to the editor's and pager's limits | internal for now: `f_read` fills both (§3.2), so a move needs a bounce read first. The editor's text is wiped before it is freed, so §3.3 keeps it internal until #1167 adds its rule: bulk by path unless `path_is_protected()`, the wipe kept in both pools |
@@ -375,7 +382,8 @@ the source constants):
 | Shells | the console's and the SSH shells' structures | | internal (§3.3) |
 | Files | `cp` 7 KB, `du` 9 KB, checksums 10 KB, `tail` 4 KB, `man` unpack 10 KB, `fetch` 5 KB; `sd format`'s 32 KB work buffer; the time zone download 16 KB | | after M2; `sd test` and `sd rbench` buffers stay fast (they measure the card) |
 | Files | the read-ahead buffer (4 KB), the encrypted-card layer (7.5 KB) | | internal (§3.2, §3.3) |
-| Certificates | the `cert add` job 30 KB, bundle text, stored DER | | bulk (as `HEAP_CERTS`, §4.5) |
+| Certificates | the stored roots' file and its DER (`certstore.c`, up to 64 KB), the DER of an old file and a bundle's base64 (`certchain.c`, `certbundle.c`), `tls roots add`'s job 30 KB (`add_job_t`) and its question 4 KB (`add_pending_t`) | the file's size; 30 KB and 4 KB for the job and the question | bulk (phase 3, #1163): public, parsed and copied on core 0's main loop; the file only where the file layer takes PSRAM buffers (`FS_BUFFERS_IN_PSRAM`: ext4, whose card layer sends them through SRAM), internal over FatFs (§3.2); the job's chain filled inside `wolfSSL_connect()` under `tls_poll()`, its body by `http_read()`'s copy, never by lwIP's callbacks |
+| Certificates | `tls roots add`'s stage (its file handle) and the new file (`fs_write()`'s buffer) | the file's size | bulk over ext4 (`FS_BUFFERS_IN_PSRAM`: the handle holds no buffer, the card layer sends a PSRAM buffer through SRAM); internal over FatFs, whose `FIL` and `f_write()` buffer are DMA targets (§3.2) |
 | Misc | the chat ring 6 KB (`chat.c`), a detached SSH shell's output ring 4 KB each (`detach.c`), cron's task runner 5 KB (`cron.c`'s `runner_t`: a shell never typed into, its line from the card's table, no file buffer) | | bulk (phase 3, #1164); each used on core 0's main loop only, never by an interrupt handler or core 1 |
 | http | the request's output buffer (`http.c:78`, 1.5 KB plus the body): the caller's headers | | internal (§3.3) |
 | Stays internal | everything `cryptoheap.c` allocates; keys (`ecc_key` 4 KB, `RsaKey` 2 KB); `selftest_t`; TLS connections; SSH server, sessions and their rings; mail accounts and login; NTS key exchange | | internal |
@@ -424,9 +432,9 @@ phase 2 scenario"), with dev-1's figures for what isn't measured yet:
 - **`mail sync`:** phase 3 (#1161) moved 33 KB of its check (LIST's table and the targets'
   choice) to the pool, so at the default cap of 500 it asks SRAM for 138 KB where the whole sum
   is 171 KB (the release ELF's sizes: its work state 13 KB, the folder's state 29 KB, the TLS
-  connection's 64 KB and 32 KB kept free). Its work state (its targets file is read into it) and
-  the folder's state (its `FIL`s) wait for phase 4 (#1166); its TLS connection stays. Computed,
-  not yet run on dev-3.
+  connection's 64 KB and 32 KB kept free). Phase 4 (#1166) moved its work state and the folder's
+  state too on the Plus 2 W's ext4 build, so SRAM is asked for the TLS connection's 64 KB and the
+  32 KB kept free only; its TLS connection stays. Computed, not yet run on dev-3.
 
 Limits that can then rise, each by experiment (user, 2026-12-06): every program's limit starts in
 PSRAM at today's figure and is raised in steps, measuring the cost at each. The limits: Lua's 128 KB, the directory
@@ -574,11 +582,11 @@ large capture.
 - **3b, rings** (merged, PR #1180): the chat ring, the detached
   shells' output rings and cron's task runner are `HEAP_BULK` (§5); `HEAP_SHELL` stays one tag
   (§4.5). The chat ring's fallback is `heap_alloc_or_reclaim()`'s, as before. The detach ring's
-  fallback, refused for the reserve, tries once more without it, as `heap_alloc()` did: a detach
-  is an SSH session's memory, and a refusal ends the dropped session's running work. Cron's runner
-  keeps the reserve when it falls back, so on a Pico 2 W a task that `heap_zalloc()` let start
-  with less than the reserve and its 5 KB free is now refused, logged and listed as refused (an
-  unattended task has no claim on the room SSH and TLS count on). Host tests:
+  fallback takes SRAM as `heap_alloc()` did, reserve or not (`heap_alloc_bulk_unreserved()` since
+  #1163): a detach is an SSH session's memory, and a refusal ends the dropped session's running
+  work. Cron's runner keeps the reserve when it falls back, so on a Pico 2 W a task that
+  `heap_zalloc()` let start with less than the reserve and its 5 KB free is now refused, logged and
+  listed as refused (an unattended task has no claim on the room SSH and TLS count on). Host tests:
   `test_chat_psram`, `test_ssh_detach_psram` and `test_cron_psram`, those suites over a pool.
 
 - **3c, pipes, captures and globs** (merged, PR #1181): `| more`'s
@@ -592,6 +600,40 @@ large capture.
   chain's state stay fast. Host tests: `test_pipe_psram` and `test_shell_line_psram`, those suites
   over a pool.
 
+- **3d, certificates** (built, PR pending; run on dev-3): the stored roots' file, the DER
+  `certchain.c` parses from an old file, a PEM bundle's base64, and `tls roots add`'s job and
+  question are `HEAP_BULK` (§5); keys and the TLS connections stay `HEAP_NET`, and nothing private
+  was under `HEAP_CERTS`.
+  - **The file layer decides.** The roots file, and `tls roots add`'s stage and new file, are
+    bulk where the file layer takes PSRAM buffers (`FS_BUFFERS_IN_PSRAM`, `fs/fs.h`): over ext4,
+    whose card layer sends a PSRAM buffer through SRAM (ext4.md §5.3), the file is one
+    `fs_read()` into the pool. Over FatFs, which hands them to the card's DMA, they stay internal
+    as before (§3.2); that build goes with ext4 phase 4.
+  - **Cost.** Every TLS connection reads the file, so this is paid per connection. With a 64 KB
+    file (31 roots) on dev-3 over ext4 (2026-12-17), session setup took a median of 176.5 ms
+    against main's 144 ms (10 connections each; main 708c2059, this PR c205f05a): +32 ms, nearly
+    all of it the hash, parse and load reading PSRAM. The FatFs-era build of this PR, reading
+    through a 512-byte chunk, measured 217 ms against 180 ms; a file of one root added about
+    1 ms.
+  - **Admission.** A connection's admission counts the file only when it will land in SRAM
+    (`certstore_setup_cost()` through `heap_bulk_sram()`). So a pool that fills between admission
+    and setup would send the file into SRAM nothing counted for it; before, admission counted the
+    file and `TLS_SETUP_MARGIN` beyond the other connections' share. With a pool, the file's
+    fallback therefore keeps the reserve (`heap_alloc_in()`): refused, that load uses the
+    built-in roots alone and logs it, as for an unreadable file. On a Pico 2 W, where admission
+    counts all of it, the file is a plain `heap_alloc()` as before. `tls roots approve` and `tls
+    roots add` read the file the same way, so with a full pool and SRAM short of the reserve they
+    refuse with "out of memory" (nothing changed, nothing newly trusted) where a plain
+    `heap_alloc()` would have taken the reserve.
+  - **No reserve for the rest.** The other blocks took no reserve before they moved and are not
+    admitted, so a fallback still takes none: `heap_alloc_bulk_unreserved()` is the pool, or else
+    `heap_alloc()` with no pressure raised, and on a Pico 2 W just `heap_alloc()`. The stage and
+    new file use it too where they are bulk.
+  - **Host tests:** the helper's cases in `test_heaptag` and `test_heaptag_psram`;
+    `test_certstore_psram` (with the file's refusal beside the reserve), `test_certchain_psram`
+    and `test_certadd_psram` (a new suite, `test_certadd`, built both ways), those suites over a
+    pool, the certstore and certadd ones with the file layer as over ext4.
+
 **Phase 4: everything holding a `FIL` or a DMA buffer** (file jobs, tar's and gzip's jobs, the
 mail and editor structures §5 marks "after M2"). M2 failed (§8.1), so each one's `FIL` and DMA
 buffer split out into a fast block and the rest moves. The read-ahead and encrypted-card buffers
@@ -602,6 +644,9 @@ stay internal either way. The pattern is set on tar's and gzip's jobs first (#11
 Under the ext4 design a file handle has no buffer and the block glue sends any PSRAM buffer
 through SRAM by its address (ext4.md §5.3), so these jobs move whole once the file layer and
 lwext4 are in. Until then they stay in SRAM, and #1165 to #1168 are not started.
+
+*Mail moved whole* (#1166, 2026-12-16): its blocks take the class `FS_HEAP_FILES` (`fs/fs.h`),
+`HEAP_BULK` on the Plus 2 W's ext4 build and `HEAP_INTERNAL` elsewhere (§5's mail rows).
 
 **Phase 5: raised limits**, one decision at a time (§5's list), each with the user: Lua's PSRAM
 limit (#1169), the directory tables' budget on the Plus (#1170, not planned), tar's remembered paths (#1171);

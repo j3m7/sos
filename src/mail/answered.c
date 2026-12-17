@@ -128,7 +128,7 @@ const char *mail_answered_keep(const fs_cred_t *who, const char *account, const 
 const char *mail_answered_flush(const fs_cred_t *who, const char *account,
                                 mail_answered_result_t *r) {
     memset(r, 0, sizeof(*r));
-    // A DMA target: embeds a FIL (psram.md §3.2).
+    // Small (4.4 KB), so SRAM: it embeds file handles (fs.h FS_HEAP_FILES).
     struct {
         fs_dir_t d;
         fs_stat_t st;

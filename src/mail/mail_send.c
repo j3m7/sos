@@ -325,7 +325,7 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
     }
     if (!account_there(sh, "mail compose", account))
         return;
-    // Off the stack; a DMA target: embeds a file handle (psram.md §3.2).
+    // Off the stack; small (1.3 KB), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
     compose_work_t *w = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w) {
         fail(sh, "mail compose", account, "out of memory");
@@ -626,9 +626,10 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
     send_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
     if (j) {
         j->p = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->p));    // secret (psram.md §3.3)
-        // Zeroed: job_free() before outbox_build_start() is safe. A DMA target: embeds a file
-        // handle (psram.md §3.2).
-        j->b = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_build_size());
+        // Zeroed: job_free() before outbox_build_start() is safe. It embeds file handles and the
+        // .eml's buffers: FS_HEAP_FILES, PSRAM on an ext4 board that has it (#1166). Its SHA-256
+        // state hashes the message's text, no key (psram.md §3.3).
+        j->b = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, outbox_build_size());
     }
     if (!j || !j->p || !j->b) {
         fail(sh, "mail send", NULL, "out of memory");
@@ -864,7 +865,7 @@ static bool append_begin(shell_t *sh, send_job_t *j) {
     j->imap = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->imap));
     // Zeroed: a failure before outbox_source_open() (in append_step) ends in job_free(), whose
     // outbox_source_close() reads the open flags (#481).
-    // DMA target: embeds a file handle (psram.md §3.2)
+    // Small (856 B), so SRAM: embeds a file handle (fs.h FS_HEAP_FILES)
     j->src = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_source_size());
     if (j->imap && j->src)
         j->tls = tls_open(j->p->a.host, j->p->a.port, NULL, CONNECT_TIMEOUT_MS, TLS_USER);
@@ -1008,7 +1009,7 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
     smtp_state_t st = smtp_step(j->m, now_ms());
     if (st == SMTP_S_READY && !j->sending) {
         j->sending = true;
-        // as in append_begin(); DMA target: embeds a file handle (psram.md §3.2)
+        // as in append_begin(): small, so SRAM
         j->src = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_source_size());
         // On this frame: smtp_send() copies the pointers (the addresses stay in j->p).
         const char *rcpt[DRAFT_RCPT_MAX];
@@ -1203,8 +1204,8 @@ typedef struct {
 // The head from the message's header (read whole, or the first REPLY_HEADER_READ bytes).
 static bool reply_head(shell_t *sh, reply_job_t *j, const char *path, const mail_account_t *a,
                        bool all) {
-    // DMA target: f_read's buffer (psram.md §3.2)
-    reply_fields_t *f = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*f));
+    // hdr is fs_read()'s buffer: FS_HEAP_FILES (#1166)
+    reply_fields_t *f = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*f));
     if (!f) {
         fail(sh, "mail reply", NULL, "out of memory");
         return false;
@@ -1281,7 +1282,7 @@ static const char *write_mark(const fs_cred_t *who, const reply_job_t *j) {
     size_t n = mail_reply_mark_format(&j->mark, text, sizeof(text));
     if (!n)
         return "the mark can't be written";
-    // Off the stack; a DMA target: embeds a file handle (psram.md §3.2).
+    // Off the stack; small (1 KB), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
     stage_t *st = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*st));
     if (!st)
         return "out of memory";
@@ -1463,8 +1464,8 @@ void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const 
         return;
     }
     keyprov_wipe(a->sealed, sizeof(a->sealed));     // only the addresses are needed
-    // DMA target: embeds a file handle (psram.md §3.2)
-    reply_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
+    // Embeds file handles (the draft's stage, the rendered text): FS_HEAP_FILES (#1166)
+    reply_job_t *j = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*j));
     if (!j) {
         account_give(a);
         fail(sh, "mail reply", NULL, "out of memory");

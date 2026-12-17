@@ -1275,10 +1275,48 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
     target_link_libraries(test_certchain PRIVATE wolfssl_host)
     add_test(NAME certchain COMMAND test_certchain)
+    # And over a PSRAM pool (psram.md §7 phase 3, #1163): the same cases with the DER and the
+    # bundle's base64 in the pool, then a full pool's fallback to SRAM.
+    add_executable(test_certchain_psram test_certchain.c ${SOS_CERTCHAIN_SRC}
+        ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c ${SOS_PSHEAP_SRC})
+    target_include_directories(test_certchain_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+    target_compile_definitions(test_certchain_psram PRIVATE
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" SOS_PSHEAP_RESET=1 SOS_CERTS_PSRAM=1)
+    target_link_libraries(test_certchain_psram PRIVATE wolfssl_host)
+    add_test(NAME certchain_psram COMMAND test_certchain_psram)
+
+    # src/tls/certadd.c: `tls roots add` from the chain sent to the file written, against a fake
+    # server, downloads and card, with the firmware's wolfSSL checking the fixtures; and over a
+    # PSRAM pool (psram.md §7 phase 3, #1163), where the job and the question are bulk. Without a
+    # pool as the default image builds it (ext4: FS_BUFFERS_IN_PSRAM), and as the FatFs one.
+    set(SOS_CERTADD_SRC ${SOS_ROOT}/src/tls/certadd.c ${SOS_ROOT}/src/tls/tls_admit.c
+        ${SOS_CERTCHAIN_SRC})
+    foreach(variant IN ITEMS "certadd;1" "certadd_fatfs;0")
+        list(GET variant 0 name)
+        list(GET variant 1 bulk_files)
+        add_executable(test_${name} test_certadd.c ${SOS_CERTADD_SRC})
+        target_include_directories(test_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+            ${SOS_ROOT}/src)
+        target_compile_definitions(test_${name} PRIVATE
+            CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" FS_BUFFERS_IN_PSRAM=${bulk_files})
+        target_link_libraries(test_${name} PRIVATE wolfssl_host)
+        add_test(NAME ${name} COMMAND test_${name})
+    endforeach()
+    add_executable(test_certadd_psram test_certadd.c ${SOS_CERTADD_SRC} ${SOS_PSHEAP_SRC})
+    target_include_directories(test_certadd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+    target_compile_definitions(test_certadd_psram PRIVATE
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" SOS_PSHEAP_RESET=1 SOS_CERTS_PSRAM=1
+        FS_BUFFERS_IN_PSRAM=1)
+    target_link_libraries(test_certadd_psram PRIVATE wolfssl_host)
+    add_test(NAME certadd_psram COMMAND test_certadd_psram)
 
     # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
     # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489). The
-    # file layer reaches its card in memory (src/fs/fs_mem.c, FS_MEM_SRC).
+    # file layer reaches its card in memory (src/fs/fs_mem.c, FS_MEM_SRC), as the default image's
+    # (ext4: FS_BUFFERS_IN_PSRAM), its twin certstore_ext4 (below) too; certstore_fatfs as the
+    # FatFs image's.
     add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
@@ -1287,9 +1325,31 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_include_directories(test_certstore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src)
     target_compile_definitions(test_certstore PRIVATE
-        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" FS_BUFFERS_IN_PSRAM=1)
     target_link_libraries(test_certstore PRIVATE wolfssl_host)
     add_test(NAME certstore COMMAND test_certstore)
+    get_target_property(certstore_srcs test_certstore SOURCES)
+    add_executable(test_certstore_fatfs ${certstore_srcs})
+    target_include_directories(test_certstore_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_compile_definitions(test_certstore_fatfs PRIVATE
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" FS_BUFFERS_IN_PSRAM=0)
+    target_link_libraries(test_certstore_fatfs PRIVATE wolfssl_host)
+    add_test(NAME certstore_fatfs COMMAND test_certstore_fatfs)
+    # And over a PSRAM pool (psram.md §7 phase 3, #1163): the same cases with the file's buffer
+    # in the pool, as over ext4 (FS_BUFFERS_IN_PSRAM), then a full pool's fallback to SRAM.
+    add_executable(test_certstore_psram test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
+        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c
+        ${SOS_ROOT}/src/tls/tls_roots.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
+        ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC} ${SOS_PSHEAP_SRC})
+    target_include_directories(test_certstore_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+    target_compile_definitions(test_certstore_psram PRIVATE
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" SOS_PSHEAP_RESET=1 SOS_CERTS_PSRAM=1
+        FS_BUFFERS_IN_PSRAM=1)
+    target_link_libraries(test_certstore_psram PRIVATE wolfssl_host)
+    add_test(NAME certstore_psram COMMAND test_certstore_psram)
 
     # tools/root-bundle.sh: a roots.pem for a board from a computer's trusted roots (docs/tls.md).
     # root_bundle_check loads a roots.pem as a board would (the firmware's bundle parser, root
@@ -1761,9 +1821,26 @@ add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_se
 target_include_directories(test_mail_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
     ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(test_mail_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
-    FS_MEM_ENTRIES=4096)
+    FS_MEM_ENTRIES=4096 SOS_FS_EXT4=1)
+set_target_properties(test_mail_cmd_psram PROPERTIES SOS_BOARD_PLUS2 ON)
 target_link_libraries(test_mail_cmd_psram PRIVATE wolfcrypt_host)
 add_test(NAME mail_cmd_psram COMMAND test_mail_cmd_psram)
+# The same as the Pico 2 W's build makes it (ext4, no SOS_BOARD_PLUS2): the blocks that hold file
+# handles (FS_HEAP_FILES, #1166) stay HEAP_INTERNAL, so the reserve a fallback keeps doesn't apply.
+add_executable(test_mail_cmd_psram_pico2 test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+    mail_fake_server.c
+    ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
+    ${SOS_ROOT}/src/files/stage.c
+    ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/files/namehash.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC}
+    ${FS_MEM_SRC})
+target_include_directories(test_mail_cmd_psram_pico2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
+    ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(test_mail_cmd_psram_pico2 PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
+    FS_MEM_ENTRIES=4096 SOS_FS_EXT4=1)
+target_link_libraries(test_mail_cmd_psram_pico2 PRIVATE wolfcrypt_host)
+add_test(NAME mail_cmd_psram_pico2 COMMAND test_mail_cmd_psram_pico2)
 
 # tests/mail_fake_server.c itself: what phase 2d's tests and fuzzer lean on.
 add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
@@ -2599,6 +2676,7 @@ target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
 target_sources(test_logreaders_cmds PRIVATE stub_shell_waits.c)
 target_sources(test_mail_cmd_psram PRIVATE stub_shell_waits.c)
+target_sources(test_mail_cmd_psram_pico2 PRIVATE stub_shell_waits.c)
 target_sources(test_mail_cmd PRIVATE stub_shell_waits.c)
 target_sources(test_man_install PRIVATE stub_shell_waits.c)
 target_sources(test_mime_view PRIVATE stub_shell_waits.c)

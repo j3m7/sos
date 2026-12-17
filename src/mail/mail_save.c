@@ -254,8 +254,8 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
 
 bool mail_save_start(shell_t *sh, const char *msg_path, const char *part, bool force,
                      const char *dir) {
-    // DMA target: embeds fs_file_ts, with FatFs's FILs in them (psram.md §3.2)
-    save_t *s = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(save_t) + mime_parse_size());
+    // Embeds file handles and their buffers: FS_HEAP_FILES (#1166)
+    save_t *s = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(save_t) + mime_parse_size());
     if (!s) {
         mail_lock_release();
         shell_eprintf(sh, "mail save: out of memory\n");

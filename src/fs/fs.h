@@ -130,6 +130,21 @@ typedef uint32_t fs_card_t;
 #define FS_FILE_STORE 640
 #define FS_DIR_STORE  128
 
+// The heap class (core/heaptag.h) for a block that holds open handles or is the buffer of an
+// fs_read() or fs_write() (docs/design/psram.md §3.2, §7 phase 4). On an ext4 build a handle
+// holds no sector buffer, and the block glue takes a buffer in PSRAM through SRAM (ext4.md §5.3):
+// such a block may be HEAP_BULK, and is on the board with a PSRAM pool (the Plus 2 W). On the
+// Pico 2 W it is HEAP_INTERNAL: a HEAP_BULK request there always lands in SRAM keeping the 64 KB
+// reserve (psram.md §4.3), which these blocks never kept. On a FatFs build the handle embeds
+// FatFs's sector buffer, which the card's DMA fills (ext4.md §12, decision 9): HEAP_INTERNAL; that
+// case goes with FatFs (#1351). A block that is also a secret, or is wiped before it is freed,
+// stays HEAP_INTERNAL whatever this says (psram.md §3.3).
+#if defined(SOS_FS_EXT4) && SOS_BOARD_PLUS2
+#define FS_HEAP_FILES HEAP_BULK
+#else
+#define FS_HEAP_FILES HEAP_INTERNAL
+#endif
+
 typedef union {
     uint8_t bytes[FS_FILE_STORE];
     uint64_t align_u64;
@@ -169,6 +184,19 @@ typedef struct {
 // before each test. Every handle open before is forgotten.
 struct fs_backend;
 void fs_init(const struct fs_backend *backend);
+
+// Whether a buffer handed to fs_read() and fs_write(), and a handle, may lie in PSRAM (the pool's
+// HEAP_BULK blocks, docs/design/psram.md §3.2). Over ext4 yes: a handle holds no buffer, and the
+// card layer sends a PSRAM buffer through SRAM (docs/design/ext4.md §5.3). Over FatFs no: its
+// handle embeds a sector buffer and whole sectors go by DMA straight to or from the caller's.
+// A host test over the in-memory backend (fs_mem.c) sets it to choose.
+#ifndef FS_BUFFERS_IN_PSRAM
+#ifdef SOS_FS_EXT4
+#define FS_BUFFERS_IN_PSRAM 1
+#else
+#define FS_BUFFERS_IN_PSRAM 0
+#endif
+#endif
 
 // Files. `who` and `path` are never NULL (an assert). A handle whose open failed is closed:
 // any call on it but fs_open() says FS_STALE. Opening into a handle that is still open closes
