@@ -444,6 +444,13 @@ continues.
   in the billions of years back into FAT's range (#557). Directories made from
   a directory entry get its date; directories made because a file's path needed them get the
   extraction time.
+- A date field that can't be read (not a number, or a base-256 one over 2^63) doesn't refuse
+  the entry: the parser marks it as having no date (`tar_entry_t.dated`), `xf` leaves it the
+  extraction time (the file closed plainly, a directory not dated) and says once an archive
+  `tar: an entry's date can't be read: such entries get the time of extraction`, and `tf` shows
+  `(date unreadable)` in the date's place (#1330). Before, the parser's 0 was used, which FAT
+  can't hold but ext4 shows as 1970. A field that reads as 0 is the date 0, as an archive made
+  with `tar --mtime=@0` has: kept where the card holds it.
 - Modes, owners and groups are ignored. The FAT read-only attribute isn't set from the mode.
 
 ### 6.6 Listing (`tf`)

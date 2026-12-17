@@ -482,8 +482,9 @@ includes, no SOS warnings).
   there. The card through the file layer (`src/fs`, #1196), as the shell (`files_cred(sh)`),
   failures worded as before. Dates: a file's as its `.part` closes (`fs_close_at()`, no second
   lookup of the name, #681), a directory's as it is made (`fs_set_times()`); over FatFs nothing
-  dates a directory again afterwards (ext4.md decision 21). `tests/test_tar.c` runs it over a
-  card in memory whose names compare ignoring case.
+  dates a directory again afterwards (ext4.md decision 21). An entry whose date the parser
+  can't read keeps the extraction's, said once an archive (#1330). `tests/test_tar.c` runs it
+  over a card in memory whose names compare ignoring case.
 - **`tar t`/`tar x` from a pipe** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 3;
   #347): the mode word without `f`, or `f -`, after a `|` (`from_pipe`; refused with `tar: no
   archive` when nothing is piped in). The step reads with `shell_read_in()` (0 bytes: come back

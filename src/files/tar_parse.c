@@ -223,7 +223,9 @@ static tar_event_t header(tar_t *t) {
     int64_t size, mtime;
     if (!checksum_ok(b) || !number(b + H_SIZE, H_NUM_LEN, false, &size))
         return fail(t, "bad header", at);
-    if (!number(b + H_MTIME, H_NUM_LEN, true, &mtime))
+    // A date that can't be read doesn't refuse the entry: it has none (tar_entry_t.dated).
+    bool dated = number(b + H_MTIME, H_NUM_LEN, true, &mtime);
+    if (!dated)
         mtime = 0;
     char type = (char)b[H_TYPE];
 
@@ -244,6 +246,7 @@ static tar_event_t header(tar_t *t) {
     e->kind = kind_of(type);
     e->offset = at;
     e->mtime = mtime;
+    e->dated = dated;
     e->refused = t->next_refused;
     if (t->next_name) {
         strcpy(e->name, t->next_name_buf);

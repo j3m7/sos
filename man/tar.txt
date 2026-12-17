@@ -66,6 +66,9 @@ WRITING
     stored in the archive; modes and owners are ignored. A directory gets
     its date after the last entry, as Unix tar does; past 16 directories,
     the rest may keep the time they were extracted (the log says so once).
+    An entry whose date can't be read gets the time of extraction, and tar
+    says so once: 'tar: an entry's date can't be read: such entries get
+    the time of extraction'. 'tar tf' shows '(date unreadable)' for it.
 
     An existing file is not replaced: it is skipped with 'exists (-f
     replaces it)'. Note that -f here means overwrite, unlike Unix tar,

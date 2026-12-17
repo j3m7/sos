@@ -129,6 +129,7 @@ typedef struct {
     bool replace;                   // and it may replace an existing file at its end
     bool said_strip, said_seen;     // "removing leading /" and the hashes' limit said once
     bool said_dates;                // DIR_DATES passed, logged once
+    bool said_undated;              // an entry with no readable date extracted, said once
     fs_file_t in, out;              // the archive (not from a pipe), the current .part
     char arc[PATH_LEN];             // the archive, absolute
     char target[PATH_LEN];          // -C, or the working directory
@@ -138,6 +139,7 @@ typedef struct {
     char rel[TAR_NAME_MAX];         // the current entry's name, cleaned (tar_name_clean())
     char work[PATH_LEN];            // start_entry(): j->dest resolved, then as the card spells it
     int64_t mtime;                  // the current entry's date
+    bool dated;                     // and whether the header gave one (tar_entry_t.dated)
     unsigned files, dirs, skipped;
     uint64_t start_us;              // when the job started, for the summary's time and rate
     uint64_t bytes;                 // xf: file data written; tf: the sizes listed
@@ -352,6 +354,36 @@ static void date_dir(tarjob_t *j, const fs_cred_t *who, int64_t mtime) {
     fs_set_times(who, j->dest, mtime);
 }
 
+// An entry with no date the parser could read (tar_entry_t.dated) was extracted: it has the
+// time of extraction, as anything else written to the card has, not the 0 the parser gives,
+// which over ext4 is 1970. Said once an archive (#1330).
+static void say_undated(shell_t *sh, tarjob_t *j) {
+    if (j->said_undated)
+        return;
+    progline_clear(&j->prog, sh);
+    shell_eprintf(sh, "tar: an entry's date can't be read: such entries get the time of "
+                      "extraction\n");
+    j->said_undated = true;
+}
+
+// The directory j->dest, made by this run, has the entry `e`: its date kept for the end
+// (date_dir()). With no date in the entry the directory keeps the extraction's: one kept for it
+// from an earlier entry is dropped, the later entry deciding here too (one already set past
+// DIR_DATES stays).
+static void date_dir_from(shell_t *sh, tarjob_t *j, const fs_cred_t *who, const tar_entry_t *e) {
+    if (e->dated) {
+        date_dir(j, who, e->mtime);
+        return;
+    }
+    for (size_t i = 0; i < j->dates_n; i++) {
+        if (!strcmp(j->dates[i].path, j->dest)) {
+            j->dates[i] = j->dates[--j->dates_n];
+            break;
+        }
+    }
+    say_undated(sh, j);
+}
+
 // After the last entry, or a stop: the kept directories dated. Not on another card.
 static void date_dirs(shell_t *sh, tarjob_t *j) {
     if (!files_card_changed(j->hold))
@@ -533,7 +565,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
         fs_err_t err = fs_mkdir(who, j->dest);
         way_t way = err == FS_EXIST ? in_the_way(sh, j) : WAY_CLEAR;
         if (way == WAY_OURS)                // made earlier in this run (make_parents(), or an
-            date_dir(j, who, e->mtime);     // earlier entry): this entry's date, as GNU tar
+            date_dir_from(sh, j, who, e);   // earlier entry): this entry's date, as GNU tar
         if (way != WAY_CLEAR)
             return;                         // merged, or skipped
         if (err != FS_OK) {
@@ -541,7 +573,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
             return;
         }
         seen_add(sh, j, j->dest);
-        date_dir(j, who, e->mtime);         // the entry's date (UTC, as the card keeps it)
+        date_dir_from(sh, j, who, e);       // the entry's date (UTC, as the card keeps it)
         j->dirs++;
         if (j->verbose)
             say(sh, j, j->rel, "directory");
@@ -563,6 +595,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     }
     j->out_open = true;
     j->mtime = e->mtime;
+    j->dated = e->dated;
     j->synced_at = time_us_64();
 }
 
@@ -573,8 +606,8 @@ static void end_file(shell_t *sh, tarjob_t *j) {
     j->out_open = false;
     // Closed with the entry's date, in the close's own write of the directory entry (#681): no
     // lookup of the name afterwards. A date FAT can't hold closes plainly, and the file keeps
-    // the extraction's.
-    fs_err_t err = fs_close_at(&j->out, j->mtime);
+    // the extraction's; so does an entry with no date, closed plainly here.
+    fs_err_t err = j->dated ? fs_close_at(&j->out, j->mtime) : fs_close(&j->out);
     if (err != FS_OK) {
         fs_remove(who, j->part);
         skip(sh, j, entry, fs_strerror(err));
@@ -606,6 +639,8 @@ static void end_file(shell_t *sh, tarjob_t *j) {
     }
     seen_add(sh, j, j->dest);
     j->files++;
+    if (!j->dated)
+        say_undated(sh, j);
     if (j->verbose) {
         size_t len = 0;
         add(j, &len, j->rel, true);
@@ -622,7 +657,10 @@ static void list_entry(tarjob_t *j) {
     const tar_entry_t *e = &j->tar.entry;
     static const char kinds[] = {'-', 'd', 'h', 'l', 'c', 'b', 'p', '?'};
     char date[TZSHOW_LEN];
-    tzshow(e->mtime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
+    if (e->dated)
+        tzshow(e->mtime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
+    else                                    // xf gives it the time of extraction
+        snprintf(date, sizeof(date), "%-*s", TZSHOW_DATE_TIME_WIDTH, "(date unreadable)");
     size_t len = (size_t)snprintf(j->line, sizeof(j->line), "%c %12llu  %s  ", kinds[e->kind],
                                   (unsigned long long)e->size, date);
     if (len >= sizeof(j->line))

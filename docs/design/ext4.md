@@ -1281,7 +1281,8 @@ with 64); these are its size on whole commands. The choice stands; whether to re
 - **dev-1's memory peak** was 64,656 of the budget's 65,536 bytes in that run, and 64,536 in two
   boots before it, one of them with a single session's commands only.
 - **`tar x` dates an entry 1970** when its header's date can't be parsed (#1330): the parser
-  uses 0, which is a real date over ext4.
+  uses 0, which is a real date over ext4. Changed since: such an entry gets the time of
+  extraction and `tar x` says so once (archives.md §6.5).
 - **The health check's `sd-check` row** is still skipped with `not checked: not in the ext4
   build yet`. It stays so until the on-board check exists (decision §12, 48).
 - **The log's readers across a rotation** did two things, in different runs: on dev-3's

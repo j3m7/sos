@@ -78,6 +78,9 @@ static uint64_t run(const uint8_t *data, size_t size, size_t piece) {
                 h = mix(h, t.entry.name, strlen(t.entry.name));
                 h = mix(h, &t.entry.size, sizeof(t.entry.size));
                 h = mix(h, &t.entry.kind, sizeof(t.entry.kind));
+                MUST(t.entry.dated || t.entry.mtime == 0);
+                h = mix(h, &t.entry.mtime, sizeof(t.entry.mtime));
+                h = mix(h, &t.entry.dated, sizeof(t.entry.dated));
                 data_left = t.entry.size;
                 MUST(tar_entry_done(&t) == (data_left == 0));
                 check_name(t.entry.name);
@@ -123,6 +126,7 @@ static void round_trip(const uint8_t *data, size_t size) {
         MUST(!t.entry.refused && !strncmp(t.entry.name, name, size));
         MUST(!strcmp(t.entry.name + size, dir ? "/" : ""));
         MUST(t.entry.kind == (dir ? TAR_DIR : TAR_FILE) && t.entry.mtime == 1772600767);
+        MUST(t.entry.dated);
         MUST(t.entry.size == (dir ? 0 : 1234));
     }
 }

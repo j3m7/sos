@@ -491,7 +491,7 @@ def tar():
                         ("evil.tar", 3), ("pax-evil.tar", 1), ("global.tar", 100),
                         ("b256.tar", 20), ("old.tar", 50), ("signed.tar", 2),
                         ("toolong.tar", 30), ("paxbig.tar", 11), ("links.tar", 90),
-                        ("noend.tar", 13), ("badsum.tar", 171)):
+                        ("noend.tar", 13), ("badsum.tar", 171), ("nodate.tar", 40)):
         with open(os.path.join(d, name), "rb") as f:
             data = f.read()
         # The end's zero blocks and padding past the first two add nothing for the fuzzer.
