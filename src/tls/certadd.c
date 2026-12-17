@@ -340,8 +340,8 @@ static bool show_and_ask(shell_t *sh, add_job_t *j) {
 
     drop_pending();
     // Bulk (docs/design/psram.md §5): a public certificate and its names, copied in here and out
-    // into the new file's buffer (add_root(), which is internal), on core 0's main loop; never a
-    // file's buffer (§3.2). A fallback takes SRAM as the plain allocation before did
+    // into the new file's buffer (add_root()), on core 0's main loop; never itself handed to a
+    // file call (§3.2). A fallback takes SRAM as the plain allocation before did
     // (heap_alloc_bulk_unreserved(): no reserve kept, no pressure raised).
     pending = heap_alloc_bulk_unreserved(HEAP_CERTS, sizeof(*pending));
     if (!pending)

@@ -76,7 +76,7 @@ static uint8_t *parse(const uint8_t *file, size_t len, certbundle_cert_t *certs,
                       const char **why) {
     *count = 0;
     // Bulk (docs/design/psram.md §5): public certificates, compared and copied out (into the new
-    // file's buffer, which is internal) on core 0's main loop; never a file's buffer (§3.2). A
+    // file's buffer) on core 0's main loop; never itself handed to a file call (§3.2). A
     // fallback takes SRAM as the plain allocation before did (heap_alloc_bulk_unreserved(): no
     // reserve kept, no pressure raised).
     uint8_t *der = heap_alloc_bulk_unreserved(HEAP_CERTS, len ? len : 1);

@@ -72,7 +72,8 @@ const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_u
 // it needs the larger of that and TLS_HEAP_NEEDED, not both. The context comes first and may take
 // its room from the largest block, so the file and TLS_SETUP_MARGIN must fit in that one block
 // together (#916). NULL if it fits after what `opening` connections still need (as tls_admit()),
-// otherwise why not (#760).
+// otherwise why not (#760). With `setup` 0 it admits at once: TLS_SETUP_MARGIN is then within
+// the TLS_HEAP_NEEDED that tls_admit() already counted.
 #define TLS_SETUP_MARGIN (16 * 1024)
 // Whether a refusal from tls_admit() or tls_admit_setup() was for memory (every such message says
 // "free memory"), so the caller raises heap_pressure() (docs/design/dir-table.md §3.5).

@@ -462,7 +462,7 @@ TEST(the_job_and_the_question_are_in_the_pool) {
     CHECK_EQ(seen.extra_pool, HEAP_POOL_PSRAM);         // tls_open_ex() copies it (HEAP_NET)
     CHECK(seen.certs_in_pool > 30 * 1024);              // the job, and the question beside it
     CHECK_EQ(seen.certs_in_pool, seen.certs_all);
-    CHECK_EQ(seen.written_from_pool, FILE_IN_POOL);     // the new file's buffer: FatFs DMA
+    CHECK_EQ(seen.written_from_pool, FILE_IN_POOL);     // the new file's buffer: ext4 only
     CHECK_EQ(heap_bulk_fallbacks(), fb);                // nothing went to SRAM, the DER neither
     const cert_t *want[] = {&root_b, &root_a};
     CHECK(written_holds(want, 2));

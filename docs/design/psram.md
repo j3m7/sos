@@ -381,8 +381,8 @@ the source constants):
 | Shells | the console's and the SSH shells' structures | | internal (§3.3) |
 | Files | `cp` 7 KB, `du` 9 KB, checksums 10 KB, `tail` 4 KB, `man` unpack 10 KB, `fetch` 5 KB; `sd format`'s 32 KB work buffer; the time zone download 16 KB | | after M2; `sd test` and `sd rbench` buffers stay fast (they measure the card) |
 | Files | the read-ahead buffer (4 KB), the encrypted-card layer (7.5 KB) | | internal (§3.2, §3.3) |
-| Certificates | the stored roots' file and its DER (`certstore.c`, up to 64 KB), the DER of an old file and a bundle's base64 (`certchain.c`, `certbundle.c`), `tls roots add`'s job 30 KB (`add_job_t`) and its question 4 KB (`add_pending_t`) | the file's size; 30 KB and 4 KB for the job and the question | bulk (phase 3, #1163): public, parsed and copied on core 0's main loop; the file read through SRAM (`files/bounce.h`); the job's chain filled inside `wolfSSL_connect()` under `tls_poll()`, its body by `http_read()`'s copy, never by lwIP's callbacks |
-| Certificates | `tls roots add`'s stage (embeds a `FIL`) and the new file (`f_write`'s buffer) | | internal (§3.2) |
+| Certificates | the stored roots' file and its DER (`certstore.c`, up to 64 KB), the DER of an old file and a bundle's base64 (`certchain.c`, `certbundle.c`), `tls roots add`'s job 30 KB (`add_job_t`) and its question 4 KB (`add_pending_t`) | the file's size; 30 KB and 4 KB for the job and the question | bulk (phase 3, #1163): public, parsed and copied on core 0's main loop; the file only where the file layer takes PSRAM buffers (`FS_BUFFERS_IN_PSRAM`: ext4, whose card layer sends them through SRAM), internal over FatFs (§3.2); the job's chain filled inside `wolfSSL_connect()` under `tls_poll()`, its body by `http_read()`'s copy, never by lwIP's callbacks |
+| Certificates | `tls roots add`'s stage (its file handle) and the new file (`fs_write()`'s buffer) | the file's size | bulk over ext4 (`FS_BUFFERS_IN_PSRAM`: the handle holds no buffer, the card layer sends a PSRAM buffer through SRAM); internal over FatFs, whose `FIL` and `f_write()` buffer are DMA targets (§3.2) |
 | Misc | the chat ring 6 KB (`chat.c`), a detached SSH shell's output ring 4 KB each (`detach.c`), cron's task runner 5 KB (`cron.c`'s `runner_t`: a shell never typed into, its line from the card's table, no file buffer) | | bulk (phase 3, #1164); each used on core 0's main loop only, never by an interrupt handler or core 1 |
 | http | the request's output buffer (`http.c:78`, 1.5 KB plus the body): the caller's headers | | internal (§3.3) |
 | Stays internal | everything `cryptoheap.c` allocates; keys (`ecc_key` 4 KB, `RsaKey` 2 KB); `selftest_t`; TLS connections; SSH server, sessions and their rings; mail accounts and login; NTS key exchange | | internal |
@@ -619,7 +619,10 @@ large capture.
     file and `TLS_SETUP_MARGIN` beyond the other connections' share. With a pool, the file's
     fallback therefore keeps the reserve (`heap_alloc_in()`): refused, that load uses the
     built-in roots alone and logs it, as for an unreadable file. On a Pico 2 W, where admission
-    counts all of it, the file is a plain `heap_alloc()` as before.
+    counts all of it, the file is a plain `heap_alloc()` as before. `tls roots approve` and `tls
+    roots add` read the file the same way, so with a full pool and SRAM short of the reserve they
+    refuse with "out of memory" (nothing changed, nothing newly trusted) where a plain
+    `heap_alloc()` would have taken the reserve.
   - **No reserve for the rest.** The other blocks took no reserve before they moved and are not
     admitted, so a fallback still takes none: `heap_alloc_bulk_unreserved()` is the pool, or else
     `heap_alloc()` with no pressure raised, and on a Pico 2 W just `heap_alloc()`. The stage and
