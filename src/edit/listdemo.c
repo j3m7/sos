@@ -316,7 +316,7 @@ static void view_text(fshost_t *h, fslist_t *v, demo_t *d, size_t i) {
         list_message(l, "no card: the text is a file on it");
     else if (!write_text(d->sh, d->opened))
         list_message(l, "can't write " TEXT_FILE);
-    else if (!edit_view_file_show(h, TEXT_FILE, name, &text_client, d))
+    else if (!edit_view_file_show(h, d->sh, TEXT_FILE, name, &text_client, d))
         fs_remove(files_cred(d->sh), TEXT_FILE);    // said by the host
 }
 #else

@@ -352,7 +352,8 @@ save.
   the pipe pager don't have:
   - **`key`**, tried before the pager's own: it returns true if it took the key, and the pager
     never sees it. This is how a program uses keys the pager has a use for (`d`, `u`, `g`, `F`:
-    delete, undelete, reply to all, ...); the pager's Ctrl-D, Ctrl-U, Home and `<` still scroll
+    delete, undelete, reply to all, ...), and the Left arrow as "back" where the pager scrolls
+    columns; the pager's Ctrl-D, Ctrl-U, Home and `<` still scroll
     as those did. It is not asked while the pager has the keyboard for itself (a search being typed, a scan
     running). The view holds no job and no logic of its own: the client typically only calls
     `fshost_close(h, key)`, and the list under it, the one view a job can drive, acts on the

@@ -19,9 +19,10 @@
 typedef struct {
     // A key (keys.h) for the pager, tried before the pager's own: true if the client took it,
     // so the pager never sees it. The keys the pager would have used (d, u, g, F...) are the
-    // client's to take; the pager's Ctrl-D, Ctrl-U, Home and `<` still scroll as those did. Not
-    // asked while the pager has the keyboard for itself (a search being typed, a scan in
-    // progress): the client sees no key then. It may close the view with fshost_close(h,
+    // client's to take, and Left too ("back", where the pager scrolls columns); the pager's
+    // Ctrl-D, Ctrl-U, Home and `<` still scroll as those did. Not asked while the pager has the
+    // keyboard for itself (a search being typed, a scan in progress): the client sees no key
+    // then. It may close the view with fshost_close(h,
     // result), so the view under it gets `result`. NULL: every key is the pager's.
     bool (*key)(fshost_t *h, void *arg, int key);
     // The view is gone and its memory given back: free what `arg` holds. `cancelled`: the
@@ -31,12 +32,12 @@ typedef struct {
 } fspager_client_t;
 
 // Open the pager on the file `path` (absolute) over the host's current top view, from that
-// view's key or step. `name` heads the status row and the messages. `client` must outlive the
-// view (a static) and may be NULL; `arg` is the client's. The file is read as the host's shell
-// reads, and the card must be mounted. The pager closes with result 0 on q.
+// view's key or step, read as `sh`, the shell the host runs on. `name` heads the status row and
+// the messages. `client` must outlive the view (a static) and may be NULL; `arg` is the
+// client's. The card must be mounted. The pager closes with result 0 on q.
 // False if it didn't open: the reason is on the current view's bottom line (a file that isn't
 // there, a directory, no card, no memory, a full stack), and `arg` is still the caller's.
-bool edit_view_file_show(fshost_t *h, const char *path, const char *name,
+bool edit_view_file_show(fshost_t *h, shell_t *sh, const char *path, const char *name,
                          const fspager_client_t *client, void *arg);
 
 #endif

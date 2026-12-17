@@ -272,7 +272,7 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
     run(sh, v, !strcmp(name, "more") ? path : name, file_source(v));
 }
 
-bool edit_view_file_show(fshost_t *h, const char *path, const char *name,
+bool edit_view_file_show(fshost_t *h, shell_t *sh, const char *path, const char *name,
                          const fspager_client_t *client, void *arg) {
     // A message on the view under, not the shell's error output: the screen is the host's.
     char msg[PROMPT_MSG_MAX];
@@ -289,7 +289,6 @@ bool edit_view_file_show(fshost_t *h, const char *path, const char *name,
         fshost_message(h, "the card isn't mounted (sd mount)");
         return false;
     }
-    shell_t *sh = fshost_shell(h);
     fs_err_t err;
     opened_t r = file_open(v, files_cred(sh), path, &err);
     if (r != OPENED) {

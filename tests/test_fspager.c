@@ -176,7 +176,7 @@ static bool client_key(fshost_t *h, void *arg, int key) {
         a->seen[n + 1] = '\0';
     }
     if (key == a->open_again && key) {
-        a->opened = edit_view_file_show(h, a->path, "again", a->client, a);
+        a->opened = edit_view_file_show(h, &sh, a->path, "again", a->client, a);
         return true;
     }
     if (key != a->take || !key)
@@ -203,7 +203,7 @@ static void app_open(fshost_t *h, fslist_t *v, void *arg, size_t i) {
     (void)i; (void)v;
     a->opens++;
     note_next = true;
-    a->opened = edit_view_file_show(h, a->path, "message 1", a->client, a);
+    a->opened = edit_view_file_show(h, &sh, a->path, "message 1", a->client, a);
     note_next = false;
 }
 
@@ -348,6 +348,20 @@ TEST(the_keys_the_pager_would_use_can_be_taken_to_close_with_a_result) {
     CHECK_EQ(app.results, 1);
     CHECK_EQ(app.result, 'd');                              // the list under it gets the key
     CHECK(running);
+    CHECK(!job(&sh, job_arg, true));
+}
+
+// The pager scrolls sideways with Left; a client that takes it (the user's "back") gets it first.
+TEST(the_client_can_take_left_which_the_pager_scrolls_with) {
+    open_pager(&client);
+    key(KEY_RIGHT);                                         // not taken: the pager's, sideways
+    key(KEY_LEFT);
+    CHECK_EQ(fshost_depth(host), 2);
+    app.take = KEY_LEFT;
+    app.close_on_take = true;
+    key(KEY_SHIFT_LEFT);                                    // offered as Left
+    CHECK_EQ(fshost_depth(host), 1);
+    CHECK_EQ(app.result, KEY_LEFT);
     CHECK(!job(&sh, job_arg, true));
 }
 
@@ -533,6 +547,7 @@ TEST_MAIN(
     RUN(the_client_is_offered_each_key_before_the_pager);
     RUN(a_key_the_client_takes_never_reaches_the_pager);
     RUN(the_keys_the_pager_would_use_can_be_taken_to_close_with_a_result);
+    RUN(the_client_can_take_left_which_the_pager_scrolls_with);
     RUN(closed_comes_after_the_view_is_gone_and_before_the_result);
     RUN(the_session_ending_with_the_view_open_closes_it_and_everything_under);
     RUN(a_client_without_a_key_callback_leaves_every_key_to_the_pager);
