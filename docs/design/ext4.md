@@ -9,7 +9,8 @@ marked measured or estimated. Decisions 35 to 46 (2026-12-15) are on grouping wr
 transaction (#1324); §16 is their design, with what the implementation measured.
 Phase 3's code is merged and its validation on the boards is §9.5 (2026-12-16); the soak waits
 for phase 4 and the PSRAM work (decision 47, #1329). Phase 4 has a plan, §17 (2026-12-16),
-with its three questions answered (decisions 50 to 52) and its issues #1347 to #1356.
+with its three questions answered (decisions 50 to 52) and its issues #1347 to #1356; §18 is
+step 2's table of what becomes of each test.
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -2111,9 +2112,11 @@ dev-1 is step 10.
 In the firmware steps 3 and 4 don't depend on each other or on 2: nothing in the FatFs backend
 calls the checker, and the tables' calls are under their own option. The tests tie them: the
 checker is the judge in `test_stage` and in `test_dirtable_diff`, and three of mail's FatFs
-targets list `fsck.c` in their sources. So step 4 lands before step 3, and step 3 after step 2
-has given `test_stage` its ext4 run. Step 5 needs 2, 3 and 4: after it nothing in the firmware
-can call FatFs. Steps 7 and 8 need 5.
+targets list `fsck.c` in their sources; and every FatFs test runs through the tables, five of
+them calling the tables directly. Step 2's table (§18) found the rest of it. So the order is 1,
+then all of 2, then 4, 3 and 5: once the behaviour tests have left FatFs, the three deletions
+take tests of FatFs's own subject and nothing else. After step 5 nothing in the firmware can
+call FatFs. Steps 7 and 8 need 5.
 
 **Step 1 comes before any deletion** so that every feature combination CI builds (no Lua, no
 mail, no card, each board) has been compiled and linked over ext4 while going back is still
@@ -2135,7 +2138,8 @@ subject or is checked over ext4.
   `test_lua_held` and `test_mail_sync`, `maildir_bench`. 24 tests already have an ext4 twin
   (#1268). The step's
   first pull request is the table of these, file by file: the twin that covers it, or the
-  cases that move to an ext4 RAM disk, or the cases that are FAT's rules and go in step 7.
+  cases that move to an ext4 RAM disk, or the cases that are FAT's rules and go with their
+  rule (§18 says in which step).
 - **What stays and leans on FatFs for its rules**, in the same table: `test_mail_folder`,
   `fuzz_mail_folder` and `fuzz_mail_pick` take FatFs's case fold (`fs_fold_fat.h`);
   `fuzz_mail_sync` and `fuzz_mail_push` run on the FatFs RAM disk; `fuzz_path`, `fuzz_sftp_fs`
@@ -2203,3 +2207,195 @@ subject or is checked over ext4.
 - **FatFs's habits that callers lean on without saying so.** `fs_gets()` already reproduces
   `f_gets()`'s line rules in the layer's own code, and the differential test exists for the
   rest; anything else found is listed in the step that finds it.
+
+## 18. Phase 4, step 2: what becomes of each test (2026-12-16)
+
+Step 2's table (§17, #1348): every test, helper and fuzzer that includes FatFs's headers, runs
+on the FatFs RAM disk or takes FAT's rules from somewhere, with what becomes of it. Read from
+the sources and `tests/CMakeLists.txt` on main at 9dac74c6; nothing here is built yet. No test
+goes before this table is reviewed, and a change to a row is made here first.
+
+The three cards a host test can run on:
+
+- **In memory:** `src/fs/fs_mem.c` (`FS_MEM_SRC`), written as exFAT through FatFs until this
+  step changes it (decision §12, 51).
+- **FatFs on a RAM disk:** `tests/fsck_disk.c`, `fatfs_host` (`FS_FAT_SRC`). It goes in step 5.
+- **ext4 on a RAM disk:** a test's twin (`sos_ext4_twin()`: the same source built with
+  `tests/fs_mem_ext4.c` in place of `fs_mem.c`, every image given to `e2fsck`), or a test
+  written for ext4 (`test_fs_ext4*.c`, `test_ext4*.c`). 24 tests have a twin.
+
+What a case can be:
+
+- **Covered:** the same behaviour already has a run over ext4. The FatFs run is deleted.
+- **Moves:** it has none. It is rewritten over the layer and the in-memory card's hooks, and
+  twinned, or put on the ext4 RAM disk where it needs what the twin can't do (cuts, free
+  blocks). The FatFs run is deleted in the same pull request.
+- **FAT's rule:** it checks a rule §6 removes (names matched without case, trailing dots and
+  spaces, `\`, FAT's dates, FatFs's lock). It goes with the rule.
+- **FatFs's own:** it tests FatFs, the checker, the tables or a link-time wrap: code that no
+  ext4 image runs. Where the test's FatFs run goes in this step, the case goes with the run,
+  ahead of its code, which only the `fatfs-release` build still compiles and steps 3 to 5
+  delete. A case on code an ext4 image runs is never in this column, whatever it is named for.
+
+### 18.1 Behaviour tests whose real file system is FatFs
+
+| Test (ctest name, cases) | Covered | Moves | FAT's rule or FatFs's own | Work |
+|---|---|---|---|---|
+| `test_du_fatfs` (`du_fatfs`, 6) | Nothing: no other test runs `du.c` | 4 to the in-memory card and a twin, the odd-names case among them whole: the layer refuses a colon and a control character over every backend (decision §12, 25). 2 judge the card itself and go on the ext4 RAM disk: "what du says is what the card lost" needs ext4's own free space, which the twin's ledger of file bytes doesn't give, and `du_counts_an_exfat_directorys_recorded_clusters` is rewritten for what an ext4 directory keeps of the blocks it grew to | The exFAT figure of that second case | Medium |
+| `test_glob_fatfs` (`glob_fatfs`, 11) | The file-where-a-directory-is-wanted check (`test_glob_fs`, twinned, 2 cases) | 7 and the hidden-name and non-ASCII checks of an eighth, into `test_glob_fs.c`. ext4 has `.` and `..` entries, which exFAT doesn't: the dot-name case is the one that matters | The fold checks; 3 cases of FatFs's own (a name too long for FatFs, two on the tables) | Small |
+| `test_logfile_fat` (`logfile_fat`, 15) | The layer's rule for the log's readers (`test_fs_layer_ext4`, 8 `log_*` cases) | 6, to a new test of `logfile_fat.c` over the layer, twinned (nothing else tests `logger_line()`); the pause and resume of 2 more, with a failed open in place of a full lock table | 7 on the wraps and `logreaders_*` | Medium |
+| `test_mail_folder_fatfs` (`mail_folder_fatfs`, 1) | Folders that differ by case are three folders over ext4 (`test_mail_cmd_ext4`) | | The one case: `mail_folder_same()` against FatFs's fold. Goes in step 5, with `fs_fat_fold.c` | Small |
+| `test_mail_folder` (`mail_folder`, 7) | 6 cases have no file system in them and stay | | `case_collisions`, in step 5; the test stops linking `fatfs_host` | Small |
+| `test_path_fatfs` (`path_fatfs`, 2) | Protected paths through the layer (`test_fs_layer_ext4`, the write checks) | | Both: every spelling FatFs resolves to a protected directory. Step 5: they need the FatFs RAM disk. `test_path.c` has five cases with FAT's rules in them, for step 7: `backslash_separates`, the two `*_fatfs_aliases` (with their "`..` stays" checks), the `/SYS./x.sh` spelling in `console_only_is_said_positively`, and the trailing dot and space in `name_check` | Small |
+| `test_rm_fatfs` (`rm_fatfs`, 40) | Nothing: `test_files` (twinned) removes single files only | 36: the tree walk, its refusals and stops, `mv` and `cp` into a directory, long names, the full card. Ten of them lose a FAT-only check on the way (case and `/VAR.` spellings; the read-only attribute as the way to make an entry stay; FatFs's lock table as the leak detector) | 2 of FAT's (the lock table full, `FR_DENIED`'s causes); 2 of FatFs's own | Large |
+| `test_samepath_fatfs` (`samepath_fatfs`, 6) | `fs_rename()` into itself is refused (`test_fs_layer_ext4`) | 4, without their case respellings: inside, same, apart, too long, and the refusals of `mv`, `cp` and SFTP's rename. They must move before step 7 rewrites `samepath` by inode identity, or that has no judge | The respellings; 2 of FatFs's own | Medium |
+| `test_sftp_empty_path` (`sftp_empty_path`, 2) | `rmdir` and `remove` of the root fail (`test_sftp_fs_ext4`) | Three checks into that case: the entries are intact, nothing was written, the empty card | `f_unlink("/")`'s own result | Small |
+| `test_sftp_setstat_fatfs` (`sftp_setstat_fatfs`, 2) | Times and truncation (`test_sftp_fs_ext4`, 4 cases; `test_sftp_setstat_wolfssh_ext4`) | 3 checks: a write after a set time stamps again at close, a time set on a directory, an extension of 70,000 bytes | The judge in FAT's dates | Small |
+| `test_stage` (`stage`, 19) | The happy path, in seven twins that link `stage.c` (mail's five, `man_install`, `tz_install`) | 15 to the in-memory card and a twin, the 3 on the `.dst` and `.old` record among them: an ext4 image reads the record at every mount until step 8, which deletes those 3 with it. The 3 cut cases to the ext4 RAM disk with recorded writes, as `test_fs_ext4_cuts.c` has them: the judge becomes a mount and `e2fsck`, where it was the exFAT checker. The 1 with no file system stays as it is | | Large |
+| `test_tail_fatfs` (`tail_fatfs`, 7) | Nothing: no other test runs `tail.c` but the log readers' | All 7. "Locked, tried again" becomes the layer's `FS_BUSY` | | Small to medium |
+| `test_tar_fatfs` (`tar_fatfs`, 5) | Dates of files and directories, and the 254-byte name's round trip (`test_tar_ext4`) | No room for the temporary's name; the temporary already there; `-f` with a cut `.old`; a file synced just before its close keeps its date | The judges in FAT's dates, `get_fattime`'s wrap | Small |
+| `test_lua_dir`, FatFs run (`lua_dir_fatfs`, 7) | All 7 (`test_lua_dir_ext4`) | | One check of a FatFs object's state | Small |
+| `test_lua_held`, FatFs run (`lua_held_fatfs`, 25) | The 14 shared cases (`test_lua_held_ext4`) | 2 into the shared cases, which carry `lua_held`'s own logic and have no other run: a damaged directory raised after one reopen, a place that is no place ending the listing. 3 are a listing held while its directory grows (`entries_made_between_pages`, `a_directory_that_grows_between_pages_goes_on`, `a_directory_grown_by_another_writer_reads_on`), and none runs elsewhere as written: they are rewritten as one shared case of what holds on every card, that each entry there from the start comes once and the directory keeps its identity. The layer's side of that has a run over ext4 already (`listing_while_creating_gives_each_once` in `test_fs_ext4.c`, `a_loop_that_writes_into_its_directory` in `test_lua_dir`'s twin); `lua_held`'s side has none | 6 on clusters, slots, `ffx_dir_seek()` and the tables; of the 3 rewritten, what they assert of FAT: a freed slot before the place, a raw `DIR`'s clusters, the reopen exFAT's contiguous directory forces | Small to medium |
+| `test_mail_sync`, FatFs run (`mail_sync_fatfs`, 58) | 57 (`test_mail_sync_ext4`) | `the_index_through_power_cuts`: the twin can't cut, so `fs_mem_ext4.c` gets a cut hook, or the case goes on the ext4 RAM disk. The FatFs run also judged "a swapped card isn't written" by comparing sectors, where the twin counts calls | | Medium |
+| `test_logreaders_cmds` (`logreaders_cmds`, 6) | The layer's rule only | All 6 are commands holding a log file across a rotation (`cat &`, a killed `cat`, SFTP, a Lua held file, `tail -f` twice): rehosted on the in-memory card, counting open files through its hook, and twinned | The harness: `logreaders_count()`, the 8 wraps | Medium |
+| `maildir_bench` (no ctest) | | | FatFs's own: it measures the tables' reads. Step 4 | None |
+
+### 18.2 The layer's tests and FatFs's own subject
+
+| Test (ctest names) | What becomes of it |
+|---|---|
+| `test_fs_layer.c` over the in-memory card (`fs_layer`) | Stays. Its exFAT expectations (the kind's name, the refused FAT32 volume) change with the in-memory card's rules |
+| the same with `FS_LAYER_TEST_OWN_LOCK` (`fs_layer_own_lock`) | Step 7, with `own_lock` |
+| the same over FatFs (`fs_layer_fatfs`) | Step 5 |
+| the same over ext4 (`fs_layer_ext4`) | Stays. The FAT side of its 24 `ext4_rules()` branches goes in step 7. The space and volume cases, built only over the in-memory card today, stay there |
+| `test_fs_fat` (`fs_fat`, 21) | Step 5. 16 cases are FatFs's backend's own. Five are the layer's behaviour, and their fates are settled here and carried out in this step's small moves: |
+| `test_fs_fat`: `append_without_create` | Moves into `test_fs_layer.c`: no shared case opens a missing file to append without `FS_O_CREATE` |
+| `test_fs_fat`: `directories_named_by_themselves` | Moves into `test_fs_layer.c`, in ext4's reading (`/d/..` is the root). Its `\` spelling goes in step 7 with the separator |
+| `test_fs_fat`: `no_card` | Moves into `test_fs_ext4.c`'s `volume_calls`, which unmounts and asks only `fs_volume()`: the six path and space calls with nothing mounted, and a read through a handle opened before |
+| `test_fs_fat`: `unmounted_under_a_handle` | Covered: `stale_after_card_change` in `test_fs_layer.c`, which `fs_layer_ext4` runs. FatFs's answer before the next mount (`FR_INVALID_OBJECT`) is its own |
+| `test_fs_fat`: `close_sync_fails` | Covered: `backend_errors` (a close that fails lets go of the file; run over ext4 through the hooks) and `readonly_close_of_written_handle` in `test_fs_ext4.c` (ext4's own failing close) |
+| `test_fs_diff` (`fs_diff`) | Compares the in-memory card with ext4 from this step (below) |
+| `test_fsck`, `test_fsck_exfat`, `test_fsck_faults`, `test_fsck_repair`, `test_fsck_plan` (8 ctest names) | Step 3 |
+| `test_fullcheck` (`fullcheck`) | Stays; its `sd-check` part is rewritten in step 3 for the row decision §12, 48 keeps |
+| `test_dirtable`, `test_dirtable_diff` (4 ctest names), `test_fsops` | Step 4 |
+| `test_memlimit` (the `dirtable` limit), `test_tls_admit` (a memory refusal raises `heap_pressure()`), `test_lua_mem`, `test_lua_mem_psram`, `test_heaptag`, `test_heaptag_psram` (the pressure and reclaim cases) | Stay; none has a file system in it. Their cases on the limit, the pressure and the reclaim go in step 4, with the calls that only the tables answer |
+| `test_timeconv` (the `timeconv_to_fat()` cases) | Stays. Those cases go in step 5 with the function, whose last caller is `fs_fat.c` |
+| `test_namehash` | With `namehash.c` (step 3) |
+| `test_freecount`, `test_fatfs_sync` | Step 5: the bitmap count and FatFs's sync are FatFs's own (the superblock holds ext4's count) |
+| `test_cardfs` (4) | Step 5, whole: all four are the exFAT rule. ext4's shape rule is tested in `test_ext4.c` and `test_fs_ext4.c` |
+
+**The differential test** compares the FatFs backend with the ext4 backend in one process: 200
+seeds of 400 steps, the traces compared line by line. Its FatFs-only code is the start, the
+clock's conversion and two stubs. It becomes the in-memory card against ext4 in the pull
+request that changes the in-memory card's rules, and in that same change its pool of names,
+five lower-case letters today, gains what would show a rule kept by mistake: names that differ
+by case, trailing dots and spaces, `\`. The differences it allows for today (two codes merged,
+a size while open, even seconds) are FatFs's and are dropped.
+
+**Shared tests with a FAT side.** Eight test files run on the in-memory card and again as a
+twin, and branch on `SOS_EXT4_TWIN_TEST` in 26 places where the two cards differ. When the
+in-memory card takes ext4's rules, its side of each branch is wrong the same day, so they
+change in that pull request and not in step 5 or 7:
+
+| File (places) | The in-memory card's side today |
+|---|---|
+| `test_files.c` (5) | `FAT_OR_EXT4()`; "being written" for a file with no date; listings in the order made; `ls_shows_a_zero_date_over_ext4` runs on the twin only |
+| `test_tar.c` (7) | `FAT_OR_EXT4()` and `card_cased()` (a name differing by case is the same file); `stamps_dirs()` (a directory's date moves with its entries); "being written"; the path's most; a failed read's words; a count of calls that differs by FatFs's lock |
+| `test_sftp_fs.c` (4) | Times in 2-second steps; the date that can't be held (1970, where ext4's is 2038); what a set time leaves |
+| `test_sftp_readdir_wolfssh.c` (4) | Listings compared in order, not as a set; a directory's size 0; the words for no date |
+| `test_script_fs.c` (2) | An identity with no generation, and none at all while the file is empty |
+| `test_mail_cmd.c` (2) | Folders that differ by case clash; the order of a listing |
+| `test_man_install.c` (1) | `LS.txt` is `ls.txt` |
+| `test_lua_held.c` (1) | Names matched without case |
+
+Where the in-memory card now gives ext4's answer, the FAT side and the `#ifdef` go. A branch
+stays only where the two cards differ for a reason that is no rule of ext4's: a directory's
+size, the longest path, and the listing's order if the in-memory card keeps the order of
+creation (settled in that pull request). `test_tar.c`'s count of calls differs only because the
+in-memory side asks for FatFs's lock, which the same pull request stops, so that branch goes
+too. `test_tar.c`'s `card_cased()` and `test_fs_layer.c` call `fs_name_fold()`, and are edited
+again in step 7 when it goes.
+
+### 18.3 Helpers and fuzzers
+
+| What | Who uses it | What becomes of it |
+|---|---|---|
+| `fsck_disk.c` (the FatFs RAM disk; it doesn't need the checker), `fs_fat_unwrapped.c`, `fs_fat_board_stubs.c`, `fs_layer_fat_hooks.h`, `stubs/f_util.h`, the libraries `fatfs_host` and `fatfs_host_plain`, both entries of `tests/msan.supp` | Every FatFs target | Step 5. `fsck_disk.c` is named like the checker's files and must not go with them in step 3. `fs_fat_board_stubs.c` stubs three of the tables' calls, which step 4 takes out of it |
+| `tools/lint-fs-headers.py` and `tools/test/lint-fs-headers-test.sh` (fixtures that include `ff.h`) | `just lint` | The rule on FatFs's headers and its fixtures go in step 6 with `lib/fatfs`; the rule on lwext4's stays |
+| `fsck_damage.*`, `fsck_faults.*`, `fuzz/fsck_image.h`, `fuzz/exfat_damage.h`, `corpus/fsck*`, their part of `seeds.py` | The checker's tests and fuzzers | Step 3 |
+| `dirtable_mismatch.c`, the libraries `dirtable_host`, `dirtable_fuzz` and `fatfs_fuzz` (FatFs built for `fuzz_dirtable`), `corpus/dirtable` | The tables' tests and fuzzer | Step 4 |
+| `fs_fold_fat.h` | `test_mail_folder`, `test_mail_folder_fatfs`, `fuzz_mail_folder`, `fuzz_mail_pick` | Step 5: `fs_fat_fold.c` goes there, and the firmware's fold is already the identity over ext4 |
+| `fuzz_fsck`, `fuzz_fsck_exfat` | | Step 3. `fuzz_ext4` covers a damaged ext4 image |
+| `fuzz_dirtable` | | Step 4 |
+| `fuzz_mail_folder` | | Stays. Its property "the same as itself with its case swapped" becomes "the same only when the bytes are", in step 5 |
+| `fuzz_mail_pick` | | Stays; it links the fold only because `folder.c` does. A link change in step 5 |
+| `fuzz_mail_sync`, `fuzz_mail_push` | | Stay, on the in-memory card. They are on FatFs because they are older than it, reach the card with 45 and 8 `f_*` calls, and use the RAM disk only to format, copy and mount. The twin's card is too slow to fuzz on (an `e2fsck` and a 96 MB copy at each reset); real ext4 is `mail_sync_ext4`'s |
+| `fuzz/fat_model.h`: how FatFs reads a path (both separators, the end at a control character, FAT's refused characters, trailing dots and spaces, the fold, `.` and `..` staying in place) | `fuzz_path`, `fuzz_sftp_fs`, and the fuzzers' card `fuzz/memcard.c`, which the SSH fuzzers, eleven tests of the SSH server and wolfSSH and two twins build on | Replaced by a model of how ext4 reads a path, written from `fs_ext4.c`'s rules and apart from `path.c`: `/` separates, empty names and `.` are skipped, `..` goes up, names are their bytes. The in-memory card can't be the judge, being the card under guard |
+
+Two guards in `tests/CMakeLists.txt` leave a fuzzer out without a word when FatFs isn't there
+(`if (EXISTS .../ffunicode.c)`, `if (TARGET fatfs_host)`): they go in this step, so that a
+fuzzer lost with FatFs fails the build instead.
+
+A third guard does the same to ext4: without `e2fsck` and `mkfs.ext4` on the machine
+(`if (E2FSCK_EXE AND MKFS_EXT4_EXE)`) configure warns, `sos_ext4_twin()` returns without a
+word, and no test over ext4 is built. While FatFs's runs were there, that machine still tested
+a real file system. From this step it would test none and say every test passed, so in this
+step's last pull request the missing programs stop the configure, and `docs/development.md`
+names the package. CI installs it already.
+
+### 18.4 What the table changes in §17
+
+- **The oracle is already wrong for the default image.** Over ext4 `/home/../sys/x` is
+  `/sys/x`; `fat_model.h` reads it as `/home/sys/x`. From this step the fuzzers check both
+  readings, and ext4's alone from step 7, in the pull request that changes `path.c`: with the
+  old oracle `/SYS/x`, unprotected on ext4, would stop the fuzzers and both wolfSSH twins.
+- **The tests run the layer as the firmware no longer does.** Six files ask the in-memory card
+  for FatFs's own lock (`fs_mem_own_lock(true)`, "as the firmware's backend"). ext4 has none:
+  they stop asking in this step.
+- **The fold's tests change before step 7.** Those over the in-memory card change in this
+  step, with the card (the table in §18.2). Those over FatFs's fold change in step 5:
+  `fs_fat_fold.c` goes there and `ffunicode.c` in step 6, and from step 5 `fs_name_fold()` is
+  the identity in every image. Step 7 removes what is by then dead, and the two tests that
+  still call it are edited then.
+- **Step 5 takes `timeconv_to_fat()`**, which §6 lists and §17's row doesn't name, with its
+  cases in `test_timeconv`.
+- **Step 4 needs this step's moves first.** Every FatFs test runs through the tables
+  (`fatfs_host` is built with them and links `dirtable_host`), five call them directly
+  (`test_glob_fatfs`, `test_rm_fatfs`, `test_samepath_fatfs`, `test_lua_held`'s FatFs run,
+  `maildir_bench`), and eleven tests of other things stub the tables' heap calls. With the
+  behaviour tests moved, thirteen targets still link `fatfs_host` when step 4 comes: the
+  checker's five test programs, which go in step 3 after it, and eight that go in step 5
+  (`test_freecount`, `test_fatfs_sync`, `test_cardfs`, `test_mail_folder`,
+  `test_mail_folder_fatfs`, `test_path_fatfs`, `test_fs_layer_fatfs`, `test_fs_fat`). Step 4
+  builds `fatfs_host` without the tables for all thirteen, as `fatfs_host_plain` is built
+  today, deletes the tables' own tests and nothing else, and takes the tables' three stubs out
+  of `tests/fs_fat_board_stubs.c`.
+- **Step 3 breaks more than two tests.** `test_stage` uses the checker, as the judge of its
+  cuts, until this step gives it another. `namehash.c` and the checker's sources are also
+  listed in targets that don't use them (three of mail's FatFs targets, `test_mail_change`,
+  `test_mail_cmd`, `test_mail_cmd_psram` and two twins), and `test_fullcheck` links the health
+  check's wiring.
+
+So the order is 1, then all of 2, then 4, 3 and 5: after step 2 the three deletions take
+tests of FatFs's own subject, the cases on the heap's pressure calls that go with the tables,
+and nothing else.
+
+### 18.5 Step 2's pull requests
+
+1. This table.
+2. The in-memory card takes ext4's rules, the differential test compares it with ext4 over a
+   wider pool of names, the shared tests lose their FAT side, and the tests stop asking for
+   FatFs's lock.
+3. The model of how ext4 reads a path, beside FatFs's in the fuzzers' card: it follows the
+   card's change at once, so that the fuzzers' judge isn't blind to the card's rule for long.
+4. The small moves: SFTP's two, `tar`, the patterns, the Lua runs, mail's power cuts, the
+   layer cases of `test_fs_fat`.
+5. `du`, `tail`, the log's writer and the commands that hold a log file, `samepath`.
+6. `rm`.
+7. `stage`, with its cuts on the ext4 RAM disk.
+8. The fuzzers and the guards: mail's two onto the in-memory card, the three guards.
+
+To settle in the pull request that meets it: whether `du`'s figure equals the blocks an ext4
+card loses (extents and index blocks are the card's, not the file's); whether `tar xf -f` over
+ext4 still passes through an `.old` name; what refuses `rmdir /` over ext4 and what `tail /`
+says there; whether the in-memory card lists in an order of its own, as ext4 does.
