@@ -9,7 +9,7 @@ marked measured or estimated. Decisions 35 to 46 (2026-12-15) are on grouping wr
 transaction (#1324); §16 is their design, with what the implementation measured.
 Phase 3's code is merged and its validation on the boards is §9.5 (2026-12-16); the soak waits
 for phase 4 and the PSRAM work (decision 47, #1329). Phase 4 has a plan, §17 (2026-12-16),
-with its three questions answered (decisions 50 to 52) and no issues yet.
+with its three questions answered (decisions 50 to 52) and its issues #1347 to #1356.
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -2049,9 +2049,8 @@ faults; the suite has a fixed workload for each instead).
 
 ## 17. Phase 4 plan (2026-12-16)
 
-§8's item 4 as steps, each one pull request or a few. Nothing here is built, and it has no
-issues yet: they are opened once the plan is accepted. Its three questions are answered:
-decisions §12, 50 to 52.
+§8's item 4 as steps, each one pull request or a few, with an issue each (#1347 to #1356, in
+the table below). Its three questions are answered: decisions §12, 50 to 52.
 
 **The goal.** ext4 is the only file system an image has. No build option chooses one, FatFs and
 everything that exists only for FatFs is gone from the firmware, the tests, CI, the tools and
@@ -2095,18 +2094,18 @@ is done when dev-1 has too.
 **The steps.** Host work first, as in §15. A step's board work is on dev-3; what waits for
 dev-1 is step 10.
 
-| Order | What | On dev-3 |
-|---|---|---|
-| 1 | **The default flips.** `SOS_FS_EXT4` defaults to on in an image with a card (7 of the 22 configurations have no carrier, and so no file system). Every configuration of `tools/features.sh` with a card builds ext4, with one FatFs configuration kept until step 5. The presets build ext4, the release ones (`release`, `minsize`, `plus2w-release`) with them. The release tools take lwext4 into the licence bundle and the dependency table, and THIRD_PARTY.md stops saying that no release image links it. docs/building.md says so | The default Release image flashed; the suite (smoke, mail-test, the validation's extra cases) |
-| 2 | **The tests leave FatFs** (below): the in-memory backend takes ext4's rules, the differential test compares it with ext4, and every behaviour test that has only a FatFs run gets an ext4 one | None |
-| 3 | **The checker goes:** `fsck*.c`, the health check's wiring to it (`fsck_check*.c`), `sd check fix`'s repair, their tests and fuzzers. `sd check` and the health row stay as §7 and decision §12, 48 have them; what `sd check` says in the FatFs configuration CI keeps until step 5, which no board runs, is settled in this step's pull request. `namehash.c` goes with this step or step 4, whichever lands second | Smoke; `sd check`; `health run card` |
-| 4 | **The directory tables and the traces go:** `dirtable*.c`, `SOS_FEATURE_DIRTABLE`, the `dirtable` memory limit, `sd dirtable`, `fsops*.c` (the removal trace, with `SOS_FSOPS_LOG` and `sd fsops`), `tools/board/dirtable-soak.py`, their tests and fuzzer. The heap's pressure and reclaim calls go with them, with the calls to them in `edit`, `lua` and `tls`: only the tables answer them. #1170, the tables' budget in PSRAM, was closed unbuilt on 2026-12-15 | Smoke; `version`'s feature line; `mem limit` |
-| 5 | **The FatFs backend and the card layer's FatFs half go:** `src/fs/fs_fat*.c`, `src/fs/fat/` (with the link-time wraps of `f_close`, the log readers, `get_fattime` and `disk_ioctl`), the `#else` side of every `SOS_FS_EXT4` in `sdcard.c`, `shell.c` and `main.c`, `sd format`'s exFAT. The option itself goes, and the last FatFs configuration with it; so does phase 1's `ext4` command (`SOS_EXT4_TEST`, decision §12, 52), with `ext4_board.c`, which only its image builds | The suite |
-| 6 | **`lib/fatfs` goes**, and `lib/sdcard` stops needing it: `glue.c`, `f_util.c` and `my_rtc.c` are deleted from the copy, and the few names the driver takes from `diskio.h` (`STA_NOINIT` and the like) move into a header of its own, logged in `lib/sdcard/SOS-CHANGES.md`. THIRD_PARTY.md, the release tools (`tools/release/`, which stop at a tree without `lib/fatfs`), `tools/lint-fs-headers.py` and the tidy lists follow | Smoke; `sd unmount`, `sd mount`, `sd info` |
-| 7 | **The layer's FAT rules go** (§6): the case fold (`fs_name_fold()` and the backends' `name_fold`), trailing dots and spaces, `\` as a separator, FAT's refused characters, FatFs's own lock (`own_lock`), and the folding in `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c` and tar's clash check. The "being written" rule goes too (`fs_dated()`, and what `ls`, `tar c` and their manual pages say of a file with no date): over ext4 a file has its date from the start. `fs_file_t`'s store shrinks from the 640 bytes `FIL` needed to what lwext4's handle needs | The suite; core 0's static depth before and after |
-| 8 | **`stage.c` loses its record:** the `.dst` file, `.old` and the sweep's table, now that a rename replaces its target in one transaction (§5.2, patch 3). The cut tests of §10 are the judge: a replace cut anywhere leaves the old file or the new one | Smoke; a reboot with a replace's leftovers in the staging directory |
-| 9 | **Documents, manual and tools** (below) | Smoke with the tools as changed |
-| 10 | **The boards** (below): sizes, the end-of-phase stack check, dev-1's switch | Both |
+| Order | Issue | What | On dev-3 |
+|---|---|---|---|
+| 1 | #1347 | **The default flips.** `SOS_FS_EXT4` defaults to on in an image with a card (7 of the 22 configurations have no carrier, and so no file system). Every configuration of `tools/features.sh` with a card builds ext4, with one FatFs configuration kept until step 5. The presets build ext4, the release ones (`release`, `minsize`, `plus2w-release`) with them. The release tools take lwext4 into the licence bundle and the dependency table, and THIRD_PARTY.md stops saying that no release image links it. docs/building.md says so | The default Release image flashed; the suite (smoke, mail-test, the validation's extra cases) |
+| 2 | #1348 | **The tests leave FatFs** (below): the in-memory backend takes ext4's rules, the differential test compares it with ext4, and every behaviour test that has only a FatFs run gets an ext4 one | None |
+| 3 | #1349 | **The checker goes:** `fsck*.c`, the health check's wiring to it (`fsck_check*.c`), `sd check fix`'s repair, their tests and fuzzers. `sd check` and the health row stay as §7 and decision §12, 48 have them; what `sd check` says in the FatFs configuration CI keeps until step 5, which no board runs, is settled in this step's pull request. `namehash.c` goes with this step or step 4, whichever lands second | Smoke; `sd check`; `health run card` |
+| 4 | #1350 | **The directory tables and the traces go:** `dirtable*.c`, `SOS_FEATURE_DIRTABLE`, the `dirtable` memory limit, `sd dirtable`, `fsops*.c` (the removal trace, with `SOS_FSOPS_LOG` and `sd fsops`), `tools/board/dirtable-soak.py`, their tests and fuzzer. The heap's pressure and reclaim calls go with them, with the calls to them in `edit`, `lua` and `tls`: only the tables answer them. #1170, the tables' budget in PSRAM, was closed unbuilt on 2026-12-15 | Smoke; `version`'s feature line; `mem limit` |
+| 5 | #1351 | **The FatFs backend and the card layer's FatFs half go:** `src/fs/fs_fat*.c`, `src/fs/fat/` (with the link-time wraps of `f_close`, the log readers, `get_fattime` and `disk_ioctl`), the `#else` side of every `SOS_FS_EXT4` in `sdcard.c`, `shell.c` and `main.c`, `sd format`'s exFAT. The option itself goes, and the last FatFs configuration with it; so does phase 1's `ext4` command (`SOS_EXT4_TEST`, decision §12, 52), with `ext4_board.c`, which only its image builds | The suite |
+| 6 | #1352 | **`lib/fatfs` goes**, and `lib/sdcard` stops needing it: `glue.c`, `f_util.c` and `my_rtc.c` are deleted from the copy, and the few names the driver takes from `diskio.h` (`STA_NOINIT` and the like) move into a header of its own, logged in `lib/sdcard/SOS-CHANGES.md`. THIRD_PARTY.md, the release tools (`tools/release/`, which stop at a tree without `lib/fatfs`), `tools/lint-fs-headers.py` and the tidy lists follow | Smoke; `sd unmount`, `sd mount`, `sd info` |
+| 7 | #1353 | **The layer's FAT rules go** (§6): the case fold (`fs_name_fold()` and the backends' `name_fold`), trailing dots and spaces, `\` as a separator, FAT's refused characters, FatFs's own lock (`own_lock`), and the folding in `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c` and tar's clash check. The "being written" rule goes too (`fs_dated()`, and what `ls`, `tar c` and their manual pages say of a file with no date): over ext4 a file has its date from the start. `fs_file_t`'s store shrinks from the 640 bytes `FIL` needed to what lwext4's handle needs | The suite; core 0's static depth before and after |
+| 8 | #1354 | **`stage.c` loses its record:** the `.dst` file, `.old` and the sweep's table, now that a rename replaces its target in one transaction (§5.2, patch 3). The cut tests of §10 are the judge: a replace cut anywhere leaves the old file or the new one | Smoke; a reboot with a replace's leftovers in the staging directory |
+| 9 | #1355 | **Documents, manual and tools** (below) | Smoke with the tools as changed |
+| 10 | #1356 | **The boards** (below): sizes, the end-of-phase stack check, dev-1's switch | Both |
 
 In the firmware steps 3 and 4 don't depend on each other or on 2: nothing in the FatFs backend
 calls the checker, and the tables' calls are under their own option. The tests tie them: the
