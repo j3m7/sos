@@ -77,6 +77,9 @@
 #include "core/version.h"
 #include "core/wdog.h"
 #include "edit/edit.h"
+#ifdef SOS_TEST_COMMANDS
+#include "edit/listdemo.h"
+#endif
 #include "edit/watch.h"
 #if SOS_HAVE_FILES
 #include "core/logfile.h"
@@ -3084,6 +3087,9 @@ static const shell_cmd_t commands[] = {
     {"less", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
 #endif
     {"watch", NULL, watch_command, NULL, SHELL_SCREEN},
+#ifdef SOS_TEST_COMMANDS
+    {"listdemo", NULL, listdemo_command, NULL, SHELL_SCREEN | SHELL_HIDDEN},    // edit/listdemo.c
+#endif
 #if SOS_HAVE_FILES
     {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), SHELL_SCREEN},
 #endif
