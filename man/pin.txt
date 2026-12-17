@@ -46,7 +46,9 @@ DESCRIPTION
     time (the watch is shared, also inside a pipeline or a background job):
     a second says 'pin: busy: <who> is watching GP<n>: try again when it
     stops (Ctrl-C there, or kill its job)'. A watch ends when its session
-    detaches, so a dropped connection does not keep it from the others.
+    detaches, so a dropped connection does not keep it from the others. A
+    watch in a job stopped with Ctrl-Z for 5 seconds or more may be taken by
+    another session's 'pin watch': the stopped one ends when it is continued.
     Every change of a pin, but not a watch, goes in the log with who made it.
 
     A '*' after a 1 marks a pin held only by the internal pull-down: on the

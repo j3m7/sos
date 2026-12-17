@@ -12,6 +12,7 @@
 #include "core/pins.h"
 
 #define WATCH_DEBOUNCE_MS 20    // a new level counts once it has held this long
+#define WATCH_STALE_MS 5000     // a watch not stepped for this long is in a stopped job (Ctrl-Z)
 
 static const pin_hw_t *hw;
 // Pins the command set up (shown as "set by pin"; `sd detect` leaves them alone), and of those
@@ -27,6 +28,7 @@ static struct {
     bool level;                 // the level last reported
     bool seen;                  // a different level, and since when
     uint64_t seen_at, last_at;
+    uint64_t stepped_at;        // when its step last ran: a stopped job's does not
 } watch;
 
 void pin_hw_set(const pin_hw_t *h) {
@@ -130,7 +132,15 @@ static const shell_t *watcher(void) {
 static bool watch_step(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
     if (cancel) {
-        watch.owner = NULL;
+        if (watch.owner == sh)
+            watch.owner = NULL;
+        return false;
+    }
+    // Another session took the watch while this one's job was stopped (watch_start()): the watch
+    // is that session's now, pin and level.
+    if (watch.owner != sh) {
+        shell_printf(sh, "pin: watch ended: another session took the watch while this one was "
+                         "stopped\n");
         return false;
     }
     // Nobody sees a detached shell, and Ctrl-C cannot reach it: the watch ends with the
@@ -143,6 +153,7 @@ static bool watch_step(shell_t *sh, void *arg, bool cancel) {
     pin_state_t st;
     hw->read(watch.pin, &st);
     uint64_t now = hw->now_ms();
+    watch.stepped_at = now;
     if (st.level == watch.level) {
         watch.seen = false;                 // back before it held: a bounce
         return true;
@@ -164,6 +175,12 @@ static bool watch_step(shell_t *sh, void *arg, bool cancel) {
 
 static void watch_start(shell_t *sh, unsigned p) {
     const shell_t *held = watcher();
+    // A watch in a job stopped with Ctrl-Z is not stepped, so it hears neither a Ctrl-C nor its
+    // session detaching, and no other session can end it: another root shell takes the watch,
+    // and the stopped one ends when it is continued (watch_step()). The shell's own stopped watch
+    // is its own to continue ('fg').
+    if (held && held != sh && hw->now_ms() - watch.stepped_at >= WATCH_STALE_MS)
+        held = NULL;
     if (held) {
         char who[SHELL_USER_MAX + 8];
         shell_who(held, who, sizeof(who));
@@ -183,7 +200,7 @@ static void watch_start(shell_t *sh, unsigned p) {
     watch.pin = p;
     watch.level = st.level;
     watch.seen = false;
-    watch.last_at = hw->now_ms();
+    watch.last_at = watch.stepped_at = hw->now_ms();
     shell_printf(sh, "GP%u: %d (Ctrl-C stops)%s\n", p, st.level ? 1 : 0,
                  e9_suspect(&st) ? " *" : "");
     if (e9_suspect(&st))

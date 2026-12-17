@@ -1225,7 +1225,7 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
         return;
     sos_config_t *cfg = settings();
     if (!what) {
-        shell_log_change(sh, "log: rotated now (each file in %s becomes <name>.1)", LOGFILE_DIR);
+        shell_log_change(sh, "log: rotation asked (each file in %s becomes <name>.1)", LOGFILE_DIR);
         const char *err = logfile_rotate();
         if (err) {
             shell_eprintf(sh, "not rotated: %s\n", err);

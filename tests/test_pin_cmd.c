@@ -593,6 +593,56 @@ TEST(a_watch_in_a_pipeline_is_still_the_watcher) {
     pin_release_all();
 }
 
+// A watch in a job stopped with Ctrl-Z is not stepped: it hears no Ctrl-C and no detach, and no
+// other session can end it. After 5 seconds without a step another root shell takes the watch;
+// the stopped one ends when it is continued, and its end does not take the watch from the new
+// watcher. The shell's own stopped watch is its own to continue.
+TEST(a_stopped_watch_can_be_taken_by_another_session) {
+    start(&hw30);
+    run("15 in up");
+    run("15 watch");                                    // the console's
+    CHECK_EQ(failed, 0);
+    shell_job_fn stopped = job;                         // Ctrl-Z: its step no longer runs
+    CHECK(stopped(&sh, NULL, false));
+    runner = &other;
+    run("21 in up");
+    now += 4999;
+    run("21 watch");                                    // not yet: it may only be a slow moment
+    CHECK_EQ(failed, 1);
+    CHECK(strstr(err, "pin: busy: console is watching GP15") != NULL);
+    runner = &sh;
+    now += 10000;
+    run("15 watch");                                    // its own stopped watch: refused ('fg')
+    CHECK_EQ(failed, 1);
+    CHECK(strstr(err, "pin: busy: console is watching GP15") != NULL);
+    runner = &other;
+    run("21 watch");                                    // 5 seconds and more: taken
+    CHECK_EQ(failed, 0);
+    CHECK(other.job.fn != NULL);
+    out_len = 0;
+    out[0] = '\0';
+    CHECK(!stopped(&sh, NULL, false));                  // 'fg' at the console: its watch is over
+    CHECK(strstr(out, "pin: watch ended: another session took the watch") != NULL);
+    CHECK(!stopped(&sh, NULL, true));                   // and its end leaves the new watcher's
+    runner = &sh;
+    run("15 watch");
+    CHECK_EQ(failed, 1);
+    CHECK(strstr(err, "pin: busy: root/2 is watching GP21") != NULL);
+    fake[21].level = false;                             // the new watch reports its own pin
+    now += 100;
+    CHECK(other.job.fn(&other, NULL, false));
+    now += 100;
+    CHECK(other.job.fn(&other, NULL, false));
+    CHECK(strstr(out, "GP21: 0") != NULL);
+    CHECK(!other.job.fn(&other, NULL, true));
+    job_ended(&other);
+    job_ended(&sh);
+    runner = NULL;
+    run("15 in none");
+    run("21 in none");
+    pin_release_all();
+}
+
 // A detached root shell cannot be reached with Ctrl-C: its watch ends at its next step, so it
 // does not keep `pin watch` from every other session (C3).
 TEST(a_watch_ends_when_its_shell_detaches) {
@@ -646,6 +696,7 @@ TEST_MAIN(
     RUN(one_watcher_at_a_time);
     RUN(a_watch_in_a_pipeline_is_still_the_watcher);
     RUN(a_watch_ends_when_its_shell_detaches);
+    RUN(a_stopped_watch_can_be_taken_by_another_session);
     RUN(release_at_lock_leaves_a_claimed_pin);
     RUN(pull_down_reading_1_gets_the_e9_note);
     RUN(watch_reports_debounced_changes);

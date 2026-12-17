@@ -523,7 +523,7 @@ typedef struct {
 
 static const record_row_t record_expected[] = {
     {"shell/shell.c", "health: %s asked", "shell_run_job(sh, health_job, NULL)"},
-    {"shell/shell.c", "log: rotated now", "logfile_rotate()"},
+    {"shell/shell.c", "log: rotation asked", "logfile_rotate()"},
     {"files/sdcard.c", "sd: format started", "fs_format(work, work_len, &why)"},
     {"files/sdcard.c", "sd: format started", "show_new_key(sh)"},
     {"files/sdcard.c", "sd: test asked", "test_run(sh, (uint32_t)blocks"},

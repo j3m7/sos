@@ -2549,6 +2549,13 @@ void sdcard_say_held(shell_t *sh) {
 }
 
 static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
+    bool fix = arg && !strcmp(arg, "fix");
+    // Root's in both builds (man sd): over exFAT it shuts every other user out of the card until
+    // it ends, and over ext4 it mounts a card that is not mounted.
+    if (!shell_is_root(sh)) {
+        shell_refuse_root(sh, fix ? "sd check fix" : "sd check");
+        return;
+    }
 #ifdef SOS_FS_EXT4
     // Over ext4 it reports what the mount found (docs/design/ext4.md §7): the journal replayed
     // or not, read-only after an error or not, and the superblock's error flag. Repair is a
@@ -2594,15 +2601,9 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
         shell_job_failed(sh);
     return;
 #endif
-    bool fix = arg && !strcmp(arg, "fix");
     if ((arg && !fix) || arg2) {
         shell_eprintf(sh, "usage: sd check [fix]\n");
         shell_job_failed(sh);
-        return;
-    }
-    // It shuts every other user out of the card until it ends.
-    if (!shell_is_root(sh)) {
-        shell_refuse_root(sh, fix ? "sd check fix" : "sd check");
         return;
     }
     if (card.state.mounted) {

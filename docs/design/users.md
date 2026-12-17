@@ -437,7 +437,9 @@ Each step is a PR that leaves the board usable, and only the last gives anyone n
      where a command goes on to write, and records. A command that stops to ask, or writes many
      files, still records once.
    - *A watch of `pin watch` is kept in the watch itself* (the shell that has it), so a watch
-     inside a pipeline counts; it ends when its session detaches.
+     inside a pipeline counts; it ends when its session detaches. A watch in a job stopped with
+     Ctrl-Z is not stepped and hears neither: after 5 seconds another root shell's `pin watch`
+     takes it, and the stopped one ends when it is continued.
    - *A question taken over after 5 minutes* is recorded (`<command>: the question of <who>, idle
      for 5 minutes, taken over`), and the holder's line is cleared before the note is printed.
 
