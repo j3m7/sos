@@ -403,7 +403,8 @@ static void sync_done(fshost_t *h, reader_t *r, const char *text, size_t len, bo
     if (!said[0])
         snprintf(said, sizeof(said), failed ? "the sync failed" : "synced");
     bool here = reload_after(h, r, true);
-    snprintf(msg, sizeof(msg), "%s%s", here ? "" : "the message you were on is gone; ", said);
+    const char *gone = here ? "" : "the message you were on is gone; ";
+    snprintf(msg, sizeof(msg), "%s%.*s", gone, (int)(sizeof(msg) - 1 - strlen(gone)), said);
     list_message(fslist_list(r->view), msg);
 }
 
