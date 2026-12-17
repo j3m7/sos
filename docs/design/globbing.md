@@ -1,9 +1,9 @@
 # Globbing: design note
 
-Status (2026-12-06): phases 1 (#1020: the split's marks, the matcher, the `words_t` capacity)
+Status (2026-12-16): phases 1 (#1020: the split's marks, the matcher, the `words_t` capacity)
 and 2 (the expander and its wiring, §7.1, #1049) are built, after the multi-file change they
-wait on (#986, PR #1026). The commands that change the card (§4.7) followed in #987 (PR #1053).
-Issue #970, closed. The
+wait on (#986, PR #1026). The commands that change the card (§4.7) followed in #987 (PR
+#1053). Issue #970, closed. The
 user made the decisions in §8 on 2026-12-04 and 2026-12-05; every rule below that depends on one
 is marked with its number. Nothing is open (§9).
 

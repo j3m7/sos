@@ -1,19 +1,19 @@
 # PSRAM on the Pico Plus 2 W: design note
 
-Status (2026-12-11): phases 0 to 2 are built and merged; phases 3 to 5 are issues. Built: the
-measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
+Status (2026-12-16): phases 0 to 2 and 3a to 3c are built and merged; the rest are issues. Built:
+the measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
 limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths (2a #1125), the
 directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the secrets and DMA
-targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1). Phase 3 in
-part (as of 2026-12-16): mail (#1161, PR #1178), the rings (#1164, PR #1180), and the captures,
-pipe rings and glob lists (PR #1181). Open: phase 3's #1162 (editor and pager) and #1163
-(certificates); phase 4 (#1165 the split pattern on tar and gzip, #1166 mail, #1167 editor,
-#1168 file commands), which waits for ext4 by the user's decision of 2026-12-11 (§7; ext4.md
-§12, 9); phase 5's #1169 (Lua's PSRAM limit) and #1171 (tar's paths), with #1170 (the directory
-tables' budget) closed as not planned, since the tables go with FatFs; and one measurement
-(#1172, the uncached window). M2's second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads
-into it passed (§3.2). The design itself was #1111, phase 4 of the Plus 2 W port
-(docs/design/board-plus2w.md §7, §9). The user's answers to §10's questions are in §10.1 and §10.2.
+targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1). Phase 3 in part
+(as of 2026-12-16): mail (#1161, PR #1178), the rings (#1164, PR #1180), and the captures, pipe
+rings and glob lists (PR #1181). Open: phase 3's #1162 (editor and pager) and #1163 (certificates);
+phase 4 (#1165 the split pattern on tar and gzip, #1166 mail, #1167 editor, #1168 file commands),
+which waits for ext4 by the user's decision of 2026-12-11 (§7; ext4.md §12, 9); phase 5's #1169
+(Lua's PSRAM limit) and #1171 (tar's paths), with #1170 (the directory tables' budget) closed as not
+planned, since the tables go with FatFs; and one measurement (#1172, the uncached window). M2's
+second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads into it passed (§3.2). The
+design itself was #1111, phase 4 of the Plus 2 W port (docs/design/board-plus2w.md §7, §9). The
+user's answers to §10's questions are in §10.1 and §10.2.
 
 Goal: use the Plus 2 W's 8 MB of PSRAM for the large, long-held buffers that crowd the 378 KB
 SRAM heap today, so that SSH logins, TLS connections and `mail sync` stop being refused while
@@ -550,7 +550,7 @@ survives that; this checks it with the real users).
   never touches SRAM's. Without it a script could be refused PSRAM held by the tables' cache.
   A script in PSRAM has no fallback, unlike every pool user before it, so `psram-march` (`health
   full`) now leaves the script's limit free and untested instead of taking the whole pool.
-- **Later, with the user (#1170):** the directory tables' budget on the Plus. Out of SRAM, the 32 KB
+- **Later, with the user (#1170, closed as not planned: the tables go with FatFs):** the directory tables' budget on the Plus. Out of SRAM, the 32 KB
   `DT_BUDGET` no longer has SRAM's reason; `mem limit dirtable` measures a larger one (phase 5).
 
 **Phase 3: mail (#1161); editor, pager, pipes and globs (#1162); certificates (#1163); chat and
@@ -560,7 +560,7 @@ embed a `FIL` or a read buffer wait for phase 4. #1160 (the secrets and DMA targ
 Board run: `mail sync` with `tar x` running; the editor and pager on a large file; `| more` on a
 large capture.
 
-- **3a, mail** (built, PR pending; the board run of #1161 owed): the folder list, the sync's
+- **3a, mail** (merged, PR #1178): the folder list, the sync's
   targets' choice, `mail move`'s block and the reply head's strings are `HEAP_BULK` (§5). The sync's
   admission asks SRAM for its work state, the folder's state, `TLS_HEAP_NEEDED`, `MAIL_HEAP_KEEP`
   and the opening connections' share, plus the two bulk blocks only when the pool's largest free
@@ -571,7 +571,7 @@ large capture.
   its targets file is read into it (§3.2), the split is #1166's. Host tests: `test_mail_cmd_psram`,
   the mail command tests over a pool.
 
-- **3b, rings** (built, PR pending; the board run of #1164 owed): the chat ring, the detached
+- **3b, rings** (merged, PR #1180): the chat ring, the detached
   shells' output rings and cron's task runner are `HEAP_BULK` (§5); `HEAP_SHELL` stays one tag
   (§4.5). The chat ring's fallback is `heap_alloc_or_reclaim()`'s, as before. The detach ring's
   fallback, refused for the reserve, tries once more without it, as `heap_alloc()` did: a detach
@@ -581,7 +581,7 @@ large capture.
   unattended task has no claim on the room SSH and TLS count on). Host tests:
   `test_chat_psram`, `test_ssh_detach_psram` and `test_cron_psram`, those suites over a pool.
 
-- **3c, pipes, captures and globs** (built, PR pending; run on dev-3): `| more`'s
+- **3c, pipes, captures and globs** (merged, PR #1181): `| more`'s
   capture, `watch`'s, a chain's pipe rings and the glob name lists are `HEAP_BULK` (§5). Each starts
   with an `_in` request, so it starts in the pool, grows there and fails in place when the pool
   can't grow it (§4.2), with the message a full SRAM gives ("[out of memory: the output is cut
@@ -604,7 +604,7 @@ through SRAM by its address (ext4.md §5.3), so these jobs move whole once the f
 lwext4 are in. Until then they stay in SRAM, and #1165 to #1168 are not started.
 
 **Phase 5: raised limits**, one decision at a time (§5's list), each with the user: Lua's PSRAM
-limit (#1169), the directory tables' budget on the Plus (#1170), tar's remembered paths (#1171);
+limit (#1169), the directory tables' budget on the Plus (#1170, not planned), tar's remembered paths (#1171);
 the editor's, the pager's and the mail caps follow their phase 3 moves.
 
 Static data (`__uninitialized_psram`) is not planned: SOS's large static blocks are lwIP's pools

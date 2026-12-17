@@ -1,12 +1,14 @@
 # A second board: the Pimoroni Pico Plus 2 W (dev-3): design note
 
-Status (2026-12-16): built; the Plus 2 W is a supported board. The note was merged as #1054,
-after the hardware check (#1052, `tools/hwcheck/`) passed on dev-3. Phase 1, the card-less
-image, is #1056 and its tools #1057. Phases 2, 2b and 3 were done through
-[build-targets.md](build-targets.md) rather than as written in §9: a build names a board and a
-carrier (#1085, #1090), and FILES follows the carrier (#1096). dev-3 has run with the Adalogger's
-card and RTC since 2026-12-06. Phase 4 is [psram.md](psram.md). The user's answers to §10 are
-folded in. Where this note and the code differ, the code is the reference.
+Status (2026-12-16): built; the Plus 2 W is a supported board. The note was merged as #1054, after
+the hardware check (#1052, `tools/hwcheck/`) passed on dev-3. Phase 1, the card-less image, is #1056
+and its tools #1057 (with `smoke --no-card`); phase 2's tests and CI came with them and the features
+matrix. Phases 2b and 3 were done through [build-targets.md](build-targets.md) rather than as
+written in §9: a build names a board and a carrier (#1085, #1090), and FILES follows the carrier
+(#1096). dev-3 has run with the Adalogger's card and RTC since 2026-12-06. Phase 4 is
+[psram.md](psram.md). The user's answers to §10 are recorded in §10.1 as given on 2026-12-06;
+answers 3, 4 and 8 there predate build-targets.md. Where this note and the code differ, the code is
+the reference.
 
 Goal: SOS on the Pimoroni Pico Plus 2 W, first **without an Adalogger**: an image that boots
 to a shell on the USB console and over Wi-Fi/SSH, with the card and the RTC absent. Then tests
