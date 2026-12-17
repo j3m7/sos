@@ -586,6 +586,7 @@ void shell_ask(shell_t *sh, const char *ask_prompt, bool secret, shell_answer_fn
     // A background job asks: kept in its entry for `fg`, never the foreground's (jobs.md §3.4).
     shell_question_t *q = sh->jobs.cur && !sh->jobs.msg_aside ? &sh->jobs.cur->ask : &sh->ask;
     *q = (shell_question_t){.fn = answer, .arg = arg, .prompt = ask_prompt, .secret = secret};
+    sh->last_input_us = shell_now_us();     // a question just posed has not been idle yet
 }
 
 // The three ways a question's answer is completed (shell.h); never for a secret question.
@@ -2381,6 +2382,40 @@ static void bg_unask(shell_t *sh, shell_bg_t *e) {
         q.fn(sh, NULL, q.arg);
     }
     memset(&e->ask, 0, sizeof(e->ask));
+}
+
+bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
+    if (!fn)
+        return false;
+    if (sh->ask.fn == fn && !sh->jobs.cur) {
+        history_edited(sh);                 // as Ctrl-C: the line's end, the question dropped
+        edit_to_end(sh);
+        if (!sh->term.at_line_start)
+            shell_printf(sh, "\n");
+        shell_printf(sh, "%s\n", note);
+        lineedit_wipe_kill(&sh->le);
+        lineedit_clear(&sh->le);
+        pend_drop(sh);
+        shown_forget(sh);
+        unask_aside(sh);
+        if (!sh->job.fn)
+            prompt(sh);
+        return true;
+    }
+    for (int i = 0; i < SHELL_BG_MAX; i++) {
+        shell_bg_t *e = &sh->jobs.tab[i];
+        if (e->state != SHELL_BG_STOPPED || e->ask.fn != fn)
+            continue;
+        shell_printf(sh, "%s\n", note);    // shown at the prompt, or as it comes
+        bg_unask(sh, e);
+        if (!e->job.fn) {                   // nothing left of it: it has ended, for its notice
+            e->state = SHELL_BG_DONE;
+            e->failed = true;
+            e->why = NULL;
+        }
+        return true;
+    }
+    return false;
 }
 
 bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
@@ -4349,6 +4384,7 @@ static void poll_raw(shell_t *sh) {
     int n;
     size_t total = 0;
     while (total < RAW_PASS_MAX && (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
+        sh->last_input_us = shell_now_us();
         raw_keys(sh, buf, (size_t)n);
         total += (size_t)n;
     }
@@ -4403,6 +4439,7 @@ static void poll_job(shell_t *sh) {
     bool cancel = false, stop = false;
     size_t total = 0;
     while (!cancel && total < JOB_PASS_MAX && (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
+        sh->last_input_us = shell_now_us();
         total += (size_t)n;
         for (int i = 0; i < n && !cancel; i++) {
             if (buf[i] == 0x03)
@@ -4531,8 +4568,10 @@ static void poll_fg(shell_t *sh) {
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
     // waits as typeahead: process_input()).
     while (!sh->job.fn && !sh->ahead.len && lines_this_pass < LINES_PER_PASS &&
-           (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0)
+           (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
+        sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);
+    }
     wipe(buf, sizeof(buf));             // it may have held a password's bytes
     if (sh->term.width_query == WQ_ASKED &&
         shell_now_us() - sh->term.width_asked_us >= WIDTH_WAIT_US)

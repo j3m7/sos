@@ -367,6 +367,8 @@ struct shell {
     shell_jobs_t jobs;          // the background jobs
     // The session.
     char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
+    uint64_t last_input_us;     // shell_now_us() when something was last read from the channel or
+                                // a question was posed: the idle clock of a question (question.c)
     unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
     // Who the shell is (docs/design/users.md §6.1), set when it is bound: root on the console, the
     // session's user over SSH (shell_set_user()), nobody for the shells of cron and Lua. It stays
@@ -643,6 +645,11 @@ void shell_discard_input(shell_t *sh);
 
 // Wipe the command history only (from login.c: `logout` on the console, and at login).
 void shell_clear_history(shell_t *sh);
+
+// A question another root shell holds, taken from it (question.c): `sh`'s question `fn`, open and
+// idle, is cancelled as Ctrl-C would (the callback hears NULL), `note` is shown on its terminal
+// as one line, and its prompt is drawn again. False when sh holds no such question.
+bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note);
 
 // Drop a pending question without answering it (its owner has gone away); the next line is a
 // command again. For output around it, use shell_hide_input() / shell_show_input().

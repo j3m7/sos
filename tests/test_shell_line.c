@@ -1650,6 +1650,27 @@ TEST(ctrl_c_cancels_question) {
     CHECK(!strcmp(executed[0], "d"));
 }
 
+// A question taken from its shell (question.c, users.md §8.1): as Ctrl-C drops it, the callback
+// hears NULL, the shell's terminal shows the one line and the prompt, and a half-typed answer
+// (a secret too) does not become a command. One in a stopped background job is taken the same.
+TEST(a_question_taken_over_is_cancelled_as_ctrl_c_does) {
+    start_ask(&io_plain);
+    shell_ask(&sh, "Password: ", true, on_answer, NULL);
+    type("abc");
+    CHECK(!shell_question_cancel(&sh, NULL, "x"));
+    CHECK(shell_question_cancel(&sh, on_answer, "root/2 took over 'x'"));
+    CHECK_EQ(n_cancelled, 1);
+    CHECK_EQ(n_answers, 0);
+    CHECK(sh.ask.fn == NULL);
+    CHECK_EQ(sh.le.len, 0u);
+    CHECK(strstr(fake.out, "root/2 took over 'x'\ncancelled\nsos> ") != NULL);
+    CHECK(strstr(fake.out, "abc") == NULL);
+    CHECK(!shell_question_cancel(&sh, on_answer, "again"));     // nothing left to take
+    int ran = n_executed;
+    type("\r");
+    CHECK_EQ(n_executed, ran);                  // the next line is a command again, not an answer
+}
+
 // Ctrl-D: with shell_ask_eof it answers SHELL_EOF and nothing is logged out; with a plain
 // question it still logs out (and the question stays pending).
 static int n_eof;
@@ -7001,6 +7022,19 @@ TEST(a_prompt_is_as_wide_as_it_is_drawn) {
     shell_end(&sh);
 }
 
+TEST(a_stopped_jobs_question_is_taken_over_too) {
+    start(&io_plain);
+    type("ask &\r");
+    idle(2);
+    CHECK(shell_question_pending(&sh, fake_answer));
+    CHECK(shell_question_cancel(&sh, fake_answer, "console took over 'ask'"));
+    CHECK(!shell_question_pending(&sh, fake_answer));
+    idle(3);
+    CHECK_HAS("console took over 'ask'\n");
+    CHECK_HAS("[1] failed: ask\n");
+    CHECK_EQ(bg_used(&sh), 0);
+}
+
 // For Lua's prompt and chat (shell.h): a question or job is found in the foreground or in a
 // stopped background job, and dropping a stopped job's question ends a job left with nothing.
 TEST(questions_and_jobs_are_found_in_background_entries) {
@@ -9215,6 +9249,7 @@ TEST_MAIN(
     RUN(secret_answer_is_not_echoed);
     RUN(empty_answer_is_passed);
     RUN(ctrl_c_cancels_question);
+    RUN(a_question_taken_over_is_cancelled_as_ctrl_c_does);
     RUN(ctrl_d_ends_input_for_eof_question);
     RUN(ctrl_d_on_plain_question_still_logs_out);
     RUN(cancelled_question_gives_commands_back);
@@ -9467,6 +9502,7 @@ TEST_MAIN(
     RUN(foreground_only_commands_refuse_and_and_ctrl_z);
     RUN(a_prompt_is_as_wide_as_it_is_drawn);
     RUN(questions_and_jobs_are_found_in_background_entries);
+    RUN(a_stopped_jobs_question_is_taken_over_too);
     RUN(ctrl_z_at_a_secret_question_wipes_what_was_typed);
     RUN(the_caps_count_running_and_unshown_jobs);
     RUN(a_full_ring_pauses_its_job_until_shown);

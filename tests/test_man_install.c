@@ -95,6 +95,8 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     va_end(ap);
 }
 
+void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
+
 void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
     shell_write(sh, buf, len);
 }
