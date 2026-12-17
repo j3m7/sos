@@ -318,8 +318,11 @@ save.
   the read), and the client's `save` and `closed` are the same, so the limits, the protected
   paths and the save are exactly `edit`'s. What differs is where a refusal goes: `edit` prints
   it, but over a view the shell's output is the screen, so it comes back in `why` (the same
-  sentence, no newline: too big, no memory, no card, no such file, a directory, a full view
-  stack) for the caller's own bottom line, and nothing is left open. How the editor ended is
+  sentence, no newline: too big, no memory, a directory, a missing directory on the way, a
+  read error, a full view stack, which is refused before the file is read) for the caller's
+  own bottom line, and nothing is left open. The one sentence that is not `edit`'s is "edit: no
+  card" for any card that won't mount (`edit` prints the mount's own message). A file that
+  isn't there is a new file, not a refusal. `path` is copied. How the editor ended is
   the result the view under it gets (`fsedit.h`: `FSEDIT_SAVED`, `FSEDIT_DISCARDED`, 0 when
   nothing was changed). The session ending with the editor open frees it as it does any view.
 - **The card** is reached through the file layer (`src/fs`) as the shell that runs the command

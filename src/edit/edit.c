@@ -57,9 +57,12 @@ typedef struct {
     bool tmp_ours;
 } edit_t;
 
-// The refusal's words, for the caller: the sentence `edit` prints, without its newline.
+// The refusal's words, for the caller: the sentence `edit` prints, without its newline. A caller
+// with nowhere to put them (no buffer) gets none.
 static void put_words(const say_t *to, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void put_words(const say_t *to, const char *fmt, ...) {
+    if (!to->words || !to->cap)
+        return;
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(to->words, to->cap, fmt, ap);
@@ -391,6 +394,11 @@ bool edit_file_show(fshost_t *h, const char *path, char *why, size_t cap) {
     say_t to = {.sh = fshost_shell(h), .words = why, .cap = cap};
     edit_t *e;
     fsedit_t *v;
+    // Before anything is allocated or read: a full stack is refused without touching the card.
+    if (fshost_depth(h) >= FSHOST_DEPTH) {
+        put_words(&to, "edit: can't open another view: too many open");
+        return false;
+    }
     if (!session_new(&e, &v)) {
         put_words(&to, "edit: out of memory");
         return false;
@@ -399,11 +407,7 @@ bool edit_file_show(fshost_t *h, const char *path, char *why, size_t cap) {
         session_drop(e, v);
         return false;
     }
-    if (!fsedit_show(v, h)) {               // the host has said so on the view under it too
-        put_words(&to, "edit: can't open another view: too many open");
-        session_drop(e, v);
-        return false;
-    }
+    fsedit_show(v, h);                      // there is room: the stack was checked above
     return true;
 }
 

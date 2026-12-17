@@ -322,12 +322,14 @@ TEST(a_saved_edit_comes_back_to_the_list) {
     CHECK_EQ(drafts.results, 1);
     CHECK_EQ(drafts.result, FSEDIT_SAVED);
     pass();                                 // the next pass draws the list
+    CHECK(!strcmp(events, "result "));
     CHECK(!strcmp(t_line(0), "draft 1"));
     CHECK(!there("/drafts/a.txt.~edit"));
     CHECK_EQ(printed, 0);
     key('q');
     CHECK(!running);
     CHECK_EQ(drafts.closed, 1);
+    CHECK(!strcmp(events, "result closed "));
 }
 
 // A file that isn't there is made on the first save, as `edit` does.
@@ -511,8 +513,10 @@ TEST(a_full_view_stack_is_refused_in_words) {
     while (fshost_depth(host) < FSHOST_DEPTH)
         open_filler(host);
     char why[96];
+    unsigned opens = fs_mem_calls(FS_MEM_OPEN);
     CHECK(!edit_file_show(host, "/x", why, sizeof(why)));
-    CHECK(strstr(why, "too many open") != NULL);
+    CHECK(!strcmp(why, "edit: can't open another view: too many open"));
+    CHECK_EQ(fs_mem_calls(FS_MEM_OPEN), opens);     // refused before the file was read
     CHECK_EQ(fshost_depth(host), FSHOST_DEPTH);
     key('q');                               // one filler goes
     CHECK(edit_file_show(host, "/x", why, sizeof(why)));
@@ -574,6 +578,57 @@ TEST(a_session_ending_with_the_editor_open_frees_it) {
     CHECK(drafts.cancelled);
     CHECK_EQ(drafts.results, 0);
     CHECK(!strcmp(text_of("/x"), "same\n"));
+    CHECK(!strcmp(events, "closed "));      // no result, and nothing else
+}
+
+// A refusal after the editor's buffer was taken (the file can't be opened or read now): the
+// buffer goes back with the view, nothing stays open, and the editor opens once the card is well.
+TEST(a_read_failure_gives_everything_back) {
+    open_list("/x");
+    put("/x", "same\n");
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);
+    key('w');
+    CHECK(!drafts.opened);
+    CHECK(!strcmp(drafts.why, "edit: /x: the card failed a read or write (sd shows the counts)"));
+    CHECK_EQ(fshost_depth(host), 1);
+    fs_mem_fail(FS_MEM_READ, 1, FS_IO);
+    key('w');
+    CHECK(!drafts.opened);
+    CHECK(!strcmp(drafts.why, "edit: /x: the card failed a read or write (sd shows the counts)"));
+    CHECK_EQ(fshost_depth(host), 1);
+    CHECK(strstr(list_message_now(), "the card failed") != NULL);
+    CHECK_EQ(printed, 0);
+    key('w');
+    CHECK(drafts.opened);
+    CHECK(!strcmp(t_line(0), "same"));
+    end_session();
+}
+
+// A directory on the way that isn't there: the refusal for a path with no place to be, unlike a
+// missing file, which is a new one.
+TEST(a_missing_directory_on_the_way_is_refused) {
+    open_list("/nodir/x");
+    key('w');
+    CHECK(!drafts.opened);
+    CHECK(!strcmp(drafts.why, "edit: /nodir/x: no such directory"));
+    CHECK_EQ(fshost_depth(host), 1);
+    CHECK_EQ(printed, 0);
+    end_session();
+}
+
+// Whether a text that can't be written (cap 0, or nowhere to put the words) is told is the
+// caller's: nothing breaks.
+TEST(a_caller_without_a_buffer_is_refused_quietly) {
+    open_list("/dir");
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/dir"), FS_OK);
+    CHECK(!edit_file_show(host, "/dir", NULL, 0));
+    char why[4] = "ab";
+    CHECK(!edit_file_show(host, "/dir", why, 0));
+    CHECK(!strcmp(why, "ab"));
+    CHECK(!edit_file_show(host, "/dir", why, sizeof(why)));
+    CHECK(!strcmp(why, "edi"));             // cut, still a string
+    CHECK_EQ(fshost_depth(host), 1);
+    end_session();
 }
 
 TEST_MAIN(
@@ -593,4 +648,7 @@ TEST_MAIN(
     RUN(a_protected_path_opens_and_will_not_save);
     RUN(a_layer_refusal_leaves_the_file_alone);
     RUN(a_session_ending_with_the_editor_open_frees_it);
+    RUN(a_read_failure_gives_everything_back);
+    RUN(a_missing_directory_on_the_way_is_refused);
+    RUN(a_caller_without_a_buffer_is_refused_quietly);
 )
