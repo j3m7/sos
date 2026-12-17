@@ -2181,8 +2181,9 @@ TEST(a_reply_or_a_send_without_memory_or_with_the_lock_taken_says_so_and_keeps_t
     folder(3);
     run_mail("mail");
     low_memory = true;                                  // not even room for the capture's block
-    keys("r");
-    CHECK(says("not enough free memory for its output"));
+    keys("r");                                          // (in the pool, the reply's own words)
+    CHECK(shows(t_rows - 1, "not enough free memory for its output") ||
+          shows(t_rows - 1, "not enough free memory to reply ("));
     CHECK_EQ(dir_count(DRAFTS, NULL), 0u);
     low_memory = false;
     free_kb = 100;                                      // the block fits; the reply's room doesn't
