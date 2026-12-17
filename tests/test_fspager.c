@@ -108,7 +108,7 @@ void dirtable_reclaim(void) {}
 // heap_release() are wrapped at link time, tests/CMakeLists.txt). `view_block` is the pager
 // view's own, the first block view.c asks for after `note_next`; the events say when it went
 // back, with the client's `closed` and the list's `result`.
-static bool no_block, note_next;
+static bool no_block, no_window, note_next;
 static void *view_block;
 static char events[96];
 void *__real_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
@@ -122,6 +122,12 @@ void *__wrap_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
         view_block = p;
     }
     return p;
+}
+// The pager's window comes from here: refused, the view is made but the pager can't start.
+void *__real_heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    return no_window ? NULL : __real_heap_alloc_or_reclaim_in(tag, cls, n);
 }
 void __real_heap_release(heap_tag_t tag, void *p);
 void __wrap_heap_release(heap_tag_t tag, void *p);
@@ -145,6 +151,7 @@ typedef struct {
     // What it does with them.
     int take;                               // the key it takes (0: none)
     bool close_on_take;                     // ... by closing the view with that key
+    bool say_no;                            // ... and answering false all the same
     int open_again;                         // the key that opens another pager (a full stack)
     // What the list under it saw.
     int results, result;
@@ -183,7 +190,7 @@ static bool client_key(fshost_t *h, void *arg, int key) {
         return false;
     if (a->close_on_take)
         fshost_close(h, key);
-    return true;
+    return !a->say_no;
 }
 
 static void client_closed(void *arg, bool cancelled) {
@@ -228,6 +235,18 @@ static void make_file(const char *path, int lines) {
     CHECK_EQ(fs_mem_put(path, text, strlen(text)), FS_OK);
 }
 
+// A file of `lines` lines, long enough that a search through it takes many passes.
+static void make_big_file(const char *path, int lines) {
+    char *text = malloc((size_t)lines * 32 + 1);
+    CHECK(text != NULL);
+    text[0] = '\0';
+    size_t n = 0;
+    for (int i = 1; i <= lines; i++)
+        n += (size_t)sprintf(text + n, "line %05d of the message\n", i);
+    CHECK_EQ(fs_mem_put(path, text, n), FS_OK);
+    free(text);
+}
+
 static void reset(void) {
     memset(&sh, 0, sizeof(sh));
     strcpy(sh.cwd, "/");
@@ -242,7 +261,7 @@ static void reset(void) {
     running = false;
     mounted = true;
     holds = 0;
-    no_block = note_next = false;
+    no_block = no_window = note_next = false;
     view_block = NULL;
     fs_mem_reset();
     fs_init(fs_mem_own_lock(false));
@@ -363,6 +382,65 @@ TEST(the_client_can_take_left_which_the_pager_scrolls_with) {
     CHECK_EQ(fshost_depth(host), 1);
     CHECK_EQ(app.result, KEY_LEFT);
     CHECK(!job(&sh, job_arg, true));
+}
+
+TEST(a_client_that_closes_the_view_and_says_no_still_has_the_key) {
+    open_pager(&client);
+    app.take = 'q';                                         // the pager's quit key, result 0
+    app.close_on_take = true;
+    app.say_no = true;
+    key('q');
+    CHECK_EQ(fshost_depth(host), 1);
+    CHECK_EQ(app.results, 1);
+    CHECK_EQ(app.result, 'q');                              // not the pager's 0
+    CHECK(!job(&sh, job_arg, true));
+}
+
+TEST(a_scan_running_keeps_the_keys_from_the_client) {
+    reset();
+    make_big_file(MSG, 20000);                              // 500 KB: a search takes many passes
+    app.take = 'd';
+    app.close_on_take = true;
+    host = fshost_new();
+    list_source_t src = {.count = app_count, .row = app_row, .ctx = &app};
+    fslist_t *v = fslist_new(&app_client, &app, "inbox", src, "");
+    CHECK(host && v);
+    fslist_run(v, host, &sh);
+    pass();
+    key('\r');
+    CHECK(app.opened);
+    type("/zzz\r");                                         // not in the file: the whole of it
+    CHECK(!strcmp(app.seen, "/"));                          // (the typed text and Enter: the prompt's)
+    key('d');                                               // the scan is running: the pager's
+    key('d');
+    CHECK(!strcmp(app.seen, "/"));
+    CHECK_EQ(fshost_depth(host), 2);
+    key(0x03);                                              // Ctrl-C stops the scan
+    CHECK(strstr(status(), "stopped") != NULL);
+    CHECK(!strcmp(app.seen, "/"));
+    key('d');                                               // the scan is over: the client's
+    CHECK(!strcmp(app.seen, "/d"));
+    CHECK_EQ(fshost_depth(host), 1);
+    CHECK_EQ(app.result, 'd');
+    CHECK(!job(&sh, job_arg, true));
+}
+
+TEST(no_window_for_the_pager_is_said_and_the_file_is_given_back) {
+    open_list(&client);
+    no_window = true;
+    key('\r');
+    CHECK(!app.opened);
+    CHECK(strstr(status(), "not enough free memory for the pager") != NULL);
+    CHECK_EQ(fshost_depth(host), 1);
+    CHECK_EQ(holds, 0);                                     // the file closed, the card not held
+    CHECK_EQ(app.closed, 0);                                // `arg` is still the caller's
+    CHECK_EQ(eprinted[0], '\0');
+    no_window = false;
+    key('\r');
+    CHECK(app.opened);
+    CHECK_EQ(holds, 1);
+    CHECK(!job(&sh, job_arg, true));
+    CHECK_EQ(holds, 0);
 }
 
 TEST(closed_comes_after_the_view_is_gone_and_before_the_result) {
@@ -548,6 +626,9 @@ TEST_MAIN(
     RUN(a_key_the_client_takes_never_reaches_the_pager);
     RUN(the_keys_the_pager_would_use_can_be_taken_to_close_with_a_result);
     RUN(the_client_can_take_left_which_the_pager_scrolls_with);
+    RUN(a_client_that_closes_the_view_and_says_no_still_has_the_key);
+    RUN(a_scan_running_keeps_the_keys_from_the_client);
+    RUN(no_window_for_the_pager_is_said_and_the_file_is_given_back);
     RUN(closed_comes_after_the_view_is_gone_and_before_the_result);
     RUN(the_session_ending_with_the_view_open_closes_it_and_everything_under);
     RUN(a_client_without_a_key_callback_leaves_every_key_to_the_pager);

@@ -80,9 +80,9 @@ static void view_key(fshost_t *h, void *self, int key) {
     key = keys_unshift(key);                // Shift+Up is Up here (#748)
     // The program's keys come first, so it can take one the pager has a use for (d, u, g, F).
     // Not while the pager has the keyboard for its own: a search being typed, or a scan that
-    // only Ctrl-C and q mean anything to.
+    // only Ctrl-C and q mean anything to. A client that closed the view has taken the key.
     if (v->client && v->client->key && !v->pg.finding && !pager_busy(&v->pg) &&
-        v->client->key(h, v->arg, key))
+        (v->client->key(h, v->arg, key) || h->closing))
         return;
     switch (pager_key(&v->pg, key)) {
     case PAGER_QUIT:

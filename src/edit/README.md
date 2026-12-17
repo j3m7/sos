@@ -351,16 +351,21 @@ save.
   does, with a **client** (`fspager_client_t`, both callbacks optional) that `more`, `man` and
   the pipe pager don't have:
   - **`key`**, tried before the pager's own: it returns true if it took the key, and the pager
-    never sees it. This is how a program uses keys the pager has a use for (`d`, `u`, `g`, `F`:
-    delete, undelete, reply to all, ...), and the Left arrow as "back" where the pager scrolls
-    columns; the pager's Ctrl-D, Ctrl-U, Home and `<` still scroll
-    as those did. It is not asked while the pager has the keyboard for itself (a search being typed, a scan
-    running). The view holds no job and no logic of its own: the client typically only calls
-    `fshost_close(h, key)`, and the list under it, the one view a job can drive, acts on the
-    key in its `result`.
+    never sees it (nor a key it closed the view with). This is how a program uses keys the pager
+    has a use for (`d`, `u`, `g`, `F`: delete, undelete, reply to all, ...), and the Left arrow
+    as "back" where the pager scrolls columns; the pager's Ctrl-D, Ctrl-U, Home and `<` still
+    scroll as those did. It is not asked while the pager has the keyboard for itself (a search
+    being typed, a scan running: Ctrl-C and q are the pager's then), and it arrives as the view
+    has it (Shift+Left as Left). The pager closes with result 0 when the user quits it (q, Q,
+    Ctrl-Q, Ctrl-X, Ctrl-C; a client that wants one of these takes it). The view holds no job
+    and no logic of its own: the client typically only calls `fshost_close(h, key)`, and the
+    list under it, the one view a job can drive, acts on the key in its `result`.
   - **`closed`**, once, after the view and its memory (the file, the hold on the card) are gone
     and before the view under it gets its `result`; `cancelled` when the session went away
-    under it.
+    under it. It runs while the host still counts the view on its stack, so it must not call
+    `fshost_message()`, `fshost_open()` or `fshost_close()`: only free what `arg` holds (the
+    view under it says and opens things in its `result`). `arg` must stay valid until that
+    `result` has run.
   A file that can't be shown (not there, a directory, no card, no memory) or a full stack says
   so on the current view's bottom line and returns false; `arg` is still the caller's and
   `closed` is not called. The card must be mounted: the pager doesn't mount it under a full

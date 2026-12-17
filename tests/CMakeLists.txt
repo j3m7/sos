@@ -579,7 +579,8 @@ add_executable(test_fspager test_fspager.c ${SOS_ROOT}/src/edit/view.c ${SOS_ROO
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_fspager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_options(test_fspager PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
+target_link_options(test_fspager PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in
+    -Wl,--wrap=heap_alloc_or_reclaim_in)
 add_test(NAME fspager COMMAND test_fspager)
 
 # src/files/sums_parse.c: sha256sum's names, checksum lists and their lines, and which names a
