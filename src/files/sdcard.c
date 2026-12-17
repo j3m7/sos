@@ -1691,8 +1691,10 @@ static void show_new_key(shell_t *sh) {
 // again on core 0 before the mount (fs_unmount()), as fs_format() would have.
 
 // About what ext4_mkfs() writes with ext4_format_default, in sectors: the inode tables (256
-// bytes an inode), the journal, and a block and an inode bitmap per group of 8 x block_size
-// blocks. Only the progress line's total: a block written past it raises it (format_wrote()).
+// bytes an inode) and a block and an inode bitmap per group of 8 x block_size blocks. Not the
+// journal: lwext4 allocates its blocks and writes only its superblock (on dev-3's 8 GB card,
+// 8.6 MB written against 8.4 MB estimated this way). Only the progress line's total: a block
+// written past it raises it (format_wrote()).
 static uint64_t format_estimate(uint64_t sectors) {
     const ext4_format_params_t *p = &ext4_format_default;
     uint64_t bytes = sectors * 512u;
@@ -1701,8 +1703,7 @@ static uint64_t format_estimate(uint64_t sectors) {
         inodes = p->min_inodes;
     uint64_t group = 8ull * p->block_size * p->block_size;
     uint64_t groups = (bytes + group - 1) / group;
-    uint64_t est = inodes * 256u + (uint64_t)p->journal_blocks * p->block_size +
-                   groups * 2u * p->block_size;
+    uint64_t est = inodes * 256u + groups * 2u * p->block_size;
     return est / 512u;
 }
 
