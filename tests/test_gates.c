@@ -524,6 +524,8 @@ typedef struct {
 static const record_row_t record_expected[] = {
     {"shell/shell.c", "health: %s asked", "shell_run_job(sh, health_job, NULL)"},
     {"shell/shell.c", "log: rotated now", "logfile_rotate()"},
+    {"files/sdcard.c", "sd: format started", "fs_format(work, work_len, &why)"},
+    {"files/sdcard.c", "sd: format started", "show_new_key(sh)"},
     {"files/sdcard.c", "sd: test asked", "test_run(sh, (uint32_t)blocks"},
     {"files/sdcard.c", "sd: SPI clock set to", "spi.baud_rate = (uint)khz * 1000u"},
     {"files/sdcard.c", "sd: scan asked", "sd_scan_command(sh"},
@@ -545,9 +547,15 @@ TEST(every_root_action_is_recorded_before_it_starts) {
         CHECK(code != NULL);
         if (!code)
             continue;
-        const char *rec = strstr(code, record_expected[k].record);
-        const char *act = rec ? strstr(rec, record_expected[k].action) : NULL;
-        bool ok = rec && act && act - rec < 700;
+        // Some use of the call has the record in the screenful before it.
+        bool ok = false;
+        for (const char *act = strstr(code, record_expected[k].action); act && !ok;
+             act = strstr(act + 1, record_expected[k].action)) {
+            size_t back = (size_t)(act - code) < 700 ? (size_t)(act - code) : 700;
+            char *window = strndup(act - back, back);
+            ok = strstr(window, record_expected[k].record) != NULL;
+            free(window);
+        }
         if (!ok)
             printf("%s: \"%s\" is not recorded before %s\n", record_expected[k].file,
                    record_expected[k].record, record_expected[k].action);

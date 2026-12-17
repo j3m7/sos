@@ -377,6 +377,8 @@ struct shell {
     // The record of a root shell's file commands (files_note_change(), files.c): the line that
     // last recorded a change of a protected path (a value of `lines`, 0: none yet), a short hash
     // of its path, and whether "and more" was said, so a line is recorded once.
+    char question_cmd[24];      // the command that last went on to ask a one-at-a-time question
+                                // (shell_question_taken() said no): named when it is taken over
     unsigned rec_line;
     uint16_t rec_hash;
     bool rec_more;

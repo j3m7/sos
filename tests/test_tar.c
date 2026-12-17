@@ -461,7 +461,16 @@ void shell_term_ctl(shell_t *s, const char *seq) {
 static unsigned log_lines;
 static char log_first[LOG_LINE_MAX + 1], log_last[LOG_LINE_MAX + 1];
 
+static char record_last[LOG_LINE_MAX + 1];             // the record of a root shell's change
+
 void log_msg(int priority, const char *fmt, ...) {
+    if (priority == (SOS_LOG_AUTH | SOS_LOG_NOTICE)) {  // not tar's own line: users.md §8.4
+        va_list rp;
+        va_start(rp, fmt);
+        vsnprintf(record_last, sizeof(record_last), fmt, rp);
+        va_end(rp);
+        return;
+    }
     CHECK_EQ(priority, SOS_LOG_USER | SOS_LOG_INFO);
     va_list ap;
     va_start(ap, fmt);
@@ -1771,8 +1780,11 @@ TEST(x_and_c_change_a_protected_path_as_the_console) {
     n += end;
     card_add("/c.tar", false, a, n);
     card_mk("/sys", true, "", 0);
+    record_last[0] = '\0';
     run("tar xf /c.tar -C /sys");
     CHECK_HAS("1 files, 1 directories, 0 skipped: ");
+    CHECK(strstr(record_last, "a command: changing more protected paths in the same line (/sys/d), "
+                           "by root on the console") != NULL);   // /sys first, then more
     CHECK(card_dir("/sys/d"));
     CHECK(card_text("/sys/d/f.txt", "hi\n"));
     CHECK(card_fdate("/sys/d") == C_DATE && card_ftime("/sys/d") == C_TIME);

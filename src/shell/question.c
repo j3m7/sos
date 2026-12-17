@@ -7,6 +7,7 @@
 // the host tests run the same functions the commands call.
 
 #include <stdio.h>
+#include <string.h>
 
 #include "core/log.h"
 #include "shell/shell.h"
@@ -48,8 +49,10 @@ const shell_t *shell_question_holder(const shell_answer_fn *fns, unsigned n) {
 bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *fns, unsigned n) {
     shell_answer_fn which;
     shell_t *held = find_holder(fns, n, &which);
-    if (!held)
+    if (!held) {
+        snprintf(sh->question_cmd, sizeof(sh->question_cmd), "%s", cmd);   // it asks now
         return false;
+    }
     char who[SHELL_USER_MAX + 8];
     shell_who(held, who, sizeof(who));
     // Another root shell's question, with nothing typed there for 5 minutes: taken over. The
@@ -59,15 +62,20 @@ bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *f
         uint64_t idle = shell_now_us() - held->last_input_us;
         if (idle >= QUESTION_IDLE_US) {
             char me[SHELL_USER_MAX + 8], note[160];
+            // The question's own command, which is not always the taker's: `wifi set` and `wifi
+            // add` share one (the holder's, as it was typed there).
+            const char *theirs = held->question_cmd[0] ? held->question_cmd : cmd;
             shell_who(sh, me, sizeof(me));
             snprintf(note, sizeof(note), "%s took over '%s': nothing typed here for 5 minutes; "
-                     "its question is dropped", me, cmd);
+                     "its question is dropped", me, theirs);
             if (shell_question_cancel(held, which, note)) {
                 shell_eprintf(sh, "%s: took over the question of %s (idle for 5 minutes)\n", cmd,
                              who);
-                log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                        "%s: the question of %s, idle for 5 minutes, taken over by %s", cmd, who,
-                        me);
+                // The record of a change, as the other root actions are: it names who took it
+                // with their key and address (shell_log_change()), and the question's command.
+                shell_log_change(sh, "%s: the question of %s, idle for 5 minutes, taken over%s%s%s",
+                                 theirs, who, strcmp(theirs, cmd) ? " (by `" : "",
+                                 strcmp(theirs, cmd) ? cmd : "", strcmp(theirs, cmd) ? "`)" : "");
                 return shell_question_holder(fns, n) != NULL && shell_question_taken(sh, cmd, fns, n);
             }
         } else {

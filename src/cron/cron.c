@@ -1089,7 +1089,12 @@ static void add(shell_t *sh, int argc, char **argv) {
         shell_eprintf(sh, "cron: note: a scheduled task may reboot only after %u s up, so this "
                           "entry's reboot will be refused at each boot\n",
                       (unsigned)CRON_REBOOT_MIN_S);
-    shell_log_change(sh, "cron: entry %u added", num);
+    // What was added, as the entry's "started" line shows it: the schedule, and the start of the
+    // line (cut, made printable by the log). The schedule first: it is short, the line is not.
+    char when[64], shown[WHAT_SHOWN + 1];
+    cron_sched_format(&tab[num - 1].sched, when, sizeof(when));
+    what_shown(what, shown, sizeof(shown));
+    shell_log_change(sh, "cron: entry %u added: %s '%s'", num, when, shown);
 }
 
 // cron del <n>: the entry, and the kept lines with its number (they would load as entry n
@@ -1159,9 +1164,15 @@ static void del(shell_t *sh, int argc, char **argv) {
         }
         heap_release(HEAP_SHELL, old_kept);
     }
-    if (keep.what)
+    if (keep.what) {
+        char when[64], shown[WHAT_SHOWN + 1];
+        cron_sched_format(&keep.sched, when, sizeof(when));
+        what_shown(keep.what, shown, sizeof(shown));
+        shell_log_change(sh, "cron: entry %lu deleted: %s '%s'", n, when, shown);
         heap_release(HEAP_SHELL, keep.what);
-    shell_log_change(sh, "cron: entry %lu deleted", n);
+    } else {
+        shell_log_change(sh, "cron: entry %lu deleted", n);
+    }
     queue_drop((unsigned)n);
     if (st.asked == n)
         st.asked = 0;

@@ -109,7 +109,10 @@ bool files_write_allowed(const shell_t *sh, const char *path) {
 static void line_command(const shell_t *sh, char *out, size_t size) {
     const char *line = sh->job.pipe.name;
     size_t n = strcspn(line, " ");
-    snprintf(out, size, "%.*s", (int)(n < size - 1 ? n : size - 1), n ? line : "a command");
+    if (n)
+        snprintf(out, size, "%.*s", (int)(n < size - 1 ? n : size - 1), line);
+    else
+        snprintf(out, size, "a command");
 }
 
 void files_note_change(shell_t *sh, const char *path) {

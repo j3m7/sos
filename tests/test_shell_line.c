@@ -1671,6 +1671,22 @@ TEST(a_question_taken_over_is_cancelled_as_ctrl_c_does) {
     CHECK_EQ(n_executed, ran);                  // the next line is a command again, not an answer
 }
 
+TEST(a_timed_line_whose_question_is_taken_prints_no_timing_line) {
+    start_ask(&io_plain);
+    sh.job.timed = true;
+    sh.job.time_from_us = 0;
+    shell_ask(&sh, "Name: ", false, on_answer, NULL);
+    CHECK(shell_question_cancel(&sh, on_answer, "root/2 took over 'x'"));
+    CHECK(strstr(fake.out, "time:") == NULL);
+    CHECK(!sh.job.timed && !sh.job.time_cancel);
+    // As against Ctrl-C, which does say it: the line ends with its time and what stopped it.
+    start_ask(&io_plain);
+    sh.job.timed = true;
+    shell_ask(&sh, "Name: ", false, on_answer, NULL);
+    type("\x03");
+    CHECK(strstr(fake.out, "time: ") != NULL && strstr(fake.out, "stopped by Ctrl-C") != NULL);
+}
+
 // Ctrl-D: with shell_ask_eof it answers SHELL_EOF and nothing is logged out; with a plain
 // question it still logs out (and the question stays pending).
 static int n_eof;
@@ -6556,6 +6572,28 @@ TEST(question_history_recalls_its_answers) {
     CHECK(!history_has("x = 1"));
 }
 
+// The takeover goes as Ctrl-C goes, and as an asynchronous note comes (C1): a Ctrl-R search at
+// the holder ends with the question and leaves the normal prompt, what was typed is erased from
+// the screen before the note (no half-typed answer left above it), and a `time <line>` that
+// asked prints no timing line (nobody stopped it, and the wait was not its time).
+TEST(a_question_taken_over_leaves_a_search_and_hides_the_typed_line) {
+    start_repl(&io_crlf);
+    type("x = 1\r");
+    fake.out_len = 0;
+    fake.out[0] = '\0';
+    type("par\x12" "x");                        // half an answer, then a search for "x"
+    CHECK(sh.hist.search.on);
+    CHECK(shell_question_cancel(&sh, on_repl, "root/2 took over 'lua'"));
+    CHECK(!sh.hist.search.on && sh.hist.pos == -1);
+    CHECK_EQ(sh.le.len, 0u);
+    CHECK(sh.ask.fn == NULL || sh.ask.fn == on_repl);   // on_repl hears NULL and does not ask again
+    CHECK(strstr(fake.out, "\r\x1b[K\r\nroot/2 took over 'lua'\r\nsos> ") != NULL ||
+          strstr(fake.out, "\r\x1b[Kroot/2 took over 'lua'\r\nsos> ") != NULL);   // erased, then the note
+    CHECK(strstr(fake.out, "^C") == NULL);
+    CHECK(strstr(fake.out, "sos> ") != NULL);           // the shell's own prompt, below the note
+    CHECK(strstr(fake.out, "reverse-i-search)'x': \r\n") == NULL);
+}
+
 TEST(question_history_drops_the_oldest_and_skips_eof_and_ctrl_c) {
     start_repl(&io_crlf);
     type("aaaaaaaaaaaaaaaaaaaa\rbbbbbbbbbbbbbbbbbbbb\rcccccccccccccccccccc\rdddd\r");
@@ -9320,6 +9358,8 @@ TEST_MAIN(
     RUN(empty_answer_is_passed);
     RUN(ctrl_c_cancels_question);
     RUN(a_question_taken_over_is_cancelled_as_ctrl_c_does);
+    RUN(a_question_taken_over_leaves_a_search_and_hides_the_typed_line);
+    RUN(a_timed_line_whose_question_is_taken_prints_no_timing_line);
     RUN(ctrl_d_ends_input_for_eof_question);
     RUN(ctrl_d_on_plain_question_still_logs_out);
     RUN(cancelled_question_gives_commands_back);

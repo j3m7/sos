@@ -1859,6 +1859,9 @@ static void format_as_job(shell_t *sh) {
         sdcrypt_wipe(new_key, sizeof(new_key));
         return;
     }
+    // Past the last refusal: the card is being erased, whatever happens to this shell now.
+    shell_log_change(sh, "sd: format started, the card is being erased (%s%s)", fs_format_kind(),
+                     format_plain ? "" : ", encrypted");
     // The key as the task starts, before the long part: a Ctrl-C lets the format go on without
     // this shell. Core 1 never reads new_key (the layer holds its own copy).
     if (!format_plain)
@@ -1878,7 +1881,6 @@ static void format_answered(shell_t *sh, const char *answer) {
     }
     if (files_in_use(sh))
         return;
-    shell_log_change(sh, "sd: format confirmed: the card is erased");
 #ifdef SOS_FS_EXT4
     format_as_job(sh);
 #else
@@ -1915,6 +1917,8 @@ static void format_answered(shell_t *sh, const char *answer) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: formatting the card as %s%s",
            fs_format_kind(), format_plain ? "" : ", encrypted");
 
+    shell_log_change(sh, "sd: format started, the card is being erased (%s%s)", fs_format_kind(),
+                     format_plain ? "" : ", encrypted");
     uint64_t t0 = time_us_64();
     memset(&io_stats, 0, sizeof(io_stats));
     formatting = true;

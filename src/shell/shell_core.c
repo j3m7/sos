@@ -659,6 +659,7 @@ void shell_discard_input(shell_t *sh) {
 
 static void history_edited(shell_t *sh);
 static void search_end(shell_t *sh, bool redraw);
+static void draft_wipe(shell_t *sh);
 
 void shell_cancel_question(shell_t *sh) {
     if (sh->ask.hist) {                 // nothing may point into its history after
@@ -2388,11 +2389,22 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
     if (!fn)
         return false;
     if (sh->ask.fn == fn && !sh->jobs.cur) {
-        history_edited(sh);                 // as Ctrl-C: the line's end, the question dropped
-        edit_to_end(sh);
+        // As Ctrl-C leaves a question, but the note comes as any asynchronous note does: the
+        // prompt and what was typed at it are erased, the note printed, and the prompt drawn
+        // again below it.
+        history_edited(sh);
+        if (sh->hist.search.on) {           // Ctrl-R: the search ends with the question, the line
+            search_end(sh, false);          // typed before it with it (as the search's Ctrl-C)
+            sh->hist.pos = -1;
+            draft_wipe(sh);
+        }
+        shell_hide_input(sh);
         if (!sh->term.at_line_start)
             shell_printf(sh, "\n");
         shell_printf(sh, "%s\n", note);
+        // A `time <line>` that asked: the wait for an answer is not the command's time, and
+        // nobody here stopped it: no timing line follows (Ctrl-C's says "stopped by Ctrl-C").
+        sh->job.timed = sh->job.time_cancel = false;
         lineedit_wipe_kill(&sh->le);
         lineedit_clear(&sh->le);
         pend_drop(sh);

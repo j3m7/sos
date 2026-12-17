@@ -709,14 +709,14 @@ TEST(root_over_ssh_edits_the_table) {
     CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- conf reset",
                "cron: conf reset: only on the serial console"));
     CHECK(says(&con, &con_chan, "cron add every 1m -- sh /var/conf/ok2.sh", "entry 2 added"));
-    CHECK(in_log("cron: entry 1 added, by root\n"));                 // root over SSH: its user
-    CHECK(in_log("cron: entry 2 added, by root on the console\n"));   // the console: where
+    CHECK(in_log("cron: entry 1 added: every 1m 'sh /var/conf/ok.sh', by root\n"));   // its user
+    CHECK(in_log("cron: entry 2 added: every 1m 'sh /var/conf/ok2.sh', by root on the console\n"));
     CHECK(says(&ssh, &ssh_chan, "cron disable 1", "disabled"));
     CHECK(in_log("cron: entry 1 disabled, by root\n"));
     CHECK(says(&ssh, &ssh_chan, "cron enable 1", "enabled"));
     CHECK(in_log("cron: entry 1 enabled, by root\n"));
     CHECK(says(&ssh, &ssh_chan, "cron del 1", "deleted"));
-    CHECK(in_log("cron: entry 1 deleted, by root\n"));
+    CHECK(in_log("cron: entry 1 deleted: every 1m 'sh /var/conf/ok.sh', by root\n"));
     CHECK(says(&ssh, &ssh_chan, "cron del 2", "deleted"));
     CHECK(says(&ssh, &ssh_chan, "cron", "cron: no entries"));
     shell_set_user(&ssh, 1000, "alice");                // and an ordinary user still may not
@@ -1490,7 +1490,7 @@ TEST(entries_due_together_run_in_turn) {
     CHECK(in_log("cron: entry 4 skipped: entry 1 is still running"));
     pass(60);                                           // 11:17: 1 ends, then 4 runs
     CHECK(in_log("cron 4: five"));
-    CHECK(!strstr(logged, "four"));
+    CHECK(!strstr(logged, "cron 4: four"));
     cron_reset();
 
     // Two at boot: both, in turn.
