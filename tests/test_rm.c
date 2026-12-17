@@ -144,12 +144,25 @@ void log_msg(int priority, const char *fmt, ...) {
 static int steps;               // the last job's steps
 static int cancel_at;           // the step that gets Ctrl-C (0: none)
 static bool cancel_ends;        // and it's shell_end()'s, not a Ctrl-C
+static unsigned cancel_open;    // else Ctrl-C at the first step with a directory open, once the
+                                // walk has held this many at once
+static unsigned open_at_cancel; // the directories open when Ctrl-C came
 
 void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
+static bool open_now_after(unsigned held) {
+    unsigned most = 0;
+    return fs_mem_dirs_open(&most) > 0 && most >= held;
+}
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (steps = 1;; steps++) {
-        bool cancel = cancel_at && steps == cancel_at;
+        bool cancel = (cancel_at && steps == cancel_at) ||
+                      (cancel_open && open_now_after(cancel_open));
+        if (cancel) {
+            open_at_cancel = fs_mem_dirs_open(NULL);
+            blocked = false;                // the stop's own line, written as the job ends
+        }
         sh->ending = cancel && cancel_ends;
         bool more = step(sh, arg, cancel);
         sh->ending = false;
@@ -283,6 +296,7 @@ static void card(void) {
     strcpy(sh.cwd, "/");
     cancel_at = 0;
     cancel_ends = false;
+    cancel_open = 0;
     hook = NULL;
     no_room_every = 0;
     others[0] = others[1] = NULL;
@@ -500,6 +514,46 @@ TEST(a_colon_or_a_control_character_is_an_invalid_name) {
     card_end();
 }
 
+// rm looks a path up once (#1011): samepath_move_stat() answers both "is it the working
+// directory or above it" and "what is it", then the removal looks it up itself. In a large
+// directory every lookup is a scan on the card (over ext4 a hash lookup, still a read), so a
+// second look is a cost the counts here show: the card's stats and removes, around one rm.
+static void lookups(const char *line, unsigned *stats, unsigned *removes) {
+    unsigned s0 = fs_mem_calls(FS_MEM_STAT), r0 = fs_mem_calls(FS_MEM_REMOVE);
+    run(line);
+    *stats = fs_mem_calls(FS_MEM_STAT) - s0;
+    *removes = fs_mem_calls(FS_MEM_REMOVE) - r0;
+}
+
+TEST(rm_looks_a_path_up_once) {
+    card();
+    dir("/big");
+    for (int i = 0; i < 300; i++) {
+        char name[32];
+        snprintf(name, sizeof(name), "/big/f%04d", i);
+        put(name);
+    }
+    unsigned stats, removes;
+    // A file there: its two components looked up once each (samepath_move_stat(), the working
+    // directory the root, which isn't), then the removal.
+    lookups("rm /big/f0299", &stats, &removes);
+    CHECK_EQ(stats, 2);
+    CHECK_EQ(removes, 1);
+    CHECK(!exists("/big/f0299"));
+    // Not there: the same look, then one more to say why (stat_dir(), as f_stat() said it).
+    lookups("rm /big/nosuch", &stats, &removes);
+    CHECK_EQ(stats, 3);
+    CHECK_EQ(removes, 0);
+    CHECK_OUT("rm: /big/nosuch: no such file\n");
+    // From inside /big: the working directory's one component as well.
+    strcpy(sh.cwd, "/big");
+    lookups("rm f0298", &stats, &removes);
+    CHECK_EQ(stats, 3);
+    CHECK_EQ(removes, 1);
+    strcpy(sh.cwd, "/");
+    card_end();
+}
+
 TEST(plain_rm_says_why) {
     card();
     dir("/d");
@@ -644,23 +698,26 @@ TEST(rm_r_waits_for_a_slow_client) {
 TEST(rm_r_stopped_deep_closes_every_directory) {
     card();
     deep(12);
-    char deepest[256] = "/t";
-    for (int d = 0; d < 11; d++) {
-        size_t len = strlen(deepest);
-        snprintf(deepest + len, sizeof(deepest) - len, "/d%d", d);
-    }
-    cancel_at = 2;
-    run("rm -r /t");
+    // Ctrl-C at the first step that finds the walk holding a level open once it has been
+    // WALK_OPEN deep (the card's order decides which step that is): the stop has directories
+    // to close. A slow client ends the steps mid-walk (on ext4 one step would otherwise take
+    // the whole tree).
+    cancel_open = WALK_OPEN;
+    open_at_cancel = 0;
+    no_room_every = 2;
+    run("rm -rv /t");
+    no_room_every = 0;
+    cancel_open = 0;
     CHECK_HAS("rm: /t: stopped (Ctrl-C): ");
     CHECK(strstr(logged, "stopped: Ctrl-C: /t (from console)") != NULL);
+    CHECK(open_at_cancel > 0);              // stopped with levels open,
     unsigned most = 0;
-    CHECK_EQ(fs_mem_dirs_open(&most), 0);   // every directory closed,
+    CHECK_EQ(fs_mem_dirs_open(&most), 0);   // and every one closed,
     CHECK_EQ(most, WALK_OPEN);              // of the most the walk holds
-    CHECK(!exists(deepest));                // it was down there,
+    CHECK(exists("/t"));
     int files, dirs;                        // with the top still to finish (which of /t's
     count("/t", &files, &dirs);             // entries are left is the card's order)
     CHECK(files > 0 && dirs > 1);
-    cancel_at = 0;
     run("rm -r /t");                        // the rest, then a whole tree again
     CHECK(!exists("/t"));
     deep(12);
@@ -1346,6 +1403,7 @@ TEST_MAIN(
     RUN(rm_r_refusals_delete_nothing);
     RUN(rm_deletes_as_its_shell);
     RUN(a_colon_or_a_control_character_is_an_invalid_name);
+    RUN(rm_looks_a_path_up_once);
     RUN(plain_rm_says_why);
     RUN(rm_r_keeps_what_cannot_go_and_its_parents);
     RUN(rm_r_a_path_too_long_is_kept);

@@ -21,8 +21,9 @@
 // Changing the tree while walking it: the caller may delete the entry it was just given (a file
 // at WALK_FILE, a directory at its WALK_LEAVE) and must then call walk_removed(), so that a level
 // opened again doesn't read past an entry that is gone. FatFs marks a deleted entry's slots free
-// in place, and ext4 frees it within its block, so the open directory's position stays
-// valid either way (tests/test_rm.c checks it on the card in memory and over ext4).
+// in place; ext4's handle resumes after the hash key of the last entry it gave, which a deletion
+// doesn't change. The open directory's position stays valid either way (tests/test_rm.c checks
+// it on the card in memory and over ext4).
 // Anything else that changes a directory during the walk (another shell, SFTP) may make a
 // reopened level miss or repeat an entry, as with `tar c`.
 //
