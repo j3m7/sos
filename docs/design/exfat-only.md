@@ -1,5 +1,11 @@
 # exFAT only: design note
 
+> **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
+> serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
+> `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
+> console's alone. Where this note gives a reason that needed the console ("SSH can't
+> ..."), read it for an ordinary user's SSH session.
+
 Status (2026-12-05): built. Phase 1 (§3) is #973; phase 2 (§4) is #981 and the fsck PR that
 closes #969. Issue #969. The user made the decisions in §7 on 2026-12-04. Two departures from §4's
 `path.c` row: `..` is still read both ways (FatFs leaves `..` in place on exFAT, so reading it as

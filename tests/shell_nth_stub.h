@@ -11,6 +11,8 @@
 #ifndef SOS_TESTS_SHELL_NTH_STUB_H
 #define SOS_TESTS_SHELL_NTH_STUB_H
 
+#include <stdio.h>
+
 #include "shell/shell.h"
 
 static shell_t *nth_list[SHELL_MAX_SHELLS];
@@ -27,6 +29,27 @@ static inline void nth_bind(shell_t *sh) {
 }
 
 shell_t *shell_nth(unsigned i) { return i < nth_count ? nth_list[i] : NULL; }
+
+// The clock the question's idle time is read from (a test moves it on), and the cancel of a
+// question: its callback hears NULL, and what the holder's terminal was told is kept for the test.
+static uint64_t nth_now_us;
+static char nth_told[256];
+#ifndef NTH_OWN_NOW
+uint64_t shell_now_us(void) { return nth_now_us; }
+#endif
+
+#ifndef NTH_OWN_CANCEL
+bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
+    if (!fn || sh->ask.fn != fn)
+        return false;
+    snprintf(nth_told, sizeof(nth_told), "%s", note);
+    shell_answer_fn f = sh->ask.fn;
+    void *arg = sh->ask.arg;
+    sh->ask = (shell_question_t){0};
+    f(sh, NULL, arg);
+    return true;
+}
+#endif
 
 #ifndef NTH_OWN_PENDING
 bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {

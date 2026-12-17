@@ -1,5 +1,11 @@
 # ext4 on the card: design note for lwext4 and the file layer
 
+> **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
+> serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
+> `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
+> console's alone. Where this note gives a reason that needed the console ("SSH can't
+> ..."), read it for an ordinary user's SSH session.
+
 Status (2026-12-12): phase 1 (#1188) is done and its results are §9.2. Phase 2 has its issues:
 #1195 (the layer), #1196 (the callers), #1197 (mail), #1198 (FatFs's own code and the lint);
 phases 3 to 5 have none yet. The user made the decisions in §12 on 2026-12-11 and 2026-12-12,

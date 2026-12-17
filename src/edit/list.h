@@ -21,7 +21,8 @@
 // status (the title, the program's own words, the position: 12/480), the search prompt, or a
 // message until the next key.
 //
-// Keys (mutt's and less's): j k and the arrows, PgDn or Space, PgUp or b, g or Home, G or End, a
+// Keys (mutt's and less's): j k and the arrows, PgDn or Space, PgUp or b, g or Home, G or End
+// (g and G are the program's instead if it claims them, list_init(); Home and End stay), a
 // number then Enter (go to that row); / (also Ctrl-F, Ctrl-W) searches the rows' text from the
 // cursor on, wrapping once, and n searches again (no capital letter in the text: case is
 // ignored, ASCII only); Ctrl-L redraws; q (also Ctrl-Q, Ctrl-X) quits. Enter and the program's
@@ -126,9 +127,9 @@ typedef struct {
 
 // Start on `src`, the cursor on the first row. `title` is shown in the status row (up to 47
 // bytes); `keys` are the program's own: printable ASCII characters (not digits, nor the
-// list's keys above), in a string that outlives the list; "" or NULL for none. Other keys:
-// list_bind(). Nothing is allocated: the list is all in
-// *l.
+// list's keys above, except g and G, which the program may claim: it gets them, and the list's
+// go to the first and last row stay on Home and End), in a string that outlives the list; ""
+// or NULL for none. Other keys: list_bind(). Nothing is allocated: the list is all in *l.
 void list_init(list_t *l, const char *title, list_source_t src, const char *keys);
 
 // More keys for the program, as key codes (keys.h) where `keys` above takes only printable

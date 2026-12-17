@@ -339,6 +339,7 @@ static void setup(void) {
     tick = 1000;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
     strcpy(sh.cwd, "/");
 }
 
@@ -639,11 +640,13 @@ TEST(protected_paths_and_usage) {
     setup();
     card_put("/sys/r.gz", "text.txt.gz");
     sh.io = &io_ssh;
+    sh.uid = 1000;
     run("gunzip /sys/r.gz");
-    CHECK_HAS("gunzip: /sys/r: not allowed to change this path\n");
+    CHECK_HAS("gunzip: /sys/r: not allowed to change this path (needs root)\n");
     run("zcat /sys/r.gz");                // reading is allowed
     CHECK_HAS("6000\n");
     sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
     run("gunzip");
     CHECK_HAS("usage: gunzip [-c] [-k] [-f] <file>...\n");
     run("gunzip -x a.gz");
@@ -821,11 +824,13 @@ TEST(gzip_memory_protection_and_usage) {
     CHECK(card_has("/a") && !card_has("/a.gz"));
     card_put("/sys/r", "text.txt");
     sh.io = &io_ssh;
+    sh.uid = 1000;
     run("gzip /sys/r");
-    CHECK_HAS("gzip: /sys/r.gz: not allowed to change this path\n");
+    CHECK_HAS("gzip: /sys/r.gz: not allowed to change this path (needs root)\n");
     run("gzip -k /sys/r");
-    CHECK_HAS("gzip: /sys/r.gz: not allowed to change this path\n");
+    CHECK_HAS("gzip: /sys/r.gz: not allowed to change this path (needs root)\n");
     sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
     run("gzip");
     CHECK_HAS("usage: gzip [-c] [-k] [-f] [-1..-9] <file>...\n");
     run("gzip -0 a");

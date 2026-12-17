@@ -22,8 +22,11 @@
 #define SHELL_LINE_MAX 256     // fits a pasted authorized_keys line (ECDSA P-256 is ~200)
 #define SHELL_PATH_MAX 128     // working directory of the file commands
 #define SHELL_PROMPT "sos> "   // the command prompt (a question replaces it)
+#define SHELL_PROMPT_ROOT "sos# "   // a root shell's (docs/design/users.md, decision 12)
 #define SHELL_SEARCH_MAX 64        // bytes of a Ctrl-R query (docs/design/line-editing-2.md §4)
 #define SHELL_HISTORY_BYTES 1024    // recent commands per session, for Up/Down (in RAM only)
+
+typedef struct shell shell_t;
 
 typedef struct {
     const char *name;                                   // channel name, e.g. "console", "ssh"
@@ -49,9 +52,11 @@ typedef struct {
     // A detached SSH shell's channel (ssh/detach.c): nobody sees it. Finished background jobs'
     // notices wait for `attach` instead of going into its ring (docs/design/jobs.md §3.4).
     bool detached;
+    // Who is at the other end, for the record of changes (shell_log_change()): "(SHA256:... laptop)
+    // from 192.168.1.5", the login's key (its fingerprint, and its comment if it has one) and
+    // address, in printable ASCII. NULL: nothing to add (the console: "on the console").
+    void (*identity)(const shell_t *sh, char *out, size_t len);
 } shell_io_t;
-
-typedef struct shell shell_t;
 
 // A shell's user (docs/design/users.md §6.1): root is uid 0, a shell with no user (cron's and
 // Lua's) has SHELL_UID_NOBODY and no name. SHELL_USER_MAX is config.h's CONFIG_USER_NAME_MAX.
@@ -366,7 +371,17 @@ struct shell {
     shell_jobs_t jobs;          // the background jobs
     // The session.
     char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
+    uint64_t last_input_us;     // shell_now_us() when something was last read from the channel or
+                                // a question was posed: the idle clock of a question (question.c)
     unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
+    // The record of a root shell's file commands (files_note_change(), files.c): the line that
+    // last recorded a change of a protected path (a value of `lines`, 0: none yet), a short hash
+    // of its path, and whether "and more" was said, so a line is recorded once.
+    char question_cmd[24];      // the command that last went on to ask a one-at-a-time question
+                                // (shell_question_taken() said no): named when it is taken over
+    unsigned rec_line;
+    uint16_t rec_hash;
+    bool rec_more;
     // Who the shell is (docs/design/users.md §6.1), set when it is bound: root on the console, the
     // session's user over SSH (shell_set_user()), nobody for the shells of cron and Lua. It stays
     // with the shell when it moves to another channel (shell_rebind()).
@@ -385,21 +400,29 @@ struct shell {
 //
 // Where root may act is decided in shell_user_is_root() alone, for the shells' commands
 // (shell_is_root()) and for the file layer's credential (files_cred(), files_cred_of(): a shell's
-// and SFTP's, which has no shell). For now it is true only for root on the console, so a root
-// session over SSH, shell or SFTP, can do what any SSH session can (users.md §7, §13).
-static inline bool shell_user_is_root(uint16_t uid, bool console) {
-    return console && uid == SHELL_UID_ROOT;
+// and SFTP's, which has no shell). Root is uid 0 on any channel: the console's shell and an SSH
+// login as root alike (users.md §8.1, decision 6). What stays on the console only (§8.2) goes
+// through shell_is_console() and shell_require_console(). Privilege is this answer, never
+// `uid == 0` written out elsewhere: a Lua script or a cron job started by root runs with no user
+// (SHELL_UID_NOBODY), and so has none.
+static inline bool shell_user_is_root(uint16_t uid) {
+    return uid == SHELL_UID_ROOT;
 }
 static inline bool shell_is_console(const shell_t *sh) {
     return sh && sh->io && sh->io->console;
 }
+// A shell with no channel is no one's (a zeroed shell_t has uid 0).
 static inline bool shell_is_root(const shell_t *sh) {
-    return sh && sh->io && shell_user_is_root(sh->uid, sh->io->console);
+    return sh && sh->io && shell_user_is_root(sh->uid);
 }
 // The SHELL_ROOT and SHELL_CONSOLE bits of the words this shell may run, for Tab and the
 // script check (complete_src_t.granted, shell_sub_check_as()).
 static inline unsigned shell_rights(const shell_t *sh) {
     return (shell_is_root(sh) ? SHELL_ROOT : 0u) | (shell_is_console(sh) ? SHELL_CONSOLE : 0u);
+}
+// The prompt: `sos# ` in a root shell, `sos> ` in any other (decision 12). Both are 5 columns.
+static inline const char *shell_prompt(const shell_t *sh) {
+    return shell_is_root(sh) ? SHELL_PROMPT_ROOT : SHELL_PROMPT;
 }
 
 #define SHELL_PIPE_MAX (32 * 1024)  // the capture for `| more` takes this much at most
@@ -480,6 +503,10 @@ bool shell_jobs_warn(shell_t *sh, const char *who, const char *rest);
 // says so on the terminal (a wrong argument count is the handler's to say: true). Implemented by
 // the command module (shell.c); shell_core.c (line editing) calls it.
 bool shell_execute(shell_t *sh, int argc, char **argv);
+// shell_execute()'s lookup, with the gate on the SHELL_ROOT / SHELL_CONSOLE flags of the command and
+// its subcommand words (shell_core.c): refuses a shell without the rights, as the bodies' own checks
+// do. True if the command exists, whether it ran or was refused.
+bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv);
 
 // Show `len` bytes of `text`, a HEAP_EDIT block that the callee owns from here on, in the pager
 // under `name` (`<command> | more`). Implemented by the command module (shell.c); shell_core.c
@@ -495,6 +522,9 @@ void shell_page(shell_t *sh, const char *name, char *text, size_t len);
 // (shell.c).
 bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 
+// A capture: a full-screen job (watch, the mail reader) runs work of the shell's with its output
+// kept in a block, the job drawing it. Two ways to start the work, one machinery behind both:
+//
 // `watch` (#718, docs/design/jobs.md §5): run `line` with its output captured into a block of
 // `cap` bytes while the caller, a raw-mode job, keeps the screen. The line is split and run as
 // typed (its stages too; `| more` and a line of several commands are refused), its command's
@@ -505,6 +535,31 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 // capture. NULL when it runs, else why not. `line` is
 // split in place.
 const char *shell_capture_start(shell_t *sh, char *line, size_t cap);
+
+// The work of a capture that is a C function, not a command line (the mail reader's sync, its
+// render: a folder name with a space in it is a word here, not something to quote).
+typedef void (*shell_capture_fn)(shell_t *sh, void *arg);
+
+// As shell_capture_start() for `fn(sh, arg)`: it starts the work (it may print, fail with
+// shell_job_failed(), or call shell_run_job() once) and everything it and its job print goes
+// to the capture. Refused as the line is: if `fn` takes the screen (shell_run_raw()) or asks a
+// question it is ended at once, and the result says why. Also refused: a capture is already
+// running ("the shell's line is busy"), `fn` is NULL ("nothing to run"), or no memory for the
+// block. The caller's own job is not
+// touched, whatever `fn` starts. NULL when it runs (or has finished: the first
+// shell_capture_feed() says so), else why not; nothing is left running then.
+const char *shell_capture_call(shell_t *sh, shell_capture_fn fn, void *arg, size_t cap);
+
+// Is the output being captured for a view by shell_capture_call()? True from the call until the
+// capture ends (shell_capture_feed() said DONE or GONE, or it was cancelled): in `fn`, in the
+// job it starts and in every job handed over to. False in every other state: no capture, a
+// `watch` line (shell_capture_start()), a real line. The mail commands need it where
+// shell_output_piped() is true for a capture too: that means "a line with stages" to them (no
+// editor, text to the output), and the reader's own captured run is not that. It is also true
+// between the feeds, when nothing is being captured (the view's own key handler runs then, and
+// what it prints goes to the terminal): read it from inside the captured work, never alone as
+// "my output is captured now".
+bool shell_captured_for_view(const shell_t *sh);
 
 // Whether a typed line asks for the background: its text (trailing spaces aside) ends in a word
 // '&' of its own, " &" or the whole line "&". A quoted or escaped '&' (`say '&'`, `say \&`) is a
@@ -540,8 +595,21 @@ typedef enum {
                                 // nothing to show
 } shell_capture_t;
 
-// Once a pass while a captured line runs: a step of its command (or, with `cancel`, its end,
-// silently). Also returns DONE at once for a command that finished in shell_capture_start().
+// Once a pass while a capture runs: a step of its job (or, with `cancel`, its end, silently: the
+// job's step is called with cancel=true once, and a job it starts is ended too, never kept).
+// Also returns DONE at once for a command that finished in shell_capture_start() or
+// shell_capture_call().
+//
+// A job may start a second job (`mail reply`: render, then a quote step, then the editor; `mail
+// send`: build, a question, the send): whenever sh->job.fn is set after a step, whatever the step
+// returned, that job is the captured one and is stepped from the next pass (a step that replaced
+// itself returns true, as mime_view.h's rule has it: it is not called again). The caller sees
+// MORE all the while, and its own job (sh->job: step, key, failed, wait) is put aside around
+// every step and never replaced. A job's failure (shell_job_failed()) is *failed of the capture,
+// never the host's. A raw-mode job or a question started at any step of any job is refused as at
+// the start: the capture ends, GONE, *why says "it takes the whole screen" or "it asks a
+// question" (a question is told it was cancelled, as at the start). A job handed over to once the
+// block is full never runs: it is ended, and the capture is DONE.
 shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t *len,
                                    bool *failed, const char **why);
 
@@ -634,6 +702,11 @@ void shell_discard_input(shell_t *sh);
 
 // Wipe the command history only (from login.c: `logout` on the console, and at login).
 void shell_clear_history(shell_t *sh);
+
+// A question another root shell holds, taken from it (question.c): `sh`'s question `fn`, open and
+// idle, is cancelled as Ctrl-C would (the callback hears NULL), `note` is shown on its terminal
+// as one line, and its prompt is drawn again. False when sh holds no such question.
+bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note);
 
 // Drop a pending question without answering it (its owner has gone away); the next line is a
 // command again. For output around it, use shell_hide_input() / shell_show_input().
@@ -752,6 +825,24 @@ int shell_write_space(shell_t *sh);
 // false after saying why. And settings_save(), saying so if it fails.
 bool shell_require_root(shell_t *sh);
 bool shell_require_console(shell_t *sh);
+// The refusals themselves, for a command that checks with shell_is_root() or shell_is_console()
+// and has more to do than refuse: "<what>: needs root: ..." and "<what>: only on the serial
+// console ...", each saying what would work (users.md §12), and failing the job. `what` is the
+// command or form refused (NULL: none named).
+void shell_refuse_root(shell_t *sh, const char *what);
+void shell_refuse_console(shell_t *sh, const char *what);
+
+// The record of changes (docs/design/users.md §8.4, decision 9): a change only root may make is
+// logged to the auth facility, noted at the log's NOTICE level, ending with who made it, in the
+// same words wherever it is made: ", by root on the console", or ", by alice (SHA256:... laptop)
+// from 192.168.1.5" over SSH (the user, the login's key and the address; the key's comment is
+// left out if it has none; never the key's number). A message too long for the log is cut in
+// its body, never in this tail. Never pass a password or a secret key to it. `fmt` is the
+// message without the tail, as "config: wifi country DE".
+void shell_log_change(const shell_t *sh, const char *fmt, ...)
+    __attribute__((format(printf, 2, 3)));
+// The tail alone ("root on the console", "alice (SHA256:... laptop) from 192.168.1.5", "a script").
+void shell_by(const shell_t *sh, char *out, size_t len);
 void shell_save_settings(shell_t *sh);
 
 // The channel is gone (session ended): cancel a running job so it frees its resources, answer

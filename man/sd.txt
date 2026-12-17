@@ -4,20 +4,20 @@ NAME
 SYNOPSIS
     sd
     sd info
-    sd speed [<MHz>]                      (change: console only)
-    sd unmount                            (console only)
-    sd mount                              (console only)
-    sd check                              (console only)
-    sd check fix                          (console only)
-    sd scan [<from> [<count>]]            (console only)
-    sd probe [full]                       (console only)
-    sd test [<KB> [keep]]                 (console only)
-    sd format [plain]                     (console only)
-    sd detect [<gpio> | off]              (change: console only)
+    sd speed [<MHz>]                      (change: root)
+    sd unmount                            (root)
+    sd mount                              (root)
+    sd check                              (root)
+    sd check fix                          (root)
+    sd scan [<from> [<count>]]            (root)
+    sd probe [full]                       (root)
+    sd test [<KB> [keep]]                 (root)
+    sd format [plain]                     (root)
+    sd detect [<gpio> | off]              (change: root)
     sd group                              (ext4 cards)
-    sd group mode off | close | sync      (console only)
-    sd group size <KB> | age <ms> | blocks <n>   (console only)
-    sd group default                      (console only)
+    sd group mode off | close | sync      (root)
+    sd group size <KB> | age <ms> | blocks <n>   (root)
+    sd group default                      (root)
 
 DESCRIPTION
     'sd' (or 'sd info') shows the card and volume information, the SPI clock,
@@ -32,11 +32,11 @@ DESCRIPTION
     any error the driver has to retry is a health warning.
 
     'sd unmount' unmounts the card before it is taken out; refused while a
-    file is open. The card then stays unmounted until 'sd mount' (console
+    file is open. The card then stays unmounted until 'sd mount' (root
     only) mounts it again: nothing else does, not a file command, SSH or
     SFTP, a Lua script, mail, a TLS connection or the log files. They fail
-    meanwhile with 'the card was unmounted by 'sd unmount': 'sd mount' on
-    the serial console mounts it again' ('by 'sd check'' after a check),
+    meanwhile with 'the card was unmounted by 'sd unmount': 'sd mount' as
+    root mounts it again' ('by 'sd check'' after a check),
     and 'sd' says 'unmounted by hand'.
     'sd speed <MHz>' sets the clock for the next mount; 'sd format' still
     asks, and mounts the card it formatted. No card-detect switch is wired
@@ -130,7 +130,7 @@ DESCRIPTION
     than before (sd check shows what is left)'. A card that lost power
     during a write can still hold a half-written sector, which no order of
     writes prevents: check it again before use. Like 'sd check', it is
-    console only, runs only on an unmounted card, and nothing else uses the
+    root only, runs only on an unmounted card, and nothing else uses the
     card until it ends, the question included.
 
     'sd scan' reads every sector of the unmounted card, raw (no decryption,
@@ -172,7 +172,7 @@ DESCRIPTION
     plus the reading). It erases the card, its encryption header too, so it
     asks for 'yes' first, naming the card, and it's meant for a new card
     before 'sd format': the last line says 'format the card next: 'sd
-    format''. Like 'sd scan' it runs on core 1, unmounted, console only, in
+    format''. Like 'sd scan' it runs on core 1, unmounted, root only, in
     the background with '&'; Ctrl-C stops it, and a stopped probe starts
     again from the start. Problems are listed as found, consecutive samples
     of one kind on one line ('sectors A-B (n sampled)'), and the summary is
@@ -187,7 +187,9 @@ DESCRIPTION
     one exFAT partition, after you type 'yes'. The card is
     ENCRYPTED (XTS-AES-128, with a new key this board keeps) unless 'plain'
     is given; a PC sees an encrypted card as unformatted. When an encrypted
-    format finishes it shows the card's id and data key, ONCE: store the key
+    format finishes it shows the card's id and data key, ONCE, on the
+    terminal the command was typed at (over SSH, inside the encrypted
+    session, to whoever holds the root key): store the key
     offline, it is the only way to read the card if the board is lost or its
     configuration erased (see REPAIRS AND RECOVERY). It can't be
     shown again later. Old files on the card aren't erased: what was written
@@ -225,7 +227,7 @@ CARD TAKEN OUT
     or by the log writer's try every minute. The log files then go on.
 
     With card detect the socket's switch says so at once: 'sd detect <gpio>'
-    (console only, saved) names the GPIO the switch reaches. On the PiCowbell
+    (root, saved) names the GPIO the switch reaches. On the PiCowbell
     Adalogger that is 15, once its SJ1 solder jumper is closed; SJ1 is open
     from the factory, and the board can't tell, so the setting is per board
     (also 'sd_card_detect' in a provisioning file); pins SOS already uses
@@ -234,7 +236,7 @@ CARD TAKEN OUT
     the socket empty a command that needs the card says 'no card in the
     socket' at once, without trying the card. 'sd detect'
     shows the setting and the switch; 'sd detect off' stops using it; 'sd
-    detect raw' (console only) reads the pin with each pull, to see what a
+    detect raw' (root) reads the pin with each pull, to see what a
     board's switch does. After
     'sd unmount', taking the card out and putting a card in (the switch
     seeing both) mounts it, as 'sd mount' would; the log says 'card put in
@@ -255,7 +257,7 @@ WRITE GROUPING
     limits allow.
 
     'sd group' shows the four settings and the commits since the mount.
-    They are saved in the board's configuration, changed on the console,
+    They are saved in the board's configuration, changed by root,
     and in force at once:
 
         sd group mode sync    calls share a commit; closing a file doesn't

@@ -634,6 +634,66 @@ TEST(enter_and_the_programs_keys_are_handed_over) {
     CHECK_EQ(ls.cursor, 1);
 }
 
+// g and G are the list's go to the first and last row, unless the program claims them (reply to
+// all, say): Home and End stay the list's whichever it does (Ctrl-Home and Ctrl-End too).
+TEST(g_and_capital_g_go_to_the_ends_unless_the_program_claims_them) {
+    plain();
+    open_list(100, 10, 40, "dt");                   // not claimed: as ever
+    keys("jjj");
+    CHECK_EQ(key('G'), LIST_NONE);
+    CHECK_EQ(ls.cursor, 99);
+    CHECK_EQ(key('g'), LIST_NONE);
+    CHECK_EQ(ls.cursor, 0);
+    CHECK_EQ(key(';'), LIST_NONE);                  // ; g: the list's key is no key for the tagged
+    CHECK_EQ(key('g'), LIST_NONE);
+    CHECK_EQ(ls.cursor, 0);
+
+    open_list(100, 10, 40, "dgGt");                 // both claimed
+    keys("jjj");
+    CHECK_EQ(key('g'), LIST_KEY);
+    CHECK_EQ(list_last_key(&ls), 'g');
+    CHECK(!list_for_tagged(&ls));
+    CHECK_EQ(ls.cursor, 3);                         // the list did not move
+    CHECK_EQ(key('G'), LIST_KEY);
+    CHECK_EQ(list_last_key(&ls), 'G');
+    CHECK_EQ(ls.cursor, 3);
+    CHECK_EQ(key(KEY_END), LIST_NONE);              // Home and End still go to the ends
+    CHECK_EQ(ls.cursor, 99);
+    CHECK_EQ(key(KEY_HOME), LIST_NONE);
+    CHECK_EQ(ls.cursor, 0);
+    key(KEY_CTRL_END);
+    CHECK_EQ(ls.cursor, 99);
+    key(KEY_CTRL_HOME);
+    CHECK_EQ(ls.cursor, 0);
+    CHECK_EQ(key(';'), LIST_NONE);                  // ; g: asked for the tagged rows
+    CHECK_EQ(key('g'), LIST_KEY);
+    CHECK_EQ(list_last_key(&ls), 'g');
+    CHECK(list_for_tagged(&ls));
+    CHECK_EQ(key('G'), LIST_KEY);                   // and the flag is gone again
+    CHECK(!list_for_tagged(&ls));
+
+    open_list(100, 10, 40, "G");                    // one of the two: the other is the list's
+    keys("jjj");
+    CHECK_EQ(key('G'), LIST_KEY);
+    CHECK_EQ(ls.cursor, 3);
+    CHECK_EQ(key('g'), LIST_NONE);
+    CHECK_EQ(ls.cursor, 0);
+    open_list(100, 10, 40, "g");
+    CHECK_EQ(key('G'), LIST_NONE);
+    CHECK_EQ(ls.cursor, 99);
+    CHECK_EQ(key('g'), LIST_KEY);
+    CHECK_EQ(ls.cursor, 99);
+
+    open_list(100, 10, 40, "g");                    // while a search is typed, g is text
+    key('/');
+    CHECK_EQ(key('g'), LIST_NONE);
+    CHECK_EQ(key('\r'), LIST_NONE);
+    finish();
+    draw();
+    CHECK(!strcmp(status(), "not found"));          // "g" is in no row
+    CHECK_EQ(ls.cursor, 0);
+}
+
 TEST(a_number_then_enter_goes_to_that_row) {
     plain();
     open_list(100, 10, 40, "");
@@ -1624,6 +1684,7 @@ TEST_MAIN(
     RUN(only_the_rows_on_screen_are_asked_for);
     RUN(only_changed_rows_go_out);
     RUN(enter_and_the_programs_keys_are_handed_over);
+    RUN(g_and_capital_g_go_to_the_ends_unless_the_program_claims_them);
     RUN(a_number_then_enter_goes_to_that_row);
     RUN(rows_are_drawn_with_their_attributes);
     RUN(rows_with_wide_marked_and_unsafe_text);

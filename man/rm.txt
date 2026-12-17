@@ -38,7 +38,7 @@ DESCRIPTION
     still go):
         /, the working directory and anything above it, in any case or
           spelling ('.', '..');
-        paths only the console may change: anything under /sys or
+        paths only root may change: anything under /sys or
           /var/conf, or /var itself;
         a directory (with -r, a tree) holding another session's working
           directory or a running script's (sh or Lua), or overlapping

@@ -140,8 +140,8 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   ends, or when the script ends. The whole body goes into one Lua string, limited by `max_body` (default 32 KB),
   so a script stays within its 128 KB.
 - **File rights:** script file changes pass `files_write_allowed()` with no shell, so a script
-  has SFTP's rights even when started on the console. The console's extra rights (`/sys`,
-  `/var/conf`) are for what the person types there, not for code they run. Once the script's shell is gone,
+  has an ordinary user's rights even when started by root or on the console. Root's extra rights
+  (`/sys`, `/var/conf`) are for what root types, not for code it runs. Once the script's shell is gone,
   its requests change nothing.
 
 ## Files

@@ -25,7 +25,7 @@ SOS syncs in four cases:
 - **The RTC's time disagrees with the floor at boot** (see [Trusting the clock](#trusting-the-clock)):
   retried the same way until one works.
 - **`timectl sync`**, typed in any shell, SSH included.
-- **Periodically, if turned on** with `timectl auto <hours>` on the console (1 to 720; default off).
+- **Periodically, if turned on** with `timectl auto <hours>` (root; 1 to 720; default off).
   It syncs one interval after the last successful sync, whatever started it, or after boot if
   there has been none: a restart doesn't sync by itself when the RTC had the time, so a board
   that restarts often doesn't keep asking the server. This corrects RTC drift (see
@@ -49,9 +49,9 @@ set, so certificates can't be checked; run 'timectl sync'`. Plain `http://` isn'
 
 There is no automatic fallback to plain, unauthenticated NTP: if the NTS server can't be
 reached (for example because the network blocks port 4460) and the RTC has no time, the clock
-stays unset until NTS works. `timectl sync sntp` (console only) does one plain SNTP sync on request,
+stays unset until NTS works. `timectl sync sntp` (root) does one plain SNTP sync on request,
 from the build-time `SOS_NTP_SERVER` (`pool.ntp.org`); `timectl` then shows the time as
-unauthenticated. `timectl set` (console only) sets it by hand, the last resort (see
+unauthenticated. `timectl set` (root) sets it by hand, the last resort (see
 [Setting the time by hand](#setting-the-time-by-hand)).
 
 - `timectl` shows the date and time and where it came from (RTC, NTS, SNTP or the console) and
@@ -64,7 +64,7 @@ unauthenticated. `timectl set` (console only) sets it by hand, the last resort (
   lists all three.
 - `nts` shows the NTS state (cookies, last key exchange and query). `nts ke [host]` and
   `nts query` run the two steps by hand, for diagnosis; they don't set the clock. Naming another
-  host is console only.
+  host is root only.
 
 ## Trusting the clock
 
@@ -78,7 +78,7 @@ RTC, SNTP and `timectl set` give a set clock, but an unverified one, and `timect
 
 ```
 time:   2031-03-02 10:11:12 UTC (from rtc, not verified since boot)
-time:   2026-12-01 14:30:00 UTC (from console, not verified since boot)
+time:   2026-12-01 14:30:00 UTC (set by hand, not verified since boot)
 time:   2026-12-01 14:31:07 UTC (from nts, authenticated)
 ```
 
@@ -133,7 +133,7 @@ damaged.
 
 ### Setting the time by hand
 
-`timectl set` (console only) is the last resort when no sync works:
+`timectl set` (root) is the last resort when no sync works:
 
 ```
 timectl set 2026-12-01 14:30:00   (UTC; seconds optional, a T may stand for the space)
@@ -142,7 +142,7 @@ timectl set 1796135400            (Unix seconds)
 
 - The time must be from the firmware's build to 2099-12-31. Integers only: no fractions, no
   time zone.
-- It sets the clock and the RTC, unverified: `timectl` shows `from console, not verified since
+- It sets the clock and the RTC, unverified: `timectl` shows `set by hand, not verified since
   boot`, and TLS checks certificate dates against it strictly. The next NTS sync may correct
   it, through the relaxed retry if the certificate dates disagree with it.
 - It isn't a drift measurement: it ends the RTC's drift baseline (`uptime history` shows `rtc
@@ -155,7 +155,7 @@ timectl set 1796135400            (Unix seconds)
 - It is logged at notice: `time: set by hand to 2026-12-01 14:30:00 UTC (was 2031-03-02
   10:11:12 UTC)`.
 
-Test images (`SOS_TEST_COMMANDS`) also have `timectl rtc-set <time>` (console only), which writes
+Test images (`SOS_TEST_COMMANDS`) also have `timectl rtc-set <time>` (root's: the console, or `ssh root@<host>`), which writes
 the RTC alone, for the board run of the design: the next boot reads it. It logs `rtc: set to
 ... UTC by test command (the clock is unchanged)`.
 
@@ -186,7 +186,7 @@ wrong load is wrong at the right one.
 
 The RTC's crystal isn't trimmed, and an uncalibrated one can be well off: the board this was
 developed on ran 92 ppm fast, about 8 s a day. The PCF8523 can correct its own rate, and
-`timectl cal` (console only) sets that:
+`timectl cal` (root) sets that:
 
 1. **Measure.** Run `timectl sync`, leave the board for a day or more (restarting it in between
    is fine), and run `timectl sync` once more. `timectl`'s `drift:` line then shows the RTC's rate,
@@ -279,15 +279,15 @@ Still UTC, and saying so:
 - Durations stay durations: `dmesg` (seconds since boot), `uptime`, `who` and the ages of
   detached sessions.
 
-- **`timectl zone <name>`** (console only) sets it by IANA name (`Europe/Madrid`,
+- **`timectl zone <name>`** (root) sets it by IANA name (`Europe/Madrid`,
   `America/New_York`). Case doesn't matter, and a space can stand for `_`. The name is looked up
   in `/sys/tz/zones.bundle` on the card. A name that isn't there gets the closest ones (`madrid`
-  offers `Europe/Madrid`). On the console, Tab completes zone names from the card's bundle:
+  offers `Europe/Madrid`). In a root shell, Tab completes zone names from the card's bundle:
   `timectl zone Europe/Ma` and Tab offers `Europe/Madrid`, `Europe/Malta` and `Europe/Mariehamn`.
   Case matters there, as in the bundle. Each Tab reads the bundle, about 100 ms. The name and the zone's rule, a POSIX TZ string such as
   `CET-1CEST,M3.5.0,M10.5.0/3`, are saved in the configuration, so local time shows with the
   card out too.
-- **`timectl zone utc`** (console only) clears it.
+- **`timectl zone utc`** (root) clears it.
 - **`timectl zone`** shows the zone, its rule, local time, and the tzdata release of the card's
   bundle. If the card's rule for the zone differs from the saved one (the card has a newer
   release), it says so, and `timectl zone <name>` again takes the card's rule.
@@ -297,13 +297,13 @@ Still UTC, and saying so:
   this repository on GitHub at the firmware's own commit, and nowhere else (#498: a push to
   `main` can't change what a board installs). The firmware carries that file's SHA-256 and
   refuses a download that differs (#994). A newer tzdata comes with a newer firmware, or from a computer with
-  `timectl zone install --from <file>` on the console. A firmware built from a commit that isn't on
+  `timectl zone install --from <file>` as root. A firmware built from a commit that isn't on
   GitHub gets nothing to download and says so. It
   inflates it into `/sys/tmp` (the card keeps the plain bundle, at most 64 KB), checks that
   every line is a zone with a rule the board can use, then moves it into place, so a failed download, or a power cut at any point, leaves the old bundle. It then says whether
   the saved zone's rule changed. It works from any shell, SSH included, although `/sys` is
-  otherwise changed only on the console: the source is a fixed URL in the firmware, so the
-  caller can't choose what is written, and only `timectl zone <name>` on the console changes the
+  otherwise changed only by root: the source is a fixed URL in the firmware, so the
+  caller can't choose what is written, and only `timectl zone <name>` (root) changes the
   setting. It
   isn't available while `sd check` has the card. On dev-1 (an encrypted exFAT card) it took
   about 0.8 s in all. The check reads the staged copy once, a few lines per main-loop pass
@@ -313,25 +313,22 @@ Still UTC, and saying so:
   shell), the move is refused with `in use by another command` and the card's bundle stays as
   it was: run the install again when that has finished. A `timectl zone` lookup
   or Tab still reads the bundle in one go, about 100 ms.
-- **`timectl zone install --from <file>`** (console only) installs a bundle that is already on
-  the card, in `/sys` or `/var/conf`, the places only root writes (so a file still in the
-  inbox, which every user can write, is refused; the place doesn't say whose file a moved one
-  was, which is what the hash check below is for): plain, or gzipped like the download (a
+- **`timectl zone install --from <file>`** (root) installs a bundle that is already on
+  the card, in `/sys` or `/var/conf`, the places only root writes (so a file in the
+  inbox, which every user can write, is refused): plain, or gzipped like the download (a
   release's `sos-<tag>-tz.bundle.gz`), told apart by its first bytes. A file anywhere else is
   refused, with `the file must be in /sys or /var/conf, where only root writes: copy it there
   first`; the name is checked as resolved (`/var/conf/../x`, a relative name and a trailing slash
-  are what they come to). It isn't checked against the firmware's SHA-256 (the console's user
+  are what they come to). It isn't checked against the firmware's SHA-256 (root
   chose it); otherwise it is checked as a download is, put in `/sys/tz/zones.bundle`, and the file
-  given is removed. Over SSH it says `timectl zone install --from: console only (it names the
-  source of the bundle)`.
-- **`tools/tz-install.sh [user@]<host>`** copies the repository's `tz/zones.bundle` over SFTP
-  to `/var/inbox/zones.bundle` (SFTP can't write `/sys` or `/var/conf`), prints the file's
-  SHA-256 and the commands to finish on the console, in this order: `mv /var/inbox/zones.bundle
-  /var/conf/` first (after it no other user can change the file), then `sha256sum
-  /var/conf/zones.bundle`, which must print the printed hash and the name as typed (if not, `rm`
-  it and upload again), and only then `timectl zone install --from /var/conf/zones.bundle`. The
-  hash check is what excludes a file another user put in the inbox, until root can upload
-  straight into `/var/conf` (users.md §13, step 5). It works on an image without ARCHIVE too:
+  given is removed. For an ordinary user it says `timectl zone install --from: needs root: log in as root (ssh
+  root@<host>) or use the serial console`.
+- **`tools/tz-install.sh root@<host>`** checks `tz/zones.bundle` is current, copies it over SFTP as
+  root to `/var/conf/zones.bundle` (written beside, then renamed into place), runs `timectl zone
+  install --from /var/conf/zones.bundle` in one `ssh -T` session (`tools/board/rootrun.py`), and
+  exits non-zero unless the board says `timectl zone install: tzdata <release>, <n> zones`. A
+  login that isn't root's is told root is needed, before anything is sent. It works on an image
+  without ARCHIVE too:
   `tz/zones.bundle` isn't gzipped.
 - **`tz = <name>`** in the provisioning file sets it when provisioning: `tools/provision.sh`
   looks the name up in the repository's `tz/zones.bundle`, so a new board shows local time

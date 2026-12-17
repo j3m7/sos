@@ -68,8 +68,11 @@ runs SOS day to day, with secure boot on.
   logins.
   - The board's root secret can be burned into OTP memory, and with secure boot on, only
     firmware signed with your key starts.
-  - Secrets leave the board in the clear only on the USB serial console.
-  - Changes to configuration and system files are allowed only from the console, not over SSH.
+  - Secrets leave the board only to a root shell: the USB serial console, or an SSH login as
+    `root`, inside the encrypted session.
+  - Changes to configuration and system files need root (the console, or `ssh root@<host>`); a
+    few, such as `setup`, `passwd` and `config reset`, only the serial console. Every change is
+    recorded in the log with who made it.
 - **Small:**
   - The firmware image takes 1.5 to 1.7 MB of the Pico 2 W's 4 MB flash, depending on the build.
   - The shared heap is about 380 KB. Each subsystem's share is shown by `mem` and documented in
@@ -151,7 +154,7 @@ the shortcuts for building, flashing, provisioning and testing. Plain CMake work
 |---|---|
 | [Building, flashing and testing](docs/building.md) | software stack, setup, build presets, flashing, unit and hardware tests |
 | [Console and configuration](docs/configuration.md) | the serial console, `setup`, Wi-Fi and keys, the console password, provisioning a board from a file |
-| [Command reference](docs/commands.md) | every shell command (mail included), and which work only on the console |
+| [Command reference](docs/commands.md) | every shell command (mail included), and which need root or work only on the serial console |
 | [Remote access](docs/remote-access.md) | the SSH server, detached shells, messages and chat between sessions |
 | [Files (SD card)](docs/files.md) | file commands, checksums, gzip and tar, pipes of bytes, checking the card, encrypted cards, SFTP and scp |
 | [Timekeeping](docs/time.md) | the RTC, authenticated network time (NTS), time zones, RTC calibration |

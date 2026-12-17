@@ -363,6 +363,7 @@ set(SOS_SOURCES
     src/shell/lineedit.c
     src/shell/shell_core.c
     src/shell/rights.c
+    src/shell/record.c
     src/shell/question.c
     src/shell/fileform.c
     src/shell/pipe.c
@@ -553,6 +554,7 @@ set(SOS_SOURCES_MAIL
     src/mail/mail_send.c
     src/mail/maildir.c
     src/mail/message.c
+    src/mail/mailbox.c
     src/mail/mailkey.c
     src/mail/mailseal.c
     src/mail/mutf7.c

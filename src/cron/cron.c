@@ -970,7 +970,7 @@ static const char *add_check(const char *what, char *why, size_t size) {
     snprintf(text, sizeof(text), "%s", what);
     words_t w;
     if (!words_split(text, &w)) {
-        // A Lua task is the whole line, `lua <file>`, the file in a console-only path: not -e,
+        // A Lua task is the whole line, `lua <file>`, the file in a path only root writes: not -e,
         // and not lua after a pipe (it reads one: `... | lua <file>`), whatever runs before.
         if (w.v[0] && !strcmp(w.v[0], "lua")) {
             char path[SHELL_PATH_MAX];
@@ -979,7 +979,7 @@ static const char *add_check(const char *what, char *why, size_t size) {
                 return why;
             }
             if (!path_is_root_only(path)) {
-                snprintf(why, size, "%.64s: not in a console-only path (/var/conf, /sys)",
+                snprintf(why, size, "%.64s: not in /var/conf or /sys, where only root writes",
                          w.v[1]);
                 return why;
             }
@@ -1007,7 +1007,7 @@ static const char *add_check(const char *what, char *why, size_t size) {
         char path[SHELL_PATH_MAX];
         if (!path_resolve("/", w.v[i + 1], path, sizeof(path)) ||
             !path_is_root_only(path)) {
-            snprintf(why, size, "%.64s: not in a console-only path (/var/conf, /sys)", w.v[i + 1]);
+            snprintf(why, size, "%.64s: not in /var/conf or /sys, where only root writes", w.v[i + 1]);
             return why;
         }
     }
@@ -1086,7 +1086,12 @@ static void add(shell_t *sh, int argc, char **argv) {
         shell_eprintf(sh, "cron: note: a scheduled task may reboot only after %u s up, so this "
                           "entry's reboot will be refused at each boot\n",
                       (unsigned)CRON_REBOOT_MIN_S);
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: entry %u added on the console", num);
+    // What was added, as the entry's "started" line shows it: the schedule, and the start of the
+    // line (cut, made printable by the log). The schedule first: it is short, the line is not.
+    char when[64], shown[WHAT_SHOWN + 1];
+    cron_sched_format(&tab[num - 1].sched, when, sizeof(when));
+    what_shown(what, shown, sizeof(shown));
+    shell_log_change(sh, "cron: entry %u added: %s '%s'", num, when, shown);
 }
 
 // cron del <n>: the entry, and the kept lines with its number (they would load as entry n
@@ -1156,8 +1161,15 @@ static void del(shell_t *sh, int argc, char **argv) {
         }
         heap_release(HEAP_SHELL, old_kept);
     }
-    if (keep.what)
+    if (keep.what) {
+        char when[64], shown[WHAT_SHOWN + 1];
+        cron_sched_format(&keep.sched, when, sizeof(when));
+        what_shown(keep.what, shown, sizeof(shown));
+        shell_log_change(sh, "cron: entry %lu deleted: %s '%s'", n, when, shown);
         heap_release(HEAP_SHELL, keep.what);
+    } else {
+        shell_log_change(sh, "cron: entry %lu deleted", n);
+    }
     queue_drop((unsigned)n);
     if (st.asked == n)
         st.asked = 0;
@@ -1229,7 +1241,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
             shell_eprintf(sh, "cron: the setting couldn't be saved\n");
             return;
         }
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: %s", off ? "off" : "on");
+        shell_log_change(sh, "cron: %s", off ? "off" : "on");
         if (stop && run)
             task_stop("cron off --stop");
         shell_eprintf(sh, "cron: %s%s\n", off ? "off" : "on",
@@ -1258,6 +1270,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         // Started by the next cron_poll(), a moment later: a task's command runs at the main
         // loop's depth, not under this line's (a script's, a pipeline's).
         st.asked = (uint8_t)n;
+        shell_log_change(sh, "cron: entry %u run asked", n);
         shell_eprintf(sh, "cron: entry %u queued: it starts in a moment (the log says when, and "
                           "has its output)\n", n);
         return;
@@ -1272,6 +1285,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         e->on = !on;
         return;
     }
+    shell_log_change(sh, "cron: entry %u %s", n, on ? "enabled" : "disabled");
     shell_eprintf(sh, "cron: entry %u %s\n", n, on ? "enabled" : "disabled");
 }
 

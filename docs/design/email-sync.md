@@ -1,5 +1,11 @@
 # Email phase 2: IMAP client, Maildir sync and accounts (design note)
 
+> **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
+> serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
+> `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
+> console's alone. Where this note gives a reason that needed the console ("SSH can't
+> ..."), read it for an ordinary user's SSH session.
+
 Status (2026-11-30): **implemented**; #374 closed. Phase 2 merged and board-tested on dev-1:
 2a #400 (0a5b3c1) and #407 (1ba11b5), 2b #419 (bdde377), 2c #427 (3145fdc) and #436 (2d44771),
 2d #441 (32ef63c) and #444 (b5e519a), card guard #449 (25176e5), batched UID FETCH #450
@@ -360,6 +366,17 @@ change is what the owner asked for. `name_flags` stays the flags in the file's n
 - *Move:* the same as delete with `MAIL_REC_MOVE` and `move_to`. The message reaches the target
   folder's Maildir when that folder syncs. Nothing is copied locally: the target's UID for it is
   the server's to give.
+- *Undelete* (the mail reader's `u`, `mail_change_undelete()`; no command): a DELETE record's
+  state goes back to 0 and the state is saved, one step. The delete removed the file and cleared
+  `pending`, so neither comes back: `file_due()` in sync.c reads a record with no state bit as a
+  message whose file is to be downloaded, and every sync path (the pruned listing, the one that
+  can't be trusted, the second pass after a lost file) does so, its flags the server's, and
+  pushes nothing for it. A message that has dropped out of the newest `cap` is pruned instead,
+  and one already pushed to Trash has no record: "no such message here". Also takes back a
+  confirmed permanent delete not yet pushed (the push expunges only DELETE|PERMANENT records). A
+  cut before the save leaves the delete as it was. A change that names the folder's UIDVALIDITY
+  (`mail_change_t.uidvalidity`: a delete, move, undelete or flag chosen from a list shown earlier)
+  is refused with "the folder was reset since" when another sync has reset the folder meanwhile.
 
 **Server flags vs. the file's name.** The listing updates a record's `flags` to the server's; a
 file isn't renamed for that (a rename per changed message would cost a sync seconds). So the

@@ -29,6 +29,7 @@
 
 #define _XOPEN_SOURCE 700      // nftw()
 
+#include <ctype.h>
 #include <ftw.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -63,7 +64,13 @@ static unsigned count_in(const char *text, const char *needle) {
 }
 
 // The file's text without its comments and string literals.
+static char *code_text(const char *path, bool keep_strings);
 static char *code_of(const char *path) {
+    return code_text(path, false);
+}
+
+// The same with the string literals kept (code_text(path, true)): to find a form by its words.
+static char *code_text(const char *path, bool keep_strings) {
     FILE *f = fopen(path, "rb");
     if (!f)
         return NULL;
@@ -100,8 +107,13 @@ static char *code_of(const char *path) {
         } else if (in[i] == '"') {
             out[o++] = in[i++];
             while (i < (size_t)size && in[i] != '"') {
-                if (in[i] == '\\')
+                if (in[i] == '\\') {
+                    if (keep_strings)
+                        out[o++] = in[i];
                     i++;
+                }
+                if (keep_strings)
+                    out[o++] = in[i];
                 i++;
             }
             i++;
@@ -147,14 +159,16 @@ static int visit(const char *path, const struct stat *st, int type, struct FTW *
 static const count_t expected[] = {
     // The helpers themselves.
     {"shell/rights.c", 1, 1, 1, 1, 0},
-    {"shell/question.c", 0, 0, 0, 0, 1},           // names the console in "who has the question"
+    {"shell/question.c", 0, 0, 2, 0, 1},           // names the console in "who has the question"; takes
+                                                   // an idle question only between root shells
+    {"shell/record.c", 0, 0, 0, 1, 0},             // "on the console" in the record of a change
     // shell.c: root gates (config, log, load, health, temp, mem test, crash...) and the
     // console's own (§8.2: setup, config reset, passwd, rootsecret forget and burn, poweroff
     // --halt: 3 require_console, 5 is_console with the help text and Tab's lines for them).
     {"shell/shell.c", 7, 3, 4, 5, 1},
     {"shell/shell_core.c", 0, 0, 0, 0, 3},         // the lock, logout with jobs, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
-    {"shell/pin_cmd.c", 0, 0, 1, 0, 0},
+    {"shell/pin_cmd.c", 0, 0, 1, 1, 0},
     {"main.c", 0, 0, 0, 0, 1},                     // the console's channel
     // Other root gates: what changes the configuration or the card.
     {"ssh/ssh_cmd.c", 3, 0, 0, 0, 0},              // user and key add and del
@@ -169,9 +183,11 @@ static const count_t expected[] = {
     {"tls/certadd.c", 0, 0, 1, 0, 0},
     {"tls/certstore.c", 0, 0, 1, 0, 0},
     {"core/psramtest_board.c", 0, 0, 1, 0, 0},
-    // The file credential: files_cred() gives the user and the channel to files_cred_of(), which
-    // asks shell_user_is_root(), the one rule that step 5 changes for shells and SFTP both.
-    {"files/files.c", 0, 0, 1, 1, 0},
+    {"fs/ext4_test_board.c", 1, 0, 0, 0, 0},       // ext4: the word is SHELL_ROOT too
+    // The file credential: files_cred() gives the user to files_cred_of(), which asks
+    // shell_user_is_root(), the one rule, for shells and SFTP both; and files_note_change() records
+    // only a root shell's change of a protected path.
+    {"files/files.c", 0, 0, 2, 0, 0},
     // Channels: not the user.
     {"cron/cron_board.c", 0, 0, 0, 0, 1},          // the session name
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold
@@ -217,7 +233,7 @@ static const flags_t expected_flags[] = {
     {"tls/tls_cmd.c", 3, 0, 0},
     // The readers of the flags: Tab and help, and the check a script's or cron's line gets.
     {"shell/complete.c", 3, 3, 0},
-    {"shell/shell_core.c", 2, 2, 3},
+    {"shell/shell_core.c", 5, 8, 4},                // + shell_dispatch()
 };
 
 TEST(every_flagged_word_is_accounted_for) {
@@ -281,10 +297,379 @@ TEST(the_console_only_words_are_the_ones_the_design_lists) {
     CHECK(flagged >= sizeof(want) / sizeof(want[0]));
 }
 
+// §8's gates, pinned to the function (or the form) that holds them. The counts per file above
+// would pass a gate swapped for another in the same file (`config reset` on the root helper and
+// `glitch` on the console's), or one removed here and added there. For the files whose commands
+// no host test runs (shell.c, sdcard.c, the card's dirtable and fsops code, wifi_cmd.c,
+// time_cmd.c, the PSRAM and ext4 test commands) every function holding a gate is listed with
+// how many of each helper it holds, and a command with several forms in one function
+// (`wifi`, `sd mount` and `sd unmount`) lists the form: the first helper after its words.
+typedef struct {
+    const char *file, *function;
+    unsigned require_root, require_console, is_root, is_console;
+} fn_gate_t;
+
+static const char *const fn_files[] = {
+    "shell/shell.c", "files/sdcard.c", "fs/fat/dirtable_board.c", "fs/fat/fsops.c",
+    "net/wifi_cmd.c", "time/time_cmd.c", "core/psramtest_board.c", "fs/ext4_test_board.c",
+};
+
+static const fn_gate_t fn_expected[] = {
+    {"core/psramtest_board.c", "psram_command", 0, 0, 1, 0},
+    {"files/sdcard.c", "cmd_check", 0, 0, 1, 0},
+    {"files/sdcard.c", "cmd_detect", 2, 0, 0, 0},
+    {"files/sdcard.c", "cmd_fault", 0, 0, 1, 0},
+    {"files/sdcard.c", "cmd_format", 0, 0, 1, 0},
+    {"files/sdcard.c", "cmd_group", 1, 0, 0, 0},
+    {"files/sdcard.c", "cmd_probe", 0, 0, 1, 0},
+    {"files/sdcard.c", "cmd_rbench", 0, 0, 1, 0},
+    {"files/sdcard.c", "cmd_scan", 0, 0, 1, 0},
+    {"files/sdcard.c", "cmd_speed", 0, 0, 1, 0},
+    {"files/sdcard.c", "cmd_test", 0, 0, 1, 0},
+    {"files/sdcard.c", "sdcard_command", 0, 0, 2, 0},
+    {"fs/ext4_test_board.c", "ext4_command", 1, 0, 0, 0},
+    {"fs/fat/dirtable_board.c", "dirtable_board_command", 0, 0, 1, 0},
+    {"fs/fat/fsops.c", "prealloc", 0, 0, 1, 0},
+    {"net/wifi_cmd.c", "cmd_dns", 1, 0, 0, 0},
+    {"net/wifi_cmd.c", "cmd_ip", 1, 0, 0, 0},
+    {"net/wifi_cmd.c", "wifi_command", 10, 0, 0, 0},
+    {"shell/shell.c", "cmd_config", 0, 1, 0, 0},
+    {"shell/shell.c", "cmd_glitch", 1, 0, 0, 0},
+    {"shell/shell.c", "cmd_health", 0, 0, 1, 0},
+    {"shell/shell.c", "cmd_help", 0, 0, 1, 2},
+    {"shell/shell.c", "cmd_log", 1, 0, 0, 0},
+    {"shell/shell.c", "cmd_log_rotate", 1, 0, 0, 0},
+    {"shell/shell.c", "cmd_mem_test", 1, 0, 0, 0},
+    {"shell/shell.c", "cmd_passwd", 0, 0, 0, 1},
+    {"shell/shell.c", "cmd_rootsecret", 0, 0, 0, 1},
+    {"shell/shell.c", "cmd_rootsecret_burn", 0, 1, 0, 0},
+    {"shell/shell.c", "cmd_setup", 0, 1, 0, 0},
+    {"shell/shell.c", "cmd_temp_cal", 1, 0, 0, 0},
+    {"shell/shell.c", "run_crash", 1, 0, 0, 0},
+    {"shell/shell.c", "run_load", 0, 0, 1, 0},
+    {"shell/shell.c", "run_poweroff", 0, 0, 0, 1},
+    {"shell/shell.c", "set_field", 1, 0, 0, 0},
+    {"shell/shell.c", "tab_health_names", 0, 0, 1, 0},
+    {"time/time_cmd.c", "cmd_time_auto", 1, 0, 0, 0},
+    {"time/time_cmd.c", "cmd_time_cal", 1, 0, 0, 0},
+    {"time/time_cmd.c", "cmd_time_load", 1, 0, 0, 0},
+    {"time/time_cmd.c", "cmd_time_rtc_set", 1, 0, 0, 0},
+    {"time/time_cmd.c", "cmd_time_server", 1, 0, 0, 0},
+    {"time/time_cmd.c", "cmd_time_set", 1, 0, 0, 0},
+    {"time/time_cmd.c", "nts_command", 1, 0, 0, 0},
+    {"time/time_cmd.c", "tab_nts_hosts", 0, 0, 1, 0},
+    {"time/time_cmd.c", "tab_time_server", 0, 0, 1, 0},
+    {"time/time_cmd.c", "timectl_command", 1, 0, 0, 0},
+};
+
+typedef struct {
+    const char *file, *anchor, *helper;
+} form_gate_t;
+
+static const form_gate_t form_expected[] = {
+    {"net/wifi_cmd.c", "!strcmp(args, \"set\")", "shell_require_root("},
+    {"net/wifi_cmd.c", "!strcmp(args, \"add\")", "shell_require_root("},
+    {"net/wifi_cmd.c", "!strncmp(args, \"remove \", 7)", "shell_require_root("},
+    {"net/wifi_cmd.c", "!strncmp(args, \"prefer \", 7)", "shell_require_root("},
+    {"net/wifi_cmd.c", "!strcmp(args, \"connect\")", "shell_require_root("},
+    {"net/wifi_cmd.c", "!strcmp(args, \"keepalive on\")", "shell_require_root("},
+    {"net/wifi_cmd.c", "!strcmp(args, \"fault drop\")", "shell_require_root("},
+    {"net/wifi_cmd.c", "!strncmp(args, \"iovar \", 6)", "shell_require_root("},
+    {"net/wifi_cmd.c", "!strncmp(args, \"country \", 8)", "shell_require_root("},
+    {"net/wifi_cmd.c", "!strcmp(args, \"power on\")", "shell_require_root("},
+    {"files/sdcard.c", "!strcmp(sub, \"mount\")", "shell_is_root("},
+    {"files/sdcard.c", "!strcmp(sub, \"unmount\")", "shell_is_root("},
+};
+
+// The name of the function whose body opens at code[open] ('{' at depth 0), or NULL for a data
+// initialiser, a struct or a typedef.
+static bool fn_name_of(const char *code, size_t decl, size_t open, char *name, size_t size) {
+    for (size_t i = decl; i < open; i++) {
+        if (code[i] == '=')
+            return false;
+        if (code[i] != '(')
+            continue;
+        size_t e = i;
+        while (e > decl && (code[e - 1] == ' ' || code[e - 1] == '\n'))
+            e--;
+        size_t b = e;
+        while (b > decl && (isalnum((unsigned char)code[b - 1]) || code[b - 1] == '_'))
+            b--;
+        if (b == e || (e - b == 13 && !strncmp(code + b, "__attribute__", 13)))
+            continue;
+        snprintf(name, size, "%.*s", (int)(e - b), code + b);
+        return true;
+    }
+    return false;
+}
+
+static unsigned fn_scan(const char *rel, fn_gate_t *out, unsigned max) {
+    char path[300];
+    snprintf(path, sizeof(path), "%s/%s", SRC_DIR, rel);
+    char *code = code_of(path);
+    if (!code)
+        return 0;
+    static char names[400][64];
+    unsigned n = 0;
+    int depth = 0;
+    size_t decl = 0, start = 0;
+    bool fn = false;
+    char name[64] = "";
+    for (size_t i = 0; code[i]; i++) {
+        if (code[i] == '{') {
+            if (depth == 0) {
+                fn = fn_name_of(code, decl, i, name, sizeof(name));
+                start = i;
+            }
+            depth++;
+        } else if (code[i] == '}') {
+            if (--depth == 0 && fn && n < max) {
+                char *body = strndup(code + start, i - start);
+                fn_gate_t g = {rel, NULL, count_in(body, "shell_require_root("),
+                               count_in(body, "shell_require_console("),
+                               count_in(body, "shell_is_root(") + count_in(body, "shell_user_is_root("),
+                               count_in(body, "shell_is_console(")};
+                free(body);
+                if (g.require_root || g.require_console || g.is_root || g.is_console) {
+                    snprintf(names[n], sizeof(names[n]), "%s", name);
+                    g.function = names[n];
+                    out[n++] = g;
+                }
+                decl = i + 1;
+                fn = false;
+            } else if (depth == 0) {
+                decl = i + 1;
+            }
+        } else if (code[i] == ';' && depth == 0) {
+            decl = i + 1;
+        }
+    }
+    free(code);
+    return n;
+}
+
+TEST(every_gate_is_in_the_function_that_should_hold_it) {
+    static fn_gate_t got[400];
+    for (size_t f = 0; f < sizeof(fn_files) / sizeof(fn_files[0]); f++) {
+        unsigned n = fn_scan(fn_files[f], got, 400);
+        for (unsigned i = 0; i < n; i++) {
+            bool ok = false;
+            for (size_t k = 0; k < sizeof(fn_expected) / sizeof(fn_expected[0]) && !ok; k++) {
+                const fn_gate_t *e = &fn_expected[k];
+                ok = !strcmp(e->file, got[i].file) && !strcmp(e->function, got[i].function) &&
+                     e->require_root == got[i].require_root &&
+                     e->require_console == got[i].require_console &&
+                     e->is_root == got[i].is_root && e->is_console == got[i].is_console;
+            }
+            if (!ok)
+                printf("    {\"%s\", \"%s\", %u, %u, %u, %u},\n", got[i].file, got[i].function,
+                       got[i].require_root, got[i].require_console, got[i].is_root,
+                       got[i].is_console);
+            CHECK(ok);                  // a gate was added, moved, swapped or removed in this function
+        }
+        for (size_t k = 0; k < sizeof(fn_expected) / sizeof(fn_expected[0]); k++) {
+            if (strcmp(fn_expected[k].file, fn_files[f]))
+                continue;
+            bool seen = false;
+            for (unsigned i = 0; i < n; i++)
+                seen |= !strcmp(fn_expected[k].function, got[i].function);
+            if (!seen)
+                printf("%s: %s no longer holds a gate\n", fn_expected[k].file, fn_expected[k].function);
+            CHECK(seen);
+        }
+    }
+}
+
+TEST(every_form_has_its_gate_right_after_its_words) {
+    for (size_t k = 0; k < sizeof(form_expected) / sizeof(form_expected[0]); k++) {
+        char path[300];
+        snprintf(path, sizeof(path), "%s/%s", SRC_DIR, form_expected[k].file);
+        char *code = code_text(path, true);
+        CHECK(code != NULL);
+        if (!code)
+            continue;
+        const char *at = strstr(code, form_expected[k].anchor);
+        CHECK(at != NULL);
+        if (at) {
+            static const char *const helpers[] = {"shell_require_root(", "shell_require_console(",
+                                                  "shell_is_root(", "shell_user_is_root(",
+                                                  "shell_is_console("};
+            const char *first = NULL;
+            for (size_t h = 0; h < sizeof(helpers) / sizeof(helpers[0]); h++) {
+                const char *p = strstr(at, helpers[h]);
+                if (p && (!first || p < first))
+                    first = p;
+            }
+            bool ok = first && first - at < 400 && !strncmp(first, form_expected[k].helper,
+                                                           strlen(form_expected[k].helper));
+            if (!ok)
+                printf("%s: the first gate after %s is not %s\n", form_expected[k].file,
+                       form_expected[k].anchor, form_expected[k].helper);
+            CHECK(ok);
+        }
+        free(code);
+    }
+}
+
+// The root actions of the files no host test runs that change or start something are recorded
+// (users.md §8.4): the record is written where the action is accepted, before the action itself,
+// so that one that gets stuck or reboots the board has left its line. {file, the record's text, the
+// call that starts the action}: the text must come before the call, within a screenful.
+typedef struct {
+    const char *file, *record, *action;
+} record_row_t;
+
+static const record_row_t record_expected[] = {
+    {"shell/shell.c", "health: %s asked", "shell_run_job(sh, health_job, NULL)"},
+    {"shell/shell.c", "log: rotation asked", "logfile_rotate()"},
+    {"files/sdcard.c", "sd: format started", "fs_format(work, work_len, &why)"},
+    {"files/sdcard.c", "sd: format started", "show_new_key(sh)"},
+    {"files/sdcard.c", "sd: test asked", "test_run(sh, (uint32_t)blocks"},
+    {"files/sdcard.c", "sd: SPI clock set to", "spi.baud_rate = (uint)khz * 1000u"},
+    {"files/sdcard.c", "sd: scan asked", "sd_scan_command(sh"},
+    {"files/sdcard.c", "sd: probe asked", "sd_probe_command(sh"},
+    {"files/sdcard.c", "sd: rbench asked", "rbench_dir(sh, arg2)"},
+    {"fs/fat/dirtable_board.c", "sd: directory tables on", "dirtable_ff_enable(0, 1)"},
+    {"fs/fat/dirtable_board.c", "sd: directory tables off", "dirtable_ff_enable(0, 0)"},
+    {"fs/fat/fsops.c", "sd: fsops prealloc", "f_open(&fill, LOG_PATH"},
+    {"net/wifi_cmd.c", "wifi: connect asked", "wifi_reconnect();"},
+    {"net/wifi_cmd.c", "wifi: iovar", "wifi_iovar_set(name, v)"},
+    {"time/time_cmd.c", "nts: key exchange with", "nts_ke_start("},
+};
+
+TEST(every_root_action_is_recorded_before_it_starts) {
+    for (size_t k = 0; k < sizeof(record_expected) / sizeof(record_expected[0]); k++) {
+        char path[300];
+        snprintf(path, sizeof(path), "%s/%s", SRC_DIR, record_expected[k].file);
+        char *code = code_text(path, true);
+        CHECK(code != NULL);
+        if (!code)
+            continue;
+        // Some use of the call has the record in the screenful before it.
+        bool ok = false;
+        for (const char *act = strstr(code, record_expected[k].action); act && !ok;
+             act = strstr(act + 1, record_expected[k].action)) {
+            size_t back = (size_t)(act - code) < 700 ? (size_t)(act - code) : 700;
+            char *window = strndup(act - back, back);
+            ok = strstr(window, record_expected[k].record) != NULL;
+            free(window);
+        }
+        if (!ok)
+            printf("%s: \"%s\" is not recorded before %s\n", record_expected[k].file,
+                   record_expected[k].record, record_expected[k].action);
+        CHECK(ok);
+        free(code);
+    }
+}
+
+// §12's table of forms against §8.1 and §8.2: what each form of the gated commands is for the
+// three actors (the console, root over SSH, an ordinary user), as the manual pages mark it.
+// "console" is §8.2's list; "root" is §8.1's (a root shell on either channel; nobody else);
+// "change" is a command whose value anyone sees and root changes; "any" is open to every shell.
+// The marks are what `help`, the lint and docs/commands.md show, and the words in the source
+// tables are tested against §8.2 above, so this makes a form that moves between the lists fail
+// here, in the one place that holds the design's two lists next to each other.
+typedef struct {
+    const char *page, *form, *class_;
+} form_t;
+
+static bool synopsis_class(const char *page, const char *form, char *class_, size_t size) {
+    char path[300];
+    snprintf(path, sizeof(path), "%s/%s.txt", MAN_DIR, page);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return false;
+    char line[300];
+    bool in = false, hit = false;
+    size_t flen = strlen(form);
+    while (fgets(line, sizeof(line), f)) {
+        if (!strncmp(line, "SYNOPSIS", 8)) {
+            in = true;
+            continue;
+        }
+        if (line[0] >= 'A' && line[0] <= 'Z')
+            in = false;
+        if (!in)
+            continue;
+        const char *t = line + strspn(line, " ");
+        if (strncmp(t, form, flen) || (t[flen] != ' ' && t[flen] != '\n' && t[flen] != '\0'))
+            continue;
+        snprintf(class_, size, "%s", strstr(t, "(console only)") ? "console" :
+                                     strstr(t, "(change: root)") ? "change" :
+                                     strstr(t, "(root)")         ? "root" : "any");
+        hit = true;
+        break;
+    }
+    fclose(f);
+    return hit;
+}
+
+TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
+    static const form_t forms[] = {
+        // §8.2: stays on the console, root or not
+        {"setup", "setup", "console"}, {"config", "config reset", "console"},
+        {"passwd", "passwd", "console"}, {"rootsecret", "rootsecret forget", "console"},
+        {"poweroff", "poweroff --halt", "console"},
+        // §8.1: the Wi-Fi and network settings
+        {"wifi", "wifi set", "root"}, {"wifi", "wifi country", "root"},
+        {"wifi", "wifi power", "change"}, {"wifi", "wifi keepalive", "root"},
+        {"net", "net dns", "change"}, {"net", "net ip", "change"},
+        // the trusted roots
+        {"tls", "tls roots add", "root"}, {"tls", "tls roots approve", "root"},
+        {"tls", "tls roots forget", "root"}, {"tls", "tls roots", "any"},
+        // the clock and time zone settings
+        {"timectl", "timectl sync sntp", "root"}, {"timectl", "timectl set", "root"},
+        {"timectl", "timectl auto", "change"}, {"timectl", "timectl cal", "change"},
+        {"timectl", "timectl server", "change"}, {"timectl", "timectl zone", "change"},
+        {"timectl", "timectl zone install --from", "root"},
+        {"timectl", "timectl zone list", "any"}, {"timectl", "timectl sync", "any"},
+        {"timectl", "timectl zone install", "any"}, {"nts", "nts ke <host>", "root"},
+        // users and keys, the hostname, mail accounts, scheduled tasks
+        {"user", "user add", "root"}, {"user", "user del", "root"}, {"user", "user list", "any"},
+        {"key", "key add", "root"}, {"key", "key del", "root"}, {"key", "key list", "any"},
+        {"hostname", "hostname <name>", "root"},
+        {"mail", "mail add", "root"}, {"mail", "mail sent", "root"},
+        {"mail", "mail remove", "root"}, {"mail", "mail accounts", "any"},
+        {"cron", "cron add", "root"}, {"cron", "cron del", "root"}, {"cron", "cron run", "root"},
+        {"cron", "cron enable", "root"}, {"cron", "cron on", "root"},
+        {"cron", "cron status", "any"}, {"cron", "cron stop", "any"},
+        // every `sd` command that changes or tests the card
+        {"sd", "sd unmount", "root"}, {"sd", "sd mount", "root"}, {"sd", "sd check", "root"},
+        {"sd", "sd check fix", "root"}, {"sd", "sd scan", "root"}, {"sd", "sd probe", "root"},
+        {"sd", "sd test", "root"}, {"sd", "sd format", "root"}, {"sd", "sd group default", "root"},
+        {"sd", "sd speed", "change"}, {"sd", "sd detect", "change"},
+        // the log levels and rotation, the pins, the glitch detector, the calibrations
+        {"log", "log console", "root"}, {"log", "log file", "root"}, {"log", "log rotate", "root"},
+        {"log", "log rotate at", "root"}, {"pin", "pin", "root"}, {"pin", "pin <n> watch", "root"},
+        {"glitch", "glitch on", "root"}, {"glitch", "glitch off", "root"},
+        {"temp", "temp cal", "change"},
+        // health run and full, the manual's installs
+        {"health", "health run", "root"}, {"health", "health full", "root"},
+        {"man", "man install [--clean] --from", "root"},
+        // the test builds' commands that are in the pages
+        {"crash", "crash fault", "root"},
+    };
+    for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+        char got[16] = "";
+        bool seen = synopsis_class(forms[i].page, forms[i].form, got, sizeof(got));
+        if (!seen)
+            printf("man/%s.txt: no SYNOPSIS form '%s'\n", forms[i].page, forms[i].form);
+        CHECK(seen);
+        if (seen && strcmp(got, forms[i].class_))
+            printf("man/%s.txt: '%s' is marked %s, the design says %s\n", forms[i].page,
+                   forms[i].form, got, forms[i].class_);
+        CHECK(!seen || !strcmp(got, forms[i].class_));
+    }
+}
+
 int main(void) {
     RUN(every_rights_gate_is_accounted_for);
     RUN(every_flagged_word_is_accounted_for);       // after the walk above
     RUN(the_console_only_words_are_the_ones_the_design_lists);
+    RUN(every_gate_is_in_the_function_that_should_hold_it);
+    RUN(every_form_has_its_gate_right_after_its_words);
+    RUN(every_root_action_is_recorded_before_it_starts);
+    RUN(the_forms_of_the_design_lists_carry_the_marks_they_should);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
 }

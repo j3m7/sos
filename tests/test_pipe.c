@@ -130,7 +130,7 @@ static int card_dummy;
 bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint32_t *gen) {
     *gen = 1;
     if (card_refuse) {
-        shell_printf(s, "tee: %s: not allowed to change this path\n", name);
+        shell_printf(s, "tee: %s: not allowed to change this path (needs root)\n", name);
         return false;
     }
     snprintf(path, size, "%s", name);
@@ -420,7 +420,7 @@ TEST(tee_parses_its_arguments) {
     // A refused path stops the line before the command runs, with the permission's message.
     card_refuse = true;
     CHECK(!open_stages("grep a | tee /certs/x"));
-    CHECK_STR(said, "tee: /certs/x: not allowed to change this path\n");
+    CHECK_STR(said, "tee: /certs/x: not allowed to change this path (needs root)\n");
     CHECK(p.first == NULL);
 }
 
@@ -601,7 +601,7 @@ TEST(redirect_is_a_quiet_tee) {
     card_reset();
     card_refuse = true;                             // a refused path: before the command runs
     CHECK(!open_rest("> /certs/x"));
-    CHECK_STR(said, "tee: /certs/x: not allowed to change this path\n");
+    CHECK_STR(said, "tee: /certs/x: not allowed to change this path (needs root)\n");
     // A redirect isn't one of the four filters.
     card_reset();
     CHECK(open_rest("| head 9 | tail 9 | grep x | wc > /f"));

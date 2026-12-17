@@ -5,9 +5,9 @@
 // path, so a store moves by changing one line. Two trees:
 //
 //   /sys        system data, which SOS manages: the logs, the manual pages, the time zone bundle.
-//               SSH, SFTP and Lua can read it but never write it (files/path.h).
+//               Everyone can read it; only root writes it (files/path.h).
 //   /var        the owner's settings and data. /var/conf (settings: trusted roots, mail
-//               accounts) is console-only; /var/mail, /var/lua and /var/inbox are writable from
+//               accounts) is root's; /var/mail, /var/lua and /var/inbox are writable from
 //               any shell. `--from` installs take their file from /sys or /var/conf only.
 //
 // Everything else on the card is the user's own. SOS mounts exFAT cards only, whose entries have
@@ -28,7 +28,7 @@
 
 // --- /var -------------------------------------------------------------------------------------
 #define CARD_VAR            "/var"
-#define CARD_CONF           CARD_VAR "/conf"        // settings: console-only
+#define CARD_CONF           CARD_VAR "/conf"        // settings: root only
 #define CARD_TLS_DIR        CARD_CONF "/tls"
 #define CARD_ROOTS_FILE     CARD_TLS_DIR "/roots.pem"   // extra trusted roots (tls/certstore.h)
 #define CARD_MAIL_ACCOUNTS  CARD_CONF "/mail"       // one file per account (src/mail/)
@@ -41,7 +41,7 @@
 #define CARD_LUA            CARD_VAR "/lua"
 #define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (lua/lua_port.h)
 #define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (lua/lua_host.c)
-#define CARD_INBOX          CARD_VAR "/inbox"       // uploads; the console moves one to /var/conf, checks its hash, then --from
+#define CARD_INBOX          CARD_VAR "/inbox"       // uploads: every user may write here
 #define CARD_USER_MAN       CARD_VAR "/man"         // the user's own pages (man/man.c, #979)
 #define CARD_VAR_TMP        CARD_VAR "/tmp"         // staging for /var/mail and /var/lua
 

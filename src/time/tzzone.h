@@ -8,8 +8,8 @@
 // so a board shows local time with the card out too.
 //
 //   timectl zone                 the zone, its rule, and whether the card's bundle has another
-//   timectl zone <name>          look the name up on the card and save it (console only)
-//   timectl zone utc             clear it (console only)
+//   timectl zone <name>          look the name up on the card and save it (root's)
+//   timectl zone utc             clear it (root's)
 //   timectl zone list [<prefix>] the card's zones (a job)
 //   timectl zone install         download tz/zones.bundle.gz at the firmware's own commit (a
 //                                job), check its SHA-256 and inflate it onto the card;

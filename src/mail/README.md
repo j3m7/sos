@@ -25,7 +25,7 @@ FatFs's table. `mail folders` leaves both of such a pair out rather than mix the
 
 ## `mail_cmd.c`, `store.c`: the command and the account files (board)
 
-`mail add <name>` (console only) asks for the server, port, user, From address and app password;
+`mail add <name>` (root) asks for the server, port, user, From address and app password;
 the answers wait in a static form, not on the heap, because a question can be dropped without its
 answer ever arriving (the console locks, the session ends). The password's answer is sealed at
 once (`mailkey_seal()`), kept in the login job only until the session has encoded it, then wiped.
@@ -36,8 +36,8 @@ only) deletes the file. One mail session runs at a time on the board (a TLS conn
 `HEAP_MAIL`).
 
 `store.c`, `change.c`, `answered.c`, `mail_read.c`, `mime_view.c`, `mail_save.c`, `outbox.c`,
-`mail_send.c`, `sync.c` and `mail_cmd.c` go through the file layer (`src/fs`, docs/design/ext4.md §8, #1197); only `folder.c` still includes FatFs's header, for `ff_wtoupper()`. The account files are the console's, in the protected
-`/var/conf`. Writes come only from console-only commands (`mail add`, `mail remove`,
+`mail_send.c`, `sync.c` and `mail_cmd.c` go through the file layer (`src/fs`, docs/design/ext4.md §8, #1197); only `folder.c` still includes FatFs's header, for `ff_wtoupper()`. The account files are root's, in the protected
+`/var/conf`. Writes come only from root commands (`mail add`, `mail remove`,
 `mail sent`) and go as the shell (`files_cred()`, a `who` argument to `mail_store_add()`,
 `_set_sent()` and `_remove()`); reads are SOS's own, of its settings for any shell's mail, and go
 as `FS_SYSTEM` (as tls reads its roots). `change.c` and `answered.c` work under `/var/mail` as the cred of the shell that
@@ -116,6 +116,27 @@ D-2d-1), moves to targets the caller found in this sync's LIST (names through
 `imap_cmd_string()`, never CR/LF); UID sets at most 1000 characters; never a plain `EXPUNGE`.
 Move targets are kept by index in `<state>/<account>/folders`, parsed strictly
 (`mail_targets_parse()`).
+
+`mail_change_undelete()` (the mail reader's `u`) sets a DELETE record's state back to 0, so the
+next sync downloads the message again (email-sync.md §6a). A `mail_change_t` with `uidvalidity`
+set refuses a flag, delete, move or undelete if the folder was reset since.
+
+## `mailbox.c`: a folder as the mail reader's list shows it (#967)
+
+`mailbox_t` (docs/design/mail-reader.md §3), pure over the file layer and host-tested
+(`test_mailbox`, with `change.c` making the changes it reloads): the folder's records (read in 4 KB
+pieces into a block that is always `MAIL_STATE_MAX` records, so a reload never allocates), a row
+map newest first (the records that are STORED, DELETE-marked or due, and not MOVEd), and a cache
+of up to 64 summaries by UID. `mailbox_window()` reads the `.idx` (one binary search, then
+sequential reads) and, for rows it has no record for, the `.idx.new` a stopped sync leaves;
+the files are opened and closed inside the call, so an idle reader holds nothing. Every file it
+reads is checked (header and its count, UIDVALIDITY, size, record parse and UID, UID order) and one that fails gives
+rows with no summary, never wrong ones. `mailbox_row_layout()` fixes the columns of a row (flags
+`NFAD`, date from 64 columns, sender, subject) and `mailbox_row_text()` draws it by `list_cell()`.
+The heap blocks are `HEAP_MAIL`: the one with a file handle and the read piece `FS_HEAP_FILES`,
+the records, rows, cache and `.idx.new` map `HEAP_BULK`; `mailbox_open_need()` says what an open
+takes, for a refusal in words. `mail_folder_resolve()` and `mail_folder_maildir()`
+(`mail_read.c`) find a folder from what the user typed, as `mail list` does.
 
 ## `answered.c`: reply marks kept for later (#915)
 
@@ -309,7 +330,7 @@ for the server's `+`. The client's own fixed text (`imap_cmd_raw()`) must be pri
 One file per account, `/var/conf/mail/<name>`, in a strict `key=value` layout (account.h has it
 line by line): every value has one spelling, so what parses formats back to the same bytes and
 the lines the password is bound to are exactly what the file says. `/var/conf` is a protected
-path (files/path.h): only the console changes it, so a session that gets in over SSH can't
+path (files/path.h): only root changes it, so a session that gets in as an ordinary user can't
 point an account at another server. The mail, in `/var/mail/<account>/`, and its sync state, in
 `/var/mail/_state/<account>/`, aren't protected (docs/design/fs-layout.md §2).
 
