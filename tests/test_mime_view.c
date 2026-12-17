@@ -75,6 +75,12 @@ bool shell_output_piped(const shell_t *sh) {
     (void)sh;
     return piped_out;
 }
+// shell_capture_call()'s run (shell.h): the output is piped to the capture all the same.
+static bool captured_for_view;
+bool shell_captured_for_view(const shell_t *sh) {
+    (void)sh;
+    return captured_for_view;
+}
 int shell_write_space(shell_t *sh) {
     (void)sh;
     return space;
@@ -514,6 +520,33 @@ TEST(done_may_start_the_pager) {
     CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
 }
 
+// The reader's captured run (shell_capture_call()) has its output piped too, but is no line: the
+// job `done` starts (mail reply's quote step) is kept as the render's last step says, to be
+// stepped by the capture; a line with stages, below, refuses that.
+TEST(a_captured_run_is_no_line) {
+    static const char m[] = "Subject: s\r\n\r\nx\r\n";
+    card();
+    put_file(MSG, m, sizeof(m) - 1);
+    piped_out = captured_for_view = true;
+    memset(&done, 0, sizeof(done));
+    done.start_job = true;
+    CHECK(mail_lock_take());
+    CHECK(mime_view_render(&sh, "mail reply", MSG, OUT, MIME_VIEW_TEXT_ONLY, on_done, &done));
+    CHECK_EQ(done.st, MIME_VIEW_DONE);
+    CHECK(sh.job.fn == other_job);          // handed over
+    CHECK(!locked);                         // the lock went before `done`
+    sh.job.fn = NULL;
+    // And with the pager's way in (mail read): the text is for the pager, not the output.
+    CHECK(mail_lock_take());
+    pager_opened = 0;
+    mail_view_open(&sh, MSG, false);
+    CHECK_EQ(pager_opened, 1);
+    CHECK(!written_n || !strstr(written, "\nx\n"));
+    piped_out = captured_for_view = false;
+    sh.job.fn = NULL;
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+}
+
 // `mail read a 1 | grep x`: the render is a chain's command. Nothing may step it after it ended
 // (the use-after-free #467's review found), and its text goes to the output.
 TEST(in_a_line_with_stages) {
@@ -727,6 +760,7 @@ TEST_MAIN(
     RUN(large_message_in_steps);
     RUN(failures_release_the_lock);
     RUN(done_may_start_the_pager);
+    RUN(a_captured_run_is_no_line);
     RUN(in_a_line_with_stages);
     RUN(last_in_a_chain);
     RUN(output_cancelled);
