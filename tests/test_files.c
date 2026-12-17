@@ -784,7 +784,7 @@ TEST(ls_says_being_written_for_a_zero_date_and_keeps_the_columns) {
 }
 
 #ifdef SOS_EXT4_TWIN_TEST
-// Over ext4 0 is a date, 1970-01-01, which every page of the man bundle has (`tar --mtime=@0`):
+// Over ext4 0 is a date, 1970-01-01, which every entry of a `tar --mtime=@0` archive has:
 // ls shows it, not "being written" (decision of 2026-12-14; FatFs can't hold it).
 TEST(ls_shows_a_zero_date_over_ext4) {
     setup();

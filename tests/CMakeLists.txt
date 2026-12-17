@@ -757,6 +757,8 @@ if (BASH_EXE)
     add_test(NAME release_source COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-source-test.sh)
     # tools/release/licenses.sh: the license bundle is written whole or not at all.
     add_test(NAME release_licenses COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-licenses-test.sh)
+    # tools/man-bundle.sh: the pages' archive carries a date, kept until the pages change.
+    add_test(NAME man_bundle_date COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/man-bundle-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.

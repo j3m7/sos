@@ -260,7 +260,7 @@ bool fs_time_ok(int64_t mtime);
 // Whether `mtime` from fs_stat() or fs_readdir() is a date, not "none": 0 is none only on a
 // backend that can't hold it (FatFs: a file made and not yet synced, which `ls` shows as
 // "being written"). Over ext4 0 is 1970-01-01, the date of every entry in an archive made with
-// `tar --mtime=@0` (the man pages' bundle): shown and archived as it is (decision of
+// `tar --mtime=@0` (as the man pages' bundle was): shown and archived as it is (decision of
 // 2026-12-14, ls shows ext4's dates as they are).
 bool fs_dated(int64_t mtime);
 
