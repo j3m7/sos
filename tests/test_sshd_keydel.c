@@ -145,6 +145,13 @@ TEST(a_session_knows_its_user_and_says_so) {
     CHECK(!shell_is_console(&slot_shell[0]->sh) && !shell_is_console(&slot_shell[1]->sh));
     CHECK(!strcmp(shell_prompt(&slot_shell[0]->sh), "sos> "));
     CHECK(!strcmp(shell_prompt(&slot_shell[1]->sh), "sos# "));
+    // The record of changes names the login: its key (fingerprint, comment; never its number) and
+    // where from (users.md §8.4).
+    char who[160];
+    slot_shell[1]->sh.io->identity(&slot_shell[1]->sh, who, sizeof(who));
+    CHECK(!strncmp(who, "(SHA256:", 8));
+    CHECK(strstr(who, " laptop) from ") != NULL);
+    CHECK(!strstr(who, "key 1"));
 }
 
 // A key without a comment is named by its number, once: "(key 2)", not "(key key 2)".

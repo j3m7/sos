@@ -356,7 +356,7 @@ TEST(a_second_approve_is_refused_while_the_first_is_asking) {
     char args2[] = "approve";
     certstore_command(&sh2, args2);
     CHECK(strstr(out, "tls roots approve: busy: console has a question open: try again when it "
-                      "is answered\n") != NULL);
+                      "is answered (or taken over: in 5:00 it has been idle for 5 minutes)\n") != NULL);
     CHECK(job_failed);
     CHECK(sh2.ask.fn == NULL && sh.ask.fn == first);
     CHECK(!approved());

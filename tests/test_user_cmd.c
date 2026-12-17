@@ -85,7 +85,11 @@ void sshd_attach_values(shell_t *sh, shell_value_fn fn, void *arg) { (void)sh; (
 // --- the shells ---------------------------------------------------------------------------------------
 
 static const shell_io_t console_io = {.name = "console", .console = true};
-static const shell_io_t ssh_io = {.name = "ssh", .console = false};
+static void ssh_identity(const shell_t *sh, char *o, size_t len) {
+    (void)sh;
+    snprintf(o, len, "(SHA256:ident laptop) from 192.0.2.7");
+}
+static const shell_io_t ssh_io = {.name = "ssh", .console = false, .identity = ssh_identity};
 // The console is root; over SSH a shell is whoever logged in: root, or an ordinary user.
 // A second console is a second root shell (shell_is_root()): what one question at a time is about
 // (with root over SSH, `root/2`, as the second one in the tests of question.c and mail).
@@ -187,7 +191,7 @@ TEST(user_add_makes_a_user_from_1000) {
     CHECK(!strcmp(config.users[0].name, "alice"));
     CHECK_EQ(config.users[0].uid, 1000);
     CHECK(said("added user alice (uid 1000)"));
-    CHECK(strstr(logged, "user added (alice, uid 1000)"));
+    CHECK(strstr(logged, "user added (alice, uid 1000), by root on the console\n"));
     run("user", "add bob");
     CHECK_EQ(config.users[1].uid, 1001);
     run("user", "");
@@ -331,12 +335,13 @@ TEST(key_add_with_a_line) {
     CHECK_EQ(config.keys[0].uid_count, 1);
     CHECK_EQ(config.keys[0].uids[0], 0);
     CHECK(said("trusted:"));
-    CHECK(strstr(logged, "trusted key added (laptop) for root"));
+    CHECK(strstr(logged, "trusted key added (SHA256:fp"));
+    CHECK(strstr(logged, " laptop) for root, by root on the console\n"));
     run("user", "add alice");
     run("key", "add   root,alice  " KEY_B);         // extra spaces
     CHECK_EQ(config.key_count, 2);
     CHECK_EQ(config.keys[1].uid_count, 2);
-    CHECK(strstr(logged, "for root,alice"));
+    CHECK(strstr(logged, " desk) for root,alice, by root on the console"));
 }
 
 TEST(key_add_is_console_only) {
@@ -507,7 +512,8 @@ TEST(key_trusted_twice_gains_the_users) {
     CHECK_EQ(config.keys[0].uids[1], 1000);
     CHECK(said("already trusted"));
     // The log names the user the key gained, not the one it had.
-    CHECK(strstr(logged, "trusted key also listed (laptop) for alice\n"));
+    CHECK(strstr(logged, " laptop) for alice, by root on the console\n"));
+    CHECK(strstr(logged, "trusted key also listed (SHA256:fp"));
     CHECK_EQ(saved, 1);
     run("key", "add root,alice " KEY_A);            // nothing new: still one key, both users
     CHECK_EQ(config.key_count, 1);
@@ -545,7 +551,10 @@ TEST(key_del_removes_a_key) {
     CHECK_EQ(config.key_count, 1);
     CHECK(!strcmp(config.keys[0].comment, "desk"));
     CHECK(said("removed key 1"));
-    CHECK(strstr(logged, "trusted key 1 (laptop) removed (it was for root)"));
+    // The key is named by its fingerprint and comment, never its number (it changes).
+    CHECK(strstr(logged, "trusted key removed (SHA256:fp"));
+    CHECK(strstr(logged, " laptop; it was for root), by root on the console\n"));
+    CHECK(!strstr(logged, "key 1"));
     CHECK(!said("warning"));
     run("key", "del 1");
     CHECK_EQ(config.key_count, 0);
@@ -699,6 +708,29 @@ TEST(reading_the_users_and_keys_is_open_to_every_shell) {
     }
 }
 
+// The record of changes (users.md §8.4): the same words from root over SSH as on the console, with
+// the key and the address in place of "on the console".
+TEST(root_over_ssh_leaves_its_key_and_address_in_the_record) {
+    fresh(false);
+    run_as(&ssh_root_sh, "user", "add carol");
+    CHECK(strstr(logged, "config: user added (carol, uid 1000), by root (SHA256:ident laptop) "
+                         "from 192.0.2.7\n"));
+    forget();
+    run_as(&ssh_root_sh, "key", "add carol " KEY_A);
+    CHECK(strstr(logged, " laptop) for carol, by root (SHA256:ident laptop) from 192.0.2.7\n"));
+    forget();
+    run_as(&ssh_root_sh, "key", "del 1 carol");
+    CHECK(strstr(logged, "not listed for carol, removed, by root (SHA256:ident laptop) from"));
+    forget();
+    run_as(&ssh_root_sh, "user", "del carol");
+    CHECK(strstr(logged, "user removed (carol), 0 keys with it, by root (SHA256:ident laptop) "));
+    // Nothing is logged for a command that was refused or that read.
+    forget();
+    run_as(&ssh_user_sh, "user", "add dave");
+    run_as(&ssh_user_sh, "user", "list");
+    CHECK_EQ(logged[0], 0);
+}
+
 TEST(a_shell_is_root_by_its_user_and_the_console_by_its_channel) {
     make_shells();
     CHECK(shell_is_root(&console_sh) && shell_is_console(&console_sh));
@@ -722,6 +754,7 @@ TEST_MAIN(
     RUN(root_over_ssh_runs_what_the_console_runs_and_a_user_is_refused);
     RUN(reading_the_users_and_keys_is_open_to_every_shell);
     RUN(a_shell_is_root_by_its_user_and_the_console_by_its_channel);
+    RUN(root_over_ssh_leaves_its_key_and_address_in_the_record);
     RUN(user_lists_root_first);
     RUN(user_add_makes_a_user_from_1000);
     RUN(user_add_and_del_are_console_only);

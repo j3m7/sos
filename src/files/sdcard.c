@@ -3293,8 +3293,8 @@ static void cmd_detect(shell_t *sh, const char *arg) {
             return;
         settings()->sd_card_detect = off ? 0 : (uint8_t)(g + 1);
         shell_save_settings(sh);
-        sd_log(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: sd card detect %s%s",
-               off ? "off" : "GPIO", off ? "" : arg);
+        shell_log_change(sh, "config: sd card detect %s%s", off ? "off" : "GPIO",
+                         off ? "" : arg);
         sdcard_detect_setup(off ? -1 : (int)g);
         if (off)
             shell_printf(sh, "card detect: off\n");
@@ -3408,9 +3408,9 @@ static void cmd_group(shell_t *sh, const char *what, const char *value) {
     c->ext4_group_blocks = (uint8_t)blocks;
     shell_save_settings(sh);
     fs_ext4_group_t g = ext4_card_group(c);
-    sd_log(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: sd group: mode %s, %lu KB, %lu ms, %lu blocks",
-           group_mode_word(g.mode), (unsigned long)g.kb, (unsigned long)g.ms,
-           (unsigned long)g.blocks);
+    shell_log_change(sh, "config: sd group: mode %s, %lu KB, %lu ms, %lu blocks",
+                     group_mode_word(g.mode), (unsigned long)g.kb, (unsigned long)g.ms,
+                     (unsigned long)g.blocks);
     // In force from the next call that writes; a group open under the old settings ends at its
     // next limit or sync.
     ext4_card_group_apply(c);

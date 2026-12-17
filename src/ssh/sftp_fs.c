@@ -18,6 +18,7 @@
 
 #include "core/heaptag.h"
 #include "files/files.h"
+#include "files/path.h"
 #include "files/samepath.h"
 #include "fs/fs.h"
 
@@ -45,6 +46,19 @@ void sftp_fs_serving(uint16_t uid, bool login_valid) {
 
 void sftp_fs_serving_end(void) {
     serving = false;
+}
+
+static sftp_fs_change_fn change_hook;
+
+void sftp_fs_set_change_hook(sftp_fs_change_fn fn) {
+    change_hook = fn;
+}
+
+// What a session changed in a protected path is reported, once the change was made: only root
+// may make such a change, so this is root's record (users.md §8.4).
+static void changed(const char *what, const char *path, const char *to) {
+    if (change_hook && serving && serving_valid && path_is_protected(path))
+        change_hook(what, path, to);
 }
 
 const fs_cred_t *sftp_fs_cred(void) {
@@ -159,6 +173,8 @@ int sftp_fs_open(const char *path, int flags) {
         synced_at[fd] = time_us_64();
         sizes[fd] = fs_size(f);
         holds[fd] = files_hold();
+        if (fl & (FS_O_WRITE | FS_O_CREATE))
+            changed("wrote", path, NULL);
         return fd;
     }
     return -1;                      // too many open files
@@ -273,7 +289,10 @@ static __attribute__((noinline)) int entry_kind(const char *path) {
 int sftp_fs_remove(const char *path) {
     if (!may_change(path) || entry_kind(path) != 0)
         return -1;
-    return fs_remove(sftp_fs_cred(), path) == FS_OK ? 0 : -1;
+    if (fs_remove(sftp_fs_cred(), path) != FS_OK)
+        return -1;
+    changed("removed", path, NULL);
+    return 0;
 }
 
 int sftp_fs_rename(const char *from, const char *to) {
@@ -284,13 +303,19 @@ int sftp_fs_rename(const char *from, const char *to) {
     samepath_t same = samepath_move(from, to);
     if (same == SAMEPATH_INSIDE || same == SAMEPATH_TOO_LONG)
         return -1;
-    return fs_rename(sftp_fs_cred(), from, to, 0) == FS_OK ? 0 : -1;
+    if (fs_rename(sftp_fs_cred(), from, to, 0) != FS_OK)
+        return -1;
+    changed("renamed", from, to);
+    return 0;
 }
 
 int sftp_fs_mkdir(const char *path) {
     if (!may_change(path))
         return WS_PERMISSIONS;
-    return fs_mkdir(sftp_fs_cred(), path) == FS_OK ? 0 : -1;
+    if (fs_mkdir(sftp_fs_cred(), path) != FS_OK)
+        return -1;
+    changed("made directory", path, NULL);
+    return 0;
 }
 
 int sftp_fs_rmdir(const char *path) {
@@ -298,7 +323,10 @@ int sftp_fs_rmdir(const char *path) {
         return WS_PERMISSIONS;
     if (entry_kind(path) != 1)
         return -1;
-    return fs_remove(sftp_fs_cred(), path) == FS_OK ? 0 : -1;
+    if (fs_remove(sftp_fs_cred(), path) != FS_OK)
+        return -1;
+    changed("removed directory", path, NULL);
+    return 0;
 }
 
 int sftp_fs_close(int fd) {

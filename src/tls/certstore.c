@@ -353,7 +353,7 @@ static void on_approve(shell_t *sh, char *answer, void *arg) {
         return;
     }
     certstore_pin(sh, pending_hash);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s approved for TLS", CERTSTORE_FILE);
+    shell_log_change(sh, "config: %s approved for TLS", CERTSTORE_FILE);
     shell_eprintf(sh, "approved: TLS uses these roots from the next connection\n");
 }
 
@@ -564,6 +564,6 @@ void certstore_command(shell_t *sh, char *args) {
         else
             shell_eprintf(sh, "error: saving to flash failed; the change will be lost at reboot\n");
     }
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s no longer trusted", CERTSTORE_FILE);
+    shell_log_change(sh, "config: %s no longer trusted", CERTSTORE_FILE);
     shell_eprintf(sh, "forgotten: TLS uses the built-in roots only\n");
 }

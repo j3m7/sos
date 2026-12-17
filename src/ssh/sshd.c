@@ -26,6 +26,7 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
+#include "shell/record.h"
 #if SOS_HAVE_FILES
 #include "files/sdcard.h"
 #include "ssh/sftp_fs.h"
@@ -185,8 +186,11 @@ static bool verified_cb(void *ctx, const byte *login, word32 login_len, const by
 // (sftp_fs.h), and sshd_poll() ends it. This closes the pass in which a handshake that has
 // just finished serves the requests the client sent behind it, before sshd_poll() has checked
 // the login (session_login_ok()).
+static ssh_session_t *serving_session;      // the session being served, for sftp_changed()
+
 static void sftp_step_cb(void *ctx, ssh_session_t *ss) {
     (void)ctx;
+    serving_session = ss;
     if (!ss)
         sftp_fs_serving_end();
     else
@@ -215,9 +219,18 @@ static bool typing_waits(uint32_t own) {
     return false;
 }
 
+static void session_identity(const shell_t *sh, char *out, size_t len);
+#if SOS_HAVE_FILES
+static void sftp_changed(const char *what, const char *path, const char *to);
+#endif
+
 bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
     if (server)
         return true;
+    detach_set_identity(session_identity);
+#if SOS_HAVE_FILES
+    sftp_fs_set_change_hook(sftp_changed);
+#endif
     detach_set_free(free_shell);            // how detach.c ends a detached shell it lets go
     compute_host_fingerprint(hostkey, hostkey_len);
 
@@ -327,6 +340,8 @@ static int session_columns(void *ctx) {
     return ss->pty ? (int)ss->term_cols : -1;
 }
 
+static ssh_shell_t *shell_of(const shell_t *sh);
+
 static const shell_io_t session_io = {
     .name = "ssh",
     .read = session_read,
@@ -338,6 +353,7 @@ static const shell_io_t session_io = {
     .out_backlog = session_out_backlog,
     .room_wake = session_room_wake,
     .columns = session_columns,
+    .identity = session_identity,
 };
 
 // The shell of each session slot, allocated (HEAP_SHELL) when the slot gets a new shell login and
@@ -367,6 +383,64 @@ static void client_address(ssh_session_t *ss, char *out, size_t len) {
     if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
         ipaddr_ntoa_r(&ip, out, (int)len);
 }
+
+// The comment of a trusted key as typed ("laptop"), printable ASCII; "" without one or if the key is
+// no longer trusted.
+static void key_comment(const uint8_t *key, size_t key_len, char *out, size_t len) {
+    const sos_config_t *cfg = settings();
+    out[0] = '\0';
+    for (unsigned k = 0; k < cfg->key_count && key_len; k++) {
+        const config_key_t *c = &cfg->keys[k];
+        if (c->len == key_len && !memcmp(c->blob, key, key_len)) {
+            size_t n = 0;
+            for (const char *p = c->comment; *p && n + 1 < len; p++)
+                out[n++] = (*p >= 0x21 && *p <= 0x7e) ? *p : '_';
+            out[n] = '\0';
+            return;
+        }
+    }
+}
+
+// "(SHA256:... laptop) from 192.168.1.5": a login's key (fingerprint, then its comment if it has
+// one: never its number) and the address it came from, for the record of changes (users.md §8.4).
+static void login_detail(const uint8_t *key, size_t key_len, const char *address, char *out,
+                         size_t len) {
+    char fp[64], comment[CONFIG_KEY_COMMENT_MAX + 1], from[48];
+    sshd_fingerprint(key, (uint32_t)key_len, fp, sizeof(fp));
+    key_comment(key, key_len, comment, sizeof(comment));
+    size_t n = 0;
+    for (const char *p = address; *p && n + 1 < sizeof(from); p++)
+        from[n++] = (*p >= 0x21 && *p <= 0x7e) ? *p : '_';
+    from[n] = '\0';
+    snprintf(out, len, "(%s%s%s) from %s", fp, comment[0] ? " " : "", comment, from);
+}
+
+// shell_io_t.identity: a shell's login.
+static void session_identity(const shell_t *sh, char *out, size_t len) {
+    const ssh_shell_t *s = shell_of(sh);
+    out[0] = '\0';
+    if (s)
+        login_detail(s->key, s->key_len, s->from, out, len);
+}
+
+#if SOS_HAVE_FILES
+// sftp_fs's change hook: a protected path changed by the session being served (root's: nobody
+// else may). The record names the user and login as a shell's does, not the path's contents.
+static void sftp_changed(const char *what, const char *path, const char *to) {
+    ssh_session_t *ss = serving_session;
+    if (!ss)
+        return;
+    const char *user = config_user_name(settings(), ss->auth_user);
+    char addr[48], detail[128], by[160];
+    client_address(ss, addr, sizeof(addr));
+    login_detail(ss->auth_key, ss->auth_key_len, addr, detail, sizeof(detail));
+    snprintf(by, sizeof(by), "%s %s", user ? user : "?", detail);
+    if (to)
+        record_change(by, "sftp: %s %s to %s", what, path, to);
+    else
+        record_change(by, "sftp: %s %s", what, path);
+}
+#endif
 
 // The label of a trusted key, as `key list` shows it: its comment ("laptop"), or "key <n>" without
 // one. Empty if the key is no longer trusted. (The comment names the key, not the person: the

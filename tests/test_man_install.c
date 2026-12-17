@@ -1052,7 +1052,7 @@ TEST(a_second_clean_is_refused_while_the_first_question_is_open) {
     out[0] = '\0';
     man_command(&other, strcpy((char[32]){0}, "install --clean"));
     CHECK(strstr(out, "man install --clean: busy: console has a question open: try again "
-                      "when it is answered\n") != NULL);
+                      "when it is answered (or taken over: in 5:00 it has been idle for 5 minutes)\n") != NULL);
     CHECK_EQ(http_starts, starts);
     CHECK_EQ(failed_calls, fails + 1);
     CHECK(ask_fn == fn && ask_arg == arg && ask_holder == &sh);   // the first's question stands
@@ -1074,7 +1074,7 @@ TEST(a_second_clean_is_refused_while_the_first_question_is_open) {
     out[0] = '\0';
     man("install --clean");
     CHECK(strstr(out, "man install --clean: busy: root/2 has a question open: try again "
-                      "when it is answered\n") != NULL);
+                      "when it is answered (or taken over: in 5:00 it has been idle for 5 minutes)\n") != NULL);
     // A plain install and a --from install ask nothing, so they are never refused for a question.
     answer(NULL);
     finish();

@@ -94,7 +94,7 @@ static void user_add(shell_t *sh, const char *name) {
         return;
     }
     shell_save_settings(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: user added (%s, uid %u)", name, (unsigned)uid);
+    shell_log_change(sh, "config: user added (%s, uid %u)", name, (unsigned)uid);
     shell_eprintf(sh, "added user %s (uid %u); 'key add %s <key>' trusts a key for it\n", name,
                   (unsigned)uid, name);
 }
@@ -108,8 +108,8 @@ static void user_del(shell_t *sh, const char *name) {
         return;
     }
     shell_save_settings(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: user removed (%s), %u key%s with it", name,
-            keys, keys == 1 ? "" : "s");
+    shell_log_change(sh, "config: user removed (%s), %u key%s with it", name, keys,
+                     keys == 1 ? "" : "s");
     shell_eprintf(sh, "removed user %s", name);
     if (keys)
         shell_eprintf(sh, " and %u key%s listed for no one else", keys, keys == 1 ? "" : "s");
@@ -150,6 +150,14 @@ static void print_key(shell_t *sh, unsigned index, const config_key_t *k) {
     users_text(settings(), k, users, sizeof(users));
     shell_printf(sh, "%2u  %-20s %s  %s  %s\n", index + 1, config_key_type(k, type, sizeof(type)),
                  fp, users, k->comment);
+}
+
+// A key as the record of changes names it (users.md §8.4): its fingerprint and its comment, if it
+// has one; never its number in the list, which changes when another key goes.
+static void key_name(const config_key_t *k, char *out, size_t len) {
+    char fp[64];
+    sshd_fingerprint(k->blob, k->len, fp, sizeof(fp));
+    snprintf(out, len, "%s%s%s", fp, k->comment[0] ? " " : "", k->comment);
 }
 
 static void key_list(shell_t *sh) {
@@ -200,9 +208,10 @@ bool key_add_line(shell_t *sh, const char *line, const char *users) {
     // The log says whom the change concerned: the users this line gave the key.
     char names[USERS_TEXT_MAX];
     users_text(settings(), &gained, names, sizeof(names));
-    const char *comment = settings()->keys[at].comment;
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: trusted key %s (%s) for %s",
-            had >= 0 ? "also listed" : "added", comment[0] ? comment : "no comment", names);
+    char kname[CONFIG_KEY_COMMENT_MAX + 72];
+    key_name(&settings()->keys[at], kname, sizeof(kname));
+    shell_log_change(sh, "config: trusted key %s (%s) for %s", had >= 0 ? "also listed" : "added",
+                     kname, names);
     return true;
 }
 
@@ -285,15 +294,14 @@ static void key_del(shell_t *sh, char *rest) {
     }
     sos_config_t *c = settings();
     unsigned index = (unsigned)(n - 1);
-    char comment[CONFIG_KEY_COMMENT_MAX + 1];
-    snprintf(comment, sizeof(comment), "%s", c->keys[index].comment);
+    char kname[CONFIG_KEY_COMMENT_MAX + 72];
+    key_name(&c->keys[index], kname, sizeof(kname));        // before it is gone
     if (!user) {
         char names[USERS_TEXT_MAX];
         users_text(c, &c->keys[index], names, sizeof(names));
         config_key_remove(c, index);
         shell_save_settings(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: trusted key %ld (%s) removed (it was for %s)",
-                n, comment[0] ? comment : "no comment", names);
+        shell_log_change(sh, "config: trusted key removed (%s; it was for %s)", kname, names);
         shell_eprintf(sh, "removed key %ld\n", n);
     } else {
         int uid = config_user_find(c, user);
@@ -304,8 +312,8 @@ static void key_del(shell_t *sh, char *rest) {
             return;
         }
         shell_save_settings(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: trusted key %ld (%s) not listed for %s%s",
-                n, comment[0] ? comment : "no comment", user, gone ? ", removed" : "");
+        shell_log_change(sh, "config: trusted key (%s) not listed for %s%s", kname, user,
+                         gone ? ", removed" : "");
         shell_eprintf(sh, "key %ld is no longer listed for %s%s\n", n, user,
                       gone ? ", and was removed (no user was left)" : "");
         if (!gone)

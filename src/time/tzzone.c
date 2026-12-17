@@ -214,8 +214,8 @@ static void set(shell_t *sh, const char *name) {
     snprintf(c->tz_name, sizeof(c->tz_name), "%s", f.name);
     snprintf(c->tz_rule, sizeof(c->tz_rule), "%s", f.rule);
     shell_save_settings(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: time zone %s (%s, tzdata %s)", c->tz_name,
-            c->tz_rule, f.version);
+    shell_log_change(sh, "config: time zone %s (%s, tzdata %s)", c->tz_name,
+                     c->tz_rule, f.version);
     shell_printf(sh, "zone:   %s\nrule:   %s (tzdata %s)\n", c->tz_name, c->tz_rule, f.version);
     print_local_now(sh);
 }
@@ -228,7 +228,7 @@ static void clear(shell_t *sh) {
     c->tz_name[0] = '\0';
     c->tz_rule[0] = '\0';
     shell_save_settings(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: time zone UTC");
+    shell_log_change(sh, "config: time zone UTC");
     shell_printf(sh, "zone:   UTC\n");
 }
 

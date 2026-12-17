@@ -708,8 +708,16 @@ TEST(root_over_ssh_edits_the_table) {
     CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- admincmd", "cron: admincmd: needs root"));
     CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- conf reset",
                "cron: conf reset: only on the serial console"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- sh /var/conf/ok2.sh", "entry 2 added"));
+    CHECK(in_log("cron: entry 1 added, by root\n"));                 // root over SSH: its user
+    CHECK(in_log("cron: entry 2 added, by root on the console\n"));   // the console: where
     CHECK(says(&ssh, &ssh_chan, "cron disable 1", "disabled"));
+    CHECK(in_log("cron: entry 1 disabled, by root\n"));
+    CHECK(says(&ssh, &ssh_chan, "cron enable 1", "enabled"));
+    CHECK(in_log("cron: entry 1 enabled, by root\n"));
     CHECK(says(&ssh, &ssh_chan, "cron del 1", "deleted"));
+    CHECK(in_log("cron: entry 1 deleted, by root\n"));
+    CHECK(says(&ssh, &ssh_chan, "cron del 2", "deleted"));
     CHECK(says(&ssh, &ssh_chan, "cron", "cron: no entries"));
     shell_set_user(&ssh, 1000, "alice");                // and an ordinary user still may not
     CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- say a", "needs root"));
@@ -904,7 +912,7 @@ TEST(output_rate_limit_and_long_lines) {
     CHECK(run_now(2));
     CHECK(in_log("cron 2: 000000000"));
     CHECK(in_log("0000007\n"));
-    CHECK(log_lines == 4);                              // started, two parts, ended
+    CHECK(log_lines == 5);          // the record of the run asked, started, two parts, ended
     cron_reset();
 }
 

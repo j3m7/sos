@@ -332,8 +332,8 @@ static void logged_in(shell_t *sh, login_job_t *j) {
                  j->a.name, j->a.host, j->a.smtp, j->a.user, (unsigned)ms);
     claim_state(sh, &j->a, cw);
     heap_release(HEAP_MAIL, cw);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "mail: account %s added (%s, user %s)", j->a.name,
-            j->a.host, j->a.user);
+    shell_log_change(sh, "mail: account %s added (%s, user %s)", j->a.name,
+                     j->a.host, j->a.user);
 }
 
 // The domain EHLO falls back to: the From address's, else "localhost".
@@ -1793,7 +1793,7 @@ static void confirm_remove(shell_t *sh, char *answer, void *arg) {
             fail(sh, "mail remove", name, err);
         else {
             shell_printf(sh, "mail: account '%s' removed\n", name);
-            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "mail: account %s removed", name);
+            shell_log_change(sh, "mail: account %s removed", name);
         }
     } else {
         shell_printf(sh, "mail remove: nothing removed\n");
@@ -1844,7 +1844,7 @@ static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
         return;
     }
     shell_printf(sh, "account '%s' now has sent=%s\n", name, how);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "mail: account %s set to sent=%s", name, how);
+    shell_log_change(sh, "mail: account %s set to sent=%s", name, how);
 }
 
 // mail save <name> <n> <part> [-f] [<folder>]: -f anywhere after the part.

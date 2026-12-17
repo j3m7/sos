@@ -326,6 +326,48 @@ TEST(sftp_as_root_may_change_a_protected_path) {
     CHECK_EQ(sftp_fs_open("/var/conf/z", SFTP_FS_WRITE | SFTP_FS_CREAT), -1);   // none named
 }
 
+// The record of changes (users.md §8.4): what root changes in a protected path over SFTP is
+// reported to the hook, once the change is made; nothing else is (an ordinary user's files, what
+// failed, a read, a path that is not protected).
+static char changes[1024];
+static void hook(const char *what, const char *path, const char *to) {
+    size_t n = strlen(changes);
+    snprintf(changes + n, sizeof(changes) - n, "[%s %s%s%s]", what, path, to ? " -> " : "",
+             to ? to : "");
+}
+
+TEST(what_root_changes_over_sftp_in_a_protected_path_is_reported) {
+    setup();
+    changes[0] = '\0';
+    sftp_fs_set_change_hook(hook);
+    sftp_fs_serving(SHELL_UID_ROOT, true);
+    int fd = sftp_fs_open("/var/conf/y", SFTP_FS_WRITE | SFTP_FS_CREAT);
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    fd = sftp_fs_open("/sys/x", SFTP_FS_READ);              // a read: nothing
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK_EQ(sftp_fs_mkdir("/sys/d"), 0);
+    CHECK_EQ(sftp_fs_rename("/var/conf/y", "/var/conf/y2"), 0);
+    CHECK_EQ(sftp_fs_rmdir("/sys/d"), 0);
+    CHECK_EQ(sftp_fs_remove("/var/conf/y2"), 0);
+    CHECK_EQ(sftp_fs_remove("/var/conf/missing"), -1);      // failed: nothing
+    fd = sftp_fs_open("/var/inbox/n", SFTP_FS_WRITE | SFTP_FS_CREAT);   // not protected: nothing
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK(!strcmp(changes, "[wrote /var/conf/y][made directory /sys/d]"
+                           "[renamed /var/conf/y -> /var/conf/y2][removed directory /sys/d]"
+                           "[removed /var/conf/y2]"));
+    // A user may not change a protected path, so nothing is reported for the refusal.
+    changes[0] = '\0';
+    sftp_fs_serving(ALICE, true);
+    CHECK_EQ(sftp_fs_open("/var/conf/z", SFTP_FS_WRITE | SFTP_FS_CREAT), -1);
+    CHECK_EQ(changes[0], 0);
+    // And with no session named nothing is reported.
+    sftp_fs_serving_end();
+    sftp_fs_set_change_hook(NULL);
+}
+
 // A step for a session whose login isn't valid is served nothing: not a read, not a listing, not
 // a handle opened earlier. Its handles still close, so nothing leaks.
 TEST(sftp_serves_nothing_for_a_login_that_is_not_valid) {
@@ -373,6 +415,7 @@ TEST_MAIN(
     RUN(sftp_takes_the_served_sessions_credential);
     RUN(sftp_as_a_user_cannot_change_a_protected_path);
     RUN(sftp_as_root_may_change_a_protected_path);
+    RUN(what_root_changes_over_sftp_in_a_protected_path_is_reported);
     RUN(sftp_serves_nothing_for_a_login_that_is_not_valid);
     RUN(a_full_table_gives_the_unprivileged_credential);    // last: it uses up the table
 )

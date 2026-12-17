@@ -134,8 +134,8 @@ static void cmd_dns(shell_t *sh, char *args) {
     }
     memcpy(c->dns_servers, want, sizeof(want));
     shell_save_settings(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: DNS servers set to %s%s%s", a,
-            b ? " " : "", b ? b : "");
+    shell_log_change(sh, "config: DNS servers set to %s%s%s", a,
+                     b ? " " : "", b ? b : "");
     if (wifi_static_dns())
         shell_eprintf(sh, "in use within a second while connected\n");
     else
@@ -191,14 +191,14 @@ static void cmd_ip(shell_t *sh, char *args) {
     c->ip_prefix = prefix;
     shell_save_settings(sh);
     if (prefix) {
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: static address %s/%u, gateway %s", a,
-                prefix, g);
+        shell_log_change(sh, "config: static address %s/%u, gateway %s", a,
+                         prefix, g);
         if (!wifi_static_dns())
             shell_eprintf(sh, "no DNS servers set ('net dns'): the gateway will be asked\n");
         shell_eprintf(sh, "a static address isn't registered with the router's DNS: the "
                           "board's name may stop resolving on the network\n");
     } else {
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: address from DHCP");
+        shell_log_change(sh, "config: address from DHCP");
     }
     applied_later(sh);
 }
@@ -378,11 +378,11 @@ static void on_wifi_password(shell_t *sh, char *answer, void *arg) {
     }
     shell_save_settings(sh);
     if (add) {
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: Wi-Fi network '%s' added", pending_ssid);
+        shell_log_change(sh, "config: Wi-Fi network '%s' added", pending_ssid);
         if (!wifi_up())
             wifi_reconnect();       // it may be the one in reach
     } else {
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: Wi-Fi network set to '%s'", pending_ssid);
+        shell_log_change(sh, "config: Wi-Fi network set to '%s'", pending_ssid);
         wifi_reconnect();
     }
 }
@@ -473,7 +473,7 @@ void wifi_command(shell_t *sh, char *args) {
         bool was_connected = now && !strcmp(now, net.ssid);
         config_wifi_remove(settings(), (unsigned)i);
         shell_save_settings(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: Wi-Fi network '%s' removed", net.ssid);
+        shell_log_change(sh, "config: Wi-Fi network '%s' removed", net.ssid);
         memset(&net, 0, sizeof(net));
         if (!config_wifi_count(settings()))
             shell_eprintf(sh, "warning: no Wi-Fi network left\n");
@@ -485,8 +485,8 @@ void wifi_command(shell_t *sh, char *args) {
             return;
         config_wifi_prefer(settings(), (unsigned)i);
         shell_save_settings(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                "config: Wi-Fi network '%s' preferred", settings()->wifi[0].ssid);
+        shell_log_change(sh,
+                         "config: Wi-Fi network '%s' preferred", settings()->wifi[0].ssid);
         if (wifi_up() && strcmp(wifi_ssid(), settings()->wifi[0].ssid))
             shell_eprintf(sh, "takes effect on the next Wi-Fi connect ('wifi connect')\n");
     } else if (!strcmp(args, "connect")) {
@@ -497,8 +497,8 @@ void wifi_command(shell_t *sh, char *args) {
         if (!shell_require_root(sh))
             return;
         wifi_set_keepalive(!strcmp(args, "keepalive on"));
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                "wifi: keepalive %s (until reboot)", wifi_keepalive() ? "on" : "off");
+        shell_log_change(sh,
+                         "wifi: keepalive %s (until reboot)", wifi_keepalive() ? "on" : "off");
     } else if (!strcmp(args, "stats") || !strcmp(args, "stats chip")) {
         wifi_stats(sh, args[5] != 0);
 #ifdef SOS_TEST_COMMANDS
@@ -538,7 +538,7 @@ void wifi_command(shell_t *sh, char *args) {
         }
         snprintf(settings()->wifi_country, sizeof(settings()->wifi_country), "%s", v);
         shell_save_settings(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: wifi country %s", v[0] ? v : "worldwide");
+        shell_log_change(sh, "config: wifi country %s", v[0] ? v : "worldwide");
         shell_eprintf(sh, "takes effect at the next boot ('reboot')\n");
     } else if (!strcmp(args, "power")) {
         shell_printf(sh, "power saving: %s\n", settings()->wifi_powersave ? "on" : "off");
@@ -548,8 +548,8 @@ void wifi_command(shell_t *sh, char *args) {
         settings()->wifi_powersave = !strcmp(args, "power on");
         shell_save_settings(sh);
         wifi_apply_power();
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                "config: wifi power saving %s", settings()->wifi_powersave ? "on" : "off");
+        shell_log_change(sh,
+                         "config: wifi power saving %s", settings()->wifi_powersave ? "on" : "off");
     } else {
         shell_eprintf(sh, "usage: wifi [set|add|remove <n>|prefer <n>|connect|stats [chip]|power [on|off]|\n            country <XX>|worldwide|keepalive on|off|iovar <name> [<value>]]\n");
         shell_job_failed(sh);

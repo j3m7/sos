@@ -52,9 +52,9 @@ static void cmd_time_auto(shell_t *sh, const char *value) {
     settings()->ntp_sync_hours = (uint16_t)hours;
     shell_save_settings(sh);
     if (hours)
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: ntp sync every %lu h", hours);
+        shell_log_change(sh, "config: ntp sync every %lu h", hours);
     else
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: ntp sync off");
+        shell_log_change(sh, "config: ntp sync off");
     show_ntp_sync_hours(sh);
 }
 
@@ -87,7 +87,7 @@ static void cmd_time_cal(shell_t *sh, const char *value) {
     shell_save_settings(sh);
     bool applied = timesync_apply_cal();
     timesync_cal_str(cal, sizeof(cal));
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: rtc calibration %s", cal);
+    shell_log_change(sh, "config: rtc calibration %s", cal);
     shell_printf(sh, "rtc calibration: %s%s\n", cal,
                  applied ? "" : " (saved, but the RTC didn't take it)");
 }
@@ -124,8 +124,8 @@ static void cmd_time_server(shell_t *sh, const char *value) {
         snprintf(c->ntp_server, sizeof(c->ntp_server), "%s", value);
     }
     shell_save_settings(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: nts server set to '%s'",
-            c->ntp_server[0] ? c->ntp_server : SOS_NTS_SERVER);
+    shell_log_change(sh, "config: nts server set to '%s'",
+                     c->ntp_server[0] ? c->ntp_server : SOS_NTS_SERVER);
     show_ntp_server(sh);
     shell_eprintf(sh, "used from the next sync ('timectl sync' to sync now)\n");
 }

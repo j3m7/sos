@@ -663,11 +663,11 @@ static void cmd_temp_cal(shell_t *sh, const char *value) {
     sensors_temp_offset_changed(old);
     format_temp_delta(d, sizeof(d), offset);
     if (!offset && !strcmp(value, "off")) {
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: chip temperature calibration off");
+        shell_log_change(sh, "config: chip temperature calibration off");
         shell_printf(sh, "chip temperature calibration: none (uncalibrated)\n");
         return;
     }
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: chip temperature calibration %s (sensor %s, "
+    shell_log_change(sh, "config: chip temperature calibration %s (sensor %s, "
                                            "reference %s)", d, r, ref_t);
     shell_printf(sh, "the sensor reads %s and the reference %s: %s is now added to every "
                      "reading\n", r, ref_t, d);
@@ -1243,8 +1243,8 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
             shell_job_failed(sh);
             return;
         }
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: log rotation every %lu day%s", days,
-                days == 1 ? "" : "s");
+        shell_log_change(sh, "config: log rotation every %lu day%s", days,
+                         days == 1 ? "" : "s");
         cfg->log_rotate_days = (uint16_t)days;
     } else if (!strcmp(what, "at") && value) {
         unsigned long h = strtoul(value, &end, 10), m = 0;
@@ -1260,7 +1260,7 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
             shell_job_failed(sh);
             return;
         }
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: log rotation at %02lu:%02lu UTC", h, m);
+        shell_log_change(sh, "config: log rotation at %02lu:%02lu UTC", h, m);
         cfg->log_rotate_minute = (uint16_t)(h * 60 + m);
     } else {
         shell_eprintf(sh, "usage: log rotate [every <days>d | at <HH:MM>]\n");
@@ -1342,7 +1342,7 @@ static void cmd_log(shell_t *sh, char *args) {
     if (!shell_require_root(sh))
         return;
     // Logged before it applies: `log history err` would otherwise drop its own record.
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: log %s level %s (until reboot)", what, level);
+    shell_log_change(sh, "config: log %s level %s (until reboot)", what, level);
     if (!strcmp(what, "console"))
         log_set_console_level(l);
     else if (!strcmp(what, "history"))
@@ -1372,7 +1372,7 @@ static void set_field(shell_t *sh, const char *what, char *value, char *field, s
     }
     snprintf(field, size, "%s", value);
     save(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s set to '%s'", what, field);
+    shell_log_change(sh, "config: %s set to '%s'", what, field);
     if (field == settings()->hostname)
         shell_eprintf(sh, "sent from the next Wi-Fi connect ('wifi connect')\n");
 }
@@ -1466,12 +1466,12 @@ static void cmd_glitch(shell_t *sh, char *args) {
         settings()->glitch_detector = CONFIG_GLITCH_DETECTOR_OFF;
         glitchdet_apply(0);
         save(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: glitch detector off");
+        shell_log_change(sh, "config: glitch detector off");
         shell_printf(sh, "glitch detector off, now and at boot\n");
     } else if (!strcmp(sub, "default") && !arg) {
         settings()->glitch_detector = CONFIG_GLITCH_DETECTOR_DEFAULT;
         save(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: glitch detector back to the default");
+        shell_log_change(sh, "config: glitch detector back to the default");
         if (glitchdet_apply(CONFIG_GLITCH_DEFAULT_MODE))
             shell_printf(sh, "glitch detector back to the default: armed at sensitivity %u, now "
                              "and at boot\n", (unsigned)CONFIG_GLITCH_DEFAULT_MODE - 1);
@@ -1484,8 +1484,8 @@ static void cmd_glitch(shell_t *sh, char *args) {
         // Saved first: if arming resets the board at once, the guard at boot deals with it.
         settings()->glitch_detector = (uint8_t)setting;
         save(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                "config: glitch detector on, sensitivity %c", arg[0]);
+        shell_log_change(sh,
+                         "config: glitch detector on, sensitivity %c", arg[0]);
         if (glitchdet_apply(setting))
             shell_printf(sh, "glitch detector armed at sensitivity %c, now and at boot.\n"
                              "If it resets the board, `glitch off` turns it off; after %u resets "
@@ -1499,8 +1499,8 @@ static void cmd_glitch(shell_t *sh, char *args) {
         unsigned setting = (unsigned)(arg[0] - '0') + 5;
         settings()->glitch_detector = (uint8_t)setting;
         save(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                "config: glitch detector watching, sensitivity %c", arg[0]);
+        shell_log_change(sh,
+                         "config: glitch detector watching, sensitivity %c", arg[0]);
         if (glitchdet_apply(setting))
             shell_printf(sh, "watching at sensitivity %c, now and at boot: a trigger is logged "
                              "and shown by `glitch`; the board isn't reset\n", arg[0]);
@@ -1992,7 +1992,7 @@ static void setup_finish(shell_t *sh) {
         config_wifi_set_first(c, setup_state.ssid, setup_state.password);
     memset(&setup_state, 0, sizeof(setup_state));
     save(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: setup completed");
+    shell_log_change(sh, "config: setup completed");
     shell_printf(sh, "\nsaved:\n");
     cmd_config(sh, NULL);
     if (!c->key_count)
@@ -2106,7 +2106,7 @@ static void on_new_password_again(shell_t *sh, char *answer, void *arg) {
         return;
     }
     save(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: console password set");
+    shell_log_change(sh, "config: console password set");
     // Whoever set it had the console open. Wrong answers counted against an earlier password
     // (or with none set) must not delay the first login with this one: the count kept in flash
     // and the one login.c took from it at boot both start again.

@@ -26,6 +26,8 @@
 #define SHELL_SEARCH_MAX 64        // bytes of a Ctrl-R query (docs/design/line-editing-2.md §4)
 #define SHELL_HISTORY_BYTES 1024    // recent commands per session, for Up/Down (in RAM only)
 
+typedef struct shell shell_t;
+
 typedef struct {
     const char *name;                                   // channel name, e.g. "console", "ssh"
     int (*read)(void *ctx, char *buf, int len);         // non-blocking; bytes read, 0 if none
@@ -50,9 +52,11 @@ typedef struct {
     // A detached SSH shell's channel (ssh/detach.c): nobody sees it. Finished background jobs'
     // notices wait for `attach` instead of going into its ring (docs/design/jobs.md §3.4).
     bool detached;
+    // Who is at the other end, for the record of changes (shell_log_change()): "(SHA256:... laptop)
+    // from 192.168.1.5", the login's key (its fingerprint, and its comment if it has one) and
+    // address, in printable ASCII. NULL: nothing to add (the console: "on the console").
+    void (*identity)(const shell_t *sh, char *out, size_t len);
 } shell_io_t;
-
-typedef struct shell shell_t;
 
 // A shell's user (docs/design/users.md §6.1): root is uid 0, a shell with no user (cron's and
 // Lua's) has SHELL_UID_NOBODY and no name. SHELL_USER_MAX is config.h's CONFIG_USER_NAME_MAX.
@@ -774,6 +778,18 @@ bool shell_require_console(shell_t *sh);
 // command or form refused (NULL: none named).
 void shell_refuse_root(shell_t *sh, const char *what);
 void shell_refuse_console(shell_t *sh, const char *what);
+
+// The record of changes (docs/design/users.md §8.4, decision 9): a change only root may make is
+// logged to the auth facility, noted at the log's NOTICE level, ending with who made it, in the
+// same words wherever it is made: ", by root on the console", or ", by alice (SHA256:... laptop)
+// from 192.168.1.5" over SSH (the user, the login's key and the address; the key's comment is
+// left out if it has none; never the key's number). A message too long for the log is cut in
+// its body, never in this tail. Never pass a password or a secret key to it. `fmt` is the
+// message without the tail, as "config: wifi country DE".
+void shell_log_change(const shell_t *sh, const char *fmt, ...)
+    __attribute__((format(printf, 2, 3)));
+// The tail alone ("root on the console", "alice (SHA256:... laptop) from 192.168.1.5", "a script").
+void shell_by(const shell_t *sh, char *out, size_t len);
 void shell_save_settings(shell_t *sh);
 
 // The channel is gone (session ended): cancel a running job so it frees its resources, answer

@@ -1089,7 +1089,7 @@ static void add(shell_t *sh, int argc, char **argv) {
         shell_eprintf(sh, "cron: note: a scheduled task may reboot only after %u s up, so this "
                           "entry's reboot will be refused at each boot\n",
                       (unsigned)CRON_REBOOT_MIN_S);
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: entry %u added on the console", num);
+    shell_log_change(sh, "cron: entry %u added", num);
 }
 
 // cron del <n>: the entry, and the kept lines with its number (they would load as entry n
@@ -1161,6 +1161,7 @@ static void del(shell_t *sh, int argc, char **argv) {
     }
     if (keep.what)
         heap_release(HEAP_SHELL, keep.what);
+    shell_log_change(sh, "cron: entry %lu deleted", n);
     queue_drop((unsigned)n);
     if (st.asked == n)
         st.asked = 0;
@@ -1232,7 +1233,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
             shell_eprintf(sh, "cron: the setting couldn't be saved\n");
             return;
         }
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: %s", off ? "off" : "on");
+        shell_log_change(sh, "cron: %s", off ? "off" : "on");
         if (stop && run)
             task_stop("cron off --stop");
         shell_eprintf(sh, "cron: %s%s\n", off ? "off" : "on",
@@ -1261,6 +1262,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         // Started by the next cron_poll(), a moment later: a task's command runs at the main
         // loop's depth, not under this line's (a script's, a pipeline's).
         st.asked = (uint8_t)n;
+        shell_log_change(sh, "cron: entry %u run asked", n);
         shell_eprintf(sh, "cron: entry %u queued: it starts in a moment (the log says when, and "
                           "has its output)\n", n);
         return;
@@ -1275,6 +1277,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         e->on = !on;
         return;
     }
+    shell_log_change(sh, "cron: entry %u %s", n, on ? "enabled" : "disabled");
     shell_eprintf(sh, "cron: entry %u %s\n", n, on ? "enabled" : "disabled");
 }
 
