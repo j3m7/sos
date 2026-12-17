@@ -38,8 +38,10 @@ typedef enum {
 
 // Runs when the job ends, in its last step, with the mail lock already released. `out_path` is
 // the file written (a copy the callback may use until it returns). It may start another job (the
-// pager, the editor) only when the line has no stages (shell_output_piped() false) and the status
-// isn't MIME_VIEW_STOPPED: the render's step then hands the shell over to it.
+// pager, the editor) only when the render is no part of a line with stages (shell_output_piped()
+// false, or the output captured for a view by shell_capture_call(), which is no line: `mail
+// reply` made for the reader) and the status isn't MIME_VIEW_STOPPED: the render's step then
+// hands the shell over to it (under a capture, the capture steps the job started).
 typedef void (*mime_view_done_fn)(shell_t *sh, mime_view_status_t status, const char *out_path,
                                   void *arg);
 
@@ -48,6 +50,10 @@ typedef void (*mime_view_done_fn)(shell_t *sh, mime_view_status_t status, const 
 // false if the job couldn't start; then `done` has already run with MIME_VIEW_FAILED.
 bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const char *out_path,
                       unsigned flags, mime_view_done_fn done, void *arg);
+
+// The heap a render holds until its file is written (its state and the MIME walker's), for an
+// admission before the lock is taken.
+size_t mime_view_size(void);
 
 // The file this shell's renders go to: /var/tmp/mail-view-<n>.txt, one per live shell. out holds
 // at least MIME_VIEW_PATH_MAX bytes. False, out empty, when every one belongs to another live

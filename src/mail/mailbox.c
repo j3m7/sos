@@ -190,6 +190,15 @@ mailbox_result_t mailbox_reload(mailbox_t *mb) {
     return read_state(mb);
 }
 
+mailbox_result_t mailbox_retarget(mailbox_t *mb, const char *maildir, const char *state_file) {
+    if (strlen(maildir) >= MAIL_SYNC_PATH_MAX || strlen(state_file) >= MAIL_SYNC_PATH_MAX)
+        return MAILBOX_BAD_PATH;
+    snprintf(mb->maildir, sizeof(mb->maildir), "%s", maildir);
+    snprintf(mb->state, sizeof(mb->state), "%s", state_file);
+    forget(mb);
+    return read_state(mb);
+}
+
 void mailbox_close(mailbox_t *mb) {
     if (!mb)
         return;
@@ -318,6 +327,10 @@ static int cache_find(const mailbox_t *mb, uint32_t uid) {
             hi = mid;
     }
     return lo < (int)mb->cached && mb->cache->uid[lo] == uid ? lo : -1;
+}
+
+bool mailbox_row_cached(const mailbox_t *mb, size_t row) {
+    return row < mb->rows_n && cache_find(mb, mailbox_uid(mb, row)) >= 0;
 }
 
 void mailbox_drop_summaries(mailbox_t *mb) {

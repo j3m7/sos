@@ -80,6 +80,10 @@ mailbox_result_t mailbox_open(mailbox_t **mb, const fs_cred_t *who, const char *
 // the folder's UIDVALIDITY changed. After a sync (this shell's or another's) the caller also
 // drops them (below): it may have made index records for messages that had none.
 mailbox_result_t mailbox_reload(mailbox_t *mb);
+// The same mailbox for another folder's files, read: for a folder that was never synced when it
+// was opened (a guessed path) and has a state now, where the sync made it. MAILBOX_BAD_PATH, with
+// nothing changed, if a path is too long. Nothing is allocated.
+mailbox_result_t mailbox_retarget(mailbox_t *mb, const char *maildir, const char *state_file);
 void mailbox_close(mailbox_t *mb);          // NULL is fine
 
 // The outcome of the last open or reload.
@@ -125,6 +129,10 @@ bool mailbox_msg_path(const mailbox_t *mb, uint32_t uid, char *out, size_t cap);
 // don't strictly increase, gives no summaries; a record that doesn't parse is just that row's.
 // False only if the card couldn't be read (the cache is then empty).
 bool mailbox_window(mailbox_t *mb, size_t first, size_t n);
+// Whether the cache has been asked for row `row` (mailbox_window() covered it): its summary, or
+// the fact that there is none, is known without reading the card. For a caller that must not
+// touch the card (it is unmounted) and still draws the rows it has.
+bool mailbox_row_cached(const mailbox_t *mb, size_t row);
 // Forget every cached summary (after a sync: a message may have its record now, and one that
 // had none is cached as having none).
 void mailbox_drop_summaries(mailbox_t *mb);

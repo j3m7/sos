@@ -47,6 +47,12 @@ typedef struct {
     // The view opened on top of the list closed with this result (the list is drawn again
     // whole after this). NULL: ignored.
     void (*result)(fshost_t *h, fslist_t *v, void *arg, int result);
+    // The view is closing (the user quit it, the client closed it, or the session went away),
+    // its screen still the terminal's, before it is freed: end what the program runs for it (a
+    // capture it steps) and say what there is to say with fshost_say() (shown on the view under,
+    // or on the shell's error output after the last one). `cancel`: the session went away under
+    // it: say nothing. NULL: nothing to end.
+    void (*stop)(fshost_t *h, fslist_t *v, void *arg, bool cancel);
     // The view is gone and its memory given back: free what `arg` holds. `cancelled`: the
     // session went away under it. Called before the view under it gets its result. NULL:
     // nothing to do.
