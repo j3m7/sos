@@ -132,7 +132,8 @@ sequential reads) and, for rows it has no record for, the `.idx.new` a stopped s
 the files are opened and closed inside the call, so an idle reader holds nothing. Every file it
 reads is checked (header and its count, UIDVALIDITY, size, record parse and UID, UID order) and one that fails gives
 rows with no summary, never wrong ones. `mailbox_row_layout()` fixes the columns of a row (flags
-`NFAD`, date from 64 columns, sender, subject) and `mailbox_row_text()` draws it by `list_cell()`.
+`NFAD`, date from 64 columns, sender, subject) and `mailbox_row_text()` draws it by `list_cell()`; `mailbox_row_cached()` says whether
+a row's summary is in the cache, for a reader whose card is out.
 The heap blocks are `HEAP_MAIL`: the one with a file handle and the read piece `FS_HEAP_FILES`,
 the records, rows, cache and `.idx.new` map `HEAP_BULK`; `mailbox_open_need()` says what an open
 takes, for a refusal in words. `mail_folder_resolve()` and `mail_folder_maildir()`
@@ -153,6 +154,26 @@ captured run `mime_view.c` and `mail_reply_make()` treat the output as no line w
 is direct: a reason string, no words, no lock, no editor. `mail_msg_path_uid()` and
 `mail_msg_uid()` (`mail_read.c`) name a message by UID. `mail_admission()` says a refusal for
 memory in words, before the lock is taken.
+
+## `reader.c`: `mail` and `mail open` (#967)
+
+The reader (docs/design/mail-reader.md §3 to §7) is a client of the full-screen list
+(`fslist_client_t`, src/edit) over a `mailbox_t`: rows newest first, the cursor kept by UID across
+a reload, nothing held between keys (the mail lock is taken for a change or a render and given
+back). Enter and Right read: the seen mark first (`mail_change_flag()`; the file is renamed, so the
+reader reloads and asks `mailbox_msg_path()` again), then `mime_view_render()` under
+`shell_capture_call()`, which takes over the lock and releases it before it is done; the list
+follows the capture a pass at a time (`shell_capture_feed()`) and shows the pager on top
+(`edit_view_file_show()`). The pager's client closes the view with the key as the result and takes
+nothing else, so `d`, `N`, `F`, `J` and `K` run the list's own code. `u` stays the pager's. The
+card is told apart three ways before any read or change: the same one, none (`sdcard_mounted()`;
+the rows shown stay, changes are refused) or another (`files_card_last()`; the reader closes with
+`FILES_CARD_CHANGED`). The words for a marked or not-fetched row are the design's. `mail` alone
+opens the only account's INBOX or, with several, a list of accounts. The keys `$ s r g m` belong
+to later phases; nothing here claims them. Tested by `test_mail_reader` (and its `_ext4` and
+`_psram` twins) in a real shell, with the real list, pager, mailbox, change and render, and the
+terminal of `tests/termemu.h`; the mail lock, the account store, the memory admission and the card's
+presence are the test's own.
 
 ## `answered.c`: reply marks kept for later (#915)
 

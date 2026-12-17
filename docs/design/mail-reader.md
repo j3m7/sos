@@ -361,3 +361,12 @@ change later.
    `mail sync` does, so a Sent folder opened with `mail open <account> Sent` syncs itself.
 5. **After `d` the cursor moves to the next row**, as mutt's does, so several messages are
    deleted with several `d`s; on the last row it stays. `u` leaves the cursor where it is.
+6. **`u` stays the pager's in the message view.** A message that is open is never marked deleted
+   (the reader doesn't read one), so the client takes `d`, `N`, `F`, `J`, `K` and Left, and not `u`.
+   *Lost:* nothing the user can reach; `u` in the list undeletes.
+7. **A folder never synced opens only for INBOX (PR 6).** `$` arrives with PR 7, so until then a
+   never-synced folder other than INBOX is refused with the command that makes it ("mail sync
+   <account> <folder>") instead of opening on an empty list whose words name a key that isn't
+   there. INBOX opens empty. PR 7 lifts the refusal.
+8. **The words that name `$`** ("not on the card: $ fetches it", "not synced yet: $ syncs ...") are
+   the design's and are in the status row before `$` acts; the man page leaves them out.

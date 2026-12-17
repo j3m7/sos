@@ -19,7 +19,8 @@
 // no arguments passes NULL for the account: the only account's INBOX, or a list of the accounts
 // to choose from. Refuses, in words, in the background, in a line with stages, with no card, with
 // no account, for a folder that has never been synced (other than INBOX) and when the memory is
-// short. Returns when the reader is closed (as a raw-mode job: the shell's next prompt follows).
+// short. It starts the reader and returns: the keys that follow are the reader's, as a raw-mode job's,
+// and the shell's next prompt comes when it closes.
 void mail_reader_run(shell_t *sh, const char *account, const char *folder);
 
 #endif
