@@ -1526,22 +1526,26 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
         err = mailkey_open(&j->a, j->pw, sizeof(j->pw));
     if (!err && folder && strlen(folder) > IMAP_TOKEN_MAX)
         err = "the folder name is too long";
-    // What a sync holds at once (email-sync.md §3), by pool (psram.md §4.3). SRAM: its work
-    // state, the folder's state, the TLS connection still to come and MAIL_HEAP_KEEP, plus the
-    // room promised to other TLS connections still opening (#914, the user's decision D5). LIST's
-    // table and the targets' choice are HEAP_BULK: SRAM's only when the PSRAM pool's largest free
-    // block can't hold both. heap_bulk_sram() allows HEAP_BULK_SLACK for one block's header, so
-    // the second's is asked for with them and taken off again when they do count: the SRAM part is
-    // then the blocks themselves, the whole sum as it was before the pool (the Pico 2 W's figure).
-    // Should they fall back after all (no pool, or one filled meanwhile), the reserve the fallback
-    // keeps is inside TLS_HEAP_NEEDED + MAIL_HEAP_KEEP + the share, which nothing has taken yet
-    // when they are allocated below, first of the four: an admitted sync doesn't fail there.
-    size_t bulk = sizeof(folders_t) + sizeof(pick_work_t);
+    // What a sync holds at once (email-sync.md §3), by pool (psram.md §4.3). SRAM: the TLS
+    // connection still to come and MAIL_HEAP_KEEP, plus the room promised to other TLS
+    // connections still opening (#914, the user's decision D5). LIST's table and the targets'
+    // choice are HEAP_BULK, and so are its work state and the folder's state where their class,
+    // FS_HEAP_FILES, is (an ext4 build, #1166; on a FatFs build they are SRAM's). The bulk blocks
+    // are SRAM's only when the PSRAM pool's largest free block can't hold them all.
+    // heap_bulk_sram() allows HEAP_BULK_SLACK for one block's header, so the others' are asked
+    // for with them and taken off again when they do count: the SRAM part is then the blocks
+    // themselves, the whole sum as it was before the pool (the Pico 2 W's figure). Should they
+    // fall back after all (no pool, or one filled meanwhile), the reserve the fallback keeps is
+    // inside TLS_HEAP_NEEDED + MAIL_HEAP_KEEP + the share, which nothing has taken yet when they
+    // are allocated below: an admitted sync doesn't fail there.
+    size_t files = sizeof(sync_work_t) + mail_sync_size(j->a.cap);
+    bool files_bulk = FS_HEAP_FILES == HEAP_BULK;
+    size_t bulk = sizeof(folders_t) + sizeof(pick_work_t) + (files_bulk ? files : 0);
     size_t bulk_sram = heap_bulk_sram(bulk + HEAP_BULK_SLACK);
     if (bulk_sram)
         bulk_sram -= HEAP_BULK_SLACK;
-    size_t need = sizeof(sync_work_t) + mail_sync_size(j->a.cap) + TLS_HEAP_NEEDED +
-                  MAIL_HEAP_KEEP + heap_reserve_opening_share() + bulk_sram;
+    size_t need = (files_bulk ? 0 : files) + TLS_HEAP_NEEDED + MAIL_HEAP_KEEP +
+                  heap_reserve_opening_share() + bulk_sram;
     char why[96];
     if (!err && !heap_admits(need)) {               // the directory tables give way (#1008)
         snprintf(why, sizeof(why), "not enough free memory for a sync (%u KB needed, %u KB free)",
@@ -1558,18 +1562,18 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     if (!err) {
         // LIST's table and the targets' choice: from the network and the parsed targets file,
         // nothing a file reads or writes into (psram.md §5). First, before w and y take from the
-        // room the admission counted: a fallback to SRAM then still finds the reserve it keeps.
+        // room the admission counted when they are SRAM's: a fallback to SRAM then still finds
+        // the reserve it keeps.
         fs = heap_zalloc_in(HEAP_MAIL, HEAP_BULK, sizeof(folders_t));
         pick = heap_zalloc_in(HEAP_MAIL, HEAP_BULK, sizeof(pick_work_t));
-        // DMA target: targets_text is read_targets()'s f_read buffer (psram.md §3.2); phase 4
-        // (#1166) splits it out, and the rest can then be HEAP_BULK
-        w = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
+        // targets_text is read_targets()'s fs_read() buffer: FS_HEAP_FILES (#1166)
+        w = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*w));
         j->work_state = w;
         if (w) {
             w->fs = fs;
             w->pick = pick;
-            // DMA target: embeds fs_file_ts, with FatFs's FILs in them (psram.md §3.2)
-            w->y = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, mail_sync_size(j->a.cap));
+            // Embeds file handles: FS_HEAP_FILES (#1166)
+            w->y = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, mail_sync_size(j->a.cap));
         }
         if (!w || !fs || !pick || !w->y)
             err = "out of memory";

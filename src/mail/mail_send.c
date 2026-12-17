@@ -626,9 +626,10 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
     send_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
     if (j) {
         j->p = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->p));    // secret (psram.md §3.3)
-        // Zeroed: job_free() before outbox_build_start() is safe. A DMA target: embeds a file
-        // handle (psram.md §3.2).
-        j->b = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_build_size());
+        // Zeroed: job_free() before outbox_build_start() is safe. It embeds file handles and the
+        // .eml's buffers: FS_HEAP_FILES, PSRAM on an ext4 board that has it (#1166). Its SHA-256
+        // state hashes the message's text, no key (psram.md §3.3).
+        j->b = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, outbox_build_size());
     }
     if (!j || !j->p || !j->b) {
         fail(sh, "mail send", NULL, "out of memory");
@@ -1203,8 +1204,8 @@ typedef struct {
 // The head from the message's header (read whole, or the first REPLY_HEADER_READ bytes).
 static bool reply_head(shell_t *sh, reply_job_t *j, const char *path, const mail_account_t *a,
                        bool all) {
-    // DMA target: f_read's buffer (psram.md §3.2)
-    reply_fields_t *f = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*f));
+    // hdr is fs_read()'s buffer: FS_HEAP_FILES (#1166)
+    reply_fields_t *f = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*f));
     if (!f) {
         fail(sh, "mail reply", NULL, "out of memory");
         return false;
@@ -1463,8 +1464,8 @@ void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const 
         return;
     }
     keyprov_wipe(a->sealed, sizeof(a->sealed));     // only the addresses are needed
-    // DMA target: embeds a file handle (psram.md §3.2)
-    reply_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
+    // Embeds file handles (the draft's stage, the rendered text): FS_HEAP_FILES (#1166)
+    reply_job_t *j = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*j));
     if (!j) {
         account_give(a);
         fail(sh, "mail reply", NULL, "out of memory");

@@ -1809,9 +1809,25 @@ add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_se
 target_include_directories(test_mail_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
     ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(test_mail_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
-    FS_MEM_ENTRIES=4096)
+    FS_MEM_ENTRIES=4096 SOS_FS_EXT4=1)
 target_link_libraries(test_mail_cmd_psram PRIVATE wolfcrypt_host)
 add_test(NAME mail_cmd_psram COMMAND test_mail_cmd_psram)
+# The same over a pool as a FatFs build makes it (no SOS_FS_EXT4): the blocks that hold file
+# handles (FS_HEAP_FILES, #1166) stay in SRAM, since FatFs's handles embed its sector buffer.
+add_executable(test_mail_cmd_psram_fat test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+    mail_fake_server.c
+    ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
+    ${SOS_ROOT}/src/files/stage.c
+    ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/files/namehash.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC}
+    ${FS_MEM_SRC})
+target_include_directories(test_mail_cmd_psram_fat PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
+    ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(test_mail_cmd_psram_fat PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
+    FS_MEM_ENTRIES=4096)
+target_link_libraries(test_mail_cmd_psram_fat PRIVATE wolfcrypt_host)
+add_test(NAME mail_cmd_psram_fat COMMAND test_mail_cmd_psram_fat)
 
 # tests/mail_fake_server.c itself: what phase 2d's tests and fuzzer lean on.
 add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
@@ -2698,6 +2714,7 @@ target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
 target_sources(test_logreaders_cmds PRIVATE stub_shell_waits.c)
 target_sources(test_mail_cmd_psram PRIVATE stub_shell_waits.c)
+target_sources(test_mail_cmd_psram_fat PRIVATE stub_shell_waits.c)
 target_sources(test_mail_cmd PRIVATE stub_shell_waits.c)
 target_sources(test_man_install PRIVATE stub_shell_waits.c)
 target_sources(test_mime_view PRIVATE stub_shell_waits.c)

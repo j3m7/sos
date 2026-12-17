@@ -130,6 +130,19 @@ typedef uint32_t fs_card_t;
 #define FS_FILE_STORE 640
 #define FS_DIR_STORE  128
 
+// The heap class (core/heaptag.h) for a block that holds open handles or is the buffer of an
+// fs_read() or fs_write() (docs/design/psram.md §3.2, §7 phase 4). On an ext4 build a handle
+// holds no sector buffer, and the block glue takes a buffer in PSRAM through SRAM (ext4.md §5.3):
+// such a block may be HEAP_BULK. On a FatFs build the handle embeds FatFs's sector buffer, which
+// the card's DMA fills, and FatFs gets no such rule (ext4.md §12, decision 9): HEAP_INTERNAL.
+// The FatFs case goes with FatFs (#1351). A block that is also a secret, or is wiped before it
+// is freed, stays HEAP_INTERNAL whatever this says (psram.md §3.3).
+#ifdef SOS_FS_EXT4
+#define FS_HEAP_FILES HEAP_BULK
+#else
+#define FS_HEAP_FILES HEAP_INTERNAL
+#endif
+
 typedef union {
     uint8_t bytes[FS_FILE_STORE];
     uint64_t align_u64;

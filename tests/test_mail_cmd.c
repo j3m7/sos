@@ -104,6 +104,18 @@ static void world(bool append) {
 static const char draft[] = "To: Ana <ana@example.com>, bo@example.org, cy@example.net\n"
                             "Subject: Lunch\n\nHi Ana,\nsee you\n";
 
+#ifdef SOS_MAIL_PSRAM
+// A case about SRAM's edge runs with the pool full, so that HEAP_BULK blocks fall back to SRAM
+// as they do on a board without PSRAM (the pool's own cases are at the end).
+static void fill_pool(void);
+static void drain(void);
+#define SRAM_EDGE_BEGIN fill_pool()
+#define SRAM_EDGE_END   drain()
+#else
+#define SRAM_EDGE_BEGIN do {} while (0)
+#define SRAM_EDGE_END   do {} while (0)
+#endif
+
 static void show_output(void) {
     printf("--- output ---\n%s--- end ---\n", W.out);
 }
@@ -295,6 +307,7 @@ TEST(the_folder_state_leaves_the_reserve) {
     world(false);
     three_messages();
     CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    SRAM_EDGE_BEGIN;
     W.heap_free = HEAP_RESERVE;
     W.out_len = 0;
     W.out[0] = '\0';
@@ -310,6 +323,7 @@ TEST(the_folder_state_leaves_the_reserve) {
     W.heap_free = 256 * 1024;
     CHECK(MAIL("mail", "list", ACCOUNT));
     CHECK(stub_said("First of three"));
+    SRAM_EDGE_END;
     stub_done();
 }
 
@@ -1777,16 +1791,23 @@ static size_t mail_in(heap_pool_t pool) {
 }
 
 // A sync takes its blocks when the command starts, before its first step: LIST's table and the
-// targets' choice (about 33 KB) in the pool, its work state and the folder's state
-// (mail_sync_size()) in SRAM; the pool's part is given back with the table once the targets are
-// chosen, and the sync runs through.
+// targets' choice (about 33 KB) in the pool; its work state and the folder's state
+// (mail_sync_size()) in the pool too on ext4 (#1166), in SRAM on FatFs. The pool's part is given
+// back once the sync is done, and the sync runs through.
 TEST(sync_blocks_land_in_the_pool) {
     fresh_pool();
     unsynced();
     CHECK(!MAIL_STEPS(0, "mail", "sync", ACCOUNT));
     size_t pool = mail_in(HEAP_POOL_PSRAM), sram = mail_in(HEAP_POOL_SRAM);
+#ifdef SOS_FS_EXT4
+    // Its work state and the folder's state too (#1166). SRAM keeps only the login job, which
+    // holds the account's secrets (psram.md §3.3): about 8 KB here.
+    CHECK(pool >= 32 * 1024 + mail_sync_size(500) && pool < 56 * 1024 + mail_sync_size(500));
+    CHECK(sram > 0 && sram < 12 * 1024);
+#else
     CHECK(pool >= 32 * 1024 && pool < 40 * 1024);
     CHECK(sram >= mail_sync_size(500) && sram < mail_sync_size(500) + 32 * 1024);
+#endif
     CHECK_EQ(heap_tag_used(HEAP_MAIL), pool + sram);
     CHECK(stub_continue(100000));
     CHECK(stub_said("INBOX: 3 new"));
@@ -1888,7 +1909,11 @@ TEST(reply_head_lands_in_the_pool) {
     fb = heap_bulk_fallbacks();
     CHECK(MAIL("mail", "reply", ACCOUNT, "1"));
     CHECK(stub_said("draft draft-1"));
+#ifdef SOS_FS_EXT4
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 5);    // and its file blocks (file_blocks_take_...)
+#else
     CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+#endif
     CHECK_EQ(W.failed, 0u);
     drain();
     stub_done();
@@ -1903,8 +1928,14 @@ TEST(sync_admitted_on_its_sram_part) {
     fill_pool();
     size_t full = sync_edge();
     drain();
-    // The two blocks: 33 KB on the board, about 37 KB here (their pointers are 8 bytes).
-    CHECK(with_pool + 32 * 1024 <= full && full <= with_pool + 40 * 1024);
+    // The two blocks: 33 KB on the board, about 37 KB here (their pointers are 8 bytes). On ext4
+    // the work state (13 KB on the board) and the folder's state too (#1166).
+#ifdef SOS_FS_EXT4
+    size_t files = mail_sync_size(500);
+#else
+    size_t files = 0;
+#endif
+    CHECK(with_pool + 32 * 1024 + files <= full && full <= with_pool + 56 * 1024 + files);
     size_t between = (with_pool + full) / 2 / 1024 * 1024;
     unsynced();
     W.budget = between;
@@ -1927,6 +1958,83 @@ TEST(sync_admitted_on_its_sram_part) {
     stub_done();
 }
 
+// The blocks that hold file handles or are a file's buffer (FS_HEAP_FILES, #1166) by the
+// fallbacks they make with the pool full: on an ext4 build (SOS_FS_EXT4) they ask for the pool,
+// so each falls back; on a FatFs build they are SRAM's from the start and make none. With room
+// in the pool none falls back. Each command still does its work either way.
+static size_t fallbacks_of(bool full, void (*setup)(void), void (*run)(void)) {
+    fresh_pool();
+    setup();
+    if (full)
+        fill_pool();
+    size_t fb = heap_bulk_fallbacks();
+    run();
+    size_t n = heap_bulk_fallbacks() - fb;
+    if (full)
+        drain();
+    stub_done();
+    return n;
+}
+
+static void setup_draft(void) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    const char *no[] = {"no"};
+    stub_answers(1, no);
+}
+
+static void run_list(void) {
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    CHECK(stub_said("Third of three"));
+    CHECK_EQ(W.failed, 0u);
+}
+
+static void run_read(void) {
+    CHECK(MAIL("mail", "read", ACCOUNT, "2"));
+    CHECK_EQ(W.views, 1u);
+    CHECK_EQ(W.failed, 0u);
+}
+
+static void run_flag(void) {
+    CHECK(MAIL("mail", "flag", ACCOUNT, "2", "flagged"));
+    CHECK_EQ(W.failed, 0u);
+}
+
+static void run_send_build(void) {
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK_EQ(W.asked, 1u);
+    CHECK_EQ(W.smtp_opens, 0u);
+}
+
+static void run_reply(void) {
+    CHECK(MAIL("mail", "reply", ACCOUNT, "1"));
+    CHECK(stub_said("draft draft-1"));
+    CHECK_EQ(W.failed, 0u);
+}
+
+// With the pool full, each request for it falls back once. On ext4: `mail list` loads the
+// folder's state (1); `mail read` loads it, marks the message seen (the change loads it too),
+// loads it again and opens the viewer (4); `mail flag` loads it and changes it (2); a send's build
+// (1); a reply: its job, the state, the header's fields, the head's strings and the viewer for
+// the quote (5). On FatFs only the head's strings ask for the pool (phase 3, #1161).
+TEST(file_blocks_take_the_pool_on_ext4_only) {
+#ifdef SOS_FS_EXT4
+    const size_t list = 1, read = 4, flag = 2, build = 1, reply = 5;
+#else
+    const size_t list = 0, read = 0, flag = 0, build = 0, reply = 1;
+#endif
+    CHECK_EQ(fallbacks_of(true, synced, run_list), list);
+    CHECK_EQ(fallbacks_of(true, synced, run_read), read);
+    CHECK_EQ(fallbacks_of(true, synced, run_flag), flag);
+    CHECK_EQ(fallbacks_of(true, setup_draft, run_send_build), build);
+    CHECK_EQ(fallbacks_of(true, synced, run_reply), reply);
+    CHECK_EQ(fallbacks_of(false, synced, run_list), 0);
+    CHECK_EQ(fallbacks_of(false, synced, run_read), 0);
+    CHECK_EQ(fallbacks_of(false, synced, run_flag), 0);
+    CHECK_EQ(fallbacks_of(false, setup_draft, run_send_build), 0);
+    CHECK_EQ(fallbacks_of(false, synced, run_reply), 0);
+}
+
 #define OVER_THE_POOL fresh_pool();
 #define POOL_CASES                                                                          \
     FREED(RUN(sync_blocks_land_in_the_pool));                                               \
@@ -1934,7 +2042,8 @@ TEST(sync_admitted_on_its_sram_part) {
     FREED(RUN(a_full_pool_sends_the_blocks_to_sram));                                       \
     FREED(RUN(move_admitted_on_its_sram_part));                                             \
     FREED(RUN(reply_head_lands_in_the_pool));                                               \
-    FREED(RUN(sync_admitted_on_its_sram_part));
+    FREED(RUN(sync_admitted_on_its_sram_part));                                            \
+    FREED(RUN(file_blocks_take_the_pool_on_ext4_only));
 #else
 #define OVER_THE_POOL
 #define POOL_CASES
