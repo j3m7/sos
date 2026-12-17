@@ -71,7 +71,9 @@ ALLOWED = {
     **{f"tests/data/archives/{n}": ("unreadable", 32768) for n in (
         "badcrc.gz", "baddata.gz", "badlen.gz", "badmember.gz", "junk.gz", "notgz.gz",
         "truncated-half.gz", "truncated.gz", "zerosjunk.gz", "tar/cut.tar", "tar/cut.tgz",
-        "tar/badsum.tar")},
+        "tar/badsum.tar",
+        # An entry whose date field isn't a number (#1330): SOS's tar reads it, tarfile doesn't.
+        "tar/nodate.tar")},
 }
 SOURCE_ROOT = re.compile(r"sos-" + TAG + r"-source/")
 UNREADABLE = (".zip", ".xz", ".bz2", ".zst", ".7z", ".lz", ".lzma", ".z", ".lz4", ".rar",
