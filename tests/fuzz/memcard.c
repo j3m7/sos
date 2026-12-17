@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A card in memory (memcard.h): fs_mem's backend with FatFs's lock, its calls that change the
-// card behind the oracle, which reads each path as FatFs would on the board's exFAT card
-// (fat_model.h) before the call goes on to fs_mem.
+// A card in memory (memcard.h): fs_mem's backend, its calls that change the card behind the
+// oracle, which reads each path as the board's ext4 card would (ext4_model.h), and as an exFAT
+// card would while FatFs is still built (fat_model.h), before the call goes on to fs_mem.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -19,13 +19,14 @@
 #include "shell/shell.h"
 #include "time/timeconv.h"
 
+#include "ext4_model.h"
 #include "fat_model.h"
 #include "memcard.h"
 
 #define START_TIME 1795867200           // 2026-11-28 12:00:00 UTC, every entry's
 #define CAPACITY   (64u * 1024u)        // small, so a client can fill it
 
-static const fs_backend_t *mem;         // fs_mem's own-lock table, which the oracle calls on
+static const fs_backend_t *mem;         // fs_mem's table, which the oracle calls on
 static fs_backend_t guarded;            // the same, with the oracle in front
 
 unsigned memcard_readdirs;
@@ -33,7 +34,7 @@ unsigned memcard_readdirs;
 // --- the oracle ------------------------------------------------------------------------------
 
 static void guard(const char *what, const char *path, bool new_name) {
-    if (fat_path_protected(path, new_name)) {
+    if (ext4_model_path_protected(path) || fat_path_protected(path, new_name)) {
         fprintf(stderr, "memcard: %s(\"%s\") would change a protected path\n", what, path);
         abort();
     }
@@ -95,7 +96,7 @@ static fs_err_t g_remove(const char *path) {
 // Into itself: FatFs's f_rename() says it is done and loses the tree (#492), so this is the
 // oracle's: SOS must refuse it before the backend. Only where FatFs would get that far: the
 // source a directory, the new name another entry below it, missing, in a directory that is
-// there.
+// there. (The ext4 backend refuses one itself, FS_INVAL: this check goes with FatFs.)
 static fs_err_t g_rename(const char *from, const char *to) {
     guard("rename", from, false);
     guard("rename", to, true);

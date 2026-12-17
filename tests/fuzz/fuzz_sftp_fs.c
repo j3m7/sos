@@ -9,15 +9,18 @@
 // Input: a list of operations (open, pread, pwrite, close, remove, rename, rmdir, and under one
 // op byte mkdir and SETSTAT/FSETSTAT's: setstat_check, settime, truncate by path; ftruncate,
 // fsettime, fsetstat_check by handle, #676), each a byte and its arguments from the input, run
-// against the file layer's backend in memory (src/fs/fs_mem.c, an exFAT card as SOS's FatFs
-// backend shows it, with FatFs's lock; a small one, so a client can fill it), with the real
+// against the file layer's backend in memory (src/fs/fs_mem.c, an ext4 card as SOS's ext4
+// backend shows it; a small one, so a client can fill it), with the real
 // src/files/files.c and path.c behind sftp_fs.c. An op byte may make the card fail its next write
 // and its next sync (fs_mem_fail()). Checked:
-//   - nothing that changes the card reaches the backend with a protected path on the exFAT
-//     card. The check (tests/fuzz/fat_model.h) is written apart from src/files/path.c,
-//     from how FatFs itself reads a path: a drive prefix, '\' as '/', the end at a control
-//     character, "." and ".." (no dot entries on exFAT), trailing spaces and dots
-//     dropped, ASCII case folded. Paths arrive as wolfSSH passes them on (take_path());
+//   - nothing that changes the card reaches the backend with a protected path, as either
+//     card reads it. Both checks are written apart from src/files/path.c. On ext4
+//     (tests/fuzz/ext4_model.h, from the layer's check and the ext4 backend's walk): '\' as
+//     '/', "." staying, ".." going up, names by their bytes. On exFAT while FatFs is still
+//     built (tests/fuzz/fat_model.h, from how FatFs itself reads a path): a drive prefix, '\'
+//     as '/', the end at a control character, "." and ".." staying (no dot entries on exFAT),
+//     trailing spaces and dots dropped, ASCII case folded. Paths arrive as wolfSSH passes them
+//     on (take_path());
 //   - every buffer stays in bounds (each is allocated at its exact size) and results are in
 //     range: a handle 0..7 or -1, no more bytes than asked for;
 //   - every handle the input leaves open closes, and then nothing holds the card (files_busy()).
@@ -36,20 +39,22 @@
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
 
+#include "ext4_model.h"
 #include "fat_model.h"
 #include "fuzz.h"
 
 #define CAPACITY 4096u                  // the card's bytes for files
 
-// --- the card: fs_mem, its calls that change it checked first (fat_model.h) -------------------
+// --- the card: fs_mem, its calls that change it checked first (both models) -------------------
 
-// Nothing that changes the card may reach the backend with a protected path.
+// Nothing that changes the card may reach the backend with a protected path: as the ext4 card
+// reads it, and as the exFAT card would.
 static void check_unprotected(const char *path, bool new_name) {
-    if (fat_path_protected(path, new_name))
+    if (ext4_model_path_protected(path) || fat_path_protected(path, new_name))
         abort();                          // a client changed a protected path
 }
 
-static const fs_backend_t *mem;         // fs_mem's own-lock table
+static const fs_backend_t *mem;         // fs_mem's table
 static fs_backend_t checked;            // the same, with the checks in front
 
 static fs_err_t c_open(fs_file_store_t *f, const char *path, unsigned flags, fs_key_t *key) {

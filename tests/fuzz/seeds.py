@@ -687,6 +687,12 @@ def path():
         "cwd-dots": (b"/var/./log/../tmp/", b"x"),
         "long": (b"/" + b"d" * 120, b"e/" * 70),
         "utf8": (b"/", "/caf\u00e9/\u017fertificates".encode()),
+        # As ext4 reads them (tests/fuzz/ext4_model.h), where exFAT reads another path.
+        "ext4-up-into": (b"/", b"/home/../sys/x"),          # /sys/x; /home/sys/x on exFAT
+        "ext4-up-conf": (b"/var/mail", b"../conf/x"),
+        "ext4-itself": (b"/", b"/var/mail/.."),             # /var itself: a mode or a date
+        "ext4-case": (b"/", b"/SYS/x"),                     # another directory; /sys on exFAT
+        "ext4-dot-end": (b"/", b"/sys./x"),                 # the same
     }
     for name, (cwd, arg) in cases.items():
         write("path", name, bytes([len(cwd)]) + cwd + arg)
