@@ -523,8 +523,8 @@ __attribute__((unused)) static void dump(void) {
 }
 
 // The reader's blocks are all back, and nothing holds the card or the mail lock.
+extern int stub_holders, stub_bad_releases;             // stub_sdcard_gen.c: the files holds
 static void nothing_left(void) {
-    extern int stub_holders, stub_bad_releases;
     CHECK(!lock_held());
     CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
@@ -1539,6 +1539,91 @@ TEST(a_move_that_is_refused_says_so_and_the_row_stays) {
     nothing_left();
 }
 
+TEST(the_session_ending_or_q_ends_a_running_sync_and_a_move_and_leaves_the_lock_free) {
+    for (int how = 0; how < 3; how++) {                 // the session ends, q, Ctrl-C in a move
+        fresh();
+        folder(2);
+        server(8);
+        reader_reads_per_step = 1;
+        run_mail("mail");
+        if (how == 2) {
+            poll("sArchive\r");
+            poll(NULL);
+        } else {
+            poll("$");
+            for (int i = 0; i < 28; i++)                // some of it downloaded
+                poll(NULL);
+        }
+        CHECK(lock_held());
+        if (how == 0) {
+            shell_end(&sh);
+            CHECK(!shell_raw_mode(&sh));
+        } else if (how == 1) {
+            keys("q");                                  // the list closes, the sync is ended
+            CHECK(!shell_raw_mode(&sh));
+        } else {
+            keys(CTRLC);
+            CHECK(shell_raw_mode(&sh));
+            CHECK(says("stopped"));
+            CHECK(shows(0, "Subject 2"));               // nothing moved
+            CHECK(!(state_rec(2)->state & MAIL_REC_MOVE));
+            keys("q");
+        }
+        nothing_left();
+        if (how < 2)
+            CHECK(count_cur() > 2);                     // what it downloaded stays on the card
+    }
+}
+
+TEST(a_sync_goes_on_while_the_session_is_detached_and_its_result_is_there_on_attach) {
+    fresh();
+    folder(2);
+    server(4);
+    run_mail("mail");
+    poll("$");
+    detached = true;
+    unsigned seen = frames;
+    job_ends();
+    CHECK_EQ(frames, seen);                             // nothing drawn while away
+    detached = false;
+    keys(CTRLL);
+    CHECK(frames > seen);
+    CHECK(shows(0, "Subject 4"));                       // the list is as the sync left it
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_card_pulled_out_or_replaced_during_a_sync_ends_it_and_the_reader_says_so) {
+    fresh();
+    folder(2);
+    server(8);
+    reader_reads_per_step = 1;
+    run_mail("mail");
+    poll("$");
+    for (int i = 0; i < 10; i++)
+        poll(NULL);
+    mounted = false;                                    // out: the sync fails on its own
+    job_ends();
+    CHECK(shows(0, "Subject 2") || shows(0, "Subject 1"));
+    CHECK(!lock_held());
+    mounted = true;
+    keys("$");                                          // back: the same card, a sync works
+    job_ends();
+    CHECK(says("INBOX:"));
+    reader_reads_per_step = 1;
+    poll("$");
+    for (int i = 0; i < 10; i++)
+        poll(NULL);
+    card_id = 2;                                        // another card
+    job_ends();
+    CHECK(!shell_raw_mode(&sh) || says("the card changed"));
+    card_id = 1;
+    if (shell_raw_mode(&sh))
+        keys("q");
+    stub_bad_releases = 0;                              // the sync's holds ended on a card that
+    nothing_left();                                     // wasn't there: the stub counts those
+}
+
 TEST_MAIN(
     RUN(a_detached_session_goes_on_reading_without_drawing_and_draws_again_when_back);
     RUN(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread);
@@ -1575,4 +1660,7 @@ TEST_MAIN(
     RUN(s_moves_the_message_by_uid_though_the_list_has_been_renumbered_under_the_reader);
     RUN(s_from_the_message_view_asks_in_the_list_and_remembers_the_folder);
     RUN(a_move_that_is_refused_says_so_and_the_row_stays);
+    RUN(the_session_ending_or_q_ends_a_running_sync_and_a_move_and_leaves_the_lock_free);
+    RUN(a_sync_goes_on_while_the_session_is_detached_and_its_result_is_there_on_attach);
+    RUN(a_card_pulled_out_or_replaced_during_a_sync_ends_it_and_the_reader_says_so);
 )

@@ -366,8 +366,14 @@ static const char *wait_words(const reader_t *r) {
 // (by UID), the messages the server dropped gone, the summaries a sync made records for read
 // anew. A folder that had never been synced lives at a path the sync decided (the server's
 // delimiter), so the mailbox is pointed there once it exists. False if the message the cursor
-// was on is gone.
-static bool reload_after(reader_t *r, bool sync) {
+// was on is gone. Not with the card out (the rows on the screen stay, as for any key) or another
+// one in (the reader closes): the job may have ended because of it.
+static bool reload_after(fshost_t *h, reader_t *r, bool sync) {
+    if (card_of(r) != CARD_SAME) {
+        if (card_of(r) == CARD_OTHER)
+            part(h, r, FILES_CARD_CHANGED);
+        return true;
+    }
     list_t *l = fslist_list(r->view);
     size_t row, was = mailbox_rows(r->mb);
     uint32_t cur = mailbox_uid(r->mb, list_cursor(l));
@@ -387,7 +393,8 @@ static bool reload_after(reader_t *r, bool sync) {
 }
 
 // A sync's end: the list as it is now, and the report (or the failure) on the message line.
-static void sync_done(reader_t *r, const char *text, size_t len, bool failed, bool stopped) {
+static void sync_done(fshost_t *h, reader_t *r, const char *text, size_t len, bool failed,
+                      bool stopped) {
     char said[PROMPT_MSG_MAX], msg[PROMPT_MSG_MAX];
     if (stopped)
         snprintf(said, sizeof(said), "sync stopped; what it downloaded is kept");
@@ -395,7 +402,7 @@ static void sync_done(reader_t *r, const char *text, size_t len, bool failed, bo
         last_line(text, len, said, sizeof(said));
     if (!said[0])
         snprintf(said, sizeof(said), failed ? "the sync failed" : "synced");
-    bool here = reload_after(r, true);
+    bool here = reload_after(h, r, true);
     snprintf(msg, sizeof(msg), "%s%s", here ? "" : "the message you were on is gone; ", said);
     list_message(fslist_list(r->view), msg);
 }
@@ -464,7 +471,7 @@ static void start_move(fshost_t *h, reader_t *r, const char *typed) {
 
 // A move's end: the row goes (the record is MOVE-marked and the list is read again), and the
 // command's own line says why not if it didn't.
-static void move_done(reader_t *r, const char *text, size_t len, bool failed) {
+static void move_done(fshost_t *h, reader_t *r, const char *text, size_t len, bool failed) {
     char said[PROMPT_MSG_MAX], msg[PROMPT_MSG_MAX];
     last_line(text, len, said, sizeof(said));
     if (failed || !said[0])
@@ -472,13 +479,13 @@ static void move_done(reader_t *r, const char *text, size_t len, bool failed) {
     else
         snprintf(msg, sizeof(msg), "moved to %.60s; the server follows at the next sync",
                  r->target);
-    reload_after(r, false);
+    reload_after(h, r, false);
     list_message(fslist_list(r->view), msg);
 }
 
 // Ctrl-C while a sync or a move runs: it is ended, its own cancel path saving what it keeps and
 // giving the lock back.
-static void stop_job(reader_t *r) {
+static void stop_job(fshost_t *h, reader_t *r) {
     char *text;
     size_t len;
     bool failed;
@@ -487,9 +494,9 @@ static void stop_job(reader_t *r) {
     shell_capture_feed(r->sh, true, &text, &len, &failed, &why);
     r->job = JOB_NONE;
     if (was == JOB_SYNC)
-        sync_done(r, "", 0, false, true);
+        sync_done(h, r, "", 0, false, true);
     else
-        move_done(r, "stopped", 7, true);
+        move_done(h, r, "stopped", 7, true);
 }
 
 // --- reading: Enter, Right and J K ---------------------------------------------------------------
@@ -583,9 +590,9 @@ static void pump(fshost_t *h, reader_t *r) {
     r->job = JOB_NONE;
     if (was == JOB_SYNC || was == JOB_MOVE) {
         if (was == JOB_SYNC)
-            sync_done(r, text ? text : "", text ? len : 0, failed, false);
+            sync_done(h, r, text ? text : "", text ? len : 0, failed, false);
         else
-            move_done(r, text ? text : "", text ? len : 0, failed);
+            move_done(h, r, text ? text : "", text ? len : 0, failed);
     } else if (r->render == MIME_VIEW_DONE)
         open_pager(h, r);
     else if (r->render == MIME_VIEW_STOPPED)
@@ -714,7 +721,7 @@ static void client_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, b
         if (r->job == JOB_READ)
             stop_read(r);
         else if (r->job)
-            stop_job(r);
+            stop_job(h, r);
     } else if (tagged) {
         list_message(l, "the mail reader has no tagged rows");
     } else if (r->job) {
