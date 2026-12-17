@@ -241,7 +241,7 @@ int shell_write_space(shell_t *sh) {
     return 1024;
 }
 
-// rm -r's one line per run (rm.c); the tree itself is test_rm_fatfs's, on real FatFs.
+// rm -r's one line per run (rm.c); the tree itself is test_rm's, on this card and over ext4.
 static char logged[512];
 
 void log_msg(int priority, const char *fmt, ...) {

@@ -38,6 +38,7 @@
 #include "core/log.h"
 #include "files/files.h"
 #include "files/stage.h"
+#include "fs/fs.h"
 #include "net/http.h"
 #include "time/timeconv.h"
 #include "time/timesync.h"
@@ -347,7 +348,11 @@ static bool show_and_ask(shell_t *sh, add_job_t *j) {
         return finish(j);
     }
     drop_pending();
-    pending = heap_alloc(HEAP_CERTS, sizeof(*pending));
+    // Bulk (docs/design/psram.md §5): a public certificate and its names, copied in here and out
+    // into the new file's buffer (add_root()), on core 0's main loop; never itself handed to a
+    // file call (§3.2). A fallback takes SRAM as the plain allocation before did
+    // (heap_alloc_bulk_unreserved(): no reserve kept, no pressure raised).
+    pending = heap_alloc_bulk_unreserved(HEAP_CERTS, sizeof(*pending));
     if (!pending)
         return fail(sh, j, "out of memory");
     memcpy(pending->der, j->cur, j->cur_len);
@@ -598,12 +603,23 @@ static bool add_step(shell_t *sh, void *arg, bool cancel) {
 
 // --- write and approve (§4.5) --------------------------------------------------------------------
 
+// A block a file call reaches: the stage, with its handle, and the new file's text, which
+// fs_write() reads. Bulk (docs/design/psram.md §5) where the file layer takes PSRAM
+// (FS_BUFFERS_IN_PSRAM: ext4), with no reserve kept as for the job (heap_alloc_bulk_unreserved());
+// else a DMA target, internal (§3.2).
+static void *file_alloc(size_t n) {
+#if FS_BUFFERS_IN_PSRAM
+    return heap_alloc_bulk_unreserved(HEAP_CERTS, n);
+#else
+    return heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, n);
+#endif
+}
+
 // The new file, staged and put in place: a power cut leaves the old file or the new one, and the
 // sweep at mount settles a cut commit (files/stage.h). The stage is on the heap: its file handle
 // is too big for this frame. FS_OK, or why not (the file is then as it was).
 static fs_err_t write_file(const fs_cred_t *who, const uint8_t *data, size_t len) {
-    // DMA target: embeds a FIL in its file handle (psram.md §3.2)
-    stage_t *st = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, sizeof(*st));
+    stage_t *st = file_alloc(sizeof(*st));      // its handle
     if (!st)
         return FS_NOMEM;
     fs_err_t err = stage_open(st, who, CERTSTORE_FILE);
@@ -638,8 +654,7 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         text[0] = '\0';
     // A DER file is written again as PEM, about 1.37 times its size (#534, audit F136).
     size_t cap = certchain_append_cap(old, old_len, p->len);
-    // DMA target: fs_write's buffer (psram.md §3.2)
-    out = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, cap);
+    out = file_alloc(cap);                      // fs_write()'s buffer
     if (!out) {
         shell_eprintf(sh, CMD ": out of memory\n");
         goto out;
@@ -756,7 +771,14 @@ static bool certadd_start(shell_t *sh, char *args) {
     if (shell_question_taken(sh, CMD, SHELL_QUESTIONS(asking)))
         return false;
     drop_pending();                             // a question left unanswered by an earlier run
-    add_job_t *j = heap_zalloc(HEAP_CERTS, sizeof(*j));
+    // Bulk (docs/design/psram.md §5): the chain the server sent and the certificates fetched, all
+    // public, and the job's names. Filled on core 0's main loop only: the chain by on_chain() from
+    // tls.c's verify callback, inside wolfSSL_connect() under tls_poll(); the body by http_read(),
+    // which copies out of the request's own buffer; never from lwIP's callbacks (§3.4). No member
+    // is a file's buffer or is handed to lwIP (§3.2): tls_open_ex() copies the host name and the
+    // extra root. A fallback takes SRAM as the plain allocation before did
+    // (heap_alloc_bulk_unreserved(): no reserve kept, no pressure raised).
+    add_job_t *j = heap_zalloc_bulk_unreserved(HEAP_CERTS, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, CMD ": out of memory\n");
         return false;
