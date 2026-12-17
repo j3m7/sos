@@ -141,6 +141,10 @@ typedef struct {
     size_t open_row, key_row;
     int key, result;
     bool key_tagged, cancelled;
+    int answers, answer_id, answer_choice;
+    size_t answer_row;
+    bool answer_cancelled;
+    char answer_text[PROMPT_TEXT_MAX + 1];
     // What its step does.
     int arrive;                             // this many messages come in at the next step
     uint64_t next_step;                     // what the step answers
@@ -235,6 +239,10 @@ static void folder_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, b
         fshost_close(h, 42);
     if (key == 'm')
         fshost_message(h, "nothing to send");
+    if (key == 'a')
+        CHECK(list_ask(l, 5, "Save to: ", NULL, 20));
+    if (key == 'p')
+        CHECK(list_choose(l, 6, "purge? (y/n)", "yn"));
     if (i == LIST_NO_ROW)
         return;
     if (key == 't') {
@@ -254,6 +262,21 @@ static void folder_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, b
                 now = r;
         list_changed(l, now);
     }
+}
+
+static void folder_answer(fshost_t *h, fslist_t *v, void *arg, const list_answer_t *a, size_t i) {
+    folder_t *f = arg;
+    (void)h;
+    CHECK(v == view);
+    f->answers++;
+    f->answer_id = a->id;
+    f->answer_row = i;
+    f->answer_cancelled = a->cancelled;
+    f->answer_choice = a->choice;
+    snprintf(f->answer_text, sizeof(f->answer_text), "%s", a->text ? a->text : "(none)");
+    // "Save to: " answered with a name ending in '!': asked again, from what was typed.
+    if (a->id == 5 && a->text && a->text[0] && a->text[strlen(a->text) - 1] == '!')
+        CHECK(list_ask(fslist_list(v), 5, "Save to: ", a->text, 20));
 }
 
 static uint64_t folder_step(fshost_t *h, fslist_t *v, void *arg) {
@@ -299,6 +322,7 @@ static void folder_closed(void *arg, bool cancelled) {
 static const fslist_client_t folder_client = {
     .open = folder_open,
     .key = folder_key,
+    .answer = folder_answer,
     .step = folder_step,
     .result = folder_result,
     .closed = folder_closed,
@@ -350,7 +374,7 @@ static bool pass(void) {
 static void open_folder_with(size_t n, const fslist_client_t *client) {
     reset(n);
     host = fshost_new();
-    view = fslist_new(client, &folder, "inbox", folder_source(), "tdmx");
+    view = fslist_new(client, &folder, "inbox", folder_source(), "tdmxap");
     CHECK(host && view);
     view_block = view;
     fslist_run(view, host, &sh);
@@ -484,6 +508,55 @@ TEST(a_key_for_the_tagged_rows_says_so) {
     CHECK(!folder.key_tagged);
     CHECK(!strcmp(t_line(2), "  message 006"));
     CHECK(strstr(status(), "3/27") != NULL);
+    CHECK(!job(&sh, job_arg, true));
+}
+
+// The program's own questions, answered through the view with the cursor's row.
+TEST(the_programs_question_is_answered_through_the_view) {
+    open_folder(30);
+    type("jj");
+    key('a');
+    CHECK(!strncmp(status(), "Save to:", 8));
+    type("Arch q");                         // q is text there, not a quit
+    CHECK(running);
+    CHECK(!strcmp(status(), "Save to: Arch q"));
+    key('\r');
+    CHECK_EQ(folder.answers, 1);
+    CHECK_EQ(folder.answer_id, 5);
+    CHECK_EQ(folder.answer_row, 2);
+    CHECK(!folder.answer_cancelled);
+    CHECK(!strcmp(folder.answer_text, "Arch q"));
+    CHECK(strstr(status(), "3/30") != NULL);
+    key('a');                               // asked again from the answer's callback
+    type("Junk!\r");
+    CHECK_EQ(folder.answers, 2);
+    CHECK(!strcmp(status(), "Save to: Junk!"));
+    key(0x7f);
+    key('\r');
+    CHECK_EQ(folder.answers, 3);
+    CHECK(!strcmp(folder.answer_text, "Junk"));
+    folder.answers = 1;
+    key('p');
+    CHECK(!strcmp(status(), "purge? (y/n)"));
+    fshost_message(host, "can't open another view");   // the host's words wait under it
+    pass();
+    CHECK(!strcmp(status(), "purge? (y/n)"));
+    folder.arrive = 2;                      // new mail while it is asked: the step still runs
+    pass();
+    CHECK(!strcmp(status(), "purge? (y/n)"));
+    key(CTRL_C);
+    CHECK_EQ(folder.answers, 2);
+    CHECK_EQ(folder.answer_id, 6);
+    CHECK(folder.answer_cancelled);
+    CHECK_EQ(folder.answer_row, 4);         // the cursor followed its message
+    CHECK(!strcmp(t_line(2), "  message 003"));   // ... on the same screen row
+    CHECK_EQ(strlen(t_rev_line(2)), 80);
+    CHECK(!job(&sh, job_arg, true));
+    open_folder_with(30, &quiet_client);    // no answer callback: dropped
+    CHECK(list_choose(fslist_list(view), 1, "ok? (y/n)", "yn"));
+    key('y');
+    CHECK(running);
+    CHECK(strstr(status(), "1/30") != NULL);
     CHECK(!job(&sh, job_arg, true));
 }
 
@@ -645,7 +718,7 @@ static void under_result_fn(fshost_t *h, void *self, int result) {
 static void under_key(fshost_t *h, void *self, int k) {
     (void)self;
     if (k == 'l') {
-        view = fslist_new(&folder_client, &folder, "inbox", folder_source(), "tdmx");
+        view = fslist_new(&folder_client, &folder, "inbox", folder_source(), "tdmxap");
         CHECK(view != NULL);
         view_block = view;
         if (!fslist_show(view, h)) {
@@ -822,6 +895,7 @@ TEST_MAIN(
     RUN(enter_on_an_empty_list_is_not_passed_on);
     RUN(the_programs_keys_come_with_the_row);
     RUN(a_key_for_the_tagged_rows_says_so);
+    RUN(the_programs_question_is_answered_through_the_view);
     RUN(q_closes_it_with_result_0);
     RUN(ctrl_l_asks_the_terminal_its_size);
     RUN(a_searchs_progress_follows_the_clock);

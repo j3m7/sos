@@ -852,7 +852,9 @@ static void text_is(const char *want) {
         fprintf(stderr, "  text \"%s\"\n  want \"%s\"\n", got, want);
 }
 
-#define CHECK_MSG(sub) CHECK(strstr(ed.prompt.msg, (sub)) != NULL)
+// The bottom line's words: an open choice's question, else the message.
+#define LINE_WORDS (ed.prompt.mode == PROMPT_CHOICE ? ed.prompt.question : ed.prompt.msg)
+#define CHECK_MSG(sub) CHECK(strstr(LINE_WORDS, (sub)) != NULL)
 
 TEST(shift_selects_both_ways_and_copies) {
     open_text("hello world\nsecond\n", 6, 40);
@@ -1139,7 +1141,7 @@ static void replace(const char *what, const char *with) {
 
 #define CHECK_ASKING(from, to) CHECK(ed.replacing == EDITOR_REP_EACH && ed.selecting &&      \
                                      ed.mark == (from) && ed.cursor == (to) &&             \
-                                     strstr(ed.prompt.msg, "replace? Y yes") != NULL)
+                                     strstr(LINE_WORDS, "replace? Y yes") != NULL)
 
 TEST(replace_asks_for_each_match) {
     open_text("cat dog cat", 6, 40);

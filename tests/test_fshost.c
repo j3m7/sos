@@ -821,9 +821,8 @@ TEST(a_bigger_row_scratch_refused_keeps_the_old_width) {
     CHECK_EQ(released_dirty, 0);
 }
 
-// The refusal is said only once the top view's bottom line shows nothing else: a choice's
-// question is its message (its keys would go on answering a question no longer shown), a text
-// prompt would hide it, and progress or a message just shown would be lost.
+// The refusal is said only once the top view's bottom line shows nothing else: under a question
+// or a text prompt it would wait unseen, and progress or a message just shown would be lost.
 TEST(a_refusal_waits_for_an_empty_bottom_line) {
     fake_t *base = start();
     fshost_t *h = host();
@@ -833,15 +832,22 @@ TEST(a_refusal_waits_for_an_empty_bottom_line) {
     resize_to(30, 200);
     pass();
     pass();
-    CHECK(!strcmp(base->prompt.msg, "Save changes? (y/n)"));
+    CHECK(!strcmp(base->prompt.question, "Save changes? (y/n)"));
+    CHECK_EQ(base->prompt.msg[0], '\0');    // not put under the question either
     CHECK_EQ(base->prompt.mode, PROMPT_CHOICE);
     CHECK_EQ(base->cols, 80);
+    CHECK_EQ(h->cols_refused, 200);
     CHECK_EQ(prompt_key(&base->prompt, 'y'), PROMPT_CHOSE);
+    pass();                                 // answered: the line is empty
+    CHECK(!strcmp(base->prompt.msg, "not enough free memory to draw 200 columns: using 80"));
+    // A message just shown: until the key that clears it.
+    prompt_message(&base->prompt, "saved, 11 bytes");
+    resize_to(30, 250);
     pass();
-    CHECK(!strcmp(base->prompt.msg, "Save changes? (y/n)"));    // still shown, until a key
+    CHECK(!strcmp(base->prompt.msg, "saved, 11 bytes"));
     CHECK_EQ(prompt_key(&base->prompt, 'x'), PROMPT_NOT_MINE);
     pass();
-    CHECK(!strcmp(base->prompt.msg, "not enough free memory to draw 200 columns: using 80"));
+    CHECK(!strcmp(base->prompt.msg, "not enough free memory to draw 250 columns: using 80"));
     // A text prompt, then progress.
     prompt_message(&base->prompt, "");
     prompt_ask(&base->prompt, "Search: ", NULL, PROMPT_TEXT_MAX, 0);

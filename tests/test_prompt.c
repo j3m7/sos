@@ -314,6 +314,35 @@ TEST(a_narrow_screen_cuts_the_text_and_keeps_the_cursor_on_it) {
     CHECK_EQ(col, 6);
 }
 
+// A message while a choice is open waits under it (a sync's words don't hide the question),
+// and a text prompt may start from its own last answer.
+TEST(a_message_waits_under_a_choice) {
+    prompt_init(&p);
+    prompt_message(&p, "old words");
+    prompt_choose(&p, "purge? (y/n)", "yn");
+    CHECK(prompt_shown(&p));
+    CHECK(!strcmp(row(40), "purge? (y/n)"));
+    prompt_message(&p, "3 new");
+    CHECK(!strcmp(row(40), "purge? (y/n)"));
+    prompt_message(&p, "");
+    CHECK(prompt_shown(&p));
+    CHECK(!strcmp(row(40), "purge? (y/n)"));
+    prompt_message(&p, "5 new");
+    CHECK_EQ(prompt_key(&p, 'y'), PROMPT_CHOSE);
+    CHECK(!strcmp(row(40), "5 new"));
+    prompt_choose(&p, "again? (y/n)", "yn");        // the message before it is gone
+    CHECK_EQ(prompt_key(&p, 'n'), PROMPT_CHOSE);
+    CHECK(!prompt_shown(&p));
+
+    prompt_ask(&p, "Limit: ", "abc", 64, 0);
+    CHECK_EQ(prompt_key(&p, 'd'), PROMPT_TYPING);
+    CHECK_EQ(prompt_key(&p, '\r'), PROMPT_ENTER);
+    prompt_ask(&p, "Limit: ", prompt_text(&p), 64, 0);
+    CHECK(!strcmp(prompt_text(&p), "abcd"));
+    prompt_ask(&p, "Limit: ", prompt_text(&p), 2, 0);
+    CHECK(!strcmp(prompt_text(&p), "ab"));
+}
+
 TEST(a_message_or_a_choice_has_no_cursor) {
     int col = 0;
     prompt_init(&p);
@@ -371,5 +400,6 @@ TEST_MAIN(
     RUN(a_text_prompt_draws_its_label_and_text);
     RUN(wide_characters_count_their_columns);
     RUN(a_narrow_screen_cuts_the_text_and_keeps_the_cursor_on_it);
+    RUN(a_message_waits_under_a_choice);
     RUN(a_message_or_a_choice_has_no_cursor);
 )
