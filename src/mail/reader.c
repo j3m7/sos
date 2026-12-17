@@ -64,6 +64,7 @@
 #include "mail/sync.h"
 #include "shell/charwidth.h"
 #include "shell/keys.h"
+#include "shell/termtext.h"
 
 #define CTRL_C        0x03
 #define READER_SRAM   (12u << 10)   // the host, the list and this block: internal RAM (design §6)
@@ -1008,7 +1009,7 @@ static size_t char_at(const char *s, size_t len, size_t at, size_t *cols) {
     } else {
         n = 1;
     }
-    int w = n == 1 ? 1 : charwidth(cp);
+    int w = n == 1 || termtext_hidden(cp) ? 1 : charwidth(cp);   // hidden: drawn as one '?'
     *cols = w < 0 ? 1 : (size_t)w;
     return n;
 }
@@ -1081,22 +1082,33 @@ static void fit_question(reader_t *r, size_t cols) {
         return;
     }
     fit_address(r->ask_to, cols - fixed, to, sizeof(to));
+    // The prompt takes 127 bytes (PROMPT_MSG_MAX) and the answers must be in them: an address of
+    // multi-byte characters is cut to 60 bytes, the subject to what the bytes leave.
+    size_t to_bytes = strlen(to);
+    if (to_bytes > 60) {
+        size_t from = utf8_tail(to, to_bytes, 56);
+        memmove(to + 3, to + from, to_bytes - from + 1);
+        memcpy(to, "…", 3);
+    }
     size_t room = cols - fixed - text_cols(to, strlen(to));
     size_t overhead = strlen("\"\" ");            // the quotes and a space
     const char *subject = r->ask_subject[0] ? r->ask_subject : "(no subject)";
     size_t sub_len = strlen(subject);
+    size_t bytes = cap - 1 - (strlen("Send to ") + strlen(to) + strlen(more) + strlen("? ") +
+                              sizeof(tail) - 1 + overhead + strlen("…"));
     sub[0] = '\0';
-    if (room >= overhead + 4) {
+    if (room >= overhead + 4 && bytes >= 8) {
         room -= overhead;
-        if (text_cols(subject, sub_len) <= room)
+        if (text_cols(subject, sub_len) <= room && sub_len <= bytes) {
             snprintf(sub, sizeof(sub), "\"%s\" ", subject);
-        else
-            snprintf(sub, sizeof(sub), "\"%.*s…\" ", (int)start_bytes(subject, sub_len, room - 1),
-                     subject);
+        } else {
+            size_t keep = start_bytes(subject, sub_len, room - 1);
+            keep = utf8_cut(subject, keep, bytes);
+            snprintf(sub, sizeof(sub), "\"%.*s…\" ", (int)keep, subject);
+        }
     }
-    // The prompt takes 127 bytes (PROMPT_MSG_MAX): what the pieces hold past that is cut here.
-    char whole[256];
-    snprintf(whole, sizeof(whole), "Send %.90sto %.90s%s? %s", sub, to, more, tail);
+    char whole[sizeof(sub) + sizeof(to) + 64];
+    snprintf(whole, sizeof(whole), "Send %sto %s%s? %s", sub, to, more, tail);
     utf8_copy(out, cap, whole);
 }
 

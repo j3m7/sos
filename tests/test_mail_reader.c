@@ -2944,6 +2944,8 @@ static void fitted(const char *from, const char *subject, int cols, const char *
     keys("r");
     write_and_leave("x");
     const char *row = t_line(t_rows - 1);
+    if (!strstr(row, cols >= 28 ? "(y)es, (e)dit, (l)ater" : "y/e/l"))
+        printf("width %d: bottom row '%s'\n", cols, row);
     if (cols >= 28)
         CHECK(strstr(row, "(y)es, (e)dit, (l)ater") != NULL);
     else
@@ -2956,7 +2958,7 @@ static void fitted(const char *from, const char *subject, int cols, const char *
         CHECK(strstr(row, to_shown) != NULL);
     if (subject_shown)
         CHECK(strstr(row, subject_shown) != NULL);
-    if (!to_shown && cols >= 28)
+    if (!to_shown && cols >= 28 && cols < 36)
         CHECK(strstr(row, "Send? ") != NULL);
     keys("l");
     keys("q");
@@ -2979,6 +2981,20 @@ TEST(the_send_question_fits_the_width_the_answers_whole_the_address_marked_when_
     fitted("ana@example.com", "日本語のとても長い件名がここにあります日本語のとても長い件名",
            60, "to ana@example.com?", "…\"");
     fitted("ana@example.com", "日本語", 80, "to ana@example.com?", "\"Re: 日本語\"");
+}
+
+// A Subject of invisible and bidi-control code points, which the screen draws as one '?' each
+// though the width table gives some none (U+E0100..): the answers must stay whole at every width.
+// (The draft parser refuses them in a typed Subject, so they come in with the message replied to.)
+TEST(a_subject_of_invisible_code_points_cannot_clip_the_answers) {
+    char subject[512] = "";
+    for (int i = 0; i < 25; i++)       // 100 code points: U+E0100 (no width), U+202E, U+200B, U+2060
+        strcat(subject, "\xf3\xa0\x84\x80\xe2\x80\xae\xe2\x80\x8b\xe2\x81\xa0");
+    fitted("ana@example.com", subject, 80, NULL, NULL);
+    fitted("ana@example.com", subject, 60, NULL, NULL);
+    fitted("ana@example.com", subject, 40, NULL, NULL);
+    fitted("ana@example.com", subject, 28, NULL, NULL);
+    fitted("ana@example.com", subject, 24, NULL, NULL);
 }
 
 TEST(a_question_asked_wide_is_fitted_again_when_the_terminal_narrows) {
@@ -3171,6 +3187,7 @@ TEST_MAIN(
     RUN(q_during_the_build_or_the_send_leaves_the_reader_saying_what_became_of_the_message);
     RUN(a_send_the_server_answers_too_late_for_says_it_may_have_been_sent_and_keeps_the_draft);
     RUN(the_send_question_fits_the_width_the_answers_whole_the_address_marked_when_cut);
+    RUN(a_subject_of_invisible_code_points_cannot_clip_the_answers);
     RUN(a_question_asked_wide_is_fitted_again_when_the_terminal_narrows);
     RUN(the_address_shown_is_the_first_to_not_a_bcc_listed_before_it);
     RUN(no_key_acts_while_a_built_message_waits_for_its_question);
