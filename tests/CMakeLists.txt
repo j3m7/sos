@@ -2341,8 +2341,8 @@ sos_fuzz(sftp_fs ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/sftp_fs.c $
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
-# The shell's paths: path_resolve() and path_is_protected() against how FatFs reads the result
-# on exFAT (tests/fuzz/fat_model.h).
+# The shell's paths: path_resolve() and path_is_protected() against how the card reads the
+# result: ext4 (tests/fuzz/ext4_model.h) and, while FatFs is built, exFAT (tests/fuzz/fat_model.h).
 sos_fuzz(path ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(psheap ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})    # the PSRAM pool (TLSF)
 sos_fuzz_use(psheap INCLUDE ${SOS_ROOT}/lib/tlsf)
@@ -2631,6 +2631,12 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
     target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024)
     target_link_libraries(test_fs_diff PRIVATE sos_ext4_host)
     add_test(NAME fs_diff COMMAND test_fs_diff)
+    # The fuzz targets' model of how ext4 reads a path (tests/fuzz/ext4_model.h), held against
+    # the ext4 backend itself: the judge of the SFTP and path targets, judged.
+    add_executable(test_ext4_model test_ext4_model.c ${FS_EXT4_TEST_SOURCES})
+    target_include_directories(test_ext4_model PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+    target_link_libraries(test_ext4_model PRIVATE sos_ext4_host)
+    add_test(NAME ext4_model COMMAND test_ext4_model)
     # Allocation failures: every allocation of the workload failed in turn (test_ext4_nomem.c).
     # A by-hand tool, not a test (decision 32, docs/design/ext4.md §12): built, not run by ctest.
     add_executable(test_ext4_nomem test_ext4_nomem.c)
