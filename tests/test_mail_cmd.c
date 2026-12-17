@@ -1439,6 +1439,44 @@ TEST(add_by_root_over_ssh) {
     stub_done();
 }
 
+// The other account changes are root's too: an ordinary user's `mail remove` and `mail sent` are
+// refused before any question, saying so, and the account stays as it was; root over SSH gets
+// them (the console, root's other channel, is the second pass of each).
+TEST(remove_and_sent_refused_to_an_ordinary_user) {
+    world(false);
+    stub_answers(1, (const char *[]){"y"});
+    CHECK(MAIL("mail", "remove", ACCOUNT));
+    CHECK(stub_said("mail remove: needs root"));
+    CHECK(W.sh.ask.fn == NULL && W.asked == 0u);
+    CHECK(mail_store_exists(ACCOUNT));
+    stub_done();
+    world(false);
+    CHECK(MAIL("mail", "sent", ACCOUNT, "append"));
+    CHECK(stub_said("mail sent: needs root"));
+    mail_account_t a;
+    CHECK(mail_store_load(ACCOUNT, &a) == NULL && !a.sent_append);
+    memset(&a, 0, sizeof(a));
+    stub_done();
+}
+
+TEST(remove_and_sent_by_root_over_ssh) {
+    world(false);
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "sent", ACCOUNT, "append"));
+    CHECK(!stub_said("needs root"));
+    mail_account_t a;
+    CHECK(mail_store_load(ACCOUNT, &a) == NULL && a.sent_append);
+    memset(&a, 0, sizeof(a));
+    stub_done();
+    world(false);
+    W.ssh_root = true;
+    stub_answers(1, (const char *[]){"y"});
+    CHECK(MAIL("mail", "remove", ACCOUNT));
+    CHECK(!stub_said("needs root"));
+    CHECK(!mail_store_exists(ACCOUNT));
+    stub_done();
+}
+
 // Ctrl-C at the password: nothing saved, nothing connected, and mail add can start again.
 TEST(add_cancelled_at_the_password) {
     stub_reset();
@@ -1581,7 +1619,7 @@ static void call_sweep(void (*setup)(void), int argc, const char *const *argv) {
 
 static void synced_console(void) {
     synced();
-    W.console = true;                       // mail sent is the console's
+    W.ssh_root = true;                      // mail sent is root's, over SSH too
 }
 
 TEST(sent_short_of_memory) {               // mail_store_set_sent(): the account rewritten
@@ -2174,6 +2212,8 @@ TEST_MAIN(
     FREED(RUN(send_refused_when_the_account_changed));
     FREED(RUN(add_refused_to_an_ordinary_user));
     FREED(RUN(add_by_root_over_ssh));
+    FREED(RUN(remove_and_sent_refused_to_an_ordinary_user));
+    FREED(RUN(remove_and_sent_by_root_over_ssh));
     FREED(RUN(root_over_ssh_holds_the_question_and_the_console_is_refused));
     FREED(RUN(add_cancelled_at_the_password));
     FREED(RUN(add_login_refused));

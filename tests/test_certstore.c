@@ -377,6 +377,58 @@ TEST(a_second_approve_is_refused_while_the_first_is_asking) {
     asked = NULL;
 }
 
+// `tls roots approve` and `forget` are root's, on any channel: an ordinary user's shell, over SSH
+// or on the console's channel, is refused with what would work, is asked nothing, and the saved
+// approval is as it was. Root over SSH approves and forgets.
+TEST(approve_and_forget_are_roots_on_any_channel) {
+    static const shell_io_t io_ssh = {.name = "ssh", .console = false};
+    const char *names[] = {"root_a", NULL};
+    for (int who = 0; who < 3; who++) {
+        memset(config.certs_hash, 0, sizeof(config.certs_hash));
+        card_put(names);
+        static shell_t u;
+        memset(&u, 0, sizeof(u));
+        u.io = who == 2 ? &io_console : &io_ssh;
+        u.uid = who == 0 ? 0 : 1000;
+        snprintf(u.user, sizeof(u.user), "%s", who == 0 ? "root" : "alice");
+        nth_bind(&u);
+        out[0] = '\0';
+        job_failed = false;
+        asked = NULL;
+        char args[] = "approve";
+        certstore_command(&u, args);
+        if (who == 0) {
+            CHECK(asked != NULL);
+            char yes[] = "yes";
+            u.ask.fn = NULL;
+            asked(&u, yes, NULL);
+            CHECK(approved());
+            out[0] = '\0';
+            char fg[] = "forget";
+            certstore_command(&u, fg);
+            CHECK(!approved());
+            CHECK(strstr(out, "needs root") == NULL);
+        } else {
+            CHECK(asked == NULL);
+            CHECK(!approved());
+            CHECK(strstr(out, "tls roots: needs root: log in as root (ssh root@<host>) or use "
+                              "the serial console\n") != NULL);
+            pin_as_is();
+            out[0] = '\0';
+            char fg[] = "forget";
+            certstore_command(&u, fg);
+            CHECK(approved());                          // still pinned: nothing forgotten
+            CHECK(strstr(out, "needs root") != NULL);
+            CHECK(strstr(out, "forgotten") == NULL);
+        }
+    }
+    asked = NULL;
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    nth_clear();
+    nth_bind(&sh);
+    nth_bind(&sh2);
+}
+
 TEST(approve_refuses_device_cert) {
     memset(config.certs_hash, 0, sizeof(config.certs_hash));
     const char *names[] = {"root_a", "dev_n", NULL};
@@ -707,6 +759,7 @@ int main(void) {
     RUN(load_root_refuses_non_ca);
     RUN(approve_ca_file);
     RUN(a_second_approve_is_refused_while_the_first_is_asking);
+    RUN(approve_and_forget_are_roots_on_any_channel);
     RUN(approve_refuses_device_cert);
     RUN(approve_refuses_no_keycertsign);
     RUN(approve_serial_zero_root);

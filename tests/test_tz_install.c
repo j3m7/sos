@@ -944,6 +944,38 @@ TEST(the_report_on_the_saved_zone) {
     finish();
 }
 
+// Setting the zone is root's on any channel, `timectl zone <name>` and `timectl zone utc`: an
+// ordinary user's shell, over SSH or on the console's channel, is refused with what would work
+// and the saved zone is as it was; root over SSH sets it, and takes it back to UTC.
+TEST(setting_the_zone_is_roots_on_any_channel) {
+    static const shell_io_t io_ssh = {.name = "ssh", .console = false};
+    for (int who = 0; who < 4; who++) {
+        start();
+        write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
+        tz("install --from " CARD_CONF "/zones.bundle");
+        CHECK(installed());
+        snprintf(config.tz_name, sizeof(config.tz_name), "Europe/Paris");
+        snprintf(config.tz_rule, sizeof(config.tz_rule), "CET-1CEST,M3.5.0,M10.5.0/3");
+        sh.io = who == 1 ? &io_console : &io_ssh;
+        sh.uid = who >= 2 ? 1000 : SHELL_UID_ROOT;      // root over SSH, the console, a user, a user
+        if (who == 3)
+            sh.io = &io_console;                        // an ordinary user on the console's channel
+        tz("Europe/Madrid");
+        bool allowed = who < 2;
+        CHECK(!strcmp(config.tz_name, allowed ? "Europe/Madrid" : "Europe/Paris"));
+        if (!allowed)
+            CHECK(strstr(out, "needs root: log in as root (ssh root@<host>) or use the serial "
+                              "console\n") != NULL);
+        out_len = 0;
+        out[0] = '\0';
+        tz("utc");
+        CHECK_EQ(config.tz_name[0] == '\0', allowed);
+        if (!allowed)
+            CHECK(strstr(out, "needs root") != NULL);
+        finish();
+    }
+}
+
 TEST_MAIN(
     bundle = read_host(TZ_BUNDLE);
     bundle_gz = read_host(TZ_BUNDLE_GZ);
@@ -960,6 +992,7 @@ TEST_MAIN(
     RUN(from_a_plain_or_gzipped_file);
     RUN(from_a_file_read_and_removed_as_the_consoles);
     RUN(from_is_roots_on_any_channel);
+    RUN(setting_the_zone_is_roots_on_any_channel);
     RUN(from_the_root_a_colon_or_a_directory_is_refused);
     RUN(from_takes_a_file_only_from_sys_or_var_conf);
     RUN(lines_are_read_as_f_gets_read_them);

@@ -435,6 +435,29 @@ TEST(adds_to_the_approved_file) {
     base_pem = NULL;
 }
 
+// `tls roots add` is root's on any channel: an ordinary user's shell, over SSH or on the console's
+// channel, is refused before anything is fetched or asked, and nothing is written.
+TEST(add_is_refused_to_an_ordinary_user) {
+    base_pem = NULL;
+    pins = 0;
+    for (int on_console = 0; on_console < 2; on_console++) {
+        shell_t user = {.io = on_console ? &io_console : &io_ssh, .uid = 1000, .user = "alice"};
+        out[0] = '\0';
+        job_failed = false;
+        job = NULL;
+        asked = NULL;
+        seen_reset();
+        char args[] = " test.example";
+        certadd_command(&user, args);
+        CHECK(job == NULL && asked == NULL);
+        CHECK_EQ(seen.opens, 0);
+        CHECK_EQ(pins, 0);
+        CHECK(job_failed);
+        CHECK(strstr(out, "tls roots add: needs root: log in as root (ssh root@<host>) or use the "
+                          "serial console\n") != NULL);
+    }
+}
+
 TEST(no_writes_nothing) {
     base_pem = NULL;
     pins = 0;
@@ -636,6 +659,7 @@ int main(void) {
 #endif
     RUN(adds_a_fetched_root);
     RUN(adds_to_the_approved_file);
+    RUN(add_is_refused_to_an_ordinary_user);
     RUN(no_writes_nothing);
     RUN(a_second_add_is_refused_while_anothers_question_is_open);
     RUN(an_idle_question_is_taken_over_by_another_root_shell);
