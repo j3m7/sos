@@ -528,12 +528,14 @@ add_test(NAME edit_cmd COMMAND test_edit_cmd)
 
 # src/edit/fsedit.c: the editor as a view of the full-screen host (#965), opened by a program on
 # text of its own: the save callback, how it ended, the caller's limit, the memory sizing, and the
-# editor over another view. heap_alloc_in() is wrapped to play a fragmented heap.
+# editor over another view. heap_alloc_in() and heap_zalloc_in() are wrapped to play a
+# fragmented and a full heap.
 add_executable(test_fsedit test_fsedit.c ${SOS_ROOT}/src/edit/fsedit.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_fsedit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_options(test_fsedit PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_alloc_in)
+target_link_options(test_fsedit PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_alloc_in
+    -Wl,--wrap=heap_zalloc_in)
 add_test(NAME fsedit COMMAND test_fsedit)
 
 # src/edit/prompt.c: the bottom line of a full-screen view: text prompts, choices, messages (#964).

@@ -36,10 +36,12 @@ typedef struct fsedit fsedit_t;
 typedef struct {
     // Ctrl-S: store the text. Read it with editor_export(fsedit_editor(v), ...) into `buf`
     // (`cap` bytes, the host's terminal buffer, free until this returns), a piece at a time, then
-    // say how it went with fsedit_saved(), before returning.
+    // say how it went with fsedit_saved(), before returning. NULL: Ctrl-S says the text can't
+    // be saved.
     void (*save)(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap);
     // The view is gone and its memory given back: `ended` is FSEDIT_* flags; `cancelled` when
-    // the session went away under it (unsaved changes are lost, as FSEDIT_DISCARDED says).
+    // the session went away under it (unsaved changes are lost, as FSEDIT_DISCARDED says; also
+    // set when the session went just as the user quit).
     // Free what `arg` holds. Called before the view under it gets its `result`. NULL: nothing
     // to do.
     void (*closed)(void *arg, int ended, bool cancelled);

@@ -73,6 +73,23 @@ void *__wrap_heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
         return NULL;
     return __real_heap_alloc_in(tag, cls, n);
 }
+// The view's own block can be refused too (heap_zalloc_in() wrapped; the host's comes from it as
+// well, so the test says when).
+static bool no_small_block;
+void *__real_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    return no_small_block ? NULL : __real_heap_zalloc_in(tag, cls, n);
+}
+// What heap_reclaim() (heaptag.c) asks to give memory back: the directory tables on the board.
+static size_t reclaim_gives;
+static int reclaims;
+void dirtable_reclaim(void);
+void dirtable_reclaim(void) {
+    reclaims++;
+    heap_spare += reclaim_gives;
+    reclaim_gives = 0;
+}
 // Blocks given back (heap_release() wrapped the same way): how many still held `release_mark`,
 // and how many there were.
 static const char *release_mark;
@@ -155,6 +172,9 @@ static void reset(void) {
     view = NULL;
     heap_spare = PLENTY;
     block_max = 0;
+    no_small_block = false;
+    reclaim_gives = 0;
+    reclaims = 0;
     release_mark = NULL;
     released_marked = released = 0;
 }
@@ -379,6 +399,29 @@ TEST(the_room_follows_what_the_heap_can_spare) {
     CHECK_EQ(why.most, 0);
 }
 
+// Short of the least room, the directory tables are asked for their memory first (#1008); with
+// enough to open, they are left alone.
+TEST(memory_others_can_give_back_is_asked_for_before_refusing) {
+    reset();
+    const char *t = "short\n";
+    CHECK(open_str(t));
+    CHECK_EQ(reclaims, 0);
+    CHECK(!job(&sh, job_arg, true));
+
+    heap_spare = heap_reserve() + 500;
+    reclaim_gives = 5000;
+    CHECK(open_str(t));
+    CHECK_EQ(reclaims, 1);
+    CHECK_EQ(fsedit_editor(view)->limit, 5500);
+    CHECK(!job(&sh, job_arg, true));
+
+    heap_spare = heap_reserve() + 500;                  // and nothing comes back: refused, with
+    CHECK(!open_str(t));                                // what there is after asking
+    CHECK_EQ(reclaims, 2);
+    CHECK_EQ(why.err, FSEDIT_NO_MEMORY);
+    CHECK_EQ(why.most, 500);
+}
+
 // A fragmented heap: no block of the full size, so the room is halved until one is had, or
 // until 1 KB of room can't be had either.
 TEST(the_room_is_halved_when_no_block_that_size_is_free) {
@@ -428,6 +471,79 @@ TEST(nothing_of_the_text_is_left_in_what_is_given_back) {
     CHECK_EQ(draft.closed, 0);
     fsedit_discard(NULL);                               // ignored
     release_mark = NULL;
+}
+
+// A view refused its text can be given other text: nothing is left over from the first try.
+TEST(a_refused_view_opens_on_other_text) {
+    reset();
+    static char big[5000];
+    memset(big, 'q', sizeof(big));
+    fshost_t *h = fshost_new();
+    view = fsedit_new(&draft_client, &draft);
+    CHECK(h && view);
+    CHECK(!fsedit_open_text(view, "draft", big, sizeof(big), 4096, &why));
+    CHECK_EQ(why.err, FSEDIT_TOO_BIG);
+    block_max = 500;
+    CHECK(!fsedit_open_text(view, "draft", big, 100, 4096, &why));
+    CHECK_EQ(why.err, FSEDIT_NO_BLOCK);
+    block_max = 0;
+    CHECK(fsedit_open_text(view, "draft", "ok\n", 3, 4096, &why));
+    CHECK_EQ(why.err, FSEDIT_OK);
+    fsedit_run(view, h, &sh);
+    key('!');
+    key(CTRL_S);
+    CHECK(!memcmp(draft.stored, "!ok\n", 4) && draft.stored_len == 4);
+    key(CTRL_Q);
+    CHECK(!running);
+    CHECK_EQ(draft.closed, 1);
+}
+
+// The text filled in by the caller (a file read straight into the editor's buffer), with CRLF
+// line ends: taken out for editing, put back on the way out.
+TEST(text_filled_in_place_keeps_its_line_ends) {
+    reset();
+    const char *t = "a\r\nb\r\n";
+    fshost_t *h = fshost_new();
+    view = fsedit_new(&draft_client, &draft);
+    CHECK(h && view);
+    char *fill = fsedit_open(view, "notes.txt", strlen(t), 0, &why);
+    CHECK(fill != NULL);
+    memcpy(fill, t, strlen(t));
+    fsedit_opened(view);
+    CHECK_EQ(editor_len(fsedit_editor(view)), 4);
+    fsedit_run(view, h, &sh);
+    key('x');
+    key(CTRL_S);
+    CHECK(!memcmp(draft.stored, "xa\r\nb\r\n", 7) && draft.stored_len == 7);
+    key(CTRL_Q);
+    CHECK(!running);
+}
+
+// A client with no callbacks: a save says it can't, and closing needs nothing of it.
+TEST(a_client_without_callbacks_is_read_and_left) {
+    reset();
+    static const fsedit_client_t none = {0};
+    fshost_t *h = fshost_new();
+    view = fsedit_new(&none, NULL);
+    CHECK(h && view && fsedit_open_text(view, "notes", "text\n", 5, 0, &why));
+    fsedit_run(view, h, &sh);
+    key('x');
+    key(CTRL_S);
+    CHECK(!strcmp(message(), "not saved: this text can't be saved from here"));
+    CHECK(fsedit_editor(view)->modified);
+    key(CTRL_Q);
+    key(CTRL_Q);
+    CHECK(!running);
+}
+
+// No memory for the view itself: the caller is told, and has nothing to give back.
+TEST(no_memory_for_the_view_is_null) {
+    reset();
+    no_small_block = true;
+    CHECK(fsedit_new(&draft_client, &draft) == NULL);
+    no_small_block = false;
+    CHECK_EQ(released, 0);
+    CHECK_EQ(draft.closed, 0);
 }
 
 // --- the editor over another view ---------------------------------------------------------------
@@ -567,8 +683,13 @@ TEST_MAIN(
     RUN(the_callers_limit_is_the_most_text);
     RUN(the_editors_own_limit_without_one);
     RUN(the_room_follows_what_the_heap_can_spare);
+    RUN(memory_others_can_give_back_is_asked_for_before_refusing);
     RUN(the_room_is_halved_when_no_block_that_size_is_free);
     RUN(nothing_of_the_text_is_left_in_what_is_given_back);
+    RUN(a_refused_view_opens_on_other_text);
+    RUN(text_filled_in_place_keeps_its_line_ends);
+    RUN(a_client_without_callbacks_is_read_and_left);
+    RUN(no_memory_for_the_view_is_null);
     RUN(a_view_opens_the_editor_and_learns_how_it_ended);
     RUN(a_full_stack_leaves_the_editor_with_its_opener);
     RUN(a_cancel_under_a_stacked_editor_reaches_its_client);

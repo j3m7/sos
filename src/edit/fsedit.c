@@ -43,7 +43,10 @@ static void view_key(fshost_t *h, void *self, int key) {
     fsedit_t *v = self;
     switch (editor_key(&v->ed, key)) {
     case EDITOR_SAVE:
-        v->client->save(h, v, v->arg, h->term.out, sizeof(h->term.out));
+        if (v->client->save)
+            v->client->save(h, v, v->arg, h->term.out, sizeof(h->term.out));
+        else
+            fsedit_saved(v, false, "not saved: this text can't be saved from here");
         break;
     case EDITOR_QUIT:
         fshost_close(h, ended(v));
@@ -169,6 +172,8 @@ static const char *size_text(char *buf, size_t cap, size_t n) {
 
 const char *fsedit_why_text(const fsedit_why_t *why, char *out, size_t cap) {
     char a[24], b[24];
+    if (cap)
+        out[0] = '\0';
     switch (why->err) {
     case FSEDIT_TOO_BIG:
         snprintf(out, cap, "too big to edit (%s, %s at most)", size_text(a, sizeof(a), why->len),
