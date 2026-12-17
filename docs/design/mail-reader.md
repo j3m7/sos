@@ -1,6 +1,6 @@
 # The mail reader, phase 1: a full-screen `mail` (design note, #967)
 
-Status (2026-12-17): **design, not built.** The user's decisions of 2026-12-16 are §1; the rest is
+Status (2026-12-17): **PR 1-6 built (the local reader); `$`, `s`, `r`, `g`, `m` and send are not.** The user's decisions of 2026-12-16 are §1; the rest is
 what the code allows, read from main (5b1344e7). It builds on the full-screen toolkit
 (`src/edit/README.md`: #963-#966, #1364), docs/design/email-sync.md (state, changes, sync),
 email-mime.md (render), email-send.md (drafts, send) and psram.md (heap classes). The heap figures
@@ -371,7 +371,10 @@ change later.
    when the first sync makes the folder, where the server's delimiter puts it, the mailbox is
    pointed there (`mailbox_retarget()`).
 8. **The words that name `$`** ("not on the card: $ fetches it", "not synced yet: $ syncs ...") are
-   the design's and are in the status row before `$` acts; the man page leaves them out.
+   the design's and are in the status row before `$` acts. PR 6 said `mail sync` instead until `$`
+   existed; PR 7 puts `$` back. An empty list is read again every 2 s (the list has no key for
+   it: another shell's sync, or a read that failed once, would be a dead end), only while the card
+   is the same and no job of the reader's runs.
 9. **`s` asks for the folder as typed text** (`list_ask()`, at most 64 bytes, the last answer to
    start from; a failed one stays to be mended), not from a list of the server's folders: the
    reader has no list of them (it would need a login), and `mail move` already checks the name

@@ -197,14 +197,16 @@ THE READER
         Tab            the next unread message
         q              leave the reader (it stops a sync or a move)
 
-    In the message the pager's keys work, and Left goes back to the list.
-    d, N, F and s act on the message and return to the list; J and K read
-    the next and the previous message. A key that can't act says why in
-    the status row ('deleted: u undeletes', 'not on the card'), and
-    nothing is printed; what a sync or a move says (its report, 'busy: a
-    mail command is running in another shell', no network, 'not enough
-    free memory for a sync') is on the bottom line. Replying and writing
-    aren't there yet: use the commands above. With the card out the rows
+    In the message the pager's keys work (Space and b page, j and k scroll,
+    / finds) except these, which are the reader's: Left goes back to the
+    list; d, N, F and s act on the message and return to the list; J and K
+    read the next and the previous message; h lists the keys that apply. A
+    key that can't act says why in the status row ('deleted: u undeletes',
+    'not on the card: $ fetches it'), and nothing is printed; what a sync
+    or a move says (its report, 'busy: a mail command is running in
+    another shell', no network, 'not enough free memory for a sync') is on
+    the bottom line. Replying and writing aren't there yet: use the
+    commands above. With the card out the rows
     already shown stay and changes are refused ('the card isn't mounted
     (sd mount)'); with another card in, the reader closes ('mail: the card
     changed').

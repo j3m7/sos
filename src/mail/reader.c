@@ -56,6 +56,7 @@
 #define TITLE_MAX     47            // what a list's status row holds of its title (list.h)
 #define ASK_TRASH     1             // a delete in Trash is permanent
 #define ASK_MOVE      2             // the folder a message moves to
+#define EMPTY_RETRY_US 2000000u     // an empty list is read again this often
 
 // The program's own keys in the list: d u N F (the keys string), and these.
 static const int codes_first[] = {'\t', KEY_RIGHT, CTRL_C, 0};
@@ -81,7 +82,9 @@ typedef struct {
     char shown[TITLE_MAX + 1];      // the folder as the user typed it (INBOX), cut for the title
     char folder[IMAP_TOKEN_MAX + 1];    // ... whole, for the sync and the move ("": INBOX)
     char title[TITLE_MAX + 1];      // "<account> <folder>"
-    char empty[96];                 // what the list says with no rows
+    char empty[2][96];              // what the list says with no rows: two, as it keeps the pointer
+    unsigned empty_cur;
+    uint64_t empty_at;              // when an empty list is read again (shell_now_us())
     files_card_t card;              // files_card_last() when the folder was opened
     const char *parting;            // why the reader is closing, said as the view closes
     bool window_failed;             // the card couldn't be read for a window: said once
@@ -164,23 +167,28 @@ static void src_window(void *ctx, size_t first, size_t n) {
         r->window_failed = true;
 }
 
-// What the list says with no rows, by how the folder was read (design §7).
+// What the list says with no rows, by how the folder was read (design §7). The words go in the
+// buffer not shown and the pointer moves only when they differ: list_set_empty() takes a string
+// that isn't changed in place.
 static void set_empty(reader_t *r) {
+    char *next = r->empty[!r->empty_cur];
     switch (mailbox_status(r->mb)) {
     case MAILBOX_NOT_SYNCED:
-        snprintf(r->empty, sizeof(r->empty), "not synced yet: $ syncs %s", r->shown);
+        snprintf(next, sizeof(r->empty[0]), "not synced yet: $ syncs %s", r->shown);
         break;
     case MAILBOX_INVALID:
-        snprintf(r->empty, sizeof(r->empty), "the folder's state isn't valid; sync it again");
+        snprintf(next, sizeof(r->empty[0]), "the folder's state isn't valid; sync it again");
         break;
     case MAILBOX_UNREADABLE:
-        snprintf(r->empty, sizeof(r->empty), "the folder can't be read from the card");
+        snprintf(next, sizeof(r->empty[0]), "the folder can't be read from the card");
         break;
     default:
-        snprintf(r->empty, sizeof(r->empty), "no messages");
+        snprintf(next, sizeof(r->empty[0]), "no messages");
         break;
     }
-    list_set_empty(fslist_list(r->view), r->empty);
+    if (strcmp(next, r->empty[r->empty_cur]))
+        r->empty_cur = !r->empty_cur;
+    list_set_empty(fslist_list(r->view), r->empty[r->empty_cur]);
 }
 
 // The state read again after a change (or a read that renamed a file): the cursor stays on its
@@ -362,6 +370,19 @@ static const char *wait_words(const reader_t *r) {
     }
 }
 
+// A folder that was never synced is read at the path its own name maps to; once it exists, where
+// the sync (this one, or another shell's) put it by the server's delimiter, the mailbox is pointed
+// there.
+static void retarget(reader_t *r) {
+    if (!r->folder[0] || mailbox_status(r->mb) != MAILBOX_NOT_SYNCED)
+        return;
+    char mapped[MAIL_FOLDER_MAX + 1], state[MAIL_SYNC_PATH_MAX], maildir[MAIL_SYNC_PATH_MAX];
+    if (mail_folder_resolve(files_cred(r->sh), r->account, r->folder, mapped, sizeof(mapped),
+                            state, sizeof(state)) &&
+        mail_folder_maildir(r->account, mapped, maildir, sizeof(maildir)))
+        mailbox_retarget(r->mb, maildir, state);
+}
+
 // The folder's state again, and the list: new mail on top with the cursor and its screen row kept
 // (by UID), the messages the server dropped gone, the summaries a sync made records for read
 // anew. A folder that had never been synced lives at a path the sync decided (the server's
@@ -377,13 +398,8 @@ static bool reload_after(fshost_t *h, reader_t *r, bool sync) {
     list_t *l = fslist_list(r->view);
     size_t row, was = mailbox_rows(r->mb);
     uint32_t cur = mailbox_uid(r->mb, list_cursor(l));
-    if (sync && r->folder[0] && mailbox_status(r->mb) == MAILBOX_NOT_SYNCED) {
-        char mapped[MAIL_FOLDER_MAX + 1], state[MAIL_SYNC_PATH_MAX], maildir[MAIL_SYNC_PATH_MAX];
-        if (mail_folder_resolve(files_cred(r->sh), r->account, r->folder, mapped, sizeof(mapped),
-                                state, sizeof(state)) &&
-            mail_folder_maildir(r->account, mapped, maildir, sizeof(maildir)))
-            mailbox_retarget(r->mb, maildir, state);
-    }
+    if (sync)
+        retarget(r);
     if (sync)
         mailbox_drop_summaries(r->mb);
     refresh(r);
@@ -518,8 +534,8 @@ static void render_job(shell_t *sh, void *arg) {
 }
 
 // Left, and the keys the list acts on: the pager's client closes the view with the key as the
-// result and takes nothing else (design §5). `u` is the pager's own (a message that is open is
-// not deleted), and r g m are not claimed until they act.
+// result (design §5), and it says the reader's keys for `h`. `u` is the pager's own (a message
+// that is open is not deleted), and r g m are not claimed until they act.
 static bool pager_key(fshost_t *h, void *arg, int key) {
     (void)arg;
     switch (key) {
@@ -533,6 +549,10 @@ static bool pager_key(fshost_t *h, void *arg, int key) {
         return true;
     case KEY_LEFT:
         fshost_close(h, 0);             // back
+        return true;
+    case 'h':
+    case '?':                           // the pager's help says `d` pages: here it deletes
+        fshost_message(h, "j/k line, Space/b page, d delete, N unread, F flag, s move, J/K other, q back");
         return true;
     default:
         return false;
@@ -765,7 +785,21 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
         list_message(l, "the folder's index can't be read from the card");
     }
     show_status(r, l);
-    return r->job ? FSHOST_NOW : FSHOST_NONE;
+    if (r->job)                                 // a sync, a move or a render runs: nothing else
+        return FSHOST_NOW;
+    if (mailbox_rows(r->mb) || card_of(r) != CARD_SAME)
+        return FSHOST_NONE;
+    // An empty list is read again now and then: another shell's sync, or a read that failed once,
+    // would otherwise leave it a dead end (no key acts on no row). No handle is kept between.
+    uint64_t now = shell_now_us();
+    if (now >= r->empty_at) {
+        retarget(r);
+        refresh(r);
+        if (mailbox_rows(r->mb))
+            list_goto(l, mailbox_first_unread(r->mb));
+        r->empty_at = now + EMPTY_RETRY_US;
+    }
+    return r->empty_at;
 }
 
 // The pager closed: its key is the list's to act on (design §5).
@@ -888,6 +922,7 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
     list_t *l = fslist_list(r->view);
     list_bind(l, back ? codes_over : codes_first);
     set_empty(r);
+    r->empty_at = shell_now_us() + EMPTY_RETRY_US;
     list_goto(l, mailbox_first_unread(r->mb));
     return r;
 }
@@ -897,6 +932,8 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
 typedef struct {
     unsigned n;                         // accounts that can be used
     unsigned total;                     // ... and every file in the accounts directory
+    files_card_t card;                  // files_card_last() when the list was made
+    const char *parting;                // why the list is closing: the card changed
     char name[MAIL_ACCOUNTS_MAX][MAIL_NAME_MAX + 1];
     char from[MAIL_ACCOUNTS_MAX][48];
 } accounts_t;
@@ -926,6 +963,15 @@ static void accounts_row(void *ctx, size_t i, char *out, size_t cap, size_t cols
 static void accounts_open(fshost_t *h, fslist_t *v, void *arg, size_t i) {
     accounts_t *s = arg;
     char why[160];
+    if (!sdcard_mounted()) {
+        list_message(fslist_list(v), "the card isn't mounted (sd mount)");
+        return;
+    }
+    if (files_card_last() != s->card) {         // the names on the screen are the old card's
+        s->parting = FILES_CARD_CHANGED;
+        fshost_close(h, 0);
+        return;
+    }
     reader_t *r = build(fshost_shell(h), s->name[i], NULL, true, why, sizeof(why));
     if (!r) {
         list_message(fslist_list(v), why);
@@ -943,6 +989,25 @@ static void accounts_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i,
         accounts_open(h, v, arg, i);
 }
 
+// A card put in meanwhile ends the list too (the folder's reader does the same over it).
+static uint64_t accounts_step(fshost_t *h, fslist_t *v, void *arg) {
+    accounts_t *s = arg;
+    (void)v;
+    if (sdcard_mounted() && files_card_last() != s->card) {
+        s->parting = FILES_CARD_CHANGED;
+        fshost_close(h, 0);
+        return FSHOST_NOW;
+    }
+    return FSHOST_NONE;
+}
+
+static void accounts_stop(fshost_t *h, fslist_t *v, void *arg, bool cancel) {
+    accounts_t *s = arg;
+    (void)v;
+    if (!cancel && s->parting)
+        fshost_say(h, true, "mail: %s", s->parting);
+}
+
 static void accounts_closed(void *arg, bool cancelled) {
     (void)cancelled;
     heap_release(HEAP_MAIL, arg);
@@ -951,6 +1016,8 @@ static void accounts_closed(void *arg, bool cancelled) {
 static const fslist_client_t accounts_client = {
     .open = accounts_open,
     .key = accounts_key,
+    .step = accounts_step,
+    .stop = accounts_stop,
     .closed = accounts_closed,
 };
 
@@ -983,6 +1050,7 @@ static void run_folder(shell_t *sh, const char *account, const char *folder) {
 // Several accounts: their list is the first view; Enter opens one's INBOX on top.
 static void run_accounts(shell_t *sh, accounts_t *s) {
     fshost_t *h = fshost_new();
+    s->card = files_card_last();
     list_source_t src = {.count = accounts_count, .row = accounts_row, .ctx = s};
     fslist_t *v = h ? fslist_new(&accounts_client, s, "mail accounts", src, "") : NULL;
     if (!v) {
@@ -1002,6 +1070,10 @@ void mail_reader_run(shell_t *sh, const char *account, const char *folder) {
     }
     if (shell_output_piped(sh) || sh->job.chain) {
         failed_with(sh, NULL, "the reader draws the whole screen: not in a line with |, ; or &&");
+        return;
+    }
+    if (!shell_has_terminal(sh)) {
+        failed_with(sh, NULL, "the reader needs a terminal");
         return;
     }
     if (!sdcard_mount(sh)) {
