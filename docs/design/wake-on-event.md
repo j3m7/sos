@@ -140,9 +140,8 @@ but each is a module static, so a getter is easy:
 | `sshd_poll`, `ssh_server_service` | login grace 30 s or 5 s; drain 10 s without progress, 5 min in all; closing 2 s after the exit status; detached shells 30 min; busy log 10 s |
 | `lua_host_poll` | autorun 3 s then every 2 s; idle handle 2 s; core 1 parked after 30 s |
 | `cron_poll` | the next wall-clock minute; table retry 10 s; task limit |
-| `sdcard_poll` | card-detect debounce 50 ms; directory tables freed after 10 min |
+| `sdcard_poll` | card-detect debounce 50 ms |
 | `logfile_poll` | flush 5 s after the first line; retries 5 s and 60 s; rotation (wall clock) |
-| `fsops_poll` | 1 s, sooner when half full |
 | LED | `next_blink`, 50–1950 ms |
 
 Until #1225, pico-sshd's 500 ms poll gave every open session a wake twice a second, and the SSH
@@ -165,7 +164,6 @@ pass rate:
 - one step of a multi-step health check;
 - two log-file writes;
 - 100 password-hash rounds (of 2000);
-- the fsops fill;
 - Lua's 2 KB output ring, drained once a pass;
 - the jobs bounded by `STEP_US` that don't hurry: `fetch`, `http`, `cat`, `sd check`, `man`
   install, the zone install, `health run`.
@@ -628,13 +626,13 @@ The cap is 100 ms (`LOOP_SLEEP_MAX_US`, decision 3). What brings each pass soone
   second, TLS's handshake deadlines, the shell's width question and `tee`'s tick, the console's
   disconnect and idle locks, chat's ring, SSH's login grace and drain limits and busy log, a
   detached shell's 30 minutes, Lua's autorun, held handle and park, cron's minute, retry, task limit
-  and Lua grace, the log files' flush, rotation and retries, the removal trace's flush, the card's
-  debounce, `mem release`'s delay, and the LED. Left out: the directory tables' 10-minute idle
-  release, checked every pass, so at most a cap late.
+  and Lua grace, the log files' flush, rotation and retries, the card's debounce, `mem release`'s delay, and
+  the LED. (The removal trace's flush and the directory tables' idle release, left out as checked
+  every pass, went in ext4 phase 4's step 4.)
 - **Work found ready calls `loop_due_now()`:** a job's first step (`shell_run_job()`), typed input
   left for the next pass (past the four lines, past 256 bytes read during a job, or typed during
   a job that just ended), a health check's next step and a second check due in the same pass, the
-  log files past two flushes, the removal trace's fill, NTS's next sample and its end, a cron
+  log files past two flushes, NTS's next sample and its end, a cron
   task's start, and the login's password check (a step of 100 rounds).
   - **pico-sshd's `work_pending` hurries only after progress:** the session's state, its rings
     or the bytes it sent moved in its service. One left with input for its shell, once the shell

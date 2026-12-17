@@ -46,7 +46,6 @@
 #include "core/memhold.h"
 #include "core/polltime.h"
 #endif
-#include "files/fsops.h"
 #if SOS_HAVE_FILES
 #include "cron/cron.h"
 #include "core/logfile.h"
@@ -79,14 +78,12 @@
 #include "time/tzshow.h"
 #include "tls/tls.h"
 
-// A section of the main loop starts: named for the removal trace (files/fsops.h) and, in test
-// builds, timed (core/polltime.h, `load polls`). POLL_MARK times a stretch the trace doesn't name.
+// A section of the main loop starts: in test builds, timed (core/polltime.h, `load polls`).
 #ifdef SOS_TEST_COMMANDS
 #define POLL_MARK(name) polltime_mark(&sos_polltime, name, time_us_64())
 #else
 #define POLL_MARK(name) ((void)0)
 #endif
-#define LOOP_SECTION(name) do { FSOPS_OWNER(name); POLL_MARK(name); } while (0)
 
 // Minutes without a key typed after which an open console locks itself. 0: never. A CMake
 // setting (-DSOS_CONSOLE_IDLE_LOCK_MIN=..., or local.cmake).
@@ -439,7 +436,7 @@ int main(void) {
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_begin(&sos_polltime, time_us_64());
 #endif
-        LOOP_SECTION("wifi");
+        POLL_MARK("wifi");
         wifi_poll();
         POLL_MARK("sshd-start");
         // Serve SSH once there's a network and someone to let in (keys may be added later).
@@ -468,23 +465,23 @@ int main(void) {
         timesync_network_possible(board_radio_ok() && settings()->wifi[0].ssid[0] != '\0');
         if (wifi_up())
             timesync_network_up();      // starts an NTS sync when one is due (SNTP: on request only)
-        LOOP_SECTION("sensors");
+        POLL_MARK("sensors");
         sensors_poll();                 // before glitchdet_poll, which keeps the latest readings
-        LOOP_SECTION("health");
+        POLL_MARK("health");
         health_poll();                  // one step of a background check, when one is due
-        LOOP_SECTION("rngkeys");
+        POLL_MARK("rngkeys");
         rngkeys_poll();                 // the master DRBG's hourly reseed (and trng after it)
-        LOOP_SECTION("glitchdet");
+        POLL_MARK("glitchdet");
         glitchdet_poll();
-        LOOP_SECTION("timesync");
+        POLL_MARK("timesync");
         timesync_poll();
-        LOOP_SECTION("nts");
+        POLL_MARK("nts");
         nts_poll();
         POLL_MARK("tls-tick");
         tls_tick();                     // connections still opening, for the heap's reserve
-        LOOP_SECTION("console");
+        POLL_MARK("console");
         shell_poll(&console_shell);
-        LOOP_SECTION("console-hold");
+        POLL_MARK("console-hold");
         console_hold_poll();            // the password shell, while a command is held (#701)
         POLL_MARK("usb-state");
         // The console locks itself when the USB terminal goes away (for a second: shorter drops
@@ -506,7 +503,7 @@ int main(void) {
             log_msg(SOS_LOG_AUTH | SOS_LOG_DEBUG, "console: terminal %s",
                     usb ? "connected" : "disconnected");
         }
-        LOOP_SECTION("login");
+        POLL_MARK("login");
         login_poll(&console_shell, usb, SOS_CONSOLE_IDLE_LOCK_MIN * 60000u);
         // The terminal's line state has no interrupt: looked at this often while logged in,
         // so a terminal that goes away locks the console about on time (login.h).
@@ -516,41 +513,36 @@ int main(void) {
         if (login_locked() && !locked_was)
             pin_release_all();          // pins `pin` drove: back to input, no pull (#442)
         locked_was = login_locked();
-        LOOP_SECTION("chat");
+        POLL_MARK("chat");
         if (!login_locked())            // a locked console shows nothing
             chat_deliver(&console_shell);   // wall and chat messages from SSH sessions
         chat_poll();                    // the message ring back to the heap once it's unused
-        LOOP_SECTION("sshd");
+        POLL_MARK("sshd");
         sshd_poll();
 #if SOS_HAVE_LUA
-        LOOP_SECTION("lua");
+        POLL_MARK("lua");
         lua_host_poll(true);            // requests from a Lua script on core 1
 #endif
 #if SOS_HAVE_FILES
-        LOOP_SECTION("card job");
+        POLL_MARK("card job");
         card_job_poll();                // a card job its shell let go of (files/card_job.h)
 #endif
-        LOOP_SECTION("core1");
+        POLL_MARK("core1");
         core1_poll();                   // core 1 parked once idle CORE1_PARK_S (core/core1.h)
 #if SOS_HAVE_FILES
-        LOOP_SECTION("cron");
+        POLL_MARK("cron");
         cron_poll();                    // scheduled tasks: the minute's tick, the running task
 #endif
-        LOOP_SECTION("log");
+        POLL_MARK("log");
         log_flush();                    // messages logged in interrupt context
 #if SOS_HAVE_FILES
-        LOOP_SECTION("sdcard");
+        POLL_MARK("sdcard");
         sdcard_poll();                  // a card taken out or put in, or one that stopped answering
-        LOOP_SECTION("logfile");
+        POLL_MARK("logfile");
         logfile_poll();                 // new messages to the log files
 #endif
-#if SOS_HAVE_FSOPS
-        POLL_MARK("fsops");
-        fsops_poll();                   // the removal trace's records to /sys/log/fsops.log
-        FSOPS_OWNER("main");            // whatever runs next in the pass, until named
-#endif
 #ifdef SOS_TEST_COMMANDS
-        LOOP_SECTION("memhold");
+        POLL_MARK("memhold");
         memhold_poll();                 // a delayed `mem release first <s>`
 #endif
         POLL_MARK("led");

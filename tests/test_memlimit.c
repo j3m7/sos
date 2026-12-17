@@ -30,7 +30,7 @@ TEST(set_by_name_within_range) {
     CHECK_EQ(id, MEMLIMIT_LUA);
     CHECK_EQ(memlimit_get(MEMLIMIT_LUA), 512 * 1024);
     CHECK(memlimit_changed(MEMLIMIT_LUA));
-    CHECK(!memlimit_changed(MEMLIMIT_DIRTABLE));
+    CHECK(!memlimit_changed(MEMLIMIT_TAR_PATHS));
     CHECK(memlimit_set("lua", MEMLIMIT_LUA_MAX, NULL, &why));      // the ends are in
     CHECK(memlimit_set("lua", MEMLIMIT_LUA_MIN, NULL, &why));
     CHECK(!memlimit_set("lua", MEMLIMIT_LUA_MAX + 1, NULL, &why));
@@ -59,16 +59,15 @@ TEST(steps) {
     CHECK(memlimit_set("gzip-mem", 9, NULL, &why));
     CHECK(!memlimit_set("gzip-mem", 10, NULL, &why));
     CHECK(!memlimit_set("gzip-mem", 0, NULL, &why));
-    CHECK(memlimit_set("dirtable", 256 * 1024, NULL, &why));
 }
 
 TEST(back_to_the_default_is_unchanged) {
     memlimit_reset();
     const char *why;
-    CHECK(memlimit_set("dirtable", 64 * 1024, NULL, &why));
-    CHECK(memlimit_changed(MEMLIMIT_DIRTABLE));
-    CHECK(memlimit_set("dirtable", MEMLIMIT_DIRTABLE_DEFAULT, NULL, &why));
-    CHECK(!memlimit_changed(MEMLIMIT_DIRTABLE));
+    CHECK(memlimit_set("tar", 8192, NULL, &why));
+    CHECK(memlimit_changed(MEMLIMIT_TAR_PATHS));
+    CHECK(memlimit_set("tar", MEMLIMIT_TAR_PATHS_DEFAULT, NULL, &why));
+    CHECK(!memlimit_changed(MEMLIMIT_TAR_PATHS));
     CHECK(memlimit_set("gzip-mem", 3, NULL, &why));
     memlimit_reset();
     CHECK(!memlimit_changed(MEMLIMIT_GZIP_MEM));

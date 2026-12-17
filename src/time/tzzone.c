@@ -484,7 +484,7 @@ static void place_cancel(place_t *p) {
 static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_t len,
                          stage_t *st) {
     size_t need = gz_heap_sram();
-    bool room = heap_admits(need + HEAP_RESERVE);       // the directory tables give way (#1008)
+    bool room = heap_admits(need + HEAP_RESERVE);
     size_t free_now = heap_free();
     if (!room) {
         shell_eprintf(sh, "timectl zone install: not enough memory to unpack: needs %u KB and keeps "

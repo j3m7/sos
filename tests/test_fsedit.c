@@ -81,15 +81,6 @@ void *__wrap_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
 void *__wrap_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
     return no_small_block ? NULL : __real_heap_zalloc_in(tag, cls, n);
 }
-// What heap_reclaim() (heaptag.c) asks to give memory back: the directory tables on the board.
-static size_t reclaim_gives;
-static int reclaims;
-void dirtable_reclaim(void);
-void dirtable_reclaim(void) {
-    reclaims++;
-    heap_spare += reclaim_gives;
-    reclaim_gives = 0;
-}
 // Blocks given back (heap_release() wrapped the same way): how many still held `release_mark`,
 // and how many there were.
 static const char *release_mark;
@@ -173,8 +164,6 @@ static void reset(void) {
     heap_spare = PLENTY;
     block_max = 0;
     no_small_block = false;
-    reclaim_gives = 0;
-    reclaims = 0;
     release_mark = NULL;
     released_marked = released = 0;
 }
@@ -397,29 +386,6 @@ TEST(the_room_follows_what_the_heap_can_spare) {
     CHECK(!open_str(t));
     CHECK_EQ(why.err, FSEDIT_NO_MEMORY);
     CHECK_EQ(why.most, 0);
-}
-
-// Short of the least room, the directory tables are asked for their memory first (#1008); with
-// enough to open, they are left alone.
-TEST(memory_others_can_give_back_is_asked_for_before_refusing) {
-    reset();
-    const char *t = "short\n";
-    CHECK(open_str(t));
-    CHECK_EQ(reclaims, 0);
-    CHECK(!job(&sh, job_arg, true));
-
-    heap_spare = heap_reserve() + 500;
-    reclaim_gives = 5000;
-    CHECK(open_str(t));
-    CHECK_EQ(reclaims, 1);
-    CHECK_EQ(fsedit_editor(view)->limit, 5500);
-    CHECK(!job(&sh, job_arg, true));
-
-    heap_spare = heap_reserve() + 500;                  // and nothing comes back: refused, with
-    CHECK(!open_str(t));                                // what there is after asking
-    CHECK_EQ(reclaims, 2);
-    CHECK_EQ(why.err, FSEDIT_NO_MEMORY);
-    CHECK_EQ(why.most, 500);
 }
 
 // A fragmented heap: no block of the full size, so the room is halved until one is had, or
@@ -683,7 +649,6 @@ TEST_MAIN(
     RUN(the_callers_limit_is_the_most_text);
     RUN(the_editors_own_limit_without_one);
     RUN(the_room_follows_what_the_heap_can_spare);
-    RUN(memory_others_can_give_back_is_asked_for_before_refusing);
     RUN(the_room_is_halved_when_no_block_that_size_is_free);
     RUN(nothing_of_the_text_is_left_in_what_is_given_back);
     RUN(a_refused_view_opens_on_other_text);
