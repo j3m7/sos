@@ -572,8 +572,8 @@ TEST(deleting_entries_not_given_yet_skips_no_other) {
     }
 }
 
-// A directory that grows between two pages, by far more entries than it had (on ext4 its one
-// block becomes an indexed tree and the entries move): the listing goes on in the same
+// A directory that grows between two pages, by far more entries than it had (on ext4 its
+// blocks grow several times over and the entries move): the listing goes on in the same
 // directory, by its identity, and every entry that was there from the start comes once. An
 // entry made since may come or not (once at most): that is the card's order. The entries are
 // made by another writer behind the directory kept open (a shell, SFTP), or after it was closed
@@ -694,6 +694,14 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
     int n = page_names("/d", &resume, &id, names, 300, &fr);
     CHECK(n > 0 && n < 400);
     lua_held_release(&h);
+    // Where the listing goes on from the place: read once first, for the judge below.
+    static char expect[300][80];
+    {
+        uint64_t r = resume;
+        uint32_t i2 = id;
+        CHECK(page_names("/d", &r, &i2, expect, 300, &fr) > 0);
+        lua_held_release(&h);
+    }
     for (int i = 0; i < 2; i++) {
         uint64_t r = resume + (uint64_t)i;
         uint32_t i2 = id;
@@ -717,6 +725,7 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
     int more = page_names("/d", &r, &i2, next, 300, &fr);
     CHECK(more > 0);
     CHECK_EQ(fr, FS_OK);
+    CHECK(!strcmp(next[0], expect[0]));                 // on from the entry at the place
     for (int i = 0; i < n && i < 300; i++)              // none of the first page again
         CHECK(strcmp(next[0], names[i]) != 0);
     lua_held_release(&h);

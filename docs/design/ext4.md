@@ -2414,6 +2414,9 @@ says there. (Settled in the second: the in-memory card lists in the order of its
 Settled in the fourth: `tar xf -f` over ext4 still passes through `.old`, since the three steps
 of `files_install_part()` are the layer's whatever the card; `test_tar`'s
 `a_254_byte_names_temporary_and_old_name_are_cut` runs them on the twin too, a `.old` already
-there included. What refuses `rmdir /` over ext4 is the backend's remove, which refuses
-any path that names a directory by itself (`FS_INVAL`), the root among them: `test_sftp_fs`'s
-`the_root_is_no_entry_to_change`, on the in-memory card and the twin.)
+there included. What refuses `rmdir /` over ext4: SFTP's
+`rmdir` and `remove` never reach the card, since `sftp_fs.c`'s `entry_kind()` refuses an entry
+whose stat has no name, as the root's has none; the layer's `fs_remove()` of the root reaches the
+backend's remove, which refuses any path that names a directory by itself (`FS_INVAL`), the root
+among them. `test_sftp_fs`'s `the_root_is_no_entry_to_change` holds both, on the in-memory card
+and the twin: no changing call reaches the card for the SFTP ones.)

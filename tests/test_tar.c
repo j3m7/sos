@@ -1559,7 +1559,7 @@ TEST(cf_refuses_an_archive_with_no_room_for_its_temporary) {
 }
 
 // Every write followed by a sync (files_sync_if_due(), once a second: the clock here jumps 2 s a
-// read), so the close has nothing new to write: the file carries the archive's date all the
+// clock call), so the close has nothing new to write: the file carries the archive's date all the
 // same (#681), to the second.
 TEST(xf_dates_a_file_synced_just_before_its_close) {
     setup();

@@ -302,8 +302,8 @@ TEST(a_loop_that_writes_into_its_directory) {
                                "  end\n"
                                "end\n"
                                "return n", &n);
-        // Without the release (w 1: as when another session makes the entries) the kept DIR
-        // fails past its size, and that error reopens it by place (lua_held.c): the same result.
+        // Without the release (w 1: as when another session makes the entries) the kept
+        // directory reads on in the grown one (lua_held.c): the same result.
         if (e)
             fprintf(stderr, "  %s\n", e);
         CHECK(e == NULL);

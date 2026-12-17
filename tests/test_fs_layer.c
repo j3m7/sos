@@ -557,7 +557,8 @@ TEST(trailing_separator) {
 // A path that names a directory itself: the root by any spelling, and a directory by "." after
 // it. ".." goes up by the text (ext4's reading): "/d/.." is the root. Such a path is the
 // directory, unnamed (the name is a listing's); ".." after a name that isn't there finds no
-// path, and after a file is refused as not a directory. (FatFs on exFAT reads ".." as staying: test_fs_fat's own until step 5.)
+// path, and after a file is refused as not a directory. (FatFs on exFAT reads ".." as staying:
+// not checked, the FatFs backend goes in step 5.)
 TEST(directories_named_by_themselves) {
     setup();
     if (!ext4_rules())
