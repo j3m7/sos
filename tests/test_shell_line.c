@@ -4021,7 +4021,8 @@ TEST(capture_refuses_a_question_or_a_raw_job_from_a_later_job_too) {
     CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
     CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_GONE);
     CHECK(why && !strcmp(why, "it takes the whole screen"));
-    CHECK(raw_cancels == 1 && raw_steps == steps_before + 1 && hand_cancels[1] == 1);
+    // The raw job is ended unrun; the job that replaced itself is not called again.
+    CHECK(raw_cancels == 1 && raw_steps == steps_before + 1 && hand_cancels[1] == 0);
     CHECK(!piped_now() && heap_tag_used(HEAP_EDIT) == 0);
     HOST_INTACT();
     CHECK_OUT("");
