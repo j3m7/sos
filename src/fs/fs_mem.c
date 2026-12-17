@@ -3,8 +3,9 @@
 //
 // The file layer's backend in memory (fs_mem.h): an ext4 card as SOS's ext4 backend (fs_ext4.c)
 // shows it, for host tests. tests/test_fs_diff.c holds it to that backend, call by call, over
-// random sequences on a real ext4 image; a rule changed here without the backend's changing
-// fails there. The rules:
+// random sequences on a real ext4 image: a rule changed here without the backend's changing
+// fails there, for the calls and names that test draws (its header says which it doesn't). The
+// rules:
 //   - Paths are absolute; '/' and '\' separate, and empty components are skipped. "." stays and
 //     ".." goes up (the root's is the root). A path that ends in one of them, or "/", names a
 //     directory itself: fs_stat() gives it, unnamed, and the attribute calls change it; open,
@@ -22,16 +23,18 @@
 //     not listed, and nothing is ever in it here.
 //   - Opening a directory: FS_ISDIR. CREATE|EXCL on a name that is there: FS_EXIST.
 //   - Removing a non-empty directory: FS_NOTEMPTY. One open as a directory handle is removed or
-//     renamed all the same, and the handle then reads nothing more (FS_STALE).
+//     renamed all the same: removed, the handle reads nothing more (FS_STALE); renamed, it
+//     reads on.
 //   - Renaming onto another existing name: FS_EXIST, and onto the same entry: done. With
 //     FS_RENAME_REPLACE a file takes a file's place; onto a directory FS_ISDIR, a directory onto
 //     a file FS_NOTDIR, a directory onto a directory FS_EXIST still. A directory into itself or
-//     under itself: FS_INVAL.
+//     under itself: FS_INVAL. The first replace that displaces a file stamps the root: the ext4
+//     backend makes /.removing then.
 //   - A file's size is the file's: every handle, fs_stat() and a listing see what is there now,
 //     whoever wrote it. A seek past the end of a file open to write extends it with zeros; open
 //     to read, it stops at the end.
-//   - A directory's size: whole 4096-byte blocks for its entries, from fs_dir_size(), fs_stat()
-//     and a listing.
+//   - A directory's size, from fs_dir_size(), fs_stat() and a listing: two 4096-byte blocks,
+//     the root's too, while its entries fit a block.
 //   - Times: whole seconds from 1970 to 2038 (0 to 0x7FFFFFFF). A file is stamped from the clock
 //     (fs_mem_set_time()) when it is made, and at fs_sync() and at its close if the handle made,
 //     emptied, wrote or cut it; a directory when it is made and whenever an entry is made in it,
@@ -43,7 +46,8 @@
 //   - Mode 0644 for a new file and 0755 for a new directory, the root 0777; uid and gid 0.
 //     fs_set_mode() and fs_set_owner() change them, on a directory named by itself too.
 //   - The card id moves on at fs_mem_reset() and fs_mem_card_change(); a card change forgets
-//     open directories and files.
+//     open directories and files. A format, and another card, start from an empty root with
+//     the clock's time and mode 0777.
 //
 // What an ext4 card does and this doesn't (the differential test leaves each out, and a test
 // that needs one runs on the ext4 RAM disk: a twin, tests/fs_mem_ext4.c):
@@ -56,6 +60,14 @@
 //   - The removal of large files in the background, the new identity an emptied long file gets
 //     (#1297) and fs_truncate()'s FS_INVAL for a long cut: nothing is long here.
 //   - Read-only after an error (decision 32), and the memory budget (decision 33).
+//   - The size of a directory whose entries outgrew a block: a card's index takes blocks of
+//     its own and a directory keeps the blocks it grew to; here it is a block more for each
+//     block of entries, and shrinks.
+//   - Links and special files (FS_KIND_LINK, FS_INVAL to open): SOS makes none, and none can
+//     be here.
+//   - The volume calls as ext4 has them: a format here asks for FS_MEM_FORMAT_WORK bytes of
+//     work memory (FS_NOMEM with less), which the layer's tests of that path need, where the
+//     ext4 backend asks for none; and the words and code for no card are this backend's own.
 //
 // Until step 7 of phase 4 takes it out (docs/design/ext4.md §17): FatFs's lock (FF_FS_LOCK 16),
 // only with fs_mem_own_lock(true), for the layer's tests of a backend that refuses conflicts
@@ -135,6 +147,7 @@ _Static_assert(_Alignof(mem_dir_t) <= _Alignof(fs_dir_store_t), "and is aligned"
 
 static node_t nodes[FS_MEM_ENTRIES];
 static node_t root_node;                // the root's date, mode and owner
+static bool rm_dir_made;                // the card has its removal directory (rename_())
 static unsigned root_opens;
 static unsigned reader_records;         // with the lock: logreaders.c's records in use
 static bool lock_mode;                  // FatFs's lock modelled (fs_mem_own_lock())
@@ -312,14 +325,16 @@ static fs_err_t walk(const char *path, walk_t *w) {
     return FS_OK;
 }
 
-// A directory's size: whole blocks, for "." and ".." (12 bytes each) and each entry (8 bytes and
-// its name, in fours), as an ext4 directory that never shrank would take.
+// A directory's size, as lwext4 gives a small one: two blocks from the start, its index's root
+// and one leaf, the root directory's too. Past a block of entries ("." and ".." 12 bytes each,
+// an entry 8 and its name, in fours) a block more for each: near what a card takes, not its
+// count (the header).
 static uint64_t dir_bytes(int dir) {
     uint64_t n = 24;
     for (int i = 0; i < FS_MEM_ENTRIES; i++)
         if (nodes[i].used && nodes[i].parent == dir)
             n += 8 + ((strlen(nodes[i].name) + 3) & ~(size_t)3);
-    return (n + BLOCK - 1) / BLOCK * BLOCK;
+    return ((n + BLOCK - 1) / BLOCK + 1) * BLOCK;
 }
 
 // An entry in directory `dir` changed (made, removed, renamed into or out of it): the directory
@@ -351,9 +366,18 @@ static void node_free(int i) {
 // The file's contents become `size` bytes long (new bytes zero), or FS_NOSPC with nothing
 // changed.
 static fs_err_t resize(node_t *nd, size_t size) {
-    if (size > nd->size && size - nd->size > capacity - used_bytes)
+    if (size == 0) {                    // emptied: nothing to keep, and no realloc() of 0 bytes
+        used_bytes -= nd->size;
+        free(nd->data);
+        nd->data = NULL;
+        nd->size = 0;
+        nd->size_said = 0;
+        return FS_OK;
+    }
+    bool grows = size > nd->size;
+    if (grows && size - nd->size > capacity - used_bytes)
         return FS_NOSPC;
-    if (size > nd->size) {
+    if (grows) {
         uint8_t *d = realloc(nd->data, size);
         if (!d)
             return FS_NOMEM;
@@ -834,6 +858,12 @@ static fs_err_t rename_(const char *from, const char *to, bool replace) {
         if (nd->dir)
             return FS_NOTDIR;
         node_free(wt.node);
+        // The file displaced goes through the ext4 backend's removal directory, which the first
+        // such call makes in the root: the root's time moves then, and only then.
+        if (!rm_dir_made) {
+            rm_dir_made = true;
+            dir_changed(ROOT);
+        }
     } else {
         if (wt.dir_only && !nd->dir)
             return FS_NOTDIR;           // a file can't take a name with '/' after it
@@ -947,10 +977,14 @@ static fs_err_t failed(fs_why_t *why, fs_err_t err) {
 }
 
 // The card moves on: every lock and open count goes (a mount starts FatFs's lock afresh), and
-// the files with them unless they are kept.
+// the files with them unless they are kept. A card without them is one just formatted: its
+// root has the format's time and no one's mode or owner.
 static void card_moves(bool keep_files) {
-    if (!keep_files)
+    if (!keep_files) {
         forget_files();
+        root_node = (node_t){ .used = true, .dir = true, .mode = 0777, .mtime = clock_stamp() };
+        rm_dir_made = false;
+    }
     root_opens = 0;
     reader_records = 0;
     open_files = 0;
@@ -1062,6 +1096,7 @@ void fs_mem_reset(void) {
     watcher = NULL;
     dirs_most = 0;
     root_node = (node_t){ .used = true, .dir = true, .mode = 0777 };   // as lwext4 formats it
+    rm_dir_made = false;
     mounted = true;
     refuse_kind = NULL;
     last_event = -1;
