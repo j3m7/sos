@@ -1948,22 +1948,16 @@ add_executable(test_samepath ${SOS_ROOT}/src/core/loopwake.c test_samepath.c
 target_include_directories(test_samepath PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
 add_test(NAME samepath COMMAND test_samepath)
-# src/core/logfile_fat.c under the writer (logfile.c), on real FatFs: a reader, every lock
-# entry held and a full card pause the log files, and they resume by themselves; the 1 MB
-# cap (#493).
-# With FatFs's open, close, unlink, rename and truncate wrapped as in the firmware: readers of
-# the log files hold no lock slot (src/fs/fat/logreaders.c). The writer goes through the file
-# layer's FatFs backend (FS_FAT_SRC, logreaders.c with it), as on the board.
-add_executable(test_logfile_fat test_logfile_fat.c fsck_disk.c ${SOS_ROOT}/src/core/logfile.c
+# src/core/logfile_fat.c under the writer (logfile.c), through the file layer over its card in
+# memory (FS_MEM_SRC) and over ext4 as its twin: a refused open and a full card pause the log
+# files, and they resume by themselves; the 1 MB cap (#493); a reader on the layer read on and
+# ended by a rotation; logger_line()'s limit.
+add_executable(test_logfile_fs test_logfile_fs.c ${SOS_ROOT}/src/core/logfile.c
     ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/logger.c
-    ${SOS_ROOT}/src/fs/fat/fclose_wrap.c ${SOS_ROOT}/src/files/path.c
-    ${FS_FAT_SRC})
-target_include_directories(test_logfile_fat PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_logfile_fat PRIVATE fatfs_host)
-target_link_options(test_logfile_fat PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
-    -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
-    -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
-add_test(NAME logfile_fat COMMAND test_logfile_fat)
+    ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+target_include_directories(test_logfile_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME logfile_fs COMMAND test_logfile_fs)
 
 # zlib, from the firmware's sources and list (cmake/zlib.cmake), for src/files/gz.c and gzw.c.
 include(${SOS_ROOT}/cmake/zlib.cmake)
@@ -2630,7 +2624,7 @@ target_sources(test_tar_limits PRIVATE stub_shell_waits.c)
 target_sources(test_tar PRIVATE stub_shell_waits.c)
 target_sources(test_tz_install PRIVATE stub_shell_waits.c)
 target_sources(test_wolfssh_host PRIVATE stub_shell_waits.c)
-target_sources(test_logfile_fat PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
+target_sources(test_logfile_fs PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_logfile PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_log PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_memhold_psram PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
@@ -2679,6 +2673,7 @@ sos_ext4_twin(test_glob_fs)
 sos_ext4_twin(test_tail)
 sos_ext4_twin(test_du)
 sos_ext4_twin(test_samepath)
+sos_ext4_twin(test_logfile_fs)
 sos_ext4_twin(test_cron_file)
 sos_ext4_twin(test_script_fs)
 if (TARGET test_tz_install)
