@@ -87,7 +87,8 @@ void sshd_attach_values(shell_t *sh, shell_value_fn fn, void *arg) { (void)sh; (
 static const shell_io_t console_io = {.name = "console", .console = true};
 static const shell_io_t ssh_io = {.name = "ssh", .console = false};
 // The console is root; over SSH a shell is whoever logged in: root, or an ordinary user.
-// A second console is a second root shell (shell_is_root()): what one question at a time is about.
+// A second console is a second root shell (shell_is_root()): what one question at a time is about
+// (with root over SSH, `root/2`, as the second one in the tests of question.c and mail).
 static shell_t console_sh, console2_sh, ssh_root_sh, ssh_user_sh;
 
 static void make_shells(void) {
@@ -113,7 +114,7 @@ static void answer_question(char *line) {
 }
 
 // How many times a command was refused for want of rights.
-#define REFUSAL "configuration can only be changed on the serial console\n"
+#define REFUSAL "this needs root: log in as root (ssh root@<host>) or use the serial console\n"
 static int refusals(void) {
     int n = 0;
     for (const char *p = errs; (p = strstr(p, REFUSAL)); p += sizeof(REFUSAL) - 1)
@@ -643,38 +644,45 @@ static void snapshot(char *s, size_t n) {
              config.key_count ? k->uids[0] : 0u);
 }
 
-TEST(a_root_shell_over_ssh_is_refused_what_an_ordinary_user_is_refused) {
+// The console and root over SSH do the same thing, to the same effect; an ordinary user is refused,
+// nothing changed, and nothing asked.
+TEST(root_over_ssh_runs_what_the_console_runs_and_a_user_is_refused) {
     for (unsigned i = 0; i < sizeof(gated) / sizeof(gated[0]); i++) {
-        char before[160], after[160];
-        // The console runs it.
+        char before[160], after[160], console_after[160];
         gate_state();
         snapshot(before, sizeof(before));
         run_as(&console_sh, gated[i].cmd, gated[i].args);
-        snapshot(after, sizeof(after));
+        snapshot(console_after, sizeof(console_after));
         CHECK_EQ(refusals(), 0);
-        CHECK(strcmp(before, after) != 0 || asked[0]);          // it changed something or asked
-        // Root over SSH, and an ordinary user: refused, the same words, nothing changed.
-        char root_errs[sizeof(errs)], user_errs[sizeof(errs)];
+        CHECK(strcmp(before, console_after) != 0 || asked[0]);  // it changed something or asked
+        bool console_asked = asked[0] != '\0';
+        int console_saved = saved;
+        // Root over SSH: the same, and no refusal.
         gate_state();
+        asked[0] = '\0';
         run_as(&ssh_root_sh, gated[i].cmd, gated[i].args);
         snapshot(after, sizeof(after));
-        CHECK_EQ(refusals(), 1);
-        CHECK_EQ(failed, 1);
-        CHECK_EQ(saved, 0);
-        CHECK(pending_answer == NULL);
-        snprintf(root_errs, sizeof(root_errs), "%s", errs);
+        CHECK_EQ(refusals(), 0);
+        CHECK_EQ(failed, 0);
+        CHECK(!strcmp(console_after, after));
+        CHECK_EQ(saved, console_saved);
+        CHECK_EQ(asked[0] != '\0', console_asked);
+        // An ordinary user: refused, nothing changed, nothing asked.
         gate_state();
         snapshot(before, sizeof(before));
-        CHECK(strcmp(before, after) == 0);
         run_as(&ssh_user_sh, gated[i].cmd, gated[i].args);
         CHECK_EQ(refusals(), 1);
         CHECK_EQ(failed, 1);
         CHECK_EQ(saved, 0);
         CHECK(pending_answer == NULL);
-        snprintf(user_errs, sizeof(user_errs), "%s", errs);
-        CHECK(!strcmp(root_errs, user_errs));
         snapshot(after, sizeof(after));
         CHECK(strcmp(before, after) == 0);
+        // And an ordinary user on the console's channel is no better off.
+        gate_state();
+        console2_sh.uid = 1000;
+        run_as(&console2_sh, gated[i].cmd, gated[i].args);
+        CHECK_EQ(refusals(), 1);
+        CHECK_EQ(saved, 0);
     }
 }
 
@@ -691,16 +699,18 @@ TEST(reading_the_users_and_keys_is_open_to_every_shell) {
     }
 }
 
-TEST(a_shell_is_root_only_on_the_console_for_now) {
+TEST(a_shell_is_root_by_its_user_and_the_console_by_its_channel) {
     make_shells();
     CHECK(shell_is_root(&console_sh) && shell_is_console(&console_sh));
-    // A root shell over SSH: root by user, not by channel. This step gives it nothing.
-    CHECK(!shell_is_root(&ssh_root_sh) && !shell_is_console(&ssh_root_sh));
+    // A root shell over SSH: root by user, not the console by channel (users.md §8.1, §8.2).
+    CHECK(shell_is_root(&ssh_root_sh) && !shell_is_console(&ssh_root_sh));
     CHECK(!shell_is_root(&ssh_user_sh) && !shell_is_console(&ssh_user_sh));
     CHECK_EQ(shell_rights(&console_sh), SHELL_ROOT | SHELL_CONSOLE);
-    CHECK_EQ(shell_rights(&ssh_root_sh), 0);
+    CHECK_EQ(shell_rights(&ssh_root_sh), SHELL_ROOT);
     CHECK_EQ(shell_rights(&ssh_user_sh), 0);
-    // A console shell that isn't root (it can't be made so) would not pass the root gate.
+    CHECK(shell_require_root(&ssh_root_sh) && !shell_require_console(&ssh_root_sh));
+    CHECK(strstr(errs, "this works only on the serial console (not over SSH, root or not)"));
+    // A console shell that isn't root would not pass the root gate, but is on the console.
     console_sh.uid = 1000;
     CHECK(!shell_is_root(&console_sh) && shell_is_console(&console_sh));
     CHECK_EQ(shell_rights(&console_sh), SHELL_CONSOLE);
@@ -709,9 +719,9 @@ TEST(a_shell_is_root_only_on_the_console_for_now) {
 }
 
 TEST_MAIN(
-    RUN(a_root_shell_over_ssh_is_refused_what_an_ordinary_user_is_refused);
+    RUN(root_over_ssh_runs_what_the_console_runs_and_a_user_is_refused);
     RUN(reading_the_users_and_keys_is_open_to_every_shell);
-    RUN(a_shell_is_root_only_on_the_console_for_now);
+    RUN(a_shell_is_root_by_its_user_and_the_console_by_its_channel);
     RUN(user_lists_root_first);
     RUN(user_add_makes_a_user_from_1000);
     RUN(user_add_and_del_are_console_only);

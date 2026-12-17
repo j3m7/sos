@@ -74,14 +74,14 @@ void files_release(files_hold_t hold) {
     holders--;
 }
 
-// files.c's rule (FS_ROOT for an admin shell, else FS_USER), and which shell asked last.
+// files.c's rule (FS_ROOT for a root shell, else FS_USER), and which shell asked last.
 static int cred_calls;
 static const shell_t *cred_shell;
 
 const fs_cred_t *files_cred(const shell_t *s) {
     cred_calls++;
     cred_shell = s;
-    return s && s->io && s->io->console ? &FS_ROOT : &FS_USER;
+    return shell_is_root(s) ? &FS_ROOT : &FS_USER;
 }
 
 bool sdcard_mount(shell_t *sh) {

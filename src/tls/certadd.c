@@ -736,7 +736,7 @@ static bool parse_target(const char *s, add_job_t *j) {
 // The command up to its job: false, after saying why, when it doesn't start.
 static bool certadd_start(shell_t *sh, char *args) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "trusted certificates can only be changed on the serial console\n");
+        shell_refuse_root(sh, "tls roots add");
         return false;                   // certadd_command() fails it: `&&` doesn't go on (#542)
     }
     char *argv[3] = {NULL};

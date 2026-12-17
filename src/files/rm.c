@@ -148,7 +148,7 @@ static void left(shell_t *sh, rmr_job_t *j, const char *path, const char *name, 
 static void delete_entry(shell_t *sh, rmr_job_t *j, bool dir) {
     const char *path = walk_path(&j->walk);
     if (!files_write_allowed(sh, path)) {
-        left(sh, j, path, NULL, "not allowed to change this path");
+        left(sh, j, path, NULL, "not allowed to change this path (needs root)");
         return;
     }
     fs_err_t err = fs_remove(files_cred(sh), path);
@@ -219,7 +219,7 @@ static const char *refusal(shell_t *sh, const char *path, bool recursive, bool d
     if (!strcmp(path, "/") || in_cwd != SAMEPATH_APART)     // rm_cwd_within(path, sh->cwd)
         return "is the current directory or above it";
     if (!files_write_allowed(sh, path))
-        return "not allowed to change this path";
+        return "not allowed to change this path (needs root)";
     if (!recursive && !dir)
         return NULL;                        // a file: no one works in it
     // A directory, even an empty one without -r (`rm *` reaches every one): not one another

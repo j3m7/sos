@@ -22,6 +22,7 @@
 #define SHELL_LINE_MAX 256     // fits a pasted authorized_keys line (ECDSA P-256 is ~200)
 #define SHELL_PATH_MAX 128     // working directory of the file commands
 #define SHELL_PROMPT "sos> "   // the command prompt (a question replaces it)
+#define SHELL_PROMPT_ROOT "sos# "   // a root shell's (docs/design/users.md, decision 12)
 #define SHELL_SEARCH_MAX 64        // bytes of a Ctrl-R query (docs/design/line-editing-2.md §4)
 #define SHELL_HISTORY_BYTES 1024    // recent commands per session, for Up/Down (in RAM only)
 
@@ -385,21 +386,29 @@ struct shell {
 //
 // Where root may act is decided in shell_user_is_root() alone, for the shells' commands
 // (shell_is_root()) and for the file layer's credential (files_cred(), files_cred_of(): a shell's
-// and SFTP's, which has no shell). For now it is true only for root on the console, so a root
-// session over SSH, shell or SFTP, can do what any SSH session can (users.md §7, §13).
-static inline bool shell_user_is_root(uint16_t uid, bool console) {
-    return console && uid == SHELL_UID_ROOT;
+// and SFTP's, which has no shell). Root is uid 0 on any channel: the console's shell and an SSH
+// login as root alike (users.md §8.1, decision 6). What stays on the console only (§8.2) goes
+// through shell_is_console() and shell_require_console(). Privilege is this answer, never
+// `uid == 0` written out elsewhere: a Lua script or a cron job started by root runs with no user
+// (SHELL_UID_NOBODY), and so has none.
+static inline bool shell_user_is_root(uint16_t uid) {
+    return uid == SHELL_UID_ROOT;
 }
 static inline bool shell_is_console(const shell_t *sh) {
     return sh && sh->io && sh->io->console;
 }
+// A shell with no channel is no one's (a zeroed shell_t has uid 0).
 static inline bool shell_is_root(const shell_t *sh) {
-    return sh && sh->io && shell_user_is_root(sh->uid, sh->io->console);
+    return sh && sh->io && shell_user_is_root(sh->uid);
 }
 // The SHELL_ROOT and SHELL_CONSOLE bits of the words this shell may run, for Tab and the
 // script check (complete_src_t.granted, shell_sub_check_as()).
 static inline unsigned shell_rights(const shell_t *sh) {
     return (shell_is_root(sh) ? SHELL_ROOT : 0u) | (shell_is_console(sh) ? SHELL_CONSOLE : 0u);
+}
+// The prompt: `sos# ` in a root shell, `sos> ` in any other (decision 12). Both are 5 columns.
+static inline const char *shell_prompt(const shell_t *sh) {
+    return shell_is_root(sh) ? SHELL_PROMPT_ROOT : SHELL_PROMPT;
 }
 
 #define SHELL_PIPE_MAX (32 * 1024)  // the capture for `| more` takes this much at most
@@ -752,6 +761,12 @@ int shell_write_space(shell_t *sh);
 // false after saying why. And settings_save(), saying so if it fails.
 bool shell_require_root(shell_t *sh);
 bool shell_require_console(shell_t *sh);
+// The refusals themselves, for a command that checks with shell_is_root() or shell_is_console()
+// and has more to do than refuse: "<what>: needs root: ..." and "<what>: only on the serial
+// console ...", each saying what would work (users.md §12), and failing the job. `what` is the
+// command or form refused (NULL: none named).
+void shell_refuse_root(shell_t *sh, const char *what);
+void shell_refuse_console(shell_t *sh, const char *what);
 void shell_save_settings(shell_t *sh);
 
 // The channel is gone (session ended): cancel a running job so it frees its resources, answer

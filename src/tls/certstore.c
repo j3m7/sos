@@ -549,8 +549,7 @@ void certstore_command(shell_t *sh, char *args) {
         return;
     }
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "trusted certificates can only be changed on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "tls roots");
         return;
     }
     if (approve) {

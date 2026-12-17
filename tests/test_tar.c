@@ -562,6 +562,7 @@ static void setup(void) {
     log_first[0] = log_last[0] = '\0';
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
     strcpy(sh.cwd, "/");
 }
 
@@ -908,10 +909,12 @@ TEST(xf_safety_rules) {
     card_put("/e.tar", "tar/evil.tar");
     card_add("/sys", true, "", 0);
     sh.io = &io_ssh;
+    sh.uid = 1000;
     run("tar xf e.tar -C /sys");
-    CHECK_HAS("tar: certs/evil.pem: not allowed to change this path\n");
+    CHECK_HAS("tar: certs/evil.pem: not allowed to change this path (needs root)\n");
     CHECK(!card_has("/sys/certs"));
     sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
     run("tar xf e.tar -C /sys -f");         // the console may
     CHECK(card_text("/sys/certs/evil.pem", "not a certificate\n"));
     check_released();
@@ -1836,9 +1839,11 @@ TEST(cf_stops) {
     CHECK_HAS("busy: gzip is running in another shell\n");
     bigjob_end(NULL);
     sh.io = &io_ssh;
+    sh.uid = 1000;
     run("tar cf /sys/x.tar t");
-    CHECK_HAS("tar: /sys/x.tar: not allowed to change this path\n");
+    CHECK_HAS("tar: /sys/x.tar: not allowed to change this path (needs root)\n");
     sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
     run("tar cf b.tar -C /nowhere t");
     CHECK_HAS("tar: /nowhere: no such directory\n");
     run("tar cf t t");

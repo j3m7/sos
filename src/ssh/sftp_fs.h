@@ -36,7 +36,7 @@
 // The session being served. wolfSSH's file calls carry none, so the SSH server (sshd.c) names it
 // around each SFTP step: its user's uid, and whether its login is still valid (a key listed for
 // that user, checked at the start of the step). Every call in a step is then made as that user's
-// credential (files_cred_of(uid, false): no shell, so not the console), and fails in a step
+// credential (files_cred_of(uid): no shell), and fails in a step
 // for a login that isn't valid. With none named the calls are made as FS_USER, the unprivileged
 // credential. One step at a time: the server serves one session at a time, from the main loop.
 void sftp_fs_serving(uint16_t uid, bool login_valid);

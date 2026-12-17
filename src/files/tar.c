@@ -423,7 +423,7 @@ static bool make_parents(shell_t *sh, tarjob_t *j, const char *name) {
         }
         if (err != FS_OK) {
             if (!files_write_allowed(sh, dir)) {
-                skip(sh, j, name, "not allowed to change this path");
+                skip(sh, j, name, "not allowed to change this path (needs root)");
                 return false;
             }
             err = fs_mkdir(who, dir);
@@ -548,7 +548,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
         return;
     }
     if (!files_write_allowed(sh, j->dest) || (!dir && !files_write_allowed(sh, j->part))) {
-        skip(sh, j, name, "not allowed to change this path");
+        skip(sh, j, name, "not allowed to change this path (needs root)");
         return;
     }
     if (!make_parents(sh, j, name))

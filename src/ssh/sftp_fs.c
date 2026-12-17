@@ -28,7 +28,7 @@
 
 // wolfSSH's file calls carry no session. The SSH server (sshd.c) names the session it is
 // serving around each SFTP step (it serves one at a time, from the main loop), and every call
-// below is that session's user's: files_cred_of(uid, false), the credential of a user with no
+// below is that session's user's: files_cred_of(uid), the credential of a user with no
 // shell. The server says in the same call whether the session's login is still valid (the key
 // still listed for its user), checked at the start of the step, so a step is never served for a
 // login that was never or is no longer good: its calls all fail. With no session named (a test,
@@ -50,7 +50,7 @@ void sftp_fs_serving_end(void) {
 const fs_cred_t *sftp_fs_cred(void) {
     if (!serving)
         return &FS_USER;
-    return serving_valid ? files_cred_of(serving_uid, false) : NULL;
+    return serving_valid ? files_cred_of(serving_uid) : NULL;
 }
 
 // May the session being served change `path`? The write rule with its credential. False too for

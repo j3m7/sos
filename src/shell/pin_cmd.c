@@ -14,7 +14,12 @@
 #define WATCH_DEBOUNCE_MS 20    // a new level counts once it has held this long
 
 static const pin_hw_t *hw;
-static uint64_t changed;        // pins the command set up: back to input, no pull, at lock
+// Pins the command set up (shown as "set by pin"; `sd detect` leaves them alone), and of those
+// the ones the console's shell set: only those go back to input, no pull, when the console locks
+// (pin_release_all). A pin root set over SSH stays as set: the console's lock says nothing about
+// the SSH session that drives it, and a console that locks itself on an idle timer must not
+// switch off what a remote root session is running (users.md §8.1).
+static uint64_t changed, by_console;
 
 void pin_hw_set(const pin_hw_t *h) {
     hw = h;
@@ -28,9 +33,10 @@ uint64_t pin_changed_mask(void) {
 // can come another way) is the feature's now: left as it set it up (#560).
 void pin_release_all(void) {
     for (unsigned p = 0; hw && p < hw->count && p < 64; p++)
-        if ((changed & (1ull << p)) && !pins_owner(p))
+        if ((by_console & (1ull << p)) && !pins_owner(p))
             hw->set_input(p, PIN_PULL_NONE);
-    changed = 0;
+    changed &= ~by_console;
+    by_console = 0;
 }
 
 static const char *func_name(unsigned f) {
@@ -100,6 +106,21 @@ static struct {
     uint64_t seen_at, last_at;
 } watch;
 
+static bool watch_step(shell_t *sh, void *arg, bool cancel);
+
+// The shell that has the watch (its job is the watch step, in the foreground or stopped), or
+// NULL. The watch is one struct, so two watchers would overwrite each other's pin and level.
+static const shell_t *watcher(void) {
+    for (unsigned i = 0; i < SHELL_MAX_SHELLS; i++) {
+        const shell_t *other = shell_nth(i);
+        if (!other)
+            break;
+        if (shell_job_is(other, watch_step))
+            return other;
+    }
+    return NULL;
+}
+
 static bool watch_step(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
     if (cancel)
@@ -127,6 +148,15 @@ static bool watch_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void watch_start(shell_t *sh, unsigned p) {
+    const shell_t *held = watcher();
+    if (held) {
+        char who[SHELL_USER_MAX + 8];
+        shell_who(held, who, sizeof(who));
+        shell_eprintf(sh, "pin: busy: %s is watching GP%u: try again when it stops (Ctrl-C there)\n",
+                      who, watch.pin);
+        shell_job_failed(sh);
+        return;
+    }
     pin_state_t st;
     hw->read(p, &st);
     if (!st.input) {
@@ -151,8 +181,7 @@ static void watch_start(shell_t *sh, unsigned p) {
 
 void pin_command(shell_t *sh, char *args) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "pin: console only (it drives the board's pins)\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "pin");
         return;
     }
     if (!hw || !hw->count) {
@@ -242,6 +271,10 @@ void pin_command(shell_t *sh, char *args) {
     else
         hw->set_input(p, pull);
     changed |= 1ull << p;
+    if (shell_is_console(sh))
+        by_console |= 1ull << p;
+    else
+        by_console &= ~(1ull << p);         // the last to set a pin decides who gives it back
     print_header(sh);
     if (print_pin(sh, p))
         e9_note(sh);

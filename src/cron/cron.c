@@ -982,7 +982,7 @@ static const char *add_check(const char *what, char *why, size_t size) {
                 return why;
             }
             if (!path_is_root_only(path)) {
-                snprintf(why, size, "%.64s: not in a console-only path (/var/conf, /sys)",
+                snprintf(why, size, "%.64s: not in /var/conf or /sys, where only root writes",
                          w.v[1]);
                 return why;
             }
@@ -1010,7 +1010,7 @@ static const char *add_check(const char *what, char *why, size_t size) {
         char path[SHELL_PATH_MAX];
         if (!path_resolve("/", w.v[i + 1], path, sizeof(path)) ||
             !path_is_root_only(path)) {
-            snprintf(why, size, "%.64s: not in a console-only path (/var/conf, /sys)", w.v[i + 1]);
+            snprintf(why, size, "%.64s: not in /var/conf or /sys, where only root writes", w.v[i + 1]);
             return why;
         }
     }

@@ -171,7 +171,7 @@ static __attribute__((noinline)) fs_err_t stat_at(shell_t *sh, const char *path,
 static bool may_write(shell_t *sh, const gzjob_t *j, const char *path) {
     if (files_write_allowed(sh, path))
         return true;
-    shell_eprintf(sh, "%s: %s: not allowed to change this path\n", j->cmd, path);
+    shell_eprintf(sh, "%s: %s: not allowed to change this path (needs root)\n", j->cmd, path);
     return false;
 }
 

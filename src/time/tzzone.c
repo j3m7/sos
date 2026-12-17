@@ -683,9 +683,7 @@ static __attribute__((noinline)) fs_err_t stat_given(const fs_cred_t *who, const
 // Not inlined: its path buffer would sit in tzzone_command()'s frame, under the bundle lookups.
 static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "timectl zone install --from: console only (it names the source of the "
-                          "bundle)\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "timectl zone install --from");
         return;
     }
     char src[256];

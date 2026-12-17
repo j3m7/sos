@@ -1283,8 +1283,7 @@ static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
     }
     // One long call: SSH sessions and the console wait until it's done (up to minutes).
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "the card test can only be run on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "sd test");
         return;
     }
     if (!mount(sh)) {
@@ -1537,8 +1536,7 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
         return;
     }
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "the SPI clock can only be changed on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "sd speed");
         return;
     }
     if (files_in_use(sh))
@@ -1979,8 +1977,7 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
 
 static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "the card can only be formatted on the serial console\n");
-        shell_job_failed(sh);           // `&&` doesn't go on (#542)
+        shell_refuse_root(sh, "sd format");           // `&&` doesn't go on (#542)
         return;
     }
     if (files_in_use(sh))
@@ -2516,8 +2513,7 @@ static check_job_t *check_begin(shell_t *sh, bool fix, char *why, size_t why_len
 // (files/card_job.c) and the scan's (files/sd_scan.c).
 static void cmd_scan(shell_t *sh, const char *arg, const char *arg2, bool extra) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "the card can only be scanned on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "sd scan");
         return;
     }
     if (files_in_use(sh))
@@ -2529,8 +2525,7 @@ static void cmd_scan(shell_t *sh, const char *arg, const char *arg2, bool extra)
 // the probe's (files/sd_probe.c).
 static void cmd_probe(shell_t *sh, const char *arg, bool extra) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "the card can only be probed on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "sd probe");
         return;
     }
     if (files_in_use(sh))
@@ -2596,9 +2591,7 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     }
     // It shuts every other user out of the card until it ends.
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "the card can only be %s on the serial console\n",
-                     fix ? "repaired" : "checked");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, fix ? "sd check fix" : "sd check");
         return;
     }
     if (card.state.mounted) {
@@ -3024,8 +3017,7 @@ static void fault_show(shell_t *sh) {
 // `sd fault [fail <N>|reboot <N>|read <N>|off]`.
 static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "sd fault works only on the serial console\n");
-        shell_job_failed(sh);           // `&&` doesn't go on (#542)
+        shell_refuse_root(sh, "sd fault");           // `&&` doesn't go on (#542)
         return;
     }
     uint32_t n = 0;
@@ -3149,8 +3141,7 @@ static void rbench_dir(shell_t *sh, const char *dir) {
 
 static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "sd rbench works only on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "sd rbench");
         return;
     }
     if (!mount(sh)) {
@@ -3498,8 +3489,7 @@ void sdcard_command(shell_t *sh, char *args) {
     else if (!strcmp(sub, "mount")) {
         // The way back after `sd unmount` (#766): only a person at the device asks for it.
         if (!shell_is_root(sh)) {
-            shell_eprintf(sh, "the card can only be mounted by hand on the serial console\n");
-            shell_job_failed(sh);
+            shell_refuse_root(sh, "sd mount");
             return;
         }
         unmounted_by_hand = false;
@@ -3512,8 +3502,7 @@ void sdcard_command(shell_t *sh, char *args) {
         // It's for taking the card out, which needs someone at the device anyway; a session
         // could otherwise unmount it under everyone else.
         if (!shell_is_root(sh)) {
-            shell_eprintf(sh, "the card can only be unmounted on the serial console\n");
-            shell_job_failed(sh);
+            shell_refuse_root(sh, "sd unmount");
             return;
         }
         sdcard_unmount_by_hand("sd unmount");   // no quiet remount under the hand

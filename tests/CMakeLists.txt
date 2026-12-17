@@ -106,7 +106,7 @@ add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
 # src/shell/shell_core.c: shell line editing and output (commands are faked by the test),
 # src/shell/clear_cmd.c, `clear`, and src/shell/script.c, `sh <file>` (over a fake card).
-add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c)
@@ -115,7 +115,7 @@ add_test(NAME shell_line COMMAND test_shell_line)
 # And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with `| more`'s capture,
 # watch's, the chains' rings and the glob lists in the pool, then that they land and grow there,
 # a full pool's fallback to SRAM, and a pool too small to grow them.
-add_executable(test_shell_line_psram test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line_psram test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c
@@ -374,12 +374,12 @@ add_executable(test_lineedit test_lineedit.c ${SOS_ROOT}/src/shell/lineedit.c
 target_include_directories(test_lineedit PRIVATE ${SOS_ROOT}/src)
 add_test(NAME lineedit COMMAND test_lineedit)
 # src/shell/pin_cmd.c and src/core/pins.c: `pin` and the table of pin owners (#442).
-add_executable(test_pin_cmd test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c
+add_executable(test_pin_cmd test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/question.c
     ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_pin_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME pin_cmd COMMAND test_pin_cmd)
 # The same tests as the Pimoroni Pico Plus 2 W (docs/design/board-plus2w.md §3.2).
-add_executable(test_pin_cmd_plus2 test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c
+add_executable(test_pin_cmd_plus2 test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/question.c
     ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_pin_cmd_plus2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 set_target_properties(test_pin_cmd_plus2 PROPERTIES SOS_BOARD_PLUS2 ON)
@@ -877,7 +877,7 @@ add_test(NAME cron_sched COMMAND test_cron_sched)
 # src/cron/cron.c: the table and its file, cron add's checks, the tick, one task at a time on a
 # non-admin runner with its output in the log, the time limit, cron stop/off, the crash marker.
 add_executable(test_cron test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
-    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
@@ -890,7 +890,7 @@ add_test(NAME cron COMMAND test_cron)
 # And over a PSRAM pool (psram.md §7 phase 3, #1164): the same cases with the task's runner in the
 # pool, then that it lands there and a full pool's fallback to SRAM.
 add_executable(test_cron_psram test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
-    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
@@ -962,7 +962,7 @@ add_test(NAME mkconfig COMMAND test_mkconfig)
 # The `user` and `key` commands (src/ssh/ssh_cmd.c) over the real configuration code, in a
 # stand-in shell: forms, gates, refusals, the key lists (docs/design/users.md §9).
 add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c ${SOS_ROOT}/src/shell/rights.c
-    ${SOS_ROOT}/src/shell/question.c
+    ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
     ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
     ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
@@ -1301,7 +1301,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # PSRAM pool (psram.md §7 phase 3, #1163), where the job and the question are bulk. Without a
     # pool as the default image builds it (ext4: FS_BUFFERS_IN_PSRAM), and as the FatFs one.
     set(SOS_CERTADD_SRC ${SOS_ROOT}/src/tls/certadd.c ${SOS_ROOT}/src/tls/tls_admit.c
-        ${SOS_ROOT}/src/shell/question.c
+        ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
         ${SOS_CERTCHAIN_SRC})
     foreach(variant IN ITEMS "certadd;1" "certadd_fatfs;0")
         list(GET variant 0 name)
@@ -1328,7 +1328,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # file layer reaches its card in memory (src/fs/fs_mem.c, FS_MEM_SRC), as the default image's
     # (ext4: FS_BUFFERS_IN_PSRAM), its twin certstore_ext4 (below) too; certstore_fatfs as the
     # FatFs image's.
-    add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c ${SOS_ROOT}/src/shell/question.c
+    add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
@@ -1349,7 +1349,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     add_test(NAME certstore_fatfs COMMAND test_certstore_fatfs)
     # And over a PSRAM pool (psram.md §7 phase 3, #1163): the same cases with the file's buffer
     # in the pool, as over ext4 (FS_BUFFERS_IN_PSRAM), then a full pool's fallback to SRAM.
-    add_executable(test_certstore_psram test_certstore.c ${SOS_ROOT}/src/tls/certstore.c ${SOS_ROOT}/src/shell/question.c
+    add_executable(test_certstore_psram test_certstore.c ${SOS_ROOT}/src/tls/certstore.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c
         ${SOS_ROOT}/src/tls/tls_roots.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
@@ -1805,7 +1805,7 @@ foreach(f account answered change draft folder header imap_cmd imap_parse maildi
         index)
     list(APPEND MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/${f}.c)
 endforeach()
-add_executable(test_mail_cmd test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c
+add_executable(test_mail_cmd test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
     mail_fake_server.c
     ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/files/stage.c
@@ -1821,7 +1821,7 @@ add_test(NAME mail_cmd COMMAND test_mail_cmd)
 # And over a PSRAM pool (core/psheap.c over a buffer, psram.md §7 phase 3, #1161): the same
 # cases with the mail commands' HEAP_BULK blocks in the pool, then which blocks those are, a
 # full pool's fallback and the sync's admission counting SRAM's part only.
-add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c
+add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
     mail_fake_server.c
     ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/files/stage.c
@@ -1838,7 +1838,7 @@ target_link_libraries(test_mail_cmd_psram PRIVATE wolfcrypt_host)
 add_test(NAME mail_cmd_psram COMMAND test_mail_cmd_psram)
 # The same as the Pico 2 W's build makes it (ext4, no SOS_BOARD_PLUS2): the blocks that hold file
 # handles (FS_HEAP_FILES, #1166) stay HEAP_INTERNAL, so the reserve a fallback keeps doesn't apply.
-add_executable(test_mail_cmd_psram_pico2 test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c
+add_executable(test_mail_cmd_psram_pico2 test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
     mail_fake_server.c
     ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/files/stage.c
@@ -1931,7 +1931,7 @@ add_test(NAME logreaders_cmds COMMAND test_logreaders_cmds)
 if (TARGET wolfcrypt_host)
     # against the firmware's (#991). wolfCrypt hashes the download.
     add_executable(test_man_install ${SOS_ROOT}/src/core/loopwake.c test_man_install.c
-        ${SOS_ROOT}/src/shell/question.c
+        ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
         ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
@@ -1950,7 +1950,7 @@ endif()
 # checks, damaged and hostile files, Ctrl-C, and --from plain or gzipped.
 if (TARGET wolfcrypt_host)
     add_executable(test_tz_install ${SOS_ROOT}/src/core/loopwake.c test_tz_install.c
-        ${SOS_ROOT}/src/time/tzzone.c ${SOS_ROOT}/src/time/tzbundle.c
+        ${SOS_ROOT}/src/time/tzzone.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/time/tzbundle.c
         ${SOS_ROOT}/src/time/tzrule.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c

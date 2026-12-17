@@ -39,14 +39,14 @@ char **files_copy_names(int n, const char *const *names);
 bool files_write_allowed(const shell_t *sh, const char *path);
 
 // Who a shell is to the file layer (src/fs/fs.h, docs/design/users.md §7): its user's credential,
-// FS_ROOT for root where shell_user_is_root() says so (the console's, today), FS_USER ("nobody")
+// FS_ROOT for root, on any channel (shell_user_is_root()), FS_USER ("nobody")
 // for the shells of cron and Lua and for no shell. A fixed record: the pointer stays good for
 // as long as the board runs, so a job may keep it after its shell is gone.
 const fs_cred_t *files_cred(const shell_t *sh);
 
-// The same for a user who has no shell: SFTP's session (`console` is false there). A uid the
+// The same for a user who has no shell: SFTP's session. A uid the
 // fixed table of credentials has no room for gets FS_USER, never another user's.
-const fs_cred_t *files_cred_of(uint16_t uid, bool console);
+const fs_cred_t *files_cred_of(uint16_t uid);
 
 // FatFs writes a file's directory entry (its size and date) only at a sync or a close, so
 // until then `ls` sees a new file at size 0 and date zero, and a reset loses what was written

@@ -520,7 +520,7 @@ static bool scan_end(shell_t *sh, install_job_t *j) {
         if (j->stale)
             shell_eprintf(sh, "man install: %u page%s in " MAN_DIR " not in this archive: "
                               "'man install --clean'%s removes them\n", j->stale,
-                          j->stale == 1 ? "" : "s", shell_is_root(sh) ? "" : " on the console");
+                          j->stale == 1 ? "" : "s", shell_is_root(sh) ? "" : " as root");
         return job_free(j);
     }
     if (!j->stale) {
@@ -950,8 +950,7 @@ static bool install_begin(shell_t *sh, install_job_t *j, bool clean) {
 
 static void install_from(shell_t *sh, const char *arg, bool clean) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "man install --from: console only (it names the source of the pages)\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "man install --from");
         return;
     }
     char src[sizeof(((install_job_t *)0)->src_path)];
@@ -1491,7 +1490,7 @@ void man_command(shell_t *sh, char *args) {
             }
         }
         if (clean && !shell_is_root(sh)) {  // it removes pages from /sys
-            shell_eprintf(sh, "man install: --clean is console only: installing without it\n");
+            shell_eprintf(sh, "man install: --clean needs root: installing without it\n");
             clean = false;
         }
         if (from)

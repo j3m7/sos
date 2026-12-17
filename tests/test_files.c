@@ -378,6 +378,7 @@ static void setup(void) {
     swapped = false;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
     strcpy(sh.cwd, "/");
     card_add("/my file", false, "hello\n");
     card_add("/plain", false, "plain\n");
@@ -676,11 +677,19 @@ TEST(mkdir_makes_each_directory) {
     CHECK_EQ(failed_calls, 1);
     failed_calls = 0;
     sh.io = &io_ssh_files;
+    sh.uid = 1000;
     run("mkdir j /sys/x k");                    // a protected path among them, from SSH
     sh.io = &io_console;
-    CHECK(strstr(out, "mkdir: /sys/x: not allowed to change this path\n") != NULL);
+    sh.uid = SHELL_UID_ROOT;
+    CHECK(strstr(out, "mkdir: /sys/x: not allowed to change this path (needs root)\n") != NULL);
     CHECK(card_has("/j") && card_has("/k") && !card_has("/sys/x"));
     CHECK_EQ(failed_calls, 1);
+    failed_calls = 0;
+    sh.io = &io_ssh_files;                      // root over SSH: the same line makes /sys/x too
+    run("mkdir l /sys /sys/x m");
+    sh.io = &io_console;
+    CHECK(card_has("/l") && card_has("/m") && card_dir("/sys/x"));
+    CHECK_EQ(failed_calls, 0);
 }
 
 TEST(ls_takes_paths) {
@@ -1128,22 +1137,34 @@ TEST(install_says_when_the_old_file_cant_be_removed) {
     CHECK_OUT("cmd: /f.old: read-only (the old file; remove it by hand)\n");
 }
 
-// files_cred(): the layer's cred for a shell, by files_write_allowed()'s rule (#1196). Only the
-// console's root may change a protected path; a root shell over SSH (uid 0, no flag), a shell
-// without its io and no shell at all (SFTP, Lua) may not (tests/test_cred.c has the rest of it).
+// files_cred(): the layer's cred for a shell, by files_write_allowed()'s rule (#1196). Root may
+// change a protected path on any channel (the console's, or over SSH: step 5); an ordinary user's
+// shell (SSH, or on the console's channel), a shell without its io and no shell at all (SFTP,
+// Lua) may not (tests/test_cred.c has the rest of it).
 TEST(files_cred_follows_the_write_rule) {
     static const shell_io_t io_none = {.name = "none"};
     setup();                                // sh: the console's
     shell_t other = sh;
     CHECK(files_cred(&sh) == &FS_ROOT);
     CHECK(files_write_allowed(&sh, "/sys/x"));
-    other.io = &io_ssh_files;
+    other.io = &io_ssh_files;               // root over SSH: uid 0, root's credential
+    CHECK(files_cred(&other) == &FS_ROOT);
+    CHECK(files_write_allowed(&other, "/sys/x"));
+    other.uid = 1000;                       // an ordinary user over SSH
     CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
     CHECK(!files_write_allowed(&other, "/sys/x"));
+    other.io = &io_console;                 // and on the console's channel: the channel gives nothing
+    CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
+    CHECK(!files_write_allowed(&other, "/sys/x"));
+    other.uid = SHELL_UID_NOBODY;           // cron's runner and Lua's shell
+    other.io = &io_ssh_files;
+    CHECK(files_cred(&other) == &FS_USER);
     other.io = NULL;                        // never bound: nobody, whatever uid its memory holds
+    other.uid = SHELL_UID_ROOT;
     CHECK(files_cred(&other) == &FS_USER);
     CHECK(!files_write_allowed(&other, "/sys/x"));
     other.io = &io_none;
+    other.uid = 1000;
     CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
     CHECK(files_cred(NULL) == &FS_USER);
     CHECK(!files_write_allowed(NULL, "/sys/x"));
@@ -1229,10 +1250,12 @@ TEST(shared_refusals_are_messages_and_fail_the_command) {
     CHECK(!card_has("/g") || !*card_data("/g"));
     messages = failed_calls = 0;
     sh.io = &io_ssh_files;
+    sh.uid = 1000;
     run("mkdir /sys/x");                  // a protected path, from SSH
-    CHECK(strstr(out, "mkdir: /sys/x: not allowed to change this path\n") != NULL);
+    CHECK(strstr(out, "mkdir: /sys/x: not allowed to change this path (needs root)\n") != NULL);
     CHECK(messages >= 1 && failed_calls >= 1);
     sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
 }
 
 // ls of something missing: a message and a failed command; a `>` file gets no error text and

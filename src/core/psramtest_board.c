@@ -879,9 +879,7 @@ void psram_command(shell_t *sh, char *args) {
         return;
     }
     if (!shell_is_root(sh)) {              // as pin: SHELL_ROOT only hides it from Tab
-        shell_eprintf(sh, "psram: console only (it writes flash and holds core 1 and the main "
-                      "loop)\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "psram");
         return;
     }
     if (!psram_is_available() || !heap_pool_ready(HEAP_POOL_PSRAM)) {

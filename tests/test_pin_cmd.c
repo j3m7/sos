@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // `pin` (src/shell/pin_cmd.c, #442) and the table of pin owners (src/core/pins.c), over a fake
-// board: argument parsing, the console-only rule, refusing owned pins, the E9 note, watch, and
-// the release at console lock.
+// board: argument parsing, the root rule, refusing owned pins, the E9 note, watch (one watcher at a
+// time) and the release at console lock (only for what the console set).
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -13,6 +13,7 @@
 #include "core/pins.h"
 #include "shell/pin_cmd.h"
 #include "shell/shell.h"
+#include "shell_nth_stub.h"
 #include "test.h"
 
 // --- a fake board --------------------------------------------------------------------------------
@@ -92,14 +93,24 @@ void shell_job_failed(shell_t *sh) {
 void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
-    (void)sh;
     (void)arg;
     job = step;
+    sh->job.fn = step;
+}
+
+bool shell_job_is(const shell_t *sh, shell_job_fn fn) {
+    return sh->job.fn == fn;
+}
+
+// The job ended (Ctrl-C, or its step said so).
+static void job_ended(shell_t *s) {
+    s->job.fn = NULL;
 }
 
 static const shell_io_t console_io = {.name = "console", .console = true};
 static const shell_io_t ssh_io = {.name = "ssh", .console = false};
-static shell_t sh;
+static shell_t sh, other;
+#define ALICE 1000
 
 static void start(pin_hw_t *hw) {
     pin_release_all();                          // the last test's pins, before the reset below
@@ -112,8 +123,21 @@ static void start(pin_hw_t *hw) {
     sets = 0;
     now = 1000;
     job = NULL;
-    sh.io = &console_io;
+    memset(&sh, 0, sizeof(sh));
+    memset(&other, 0, sizeof(other));
+    sh.io = &console_io;                        // the console's root
+    sh.uid = SHELL_UID_ROOT;
+    snprintf(sh.user, sizeof(sh.user), "root");
+    other.io = &ssh_io;                         // another shell: root over SSH, slot 2
+    other.uid = SHELL_UID_ROOT;
+    snprintf(other.user, sizeof(other.user), "root");
+    other.slot = 2;
+    nth_clear();
+    nth_bind(&sh);
+    nth_bind(&other);
 }
+
+static shell_t *runner;                         // the shell run() types at; &sh by default
 
 static void run(const char *args) {
     char buf[128];
@@ -121,7 +145,7 @@ static void run(const char *args) {
     out_len = err_len = 0;
     out[0] = err[0] = '\0';
     failed = 0;
-    pin_command(&sh, buf);
+    pin_command(runner ? runner : &sh, buf);
 }
 
 static int lines(const char *s) {
@@ -207,16 +231,30 @@ TEST(owners_claim_clash_and_release) {
 
 // --- the command ---------------------------------------------------------------------------------
 
-TEST(console_only) {
+TEST(root_only) {
     start(&hw30);
-    sh.io = &ssh_io;
+    shell_t alice = {.io = &ssh_io, .uid = ALICE};
+    runner = &alice;                                    // an ordinary user over SSH
     run("15 out 1");
-    CHECK(strstr(err, "console only") != NULL);
+    CHECK(strstr(err, "pin: needs root: log in as root (ssh root@<host>) or use the serial console")
+          != NULL);
     CHECK_EQ(failed, 1);
     CHECK_EQ(sets, 0);
     run("");                                            // reading too (the whole command)
-    CHECK(strstr(err, "console only") != NULL);
+    CHECK(strstr(err, "needs root") != NULL);
     CHECK_EQ(out_len, 0);
+    alice.io = &console_io;                             // the console's channel does not help
+    run("15 out 1");
+    CHECK(strstr(err, "needs root") != NULL && sets == 0);
+    runner = &other;                                    // root over SSH: the same rights
+    run("15 out 1");
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(sets, 1);
+    CHECK(fake[15].out && fake[15].out_level);
+    run("");
+    CHECK_EQ(failed, 0);
+    CHECK(lines(out) > 20);
+    runner = NULL;
 }
 
 TEST(lists_every_pin_with_owners) {
@@ -329,6 +367,47 @@ TEST(release_at_lock_puts_changed_pins_back) {
     CHECK_EQ(sets, 2);
 }
 
+// What root set over SSH is not the console's to take back: the console locking itself (an idle
+// timer, a closed terminal) leaves it driven, and the pin stays "set by pin" and off `sd detect`.
+// A pin the console set goes back, whoever set the others; and the last to set a pin decides.
+TEST(the_consoles_lock_releases_only_what_the_console_set) {
+    start(&hw30);
+    run("20 out 1");                                    // by the console
+    runner = &other;
+    run("21 out 1");                                    // by root over SSH
+    run("22 in up");
+    runner = NULL;
+    sets = 0;
+    pin_release_all();
+    CHECK_EQ(sets, 1);                                  // GP20 only
+    CHECK(!fake[20].out);
+    CHECK(fake[21].out && fake[21].out_level);
+    CHECK(fake[22].pull_up);
+    CHECK_EQ(pin_changed_mask(), (1ull << 21) | (1ull << 22));
+    CHECK(strstr((run(""), out), "GP21  sio  out none 1     set by pin\n") != NULL);
+    run("21 out 0");                                    // the console takes the pin over
+    sets = 0;
+    pin_release_all();
+    CHECK_EQ(sets, 1);
+    CHECK(!fake[21].out);
+    CHECK_EQ(pin_changed_mask(), 1ull << 22);
+    runner = &other;                                    // and root over SSH takes one back
+    run("20 out 1");
+    runner = NULL;
+    run("20 out 0");
+    runner = &other;
+    run("20 out 1");
+    runner = NULL;
+    sets = 0;
+    pin_release_all();
+    CHECK_EQ(sets, 0);
+    CHECK(fake[20].out);
+    for (const char *clean[] = {"20 in none", "22 in none"}, **c = clean; c < clean + 2; c++)
+        run(*c);                                        // the console takes them: nothing left over
+    pin_release_all();
+    CHECK_EQ(pin_changed_mask(), 0);
+}
+
 // A pin `pin` changed and a feature claimed since (card detect, say) is the feature's: the lock's
 // release leaves it as the feature set it up (#560).
 TEST(release_at_lock_leaves_a_claimed_pin) {
@@ -399,9 +478,49 @@ TEST(watch_reports_debounced_changes) {
     snprintf(want, sizeof(want), "GP15: 0 (+%llu ms)\n", (unsigned long long)(went - 1000));
     CHECK(!strcmp(out, want));
     CHECK(!job(&sh, NULL, true));                       // Ctrl-C
+    job_ended(&sh);
     fake[16].input = true;                              // an owned input can be watched
     run("16 watch");
     CHECK_EQ(failed, 0);
+    job_ended(&sh);
+}
+
+// The watch is one struct: a second watcher, on the console or over SSH, is refused and told who
+// has it, until the first one ends; then it may.
+TEST(one_watcher_at_a_time) {
+    start(&hw30);
+    run("15 in up");
+    run("15 watch");                                    // the console's
+    CHECK_EQ(failed, 0);
+    runner = &other;                                    // root over SSH, slot 2
+    run("21 in up");
+    run("21 watch");
+    CHECK_EQ(failed, 1);
+    CHECK(strstr(err, "pin: busy: console is watching GP15") != NULL);
+    CHECK(other.job.fn == NULL);
+    out_len = 0;
+    out[0] = '\0';
+    CHECK(job(&sh, NULL, false));                       // and it still reports its own pin
+    fake[15].level = false;
+    now += 100;
+    CHECK(job(&sh, NULL, false));
+    now += 100;
+    CHECK(job(&sh, NULL, false));
+    CHECK(strstr(out, "GP15: 0") != NULL);
+    CHECK(!job(&sh, NULL, true));                       // the console's Ctrl-C
+    job_ended(&sh);
+    run("21 watch");                                    // now free: root over SSH may
+    CHECK_EQ(failed, 0);
+    CHECK(other.job.fn != NULL);
+    runner = &sh;
+    run("15 watch");                                    // and the console is the one refused
+    CHECK_EQ(failed, 1);
+    CHECK(strstr(err, "pin: busy: root/2 is watching GP21") != NULL);
+    runner = NULL;
+    job_ended(&other);
+    pin_release_all();
+    run("21 in none");
+    pin_release_all();
 }
 
 TEST(no_hardware) {
@@ -415,7 +534,7 @@ TEST_MAIN(
     RUN(reserved_pins);
     RUN(board_family_pins);
     RUN(owners_claim_clash_and_release);
-    RUN(console_only);
+    RUN(root_only);
     RUN(lists_every_pin_with_owners);
     RUN(pin_numbers);
     RUN(inputs_with_pulls);
@@ -423,6 +542,8 @@ TEST_MAIN(
     RUN(owned_pins_are_read_but_never_changed);
     RUN(usage_errors);
     RUN(release_at_lock_puts_changed_pins_back);
+    RUN(the_consoles_lock_releases_only_what_the_console_set);
+    RUN(one_watcher_at_a_time);
     RUN(release_at_lock_leaves_a_claimed_pin);
     RUN(pull_down_reading_1_gets_the_e9_note);
     RUN(watch_reports_debounced_changes);

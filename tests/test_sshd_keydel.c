@@ -140,8 +140,11 @@ TEST(a_session_knows_its_user_and_says_so) {
     CHECK(strstr(stub_printed, "logged in as root (key laptop)\n"));
     CHECK_EQ(stub_chat_slot, 2);                            // chat adds the slot to the name
     CHECK(!strcmp(stub_chat_name, "root"));
-    // Over SSH neither is the console's root: the rights are the same for both.
-    CHECK(!shell_is_root(&slot_shell[0]->sh) && !shell_is_root(&slot_shell[1]->sh));
+    // Over SSH root is root (users.md §8.1) and alice is not; neither is the console.
+    CHECK(!shell_is_root(&slot_shell[0]->sh) && shell_is_root(&slot_shell[1]->sh));
+    CHECK(!shell_is_console(&slot_shell[0]->sh) && !shell_is_console(&slot_shell[1]->sh));
+    CHECK(!strcmp(shell_prompt(&slot_shell[0]->sh), "sos> "));
+    CHECK(!strcmp(shell_prompt(&slot_shell[1]->sh), "sos# "));
 }
 
 // A key without a comment is named by its number, once: "(key 2)", not "(key key 2)".

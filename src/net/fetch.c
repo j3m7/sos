@@ -537,7 +537,7 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
         return false;
     }
     if (!files_write_allowed(sh, j->path) || !files_write_allowed(sh, j->part)) {
-        shell_eprintf(sh, "fetch: %s: not allowed to change this path\n", j->path);
+        shell_eprintf(sh, "fetch: %s: not allowed to change this path (needs root)\n", j->path);
         return false;
     }
     if (kind_at(j->who, j->path, &kind) == FS_OK) {

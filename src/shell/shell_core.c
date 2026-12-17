@@ -557,7 +557,7 @@ static size_t prompt_columns(const char *p) {
 static void prompt(shell_t *sh) {
     shell_term_flush(sh);       // a command that ended on half a character
     time_done(sh);              // `time <line>`: the line has ended (#1001)
-    const char *p = sh->ask.fn ? sh->ask.prompt : SHELL_PROMPT;
+    const char *p = sh->ask.fn ? sh->ask.prompt : shell_prompt(sh);
     if (sh->hist.search.on) {   // written straight out: no copy of the query in a printf buffer
         char sp[SEARCH_PROMPT_MAX];
         int n = snprintf(sp, sizeof(sp), "(%sreverse-i-search)'%.*s': ",
@@ -3120,7 +3120,8 @@ static const char *sub_check_cmd(unsigned granted, const words_t *w, int i, bool
         return why;
     }
     if (c->flags & (SHELL_ROOT | SHELL_CONSOLE) & ~granted) {
-        snprintf(why, size, "%.32s: only on the serial console", name);
+        snprintf(why, size, "%.32s: %s", name,
+                 c->flags & SHELL_CONSOLE & ~granted ? "only on the serial console" : "needs root");
         return why;
     }
     const shell_word_t *list = c->words;
@@ -3136,7 +3137,8 @@ static const char *sub_check_cmd(unsigned granted, const words_t *w, int i, bool
             for (int k = i + 1; k <= j && n < size; k++)
                 n += (size_t)snprintf(why + n, size - n, " %.32s", w->v[k]);
             if (n < size)
-                snprintf(why + n, size - n, ": only on the serial console");
+                snprintf(why + n, size - n, found->flags & SHELL_CONSOLE & ~granted
+                                                ? ": only on the serial console" : ": needs root");
             return why;
         }
         list = found->words;

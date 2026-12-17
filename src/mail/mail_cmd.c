@@ -769,7 +769,7 @@ static void got_host(shell_t *sh, char *answer, void *arg) {
 
 static void mail_add(shell_t *sh, const char *name) {
     if (!shell_is_root(sh)) {
-        fail(sh, "mail add", NULL, "only on the serial console (the password is typed there)");
+        shell_refuse_root(sh, "mail add");
         return;
     }
     if (!mail_name_ok(name)) {
@@ -1802,7 +1802,7 @@ static void confirm_remove(shell_t *sh, char *answer, void *arg) {
 
 static void mail_remove(shell_t *sh, const char *name) {
     if (!shell_is_root(sh)) {
-        fail(sh, "mail remove", NULL, "only on the serial console");
+        shell_refuse_root(sh, "mail remove");
         return;
     }
     if (!mail_store_exists(name)) {
@@ -1822,11 +1822,11 @@ static void mail_remove(shell_t *sh, const char *name) {
 }
 
 // mail sent <name> server|append: who files the copy of a sent message (email-send.md §5.3).
-// Console only, like the other account changes; no question: either value is safe to set.
+// Root only, like the other account changes; no question: either value is safe to set.
 static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
     bool append = !strcmp(how, "append");
     if (!shell_is_root(sh)) {
-        fail(sh, "mail sent", NULL, "only on the serial console");
+        shell_refuse_root(sh, "mail sent");
         return;
     }
     if (!append && strcmp(how, "server") != 0) {

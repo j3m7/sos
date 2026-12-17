@@ -1765,8 +1765,7 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
         return;
     }
     if (!shell_is_console(sh)) {
-        shell_eprintf(sh, "the root secret can only be cleared on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_console(sh, "rootsecret forget");
         return;
     }
     if (consoleonly()) {
@@ -2152,8 +2151,7 @@ static void on_current_password(shell_t *sh, char *answer, void *arg) {
 
 static void cmd_passwd(shell_t *sh) {
     if (!shell_is_console(sh)) {
-        shell_eprintf(sh, "the console password can only be changed on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_console(sh, "passwd");
         return;
     }
     if (settings_console_has_password())
@@ -2314,8 +2312,7 @@ static void run_load(shell_t *sh, char *args) {
     if (w1 && strcmp(w1, "polls") == 0 && !w3 && (!w2 || strcmp(w2, "reset") == 0) &&
         !shell_is_root(sh)) {
         // A reset would cut a measurement short, and each print is a long pass of its own.
-        shell_eprintf(sh, "load polls: on the serial console only\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "load polls");
         return;
     }
     if (w1 && strcmp(w1, "polls") == 0 && !w3) {
@@ -2608,8 +2605,8 @@ static void run_poweroff(shell_t *sh, char *args) {
         return;
     }
     if (halt && !shell_is_console(sh)) {
-        shell_eprintf(sh, "poweroff --halt: on the serial console only ('poweroff' alone works "
-                          "here: it unmounts the card and leaves the board running)\n");
+        shell_eprintf(sh, "poweroff --halt: only on the serial console, as root or not ('poweroff' "
+                          "alone works here: it unmounts the card and leaves the board running)\n");
         shell_job_failed(sh);
         return;
     }
@@ -2791,8 +2788,7 @@ static void cmd_health(shell_t *sh, char *args) {
     }
     // They take the CPU for a while (and later phases' full checks, the card): console only.
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "checks can only be run on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "health run");
         return;
     }
 #ifdef SOS_TEST_COMMANDS

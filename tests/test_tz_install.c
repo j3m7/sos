@@ -134,7 +134,6 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 static sos_config_t config;
 sos_config_t *settings(void) { return &config; }
-bool shell_require_root(shell_t *sh) { return sh->io->console; }
 void shell_save_settings(shell_t *sh) { (void)sh; }
 void log_msg(int priority, const char *fmt, ...) { (void)priority, (void)fmt; }
 bool timesync_clock_set(void) { return false; }
@@ -143,12 +142,12 @@ bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
 uint32_t sdcard_generation(void) { return 1; }
 
-// files.c's rule: the console's shell is FS_ROOT, any other FS_USER. Counted: the --from
+// files.c's rule: a root shell's is FS_ROOT, any other FS_USER. Counted: the --from
 // file is the person's, read and removed as their shell.
 static int creds_asked;
 const fs_cred_t *files_cred(const shell_t *s) {
     creds_asked++;
-    return s && s->io && s->io->console ? &FS_ROOT : &FS_USER;
+    return shell_is_root(s) ? &FS_ROOT : &FS_USER;
 }
 
 static int holds;                       // files_hold()s not yet given back
@@ -554,6 +553,35 @@ TEST(from_a_file_read_and_removed_as_the_consoles) {
     finish();
 }
 
+// `--from` is root's, on any channel: a root shell over SSH installs from a file in /var/conf,
+// and removes it (its credential is root's too); an ordinary user's shell, on the console's
+// channel or over SSH, is refused with what would work, and nothing is read or removed.
+TEST(from_is_roots_on_any_channel) {
+    static const shell_io_t io_ssh = {.name = "ssh", .console = false};
+    for (int who = 0; who < 3; who++) {
+        start();
+        sh.io = who == 0 ? &io_ssh : &io_console;
+        sh.uid = who == 2 ? 1000 : SHELL_UID_ROOT;      // root over SSH, root, an ordinary user
+        if (who == 2)
+            sh.io = &io_ssh;
+        files_make_dirs(&FS_SYSTEM, CARD_CONF "/x", true);
+        write_file(CARD_CONF "/x/zones.bundle", bundle.data, bundle.len);
+        tz("install --from " CARD_CONF "/x/zones.bundle");
+        if (who < 2) {
+            CHECK(installed());
+            CHECK(!exists(CARD_CONF "/x/zones.bundle"));
+            CHECK_EQ(failed_calls, 0);
+        } else {
+            CHECK(!installed());
+            CHECK(exists(CARD_CONF "/x/zones.bundle"));
+            CHECK(strstr(out, "timectl zone install --from: needs root: log in as root "
+                              "(ssh root@<host>) or use the serial console\n") != NULL);
+            CHECK_EQ(failed_calls, 1);
+        }
+        finish();
+    }
+}
+
 // A path that can't be root-only, or a directory, is refused or says what it is: the root (which
 // FatFs read no entry for) and a ':' (FatFs's drive prefix) aren't in /sys or /var/conf, and the
 // refusal comes before the card is read; a directory there is no such file.
@@ -932,6 +960,7 @@ TEST_MAIN(
     RUN(an_install_replaces_the_cards_bundle);
     RUN(from_a_plain_or_gzipped_file);
     RUN(from_a_file_read_and_removed_as_the_consoles);
+    RUN(from_is_roots_on_any_channel);
     RUN(from_the_root_a_colon_or_a_directory_is_refused);
     RUN(from_takes_a_file_only_from_sys_or_var_conf);
     RUN(lines_are_read_as_f_gets_read_them);
