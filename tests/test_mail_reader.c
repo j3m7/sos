@@ -23,6 +23,7 @@
 #include "core/psheap.h"
 #endif
 #include "core/loopwake.h"
+#include "edit/edit.h"
 #include "edit/fshost.h"
 #include "edit/fsterm.h"
 #include "files/files.h"
@@ -34,6 +35,7 @@
 #include "mail/imap.h"
 #include "mail/index.h"
 #include "mail/mail_cmd.h"
+#include "mail/mailkey.h"
 #include "mail/mailbox.h"
 #include "mail/maildir.h"
 #include "mail/state.h"
@@ -42,6 +44,7 @@
 #include "shell/keys.h"
 #include "shell/shell.h"
 #include "time/tzshow.h"
+#include "mail_reader_net.h"
 #include "stub_glob_fs.h"
 #include "termemu.h"
 #include "test.h"
@@ -59,8 +62,9 @@ uint64_t shell_now_us(void) {
     return fake_now_us;
 }
 
+static bool low_memory;
 size_t heap_free(void) {
-    return (size_t)512 * 1024;
+    return low_memory ? (size_t)3 * 1024 : (size_t)512 * 1024;
 }
 
 // The card: present or pulled out, and which one (files_card_last() is the one mounted last).
@@ -112,42 +116,21 @@ complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn
     return COMPLETE_DIR_NONE;
 }
 
-// The mail lock (mail_cmd.c): taken for a call, released once by whoever holds it.
-static bool locked;
-bool mail_lock_take(void) {
-    if (locked)
-        return false;
-    locked = true;
-    return true;
-}
-void mail_lock_release(void) {
-    CHECK(locked);
-    locked = false;
+// The mail lock is mail_cmd.c's own (the reader's jobs take it there). Whether it is taken now:
+// asking takes it, so the answer is checked and given back.
+static bool lock_held(void) {
+    if (!mail_lock_take())
+        return true;
+    mail_lock_release();
+    return false;
 }
 
-// The memory admission (mail_cmd.c's): refuses while `low_memory`, in the sentence it has.
-static bool low_memory;
-const char *mail_admission(size_t need, const char *what, char *why, size_t cap) {
-    if (!low_memory)
-        return NULL;
-    snprintf(why, cap, "not enough free memory to %s (%u KB needed, 3 KB free; closing an SSH "
-                       "session may help)", what, (unsigned)((need + 1023) >> 10));
-    return why;
-}
+// The memory admission is mail_cmd.c's own, over heap_free(): `low_memory` leaves a few KB.
 
 // The accounts' store (store.c): the names the test gives, all valid.
 static const char *accounts[4];
 static unsigned n_accounts;
 static unsigned n_broken;                   // files that don't parse, besides
-bool mail_name_ok(const char *name) {
-    size_t n = strlen(name);
-    if (!n || n > 16)
-        return false;
-    for (; *name; name++)
-        if (!((*name >= 'a' && *name <= 'z') || (*name >= '0' && *name <= '9') || *name == '-'))
-            return false;
-    return true;
-}
 bool mail_store_exists(const char *name) {
     for (unsigned i = 0; i < n_accounts; i++)
         if (!strcmp(name, accounts[i]))
@@ -166,6 +149,45 @@ const char *mail_store_each(mail_store_fn fn, void *arg) {
     for (unsigned i = 0; i < n_broken; i++)
         fn("broken", NULL, "not a valid account file", arg);
     return NULL;
+}
+
+// What mail_cmd.c's jobs ask of the store besides the names: the account itself, for the fake
+// IMAP server behind TLS (mail_reader_net.c). Adding, changing and removing are `mail add`'s and
+// the other commands': nothing here runs them.
+const char mail_store_oom[] = "out of memory";
+const char *mail_store_load(const char *name, mail_account_t *a) {
+    if (!mail_store_exists(name))
+        return "no such account";
+    memset(a, 0, sizeof(*a));
+    snprintf(a->name, sizeof(a->name), "%s", name);
+    snprintf(a->host, sizeof(a->host), "imap.example.com");
+    a->port = READER_IMAP_PORT;
+    snprintf(a->smtp, sizeof(a->smtp), "smtp.example.com");
+    a->smtp_port = 465;
+    snprintf(a->user, sizeof(a->user), "me@example.com");
+    snprintf(a->from, sizeof(a->from), "me@example.com");
+    a->cap = 500;
+    return mailkey_seal(a, "secret pw", 9);
+}
+const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a) {
+    (void)who; (void)a;
+    return "not in this test";
+}
+const char *mail_store_set_sent(const fs_cred_t *who, const char *name, bool append,
+                                bool *changed) {
+    (void)who; (void)name; (void)append; (void)changed;
+    return "not in this test";
+}
+const char *mail_store_remove(const fs_cred_t *who, const char *name) {
+    (void)who; (void)name;
+    return "not in this test";
+}
+void edit_command(shell_t *sh, int argc, char **argv) {
+    (void)sh; (void)argc; (void)argv;
+}
+uint64_t time_us_64(void);
+uint64_t time_us_64(void) {
+    return fake_now_us;
 }
 
 // --- the terminal side of the host --------------------------------------------------------------
@@ -349,7 +371,8 @@ static void fresh(void) {
     mkdirs("/var/mail/_state/work");
     mounted = true;
     card_id = 1;
-    locked = false;
+    while (lock_held())
+        mail_lock_release();
     low_memory = false;
     frames = 0;
     detached = false;
@@ -492,7 +515,7 @@ __attribute__((unused)) static void dump(void) {
 // The reader's blocks are all back, and nothing holds the card or the mail lock.
 static void nothing_left(void) {
     extern int stub_holders, stub_bad_releases;
-    CHECK(!locked);
+    CHECK(!lock_held());
     CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
     CHECK_EQ(stub_holders, 0);
@@ -578,7 +601,7 @@ TEST(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renam
     CHECK(eff(3) & IMAP_FLAG_SEEN);                     // read: seen, as `mail read` does it
     CHECK(!exists(old_path) && exists(new_path));       // ... and the file under its new name
     CHECK_EQ(state_rec(3)->name_flags & IMAP_FLAG_SEEN, IMAP_FLAG_SEEN);
-    CHECK(!locked);                                     // the render gave the mail lock back
+    CHECK(!lock_held());                                     // the render gave the mail lock back
     char text[4096];
     size_t n = 0;
     CHECK_EQ(fs_mem_get("/var/tmp/mail-view-0.txt", text, sizeof(text) - 1, &n), FS_OK);
@@ -684,7 +707,7 @@ TEST(a_message_that_fails_to_render_says_so_and_leaves_the_lock_free) {
     CHECK(shell_raw_mode(&sh));
     CHECK(shows(t_rows - 1, "mail read:"));             // what the render said, on the line
     CHECK_EQ(row_with("Body of message"), -1);
-    CHECK(!locked);
+    CHECK(!lock_held());
     keys("j");                                          // and the list goes on
     keys("\r");
     CHECK(row_with("Body of message 1") >= 0);
@@ -712,19 +735,19 @@ TEST(ctrl_c_stops_a_render_under_way) {
     poll("\r");
     poll(NULL);
     poll(NULL);
-    CHECK(locked);                                      // the render holds it while it reads
+    CHECK(lock_held());                                      // the render holds it while it reads
     CHECK(shows(t_rows - 1, "reading: Ctrl-C stops it"));
     poll("d");                                          // a key of the program's waits
     poll(NULL);
     CHECK(shows(t_rows - 1, "reading: wait, or Ctrl-C stops it"));
     poll(CTRLC);
     settle();
-    CHECK(!locked);
+    CHECK(!lock_held());
     CHECK(shell_raw_mode(&sh));
     CHECK(shows(t_rows - 1, "stopped"));
     CHECK_EQ(row_with("xxxxx"), -1);                    // no pager
     keys("\r");                                         // read again, to the end this time
-    for (int i = 0; i < 2000 && locked; i++)             // a render of 400 KB takes its passes
+    for (int i = 0; i < 2000 && lock_held(); i++)             // a render of 400 KB takes its passes
         poll(NULL);
     settle();
     CHECK(row_with("xxxxx") >= 0);
@@ -748,7 +771,7 @@ TEST(the_session_ending_ends_a_render_and_an_open_message) {
     run_mail("mail");
     poll("\r");                                         // the render under way
     poll(NULL);
-    CHECK(locked);
+    CHECK(lock_held());
     shell_end(&sh);
     CHECK(!shell_raw_mode(&sh));
     nothing_left();
@@ -783,15 +806,15 @@ TEST(a_busy_mail_lock_or_low_memory_says_so_and_changes_nothing) {
     fresh();
     folder(2);
     run_mail("mail");
-    locked = true;                                      // another shell's mail command
+    CHECK(mail_lock_take());                            // another shell's mail command
     keys("\r");
     CHECK(shows(t_rows - 1, "busy: a mail command is running in another shell"));
     CHECK_EQ(row_with("Body of message"), -1);
     keys("d");
     CHECK(shows(t_rows - 1, "busy: a mail command is running in another shell"));
     CHECK(!(state_rec(2)->state & MAIL_REC_DELETE));
-    CHECK(locked);                                      // not the reader's to release
-    locked = false;
+    CHECK(lock_held());                                 // not the reader's to release
+    mail_lock_release();
     low_memory = true;
     keys("\r");
     CHECK(shows(t_rows - 1, "not enough free memory to read this message"));
@@ -874,7 +897,7 @@ TEST(a_marked_row_refuses_the_keys_but_u_in_the_words_the_design_gives) {
     keys("\r");                                         // and no reading it
     CHECK(shows(t_rows - 1, "deleted: u undeletes"));
     CHECK_EQ(row_with("Body of message"), -1);
-    CHECK(!locked && shell_raw_mode(&sh));
+    CHECK(!lock_held() && shell_raw_mode(&sh));
     keys("q");
     nothing_left();
 }
@@ -1050,9 +1073,11 @@ TEST(mail_open_names_the_account_and_the_folder_and_refuses_what_it_cannot_open)
     CHECK(strstr(shell_error(), "mail: nobody: no such account (mail accounts lists them)"));
     run_mail("mail open Work");                         // names are lower case
     CHECK(!shell_raw_mode(&sh));
-    run_mail("mail open work Archive");                 // never synced
-    CHECK(!shell_raw_mode(&sh));
-    CHECK(strstr(shell_error(), "work: that folder hasn't been synced (mail sync work Archive)"));
+    run_mail("mail open work Archive");                 // never synced: opens empty, $ makes it
+    CHECK(shell_raw_mode(&sh));
+    CHECK(row_with("not synced yet: $ syncs Archive") >= 0);
+    keys("q");
+    nothing_left();
     run_mail("mail open work INBOX");
     CHECK(shell_raw_mode(&sh));
     keys("q");
@@ -1192,7 +1217,7 @@ TEST(a_detached_session_goes_on_reading_without_drawing_and_draws_again_when_bac
     detached = true;                                    // the SSH channel is gone, the job stays
     unsigned seen = frames;
     keys("\r");
-    CHECK(!locked);                                     // the render finished and let go
+    CHECK(!lock_held());                                     // the render finished and let go
     CHECK(eff(2) & IMAP_FLAG_SEEN);
     CHECK_EQ(frames, seen);                             // nothing was drawn meanwhile
     detached = false;

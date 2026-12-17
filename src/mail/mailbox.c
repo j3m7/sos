@@ -190,6 +190,15 @@ mailbox_result_t mailbox_reload(mailbox_t *mb) {
     return read_state(mb);
 }
 
+mailbox_result_t mailbox_retarget(mailbox_t *mb, const char *maildir, const char *state_file) {
+    if (strlen(maildir) >= MAIL_SYNC_PATH_MAX || strlen(state_file) >= MAIL_SYNC_PATH_MAX)
+        return MAILBOX_BAD_PATH;
+    snprintf(mb->maildir, sizeof(mb->maildir), "%s", maildir);
+    snprintf(mb->state, sizeof(mb->state), "%s", state_file);
+    forget(mb);
+    return read_state(mb);
+}
+
 void mailbox_close(mailbox_t *mb) {
     if (!mb)
         return;

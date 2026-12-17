@@ -80,6 +80,10 @@ mailbox_result_t mailbox_open(mailbox_t **mb, const fs_cred_t *who, const char *
 // the folder's UIDVALIDITY changed. After a sync (this shell's or another's) the caller also
 // drops them (below): it may have made index records for messages that had none.
 mailbox_result_t mailbox_reload(mailbox_t *mb);
+// The same mailbox for another folder's files, read: for a folder that was never synced when it
+// was opened (a guessed path) and has a state now, where the sync made it. MAILBOX_BAD_PATH, with
+// nothing changed, if a path is too long. Nothing is allocated.
+mailbox_result_t mailbox_retarget(mailbox_t *mb, const char *maildir, const char *state_file);
 void mailbox_close(mailbox_t *mb);          // NULL is fine
 
 // The outcome of the last open or reload.
