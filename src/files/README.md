@@ -571,9 +571,9 @@ Callers: `man install` (each page), `timectl zone install` (download and `--from
 and mail (state, index, drafts, sent messages, saved parts, `mail sent`'s account file).
 `mail add` still writes an account beside its file inside `/var/conf/mail`; it can move to a stage
 later.
-`tests/test_stage.c` cuts power after every sector of a commit, and of a sweep, on exFAT, through
-the layer's FatFs backend. It checks the target is the old file or the new one, whole, and runs
-sd check on every image.
+`tests/test_stage.c` runs on the layer's card in memory and, as `test_stage_ext4`, on an ext4 RAM
+disk, where it cuts power after every write of a commit, and of a sweep. It checks the target is
+the old file or the new one, whole, and runs `e2fsck -fn` on every cut image.
 
 ## `path.c`: paths (pure C, host tested)
 
