@@ -20,6 +20,8 @@ extern unsigned reader_imap_opens;          // connections opened since the test
 // as on a network; reader_net_step() starts a pass.
 extern unsigned reader_reads_per_step;
 void reader_net_step(void);
+extern bool reader_net_open_fails;          // tls_open() returns NULL (no memory, no room)
+extern size_t reader_net_write_max;         // most bytes a tls_write() takes (0: all): short writes
 extern bool reader_net_down;                // the connection fails before TLS is up
 
 // The account's SMTP server: its knobs are the test's (a refusal, a closed connection), set again

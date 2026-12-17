@@ -109,6 +109,7 @@ typedef struct {
     files_card_t card;              // files_card_last() when the folder was opened
     const char *parting;            // why the reader is closing, said as the view closes
     bool window_failed;             // the card couldn't be read for a window: said once
+    bool stale;                     // a job ended with the card out: the list is read when it's back
     uint32_t ask_uid;               // the message a question in the bottom row is about
     uint32_t ask_uv;                // ... and the folder's UIDVALIDITY when it was chosen
     char target[PROMPT_TEXT_MAX + 1];   // the folder `s` asked for, shown again next time
@@ -226,10 +227,11 @@ static void set_empty(reader_t *r) {
 static void refresh(reader_t *r) {
     list_t *l = fslist_list(r->view);
     size_t was_rows = mailbox_rows(r->mb), was_at = list_cursor(l), row;
-    uint32_t cur = mailbox_uid(r->mb, was_at);
+    uint32_t cur = mailbox_uid(r->mb, was_at), uv = mailbox_uidvalidity(r->mb);
     mailbox_reload(r->mb);
     set_empty(r);
-    if (cur && mailbox_find(r->mb, cur, &row)) {
+    // After a reset of the folder a UID is another message: it is gone, whatever the number.
+    if (cur && uv == mailbox_uidvalidity(r->mb) && mailbox_find(r->mb, cur, &row)) {
         if (row == was_at && mailbox_rows(r->mb) == was_rows)
             list_redraw(l);
         else
@@ -445,11 +447,14 @@ static bool reload_after(fshost_t *h, reader_t *r, bool sync) {
     if (card_of(r) != CARD_SAME) {
         if (card_of(r) == CARD_OTHER)
             part(h, r, FILES_CARD_CHANGED);
+        else
+            r->stale = true;                    // read when the card is back
         return true;
     }
+    r->stale = false;
     list_t *l = fslist_list(r->view);
     size_t row, was = mailbox_rows(r->mb);
-    uint32_t cur = mailbox_uid(r->mb, list_cursor(l));
+    uint32_t cur = mailbox_uid(r->mb, list_cursor(l)), uv = mailbox_uidvalidity(r->mb);
     if (sync)
         retarget(r);
     if (sync)
@@ -457,7 +462,7 @@ static bool reload_after(fshost_t *h, reader_t *r, bool sync) {
     refresh(r);
     if (!was && mailbox_rows(r->mb))
         list_goto(l, mailbox_first_unread(r->mb));      // the first mail of a folder: the unread
-    return !cur || mailbox_find(r->mb, cur, &row);
+    return !cur || (uv == mailbox_uidvalidity(r->mb) && mailbox_find(r->mb, cur, &row));
 }
 
 // A sync's end: the list as it is now, and the report (or the failure) on the message line.
@@ -491,9 +496,8 @@ static void start_sync(fshost_t *h, reader_t *r) {
         list_message(fslist_list(r->view), refused);
         return;
     }
-    r->job = JOB_SYNC;
-    show_status(r, fslist_list(r->view));
-}
+    r->job = JOB_SYNC;                          // the step shows the progress: not now, when the
+}                                                       // entry was refused and another shell syncs
 
 // `s`: the folder to move message `uid` to, asked in the bottom row, the last answer to start
 // from. The UIDVALIDITY it is chosen under goes with it, so a folder reset meanwhile refuses.
@@ -529,6 +533,14 @@ static void start_move(fshost_t *h, reader_t *r, const char *typed) {
     snprintf(r->target, sizeof(r->target), "%.*s", (int)n, typed);
     if (!card_ready(h, r))
         return;
+    // The list is as old as its last read: the message may be gone since `s` (another shell's
+    // sync or delete), or its folder reset. Refused here, nothing has yielded since `s` was seen.
+    size_t row;
+    refresh(r);
+    if (mailbox_uidvalidity(r->mb) != r->ask_uv || !mailbox_find(r->mb, r->ask_uid, &row)) {
+        list_message(l, refusal(mailbox_uidvalidity(r->mb) != r->ask_uv ? WHY_RESET : WHY_GONE));
+        return;
+    }
     const char *refused = shell_capture_call(r->sh, move_job, r, MOVE_CAPTURE);
     if (refused) {
         list_message(l, refused);
@@ -538,17 +550,41 @@ static void start_move(fshost_t *h, reader_t *r, const char *typed) {
     show_status(r, l);
 }
 
-// A move's end: the row goes (the record is MOVE-marked and the list is read again), and the
-// command's own line says why not if it didn't.
-static void move_done(fshost_t *h, reader_t *r, const char *text, size_t len, bool failed) {
+// A move's end. The command prints "moved here" when, and only when, it changed the record, so that
+// line is what says it was done, even if a failed logout came after it. A row that is gone proves
+// nothing: another shell may have taken the message. Except after Ctrl-C, which throws the text
+// away: the row was there when the job took the lock (start_move read the list), and nothing
+// else changes the folder under the lock, so a row gone since is the move.
+static bool says_moved(const char *text, size_t len) {
+    // The command's own line (mail_cmd.c, move's last step): looked for from a line's start, so a
+    // refusal that says a typed folder's name back can't read as it.
+    static const char head[] = "mail: message", done[] = " moved here;";
+    for (size_t at = 0; at < len;) {
+        const char *nl = memchr(text + at, '\n', len - at);
+        size_t n = nl ? (size_t)(nl - (text + at)) : len - at;
+        if (n >= sizeof(head) - 1 && !memcmp(text + at, head, sizeof(head) - 1))
+            for (size_t i = sizeof(head) - 1; i + sizeof(done) - 1 <= n; i++)
+                if (!memcmp(text + at + i, done, sizeof(done) - 1))
+                    return true;
+        at += n + 1;
+    }
+    return false;
+}
+
+static void move_done(fshost_t *h, reader_t *r, const char *text, size_t len, bool failed,
+                      bool stopped) {
     char said[PROMPT_MSG_MAX], msg[PROMPT_MSG_MAX];
+    size_t row;
+    bool had = mailbox_find(r->mb, r->ask_uid, &row), moved = says_moved(text, len);
     last_line(text, len, said, sizeof(said));
-    if (failed || !said[0])
-        snprintf(msg, sizeof(msg), "%s", said[0] ? said : "the move failed");
-    else
+    reload_after(h, r, false);
+    if (stopped && had && mailbox_uidvalidity(r->mb) == r->ask_uv)
+        moved = !mailbox_find(r->mb, r->ask_uid, &row);
+    if (moved)
         snprintf(msg, sizeof(msg), "moved to %.60s; the server follows at the next sync",
                  r->target);
-    reload_after(h, r, false);
+    else
+        snprintf(msg, sizeof(msg), "%s", said[0] ? said : failed ? "the move failed" : "moved");
     list_message(fslist_list(r->view), msg);
 }
 
@@ -565,7 +601,7 @@ static void stop_job(fshost_t *h, reader_t *r) {
     if (was == JOB_SYNC)
         sync_done(h, r, "", 0, false, true);
     else if (was == JOB_MOVE)
-        move_done(h, r, "stopped", 7, true);
+        move_done(h, r, "stopped", 7, true, true);
     else
         writing_stopped(h, r, was);
 }
@@ -677,7 +713,7 @@ static void pump(fshost_t *h, reader_t *r) {
         if (was == JOB_SYNC)
             sync_done(h, r, text ? text : "", text ? len : 0, failed, false);
         else
-            move_done(h, r, text ? text : "", text ? len : 0, failed);
+            move_done(h, r, text ? text : "", text ? len : 0, failed, false);
     } else if (r->render == MIME_VIEW_DONE)
         open_pager(h, r);
     else if (r->render == MIME_VIEW_STOPPED)
@@ -1116,6 +1152,11 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
     ask_send(r);
     if (r->job || (r->ask_seq && !r->asked))    // a job runs, or the question waits for its row
         return FSHOST_NOW;
+    if (r->stale) {                             // a job ended with the card out
+        if (card_of(r) != CARD_SAME)
+            return shell_now_us() + EMPTY_RETRY_US;     // looked at again while it is out
+        reload_after(h, r, true);
+    }
     if (mailbox_rows(r->mb) || card_of(r) != CARD_SAME)
         return FSHOST_NONE;
     // An empty list is read again now and then: another shell's sync, or a read that failed once,

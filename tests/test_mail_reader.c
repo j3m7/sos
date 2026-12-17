@@ -417,6 +417,8 @@ static void fresh(void) {
     reader_reads_per_step = 0;
     reader_net_down = false;
     reader_smtp_reset();
+    reader_net_open_fails = false;
+    reader_net_write_max = 0;
     shell_init(&sh, &io_ssh, &fake);
     fake.out_len = 0;
     fake.out[0] = '\0';
@@ -1632,9 +1634,13 @@ TEST(a_card_pulled_out_or_replaced_during_a_sync_ends_it_and_the_reader_says_so)
         poll(NULL);
     mounted = false;                                    // out: the sync fails on its own
     job_ends();
-    CHECK(shows(0, "Subject 2") || shows(0, "Subject 1"));
+    CHECK(says("INBOX: 6 new"));                        // the job's own end, said
+    CHECK(shows(0, "Subject 2") && row_with("Subject 8") < 0);    // the rows stay: nothing is read
     CHECK(!lock_held());
     mounted = true;
+    fake_now_us += 3000000;
+    settle();                                           // the card is back: the list is read again
+    CHECK(shows(0, "Subject 8"));
     keys("$");                                          // back: the same card, a sync works
     job_ends();
     CHECK(says("INBOX:"));
@@ -1940,6 +1946,371 @@ TEST(a_card_replaced_or_pulled_while_a_render_runs_lets_go_of_the_lock) {
     // it counts there as a second one: not a fault of the reader's.
     stub_bad_releases = 0;
     nothing_left();
+}
+
+// --- review: a reset folder, moves ended in every way, keys during a job, a failing transport ----
+
+// The server's answer to one command, whatever the test says (fake_imap_t.choose).
+static const char *lie_cmd;
+static unsigned lie_bits;
+static unsigned lie_for(void *arg, const char *cmd) {
+    (void)arg;
+    return lie_cmd && !strcmp(cmd, lie_cmd) ? lie_bits : 0;
+}
+static void server_lies(const char *cmd, unsigned bits) {
+    lie_cmd = cmd;
+    lie_bits = bits;
+    reader_imap.choose = lie_for;
+}
+
+TEST(after_a_reset_the_cursors_uid_is_another_message_and_the_list_says_the_old_one_is_gone) {
+    fresh();
+    folder(3);
+    server(5);
+    reader_imap.uidvalidity = UV + 1;                   // the server started the folder again
+    run_mail("mail");
+    keys("j");                                          // UID 2, which exists in the new folder too
+    CHECK(shows(cursor_row(), "Subject 2"));
+    keys("$");
+    job_ends();
+    CHECK(says("the message you were on is gone; "));
+    CHECK(shows(0, "Subject 5") && shows(4, "Subject 1"));
+    keys("q");
+    nothing_left();
+}
+
+// What a move leaves, wherever it was stopped: the row is gone if and only if the record is
+// marked, and the message line says which (it says "moved" when the change was made, even when the
+// capture was ended in the logout after it).
+static void move_settled(bool moved, bool running) {
+    CHECK(!lock_held());
+    CHECK(shell_raw_mode(&sh));
+    CHECK_EQ((state_rec(2)->state & MAIL_REC_MOVE) != 0, moved);
+    if (moved) {
+        CHECK(!running || says("moved to Archive"));
+        CHECK(row_with("Subject 2") < 0);
+    } else {
+        CHECK(!running || says("stopped"));
+        CHECK(row_with("Subject 2") >= 0);
+    }
+}
+
+TEST(a_move_stopped_or_ended_at_any_pass_says_what_was_done_and_leaves_the_lock_free) {
+    static const int passes[] = {0, 1, 2, 3, 4, 8, 40};
+    for (unsigned k = 0; k < sizeof(passes) / sizeof(passes[0]); k++) {
+        for (int how = 0; how < 3; how++) {             // Ctrl-C, q, the session ending
+            fresh();
+            folder(3);
+            server(3);
+            reader_reads_per_step = 1;
+            run_mail("mail");
+            keys("j");                                  // UID 2
+            poll("sArchive\r");
+            for (int i = 0; i < passes[k]; i++)
+                poll(NULL);
+            if (how == 0) {
+                bool running = lock_held();
+                keys(CTRLC);
+                move_settled((state_rec(2)->state & MAIL_REC_MOVE) != 0, running);
+                keys("q");
+            } else if (how == 1) {
+                keys("q");
+                CHECK(!shell_raw_mode(&sh));
+            } else {
+                shell_end(&sh);
+                CHECK(!shell_raw_mode(&sh));
+            }
+            nothing_left();
+        }
+    }
+}
+
+TEST(a_move_whose_logout_fails_is_said_moved_because_it_was) {
+    fresh();
+    folder(3);
+    server(3);
+    server_lies("LOGOUT", FAKE_DROP);
+    run_mail("mail");
+    keys("j");
+    keys("sArchive\r");
+    job_ends();
+    CHECK(says("moved to Archive"));
+    CHECK(state_rec(2)->state & MAIL_REC_MOVE);
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_move_with_the_lock_taken_no_network_no_memory_or_the_card_out_says_why) {
+    fresh();
+    folder(3);
+    server(3);
+    run_mail("mail");
+    keys("j");
+    CHECK(mail_lock_take());
+    keys("sArchive\r");
+    CHECK(says("busy: a mail command is running in another shell"));
+    CHECK(lock_held());                                 // still theirs
+    mail_lock_release();
+    reader_net_down = true;
+    keys("s" ERASE "Archive\r");
+    job_ends();
+    CHECK(says("connection refused"));
+    reader_net_down = false;
+    reader_net_open_fails = true;
+    keys("s" ERASE "Archive\r");
+    job_ends();
+    CHECK(says("mail move") || says("connect") || says("memory"));
+    reader_net_open_fails = false;
+    low_memory = true;
+    keys("s" ERASE "Archive\r");
+    job_ends();
+    CHECK(says("not enough free memory"));
+    low_memory = false;
+    CHECK(row_with("Subject 2") >= 0 && !(state_rec(2)->state & MAIL_REC_MOVE));
+    mounted = false;                                    // the card out: nothing is asked of it
+    keys("s");
+    CHECK(says("the card isn't mounted"));
+    mounted = true;
+    keys("s" ERASE "Archive\r");                        // and it works at last
+    job_ends();
+    CHECK(says("moved to Archive"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_card_pulled_or_replaced_while_a_move_runs_ends_it_without_touching_the_list) {
+    fresh();
+    folder(3);
+    server(3);
+    reader_reads_per_step = 1;
+    run_mail("mail");
+    keys("j");
+    poll("sArchive\r");
+    poll(NULL);
+    CHECK(lock_held());
+    mounted = false;
+    job_ends();
+    CHECK(row_with("Subject 2") >= 0);                  // the rows stay
+    CHECK(!lock_held());
+    mounted = true;
+    keys("q");
+    stub_bad_releases = 0;
+    nothing_left();
+    fresh();
+    folder(3);
+    server(3);
+    reader_reads_per_step = 1;
+    run_mail("mail");
+    poll("sArchive\r");
+    poll(NULL);
+    CHECK(lock_held());
+    card_id = 2;
+    job_ends();
+    CHECK(!shell_raw_mode(&sh));
+    card_id = 1;
+    stub_bad_releases = 0;
+    nothing_left();
+}
+
+TEST(s_after_j_and_k_in_the_message_view_moves_the_message_that_is_open) {
+    fresh();
+    folder(3);
+    server(3);
+    run_mail("mail");
+    keys("\r");                                         // Subject 3
+    keys("J");                                          // the next one down: Subject 2
+    CHECK(row_with("Body of message 2") >= 0);
+    keys("s");
+    keys("Archive\r");
+    job_ends();
+    CHECK(says("moved to Archive"));
+    CHECK(state_rec(2)->state & MAIL_REC_MOVE);
+    CHECK(!(state_rec(3)->state & MAIL_REC_MOVE) && !(state_rec(1)->state & MAIL_REC_MOVE));
+    keys("\r");                                         // the cursor's message (Subject 1)
+    CHECK(row_with("Body of message 1") >= 0);
+    keys("K");                                          // the one above it: Subject 3
+    CHECK(row_with("Body of message 3") >= 0);
+    keys("s");
+    keys(ERASE "Archive\r");
+    job_ends();
+    CHECK(state_rec(3)->state & MAIL_REC_MOVE);
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_typed_folder_name_with_a_quote_a_star_utf8_or_64_bytes_is_only_a_name_to_look_up) {
+    static const char *const names[] = {
+        "a\"b", "*", "%", "Arch\xc3\xa9", "\\", "x y",
+        "0123456789012345678901234567890123456789012345678901234567890123",     // 64 bytes
+    };
+    fresh();
+    folder(3);
+    server(3);
+    run_mail("mail");
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        char typed[256];
+        snprintf(typed, sizeof(typed), "s" ERASE ERASE ERASE ERASE ERASE ERASE ERASE "%s\r",
+                 names[i]);
+        keys(typed);
+        job_ends();
+        CHECK(says("mail move: "));                     // the command's refusal, cut at the width
+        CHECK(strlen(names[i]) > 40 || says("no such folder on the server"));
+        CHECK(shows(0, "Subject 3") && shell_raw_mode(&sh));
+        CHECK(!lock_held());
+    }
+    CHECK(!(state_rec(3)->state & MAIL_REC_MOVE));
+    CHECK(!strstr(reader_imap.log, "UID MOVE"));        // nothing typed reached the server
+    keys("q");
+    nothing_left();
+}
+
+TEST(while_a_job_runs_every_key_of_the_program_waits_and_the_list_alone_moves) {
+    fresh();
+    folder(3);
+    server(5);
+    reader_reads_per_step = 1;
+    run_mail("mail");
+    poll("$");
+    poll(NULL);
+    CHECK(lock_held());
+    static const char keys_waiting[] = "duNF$s\r";
+    for (const char *k = keys_waiting; *k; k++) {
+        char one[2] = {*k, 0};
+        poll(one);
+        poll(NULL);
+        CHECK(says("syncing: wait, or Ctrl-C stops it"));
+        CHECK(lock_held());
+    }
+    CHECK(!(state_rec(3)->state & MAIL_REC_DELETE) && (eff(3) & IMAP_FLAG_SEEN) == 0);
+    job_ends();
+    CHECK(says("INBOX: 2 new"));
+    keys("sArchive");                                   // a move waits the same
+    poll("\r");
+    CHECK(lock_held());
+    poll("d");
+    CHECK(says("moving: wait, or Ctrl-C stops it"));
+    job_ends();
+    keys("q");
+    nothing_left();
+}
+
+TEST(an_empty_list_is_not_read_again_while_a_job_runs) {
+    fresh();
+    server(2);
+    reader_reads_per_step = 1;
+    run_mail("mail");
+    CHECK(row_with("not synced yet: $ syncs INBOX") >= 0);
+    poll("$");
+    for (int i = 0; i < 3; i++)
+        poll(NULL);
+    CHECK(lock_held());
+    folder(2);                                          // another shell wrote the folder's state
+    fake_now_us += 3000000;                             // and more than 2 s went by
+    poll(NULL);
+    poll(NULL);
+    CHECK(lock_held());
+    CHECK(row_with("Subject 2") < 0);                   // the job's end, not the timer, reads it
+    CHECK(row_with("not synced yet: $ syncs INBOX") >= 0);
+    job_ends();
+    CHECK(row_with("Subject 2") >= 0);
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_sync_that_the_transport_ends_badly_says_so_and_leaves_the_lock_and_the_list) {
+    enum { OPEN_FAILS, SHORT_WRITES, DROP_IN_LISTING, DROP_IN_FETCH, LOGIN_REFUSED, TLS_FAILS,
+           LOGOUT_DROPS, CASES };
+    for (int c = 0; c < CASES; c++) {
+        fresh();
+        folder(2);
+        server(6);
+        run_mail("mail");
+        switch (c) {
+        case OPEN_FAILS: reader_net_open_fails = true; break;
+        case SHORT_WRITES: reader_net_write_max = 3; break;
+        case DROP_IN_LISTING: server_lies("FETCH", FAKE_DROP); break;
+        case DROP_IN_FETCH: server_lies("UID FETCH", FAKE_DROP); break;
+        case LOGIN_REFUSED: server_lies("AUTHENTICATE", FAKE_REFUSE); break;
+        case TLS_FAILS: reader_net_down = true; break;
+        case LOGOUT_DROPS: server_lies("LOGOUT", FAKE_DROP); break;
+        }
+        keys("$");
+        job_ends();
+        CHECK(!lock_held());
+        CHECK(shell_raw_mode(&sh));
+        if (c == SHORT_WRITES)
+            CHECK(says("INBOX: 4 new"));
+        else if (c == LOGOUT_DROPS)
+            CHECK(says("INBOX: 4 new"));
+        else
+            CHECK(!shows(t_rows - 1, "INBOX: 4 new") && !shows(t_rows - 1, "synced") &&
+                  t_line(t_rows - 1)[0]);
+        keys("j");                                      // the list is as usable as before
+        keys("k");
+        reader_net_open_fails = reader_net_down = false;
+        reader_net_write_max = 0;
+        reader_imap.choose = NULL;
+        keys("$");                                      // and a sync after it works
+        job_ends();
+        CHECK(shows(0, "Subject 6"));
+        keys("q");
+        nothing_left();
+    }
+}
+
+TEST(a_card_that_comes_back_after_a_job_ended_with_it_out_is_read_again) {
+    fresh();
+    folder(2);
+    server(6);
+    reader_reads_per_step = 1;
+    run_mail("mail");
+    poll("$");
+    for (int i = 0; i < 30; i++)
+        poll(NULL);
+    mounted = false;
+    job_ends();
+    CHECK(row_with("Subject 6") < 0);                   // nothing read with the card out
+    mounted = true;
+    fake_now_us += 3000000;
+    settle();
+    CHECK(count_cur() <= 2 || row_with("Subject 3") >= 0);    // what it downloaded is here now
+    stub_bad_releases = 0;
+    keys("q");
+    nothing_left();
+}
+
+// Another shell took message `uid` out of the folder (a sync of a message the server dropped, say).
+static void another_shell_removes(uint32_t uid) {
+    unsigned k = 0;
+    for (unsigned i = 0; i < nrecs; i++)
+        if (recs[i].uid != uid)
+            recs[k++] = recs[i];
+    nrecs = k;
+    write_state();
+}
+
+TEST(a_message_taken_by_another_shell_before_the_move_is_never_said_moved) {
+    for (int when = 0; when < 2; when++) {              // before the answer, after it
+        fresh();
+        folder(3);
+        server(3);
+        run_mail("mail");                               // the cursor is on Subject 3
+        poll("s");
+        if (when == 0)
+            another_shell_removes(3);
+        poll("Archive\r");
+        if (when == 1) {
+            CHECK(lock_held());
+            another_shell_removes(3);                   // the job has not run its first step
+        }
+        job_ends();
+        CHECK(!says("moved to"));
+        CHECK(says(when ? "mail move" : "that message is gone"));
+        CHECK(row_with("Subject 3") < 0 && row_with("Subject 2") >= 0);
+        CHECK(!lock_held());
+        keys("q");
+        nothing_left();
+    }
 }
 
 // --- `r`, `g`, `m` and the send: the editor over the list and the question ---------------------------
@@ -2477,4 +2848,16 @@ TEST_MAIN(
     RUN(ctrl_c_stops_the_draft_the_build_and_the_send_wherever_they_are);
     RUN(a_send_question_open_is_given_up_when_the_reader_ends_by_any_way);
     RUN(r_g_and_m_from_the_message_view_close_the_pager_first_and_open_the_editor);
+    RUN(after_a_reset_the_cursors_uid_is_another_message_and_the_list_says_the_old_one_is_gone);
+    RUN(a_move_stopped_or_ended_at_any_pass_says_what_was_done_and_leaves_the_lock_free);
+    RUN(a_move_whose_logout_fails_is_said_moved_because_it_was);
+    RUN(a_move_with_the_lock_taken_no_network_no_memory_or_the_card_out_says_why);
+    RUN(a_card_pulled_or_replaced_while_a_move_runs_ends_it_without_touching_the_list);
+    RUN(s_after_j_and_k_in_the_message_view_moves_the_message_that_is_open);
+    RUN(a_typed_folder_name_with_a_quote_a_star_utf8_or_64_bytes_is_only_a_name_to_look_up);
+    RUN(while_a_job_runs_every_key_of_the_program_waits_and_the_list_alone_moves);
+    RUN(an_empty_list_is_not_read_again_while_a_job_runs);
+    RUN(a_sync_that_the_transport_ends_badly_says_so_and_leaves_the_lock_and_the_list);
+    RUN(a_card_that_comes_back_after_a_job_ended_with_it_out_is_read_again);
+    RUN(a_message_taken_by_another_shell_before_the_move_is_never_said_moved);
 )

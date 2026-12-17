@@ -386,20 +386,31 @@ change later.
     refuses ("not enough free memory for its output"), before the sync's admission with its
     figures can say its own. While a job runs the list still moves (j, k, Home, End, search) and
     only the program's keys wait.
-11. **The send question names the subject and the first address**: `Send "<subject>" to <address>
+11. **A move reloads the list; it does not splice it, and keeps the summaries.** §3's table says
+    `list_spliced({row, 1, 0})` and that the window cache is dropped on a move. The reader reads
+    the state again after every job (`list_changed()`, the cursor by UID), which also shows what
+    another shell changed meanwhile, and a summary is keyed by UID and never changes, so the cache
+    stays. Only a sync drops it (it made records for messages that had none).
+12. **A job's end is judged by the card, not only by what the capture said.** A move ended by
+    Ctrl-C, or whose logout failed, after the local change was made says "moved to ..." when the
+    row is gone from the same folder (same UIDVALIDITY, same card). After a reset of the folder
+    the cursor's UID is another message: it is gone ("the message you were on is gone"), whatever
+    number it has. A job that ended with the card out leaves the list as it is and reads it when
+    the card is back.
+13. **The send question names the subject and the first address**: `Send "<subject>" to <address>
     +<more>? (y)es, (e)dit, (l)ater`, both cut to fit 80 columns, in the bottom row (the whole
     summary `mail send` prints is not shown: `e` and `mail send` have it). The keys are `y`, `e`
     and `l`; Ctrl-C and Ctrl-G cancel as `l`; **`q` answers "later" and leaves the reader**,
     saying "draft <name> kept, not sent (mail drafts <account>)" as it goes. Any other key is
     ignored. *Lost:* the preview of the text before sending (the editor just showed it).
-12. **Saving is what asks.** The editor closed after a save (Ctrl-S, Ctrl-Q) goes on to the send
+14. **Saving is what asks.** The editor closed after a save (Ctrl-S, Ctrl-Q) goes on to the send
     question; closed with nothing saved (changed or not) sends nothing and says "draft <name>
     kept, not sent" (with "changes dropped; " first if some were). A draft the build refuses
     (the clock, the lock, no memory, a header that doesn't parse) says the command's sentence and
     "draft <name> kept", and the question is never asked.
-13. **A reply's notes** (addresses left out, nothing quoted, no mark) are the editor's message
+15. **A reply's notes** (addresses left out, nothing quoted, no mark) are the editor's message
     line when it opens, as the lines `mail reply` prints.
-14. **A send's words** are the lines the command printed, joined with "; " (the report, the copy
+16. **A send's words** are the lines the command printed, joined with "; " (the report, the copy
     in Sent, a mark that couldn't be applied), cut to the message line; the progress lines are
     left out. Ctrl-C during the send says "stopped; not sent" or, when the draft carries the
     maybe-sent mark, "it may have been sent (check Sent)".
