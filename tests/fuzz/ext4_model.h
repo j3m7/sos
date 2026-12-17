@@ -2,13 +2,15 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // How SOS reads a path on an ext4 card, for the fuzz targets that check what reaches the card
-// (fuzz_sftp_fs.c, fuzz_path.c, and memcard.c, the SFTP targets' card). Written apart from
-// src/files/path.c, which it judges, and from src/fs/fs_mem.c, the card it guards: from the
-// file layer's check (src/fs/fs.c, path_ok()) and the ext4 backend's walk (src/fs/fs_ext4.c,
-// walk()).
+// (fuzz_sftp_fs.c, fuzz_path.c, and memcard.c, the SFTP targets' card). Written from the file
+// layer's check (src/fs/fs.c, path_ok()) and the ext4 backend's walk (src/fs/fs_ext4.c, walk()),
+// not from src/files/path.c, which it judges, nor from src/fs/fs_mem.c, the card it guards. Its
+// loop has the shape path.c's resolve() has, so a misreading could be common to both: what
+// holds it to the card is tests/test_ext4_model.c, which runs it against the ext4 backend.
 //
 //   - a path that doesn't start with a separator, or has a control character, DEL or one of
-//     "*:<>?| in it, stops at the layer (FS_INVAL): nothing reaches the card;
+//     "*:<>?| in it, stops at the layer, which lets nothing of it reach the card (FS_INVAL; a
+//     cred that may not write there is told FS_ACCES first);
 //   - '/' and '\' both separate (the second until phase 4's step 7 takes it out,
 //     docs/design/ext4.md §17), and an empty name is skipped;
 //   - "." stays; ".." goes up by the text, and the root's is the root ("/var/log/../x" is
@@ -19,8 +21,17 @@
 //
 // Not modelled, each on the judge's side (a path read here as one the card acts on, where the
 // backend would refuse it and change nothing): the length limits (255 bytes a name, 512 a
-// path), /.removing, a missing directory or a file on the way, and the calls that refuse a
-// directory named by itself (open, mkdir, remove, rename).
+// path), /.removing, a missing directory or a file on the way, the calls that refuse a
+// directory named by itself (open, mkdir, remove, rename), a name that is there or isn't where
+// the call needs the other, a link or a special file at an open, and a read-only card.
+//
+// Not modelled, and not on the judge's side: a second name for an entry. The model reads the
+// path's text, so a hard link under /home to a file under /sys, made on another system, is to
+// it a path under /home, where the card would open the protected file to write. So is a
+// damaged directory entry that points at the root's inode: the backend's ".." after it stays
+// at the root, the model's goes up by the text. path.c reads text too and is as blind. Neither
+// can happen on the fuzzers' card (fs_mem.c has no links and no damage), and SOS makes no hard
+// link: a card written elsewhere is outside what this judge covers.
 
 #ifndef SOS_EXT4_MODEL_H
 #define SOS_EXT4_MODEL_H

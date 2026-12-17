@@ -6,17 +6,24 @@
 // written apart from the backend, so nothing but this says the two read a path alike.
 //
 // Over a small tree with the protected directories in it, and beside them the names that are
-// the same on exFAT and others here (/SYS, "/sys.", "/var "), seeded random paths are made of
-// those names, ".", "..", a name that isn't there, both separators, doubled and trailing ones,
-// and now and then a character the layer refuses or no separator at the start. For each:
+// the same on exFAT and others here (/SYS, "/sys.", "/var "), names that look like "." and ".."
+// and aren't ("...", ".. ", ". "), and names with bytes past 0x7f, seeded random paths are made
+// of those names, ".", "..", a name that isn't there, both separators, doubled and trailing
+// ones, and now and then a character the layer refuses (anywhere in a name) or no separator at
+// the start. For each:
 //   - the model says nothing reaches the card exactly where the layer says FS_INVAL;
 //   - where the card finds an entry, the model's path names the same entry (by its identity),
 //     and the model calls it protected exactly when it is one of the protected entries, which
-//     are found by their plain names and compared by identity, not by the model's text;
-//   - a time, a mode or an owner set through a path that names a directory itself lands on that
-//     directory: why the model reads such a path as one the card acts on.
-// Where the card finds nothing the model may still name a path (it doesn't know what is on the
-// card): that errs on the judge's side, and isn't checked.
+//     are found by their plain names and compared by identity, not by the model's text; and a
+//     time set through the path lands on the entry the model names;
+//   - where the card finds the directory and not the last name, a directory made through the
+//     path is at the model's path, and the model calls it protected exactly when the card says
+//     its parent is one of the directories whose entries are all protected.
+// Then, with fixed paths: a mode, an owner and a time set through a path that names a directory
+// itself land on that directory (why the model reads such a path as one the card acts on),
+// and the calls the model's header says refuse such a path do, and change nothing.
+// Where the card finds nothing on the way the model may still name a path (it doesn't know
+// what is on the card): that errs on the judge's side, and isn't checked.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -46,17 +53,22 @@ static int64_t now(void) {
     return T0;
 }
 
-// The tree: directories end in '/'. The protected entries come first (PROTECTED of them).
+// The tree: directories end in '/'. The protected entries come first (PROTECTED of them), and
+// among them, marked '!' at the start, the directories whose every entry is protected (/var
+// is protected itself, and what is in it isn't unless it is /var/conf).
 static const char *const tree[] = {
-    "/sys/", "/sys/log/", "/sys/log/syslog", "/var/", "/var/conf/", "/var/conf/x",
-    "/var/mail/", "/var/mail/x", "/var/sys/", "/home/", "/home/sys/", "/home/var/",
-    "/home/var/conf/", "/home/x", "/SYS/", "/SYS/log/", "/sys./", "/sys./x", "/var /",
-    "/var /conf/", "/x",
+    "!/sys/", "!/sys/log/", "/sys/log/syslog", "!/sys/.../", "/sys/.../x", "!/sys/.. /",
+    "/sys/caf\xc3\xa9", "/var/", "!/var/conf/", "/var/conf/x", "!/var/conf/. /",
+    "/var/mail/", "/var/mail/x", "/var/sys/", "/var/.../", "/home/", "/home/sys/", "/home/var/",
+    "/home/var/conf/", "/home/x", "/home/.../", "/home/.. /", "/home/. /", "/home/\xc3\xa9/",
+    "/home/\xc3\xa9/x", "/SYS/", "/SYS/log/", "/sys./", "/sys./x", "/var /", "/var /conf/",
+    "/x", "/\xff/", "/\xff/sys/",
 };
 #define TREE (sizeof tree / sizeof *tree)
-#define PROTECTED 6
+#define PROTECTED 11
 
 static fs_id_t protected_ids[PROTECTED];
+static bool protected_inside[PROTECTED];        // every entry in it is protected
 
 static void card_start(void) {
     if (!ramdisk_open(&rd, IMAGE_BYTES))
@@ -81,7 +93,8 @@ static void card_start(void) {
     fs_init(&fs_ext4_backend);
     for (size_t i = 0; i < TREE; i++) {
         char p[64];
-        snprintf(p, sizeof p, "%s", tree[i]);
+        bool inside = tree[i][0] == '!';
+        snprintf(p, sizeof p, "%s", tree[i] + inside);
         size_t len = strlen(p);
         fs_err_t err;
         if (p[len - 1] == '/') {
@@ -102,6 +115,7 @@ static void card_start(void) {
             if (fs_stat(&FS_SYSTEM, p, &st) != FS_OK)
                 exit(1);
             protected_ids[i] = st.id;
+            protected_inside[i] = inside;
         }
     }
 }
@@ -117,6 +131,22 @@ static bool is_protected_entry(fs_id_t id) {
     return false;
 }
 
+// Is `id` a directory whose every entry is protected?
+static bool is_protected_inside(fs_id_t id) {
+    for (size_t i = 0; i < PROTECTED; i++)
+        if (protected_inside[i] && same_id(id, protected_ids[i]))
+            return true;
+    return false;
+}
+
+// Does the card find a protected entry at p?
+static bool finds_protected(const char *p) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, p, &st) == FS_OK && is_protected_entry(st.id);
+}
+
+#define SEEDS 40000
+
 static uint64_t rng;
 
 static uint32_t below(uint32_t n) {
@@ -128,33 +158,76 @@ static uint32_t below(uint32_t n) {
 
 static const char *const names[] = {
     "sys", "var", "conf", "mail", "home", "log", "x", "syslog", "SYS", "sys.", "var ", "..",
-    ".", "..", "missing", "",
+    ".", "..", "missing", "", "...", ".. ", ". ", "caf\xc3\xa9", "\xc3\xa9", "\xff", "..",
 };
 #define NAMES (sizeof names / sizeof *names)
 
+// A character the layer refuses: one of "*:<>?|, DEL, or a control character.
+static char refused_char(void) {
+    uint32_t k = below(8 + 31);
+    return k < 8 ? "\"*:<>?|\x7f"[k] : (char)(k - 8 + 1);
+}
+
 static void random_path(char *out, size_t cap) {
     size_t len = 0;
-    unsigned depth = 1 + below(6);
+    unsigned depth = 1 + below(8);
     if (below(40) != 0)
         out[len++] = below(8) ? '/' : '\\';
     for (unsigned i = 0; i < depth && len + 16 < cap; i++) {
         if (i)
             out[len++] = below(8) ? '/' : '\\';
-        len += (size_t)snprintf(out + len, cap - len, "%s", names[below(NAMES)]);
-        if (below(60) == 0)
-            out[len++] = "\"*:<>?|\x7f\x01\x1f"[below(10)];
+        if (below(120) == 0)
+            out[len++] = refused_char();                // before a name, or alone
+        const char *name = names[below(NAMES)];
+        size_t nlen = strlen(name), cut = nlen ? below((uint32_t)nlen + 1) : 0;
+        memcpy(out + len, name, cut);
+        len += cut;
+        if (below(120) == 0)
+            out[len++] = refused_char();                // inside it
+        memcpy(out + len, name + cut, nlen - cut);
+        len += nlen - cut;
+        if (below(120) == 0)
+            out[len++] = refused_char();                // after it
     }
     if (below(6) == 0)
         out[len++] = '/';
     out[len] = 0;
 }
 
-// The model and the card agree on what a path names.
+// p with every ".." name made "." (as a reader that stays would have it), or with every '\'
+// made a letter (as one that doesn't split there would): what the card finds for those tells
+// the paths that are protected only because ".." goes up, or only because '\' separates.
+static void without_up(const char *p, char *out) {
+    size_t len = 0;
+    for (const char *c = p; *c;) {
+        size_t n = strcspn(c, "/\\");
+        if (n == 2 && c[0] == '.' && c[1] == '.')
+            out[len++] = '.';
+        else {
+            memcpy(out + len, c, n);
+            len += n;
+        }
+        c += n;
+        if (*c)
+            out[len++] = *c++;
+    }
+    out[len] = 0;
+}
+
+static void without_backslash(const char *p, char *out) {
+    size_t i = 0;
+    for (; p[i]; i++)
+        out[i] = p[i] == '\\' ? (i ? 'b' : '/') : p[i];
+    out[i] = 0;
+}
+
+// The model and the card agree on what a path names, to read and to change.
 TEST(the_model_names_what_the_card_finds) {
-    unsigned found = 0, found_protected = 0, refused = 0, itself = 0;
-    for (uint32_t seed = 1; seed <= 20000; seed++) {
+    unsigned found = 0, found_protected = 0, refused = 0, itself = 0, by_up = 0, by_sep = 0,
+             not_by_up = 0, high = 0, made = 0, made_protected = 0;
+    for (uint32_t seed = 1; seed <= SEEDS; seed++) {
         rng = 0x9E3779B97F4A7C15ull * seed + 1;
-        char p[160], c[162];
+        char p[200], c[202], q[208];
         random_path(p, sizeof p);
         bool reaches = ext4_model_path(p, c, sizeof c);
         fs_stat_t st;
@@ -173,27 +246,90 @@ TEST(the_model_names_what_the_card_finds) {
                     (unsigned)seed, p, c);
             CHECK(err != FS_INVAL);
         }
+        bool prot = ext4_model_protected(c);
+        if (err == FS_NOENT) {
+            // The directory is there and the last name isn't: the create case. A directory
+            // made through p is at the model's path, and protected as its parent says.
+            fs_stat_t at, up;
+            if (fs_stat(&FS_SYSTEM, c, &at) != FS_NOENT) {
+                fprintf(stderr, "seed %u: \"%s\" read as \"%s\", which is there\n",
+                        (unsigned)seed, p, c);
+                CHECK(!"the model's path is missing too");
+                continue;
+            }
+            if (fs_mkdir(&FS_SYSTEM, p) != FS_OK)
+                continue;               // a name the card won't make (none here)
+            snprintf(q, sizeof q, "%s/..", c);
+            bool is = fs_stat(&FS_SYSTEM, c, &at) == FS_OK && at.kind == FS_KIND_DIR &&
+                      fs_stat(&FS_SYSTEM, q, &up) == FS_OK && is_protected_inside(up.id);
+            bool there = fs_stat(&FS_SYSTEM, c, &at) == FS_OK;
+            if (!there || prot != is) {
+                fprintf(stderr, "seed %u: mkdir \"%s\" read as \"%s\": %s, protected %d, its "
+                        "parent says %d\n", (unsigned)seed, p, c, there ? "made there" :
+                        "not made there", prot, is);
+                CHECK(there);
+                CHECK_EQ(prot, is);
+            }
+            made++;
+            made_protected += is;
+            if (there)
+                CHECK_EQ(fs_remove(&FS_SYSTEM, c), FS_OK);
+            CHECK_EQ(fs_stat(&FS_SYSTEM, p, &at), FS_NOENT);    // and gone by p's reading too
+            continue;
+        }
         if (err != FS_OK)
             continue;
         found++;
         fs_stat_t at;
         fs_err_t err_c = fs_stat(&FS_SYSTEM, c, &at);
         bool same = err_c == FS_OK && same_id(st.id, at.id) && st.kind == at.kind;
-        bool prot = ext4_model_protected(c), is = is_protected_entry(st.id);
+        bool is = is_protected_entry(st.id);
         if (!same || prot != is) {
             fprintf(stderr, "seed %u: \"%s\" read as \"%s\": %s, protected %d, the entry's %d\n",
                     (unsigned)seed, p, c, same ? "the same entry" : "another entry", prot, is);
             CHECK(same);
             CHECK_EQ(prot, is);
         }
+        // A changing call walks as the reading one: a time set through p is the time of the
+        // entry the model names.
+        int64_t t = T0 - 1000000 + (int64_t)seed;
+        fs_err_t set = fs_set_times(&FS_SYSTEM, p, t);
+        if (set != FS_OK || fs_stat(&FS_SYSTEM, c, &at) != FS_OK || at.mtime != t) {
+            fprintf(stderr, "seed %u: a time set through \"%s\" (%s) isn't \"%s\"'s\n",
+                    (unsigned)seed, p, fs_strerror(set), c);
+            CHECK(!"the time landed on the model's entry");
+        }
         found_protected += is;
         itself += st.name[0] == 0;      // a directory named by itself
+        for (const char *b = p; *b; b++)
+            if ((unsigned char)*b >= 0x80) {
+                high++;
+                break;
+            }
+        without_up(p, q);
+        by_up += is && !finds_protected(q);
+        not_by_up += !is && finds_protected(q);
+        without_backslash(p, q);
+        by_sep += is && !finds_protected(q);
     }
-    // The paths reach every case: found, found protected, refused, a directory by itself.
-    CHECK(found > 3000);
-    CHECK(found_protected > 500);
+    // The paths reach every case: found, found protected, refused, a directory by itself, a
+    // directory made; and the cases that tell one reading from another: protected only because
+    // ".." goes up, unprotected only because it does, protected only because '\' separates,
+    // a name with a byte past 0x7f.
+    printf("  found %u (%u protected, %u by itself, %u with a high byte), refused %u, made %u "
+           "(%u protected)\n  protected only by \"..\" going up %u, unprotected only by it %u, "
+           "protected only by '\\' separating %u\n", found, found_protected, itself, high,
+           refused, made, made_protected, by_up, not_by_up, by_sep);
+    CHECK(found > 2000);
+    CHECK(found_protected > 300);
     CHECK(refused > 500);
-    CHECK(itself > 1000);
+    CHECK(itself > 500);
+    CHECK(high > 100);
+    CHECK(made > 500);
+    CHECK(made_protected > 50);
+    CHECK(by_up >= 20);
+    CHECK(not_by_up >= 20);
+    CHECK(by_sep >= 20);
 }
 
 // The same answer from ext4_model_path_protected(), which the targets call.
@@ -220,6 +356,13 @@ TEST(the_one_call_says_the_same) {
     CHECK(!ext4_model_path_protected("sys"));                   // the layer's refusals
     CHECK(!ext4_model_path_protected("/sys:x"));
     CHECK(!ext4_model_path_protected("/sys\x01"));
+    CHECK(ext4_model_path_protected("/sys/caf\xc3\xa9"));        // a byte past 0x7f is a name's
+    CHECK(ext4_model_path_protected("/sys/\xff"));
+    CHECK(ext4_model_path_protected("/sys/.../x"));             // three dots: a name
+    CHECK(ext4_model_path_protected("/sys/.. /x"));             // and "dot dot space"
+    CHECK(!ext4_model_path_protected("/home/.../sys"));
+    CHECK(!ext4_model_path_protected("/home/. /../../var/mail"));
+    CHECK(ext4_model_path_protected("/home/. /../../var"));
     char small[4];
     CHECK(!ext4_model_path("/sys", small, sizeof small));       // "/sys" and its end: 5 bytes
     char fits[5];
@@ -244,9 +387,35 @@ TEST(a_directory_named_by_itself_is_changed) {
           ext4_model_path_protected("/sys/log/"));
 }
 
+// The calls the model's header says refuse a directory named by itself do, and change nothing:
+// the model reads such a path as one the card acts on, which errs on the judge's side.
+TEST(a_directory_named_by_itself_isnt_opened_made_removed_or_moved) {
+    static const char *const itself[] = {"/var/mail/..", "/var/conf/.", "/sys/log/", "/home/x/..",
+                                         "/"};
+    static const char *const plain[] = {"/var", "/var/conf", "/sys/log", "/home", "/"};
+    for (size_t i = 0; i < sizeof itself / sizeof *itself; i++) {
+        fs_stat_t before, after;
+        fs_file_t f;
+        CHECK_EQ(fs_stat(&FS_SYSTEM, plain[i], &before), FS_OK);
+        CHECK(fs_open(&f, &FS_SYSTEM, itself[i], FS_O_WRITE | FS_O_CREATE) != FS_OK);
+        CHECK(fs_open(&f, &FS_SYSTEM, itself[i], FS_O_WRITE | FS_O_TRUNC) != FS_OK);
+        CHECK(fs_mkdir(&FS_SYSTEM, itself[i]) != FS_OK);
+        CHECK(fs_remove(&FS_SYSTEM, itself[i]) != FS_OK);
+        CHECK(fs_rename(&FS_SYSTEM, itself[i], "/moved", 0) != FS_OK);
+        CHECK(fs_rename(&FS_SYSTEM, "/x", itself[i], 0) != FS_OK);
+        CHECK(fs_rename(&FS_SYSTEM, "/x", itself[i], FS_RENAME_REPLACE) != FS_OK);
+        CHECK_EQ(fs_stat(&FS_SYSTEM, plain[i], &after), FS_OK);
+        CHECK(same_id(before.id, after.id) && before.mtime == after.mtime &&
+              before.size == after.size);
+        CHECK_EQ(fs_stat(&FS_SYSTEM, "/moved", &after), FS_NOENT);
+        CHECK_EQ(fs_stat(&FS_SYSTEM, "/x", &after), FS_OK);
+    }
+}
+
 TEST_MAIN(
     card_start();
     RUN(the_model_names_what_the_card_finds);
     RUN(the_one_call_says_the_same);
     RUN(a_directory_named_by_itself_is_changed);
+    RUN(a_directory_named_by_itself_isnt_opened_made_removed_or_moved);
 )

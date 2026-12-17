@@ -7,9 +7,9 @@
 // ssh_replay.h), each sent as a packet in the clear: the server starts where a client has just
 // logged in, before any keys, so no decryption stands between the fuzzer's bytes and the
 // channel and SFTP code. The packet layer before login (and the transport's framing) is
-// fuzz_ssh's. The card behind SFTP is memcard.c, whose oracle aborts on any change FatFs would
-// make to a protected path; sshd_harness.h's checks apply too (it found #311's hang and #326's
-// busy retry in server.c's SFTP loop).
+// fuzz_ssh's. The card behind SFTP is memcard.c, whose oracle aborts on any change the card
+// would make to a protected path, read as ext4 reads it and as FatFs would; sshd_harness.h's
+// checks apply too (it found #311's hang and #326's busy retry in server.c's SFTP loop).
 
 #include "ssh_replay.h"
 #include "fuzz.h"
