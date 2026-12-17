@@ -1103,7 +1103,7 @@ mail servers' roots. The cards differ (dev-1's is 60.9 GB, dev-3's 7.7 GB), so a
 between the boards includes the card, and a time from one run can be off by 20 % (`tar cf`
 below: 5.5 and 6.7 s). The soak wasn't run (decision §12, 47). Main has since taken the TLS 1.2
 fallback (#1327): dev-3's floors were taken again on it with the read-ahead change (below) and
-are the same; dev-1's weren't.
+are the same, but for the pattern step's, which varies from run to run; dev-1's weren't.
 
 **The suite.** Every case passed on all three:
 
@@ -1267,8 +1267,9 @@ with 64); these are its size on whole commands. The choice stands; whether to re
 
 **Read-ahead on under ext4** (decision §12, 49; #1333), measured the same day on dev-3's
 encrypted card, main at 1c6b6811 against the change, three runs of each command with the card
-unmounted and mounted before each. Only reads of one sector go through the read-ahead; a read of
-more goes straight to the card as before.
+unmounted and mounted before each. Only reads of one sector of a mounted card go through the
+read-ahead. A read of more goes straight to the card as before, and so does every read made
+before the mount gives the read-ahead its buffer (the mount's own, `sd format`'s, a card job's).
 
 | Command | Main | Read-ahead on |
 |---|---|---|
@@ -1279,15 +1280,27 @@ more goes straight to the card as before.
 | `tar czf` of `/sys/man` (one run) | 1.87 s | 1.94 s |
 | `tar cf` of the 300 files (one run) | 7.3 s | 6.6 s |
 
-The suite passes with it on dev-3 (smoke 112 of 112, mail-test 111 of 111, the rest 10 of 10).
-The stack floors, 5 runs each on both images, are the same on every step (the mail step 4,880 on
-both) but two. `sd unmount`, `sd mount`, `sd info` reads 4,468 against 4,380: its deepest path
-ends in a read of one sector, which now passes through the read-ahead's two frames (88 bytes);
-its worst case is 4,468 + 976 = 5,444. The pattern step read 2,844 once against 3,224, and
-varies from run to run on both. A block read's frames are the same before and after in both
-boards' builds (`-fstack-usage`: `read_blocks_layer()` 24 bytes, `read_volume()` 16), and
-dev-1's deepest mail path ends in one (`mail read` through `fs_stat()` to a directory's index
-block), so dev-1's figures above should stand; they weren't measured again, with dev-1 away.
+The table is the change's first form (47b9a989), which also sent the mount's single-sector reads
+through the read-ahead. The form merged, with the review's fixes and main's users record under
+it, read the same (`cat` 3.69 s, `sha256sum` 2.37 s, `ls` 0.62 s).
+
+The suite passes with it on dev-3 (smoke 112 of 112, mail-test 111 of 111, the rest 10 of 10; on
+the form merged, smoke again: 112 of 112). The stack floors, 5 runs each on main's image and the
+first form's, are the same on every step (the mail step 4,880 on both) but the pattern step,
+which read 2,844 once against 3,224 and varies from run to run on both. A single-sector read of
+a mounted card passes through three more functions (`read_ahead()` 56 bytes, `readahead_read()`
+32 and `ra_fetch()` 16 by `-fstack-usage`), and no step's deepest path is such a read. The first
+form showed the cost on `sd unmount`, `sd mount`, `sd info`: its deepest path is the shape
+check's read of one sector during the mount, and it read 4,468 against 4,380. With the reads
+before the mount going straight to the card it reads 4,380 again (5 runs on the form merged,
+that step alone).
+
+A block read's frames are the same before and after in both boards' builds
+(`read_blocks_layer()` 24 bytes, `read_volume()` 16), and so is the FatFs build's
+`read_blocks_layer()` (48 bytes, the read-ahead part of it as before). dev-1's deepest paths end
+in a block read (the mail step's: `mail read` through `fs_stat()` to a directory's index block)
+or, on its mount step, in that shape-check read, so dev-1's figures above should stand; they
+weren't measured again, with dev-1 away.
 
 **Found on the way.** Beyond the suite:
 
@@ -1626,18 +1639,16 @@ On phase 3's validation (2026-12-16):
 48. **The health check's `sd-check` row keeps its words over ext4 until the on-board check
     exists** (2026-12-16): SKIP, `not checked: not in the ext4 build yet`, as `sd check fix`
     says it isn't implemented yet (§7). It doesn't repeat `sd check`'s report of the mount's
-        state meanwhile. What it reports afterwards is settled with
+    state meanwhile. What it reports afterwards is settled with
     [card-jobs.md](card-jobs.md)'s ext4 check (§8 there).
-49. **Read-ahead is on under ext4** (2026-12-16, #1333), of §9.5's choices: on, the readers of
-    small pieces changed to read a block at a time, a buffer per handle in the layer, or
+49. **Read-ahead is on under ext4** (2026-12-16, #1333), of §9.5's choices: on, the readers
+    of small pieces changed to read a block at a time, a buffer per handle in the layer, or
     nothing. `readahead.c` stays after phase 4, with its 4 KB of the files' heap while a card is
-    mounted, which the FatFs build already spends. Only reads of one sector go through it; a
-    read of more goes straight to the card, as deep on core 0's stack as before. It covers every
-    reader of small pieces in sequence without their being found one by one; a reader that wants
-    more than it gives (`cat`, with its 512-byte buffer) can still be given a block-sized buffer
-    later.
-
-
+    mounted, which the FatFs build already spends. Only reads of one sector of a mounted card go
+    through it; a read of more goes straight to the card, as deep on core 0's stack as before.
+    It covers every reader of small pieces in sequence without their being found one by one; a
+    reader that wants more than it gives (`cat`, with its 512-byte buffer) can still be given a
+    block-sized buffer later.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
