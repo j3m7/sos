@@ -9,7 +9,7 @@ marked measured or estimated. Decisions 35 to 46 (2026-12-15) are on grouping wr
 transaction (#1324); §16 is their design, with what the implementation measured.
 Phase 3's code is merged and its validation on the boards is §9.5 (2026-12-16); the soak waits
 for phase 4 and the PSRAM work (decision 47, #1329). Phase 4 has a plan, §17 (2026-12-16),
-with three questions open in §13 and no issues yet.
+with its three questions answered (decisions 50 to 52) and no issues yet.
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -1655,28 +1655,41 @@ On phase 3's validation (2026-12-16):
     reader that wants more than it gives (`cat`, with its 512-byte buffer) can still be given a
     block-sized buffer later.
 
+On phase 4's plan (§17, 2026-12-16):
+
+50. **Phase 4 doesn't wait for dev-1.** Steps 1 to 9 land with dev-3's runs. dev-1's switch,
+    with the Pico 2 W's half of the stack check, is step 10, done when the board is back and
+    after its upload fault (#1334) is fixed: from then on that board has no FatFs image to go
+    back to. The other way was to hold step 5, the first with no way back, until dev-1 had run
+    the default ext4 image. dev-1 has already run the ext4 build through the suite and the
+    stack check (§9.5), and until its switch it keeps its own FatFs image and exFAT card. The
+    cost: the Pico 2 W's part of steps 5 to 9 is checked on the host and by CI's builds alone
+    until then.
+51. **The in-memory backend stays and takes ext4's rules.** `fs_mem.c` remains the fast card
+    most host tests use, changed to behave as `fs_ext4.c` does and held to it by the
+    differential test (§17, step 2). The other way was to delete it and run every test on an
+    ext4 RAM disk through `tests/fs_mem_ext4.c`: one behaviour less to keep true, against a
+    format and an `e2fsck` at every reset (the layer's own ext4 test has taken 407 s on a slow
+    CI runner) and lwext4 in every such test's build. The suites that have an ext4 run keep
+    it, and step 2 adds more.
+52. **Phase 1's `ext4` command goes in step 5**, with `SOS_EXT4_TEST`, `ext4_test_board.c`,
+    its manual page and its hold on the card (`sdcard_ext4_test_*`; card jobs have their own,
+    `sdcard_hold_*`). Its figures are in §9.2 and lwext4's host tests stay. The build already
+    refuses it together with the ext4 backend, since it holds the card that backend mounts,
+    and none of CI's configurations builds it: kept, it would have to be rewritten to share
+    the card with the mount. Lost with it: `ext4 set` (a cache size, a budget or write-back
+    tried without a rebuild) and `ext4 raw` (the card path timed with no file system); a later
+    measurement that wants one adds it as a setting of the backend.
+
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
-Three, on phase 4's plan (§17), each with what the plan assumes until it is answered:
-
-1. **Does phase 4 wait for dev-1?** The plan assumes not: steps 1 to 9 land with dev-3's runs,
-   and dev-1's switch with the Pico 2 W's half of the stack check is step 10, done when the
-   board is back. It also assumes the Pico 2 W's upload fault (#1334) is fixed before dev-1 is
-   switched, since that board will have no FatFs image to go back to. The other way: hold
-   step 5 (the first step with no way back) until dev-1 has run the default ext4 image.
-2. **What the in-memory backend becomes.** The plan assumes `fs_mem.c` takes ext4's rules and
-   stays the fast card most tests use, held to ext4 by the differential test. The other way: it
-   goes, and every test runs on an ext4 RAM disk, which is one behaviour less to keep true and
-   a slower suite that needs lwext4 in every test's build.
-3. **Phase 1's `ext4` command** (`SOS_EXT4_TEST`, the measurements of §9, which reformat the
-   card). The plan assumes it goes with the build option in step 5: its figures are in §9.2 and
-   its host tests stay. The other way: it stays as a test build for measuring lwext4 again.
-
-Phase 3's plan's questions are decisions §12, 29 to 34, the grouping's are 35 to 46, and the
-validation's are 47 (when the soak runs), 48 (the health check's row) and 49 (read-ahead).
+None open: phase 3's plan's questions are decisions §12, 29 to 34, the grouping's are 35
+to 46, the validation's are 47 (when the soak runs), 48 (the health check's row) and
+49 (read-ahead), and phase 4's plan's are 50 (not waiting for dev-1), 51 (the in-memory
+backend) and 52 (phase 1's `ext4` command).
 
 ## 14. Risks
 
@@ -2033,7 +2046,8 @@ faults; the suite has a fixed workload for each instead).
 ## 17. Phase 4 plan (2026-12-16)
 
 §8's item 4 as steps, each one pull request or a few. Nothing here is built, and it has no
-issues yet: they are opened once the plan is accepted. Its questions are in §13.
+issues yet: they are opened once the plan is accepted. Its three questions are answered:
+decisions §12, 50 to 52.
 
 **The goal.** ext4 is the only file system an image has. No build option chooses one, FatFs and
 everything that exists only for FatFs is gone from the firmware, the tests, CI, the tools and
@@ -2077,7 +2091,7 @@ dev-1 is step 10.
 | 2 | **The tests leave FatFs** (below): the in-memory backend takes ext4's rules, the differential test compares it with ext4, and every behaviour test that has only a FatFs run gets an ext4 one | None |
 | 3 | **The checker goes:** `fsck*.c`, the health check's wiring to it (`fsck_check*.c`), `sd check fix`'s repair, their tests and fuzzers. `sd check` and the health row stay as §7 and decision §12, 48 have them | Smoke; `sd check`; `health run card` |
 | 4 | **The directory tables and the traces go:** `dirtable*.c`, `SOS_FEATURE_DIRTABLE`, the `dirtable` memory limit, `fsops*.c` (the removal trace), `tools/board/dirtable-soak.py`, their tests and fuzzer. #1170 closes unbuilt | Smoke; `version`'s feature line; `mem limit` |
-| 5 | **The FatFs backend and the card layer's FatFs half go:** `src/fs/fs_fat*.c`, `src/fs/fat/` (with the link-time wraps of `f_close`, the log readers, `get_fattime` and `disk_ioctl`), the `#else` side of every `SOS_FS_EXT4` in `sdcard.c`, `shell.c` and `main.c`, `sd format`'s exFAT. The option itself goes, and the last FatFs configuration with it; so does phase 1's `ext4` command (`SOS_EXT4_TEST`), if §13's third question says so | The suite |
+| 5 | **The FatFs backend and the card layer's FatFs half go:** `src/fs/fs_fat*.c`, `src/fs/fat/` (with the link-time wraps of `f_close`, the log readers, `get_fattime` and `disk_ioctl`), the `#else` side of every `SOS_FS_EXT4` in `sdcard.c`, `shell.c` and `main.c`, `sd format`'s exFAT. The option itself goes, and the last FatFs configuration with it; so does phase 1's `ext4` command (`SOS_EXT4_TEST`, decision §12, 52) | The suite |
 | 6 | **`lib/fatfs` goes**, and `lib/sdcard` stops needing it: `glue.c`, `f_util.c` and `my_rtc.c` are deleted from the copy, and the few names the driver takes from `diskio.h` (`STA_NOINIT` and the like) move into a header of its own, logged in `lib/sdcard/SOS-CHANGES.md`. THIRD_PARTY.md, `tools/lint-fs-headers.py` and the tidy lists follow | Smoke; `sd unmount`, `sd mount`, `sd info` |
 | 7 | **The layer's FAT rules go** (§6): the case fold (`fs_name_fold()` and the backends' `name_fold`), trailing dots and spaces, `\` as a separator, FAT's refused characters, FatFs's own lock (`own_lock`), and the folding in `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c` and tar's clash check. `fs_file_t`'s store shrinks from the 640 bytes `FIL` needed to what lwext4's handle needs | The suite; core 0's static depth before and after |
 | 8 | **`stage.c` loses its record:** the `.dst` file, `.old` and the sweep's table, now that a rename replaces its target in one transaction (§5.2, patch 3). The cut tests of §10 are the judge: a replace cut anywhere leaves the old file or the new one | Smoke; a reboot with a replace's leftovers in the staging directory |
@@ -2135,7 +2149,8 @@ subject or is checked over ext4.
   runs under full traffic, against 6 KB. Steps 5 and 7 change frames on every file call, so
   §9.5's figures don't carry over.
 - **dev-3:** nothing to move. Its card was formatted by the ext4 build with the same parameters.
-- **dev-1**, when it is back, in this order:
+- **dev-1**, when it is back and its upload fault (#1334) is fixed (decision §12, 50), in this
+  order:
   1. Anything wanted from its exFAT card is copied off with the image it has (§11). No later
      image can read that card.
   2. The final image is flashed. This is also its first image with the users record: its
