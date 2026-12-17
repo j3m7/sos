@@ -1,10 +1,10 @@
 # Users and root: design note
 
-Status (2026-12-16): **steps 1 and 2 of §13 are built** (the record and the commands, §4 and §9;
-login by user, the shell's identity, and the names shown, §5, §6 and part of §9); everyone's rights
-are as they were, and steps 3 to 5 are not built. The user decided every
-question of §2 on 2026-12-16, the last after a review of the note against the code (§3).
-Nothing is open.
+Status (2026-12-16): **steps 1 to 3 of §13 are built** (the record and the commands, §4 and §9;
+login by user, the shell's identity, and the names shown, §5, §6 and part of §9; the file
+credential, §7); everyone's rights are as they were, and steps 4 and 5 are not built. The user
+decided every question of §2 on 2026-12-16, the last after a review of the note against the code
+(§3). Nothing is open.
 This note covers identity only: who a session is, and what root may do over SSH. Keeping
 ordinary users apart from each other (file owners and modes, mail, reading) is a later note,
 after ext4 is the only file system ([ext4.md](ext4.md) §8, step 5).
@@ -227,7 +227,7 @@ as the key's label. The console stays `console`.
 
 - **A shell's credential** is its user's: `files_cred(sh)` returns it, so the 26 files that call
   it don't change. Its flag says whether it may change protected paths: `FS_CRED_ROOT`, for
-  root on any channel, where `FS_CRED_CONSOLE` is today. No path needs the console itself.
+  root on any channel, where `FS_CRED_CONSOLE` was. No path needs the console itself.
 - **Credentials live in a small fixed table**, one per user, root's and the unprivileged one
   beside them. Jobs keep the pointer `files_cred()` gave them (a download, a mail sync, a
   tree walk), and a job can outlive its shell's memory. A pointer into the table never dangles;
@@ -235,7 +235,8 @@ as the key's label. The console stays `console`.
 - **Privilege is the flag, never `uid == 0`.** A credential with uid 0 and no flag has no
   rights beyond a user's. That is what lets root's scripts run unprivileged.
 - **`files_write_allowed()`** takes the same credential. It is the file commands' check before
-  the layer's own, and SFTP's second gate.
+  the layer's own. SFTP, which has no shell, asks the same rule (`fs_may_change()`) with its
+  session's credential.
 - **SFTP** uses one fixed credential today, and wolfSSH's file calls carry no session. The
   server sets "the session being served" around each SFTP step (it serves one at a time, from
   the main loop), and the SFTP calls take that session's credential. With none set they take

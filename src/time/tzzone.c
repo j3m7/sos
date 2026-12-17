@@ -638,7 +638,7 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
     place_result_t r = place_step(sh, &c->place);
     if (r == PLACE_MORE)
         return true;
-    // The file given is the person's (console only: files_cred() is FS_CONSOLE).
+    // The file given is the person's (console only: files_cred() is FS_ROOT).
     if (r == PLACE_DONE && strcasecmp(c->src, TZZONE_BUNDLE) != 0 &&
         fs_remove(files_cred(sh), c->src) == FS_OK)
         shell_eprintf(sh, "removed %s\n", c->src);
@@ -684,7 +684,7 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
     }
     if (!sdcard_mount(sh))
         return;
-    // The person's file, read as the console's shell (files_cred(): FS_CONSOLE).
+    // The person's file, read as the console's shell (files_cred(): FS_ROOT).
     const fs_cred_t *who = files_cred(sh);
     uint64_t size = 0;
     fs_err_t err = stat_given(who, src, &size);

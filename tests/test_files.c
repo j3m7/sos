@@ -1129,22 +1129,22 @@ TEST(install_says_when_the_old_file_cant_be_removed) {
 }
 
 // files_cred(): the layer's cred for a shell, by files_write_allowed()'s rule (#1196). Only the
-// console's shell may change a protected path; an SSH shell, a shell without its io and no shell
-// at all (SFTP, Lua) may not.
+// console's root may change a protected path; a root shell over SSH (uid 0, no flag), a shell
+// without its io and no shell at all (SFTP, Lua) may not (tests/test_cred.c has the rest of it).
 TEST(files_cred_follows_the_write_rule) {
     static const shell_io_t io_none = {.name = "none"};
     setup();                                // sh: the console's
     shell_t other = sh;
-    CHECK(files_cred(&sh) == &FS_CONSOLE);
+    CHECK(files_cred(&sh) == &FS_ROOT);
     CHECK(files_write_allowed(&sh, "/sys/x"));
     other.io = &io_ssh_files;
-    CHECK(files_cred(&other) == &FS_USER);
+    CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
     CHECK(!files_write_allowed(&other, "/sys/x"));
-    other.io = NULL;
+    other.io = NULL;                        // never bound: nobody, whatever uid its memory holds
     CHECK(files_cred(&other) == &FS_USER);
     CHECK(!files_write_allowed(&other, "/sys/x"));
     other.io = &io_none;
-    CHECK(files_cred(&other) == &FS_USER);
+    CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
     CHECK(files_cred(NULL) == &FS_USER);
     CHECK(!files_write_allowed(NULL, "/sys/x"));
 }
