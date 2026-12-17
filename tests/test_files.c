@@ -275,8 +275,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     }
 }
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
-static const shell_io_t io_ssh_files = {.name = "ssh", .admin = false};
+static const shell_io_t io_console = {.name = "console", .console = true};
+static const shell_io_t io_ssh_files = {.name = "ssh", .console = false};
 static shell_t sh;
 
 // rm -r's check of other shells' working directories (rm.c): this one alone.
@@ -392,7 +392,8 @@ static void setup(void) {
 // ls lists a directory in its own order (the user's choice for phase 3, 2026-12-15): over ext4 that
 // is hash order, so there each run of entry lines (those that start with a space) is compared
 // sorted; headings, totals and messages stay where they are. On the card in memory, whose order
-// is the one its entries were made in, exactly: ls gives a directory's entries as they come.
+// is the one its entries were made in while none is removed, exactly: ls gives a directory's
+// entries as they come.
 #ifdef SOS_EXT4_TWIN_TEST
 static int line_cmp(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
@@ -1340,7 +1341,7 @@ TEST(tab_lists_a_directory_through_the_layer) {
     CHECK(!strcmp(tab_names[xi], "x") && !tab_dirs[xi]);
     CHECK(!strcmp(tab_names[1 - xi], "sub") && tab_dirs[1 - xi]);
 #ifndef SOS_EXT4_TWIN_TEST
-    CHECK_EQ(xi, 0);                                // in memory, the order they were made in
+    CHECK_EQ(xi, 0);                    // in memory, the order they were made in (none removed)
 #endif
     tab_n = 0;
     CHECK_EQ(shell_list_dir(&sh, "/none", tab_entry, &tab_n), COMPLETE_DIR_NONE);

@@ -3,8 +3,10 @@
 //
 // The `user` and `key` commands (src/ssh/ssh_cmd.c; docs/design/users.md §9) over the real
 // configuration code (src/core/config.c) and a stand-in shell that records what is said: the
-// forms and their output, the console-only gate on every form that changes something, refused
-// words and names, the old `key add <line>` form refused with how to write it now, a key
+// forms and their output, the gate on every form that changes something (the real
+// shell_require_root(), src/shell/rights.c): run as the console, as a root shell over SSH and as
+// an ordinary user over SSH, the last two are refused alike (a root shell has no more rights over
+// SSH than any shell), refused words and names, the old `key add <line>` form refused with how to write it now, a key
 // trusted twice gaining users, the last user taking a key with it, a user removed with a key
 // shared with another, and what is logged and saved.
 
@@ -30,8 +32,8 @@ static sos_config_t config;
 static char out[8192];
 static char errs[8192];
 static char logged[4096];
-static int saved, failed, admin_refusals;
-static bool is_admin;
+static int saved, failed;
+static bool is_admin;               // run() as the console, else as an ordinary user over SSH
 static shell_answer_fn pending_answer;
 static char asked[128];
 
@@ -64,14 +66,6 @@ void log_msg(int priority, const char *fmt, ...) {
     strncat(logged, "\n", sizeof(logged) - strlen(logged) - 1);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; failed++; }
-bool shell_require_admin(shell_t *sh) {
-    (void)sh;
-    if (!is_admin) {
-        admin_refusals++;
-        shell_eprintf(sh, "console only\n");
-    }
-    return is_admin;
-}
 void shell_save_settings(shell_t *sh) { (void)sh; saved++; }
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
     (void)sh; (void)secret; (void)arg;
@@ -86,12 +80,44 @@ void sshd_status(shell_t *sh) { (void)sh; }
 void sshd_attach(shell_t *sh, const char *arg) { (void)sh; (void)arg; }
 void sshd_attach_values(shell_t *sh, shell_value_fn fn, void *arg) { (void)sh; (void)fn; (void)arg; }
 
+// --- the shells ---------------------------------------------------------------------------------------
+
+static const shell_io_t console_io = {.name = "console", .console = true};
+static const shell_io_t ssh_io = {.name = "ssh", .console = false};
+// The console is root; over SSH a shell is whoever logged in: root, or an ordinary user.
+static shell_t console_sh, ssh_root_sh, ssh_user_sh;
+
+static void make_shells(void) {
+    memset(&console_sh, 0, sizeof(console_sh));
+    console_sh.io = &console_io;
+    shell_set_user(&console_sh, SHELL_UID_ROOT, "root");
+    ssh_root_sh = ssh_user_sh = console_sh;
+    ssh_root_sh.io = ssh_user_sh.io = &ssh_io;
+    shell_set_user(&ssh_user_sh, 1000, "alice");
+}
+
+// How many times a command was refused for want of rights.
+#define REFUSAL "configuration can only be changed on the serial console\n"
+static int refusals(void) {
+    int n = 0;
+    for (const char *p = errs; (p = strstr(p, REFUSAL)); p += sizeof(REFUSAL) - 1)
+        n++;
+    return n;
+}
+#define admin_refusals refusals()
+
+void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
+    sh->uid = uid;
+    snprintf(sh->user, sizeof(sh->user), "%s", name);
+}
+
 // --- helpers -----------------------------------------------------------------------------------------
 
 static void fresh(bool admin) {
+    make_shells();
     config_defaults(&config);
     out[0] = errs[0] = logged[0] = '\0';
-    saved = failed = admin_refusals = 0;
+    saved = failed = 0;
     is_admin = admin;
     pending_answer = NULL;
     asked[0] = '\0';
@@ -99,19 +125,24 @@ static void fresh(bool admin) {
 
 static void forget(void) {
     out[0] = errs[0] = logged[0] = '\0';
-    saved = failed = admin_refusals = 0;
+    saved = failed = 0;
 }
 
 // Run a command line as the shell would: `cmd` is "user" or "key", `args` the rest (copied; the
 // handlers cut it into words).
-static void run(const char *cmd, const char *args) {
+static void run_as(shell_t *sh, const char *cmd, const char *args) {
     char buf[512];
     forget();
     snprintf(buf, sizeof(buf), "%s", args);
     if (!strcmp(cmd, "user"))
-        user_command(NULL, args[0] ? buf : NULL);
+        user_command(sh, args[0] ? buf : NULL);
     else
-        key_command(NULL, args[0] ? buf : NULL);
+        key_command(sh, args[0] ? buf : NULL);
+}
+
+// As the console when `is_admin`, else as an ordinary user over SSH.
+static void run(const char *cmd, const char *args) {
+    run_as(is_admin ? &console_sh : &ssh_user_sh, cmd, args);
 }
 
 static bool said(const char *s) { return strstr(out, s) || strstr(errs, s); }
@@ -503,7 +534,107 @@ TEST(user_del_with_a_shared_key) {
     CHECK_EQ(config_user_find(&config, "alice"), -1);
 }
 
+// --- the gates: console, root over SSH, an ordinary user (docs/design/users.md §6, §8) ------------------
+
+// Every form of `user` and `key` that changes something, as typed, each with the state it needs
+// (a user alice, key A for root and alice) and what shows that it ran.
+static const struct {
+    const char *cmd, *args;
+} gated[] = {
+    {"user", "add carol"},
+    {"user", "del alice"},
+    {"key", "add root " KEY_B},
+    {"key", "add alice"},                   // asks for the key
+    {"key", "del 1"},
+    {"key", "del 1 alice"},
+    {"key", "del 1 root"},
+};
+
+static void gate_state(void) {
+    fresh(true);
+    run("user", "add alice");
+    run("key", "add root,alice " KEY_A);
+    forget();
+    pending_answer = NULL;
+}
+
+// A fingerprint of everything a command could change.
+static void snapshot(char *s, size_t n) {
+    const config_key_t *k = &config.keys[0];
+    snprintf(s, n, "users %u keys %u first key: %u users, first uid %u", config.user_count,
+             config.key_count, config.key_count ? k->uid_count : 0u,
+             config.key_count ? k->uids[0] : 0u);
+}
+
+TEST(a_root_shell_over_ssh_is_refused_what_an_ordinary_user_is_refused) {
+    for (unsigned i = 0; i < sizeof(gated) / sizeof(gated[0]); i++) {
+        char before[160], after[160];
+        // The console runs it.
+        gate_state();
+        snapshot(before, sizeof(before));
+        run_as(&console_sh, gated[i].cmd, gated[i].args);
+        snapshot(after, sizeof(after));
+        CHECK_EQ(refusals(), 0);
+        CHECK(strcmp(before, after) != 0 || asked[0]);          // it changed something or asked
+        // Root over SSH, and an ordinary user: refused, the same words, nothing changed.
+        char root_errs[sizeof(errs)], user_errs[sizeof(errs)];
+        gate_state();
+        run_as(&ssh_root_sh, gated[i].cmd, gated[i].args);
+        snapshot(after, sizeof(after));
+        CHECK_EQ(refusals(), 1);
+        CHECK_EQ(failed, 1);
+        CHECK_EQ(saved, 0);
+        CHECK(pending_answer == NULL);
+        snprintf(root_errs, sizeof(root_errs), "%s", errs);
+        gate_state();
+        snapshot(before, sizeof(before));
+        CHECK(strcmp(before, after) == 0);
+        run_as(&ssh_user_sh, gated[i].cmd, gated[i].args);
+        CHECK_EQ(refusals(), 1);
+        CHECK_EQ(failed, 1);
+        CHECK_EQ(saved, 0);
+        CHECK(pending_answer == NULL);
+        snprintf(user_errs, sizeof(user_errs), "%s", errs);
+        CHECK(!strcmp(root_errs, user_errs));
+        snapshot(after, sizeof(after));
+        CHECK(strcmp(before, after) == 0);
+    }
+}
+
+TEST(reading_the_users_and_keys_is_open_to_every_shell) {
+    shell_t *shells[] = {&console_sh, &ssh_root_sh, &ssh_user_sh};
+    for (unsigned i = 0; i < 3; i++) {
+        gate_state();
+        run_as(shells[i], "user", "");
+        CHECK(strstr(out, "alice"));
+        run_as(shells[i], "key", "list");
+        CHECK(strstr(out, "laptop"));
+        CHECK_EQ(refusals(), 0);
+        CHECK_EQ(failed, 0);
+    }
+}
+
+TEST(a_shell_is_root_only_on_the_console_for_now) {
+    make_shells();
+    CHECK(shell_is_root(&console_sh) && shell_is_console(&console_sh));
+    // A root shell over SSH: root by user, not by channel. This step gives it nothing.
+    CHECK(!shell_is_root(&ssh_root_sh) && !shell_is_console(&ssh_root_sh));
+    CHECK(!shell_is_root(&ssh_user_sh) && !shell_is_console(&ssh_user_sh));
+    CHECK_EQ(shell_rights(&console_sh), SHELL_ROOT | SHELL_CONSOLE);
+    CHECK_EQ(shell_rights(&ssh_root_sh), 0);
+    CHECK_EQ(shell_rights(&ssh_user_sh), 0);
+    // A console shell that isn't root (it can't be made so) would not pass the root gate.
+    console_sh.uid = 1000;
+    CHECK(!shell_is_root(&console_sh) && shell_is_console(&console_sh));
+    CHECK_EQ(shell_rights(&console_sh), SHELL_CONSOLE);
+    CHECK(!shell_require_root(&console_sh) && shell_require_console(&console_sh));
+    CHECK(!shell_is_root(NULL) && !shell_is_console(NULL) && shell_rights(NULL) == 0);
+}
+
 TEST_MAIN(
+    RUN(a_root_shell_over_ssh_is_refused_what_an_ordinary_user_is_refused);
+    RUN(reading_the_users_and_keys_is_open_to_every_shell);
+    RUN(a_shell_is_root_only_on_the_console_for_now);
     RUN(user_lists_root_first);
     RUN(user_add_makes_a_user_from_1000);
     RUN(user_add_and_del_are_console_only);

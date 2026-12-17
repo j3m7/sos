@@ -7,7 +7,7 @@
 # passed).
 #
 # Usage: tools/test/sftp-hw-test.sh [options] HOST
-#   -u USER          SSH user (default: $USER)
+#   -u USER          SSH user: a user of the board whose key is listed for it (default: $USER)
 #   -i KEY           private key authorized on the device (default: ssh's default identities)
 #   -k KNOWN_HOSTS   known_hosts file holding the device's host key (default: a temporary file,
 #                    filled from ssh-keyscan; the fingerprint is printed so it can be checked)
@@ -84,7 +84,8 @@ echo "host key: $fp"
 
 status=$(shell ssh mem)
 if ! grep -q '^sessions:' <<<"$status"; then
-    echo "login failed or unexpected output; is the key authorized and SOS running?" >&2
+    echo "login failed or unexpected output; is SOS running, and is the key listed for the user '$user'" >&2
+    echo "(the board's console: 'user' lists users, 'key list' the keys; -u picks another name)?" >&2
     printf '%s\n' "$status" | tail -5 >&2
     exit 2
 fi

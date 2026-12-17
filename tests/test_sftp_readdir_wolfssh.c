@@ -463,8 +463,8 @@ TEST(entries_say_what_the_fatfs_port_said) {
     lines_sorted(want, want_sorted, sizeof want_sorted);
     CHECK_STR_EQ(got_sorted, want_sorted);
 #ifndef SOS_EXT4_TWIN_TEST
-    // On the card in memory the order is the one the entries were made in: the first reply
-    // holds all but the last, the second that one.
+    // On the card in memory the order is the one the entries were made in (none was removed):
+    // the first reply holds all but the last, the second that one.
     name_text(2, text, sizeof(text));
     CHECK_STR_EQ(text, listing);
     name_text(3, text, sizeof(text));

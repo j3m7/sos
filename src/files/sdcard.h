@@ -16,8 +16,8 @@
 #include "shell/shell.h"
 
 // `sd [info|test [KB [keep]]|speed [MHz]|format [plain]|mount|unmount|check [fix]|group ...]`;
-// test, speed <MHz>, format, mount, unmount, check and a change with group need an admin channel. While `sd check` or
-// `sd check fix` runs (docs/design/sd-check.md), its question included, the others refuse.
+// test, speed <MHz>, format, mount, unmount, check and a change with group need a root shell.
+// While `sd check` or `sd check fix` runs (docs/design/sd-check.md), its question included, the others refuse.
 void sdcard_command(shell_t *sh, char *args);
 
 // Mount the card if it isn't yet (initializing the driver first). Says why on failure: to `sh`,
@@ -176,8 +176,12 @@ void sdcard_owner_gone(void);
 typedef enum {
     SDCARD_HOLD_RAW,        // the card started, its kind not used, no key held: the _raw() calls
     SDCARD_HOLD_VOLUME,     // opened as `sd check` opens it: _read(), _write(), and _read_raw()
+    // Started as in Raw mode, for `sd format` (ext4 build): core 0 writes the card's kind (the
+    // header, its new key) inside the hold, then the job on core 1 reaches the volume through
+    // sdcard_volume_*() (the ext4 backend's own calls), which refuse everyone else while held.
+    SDCARD_HOLD_FORMAT,
 } sdcard_hold_mode_t;
-// *sectors: the view's size, the card's own in Raw mode, the volume's in Volume mode.
+// *sectors: the view's size, the card's own in Raw and Format mode, the volume's in Volume mode.
 bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kind_t *task,
                        uint64_t *sectors, char *why, size_t why_len);
 // The card's own sectors, header included: no decryption, no read-ahead.

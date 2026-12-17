@@ -885,6 +885,30 @@ TEST(names_clean_and_shown_with_the_slot) {
     CHECK(((unsigned char)n[strlen(n) - 1] & 0xc0) != 0xc0);   // no dangling lead byte
 }
 
+// The log lines that say who did something name the session as messages do (alice/2); the
+// console by its name alone; a shell that isn't in the room has no name.
+TEST(chat_who_names_the_user_with_the_slot) {
+    setup();
+    char who[CHAT_WHO_MAX];
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    chat_register(&sh[2], 2, "alice", "a");
+    chat_who(&sh[0], who, sizeof(who));
+    CHECK(!strcmp(who, "console"));
+    chat_who(&sh[1], who, sizeof(who));
+    CHECK(!strcmp(who, "alice/1"));
+    chat_who(&sh[2], who, sizeof(who));
+    CHECK(!strcmp(who, "alice/2"));
+    chat_who(&sh[3], who, sizeof(who));
+    CHECK(!strcmp(who, ""));
+    char lng[80];
+    memset(lng, 'a', sizeof(lng) - 1);
+    lng[sizeof(lng) - 1] = '\0';
+    chat_register(&sh[3], 3, lng, "x");
+    chat_who(&sh[3], who, sizeof(who));
+    CHECK(strlen(who) < sizeof(who) && !strcmp(who + strlen(who) - 2, "/3"));
+}
+
 // Messages name the sender with its slot (F168): the same name twice, or names that look
 // alike ("jose", "jos\xc3\xa9"), are told apart.
 TEST(messages_show_the_senders_slot) {
@@ -1097,6 +1121,7 @@ TEST_MAIN(
     RUN(nothing_delivered_in_raw_mode);
     RUN(table_full);
     RUN(names_clean_and_shown_with_the_slot);
+    RUN(chat_who_names_the_user_with_the_slot);
     RUN(messages_show_the_senders_slot);
     RUN(wall_is_rate_limited);
     RUN(a_long_message_cant_fake_a_header_on_a_row);

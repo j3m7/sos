@@ -86,6 +86,16 @@ const char *chat_name(const shell_t *sh) {
     return p ? p->name : NULL;
 }
 
+void chat_who(const shell_t *sh, char *out, size_t len) {
+    const peer_t *p = find(sh);
+    if (!p)
+        snprintf(out, len, "%s", "");
+    else if (p->slot > 0)
+        snprintf(out, len, "%s/%u", p->name, p->slot);
+    else
+        snprintf(out, len, "%s", p->name);
+}
+
 // Outside text (a key comment, typed text) made safe for every terminal it's shown on, on one
 // line, cut to at most `max` bytes without splitting a UTF-8 character.
 static void clean(char *out, size_t max, const char *in) {

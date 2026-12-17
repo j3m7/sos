@@ -12,7 +12,7 @@
 #include "fs/fs.h"
 
 // The table's files are the console's: /var/conf is protected, and only the console changes the
-// table (`cron add`, `del`, `enable` and `disable` need an admin shell, whose files_cred() is
+// table (`cron add`, `del`, `enable` and `disable` need a root shell, whose files_cred() is
 // FS_CONSOLE), or cron itself on the console's behalf when no shell is in reach (a load, an
 // entry disabled after a crash). So every call below asks as FS_CONSOLE.
 #define CRON_CRED (&FS_CONSOLE)

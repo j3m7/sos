@@ -92,9 +92,11 @@ void files_release(files_hold_t hold) {
         holders--;
 }
 
-// An admin shell: the console.
-static bool is_admin(const shell_t *sh) {
-    return sh && sh->io && sh->io->admin;
+// The console. The file layer's rights are still the console's own (shell_is_console(), not
+// shell_is_root()): a root shell over SSH has no more rights over files than any SSH shell
+// until the file credential follows the user (docs/design/users.md §7).
+static bool is_console(const shell_t *sh) {
+    return shell_is_console(sh);
 }
 
 // Protected paths (path_is_protected(); docs/design/fs-layout.md §3): /sys holds system data
@@ -107,12 +109,12 @@ static bool is_admin(const shell_t *sh) {
 bool files_write_allowed(const shell_t *sh, const char *path) {
     if (!path_is_protected(path))
         return true;
-    return is_admin(sh);
+    return is_console(sh);
 }
 
 // The same rule for the file layer, which checks it inside every change (fs.c's may_change()).
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return is_admin(sh) ? &FS_CONSOLE : &FS_USER;
+    return is_console(sh) ? &FS_CONSOLE : &FS_USER;
 }
 
 // For the commands: say so when a write is refused.

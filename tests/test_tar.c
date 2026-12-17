@@ -519,8 +519,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     }
 }
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
-static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+static const shell_io_t io_console = {.name = "console", .console = true};
+static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 static shell_t sh;
 
 static void out_clear(void) {

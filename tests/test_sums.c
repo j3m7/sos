@@ -81,7 +81,7 @@ static const shell_t *cred_shell;
 const fs_cred_t *files_cred(const shell_t *s) {
     cred_calls++;
     cred_shell = s;
-    return s && s->io && s->io->admin ? &FS_CONSOLE : &FS_USER;
+    return s && s->io && s->io->console ? &FS_CONSOLE : &FS_USER;
 }
 
 bool sdcard_mount(shell_t *sh) {
@@ -224,7 +224,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     }
 }
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
+static const shell_io_t io_console = {.name = "console", .console = true};
 static shell_t sh;
 
 static void run(const char *line) {
@@ -426,7 +426,7 @@ TEST(setup_refusals_fail_the_command) {
 
 // The file layer (#1196): every open is made as the shell (files_cred()), a file to hash and a
 // -c list alike, in an SSH shell (FS_USER) as on the console.
-static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 
 TEST(files_are_opened_as_the_shell) {
     setup();
