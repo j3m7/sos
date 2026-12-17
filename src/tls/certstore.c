@@ -525,7 +525,7 @@ void certstore_command(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "trusted certificates can only be changed on the serial console\n");
         shell_job_failed(sh);
         return;

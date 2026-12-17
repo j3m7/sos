@@ -255,6 +255,13 @@ static bool card_write(const uint8_t *buf, uint32_t sector, uint32_t count) {
 
 static struct { uint32_t writes, reads, sectors, last_sector, last_count; } io_stats;
 
+#ifdef SOS_FS_EXT4
+// `sd format`'s card job while its task runs on core 1: every block it writes is its progress
+// and its heartbeat (format_wrote(), with the format below).
+static card_job_t *volatile format_job;
+static void format_wrote(uint32_t count);
+#endif
+
 // A card that stopped answering (pulled out, or dead): the block hooks set this on the driver's
 // "not there" errors, and the dead mount is dropped at the next safe point (settle_lost(): not
 // inside a FatFs call), so the quiet once-a-minute retry, or the next file command, mounts the
@@ -333,6 +340,10 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     io_stats.last_count = count;
     if ((formatting || long_call) && get_core_num() == 0)
         wdog_feed();                        // core 0's: a card job on core 1 doesn't feed it
+#ifdef SOS_FS_EXT4
+    if (format_job && get_core_num() == 1)
+        format_wrote(count);
+#endif
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
         SDSTAT_COUNT(sectors_written, count);
     } else {
@@ -1271,7 +1282,7 @@ static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
         return;
     }
     // One long call: SSH sessions and the console wait until it's done (up to minutes).
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "the card test can only be run on the serial console\n");
         shell_job_failed(sh);
         return;
@@ -1525,7 +1536,7 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
         shell_job_failed(sh);
         return;
     }
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "the SPI clock can only be changed on the serial console\n");
         shell_job_failed(sh);
         return;
@@ -1668,6 +1679,191 @@ static void show_new_key(shell_t *sh) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: the new card's key was shown on the console");
 }
 
+#ifdef SOS_FS_EXT4
+// --- `sd format` as a card job (docs/design/card-jobs.md §9, phase 3 in §11; #1303) ------------
+//
+// Core 0: the question and its `yes`, the hold (the card initialized afresh, its CID compared
+// with the question's), the encryption header and its new key, shown at once; then the task.
+// Core 1: the partition table and ext4_mkfs(), through the ext4 backend's own calls, which the
+// hold opens to this task only (vol_closed()). Core 0 again, when it ends: the mount and the
+// layout's directories. The file layer is never entered from core 1 (its entry pair is no lock
+// yet, src/fs/fs.c): the backend's format is called straight, and the layer's own records start
+// again on core 0 before the mount (fs_unmount()), as fs_format() would have.
+
+// About what ext4_mkfs() writes with ext4_format_default, in sectors: the inode tables (256
+// bytes an inode) and a block and an inode bitmap per group of 8 x block_size blocks. Not the
+// journal: lwext4 allocates its blocks and writes only its superblock (on dev-3's 8 GB card,
+// 8.6 MB written against 8.4 MB estimated this way). Only the progress line's total: a block
+// written past it raises it (format_wrote()).
+static uint64_t format_estimate(uint64_t sectors) {
+    const ext4_format_params_t *p = &ext4_format_default;
+    uint64_t bytes = sectors * 512u;
+    uint64_t inodes = bytes / p->bytes_per_inode;
+    if (inodes < p->min_inodes)
+        inodes = p->min_inodes;
+    uint64_t group = 8ull * p->block_size * p->block_size;
+    uint64_t groups = (bytes + group - 1) / group;
+    uint64_t est = inodes * 256u + groups * 2u * p->block_size;
+    return est / 512u;
+}
+
+// Core 1, from write_blocks_fed(): the job's progress and heartbeat, a block at a time.
+static void format_wrote(uint32_t count) {
+    card_job_t *j = format_job;
+    if (!j)
+        return;
+    uint64_t done = j->done + count;
+    if (done > j->total)
+        j->total = done;
+    j->done = done;
+    card_job_beat(j);
+}
+
+// Core 1: ext4_mkfs() and its partition, the summary for the frame.
+static void format_run(card_job_t *job) {
+    uint64_t t0 = time_us_64();
+    memset(&io_stats, 0, sizeof(io_stats));
+    fs_why_t why = { 0 };
+    // The partition table, written here; then ext4 inside the partition (docs/design/ext4.md
+    // §5.6).
+    fs_err_t err = ext4_card_format_prepare(&why) ? fs_ext4_backend.format(NULL, 0, &why) : FS_IO;
+    format_job = NULL;
+    uint32_t ms = (uint32_t)((time_us_64() - t0) / 1000);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_INFO,
+           "sd: format did %lu reads, %lu writes (%lu sectors), last write %lu+%lu",
+           (unsigned long)io_stats.reads, (unsigned long)io_stats.writes,
+           (unsigned long)io_stats.sectors, (unsigned long)io_stats.last_sector,
+           (unsigned long)io_stats.last_count);
+    if (err != FS_OK) {
+        const char *words = why.words ? why.words : fs_strerror(err);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: format failed: %s (%d) after %lu ms", words,
+               why.code, (unsigned long)ms);
+        snprintf(job->summary, sizeof(job->summary), "format failed: %s", words);
+        job->failed = true;
+        return;
+    }
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: formatted as %s in %lu ms", fs_format_kind(),
+           (unsigned long)ms);
+    snprintf(job->summary, sizeof(job->summary), "formatted in %lu.%lu s", (unsigned long)(ms / 1000),
+             (unsigned long)(ms % 1000 / 100));
+}
+
+// Core 0, once the hold has ended: a confirmed format mounts the card it made (#766) and makes
+// the layout. A failed one leaves the card unmounted by hand: nothing mounts half a format.
+static void format_after(shell_t *sh, bool failed) {
+    if (failed) {
+        if (sh)
+            shell_printf(sh, "the card stays unmounted: format it again, or 'sd mount' it\n");
+        return;
+    }
+    fs_unmount();                           // the layer's records start again (fs_format()'s end)
+    unmounted_by_hand = false;
+    // The mount and the layout's directories: one main-loop pass, so every block read and write
+    // feeds the watchdog. Over ext4 a mkdir is about 18 block writes, 0.4 to 0.9 s a mkdir on
+    // dev-3's card just after a format, and the layout makes 16 directories: there they took
+    // longer than SOS_WATCHDOG_MS.
+    bool was_long = long_call;
+    long_call = true;
+    if (mount(sh)) {
+        // The layout's directories (docs/design/fs-layout.md §5): /sys and /var with the
+        // stores' places, the staging directories and the inbox, so nothing waits for a
+        // console mkdir. A fixed list: the firmware's to make (FS_SYSTEM).
+        char where[STAGE_WHERE_MAX];
+        fs_err_t lr = stage_make_layout(&FS_SYSTEM, where, sizeof(where));
+        if (lr != FS_OK)
+            sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: making the layout after a format failed: "
+                   "%s: %s", where[0] ? where : "?", fs_strerror(lr));
+        if (sh) {
+            if (lr == FS_OK)
+                shell_printf(sh, "made /sys and /var (the layout SOS keeps its data in)\n");
+            else
+                shell_printf(sh, "making /sys and /var failed: %s: %s\n", where[0] ? where : "?",
+                             lr == FS_EXIST ? "a file is in the way" : fs_strerror(lr));
+            cmd_info(sh);
+        }
+    }
+    long_call = was_long;
+}
+
+static const card_job_ops_t format_ops = {
+    .kind = CARD_JOB_KIND("sd format"),
+    .name = "sd format",
+    .mode = SDCARD_HOLD_FORMAT,
+    .unit = "sectors",
+    .unit_bytes = 512,
+    .run = format_run,
+    .no_stop = "sd format can't be stopped part way: it goes on, and 'dmesg' says how it ended",
+    .after = format_after,
+};
+
+// Why a format can't run as a card job now (core 1 busy, a job holding the card), or NULL:
+// asked before the question and again before the card is unmounted.
+static const char *format_busy(void) {
+    static char why[64];
+    if (card_job_name())
+        snprintf(why, sizeof(why), "the card is in use by %s", card_job_name());
+    else if (core1_running())
+        snprintf(why, sizeof(why), "core 1 is running %s: try again when it ends",
+                 core1_task_name());
+    else
+        return NULL;
+    return why;
+}
+
+// After a refusal that wrote nothing: the card as it was, for the quiet retry to mount again
+// (the hold's end left it unmounted by hand).
+static void format_abandon(card_job_t *job, bool by_hand) {
+    card_job_abandon(job);
+    unmounted_by_hand = by_hand;
+}
+
+// Core 0, from the answer `yes`, with nothing holding the card or its files.
+static void format_as_job(shell_t *sh) {
+    const char *busy = format_busy();
+    if (busy) {
+        shell_eprintf(sh, "not formatted: %s\n", busy);
+        shell_job_failed(sh);
+        return;
+    }
+    bool by_hand = unmounted_by_hand;
+    fs_unmount();
+    card.state.mounted = false;
+    crypt_off();
+    // The hold initializes the card again for real, so its CID is read again: card detect
+    // sleeps while the question waits, and the card may have been swapped (#559).
+    card_job_t *job = card_job_begin(sh, &format_ops, 0);
+    if (!job)
+        return;
+    if (!cardid_same(format_cid, (const uint8_t *)&card.state.CID)) {
+        format_abandon(job, by_hand);
+        shell_eprintf(sh, "not formatted: the card changed since the question (put the card "
+                          "shown back, or run sd format again)\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (!(format_plain ? start_plain(sh) : start_encrypted(sh))) {
+        format_abandon(job, by_hand);
+        shell_job_failed(sh);
+        return;
+    }
+    ext4_card_group_apply(settings());
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: formatting the card as %s%s",
+           fs_format_kind(), format_plain ? "" : ", encrypted");
+    job->total = format_estimate(job->sectors);
+    format_job = job;
+    card_job_run(sh, job);
+    if (!card_job_name()) {
+        format_job = NULL;                  // refused at the start (said): nothing formatted
+        sdcrypt_wipe(new_key, sizeof(new_key));
+        return;
+    }
+    // The key as the task starts, before the long part: a Ctrl-C lets the format go on without
+    // this shell. Core 1 never reads new_key (the layer holds its own copy).
+    if (!format_plain)
+        show_new_key(sh);
+}
+#endif
+
 static void format_answered(shell_t *sh, const char *answer) {
     if (!answer || strcmp(answer, "yes")) {
         shell_printf(sh, "not formatted\n");
@@ -1680,8 +1876,10 @@ static void format_answered(shell_t *sh, const char *answer) {
     }
     if (files_in_use(sh))
         return;
-    // DMA target: the format's work buffer (psram.md §3.2). None over ext4: lwext4's own
-    // allocator holds what its format needs.
+#ifdef SOS_FS_EXT4
+    format_as_job(sh);
+#else
+    // DMA target: the format's work buffer (psram.md §3.2).
     size_t work_len = fs_format_work();
     void *work = work_len ? heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, work_len) : NULL;
     if (work_len && !work) {
@@ -1718,14 +1916,7 @@ static void format_answered(shell_t *sh, const char *answer) {
     memset(&io_stats, 0, sizeof(io_stats));
     formatting = true;
     fs_why_t why = { 0 };
-#ifdef SOS_FS_EXT4
-    // The partition table, written here; then ext4 inside the partition (docs/design/ext4.md
-    // §5.6).
-    ext4_card_group_apply(settings());
-    fs_err_t err = ext4_card_format_prepare(&why) ? fs_format(work, work_len, &why) : FS_IO;
-#else
     fs_err_t err = fs_format(work, work_len, &why);    // a new partition table, one partition
-#endif
     formatting = false;
     uint32_t ms = (uint32_t)((time_us_64() - t0) / 1000);
     heap_release(HEAP_FILES, work);
@@ -1772,6 +1963,7 @@ static void format_answered(shell_t *sh, const char *answer) {
     long_call = was_long;
     if (!format_plain)
         show_new_key(sh);
+#endif
 }
 
 // The answer to `sd format`'s question. On a card unmounted by hand the question initialized
@@ -1786,13 +1978,21 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
 }
 
 static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "the card can only be formatted on the serial console\n");
         shell_job_failed(sh);           // `&&` doesn't go on (#542)
         return;
     }
     if (files_in_use(sh))
         return;
+#ifdef SOS_FS_EXT4
+    const char *busy = format_busy();   // refused before the question, not after its `yes`
+    if (busy) {
+        shell_eprintf(sh, "%s\n", busy);
+        shell_job_failed(sh);
+        return;
+    }
+#endif
     format_plain = mode && !strcmp(mode, "plain");
     if ((mode && !format_plain) || extra) {
         shell_printf(sh, "usage: sd format [plain]\n");
@@ -1858,7 +2058,11 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
         shell_printf(sh, "This erases the whole card (all partitions) and formats it as %s,\n",
                      fs_format_kind());
         shell_printf(sh, "encrypted with a new key that this device keeps. A PC can't read it.\n");
+#ifdef SOS_FS_EXT4
+        shell_printf(sh, "The card's key is shown once, as the format starts: store it\n");
+#else
         shell_printf(sh, "The card's key is shown once, when the format finishes: store it\n");
+#endif
         shell_printf(sh, "offline for recovery. It's the only way to read the card after this\n");
         shell_printf(sh, "board's configuration is erased (`config reset`) or provisioned again:\n");
         shell_printf(sh, "either locks the cards the board encrypted before.\n");
@@ -1866,7 +2070,11 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
         shell_printf(sh, "until new data overwrites them: for a card that held private files\n");
         shell_printf(sh, "unencrypted, use a new card instead.\n");
     }
+#ifdef SOS_FS_EXT4
+    shell_printf(sh, "It runs on core 1; Ctrl-C gives the prompt back but doesn't stop it.\n");
+#else
     shell_printf(sh, "SSH sessions pause until it's done.\n");
+#endif
     say_card(sh, CARD_SAY_ASK, false);          // which card, even one that can't be opened (#663)
     shell_ask(sh, "Erase the card? Type 'yes': ", false, on_format_confirm, NULL);
 }
@@ -2302,7 +2510,7 @@ static check_job_t *check_begin(shell_t *sh, bool fix, char *why, size_t why_len
 // `sd scan` (card-jobs.md §6): console only, as every card job (§13, 7); the rest is the frame's
 // (files/card_job.c) and the scan's (files/sd_scan.c).
 static void cmd_scan(shell_t *sh, const char *arg, const char *arg2, bool extra) {
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "the card can only be scanned on the serial console\n");
         shell_job_failed(sh);
         return;
@@ -2315,7 +2523,7 @@ static void cmd_scan(shell_t *sh, const char *arg, const char *arg2, bool extra)
 // `sd probe [full]` (card-jobs.md §7): console only, as `sd scan`; the rest is the frame's and
 // the probe's (files/sd_probe.c).
 static void cmd_probe(shell_t *sh, const char *arg, bool extra) {
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "the card can only be probed on the serial console\n");
         shell_job_failed(sh);
         return;
@@ -2382,7 +2590,7 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
         return;
     }
     // It shuts every other user out of the card until it ends.
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "the card can only be %s on the serial console\n",
                      fix ? "repaired" : "checked");
         shell_job_failed(sh);
@@ -2404,8 +2612,11 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
 #ifdef SOS_FS_EXT4
 // --- the ext4 backend's volume (files/sdcard.h, fs/ext4_card.h, docs/design/ext4.md §5.3) -------
 
+// While `checking` the volume is closed, but to `sd format`'s job on core 1 under its hold.
+static bool vol_closed(void);
+
 static bool vol_reaches(uint64_t lba, uint32_t count) {
-    if (checking || count == 0 || (card.state.m_Status & STA_NOINIT))
+    if (vol_closed() || count == 0 || (card.state.m_Status & STA_NOINIT))
         return false;
     uint64_t n = get_num_sectors_layer(&card);
     return lba <= n && count <= n - lba;
@@ -2422,7 +2633,7 @@ static bool vol_write(void *ctx, const uint8_t *buf, uint32_t sector, uint32_t c
 }
 
 uint64_t sdcard_volume_sectors(void) {
-    return checking || (card.state.m_Status & STA_NOINIT) ? 0 : get_num_sectors_layer(&card);
+    return vol_closed() || (card.state.m_Status & STA_NOINIT) ? 0 : get_num_sectors_layer(&card);
 }
 
 bool sdcard_volume_read(uint64_t lba, uint32_t count, void *buf) {
@@ -2449,7 +2660,7 @@ bool sdcard_volume_write(uint64_t lba, uint32_t count, const void *buf) {
 }
 
 bool sdcard_volume_sync(void) {
-    return !checking && !(card.state.m_Status & STA_NOINIT) &&
+    return !vol_closed() && !(card.state.m_Status & STA_NOINIT) &&
            card_sync(&card) == SD_BLOCK_DEVICE_ERROR_NONE;
 }
 #endif
@@ -2588,6 +2799,7 @@ static volatile bool holding;           // sdcard_hold_begin() to sdcard_hold_en
 // hold begins.
 static volatile bool hold_stop;
 static const core1_kind_t *hold_task;   // the task on core 1 that the hold is for (or NULL)
+static sdcard_hold_mode_t hold_mode;
 static uint32_t hold_raw_sectors;       // the card's own size
 static uint32_t hold_volume_sectors;    // the volume's: Volume mode only, 0 in Raw mode
 static const char *hold_who;            // for the card's "unmounted by" (BY_HAND_FMT)
@@ -2626,6 +2838,7 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
     }
     checking = true;
     holding = true;
+    hold_mode = mode;
     hold_task = task;
     hold_who = who;
     hold_raw_sectors = hold_volume_sectors = 0;
@@ -2647,10 +2860,12 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
            : open == CARD_REFUSED && kind_why ? kind_why : "the card's size can't be read";
         *sectors = hold_volume_sectors;
     } else {
-        // Started, its kind not used: a locked card, or another board's, is read as it is. The
-        // start detects the kind (and may log a locked card's warning); the layer is turned off
-        // straight after, so no key or layer memory is held through a long job, and a `config
-        // reset` meanwhile leaves the job alone (sdcard_owner_gone() finds no key).
+        // Raw and Format mode. Started, its kind not used: a locked card, or another board's, is
+        // read as it is. The start detects the kind (and may log a locked card's warning); the
+        // layer is turned off straight after, so no key or layer memory is held through a long
+        // job, and a `config reset` meanwhile leaves a Raw job alone (sdcard_owner_gone() finds
+        // no key). A format then writes the kind it makes, its new key in the layer: a `config
+        // reset` stops that one (hold_stop), and the format fails.
         bool up = !detect_says_empty() && !(card_initialize() & STA_NOINIT);
         if (up) {
             crypt_off();
@@ -2665,6 +2880,13 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
     sdcard_hold_end();
     return false;
 }
+
+#ifdef SOS_FS_EXT4
+static bool vol_closed(void) {
+    return checking && !(holding && hold_mode == SDCARD_HOLD_FORMAT && !hold_stop &&
+                         get_core_num() == 1);
+}
+#endif
 
 // count sectors from lba lie within `limit`, and the hold still reads and writes.
 static bool hold_reaches(uint64_t lba, uint32_t count, uint32_t limit) {
@@ -2796,7 +3018,7 @@ static void fault_show(shell_t *sh) {
 
 // `sd fault [fail <N>|reboot <N>|read <N>|off]`.
 static void cmd_fault(shell_t *sh, const char *what, const char *count) {
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "sd fault works only on the serial console\n");
         shell_job_failed(sh);           // `&&` doesn't go on (#542)
         return;
@@ -2921,7 +3143,7 @@ static void rbench_dir(shell_t *sh, const char *dir) {
 }
 
 static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "sd rbench works only on the serial console\n");
         shell_job_failed(sh);
         return;
@@ -3011,7 +3233,7 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
 // (RP2350-E9 can latch a floating pad high against a pull-down once it was high).
 static void cmd_detect(shell_t *sh, const char *arg) {
     if (arg && !strcmp(arg, "raw")) {
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
         unsigned g = detect_gpio >= 0 ? (unsigned)detect_gpio : 15;
         // Not a pin someone else is using (#560): `pin` driving it, or another feature's.
@@ -3071,7 +3293,7 @@ static void cmd_detect(shell_t *sh, const char *arg) {
             shell_job_failed(sh);
             return;
         }
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
         settings()->sd_card_detect = off ? 0 : (uint8_t)(g + 1);
         shell_save_settings(sh);
@@ -3182,7 +3404,7 @@ static void cmd_group(shell_t *sh, const char *what, const char *value) {
         shell_job_failed(sh);
         return;
     }
-    if (!shell_require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     c->ext4_group_mode = (uint8_t)mode;
     c->ext4_group_kb = (uint16_t)kb;
@@ -3270,7 +3492,7 @@ void sdcard_command(shell_t *sh, char *args) {
 #endif
     else if (!strcmp(sub, "mount")) {
         // The way back after `sd unmount` (#766): only a person at the device asks for it.
-        if (!sh->io->admin) {
+        if (!shell_is_root(sh)) {
             shell_eprintf(sh, "the card can only be mounted by hand on the serial console\n");
             shell_job_failed(sh);
             return;
@@ -3284,7 +3506,7 @@ void sdcard_command(shell_t *sh, char *args) {
             return;
         // It's for taking the card out, which needs someone at the device anyway; a session
         // could otherwise unmount it under everyone else.
-        if (!sh->io->admin) {
+        if (!shell_is_root(sh)) {
             shell_eprintf(sh, "the card can only be unmounted on the serial console\n");
             shell_job_failed(sh);
             return;

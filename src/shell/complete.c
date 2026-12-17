@@ -10,8 +10,9 @@
 #include <stdint.h>
 #include <string.h>
 
-static bool offered(unsigned flags, bool admin) {
-    return !(flags & SHELL_HIDDEN) && (admin || !(flags & SHELL_ADMIN));
+// A word that needs rights (SHELL_ROOT, SHELL_CONSOLE) is offered only to a shell that has them.
+static bool offered(unsigned flags, unsigned granted) {
+    return !(flags & SHELL_HIDDEN) && !(flags & (SHELL_ROOT | SHELL_CONSOLE) & ~granted);
 }
 
 // Is line[0..n) exactly `name`?
@@ -209,7 +210,7 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
                         found = c;
                         break;
                     }
-            if (!found || (!src->admin && (found->flags & SHELL_ADMIN)))
+            if (!found || (found->flags & (SHELL_ROOT | SHELL_CONSOLE) & ~src->granted))
                 return 0;
             if ((found->flags & SHELL_PREFIX) && i == 0 && !prefixed) {
                 prefixed = true;        // `time <line>` (#1001): the next word is a command
@@ -234,7 +235,7 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
             words = found->words;
             flags = found->flags;
         }
-        if (!src->admin && (flags & SHELL_ADMIN))
+        if (flags & (SHELL_ROOT | SHELL_CONSOLE) & ~src->granted)
             return 0;
         paths = flags & SHELL_PATH;
         dirs_only = flags & SHELL_DIR;
@@ -248,7 +249,7 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
     if (at_command) {
         for (const shell_cmd_t *const *t = tables; *t; t++)
             for (const shell_cmd_t *c = *t; c->name; c++)
-                if (offered(c->flags, src->admin) && !strncmp(c->name, prefix, plen)) {
+                if (offered(c->flags, src->granted) && !strncmp(c->name, prefix, plen)) {
                     fn(c->name, word_end(c->flags), NULL, arg);
                     count++;
                 }
@@ -260,7 +261,7 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
         count = v.count;
     }
     for (const shell_word_t *x = words; x && x->name; x++)
-        if (offered(x->flags, src->admin) && !strncmp(x->name, prefix, plen)) {
+        if (offered(x->flags, src->granted) && !strncmp(x->name, prefix, plen)) {
             fn(x->name, word_end(x->flags), NULL, arg);
             count++;
         }

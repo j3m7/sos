@@ -195,7 +195,15 @@ DESCRIPTION
     the directories SOS keeps its data in, /sys and /var (/sys/log, /sys/man,
     /sys/tz, /var/conf/tls, /var/conf/mail, /var/mail, /var/lua/lib,
     /var/inbox and the staging directories). SSH sessions pause until the
-    format finishes.
+    format finishes (but see below for an ext4 card).
+
+    In an image whose card is ext4 (SOS_FS_EXT4), the format runs on core 1
+    like 'sd scan': SSH and the console keep going, 'sd' shows its progress
+    (an estimate of what it writes), and a Lua script can't run meanwhile.
+    An encrypted card's id and data key are shown as the format starts,
+    before the long part. A format can't be stopped part way: Ctrl-C gives
+    the prompt back, the format goes on, and when it ends the card is
+    mounted and gets its directories (the log says how it went).
 
     An encrypted card's key is stored on the card, wrapped with a key made
     from the board's root secret and the owner secret in its configuration,

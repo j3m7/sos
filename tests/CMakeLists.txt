@@ -84,7 +84,7 @@ add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
 find_program(PYTHON3_EXE python3)
 if (PYTHON3_EXE)
     add_test(NAME lint_messages COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-messages.py ${SOS_ROOT})
-    # tools/lint-console-only.py: a SHELL_ADMIN command's page marks it console only (#542).
+    # tools/lint-console-only.py: a SHELL_ROOT command's page marks it console only (#542).
     add_test(NAME lint_console_only COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-console-only.py ${SOS_ROOT})
     # tools/lint-fs-headers.py: FatFs's and lwext4's headers stay inside src/fs (#1198), on the
     # tree and on planted files.
@@ -548,6 +548,20 @@ add_executable(test_pager test_pager.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/
 target_include_directories(test_pager PRIVATE ${SOS_ROOT}/src)
 add_test(NAME pager COMMAND test_pager)
 
+# src/edit/list.c: the list for full-screen programs (#966), through the terminal in termemu.h.
+add_executable(test_list test_list.c ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_list PRIVATE ${SOS_ROOT}/src)
+add_test(NAME list COMMAND test_list)
+
+# src/edit/fslist.c: the list as a view of the full-screen host (#966): the real list and
+# host, the terminal in termemu.h.
+add_executable(test_fslist test_fslist.c ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_fslist PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_options(test_fslist PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
+add_test(NAME fslist COMMAND test_fslist)
+
 # src/files/sums_parse.c: sha256sum's names, checksum lists and their lines, and which names a
 # list may give.
 add_executable(test_sums_parse test_sums_parse.c ${SOS_ROOT}/src/files/sums_parse.c)
@@ -761,6 +775,8 @@ if (BASH_EXE)
     add_test(NAME man_bundle_date COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/man-bundle-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
+    # tools/features.sh's guards: an unknown name, a symlinked lock, the lock's directory (#549).
+    add_test(NAME features_names COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/features-names-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
     add_test(NAME seal_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/seal-check-test.sh)
     # tools/board/lock.sh: who has a test board (docs/development.md, "Boards and board slots").
@@ -936,13 +952,31 @@ add_test(NAME mkconfig COMMAND test_mkconfig)
 
 # The `user` and `key` commands (src/ssh/ssh_cmd.c) over the real configuration code, in a
 # stand-in shell: forms, gates, refusals, the key lists (docs/design/users.md §9).
-add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c
+add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c ${SOS_ROOT}/src/shell/rights.c
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
     ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
     ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
 target_include_directories(test_user_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
 add_test(NAME user_cmd COMMAND test_user_cmd)
+
+# A tripwire over the sources: every rights gate (shell_require_root(), shell_require_console(),
+# the predicates and the channel reads) is counted per file, so one added or moved is classified
+# on purpose (docs/design/users.md §8).
+add_executable(test_gates test_gates.c)
+target_include_directories(test_gates PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(test_gates PRIVATE SRC_DIR="${SOS_ROOT}/src")
+add_test(NAME gates COMMAND test_gates)
+
+# The SSH login decision (src/ssh/ssh_login.c) over the real configuration code: name against key,
+# and what keeps a session alive when keys and users change (docs/design/users.md §5).
+add_executable(test_ssh_login test_ssh_login.c ${SOS_ROOT}/src/ssh/ssh_login.c
+    ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
+    ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
+    ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
+target_include_directories(test_ssh_login PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
+add_test(NAME ssh_login COMMAND test_ssh_login)
 
 # src/shell/termtext.c: outside text made safe for the terminal (C0/C1 controls, UTF-8).
 add_executable(test_termtext test_termtext.c ${SOS_ROOT}/src/shell/termtext.c)
@@ -2322,19 +2356,31 @@ if (TARGET wolfcrypt_host)
     # header (tests/stubs/sshd), with the real pico-sshd.h.
     sos_fuzz(hostrec ${SOS_ROOT}/src/ssh/hostkey_record.c)
     sos_fuzz_use(hostrec LINK wolfcrypt_host)
-    sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c
+    sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c ${SOS_ROOT}/src/ssh/ssh_login.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
     sos_fuzz_use(sshd_auth INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include LINK wolfcrypt_host)
     # `key del` ends that key's live sessions (#497): sshd.c behind sshd_auth's stand-ins.
     add_executable(test_sshd_keydel test_sshd_keydel.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c
+        ${SOS_ROOT}/src/ssh/ssh_login.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
     target_include_directories(test_sshd_keydel BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include ${CMAKE_CURRENT_SOURCE_DIR}/fuzz
         ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
     target_link_libraries(test_sshd_keydel PRIVATE wolfcrypt_host)
     add_test(NAME sshd_keydel COMMAND test_sshd_keydel)
+    # Who may attach to, list and see the command of a detached shell or another session: the
+    # same user with the same key (docs/design/users.md §5.4), over the same stand-ins.
+    add_executable(test_sshd_attach test_sshd_attach.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c
+        ${SOS_ROOT}/src/ssh/ssh_login.c
+        ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
+    target_include_directories(test_sshd_attach BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
+        ${SOS_ROOT}/src/ssh/pico-sshd/include ${CMAKE_CURRENT_SOURCE_DIR}/fuzz
+        ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+    target_link_libraries(test_sshd_attach PRIVATE wolfcrypt_host)
+    add_test(NAME sshd_attach COMMAND test_sshd_attach)
 endif()
 
 # pico-sshd's real server.c, with real wolfSSH, over a fake lwIP (tests/fuzz/fake_lwip.c) and a
@@ -2528,10 +2574,11 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
     add_executable(test_ext4 test_ext4.c)
     target_link_libraries(test_ext4 PRIVATE sos_ext4_host)
     add_test(NAME ext4 COMMAND test_ext4)
-    # H1, cuts: every cut of the workload at both block sizes, each set split into cases that
-    # ctest runs side by side (test_ext4_cuts.c). Here with a directory of 200 files; phase 1's
-    # run with 2,000 (about 68,000 cuts per block size, 17 minutes of one core each) is by hand
-    # and its result is in docs/design/ext4.md §9.
+    # H1, cuts: every cut of the workload at 4 KB blocks, the size sd format makes (ext4.md §5.6),
+    # split into cases that ctest runs side by side (test_ext4_cuts.c). Here with a directory of
+    # 200 files; phase 1's run with 2,000 (about 68,000 cuts per block size, 17 minutes of one
+    # core each) is by hand and its result is in docs/design/ext4.md §9. 1 KB blocks were
+    # measured and not taken: their cuts are by hand only (--small).
     add_executable(test_ext4_cuts test_ext4_cuts.c)
     target_link_libraries(test_ext4_cuts PRIVATE sos_ext4_host)
     set(sos_ext4_cut_cases 8)
@@ -2539,9 +2586,6 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
     foreach(o RANGE ${sos_ext4_cut_last})
         add_test(NAME ext4_cuts_4k_${o}
             COMMAND test_ext4_cuts --files 200 --stride ${sos_ext4_cut_cases} --offset ${o})
-        add_test(NAME ext4_cuts_1k_${o}
-            COMMAND test_ext4_cuts --small --files 200 --stride ${sos_ext4_cut_cases}
-            --offset ${o})
     endforeach()
     # The file layer's tests over the lwext4 backend (src/fs/fs_ext4.c) on an ext4 RAM disk, every
     # image checked with e2fsck -fn (tests/fs_layer_ext4_hooks.h); test_fs_ext4: what the shared

@@ -36,8 +36,8 @@ its output in the log (#673). The design, with the decisions behind it, is
   first full load of the table disables and saves the entry it names, if the table has that
   entry with the same line (another card's entry of that number is left alone), and the log
   says so. After any other reset the latched marker is dropped.
-- **The add check.** `cron add` runs `shell_sub_check_as(false, ...)`, the script check against
-  non-admin rights, and refuses `sh` with a file outside `/var/conf` and `/sys`. A Lua task is
+- **The add check.** `cron add` runs `shell_sub_check_as(0, ...)`, the script check against
+  no rights, and refuses `sh` with a file outside `/var/conf` and `/sys`. A Lua task is
   exactly `lua <file>`, with the file in those paths too.
 - **Lua tasks.** No runner shell: `cron_port_lua_start()` starts the script as `lua -b` does
   (`lua_host_start_bg()`, its log lines tagged `cron <n>`), and each pass asks its state by

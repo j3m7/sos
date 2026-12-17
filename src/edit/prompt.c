@@ -31,12 +31,15 @@ void prompt_ask(prompt_t *p, const char *label, const char *prefill, size_t cap,
     p->label = label;
     p->also = also;
     p->cap = cap > PROMPT_TEXT_MAX ? PROMPT_TEXT_MAX : cap;
-    utf8_copy(p->text, p->cap + 1, prefill ? prefill : "");
+    char from[PROMPT_TEXT_MAX + 1];         // the prefill may be p->text itself
+    utf8_copy(from, p->cap + 1, prefill ? prefill : "");
+    memcpy(p->text, from, sizeof(from));
     p->len = strlen(p->text);
 }
 
 void prompt_choose(prompt_t *p, const char *question, const char *keys) {
-    prompt_message(p, question);
+    prompt_message(p, "");
+    utf8_copy(p->question, sizeof(p->question), question);
     p->mode = PROMPT_CHOICE;
     p->keys = keys;
     p->choice = 0;
@@ -116,7 +119,7 @@ prompt_result_t prompt_key(prompt_t *p, int key) {
 }
 
 bool prompt_shown(const prompt_t *p) {
-    return p->mode == PROMPT_TEXT || p->msg[0] != '\0';
+    return p->mode != PROMPT_IDLE || p->msg[0] != '\0';
 }
 
 // The columns a text prompt's label takes, and those left for the text.
@@ -128,6 +131,8 @@ static size_t label_cols(const prompt_t *p, size_t cols, size_t *left) {
 }
 
 size_t prompt_row(const prompt_t *p, char *out, size_t n, size_t cols) {
+    if (p->mode == PROMPT_CHOICE)
+        return screen_put_text(out, n, p->question, cols, NULL);
     if (p->mode != PROMPT_TEXT)
         return screen_put_text(out, n, p->msg, cols, NULL);
     size_t left;

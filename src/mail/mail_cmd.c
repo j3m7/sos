@@ -260,7 +260,7 @@ static uint32_t state_pending(const fs_cred_t *who, const char *path, fs_file_t 
     return pending;
 }
 
-// Every call as the shell that runs `mail add` (files_cred(): the console's, as only an admin
+// Every call as the shell that runs `mail add` (files_cred(): the console's, as only a root
 // shell may add an account): the account's sync state is mail data under /var/mail.
 static void claim_state(shell_t *sh, const mail_account_t *a, claim_work_t *w) {
     const fs_cred_t *who = files_cred(sh);
@@ -767,7 +767,7 @@ static void got_host(shell_t *sh, char *answer, void *arg) {
 }
 
 static void mail_add(shell_t *sh, const char *name) {
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         fail(sh, "mail add", NULL, "only on the serial console (the password is typed there)");
         return;
     }
@@ -1789,7 +1789,7 @@ static void confirm_remove(shell_t *sh, char *answer, void *arg) {
 }
 
 static void mail_remove(shell_t *sh, const char *name) {
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         fail(sh, "mail remove", NULL, "only on the serial console");
         return;
     }
@@ -1808,7 +1808,7 @@ static void mail_remove(shell_t *sh, const char *name) {
 // Console only, like the other account changes; no question: either value is safe to set.
 static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
     bool append = !strcmp(how, "append");
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         fail(sh, "mail sent", NULL, "only on the serial console");
         return;
     }
@@ -1929,7 +1929,7 @@ static const shell_values_t account_names = SHELL_VALUES_INIT(tab_accounts);
 
 static const shell_word_t mail_words[] = {
     {"accounts", NULL, 0},
-    {"add", NULL, SHELL_ADMIN},
+    {"add", NULL, SHELL_ROOT},
     {"check", SHELL_VALUES_OF(account_names), 0},
     {"folders", SHELL_VALUES_OF(account_names), 0},
     {"sync", SHELL_VALUES_OF(account_names), 0},
@@ -1943,8 +1943,8 @@ static const shell_word_t mail_words[] = {
     {"drafts", SHELL_VALUES_OF(account_names), 0},
     {"send", SHELL_VALUES_OF(account_names), 0},
     {"reply", SHELL_VALUES_OF(account_names), 0},
-    {"sent", SHELL_VALUES_OF(account_names), SHELL_ADMIN},
-    {"remove", SHELL_VALUES_OF(account_names), SHELL_ADMIN},
+    {"sent", SHELL_VALUES_OF(account_names), SHELL_ROOT},
+    {"remove", SHELL_VALUES_OF(account_names), SHELL_ROOT},
     {NULL, NULL, 0},
 };
 

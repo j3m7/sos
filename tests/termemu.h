@@ -33,6 +33,12 @@ static size_t t_held;                       // bytes of a cut sequence waiting f
 static char screen[T_ROWS][T_COLS][CELL];
 static bool t_rev_on;                       // ESC [ 7 m: what's written now is in reverse video
 static bool t_rev[T_ROWS][T_COLS];          // cells written in reverse video
+// The other attributes a list's rows are drawn with (ESC [ 1 ; 2 ; 4 m), as bits per cell.
+#define T_BOLD 1u
+#define T_DIM 2u
+#define T_UNDERLINE 4u
+static unsigned char t_attr_on;
+static unsigned char t_attr[T_ROWS][T_COLS];
 
 // The test terminal's own idea of width, independent of charwidth.c: a few well-known ranges.
 static int t_width(uint32_t cp) {
@@ -69,6 +75,8 @@ static void t_reset(int rows, int cols) {
     t_cursor_on = true;
     t_rev_on = false;
     memset(t_rev, 0, sizeof(t_rev));
+    t_attr_on = 0;
+    memset(t_attr, 0, sizeof(t_attr));
     t_bytes = 0;
     t_held = 0;
 }
@@ -110,14 +118,33 @@ static size_t t_parse(const char *s, size_t n) {
                 for (int k = t_col; k < t_cols; k++) {
                     screen[t_row][k][0] = '\0';
                     t_rev[t_row][k] = false;
+                    t_attr[t_row][k] = 0;
                 }
             } else if (f == 'J') {
                 CHECK(!t_rev_on);
                 memset(screen, 0, sizeof(screen));
                 memset(t_rev, 0, sizeof(t_rev));
+                memset(t_attr, 0, sizeof(t_attr));
             } else if (f == 'm') {
-                CHECK(p[0] == 0 || p[0] == 7);      // off, or reverse video: all that's sent
-                t_rev_on = p[0] == 7;
+                // Off (no number, or 0), or a list of bold, dim, underline and reverse video:
+                // all that's sent.
+                bool rev = false;
+                unsigned char attr = 0;
+                for (size_t k = i + 2; k < j;) {
+                    int v = 0;
+                    while (k < j && s[k] != ';')
+                        v = v * 10 + (s[k++] - '0');
+                    k++;
+                    CHECK(v == 0 || v == 1 || v == 2 || v == 4 || v == 7);
+                    if (v == 0)
+                        rev = false, attr = 0;
+                    else if (v == 7)
+                        rev = true;
+                    else
+                        attr |= (unsigned char)(v == 1 ? T_BOLD : v == 2 ? T_DIM : T_UNDERLINE);
+                }
+                t_rev_on = rev;
+                t_attr_on = attr;
             } else {
                 CHECK(0 && "unexpected escape sequence");
             }
@@ -149,6 +176,7 @@ static size_t t_parse(const char *s, size_t n) {
         memcpy(screen[t_row][t_col], s + i, l);
         screen[t_row][t_col][l] = '\0';
         t_rev[t_row][t_col] = t_rev_on;
+        t_attr[t_row][t_col] = t_attr_on;
         if (w == 2 && t_col + 1 < t_cols) {
             t_clear_partner(t_row, t_col + 1);
             strcpy(screen[t_row][t_col + 1], WIDE_RIGHT);

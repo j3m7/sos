@@ -276,7 +276,7 @@ void fsops_poll(void) {
 }
 
 static void prealloc(shell_t *sh, const char *mb_text) {
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "sd fsops prealloc: on the serial console only\n");
         shell_job_failed(sh);
         return;

@@ -109,7 +109,7 @@ static const shell_io_t io_user = {         // an SSH session without a pty, wit
 static const shell_io_t io_admin = {        // the console: its lock (login_gate below), and
                                             // Tab offers admin commands too
     .name = "console", .read = fake_read, .write = fake_write, .logout = NULL, .crlf = false,
-    .admin = true,
+    .console = true,
 };
 
 // --- fake command module ---------------------------------------------------------------------
@@ -821,7 +821,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         return true;
     }
     if (!strcmp(argv[0], "needadmin")) {    // checks the channel's rights itself, as shell.c's
-        if (!sh->io->admin) {               // configuration commands do (not flagged)
+        if (!sh->io->console) {               // configuration commands do (not flagged)
             shell_eprintf(sh, "configuration can only be changed on the serial console\n");
             shell_job_failed(sh);
         } else {
@@ -1067,7 +1067,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
 #define C(name) {name, NULL, NULL, NULL, 0}
 static const shell_word_t t_levels[] = {W("err"), W("warning"), {0}};
 static const shell_word_t t_time[] = {
-    {"sync", (const shell_word_t[]){{"sntp", NULL, SHELL_ADMIN}, {0}}, 0},
+    {"sync", (const shell_word_t[]){{"sntp", NULL, SHELL_ROOT}, {0}}, 0},
     {"server", (const shell_word_t[]){W("default"), {0}}, 0},
     {"secret", NULL, SHELL_HIDDEN},
     W("stats"),
@@ -1092,7 +1092,7 @@ static const shell_word_t t_key[] = {{"del", SHELL_VALUES_OF(t_keys), 0}, {0}};
 static const shell_word_t t_log[] = {{"console", t_levels, 0}, {"history", t_levels, 0}, {0}};
 static const shell_cmd_t t_commands[] = {
     C("help"), C("hostname"), {"timectl", NULL, NULL, t_time, 0},
-    {"setup", NULL, NULL, NULL, SHELL_ADMIN}, {"?", NULL, NULL, NULL, SHELL_HIDDEN},
+    {"setup", NULL, NULL, NULL, SHELL_ROOT}, {"?", NULL, NULL, NULL, SHELL_HIDDEN},
     {"web", NULL, NULL, t_http, 0},
     {"key", NULL, NULL, t_key, 0}, {0}};
 static const shell_word_t t_lua[] = {{"-b", NULL, SHELL_PATH}, W("ps"), {0}};
@@ -1133,7 +1133,8 @@ static const shell_cmd_t t_script[] = {
     H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"), H("nap"), H("napev"), H("napr"),
     H("rawnap"),
     {"time", NULL, NULL, NULL, SHELL_PREFIX | SHELL_HIDDEN},
-    {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN}, {0}};
+    {"admincmd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN},
+    {"consolecmd", NULL, NULL, NULL, SHELL_CONSOLE | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, t_script, NULL};
 static bool no_tables;          // as on a locked console
 
@@ -8041,7 +8042,7 @@ TEST(a_script_is_checked_before_anything_runs) {
 }
 
 // Reviewer's point 1: every line has the rights of the shell that runs the script. On a shell
-// that isn't the console, an admin-only command or word is refused when the file is checked,
+// that isn't the console, a console-only command or word is refused when the file is checked,
 // with its line; a command that checks the rights itself refuses at run time and stops it.
 TEST(a_script_has_the_rights_of_its_shell) {
     script_run(&io_noterm, "say a\nadmincmd x\n");
@@ -8062,6 +8063,94 @@ TEST(a_script_has_the_rights_of_its_shell) {
     CHECK_HAS("<timectl sync sntp>");
     CHECK_HAS("changed");
     CHECK_LACKS("sh: ");
+    shell_end(&sh);
+}
+
+// Who the shell is (docs/design/users.md §6): the console is root, and over SSH a shell is its
+// login's user. A root shell over SSH has no more rights than an ordinary user's: what a script
+// may run, what Tab offers and what the shell says it is are the same for both, and differ from
+// the console's.
+static void start_as(const shell_io_t *io, uint16_t uid, const char *user) {
+    start(io);
+    shell_set_user(&sh, uid, user);
+}
+
+static void script_as(const shell_io_t *io, uint16_t uid, const char *user, const char *text) {
+    start_as(io, uid, user);
+    ff_reset();
+    ff_put("/x.sh", text);
+    job_steps = 3;
+    job_partial = false;
+    job_ask_step = 0;
+    type("sh x.sh\r");
+    idle(60);
+}
+
+TEST(a_shell_knows_its_user_and_where_it_is) {
+    start(&io_admin);
+    CHECK_EQ(sh.uid, SHELL_UID_ROOT);               // the console is root
+    CHECK(!strcmp(sh.user, "root"));
+    CHECK(shell_is_root(&sh) && shell_is_console(&sh));
+    CHECK_EQ(shell_rights(&sh), SHELL_ROOT | SHELL_CONSOLE);
+    shell_end(&sh);
+    start(&io_noterm);                              // any other channel: nobody, until told
+    CHECK_EQ(sh.uid, SHELL_UID_NOBODY);
+    CHECK(sh.user[0] == '\0');
+    CHECK(!shell_is_root(&sh) && !shell_is_console(&sh) && shell_rights(&sh) == 0);
+    shell_end(&sh);
+    start_as(&io_noterm, 0, "root");                // root over SSH
+    CHECK(!shell_is_root(&sh) && !shell_is_console(&sh) && shell_rights(&sh) == 0);
+    shell_end(&sh);
+    start_as(&io_noterm, 1000, "a-name-that-is-far-too-long-for-the-field");
+    CHECK_EQ(strlen(sh.user), SHELL_USER_MAX);      // cut, terminated
+    shell_end(&sh);
+}
+
+TEST(a_script_of_a_root_shell_over_ssh_is_refused_what_an_ordinary_users_is) {
+    static const struct {
+        const char *line, *refusal;
+    } gated[] = {
+        {"admincmd x", "sh: x.sh:2: admincmd: only on the serial console; nothing ran"},
+        {"consolecmd x", "sh: x.sh:2: consolecmd: only on the serial console; nothing ran"},
+        {"timectl sync sntp",
+         "sh: x.sh:2: timectl sync sntp: only on the serial console; nothing ran"},
+    };
+    for (unsigned i = 0; i < sizeof(gated) / sizeof(gated[0]); i++) {
+        char text[96];
+        snprintf(text, sizeof(text), "say a\n%s\n", gated[i].line);
+        script_as(&io_noterm, 0, "root", text);             // root over SSH
+        CHECK_HAS(gated[i].refusal);
+        CHECK_EQ(n_executed, 0);
+        shell_end(&sh);
+        script_as(&io_noterm, 1000, "alice", text);         // an ordinary user
+        CHECK_HAS(gated[i].refusal);
+        CHECK_EQ(n_executed, 0);
+        shell_end(&sh);
+        script_as(&io_admin, 0, "root", text);              // the console runs it
+        CHECK_LACKS("only on the serial console");
+        CHECK_HAS(gated[i].line);
+        shell_end(&sh);
+    }
+}
+
+TEST(tab_offers_a_root_shell_over_ssh_what_it_offers_an_ordinary_user) {
+    static const struct {
+        uint16_t uid;
+        const char *user;
+    } over_ssh[] = {{0, "root"}, {1000, "alice"}};
+    for (unsigned i = 0; i < 2; i++) {
+        start_as(&io_noterm, over_ssh[i].uid, over_ssh[i].user);
+        type("se\t");
+        CHECK(!line_is("setup "));                  // setup is the console's
+        shell_end(&sh);
+        start_as(&io_noterm, over_ssh[i].uid, over_ssh[i].user);
+        type("timectl sync \t");
+        CHECK(line_is("timectl sync "));            // sntp is root's, on the console
+        shell_end(&sh);
+    }
+    start_as(&io_admin, 0, "root");
+    type("se\t");
+    CHECK(line_is("setup "));
     shell_end(&sh);
 }
 
@@ -9262,6 +9351,9 @@ TEST_MAIN(
     RUN(a_script_is_checked_before_anything_runs);
     RUN(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch);
     RUN(a_script_has_the_rights_of_its_shell);
+    RUN(a_shell_knows_its_user_and_where_it_is);
+    RUN(a_script_of_a_root_shell_over_ssh_is_refused_what_an_ordinary_users_is);
+    RUN(tab_offers_a_root_shell_over_ssh_what_it_offers_an_ordinary_user);
     RUN(a_script_changed_while_running_stops);
     RUN(scripts_nest_four_deep_at_most);
     RUN(ctrl_c_and_kill_stop_a_script_at_its_line);

@@ -81,7 +81,7 @@ bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting) {
     if (t->size_asked && now >= t->size_expires)
         t->size_asked = false;
     // Only the console's log is held while a full-screen job runs there (main.c's log hold).
-    if (sh->io->admin && now >= t->next_log_check) {
+    if (sh->io->console && now >= t->next_log_check) {
         *log_waiting = log_pending();
         t->next_log_check = now + LOG_CHECK_US;
     }
@@ -114,7 +114,7 @@ uint64_t fsterm_due(const shell_t *sh, const fsterm_t *t) {
         earliest(&due, t->size_expires);
     }
     earliest(&due, t->resize_at);
-    if (sh->io->admin)
+    if (sh->io->console)
         earliest(&due, t->next_log_check);
     return due;
 }
@@ -138,7 +138,7 @@ void fsterm_finish_row(shell_t *sh, screen_t *scr) {
 }
 
 void fsterm_leave(shell_t *sh, screen_t *scr, bool cancel) {
-    if (cancel && !sh->io->admin)
+    if (cancel && !sh->io->console)
         return;
     fsterm_finish_row(sh, scr);
     char bye[48];
