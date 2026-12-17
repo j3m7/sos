@@ -15,8 +15,8 @@ NEEDS_CARD = False      # no file is read or written: runs on a board without a 
 
 
 # A notice comes at the prompt: over `ssh -T` (no terminal) the prompt can't be erased, so it
-# follows "sos> " on the same line.
-NOTICE = r"^(?:sos> )?"
+# follows "sos> " (or "sos# ", root's) on the same line.
+NOTICE = r"^(?:sos[>#] )?"
 
 
 def _all(out, patterns):

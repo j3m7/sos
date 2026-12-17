@@ -39,8 +39,9 @@ NAME = "bench-7"
 class Shell:
     """The commands the benchmarks send, on files under `root`."""
 
-    def __init__(self, root):
+    def __init__(self, root, root_shell=False):
         self.root = root
+        self.root_shell = root_shell        # a root login: `sh` runs only /sys and /var/conf
 
     def p(self, path):
         return os.path.join(self.root, path.lstrip("/"))
@@ -109,6 +110,9 @@ class Shell:
             return b"", (f"{os.path.basename(path)}.gz: {made} bytes from {len(data)} "
                          f"({made * 100 // len(data)}%) in 900 ms (1100 KB/s)\n")
         if cmd == "sh":
+            if self.root_shell and not args[0].startswith(("/sys/", "/var/conf/")):
+                return b"", (f"sh: {args[0]}: a root shell runs scripts only from /sys or "
+                             "/var/conf, where only root writes: copy it there first\n")
             with open(self.p(args[0])) as f:
                 for line in f:
                     if line.strip():
@@ -166,17 +170,18 @@ class FakeProc:
 class FakeSsh(boardio._Channel):
     """A boardio channel whose other end is a Shell on a thread."""
 
-    def __init__(self, shell):
+    def __init__(self, shell, prompt="sos> "):
         ours, theirs = socket.socketpair()
         self.sock = ours
         super().__init__(ours.fileno())
         self.fd_out = ours.fileno()
         self.proc = FakeProc()
-        threading.Thread(target=self.serve, args=(theirs, shell), daemon=True).start()
+        threading.Thread(target=self.serve, args=(theirs, shell, prompt.encode()),
+                         daemon=True).start()
 
     @staticmethod
-    def serve(sock, shell):
-        sock.sendall(b"SOS v9.9.9 (0123456789ab)\r\n" + boardio.PROMPT.encode())
+    def serve(sock, shell, prompt):
+        sock.sendall(b"SOS v9.9.9 (0123456789ab)\r\n" + prompt)
         buf = b""
         while True:
             data = sock.recv(4096)
@@ -193,11 +198,10 @@ class FakeSsh(boardio._Channel):
                     out = shell.line(line) if line else ""
                 except (OSError, IndexError, tarfile.TarError) as e:
                     out = f"{line.split()[0]}: {e}\n"
-                sock.sendall((line + "\n" + out).replace("\n", "\r\n").encode() +
-                             boardio.PROMPT.encode())
+                sock.sendall((line + "\n" + out).replace("\n", "\r\n").encode() + prompt)
 
     def login(self):
-        self.wait_for(r"sos> $", 5)
+        self.wait_for(boardio.PROMPT_RE + r"$", 5)
 
     def close(self):
         self.sock.close()
@@ -276,6 +280,37 @@ def main():
         check(sorted(os.listdir(os.path.join(card, "bench"))) == sorted(benchlib.DATA_FILES),
               f"left in /bench: {sorted(os.listdir(os.path.join(card, 'bench')))}")
 
+        # A root login's `sh` refuses a script outside /sys and /var/conf (users.md §8.3): the
+        # bench copies it to /var/conf for the run and removes it after; an ordinary login's
+        # `sh` runs it where it is, with no copy made.
+        for as_root in (False, True):
+            os.makedirs(os.path.join(card, "var", "conf"), exist_ok=True)
+            sh2 = Shell(card, root_shell=as_root)
+            with open(sh2.p("/bench/probe.sh"), "w") as f:
+                f.write("echo probed\n")
+            b2 = benchlib.Bench(a, board, HOST, benchlib.catalog(mods.values()),
+                                connect=lambda s=sh2: FakeSsh(s))
+            b2.open()
+            secs, out = b2.script("/bench/probe.sh", 20)
+            check("sh: " not in out, f"script as {'root' if as_root else 'a user'}: {out!r}")
+            check(getattr(b2, "script_in_conf", False) == as_root,
+                  f"script copied to /var/conf: {getattr(b2, 'script_in_conf', False)}")
+            check(not os.path.exists(os.path.join(card, "var", "conf", "bench-probe.sh")),
+                  "the staged script was left in /var/conf")
+            os.unlink(sh2.p("/bench/probe.sh"))
+            b2.close()
+
+        # Both prompts end a command: "sos> " (an ordinary login) and "sos# " (root's, and the
+        # console's), users.md decision 12.
+        for prompt in ("sos> ", "sos# "):
+            ch = FakeSsh(shell, prompt)
+            ch.login()
+            out = ch.run("version")
+            check(out == "" or "unknown command" in out or out.strip() != "",
+                  f"a command gave nothing at the {prompt!r} prompt")
+            check(boardio.ends_with_prompt("x\n" + prompt) and not boardio.ends_with_prompt("x\nsos"),
+                  f"the {prompt!r} prompt isn't known")
+            ch.close()
         # `sd test` is console only, so only its lines are read here: the firmware's words.
         said = ("test file dated 2026-12-07 17:54 PST\n"
                 "write 4096 KB: 3798 ms (1078 KB/s), slowest 4 KB write 9 ms\n"

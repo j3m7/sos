@@ -57,7 +57,7 @@ ACCTS = "/var/conf/mail"                        # core/cardpaths.h CARD_MAIL_ACC
 DRAFTS = "/var/mail/_drafts/" + ACCOUNT         # CARD_MAIL_DRAFTS (email-send.md §2)
 OUTS = "/var/mail/_out/" + ACCOUNT              # CARD_MAIL_OUT
 MAILROOT = "/var/mail"                          # CARD_MAIL
-PROMPT = re.escape(boardio.PROMPT) + r"$"
+PROMPT = boardio.PROMPT_RE + r"$"
 # The board refusing a mail command up front for want of memory: the sync's admission (mail_cmd.c,
 # "not enough free memory for a sync (146 KB needed, 142 KB free)"), mail send's ("... for a
 # connection (not sent)") and TLS's ("... for a TLS connection"). Not a failure of the run (#712).
@@ -647,7 +647,7 @@ def heap_steps(ch, run, a):
             if key:
                 ch.write(key)
             out = boardio.clean(ch.wait_for(PROMPT, 90))
-            fetcher.wait_for(re.escape(boardio.PROMPT) + r"$", 60)
+            fetcher.wait_for(boardio.PROMPT_RE + r"$", 60)
             after = mem_numbers(probe.run("mem"))
             rows.append((label + ", fetch running", during))
             rows.append((label + ": peaks after", after))
@@ -1178,7 +1178,7 @@ def holds_steps(ch, run, a, cfg):
                     time.sleep(0.3)
                     counts, worked = unmount_probe(ch, run, lambda: True, 30)
                     s.write(keys)               # (the editor open on the draft holds nothing)
-                    out = boardio.clean(s.wait_for(re.escape(boardio.PROMPT) + r"$", 90))
+                    out = boardio.clean(s.wait_for(boardio.PROMPT_RE + r"$", 90))
                 else:
                     t, box = in_thread(lambda: s.run(line, timeout=300))
                     time.sleep(0.2)
