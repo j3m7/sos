@@ -375,6 +375,10 @@ TEST(worst_case_rows_fit_the_scratch_of_their_width) {
         row(cols);
         prompt_key(&p, KEY_HOME);
         row(cols);
+        prompt_close(&p);
+        prompt_choose(&p, worst, "yn");     // a choice's question
+        row(cols);
+        prompt_close(&p);
     }
 }
 

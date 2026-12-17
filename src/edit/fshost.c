@@ -167,11 +167,11 @@ static void cancel_all(fshost_t *h) {
 }
 
 // The terminal is wider than the row scratch the heap had: said on the top view's bottom line,
-// once that shows nothing else, so it takes nothing's place: a choice's question is its message
-// (its keys would go on answering a question no longer shown), a text prompt would hide it, and
-// progress or what a command just said would be lost. That is the step after the key that
-// clears the line, or the one in which the progress ends. A view without a bottom line (watch)
-// draws narrower without a word.
+// once that shows nothing else, so it takes nothing's place: under a question or a text prompt
+// it would wait unseen (and a later message would take its place before it showed), and progress
+// or what a command just said would be lost. That is the step after the prompt closes or the
+// key that clears the line, or the one in which the progress ends. A view without a bottom line
+// (watch) draws narrower without a word.
 static void say_refused(fshost_t *h, fsview_t *v) {
     if (v->prompt && prompt_shown(v->prompt))
         return;

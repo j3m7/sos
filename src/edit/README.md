@@ -207,9 +207,9 @@ the mail reader (#967) will be the first command to stack them.
   tables have been asked for theirs (`heap_alloc_or_reclaim_in()`). If there is none, the old
   one stays: the views get the new height at the width the scratch has room for, and the next
   size answer (a resize, Ctrl-L) asks again. The top view says "not enough free memory to draw
-  N columns: using M" on its bottom line once that shows nothing else: a choice's question is
-  its message and its keys would go on answering a question no longer shown, so the host waits
-  for the question, a message or progress to go. A view without a bottom line (`watch`) draws
+  N columns: using M" on its bottom line once that shows nothing else: under a question or a
+  text prompt it would wait unseen, and a message just shown or progress would be lost, so the
+  host waits for those to go. A view without a bottom line (`watch`) draws
   narrower without a word. A narrower terminal keeps the block it has (a window made narrower
   is often made wider again), so the scratch only grows while the job runs, to exactly the
   widest size seen.
