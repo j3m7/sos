@@ -257,8 +257,13 @@ TEST(the_model_names_what_the_card_finds) {
                 CHECK(!"the model's path is missing too");
                 continue;
             }
-            if (fs_mkdir(&FS_SYSTEM, p) != FS_OK)
-                continue;               // a name the card won't make (none here)
+            fs_err_t mk = fs_mkdir(&FS_SYSTEM, p);
+            if (mk != FS_OK) {          // every name here is one the card makes
+                fprintf(stderr, "seed %u: mkdir \"%s\": %s\n", (unsigned)seed, p,
+                        fs_strerror(mk));
+                CHECK_EQ(mk, FS_OK);
+                continue;
+            }
             snprintf(q, sizeof q, "%s/..", c);
             bool is = fs_stat(&FS_SYSTEM, c, &at) == FS_OK && at.kind == FS_KIND_DIR &&
                       fs_stat(&FS_SYSTEM, q, &up) == FS_OK && is_protected_inside(up.id);
@@ -390,7 +395,7 @@ TEST(a_directory_named_by_itself_is_changed) {
 // The calls the model's header says refuse a directory named by itself do, and change nothing:
 // the model reads such a path as one the card acts on, which errs on the judge's side.
 TEST(a_directory_named_by_itself_isnt_opened_made_removed_or_moved) {
-    static const char *const itself[] = {"/var/mail/..", "/var/conf/.", "/sys/log/", "/home/x/..",
+    static const char *const itself[] = {"/var/mail/..", "/var/conf/.", "/sys/log/", "/home/var/..",
                                          "/"};
     static const char *const plain[] = {"/var", "/var/conf", "/sys/log", "/home", "/"};
     for (size_t i = 0; i < sizeof itself / sizeof *itself; i++) {
@@ -398,7 +403,8 @@ TEST(a_directory_named_by_itself_isnt_opened_made_removed_or_moved) {
         fs_file_t f;
         CHECK_EQ(fs_stat(&FS_SYSTEM, plain[i], &before), FS_OK);
         CHECK(fs_open(&f, &FS_SYSTEM, itself[i], FS_O_WRITE | FS_O_CREATE) != FS_OK);
-        CHECK(fs_open(&f, &FS_SYSTEM, itself[i], FS_O_WRITE | FS_O_TRUNC) != FS_OK);
+        CHECK(fs_open(&f, &FS_SYSTEM, itself[i], FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC) != FS_OK);
+        CHECK(fs_open(&f, &FS_SYSTEM, itself[i], FS_O_WRITE) != FS_OK);
         CHECK(fs_mkdir(&FS_SYSTEM, itself[i]) != FS_OK);
         CHECK(fs_remove(&FS_SYSTEM, itself[i]) != FS_OK);
         CHECK(fs_rename(&FS_SYSTEM, itself[i], "/moved", 0) != FS_OK);
