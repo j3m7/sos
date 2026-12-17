@@ -520,9 +520,12 @@ TEST(a_colon_or_a_control_character_is_an_invalid_name) {
 // second look is a cost the counts here show: the card's stats and removes, around one rm.
 static void lookups(const char *line, unsigned *stats, unsigned *removes) {
     unsigned s0 = fs_mem_calls(FS_MEM_STAT), r0 = fs_mem_calls(FS_MEM_REMOVE);
+    unsigned o0 = fs_mem_calls(FS_MEM_OPEN) + fs_mem_calls(FS_MEM_OPENDIR);
     run(line);
     *stats = fs_mem_calls(FS_MEM_STAT) - s0;
     *removes = fs_mem_calls(FS_MEM_REMOVE) - r0;
+    // nor a lookup made another way: no file or directory opened to look
+    CHECK_EQ(fs_mem_calls(FS_MEM_OPEN) + fs_mem_calls(FS_MEM_OPENDIR) - o0, 0);
 }
 
 TEST(rm_looks_a_path_up_once) {

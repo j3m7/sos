@@ -4,7 +4,7 @@
 // A directory tree on the card, depth first, a step at a time (#675, #680): for the commands that
 // walk a whole tree as a shell job (`rm -r`, `du`), so a tree of any size never holds the main
 // loop. Through the file layer (src/fs/fs.h), as the cred walk_start() is given; host tested on
-// real FatFs through the layer's FatFs backend.
+// the card in memory and over ext4 (tests/test_rm.c, tests/test_du.c).
 //
 // Each walk_next() does at most one fs_readdir() (and the fs_opendir() or fs_closedir() around
 // it), so a caller bounds its pass by counting calls or time. The state is one struct, in the
