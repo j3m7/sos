@@ -519,12 +519,22 @@ add_test(NAME fshost COMMAND test_fshost)
 # src/edit/edit.c: `edit <file>` through the file layer over its card in memory (src/fs/fs_mem.c,
 # FS_MEM_SRC): saving through <file>.~edit, what a leftover means, a file changed since it was
 # opened, 64-bit sizes (#539), a full card, the shell's cred.
-add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
+add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/fsedit.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release)
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
+
+# src/edit/fsedit.c: the editor as a view of the full-screen host (#965), opened by a program on
+# text of its own: the save callback, how it ended, the caller's limit, the memory sizing, and the
+# editor over another view. heap_alloc_in() is wrapped to play a fragmented heap.
+add_executable(test_fsedit test_fsedit.c ${SOS_ROOT}/src/edit/fsedit.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_fsedit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_options(test_fsedit PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_alloc_in)
+add_test(NAME fsedit COMMAND test_fsedit)
 
 # src/edit/prompt.c: the bottom line of a full-screen view: text prompts, choices, messages (#964).
 add_executable(test_prompt test_prompt.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
