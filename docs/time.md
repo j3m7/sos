@@ -155,7 +155,7 @@ timectl set 1796135400            (Unix seconds)
 - It is logged at notice: `time: set by hand to 2026-12-01 14:30:00 UTC (was 2031-03-02
   10:11:12 UTC)`.
 
-Test images (`SOS_TEST_COMMANDS`) also have `timectl rtc-set <time>` (console only), which writes
+Test images (`SOS_TEST_COMMANDS`) also have `timectl rtc-set <time>` (root's: the console, or `ssh root@<host>`), which writes
 the RTC alone, for the board run of the design: the next boot reads it. It logs `rtc: set to
 ... UTC by test command (the clock is unchanged)`.
 

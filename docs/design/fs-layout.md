@@ -1,5 +1,11 @@
 # SD card layout: /sys and /var — design note
 
+> **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
+> serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
+> `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
+> console's alone. Where this note gives a reason that needed the console ("SSH can't
+> ..."), read it for an ordinary user's SSH session.
+
 Decision (the user, 2026-11-29): **data SOS keeps on the card moves into two trees. `/sys`
 holds system data, which SOS manages: logs, manual pages, the time zone bundle. `/var` holds the
 owner's settings and data: trusted roots, mail accounts, mail, Lua scripts.** Everything else on

@@ -351,12 +351,17 @@ model:
 - **Every change root makes is recorded** in the auth log with who made it: the user, the key's
   fingerprint and comment, and the address (the console: `by root on the console`). Passwords,
   secrets and private keys are never written to the log. Reading, refused commands and
-  test-build commands are not recorded. SFTP records root's changes in protected paths; the
-  file commands of a root shell (`cp`, `mv`, `rm`, `tee`, `echo >`, `edit`, `tar x`, `fetch` into
-  `/sys` or `/var/conf`) are **not recorded yet**: the check that allows them is called several
-  times per command, so recording there needs a once-per-command hook (an open item).
+  test-build commands are not recorded. SFTP records root's changes in protected paths (a
+  rename into one names both paths, and an upload says it was opened to write); so do the file
+  commands of a root shell (`cp`, `mv`, `rm`, `tee`, `echo >`, `edit`, `tar x`, `fetch` into
+  `/sys` or `/var/conf`), once per command line, then once more if the line changes further
+  protected paths. A record is the change as it is asked for, before it starts.
 - **A root SSH session sees what the console sees**, including the key an encrypted `sd format`
-  shows once: it travels inside the encrypted session, to whoever holds the root key.
+  shows once: it is printed on the terminal the command was typed at, and travels inside the
+  encrypted session, to whoever holds the root key.
+- **Also open:** an ordinary user can occupy every SSH session slot and so keep root out
+  remotely (the console is the way back), and a pin root set over SSH stays driven until it is
+  set again or the board restarts.
 - Two root shells that ask the same question (`key add`, `mail add`, `sd format`, ...) cannot
   both have it open; one idle for 5 minutes is taken over by the other and told so.
 

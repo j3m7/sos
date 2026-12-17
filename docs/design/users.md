@@ -404,7 +404,13 @@ Each step is a PR that leaves the board usable, and only the last gives anyone n
    of changes is `shell_log_change()` (`src/shell/record.c`): one line, `<what>, by <who>`, where
    who is `root on the console`, or `<user> (SHA256:<fp> <key comment>) from <address>` for SSH,
    built by one helper from the session's `identity` hook; SFTP reports root's changes in
-   protected paths through the same helper. Idle question takeover (§8.1's one question at a
+   protected paths through the same helper (a rename into one is `renamed into <to> from <from>`;
+   an upload is `opened to write <path>`, as the size is not known then). The file commands of a
+   root shell are recorded the same way, once per command line (`files: <command>: changing
+   <path>`, then once `... changing more protected paths in the same line`), and so are the
+   commands that act on the board without a setting to show it (`pin`, `log rotate`, `health`,
+   `sd test|scan|probe|rbench|format|clock|fsops`, `wifi connect|iovar`, `nts ke`, cron's `add`
+   and `del` with the schedule and the start of the command). Idle question takeover (§8.1's one question at a
    time): a question with nothing typed for 5 minutes is taken over by another root shell asking
    for the same command; the holder is cancelled as by Ctrl-C and told who took it. The man pages'
    marks, `tools/lint-console-only.py` and `docs/commands.md` take any, root, console only.
@@ -412,8 +418,10 @@ Each step is a PR that leaves the board usable, and only the last gives anyone n
    What the build showed the note had wrong or left out:
    - *The log line is 160 bytes with its time*, so a record whose tail is an SSH key's
      fingerprint, comment and address does not always fit; the record then goes on two lines (the
-     first ends `by <user> (key and address on the next line)`, the second starts `by <who>:`)
-     rather than raising `LOG_LINE_MAX`, which is the core log's.
+     first ends `by <user> (key and address on the next line, #abc)`, the second starts
+     `#abc by <who>: <start of the change>`; both carry the same short tag, so the halves can be
+     paired when other lines come between) rather than raising `LOG_LINE_MAX`, which is the core
+     log's.
    - *`pin`*: only pins the console set go back to input when the console locks; a pin root set
      over SSH stays driven, since that lock is not its. The watch is one shared struct, so a
      second `pin watch` is refused with the holder's name.
@@ -421,16 +429,26 @@ Each step is a PR that leaves the board usable, and only the last gives anyone n
      This note's §10 should not be read as saying otherwise (open item, below).
    - *`sd format`* of an encrypted card shows the card's key once, and §8.1 makes `sd` root's, so
      the key now goes to a root SSH terminal (inside the encrypted session). The code comment that
-     said formatting was console only was wrong and is corrected. Open: whether to keep the key
-     display on the console (recommended: refuse an encrypted `sd format` over SSH, or show no key
-     there).
-   - *File commands in a root shell* (`cp`, `mv`, `rm`, `tee`, `echo >`, `edit`, `tar x`, `fetch`
-     into `/sys` or `/var/conf`) are not in the record: the allow check
-     (`files_write_allowed()`) runs several times per command, so the record needs a
-     once-per-command hook. SFTP's changes by root in protected paths are recorded. Open.
-   - *Root SSH sessions have no limit on idle time*, and a detached root shell keeps its rights
-     for the 30 minutes `attach` allows. Recommended: an idle limit for root logins (the same 10
-     minutes as the console), as its own change.
+     said formatting was console only was wrong and is corrected. This follows from decision 11
+     (root over SSH has the console's power except §8.2's list): left as it is, and for the owner
+     to confirm; `man sd` says where the key is printed. Not a recommendation to refuse it.
+   - *The record of file commands* needed a once-per-line hook, as `files_write_allowed()` is
+     also asked as a plain question (is this path read-only?): `files_change_allowed()` is asked
+     where a command goes on to write, and records. A command that stops to ask, or writes many
+     files, still records once.
+   - *A watch of `pin watch` is kept in the watch itself* (the shell that has it), so a watch
+     inside a pipeline counts; it ends when its session detaches.
+   - *A question taken over after 5 minutes* is recorded (`<command>: the question of <who>, idle
+     for 5 minutes, taken over`), and the holder's line is cleared before the note is printed.
+
+   Open after step 5 (each a change of its own, none of it needed for the gates):
+   - *Root SSH sessions have no limit on idle time* (the console locks after 10 minutes), and a
+     detached root shell keeps its rights for the 30 minutes `attach` allows. Recommended: an
+     idle limit for root logins, the same 10 minutes as the console.
+   - *Ordinary users can occupy every SSH session slot* and so keep root out remotely; the
+     console is the way back. A slot kept for root would be a change to the session table.
+   - *A pin root sets over SSH stays driven* until it is set again or the board restarts: the
+     console's lock does not take it back, as it is not the console's.
    - *Lua and cron stay unprivileged* as §8.3 says: a cron task runs with an ordinary user's
      rights, so `cron add` refuses a line that needs root, and a script outside `/var/conf` and
      `/sys`.

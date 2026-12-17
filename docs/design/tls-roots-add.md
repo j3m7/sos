@@ -1,5 +1,11 @@
 # Adding a TLS root from the board: design note
 
+> **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
+> serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
+> `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
+> console's alone. Where this note gives a reason that needed the console ("SSH can't
+> ..."), read it for an ordinary user's SSH session.
+
 Decision (the user's, 2026-11-28): **`tls roots add <host>[:port] [<root-url>]` on the console
 finds the root certificate a server chains to, proves that this root makes the server verify,
 shows you its identity, and on `yes` adds it to `/certs/roots.pem` and approves the new file.**

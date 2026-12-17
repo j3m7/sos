@@ -1,5 +1,11 @@
 # SD card checking: design note for `sd check`
 
+> **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
+> serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
+> `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
+> console's alone. Where this note gives a reason that needed the console ("SSH can't
+> ..."), read it for an ordinary user's SSH session.
+
 Decision (the user's, 2026-11-27): **SOS gets an on-device filesystem checker, `sd check`, that
 reads the FAT32 or exFAT structures itself, and it runs only while the card is unmounted.**
 Nothing else reaches the card while a check runs: no mount, no file command, no SFTP, no log

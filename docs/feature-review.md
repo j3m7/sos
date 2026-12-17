@@ -265,7 +265,7 @@ Write down any WARN or FAIL with its reason.
    You should see: `passwd` refused as console only, `hostname newname` refused with `needs root`.
    `hostname` alone shows the name. **[root]** `passwd` is still refused as console only, and
    `hostname newname` works and ends `dmesg -f auth | tail 2` with `config: hostname set to
-   newname, by root root@... (SHA256:... <key comment>) from <ip>`; set it back.
+   newname, by root (SHA256:... <key comment>) from <ip>`; set it back.
 7. **[host]** With this session open, open three more in other terminals (`ssh $B` each).
    You should see: the first two log in (3 sessions in all); the third gets "Too many
    connections: all 3 SSH sessions are in use, try again later". Close the extra ones.
@@ -407,13 +407,15 @@ Keep one SSH session open beside the console.
     You should see: `log`, and `man` and `tz` once the manual pages and the time zone bundle
     are installed (`tmp` too after an `sd test`).
 12. **[ssh]** `mkdir /sys/x`
-    You should see: `mkdir: /sys/x: not allowed to change this path` (only the console changes
+    You should see: `mkdir: /sys/x: not allowed to change this path` (only root changes
     `/sys`).
 13. **[ssh]** `mkdir /var/conf/x`
     You should see: `mkdir: /var/conf/x: not allowed to change this path` (only root
     changes `/var/conf`). **[root]** `mkdir /var/conf/x`, then `rm /var/conf/x`: both work, and
-    `dmesg -f auth | tail 2` shows nothing for them (file commands in a root shell aren't recorded yet;
-    a setting is, and so is a root change made over SFTP in `/sys` or `/var/conf`).
+    `dmesg -f auth | tail 2` shows `files: mkdir: changing /var/conf/x, by root (SHA256:...
+    <comment>) from <ip>` for the first and `files: rm: changing /var/conf/x, ...` for the second
+    (once per command line; a root change over SFTP in `/sys` or `/var/conf`, and a setting, are
+    recorded too).
 14. **[ssh]** `echo x > /var/inbox/t.txt`, `cat /var/inbox/t.txt`, then `rm /var/inbox/t.txt`.
     If the first says `no such directory` (a card formatted before the layout's skeleton), make
     it on the console first: `mkdir /var` (if missing), then `mkdir /var/inbox`.

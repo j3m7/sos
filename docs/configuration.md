@@ -33,8 +33,8 @@ and the RP2350 chip revision.
 
 ## Configuration
 
-The Wi-Fi network, hostname and trusted public keys are set on the serial console
-(USB or UART) and saved in flash. On a new board, connect to the console and run `setup`:
+The Wi-Fi network, hostname and trusted public keys are set by root, on the serial console
+(USB or UART) or in an SSH login as root (`ssh root@<host>`), and saved in flash. On a new board, connect to the console and run `setup`:
 
 ```
 sos# setup

@@ -187,7 +187,9 @@ DESCRIPTION
     one exFAT partition, after you type 'yes'. The card is
     ENCRYPTED (XTS-AES-128, with a new key this board keeps) unless 'plain'
     is given; a PC sees an encrypted card as unformatted. When an encrypted
-    format finishes it shows the card's id and data key, ONCE: store the key
+    format finishes it shows the card's id and data key, ONCE, on the
+    terminal the command was typed at (over SSH, inside the encrypted
+    session, to whoever holds the root key): store the key
     offline, it is the only way to read the card if the board is lost or its
     configuration erased (see REPAIRS AND RECOVERY). It can't be
     shown again later. Old files on the card aren't erased: what was written
