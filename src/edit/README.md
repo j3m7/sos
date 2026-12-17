@@ -307,9 +307,10 @@ Tab goes to the next "unread" (bold) row, `e` asks a question in the bottom row 
 says the answer back, `a` brings three new items in at the top, `s` runs a "sync" that adds two
 every 300 ms while the list is used (a search goes on over them; Enter waits while it runs, and
 Ctrl-C stops it). `v` opens the pager on a made-up file in `/var/tmp` (`edit_view_file_show()`,
-below): `d` in it closes it and deletes the item, and the other keys are the pager's. The demo
-claims `g` and `G` (a message says so; Home and End go to the ends). Arrivals and deletes are
-told with `list_spliced()`.
+below): `d` in it closes it and deletes the item, and the other keys are the pager's. `w` opens
+the file editor on top, on `listdemo.txt` in the current directory (`edit_file_show()`), and the
+list's message says how it ended. The demo claims `g` and `G` (a message says so; Home and End
+go to the ends). Arrivals and deletes are told with `list_spliced()`.
 
 ## `edit.c`: the `edit` command
 
@@ -318,6 +319,19 @@ save.
 
 - Reads the file whole, straight into the editor's buffer (`fsedit_open()`, so there's never a
   second copy), then runs the editor as the host's first view (`fsedit_run()`).
+- **On top of another view:** `edit_file_show(h, path, why, cap)` opens the same file in the same
+  editor over the top view of a running host (`fsedit_show()`), from that view's key or step.
+  One function does the opening for both (`open_file()`: the path, the limits, the leftover,
+  the read), and the client's `save` and `closed` are the same, so the limits, the protected
+  paths and the save are exactly `edit`'s. What differs is where a refusal goes: `edit` prints
+  it, but over a view the shell's output is the screen, so it comes back in `why` (the same
+  sentence, no newline: too big, no memory, a directory, a missing directory on the way, a
+  read error, a full view stack, which is refused before the file is read) for the caller's
+  own bottom line, and nothing is left open. The one sentence that is not `edit`'s is "edit: no
+  card" for any card that won't mount (`edit` prints the mount's own message). A file that
+  isn't there is a new file, not a refusal. `path` is copied. How the editor ended is
+  the result the view under it gets (`fsedit.h`: `FSEDIT_SAVED`, `FSEDIT_DISCARDED`, 0 when
+  nothing was changed). The session ending with the editor open frees it as it does any view.
 - **The card** is reached through the file layer (`src/fs`) as the shell that runs the command
   (`files_cred(sh)`): the stats, the read, and the save's writes, removes and rename alike.
 - **Saving:** through `files_write_allowed()` (so `/sys` and `/var/conf` are root's), into `<file>.~edit`,
