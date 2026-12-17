@@ -9,9 +9,10 @@
 // The power cuts are the twin's alone (SOS_EXT4_TWIN_TEST): its image records the writes it takes
 // (tests/fs_mem_ext4.h), and the card in memory has none. A staged replace or new file with the
 // power cut after every write of its commit, and the next mount's sweep cut after each of its own
-// writes too: whatever the cuts, the volume is sound (e2fsck -fn), the target reads as the whole
-// old file or the whole new one (or, for a new file, is absent), the staging directory is empty
-// and a second sweep changes nothing.
+// writes too: whatever the cuts, each cut image is sound (e2fsck -fn), the target reads as the
+// whole old file or the whole new one (or, for a new file, is absent), the staging directory is
+// empty (but for a set left with its record cut short, until step 8 of docs/design/ext4.md §17
+// deletes the record) and a second sweep changes nothing.
 
 #include <stdbool.h>
 #include <stdio.h>
