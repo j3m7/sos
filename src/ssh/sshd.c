@@ -66,7 +66,8 @@ static const char banner[] = "\r\nSOS - Small/Secure OS\r\n\r\n";
 // --- helpers ---------------------------------------------------------------
 
 // The user name a client gave, for display: it's the client's text and may hold escape
-// sequences (it is a user's name only once a login has been accepted). Only printable ASCII is
+// sequences (it is a user's name only once a login has been accepted; it is shown for refused
+// ones too). Only printable ASCII is
 // kept; other bytes become '?'. out has room for strlen(in) + 1.
 static void printable_name(char *out, const char *in) {
     for (; *in; in++)
