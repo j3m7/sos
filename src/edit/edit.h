@@ -4,13 +4,32 @@
 #ifndef SOS_EDIT_H
 #define SOS_EDIT_H
 
+#include "edit/fshost.h"
 #include "shell/shell.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 // `edit <file>`: the full-screen text editor, on the shell's channel (console or SSH). Runs as a
 // raw-mode shell job (shell_run_raw) until Ctrl-Q.
 void edit_command(shell_t *sh, int argc, char **argv);
+
+// The same editor on `path` (resolved against the host's shell's directory, as `edit` does), shown
+// over the top view of the running host `h`: from that view's key or step (fsedit.h's fsedit_show()).
+// A file that isn't there is a new one. Opening, the limits, the protected paths and saving are
+// `edit`'s own, word for word, and so are the refusals, except that they are not printed (the
+// shell's output is the screen): they come back in `why` (`cap` bytes, required) as one line
+// without a newline ("edit: /d: too big to edit (140 KB, 128 KB at most)", no memory, no card,
+// no such file, a directory, a path too long, the view stack full), for the caller's own bottom
+// line. False then, and nothing is left open or allocated.
+//
+// True: the editor is the host's top view. When it closes, the view under it gets its `result`
+// callback with how it ended (fsedit.h): 0 if nothing was changed and nothing saved, FSEDIT_SAVED
+// if a save went through at least once, FSEDIT_DISCARDED if changes made since the last save
+// (or since opening) were dropped (the editor itself asks first: Ctrl-Q twice), both if it was
+// saved and then changed again and dropped. A host that ends meanwhile (the session goes away)
+// frees it without a result.
+bool edit_file_show(fshost_t *h, const char *path, char *why, size_t cap);
 
 // `more <file>`: the pager on a file of the card, of any size (view.c). A raw-mode shell job
 // until q.
