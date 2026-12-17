@@ -126,19 +126,18 @@ typedef struct {
 
 // Start on `src`, the cursor on the first row. `title` is shown in the status row (up to 47
 // bytes); `keys` are the program's own: printable ASCII characters (not digits, nor the
-// list's keys above; no Tab, arrows or control keys, which the list keeps or drops), in a
-// string that outlives the list; "" or NULL for none. Nothing is allocated: the list is all in
+// list's keys above), in a string that outlives the list; "" or NULL for none. Other keys:
+// list_bind(). Nothing is allocated: the list is all in
 // *l.
 void list_init(list_t *l, const char *title, list_source_t src, const char *keys);
 
 // More keys for the program, as key codes (keys.h) where `keys` above takes only printable
 // characters: Tab, the left and right arrows, Delete, Backspace (0x7f), control keys. `codes`
-// ends with a 0 and must outlive the list; NULL drops them. The list's own keys stay the list's
-// (a code it uses is never handed over: the up and down arrows, PgUp, PgDn, Home, End, Enter,
-// Ctrl-F, Ctrl-L, Ctrl-Q, Ctrl-W, Ctrl-X), and so does every key while a search runs (Ctrl-C and
-// Ctrl-G stop it then). Shift with an arrow comes as the arrow. Esc is no use: a lone Esc
-// swallows the next key (keys.h). They come as the printable ones do: LIST_KEY, `;` first for
-// the tagged rows.
+// ends with a 0 and must outlive the list; NULL drops them. The list's own keys (above, and
+// Ctrl-Home, Ctrl-End) are never handed over on their own, whatever is bound; nor is any key
+// while a search runs (Ctrl-C and Ctrl-G stop it then). Shift with a key comes as the key
+// without it: bind KEY_LEFT, not KEY_SHIFT_LEFT. Esc is no use: a lone Esc swallows the next
+// key (keys.h). They come as the printable ones do: LIST_KEY, `;` first for the tagged rows.
 void list_bind(list_t *l, const int *codes);
 
 // Handle one key: a byte or a KEY_* code (keys.h). Returns what the caller must do next. While
@@ -150,11 +149,13 @@ bool list_for_tagged(const list_t *l);
 
 // The program's own question in the bottom row ("Save to folder: ", "Purge 3 messages? (y/n)"):
 // a text prompt or a choice (prompt.h's prompt_ask() and prompt_choose(); `label`, `question`
-// and `keys` are kept by pointer and must outlive the question). Every key goes to it until it
-// is answered or cancelled; then list_key() returns LIST_ANSWER and list_answer() has the
-// answer, tagged with the program's `id` to tell its questions apart. The question's text
-// leaves the bottom row with the answer: a message the program sets then shows. Rows may change
-// meanwhile (a sync); the cursor still can't move. False, with nothing asked, while the bottom
+// `label` and `keys` are kept by pointer and must outlive the question, none NULL; the
+// question's words are copied; `prefill` may be the last answer's text). Every key goes to it
+// until it is answered or cancelled; then list_key() returns LIST_ANSWER and list_answer() has
+// the answer, tagged with the program's `id` to tell its questions apart. The question leaves
+// the bottom row with the answer. Rows may change meanwhile (a sync), and a message set
+// meanwhile (list_message(), the host's) waits under the question and shows after it; the
+// cursor still can't move. A new question may be asked from the answer. False, with nothing asked, while the bottom
 // row is taken: a search running, the search or row-number prompt, a question already open
 // (the user's own work comes first: ask again later, or from a key).
 bool list_ask(list_t *l, int id, const char *label, const char *prefill, size_t cap);

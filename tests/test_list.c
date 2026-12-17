@@ -1269,6 +1269,35 @@ TEST(rows_change_while_a_question_is_open) {
     plain();
 }
 
+// A sync's message while a choice is open waits under it; a question asked again starts from
+// the last answer.
+TEST(a_message_waits_under_the_programs_choice) {
+    plain();
+    open_list(100, 10, 60, "");
+    CHECK(list_choose(&ls, 1, "purge 3 messages? (y/n)", "yn"));
+    list_message(&ls, "synced: 5 new");
+    draw();
+    CHECK(!strcmp(status(), "purge 3 messages? (y/n)"));
+    list_message(&ls, "");
+    draw();
+    CHECK(!strcmp(status(), "purge 3 messages? (y/n)"));
+    list_message(&ls, "synced: 6 new");
+    CHECK_EQ(key('n'), LIST_ANSWER);
+    draw();
+    CHECK(!strcmp(status(), "synced: 6 new"));      // shown once the question is answered
+    CHECK(list_ask(&ls, 2, "Limit: ", "~f", 30));
+    list_message(&ls, "synced: 7 new");
+    keys("oo");
+    CHECK_EQ(key('\r'), LIST_ANSWER);
+    draw();
+    CHECK(!strcmp(status(), "synced: 7 new"));
+    CHECK(list_ask(&ls, 2, "Limit: ", list_answer(&ls)->text, 30));    // asked again from it
+    draw();
+    CHECK(!strcmp(status(), "Limit: ~foo"));
+    CHECK_EQ(key('\r'), LIST_ANSWER);
+    CHECK(!strcmp(list_answer(&ls)->text, "~foo"));
+}
+
 TEST(the_programs_key_codes_are_handed_over) {
     plain();
     static const int codes[] = {'\t', KEY_LEFT, KEY_RIGHT, KEY_DELETE, CTRL_C, 0x7f, KEY_UP,
@@ -1469,6 +1498,18 @@ TEST(a_search_goes_on_over_rows_coming_in) {
     draw();
     CHECK(!strcmp(status(), "search wrapped around"));
 
+    open_ids(200, 10);                              // the next row goes from the end: on from
+    list_goto(&ls, 50);                             // the first, and the match says it wrapped
+    keys("/needle\r");
+    for (int s = 0; s < 1; s++)
+        list_step(&ls, clock_us += 1000);           // rows 51-178 seen, 179 next
+    splice(170, 30, 0);
+    needle_id = ids[3];
+    finish();
+    CHECK_EQ(ls.cursor, 3);
+    draw();
+    CHECK(!strcmp(status(), "search wrapped around"));
+
     open_ids(300, 10);                              // every row it had still to look at goes
     list_goto(&ls, 0);
     keys("/needle\r");
@@ -1556,6 +1597,7 @@ TEST_MAIN(
     RUN(the_programs_choice_is_answered);
     RUN(a_question_waits_for_the_users_own_prompt);
     RUN(rows_change_while_a_question_is_open);
+    RUN(a_message_waits_under_the_programs_choice);
     RUN(the_programs_key_codes_are_handed_over);
     RUN(the_cursor_follows_its_item_through_splices);
     RUN(several_splices_at_once_and_a_wrong_one);

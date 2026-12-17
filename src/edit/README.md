@@ -45,8 +45,8 @@ replace questions, and the pager's "Search: " all go through it.
   case. The same three keys cancel; any other key leaves the question open.
 - **A message** (`prompt_message()`): until the next key, cut to 127 bytes on a character's
   boundary. `prompt_progress()` stays over keys until it is replaced or cleared (for a line
-  that follows something, such as a sync). A message that arrives under an open text prompt
-  shows when the prompt closes.
+  that follows something, such as a sync). A message that arrives under an open text prompt or
+  choice shows when it closes, so a sync's words don't hide a question.
 - **Keys:** the view gives `prompt_key()` each key first, and acts on what it returns: not the
   prompt's (nothing was asked; a message is gone with the key), still typing, entered, chosen,
   or cancelled. The view keeps only which question is open (`finding`, `replacing`).

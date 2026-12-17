@@ -274,6 +274,9 @@ static void folder_answer(fshost_t *h, fslist_t *v, void *arg, const list_answer
     f->answer_cancelled = a->cancelled;
     f->answer_choice = a->choice;
     snprintf(f->answer_text, sizeof(f->answer_text), "%s", a->text ? a->text : "(none)");
+    // "Save to: " answered with a name ending in '!': asked again, from what was typed.
+    if (a->id == 5 && a->text && a->text[0] && a->text[strlen(a->text) - 1] == '!')
+        CHECK(list_ask(fslist_list(v), 5, "Save to: ", a->text, 20));
 }
 
 static uint64_t folder_step(fshost_t *h, fslist_t *v, void *arg) {
@@ -524,7 +527,19 @@ TEST(the_programs_question_is_answered_through_the_view) {
     CHECK(!folder.answer_cancelled);
     CHECK(!strcmp(folder.answer_text, "Arch q"));
     CHECK(strstr(status(), "3/30") != NULL);
+    key('a');                               // asked again from the answer's callback
+    type("Junk!\r");
+    CHECK_EQ(folder.answers, 2);
+    CHECK(!strcmp(status(), "Save to: Junk!"));
+    key(0x7f);
+    key('\r');
+    CHECK_EQ(folder.answers, 3);
+    CHECK(!strcmp(folder.answer_text, "Junk"));
+    folder.answers = 1;
     key('p');
+    CHECK(!strcmp(status(), "purge? (y/n)"));
+    fshost_message(host, "can't open another view");   // the host's words wait under it
+    pass();
     CHECK(!strcmp(status(), "purge? (y/n)"));
     folder.arrive = 2;                      // new mail while it is asked: the step still runs
     pass();

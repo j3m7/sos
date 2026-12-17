@@ -235,7 +235,6 @@ static void detail_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, b
     fshost_close(h, key == 'd' ? DELETED : 0);      // `d`, or the left arrow: back
 }
 
-
 // Details opened from details: a delete goes on down to the list.
 static void detail_result(fshost_t *h, fslist_t *v, void *arg, int result) {
     (void)v; (void)arg;
@@ -296,7 +295,7 @@ static void demo_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, boo
         return;
     }
     if ((key == 'd' || key == KEY_DELETE) && tagged) {
-        static char q[48];
+        char q[48];
         snprintf(q, sizeof(q), "delete %u tagged row%s? (y/n)", d->tagged,
                  d->tagged == 1 ? "" : "s");
         if (!d->tagged)

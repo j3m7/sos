@@ -148,8 +148,7 @@ static list_action_t answer_key(list_t *l, int key) {
     prompt_result_t r = prompt_key(&l->prompt, key);
     if (r == PROMPT_TYPING || r == PROMPT_NOT_MINE)
         return LIST_NONE;
-    l->asking = false;
-    prompt_message(&l->prompt, "");         // a choice's question leaves with it
+    l->asking = false;                      // a message that came meanwhile shows now
     l->answer = (list_answer_t){.id = l->ask_id, .cancelled = r == PROMPT_CANCEL};
     if (r == PROMPT_ENTER)
         l->answer.text = prompt_text(&l->prompt);
@@ -196,6 +195,7 @@ static size_t overlap(size_t a, size_t b, size_t i, size_t n, size_t count) {
 // doesn't fit.
 typedef struct {
     size_t count, cursor, i, left;
+    bool wrapped;                           // the search's next row went from the end
 } spliced_t;
 
 static bool splice_one(spliced_t *s, const list_splice_t *c, bool scanning) {
@@ -227,8 +227,10 @@ static bool splice_one(spliced_t *s, const list_splice_t *c, bool scanning) {
         }
     }
     s->count = s->count - r + a;
-    if (scanning && s->i >= s->count)
+    if (scanning && s->i >= s->count) {
         s->i = 0;                           // its next row went from the end: on from the first
+        s->wrapped = true;
+    }
     return true;
 }
 
@@ -248,6 +250,7 @@ void list_spliced(list_t *l, const list_splice_t *ch, size_t n) {
     if (l->scan.on) {
         l->scan.i = s.left ? s.i : 0;
         l->scan.left = s.left;
+        l->scan.wrapped |= s.wrapped;
         if (!s.left)
             scan_end(l, "not found");       // every row it had still to look at went
     }
