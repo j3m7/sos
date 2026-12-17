@@ -457,11 +457,10 @@ Keep one SSH session open beside the console.
 1. **[console]** `man`
    You should see: the list of pages. If it says there are none, `man install` and check it
    downloads them (needs GitHub's root trusted; if it fails at the TLS handshake, note it and use
-   `tools/man-install.sh $B` from **[host]**: it copies the archive to `/var/inbox/man.tgz` and
-   prints its SHA-256; on the console, in this order, `mv /var/inbox/man.tgz /var/conf/man.tgz`,
-   `sha256sum /var/conf/man.tgz` (it must print that hash; if not, `rm` it and upload again),
-   `man install --from /var/conf/man.tgz` (`--from` takes a file only from `/sys` or
-   `/var/conf`), which leaves the file there: `rm /var/conf/man.tgz`).
+   `tools/man-install.sh root@$B` from **[host]**: it copies the archive to `/var/conf/man.tgz`
+   over SFTP as root, runs `man install --from /var/conf/man.tgz` and `rm /var/conf/man.tgz`
+   in one SSH session, and exits non-zero unless the board says the pages were installed;
+   with a login that isn't root's it says root is needed and stops).
    You should see, for `man install`: `downloading <url>`, `downloaded 71 KB; checking`,
    `74 pages checked; installing`, then `74 pages installed in /sys/man`.
 2. `man intro`
