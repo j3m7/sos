@@ -1722,7 +1722,7 @@ set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/v
     ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c
     ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_html.c ${MAIL_SUMMARY_SOURCES}
-    ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/namehash.c
+    ${SOS_ROOT}/src/files/stage.c
     ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
     ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/list.c
