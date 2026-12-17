@@ -83,7 +83,13 @@ RIGHTS
     The path is checked as the file layer reads it: '..', '.', doubled
     slashes and the working directory are resolved first, so
     '/var/conf/../tmp/x.sh' is /var/tmp/x.sh and is refused. The same
-    holds for a script that runs another with 'sh'. A shell that isn't
+    holds for a script that runs another with 'sh', but only when that
+    line runs: the check of the whole file before its first line does not
+    look inside the files it names, so a script in /sys that has the line
+    'sh /tmp/y.sh' runs the lines before it, then stops at that line: the
+    refusal above, then "failed; stopped" with the line's number. That the
+    file is in /sys or /var/conf does not say it is the
+    file root meant: read what you copy there. A shell that isn't
     root runs a file from anywhere, with its own rights; cron's scripts
     are held to the same two places (man cron), and Lua scripts ('lua
     <file>') never have root's rights, wherever they are.

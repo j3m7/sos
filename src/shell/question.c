@@ -39,10 +39,24 @@ bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *f
         return false;
     char who[SHELL_USER_MAX + 8];
     shell_who(held, who, sizeof(who));
-    if (held == sh)
-        shell_eprintf(sh, "%s: busy: a question of this shell's is open in a stopped job: 'fg' "
-                          "answers it\n", cmd);
-    else
+    if (held == sh) {
+        // This shell can hold the question itself in two ways, and the message must be true in
+        // each. (1) A stopped background job of its own is waiting on it, and the user typed the
+        // command again at the prompt: `fg` answers it. (2) The foreground question is on screen
+        // and a background job of this shell, started before it, reaches the same flow's ask point
+        // (the check in `tls roots add`, which two jobs can be in flight for): the answer to the
+        // question shown comes first. A command typed at the prompt cannot meet (2), since the
+        // prompt is the question.
+        bool foreground = false;
+        for (unsigned k = 0; k < n; k++)
+            foreground = foreground || sh->ask.fn == fns[k];
+        if (foreground)
+            shell_eprintf(sh, "%s: busy: a question of this shell's is open: answer it first\n",
+                          cmd);
+        else
+            shell_eprintf(sh, "%s: busy: a question of this shell's is open in a stopped job: "
+                              "'fg' answers it\n", cmd);
+    } else
         shell_eprintf(sh, "%s: busy: %s has a question open: try again when it is answered\n",
                       cmd, who);
     shell_job_failed(sh);

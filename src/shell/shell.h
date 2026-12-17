@@ -805,9 +805,9 @@ bool shell_job_is(const shell_t *sh, shell_job_fn fn);
 //
 // The question is open while its shell waits on one of `fns`: a shell that has ended, or dropped
 // the question (Ctrl-C, the console's lock), holds nothing, so there is no state to keep in step.
-// True, after saying who has it and failing the job, if one is open; it is named as `who` and
-// the log name it (shell_who()), and this shell's own stopped background job says so. Main loop
-// only.
+// True, after saying who has it and failing the job, if one is open: it is named as `who` and
+// the chat name sessions (shell_who()). When the holder is this very shell the message says that
+// instead (see question.c for how that can happen). Nothing is logged. Main loop only.
 #define SHELL_QUESTIONS(v) (v), (unsigned)(sizeof(v) / sizeof((v)[0]))
 bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *fns, unsigned n);
 // The shell that waits on one of them, or NULL: for what asks later, after a job (`tls roots

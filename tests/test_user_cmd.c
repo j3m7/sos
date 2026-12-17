@@ -456,9 +456,10 @@ TEST(a_second_key_add_is_refused_while_the_first_is_asking) {
     console2_sh.ask.fn = NULL;                      // dropped unanswered (Ctrl-C, session ended)
     run("key", "add alice");
     CHECK(console_sh.ask.fn != NULL && !said("busy"));
-    // The shell that holds it is told the question is its own, which only a stopped job can be.
+    // The shell that holds it is told the question is its own (the real shell tests cover the
+    // stopped job's form: this stand-in has only the foreground's question).
     run("key", "add alice");
-    CHECK(said("key add: busy: a question of this shell's is open in a stopped job"));
+    CHECK(said("key add: busy: a question of this shell's is open: answer it first"));
     pending_answer = NULL;
 }
 
