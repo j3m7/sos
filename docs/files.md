@@ -5,8 +5,9 @@ the device's files. Cards over 2 GB (SDHC/SDXC) formatted as exFAT work; the car
 when first used. SOS uses exFAT cards only: a FAT32 card (as most cards of 32 GB or less ship) is
 refused at mount with `sd: the card is FAT32; SOS uses exFAT cards only: 'sd format' on the
 console erases and formats it, or format it as exFAT on a computer`, and nothing is written to
-it. `sd info` still names it (`volume: FAT32 (not used: exFAT only)`), and `sd format` formats it. The file commands work in every shell, SSH
-included, and each shell has its own working directory:
+it. `sd info` still names it (`volume: FAT32 (not used: exFAT only)`), and `sd format` formats
+it. The file commands work in every shell, SSH included, and each shell has its own working
+directory:
 
 | Command | |
 |---|---|

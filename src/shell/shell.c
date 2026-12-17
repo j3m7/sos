@@ -2524,7 +2524,7 @@ static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
 #if SOS_HAVE_FILES
-    const char *busy = sdcard_busy();   // a check, a format or a card job: not a matter of seconds
+    const char *busy = sdcard_busy();   // a format or a card job: not a matter of seconds
 #else
     const char *busy = NULL;
 #endif
