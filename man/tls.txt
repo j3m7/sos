@@ -3,9 +3,9 @@ NAME
 
 SYNOPSIS
     tls roots
-    tls roots add <host>[:port] [<root-url>]   (console only)
-    tls roots approve      (console only)
-    tls roots forget       (console only)
+    tls roots add <host>[:port] [<root-url>]   (root)
+    tls roots approve      (root)
+    tls roots forget       (root)
 
 DESCRIPTION
     TLS (used by NTS and the HTTPS client) trusts the built-in roots (SSL.com

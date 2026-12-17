@@ -4,20 +4,20 @@ NAME
 SYNOPSIS
     sd
     sd info
-    sd speed [<MHz>]                      (change: console only)
-    sd unmount                            (console only)
-    sd mount                              (console only)
-    sd check                              (console only)
-    sd check fix                          (console only)
-    sd scan [<from> [<count>]]            (console only)
-    sd probe [full]                       (console only)
-    sd test [<KB> [keep]]                 (console only)
-    sd format [plain]                     (console only)
-    sd detect [<gpio> | off]              (change: console only)
+    sd speed [<MHz>]                      (change: root)
+    sd unmount                            (root)
+    sd mount                              (root)
+    sd check                              (root)
+    sd check fix                          (root)
+    sd scan [<from> [<count>]]            (root)
+    sd probe [full]                       (root)
+    sd test [<KB> [keep]]                 (root)
+    sd format [plain]                     (root)
+    sd detect [<gpio> | off]              (change: root)
     sd group                              (ext4 cards)
-    sd group mode off | close | sync      (console only)
-    sd group size <KB> | age <ms> | blocks <n>   (console only)
-    sd group default                      (console only)
+    sd group mode off | close | sync      (root)
+    sd group size <KB> | age <ms> | blocks <n>   (root)
+    sd group default                      (root)
 
 DESCRIPTION
     'sd' (or 'sd info') shows the card and volume information, the SPI clock,

@@ -4,15 +4,15 @@ NAME
 SYNOPSIS
     timectl
     timectl sync
-    timectl sync sntp                   (console only)
-    timectl set <YYYY-MM-DD HH:MM[:SS] | unix-s>  (console only)
-    timectl auto [<hours> | off]        (change: console only)
-    timectl cal [<ppm> | off]           (change: console only)
-    timectl server [<name> | default]   (change: console only)
-    timectl zone [<name> | utc]         (change: console only)
+    timectl sync sntp                   (root)
+    timectl set <YYYY-MM-DD HH:MM[:SS] | unix-s>  (root)
+    timectl auto [<hours> | off]        (change: root)
+    timectl cal [<ppm> | off]           (change: root)
+    timectl server [<name> | default]   (change: root)
+    timectl zone [<name> | utc]         (change: root)
     timectl zone list [<prefix>]
     timectl zone install
-    timectl zone install --from <file>  (console only)
+    timectl zone install --from <file>  (root)
 
 DESCRIPTION
     Everything kept is UTC: the clock, the RTC, file times, logs. With a time

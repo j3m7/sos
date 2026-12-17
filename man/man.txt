@@ -4,8 +4,8 @@ NAME
 SYNOPSIS
     man
     man <topic>
-    man install [--clean]               (--clean: console only)
-    man install [--clean] --from <file> (console only)
+    man install [--clean]               (--clean: root)
+    man install [--clean] --from <file> (root)
 
 DESCRIPTION
     'man' lists the pages on the card with a line on each, your own pages

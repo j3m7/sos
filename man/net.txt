@@ -3,8 +3,8 @@ NAME
 
 SYNOPSIS
     net
-    net dns [<address> [<address>] | auto]          (setting: console only)
-    net ip [<address>/<prefix> <gateway> | auto]    (setting: console only)
+    net dns [<address> [<address>] | auto]          (change: root)
+    net ip [<address>/<prefix> <gateway> | auto]    (change: root)
 
 DESCRIPTION
     The Wi-Fi link state and signal strength (RSSI), the IP address, gateway

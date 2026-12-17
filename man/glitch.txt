@@ -3,11 +3,11 @@ NAME
 
 SYNOPSIS
     glitch
-    glitch on <0-3>        (console only)
-    glitch watch <0-3>     (console only)
-    glitch off             (console only)
-    glitch default         (console only)
-    glitch trig            (console only)
+    glitch on <0-3>        (root)
+    glitch watch <0-3>     (root)
+    glitch off             (root)
+    glitch default         (root)
+    glitch trig            (root)
 
 DESCRIPTION
     The chip's glitch detector resets it when its clock or core supply is

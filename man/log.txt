@@ -3,12 +3,12 @@ NAME
 
 SYNOPSIS
     log
-    log console <level>           (console only)
-    log history <level>           (console only)
-    log file <level>              (console only)
-    log rotate                    (console only)
-    log rotate every <N>d         (console only)
-    log rotate at <HH:MM>         (console only)
+    log console <level>           (root)
+    log history <level>           (root)
+    log file <level>              (root)
+    log rotate                    (root)
+    log rotate every <N>d         (root)
+    log rotate at <HH:MM>         (root)
 
 DESCRIPTION
     Three levels decide what the log does with a message: 'console' is what

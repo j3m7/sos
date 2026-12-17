@@ -4,9 +4,9 @@ NAME
 SYNOPSIS
     key
     key list
-    key add <users> [<line>]    (console only)
-    key del <n>                 (console only)
-    key del <n> <user>          (console only)
+    key add <users> [<line>]    (root)
+    key del <n>                 (root)
+    key del <n> <user>          (root)
 
 DESCRIPTION
     'key list' numbers the trusted keys and shows, for each, its type, its

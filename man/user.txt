@@ -4,8 +4,8 @@ NAME
 SYNOPSIS
     user
     user list
-    user add <name>      (console only)
-    user del <name>      (console only)
+    user add <name>      (root)
+    user del <name>      (root)
 
 DESCRIPTION
     'user' lists the users with their uids and the number of trusted keys

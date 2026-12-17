@@ -2,12 +2,12 @@ NAME
     pin - read and set the board's GPIO pins
 
 SYNOPSIS
-    pin                                 (console only)
-    pin <n>                             (console only)
-    pin <n> in [up | down | none]       (console only)
-    pin <n> out 0 | 1                   (console only)
-    pin <n> toggle                      (console only)
-    pin <n> watch                       (console only)
+    pin                                 (root)
+    pin <n>                             (root)
+    pin <n> in [up | down | none]       (root)
+    pin <n> out 0 | 1                   (root)
+    pin <n> toggle                      (root)
+    pin <n> watch                       (root)
 
 DESCRIPTION
     'pin' alone lists every pin, one line each: its function (sio for plain

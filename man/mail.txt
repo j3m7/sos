@@ -3,7 +3,7 @@ NAME
 
 SYNOPSIS
     mail accounts
-    mail add <name>                       (console only)
+    mail add <name>                       (root)
     mail check <name>
     mail folders <name>
     mail sync <name> [<folder>]
@@ -17,8 +17,8 @@ SYNOPSIS
     mail drafts <name>
     mail reply [-a] <name> <n> [<folder>]
     mail send <name> <draft>
-    mail sent <name> server|append        (console only)
-    mail remove <name>                    (console only)
+    mail sent <name> server|append        (root)
+    mail remove <name>                    (root)
 
 DESCRIPTION
     Mail on the board is being built in phases. So far: accounts (adding

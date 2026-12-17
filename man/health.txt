@@ -3,8 +3,8 @@ NAME
 
 SYNOPSIS
     health
-    health run [<name>]                 (console only)
-    health full                         (console only)
+    health run [<name>]                 (root)
+    health full                         (root)
 
 DESCRIPTION
     SOS checks itself: at boot, then in the background while it runs. Each
