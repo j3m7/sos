@@ -123,6 +123,10 @@ bool files_write_allowed(const shell_t *sh, const char *path) {
     (void)sh; (void)path;
     return writes_allowed;
 }
+// files.c's, which also logs the change (not linked here): the same rule.
+bool files_change_allowed(shell_t *sh, const char *path) {
+    return files_write_allowed(sh, path);
+}
 static const fs_cred_t *cred = &FS_USER;
 const fs_cred_t *files_cred(const shell_t *s) { (void)s; return cred; }
 
@@ -535,7 +539,7 @@ TEST(a_protected_path_opens_and_will_not_save) {
     CHECK(strstr(message(), "read only") != NULL);
     type("U");
     key(CTRL_S);
-    CHECK(strstr(message(), "can only be changed on the console") != NULL);
+    CHECK(strstr(message(), "can only be changed by root") != NULL);
     key(CTRL_Q);
     key(CTRL_Q);
     CHECK_EQ(drafts.result, FSEDIT_DISCARDED);
