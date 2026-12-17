@@ -32,6 +32,7 @@ static const char *trash;
 static bool in_trash;
 static const char *targets[MAIL_TARGETS_MAX];
 static unsigned ntargets;
+static unsigned sync_cap = 500;
 static const mail_change_t change = {.who = &FS_USER, .maildir = MAILDIR,
                                      .state_file = STATE};
 
@@ -45,7 +46,7 @@ static mail_sync_result_t sync_once(void) {
     y = malloc(mail_sync_size(500));
     mail_sync_opts_t o = {
         .who = &FS_USER,
-        .folder = "INBOX", .folder_len = 5, .maildir = MAILDIR, .state_file = STATE, .cap = 500,
+        .folder = "INBOX", .folder_len = 5, .maildir = MAILDIR, .state_file = STATE, .cap = sync_cap,
         .trash = trash, .in_trash = in_trash, .targets = targets, .ntargets = ntargets,
     };
     CHECK(mail_sync_start(y, &sess, &o));
@@ -68,6 +69,7 @@ static void fresh(void) {
     trash = NULL;
     in_trash = false;
     ntargets = 0;
+    sync_cap = 500;
 }
 
 static mail_rec_t recs[MAIL_STATE_MAX];
@@ -600,6 +602,20 @@ TEST(an_undelete_is_downloaded_on_every_sync_path) {
     CHECK_EQ(files_in_cur(), 2);
 }
 
+// A message that has fallen out of the newest `cap` is not listed: the sync drops its record (a
+// due one included) rather than download it.
+TEST(a_due_record_past_the_cap_is_pruned_not_downloaded) {
+    fresh();
+    three();
+    CHECK(mail_change_delete(&change, 1) == NULL);
+    CHECK(mail_change_undelete(&change, 1) == NULL);
+    sync_cap = 2;                                                           // 2 and 3 are listed
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 0);
+    CHECK(load() && st.n == 2 && !mail_fstate_find(&st, 1));
+    CHECK(!on_card(1, 0) && files_in_cur() == 2 && records_have_files());
+}
+
 TEST(an_undelete_takes_back_a_permanent_delete) {
     fresh();
     three();
@@ -769,6 +785,7 @@ int main(void) {
     RUN(a_message_gone_on_the_server_drops_its_change);
     RUN(an_undelete_is_downloaded_again_by_the_next_sync);
     RUN(an_undelete_is_downloaded_on_every_sync_path);
+    RUN(a_due_record_past_the_cap_is_pruned_not_downloaded);
     RUN(an_undelete_takes_back_a_permanent_delete);
     RUN(an_undelete_refuses_what_is_not_a_delete);
     RUN(an_undelete_cut_before_its_save_changes_nothing);

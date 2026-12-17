@@ -130,7 +130,7 @@ map newest first (the records that are STORED, DELETE-marked or due, and not MOV
 of up to 64 summaries by UID. `mailbox_window()` reads the `.idx` (one binary search, then
 sequential reads) and, for rows it has no record for, the `.idx.new` a stopped sync leaves;
 the files are opened and closed inside the call, so an idle reader holds nothing. Every file it
-reads is checked (header, UIDVALIDITY, size, record parse, UID order) and one that fails gives
+reads is checked (header and its count, UIDVALIDITY, size, record parse and UID, UID order) and one that fails gives
 rows with no summary, never wrong ones. `mailbox_row_layout()` fixes the columns of a row (flags
 `NFAD`, date from 64 columns, sender, subject) and `mailbox_row_text()` draws it by `list_cell()`.
 The heap blocks are `HEAP_MAIL`: the one with a file handle and the read piece `FS_HEAP_FILES`,

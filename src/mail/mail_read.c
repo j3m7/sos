@@ -407,9 +407,12 @@ void mail_list_cmd(shell_t *sh, const char *account, const char *folder) {
 
 // --- changes made here (2d, email-sync.md §6a): mail/change.c, with the lock ------------------------
 
-// As the shell that runs the command (files_cred()).
+// As the shell that runs the command (files_cred()), for the folder as it was loaded: a folder
+// another shell's sync resets between the load and the change refuses it, rather than the number
+// resolved here naming another message.
 static mail_change_t change_of(shell_t *sh, const list_job_t *j) {
-    mail_change_t c = {.who = files_cred(sh), .maildir = j->maildir, .state_file = j->state};
+    mail_change_t c = {.who = files_cred(sh), .maildir = j->maildir, .state_file = j->state,
+                       .uidvalidity = j->st.uidvalidity};
     return c;
 }
 

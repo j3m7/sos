@@ -67,6 +67,7 @@ static void fresh(void) {
 
 static mail_rec_t recs[MAIL_STATE_MAX];
 static unsigned nrecs;
+static bool state_trash;
 
 static void rec(uint32_t uid, unsigned state, unsigned flags) {
     recs[nrecs++] = (mail_rec_t){.uid = uid, .size = 100, .flags = (uint16_t)flags,
@@ -78,6 +79,7 @@ static void write_state(uint32_t uv) {
     static uint8_t buf[MAIL_STATE_FILE_MAX];
     st.n = nrecs;
     st.uidvalidity = uv;
+    st.trash = state_trash;
     size_t n = mail_fstate_write(&st, buf, sizeof(buf));
     CHECK(n > 0);
     CHECK_EQ(fs_mem_put(STATE, buf, n), FS_OK);
@@ -110,6 +112,7 @@ static void write_index(void) {
 
 static void reset_lists(void) {
     nrecs = nidx = 0;
+    state_trash = false;
 }
 
 static mailbox_result_t open_box(void) {
@@ -624,15 +627,125 @@ TEST(the_cache_follows_uids_not_rows) {
 TEST(a_card_that_fails_in_a_window_says_so) {
     fresh();
     gapped_folder();
+    nidx = 0;
+    idx_add(400);
+    write_new_index(UV, 0);                             // so every window opens both files
     CHECK_EQ(open_box(), MAILBOX_OK);
-    fs_mem_fail(FS_MEM_READ, 3, FS_IO);
+    unsigned opens = fs_mem_calls(FS_MEM_OPEN), closes = fs_mem_calls(FS_MEM_CLOSE);
+    // The 1st read of a window is the .idx's header: a card error is not "not our index".
+    fs_mem_fail(FS_MEM_READ, 1, FS_IO);
     CHECK(!mailbox_window(mb, 0, 64));
     CHECK(has(0, "(no summary"));                       // no cache: no summaries, no crash
     CHECK(mailbox_window(mb, 0, 64));                   // and the next try reads again
-    CHECK(has(0, "S"));
-    fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);
+    CHECK(has(0, "S300x"));
     mailbox_drop_summaries(mb);
+    unsigned reads = fs_mem_calls(FS_MEM_READ);
+    CHECK(mailbox_window(mb, 0, 64));
+    reads = fs_mem_calls(FS_MEM_READ) - reads;
+    CHECK(reads > 6);
+    for (unsigned nth = 2; nth <= reads; nth += 3) {    // the search, a piece, the .idx.new
+        mailbox_drop_summaries(mb);
+        fs_mem_fail(FS_MEM_READ, nth, FS_IO);
+        CHECK(!mailbox_window(mb, 0, 64));
+        fs_mem_fail(FS_MEM_READ, 0, FS_OK);
+        CHECK(mailbox_window(mb, 0, 64) && has(0, "S300x"));
+    }
+    mailbox_drop_summaries(mb);
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);                 // a card that can't open the .idx
     CHECK(!mailbox_window(mb, 0, 64));
+    CHECK_EQ(fs_mem_calls(FS_MEM_OPEN) - opens, fs_mem_calls(FS_MEM_CLOSE) - closes + 1);
+    // Every file that was opened was closed: the failed open is the one without a close.
+    fs_mem_fail(FS_MEM_OPEN, 2, FS_IO);                 // or the .idx.new
+    CHECK(!mailbox_window(mb, 0, 64));
+    CHECK_EQ(fs_mem_calls(FS_MEM_OPEN) - opens, fs_mem_calls(FS_MEM_CLOSE) - closes + 2);
+}
+
+TEST(a_state_the_card_cant_open_or_read_is_unreadable_and_closed) {
+    fresh();
+    reset_lists();
+    rec(1, MAIL_REC_STORED, 0);
+    write_state(UV);
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    unsigned opens = fs_mem_calls(FS_MEM_OPEN), closes = fs_mem_calls(FS_MEM_CLOSE);
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_UNREADABLE);
+    CHECK_EQ(mailbox_rows(mb), 0);
+    fs_mem_fail(FS_MEM_READ, 1, FS_IO);                 // the header
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_UNREADABLE);
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
+    CHECK_EQ(mailbox_rows(mb), 1);
+    CHECK_EQ(fs_mem_calls(FS_MEM_OPEN) - opens, fs_mem_calls(FS_MEM_CLOSE) - closes + 1);
+}
+
+TEST(a_state_with_no_records_is_a_valid_empty_list) {
+    fresh();
+    reset_lists();
+    write_state(UV);
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    CHECK(mailbox_rows(mb) == 0 && mailbox_uidvalidity(mb) == UV);
+    CHECK(mailbox_window(mb, 0, 10) && mailbox_first_unread(mb) == 0);
+    size_t row = 0;
+    CHECK(!mailbox_find(mb, 1, &row) && mailbox_uid(mb, 0) == 0);
+    char p[160];
+    CHECK(!mailbox_msg_path(mb, 1, p, sizeof(p)));
+    // The Trash flag goes with the state it came from.
+    state_trash = true;
+    write_state(UV);
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
+    CHECK(mailbox_is_trash(mb));
+    CHECK_EQ(fs_mem_put(STATE, "not a state, but 32 bytes long....", 34), FS_OK);
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_INVALID);
+    CHECK(!mailbox_is_trash(mb));
+}
+
+TEST(an_index_with_more_records_than_a_folder_keeps_is_no_index) {
+    fresh();
+    reset_lists();
+    for (uint32_t u = 1; u <= 20; u++)
+        rec(u, MAIL_REC_STORED, 0);
+    write_state(UV);
+    static uint8_t buf[MAIL_INDEX_HEADER + MAIL_INDEX_RECORD * (MAIL_STATE_MAX + 1)];
+    memset(buf, 0, sizeof(buf));
+    mail_index_header_write(buf, UV, MAIL_STATE_MAX + 1);
+    for (uint32_t u = 1; u <= MAIL_STATE_MAX + 1; u++) {
+        nidx = 0;
+        idx_add(u <= 20 ? u : u + 1000);
+        mail_index_rec_write(&irecs[0], buf + MAIL_INDEX_HEADER + (size_t)(u - 1) * MAIL_INDEX_RECORD);
+    }
+    CHECK_EQ(fs_mem_put(IDX, buf, sizeof(buf)), FS_OK);        // the size matches its count
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    CHECK(mailbox_window(mb, 0, 20));
+    for (size_t i = 0; i < 20; i++)
+        CHECK(has(i, "(no summary"));
+    // The same with a count the file's size does match, and one record fewer: used.
+    mail_index_header_write(buf, UV, MAIL_STATE_MAX);
+    CHECK_EQ(fs_mem_put(IDX, buf, MAIL_INDEX_HEADER + (size_t)MAIL_STATE_MAX * MAIL_INDEX_RECORD),
+             FS_OK);
+    mailbox_drop_summaries(mb);
+    CHECK(mailbox_window(mb, 0, 20));
+    CHECK(has(0, "S20x") && has(19, "S1x"));
+}
+
+TEST(a_new_index_with_a_count_is_not_read) {
+    fresh();
+    reset_lists();
+    for (uint32_t u = 1; u <= 5; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+    }
+    write_state(UV);
+    write_new_index(UV, 0);
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    CHECK(mailbox_window(mb, 0, 5) && has(0, "S5x"));       // a count of 0: read
+    static uint8_t file[MAIL_INDEX_HEADER + 5 * MAIL_INDEX_RECORD];
+    size_t n = 0;
+    CHECK_EQ(fs_mem_get(IDXNEW, file, sizeof(file), &n), FS_OK);
+    mail_index_header_write(file, UV, 5);                   // the sync discards such a file
+    CHECK_EQ(fs_mem_put(IDXNEW, file, n), FS_OK);
+    mailbox_drop_summaries(mb);
+    CHECK(mailbox_window(mb, 0, 5));
+    for (size_t i = 0; i < 5; i++)
+        CHECK(has(i, "(no summary"));
 }
 
 // --- changes made through change.c ---------------------------------------------------------------
@@ -887,6 +1000,10 @@ int main(void) {
     RUN(two_thousand_records_cost_a_few_reads_a_window);
     RUN(the_cache_follows_uids_not_rows);
     RUN(a_card_that_fails_in_a_window_says_so);
+    RUN(a_state_the_card_cant_open_or_read_is_unreadable_and_closed);
+    RUN(a_state_with_no_records_is_a_valid_empty_list);
+    RUN(an_index_with_more_records_than_a_folder_keeps_is_no_index);
+    RUN(a_new_index_with_a_count_is_not_read);
     RUN(a_reload_shows_what_mail_change_did);
     RUN(a_message_path_is_its_files);
     RUN(the_layout_at_20_to_200_columns);

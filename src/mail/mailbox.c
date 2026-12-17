@@ -81,6 +81,7 @@ static void forget(mailbox_t *mb) {
 static void clear(mailbox_t *mb, mailbox_result_t why) {
     mb->st.n = 0;
     mb->st.uidvalidity = 0;
+    mb->st.trash = false;
     mb->rows_n = 0;
     forget(mb);
     mb->status = why;
@@ -111,7 +112,7 @@ static mailbox_result_t read_state(mailbox_t *mb) {
     if (size < MAIL_STATE_HEADER || size > MAIL_STATE_FILE_MAX ||
         (size - MAIL_STATE_HEADER) % MAIL_STATE_RECORD != 0)
         res = MAILBOX_INVALID;
-    else if ((err = fs_read(&mb->f, mb->piece, MAIL_STATE_HEADER, &got)) != FS_OK ||
+    else if (fs_read(&mb->f, mb->piece, MAIL_STATE_HEADER, &got) != FS_OK ||
              got != MAIL_STATE_HEADER)
         res = MAILBOX_UNREADABLE;
     else if (mail_fstate_header(mb->piece, &mb->st, &count) != NULL ||
@@ -323,13 +324,25 @@ void mailbox_drop_summaries(mailbox_t *mb) {
     forget(mb);
 }
 
+typedef enum {
+    IDX_OURS,
+    IDX_NOT_OURS,                           // a header that isn't this folder's, or a size that
+                                            // doesn't match: no index
+    IDX_CARD,                               // the card couldn't be read
+} idx_check_t;
+
 // The index of the folder, opened in mb->f, as this folder's: its header and size. The count.
-static bool index_check(mailbox_t *mb, uint32_t *count) {
+static idx_check_t index_check(mailbox_t *mb, uint32_t *count) {
     size_t got = 0;
     uint32_t uv = 0;
-    return fs_read(&mb->f, mb->piece, MAIL_INDEX_HEADER, &got) == FS_OK &&
-           got == MAIL_INDEX_HEADER && mail_index_header_parse(mb->piece, &uv, count) == NULL &&
-           uv == mb->st.uidvalidity && mail_index_size_ok(fs_size(&mb->f), *count);
+    if (fs_size(&mb->f) < MAIL_INDEX_HEADER)
+        return IDX_NOT_OURS;
+    if (fs_read(&mb->f, mb->piece, MAIL_INDEX_HEADER, &got) != FS_OK || got != MAIL_INDEX_HEADER)
+        return IDX_CARD;
+    return mail_index_header_parse(mb->piece, &uv, count) == NULL &&
+                   uv == mb->st.uidvalidity && mail_index_size_ok(fs_size(&mb->f), *count)
+               ? IDX_OURS
+               : IDX_NOT_OURS;
 }
 
 // The index position of the first record whose UID is at least `uid` (the count if none): one
@@ -358,6 +371,8 @@ static bool index_seek(mailbox_t *mb, uint32_t count, uint32_t uid, uint32_t *po
 // can't be read.
 static bool index_fill(mailbox_t *mb, uint32_t count, uint32_t pos, unsigned n) {
     cache_t *c = mb->cache;
+    if (n == 0 || n > MAILBOX_WINDOW_MAX)
+        return true;
     uint32_t newest = c->uid[0], last = 0;
     int k = (int)n - 1;                     // the oldest entry not yet passed
     while (pos < count && k >= 0) {
@@ -400,7 +415,7 @@ static bool index_fill(mailbox_t *mb, uint32_t count, uint32_t pos, unsigned n) 
 // card couldn't be read.
 static bool read_idx(mailbox_t *mb, unsigned cnt) {
     char path[MAIL_SYNC_PATH_MAX];
-    if (!mail_index_path(mb->state, false, path, sizeof(path)))
+    if (cnt == 0 || cnt > MAILBOX_WINDOW_MAX || !mail_index_path(mb->state, false, path, sizeof(path)))
         return true;
     fs_err_t err = fs_open(&mb->f, mb->who, path, FS_O_READ);
     if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR)
@@ -409,7 +424,10 @@ static bool read_idx(mailbox_t *mb, unsigned cnt) {
         return false;
     uint32_t count = 0, pos = 0;
     bool ok = true;
-    if (index_check(mb, &count))
+    idx_check_t is = index_check(mb, &count);
+    if (is == IDX_CARD)
+        ok = false;
+    else if (is == IDX_OURS)
         ok = index_seek(mb, count, mb->cache->uid[cnt - 1], &pos) &&
              index_fill(mb, count, pos, cnt);
     fs_close(&mb->f);
@@ -429,7 +447,9 @@ static bool new_map(mailbox_t *mb) {
     if (fs_read(&mb->f, mb->piece, MAIL_INDEX_HEADER, &got) != FS_OK ||
         got != MAIL_INDEX_HEADER)
         return false;
-    if (mail_index_header_parse(mb->piece, &uv, &count) != NULL || uv != mb->st.uidvalidity)
+    // A .idx.new's count is 0 (index.h): another value is a file the sync discards, so it is not read.
+    if (mail_index_header_parse(mb->piece, &uv, &count) != NULL || uv != mb->st.uidvalidity ||
+        count != 0)
         return true;                        // not this folder's: no records
     uint32_t total = mail_index_new_count(fs_size(&mb->f)), n = 0;
     for (uint32_t pos = 0; pos < total;) {
@@ -454,6 +474,8 @@ static bool new_map(mailbox_t *mb) {
 // The entries still without a summary from the .idx.new. False if the card couldn't be read.
 static bool read_new(mailbox_t *mb, unsigned cnt) {
     cache_t *c = mb->cache;
+    if (cnt == 0 || cnt > MAILBOX_WINDOW_MAX)
+        return true;
     bool missing = false;
     for (unsigned k = 0; k < cnt && !missing; k++)
         missing = !c->found[k];
