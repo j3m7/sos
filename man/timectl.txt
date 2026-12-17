@@ -134,14 +134,31 @@ TIME ZONES
     is built from IANA's signed tzdata releases.
 
     'timectl zone install --from <file>' (console only: it names the source of
-    the bundle) installs a bundle that is already on the card, such as
-    /var/inbox/zones.bundle, plain or gzipped (zones.bundle.gz): it is
-    checked as a download is (but not against the firmware's SHA-256), put in
-    /sys/tz/zones.bundle, and the file is removed. From a computer,
+    the bundle) installs a bundle that is already on the card, in /sys or
+    /var/conf (where only root writes: from anywhere else it says 'the file
+    must be in /sys or /var/conf ... copy it there first'), plain or gzipped
+    (zones.bundle.gz): it is checked as a download is (but not against the
+    firmware's SHA-256), put in /sys/tz/zones.bundle, and the file is
+    removed. That place alone doesn't say whose file it is. From a computer,
     tools/tz-install.sh <host> copies the bundle over SFTP to
-    /var/inbox/zones.bundle; then, on the console:
+    /var/inbox/zones.bundle (every user can write the inbox) and prints its
+    SHA-256. Then, on the console, in this order:
 
-        timectl zone install --from /var/inbox/zones.bundle
+        mv /var/inbox/zones.bundle /var/conf/
+        sha256sum /var/conf/zones.bundle
+
+    The move comes first: afterwards no other user can change the file. The
+    second command prints the hash and the name as typed, two spaces apart:
+
+        <the hash the tool printed>  /var/conf/zones.bundle
+
+    If it differs, 'rm /var/conf/zones.bundle' and upload again. If it is the
+    same:
+
+        timectl zone install --from /var/conf/zones.bundle
+
+    The hash check, not the place, is what excludes a file another user put
+    in the inbox, until root can upload straight into /var/conf.
 
     Only what is shown changes, and each time shown names its zone: chat and
     wall stamps, ls, tar tf, mail list, certificate dates, 'sd test' and

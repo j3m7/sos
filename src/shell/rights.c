@@ -7,8 +7,8 @@
 
 #include "shell/shell.h"
 
-// Configuration changes need a root shell, and for now only the console is one. (So the
-// multi-step flows that keep their state in statics only ever run there.)
+// Configuration changes need a root shell, and for now only the console is one. (The multi-step
+// flows that keep their state in statics refuse a second asker: question.c.)
 bool shell_require_root(shell_t *sh) {
     if (shell_is_root(sh))
         return true;

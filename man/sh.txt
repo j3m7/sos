@@ -27,7 +27,7 @@ DESCRIPTION
     (256 bytes, as typed lines); control characters; quotes; a line that
     ends in '&'; unknown commands; commands that need the screen (edit,
     more, man, chat, the job commands, logout); and, on a shell that isn't
-    the serial console, commands and words that only the console may run.
+    root, commands and words that only root may run.
 
     Blank lines are skipped, and so are lines whose first character other
     than spaces is '#' (a first line '#!...' too). Tabs count as spaces,
@@ -71,14 +71,32 @@ WORKING DIRECTORY
 
 RIGHTS
     A script runs with the rights of the shell that runs it: each line is
-    checked as if typed there. Console-only commands work only when the
-    script is run from the console. So a script on the card that an SSH
-    session can write, run later on the console, runs with the console's
-    rights: whoever wrote it gets them. Keep scripts the console runs
-    where only the console can write: /var/conf. A file others can write
-    can also change under a running script: the check at each line sees a
-    file saved again, but not one rewritten at the same size with its old
-    date put back (SFTP can set dates).
+    checked as if typed there. A root shell (today only the serial console
+    is one) runs a script only from /sys or /var/conf, where only root
+    writes. From anywhere else it refuses, and says to copy the file there
+    first:
+
+        sh: /tmp/x.sh: a root shell runs scripts only from /sys or
+        /var/conf, where only root writes: copy it there first
+
+    Otherwise a file that any user can write would run with root's rights.
+    The path is checked as the file layer reads it: '..', '.', doubled
+    slashes and the working directory are resolved first, so
+    '/var/conf/../tmp/x.sh' is /var/tmp/x.sh and is refused. The same
+    holds for a script that runs another with 'sh', but only when that
+    line runs: the check of the whole file before its first line does not
+    look inside the files it names, so a script in /sys that has the line
+    'sh /tmp/y.sh' runs the lines before it, then stops at that line: the
+    refusal above, then "failed; stopped" with the line's number. That the
+    file is in /sys or /var/conf does not say it is the
+    file root meant: read what you copy there. A shell that isn't
+    root runs a file from anywhere, with its own rights; cron's scripts
+    are held to the same two places (man cron), and Lua scripts ('lua
+    <file>') never have root's rights, wherever they are.
+
+    A file that others can write can also change under a running script:
+    the check at each line sees a file saved again, but not one rewritten
+    at the same size with its old date put back (SFTP can set dates).
 
 NOTES
     The file is read a line at a time, opened and closed for each, so no
@@ -89,4 +107,4 @@ NOTES
     any running command.
 
 SEE ALSO
-    jobs, kill, lua, more
+    cron, jobs, kill, lua, more

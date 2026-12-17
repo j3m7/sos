@@ -372,6 +372,9 @@ struct shell {
     // with the shell when it moves to another channel (shell_rebind()).
     uint16_t uid;
     char user[SHELL_USER_MAX + 1];
+    // The SSH session slot it is served on, from 1 (set by sshd.c); 0 on the console, for a
+    // detached shell and for shells that aren't sessions. Only for naming it (shell_who()).
+    uint8_t slot;
 };
 
 // Who may run what (docs/design/users.md §6.1). Two questions that were one bit: is this shell
@@ -790,6 +793,30 @@ bool shell_question_pending(const shell_t *sh, shell_answer_fn fn);
 void shell_question_drop(shell_t *sh, shell_answer_fn fn);
 // True if `fn` runs as a job of this shell: the foreground's, or a background one, stopped too.
 bool shell_job_is(const shell_t *sh, shell_job_fn fn);
+
+// One question at a time (docs/design/users.md §8.1). A command whose question keeps its state in
+// one place (a static form, a prompt buffer, what is being asked about) used to have one asker,
+// the console; with two root shells a second would overwrite the first's state and the first's
+// answer would act on it. So it asks first, and refuses to start while another is open:
+//
+//     static const shell_answer_fn steps[] = {got_host, got_port, ...};
+//     if (shell_question_taken(sh, "mail add", SHELL_QUESTIONS(steps)))
+//         return;
+//
+// The question is open while its shell waits on one of `fns`: a shell that has ended, or dropped
+// the question (Ctrl-C, the console's lock), holds nothing, so there is no state to keep in step.
+// True, after saying who has it and failing the job, if one is open: it is named as `who` and
+// the chat name sessions (shell_who()). When the holder is this very shell the message says that
+// instead (see question.c for how that can happen). Nothing is logged. Main loop only.
+#define SHELL_QUESTIONS(v) (v), (unsigned)(sizeof(v) / sizeof((v)[0]))
+bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *fns, unsigned n);
+// The shell that waits on one of them, or NULL: for what asks later, after a job (`tls roots
+// add` asks when its proof is done).
+const shell_t *shell_question_holder(const shell_answer_fn *fns, unsigned n);
+
+// A session's name as `who`, the chat and the log show it (users.md §6.3): "console", "alice/2"
+// (alice on session 2), "alice" when it is detached, "a script" for a shell with no user.
+void shell_who(const shell_t *sh, char *out, size_t len);
 
 // Does what the running command prints now go into its background job's held output (not a
 // pipe, a file or a script's)? There the newest pushes out the oldest (docs/design/jobs.md
