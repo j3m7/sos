@@ -1,6 +1,10 @@
 # Waking the main loop on events: design note (#1222)
 
-Status (2026-12-13): **draft**, reviewed twice by different agents the same day, with their
+Status (2026-12-16): built and merged; #1222 is closed. Phase A is PR #1233, phase 1 #1236,
+phase 1b #1242, phase 2 #1248 and phase 3 #1251, with phase 3's board figures in #1254 and #1257.
+Where the code differs from this note, the code is the reference.
+
+The note was reviewed twice by different agents on 2026-12-13, with their
 findings folded in (§10). The user took the eight decisions in §8 the same day. The note
 follows the measurements in #1222, made with `load polls` (PR #1219). §2.1 comes from a survey
 of every poll in the loop, made on the same date. Phase A's board pass (the same day) timed the

@@ -1,11 +1,12 @@
 # Build targets: boards, carriers, and options for Lua and mail only
 
-Status (2026-12-06): merged at the user's word (#1058). Phase 2 (releases without images, #1060)
-and phase 3 (the network always built, #1065) are built and merged, and so is phase 4 (the six
-small options folded in, #1085); phase 5a (the carrier axis) is merged and phase 5b (FILES following the carrier) is built. Supersedes the option
-model of [build-features.md](build-features.md): its decisions 1 and 9, §3, §6, §8 and phase 7;
-phase 6 (FILES) returns in another form, following the carrier. That note stays as the record of how the `#if SOS_HAVE_` seams were built, and its
-decisions 2-8 and 10 still hold.
+Status (2026-12-06): merged at the user's word (#1058). Phase 2 (releases without images, #1060) and
+phase 3 (the network always built, #1065) are built and merged, and so is phase 4 (the six small
+options folded in, #1085); so are phase 5a (the carrier axis, #1090) and phase 5b (FILES following
+the carrier, #1096), and its follow-up #1097 is closed. Supersedes the option model of
+[build-features.md](build-features.md): its decisions 1 and 9, §3, §6, §8 and phase 7; phase 6
+(FILES) returns in another form, following the carrier. That note stays as the record of how the
+`#if SOS_HAVE_` seams were built, and its decisions 2-8 and 10 still hold.
 
 Question (the user's, 2026-12-06): the 14 feature options cost too much to build and test (31
 `just features` combinations, six CI shards), and builds are better thought of as **a board and

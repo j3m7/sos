@@ -9,7 +9,7 @@ pipe, `-c`), phase 3 (`tar t`/`tar x` from a pipe) and phase 4 (`tar c` to the o
 to the first, §2; messages under `| more` join the pager's text, §5), the code is the reference
 and those paragraphs say so.
 
-Follow-ups, all merged:
+Follow-ups, all done:
 - #363 (#365): `tar cv` with the archive as the output sends its names to the terminal.
 - #364 (#367, #369, #373, and the fix #380): every command's messages are stderr, and a failing
   command calls `shell_job_failed()`. The drain rule of §6 now also covers `q` in the pager (the
@@ -17,8 +17,10 @@ Follow-ups, all merged:
   stops. A chain's own refusals (`unknown command`, `not in a pipeline`) stay out of a `>` file.
 - #336 (#378): Lua reads a pipe with `sos.stdin.read([n])` and `sos.stdin.lines()` (§8);
   `lua -b`, `ps`, `stop` and the prompt refuse a pipe.
-Open: #385 (`sha256sum -c` reading its list from a pipe), #387 (readers decoding straight from
-the ring), #388 (two board checks).
+- #385 (#390): `sha*sum -c` reads its list from a pipe.
+- #388: the two board checks passed on dev-1.
+Parked: #387 (readers decoding straight from the ring), under the `memory-saving` label.
+Nothing else is open (checked 2026-12-16).
 
 Issue: #320. Builds on
 [shell-pipes.md](shell-pipes.md) (#182: filters on the producer's call stack, one job per
