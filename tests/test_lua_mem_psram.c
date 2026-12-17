@@ -4,8 +4,8 @@
 // Unit tests for src/lua/lua_mem.c in PSRAM mode (`lua -p`, docs/design/psram.md §6, #1111 phase
 // 2c), over a PSRAM pool (core/psheap.c on a buffer): every block of the script's state comes
 // from the pool and stays there, growth is judged against the pool (no reserve) and refused past
-// the script's limit or the pool's room, a real Lua state runs in it, and the start check asks SRAM for the stack and block, the pool for
-// the state. test_lua_mem.c is SRAM mode.
+// the script's limit or the pool's room, a real Lua state runs in it, and the start check asks
+// SRAM for the stack and block, the pool for the state. test_lua_mem.c is SRAM mode.
 
 #include <stdbool.h>
 #include <stdint.h>

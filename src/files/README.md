@@ -254,6 +254,7 @@ next: 'sd format'".
   included, either recorded the size one cluster short (sd check: a cut set, lost clusters) or,
   for a contiguous directory or the root, failed the create with `FR_INT_ERR` and lost a cluster.
   `dir_next()` now counts each stretch before the next.
+  Test: `a_name_that_stretches_a_directory_by_two_clusters` in `tests/test_path_fatfs.c`.
 
 ## `files.c`: the file commands
 

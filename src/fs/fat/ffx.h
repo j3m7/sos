@@ -11,8 +11,8 @@
 // The directory seek (#1036). Moves an open directory to the entry at byte offset `ofs` (a
 // multiple of 32, else FR_INVALID_PARAMETER) by its cluster chain, not by reading the entries
 // before it. FR_INT_ERR: `ofs` is at or past the directory's last cluster; rewind the DIR
-// (f_rewinddir()) before reading it again. The file layer's FatFs backend seeks a directory with it (src/fs/fs_fat.c,
-// fs_dir_seek()), as Lua listings reopen a directory at their place (#1036).
+// (f_rewinddir()) before reading it again. The file layer's FatFs backend seeks a directory with
+// it (src/fs/fs_fat.c, fs_dir_seek()), as Lua listings reopen a directory at their place (#1036).
 FRESULT ffx_dir_seek(DIR *dp, DWORD ofs);
 
 #endif

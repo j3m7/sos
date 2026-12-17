@@ -1572,8 +1572,11 @@ target_link_libraries(test_fsck_faults PRIVATE fatfs_host)
 add_test(NAME fsck_faults COMMAND test_fsck_faults)
 
 # src/files/path.c: the protected directories on a real exFAT image, by the name FatFs keeps
-# for them, and no non-ASCII respelling opens one.
-add_executable(test_path_fatfs test_path_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/path.c)
+# for them, and no non-ASCII respelling opens one. Also FatFs's dir_next() fix (#1083), judged
+# by `sd check`'s checker (fsck.c) until FatFs goes.
+add_executable(test_path_fatfs test_path_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+    ${SOS_ROOT}/src/files/namehash.c)
 target_include_directories(test_path_fatfs PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
 add_test(NAME path_fatfs COMMAND test_path_fatfs)

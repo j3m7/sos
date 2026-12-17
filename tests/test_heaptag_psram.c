@@ -17,9 +17,12 @@
 #define POOL (256 * 1024)
 static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
 
-// SRAM's free bytes as the board's heap would say them (weak in heaptag.c).
+// SRAM's free bytes as the board's heap would say them (weak in heaptag.c), and how often
+// they were asked: a reserve check reads them.
 static size_t free_now = SIZE_MAX;
+static unsigned free_asks;
 size_t heap_free(void) {
+    free_asks++;
     return free_now;
 }
 
@@ -173,6 +176,27 @@ TEST(unreserved_bulk_uses_the_pool_then_sram) {
     heap_release(HEAP_HEALTH, a);
     heap_release(HEAP_HEALTH, z);
     drain();
+    CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
+}
+
+// A PSRAM block grown past the pool is refused, and stays: SRAM's reserve isn't looked at, and
+// nothing falls back to SRAM.
+TEST(a_pool_refusal_leaves_sram_alone) {
+    fresh();
+    size_t fb = heap_bulk_fallbacks();
+    void *all = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free());
+    CHECK(psheap_owns(all));
+    size_t used = heap_tag_used(HEAP_HEALTH);
+    free_asks = 0;
+    char *grow = heap_realloc_reserved(HEAP_HEALTH, all, POOL * 2);
+    CHECK(grow == NULL);
+    grow = heap_realloc_or_reclaim(HEAP_HEALTH, all, POOL * 2);
+    CHECK(grow == NULL);
+    CHECK_EQ(free_asks, 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK_EQ(heap_tag_used(HEAP_HEALTH), used);
+    CHECK_EQ(heap_tag_used_in(HEAP_HEALTH, HEAP_POOL_SRAM), 0);
+    heap_release(HEAP_HEALTH, all);
     CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
 }
 
@@ -354,6 +378,7 @@ TEST_MAIN(
     RUN(net_never_goes_to_the_pool);
     RUN(zalloc_in_the_pool_is_zero);
     RUN(a_full_pool_falls_back_keeping_the_reserve);
+    RUN(a_pool_refusal_leaves_sram_alone);
     RUN(realloc_stays_in_the_pool);
     RUN(sram_blocks_keep_their_rules);
     RUN(a_move_takes_the_lock_step_by_step);

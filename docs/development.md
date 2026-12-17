@@ -786,8 +786,8 @@ handing the board on. Don't leave such an image on a board in use.
 `load polls` (test builds) splits the main loop's pass time by section (`core/polltime.h`). It
 shows which poll an idle board spends its time in, and which one made the longest pass, which
 `load` reports only as a maximum. Each section runs from its mark in `main.c` (`POLL_MARK`) to
-the next mark, or to the pass's end. The counts start at boot; `load polls reset` starts them again, so
-one scenario can be measured without a reboot. Both run on the serial console only.
+the next mark, or to the pass's end. The counts start at boot; `load polls reset` starts them
+again, so one scenario can be measured without a reboot. Both run on the serial console only.
 
 Reading the table disturbs it: printing it is a long pass of its own (about 150 ms on the USB
 console), counted in `console` from then on, so after a first read the `longest` column mostly

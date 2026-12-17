@@ -95,8 +95,8 @@ typedef enum {
 
 // heap_alloc() and its family with a class. A HEAP_BULK request the PSRAM pool can't meet goes to
 // SRAM as heap_alloc_reserved() would, whichever of these was called: never into HEAP_RESERVE.
-// The PSRAM pool has no reserve (§4.3). HEAP_NET may not ask for HEAP_BULK (§4.5): that is a programming error,
-// which stops a test build (SOS_TEST_COMMANDS) and goes to SRAM in any other.
+// The PSRAM pool has no reserve (§4.3). HEAP_NET may not ask for HEAP_BULK (§4.5): that is a
+// programming error, which stops a test build (SOS_TEST_COMMANDS) and goes to SRAM in any other.
 void *heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
 void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
 void *heap_alloc_reserved_in(heap_tag_t tag, heap_class_t cls, size_t n);

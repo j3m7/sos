@@ -170,9 +170,9 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   exFAT (`cardfs_usable()`), is unregistered before it returns, so no later path call mounts a
   card behind `sdcard.c` (#445); a good one counts a mount (`sdcard_count_mount()`), so the card
   id moves on. The words are FatFs's (`FRESULT_str()` and the FRESULT, as `sd` printed them).
-  `fs_volume()` gives the kind, the clusters and, asked, the free ones (`freecount_get()`). Not in `test_fs_layer_fatfs`'s
-  volume tests (`HOOK_VOLUME` is 0 there: the RAM disk is mounted with its own `FATFS`); the
-  board runs check it.
+  `fs_volume()` gives the kind, the clusters and, asked, the free ones (`freecount_get()`). Not
+  in `test_fs_layer_fatfs`'s volume tests (`HOOK_VOLUME` is 0 there: the RAM disk is mounted
+  with its own `FATFS`); the board runs check it.
 - **Names' case** (`fs_fat_fold.c`): `name_fold` is `fs_fat_name_fold()`, FatFs's
   `ff_wtoupper()` for a code point in the BMP and one above it unchanged, as exFAT compares
   names. A file of its own, so that host tests of a caller that folds but reads no card link it

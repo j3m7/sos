@@ -100,6 +100,21 @@ TEST(an_admission_looks_at_the_heap) {
     free_now = SIZE_MAX;
 }
 
+// The *_or_reclaim forms reserve only now: refused short of memory, a realloc keeps p and a
+// refused alloc counts nothing.
+TEST(a_refused_reclaim_form_keeps_p_and_counts_nothing) {
+    free_now = HEAP_RESERVE + 1000;
+    char *p = heap_alloc_or_reclaim(HEAP_EDIT, 500);
+    CHECK(p != NULL);
+    char *q = heap_realloc_or_reclaim(HEAP_EDIT, p, 8000);  // short: refused, p kept
+    CHECK(q == NULL);
+    CHECK(heap_alloc_or_reclaim(HEAP_FILES, 8000) == NULL);
+    CHECK_EQ(heap_tag_used(HEAP_FILES), 0);
+    free_now = SIZE_MAX;
+    heap_release(HEAP_EDIT, p);                             // still the block
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
 // The unreserved form without PSRAM: exactly heap_alloc(), into the reserve if need be, with no
 // fallback counted (a Pico 2 W behaves as before, psram.md §4.3).
 TEST(without_psram_unreserved_bulk_is_heap_alloc) {
@@ -189,6 +204,7 @@ TEST_MAIN(
     RUN(realloc_follows_the_size);
     RUN(reserved_realloc_counts_the_whole_block);
     RUN(an_admission_looks_at_the_heap);
+    RUN(a_refused_reclaim_form_keeps_p_and_counts_nothing);
     RUN(without_psram_bulk_is_sram_keeping_the_reserve);
     RUN(without_psram_from_the_pool_is_nothing);
     RUN(strdup_counts);

@@ -140,9 +140,8 @@ but each is a module static, so a getter is easy:
 | `sshd_poll`, `ssh_server_service` | login grace 30 s or 5 s; drain 10 s without progress, 5 min in all; closing 2 s after the exit status; detached shells 30 min; busy log 10 s |
 | `lua_host_poll` | autorun 3 s then every 2 s; idle handle 2 s; core 1 parked after 30 s |
 | `cron_poll` | the next wall-clock minute; table retry 10 s; task limit |
-| `sdcard_poll` | card-detect debounce 50 ms; directory tables freed after 10 min |
+| `sdcard_poll` | card-detect debounce 50 ms |
 | `logfile_poll` | flush 5 s after the first line; retries 5 s and 60 s; rotation (wall clock) |
-| `fsops_poll` | 1 s, sooner when half full |
 | LED | `next_blink`, 50–1950 ms |
 
 Until #1225, pico-sshd's 500 ms poll gave every open session a wake twice a second, and the SSH
@@ -165,7 +164,6 @@ pass rate:
 - one step of a multi-step health check;
 - two log-file writes;
 - 100 password-hash rounds (of 2000);
-- the fsops fill;
 - Lua's 2 KB output ring, drained once a pass;
 - the jobs bounded by `STEP_US` that don't hurry: `fetch`, `http`, `cat`, `sd check`, `man`
   install, the zone install, `health run`.

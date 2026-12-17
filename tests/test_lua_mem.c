@@ -278,8 +278,40 @@ TEST(connections_opening_raise_the_reserve) {
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 }
 
+// With a script holding the heap near the reserve, a new block from heap_realloc_reserved()
+// (p NULL) is refused like heap_alloc_reserved()'s, and one that leaves the reserve is not.
+TEST(a_new_block_by_realloc_reserved_keeps_the_reserve) {
+    lua_mem_t m;
+    lua_mem_begin(&m, 128 * 1024, false);
+    fake_heap(HEAP_RESERVE + 10000);
+    char *a = lua_mem_alloc(&m, NULL, 0, 8000);
+    CHECK(a != NULL);
+    CHECK(heap_alloc_reserved(HEAP_FILES, 4000) == NULL);
+    char *f = NULL;
+    CHECK(heap_realloc_reserved(HEAP_FILES, f, 4000) == NULL);
+    CHECK_EQ(heap_tag_used(HEAP_FILES), 0);
+    void *ok = heap_realloc_reserved(HEAP_FILES, NULL, 100);
+    CHECK(ok != NULL);
+    heap_release(HEAP_FILES, ok);
+    lua_mem_alloc(&m, a, 8000, 0);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+}
+
+// The start admission in SRAM mode (no PSRAM) with core 1 parked: refused short of its stack,
+// its block and a state above the reserve; admitted once they fit.
+TEST(a_start_short_of_memory_is_refused) {
+    size_t need = CORE1_STACK + BLOCK + LUA_START_MIN + HEAP_RESERVE;
+    fake_heap(need - 20000);
+    const char *why = lua_mem_start_admit(false, false);
+    CHECK(why != NULL && strcmp(why, LUA_START_REFUSED) == 0);
+    fake_heap(need);
+    CHECK(lua_mem_start_admit(false, false) == NULL);
+}
+
 TEST_MAIN(
     RUN(growth_past_the_reserve_is_refused_shrinking_is_not);
+    RUN(a_new_block_by_realloc_reserved_keeps_the_reserve);
+    RUN(a_start_short_of_memory_is_refused);
     RUN(a_growing_block_is_counted_at_its_whole_new_size);
     RUN(the_scripts_own_limit_still_holds);
     RUN(the_heap_is_looked_at_again_after_some_growth);

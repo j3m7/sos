@@ -28,10 +28,10 @@
 # toolchain's headers, for every firmware source, those the host tests also build included (they
 # have firmware-only #if branches and 32-bit integers the host build doesn't see); and
 # build-tidy/, the debug preset with the burn image, the test commands and the TLS profile on,
-# for the sources only those options build. Each is configured here if it doesn't exist yet, and configured again if a CMakeLists.txt
-# or cmake/ file changed since (#1025: a worktree older than a new configure-time header,
-# sos_bundle_hashes.h, failed tidy with "file not found"); the firmware ones also need one build
-# for their generated files.
+# for the sources only those options build. Each is configured here if it doesn't exist yet, and
+# configured again if a CMakeLists.txt or cmake/ file changed since (#1025: a worktree older than
+# a new configure-time header, sos_bundle_hashes.h, failed tidy with "file not found"); the
+# firmware ones also need one build for their generated files.
 #
 # Exits 1 if there are findings, 2 if clang-tidy couldn't do its job (not installed, crashed, a
 # toolchain missing): its errors are shown, and "no findings" is never said then.

@@ -206,6 +206,26 @@ TEST(an_opening_connection_past_its_deadline_doesnt_count) {
     CHECK(!tls_counts_as_opening(false, false, 1000, 5000));
 }
 
+// A refusal for memory, from tls_admit() or tls_admit_setup(): it says "free memory".
+static bool for_memory(const char *refused) {
+    return refused && strstr(refused, "free memory");
+}
+
+// Every memory refusal says "free memory"; the others don't.
+TEST(every_memory_refusal_says_free_memory) {
+    CHECK(for_memory(tls_admit(0, 0, 0, TLS_USER, false, 1000, PLENTY, 0)));
+    CHECK(for_memory(tls_admit(0, 0, 0, TLS_USER, true, 1000, PLENTY, 0)));
+    CHECK(for_memory(tls_admit(0, 0, 0, TLS_USER, false, PLENTY, 1000, 0)));
+    CHECK(for_memory(tls_admit(0, 0, 0, TLS_USER, true, PLENTY, 100, 4096)));
+    CHECK(for_memory(tls_admit_setup(0, false, 40000, 1000, PLENTY)));
+    CHECK(for_memory(tls_admit_setup(0, false, 40000, PLENTY, 1000)));
+    CHECK(!for_memory(tls_admit(TLS_MAX_CONNS, 0, 0, TLS_SYSTEM, false, PLENTY, PLENTY, 0)));
+    CHECK(!for_memory(tls_admit(TLS_MAX_USER_CONNS, TLS_MAX_USER_CONNS, 0, TLS_USER, false,
+                                PLENTY, PLENTY, 0)));
+    CHECK(!for_memory(tls_admit_clock(TLS_USER, false, false)));
+    CHECK(!for_memory(NULL));
+}
+
 TEST_MAIN(
     RUN(the_roots_file_counts_at_setup);
     RUN(the_roots_file_and_its_margin_share_the_largest_block);
@@ -226,4 +246,5 @@ TEST_MAIN(
     RUN(clock_not_set);
     RUN(ip_literal_hosts);
     RUN(an_opening_connection_past_its_deadline_doesnt_count);
+    RUN(every_memory_refusal_says_free_memory);
 )
