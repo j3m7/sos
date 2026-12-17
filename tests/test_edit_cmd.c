@@ -4,7 +4,7 @@
 // `edit <file>` (src/edit/edit.c), its card side: opening, saving through <file>.~edit, what a
 // leftover .~edit means, a file changed since it was opened, a size past what fits (#539). The
 // editor itself (editor.c) is real; edit.c reaches the card through the file layer (src/fs) over
-// its card in memory (src/fs/fs_mem.c, an exFAT card as the FatFs backend shows it), with sizes
+// its card in memory (src/fs/fs_mem.c, an ext4 card as the ext4 backend shows it), with sizes
 // and dates the test sets; the terminal side (fsterm.c) does nothing.
 
 #include <stdarg.h>

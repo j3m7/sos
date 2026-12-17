@@ -4,7 +4,7 @@
 // Unit tests for src/lua/lua_hash.c (sos.hash and sos.hmac on core 0), with wolfCrypt built for
 // the host, against published test vectors: FIPS 180 ("abc", the million a's), RFC 2202
 // (HMAC-SHA1) and RFC 4231 (HMAC-SHA2). sos.hashfile's file step (LUA_HASH_FILE) reads a file
-// through the file layer over its card in memory (src/fs/fs_mem.c, an exFAT card as the FatFs
+// through the file layer over its card in memory (src/fs/fs_mem.c, an ext4 card as the ext4
 // backend shows it): in pieces, within its time budget, opened to read only, and the file closed
 // and released however the hash ends.
 

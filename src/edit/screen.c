@@ -163,7 +163,7 @@ void screen_init(screen_t *s, screen_begin_fn begin, screen_row_fn render, scree
                  void *ctx) {
     memset(s, 0, sizeof(*s));
     s->rows = 24;
-    s->cols = 80;
+    s->cols = SCREEN_COLS_START;
     s->begin = begin;
     s->render = render;
     s->cursor = cursor;
@@ -171,8 +171,12 @@ void screen_init(screen_t *s, screen_begin_fn begin, screen_row_fn render, scree
     screen_invalidate(s);
 }
 
-void screen_set_row(screen_t *s, char *row) {
+void screen_set_row(screen_t *s, char *row, int cols) {
     s->row = row;
+    s->row_cols = cols;
+    s->row_len = s->row_sent = 0;
+    if (s->cols > cols)
+        screen_resize(s, s->rows, cols);
 }
 
 const char *screen_finish_row(screen_t *s, size_t *len) {
@@ -203,6 +207,8 @@ void screen_new_terminal(screen_t *s) {
 void screen_resize(screen_t *s, int rows, int cols) {
     s->rows = rows < SCREEN_ROWS_MIN ? SCREEN_ROWS_MIN : rows > SCREEN_ROWS_MAX ? SCREEN_ROWS_MAX : rows;
     s->cols = cols < SCREEN_COLS_MIN ? SCREEN_COLS_MIN : cols > SCREEN_COLS_MAX ? SCREEN_COLS_MAX : cols;
+    if (s->row && s->cols > s->row_cols)    // a row never outgrows its scratch, whatever is asked
+        s->cols = s->row_cols;
     screen_invalidate(s);
 }
 

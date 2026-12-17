@@ -24,7 +24,6 @@
 #define EDITOR_COLS_MIN  SCREEN_COLS_MIN
 #define EDITOR_COLS_MAX  SCREEN_COLS_MAX
 #define EDITOR_MAX_MARKS SCREEN_MAX_MARKS
-#define EDITOR_ROW_BYTES SCREEN_ROW_BYTES
 #define EDITOR_FIND_MAX  PROMPT_TEXT_MAX
 // The clipboard's most (#748): copied or cut text, taken from the heap at the first copy or cut
 // (leaving HEAP_RESERVE), freed when the editor closes. As much as a file's room to grow (the

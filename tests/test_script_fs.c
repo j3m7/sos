@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // `sh <file>`'s card reader (src/files/script_fs.c) through the file layer, over its card in
-// memory (src/fs/fs_mem.c, which answers as FatFs on exFAT) and, as its twin, over ext4. The
+// memory (src/fs/fs_mem.c, which answers as the ext4 backend does) and, as its twin, over ext4. The
 // reader is taken from the command: script_command() is stood in for, and keeps the script_fs_t
 // the command passes it. What it reads, the code its failures are worded from, and the identity
 // script.c compares between two reads (decision 23: the file's id as fs_file_id() gives it, the
@@ -150,18 +150,11 @@ TEST(the_identity_is_the_card_the_cluster_the_size_and_the_time) {
     CHECK(fid.ino != 0);
     CHECK_EQ(id.ino, fid.ino);
     CHECK_EQ(id.gen, fid.gen);
-#ifndef SOS_EXT4_TWIN_TEST
-    CHECK_EQ(id.gen, 0u);
-#endif
     CHECK_EQ(id.size, 8u);
     CHECK_EQ(id.mtime, WHEN);
     put("/empty.sh", "");
     CHECK_EQ(read_at("/empty.sh", 0, &id), 0);
-#ifdef SOS_EXT4_TWIN_TEST
     CHECK(id.ino != 0 && id.ino != fid.ino);        // an inode from the start
-#else
-    CHECK_EQ(id.ino, 0u);                           // no cluster yet
-#endif
     CHECK_EQ(id.size, 0u);
     card_end();
 }
