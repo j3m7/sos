@@ -1530,14 +1530,15 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     // connection still to come and MAIL_HEAP_KEEP, plus the room promised to other TLS
     // connections still opening (#914, the user's decision D5). LIST's table and the targets'
     // choice are HEAP_BULK, and so are its work state and the folder's state where their class,
-    // FS_HEAP_FILES, is (an ext4 build, #1166; on a FatFs build they are SRAM's). The bulk blocks
-    // are SRAM's only when the PSRAM pool's largest free block can't hold them all.
-    // heap_bulk_sram() allows HEAP_BULK_SLACK for one block's header, so the others' are asked
-    // for with them and taken off again when they do count: the SRAM part is then the blocks
+    // FS_HEAP_FILES, is (an ext4 build on the Plus 2 W, #1166; elsewhere they are SRAM's). The
+    // bulk blocks are SRAM's only when the PSRAM pool's largest free block can't hold them all.
+    // heap_bulk_sram() allows HEAP_BULK_SLACK (1 KB, plenty for the headers of the two to four
+    // bulk blocks); it is taken off again when they do count: the SRAM part is then the blocks
     // themselves, the whole sum as it was before the pool (the Pico 2 W's figure). Should they
     // fall back after all (no pool, or one filled meanwhile), the reserve the fallback keeps is
     // inside TLS_HEAP_NEEDED + MAIL_HEAP_KEEP + the share, which nothing has taken yet when they
-    // are allocated below: an admitted sync doesn't fail there.
+    // are allocated below: an admitted sync doesn't fail there, unless core 1's Lua (`lua -p`)
+    // takes the pool in between and SRAM is short too, which ends it with "out of memory".
     size_t files = sizeof(sync_work_t) + mail_sync_size(j->a.cap);
     bool files_bulk = FS_HEAP_FILES == HEAP_BULK;
     size_t bulk = sizeof(folders_t) + sizeof(pick_work_t) + (files_bulk ? files : 0);

@@ -1792,14 +1792,14 @@ static size_t mail_in(heap_pool_t pool) {
 
 // A sync takes its blocks when the command starts, before its first step: LIST's table and the
 // targets' choice (about 33 KB) in the pool; its work state and the folder's state
-// (mail_sync_size()) in the pool too on ext4 (#1166), in SRAM on FatFs. The pool's part is given
-// back once the sync is done, and the sync runs through.
+// (mail_sync_size()) in the pool too on the Plus 2 W's ext4 build (#1166), in SRAM elsewhere.
+// The pool's part is given back once the sync is done, and the sync runs through.
 TEST(sync_blocks_land_in_the_pool) {
     fresh_pool();
     unsynced();
     CHECK(!MAIL_STEPS(0, "mail", "sync", ACCOUNT));
     size_t pool = mail_in(HEAP_POOL_PSRAM), sram = mail_in(HEAP_POOL_SRAM);
-#ifdef SOS_FS_EXT4
+#if SOS_BOARD_PLUS2
     // Its work state and the folder's state too (#1166). SRAM keeps only the login job, which
     // holds the account's secrets (psram.md §3.3): about 8 KB here.
     CHECK(pool >= 32 * 1024 + mail_sync_size(500) && pool < 56 * 1024 + mail_sync_size(500));
@@ -1909,7 +1909,7 @@ TEST(reply_head_lands_in_the_pool) {
     fb = heap_bulk_fallbacks();
     CHECK(MAIL("mail", "reply", ACCOUNT, "1"));
     CHECK(stub_said("draft draft-1"));
-#ifdef SOS_FS_EXT4
+#if SOS_BOARD_PLUS2
     CHECK_EQ(heap_bulk_fallbacks(), fb + 5);    // and its file blocks (file_blocks_take_...)
 #else
     CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
@@ -1928,14 +1928,14 @@ TEST(sync_admitted_on_its_sram_part) {
     fill_pool();
     size_t full = sync_edge();
     drain();
-    // The two blocks: 33 KB on the board, about 37 KB here (their pointers are 8 bytes). On ext4
-    // the work state (13 KB on the board) and the folder's state too (#1166).
-#ifdef SOS_FS_EXT4
-    size_t files = mail_sync_size(500);
+    // The two blocks: 33 KB on the board, about 37 KB here (their pointers are 8 bytes). On the
+    // Plus 2 W's ext4 build the work state (13 KB on the board) and the folder's state too (#1166).
+#if SOS_BOARD_PLUS2
+    CHECK(with_pool + 44 * 1024 + mail_sync_size(500) <= full &&
+          full <= with_pool + 56 * 1024 + mail_sync_size(500));
 #else
-    size_t files = 0;
+    CHECK(with_pool + 32 * 1024 <= full && full <= with_pool + 40 * 1024);
 #endif
-    CHECK(with_pool + 32 * 1024 + files <= full && full <= with_pool + 56 * 1024 + files);
     size_t between = (with_pool + full) / 2 / 1024 * 1024;
     unsynced();
     W.budget = between;
@@ -1959,8 +1959,9 @@ TEST(sync_admitted_on_its_sram_part) {
 }
 
 // The blocks that hold file handles or are a file's buffer (FS_HEAP_FILES, #1166) by the
-// fallbacks they make with the pool full: on an ext4 build (SOS_FS_EXT4) they ask for the pool,
-// so each falls back; on a FatFs build they are SRAM's from the start and make none. With room
+// fallbacks they make with the pool full: on the Plus 2 W's ext4 build they ask for the pool, so
+// each falls back; on the Pico 2 W's they are SRAM's from the start (a fallback there would keep
+// the 64 KB reserve, which these blocks never kept) and make none. With room
 // in the pool none falls back. Each command still does its work either way.
 static size_t fallbacks_of(bool full, void (*setup)(void), void (*run)(void)) {
     fresh_pool();
@@ -2012,13 +2013,13 @@ static void run_reply(void) {
     CHECK_EQ(W.failed, 0u);
 }
 
-// With the pool full, each request for it falls back once. On ext4: `mail list` loads the
+// With the pool full, each request for it falls back once. On the Plus 2 W: `mail list` loads the
 // folder's state (1); `mail read` loads it, marks the message seen (the change loads it too),
 // loads it again and opens the viewer (4); `mail flag` loads it and changes it (2); a send's build
 // (1); a reply: its job, the state, the header's fields, the head's strings and the viewer for
-// the quote (5). On FatFs only the head's strings ask for the pool (phase 3, #1161).
-TEST(file_blocks_take_the_pool_on_ext4_only) {
-#ifdef SOS_FS_EXT4
+// the quote (5). On the Pico 2 W only the head's strings ask for the pool (phase 3, #1161).
+TEST(file_blocks_take_the_pool_on_the_plus2_only) {
+#if SOS_BOARD_PLUS2
     const size_t list = 1, read = 4, flag = 2, build = 1, reply = 5;
 #else
     const size_t list = 0, read = 0, flag = 0, build = 0, reply = 1;
@@ -2043,7 +2044,7 @@ TEST(file_blocks_take_the_pool_on_ext4_only) {
     FREED(RUN(move_admitted_on_its_sram_part));                                             \
     FREED(RUN(reply_head_lands_in_the_pool));                                               \
     FREED(RUN(sync_admitted_on_its_sram_part));                                            \
-    FREED(RUN(file_blocks_take_the_pool_on_ext4_only));
+    FREED(RUN(file_blocks_take_the_pool_on_the_plus2_only));
 #else
 #define OVER_THE_POOL
 #define POOL_CASES

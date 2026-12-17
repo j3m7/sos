@@ -325,7 +325,7 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
     }
     if (!account_there(sh, "mail compose", account))
         return;
-    // Off the stack; a DMA target: embeds a file handle (psram.md §3.2).
+    // Off the stack; small (1.3 KB), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
     compose_work_t *w = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w) {
         fail(sh, "mail compose", account, "out of memory");
@@ -865,7 +865,7 @@ static bool append_begin(shell_t *sh, send_job_t *j) {
     j->imap = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->imap));
     // Zeroed: a failure before outbox_source_open() (in append_step) ends in job_free(), whose
     // outbox_source_close() reads the open flags (#481).
-    // DMA target: embeds a file handle (psram.md §3.2)
+    // Small (856 B), so SRAM: embeds a file handle (fs.h FS_HEAP_FILES)
     j->src = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_source_size());
     if (j->imap && j->src)
         j->tls = tls_open(j->p->a.host, j->p->a.port, NULL, CONNECT_TIMEOUT_MS, TLS_USER);
@@ -1009,7 +1009,7 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
     smtp_state_t st = smtp_step(j->m, now_ms());
     if (st == SMTP_S_READY && !j->sending) {
         j->sending = true;
-        // as in append_begin(); DMA target: embeds a file handle (psram.md §3.2)
+        // as in append_begin(): small, so SRAM
         j->src = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_source_size());
         // On this frame: smtp_send() copies the pointers (the addresses stay in j->p).
         const char *rcpt[DRAFT_RCPT_MAX];
@@ -1282,7 +1282,7 @@ static const char *write_mark(const fs_cred_t *who, const reply_job_t *j) {
     size_t n = mail_reply_mark_format(&j->mark, text, sizeof(text));
     if (!n)
         return "the mark can't be written";
-    // Off the stack; a DMA target: embeds a file handle (psram.md §3.2).
+    // Off the stack; small (1 KB), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
     stage_t *st = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*st));
     if (!st)
         return "out of memory";
