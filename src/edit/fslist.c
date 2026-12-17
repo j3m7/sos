@@ -40,6 +40,10 @@ static void view_key(fshost_t *h, void *self, int key) {
             v->client->key(h, v, v->arg, list_last_key(&v->list), list_cursor(&v->list),
                            list_for_tagged(&v->list));
         break;
+    case LIST_ANSWER:
+        if (v->client->answer)
+            v->client->answer(h, v, v->arg, list_answer(&v->list), list_cursor(&v->list));
+        break;
     case LIST_QUIT:
         fshost_close(h, 0);
         break;

@@ -45,8 +45,8 @@ replace questions, and the pager's "Search: " all go through it.
   case. The same three keys cancel; any other key leaves the question open.
 - **A message** (`prompt_message()`): until the next key, cut to 127 bytes on a character's
   boundary. `prompt_progress()` stays over keys until it is replaced or cleared (for a line
-  that follows something, such as a sync). A message that arrives under an open text prompt
-  shows when the prompt closes.
+  that follows something, such as a sync). A message that arrives under an open text prompt or
+  choice shows when it closes, so a sync's words don't hide a question.
 - **Keys:** the view gives `prompt_key()` each key first, and acts on what it returns: not the
   prompt's (nothing was asked; a message is gone with the key), still typing, entered, chosen,
   or cancelled. The view keeps only which question is open (`finding`, `replacing`).
@@ -107,14 +107,23 @@ screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated
   terminal's own cursor is hidden), and one bottom row. That row is the status (the title, the
   program's own words, the console's held log count, the position `12/480`; on a narrow screen
   the position is kept whole, then the words, then the title), or the prompt of a search or a
-  row number (`prompt.c`), or a message until the next key.
+  row number (`prompt.c`), or the program's question, or a message until the next key.
 - **Keys** (mutt's and `more`'s): `j` `k` and the arrows, PgDn or Space, PgUp or `b`, `g` or
   Home, `G` or End, a number then Enter (that row), `/` (also Ctrl-F and Ctrl-W) to search and `n`
   to search again, Ctrl-L to redraw, `q` (also Ctrl-Q and Ctrl-X) to leave. Enter and the keys
-  the program names at `list_init()` are the program's: `list_key()` answers `LIST_OPEN` or
-  `LIST_KEY`, and the program reads the cursor's row. A program's keys are printable ASCII
-  characters; it can't yet take Tab, the left and right arrows or control keys, nor ask a
-  question of its own in the bottom row (#1364).
+  the program names are the program's: `list_key()` answers `LIST_OPEN` or `LIST_KEY`, and the
+  program reads the cursor's row. It names printable characters at `list_init()`, and other key
+  codes with `list_bind()` (#1364): Tab, the left and right arrows (mutt's back and open),
+  Delete, Backspace, control keys. The list's own keys stay the list's whatever is bound, and
+  while a search runs every key is the search's (Ctrl-C stops it); Esc is no use (a lone Esc
+  swallows the next key).
+- **The program's questions** (#1364): `list_ask()` opens a text prompt ("Save to folder: ")
+  and `list_choose()` a choice ("purge 3 messages? (y/n)") in the bottom row, each with an id
+  the program picks. Every key goes to it until it is answered or cancelled (Ctrl-C, Ctrl-G,
+  Ctrl-Q); then `list_key()` answers `LIST_ANSWER` and `list_answer()` has the id, the text or
+  the choice, or that it was cancelled. The question's words leave with the answer. Asking is
+  refused (false) while the user has the row: a search running, the search or row-number prompt
+  open, another question open. Rows may change while it is open; the cursor can't move.
 - **Tags** are the program's to keep, by whatever names its rows (a message's UID), since the
   list only knows indexes and those move. What the list does for them: `;` before one of the
   program's keys hands that key over as "for the tagged rows" (`list_for_tagged()`), as in mutt.
@@ -133,6 +142,14 @@ screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated
   looking at. It follows that `cursor` is not a way to move: "delete, then on to the next row"
   is `list_changed()` and then `list_goto()`, which moves the bar. A search under way is
   stopped, with a message.
+- **Rows changing at known places** (#1364): a program that knows where rows came and went
+  (new mail at the top, a message expunged) says so instead: `list_spliced()` takes splices,
+  "at row `at`, `removed` rows went and `added` came in their place", applied in order. The
+  list moves the cursor with its item (to the row now at its place if the item went), keeps it
+  on its screen row where it can, and a search under way goes on: every row it hadn't looked
+  at is still looked at once, and new rows among those are too; rows that come in where it has
+  already been are not. Splices that don't fit, or a count that doesn't match them, fall back
+  to `list_changed(l, LIST_KEEP)`.
 - **Rows that only show something else** (a tag, a flag): `list_redraw()`. The count isn't
   asked and a search goes on.
 - **The setters** (`list_set_status()`, `list_message()`, `list_set_empty()`,
@@ -229,10 +246,19 @@ program's goes to its **client** (`fslist_client_t`, every callback optional):
 - **`open`**: Enter on a row. Typically the client opens a view on top (`fshost_open()`, the
   pager, `fsedit_show()`).
 - **`key`**: one of the program's keys, with the cursor's row and whether `;` came before it.
+- **`answer`**: the program's question (`list_ask()`, `list_choose()`) was answered or
+  cancelled, with the cursor's row.
 - **`step`**: once a pass while the list is on top, for work without a key (a sync it follows,
-  then `list_changed()`); it returns when it next has such work, as a view's step does. The host
-  steps only the top view: under a message being read, neither the client's step nor a search
-  runs.
+  then `list_spliced()` or `list_changed()`); it returns when it next has such work, as a
+  view's step does. The host steps only the top view: under a message being read, neither the
+  client's step nor a search runs.
+- **Work that must not pause** (decided with #1364, for the mail reader #967): the host keeps
+  stepping only the top view. A program whose list step drives something the user watches (the
+  reader's sync, in the foreground) opens nothing on top while it runs: Enter and the keys that
+  would open a view say "syncing: wait, or Ctrl-C stops it", with Ctrl-C bound to stop it.
+  Work that must go on under a message being read (a sync in the background, out of scope for
+  #967) belongs to the view on top or outside the views; stepping covered views would be a
+  change to the host (#963), made when such a program needs it.
 - **`result`**: the view opened on top closed, with its result (a message was deleted from the
   reader, a draft saved). The list is drawn again whole after it.
 - **`closed`**, once, after the view and its memory are gone: free the program's own state.
@@ -248,9 +274,12 @@ what was searched for and the last row read).
 made-up items, 2000 without a number: the list on a board before a program uses it, and the
 short example of a client. Its items keep a number of their own, as messages keep their UID.
 Enter opens an item's details (a list on top; Enter there opens them once more, to fill the
-host's stack; `d` there deletes the item), `t` tags, `d` deletes the row and `;d` the tagged
-rows, `a` brings three new items in at the top, `s` runs a "sync" that adds two every 300 ms
-while the list is used.
+host's stack; `d` there deletes the item, the left arrow goes back), the right arrow opens them
+too, `t` tags, `d` or Delete deletes the row and `;d` the tagged rows (after a y/n question),
+Tab goes to the next "unread" (bold) row, `e` asks a question in the bottom row ("Note: ") and
+says the answer back, `a` brings three new items in at the top, `s` runs a "sync" that adds two
+every 300 ms while the list is used (a search goes on over them; Enter waits while it runs, and
+Ctrl-C stops it). Arrivals and deletes are told with `list_spliced()`.
 
 ## `edit.c`: the `edit` command
 

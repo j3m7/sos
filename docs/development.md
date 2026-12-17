@@ -881,10 +881,13 @@ An image configured with `-DSOS_TEST_COMMANDS=ON` has `listdemo [<rows>]`: the l
 console and over SSH and touches nothing on the board: no card, no settings. Use it to see a
 long list scroll and search on a real terminal, rows coming and going under the cursor, and
 views opened on top of one another. Besides the list's own keys (j, k, Space, b, g, G, a number
-then Enter, `/`, n, q): Enter opens an item's details on top, and Enter there opens them again
-until the host's stack is full; `d` in the details deletes the item; `t` tags a row, `d`
-deletes it, `;d` deletes the tagged rows; `a` brings three new items in at the top; `s` adds two
-every 300 ms, ten times, while you use the list. Not in `help`. The code is the short example
+then Enter, `/`, n, q): Enter (or the right arrow) opens an item's details on top, and Enter
+there opens them again until the host's stack is full; `d` in the details deletes the item and
+the left arrow goes back; `t` tags a row, `d` (or Delete) deletes it, `;d` deletes the tagged
+rows after a y/n question; Tab goes to the next bold row; `e` asks for a note in the bottom row
+and shows it back; `a` brings three new items in at the top; `s` adds two every 300 ms, ten
+times, while you use the list (a search goes on over them, Enter waits, Ctrl-C stops it). Not
+in `help`. The code is the short example
 of a list's client (`src/edit/listdemo.c`).
 
 ## Test commands: SD card write faults
