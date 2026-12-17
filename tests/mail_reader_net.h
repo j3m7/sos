@@ -6,6 +6,8 @@
 #ifndef SOS_TESTS_MAIL_READER_NET_H
 #define SOS_TESTS_MAIL_READER_NET_H
 
+#include <stdbool.h>
+
 #include "mail_fake_server.h"
 
 #define READER_IMAP_PORT 993
@@ -16,5 +18,6 @@ extern unsigned reader_imap_opens;          // connections opened since the test
 // as on a network; reader_net_step() starts a pass.
 extern unsigned reader_reads_per_step;
 void reader_net_step(void);
+extern bool reader_net_down;                // the connection fails before TLS is up
 
 #endif

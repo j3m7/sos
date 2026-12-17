@@ -299,6 +299,7 @@ static void poll(const char *in) {
     fake.in_len = in ? strlen(in) : 0;
     fake.in_pos = 0;
     fake_now_us += 5000;
+    reader_net_step();
     shell_poll(&sh);
 }
 
@@ -314,6 +315,7 @@ static void keys(const char *s) {
     settle();
 }
 
+#define ERASE "\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f"   // what a text prompt starts with, deleted
 #define LEFT  "\x1b[D"
 #define RIGHT "\x1b[C"
 #define CTRLC "\x03"
@@ -335,6 +337,7 @@ static unsigned nrecs;
 static mail_index_rec_t irecs[MAIL_STATE_MAX];
 static unsigned nidx;
 static bool state_trash;
+static uint32_t state_uv = UV;              // the UIDVALIDITY the state file says
 
 static void mkdirs(const char *path) {
     char p[256];
@@ -381,12 +384,19 @@ static void fresh(void) {
     accounts[n_accounts++] = ACCOUNT;
     nrecs = nidx = 0;
     state_trash = false;
+    state_uv = UV;
     size_rows = 24;
     size_cols = 80;
     fake_now_us = 1000000;
     tzshow_source(NULL);
     t_reset(24, 80);
     stub_glob_fs_set(NULL);
+    fake_imap_free(&reader_imap);
+    fake_imap_init(&reader_imap);
+    reader_imap.uidvalidity = UV;
+    reader_imap_opens = 0;
+    reader_reads_per_step = 0;
+    reader_net_down = false;
     shell_init(&sh, &io_ssh, &fake);
     fake.out_len = 0;
     fake.out[0] = '\0';
@@ -427,7 +437,7 @@ static void write_state(void) {
     static mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
     static uint8_t buf[MAIL_STATE_FILE_MAX];
     st.n = nrecs;
-    st.uidvalidity = UV;
+    st.uidvalidity = state_uv;
     st.trash = state_trash;
     size_t n = mail_fstate_write(&st, buf, sizeof(buf));
     CHECK(n > 0);
@@ -1229,6 +1239,306 @@ TEST(a_detached_session_goes_on_reading_without_drawing_and_draws_again_when_bac
     nothing_left();
 }
 
+// --- `$` and `s`: the sync and the move, against the fake IMAP server ---------------------------
+
+static void server_add(uint32_t uid);
+
+// Messages in the folder's Maildir on the card.
+static unsigned count_cur(void) {
+    fs_dir_t d;
+    static fs_stat_t fi;
+    unsigned n = 0;
+    CHECK_EQ(fs_opendir(&d, &FS_SYSTEM, MAILDIR "/cur"), FS_OK);
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0])
+        n++;
+    fs_closedir(&d);
+    return n;
+}
+
+// The server holds messages 1..n as the card's folder(n) does, "Subject <uid>", every one unseen,
+// and a folder to move to.
+static void server(unsigned n) {
+    fake_imap_free(&reader_imap);
+    fake_imap_init(&reader_imap);
+    reader_imap.uidvalidity = UV;
+    reader_imap.caps = FAKE_CAP_MOVE | FAKE_CAP_UIDPLUS | FAKE_CAP_SPECIALUSE;
+    CHECK(fake_imap_add_box(&reader_imap, "Archive", false) != NULL);
+    for (uint32_t u = 1; u <= n; u++)
+        server_add(u);
+}
+
+static void server_add(uint32_t uid) {
+    char subject[32], id[40];
+    snprintf(subject, sizeof(subject), "Subject %u", (unsigned)uid);
+    snprintf(id, sizeof(id), "<m%u@example.com>", (unsigned)uid);
+    fake_imap_add_id(&reader_imap, uid, 0, subject, id);
+}
+
+// Passes until the reader's job has ended (the lock is the job's, so it tells), then the ones the
+// end sets going.
+static void job_ends(void) {
+    for (int i = 0; i < 20000 && lock_held(); i++)
+        poll(NULL);
+    CHECK(!lock_held());
+    settle();
+}
+
+// The bottom row says `what` (a message or the status).
+static bool says(const char *what) {
+    bool ok = shows(t_rows - 1, what);
+    if (!ok) {
+        printf("expected on the bottom row: %s\n", what);
+        dump();
+    }
+    return ok;
+}
+
+// The sync of a folder the card has (messages 1..3) while the server has two more.
+TEST(a_sync_brings_new_mail_above_and_the_cursor_stays_on_its_message) {
+    fresh();
+    folder(3);
+    server(5);
+    reader_reads_per_step = 1;                          // many passes: the list is used meanwhile
+    run_mail("mail");
+    size_t out0 = fake.out_len;
+    keys("j");                                          // on Subject 2
+    CHECK_EQ(cursor_row(), 1);
+    CHECK(shows(1, "Subject 2"));
+    poll("$");
+    poll(NULL);
+    CHECK(lock_held());                                 // the job's
+    CHECK(says("syncing"));                             // the progress is the status row
+    poll("j");                                          // the list moves while it runs...
+    poll(NULL);
+    CHECK(shows(cursor_row(), "Subject 1"));
+    poll("\r");                                         // ...but opens nothing on top
+    poll(NULL);
+    CHECK(says("syncing: wait, or Ctrl-C stops it"));
+    CHECK_EQ(row_with("Body of message"), -1);
+    poll("k");
+    CHECK(lock_held());
+    job_ends();
+    CHECK(says("INBOX: 2 new"));
+    CHECK(shows(0, "Subject 5") && shows(1, "Subject 4") && shows(2, "Subject 3"));
+    CHECK(shows(3, "Subject 2") && shows(4, "Subject 1"));
+    CHECK(shows(cursor_row(), "Subject 2"));            // by UID, on the same screen row it was
+    CHECK_EQ(cursor_row(), 3);
+    CHECK_EQ(count_cur(), 5u);
+    CHECK_EQ(fake.out_len, out0);                       // nothing reached the terminal
+    keys("d");                                          // the reader is usable at once
+    CHECK(shows(3, "D"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_message_gone_from_the_server_goes_and_the_list_says_so) {
+    fresh();
+    folder(3);
+    server(3);
+    fake_imap_drop(&reader_imap, 3);
+    run_mail("mail");
+    CHECK(shows(0, "Subject 3"));                       // the cursor is on it
+    keys("$");
+    job_ends();
+    CHECK(says("the message you were on is gone; INBOX: 0 new, 1 removed"));
+    CHECK(row_with("Subject 3") < 0);
+    CHECK(shows(0, "Subject 2") && shows(1, "Subject 1"));
+    CHECK_EQ(cursor_row(), 0);                          // the same index
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_folder_never_synced_is_filled_by_the_sync_inbox_and_another) {
+    fresh();
+    server(3);
+    run_mail("mail");
+    CHECK(row_with("not synced yet: $ syncs INBOX") >= 0);
+    keys("$");
+    job_ends();
+    CHECK(says("INBOX: 3 new"));
+    CHECK(shows(0, "Subject 3") && shows(2, "Subject 1"));
+    CHECK_EQ(cursor_row(), 0);                          // on the first unread
+    keys("q");
+    nothing_left();
+    fresh();                                            // a folder that isn't INBOX
+    server(2);
+    run_mail("mail open work Archive");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(row_with("not synced yet: $ syncs Archive") >= 0);
+    keys("$");
+    job_ends();
+    CHECK(says("Archive: 2 new"));
+    CHECK(shows(0, "Subject 2") && shows(1, "Subject 1"));
+    keys("j" "d");                                      // changes go to that folder's state
+    CHECK(shows(1, "D"));
+    keys("q");
+    run_mail("mail open work INBOX");
+    CHECK(row_with("not synced yet: $ syncs INBOX") >= 0);    // and not to INBOX's
+    keys("q");
+    nothing_left();
+}
+
+TEST(ctrl_c_stops_a_sync_wherever_it_is_and_the_lock_and_the_list_are_free) {
+    static const int passes[] = {0, 1, 3, 8, 20, 26, 30, 34, 38, 42, 120};
+    for (unsigned k = 0; k < sizeof(passes) / sizeof(passes[0]); k++) {
+        fresh();
+        folder(2);
+        server(8);
+        reader_reads_per_step = 1;                      // a sync of many passes
+        run_mail("mail");
+        poll("$");
+        for (int i = 0; i < passes[k]; i++)
+            poll(NULL);
+        bool running = lock_held();
+        keys(CTRLC);
+        CHECK(!lock_held());
+        if (running)
+            CHECK(says("sync stopped; what it downloaded is kept"));
+        CHECK(shell_raw_mode(&sh));
+        if (count_cur() > 2) {                          // what it had downloaded is on the list,
+            char top[16];                               // from the index a stopped sync leaves
+            snprintf(top, sizeof(top), "Subject %u", count_cur());
+            CHECK(shows(0, top));
+        }
+        keys("j");                                      // the reader is usable
+        keys("k");
+        CHECK(!lock_held());
+        reader_reads_per_step = 0;
+        keys("$");                                      // and the next sync finishes the folder
+        job_ends();
+        CHECK(says("INBOX:"));
+        CHECK(shows(0, "Subject 8") && shows(7, "Subject 1"));
+        keys("q");
+        nothing_left();
+    }
+}
+
+TEST(a_sync_with_the_lock_taken_or_no_network_or_no_memory_says_why_and_changes_nothing) {
+    fresh();
+    folder(2);
+    server(4);
+    run_mail("mail");
+    CHECK(mail_lock_take());                            // another shell's mail command
+    keys("$");
+    CHECK(says("busy: a mail command is running in another shell"));
+    CHECK(lock_held());                                 // still theirs
+    mail_lock_release();
+    CHECK_EQ(reader_imap_opens, 0u);
+    reader_net_down = true;                             // no network
+    keys("$");
+    job_ends();
+    CHECK(says("connection refused"));
+    CHECK(!lock_held());
+    CHECK(row_with("Subject 3") < 0);
+    reader_net_down = false;
+    low_memory = true;                                  // no memory: the sync's own sentence
+    keys("$");
+    job_ends();
+    CHECK(says("not enough free memory"));
+    CHECK(!lock_held());
+    CHECK_EQ(reader_imap_opens, 1u);                    // the network attempt, and nothing since
+    low_memory = false;
+    keys("$");                                          // all of it is fine afterwards
+    job_ends();
+    CHECK(says("INBOX: 2 new"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(s_moves_the_message_by_uid_though_the_list_has_been_renumbered_under_the_reader) {
+    fresh();
+    folder(3);
+    server(5);
+    run_mail("mail");
+    size_t out0 = fake.out_len;
+    keys("j");                                          // on Subject 2 (the message, UID 2)
+    CHECK(shows(cursor_row(), "Subject 2"));
+    // Another shell's sync brings two newer messages: every number `mail list` shows has changed
+    // by two, and this reader hasn't looked yet.
+    for (uint32_t u = 4; u <= 5; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+        put_message(u, 0);
+    }
+    write_state();
+    write_index();
+    keys("s");
+    CHECK(says("Move to folder:"));
+    keys("Archive\r");
+    job_ends();
+    CHECK(says("moved to Archive"));
+    CHECK(state_rec(2)->state & MAIL_REC_MOVE);         // message 2, by its UID
+    CHECK(!(state_rec(3)->state & MAIL_REC_MOVE) && !(state_rec(1)->state & MAIL_REC_MOVE));
+    CHECK(row_with("Subject 2") < 0);                   // the row left the list
+    CHECK(shows(0, "Subject 5") && shows(3, "Subject 1"));   // and the other shell's mail is here
+    CHECK(!lock_held());
+    CHECK_EQ(fake.out_len, out0);
+    keys("$");                                          // the next sync does it on the server
+    job_ends();
+    CHECK(says("INBOX:") && strstr(t_line(t_rows - 1), "1 moved"));
+    CHECK_EQ(reader_imap.nops, 1u);
+    CHECK_EQ(reader_imap.ops[0].uid, 2u);
+    CHECK(!strcmp(reader_imap.ops[0].to, "Archive"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(s_from_the_message_view_asks_in_the_list_and_remembers_the_folder) {
+    fresh();
+    folder(3);
+    server(3);
+    run_mail("mail");
+    keys("\r");                                         // read Subject 3
+    CHECK(row_with("Body of message 3") >= 0);
+    keys("s");                                          // the pager closes, the list asks
+    CHECK(says("Move to folder:"));
+    keys("Archive\r");
+    job_ends();
+    CHECK(says("moved to Archive"));
+    CHECK(state_rec(3)->state & MAIL_REC_MOVE);
+    CHECK(shows(0, "Subject 2"));
+    keys("s");                                          // the last answer is there to accept
+    CHECK(says("Move to folder: Archive"));
+    keys("\x03");                                       // Ctrl-C: nothing is moved
+    CHECK(!(state_rec(2)->state & MAIL_REC_MOVE));
+    CHECK(!lock_held());
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_move_that_is_refused_says_so_and_the_row_stays) {
+    fresh();
+    folder(3);
+    server(3);
+    run_mail("mail");
+    keys("d" "k" "s");                                  // a marked row isn't moved, as for the other keys
+    CHECK(says("deleted: u undeletes"));
+    keys("j");
+    keys("sNowhere\r");                                 // a folder the server doesn't list
+    job_ends();
+    CHECK(says("no such folder on the server"));
+    CHECK(shows(0, "Subject 3"));
+    CHECK(!(state_rec(2)->state & MAIL_REC_MOVE));
+    keys("s" ERASE "INBOX\r");                          // the folder it is in (the last answer is
+                                                        // there to edit: a typing mistake is mended)
+    job_ends();
+    CHECK(says("that's the folder the message is in"));
+    keys("s" ERASE "\r");                               // no name
+    CHECK(says("no folder given"));
+    CHECK(!lock_held());
+    // The folder was reset (another shell's sync) between `s` and the answer.
+    keys("s");
+    CHECK(says("Move to folder:"));
+    state_uv = UV + 1;
+    write_state();
+    keys(ERASE "Archive\r");
+    job_ends();
+    CHECK(says("the folder was reset since"));
+    CHECK(!lock_held());
+    keys("q");
+    nothing_left();
+}
+
 TEST_MAIN(
     RUN(a_detached_session_goes_on_reading_without_drawing_and_draws_again_when_back);
     RUN(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread);
@@ -1257,4 +1567,12 @@ TEST_MAIN(
     RUN(a_card_pulled_out_keeps_the_rows_it_showed_and_touches_nothing);
     RUN(a_card_replaced_closes_the_reader_with_the_card_layers_words);
     RUN(the_rows_follow_the_width_the_date_goes_first_then_the_sender_shortens);
+    RUN(a_sync_brings_new_mail_above_and_the_cursor_stays_on_its_message);
+    RUN(a_message_gone_from_the_server_goes_and_the_list_says_so);
+    RUN(a_folder_never_synced_is_filled_by_the_sync_inbox_and_another);
+    RUN(ctrl_c_stops_a_sync_wherever_it_is_and_the_lock_and_the_list_are_free);
+    RUN(a_sync_with_the_lock_taken_or_no_network_or_no_memory_says_why_and_changes_nothing);
+    RUN(s_moves_the_message_by_uid_though_the_list_has_been_renumbered_under_the_reader);
+    RUN(s_from_the_message_view_asks_in_the_list_and_remembers_the_folder);
+    RUN(a_move_that_is_refused_says_so_and_the_row_stays);
 )

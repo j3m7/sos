@@ -24,6 +24,7 @@
 fake_imap_t reader_imap;
 unsigned reader_imap_opens;
 unsigned reader_reads_per_step;
+bool reader_net_down;
 
 bool timesync_clock_set(void) {
     return true;
@@ -103,6 +104,7 @@ tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t
         reader_imap_opens++;
         fake_imap_connect(&reader_imap);
         c->io = fake_imap_io(&reader_imap);
+        c->fail = reader_net_down;
     } else {
         c->fail = true;                     // no SMTP server here: sending is PR 8's
     }
