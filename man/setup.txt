@@ -8,9 +8,10 @@ DESCRIPTION
     Asks, in order: a new console password if none is set (8 to 64 characters,
     not echoed, twice), the Wi-Fi network (SSID; Tab offers the networks
     around) and its password (not echoed;
-    empty for an open network), and a public key to trust (paste one
+    empty for an open network), and a public key to trust for root (paste one
     authorized_keys line, e.g. ~/.ssh/id_ed25519.pub). Enter keeps the value
-    shown in brackets; Ctrl-C cancels without changing anything.
+    shown in brackets; Ctrl-C cancels without changing anything. Other users,
+    and keys for them, are added afterwards with 'user add' and 'key add'.
 
     Each answer is saved in flash at once. Wi-Fi connects in the background,
     and once the board has a network and a trusted key the SSH server starts;
@@ -22,4 +23,4 @@ DESCRIPTION
     new owner.
 
 SEE ALSO
-    passwd, wifi, key, config, ssh
+    passwd, wifi, key, user, config, ssh
