@@ -1,5 +1,5 @@
 # lwext4 (lib/lwext4, docs/design/ext4.md §5.1): its sources and include paths, for the host
-# tests and the test image. lwext4 reads SOS's configuration from
+# tests and every image with a card. lwext4 reads SOS's configuration from
 # config/lwext4/generated/ext4_config.h. Its files are compiled without SOS's warning set, as
 # the other copies are; SOS's own files over it (src/fs/ext4_*.c) are not.
 

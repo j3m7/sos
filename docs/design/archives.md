@@ -1,5 +1,11 @@
 # Download, checksums, gzip and tar: design note
 
+Status (2026-12-16): built and merged, every phase of §9 (#265): checksums (PR #269), `fetch` over
+https (#270) and plain http (#272), zlib with `gunzip` and `zcat` (#271), `tar tf`/`tar xf`
+(#274), `gzip` (#273), `tar cf`/`tar czf` (#277), and the follow-ups of phase 8, the SHA-256
+block (#281) and Lua's `sos.hashfile` (#283). Pipes carry binary data since
+[binary-pipes.md](binary-pipes.md) (#320).
+
 Decision (the user's, 2026-11-27): **SOS gets enough file tooling to download a file, verify it
 and unpack it on the board, and to make archives:** `fetch`, `sha1sum`/`sha256sum`/`sha512sum`,
 `gzip`/`gunzip`/`zcat`, and `tar`. The commands use the Unix names. They were first built for

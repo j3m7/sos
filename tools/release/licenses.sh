@@ -4,13 +4,14 @@
 #
 # The license texts an image built from a release must ship with: SOS's LICENSE and
 # THIRD_PARTY.md, and the license of each library an image links (BSD, MIT, Apache-2.0, zlib and
-# FatFs's terms ask for their notice to go with a binary; wolfSSL's GPL with the source offer).
+# FatFs's terms ask for their notice to go with a binary; wolfSSL's GPL and lwext4's with the
+# source offer).
 # The Wi-Fi driver's two licenses are among them: every target with networking links it, and a
 # license text is not the driver (a release publishes no image, docs/design/build-targets.md §6).
 # Published with every release, for anyone who builds and passes an image on. Run with the SDK the release builds with (.github/workflows/release.yml,
 # the deps job), like tools/release/deps.sh: the Pico SDK at $PICO_SDK_PATH, the submodules in lib/ unless
-# WOLFSSL_ROOT, WOLFSSH_ROOT, LUA_ROOT or ZLIB_ROOT name other trees, the SD card library and
-# FatFs from their copies in this repository (lib/sdcard, lib/fatfs), and the C
+# WOLFSSL_ROOT, WOLFSSH_ROOT, LUA_ROOT or ZLIB_ROOT name other trees, the SD card library,
+# FatFs and lwext4 from their copies in this repository (lib/sdcard, lib/fatfs, lib/lwext4), and the C
 # library's license at $NEWLIB_LICENSE (default: the Arch package's, as in the release
 # container). OUTDIR is relative to the repository's top.
 # The list follows what the release preset's image links (its link map, 2026-12-06: the others
@@ -24,6 +25,7 @@
 # written with a gap.
 
 set -euo pipefail
+export LC_ALL=C     # a glob's order is the locale's: the same bytes wherever this runs
 cd "$(dirname "$0")/../.."
 root=$PWD
 
@@ -37,6 +39,10 @@ wolfssl=${WOLFSSL_ROOT:-$root/lib/wolfssl}
 wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
 sdcard=$root/lib/sdcard
 fatfs=$root/lib/fatfs
+lwext4=$root/lib/lwext4
+# What the build takes of lwext4. The two variables are the test's, for a list that is wrong.
+lwext4_list=${LWEXT4_LIST:-$root/cmake/lwext4.cmake}
+lwext4_users=${LWEXT4_USERS:-$root/CMakeLists.txt}
 lua=${LUA_ROOT:-$root/lib/lua}
 zlib=${ZLIB_ROOT:-$root/lib/zlib}
 newlib=${NEWLIB_LICENSE:-/usr/share/licenses/arm-none-eabi-newlib/COPYING.NEWLIB}
@@ -74,6 +80,52 @@ take "$wolfssl/LICENSING" wolfssl
 take "$wolfssh/LICENSING" wolfssh
 take "$sdcard/LICENSE" sd-card-library
 take "$fatfs/LICENSE.txt" fatfs
+# lwext4 (the card's file system since ext4.md §17, step 1) has no one notice: each file is
+# under the one in its header, and they differ (BSD-3-Clause with several sets of names; the
+# hash's with RSA Data Security's MD4 notice; queue.h's and tree.h's own BSD notices;
+# ext4_extent.c GPL-2.0-or-later). So lwext4.txt is the leading comment of every file the image
+# builds or includes, each under its path: every source but ext4_xattr.c (not built: extended
+# attributes are compiled out, cmake/lwext4.cmake) and every header. Upstream's LICENSE, the
+# GPL-2.0 text ext4_extent.c's notice refers to, goes beside it (THIRD_PARTY.md).
+: > "$dir/licenses/lwext4.txt"
+for f in "$lwext4"/src/*.c "$lwext4"/include/*.h "$lwext4"/include/misc/*.h; do
+    [[ $f == */src/ext4_xattr.c ]] && continue
+    [[ -s $f ]] || { echo "licenses: no $f" >&2; exit 1; }
+    notice=$(sed '/^[[:space:]]*#\|^[A-Za-z_]/,$d' "$f")
+    grep -qi 'copyright' <<<"$notice" ||
+        { echo "licenses: no notice at the top of $f" >&2; exit 1; }
+    printf '==== lwext4: %s ====\n%s\n\n' "${f#"$lwext4"/}" "$notice" >> "$dir/licenses/lwext4.txt"
+done
+# Every file of LWEXT4_SOURCES (cmake/lwext4.cmake), the list an image builds, is among them:
+# one added there under a directory the loop above doesn't read stops here instead of shipping
+# without its notice. The list is named once in its file, so nothing is added to it out of this
+# check's sight. ext4_xattr.c is in a list of its own, and CMakeLists.txt may name neither it
+# nor that list until this script takes its notice too.
+# shellcheck disable=SC2016  # ${LWEXT4_DIR} is CMake's text, matched as it stands
+lwext4_var='${LWEXT4_DIR}/'
+[[ -s $lwext4_list && -s $lwext4_users ]] ||
+    { echo "licenses: no $lwext4_list or no $lwext4_users" >&2; exit 1; }
+named=$(grep -c 'LWEXT4_SOURCES' "$lwext4_list" || true)
+[[ $named == 1 ]] ||
+    { echo "licenses: $lwext4_list names LWEXT4_SOURCES $named times: the list is read where it is set, once" >&2; exit 1; }
+built_list=$(awk '/^set\(LWEXT4_SOURCES/ { on = 1; sub(/^set\(LWEXT4_SOURCES/, "") }
+    on { sub(/#.*/, ""); end = sub(/\).*/, ""); for (i = 1; i <= NF; i++) print $i; if (end) exit }' \
+    "$lwext4_list")
+built=0
+while read -r s; do
+    [[ -n $s ]] || continue
+    [[ $s == "$lwext4_var"* ]] ||
+        { echo "licenses: cmake/lwext4.cmake builds $s, which isn't under lib/lwext4" >&2; exit 1; }
+    grep -qxF "==== lwext4: ${s#"$lwext4_var"} ====" "$dir/licenses/lwext4.txt" ||
+        { echo "licenses: cmake/lwext4.cmake builds $s, and its notice wasn't taken" >&2; exit 1; }
+    built=$((built + 1))
+done <<< "$built_list"
+((built >= 1)) || { echo "licenses: no lwext4 sources read from cmake/lwext4.cmake" >&2; exit 1; }
+if grep -q 'LWEXT4_XATTR_SOURCES\|ext4_xattr' "$lwext4_users"; then
+    echo "licenses: $lwext4_users builds ext4_xattr.c, and its notice isn't taken" >&2
+    exit 1
+fi
+take "$lwext4/LICENSE" lwext4-gpl-2.0
 take "$zlib/LICENSE" zlib
 take src/shell/UNICODE-LICENSE.txt unicode              # the column-width table's data
 # Lua's license is the comment at the end of lua.h, from its copyright line to the comment's end.
