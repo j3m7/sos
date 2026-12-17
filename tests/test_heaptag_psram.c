@@ -42,12 +42,6 @@ void psheap_lock_exit(void) {
     lock_depth--;
 }
 
-static unsigned pressures;
-void dirtable_pressure(void);
-void dirtable_pressure(void) {
-    pressures++;
-}
-
 // Take all the pool will give, under HEAP_HEALTH; give it back with drain().
 static void *fill[64];
 static void fill_pool(void) {
@@ -70,7 +64,6 @@ static void fresh(void) {
     psheap_reset_for_test();
     CHECK(psheap_init(region, POOL));
     free_now = SIZE_MAX;
-    pressures = 0;
 }
 
 TEST(bulk_goes_to_the_pool_and_counts_there) {
@@ -146,7 +139,6 @@ TEST(a_full_pool_falls_back_keeping_the_reserve) {
     CHECK(heap_zalloc_in(HEAP_HEALTH, HEAP_BULK, 2000) == NULL);
     CHECK(heap_alloc_reserved_in(HEAP_HEALTH, HEAP_BULK, 2000) == NULL);
     CHECK_EQ(heap_bulk_fallbacks(), fb + 4);
-    CHECK(pressures >= 1);                                  // an SRAM refusal: SRAM's tables
     void *beside = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, 500);  // fits beside the reserve
     CHECK(beside != NULL && !psheap_owns(beside));
     free_now = SIZE_MAX;
@@ -156,10 +148,9 @@ TEST(a_full_pool_falls_back_keeping_the_reserve) {
 }
 
 // The unreserved form: the pool first; a full pool sends it to SRAM, counted, into the reserve if
-// need be, as the plain heap_alloc() it replaces, with no pressure raised.
+// need be, as the plain heap_alloc() it replaces.
 TEST(unreserved_bulk_uses_the_pool_then_sram) {
     fresh();
-    pressures = 0;
     char *p = heap_alloc_bulk_unreserved(HEAP_HEALTH, 1000);
     CHECK(p != NULL && psheap_owns(p));
     memset(p, 0x5a, 1000);
@@ -178,25 +169,10 @@ TEST(unreserved_bulk_uses_the_pool_then_sram) {
     CHECK(a != NULL && !psheap_owns(a));
     CHECK(z != NULL && !psheap_owns(z));
     CHECK_EQ(heap_bulk_fallbacks(), fb + 2);
-    CHECK_EQ(pressures, 0);
     free_now = SIZE_MAX;
     heap_release(HEAP_HEALTH, a);
     heap_release(HEAP_HEALTH, z);
     drain();
-    CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
-}
-
-// The pool refusing raises no pressure: SRAM's tables giving memory back doesn't help it.
-TEST(a_pool_refusal_raises_no_pressure) {
-    fresh();
-    void *all = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free());
-    CHECK(psheap_owns(all));
-    char *grow = heap_realloc_reserved(HEAP_HEALTH, all, POOL * 2);
-    CHECK(grow == NULL);
-    grow = heap_realloc_or_reclaim(HEAP_HEALTH, all, POOL * 2);
-    CHECK(grow == NULL);
-    CHECK_EQ(pressures, 0);
-    heap_release(HEAP_HEALTH, all);
     CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
 }
 
@@ -287,7 +263,6 @@ TEST(a_fallen_back_block_grows_keeping_the_reserve) {
     CHECK(p != NULL && !psheap_owns(p));
     free_now = HEAP_RESERVE + 6000;         // the growth fits, the new block (8 KB) doesn't
     CHECK(heap_realloc_in(HEAP_EDIT, HEAP_BULK, p, 8192) == NULL);
-    CHECK(pressures >= 1);
     char *q = heap_realloc_in(HEAP_EDIT, HEAP_BULK, p, 1024);
     CHECK(q != NULL);
     free_now = SIZE_MAX;
@@ -298,17 +273,14 @@ TEST(a_fallen_back_block_grows_keeping_the_reserve) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
-// More than SRAM's whole heap: refused without dropping the directory tables for nothing.
-TEST(beyond_sram_raises_no_pressure) {
+// More than SRAM's whole heap: refused.
+TEST(beyond_sram_is_refused) {
     fresh();
     fill_pool();
-    pressures = 0;
     CHECK(heap_alloc_in(HEAP_HEALTH, HEAP_BULK, 7 * 1024 * 1024) == NULL);
     CHECK(heap_alloc_or_reclaim_in(HEAP_HEALTH, HEAP_BULK, 7 * 1024 * 1024) == NULL);
-    CHECK_EQ(pressures, 0);
     CHECK(heap_alloc_in(HEAP_HEALTH, HEAP_BULK, SIZE_MAX) == NULL);
     CHECK(heap_zalloc_in(HEAP_HEALTH, HEAP_BULK, SIZE_MAX - 3) == NULL);
-    CHECK_EQ(pressures, 0);
     drain();
     CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
 }
@@ -324,10 +296,8 @@ TEST(alloc_from_one_pool) {
     CHECK(heap_tag_used_in(HEAP_HEALTH, HEAP_POOL_PSRAM) >= 1000);
     CHECK(heap_tag_used_in(HEAP_HEALTH, HEAP_POOL_SRAM) >= 1000);
     fill_pool();
-    pressures = 0;
     CHECK(heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, 1000) == NULL);    // full: no fallback
     CHECK_EQ(heap_bulk_fallbacks(), fb);
-    CHECK_EQ(pressures, 0);
     CHECK(heap_alloc_from(HEAP_NET, HEAP_POOL_PSRAM, 64) == NULL);  // never in PSRAM
     drain();
     heap_release(HEAP_HEALTH, p);
@@ -384,13 +354,12 @@ TEST_MAIN(
     RUN(net_never_goes_to_the_pool);
     RUN(zalloc_in_the_pool_is_zero);
     RUN(a_full_pool_falls_back_keeping_the_reserve);
-    RUN(a_pool_refusal_raises_no_pressure);
     RUN(realloc_stays_in_the_pool);
     RUN(sram_blocks_keep_their_rules);
     RUN(a_move_takes_the_lock_step_by_step);
     RUN(alloc_or_reclaim_in);
     RUN(a_fallen_back_block_grows_keeping_the_reserve);
-    RUN(beyond_sram_raises_no_pressure);
+    RUN(beyond_sram_is_refused);
     RUN(alloc_from_one_pool);
     RUN(pool_info);
     RUN(pool_figures);

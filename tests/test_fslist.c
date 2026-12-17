@@ -93,8 +93,6 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
 void shell_job_failed(shell_t *sh) { (void)sh; }
 
 size_t heap_free(void) { return (size_t)512 * 1024; }
-void dirtable_reclaim(void);
-void dirtable_reclaim(void) {}
 // A block can be refused (heap_zalloc_in() wrapped at link time, tests/CMakeLists.txt; the
 // host's comes from it as well, so the test says when).
 static bool no_block;

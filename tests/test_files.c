@@ -202,19 +202,10 @@ bool shell_file_skip(shell_t *s) {
 #define SHELL_PIPE_STUB_OWN_FILE_MARKS
 #include "shell_pipe_stub.h"
 
-// The heap as core/heaptag.c reads it (weak there): no limit unless a test sets one, and the
-// directory tables' side of a reclaim, which gives back `tables_hold` bytes (#1088).
+// The heap as core/heaptag.c reads it (weak there): no limit unless a test sets one.
 static size_t files_free = SIZE_MAX;
 size_t heap_free(void) {
     return files_free;
-}
-void dirtable_reclaim(void);
-static size_t tables_hold;
-static unsigned reclaims;
-void dirtable_reclaim(void) {
-    reclaims++;
-    files_free += tables_hold;
-    tables_hold = 0;
 }
 
 static void term_out(shell_t *s, const char *buf, size_t len) {
@@ -499,19 +490,12 @@ TEST(cat_takes_a_quoted_or_escaped_name_with_a_space) {
     CHECK_OUT("hello\n");
 }
 
-// The names' copy is refused while the directory tables hold the memory: they give it back and
-// cat goes on (#1088); without them it says so.
-TEST(cat_short_of_memory_asks_the_directory_tables) {
+// The names' copy refused: cat says so.
+TEST(cat_short_of_memory_says_so) {
     setup();
     files_free = HEAP_RESERVE + 4;
-    reclaims = 0;
     run("cat my file");
     CHECK_OUT("cat: out of memory\n");
-    CHECK_EQ(reclaims, 1);
-    tables_hold = 1 << 20;
-    run("cat my file");
-    CHECK_OUT("cat: my: no such file\ncat: file: no such file\n");
-    CHECK_EQ(reclaims, 2);
     files_free = SIZE_MAX;
 }
 
@@ -1361,7 +1345,7 @@ TEST_MAIN(
     RUN(table_check_finds_the_entry_that_breaks_the_rule);
     RUN(cat_takes_a_quoted_or_escaped_name_with_a_space);
     RUN(cat_takes_files);
-    RUN(cat_short_of_memory_asks_the_directory_tables);
+    RUN(cat_short_of_memory_says_so);
     RUN(cat_prints_several_files_and_goes_on_past_a_missing_one);
     RUN(file_forms_over_several_files);
     RUN(cp_and_mv_take_two_words_with_spaces);

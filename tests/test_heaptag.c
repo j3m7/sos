@@ -92,94 +92,18 @@ TEST(reserved_realloc_counts_the_whole_block) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
-// The directory tables' side of an admission (files/dirtable.c in the firmware; weak in heaptag.c):
-// giving their memory back here frees `reclaimable`.
-void dirtable_reclaim(void);
-static size_t reclaimable;
-static unsigned reclaims;
-void dirtable_reclaim(void) {
-    reclaims++;
-    free_now += reclaimable;
-    reclaimable = 0;
-}
-
-// An admission that checks the heap itself asks the tables first when it's short (#1008 §3.5).
-TEST(an_admission_short_of_memory_reclaims_and_looks_again) {
+// An admission looks at the heap as it is.
+TEST(an_admission_looks_at_the_heap) {
     free_now = 100000;
-    reclaims = 0;
-    reclaimable = 32000;
-    CHECK(heap_admits(100000));             // room: the tables aren't asked
-    CHECK_EQ(reclaims, 0);
-    CHECK(heap_admits(120000));             // short: the tables give 32000 back, then it fits
-    CHECK_EQ(reclaims, 1);
-    CHECK_EQ(free_now, 132000);
-    CHECK(!heap_admits(200000));            // short even then: refused, the tables asked
-    CHECK_EQ(reclaims, 2);
+    CHECK(heap_admits(100000));
+    CHECK(!heap_admits(100001));
     free_now = SIZE_MAX;
-}
-
-// A main-loop caller refused memory asks the tables and tries once more (#1081).
-TEST(an_allocation_refused_reclaims_and_tries_again) {
-    free_now = HEAP_RESERVE + 1000;
-    reclaims = 0;
-    reclaimable = 0;
-    char *p = heap_alloc_or_reclaim(HEAP_EDIT, 500);    // room: the tables aren't asked
-    CHECK(p != NULL);
-    CHECK_EQ(reclaims, 0);
-    reclaimable = 4000;
-    char *q = heap_realloc_or_reclaim(HEAP_EDIT, p, 3000);  // short: the tables give 4000 back
-    CHECK(q != NULL);
-    CHECK_EQ(reclaims, 1);
-    p = q;
-    free_now = HEAP_RESERVE + 1000;
-    reclaimable = 1000;
-    q = heap_realloc_or_reclaim(HEAP_EDIT, p, 8000);    // short even then: refused, p kept
-    CHECK(q == NULL);
-    CHECK_EQ(reclaims, 2);
-    CHECK(heap_alloc_or_reclaim(HEAP_FILES, 8000) == NULL);
-    CHECK_EQ(reclaims, 3);
-    CHECK_EQ(heap_tag_used(HEAP_FILES), 0);
-    free_now = SIZE_MAX;
-    heap_release(HEAP_EDIT, p);                         // still the block
-    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
-}
-
-// Off core 0's main loop (core 1, an interrupt handler) the tables aren't asked: pressure only,
-// and they go at the next poll (#1088).
-void dirtable_pressure(void);
-static unsigned pressures;
-void dirtable_pressure(void) {
-    pressures++;
-}
-static bool main_thread = true;
-bool heap_main_thread(void) {
-    return main_thread;
-}
-
-TEST(off_the_main_loop_a_reclaim_only_raises_pressure) {
-    free_now = HEAP_RESERVE + 1000;
-    reclaims = pressures = 0;
-    reclaimable = 4000;
-    main_thread = false;
-    CHECK(heap_alloc_or_reclaim(HEAP_EDIT, 3000) == NULL);
-    CHECK_EQ(reclaims, 0);
-    CHECK(pressures >= 1);                  // the refusal's, and the reclaim's
-    CHECK(!heap_admits(HEAP_RESERVE + 3000));
-    CHECK_EQ(reclaims, 0);
-    main_thread = true;
-    void *p = heap_alloc_or_reclaim(HEAP_EDIT, 3000);
-    CHECK(p != NULL);
-    CHECK_EQ(reclaims, 1);
-    free_now = SIZE_MAX;
-    heap_release(HEAP_EDIT, p);
-    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
 // The unreserved form without PSRAM: exactly heap_alloc(), into the reserve if need be, with no
-// pressure and no fallback counted (a Pico 2 W behaves as before, psram.md §4.3).
+// fallback counted (a Pico 2 W behaves as before, psram.md §4.3).
 TEST(without_psram_unreserved_bulk_is_heap_alloc) {
     size_t fb = heap_bulk_fallbacks();
-    pressures = 0;
     free_now = HEAP_RESERVE + 500;
     void *p = heap_alloc_bulk_unreserved(HEAP_FILES, 1000);
     char *z = heap_zalloc_bulk_unreserved(HEAP_FILES, 64);
@@ -189,7 +113,6 @@ TEST(without_psram_unreserved_bulk_is_heap_alloc) {
         if (z[i])
             CHECK(!"not zeroed");
     CHECK_EQ(heap_bulk_fallbacks(), fb);
-    CHECK_EQ(pressures, 0);
     free_now = SIZE_MAX;
     heap_release(HEAP_FILES, p);
     heap_release(HEAP_FILES, z);
@@ -265,9 +188,7 @@ TEST_MAIN(
     RUN(tags_are_separate);
     RUN(realloc_follows_the_size);
     RUN(reserved_realloc_counts_the_whole_block);
-    RUN(an_admission_short_of_memory_reclaims_and_looks_again);
-    RUN(an_allocation_refused_reclaims_and_tries_again);
-    RUN(off_the_main_loop_a_reclaim_only_raises_pressure);
+    RUN(an_admission_looks_at_the_heap);
     RUN(without_psram_bulk_is_sram_keeping_the_reserve);
     RUN(without_psram_from_the_pool_is_nothing);
     RUN(strdup_counts);

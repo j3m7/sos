@@ -54,9 +54,6 @@
 #include "core/memhold.h"
 #include "core/memlimit.h"
 #include "core/polltime.h"
-#if SOS_HAVE_DIRTABLE
-#include "files/dirtable.h"
-#endif
 #ifdef SOS_PSRAM_TEST
 #include "core/psramtest_board.h"
 #endif
@@ -831,17 +828,6 @@ static void mem_psram_summary(shell_t *sh) {
                  memhold_count_in(HEAP_POOL_PSRAM), (unsigned)p.free, (unsigned)p.largest);
 }
 
-// The directory tables take a new budget at once (tables over it are freed); the others when
-// their next run starts.
-static void limit_apply(memlimit_t id) {
-#if SOS_HAVE_DIRTABLE
-    if (id == MEMLIMIT_DIRTABLE)
-        dirtable_set_budget(memlimit_get(MEMLIMIT_DIRTABLE));
-#else
-    (void)id;
-#endif
-}
-
 // `mem limit [<name> <value> | <name> default | reset]` (docs/design/psram.md §7): in RAM only,
 // back to the defaults at the next boot.
 static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, const char *extra) {
@@ -860,7 +846,6 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
     }
     if (!strcmp(name, "reset") && !value) {
         memlimit_reset();
-        limit_apply(MEMLIMIT_DIRTABLE);
         shell_printf(sh, "mem limit: all back to the defaults\n");
         return;
     }
@@ -887,14 +872,12 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
                           (unsigned)in->max, in->unit);
         else
             shell_eprintf(sh, "usage: mem limit [<name> <value>[K|M] | <name> default | reset]; "
-                              "the names: lua lua-psram dirtable tar gzip-window gzip-mem\n");
+                              "the names: lua lua-psram tar gzip-window gzip-mem\n");
         shell_job_failed(sh);
         return;
     }
-    limit_apply(id);
-    shell_printf(sh, "%s: %u %s (default %u)%s\n", name, (unsigned)memlimit_get(id), in->unit,
-                 (unsigned)in->def, id == MEMLIMIT_DIRTABLE ? ", now"
-                                                            : ", from the next start");
+    shell_printf(sh, "%s: %u %s (default %u), from the next start\n", name,
+                 (unsigned)memlimit_get(id), in->unit, (unsigned)in->def);
 }
 
 #ifdef SOS_STACK_TRACE
@@ -2992,7 +2975,6 @@ static const shell_word_t mem_stack_words[] = {W("reset"), W("sync"), END};
 static const shell_word_t mem_limit_value_words[] = {W("default"), END};
 static const shell_word_t mem_limit_words[] = {
     {"lua", mem_limit_value_words, 0}, {"lua-psram", mem_limit_value_words, 0},
-    {"dirtable", mem_limit_value_words, 0},
     {"tar", mem_limit_value_words, 0}, {"gzip-window", mem_limit_value_words, 0},
     {"gzip-mem", mem_limit_value_words, 0}, W("reset"), END};
 static const shell_word_t mem_words[] = {

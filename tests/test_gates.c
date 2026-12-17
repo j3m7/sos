@@ -163,8 +163,6 @@ static const count_t expected[] = {
     {"time/tzzone.c", 2, 0, 2, 0, 0},
     {"cron/cron.c", 1, 0, 0, 0, 1},                // cron edits; its own channel is not the console
     {"files/sdcard.c", 3, 0, 10, 0, 0},
-    {"fs/fat/dirtable_board.c", 0, 0, 1, 0, 0},
-    {"fs/fat/fsops.c", 0, 0, 1, 0, 0},
     {"files/script_fs.c", 0, 0, 1, 0, 0},          // a root shell runs scripts from /sys, /var/conf
     {"mail/mail_cmd.c", 0, 0, 3, 0, 0},
     {"man/man.c", 0, 0, 3, 0, 0},

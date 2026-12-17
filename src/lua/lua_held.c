@@ -249,8 +249,7 @@ static uint64_t entry_place(const lua_held_t *h) {
 }
 
 // A directory just opened again, moved to the place (#1036): fs_dir_seek() gets there by the
-// cluster chain over FatFs (the directory table's map when there is one), not by reading the
-// entries before it. The set found there may be gone (freed, or overlapped by a newer set that
+// cluster chain over FatFs, not by reading the entries before it. The set found there may be gone (freed, or overlapped by a newer set that
 // starts earlier: FatFs's dir_read() then skips its secondary entries to the next set), which
 // leaves the next entry after the place first. A place at or past the directory's end (one
 // removed and made again with the same identity, shorter) reads as the end. A place is the

@@ -244,48 +244,16 @@ job: the question and its `yes` with the card already held (`sdcard_say_held()`)
 The frame's `pass_names` and `last` are the probe's: "pass 1/2 writing", and "format the card
 next: 'sd format'".
 
-## `dirtable.c`, `dirtable_ff.c`, `dirtable_board.c`: directory tables (#1008, `SOS_FEATURE_DIRTABLE`)
+## SOS's changes to FatFs's directories (`lib/fatfs/source/ff.c`)
 
-`dirtable_ff.c` and `dirtable_board.c` are in `src/fs/fat/` since #1198 (FatFs's code, behind the
-backend); `dirtable.c` stays here.
-
-An in-RAM index of large directories, so FatFs finds a name or a free run of entries without
-scanning the directory ([design](../../docs/design/dir-table.md)). **On by default** since
-2026-12-06 (§11 phase 5); `-DSOS_FEATURE_DIRTABLE=OFF` builds without them.
-
-- **`dirtable.c`** (pure C, host tested): one table per large directory (at most 4, 32 KB in all,
-  512-byte chunks): sorted 16-bit name keys (`namehash.c`'s FNV-1a, folded), a used-entry bitmap,
-  and a map of the directory's cluster numbers (§4.7), so a seek skips the FAT. Marks for
-  directories too big or out of memory, eviction, the idle release, the pressure flag.
-- **`dirtable_ff.c`**: the hooks' side in FatFs (SOS's hooks in `lib/fatfs/source/ff.c` call it from
-  `dir_find()`, `dir_alloc()`, `dir_register()`, `dir_remove()`, `dir_sdi()`, `dir_next()` and
-  `LEAVE_FF`). With `SOS_DIRTABLE_VERIFY` (Debug images and host tests) every table answer, hint
-  and cluster jump is repeated with a scan; a difference logs "dirtable self-check: ..." (error),
-  drops every table and uses the scan's answer.
-- **The directory seek in `lib/fatfs/source/ff.c`** (#1036, always built): `ffx_dir_seek()`
-  (`fs/fat/ffx.h`), a seek in an open directory by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings
-  that open a directory again go to their place with it (`src/lua/lua_held.c`); `dir_sdi()`
-  walks the chain to it, or jumps by the table's map.
-- **The directory size fix in `lib/fatfs/source/ff.c`** (#1083, a FatFs fix, so the host tests'
-  plain FatFs has it too): an exFAT
-  directory that one new name stretches by two clusters (512 B clusters and a name of 211 or more
-  characters). Unfixed FatFs, R0.16 included, either recorded the size one cluster short (sd
-  check: a cut set, lost clusters) or, for a contiguous directory or the root, failed the create
-  with `FR_INT_ERR` and lost a cluster. `dir_next()` now counts each stretch before the next.
-  Test: `a_name_that_stretches_a_directory_by_two_clusters` in `tests/test_dirtable_diff.c`.
-- **`dirtable_board.c`**: SOS's side. Memory comes from `HEAP_DIRTABLE` (`mem` lists it) through
-  `heap_alloc_reserved`, and only while the largest free block keeps the reserve + 16 KB.
-  `crypt_off()` drops every table (unmount, card lost, format); `sdcard_poll()` runs the pressure
-  drop and the 10-minute idle release. Memory refused anywhere else (`heap_alloc_reserved` for
-  another tag, TLS admission, a Lua script) raises the pressure flag (`heap_pressure()`), and the
-  next poll gives the tables back. On core 0's main loop, admissions (`heap_admits()`) and the
-  allocations that fail an operation (`heap_alloc_or_reclaim()`, #1081, #1088) take them back at
-  once and try again (`heap_reclaim()`).
-- **`sd dirtable on|off|stats`** (test builds): tables on or off (off drops them), and the counters
-  (tables, maps, bytes against the budget, lookups, hints, jumps, self-check mismatches).
-- **Tests:** `tests/test_dirtable.c` (the module against a model), `tests/test_dirtable_diff.c`
-  (FatFs with and without tables, two volumes, image against image), `fuzz_dirtable`, and
-  `tests/maildir_bench.c` (sector counts, by hand).
+- **The directory seek** (#1036): `ffx_dir_seek()` (`fs/fat/ffx.h`), a seek in an open directory
+  by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings that open a directory
+  again go to their place with it (`src/lua/lua_held.c`); `dir_sdi()` walks the chain to it.
+- **The directory size fix** (#1083, a FatFs fix): an exFAT directory that one new name stretches
+  by two clusters (512 B clusters and a name of 211 or more characters). Unfixed FatFs, R0.16
+  included, either recorded the size one cluster short (sd check: a cut set, lost clusters) or,
+  for a contiguous directory or the root, failed the create with `FR_INT_ERR` and lost a cluster.
+  `dir_next()` now counts each stretch before the next.
 
 ## `files.c`: the file commands
 

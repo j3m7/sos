@@ -1538,7 +1538,6 @@ static int l_features(lua_State *L) {
         {"FILES", SOS_HAVE_FILES},
         {"LUA", SOS_HAVE_LUA},
         {"MAIL", SOS_HAVE_MAIL},
-        {"DIRTABLE", SOS_HAVE_DIRTABLE},
     };
     lua_createtable(L, 0, (int)(sizeof(f) / sizeof(f[0])) + 1);
     for (unsigned i = 0; i < sizeof(f) / sizeof(f[0]); i++) {

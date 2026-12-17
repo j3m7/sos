@@ -490,7 +490,7 @@ set(SOS_SOURCES_FILES
     src/files/fsck_check_board.c
     src/files/fsck_exfat.c
     src/files/fsck_plan.c
-    src/files/namehash.c            # the repeated-name check's key (#999); the dir tables use it too
+    src/files/namehash.c            # the repeated-name check's key (#999)
     src/files/fsck_repair.c
     src/files/gz.c
     src/files/gzip.c
@@ -535,13 +535,6 @@ set(SOS_SOURCES_LUA
     src/lua/lua_numeral.c
     src/lua/lua_seed.c
     src/lua/lua_repl.c
-)
-# DIRTABLE: the directory tables (docs/design/dir-table.md): the module, its FatFs glue (the
-# hooks themselves are in the patched ff.c, #if SOS_HAVE_DIRTABLE) and SOS's side of it.
-set(SOS_SOURCES_DIRTABLE
-    src/files/dirtable.c
-    src/fs/fat/dirtable_board.c
-    src/fs/fat/dirtable_ff.c
 )
 # MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
 set(SOS_SOURCES_MAIL
@@ -618,12 +611,6 @@ add_executable(sos ${SOS_SOURCES}
 add_dependencies(sos sos_version)
 sos_features_apply(sos)
 sos_board_apply(sos)
-# The directory tables' self-check in Debug images (docs/design/dir-table.md §9.4, §12 decision
-# 10): every table answer repeated with a scan. Release images are the fast ones.
-if (SOS_FEATURE_DIRTABLE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set_property(SOURCE src/fs/fat/dirtable_ff.c src/fs/fat/dirtable_board.c APPEND PROPERTY
-        COMPILE_DEFINITIONS SOS_DIRTABLE_VERIFY=1)
-endif()
 # wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
 # (third-party warnings). With no card, src/ssh/sftp_none.c instead (below SOS_SOURCES_FILES).
 if (SOS_HAVE_FILES)
@@ -1078,28 +1065,6 @@ if (SOS_STACK_USAGE OR SOS_STACK_TRACE)
     target_compile_options(sos PRIVATE $<$<COMPILE_LANGUAGE:C>:-fstack-usage>)
 endif()
 
-# The FatFs removal trace (src/files/fsops.h), for the directory tables' soak: every removal is
-# recorded with the name it looked up, the set it clears and the command behind it, to
-# /sys/log/fsops.log and `sd fsops`; a removal of another set than the one looked up (a MISMATCH)
-# is refused and latches the card read-only. TEST ONLY: about 22 KB of RAM, and the extra reads
-# of every removal.
-option(SOS_FSOPS_LOG "TEST ONLY: trace FatFs removals (needs SOS_TEST_COMMANDS)" OFF)
-if (SOS_FSOPS_LOG)
-    if (NOT SOS_TEST_COMMANDS)
-        message(FATAL_ERROR "SOS_FSOPS_LOG needs SOS_TEST_COMMANDS=ON (test builds only)")
-    endif()
-    if (NOT SOS_HAVE_FILES)     # as MAIL and DIRTABLE (cmake/features.cmake)
-        message(FATAL_ERROR "SOS_FSOPS_LOG=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
-            "none: configure with -DSOS_FSOPS_LOG=OFF (docs/design/build-targets.md §4)")
-    endif()
-    target_sources(sos PRIVATE src/fs/fat/fsops.c src/fs/fat/fsops_ff.c)
-    set_source_files_properties(src/fs/fat/fsops.c src/fs/fat/fsops_ff.c
-        PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
-    target_compile_definitions(sos PRIVATE SOS_HAVE_FSOPS=1)
-    message(WARNING "SOS: TEST BUILD: this image traces FatFs removals (SOS_FSOPS_LOG)")
-else()
-    target_compile_definitions(sos PRIVATE SOS_HAVE_FSOPS=0)
-endif()
 # Test builds only: -DSOS_TEST_MAIL_SYNC_LIMIT_S=<seconds> shortens `mail sync`'s time limit
 # (MAIL_SYNC_TIME_LIMIT_MS, 15 minutes), so a board run can see a sync stop on it. Allowed in
 # Release builds, which board runs use, but only with SOS_TEST_COMMANDS.
@@ -1183,7 +1148,6 @@ if (SOS_STACK_PROTECTOR)
         src/core/memhold.c src/core/memlimit.c                  # SOS_TEST_COMMANDS
         src/core/trng_dump.c                                    # SOS_TEST_COMMANDS
         src/files/sdfault.c                                     # SOS_TEST_COMMANDS
-        src/fs/fat/fsops.c src/fs/fat/fsops_ff.c                  # SOS_FSOPS_LOG
         src/core/rootburn.c src/core/rootburn_board.c           # SOS_BURN_IMAGE
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c

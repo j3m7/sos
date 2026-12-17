@@ -57,9 +57,6 @@
 #include "fs/fs_ext4.h"
 #include "fs/ext4_format.h"
 #endif
-#if SOS_HAVE_DIRTABLE
-#include "fs/fat/dirtable_board.h"
-#endif
 #include "files/stage.h"
 #include "files/sd_probe.h"
 #include "files/sd_scan.h"
@@ -67,9 +64,6 @@
 #ifdef SOS_TEST_COMMANDS
 #include "core/fault.h"
 #include "files/sdfault.h"
-#endif
-#if SOS_HAVE_FSOPS
-#include "files/fsops.h"
 #endif
 
 // --- hardware configuration (called by the library) ------------------------------------------
@@ -315,15 +309,6 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     // read-ahead can't tell which volume sectors it changed, so it forgets them all.
     if (!layer_writing)
         readahead_drop(&ra);
-#if SOS_HAVE_FSOPS
-    // The removal trace saw a MISMATCH (files/fsops.h): the card keeps what it has, for reading.
-    // Not a card failure: no log line per write, no remount.
-    if (fsops_latched()) {
-        SDSTAT_COUNT(failed_writes, 1);
-        sdstat.last_error = SD_BLOCK_DEVICE_ERROR_WRITE_PROTECTED;
-        return SD_BLOCK_DEVICE_ERROR_WRITE_PROTECTED;
-    }
-#endif
 #ifdef SOS_TEST_COMMANDS
     sdfault_action_t fault = sdfault_write();      // `sd fault`: test builds only
     if (fault != SDFAULT_PASS) {
@@ -471,7 +456,7 @@ static bool vol_open(void) {
 
 static void crypt_off(void) {
     ra_off();
-    fs_card_event(FS_CARD_OFF);         // dirtable §5.4: every path that remounts or rewrites passes here
+    fs_card_event(FS_CARD_OFF);         // every path that remounts or rewrites passes here
     crypt_free();
     card_kind = KIND_UNKNOWN;
     repair_header = false;
@@ -1399,7 +1384,7 @@ void sdcard_detect_setup(int gpio) {
 }
 
 void sdcard_poll(void) {
-    fs_card_event(FS_CARD_POLL);        // between the card's calls: pressure, idle release
+    fs_card_event(FS_CARD_POLL);        // between the card's calls
 #ifdef SOS_FS_EXT4
     ext4_logs();
 #endif
@@ -3069,11 +3054,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: %s armed at card write %lu (test command)",
            what, (unsigned long)n);
 }
-#if SOS_HAVE_DIRTABLE
-#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|off]|rbench [N|dir PATH]|dirtable [on|off|stats]"
-#else
 #define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|off]|rbench [N|dir PATH]"
-#endif
 
 // --- `sd rbench`: where a directory sector's read time goes (#357 option 1), test builds only ---
 //
@@ -3437,13 +3418,6 @@ void sdcard_command(shell_t *sh, char *args) {
     char *sub = args ? strtok(args, " ") : NULL;
     char *arg = sub ? strtok(NULL, " ") : NULL;
     char *arg2 = arg ? strtok(NULL, " ") : NULL;
-#if SOS_HAVE_FSOPS
-    // RAM only: readable whatever the card's state (prealloc writes: after the checks below).
-    if (sub && !strcmp(sub, "fsops") && !(arg && !strcmp(arg, "prealloc"))) {
-        fsops_command(sh, arg, arg2);
-        return;
-    }
-#endif
     check_orphaned();
     if (checking) {
         // `sd` and `sd info` while a card job runs: its progress, from RAM (card-jobs.md §5.6).
@@ -3486,14 +3460,6 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_fault(sh, arg, arg2);
     else if (!strcmp(sub, "rbench"))
         cmd_rbench(sh, arg, arg2);
-#if SOS_HAVE_DIRTABLE
-    else if (!strcmp(sub, "dirtable"))
-        dirtable_board_command(sh, arg);
-#endif
-#if SOS_HAVE_FSOPS
-    else if (!strcmp(sub, "fsops"))         // `sd fsops prealloc <MB>`
-        fsops_command(sh, arg, arg2);
-#endif
 #endif
     else if (!strcmp(sub, "mount")) {
         // The way back after `sd unmount` (#766): only a person at the device asks for it.

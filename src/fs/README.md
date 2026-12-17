@@ -163,15 +163,14 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   `sdcard_sync()`'s result, which the library's glue drops (#494). The rest of the glue is the
   library's (`lib/sdcard/src/glue.c`). `src/fs/fat/` holds FatFs's own code as it moves behind
   the backend (#1198): so far the glue, the link wraps (`logreaders.c`, `fclose_wrap.c`,
-  `fattime.c`), `freecount.c`, `ffx.h`, the exFAT rule (`cardfs.c`) and the directory tables.
+  `fattime.c`), `freecount.c`, `ffx.h` and the exFAT rule (`cardfs.c`).
 - **The volume** (`fs_fat_vol.c`, `fs_vol.h`): the backend owns the one `FATFS` (no longer in
   the driver's `sd_card_t`) and mounts, unmounts and formats drive `0:` for `sdcard.c`, which
   opens the card first and says what happened. A mount that fails, or finds a volume that isn't
   exFAT (`cardfs_usable()`), is unregistered before it returns, so no later path call mounts a
   card behind `sdcard.c` (#445); a good one counts a mount (`sdcard_count_mount()`), so the card
   id moves on. The words are FatFs's (`FRESULT_str()` and the FRESULT, as `sd` printed them).
-  `fs_volume()` gives the kind, the clusters and, asked, the free ones (`freecount_get()`), and
-  the card events reach the directory tables (`dirtable_board.c`). Not in `test_fs_layer_fatfs`'s
+  `fs_volume()` gives the kind, the clusters and, asked, the free ones (`freecount_get()`). Not in `test_fs_layer_fatfs`'s
   volume tests (`HOOK_VOLUME` is 0 there: the RAM disk is mounted with its own `FATFS`); the
   board runs check it.
 - **Names' case** (`fs_fat_fold.c`): `name_fold` is `fs_fat_name_fold()`, FatFs's
