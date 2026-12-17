@@ -750,7 +750,8 @@ both rewrite the FatFs paths in `tests/CMakeLists.txt` (sd-vendor.md §6).
 4. **Switch and delete** (§6, §11). ext4 becomes the only backend; the boards' cards are
    reformatted; the FatFs-only code and its tests go. *Done when:* §6's table is empty. The
    plan: §17.
-5. **Permissions**: the user model's note. The layer starts checking `who` against modes.
+5. **Permissions**: the user model's note ([permissions.md](permissions.md)). The
+   layer starts checking `who` against modes.
 
 ## 9. Phase 1 measurements
 
