@@ -69,6 +69,8 @@ extern "C"
 
 #define MAX_LOGIN_LENGTH 32
 #define SSH_AUTH_KEY_MAX 128       /* largest client public key recorded (ECDSA P-256 is 104) */
+#define SSH_AUTH_USER_NONE 0xFFFF  /* ssh_session_t.auth_user with no login: the application's
+                                      users must not use it */
 #define MAX_SERVER_PKEYS 3
 
 
@@ -118,7 +120,8 @@ typedef struct ssh_session_t {
 	                                        logged the user in; empty if too long */
 	uint16_t auth_key_len;             /* 0 = none */
 	uint16_t auth_user;                /* the user the login was made as, as the application's
-	                                      auth_verified_cb named it; only with auth_key_len */
+	                                      auth_verified_cb named it; SSH_AUTH_USER_NONE
+	                                      without a login */
 	uint8_t auth_tries;                /* Count of failed authentication attempts */
 	uint32_t session_id;               /* unique per login (server->logins at login time) */
 	volatile bool work_pending;        /* (irq) input arrived, data acknowledged, or a poll

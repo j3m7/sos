@@ -146,9 +146,9 @@ Rules:
   user's, and the other users of the same key go on): their clients are disconnected and their
   shells ended, not detached (`sshd: key no longer listed for its user, ending <name>` in the
   log).
-- `ssh` lists detached shells under the sessions (`  d1 alice/2 (laptop)  detached  12m
+- `ssh` lists detached shells under the sessions (`  d1 alice (laptop)  detached  12m
   running  fetch https://...`, the command only to the console and to the same user with the same
-  key), and `who` shows them as `  d1 <user>/<slot>  (detached 12m)`. In Lua,
+  key), and `who` shows them as `  d1 <user>  (detached 12m)`. In Lua,
   `sos.ssh.status()` has a `detached` field with their number.
 - Each login's shell takes about 4.2 KB of heap, shown as the `shell` line of `mem`. A detached
   shell adds its 4 KB of kept output there.

@@ -144,6 +144,17 @@ TEST(a_session_knows_its_user_and_says_so) {
     CHECK(!shell_is_root(&slot_shell[0]->sh) && !shell_is_root(&slot_shell[1]->sh));
 }
 
+// A key without a comment is named by its number, once: "(key 2)", not "(key key 2)".
+TEST(a_key_without_a_comment_is_greeted_by_its_number) {
+    reset();
+    cfg.keys[1].comment[0] = '\0';
+    login_as(0, key_b, sizeof(key_b), 0, 13);
+    sshd_poll();
+    CHECK(slot_shell[0] != NULL);
+    CHECK(strstr(stub_printed, "logged in as root (key 2)\n"));
+    CHECK(!strstr(stub_printed, "key key"));
+}
+
 // --- the four ways a login stops being valid (docs/design/users.md §5.3) -----------------------
 
 enum { ALICE_A, BOB_A, THIRD, ALICE_B = THIRD, ROOT_A_SFTP = THIRD };   // the slots (3 at most)
@@ -280,6 +291,7 @@ int main(void) {
     RUN(a_detached_shell_is_freed_when_its_key_is_no_longer_listed_for_its_user);
     RUN(a_session_with_no_valid_login_ends_where_it_starts);
     RUN(a_session_knows_its_user_and_says_so);
+    RUN(a_key_without_a_comment_is_greeted_by_its_number);
     RUN(trusted_sessions_untouched);
     sshd_stop();
     printf("%d checks, %d failed\n", test_checks, test_failures);

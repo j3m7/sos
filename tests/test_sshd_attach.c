@@ -210,11 +210,11 @@ TEST(ssh_shows_a_detached_commands_to_its_user_and_the_console_only) {
     ssh_shell_t *bob = login(2, key_a, sizeof(key_a), bob_uid);
     forget_output();
     sshd_status(&alice->sh);
-    CHECK(strstr(stub_printed, "d1 bob/1 (laptop)"));       // it is listed (the state, not the command)
+    CHECK(strstr(stub_printed, "d1 bob (laptop)"));         // it is listed (the state, not the command)
     CHECK(!strstr(stub_printed, "make all"));
     forget_output();
     sshd_status(&bob->sh);
-    CHECK(strstr(stub_printed, "d1 bob/1 (laptop)"));
+    CHECK(strstr(stub_printed, "d1 bob (laptop)"));
     CHECK(strstr(stub_printed, "make all"));
     memset(&console_shell, 0, sizeof(console_shell));
     console_shell.io = &console_io;

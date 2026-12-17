@@ -45,6 +45,12 @@
 #endif
 
 _Static_assert(SOS_SSH_MAX_SESSIONS + 1 <= CHAT_MAX_PEERS, "chat: a peer for every shell");
+// One size for a login's key wherever it is kept, and room for every key the configuration can
+// list: a longer one would be refused at login as too long to record (ssh_login_check()).
+_Static_assert(SSH_LOGIN_KEY_MAX == SSH_AUTH_KEY_MAX, "the login check knows a session's record");
+_Static_assert(SSH_KEY_BLOB_MAX == SSH_AUTH_KEY_MAX, "a shell keeps the whole of its login's key");
+_Static_assert(CONFIG_KEY_BLOB_MAX <= SSH_AUTH_KEY_MAX, "every key that can be listed can log in");
+_Static_assert(SHELL_USER_MAX == CONFIG_USER_NAME_MAX, "a shell holds the whole of a user's name");
 _Static_assert(3 + SOS_SSH_MAX_SESSIONS + SOS_SSH_MAX_DETACHED <= SHELL_MAX_SHELLS,
                "shell_nth(): the console (and its password shell while a command is held, "
                "shell/console_hold.h), cron's runner (cron/cron.c) and every SSH shell, live or "
@@ -161,7 +167,13 @@ static int auth_cb(void *ctx, const byte *login, word32 login_len,
 static bool verified_cb(void *ctx, const byte *login, word32 login_len, const byte *key,
                         word32 key_len, uint16_t *user) {
     (void)ctx;
-    return ssh_login_check(settings(), login, login_len, key, key_len, user) == SSH_LOGIN_OK;
+    ssh_login_result_t r = ssh_login_check(settings(), login, login_len, key, key_len, user);
+    if (r == SSH_LOGIN_OK)
+        return true;
+    // The offer let it through and this did not: the users or keys changed in between. pico-sshd
+    // logs the refusal with the name and the key; this says which reason it was.
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a verified login refused: %s", ssh_login_why(r));
+    return false;
 }
 
 // --- public API --------------------------------------------------------------
@@ -354,6 +366,7 @@ static void key_label(const uint8_t *key, size_t key_len, char *out, size_t len)
 
 // Who a session is, for the listings and the log: its user with its slot ("alice/2" is alice on
 // session 2), as messages show it. Set at each login, and again when the shell takes another slot.
+// A detached shell has no slot and is the user alone ("alice"), session_dropped().
 static void set_who(ssh_shell_t *s, unsigned slot) {
     snprintf(s->who, sizeof(s->who), "%s/%u", s->sh.user, slot + 1);
 }
@@ -422,6 +435,9 @@ static void session_dropped(unsigned i) {
             // only to its own user and key and the console (sshd_status(); #522, audit F109).
             log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: session %u detached (%s, %s)",
                     i + 1, s->who, detach_state(s));
+            // It has no slot now, and its old one will be someone else's: the user alone, until
+            // it is attached (session_attach() names it again).
+            snprintf(s->who, sizeof(s->who), "%s", s->sh.user);
             return;
         }
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sshd: session %u not detached (%s): ended",
@@ -489,10 +505,12 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     shell_bind(&s->sh, &session_io, ss);
     shell_set_user(&s->sh, ss->auth_user, user ? user : "");
     set_who(s, i);
+    // "(key laptop)" with a comment, "(key 2)" without one: the label is already "key 2" then.
     char label[CONFIG_KEY_COMMENT_MAX + 16];
     key_label(s->key, s->key_len, label, sizeof(label));
     shell_greet(&s->sh);
-    shell_printf(&s->sh, "logged in as %s (key %s)\n", s->sh.user, label);
+    shell_printf(&s->sh, "logged in as %s (%s%s)\n", s->sh.user,
+                 strncmp(label, "key ", 4) ? "key " : "", label);
     shell_show_input(&s->sh);
     session_register(s, i);
     if (detach_count()) {

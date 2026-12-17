@@ -570,7 +570,7 @@ static err_t ssh_close_session(ssh_session_t *ss)
 	ss->cstate = CS_NONE;
 	ss->login[0] = 0;
 	ss->auth_key_len = 0;
-	ss->auth_user = 0;
+	ss->auth_user = SSH_AUTH_USER_NONE;
 	ss->work_pending = false;
 	ss->peer_closed = false;
 	ss->setup_pending = false;
@@ -842,7 +842,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	ss->auth_tries = 0;
 	ss->login[0] = 0;
 	ss->auth_key_len = 0;
-	ss->auth_user = 0;
+	ss->auth_user = SSH_AUTH_USER_NONE;
 	ss->session_id = 0;
 	ss->handshake_us = 0;
 	ss->accept_start_us = time_us_64();
@@ -1003,14 +1003,14 @@ static int user_auth_result_cb(byte result, WS_UserAuthData *auth_data, void *ct
 	if (!ss || !auth_data)
 		return WS_SUCCESS;
 	ss->auth_key_len = 0;
-	ss->auth_user = 0;
+	ss->auth_user = SSH_AUTH_USER_NONE;
 	if (auth_data->type == WOLFSSH_USERAUTH_PUBLICKEY) {
 		char hash[64] = "?";
 		char ip[IPADDR_STRLEN_MAX];
 		char name[AUTH_NAME_MAX];
 		const char *refused = NULL;
 		word32 klen = auth_data->sf.publicKey.publicKeySz;
-		uint16_t user = 0;
+		uint16_t user = SSH_AUTH_USER_NONE;	/* a callback that names no one logs in no one */
 
 		auth_name(name, sizeof(name), auth_data->username, auth_data->usernameSz);
 		ssh_server_get_pubkey_hash(auth_data->sf.publicKey.publicKey, klen, hash, sizeof(hash));

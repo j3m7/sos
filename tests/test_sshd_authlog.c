@@ -133,7 +133,7 @@ TEST(a_failed_signature_asks_nothing_and_records_nothing) {
     sess.auth_user = 7;
     user_auth_result_cb(WOLFSSH_USERAUTH_FAILURE, &req, &sess);
     CHECK_EQ(verified_calls, 0);
-    CHECK_EQ(sess.auth_user, 0);
+    CHECK_EQ(sess.auth_user, SSH_AUTH_USER_NONE);
 }
 
 TEST(the_application_can_refuse_a_verified_login) {
@@ -146,7 +146,7 @@ TEST(the_application_can_refuse_a_verified_login) {
     CHECK(strstr(logged, "accepted") == NULL);
     CHECK_EQ(lines, 1);
     CHECK_EQ(sess.auth_key_len, 0);             // nothing recorded: no session can start from it
-    CHECK_EQ(sess.auth_user, 0);
+    CHECK_EQ(sess.auth_user, SSH_AUTH_USER_NONE);
 }
 
 TEST(the_verified_check_is_made_on_the_verified_request) {

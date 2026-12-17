@@ -12,6 +12,15 @@
 //   channel                          reads of `io->console`: the channel, not the user (the lock,
 //                                    the log hold, the logout rule, the cron session name)
 //
+// The table words marked SHELL_ROOT and SHELL_CONSOLE are counted the same way, per file: the
+// flag is the gate for Tab, help, scripts and cron (shell_sub_check_as()), whatever the handler
+// checks itself.
+//
+// What this is not: it counts, it does not classify. A gate swapped for one of another kind in
+// the same file with another swapped back, a test of sh->uid written out by hand, or a gate in a
+// header (shell.h's own predicates are the only ones) passes unseen. It makes whoever adds a
+// gate come here; the review of which right it is stays a person's.
+//
 // The counts are of the calls in each file with the comments left out. The behaviour of the
 // helpers themselves, and of the commands that can run on the host, is tested where they are
 // (test_user_cmd.c, test_shell_line.c, test_sshd_*.c, test_cron.c, test_mail_cmd.c...).
@@ -35,6 +44,13 @@ typedef struct {
 } count_t;
 static count_t found[MAX_FILES];
 static unsigned n_found;
+
+typedef struct {
+    char path[200];
+    unsigned flag_root, flag_console, rights;      // SHELL_ROOT, SHELL_CONSOLE, shell_rights()
+} flags_t;
+static flags_t flag_found[MAX_FILES];
+static unsigned n_flagged;
 
 static unsigned count_in(const char *text, const char *needle) {
     unsigned n = 0;
@@ -70,6 +86,15 @@ static char *code_of(const char *path) {
             while (i + 1 < (size_t)size && !(in[i] == '*' && in[i + 1] == '/'))
                 i++;
             i += 2;
+        } else if (in[i] == '\'') {              // a character: '"' opens no string
+            out[o++] = in[i++];
+            while (i < (size_t)size && in[i] != '\'') {
+                if (in[i] == '\\')
+                    i++;
+                i++;
+            }
+            i++;
+            out[o++] = '\'';
         } else if (in[i] == '"') {
             out[o++] = in[i++];
             while (i < (size_t)size && in[i] != '"') {
@@ -101,7 +126,13 @@ static int visit(const char *path, const struct stat *st, int type, struct FTW *
     count_t c = {{0}, count_in(code, "shell_require_root("), count_in(code, "shell_require_console("),
                  count_in(code, "shell_is_root("), count_in(code, "shell_is_console("),
                  count_in(code, "io->console") + count_in(code, ".console = ")};
+    flags_t g = {{0}, count_in(code, "SHELL_ROOT"), count_in(code, "SHELL_CONSOLE"),
+                 count_in(code, "shell_rights(")};
     free(code);
+    if ((g.flag_root || g.flag_console || g.rights) && n_flagged < MAX_FILES) {
+        snprintf(g.path, sizeof(g.path), "%s", path + strlen(SRC_DIR) + 1);
+        flag_found[n_flagged++] = g;
+    }
     if (c.require_root || c.require_console || c.is_root || c.is_console || c.channel) {
         snprintf(c.path, sizeof(c.path), "%s", path + strlen(SRC_DIR) + 1);
         found[n_found++] = c;
@@ -170,6 +201,41 @@ TEST(every_rights_gate_is_accounted_for) {
     }
 }
 
+// file, SHELL_ROOT, SHELL_CONSOLE, shell_rights()
+static const flags_t expected_flags[] = {
+    // The tables: the words of each command that only root, or only the console, gets.
+    {"shell/shell.c", 37, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
+    {"net/wifi_cmd.c", 11, 0, 0},
+    {"time/time_cmd.c", 6, 0, 0},
+    {"cron/cron.c", 7, 0, 0},                      // its words, and what a job's line may run
+    {"ssh/ssh_cmd.c", 4, 0, 0},
+    {"mail/mail_cmd.c", 3, 0, 0},
+    {"tls/tls_cmd.c", 3, 0, 0},
+    // The readers of the flags: Tab and help, and the check a script's or cron's line gets.
+    {"shell/complete.c", 3, 3, 0},
+    {"shell/shell_core.c", 2, 2, 3},
+};
+
+TEST(every_flagged_word_is_accounted_for) {
+    for (unsigned i = 0; i < n_flagged; i++) {
+        const flags_t *c = &flag_found[i], *e = NULL;
+        for (size_t k = 0; k < sizeof(expected_flags) / sizeof(expected_flags[0]); k++)
+            if (!strcmp(expected_flags[k].path, c->path))
+                e = &expected_flags[k];
+        if (e && e->flag_root == c->flag_root && e->flag_console == c->flag_console &&
+            e->rights == c->rights)
+            continue;
+        printf("    {\"%s\", %u, %u, %u},\n", c->path, c->flag_root, c->flag_console, c->rights);
+        CHECK(false);                           // a word's flag was added, moved or removed here
+    }
+    for (size_t k = 0; k < sizeof(expected_flags) / sizeof(expected_flags[0]); k++) {
+        bool seen = false;
+        for (unsigned i = 0; i < n_flagged; i++)
+            seen |= !strcmp(flag_found[i].path, expected_flags[k].path);
+        CHECK(seen);                            // every row is still a file with flagged words
+    }
+}
+
 // The words marked SHELL_CONSOLE in the tables are exactly §8.2's list: setup, config reset,
 // passwd, rootsecret forget and burn, poweroff --halt. Everything else that was console-only
 // is SHELL_ROOT.
@@ -213,6 +279,7 @@ TEST(the_console_only_words_are_the_ones_the_design_lists) {
 
 int main(void) {
     RUN(every_rights_gate_is_accounted_for);
+    RUN(every_flagged_word_is_accounted_for);       // after the walk above
     RUN(the_console_only_words_are_the_ones_the_design_lists);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;

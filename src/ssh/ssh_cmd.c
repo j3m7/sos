@@ -4,9 +4,9 @@
 // The `key`, `user` and `ssh` commands (moved from shell/shell.c, docs/design/build-features.md
 // §4.1; users and the keys listed for them: docs/design/users.md §4, §9).
 //
-// Login does not look at a key's users yet: any login name is accepted with a key that is listed
-// for at least one user, which every stored key is. The users are kept and shown, so that keys
-// are provisioned for them now.
+// The login name selects the user and the key must be listed for it (ssh_login.c, users.md §5):
+// what `key add`, `key del` and `user del` change here decides who logs in, and a session whose
+// key is no longer listed for its user ends at sshd's next pass.
 
 #include "ssh/ssh_cmd.h"
 

@@ -56,7 +56,8 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   "logged in as <user> (key <label>)", the label being the key's comment (`key <n>` if it has
   none).
   The shell is registered with `chat/` under the user's name (`chat` adds the slot: "alice/2");
-  `ssh_shell_t.who` holds that same "alice/2" for `ssh`'s list of detached shells and the log.
+  `ssh_shell_t.who` holds that same "alice/2" for the log, and the user alone ("alice") while the
+  shell is detached and has no slot, for `ssh`'s and `who`'s lists.
   After each `shell_poll()`, `chat_deliver()` prints messages from the others.
   A session ends, shell or SFTP, once its key is no longer listed for its user (`key del`,
   `key del <n> <user>`, `user del`, `config reset`): `sshd_poll()` asks `ssh_login_valid()`

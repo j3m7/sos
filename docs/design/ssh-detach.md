@@ -2,6 +2,8 @@
 
 Decision: **an SSH shell outlives its connection when the connection drops while the shell
 has something worth keeping. You get it back with `attach` from a new login with the same key.**
+(Since users, docs/design/users.md §5.3: a new login of the same user with the same key, and
+`who` below holds the user, not the key's comment. The rest of this note is as it was written.)
 Shells are allocated from the heap at login, not kept in a static array per slot. A dropped
 connection that leaves something worth keeping hands its shell to a small set of detached
 shells instead of calling `shell_end()`. While detached, the shell writes into a ring of recent
