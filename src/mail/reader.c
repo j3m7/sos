@@ -834,7 +834,7 @@ static void say_kept(reader_t *r, const char *lead) {
 // A capture that was refused (the line is busy, no memory for its block): why, and the draft kept.
 static void refused_kept(reader_t *r, const char *why) {
     char msg[PROMPT_MSG_MAX];
-    snprintf(msg, sizeof(msg), "%s; draft %s kept", why, draft_name(r));
+    snprintf(msg, sizeof(msg), "%.80s; draft %s kept", why, draft_name(r));
     list_message(fslist_list(r->view), msg);
 }
 
@@ -1019,11 +1019,8 @@ static void writing_done(fshost_t *h, reader_t *r, job_t was, const char *text, 
         }
     } else if (was == JOB_BUILD) {
         joined_lines(text, len, "mail send: ", NULL, said, sizeof(said));
-        if (!r->ask_seq) {                      // refused: the draft stays as it is
-            list_message(l, said[0] ? said : "the message couldn't be built");
-            if (failed)
-                say_kept(r, "");
-        }
+        if (!r->ask_seq)                        // refused: the draft stays as it is
+            refused_kept(r, said[0] ? said : "the message couldn't be built");
     } else {
         reload_after(h, r, false);              // a sent reply's \Answered shows on its row
         joined_lines(text, len, "mail send: ", "connecting to", said, sizeof(said));

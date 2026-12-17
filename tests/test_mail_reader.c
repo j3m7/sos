@@ -66,8 +66,9 @@ uint64_t shell_now_us(void) {
 }
 
 static bool low_memory;
+static unsigned free_kb;                    // when set: this much is free (what low_memory is not)
 size_t heap_free(void) {
-    return low_memory ? (size_t)3 * 1024 : (size_t)512 * 1024;
+    return free_kb ? (size_t)free_kb * 1024 : low_memory ? (size_t)3 * 1024 : (size_t)512 * 1024;
 }
 
 // The card: present or pulled out, and which one (files_card_last() is the one mounted last).
@@ -391,6 +392,7 @@ static void fresh(void) {
     while (lock_held())
         mail_lock_release();
     low_memory = false;
+    free_kb = 0;
     frames = 0;
     detached = false;
     mail_cmd_called = false;
@@ -2015,6 +2017,238 @@ TEST(r_makes_the_draft_opens_the_editor_and_yes_sends_it_and_marks_the_row_answe
     nothing_left();
 }
 
+// Message `uid` as the reader's folder() made it, with a Cc line besides.
+static void put_message_cc(uint32_t uid, const char *to, const char *cc) {
+    char path[160], text[640];
+    snprintf(text, sizeof(text),
+             "From: Ana%u <ana@example.com>\r\nTo: %s\r\nCc: %s\r\nSubject: Subject %u\r\n"
+             "Date: Mon, 01 Dec 2025 00:00:00 +0000\r\nMessage-ID: <m%u@example.com>\r\n"
+             "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+             "Body of message %u\r\n",
+             (unsigned)uid, to, cc, (unsigned)uid, (unsigned)uid, (unsigned)uid);
+    CHECK_EQ(fs_mem_put(msg_path(uid, 0, path, sizeof(path)), text, strlen(text)), FS_OK);
+}
+
+TEST(g_answers_everyone_and_r_only_the_sender) {
+    fresh();
+    folder(3);
+    put_message_cc(3, "me@example.com, Cy <cy@example.com>", "Bob <bob@example.com>");
+    run_mail("mail");
+    keys("r");
+    CHECK(strstr(draft_text("draft-1"), "To: Ana3 <ana@example.com>"));
+    CHECK(!strstr(draft_text("draft-1"), "bob@example.com"));
+    CHECK(!strstr(draft_text("draft-1"), "cy@example.com"));
+    keys(CTRLQ);                                        // not changed: nothing to send
+    CHECK(says("draft draft-1 kept, not sent (mail drafts work)"));
+    keys("g");
+    const char *all = draft_text("draft-2");
+    CHECK(strstr(all, "ana@example.com"));
+    CHECK(strstr(all, "cy@example.com"));
+    CHECK(strstr(all, "bob@example.com"));
+    CHECK(!strstr(all, "me@example.com"));              // never to oneself
+    write_and_leave("All of you.");
+    CHECK(says("(y)es, (e)dit, (l)ater") && shows(t_rows - 1, "+2"));
+    keys("y");
+    job_ends();
+    CHECK(says("sent to 3 recipients"));
+    CHECK_EQ(reader_smtp.messages, 1u);
+    CHECK(strstr(reader_smtp.log, "RCPT TO:<bob@example.com>"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(m_writes_a_new_message_in_an_empty_folder_and_sends_it) {
+    fresh();
+    folder(0);
+    run_mail("mail");
+    CHECK(row_with("no messages") >= 0);
+    keys("m");
+    CHECK(shell_raw_mode(&sh));
+    CHECK_EQ(dir_count(DRAFTS, NULL), 1u);
+    CHECK(row_with("Subject:") >= 0);
+    CHECK(!lock_held());
+    keys("\x1b[F" "bob@example.com");                   // To: at the end of the first line
+    keys("\x1b[B\x1b[B\x1b[B\x1b[F" "Hello there");     // Subject: on the fourth
+    keys(CTRLEND "Body text");
+    keys(CTRLS);
+    keys(CTRLQ);
+    CHECK(says("Send \"Hello there\" to bob@example.com? (y)es, (e)dit, (l)ater"));
+    keys("y");
+    job_ends();
+    CHECK(says("sent to 1 recipient"));
+    CHECK(strstr(reader_smtp.data, "Subject: Hello there"));
+    CHECK(strstr(reader_smtp.data, "Body text"));
+    CHECK(!strstr(reader_smtp.data, "In-Reply-To"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(later_keeps_the_draft_and_edit_opens_the_editor_again) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    keys("r");
+    write_and_leave("first");
+    CHECK_EQ(dir_count(OUTDIR, NULL), 1u);
+    keys("l");                                          // later
+    CHECK(says("draft draft-1 kept, not sent (mail drafts work)"));
+    CHECK_EQ(dir_count(OUTDIR, NULL), 0u);              // the built message goes, the draft stays
+    CHECK(strstr(draft_text("draft-1"), "first"));
+    CHECK_EQ(reader_smtp_opens, 0u);
+    CHECK(!lock_held());
+    keys("j");                                          // the list is the reader's again
+    CHECK(shows(cursor_row(), "Subject 2"));
+    keys("k" "r");
+    keys(CTRLEND "second");
+    keys(CTRLS CTRLQ);
+    keys("e");                                          // edit: the draft in the editor again
+    CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+    CHECK(row_with("second") >= 0);
+    keys(CTRLEND " and more");
+    keys(CTRLS CTRLQ);
+    CHECK(says("(y)es, (e)dit, (l)ater"));
+    keys("y");
+    job_ends();
+    CHECK(says("sent to 1 recipient"));
+    CHECK(strstr(reader_smtp.data, "second and more"));
+    CHECK_EQ(reader_smtp.messages, 1u);
+    CHECK(strstr(draft_text("draft-1"), "first"));      // the other draft is still there
+    keys("q");
+    nothing_left();
+}
+
+TEST(an_editor_closed_without_saving_keeps_the_draft_and_sends_nothing) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    keys("r");
+    keys(CTRLQ);                                        // not changed
+    CHECK(says("draft draft-1 kept, not sent (mail drafts work)"));
+    keys("r");
+    keys(CTRLEND "zzz");
+    keys(CTRLQ);                                        // the editor asks before it drops them
+    CHECK(row_with("zzz") >= 0);
+    keys(CTRLQ);
+    CHECK(says("changes dropped; draft draft-2 kept, not sent (mail drafts work)"));
+    CHECK(!strstr(draft_text("draft-2"), "zzz"));
+    CHECK(strstr(draft_text("draft-2"), "In-Reply-To"));
+    CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+    CHECK_EQ(reader_smtp_opens, 0u);
+    CHECK(shell_raw_mode(&sh));
+    keys("q");
+    nothing_left();
+}
+
+// The draft is answered, saved, and the question is open.
+static void question_open(void) {
+    keys("r");
+    write_and_leave("An answer.");
+    CHECK(says("(y)es, (e)dit, (l)ater"));
+}
+
+TEST(a_send_the_server_or_the_network_refuses_says_why_and_keeps_the_draft) {
+    fresh();                                            // no network
+    folder(3);
+    run_mail("mail");
+    reader_smtp_down = true;
+    question_open();
+    keys("y");
+    job_ends();
+    CHECK(says("not sent: connection refused (test)"));
+    CHECK(strstr(draft_text("draft-1"), "An answer."));
+    CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+    CHECK(!(eff(3) & IMAP_FLAG_ANSWERED));
+    keys("q");
+    nothing_left();
+    fresh();                                            // the server refuses the recipient
+    folder(3);
+    run_mail("mail");
+    reader_smtp.refuse_rcpt = 0;
+    question_open();
+    keys("y");
+    job_ends();
+    CHECK(says("not sent: the server refused ana@example.com (550"));
+    CHECK_EQ(reader_smtp.messages, 0u);
+    CHECK(strstr(draft_text("draft-1"), "An answer."));
+    CHECK(!(eff(3) & IMAP_FLAG_ANSWERED));
+    CHECK(shell_raw_mode(&sh));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_reply_or_a_send_without_memory_or_with_the_lock_taken_says_so_and_keeps_the_draft) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    low_memory = true;                                  // not even room for the capture's block
+    keys("r");
+    CHECK(says("not enough free memory for its output"));
+    CHECK_EQ(dir_count(DRAFTS, NULL), 0u);
+    low_memory = false;
+    free_kb = 100;                                      // the block fits; the reply's room doesn't
+    keys("r");
+    CHECK(says("not enough free memory to reply ("));
+    CHECK(shows(t_rows - 1, "KB needed, 100 KB free"));
+    CHECK_EQ(dir_count(DRAFTS, NULL), 0u);
+    CHECK(!lock_held());
+    free_kb = 0;
+    CHECK(mail_lock_take());                            // another shell's mail command
+    keys("r");
+    CHECK(says("busy: a mail command is running in another shell"));
+    CHECK_EQ(dir_count(DRAFTS, NULL), 0u);
+    mail_lock_release();
+    keys("r");                                          // the build's turn
+    keys(CTRLEND "text" CTRLS);
+    CHECK(mail_lock_take());
+    keys(CTRLQ);
+    CHECK(says("busy: a mail command is running in another shell; draft draft-1 kept"));
+    mail_lock_release();
+    CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+    keys("r");                                          // the question is open, memory runs short
+    keys(CTRLEND "text" CTRLS CTRLQ);
+    CHECK(says("(y)es, (e)dit, (l)ater"));
+    free_kb = 100;
+    keys("y");
+    job_ends();
+    CHECK(says("not enough free memory to send"));
+    CHECK_EQ(dir_count(OUTDIR, NULL), 0u);              // the question is given up
+    free_kb = 0;
+    keys("r");                                          // and the lock, after the question
+    keys(CTRLEND "text" CTRLS CTRLQ);
+    CHECK(mail_lock_take());
+    keys("y");
+    mail_lock_release();
+    CHECK(says("busy: a mail command is running in another shell (not sent)"));
+    CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+    CHECK_EQ(reader_smtp_opens, 0u);
+    CHECK(shell_raw_mode(&sh));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_marked_row_is_not_answered_and_the_card_out_stops_a_send) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    keys("d" "k");                                      // 3 marked deleted, the cursor back on it
+    CHECK(shows(cursor_row(), "Subject 3"));
+    keys("r");
+    CHECK(says("deleted: u undeletes"));
+    keys("g");
+    CHECK(says("deleted: u undeletes"));
+    CHECK_EQ(dir_count(DRAFTS, NULL), 0u);
+    keys("j");
+    question_open();                                    // on 2
+    mounted = false;
+    keys("y");
+    CHECK(says("the card isn't mounted (sd mount)"));
+    CHECK(row_with("Send ") < 0);                         // the question is gone
+    mounted = true;
+    CHECK_EQ(reader_smtp_opens, 0u);
+    keys("q");
+    nothing_left();
+}
+
 TEST_MAIN(
     RUN(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread);
     RUN(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renames);
@@ -2065,4 +2299,11 @@ TEST_MAIN(
     RUN(a_failed_render_does_not_fail_the_readers_job);
     RUN(a_card_replaced_or_pulled_while_a_render_runs_lets_go_of_the_lock);
     RUN(r_makes_the_draft_opens_the_editor_and_yes_sends_it_and_marks_the_row_answered);
+    RUN(g_answers_everyone_and_r_only_the_sender);
+    RUN(m_writes_a_new_message_in_an_empty_folder_and_sends_it);
+    RUN(later_keeps_the_draft_and_edit_opens_the_editor_again);
+    RUN(an_editor_closed_without_saving_keeps_the_draft_and_sends_nothing);
+    RUN(a_send_the_server_or_the_network_refuses_says_why_and_keeps_the_draft);
+    RUN(a_reply_or_a_send_without_memory_or_with_the_lock_taken_says_so_and_keeps_the_draft);
+    RUN(a_marked_row_is_not_answered_and_the_card_out_stops_a_send);
 )
