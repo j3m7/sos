@@ -548,6 +548,20 @@ add_executable(test_pager test_pager.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/
 target_include_directories(test_pager PRIVATE ${SOS_ROOT}/src)
 add_test(NAME pager COMMAND test_pager)
 
+# src/edit/list.c: the list for full-screen programs (#966), through the terminal in termemu.h.
+add_executable(test_list test_list.c ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_list PRIVATE ${SOS_ROOT}/src)
+add_test(NAME list COMMAND test_list)
+
+# src/edit/fslist.c: the list as a view of the full-screen host (#966): the real list and
+# host, the terminal in termemu.h.
+add_executable(test_fslist test_fslist.c ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_fslist PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_options(test_fslist PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
+add_test(NAME fslist COMMAND test_fslist)
+
 # src/files/sums_parse.c: sha256sum's names, checksum lists and their lines, and which names a
 # list may give.
 add_executable(test_sums_parse test_sums_parse.c ${SOS_ROOT}/src/files/sums_parse.c)

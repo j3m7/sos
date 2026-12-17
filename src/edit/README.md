@@ -81,12 +81,70 @@ replace questions, and the pager's "Search: " all go through it.
   and the arrows as in the editor. One status row: name, `lines a-b[/total]` and a percentage or
   `END`; it shows the search prompt or a message instead.
 
+## `list.c`: a list of rows (pure C, host tested, #966)
+
+Rows of text with a cursor row, scrolled and searched: the mail reader's messages and folders,
+and whatever else a program has many of. The list never holds its rows. It asks a **source**
+(`list_source_t`) for the ones on screen, a row at a time, so a list of 20,000 rows costs what a
+screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated.
+
+- **The source:** `count()`, asked when the list starts and at `list_changed()` only; `row(i)`,
+  the row as plain text into the list's one buffer (`LIST_TEXT_MAX`, 512 bytes); `attr(i)`, bold,
+  dim or underline (unread, deleted); and `window(first, n)`: the rows asked for next, told
+  before every frame (the rows on screen) and before every step of a search (up to 64 rows). No
+  row is asked for outside the last window told (a search step waits while a frame is part
+  out), so a source that reads fixed-size records from the card (the mail index, #961) reads
+  each window in one go and keeps it. It should: every frame asks for every row on screen (the
+  frame driver then sends only the rows whose content changed).
+- **Rows are text, not terminal output.** The list lays a row out with `screen_put_text()`, as
+  the editor and the pager do: what a terminal could act on shows as `?`, and the row ends
+  before a wide character the edge would cut. So a sender's name or a subject can't reach the
+  terminal, and one function decides it for every list. `list_cell()` builds columns that line
+  up by the same measure (a name with CJK or combining characters takes the columns it shows
+  in). The list cuts the row to the width; a source that leaves its last column (a subject)
+  uncut lets the search find what is past the screen's edge.
+- **The screen:** the list's rows, the cursor's in reverse video across the whole width (the
+  terminal's own cursor is hidden), and one bottom row. That row is the status (the title, the
+  program's own words, the console's held log count, the position `12/480`; on a narrow screen
+  the position is kept whole, then the words, then the title), or the prompt of a search or a
+  row number (`prompt.c`), or a message until the next key.
+- **Keys** (mutt's and `more`'s): `j` `k` and the arrows, PgDn or Space, PgUp or `b`, `g` or
+  Home, `G` or End, a number then Enter (that row), `/` (also Ctrl-F and Ctrl-W) to search and `n`
+  to search again, Ctrl-L to redraw, `q` (also Ctrl-Q and Ctrl-X) to leave. Enter and the keys
+  the program names at `list_init()` are the program's: `list_key()` answers `LIST_OPEN` or
+  `LIST_KEY`, and the program reads the cursor's row. A program's keys are printable ASCII
+  characters; it can't yet take Tab, the left and right arrows or control keys, nor ask a
+  question of its own in the bottom row (#1364).
+- **Tags** are the program's to keep, by whatever names its rows (a message's UID), since the
+  list only knows indexes and those move. What the list does for them: `;` before one of the
+  program's keys hands that key over as "for the tagged rows" (`list_for_tagged()`), as in mutt.
+  A program shows a tag in the row's text or its attributes.
+- **Search** looks in the rows' text, from the row after the cursor on, wrapping once
+  ("search wrapped around"); without a capital letter in what is searched for, ASCII case is
+  ignored. It reads `LIST_SCAN_ROWS` (64) rows per step, the first step with the key and the
+  rest one per pass (`list_step()` while `list_busy()`), so a long list on the card doesn't hold
+  the main loop. Meanwhile the status row counts the rows, once a second; Ctrl-C stops it, `q`
+  leaves, and other keys are dropped.
+- **Rows changing underneath** (a sync, a delete): the program calls `list_changed(l, cursor)`.
+  The count is asked again and everything drawn again. `cursor` is where the cursor's item is
+  now, if the program can say (it noted `list_cursor()`'s item before the change); `LIST_KEEP`
+  keeps the index. Either way the cursor is clamped to the rows there are and stays on the same
+  row of the screen where it can, so new mail coming in above doesn't move what the user is
+  looking at. It follows that `cursor` is not a way to move: "delete, then on to the next row"
+  is `list_changed()` and then `list_goto()`, which moves the bar. A search under way is
+  stopped, with a message.
+- **Rows that only show something else** (a tag, a flag): `list_redraw()`. The count isn't
+  asked and a search goes on.
+- **The setters** (`list_set_status()`, `list_message()`, `list_set_empty()`,
+  `list_set_log_waiting()`) start a frame only when what is shown changes, so a program can set
+  its words at every step without the screen's rows being read again.
+
 ## `fshost.c`: the full-screen host (#963)
 
 One raw-mode shell job (`shell_run_raw()`) that holds a stack of up to 4 views, so one
 full-screen program can open another (the pager on a message, the editor on a draft) and get
 back to where it was. `edit`, `more`, `man`, the pipe pager and `watch` are one-view users of it;
-the mail reader (#967) will be the first to stack them.
+the mail reader (#967) will be the first command to stack them.
 
 - **A view** is the program's own state, its screen, its bottom line (`prompt_t`, where the
   host's messages go), and callbacks (`fsview_ops_t`): a key; a step once a pass while on top,
@@ -161,6 +219,38 @@ give back (`fsedit_discard()`), and `closed` isn't called.
   body may be, say). A text with under 1 KB left to its limit opens with what is left.
 - The view's block and the text's are zeroed when given back; a command takes the host's memory
   first (`fshost_new()`), so the text is sized with it gone.
+
+## `fslist.c`: the list as a view (#966)
+
+The list (`list.c`) as a view of the host, for any program: keys go to the list, a search is
+stepped once a pass (the view asks to be stepped again at once while one runs), and what is the
+program's goes to its **client** (`fslist_client_t`, every callback optional):
+
+- **`open`**: Enter on a row. Typically the client opens a view on top (`fshost_open()`, the
+  pager, `fsedit_show()`).
+- **`key`**: one of the program's keys, with the cursor's row and whether `;` came before it.
+- **`step`**: once a pass while the list is on top, for work without a key (a sync it follows,
+  then `list_changed()`); it returns when it next has such work, as a view's step does. The host
+  steps only the top view: under a message being read, neither the client's step nor a search
+  runs.
+- **`result`**: the view opened on top closed, with its result (a message was deleted from the
+  reader, a draft saved). The list is drawn again whole after it.
+- **`closed`**, once, after the view and its memory are gone: free the program's own state.
+  Called before the view under the list gets its result.
+
+A client makes the view (`fslist_new()`, with its source, title and keys) and shows it:
+`fslist_run()` as a command's first view, or `fslist_show()` over the view on top now. `q`
+closes it with result 0; the client can close it with another (`fshost_close()`), and changes it
+through `fslist_list()`. The view is one block of about 2 KB, zeroed when given back (it holds
+what was searched for and the last row read).
+
+**`listdemo [<rows>]`** (`listdemo.c`, test builds only: `-DSOS_TEST_COMMANDS=ON`) is a list of
+made-up items, 2000 without a number: the list on a board before a program uses it, and the
+short example of a client. Its items keep a number of their own, as messages keep their UID.
+Enter opens an item's details (a list on top; Enter there opens them once more, to fill the
+host's stack; `d` there deletes the item), `t` tags, `d` deletes the row and `;d` the tagged
+rows, `a` brings three new items in at the top, `s` runs a "sync" that adds two every 300 ms
+while the list is used.
 
 ## `edit.c`: the `edit` command
 

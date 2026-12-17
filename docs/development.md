@@ -874,6 +874,19 @@ Not for a board in use. The full list of words is in `src/fs/ext4_test_board.h`.
 Each phase prints one line: calls, time, the longest call, the allocator's peak, the cache's
 high-water mark, and the card's reads and writes.
 
+## Test command: a list to try the list view
+
+An image configured with `-DSOS_TEST_COMMANDS=ON` has `listdemo [<rows>]`: the list view
+(`src/edit/fslist.h`) on made-up items, 2000 without a number, up to 20,000. It runs on the
+console and over SSH and touches nothing on the board: no card, no settings. Use it to see a
+long list scroll and search on a real terminal, rows coming and going under the cursor, and
+views opened on top of one another. Besides the list's own keys (j, k, Space, b, g, G, a number
+then Enter, `/`, n, q): Enter opens an item's details on top, and Enter there opens them again
+until the host's stack is full; `d` in the details deletes the item; `t` tags a row, `d`
+deletes it, `;d` deletes the tagged rows; `a` brings three new items in at the top; `s` adds two
+every 300 ms, ten times, while you use the list. Not in `help`. The code is the short example
+of a list's client (`src/edit/listdemo.c`).
+
 ## Test commands: SD card write faults
 
 The same test image has `sd fault`, for testing card repair on a board
