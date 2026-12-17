@@ -487,6 +487,9 @@ void shell_page(shell_t *sh, const char *name, char *text, size_t len);
 // (shell.c).
 bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 
+// A capture: a full-screen job (watch, the mail reader) runs work of the shell's with its output
+// kept in a block, the job drawing it. Two ways to start the work, one machinery behind both:
+//
 // `watch` (#718, docs/design/jobs.md §5): run `line` with its output captured into a block of
 // `cap` bytes while the caller, a raw-mode job, keeps the screen. The line is split and run as
 // typed (its stages too; `| more` and a line of several commands are refused), its command's
@@ -497,6 +500,27 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 // capture. NULL when it runs, else why not. `line` is
 // split in place.
 const char *shell_capture_start(shell_t *sh, char *line, size_t cap);
+
+// The work of a capture that is a C function, not a command line (the mail reader's sync, its
+// render: a folder name with a space in it is a word here, not something to quote).
+typedef void (*shell_capture_fn)(shell_t *sh, void *arg);
+
+// As shell_capture_start() for `fn(sh, arg)`: it starts the work (it may print, fail with
+// shell_job_failed(), or call shell_run_job() once) and everything it and its job print goes
+// to the capture. Refused as the line is: if `fn` takes the screen (shell_run_raw()) or asks a
+// question it is ended at once, and the result says why. Also refused: a capture is already
+// running ("the shell's line is busy"), or no memory for the block. The caller's own job is not
+// touched, whatever `fn` starts. NULL when it runs (or has finished: the first
+// shell_capture_feed() says so), else why not; nothing is left running then.
+const char *shell_capture_call(shell_t *sh, shell_capture_fn fn, void *arg, size_t cap);
+
+// Is the output being captured for a view by shell_capture_call()? True from the call until the
+// capture ends (shell_capture_feed() said DONE or GONE, or it was cancelled): in `fn`, in the
+// job it starts and in every job handed over to. False in every other state: no capture, a
+// `watch` line (shell_capture_start()), a real line. The mail commands need it where
+// shell_output_piped() is true for a capture too: that means "a line with stages" to them (no
+// editor, text to the output), and the reader's own captured run is not that.
+bool shell_captured_call(const shell_t *sh);
 
 // Whether a typed line asks for the background: its text (trailing spaces aside) ends in a word
 // '&' of its own, " &" or the whole line "&". A quoted or escaped '&' (`say '&'`, `say \&`) is a
@@ -532,8 +556,21 @@ typedef enum {
                                 // nothing to show
 } shell_capture_t;
 
-// Once a pass while a captured line runs: a step of its command (or, with `cancel`, its end,
-// silently). Also returns DONE at once for a command that finished in shell_capture_start().
+// Once a pass while a capture runs: a step of its job (or, with `cancel`, its end, silently: the
+// job's step is called with cancel=true once, and a job it starts is ended too, never kept).
+// Also returns DONE at once for a command that finished in shell_capture_start() or
+// shell_capture_call().
+//
+// A job may start a second job (`mail reply`: render, then a quote step, then the editor; `mail
+// send`: build, a question, the send): whenever sh->job.fn is set after a step, whatever the step
+// returned, that job is the captured one and is stepped from the next pass (a step that returned
+// true is ended first, once). The caller sees MORE all the while, and its own job (sh->job: step,
+// key, failed, wait) is put aside around every step and never replaced. A job's failure
+// (shell_job_failed()) is *failed of the capture, never the host's. A raw-mode job or a question
+// started at any step of any job is refused as at the start: the capture ends, GONE, *why says "it
+// takes the whole screen" or "it asks a question" (a question is told it was cancelled, as at the
+// start). A job handed over to once the block is full never runs: it is ended, and the capture is
+// DONE.
 shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t *len,
                                    bool *failed, const char **why);
 

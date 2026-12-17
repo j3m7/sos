@@ -136,6 +136,7 @@ static int job_ask_step;                    // the step that asks a question (0:
 static int job_silent;                      // steps from the first that print nothing
 static int piped_seen = -1;                 // shell_output_piped() in the last "probe" or job step
 static int job_space;                       // shell_write_space() its last step saw
+static int call_seen = -1;                  // shell_captured_call() in the last job step
 static int pending_seen = -1;               // shell_question_pending(fake_answer) in the last step
 static void fake_answer(shell_t *sh, char *answer, void *arg);
 
@@ -161,6 +162,7 @@ static bool wait_step(shell_t *sh, void *arg, bool cancel) {
 static bool fake_job(shell_t *sh, void *arg, bool cancel) {
     CHECK(arg == &job_arg_token);
     piped_seen = shell_output_piped(sh);
+    call_seen = shell_captured_call(sh);
     pending_seen = shell_question_pending(sh, fake_answer);
     job_calls++;
     if (cancel) {
@@ -3676,6 +3678,524 @@ TEST(capture_ctrl_z_is_the_full_screen_jobs_key) {
     CHECK(len == 21 && !memcmp(text, "step 1\nstep 2\nstep 3\n", 21));
     heap_release(HEAP_EDIT, text);
     CHECK(!strstr(fake.out, "stopped"));
+    type("\x11");
+}
+
+// The capture for a C entry (shell_capture_call()) and the handover to a job that a captured
+// job's last step starts (mail reply: render, quote, editor). A "hand" job prints a line a step,
+// and from its last step starts what its `then` says: the next hand job, a full-screen job, a
+// question, or nothing.
+enum { THEN_NONE, THEN_JOB, THEN_RAW, THEN_ASK, THEN_JOB_AND_GO_ON, THEN_CAPTURE };
+typedef struct {
+    int steps, n, then;
+    int early;                  // THEN_RAW or THEN_ASK at the first step, which goes on
+    bool fail;                  // says it failed at its first step
+} hand_t;
+static hand_t hands[4];
+static int hand_calls[4], hand_cancels[4];
+static const char *hand_nested;             // what a capture started from a step was told
+static int hand_seen_call[4];               // shell_captured_call() in each job's last step
+static int entry_seen_call = -1;            // ... and in the entry
+
+static int hand_id(const hand_t *h) {
+    return (int)(h - hands);
+}
+
+static bool hand_step(shell_t *s, void *arg, bool cancel) {
+    hand_t *h = arg;
+    int id = hand_id(h);
+    hand_calls[id]++;
+    if (cancel) {
+        hand_cancels[id]++;
+        return false;
+    }
+    shell_printf(s, "job %d step %d\n", id, ++h->n);
+    hand_seen_call[id] = shell_captured_call(s);
+    if (h->n == 1 && h->fail)
+        shell_job_failed(s);
+    if (h->n == 1 && h->early == THEN_RAW)
+        shell_run_raw(s, fake_raw_step, fake_raw_key, &job_arg_token);
+    if (h->n == 1 && h->early == THEN_ASK)
+        shell_ask(s, "Send? ", false, fake_answer, NULL);
+    if (h->n < h->steps)
+        return true;
+    switch (h->then) {
+    case THEN_JOB:
+    case THEN_JOB_AND_GO_ON:
+        shell_run_job(s, hand_step, &hands[id + 1]);
+        return h->then == THEN_JOB_AND_GO_ON;
+    case THEN_RAW:
+        n_raw_keys = 0;
+        shell_run_raw(s, fake_raw_step, fake_raw_key, &job_arg_token);
+        break;
+    case THEN_ASK:
+        shell_ask(s, "Send? ", false, fake_answer, NULL);
+        break;
+    case THEN_CAPTURE:
+        hand_nested = shell_capture_call(s, NULL, NULL, 64);
+        break;
+    default:
+        break;
+    }
+    return false;
+}
+
+static void hand_reset(void) {
+    memset(hands, 0, sizeof(hands));
+    memset(hand_calls, 0, sizeof(hand_calls));
+    memset(hand_cancels, 0, sizeof(hand_cancels));
+    memset(hand_seen_call, 0, sizeof(hand_seen_call));
+    entry_seen_call = -1;
+    hand_nested = NULL;
+    raw_cancels = 0;
+    fake_answer_cancels = 0;
+}
+
+static char say_hello[] = "hello", say_nogood[] = "no good", say_x[] = "x";
+
+static void entry_say(shell_t *s, void *arg) {
+    shell_printf(s, "%s\n", (const char *)arg);
+}
+
+static void entry_fail(shell_t *s, void *arg) {
+    shell_eprintf(s, "%s\n", (const char *)arg);
+    shell_job_failed(s);
+}
+
+static void entry_hand(shell_t *s, void *arg) {
+    entry_seen_call = shell_captured_call(s);
+    shell_printf(s, "entry\n");
+    shell_run_job(s, hand_step, arg);
+}
+
+static void entry_raw(shell_t *s, void *arg) {
+    (void)arg;
+    shell_printf(s, "entry\n");
+    shell_run_raw(s, fake_raw_step, fake_raw_key, &job_arg_token);
+}
+
+static void entry_ask(shell_t *s, void *arg) {
+    (void)arg;
+    shell_ask(s, "Send? ", false, fake_answer, NULL);
+}
+
+// The host (the "raw" job) and the terminal are as the capture found them.
+#define HOST_INTACT() \
+    CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key && sh.job.arg == &job_arg_token \
+          && !sh.ask.fn)
+
+#define TEXT_IS(want) CHECK(len == strlen(want) && !memcmp(text, want, len))
+
+static shell_capture_t feed_once(char **text, size_t *len, bool *failed, const char **why) {
+    return shell_capture_feed(&sh, false, text, len, failed, why);
+}
+
+TEST(capture_call_a_c_entry_that_prints_and_ends) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK(shell_capture_call(&sh, entry_say, say_hello, 4096) == NULL);
+    CHECK(sh.job.pipe.sink == PIPE_SINK_CAPTURE);
+    HOST_INTACT();
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(len == 6 && !memcmp(text, "hello\n", 6) && !failed);
+    heap_release(HEAP_EDIT, text);
+    CHECK(!piped_now() && sh.job.pipe.sink == PIPE_SINK_TERMINAL);
+    // A failure is reported, with its message in the text.
+    CHECK(shell_capture_call(&sh, entry_fail, say_nogood, 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(failed && len == 8 && !memcmp(text, "no good\n", 8));
+    heap_release(HEAP_EDIT, text);
+    CHECK_OUT("");
+    HOST_INTACT();
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    // Ended at once, never fed to its end: a cancel frees the block.
+    CHECK(shell_capture_call(&sh, entry_say, say_hello, 4096) == NULL);
+    CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(!text && !piped_now() && heap_tag_used(HEAP_EDIT) == 0);
+    type("\x11");
+}
+
+TEST(capture_call_a_c_entry_that_starts_a_job) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    hand_reset();
+    hands[0].steps = 3;
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    HOST_INTACT();
+    int mores = 0;
+    shell_capture_t r;
+    while ((r = feed_once(&text, &len, &failed, &why)) == SHELL_CAPTURE_MORE && mores < 10) {
+        mores++;
+        HOST_INTACT();
+    }
+    CHECK_EQ(r, SHELL_CAPTURE_DONE);
+    CHECK_EQ(mores, 2);
+    TEXT_IS("entry\njob 0 step 1\njob 0 step 2\njob 0 step 3\n");
+    heap_release(HEAP_EDIT, text);
+    CHECK(hand_calls[0] == 3 && hand_cancels[0] == 0);
+    CHECK_OUT("");
+    HOST_INTACT();
+    CHECK(!piped_now());
+    type("\x11");
+}
+
+TEST(capture_hands_over_to_the_job_a_step_starts) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    hand_reset();
+    hands[0] = (hand_t){.steps = 2, .then = THEN_JOB};      // a job that starts a second ...
+    hands[1] = (hand_t){.steps = 1, .then = THEN_JOB};      // ... that starts a third
+    hands[2] = (hand_t){.steps = 2, .then = THEN_NONE};
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    int fed = 0;
+    shell_capture_t r;
+    while ((r = feed_once(&text, &len, &failed, &why)) == SHELL_CAPTURE_MORE && fed < 20) {
+        fed++;
+        HOST_INTACT();                      // the host's job is never replaced
+        CHECK(sh.job.pipe.sink == PIPE_SINK_CAPTURE);
+    }
+    CHECK_EQ(r, SHELL_CAPTURE_DONE);
+    CHECK_EQ(fed, 4);                       // 2 + 1 + 2 steps, the last one is the DONE
+    TEXT_IS("entry\njob 0 step 1\njob 0 step 2\njob 1 step 1\njob 2 step 1\njob 2 step 2\n");
+    heap_release(HEAP_EDIT, text);
+    for (int i = 0; i < 3; i++)
+        CHECK(hand_calls[i] == hands[i].steps && hand_cancels[i] == 0);
+    CHECK_OUT("");
+    CHECK(!piped_now() && heap_tag_used(HEAP_EDIT) == 0);
+    HOST_INTACT();
+    type("\x11");
+}
+
+TEST(capture_refuses_a_raw_job_or_a_question_started_from_a_step) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    // A full-screen job from the last step: refused as at the start, ended once, unrun.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 2, .then = THEN_RAW};
+    int steps_before = raw_steps;
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && !strcmp(why, "it takes the whole screen") && !text);
+    CHECK(raw_cancels == 1 && raw_steps == steps_before + 1);   // ended, never stepped
+    CHECK(hand_cancels[0] == 0 && !piped_now() && heap_tag_used(HEAP_EDIT) == 0);
+    HOST_INTACT();
+    // A question from the last step (mail send: the build ends with it): told it was cancelled.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 1, .then = THEN_ASK};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && !strcmp(why, "it asks a question") && fake_answer_cancels == 1);
+    CHECK(hand_cancels[0] == 0 && !piped_now() && heap_tag_used(HEAP_EDIT) == 0);
+    HOST_INTACT();
+    // The second job asked, a few jobs along.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 1, .then = THEN_JOB};
+    hands[1] = (hand_t){.steps = 2, .then = THEN_ASK};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && !strcmp(why, "it asks a question") && fake_answer_cancels == 1);
+    CHECK(hand_cancels[0] == 0 && hand_cancels[1] == 0 && heap_tag_used(HEAP_EDIT) == 0);
+    // Refused at the entry itself, as for a line.
+    hand_reset();
+    CHECK(!strcmp(shell_capture_call(&sh, entry_raw, NULL, 4096), "it takes the whole screen"));
+    CHECK(raw_cancels == 1 && !piped_now() && heap_tag_used(HEAP_EDIT) == 0);
+    CHECK(!strcmp(shell_capture_call(&sh, entry_ask, NULL, 4096), "it asks a question"));
+    CHECK(fake_answer_cancels == 1 && !piped_now() && heap_tag_used(HEAP_EDIT) == 0);
+    CHECK_OUT("");
+    HOST_INTACT();
+    type("\x11");
+}
+
+TEST(capture_cancel_in_every_state) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    // Before the first step of the job the entry started: it is ended, once.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 3};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(hand_calls[0] == 1 && hand_cancels[0] == 1 && !text);
+    CHECK(!piped_now() && heap_tag_used(HEAP_EDIT) == 0);
+    HOST_INTACT();
+    // During it.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 3};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(hand_calls[0] == 2 && hand_cancels[0] == 1 && !piped_now());
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    // During the job handed over to: that one is ended, once; the first had ended already.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 1, .then = THEN_JOB};
+    hands[1] = (hand_t){.steps = 3};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);   // 0's last step
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);   // 1's first
+    CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(hand_cancels[0] == 0 && hand_calls[1] == 2 && hand_cancels[1] == 1);
+    CHECK(!piped_now() && heap_tag_used(HEAP_EDIT) == 0);
+    // Right after the handover, before the second job's first step.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 1, .then = THEN_JOB};
+    hands[1] = (hand_t){.steps = 3};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(hand_calls[1] == 1 && hand_cancels[1] == 1 && heap_tag_used(HEAP_EDIT) == 0);
+    // A step that returns true although it started a job: the job it started is the capture's
+    // (the first, ended once); nothing is left running or parked after a cancel.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 1, .then = THEN_JOB_AND_GO_ON};
+    hands[1] = (hand_t){.steps = 5};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK(hand_cancels[0] == 1 && hand_calls[1] == 0);
+    HOST_INTACT();
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK(hand_calls[1] == 1 && hand_cancels[1] == 0);
+    CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(hand_cancels[0] == 1 && hand_cancels[1] == 1 && !piped_now());
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    CHECK_OUT("");
+    HOST_INTACT();
+    type("\x11");
+}
+
+TEST(capture_refuses_a_question_or_a_raw_job_from_a_later_job_too) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    // The third job asks at its first step, going on: refused there, all ended once.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 1, .then = THEN_JOB};
+    hands[1] = (hand_t){.steps = 1, .then = THEN_JOB};
+    hands[2] = (hand_t){.steps = 3, .early = THEN_ASK};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && !strcmp(why, "it asks a question") && fake_answer_cancels == 1);
+    CHECK(hand_cancels[0] == 0 && hand_cancels[1] == 0 && hand_cancels[2] == 1);
+    CHECK(!piped_now() && heap_tag_used(HEAP_EDIT) == 0 && !sh.ask.fn);
+    HOST_INTACT();
+    // The second goes raw at its first step: refused, the raw job ended unrun.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 2, .then = THEN_JOB};
+    hands[1] = (hand_t){.steps = 3, .early = THEN_RAW};
+    int steps_before = raw_steps;
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && !strcmp(why, "it takes the whole screen"));
+    CHECK(raw_cancels == 1 && raw_steps == steps_before + 1 && hand_cancels[1] == 1);
+    CHECK(!piped_now() && heap_tag_used(HEAP_EDIT) == 0);
+    HOST_INTACT();
+    CHECK_OUT("");
+    type("\x11");
+}
+
+TEST(capture_failure_is_the_captures_not_the_hosts) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK(!sh.job.failed);
+    hand_reset();
+    hands[0] = (hand_t){.steps = 1, .then = THEN_JOB};
+    hands[1] = (hand_t){.steps = 2, .fail = true};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    shell_capture_t r;
+    int n = 0;
+    while ((r = feed_once(&text, &len, &failed, &why)) == SHELL_CAPTURE_MORE && n++ < 10)
+        CHECK(!sh.job.failed);              // never the host's, at any step
+    CHECK_EQ(r, SHELL_CAPTURE_DONE);
+    CHECK(failed && !sh.job.failed);
+    heap_release(HEAP_EDIT, text);
+    // The entry's own failure (it starts no job), and a host that has failed itself stays so.
+    sh.job.failed = true;
+    CHECK(shell_capture_call(&sh, entry_fail, say_nogood, 4096) == NULL);
+    CHECK(sh.job.failed);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(failed && sh.job.failed);
+    heap_release(HEAP_EDIT, text);
+    sh.job.failed = false;
+    // A command line, as watch runs it: the same.
+    char line[] = "fails";
+    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(failed && !sh.job.failed);
+    heap_release(HEAP_EDIT, text);
+    // The host's wait is the host's: not the captured job's.
+    sh.job.wait = (shell_wait_t){.at = 12345};
+    hand_reset();
+    hands[0] = (hand_t){.steps = 2};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    heap_release(HEAP_EDIT, text);
+    CHECK_EQ(sh.job.wait.at, 12345);
+    sh.job.wait = (shell_wait_t){0};
+    HOST_INTACT();
+    CHECK_OUT("");
+    type("\x11");
+}
+
+TEST(shell_captured_call_tells_the_captures_apart) {
+    start(&io_plain);
+    CHECK(!shell_captured_call(&sh));                       // a real line, nothing running
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK(!shell_captured_call(&sh));                       // the host alone
+    // A watched line: false in its steps, though the output is piped.
+    job_steps = 2;
+    job_partial = false;
+    char line[] = "job";
+    call_seen = -1;
+    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    CHECK(!shell_captured_call(&sh));
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK(piped_seen == 1 && call_seen == 0 && !shell_captured_call(&sh));
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    heap_release(HEAP_EDIT, text);
+    CHECK(!shell_captured_call(&sh));
+    // A C entry: true in the entry, its job and the job handed over to; false when it is over.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 1, .then = THEN_JOB};
+    hands[1] = (hand_t){.steps = 1};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK(entry_seen_call == 1 && shell_captured_call(&sh));
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK(hand_seen_call[0] == 1 && shell_captured_call(&sh));
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(hand_seen_call[1] == 1);
+    heap_release(HEAP_EDIT, text);
+    CHECK(!shell_captured_call(&sh));
+    // Cancelled, refused: false after, too.
+    CHECK(shell_capture_call(&sh, entry_say, say_hello, 64) == NULL);
+    CHECK(shell_captured_call(&sh));
+    CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(!shell_captured_call(&sh));
+    CHECK(shell_capture_call(&sh, entry_raw, NULL, 64) != NULL);
+    CHECK(!shell_captured_call(&sh));
+    type("\x11");
+}
+
+TEST(capture_call_full_block_ends_the_job_and_the_one_after) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    // The block fills during the first job: it is ended quietly, DONE with what fits.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 50};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 30) == NULL);
+    shell_capture_t r;
+    int n = 0;
+    while ((r = feed_once(&text, &len, &failed, &why)) == SHELL_CAPTURE_MORE && n++ < 20)
+        ;
+    CHECK_EQ(r, SHELL_CAPTURE_DONE);
+    CHECK(len == 30 && hand_cancels[0] == 1 && hand_calls[0] < 10);
+    heap_release(HEAP_EDIT, text);
+    // It fills as the first job hands over: the second job never runs, but is ended once.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 3, .then = THEN_JOB};
+    hands[1] = (hand_t){.steps = 3};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 40) == NULL);
+    n = 0;
+    while ((r = feed_once(&text, &len, &failed, &why)) == SHELL_CAPTURE_MORE && n++ < 20)
+        ;
+    CHECK_EQ(r, SHELL_CAPTURE_DONE);
+    CHECK(len == 40);
+    CHECK(hand_calls[1] == 1 && hand_cancels[1] == 1);
+    heap_release(HEAP_EDIT, text);
+    // The second job fills it: ended as the first is.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 1, .then = THEN_JOB};
+    hands[1] = (hand_t){.steps = 50};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 60) == NULL);
+    n = 0;
+    while ((r = feed_once(&text, &len, &failed, &why)) == SHELL_CAPTURE_MORE && n++ < 20)
+        ;
+    CHECK_EQ(r, SHELL_CAPTURE_DONE);
+    CHECK(len == 60 && hand_cancels[1] == 1 && hand_cancels[0] == 0);
+    heap_release(HEAP_EDIT, text);
+    CHECK(!piped_now() && heap_tag_used(HEAP_EDIT) == 0);
+    CHECK_OUT("");
+    HOST_INTACT();
+    type("\x11");
+}
+
+TEST(capture_while_one_runs_is_refused) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    hand_reset();
+    hands[0] = (hand_t){.steps = 2};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK(!strcmp(shell_capture_call(&sh, entry_say, say_x, 64), "the shell's line is busy"));
+    char line[] = "cmd";
+    CHECK(!strcmp(shell_capture_start(&sh, line, 64), "the shell's line is busy"));
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);   // the first is intact
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    TEXT_IS("entry\njob 0 step 1\njob 0 step 2\n");
+    heap_release(HEAP_EDIT, text);
+    // From inside the entry's job and from a step of it.
+    hand_reset();
+    hands[0] = (hand_t){.steps = 1, .then = THEN_CAPTURE};
+    CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
+    CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(hand_nested && !strcmp(hand_nested, "the shell's line is busy"));
+    heap_release(HEAP_EDIT, text);
+    CHECK(!piped_now() && heap_tag_used(HEAP_EDIT) == 0);
+    HOST_INTACT();
     type("\x11");
 }
 
@@ -9134,6 +9654,16 @@ TEST_MAIN(
     RUN(capture_tells_a_dropped_question);
     RUN(capture_survives_background_steps);
     RUN(capture_ctrl_z_is_the_full_screen_jobs_key);
+    RUN(capture_call_a_c_entry_that_prints_and_ends);
+    RUN(capture_call_a_c_entry_that_starts_a_job);
+    RUN(capture_hands_over_to_the_job_a_step_starts);
+    RUN(capture_refuses_a_raw_job_or_a_question_started_from_a_step);
+    RUN(capture_cancel_in_every_state);
+    RUN(capture_refuses_a_question_or_a_raw_job_from_a_later_job_too);
+    RUN(capture_failure_is_the_captures_not_the_hosts);
+    RUN(shell_captured_call_tells_the_captures_apart);
+    RUN(capture_call_full_block_ends_the_job_and_the_one_after);
+    RUN(capture_while_one_runs_is_refused);
     RUN(full_screen_job_gets_ctrl_z_and_shift_keys);
     RUN(filters_with_a_file_run_cat_through_them);
     RUN(filters_with_several_files_mark_each_file);

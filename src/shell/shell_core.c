@@ -245,7 +245,7 @@ static void pipe_reset(pipeline_t *p) {
     p->len = p->cap = 0;
     p->cut = p->oom = p->pending = p->done = p->aside = p->failed = false;
     p->file_before = p->discard = p->drain = p->file_skip = false;
-    p->paging = p->capturing = p->released = p->page_later = false;
+    p->paging = p->capturing = p->released = p->page_later = p->call = false;
     p->prod = NULL;
     p->prod_arg = NULL;
     p->sink = PIPE_SINK_TERMINAL;
@@ -1100,6 +1100,123 @@ void shell_words_alias(words_t *w) {
             memcpy(w->v[i], "more", 4);         // the same length: the word's own bytes
 }
 
+// The caller's job, put aside while a capture's entry or step runs (and put back after), so that
+// a job the entry or step starts is told apart from it: shell_run_job() and shell_run_raw()
+// overwrite sh->job, and the host's own job must not be lost to them. Its `failed` goes too: a
+// captured job's failure (shell_job_failed()) is the capture's (pipe.failed), and must not make
+// the host's own line end "(failed)". Its wait is the host's, not the command's.
+typedef struct {
+    shell_job_fn fn;
+    void *arg;
+    shell_key_fn key;
+    bool failed;
+    shell_wait_t wait;
+} host_job_t;
+
+static host_job_t host_aside(shell_t *sh) {
+    host_job_t h = {sh->job.fn, sh->job.arg, sh->job.key, sh->job.failed, sh->job.wait};
+    sh->job.fn = NULL;
+    sh->job.arg = NULL;
+    sh->job.key = NULL;
+    sh->job.failed = false;
+    return h;
+}
+
+static void host_back(shell_t *sh, host_job_t h) {
+    sh->job.fn = h.fn;
+    sh->job.arg = h.arg;
+    sh->job.key = h.key;
+    sh->job.failed = h.failed;
+    sh->job.wait = h.wait;
+}
+
+// End a job of the capture that will not be stepped again (or never was): its own cancel path
+// runs once, its output going to the capture (to be dropped). A job that cancel path starts is
+// ended the same, a few times at most, never kept. The host's job must be aside (host_aside()).
+static void capture_end(shell_t *sh, shell_job_fn fn, void *arg) {
+    for (int i = 0; fn && i < 4; i++) {
+        fn(sh, arg, true);
+        fn = sh->job.fn;
+        arg = sh->job.arg;
+        sh->job.fn = NULL;
+        sh->job.arg = NULL;
+        sh->job.key = NULL;
+    }
+}
+
+// First half of a capture: the block of `cap` bytes (never grows), and the line's pipeline made
+// the capture's. NULL, or why not; nothing is changed then, but the filters shell_capture_start()
+// opened, which its caller closes.
+static const char *capture_open(shell_t *sh, size_t cap) {
+    pipeline_t *p = &sh->job.pipe;
+    // Bulk (docs/design/psram.md §5): a command's output, copied in (capture_append()) and drawn
+    // by watch, never a file's buffer (§3.2), on core 0's main loop only. It never grows. A
+    // fallback leaves HEAP_RESERVE (#541), as before.
+    p->buf = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, cap ? cap : 1);
+    if (!p->buf)
+        return "not enough free memory for its output";
+    p->cap = cap;
+    p->len = 0;
+    p->sink = PIPE_SINK_CAPTURE;
+    p->out = capture_append;
+    p->sh = sh;
+    p->paging = p->capturing = true;        // the caller draws; only the command is captured
+    return NULL;
+}
+
+// Second half: `entry` starts the work (a command, or the caller's function) with the caller's
+// job aside; what it left running becomes the capture's. A full-screen job or a question is not
+// a thing to capture: ended at once, nothing kept, and why is the answer. NULL when it runs (or
+// has finished: shell_capture_feed() says so).
+static const char *capture_launch(shell_t *sh, void (*entry)(shell_t *, void *), void *arg) {
+    pipeline_t *p = &sh->job.pipe;
+    host_job_t host = host_aside(sh);
+    entry(sh, arg);
+    shell_job_fn inner = sh->job.fn;
+    void *inner_arg = sh->job.arg;
+    bool raw = sh->job.key != NULL;
+    host_back(sh, host);
+    if (raw || sh->ask.fn) {                // not a thing to watch: ended, nothing kept
+        host = host_aside(sh);
+        capture_end(sh, inner, inner_arg);
+        host_back(sh, host);
+        if (sh->ask.fn)
+            capture_unask(sh);
+        pipe_drop(sh);
+        glob_release(&sh->glob_capture);
+        return raw ? "it takes the whole screen" : "it asks a question";
+    }
+    p->capturing = false;
+    p->prod = inner;
+    p->prod_arg = inner_arg;
+    p->pending = inner != NULL;
+    return NULL;
+}
+
+typedef struct {
+    const words_t *w;
+    int argc;
+} capture_line_t;
+
+static void capture_execute(shell_t *sh, void *arg) {
+    const capture_line_t *l = arg;
+    const words_t *outer = sh->words;
+    sh->words = l->w;
+    if (!shell_execute(sh, l->argc, l->w->v))
+        shell_printf(sh, "%s: unknown command (try 'help')\n", l->w->v[0]);
+    sh->words = outer;
+}
+
+typedef struct {
+    shell_capture_fn fn;
+    void *arg;
+} capture_call_t;
+
+static void capture_enter(shell_t *sh, void *arg) {
+    const capture_call_t *c = arg;
+    c->fn(sh, c->arg);
+}
+
 const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     pipeline_t *p = &sh->job.pipe;
     if (p->first || p->sink != PIPE_SINK_TERMINAL || p->buf || sh->job.chain)
@@ -1142,55 +1259,34 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
             return "'| more' can't be watched";
         }
     }
-    // Bulk (docs/design/psram.md §5): a command's output, copied in (capture_append()) and drawn
-    // by watch, never a file's buffer (§3.2), on core 0's main loop only. It never grows. A
-    // fallback leaves HEAP_RESERVE (#541), as before.
-    p->buf = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, cap ? cap : 1);
-    if (!p->buf) {
+    why = capture_open(sh, cap);
+    if (why) {
         pipe_close(p);
         pipe_reset(p);
         glob_release(&sh->glob_capture);
-        return "not enough free memory for its output";
-    }
-    p->cap = cap;
-    p->len = 0;
-    p->sink = PIPE_SINK_CAPTURE;
-    p->out = capture_append;
-    p->sh = sh;
-    p->paging = p->capturing = true;        // the caller draws; only the command is captured
-    shell_job_fn job = sh->job.fn;             // the caller's job, put back below
-    void *arg = sh->job.arg;
-    shell_key_fn key = sh->job.key;
-    sh->job.fn = NULL;
-    sh->job.arg = NULL;
-    sh->job.key = NULL;
-    const words_t *outer = sh->words;
-    sh->words = &w;
-    if (!shell_execute(sh, argc, w.v))
-        shell_printf(sh, "%s: unknown command (try 'help')\n", w.v[0]);
-    sh->words = outer;
-    shell_job_fn inner = sh->job.fn;
-    void *inner_arg = sh->job.arg;
-    bool raw = sh->job.key != NULL;
-    sh->job.fn = job;
-    sh->job.arg = arg;
-    sh->job.key = key;
-    why = NULL;
-    if (raw || sh->ask.fn) {                // not a thing to watch: ended, nothing kept
-        why = raw ? "it takes the whole screen" : "it asks a question";
-        if (inner)
-            inner(sh, inner_arg, true);
-        if (sh->ask.fn)
-            capture_unask(sh);
-        pipe_drop(sh);
-        glob_release(&sh->glob_capture);
         return why;
     }
-    p->capturing = false;
-    p->prod = inner;
-    p->prod_arg = inner_arg;
-    p->pending = inner != NULL;
-    return NULL;
+    capture_line_t l = {&w, argc};
+    why = capture_launch(sh, capture_execute, &l);
+    if (why)
+        glob_release(&sh->glob_capture);
+    return why;
+}
+
+const char *shell_capture_call(shell_t *sh, shell_capture_fn fn, void *arg, size_t cap) {
+    pipeline_t *p = &sh->job.pipe;
+    if (p->first || p->sink != PIPE_SINK_TERMINAL || p->buf || sh->job.chain)
+        return "the shell's line is busy";
+    const char *why = capture_open(sh, cap);
+    if (why)
+        return why;
+    p->call = true;                         // for shell_captured_call(); pipe_reset() clears it
+    capture_call_t c = {fn, arg};
+    return capture_launch(sh, capture_enter, &c);
+}
+
+bool shell_captured_call(const shell_t *sh) {
+    return sh->job.pipe.sink == PIPE_SINK_CAPTURE && sh->job.pipe.call;
 }
 
 shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t *len,
@@ -1204,32 +1300,59 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
         return SHELL_CAPTURE_GONE;
     shell_job_fn step = p->prod;
     void *arg = p->prod_arg;
-    bool more = false;
     p->capturing = true;
-    shell_wait_t keep = sh->job.wait;       // the command's wait isn't watch's: fed every step
-    if (step) {
-        more = step(sh, arg, cancel);
-        if (more && p->done && !sh->ask.fn && !cancel) {     // a screen's worth: ended quietly
-            step(sh, arg, true);
-            more = false;
-        }
+    host_job_t host = host_aside(sh);       // a job the step starts is the capture's, not the host's
+    bool more = step && step(sh, arg, cancel);
+    shell_job_fn next = sh->job.fn;         // what the step started, if anything
+    void *next_arg = sh->job.arg;
+    bool raw = next && sh->job.key;
+    sh->job.fn = NULL;
+    sh->job.arg = NULL;
+    sh->job.key = NULL;
+    if (next && cancel) {                   // an end that starts a job: it is ended unrun, not kept
+        capture_end(sh, next, next_arg);
+        next = NULL;
+        raw = false;
     }
-    sh->job.wait = keep;
-    p->capturing = false;
+    if (next && more) {                     // it started a job and says it goes on, a step that is
+        capture_end(sh, step, arg);         // no longer its own: the job it started is the capture's
+        more = false;                       // from here, whatever the step returned
+    }
+    if (more && p->done && !sh->ask.fn && !cancel) {     // a screen's worth: ended quietly
+        capture_end(sh, step, arg);
+        more = false;
+    }
+    if (next && !raw && !sh->ask.fn && p->done) {   // full: the job handed over to never runs
+        capture_end(sh, next, next_arg);
+        next = NULL;
+    }
+    host_back(sh, host);
     if (cancel) {
+        p->capturing = false;
         pipe_drop(sh);
         glob_release(&sh->glob_capture);
         return SHELL_CAPTURE_GONE;
     }
-    if (sh->ask.fn) {                       // it asks: end it, and the question with it
+    if (raw || sh->ask.fn) {                // not a thing to capture: all of it ends, and the
+        host = host_aside(sh);              // question with it
         if (more)
-            step(sh, arg, true);
-        capture_unask(sh);
+            capture_end(sh, step, arg);
+        capture_end(sh, next, next_arg);
+        host_back(sh, host);
+        if (sh->ask.fn)
+            capture_unask(sh);
+        p->capturing = false;
         pipe_drop(sh);
         glob_release(&sh->glob_capture);
-        *why = "it asks a question";
+        *why = raw ? "it takes the whole screen" : "it asks a question";
         return SHELL_CAPTURE_GONE;
     }
+    if (next) {                             // handed over: the next job is stepped from the next pass
+        p->prod = next;
+        p->prod_arg = next_arg;
+        more = true;
+    }
+    p->capturing = false;
     if (more)
         return SHELL_CAPTURE_MORE;
     glob_release(&sh->glob_capture);        // the command has ended: its words are done with

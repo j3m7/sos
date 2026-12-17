@@ -364,3 +364,16 @@ lines, cut at the edge, laid out by screen.c. Memory: the host (about 4 KB at 80
 at the widest: the row scratch and the terminal buffer) plus the frame shown and the run under
 way: two captures,
 so up to 2 × rows × (cols + 1), 32 KB at most.
+
+The capture is not watch's alone: a view that runs the shell's work under its screen (the mail
+reader's sync and render) uses the same machinery, started by `shell_capture_call(sh, fn, arg,
+cap)` for a C entry in place of a command line (`shell_capture_start()` is the same two halves
+behind a line: open the block, launch the work with the host's job aside, park what it started).
+`shell_capture_feed()` puts the host's job (`sh->job.fn/arg/key`) aside around every step, so a
+captured job that starts a second job from its last step (render, then a quote step, then the
+editor) hands over to it: the new job is the parked one, the host's is never replaced, and the
+caller sees `MORE` across the join. A full-screen job or a question started there is refused as
+at the start, the capture ended and `why` saying so. Cancel (`feed(cancel=true)`) calls the
+parked job's step with `cancel` once, wherever in a chain of jobs the capture is, so a lock a job
+holds is released in its own cancel path. Only one capture runs at a time: a second start is
+refused ("the shell's line is busy").
