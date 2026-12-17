@@ -19,7 +19,8 @@
 # One run at a time on the machine, from any checkout: the script holds a lock (flock) on
 # $XDG_RUNTIME_DIR/sos-features.lock (without XDG_RUNTIME_DIR: /tmp/sos-features-<uid>/, made
 # mode 700 and checked to be the user's), which also says who holds it; a symlink there is
-# refused, so the lock's writes never land elsewhere (#549). A second run exits 3
+# refused, so the lock's writes never land elsewhere (#549). SOS_FEATURES_TMP stands for /tmp
+# there, for tools/test/features-names-test.sh only. A second run exits 3
 # with that, unless --wait. A combination that builds without a warning has its build directory
 # deleted (about 60 MB to 400 MB each; ccache makes the next build quick), and its log kept;
 # SOS_FEATURES_KEEP=1 keeps them all.
@@ -102,7 +103,7 @@ done
 if [[ -n ${XDG_RUNTIME_DIR:-} ]]; then
     lockdir=$XDG_RUNTIME_DIR
 else
-    lockdir=/tmp/sos-features-$(id -u)
+    lockdir=${SOS_FEATURES_TMP:-/tmp}/sos-features-$(id -u)
     [[ -e $lockdir ]] || mkdir -m 700 "$lockdir"
     if [[ -L $lockdir || ! -O $lockdir ]]; then
         echo "features: $lockdir isn't a directory of yours: remove it" >&2
