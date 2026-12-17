@@ -67,10 +67,10 @@ static __attribute__((noinline)) bool there(const fs_cred_t *who, const char *pa
 // The folder's card name ("" for INBOX) from what the user typed: INBOX, a name as the server has
 // it (modified UTF-7) or as shown (UTF-8), with '/' or '.' between levels. The first whose state
 // file exists. False if none has been synced. On its own frame (noinline): its encoded name is
-// off load()'s, which holds the state file's handle.
-static __attribute__((noinline)) bool resolve(const fs_cred_t *who, const char *account,
-                                              const char *folder, char *mapped, size_t cap,
-                                              char *state, size_t state_cap) {
+// off load()'s, which holds the state file's handle. Declared in mail_read.h for the reader.
+__attribute__((noinline)) bool mail_folder_resolve(const fs_cred_t *who, const char *account,
+                                                   const char *folder, char *mapped, size_t cap,
+                                                   char *state, size_t state_cap) {
     if (!folder || !strcasecmp(folder, "INBOX")) {
         mapped[0] = '\0';
         snprintf(state, state_cap, "%s/%s/INBOX.state", MAIL_STATE_DIR, account);
@@ -90,6 +90,11 @@ static __attribute__((noinline)) bool resolve(const fs_cred_t *who, const char *
                 return true;
         }
     return false;
+}
+
+bool mail_folder_maildir(const char *account, const char *mapped, char *out, size_t cap) {
+    int n = snprintf(out, cap, "%s/%s%s%s", MAIL_DIR, account, mapped[0] ? "/" : "", mapped);
+    return n > 0 && (size_t)n < cap;
 }
 
 typedef struct {
@@ -129,7 +134,7 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     }
     const fs_cred_t *who = files_cred(sh);
     char mapped[MAIL_FOLDER_MAX + 1], state[MAIL_SYNC_PATH_MAX];
-    if (!resolve(who, account, folder, mapped, sizeof(mapped), state, sizeof(state))) {
+    if (!mail_folder_resolve(who, account, folder, mapped, sizeof(mapped), state, sizeof(state))) {
         shell_eprintf(sh, "%s: %s: %s hasn't been synced (mail sync %s%s%s)\n", cmd, account,
                       folder ? "that folder" : "INBOX", account, folder ? " " : "",
                       folder ? folder : "");
@@ -185,19 +190,14 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     snprintf(j->state, sizeof(j->state), "%s", state);
     j->raw = raw;
     j->raw_cap = (size_t)size;
-    snprintf(j->maildir, sizeof(j->maildir), "%s/%s%s%s", MAIL_DIR, account,
-             mapped[0] ? "/" : "", mapped);
+    mail_folder_maildir(account, mapped, j->maildir, sizeof(j->maildir));
     j->tz = *tzshow_rule();     // the saved zone as the listing starts (UTC if none, #672)
     j->i = j->st.n;
     return j;
 }
 
 static bool msg_file(const list_job_t *j, const mail_rec_t *r, char *out, size_t cap) {
-    char name[MAIL_FILE_NAME_MAX + 1];
-    if (!mail_maildir_name(r->uid, j->st.uidvalidity, r->name_flags, name, sizeof(name)))
-        return false;
-    int n = snprintf(out, cap, "%s/cur/%s", j->maildir, name);
-    return n > 0 && (size_t)n < cap;
+    return mail_maildir_path(j->maildir, r->uid, j->st.uidvalidity, r->name_flags, out, cap);
 }
 
 // Cut s to at most `max` bytes on a UTF-8 character boundary.

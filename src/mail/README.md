@@ -117,6 +117,27 @@ D-2d-1), moves to targets the caller found in this sync's LIST (names through
 Move targets are kept by index in `<state>/<account>/folders`, parsed strictly
 (`mail_targets_parse()`).
 
+`mail_change_undelete()` (the mail reader's `u`) sets a DELETE record's state back to 0, so the
+next sync downloads the message again (email-sync.md §6a). A `mail_change_t` with `uidvalidity`
+set refuses a flag, delete, move or undelete if the folder was reset since.
+
+## `mailbox.c`: a folder as the mail reader's list shows it (#967)
+
+`mailbox_t` (docs/design/mail-reader.md §3), pure over the file layer and host-tested
+(`test_mailbox`, with `change.c` making the changes it reloads): the folder's records (read in 4 KB
+pieces into a block that is always `MAIL_STATE_MAX` records, so a reload never allocates), a row
+map newest first (the records that are STORED, DELETE-marked or due, and not MOVEd), and a cache
+of up to 64 summaries by UID. `mailbox_window()` reads the `.idx` (one binary search, then
+sequential reads) and, for rows it has no record for, the `.idx.new` a stopped sync leaves;
+the files are opened and closed inside the call, so an idle reader holds nothing. Every file it
+reads is checked (header, UIDVALIDITY, size, record parse, UID order) and one that fails gives
+rows with no summary, never wrong ones. `mailbox_row_layout()` fixes the columns of a row (flags
+`NFAD`, date from 64 columns, sender, subject) and `mailbox_row_text()` draws it by `list_cell()`.
+The heap blocks are `HEAP_MAIL`: the one with a file handle and the read piece `FS_HEAP_FILES`,
+the records, rows, cache and `.idx.new` map `HEAP_BULK`; `mailbox_open_need()` says what an open
+takes, for a refusal in words. `mail_folder_resolve()` and `mail_folder_maildir()`
+(`mail_read.c`) find a folder from what the user typed, as `mail list` does.
+
 ## `answered.c`: reply marks kept for later (#915)
 
 After a sent reply, `mail_send.c` applies `\\Answered` once SMTP is closed. When that fails for

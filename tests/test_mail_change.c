@@ -551,6 +551,152 @@ TEST(a_message_gone_on_the_server_drops_its_change) {
     CHECK(load() && !mail_fstate_find(&st, 1));
 }
 
+// --- undelete (mail reader, docs/design/mail-reader.md §4) -------------------------------------
+
+// A delete taken back: the record has no state bit, so the next sync downloads the message again,
+// its flags as the server has them now, and pushes nothing for it.
+TEST(an_undelete_is_downloaded_again_by_the_next_sync) {
+    fresh();
+    fake_imap_add_box(&srv, "Trash", true);
+    three();
+    CHECK(mail_change_flag(&change, 2, IMAP_FLAG_FLAGGED, true) == NULL);   // a pending change...
+    CHECK(mail_change_delete(&change, 2) == NULL);                          // ...lost with it
+    CHECK(!on_card(2, 0) && !on_card(2, IMAP_FLAG_FLAGGED));
+    CHECK(load() && st.r[1].state == MAIL_REC_DELETE && st.r[1].pending == 0);
+    CHECK(mail_change_undelete(&change, 2) == NULL);
+    CHECK(load() && st.n == 3 && st.r[1].uid == 2 && st.r[1].state == 0 && st.r[1].pending == 0);
+    CHECK(!on_card(2, 0));                                                  // not on the card yet
+    CHECK(records_have_files());
+    fake_imap_set_flags(&srv, 2, IMAP_FLAG_ANSWERED);                       // the server's flags
+    trash = "Trash";
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(!logged("MOVE") && !logged("COPY") && !logged("STORE"));          // nothing pushed
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 1);
+    CHECK(on_card(2, IMAP_FLAG_ANSWERED) && records_have_files());
+    CHECK(load() && st.r[1].state == MAIL_REC_STORED && st.r[1].flags == IMAP_FLAG_ANSWERED);
+    CHECK_EQ(files_in_cur(), 3);
+    CHECK_EQ(server_flags(2), IMAP_FLAG_ANSWERED);
+    // Now an ordinary message again: it can be changed and deleted.
+    CHECK(mail_change_flag(&change, 2, IMAP_FLAG_SEEN, true) == NULL);
+    CHECK(mail_change_delete(&change, 2) == NULL);
+}
+
+// The same against a server with no extensions, and when the message has left the server meanwhile
+// (the sync drops its record: nothing to download).
+TEST(an_undelete_is_downloaded_on_every_sync_path) {
+    fresh();
+    three();
+    CHECK(mail_change_delete(&change, 1) == NULL);
+    CHECK(mail_change_undelete(&change, 1) == NULL);
+    srv.caps = FAKE_CAP_NONE;                                               // no UIDPLUS, CONDSTORE
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(on_card(1, 0) && records_have_files() && files_in_cur() == 3);
+    // A message gone from the server before the sync: the record goes, nothing is downloaded.
+    CHECK(mail_change_delete(&change, 3) == NULL);
+    CHECK(mail_change_undelete(&change, 3) == NULL);
+    fake_imap_drop(&srv, 3);
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(load() && !mail_fstate_find(&st, 3));
+    CHECK_EQ(files_in_cur(), 2);
+}
+
+TEST(an_undelete_takes_back_a_permanent_delete) {
+    fresh();
+    three();
+    in_trash = true;
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(load());
+    CHECK(mail_change_delete_permanent(&change, 3, st.uidvalidity) == NULL);
+    CHECK(load() && st.r[2].state == (MAIL_REC_DELETE | MAIL_REC_PERMANENT));
+    CHECK(mail_change_undelete(&change, 3) == NULL);
+    CHECK(load() && st.r[2].state == 0);
+    srv.log_len = 0;
+    srv.log[0] = '\0';
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(!logged("EXPUNGE") && !logged("STORE"));
+    CHECK(server_flags(3) != 0xffff && on_card(3, IMAP_FLAG_SEEN));
+}
+
+TEST(an_undelete_refuses_what_is_not_a_delete) {
+    fresh();
+    three();
+    const char *why = mail_change_undelete(&change, 1);                     // stored
+    CHECK(why && !strcmp(why, "that message isn't marked deleted") && mail_change_final(why));
+    why = mail_change_undelete(&change, 99);
+    CHECK(why && !strcmp(why, "no such message here") && mail_change_final(why));
+    CHECK(mail_change_move(&change, 2, 0) == NULL);                         // moved: not a delete
+    why = mail_change_undelete(&change, 2);
+    CHECK(why && !strcmp(why, "that message isn't marked deleted"));
+    CHECK(load() && st.r[0].state == MAIL_REC_STORED && st.r[1].state == MAIL_REC_MOVE);
+    CHECK(mail_change_delete(&change, 1) == NULL);
+    CHECK(mail_change_undelete(&change, 1) == NULL);
+    why = mail_change_undelete(&change, 1);                                 // twice: due now
+    CHECK(why && !strcmp(why, "that message isn't marked deleted"));
+    why = mail_change_flag(&change, 1, IMAP_FLAG_SEEN, true);               // a due row can't be
+    CHECK(why && !strcmp(why, "no such message here"));                     // flagged either
+    // No state file, a state that doesn't parse.
+    fresh();
+    why = mail_change_undelete(&change, 1);
+    CHECK(why && !strcmp(why, "the folder hasn't been synced") && mail_change_final(why));
+    CHECK_EQ(fs_mem_put(STATE, "not a state", 11), FS_OK);
+    why = mail_change_undelete(&change, 1);
+    CHECK(why && strstr(why, "isn't valid") && mail_change_final(why));
+}
+
+TEST(an_undelete_cut_before_its_save_changes_nothing) {
+    fresh();
+    fake_imap_add_box(&srv, "Trash", true);
+    three();
+    CHECK(mail_change_delete(&change, 2) == NULL);
+    mail_change_t c = change;
+    c.hook = cut_hook;
+    cut_at = 1;                                                             // before the save
+    CHECK(!strcmp(mail_change_undelete(&c, 2), "cut"));
+    cut_at = 0;
+    CHECK(load() && st.r[1].state == MAIL_REC_DELETE);                      // still a delete
+    trash = "Trash";
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);                                  // and it is pushed
+    CHECK(logged(" UID MOVE 2 \"Trash\"") && server_flags(2) == 0xffff);
+    CHECK(records_have_files() && files_in_cur() == 2);
+    // The step runs: cut_at 2 lets step 1 through.
+    fresh();
+    fake_imap_add_box(&srv, "Trash", true);
+    three();
+    CHECK(mail_change_delete(&change, 2) == NULL);
+    c.hook = cut_hook;
+    cut_at = 2;
+    CHECK(mail_change_undelete(&c, 2) == NULL);
+    cut_at = 0;
+    trash = "Trash";
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(!logged("MOVE") && on_card(2, 0) && records_have_files() && files_in_cur() == 3);
+}
+
+// A change made from what a reader showed: a folder another shell's sync has reset since (its
+// UIDs are other messages) refuses a delete, a move and an undelete, as it refuses a flag.
+TEST(a_reset_folder_refuses_every_change_from_a_chosen_message) {
+    fresh();
+    three();
+    CHECK(load());
+    mail_change_t c = change;
+    c.uidvalidity = st.uidvalidity + 1;
+    const char *why = mail_change_delete(&c, 1);
+    CHECK(why && !strcmp(why, "the folder was reset since") && mail_change_final(why));
+    why = mail_change_move(&c, 1, 0);
+    CHECK(why && !strcmp(why, "the folder was reset since"));
+    why = mail_change_flag(&c, 1, IMAP_FLAG_SEEN, true);
+    CHECK(why && !strcmp(why, "the folder was reset since"));
+    CHECK(on_card(1, 0) && load() && st.r[0].state == MAIL_REC_STORED);
+    CHECK(mail_change_delete(&change, 1) == NULL);                          // 0: the commands
+    why = mail_change_undelete(&c, 1);
+    CHECK(why && !strcmp(why, "the folder was reset since"));
+    CHECK(load() && st.r[0].state == MAIL_REC_DELETE);
+    c.uidvalidity = st.uidvalidity;                                         // the same: goes
+    CHECK(mail_change_undelete(&c, 1) == NULL);
+    CHECK(mail_change_delete(&c, 3) == NULL);
+    CHECK(mail_change_move(&c, 2, 0) == NULL);
+}
+
 // --- the cred (docs/design/ext4.md §4.6 rule 9) --------------------------------------------------
 
 // A copy of `from` at `to`, beside the layer, for a folder placed where the sync doesn't write.
@@ -621,6 +767,12 @@ int main(void) {
     RUN(long_uid_sets_are_cut);
     RUN(a_reset_drops_pending_changes);
     RUN(a_message_gone_on_the_server_drops_its_change);
+    RUN(an_undelete_is_downloaded_again_by_the_next_sync);
+    RUN(an_undelete_is_downloaded_on_every_sync_path);
+    RUN(an_undelete_takes_back_a_permanent_delete);
+    RUN(an_undelete_refuses_what_is_not_a_delete);
+    RUN(an_undelete_cut_before_its_save_changes_nothing);
+    RUN(a_reset_folder_refuses_every_change_from_a_chosen_message);
     RUN(a_change_goes_as_its_cred);
     fake_imap_free(&srv);
     free(y);

@@ -30,6 +30,15 @@ size_t mail_maildir_name(uint32_t uid, uint32_t uv, unsigned flags, char *out, s
     return n < 0 || (size_t)n >= cap ? 0 : (size_t)n;
 }
 
+bool mail_maildir_path(const char *maildir, uint32_t uid, uint32_t uv, unsigned flags, char *out,
+                       size_t cap) {
+    char name[MAIL_FILE_NAME_MAX + 1];
+    if (!mail_maildir_name(uid, uv, flags & 0x1f, name, sizeof(name)))
+        return false;
+    int n = snprintf(out, cap, "%s/cur/%s", maildir, name);
+    return n > 0 && (size_t)n < cap;
+}
+
 // A decimal number 1..2^32-1 without leading zeros, ending at `end`; *s moves to `end`.
 static bool number(const char **s, char end, uint32_t *out) {
     const char *p = *s;
