@@ -365,6 +365,25 @@ TEST(windows_over_gaps_and_at_both_ends) {
     CHECK(mailbox_window(mb, 300, 10) && mailbox_window(mb, 5000, 64) && mailbox_window(mb, 0, 0));
 }
 
+TEST(a_row_is_cached_once_a_window_covered_it) {
+    fresh();
+    reset_lists();
+    for (uint32_t u = 1; u <= 200; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+    }
+    write_state(UV);
+    write_index();
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    CHECK(!mailbox_row_cached(mb, 0) && !mailbox_row_cached(mb, 199));
+    CHECK(mailbox_window(mb, 0, 20));
+    CHECK(mailbox_row_cached(mb, 0) && mailbox_row_cached(mb, 19) && mailbox_row_cached(mb, 63));
+    CHECK(!mailbox_row_cached(mb, 64) && !mailbox_row_cached(mb, 199));
+    CHECK(!mailbox_row_cached(mb, 200) && !mailbox_row_cached(mb, SIZE_MAX));   // not rows
+    mailbox_drop_summaries(mb);
+    CHECK(!mailbox_row_cached(mb, 0));
+}
+
 TEST(a_row_with_no_record_shows_a_dash_and_the_words) {
     fresh();
     gapped_folder();
@@ -992,6 +1011,7 @@ int main(void) {
     RUN(a_state_that_is_missing_or_wrong_is_an_empty_list_with_its_reason);
     RUN(uid_to_row_after_rows_came_and_went);
     RUN(windows_over_gaps_and_at_both_ends);
+    RUN(a_row_is_cached_once_a_window_covered_it);
     RUN(a_row_with_no_record_shows_a_dash_and_the_words);
     RUN(a_missing_index_gives_rows_with_no_summary);
     RUN(an_index_that_is_not_this_folders_is_no_index);

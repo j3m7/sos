@@ -125,6 +125,10 @@ bool mailbox_msg_path(const mailbox_t *mb, uint32_t uid, char *out, size_t cap);
 // don't strictly increase, gives no summaries; a record that doesn't parse is just that row's.
 // False only if the card couldn't be read (the cache is then empty).
 bool mailbox_window(mailbox_t *mb, size_t first, size_t n);
+// Whether the cache has been asked for row `row` (mailbox_window() covered it): its summary, or
+// the fact that there is none, is known without reading the card. For a caller that must not
+// touch the card (it is unmounted) and still draws the rows it has.
+bool mailbox_row_cached(const mailbox_t *mb, size_t row);
 // Forget every cached summary (after a sync: a message may have its record now, and one that
 // had none is cached as having none).
 void mailbox_drop_summaries(mailbox_t *mb);

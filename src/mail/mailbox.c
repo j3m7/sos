@@ -320,6 +320,10 @@ static int cache_find(const mailbox_t *mb, uint32_t uid) {
     return lo < (int)mb->cached && mb->cache->uid[lo] == uid ? lo : -1;
 }
 
+bool mailbox_row_cached(const mailbox_t *mb, size_t row) {
+    return row < mb->rows_n && cache_find(mb, mailbox_uid(mb, row)) >= 0;
+}
+
 void mailbox_drop_summaries(mailbox_t *mb) {
     forget(mb);
 }
