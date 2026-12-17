@@ -375,6 +375,13 @@ static bool program_key(const list_t *l, int key) {
     return false;
 }
 
+// One of the program's keys, for the cursor's row or (after `;`) the tagged rows.
+static list_action_t hand_over(list_t *l, int key, bool tagged) {
+    l->key = key;
+    l->for_tagged = tagged;
+    return LIST_KEY;
+}
+
 // A key while the search or row-number prompt is open.
 static void prompt_keys(list_t *l, int key) {
     prompt_result_t r = prompt_key(&l->prompt, key);
@@ -433,12 +440,12 @@ list_action_t list_key(list_t *l, int key) {
     key = keys_unshift(key);
     if (l->semicolon) {                     // `;` then one of the program's keys, or nothing
         l->semicolon = false;
-        if (!program_key(l, key))
-            return LIST_NONE;
-        l->key = key;
-        l->for_tagged = true;
-        return LIST_KEY;
+        return program_key(l, key) ? hand_over(l, key, true) : LIST_NONE;
     }
+    // g and G go to the first and last row unless the program claimed them (Home and End still
+    // do): a program with another use for them, reply to all, say.
+    if ((key == 'g' || key == 'G') && program_key(l, key))
+        return hand_over(l, key, false);
     size_t page = text_rows(l), max_top = l->count > page ? l->count - page : 0;
     switch (key) {
     case 'j':
@@ -501,9 +508,7 @@ list_action_t list_key(list_t *l, int key) {
             l->jumping = true;
             prompt_ask(&l->prompt, "Row: ", digit, 9, 0);
         } else if (program_key(l, key)) {
-            l->key = key;
-            l->for_tagged = false;
-            return LIST_KEY;
+            return hand_over(l, key, false);
         }
         break;
     }

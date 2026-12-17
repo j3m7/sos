@@ -580,6 +580,18 @@ target_include_directories(test_fslist PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
 target_link_options(test_fslist PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
 add_test(NAME fslist COMMAND test_fslist)
 
+# src/edit/view.c: the pager as a view on top of another view of the full-screen host (fspager.h),
+# with a client that sees the keys first; the real list, host and pager over a file on the card
+# in memory (src/fs/fs_mem.c), the terminal in termemu.h. And `more`, the same view with no client.
+add_executable(test_fspager test_fspager.c ${SOS_ROOT}/src/edit/view.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/fshost.c
+    ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/edit/screen.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+target_include_directories(test_fspager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_options(test_fspager PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in
+    -Wl,--wrap=heap_alloc_or_reclaim_in)
+add_test(NAME fspager COMMAND test_fspager)
+
 # src/files/sums_parse.c: sha256sum's names, checksum lists and their lines, and which names a
 # list may give.
 add_executable(test_sums_parse test_sums_parse.c ${SOS_ROOT}/src/files/sums_parse.c)
