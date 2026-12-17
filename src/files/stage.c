@@ -332,8 +332,9 @@ typedef enum { RECORD_OK, RECORD_EMPTY, RECORD_BAD } record_t;
 
 // The record in .dst: whether the target existed, and its path, checked: absolute, resolving to
 // itself (no "..", no "."), in the tree `tmp` stages for, and not in a staging directory.
-// RECORD_EMPTY: a .dst of no bytes, a cut inside step 2 (FatFs writes a file's data before the
-// size in its entry, so a record with a size is whole).
+// RECORD_EMPTY: a .dst of no bytes, a cut inside step 2. Over ext4 a cut can also leave a strict
+// prefix of the record (it is written in three calls); that reads as RECORD_BAD and the set is
+// left, with the target untouched. Step 8 of docs/design/ext4.md §17 deletes the record.
 static record_t read_record(sweep_t *w, const char *pdst, const char *tmp, bool *replace) {
     char *buf = w->buf;
     size_t got = 0;
