@@ -55,6 +55,13 @@ typedef struct {
     const char *const *pass_names;      // "writing", "reading": the progress line's, per pass
     const char *last;                   // the last line; NULL: "the card stays unmounted: ..."
     void (*run)(card_job_t *job);       // on core 1
+    // A job that can't stop part way (`sd format`): a cancel says this line instead of asking
+    // the task to stop, and the job goes on with no shell watching; card_job_poll() finishes it.
+    // NULL: a cancel stops the job.
+    const char *no_stop;
+    // Core 0, after the hold has ended, in place of `last`: what the job leaves to core 0 (the
+    // format's mount). `sh` is NULL when no shell watches the end.
+    void (*after)(shell_t *sh, bool failed);
 } card_job_ops_t;
 
 typedef struct {

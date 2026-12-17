@@ -197,6 +197,14 @@ DESCRIPTION
     /var/inbox and the staging directories). SSH sessions pause until the
     format finishes.
 
+    In an image whose card is ext4 (SOS_FS_EXT4), the format runs on core 1
+    like 'sd scan': SSH and the console keep going, 'sd' shows its progress
+    (an estimate of what it writes), and a Lua script can't run meanwhile.
+    An encrypted card's id and data key are shown as the format starts,
+    before the long part. A format can't be stopped part way: Ctrl-C gives
+    the prompt back, the format goes on, and when it ends the card is
+    mounted and gets its directories (the log says how it went).
+
     An encrypted card's key is stored on the card, wrapped with a key made
     from the board's root secret and the owner secret in its configuration,
     so the card unlocks at boot with nobody logged in and survives
