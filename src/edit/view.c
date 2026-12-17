@@ -3,7 +3,8 @@
 //
 // `more <file>` and edit_view(): the pager (pager.c) on a shell, over a file on the card (read
 // through a window, so the file can be larger than RAM) or over a text in RAM (a copy, for the
-// manual pages). A view of the full-screen host (fshost.c), like the editor.
+// manual pages). A view of the full-screen host (fshost.c), like the editor. A program with a
+// host of its own opens it on a file over its current view (edit_view_file_show(), fspager.h).
 //
 // `<command> | more` with a command that still runs (edit_view_growing()): the text is the
 // shell's capture, and each pass the view's step steps the command once through
@@ -17,6 +18,7 @@
 
 #include "core/heaptag.h"
 #include "edit/fshost.h"
+#include "edit/fspager.h"
 #include "edit/pager.h"
 #include "shell/keys.h"
 #if SOS_HAVE_FILES                  // `more <file>`: with no card, only the texts in RAM
@@ -39,6 +41,9 @@ typedef struct {
     bool live;                      // the command under the pager still runs: the text is the
                                     // shell's capture until shell_pipe_feed() hands it over
     bool stop;                      // Ctrl-C: end that command, keep the text
+    const fspager_client_t *client; // the program that opened it over its own view (or NULL)
+    void *arg;                      // ... and its state
+    bool cancelled;                 // the session went away under it
 } view_t;
 
 #if SOS_HAVE_FILES
@@ -72,7 +77,14 @@ static void view_key(fshost_t *h, void *self, int key) {
         v->stop = true;
         return;
     }
-    switch (pager_key(&v->pg, keys_unshift(key))) {   // Shift+Up is Up here (#748)
+    key = keys_unshift(key);                // Shift+Up is Up here (#748)
+    // The program's keys come first, so it can take one the pager has a use for (d, u, g, F).
+    // Not while the pager has the keyboard for its own: a search being typed, or a scan that
+    // only Ctrl-C and q mean anything to.
+    if (v->client && v->client->key && !v->pg.finding && !pager_busy(&v->pg) &&
+        v->client->key(h, v->arg, key))
+        return;
+    switch (pager_key(&v->pg, key)) {
     case PAGER_QUIT:
         fshost_close(h, 0);
         break;
@@ -138,6 +150,7 @@ static uint64_t view_step(fshost_t *h, void *self) {
 // Closing: the command goes first, silently, with its text, while the pager is still on screen.
 static void view_stop(fshost_t *h, void *self, bool cancel) {
     view_t *v = self;
+    v->cancelled = cancel;
     if (v->live) {
         char *text;
         size_t len;
@@ -155,8 +168,16 @@ static void view_log_waiting(void *self, int n) {
     pager_set_log_waiting(&((view_t *)self)->pg, n);
 }
 
+// The view and its memory first, then the program that opened it (it may free what `arg`
+// holds, and the view under this one hears of the result after).
 static void view_release(void *self) {
-    view_free(self);
+    view_t *v = self;
+    const fspager_client_t *client = v->client;
+    void *arg = v->arg;
+    bool cancelled = v->cancelled;
+    view_free(v);
+    if (client && client->closed)
+        client->closed(arg, cancelled);
 }
 
 static const fsview_ops_t view_ops = {
@@ -193,6 +214,37 @@ static bool run(shell_t *sh, view_t *v, const char *name, pager_source_t src) {
 }
 
 #if SOS_HAVE_FILES
+typedef enum { OPENED, IS_DIR, NOT_OPENED, TOO_BIG } opened_t;
+
+// `v` over `path`, read as `who`. On a failure `v` holds no file, and open_why() says why.
+static opened_t file_open(view_t *v, const fs_cred_t *who, const char *path, fs_err_t *err) {
+    bool dir;
+    *err = dir_at(who, path, &dir);
+    if (*err == FS_OK && dir)
+        return IS_DIR;
+    if (*err == FS_OK)
+        *err = fs_open(&v->file, who, path, FS_O_READ);
+    if (*err != FS_OK)
+        return NOT_OPENED;
+    if (fs_size(&v->file) > (uint64_t)SIZE_MAX) {   // exFAT: 64-bit sizes, a 32-bit size_t (#539)
+        fs_close(&v->file);
+        return TOO_BIG;
+    }
+    v->file_open = true;
+    v->hold = files_hold();
+    return OPENED;
+}
+
+static const char *open_why(opened_t r, fs_err_t err) {
+    return r == IS_DIR ? "is a directory" : r == TOO_BIG ? "too big for the pager"
+                                                         : fs_strerror(err);
+}
+
+// The pager's source: the file `v` has open.
+static pager_source_t file_source(view_t *v) {
+    return (pager_source_t){ .read = read_file, .ctx = v, .size = (size_t)fs_size(&v->file) };
+}
+
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
     // `name` heads the error messages and the status row (the path itself for `more`).
     // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
@@ -208,36 +260,58 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
         return;
     }
     // The shell's cred: `more`, `man` and `mail read` read as the shell that asked.
-    const fs_cred_t *who = files_cred(sh);
-    bool dir;
-    fs_err_t err = dir_at(who, path, &dir);
-    if (err == FS_OK && dir) {
-        shell_eprintf(sh, "%s: %s: is a directory\n", name, path);
+    fs_err_t err;
+    opened_t r = file_open(v, files_cred(sh), path, &err);
+    if (r != OPENED) {
+        shell_eprintf(sh, "%s: %s: %s\n", name, path, open_why(r, err));
 
         shell_job_failed(sh);
         heap_release(HEAP_EDIT, v);
         return;
     }
-    if (err == FS_OK)
-        err = fs_open(&v->file, who, path, FS_O_READ);
-    if (err != FS_OK) {
-        shell_eprintf(sh, "%s: %s: %s\n", name, path, fs_strerror(err));
+    run(sh, v, !strcmp(name, "more") ? path : name, file_source(v));
+}
 
-        shell_job_failed(sh);
-        heap_release(HEAP_EDIT, v);
-        return;
+bool edit_view_file_show(fshost_t *h, const char *path, const char *name,
+                         const fspager_client_t *client, void *arg) {
+    // A message on the view under, not the shell's error output: the screen is the host's.
+    char msg[PROMPT_MSG_MAX];
+    view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
+    if (!v) {
+        snprintf(msg, sizeof(msg), "%s: out of memory", name);
+        fshost_message(h, msg);
+        return false;
     }
-    if (fs_size(&v->file) > (uint64_t)SIZE_MAX) {   // exFAT: 64-bit sizes, a 32-bit size_t (#539)
-        fs_close(&v->file);
-        shell_eprintf(sh, "%s: %s: too big for the pager\n", name, path);
-        shell_job_failed(sh);
+    // The card is the program's to have mounted: a pager mounting it would say why it can't on
+    // the shell, under the full screen.
+    if (!sdcard_mounted()) {
         heap_release(HEAP_EDIT, v);
-        return;
+        fshost_message(h, "the card isn't mounted (sd mount)");
+        return false;
     }
-    v->file_open = true;
-    v->hold = files_hold();
-    pager_source_t src = { .read = read_file, .ctx = v, .size = (size_t)fs_size(&v->file) };
-    run(sh, v, !strcmp(name, "more") ? path : name, src);
+    shell_t *sh = fshost_shell(h);
+    fs_err_t err;
+    opened_t r = file_open(v, files_cred(sh), path, &err);
+    if (r != OPENED) {
+        snprintf(msg, sizeof(msg), "%s: %s: %s", name, path, open_why(r, err));
+        fshost_message(h, msg);
+        heap_release(HEAP_EDIT, v);
+        return false;
+    }
+    v->client = client;
+    v->arg = arg;
+    if (!pager_init(&v->pg, name, file_source(v), 0)) {     // its window leaves HEAP_RESERVE free
+        snprintf(msg, sizeof(msg), "%s: not enough free memory for the pager (closing an SSH "
+                 "session may help)", name);
+        fshost_message(h, msg);
+        view_free(v);
+        return false;
+    }
+    if (!fshost_open(h, &view_ops, v, &v->pg.scr, &v->pg.prompt)) {  // (a full stack: said)
+        view_free(v);
+        return false;
+    }
+    return true;
 }
 
 void view_command(shell_t *sh, int argc, char **argv) {
