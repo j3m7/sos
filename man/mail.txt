@@ -162,13 +162,13 @@ THE READER
     date goes first on a narrow terminal, then the sender is cut). With
     one account it opens that account's INBOX; with several it shows the
     accounts first (Enter or Right opens one, q leaves). 'mail open <name>
-    [<folder>]' opens that account's folder (INBOX if none is named): a
-    folder that was never synced is refused, except the INBOX, which opens
-    empty. The reader reads the card only, so it works offline, and it
-    holds nothing while it waits for a key: another shell may run any mail
-    command meanwhile (the reader's own keys say 'busy' while one runs).
-    It refuses in the background, in a line with |, ; or &&, and without
-    the card.
+    [<folder>]' opens that account's folder (INBOX if none is named); one
+    that was never synced opens empty, and $ fills it. Nothing is fetched
+    on opening: the list is what the card has, so it works offline. The
+    reader holds nothing while it waits for a key: another shell may run
+    any mail command meanwhile (the reader's own keys say 'busy' while one
+    runs). It refuses in the background, in a line with |, ; or &&, and
+    without the card.
 
     The cursor starts on the first unread message and stays on its message
     when the list changes. Unread messages are bold and deleted ones dim.
@@ -182,14 +182,28 @@ THE READER
                        fetches it again)
         N              mark unread or read
         F              flag or unflag
+        s              move the message: asks for the folder (as the server
+                       names it or as 'mail folders' shows it; the last
+                       answer is there to edit), then does what 'mail
+                       move' does; the row leaves the list and the server
+                       follows at the next sync
+        $              sync the folder shown (as 'mail sync <name>
+                       <folder>': new mail appears above, the cursor stays
+                       on its message, messages gone from the server go,
+                       and pending deletes, moves and flag changes are
+                       sent). The progress is in the status row. The list
+                       can still be moved about but nothing opens until it
+                       ends; Ctrl-C stops it, keeping what it fetched.
         Tab            the next unread message
-        q              leave the reader
+        q              leave the reader (it stops a sync or a move)
 
     In the message the pager's keys work, and Left goes back to the list.
-    d, N and F act on the message and return to the list; J and K read the
-    next and the previous message. A key that can't act says why in the
-    status row ('deleted: u undeletes', 'not on the card'), and nothing is
-    printed. Fetching and syncing from the reader, replying and writing
+    d, N, F and s act on the message and return to the list; J and K read
+    the next and the previous message. A key that can't act says why in
+    the status row ('deleted: u undeletes', 'not on the card'), and
+    nothing is printed; what a sync or a move says (its report, 'busy: a
+    mail command is running in another shell', no network, 'not enough
+    free memory for a sync') is on the bottom line. Replying and writing
     aren't there yet: use the commands above. With the card out the rows
     already shown stay and changes are refused ('the card isn't mounted
     (sd mount)'); with another card in, the reader closes ('mail: the card

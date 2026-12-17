@@ -364,9 +364,22 @@ change later.
 6. **`u` stays the pager's in the message view.** A message that is open is never marked deleted
    (the reader doesn't read one), so the client takes `d`, `N`, `F`, `J`, `K` and Left, and not `u`.
    *Lost:* nothing the user can reach; `u` in the list undeletes.
-7. **A folder never synced opens only for INBOX (PR 6).** `$` arrives with PR 7, so until then a
-   never-synced folder other than INBOX is refused with the command that makes it ("mail sync
-   <account> <folder>") instead of opening on an empty list whose words name a key that isn't
-   there. INBOX opens empty. PR 7 lifts the refusal.
+7. **A folder never synced opens only for INBOX (PR 6); every folder with PR 7.** `$` arrives
+   with PR 7, so until then a never-synced folder other than INBOX was refused with the command
+   that makes it. PR 7 lifts the refusal: the list opens empty with "not synced yet: $ syncs
+   <folder>", on a path made from the name typed (`/` between levels) that has no state, and
+   when the first sync makes the folder, where the server's delimiter puts it, the mailbox is
+   pointed there (`mailbox_retarget()`).
 8. **The words that name `$`** ("not on the card: $ fetches it", "not synced yet: $ syncs ...") are
    the design's and are in the status row before `$` acts; the man page leaves them out.
+9. **`s` asks for the folder as typed text** (`list_ask()`, at most 64 bytes, the last answer to
+   start from; a failed one stays to be mended), not from a list of the server's folders: the
+   reader has no list of them (it would need a login), and `mail move` already checks the name
+   against LIST. A longer name is for `mail move`. *Lost:* completing a name.
+10. **A job's words are its last line.** A sync's or a move's result, or its refusal (busy, no
+    network, "not enough free memory for a sync"), is the last line the command printed, said on
+    the message line; a stopped one says "sync stopped; what it downloaded is kept" or
+    "stopped". The capture's own block (4 KB for a sync) is the first thing a short memory
+    refuses ("not enough free memory for its output"), before the sync's admission with its
+    figures can say its own. While a job runs the list still moves (j, k, Home, End, search) and
+    only the program's keys wait.

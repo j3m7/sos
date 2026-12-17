@@ -169,11 +169,27 @@ nothing else, so `d`, `N`, `F`, `J` and `K` run the list's own code. `u` stays t
 card is told apart three ways before any read or change: the same one, none (`sdcard_mounted()`;
 the rows shown stay, changes are refused) or another (`files_card_last()`; the reader closes with
 `FILES_CARD_CHANGED`). The words for a marked or not-fetched row are the design's. `mail` alone
-opens the only account's INBOX or, with several, a list of accounts. The keys `$ s r g m` belong
-to later phases; nothing here claims them. Tested by `test_mail_reader` (and its `_ext4` and
-`_psram` twins) in a real shell, with the real list, pager, mailbox, change and render, and the
-terminal of `tests/termemu.h`; the mail lock, the account store, the memory admission and the card's
-presence are the test's own.
+opens the only account's INBOX or, with several, a list of accounts.
+
+`$` and `s` run the commands' own code under the same capture. `$` is `mail_sync_run()` on the
+folder shown (the whole name the user typed, `INBOX` for none); the list steps it a pass at a
+time, shows `mail_sync_progress()` in the status row, and says every key but Ctrl-C waits (it
+moves about, it opens nothing). Ctrl-C ends it through its own cancel path (the state saved, the
+lock released). Whatever ends it, the state is read again: new mail above with the cursor on its
+message by UID, the summaries dropped (the sync made records for messages that had none), and the
+job's last line (the report, or why not: the sync's own "busy", no network, "not enough free
+memory for a sync") on the message line. A folder that was never synced is opened at the path its
+own name maps to; the first sync decides the real one (the server's delimiter), and the mailbox is
+pointed at it with `mailbox_retarget()`. `s` asks for a folder in the bottom row (`list_ask()`,
+the last answer to start from), then `mail_move_run()` with the message's UID and the folder's
+UIDVALIDITY as they were when `s` was pressed, so a list that changed meanwhile moves the right
+message or refuses. The pager's client closes with `s` as it does with `d`. `r g m` belong to a
+later phase; nothing here claims them.
+
+Tested by `test_mail_reader` (and its `_ext4` and `_psram` twins) in a real shell, with the real
+list, pager, mailbox, change, render, capture, `mail_cmd.c` and sync (against the fake IMAP server
+behind a stand-in for TLS, `tests/mail_reader_net.c`), and the terminal of `tests/termemu.h`; the
+account store, the card's presence and the clock are the test's own.
 
 ## `answered.c`: reply marks kept for later (#915)
 
