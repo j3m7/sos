@@ -36,7 +36,7 @@ char **files_copy_names(int n, const char *const *names);
 // itself and /var/conf (path_is_protected()) may only be changed from the console.
 bool files_write_allowed(const shell_t *sh, const char *path);
 
-// Who a shell is to the file layer (src/fs/fs.h): FS_CONSOLE for the console,
+// Who a shell is to the file layer (src/fs/fs.h): FS_ROOT for the console,
 // FS_USER for any other and for no shell, so that the layer's write check refuses what
 // files_write_allowed() refuses for the same shell.
 const fs_cred_t *files_cred(const shell_t *sh);

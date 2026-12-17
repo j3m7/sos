@@ -13,9 +13,9 @@
 
 // The table's files are the console's: /var/conf is protected, and only the console changes the
 // table (`cron add`, `del`, `enable` and `disable` need a root shell, whose files_cred() is
-// FS_CONSOLE), or cron itself on the console's behalf when no shell is in reach (a load, an
-// entry disabled after a crash). So every call below asks as FS_CONSOLE.
-#define CRON_CRED (&FS_CONSOLE)
+// FS_ROOT), or cron itself on the console's behalf when no shell is in reach (a load, an
+// entry disabled after a crash). So every call below asks as FS_ROOT.
+#define CRON_CRED (&FS_ROOT)
 
 int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
     // DMA target: embeds a FIL in its file handle (psram.md §3.2)

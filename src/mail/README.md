@@ -52,7 +52,7 @@ argument). `sync.c` goes as `mail sync`'s shell (cron's runner shell for a cron 
 `mail_cmd.c` takes once when the command starts and gives every folder's sync
 (`mail_sync_opts_t.who`), and with which it reads the account's move targets file. `mail_cmd.c`'s
 own calls: `mail add`'s claim of the sync state (the owner stamp, the old mailbox's states
-removed) goes as the shell (an admin shell's: `FS_CONSOLE`); Tab's account names list the
+removed) goes as the shell (an admin shell's: `FS_ROOT`); Tab's account names list the
 accounts directory as `FS_SYSTEM`, as `store.c` reads it.
 
 ## `sync.c`, `state.c`, `maildir.c`: copying a folder to the card (2c)

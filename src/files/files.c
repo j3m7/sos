@@ -114,7 +114,7 @@ bool files_write_allowed(const shell_t *sh, const char *path) {
 
 // The same rule for the file layer, which checks it inside every change (fs.c's may_change()).
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return is_console(sh) ? &FS_CONSOLE : &FS_USER;
+    return is_console(sh) ? &FS_ROOT : &FS_USER;
 }
 
 // For the commands: say so when a write is refused.

@@ -62,7 +62,7 @@ typedef struct {
 } fs_why_t;
 
 // Who asks (§4.1). The layer uses it for today's rule only: a protected path
-// (path_is_protected()) is changed only with FS_CRED_CONSOLE or FS_CRED_SYSTEM. `owner` says
+// (path_is_protected()) is changed only with FS_CRED_ROOT or FS_CRED_SYSTEM. `owner` says
 // whose handles an open makes (§4.6 rule 4): core 0's for everything in phase 2.
 typedef struct {
     uint16_t uid, gid;
@@ -70,13 +70,15 @@ typedef struct {
     uint8_t owner;                      // FS_OWNER_*
 } fs_cred_t;
 
-#define FS_CRED_CONSOLE 0x01            // the console: may change protected paths
+#define FS_CRED_ROOT    0x01            // root's: may change protected paths (users.md §7)
 #define FS_CRED_SYSTEM  0x02            // the firmware writing from fixed sources: the same
 #define FS_OWNER_CORE0  0
 
-extern const fs_cred_t FS_CONSOLE;      // the file commands on the console
+extern const fs_cred_t FS_ROOT;         // root's: the file commands on the console
 extern const fs_cred_t FS_USER;         // SSH shells, SFTP, Lua scripts
 extern const fs_cred_t FS_SYSTEM;       // the firmware writing from fixed sources
+// FS_ROOT's old name, until the tests (and the branches in review) that still use it have moved.
+#define FS_CONSOLE FS_ROOT
 
 // Open flags. At least one of READ and WRITE. CREATE makes the file if it is missing; with EXCL
 // only if it is missing (FS_EXIST otherwise: every `.part`), with TRUNC emptied if it is there.

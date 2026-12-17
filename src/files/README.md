@@ -333,7 +333,7 @@ its own working directory (`shell_t.cwd`).
   write `/sys` through FatFs directly, from any shell, since their sources are fixed
   (docs/design/fs-layout.md §3.1). The card paths are in `core/cardpaths.h`.
 - **`files_cred(sh)`:** the same rule for the file layer (`src/fs`), which checks it inside every
-  change: `FS_CONSOLE` for the console, `FS_USER` for any other and for no shell. While
+  change: `FS_ROOT` for the console, `FS_USER` for any other and for no shell. While
   callers move onto the layer (#1196) they keep their own `files_write_allowed()` check first,
   so their refusals say what they said.
 - **`files_make_dirs(who, path, self)`** makes each missing directory on the way to `path` (and
@@ -342,7 +342,7 @@ its own working directory (`shell_t.cwd`).
   may not change (`/var` for a user); one `who` may not make is `FS_ACCES`. `man install` and
   `timectl zone install` pass `FS_SYSTEM` (fixed sources), `tls roots add`, `sd test` and
   `psram` (console-only commands) their shell's cred, and `mail add`'s account store
-  `FS_CONSOLE`.
+  `FS_ROOT`.
 - **`files_install_part()`** and **`samepath`** look names up and rename them through the layer
   (`files_install_part()` with `files_cred(sh)`); `samepath_stat_t` holds an `fs_stat_t`.
 
@@ -540,7 +540,7 @@ stage (docs/design/fs-layout.md §4):
 - **Who:** `stage_open()` takes the caller's cred (`src/fs/fs.h`), kept in the `stage_t`, and
   every name the stage changes goes through the layer as that cred: `FS_SYSTEM` for `man
   install` and `timectl zone install` (fixed sources), `files_cred(sh)` for `tls roots add`,
-  `mail compose`, `mail reply` and `mail save`, `FS_CONSOLE` for `mail sent` (the account file),
+  `mail compose`, `mail reply` and `mail save`, `FS_ROOT` for `mail sent` (the account file),
   `FS_USER` for the rest of mail (`sync.c`, `change.c`, `outbox.c`, which have no shell and
   write only under `/var/mail`). The sweep and `sd format`'s layout take `FS_SYSTEM`.
 - **State:** the stage's own is in the caller's `stage_t` (ext4.md §4.6, rule 7), the layout

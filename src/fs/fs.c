@@ -25,7 +25,7 @@
 _Static_assert(sizeof(fs_stat_t) == 288, "fs_stat_t is 288 bytes (ext4.md §4.1)");
 _Static_assert(FS_HANDLES <= UINT8_MAX, "a record index fits fs_part_t.rec");
 
-const fs_cred_t FS_CONSOLE = { .flags = FS_CRED_CONSOLE, .owner = FS_OWNER_CORE0 };
+const fs_cred_t FS_ROOT = { .flags = FS_CRED_ROOT, .owner = FS_OWNER_CORE0 };
 const fs_cred_t FS_USER = { .owner = FS_OWNER_CORE0 };
 const fs_cred_t FS_SYSTEM = { .flags = FS_CRED_SYSTEM, .owner = FS_OWNER_CORE0 };
 
@@ -162,7 +162,7 @@ static void part_drop(fs_part_t *part) {
 // instead of the shell. A protected path (/sys, /var itself, /var/conf) is changed only by the
 // console or by the firmware from fixed sources.
 static bool may_change(const fs_cred_t *who, const char *path) {
-    return !path_is_protected(path) || (who->flags & (FS_CRED_CONSOLE | FS_CRED_SYSTEM));
+    return !path_is_protected(path) || (who->flags & (FS_CRED_ROOT | FS_CRED_SYSTEM));
 }
 
 static fs_err_t table_err(fs_table_result_t r) {

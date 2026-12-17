@@ -138,10 +138,10 @@ includes the file system's headers once the migration is done.
 ```c
 typedef struct {
     uint16_t uid, gid;                    // who asks
-    uint8_t flags;                        // FS_CRED_CONSOLE, FS_CRED_SYSTEM
+    uint8_t flags;                        // FS_CRED_ROOT, FS_CRED_SYSTEM
     uint8_t owner;                        // whose handles these are (§4.6, rule 4)
 } fs_cred_t;
-extern const fs_cred_t FS_CONSOLE;        // the file commands in an admin shell (the console)
+extern const fs_cred_t FS_ROOT;        // the file commands in an admin shell (the console)
 extern const fs_cred_t FS_USER;           // SSH shells, SFTP, Lua scripts
 extern const fs_cred_t FS_SYSTEM;         // the firmware writing from fixed sources
 
@@ -216,7 +216,7 @@ with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a lay
   `fs_remove()`, `fs_rename()` (both names), `fs_mkdir()`, `fs_set_times()`, `fs_set_mode()`
   and `fs_set_owner()` (decision §12, 18), so no caller can forget it. A path that isn't
   protected, or a cred that says console or system, passes. A shell's cred comes from
-  `files_cred(sh)`: `FS_CONSOLE` for an admin shell, else `FS_USER`. While phase 2 runs,
+  `files_cred(sh)`: `FS_ROOT` for an admin shell, else `FS_USER`. While phase 2 runs,
   callers keep their own checks before the call, so the order of their messages doesn't
   change. The user model then replaces the rule with modes behind the same signatures.
 - **No current directory** in the layer; the shell keeps its own, as now.
