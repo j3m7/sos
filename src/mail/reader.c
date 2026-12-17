@@ -1103,6 +1103,8 @@ static void fit_question(reader_t *r, size_t cols) {
             snprintf(sub, sizeof(sub), "\"%s\" ", subject);
         } else {
             size_t keep = start_bytes(subject, sub_len, room - 1);
+            if (keep > sub_len)                  // it can't be: said for the analyser's sake
+                keep = sub_len;
             keep = utf8_cut(subject, keep, bytes);
             snprintf(sub, sizeof(sub), "\"%.*s…\" ", (int)keep, subject);
         }
