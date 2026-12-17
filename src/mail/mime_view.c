@@ -609,8 +609,8 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
 
 bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const char *out_path,
                       unsigned flags, mime_view_done_fn done, void *arg) {
-    // DMA target: embeds fs_file_ts, with FatFs's FILs in them (psram.md §3.2)
-    view_t *v = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(view_t) + mime_parse_size());
+    // Embeds file handles, and ibuf is fs_read()'s buffer: FS_HEAP_FILES (#1166)
+    view_t *v = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(view_t) + mime_parse_size());
     if (!v) {
         mail_lock_release();
         shell_eprintf(sh, "%s: out of memory\n", cmd);
