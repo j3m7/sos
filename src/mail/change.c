@@ -58,8 +58,9 @@ static loaded_t *load(const fs_cred_t *who, const char *state_file, const char *
     }
     uint32_t n = (uint32_t)((size - MAIL_STATE_HEADER) / MAIL_STATE_RECORD);
     size_t need = sizeof(loaded_t) + n * sizeof(mail_rec_t) + (size_t)size;
-    // Leaves HEAP_RESERVE free; a DMA target: fs_read's buffer (psram.md §3.2).
-    loaded_t *l = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, need);
+    // Leaves HEAP_RESERVE free; fs_read()'s buffer: FS_HEAP_FILES (#1166). Up to about 80 KB at
+    // the largest cap, for flag, delete, move and a sync's kept \Answered marks.
+    loaded_t *l = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, need);
     if (l)
         memset(l, 0, need);
     else {
@@ -84,7 +85,7 @@ static loaded_t *load(const fs_cred_t *who, const char *state_file, const char *
 
 static const char *staged_write(const fs_cred_t *who, const char *path, const void *data,
                                 size_t n) {
-    // Off the stack; a DMA target: embeds a FIL (psram.md §3.2).
+    // Off the stack; small (1 KB), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
     stage_t *stage = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*stage));
     if (!stage)
         return "out of memory";
@@ -247,12 +248,13 @@ const char *mail_targets_add(const fs_cred_t *who, const char *targets_file, con
     for (size_t i = 0; i < k; i++)
         if ((unsigned char)name[i] < 0x20 || name[i] == 0x7f)
             return "not a folder name that can be a target";
-    // Off the stack, for the call only; a DMA target: embeds a FIL (psram.md §3.2).
+    // Off the stack, for the call only (about 19 KB): the targets file is read into text and
+    // written from out, through f: FS_HEAP_FILES (#1166).
     struct {
         char text[MAIL_TARGETS_FILE_MAX + 1], out[MAIL_TARGETS_FILE_MAX + 1];
         const char *names[MAIL_TARGETS_MAX];
         fs_file_t f;
-    } *w = heap_alloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
+    } *w = heap_alloc_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*w));
     if (!w)
         return "out of memory";
     char *text = w->text, *out = w->out;
