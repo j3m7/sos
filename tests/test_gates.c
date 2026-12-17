@@ -513,6 +513,49 @@ TEST(every_form_has_its_gate_right_after_its_words) {
     }
 }
 
+// The root actions of the files no host test runs that change or start something are recorded
+// (users.md §8.4): the record is written where the action is accepted, before the action itself,
+// so that one that gets stuck or reboots the board has left its line. {file, the record's text, the
+// call that starts the action}: the text must come before the call, within a screenful.
+typedef struct {
+    const char *file, *record, *action;
+} record_row_t;
+
+static const record_row_t record_expected[] = {
+    {"shell/shell.c", "health: %s asked", "shell_run_job(sh, health_job, NULL)"},
+    {"shell/shell.c", "log: rotated now", "logfile_rotate()"},
+    {"files/sdcard.c", "sd: test asked", "test_run(sh, (uint32_t)blocks"},
+    {"files/sdcard.c", "sd: SPI clock set to", "spi.baud_rate = (uint)khz * 1000u"},
+    {"files/sdcard.c", "sd: scan asked", "sd_scan_command(sh"},
+    {"files/sdcard.c", "sd: probe asked", "sd_probe_command(sh"},
+    {"files/sdcard.c", "sd: rbench asked", "rbench_dir(sh, arg2)"},
+    {"fs/fat/dirtable_board.c", "sd: directory tables on", "dirtable_ff_enable(0, 1)"},
+    {"fs/fat/dirtable_board.c", "sd: directory tables off", "dirtable_ff_enable(0, 0)"},
+    {"fs/fat/fsops.c", "sd: fsops prealloc", "f_open(&fill, LOG_PATH"},
+    {"net/wifi_cmd.c", "wifi: connect asked", "wifi_reconnect();"},
+    {"net/wifi_cmd.c", "wifi: iovar", "wifi_iovar_set(name, v)"},
+    {"time/time_cmd.c", "nts: key exchange with", "nts_ke_start("},
+};
+
+TEST(every_root_action_is_recorded_before_it_starts) {
+    for (size_t k = 0; k < sizeof(record_expected) / sizeof(record_expected[0]); k++) {
+        char path[300];
+        snprintf(path, sizeof(path), "%s/%s", SRC_DIR, record_expected[k].file);
+        char *code = code_text(path, true);
+        CHECK(code != NULL);
+        if (!code)
+            continue;
+        const char *rec = strstr(code, record_expected[k].record);
+        const char *act = rec ? strstr(rec, record_expected[k].action) : NULL;
+        bool ok = rec && act && act - rec < 700;
+        if (!ok)
+            printf("%s: \"%s\" is not recorded before %s\n", record_expected[k].file,
+                   record_expected[k].record, record_expected[k].action);
+        CHECK(ok);
+        free(code);
+    }
+}
+
 // §12's table of forms against §8.1 and §8.2: what each form of the gated commands is for the
 // three actors (the console, root over SSH, an ordinary user), as the manual pages mark it.
 // "console" is §8.2's list; "root" is §8.1's (a root shell on either channel; nobody else);
@@ -619,6 +662,7 @@ int main(void) {
     RUN(the_console_only_words_are_the_ones_the_design_lists);
     RUN(every_gate_is_in_the_function_that_should_hold_it);
     RUN(every_form_has_its_gate_right_after_its_words);
+    RUN(every_root_action_is_recorded_before_it_starts);
     RUN(the_forms_of_the_design_lists_carry_the_marks_they_should);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;

@@ -1298,6 +1298,7 @@ static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
         shell_job_failed(sh);
         return;
     }
+    shell_log_change(sh, "sd: test asked (%d KB%s)", blocks * 4, keep ? ", kept" : "");
     test_run(sh, (uint32_t)blocks, keep, buf);
     heap_release(HEAP_FILES, buf);
 }
@@ -1541,6 +1542,8 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
     }
     if (files_in_use(sh))
         return;
+    shell_log_change(sh, "sd: SPI clock set to %lu kHz (the card is mounted again at it)",
+                     (unsigned long)khz);
     fs_unmount();
     card.state.mounted = false;
     crypt_off();
@@ -2520,6 +2523,7 @@ static void cmd_scan(shell_t *sh, const char *arg, const char *arg2, bool extra)
     }
     if (files_in_use(sh))
         return;
+    shell_log_change(sh, "sd: scan asked%s%s", arg ? " " : "", arg ? arg : "");
     sd_scan_command(sh, arg, arg2, extra);
 }
 
@@ -2532,6 +2536,7 @@ static void cmd_probe(shell_t *sh, const char *arg, bool extra) {
     }
     if (files_in_use(sh))
         return;
+    shell_log_change(sh, "sd: probe asked%s%s", arg ? " " : "", arg ? arg : "");
     sd_probe_command(sh, arg, extra);
 }
 
@@ -3152,6 +3157,8 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
         shell_job_failed(sh);
         return;
     }
+    shell_log_change(sh, "sd: rbench asked%s%.60s%s%.60s", arg ? " " : "", arg ? arg : "",
+                     arg2 ? " " : "", arg2 ? arg2 : "");
     if (arg && !strcmp(arg, "dir")) {
         if (!arg2 || strtok(NULL, " ")) {
             shell_eprintf(sh, "usage: sd rbench dir <path>  (a directory small enough to scan "

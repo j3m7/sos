@@ -490,8 +490,10 @@ void wifi_command(shell_t *sh, char *args) {
         if (wifi_up() && strcmp(wifi_ssid(), settings()->wifi[0].ssid))
             shell_eprintf(sh, "takes effect on the next Wi-Fi connect ('wifi connect')\n");
     } else if (!strcmp(args, "connect")) {
-        if (shell_require_root(sh))
+        if (shell_require_root(sh)) {
+            shell_log_change(sh, "wifi: connect asked (the link is dropped and made again)");
             wifi_reconnect();
+        }
     } else if (!strcmp(args, "keepalive on") || !strcmp(args, "keepalive off")) {
         // For testing only, so not saved: it's back on after a reboot.
         if (!shell_require_root(sh))
@@ -523,6 +525,8 @@ void wifi_command(shell_t *sh, char *args) {
         if (val)
             *val++ = '\0';
         uint32_t v = val ? (uint32_t)strtoul(val, NULL, 0) : 0;
+        if (val)                            // a read changes nothing; a write goes to the chip
+            shell_log_change(sh, "wifi: iovar %.40s set to %s", name, val);
         int r = val ? wifi_iovar_set(name, v) : wifi_iovar_get(name, &v);
         shell_printf(sh, "%s %s: result %d, value %u (0x%x)\n", val ? "set" : "get", name, r,
                      (unsigned)v, (unsigned)v);

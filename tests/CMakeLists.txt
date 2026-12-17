@@ -378,12 +378,12 @@ add_executable(test_record test_record.c ${SOS_ROOT}/src/shell/record.c)
 target_include_directories(test_record PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME record COMMAND test_record)
 # src/shell/pin_cmd.c and src/core/pins.c: `pin` and the table of pin owners (#442).
-add_executable(test_pin_cmd test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/question.c
+add_executable(test_pin_cmd test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/question.c
     ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_pin_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME pin_cmd COMMAND test_pin_cmd)
 # The same tests as the Pimoroni Pico Plus 2 W (docs/design/board-plus2w.md §3.2).
-add_executable(test_pin_cmd_plus2 test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/question.c
+add_executable(test_pin_cmd_plus2 test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/question.c
     ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_pin_cmd_plus2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 set_target_properties(test_pin_cmd_plus2 PROPERTIES SOS_BOARD_PLUS2 ON)

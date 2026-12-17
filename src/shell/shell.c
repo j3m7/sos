@@ -1225,6 +1225,7 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
         return;
     sos_config_t *cfg = settings();
     if (!what) {
+        shell_log_change(sh, "log: rotated now (each file in %s becomes <name>.1)", LOGFILE_DIR);
         const char *err = logfile_rotate();
         if (err) {
             shell_eprintf(sh, "not rotated: %s\n", err);
@@ -2883,6 +2884,8 @@ static void cmd_health(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
+    shell_log_change(sh, "health: %s asked%s%.40s", full ? "full run" : "run", run && w2 ? " " : "",
+                     run && w2 ? w2 : "");
     health_job_t0 = time_us_64();
     health_format_header(row, sizeof(row));
     shell_printf(sh, "%s\n", row);

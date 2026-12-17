@@ -267,6 +267,12 @@ void pin_command(shell_t *sh, char *args) {
         level = !st.out_level;
     }
     if (out)
+        shell_log_change(sh, "pin: GP%u set as output, level %u%s", p, level ? 1u : 0u,
+                         toggle ? " (toggled)" : "");
+    else
+        shell_log_change(sh, "pin: GP%u set as input, pull %s", p,
+                         pull == PIN_PULL_UP ? "up" : pull == PIN_PULL_DOWN ? "down" : "none");
+    if (out)
         hw->set_output(p, level);
     else
         hw->set_input(p, pull);

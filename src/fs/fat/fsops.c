@@ -293,6 +293,7 @@ static void prealloc(shell_t *sh, const char *mb_text) {
         shell_job_failed(sh);
         return;
     }
+    shell_log_change(sh, "sd: fsops prealloc %lu MB asked (a test file on the card)", mb);
     FRESULT fr = f_open(&fill, LOG_PATH, FA_CREATE_NEW | FA_WRITE);
     if (fr != FR_OK) {
         shell_eprintf(sh, "sd fsops prealloc: %s (%d)\n", fr == FR_EXIST ? LOG_PATH " exists: "

@@ -109,9 +109,11 @@ void dirtable_board_command(shell_t *sh, const char *arg) {
         return;
     }
     if (!strcmp(arg, "on")) {
+        shell_log_change(sh, "sd: directory tables on");
         dirtable_ff_enable(0, 1);
         shell_printf(sh, "directory tables on\n");
     } else if (!strcmp(arg, "off")) {
+        shell_log_change(sh, "sd: directory tables off");
         dirtable_ff_enable(0, 0);               // drops the tables (dirtable_ff.h)
         shell_printf(sh, "directory tables off, and dropped\n");
     } else {

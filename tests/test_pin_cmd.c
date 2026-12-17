@@ -85,7 +85,16 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     va_end(ap);
 }
 
-void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
+static char logged[1024];                       // the record of changes: every line, each ended by \n
+void log_msg(int priority, const char *fmt, ...) {
+    (void)priority;
+    size_t n = strlen(logged);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged + n, sizeof(logged) - n - 1, fmt, ap);
+    va_end(ap);
+    strcat(logged, "\n");
+}
 void shell_job_failed(shell_t *sh) {
     (void)sh;
     failed++;
@@ -145,6 +154,7 @@ static void run(const char *args) {
     snprintf(buf, sizeof(buf), "%s", args);
     out_len = err_len = 0;
     out[0] = err[0] = '\0';
+    logged[0] = '\0';
     failed = 0;
     pin_command(runner ? runner : &sh, buf);
 }
@@ -322,6 +332,36 @@ TEST(outputs_and_toggle) {
     run("20 out 0");
     CHECK(!fake[20].out_level);
     CHECK_EQ(failed, 0);
+}
+
+// A root shell's change of a pin is recorded as the other root actions are (users.md §8.4), once,
+// where it is accepted; a refusal, a read and a `toggle` that is refused log nothing.
+TEST(a_change_of_a_pin_is_recorded) {
+    start(&hw30);
+    run("15 in up");
+    CHECK(!strcmp(logged, "pin: GP15 set as input, pull up, by root on the console\n"));
+    run("15 in");
+    CHECK(strstr(logged, "pin: GP15 set as input, pull none, by root on the console\n") != NULL);
+    run("20 out 1");
+    CHECK(strstr(logged, "pin: GP20 set as output, level 1, by root on the console\n") != NULL);
+    run("20 toggle");
+    CHECK(strstr(logged, "pin: GP20 set as output, level 0 (toggled), by root on the console\n") !=
+          NULL);
+    run("20");                                          // a read
+    run("21 toggle");                                   // refused: not an output
+    run("20 out 7");                                    // refused: usage
+    pins_claim(22, "Lua");
+    run("22 out 1");                                    // refused: owned
+    CHECK_EQ(logged[0], 0);
+    runner = &other;                                    // root over SSH: named by its user (and key)
+    run("15 out 0");
+    CHECK(strstr(logged, "pin: GP15 set as output, level 0, by root\n") != NULL);
+    shell_t alice = {.io = &ssh_io, .uid = ALICE};
+    runner = &alice;
+    run("15 out 1");                                    // an ordinary user: refused, nothing logged
+    CHECK_EQ(logged[0], 0);
+    runner = NULL;
+    run("15 in");                                       // the console has the last word on the pins
 }
 
 TEST(owned_pins_are_read_but_never_changed) {
@@ -540,6 +580,7 @@ TEST_MAIN(
     RUN(pin_numbers);
     RUN(inputs_with_pulls);
     RUN(outputs_and_toggle);
+    RUN(a_change_of_a_pin_is_recorded);
     RUN(owned_pins_are_read_but_never_changed);
     RUN(usage_errors);
     RUN(release_at_lock_puts_changed_pins_back);
