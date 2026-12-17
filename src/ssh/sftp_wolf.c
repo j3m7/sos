@@ -6,10 +6,11 @@
 // wolfSSH is built with its user file system (WOLFSSH_USER_FILESYSTEM, config/user_settings.h):
 // with NO_FILESYSTEM as well, wolfssh/port.h then defines no file macro at all, and this file
 // defines every one wolfsftp.c uses, before it includes wolfsftp.c. Everything goes through the
-// file layer (src/fs), as FS_USER (docs/design/ext4.md §4.1): files and the changes by way of
-// src/ssh/sftp_fs.c (positioned reads and writes, overwriting, the write check: what wolfSSH's
-// FatFs port, used until #1196, got wrong), directories and attributes from here. Every change
-// also passes files_write_allowed() (src/files/files.h), in sftp_fs.c.
+// file layer (src/fs), as the credential of the session being served (sftp_fs.h, users.md §7):
+// files and the changes by way of src/ssh/sftp_fs.c (positioned reads and writes, overwriting,
+// the write check: what wolfSSH's FatFs port, used until #1196, got wrong), directories and
+// attributes from here. Every change also passes the layer's write rule, fs_may_change(), in
+// sftp_fs.c.
 //
 // What a client sees is what the FatFs port showed (listing, attributes, sizes, times, status
 // codes), with two changes the user decided on 2026-12-12 (ext4.md §8, SFTP), as the layer has
@@ -72,8 +73,8 @@ static inline int wResolveOffset(const unsigned int *shortOffset, word64 maxOffs
 #define WPREAD(fs, fd, b, s, o)     sftp_fs_pread((fd), (b), (s), (o))
 #define WPWRITE(fs, fd, b, s, o)    sftp_fs_pwrite((fd), (b), (s), (o))
 #define WCLOSE(fs, fd)              sftp_fs_close((fd))
-// Changes go through files_write_allowed() (src/files/files.h) and report failures as wolfsftp.c
-// expects (the FatFs port returned FatFs codes, > 0 on failure, where it tests for < 0).
+// Changes go through the write rule (fs_may_change(), in sftp_fs.c) and report failures as
+// wolfsftp.c expects (the FatFs port returned FatFs codes, > 0 on failure, where it tests for < 0).
 #define WREMOVE(fs, p)              sftp_fs_remove((p))
 #define WRENAME(fs, o, n)           sftp_fs_rename((o), (n))
 #define WMKDIR(fs, p, m)            sftp_fs_mkdir((p))      // no mode on the card yet
@@ -99,7 +100,7 @@ static char *sftp_getcwd(char *r, size_t rSz) {
 
 // Attribute changes (SETSTAT, FSETSTAT, #676): sizes and modification times are set; owner and
 // permission changes are accepted and ignored (FAT has neither), once the path has passed
-// files_write_allowed(). See src/ssh/sftp_fs.h.
+// the write rule (fs_may_change()). See src/ssh/sftp_fs.h.
 #define WTRUNCATE(fs, f, sz)        sftp_fs_truncate((f), (sz))
 #define WFTRUNCATE(fs, fd, sz)      sftp_fs_ftruncate((fd), (sz))
 #define WSETTIME(fs, f, a, m)       sftp_fs_settime((f), (m))
@@ -228,7 +229,8 @@ static void sftp_attrs(const fs_stat_t *st, WS_SFTP_FILEATRB *atr) {
 // and nothing here is reentered.
 static int sftp_stat(const char *path, WS_SFTP_FILEATRB *atr) {
     static fs_stat_t st;
-    if (fs_stat(&FS_USER, path, &st) != FS_OK)
+    const fs_cred_t *who = sftp_fs_cred();      // the session being served (sftp_fs.h)
+    if (!who || fs_stat(who, path, &st) != FS_OK)
         return WS_BAD_FILE_E;
     sftp_attrs(&st, atr);
     return WS_SUCCESS;

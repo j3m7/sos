@@ -214,6 +214,15 @@ target_include_directories(test_sftp_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
 add_test(NAME sftp_fs COMMAND test_sftp_fs)
 
+# src/files/files.c's credentials (the table behind files_cred(), docs/design/users.md §7) and the
+# SFTP session being served, over the layer's backend in memory: who may change a protected path.
+add_executable(test_cred ${SOS_ROOT}/src/core/loopwake.c test_cred.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
+    ${FS_MEM_SRC})
+target_include_directories(test_cred PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
+add_test(NAME cred COMMAND test_cred)
+
 # src/shell/words.c: the shell's tokenizer (quotes, backslashes, operators) and the join.
 # src/files/cardid.{c,h}: the card at an answer is the card asked about (#559), and named (#663).
 add_executable(test_cardid test_cardid.c ${SOS_ROOT}/src/files/cardid.c)
@@ -2679,7 +2688,7 @@ endforeach()
 # src/files/rm_cwd.c (linked with every files.c) asks for the other shells, scripts and the Lua
 # script: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
 # program that links files.c without either fails to build.
-foreach(t test_du_fatfs test_gzip test_logreaders_cmds test_samepath_fatfs test_sftp_empty_path
+foreach(t test_cred test_du_fatfs test_gzip test_logreaders_cmds test_samepath_fatfs test_sftp_empty_path
           test_sftp_fs test_sftp_setstat_fatfs test_sshd_authlog test_sshd_write_wait
           test_tail_fatfs test_tar test_tar_limits test_tar_fatfs test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
@@ -2693,6 +2702,7 @@ endforeach()
 
 # Phase 3 of wake-on-event: commands wait for room (stub_shell_waits.c); polls report their
 # times and wakes to the loop (loopwake.c).
+target_sources(test_cred PRIVATE stub_shell_waits.c)
 target_sources(test_du_fatfs PRIVATE stub_shell_waits.c)
 target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
@@ -2761,6 +2771,7 @@ sos_ext4_twin(test_tar)
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)
 sos_ext4_twin(test_sftp_fs)
+sos_ext4_twin(test_cred)
 if (TARGET test_sftp_readdir_wolfssh)
     sos_ext4_twin(test_sftp_readdir_wolfssh)
     sos_ext4_twin(test_sftp_setstat_wolfssh)
