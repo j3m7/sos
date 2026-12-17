@@ -760,7 +760,7 @@ void shell_logout(shell_t *sh) {
         shell_job_failed(sh);
         return;
     }
-    bool jobs = sh->io->logout && !sh->io->admin && bg_count(sh);
+    bool jobs = sh->io->logout && !sh->io->console && bg_count(sh);
     if (jobs && shell_jobs_warn(sh, "logout", ", or drop the connection to detach"))
         return;
     if (jobs)
@@ -1734,7 +1734,7 @@ static void run_line(shell_t *sh, char *cmd) {
     // The console takes no command while it's locked (shell/login.h). The gate sees the line
     // as typed, before it is split: a locked console gets its refusal (or runs a rescue
     // command, which login.c knows by its whole line), never a message about quotes.
-    if (sh->io->admin && login_gate(sh, cmd)) {
+    if (sh->io->console && login_gate(sh, cmd)) {
         wipe(cmd, strlen(cmd));             // kept nowhere: not in the history, nor below
         return;
     }
@@ -1892,6 +1892,17 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->ahead.lost = false;
     strcpy(sh->cwd, "/");
     shell_clear_history(sh);    // a new session doesn't see the last one's commands
+    // The console is root. Any other channel has no user until the one that binds it says whose
+    // it is (an SSH session's login); cron's and Lua's shells never do.
+    if (io->console)
+        shell_set_user(sh, SHELL_UID_ROOT, "root");
+    else
+        shell_set_user(sh, SHELL_UID_NOBODY, "");
+}
+
+void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
+    sh->uid = uid;
+    snprintf(sh->user, sizeof(sh->user), "%s", name);
 }
 
 void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
@@ -3083,7 +3094,7 @@ static const shell_cmd_t *cmd_find(const char *name) {
 }
 
 // The command at w->v[i] and the words after it, against its table entry.
-static const char *sub_check_cmd(bool admin, const words_t *w, int i, bool first, char *why,
+static const char *sub_check_cmd(unsigned granted, const words_t *w, int i, bool first, char *why,
                                  size_t size) {
     const char *name = w->v[i];
     if (!strcmp(name, "more")) {
@@ -3101,7 +3112,7 @@ static const char *sub_check_cmd(bool admin, const words_t *w, int i, bool first
         snprintf(why, size, "%.32s runs only at the prompt: not in a script", name);
         return why;
     }
-    if ((c->flags & SHELL_ADMIN) && !admin) {
+    if (c->flags & (SHELL_ROOT | SHELL_CONSOLE) & ~granted) {
         snprintf(why, size, "%.32s: only on the serial console", name);
         return why;
     }
@@ -3113,7 +3124,7 @@ static const char *sub_check_cmd(bool admin, const words_t *w, int i, bool first
                 found = x;
         if (!found)
             break;
-        if ((found->flags & SHELL_ADMIN) && !admin && why) {    // the words up to it, as typed
+        if ((found->flags & (SHELL_ROOT | SHELL_CONSOLE) & ~granted) && why) {    // the words up to it, as typed
             size_t n = (size_t)snprintf(why, size, "%.32s", name);
             for (int k = i + 1; k <= j && n < size; k++)
                 n += (size_t)snprintf(why + n, size - n, " %.32s", w->v[k]);
@@ -3127,10 +3138,10 @@ static const char *sub_check_cmd(bool admin, const words_t *w, int i, bool first
 }
 
 const char *shell_sub_check(shell_t *sh, const char *line, char *why, size_t size) {
-    return shell_sub_check_as(sh->io && sh->io->admin, line, why, size);
+    return shell_sub_check_as(shell_rights(sh), line, why, size);
 }
 
-const char *shell_sub_check_as(bool admin, const char *line, char *why, size_t size) {
+const char *shell_sub_check_as(unsigned granted, const char *line, char *why, size_t size) {
     char text[SHELL_LINE_MAX + 1];
     if (!why || size < 2)
         return "no room for the reason";
@@ -3171,7 +3182,7 @@ const char *shell_sub_check_as(bool admin, const char *line, char *why, size_t s
     for (int i = 0; i < w.n; i++) {
         if (!w.v[i] || (i && w.kind[i - 1] != WORD_PIPE))
             continue;
-        const char *r = sub_check_cmd(admin, &w, i, i == 0, why, size);
+        const char *r = sub_check_cmd(granted, &w, i, i == 0, why, size);
         if (r)
             return r;
     }
@@ -3805,9 +3816,9 @@ static bool tab_source(shell_t *sh, complete_at_t *at, size_t *n, complete_fn fn
     if (!tables)
         return false;
 #if SOS_HAVE_FILES
-    complete_src_t src = {tables, sh->io->admin, shell_list_dir, sh};
+    complete_src_t src = {tables, shell_rights(sh), shell_list_dir, sh};
 #else
-    complete_src_t src = {tables, sh->io->admin, NULL, sh};     // no card: no paths to offer
+    complete_src_t src = {tables, shell_rights(sh), NULL, sh};     // no card: no paths to offer
 #endif
     *n = complete_words(&src, sh->le.text, sh->le.cursor, at, fn, arg, partial);
     return true;

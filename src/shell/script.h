@@ -6,7 +6,7 @@
 // - The whole file is checked before its first line runs (a job of its own, a few lines a pass):
 //   its size (SCRIPT_SIZE_MAX), each line's length (SHELL_LINE_MAX), control characters, quotes,
 //   a line ending in `&`, unknown commands, full-screen commands, `| more`, and on a shell that
-//   isn't the console, commands and words flagged SHELL_ADMIN (shell_sub_check()). An error names
+//   isn't the console, commands and words flagged SHELL_ROOT (shell_sub_check()). An error names
 //   the line, and nothing runs.
 // - Blank lines and lines starting with `#` (a first `#!` line too) are skipped. A line starting
 //   with `-` may fail without stopping the script (as in make).

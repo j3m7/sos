@@ -9,11 +9,12 @@ DESCRIPTION
     they are connected from, 'chat' if they are in the chat room, and how long
     they have been logged in. Yours is marked '*'.
 
-    A person is named after the comment of the trusted key they logged in
-    with ('alice@laptop'; 'key <n>' if it has none), the console is 'console',
-    and a second login with the same key gets its slot added ('alice@laptop/2').
+    A session is named after the user it logged in as ('alice'; 'root'), the
+    console is 'console'; wall and the chat show the name with its slot
+    ('alice/2'), so two logins of one user are told apart. The key's comment
+    is the key's label ('key list', 'ssh'), not a name.
 
-    A shell kept after its SSH connection dropped is listed as 'd1 <name>
+    A shell kept after its SSH connection dropped is listed as 'd1 <user>/<slot>
     (detached 12m)'. 'attach' gets it back.
 
     Only in images built with chat.

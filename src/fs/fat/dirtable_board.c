@@ -104,7 +104,7 @@ void dirtable_board_command(shell_t *sh, const char *arg) {
         return;
     }
     // Switching changes what every session's file commands do: a person at the device asks.
-    if ((!strcmp(arg, "on") || !strcmp(arg, "off")) && !sh->io->admin) {
+    if ((!strcmp(arg, "on") || !strcmp(arg, "off")) && !shell_is_root(sh)) {
         shell_eprintf(sh, "sd dirtable: on and off only on the serial console\n");
         shell_job_failed(sh);
         return;

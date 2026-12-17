@@ -57,7 +57,7 @@ For servers whose chain names a URL for its issuer (most do), `<root-url>` isn't
   then refuses the file, and TLS skips such a certificate in a file approved before (logged
   once). Trusting one server's own certificate would need pinning to that host, which SOS
   doesn't offer. TLS uses the file only while its hash
-  matches. Approving and forgetting need `sh->io->admin` (the console).
+  matches. Approving and forgetting need `sh->io->console` (the console).
 - **Writes to `/certs`** are console-only through `files_write_allowed()` and
   `path_is_protected()`. #299, a backslash `..` that reached `/certs` on exFAT cards from SSH, was
   open when this note was written and is fixed by #312. Even then it gave no trust (the hash must

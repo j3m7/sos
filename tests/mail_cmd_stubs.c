@@ -215,8 +215,8 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
     return false;
 }
 
-static const shell_io_t console_io = {.name = "console", .admin = true};
-static const shell_io_t ssh_io = {.name = "ssh", .admin = false};
+static const shell_io_t console_io = {.name = "console", .console = true};
+static const shell_io_t ssh_io = {.name = "ssh", .console = false};
 
 static bool run(unsigned max_steps, unsigned cancel_at, int argc, const char *const *argv) {
     W.sh.io = W.console ? &console_io : &ssh_io;
@@ -371,9 +371,9 @@ void files_release(files_hold_t hold) {
         stub_bad_releases++;
 }
 
-// files.c's rule: the console's cred for an admin shell, else a user's.
+// files.c's rule: the console's cred for the console, else a user's.
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh && sh->io && sh->io->admin ? &FS_CONSOLE : &FS_USER;
+    return sh && sh->io && sh->io->console ? &FS_CONSOLE : &FS_USER;
 }
 
 // As files.c's, made as FS_SYSTEM: the caller's write check doesn't apply here.

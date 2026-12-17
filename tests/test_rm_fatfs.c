@@ -173,8 +173,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 // --- the shell ------------------------------------------------------------------------------
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
-static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+static const shell_io_t io_console = {.name = "console", .console = true};
+static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 static shell_t sh;
 static shell_t *others[2];      // other shells in use (shell_nth()), besides sh
 
@@ -893,7 +893,7 @@ TEST(rm_r_refuses_a_running_scripts_working_directory) {
     CHECK_OUT("rm: /T: a running script's working directory is in it (console)\n");
     CHECK_EQ(failed_calls, 1);
     CHECK(exists("/t/d0/before"));
-    static const shell_io_t io_cron = {.name = "cron", .admin = false};
+    static const shell_io_t io_cron = {.name = "cron", .console = false};
     static shell_t runner;
     memset(&runner, 0, sizeof(runner));
     runner.io = &io_cron;

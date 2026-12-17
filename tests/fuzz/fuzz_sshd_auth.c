@@ -8,16 +8,21 @@
 // sshd.c is included, so its static functions run as the firmware runs them, behind stand-ins
 // for pico-sshd's server and session functions, lwIP, the shell and chat (defined here) and
 // for wolfSSH's header (tests/stubs/sshd). pico-sshd.h itself is the real one, so the session
-// structure is the firmware's. Input: the trusted keys (a count, then a length, the blob and a
-// comment for each), then a list of steps:
+// structure is the firmware's. Input: the users (a count, then a name for each), the trusted keys
+// (a count, then a length, the blob, a comment and the users it is listed for, for each), then a
+// list of steps:
 //   - an authentication request: a type byte, the login name and a key blob, given to the
 //     auth_cb that sshd_start() handed the server, as pico-sshd's user_auth_cb calls it. It
-//     must accept exactly a public-key request whose key is one of the trusted keys, byte for
-//     byte (checked here with its own loop), and nothing else;
-//   - a login: a session in a slot gets the login name and the key (as pico-sshd's
-//     user_auth_result_cb records them) and sshd_poll() starts its shell and registers it with
-//     chat (the name is the key's comment); then sshd_session() and sshd_status() show it.
-//     What reaches chat and the session info must be terminated and printable;
+//     must accept exactly a public-key request whose name is a user's (root or one of the
+//     table, compared by length) and whose key is listed for that user, byte for byte (checked
+//     here with its own loops), and nothing else, and tell an unknown name from an unlisted
+//     key;
+//   - a login: a session in a slot gets the login name, and the key and user the application's
+//     auth_verified_cb makes of them (as pico-sshd's user_auth_result_cb records them: the same
+//     decision, so it must agree with the check above), or sometimes a key and user no check
+//     made, and sshd_poll() starts its shell and registers it with chat; then sshd_session() and
+//     sshd_status() show it. What reaches chat and the session info must be terminated and
+//     printable;
 //   - sshd_fingerprint() over a key blob: "SHA256:" and 43 characters of base64.
 // Every buffer comes from the input at its exact size, so ASan sees a read past it.
 
@@ -51,6 +56,12 @@ static char stub_log[256];
 __attribute__((unused)) static unsigned stub_disconnects;
 static bool stub_disconnected[SOS_SSH_MAX_SESSIONS];
 static bool stub_worth_keeping;
+// What shells were told (shell_printf) and the last name and slot chat was given.
+__attribute__((unused)) static char stub_printed[4096];
+__attribute__((unused)) static char stub_eprinted[1024];       // what went to stderr
+__attribute__((unused)) static const char *stub_last_command = "";   // a shell's last command line
+__attribute__((unused)) static char stub_chat_name[CONFIG_USER_NAME_MAX + 1];
+__attribute__((unused)) static unsigned stub_chat_slot;
 
 void log_msg(int priority, const char *fmt, ...) {
     (void)priority;
@@ -145,19 +156,26 @@ bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *fro
     (void)sh;
     if (slot < 1 || slot > SOS_SSH_MAX_SESSIONS)
         abort();
-    // (chat filters the name for the terminal itself: here it must just be a string that fits.)
-    if (strlen(name) >= CONFIG_KEY_COMMENT_MAX + 16 ||
+    // The name is the session's user, which has the rules of a user's name.
+    if (!name[0] || strlen(name) > CONFIG_USER_NAME_MAX ||
         strnlen(from, 48) >= 48)
         abort();
+    snprintf(stub_chat_name, sizeof(stub_chat_name), "%s", name);
+    stub_chat_slot = slot;
     return true;
 }
 void chat_unregister(shell_t *sh) { (void)sh; }
 void chat_deliver(shell_t *sh) { (void)sh; }
-void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
+void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     memset(sh, 0, sizeof(*sh));
     sh->io = io;
     sh->ctx = ctx;
 }
+void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
+    sh->uid = uid;
+    snprintf(sh->user, sizeof(sh->user), "%s", name);
+}
+void shell_greet(shell_t *sh) { (void)sh; }
 void shell_poll(shell_t *sh) { (void)sh; }
 void shell_job_ready(shell_t *sh) { (void)sh; }  // the main loop's sleep (#1079): none here
 bool shell_busy(const shell_t *sh) { (void)sh; return false; }
@@ -174,7 +192,7 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->ctx = ctx;
 }
 bool shell_worth_keeping(const shell_t *sh) { (void)sh; return stub_worth_keeping; }
-const char *shell_last_command(const shell_t *sh) { (void)sh; return ""; }
+const char *shell_last_command(const shell_t *sh) { (void)sh; return stub_last_command; }
 void shell_hide_input(shell_t *sh) { (void)sh; }
 void shell_show_input(shell_t *sh) { (void)sh; }
 void shell_raw_key(shell_t *sh, int key) { (void)sh; (void)key; }
@@ -187,6 +205,8 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     check_text(line, sizeof(line) - 1);         // what `ssh` prints of a client's login name
+    size_t used = strlen(stub_printed);
+    snprintf(stub_printed + used, sizeof(stub_printed) - used, "%s", line);
 }
 void shell_eprintf(shell_t *sh, const char *fmt, ...) {     // attach's messages: checked alike
     (void)sh;
@@ -196,6 +216,8 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {     // attach's messages
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     check_text(line, sizeof(line) - 1);
+    size_t used = strlen(stub_eprinted);
+    snprintf(stub_eprinted + used, sizeof(stub_eprinted) - used, "%s", line);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; }
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
@@ -231,15 +253,38 @@ static uint8_t *take(const uint8_t **data, size_t *size, size_t n, size_t *got) 
     return p;
 }
 
-static bool trusted(const uint8_t *blob, size_t len) {
-    for (unsigned i = 0; i < cfg.key_count; i++)
+// The uid of the user the name (len bytes, no terminator) is, or -1: by its length, with loops of
+// its own (not ssh_login_check()'s).
+static int name_uid(const uint8_t *name, size_t len) {
+    if (len == 4 && !memcmp(name, "root", 4))
+        return 0;
+    for (unsigned i = 0; i < cfg.user_count; i++)
+        if (strlen(cfg.users[i].name) == len && !memcmp(cfg.users[i].name, name, len))
+            return cfg.users[i].uid;
+    return -1;
+}
+
+static bool listed(const uint8_t *blob, size_t len, int uid) {
+    for (unsigned i = 0; uid >= 0 && i < cfg.key_count; i++)
         if (cfg.keys[i].len == len && !memcmp(cfg.keys[i].blob, blob, len))
-            return true;
+            for (unsigned j = 0; j < cfg.keys[i].uid_count; j++)
+                if (cfg.keys[i].uids[j] == uid)
+                    return true;
     return false;
 }
 
 static void read_keys(const uint8_t **data, size_t *size) {
     memset(&cfg, 0, sizeof(cfg));
+    cfg.user_count = fuzz_byte(data, size) % (CONFIG_MAX_USERS + 1);
+    for (unsigned i = 0; i < cfg.user_count; i++) {
+        config_user_t *u = &cfg.users[i];
+        u->uid = (uint16_t)(CONFIG_UID_FIRST + i);
+        unsigned nlen = 1 + fuzz_byte(data, size) % CONFIG_USER_NAME_MAX;
+        for (unsigned j = 0; j < nlen; j++) {                       // as config_check_username()
+            static const char chars[] = "abcdefghijklmnopqrstuvwxyz0123456789_-";
+            u->name[j] = chars[fuzz_byte(data, size) % (sizeof(chars) - 1)];
+        }
+    }
     cfg.key_count = fuzz_byte(data, size) % (CONFIG_MAX_KEYS + 1);
     for (unsigned i = 0; i < cfg.key_count; i++) {
         config_key_t *k = &cfg.keys[i];
@@ -247,8 +292,13 @@ static void read_keys(const uint8_t **data, size_t *size) {
         for (unsigned j = 0; j < k->len; j++)
             k->blob[j] = fuzz_byte(data, size);
         unsigned clen = fuzz_byte(data, size) % (CONFIG_KEY_COMMENT_MAX + 1);
-        for (unsigned j = 0; j < clen; j++)
-            k->comment[j] = (char)(fuzz_byte(data, size) | 1);     // no NUL inside
+        for (unsigned j = 0; j < clen; j++)                         // the greeting shows it
+            k->comment[j] = (char)(0x20 + fuzz_byte(data, size) % 0x5f);
+        k->uid_count = (uint8_t)(1 + fuzz_byte(data, size) % CONFIG_KEY_USERS_MAX);
+        for (unsigned j = 0; j < k->uid_count; j++) {
+            unsigned pick = fuzz_byte(data, size) % (cfg.user_count + 1u);
+            k->uids[j] = pick ? cfg.users[pick - 1].uid : 0;        // 0: root
+        }
     }
 }
 
@@ -293,8 +343,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             const byte *k = (step & 0x40) ? NULL : key;
             int r = server->auth_cb(server->auth_cb_ctx, login, (word32)login_len, k,
                                     (word32)key_len, type);
-            bool want = type == WOLFSSH_USERAUTH_PUBLICKEY && k && trusted(key, key_len);
+            int uid = name_uid(login, login_len);
+            bool want = type == WOLFSSH_USERAUTH_PUBLICKEY && k && listed(key, key_len, uid);
             if ((r == WOLFSSH_USERAUTH_SUCCESS) != want)
+                abort();
+            // An unknown name and an unlisted key are told apart for the log only.
+            if (type == WOLFSSH_USERAUTH_PUBLICKEY && k && !want &&
+                r != (uid < 0 ? WOLFSSH_USERAUTH_INVALID_USER : WOLFSSH_USERAUTH_INVALID_PUBLICKEY))
                 abort();
             break;
         }
@@ -309,11 +364,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             size_t n = login_len < sizeof(ss->login) - 1 ? login_len : sizeof(ss->login) - 1;
             memset(ss->login, 0, sizeof(ss->login));
             memcpy(ss->login, login, n);
-            // user_auth_result_cb: the key only if it fits.
+            // user_auth_result_cb: asks the application, and records the key and the user it
+            // names, if it lets the login through and the key fits.
             ss->auth_key_len = 0;
-            if (key_len <= sizeof(ss->auth_key)) {
+            ss->auth_user = 0;
+            uint16_t user = 0;
+            bool fits = key_len <= sizeof(ss->auth_key);
+            bool ok = fits && server->auth_verified_cb(server->auth_cb_ctx, login,
+                                                       (word32)login_len, key, (word32)key_len,
+                                                       &user);
+            if (ok != (fits && listed(key, key_len, name_uid(login, login_len))))
+                abort();
+            if (ok || ((step & 0x20) && fits)) {
+                // (Or, sometimes, a record that no check made: the start check ends the session.)
                 memcpy(ss->auth_key, key, key_len);
                 ss->auth_key_len = (uint16_t)key_len;
+                ss->auth_user = ok ? user : (uint16_t)(step * 7u);
             }
             sshd_poll();
             for (unsigned i = 0; i < SOS_SSH_MAX_SESSIONS; i++) {
