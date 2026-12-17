@@ -151,7 +151,7 @@ was one card command: 0.78 ms a sector on dev-1 (encrypted), against 0.46 ms eac
 together (#357, #1007).
 
 Under ext4 it is on too (docs/design/ext4.md §9.5; decision 49 there): lwext4 reads its
-metadata a block (8 sectors) at a time through its cache, which passes through untouched, but a
+metadata a block (8 sectors) at a time through its cache, which goes straight to the card, but a
 file read in pieces under a block reaches the card a sector per call, in sequence. A `cat` of a
 2 MB file took 2.4 s with it against 4.8 s without on dev-3.
 

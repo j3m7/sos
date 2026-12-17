@@ -1102,7 +1102,8 @@ card was formatted for the run and then given the 79 man pages, the time zone bu
 mail servers' roots. The cards differ (dev-1's is 60.9 GB, dev-3's 7.7 GB), so a time compared
 between the boards includes the card, and a time from one run can be off by 20 % (`tar cf`
 below: 5.5 and 6.7 s). The soak wasn't run (decision §12, 47). Main has since taken the TLS 1.2
-fallback (#1327); nothing here was measured again on it.
+fallback (#1327): dev-3's floors were taken again on it with the read-ahead change (below) and
+are the same; dev-1's weren't.
 
 **The suite.** Every case passed on all three:
 
@@ -1249,7 +1250,8 @@ five commands took what they had, within a single run's spread (`tar cf` on dev-
 with two of its reads in sequence, so not read-ahead's doing). A caller that reads a block at a
 time doesn't need it: `sha256sum` reads the same 2 MB in 1.30 s with its hashing. So read-ahead
 under ext4 buys back what the 512-byte readers lose, for 4 KB of the files' heap while a card is
-mounted, and reading a block at a time in those callers would buy the same. The user chose read-ahead on under ext4 (decision §12, 49; #1333).
+mounted, and reading a block at a time in those callers would buy the same. The user chose
+read-ahead on under ext4 (decision §12, 49; #1333); what it measured is below.
 
 *dev-1's cache doesn't hold a path walk.* With 64 blocks dev-3 reads each metadata block once.
 With 8, dev-1 reads about one block for every entry it lists, 22 for every man page it archives
@@ -1262,6 +1264,30 @@ which the exFAT rows above are compared with. Decision §12, 12 chose 8 blocks t
 W within its 64 KB, and §9.2 had the cost in kind (a `stat` 6.3 ms with 8 blocks against 0.55
 with 64); these are its size on whole commands. The choice stands; whether to revisit it is
 #1331.
+
+**Read-ahead on under ext4** (decision §12, 49; #1333), measured the same day on dev-3's
+encrypted card, main at 1c6b6811 against the change, three runs of each command with the card
+unmounted and mounted before each. Only reads of one sector go through the read-ahead; a read of
+more goes straight to the card as before.
+
+| Command | Main | Read-ahead on |
+|---|---|---|
+| `cat` of the 2 MB file into `wc` | 7.47 s | 3.77 s |
+| `sha256sum` of it | 2.45 s | 2.42 s |
+| `ls` of 300 files | 0.66 s | 0.64 s |
+| `wc` of a pattern's 30 files among them | 0.22 s | 0.22 s |
+| `tar czf` of `/sys/man` (one run) | 1.87 s | 1.94 s |
+| `tar cf` of the 300 files (one run) | 7.3 s | 6.6 s |
+
+The suite passes with it on dev-3 (smoke 112 of 112, mail-test 111 of 111, the rest 10 of 10).
+The stack floors, 5 runs each on both images, are the same on every step (the mail step 4,880 on
+both) but two. `sd unmount`, `sd mount`, `sd info` reads 4,468 against 4,380: its deepest path
+ends in a read of one sector, which now passes through the read-ahead's two frames (88 bytes);
+its worst case is 4,468 + 976 = 5,444. The pattern step read 2,844 once against 3,224, and
+varies from run to run on both. A block read's frames are the same before and after in both
+boards' builds (`-fstack-usage`: `read_blocks_layer()` 24 bytes, `read_volume()` 16), and
+dev-1's deepest mail path ends in one (`mail read` through `fs_stat()` to a directory's index
+block), so dev-1's figures above should stand; they weren't measured again, with dev-1 away.
 
 **Found on the way.** Beyond the suite:
 
@@ -1602,12 +1628,14 @@ On phase 3's validation (2026-12-16):
     says it isn't implemented yet (§7). It doesn't repeat `sd check`'s report of the mount's
         state meanwhile. What it reports afterwards is settled with
     [card-jobs.md](card-jobs.md)'s ext4 check (§8 there).
-49. **Read-ahead is on under ext4** (2026-12-16, #1333), of §9.5's choices: on, the readers
-    of small pieces changed to read a block at a time, a buffer per handle in the layer, or
-    nothing. `readahead.c` stays after phase 4, with its 4 KB of the files' heap while a card
-    is mounted, which the FatFs build already spends. It covers every reader of small pieces
-    in sequence without their being found one by one; a reader that wants more than it gives
-    (`cat`, with its 512-byte buffer) can still be given a block-sized buffer later.
+49. **Read-ahead is on under ext4** (2026-12-16, #1333), of §9.5's choices: on, the readers of
+    small pieces changed to read a block at a time, a buffer per handle in the layer, or
+    nothing. `readahead.c` stays after phase 4, with its 4 KB of the files' heap while a card is
+    mounted, which the FatFs build already spends. Only reads of one sector go through it; a
+    read of more goes straight to the card, as deep on core 0's stack as before. It covers every
+    reader of small pieces in sequence without their being found one by one; a reader that wants
+    more than it gives (`cat`, with its 512-byte buffer) can still be given a block-sized buffer
+    later.
 
 
 
