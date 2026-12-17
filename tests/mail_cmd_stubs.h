@@ -55,6 +55,9 @@ typedef struct {
     // Calls to things the tests only count.
     unsigned views;                 // edit_view_file()
     char viewed[256];
+    unsigned readers;               // mail_reader_run() calls (the reader's own tests: test_mail_reader.c)
+    char reader_account[32];        // the account it was given ("" for none)
+    char reader_folder[32];         // ... and the folder ("" for none)
     unsigned bigjobs;               // bigjob slots held now
     void (*before_answer)(void);    // called before a question is answered (another shell
                                     // acting meanwhile, #527)

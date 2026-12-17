@@ -1,0 +1,537 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/mail/reader.c: the mail reader's list, a message read in the pager, and the keys that change
+// a message (docs/design/mail-reader.md §3 to §7), through the file layer over its card in memory
+// (src/fs/fs_mem.c; over ext4 as its twin). What is real: the full-screen host, the list and the
+// pager (src/edit), the mailbox, change.c, the render (mime_view.c) and the capture it runs under
+// (shell_core.c: a real shell, started on a fake channel and stepped with shell_poll(), with the
+// keys typed into it as a terminal sends them). What is the test's own: the terminal side of the
+// host (fsterm.c is the tiny terminal of termemu.h, so a test sees what is on the screen), the
+// mail lock, the accounts' store and the memory admission (mail_cmd.c and store.c need the board's
+// network and sealing), and the card's presence (so a card pulled out is a flag, and the card
+// layer's calls can be counted while it is "out").
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/heap.h"
+#include "core/heaptag.h"
+#include "core/loopwake.h"
+#include "edit/fshost.h"
+#include "edit/fsterm.h"
+#include "files/files.h"
+#include "files/holds.h"
+#include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
+#include "mail/change.h"
+#include "mail/imap.h"
+#include "mail/index.h"
+#include "mail/mail_cmd.h"
+#include "mail/mailbox.h"
+#include "mail/maildir.h"
+#include "mail/state.h"
+#include "mail/store.h"
+#include "shell/complete.h"
+#include "shell/keys.h"
+#include "shell/shell.h"
+#include "time/tzshow.h"
+#include "stub_glob_fs.h"
+#include "termemu.h"
+#include "test.h"
+
+#define ACCOUNT "work"
+#define MAILDIR "/var/mail/work"
+#define STATE   "/var/mail/_state/work/INBOX.state"
+#define IDX     "/var/mail/_state/work/INBOX.idx"
+#define UV      77u
+
+// --- the board's side ----------------------------------------------------------------------------
+
+static uint64_t fake_now_us;
+uint64_t shell_now_us(void) {
+    return fake_now_us;
+}
+
+size_t heap_free(void) {
+    return (size_t)512 * 1024;
+}
+
+// The card: present or pulled out, and which one (files_card_last() is the one mounted last).
+static bool mounted = true;
+static uint32_t card_id = 1;
+static unsigned mounts_asked;
+bool sdcard_mounted(void) {
+    return mounted;
+}
+uint32_t sdcard_generation(void) {
+    return card_id;
+}
+bool sdcard_mount(shell_t *sh) {
+    (void)sh;
+    mounts_asked++;
+    return mounted;
+}
+files_card_t files_card(void) {
+    return mounted ? card_id : 0;
+}
+files_card_t files_card_last(void) {
+    return card_id;
+}
+bool files_card_changed(files_card_t card) {
+    return !mounted || card != card_id;
+}
+const fs_cred_t *files_cred(const shell_t *sh) {
+    (void)sh;
+    return &FS_USER;
+}
+void files_cat(shell_t *sh, const char *who, const char *arg) {
+    (void)sh; (void)who; (void)arg;
+}
+void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
+    (void)sh; (void)name; (void)len;
+    heap_release(HEAP_EDIT, text);
+}
+bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len) {
+    (void)sh; (void)name; (void)text; (void)len;
+    return false;
+}
+bool login_gate(shell_t *sh, const char *cmd) {
+    (void)sh; (void)cmd;
+    return false;
+}
+complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn, void *arg) {
+    (void)sh; (void)dir; (void)fn; (void)arg;
+    return COMPLETE_DIR_NONE;
+}
+
+// The mail lock (mail_cmd.c): taken for a call, released once by whoever holds it.
+static bool locked;
+bool mail_lock_take(void) {
+    if (locked)
+        return false;
+    locked = true;
+    return true;
+}
+void mail_lock_release(void) {
+    CHECK(locked);
+    locked = false;
+}
+
+// The memory admission (mail_cmd.c's): refuses while `low_memory`, in the sentence it has.
+static bool low_memory;
+const char *mail_admission(size_t need, const char *what, char *why, size_t cap) {
+    if (!low_memory)
+        return NULL;
+    snprintf(why, cap, "not enough free memory to %s (%u KB needed, 3 KB free; closing an SSH "
+                       "session may help)", what, (unsigned)((need + 1023) >> 10));
+    return why;
+}
+
+// The accounts' store (store.c): the names the test gives, all valid.
+static const char *accounts[4];
+static unsigned n_accounts;
+static unsigned n_broken;                   // files that don't parse, besides
+bool mail_name_ok(const char *name) {
+    size_t n = strlen(name);
+    if (!n || n > 16)
+        return false;
+    for (; *name; name++)
+        if (!((*name >= 'a' && *name <= 'z') || (*name >= '0' && *name <= '9') || *name == '-'))
+            return false;
+    return true;
+}
+bool mail_store_exists(const char *name) {
+    for (unsigned i = 0; i < n_accounts; i++)
+        if (!strcmp(name, accounts[i]))
+            return true;
+    return false;
+}
+const char *mail_store_each(mail_store_fn fn, void *arg) {
+    if (!n_accounts && !n_broken)
+        return "";
+    for (unsigned i = 0; i < n_accounts; i++) {
+        mail_account_t a;
+        memset(&a, 0, sizeof(a));
+        snprintf(a.from, sizeof(a.from), "%s@example.com", accounts[i]);
+        fn(accounts[i], &a, NULL, arg);
+    }
+    for (unsigned i = 0; i < n_broken; i++)
+        fn("broken", NULL, "not a valid account file", arg);
+    return NULL;
+}
+
+// --- the terminal side of the host --------------------------------------------------------------
+
+static int size_rows = 24, size_cols = 80;      // what the terminal answers to a size query
+static unsigned frames;
+static bool detached;                           // the SSH channel was replaced and is not drawn to
+void fsterm_enter(shell_t *sh, fsterm_t *t) { (void)sh; (void)t; }
+void fsterm_ask_size(fsterm_t *t) { (void)t; }
+bool fsterm_attached(shell_t *sh, fsterm_t *t, screen_t *scr, int key) {
+    (void)sh; (void)t;
+    if (key != KEY_ATTACHED)
+        return false;
+    screen_invalidate(scr);
+    return true;
+}
+bool fsterm_resized(fsterm_t *t, int key) { (void)t; (void)key; return false; }
+bool fsterm_size_key(shell_t *sh, fsterm_t *t, int key, int *rows, int *cols) {
+    (void)sh; (void)t;
+    if (key != KEY_CURSOR_POS)
+        return false;
+    *rows = size_rows;
+    *cols = size_cols;
+    return true;
+}
+bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting) {
+    (void)sh; (void)t;
+    *log_waiting = 0;
+    return !detached;
+}
+void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr) {
+    (void)sh; (void)t;
+    static char out[65536];
+    frames++;
+    while (!screen_drawn(scr)) {
+        size_t n = screen_draw(scr, out, sizeof(out));
+        CHECK(n > 0);
+        t_feed(out, n);
+    }
+}
+void fsterm_leave(shell_t *sh, screen_t *scr, bool cancel) { (void)sh; (void)scr; (void)cancel; }
+void fsterm_finish_row(shell_t *sh, screen_t *scr) { (void)sh; (void)scr; }
+uint64_t fsterm_due(const shell_t *sh, const fsterm_t *t) { (void)sh; (void)t; return UINT64_MAX; }
+
+// --- a real shell on a fake channel --------------------------------------------------------------
+
+typedef struct {
+    const char *in;
+    size_t in_len, in_pos;
+    char out[8192];
+    size_t out_len;
+} fake_t;
+
+static fake_t fake;
+static shell_t sh;
+
+static int fake_read(void *ctx, char *buf, int len) {
+    fake_t *f = ctx;
+    size_t n = f->in_len - f->in_pos;
+    if (n > (size_t)len)
+        n = (size_t)len;
+    if (!n)
+        return 0;
+    memcpy(buf, f->in + f->in_pos, n);
+    f->in_pos += n;
+    return (int)n;
+}
+
+static void fake_write(void *ctx, const char *buf, int len) {
+    fake_t *f = ctx;
+    if (f->out_len + (size_t)len + 1 >= sizeof(f->out))
+        f->out_len = 0;                         // a long run's prompts: only the end matters
+    memcpy(f->out + f->out_len, buf, (size_t)len);
+    f->out_len += (size_t)len;
+    f->out[f->out_len] = '\0';
+}
+
+static const shell_io_t io_ssh = {
+    .name = "ssh", .read = fake_read, .write = fake_write, .crlf = true,
+};
+
+// The `mail` command, as run_mail() hands over to the reader (mail_cmd.c; test_mail_cmd.c tests
+// that dispatch): `mail` and `mail open <account> [<folder>]`.
+#include "mail/reader.h"
+static bool mail_cmd_called;
+bool shell_execute(shell_t *s, int argc, char **argv) {
+    if (strcmp(argv[0], "mail"))
+        return false;
+    mail_cmd_called = true;
+    if (argc == 1)
+        mail_reader_run(s, NULL, NULL);
+    else if (argc >= 3 && !strcmp(argv[1], "open"))
+        mail_reader_run(s, argv[2], argc == 4 ? argv[3] : NULL);
+    return true;
+}
+static const shell_cmd_t t_mail[] = {{"mail", NULL, NULL, NULL, 0}, {0}};
+static const shell_cmd_t *const t_tables[] = {t_mail, NULL};
+const shell_cmd_t *const *shell_command_tables(const shell_t *s) {
+    (void)s;
+    return t_tables;
+}
+const shell_cmd_t *const *shell_all_tables(void) {
+    return t_tables;
+}
+
+// One pass of the main loop, with `in` typed first (NULL: nothing).
+static void poll(const char *in) {
+    fake.in = in;
+    fake.in_len = in ? strlen(in) : 0;
+    fake.in_pos = 0;
+    fake_now_us += 5000;
+    shell_poll(&sh);
+}
+
+// Passes until whatever the reader runs without a key has finished.
+static void settle(void) {
+    for (int i = 0; i < 60; i++)
+        poll(NULL);
+}
+
+// Keys as a terminal sends them, then the passes they set going.
+static void keys(const char *s) {
+    poll(s);
+    settle();
+}
+
+#define LEFT  "\x1b[D"
+#define RIGHT "\x1b[C"
+#define CTRLC "\x03"
+
+// A terminal that answers a size query with `rows` x `cols`.
+static void resize(int rows, int cols) {
+    size_rows = rows;
+    size_cols = cols;
+    t_reset(rows, cols);
+    keys("\x1b[1;1R");
+}
+
+// --- the folder on the card ------------------------------------------------------------------------
+
+static mail_rec_t recs[MAIL_STATE_MAX];
+static unsigned nrecs;
+static mail_index_rec_t irecs[MAIL_STATE_MAX];
+static unsigned nidx;
+static bool state_trash;
+
+static void mkdirs(const char *path) {
+    char p[256];
+    snprintf(p, sizeof(p), "%s", path);
+    for (char *s = p + 1; *s; s++) {
+        if (*s == '/') {
+            *s = '\0';
+            (void)fs_mkdir(&FS_SYSTEM, p);
+            *s = '/';
+        }
+    }
+    (void)fs_mkdir(&FS_SYSTEM, p);
+}
+
+static void fresh(void) {
+    memset(&sh, 0, sizeof(sh));
+    memset(&fake, 0, sizeof(fake));
+    fs_mem_reset();
+    fs_mem_set_capacity(16u << 20);
+    fs_init(fs_mem_own_lock(false));
+    mkdirs("/var/tmp");
+    mkdirs(MAILDIR "/cur");
+    mkdirs("/var/mail/_state/work");
+    mounted = true;
+    card_id = 1;
+    locked = false;
+    low_memory = false;
+    frames = 0;
+    detached = false;
+    mail_cmd_called = false;
+    n_accounts = n_broken = 0;
+    accounts[n_accounts++] = ACCOUNT;
+    nrecs = nidx = 0;
+    state_trash = false;
+    size_rows = 24;
+    size_cols = 80;
+    fake_now_us = 1000000;
+    tzshow_source(NULL);
+    t_reset(24, 80);
+    stub_glob_fs_set(NULL);
+    shell_init(&sh, &io_ssh, &fake);
+    fake.out_len = 0;
+    fake.out[0] = '\0';
+}
+
+static const char *msg_path(uint32_t uid, unsigned flags, char *out, size_t cap) {
+    CHECK(mail_maildir_path(MAILDIR, uid, UV, flags & 0x1f, out, cap));
+    return out;
+}
+
+static void rec(uint32_t uid, unsigned state, unsigned flags) {
+    recs[nrecs++] = (mail_rec_t){.uid = uid, .size = 100, .flags = (uint16_t)flags,
+                                 .state = (uint8_t)state, .name_flags = (uint8_t)(flags & 0x1f)};
+}
+
+static void idx_add(uint32_t uid) {
+    mail_index_rec_t *x = &irecs[nidx++];
+    memset(x, 0, sizeof(*x));
+    x->uid = uid;
+    x->s.has_date = true;
+    x->s.date = 1764547200 + 3600 * (int64_t)uid;       // 2025-12-01 00:00 UTC, an hour apart
+    snprintf(x->s.from, sizeof(x->s.from), "Ana%u", (unsigned)uid);
+    snprintf(x->s.subject, sizeof(x->s.subject), "Subject %u", (unsigned)uid);
+}
+
+static void put_message(uint32_t uid, unsigned flags) {
+    char path[160], text[512];
+    snprintf(text, sizeof(text),
+             "From: Ana%u <ana@example.com>\r\nTo: me@example.com\r\nSubject: Subject %u\r\n"
+             "Date: Mon, 01 Dec 2025 00:00:00 +0000\r\nMessage-ID: <m%u@example.com>\r\n"
+             "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+             "Body of message %u\r\nsecond line of %u\r\n",
+             (unsigned)uid, (unsigned)uid, (unsigned)uid, (unsigned)uid, (unsigned)uid);
+    CHECK_EQ(fs_mem_put(msg_path(uid, flags, path, sizeof(path)), text, strlen(text)), FS_OK);
+}
+
+static void write_state(void) {
+    static mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    st.n = nrecs;
+    st.uidvalidity = UV;
+    st.trash = state_trash;
+    size_t n = mail_fstate_write(&st, buf, sizeof(buf));
+    CHECK(n > 0);
+    CHECK_EQ(fs_mem_put(STATE, buf, n), FS_OK);
+}
+
+static void write_index(void) {
+    static uint8_t buf[MAIL_INDEX_HEADER + MAIL_INDEX_RECORD * MAIL_STATE_MAX];
+    mail_index_header_write(buf, UV, nidx);
+    for (unsigned i = 0; i < nidx; i++)
+        mail_index_rec_write(&irecs[i], buf + MAIL_INDEX_HEADER + (size_t)i * MAIL_INDEX_RECORD);
+    CHECK_EQ(fs_mem_put(IDX, buf, MAIL_INDEX_HEADER + (size_t)nidx * MAIL_INDEX_RECORD), FS_OK);
+}
+
+// `n` messages, UIDs 1 to n, none read, each with its file and its index record.
+static void folder(unsigned n) {
+    for (uint32_t u = 1; u <= n; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+        put_message(u, 0);
+    }
+    write_state();
+    write_index();
+}
+
+// The state as the card has it now: the record of `uid`, or NULL.
+static mail_rec_t *state_rec(uint32_t uid) {
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    static mail_rec_t r[MAIL_STATE_MAX];
+    static mail_fstate_t st;
+    size_t n = 0;
+    CHECK_EQ(fs_mem_get(STATE, buf, sizeof(buf), &n), FS_OK);
+    st = (mail_fstate_t){.cap = MAIL_STATE_MAX, .r = r};
+    CHECK(mail_fstate_parse(buf, n, &st) == NULL);
+    return mail_fstate_find(&st, uid);
+}
+
+static bool exists(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
+}
+
+static bool file_of(uint32_t uid) {
+    mail_rec_t *r = state_rec(uid);
+    char path[160];
+    return r && exists(msg_path(uid, r->name_flags, path, sizeof(path)));
+}
+
+// --- what is on the screen -------------------------------------------------------------------------
+
+static const char *status(void) {
+    return t_line(t_rows - 1);
+}
+
+static bool shows(int row, const char *what) {
+    return strstr(t_line(row), what) != NULL;
+}
+
+// The screen row that holds `what`, or -1.
+static int row_with(const char *what) {
+    for (int r = 0; r < t_rows; r++)
+        if (shows(r, what))
+            return r;
+    return -1;
+}
+
+// The row the cursor (reverse video) is on, or -1.
+static int cursor_row(void) {
+    for (int r = 0; r < t_rows - 1; r++)
+        if (t_rev[r][0] || t_rev[r][1])
+            return r;
+    return -1;
+}
+
+static bool bold(int row) {
+    return (t_attr[row][5] & T_BOLD) != 0;
+}
+
+static bool dim(int row) {
+    return (t_attr[row][5] & T_DIM) != 0;
+}
+
+// The screen, for a failing test to show.
+__attribute__((unused)) static void dump(void) {
+    for (int r = 0; r < t_rows; r++)
+        fprintf(stderr, "|%s\n", t_line(r));
+}
+
+// The reader's blocks are all back, and nothing holds the card or the mail lock.
+static void nothing_left(void) {
+    extern int stub_holders, stub_bad_releases;
+    CHECK(!locked);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_bad_releases, 0);
+}
+
+// `mail` typed at the prompt (or `mail open ...`), the reader's first frame drawn.
+static void run_mail(const char *line) {
+    char typed[160];
+    snprintf(typed, sizeof(typed), "%s\r", line);
+    keys(typed);
+}
+
+static void quit(void) {
+    keys("q");
+    CHECK(!shell_raw_mode(&sh));
+}
+
+// --- tests ---------------------------------------------------------------------------------------
+
+TEST(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread) {
+    fresh();
+    rec(1, MAIL_REC_STORED, IMAP_FLAG_SEEN);
+    rec(2, MAIL_REC_STORED, 0);
+    rec(3, MAIL_REC_STORED, IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED);
+    rec(4, MAIL_REC_STORED, IMAP_FLAG_SEEN);
+    for (uint32_t u = 1; u <= 4; u++) {
+        idx_add(u);
+        put_message(u, recs[u - 1].flags);
+    }
+    write_state();
+    write_index();
+    run_mail("mail");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(mail_cmd_called);
+    CHECK(shows(0, "Subject 4"));
+    CHECK(shows(1, "Subject 3"));
+    CHECK(shows(2, "Subject 2"));
+    CHECK(shows(3, "Subject 1"));
+    CHECK_EQ(row_with("Subject 5"), -1);
+    CHECK(shows(0, "Dec  1 04:00"));                    // the date column, in the saved zone
+    CHECK(shows(0, "Ana4"));
+    CHECK(strncmp(t_line(1), " F  ", 4) == 0);          // flagged, seen
+    CHECK(strncmp(t_line(2), "N   ", 4) == 0);          // not seen
+    CHECK(!bold(0) && !bold(1) && bold(2) && !bold(3)); // unread is bold
+    CHECK_EQ(cursor_row(), 2);                          // the first one not read
+    CHECK(shows(t_rows - 1, "work INBOX"));             // the title heads the status row
+    CHECK(shows(t_rows - 1, "3/4"));
+    quit();
+    nothing_left();
+}
+
+TEST_MAIN(
+    RUN(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread);
+)

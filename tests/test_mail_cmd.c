@@ -304,6 +304,28 @@ TEST(sync_two_folders_then_list_and_read) {
     stub_done();
 }
 
+// `mail` and `mail open` hand over to the reader (mail/reader.c, test_mail_reader.c) with the
+// account and folder as typed; any other shape is the usage text.
+TEST(mail_and_mail_open_start_the_reader) {
+    world(false);
+    CHECK(MAIL("mail"));
+    CHECK_EQ(W.readers, 1u);
+    CHECK(!strcmp(W.reader_account, "") && !strcmp(W.reader_folder, ""));
+    CHECK(MAIL("mail", "open", ACCOUNT));
+    CHECK_EQ(W.readers, 2u);
+    CHECK(!strcmp(W.reader_account, ACCOUNT) && !strcmp(W.reader_folder, ""));
+    CHECK(MAIL("mail", "open", ACCOUNT, "Sent"));
+    CHECK_EQ(W.readers, 3u);
+    CHECK(!strcmp(W.reader_account, ACCOUNT) && !strcmp(W.reader_folder, "Sent"));
+    CHECK_EQ(W.failed, 0u);
+    CHECK(MAIL("mail", "open"));
+    CHECK(MAIL("mail", "open", ACCOUNT, "Sent", "x"));
+    CHECK_EQ(W.readers, 3u);
+    CHECK_EQ(W.failed, 2u);
+    CHECK(stub_said("usage: mail | mail open <name> [<folder>]"));
+    stub_done();
+}
+
 // mail list, read and flag load the folder's state leaving HEAP_RESERVE free (#764).
 TEST(the_folder_state_leaves_the_reserve) {
     world(false);
@@ -2800,6 +2822,7 @@ TEST_MAIN(
     FREED(RUN(send_lets_the_card_go_before_the_answer));
     FREED(RUN(send_copy_goes_to_sent));
     FREED(RUN(send_copy_stops_at_its_time_limit));
+    FREED(RUN(mail_and_mail_open_start_the_reader));
     FREED(RUN(the_folder_state_leaves_the_reserve));
     FREED(RUN(list_reads_a_long_header_whole));
     FREED(RUN(list_prints_what_it_printed_before));

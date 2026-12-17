@@ -28,6 +28,7 @@
 #include "mail/account.h"
 #include "mail/mail_cmd.h"
 #include "mail/mailkey.h"
+#include "mail/reader.h"
 #include "time/timesync.h"
 #include "tls/tls.h"
 #include "shell_nth_stub.h"
@@ -568,6 +569,8 @@ void stub_reset(void) {
     W.log[0] = '\0';
     W.views = 0;
     W.viewed[0] = '\0';
+    W.readers = 0;
+    W.reader_account[0] = W.reader_folder[0] = '\0';
     W.before_answer = NULL;
     W.gen = 1;
     W.swap_at_step = 0;
@@ -708,6 +711,14 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
     (void)name;
     W.views++;
     snprintf(W.viewed, sizeof(W.viewed), "%s", path);
+}
+
+// The mail reader (mail/reader.c, tested in test_mail_reader.c): what the `mail` command passed.
+void mail_reader_run(shell_t *sh, const char *account, const char *folder) {
+    (void)sh;
+    W.readers++;
+    snprintf(W.reader_account, sizeof(W.reader_account), "%s", account ? account : "");
+    snprintf(W.reader_folder, sizeof(W.reader_folder), "%s", folder ? folder : "");
 }
 
 void edit_command(shell_t *sh, int argc, char **argv) {

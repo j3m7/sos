@@ -1830,6 +1830,33 @@ add_executable(test_mailbox test_mailbox.c
 target_include_directories(test_mailbox PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mailbox PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME mailbox COMMAND test_mailbox)
+# src/mail/reader.c: the mail reader's list, a message read in the pager and the keys that change
+# a message (docs/design/mail-reader.md, #967), over a card in memory (and ext4 as its twin). The
+# host, the list, the pager, the mailbox, change.c, the render and the capture (shell_core.c, in a
+# shell the test steps) are the real ones; the terminal side (fsterm.c) is the tiny terminal of
+# termemu.h, and the mail lock, the accounts' store and the admission are the test's own.
+set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
+    ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c
+    ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
+    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c
+    ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_html.c ${MAIL_SUMMARY_SOURCES}
+    ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/namehash.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+    ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
+    ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/list.c
+    ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/edit/view.c
+    ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c
+    ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c
+    ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c
+    ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/fileform.c
+    ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/core/log.c ${FS_MEM_SRC})
+add_executable(test_mail_reader ${MAIL_READER_SOURCES})
+target_include_directories(test_mail_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_mail_reader PRIVATE FS_MEM_ENTRIES=1024)
+add_test(NAME mail_reader COMMAND test_mail_reader)
 # src/mail/outbox.c: mail send's build, send and settle on a RAM card, with the fake SMTP
 # server (docs/design/email-send.md §4, §5.2, §7).
 add_executable(test_mail_outbox test_mail_outbox.c smtp_fake_server.c
@@ -2816,6 +2843,7 @@ if (TARGET test_mail_outbox)
 endif()
 sos_ext4_twin(test_mail_change)
 sos_ext4_twin(test_mailbox)
+sos_ext4_twin(test_mail_reader)
 if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
 endif()

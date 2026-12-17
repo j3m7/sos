@@ -32,6 +32,7 @@
 #include "mail/mail_send.h"
 #include "mail/maildir.h"
 #include "mail/mailkey.h"
+#include "mail/reader.h"
 #include "mail/session.h"
 #include "mail/smtp.h"
 #include "mail/store.h"
@@ -1933,7 +1934,8 @@ static void save_args(shell_t *sh, int argc, char **argv) {
 
 static void usage(shell_t *sh) {
     // One line a call: shell_eprintf() formats at most 255 bytes (#650).
-    shell_eprintf(sh, "usage: mail accounts | mail add <name> | mail check <name> |\n");
+    shell_eprintf(sh, "usage: mail | mail open <name> [<folder>] |\n");
+    shell_eprintf(sh, "       mail accounts | mail add <name> | mail check <name> |\n");
     shell_eprintf(sh, "       mail folders <name> | mail sync <name> [<folder>] |\n");
     shell_eprintf(sh, "       mail list <name> [<folder>] |\n");
     shell_eprintf(sh, "       mail read [-r] <name> <n> [<folder>] |\n");
@@ -1950,7 +1952,11 @@ static void usage(shell_t *sh) {
 
 static void run_mail(shell_t *sh, int argc, char **argv) {
     const char *sub = argc > 1 ? argv[1] : "";
-    if (!strcmp(sub, "accounts") && argc == 2)
+    if (argc == 1)
+        mail_reader_run(sh, NULL, NULL);
+    else if (!strcmp(sub, "open") && (argc == 3 || argc == 4))
+        mail_reader_run(sh, argv[2], argc == 4 ? argv[3] : NULL);
+    else if (!strcmp(sub, "accounts") && argc == 2)
         mail_accounts(sh);
     else if (!strcmp(sub, "add") && argc == 3)
         mail_add(sh, argv[2]);
@@ -2010,6 +2016,7 @@ static void tab_accounts(shell_t *sh, shell_value_fn fn, void *arg) {
 static const shell_values_t account_names = SHELL_VALUES_INIT(tab_accounts);
 
 static const shell_word_t mail_words[] = {
+    {"open", SHELL_VALUES_OF(account_names), 0},
     {"accounts", NULL, 0},
     {"add", NULL, SHELL_ROOT},
     {"check", SHELL_VALUES_OF(account_names), 0},
@@ -2036,6 +2043,7 @@ const shell_cmd_t mail_commands[] = {
 };
 
 void mail_help(shell_t *sh) {
+    shell_printf(sh, "mail  the mail reader: the messages on the card (mail open <name> [<folder>])\n");
     shell_printf(sh, "mail accounts     mail accounts on the card (mail add|check|remove <name>)\n");
     shell_printf(sh, "mail folders <name>  an account's folders, with message counts\n");
     shell_printf(sh, "mail sync <name> [<folder>]  copy new mail to the card (INBOX and Sent)\n");
