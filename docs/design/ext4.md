@@ -663,7 +663,7 @@ Phase 4 deletes; each row is confirmed when it is removed.
 | `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c`, tar's clash check | Case folding (with `fs_name_fold()` and the backends' `name_fold`, decision §12, 28), trailing dots and spaces, `\` as a separator, refusing FAT's `"*<>?|` (in `fs.c` from phase 3) | Refusing control characters and `:` (decision §12, 25); `samepath` by inode identity |
 | `freecount.c` | The bitmap count and its watchdog feeding | The superblock's free count |
 | `fattime.c`, `timeconv_to_fat()` | All | UTC seconds |
-| `readahead.c` | Open (#1333): it halves a file read 512 bytes at a time, which lwext4 sends to the card a sector at a time, and nothing else measured (§9.5) | Until then, in the FatFs build only |
+| `readahead.c` | Nothing | All of it, under ext4 as under FatFs (decision §12, 49): lwext4 sends a file read 512 bytes at a time to the card a sector at a time, and read-ahead halves that (§9.5) |
 | `cardfs.c` | The exFAT rule | The same shape of rule for ext4 (§5.5) |
 | `fsops*.c` (the removal trace, test builds) | All: it traces `ff.c` | |
 | `tests/` | `fsck` and `dirtable` tests and fuzzers, `fat_model.h`, the FatFs fake | Every behaviour test, on the layer |
@@ -1102,7 +1102,9 @@ card was formatted for the run and then given the 79 man pages, the time zone bu
 mail servers' roots. The cards differ (dev-1's is 60.9 GB, dev-3's 7.7 GB), so a time compared
 between the boards includes the card, and a time from one run can be off by 20 % (`tar cf`
 below: 5.5 and 6.7 s). The soak wasn't run (decision §12, 47). Main has since taken the TLS 1.2
-fallback (#1327); nothing here was measured again on it.
+fallback (#1327): dev-3's floors were taken again on it, as the base for the read-ahead change
+(below), and are the same but for the pattern step's, which varies from run to run; dev-1's
+weren't.
 
 **The suite.** Every case passed on all three:
 
@@ -1249,8 +1251,8 @@ five commands took what they had, within a single run's spread (`tar cf` on dev-
 with two of its reads in sequence, so not read-ahead's doing). A caller that reads a block at a
 time doesn't need it: `sha256sum` reads the same 2 MB in 1.30 s with its hashing. So read-ahead
 under ext4 buys back what the 512-byte readers lose, for 4 KB of the files' heap while a card is
-mounted, and reading a block at a time in those callers would buy the same. The ext4 build stays
-without read-ahead for now; the choice is #1333.
+mounted, and reading a block at a time in those callers would buy the same. The user chose
+read-ahead on under ext4 (decision §12, 49; #1333); what it measured is below.
 
 *dev-1's cache doesn't hold a path walk.* With 64 blocks dev-3 reads each metadata block once.
 With 8, dev-1 reads about one block for every entry it lists, 22 for every man page it archives
@@ -1263,6 +1265,45 @@ which the exFAT rows above are compared with. Decision §12, 12 chose 8 blocks t
 W within its 64 KB, and §9.2 had the cost in kind (a `stat` 6.3 ms with 8 blocks against 0.55
 with 64); these are its size on whole commands. The choice stands; whether to revisit it is
 #1331.
+
+**Read-ahead on under ext4** (decision §12, 49; #1333), measured the same day on dev-3's
+encrypted card, main at 1c6b6811 against the change, three runs of each command with the card
+unmounted and mounted before each. Only reads of one sector of a mounted card go through the
+read-ahead. A read of more goes straight to the card as before, and so does every read made
+before the mount gives the read-ahead its buffer (the mount's own, `sd format`'s, a card job's).
+
+| Command | Main | Read-ahead on |
+|---|---|---|
+| `cat` of the 2 MB file into `wc` | 7.47 s | 3.77 s |
+| `sha256sum` of it | 2.45 s | 2.42 s |
+| `ls` of 300 files | 0.66 s | 0.64 s |
+| `wc` of a pattern's 30 files among them | 0.22 s | 0.22 s |
+| `tar czf` of `/sys/man` (one run) | 1.87 s | 1.94 s |
+| `tar cf` of the 300 files (one run) | 7.3 s | 6.6 s |
+
+The table is the change's first form (47b9a989), which also sent the mount's single-sector reads
+through the read-ahead. The form merged, with the review's fixes and main's users record under
+it, read the same in two rounds: `cat` 3.69 and 3.71 s, `sha256sum` 2.37 and 2.38 s, `ls` 0.62
+and 0.64 s, `tar czf` 2.57 and 1.92 s (one run a round), `tar cf` 6.6 and 7.2 s.
+
+The suite passes with it on dev-3 (smoke 112 of 112, mail-test 111 of 111, the rest 10 of 10; on
+the form merged, smoke again: 112 of 112). The stack floors, 5 runs each on main's image and the
+first form's, are the same on every step (the mail step 4,880 on both) but two. The pattern step
+read 2,844 once against 3,224, and varies from run to run on both. `sd unmount`, `sd mount`,
+`sd info` read 4,468 against 4,380: its deepest path is the shape check's read of one sector
+during the mount, which the first form sent through the read-ahead's three functions
+(`read_ahead()`, `readahead_read()` and `ra_fetch()`: 88 bytes in all on that path). With the
+reads before the mount going straight to the card it reads 4,380 again (5 runs on the form
+merged, that step alone; the other steps weren't run again). A single-sector read of a mounted
+card still passes through the three, and no step's deepest path on dev-3 is such a read.
+
+A block read's frames are the same before and after in both boards' builds (`-fstack-usage`:
+`read_blocks_layer()` 24 bytes, `read_volume()` 16), and so is the FatFs build's
+`read_blocks_layer()` (48 bytes, the read-ahead part of it as before). On dev-1 the card steps'
+deepest paths end in a block read (the mail step's: `mail read` through `fs_stat()` to a
+directory's index block) or, on its mount step, in that shape-check read, and the others' are in
+the SSH key exchange, so dev-1's figures above should stand; they weren't measured again, with
+dev-1 away.
 
 **Found on the way.** Beyond the suite:
 
@@ -1281,7 +1322,8 @@ with 64); these are its size on whole commands. The choice stands; whether to re
 - **dev-1's memory peak** was 64,656 of the budget's 65,536 bytes in that run, and 64,536 in two
   boots before it, one of them with a single session's commands only.
 - **`tar x` dates an entry 1970** when its header's date can't be parsed (#1330): the parser
-  uses 0, which is a real date over ext4.
+  uses 0, which is a real date over ext4. Changed since: such an entry gets the time of
+  extraction and `tar x` says so once (archives.md §6.5).
 - **The health check's `sd-check` row** is still skipped with `not checked: not in the ext4
   build yet`. It stays so until the on-board check exists (decision §12, 48).
 - **The log's readers across a rotation** did two things, in different runs: on dev-3's
@@ -1603,7 +1645,14 @@ On phase 3's validation (2026-12-16):
     says it isn't implemented yet (§7). It doesn't repeat `sd check`'s report of the mount's
     state meanwhile. What it reports afterwards is settled with
     [card-jobs.md](card-jobs.md)'s ext4 check (§8 there).
-
+49. **Read-ahead is on under ext4** (2026-12-16, #1333), of §9.5's choices: on, the readers
+    of small pieces changed to read a block at a time, a buffer per handle in the layer, or
+    nothing. `readahead.c` stays after phase 4, with its 4 KB of the files' heap while a card is
+    mounted, which the FatFs build already spends. Only reads of one sector of a mounted card go
+    through it; a read of more goes straight to the card, as deep on core 0's stack as before.
+    It covers every reader of small pieces in sequence without their being found one by one; a
+    reader that wants more than it gives (`cat`, with its 512-byte buffer) can still be given a
+    block-sized buffer later.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
@@ -1611,7 +1660,8 @@ flash stays the sealed record, not littlefs.
 ## 13. Questions for the user
 
 None open: phase 3's plan's questions are decisions §12, 29 to 34, the grouping's are 35
-to 46, and the validation's are 47 (when the soak runs) and 48 (the health check's row).
+to 46, and the validation's are 47 (when the soak runs), 48 (the health check's row) and
+49 (read-ahead).
 
 ## 14. Risks
 

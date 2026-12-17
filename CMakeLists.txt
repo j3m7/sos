@@ -420,6 +420,7 @@ set(SOS_SOURCES
     src/edit/fshost.c
     src/edit/fsterm.c
     src/edit/pager.c
+    src/edit/prompt.c
     src/edit/screen.c
     src/edit/view.c
     src/edit/watch.c

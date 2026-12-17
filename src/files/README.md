@@ -150,6 +150,11 @@ FatFs reads directories, the FAT and the allocation bitmap one sector per call, 
 was one card command: 0.78 ms a sector on dev-1 (encrypted), against 0.46 ms each for 8 read
 together (#357, #1007).
 
+Under ext4 it is on too (docs/design/ext4.md §9.5; decision 49 there): lwext4 reads its
+metadata a block (8 sectors) at a time through its cache, which goes straight to the card, but a
+file read in pieces under a block reaches the card a sector per call, in sequence. A `cat` of a
+2 MB file took 3.8 s with it against 7.5 s without on dev-3's encrypted card.
+
 - **When:** a single-sector read of the sector after the last one, or just past the run held,
   reads the next 8 in one command and keeps them; the reads that follow come from RAM. A read
   that doesn't follow on (a FAT lookup) reads only its sector, so random access costs what it
@@ -184,7 +189,8 @@ cache blocks (PSRAM on the Plus 2 W) and callers' own buffers. So `sdcard_volume
   4 KB one taken at mount on a board with PSRAM, and given back with the layer's memory.
 - **Encrypted writes:** an encrypted card's writes need no copy, since they are encrypted into
   `cs->buf` anyway.
-- **Read-ahead:** it is off in that build: lwext4 reads whole blocks (ext4.md §9.2, E6).
+- **Read-ahead:** a chunk of one sector goes through it like any other read of one (above);
+  its own buffer is SRAM.
 - **Tests:** `tests/test_bounce.c` against a fake card: every length over three chunks, that
   the card only ever sees the SRAM buffer, and a failed chunk stops the call.
 
@@ -482,8 +488,9 @@ includes, no SOS warnings).
   there. The card through the file layer (`src/fs`, #1196), as the shell (`files_cred(sh)`),
   failures worded as before. Dates: a file's as its `.part` closes (`fs_close_at()`, no second
   lookup of the name, #681), a directory's as it is made (`fs_set_times()`); over FatFs nothing
-  dates a directory again afterwards (ext4.md decision 21). `tests/test_tar.c` runs it over a
-  card in memory whose names compare ignoring case.
+  dates a directory again afterwards (ext4.md decision 21). An entry whose date the parser
+  can't read keeps the extraction's, said once an archive (#1330). `tests/test_tar.c` runs it
+  over a card in memory whose names compare ignoring case.
 - **`tar t`/`tar x` from a pipe** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 3;
   #347): the mode word without `f`, or `f -`, after a `|` (`from_pipe`; refused with `tar: no
   archive` when nothing is piped in). The step reads with `shell_read_in()` (0 bytes: come back

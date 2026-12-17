@@ -694,6 +694,7 @@ TEST(xf_each_format) {
         run(line);
         CHECK_HAS(cases[k].summary);
         CHECK_NOT("stopped");
+        CHECK_NOT("can't be read");         // every date here is one the parser reads
         check_tree("/out", cases[k].with_long);
         CHECK(card_has(a));               // the archive is kept
         CHECK(steps > 1);
@@ -766,6 +767,64 @@ TEST(xf_v7_b256_signed_global) {
     CHECK(card_dir("/g"));
     run("tar xf o.tar");                    // 1901: FAT can't hold it; extraction time kept
     CHECK(card_fdate("/old.txt") == NOW_DATE);
+    check_released();
+}
+
+// Is `text` in the output exactly once?
+static bool said_once(const char *text) {
+    const char *at = out ? strstr(out, text) : NULL;
+    return at && !strstr(at + strlen(text), text);
+}
+
+// Entries whose date field can't be read (#1330): extracted with the time of extraction on
+// either backend, not the parser's 0 (1970 over ext4), and said once an archive. A date of 0
+// that the header does give is a date: kept over ext4, and over FAT one it can't hold.
+TEST(xf_an_unreadable_date_gets_the_extraction_time) {
+    static const char said[] =
+        "tar: an entry's date can't be read: such entries get the time of extraction\n";
+    const uint16_t kept = (2026 - 1980) << 9 | 3 << 5 | 4;      // the fixtures' date
+    setup();
+    card_put("/n.tar", "tar/nodate.tar");
+    run("tar xf n.tar");
+    CHECK(said_once(said));                 // for four entries
+    CHECK_HAS("4 files, 2 directories, 0 skipped: ");
+    CHECK(card_text("/nd/junk.txt", "junk\n"));
+    CHECK_EQ(card_fdate("/nd/junk.txt"), NOW_DATE);
+    CHECK_EQ(card_fdate("/nd/big.txt"), NOW_DATE);
+    CHECK_EQ(card_fdate("/nd/kept.txt"), kept);
+    CHECK_EQ(card_fdate("/nd"), NOW_DATE);
+    CHECK_EQ(card_fdate("/twice"), NOW_DATE);       // dated, then not: the later entry decides
+    fs_stat_t st;
+    CHECK(card_exact("/nd/zero.txt", &st));
+    CHECK_EQ(st.mtime, FAT_OR_EXT4(T_NOW, 0));
+    // With v the message is still said once; tf shows which entries they are, and says nothing.
+    run("tar xvf n.tar -C /nd");
+    CHECK(said_once(said));
+    // Either kind alone says it: a file whose directory is only made on the way (the fixture's
+    // nd/junk.txt and its data, then the end's zero blocks), and a directory (its nd/).
+    size_t n;
+    const uint8_t *arc = fixture("tar/nodate.tar", &n);
+    static uint8_t one[4 * 512];
+    CHECK(n >= 3 * 512);
+    memcpy(one, arc + 512, 2 * 512);
+    CHECK(card_add("/file.tar", false, one, sizeof(one)));
+    memset(one, 0, sizeof(one));
+    memcpy(one, arc, 512);
+    CHECK(card_add("/dir.tar", false, one, 3 * 512));
+    CHECK(card_add("/f", true, "", 0) && card_add("/d", true, "", 0));
+    run("tar xf file.tar -C /f");
+    CHECK(said_once(said));
+    CHECK_EQ(card_fdate("/f/nd/junk.txt"), NOW_DATE);
+    run("tar xf dir.tar -C /d");
+    CHECK(said_once(said));
+    CHECK(card_dir("/d/nd"));
+    run("tar tf n.tar");
+    CHECK_NOT("can't be read");
+    CHECK_HAS("d            0  (date unreadable)        nd/\n");
+    CHECK_HAS("-            5  (date unreadable)        nd/junk.txt\n");
+    CHECK_HAS("-            4  (date unreadable)        nd/big.txt\n");
+    CHECK_HAS("-            5  2026-03-04 05:06 UTC     nd/kept.txt\n");
+    CHECK_HAS("-            5  1970-01-01 00:00 UTC     nd/zero.txt\n");
     check_released();
 }
 
@@ -2521,6 +2580,7 @@ TEST_MAIN(
     RUN(xf_never_overwrites_a_part);
     RUN(cf_never_overwrites_a_part);
     RUN(xf_v7_b256_signed_global);
+    RUN(xf_an_unreadable_date_gets_the_extraction_time);
     RUN(tf_lists_and_says_what_xf_would_skip);
     RUN(tf_is_paced_by_the_terminal);
     RUN(xf_safety_rules);

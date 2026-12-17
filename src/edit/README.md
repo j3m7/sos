@@ -30,6 +30,32 @@ text in RAM (`edit_view()`).
   the top view draws. `screen_finish_row()` hands over the rest of a row cut short, to send before
   another screen draws with the same buffer.
 
+## `prompt.c`: a view's bottom line (pure C, host tested, #964)
+
+One `prompt_t` a view embeds, so no view handles UTF-8 Backspace, the length cap, the cancel
+keys or the line's drawing by itself. The editor's "Search: ", "Replace: " and "With: ", its
+replace questions, and the pager's "Search: " all go through it.
+
+- **A text prompt** (`prompt_ask()`): a label, a text to start from (the last search, for
+  "Replace: "), a cap of at most 64 bytes, and the key that opened it. Enter answers; Ctrl-C,
+  Ctrl-G, Ctrl-Q and the opening key cancel. Backspace takes a whole character, and only whole
+  characters go in: one that doesn't fit at the cap is refused, so an answer never ends in half
+  a character.
+- **A choice** (`prompt_choose()`): a question and the letters that answer it ("yna"), in either
+  case. The same three keys cancel; any other key leaves the question open.
+- **A message** (`prompt_message()`): until the next key, cut to 127 bytes on a character's
+  boundary. `prompt_progress()` stays over keys until it is replaced or cleared (for a line
+  that follows something, such as a sync). A message that arrives under an open text prompt
+  shows when the prompt closes.
+- **Keys:** the view gives `prompt_key()` each key first, and acts on what it returns: not the
+  prompt's (nothing was asked; a message is gone with the key), still typing, entered, chosen,
+  or cancelled. The view keeps only which question is open (`finding`, `replacing`).
+- **Drawing:** `prompt_row()` renders the line and `prompt_cursor()` places the cursor after a
+  text prompt's text, both through `screen_put_text()`, so the layout rules are screen.c's. A
+  view whose bottom line is also its status row (the pager) asks `prompt_shown()` first.
+- **The host** puts what it has to say (an open refused, what a view above said as it closed)
+  straight into the view's `prompt_t`, which the view hands over when it starts.
+
 ## `editor.c`: the editor's text and keys (pure C, host tested)
 
 - **Text** is bytes in a gap buffer, allocated whole at the editor's limit: what edit.c found the
@@ -62,11 +88,11 @@ full-screen program can open another (the pager on a message, the editor on a dr
 back to where it was. `edit`, `more`, `man`, the pipe pager and `watch` are one-view users of it;
 the mail reader (#967) will be the first to stack them.
 
-- **A view** is the program's own state, its screen, and callbacks (`fsview_ops_t`): a key; a
-  step once a pass while on top, which returns when it next has work without a key (now, a
-  time, or none); a resize; the held log count and a message for its status row; the result of
-  the view above it; stop (end what it runs: the pager's command, `watch`'s run, while its screen
-  is still shown); free.
+- **A view** is the program's own state, its screen, its bottom line (`prompt_t`, where the
+  host's messages go), and callbacks (`fsview_ops_t`): a key; a step once a pass while on top,
+  which returns when it next has work without a key (now, a time, or none); a resize; the held
+  log count for its status row; the result of the view above it; stop (end what it runs: the
+  pager's command, `watch`'s run, while its screen is still shown); free.
 - **Keys** go to the top view, after the host has taken the terminal's own: a new terminal
   (`KEY_ATTACHED`, the top view redrawn whole), a window change and the size answer. A new size
   goes to every view, so one uncovered later is already laid out for it. Ctrl-L stays a view's
