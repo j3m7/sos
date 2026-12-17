@@ -278,9 +278,37 @@ TEST(stat_is_what_lookup_says) {
     CHECK(tree_intact());
 }
 
+// Each path looked up once (#1011): in a large directory every lookup is a scan on the card
+// (over ext4 a hash lookup, still a read). samepath_move() looks each of its two paths up one
+// component at a time, and mv uses what it found instead of looking again. The counts are the
+// card's stats.
+static unsigned stats_of(void (*fn)(void)) {
+    unsigned s0 = fs_mem_calls(FS_MEM_STAT);
+    fn();
+    return fs_mem_calls(FS_MEM_STAT) - s0;
+}
+static void hit_miss(void) { CHECK_EQ(samepath_move("/big/f0039", "/big/new"), SAMEPATH_APART); }
+static void hit_hit(void) { CHECK_EQ(samepath_move("/big/f0039", "/big/f0000"), SAMEPATH_APART); }
+static void mv_hit_miss(void) { CHECK(!strcmp(run("mv", "/big", "f0039", "new"), "")); }
+
+TEST(each_path_is_looked_up_once) {
+    card();
+    dir("/big");
+    for (int i = 0; i < 40; i++) {         // the counts don't depend on the size
+        char name[32];
+        snprintf(name, sizeof(name), "/big/f%04d", i);
+        put(name, 1);
+    }
+    CHECK_EQ(stats_of(hit_miss), 4);       // two components of each path, once each
+    CHECK_EQ(stats_of(hit_hit), 4);
+    CHECK_EQ(stats_of(mv_hit_miss), 4);     // mv takes samepath's look, not its own again
+    CHECK(exists("/big/new") && !exists("/big/f0039"));
+}
+
 TEST_MAIN(
     RUN(paths_compared_as_stored);
     RUN(mv_and_cp);
     RUN(sftp_rename_refuses_into_itself);
     RUN(stat_is_what_lookup_says);
+    RUN(each_path_is_looked_up_once);
 )
