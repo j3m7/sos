@@ -26,6 +26,7 @@
 #include "core/heaptag.h"
 #include "files/bigjob.h"
 #include "files/files.h"
+#include "files/partname.h"
 #include "files/sdcard.h"
 #include "fs/fs_mem.h"
 #include "files/tar.h"
@@ -531,7 +532,7 @@ static void out_clear(void) {
 
 // Run a line: split at spaces (the names here have none), then tar_commands' handler.
 static void run(const char *line) {
-    char buf[256];
+    char buf[1024];
     char *argv[16];
     int argc = 0;
     snprintf(buf, sizeof(buf), "%s", line);
@@ -1464,6 +1465,119 @@ TEST(cf_names_xf_can_restore) {
     size_t n = 0;
     const uint8_t *got = card_data(name, &n);
     CHECK(got && n == 4 && !memcmp(got, "kept", 4));
+    check_released();
+}
+
+// How many entries `dir` holds, the card's own lost+found aside.
+static int card_count(const char *dir) {
+    fs_dir_t d;
+    fs_stat_t st;
+    int n = 0;
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
+        return -1;
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
+        n += strcmp(st.name, "lost+found") != 0;
+    fs_closedir(&d);
+    return n;
+}
+
+// A name of 254 bytes at the root (the longest PATH_LEN holds): "<name>.part" would be 259
+// bytes, past any name a card keeps, so the temporary's name is cut (files/partname.h), and so is
+// the ".old" name the file there goes aside to under -f.
+TEST(a_254_byte_names_temporary_and_old_name_are_cut) {
+    setup();
+    char name[300] = "/";
+    memset(name + 1, 'n', 254);
+    name[255] = '\0';
+    card_mk(name, false, "long\n", 5);
+    char line[600];
+    snprintf(line, sizeof(line), "tar cf /a.tar %s", name);
+    run(line);
+    CHECK_HAS("0 skipped");
+    card_remove(name);
+    // Its temporary there already, someone's: skipped, both names whole on the line (#886: the
+    // reason was cut at 256 bytes).
+    char temp[300], old[300], want[700];
+    CHECK(part_name(temp, sizeof(temp), name));
+    CHECK(strlen(temp) < strlen(name));                 // cut: shorter than the name itself
+    card_mk(temp, false, "", 0);
+    run("tar xf /a.tar");
+    snprintf(want, sizeof(want), "tar: %s: %s exists (move or remove it)\n", name + 1, temp + 1);
+    CHECK_HAS(want);
+    CHECK_HAS("1 skipped");
+    CHECK(!card_has(name));
+    card_remove(temp);
+    failed_calls = 0;
+    run("tar xf /a.tar");
+    CHECK_HAS("1 files, 0 directories, 0 skipped");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(card_text(name, "long\n"));
+    CHECK_EQ(card_count("/"), 2);                       // the archive and the file: no temporary
+    // Over the file that is there now, -f: it goes aside to the name cut for ".old" while the
+    // new one takes its place (#883: refused as too long, after the whole extraction).
+    card_mk(name, false, "older and longer\n", 17);
+    run("tar xf /a.tar -f");
+    CHECK_HAS("1 files, 0 directories, 0 skipped");
+    CHECK(card_text(name, "long\n"));
+    CHECK_EQ(card_count("/"), 2);
+    // That name there already, someone's: the file isn't replaced and neither is touched; the
+    // new one stays in its temporary, and the line names both cut names whole.
+    CHECK(old_name(old, sizeof(old), name));
+    CHECK(strlen(old) < strlen(name));
+    card_mk(name, false, "older and longer\n", 17);
+    card_mk(old, false, "mine", 4);
+    run("tar xf /a.tar -f");
+    snprintf(want, sizeof(want), "tar: %s: can't move it aside to %s: ", name, old);
+    CHECK_HAS(want);
+    snprintf(want, sizeof(want), "tar: the file is in %s\n", temp);
+    CHECK_HAS(want);
+    CHECK_HAS("1 skipped");
+    CHECK(card_text(name, "older and longer\n"));
+    CHECK(card_text(old, "mine"));
+    CHECK(card_text(temp, "long\n"));
+    check_released();
+}
+
+// An archive whose directory leaves no byte for the temporary's name (#882): "/<249 d>/a" is
+// 252 bytes, under PATH_LEN, but "<dir>/" is 251 and ".part" needs 5 more, past 253. tar cf
+// refuses it up front as too long and writes nothing.
+TEST(cf_refuses_an_archive_with_no_room_for_its_temporary) {
+    setup();
+    char dir[300] = "/";
+    memset(dir + 1, 'd', 249);
+    dir[250] = '\0';
+    card_mk(dir, true, "", 0);
+    card_mk("/src", true, "", 0);
+    char line[600];
+    snprintf(line, sizeof(line), "tar cf %s/a /src", dir);
+    failed_calls = 0;
+    run(line);
+    CHECK_HAS("tar: path too long\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(card_count(dir), 0);                       // nothing written in the directory
+    check_released();
+}
+
+// Every write followed by a sync (files_sync_if_due(), once a second: the clock here jumps 2 s a
+// clock call), so the close has nothing new to write: the file carries the archive's date all the
+// same (#681), to the second.
+TEST(xf_dates_a_file_synced_just_before_its_close) {
+    setup();
+    card_put("/g.tar", "tar/gnu.tar");
+    tick = 2000000;
+    unsigned syncs = fs_mem_calls(FS_MEM_SYNC);
+    run("tar xf g.tar");
+    tick = 1000;
+    CHECK_HAS("5 files, 4 directories, 0 skipped: ");
+    CHECK(fs_mem_calls(FS_MEM_SYNC) > syncs);
+    check_tree("", true);
+    static const char *const dated[] = {"/dir/lines.txt", "/dir/random.bin", "/dir/sub/empty",
+                                        "/dir/sub", "/dir"};
+    for (size_t i = 0; i < sizeof(dated) / sizeof(dated[0]); i++) {
+        fs_stat_t st;
+        CHECK_EQ(fs_stat(&FS_SYSTEM, dated[i], &st), FS_OK);
+        CHECK_EQ((long long)st.mtime, 1772600767ll);    // 2026-03-04 05:06:07 UTC
+    }
     check_released();
 }
 
@@ -2509,6 +2623,9 @@ TEST_MAIN(
     RUN(cf_skips);
     RUN(cf_depth_and_name_limits);
     RUN(cf_names_xf_can_restore);
+    RUN(a_254_byte_names_temporary_and_old_name_are_cut);
+    RUN(cf_refuses_an_archive_with_no_room_for_its_temporary);
+    RUN(xf_dates_a_file_synced_just_before_its_close);
     RUN(xf_checks_the_gzip_trailer_after_the_end_marker);
     RUN(xf_looks_names_up_few_times);
     RUN(xf_decides_at_the_rename_in_a_new_directory);
