@@ -564,7 +564,7 @@ and mail (state, index, drafts, sent messages, saved parts, `mail sent`'s accoun
 later.
 `tests/test_stage.c` runs on the layer's card in memory and, as `test_stage_ext4`, on an ext4 RAM
 disk, where it cuts power after every write of a commit, and of a sweep. It checks the target is
-the old file or the new one, whole, and runs `e2fsck -fn` on every image.
+the old file or the new one, whole, and runs `e2fsck -fn` on every cut image.
 
 ## `path.c`: paths (pure C, host tested)
 

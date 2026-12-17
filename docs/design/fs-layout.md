@@ -226,13 +226,15 @@ Two rows came out of building it (phase 3):
   and the target on the same clusters, no `.old`) looks exactly like a replace that never
   started, and deleting `.new` would free the target's clusters.
 - **An empty `.dst`.** A cut inside step 2 can leave `.dst`'s directory entry with no bytes.
-  FatFs writes a file's data before the size in its entry, so a record with a size is whole,
-  and an empty one with no `.old` means nothing was moved yet.
+  An empty one with no `.old` means nothing was moved yet. FatFs wrote a file's data before the
+  size in its entry, so there a record with a size was whole; over ext4 it can be part-written
+  (below).
 
 `tests/test_stage.c`'s ext4 twin (`test_stage_ext4`) cuts power on an ext4 RAM disk after each
 write of a commit, with the layer's grouping off, so after each step and inside each rename,
-unlink and close. It also cuts each sweep after each of its writes, then sweeps again. After
-each sweep the volume must pass `e2fsck -fn`, the target must read as the whole old file or the
+unlink and close. It also cuts each sweep after each of its writes, then sweeps again. Each cut
+image must pass `e2fsck -fn` (the image a settling sweep leaves is checked for the last cut of
+each run, not for every one). After each sweep the target must read as the whole old file or the
 whole new one, the staging directory must be empty, and a second sweep must change nothing.
 The one set it lets the sweep leave is one whose `.dst` a cut left part-written (stage.c writes
 the record in three calls, and over ext4 each can reach the card alone): the sweep finds that
