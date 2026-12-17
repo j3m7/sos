@@ -1148,8 +1148,8 @@ TEST(files_cred_follows_the_write_rule) {
     other.io = &io_ssh_files;
     CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
     CHECK(!files_write_allowed(&other, "/sys/x"));
-    other.io = NULL;
-    CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
+    other.io = NULL;                        // never bound: nobody, whatever uid its memory holds
+    CHECK(files_cred(&other) == &FS_USER);
     CHECK(!files_write_allowed(&other, "/sys/x"));
     other.io = &io_none;
     CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));

@@ -216,8 +216,8 @@ with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a lay
   only for today's rule: `files_write_allowed()`'s test moves inside `fs_open()` (to write),
   `fs_remove()`, `fs_rename()` (both names), `fs_mkdir()`, `fs_set_times()`, `fs_set_mode()`
   and `fs_set_owner()` (decision §12, 18), so no caller can forget it. A path that isn't
-  protected, or a cred that says console or system, passes. A shell's cred comes from
-  `files_cred(sh)`: `FS_ROOT` for an admin shell, else `FS_USER`. While phase 2 runs,
+  protected, or a cred that says root or system, passes. A shell's cred comes from
+  `files_cred(sh)`: its user's, with root's flag where docs/design/users.md §7 gives it. While phase 2 runs,
   callers keep their own checks before the call, so the order of their messages doesn't
   change. The user model then replaces the rule with modes behind the same signatures.
 - **No current directory** in the layer; the shell keeps its own, as now.

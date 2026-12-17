@@ -32,6 +32,9 @@
 #include "fuzz/fake_lwip.h"
 #include "fuzz/memcard.h"
 #include "fuzz/sshd_harness.h"
+#include "ssh/sftp_fs.h"
+
+#include <pico-sshd.h>
 #include "test.h"
 
 #if WOLFSSH_MAX_SFTP_READDIR != 5
@@ -534,8 +537,68 @@ TEST(a_failed_allocation_in_readdir_keeps_nothing) {
     CHECK(failures > WOLFSSH_MAX_SFTP_READDIR);     // every entry's, and the reply's
 }
 
+// The session being served (docs/design/users.md §7): pico-sshd names it around each SFTP step
+// (sftp_step_cb), through the real server. With a login that is valid the requests are served as
+// its user; once it is not (here: from the moment a directory is open, as a key removed between
+// two steps), nothing more is, the directory already open included.
+static unsigned step_calls, step_ends;
+static bool invalid_once_open;
+
+static void step_cb(void *ctx, ssh_session_t *ss) {
+    (void)ctx;
+    if (!ss) {
+        step_ends++;
+        sftp_fs_serving_end();
+        return;
+    }
+    step_calls++;
+    sftp_fs_serving(1000, !invalid_once_open || sftp_fs_dirs_open() == 0);
+}
+
+static void served_session(bool goes_invalid) {
+    nmsgs = 0;
+    step_calls = step_ends = 0;
+    invalid_once_open = goes_invalid;
+    sftp_session();
+    opendir(1, "/d");
+    readdir(2);
+    stat_path(3, "/d/f00.txt");
+    open_read(4, "/d/f00.txt");
+    sh_begin(SH_LOGGED_IN);
+    sh_server()->sftp_step_cb = step_cb;
+    big_dir(3);
+    send_all();
+    CHECK_EQ(sh_reached(), SH_SFTP);
+    collect();
+}
+
+TEST(a_session_is_named_around_every_step_and_served_as_its_user) {
+    served_session(false);
+    CHECK(step_calls > 0);
+    CHECK_EQ(step_ends, step_calls);            // every step is closed: no session stays named
+    CHECK(sftp_fs_cred() == &FS_USER);          // and none is, after the last one
+    CHECK_EQ(names_in(2), 3);
+    CHECK(reply(SSH_ATTRS, 3) != NULL);
+    sh_server()->sftp_step_cb = NULL;
+    sh_end();
+}
+
+TEST(a_login_gone_invalid_is_served_nothing_more) {
+    served_session(true);
+    CHECK_EQ(step_ends, step_calls);
+    CHECK_EQ(names_in(2), -1);                  // the directory it had open is read no further
+    CHECK_EQ(status_of(2), FX_FAILURE);
+    CHECK(reply(SSH_ATTRS, 3) == NULL);         // nor a stat
+    CHECK_EQ(status_of(3), FX_FAILURE);
+    CHECK_EQ(status_of(4), FX_FAILURE);         // nor an open
+    sh_server()->sftp_step_cb = NULL;
+    sh_end();
+}
+
 TEST_MAIN(
     RUN(a_large_directory_takes_several_replies);
     RUN(entries_say_what_the_fatfs_port_said);
     RUN(a_failed_allocation_in_readdir_keeps_nothing);
+    RUN(a_session_is_named_around_every_step_and_served_as_its_user);
+    RUN(a_login_gone_invalid_is_served_nothing_more);
 )

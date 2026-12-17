@@ -140,9 +140,11 @@ const fs_cred_t *files_cred_of(uint16_t uid, bool console) {
     return c;
 }
 
-// A shell's: its user's. No shell (Lua's reads, the firmware's own jobs) is nobody.
+// A shell's: its user's. No shell (Lua's reads, the firmware's own jobs) is nobody, and so is a
+// shell that was never bound to a channel: a zeroed shell_t has uid 0, and it is no one's (the
+// same shells shell_is_root() refuses).
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh ? files_cred_of(sh->uid, shell_is_console(sh)) : &FS_USER;
+    return sh && sh->io ? files_cred_of(sh->uid, shell_is_console(sh)) : &FS_USER;
 }
 
 // For the commands: say so when a write is refused.

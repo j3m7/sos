@@ -176,6 +176,12 @@ static struct dirent *sftp_readdir(sftp_dir_t *d) {
         errno = EBADF;
         return NULL;
     }
+    // A directory opened while the session's login was good is read no further once it isn't:
+    // the handle carries no credential of its own, so the session being served is asked again.
+    if (!sftp_fs_cred()) {
+        errno = EACCES;
+        return NULL;
+    }
     if (fs_readdir(&d->dir, &d->st) != FS_OK) {
         errno = EIO;
         return NULL;
