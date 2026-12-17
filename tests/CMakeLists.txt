@@ -761,6 +761,8 @@ if (BASH_EXE)
     add_test(NAME man_bundle_date COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/man-bundle-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
+    # tools/features.sh's guards: an unknown name, a symlinked lock, the lock's directory (#549).
+    add_test(NAME features_names COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/features-names-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
     add_test(NAME seal_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/seal-check-test.sh)
     # tools/board/lock.sh: who has a test board (docs/development.md, "Boards and board slots").
@@ -2528,10 +2530,11 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
     add_executable(test_ext4 test_ext4.c)
     target_link_libraries(test_ext4 PRIVATE sos_ext4_host)
     add_test(NAME ext4 COMMAND test_ext4)
-    # H1, cuts: every cut of the workload at both block sizes, each set split into cases that
-    # ctest runs side by side (test_ext4_cuts.c). Here with a directory of 200 files; phase 1's
-    # run with 2,000 (about 68,000 cuts per block size, 17 minutes of one core each) is by hand
-    # and its result is in docs/design/ext4.md §9.
+    # H1, cuts: every cut of the workload at 4 KB blocks, the size sd format makes (ext4.md §5.6),
+    # split into cases that ctest runs side by side (test_ext4_cuts.c). Here with a directory of
+    # 200 files; phase 1's run with 2,000 (about 68,000 cuts per block size, 17 minutes of one
+    # core each) is by hand and its result is in docs/design/ext4.md §9. 1 KB blocks were
+    # measured and not taken: their cuts are by hand only (--small).
     add_executable(test_ext4_cuts test_ext4_cuts.c)
     target_link_libraries(test_ext4_cuts PRIVATE sos_ext4_host)
     set(sos_ext4_cut_cases 8)
@@ -2539,9 +2542,6 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
     foreach(o RANGE ${sos_ext4_cut_last})
         add_test(NAME ext4_cuts_4k_${o}
             COMMAND test_ext4_cuts --files 200 --stride ${sos_ext4_cut_cases} --offset ${o})
-        add_test(NAME ext4_cuts_1k_${o}
-            COMMAND test_ext4_cuts --small --files 200 --stride ${sos_ext4_cut_cases}
-            --offset ${o})
     endforeach()
     # The file layer's tests over the lwext4 backend (src/fs/fs_ext4.c) on an ext4 RAM disk, every
     # image checked with e2fsck -fn (tests/fs_layer_ext4_hooks.h); test_fs_ext4: what the shared
