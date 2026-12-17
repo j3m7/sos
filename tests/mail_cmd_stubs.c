@@ -54,7 +54,27 @@ bool timesync_clock_set(void) {
 
 // --- the shell --------------------------------------------------------------------------------
 
+// The reader's capture, as shell_core.c has it (shell_capture_call() and shell_capture_feed()):
+// one at a time, the work and what it hands over to stepped by the feed with the host's own job
+// put aside, everything printed meanwhile going to a block.
+static struct {
+    bool active;                    // from the call to the end
+    bool capturing;                 // inside the call or a feed: output goes to the block
+    shell_job_fn prod;
+    void *prod_arg;
+    char *buf;
+    size_t len, cap;
+    bool failed;
+} capt;
+
 static void put(bool err, const char *s, size_t n) {
+    if (capt.active && capt.capturing) {
+        if (capt.len + n <= capt.cap) {
+            memcpy(capt.buf + capt.len, s, n);
+            capt.len += n;
+        }
+        return;
+    }
     if (W.out_len + n < sizeof(W.out)) {
         memcpy(W.out + W.out_len, s, n);
         W.out_len += n;
@@ -116,12 +136,15 @@ int shell_write_space(shell_t *sh) {
 
 bool shell_output_piped(const shell_t *sh) {
     (void)sh;
-    return false;
+    return capt.active && capt.capturing;     // to_pipe (shell_core.c)
 }
 
 void shell_job_failed(shell_t *sh) {
     (void)sh;
-    W.failed++;
+    if (capt.active && capt.capturing)
+        capt.failed = true;                  // the capture's, not the host's
+    else
+        W.failed++;
 }
 
 void shell_job_ready(shell_t *sh) {     // the main loop's sleep (#1079): counted
@@ -141,6 +164,151 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
     sh->ask.secret = secret;
     W.asked++;
     W.secret_asked |= secret;
+}
+
+// The caller's job, put aside around the work and every step (shell_core.c's host_aside()).
+typedef struct {
+    shell_job_fn fn;
+    void *arg;
+    shell_key_fn key;
+    bool failed;
+} host_t;
+
+static host_t host_aside(shell_t *sh) {
+    host_t h = {sh->job.fn, sh->job.arg, sh->job.key, sh->job.failed};
+    sh->job.fn = NULL;
+    sh->job.arg = NULL;
+    sh->job.key = NULL;
+    sh->job.failed = false;
+    return h;
+}
+
+static void host_back(shell_t *sh, host_t h) {
+    sh->job.fn = h.fn;
+    sh->job.arg = h.arg;
+    sh->job.key = h.key;
+    sh->job.failed = h.failed;
+}
+
+static void cap_end(shell_t *sh, shell_job_fn fn, void *arg) {
+    for (int i = 0; fn && i < 4; i++) {
+        fn(sh, arg, true);
+        fn = sh->job.fn;
+        arg = sh->job.arg;
+        sh->job.fn = NULL;
+        sh->job.arg = NULL;
+        sh->job.key = NULL;
+    }
+}
+
+// A question a captured job asked is told it was cancelled (its callback drops what it held), the
+// words it says going to the block, which is then dropped (shell_core.c's capture_unask()).
+static void cap_unask(shell_t *sh) {
+    shell_answer_fn fn = sh->ask.fn;
+    void *arg = sh->ask.arg;
+    sh->ask.fn = NULL;
+    sh->ask.arg = NULL;
+    capt.capturing = true;
+    fn(sh, NULL, arg);
+    capt.capturing = false;
+}
+
+static void cap_drop(void) {
+    free(capt.buf);
+    memset(&capt, 0, sizeof(capt));
+}
+
+const char *shell_capture_call(shell_t *sh, shell_capture_fn fn, void *arg, size_t size) {
+    if (!fn)
+        return "nothing to run";
+    if (capt.active)
+        return "the shell's line is busy";
+    capt.buf = malloc(size ? size : 1);
+    capt.cap = size;
+    capt.active = capt.capturing = true;
+    host_t host = host_aside(sh);
+    fn(sh, arg);
+    shell_job_fn inner = sh->job.fn;
+    void *inner_arg = sh->job.arg;
+    bool raw = sh->job.key != NULL;
+    host_back(sh, host);
+    if (raw || sh->ask.fn) {
+        host = host_aside(sh);
+        cap_end(sh, inner, inner_arg);
+        host_back(sh, host);
+        if (sh->ask.fn)
+            cap_unask(sh);
+        cap_drop();
+        return raw ? "it takes the whole screen" : "it asks a question";
+    }
+    capt.capturing = false;
+    capt.prod = inner;
+    capt.prod_arg = inner_arg;
+    return NULL;
+}
+
+bool shell_captured_for_view(const shell_t *sh) {
+    (void)sh;
+    return capt.active;                      // from the call to the end, between feeds too
+}
+
+shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t *len,
+                                   bool *failed, const char **why) {
+    *text = NULL;
+    *len = 0;
+    *failed = false;
+    *why = NULL;
+    if (!capt.active)
+        return SHELL_CAPTURE_GONE;
+    shell_job_fn step = capt.prod;
+    void *arg = capt.prod_arg;
+    capt.capturing = true;
+    host_t host = host_aside(sh);
+    bool more = step && step(sh, arg, cancel);
+    shell_job_fn next = sh->job.fn;
+    void *next_arg = sh->job.arg;
+    bool raw = next && sh->job.key;
+    sh->job.fn = NULL;
+    sh->job.arg = NULL;
+    sh->job.key = NULL;
+    if (next && cancel) {
+        cap_end(sh, next, next_arg);
+        next = NULL;
+        raw = false;
+    }
+    if (next)
+        more = false;
+    host_back(sh, host);
+    if (cancel) {
+        cap_drop();
+        return SHELL_CAPTURE_GONE;
+    }
+    if (raw || sh->ask.fn) {
+        host = host_aside(sh);
+        if (more)
+            cap_end(sh, step, arg);
+        cap_end(sh, next, next_arg);
+        host_back(sh, host);
+        if (sh->ask.fn)
+            cap_unask(sh);
+        cap_drop();
+        *why = raw ? "it takes the whole screen" : "it asks a question";
+        return SHELL_CAPTURE_GONE;
+    }
+    if (next) {
+        capt.prod = next;
+        capt.prod_arg = next_arg;
+        more = true;
+    }
+    capt.capturing = false;
+    if (more)
+        return SHELL_CAPTURE_MORE;
+    *text = capt.buf;
+    *len = capt.len;
+    *failed = capt.failed;
+    capt.buf = NULL;                         // the caller's from here
+    cap_drop();
+    return SHELL_CAPTURE_DONE;
 }
 
 void stub_answers(unsigned n, const char *const *answers) {
@@ -290,6 +458,65 @@ bool stub_mail_cancel(unsigned steps, int argc, const char *const *argv) {
     return run(100000, steps ? steps : 1, argc, argv);
 }
 
+static shell_capture_t cap_pass(bool cancel) {
+    reads_this_step = 0;                    // what a step's network may take (step_once())
+    written_this_step = 0;
+    char *text;
+    size_t len;
+    bool failed;
+    shell_capture_t r = shell_capture_feed(&W.sh, cancel, &text, &len, &failed, &W.cap_why);
+    W.cap_feeds++;
+    if (r == SHELL_CAPTURE_DONE) {
+        W.cap_len = len < sizeof(W.cap_text) - 1 ? len : sizeof(W.cap_text) - 1;
+        memcpy(W.cap_text, text, W.cap_len);
+        W.cap_text[W.cap_len] = '\0';
+        W.cap_failed = failed;
+        free(text);
+    }
+    stub_clock_add_ms(W.ms_per_step ? W.ms_per_step : 10);
+    scribble_the_stack();
+    return r;
+}
+
+static shell_capture_t cap_loop(unsigned max_steps) {
+    shell_capture_t r = SHELL_CAPTURE_MORE;
+    for (unsigned i = 0; i < max_steps && r == SHELL_CAPTURE_MORE; i++)
+        r = cap_pass(false);
+    if (r != SHELL_CAPTURE_MORE && stub_holders && sdcard_generation() == stub_hold_card) {
+        printf("  %d hold(s) left after a captured run\n", stub_holders);
+        stub_hold_leaks++;
+        stub_holders = 0;
+    }
+    return r;
+}
+
+shell_capture_t stub_capture(unsigned max_steps, shell_capture_fn fn, void *arg, size_t size) {
+    W.sh.io = W.console ? &console_io : &ssh_io;
+    W.cap_len = 0;
+    W.cap_text[0] = '\0';
+    W.cap_failed = false;
+    W.cap_feeds = 0;
+    stub_most_holders = 0;
+    W.cap_why = shell_capture_call(&W.sh, fn, arg, size);
+    if (W.cap_why)
+        return SHELL_CAPTURE_GONE;
+    return cap_loop(max_steps);
+}
+
+shell_capture_t stub_capture_more(unsigned max_steps) {
+    return cap_loop(max_steps);
+}
+
+shell_capture_t stub_capture_cancel(void) {
+    shell_capture_t r = cap_pass(true);
+    if (stub_holders && sdcard_generation() == stub_hold_card) {
+        printf("  %d hold(s) left after a captured run\n", stub_holders);
+        stub_hold_leaks++;
+        stub_holders = 0;
+    }
+    return r;
+}
+
 // --- the card ---------------------------------------------------------------------------------
 
 void stub_reset(void) {
@@ -299,8 +526,14 @@ void stub_reset(void) {
     nth_clear();
     nth_bind(&W.sh);
     nth_bind(&W.other);
+    cap_drop();
     W.out_len = W.err_len = 0;
     W.out[0] = W.err[0] = '\0';
+    W.cap_len = 0;
+    W.cap_text[0] = '\0';
+    W.cap_failed = false;
+    W.cap_why = NULL;
+    W.cap_feeds = 0;
     W.nanswers = W.answered = W.asked = W.failed = 0;
     W.secret_asked = false;
     W.console = false;

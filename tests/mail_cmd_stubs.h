@@ -79,6 +79,14 @@ typedef struct {
     // shell_write_space()'s answer (stub_reset(): 4096); 0 is a full ring or a slow client.
     int write_space;
     unsigned hurries;               // shell_job_ready() calls (#1079)
+    // The reader's capture (shell_capture_call(), run by stub_capture() below): what the work and
+    // the jobs it handed over to printed (instead of out/err) and whether one failed (instead of
+    // `failed`), how the capture ended, and the feeds it took.
+    char cap_text[8192];
+    size_t cap_len;
+    bool cap_failed;
+    const char *cap_why;            // the refusal of shell_capture_call(), or of a feed
+    unsigned cap_feeds;
 } stub_world_t;
 
 extern stub_world_t W;
@@ -109,6 +117,16 @@ void stub_begin(bool other, int argc, const char *const *argv);
 bool stub_continue(unsigned max_steps);
 // The same with Ctrl-C after `steps` steps of the job.
 bool stub_mail_cancel(unsigned steps, int argc, const char *const *argv);
+
+// Work of the reader's, run under the capture: `fn(sh, arg)` through shell_capture_call() with
+// a block of `cap` bytes, then shell_capture_feed() once per pass (the clock moves 10 ms and the
+// stack is written over each time) until it says DONE or GONE, or `max_steps` passes are
+// used (MORE: go on with stub_capture_more(), or end it with stub_capture_cancel()). W.cap_text,
+// cap_failed and cap_why are filled in. SHELL_CAPTURE_GONE with cap_why set and no text: refused.
+shell_capture_t stub_capture(unsigned max_steps, shell_capture_fn fn, void *arg, size_t cap);
+shell_capture_t stub_capture_more(unsigned max_steps);
+// One feed with Ctrl-C: the capture ends, nothing kept.
+shell_capture_t stub_capture_cancel(void);
 
 // The questions' answers for the next command: answers[i] (NULL: Ctrl-C at that question).
 void stub_answers(unsigned n, const char *const *answers);

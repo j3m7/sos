@@ -2116,6 +2116,8 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
 }
 
 bool mail_sync_save_now(mail_sync_t *y) {
+    if (!y->s)
+        return false;                       // never started (Ctrl-C while logging in): no session
     if (!card_same(y))
         return false;                       // nowhere of its own to write
     y->wlen = 0;                            // the message being downloaded is dropped
