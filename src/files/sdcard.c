@@ -46,10 +46,6 @@
 #include "fs/fs_fat.h"
 #include "fs/fs_vol.h"
 #include "files/cardid.h"
-#include "files/fsck.h"
-#include "files/fsck_check.h"
-#include "files/fsck_plan.h"
-#include "files/fsck_repair.h"
 #include "files/readahead.h"
 #ifdef SOS_FS_EXT4
 #include "files/bounce.h"
@@ -390,7 +386,7 @@ static bool repair_header;      // opened from the backup: rewrite sector 0 once
 // the card is mounted (ra_mounted(), leaving the heap's reserve), and go back, wiped, with the
 // layer's own memory (crypt_off(): unmount, card lost, format, a refused card). It starts over
 // whenever the card's kind or the mount changes, so no other card's or mount's sectors are ever
-// answered. Reads while unmounted (`sd check`) go a sector at a time, as before.
+// answered. Reads while unmounted (a card job's hold) go a sector at a time, as before.
 
 static uint32_t mount_generation;   // counts mounts, for sdcard_generation()
 static int ra_kind = -1;            // the card_kind and mount `ra` holds sectors of
@@ -507,7 +503,7 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
     if (card_kind == KIND_LOCKED || card_kind == KIND_UNSUPPORTED)
         return SD_BLOCK_DEVICE_ERROR_NO_DEVICE;
 #ifdef SOS_TEST_COMMANDS
-    // `sd fault read`: the nth read request FatFs (or `sd check`) makes fails, as asked, whether
+    // `sd fault read`: the nth read request the file system makes fails, as asked, whether
     // or not the read-ahead holds it, and the card isn't read: what the caller sees (health.md
     // §9.9). The read-ahead isn't touched, so the reads after it behave as they would have.
     if (sdfault_read()) {
@@ -816,9 +812,10 @@ static void sweep_say(const char *line, void *arg) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s", line);
 }
 
-// `sd check` is running (docs/design/sd-check.md §2): nothing else may reach the card, so
-// nothing mounts it, and the other `sd` commands refuse. Set from the check's start to its end
-// (check_end()).
+// The card is held, unmounted, by a card job (sdcard_hold_begin()) or the ext4 test command
+// (sdcard_ext4_test_begin()): nothing else may reach the card, so nothing mounts it, and the
+// other `sd` commands refuse. (`sd check`'s exFAT checker set it too, until ext4.md §17's
+// step 3 removed it.)
 static bool checking;
 #define CHECKING_MSG "the card is being checked (sd check)"
 // Why the card can't be reached now that `checking` is set: CHECKING_MSG, or the card job's
@@ -826,12 +823,6 @@ static bool checking;
 static const char *busy_msg(void);
 // "<job> running" while a card job holds the card, else NULL.
 static const char *hold_busy(void);
-// The configuration was erased during the check (sdcard_owner_gone()): the layer is off, so the
-// check would read ciphertext. Tested before every step.
-static bool check_stop;
-// The check is `sd check fix`'s (design §10.3): it may write, and it logs as "sd: check fix:".
-static bool check_fix;
-static void check_orphaned(void);
 
 typedef enum {
     CARD_READY,         // initialized; the layer matches the card (plain, or encrypted and open)
@@ -842,7 +833,8 @@ typedef enum {
 // Initialize the card if it isn't and find its kind, with the retries a mount gets: a card
 // locked for lack of a key is looked at again once there is one, one locked for lack of memory
 // is tried again, and one whose kind was forgotten is detected again. Afterwards card_read()
-// reads the volume (decrypted on an encrypted card). Used by mount() and by `sd check`.
+// reads the volume (decrypted on an encrypted card). Used by mount(), by a card job's hold in
+// Volume mode and by the ext4 test command.
 static card_open_t card_open(shell_t *sh) {
     if (detect_says_empty())
         return CARD_NONE;                   // no init attempt, no driver error lines (#451)
@@ -878,12 +870,12 @@ uint64_t sdcard_last_mount_us(void) {
 
 static bool last_mount_no_card;         // the last mount found no card (sdcard_last_mount_no_card)
 
-// Set by `sd unmount` (the card is about to come out) and by the end of `sd check`. While it is
+// Set by `sd unmount` (the card is about to come out) and by the end of a card job. While it is
 // set nothing mounts the card: not a file command, SFTP, Lua, mail, TLS or the log writer (#766).
 // Cleared only by an act on the card in the socket: `sd mount`, a card put in (card
 // detect), or a confirmed `sd format`.
 static bool unmounted_by_hand;
-// What set it, for the refusal: "sd unmount", "sd check" or "sd check fix".
+// What set it, for the refusal: "sd unmount", the card job ("sd scan", ...), "ext4".
 static const char *by_hand_cause = "sd unmount";
 #define BY_HAND_FMT "the card was unmounted by '%s': 'sd mount' as root mounts " \
                     "it again"
@@ -1417,7 +1409,7 @@ void sdcard_poll(void) {
         return;
     }
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card put in");
-    // After `sd unmount` (or `sd check`), a card put in is the hand asking for it again. It may
+    // After `sd unmount` (or a card job), a card put in is the hand asking for it again. It may
     // be another card than the one unmounted, so the line names the card it mounted (#872).
     bool by_hand = unmounted_by_hand;
     unmounted_by_hand = false;
@@ -1430,7 +1422,6 @@ void sdcard_poll(void) {
 }
 
 bool sdcard_mount_retry(void) {
-    check_orphaned();
     if (checking)
         return false;
     settle_lost();
@@ -1480,7 +1471,6 @@ void sdcard_count_mount(void) {
 // The messages are a stderr's (shell_eprintf()), and a refusal fails the command
 // (shell_job_failed()): a command that can't reach the card feeds nothing to a pipe after it.
 static bool mount_card(shell_t *sh) {
-    check_orphaned();
     if (checking) {
         if (sh)
             shell_eprintf(sh, "%s\n", busy_msg());
@@ -1961,7 +1951,7 @@ static void format_answered(shell_t *sh, const char *answer) {
 // The answer to `sd format`'s question. On a card unmounted by hand the question initialized
 // the card to name it, and detect() opened an encrypted one with its key: unless the card was
 // formatted (and mounted, which clears the flag), it is left as `sd unmount` leaves it (#885).
-// Not while `sd check` owns the card.
+// Not while a card job owns the card.
 static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     format_answered(sh, answer);
@@ -2075,434 +2065,6 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
     shell_ask(sh, "Erase the card? Type 'yes': ", false, on_format_confirm, NULL);
 }
 
-// --- check (sd check, sd check fix) ------------------------------------------------------------
-//
-// docs/design/sd-check.md has the design. The check runs only on an unmounted card, as a shell
-// job, with the `checking` flag set throughout: nothing mounts the card meanwhile (sdcard_mount(),
-// sdcard_mount_retry(), mount()) and the other `sd` commands refuse. The checker (files/fsck.c)
-// reads the volume through the layer (card_read(), decrypted on an encrypted card) and never
-// writes. Every way it ends goes through check_end(), which leaves the card as `sd unmount` does.
-//
-// `sd check fix` (design §10.3) is the same job around files/fsck_repair.h: the check, then the
-// plan and the question, then on `yes` the job again, for the repair and the final check. While
-// the question waits the job has ended but its memory is kept (fix_asking) and `checking` stays
-// set: the answer (on_fix_confirm()) goes on or ends through check_end(), and a question the
-// console drops unanswered (it locked itself) is ended by check_orphaned(). Repair writes one
-// sector at a time through the layer (card_write(): encrypted on an encrypted card, and through
-// `sd fault`'s hook in test builds), and stops at the first that fails.
-
-#define CHECK_STEP_US     20000             // work per job step, as files.c's STEP_US
-#define CHECK_WINDOW_MAX  (16 * 1024)       // cluster window (design §6.2), halved down to MIN
-#define CHECK_WINDOW_MIN  (4 * 1024)
-#define CHECK_BUDGET_MAX  1024              // sector reads (and writes) per step at most
-#define CHECK_ROOM        1024              // output room wanted before a step (report lines)
-#define CHECK_LOCKED      "the configuration was erased (the card is locked now)"
-#define CHECK_NO_WORSE    "the card is no worse than before (sd check shows what is left)"
-
-#define CHECK_HEALTH_STEP_US 6000          // the `sd-check` health check's steps: under 10 ms
-
-typedef struct {
-    shell_t *sh;                // for the report lines; NULL for the health check (counted only)
-    fsck_t *f;                  // sd check: in `mem`
-    fsck_repair_t *r;           // sd check fix: in `mem` (and `f` is NULL)
-    uint32_t budget;            // sectors per step, adjusted toward target_us
-    uint32_t target_us;         // CHECK_STEP_US, or CHECK_HEALTH_STEP_US
-    uint32_t pass_shown;        // last pass told to the shell
-    fsck_phase_t phase_shown;   // sd check fix: the run whose passes are shown
-    fsck_phase_t ran;           // sd check fix: the phase the last step ran in
-    uint32_t written;           // sd check fix: sectors written (a failed write isn't)
-    uint8_t cid[CARDID_LEN];    // the card checked: the repair writes only to it (#559)
-    size_t mem_len;             // bytes in `mem`: the checker's state and the cluster window
-    const char *not_exfat;      // a FAT volume found ("FAT32", ...): refused (exfat-only.md §7, 2)
-    uint8_t mem[];
-} check_job_t;
-
-// `sd check fix` waiting for its `yes`: the job, kept for the answer.
-static check_job_t *fix_asking;
-
-static const char *check_tag(void) {
-    return check_fix ? "check fix" : "check";
-}
-
-static const fsck_result_t *check_result(const check_job_t *j) {
-    return j->r ? fsck_repair_result(j->r) : fsck_result(j->f);
-}
-
-static bool check_read(void *ctx, uint64_t lba, uint32_t count, uint8_t *buf) {
-    (void)ctx;
-    if (count == 0 || lba > UINT32_MAX - count)     // the driver takes 32-bit sector numbers
-        return false;
-    return card_read(buf, (uint32_t)lba, count);
-}
-
-// Repair's writes, one sector each (fsck_repair.h). A failed write stops the repair.
-static bool check_write(void *ctx, uint64_t lba, uint32_t count, const uint8_t *buf) {
-    check_job_t *j = ctx;
-    if (count != 1 || lba > UINT32_MAX - count || !card_write(buf, (uint32_t)lba, 1))
-        return false;
-    j->written++;
-    return true;
-}
-
-// One problem or note. Names come from the card: control characters (escape sequences) don't
-// reach the terminal.
-static void check_report(void *ctx, const char *line) {
-    check_job_t *j = ctx;
-    if (!j->sh)
-        return;                         // the health check: fsck counts them; sd check lists them
-    char out[FSCK_LINE_MAX + 1];
-    size_t n = 0;
-    for (; line[n] && n < FSCK_LINE_MAX; n++)
-        out[n] = (unsigned char)line[n] < 0x20 || line[n] == 0x7f ? '?' : line[n];
-    out[n++] = '\n';
-    shell_write(j->sh, out, n);
-}
-
-// The header line (design §7) once the volume is known, then a line per pass when there are
-// several. For sd check fix, a header for the repair and the final check too (a second, one-pass
-// repair run shows nothing).
-static void check_progress(check_job_t *j) {
-    const fsck_result_t *res = check_result(j);
-    fsck_phase_t phase = j->r ? fsck_repair_phase(j->r) : FSCK_PHASE_CHECK;
-    if (phase != FSCK_PHASE_CHECK && phase != FSCK_PHASE_REPAIR && phase != FSCK_PHASE_FINAL)
-        return;
-    if (!res->passes)
-        return;
-    if (phase != j->phase_shown) {
-        j->phase_shown = phase;
-        j->pass_shown = 0;
-    }
-    if (res->pass <= j->pass_shown)
-        return;
-    if (!j->pass_shown) {
-        uint64_t tenths = res->volume_sectors * 10 / (2 * 1024 * 1024);     // GB, one decimal
-        uint32_t ckb = res->cluster_bytes / 1024;
-        const char *es = res->passes == 1 ? "" : "es";
-        char head[128];
-        if (phase == FSCK_PHASE_REPAIR)
-            snprintf(head, sizeof(head), "repairing (%lu pass%s)", (unsigned long)res->passes, es);
-        else if (phase == FSCK_PHASE_FINAL)
-            snprintf(head, sizeof(head), "checking again (%lu pass%s)",
-                     (unsigned long)res->passes, es);
-        else
-            snprintf(head, sizeof(head),
-                     "checking exFAT, %llu.%llu GB, %lu clusters of %lu %s, %s (%lu pass%s)",
-                     (unsigned long long)(tenths / 10), (unsigned long long)(tenths % 10),
-                     (unsigned long)res->clusters,
-                     (unsigned long)(ckb ? ckb : res->cluster_bytes), ckb ? "KB" : "bytes",
-                     card_kind == KIND_ENCRYPTED ? "encrypted" : "not encrypted",
-                     (unsigned long)res->passes, es);
-        if (j->sh)
-            shell_printf(j->sh, "%s\n", head);
-        // Logged too: with the last line's entry it times the check (dmesg), and it reaches the
-        // log files once the card is mounted again.
-        sd_log(SOS_LOG_DAEMON | SOS_LOG_INFO, "sd: %s: %s", check_tag(), head);
-    }
-    if (res->passes > 1 && j->sh)
-        shell_eprintf(j->sh, "pass %lu/%lu\n", (unsigned long)res->pass,
-                     (unsigned long)res->passes);
-    j->pass_shown = res->pass;
-}
-
-// Every end of a check, before or during the job: finished, Ctrl-C (or the session ended),
-// stopped by config reset, refused after `checking` was set, or (sd check fix) not confirmed.
-// Frees the job, then leaves the card as `sd unmount` does (design §2.5): the key forgotten,
-// reinitialized at the next mount, and no quiet remount by the log writer (whoever checked the
-// card may be about to take it out). Prints (to `sh` if there is one) and logs the last line.
-// Returns false, for the job's step to return.
-// `ok`: the line is the result (output); else it says why there is none (a message, and the
-// command failed). check_end() and check_done() below pick one.
-static bool check_finish(shell_t *sh, check_job_t *j, bool ok, const char *fmt, ...)
-    __attribute__((format(printf, 4, 5)));
-#define check_end(sh, j, ...)  check_finish(sh, j, false, __VA_ARGS__)
-#define check_done(sh, j, ...) check_finish(sh, j, true, __VA_ARGS__)
-
-static bool check_finish(shell_t *sh, check_job_t *j, bool ok, const char *fmt, ...) {
-    // Formatted first: the arguments may point into the job's memory (the checker's summary or
-    // why), which is wiped and freed below.
-    char line[FSCK_LINE_MAX];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(line, sizeof(line), fmt, ap);
-    va_end(ap);
-    if (j) {
-        // The driver can leave a multi-block write open between calls: finish it before the
-        // card may be taken out. If that fails, the last sectors written may not be on the card,
-        // whatever the repair said (#494).
-        if (j->written && !(card.state.m_Status & STA_NOINIT) &&
-            card_sync(&card) != SD_BLOCK_DEVICE_ERROR_NONE) {
-            size_t n = strlen(line);
-            snprintf(line + n, sizeof(line) - n, "; but the card refused the last write (its "
-                     "final sync failed): run sd check again");
-            ok = false;
-        }
-        size_t len = sizeof(*j) + j->mem_len;
-        sdcrypt_wipe(j, len);               // sectors of the decrypted volume
-        heap_release(HEAP_FILES, j);
-    }
-    fix_asking = NULL;
-    forget_card();                          // the card may be taken out now
-    checking = false;
-    check_stop = false;
-    unmounted_by_hand = true;
-    by_hand_cause = check_fix ? "sd check fix" : "sd check";
-    if (sh && ok) {
-        shell_printf(sh, "%s\n", line);
-    } else if (sh) {
-        shell_eprintf(sh, "%s\n", line);
-        shell_job_failed(sh);
-    }
-    if (sh)                                 // nothing else mounts it now (#766)
-        shell_printf(sh, "the card stays unmounted: 'sd mount' mounts it again\n");
-    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s: %s", check_tag(), line);
-    check_fix = false;
-    return false;
-}
-
-// sd check fix stopped between steps (Ctrl-C, the session ended, config reset): what it had
-// written decides what is said.
-static bool fix_stop(shell_t *sh, check_job_t *j, const char *why) {
-    fsck_phase_t phase = fsck_repair_phase(j->r);
-    unsigned long w = j->written;
-    if (phase == FSCK_PHASE_CHECK || phase == FSCK_PHASE_PLAN)
-        return check_end(sh, j, "%s; nothing written", why);
-    if (phase == FSCK_PHASE_FINAL)
-        return check_end(sh, j, "%s in the final check; the repair is done (%lu sector%s "
-                         "written), sd check checks again", why, w, w == 1 ? "" : "s");
-    return check_end(sh, j, "%s after %lu sector%s written; " CHECK_NO_WORSE, why, w,
-                     w == 1 ? "" : "s");
-}
-
-static void on_fix_confirm(shell_t *sh, char *answer, void *arg);
-
-static void plan_line(void *ctx, const char *s) {
-    shell_printf(ctx, "%s\n", s);
-}
-
-// The check is done (FSCK_PLAN): its summary, the plan, and the question, which ends the job
-// with `checking` still set.
-static bool fix_plan(shell_t *sh, check_job_t *j) {
-    if (!shell_job_room(sh, CHECK_ROOM))
-        return true;                        // the plan waits for room (the next step is free)
-    const fsck_result_t *chk = fsck_repair_check(j->r);
-    const fsck_plan_t *p = fsck_repair_plan(j->r);
-    shell_printf(sh, "%s\n", chk->summary);
-    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: %s", chk->summary);
-    fsck_plan_show(p, chk->cluster_bytes, chk->problems > 0, plan_line, sh);
-    char brief[2 * FSCK_PLAN_LINE_MAX];
-    fsck_plan_brief(p, brief, sizeof(brief));
-    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: plan: %s", brief);
-    if (!fsck_plan_writes(p))
-        return check_done(sh, j, "nothing to repair");
-    shell_printf(sh, "Ctrl-C stops the repair: wherever it stops, the card is no worse than "
-                     "before.\n");
-    say_card(sh, CARD_SAY_ASK, true);           // the card the answer repairs (#663)
-    // Input typed during the check would answer the question before the plan was read: drop it,
-    // as the pager drops what was typed before it.
-    if (!shell_in_background(sh)) {    // a background job's input is the foreground's (jobs.md)
-        sdcrypt_wipe(sh->ahead.buf, sh->ahead.len);
-        sh->ahead.len = 0;
-    }
-    fix_asking = j;
-    shell_ask(sh, "Repair the card? Type 'yes': ", false, on_fix_confirm, j);
-    return false;
-}
-
-// sd check fix's job finished a step with something other than FSCK_MORE.
-static bool fix_next(shell_t *sh, check_job_t *j, int r) {
-    if (r == FSCK_PLAN)
-        return fix_plan(sh, j);
-    unsigned long w = j->written;
-    if (r == FSCK_FAILED) {
-        const char *why = fsck_repair_why(j->r) ? fsck_repair_why(j->r) : "?";
-        if (j->ran == FSCK_PHASE_CHECK)     // as sd check's
-            return check_end(sh, j, "%s: %s",
-                             fsck_repair_result(j->r)->passes ? "failed" : "not checked", why);
-        if (j->ran == FSCK_PHASE_FINAL)
-            return check_end(sh, j, "the repair is done (%lu sector%s written), but the final "
-                             "check failed: %s", w, w == 1 ? "" : "s", why);
-        shell_eprintf(sh, "%lu sector%s written before it stopped\n", w, w == 1 ? "" : "s");
-        sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: %lu sector%s written before it "
-               "stopped", w, w == 1 ? "" : "s");
-        return check_end(sh, j, "stopped: %s; " CHECK_NO_WORSE, why);
-    }
-    // FSCK_DONE: what was written, anything left to repair (there shouldn't be), the final check.
-    char line[2 * FSCK_PLAN_LINE_MAX];
-    fsck_done_line(fsck_repair_done(j->r), fsck_repair_check(j->r)->cluster_bytes, (uint32_t)w,
-                   line, sizeof(line));
-    shell_printf(sh, "repaired: %s\n", line);
-    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: repaired: %s", line);
-    const fsck_plan_t *left = fsck_repair_left(j->r);
-    if (fsck_plan_writes(left)) {
-        fsck_plan_brief(left, line, sizeof(line));
-        shell_printf(sh, "still to repair: %s (run sd check fix again)\n", line);
-        sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: check fix: still to repair: %s", line);
-    }
-    return check_done(sh, j, "after repair: %s", fsck_repair_result(j->r)->summary);
-}
-
-// One step of the checker (or repair), its budget adapted toward the job's target: doubled under
-// half of it, halved over one and a half times it. Then the progress lines.
-static int check_work(check_job_t *j) {
-    uint64_t t0 = time_us_64();
-    int r;
-    if (j->r) {
-        j->ran = fsck_repair_phase(j->r);
-        r = fsck_repair_step(j->r, j->budget);
-    } else {
-        r = fsck_step(j->f, j->budget);
-    }
-    // SOS uses exFAT cards only: fsck refuses a FAT volume as soon as it finds it, before a
-    // first pass is announced (and before `sd check fix` can plan anything for it).
-    const fsck_result_t *found = j->r ? fsck_repair_result(j->r) : fsck_result(j->f);
-    if (found->not_exfat) {
-        j->not_exfat = found->not_exfat;
-        return FSCK_FAILED;
-    }
-    uint64_t us = time_us_64() - t0;
-    if (us < j->target_us / 2 && j->budget < CHECK_BUDGET_MAX)
-        j->budget *= 2;
-    else if (us > j->target_us * 3 / 2 && j->budget > 1)
-        j->budget /= 2;
-    check_progress(j);
-    return r;
-}
-
-static bool check_step(shell_t *sh, void *arg, bool cancel) {
-    check_job_t *j = arg;
-    if (cancel)
-        return j->r ? fix_stop(sh, j, "stopped") : check_end(sh, j, "stopped");
-    if (check_stop)     // before any read or write: the layer is off (sdcard_owner_gone())
-        return j->r ? fix_stop(sh, j, "stopped: " CHECK_LOCKED)
-                    : check_end(sh, j, "stopped: " CHECK_LOCKED);
-    if (!shell_job_room(sh, CHECK_ROOM))
-        return true;                        // wait for the terminal to take the report lines
-    int r = check_work(j);
-    if (r == FSCK_MORE)
-        return true;
-    if (j->not_exfat)
-        return check_end(sh, j, CARDFS_REFUSED_FMT, j->not_exfat);
-    if (j->r)
-        return fix_next(sh, j, r);
-    const fsck_result_t *res = fsck_result(j->f);
-    char line[FSCK_LINE_MAX + 64];      // the fragments line holds a path
-    if (r == FSCK_DONE) {
-        fsck_fragments_line(j->f, line, sizeof(line));   // before the result line (#694)
-        shell_write(sh, line, strlen(line));        // whole: may pass SHELL_PRINTF_MAX
-        shell_write(sh, "\n", 1);
-        return check_done(sh, j, "%s", res->summary);
-    }
-    // before the passes began (no volume, a boot sector refused): nothing checked
-    snprintf(line, sizeof(line), "%s: %s", res->passes ? "failed" : "not checked",
-             res->why ? res->why : "?");
-    return check_end(sh, j, "%s", line);
-}
-
-// The answer to sd check fix's question. Anything but `yes` (Ctrl-C too) ends it unrepaired.
-static void on_fix_confirm(shell_t *sh, char *answer, void *arg) {
-    check_job_t *j = arg;
-    if (!j || j != fix_asking)              // that check has already ended: nothing left to do
-        return;
-    fix_asking = NULL;
-    if (check_stop) {                       // config reset while it waited: the layer is off
-        check_end(sh, j, "not repaired: " CHECK_LOCKED);
-        return;
-    }
-    if (!answer || strcmp(answer, "yes")) {
-        check_end(sh, j, "not repaired");
-        return;
-    }
-    // The plan is for the card checked; card detect slept while the question waited, so make
-    // sure it's still that card before anything is written (#559): the driver's own
-    // initialization reads the CID again (lib_init, not the layer's: the card's kind and key are
-    // as the check found them, and a different card is refused anyway).
-    card.state.m_Status |= STA_NOINIT;
-    if ((lib_init(&card) & STA_NOINIT) || !cardid_same(j->cid, (const uint8_t *)&card.state.CID)) {
-        check_end(sh, j, "not repaired: the card changed since the question");
-        return;
-    }
-    fsck_repair_confirm(j->r);
-    j->budget = 8;                          // writes are slower than reads: adapt again
-    shell_run_job(sh, check_step, j);
-}
-
-// The console dropped sd check fix's question without answering it (it locked itself, which
-// ends what runs on it), so on_fix_confirm() won't run: end the check here, or `checking` would
-// stay set. Called wherever the card is wanted next: the sd commands, mounts, the log writer's
-// retry. The question may wait in the foreground or in a stopped background job (`sd check fix
-// &`, or Ctrl-Z and `bg`: jobs.md §3.4); either way it is still pending, and the job is the
-// question's until it is answered.
-static void check_orphaned(void) {
-    if (fix_asking && !shell_question_pending(fix_asking->sh, on_fix_confirm))
-        check_end(NULL, fix_asking, "not repaired: the question went unanswered");
-}
-
-// The check couldn't start: `why` gets the reason, and check_end() says "not checked: <why>"
-// (to the shell, if there is one) and leaves the card as `sd unmount` does.
-static check_job_t *check_refused(shell_t *sh, check_job_t *j, char *why, size_t why_len,
-                                  const char *reason) {
-    snprintf(why, why_len, "%s", reason);
-    check_end(sh, j, "not checked: %s", why);
-    return NULL;
-}
-
-// The check's memory comes from HEAP_FILES (fsck_check_alloc()).
-static void *check_zalloc(size_t n) {
-    // DMA target: the card's sectors; wiped (psram.md §3.2, §3.3)
-    return heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, n);
-}
-
-// Start a check (or repair) of the unmounted card: `checking` set, the card opened as a mount
-// opens it, the memory and the checker. NULL if it couldn't, with the reason in `why`, the card
-// already left as `sd unmount` leaves it. `sh` NULL: the `sd-check` health check (no report
-// lines, shorter steps). The caller has checked the card isn't mounted.
-static check_job_t *check_begin(shell_t *sh, bool fix, char *why, size_t why_len) {
-    checking = true;
-    check_stop = false;
-    check_fix = fix;
-    // Nothing left mounted for a path call to reach the card through while the check runs (no
-    // card access).
-    fs_unmount();
-    card_open_t open = card_open(NULL);
-    if (open == CARD_NONE)
-        return check_refused(sh, NULL, why, why_len, "no card");
-    if (open == CARD_REFUSED) {
-        if (sh)
-            say_card(sh, CARD_SAY_ASK, false);  // which card was refused (#663)
-        return check_refused(sh, NULL, why, why_len,
-                             kind_why ? kind_why : "the card can't be read");
-    }
-    uint64_t sectors = get_num_sectors_layer(&card);
-    if (!sectors)
-        return check_refused(sh, NULL, why, why_len, "the card's size can't be read");
-    // fsck_new() and fsck_repair_new() align `mem` to 8 bytes.
-    size_t state = (fix ? fsck_repair_state_size() : fsck_state_size()) + 8;
-    size_t window;
-    check_job_t *j = fsck_check_alloc(check_zalloc, sizeof(*j) + state, CHECK_WINDOW_MAX,
-                                      CHECK_WINDOW_MIN, &window, fix, why, why_len);
-    if (!j) {
-        check_end(sh, NULL, "%s", why);
-        return NULL;
-    }
-    j->sh = sh;
-    memcpy(j->cid, &card.state.CID, CARDID_LEN);
-    j->budget = 8;
-    j->target_us = sh ? CHECK_STEP_US : CHECK_HEALTH_STEP_US;
-    j->mem_len = state + window;
-    fsck_io_t io = {
-        .read = check_read, .report = check_report, .write = fix ? check_write : NULL, .ctx = j,
-        .sectors = sectors,
-        .upcase = fs_fat_name_fold,     // FatFs's own case folding, for exFAT's name hashes
-    };
-    if (fix)
-        j->r = fsck_repair_new(&io, j->mem, j->mem_len);
-    else
-        j->f = fsck_new(&io, j->mem, j->mem_len);
-    if (!j->f && !j->r)
-        return check_refused(sh, j, why, why_len, "the checker couldn't start");
-    return j;
-}
-
 // `sd scan` (card-jobs.md §6): root's, as every card job (§13, 7); the rest is the frame's
 // (files/card_job.c) and the scan's (files/sd_scan.c).
 static void cmd_scan(shell_t *sh, const char *arg, const char *arg2, bool extra) {
@@ -2533,10 +2095,11 @@ void sdcard_say_held(shell_t *sh) {
     say_card(sh, CARD_SAY_ASK, false);
 }
 
+// --- check (sd check, sd check fix) ------------------------------------------------------------
+
 static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     bool fix = arg && !strcmp(arg, "fix");
-    // Root's in both builds (man sd): over exFAT it shuts every other user out of the card until
-    // it ends, and over ext4 it mounts a card that is not mounted.
+    // Root's (man sd): over ext4 it mounts a card that is not mounted.
     if (!shell_is_root(sh)) {
         shell_refuse_root(sh, fix ? "sd check fix" : "sd check");
         return;
@@ -2584,26 +2147,18 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
                          "e2fsck on a computer; an encrypted one has no repair but 'sd format'\n");
     if (ro != FS_EXT4_WRITABLE || mi.error_flag)
         shell_job_failed(sh);
-    return;
-#endif
+#else
+    // The FatFs build (SOS_FS_FATFS, until ext4.md §17's step 5, which no board runs): the exFAT
+    // checker went in step 3, and nothing reports a FatFs mount's state, so both forms refuse.
     if ((arg && !fix) || arg2) {
         shell_eprintf(sh, "usage: sd check [fix]\n");
         shell_job_failed(sh);
         return;
     }
-    if (card.state.mounted) {
-        shell_eprintf(sh, "the card is mounted: run 'sd unmount' first\n");
-        shell_job_failed(sh);
-        return;
-    }
-    if (files_in_use(sh))
-        return;
-    if (fix)
-        shell_log_change(sh, "sd: check fix: repairs asked");
-    char why[FSCK_LINE_MAX];
-    check_job_t *j = check_begin(sh, fix, why, sizeof(why));
-    if (j)
-        shell_run_job(sh, check_step, j);
+    shell_eprintf(sh, "sd check: not in the FatFs build: check a plain card with fsck.exfat on a "
+                      "computer\n");
+    shell_job_failed(sh);
+#endif
 }
 
 #ifdef SOS_FS_EXT4
@@ -2665,9 +2220,9 @@ bool sdcard_volume_sync(void) {
 #ifdef SOS_EXT4_TEST
 // --- the ext4 test command's card (fs/ext4_board.h, docs/design/ext4.md §9) ---------------------
 //
-// The unmounted card, opened as `sd check` opens it, with `checking` set so that nothing mounts
+// The unmounted card, opened as a mount opens it, with `checking` set so that nothing mounts
 // it meanwhile; lwext4 reads and writes the volume through the layer (decrypted and encrypted
-// on an encrypted card, and through `sd fault`'s hook). Ending leaves the card as `sd check`
+// on an encrypted card, and through `sd fault`'s hook). Ending leaves the card as `sd unmount`
 // does: unmounted by hand, its key forgotten.
 
 bool sdcard_ext4_test_begin(uint64_t *sectors, char *why, size_t why_len) {
@@ -2719,70 +2274,6 @@ void sdcard_ext4_test_end(void) {
 }
 #endif
 
-// --- the `sd-check` health check (docs/design/health.md §9.7) ------------------------------------
-
-// The check `health full` runs: the same job as `sd check`, without a shell.
-static check_job_t *health_check_job;
-
-sdcard_check_start_t sdcard_check_health_begin(char *why, size_t why_len) {
-    check_orphaned();
-    why[0] = '\0';
-#ifdef SOS_FS_EXT4
-    snprintf(why, why_len, "not in the ext4 build yet");    // exFAT's checker (cmd_check())
-    return SDCARD_CHECK_NOT_OPENED;
-#endif
-    if (checking || formatting) {
-        const char *job = hold_busy();
-        snprintf(why, why_len, "%s", job ? job : checking ? "sd check running"
-                                                          : "card being formatted");
-        return SDCARD_CHECK_BUSY;
-    }
-    if (card.state.mounted)
-        return SDCARD_CHECK_MOUNTED;
-    // Only a card unmounted by hand: check_end() leaves the card marked so (no quiet remount by
-    // the log writer), which a health check mustn't do to a card that wasn't.
-    if (!unmounted_by_hand)
-        return SDCARD_CHECK_NOT_BY_HAND;
-    health_check_job = check_begin(NULL, false, why, why_len);
-    return health_check_job ? SDCARD_CHECK_STARTED : SDCARD_CHECK_NOT_OPENED;
-}
-
-int sdcard_check_health_step(bool cancel, fsck_result_t *res, bool *encrypted) {
-    check_job_t *j = health_check_job;
-    if (!j)
-        return SDCARD_CHECK_ENDED;
-    if (cancel) {
-        health_check_job = NULL;
-        check_end(NULL, j, "stopped");
-        return SDCARD_CHECK_ENDED;
-    }
-    int r = check_stop ? FSCK_FAILED : check_work(j);
-    if (r == FSCK_MORE)
-        return FSCK_MORE;
-    *res = *fsck_result(j->f);              // the strings it points at are constants
-    *encrypted = card_kind == KIND_ENCRYPTED;
-    health_check_job = NULL;
-    if (j->not_exfat) {
-        static char why[64];                // res->why outlives the job's memory: core 0 only
-        snprintf(why, sizeof(why), "the card is %s; SOS uses exFAT cards only", j->not_exfat);
-        res->why = why;
-        res->passes = 0;
-        check_end(NULL, j, CARDFS_REFUSED_FMT, j->not_exfat);
-        return FSCK_FAILED;
-    }
-    if (check_stop) {                       // the layer is off (sdcard_owner_gone())
-        res->why = CHECK_LOCKED;
-        check_end(NULL, j, "stopped: " CHECK_LOCKED);
-        return FSCK_FAILED;
-    }
-    if (r == FSCK_DONE)
-        check_end(NULL, j, "%s", res->summary);
-    else
-        check_end(NULL, j, "%s: %s", res->passes ? "failed" : "not checked",
-                  res->why ? res->why : "?");
-    return r;
-}
-
 // --- a card job's hold (docs/design/card-jobs.md §5.1, §5.4, §5.5) ---------------------------
 //
 // The unmounted card for a card job on core 1, with `checking` set so that nothing mounts it and
@@ -2801,8 +2292,8 @@ static uint32_t hold_raw_sectors;       // the card's own size
 static uint32_t hold_volume_sectors;    // the volume's: Volume mode only, 0 in Raw mode
 static const char *hold_who;            // for the card's "unmounted by" (BY_HAND_FMT)
 
-// "<job> running": the `card` health check's busy, and the `sd-check` check's (card-jobs.md
-// §5.6). Core 0 only.
+// "<job> running": the `card` health check's busy, and `poweroff`'s (card-jobs.md §5.6).
+// Core 0 only.
 static const char *hold_busy(void) {
     static char busy[48];
     if (!holding || !hold_who)
@@ -2824,7 +2315,6 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
     *sectors = 0;
     if (!holding)
         hold_stop = false;                      // the last hold's, a refused begin's too
-    check_orphaned();
     if (card.state.mounted) {
         snprintf(why, why_len, "the card is mounted: run 'sd unmount' first");
         return false;
@@ -2947,9 +2437,6 @@ void sdcard_owner_gone(void) {
             core1_stop();
         return;
     }
-    // A check reads through the layer turned off below: it stops before its next step.
-    if (checking)
-        check_stop = true;
     if (card.state.mounted)
         fs_unmount();
     card.state.mounted = false;
@@ -3425,7 +2912,6 @@ void sdcard_command(shell_t *sh, char *args) {
     char *sub = args ? strtok(args, " ") : NULL;
     char *arg = sub ? strtok(NULL, " ") : NULL;
     char *arg2 = arg ? strtok(NULL, " ") : NULL;
-    check_orphaned();
     if (checking) {
         // `sd` and `sd info` while a card job runs: its progress, from RAM (card-jobs.md §5.6).
         char progress[CARD_JOB_LINE];

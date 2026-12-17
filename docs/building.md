@@ -187,7 +187,7 @@ default:
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
-commands, `who`/`wall`/`chat`, the pager, the editor, `man`, `sd check`, and `gzip`/`tar`.
+commands, `who`/`wall`/`chat`, the pager, the editor, `man`, and `gzip`/`tar`.
 Nothing needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 
@@ -211,7 +211,7 @@ cmake --preset pico2w-none && cmake --build --preset pico2w-none   # a bare Pico
 for no carrier (`SOS_CARRIER=none`; the default is `adalogger`, the Adafruit Adalogger
 FeatherWing). With no carrier there is no RTC: GP4/5 are free for `pin`, and the time comes from
 NTS. With no carrier there is no card either: the image leaves out the card code (files, logs
-on the card, cron, SFTP, `edit`, `man`, `tar`, `fsck` and the rest; build-targets.md §3.1), so
+on the card, cron, SFTP, `edit`, `man`, `tar` and the rest; build-targets.md §3.1), so
 MAIL is off and turning it on is a configure error. GP16-19 are free too.
 The presets build in their own directories. If you switch an existing build directory to
 `-DSOS_CARRIER=none`, its cache still holds `SOS_FEATURE_MAIL=ON`
@@ -395,9 +395,8 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
   `tar_write`, against fixtures from GNU tar and Python's tarfile), SD card encryption
   (`sdcrypt`, cross-checked against `tools/host/sdcrypt.c`; needs the wolfSSL source and
   OpenSSL's development files, and is skipped with a warning without them), card faults
-  (`sdfault`), and `sd check` and its repairs (`fsck`, `fsck_exfat`, `fsck_plan`, `fsck_faults`,
-  `fsck_repair` on generated damage), and lwext4 under SOS's format parameters and shape check
-  (`ext4`, docs/design/ext4.md §9).
+  (`sdfault`), and lwext4 under SOS's format parameters and shape check (`ext4`,
+  docs/design/ext4.md §9).
 - **Configuration and security:** the configuration store (`config`, with a fake flash that can
   fail or lose power mid-write, golden records of every older format from
   `tools/make-config-fixtures.py`; `config_bump` for the downgrade guard), the provisioning tool
@@ -423,8 +422,8 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
 `tests/test.h` is a minimal harness; add a suite as `tests/test_<name>.c` and register it in
 `tests/CMakeLists.txt`. Tests run in parallel, so a suite that writes files must use its own
 (`mkdtemp`), never a fixed path another suite might share. A suite run with test names runs
-only those (`test_fsck_repair random_damage`), and with `--except` first, all but those: a
-slow suite is split into several ctest cases that way (`fsck_repair`).
+only those (`test_gzw_limits settings_from_mem_limit`), and with `--except` first, all but
+those: a slow suite can be split into several ctest cases that way.
 
 Host tests use the host's C library, so they can't catch a difference in the board's. In
 particular, on the board SOS's own code gets the Pico SDK's lightweight `snprintf`, which

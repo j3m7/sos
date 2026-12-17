@@ -36,8 +36,7 @@ DESCRIPTION
     only) mounts it again: nothing else does, not a file command, SSH or
     SFTP, a Lua script, mail, a TLS connection or the log files. They fail
     meanwhile with 'the card was unmounted by 'sd unmount': 'sd mount' as
-    root mounts it again' ('by 'sd check'' after a check),
-    and 'sd' says 'unmounted by hand'.
+    root mounts it again', and 'sd' says 'unmounted by hand'.
     'sd speed <MHz>' sets the clock for the next mount; 'sd format' still
     asks, and mounts the card it formatted. No card-detect switch is wired
     by default, so the board doesn't notice a swap: unmount, swap, then
@@ -49,89 +48,18 @@ DESCRIPTION
     refusal says how many there are. 'tail -f' opens the file only to
     look, so it holds nothing and ends at the unmount.
 
-    'sd check' checks the card's exFAT file system for damage,
-    such as a power cut during a write leaves: lost clusters, files whose
-    size doesn't match their clusters, clusters two files share, broken
-    directory entries. It runs only on an unmounted card: run 'sd unmount'
-    first. While it runs nothing else uses the card: file commands, SFTP,
-    Lua fail as if there were no card, TLS roots not loaded yet can't be
-    read (roots already in memory still work), the log files wait, and the
-    other 'sd' commands refuse. It prints one line per problem, then
-    a summary, which also goes to the log. It never writes to the card;
-    'sd check fix' repairs. Ctrl-C stops it. Afterwards the card is
-    left as 'sd unmount' leaves it, and the last line says so: 'the card
-    stays unmounted: 'sd mount' mounts it again'. Nothing else mounts it.
-    The report can't go to a file on the card: the card is unmounted, so
-    'sd check > file' is refused before the check starts. 'sd check | more'
-    works.
-
-    The report starts with 'checking exFAT, <size>, <n> clusters of <size>,
-    encrypted (<n> passes)', then 'pass <i>/<n>' lines; the clusters are
-    checked a window at a time, one pass over the directories per window.
-    Problems start with the path when there is one ('/a/b.txt: chain
-    loops'). Lines about clusters: 'lost: clusters <a>-<b> (<size>)' (in
-    use, reached by no file), 'reached but free: ...' (exFAT: used by a
-    file but free in the allocation bitmap), '<path>: cross-linked with an
-    earlier entry', and on exFAT '<n> clusters used by more than one entry'
-    when no file can be named. exFAT also has 'up-case table checksum ...'
-    and 'the allocation bitmap's chain isn't contiguous ...' (FatFs won't
-    mount such a card). Lines starting 'note:' aren't problems: a chain
-    longer than its file, a stale free count, the volume flagged dirty or
-    as having had a disk error (left by a PC or camera; also in the
-    summary), FAT entry 0 not matching the media byte, an up-case table
-    unlike FatFs's.
-
-    Names repeated in a directory ('<path>: name repeated in the
-    directory') are found as FatFs compares names, ignoring case. A big
-    directory takes more reads for this: about one more read of it for
-    2,000 names, six or seven for 25,000 (a mail folder). A directory that would
-    take more than 16 more reads (about 65,000 names, or a damaged one)
-    isn't checked for repeats: a note names it ('<dir>: repeated names
-    not checked ...'), and the summary ends '; 1 directory not checked
-    for repeated names' ('no problems found; ...' when there are none).
-
-    A card that can't be checked at all ends with 'not
-    checked: <why>' (no card, no volume, a boot sector FatFs would refuse).
-    Before the summary, 'fragments: <n> files in more than one piece' (or
-    'fragments: none') says how many files' clusters aren't consecutive; on
-    exFAT '; <m> files not marked contiguous' how many FatFs reads through
-    the FAT; then '; the most pieces, <k>: <path>'. Not a problem: pieces
-    cost speed only.
-
-    'sd check fix' checks the same way, then repairs what can be repaired
-    without losing data a file still reaches: lost clusters are freed,
-    chains longer than their file are cut to the file's size (the rest
-    freed), and clusters a file uses but the allocation bitmap calls free
-    are marked in use. Freeing clears a cluster's bit in the bitmap. It
-    never touches cross-linked files, broken or short chains, damaged
-    directory entries or names, the boot sector or the partition table:
-    each of those means choosing whose
-    data wins, which is for a PC and a backup. With cross-links on the card
-    it doesn't cut chains either ('trims skipped: cross-linked files, fix
-    those on a PC first'), and when part of the directory tree couldn't be
-    read it frees and cuts nothing, since what that part holds would look
-    lost. An empty file that still has clusters is left as it is.
-
-    After the check it shows the plan: 'to repair:' with a line per kind
-    and its count, 'left alone:' with what it skips and why, and asks for
-    'yes', as 'sd format' does. Anything else ends it with 'not repaired',
-    and nothing has been written. A plan with nothing to write
-    ends with 'nothing to repair' instead. On 'yes' it repairs, one sector
-    at a time, then checks the card again: 'repaired: <what>; <n> sectors
-    written', then 'after repair: <summary>'. The plan, what was written
-    and the summary go to the log ('sd: check fix: ...').
-
-    It can stop at any sector, by Ctrl-C, a write error or a power cut,
-    and the card is no worse than before: files read the same bytes, and a
-    check finds the problems it found before or fewer, plus at most a note
-    that the two FATs differ and lost clusters at the end of a chain being
-    cut (space, not data: 'sd check fix' again frees them). A write error
-    ends it with 'stopped: write error at sector <n>; the card is no worse
-    than before (sd check shows what is left)'. A card that lost power
-    during a write can still hold a half-written sector, which no order of
-    writes prevents: check it again before use. Like 'sd check', it is
-    root only, runs only on an unmounted card, and nothing else uses the
-    card until it ends, the question included.
+    'sd check' reports what the mount of an ext4 card found: 'sd check:
+    ext4, mounted clean', or 'mounted after replaying the journal (the
+    board reset or the card came out while writing)'; then 'sd check:
+    writable', or 'read-only until the next mount: <why>'; and, when the
+    file system has recorded an error, 'sd check: the volume's error flag
+    is set: ...'. It mounts a card that isn't mounted, but not one
+    unmounted by hand ('sd mount' first). A card read-only after an error,
+    or with the error flag set, fails the command. There is no check of the
+    file system on the board yet: 'sd check fix' says it isn't implemented
+    yet, and a plain card is repaired with e2fsck on a computer. An image
+    built with FatFs (SOS_FS_FATFS) has neither: 'sd check' says 'not in
+    the FatFs build'.
 
     'sd scan' reads every sector of the unmounted card, raw (no decryption,
     so it works the same on a plain card, an encrypted one, a locked one or
@@ -214,9 +142,9 @@ DESCRIPTION
     erasing over USB) locks the board's cards: that is deliberate. A card made
     by another board is refused; 'sd format' erases it for use here. A card
     that can't be opened (another board's, a locked or damaged one) is still
-    named: 'sd info', and the questions of 'sd format' and 'sd check fix',
-    show its identity and its size as the card reports them (31.9 GB for a
-    "32 GB" card), so you can tell which card is about to be erased.
+    named: 'sd info', and the question of 'sd format', show its identity
+    and its size as the card reports them (31.9 GB for a "32 GB" card), so
+    you can tell which card is about to be erased.
     Encryption is software AES: about 1.1 MB/s write and 1.0 MB/s read,
     against 2.0 / 1.7 MB/s unencrypted.
 
@@ -285,9 +213,9 @@ WRITE GROUPING
     the last <n> KB written and <m> other changes').
 
 REPAIRS AND RECOVERY
-    'sd check fix' leaves some damage alone (cross-linked files, broken
-    chains, damaged directory entries), and a board that is lost or whose
-    configuration was erased can't open its cards at all. For either, take
+    The board repairs nothing ('sd check fix' isn't implemented yet), and a
+    board that is lost or whose configuration was erased can't open its
+    cards at all. For either, take
     the card to a Linux PC: 'sd unmount' first, or power the board off. You
     need cryptsetup and exfatprogs (fsck.exfat) on the PC. An encrypted card
     also needs the data key 'sd format' showed: without it, the card can't

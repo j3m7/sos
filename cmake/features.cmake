@@ -6,8 +6,8 @@
 # needs another, so there is nothing to work out or refuse. The C code sees SOS_HAVE_<NAME>
 # defined to 0 or 1 on every source of the target and tests it with #if (build-features.md
 # decision 4), and the image says which it has (`version`, `health`, sos.features()) from
-# SOS_FEATURE_LIST. Everything else (the network, chat, the pager, the editor, man, fsck, gzip
-# and tar) is always built.
+# SOS_FEATURE_LIST. Everything else (the network, chat, the pager, the editor, man, gzip and
+# tar) is always built.
 
 set(SOS_FEATURES "")
 

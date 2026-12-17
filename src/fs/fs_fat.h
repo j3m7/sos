@@ -11,7 +11,7 @@
 
 extern const fs_backend_t fs_fat_backend;
 
-// The refusal of a card that isn't exFAT, for sdcard.c's mount(), `sd info` and `sd check` alike
+// The refusal of a card that isn't exFAT, for sdcard.c's mount() and `sd info` alike
 // (docs/design/exfat-only.md §7, 3); `%s` is the refused kind fs_mount() names ("FAT32").
 #define CARDFS_REFUSED_FMT "sd: the card is %s; SOS uses exFAT cards only: 'sd format' on the " \
                            "console erases and formats it, or format it as exFAT on a computer"
