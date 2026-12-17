@@ -166,6 +166,22 @@ static void cancel_all(fshost_t *h) {
     host_release(h);
 }
 
+// The terminal is wider than the row scratch the heap had: said on the top view's bottom line,
+// once that shows nothing else, so it takes nothing's place: a choice's question is its message
+// (its keys would go on answering a question no longer shown), a text prompt would hide it, and
+// progress or what a command just said would be lost. That is the step after the key that
+// clears the line, or the one in which the progress ends. A view without a bottom line (watch)
+// draws narrower without a word.
+static void say_refused(fshost_t *h, fsview_t *v) {
+    if (v->prompt && prompt_shown(v->prompt))
+        return;
+    char msg[PROMPT_MSG_MAX];
+    snprintf(msg, sizeof(msg), "not enough free memory to draw %d columns: using %d",
+             h->cols_refused, h->cols);
+    say(v, msg);
+    h->cols_refused = 0;
+}
+
 bool fshost_step(shell_t *sh, void *arg, bool cancel) {
     fshost_t *h = arg;
     if (cancel) {
@@ -183,6 +199,8 @@ bool fshost_step(shell_t *sh, void *arg, bool cancel) {
         v = top(h);
         due = FSHOST_NOW;
     }
+    if (h->cols_refused)
+        say_refused(h, v);
     int waiting = h->log_waiting;
     bool draw = fsterm_step(sh, &h->term, &waiting);
     h->log_waiting = waiting;
@@ -209,15 +227,17 @@ bool fshost_step(shell_t *sh, void *arg, bool cancel) {
 // The row scratch for a terminal `cols` wide, and the width the views draw at: `cols` (the
 // screen's limit at most) when the scratch has room for it or a bigger one can be had, else the
 // width it has room for. The bigger block is taken before the old one is given back, so a
-// refusal leaves a screen that works. The rest of a row cut short is in the old block (the top
-// view's: one under it was sent whole when it was covered, fshost_open()), so it goes out
-// first. Never smaller: a terminal made narrower is often made wider again.
+// refusal leaves a screen that works; and only from above the heap's reserve (the directory
+// tables asked for theirs first), as the views sized their own memory from the heap's free
+// space before the terminal said how wide it is. The rest of a row cut short is in the old block
+// (the top view's: one under it was sent whole when it was covered, fshost_open()), so it goes
+// out first. Never smaller: a terminal made narrower is often made wider again.
 static int fit_cols(fshost_t *h, int cols) {
     if (cols > SCREEN_COLS_MAX)
         cols = SCREEN_COLS_MAX;
     if (cols <= h->row_cols)
         return cols;
-    char *row = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, SCREEN_ROW_BYTES_FOR(cols));
+    char *row = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_INTERNAL, SCREEN_ROW_BYTES_FOR(cols));
     if (!row)
         return h->row_cols;
     fsterm_finish_row(h->sh, top(h)->scr);
@@ -244,12 +264,8 @@ void fshost_key(shell_t *sh, int key, void *arg) {
             h->cols = fit_cols(h, cols);
             for (int i = 0; i <= top_index(h); i++)
                 h->stack[i].ops->resize(h->stack[i].self, rows, h->cols);
-            if (h->cols < wanted) {         // the heap had no bigger row scratch
-                char msg[PROMPT_MSG_MAX];
-                snprintf(msg, sizeof(msg), "not enough free memory to draw %d columns: using %d",
-                         wanted, h->cols);
-                say(v, msg);
-            }
+            // The heap had no bigger row scratch: said by the next step that can (say_refused()).
+            h->cols_refused = h->cols < wanted ? wanted : 0;
         }
         return;
     }

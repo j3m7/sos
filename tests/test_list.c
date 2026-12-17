@@ -26,7 +26,6 @@
 #define CTRL_X 0x18
 
 static list_t ls;
-// The row scratch the screen draws with (the full-screen host's, on the board).
 
 // A source of `n` made-up rows, "item 00001" on, that notes what it is asked. A test can give
 // some rows other text (`special`) and attributes (`attrs`).

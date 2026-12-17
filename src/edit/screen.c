@@ -163,7 +163,7 @@ void screen_init(screen_t *s, screen_begin_fn begin, screen_row_fn render, scree
                  void *ctx) {
     memset(s, 0, sizeof(*s));
     s->rows = 24;
-    s->cols = 80;
+    s->cols = SCREEN_COLS_START;
     s->begin = begin;
     s->render = render;
     s->cursor = cursor;

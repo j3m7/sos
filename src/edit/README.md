@@ -184,12 +184,18 @@ the mail reader (#967) will be the first command to stack them.
 - **The row scratch follows the terminal's width** (#1332). The host starts with one for 80
   columns, the width of a screen before the terminal has said its own. When a size answer is
   wider than the scratch, the host takes a bigger block, sends a row cut short to its end from
-  the old one, gives the old one back and hands the new one to every view on the stack. If the
-  heap has no bigger block, the old one stays: the views get the new height at the width the
-  scratch has room for, the top view says "not enough free memory to draw N columns: using M",
-  and the next size answer (a resize, Ctrl-L) asks again. A narrower terminal keeps the block
-  it has (a window made narrower is often made wider again), so the scratch only grows while
-  the job runs.
+  the old one, gives the old one back and hands the new one to every view on the stack. The
+  bigger block comes after the views have sized their own memory from the heap's free space
+  (the editor's text), so it is taken only from above the heap's reserve, after the directory
+  tables have been asked for theirs (`heap_alloc_or_reclaim_in()`). If there is none, the old
+  one stays: the views get the new height at the width the scratch has room for, and the next
+  size answer (a resize, Ctrl-L) asks again. The top view says "not enough free memory to draw
+  N columns: using M" on its bottom line once that shows nothing else: a choice's question is
+  its message and its keys would go on answering a question no longer shown, so the host waits
+  for the question, a message or progress to go. A view without a bottom line (`watch`) draws
+  narrower without a word. A narrower terminal keeps the block it has (a window made narrower
+  is often made wider again), so the scratch only grows while the job runs, to exactly the
+  widest size seen.
 
 ## `fsterm.c`: the terminal side of a full-screen job
 

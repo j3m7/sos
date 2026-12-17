@@ -18,6 +18,7 @@
 #define SCREEN_ROWS_MAX  200
 #define SCREEN_COLS_MIN  20
 #define SCREEN_COLS_MAX  400
+#define SCREEN_COLS_START 80            // a screen's width until its first screen_resize()
 #define SCREEN_MAX_MARKS 2              // combining marks shown on one character; more show as '?'
 #define SCREEN_TAB       8
 // The bytes one column can hold: a character of up to 4 bytes with its marks.
@@ -105,8 +106,8 @@ struct screen {
     size_t row_len, row_sent;   // the rendered row being sent, and how much of it has gone
 };
 
-// 24x80 until screen_resize(); the first frame clears the screen. No row scratch until
-// screen_set_row(), which must come before the first screen_draw().
+// 24 rows of SCREEN_COLS_START until screen_resize(); the first frame clears the screen. No row
+// scratch until screen_set_row(), which must come before the first screen_draw().
 void screen_init(screen_t *s, screen_begin_fn begin, screen_row_fn render, screen_cursor_fn cursor,
                  void *ctx);
 // The row scratch to draw with: SCREEN_ROW_BYTES_FOR(cols) bytes, cols at least SCREEN_COLS_MIN,

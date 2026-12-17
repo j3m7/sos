@@ -25,7 +25,9 @@
 #define FSHOST_DEPTH   4                // views on the stack at most
 #define FSHOST_IDLE_US 1000000u         // the longest wait between steps (wake-on-event.md §3.4)
 #define FSHOST_MSG_MAX (SHELL_LINE_MAX + 128)   // a closing view's message: watch's holds its line
-#define FSHOST_COLS    80               // the columns the row scratch starts with room for
+// The columns the row scratch starts with room for: a screen's width before the terminal has
+// said its own.
+#define FSHOST_COLS    SCREEN_COLS_START
 
 // What a view's step says about its next work without a key: now, or no time of its own.
 #define FSHOST_NOW  0
@@ -77,16 +79,22 @@ struct fshost {
     bool msg_failed;                    // ... and that the command failed with it
     // The one row scratch every view's screen draws with: a block of its own with room for
     // row_cols columns (SCREEN_ROW_BYTES_FOR()), FSHOST_COLS at first. A wider terminal gets a
-    // bigger one when its size arrives; if the heap has none, the views stay row_cols wide, with
-    // a message, and the next size answer asks again. It never shrinks.
+    // bigger one when its size arrives, if the heap has one above its reserve; if not, the views
+    // stay row_cols wide, and the next size answer asks again. It never shrinks.
     char *row;
     int row_cols;
+    // The width last refused, still to be said (0: none): on the top view's bottom line, once
+    // it shows nothing else (a question, a message, progress). A view without a bottom line
+    // (watch) draws narrower without a word.
+    int cols_refused;
 };
 
 // The host's memory (two blocks, about 4 KB with the row scratch of an 80-column terminal, about
 // 9 KB at the widest; internal RAM: the editor's saves go through its terminal buffer to the
 // card), taken before the first view's own, so what a view sizes from the heap's free space (the
-// editor's text, the pager's window) is counted without it. NULL if short.
+// editor's text, the pager's window) is counted without it. NULL if short. A bigger row scratch
+// comes later, with the terminal's size, after the views have taken theirs: only from what the
+// heap has above its reserve (heap_alloc_or_reclaim_in()).
 fshost_t *fshost_new(void);
 // Start the job with `self` as its first view, on the shell's terminal.
 // `prompt`: the view's bottom line, where the host's messages go (an open refused, what a view

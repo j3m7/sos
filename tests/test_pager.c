@@ -17,7 +17,6 @@
 // --- helpers -------------------------------------------------------------------------------------
 
 static pager_t pg;
-// The row scratch the screen draws with (the full-screen host's, on the board).
 
 // The heap's free bytes as core/heap.c would say (heaptag.c's heap_alloc_reserved() asks): plenty,
 // unless a test says otherwise (#541).

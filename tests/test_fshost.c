@@ -85,7 +85,8 @@ static size_t refuse_over;                  // refuse a block bigger than this (
 static int refuse_nth;                      // refuse the nth block asked for from now (0: none)
 static int released_dirty;                  // blocks given back with something still in them
 static size_t last_released;                // the size of the last block given back
-void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+static int reserved_allocs;                 // ... of them, those that keep the heap's reserve
+static void *take(heap_tag_t tag, heap_class_t cls, size_t n, int fill) {
     CHECK_EQ(tag, HEAP_EDIT);
     host_class = cls;
     host_allocs++;
@@ -95,12 +96,23 @@ void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
         return NULL;
     for (int i = 0; i < NBLOCK; i++)
         if (!blocks[i].p) {
-            blocks[i].p = calloc(1, n);
+            blocks[i].p = malloc(n);
+            if (!blocks[i].p)
+                abort();
+            memset(blocks[i].p, fill, n);
             blocks[i].n = n;
             host_blocks++;
             return blocks[i].p;
         }
     abort();
+}
+void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    return take(tag, cls, n, 0);
+}
+// Only from above the heap's reserve, on the board (heaptag.h); not zeroed.
+void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    reserved_allocs++;
+    return take(tag, cls, n, 0x5a);
 }
 void heap_release(heap_tag_t tag, void *p) {
     CHECK_EQ(tag, HEAP_EDIT);
@@ -159,6 +171,7 @@ typedef struct {
     int log_waiting;
     uint64_t due;                       // what its step returns
     int steps;
+    int frames;                         // frames started
     bool close_in_step, open_in_step;   // its next step closes it, or opens another
     int stops, cancelled;
     const char *say;                    // what it says as it closes
@@ -178,7 +191,7 @@ static int index_of(const fake_t *f) {
 }
 
 static void begin(void *ctx) {
-    (void)ctx;
+    ((fake_t *)ctx)->frames++;
 }
 static size_t render(void *ctx, int r, char *out) {
     fake_t *f = ctx;
@@ -322,6 +335,7 @@ static fake_t *start_on(const shell_io_t *on) {
     CHECK_EQ(host_blocks, 0);               // the last test gave everything back
     CHECK_EQ(released_dirty, 0);            // ... zeroed
     host_allocs = 0;
+    reserved_allocs = 0;
     refuse_over = 0;
     refuse_nth = 0;
     fake_t *f = new_fake("base");
@@ -651,6 +665,7 @@ TEST(the_row_scratch_starts_at_80_columns) {
     fake_t *base = start();
     fshost_t *h = host();
     CHECK_EQ(host_blocks, 2);
+    CHECK_EQ(reserved_allocs, 0);           // taken before the views size their own memory
     CHECK_EQ(h->row_cols, 80);
     CHECK_EQ(block_size(h->row), SCREEN_ROW_BYTES_FOR(80));
     CHECK_EQ(block_size(h->row), 1300u);
@@ -704,6 +719,8 @@ TEST(a_wider_terminal_gets_a_bigger_row_scratch) {
     resize_to(30, 200);
     CHECK_EQ(h->row_cols, 200);
     CHECK_EQ(block_size(h->row), SCREEN_ROW_BYTES_FOR(200));
+    CHECK_EQ(reserved_allocs, 1);           // after the views' own memory: above the reserve only
+    CHECK_EQ(host_class, HEAP_INTERNAL);
     CHECK_EQ(last_released, SCREEN_ROW_BYTES_FOR(80));
     CHECK_EQ(released_dirty, 0);
     CHECK_EQ(host_blocks, 2);
@@ -763,10 +780,15 @@ TEST(a_bigger_row_scratch_refused_keeps_the_old_width) {
     CHECK_EQ(up->cols, 80);
     CHECK_EQ(base->rows, 30);
     CHECK_EQ(base->cols, 80);
+    CHECK_EQ(reserved_allocs, 1);
+    CHECK_EQ(up->prompt.msg[0], '\0');      // said by the next step
+    CHECK_EQ(h->cols_refused, 200);
+    draw_all(up);
     CHECK(!strcmp(up->prompt.msg, "not enough free memory to draw 200 columns: using 80"));
     CHECK_EQ(base->prompt.msg[0], '\0');
-    CHECK(!screen_drawn(&up->scr));
+    CHECK_EQ(h->cols_refused, 0);           // once
     up->fill = true;
+    screen_changed(&up->scr);
     screen_len = 0;
     draw_all(up);
     CHECK(count('x') > 30 * (SCREEN_ROW_BYTES_FOR(80) - 12));
@@ -781,6 +803,7 @@ TEST(a_bigger_row_scratch_refused_keeps_the_old_width) {
     prompt_message(&up->prompt, "");
     resize_to(30, 500);
     CHECK_EQ(h->row_cols, 80);
+    pass();
     CHECK(!strcmp(up->prompt.msg, "not enough free memory to draw 400 columns: using 80"));
     // The heap has it now.
     prompt_message(&up->prompt, "");
@@ -790,11 +813,97 @@ TEST(a_bigger_row_scratch_refused_keeps_the_old_width) {
     CHECK_EQ(block_size(h->row), SCREEN_ROW_BYTES_FOR(200));
     CHECK_EQ(up->cols, 200);
     CHECK_EQ(base->cols, 200);
+    pass();
     CHECK_EQ(up->prompt.msg[0], '\0');
     draw_all(up);
     job(&sh, job_arg, true);
     CHECK_EQ(host_blocks, 0);
     CHECK_EQ(released_dirty, 0);
+}
+
+// The refusal is said only once the top view's bottom line shows nothing else: a choice's
+// question is its message (its keys would go on answering a question no longer shown), a text
+// prompt would hide it, and progress or a message just shown would be lost.
+TEST(a_refusal_waits_for_an_empty_bottom_line) {
+    fake_t *base = start();
+    fshost_t *h = host();
+    refuse_over = SCREEN_ROW_BYTES_FOR(80);
+    // A choice.
+    prompt_choose(&base->prompt, "Save changes? (y/n)", "yn");
+    resize_to(30, 200);
+    pass();
+    pass();
+    CHECK(!strcmp(base->prompt.msg, "Save changes? (y/n)"));
+    CHECK_EQ(base->prompt.mode, PROMPT_CHOICE);
+    CHECK_EQ(base->cols, 80);
+    CHECK_EQ(prompt_key(&base->prompt, 'y'), PROMPT_CHOSE);
+    pass();
+    CHECK(!strcmp(base->prompt.msg, "Save changes? (y/n)"));    // still shown, until a key
+    CHECK_EQ(prompt_key(&base->prompt, 'x'), PROMPT_NOT_MINE);
+    pass();
+    CHECK(!strcmp(base->prompt.msg, "not enough free memory to draw 200 columns: using 80"));
+    // A text prompt, then progress.
+    prompt_message(&base->prompt, "");
+    prompt_ask(&base->prompt, "Search: ", NULL, PROMPT_TEXT_MAX, 0);
+    resize_to(30, 300);
+    pass();
+    CHECK_EQ(base->prompt.msg[0], '\0');
+    CHECK_EQ(base->prompt.mode, PROMPT_TEXT);
+    prompt_close(&base->prompt);
+    prompt_progress(&base->prompt, "syncing 3/10");
+    pass();
+    CHECK(!strcmp(base->prompt.msg, "syncing 3/10"));
+    CHECK(base->prompt.keep);
+    prompt_progress(&base->prompt, "");
+    draw_all(base);                         // its frame out: only the message can dirty it
+    int frames = base->frames;
+    pass();
+    CHECK(!strcmp(base->prompt.msg, "not enough free memory to draw 300 columns: using 80"));
+    CHECK_EQ(base->frames, frames + 1);     // and it is drawn, in the same pass
+    // A size that fits, or a bigger scratch after all, while it waits: nothing left to say.
+    prompt_message(&base->prompt, "");
+    prompt_choose(&base->prompt, "Replace? (y/n)", "yn");
+    resize_to(30, 200);
+    pass();
+    CHECK_EQ(h->cols_refused, 200);
+    resize_to(30, 70);
+    CHECK_EQ(h->cols_refused, 0);
+    resize_to(30, 200);
+    CHECK_EQ(h->cols_refused, 200);
+    refuse_over = 0;
+    resize_to(30, 200);
+    CHECK_EQ(h->cols_refused, 0);
+    CHECK_EQ(base->cols, 200);
+    prompt_key(&base->prompt, 'n');
+    prompt_key(&base->prompt, 'x');
+    pass();
+    CHECK_EQ(base->prompt.msg[0], '\0');
+    job(&sh, job_arg, true);
+}
+
+// A view without a bottom line (watch) draws at the width there is a scratch for, without a
+// word; the view under it doesn't get the message later.
+TEST(a_refusal_on_a_view_without_a_bottom_line_is_not_said) {
+    fake_t *base = start();
+    fshost_t *h = host();
+    fake_t *mute = new_fake("mute");
+    CHECK(fshost_open(h, &fake_ops, mute, &mute->scr, NULL));
+    pass();
+    refuse_over = SCREEN_ROW_BYTES_FOR(80);
+    resize_to(30, 200);
+    CHECK_EQ(h->cols_refused, 200);
+    pass();
+    CHECK_EQ(h->cols_refused, 0);
+    CHECK_EQ(mute->cols, 80);
+    CHECK_EQ(mute->rows, 30);
+    draw_all(mute);
+    CHECK(shows("<mute>"));
+    key('q');
+    pass();
+    pass();
+    CHECK_EQ(base->prompt.msg[0], '\0');
+    job(&sh, job_arg, true);
+    CHECK_EQ(host_blocks, 0);
 }
 
 // A narrower terminal keeps the scratch it has, and so does one made wider again within it:
@@ -899,6 +1008,8 @@ TEST_MAIN(
     RUN(a_wider_terminal_gets_a_bigger_row_scratch);
     RUN(the_row_scratch_stops_at_the_widest_screen);
     RUN(a_bigger_row_scratch_refused_keeps_the_old_width);
+    RUN(a_refusal_waits_for_an_empty_bottom_line);
+    RUN(a_refusal_on_a_view_without_a_bottom_line_is_not_said);
     RUN(a_narrower_terminal_keeps_the_row_scratch);
     RUN(a_row_cut_short_goes_out_whole_before_the_row_scratch_is_replaced);
     RUN(a_screen_is_never_wider_than_its_row_scratch);
