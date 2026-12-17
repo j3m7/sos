@@ -49,11 +49,15 @@ typedef struct {
     // Row i as text: a C string into `out` (`cap` bytes), for `cols` columns. Plain text: the
     // list lays it out as the editor and the pager do (screen_put_text(): what a terminal could
     // act on shows as '?'), cuts it to the width and searches it. Columns: list_cell().
+    // The search looks in this text, all of it: leave the cutting of the row's last part (a
+    // subject) to the list, and what is past the screen's edge can still be found.
     void (*row)(void *ctx, size_t i, char *out, size_t cap, size_t cols);
     // LIST_* flags for row i. NULL: plain.
     unsigned (*attr)(void *ctx, size_t i);
-    // A frame is about to ask for rows [first, first + n): a source that reads its rows from
-    // the card can read them in one go. NULL: not told.
+    // The rows asked for next are in [first, first + n): told before every frame (the rows on
+    // screen) and before every step of a search (up to LIST_SCAN_ROWS rows), so a source that
+    // reads its rows from the card can read them in one go and keep them. No row is asked for
+    // outside the last window told. NULL: not told.
     void (*window)(void *ctx, size_t first, size_t n);
     void *ctx;
 } list_source_t;
@@ -96,12 +100,14 @@ typedef struct {
         bool timed;
     } scan;
 
-    char text[LIST_TEXT_MAX];   // the row being drawn or searched
+    char text[LIST_TEXT_MAX];   // the row being drawn or searched (nothing to read between calls)
 } list_t;
 
-// Start on `src`, the cursor on the first row. `title` is shown in the status row; `keys`
-// are the program's own (a string that outlives the list; not digits, nor the list's keys
-// above), "" or NULL for none. Nothing is allocated: the list is all in *l.
+// Start on `src`, the cursor on the first row. `title` is shown in the status row (up to 47
+// bytes); `keys` are the program's own: printable ASCII characters (not digits, nor the
+// list's keys above; no Tab, arrows or control keys, which the list keeps or drops), in a
+// string that outlives the list; "" or NULL for none. Nothing is allocated: the list is all in
+// *l.
 void list_init(list_t *l, const char *title, list_source_t src, const char *keys);
 
 // Handle one key: a byte or a KEY_* code (keys.h). Returns what the caller must do next. While
@@ -117,20 +123,27 @@ void list_step(list_t *l, uint64_t now_us);
 
 // The cursor's row, or LIST_NO_ROW when the list is empty.
 size_t list_cursor(const list_t *l);
-// Put the cursor on row i (clamped to the last row).
+// Move the cursor to row i (clamped to the last row); the list scrolls only as far as it must.
 void list_goto(list_t *l, size_t i);
 
-// The rows changed underneath (added, removed, or what they show): the count is asked again
-// and everything is drawn again. `cursor`: where the cursor's item is now, if the program can
-// say (it noted list_cursor()'s item before the change); LIST_KEEP for the same index. Either
-// is clamped to the rows there are, and the cursor keeps its place on the screen where it can.
-// A search in progress is stopped.
+// What rows show changed (a tag, a flag) but none came or went: drawn again. The count isn't
+// asked, and a search in progress goes on.
+void list_redraw(list_t *l);
+
+// Rows came or went underneath: the count is asked again and everything is drawn again.
+// `cursor` says where the cursor's item is now, if the program can say (it noted
+// list_cursor()'s item before the change); LIST_KEEP for the same index. It is not a way to
+// move the cursor: the item stays on the row of the screen it was on, and the list scrolls
+// under it (new rows above don't move what is being looked at). To move on to another row
+// afterwards ("delete, then the next one"), call list_goto(). Either is clamped to the rows
+// there are. A search in progress is stopped, with a message.
 void list_changed(list_t *l, size_t cursor);
 
 // The terminal's size, from the cursor position report; clamped to screen.h's limits.
 void list_resize(list_t *l, int rows, int cols);
 
-// The program's own words in the status row ("3 new", "syncing"), up to 47 bytes.
+// The program's own words in the status row ("3 new", "syncing"), up to 47 bytes. This and the
+// three below draw only if what is shown changes, so they may be called at every step.
 void list_set_status(list_t *l, const char *text);
 // What to show when there are no rows ("no messages"); a string that outlives the list.
 void list_set_empty(list_t *l, const char *text);
@@ -141,7 +154,8 @@ void list_set_log_waiting(list_t *l, int n);
 
 // For a source's row(): `text` appended to out at n as one cell of `width` columns, cut to it
 // and padded with spaces, by the screen's own measure (a wide character is two columns; what
-// would show as '?' is put as '?'). Returns the new n; `out` stays a C string within `cap`.
+// would show as '?' is put as '?'). Returns the new n, always under `cap`; `out` stays a C
+// string within `cap`.
 size_t list_cell(char *out, size_t cap, size_t n, const char *text, size_t width);
 
 // Terminal output goes through the screen: screen_draw(&l->scr, ...) until screen_drawn().

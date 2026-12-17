@@ -39,8 +39,8 @@ typedef struct {
     size_t win_first, win_n;                // the last window told
     long windows;
     size_t cols;                            // the width the last row was asked for
-    bool outside;                           // a drawn row was outside the window told
-    bool drawing;
+    bool outside;                           // a row was asked for outside the window told
+    bool no_nul;                            // rows fill the buffer and don't end their text
 } src_t;
 
 static src_t source;
@@ -58,8 +58,12 @@ static void src_row(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
         s->lowest = i;
     if (i > s->highest)
         s->highest = i;
-    if (s->drawing && (i < s->win_first || i >= s->win_first + s->win_n))
+    if (i < s->win_first || i >= s->win_first + s->win_n)
         s->outside = true;
+    if (s->no_nul) {
+        memset(out, 'x', cap);
+        return;
+    }
     const char *t = s->special ? s->special(i) : NULL;
     if (t)
         snprintf(out, cap, "%s", t);
@@ -106,13 +110,11 @@ static void plain(void) {
 
 static void draw_in(size_t piece) {
     static char out[65536];
-    source.drawing = true;
     while (!screen_drawn(&ls.scr)) {
         size_t n = screen_draw(&ls.scr, out, piece);
         CHECK(n > 0);
         t_feed(out, n);
     }
-    source.drawing = false;
 }
 
 static void draw(void) {
@@ -835,6 +837,182 @@ TEST(the_status_row_has_the_programs_words_and_the_log_count) {
     CHECK(strstr(status(), "a?[2Jb | 12/480") != NULL);
 }
 
+// "Tag this row, then on to the next": what a row shows changes, then the cursor moves. The bar
+// moves down the screen; list_changed() with the next index would scroll the list under a bar
+// that stays (its `cursor` is where the item went, not a move).
+TEST(a_redraw_then_goto_moves_the_bar) {
+    plain();
+    open_list(100, 11, 40, "t");
+    keys("jjj");
+    draw();
+    CHECK_EQ(bar(), 3);
+    for (int i = 0; i < 4; i++) {
+        size_t at = list_cursor(&ls);
+        forget_asks();
+        list_redraw(&ls);
+        draw();
+        CHECK_EQ(source.asked, 10);                 // every row on screen is asked for again
+        list_goto(&ls, at + 1);
+        draw();
+    }
+    CHECK_EQ(ls.cursor, 7);
+    CHECK_EQ(ls.top, 0);
+    CHECK_EQ(bar(), 7);
+    list_goto(&ls, 5000);                           // clamped at once, not at the next frame
+    CHECK_EQ(list_cursor(&ls), 99);
+    draw();
+    CHECK_EQ(bar(), 9);
+    key('g');                                       // a search goes on through a redraw
+    keys("/nothing like it\r");
+    CHECK(list_busy(&ls));
+    list_redraw(&ls);
+    CHECK(list_busy(&ls));
+    finish();
+    draw();
+    CHECK(!strcmp(status(), "not found"));
+}
+
+// A program may set its words at every step: the same ones again start no frame, so the source
+// is not asked for the screen's rows again.
+TEST(setting_the_same_words_again_draws_nothing) {
+    plain();
+    open_list(50, 10, 40, "");
+    list_set_status(&ls, "syncing");
+    list_set_empty(&ls, "no rows");
+    draw();
+    forget_asks();
+    static char again[] = "no rows";                // another string with the same words
+    list_set_status(&ls, "syncing");
+    list_set_empty(&ls, "no rows");
+    list_set_empty(&ls, again);
+    list_set_log_waiting(&ls, 0);
+    list_message(&ls, "");
+    CHECK(screen_drawn(&ls.scr));
+    list_message(&ls, "3 new");
+    CHECK(!screen_drawn(&ls.scr));
+    draw();
+    forget_asks();
+    list_message(&ls, "3 new");
+    CHECK(screen_drawn(&ls.scr));
+    CHECK_EQ(source.asked, 0);
+    list_set_status(&ls, "done");                   // other words do
+    CHECK(!screen_drawn(&ls.scr));
+    draw();
+    list_set_empty(&ls, NULL);
+    CHECK(!screen_drawn(&ls.scr));
+    draw();
+    list_set_empty(&ls, NULL);
+    CHECK(screen_drawn(&ls.scr));
+}
+
+// A search tells the source which rows each step reads, as a frame does, and a step ends at
+// the list's last row so that they are one run.
+TEST(a_search_tells_the_source_its_rows_first) {
+    plain();
+    source.special = far_needle;                    // row 15000 of 20000
+    open_list(20000, 10, 40, "");
+    key('G');
+    draw();
+    forget_asks();
+    keys("/far\r");                                 // from the last row: on from the first
+    CHECK_EQ(source.windows, 1);
+    CHECK_EQ(source.win_first, 0);
+    CHECK_EQ(source.win_n, LIST_SCAN_ROWS);
+    CHECK_EQ(source.asked, LIST_SCAN_ROWS);
+    list_step(&ls, clock_us += 1000);
+    CHECK_EQ(source.windows, 2);
+    CHECK_EQ(source.win_first, LIST_SCAN_ROWS);
+    finish();
+    CHECK_EQ(ls.cursor, 15000);
+    CHECK(!source.outside);
+    list_goto(&ls, 19990);
+    draw();
+    forget_asks();
+    keys("/far\r");                                 // nine rows to the end: a short step
+    CHECK_EQ(source.win_first, 19991);
+    CHECK_EQ(source.win_n, 9);
+    CHECK_EQ(source.asked, 9);
+    CHECK(list_busy(&ls));
+    list_step(&ls, clock_us += 1000);
+    CHECK_EQ(source.win_first, 0);
+    CHECK_EQ(source.win_n, LIST_SCAN_ROWS);
+    finish();
+    CHECK(!source.outside);
+    CHECK_EQ(ls.cursor, 15000);
+    draw();
+    CHECK(!strcmp(status(), "search wrapped around"));
+    CHECK(!source.outside);
+    plain();
+}
+
+// A source that fills the buffer and leaves its text without an end: the list ends it.
+TEST(a_row_without_its_end_is_ended) {
+    plain();
+    open_list(3, 10, 40, "");
+    source.no_nul = true;
+    draw();
+    CHECK_EQ(strlen(t_line(0)), 40);
+    keys("/y\r");
+    finish();
+    draw();
+    CHECK(!strcmp(status(), "not found"));
+    keys("/xxx\r");
+    finish();
+    CHECK_EQ(ls.cursor, 1);
+    source.no_nul = false;
+}
+
+static const char *zed(size_t i) {
+    return i == 3 ? "A to Z, PIZZA" : NULL;
+}
+
+TEST(case_is_ignored_from_a_to_z) {
+    plain();
+    source.special = zed;
+    open_list(10, 10, 40, "");
+    keys("/a to z, pizza\r");
+    finish();
+    CHECK_EQ(ls.cursor, 3);
+    key('g');
+    keys("/Pizza\r");                               // a capital: "PIZZA" is not "Pizza"
+    finish();
+    CHECK_EQ(ls.cursor, 0);
+    draw();
+    CHECK(!strcmp(status(), "not found"));
+    plain();
+}
+
+// The title and the program's words are cut where a character ends, and words cut on a narrow
+// screen where a wide character doesn't fit leave the row its full width.
+#define WIDE "\xe6\x97\xa5"
+TEST(the_status_rows_texts_are_cut_on_a_character) {
+    plain();
+    open_list(480, 10, 120, "");
+    list_source_t src = ls.src;
+    list_init(&ls, WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE,
+              src, "");                             // 48 bytes: one more than fits
+    screen_set_row(&ls.scr, row_scratch);
+    list_resize(&ls, 10, 120);
+    // 49 bytes: two more than fit
+    list_set_status(&ls, "x\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"
+                         "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"
+                         "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9");
+    draw();
+    CHECK(strchr(status(), '?') == NULL);
+    CHECK(strstr(status(), WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE
+                           WIDE " ") != NULL);      // 15 of the 16
+    CHECK(strstr(status(), "\xc3\xa9 | 1/480") != NULL);
+    t_reset(10, 20);
+    list_resize(&ls, 10, 20);
+    list_goto(&ls, 11);
+    list_set_status(&ls, "a" WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE);
+    draw();
+    // 13 columns before " 12/480": one is the space, "a" and five wide ones take 11, and the
+    // sixth doesn't fit the last one.
+    CHECK(!strcmp(status(), "a" WIDE WIDE WIDE WIDE WIDE "  12/480"));
+    CHECK(t_rev[9][19]);                            // the row is whole to its last column
+}
+
 TEST(a_message_lasts_until_the_next_key) {
     plain();
     open_list(10, 10, 40, "");
@@ -942,6 +1120,12 @@ TEST_MAIN(
     RUN(cells_line_up_columns);
     RUN(a_row_longer_than_the_buffer_is_cut);
     RUN(the_status_row_has_the_programs_words_and_the_log_count);
+    RUN(a_redraw_then_goto_moves_the_bar);
+    RUN(setting_the_same_words_again_draws_nothing);
+    RUN(a_search_tells_the_source_its_rows_first);
+    RUN(a_row_without_its_end_is_ended);
+    RUN(case_is_ignored_from_a_to_z);
+    RUN(the_status_rows_texts_are_cut_on_a_character);
     RUN(a_message_lasts_until_the_next_key);
     RUN(frames_in_small_pieces_show_the_same);
     RUN(a_new_size_keeps_the_cursor_on_screen);

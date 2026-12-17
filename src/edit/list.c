@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/utf8cut.h"
 #include "shell/keys.h"
 
 #define CTRL(c) ((c) & 0x1f)
@@ -36,7 +37,7 @@ void list_init(list_t *l, const char *title, list_source_t src, const char *keys
     memset(l, 0, sizeof(*l));
     l->src = src;
     l->keys = keys ? keys : "";
-    snprintf(l->title, sizeof(l->title), "%s", title);
+    utf8_copy(l->title, sizeof(l->title), title);       // cut on a character's boundary
     prompt_init(&l->prompt);
     screen_init(&l->scr, begin_frame, render_row, cursor_at, l);
     l->count = src.count(src.ctx);
@@ -46,19 +47,31 @@ void list_resize(list_t *l, int rows, int cols) {
     screen_resize(&l->scr, rows, cols);
 }
 
+// The setters draw only when what is shown changes: a frame asks the source for every row on
+// screen, and a program may set the same words at every step.
 void list_message(list_t *l, const char *msg) {
+    char was[PROMPT_MSG_MAX];
+    memcpy(was, l->prompt.msg, sizeof(was));
+    bool progress = l->prompt.keep;
     prompt_message(&l->prompt, msg);
-    changed(l);
+    if (progress || strcmp(was, l->prompt.msg))
+        changed(l);
 }
 
 void list_set_status(list_t *l, const char *text) {
-    snprintf(l->status, sizeof(l->status), "%s", text ? text : "");
-    changed(l);
+    char now[sizeof(l->status)];
+    utf8_copy(now, sizeof(now), text ? text : "");
+    if (strcmp(now, l->status)) {
+        strcpy(l->status, now);
+        changed(l);
+    }
 }
 
 void list_set_empty(list_t *l, const char *text) {
+    bool same = text == l->empty || (text && l->empty && !strcmp(text, l->empty));
     l->empty = text;
-    changed(l);
+    if (!same)
+        changed(l);
 }
 
 void list_set_log_waiting(list_t *l, int n) {
@@ -87,6 +100,10 @@ void list_goto(list_t *l, size_t i) {
 
 bool list_busy(const list_t *l) {
     return l->scan.on;
+}
+
+void list_redraw(list_t *l) {
+    changed(l);
 }
 
 void list_changed(list_t *l, size_t cursor) {
@@ -132,21 +149,30 @@ static bool row_matches(list_t *l, size_t i) {
     return false;
 }
 
+static void scan_end(list_t *l, const char *msg) {
+    l->scan.on = false;
+    prompt_message(&l->prompt, msg);
+    changed(l);
+}
+
 // Look at up to LIST_SCAN_ROWS more rows; the search ends on a match or when every row was seen.
+// A step stops at the list's last row, so its rows are one run the source is told of first
+// (window(), as before a frame): a search that wraps goes on from the first row at the next step.
 static void scan_some(list_t *l) {
-    for (int budget = LIST_SCAN_ROWS; budget > 0 && l->scan.on; budget--) {
-        if (!l->scan.left) {
-            l->scan.on = false;
-            prompt_message(&l->prompt, "not found");
-            break;
-        }
+    size_t n = l->count - l->scan.i;
+    if (n > LIST_SCAN_ROWS)
+        n = LIST_SCAN_ROWS;
+    if (n > l->scan.left)
+        n = l->scan.left;
+    if (n && l->src.window)
+        l->src.window(l->src.ctx, l->scan.i, n);
+    for (; n; n--) {
         size_t i = l->scan.i;
         l->scan.left--;
         if (row_matches(l, i)) {
-            l->scan.on = false;
             l->cursor = i;
-            prompt_message(&l->prompt, l->scan.wrapped ? "search wrapped around" : "");
-            break;
+            scan_end(l, l->scan.wrapped ? "search wrapped around" : "");
+            return;
         }
         if (i + 1 >= l->count) {
             l->scan.i = 0;
@@ -155,8 +181,8 @@ static void scan_some(list_t *l) {
             l->scan.i = i + 1;
         }
     }
-    if (!l->scan.on)
-        changed(l);
+    if (!l->scan.left)
+        scan_end(l, "not found");
 }
 
 // Search for last_find from the row after the cursor, round to the cursor's own.

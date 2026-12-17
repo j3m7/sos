@@ -54,8 +54,10 @@ static void view_key(fshost_t *h, void *self, int key) {
 // The client's work, then a piece of a search: FSHOST_NOW while one runs.
 static uint64_t view_step(fshost_t *h, void *self) {
     fslist_t *v = self;
+    int depth = fshost_depth(h);
     uint64_t due = v->client->step ? v->client->step(h, v, v->arg) : FSHOST_NONE;
-    if (h->closing)                         // the client closed it: not another row read
+    // The client closed it, or opened a view on top: not another row read.
+    if (h->closing || fshost_depth(h) != depth)
         return due;
     if (list_busy(&v->list)) {
         list_step(&v->list, shell_now_us());

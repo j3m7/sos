@@ -43,7 +43,11 @@ static int size_rows, size_cols;
 static int log_held;
 
 void fsterm_enter(shell_t *sh, fsterm_t *t) { (void)sh; (void)t; }
-void fsterm_ask_size(fsterm_t *t) { (void)t; }
+static int size_asks;
+void fsterm_ask_size(fsterm_t *t) {
+    (void)t;
+    size_asks++;
+}
 bool fsterm_attached(shell_t *sh, fsterm_t *t, screen_t *scr, int key) {
     (void)sh; (void)t; (void)scr; (void)key;
     return false;
@@ -105,9 +109,13 @@ static const char *release_mark;
 static int released_marked, released;
 void __real_heap_release(heap_tag_t tag, void *p);
 void __wrap_heap_release(heap_tag_t tag, void *p);
+static void *view_block;                    // the view's own, to see when it goes back
+static char events[96];                     // "freed" (the view's block), "closed", "result"
 void __wrap_heap_release(heap_tag_t tag, void *p) {
     if (p)
         released++;
+    if (p && p == view_block)
+        strcat(events, "freed ");
     if (p && release_mark) {
         size_t n = malloc_usable_size(p), m = strlen(release_mark);
         for (size_t i = 0; i + m <= n; i++)
@@ -136,11 +144,10 @@ typedef struct {
     // What its step does.
     int arrive;                             // this many messages come in at the next step
     uint64_t next_step;                     // what the step answers
-    bool step_closes;
+    bool step_closes, step_opens;
 } folder_t;
 
 static folder_t folder;
-static char events[96];                     // "closed" and "result", in order
 static shell_t sh;
 static fslist_t *view;                      // the list under test, while it is open
 
@@ -256,6 +263,11 @@ static uint64_t folder_step(fshost_t *h, fslist_t *v, void *arg) {
         fshost_close(h, 3);
         return FSHOST_NONE;
     }
+    if (f->step_opens) {
+        f->step_opens = false;
+        folder_open(h, v, arg, 0);
+        return FSHOST_NONE;
+    }
     if (f->arrive) {                        // new mail: on top, so every row moves down
         size_t at = list_cursor(fslist_list(v));
         memmove(&f->ids[f->arrive], &f->ids[0], f->n * sizeof(f->ids[0]));
@@ -310,6 +322,7 @@ static void reset(size_t n) {
     events[0] = '\0';
     job = NULL;
     view = NULL;
+    view_block = NULL;
     host = NULL;
     running = false;
     no_block = false;
@@ -339,6 +352,7 @@ static void open_folder_with(size_t n, const fslist_client_t *client) {
     host = fshost_new();
     view = fslist_new(client, &folder, "inbox", folder_source(), "tdmx");
     CHECK(host && view);
+    view_block = view;
     fslist_run(view, host, &sh);
     CHECK(job != NULL);
     pass();
@@ -480,6 +494,17 @@ TEST(q_closes_it_with_result_0) {
     CHECK_EQ(folder.closed, 1);
     CHECK(!folder.cancelled);
     CHECK_EQ(released, 2);                  // the view and the host
+    CHECK(!strcmp(events, "freed closed "));    // the program hears once the view's memory is back
+}
+
+// Ctrl-L is the list's "draw again": through the view, the terminal is asked its size.
+TEST(ctrl_l_asks_the_terminal_its_size) {
+    open_folder(30);
+    int before = size_asks;
+    key(0x0c);
+    CHECK_EQ(size_asks, before + 1);
+    CHECK(running);
+    CHECK(!job(&sh, job_arg, true));
 }
 
 TEST(the_session_going_away_closes_it_cancelled) {
@@ -514,6 +539,44 @@ TEST(the_host_steps_a_search_to_its_end) {
     CHECK(strstr(status(), "390/400") != NULL);
     CHECK_EQ(strlen(t_rev_line(22)), 80);
     CHECK(strstr(t_line(22), "message 390") != NULL);
+    CHECK(!job(&sh, job_arg, true));
+}
+
+// The clock the list counts a search's progress by is the shell's: the status row's count
+// moves on after a second of it, not before.
+TEST(a_searchs_progress_follows_the_clock) {
+    open_folder(FOLDER_MAX);
+    now_us = 5000000;
+    type("/no such row\r");                 // a step in the key, one in its pass
+    CHECK(strstr(status(), "searching: 128 of 400") != NULL);
+    pass();
+    CHECK(strstr(status(), "searching: 128 of 400") != NULL);   // 192 by now, not shown yet
+    now_us += LIST_PROGRESS_US;
+    pass();
+    CHECK(list_busy(fslist_list(view)));
+    CHECK(strstr(status(), "searching: 256 of 400") != NULL);
+    CHECK(!job(&sh, job_arg, true));
+}
+
+// The program's step opens a view over the list while a search runs: the search waits under
+// it, from that step on, and goes on when the list is on top again.
+TEST(a_search_waits_while_the_list_is_covered) {
+    open_folder(FOLDER_MAX);
+    type("/message 390\r");
+    list_t *l = fslist_list(view);
+    CHECK(list_busy(l));
+    long asked = folder.rows_asked;
+    folder.step_opens = true;
+    pass();
+    CHECK_EQ(fshost_depth(host), 2);
+    pass();
+    pass();
+    CHECK_EQ(folder.rows_asked, asked);     // not a row read since
+    CHECK(list_busy(l));
+    key('0');                               // the view on top closes
+    for (int i = 0; i < 20 && list_busy(l); i++)
+        pass();
+    CHECK_EQ(list_cursor(l), 389);
     CHECK(!job(&sh, job_arg, true));
 }
 
@@ -584,6 +647,7 @@ static void under_key(fshost_t *h, void *self, int k) {
     if (k == 'l') {
         view = fslist_new(&folder_client, &folder, "inbox", folder_source(), "tdmx");
         CHECK(view != NULL);
+        view_block = view;
         if (!fslist_show(view, h)) {
             fslist_discard(view);
             view = NULL;
@@ -624,7 +688,7 @@ TEST(the_list_over_another_view_closes_with_a_result) {
     CHECK(running);
     CHECK_EQ(fshost_depth(host), 1);
     CHECK_EQ(under_result, 42);
-    CHECK(!strcmp(events, "closed result "));   // the folder is settled before the result
+    CHECK(!strcmp(events, "freed closed result "));     // the folder is settled before the result
     key('l');                               // again, left with q
     key('q');
     CHECK_EQ(under_result, 0);
@@ -759,6 +823,9 @@ TEST_MAIN(
     RUN(the_programs_keys_come_with_the_row);
     RUN(a_key_for_the_tagged_rows_says_so);
     RUN(q_closes_it_with_result_0);
+    RUN(ctrl_l_asks_the_terminal_its_size);
+    RUN(a_searchs_progress_follows_the_clock);
+    RUN(a_search_waits_while_the_list_is_covered);
     RUN(the_session_going_away_closes_it_cancelled);
     RUN(the_host_steps_a_search_to_its_end);
     RUN(a_search_is_stopped_not_the_list);

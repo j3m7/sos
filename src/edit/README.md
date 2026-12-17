@@ -90,16 +90,19 @@ screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated
 
 - **The source:** `count()`, asked when the list starts and at `list_changed()` only; `row(i)`,
   the row as plain text into the list's one buffer (`LIST_TEXT_MAX`, 512 bytes); `attr(i)`, bold,
-  dim or underline (unread, deleted); and `window(first, n)`, told before each frame which rows
-  are coming, so a source that reads fixed-size records from the card (the mail index, #961) can
-  read the screenful in one go. Every frame asks for every row on screen (the frame driver then
-  sends only the rows whose content changed), so a source whose rows cost a card read should
-  keep the window it was told.
+  dim or underline (unread, deleted); and `window(first, n)`: the rows asked for next, told
+  before every frame (the rows on screen) and before every step of a search (up to 64 rows). No
+  row is asked for outside the last window told, so a source that reads fixed-size records from
+  the card (the mail index, #961) reads each window in one go and keeps it. It should: every
+  frame asks for every row on screen (the frame driver then sends only the rows whose content
+  changed).
 - **Rows are text, not terminal output.** The list lays a row out with `screen_put_text()`, as
-  the editor and the pager do: what a terminal could act on shows as `?`, a wide character cut
-  by the edge as spaces. So a sender's name or a subject can't reach the terminal, and one
-  function decides it for every list. `list_cell()` builds columns that line up by the same
-  measure (a name with CJK or combining characters takes the columns it shows in).
+  the editor and the pager do: what a terminal could act on shows as `?`, and the row ends
+  before a wide character the edge would cut. So a sender's name or a subject can't reach the
+  terminal, and one function decides it for every list. `list_cell()` builds columns that line
+  up by the same measure (a name with CJK or combining characters takes the columns it shows
+  in). The list cuts the row to the width; a source that leaves its last column (a subject)
+  uncut lets the search find what is past the screen's edge.
 - **The screen:** the list's rows, the cursor's in reverse video across the whole width (the
   terminal's own cursor is hidden), and one bottom row. That row is the status (the title, the
   program's own words, the console's held log count, the position `12/480`; on a narrow screen
@@ -109,7 +112,9 @@ screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated
   Home, `G` or End, a number then Enter (that row), `/` (also Ctrl-F and Ctrl-W) to search and `n`
   to search again, Ctrl-L to redraw, `q` (also Ctrl-Q and Ctrl-X) to leave. Enter and the keys
   the program names at `list_init()` are the program's: `list_key()` answers `LIST_OPEN` or
-  `LIST_KEY`, and the program reads the cursor's row.
+  `LIST_KEY`, and the program reads the cursor's row. A program's keys are printable ASCII
+  characters; it can't yet take Tab, the left and right arrows or control keys, nor ask a
+  question of its own in the bottom row (#1364).
 - **Tags** are the program's to keep, by whatever names its rows (a message's UID), since the
   list only knows indexes and those move. What the list does for them: `;` before one of the
   program's keys hands that key over as "for the tagged rows" (`list_for_tagged()`), as in mutt.
@@ -125,7 +130,14 @@ screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated
   now, if the program can say (it noted `list_cursor()`'s item before the change); `LIST_KEEP`
   keeps the index. Either way the cursor is clamped to the rows there are and stays on the same
   row of the screen where it can, so new mail coming in above doesn't move what the user is
-  looking at. A search under way is stopped, with a message.
+  looking at. It follows that `cursor` is not a way to move: "delete, then on to the next row"
+  is `list_changed()` and then `list_goto()`, which moves the bar. A search under way is
+  stopped, with a message.
+- **Rows that only show something else** (a tag, a flag): `list_redraw()`. The count isn't
+  asked and a search goes on.
+- **The setters** (`list_set_status()`, `list_message()`, `list_set_empty()`,
+  `list_set_log_waiting()`) start a frame only when what is shown changes, so a program can set
+  its words at every step without the screen's rows being read again.
 
 ## `fshost.c`: the full-screen host (#963)
 
@@ -218,7 +230,9 @@ program's goes to its **client** (`fslist_client_t`, every callback optional):
   pager, `fsedit_show()`).
 - **`key`**: one of the program's keys, with the cursor's row and whether `;` came before it.
 - **`step`**: once a pass while the list is on top, for work without a key (a sync it follows,
-  then `list_changed()`); it returns when it next has such work, as a view's step does.
+  then `list_changed()`); it returns when it next has such work, as a view's step does. The host
+  steps only the top view: under a message being read, neither the client's step nor a search
+  runs.
 - **`result`**: the view opened on top closed, with its result (a message was deleted from the
   reader, a draft saved). The list is drawn again whole after it.
 - **`closed`**, once, after the view and its memory are gone: free the program's own state.

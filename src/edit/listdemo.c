@@ -82,9 +82,12 @@ static unsigned demo_attr(void *ctx, size_t i) {
     return (item % 4 == 0 ? LIST_BOLD : 0) | (item % 10 == 0 ? LIST_DIM : 0);
 }
 
-static void show_tagged(demo_t *d) {
-    char text[24] = "";
-    if (d->tagged)
+// The status row's words: the sync while one runs, else how many rows are tagged.
+static void show_status(demo_t *d) {
+    char text[32] = "";
+    if (d->sync_left)
+        snprintf(text, sizeof(text), "syncing %d/%d", SYNC_TIMES - d->sync_left, SYNC_TIMES);
+    else if (d->tagged)
         snprintf(text, sizeof(text), "%u tagged", d->tagged);
     list_set_status(fslist_list(d->view), text);
 }
@@ -105,7 +108,7 @@ static void remove_rows(demo_t *d, bool (*gone)(const demo_t *d, uint16_t entry)
     }
     d->n = kept;
     list_changed(l, now);
-    show_tagged(d);
+    show_status(d);
 }
 
 static bool gone_tagged(const demo_t *d, uint16_t entry) {
@@ -240,6 +243,7 @@ static void demo_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, boo
     if (key == 's') {
         d->sync_left = SYNC_TIMES;
         d->sync_at = shell_now_us();
+        show_status(d);
         return;
     }
     if (key == 'd' && tagged) {
@@ -257,8 +261,9 @@ static void demo_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, boo
             d->tagged++;
         else
             d->tagged--;
-        list_changed(l, i + 1);         // on to the next row (clamped on the last)
-        show_tagged(d);
+        list_redraw(l);                 // the row shows its tag: no row came or went
+        list_goto(l, i + 1);            // on to the next row (clamped on the last)
+        show_status(d);
     } else if (key == 'd') {
         d->opened = d->items[i] & ~TAGGED;
         remove_rows(d, gone_opened);
@@ -278,16 +283,13 @@ static uint64_t demo_step(fshost_t *h, fslist_t *v, void *arg) {
     if (!arrive(d, 2)) {
         d->sync_left = 0;
         list_message(l, "sync stopped: no room for more items");
-        show_tagged(d);
+        show_status(d);
         return FSHOST_NONE;
     }
-    if (--d->sync_left) {
-        char text[32];
-        snprintf(text, sizeof(text), "syncing %d/%d", SYNC_TIMES - d->sync_left, SYNC_TIMES);
-        list_set_status(l, text);
+    d->sync_left--;
+    show_status(d);
+    if (d->sync_left)
         return d->sync_at;
-    }
-    show_tagged(d);
     list_message(l, "sync done: 20 new items");
     return FSHOST_NONE;
 }

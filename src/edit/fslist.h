@@ -32,7 +32,10 @@ typedef struct {
     void (*key)(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, bool tagged);
     // Once a pass while the list is on top: the program's work without a key (a sync it
     // follows). Returns when it next has such work, as a view's step does (fshost.h):
-    // FSHOST_NOW, a time, or FSHOST_NONE. NULL: FSHOST_NONE.
+    // FSHOST_NOW, a time, or FSHOST_NONE. NULL: FSHOST_NONE. Not called while another view
+    // covers the list (the host steps only the top view), and a search waits then too: work
+    // that must go on under a message being read belongs to the view on top, or outside the
+    // views.
     uint64_t (*step)(fshost_t *h, fslist_t *v, void *arg);
     // The view opened on top of the list closed with this result (the list is drawn again
     // whole after this). NULL: ignored.
