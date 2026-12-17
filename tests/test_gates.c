@@ -187,8 +187,9 @@ static const count_t expected[] = {
     {"core/psramtest_board.c", 0, 0, 1, 0, 0},
     {"fs/ext4_test_board.c", 1, 0, 0, 0, 0},       // ext4: the word is SHELL_ROOT too
     // The file credential: files_cred() gives the user to files_cred_of(), which asks
-    // shell_user_is_root(), the one rule, for shells and SFTP both.
-    {"files/files.c", 0, 0, 1, 0, 0},
+    // shell_user_is_root(), the one rule, for shells and SFTP both; and files_note_change() records
+    // only a root shell's change of a protected path.
+    {"files/files.c", 0, 0, 2, 0, 0},
     // Channels: not the user.
     {"cron/cron_board.c", 0, 0, 0, 0, 1},          // the session name
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold

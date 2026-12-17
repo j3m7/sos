@@ -125,6 +125,7 @@ files_card_t files_card(void) { return 1; }
 files_hold_t files_hold(void) { return 1; }
 void files_release(files_hold_t hold) { (void)hold; }
 bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh; (void)path; return true; }
+bool files_change_allowed(shell_t *sh, const char *path) { (void)sh; (void)path; return true; }
 // Who the shell is to the layer: what the test sets, and which shell asked.
 static const fs_cred_t *cred = &FS_USER;
 static const shell_t *cred_asked_by;

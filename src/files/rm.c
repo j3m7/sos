@@ -147,7 +147,7 @@ static void left(shell_t *sh, rmr_job_t *j, const char *path, const char *name, 
 // (files_cred()), the result worded by fs_strerror().
 static void delete_entry(shell_t *sh, rmr_job_t *j, bool dir) {
     const char *path = walk_path(&j->walk);
-    if (!files_write_allowed(sh, path)) {
+    if (!files_change_allowed(sh, path)) {
         left(sh, j, path, NULL, "not allowed to change this path (needs root)");
         return;
     }
@@ -289,8 +289,10 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
         rj->tree = j;
         return;
     }
-    if (err == FS_OK)
+    if (err == FS_OK) {
+        files_note_change(sh, path);        // refusal() asked the rule; this is the removal
         err = fs_remove(files_cred(sh), path);
+    }
     if (err == FS_OK) {
         if (rj->verbose)
             say(sh, false, "deleted ", path, dir ? "/" : "", NULL);

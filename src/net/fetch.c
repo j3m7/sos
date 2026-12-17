@@ -536,7 +536,7 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
         shell_eprintf(sh, "fetch: path too long\n");
         return false;
     }
-    if (!files_write_allowed(sh, j->path) || !files_write_allowed(sh, j->part)) {
+    if (!files_change_allowed(sh, j->path) || !files_change_allowed(sh, j->part)) {
         shell_eprintf(sh, "fetch: %s: not allowed to change this path (needs root)\n", j->path);
         return false;
     }

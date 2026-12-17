@@ -374,6 +374,12 @@ struct shell {
     uint64_t last_input_us;     // shell_now_us() when something was last read from the channel or
                                 // a question was posed: the idle clock of a question (question.c)
     unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
+    // The record of a root shell's file commands (files_note_change(), files.c): the line that
+    // last recorded a change of a protected path (a value of `lines`, 0: none yet), a short hash
+    // of its path, and whether "and more" was said, so a line is recorded once.
+    unsigned rec_line;
+    uint16_t rec_hash;
+    bool rec_more;
     // Who the shell is (docs/design/users.md §6.1), set when it is bound: root on the console, the
     // session's user over SSH (shell_set_user()), nobody for the shells of cron and Lua. It stays
     // with the shell when it moves to another channel (shell_rebind()).

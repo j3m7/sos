@@ -685,8 +685,8 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     }
     if (to_out) {
         // no archive on the card: nothing to check, replace or protect
-    } else if (!strcmp(arc, "/") || !files_write_allowed(sh, arc) ||
-               !files_write_allowed(sh, part)) {
+    } else if (!strcmp(arc, "/") || !files_change_allowed(sh, arc) ||
+               !files_change_allowed(sh, part)) {
         shell_eprintf(sh, "tar: %s: not allowed to change this path (needs root)\n", archive);
         shell_job_failed(sh);
         return;

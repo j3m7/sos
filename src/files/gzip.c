@@ -169,7 +169,7 @@ static __attribute__((noinline)) fs_err_t stat_at(shell_t *sh, const char *path,
 
 // For gunzip and gzip: may this shell change `path`? Says so if not.
 static bool may_write(shell_t *sh, const gzjob_t *j, const char *path) {
-    if (files_write_allowed(sh, path))
+    if (files_change_allowed(sh, path))
         return true;
     shell_eprintf(sh, "%s: %s: not allowed to change this path (needs root)\n", j->cmd, path);
     return false;

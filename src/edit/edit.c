@@ -102,7 +102,7 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     char tmp[PATH_LEN + sizeof(TMP_SUFFIX)];
     char msg[PATH_LEN + 96];    // whole: editor_message() cuts it on a character boundary (#886)
     snprintf(tmp, sizeof(tmp), "%s%s", e->path, TMP_SUFFIX);
-    if (!files_write_allowed(sh, e->path) || !files_write_allowed(sh, tmp)) {
+    if (!files_change_allowed(sh, e->path) || !files_change_allowed(sh, tmp)) {
         fsedit_saved(v, false, "not saved: this path can only be changed by root");
         return;
     }

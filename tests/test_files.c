@@ -243,6 +243,7 @@ int shell_write_space(shell_t *sh) {
 
 // rm -r's one line per run (rm.c); the tree itself is test_rm's, on this card and over ext4.
 static char logged[512];
+static char logged_all[2048];           // every line, each ended by a newline
 
 void log_msg(int priority, const char *fmt, ...) {
     (void)priority;
@@ -250,6 +251,8 @@ void log_msg(int priority, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(logged, sizeof(logged), fmt, ap);
     va_end(ap);
+    strncat(logged_all, logged, sizeof(logged_all) - strlen(logged_all) - 2);
+    strncat(logged_all, "\n", sizeof(logged_all) - strlen(logged_all) - 1);
 }
 
 static int job_steps;           // the steps the last job took
@@ -341,6 +344,8 @@ static void run(const char *line) {
     words_t w;
     snprintf(buf, sizeof(buf), "%s", line);
     out_clear();
+    sh.lines++;                         // as run_line() does: the record of a root shell's changes
+    snprintf(sh.job.pipe.name, sizeof(sh.job.pipe.name), "%s", line);   // is once per line
     CHECK(words_split(buf, &w) == NULL);
     int argc = 0;
     while (argc < w.n && w.v[argc])
@@ -690,6 +695,91 @@ TEST(mkdir_makes_each_directory) {
     sh.io = &io_console;
     CHECK(card_has("/l") && card_has("/m") && card_dir("/sys/x"));
     CHECK_EQ(failed_calls, 0);
+}
+
+// The record of a root shell's changes to a protected path (users.md §8.4), as SFTP's are: one
+// line per command line, the first path, then once "more" if the line touches others; a
+// redirect too; nothing for an ordinary user (refused), a path that is not protected, or a read.
+static int record_lines(void) {
+    int n = 0;
+    for (const char *p = logged_all; *p; p++)
+        n += *p == '\n';
+    return n;
+}
+
+TEST(a_root_shells_changes_to_protected_paths_are_recorded) {
+    setup();
+    card_add("/var", true, NULL);
+    card_add("/var/conf", true, NULL);
+    card_add("/sys", true, NULL);
+    logged_all[0] = '\0';
+    run("mkdir /sys/r1");                       // one path, one line
+    CHECK_EQ(record_lines(), 1);
+    CHECK(strstr(logged_all, "files: mkdir: changing /sys/r1, by root on the console\n") != NULL);
+    logged_all[0] = '\0';
+    run("mkdir /sys/r2 /sys/r3 /sys/r4");       // three: the first, and "more" once
+    CHECK_EQ(record_lines(), 2);
+    CHECK(strstr(logged_all, "files: mkdir: changing /sys/r2, by") != NULL);
+    CHECK(strstr(logged_all, "files: mkdir: changing more protected paths in the same line "
+                             "(/sys/r3), by") != NULL);
+    logged_all[0] = '\0';
+    run("echo hi > /var/conf/f");               // a redirect: its sink opens through the same check
+    CHECK_EQ(record_lines(), 1);
+    CHECK(strstr(logged_all, "files: echo: changing /var/conf/f, by root on the console\n") != NULL);
+    run("echo hi >> /var/conf/f");              // the next line: recorded again
+    CHECK_EQ(record_lines(), 2);
+    run("echo hi | tee /var/conf/g");           // and a tee
+    CHECK_EQ(record_lines(), 3);
+    logged_all[0] = '\0';
+    run("cp /var/conf/f /var/conf/h");          // the copy and its part file: one path, then "more"
+    CHECK(strstr(logged_all, "files: cp: changing /var/conf/h") != NULL);
+    CHECK(record_lines() <= 2);
+    logged_all[0] = '\0';
+    run("mv /var/conf/h /var/conf/h2");
+    CHECK(strstr(logged_all, "files: mv: changing /var/conf/h, by") != NULL);
+    CHECK(strstr(logged_all, "more protected paths") != NULL);
+    logged_all[0] = '\0';
+    run("rm /var/conf/h2 /var/conf/g");
+    CHECK(strstr(logged_all, "files: rm: changing /var/conf/h2, by") != NULL);
+    logged_all[0] = '\0';
+    run("cat /var/conf/f");                     // a read
+    run("mkdir /home1");                        // not protected
+    run("echo hi > /home1/f");
+    CHECK_EQ(record_lines(), 0);
+}
+
+TEST(the_record_of_a_root_shells_changes_names_the_session_and_leaves_others_out) {
+    setup();
+    card_add("/var", true, NULL);
+    card_add("/var/conf", true, NULL);
+    card_add("/sys", true, NULL);
+    logged_all[0] = '\0';
+    sh.io = &io_ssh_files;                      // root over SSH: recorded, with its own tail
+    snprintf(sh.user, sizeof(sh.user), "root");
+    run("mkdir /sys/s1");
+    CHECK(strstr(logged_all, "files: mkdir: changing /sys/s1, by root\n") != NULL);
+    CHECK(card_dir("/sys/s1"));
+    logged_all[0] = '\0';
+    sh.uid = 1000;                              // an ordinary user over SSH: refused, nothing logged
+    snprintf(sh.user, sizeof(sh.user), "alice");
+    run("mkdir /sys/s2");
+    run("echo hi > /var/conf/s");
+    run("rm /sys/s1");
+    CHECK(!card_dir("/sys/s2") && card_dir("/sys/s1"));
+    CHECK_EQ(record_lines(), 0);
+    sh.io = &io_console;                        // and on the console's channel
+    run("mkdir /sys/s3");
+    CHECK_EQ(record_lines(), 0);
+    files_note_change(&sh, "/sys/s5");          // asked directly: an ordinary user's shell records nothing
+    CHECK_EQ(record_lines(), 0);
+    sh.uid = SHELL_UID_NOBODY;                  // cron's runner: no user, nothing recorded
+    sh.user[0] = '\0';
+    run("mkdir /sys/s4");
+    CHECK_EQ(record_lines(), 0);
+    sh.uid = SHELL_UID_ROOT;
+    snprintf(sh.user, sizeof(sh.user), "root");
+    files_note_change(NULL, "/sys/x");          // Lua's writes have no shell: nothing
+    CHECK_EQ(record_lines(), 0);
 }
 
 TEST(ls_takes_paths) {
@@ -1391,6 +1481,8 @@ TEST_MAIN(
     RUN(cp_into_a_directory_with_a_space);
     RUN(cd_takes_one_word);
     RUN(mkdir_makes_each_directory);
+    RUN(a_root_shells_changes_to_protected_paths_are_recorded);
+    RUN(the_record_of_a_root_shells_changes_names_the_session_and_leaves_others_out);
     RUN(ls_takes_paths);
     RUN(ls_lists_several_paths);
     RUN(missing_names_take_a_step_each);

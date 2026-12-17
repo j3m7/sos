@@ -38,6 +38,18 @@ char **files_copy_names(int n, const char *const *names);
 // with its session's credential (sftp_fs.c).
 bool files_write_allowed(const shell_t *sh, const char *path);
 
+// files_write_allowed() for a command that goes on to change `path`: also records, when a root
+// shell changes a protected path (/sys, /var/conf), that it did (users.md §8.4), as SFTP's
+// changes there are recorded. The record states the intent: the change may still fail. Once per
+// command line: the first path, then "more" once if the line goes on to others. Only a shell
+// with root's credential gets one: a refusal, an ordinary user, cron's and Lua's writes (sh
+// NULL) log nothing; the firmware's own writers (FS_SYSTEM: the log files, config saves) do not
+// come here. A check that only asks (an editor opened read-only, rm's refusal) stays
+// files_write_allowed().
+bool files_change_allowed(shell_t *sh, const char *path);
+// The record alone, for a caller that asked files_write_allowed() earlier.
+void files_note_change(shell_t *sh, const char *path);
+
 // Who a shell is to the file layer (src/fs/fs.h, docs/design/users.md §7): its user's credential,
 // FS_ROOT for root, on any channel (shell_user_is_root()), FS_USER ("nobody")
 // for the shells of cron and Lua and for no shell. A fixed record: the pointer stays good for

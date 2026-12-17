@@ -104,6 +104,43 @@ bool files_write_allowed(const shell_t *sh, const char *path) {
     return fs_may_change(files_cred(sh), path);
 }
 
+// The command word of the line the shell is running, for the record: the first word of the job's
+// line (a background job has its own, parked with it).
+static void line_command(const shell_t *sh, char *out, size_t size) {
+    const char *line = sh->job.pipe.name;
+    size_t n = strcspn(line, " ");
+    snprintf(out, size, "%.*s", (int)(n < size - 1 ? n : size - 1), n ? line : "a command");
+}
+
+void files_note_change(shell_t *sh, const char *path) {
+    if (!sh || !shell_is_root(sh) || !path_is_protected(path))
+        return;
+    uint16_t h = 5381;
+    for (const char *c = path; *c; c++)
+        h = (uint16_t)(h * 33u + (unsigned char)*c);
+    char cmd[24];
+    line_command(sh, cmd, sizeof(cmd));
+    if (sh->rec_line == sh->lines) {
+        if (sh->rec_hash == h || sh->rec_more)
+            return;                         // the same path again, or "more" was said
+        sh->rec_more = true;
+        shell_log_change(sh, "files: %s: changing more protected paths in the same line (%.100s)",
+                         cmd, path);
+        return;
+    }
+    sh->rec_line = sh->lines;
+    sh->rec_hash = h;
+    sh->rec_more = false;
+    shell_log_change(sh, "files: %s: changing %.150s", cmd, path);
+}
+
+bool files_change_allowed(shell_t *sh, const char *path) {
+    if (!files_write_allowed(sh, path))
+        return false;
+    files_note_change(sh, path);
+    return true;
+}
+
 // --- credentials (docs/design/users.md §7) --------------------------------------------------
 //
 // A credential is a user's uid and, by the rule shell_user_is_root(), the flag. They are fixed
@@ -151,7 +188,7 @@ const fs_cred_t *files_cred(const shell_t *sh) {
 
 // For the commands: say so when a write is refused.
 static bool may_write(shell_t *sh, const char *cmd, const char *path) {
-    if (files_write_allowed(sh, path))
+    if (files_change_allowed(sh, path))
         return true;
     files_say(sh, true, cmd, ": ", path, ": not allowed to change this path (needs root)", NULL);
     shell_job_failed(sh);
