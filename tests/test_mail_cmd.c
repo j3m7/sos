@@ -2776,6 +2776,278 @@ TEST(entry_send_the_commands_question_is_refused_by_the_capture) {
     stub_done();
 }
 
+// --- Ctrl-C and a full block, at every stage (the review of #967 PR 5) ------------------------------
+
+// Ctrl-C of a sync while its connection, login or LIST is still running: the sync hasn't started,
+// so there is no folder state to save. Through the capture at each of the first passes, and as the
+// command typed.
+TEST(sync_ctrl_c_before_the_sync_started) {
+    unsigned starting = 0;
+    for (unsigned n = 1; n <= 8; n++) {
+        world(false);
+        three_messages();
+        W.reads_per_step = 1;               // the login and LIST take many passes
+        host_set();
+        entry_t e = {.account = ACCOUNT, .folder = "INBOX"};
+        CHECK_EQ(stub_capture(n, in_sync, &e, 4096), SHELL_CAPTURE_MORE);
+        char progress[64];
+        CHECK(mail_sync_progress(progress, sizeof(progress)));
+        starting += !strcmp(progress, "syncing: starting");     // the folder isn't opened yet
+        CHECK_EQ(stub_capture_cancel(), SHELL_CAPTURE_GONE);
+        CHECK(!mail_sync_progress(progress, sizeof(progress)));
+        host_intact();
+        lock_is_free();
+        CHECK_EQ(stub_holders, 0);
+        CHECK_EQ(files_in(CARD_MAIL "/" ACCOUNT "/cur"), 0u);
+        // The same as the command: Ctrl-C at its n-th pass ends it, nothing left held.
+        world(false);
+        three_messages();
+        W.reads_per_step = 1;
+        const char *argv[] = {"mail", "sync", ACCOUNT, "INBOX"};
+        CHECK(stub_mail_cancel(n, 4, argv));
+        lock_is_free();
+        CHECK_EQ(stub_holders, 0);
+    }
+    CHECK(starting >= 2);                   // the passes this is about
+    stub_done();
+}
+
+// A full block (shell_core.c's `p->done`): the job running is ended as `head` ends one, and one
+// handed over to never runs. The stand-in models both; each job ends through its cancel path, and
+// leaves the lock free, no draft or placeholder, and no question to answer.
+static void in_fill(shell_t *sh) {          // what the block's size leaves no room for
+    shell_printf(sh, "the block is full with this text, and more of it than 16 bytes");
+}
+
+static void in_sync_filled(shell_t *sh, void *arg) {
+    in_fill(sh);
+    in_sync(sh, arg);
+}
+
+static void in_reply_filled(shell_t *sh, void *arg) {
+    in_fill(sh);
+    in_reply(sh, arg);
+}
+
+static void in_answer_filled(shell_t *sh, void *arg) {
+    in_fill(sh);
+    in_answer(sh, arg);
+}
+
+TEST(a_full_block_ends_the_sync) {
+    world(false);
+    three_messages();
+    host_set();
+    entry_t e = {.account = ACCOUNT, .folder = "INBOX"};
+    CHECK_EQ(stub_capture(100000, in_sync_filled, &e, 16), SHELL_CAPTURE_DONE);
+    host_intact();
+    lock_is_free();
+    CHECK_EQ(stub_holders, 0);
+    char progress[64];
+    CHECK(!mail_sync_progress(progress, sizeof(progress)));
+    stub_done();
+}
+
+TEST(a_full_block_ends_the_reply_unrun) {
+    synced();
+    host_set();
+    made_t made = {0};
+    reply_args_t a = {.e = {.account = ACCOUNT, .uid = 13}, .made = &made};
+    CHECK_EQ(stub_capture(100000, in_reply_filled, &a, 16), SHELL_CAPTURE_DONE);
+    CHECK_EQ(made.calls, 0u);               // no draft: `done` never ran
+    CHECK_EQ(files_in(DRAFTS), 0u);         // no placeholder left
+    host_intact();
+    lock_is_free();
+    // The block is the reader's to size: with room the same call goes through.
+    CHECK_EQ(stub_capture(100000, in_reply, &a, 4096), SHELL_CAPTURE_DONE);
+    CHECK_EQ(made.calls, 1u);
+    stub_done();
+}
+
+TEST(a_full_block_ends_the_send_job) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    host_set();
+    ready_t r = build_for_reader();
+    send_args_t a = {.seq = r.seq};
+    // The question is consumed by the answer; the job it started is ended before it connects.
+    CHECK_EQ(stub_capture(100000, in_answer_filled, &a, 16), SHELL_CAPTURE_DONE);
+    CHECK_EQ(W.smtp.messages, 0u);
+    unsigned opens = W.smtp_opens;
+    CHECK_EQ(files_in(OUTDIR), 0u);         // settled as not sent
+    CHECK_EQ(files_in(DRAFTS), 1u);         // the draft is kept
+    CHECK_EQ(W.bigjobs, 0u);
+    host_intact();
+    host_set();
+    lock_is_free();
+    // And the answer after it: the question is gone, nothing is sent.
+    CHECK_EQ(stub_capture(100000, in_answer, &a, 4096), SHELL_CAPTURE_DONE);
+    CHECK(W.cap_failed);
+    CHECK(strstr(W.cap_text, "not sent: another send replaced this question") != NULL);
+    CHECK_EQ(W.smtp_opens, opens);
+    host_intact();
+    lock_is_free();
+    stub_done();
+}
+
+// A job handed over to by a step that fills the block: ended unrun (the stand-in's own branch,
+// with the shell's: a job the capture never stepped is told it was cancelled, once).
+static unsigned unrun_ended, unrun_ran;
+
+static bool second_job(shell_t *sh, void *arg, bool cancel) {
+    (void)sh, (void)arg;
+    if (cancel)
+        unrun_ended++;
+    else
+        unrun_ran++;
+    return false;
+}
+
+static bool first_job(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    if (!cancel) {
+        in_fill(sh);
+        shell_run_job(sh, second_job, NULL);
+    }
+    return true;                            // "keep going": a step that replaced itself
+}
+
+static void in_handover(shell_t *sh, void *arg) {
+    (void)arg;
+    shell_run_job(sh, first_job, NULL);
+}
+
+TEST(a_job_handed_over_to_with_a_full_block_never_runs) {
+    world(false);
+    unrun_ended = unrun_ran = 0;
+    CHECK_EQ(stub_capture(100, in_handover, NULL, 16), SHELL_CAPTURE_DONE);
+    CHECK_EQ(unrun_ran, 0u);
+    CHECK_EQ(unrun_ended, 1u);
+    CHECK_EQ(stub_capture(100, in_handover, NULL, 4096), SHELL_CAPTURE_DONE);
+    CHECK_EQ(unrun_ran, 1u);                // with room, it runs
+    stub_done();
+}
+
+// Ctrl-C at every pass of the reply's render, quote step and the draft's commit: no draft, no
+// placeholder, `done` never called, the lock free; and it ends in a draft once nothing stops it.
+TEST(reply_ctrl_c_at_every_pass) {
+    synced();
+    unsigned cancelled = 0;
+    bool finished = false;
+    for (unsigned n = 1; n <= 60 && !finished; n++) {
+        W.out_len = 0;
+        host_set();
+        made_t made = {0};
+        reply_args_t a = {.e = {.account = ACCOUNT, .uid = 13}, .made = &made};
+        shell_capture_t r = stub_capture(n, in_reply, &a, 4096);
+        if (r == SHELL_CAPTURE_MORE) {
+            CHECK_EQ(stub_capture_cancel(), SHELL_CAPTURE_GONE);
+            CHECK_EQ(made.calls, 0u);
+            CHECK_EQ(files_in(DRAFTS), 0u);
+            cancelled++;
+        } else {
+            CHECK_EQ(r, SHELL_CAPTURE_DONE);
+            CHECK_EQ(made.calls, 1u);
+            finished = true;
+        }
+        host_intact();
+        lock_is_free();
+        CHECK_EQ(stub_holders, 0);
+    }
+    CHECK(finished);
+    CHECK(cancelled >= 4);                  // the render's passes and the quote step's
+    stub_done();
+}
+
+// The send's build: Ctrl-C ends it, `ready` is never told, and the question waiting before it
+// is untouched (a newer build only replaces it when it is ready).
+TEST(send_build_ctrl_c) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    ready_t first = build_for_reader();
+    ready_t second = {0};
+    send_args_t a = {.ready = &second};
+    CHECK_EQ(stub_capture(1, in_build, &a, 4096), SHELL_CAPTURE_MORE);
+    CHECK(!mail_lock_take());               // the build holds it
+    CHECK_EQ(stub_capture_cancel(), SHELL_CAPTURE_GONE);
+    CHECK_EQ(second.calls, 0u);
+    lock_is_free();
+    CHECK_EQ(files_in(OUTDIR), 1u);         // the first's, still waiting
+    send_args_t y = {.seq = first.seq};
+    CHECK_EQ(stub_capture(100000, in_answer, &y, 4096), SHELL_CAPTURE_DONE);
+    CHECK(!W.cap_failed);
+    CHECK_EQ(W.smtp.messages, 1u);
+    stub_done();
+}
+
+// The send job after "yes": Ctrl-C at each of its first passes (the connection, the login, the
+// envelope, the data): the lock and the big-job slot come back, nothing is held, and before the
+// data goes the message is not sent and the draft stays.
+TEST(send_job_ctrl_c_at_every_pass) {
+    unsigned cancelled = 0;
+    for (unsigned n = 1; n <= 40; n++) {
+        world(false);
+        write_file(DRAFTS "/hello", draft);
+        ready_t r = build_for_reader();
+        send_args_t a = {.seq = r.seq};
+        shell_capture_t res = stub_capture(n, in_answer, &a, 4096);
+        if (res == SHELL_CAPTURE_DONE)
+            break;
+        CHECK_EQ(stub_capture_cancel(), SHELL_CAPTURE_GONE);
+        cancelled++;
+        if (n == 1) {
+            CHECK_EQ(W.smtp.messages, 0u);
+            CHECK_EQ(files_in(OUTDIR), 0u);
+            CHECK_EQ(files_in(DRAFTS), 1u);
+        }
+        CHECK(W.smtp.messages <= 1);
+        CHECK_EQ(W.bigjobs, 0u);
+        CHECK_EQ(stub_holders, 0);
+        lock_is_free();
+    }
+    CHECK(cancelled >= 3);
+    stub_done();
+}
+
+// `mail send` at the prompt: the question answered yes with memory short is refused in words,
+// before the lock, saying nothing was sent, and the built message goes.
+static void memory_goes(void) {
+    W.budget = 100 * 1024;
+}
+
+TEST(mail_send_at_the_prompt_says_its_memory_refusal) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    W.before_answer = memory_goes;
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    W.before_answer = NULL;
+    W.budget = 0;
+    CHECK(stub_said("mail send: not enough free memory to send ("));
+    CHECK(stub_said(" KB needed, "));
+    CHECK(stub_said(" KB free; closing an SSH session may help); not sent\n"));
+    CHECK_EQ(W.smtp_opens, 0u);
+    CHECK_EQ(files_in(OUTDIR), 0u);
+    CHECK_EQ(files_in(DRAFTS), 1u);
+    CHECK(W.failed >= 1);
+    lock_is_free();
+    stub_done();
+}
+
+// The reader never passes 0 as a folder's UIDVALIDITY: it would switch the reset check off.
+TEST(entry_move_refuses_an_unknown_uidvalidity) {
+    synced();
+    entry_t e = {.account = ACCOUNT, .folder = "INBOX", .target = "Sent", .uid = 12};
+    unsigned opens = W.imap_opens;
+    CHECK_EQ(stub_capture(100000, in_move, &e, 4096), SHELL_CAPTURE_DONE);
+    CHECK(W.cap_failed);
+    CHECK(strstr(W.cap_text, "the folder's UIDVALIDITY isn't known") != NULL);
+    CHECK_EQ(W.imap_opens, opens);
+    lock_is_free();
+    stub_done();
+}
+
 // Each case, then nothing of HEAP_MAIL left held: every block a command takes is given back,
 // on its error paths too. So are the files holds of every command that ended (#849).
 #define FREED(run) do {                                                                     \
@@ -2861,5 +3133,15 @@ TEST_MAIN(
     FREED(RUN(entry_send_a_newer_build_replaces_the_question));
     FREED(RUN(entry_send_answer_refusals_drop_the_question));
     FREED(RUN(entry_send_the_commands_question_is_refused_by_the_capture));
+    FREED(RUN(sync_ctrl_c_before_the_sync_started));
+    FREED(RUN(a_full_block_ends_the_sync));
+    FREED(RUN(a_full_block_ends_the_reply_unrun));
+    FREED(RUN(a_full_block_ends_the_send_job));
+    FREED(RUN(a_job_handed_over_to_with_a_full_block_never_runs));
+    FREED(RUN(reply_ctrl_c_at_every_pass));
+    FREED(RUN(send_build_ctrl_c));
+    FREED(RUN(send_job_ctrl_c_at_every_pass));
+    FREED(RUN(mail_send_at_the_prompt_says_its_memory_refusal));
+    FREED(RUN(entry_move_refuses_an_unknown_uidvalidity));
     POOL_CASES
 )

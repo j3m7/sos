@@ -1785,6 +1785,10 @@ static void move_start(shell_t *sh, const char *name, const char *folder, uint32
 
 void mail_move_run(shell_t *sh, const char *account, const char *folder, uint32_t uid,
                    uint32_t uidvalidity, const char *target) {
+    if (!uidvalidity) {                     // 0 would switch the reset check off
+        fail(sh, "mail move", NULL, "the folder's UIDVALIDITY isn't known: sync it first");
+        return;
+    }
     move_start(sh, account, folder, uid, uidvalidity, NULL, target);
 }
 
