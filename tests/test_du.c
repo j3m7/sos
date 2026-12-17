@@ -8,7 +8,8 @@
 // layer's refusal of a ':' or a control character. On the twin alone, the space-used figure is
 // checked against what the ext4 card itself lost (its free blocks before and after the tree was
 // made, tests/fs_mem_ext4.h): files rounded up to blocks, and directories' own blocks, a
-// directory that grew and was emptied again included.
+// directory that grew and was emptied again included; what differs is the blocks of an extent
+// tree, which no size shows and du doesn't count, each entry's measured on its own.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -213,7 +214,7 @@ static void dir(const char *path) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
 }
 
-// `n` files of `size` bytes in `path`, long names (several directory slots each).
+// `n` files of `size` bytes in `path`, long names (a directory of many takes several blocks).
 static void wide(const char *path, int n, uint32_t size) {
     char p[300];
     for (int i = 0; i < n; i++) {

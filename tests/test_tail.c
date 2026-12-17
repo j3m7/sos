@@ -190,10 +190,9 @@ static void write_file(const char *path, const char *text) {
 // "line 0001\n" ... for n lines.
 static void numbered(const char *path, int n) {
     static char buf[10 * 9999 + 1];
-    if (n > 9999)
-        n = 9999;
+    CHECK(n <= 9999);
     for (int i = 1; i <= n; i++)
-        snprintf(buf + 10 * (i - 1), 11, "line %04u\n", (unsigned)i % 10000u);
+        snprintf(buf + 10 * (i - 1), 11, "line %04u\n", (unsigned)i);
     CHECK_EQ(fs_mem_put(path, buf, (size_t)n * 10), FS_OK);
 }
 

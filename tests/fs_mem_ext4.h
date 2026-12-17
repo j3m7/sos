@@ -40,8 +40,9 @@ void fs_mem_ext4_cut(unsigned k);
 // card itself (du).
 uint64_t fs_mem_ext4_free_bytes(void);
 
-// The blocks ext4 holds for the entry at `path` (its i_blocks, in bytes): its data blocks and the
-// blocks of its extent tree past the four in the inode, which no size shows. Everything is written
+// The blocks ext4 holds for the entry at `path` (its i_blocks, in bytes): its data blocks, the
+// blocks of its extent tree past the four in the inode, and an extended-attribute block if it has
+// one (none in the tests): what no size shows. Everything is written
 // out first; the run stops if the entry can't be read.
 uint64_t fs_mem_ext4_blocks(const char *path);
 

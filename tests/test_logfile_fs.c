@@ -4,8 +4,8 @@
 // The log writer (src/core/logfile.c) over its card side (src/core/logfile_fat.c), through the
 // file layer over its card in memory (src/fs/fs_mem.c), and over ext4 as test_logfile_fs_ext4
 // (tests/fs_mem_ext4.c). Failures that go away by themselves pause the files instead of stopping
-// them until a remount: an open the card refuses for now (FS_NFILE, as when every handle is
-// taken), a full card (FS_NOSPC). Each resumes once the cause is gone, and the line waiting
+// them until a remount: an open refused for now (FS_NFILE: every handle taken; the card's own
+// refusal too), a full card (FS_NOSPC). Each resumes once the cause is gone, and the line waiting
 // reaches the file; before a reset a paused writer tries once more. A file that reaches
 // LOGFILE_SIZE_MAX goes to <name>.1 with no clock set (F182). A reader on the layer reads on
 // while the writer appends, and a rotation ends it. /sys/log is the system's; the time of the
@@ -124,25 +124,32 @@ TEST(flush_before_a_reset_tries_when_paused) {
     finish();
 }
 
-// An open the card refuses for now (FS_NFILE: every handle taken, as SFTP's directory handles
-// once took FatFs's lock entries): a pause, and writing again once the opens go through.
+// Every handle of the layer taken (FS_HANDLES records: SFTP's handles, scripts' held files, as
+// they once took FatFs's lock entries): the writer's open is refused (FS_NFILE), a pause, and
+// writing again once one is closed.
 TEST(a_refused_open_pauses_the_files) {
     start();
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "before");
     settle();
-    unsigned opens = fs_mem_calls(FS_MEM_OPEN);
-    fs_mem_fail_from(FS_MEM_OPEN, 1, FS_NFILE);
+    CHECK_EQ(fs_mem_put("/other", "x", 1), FS_OK);
+    static fs_file_t held[FS_HANDLES + 1];
+    int n = 0;
+    while (n <= FS_HANDLES && fs_open(&held[n], &FS_USER, "/other", FS_O_READ) == FS_OK)
+        n++;
+    CHECK_EQ(n, FS_HANDLES);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "while refused");
     settle();
     bool temp = false;
     CHECK_EQ(state(&temp), LOGFILE_STOPPED);
     CHECK(temp);
-    CHECK(fs_mem_calls(FS_MEM_OPEN) > opens + 1);   // tried again, not stopped for a remount
-    fs_mem_fail(FS_MEM_OPEN, 0, FS_OK);
+    CHECK(!file_has(auth_log, "while refused"));
+    CHECK_EQ(fs_close(&held[n - 1]), FS_OK);    // one handle free again
     settle();
     CHECK_EQ(state(NULL), LOGFILE_WRITING);
     CHECK(file_has(auth_log, "while refused"));
     CHECK(file_has(auth_log, "before"));
+    for (int i = 0; i < n - 1; i++)
+        CHECK_EQ(fs_close(&held[i]), FS_OK);
     finish();
 }
 

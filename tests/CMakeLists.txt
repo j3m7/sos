@@ -1895,7 +1895,7 @@ add_test(NAME rm_fatfs COMMAND test_rm_fatfs)
 # and over ext4 as its twin: per directory and -s lines, -b, arguments, an unreadable name, a
 # directory bigger than a step, a slow client, Ctrl-C, a card change and the layer's refusals. On
 # the twin alone, the space used is what the ext4 card lost making the tree (files rounded to
-# blocks, directories' own blocks, an emptied directory's kept ones).
+# blocks, directories' own blocks, an emptied directory's kept ones), but for extent-tree blocks.
 add_executable(test_du ${SOS_ROOT}/src/core/loopwake.c test_du.c ${SOS_ROOT}/src/files/du.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/core/heaptag.c

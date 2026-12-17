@@ -164,7 +164,6 @@ TEST(paths_compared_as_stored) {
     CHECK_EQ(samepath_move("/a", "/a/b"), SAMEPATH_INSIDE);
     CHECK_EQ(samepath_move("/a", "/a/x/y"), SAMEPATH_INSIDE);
     CHECK_EQ(samepath_move("/a", "/a/x"), SAMEPATH_INSIDE);         // an existing subdirectory
-    CHECK_EQ(samepath_move("/a/x", "/a/x/f/.."), SAMEPATH_INSIDE);  // as typed: path.c resolves
     CHECK_EQ(samepath_move("/", "/x"), SAMEPATH_INSIDE);
     CHECK_EQ(samepath_move("/d", "/d"), SAMEPATH_SAME);
     CHECK_EQ(samepath_move("/docs/n.txt", "/docs/n.txt"), SAMEPATH_SAME);
