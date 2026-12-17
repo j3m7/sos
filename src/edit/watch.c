@@ -298,5 +298,5 @@ void watch_command(shell_t *sh, int argc, char **argv) {
         return;
     }
     screen_init(&w->scr, begin, render, cursor, w);
-    fshost_run(h, sh, &watch_ops, w, &w->scr);
+    fshost_run(h, sh, &watch_ops, w, &w->scr, NULL);     // no message line: watch's header
 }

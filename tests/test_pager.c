@@ -380,6 +380,22 @@ TEST(search_forward_wraps_and_fails) {
     free(text);
 }
 
+// The search prompt takes whole characters only (the shared prompt line, #964): one that doesn't
+// fit at the cap is refused, so the search never ends in half a character.
+TEST(the_search_prompt_takes_only_whole_characters_at_its_cap) {
+    open_text("one\ntwo\n", 10, 40, 0);
+    key('/');
+    for (int i = 0; i < PAGER_FIND_MAX - 1; i++)
+        key('a');
+    keys("\xe6\xbc\xa2");                   // 3 bytes into the 1 left: none of it
+    CHECK_EQ(pg.prompt.len, (size_t)PAGER_FIND_MAX - 1);
+    key('b');                               // one byte still fits
+    CHECK_EQ(pg.prompt.len, (size_t)PAGER_FIND_MAX);
+    key(0x03);
+    CHECK(!pg.finding);
+    pager_free(&pg);
+}
+
 TEST(a_match_on_a_page_shorter_than_the_screen_is_shown) {
     open_text("NAME\n    cat - show a file\nDESCRIPTION\n    a secure secure boot\n    more\n", 10, 40, 0);
     keys("/secure\r");
@@ -1036,7 +1052,7 @@ TEST(long_names_and_messages_keep_whole_characters) {
     CHECK(!strncmp(pg.name, "...", 3) && whole_utf8(pg.name));
     CHECK_EQ(strlen(pg.name), 3 + 19 * 3 + 1);      // 19 whole characters and "x"
     pager_message(&pg, name);
-    CHECK(whole_utf8(pg.msg) && strlen(pg.msg) == 126);   // 42 characters of 127 bytes' room
+    CHECK(whole_utf8(pg.prompt.msg) && strlen(pg.prompt.msg) == 126);   // 42 characters of 127 bytes' room
     pager_free(&pg);
 }
 
@@ -1335,6 +1351,7 @@ TEST_MAIN(
     RUN(a_match_across_the_window_edge);
     RUN(a_taller_terminal_pulls_the_view_back_to_the_end);
     RUN(search_forward_wraps_and_fails);
+    RUN(the_search_prompt_takes_only_whole_characters_at_its_cap);
     RUN(a_match_on_a_page_shorter_than_the_screen_is_shown);
     RUN(a_new_search_starts_on_the_top_line);
     RUN(n_goes_through_the_last_screenful_and_wraps);

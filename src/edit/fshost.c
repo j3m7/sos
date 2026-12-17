@@ -33,11 +33,12 @@ static fsview_t *top(fshost_t *h) {
     return &h->stack[top_index(h)];
 }
 
-static void push(fshost_t *h, const fsview_ops_t *ops, void *self, screen_t *scr) {
+static void push(fshost_t *h, const fsview_ops_t *ops, void *self, screen_t *scr,
+                 prompt_t *prompt) {
     screen_set_row(scr, h->row);
     if (h->rows)
         ops->resize(self, h->rows, h->cols);    // the size known so far; a new view draws whole
-    h->stack[h->depth++] = (fsview_t){ .ops = ops, .self = self, .scr = scr };
+    h->stack[h->depth++] = (fsview_t){ .ops = ops, .self = self, .scr = scr, .prompt = prompt };
 }
 
 fshost_t *fshost_new(void) {
@@ -49,27 +50,35 @@ void fshost_discard(fshost_t *h) {
         host_release(h);
 }
 
-void fshost_run(fshost_t *h, shell_t *sh, const fsview_ops_t *ops, void *self, screen_t *scr) {
+void fshost_run(fshost_t *h, shell_t *sh, const fsview_ops_t *ops, void *self, screen_t *scr,
+                prompt_t *prompt) {
     h->sh = sh;
-    push(h, ops, self, scr);
+    push(h, ops, self, scr, prompt);
     fsterm_enter(sh, &h->term);
     shell_run_raw(sh, fshost_step, fshost_key, h);
 }
 
-void fshost_message(fshost_t *h, const char *msg) {
-    fsview_t *v = top(h);
-    if (v->ops->message)
-        v->ops->message(v->self, msg);
+// A message on a view's bottom line, drawn with its next frame.
+static void say(fsview_t *v, const char *msg) {
+    if (!v->prompt)
+        return;
+    prompt_message(v->prompt, msg);
+    screen_changed(v->scr);
 }
 
-bool fshost_open(fshost_t *h, const fsview_ops_t *ops, void *self, screen_t *scr) {
+void fshost_message(fshost_t *h, const char *msg) {
+    say(top(h), msg);
+}
+
+bool fshost_open(fshost_t *h, const fsview_ops_t *ops, void *self, screen_t *scr,
+                 prompt_t *prompt) {
     if (h->depth >= FSHOST_DEPTH) {
         fshost_message(h, "can't open another view: too many open");
         return false;
     }
     // The view under it may have a row cut short in the shared scratch: out whole first.
     fsterm_finish_row(h->sh, top(h)->scr);
-    push(h, ops, self, scr);
+    push(h, ops, self, scr, prompt);
     return true;
 }
 
@@ -118,8 +127,8 @@ static bool pop(fshost_t *h) {
     }
     fsview_t *under = top(h);
     screen_invalidate(under->scr);
-    if (h->msg[0] && under->ops->message)
-        under->ops->message(under->self, h->msg);
+    if (h->msg[0])
+        say(under, h->msg);
     if (under->ops->result)
         under->ops->result(h, under->self, h->result);
     return true;

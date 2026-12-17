@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "edit/fsterm.h"
+#include "edit/prompt.h"
 #include "edit/screen.h"
 #include "shell/shell.h"
 
@@ -18,7 +19,8 @@
 // row scratch every view's screen draws with (only the top view draws). `edit`, `more`, `man`,
 // the pipe pager and `watch` are one-view users of it.
 //
-// A view is the program's own state (`self`, its own memory), its screen, and these callbacks.
+// A view is the program's own state (`self`, its own memory), its screen, its bottom line
+// (prompt.h, where the host puts what it has to say), and these callbacks.
 
 #define FSHOST_DEPTH   4                // views on the stack at most
 #define FSHOST_IDLE_US 1000000u         // the longest wait between steps (wake-on-event.md §3.4)
@@ -43,9 +45,6 @@ typedef struct {
     void (*resize)(void *self, int rows, int cols);
     // The console's held log messages, for its status row (while on top). NULL: not shown.
     void (*log_waiting)(void *self, int n);
-    // Something for its message line: an open refused, or what a view above said as it closed.
-    // NULL: dropped.
-    void (*message)(void *self, const char *msg);
     // The view above it closed with this result. NULL: ignored.
     void (*result)(fshost_t *h, void *self, int result);
     // It is closing: end what it runs (the pager's command, watch's run) while its screen is still
@@ -59,6 +58,7 @@ typedef struct {
     const fsview_ops_t *ops;
     void *self;
     screen_t *scr;                      // the view's screen (in its own state)
+    prompt_t *prompt;                   // its bottom line, for the host's messages (NULL: dropped)
 } fsview_t;
 
 struct fshost {
@@ -80,13 +80,17 @@ struct fshost {
 // free space (the editor's text, the pager's window) is counted without it. NULL if short.
 fshost_t *fshost_new(void);
 // Start the job with `self` as its first view, on the shell's terminal.
-void fshost_run(fshost_t *h, shell_t *sh, const fsview_ops_t *ops, void *self, screen_t *scr);
+// `prompt`: the view's bottom line, where the host's messages go (an open refused, what a view
+// above said as it closed); NULL for a view without one, which drops them.
+void fshost_run(fshost_t *h, shell_t *sh, const fsview_ops_t *ops, void *self, screen_t *scr,
+                prompt_t *prompt);
 // A host that won't run (the first view couldn't start): given back. NULL is ignored.
 void fshost_discard(fshost_t *h);
 
 // Open a view on top of the current one (from a view's key or step). False, with the reason in
 // the current view's message line, if the stack is full: `self` is still the caller's.
-bool fshost_open(fshost_t *h, const fsview_ops_t *ops, void *self, screen_t *scr);
+bool fshost_open(fshost_t *h, const fsview_ops_t *ops, void *self, screen_t *scr,
+                 prompt_t *prompt);
 
 // The top view is done (from its key or step): after this callback, it is stopped, its screen
 // given back (or the next one shown), freed, and the view under it gets `result`. Keys meanwhile
@@ -101,7 +105,7 @@ void fshost_say(fshost_t *h, bool failed, const char *fmt, ...)
 
 // Ask the terminal for its size again (Ctrl-L, a view's "resize").
 void fshost_ask_size(fshost_t *h);
-// The top view's message line, as fsview_ops_t.message.
+// A message on the top view's bottom line (its prompt_t), until the next key.
 void fshost_message(fshost_t *h, const char *msg);
 // The shell the host runs on.
 static inline shell_t *fshost_shell(const fshost_t *h) {

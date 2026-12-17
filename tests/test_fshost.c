@@ -112,7 +112,7 @@ typedef struct {
     char row_text[64];
     int rows, cols;                     // its last resize
     int result;                         // the last result from a view above (-1: none)
-    char msg[FSHOST_MSG_MAX];           // its message line
+    prompt_t prompt;                    // its bottom line: the host's messages
     int keys;
     int log_waiting;
     uint64_t due;                       // what its step returns
@@ -160,7 +160,7 @@ static void fake_key(fshost_t *h, void *self, int key) {
         fshost_close(h, f->close_result);
     } else if (key == 'o') {
         fake_t *g = new_fake("upper");
-        if (!fshost_open(h, &fake_ops, g, &g->scr))
+        if (!fshost_open(h, &fake_ops, g, &g->scr, &g->prompt))
             freed[index_of(g)]++;           // refused: still ours
     } else if (key == 's') {
         fshost_ask_size(h);
@@ -176,7 +176,7 @@ static uint64_t fake_step(fshost_t *h, void *self) {
     if (f->open_in_step) {
         f->open_in_step = false;
         fake_t *g = new_fake("upper");
-        if (!fshost_open(h, &fake_ops, g, &g->scr))
+        if (!fshost_open(h, &fake_ops, g, &g->scr, &g->prompt))
             freed[index_of(g)]++;
     }
     return f->due;
@@ -189,9 +189,6 @@ static void fake_resize(void *self, int rows, int cols) {
 }
 static void fake_log(void *self, int n) {
     ((fake_t *)self)->log_waiting = n;
-}
-static void fake_message(void *self, const char *msg) {
-    snprintf(((fake_t *)self)->msg, FSHOST_MSG_MAX, "%s", msg);
 }
 static void fake_result(fshost_t *h, void *self, int result) {
     (void)h;
@@ -216,7 +213,6 @@ static const fsview_ops_t fake_ops = {
     .step = fake_step,
     .resize = fake_resize,
     .log_waiting = fake_log,
-    .message = fake_message,
     .result = fake_result,
     .stop = fake_stop,
     .free = fake_free,
@@ -282,7 +278,7 @@ static fake_t *start_on(const shell_io_t *on) {
     fshost_t *h = fshost_new();
     CHECK(h != NULL);
     CHECK_EQ(host_class, HEAP_INTERNAL);    // the editor's saves go through it to the card
-    fshost_run(h, &sh, &fake_ops, f, &f->scr);
+    fshost_run(h, &sh, &fake_ops, f, &f->scr, &f->prompt);
     CHECK(job != NULL);
     pass();                             // the size question goes out
     answer_size(24, 80);
@@ -365,7 +361,8 @@ TEST(an_open_on_a_full_stack_is_refused) {
     fake_t *top = &fakes[FSHOST_DEPTH - 1];
     key('o');
     CHECK_EQ(fshost_depth(host()), FSHOST_DEPTH);
-    CHECK(strstr(top->msg, "too many") != NULL);
+    CHECK(strstr(top->prompt.msg, "too many") != NULL);
+    CHECK(!screen_drawn(&top->scr));        // and it is drawn with the next frame
     CHECK_EQ(freed[FSHOST_DEPTH], 1);       // the refused one, given back by its opener
     job(&sh, job_arg, true);
     CHECK_EQ(host_blocks, 0);
@@ -399,7 +396,7 @@ TEST(a_closing_message_goes_where_it_can_be_read) {
     up->say = "it stopped";
     key('q');
     pass();
-    CHECK(!strcmp(base->msg, "upper: it stopped"));
+    CHECK(!strcmp(base->prompt.msg, "upper: it stopped"));
     CHECK(!failed);
     CHECK_EQ(err[0], '\0');
     base->say = "no more";
