@@ -504,10 +504,18 @@ static void start_move(fshost_t *h, reader_t *r, const char *typed) {
 // away: the row was there when the job took the lock (start_move read the list), and nothing
 // else changes the folder under the lock, so a row gone since is the move.
 static bool says_moved(const char *text, size_t len) {
-    static const char done[] = "moved here";
-    for (size_t i = 0; i + sizeof(done) - 1 <= len; i++)
-        if (!memcmp(text + i, done, sizeof(done) - 1))
-            return true;
+    // The command's own line (mail_cmd.c, move's last step): looked for from a line's start, so a
+    // refusal that says a typed folder's name back can't read as it.
+    static const char head[] = "mail: message", done[] = " moved here;";
+    for (size_t at = 0; at < len;) {
+        const char *nl = memchr(text + at, '\n', len - at);
+        size_t n = nl ? (size_t)(nl - (text + at)) : len - at;
+        if (n >= sizeof(head) - 1 && !memcmp(text + at, head, sizeof(head) - 1))
+            for (size_t i = sizeof(head) - 1; i + sizeof(done) - 1 <= n; i++)
+                if (!memcmp(text + at + i, done, sizeof(done) - 1))
+                    return true;
+        at += n + 1;
+    }
     return false;
 }
 
