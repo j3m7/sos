@@ -35,6 +35,7 @@ typedef struct {
     const char *(*special)(size_t i);       // NULL, or a row's own text (NULL: the made-up one)
     unsigned (*attrs)(size_t i);
     long asked;                             // rows asked for, in all
+    long counted;                           // times the count was asked
     size_t lowest, highest;                 // ... and the range of them
     size_t win_first, win_n;                // the last window told
     long windows;
@@ -46,6 +47,7 @@ typedef struct {
 static src_t source;
 
 static size_t src_count(void *ctx) {
+    ((src_t *)ctx)->counted++;
     return ((src_t *)ctx)->n;
 }
 
@@ -846,6 +848,7 @@ TEST(a_redraw_then_goto_moves_the_bar) {
     keys("jjj");
     draw();
     CHECK_EQ(bar(), 3);
+    long counted = source.counted;
     for (int i = 0; i < 4; i++) {
         size_t at = list_cursor(&ls);
         forget_asks();
@@ -855,6 +858,7 @@ TEST(a_redraw_then_goto_moves_the_bar) {
         list_goto(&ls, at + 1);
         draw();
     }
+    CHECK_EQ(source.counted, counted);              // ... but not how many there are
     CHECK_EQ(ls.cursor, 7);
     CHECK_EQ(ls.top, 0);
     CHECK_EQ(bar(), 7);
@@ -945,6 +949,40 @@ TEST(a_search_tells_the_source_its_rows_first) {
     plain();
 }
 
+// The channel takes part of a frame, and the host's next pass steps the search: the step
+// waits, so the rest of the frame's rows are still inside the window the source was told.
+TEST(a_search_step_waits_for_a_frame_part_out) {
+    plain();
+    source.special = far_needle;
+    open_list(20000, 10, 40, "");
+    key('g');
+    keys("/far\r");                                 // the search is on, its first step done
+    static char out[256];
+    size_t n = screen_draw(&ls.scr, out, 60);       // part of the frame
+    t_feed(out, n);
+    CHECK(!screen_drawn(&ls.scr));
+    size_t win = source.win_first;
+    long asked = source.asked;
+    list_step(&ls, clock_us += 1000);
+    CHECK(list_busy(&ls));
+    CHECK_EQ(source.win_first, win);
+    CHECK_EQ(source.asked, asked);
+    while (!screen_drawn(&ls.scr)) {
+        n = screen_draw(&ls.scr, out, 60);
+        CHECK(n > 0);
+        t_feed(out, n);
+    }
+    CHECK(!source.outside);
+    CHECK(!strcmp(t_line(8), item(8)));             // the frame's last rows are the list's
+    asked = source.asked;
+    list_step(&ls, clock_us += 1000);               // the frame is out: the search goes on
+    CHECK_EQ(source.asked, asked + LIST_SCAN_ROWS);
+    finish();
+    CHECK_EQ(ls.cursor, 15000);
+    CHECK(!source.outside);
+    plain();
+}
+
 // A source that fills the buffer and leaves its text without an end: the list ends it.
 TEST(a_row_without_its_end_is_ended) {
     plain();
@@ -993,8 +1031,8 @@ TEST(the_status_rows_texts_are_cut_on_a_character) {
               src, "");                             // 48 bytes: one more than fits
     screen_set_row(&ls.scr, row_scratch);
     list_resize(&ls, 10, 120);
-    // 49 bytes: two more than fit
-    list_set_status(&ls, "x\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"
+    // 48 bytes: one more than fits, and the cut would land inside the last character
+    list_set_status(&ls, "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"
                          "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"
                          "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9");
     draw();
@@ -1123,6 +1161,7 @@ TEST_MAIN(
     RUN(a_redraw_then_goto_moves_the_bar);
     RUN(setting_the_same_words_again_draws_nothing);
     RUN(a_search_tells_the_source_its_rows_first);
+    RUN(a_search_step_waits_for_a_frame_part_out);
     RUN(a_row_without_its_end_is_ended);
     RUN(case_is_ignored_from_a_to_z);
     RUN(the_status_rows_texts_are_cut_on_a_character);

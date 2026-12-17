@@ -92,10 +92,10 @@ screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated
   the row as plain text into the list's one buffer (`LIST_TEXT_MAX`, 512 bytes); `attr(i)`, bold,
   dim or underline (unread, deleted); and `window(first, n)`: the rows asked for next, told
   before every frame (the rows on screen) and before every step of a search (up to 64 rows). No
-  row is asked for outside the last window told, so a source that reads fixed-size records from
-  the card (the mail index, #961) reads each window in one go and keeps it. It should: every
-  frame asks for every row on screen (the frame driver then sends only the rows whose content
-  changed).
+  row is asked for outside the last window told (a search step waits while a frame is part
+  out), so a source that reads fixed-size records from the card (the mail index, #961) reads
+  each window in one go and keeps it. It should: every frame asks for every row on screen (the
+  frame driver then sends only the rows whose content changed).
 - **Rows are text, not terminal output.** The list lays a row out with `screen_put_text()`, as
   the editor and the pager do: what a terminal could act on shows as `?`, and the row ends
   before a wide character the edge would cut. So a sender's name or a subject can't reach the

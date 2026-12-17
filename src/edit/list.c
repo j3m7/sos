@@ -52,9 +52,8 @@ void list_resize(list_t *l, int rows, int cols) {
 void list_message(list_t *l, const char *msg) {
     char was[PROMPT_MSG_MAX];
     memcpy(was, l->prompt.msg, sizeof(was));
-    bool progress = l->prompt.keep;
     prompt_message(&l->prompt, msg);
-    if (progress || strcmp(was, l->prompt.msg))
+    if (strcmp(was, l->prompt.msg))
         changed(l);
 }
 
@@ -210,7 +209,9 @@ static void find_next(list_t *l) {
 }
 
 void list_step(list_t *l, uint64_t now_us) {
-    if (!l->scan.on)
+    // Not while a frame is part out (the channel took less than a frame): its other rows are
+    // still to be asked for, from the window the source was told when it began.
+    if (!l->scan.on || l->scr.drawing)
         return;
     if (!l->scan.timed) {
         l->scan.timed = true;

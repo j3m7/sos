@@ -57,7 +57,7 @@ typedef struct {
     // The rows asked for next are in [first, first + n): told before every frame (the rows on
     // screen) and before every step of a search (up to LIST_SCAN_ROWS rows), so a source that
     // reads its rows from the card can read them in one go and keep them. No row is asked for
-    // outside the last window told. NULL: not told.
+    // outside the last window told (a search waits while a frame is part out). NULL: not told.
     void (*window)(void *ctx, size_t first, size_t n);
     void *ctx;
 } list_source_t;
@@ -107,7 +107,7 @@ typedef struct {
 // bytes); `keys` are the program's own: printable ASCII characters (not digits, nor the
 // list's keys above; no Tab, arrows or control keys, which the list keeps or drops), in a
 // string that outlives the list; "" or NULL for none. Nothing is allocated: the list is all in
-// *l.
+// *l. (Not yet: other keys for the program, and questions of its own in the bottom row, #1364.)
 void list_init(list_t *l, const char *title, list_source_t src, const char *keys);
 
 // Handle one key: a byte or a KEY_* code (keys.h). Returns what the caller must do next. While
@@ -117,7 +117,8 @@ list_action_t list_key(list_t *l, int key);
 int list_last_key(const list_t *l);
 bool list_for_tagged(const list_t *l);
 
-// A search is in progress: call list_step() once a pass until it isn't.
+// A search is in progress: call list_step() once a pass until it isn't. A step does nothing
+// while a frame is part out (screen_draw() had less room than the frame): draw on.
 bool list_busy(const list_t *l);
 void list_step(list_t *l, uint64_t now_us);
 
@@ -145,7 +146,8 @@ void list_resize(list_t *l, int rows, int cols);
 // The program's own words in the status row ("3 new", "syncing"), up to 47 bytes. This and the
 // three below draw only if what is shown changes, so they may be called at every step.
 void list_set_status(list_t *l, const char *text);
-// What to show when there are no rows ("no messages"); a string that outlives the list.
+// What to show when there are no rows ("no messages"); a string that outlives the list and
+// isn't changed in place (other words: another call).
 void list_set_empty(list_t *l, const char *text);
 // A message in the bottom row until the next key.
 void list_message(list_t *l, const char *msg);
@@ -154,8 +156,8 @@ void list_set_log_waiting(list_t *l, int n);
 
 // For a source's row(): `text` appended to out at n as one cell of `width` columns, cut to it
 // and padded with spaces, by the screen's own measure (a wide character is two columns; what
-// would show as '?' is put as '?'). Returns the new n, always under `cap`; `out` stays a C
-// string within `cap`.
+// would show as '?' is put as '?'). Returns the new n, under `cap` as the n given must be;
+// `out` stays a C string within `cap`.
 size_t list_cell(char *out, size_t cap, size_t n, const char *text, size_t width);
 
 // Terminal output goes through the screen: screen_draw(&l->scr, ...) until screen_drawn().
