@@ -30,5 +30,8 @@ extern fake_smtp_t reader_smtp;
 extern unsigned reader_smtp_opens;
 extern bool reader_smtp_down;               // the connection to it fails before TLS is up
 void reader_smtp_reset(void);
+// Messages the server took, over every connection since the reset (reader_smtp.messages is the
+// last connection's only).
+unsigned reader_smtp_messages(void);
 
 #endif

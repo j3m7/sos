@@ -39,6 +39,8 @@
 
 #include "core/heap.h"
 #include "core/heaptag.h"
+#include "core/log.h"
+#include "core/utf8cut.h"
 #include "edit/edit.h"
 #include "edit/fsedit.h"
 #include "edit/fshost.h"
@@ -60,6 +62,7 @@
 #include "mail/outbox.h"
 #include "mail/store.h"
 #include "mail/sync.h"
+#include "shell/charwidth.h"
 #include "shell/keys.h"
 
 #define CTRL_C        0x03
@@ -75,6 +78,9 @@
 #define BUILD_CAPTURE 1024          // a send's build: one failure line
 #define SEND_CAPTURE  2048          // a send's lines: the report and the copy for Sent
 #define EMPTY_RETRY_US 2000000u     // an empty list is read again this often
+
+// Said to a key while a message is built and waits for its question.
+#define WAIT_ASK "a message is ready to send: answer its question first"
 
 // The program's own keys in the list: d u N F (the keys string), and these.
 static const int codes_first[] = {'\t', KEY_RIGHT, CTRL_C, 0};
@@ -130,7 +136,11 @@ typedef struct {
     uint32_t ask_seq;               // the send question the build left (mail_send_drop() gives up)
     bool asked;                     // ... and it is open in the bottom row
     bool left_draft;                // `q` answered it: the reader ends saying the draft is kept
-    char ask_text[PROMPT_MSG_MAX];  // what it says
+    char ask_text[PROMPT_MSG_MAX];  // what it says, fitted to the width it was asked at
+    int ask_cols;                   // ... that width
+    char ask_to[DRAFT_ADDR_MAX + 1];    // whom it goes to: the first To (the envelope is gone by then)
+    char ask_subject[DRAFT_SUBJECT_MAX + 1];
+    unsigned ask_more;              // the other recipients
 } reader_t;
 
 static void free_reader(reader_t *r) {
@@ -864,15 +874,17 @@ static void joined_lines(const char *text, size_t len, const char *lead, const c
 // Words for a draft left on the card.
 static void say_kept(reader_t *r, const char *lead) {
     char msg[PROMPT_MSG_MAX];
-    snprintf(msg, sizeof(msg), "%.24sdraft %.32s kept, not sent (mail drafts %s)", lead,
+    snprintf(msg, sizeof(msg), "%.40sdraft %.32s kept, not sent (mail drafts %s)", lead,
              draft_name(r), r->account);
     list_message(fslist_list(r->view), msg);
 }
 
-// A capture that was refused (the line is busy, no memory for its block): why, and the draft kept.
+// A send or a capture that was refused (the lock, the memory, the clock, a header): why, and how to
+// send the draft kept.
 static void refused_kept(reader_t *r, const char *why) {
     char msg[PROMPT_MSG_MAX];
-    snprintf(msg, sizeof(msg), "%.80s; draft %.32s kept", why, draft_name(r));
+    snprintf(msg, sizeof(msg), "%.60s; kept: mail send %s %.32s", why, r->account,
+             draft_name(r));
     list_message(fslist_list(r->view), msg);
 }
 
@@ -919,6 +931,15 @@ static void start_reply(fshost_t *h, reader_t *r, uint32_t uid, bool all) {
     list_t *l = fslist_list(r->view);
     if (!card_ready(h, r))
         return;
+    // The list is as old as its last read: the folder may have been reset, or the message taken,
+    // by another shell. The answer is made by UID, so a UID that is another message now is refused.
+    size_t row;
+    uint32_t uv = mailbox_uidvalidity(r->mb);
+    refresh(r);
+    if (uv != mailbox_uidvalidity(r->mb) || !mailbox_find(r->mb, uid, &row)) {
+        list_message(l, refusal(uv != mailbox_uidvalidity(r->mb) ? WHY_RESET : WHY_GONE));
+        return;
+    }
     r->reply_uid = uid;
     r->reply_all = all;
     const char *refused = shell_capture_call(r->sh, reply_job, r, REPLY_CAPTURE);
@@ -948,20 +969,135 @@ static void start_compose(fshost_t *h, reader_t *r) {
     open_editor(h, r);
 }
 
-// The send question's words: who it goes to and what it is about, and the three answers.
+// The send question's pieces, copied while the envelope is valid: the first To (else the first
+// address, if only Cc or Bcc ones are there), how many others, and the subject.
 static void send_ready(shell_t *sh, const mail_send_ready_t *s, void *arg) {
     (void)sh;
     reader_t *r = arg;
     const outbox_env_t *e = s->env;
-    char to[32], subject[40], more[16] = "";
-    cut_copy(to, sizeof(to), e->nrcpt ? e->rcpt[0] : "nobody");
-    cut_copy(subject, sizeof(subject), e->subject[0] ? e->subject : "(no subject)");
-    if (e->nrcpt > 1)
-        snprintf(more, sizeof(more), " +%u", e->nrcpt - 1);
-    snprintf(r->ask_text, sizeof(r->ask_text), "Send \"%s\" to %s%s? (y)es, (e)dit, (l)ater",
-             subject, to, more);
+    unsigned first = 0;
+    for (unsigned i = 0; i < e->nrcpt; i++) {
+        if (e->kind[i] == DRAFT_TO) {
+            first = i;
+            break;
+        }
+    }
+    snprintf(r->ask_to, sizeof(r->ask_to), "%s", e->nrcpt ? e->rcpt[first] : "nobody");
+    snprintf(r->ask_subject, sizeof(r->ask_subject), "%s", e->subject);
+    r->ask_more = e->nrcpt > 1 ? e->nrcpt - 1 : 0;
     r->ask_seq = s->seq;
     r->asked = false;
+}
+
+// --- the send question, fitted to the terminal ---------------------------------------------------
+
+// The width a character takes as the row draws it (a code the terminal could act on shows as '?')
+// and its length in bytes, for the one at s[at].
+static size_t char_at(const char *s, size_t len, size_t at, size_t *cols) {
+    size_t n = utf8_seq_len(s[at]);
+    uint32_t cp = (unsigned char)s[at];
+    if (n > 1 && at + n <= len) {
+        cp &= 0xffu >> (n + 1);
+        for (size_t i = 1; i < n; i++) {
+            if (!utf8_continuation(s[at + i])) {
+                n = 1;                          // a stray lead byte: one column, '?'
+                break;
+            }
+            cp = (cp << 6) | ((unsigned char)s[at + i] & 0x3f);
+        }
+    } else {
+        n = 1;
+    }
+    int w = n == 1 ? 1 : charwidth(cp);
+    *cols = w < 0 ? 1 : (size_t)w;
+    return n;
+}
+
+static size_t text_cols(const char *s, size_t len) {
+    size_t total = 0, at = 0, w;
+    while (at < len) {
+        at += char_at(s, len, at, &w);
+        total += w;
+    }
+    return total;
+}
+
+// The bytes of the longest start of `s` that takes at most `max` columns.
+static size_t start_bytes(const char *s, size_t len, size_t max) {
+    size_t at = 0, used = 0, w;
+    while (at < len) {
+        size_t n = char_at(s, len, at, &w);
+        if (used + w > max)
+            break;
+        used += w;
+        at += n;
+    }
+    return at;
+}
+
+// The byte where the end of `s` that takes at most `max` columns begins.
+static size_t end_from(const char *s, size_t len, size_t max) {
+    size_t at = 0, left = text_cols(s, len), w;
+    while (at < len && left > max) {
+        at += char_at(s, len, at, &w);
+        left -= w;
+    }
+    return at;
+}
+
+// The address as it is shown in `room` columns: whole when it fits, else its start cut off before
+// the "@domain" (the part that says where it goes stays), else the end of it behind an ellipsis.
+static void fit_address(const char *a, size_t room, char *out, size_t cap) {
+    size_t len = strlen(a);
+    if (text_cols(a, len) <= room) {
+        snprintf(out, cap, "%s", a);
+        return;
+    }
+    const char *at = strrchr(a, '@');
+    size_t dom = at ? text_cols(at, strlen(at)) : room;
+    if (at && dom + 2 <= room) {                // one character of the name at least, then "…"
+        size_t keep = start_bytes(a, (size_t)(at - a), room - dom - 1);
+        snprintf(out, cap, "%.*s…%s", (int)keep, a, at);
+    } else {
+        snprintf(out, cap, "…%s", a + end_from(a, len, room - 1));
+    }
+}
+
+// The question for `cols` columns. The three answers always fit whole, the address next (never cut
+// so that its domain is lost without a mark), the subject takes what is left and goes first.
+static void fit_question(reader_t *r, size_t cols) {
+    static const char tail[] = "(y)es, (e)dit, (l)ater";
+    char more[16] = "", to[DRAFT_ADDR_MAX + 8], sub[DRAFT_SUBJECT_MAX + 8];
+    char *out = r->ask_text;
+    size_t cap = sizeof(r->ask_text), tail_cols = sizeof(tail) - 1;
+    if (r->ask_more)
+        snprintf(more, sizeof(more), " +%u", r->ask_more);
+    size_t fixed = strlen("Send to ") + strlen(more) + strlen("? ") + tail_cols;
+    if (cols < fixed + 8) {                     // no room for an address worth showing
+        if (cols < strlen("Send? ") + tail_cols)
+            snprintf(out, cap, "Send? y/e/l");
+        else
+            snprintf(out, cap, "Send? %s", tail);
+        return;
+    }
+    fit_address(r->ask_to, cols - fixed, to, sizeof(to));
+    size_t room = cols - fixed - text_cols(to, strlen(to));
+    size_t overhead = strlen("\"\" ");            // the quotes and a space
+    const char *subject = r->ask_subject[0] ? r->ask_subject : "(no subject)";
+    size_t sub_len = strlen(subject);
+    sub[0] = '\0';
+    if (room >= overhead + 4) {
+        room -= overhead;
+        if (text_cols(subject, sub_len) <= room)
+            snprintf(sub, sizeof(sub), "\"%s\" ", subject);
+        else
+            snprintf(sub, sizeof(sub), "\"%.*s…\" ", (int)start_bytes(subject, sub_len, room - 1),
+                     subject);
+    }
+    // The prompt takes 127 bytes (PROMPT_MSG_MAX): what the pieces hold past that is cut here.
+    char whole[256];
+    snprintf(whole, sizeof(whole), "Send %.90sto %.90s%s? %s", sub, to, more, tail);
+    utf8_copy(out, cap, whole);
 }
 
 static void build_job(shell_t *sh, void *arg) {
@@ -984,12 +1120,26 @@ static void start_send(fshost_t *h, reader_t *r) {
     show_status(r, l);
 }
 
+// The send question's keys: static, the prompt keeps the pointer. `q` is a hidden "later".
+static const char send_keys[] = "yelq";
+
 // The send question in the bottom row, once the list's row is free for it (a search the user is
-// typing waits its turn); the keys string is static, the prompt keeps its pointer.
+// typing waits its turn) and no other job of the reader's runs: the editor opened by a key of
+// the question must not land over a running capture.
 static void ask_send(reader_t *r) {
-    static const char answers[] = "yelq";
-    if (r->ask_seq && !r->asked)
-        r->asked = list_choose(fslist_list(r->view), ASK_SEND, r->ask_text, answers);
+    list_t *l = fslist_list(r->view);
+    if (!r->ask_seq || r->job)
+        return;
+    if (!r->asked) {
+        fit_question(r, (size_t)l->scr.cols);
+        r->asked = list_choose(l, ASK_SEND, r->ask_text, send_keys);
+        r->ask_cols = l->scr.cols;
+    } else if (list_asking(l) && l->scr.cols != r->ask_cols) {
+        fit_question(r, (size_t)l->scr.cols);
+        r->ask_cols = l->scr.cols;
+        prompt_choose(&l->prompt, r->ask_text, send_keys);
+        list_redraw(l);
+    }
 }
 
 static void send_job(shell_t *sh, void *arg) {
@@ -1015,8 +1165,14 @@ static void answered_send(fshost_t *h, reader_t *r, const list_answer_t *a) {
         drop_question(r);
         r->note[0] = '\0';
         open_editor(h, r);
+    } else if (a->choice != 'y') {              // nothing but a plain yes sends
+        drop_question(r);
+        say_kept(r, "");
+    } else if (card_of(r) == CARD_UNMOUNTED) {
+        drop_question(r);                       // its built message can't be removed with the card out
+        say_kept(r, "the card isn't mounted (sd mount); ");
     } else if (!card_ready(h, r)) {
-        drop_question(r);                       // said: the card is out, or the reader closes
+        drop_question(r);                       // said: the reader closes
     } else {
         r->ask_seq = 0;                         // the send's now
         const char *refused = shell_capture_call(r->sh, send_job, (void *)(uintptr_t)seq,
@@ -1065,10 +1221,27 @@ static void writing_done(fshost_t *h, reader_t *r, job_t was, const char *text, 
     }
 }
 
+// What became of a draft whose send was stopped, from the card (the capture's words are gone with
+// the cancel): the draft removed is a message the server took (outbox_settle() removes it), the
+// maybe-sent mark is one that may have gone, neither is one that didn't.
+static void stopped_words(const reader_t *r, char *out, size_t cap) {
+    fs_stat_t st;
+    const fs_cred_t *who = files_cred(r->sh);
+    if (card_of(r) != CARD_SAME)
+        snprintf(out, cap, "the card is out: check Sent and mail drafts %s", r->account);
+    else if (fs_stat(who, r->draft, &st) == FS_NOENT)
+        snprintf(out, cap, "the message was sent (check Sent for its copy)");
+    else if (outbox_maybe_sent(who, r->draft))
+        snprintf(out, cap, "it may have been sent, check Sent first; draft %.32s kept, marked",
+                 draft_name(r));
+    else
+        snprintf(out, cap, "not sent; draft %.32s kept", draft_name(r));
+}
+
 // Ctrl-C while the draft is being made, the message built or sent: it is ended by its own cancel
 // path (a reply gives its placeholder back, a send aborts before or after the dot).
 static void writing_stopped(fshost_t *h, reader_t *r, job_t was) {
-    char msg[PROMPT_MSG_MAX];
+    char said[PROMPT_MSG_MAX], msg[PROMPT_MSG_MAX];
     list_t *l = fslist_list(r->view);
     if (was == JOB_REPLY) {
         list_message(l, "stopped; no draft made");
@@ -1077,10 +1250,8 @@ static void writing_stopped(fshost_t *h, reader_t *r, job_t was) {
         say_kept(r, "stopped; ");
     } else {
         reload_after(h, r, false);
-        const char *how = outbox_maybe_sent(files_cred(r->sh), r->draft)
-                              ? "stopped: it may have been sent (check Sent)"
-                              : "stopped; not sent";
-        snprintf(msg, sizeof(msg), "%s; draft %.32s kept", how, draft_name(r));
+        stopped_words(r, said, sizeof(said));
+        snprintf(msg, sizeof(msg), "stopped: %.100s", said);
         list_message(l, msg);
     }
 }
@@ -1091,6 +1262,8 @@ static void client_open(fshost_t *h, fslist_t *v, void *arg, size_t i) {
     reader_t *r = arg;
     if (r->job)
         list_message(fslist_list(v), wait_words(r));
+    else if (r->ask_seq)
+        list_message(fslist_list(v), WAIT_ASK);
     else
         read_message(h, r, i);
 }
@@ -1107,6 +1280,8 @@ static void client_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, b
         list_message(l, "the mail reader has no tagged rows");
     } else if (r->job) {
         list_message(l, wait_words(r));
+    } else if (r->ask_seq) {                    // built, its question not yet in the bottom row
+        list_message(l, WAIT_ASK);
     } else if (key == KEY_LEFT) {
         fshost_close(h, 0);
     } else if (key == '\t') {
@@ -1190,6 +1365,8 @@ static void client_result(fshost_t *h, fslist_t *v, void *arg, int result) {
 // Closing: end a render under way (the session ended, or q), and say why the reader is leaving.
 static void client_stop(fshost_t *h, fslist_t *v, void *arg, bool cancel) {
     reader_t *r = arg;
+    char said[PROMPT_MSG_MAX];
+    bool wrote = false;
     (void)v;
     drop_question(r);
     if (r->job) {
@@ -1197,14 +1374,30 @@ static void client_stop(fshost_t *h, fslist_t *v, void *arg, bool cancel) {
         size_t len;
         bool failed;
         const char *why;
+        job_t was = r->job;
         shell_capture_feed(r->sh, true, &text, &len, &failed, &why);
         r->job = JOB_NONE;
+        // A send ended by leaving is not silent: what became of the message is told as the screen
+        // is given back, or logged when the session is gone.
+        if (was == JOB_SEND || was == JOB_BUILD) {
+            if (was == JOB_SEND)
+                stopped_words(r, said, sizeof(said));
+            else
+                snprintf(said, sizeof(said), "nothing sent; draft %.32s kept",
+                         draft_name(r));
+            wrote = true;
+        }
     }
     if (!cancel && r->parting)
         fshost_say(h, true, "mail: %s", r->parting);
+    else if (!cancel && wrote)
+        fshost_say(h, false, "mail: stopped: %s", said);
     else if (!cancel && r->left_draft)
         fshost_say(h, false, "mail: draft %.32s kept, not sent (mail drafts %s)", draft_name(r),
                    r->account);
+    else if (cancel && wrote)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "mail: %s: the session ended during a send: %s",
+                r->account, said);
 }
 
 static void client_closed(void *arg, bool cancelled) {

@@ -29,12 +29,19 @@ bool reader_net_down;
 fake_smtp_t reader_smtp;
 unsigned reader_smtp_opens;
 bool reader_smtp_down;
+static unsigned smtp_taken;                 // final dots of the connections before this one
 
 void reader_smtp_reset(void) {
     fake_smtp_init(&reader_smtp);
     reader_smtp_opens = 0;
     reader_smtp_down = false;
+    smtp_taken = 0;
 }
+
+unsigned reader_smtp_messages(void) {
+    return smtp_taken + reader_smtp.messages;
+}
+
 bool reader_net_open_fails;
 size_t reader_net_write_max;
 
@@ -121,6 +128,7 @@ tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t
         reader_smtp_opens++;
         // The server's state anew, the test's knobs kept (a connection is a fresh session).
         fake_smtp_t knobs = reader_smtp;
+        smtp_taken += reader_smtp.messages;     // a test counts what every connection took
         fake_smtp_init(&reader_smtp);
         reader_smtp.auth = knobs.auth;
         reader_smtp.size = knobs.size;

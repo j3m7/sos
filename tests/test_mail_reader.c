@@ -2379,7 +2379,7 @@ TEST(r_makes_the_draft_opens_the_editor_and_yes_sends_it_and_marks_the_row_answe
     job_ends();
     CHECK(says("sent to 1 recipient"));
     CHECK_EQ(reader_smtp_opens, 1u);
-    CHECK_EQ(reader_smtp.messages, 1u);
+    CHECK_EQ(reader_smtp_messages(), 1u);
     CHECK(strstr(reader_smtp.data, "Thanks, Ana."));
     CHECK(strstr(reader_smtp.data, "In-Reply-To: <m3@example.com>"));
     CHECK(strstr(reader_smtp.data, "To: Ana3 <ana@example.com>"));
@@ -2425,7 +2425,7 @@ TEST(g_answers_everyone_and_r_only_the_sender) {
     keys("y");
     job_ends();
     CHECK(says("sent to 3 recipients"));
-    CHECK_EQ(reader_smtp.messages, 1u);
+    CHECK_EQ(reader_smtp_messages(), 1u);
     CHECK(strstr(reader_smtp.log, "RCPT TO:<bob@example.com>"));
     keys("q");
     nothing_left();
@@ -2485,7 +2485,7 @@ TEST(later_keeps_the_draft_and_edit_opens_the_editor_again) {
     job_ends();
     CHECK(says("sent to 1 recipient"));
     CHECK(strstr(reader_smtp.data, "second and more"));
-    CHECK_EQ(reader_smtp.messages, 1u);
+    CHECK_EQ(reader_smtp_messages(), 1u);
     CHECK(strstr(draft_text("draft-1"), "first"));      // the other draft is still there
     keys("q");
     nothing_left();
@@ -2542,7 +2542,7 @@ TEST(a_send_the_server_or_the_network_refuses_says_why_and_keeps_the_draft) {
     keys("y");
     job_ends();
     CHECK(says("not sent: the server refused ana@example.com (550"));
-    CHECK_EQ(reader_smtp.messages, 0u);
+    CHECK_EQ(reader_smtp_messages(), 0u);
     CHECK(strstr(draft_text("draft-1"), "An answer."));
     CHECK(!(eff(3) & IMAP_FLAG_ANSWERED));
     CHECK(shell_raw_mode(&sh));
@@ -2576,7 +2576,7 @@ TEST(a_reply_or_a_send_without_memory_or_with_the_lock_taken_says_so_and_keeps_t
     keys(CTRLEND "text" CTRLS);
     CHECK(mail_lock_take());
     keys(CTRLQ);
-    CHECK(says("busy: a mail command is running in another shell; draft draft-1 kept"));
+    CHECK(says("busy: a mail command is running in another shell; kept: mail send work draft-1"));
     mail_lock_release();
     CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
     keys("r");                                          // the question is open, memory runs short
@@ -2692,8 +2692,7 @@ TEST(ctrl_c_stops_the_draft_the_build_and_the_send_wherever_they_are) {
         CHECK(shell_raw_mode(&sh));
         if (sending && reader_smtp.messages == 0) {
             stopped_send++;
-            CHECK(says("stopped; not sent; draft draft-1 kept") ||
-                  says("stopped: it may have been sent (check Sent); draft draft-1 kept"));
+            CHECK(says("stopped: not sent; draft draft-1 kept"));
         }
         if (reader_smtp.messages == 0 && !strstr(fake.out, "sent"))
             CHECK(strstr(draft_text("draft-1"), "An answer."));
