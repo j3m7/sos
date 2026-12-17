@@ -183,7 +183,6 @@ static const count_t expected[] = {
     {"tls/certadd.c", 0, 0, 1, 0, 0},
     {"tls/certstore.c", 0, 0, 1, 0, 0},
     {"core/psramtest_board.c", 0, 0, 1, 0, 0},
-    {"fs/ext4_test_board.c", 1, 0, 0, 0, 0},       // ext4: the word is SHELL_ROOT too
     // The file credential: files_cred() gives the user to files_cred_of(), which asks
     // shell_user_is_root(), the one rule, for shells and SFTP both; and files_note_change() records
     // only a root shell's change of a protected path.
@@ -224,7 +223,7 @@ TEST(every_rights_gate_is_accounted_for) {
 // file, SHELL_ROOT, SHELL_CONSOLE, shell_rights()
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
-    {"shell/shell.c", 37, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
+    {"shell/shell.c", 36, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
     {"net/wifi_cmd.c", 11, 0, 0},
     {"time/time_cmd.c", 6, 0, 0},
     {"cron/cron.c", 7, 0, 0},                      // its words, and what a job's line may run
@@ -300,8 +299,8 @@ TEST(the_console_only_words_are_the_ones_the_design_lists) {
 // §8's gates, pinned to the function (or the form) that holds them. The counts per file above
 // would pass a gate swapped for another in the same file (`config reset` on the root helper and
 // `glitch` on the console's), or one removed here and added there. For the files whose commands
-// no host test runs (shell.c, sdcard.c, wifi_cmd.c, time_cmd.c, the PSRAM and ext4 test
-// commands) every function holding a gate is listed with how many of each helper it holds, and
+// no host test runs (shell.c, sdcard.c, wifi_cmd.c, time_cmd.c, the PSRAM test command) every
+// function holding a gate is listed with how many of each helper it holds, and
 // a command with several forms in one function (`wifi`, `sd mount` and `sd unmount`) lists the
 // form: the first helper after its words.
 typedef struct {
@@ -311,7 +310,7 @@ typedef struct {
 
 static const char *const fn_files[] = {
     "shell/shell.c", "files/sdcard.c", "net/wifi_cmd.c", "time/time_cmd.c",
-    "core/psramtest_board.c", "fs/ext4_test_board.c",
+    "core/psramtest_board.c",
 };
 
 static const fn_gate_t fn_expected[] = {
@@ -327,7 +326,6 @@ static const fn_gate_t fn_expected[] = {
     {"files/sdcard.c", "cmd_speed", 0, 0, 1, 0},
     {"files/sdcard.c", "cmd_test", 0, 0, 1, 0},
     {"files/sdcard.c", "sdcard_command", 0, 0, 2, 0},
-    {"fs/ext4_test_board.c", "ext4_command", 1, 0, 0, 0},
     {"net/wifi_cmd.c", "cmd_dns", 1, 0, 0, 0},
     {"net/wifi_cmd.c", "cmd_ip", 1, 0, 0, 0},
     {"net/wifi_cmd.c", "wifi_command", 10, 0, 0, 0},
@@ -520,7 +518,6 @@ typedef struct {
 static const record_row_t record_expected[] = {
     {"shell/shell.c", "health: %s asked", "shell_run_job(sh, health_job, NULL)"},
     {"shell/shell.c", "log: rotation asked", "logfile_rotate()"},
-    {"files/sdcard.c", "sd: format started", "fs_format(work, work_len, &why)"},
     {"files/sdcard.c", "sd: format started", "show_new_key(sh)"},
     {"files/sdcard.c", "sd: test asked", "test_run(sh, (uint32_t)blocks"},
     {"files/sdcard.c", "sd: SPI clock set to", "spi.baud_rate = (uint)khz * 1000u"},

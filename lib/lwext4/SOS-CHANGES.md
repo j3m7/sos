@@ -27,7 +27,7 @@ docs/design/ext4.md §5.2, 1. Not offered upstream as it is; an option upstream 
 With `CONFIG_HAVE_OWN_ASSERT`, upstream's `ext4_assert()` printed the file and line and looped
 forever: on SOS that stops the main loop until the watchdog resets the board, with no record of
 why. Now it calls `ext4_assert_failed(file, line)`, which the user provides and which doesn't
-return; SOS's (`src/fs/ext4_board.c`) is the fatal path, which records the message and resets.
+return; SOS's (`src/fs/ext4_mem_board.c`) is the fatal path, which records the message and resets.
 The file is `__FILE_NAME__` where the compiler has it, so the image doesn't hold build paths.
 SOS's firmware builds set `CONFIG_HAVE_OWN_ASSERT=1`, so asserts stay on whatever `NDEBUG`
 says; the host tests keep the C library's `assert()`.

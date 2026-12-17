@@ -85,9 +85,7 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_CHAT] = true,
     [HEAP_CERTS] = true,                // TLS is always built (build-targets.md: NET always on)
     [HEAP_CORE1] = true,                // the runner is always built (core/core1.c)
-#if defined(SOS_FS_EXT4) || defined(SOS_EXT4_TEST)
-    [HEAP_EXT4] = true,                 // lwext4's allocator (fs/ext4_mem_board.c)
-#endif
+    [HEAP_EXT4] = SOS_HAVE_FILES,       // lwext4's allocator (fs/ext4_mem_board.c)
 };
 
 static void grew(heap_tag_t tag, heap_pool_t pool, size_t n) {

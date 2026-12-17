@@ -844,27 +844,6 @@ the other holds a newer firmware's record), against the flash's 100,000 cycles p
 - logs about 60 `config: saved` lines;
 - adds its operations to `uptime`'s flash figures (the count and the longest) until the next boot.
 
-## Test commands: ext4 measurements
-
-A test image built with `-DSOS_TEST_COMMANDS=ON -DSOS_EXT4_TEST=ON` has `ext4`, phase 1's
-board measurements of lwext4 ([ext4.md §9](design/ext4.md#9-phase-1-measurements)). The command
-holds the card the ext4 backend would mount, so this image's own file system is FatFs. It
-formats the
-card's first partition as ext4 through the card layer (encrypted on an encrypted card), so
-afterwards SOS's own mount refuses the card until `sd format`. Root's (the console, or `ssh root@<host>`); `sd unmount` first.
-Not for a board in use. The full list of words is in `src/fs/ext4_test_board.h`.
-
-| Command | What it does |
-|---|---|
-| `ext4 format [1k]` | E1: format with 4 KB blocks (or 1 KB), one blocking call. |
-| `ext4 mount`, `ext4 umount` | E2: the shape check, mount, recovery and journal start, each timed; the card stays held until `umount`. |
-| `ext4 files <n>`, `write <MB>`, `small <n>`, `fill <percent>` | E3 to E6: directories, one large file, small files, a full card. |
-| `ext4 load [next]`, `ext4 verify` | E7: a write load to arm `sd fault reboot <n>` against, and the check after the reset. |
-| `ext4 set cache <n>\|wb on\|off\|budget <KB>\|sram on\|off` | lwext4's cache threshold (unmounted), its write-back cache, the allocator's budget, big blocks forced into SRAM. |
-
-Each phase prints one line: calls, time, the longest call, the allocator's peak, the cache's
-high-water mark, and the card's reads and writes.
-
 ## Test command: a list to try the list view
 
 An image configured with `-DSOS_TEST_COMMANDS=ON` has `listdemo [<rows>]`: the list view
@@ -1081,10 +1060,10 @@ large-directory numbers). It only reads, and is root's (the console, or `ssh roo
 
 | Command | What it does |
 |---|---|
-| `sd rbench [N]` | Reads N sectors (a multiple of 64 up to 4096; default 256) from the root directory's start, 1 to 64 sectors per card command, and prints ms per sector on the card alone and decrypted, then decryption alone. The decrypted row reads past the read-ahead (#1007), so it measures the card and decryption only. |
-| `sd rbench dir <path>` | Times two full lookup scans of `<path>` (an `fs_stat()` of a name that isn't there; `<path>` resolved against the working directory): sectors read, card reads, ms. This goes through the file layer, FatFs and the read-ahead, as a real lookup does. |
+| `sd rbench [N]` | Reads N sectors (a multiple of 64 up to 4096; default 256) from the volume's first sector (its first line still calls them the root directory's, as over FatFs), 1 to 64 sectors per card command, and prints ms per sector on the card alone and decrypted, then decryption alone. The decrypted row reads past the read-ahead (#1007), so it measures the card and decryption only. |
+| `sd rbench dir <path>` | Times two full lookup scans of `<path>` (an `fs_stat()` of a name that isn't there; `<path>` resolved against the working directory): sectors read, card reads, ms. This goes through the file layer, ext4 and the read-ahead, as a real lookup does. |
 
-A scan is one FatFs call that can't feed the watchdog, so `<path>` must be small enough to
+A scan is one file system call that can't feed the watchdog, so `<path>` must be small enough to
 scan within `SOS_WATCHDOG_MS`: a few thousand entries is fine, a maildir near #357's limit
 (~24,000 entries) is not.
 
@@ -1436,8 +1415,9 @@ cmake --build build-msan && ctest --test-dir build-msan -j8 -E '^(sdcrypt|seal|t
 It leaves out `sdcrypt`, `seal`, `tls_yield` and `tls_keyupdate`, the tests that link the
 system's OpenSSL: MSan needs every library instrumented, and to it whatever an uninstrumented
 libcrypto writes looks uninitialized. Everything else is built from source and instrumented.
-Known reports in third-party code (two in FatFs, benign) are in `tests/msan.supp`, each with its
-reason; a new report is a bug to fix, not a line to add there.
+Known reports in third-party code would go in `tests/msan.supp`, each with its reason (the two
+in FatFs went with its tests in ext4.md §17's step 5, and none is listed now); a new report is a
+bug to fix, not a line to add there.
 
 A third, `.github/workflows/release.yml`, makes a release from a tag `v*` (issue #658;
 docs/releasing.md has the whole process). It runs in five jobs:

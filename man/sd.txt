@@ -57,9 +57,7 @@ DESCRIPTION
     unmounted by hand ('sd mount' first). A card read-only after an error,
     or with the error flag set, fails the command. There is no check of the
     file system on the board yet: 'sd check fix' says it isn't implemented
-    yet, and a plain card is repaired with e2fsck on a computer. An image
-    built with FatFs (SOS_FS_FATFS) has neither: 'sd check' says 'not in
-    the FatFs build'.
+    yet, and a plain card is repaired with e2fsck on a computer.
 
     'sd scan' reads every sector of the unmounted card, raw (no decryption,
     so it works the same on a plain card, an encrypted one, a locked one or
@@ -112,28 +110,25 @@ DESCRIPTION
     directories are emptied at mount).
 
     'sd format' erases the whole card (all partitions) and formats it with
-    one exFAT partition, after you type 'yes'. The card is
+    one ext4 partition, after you type 'yes'. The card is
     ENCRYPTED (XTS-AES-128, with a new key this board keeps) unless 'plain'
-    is given; a PC sees an encrypted card as unformatted. When an encrypted
-    format finishes it shows the card's id and data key, ONCE, on the
-    terminal the command was typed at (over SSH, inside the encrypted
-    session, to whoever holds the root key): store the key
+    is given; a PC sees an encrypted card as unformatted. As an encrypted
+    format starts, before the long part, it shows the card's id and data
+    key, ONCE, on the terminal the command was typed at (over SSH, inside
+    the encrypted session, to whoever holds the root key): store the key
     offline, it is the only way to read the card if the board is lost or its
     configuration erased (see REPAIRS AND RECOVERY). It can't be
     shown again later. Old files on the card aren't erased: what was written
     unencrypted before stays readable until overwritten. The new card gets
     the directories SOS keeps its data in, /sys and /var (/sys/log, /sys/man,
     /sys/tz, /var/conf/tls, /var/conf/mail, /var/mail, /var/lua/lib,
-    /var/inbox and the staging directories). SSH sessions pause until the
-    format finishes (but see below for an ext4 card).
+    /var/inbox and the staging directories).
 
-    In an image whose card is ext4 (SOS_FS_EXT4), the format runs on core 1
-    like 'sd scan': SSH and the console keep going, 'sd' shows its progress
-    (an estimate of what it writes), and a Lua script can't run meanwhile.
-    An encrypted card's id and data key are shown as the format starts,
-    before the long part. A format can't be stopped part way: Ctrl-C gives
-    the prompt back, the format goes on, and when it ends the card is
-    mounted and gets its directories (the log says how it went).
+    The format runs on core 1 like 'sd scan': SSH and the console keep
+    going, 'sd' shows its progress (an estimate of what it writes), and a
+    Lua script can't run meanwhile. A format can't be stopped part way:
+    Ctrl-C gives the prompt back, the format goes on, and when it ends the
+    card is mounted and gets its directories (the log says how it went).
 
     An encrypted card's key is stored on the card, wrapped with a key made
     from the board's root secret and the owner secret in its configuration,

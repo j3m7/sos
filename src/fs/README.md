@@ -4,8 +4,8 @@
 callers and the file system on the card, so that the card can move from FatFs to ext4 without
 every caller changing twice. It is built in parts (#1195); each part gets its section here.
 
-It also holds phase 1's ext4 test code (`ext4_*`: lwext4's allocator, the board's block device,
-`sd format`'s parameters and the shape check), built only with `SOS_EXT4_TEST`.
+It also holds SOS's code over lwext4 (`ext4_*`: the allocator, the board's block device,
+`sd format`'s parameters and the shape check), below.
 
 ## `fs_table.c`: the open-file table (pure C, host tested)
 
@@ -20,8 +20,8 @@ number of handles that read it and whether one writes it. Readers of one file sh
   over FatFs where the file's directory entry is, as FatFs's own lock keys its slots; over ext4
   the inode number and generation. However a caller spelled the path (case, `..`, doubled
   slashes), the file's key is the same, so no open slips past another.
-- **Readers give way to the log** (`fs_table_yield()`), the rule `fs/fat/logreaders.c` keeps over
-  FatFs today: the log writer never waits for a reader. Before it opens, removes, renames or
+- **Readers give way to the log** (`fs_table_yield()`), the rule FatFs's link-time wraps kept
+  before (`fs/fat/logreaders.c`, deleted): the log writer never waits for a reader. Before it opens, removes, renames or
   cuts a file in `/sys/log`, the file's readers stand aside: an append lets them read on (they no
   longer block a writer, but still block a remove); anything that frees or rewrites what they
   read revokes them as well, and the layer answers their next call with `FS_REVOKED`. The layer
@@ -97,93 +97,11 @@ both ways, no CR conversion): filling stops once fewer than 4 bytes of room are 
 line comes in pieces of `cap - 4` bytes, and invalid UTF-8 is dropped as `ff.c` drops it. Unlike
 `f_gets()`, it returns a read error rather than taking it for the end of the file.
 
-## `fs_fat.c`: the FatFs backend (the firmware's)
+## The FatFs backend (deleted)
 
-SOS's exFAT card through FatFs, until phase 4 deletes it: each call one FatFs call, or two where
-one result hides two causes. `fs_init(&fs_fat_backend)` runs once at start (`main.c`); the
-callers move onto the layer one module at a time (#1196), `files.h`'s helpers and `samepath`
-first. The FIL and DIR live in the handles' storage (decision 14).
-
-- **Errors** (§4.2's table): `FR_NO_FILE`/`FR_NO_PATH` to `FS_NOENT`/`FS_NOPATH`, `FR_EXIST`,
-  `FR_LOCKED`, `FR_TOO_MANY_OPEN_FILES` to `FS_EXIST`, `FS_BUSY`, `FS_NFILE`, `FR_INVALID_OBJECT`
-  to `FS_STALE`, `FR_DISK_ERR` to `FS_IO`, `FR_INT_ERR` to `FS_CORRUPT`, `FR_NOT_ENOUGH_CORE` to
-  `FS_NOMEM`, `FR_INVALID_PARAMETER` to `FS_INVAL`, `FILES_ROTATED` (a log reader the wraps
-  revoked) to `FS_REVOKED`. No card: `FR_NOT_ENABLED` (unmounted), `FR_NOT_READY`,
-  `FR_NO_FILESYSTEM` and `FR_INVALID_DRIVE` are `FS_NOCARD`. `FR_WRITE_PROTECTED` is `FS_ACCES`.
-- **Asked again:** `FR_DENIED` by a look at the path (`fs_fat_denied.h`): a removal of a
-  read-only entry is `FS_ACCES`, of a directory `FS_NOTEMPTY`; a create or write over a
-  directory `FS_ISDIR`, over a read-only entry `FS_ACCES`, and otherwise `FS_NOSPC`: the card full and an exFAT directory that can't take
-  another entry alike (decision 16), so the backend never counts free space for an error.
-  `FR_INVALID_NAME` is `FS_NAMETOOLONG` when a name in the path is over 255 UTF-16 units (a
-  character above U+FFFF counting 2), else `FS_INVAL`. A short `f_write()` is `FS_NOSPC` with
-  `*put` short, and a seek that can't extend a file open to write is `FS_NOSPC` too.
-- **Paths:** FatFs reads some its own way, which the backend refuses with `FS_INVAL` first: one
-  without a leading `/` or `\` (relative to FatFs's current directory), a `:` anywhere (a drive
-  name, `FR_INVALID_DRIVE`), a control character (FatFs ends the path there).
-- **Opens:** `CREATE` is `FA_OPEN_ALWAYS`, with `EXCL` `FA_CREATE_NEW`, with `TRUNC`
-  `FA_CREATE_ALWAYS`, with `APPEND` `FA_OPEN_APPEND`. `FA_OPEN_APPEND` creates, so an append
-  without `CREATE` checks the file is there first (`f_stat()`) and keeps `FA_OPEN_APPEND`, by
-  which `logreaders.c`'s wrap lets the log's readers read on; a reader with `APPEND` seeks to the
-  end after opening.
-- **The lock:** `own_lock`: FatFs's `FF_FS_LOCK` refuses conflicts while callers move, and the
-  wraps keep the log readers' rule under it for everyone. FatFs's lock knows a directory handle
-  by the directory's own first cluster, which a remove or rename never matches: an open
-  directory can be removed under its handle (the layer's table holds files only).
-- **The key:** where the file's directory entry is, as FatFs's lock and `logreaders.c` know a
-  file: the sector and the offset in it, from the open FIL, or for `key_of()` from
-  `logreaders_entry_at()`, which opens the file to read and closes it (`FS_BUSY` for a file open
-  to write). `hi` is the sector's low 32 bits; `lo` the offset (9 bits) with the sector's higher
-  bits above it: exact for any card, no folding.
-- **Identities** (decision 23): `fs_file_id()` is the FIL's first cluster, 0 while the file is
-  empty; `fs_dir_id()` the DIR's, 0 for the root, kept as the directory grows (Lua's listing
-  compares it between pages). `fs_stat()` and `fs_readdir()` give 0: a FILINFO has no cluster.
-- **Stat and listing:** kind file or directory (exFAT has no links), mode 0644 or 0755, owner
-  0. A directory's size is 0, as `f_stat()` gives it today; `fs_dir_size()` is the entry's
-  size (0 for the root, whose size FatFs doesn't keep), which `walk_dir_size()` gives `du`. The
-  root, or a path ending in `.` or `..`, which `f_stat()` refuses, is opened as a directory to
-  check it and answered unnamed, without a date. The FILINFO is on the backend's stack
-  (decision 24).
-- **Times:** UTC seconds from FAT's date and time (`timeconv_from_tm()`, as `lua_host.c`); a date
-  of 0 (a file created and not closed yet) is 0. A close with a time does what `tar.c` does: a
-  write of nothing marks the file changed, and the date is pinned (`fattime_pin()`) around
-  `f_close()` alone; a date FAT can't hold closes plainly. `fs_set_times()` is `f_utime()`;
-  outside 1980 to 2107, `FS_INVAL`. Directories are never stamped (decision 21).
-- **Directory places:** `fs_dir_tell()` is the DIR's byte offset (past the last entry set read);
-  `fs_dir_seek()` goes there by the cluster chain (`ffx_dir_seek()`). A place at or past the last
-  cluster rewinds the DIR, as `lua_held.c` did before it moved onto the layer, and then reads as
-  the end, as a place past the last entry inside the last cluster does. Lua's listing
-  (`lua_held.c`) keeps the place after each entry and comes back to it this way.
-- **Space:** as `sd` counts it: the volume's clusters, and the free ones through
-  `freecount_get()` (the watchdog fed). FatFs keeps the count after the first one, so only the
-  first call after a mount reads the allocation bitmap.
-- **Wraps:** the backend calls `f_open()`, `f_close()` and the rest by their names, and in the
-  firmware gets `logreaders.c`'s, `fclose_wrap.c`'s (a close lets go of the file even when its
-  sync fails, #494) and `fattime.c`'s wraps, as every caller does.
-- **The disk glue** (`fat/disk_ioctl.c`): the link wraps `disk_ioctl`, and `CTRL_SYNC` answers
-  `sdcard_sync()`'s result, which the library's glue drops (#494). The rest of the glue is the
-  library's (`lib/sdcard/src/glue.c`). `src/fs/fat/` holds FatFs's own code as it moves behind
-  the backend (#1198): so far the glue, the link wraps (`logreaders.c`, `fclose_wrap.c`,
-  `fattime.c`), `freecount.c`, `ffx.h` and the exFAT rule (`cardfs.c`).
-- **The volume** (`fs_fat_vol.c`, `fs_vol.h`): the backend owns the one `FATFS` (no longer in
-  the driver's `sd_card_t`) and mounts, unmounts and formats drive `0:` for `sdcard.c`, which
-  opens the card first and says what happened. A mount that fails, or finds a volume that isn't
-  exFAT (`cardfs_usable()`), is unregistered before it returns, so no later path call mounts a
-  card behind `sdcard.c` (#445); a good one counts a mount (`sdcard_count_mount()`), so the card
-  id moves on. The words are FatFs's (`FRESULT_str()` and the FRESULT, as `sd` printed them).
-  `fs_volume()` gives the kind, the clusters and, asked, the free ones (`freecount_get()`). Not
-  in `test_fs_layer_fatfs`'s volume tests (`HOOK_VOLUME` is 0 there: the RAM disk is mounted
-  with its own `FATFS`); the board runs check it.
-- **Names' case** (`fs_fat_fold.c`): `name_fold` is `fs_fat_name_fold()`, FatFs's
-  `ff_wtoupper()` for a code point in the BMP and one above it unchanged, as exFAT compares
-  names. A file of its own, so that host tests of a caller that folds but reads no card link it
-  with `ffunicode.c` alone (`tests/fs_fold_fat.h`).
-- **What it can't do:** modes and owners (`fs_set_mode()` and `fs_set_owner()` check the name and
-  change nothing), links, an identity from `fs_stat()`, directory dates, an atomic replace
-  (`FS_RENAME_REPLACE` is `FS_INVAL`).
-- **Tests:** `test_fs_layer_fatfs` runs `tests/test_fs_layer.c` over it on an exFAT RAM disk,
-  FatFs wrapped as in the firmware (`tests/fs_layer_fat_hooks.h`); the two tests that set a
-  capacity in bytes are compiled out there, and `test_fs_fat` has their versions in clusters
-  and what the shared tests don't reach.
+`fs_fat.c` and `src/fs/fat/` (the link-time wraps, the disk glue's sync, the free count, the exFAT
+rule) were the firmware's backend until ext4 phase 4 deleted them (docs/design/ext4.md §17,
+step 5). The last commit that builds a FatFs image is in §17's risks.
 
 ## `fs_ext4.c`: the lwext4 backend (host tested; the firmware's, in every image with a card)
 
@@ -262,8 +180,7 @@ every cut is mounted, checked against what a sync had promised, and given to `e2
 
 ## `ext4_card.c`, `ext4_mem_board.c`: lwext4 on the board (#1271)
 
-An image with a card gives `fs_init()` the ext4 backend (the sources see `SOS_FS_EXT4`). An
-image built with `-DSOS_FS_FATFS=ON` gives it FatFs's instead, until that backend is deleted.
+An image with a card gives `fs_init()` the ext4 backend; one with no carrier has no file system.
 
 - **`ext4_card.c`:** lwext4's block device over the card layer's volume (`sdcard_volume_*()` in
   `files/sdcard.h`), over the first partition when sector 0 has one, else the whole volume.
@@ -296,9 +213,7 @@ image built with `-DSOS_FS_FATFS=ON` gives it FatFs's instead, until that backen
     dropped unwritten while read-only, a removal held back.
   - A buffer in PSRAM goes through SRAM in the layer (`files/bounce.h`).
 - **`ext4_mem_board.c`:** lwext4's allocator on the SOS heap under its own tag, `ext4` in `mem`
-  (`HEAP_EXT4`; block-sized blocks `HEAP_BULK`), and its asserts on SOS's fatal path. It is
-  shared with phase 1's test command (`ext4_board.c`, `ext4_test_board.c`, `SOS_EXT4_TEST`);
-  the two options are one or the other.
+  (`HEAP_EXT4`; block-sized blocks `HEAP_BULK`), and its asserts on SOS's fatal path.
 
 ## `fs_mem.c`: the backend in memory (host tests only)
 

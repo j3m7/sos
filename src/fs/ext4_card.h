@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The ext4 build's card (SOS_FS_EXT4; docs/design/ext4.md §5.3 to §5.5): lwext4's block device
+// The board's card as ext4 (docs/design/ext4.md §5.3 to §5.5): lwext4's block device
 // over the card layer's volume (files/sdcard.h, sdcard_volume_*()), handed to the backend
 // (fs/fs_ext4.h) with this board's format parameters, cache threshold, budget and write-grouping
 // settings.

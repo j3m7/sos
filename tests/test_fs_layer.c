@@ -8,8 +8,8 @@
 // Written against fs.h: the backend and the few things a test does to it from outside (put a
 // file in, read one back, change the card, set the clock, the size or a failure) are the hooks
 // below, so a second target can run this file over another backend by defining
-// FS_LAYER_TEST_HOOKS as a header with the same functions: test_fs_layer_fatfs, over the FatFs
-// backend (tests/fs_layer_fat_hooks.h). A header without a hook says so with a capability macro,
+// FS_LAYER_TEST_HOOKS as a header with the same functions: test_fs_layer_ext4, over the ext4
+// backend (tests/fs_layer_ext4_hooks.h). A header without a hook says so with a capability macro,
 // and the tests that need it are compiled out: HOOK_BYTE_SPACE 0, no capacity set in bytes;
 // HOOK_VOLUME 0, no volume calls (fs/fs_vol.h, fs_volume()).
 //

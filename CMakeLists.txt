@@ -444,21 +444,12 @@ set(SOS_SOURCES_FILES
     src/files/sd_scan.c
     src/files/probe.c               #   sd probe's writing, reading and judging, and its command:
     src/files/sd_probe.c
-    src/fs/fat/cardfs.c
-    src/fs/fat/fclose_wrap.c
-    src/fs/fat/logreaders.c
-    src/fs/fat/fattime.c
-    src/fs/fs.c                     # the file layer over its FatFs backend (src/fs/README.md):
-    src/fs/fs_table.c               #   files.h's helpers and samepath on it so far (#1196)
-    src/fs/fs_fat.c
-    src/fs/fs_fat_fold.c            #   its case fold for names (fs_name_fold())
-    src/fs/fs_fat_vol.c             #   its volume: mount, format, the space (fs_vol.h)
+    src/fs/fs.c                     # the file layer (src/fs/README.md); its ext4 backend below
+    src/fs/fs_table.c               #   the open-file table
     src/fs/fs_gets.c
-    src/fs/fat/disk_ioctl.c         #   FatFs's CTRL_SYNC with the driver's answer (#494)
     src/files/sdstat.c
     src/files/card_check.c
     src/files/files.c
-    src/fs/fat/freecount.c
     src/files/readahead.c
     src/files/script_fs.c
     src/cron/cron.c
@@ -627,7 +618,7 @@ target_sources(sos PRIVATE ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC})
 # -Wstack-usage: any one function's frame over 1.5K, or unbounded (alloca), against an 8K core 0
 # stack shared with interrupt handlers (core 1 gets CORE1_STACK bytes from the heap, in
 # src/core/core1.h). The largest today are ~1K: two
-# 512-byte path copies (path_is_protected), a FatFs FIL with its sector buffer (sd test).
+# 512-byte path copies (path_is_protected), a file handle (sd test).
 include(cmake/warnings.cmake)
 set(SOS_FIRMWARE_WARNINGS ${SOS_WARNINGS} -Wstack-usage=1536)
 set_source_files_properties(${SOS_SOURCES} PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
@@ -743,21 +734,6 @@ endif()
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
-if (SOS_HAVE_FILES)
-    # FatFs's CTRL_SYNC returns the SD driver's answer (src/fs/fat/disk_ioctl.c; the library's
-    # glue drops it, #494).
-    target_link_options(sos PRIVATE -Wl,--wrap=disk_ioctl)
-    # ...and f_close() releases the file's lock slot even when that sync fails
-    # (src/fs/fat/fclose_wrap.c).
-    target_link_options(sos PRIVATE -Wl,--wrap=f_close)
-    # ...and a log file's readers hold no lock slot, so the log writer appends while they read;
-    # what would free the file under them revokes them first (src/fs/fat/logreaders.c).
-    target_link_options(sos PRIVATE -Wl,--wrap=f_open -Wl,--wrap=f_unlink -Wl,--wrap=f_rename
-        -Wl,--wrap=f_truncate -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
-    # ...and get_fattime() answers a date pinned for one call (src/fs/fat/fattime.c): tar dates a
-    # file as it closes, without looking its name up again (#681).
-    target_link_options(sos PRIVATE -Wl,--wrap=get_fattime)
-endif()
 pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
     FILES memory_ram.incl sections_stack.incl section_end.incl)
 
@@ -880,19 +856,6 @@ if (SOS_PSRAM_TEST)
     endif()
 endif()
 
-# Test builds only: -DSOS_EXT4_TEST=ON adds `ext4`, phase 1's lwext4 measurements on the card
-# (docs/design/ext4.md §9; fs/ext4_test_board.h). It reformats the card: not for a board in use.
-# It holds the card the ext4 backend would mount, so its image is a FatFs one (below).
-option(SOS_EXT4_TEST "TEST ONLY: add the ext4 measurements command (reformats the card)" OFF)
-if (SOS_EXT4_TEST)
-    if (NOT SOS_TEST_COMMANDS)
-        message(FATAL_ERROR "SOS_EXT4_TEST needs SOS_TEST_COMMANDS=ON (test builds only)")
-    endif()
-    if (NOT SOS_HAVE_FILES)
-        message(FATAL_ERROR "SOS_EXT4_TEST needs the card (SOS_HAVE_FILES)")
-    endif()
-endif()
-
 # Test builds only (#546): -DSOS_TEST_CYW43_INIT_FAIL=ON doesn't start the Wi-Fi chip's driver,
 # as if its init had failed, so the board run can see SOS boot on without the network.
 option(SOS_TEST_CYW43_INIT_FAIL "TEST ONLY: the Wi-Fi chip's driver doesn't start" OFF)
@@ -967,62 +930,27 @@ if (SOS_TEST_COMMANDS)
         target_compile_definitions(sos PRIVATE SOS_PSRAM_TEST=1)
         message(STATUS "SOS: this image has `psram`, the PSRAM measurements (SOS_PSRAM_TEST)")
     endif()
-    # `ext4` (docs/design/ext4.md §9, phase 1), with -DSOS_EXT4_TEST=ON: lwext4 and SOS's code
-    # over it, built into this image only. lwext4's files without SOS's warning set, as the other
-    # copies; its asserts reach SOS's fatal path (CONFIG_HAVE_OWN_ASSERT, fs/ext4_board.c).
-    if (SOS_EXT4_TEST)
-        include(${CMAKE_CURRENT_LIST_DIR}/cmake/lwext4.cmake)
-        set(SOS_EXT4_BOARD_SOURCES ${SOS_EXT4_SOURCES} src/fs/ext4_board.c
-            src/fs/ext4_mem_board.c src/fs/ext4_test_board.c)
-        target_sources(sos PRIVATE ${LWEXT4_SOURCES} ${SOS_EXT4_BOARD_SOURCES})
-        set_source_files_properties(${SOS_EXT4_BOARD_SOURCES} PROPERTIES
-            COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
-        target_include_directories(sos SYSTEM PRIVATE ${LWEXT4_INCLUDES})
-        target_link_libraries(sos pico_rand)
-        target_compile_definitions(sos PRIVATE SOS_EXT4_TEST=1 CONFIG_HAVE_OWN_ASSERT=1)
-        message(STATUS "SOS: this image has `ext4`, the lwext4 measurements (SOS_EXT4_TEST)")
-    endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
 
-# The card's file system (docs/design/ext4.md §17, step 1; #1347): ext4, with lwext4's backend
-# (fs/fs_ext4.h) under the file layer and over the card layer (fs/ext4_card.h), in every image
-# with a card. -DSOS_FS_FATFS=ON builds the card as exFAT through FatFs instead, as every image
-# was before, until phase 4 deletes that backend and this option with it (step 5). The `ext4`
-# test command's image (SOS_EXT4_TEST) is a FatFs one too: the command holds the card the ext4
-# backend would mount. FatFs's code is compiled either way until phase 4 takes it out; in an ext4
-# image nothing calls it since `sd check`'s exFAT checker went (step 3), so the linker leaves it
-# out. The C code still sees SOS_FS_EXT4, defined in an ext4 image.
-#
-# The option is a new name, not the old SOS_FS_EXT4 with its default turned: a build directory
-# configured while that was off holds the OFF in its cache, which a changed default can't tell
-# from a choice. The old entry is dropped, so such a directory builds ext4 from its next
-# configure, and a -DSOS_FS_EXT4 on a command line chooses nothing. Off, in the cache or on
-# the command line, it is answered with a warning: the image is not the one it used to give.
-option(SOS_FS_FATFS "The card as exFAT through FatFs, not ext4 (until ext4 phase 4 removes it)" OFF)
-if (DEFINED SOS_FS_EXT4 AND NOT SOS_FS_EXT4 AND SOS_HAVE_FILES AND NOT SOS_FS_FATFS
-        AND NOT SOS_EXT4_TEST)
-    message(WARNING "SOS_FS_EXT4 is no longer an option, and it was off here: this directory "
-        "builds ext4 from now on. -DSOS_FS_FATFS=ON builds FatFs.")
-endif()
-unset(SOS_FS_EXT4 CACHE)
-if (SOS_HAVE_FILES AND NOT SOS_FS_FATFS AND NOT SOS_EXT4_TEST)
+# The card's file system (docs/design/ext4.md): ext4, with lwext4's backend (fs/fs_ext4.h) under
+# the file layer and over the card layer (fs/ext4_card.h), in every image with a card. The FatFs
+# backend and its option, SOS_FS_FATFS, were deleted in ext4 phase 4 (§17, step 5): the last
+# commit that builds a FatFs image is in §17's risks.
+if (SOS_HAVE_FILES)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/lwext4.cmake)
-    set(SOS_FS_EXT4_SOURCES ${SOS_EXT4_SOURCES} src/fs/fs_ext4.c src/fs/ext4_card.c
+    set(SOS_EXT4_BOARD_SOURCES ${SOS_EXT4_SOURCES} src/fs/fs_ext4.c src/fs/ext4_card.c
         src/fs/ext4_mem_board.c src/files/bounce.c)
-    target_sources(sos PRIVATE ${LWEXT4_SOURCES} ${SOS_FS_EXT4_SOURCES})
-    set_source_files_properties(${SOS_FS_EXT4_SOURCES} PROPERTIES
+    target_sources(sos PRIVATE ${LWEXT4_SOURCES} ${SOS_EXT4_BOARD_SOURCES})
+    set_source_files_properties(${SOS_EXT4_BOARD_SOURCES} PROPERTIES
         COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     target_include_directories(sos SYSTEM PRIVATE ${LWEXT4_INCLUDES})
     target_link_libraries(sos pico_rand)
-    target_compile_definitions(sos PRIVATE SOS_FS_EXT4=1 CONFIG_HAVE_OWN_ASSERT=1)
-    message(STATUS "SOS: the card is ext4 in this image")
-elseif (SOS_HAVE_FILES AND SOS_EXT4_TEST)
-    message(STATUS "SOS: the card is exFAT through FatFs in this image (SOS_EXT4_TEST)")
-elseif (SOS_HAVE_FILES)
-    message(STATUS "SOS: the card is exFAT through FatFs in this image (SOS_FS_FATFS)")
+    # lwext4's asserts reach SOS's fatal path (fs/ext4_mem_board.c).
+    target_compile_definitions(sos PRIVATE CONFIG_HAVE_OWN_ASSERT=1)
 endif()
+
 # Attribution of core 0's stack peak (src/core/stackmon.h): every C file is compiled with
 # -finstrument-functions, and `mem stack trace` prints the chain of calls at the deepest point an
 # instrumented function reached; tools/stack-attrib.py names it. TEST ONLY: every call is slower,

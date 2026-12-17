@@ -192,12 +192,10 @@ Nothing needs another option, so any mix configures. A build directory configure
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 
 The card's file system is ext4 in every image with a card, the release images included
-([design/ext4.md](design/ext4.md) §17). Configure prints `SOS: the card is ext4 in this image`.
-Until the FatFs backend is deleted, `-DSOS_FS_FATFS=ON` builds the card as exFAT through FatFs
-instead, as every image was before: an image mounts only its own kind of card, and `sd format`
-makes it. The earlier option `SOS_FS_EXT4` is gone: a build directory configured with it, on
-or off, builds ext4 from its next configure, and `-DSOS_FS_EXT4=...` chooses nothing. Where it
-was off, configure warns that the directory builds ext4 now.
+([design/ext4.md](design/ext4.md) §17); no option chooses it. The FatFs build and its options
+(`SOS_FS_FATFS`, and `SOS_FS_EXT4` before it) are gone: a build directory that still has one in
+its cache builds ext4, and the last commit that builds an exFAT image is named in ext4.md §17's
+risks.
 
 Presets besides `debug`, `release` and `minsize`, each in its own build directory:
 

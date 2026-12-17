@@ -18,7 +18,7 @@ DESCRIPTION
     synced yet shows size 0, with 'being written' in place of the date; after
     a sync, the size and date as of that sync.
 
-    SOS uses exFAT cards only ('sd format' makes one); the card is mounted
+    SOS uses ext4 cards ('sd format' makes one); the card is mounted
     when first used. Paths are relative to the shell's working directory
     unless they start with '/'. A name with spaces is quoted: ls 'my dir'.
 

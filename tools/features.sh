@@ -27,7 +27,7 @@
 #
 # Each configure starts from the debug preset, or the one a combination names with --preset
 # (release, minsize and the *-release ones: the optimised builds, whose warnings and -DNDEBUG
-# differ), and clears the cached SOS_FEATURE_*, SOS_FS_FATFS, PICO_BOARD and SOS_CARRIER choices, so a
+# differ), and clears the cached SOS_FEATURE_*, PICO_BOARD and SOS_CARRIER choices, so a
 # combination gets what its flags and the defaults say, not what an earlier run left. Extra
 # CMake arguments for every build (dependency paths without a local.cmake, say) come from
 # $SOS_CMAKE_ARGS. Exits 1 if any combination fails or warns.
@@ -72,9 +72,6 @@ combos=(
     # The card is ext4 in every combination with one (docs/design/ext4.md §17, step 1). The
     # Plus 2 W's with the test commands: PSRAM's bounce and `mem limit`'s ext4 ones.
     "plus2w-test:--features-of plus2w -DSOS_TEST_COMMANDS=ON"
-    # The card as exFAT through FatFs, the one FatFs build kept until phase 4 deletes that
-    # backend (step 5): the Release image a board would be given to go back.
-    "fatfs-release:--preset release -DSOS_FS_FATFS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, never flashed from here
 )
 
@@ -241,7 +238,7 @@ for entry in "${combos[@]}"; do
         flags="$of ${BASH_REMATCH[2]}"
     fi
     # shellcheck disable=SC2086  # flags and SOS_CMAKE_ARGS are word lists
-    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U SOS_FS_FATFS -U PICO_BOARD -U SOS_CARRIER ${SOS_CMAKE_ARGS:-} \
+    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER ${SOS_CMAKE_ARGS:-} \
             $flags >"$log" 2>&1; then
         printf '%-20s configure failed: %s\n' "$name" "$log"
         failed=1

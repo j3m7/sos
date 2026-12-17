@@ -179,19 +179,12 @@ add_test(NAME version COMMAND test_version)
 
 # The file layer (src/fs) for host programs that build files.c's helpers or samepath.c on it
 # (#1196). FS_LAYER_SRC alone gives the creds to a test that stands in for the helpers; with
-# FS_MEM_SRC the layer reaches its backend in memory, and with FS_FAT_SRC real FatFs on
-# tests/fsck_disk.c through the firmware's backend (tests/fs_fat_unwrapped.c: its __real_ calls
-# without the wraps). Each test gives its backend to fs_init() where it sets its card up.
+# FS_MEM_SRC the layer reaches its backend in memory. Each test gives its backend to fs_init()
+# where it sets its card up.
 set(FS_LAYER_SRC ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_table.c)
 # FS_MEM_SRC: the layer over its in-memory backend (src/fs/fs_mem.c), an ext4 card as the ext4
 # backend shows it, with test hooks (fs_mem.h).
 set(FS_MEM_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_mem.c)
-set(FS_FAT_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_fat.c ${SOS_ROOT}/src/fs/fs_fat_fold.c
-    ${SOS_ROOT}/src/fs/fs_fat_vol.c ${SOS_ROOT}/src/fs/fat/cardfs.c
-    ${SOS_ROOT}/src/fs/fat/logreaders.c
-    ${SOS_ROOT}/src/fs/fat/fattime.c ${SOS_ROOT}/src/fs/fat/freecount.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/fs_fat_board_stubs.c
-    ${SOS_ROOT}/src/time/timeconv.c ${CMAKE_CURRENT_SOURCE_DIR}/fs_fat_unwrapped.c)
 
 # src/files/files.c and rm.c: the file commands' words (`cat 'my file'`), ls's listing, and the card side
 # of tee and `>` under the real src/shell/pipe.c (when a file being written is synced), over the
@@ -810,8 +803,7 @@ endif()
 # src/core/heaptag.c: heap use by feature (the `mem` command's breakdown).
 add_executable(test_heaptag test_heaptag.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_heaptag PRIVATE ${SOS_ROOT}/src)
-# The full build: the ext4 tag is built too (SOS_FS_EXT4, defined in an ext4 image).
-target_compile_definitions(test_heaptag PRIVATE SOS_FS_EXT4=1)
+# The full build: the ext4 tag is built too (SOS_HAVE_FILES, as every test has it).
 add_test(NAME heaptag COMMAND test_heaptag)
 # The PSRAM pool (docs/design/psram.md §4.6): TLSF over a buffer, alone and under heaptag.c
 # (SOS_PSHEAP_SRC, set at the top).
@@ -1546,38 +1538,8 @@ target_include_directories(test_sdfault PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_sdfault PRIVATE SOS_TEST_COMMANDS=1)
 add_test(NAME sdfault COMMAND test_sdfault)
 
-# FatFs for the host, for the tests of the FatFs backend over tests/fsck_disk.c's RAM disk (ff.c
-# and ffunicode.c, until ext4.md §17's step 5). FatFs and the SD driver are the firmware's copies
-# (lib/fatfs, lib/sdcard; docs/design/sd-vendor.md). FatFs's ffconf.h is beside ff.h, with SOS's
-# setting (FF_USE_CHMOD 1: f_utime(), FILINFO's layout).
-set(FATFS_DIR ${SOS_ROOT}/lib/fatfs/source)
+# The SD driver's copy (lib/sdcard; docs/design/sd-vendor.md).
 set(SDCARD_DIR ${SOS_ROOT}/lib/sdcard)
-add_library(fatfs_host STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
-target_include_directories(fatfs_host PUBLIC ${FATFS_DIR} ${SDCARD_DIR}/include
-    ${SOS_ROOT}/src)
-target_compile_options(fatfs_host PRIVATE -w)     # the library's code, not ours to warn about
-
-# src/files/path.c: the protected directories on a real exFAT image, by the name FatFs keeps
-# for them, and no non-ASCII respelling opens one. Also FatFs's dir_next() fix (#1083), judged
-# by the directory's size, the stat bit and the cluster chains FatFs reads back.
-add_executable(test_path_fatfs test_path_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/path.c)
-target_include_directories(test_path_fatfs PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
-add_test(NAME path_fatfs COMMAND test_path_fatfs)
-
-# src/fs/fat/freecount.c: a free-space count feeds the watchdog at each read (the exFAT bitmap
-# of a 64 GB image), and only while it counts.
-add_executable(test_freecount test_freecount.c fsck_disk.c ${SOS_ROOT}/src/fs/fat/freecount.c)
-target_include_directories(test_freecount PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_freecount PRIVATE fatfs_host)
-add_test(NAME freecount COMMAND test_freecount)
-
-# src/fs/fat/cardfs.c (#969): exFAT cards only. A FAT32 (or FAT16) image mounts in FatFs but is
-# refused, with nothing written; `sd format`'s parameters make it an exFAT card that is used.
-add_executable(test_cardfs test_cardfs.c fsck_disk.c ${SOS_ROOT}/src/fs/fat/cardfs.c)
-target_include_directories(test_cardfs PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_cardfs PRIVATE fatfs_host)
-add_test(NAME cardfs COMMAND test_cardfs)
 
 # The SD library's multi-block write, as the firmware compiles it (lib/sdcard, with SOS's
 # change: lib/sdcard/SOS-CHANGES.md): send_all_blocks(), in_sd_write_blocks() and
@@ -1645,32 +1607,14 @@ target_compile_definitions(test_lua_dir PRIVATE FS_MEM_ENTRIES=16384)
 target_link_libraries(test_lua_dir PRIVATE lua_host)
 add_test(NAME lua_dir COMMAND test_lua_dir)
 
-# A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
-# f_close() wrapped as in the firmware (src/fs/fat/fclose_wrap.c): the lock slot is released.
-add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/fs/fat/fclose_wrap.c
-    ${SOS_ROOT}/src/fs/fat/logreaders.c ${SOS_ROOT}/src/files/path.c)
-target_include_directories(test_fatfs_sync PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_fatfs_sync PRIVATE fatfs_host)
-target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
-    -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
-    -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
-add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
 
 # src/mail/folder.c: folder names on the card; case folding is the file layer's
-# (fs_name_fold()), with only the FatFs backend's fold behind it (tests/fs_fold_fat.h: FatFs's
-# own, ffunicode.c), and test_mail_folder_fatfs checks it against a real exFAT image.
+# (fs_name_fold()), the identity with no backend, as over ext4.
 add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/src/mail/folder.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c
-    ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_fat_fold.c)
-target_include_directories(test_mail_folder PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
-target_link_libraries(test_mail_folder PRIVATE fatfs_host)
+    ${FS_LAYER_SRC})
+target_include_directories(test_mail_folder PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_folder COMMAND test_mail_folder)
-add_executable(test_mail_folder_fatfs test_mail_folder_fatfs.c fsck_disk.c
-    ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c
-    ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_fat_fold.c)
-target_include_directories(test_mail_folder_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
-target_link_libraries(test_mail_folder_fatfs PRIVATE fatfs_host)
-add_test(NAME mail_folder_fatfs COMMAND test_mail_folder_fatfs)
 # src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
 # card through the file layer: its card in memory (FS_MEM_SRC, room for 1024 entries), and over
 # ext4 as its twin, which also cuts the power after each write the card takes
@@ -1756,7 +1700,7 @@ add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_se
 target_include_directories(test_mail_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
     ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(test_mail_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
-    FS_MEM_ENTRIES=4096 SOS_FS_EXT4=1)
+    FS_MEM_ENTRIES=4096)
 set_target_properties(test_mail_cmd_psram PROPERTIES SOS_BOARD_PLUS2 ON)
 target_link_libraries(test_mail_cmd_psram PRIVATE wolfcrypt_host)
 add_test(NAME mail_cmd_psram COMMAND test_mail_cmd_psram)
@@ -1772,7 +1716,7 @@ add_executable(test_mail_cmd_psram_pico2 test_mail_cmd.c mail_cmd_stubs.c smtp_f
 target_include_directories(test_mail_cmd_psram_pico2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
     ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(test_mail_cmd_psram_pico2 PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
-    FS_MEM_ENTRIES=4096 SOS_FS_EXT4=1)
+    FS_MEM_ENTRIES=4096)
 target_link_libraries(test_mail_cmd_psram_pico2 PRIVATE wolfcrypt_host)
 add_test(NAME mail_cmd_psram_pico2 COMMAND test_mail_cmd_psram_pico2)
 
@@ -2109,14 +2053,10 @@ endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c ${FS_LAYER_SRC}
-    ${SOS_ROOT}/src/fs/fs_fat_fold.c)
-sos_fuzz_use(mail_folder INCLUDE ${FATFS_DIR} ${SDCARD_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR})
+    ${SOS_ROOT}/src/files/path.c ${FS_LAYER_SRC})
 # mail_folder_pick(): Trash and move targets from a packed LIST (#374 2d).
 sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c ${FS_LAYER_SRC}
-    ${SOS_ROOT}/src/fs/fs_fat_fold.c)
-sos_fuzz_use(mail_pick INCLUDE ${FATFS_DIR} ${SDCARD_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR})
+    ${SOS_ROOT}/src/files/path.c ${FS_LAYER_SRC})
 sos_fuzz(mail_state ${SOS_ROOT}/src/mail/state.c)
 # src/mail/sync.c against a hostile server (mail_fake_server.c, #430), through the file layer on
 # its card in memory (FS_MEM_SRC, room for 256 entries); on ext4 itself, test_mail_sync's twin.
@@ -2382,30 +2322,6 @@ add_executable(test_fs_layer_own_lock test_fs_layer.c ${SOS_ROOT}/src/fs/fs.c
 target_include_directories(test_fs_layer_own_lock PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_fs_layer_own_lock PRIVATE FS_LAYER_TEST_OWN_LOCK=1)
 add_test(NAME fs_layer_own_lock COMMAND test_fs_layer_own_lock)
-# The same tests over the FatFs backend (src/fs/fs_fat.c) on an exFAT RAM disk, with FatFs's
-# calls wrapped as in the firmware (logreaders.c, fclose_wrap.c, and fattime.c's get_fattime):
-# the hooks are tests/fs_layer_fat_hooks.h's. test_fs_fat: what the shared tests don't reach.
-set(FS_FAT_TEST_SOURCES fsck_disk.c ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_fat.c
-    ${SOS_ROOT}/src/fs/fs_fat_fold.c ${SOS_ROOT}/src/fs/fs_fat_vol.c ${SOS_ROOT}/src/fs/fat/cardfs.c
-    ${SOS_ROOT}/src/fs/fs_gets.c ${SOS_ROOT}/src/fs/fs_table.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/fs/fat/logreaders.c ${SOS_ROOT}/src/fs/fat/fclose_wrap.c
-    ${SOS_ROOT}/src/fs/fat/fattime.c ${SOS_ROOT}/src/fs/fat/freecount.c
-    fs_fat_board_stubs.c ${SOS_ROOT}/src/time/timeconv.c)
-foreach(t test_fs_layer_fatfs test_fs_fat)
-    if (t STREQUAL test_fs_layer_fatfs)
-        add_executable(${t} test_fs_layer.c ${FS_FAT_TEST_SOURCES})
-        target_compile_definitions(${t} PRIVATE FS_LAYER_TEST_HOOKS="fs_layer_fat_hooks.h")
-    else()
-        add_executable(${t} ${t}.c ${FS_FAT_TEST_SOURCES})
-    endif()
-    target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
-    target_link_libraries(${t} PRIVATE fatfs_host)
-    target_link_options(${t} PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open -Wl,--wrap=f_unlink
-        -Wl,--wrap=f_rename -Wl,--wrap=f_truncate -Wl,--wrap=f_read -Wl,--wrap=f_lseek
-        -Wl,--wrap=f_gets -Wl,--wrap=get_fattime)
-endforeach()
-add_test(NAME fs_layer_fatfs COMMAND test_fs_layer_fatfs)
-add_test(NAME fs_fat COMMAND test_fs_fat)
 
 # lwext4 under SOS's format parameters and shape check (docs/design/ext4.md §9, phase 1), over
 # an image in memory; e2fsck judges every image written, and mkfs.ext4 makes Linux's volumes for

@@ -48,11 +48,10 @@
 #define CONFIG_HAVE_OWN_ASSERT 0
 #endif
 
-// The cache's threshold in blocks; the mount can give another (ext4.md §5.4). The board's
-// images read it from a variable at mount and format: the ext4 build's per board
-// (core/memlimit.h, fs/ext4_card.c), the test build's from `ext4 set cache`
-// (fs/ext4_test_board.c).
-#if defined(SOS_EXT4_TEST) || defined(SOS_FS_EXT4)
+// The cache's threshold in blocks; the mount can give another (ext4.md §5.4). The board's image
+// reads it from a variable at mount and format, per board (core/memlimit.h, fs/ext4_card.c); the
+// host's builds of lwext4 take the fixed 8 below.
+#if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE
 extern unsigned ext4_cache_blocks;
 #define CONFIG_BLOCK_DEV_CACHE_SIZE ext4_cache_blocks
 #endif
