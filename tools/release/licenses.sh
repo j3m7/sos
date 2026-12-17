@@ -76,10 +76,25 @@ take "$wolfssl/LICENSING" wolfssl
 take "$wolfssh/LICENSING" wolfssh
 take "$sdcard/LICENSE" sd-card-library
 take "$fatfs/LICENSE.txt" fatfs
-# lwext4 (the card's file system since ext4.md §17, step 1): BSD-3-Clause, each file under the
-# notice in its header, taken from ext4_fs.c's; ext4_extent.c is GPL-2.0-or-later, and upstream's
-# LICENSE is that text (THIRD_PARTY.md).
-header "$lwext4/src/ext4_fs.c" lwext4
+# lwext4 (the card's file system since ext4.md §17, step 1) has no one notice: each file is
+# under the one in its header, and they differ (BSD-3-Clause with several sets of names; the
+# hash's with RSA Data Security's MD4 notice; queue.h's and tree.h's own BSD notices;
+# ext4_extent.c GPL-2.0-or-later). So lwext4.txt is the leading comment of every file the image
+# builds or includes, each under its path: every source but ext4_xattr.c (not built: extended
+# attributes are compiled out, cmake/lwext4.cmake) and every header. Upstream's LICENSE, the
+# GPL-2.0 text ext4_extent.c's notice refers to, goes beside it (THIRD_PARTY.md).
+: > "$dir/licenses/lwext4.txt"
+lwext4_files=0
+for f in "$lwext4"/src/*.c "$lwext4"/include/*.h "$lwext4"/include/misc/*.h; do
+    [[ $f == */src/ext4_xattr.c ]] && continue
+    [[ -s $f ]] || { echo "licenses: no $f" >&2; exit 1; }
+    notice=$(sed '/^[[:space:]]*#\|^[A-Za-z_]/,$d' "$f")
+    grep -qi 'copyright' <<<"$notice" ||
+        { echo "licenses: no notice at the top of $f" >&2; exit 1; }
+    printf '==== lwext4: %s ====\n%s\n\n' "${f#"$lwext4"/}" "$notice" >> "$dir/licenses/lwext4.txt"
+    lwext4_files=$((lwext4_files + 1))
+done
+((lwext4_files >= 40)) || { echo "licenses: only $lwext4_files files of lwext4 in $lwext4" >&2; exit 1; }
 take "$lwext4/LICENSE" lwext4-gpl-2.0
 take "$zlib/LICENSE" zlib
 take src/shell/UNICODE-LICENSE.txt unicode              # the column-width table's data

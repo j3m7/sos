@@ -194,10 +194,10 @@ options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns int
 
 The card's file system is ext4 in every image with a card, the release images included
 ([design/ext4.md](design/ext4.md) §17). Configure prints `SOS: the card is ext4 in this image`.
-Until the FatFs backend is deleted, `-DSOS_FS_EXT4=OFF` still builds the card as exFAT through
-FatFs, as every image was before 2026-12-17: an image mounts only its own kind of card, and
-`sd format` makes it. A build directory configured while FatFs was the default is turned to
-ext4 by its next configure, which says so once.
+Until the FatFs backend is deleted, `-DSOS_FS_FATFS=ON` builds the card as exFAT through FatFs
+instead, as every image was before: an image mounts only its own kind of card, and `sd format`
+makes it. The earlier option `SOS_FS_EXT4` is gone: a build directory configured with it, on
+or off, builds ext4 from its next configure, and `-DSOS_FS_EXT4=...` does nothing.
 
 Presets besides `debug`, `release` and `minsize`, each in its own build directory:
 
@@ -212,12 +212,11 @@ for no carrier (`SOS_CARRIER=none`; the default is `adalogger`, the Adafruit Ada
 FeatherWing). With no carrier there is no RTC: GP4/5 are free for `pin`, and the time comes from
 NTS. With no carrier there is no card either: the image leaves out the card code (files, logs
 on the card, cron, SFTP, `edit`, `man`, `tar`, `fsck` and the rest; build-targets.md §3.1), so
-MAIL, DIRTABLE and the file system (`SOS_FS_EXT4`) are off and turning one on is a configure
-error. GP16-19 are free too.
+MAIL and DIRTABLE are off and turning either on is a configure error. GP16-19 are free too.
 The presets build in their own directories. If you switch an existing build directory to
-`-DSOS_CARRIER=none`, its cache still holds `SOS_FEATURE_MAIL=ON`, `SOS_FEATURE_DIRTABLE=ON` and
-`SOS_FS_EXT4=ON` from the Adalogger build, and configure refuses them. Use a fresh directory, or
-add `-DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_DIRTABLE=OFF -DSOS_FS_EXT4=OFF`.
+`-DSOS_CARRIER=none`, its cache still holds `SOS_FEATURE_MAIL=ON` and `SOS_FEATURE_DIRTABLE=ON`
+from the Adalogger build, and configure refuses them. Use a fresh directory, or add
+`-DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_DIRTABLE=OFF`.
 `version` names the carrier: `board: serial ... (Pico 2 W, no carrier)`.
 
 `PICO_BOARD` must be one of the boards in `cmake/board.cmake`: `pico2_w` (the default) or

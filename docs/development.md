@@ -855,10 +855,10 @@ the other holds a newer firmware's record), against the flash's 100,000 cycles p
 
 ## Test commands: ext4 measurements
 
-A test image built with `-DSOS_TEST_COMMANDS=ON -DSOS_EXT4_TEST=ON -DSOS_FS_EXT4=OFF` has
-`ext4`, phase 1's board measurements of lwext4
-([ext4.md §9](design/ext4.md#9-phase-1-measurements)). The command holds the card the ext4
-build mounts, so its image is a FatFs one. It formats the
+A test image built with `-DSOS_TEST_COMMANDS=ON -DSOS_EXT4_TEST=ON` has `ext4`, phase 1's
+board measurements of lwext4 ([ext4.md §9](design/ext4.md#9-phase-1-measurements)). The command
+holds the card the ext4 backend would mount, so this image's own file system is FatFs. It
+formats the
 card's first partition as ext4 through the card layer (encrypted on an encrypted card), so
 afterwards SOS's own mount refuses the card until `sd format`. Console only; `sd unmount` first.
 Not for a board in use. The full list of words is in `src/fs/ext4_test_board.h`.

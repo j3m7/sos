@@ -114,6 +114,23 @@ if [[ $got == 0 && -s $tmp/out/$bundle ]]; then
     else
         fail "lua.txt: $(cat "$d/lua.txt")"
     fi
+    # lwext4's files carry different notices: each one's is in lwext4.txt under its path, the
+    # ones with other names or terms among them, the code left out, and the file SOS doesn't
+    # build not there. The GPL-2.0 text is upstream's LICENSE.
+    lw=$d/lwext4.txt
+    missing=""
+    for want in '==== lwext4: src/ext4_fs.c ====' '==== lwext4: include/misc/tree.h ====' \
+                'Niels Provos' 'RSA Data Security, Inc. MD4 Message-Digest' 'Zheng Liu' \
+                'Kaho Ng' 'Regents of the University of California' 'Frantisek Princ' \
+                'either version 2'; do
+        grep -qF -- "$want" "$lw" || missing+=" [$want]"
+    done
+    if [[ -z $missing ]] && ! grep -q 'ext4_xattr\.c ====\|^#include\|^#define' "$lw" &&
+       cmp -s "$d/lwext4-gpl-2.0.txt" lib/lwext4/LICENSE; then
+        ok "lwext4.txt has each file's own notice, and its GPL text is upstream's LICENSE"
+    else
+        fail "lwext4's notices: missing$missing, or code or ext4_xattr.c in $lw, or another GPL text"
+    fi
     # The Wi-Fi driver's two licenses ship too: a text, not the driver (build-targets.md §6).
     if cmp -s "$d/cyw43-driver.txt" "$tmp/src/sdk/lib/cyw43-driver/LICENSE" &&
        cmp -s "$d/cyw43-driver-raspberry-pi.txt" "$tmp/src/sdk/lib/cyw43-driver/LICENSE.RP"; then
