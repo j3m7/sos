@@ -285,10 +285,111 @@ TEST(the_console_only_words_are_the_ones_the_design_lists) {
     CHECK(flagged >= sizeof(want) / sizeof(want[0]));
 }
 
+// §12's table of forms against §8.1 and §8.2: what each form of the gated commands is for the
+// three actors (the console, root over SSH, an ordinary user), as the manual pages mark it.
+// "console" is §8.2's list; "root" is §8.1's (a root shell on either channel; nobody else);
+// "change" is a command whose value anyone sees and root changes; "any" is open to every shell.
+// The marks are what `help`, the lint and docs/commands.md show, and the words in the source
+// tables are tested against §8.2 above, so this makes a form that moves between the lists fail
+// here, in the one place that holds the design's two lists next to each other.
+typedef struct {
+    const char *page, *form, *class_;
+} form_t;
+
+static bool synopsis_class(const char *page, const char *form, char *class_, size_t size) {
+    char path[300];
+    snprintf(path, sizeof(path), "%s/%s.txt", MAN_DIR, page);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return false;
+    char line[300];
+    bool in = false, hit = false;
+    size_t flen = strlen(form);
+    while (fgets(line, sizeof(line), f)) {
+        if (!strncmp(line, "SYNOPSIS", 8)) {
+            in = true;
+            continue;
+        }
+        if (line[0] >= 'A' && line[0] <= 'Z')
+            in = false;
+        if (!in)
+            continue;
+        const char *t = line + strspn(line, " ");
+        if (strncmp(t, form, flen) || (t[flen] != ' ' && t[flen] != '\n' && t[flen] != '\0'))
+            continue;
+        snprintf(class_, size, "%s", strstr(t, "(console only)") ? "console" :
+                                     strstr(t, "(change: root)") ? "change" :
+                                     strstr(t, "(root)")         ? "root" : "any");
+        hit = true;
+        break;
+    }
+    fclose(f);
+    return hit;
+}
+
+TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
+    static const form_t forms[] = {
+        // §8.2: stays on the console, root or not
+        {"setup", "setup", "console"}, {"config", "config reset", "console"},
+        {"passwd", "passwd", "console"}, {"rootsecret", "rootsecret forget", "console"},
+        {"poweroff", "poweroff --halt", "console"},
+        // §8.1: the Wi-Fi and network settings
+        {"wifi", "wifi set", "root"}, {"wifi", "wifi country", "root"},
+        {"wifi", "wifi power", "change"}, {"wifi", "wifi keepalive", "root"},
+        {"net", "net dns", "change"}, {"net", "net ip", "change"},
+        // the trusted roots
+        {"tls", "tls roots add", "root"}, {"tls", "tls roots approve", "root"},
+        {"tls", "tls roots forget", "root"}, {"tls", "tls roots", "any"},
+        // the clock and time zone settings
+        {"timectl", "timectl sync sntp", "root"}, {"timectl", "timectl set", "root"},
+        {"timectl", "timectl auto", "change"}, {"timectl", "timectl cal", "change"},
+        {"timectl", "timectl server", "change"}, {"timectl", "timectl zone", "change"},
+        {"timectl", "timectl zone install --from", "root"},
+        {"timectl", "timectl zone list", "any"}, {"timectl", "timectl sync", "any"},
+        {"timectl", "timectl zone install", "any"}, {"nts", "nts ke <host>", "root"},
+        // users and keys, the hostname, mail accounts, scheduled tasks
+        {"user", "user add", "root"}, {"user", "user del", "root"}, {"user", "user list", "any"},
+        {"key", "key add", "root"}, {"key", "key del", "root"}, {"key", "key list", "any"},
+        {"hostname", "hostname <name>", "root"},
+        {"mail", "mail add", "root"}, {"mail", "mail sent", "root"},
+        {"mail", "mail remove", "root"}, {"mail", "mail accounts", "any"},
+        {"cron", "cron add", "root"}, {"cron", "cron del", "root"}, {"cron", "cron run", "root"},
+        {"cron", "cron enable", "root"}, {"cron", "cron on", "root"},
+        {"cron", "cron status", "any"}, {"cron", "cron stop", "any"},
+        // every `sd` command that changes or tests the card
+        {"sd", "sd unmount", "root"}, {"sd", "sd mount", "root"}, {"sd", "sd check", "root"},
+        {"sd", "sd check fix", "root"}, {"sd", "sd scan", "root"}, {"sd", "sd probe", "root"},
+        {"sd", "sd test", "root"}, {"sd", "sd format", "root"}, {"sd", "sd group default", "root"},
+        {"sd", "sd speed", "change"}, {"sd", "sd detect", "change"},
+        // the log levels and rotation, the pins, the glitch detector, the calibrations
+        {"log", "log console", "root"}, {"log", "log file", "root"}, {"log", "log rotate", "root"},
+        {"log", "log rotate at", "root"}, {"pin", "pin", "root"}, {"pin", "pin <n> watch", "root"},
+        {"glitch", "glitch on", "root"}, {"glitch", "glitch off", "root"},
+        {"temp", "temp cal", "change"},
+        // health run and full, the manual's installs
+        {"health", "health run", "root"}, {"health", "health full", "root"},
+        {"man", "man install [--clean] --from", "root"},
+        // the test builds' commands that are in the pages
+        {"crash", "crash fault", "root"},
+    };
+    for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+        char got[16] = "";
+        bool seen = synopsis_class(forms[i].page, forms[i].form, got, sizeof(got));
+        if (!seen)
+            printf("man/%s.txt: no SYNOPSIS form '%s'\n", forms[i].page, forms[i].form);
+        CHECK(seen);
+        if (seen && strcmp(got, forms[i].class_))
+            printf("man/%s.txt: '%s' is marked %s, the design says %s\n", forms[i].page,
+                   forms[i].form, got, forms[i].class_);
+        CHECK(!seen || !strcmp(got, forms[i].class_));
+    }
+}
+
 int main(void) {
     RUN(every_rights_gate_is_accounted_for);
     RUN(every_flagged_word_is_accounted_for);       // after the walk above
     RUN(the_console_only_words_are_the_ones_the_design_lists);
+    RUN(the_forms_of_the_design_lists_carry_the_marks_they_should);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
 }

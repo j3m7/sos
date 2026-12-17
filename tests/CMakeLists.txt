@@ -980,7 +980,7 @@ add_test(NAME user_cmd COMMAND test_user_cmd)
 # on purpose (docs/design/users.md §8).
 add_executable(test_gates test_gates.c)
 target_include_directories(test_gates PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_definitions(test_gates PRIVATE SRC_DIR="${SOS_ROOT}/src")
+target_compile_definitions(test_gates PRIVATE SRC_DIR="${SOS_ROOT}/src" MAN_DIR="${SOS_ROOT}/man")
 add_test(NAME gates COMMAND test_gates)
 
 # The SSH login decision (src/ssh/ssh_login.c) over the real configuration code: name against key,
