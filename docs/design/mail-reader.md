@@ -55,15 +55,29 @@ change.c:45).
 - **Records:** `mail_fstate_header()` then `mail_fstate_record()` (state.h), the file read in 4 KB
   pieces, no raw copy. Capacity is `MAIL_STATE_MAX` (2000 x 16 B) whatever the folder holds, so a
   reload after a sync never allocates and so never fails for memory.
-- **Rows:** `uint16_t rows[]`, record indexes newest first, for the records that are `STORED` or
-  `DELETE`-marked and not `MOVE`d (a move takes the row away, a delete dims it). `mail list`
-  shows `STORED` only (mail_read.c:219), so row *i* is not message *i*; the reader always names a
-  message by UID, never by number.
+- **Rows:** `uint16_t rows[]`, record indexes newest first, for the records that are `STORED`,
+  `DELETE`-marked, or *due* (state 0, what `u` leaves; below), and never `MOVE`d (a move takes the
+  row away, a delete dims it). `mail list` shows `STORED` only (mail_read.c:219), so row *i* is not
+  message *i*; the reader always names a message by UID, never by number. A due row reads "(not on
+  the card: $ fetches it)". Facts behind it: `take_away` zeroes `pending` (change.c:208), so a
+  delete drops the message's unpushed flag changes; the sync's push removes a pushed `DELETE`
+  record, so **nothing can be undeleted after a sync**; and a due record that fell out of the
+  newest `cap` is pruned by the listing (`step_prune`, sync.c:1238), not downloaded.
 - **Summaries:** only the rows of the last `window(first, n)` (up to 64, `LIST_SCAN_ROWS`), in a
-  cache of 64 x 176 B. The index (index.h) is sorted by UID like the state: one binary search for
-  the newest row's UID (at most 11 one-record reads at 2000), then one or two sequential reads
-  down to the oldest. The `.idx` is opened and closed per window: the reader holds no file at rest,
-  so `sd unmount` is never blocked by an idle reader (a hold is `files_hold()`, holds.h:45).
+  cache of 64 x 176 B. The index has two files and the reader reads both. `<folder>.idx` is sorted
+  by UID: one binary search for the newest row's UID (at most 11 one-record reads at 2000), then
+  one or two sequential reads down to the oldest. `<folder>.idx.new` holds what a sync downloaded
+  since the last merge, **unsorted, newest first, perhaps a partial last record**; a sync that
+  stopped (Ctrl-C, a limit) skips the index pass (sync.c:2102, `!stats.stopped`), so the newest
+  messages are *only* there. The mailbox builds a UID-to-position map of it per load, as the sync's
+  merge does (`mail_index_map_sort`, index.h), and looks a row up in it first. A merge drops the
+  `.idx` record of a message that is no longer `STORED` (`ix_stored`, sync.c:1704), so a row still
+  `DELETE`- or `MOVE`-marked may have no summary: it shows as a row with no record (next item).
+  Both files are written by any shell (fs-layout.md §7), so each is validated before use: header
+  UIDVALIDITY equal to the state's, `mail_index_size_ok()`, every record parses
+  (`mail_index_rec_parse()`), `.idx` UIDs strictly increasing; a file that fails is ignored whole.
+  Files are opened and closed per window: the reader holds no file at rest, so `sd unmount` is
+  never blocked by an idle reader (a hold is `files_hold()`, holds.h:45).
 - **A message with no index record** (a folder synced before #961, or an index that doesn't parse)
   shows the date column `-` and `(no summary: $ builds it)` as its subject; Enter still reads it.
   The sync's index pass backfills missing records (sync.c, `PH_IX_FILL`), so one sync repairs it.
@@ -78,13 +92,18 @@ change.c:45).
 - **Cursor on open:** the first row, from the top, that isn't seen; row 0 when all are.
 - **Never held:** the account, the folder's messages, any file handle between operations.
 
+**Opening a folder** needs `resolve()` and `mail_folder_map()` (mail_read.c:71 and folder.c:56
+are static to mail_read.c today): PR 4 exports them. The reader keeps the folder's **shown name**
+(`only_matches` in mail_cmd.c:1240 accepts the server's name, the shown one, or INBOX) and passes
+it to `mail_sync_run` and `mail_move_run`.
+
 **Refreshing.** After every change the reader re-reads the state (8-32 KB, a few ms on ext4;
 the change itself wrote the same file) rather than patching its copy: a second implementation of
 change.c's rules would drift, and the reload picks up another shell's changes too.
 
 | Event | List call |
 |---|---|
-| flag, unread, delete, undelete (row stays) | `list_redraw()` |
+| flag, unread, delete, undelete (row stays) | `list_redraw()`; after a delete, `list_goto(row + 1)` (§10, 5) |
 | move (row goes) | `list_spliced({row, 1, 0})` |
 | sync done, reset, state changed by another shell | `list_changed(l, row of the cursor's UID)`, `LIST_KEEP` if the UID is gone |
 
@@ -102,7 +121,7 @@ move only (a summary never changes once indexed; flags come from the records).
 | Allowed | a command that becomes one job: parked in `pipe.prod`, stepped once a pass by `shell_capture_feed()` (:1196); all `shell_printf`/`shell_eprintf` output and the failed flag go to a fixed block (never grows); Ctrl-C is `feed(cancel=true)`, which runs the job's own cancel path (a sync saves its state, `sync_end` mail_cmd.c:1098) |
 | Refused at start | a busy line (:1106); a `SHELL_SCREEN` command (:1037); a command that took the screen (`raw`) or asked a question (:1180); no memory for the block |
 | Refused later | a question asked while stepping: the job is ended, the text dropped (:1230) |
-| **Not handled** | a job that starts a **second job** from its last step. `shell_run_job()` overwrites `sh->job.fn/arg/key` (:1960): started inside a feed step it would replace the reader's own job, and the capture would step a freed one. `mail reply` (render, then `reply_step`, then the editor) and `mail send` (build, question, send) do exactly this |
+| **Not handled** | a job that starts a **second job** from its last step. `shell_run_job()` overwrites `sh->job.fn/arg/key` (:1960): started inside a feed step it would replace the reader's own job, and the capture would step a freed one. `mail reply` (render, then `reply_step`, then the editor) and `mail send` (build, question, send) do exactly this. **Also:** under a capture `shell_output_piped()` is true (`to_pipe`, shell_core.c:415, while `capturing`), so `mail_reply_cmd` refuses (mail_send.c:1448) and mime_view.c's `in_line()` (:402) makes `finish()` report "not replaced" although `reply_rendered` just started `reply_step` (:457), and mime_view.h's rule that `done` starts no job when piped applies |
 | Full block | the command is ended "as `| head` ends one" (:1212): silently |
 | Block | the output of a one-folder sync is a login line (about 0.4 KB), the kept-answers line (0.3 KB) and the report line (at most about 1.5 KB, `sync_report` :1289): *est.* 2 KB at most; **4 KB**, `HEAP_BULK` (:1148) |
 
@@ -111,31 +130,40 @@ the capture once (PR 3), instead of splitting every job into a steppable object 
 (b), which would pull `login_job_t` and its three-phase sync (mail_cmd.c:1388) out of mail_cmd.c.
 Two additions to shell_core.c: `shell_capture_call(sh, fn, arg, cap)`, the tail of
 `shell_capture_start()` for a C entry (no command line to quote: a folder name with a space or a
-quote is a word, not a line), and a **handover** in `shell_capture_feed()`: it saves the host's job
-around each step, and a job the step started becomes the parked one (a raw job or a question is
-refused as at the start). `shell_capture_start()` is rebuilt on the same two halves; `watch` is
-unchanged.
+quote is a word, not a line), and a **handover** in `shell_capture_feed()`. It saves and restores the
+host's whole job context (`fn`, `arg`, `key`, `wait` and the `failed` flag: `shell_job_failed()`
+sets `sh->job.failed`, shell_core.c:2015, and one failed sync must not mark the reader's own job
+failed). A job the step started becomes the parked one **whenever `sh->job.fn` changed, whatever the
+step returned** (a step that replaces itself returns "keep going" by mime_view.h's rule); a raw job
+or a question is refused as at the start. PR 3 also adds a predicate, `shell_captured_for_view(sh)`,
+true from `shell_capture_call()` to the capture's end; PR 5 makes mime_view.c's `in_line()`,
+`mail_reply_cmd`'s refusal and mime_view.h's piped rule treat that as *not a line*.
+`shell_capture_start()` is rebuilt on the same two halves; `watch` is unchanged (its lines are
+lines).
 
 | Action | Mechanism | What changes in existing code | Lock |
 |---|---|---|---|
 | `$` sync | (a) `mail_sync_run(sh, account, folder)` under the capture: the `mail sync <a> <f>` body (mail_cmd.c:1517), which already prints only, asks nothing and starts one job | the entry, and `mail_sync_progress(out, cap)` (a static pointer to the running job's `mail_sync_stats`, cleared in `sync_end`): "syncing: 37 new, 1.2 MB", set as the list's status (`list_set_status()`, redrawn only on change). The captured text is not needed for progress; on DONE its last line (the folder's report, or the failure) is the list's message | `new_job` takes it (:521); held until the job ends |
 | Read | (a) `mime_view_render()` (mime_view.h) under the capture, its `done` callback only recording the status: it is one job and its callback already runs in the last step | `mailbox_msg_path(uid)` (what `msg_file`, mail_read.c:195, does from a record); the seen mark is `mail_change_flag()` as `mail_read_cmd` (:476) does it, **its result checked** (the command ignores it; the reader says "not marked seen: <why>" and reads on) | taken by the reader, handed to the render, released before `done` runs (mime_view.h) |
-| Reply `r` `g` | (a) with handover: `mail_reply_make()` under the capture; the draft is written, the editor is the reader's | `mail_reply_cmd` becomes `mail_reply_make(..., uid, all, done)` plus a `done` that opens `edit` (:1356 is the only editor start); the message is named by UID: `mail_msg_path` resolves a number at call time (:445) | held through render and quote (as the command) |
-| New `m` | (c) direct, synchronous: `mail_compose_make(sh, account, NULL, path)` (the draft file `compose_draft`, mail_send.c:272, then no editor, :341) | split at :341 | none (the command takes none) |
+| Reply `r` `g` | (a) with handover: `mail_reply_make()` under the capture; the draft is written, the editor is the reader's | `mail_reply_cmd` becomes `mail_reply_make(..., uid, all, done)` plus a `done` that opens `edit` (:1356 is the only editor start); the message is named by UID: `mail_msg_path` resolves a number at call time (:445) | held through the **render only** (mime_view.c:439 releases it before `done`; `reply_step` and the draft's write take none) |
+| New `m` | (c) direct, synchronous, **silent**: `mail_compose_make(sh, account, NULL, path)` returns a reason string or NULL (the draft file `compose_draft`, mail_send.c:272, minus its `shell_printf` of the draft's name, :318, and `fail()`, which prints and calls `shell_job_failed`; no editor, :341) | split at :341; `mail compose` prints and opens `edit` around it | none (the command takes none) |
 | Edit | the file editor as a view on top (`edit_file_show()`, §5) on the draft path | edit.c's `start()` ends in `fsedit_run()` (:335); the same with `fsedit_show()` | none |
 | Send `y` | (b') split at the existing seam. The build runs under the capture; `show_and_ask()` (mail_send.c:541) calls a `ready` callback instead of `shell_ask()` when the caller gave one; the reader asks its own question; "y" runs `mail_send_answer(sh, seq)` (the body of `on_answer`, :1077, which re-checks card, account and clock) under the capture, with handover into `send_step` | the callback, `mail_send_answer()`, `mail_send_drop(seq)`; `mail send` passes the callbacks that print and `shell_ask()` | build: held to its end; between: none; send: the job's |
 | Move `s` | (a) `mail_move_run(sh, account, folder, uid, uidvalidity, target)`: the command's LIST check needs a login (mail_cmd.c:1628), so it is a job | `mail_move_cmd` resolves its number to a UID **at its start**, not after the network (:1690 keeps the string until :1681): the entry takes the UID, `mail_move_local()` too | the job's |
 | `d` `u` `N` `F` | (c) direct: `mail_change_delete/flag()` (change.h) under `mail_lock_take()`, as each command (mail_read.c:429) | `mail_change_undelete()`, new (below) | for the call (ms) |
 | `d` in Trash | `list_choose("delete permanently? (y/N)")`, then `mail_change_delete_permanent(uid, uidvalidity)`: `delete_answer` (:553) with the folder's UIDVALIDITY from the reader | none | for the call |
 
-Why a direct call where there is one: `mail flag`, `mail delete` and `mail compose` are synchronous commands
-(a staged state write and a rename); the reader does the same in its key handler, with the lock
-only for the call.
+Why a direct call where there is one: `mail flag`, `mail delete` and `mail compose` are synchronous
+commands (a staged state write and a rename); the reader does the same in its key handler, with the
+lock only for the call. **A direct entry returns a reason string and prints nothing**: the
+commands' wrappers print it (`mail_change_*` already do this); anything that prints, or calls
+`shell_job_failed()`, would write over the frame from a key handler, so it runs under
+`shell_capture_call()` instead.
 
 **Undelete has no subcommand (§10, 1).** `mail delete` removes the message's
 file at once (`take_away`, change.c:193-224): after `d` the row is dim because the *index* still
 has it, but the message is not on the card. `u` is therefore `mail_change_undelete()`: the record's
-state goes back to 0 (no `STORED`, `DELETE` or `MOVE`), which sync.c already treats as "file due"
+state goes back to 0 (no `STORED`, `DELETE` or `MOVE`; `pending` is already 0, change.c:208), which sync.c already treats as "file due"
 (`file_due`, sync.c:1395; #531): the **next sync downloads the message again**, flags as the
 server last had them. Until then the row is normal text with the subject and `(not on the card: $
 fetches it)` in the status; Enter says so. No `mail undelete` command is added in phase 1 (it would
@@ -156,6 +184,8 @@ client, arg)`, as `fsedit_show()` is to `fsedit_run()`, with a client of two cal
 
 - `key(h, arg, key)`: tried **before** `pager_key()`; returns true if it took the key. The pager
   keys it shadows are `d`, `u`, `g`, `F` (pager.c:716-748); their Ctrl-D, Ctrl-U, Home and `<` stay.
+  The reader's client also takes **Left**, the user's "back", which the pager uses to scroll
+  columns left (pager.c:753); a message view scrolls sideways with Right and Ctrl-arrows only.
 - `closed(arg)`: after the view and its memory are gone, before the list's `result`.
 
 The reader's client does nothing but `fshost_close(h, key)`: **the message view holds no job and
@@ -166,7 +196,9 @@ cursor row)` as its own key callback, then, for `J`/`K`, moves the cursor and re
 So a delete in the message view returns to the list with the row dim, and reply and next work
 without a job under a pager. The status row names the message (`<account> <folder> <row>/<n>`).
 
-Reading is: Enter, `act`: lock, seen mark, render under the capture (the list's step follows it;
+Reading is: Enter, `act`: lock, seen mark, then the state is **reloaded and the path computed from
+the reloaded record** (the mark renames the file: `mail_read_cmd` reloads for the same reason,
+mail_read.c:477-479), render under the capture (the list's step follows it;
 Ctrl-C stops), then `edit_view_file_show()` on the render's file. The view file is the per-shell
 `/var/tmp/mail-view-<n>.txt` (`mime_view_path`, mime_view.h; "every mail view is in use" when the
 slots are taken); it lives as `mail read`'s does until the shell's end (`mime_view_forget`).
@@ -232,9 +264,10 @@ loaded in the same call.
 - **Empty folder:** "no messages" (`list_set_empty()`); `$` works.
 - **State that doesn't parse:** "the folder's state isn't valid; sync it again": the sync starts
   the folder again (`state_broken`, sync_report).
-- **Card unmounted or changed:** the reader remembers `files_card_last()` at open and checks
-  `files_card_changed()` before each card call, as `mail list` does (mail_read.c:268). Unmounted
-  (`sdcard_mounted()` false): the rows in the cache stay, an action says "the card isn't mounted
+- **Card unmounted or changed:** the reader remembers `files_card_last()` at open and, before each card call,
+  compares it with `files_card_last()` now and tests `sdcard_mounted()` separately:
+  `files_card_changed()` is also true whenever nothing is mounted (files.c:56-59), so it can't tell
+  "unmounted" from "another card". Unmounted (`sdcard_mounted()` false): the rows in the cache stay, an action says "the card isn't mounted
   (sd mount)", a row outside the cache shows "(card not mounted)". Mounted again as another
   card: the reader closes, saying "the card changed". Read-only after an error: the change's own
   words ("the change can't be written to the card" today; the audit's M3 would improve them) on
@@ -252,8 +285,19 @@ loaded in the same call.
   and the report says so ("N local change(s) dropped"); the row goes at the reload.
 - **Another shell changed the folder:** nothing shows until the next call. An action by UID that
   finds it gone ("no such message here", change.h) reloads and says "that message is gone".
-- **A marked row:** Enter, `r`, `g`, `s` say "deleted: u undeletes". A header-only row (over 1 MB)
+- **UIDVALIDITY:** `mail_change_delete()` and `mail_change_move()` pass 0 today (change.c:226-235),
+  so they would act on whatever message now has that UID after the server reset the folder. PR 4
+  adds the check to delete, move and the new undelete (`mail_change_flag()` has it, `c->uidvalidity`);
+  the reader passes the UIDVALIDITY of the state it loaded, and says "the folder was reset since;
+  the list is refreshed" on refusal. `mail delete` and `mail move` pass the one they load.
+- **A marked or due row:** Enter, `r`, `g`, `s`, `N`, `F` and `d` say "deleted: u undeletes" (a
+  marked row) or "not on the card: $ fetches it" (a due one); only `u` and `$` act. A header-only row (over 1 MB)
   reads as `mail read` does (header and a line saying so) and isn't marked seen.
+- **A detached SSH session** (ssh-detach.md §6) keeps its raw job: the reader and a running sync go
+  on, nothing is sent while detached (`write_space` is 0), and `KEY_ATTACHED` redraws the host's top
+  view whole. A sync that ends meanwhile leaves its result on the bottom line for the attach; an open
+  send question waits for the user (its `.eml` stays until it is answered or the session ends,
+  when `mail_send_drop()` removes it). Nothing in the reader needs a key to finish a job.
 - **While a job runs** every key but Ctrl-C says "syncing: wait, or Ctrl-C stops it" (README, "Work
   that must not pause"); the list's step returns `FSHOST_NOW` while it runs, as `watch` does.
 - **A draft quit unsaved** stays on the card as `mail compose` leaves it; the list says "draft
@@ -281,10 +325,10 @@ reason; the user has made board runs optional.
 |---|---|---|---|---|
 | 1 | **The pager as a view on top; a list may claim `g`/`G`** | view.c (`edit_view_file_show`, client), pager.h, list.c, README, listdemo (Enter opens a pager on a made-up file, `d` in it closes with a result) | test_fslist (g/G claimed, Home stays); the host test of the pager view with a client (key taken first, result, closed order) | no: the frame code is the host's, tested |
 | 2 | **The file editor as a view on top** | edit.c: `edit_file_show(h, sh, path)` sharing `start()` with `edit`; result is the `FSEDIT_*` flags | test_fsedit-style: saved/discarded/untouched reach the list's result | no |
-| 3 | **The capture: `shell_capture_call` and handover** | shell_core.c, shell.h, README (watch) | test_shell_line.c: a C entry; a job that starts a second; a refused second raw/ask; cancel mid-handover; the full block | yes, short: `watch` and `\| more` still behave (the one place that steps jobs from a view) |
-| 4 | **`mailbox`: records, rows, windows, summary layout, `mail_change_undelete`** | src/mail/mailbox.c/.h, change.c/.h, sync (none), email-sync.md §6a | test_mailbox.c and test_mail_change.c: row map with `DELETE`/`MOVE`/header-only, index window over gaps, missing and corrupt index, undelete then a sync re-downloads, layout at widths | no |
-| 5 | **Entries for the reader** (behaviour of every command unchanged) | mail_cmd.c (`mail_sync_run`, `mail_sync_progress`, `mail_move_run` by UID, the number resolved at the start), mail_send.c (`mail_reply_make`, `mail_compose_make`, the `ready` callback, `mail_send_answer`, `mail_send_drop`), mail_read.c (by UID path), the admission sentences | test_mail_cmd.c: each command's existing tests unchanged and green; each entry called with its callbacks; a move's number resolved before the network | yes: a real sync, reply and send on dev-3 with the mail test account (`tools/board/mail-test.py`), since the real servers differ from the fakes |
-| 6 | **The reader, local: `mail`, `mail open`, the account list, the list, read, `d u N F`, `q`** | src/mail/reader.c/.h, mail_cmd.c (dispatch, Tab), man/mail.txt, docs/commands.md, docs | test_mail_reader.c: open/refresh/keys/cursor-by-UID, the narrow layouts, the lock free at rest, card unmounted, session end; a render under the capture | yes: the first screen on a real terminal, PSRAM placement, a real index on dev-3 |
+| 3 | **The capture: `shell_capture_call`, handover, `shell_captured_for_view()`** | shell_core.c, shell.h, README (watch). The handover rule (any change of `sh->job.fn`, whatever the step returned), the predicate, and the host's whole job context saved and restored, `failed` included | test_shell_line.c: a C entry; a job that starts a second; a step that returns false after starting one; a refused second raw/ask; cancel mid-handover; a failed captured job leaves the host's `failed` unset; the full block | yes, short: `watch` and `\| more` still behave (the one place that steps jobs from a view) |
+| 4 | **`mailbox`: records, rows, windows, summary layout, `mail_change_undelete`** | src/mail/mailbox.c/.h; `.idx.new` read through a UID map and both index files validated; the row rule (`STORED`, `DELETE`-marked or due, never `MOVE`d); UIDVALIDITY checked in `mail_change_delete/move/undelete` (change.c/.h, the commands pass what they load); `resolve()` and `mail_folder_map()` exported (mail_read.c, folder.h); email-sync.md §6a | test_mailbox.c and test_mail_change.c: row map with `DELETE`/`MOVE`/due/header-only, index window over gaps, a stopped sync's `.idx.new` (unsorted, partial last record), a marked row with no `.idx` record, a corrupt or wrong-UIDVALIDITY index, an index in the wrong order, undelete then a sync re-downloads (and prunes a due record past the cap), a reset folder refused, layout at widths | no |
+| 5 | **Entries for the reader** (behaviour of every command unchanged) | mail_cmd.c (`mail_sync_run`, `mail_sync_progress`, `mail_move_run` by UID and the shown folder name, the number resolved at the start), mail_send.c (`mail_reply_make`, silent `mail_compose_make`, the `ready` callback, `mail_send_answer`, `mail_send_drop`), mail_read.c (by UID path), mime_view.c and mail_send.c using PR 3's predicate (a captured run is not a line), the admission sentences; direct entries return a reason and print nothing | test_mail_cmd.c: each command's existing tests unchanged and green; each entry called under `shell_capture_call()` (reply and render hand over, `done` runs, the lock is free after the render); a move's number resolved before the network | yes: a real sync, reply and send on dev-3 with the mail test account (`tools/board/mail-test.py`), since the real servers differ from the fakes |
+| 6 | **The reader, local: `mail`, `mail open`, the account list, the list, read, `d u N F`, `q`** | src/mail/reader.c/.h (the card test, Left in the message view's client, the marked-row words, a detached session), mail_cmd.c (dispatch, Tab), man/mail.txt, docs/commands.md, docs | test_mail_reader.c: open/refresh/keys/cursor-by-UID, the narrow layouts, the lock free at rest, a card unmounted and a card replaced (told apart by `files_card_last()` and `sdcard_mounted()`), session end, Left in the message view, the words on a marked or due row, the path after the seen mark's rename; a render under the capture | yes: the first screen on a real terminal, PSRAM placement, a real index on dev-3 |
 | 7 | **The reader: `$` sync and `s` move** | reader.c; progress; Ctrl-C | the sync against the fake server (new mail above, a gone message, `$` on a never-synced folder, Ctrl-C leaves the lock free); a move by UID after a renumbering | yes: a sync under the capture against a real IMAP server, and Ctrl-C |
 | 8 | **The reader: `r g m` and send** | reader.c; the question; the editor stack | reply, compose, "later", "edit", "yes" through the fake SMTP server; a send question open when the session ends | yes: one real send to the test account itself (the standing self-send rule) |
 
