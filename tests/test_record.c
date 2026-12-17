@@ -98,8 +98,11 @@ TEST(a_long_message_gives_way_before_the_tail) {
     shell_log_change(&sh, "config: trusted key removed (SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG desk; it was for root,alice)");
     CHECK_EQ(n_lines, 2);
     CHECK(strlen(lines[0]) <= LOG_LINE_MAX - 16 && strlen(lines[1]) <= LOG_LINE_MAX - 16);
-    CHECK(strstr(lines[0], ", by root (key and address on the next line)") != NULL);
-    CHECK(strstr(lines[1], "by root (SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG laptop) from 192.168.1.79") != NULL);
+    CHECK(strstr(lines[0], ", by root (key and address on the next line, #") != NULL);
+    CHECK(strstr(lines[1], " by root (SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG laptop) from 192.168.1.79") != NULL);
+    // The same tag ends the first line and starts the second: one record, read as two.
+    const char *tag1 = strstr(lines[0], ", #");
+    CHECK(tag1 != NULL && lines[1][0] == '#' && !strncmp(lines[1], tag1 + 2, 4));
     CHECK(strstr(lines[1], "config: trusted") != NULL);        // what it was about
 
     // A tail of the longest allowed sizes is kept whole too.

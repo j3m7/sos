@@ -61,6 +61,17 @@ static void changed(const char *what, const char *path, const char *to) {
         change_hook(what, path, to);
 }
 
+// A rename is a change of both its ends: of the protected one, or of either when both are. The
+// record names the protected end first (a long record is cut at its end, sshd.c's
+// record_change()): "renamed into <to> from <from>" when the destination is protected,
+// "renamed <from> to <to>" when only the source is.
+static void renamed(const char *from, const char *to) {
+    if (path_is_protected(to))
+        changed("renamed into", to, from);
+    else
+        changed("renamed", from, to);
+}
+
 const fs_cred_t *sftp_fs_cred(void) {
     if (!serving)
         return &FS_USER;
@@ -174,7 +185,7 @@ int sftp_fs_open(const char *path, int flags) {
         sizes[fd] = fs_size(f);
         holds[fd] = files_hold();
         if (fl & (FS_O_WRITE | FS_O_CREATE))
-            changed("wrote", path, NULL);
+            changed("opened to write", path, NULL);
         return fd;
     }
     return -1;                      // too many open files
@@ -305,7 +316,7 @@ int sftp_fs_rename(const char *from, const char *to) {
         return -1;
     if (fs_rename(sftp_fs_cred(), from, to, 0) != FS_OK)
         return -1;
-    changed("renamed", from, to);
+    renamed(from, to);
     return 0;
 }
 

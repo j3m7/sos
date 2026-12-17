@@ -435,8 +435,9 @@ static void sftp_changed(const char *what, const char *path, const char *to) {
     client_address(ss, addr, sizeof(addr));
     login_detail(ss->auth_key, ss->auth_key_len, addr, detail, sizeof(detail));
     snprintf(by, sizeof(by), "%s %s", user ? user : "?", detail);
-    if (to)
-        record_change(by, "sftp: %s %s to %s", what, path, to);
+    if (to)                                 // a rename: the protected end is `path` (sftp_fs.h)
+        record_change(by, "sftp: %s %s %s %s", what, path,
+                      !strcmp(what, "renamed into") ? "from" : "to", to);
     else
         record_change(by, "sftp: %s %s", what, path);
 }

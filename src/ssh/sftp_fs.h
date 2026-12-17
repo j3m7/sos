@@ -43,9 +43,13 @@ void sftp_fs_serving(uint16_t uid, bool login_valid);
 void sftp_fs_serving_end(void);
 // A change to a protected path (path_is_protected(): /var/conf, /sys and the like; only root may
 // make one) by the session being served is reported to this function, for the record of changes
-// (users.md §8.4): what was done ("wrote", "removed", "renamed to", "made directory", "removed
-// directory"), the path, and for a rename the one it went to (else NULL). sshd.c sets it; with
-// none set nothing is reported.
+// (users.md §8.4): what was done ("opened to write": the open is the last point at which the
+// file is known, what is written to it is not; "removed", "renamed", "renamed into", "made
+// directory", "removed directory"), the path, and for a rename the other end (else NULL). A rename
+// is reported once, with the protected end first: "renamed" has the path it left and `to` the one
+// it went to; "renamed into" a protected destination, and `to` the source it came from (from a
+// path that is not protected, or from a protected one: the destination first when both are).
+// sshd.c sets it; with none set nothing is reported.
 typedef void (*sftp_fs_change_fn)(const char *what, const char *path, const char *to);
 void sftp_fs_set_change_hook(sftp_fs_change_fn fn);
 // The credential the calls are made with now: the session's, FS_USER with none named, NULL for a

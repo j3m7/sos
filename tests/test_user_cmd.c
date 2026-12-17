@@ -335,13 +335,14 @@ TEST(key_add_with_a_line) {
     CHECK_EQ(config.keys[0].uid_count, 1);
     CHECK_EQ(config.keys[0].uids[0], 0);
     CHECK(said("trusted:"));
-    CHECK(strstr(logged, "trusted key added (SHA256:fp"));
-    CHECK(strstr(logged, " laptop) for root, by root on the console\n"));
+    CHECK(strstr(logged, "trusted key added for root (SHA256:fp"));
+    CHECK(strstr(logged, " laptop), by root on the console\n"));
     run("user", "add alice");
     run("key", "add   root,alice  " KEY_B);         // extra spaces
     CHECK_EQ(config.key_count, 2);
     CHECK_EQ(config.keys[1].uid_count, 2);
-    CHECK(strstr(logged, " desk) for root,alice, by root on the console"));
+    CHECK(strstr(logged, "trusted key added for root,alice (SHA256:fp"));
+    CHECK(strstr(logged, " desk), by root on the console"));
 }
 
 TEST(key_add_is_console_only) {
@@ -512,8 +513,8 @@ TEST(key_trusted_twice_gains_the_users) {
     CHECK_EQ(config.keys[0].uids[1], 1000);
     CHECK(said("already trusted"));
     // The log names the user the key gained, not the one it had.
-    CHECK(strstr(logged, " laptop) for alice, by root on the console\n"));
-    CHECK(strstr(logged, "trusted key also listed (SHA256:fp"));
+    CHECK(strstr(logged, " laptop), by root on the console\n"));
+    CHECK(strstr(logged, "trusted key also listed for alice (SHA256:fp"));
     CHECK_EQ(saved, 1);
     run("key", "add root,alice " KEY_A);            // nothing new: still one key, both users
     CHECK_EQ(config.key_count, 1);
@@ -552,8 +553,8 @@ TEST(key_del_removes_a_key) {
     CHECK(!strcmp(config.keys[0].comment, "desk"));
     CHECK(said("removed key 1"));
     // The key is named by its fingerprint and comment, never its number (it changes).
-    CHECK(strstr(logged, "trusted key removed (SHA256:fp"));
-    CHECK(strstr(logged, " laptop; it was for root), by root on the console\n"));
+    CHECK(strstr(logged, "trusted key removed, it was for root (SHA256:fp"));
+    CHECK(strstr(logged, " laptop), by root on the console\n"));
     CHECK(!strstr(logged, "key 1"));
     CHECK(!said("warning"));
     run("key", "del 1");
@@ -586,7 +587,7 @@ TEST(key_del_of_one_user) {
     run("key", "del 1 root");
     CHECK_EQ(config.key_count, 0);
     CHECK(said("was removed") && said("warning: no trusted keys left"));
-    CHECK(strstr(logged, ", removed"));
+    CHECK(strstr(logged, ", and removed ("));
 }
 
 TEST(key_del_usage) {
@@ -717,10 +718,12 @@ TEST(root_over_ssh_leaves_its_key_and_address_in_the_record) {
                          "from 192.0.2.7\n"));
     forget();
     run_as(&ssh_root_sh, "key", "add carol " KEY_A);
-    CHECK(strstr(logged, " laptop) for carol, by root (SHA256:ident laptop) from 192.0.2.7\n"));
+    CHECK(strstr(logged, "trusted key added for carol (SHA256:fp"));
+    CHECK(strstr(logged, " laptop), by root (SHA256:ident laptop) from 192.0.2.7\n"));
     forget();
     run_as(&ssh_root_sh, "key", "del 1 carol");
-    CHECK(strstr(logged, "not listed for carol, removed, by root (SHA256:ident laptop) from"));
+    CHECK(strstr(logged, "not listed for carol, and removed (SHA256:fp"));
+    CHECK(strstr(logged, "), by root (SHA256:ident laptop) from"));
     forget();
     run_as(&ssh_root_sh, "user", "del carol");
     CHECK(strstr(logged, "user removed (carol), 0 keys with it, by root (SHA256:ident laptop) "));

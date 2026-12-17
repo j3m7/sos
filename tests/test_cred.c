@@ -355,9 +355,21 @@ TEST(what_root_changes_over_sftp_in_a_protected_path_is_reported) {
     fd = sftp_fs_open("/var/inbox/n", SFTP_FS_WRITE | SFTP_FS_CREAT);   // not protected: nothing
     CHECK(fd >= 0);
     CHECK_EQ(sftp_fs_close(fd), 0);
-    CHECK(!strcmp(changes, "[wrote /var/conf/y][made directory /sys/d]"
-                           "[renamed /var/conf/y -> /var/conf/y2][removed directory /sys/d]"
+    CHECK(!strcmp(changes, "[opened to write /var/conf/y][made directory /sys/d]"
+                           "[renamed into /var/conf/y2 -> /var/conf/y][removed directory /sys/d]"
                            "[removed /var/conf/y2]"));
+    // A rename INTO a protected path from outside is a change of it, reported with the
+    // destination first; one OUT of it names the source first; both outside, nothing.
+    changes[0] = '\0';
+    fd = sftp_fs_open("/var/inbox/n", SFTP_FS_WRITE | SFTP_FS_CREAT);
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK_EQ(sftp_fs_rename("/var/inbox/n", "/var/conf/n"), 0);
+    CHECK_EQ(sftp_fs_rename("/var/conf/n", "/var/inbox/n2"), 0);
+    CHECK_EQ(sftp_fs_rename("/var/inbox/n2", "/var/inbox/n3"), 0);
+    CHECK(!strcmp(changes, "[renamed into /var/conf/n -> /var/inbox/n][renamed /var/conf/n -> "
+                           "/var/inbox/n2]"));
+    CHECK_EQ(sftp_fs_remove("/var/inbox/n3"), 0);
     // A user may not change a protected path, so nothing is reported for the refusal.
     changes[0] = '\0';
     sftp_fs_serving(ALICE, true);

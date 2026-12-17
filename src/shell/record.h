@@ -23,8 +23,9 @@
 // then the key and address if there are any ("alice (SHA256:... laptop) from 192.168.1.5") or
 // "root on the console". One line when it fits the log's line; if not, and who is short (the
 // console), the message is cut; else two lines next to each other: the message with the user
-// alone, then who, whole, with the start of the message to say what it was about. The tail is
-// never the part that is cut.
+// alone, then who, whole, with the start of the message to say what it was about; both lines
+// carry the same tag (#1a2). The tail is never the part that is cut, and what matters most in a
+// message goes first (the callers' order), since the end of a long one is what gives way.
 static inline void record_change(const char *by, const char *fmt, ...)
     __attribute__((format(printf, 2, 3)));
 static inline void record_change(const char *by, const char *fmt, ...) {
@@ -46,21 +47,30 @@ static inline void record_change(const char *by, const char *fmt, ...) {
     char user[24];                          // the first word of `by`
     size_t u = strcspn(by, " ");
     snprintf(user, sizeof(user), "%.*s", (int)(u < sizeof(user) - 1 ? u : sizeof(user) - 1), by);
-    static const char more[] = " (key and address on the next line)";
+    // Both lines carry the same short tag, from the whole record (so two records differ): the
+    // second line is the first's, however the log is read.
+    unsigned h = 2166136261u;
+    for (const char *c = by; *c; c++)
+        h = (h ^ (unsigned char)*c) * 16777619u;
+    for (const char *c = body; *c; c++)
+        h = (h ^ (unsigned char)*c) * 16777619u;
+    char tag[8], more[48];
+    snprintf(tag, sizeof(tag), "#%03x", (h >> 8) & 0xfffu);
+    snprintf(more, sizeof(more), " (key and address on the next line, %s)", tag);
     // The second line: who, whole, then as much of the message's start as there is room for.
     char start[RECORD_MAX + 1] = "";
-    size_t room = RECORD_MAX > strlen(by) + 6 ? RECORD_MAX - strlen(by) - 6 : 0;   // "by ...: "
+    size_t room = RECORD_MAX > strlen(by) + 11 ? RECORD_MAX - strlen(by) - 11 : 0;   // "#abc by ...: "
     if (room > 12) {
         size_t n = strlen(body) < room - 3 ? strlen(body) : room - 3;
         memcpy(start, body, n);
         memcpy(start + n, "...", 4);
     }
     // The first line: the message, cut to leave the user.
-    size_t keep = RECORD_MAX - strlen(", by ") - strlen(user) - (sizeof(more) - 1);
+    size_t keep = RECORD_MAX - strlen(", by ") - strlen(user) - strlen(more);
     if (strlen(body) > keep)
         memcpy(body + keep - 3, "...", 4);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "%s, by %s%s", body, user, more);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "by %s%s%s", by, start[0] ? ": " : "", start);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "%s by %s%s%s", tag, by, start[0] ? ": " : "", start);
 }
 
 #endif

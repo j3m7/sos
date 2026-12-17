@@ -210,8 +210,9 @@ bool key_add_line(shell_t *sh, const char *line, const char *users) {
     users_text(settings(), &gained, names, sizeof(names));
     char kname[CONFIG_KEY_COMMENT_MAX + 72];
     key_name(&settings()->keys[at], kname, sizeof(kname));
-    shell_log_change(sh, "config: trusted key %s (%s) for %s", had >= 0 ? "also listed" : "added",
-                     kname, names);
+    // Whom it was for before which key: the end of a long record is what gives way (record.h).
+    shell_log_change(sh, "config: trusted key %s for %s (%s)", had >= 0 ? "also listed" : "added",
+                     names, kname);
     return true;
 }
 
@@ -301,7 +302,7 @@ static void key_del(shell_t *sh, char *rest) {
         users_text(c, &c->keys[index], names, sizeof(names));
         config_key_remove(c, index);
         shell_save_settings(sh);
-        shell_log_change(sh, "config: trusted key removed (%s; it was for %s)", kname, names);
+        shell_log_change(sh, "config: trusted key removed, it was for %s (%s)", names, kname);
         shell_eprintf(sh, "removed key %ld\n", n);
     } else {
         int uid = config_user_find(c, user);
@@ -312,8 +313,8 @@ static void key_del(shell_t *sh, char *rest) {
             return;
         }
         shell_save_settings(sh);
-        shell_log_change(sh, "config: trusted key (%s) not listed for %s%s", kname, user,
-                         gone ? ", removed" : "");
+        shell_log_change(sh, "config: trusted key not listed for %s%s (%s)", user,
+                         gone ? ", and removed" : "", kname);
         shell_eprintf(sh, "key %ld is no longer listed for %s%s\n", n, user,
                       gone ? ", and was removed (no user was left)" : "");
         if (!gone)
