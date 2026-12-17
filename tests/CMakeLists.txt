@@ -1985,19 +1985,16 @@ target_include_directories(test_du_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(test_du_fatfs PRIVATE fatfs_host)
 target_link_options(test_du_fatfs PRIVATE -Wl,--wrap=fs_volume)
 add_test(NAME du_fatfs COMMAND test_du_fatfs)
-# src/files/tail.c on real FatFs (#715): tail [<n>] <file> reads only the end; tail -f
-# follows appends, starts over on truncation, ends when the file or the card is gone, retries
-# FR_LOCKED, and never holds the file between polls (the log writer's append-open works).
-add_executable(test_tail_fatfs ${SOS_ROOT}/src/core/loopwake.c test_tail_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tail.c
+# src/files/tail.c (#715) through the file layer over its card in memory (FS_MEM_SRC), and over
+# ext4 as its twin: tail [<n>] <file> reads only the end; tail -f follows appends, starts over
+# on truncation, ends when the file or the card is gone, retries a file another writer holds
+# (FS_BUSY), and never holds the file between polls (the log writer's append-open works).
+add_executable(test_tail ${SOS_ROOT}/src/core/loopwake.c test_tail.c ${SOS_ROOT}/src/files/tail.c
     ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_FAT_SRC})
-target_include_directories(test_tail_fatfs BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
-target_include_directories(test_tail_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+target_include_directories(test_tail PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_libraries(test_tail_fatfs PRIVATE fatfs_host)
-add_test(NAME tail_fatfs COMMAND test_tail_fatfs)
+add_test(NAME tail COMMAND test_tail)
 # src/shell/globexp.c over src/files/glob_fs.c on real FatFs (#970), through the file layer's
 # FatFs backend: long names, case folded as FatFs folds (fs_name_fold()), directories only, the
 # working directory, the "?" name skipped, the shell's cred.
@@ -2686,7 +2683,7 @@ endforeach()
 # program that links files.c without either fails to build.
 foreach(t test_du_fatfs test_gzip test_logreaders_cmds test_samepath_fatfs test_sftp_empty_path
           test_sftp_fs test_sftp_setstat_fatfs test_sshd_authlog test_sshd_write_wait
-          test_tail_fatfs test_tar test_tar_limits test_tar_fatfs test_wolfssh_host replay_sftp_fs
+          test_tail test_tar test_tar_limits test_tar_fatfs test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
           replay_ssh fuzz_ssh
           sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sshd_drain
@@ -2719,7 +2716,7 @@ target_sources(test_sshd_lifecycle PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_poll PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_rings PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_write_wait PRIVATE stub_shell_waits.c)
-target_sources(test_tail_fatfs PRIVATE stub_shell_waits.c)
+target_sources(test_tail PRIVATE stub_shell_waits.c)
 target_sources(test_tar_fatfs PRIVATE stub_shell_waits.c)
 target_sources(test_tar_limits PRIVATE stub_shell_waits.c)
 target_sources(test_tar PRIVATE stub_shell_waits.c)
@@ -2771,6 +2768,7 @@ if (TARGET test_sftp_readdir_wolfssh)
     sos_ext4_twin(test_sftp_setstat_wolfssh)
 endif()
 sos_ext4_twin(test_glob_fs)
+sos_ext4_twin(test_tail)
 sos_ext4_twin(test_cron_file)
 sos_ext4_twin(test_script_fs)
 if (TARGET test_tz_install)

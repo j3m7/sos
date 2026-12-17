@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `tail [-f] [<n>] <file>` (src/files/tail.c, #715) on real FatFs: the host-compiled ff.c with
-// the firmware's ffconf.h (FF_FS_LOCK on), over an exFAT RAM disk (tests/fsck_disk.c).
+// `tail [-f] [<n>] <file>` (src/files/tail.c, #715) through the file layer over its card in
+// memory (src/fs/fs_mem.c), and over ext4 as test_tail_ext4 (tests/fs_mem_ext4.c).
 // The last lines of a small and of a big file (only its end is read); -f printing what is
 // appended, a truncated file started again, a file that's gone, a card that changed, a file
-// another writer holds open (FR_LOCKED: tried again), and above all that -f never keeps the file
-// open between polls: the log writer's append-open (FA_OPEN_APPEND) succeeds at every step.
+// another writer holds open (the layer's FS_BUSY: tried again), and above all that -f never keeps
+// the file open between polls: the log writer's append-open succeeds at every step.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -14,15 +14,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ff.h"
-#include "f_util.h"
 #include "pico/stdlib.h"
 
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "files/tail.h"
-#include "fsck_disk.h"
-#include "fs/fs_fat.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "shell/shell.h"
 #include "test.h"
 
@@ -34,18 +32,8 @@ uint64_t time_us_64(void) {
     return now;
 }
 
-const char *FRESULT_str(FRESULT i) {
-    static char buf[32];
-    snprintf(buf, sizeof(buf), "FatFs error %d", (int)i);
-    return buf;
-}
-
-static uint32_t gen = 1;
-static bool mounted = true;
-
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
-bool sdcard_mounted(void) { return mounted; }
-uint32_t sdcard_generation(void) { return gen; }
+bool sdcard_mounted(void) { return true; }
 
 static char out[1 << 16];
 static size_t out_len;
@@ -167,63 +155,52 @@ static void clear(void) {
 
 // --- the card -------------------------------------------------------------------------------
 
-static fsck_disk_t *disk;
-
-static void card(BYTE fmt) {
-    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, fmt, 1, 0);
-    CHECK(disk != NULL);
-    CHECK(fsck_disk_mount(disk));
+static void card(void) {
+    fs_mem_reset();
+    fs_mem_set_capacity(16u << 20);
+    fs_mem_set_time(1798329600);            // 2026-12-27 00:00 UTC
+    fs_init(fs_mem_own_lock(false));        // no lock of its own, as ext4: the layer referees
     memset(&sh, 0, sizeof(sh));
     strcpy(sh.cwd, "/");
-    gen = 1;
-    mounted = true;
     room = 4096;
     now = 1000000;
 }
 
 static void card_end(void) {
     ctrl_c();
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    CHECK_EQ(fs_mem_open_files(), 0);       // tail holds nothing once it has ended
 }
 
 // Append text to a file as the log writer does: open to append, write, close.
-static FRESULT append(const char *path, const char *text) {
-    FIL f;
-    FRESULT fr = f_open(&f, path, FA_WRITE | FA_OPEN_APPEND);
-    if (fr != FR_OK)
-        return fr;
-    UINT bw;
-    fr = f_write(&f, text, (UINT)strlen(text), &bw);
-    FRESULT cr = f_close(&f);
-    return fr != FR_OK ? fr : cr;
+static fs_err_t append(const char *path, const char *text) {
+    fs_file_t f;
+    fs_err_t err = fs_open(&f, &FS_SYSTEM, path, FS_O_WRITE | FS_O_APPEND);
+    if (err != FS_OK)
+        return err;
+    size_t put;
+    err = fs_write(&f, text, strlen(text), &put);
+    fs_err_t cerr = fs_close(&f);
+    return err != FS_OK ? err : cerr;
 }
 
 static void write_file(const char *path, const char *text) {
-    FIL f;
-    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    UINT bw;
-    CHECK(f_write(&f, text, (UINT)strlen(text), &bw) == FR_OK);
-    CHECK(f_close(&f) == FR_OK);
+    CHECK_EQ(fs_mem_put(path, text, strlen(text)), FS_OK);
 }
 
 // "line 0001\n" ... for n lines.
 static void numbered(const char *path, int n) {
-    FIL f;
-    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    for (int i = 1; i <= n; i++) {
-        char l[24];
-        UINT bw;
-        snprintf(l, sizeof(l), "line %04d\n", i);
-        CHECK(f_write(&f, l, 10, &bw) == FR_OK);
-    }
-    CHECK(f_close(&f) == FR_OK);
+    static char buf[10 * 9999 + 1];
+    if (n > 9999)
+        n = 9999;
+    for (int i = 1; i <= n; i++)
+        snprintf(buf + 10 * (i - 1), 11, "line %04u\n", (unsigned)i % 10000u);
+    CHECK_EQ(fs_mem_put(path, buf, (size_t)n * 10), FS_OK);
 }
 
 // --- the tests ------------------------------------------------------------------------------
 
-static void last_lines(BYTE fmt) {
-    card(fmt);
+static void last_lines(void) {
+    card();
     write_file("/a.txt", "one\ntwo\nthree\n");
     run("tail /a.txt");
     while (step(0)) {}
@@ -265,8 +242,8 @@ static void last_lines(BYTE fmt) {
 
 // #986: several files, each after a `==> <file> <==` header (a blank line between); one that
 // can't be read is reported, the rest shown, and the command fails once. -f follows one file.
-static void several_files(BYTE fmt) {
-    card(fmt);
+static void several_files(void) {
+    card();
     write_file("/a.txt", "one\ntwo\nthree\n");
     write_file("/b.txt", "x\ny\n");
     run("tail 2 /a.txt /b.txt");
@@ -290,11 +267,11 @@ static void several_files(BYTE fmt) {
     card_end();
 }
 
-static void refusals(BYTE fmt) {
-    card(fmt);
+static void refusals(void) {
+    card();
     run("tail /none.txt");
     CHECK(strstr(out, "tail: /none.txt: ") != NULL && failed_calls == 1 && !job);
-    CHECK(f_mkdir("/d") == FR_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
     run("tail /d");
     CHECK(strstr(out, "is a directory") != NULL && failed_calls == 1);
     run("tail");
@@ -305,7 +282,7 @@ static void refusals(BYTE fmt) {
     CHECK(strstr(out, "usage:") != NULL);
     run("tail 5");                                  // a count without a file
     CHECK(strstr(out, "usage:") != NULL && !job);
-    run("tail /");                                  // f_stat()'s answer for the root, kept
+    run("tail /");                                  // FatFs's answer for the root, kept
     CHECK_OUT("tail: /: invalid name\n");
     CHECK(failed_calls == 1 && !job);
     card_end();
@@ -314,8 +291,8 @@ static void refusals(BYTE fmt) {
 // Decision 25 (docs/design/ext4.md §12): a path with ':' or a control character is "invalid
 // name", where FatFs read a drive in the ':' (FR_INVALID_DRIVE, its own words) and cut the path at
 // the control character (`tail a.txt<^A>` showed a.txt): refused now, as a missing file is.
-static void odd_names(BYTE fmt) {
-    card(fmt);
+static void odd_names(void) {
+    card();
     write_file("/a.txt", "one\n");
     run("tail a:b");
     CHECK_OUT("tail: a:b: invalid name\n");
@@ -326,8 +303,8 @@ static void odd_names(BYTE fmt) {
     card_end();
 }
 
-static void follows(BYTE fmt) {
-    card(fmt);
+static void follows(void) {
+    card();
     write_file("/log.txt", "a\nb\n");
     run("tail -f 1 /log.txt");
     CHECK(step(0));
@@ -337,7 +314,7 @@ static void follows(BYTE fmt) {
     for (int i = 0; i < 6; i++) {
         char l[16];
         snprintf(l, sizeof(l), "c%d\n", i);
-        CHECK(append("/log.txt", l) == FR_OK);
+        CHECK(append("/log.txt", l) == FS_OK);
         CHECK(step(TAIL_POLL_US / 3));
     }
     CHECK(step(TAIL_POLL_US));
@@ -346,7 +323,7 @@ static void follows(BYTE fmt) {
     // poll is, so the shell doesn't step it before then (wake-on-event.md §3.4).
     CHECK(waited_until == now + TAIL_POLL_US);      // polled just now, all of it out
     clear();
-    CHECK(append("/log.txt", "d\n") == FR_OK);
+    CHECK(append("/log.txt", "d\n") == FS_OK);
     uint64_t due = waited_until;
     CHECK(step(TAIL_POLL_US / 10));
     CHECK_OUT("");
@@ -358,27 +335,30 @@ static void follows(BYTE fmt) {
     write_file("/log.txt", "new\n");
     CHECK(step(TAIL_POLL_US));
     CHECK_OUT("tail: /log.txt: truncated\nnew\n");
-    // A writer holding the file open: FR_LOCKED, tried again at the next poll.
+    // A writer holding the file open: the layer's FS_BUSY to the reader, tried again at the
+    // next poll.
     clear();
-    FIL w;
-    CHECK(f_open(&w, "/log.txt", FA_WRITE | FA_OPEN_APPEND) == FR_OK);
-    UINT bw;
-    CHECK(f_write(&w, "held\n", 5, &bw) == FR_OK);
-    CHECK(f_sync(&w) == FR_OK);                     // the size is on the card
+    fs_file_t w;
+    CHECK_EQ(fs_open(&w, &FS_SYSTEM, "/log.txt", FS_O_WRITE | FS_O_APPEND), FS_OK);
+    size_t bw;
+    CHECK_EQ(fs_write(&w, "held\n", 5, &bw), FS_OK);
+    CHECK_EQ(fs_sync(&w), FS_OK);                   // the size is on the card
     CHECK(step(TAIL_POLL_US));
     CHECK_OUT("");
-    CHECK(f_close(&w) == FR_OK);
+    CHECK(job != NULL && failed_calls == 0);        // still following
+    CHECK_EQ(fs_close(&w), FS_OK);
     CHECK(step(TAIL_POLL_US));
     CHECK_OUT("held\n");
     CHECK(failed_calls == 0);
     // Ctrl-C ends it, and nothing is left open (the file can be deleted).
     ctrl_c();
-    CHECK(f_unlink("/log.txt") == FR_OK);
+    CHECK_EQ(fs_mem_open_files(), 0);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/log.txt"), FS_OK);
     card_end();
 }
 
-static void follows_a_burst(BYTE fmt) {
-    card(fmt);
+static void follows_a_burst(void) {
+    card();
     write_file("/g.txt", "");
     run("tail -f /g.txt");
     CHECK(step(0));
@@ -395,7 +375,7 @@ static void follows_a_burst(BYTE fmt) {
     // A full terminal: it waits, and nothing is lost.
     clear();
     room = 0;
-    CHECK(append("/g.txt", "more\n") == FR_OK);
+    CHECK(append("/g.txt", "more\n") == FS_OK);
     CHECK(step(TAIL_POLL_US));
     CHECK(step(TAIL_POLL_US));
     CHECK_OUT("");
@@ -406,34 +386,29 @@ static void follows_a_burst(BYTE fmt) {
     card_end();
 }
 
-static void ends_when_gone(BYTE fmt) {
-    card(fmt);
+static void ends_when_gone(void) {
+    card();
     write_file("/x.txt", "x\n");
     run("tail -f /x.txt");
     CHECK(step(0));
-    CHECK(f_unlink("/x.txt") == FR_OK);             // possible: tail -f doesn't hold it
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/x.txt"), FS_OK);  // possible: tail -f doesn't hold it
     CHECK(!step(TAIL_POLL_US));
     CHECK(strstr(out, "tail: /x.txt: gone\n") != NULL && failed_calls == 1);
     write_file("/y.txt", "y\n");
     run("tail -f /y.txt");
     CHECK(step(0));
-    gen = 2;                                        // the card pulled and one put back
+    fs_mem_card_change(true);                       // the card pulled and one put back
     CHECK(!step(TAIL_POLL_US));
     CHECK(strstr(out, "tail: /y.txt: gone (the card changed)\n") != NULL);
     card_end();
 }
 
-static void each_format(void (*t)(BYTE)) {
-    t(FM_EXFAT);
-}
-
 TEST_MAIN(
-    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
-    each_format(last_lines);
-    each_format(several_files);
-    each_format(refusals);
-    each_format(follows);
-    each_format(follows_a_burst);
-    each_format(ends_when_gone);
-    each_format(odd_names);
+    last_lines();
+    several_files();
+    refusals();
+    follows();
+    follows_a_burst();
+    ends_when_gone();
+    odd_names();
 )
