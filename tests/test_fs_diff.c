@@ -33,8 +33,8 @@
 // What the sequences don't draw, so that a rule about it could change on one side unseen here:
 // fs_dir_tell() and fs_dir_seek(), a directory handle held while its directory is removed,
 // mount, unmount, format and a card change, and a ".." after names that fill the path (the
-// length counted again). tests/test_fs_layer.c, which runs on both backends, has the handles,
-// the volume calls are each backend's own (fs_mem.c's list).
+// length counted again). tests/test_fs_layer.c, which runs on both backends, has the first
+// two and the card change; the volume calls are each backend's own (fs_mem.c's list).
 //
 // ctest runs a fixed set of seeds. By hand: test_fs_diff --seeds N [--from S] [--steps K].
 
@@ -227,6 +227,9 @@ static const unsigned open_flags[] = {
     FS_O_WRITE | FS_O_CREATE | FS_O_APPEND,
     FS_O_READ | FS_O_WRITE | FS_O_CREATE,
     FS_O_WRITE | FS_O_APPEND,
+    FS_O_READ | FS_O_CREATE,
+    FS_O_READ | FS_O_CREATE | FS_O_TRUNC,
+    FS_O_READ | FS_O_CREATE | FS_O_EXCL,
 };
 
 typedef struct {

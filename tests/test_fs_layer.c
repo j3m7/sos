@@ -783,10 +783,14 @@ TEST(remove_names) {
     CHECK_EQ(fs_remove(&FS_USER, "/"), FS_INVAL);
     // A directory open for listing goes all the same: FatFs's lock knows the handle by the
     // directory's own first cluster, which f_unlink() never asks about, and the layer's table
-    // holds only files.
+    // holds only files. Over ext4 and the memory backend its handle then reads nothing more.
     fs_dir_t d;
     CHECK_EQ(fs_opendir(&d, &FS_USER, "/e"), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/e"), FS_OK);
+    if (ext4_rules()) {
+        fs_stat_t gone;
+        CHECK_EQ(fs_readdir(&d, &gone), FS_STALE);
+    }
     CHECK_EQ(fs_closedir(&d), FS_OK);
     CHECK(!exists("/e"));
 }

@@ -46,19 +46,24 @@
 //   - Mode 0644 for a new file and 0755 for a new directory, the root 0777; uid and gid 0.
 //     fs_set_mode() and fs_set_owner() change them, on a directory named by itself too.
 //   - The card id moves on at fs_mem_reset() and fs_mem_card_change(); a card change forgets
-//     open directories and files. A format, and another card, start from an empty root with
-//     the clock's time and mode 0777.
+//     open directories and files. A format starts from an empty root with the clock's time
+//     and mode 0777; another card (fs_mem_card_change(false)) from one with time 0, as the
+//     twin's, whose image was made before any test set its clock.
 //
 // What an ext4 card does and this doesn't (the differential test leaves each out, and a test
 // that needs one runs on the ext4 RAM disk: a twin, tests/fs_mem_ext4.c):
 //   - lost+found in the root: a card here starts empty.
-//   - Listings in hash order: here in the order of the slots, the oldest free one first. Tests
-//     compare listings as sets, or say which order they lean on.
+//   - Listings in hash order: here in the order of the slots, and a new entry takes the lowest
+//     free one: the order entries were made in, while none is removed. Tests compare listings
+//     as sets, or say which order they lean on.
 //   - Space in blocks, and the room a journal, the inodes and a directory's blocks take: the
 //     capacity here holds the files' bytes and nothing else; a write that doesn't fit writes
 //     what fits and says FS_NOSPC.
-//   - The removal of large files in the background, the new identity an emptied long file gets
-//     (#1297) and fs_truncate()'s FS_INVAL for a long cut: nothing is long here.
+//   - What the ext4 backend does with a file past its step of 1 MB: the removal in the
+//     background, the new identity an emptied one gets (#1297), fs_truncate()'s FS_INVAL for a
+//     long cut, and the root's time moving when the first such removal or emptying makes
+//     /.removing. Here a long file is as any other, and only the first replace stamps the root.
+//   - The value of an identity: a number and a generation here too, not the card's.
 //   - Read-only after an error (decision 32), and the memory budget (decision 33).
 //   - The size of a directory whose entries outgrew a block: a card's index takes blocks of
 //     its own and a directory keeps the blocks it grew to; here it is a block more for each
@@ -1213,6 +1218,8 @@ fs_err_t fs_mem_get(const char *path, void *buf, size_t cap, size_t *n) {
 
 void fs_mem_card_change(bool keep_files) {
     card_moves(keep_files);
+    if (!keep_files)
+        root_node.mtime = 0;            // another card, formatted some other time: the twin's 0
 }
 
 void fs_mem_set_time(int64_t t) {
