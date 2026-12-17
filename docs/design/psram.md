@@ -4,12 +4,14 @@ Status (2026-12-11): phases 0 to 2 are built and merged; phases 3 to 5 are issue
 measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
 limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths (2a #1125), the
 directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the secrets and DMA
-targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1). Next: phase 3
-(#1161 mail, #1162 editor and pager, #1163 certificates, #1164 rings); phase 4 (#1165 the split
-pattern on tar and gzip, #1166 mail, #1167 editor, #1168 file commands), which waits for ext4
-by the user's decision of 2026-12-11 (§7; ext4.md §12, 9); phase 5 (#1169 Lua's PSRAM
-limit, #1170 the directory tables' budget, #1171 tar's paths); and one measurement left open (#1172
-the uncached window). M2's second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads
+targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1). Phase 3 in
+part (as of 2026-12-16): mail (#1161, PR #1178), the rings (#1164, PR #1180), and the captures,
+pipe rings and glob lists (PR #1181). Open: phase 3's #1162 (editor and pager) and #1163
+(certificates); phase 4 (#1165 the split pattern on tar and gzip, #1166 mail, #1167 editor,
+#1168 file commands), which waits for ext4 by the user's decision of 2026-12-11 (§7; ext4.md
+§12, 9); phase 5's #1169 (Lua's PSRAM limit) and #1171 (tar's paths), with #1170 (the directory
+tables' budget) closed as not planned, since the tables go with FatFs; and one measurement
+(#1172, the uncached window). M2's second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads
 into it passed (§3.2). The design itself was #1111, phase 4 of the Plus 2 W port
 (docs/design/board-plus2w.md §7, §9). The user's answers to §10's questions are in §10.1 and §10.2.
 

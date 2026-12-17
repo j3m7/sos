@@ -1,5 +1,10 @@
 # Fuzzing pico-sshd's server.c: design note
 
+Status (2026-12-16): built and merged, and #296 is closed: the fake lwIP and `sshd_tcp` (PR
+#322), recorded OpenSSH sessions (PR #330), and the `ssh` and `sftp` targets on the real server.c
+(PR #332). The targets are `tests/fuzz/fuzz_sshd_tcp.c` and its neighbours. Where the code differs
+from this note, the code is the reference.
+
 Decision: **build a fake lwIP and fuzz the real [server.c](../../src/ssh/pico-sshd/server.c)
 with it, with real wolfSSH behind it.** A new target, `sshd_tcp`, plays scripts of TCP events
 (connect, data, FIN, reset, ACK, poll, time) on several connections at once, against a server

@@ -18,7 +18,8 @@ Status (2026-11-29): phases 1 to 5 built and merged: phase 1, commands in their 
 NET, TLS, HTTP, NTS, SSH and LUA as options (#289); phase 4, CHAT, PAGER, EDITOR, MAN, FSCK and
 ARCHIVE (#290); phase 5, the known answers following SSH and TLS (#291); then #300 (stripped
 builds' `help` and `mem`) and #382 (`just features` lock, `just features-fast`). Phases 6
-(FILES) and 7 (the app hook) are not started. The design was reviewed by Reviewer on #250 and
+(FILES) and 7 (the app hook) were never built as written: build-targets.md (below) dropped
+phase 7, and phase 6 became FILES following the carrier (#1096). The design was reviewed by Reviewer on #250 and
 refreshed against main e3acb48 (#279). Decided by the user: the security core stays fixed
 (decision 6), and the plain Pico 2, without the Wi-Fi chip, is a target (decision 9, §4.8).
 Where this note and the code differ in detail, the code is the reference.

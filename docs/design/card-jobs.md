@@ -1,6 +1,11 @@
 # Card jobs on core 1: design note
 
-Status (2026-12-14): **draft**, reviewed once by a different agent the same day, with its
+Status (2026-12-16): phases 1, 2 and 4 of §11 are built and merged, tracked in #1277: the
+runner (#1281, PR #1282), the card hold and core 1's counters (#1286, #1287), the frame and
+`sd scan` (#1292, PR #1294), and `sd probe` (#1296, PR #1301). Open: `sd format` as a card job
+(phase 3, #1303) and the ext4 check (phase 5, #1304), which waits for ext4 phase 4.
+
+The note was reviewed once by a different agent on 2026-12-14, with its
 findings folded in (among them §3.1: core 1 is never reset while a task runs). It came out
 of a conversation about an on-board ext4 checker. The user decided four things then:
 

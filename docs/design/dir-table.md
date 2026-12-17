@@ -1,7 +1,9 @@
 # Directory table: design note for an in-RAM index of large exFAT directories
 
-Status (2026-12-05): phase 2 (the module, `src/files/dirtable.c`, §11) in review; nothing in FatFs yet. Issue #1008 (#357 option 2). It assumes the
-read-ahead change #1007 (#357 option 1) lands first; §7 and §8 give figures with and without it.
+Status (2026-12-16): built and on by default (phase 5, #1078); #1008 is closed, and so is the
+read-ahead change #1007 (#357 option 1) it assumed; §7 and §8 give figures with and without it.
+The tables go when FatFs does: ext4 phase 4 removes them (ext4.md §6, #1350), and this note then
+becomes history (#1355).
 The open questions were answered by the user on 2026-12-05; §12 records the decisions.
 
 Goal: in a large directory, a lookup, create, rename or delete reads a few sectors instead of
