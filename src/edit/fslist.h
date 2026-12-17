@@ -26,16 +26,23 @@ typedef struct fslist fslist_t;
 typedef struct {
     // Enter on row i (never on an empty list). NULL: Enter does nothing.
     void (*open)(fshost_t *h, fslist_t *v, void *arg, size_t i);
-    // One of the program's keys (fslist_new()'s `keys`) with the cursor on row i, LIST_NO_ROW
+    // One of the program's keys (fslist_new()'s `keys`, list_bind()'s codes) with the cursor on
+    // row i, LIST_NO_ROW
     // on an empty list. `tagged`: `;` came before it, so it is meant for the tagged rows (which
     // rows are tagged is the program's to know). NULL: they do nothing.
     void (*key)(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, bool tagged);
+    // The program's question (list_ask(), list_choose() on fslist_list()) was answered or
+    // cancelled, with the cursor on row i (LIST_NO_ROW on an empty list). `a` is valid during
+    // the call. NULL: answers are dropped.
+    void (*answer)(fshost_t *h, fslist_t *v, void *arg, const list_answer_t *a, size_t i);
     // Once a pass while the list is on top: the program's work without a key (a sync it
     // follows). Returns when it next has such work, as a view's step does (fshost.h):
     // FSHOST_NOW, a time, or FSHOST_NONE. NULL: FSHOST_NONE. Not called while another view
-    // covers the list (the host steps only the top view), and a search waits then too: work
-    // that must go on under a message being read belongs to the view on top, or outside the
-    // views.
+    // covers the list (the host steps only the top view, #963), and a search waits then too.
+    // So work the list's step drives pauses while a view is open on top: a program that must
+    // not pause it (a sync it shows) opens nothing on top until it ends (it says so, and binds
+    // a key that stops it); work that must go on under a message being read belongs to the
+    // view on top, or outside the views (#1364).
     uint64_t (*step)(fshost_t *h, fslist_t *v, void *arg);
     // The view opened on top of the list closed with this result (the list is drawn again
     // whole after this). NULL: ignored.
