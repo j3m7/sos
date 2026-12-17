@@ -291,6 +291,7 @@ static void keys(const char *s) {
 #define LEFT  "\x1b[D"
 #define RIGHT "\x1b[C"
 #define CTRLC "\x03"
+#define CTRLL "\x0c"                              // redraw: clears the pager's help line
 
 // A terminal that answers a size query with `rows` x `cols`.
 static void resize(int rows, int cols) {
@@ -532,6 +533,268 @@ TEST(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_fir
     nothing_left();
 }
 
+
+// The flags a record shows now, with its pending change applied (what `mail list` shows).
+static unsigned eff(uint32_t uid) {
+    mail_rec_t *r = state_rec(uid);
+    CHECK(r != NULL);
+    return r ? mail_change_seen_flags(r->flags, r->pending) : 0;
+}
+
+// --- reading -------------------------------------------------------------------------------------
+
+TEST(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renames) {
+    fresh();
+    folder(3);
+    char old_path[160], new_path[160];
+    msg_path(3, 0, old_path, sizeof(old_path));
+    msg_path(3, IMAP_FLAG_SEEN, new_path, sizeof(new_path));
+    CHECK(exists(old_path) && !exists(new_path));
+    run_mail("mail");
+    keys("\r");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(shows(1, "From: Ana3"));                      // the render's header block
+    CHECK(row_with("Body of message 3") >= 0);
+    keys(CTRLL);                                        // (the pager's first status is its help)
+    CHECK(shows(t_rows - 1, "work INBOX 1/3"));         // the status row names the message
+    CHECK(eff(3) & IMAP_FLAG_SEEN);                     // read: seen, as `mail read` does it
+    CHECK(!exists(old_path) && exists(new_path));       // ... and the file under its new name
+    CHECK_EQ(state_rec(3)->name_flags & IMAP_FLAG_SEEN, IMAP_FLAG_SEEN);
+    CHECK(!locked);                                     // the render gave the mail lock back
+    char text[4096];
+    size_t n = 0;
+    CHECK_EQ(fs_mem_get("/var/tmp/mail-view-0.txt", text, sizeof(text) - 1, &n), FS_OK);
+    text[n < sizeof(text) ? n : sizeof(text) - 1] = '\0';
+    CHECK(strstr(text, "Body of message 3") != NULL);
+    keys("q");                                          // back to the list
+    CHECK(shell_raw_mode(&sh));
+    CHECK(shows(0, "Subject 3") && !bold(0));           // no longer bold
+    CHECK(bold(1) && bold(2));
+    keys("q");
+    nothing_left();
+}
+
+TEST(left_in_the_message_view_goes_back_and_right_in_the_list_reads) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    keys(RIGHT);                                        // the right arrow reads, as Enter
+    CHECK(row_with("Body of message 3") >= 0);
+    keys(LEFT);                                         // the left arrow is back, not a scroll
+    CHECK_EQ(row_with("Body of message 3"), -1);
+    CHECK(shows(0, "Subject 3"));
+    CHECK(shell_raw_mode(&sh));
+    keys("\r");
+    keys(RIGHT);                                        // a column to the right, not a way out
+    CHECK(shows(t_rows - 1, "work INBOX 1/3"));         // still the message, scrolled sideways
+    keys("q");
+    keys(LEFT);                                         // in the list, with nothing under it: no-op
+    CHECK(shell_raw_mode(&sh));
+    keys("q");
+    nothing_left();
+}
+
+TEST(the_keys_of_the_message_view_act_in_the_list) {
+    fresh();
+    folder(4);
+    run_mail("mail");
+    keys("\r");                                         // 4
+    keys("d");                                          // deleted: back to the list, row dim
+    CHECK(shell_raw_mode(&sh));
+    CHECK_EQ(row_with("Body of message 4"), -1);
+    CHECK((state_rec(4)->state & MAIL_REC_DELETE) != 0 && !file_of(4));
+    CHECK(dim(0));
+    CHECK_EQ(cursor_row(), 1);                          // on to the next, as mutt's d
+    keys("\r");                                         // 3
+    keys("F");
+    CHECK(eff(3) & IMAP_FLAG_FLAGGED);
+    CHECK(strncmp(t_line(1), " F", 2) == 0);
+    keys("\r");
+    keys("N");                                          // 3 again, unread now
+    CHECK(!(eff(3) & IMAP_FLAG_SEEN));
+    CHECK(bold(1));
+    CHECK_EQ(cursor_row(), 1);                          // N and F leave the cursor where it is
+    keys("q");
+    nothing_left();
+}
+
+TEST(j_and_k_read_the_next_and_the_previous_message) {
+    fresh();
+    folder(4);
+    rec(5, MAIL_REC_DELETE, IMAP_FLAG_SEEN);            // a marked row between: skipped
+    idx_add(5);
+    write_state();
+    write_index();
+    run_mail("mail");
+    CHECK(shows(0, "Subject 5") && dim(0));             // newest first: the marked one on top
+    CHECK_EQ(cursor_row(), 1);                          // the first unread, not the marked one
+    keys("\r");                                         // 4
+    CHECK(row_with("Body of message 4") >= 0);
+    keys(CTRLL);
+    CHECK(shows(t_rows - 1, "2/5"));
+    keys("J");                                          // 3
+    CHECK(row_with("Body of message 3") >= 0);
+    keys(CTRLL);
+    CHECK(shows(t_rows - 1, "3/5"));
+    CHECK(eff(3) & IMAP_FLAG_SEEN);                     // read on the way
+    keys("K");                                          // 4 again
+    CHECK(row_with("Body of message 4") >= 0);
+    keys("K");                                          // nothing above but the marked one
+    CHECK_EQ(row_with("Body of message"), -1);
+    CHECK(shows(t_rows - 1, "no earlier messages"));
+    CHECK_EQ(cursor_row(), 1);                          // the cursor is on the message left
+    keys("\r");
+    keys("J");                                          // 3, 2, 1, then the end
+    keys("J");
+    keys("J");
+    CHECK(row_with("Body of message 1") >= 0);
+    keys("J");
+    CHECK_EQ(row_with("Body of message"), -1);
+    CHECK(shows(t_rows - 1, "no more messages"));
+    CHECK_EQ(cursor_row(), 4);                          // on message 1
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_message_that_fails_to_render_says_so_and_leaves_the_lock_free) {
+    fresh();
+    folder(2);
+    char path[160];
+    run_mail("mail");
+    CHECK_EQ(fs_remove(&FS_SYSTEM, msg_path(2, 0, path, sizeof(path))), FS_OK);
+    keys("\r");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(shows(t_rows - 1, "mail read:"));             // what the render said, on the line
+    CHECK_EQ(row_with("Body of message"), -1);
+    CHECK(!locked);
+    keys("j");                                          // and the list goes on
+    keys("\r");
+    CHECK(row_with("Body of message 1") >= 0);
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
+TEST(ctrl_c_stops_a_render_under_way) {
+    fresh();
+    folder(2);
+    // A body of 400 KB: 100 steps of the render, a pass each.
+    char path[160];
+    static char big[400 * 1024];
+    memset(big, 'x', sizeof(big));
+    for (size_t i = 70; i < sizeof(big); i += 71)
+        big[i] = '\n';
+    static const char head[] = "From: Ana <ana@example.com>\r\nSubject: big\r\n"
+                               "Content-Type: text/plain\r\n\r\n";
+    static char all[sizeof(big) + sizeof(head)];
+    memcpy(all, head, sizeof(head) - 1);
+    memcpy(all + sizeof(head) - 1, big, sizeof(big));
+    CHECK_EQ(fs_mem_put(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
+    run_mail("mail");
+    poll("\r");
+    poll(NULL);
+    poll(NULL);
+    CHECK(locked);                                      // the render holds it while it reads
+    CHECK(shows(t_rows - 1, "reading: Ctrl-C stops it"));
+    poll("d");                                          // a key of the program's waits
+    poll(NULL);
+    CHECK(shows(t_rows - 1, "reading: wait, or Ctrl-C stops it"));
+    poll(CTRLC);
+    settle();
+    CHECK(!locked);
+    CHECK(shell_raw_mode(&sh));
+    CHECK(shows(t_rows - 1, "stopped"));
+    CHECK_EQ(row_with("xxxxx"), -1);                    // no pager
+    keys("\r");                                         // read again, to the end this time
+    for (int i = 0; i < 2000 && locked; i++)             // a render of 400 KB takes its passes
+        poll(NULL);
+    settle();
+    CHECK(row_with("xxxxx") >= 0);
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
+TEST(the_session_ending_ends_a_render_and_an_open_message) {
+    fresh();
+    folder(2);
+    static char big[200 * 1024];
+    memset(big, 'y', sizeof(big));
+    char path[160];
+    static const char head[] = "From: Ana <ana@example.com>\r\nSubject: big\r\n"
+                               "Content-Type: text/plain\r\n\r\n";
+    static char all[sizeof(big) + sizeof(head)];
+    memcpy(all, head, sizeof(head) - 1);
+    memcpy(all + sizeof(head) - 1, big, sizeof(big));
+    CHECK_EQ(fs_mem_put(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
+    run_mail("mail");
+    poll("\r");                                         // the render under way
+    poll(NULL);
+    CHECK(locked);
+    shell_end(&sh);
+    CHECK(!shell_raw_mode(&sh));
+    nothing_left();
+    fresh();                                            // and with the message open
+    folder(2);
+    run_mail("mail");
+    keys("\r");
+    CHECK(row_with("Body of message 2") >= 0);
+    shell_end(&sh);
+    CHECK(!shell_raw_mode(&sh));
+    nothing_left();
+}
+
+TEST(a_message_with_only_its_header_stored_reads_as_mail_read_does_and_stays_unseen) {
+    fresh();
+    rec(1, MAIL_REC_STORED | MAIL_REC_HEADER_ONLY, 0);
+    idx_add(1);
+    put_message(1, 0);
+    write_state();
+    write_index();
+    run_mail("mail");
+    keys("\r");
+    CHECK(row_with("(stored as its header only") >= 0);
+    CHECK(row_with("Subject: Subject 1") >= 0 || row_with("Subject 1") >= 0);
+    CHECK(!(eff(1) & IMAP_FLAG_SEEN));                  // not marked: the body wasn't read
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_busy_mail_lock_or_low_memory_says_so_and_changes_nothing) {
+    fresh();
+    folder(2);
+    run_mail("mail");
+    locked = true;                                      // another shell's mail command
+    keys("\r");
+    CHECK(shows(t_rows - 1, "busy: a mail command is running in another shell"));
+    CHECK_EQ(row_with("Body of message"), -1);
+    keys("d");
+    CHECK(shows(t_rows - 1, "busy: a mail command is running in another shell"));
+    CHECK(!(state_rec(2)->state & MAIL_REC_DELETE));
+    CHECK(locked);                                      // not the reader's to release
+    locked = false;
+    low_memory = true;
+    keys("\r");
+    CHECK(shows(t_rows - 1, "not enough free memory to read this message"));
+    CHECK(!(eff(2) & IMAP_FLAG_SEEN));                  // refused before anything was changed
+    low_memory = false;
+    keys("\r");
+    CHECK(row_with("Body of message 2") >= 0);
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
 TEST_MAIN(
     RUN(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread);
+    RUN(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renames);
+    RUN(left_in_the_message_view_goes_back_and_right_in_the_list_reads);
+    RUN(the_keys_of_the_message_view_act_in_the_list);
+    RUN(j_and_k_read_the_next_and_the_previous_message);
+    RUN(a_message_that_fails_to_render_says_so_and_leaves_the_lock_free);
+    RUN(ctrl_c_stops_a_render_under_way);
+    RUN(the_session_ending_ends_a_render_and_an_open_message);
+    RUN(a_message_with_only_its_header_stored_reads_as_mail_read_does_and_stays_unseen);
+    RUN(a_busy_mail_lock_or_low_memory_says_so_and_changes_nothing);
 )
