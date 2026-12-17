@@ -2249,6 +2249,170 @@ TEST(a_marked_row_is_not_answered_and_the_card_out_stops_a_send) {
     nothing_left();
 }
 
+TEST(ctrl_c_stops_the_draft_the_build_and_the_send_wherever_they_are) {
+    unsigned stopped_draft = 0, stopped_build = 0, stopped_send = 0;
+    for (unsigned k = 0; k < 5; k++) {                  // the draft's making
+        fresh();
+        folder(3);
+        run_mail("mail");
+        poll("r");
+        for (unsigned i = 0; i < k; i++)
+            poll(NULL);
+        bool running = row_with("making the draft") >= 0;
+        keys(CTRLC);
+        CHECK(!lock_held());
+        CHECK(shell_raw_mode(&sh));
+        if (running) {
+            stopped_draft++;
+            CHECK(says("stopped; no draft made"));
+            CHECK_EQ(dir_count(DRAFTS, NULL), 0u);      // not even its placeholder
+        } else {
+            CHECK(row_with("Re: Subject 3") >= 0);      // the editor is up: Ctrl-C is its own
+            keys(CTRLQ);
+        }
+        keys("q");
+        nothing_left();
+    }
+    CHECK(stopped_draft >= 2);
+    for (unsigned k = 0; k < 6; k++) {                  // the build
+        fresh();
+        folder(3);
+        run_mail("mail");
+        keys("r");
+        keys(CTRLEND "text" CTRLS);
+        poll(CTRLQ);
+        for (unsigned i = 0; i < k; i++)
+            poll(NULL);
+        bool building = row_with("preparing the message") >= 0;
+        keys(CTRLC);                                    // or, if it was done, the question's
+        CHECK(!lock_held());
+        CHECK(shell_raw_mode(&sh));
+        CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+        CHECK(strstr(draft_text("draft-1"), "text"));
+        CHECK(row_with("(y)es") < 0);
+        if (building) {
+            stopped_build++;
+            CHECK(says("stopped; draft draft-1 kept, not sent (mail drafts work)"));
+        }
+        else
+            CHECK(says("draft draft-1 kept, not sent (mail drafts work)"));
+        CHECK_EQ(reader_smtp_opens, 0u);
+        keys("q");
+        nothing_left();
+    }
+    CHECK(stopped_build >= 1);
+    static const unsigned passes[] = {0, 1, 3, 6, 10, 20, 35, 60, 120};
+    for (unsigned k = 0; k < sizeof(passes) / sizeof(passes[0]); k++) {     // the send
+        fresh();
+        folder(3);
+        run_mail("mail");
+        question_open();
+        reader_reads_per_step = 1;                      // many passes, as on a network
+        poll("y");
+        for (unsigned i = 0; i < passes[k]; i++)
+            poll(NULL);
+        bool sending = lock_held();
+        keys(CTRLC);
+        CHECK(!lock_held());
+        CHECK(shell_raw_mode(&sh));
+        if (sending && reader_smtp.messages == 0) {
+            stopped_send++;
+            CHECK(says("stopped; not sent; draft draft-1 kept") ||
+                  says("stopped: it may have been sent (check Sent); draft draft-1 kept"));
+        }
+        if (reader_smtp.messages == 0 && !strstr(fake.out, "sent"))
+            CHECK(strstr(draft_text("draft-1"), "An answer."));
+        CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+        keys("q");
+        nothing_left();
+    }
+    CHECK(stopped_send >= 3);
+}
+
+TEST(a_send_question_open_is_given_up_when_the_reader_ends_by_any_way) {
+    for (int how = 0; how < 5; how++) {         // the session ends, q, Ctrl-C, the card pulled, later
+        fresh();
+        folder(3);
+        run_mail("mail");
+        question_open();
+        CHECK_EQ(dir_count(OUTDIR, NULL), 1u);
+        fake.out_len = 0;
+        fake.out[0] = '\0';
+        if (how == 0) {
+            shell_end(&sh);
+            CHECK(!shell_raw_mode(&sh));
+        } else if (how == 1) {
+            keys("q");
+            CHECK(!shell_raw_mode(&sh));
+            CHECK(strstr(shell_error(), "mail: draft draft-1 kept, not sent (mail drafts work)"));
+        } else if (how == 2) {
+            keys(CTRLC);
+            CHECK(shell_raw_mode(&sh));
+            CHECK(says("draft draft-1 kept, not sent (mail drafts work)"));
+            CHECK(row_with("(y)es") < 0);
+            keys("q");
+        } else if (how == 3) {
+            card_id = 2;                        // another card
+            fs_mem_card_change(true);
+            keys("j");
+            CHECK(!shell_raw_mode(&sh));
+            CHECK(strstr(shell_error(), "mail: the card changed"));
+        } else {
+            keys("x");                          // any other key is ignored: the question stays
+            CHECK(says("(y)es, (e)dit, (l)ater"));
+            keys("l");
+            keys("q");
+        }
+        CHECK_EQ(reader_smtp_opens, 0u);
+        CHECK(!lock_held());
+        if (how != 3) {
+            CHECK_EQ(dir_count(OUTDIR, NULL), 0u);      // the built message is removed
+            CHECK(strstr(draft_text("draft-1"), "An answer."));
+        }
+        nothing_left();
+    }
+}
+
+TEST(r_g_and_m_from_the_message_view_close_the_pager_first_and_open_the_editor) {
+    fresh();
+    accounts[n_accounts++] = "home";                    // the account list is the stack's bottom
+    folder(3);
+    run_mail("mail");
+    keys("\r");                                         // the account list: work
+    keys("\r");                                         // the message: accounts, list, pager
+    CHECK(row_with("Body of message 3") >= 0);
+    keys("r");
+    CHECK_EQ(row_with("Body of message 3 "), -1);       // the pager is gone
+    CHECK(row_with("Re: Subject 3") >= 0);              // the editor, over the list
+    keys(CTRLQ);
+    CHECK(says("draft draft-1 kept, not sent (mail drafts work)"));
+    CHECK(shows(cursor_row(), "Subject 3"));            // the list, the message read
+    CHECK(!(state_rec(3)->flags & 0) && (eff(3) & IMAP_FLAG_SEEN));
+    keys("\r");
+    keys("g");
+    CHECK(row_with("Re: Subject 3") >= 0);
+    keys(CTRLQ);
+    CHECK(says("draft draft-2 kept, not sent (mail drafts work)"));
+    keys("\r");
+    keys("m");
+    CHECK(row_with("Subject:") >= 0);
+    keys(CTRLQ);
+    CHECK(says("draft draft-3 kept, not sent (mail drafts work)"));
+    keys("\r");
+    keys("r");                                          // the whole way: save, ask, send
+    write_and_leave("From the pager.");
+    CHECK(says("(y)es, (e)dit, (l)ater"));
+    keys("y");
+    job_ends();
+    CHECK(says("sent to 1 recipient"));
+    CHECK(eff(3) & IMAP_FLAG_ANSWERED);
+    CHECK(shell_raw_mode(&sh));
+    keys("q");                                          // back to the account list
+    CHECK(shell_raw_mode(&sh));
+    keys("q");
+    nothing_left();
+}
+
 TEST_MAIN(
     RUN(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread);
     RUN(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renames);
@@ -2306,4 +2470,7 @@ TEST_MAIN(
     RUN(a_send_the_server_or_the_network_refuses_says_why_and_keeps_the_draft);
     RUN(a_reply_or_a_send_without_memory_or_with_the_lock_taken_says_so_and_keeps_the_draft);
     RUN(a_marked_row_is_not_answered_and_the_card_out_stops_a_send);
+    RUN(ctrl_c_stops_the_draft_the_build_and_the_send_wherever_they_are);
+    RUN(a_send_question_open_is_given_up_when_the_reader_ends_by_any_way);
+    RUN(r_g_and_m_from_the_message_view_close_the_pager_first_and_open_the_editor);
 )

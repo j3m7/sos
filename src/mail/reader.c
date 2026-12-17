@@ -127,6 +127,7 @@ typedef struct {
     char draft[OUTBOX_PATH_MAX];    // the draft being written or sent, "" for none
     uint32_t ask_seq;               // the send question the build left (mail_send_drop() gives up)
     bool asked;                     // ... and it is open in the bottom row
+    bool left_draft;                // `q` answered it: the reader ends saying the draft is kept
     char ask_text[PROMPT_MSG_MAX];  // what it says
 } reader_t;
 
@@ -968,8 +969,7 @@ static void answered_send(fshost_t *h, reader_t *r, const list_answer_t *a) {
     if (a->cancelled || a->choice == 'l' || a->choice == 'q') {
         drop_question(r);
         if (a->choice == 'q') {
-            fshost_say(h, false, "mail: draft %s kept, not sent (mail drafts %s)", draft_name(r),
-                       r->account);
+            r->left_draft = true;
             fshost_close(h, 0);
         } else {
             say_kept(r, "");
@@ -1160,6 +1160,9 @@ static void client_stop(fshost_t *h, fslist_t *v, void *arg, bool cancel) {
     }
     if (!cancel && r->parting)
         fshost_say(h, true, "mail: %s", r->parting);
+    else if (!cancel && r->left_draft)
+        fshost_say(h, false, "mail: draft %s kept, not sent (mail drafts %s)", draft_name(r),
+                   r->account);
 }
 
 static void client_closed(void *arg, bool cancelled) {
