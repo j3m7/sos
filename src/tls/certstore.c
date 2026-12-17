@@ -8,8 +8,6 @@
 #include <string.h>
 #include <sys/time.h>
 
-#include "ff.h"
-
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/ssl.h>
 #include <wolfssl/error-ssl.h>
@@ -22,8 +20,8 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/settings.h"
-#include "files/bounce.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
 #include "time/timesync.h"
 #include "time/tzshow.h"
 #include "tls/certadd.h"
@@ -54,6 +52,11 @@ static bool pinned(void) {
     return false;
 }
 
+// Every read here is SOS's own, of a fixed path whose contents it checks against the hash pinned
+// in flash, whoever's connection or command asked: the firmware's cred (FS_SYSTEM), so that what
+// TLS trusts never depends on who opened the connection once the layer checks reads too.
+#define READER (&FS_SYSTEM)
+
 // Read the whole file into a new buffer. ST_OK on success (*buf to free).
 static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
     *buf = NULL;
@@ -62,40 +65,45 @@ static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
         *why = "no SD card";
         return ST_MISSING;
     }
-    FIL f;
-    FRESULT fr = f_open(&f, CERTSTORE_FILE, FA_READ);
-    if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
+    fs_file_t f;                                // where the FIL was: this frame's own
+    fs_err_t err = fs_open(&f, READER, CERTSTORE_FILE, FS_O_READ);
+    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR || err == FS_ISDIR) {
         *why = "no such file";
         return ST_MISSING;
     }
-    if (fr != FR_OK) {
+    if (err != FS_OK) {
         *why = "can't open it (in use?)";
         return ST_UNREADABLE;
     }
-    FSIZE_t size = f_size(&f);
+    uint64_t size = fs_size(&f);
     if (size == 0 || size > CERTSTORE_FILE_MAX) {
-        f_close(&f);
+        fs_close(&f);
         *why = size ? "larger than 64 KB" : "empty";
         return ST_UNREADABLE;
     }
-    // Bulk (docs/design/psram.md §5): public certificates, hashed, parsed in place and copied from
-    // (wolfSSL's load, `tls roots add`'s new file) on core 0's main loop; never a file's buffer, as
-    // bounce_read() fills a pool block through SRAM (§3.2). With a pool, a connection's admission
-    // counted none of the file when the pool had room for it (certstore_setup_cost()), so a pool
-    // that filled since sends it to SRAM only beside the reserve (heap_alloc_in()): refused, this
-    // load uses the built-in roots alone. Without one, admission counted all of it, and it is the
-    // plain allocation it was before (heap_alloc_bulk_unreserved() is heap_alloc() there).
+    // Public certificates, hashed, parsed in place and copied from (wolfSSL's load, `tls roots
+    // add`'s new file) on core 0's main loop. Bulk (docs/design/psram.md §5) where fs_read() may
+    // fill PSRAM (FS_BUFFERS_IN_PSRAM: ext4), else a DMA target and internal (§3.2). With a pool,
+    // a connection's admission counted none of the file when the pool had room for it
+    // (certstore_setup_cost()), so a pool that filled since sends it to SRAM only beside the
+    // reserve (heap_alloc_in()): refused, this load uses the built-in roots alone. Without one,
+    // admission counted all of it, and it is the plain allocation it was before
+    // (heap_alloc_bulk_unreserved() is heap_alloc() there).
+#if FS_BUFFERS_IN_PSRAM
     uint8_t *b = heap_pool_ready(HEAP_POOL_PSRAM)
                      ? heap_alloc_in(HEAP_CERTS, HEAP_BULK, (size_t)size)
                      : heap_alloc_bulk_unreserved(HEAP_CERTS, (size_t)size);
-    UINT got = 0;
-    if (!b || bounce_read(&f, b, (UINT)size, &got) != FR_OK || got != size) {
+#else
+    uint8_t *b = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, (size_t)size);
+#endif
+    size_t got = 0;
+    if (!b || fs_read(&f, b, (size_t)size, &got) != FS_OK || got != size) {
         heap_release(HEAP_CERTS, b);
-        f_close(&f);
+        fs_close(&f);
         *why = b ? "read error" : "out of memory";
         return ST_UNREADABLE;
     }
-    f_close(&f);
+    fs_close(&f);
     *buf = b;
     *len = (size_t)size;
     return ST_OK;
@@ -108,15 +116,26 @@ static void sha256(const uint8_t *data, size_t len, uint8_t out[WC_SHA256_DIGEST
     wc_Sha256Hash(data, (word32)len, out);
 }
 
+// The file's size and modification time, or why not. The fs_stat_t (288 bytes) is this frame's
+// alone, not its callers' (certstore_info()'s frame is large already).
+static __attribute__((noinline)) fs_err_t stat_file(uint64_t *size, int64_t *mtime) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(READER, CERTSTORE_FILE, &st);
+    *size = err == FS_OK ? st.size : 0;
+    *mtime = err == FS_OK ? st.mtime : 0;
+    return err;
+}
+
 // Whether the file is there, without reading it (for `tls roots` when none is approved).
 static bool present(const char **why) {
     if (!sdcard_mount(NULL)) {
         *why = "no SD card";
         return false;
     }
-    FILINFO fi;
-    FRESULT fr = f_stat(CERTSTORE_FILE, &fi);
-    if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
+    uint64_t size;
+    int64_t mtime;
+    fs_err_t err = stat_file(&size, &mtime);
+    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR) {
         *why = "no such file";
         return false;
     }
@@ -126,10 +145,15 @@ static bool present(const char **why) {
 size_t certstore_setup_cost(void) {
     if (!pinned() || !sdcard_mount(NULL))
         return 0;
-    FILINFO fi;
-    if (f_stat(CERTSTORE_FILE, &fi) != FR_OK || fi.fsize > CERTSTORE_FILE_MAX)
+    uint64_t size;
+    int64_t mtime;
+    if (stat_file(&size, &mtime) != FS_OK || size > CERTSTORE_FILE_MAX)
         return 0;
-    return heap_bulk_sram((size_t)fi.fsize);    // 0 when the pool will hold it (read_file())
+#if FS_BUFFERS_IN_PSRAM
+    return heap_bulk_sram((size_t)size);        // 0 when the pool will hold it (read_file())
+#else
+    return (size_t)size;
+#endif
 }
 
 // What to do when there is no file to approve.
@@ -404,17 +428,17 @@ static void cmd_approve(shell_t *sh) {
 }
 
 // certstore_info()'s last answer for an approved file, and what it was computed from: the file's
-// size and timestamp (one f_stat), the pinned hash, the card, and whether the clock was set (the
-// roots' dates count once it is). sos.tls.roots() in a loop would otherwise read, hash and parse
-// up to 64 KB on core 0 every main-loop pass (#520). TLS connections don't use it: they read and
-// check the file each time (certstore_load()). A same-size rewrite within FAT's 2 s timestamp
-// grain can go unnoticed here: `tls roots` and sos.tls.roots() may then show a stale count until
-// the next change, but what TLS trusts is never taken from this cache.
+// size and modification time (one fs_stat()), the pinned hash, the card, and whether the clock
+// was set (the roots' dates count once it is). sos.tls.roots() in a loop would otherwise read,
+// hash and parse up to 64 KB on core 0 every main-loop pass (#520). TLS connections don't use
+// it: they read and check the file each time (certstore_load()). A same-size rewrite within FAT's
+// 2 s timestamp grain can go unnoticed here: `tls roots` and sos.tls.roots() may then show a stale
+// count until the next change, but what TLS trusts is never taken from this cache.
 typedef struct {
     bool valid;
     certstore_info_t info;
-    FSIZE_t size;
-    uint16_t fdate, ftime;
+    uint64_t size;
+    int64_t mtime;                      // FAT's date and time, in UTC seconds (fs_stat())
     uint8_t hash[CONFIG_CERTS_HASH_LEN];
     uint32_t card;
     bool clock_set;
@@ -426,20 +450,16 @@ static info_cache_t info_cache;
 static bool info_key(info_cache_t *key) {
     if (!pinned() || !sdcard_mounted())
         return false;
-    FILINFO fi;
-    if (f_stat(CERTSTORE_FILE, &fi) != FR_OK)
+    if (stat_file(&key->size, &key->mtime) != FS_OK)
         return false;
-    key->size = fi.fsize;
-    key->fdate = fi.fdate;
-    key->ftime = fi.ftime;
     memcpy(key->hash, settings()->certs_hash, sizeof(key->hash));
-    key->card = sdcard_generation();
+    key->card = fs_card_id();
     key->clock_set = timesync_clock_set();
     return true;
 }
 
 static bool same_key(const info_cache_t *a, const info_cache_t *b) {
-    return a->size == b->size && a->fdate == b->fdate && a->ftime == b->ftime &&
+    return a->size == b->size && a->mtime == b->mtime &&
            !memcmp(a->hash, b->hash, sizeof(a->hash)) && a->card == b->card &&
            a->clock_set == b->clock_set;
 }
@@ -522,7 +542,7 @@ void certstore_command(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "trusted certificates can only be changed on the serial console\n");
         shell_job_failed(sh);
         return;

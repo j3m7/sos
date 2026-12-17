@@ -124,16 +124,18 @@ typedef struct pipe_file pipe_file_t;
 // after printing why ("tee: ..."). Run when the line is parsed, so a refusal comes before the
 // command runs; the file itself is opened only when output arrives (a typo in a later stage
 // must not truncate it). It mounts the card if it isn't, and sets *card to the card mounted then
-// (sdcard_generation()), for pipe_file_open().
+// (fs_card_id()), for pipe_file_open().
 bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size, uint32_t *card);
 #define PIPE_FILE_PATH 256      // a resolved path (files.c's PATH_LEN)
 
-// Open the checked `path`: replaced, or appended to. Holds the card's files (files_hold()) until
+// Open the checked `path`: replaced, or appended to, as the shell `sh` (the line's: files.c
+// opens through the file layer with files_cred(sh)). Holds the card's files (files_hold()) until
 // pipe_file_close(). NULL with *why set to the error as text: it prints nothing itself, because
 // it runs inside the line (on the first output), where a message would re-enter the stages.
 // Refused ("the card changed") if the card isn't `card` (pipe_file_check()'s) any more: after a
 // card is pulled and one is put back, `path` names a file on the card mounted then (#446).
-pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card, const char **why);
+pipe_file_t *pipe_file_open(shell_t *sh, const char *path, bool append, uint32_t card,
+                            const char **why);
 
 // Write `len` bytes (all of them or an error). NULL when written, else the error as text.
 const char *pipe_file_write(pipe_file_t *f, const char *buf, size_t len);
@@ -181,6 +183,8 @@ void pipe_move(pipeline_t *dst, const pipeline_t *src);
 
 // Once a main-loop pass while the line runs (shell_poll()): each stage's tick().
 void pipe_tick(pipeline_t *p);
+// Has it a stage that ticks (tee, `>`)?
+bool pipe_ticks(const pipeline_t *p);
 
 // Nothing more past the file stage, but the stream goes on into the file: the last tee stops
 // passing bytes on, or (a file earlier in the line) everything here is dropped. False when the

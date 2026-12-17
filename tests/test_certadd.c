@@ -19,13 +19,13 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/ssl.h>
 
-#include "ff.h"
 #include "core/heaptag.h"
 #ifdef SOS_CERTS_PSRAM
 #include "core/psheap.h"
 #endif
 #include "files/files.h"
 #include "files/stage.h"
+#include "fs/fs.h"
 #include "net/http.h"
 #include "shell/shell.h"
 #include "time/timesync.h"
@@ -35,6 +35,14 @@
 #include "tls/tls.h"
 #include "test.h"
 #include "cert_tags.h"
+
+// Where the file layer takes PSRAM buffers (FS_BUFFERS_IN_PSRAM, as over ext4), the stage and the
+// new file's text are bulk too: in the pool, when the board has one and it has room.
+#if defined(SOS_CERTS_PSRAM) && FS_BUFFERS_IN_PSRAM
+#define FILE_IN_POOL true
+#else
+#define FILE_IN_POOL false
+#endif
 
 // --- fixtures ----------------------------------------------------------------------------------
 
@@ -103,7 +111,8 @@ static struct {
     heap_pool_t job_pool;               // where the job was (the chain callback's argument)
     heap_pool_t extra_pool;             // where the proof's extra root was handed from
     size_t certs_in_pool, certs_all;    // HEAP_CERTS at the question: in the pool, in all
-    bool written_from_pool;             // f_write() was handed a pool buffer
+    heap_pool_t stage_pool;             // where the stage, with its file handle, was
+    bool written_from_pool;             // fs_write() was handed a pool buffer
     unsigned gets;                      // http_start() calls
     char urls[2][128];
 } seen;
@@ -252,40 +261,48 @@ void certstore_pin(shell_t *sh, const uint8_t hash[WC_SHA256_DIGEST_SIZE]) {
     pins++;
 }
 
-FRESULT files_make_dirs(const char *path, bool self) {
+fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
+    (void)who;
     (void)path;
     (void)self;
-    return FR_OK;
+    return FS_OK;
 }
 
-const char *files_error(FRESULT fr) {
-    (void)fr;
+const fs_cred_t *files_cred(const shell_t *sh) {
+    (void)sh;
+    static const fs_cred_t console;     // the fake stage and write never look at it
+    return &console;
+}
+
+const char *fs_strerror(fs_err_t err) {
+    (void)err;
     return "error";
 }
 
-FRESULT stage_open(stage_t *s, const char *target) {
-    (void)s;
+fs_err_t stage_open(stage_t *s, const fs_cred_t *who, const char *target) {
+    (void)who;
     (void)target;
+    seen.stage_pool = heap_pool_of(s);
     written_len = 0;
-    return FR_OK;
+    return FS_OK;
 }
 
-FRESULT stage_commit(stage_t *s) {
+fs_err_t stage_commit(stage_t *s) {
     (void)s;
-    return FR_OK;
+    return FS_OK;
 }
 
 void stage_abort(stage_t *s) {
     (void)s;
 }
 
-FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
-    (void)fp;
+fs_err_t fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put) {
+    (void)f;
     seen.written_from_pool |= heap_pool_of(buf) == HEAP_POOL_PSRAM;
-    memcpy(written + written_len, buf, btw);
-    written_len += btw;
-    *bw = btw;
-    return FR_OK;
+    memcpy(written + written_len, buf, n);
+    written_len += n;
+    *put = n;
+    return FS_OK;
 }
 
 // --- firmware neighbours -----------------------------------------------------------------------
@@ -338,7 +355,7 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
     seen.certs_all = heap_tag_used(HEAP_CERTS);
 }
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
+static const shell_io_t io_console = {.name = "console", .console = true};
 static shell_t sh;
 
 // `tls roots add test.example` to its question, answered `answer`. True if it got there.
@@ -398,7 +415,8 @@ TEST(adds_a_fetched_root) {
     CHECK_EQ(pins, 1);
     const cert_t *want[] = {&root_a};
     CHECK(written_holds(want, 1));
-    CHECK(!seen.written_from_pool);
+    CHECK_EQ(seen.written_from_pool, FILE_IN_POOL);
+    CHECK_EQ(seen.stage_pool == HEAP_POOL_PSRAM, FILE_IN_POOL);
 }
 
 // To an approved file: its certificates first, then root A.
@@ -409,7 +427,7 @@ TEST(adds_to_the_approved_file) {
     CHECK_EQ(pins, 1);
     const cert_t *want[] = {&root_b, &root_a};
     CHECK(written_holds(want, 2));
-    CHECK(!seen.written_from_pool);
+    CHECK_EQ(seen.written_from_pool, FILE_IN_POOL);
     base_pem = NULL;
 }
 
@@ -427,8 +445,9 @@ TEST(no_writes_nothing) {
 // --- over a PSRAM pool (test_certadd_psram; psram.md §7 phase 3, #1163) -------------------------
 //
 // Every case above runs again over a pool. Then: that the job and the question's certificate are
-// in the pool, the old file's DER too, while the file written comes from SRAM; and that a full
-// pool sends them to SRAM, counted as fallbacks, with the same result.
+// in the pool, the old file's DER too, and the file written where the file layer takes PSRAM
+// (FILE_IN_POOL); and that a full pool sends them to SRAM, counted as fallbacks, with the same
+// result.
 
 static void fresh_pool(void) {
     psheap_reset_for_test();
@@ -443,7 +462,7 @@ TEST(the_job_and_the_question_are_in_the_pool) {
     CHECK_EQ(seen.extra_pool, HEAP_POOL_PSRAM);         // tls_open_ex() copies it (HEAP_NET)
     CHECK(seen.certs_in_pool > 30 * 1024);              // the job, and the question beside it
     CHECK_EQ(seen.certs_in_pool, seen.certs_all);
-    CHECK(!seen.written_from_pool);                     // the new file's buffer is internal
+    CHECK_EQ(seen.written_from_pool, FILE_IN_POOL);     // the new file's buffer: FatFs DMA
     CHECK_EQ(heap_bulk_fallbacks(), fb);                // nothing went to SRAM, the DER neither
     const cert_t *want[] = {&root_b, &root_a};
     CHECK(written_holds(want, 2));
@@ -457,6 +476,7 @@ TEST(a_full_pool_sends_them_to_sram) {
     CHECK(add("yes"));
     CHECK_EQ(seen.job_pool, HEAP_POOL_SRAM);
     CHECK_EQ(seen.certs_in_pool, 0);
+    CHECK(!seen.written_from_pool);
     CHECK(seen.certs_all > 30 * 1024);
     CHECK(heap_bulk_fallbacks() >= fb + 3);             // the job, the question, the old DER...
     const cert_t *want[] = {&root_b, &root_a};

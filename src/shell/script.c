@@ -51,7 +51,7 @@ typedef enum { LINE_OK, LINE_END, LINE_ERROR, LINE_BAD } line_read_t;
 
 static line_read_t read_line(script_t *j, char *buf, const char **why) {
     script_id_t id;
-    int n = j->fs->read_at(j->path, j->off, buf, READ_LEN, &id, why);
+    int n = j->fs->read_at(j->owner, j->path, j->off, buf, READ_LEN, &id, why);
     if (n < 0)
         return LINE_ERROR;
     if (!j->have_id) {

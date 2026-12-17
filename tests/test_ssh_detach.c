@@ -21,6 +21,15 @@
 #include "shell/words.h"
 #include "ssh/detach.h"
 #include "test.h"
+#include "core/loopwake.h"
+
+// The main loop's check at a pass's end (core/loopwake.h): did a step ask for no sleep? The next
+// pass's start clears it, as loop_pass_begin() does on the board.
+// The next pass at once: work ready (loop_due_now()), or room back (WAKE_LOOP).
+static bool hurry_take(void) {
+    bool hurried = loop_due_at() == 0;
+    return (loop_pass_begin() & WAKE_LOOP) || hurried;
+}
 
 // --- fake channels ---------------------------------------------------------------------------
 
@@ -270,7 +279,12 @@ static bool was_freed(const char *who, const char *why) {
     return false;
 }
 
+static ssh_shell_t *new_shell_as(const char *who, fake_t *f, uint8_t key, uint16_t uid);
 static ssh_shell_t *new_shell(const char *who, fake_t *f, uint8_t key) {
+    return new_shell_as(who, f, key, 0);
+}
+
+static ssh_shell_t *new_shell_as(const char *who, fake_t *f, uint8_t key, uint16_t uid) {
     ssh_shell_t *s = heap_zalloc(HEAP_SHELL, sizeof(ssh_shell_t));
     CHECK(s != NULL);
     memset(f, 0, sizeof(*f));
@@ -280,6 +294,7 @@ static ssh_shell_t *new_shell(const char *who, fake_t *f, uint8_t key) {
     for (unsigned i = 0; i < 32; i++)
         s->key[i] = (uint8_t)(key + i);
     s->key_len = 32;
+    s->uid = uid;
     s->slot = 0;
     clear(f);
     return s;
@@ -322,9 +337,13 @@ static const char *ring_text(const ssh_shell_t *s) {
     return ring_out;
 }
 
-static uint8_t trusted_not;                 // the key whose first byte this is isn't trusted
-static bool trusted(const uint8_t *key, size_t len) {
-    return !(len && key[0] == trusted_not);
+// What is no longer listed: the key whose first byte is `gone_key`, for the user `gone_uid` (or
+// for every user, with ANY_USER). A login is listed unless it is that one.
+#define ANY_USER 0xffff
+static int gone_key = -1;
+static uint16_t gone_uid;
+static bool listed(uint16_t uid, const uint8_t *key, size_t len) {
+    return !(len && key[0] == gone_key && (gone_uid == ANY_USER || gone_uid == uid));
 }
 
 #define MIN_US (60ull * 1000000)
@@ -702,6 +721,29 @@ TEST(write_space_budget_per_pass) {
     CHECK_EQ(r.cancels, 1);
 }
 
+// wake-on-event.md §3.1: a detached shell held to its budget hurries the next pass (its ring
+// always takes more); one that prints a little on each step still sleeps.
+TEST(budget_used_hurries_the_next_pass) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    job_t j = {.run = true, .fill = true};
+    shell_run_job(&s->sh, job_step, &j);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 0, &why));
+    (void)hurry_take();
+    detach_poll(1, NULL);
+    CHECK_EQ(s->pass_output, SSH_DETACH_BUDGET);
+    CHECK(hurry_take());
+    detach_poll(2, NULL);                           // still held to it
+    CHECK(hurry_take());
+    j.fill = false;
+    j.text = "a line\n";
+    detach_poll(3, NULL);
+    CHECK(s->pass_output > 0 && s->pass_output <= SSH_DETACH_BUDGET / 2);
+    CHECK(!hurry_take());
+    finish();
+}
+
 // --- cleanup ---------------------------------------------------------------------------------
 
 TEST(idle_shell_freed_after_keep_time) {
@@ -751,7 +793,7 @@ TEST(busy_shell_kept_and_idle_clock_restarts) {
     finish();
 }
 
-TEST(untrusted_key_frees) {
+TEST(a_key_no_longer_listed_for_its_user_frees) {
     setup();
     ssh_shell_t *a = new_shell("alice", &fk[0], 1);
     ssh_shell_t *b = new_shell("bob", &fk[1], 50);
@@ -761,18 +803,51 @@ TEST(untrusted_key_frees) {
     const char *why = NULL;
     CHECK(detach_shell(a, 0, &why));
     CHECK(detach_shell(b, 0, &why));
-    trusted_not = 0;
-    detach_poll(1, trusted);
+    gone_key = 0;
+    detach_poll(1, listed);
     CHECK_EQ(n_freed, 0);
-    trusted_not = 50;                               // bob's key is removed
-    detach_poll(2, trusted);
+    gone_key = 50;                                  // bob's key is removed
+    gone_uid = ANY_USER;
+    detach_poll(2, listed);
     CHECK_EQ(n_freed, 1);
-    CHECK(was_freed("bob", "its key is no longer trusted"));
+    CHECK(was_freed("bob", "its key is no longer listed for its user"));
     CHECK_EQ(jb.cancels, 1);                        // its job cancelled by shell_end()
     CHECK(detach_get(0) == a);
     CHECK(detach_get(1) == NULL);
     finish();
     CHECK(was_freed("alice", "end of test"));
+}
+
+// One key logged in as two users (docs/design/users.md §5.3): taking the key off one of them
+// frees that user's detached shell and leaves the other's alone; `user del` and `key del` do the
+// same through the one question the poll asks, "is this key still listed for this user".
+TEST(a_user_taken_off_a_shared_key_frees_only_its_shells) {
+    setup();
+    ssh_shell_t *a = new_shell_as("root", &fk[0], 7, 0);
+    ssh_shell_t *b = new_shell_as("bob", &fk[1], 7, 1001);      // the same key
+    job_t j[2] = {{.run = true}, {.run = true}};
+    shell_run_job(&a->sh, job_step, &j[0]);
+    shell_run_job(&b->sh, job_step, &j[1]);
+    const char *why = NULL;
+    CHECK(detach_shell(a, 0, &why) && detach_shell(b, 0, &why));
+    gone_key = 7;
+    gone_uid = 1001;                                // `key del 1 bob`, or `user del bob`
+    detach_poll(1, listed);
+    CHECK_EQ(n_freed, 1);
+    CHECK(was_freed("bob", "its key is no longer listed for its user"));
+    CHECK_EQ(j[0].cancels, 0);
+    CHECK_EQ(j[1].cancels, 1);
+    CHECK(detach_get(0) == a && detach_get(1) == NULL);
+    gone_uid = 1002;                                // a user that has no shell here
+    detach_poll(2, listed);
+    CHECK_EQ(n_freed, 1);
+    gone_uid = 0;                                   // then root's
+    detach_poll(3, listed);
+    CHECK_EQ(n_freed, 2);
+    CHECK(was_freed("root", "its key is no longer listed for its user"));
+    CHECK_EQ(detach_count(), 0);
+    gone_key = -1;
+    finish();
 }
 
 TEST(typed_ahead_logout_frees) {
@@ -922,22 +997,33 @@ TEST(a_detach_short_of_the_reserve_still_gets_its_ring) {
 
 // --- keys and freeing all --------------------------------------------------------------------
 
-TEST(key_matches) {
+TEST(a_login_matches_with_the_same_user_and_the_same_key) {
     setup();
-    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    ssh_shell_t *s = new_shell_as("alice", &fk[0], 1, 1000);
     uint8_t k[SSH_KEY_BLOB_MAX];
     memcpy(k, s->key, s->key_len);
-    CHECK(detach_key_matches(s, k, s->key_len));
-    CHECK(!detach_key_matches(s, k, (size_t)s->key_len - 1));
-    CHECK(!detach_key_matches(s, k, (size_t)s->key_len + 1));
+    CHECK(detach_login_matches(s, 1000, k, s->key_len));
+    CHECK(!detach_login_matches(s, 1001, k, s->key_len));       // the same key, another user
+    CHECK(!detach_login_matches(s, 0, k, s->key_len));          // root, the same key
+    CHECK(!detach_login_matches(s, 1000, k, (size_t)s->key_len - 1));
+    CHECK(!detach_login_matches(s, 1000, k, (size_t)s->key_len + 1));
     k[31] ^= 1;
-    CHECK(!detach_key_matches(s, k, s->key_len));
+    CHECK(!detach_login_matches(s, 1000, k, s->key_len));
     k[31] ^= 1;
     k[0] ^= 0x80;
-    CHECK(!detach_key_matches(s, k, s->key_len));
+    CHECK(!detach_login_matches(s, 1000, k, s->key_len));
     s->key_len = 0;                                 // no key recorded: nothing matches
-    CHECK(!detach_key_matches(s, k, 0));
-    CHECK(!detach_key_matches(s, k, 32));
+    CHECK(!detach_login_matches(s, 1000, k, 0));
+    CHECK(!detach_login_matches(s, 1000, k, 32));
+    drop(s);
+    finish();
+}
+
+TEST(root_matches_only_root) {
+    setup();
+    ssh_shell_t *s = new_shell_as("root", &fk[0], 1, 0);
+    CHECK(detach_login_matches(s, 0, s->key, s->key_len));
+    CHECK(!detach_login_matches(s, 1000, s->key, s->key_len));
     drop(s);
     finish();
 }
@@ -1209,14 +1295,17 @@ TEST_MAIN(
     RUN(attach_without_drops_shows_all);
     RUN(attach_ring_without_newline_after_drop);
     RUN(write_space_budget_per_pass);
+    RUN(budget_used_hurries_the_next_pass);
     RUN(idle_shell_freed_after_keep_time);
     RUN(busy_shell_kept_and_idle_clock_restarts);
-    RUN(untrusted_key_frees);
+    RUN(a_key_no_longer_listed_for_its_user_frees);
+    RUN(a_user_taken_off_a_shared_key_frees_only_its_shells);
     RUN(typed_ahead_logout_frees);
     RUN(ctrl_d_and_direct_logout_free);
     RUN(pool_full_of_busy_shells_refuses);
     RUN(pool_full_oldest_idle_makes_room);
-    RUN(key_matches);
+    RUN(a_login_matches_with_the_same_user_and_the_same_key);
+    RUN(root_matches_only_root);
     RUN(free_all_frees_everything);
     RUN(rebind_keeps_the_session);
     RUN(background_notices_wait_for_attach);

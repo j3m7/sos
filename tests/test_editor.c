@@ -14,9 +14,12 @@
 // --- helpers -------------------------------------------------------------------------------------
 
 static editor_t ed;
+// The row scratch the screen draws with (the full-screen host's, on the board).
+static char row_scratch[SCREEN_ROW_BYTES];
 
 static void open_text(const char *text, int rows, int cols) {
     CHECK(editor_init(&ed, "test.txt", text, strlen(text)));
+    screen_set_row(&ed.scr, row_scratch);
     t_reset(rows, cols);
     editor_resize(&ed, rows, cols);
 }
@@ -209,6 +212,7 @@ TEST(long_file_name_shows_its_end) {
     memset(name, 'd', sizeof(name));
     strcpy(name + 150, "/the-file.txt");
     CHECK(editor_init(&ed, name, "", 0));
+    screen_set_row(&ed.scr, row_scratch);
     CHECK(strlen(ed.name) == sizeof(ed.name) - 1);
     CHECK(!strncmp(ed.name, "...", 3));
     CHECK(strstr(ed.name, "/the-file.txt") != NULL);
@@ -238,10 +242,12 @@ TEST(long_file_name_end_starts_on_a_character) {
         strcat(name, "\xe4\xb8\xad");
     strcat(name, "x");
     CHECK(editor_init(&ed, name, "", 0));
+    screen_set_row(&ed.scr, row_scratch);
     CHECK(!strncmp(ed.name, "...", 3) && whole_utf8(ed.name));
     CHECK_EQ(strlen(ed.name), 3 + 19 * 3 + 1);      // 19 whole characters and "x"
     editor_message(&ed, name);                      // a message too long for its line
-    CHECK(whole_utf8(ed.msg) && strlen(ed.msg) == 93);    // 31 characters of 95 bytes' room
+    // 42 characters of 127 bytes' room (the shared prompt line's, prompt.h; 95 before #964)
+    CHECK(whole_utf8(ed.prompt.msg) && strlen(ed.prompt.msg) == 126);
     editor_free(&ed);
 }
 
@@ -445,18 +451,21 @@ TEST(size_limit) {
     char *big = malloc(EDITOR_MAX_TEXT + 1);
     memset(big, 'a', EDITOR_MAX_TEXT + 1);
     CHECK(!editor_init(&ed, "big", big, EDITOR_MAX_TEXT + 1));
+    screen_set_row(&ed.scr, row_scratch);
     editor_free(&ed);
     CHECK(editor_init(&ed, "full", big, EDITOR_MAX_TEXT));
+    screen_set_row(&ed.scr, row_scratch);
     keys("b");                              // can't grow
     CHECK_EQ(editor_len(&ed), EDITOR_MAX_TEXT);
     CHECK(!ed.modified);
-    CHECK(strstr(ed.msg, "128 KB") != NULL);
+    CHECK(strstr(ed.prompt.msg, "128 KB") != NULL);
     editor_free(&ed);
     free(big);
 }
 
 TEST(open_in_two_steps_with_a_lower_limit) {
     char *fill = editor_open(&ed, "two.txt", 6, 2000);
+    screen_set_row(&ed.scr, row_scratch);
     CHECK(fill != NULL);
     memcpy(fill, "ab\r\ncd", 6);
     editor_opened(&ed);
@@ -468,12 +477,14 @@ TEST(open_in_two_steps_with_a_lower_limit) {
     for (int i = 0; i < 2100; i++)
         keys("x");
     CHECK_EQ(editor_len(&ed), 2000);       // the limit holds where EDITOR_MAX_TEXT would not
-    CHECK(strstr(ed.msg, "2000 bytes") != NULL);
+    CHECK(strstr(ed.prompt.msg, "2000 bytes") != NULL);
     editor_free(&ed);
 
     CHECK(editor_open(&ed, "big.txt", 2001, 2000) == NULL);    // over the limit
+    screen_set_row(&ed.scr, row_scratch);
     editor_free(&ed);                       // safe after a refusal
     CHECK(editor_open(&ed, "max.txt", 10, EDITOR_MAX_TEXT * 2) != NULL);
+    screen_set_row(&ed.scr, row_scratch);
     CHECK_EQ(ed.limit, EDITOR_MAX_TEXT);    // never more than the compile-time most
     editor_free(&ed);
 }
@@ -663,6 +674,7 @@ TEST(worst_case_rows_go_out_in_pieces) {
     if (n > EDITOR_MAX_TEXT)
         n = EDITOR_MAX_TEXT;                // the editor's limit: as much as it takes
     CHECK(editor_init(&ed, "worst", text, n));
+    screen_set_row(&ed.scr, row_scratch);
     t_reset(EDITOR_ROWS_MAX, EDITOR_COLS_MAX);
     editor_resize(&ed, EDITOR_ROWS_MAX, EDITOR_COLS_MAX);
     static char out[2048];                  // what edit.c sends at most
@@ -729,6 +741,7 @@ TEST(a_big_terminal_is_used_whole) {
 
 TEST(wide_characters_in_the_status_and_search) {
     CHECK(editor_init(&ed, HAN JI ".txt", "", 0));
+    screen_set_row(&ed.scr, row_scratch);
     t_reset(5, 40);
     editor_resize(&ed, 5, 40);
     draw();
@@ -743,6 +756,7 @@ TEST(wide_characters_in_the_status_and_search) {
     for (int i = 0; i < 12; i++)
         strcat(name, HAN);                  // 24 columns: cut to fit, never half a character
     CHECK(editor_init(&ed, name, "", 0));
+    screen_set_row(&ed.scr, row_scratch);
     t_reset(5, 20);
     editor_resize(&ed, 5, 20);
     draw();
@@ -789,7 +803,7 @@ static void text_is(const char *want) {
         fprintf(stderr, "  text \"%s\"\n  want \"%s\"\n", got, want);
 }
 
-#define CHECK_MSG(sub) CHECK(strstr(ed.msg, (sub)) != NULL)
+#define CHECK_MSG(sub) CHECK(strstr(ed.prompt.msg, (sub)) != NULL)
 
 TEST(shift_selects_both_ways_and_copies) {
     open_text("hello world\nsecond\n", 6, 40);
@@ -882,6 +896,7 @@ TEST(typing_ends_the_selection_and_edits_as_usual) {
 
 TEST(paste_over_the_limit_is_refused_whole) {
     char *fill = editor_open(&ed, "t", 6, 10);
+    screen_set_row(&ed.scr, row_scratch);
     memcpy(fill, "abcdef", 6);
     editor_opened(&ed);
     t_reset(6, 40);
@@ -1018,6 +1033,7 @@ TEST(undo_is_lost_by_an_edit_or_a_copy) {
 // whose text no longer fits is refused whole, the text and the record left as they were.
 TEST(undo_that_no_longer_fits_is_refused_whole) {
     char *fill = editor_open(&ed, "t", 6, 8);
+    screen_set_row(&ed.scr, row_scratch);
     memcpy(fill, "abcdef", 6);
     editor_opened(&ed);
     t_reset(6, 40);
@@ -1064,7 +1080,7 @@ TEST(clipboard_is_wiped_when_replaced) {
 // Ctrl-R, the search text, Enter, the replacement, Enter: the first question asked.
 static void replace(const char *what, const char *with) {
     key(CTRL_KEY('R'));
-    while (ed.find_len)                     // drop the last search offered
+    while (ed.prompt.len)                   // drop the last search offered
         key(0x7f);
     keys(what);
     keys("\r");
@@ -1074,7 +1090,7 @@ static void replace(const char *what, const char *with) {
 
 #define CHECK_ASKING(from, to) CHECK(ed.replacing == EDITOR_REP_EACH && ed.selecting &&      \
                                      ed.mark == (from) && ed.cursor == (to) &&             \
-                                     strstr(ed.msg, "replace? Y yes") != NULL)
+                                     strstr(ed.prompt.msg, "replace? Y yes") != NULL)
 
 TEST(replace_asks_for_each_match) {
     open_text("cat dog cat", 6, 40);
@@ -1141,14 +1157,14 @@ TEST(replace_prompts_cancel) {
         key(cancels[i]);
         CHECK(ed.replacing == EDITOR_REP_NONE);
         key(CTRL_KEY('R'));                 // at "With:"
-        while (ed.find_len)
+        while (ed.prompt.len)
             key(0x7f);
         keys("b\rx");
         key(cancels[i]);
         CHECK(ed.replacing == EDITOR_REP_NONE);
     }
     key(CTRL_KEY('R'));                     // Enter on an empty search cancels too
-    while (ed.find_len)
+    while (ed.prompt.len)
         key(0x7f);
     keys("\r");
     CHECK(ed.replacing == EDITOR_REP_NONE);
@@ -1292,6 +1308,7 @@ TEST(replace_utf8_and_crlf) {
 
 static void open_limited(const char *text, size_t limit) {
     char *fill = editor_open(&ed, "t", strlen(text), limit);
+    screen_set_row(&ed.scr, row_scratch);
     memcpy(fill, text, strlen(text));
     editor_opened(&ed);
     t_reset(6, 60);
@@ -1334,26 +1351,26 @@ TEST(replace_prompts_keep_whole_characters) {
     open_text(text, 6, 100);
     key(CTRL_KEY('R'));
     keys(text);                             // 63 a's, then é's two bytes refused, then " end"
-    CHECK_EQ(ed.find_len, 64);              // ... of which one space fits
-    CHECK(!memcmp(ed.find, text, 63) && ed.find[63] == ' ');
+    CHECK_EQ(ed.prompt.len, 64);            // ... of which one space fits
+    CHECK(!memcmp(ed.prompt.text, text, 63) && ed.prompt.text[63] == ' ');
     keys("\r");
     char with[128];
     memset(with, 'b', 63);
     strcpy(with + 63, "\xc3\xa9");
     keys(with);
-    CHECK_EQ(ed.find_len, 63);              // é doesn't fit after 63 b's
+    CHECK_EQ(ed.prompt.len, 63);            // é doesn't fit after 63 b's
     keys("\r");
     CHECK_MSG("not found");                 // "aaa... " isn't in the text: nothing changed
     text_is(text);
     // At 62 it fits, and the replacement is whole.
     key(KEY_CTRL_HOME);
     key(CTRL_KEY('R'));
-    while (ed.find_len)
+    while (ed.prompt.len)
         key(0x7f);
     keys("a\xc3\xa9");
     keys("\r");
     keys(with + 1);                         // 62 b's and é: 64 bytes
-    CHECK_EQ(ed.find_len, 64);
+    CHECK_EQ(ed.prompt.len, 64);
     keys("\ry");
     char want[256];
     memset(want, 'a', 62);
@@ -1362,10 +1379,10 @@ TEST(replace_prompts_keep_whole_characters) {
     text_is(want);
     // A byte of a character with no start before it isn't taken either.
     key(CTRL_KEY('R'));
-    while (ed.find_len)
+    while (ed.prompt.len)
         key(0x7f);
     keys("\xa9x");
-    CHECK(!strcmp(ed.find, "x"));
+    CHECK(!strcmp(ed.prompt.text, "x"));
     key(CTRL_KEY('C'));
     editor_free(&ed);
 }
@@ -1417,7 +1434,7 @@ TEST(replace_all_over_the_limit_is_refused_whole) {
     keys("y");                              // the first fits
     keys("a");
     CHECK(ed.replacing == EDITOR_REP_NONE);
-    CHECK(!strcmp(ed.msg, "can't replace all 3: no room past 7 bytes (replaced 1)"));
+    CHECK(!strcmp(ed.prompt.msg, "can't replace all 3: no room past 7 bytes (replaced 1)"));
     text_is("bbaaa");
     editor_free(&ed);
 
@@ -1427,7 +1444,7 @@ TEST(replace_all_over_the_limit_is_refused_whole) {
     text_is("bbbbaa");
     keys("y");
     CHECK(ed.replacing == EDITOR_REP_NONE && !ed.selecting);
-    CHECK(!strcmp(ed.msg, "can't replace: no room past 6 bytes (replaced 2)"));
+    CHECK(!strcmp(ed.prompt.msg, "can't replace: no room past 6 bytes (replaced 2)"));
     text_is("bbbbaa");
     CHECK_EQ(ed.cursor, 4);
     key(CTRL_KEY('Z'));                     // the last one that was made is still undoable

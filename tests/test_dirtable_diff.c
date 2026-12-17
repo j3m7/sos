@@ -29,7 +29,7 @@
 
 #ifndef DT_DIFF_PLAIN
 #include "files/dirtable.h"
-#include "files/dirtable_ff.h"
+#include "fs/fat/dirtable_ff.h"
 #include "files/fsck.h"
 #endif
 

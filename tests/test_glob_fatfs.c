@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The shell's pattern expansion (src/shell/globexp.c) over the card's reader (src/files/
-// glob_fs.c) on real FatFs: the host-compiled ff.c with the firmware's ffconf.h, over an exFAT
-// RAM disk (tests/fsck_disk.c). Long names only, case folded as FatFs folds (ff_wtoupper(),
+// glob_fs.c) on real FatFs: the file layer's FatFs backend (src/fs/fs_fat.c) over the
+// host-compiled ff.c with the firmware's ffconf.h, over an exFAT RAM disk (tests/fsck_disk.c). Long names only, case folded as FatFs folds (ff_wtoupper(),
 // non-ASCII too), directories only where the pattern says so, relative to the working
 // directory, and the name "?" FatFs returns for a name too long for its buffer skipped
 // (docs/design/globbing.md §3.2, #970).
@@ -22,6 +22,8 @@
 #include "files/files.h"
 #include "files/glob_fs.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 #include "shell/globexp.h"
 #include "shell/shell.h"
@@ -38,15 +40,24 @@ uint64_t time_us_64(void) {
     return now_us += step_us;
 }
 
-const char *files_error(FRESULT fr) {
-    static char buf[32];
-    snprintf(buf, sizeof(buf), "FatFs error %d", fr);
-    return buf;
-}
-
 bool sdcard_mount(shell_t *sh) {
     (void)sh;
     return mount_ok;
+}
+
+// The card the file layer sees (fs_fat.c's card id): the same one throughout.
+uint32_t sdcard_generation(void) {
+    return 1;
+}
+
+// files.c's rule, stood in for: the shell each open asked for, and FS_CONSOLE given for it, so
+// that a test sees the reader's opens take the shell's cred.
+static const shell_t *cred_sh;
+static unsigned cred_asks;
+const fs_cred_t *files_cred(const shell_t *s) {
+    cred_sh = s;
+    cred_asks++;
+    return &FS_CONSOLE;
 }
 
 // The heap as heaptag.c reads it (a weak reference there): no limit, or with `tight` set, only
@@ -118,10 +129,18 @@ static const char *expand(const char *typed) {
         }                                                                                   \
     } while (0)
 
+// A mount, as the firmware's: a new card to the file layer, which glob_fs.c reads through.
+static bool mount(void) {
+    if (!fsck_disk_mount(disk))
+        return false;
+    fs_init(&fs_fat_backend);
+    return true;
+}
+
 static void card(void) {
     disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk != NULL);
-    CHECK(fsck_disk_mount(disk));
+    CHECK(mount());
     memset(&sh, 0, sizeof(sh));
     strcpy(sh.cwd, "/");
     mount_ok = true;
@@ -212,7 +231,7 @@ TEST(a_slow_card_refuses_the_line) {
 TEST(a_read_error_refuses_the_line) {
     card();
     fsck_disk_unmount();
-    CHECK(fsck_disk_mount(disk));               // nothing cached
+    CHECK(mount());                             // nothing cached
     fsck_disk_reads_left = 0;
     const char *got = expand("cat /logs/sub/*");
     fsck_disk_reads_left = -1;
@@ -287,6 +306,28 @@ TEST(the_tables_go_while_the_reader_has_their_directory_open) {
     card_end();
 }
 
+// Every directory is opened as the shell (files_cred(sh)).
+TEST(the_reader_opens_as_its_shell) {
+    card();
+    cred_sh = NULL;
+    cred_asks = 0;
+    CHECK_EXPANDS("cat /*/*.log", "cat /logs/a.log /logs/B.LOG");
+    CHECK(cred_sh == &sh);
+    CHECK_EQ(cred_asks, 2u);                    // / and /logs
+    card_end();
+}
+
+// A ':' (FatFs's drive prefix) or a control character in a directory to read refuses the line,
+// as FatFs's FR_INVALID_DRIVE did, in decision 25's words: "invalid name".
+TEST(a_colon_or_a_control_character_refuses_the_line) {
+    card();
+    CHECK_EXPANDS("cat a:b/*", "error: can't read /a:b: invalid name");
+    CHECK_EXPANDS("cat /logs:x/*.log", "error: can't read /logs:x: invalid name");
+    CHECK_EXPANDS("cat /lo\x01gs/*", "error: can't read /lo\x01gs: invalid name");
+    CHECK_EXPANDS("cat /none/*", "cat /none/*");    // any other missing directory: no match
+    card_end();
+}
+
 TEST(no_card) {
     card();
     mount_ok = false;
@@ -303,5 +344,7 @@ TEST_MAIN(
     RUN(a_read_error_refuses_the_line);
     RUN(the_tables_give_memory_back_for_the_reader);
     RUN(the_tables_go_while_the_reader_has_their_directory_open);
+    RUN(the_reader_opens_as_its_shell);
+    RUN(a_colon_or_a_control_character_refuses_the_line);
     RUN(no_card);
 )

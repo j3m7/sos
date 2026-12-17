@@ -11,11 +11,11 @@
 #include "shell/shell.h"
 
 // The terminal side of a full-screen program run as a raw-mode shell job (shell_run_raw): the
-// editor and the pager share it. It puts the terminal on its alternate screen with autowrap off
-// (so a wide character can't push a row onto the next one), asks the terminal for its size by
-// moving the cursor to the far corner and asking where it ended up (ESC [ 6 n; the answer comes
-// as KEY_CURSOR_POS), sends each frame as the channel's free space allows, counts the console's
-// held log messages, and gives the screen back at the end.
+// full-screen host (fshost.c) holds the one a job has. It puts the terminal on its alternate
+// screen with autowrap off (so a wide character can't push a row onto the next one), asks the
+// terminal for its size by moving the cursor to the far corner and asking where it ended up
+// (ESC [ 6 n; the answer comes as KEY_CURSOR_POS), sends each frame as the channel's free space
+// allows, counts the console's held log messages, and gives the screen back at the end.
 
 typedef struct {
     bool want_size;                 // send the size query when there's room
@@ -54,11 +54,19 @@ bool fsterm_size_key(shell_t *sh, fsterm_t *t, int key, int *rows, int *cols);
 bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting);
 // As much of the next frame as the channel takes without waiting.
 void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr);
+// After fsterm_step(): when it next has something to do without a key (wake-on-event.md §3.4):
+// the size query's wait or expiry, a resize to ask about, the console's log count. 0 when it has
+// work now (a size query waiting for room); UINT64_MAX for none.
+uint64_t fsterm_due(const shell_t *sh, const fsterm_t *t);
 // On the way out: a row cut short goes out to its end (so the terminal never sees a cut
 // sequence), the bottom row is erased (the prompt goes there on a terminal without an alternate
 // screen), the cursor is shown again, autowrap on, back to the shell's screen. With `cancel` (the
 // session is gone) only on the console, which cancels a job when it locks itself with the
 // terminal possibly still there.
-void fsterm_leave(shell_t *sh, const screen_t *scr, bool cancel);
+void fsterm_leave(shell_t *sh, screen_t *scr, bool cancel);
+// A row of `scr` cut short goes out to its end, whatever the room (as on the way out): before
+// another screen draws with the same row scratch (fshost.c), the terminal never sees a cut
+// sequence.
+void fsterm_finish_row(shell_t *sh, screen_t *scr);
 
 #endif

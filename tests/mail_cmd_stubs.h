@@ -33,7 +33,7 @@ typedef struct {
     unsigned nanswers, answered;
     unsigned asked;                 // questions asked
     bool secret_asked;              // a question asked with `secret`
-    bool console;                   // the shell is the serial console (io->admin); else SSH
+    bool console;                   // the shell is the serial console (io->console); else SSH
     unsigned failed;                // shell_job_failed() calls
     // The servers behind TLS: imap at STUB_IMAP_PORT, smtp at STUB_SMTP_PORT.
     fake_imap_t imap;
@@ -77,7 +77,7 @@ typedef struct {
     bool opening_after_open;
     // shell_write_space()'s answer (stub_reset(): 4096); 0 is a full ring or a slow client.
     int write_space;
-    unsigned hurries;               // shell_hurry() calls (#1079)
+    unsigned hurries;               // shell_job_ready() calls (#1079)
 } stub_world_t;
 
 extern stub_world_t W;

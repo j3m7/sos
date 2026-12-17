@@ -112,6 +112,13 @@ void pipe_tick(pipeline_t *p) {
             st->f->tick(st);
 }
 
+bool pipe_ticks(const pipeline_t *p) {
+    for (const pipe_stage_t *st = p->first; st; st = st->next)
+        if (st->f->tick)
+            return true;
+    return false;
+}
+
 void pipe_end(pipeline_t *p) {
     // In order: what a stage flushes goes through the stages after it, which haven't ended yet.
     for (pipe_stage_t *st = p->first; st; st = st->next)
@@ -537,8 +544,9 @@ __attribute__((weak)) bool pipe_file_check(shell_t *sh, const char *name, char *
     return false;
 }
 
-__attribute__((weak)) pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card,
-                                                  const char **why) {
+__attribute__((weak)) pipe_file_t *pipe_file_open(shell_t *sh, const char *path, bool append,
+                                                  uint32_t card, const char **why) {
+    (void)sh;
     (void)path;
     (void)append;
     (void)card;
@@ -615,7 +623,7 @@ static const char *tee_put(tee_t *t, const char *buf, size_t len) {
         return NULL;
     if (!t->file) {
         const char *why;
-        t->file = pipe_file_open(t->abs, t->append, t->card, &why);
+        t->file = pipe_file_open(t->st.pipe->sh, t->abs, t->append, t->card, &why);
         if (!t->file)
             return why;
     }

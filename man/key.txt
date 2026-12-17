@@ -1,28 +1,56 @@
 NAME
-    key - the SSH public keys the board trusts
+    key - the SSH public keys the board trusts, and the users each is for
 
 SYNOPSIS
     key
     key list
-    key add [<line>]      (console only)
-    key del <n>           (console only)
+    key add <users> [<line>]    (console only)
+    key del <n>                 (console only)
+    key del <n> <user>          (console only)
 
 DESCRIPTION
-    'key list' numbers the trusted keys and shows their fingerprints. They are
-    what decides who may log in over SSH (and SFTP): any user name logs in
-    with a trusted key, and the name is only shown. The key's comment names
-    the person in 'who', 'wall' and the chat.
+    'key list' numbers the trusted keys and shows, for each, its type, its
+    fingerprint, the users it is listed for (root first, comma-separated) and
+    its comment. The keys decide who may log in over SSH (and SFTP), and as
+    whom: the login name must be 'root' or a user ('user'), and the key must
+    be listed for that user. A name that is no user and a key that isn't
+    listed for the name get the same answer, so that a client learns nothing
+    about which users exist; the auth log tells which it was. A key listed
+    for several users logs in as any of them. The key's comment is a label
+    ("laptop"); it names the key, and the user names the person: 'ssh' shows
+    it beside a detached shell, and the greeting says 'logged in as alice
+    (key laptop)'.
 
-    'key add' trusts one authorized_keys line (ssh-ed25519 or
-    ecdsa-sha2-nistp256; up to 8 keys); without a line it asks for one, to
-    paste. 'key del <n>' stops trusting key n and ends that key's open SSH
+    'key add <users> [<line>]' trusts one authorized_keys line (ssh-ed25519
+    or ecdsa-sha2-nistp256; up to 8 keys) for the users in <users>: names
+    separated by commas, with no spaces, such as root,alice. 'root' is always
+    a user; any other name must have been made with 'user add', and a name
+    that isn't a user is refused (nothing is changed then). A key that is
+    already trusted is not stored twice: it gains the users, and keeps its
+    comment. Without a line the command asks for one, to paste.
+
+    'key del <n>' stops trusting key n altogether and ends that key's open SSH
     and SFTP sessions at once (a shell of it is ended, not detached).
-    Changes apply at once: a new key works for the next login.
+    'key del <n> <user>' stops listing key n for that user only, and ends
+    that user's sessions on that key; the key's other users' sessions go on.
+    When it was the key's last user the key is removed, as by 'key del <n>'.
+    Changes apply at once: a new key works for the next login. The log (facility
+    auth) records each change and the users it concerned.
+
+    The users come first, so that a key's type is never read as a user: 'key
+    add ssh-ed25519 AAAA...' as it was written before users is refused, with
+    a line showing how to write it. When the last key goes the command says
+    that SSH logins are no longer possible.
 
     A line given after 'key add' goes through the shell's QUOTING ('man
     intro'): a quote, backslash, '|' or '>' in the key's comment must be
     escaped with a backslash. A line pasted at the question is taken as it
     is.
 
+EXAMPLES
+    key add root,alice ssh-ed25519 AAAAC3Nza... laptop
+    key add alice          (asks for the line)
+    key del 2 alice
+
 SEE ALSO
-    ssh, setup, who, config
+    user, ssh, setup, who, config

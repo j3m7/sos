@@ -63,7 +63,7 @@ bool path_is_console_only(const char *path);
 
 // Is `path` an entry in the log directory (/sys/log/<name>) as FatFs will follow it: the same
 // spellings path_is_protected() takes for /sys, and "log" compared the same way? For
-// files/logreaders.c, which decides by it whether a reader of the file holds a lock slot. False
+// fs/fat/logreaders.c, which decides by it whether a reader of the file holds a lock slot. False
 // for paths too long to check.
 bool path_is_in_log_dir(const char *path);
 

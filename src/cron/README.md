@@ -9,7 +9,8 @@ its output in the log (#673). The design, with the decisions behind it, is
 | `cron_sched.c` | Pure: the schedule words, `cron_due()` (a due minute in (previous, now] of local time), `cron_next()`, the once-a-minute tick (`cron_tick()`: DST changes, clock steps, pauses) and a `cron.tab` line. Host tests: `tests/test_cron_sched.c`. |
 | `cron.c` | The table in RAM and `/var/conf/cron.tab` (saved through `.part` and `.old`, read from `.old` after a save a crash cut short; lines that don't load kept as they are), the tick from `cron_poll()`, the runner, the time limit, the crash marker and the `cron` command. Host tests: `tests/test_cron.c`, over the fakes of `cron_port.h`. |
 | `cron_port.h` | What `cron.c` needs from the board: the clock and zone, the card's files, the `cron_off` setting, the crash marker, the reset reason. |
-| `cron_board.c` | `cron_port.h` on the board: `timesync`, `tzshow`, FatFs, `settings()`, POWMAN scratch 5, `resetwhy()`. |
+| `cron_board.c` | `cron_port.h` on the board: `timesync`, `tzshow`, `settings()`, POWMAN scratch 5, `resetwhy()`. |
+| `cron_file.c` | `cron_port.h`'s files on the board, through the file layer (`src/fs`) as `FS_CONSOLE`: the table is the console's. Host tests: `tests/test_cron_file.c`, over the FatFs backend. |
 
 ## How a task runs
 
@@ -35,8 +36,8 @@ its output in the log (#673). The design, with the decisions behind it, is
   first full load of the table disables and saves the entry it names, if the table has that
   entry with the same line (another card's entry of that number is left alone), and the log
   says so. After any other reset the latched marker is dropped.
-- **The add check.** `cron add` runs `shell_sub_check_as(false, ...)`, the script check against
-  non-admin rights, and refuses `sh` with a file outside `/var/conf` and `/sys`. A Lua task is
+- **The add check.** `cron add` runs `shell_sub_check_as(0, ...)`, the script check against
+  no rights, and refuses `sh` with a file outside `/var/conf` and `/sys`. A Lua task is
   exactly `lua <file>`, with the file in those paths too.
 - **Lua tasks.** No runner shell: `cron_port_lua_start()` starts the script as `lua -b` does
   (`lua_host_start_bg()`, its log lines tagged `cron <n>`), and each pass asks its state by

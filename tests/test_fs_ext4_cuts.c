@@ -1,0 +1,541 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Cuts through the file layer with calls grouped (docs/design/ext4.md §16, #1324): a workload
+// through src/fs over the lwext4 backend, cut after every block-device write. Each cut is
+// mounted (recovery), what the layer promises is checked, the volume is unmounted and e2fsck -fn
+// must find nothing.
+//
+// test_ext4_cuts.c cuts lwext4 alone, one transaction per call. This one is about what a group
+// adds: several calls' changes in one transaction, a group that holds freed blocks, and the
+// promise that what was synced is on the card. As there, the workload runs once with its writes
+// recorded, and each cut is the formatted image plus the first k writes.
+//
+//   test_fs_ext4_cuts [--appends | --rewrites] [--mode off|close|sync] [--kb N] [--blocks N]
+//                     [--stride S --offset O]
+//
+// Without --appends, the staged workload: files written under a .part name in pieces, closed and
+// renamed (as tar, SFTP and the editor store), with syncs, a mkdir, deletes among the creations
+// (their blocks free for the next file: the freed-blocks rule) and a run of deletes at the end
+// (as rm -r). Checked at each cut:
+//   - a file under its final name is whole, and was renamed by then;
+//   - a .part file holds a prefix of its content;
+//   - never both names;
+//   - what a sync covered is there (a renamed file, the directory) or gone (a deleted one).
+// With --appends: five files appended in turn in pieces of different sizes, one of them synced
+// now and then. Checked at each cut: every file holds a prefix of its content, no shorter than
+// it was at the last sync (or close, in the modes whose closes commit).
+// With --rewrites: three files written again and again in place (an emptying open, as an SFTP
+// upload over a file, a mail download or `sd test` makes), each emptying open with a group open
+// (a small file made just before) and a delete after it. An emptying open is a transaction of
+// its own that commits the group first: the blocks it frees go to the new content at once.
+// Checked at each cut: a file holds the whole content a sync covered, or a prefix (empty too)
+// of a content written after that sync; never one content's size over another's bytes.
+//
+// --mode, --kb, --blocks: the group's settings (defaults: the firmware's). --stride/--offset:
+// only the cuts k with k % S == O. Exit 1 on any damage.
+
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ext4_ramdisk.h"
+#include "fs/ext4_format.h"
+#include "fs/ext4_mem.h"
+#include "fs/fs.h"
+#include "fs/fs_ext4.h"
+#include "fs/fs_vol.h"
+
+#define IMAGE_BYTES (16u << 20)
+#define NEVER ((size_t)-1)
+#define STAMP 1700000000
+
+typedef struct {
+    uint64_t sector;
+    uint32_t count;
+    uint8_t *data;
+} write_t;
+
+static ramdisk_t rd;
+static write_t *record;
+static size_t writes, record_cap;
+static bool recording;
+static unsigned bad;
+static fs_ext4_group_t group = { FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS,
+                                 FS_EXT4_GROUP_BLOCKS };
+
+static int64_t now(void) {
+    return STAMP;
+}
+
+static void on_write(void *ctx, uint64_t sector, uint32_t count, const void *buf) {
+    (void)ctx;
+    if (!recording) return;
+    if (writes == record_cap) {
+        record_cap = record_cap ? record_cap * 2 : 1024;
+        record = realloc(record, record_cap * sizeof *record);
+    }
+    record[writes].sector = sector;
+    record[writes].count = count;
+    record[writes].data = malloc(count * 512u);
+    memcpy(record[writes].data, buf, count * 512u);
+    writes++;
+}
+
+// No clock: the group's age never commits here, so the record is the same on every run. The age
+// is test_fs_ext4.c's.
+static void attach(void) {
+    fs_ext4_device_t d = { .bd = &rd.bd, .params = &ext4_format_default, .bytes = IMAGE_BYTES,
+                           .read = ramdisk_shape_read, .read_ctx = &rd, .now = now };
+    fs_ext4_attach(&d);
+    fs_init(&fs_ext4_backend);
+    fs_ext4_group_set(&group);
+}
+
+static bool mount_(void) {
+    fs_why_t why = { 0 };
+    const char *kind = "", *refusal = "";
+    return fs_mount(&why, &kind, &refusal) == FS_MOUNTED;
+}
+
+static uint8_t pat(int file, uint32_t off) {
+    return (uint8_t)(off * 7u + (off >> 8) + (unsigned)file * 13u + 1u);
+}
+
+__attribute__((format(printf, 2, 3))) static void damage(size_t cut, const char *fmt, ...) {
+    if (bad++ >= 20) return;
+    va_list ap;
+    va_start(ap, fmt);
+    printf("cut %zu: ", cut);
+    vprintf(fmt, ap);
+    printf("\n");
+    va_end(ap);
+}
+
+// `path` holds `size` bytes of file `f`'s pattern, and no more.
+static bool content_ok(const char *path, int f, size_t size) {
+    static uint8_t buf[8192];
+    fs_file_t r;
+    if (fs_open(&r, &FS_USER, path, FS_O_READ) != FS_OK) return false;
+    size_t off = 0, got = 1;
+    bool ok = true;
+    while (got && ok) {
+        if (fs_read(&r, buf, sizeof buf, &got) != FS_OK) ok = false;
+        for (size_t i = 0; ok && i < got; i++)
+            if (buf[i] != pat(f, (uint32_t)(off + i))) ok = false;
+        off += got;
+    }
+    fs_close(&r);
+    return ok && off == size;
+}
+
+#define STEP(n, cond) do {                                                                  \
+        if (!(cond)) {                                                                      \
+            printf("the workload failed at step %d\n", n);                                  \
+            return false;                                                                   \
+        }                                                                                   \
+    } while (0)
+
+// --- The staged workload ---------------------------------------------------------------------
+
+#define NF 24
+static const size_t sizes[6] = { 300, 4096, 10000, 40000, 100, 70000 };
+static size_t full[NF];
+// By write index: when a call was made, and when a sync that covers it returned.
+static size_t rename_called[NF], rename_synced[NF], del_called[NF], del_synced[NF];
+static size_t mk_synced = NEVER, rmd_called = NEVER, rmd_synced = NEVER;
+static fs_file_t keeper;
+
+static void names(int f, char *part, char *bin, size_t len) {
+    snprintf(part, len, "/s%02d.part", f);
+    snprintf(bin, len, "/s%02d.bin", f);
+}
+
+// A sync, by turns of its two kinds: a handle's fs_sync() and fs_sync_all(). Either commits the
+// whole group, so everything called before it is on the card when it returns.
+static bool synced(void) {
+    static unsigned turn;
+    size_t put;
+    if (turn++ % 2) return fs_sync_all() == FS_OK;
+    return fs_write(&keeper, "k", 1, &put) == FS_OK && fs_sync(&keeper) == FS_OK;
+}
+
+static void renames_synced(int upto) {
+    for (int g = 0; g <= upto; g++)
+        if (rename_synced[g] == NEVER) rename_synced[g] = writes;
+}
+
+static bool staged_workload(void) {
+    static uint8_t buf[70000];
+    for (int f = 0; f < NF; f++)
+        rename_called[f] = rename_synced[f] = del_called[f] = del_synced[f] = NEVER;
+    STEP(0, fs_open(&keeper, &FS_USER, "/keeper", FS_O_WRITE | FS_O_CREATE) == FS_OK);
+    for (int f = 0; f < NF; f++) {
+        char part[24], bin[24];
+        names(f, part, bin, sizeof part);
+        full[f] = sizes[f % 6];
+        for (size_t i = 0; i < full[f]; i++) buf[i] = pat(f, (uint32_t)i);
+        fs_file_t h;
+        size_t put;
+        STEP(1, fs_open(&h, &FS_USER, part, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL) == FS_OK);
+        for (size_t o = 0; o < full[f];) {      // in pieces, as tar's extraction writes
+            size_t n = full[f] - o > 3000 ? 3000 : full[f] - o;
+            STEP(2, fs_write(&h, buf + o, n, &put) == FS_OK && put == n);
+            o += n;
+        }
+        STEP(3, fs_close_at(&h, STAMP) == FS_OK);
+        rename_called[f] = writes;
+        STEP(4, fs_rename(&FS_USER, part, bin, 0) == FS_OK);
+        if (f % 5 == 4) {                       // a sync now and then
+            STEP(5, synced());
+            renames_synced(f);
+        }
+        if (f == 9) {
+            STEP(6, fs_mkdir(&FS_USER, "/dir") == FS_OK);
+            STEP(7, synced());
+            mk_synced = writes;
+            renames_synced(f);
+        }
+        if (f >= 12 && f % 2 == 0) {            // an earlier file goes: the next takes its blocks
+            int d = f - 12;
+            names(d, part, bin, sizeof part);
+            del_called[d] = writes;
+            STEP(8, fs_remove(&FS_USER, bin) == FS_OK);
+        }
+        if (f == 17) {
+            rmd_called = writes;
+            STEP(9, fs_remove(&FS_USER, "/dir") == FS_OK);
+        }
+        if (f == 20) {
+            STEP(10, synced());
+            renames_synced(f);
+            for (int g = 0; g <= f; g++)
+                if (del_called[g] != NEVER && del_synced[g] == NEVER) del_synced[g] = writes;
+            rmd_synced = writes;
+        }
+    }
+    for (int f = 0; f < NF; f++) {              // the rest in a row, as rm -r: one group, many
+        if (del_called[f] != NEVER) continue;
+        char part[24], bin[24];
+        names(f, part, bin, sizeof part);
+        del_called[f] = writes;
+        STEP(11, fs_remove(&FS_USER, bin) == FS_OK);
+    }
+    STEP(12, synced());
+    for (int f = 0; f < NF; f++)
+        if (del_synced[f] == NEVER) del_synced[f] = writes;
+    STEP(13, fs_close(&keeper) == FS_OK);
+    return true;
+}
+
+static unsigned seen_bin, seen_part, seen_none;
+
+static void staged_check(size_t k) {
+    for (int f = 0; f < NF; f++) {
+        char part[24], bin[24];
+        names(f, part, bin, sizeof part);
+        fs_stat_t sp, sb;
+        bool hp = fs_stat(&FS_USER, part, &sp) == FS_OK, hb = fs_stat(&FS_USER, bin, &sb) == FS_OK;
+        if (hp && hb) damage(k, "both %s and %s", part, bin);
+        if (hb) {
+            seen_bin++;
+            if (sb.size != full[f] || !content_ok(bin, f, full[f]))
+                damage(k, "%s is not whole (%llu of %zu bytes, or wrong content)", bin,
+                       (unsigned long long)sb.size, full[f]);
+            if (k <= rename_called[f]) damage(k, "%s before its rename was called", bin);
+            if (del_synced[f] != NEVER && k >= del_synced[f])
+                damage(k, "%s still there after its delete was synced", bin);
+        } else if (rename_synced[f] != NEVER && k >= rename_synced[f] && k <= del_called[f]) {
+            damage(k, "%s missing though its rename was synced", bin);
+        }
+        if (hp) {
+            seen_part++;
+            if (sp.size > full[f] || !content_ok(part, f, (size_t)sp.size))
+                damage(k, "%s has wrong content at %llu bytes", part, (unsigned long long)sp.size);
+            if (rename_synced[f] != NEVER && k >= rename_synced[f])
+                damage(k, "%s still there after its rename was synced", part);
+        }
+        if (!hp && !hb) seen_none++;
+    }
+    fs_stat_t sd;
+    bool hd = fs_stat(&FS_USER, "/dir", &sd) == FS_OK;
+    if (!hd && k >= mk_synced && k <= rmd_called) damage(k, "/dir missing though synced");
+    if (hd && k >= rmd_synced) damage(k, "/dir still there after its rmdir was synced");
+}
+
+// --- The appends workload --------------------------------------------------------------------
+
+#define NA 5
+static const size_t piece[NA] = { 4096, 1000, 32768, 4096, 300 };
+static const size_t total[NA] = { 200 * 1024, 90 * 1000, 512 * 1024, 120 * 1024, 30 * 300 };
+// What was on the card for sure, from which write on: {write index, size of each file}.
+typedef struct {
+    size_t from;
+    size_t size[NA];
+} sure_t;
+static sure_t *sure;
+static size_t sures;
+static unsigned seen_short;
+
+static void sure_now(const size_t *at) {
+    sure = realloc(sure, (sures + 1) * sizeof *sure);
+    sure[sures].from = writes;
+    memcpy(sure[sures].size, at, sizeof sure[sures].size);
+    sures++;
+}
+
+static bool appends_workload(void) {
+    static uint8_t buf[32768];
+    fs_file_t fh[NA];
+    size_t at[NA] = { 0 };
+    char name[16];
+    sure_now(at);
+    for (int f = 0; f < NA; f++) {
+        snprintf(name, sizeof name, "/f%d", f);
+        STEP(1, fs_open(&fh[f], &FS_USER, name, FS_O_WRITE | FS_O_CREATE) == FS_OK);
+    }
+    for (int left = NA, round = 0; left; round++) {
+        left = 0;
+        for (int f = 0; f < NA; f++) {
+            if (at[f] >= total[f]) continue;
+            left++;
+            for (size_t i = 0; i < piece[f]; i++) buf[i] = pat(f, (uint32_t)(at[f] + i));
+            size_t put;
+            STEP(2, fs_write(&fh[f], buf, piece[f], &put) == FS_OK && put == piece[f]);
+            at[f] += piece[f];
+            if (f == 3 && round % 7 == 6) {     // one file's sync: every file's writes are sure
+                STEP(3, fs_sync(&fh[f]) == FS_OK);
+                sure_now(at);
+            }
+        }
+        if (round == 20) STEP(4, fs_mkdir(&FS_USER, "/d") == FS_OK);
+        if (round == 40) STEP(5, fs_rename(&FS_USER, "/d", "/e", 0) == FS_OK);
+    }
+    for (int f = 0; f < NA; f++) {
+        STEP(6, fs_close(&fh[f]) == FS_OK);
+        if (group.mode != FS_EXT4_GROUP_SYNC) sure_now(at);     // there, a close promises nothing
+    }
+    return true;
+}
+
+static void appends_check(size_t k) {
+    const sure_t *s = &sure[0];
+    for (size_t i = 0; i < sures; i++)
+        if (sure[i].from <= k) s = &sure[i];
+    for (int f = 0; f < NA; f++) {
+        char name[16];
+        snprintf(name, sizeof name, "/f%d", f);
+        fs_stat_t st;
+        if (fs_stat(&FS_USER, name, &st) != FS_OK) {
+            if (s->size[f]) damage(k, "%s missing, %zu bytes were synced", name, s->size[f]);
+            continue;
+        }
+        if (st.size < s->size[f])
+            damage(k, "%s has %llu bytes, %zu were synced", name, (unsigned long long)st.size,
+                   s->size[f]);
+        if (st.size > total[f]) damage(k, "%s is too long", name);
+        if (st.size < total[f]) seen_short++;
+        if (st.size <= total[f] && !content_ok(name, f, (size_t)st.size))
+            damage(k, "%s has wrong content in its %llu bytes", name, (unsigned long long)st.size);
+    }
+}
+
+// --- The rewrites workload -------------------------------------------------------------------
+
+#define NR 3
+#define NG 6
+static size_t rw_called[NR][NG];        // by write index: when a content's emptying open was made
+typedef struct {
+    size_t from;
+    int gen[NR];                        // the content on the card for sure, -1: none yet
+} rw_sure_t;
+static rw_sure_t rw_sure[NR * NG + NG + 2];
+static size_t rw_sures;
+static unsigned seen_old, seen_empty, seen_new;
+
+static size_t rw_size(int f, int g) {
+    static const size_t base[NR] = { 9000, 30000, 4096 };
+    return base[f] + (size_t)g * 3500;
+}
+
+static int rw_id(int f, int g) {
+    return 20 + f * NG + g;
+}
+
+static void rw_sure_now(const int *gen) {
+    rw_sure[rw_sures].from = writes;
+    memcpy(rw_sure[rw_sures].gen, gen, sizeof rw_sure[rw_sures].gen);
+    rw_sures++;
+}
+
+static bool rewrites_workload(void) {
+    static uint8_t buf[5000];
+    int closed[NR] = { -1, -1, -1 }, gen[NR] = { -1, -1, -1 };
+    rw_sure_now(gen);
+    for (int g = 0; g < NG; g++) {
+        for (int f = 0; f < NR; f++) {
+            char name[16];
+            snprintf(name, sizeof name, "/r%d", f);
+            fs_file_t t, h;
+            size_t put;
+            // A group is open at the emptying open: a small file made and written just before.
+            STEP(1, fs_open(&t, &FS_USER, "/t", FS_O_WRITE | FS_O_CREATE) == FS_OK);
+            STEP(2, fs_write(&t, buf, 100, &put) == FS_OK && fs_close(&t) == FS_OK);
+            rw_called[f][g] = writes;
+            STEP(3, fs_open(&h, &FS_USER, name, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC) == FS_OK);
+            for (size_t at = 0, n; at < rw_size(f, g); at += n) {
+                n = rw_size(f, g) - at < sizeof buf ? rw_size(f, g) - at : sizeof buf;
+                for (size_t i = 0; i < n; i++) buf[i] = pat(rw_id(f, g), (uint32_t)(at + i));
+                STEP(4, fs_write(&h, buf, n, &put) == FS_OK && put == n);
+            }
+            STEP(5, fs_close(&h) == FS_OK);
+            closed[f] = g;
+            if (group.mode != FS_EXT4_GROUP_SYNC) {     // there, a close promises nothing
+                gen[f] = g;
+                rw_sure_now(gen);
+            }
+            STEP(6, fs_remove(&FS_USER, "/t") == FS_OK);
+        }
+        if (g % 2 == 1) {
+            STEP(7, fs_sync_all() == FS_OK);
+            memcpy(gen, closed, sizeof gen);
+            rw_sure_now(gen);
+        }
+    }
+    return true;
+}
+
+static void rewrites_check(size_t k) {
+    const rw_sure_t *s = &rw_sure[0];
+    for (size_t i = 0; i < rw_sures; i++)
+        if (rw_sure[i].from <= k) s = &rw_sure[i];
+    for (int f = 0; f < NR; f++) {
+        char name[16];
+        snprintf(name, sizeof name, "/r%d", f);
+        fs_stat_t st;
+        int sure_gen = s->gen[f];
+        if (fs_stat(&FS_USER, name, &st) != FS_OK) {
+            if (sure_gen >= 0) damage(k, "%s missing, its content %d was synced", name, sure_gen);
+            continue;
+        }
+        // The content a sync covered, whole; or a prefix of one whose emptying open was made
+        // after it and by this cut.
+        bool fits = false;
+        if (sure_gen >= 0 && st.size == rw_size(f, sure_gen) &&
+            content_ok(name, rw_id(f, sure_gen), (size_t)st.size)) {
+            fits = true;
+            seen_old++;
+        }
+        for (int g = sure_gen + 1; !fits && g < NG && rw_called[f][g] <= k; g++)
+            if (st.size <= rw_size(f, g) && content_ok(name, rw_id(f, g), (size_t)st.size)) {
+                fits = true;
+                if (st.size) seen_new++;
+                else seen_empty++;
+            }
+        if (!fits)
+            damage(k, "%s has %llu bytes that are no content's it could hold (synced: %d)", name,
+                   (unsigned long long)st.size, sure_gen);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+
+int main(int argc, char **argv) {
+    bool appends = false, rewrites = false;
+    size_t stride = 1, offset = 0;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!strcmp(a, "--appends")) {
+            appends = true;
+        } else if (!strcmp(a, "--rewrites")) {
+            rewrites = true;
+        } else if (!strcmp(a, "--mode") && v) {
+            i++;
+            if (!strcmp(v, "off")) group.mode = FS_EXT4_GROUP_OFF;
+            else if (!strcmp(v, "close")) group.mode = FS_EXT4_GROUP_CLOSE;
+            else if (!strcmp(v, "sync")) group.mode = FS_EXT4_GROUP_SYNC;
+            else goto usage;
+        } else if (!strcmp(a, "--kb") && v) {
+            group.kb = (uint32_t)strtoul(argv[++i], NULL, 10);
+        } else if (!strcmp(a, "--blocks") && v) {
+            group.blocks = (uint32_t)strtoul(argv[++i], NULL, 10);
+        } else if (!strcmp(a, "--stride") && v) {
+            stride = strtoul(argv[++i], NULL, 10);
+        } else if (!strcmp(a, "--offset") && v) {
+            offset = strtoul(argv[++i], NULL, 10);
+        } else {
+            goto usage;
+        }
+    }
+    if (!stride || offset >= stride || (appends && rewrites)) goto usage;
+    if (!ramdisk_have_e2fsck()) {
+        fprintf(stderr, "e2fsck not found (e2fsprogs)\n");
+        return 1;
+    }
+    if (!ramdisk_open(&rd, IMAGE_BYTES)) return 2;
+    attach();
+    group = fs_ext4_group_get();                // as the backend took it: in range
+    fs_why_t why = { 0 };
+    if (fs_format(NULL, 0, &why) != FS_OK || !mount_()) return 2;
+    fs_unmount();
+    uint8_t *base = malloc(IMAGE_BYTES);
+    memcpy(base, rd.image, IMAGE_BYTES);
+
+    rd.on_write = on_write;
+    recording = true;                           // the mount's own writes are the card's too
+    attach();
+    if (!mount_()) return 2;
+    if (!(appends ? appends_workload() : rewrites ? rewrites_workload() : staged_workload()))
+        return 2;
+    size_t before_unmount = writes;
+    uint32_t commits = fs_ext4_group_stats().commits;
+    fs_unmount();
+    recording = false;
+    static const char *const modes[] = { "off", "closes commit", "closes don't commit" };
+    printf("%s, grouping %s, %u KB, %u blocks: %zu block-device writes (%zu before the unmount), "
+           "%u groups committed\n",
+           appends ? "appends" : rewrites ? "rewrites in place" : "staged files and deletes",
+           modes[group.mode], (unsigned)group.kb, (unsigned)group.blocks, writes, before_unmount,
+           (unsigned)commits);
+
+    unsigned cuts = 0;
+    static char out[4096];
+    for (size_t k = offset; k <= writes; k += stride) {
+        memcpy(rd.image, base, IMAGE_BYTES);
+        for (size_t i = 0; i < k; i++)
+            memcpy(rd.image + record[i].sector * 512, record[i].data, record[i].count * 512u);
+        attach();
+        cuts++;
+        if (!mount_()) {
+            damage(k, "no mount");
+            continue;
+        }
+        if (appends) appends_check(k);
+        else if (rewrites) rewrites_check(k);
+        else staged_check(k);
+        fs_unmount();
+        int e = ramdisk_e2fsck(&rd, out, sizeof out);
+        if (e != 0) damage(k, "e2fsck %d\n%s", e, out);
+    }
+    for (size_t i = 0; i < writes; i++) free(record[i].data);
+    free(record);
+    free(sure);
+    free(base);
+    ramdisk_close(&rd);
+    if (appends)
+        printf("%u cuts, %u bad (a file shorter than written: %u times)\n", cuts, bad, seen_short);
+    else if (rewrites)
+        printf("%u cuts, %u bad (file states seen: %u synced content, %u empty, %u newer "
+               "content)\n", cuts, bad, seen_old, seen_empty, seen_new);
+    else
+        printf("%u cuts, %u bad (file states seen: %u final name, %u .part, %u absent)\n", cuts,
+               bad, seen_bin, seen_part, seen_none);
+    return bad != 0;
+
+usage:
+    fprintf(stderr, "usage: test_fs_ext4_cuts [--appends | --rewrites] [--mode off|close|sync] "
+                    "[--kb N] [--blocks N] [--stride S --offset O]\n");
+    return 2;
+}

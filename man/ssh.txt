@@ -11,11 +11,15 @@ DESCRIPTION
     state, shell or SFTP, how long. Yours is marked '*'. The longest single
     SSH work step is shown too, a guide to the watchdog's margin. Shells kept
     after their connection dropped are listed under the sessions, as 'd1',
-    'd2', with their age, state and command (see 'attach').
+    'd2', named by user with the key's label ('alice (laptop)'),
+    with their age and state; the command is shown to the console and to the
+    same user with the same key (see 'attach').
 
     The server starts once the board has a Wi-Fi network and at least one
     trusted key. Only public-key login is accepted, with one of the keys 'key
-    list' shows; the user name doesn't matter and is only displayed. Up to 3
+    list' shows, and the login name must be a user ('user') the key is listed
+    for: a name that is no user and an unlisted key are both refused with
+    'Permission denied'. Up to 3
     sessions at once; a connection has 30 s to log in (5 s while every session
     is busy), and an address whose connections end without a login 30 times
     within a minute is refused until it has stayed away for a minute.

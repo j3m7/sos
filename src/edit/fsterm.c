@@ -81,7 +81,7 @@ bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting) {
     if (t->size_asked && now >= t->size_expires)
         t->size_asked = false;
     // Only the console's log is held while a full-screen job runs there (main.c's log hold).
-    if (sh->io->admin && now >= t->next_log_check) {
+    if (sh->io->console && now >= t->next_log_check) {
         *log_waiting = log_pending();
         t->next_log_check = now + LOG_CHECK_US;
     }
@@ -99,6 +99,26 @@ bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting) {
     return now >= t->size_wait_until;
 }
 
+static void earliest(uint64_t *due, uint64_t at) {
+    if (at && at < *due)
+        *due = at;
+}
+
+uint64_t fsterm_due(const shell_t *sh, const fsterm_t *t) {
+    if (t->want_size && !t->size_asked)
+        return 0;                       // the query goes out once there's room
+    uint64_t due = UINT64_MAX;
+    if (t->size_asked) {                // the first frame's wait, while it lasts; the expiry
+        if (t->size_wait_until > time_us_64())
+            earliest(&due, t->size_wait_until);
+        earliest(&due, t->size_expires);
+    }
+    earliest(&due, t->resize_at);
+    if (sh->io->console)
+        earliest(&due, t->next_log_check);
+    return due;
+}
+
 void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr) {
     int space;
     while (!screen_drawn(scr) && (space = shell_write_space(sh)) > 0) {
@@ -110,11 +130,17 @@ void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr) {
     }
 }
 
-void fsterm_leave(shell_t *sh, const screen_t *scr, bool cancel) {
-    if (cancel && !sh->io->admin)
+void fsterm_finish_row(shell_t *sh, screen_t *scr) {
+    size_t len;
+    const char *rest = screen_finish_row(scr, &len);
+    if (rest)
+        out(sh, rest, len);
+}
+
+void fsterm_leave(shell_t *sh, screen_t *scr, bool cancel) {
+    if (cancel && !sh->io->console)
         return;
-    if (scr->row_sent < scr->row_len)
-        out(sh, scr->row + scr->row_sent, scr->row_len - scr->row_sent);
+    fsterm_finish_row(sh, scr);
     char bye[48];
     // Bottom row, erased; the cursor shown again (hidden while a frame draws, and the pager keeps
     // it hidden); autowrap on; back to the shell's screen.

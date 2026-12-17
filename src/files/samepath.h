@@ -7,8 +7,8 @@
 // entry inside /a, removes the only reachable one and returns FR_OK, losing the tree. Every
 // rename (mv, SFTP, sos.rename) asks samepath_move() first.
 //
-// Core 0 only (static buffers); FatFs must be mounted. Paths are absolute, as path_resolve()
-// makes them.
+// Core 0 only (static buffers); the card must be mounted. Paths are absolute, as path_resolve()
+// makes them. The lookups go through the file layer (fs_stat()).
 
 #ifndef SOS_FILES_SAMEPATH_H
 #define SOS_FILES_SAMEPATH_H
@@ -16,7 +16,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "ff.h"
+#include "fs/fs.h"
 
 typedef enum {
     SAMEPATH_APART,         // another entry, not below the source (or the source doesn't exist)
@@ -32,8 +32,8 @@ samepath_t samepath_move(const char *src, const char *dst);
 // What the lookups of a path found (#1011): in a large directory each lookup scans it, so a
 // caller that would look the same path up again takes this instead.
 typedef struct {
-    bool found;                 // every component exists: fi is the entry's (the root: AM_DIR)
-    FILINFO fi;
+    bool found;                 // every component exists: st is the entry's (the root: a directory)
+    fs_stat_t st;
 } samepath_stat_t;
 
 // samepath_move(), and what it found of src (ss) and dst (ds), either may be NULL: no lookup

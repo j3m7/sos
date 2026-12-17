@@ -30,6 +30,7 @@
 #include "core/bootkey.h"
 #include "core/chipinfo.h"
 #include "core/config.h"
+#include "core/core1.h"
 #include "core/decimal.h"
 #include "core/failflash.h"
 #include "core/fault.h"
@@ -48,14 +49,19 @@
 #include "core/countcheck_board.h"
 #include "core/fullcheck_board.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #include "core/memlimit.h"
+#include "core/polltime.h"
 #if SOS_HAVE_DIRTABLE
 #include "files/dirtable.h"
 #endif
 #ifdef SOS_PSRAM_TEST
 #include "core/psramtest_board.h"
+#endif
+#ifdef SOS_EXT4_TEST
+#include "fs/ext4_test_board.h"
 #endif
 #include "core/trng_dump.h"
 #endif
@@ -71,6 +77,9 @@
 #include "core/version.h"
 #include "core/wdog.h"
 #include "edit/edit.h"
+#ifdef SOS_TEST_COMMANDS
+#include "edit/listdemo.h"
+#endif
 #include "edit/watch.h"
 #if SOS_HAVE_FILES
 #include "core/logfile.h"
@@ -81,6 +90,9 @@
 #include "files/rm.h"
 #include "files/script_fs.h"
 #include "files/sdcard.h"
+#ifdef SOS_FS_EXT4
+#include "fs/ext4_card.h"
+#endif
 #include "files/sums.h"
 #include "files/tail.h"
 #include "files/tar.h"
@@ -88,7 +100,6 @@
 #endif
 #if SOS_HAVE_LUA
 #include "lua/lua_bridge.h"
-#include "lua/lua_core1.h"
 #include "lua/lua_host.h"
 #endif
 #include "net/fetch.h"
@@ -115,15 +126,7 @@
 
 // --- helpers -------------------------------------------------------------------------------------
 
-// Configuration changes need physical access: only the console channel is an admin channel.
-// (So the multi-step flows below, which keep their state in statics, only ever run there.)
-static bool require_admin(shell_t *sh) {
-    if (sh->io->admin)
-        return true;
-    shell_eprintf(sh, "configuration can only be changed on the serial console\n");
-    shell_job_failed(sh);
-    return false;
-}
+// shell_require_root() and shell_require_console(): shell/rights.c.
 
 // A change that wasn't saved fails the command (#477): it lives only in RAM, and a script
 // checking the status must see that.
@@ -136,10 +139,6 @@ static void save(shell_t *sh) {
     else
         shell_eprintf(sh, "error: saving to flash failed; the change will be lost at reboot\n");
     shell_job_failed(sh);
-}
-
-bool shell_require_admin(shell_t *sh) {
-    return require_admin(sh);
 }
 
 void shell_save_settings(shell_t *sh) {
@@ -162,7 +161,7 @@ static void cmd_version(shell_t *sh) {
     // looks like a full one with commands missing.
     shell_printf(sh, "features: %s\n", SOS_FEATURE_LIST);
 #ifdef SOS_TEST_CONFIG_SCHEMA_BUMP
-    shell_printf(sh, "TEST BUILD: writes config schema 13 (SOS_TEST_CONFIG_SCHEMA_BUMP): normal "
+    shell_printf(sh, "TEST BUILD: writes config schema 14 (SOS_TEST_CONFIG_SCHEMA_BUMP): normal "
                      "images keep its records and won't load them\n");
 #endif
 #if defined(SOS_TEST_COMMANDS) && defined(SOS_FORCE_CONSOLE_ONLY)
@@ -364,7 +363,8 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "health            self-checks: the latest result of each\n");
     shell_printf(sh, "rootsecret        the root secret that stored keys are derived from\n");
     shell_printf(sh, "bootkey           would this firmware start with secure boot on? (its key vs OTP)\n");
-    shell_printf(sh, "key [list]        trusted SSH public keys\n");
+    shell_printf(sh, "user [list]       the users and their uids\n");
+    shell_printf(sh, "key [list]        trusted SSH public keys, and whom each is for\n");
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
     shell_printf(sh, "wifi stats [chip] signal, noise, packet and pool counters [and the chip's]\n");
 #if SOS_HAVE_FILES
@@ -414,9 +414,11 @@ static void cmd_help(shell_t *sh) {
 #else
     shell_printf(sh, "fetch <url> -     download into a pipe (Ctrl-C stops)\n");
 #endif
-    if (sh->io->admin) {
-        shell_printf(sh, "setup             guided configuration\n");
-        shell_printf(sh, "passwd            set or change the console password\n");
+    if (shell_is_root(sh)) {
+        if (shell_is_console(sh)) {         // what stays on the console, even for a root shell
+            shell_printf(sh, "setup             guided configuration\n");
+            shell_printf(sh, "passwd            set or change the console password\n");
+        }
         shell_printf(sh, "glitch watch|on <0-3>, glitch off|default  glitch detector: log triggers / reset on them (default: on 3)\n");
 #if SOS_HAVE_FILES
         shell_printf(sh, "log console|history|file <level>  set log levels (until reboot)\n");
@@ -432,8 +434,9 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "wifi country <XX>|worldwide  radio rules to follow, e.g. US (after reboot)\n");
         shell_printf(sh, "wifi keepalive on|off  testing: stop announcing the address (until reboot)\n");
         shell_printf(sh, "wifi iovar <name> [<value>]  debugging: read or set a Wi-Fi chip variable\n");
-        shell_printf(sh, "key add [line]    trust a public key (paste an authorized_keys line)\n");
-        shell_printf(sh, "key del <n>       stop trusting key n\n");
+        shell_printf(sh, "user add|del <name>  add a user (uids from 1000) / remove it and its keys\n");
+        shell_printf(sh, "key add <users> [line]  trust a public key for users (root,alice)\n");
+        shell_printf(sh, "key del <n> [user]  stop trusting key n, or only for one user\n");
         shell_printf(sh, "hostname <name>   set the hostname\n");
         shell_printf(sh, "timectl auto <h>|off sync the clock from NTS every h hours (default off)\n");
         shell_printf(sh, "timectl server <name>|default  set the NTS server\n");
@@ -442,7 +445,8 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "tls roots add <host>  find, check and trust a server's root\n");
 #endif
         shell_printf(sh, "pin [<n> [in [up|down|none] | out 0|1 | toggle | watch]]  read and set GPIO pins\n");
-        shell_printf(sh, "config reset      erase the configuration\n");
+        if (shell_is_console(sh))
+            shell_printf(sh, "config reset      erase the configuration\n");
         shell_printf(sh, "crash fault|stack|panic|hang  testing: stop the firmware that way\n");
 #if SOS_HAVE_FILES
         shell_printf(sh, "sd format [plain] erase and format the SD card as exFAT: encrypted\n");
@@ -451,20 +455,35 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");
         shell_printf(sh, "sd mount          mount it again after sd unmount\n");
         shell_printf(sh, "sd check          check the unmounted card's file system (reads only)\n");
+#ifdef SOS_FS_EXT4
+        shell_printf(sh, "sd group mode|size|age|blocks <value>  how writes share a commit "
+                         "(sd group: shows)\n");
+#endif
         shell_printf(sh, "sd test [KB [keep]]  write/read benchmark (everything else waits)\n");
 #endif
         shell_printf(sh, "health run [<name>]|full  run the self-checks now (full: the slow ones too)\n");
 #ifdef SOS_TEST_COMMANDS
+        shell_printf(sh, "load polls [reset]  measurement tool (test builds): the main loop's "
+                         "time per section\n");
         shell_printf(sh, "health trng-dump [<n>]  measurement tool (test builds): raw TRNG samples, "
                          "never used for a key\n");
 #ifdef SOS_PSRAM_TEST
         shell_printf(sh, "psram [test m1|m2|m3|m4|all | load stream|chase|off]  PSRAM measurements "
                          "(test builds)\n");
 #endif
+#ifdef SOS_EXT4_TEST
+        shell_printf(sh, "ext4 [format|mount|umount|files|write|small|fill|load|verify|set]  "
+                         "lwext4 measurements (test builds; reformats the card)\n");
+#endif
 #endif
     }
     shell_printf(sh, "clear             clear the screen and its scrollback (Ctrl-L: the screen)\n");
     shell_printf(sh, "logout            end this session (also Ctrl-D)\n");
+#if SOS_HAVE_FILES
+    shell_printf(sh, "sync              write what the card still holds back\n");
+#endif
+    shell_printf(sh, "poweroff          unmount the card: safe to cut power (--halt, console: "
+                     "and stop)\n");
     shell_printf(sh, "reboot            restart the device\n");
 }
 
@@ -481,14 +500,10 @@ static void cmd_load(shell_t *sh) {
     const load_t *l = &sos_load;
     shell_printf(sh, "core 0:  %3u %% %3u %% %3u %%   (1, 5, 15 min)\n", load_percent(l->core0[0]),
                  load_percent(l->core0[1]), load_percent(l->core0[2]));
-#if SOS_HAVE_LUA
-    const char *lua = lua_job.state == LJ_RUNNING || lua_job.state == LJ_START
-                          ? "   (lua running)" : "   (lua idle)";
-#else
-    const char *lua = "";
-#endif
-    shell_printf(sh, "core 1:  %3u %% %3u %% %3u %%%s\n", load_percent(l->core1[0]),
-                 load_percent(l->core1[1]), load_percent(l->core1[2]), lua);
+    const char *task = core1_running() ? core1_task_name() : NULL;
+    shell_printf(sh, "core 1:  %3u %% %3u %% %3u %%   (%s%s)\n", load_percent(l->core1[0]),
+                 load_percent(l->core1[1]), load_percent(l->core1[2]), task ? task : "idle",
+                 task ? " running" : "");
     uint32_t last_avg = load_minute_avg_us(&l->last), cur_avg = load_minute_avg_us(&l->cur);
     if (l->last.passes)
         shell_printf(sh, "pass:    %lu.%lu ms avg, %lu ms max, %lu passes (last minute); ",
@@ -499,6 +514,69 @@ static void cmd_load(shell_t *sh) {
     shell_printf(sh, "now %lu.%lu ms avg, %lu ms max\n", (unsigned long)(cur_avg / 1000),
                  (unsigned long)(cur_avg / 100 % 10), (unsigned long)(l->cur.max_us / 1000));
 }
+
+#ifdef SOS_TEST_COMMANDS
+// `load polls` (test builds): where the main loop's passes spend their work time, section by
+// section, since boot or `load polls reset` (core/polltime.h). Times in microseconds; "slow" counts
+// a section's runs of 1 ms or more; "longest" is each section's part of the longest pass.
+static void cmd_load_polls(shell_t *sh) {
+    const polltime_t *p = &sos_polltime;
+    uint64_t now = time_us_64();
+    if (!p->passes) {
+        shell_printf(sh, "no pass counted yet\n");
+        return;
+    }
+    uint64_t avg10 = p->work_us * 10 / p->passes;          // tenths of a microsecond
+    shell_printf(sh, "%lu s, %lu passes: work %lu.%lu us avg, %lu us max (%lu s ago)\n",
+                 (unsigned long)((now - p->since_us) / 1000000u), (unsigned long)p->passes,
+                 (unsigned long)(avg10 / 10), (unsigned long)(avg10 % 10),
+                 (unsigned long)p->max_pass_us,
+                 (unsigned long)((now - p->worst_at_us) / 1000000u));
+    if (p->sleeps) {
+        uint64_t s10 = p->sleep_us * 10 / p->sleeps;
+        shell_printf(sh, "between passes: %lu.%lu us avg, %lu us max, %lu gaps\n",
+                     (unsigned long)(s10 / 10), (unsigned long)(s10 % 10),
+                     (unsigned long)p->sleep_max_us, (unsigned long)p->sleeps);
+    }
+    // What ended each sleep (core/loopwake.h): work ready, a wake, a due time, or the cap.
+    const loopwake_stats_t *w = loop_stats();
+    shell_printf(sh, "sleeps: %lu passes: %lu ready, %lu woken, %lu due, %lu cap; %lu waits; "
+                     "longest awake run %lu; core 1 wakes %lu\n",
+                 (unsigned long)w->passes, (unsigned long)w->by_due_now,
+                 (unsigned long)w->by_wake, (unsigned long)w->by_due, (unsigned long)w->by_cap,
+                 (unsigned long)w->waits, (unsigned long)w->awake_run_max,
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_CORE1)]);
+    // Passes that took each class's bit: SSH summed over the slots.
+    uint32_t ssh_in = 0, ssh_room = 0;
+    for (unsigned i = 0; i < WAKE_SSH_SLOTS; i++) {
+        ssh_in += w->wakes[__builtin_ctz(WAKE_SSH_IN(i))];
+        ssh_room += w->wakes[__builtin_ctz(WAKE_SSH_ROOM(i))];
+    }
+    shell_printf(sh, "wakes: console %lu, ssh %lu, ssh room %lu, sftp %lu, ssh before login %lu "
+                     "(%lu held to the gap), net %lu, loop %lu; steps that gave way to typing "
+                     "%lu\n",
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_CONSOLE)], (unsigned long)ssh_in,
+                 (unsigned long)ssh_room, (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_SFTP)],
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_PRE)],
+                 (unsigned long)w->gap_holds, (unsigned long)w->wakes[__builtin_ctz(WAKE_NET)],
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_LOOP)], (unsigned long)w->gave_way);
+    shell_printf(sh, "%-13s %9s %9s %9s %7s %7s %9s\n", "section", "runs", "avg us", "max us",
+                 "slow", "share", "longest");
+    for (unsigned i = 0; i < p->count; i++) {
+        const polltime_section_t *c = &p->sec[i];
+        uint64_t a10 = c->runs ? c->total_us * 10 / c->runs : 0;
+        uint64_t share = p->work_us ? c->total_us * 1000 / p->work_us : 0;   // tenths of a %
+        char avg[16], pct[12];
+        snprintf(avg, sizeof(avg), "%lu.%lu", (unsigned long)(a10 / 10),
+                 (unsigned long)(a10 % 10));
+        snprintf(pct, sizeof(pct), "%lu.%lu%%", (unsigned long)(share / 10),
+                 (unsigned long)(share % 10));
+        shell_printf(sh, "%-13s %9lu %9s %9lu %7lu %7s %9lu\n", c->name, (unsigned long)c->runs,
+                     avg, (unsigned long)c->max_us, (unsigned long)c->slow, pct,
+                     (unsigned long)p->worst_us[i]);
+    }
+}
+#endif
 
 static void cmd_uptime(shell_t *sh) {
     uint64_t s = to_us_since_boot(get_absolute_time()) / 1000000;
@@ -558,7 +636,7 @@ static void cmd_temp_cal(shell_t *sh, const char *value) {
             shell_printf(sh, "chip temperature calibration: none (uncalibrated)\n");
         return;
     }
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     int ref = 0, raw = 0, offset = 0;
     if (strcmp(value, "off")) {
@@ -694,12 +772,17 @@ static void cmd_mem(shell_t *sh) {
     }
     shell_printf(sh, "stack: %u peak of %u bytes\n",
                  (unsigned)stackmon_peak(), (unsigned)stackmon_size());
-#if SOS_HAVE_LUA
-    if (lua_core1_stack_peak())
-        shell_printf(sh, "lua:   %u peak of %u bytes of core 1 stack (last script%s)\n",
-                     (unsigned)lua_core1_stack_peak(), (unsigned)LUA_CORE1_STACK,
-                     lua_core1_up() ? "" : ", parked: the stack is given back");
+#ifdef SOS_STACK_TRACE
+    stack_trace_info_t st = stack_trace_info(STACK_TRACE_ANY);
+    if (st.depth)
+        shell_printf(sh, "trace: %u deepest instrumented, %u calls (mem stack trace)\n",
+                     (unsigned)st.depth, (unsigned)st.frames);
 #endif
+    if (core1_stack_peak())
+        shell_printf(sh, "core1: %u peak of %u bytes of core 1 stack (last task: %s%s)\n",
+                     (unsigned)core1_stack_peak(), (unsigned)CORE1_STACK,
+                     core1_stack_peak_kind(),
+                     core1_up() ? "" : ", parked: the stack is given back");
 #ifdef SOS_TEST_COMMANDS
     if (memhold_count_in(HEAP_POOL_SRAM))
         shell_printf(sh, "held:  %u in %d blocks by 'mem hold' (counted in other above)\n",
@@ -814,8 +897,44 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
                                                             : ", from the next start");
 }
 
+#ifdef SOS_STACK_TRACE
+static void mem_stack_trace_one(shell_t *sh, stack_trace_kind_t kind) {
+    const char *name = kind == STACK_TRACE_ANY ? "any" : "thread";
+    stack_trace_info_t st = stack_trace_info(kind);
+    if (!st.depth) {
+        shell_printf(sh, "stack trace, %s: nothing since the last reset\n", name);
+        return;
+    }
+    shell_printf(sh, "stack trace, %s: %u bytes deepest instrumented (paint peak %u); %u calls, "
+                     "outermost first%s\n", name, (unsigned)st.depth, (unsigned)stackmon_peak(),
+                 (unsigned)st.frames, st.truncated ? ", the innermost missing" : "");
+    shell_printf(sh, "  depth function   called from\n");
+    stack_trace_frame_t f;
+    for (size_t i = 0; stack_trace_frame(kind, i, &f); i++)
+        shell_printf(sh, "  %5u 0x%08x 0x%08x\n", (unsigned)f.depth, (unsigned)f.fn,
+                     (unsigned)f.site);
+}
+
+// `mem stack trace` (core/stackmon.h): the chain at the deepest entry, then at the deepest one
+// with no interrupt active. Frozen while printed: these calls are shallower than the peak as a
+// rule, but an interrupt landing on them could still be a deepest point, and change it midway.
+static void mem_stack_trace(shell_t *sh) {
+    stack_trace_freeze(true);
+    mem_stack_trace_one(sh, STACK_TRACE_ANY);
+    stack_trace_info_t any = stack_trace_info(STACK_TRACE_ANY);
+    stack_trace_info_t thread = stack_trace_info(STACK_TRACE_THREAD);
+    if (any.depth && any.same && thread.depth == any.depth)
+        shell_printf(sh, "stack trace, thread: the same (no interrupt was active at the deepest "
+                         "point)\n");
+    else
+        mem_stack_trace_one(sh, STACK_TRACE_THREAD);
+    stack_trace_freeze(false);
+    shell_printf(sh, "names: tools/stack-attrib.py <the image's sos.elf> < this output\n");
+}
+#endif
+
 static void cmd_mem_test(shell_t *sh, char *args) {
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     char *w1 = strtok(args, " "), *w2 = strtok(NULL, " "), *w3 = strtok(NULL, " ");
     char *w4 = strtok(NULL, " ");
@@ -856,6 +975,20 @@ static void cmd_mem_test(shell_t *sh, char *args) {
                      (unsigned)before, (unsigned)stackmon_size(), (unsigned)stackmon_peak());
         return;
     }
+    // The next mail sync's own peak, without its TLS login's (decision 27, mail_cmd.c).
+    if (!strcmp(w1, "stack") && w2 && !strcmp(w2, "sync") && !w3) {
+        stackmon_arm();
+        shell_printf(sh, "stack: the next mail sync counts its own peak from its login's end and "
+                         "says it at its end (peak so far %u of %u bytes)\n",
+                     (unsigned)stackmon_peak(), (unsigned)stackmon_size());
+        return;
+    }
+#ifdef SOS_STACK_TRACE
+    if (!strcmp(w1, "stack") && w2 && !strcmp(w2, "trace") && !w3) {
+        mem_stack_trace(sh);
+        return;
+    }
+#endif
     if (!strcmp(w1, "largest") && !w2) {      // heap_largest_free() against a search (#687)
         size_t lists = 0;
         unsigned lo = ~0u, hi = 0, sum = 0;
@@ -918,7 +1051,11 @@ static void cmd_mem_test(shell_t *sh, char *args) {
     shell_eprintf(sh, "usage: mem hold <KB> | mem hold leave <KB> | mem hold holes <count> <KB> "
                       "| mem hold psram <KB> | mem hold psram leave <KB>\n");
     shell_eprintf(sh, "       mem release [first [<seconds>]] | mem largest | mem stack reset "
-                      "| mem limit [<name> <value> | <name> default | reset]\n");
+                      "| mem stack sync\n");
+    shell_eprintf(sh, "       mem limit [<name> <value> | <name> default | reset]\n");
+#ifdef SOS_STACK_TRACE
+    shell_eprintf(sh, "       mem stack trace\n");
+#endif
     shell_job_failed(sh);
 }
 #endif
@@ -950,11 +1087,20 @@ static bool dmesg_follow_step(shell_t *sh, void *arg, bool cancel) {
     // Held in the background, it keeps up with the log whatever the room: what it keeps is the
     // newest (jobs.md §3.3), not the first few KB and then a pause.
     bool held = shell_output_held(sh);
-    for (int i = 0; i < 16 && (held || shell_write_space(sh) > 2 * (LOG_LINE_MAX + 2)); i++) {
+    for (int i = 0;; i++) {
+        if (i == 16) {                  // more may have come: the next pass, at once
+            shell_job_ready(sh);
+            break;
+        }
+        if (!held && !shell_job_room(sh, 2 * (LOG_LINE_MAX + 2) + 1))
+            break;
         int priority;
         bool lost;
-        if (!log_history_follow(&d->cursor, line, sizeof(line), &priority, &lost))
+        if (!log_history_follow(&d->cursor, line, sizeof(line), &priority, &lost)) {
+            // Every message logged wakes the loop (WAKE_LOOP, log.c).
+            shell_job_wait_event(sh, WAKE_LOOP, shell_now_us() + SHELL_WAIT_MAX_US);
             break;
+        }
         if (lost)
             shell_printf(sh, "[dmesg: some messages were overwritten before they were shown]\n");
         if (dmesg_wanted(d->only, priority))
@@ -1037,8 +1183,10 @@ static void cmd_logger(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    // "console", or "ssh <name>" (the session's key comment, as `who` shows it).
-    if (!logger_line(level, sh->io->name, chat_name(sh), msg)) {
+    // "console", or "ssh <name>" (the session's user and slot, as messages show it).
+    char who[CHAT_WHO_MAX];
+    chat_who(sh, who, sizeof(who));
+    if (!logger_line(level, sh->io->name, who[0] ? who : NULL, msg)) {
         shell_eprintf(sh, "logger: more than %d messages a second; not logged\n", LOGGER_PER_SEC);
         shell_job_failed(sh);
     }
@@ -1073,7 +1221,7 @@ static void show_rotation(shell_t *sh, const logfile_status_t *st) {
 // `log rotate [every <days>d | at <HH:MM>]`: rotate the log files now, or set when they rotate
 // (saved in the configuration). Console only: a rotation deletes the oldest files.
 static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     sos_config_t *cfg = settings();
     if (!what) {
@@ -1191,7 +1339,7 @@ static void cmd_log(shell_t *sh, char *args) {
     }
     // The log is the record of logins and configuration changes: a session can read it
     // (dmesg) but not turn it down.
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     // Logged before it applies: `log history err` would otherwise drop its own record.
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: log %s level %s (until reboot)", what, level);
@@ -1214,7 +1362,7 @@ static void set_field(shell_t *sh, const char *what, char *value, char *field, s
         shell_printf(sh, "%s: %s\n", what, field);
         return;
     }
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     const char *err = check(value);
     if (err) {
@@ -1312,7 +1460,7 @@ static void cmd_glitch(shell_t *sh, char *args) {
         glitch_status(sh);
         return;
     }
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     if (!strcmp(sub, "off") && !arg) {
         settings()->glitch_detector = CONFIG_GLITCH_DETECTOR_OFF;
@@ -1538,7 +1686,7 @@ static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
                                     "earlier run failed.)" : "");
         return;
     }
-    if (!require_admin(sh))
+    if (!shell_require_console(sh))
         return;
     if (burn_stopped) {
         shell_printf(sh, "An earlier run on this board ended in an error. Nothing more is "
@@ -1616,7 +1764,7 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
         shell_job_failed(sh);
         return;
     }
-    if (!sh->io->admin) {
+    if (!shell_is_console(sh)) {
         shell_eprintf(sh, "the root secret can only be cleared on the serial console\n");
         shell_job_failed(sh);
         return;
@@ -1639,7 +1787,7 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
 
 static void cmd_config(shell_t *sh, char *args) {
     if (args && !strcmp(args, "reset")) {
-        if (require_admin(sh)) {
+        if (shell_require_console(sh)) {
 #if SOS_HAVE_FILES
             shell_printf(sh, "This also destroys the owner secret that unlocks this board's "
                              "encrypted SD cards.\n");
@@ -1662,6 +1810,10 @@ static void cmd_config(shell_t *sh, char *args) {
     shell_printf(sh, "console:       %s\n", settings_console_has_password()
                                               ? "password set" : "no password (`passwd` sets one)");
     wifi_show(sh);
+    shell_printf(sh, "users:         root");
+    for (unsigned i = 0; i < c->user_count; i++)
+        shell_printf(sh, ", %s", c->users[i].name);
+    shell_printf(sh, " ('user' lists them)\n");
     shell_printf(sh, "keys:          %u trusted ('key list')\n", c->key_count);
     shell_printf(sh, "nts:           %s%s, ", c->ntp_server[0] ? c->ntp_server : SOS_NTS_SERVER,
                  c->ntp_server[0] ? "" : " (build default)");
@@ -1702,6 +1854,17 @@ static void cmd_config(shell_t *sh, char *args) {
         shell_printf(sh, "card detect:   GPIO%u\n", c->sd_card_detect - 1u);
     else
         shell_printf(sh, "card detect:   off\n");
+#ifdef SOS_FS_EXT4
+    // Write grouping (`sd group`): the four settings, or the board's defaults.
+    fs_ext4_group_t wg = ext4_card_group(c);
+    bool wg_set = c->ext4_group_mode || c->ext4_group_kb || c->ext4_group_ms ||
+                  c->ext4_group_blocks;
+    shell_printf(sh, "write groups:  mode %s, %lu KB, %lu ms, %lu blocks%s\n",
+                 wg.mode == FS_EXT4_GROUP_OFF ? "off"
+                 : wg.mode == FS_EXT4_GROUP_CLOSE ? "close" : "sync",
+                 (unsigned long)wg.kb, (unsigned long)wg.ms, (unsigned long)wg.blocks,
+                 wg_set ? "" : " (default)");
+#endif
 #endif
     if (!settings_persistent())
         shell_printf(sh, "warning:       flash storage unavailable; changes aren't saved\n");
@@ -1834,7 +1997,8 @@ static void setup_finish(shell_t *sh) {
     shell_printf(sh, "\nsaved:\n");
     cmd_config(sh, NULL);
     if (!c->key_count)
-        shell_printf(sh, "\nno trusted keys yet: add one with 'key add' to allow SSH logins\n");
+        shell_printf(sh, "\nno trusted keys yet: add one with 'key add root <line>' to allow SSH "
+                         "logins\n");
     if (wifi_changed)
         wifi_reconnect();           // a new network: don't drop a working link otherwise
 }
@@ -1845,16 +2009,17 @@ static void on_setup_key(shell_t *sh, char *answer, void *arg) {
         setup_cancelled(sh);
         return;
     }
-    if (*answer && !key_add_line(sh, answer)) {
+    if (*answer && !key_add_line(sh, answer, "root")) {
         shell_ask(sh, "Public key to trust (empty to skip): ", false, on_setup_key, NULL);
         return;                                 // try again
     }
     setup_finish(sh);
 }
 
-// Setup's last question: a public key for SSH logins.
+// Setup's last question: a public key for root's SSH logins. Other users, and keys for them, are
+// added afterwards ('user add', 'key add').
 static void ask_setup_key(shell_t *sh) {
-    shell_printf(sh, "\nTrusted keys: %u. Paste a public key to trust (one line from\n"
+    shell_printf(sh, "\nTrusted keys: %u. Paste a public key to trust for root (one line from\n"
                      "~/.ssh/id_ed25519.pub on your computer), or press Enter to skip.\n",
                  settings()->key_count);
     shell_ask(sh, "Public key: ", false, on_setup_key, NULL);
@@ -1986,7 +2151,7 @@ static void on_current_password(shell_t *sh, char *answer, void *arg) {
 }
 
 static void cmd_passwd(shell_t *sh) {
-    if (!sh->io->admin) {
+    if (!shell_is_console(sh)) {
         shell_eprintf(sh, "the console password can only be changed on the serial console\n");
         shell_job_failed(sh);
         return;
@@ -2000,7 +2165,7 @@ static void cmd_passwd(shell_t *sh) {
 static void setup_network(shell_t *sh);
 
 static void cmd_setup(shell_t *sh) {
-    if (!require_admin(sh))
+    if (!shell_require_console(sh))
         return;
     shell_printf(sh, "SOS setup. Press Enter to keep the value in brackets, Ctrl-C to cancel.\n");
     // The console password comes first: a board isn't left set up with an open console.
@@ -2141,6 +2306,36 @@ static void run_uptime(shell_t *sh, char *args) {
 }
 static void run_power(shell_t *sh, char *args) { (void)args; cmd_power(sh); }
 static void run_load(shell_t *sh, char *args) {
+#ifdef SOS_TEST_COMMANDS
+    char *save = NULL;
+    char *w1 = args ? strtok_r(args, " ", &save) : NULL;
+    char *w2 = w1 ? strtok_r(NULL, " ", &save) : NULL;
+    char *w3 = w2 ? strtok_r(NULL, " ", &save) : NULL;
+    if (w1 && strcmp(w1, "polls") == 0 && !w3 && (!w2 || strcmp(w2, "reset") == 0) &&
+        !shell_is_root(sh)) {
+        // A reset would cut a measurement short, and each print is a long pass of its own.
+        shell_eprintf(sh, "load polls: on the serial console only\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (w1 && strcmp(w1, "polls") == 0 && !w3) {
+        if (!w2) {
+            cmd_load_polls(sh);
+            return;
+        }
+        if (strcmp(w2, "reset") == 0) {
+            polltime_reset(&sos_polltime, time_us_64());
+            loop_stats_reset();
+            shell_printf(sh, "load polls: counting from now\n");
+            return;
+        }
+    }
+    if (w1) {
+        shell_eprintf(sh, "usage: load [polls [reset]]\n");
+        shell_job_failed(sh);
+        return;
+    }
+#endif
     if (args && *args) {
         shell_eprintf(sh, "usage: load\n");
         shell_job_failed(sh);
@@ -2208,9 +2403,10 @@ static void crash_brownout(shell_t *sh) {
             "above the core supply");
 #if SOS_HAVE_FILES
     logfile_flush();
+    (void)sdcard_commit();              // over ext4 the lines wait in the open group until this
 #endif
-    // Holds the main loop on purpose, as wdog_reboot() does: the flush above hands the log lines
-    // to the card, and this gives them time to reach it before the reset loses what's in RAM.
+    // Holds the main loop on purpose, as wdog_reboot() does: the lines above reach the console
+    // before the reset.
     sleep_ms(100);
     uint32_t was = powman_hw->bod;
     powman_hw->bod = POWMAN_PASSWORD_BITS | (0x11u << POWMAN_BOD_VSEL_LSB) | POWMAN_BOD_EN_BITS;
@@ -2232,6 +2428,7 @@ static void crash_canary(shell_t *sh) {
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "crash canary (test): overrunning a stack buffer");
 #if SOS_HAVE_FILES
     logfile_flush();
+    (void)sdcard_commit();
 #endif
     sleep_ms(100);
     fault_test_canary();
@@ -2242,7 +2439,7 @@ static void crash_canary(shell_t *sh) {
 
 static void run_crash(shell_t *sh, char *args) {
     // Testing the fault record (core/fault.h): stops the firmware on purpose.
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
 #ifdef SOS_TEST_COMMANDS
     if (args && !strcmp(args, "brownout")) {
@@ -2274,11 +2471,169 @@ static void run_reboot(shell_t *sh, char *args) {
     }
 #endif
     shell_eprintf(sh, "rebooting...\n");
-    const char *who = chat_name(sh);
+    char who[CHAT_WHO_MAX];
+    chat_who(sh, who, sizeof(who));
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "reboot (from %s%s%s)", sh->io->name,
-            who && strcmp(who, sh->io->name) ? " " : "",
-            who && strcmp(who, sh->io->name) ? who : "");
+            who[0] && strcmp(who, sh->io->name) ? " " : "",
+            who[0] && strcmp(who, sh->io->name) ? who : "");
     wdog_reboot();
+}
+
+#if SOS_HAVE_FILES
+// `sync`: what the card's file system holds back goes to the card now (over ext4, the open group
+// of writes: docs/design/ext4.md §16, decision 40). Any session; silent when it worked, as
+// Unix's.
+static void run_sync(shell_t *sh, char *args) {
+    if (args) {
+        shell_eprintf(sh, "usage: sync\n");
+        shell_job_failed(sh);
+        return;
+    }
+    const char *why = sdcard_commit();
+    if (why) {
+        shell_eprintf(sh, "sync: not written: %s\n", why);
+        shell_job_failed(sh);
+    }
+}
+#endif
+
+// `poweroff [--halt]`: gets the board ready to lose power (docs/design/ext4.md §16, decision 43).
+// The log files' lines and every write held back go to the card; open files get up to
+// POWEROFF_WAIT_US to end; then the card is unmounted as `sd unmount` does, and it is safe to
+// cut power. Files still open then: it says so and stops, the card mounted and committed. Any
+// session. With --halt (console only) the board then stops until a reset or a power cycle
+// (wdog_halt()); for that, core 1 must be idle too: nothing would serve a script's requests.
+#define POWEROFF_WAIT_US 10000000u
+#define POWEROFF_POLL_US 100000u
+
+typedef struct {
+    bool halt;
+    uint64_t until_us;
+} poweroff_t;
+static poweroff_t poweroff;             // one at a time: poweroff_running
+
+static bool poweroff_running;
+
+// What still holds the board from a power cut, in words; NULL when nothing does.
+static const char *poweroff_held(const poweroff_t *p, char *buf, size_t len) {
+#if SOS_HAVE_FILES
+    if (sdcard_mounted() && files_busy()) {
+        snprintf(buf, len, "%d holder%s of open files (a file command, an SFTP transfer, a "
+                 "script's read, mail or a write being saved)", files_holders(),
+                 files_holders() == 1 ? "" : "s");
+        return buf;
+    }
+#endif
+    if (p->halt && core1_running()) {
+        snprintf(buf, len, "%s running on core 1", core1_task_name() ? core1_task_name() : "a task");
+        return buf;
+    }
+    return NULL;
+}
+
+static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
+    poweroff_t *p = arg;
+    char held[160];
+    if (cancel) {
+        shell_eprintf(sh, "poweroff: interrupted; nothing was unmounted\n");
+        poweroff_running = false;
+        return false;
+    }
+#if SOS_HAVE_FILES
+    const char *busy = sdcard_busy();   // a check, a format or a card job: not a matter of seconds
+#else
+    const char *busy = NULL;
+#endif
+    const char *why = busy ? busy : poweroff_held(p, held, sizeof(held));
+    if (why && !busy && shell_now_us() < p->until_us) {
+        shell_job_wait_until(sh, shell_now_us() + POWEROFF_POLL_US);
+        return true;
+    }
+    poweroff_running = false;
+#if SOS_HAVE_FILES
+    logfile_flush();
+    const char *err = sdcard_commit();
+    // A card that is read-only after an error takes nothing more: what it didn't commit is lost
+    // whether power stays or not, so the card is unmounted all the same, and the loss said.
+    bool lost = err && sdcard_read_only();
+    if (err && !lost) {
+        shell_eprintf(sh, "poweroff: the card didn't take what was written (%s); not safe to "
+                          "cut power yet: see 'sd info'\n", err);
+        shell_job_failed(sh);
+        return false;
+    }
+#else
+    bool lost = false;
+#endif
+    if (busy) {
+        shell_eprintf(sh, "poweroff: refused: %s. Nothing was unmounted: not safe to cut power "
+                          "until it ends\n", busy);
+        shell_job_failed(sh);
+        return false;
+    }
+    if (why) {
+        shell_eprintf(sh, "poweroff: refused: %s after 10 s. %s, and the card is still mounted\n",
+                      why, lost ? "The card is read-only after an error (see 'sd info')"
+                                : "What was written is on the card");
+        shell_job_failed(sh);
+        return false;
+    }
+#if SOS_HAVE_FILES
+    if (lost)
+        shell_eprintf(sh, "poweroff: the card is read-only after an error: what it hadn't "
+                          "committed by then is lost (the log says how much)\n");
+    // Also when the card isn't mounted: the log writer's retry would mount it (and write) after
+    // the line below said it was safe.
+    sdcard_unmount_by_hand("poweroff");
+#endif
+    if (!p->halt) {
+        if (lost)
+            shell_job_failed(sh);
+        shell_printf(sh, "the card is unmounted: safe to cut power ('sd mount' on the console or "
+                         "'reboot' brings the card back)\n");
+        return false;
+    }
+    shell_printf(sh, "halted: safe to cut power (a reset or a power cycle starts the board)\n");
+    log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "halted");
+    wifi_stop();
+    sleep_ms(100);                      // the lines above reach the console, as reboot's do
+    wdog_halt();
+}
+
+static void run_poweroff(shell_t *sh, char *args) {
+    bool halt = args && !strcmp(args, "--halt");
+    if (args && !halt) {
+        shell_eprintf(sh, "usage: poweroff [--halt]\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (halt && !shell_is_console(sh)) {
+        shell_eprintf(sh, "poweroff --halt: on the serial console only ('poweroff' alone works "
+                          "here: it unmounts the card and leaves the board running)\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (poweroff_running) {
+        shell_eprintf(sh, "poweroff: another session's is waiting for open files\n");
+        shell_job_failed(sh);
+        return;
+    }
+    char who[CHAT_WHO_MAX];
+    chat_who(sh, who, sizeof(who));
+    log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "poweroff%s (from %s%s%s)", halt ? " --halt" : "",
+            sh->io->name, who[0] && strcmp(who, sh->io->name) ? " " : "",
+            who[0] && strcmp(who, sh->io->name) ? who : "");
+#if SOS_HAVE_FILES
+    // First of all, so that a power cut during the wait loses nothing written before it.
+    logfile_flush();
+    (void)sdcard_commit();              // looked at again, and reported, at the end
+#endif
+    poweroff = (poweroff_t){ .halt = halt, .until_us = shell_now_us() + POWEROFF_WAIT_US };
+    poweroff_running = true;
+    char held[160];
+    if (poweroff_held(&poweroff, held, sizeof(held)))
+        shell_eprintf(sh, "poweroff: waiting up to 10 s for %s (Ctrl-C stops)\n", held);
+    shell_run_job(sh, poweroff_step, &poweroff);
 }
 
 // --- health: self-checks (core/health.h) ---
@@ -2305,7 +2660,7 @@ static bool health_job(shell_t *sh, void *arg, bool cancel) {
         shell_eprintf(sh, "stopped\n");
         return false;
     }
-    if (shell_write_space(sh) < HEALTH_JOB_ROOM)
+    if (!shell_job_room(sh, HEALTH_JOB_ROOM))
         return true;                    // wait for the terminal to take the lines so far
     if (health_job_step(HEALTH_JOB_STEP_US, false))
         return true;
@@ -2355,7 +2710,7 @@ static bool trng_dump_job(shell_t *sh, void *arg, bool cancel) {
                       (unsigned)trng_dump.done, (unsigned)trng_dump.lines);
         return false;
     }
-    if (shell_write_space(sh) < TRNG_DUMP_ROOM)
+    if (!shell_job_room(sh, TRNG_DUMP_ROOM))
         return true;
     health_dump_step_t r = health_board_trng_dump_step(&trng_dump, health_print_line, sh);
     if (r == HEALTH_DUMP_STOPPED)
@@ -2435,7 +2790,7 @@ static void cmd_health(shell_t *sh, char *args) {
         return;
     }
     // They take the CPU for a while (and later phases' full checks, the card): console only.
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "checks can only be run on the serial console\n");
         shell_job_failed(sh);
         return;
@@ -2544,7 +2899,7 @@ static const shell_values_t man_topics = SHELL_VALUES_INIT(man_tab_topics);
 
 // `health run <name>`: the checks' names, with their latest status.
 static void tab_health_names(shell_t *sh, shell_value_fn fn, void *arg) {
-    if (!sh->io->admin)
+    if (!shell_is_root(sh))
         return;
     for (unsigned i = 0; i < health_count(); i++) {
         const health_entry_t *e = health_entry(i);
@@ -2562,7 +2917,7 @@ static const shell_word_t facilities[] = {
     W("none"), W("kern"), W("auth"), W("daemon"), W("user"), END};
 
 static const shell_word_t temp_words[] = {
-    {"cal", (const shell_word_t[]){{"off", NULL, SHELL_ADMIN}, END}, 0},
+    {"cal", (const shell_word_t[]){{"off", NULL, SHELL_ROOT}, END}, 0},
     END};
 static const shell_word_t dmesg_after_w[] = {{"-f", facilities, 0}, END};
 static const shell_word_t dmesg_words[] = {{"-f", facilities, 0}, {"-w", dmesg_after_w, 0}, END};
@@ -2571,33 +2926,46 @@ static const shell_word_t logger_words[] = {{"-p", levels, 0}, END};
 static const shell_word_t rotate_words[] = {W("every"), W("at"), END};
 #endif
 static const shell_word_t log_words[] = {
-    {"console", levels, SHELL_ADMIN}, {"history", levels, SHELL_ADMIN},
+    {"console", levels, SHELL_ROOT}, {"history", levels, SHELL_ROOT},
 #if SOS_HAVE_FILES
-    {"file", levels, SHELL_ADMIN}, {"rotate", rotate_words, SHELL_ADMIN},
+    {"file", levels, SHELL_ROOT}, {"rotate", rotate_words, SHELL_ROOT},
 #endif
     END};
-static const shell_word_t config_words[] = {{"reset", NULL, SHELL_ADMIN}, END};
+static const shell_word_t config_words[] = {{"reset", NULL, SHELL_CONSOLE}, END};
 static const shell_word_t sensitivities[] = {W("0"), W("1"), W("2"), W("3"), END};
 static const shell_word_t glitch_words[] = {
-    {"watch", sensitivities, SHELL_ADMIN}, {"on", sensitivities, SHELL_ADMIN},
-    {"off", NULL, SHELL_ADMIN},
-    {"default", NULL, SHELL_ADMIN}, {"trig", NULL, SHELL_ADMIN}, END};
+    {"watch", sensitivities, SHELL_ROOT}, {"on", sensitivities, SHELL_ROOT},
+    {"off", NULL, SHELL_ROOT},
+    {"default", NULL, SHELL_ROOT}, {"trig", NULL, SHELL_ROOT}, END};
 static const shell_word_t rootsecret_words[] = {
-    {"forget", NULL, SHELL_ADMIN},
-    {"burn", (const shell_word_t[]){W("plan"), W("rehearse"), END}, SHELL_ADMIN},
+    {"forget", NULL, SHELL_CONSOLE},
+    {"burn", (const shell_word_t[]){W("plan"), W("rehearse"), END}, SHELL_CONSOLE},
     END};
 #if SOS_HAVE_FILES
+#ifdef SOS_FS_EXT4
+static const shell_word_t sd_group_words[] = {
+    {"mode", (const shell_word_t[]){W("off"), W("close"), W("sync"), W("default"), END},
+     SHELL_ROOT},
+    {"size", (const shell_word_t[]){W("default"), END}, SHELL_ROOT},
+    {"age", (const shell_word_t[]){W("default"), END}, SHELL_ROOT},
+    {"blocks", (const shell_word_t[]){W("default"), END}, SHELL_ROOT},
+    {"default", NULL, SHELL_ROOT},
+    END};
+#endif
 static const shell_word_t sd_words[] = {
     W("info"),
     W("speed"),
-    {"test", NULL, SHELL_ADMIN},
-    {"format", (const shell_word_t[]){W("plain"), END}, SHELL_ADMIN},
-    {"mount", NULL, SHELL_ADMIN},
-    {"unmount", NULL, SHELL_ADMIN},
-    {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ADMIN},
+    {"test", NULL, SHELL_ROOT},
+    {"format", (const shell_word_t[]){W("plain"), END}, SHELL_ROOT},
+    {"mount", NULL, SHELL_ROOT},
+    {"unmount", NULL, SHELL_ROOT},
+    {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ROOT},
+#ifdef SOS_FS_EXT4
+    {"group", sd_group_words, 0},
+#endif
 #ifdef SOS_TEST_COMMANDS
     {"fault", (const shell_word_t[]){W("fail"), W("reboot"), W("read"), W("off"), END},
-     SHELL_ADMIN},
+     SHELL_ROOT},
 #endif
     END};
 #endif
@@ -2620,7 +2988,7 @@ static const shell_word_t mem_hold_psram_words[] = {W("leave"), END};
 static const shell_word_t mem_hold_words[] = {
     W("leave"), W("holes"), {"psram", mem_hold_psram_words, 0}, END};
 static const shell_word_t mem_release_words[] = {W("first"), END};
-static const shell_word_t mem_stack_words[] = {W("reset"), END};
+static const shell_word_t mem_stack_words[] = {W("reset"), W("sync"), END};
 static const shell_word_t mem_limit_value_words[] = {W("default"), END};
 static const shell_word_t mem_limit_words[] = {
     {"lua", mem_limit_value_words, 0}, {"lua-psram", mem_limit_value_words, 0},
@@ -2628,19 +2996,19 @@ static const shell_word_t mem_limit_words[] = {
     {"tar", mem_limit_value_words, 0}, {"gzip-window", mem_limit_value_words, 0},
     {"gzip-mem", mem_limit_value_words, 0}, W("reset"), END};
 static const shell_word_t mem_words[] = {
-    {"hold", mem_hold_words, SHELL_ADMIN}, {"release", mem_release_words, SHELL_ADMIN},
-    {"largest", NULL, SHELL_ADMIN}, {"stack", mem_stack_words, SHELL_ADMIN},
-    {"limit", mem_limit_words, SHELL_ADMIN}, END};
+    {"hold", mem_hold_words, SHELL_ROOT}, {"release", mem_release_words, SHELL_ROOT},
+    {"largest", NULL, SHELL_ROOT}, {"stack", mem_stack_words, SHELL_ROOT},
+    {"limit", mem_limit_words, SHELL_ROOT}, END};
 #endif
 static const shell_word_t health_words[] = {
-    {"run", SHELL_VALUES_OF(health_names), SHELL_ADMIN},
-    {"full", NULL, SHELL_ADMIN},
+    {"run", SHELL_VALUES_OF(health_names), SHELL_ROOT},
+    {"full", NULL, SHELL_ROOT},
 #ifdef SOS_TEST_COMMANDS
-    {"inject", NULL, SHELL_ADMIN | SHELL_HIDDEN},
+    {"inject", NULL, SHELL_ROOT | SHELL_HIDDEN},
     {"state-dump", NULL, SHELL_HIDDEN},
-    {"heap-walk", NULL, SHELL_ADMIN | SHELL_HIDDEN},
-    {"history-fill", NULL, SHELL_ADMIN | SHELL_HIDDEN},
-    {"trng-dump", NULL, SHELL_ADMIN | SHELL_HIDDEN},
+    {"heap-walk", NULL, SHELL_ROOT | SHELL_HIDDEN},
+    {"history-fill", NULL, SHELL_ROOT | SHELL_HIDDEN},
+    {"trng-dump", NULL, SHELL_ROOT | SHELL_HIDDEN},
 #endif
     END};
 static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W("hang"),
@@ -2649,12 +3017,21 @@ static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W
 #endif
                                            END};
 static const shell_word_t uptime_words[] = {W("history"), END};
+static const shell_word_t poweroff_words[] = {{"--halt", NULL, SHELL_CONSOLE}, END};
+#ifdef SOS_TEST_COMMANDS
+static const shell_word_t load_polls_words[] = {W("reset"), END};
+static const shell_word_t load_words[] = {
+    {"polls", load_polls_words, SHELL_ROOT | SHELL_HIDDEN}, END};
+#define LOAD_WORDS load_words
+#else
+#define LOAD_WORDS NULL
+#endif
 
 static const shell_cmd_t commands[] = {
     {"help", run_help, NULL, NULL, 0},
     {"?", run_help, NULL, NULL, SHELL_HIDDEN},
     {"uptime", run_uptime, NULL, uptime_words, 0},
-    {"load", run_load, NULL, NULL, 0},
+    {"load", run_load, NULL, LOAD_WORDS, 0},
     {"jobs", NULL, shell_jobs_command, NULL, SHELL_SCREEN},     // job control: the foreground's
     {"kill", NULL, shell_kill_command, NULL, SHELL_SCREEN},
     {"fg", NULL, shell_fg_command, NULL, SHELL_SCREEN},
@@ -2685,11 +3062,15 @@ static const shell_cmd_t commands[] = {
     {"glitch", cmd_glitch, NULL, glitch_words, 0},
     {"health", cmd_health, NULL, health_words, 0},
 #ifdef SOS_PSRAM_TEST
-    {"psram", psram_command, NULL, NULL, SHELL_ADMIN},     // docs/design/psram.md §8
+    {"psram", psram_command, NULL, NULL, SHELL_ROOT},     // docs/design/psram.md §8
+#endif
+#ifdef SOS_EXT4_TEST
+    {"ext4", ext4_command, NULL, NULL, SHELL_ROOT},       // docs/design/ext4.md §9
 #endif
     {"bootkey", run_bootkey, NULL, NULL, 0},
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},
     {"key", key_command, NULL, key_words, 0},
+    {"user", user_command, NULL, user_words, 0},
     {"wifi", wifi_command, NULL, wifi_words, 0},
     {"hostname", run_hostname, NULL, NULL, 0},
 #if SOS_HAVE_FILES
@@ -2706,18 +3087,21 @@ static const shell_cmd_t commands[] = {
     {"less", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
 #endif
     {"watch", NULL, watch_command, NULL, SHELL_SCREEN},
+#ifdef SOS_TEST_COMMANDS
+    {"listdemo", NULL, listdemo_command, NULL, SHELL_SCREEN | SHELL_HIDDEN},    // edit/listdemo.c
+#endif
 #if SOS_HAVE_FILES
     {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), SHELL_SCREEN},
 #endif
     {"http", http_command, NULL, http_words, 0},
     {"fetch", NULL, fetch_command, NULL, SHELL_PATH},
-    {"passwd", run_passwd, NULL, NULL, SHELL_ADMIN},
-    {"pin", pin_command, NULL, NULL, SHELL_ADMIN},
-    {"setup", run_setup, NULL, NULL, SHELL_ADMIN},
+    {"passwd", run_passwd, NULL, NULL, SHELL_CONSOLE},
+    {"pin", pin_command, NULL, NULL, SHELL_ROOT},
+    {"setup", run_setup, NULL, NULL, SHELL_CONSOLE},
     {"logout", run_logout, NULL, NULL, SHELL_SCREEN},     // ends the session: the foreground's
     {"clear", clear_command, NULL, NULL, 0},
     {"exit", run_logout, NULL, NULL, SHELL_SCREEN},
-    {"crash", run_crash, NULL, crash_words, SHELL_ADMIN | SHELL_HIDDEN},
+    {"crash", run_crash, NULL, crash_words, SHELL_ROOT | SHELL_HIDDEN},
     {"grep", NULL, run_grep, NULL, SHELL_PATH | SHELL_GLOB},       // also stages: Tab offers them after "| "
     {"head", NULL, run_head, NULL, SHELL_PATH | SHELL_GLOB},
 #if SOS_HAVE_FILES
@@ -2725,6 +3109,10 @@ static const shell_cmd_t commands[] = {
 #endif
     {"wc", NULL, run_wc, NULL, SHELL_PATH | SHELL_GLOB},
     {"echo", cmd_echo, NULL, NULL, 0},
+#if SOS_HAVE_FILES
+    {"sync", run_sync, NULL, NULL, 0},
+#endif
+    {"poweroff", run_poweroff, NULL, poweroff_words, 0},
     {"reboot", run_reboot, NULL, NULL, 0},
     END};
 #undef W
@@ -2759,7 +3147,7 @@ const shell_cmd_t *const *shell_all_tables(void) {
 }
 
 const shell_cmd_t *const *shell_command_tables(const shell_t *sh) {
-    if (sh->io->admin && login_locked())        // nothing to offer before the password
+    if (sh->io->console && login_locked())        // nothing to offer before the password
         return NULL;
     return command_tables;
 }

@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "core/log.h"
+#include "core/loopwake.h"
 
 static const char *const paths[SOS_LOG_FACILITIES] = {
     LOGFILE_DIR "/syslog", LOGFILE_DIR "/kern.log", LOGFILE_DIR "/auth.log",
@@ -267,9 +268,47 @@ static bool due(const buffer_t *b, uint64_t now) {
                       now - b->first_us >= (uint64_t)LOGFILE_FLUSH_MS * 1000);
 }
 
+static void poll_once(void);
+
+// The loop's next pass by the time something here is due (wake-on-event.md §2.1): a buffer's
+// flush (at once past LOGFILE_FLUSHES_PER_POLL), the next rotation, a retry. now_us() is the
+// loop's clock.
+static void poll_due(void) {
+    uint64_t now = hooks->now_us();
+    if (state == LOGFILE_STOPPED) {
+        if (stopped_temporary)
+            loop_due(stopped_us + (uint64_t)LOGFILE_RETRY_TEMP_MS * 1000);
+        return;                             // or a new mount
+    }
+    if (state == LOGFILE_NO_CARD) {
+        if (hooks->retry_mount) {
+            uint64_t last = last_retry_us;
+            if (hooks->last_mount_us && hooks->last_mount_us() > last)
+                last = hooks->last_mount_us();
+            loop_due(last + (uint64_t)LOGFILE_RETRY_MS * 1000);
+        }
+        return;
+    }
+    for (int f = 0; f < SOS_LOG_FACILITIES; f++) {
+        const buffer_t *b = &bufs[f];
+        if (b->len)
+            loop_due(due(b, now) ? 0 : b->first_us + (uint64_t)LOGFILE_FLUSH_MS * 1000);
+    }
+    int64_t wall_us;
+    if (rotated_known && hooks->wall_us(&wall_us)) {
+        int64_t left = next_rotation() * 1000000 - wall_us;
+        loop_due(left > 0 ? now + (uint64_t)left : 0);
+    }
+}
+
 void logfile_poll(void) {
     if (!hooks)
         return;
+    poll_once();
+    poll_due();
+}
+
+static void poll_once(void) {
     if (state == LOGFILE_STOPPED) {
         if (may_resume()) {
             error = error_path = NULL;      // mounted again since, or a temporary wait over

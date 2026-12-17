@@ -46,7 +46,7 @@ SAFETY
     - FAT ignores case: a name that differs only in case from one written
       in this run is skipped ('same name as <other> on FAT'). The same
       name twice: the later one wins, as on Unix
-    - links (FAT has none), devices and FIFOs are skipped, never written
+    - links (SOS makes none), devices and FIFOs are skipped, never written
       as files, never followed
     - protected paths (/sys, /var/conf) only from the console, as for cp
     - the archive itself is never written over
@@ -63,7 +63,14 @@ WRITING
     With no room for even one character of the name, the entry is skipped
     ('name too long').
     Directories are made as needed. Files and directories get the date
-    stored in the archive; modes and owners are ignored.
+    stored in the archive; modes and owners are ignored. A directory gets
+    its date after the last entry, as Unix tar does; past 16 directories,
+    the rest may keep the time they were extracted (the log says so once).
+    An entry whose date can't be read gets the time of extraction, and tar
+    says so once: 'tar: an entry's date can't be read: such entries get
+    the time of extraction'. 'tar tf' shows '(date unreadable)' for it.
+    (A directory past those 16 that the archive gives a second time with
+    such a date keeps the date its first entry gave.)
 
     An existing file is not replaced: it is skipped with 'exists (-f
     replaces it)'. Note that -f here means overwrite, unlike Unix tar,

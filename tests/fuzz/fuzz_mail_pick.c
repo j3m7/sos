@@ -25,6 +25,7 @@
 #include "mail/imap.h"
 
 #include "fuzz.h"
+#include "fs_fold_fat.h"
 
 #define ENTRIES_MAX 12
 #define WANTED_MAX  5
@@ -80,6 +81,11 @@ static int first_named(const mail_list_entry_t *l, unsigned n, const char *s) {
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    static bool ready;
+    if (!ready) {
+        fs_fold_fat_init();                     // mail_folder_same() folds as the board's FatFs
+        ready = true;
+    }
     in = data;
     in_left = size;
     static const unsigned attr_bits[] = {IMAP_LIST_TRASH,       IMAP_LIST_NOSELECT,

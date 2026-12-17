@@ -205,6 +205,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         abort();
     for (unsigned i = 0; i < cfg.key_count; i++)
         len_of(cfg.keys[i].comment, sizeof(cfg.keys[i].comment));
+    // The users and the keys' uids: only what a save accepts comes out of a load (a bad entry
+    // is dropped by itself).
+    if (!users_valid(&cfg))
+        abort();
+    for (unsigned i = 0; i < cfg.user_count; i++)
+        len_of(cfg.users[i].name, sizeof(cfg.users[i].name));
+    for (unsigned i = 0; i < cfg.key_count; i++)
+        for (unsigned j = 0; j < cfg.keys[i].uid_count; j++)
+            if (!config_user_name(&cfg, cfg.keys[i].uids[j]))
+                abort();
     for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
         len_of(cfg.wifi[i].ssid, sizeof(cfg.wifi[i].ssid));
         len_of(cfg.wifi[i].password, sizeof(cfg.wifi[i].password));
@@ -222,7 +232,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         abort();
     memset(&back, 0, sizeof(back));
     unsigned repaired = 0;
-    if (config_tlv_decode(enc, len, false, &back, &repaired) != CONFIG_TLV_OK || repaired)
+    if (config_tlv_decode(enc, len, false, &back, &repaired, NULL) != CONFIG_TLV_OK || repaired)
         abort();
     size_t len2 = config_tlv_encode(&back, false, again, sizeof(again));
     if (len2 != len || memcmp(enc, again, len) != 0)

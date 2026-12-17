@@ -8,6 +8,9 @@
 //   2. BODY: that part's byte range read again, through its transfer decoding, the charset step,
 //      HTML to text when it is HTML, and the safe step, into the view file.
 // Then the part list, the file closed, the lock released, and `done`.
+//
+// Through the file layer (src/fs) as the shell the render is for (files_cred()): the message in
+// /var/mail and the view file in /var/tmp are mail data, the shell's own.
 
 #include "mail/mime_view.h"
 
@@ -18,8 +21,9 @@
 
 #include "core/cardpaths.h"
 #include "core/heaptag.h"
-#include "ff.h"
+#include "files/files.h"
 #include "files/holds.h"
+#include "fs/fs.h"
 #include "mail/mail_cmd.h"
 #include "mail/mime.h"
 #include "edit/edit.h"
@@ -42,7 +46,8 @@ typedef struct {
     unsigned flags;
     mime_view_done_fn done;
     void *arg;
-    FIL in, of;
+    const fs_cred_t *who;               // the shell's (files_cred()), for every call
+    fs_file_t in, of;
     bool in_open, out_open;
     files_hold_t in_hold, out_hold;     // the files holds while in / of are open (#849)
     bool locked;                        // the mail lock is still held (released before P_OUTPUT)
@@ -81,8 +86,8 @@ typedef struct {
 
 static void flush(view_t *v) {
     if (v->on && !v->werr) {
-        UINT w = 0;
-        if (f_write(&v->of, v->obuf, (UINT)v->on, &w) != FR_OK || w != v->on)
+        size_t w = 0;
+        if (fs_write(&v->of, v->obuf, v->on, &w) != FS_OK || w != v->on)
             v->werr = true;
     }
     v->on = 0;
@@ -407,18 +412,19 @@ static void in_opened(view_t *v) {
 static void in_close(view_t *v) {
     if (!v->in_open)
         return;
-    f_close(&v->in);
+    fs_close(&v->in);
     v->in_open = false;
     files_release(v->in_hold);
 }
 
-static FRESULT out_close(view_t *v) {
+// True if it closed (or wasn't open).
+static bool out_close(view_t *v) {
     if (!v->out_open)
-        return FR_OK;
-    FRESULT fr = f_close(&v->of);
+        return true;
+    fs_err_t err = fs_close(&v->of);
     v->out_open = false;
     files_release(v->out_hold);
-    return fr;
+    return err == FS_OK;
 }
 
 // Close, release the lock, call done, free. *replaced: done started another job in this shell.
@@ -427,7 +433,7 @@ static void finish(view_t *v, mime_view_status_t st, bool *replaced) {
     in_close(v);
     if (v->out_open) {
         flush(v);
-        if (out_close(v) != FR_OK && st == MIME_VIEW_DONE)
+        if (!out_close(v) && st == MIME_VIEW_DONE)
             v->werr = true;
     }
     if (v->locked)
@@ -453,14 +459,15 @@ static void finish(view_t *v, mime_view_status_t st, bool *replaced) {
 }
 
 static bool open_out(view_t *v, bool *replaced) {
-    FRESULT fr = f_open(&v->of, v->out, FA_WRITE | FA_CREATE_ALWAYS);
-    if (fr == FR_NO_PATH) {             // /var/tmp missing (a card made before the layout)
-        f_mkdir(CARD_VAR_TMP);
-        fr = f_open(&v->of, v->out, FA_WRITE | FA_CREATE_ALWAYS);
+    const unsigned mode = FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC;
+    fs_err_t err = fs_open(&v->of, v->who, v->out, mode);
+    if (err == FS_NOPATH) {             // /var/tmp missing (a card made before the layout)
+        fs_mkdir(v->who, CARD_VAR_TMP);
+        err = fs_open(&v->of, v->who, v->out, mode);
     }
-    if (fr == FR_LOCKED)
+    if (err == FS_BUSY)                 // open elsewhere: another session reads the message
         return fail(v, "the message is being read in another session", replaced);
-    if (fr != FR_OK)
+    if (err != FS_OK)
         return fail(v, "the view file can't be written", replaced);
     v->out_open = true;
     v->out_hold = files_hold();
@@ -507,7 +514,7 @@ static bool start_body(view_t *v, bool *replaced) {
     mime_safe_init(&v->safe);
     v->pos = p->body_start;
     v->end = p->body_end;
-    if (f_lseek(&v->in, (FSIZE_t)v->pos) != FR_OK)
+    if (fs_seek(&v->in, v->pos) != FS_OK)
         return fail(v, "the message can't be read", replaced);
     v->phase = P_BODY;
     return true;
@@ -521,8 +528,8 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     if (v->phase == P_SCAN) {
-        UINT got = 0;
-        if (f_read(&v->in, v->ibuf, sizeof(v->ibuf), &got) != FR_OK)
+        size_t got = 0;
+        if (fs_read(&v->in, v->ibuf, sizeof(v->ibuf), &got) != FS_OK)
             return fail(v, "the message can't be read", &replaced), replaced;
         if (got) {
             if (!v->hdr_done)
@@ -537,8 +544,8 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
     }
     if (v->phase == P_BODY) {
         uint64_t left = v->end - v->pos;
-        UINT want = left < sizeof(v->ibuf) ? (UINT)left : (UINT)sizeof(v->ibuf), got = 0;
-        if (want && f_read(&v->in, v->ibuf, want, &got) != FR_OK)
+        size_t want = left < sizeof(v->ibuf) ? (size_t)left : sizeof(v->ibuf), got = 0;
+        if (want && fs_read(&v->in, v->ibuf, want, &got) != FS_OK)
             return fail(v, "the message can't be read", &replaced), replaced;
         if (got) {
             chain_feed(v, v->ibuf, got);
@@ -560,7 +567,7 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
             // out: a slow reader at the end of the line doesn't hold up mail commands.
             flush(v);
             in_close(v);
-            bool closed = out_close(v) == FR_OK;
+            bool closed = out_close(v);
             mail_lock_release();
             v->locked = false;
             if (!closed || v->werr) {
@@ -568,7 +575,7 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
                 finish(v, MIME_VIEW_DONE, &replaced);   // says why
                 return replaced;
             }
-            if (f_open(&v->in, v->out, FA_READ) != FR_OK)
+            if (fs_open(&v->in, v->who, v->out, FS_O_READ) != FS_OK)
                 return fail(v, "the view file can't be read", &replaced), replaced;
             in_opened(v);
             v->phase = P_OUTPUT;
@@ -582,10 +589,12 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
     }
     // P_OUTPUT: the file to the output, as `cat` does it: as much as the output takes now.
     int space = shell_write_space(sh) / 2;          // room for "\n" -> "\r\n"
-    if (space < 64)
+    if (space < 64) {
+        shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
         return true;
-    UINT want = space < (int)sizeof(v->ibuf) ? (UINT)space : (UINT)sizeof(v->ibuf), got = 0;
-    if (f_read(&v->in, v->ibuf, want, &got) != FR_OK)
+    }
+    size_t want = space < (int)sizeof(v->ibuf) ? (size_t)space : sizeof(v->ibuf), got = 0;
+    if (fs_read(&v->in, v->ibuf, want, &got) != FS_OK)
         return fail(v, "the view file can't be read", &replaced), replaced;
     if (got) {
         shell_write(sh, (const char *)v->ibuf, got);
@@ -600,7 +609,7 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
 
 bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const char *out_path,
                       unsigned flags, mime_view_done_fn done, void *arg) {
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds fs_file_ts, with FatFs's FILs in them (psram.md §3.2)
     view_t *v = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(view_t) + mime_parse_size());
     if (!v) {
         mail_lock_release();
@@ -611,6 +620,7 @@ bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const 
         return false;
     }
     v->sh = sh;
+    v->who = files_cred(sh);
     v->locked = true;                   // handed over by the caller
     snprintf(v->cmd, sizeof(v->cmd), "%s", cmd);
     snprintf(v->out, sizeof(v->out), "%s", out_path);
@@ -622,7 +632,7 @@ bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const 
         fail(v, "the path is too long", NULL);
         return false;
     }
-    if (f_open(&v->in, v->msg, FA_READ) != FR_OK) {
+    if (fs_open(&v->in, v->who, v->msg, FS_O_READ) != FS_OK) {
         fail(v, "the message isn't on the card (mail sync it again?)", NULL);
         return false;
     }
@@ -636,7 +646,7 @@ bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const 
 
 // Slots are held by live shells and given back when one ends (mime_view_forget(), from sshd's
 // teardown). Handing a ninth shell the next slot round (as before #530) could take one from a
-// live shell whose pager still had its view open (refused, FR_LOCKED) or overwrite its text.
+// live shell whose pager still had its view open (refused, busy) or overwrite its text.
 #define SLOTS 8
 static const shell_t *slots[SLOTS];
 
@@ -667,7 +677,9 @@ void mime_view_forget(const shell_t *sh) {
             slots[k] = NULL;
             char path[MIME_VIEW_PATH_MAX];
             slot_file(k, path);
-            f_unlink(path);                 // a message's text: not left for the next session
+            // A message's text: not left for the next session. As the shell that is ending, whose
+            // file it is (/var/tmp isn't protected).
+            fs_remove(files_cred(sh), path);
         }
 }
 

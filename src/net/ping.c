@@ -24,6 +24,7 @@
 #include "lwip/raw.h"
 
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "net/ping_msg.h"
 #include "net/wifi.h"
 #include "time/time_cmd.h"
@@ -95,6 +96,7 @@ static void dns_found(const char *name, const ip_addr_t *addr, void *arg) {
         r->addr = *addr;
     r->dns_ok = addr != NULL;
     r->dns_done = true;
+    loop_wake(WAKE_NET);
 }
 
 // Every ICMP packet the board receives comes here first (p starts at the IP header). Take the
@@ -120,6 +122,7 @@ static u8_t recv_cb(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_add
             r->reply_us = now;
             r->reply_ttl = ttl;
             r->reply_from = *addr;
+            loop_wake(WAKE_NET);
         }
         pbuf_free(p);                           // ours, also when late or repeated
         return 1;
@@ -130,6 +133,7 @@ static u8_t recv_cb(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_add
         r->error_type = e.type;
         r->error_code = e.code;
         r->reply_from = *addr;
+        loop_wake(WAKE_NET);
     }
     return 0;
 }
@@ -249,8 +253,11 @@ static bool advance(shell_t *sh, ping_run_t *r) {
         ok = r->dns_ok;
         addr = r->addr;
         cyw43_arch_lwip_end();
-        if (!done && now - r->start_us < DNS_TIMEOUT_US)
+        if (!done && now - r->start_us < DNS_TIMEOUT_US) {
+            if (sh)                 // the answer wakes the loop (WAKE_NET); the backstop doesn't
+                shell_job_wait_event(sh, WAKE_NET, r->start_us + DNS_TIMEOUT_US);
             return true;
+        }
         if (!done || !ok) {
             r->failure = !done ? "DNS lookup timed out"
                        : r->dns_refused ? net_resolve_refused() : "DNS lookup failed";
@@ -279,14 +286,19 @@ static bool advance(shell_t *sh, ping_run_t *r) {
     }
     if (r->state == P_WAITING) {
         check_reply(sh, r, now);
-        if (r->state == P_WAITING)
+        if (r->state == P_WAITING) {
+            if (sh)                 // its reply or error wakes the loop (recv_cb)
+                shell_job_wait_event(sh, WAKE_NET, r->sent_us + INTERVAL_US);
             return true;
+        }
     }
     // P_SETTLED: request `seq` is done with.
     if (r->seq >= r->count)
         return false;
     if (time_us_64() - r->sent_us >= INTERVAL_US)
         send_next(sh, r);
+    else if (sh)                // nothing before the next request (wake-on-event.md §3.4; Lua's
+        shell_job_wait_until(sh, r->sent_us + INTERVAL_US);    // has no job)
     return true;
 }
 

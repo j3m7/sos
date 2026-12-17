@@ -1,15 +1,23 @@
 # files: SD card and file commands
 
-The SD card library ([no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico),
-`lib/sdcard`) provides the SPI driver and FatFs (exFAT; SOS mounts no other format, long file names). SOS builds
-only the part of it the SPI slot needs: the top-level `CMakeLists.txt` lists the sources, leaving
-out the SDIO driver and the library's crash handler, and `sd_stubs.c` has the two names the rest
-still refers to.
+The SD card library ([no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico))
+provides the SPI driver (`lib/sdcard`) and FatFs (`lib/fatfs`; exFAT, SOS mounts no other format,
+long file names), both copied into the repository with SOS's changes listed in each copy's
+`SOS-CHANGES.md` (docs/design/sd-vendor.md). Only the part the SPI slot needs is copied: the
+top-level `CMakeLists.txt` lists the sources, the SDIO driver and the library's crash handler are
+left out, and `sd_stubs.c` has the one name the rest still refers to (the crash handler's
+`capture_assert()`).
 
 ## `sdcard.c`: the card
 
 - **Hardware:** `sdcard.c` supplies the library's hardware configuration (`hw_config.h`):
   SPI0 (SCK GP18, MOSI GP19, MISO GP16, CS GP17) at 25 MHz.
+- **Log lines:** every line of `sdcard.c` goes through `sd_log()`, which knows its core
+  ([card-jobs.md](../../docs/design/card-jobs.md) §5.4): on core 0 it calls `log_vmsg()`; on
+  core 1, where a card job calls the driver and `log_msg()` isn't safe, it hands the formatted
+  line to the job's sink (`sdcard_log_core1()`), or drops and counts it when there is none
+  (`sdcard_log_core1_dropped()`). `tools/lint-sd-log.py` keeps the log's own calls out of the
+  card's core 1 code (`sdcard.c`, `sdcrypt.c`, `readahead.c`, `sdstat.c`, `sdfault.c`).
 - **Mounting:** `sdcard_mount()` mounts the card the first time something needs it: a file
   command, SFTP, or the TLS root certificates. Not after `sd unmount` (or `sd check`): then
   `mount()` refuses everyone until `sd mount`, a card put in (card detect) or a confirmed
@@ -27,19 +35,22 @@ still refers to.
   the minute retry doesn't try when the switch says there's no card. The library's own detect
   support isn't used: it logs an error at every status check while the socket is empty. The pin
   is claimed in core/pins.h (`pins_claim(gpio, "SD card detect")`), so `pin` shows the owner.
-- **`card_open()`:** the part of a mount before `f_mount`: `disk_initialize(0)` (which
+- **`card_open()`:** the part of a mount before the layer's (`fs_mount()`, `fs/fs_vol.h`):
+  `card_initialize()` (which
   detects the card's kind on a real initialization), then the retries for a card locked for
   lack of a key or of memory and the detection of a forgotten kind, and the refusal of a
   locked or unsupported card. `mount()` and `sd check` both start with it; afterwards
-  `disk_read(0, ...)` reads the volume, decrypted on an encrypted card.
+  `card_read()` reads the volume, decrypted on an encrypted card. These helpers
+  (`card_status()`, `card_initialize()`, `card_read()`, `card_write()`) call the driver and the
+  block hooks directly, as the library's FatFs glue does, so sdcard.c includes no `diskio.h`.
 - **`sd check`** ([design](../../docs/design/sd-check.md)): console only, refused while the
   card is mounted or files are held. It sets `checking` for the whole check: `sdcard_mount()`
   and `sdcard_mount_retry()` then return false without touching the card, and the other `sd`
-  subcommands refuse. It unregisters FatFs's volume (a failed mount leaves it registered, and
-  any `f_*` call would remount from it), opens the card with `card_open()`, allocates the
+  subcommands refuse. It unmounts the layer's volume (`fs_unmount()`: nothing left for a path
+  call to mount the card from), opens the card with `card_open()`, allocates the
   checker's state and a 16 KB cluster window (8 KB, then 4 KB, if memory is short) from
   `HEAP_FILES`, and runs as a shell job of about 20 ms a step, reading through
-  `disk_read(0)`. `sdcard_owner_gone()` (`config reset`) sets `check_stop`, tested before every
+  `card_read()`. `sdcard_owner_gone()` (`config reset`) sets `check_stop`, tested before every
   step. Every end (finished, Ctrl-C, stopped, or refused once started) goes through
   `check_end()`: the memory wiped and freed, `crypt_off()`, `STA_NOINIT`, `checking` cleared,
   `unmounted_by_hand` set, and the last line printed and logged. The job's budget (sector
@@ -53,9 +64,22 @@ still refers to.
   `fsck_repair_confirm()` and runs the job again: the repair, then the final check. A question
   the console drops unanswered (it locks itself, which ends what runs on it) is ended by
   `check_orphaned()`, called from the `sd` commands, `sdcard_mount()` and the log writer's
-  retry. Writes go one sector at a time through `disk_write(0)`, so through the layer and
+  retry. Writes go one sector at a time through `card_write()`, so through the layer and
   `sd fault`'s hook; the first that fails stops the repair. `check_end()` syncs the driver
   after any write. Its lines are logged as `sd: check fix: ...`.
+- **A card job's hold** (`sdcard_hold_*`, [card-jobs.md](../../docs/design/card-jobs.md) §5.1,
+  §5.4): the unmounted card for a job on core 1, with `checking` set as for `sd check`. Every
+  begin initializes the card afresh (`forget_card()` first). Raw mode starts the card without
+  refusing its kind (a locked card or another board's is read as it is) and turns the layer off
+  straight after, so no key is held; Volume mode opens it with `card_open()`.
+  `sdcard_hold_read_raw()` reads the card's own sectors through `read_blocks_logged()`;
+  `_read()` and `_write()` go through `card_read()` and `card_write()`, so through the layer.
+  Every call checks the view's size. `sdcard_owner_gone()` during a hold sets `hold_stop`, which
+  refuses every later read and write, and asks the hold's task on core 1 to stop
+  (`core1_stop()`, only when that task is the one running); `crypt_off()` waits for
+  `sdcard_hold_end()`, since core 1 may be inside the cipher. `_end()` leaves the card as
+  `sd check` does, unmounted by hand by the job's command. Beside it, the ext4 test's
+  `sdcard_ext4_test_*` (test builds), which ext4 folds into it.
 - **`sd` command:** card information, a benchmark, and, on the console only, the SPI clock,
   formatting (encrypted unless `plain`; an encrypted format shows the card's key once, at the
   end), unmounting, checking and repairing.
@@ -126,6 +150,11 @@ FatFs reads directories, the FAT and the allocation bitmap one sector per call, 
 was one card command: 0.78 ms a sector on dev-1 (encrypted), against 0.46 ms each for 8 read
 together (#357, #1007).
 
+Under ext4 it is on too (docs/design/ext4.md §9.5; decision 49 there): lwext4 reads its
+metadata a block (8 sectors) at a time through its cache, which goes straight to the card, but a
+file read in pieces under a block reaches the card a sector per call, in sequence. A `cat` of a
+2 MB file took 3.8 s with it against 7.5 s without on dev-3's encrypted card.
+
 - **When:** a single-sector read of the sector after the last one, or just past the run held,
   reads the next 8 in one command and keeps them; the reads that follow come from RAM. A read
   that doesn't follow on (a FAT lookup) reads only its sector, so random access costs what it
@@ -151,7 +180,74 @@ together (#357, #1007).
 - **Tests:** `tests/test_readahead.c` against a fake card: commands per scan, the volume's end,
   failures, and random reads and writes checked against the card's contents.
 
+## `bounce.c`: card sectors through SRAM (pure C, host tested)
+
+The card's transfers reach SRAM only (psram.md §3.2). Under ext4, lwext4 hands the layer its
+cache blocks (PSRAM on the Plus 2 W) and callers' own buffers. So `sdcard_volume_read()` and
+`_write()` (the `SOS_FS_EXT4` build) send a PSRAM buffer through an SRAM one, a chunk at a time.
+- **Which SRAM buffer:** on an encrypted card the layer's own, `cs->buf`. On a plain card, a
+  4 KB one taken at mount on a board with PSRAM, and given back with the layer's memory.
+- **Encrypted writes:** an encrypted card's writes need no copy, since they are encrypted into
+  `cs->buf` anyway.
+- **Read-ahead:** a chunk of one sector goes through it like any other read of one (above);
+  its own buffer is SRAM.
+- **Tests:** `tests/test_bounce.c` against a fake card: every length over three chunks, that
+  the card only ever sees the SRAM buffer, and a failed chunk stops the call.
+
+## `card_job.c`: the card-job frame on core 1 ([card-jobs.md](../../docs/design/card-jobs.md) §5)
+
+A card job is a long job on the unmounted card, run as a task on core 1 (`core/core1.h`) while
+a shell job on core 0 shows it. `card_job_begin()` refuses on a shell other than the console,
+while another job runs, while a task runs on core 1, and while an `sd fault` is armed (it would
+fire on core 1); then it takes the card's hold (`sdcard_hold_begin()`, Raw or Volume as the job
+says) and the job's memory in one block from `HEAP_FILES`, in SRAM (a DMA target), zeroed.
+`card_job_run()` sets `sd_log()`'s core 1 sink and starts the task; each job's task kind is its
+own (`CARD_JOB_KIND("sd scan")`), so core 1's busy messages and the `core1` check name the
+command ("sd scan running 6 s, 117 blocks/s").
+
+Two rings of whole lines, 2 KB each, written by core 1 and read by core 0: report lines for the
+shell (`card_job_say()`, which waits for room unless a stop was asked), and log lines from the
+driver (the sink, never waited on: a full ring drops the line and counts it, and the summary's
+log line says how many). Core 1 wakes core 0 (`core1_wake()`) when a ring was empty or passes
+half full. The shell job draws a progress line (`shell/progline.h`) twice a second, and shows
+and logs the summary when the task ends; then the memory is wiped and freed and the hold ends,
+leaving the card unmounted by hand. A cancel (Ctrl-C, `kill`, the session's end) asks the task
+to stop and waits `CARD_JOB_STOP_WAIT_MS` for it; one that hasn't stopped by then is left to
+`card_job_poll()` (main loop), which finishes it and logs its summary, after "stopping (waiting
+for the card)". While a job runs, `sd` and `sd info` show `card_job_progress()`; other card
+users are told "the card is in use by <job>"; the `card` health check is busy with "<job>
+running".
+
+## `scan.c`, `sd_scan.c`: `sd scan` (card-jobs.md §6; `scan.c` pure C, host tested)
+
+`scan.c` reads and judges: 64 sectors a read, a failed read read again one sector at a time,
+retries seen in the driver's counters around each read (a failed block whose sectors all read
+alone counts as retried), a stop asked seen before every read, slow reads (not retried)
+against the median of the full reads so far (a histogram of quarter octaves), problems merged
+into ranges and reported as each range closes, 256 lines at most, and a stop after 8 failed
+reads in a row. `sd_scan.c` is
+the card job: the arguments, `sdcard_hold_read_raw()` and `sdstat` for the reads and retries,
+the progress, the line that says where to go on from, and the summary.
+
+## `probe.c`, `sd_probe.c`: `sd probe` (card-jobs.md §7; `probe.c` pure C, host tested)
+
+`probe.c` writes and judges: each sample (sector 0, the powers of two, up to 4,096 spaced by a
+power of two, the last sector; or every sector with `full`, in 64-sector blocks) gets its own pattern from the
+run id and its sector number in pass 1, and is read back in pass 2 as good, overwritten (another
+sample's pattern: the card wraps), lost or failed. The real size comes from the gcd of the distances
+overwritten samples' data came, or from the first lost or failed sample when every one after it
+is bad too; a card that fails 8 reads or writes in a row is given up on, and where it began
+failing is the size it seems to have. Consecutive samples of one kind make one range, 256 lines at most; a stop is
+seen before every read and write, and 8 failures in a row give up. `sd_probe.c` is the card
+job: the question and its `yes` with the card already held (`sdcard_say_held()`), the run id
+(`get_rand_64()`), `sdcard_hold_write_raw()` and `_read_raw()`, the summary and the verdict.
+The frame's `pass_names` and `last` are the probe's: "pass 1/2 writing", and "format the card
+next: 'sd format'".
+
 ## `dirtable.c`, `dirtable_ff.c`, `dirtable_board.c`: directory tables (#1008, `SOS_FEATURE_DIRTABLE`)
+
+`dirtable_ff.c` and `dirtable_board.c` are in `src/fs/fat/` since #1198 (FatFs's code, behind the
+backend); `dirtable.c` stays here.
 
 An in-RAM index of large directories, so FatFs finds a name or a free run of entries without
 scanning the directory ([design](../../docs/design/dir-table.md)). **On by default** since
@@ -161,16 +257,17 @@ scanning the directory ([design](../../docs/design/dir-table.md)). **On by defau
   512-byte chunks): sorted 16-bit name keys (`namehash.c`'s FNV-1a, folded), a used-entry bitmap,
   and a map of the directory's cluster numbers (§4.7), so a seek skips the FAT. Marks for
   directories too big or out of memory, eviction, the idle release, the pressure flag.
-- **`dirtable_ff.c`**: the hooks' side in FatFs (`patches/fatfs-dir-table.patch` calls it from
+- **`dirtable_ff.c`**: the hooks' side in FatFs (SOS's hooks in `lib/fatfs/source/ff.c` call it from
   `dir_find()`, `dir_alloc()`, `dir_register()`, `dir_remove()`, `dir_sdi()`, `dir_next()` and
   `LEAVE_FF`). With `SOS_DIRTABLE_VERIFY` (Debug images and host tests) every table answer, hint
   and cluster jump is repeated with a scan; a difference logs "dirtable self-check: ..." (error),
   drops every table and uses the scan's answer.
-- **`patches/fatfs-dir-seek.patch`** (#1036, always built): `ffx_dir_seek()` (`ffx.h`), a seek
-  in an open directory by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings
+- **The directory seek in `lib/fatfs/source/ff.c`** (#1036, always built): `ffx_dir_seek()`
+  (`fs/fat/ffx.h`), a seek in an open directory by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings
   that open a directory again go to their place with it (`src/lua/lua_held.c`); `dir_sdi()`
   walks the chain to it, or jumps by the table's map.
-- **`patches/fatfs-dir-size.patch`** (#1083, a FatFs fix, in the plain copy too): an exFAT
+- **The directory size fix in `lib/fatfs/source/ff.c`** (#1083, a FatFs fix, so the host tests'
+  plain FatFs has it too): an exFAT
   directory that one new name stretches by two clusters (512 B clusters and a name of 211 or more
   characters). Unfixed FatFs, R0.16 included, either recorded the size one cluster short (sd
   check: a cut set, lost clusters) or, for a contiguous directory or the root, failed the create
@@ -201,6 +298,14 @@ its own working directory (`shell_t.cwd`).
   the count (an empty word counts as missing) and prints the command's usage line;
   `resolve()` makes each word absolute against the working directory. `pwd` and `echo` take the
   joined text (`run`). `tests/test_files.c` runs them from typed lines over a card in memory.
+- **The card:** through the file layer (`src/fs`, #1196), as the command's shell
+  (`files_cred(sh)`): `ls` and Tab list with `fs_opendir()`/`fs_readdir()` (the dates from the
+  entry's UTC seconds, a file being written as one with none), `cat` and `cp` read and write
+  `fs_file_t` handles in their jobs (internal RAM: the FatFs `FIL` inside is a DMA target), and
+  `mkdir`, `mv`, `cp`'s `.part` and tee's file go through `fs_mkdir()`, `fs_rename()`,
+  `fs_remove()` and `fs_open()`. `pipe_file_open()` takes the line's shell for it. Each command
+  still checks `files_write_allowed()` first, and words a failure with `fs_strerror()`.
+  `files_sync_if_due()` syncs a layer handle about once a second.
 
 - **Jobs:** `ls`, `cat` and `cp` run as shell jobs, a bounded amount of work per main-loop pass
   (see `shell/`). Ctrl-C stops them, and a stopped `cp` removes its partial copy.
@@ -208,7 +313,7 @@ its own working directory (`shell_t.cwd`).
   running jobs, SFTP transfers, a staged write while its `.new` is open (`stage.c`), Lua's
   held file (`lua/lua_held.c`) and mail's open messages, drafts and downloads (`mail/`) (#849). `files_holders()` is the count the refusals show. While a file is held it can't be removed or renamed, and the card
   can't be formatted or unmounted. A hold is the card it was taken on (`files_card()`, i.e.
-  `sdcard_generation()`): one from a card since pulled and mounted again no longer counts, so a
+  `fs_card_id()`, 0 while none is mounted): one from a card since pulled and mounted again no longer counts, so a
   forgotten holder (an idle SFTP handle, the pager) doesn't keep `sd format`, `sd check` or
   `sd unmount` refusing, and its late release doesn't release a newer holder (#446).
 - **A card that changes under a job (#446):** after a pull and a remount, a path names a file on
@@ -223,26 +328,38 @@ its own working directory (`shell_t.cwd`).
   file commands, SFTP (`ssh/sftp_fs.c`) and Lua's `sos.write` etc. Everything is allowed except
   changes under `/sys` (system data: the log files, the manual pages, the time zone bundle) and
   `/var/conf` (settings: TLS roots, mail accounts), and to `/var` itself (renaming it would
-  take `/var/conf` along), which need the console (`sh->io->admin`). SFTP and Lua pass no shell
+  take `/var/conf` along), which need the console (`shell_is_console()`). SFTP and Lua pass no shell
   (`NULL`), so they're refused there. The log writer, `man install` and `timectl zone install`
   write `/sys` through FatFs directly, from any shell, since their sources are fixed
   (docs/design/fs-layout.md §3.1). The card paths are in `core/cardpaths.h`.
-- **`files_make_dirs(path, self)`** makes each missing directory on the way to `path` (and
-  `path` itself when `self`), as the installs and `tls roots add` need on a card that lacks
-  `/sys` or `/var`.
+- **`files_cred(sh)`:** the same rule for the file layer (`src/fs`), which checks it inside every
+  change: `FS_CONSOLE` for the console, `FS_USER` for any other and for no shell. While
+  callers move onto the layer (#1196) they keep their own `files_write_allowed()` check first,
+  so their refusals say what they said.
+- **`files_make_dirs(who, path, self)`** makes each missing directory on the way to `path` (and
+  `path` itself when `self`) through the layer as `who`, as the installs and `tls roots add`
+  need on a card that lacks `/sys` or `/var`. A directory already there passes, even one `who`
+  may not change (`/var` for a user); one `who` may not make is `FS_ACCES`. `man install` and
+  `timectl zone install` pass `FS_SYSTEM` (fixed sources), `tls roots add`, `sd test` and
+  `psram` (console-only commands) their shell's cred, and `mail add`'s account store
+  `FS_CONSOLE`.
+- **`files_install_part()`** and **`samepath`** look names up and rename them through the layer
+  (`files_install_part()` with `files_cred(sh)`); `samepath_stat_t` holds an `fs_stat_t`.
 
 ## `tail.c`: `tail [<n>] <file>` and `tail -f` (host tested on real FatFs)
 
 `tail <file>` reads only the file's last 4 KB (as much as `| tail` keeps), drops the part line at
 its front, and prints the last n lines; it's a job, sized by `shell_write_space()`. `tail -f`
-then polls every 500 ms (#715, docs/design/jobs.md §4.2). It never holds a `FIL` between polls:
-each poll `f_stat`s the file, and only if it grew opens, seeks, reads at most 4 KB and closes in
-the same step (more is read at the next step without waiting). The log writer opens its files
-with `FA_OPEN_APPEND` at every flush and FatFs's `FF_FS_LOCK` refuses that while any `FIL` has
-the file open (#493), so keeping it would stop card logging. Shrunk: `truncated`, from the
-start. Gone, or the card changed (`files_card_changed()`): ends. `FR_LOCKED` (a Lua script's
-held file, a writer mid-write): tried at the next poll. No files hold is taken: nothing stays
-open.
+then polls every 500 ms (#715, docs/design/jobs.md §4.2). It never holds a handle between
+polls: each poll stats the file, and only if it grew opens, seeks, reads at most 4 KB and closes
+in the same step (more is read at the next step without waiting), all through the file layer as
+the shell (`files_cred()`), the handle on the reading function's stack where the `FIL` was. The
+log writer opens its files with `FA_OPEN_APPEND` at every flush and FatFs's `FF_FS_LOCK` refuses
+that while any `FIL` has the file open (#493), so keeping it would stop card logging; nor is a
+reader that never holds the file revoked by a rotation (`tests/test_logreaders_cmds.c`). Shrunk:
+`truncated`, from the start. Gone, or the card changed (`files_card_changed()`): ends.
+`FS_BUSY` (FatFs's `FR_LOCKED`: a Lua script's held file, a writer mid-write): tried at the next
+poll. No files hold is taken: nothing stays open.
 
 ## `sums.c`: `sha1sum`, `sha256sum`, `sha512sum`
 
@@ -250,12 +367,12 @@ open.
 `files_commands` in `shell.c`); one `runv` handler for the three, picking the algorithm by
 `argv[0]`. A shell job like `cat`: 4 KB read and hashed (wolfCrypt's `wc_Hash*`, on core 0) per
 read, for `STEP_US` per pass, one file at a time, holding files (`files_hold()`). The job (two
-`FIL`s, the 4 KB read buffer, the list's line buffer, the hash state: about 10 KB) comes from
-`HEAP_FILES`. Each output line waits for `shell_write_space()` (up to 1 KB). `-c` reads the list
+file handles of the layer, opened as the shell, `files_cred()`; the 4 KB read buffer, the
+list's line buffer, the hash state: about 10 KB) comes from `HEAP_FILES`. Each output line waits for `shell_write_space()` (up to 1 KB). `-c` reads the list
 a block at a time into `sums_parse.c`'s line splitter (not `f_gets()`, whose UTF-8 build fills
 fewer bytes than asked), resolves each name against the list's directory, and counts each
-result. `tests/test_sums.c` runs it from typed lines over a card in memory, with the host's
-wolfCrypt.
+result. `tests/test_sums.c` runs it from typed lines over the layer's backend in memory
+(`src/fs/fs_mem.c`), with the host's wolfCrypt.
 
 **Pipes** ([binary-pipes.md](../../docs/design/binary-pipes.md); #343, #390): the three are
 flagged `SHELL_STDIN`. After a `|`, with no name or `-`, the job hashes what is piped in
@@ -326,7 +443,9 @@ includes, no SOS warnings).
   second; zcat: as `shell_write_space()` allows), until `STEP_US`, at least one of them a step.
   The .part is installed (`files_install_part()`) only after `gz_finish()` or `gzw_done()`; an
   error, Ctrl-C or the session ending deletes it. Refused when the heap would keep less than
-  64 KB free. `tests/test_gzip.c` runs all three over a card in memory.
+  64 KB free. The card through the file layer (`src/fs`, #1196), as the shell
+  (`files_cred(sh)`): `fs_file_t` handles in the job, failures worded by `fs_strerror()`; the
+  root is still not looked up. `tests/test_gzip.c` runs all three over a card in memory.
 - **Pipes** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 2; #345): `-c` (gunzip
   and gzip) writes to the command's output instead of a `.part` (`to_out`, zcat's only way) and
   never deletes the input. After a `|`, all three are flagged `SHELL_STDIN`: with no file or
@@ -365,9 +484,13 @@ includes, no SOS warnings).
   (`-f`: the old one moved aside first). The joined path is checked again with
   `path_resolve()`, every create goes through `files_write_allowed()`, and the archive itself
   is never a target. Case clashes: the paths this run created are kept as sorted 64-bit hashes;
-  when a path exists, the name FatFs has stored for it (a stat per component) is looked up
-  there. Dates via `f_utime()` (FatFs built with `FF_USE_CHMOD 1`: `config/fatfs/ffconf.h`).
-  `tests/test_tar.c` runs it over a card in memory whose names compare ignoring case.
+  when a path exists, the name the card has stored for it (a stat per component) is looked up
+  there. The card through the file layer (`src/fs`, #1196), as the shell (`files_cred(sh)`),
+  failures worded as before. Dates: a file's as its `.part` closes (`fs_close_at()`, no second
+  lookup of the name, #681), a directory's as it is made (`fs_set_times()`); over FatFs nothing
+  dates a directory again afterwards (ext4.md decision 21). An entry whose date the parser
+  can't read keeps the extraction's, said once an archive (#1330). `tests/test_tar.c` runs it
+  over a card in memory whose names compare ignoring case.
 - **`tar t`/`tar x` from a pipe** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 3;
   #347): the mode word without `f`, or `f -`, after a `|` (`from_pipe`; refused with `tar: no
   archive` when nothing is piped in). The step reads with `shell_read_in()` (0 bytes: come back
@@ -386,16 +509,17 @@ includes, no SOS warnings).
   round-trips its input as a name.
 - **`tar_create.c`:** `tar cf`/`czf` as a shell job (`tar.c` reads the words): each step
   reads a directory entry and writes its header, or reads 4 KB of a file and writes it (through
-  `gzw.c` for `cz`), until `STEP_US`. The walk's stack is in the job: per level a `DIR`, the
-  entries read from it and its path's length, at most 16 levels; at most 4 directories are
-  open at a time, because FatFs counts open subdirectories in its 16-entry lock table (SFTP
-  alone may hold 8): a level closed to make room is opened again on the way back and read
-  past what it gave. Skips the archive and its `.part`, files being written
-  (`files_being_written()`, the test `ls` uses, or `FR_LOCKED` at the open), unreadable files.
-  Output to `<archive>.part`, put in place by `files_install_part()`. FAT dates are UTC on the
-  card (the library's `get_fattime()` calls `localtime_r()` with no zone set), so they go into
-  the headers unconverted. `tests/test_tar.c` makes archives on the card in memory, has GNU tar
-  and bsdtar list and extract them, and extracts them again with `tar xf`.
+  `gzw.c` for `cz`), until `STEP_US`. The walk's stack is in the job: per level an
+  `fs_dir_t`, the entries read from it and its path's length, at most 16 levels; at most 4
+  directories are open at a time, because FatFs counts open subdirectories in its 16-entry lock
+  table (SFTP alone may hold 8): a level closed to make room is opened again on the way back and
+  read past what it gave. Skips the archive and its `.part`, files being written (no date yet,
+  the test `ls` uses, or `FS_BUSY` at the open), unreadable files. The card through the file
+  layer, as the shell (`files_cred(sh)`). Output to `<archive>.part`, put in place by
+  `files_install_part()`. FAT dates are UTC on the card (the library's `get_fattime()` calls
+  `localtime_r()` with no zone set), so they go into the headers unconverted. `tests/test_tar.c`
+  makes archives on the card in memory, has GNU tar and bsdtar list and extract them, and extracts
+  them again with `tar xf`.
 - **`tar c` to the output** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 4; #350):
   the mode word without `f`, or `f -` (`to_out`, `tar_create()` given no archive). Refused when
   the output is the terminal (`shell_output_piped()` false): it needs `> <file>`, `| <command>` or
@@ -406,13 +530,24 @@ includes, no SOS warnings).
   message go through `shell_eprintf()`/`shell_ewrite()`; with `v` the names do too when the
   archive is the output (#365, as GNU tar does), and are output otherwise (`say()`).
 
-## `stage.c`: staged writes and the sweep at mount (pure C over FatFs, host tested)
+## `stage.c`: staged writes and the sweep at mount (pure C over the file layer, host tested)
 
 Files SOS keeps under `/sys`, `/var/conf`, `/var/mail` and `/var/lua` are written through a
 stage (docs/design/fs-layout.md §4):
 - **`stage_open()`** opens `<tmp>/<n>.new` in the staging directory with the target's protection
   (`stage_dir_for()`: `/sys/tmp`, `/var/conf/tmp` or `/var/tmp`). `<n>` is 8 hex digits, a
-  counter checked against what's there. The caller writes with `f_write(&st.f, ...)`.
+  counter checked against what's there. The caller writes with `fs_write(&st.f, ...)`.
+- **Who:** `stage_open()` takes the caller's cred (`src/fs/fs.h`), kept in the `stage_t`, and
+  every name the stage changes goes through the layer as that cred: `FS_SYSTEM` for `man
+  install` and `timectl zone install` (fixed sources), `files_cred(sh)` for `tls roots add`,
+  `mail compose`, `mail reply` and `mail save`, `FS_CONSOLE` for `mail sent` (the account file),
+  `FS_USER` for the rest of mail (`sync.c`, `change.c`, `outbox.c`, which have no shell and
+  write only under `/var/mail`). The sweep and `sd format`'s layout take `FS_SYSTEM`.
+- **State:** the stage's own is in the caller's `stage_t` (ext4.md §4.6, rule 7), the layout
+  check's failing path in a buffer the caller passes; only the name counter is shared, as a hint
+  (a name is used only if its files aren't there, and `.new` is created only if new).
+- **Results** are the layer's `fs_err_t`, worded by `fs_strerror()`: a changed card is
+  `FS_STALE`, a target outside a staged tree `FS_INVAL`, a name taken `FS_EXIST`.
 - **`stage_close()`** (optional) closes it for a caller that checks the complete file first
   (`stage_new_path()`): `timectl zone install` reads the whole bundle before it commits.
 - **`stage_commit()`** runs steps 2-5 in one call: the `.dst` record (`new` or `replace`, then
@@ -423,22 +558,13 @@ stage (docs/design/fs-layout.md §4):
   directories. It leaves a set where a cut inside a rename may have left two entries on the
   same clusters (`needs sd check fix`), and one whose record is outside its tree.
 
-Callers: `man install` (each page), `timectl zone install` (download and `--from`), `tls roots add`.
-Mail accounts still write beside their file inside `/var/conf/mail`, which is protected; they can
-move to a stage later. `tests/test_stage.c` cuts power after every sector of a commit, and of a
-sweep, on exFAT. It checks the target is the old file or the new one, whole, and runs
+Callers: `man install` (each page), `timectl zone install` (download and `--from`), `tls roots add`,
+and mail (state, index, drafts, sent messages, saved parts, `mail sent`'s account file).
+`mail add` still writes an account beside its file inside `/var/conf/mail`; it can move to a stage
+later.
+`tests/test_stage.c` cuts power after every sector of a commit, and of a sweep, on exFAT, through
+the layer's FatFs backend. It checks the target is the old file or the new one, whole, and runs
 sd check on every image.
-
-## `bounce.c`: reads into the PSRAM pool (pure C, host tested)
-
-FatFs hands the caller's buffer to the card's DMA for whole sectors, and no DMA target may be in
-the PSRAM pool (docs/design/psram.md §3.2). `bounce_read()` is `f_read()` for a buffer in either
-pool: one in SRAM, and every buffer on a board without a pool (the Pico 2 W), gets one `f_read()`
-as before; one in the pool is filled a sector (`BOUNCE_CHUNK`, 512 B) at a time through a buffer
-on the stack, copied out. The chunk lives in a function of its own, so only a read into the pool
-puts it on core 0's stack. Callers: `tls/certstore.c`'s roots file (#1163); the editor and the
-pager are to follow (#1167). `tests/test_bounce.c` runs it over a pool: chunks, a partial last
-one, the file's end, a read error, and SRAM's single read.
 
 ## `path.c`: paths (pure C, host tested)
 

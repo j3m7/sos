@@ -41,8 +41,8 @@ typedef struct {
     statecheck_card_t seen;
     wc_Sha256 sha;
     uint32_t generation;                // the mount being read
-    FSIZE_t pos, size;                  // hashed so far; the file's size at the start
-    uint16_t fdate, ftime;              // its timestamp at the start: a rewrite changes it
+    uint64_t pos, size;                 // hashed so far; the file's size at the start
+    int64_t mtime;                      // its time at the start: a rewrite changes it
     uint8_t buf[CARD_CHUNK];
 } card_state_t;
 
@@ -54,14 +54,20 @@ static bool approved(void) {
     return false;
 }
 
+// No such file, or a part of the path missing or not a directory: FatFs said FR_NO_FILE or
+// FR_NO_PATH for these, the layer may say FS_NOTDIR too.
+static bool missing(fs_err_t err) {
+    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
+}
+
 static statecheck_path_t path_kind(const char *path) {
-    FILINFO fi;
-    FRESULT fr = f_stat(path, &fi);
-    if (fr == FR_NO_FILE || fr == FR_NO_PATH)
+    fs_stat_t st;
+    fs_err_t err = fs_stat(&FS_SYSTEM, path, &st);
+    if (missing(err))
         return STATECHECK_PATH_MISSING;
-    if (fr != FR_OK)
+    if (err != FS_OK)
         return STATECHECK_PATH_ERROR;
-    return fi.fattrib & AM_DIR ? STATECHECK_PATH_DIR : STATECHECK_PATH_FILE;
+    return st.kind == FS_KIND_DIR ? STATECHECK_PATH_DIR : STATECHECK_PATH_FILE;
 }
 
 // Whatever owns the card now, or NULL: the card check then leaves it alone.
@@ -105,7 +111,7 @@ static health_step_t card_start(void **state, health_result_t *out) {
         statecheck_judge_card(&seen, out);
         return HEALTH_DONE;
     }
-    // DMA target: f_read's buffer (psram.md §3.2)
+    // DMA target: fs_read's buffer (psram.md §3.2)
     card_state_t *c = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*c));
     if (!c) {
         out->status = HEALTH_SKIP;
@@ -114,18 +120,17 @@ static health_step_t card_start(void **state, health_result_t *out) {
     }
     c->seen = seen;
     c->generation = sd.generation;
-    FILINFO fi;
-    FRESULT fr = f_stat(CERTSTORE_FILE, &fi);
-    if (fr != FR_OK || fi.fsize > CERTSTORE_FILE_MAX) {
-        c->seen.roots = fr == FR_NO_FILE || fr == FR_NO_PATH ? STATECHECK_ROOTS_MISSING
-                      : fr == FR_OK ? STATECHECK_ROOTS_TOO_BIG : STATECHECK_ROOTS_UNREADABLE;
+    fs_stat_t st;
+    fs_err_t err = fs_stat(&FS_SYSTEM, CERTSTORE_FILE, &st);
+    if (err != FS_OK || st.size > CERTSTORE_FILE_MAX) {
+        c->seen.roots = missing(err) ? STATECHECK_ROOTS_MISSING
+                      : err == FS_OK ? STATECHECK_ROOTS_TOO_BIG : STATECHECK_ROOTS_UNREADABLE;
         statecheck_judge_card(&c->seen, out);
         heap_release(HEAP_FILES, c);
         return HEALTH_DONE;
     }
-    c->size = fi.fsize;
-    c->fdate = fi.fdate;
-    c->ftime = fi.ftime;
+    c->size = st.size;
+    c->mtime = st.mtime;
     *state = c;
     if (wc_InitSha256(&c->sha) != 0) {
         c->seen.roots = STATECHECK_ROOTS_UNREADABLE;
@@ -155,26 +160,26 @@ health_step_t card_check_step(void **state, bool cancel, health_result_t *out) {
     }
     // Replaced or rewritten since the last step (`tls roots add`): hashing on would mix the
     // two; the next run hashes the new one whole.
-    FILINFO fi;
-    FRESULT fr = f_stat(CERTSTORE_FILE, &fi);
-    if (fr == FR_OK && (fi.fsize != c->size || fi.fdate != c->fdate || fi.ftime != c->ftime)) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(&FS_SYSTEM, CERTSTORE_FILE, &st);
+    if (err == FS_OK && (st.size != c->size || st.mtime != c->mtime)) {
         out->status = HEALTH_SKIP;
         snprintf(out->text, sizeof(out->text), "roots.pem changed during the check; next run");
         card_free(state);
         return HEALTH_DONE;
     }
-    UINT got = 0;
-    FIL f;
-    if (fr == FR_OK)
-        fr = f_open(&f, CERTSTORE_FILE, FA_READ);
-    if (fr == FR_OK) {
-        fr = f_lseek(&f, c->pos);
-        if (fr == FR_OK)
-            fr = f_read(&f, c->buf, sizeof(c->buf), &got);
-        f_close(&f);                    // not held open between steps
+    size_t got = 0;
+    fs_file_t f;
+    if (err == FS_OK)
+        err = fs_open(&f, &FS_SYSTEM, CERTSTORE_FILE, FS_O_READ);
+    if (err == FS_OK) {
+        err = fs_seek(&f, c->pos);
+        if (err == FS_OK)
+            err = fs_read(&f, c->buf, sizeof(c->buf), &got);
+        fs_close(&f);                   // not held open between steps
     }
     c->pos += got;
-    if (fr != FR_OK || wc_Sha256Update(&c->sha, c->buf, got) != 0) {
+    if (err != FS_OK || wc_Sha256Update(&c->sha, c->buf, got) != 0) {
         c->seen.roots = STATECHECK_ROOTS_UNREADABLE;
     } else if (got == sizeof(c->buf) && c->pos < c->size) {
         return HEALTH_MORE;

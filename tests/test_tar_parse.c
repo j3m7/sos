@@ -55,7 +55,7 @@ static char log_buf[1 << 16];
 
 // Read `b` in pieces of `piece` bytes; what was read, one line per entry, into log_buf:
 // "<kind> <size> <mtime> <name>[ -> <link>][ !<refused>] #<hash of the data>", then "end",
-// or "error: <why> at <offset>".
+// or "error: <why> at <offset>". An entry whose date can't be read has "nodate" for its mtime.
 static const char *read_all(blob_t b, size_t piece) {
     static const char kinds[] = "-dhlcbp?";
     size_t used = 0, pos = 0;
@@ -86,8 +86,12 @@ static const char *read_all(blob_t b, size_t piece) {
             if (ev == TAR_HEADER) {
                 CLOSE();
                 tar_entry_t *e = &t.entry;
-                LOG("%c %llu %lld %s", kinds[e->kind], (unsigned long long)e->size,
-                    (long long)e->mtime, e->name);
+                LOG("%c %llu ", kinds[e->kind], (unsigned long long)e->size);
+                if (e->dated)
+                    LOG("%lld", (long long)e->mtime);
+                else
+                    LOG("nodate%s", e->mtime ? "?" : "");   // its mtime is 0
+                LOG(" %s", e->name);
                 if (e->link[0])
                     LOG(" -> %s", e->link);
                 if (e->refused)
@@ -254,6 +258,20 @@ TEST(base256_sizes_and_dates_signed_checksums) {
     free(log);
 }
 
+// Date fields that can't be read (junk, base-256 over 2^63) beside ones that can, 0 included.
+TEST(dates_that_cant_be_read) {
+    char *log = read_every_way("tar/nodate.tar");
+    CHECK_HAS(log, "d 0 nodate nd/ #");
+    CHECK_HAS(log, "- 5 nodate nd/junk.txt #");
+    CHECK_HAS(log, "- 4 nodate nd/big.txt #");
+    CHECK_HAS(log, "- 5 1772600767 nd/kept.txt #");
+    CHECK_HAS(log, "- 5 0 nd/zero.txt #");
+    CHECK_HAS(log, "d 0 1772600767 twice/ #");
+    CHECK_HAS(log, "d 0 nodate twice/ #");
+    CHECK_HAS(log, "end\n");
+    free(log);
+}
+
 TEST(links_devices_fifo) {
     char *log = read_every_way("tar/links.tar");
     CHECK_HAS(log, "p 0 1772600767 dir/fifo #");
@@ -345,9 +363,19 @@ TEST(numbers_and_fields) {
     memcpy(arc + 124, "0000000x003\0", 12);
     sum(arc);
     CHECK_HAS(read_all(b, 77), "error: bad header at 0\n");
-    // A bad date is taken as 0, not refused.
+    // A bad date doesn't refuse the entry: it has none (#1330). Junk, and base-256 over 2^63.
     hdr(0, "a", '0', 3);
     memcpy(arc + 136, "zzzz", 4);
+    sum(arc);
+    CHECK_HAS(read_all(b, 77), "- 3 nodate a #");
+    memcpy(arc + 136, "\x80\x7f\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff", 12);
+    sum(arc);
+    CHECK_HAS(read_all(b, 77), "- 3 nodate a #");
+    // Zeros and an all-blank field are the date 0, 1970.
+    memcpy(arc + 136, "00000000000\0", 12);
+    sum(arc);
+    CHECK_HAS(read_all(b, 77), "- 3 0 a #");
+    memset(arc + 136, ' ', 12);
     sum(arc);
     CHECK_HAS(read_all(b, 77), "- 3 0 a #");
     // A lone zero block between entries is passed over; one at the end is the end.
@@ -493,7 +521,7 @@ TEST(kinds_skipped) {
     CHECK(tar_kind_skipped(TAR_FILE, '0', buf, sizeof(buf)) == NULL);
     CHECK(tar_kind_skipped(TAR_DIR, '5', buf, sizeof(buf)) == NULL);
     CHECK(!strcmp(tar_kind_skipped(TAR_SYMLINK, '2', buf, sizeof(buf)),
-                  "link skipped (FAT has no links)"));
+                  "link skipped (SOS makes no links)"));
     CHECK(!strcmp(tar_kind_skipped(TAR_FIFO, '6', buf, sizeof(buf)), "FIFO skipped"));
     CHECK(!strcmp(tar_kind_skipped(TAR_OTHER, 'S', buf, sizeof(buf)), "type 'S' skipped"));
     CHECK(!strcmp(tar_kind_skipped(TAR_OTHER, '\x1b', buf, sizeof(buf)), "type 0x1b skipped"));
@@ -507,6 +535,7 @@ TEST_MAIN(
     RUN(pax_global_header_is_skipped);
     RUN(v7_directories_by_their_slash);
     RUN(base256_sizes_and_dates_signed_checksums);
+    RUN(dates_that_cant_be_read);
     RUN(links_devices_fifo);
     RUN(too_long_is_refused_not_cut);
     RUN(damage);

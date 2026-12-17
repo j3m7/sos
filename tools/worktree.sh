@@ -22,7 +22,7 @@
 #   deps=<directory for the local copies of the dependencies>
 #
 # deps-sync reads where the dependencies are from the main checkout's local.cmake (WOLFSSL_ROOT,
-# WOLFSSH_ROOT, SDCARD_ROOT, LUA_ROOT, PICO_SDK_PATH) and the environment's PICO_SDK_PATH, and
+# WOLFSSH_ROOT, LUA_ROOT, PICO_SDK_PATH) and the environment's PICO_SDK_PATH, and
 # copies each with its git state to <deps>/<its directory name>. The originals stay as they are.
 # new copies the main checkout's local.cmake into the worktree and adds the local copies' paths
 # at its end, so they win over the originals; the git metadata stays in the main checkout.
@@ -62,7 +62,7 @@ endif()
 if (NOT PICO_SDK_PATH AND DEFINED ENV{PICO_SDK_PATH})
     set(PICO_SDK_PATH "$ENV{PICO_SDK_PATH}")
 endif()
-foreach(v PICO_SDK_PATH WOLFSSL_ROOT WOLFSSH_ROOT SDCARD_ROOT LUA_ROOT)
+foreach(v PICO_SDK_PATH WOLFSSL_ROOT WOLFSSH_ROOT LUA_ROOT)
     if (${v})
         message("${v}=${${v}}")
     endif()

@@ -3,11 +3,11 @@
 //
 // `more <file>` and edit_view(): the pager (pager.c) on a shell, over a file on the card (read
 // through a window, so the file can be larger than RAM) or over a text in RAM (a copy, for the
-// manual pages). A raw-mode shell job, like the editor; the terminal side is fsterm.c.
+// manual pages). A view of the full-screen host (fshost.c), like the editor.
 //
 // `<command> | more` with a command that still runs (edit_view_growing()): the text is the
-// shell's capture, and each pass steps the command once through shell_pipe_feed() before
-// drawing, so its output grows the text while the pager shows it.
+// shell's capture, and each pass the view's step steps the command once through
+// shell_pipe_feed() before the host draws, so its output grows the text while the pager shows it.
 
 #include "edit/edit.h"
 
@@ -16,28 +16,26 @@
 #include <string.h>
 
 #include "core/heaptag.h"
-#include "edit/fsterm.h"
+#include "edit/fshost.h"
 #include "edit/pager.h"
 #include "shell/keys.h"
 #if SOS_HAVE_FILES                  // `more <file>`: with no card, only the texts in RAM
-#include "ff.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
 #endif
 
 #define PATH_LEN 256
 
 typedef struct {
     pager_t pg;
-    fsterm_t term;
 #if SOS_HAVE_FILES
-    FIL file;
+    fs_file_t file;
     bool file_open;                 // reading the card: files_hold() until it's closed
     files_hold_t hold;              // the files hold (files.h), given back at the end
 #endif
     char *text;                     // or a copy of a text in RAM (ours to free)
-    bool quit;
     bool live;                      // the command under the pager still runs: the text is the
                                     // shell's capture until shell_pipe_feed() hands it over
     bool stop;                      // Ctrl-C: end that command, keep the text
@@ -46,27 +44,28 @@ typedef struct {
 #if SOS_HAVE_FILES
 static size_t read_file(void *ctx, size_t off, char *buf, size_t n) {
     view_t *v = ctx;
-    UINT got = 0;
-    if (f_lseek(&v->file, off) != FR_OK || f_read(&v->file, buf, (UINT)n, &got) != FR_OK)
+    size_t got = 0;
+    if (fs_seek(&v->file, off) != FS_OK || fs_read(&v->file, buf, n, &got) != FS_OK)
         return 0;
     return got;
 }
+
+// Whether `path` is a directory as `who` sees it, or why it can't be looked at. The root is
+// FS_INVAL, as FatFs's f_stat() answered it ("more: /: invalid name"). Not inlined: the
+// fs_stat_t (288 bytes) is in this frame only, not in edit_view_file()'s under the pager's start.
+static __attribute__((noinline)) fs_err_t dir_at(const fs_cred_t *who, const char *path,
+                                                 bool *dir) {
+    if (!strcmp(path, "/"))
+        return FS_INVAL;
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    *dir = err == FS_OK && st.kind == FS_KIND_DIR;
+    return err;
+}
 #endif
 
-static void view_key(shell_t *sh, int key, void *arg) {
-    view_t *v = arg;
-    int rows, cols;
-    if (v->quit)
-        return;
-    if (fsterm_attached(sh, &v->term, &v->pg.scr, key))
-        return;
-    if (fsterm_resized(&v->term, key))
-        return;
-    if (fsterm_size_key(sh, &v->term, key, &rows, &cols)) {
-        if (rows)
-            pager_resize(&v->pg, rows, cols);
-        return;
-    }
+static void view_key(fshost_t *h, void *self, int key) {
+    view_t *v = self;
     // Ctrl-C stops the command, not the pager; during a scan (a search, the line count) it stops
     // the scan (pager_key()).
     if (v->live && key == 0x03 && !v->pg.finding && !pager_busy(&v->pg)) {
@@ -75,10 +74,10 @@ static void view_key(shell_t *sh, int key, void *arg) {
     }
     switch (pager_key(&v->pg, keys_unshift(key))) {   // Shift+Up is Up here (#748)
     case PAGER_QUIT:
-        v->quit = true;
+        fshost_close(h, 0);
         break;
     case PAGER_RESIZE:
-        fsterm_ask_size(&v->term);
+        fshost_ask_size(h);
         break;
     case PAGER_NONE:
         break;
@@ -89,7 +88,7 @@ static void view_key(shell_t *sh, int key, void *arg) {
 static void view_free(view_t *v) {
 #if SOS_HAVE_FILES
     if (v->file_open) {
-        f_close(&v->file);
+        fs_close(&v->file);
         files_release(v->hold);
     }
 #endif
@@ -123,51 +122,80 @@ static bool view_feed(shell_t *sh, view_t *v) {
     return true;
 }
 
-static bool view_step(shell_t *sh, void *arg, bool cancel) {
-    view_t *v = arg;
-    if (v->live && (cancel || v->quit)) {   // the command goes first, silently, with its text
+// Once a pass while on top: the command under the pager, a scan of the text (a step of it a
+// pass, #540). Work now while either goes on; otherwise nothing before a key.
+static uint64_t view_step(fshost_t *h, void *self) {
+    view_t *v = self;
+    if (v->live && !view_feed(fshost_shell(h), v)) {
+        fshost_close(h, 0);
+        return FSHOST_NOW;
+    }
+    if (pager_busy(&v->pg))
+        pager_step(&v->pg, shell_now_us());
+    return v->live || pager_busy(&v->pg) ? FSHOST_NOW : FSHOST_NONE;
+}
+
+// Closing: the command goes first, silently, with its text, while the pager is still on screen.
+static void view_stop(fshost_t *h, void *self, bool cancel) {
+    view_t *v = self;
+    if (v->live) {
         char *text;
         size_t len;
-        shell_pipe_feed(sh, cancel ? SHELL_FEED_CANCEL : SHELL_FEED_QUIT, &text, &len);
+        shell_pipe_feed(fshost_shell(h), cancel ? SHELL_FEED_CANCEL : SHELL_FEED_QUIT, &text,
+                        &len);
         v->live = false;
     }
-    if (!cancel && !v->quit && v->live && !view_feed(sh, v))
-        v->quit = true;
-    if (cancel || v->quit) {
-        fsterm_leave(sh, &v->pg.scr, cancel);
-        view_free(v);
-        return false;
-    }
-    if (pager_busy(&v->pg))                 // a scan of the text: a step of it a pass (#540)
-        pager_step(&v->pg, shell_now_us());
-    int waiting = v->pg.log_waiting;
-    bool draw = fsterm_step(sh, &v->term, &waiting);
-    pager_set_log_waiting(&v->pg, waiting);
-    if (draw)
-        fsterm_send(sh, &v->term, &v->pg.scr);
-    return true;
 }
+
+static void view_resize(void *self, int rows, int cols) {
+    pager_resize(&((view_t *)self)->pg, rows, cols);
+}
+
+static void view_log_waiting(void *self, int n) {
+    pager_set_log_waiting(&((view_t *)self)->pg, n);
+}
+
+static void view_release(void *self) {
+    view_free(self);
+}
+
+static const fsview_ops_t view_ops = {
+    .key = view_key,
+    .step = view_step,
+    .resize = view_resize,
+    .log_waiting = view_log_waiting,
+    .stop = view_stop,
+    .free = view_release,
+};
 
 // Start the job on a source that is ready. Frees `v` (and its text, not the shell's) and says so
 // if the pager can't start.
 static bool run(shell_t *sh, view_t *v, const char *name, pager_source_t src) {
+    // The host first, so the window is sized with its memory gone.
+    fshost_t *h = fshost_new();
+    if (!h) {
+        shell_eprintf(sh, "%s: out of memory\n", name);
+        shell_job_failed(sh);
+        view_free(v);
+        return false;
+    }
     if (!pager_init(&v->pg, name, src, 0)) {    // its window leaves HEAP_RESERVE free (#541)
         shell_eprintf(sh, "%s: not enough free memory for the pager (closing an SSH session "
                           "may help)\n", name);
 
         shell_job_failed(sh);
         view_free(v);
+        fshost_discard(h);
         return false;
     }
-    fsterm_enter(sh, &v->term);
-    shell_run_raw(sh, view_step, view_key, v);
+    fshost_run(h, sh, &view_ops, v, &v->pg.scr, &v->pg.prompt);
     return true;
 }
 
 #if SOS_HAVE_FILES
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
     // `name` heads the error messages and the status row (the path itself for `more`).
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
     view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
@@ -179,26 +207,28 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
         heap_release(HEAP_EDIT, v);
         return;
     }
-    FILINFO fi;
-    FRESULT fr = f_stat(path, &fi);
-    if (fr == FR_OK && (fi.fattrib & AM_DIR)) {
+    // The shell's cred: `more`, `man` and `mail read` read as the shell that asked.
+    const fs_cred_t *who = files_cred(sh);
+    bool dir;
+    fs_err_t err = dir_at(who, path, &dir);
+    if (err == FS_OK && dir) {
         shell_eprintf(sh, "%s: %s: is a directory\n", name, path);
 
         shell_job_failed(sh);
         heap_release(HEAP_EDIT, v);
         return;
     }
-    if (fr == FR_OK)
-        fr = f_open(&v->file, path, FA_READ);
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "%s: %s: %s\n", name, path, files_error(fr));
+    if (err == FS_OK)
+        err = fs_open(&v->file, who, path, FS_O_READ);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "%s: %s: %s\n", name, path, fs_strerror(err));
 
         shell_job_failed(sh);
         heap_release(HEAP_EDIT, v);
         return;
     }
-    if (f_size(&v->file) > (FSIZE_t)SIZE_MAX) {     // exFAT: 64-bit sizes, a 32-bit size_t (#539)
-        f_close(&v->file);
+    if (fs_size(&v->file) > (uint64_t)SIZE_MAX) {   // exFAT: 64-bit sizes, a 32-bit size_t (#539)
+        fs_close(&v->file);
         shell_eprintf(sh, "%s: %s: too big for the pager\n", name, path);
         shell_job_failed(sh);
         heap_release(HEAP_EDIT, v);
@@ -206,7 +236,7 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
     }
     v->file_open = true;
     v->hold = files_hold();
-    pager_source_t src = { .read = read_file, .ctx = v, .size = (size_t)f_size(&v->file) };
+    pager_source_t src = { .read = read_file, .ctx = v, .size = (size_t)fs_size(&v->file) };
     run(sh, v, !strcmp(name, "more") ? path : name, src);
 }
 
@@ -234,7 +264,7 @@ void view_command(shell_t *sh, int argc, char **argv) {
 #endif
 
 void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
     view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
@@ -249,7 +279,7 @@ void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
 }
 
 bool edit_view_growing(shell_t *sh, const char *name, char *text, size_t len) {
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
     view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);

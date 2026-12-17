@@ -20,9 +20,11 @@
 
 #include "core/log.h"
 #include "files/du.h"
+#include "fs/fs.h"
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "shell/charwidth.h"
 #include "shell/shell.h"
 #include "test.h"
@@ -47,7 +49,16 @@ static BYTE fs_fmt;
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
 uint32_t sdcard_generation(void) { return gen; }
-uint32_t sdcard_cluster_bytes(void) { return (uint32_t)fsck_disk_fs()->csize * FF_MIN_SS; }
+// The card is fsck_disk's volume, mounted with its own FATFS rather than the backend's
+// (src/fs/fs_fat_vol.c, tests/test_fs_fat.c): du asks the layer for its cluster.
+fs_err_t __wrap_fs_volume(fs_volume_t *v, unsigned flags, fs_why_t *why);
+fs_err_t __wrap_fs_volume(fs_volume_t *v, unsigned flags, fs_why_t *why) {
+    (void)flags;
+    (void)why;
+    memset(v, 0, sizeof(*v));
+    v->unit = (uint32_t)fsck_disk_fs()->csize * FF_MIN_SS;
+    return FS_OK;
+}
 
 static char out[1 << 17];
 static size_t out_len;
@@ -106,14 +117,23 @@ void shell_job_failed(shell_t *s) {
 static int asks;
 static int no_room_every;       // every n-th ask says no room (0: never)
 static int card_change_at;      // the ask that changes the card (0: none)
+static fsck_disk_t *disk;
 
+// A card change as the firmware sees it: between two steps, and only by a mount, which FatFs
+// makes afresh (every open DIR invalid). The ask says no room, so the step ends there.
 int shell_write_space(shell_t *sh) {
     (void)sh;
     asks++;
-    if (card_change_at && asks == card_change_at)
+    bool changed = card_change_at && asks == card_change_at;
+    if (changed) {
+        fsck_disk_unmount();
+        CHECK(fsck_disk_mount(disk));
         gen = 2;
+    }
     blocked = no_room_every && asks % no_room_every == 0;
-    return blocked ? 0 : 4096;
+    // A change ends the step but isn't a full terminal: the next step's stop message is written
+    // without asking, as at any stop.
+    return blocked || changed ? 0 : 4096;
 }
 
 // progline.c's progress line, linked for progline_size(): du draws none.
@@ -130,7 +150,7 @@ void log_msg(int priority, const char *fmt, ...) {
 static int steps;
 static int cancel_at;           // the step that gets Ctrl-C (0: none)
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (steps = 1;; steps++) {
@@ -146,7 +166,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 // --- the shell ------------------------------------------------------------------------------
 
-static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 static shell_t sh;
 
 static void run(const char *line) {
@@ -179,7 +199,6 @@ static void run(const char *line) {
 
 // --- the card -------------------------------------------------------------------------------
 
-static fsck_disk_t *disk;
 static uint32_t cluster;
 
 static void card(BYTE fmt) {
@@ -192,7 +211,9 @@ static void card(BYTE fmt) {
     strcpy(sh.cwd, "/");
     cancel_at = no_room_every = card_change_at = 0;
     gen = 1;
-    cluster = sdcard_cluster_bytes();
+    fs_volume_t vol;
+    fs_volume(&vol, 0, NULL);
+    cluster = vol.unit;
 }
 
 static void card_end(void) {
@@ -394,10 +415,31 @@ TEST(du_big_slow_and_stopped) {
     big_and_stopped(FM_EXFAT);
 }
 
+// Decision 25 (docs/design/ext4.md §12): a path with ':' or a control character is "invalid
+// name", where FatFs read a drive in the ':' (FR_INVALID_DRIVE, its own words) and cut the path at
+// the control character. The argument fails as a missing one does.
+static void odd_names(BYTE fmt) {
+    card(fmt);
+    dir("/d");
+    run("du a:b");
+    CHECK_OUT("du: a:b: invalid name\n");
+    CHECK_EQ(failed_calls, 1);
+    run("du d\x01");
+    CHECK_OUT("du: d\x01: invalid name\n");
+    CHECK_EQ(failed_calls, 1);
+    card_end();
+}
+
+TEST(du_a_colon_or_a_control_character_is_an_invalid_name) {
+    odd_names(FM_EXFAT);
+}
+
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(du_used_is_what_the_card_lost);
     RUN(du_counts_an_exfat_directorys_recorded_clusters);
     RUN(du_lines_and_arguments);
     RUN(du_reports_what_it_cannot_read);
     RUN(du_big_slow_and_stopped);
+    RUN(du_a_colon_or_a_control_character_is_an_invalid_name);
 )

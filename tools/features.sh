@@ -19,14 +19,15 @@
 # One run at a time on the machine, from any checkout: the script holds a lock (flock) on
 # $XDG_RUNTIME_DIR/sos-features.lock (without XDG_RUNTIME_DIR: /tmp/sos-features-<uid>/, made
 # mode 700 and checked to be the user's), which also says who holds it; a symlink there is
-# refused, so the lock's writes never land elsewhere (#549). A second run exits 3
+# refused, so the lock's writes never land elsewhere (#549). SOS_FEATURES_TMP stands for /tmp
+# there, for tools/test/features-names-test.sh only. A second run exits 3
 # with that, unless --wait. A combination that builds without a warning has its build directory
 # deleted (about 60 MB to 400 MB each; ccache makes the next build quick), and its log kept;
 # SOS_FEATURES_KEEP=1 keeps them all.
 #
 # Each configure starts from the debug preset, or the one a combination names with --preset
 # (release, minsize and the *-release ones: the optimised builds, whose warnings and -DNDEBUG
-# differ), and clears the cached SOS_FEATURE_*, PICO_BOARD and SOS_CARRIER choices, so a
+# differ), and clears the cached SOS_FEATURE_*, SOS_FS_FATFS, PICO_BOARD and SOS_CARRIER choices, so a
 # combination gets what its flags and the defaults say, not what an earlier run left. Extra
 # CMake arguments for every build (dependency paths without a local.cmake, say) come from
 # $SOS_CMAKE_ARGS. Exits 1 if any combination fails or warns.
@@ -70,6 +71,15 @@ combos=(
     # self-check). These two keep the build without them: alone, and with the test commands.
     "no-dirtable:-DSOS_FEATURE_DIRTABLE=OFF"
     "no-dirtable-test:-DSOS_FEATURE_DIRTABLE=OFF -DSOS_TEST_COMMANDS=ON"
+    # The stack peak's call chains (SOS_STACK_TRACE, docs/development.md): every C file built with
+    # -finstrument-functions, in the Release image it is used with.
+    "release-stack-trace:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_TRACE=ON"
+    # The card is ext4 in every combination with one (docs/design/ext4.md §17, step 1). The
+    # Plus 2 W's with the test commands: PSRAM's bounce and `mem limit`'s ext4 ones.
+    "plus2w-test:--features-of plus2w -DSOS_TEST_COMMANDS=ON"
+    # The card as exFAT through FatFs, the one FatFs build kept until phase 4 deletes that
+    # backend (step 5): the Release image a board would be given to go back.
+    "fatfs-release:--preset release -DSOS_FS_FATFS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, never flashed from here
 )
 
@@ -95,7 +105,7 @@ done
 if [[ -n ${XDG_RUNTIME_DIR:-} ]]; then
     lockdir=$XDG_RUNTIME_DIR
 else
-    lockdir=/tmp/sos-features-$(id -u)
+    lockdir=${SOS_FEATURES_TMP:-/tmp}/sos-features-$(id -u)
     [[ -e $lockdir ]] || mkdir -m 700 "$lockdir"
     if [[ -L $lockdir || ! -O $lockdir ]]; then
         echo "features: $lockdir isn't a directory of yours: remove it" >&2
@@ -240,7 +250,7 @@ for entry in "${combos[@]}"; do
         flags="$of ${BASH_REMATCH[2]}"
     fi
     # shellcheck disable=SC2086  # flags and SOS_CMAKE_ARGS are word lists
-    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER ${SOS_CMAKE_ARGS:-} \
+    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U SOS_FS_FATFS -U PICO_BOARD -U SOS_CARRIER ${SOS_CMAKE_ARGS:-} \
             $flags >"$log" 2>&1; then
         printf '%-20s configure failed: %s\n' "$name" "$log"
         failed=1

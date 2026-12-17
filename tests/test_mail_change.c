@@ -3,14 +3,16 @@
 //
 // Phase 2d (docs/design/email-sync.md §6a): src/mail/change.c's local changes, a cut before each
 // of their card steps, and src/mail/sync.c pushing them, against the fake IMAP server
-// (tests/mail_fake_server.c) on a FatFs card in RAM.
+// (tests/mail_fake_server.c), through the file layer over its card in memory (src/fs/fs_mem.c;
+// over ext4 as its twin).
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "core/heap.h"
-#include "fsck_disk.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "mail_fake_server.h"
 #include "mail/change.h"
 #include "mail/maildir.h"
@@ -24,14 +26,14 @@
 
 static fake_imap_t srv;
 static mail_session_t sess;
-static fsck_disk_t *disk;
 static mail_sync_t *y;
 static uint32_t now = 1000;
 static const char *trash;
 static bool in_trash;
 static const char *targets[MAIL_TARGETS_MAX];
 static unsigned ntargets;
-static const mail_change_t change = {.maildir = MAILDIR, .state_file = STATE};
+static const mail_change_t change = {.who = &FS_USER, .maildir = MAILDIR,
+                                     .state_file = STATE};
 
 static mail_sync_result_t sync_once(void) {
     fake_imap_connect(&srv);
@@ -42,6 +44,7 @@ static mail_sync_result_t sync_once(void) {
     free(y);
     y = malloc(mail_sync_size(500));
     mail_sync_opts_t o = {
+        .who = &FS_USER,
         .folder = "INBOX", .folder_len = 5, .maildir = MAILDIR, .state_file = STATE, .cap = 500,
         .trash = trash, .in_trash = in_trash, .targets = targets, .ntargets = ntargets,
     };
@@ -56,12 +59,10 @@ static mail_sync_result_t sync_once(void) {
 }
 
 static void fresh(void) {
-    if (disk) {
-        fsck_disk_unmount();
-        fsck_disk_free(disk);
-    }
-    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(fsck_disk_mount(disk));
+    fs_mem_reset();
+    fs_mem_set_capacity(16u << 20);
+    fs_init(fs_mem_own_lock(false));    // the sync's calls go through the layer to this card
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);   // as sd format makes it: protected
     fake_imap_free(&srv);
     fake_imap_init(&srv);
     trash = NULL;
@@ -74,32 +75,31 @@ static mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
 
 static bool load(void) {
     static uint8_t buf[MAIL_STATE_FILE_MAX];
-    FIL f;
-    UINT got = 0;
-    if (f_open(&f, STATE, FA_READ) != FR_OK)
+    size_t got = 0;
+    if (fs_mem_get(STATE, buf, sizeof(buf), &got) != FS_OK)
         return false;
-    f_read(&f, buf, sizeof(buf), &got);
-    f_close(&f);
+    if (got > sizeof(buf))
+        got = sizeof(buf);
     return mail_fstate_parse(buf, got, &st) == NULL;
 }
 
 static bool on_card(uint32_t uid, unsigned flags) {
     char name[MAIL_FILE_NAME_MAX + 1], p[128];
-    FILINFO fi;
+    fs_stat_t fi;
     mail_maildir_name(uid, srv.uidvalidity, flags & 0x1f, name, sizeof(name));
     snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
-    return f_stat(p, &fi) == FR_OK;
+    return fs_stat(&FS_SYSTEM, p, &fi) == FS_OK;
 }
 
 static unsigned files_in_cur(void) {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    fs_stat_t fi;
     unsigned n = 0;
-    if (f_opendir(&d, MAILDIR "/cur") != FR_OK)
+    if (fs_opendir(&d, &FS_SYSTEM, MAILDIR "/cur") != FS_OK)
         return 0;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0])
         n++;
-    f_closedir(&d);
+    fs_closedir(&d);
     return n;
 }
 
@@ -397,7 +397,7 @@ TEST(a_long_awkward_target_and_many_moves) {
         fake_imap_add(&srv, 1000000000u + i, 0, "m");
     CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
     int index = -1;
-    CHECK(mail_targets_add(TARGETS, name, &index, NULL, NULL) == NULL && index == 0);
+    CHECK(mail_targets_add(&FS_USER, TARGETS, name, &index, NULL, NULL) == NULL && index == 0);
     for (uint32_t i = 0; i < 128; i++)
         CHECK(mail_change_move(&change, 1000000000u + i, 0) == NULL);
     targets[0] = name;
@@ -422,20 +422,20 @@ TEST(no_trash_leaves_deletes_pending) {
 // --- moves ---------------------------------------------------------------------------------------
 
 // #528 (F044): a move-target map that is there but can't be read (held open for writing:
-// FR_LOCKED) isn't taken for "no map": a fresh map would give the new target index 0 while
+// FS_BUSY) isn't taken for "no map": a fresh map would give the new target index 0 while
 // queued moves use the old indexes. The move is refused and the map left as it was.
 TEST(an_unreadable_target_map_refuses_the_move) {
     fresh();
     three();                                    // the account's state directory, as a sync makes
     int index = -1;
-    CHECK(mail_targets_add(TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 0);
-    FIL held;
-    CHECK(f_open(&held, TARGETS, FA_WRITE) == FR_OK);
-    const char *why = mail_targets_add(TARGETS, "Work", &index, NULL, NULL);
+    CHECK(mail_targets_add(&FS_USER, TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 0);
+    fs_file_t held;
+    CHECK_EQ(fs_open(&held, &FS_SYSTEM, TARGETS, FS_O_WRITE), FS_OK);
+    const char *why = mail_targets_add(&FS_USER, TARGETS, "Work", &index, NULL, NULL);
     CHECK(why && strstr(why, "can't be read"));
-    f_close(&held);
-    CHECK(mail_targets_add(TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 0);
-    CHECK(mail_targets_add(TARGETS, "Work", &index, NULL, NULL) == NULL && index == 1);
+    fs_close(&held);
+    CHECK(mail_targets_add(&FS_USER, TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 0);
+    CHECK(mail_targets_add(&FS_USER, TARGETS, "Work", &index, NULL, NULL) == NULL && index == 1);
 }
 
 TEST(a_move_with_an_awkward_name) {
@@ -444,10 +444,11 @@ TEST(a_move_with_an_awkward_name) {
     fake_box_t *box = fake_imap_add_box(&srv, odd, false);
     three();
     int index = -1;
-    CHECK(mail_targets_add(TARGETS, odd, &index, NULL, NULL) == NULL && index == 0);
-    CHECK(mail_targets_add(TARGETS, odd, &index, NULL, NULL) == NULL && index == 0);  // again
-    CHECK(mail_targets_add(TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 1);
-    CHECK(mail_targets_add(TARGETS, "bad\r\nname", &index, NULL, NULL) != NULL);
+    CHECK(mail_targets_add(&FS_USER, TARGETS, odd, &index, NULL, NULL) == NULL && index == 0);
+    CHECK(mail_targets_add(&FS_USER, TARGETS, odd, &index, NULL, NULL) == NULL &&
+          index == 0);                                                                // again
+    CHECK(mail_targets_add(&FS_USER, TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 1);
+    CHECK(mail_targets_add(&FS_USER, TARGETS, "bad\r\nname", &index, NULL, NULL) != NULL);
     CHECK(mail_change_move(&change, 2, 0) == NULL);
     targets[0] = odd;
     targets[1] = NULL;                                              // not in this LIST
@@ -469,7 +470,7 @@ TEST(self_targets_come_back) {
     fresh();
     three();
     int index = -1;
-    CHECK(mail_targets_add(TARGETS, "INBOX", &index, NULL, NULL) == NULL);
+    CHECK(mail_targets_add(&FS_USER, TARGETS, "INBOX", &index, NULL, NULL) == NULL);
     CHECK(mail_change_move(&change, 1, (unsigned)index) == NULL);
     targets[index] = "INBOX";
     ntargets = (unsigned)index + 1;
@@ -489,7 +490,7 @@ TEST(a_move_into_the_trash_being_synced) {
     fresh();
     three();
     int index = -1;
-    CHECK(mail_targets_add(TARGETS, "INBOX", &index, NULL, NULL) == NULL);
+    CHECK(mail_targets_add(&FS_USER, TARGETS, "INBOX", &index, NULL, NULL) == NULL);
     CHECK(mail_change_move(&change, 1, (unsigned)index) == NULL);
     targets[index] = "INBOX";
     ntargets = (unsigned)index + 1;
@@ -550,6 +551,53 @@ TEST(a_message_gone_on_the_server_drops_its_change) {
     CHECK(load() && !mail_fstate_find(&st, 1));
 }
 
+// --- the cred (docs/design/ext4.md §4.6 rule 9) --------------------------------------------------
+
+// A copy of `from` at `to`, beside the layer, for a folder placed where the sync doesn't write.
+static bool copy_file(const char *from, const char *to) {
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    size_t got = 0;
+    if (fs_mem_get(from, buf, sizeof(buf), &got) != FS_OK || got > sizeof(buf))
+        return false;
+    return fs_mem_put(to, buf, got) == FS_OK;
+}
+
+// Every card call goes as c->who (mail_targets_add()'s `who`): the folder copied into the
+// protected /var/conf, a user's change is refused there and leaves it as it was, the console's
+// goes through. Under /var/mail both are the same (the tests above, as FS_USER).
+TEST(a_change_goes_as_its_cred) {
+    fresh();
+    three();
+    char name[MAIL_FILE_NAME_MAX + 1], from[128], to[128];
+    mail_maildir_name(1, srv.uidvalidity, 0, name, sizeof(name));
+    snprintf(from, sizeof(from), MAILDIR "/cur/%s", name);
+    snprintf(to, sizeof(to), "/var/conf/box/cur/%s", name);
+    (void)fs_mkdir(&FS_SYSTEM, "/var/conf");
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/conf/box"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/conf/box/cur"), FS_OK);
+    CHECK(copy_file(STATE, "/var/conf/box/INBOX.state") && copy_file(from, to));
+    mail_change_t c = {.who = &FS_USER, .maildir = "/var/conf/box",
+                       .state_file = "/var/conf/box/INBOX.state"};
+    const char *why = mail_change_flag(&c, 1, IMAP_FLAG_SEEN, true);
+    CHECK(why && strstr(why, "can't be written"));
+    fs_stat_t fi;
+    CHECK(fs_stat(&FS_SYSTEM, to, &fi) == FS_OK);                                // not renamed
+    int index = -1;
+    why = mail_targets_add(&FS_USER, "/var/conf/box/folders", "Archive", &index, NULL, NULL);
+    CHECK(why && strstr(why, "can't be written") && index == -1);
+    CHECK(fs_stat(&FS_SYSTEM, "/var/conf/box/folders", &fi) == FS_NOENT);
+    c.who = &FS_CONSOLE;
+    CHECK(mail_change_flag(&c, 1, IMAP_FLAG_SEEN, true) == NULL);
+    CHECK(fs_stat(&FS_SYSTEM, to, &fi) == FS_NOENT);                           // renamed
+    mail_maildir_name(1, srv.uidvalidity, IMAP_FLAG_SEEN, name, sizeof(name));
+    snprintf(to, sizeof(to), "/var/conf/box/cur/%s", name);
+    CHECK(fs_stat(&FS_SYSTEM, to, &fi) == FS_OK);
+    CHECK(mail_targets_add(&FS_CONSOLE, "/var/conf/box/folders", "Archive", &index, NULL,
+                           NULL) == NULL && index == 0);
+    CHECK(mail_change_delete(&c, 1) == NULL);
+    CHECK(fs_stat(&FS_SYSTEM, to, &fi) == FS_NOENT);                           // removed as the console
+}
+
 int main(void) {
     fake_imap_init(&srv);
     RUN(a_change_without_room_for_the_state_is_refused);
@@ -573,6 +621,7 @@ int main(void) {
     RUN(long_uid_sets_are_cut);
     RUN(a_reset_drops_pending_changes);
     RUN(a_message_gone_on_the_server_drops_its_change);
+    RUN(a_change_goes_as_its_cred);
     fake_imap_free(&srv);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);

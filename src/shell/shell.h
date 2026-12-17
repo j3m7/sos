@@ -31,13 +31,16 @@ typedef struct {
     void (*write)(void *ctx, const char *buf, int len);
     void (*logout)(void *ctx);                          // end the session; NULL if not possible
     bool crlf;                                          // translate "\n" to "\r\n" on output
-    bool admin;                                         // may change the configuration
+    bool console;                                       // the serial console (a fact about the channel)
     // Bytes write() can take now without waiting; NULL if it never waits for long.
     int (*write_space)(void *ctx);
     // Output is still queued beyond what one step of a job may print, and going out: the
     // foreground job's next step waits (as input does), so a job that keeps printing doesn't
     // fill the channel's buffer and leave a write to wait under it. NULL: never.
     bool (*out_backlog)(void *ctx);
+    // The wake classes (core/loopwake.h) that come when write_space() has more room: an SSH
+    // session's WAKE_SSH_ROOM(slot). NULL: none, so a job short of room waits SHELL_ROOM_WAIT_US.
+    uint32_t (*room_wake)(void *ctx);
     // The terminal's width in columns, for line editing (docs/design/line-editing.md §3): > 0
     // the width, 0 a terminal of unknown width (80 is assumed), -1 not a terminal (an SSH
     // session without a pty: no cursor editing). NULL: the console, whose width the shell asks
@@ -50,11 +53,17 @@ typedef struct {
 
 typedef struct shell shell_t;
 
+// A shell's user (docs/design/users.md §6.1): root is uid 0, a shell with no user (cron's and
+// Lua's) has SHELL_UID_NOBODY and no name. SHELL_USER_MAX is config.h's CONFIG_USER_NAME_MAX.
+#define SHELL_USER_MAX 16
+#define SHELL_UID_ROOT 0
+#define SHELL_UID_NOBODY 65534
+
 // --- commands --------------------------------------------------------------------------------
 // The command module keeps its commands in tables: shell_execute() looks a command up by name
 // there, and Tab completes the name and the subcommand words from them (shell/complete.h).
 
-#define SHELL_ADMIN  0x01      // offered by Tab only on an admin channel (the command checks too)
+#define SHELL_ROOT   0x01      // offered by Tab only to a root shell (the command checks too)
 #define SHELL_HIDDEN 0x02      // never offered by Tab (an alias, a testing command)
 #define SHELL_PATH   0x04      // the words after it are paths on the SD card: Tab completes them
 #define SHELL_DIR    0x08      // with SHELL_PATH: paths of directories (Tab offers only those)
@@ -73,6 +82,8 @@ typedef struct shell shell_t;
                                // Typed unquoted as the line's first word, the shell drops it and
                                // runs the rest as the line; Tab completes the next word as a
                                // command. Its handler runs only for a quoted or lone word.
+#define SHELL_CONSOLE  0x800   // offered by Tab only on the serial console (the command checks
+                               // too): what sets a board up or brings it back (users.md §8.2)
 
 // A word that may follow a command or another word, e.g. "sync" after "timectl". `words` are the
 // words that may follow this one (NULL: none, or free text Tab can't guess). Arrays of them end
@@ -80,7 +91,7 @@ typedef struct shell shell_t;
 typedef struct shell_word {
     const char *name;
     const struct shell_word *words;
-    unsigned flags;            // SHELL_ADMIN, SHELL_HIDDEN, SHELL_PATH, SHELL_DIR, SHELL_NOSPACE
+    unsigned flags;            // SHELL_ROOT, SHELL_CONSOLE, SHELL_HIDDEN, SHELL_PATH, SHELL_DIR, SHELL_NOSPACE
 } shell_word_t;
 
 // Values a word takes that only the running board knows (key numbers, saved networks, hosts).
@@ -120,7 +131,7 @@ typedef struct {
     void (*run)(shell_t *sh, char *args);
     void (*runv)(shell_t *sh, int argc, char **argv);
     const shell_word_t *words; // words that may follow the name, for Tab
-    unsigned flags;            // SHELL_ADMIN, SHELL_HIDDEN, SHELL_PATH, SHELL_DIR, SHELL_GLOB, ...
+    unsigned flags;            // SHELL_ROOT, SHELL_CONSOLE, SHELL_HIDDEN, SHELL_PATH, SHELL_DIR, ...
 } shell_cmd_t;
 
 // The first entry of the NULL-terminated `tables` that breaks the rule above (neither handler
@@ -158,6 +169,16 @@ typedef void (*shell_key_fn)(shell_t *sh, int key, void *arg);
 #define SHELL_HELD_MAX (16 * 1024)
 #define SHELL_JOB_LINE 48                   // the command line kept for `jobs` and notices
 
+// What a job's last step said about its next (shell_job_ready(), shell_job_wait_*()): not stepped
+// before `at` (0: no wait) unless a wake of a class in `on` came in a pass after `pass`
+// (loop_woken_since()); `ready` beats any wait.
+typedef struct {
+    uint64_t at;
+    uint32_t on;
+    uint32_t pass;
+    bool ready;
+} shell_wait_t;
+
 // What a line owns while it runs (shell_run_job): the foreground's is shell_t's own (`job`); a
 // background job's is parked in its entry and swapped in around its steps, so that inside a step
 // every shell call means what it always did (§3.1); a script's line parks the outer job's
@@ -183,6 +204,7 @@ typedef struct {
     struct shell_sub *route;
     uint32_t owner;             // the line's identity for what it holds board-wide (bigjob,
                                 // shell_job_owner()); 0: not yet
+    shell_wait_t wait;          // what its last step waits for (shell_job_wait_until() etc.)
 } shell_job_t;
 
 typedef enum { SHELL_BG_FREE, SHELL_BG_RUNNING, SHELL_BG_STOPPED, SHELL_BG_DONE } shell_bg_state_t;
@@ -345,7 +367,32 @@ struct shell {
     // The session.
     char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
     unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
+    // Who the shell is (docs/design/users.md §6.1), set when it is bound: root on the console, the
+    // session's user over SSH (shell_set_user()), nobody for the shells of cron and Lua. It stays
+    // with the shell when it moves to another channel (shell_rebind()).
+    uint16_t uid;
+    char user[SHELL_USER_MAX + 1];
 };
+
+// Who may run what (docs/design/users.md §6.1). Two questions that were one bit: is this shell
+// root, a fact about its user; and is it on the serial console, a fact about its channel.
+// Rights go through these two and never read shell_io_t.console directly; only the channel's
+// own business (the console's lock, the log held for a full-screen program, logout with
+// background jobs, cron's session name) reads that field.
+//
+// Where a root shell may act is decided in shell_is_root() alone. For now it is true only for a
+// root shell on the console, so a root shell over SSH can do what any SSH shell can.
+static inline bool shell_is_console(const shell_t *sh) {
+    return sh && sh->io && sh->io->console;
+}
+static inline bool shell_is_root(const shell_t *sh) {
+    return shell_is_console(sh) && sh->uid == SHELL_UID_ROOT;
+}
+// The SHELL_ROOT and SHELL_CONSOLE bits of the words this shell may run, for Tab and the
+// script check (complete_src_t.granted, shell_sub_check_as()).
+static inline unsigned shell_rights(const shell_t *sh) {
+    return (shell_is_root(sh) ? SHELL_ROOT : 0u) | (shell_is_console(sh) ? SHELL_CONSOLE : 0u);
+}
 
 #define SHELL_PIPE_MAX (32 * 1024)  // the capture for `| more` takes this much at most
 #define SHELL_FILE_SPACE 4096       // shell_write_space() when the line ends in `> path`
@@ -358,6 +405,10 @@ void shell_init(shell_t *sh, const shell_io_t *io, void *ctx);
 // firmware version. Follow with shell_show_input() for the prompt.
 void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx);
 void shell_greet(shell_t *sh);
+
+// Who the bound shell is: an SSH session's user, after shell_bind() (which makes the console's
+// shell root and any other nobody). `name` is cut to SHELL_USER_MAX characters.
+void shell_set_user(shell_t *sh, uint16_t uid, const char *name);
 
 // Move a shell to another channel (a detached SSH shell, docs/design/ssh-detach.md): only the
 // old channel's input decoding is reset; the job, a question, typed-ahead input, the line being
@@ -526,7 +577,7 @@ const shell_cmd_t *const *shell_command_tables(const shell_t *sh);
 // shell_command_tables(NULL) for test builds that have no lock.
 const shell_cmd_t *const *shell_all_tables(void);
 
-// Start the console (the admin channel) on a shell that was bound with shell_bind(): ask for
+// Start the console on a shell that was bound with shell_bind(): ask for
 // the console password, or open it if none is set (shell/login.h). Implemented by shell.c.
 void shell_console_start(shell_t *console);
 
@@ -590,16 +641,42 @@ void shell_show_input(shell_t *sh);
 // typed meanwhile is kept and processed afterwards (like a terminal's type-ahead); Ctrl-C
 // cancels the job and drops it.
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg);
-// A job step about to return true calls this when its next step has card or CPU work ready now
-// (the next entries of a directory, the next block of a file): the main loop then skips this
-// pass's 5 ms sleep, so a job that does one item a step isn't paced by the sleep (#1079). Every
-// poll still runs each pass, one step per job, in turn. Never from a step that waits (a network
-// read with nothing yet, a pager or editor waiting for keys, a timer, output room): that would
-// spin the loop for nothing. Any shell, foreground or background; the flag is the pass's.
-void shell_hurry(shell_t *sh);
-// For the main loop, once a pass: true if a step asked for no sleep since the last call, which
-// clears it.
-bool shell_hurry_take(void);
+// What a step about to return true (more to do) may say about its next step
+// (docs/design/wake-on-event.md §3.4). Without a call, the job is stepped again within 5 ms in
+// the foreground, and its turn in the background comes as soon, as the loop's old sleep paced it. Several calls in one step combine: ready
+// beats every wait; of the times, the earliest wins; an event wait with a time ends at either.
+// The wait lives in the job (it moves with it to and from the background) and is cleared at the
+// start of each step. Input ends any wait: Ctrl-C and Ctrl-Z, and every key of a raw-mode job.
+// Every cancel gets its step. A pipeline waits only while each of its running commands waits (a
+// command reading an empty ring waits on the one before it); a script's line passes its wait on to
+// the script. Cron steps its task every pass, wait or not, and its passes come as the wait says.
+//
+// Work is ready now: card or CPU work (the next entries of a directory, the next block of a file),
+// so the main loop skips this pass's sleep and the job isn't paced by it (#1079). Never from a step
+// that waits for something (a network read with nothing yet, keys, a timer, output room): that
+// would spin the loop for nothing. It calls loop_due_now() (core/loopwake.h).
+void shell_job_ready(shell_t *sh);
+// Don't step it before `at_us` (shell_now_us()'s clock): `tail -f`'s next look, `watch`'s next run.
+void shell_job_wait_until(shell_t *sh, uint64_t at_us);
+// Its output has no room: the shell picks the wait from where the output goes. None into a
+// pipeline's ring (the next command, stepped in the same job, empties it), a file or a capture;
+// else until the channel's room wake (shell_io_t.room_wake: an SSH session's ACKs; a background
+// job's ring shown or freed) or `until_us`, and SHELL_ROOM_WAIT_US at most where nothing wakes
+// for the room (the console).
+#define SHELL_ROOM_WAIT_US 1000u
+void shell_job_wait_room(shell_t *sh, uint64_t until_us);
+// The longest wait without a timeout of the job's own (decision 7).
+#define SHELL_WAIT_MAX_US 1000000u
+// Room for `need` bytes? If not, the job waits for room (shell_job_wait_room(), up to
+// SHELL_WAIT_MAX_US) and the step returns true: `if (!shell_job_room(sh, LINE)) return true;`.
+bool shell_job_room(shell_t *sh, int need);
+// Until a wake of one of `classes` (core/loopwake.h's WAKE_*) comes, or `until_us`. The time is
+// required: the job's own timeout if it has one, else at most 1 s from now (decision 7), so a
+// lost or unlisted wake costs at most that.
+void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until_us);
+// After stepping a job outside the shell's own polls (cron's task): tell the loop when its next
+// step is due, as the step's wait says.
+void shell_job_due(shell_t *sh);
 bool shell_job_running(const shell_t *sh);
 // A raw-mode job (shell_run_raw) owns the screen: nothing else should write to this shell.
 bool shell_raw_mode(const shell_t *sh);
@@ -662,9 +739,11 @@ unsigned shell_width(shell_t *sh);
 bool shell_has_terminal(shell_t *sh);
 int shell_write_space(shell_t *sh);
 
-// For commands outside shell.c that change the configuration: true on an admin channel (the
-// console), else false after saying why; and settings_save(), saying so if it fails.
-bool shell_require_admin(shell_t *sh);
+// For commands outside shell.c: true for a root shell (shell_require_root()) or on the serial
+// console (shell_require_console(); only what sets a board up or brings it back, §8.2), else
+// false after saying why. And settings_save(), saying so if it fails.
+bool shell_require_root(shell_t *sh);
+bool shell_require_console(shell_t *sh);
 void shell_save_settings(shell_t *sh);
 
 // The channel is gone (session ended): cancel a running job so it frees its resources, answer
@@ -767,13 +846,14 @@ typedef enum {
 
 // Check a line before it is run as an inner line: it splits (quotes), doesn't end in `&`, has a
 // command, and each command in it is known, may run without a terminal (not SHELL_SCREEN, no
-// `| more`) and, on a shell that isn't the console, isn't flagged SHELL_ADMIN, nor any of its
-// words. NULL when it passes, else why, in `why` (`size` bytes) or a static text. The commands'
+// `| more`) and isn't flagged SHELL_ROOT or SHELL_CONSOLE unless the shell may run those (nor
+// are any of its words). NULL when it passes, else why, in `why` (`size` bytes) or a static text. The commands'
 // own checks at run time still apply (the tables' flags only see the words they list).
 const char *shell_sub_check(shell_t *sh, const char *line, char *why, size_t size);
 // The same check against the rights given, not a shell's: `cron add` on the console checks what
-// will run on cron's non-admin runner (docs/design/cron.md §3.2) without touching its own shell.
-const char *shell_sub_check_as(bool admin, const char *line, char *why, size_t size);
+// will run on cron's runner, which has no rights (docs/design/cron.md §3.2), without touching its
+// own shell. `granted` is the SHELL_ROOT and SHELL_CONSOLE bits the line may use (0: neither).
+const char *shell_sub_check_as(unsigned granted, const char *line, char *why, size_t size);
 
 // Start `line` as an inner line of the running job (from its step or its command). s->depth is
 // the caller's to set. The line is copied into s->line.

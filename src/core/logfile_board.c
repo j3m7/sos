@@ -18,6 +18,7 @@
 #include "core/resetwhy.h"
 #include "core/settings.h"
 #include "core/version.h"
+#include "files/files.h"
 #include "files/sdcard.h"
 #include "time/timesync.h"
 
@@ -41,7 +42,7 @@ static void boot_text(char *buf, size_t len) {
 static void retry_mount(void) { sdcard_mount_retry(); }
 
 static const logfile_hooks_t hooks = {
-    now_us, wall_us, sdcard_mounted, sdcard_generation, logfile_fat_append, boot_text,
+    now_us, wall_us, sdcard_mounted, files_card_last, logfile_fat_append, boot_text,
     retry_mount, logfile_fat_rotate_file, logfile_fat_load_rotated, logfile_fat_save_rotated,
     sdcard_last_mount_us, logfile_fat_temporary,
 };

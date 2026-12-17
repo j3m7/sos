@@ -25,9 +25,18 @@
 #include "shell/shell.h"
 #include "shell/words.h"
 #include "test.h"
+#include "core/loopwake.h"
 #include "vt_model.h"
 #include "script_fake_fs.h"
 #include "stub_glob_fs.h"
+
+// The main loop's check at a pass's end (core/loopwake.h): did a step ask for no sleep? The next
+// pass's start clears it, as loop_pass_begin() does on the board.
+static bool hurry_take(void) {
+    bool hurried = loop_due_at() == 0;
+    (void)loop_pass_begin();
+    return hurried;
+}
 
 // --- fake channel ----------------------------------------------------------------------------
 
@@ -100,7 +109,7 @@ static const shell_io_t io_user = {         // an SSH session without a pty, wit
 static const shell_io_t io_admin = {        // the console: its lock (login_gate below), and
                                             // Tab offers admin commands too
     .name = "console", .read = fake_read, .write = fake_write, .logout = NULL, .crlf = false,
-    .admin = true,
+    .console = true,
 };
 
 // --- fake command module ---------------------------------------------------------------------
@@ -140,7 +149,7 @@ static bool hurry_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     if (--hurry_left == 0)
         return false;
-    shell_hurry(sh);
+    shell_job_ready(sh);
     return true;
 }
 
@@ -238,6 +247,7 @@ void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
 static char tee_card[2 * SHELL_PIPE_MAX + 64];
 static size_t tee_len;
 static char tee_path[PIPE_FILE_PATH];       // the path opened
+static const shell_t *tee_shell;            // the shell it was opened as
 static char tee_checked[PIPE_FILE_PATH];    // the path last checked
 static bool tee_append, tee_refuse, tee_open_now;
 static int tee_full_at;                     // the write that would pass this size fails (0: never)
@@ -254,9 +264,11 @@ bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint
     return true;
 }
 
-pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card, const char **why) {
+pipe_file_t *pipe_file_open(shell_t *s, const char *path, bool append, uint32_t card,
+                            const char **why) {
     (void)why;
     CHECK_EQ(card, 1);
+    tee_shell = s;
     snprintf(tee_path, sizeof(tee_path), "%s", path);
     tee_append = append;
     tee_open_now = true;
@@ -443,6 +455,9 @@ static char rd_got[40000];
 static size_t rd_len;
 static int rd_cancels;
 static bool rd_quick, rd_echo;                // rdecho: a line out for each piece read
+static int rd_reads = 4;                      // reads of up to 600 bytes a step (rd_slow: 1)
+
+static bool rd_room;                        // "rdroom": asks for room first, as a printer does
 
 static bool fake_rd(shell_t *s, void *arg, bool cancel) {
     (void)arg;
@@ -450,7 +465,9 @@ static bool fake_rd(shell_t *s, void *arg, bool cancel) {
         rd_cancels++;
         return false;
     }
-    for (int i = 0; i < 4; i++) {
+    if (rd_room)
+        (void)shell_write_space(s);
+    for (int i = 0; i < rd_reads; i++) {
         char buf[600];
         int n = shell_read_in(s, buf, sizeof(buf));
         if (n == 0)
@@ -484,7 +501,85 @@ static bool pattern_ok(const char *buf, size_t len) {
     return true;
 }
 
+// Waits for jobs (wake-on-event.md §3.4). "nap <ms>": a job that, each step, waits <ms> before
+// its next (nap_left steps, then it ends). "napev": waits for WAKE_CORE1, or 1 s. "napr": waits,
+// then says it has work ready after all. "rawnap": a raw-mode job that waits 10 s a step.
+static int nap_steps, nap_cancels, nap_left;
+static unsigned nap_ms;
+static bool nap_event, nap_ready;
+
+static bool fake_nap(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel) {
+        nap_cancels++;
+        return false;
+    }
+    nap_steps++;
+    if (--nap_left <= 0)
+        return false;
+    if (nap_event)
+        shell_job_wait_event(s, WAKE_CORE1, shell_now_us() + 1000000);
+    else
+        shell_job_wait_until(s, shell_now_us() + (uint64_t)nap_ms * 1000);
+    if (nap_ready)
+        shell_job_ready(s);
+    return true;
+}
+
+static int rawnap_keys;
+static void fake_rawnap_key(shell_t *s, int key, void *arg) {
+    (void)s, (void)key, (void)arg;
+    rawnap_keys++;
+}
+
+static void nap_reset(int steps) {
+    nap_steps = nap_cancels = rawnap_keys = 0;
+    nap_left = steps;
+    nap_ms = 100;
+    nap_event = nap_ready = false;
+}
+
+// "roomjob": prints a line once its output has room for 64 bytes (shell_job_room()).
+static int room_steps;
+static bool fake_roomjob(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    room_steps++;
+    if (!shell_job_room(s, 64))
+        return true;
+    shell_write(s, "room\n", 5);
+    return false;
+}
+
+static int nap_command(shell_t *s, const char *cmd) {
+    if (!strcmp(cmd, "roomjob")) {
+        room_steps = 0;
+        shell_run_job(s, fake_roomjob, NULL);
+        return 1;
+    }
+    if (!strncmp(cmd, "nap ", 4)) {
+        nap_ms = (unsigned)atoi(cmd + 4);
+        shell_run_job(s, fake_nap, NULL);
+        return 1;
+    }
+    if (!strcmp(cmd, "napev") || !strcmp(cmd, "napr")) {
+        nap_event = !strcmp(cmd, "napev");
+        nap_ready = !strcmp(cmd, "napr");
+        shell_run_job(s, fake_nap, NULL);
+        return 1;
+    }
+    if (!strcmp(cmd, "rawnap")) {
+        nap_ms = 10000;
+        shell_run_raw(s, fake_nap, fake_rawnap_key, NULL);
+        return 1;
+    }
+    return 0;
+}
+
 static int chain_command(shell_t *s, const char *cmd) {
+    if (nap_command(s, cmd))
+        return 1;
     if (!strncmp(cmd, "src ", 4) || !strcmp(cmd, "srcfail") || !strncmp(cmd, "srcmsg ", 7)) {
         src_fail = !strcmp(cmd, "srcfail");
         src_say = !strncmp(cmd, "srcmsg ", 7);
@@ -513,13 +608,16 @@ static int chain_command(shell_t *s, const char *cmd) {
         shell_job_failed(s);
         return 1;
     }
-    if (!strcmp(cmd, "rd") || !strcmp(cmd, "rdq") || !strcmp(cmd, "rdecho")) {
+    if (!strcmp(cmd, "rd") || !strcmp(cmd, "rdq") || !strcmp(cmd, "rdecho") ||
+        !strcmp(cmd, "rdslow") || !strcmp(cmd, "rdstuck") || !strcmp(cmd, "rdroom")) {
         if (!shell_input_piped(s)) {
             shell_printf(s, "usage: <command> | rd\n");
             return 1;
         }
+        rd_reads = !strcmp(cmd, "rdslow") ? 1 : !strcmp(cmd, "rdstuck") ? 0 : 4;
         rd_quick = !strcmp(cmd, "rdq");
         rd_echo = !strcmp(cmd, "rdecho");
+        rd_room = !strcmp(cmd, "rdroom");
         rd_len = 0;
         rd_cancels = 0;
         shell_run_job(s, fake_rd, NULL);
@@ -723,7 +821,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         return true;
     }
     if (!strcmp(argv[0], "needadmin")) {    // checks the channel's rights itself, as shell.c's
-        if (!sh->io->admin) {               // configuration commands do (not flagged)
+        if (!sh->io->console) {               // configuration commands do (not flagged)
             shell_eprintf(sh, "configuration can only be changed on the serial console\n");
             shell_job_failed(sh);
         } else {
@@ -969,7 +1067,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
 #define C(name) {name, NULL, NULL, NULL, 0}
 static const shell_word_t t_levels[] = {W("err"), W("warning"), {0}};
 static const shell_word_t t_time[] = {
-    {"sync", (const shell_word_t[]){{"sntp", NULL, SHELL_ADMIN}, {0}}, 0},
+    {"sync", (const shell_word_t[]){{"sntp", NULL, SHELL_ROOT}, {0}}, 0},
     {"server", (const shell_word_t[]){W("default"), {0}}, 0},
     {"secret", NULL, SHELL_HIDDEN},
     W("stats"),
@@ -994,7 +1092,7 @@ static const shell_word_t t_key[] = {{"del", SHELL_VALUES_OF(t_keys), 0}, {0}};
 static const shell_word_t t_log[] = {{"console", t_levels, 0}, {"history", t_levels, 0}, {0}};
 static const shell_cmd_t t_commands[] = {
     C("help"), C("hostname"), {"timectl", NULL, NULL, t_time, 0},
-    {"setup", NULL, NULL, NULL, SHELL_ADMIN}, {"?", NULL, NULL, NULL, SHELL_HIDDEN},
+    {"setup", NULL, NULL, NULL, SHELL_ROOT}, {"?", NULL, NULL, NULL, SHELL_HIDDEN},
     {"web", NULL, NULL, t_http, 0},
     {"key", NULL, NULL, t_key, 0}, {0}};
 static const shell_word_t t_lua[] = {{"-b", NULL, SHELL_PATH}, W("ps"), {0}};
@@ -1021,7 +1119,10 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
     {"rd", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdq", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdno", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
-    {"rdecho", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN}, {0}};
+    {"rdecho", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"rdslow", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"rdstuck", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"rdroom", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN}, {0}};
 // The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_script[] = {
@@ -1029,9 +1130,11 @@ static const shell_cmd_t t_script[] = {
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("probe"), H("ctl"), H("src"),
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("rejoin"), {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
-    H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"),
+    H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"), H("nap"), H("napev"), H("napr"),
+    H("rawnap"),
     {"time", NULL, NULL, NULL, SHELL_PREFIX | SHELL_HIDDEN},
-    {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN}, {0}};
+    {"admincmd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN},
+    {"consolecmd", NULL, NULL, NULL, SHELL_CONSOLE | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, t_script, NULL};
 static bool no_tables;          // as on a locked console
 
@@ -1151,6 +1254,13 @@ static int fake_write_space(void *ctx) { (void)ctx; return fake_space; }
 static const shell_io_t io_space = {
     .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = false,
     .write_space = fake_write_space,
+};
+
+// An SSH session's room comes with its own class (sshd.c's session_room_wake()).
+static uint32_t fake_room_wake(void *ctx) { (void)ctx; return WAKE_SSH_ROOM(0); }
+static const shell_io_t io_room = {
+    .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = false,
+    .write_space = fake_write_space, .room_wake = fake_room_wake,
 };
 
 static bool fake_backlog;
@@ -2157,6 +2267,7 @@ TEST(pipe_to_tee_writes_the_file_and_shows_the_output) {
     CHECK_OUT("cmd | tee /f\r\n<cmd>\r\nsos> ");
     CHECK(!strcmp(tee_card, "<cmd>\n"));        // the file has the raw bytes
     CHECK(!strcmp(tee_path, "/f") && !tee_append && !tee_open_now);
+    CHECK(tee_shell == &sh);                    // opened as the line's shell (files_cred())
     CHECK(!piped_now());
     clear_out();
     type("cmd | tee -a /f | grep -v cm\r");     // after tee, a filter still filters
@@ -2314,6 +2425,316 @@ TEST(pipe_to_tee_cancelled_by_ctrl_c_leaves_the_partial_file) {
     CHECK(!tee_open_now && !piped_now());
 }
 
+// --- waits for jobs (wake-on-event.md §3.4) --------------------------------------------------
+
+static void idle(int passes);
+
+// A foreground job that waits for a time isn't stepped before it; then it is, once.
+TEST(wait_until_holds_a_foreground_job_until_its_time) {
+    start(&io_plain);
+    pass_us = 5000;                             // the loop's passes, 5 ms apart
+    nap_reset(4);
+    type("nap 100\r");
+    idle(1);                                    // its first step: wait 100 ms
+    CHECK_EQ(nap_steps, 1);
+    idle(18);                                   // 90 ms on: still held
+    CHECK_EQ(nap_steps, 1);
+    idle(3);
+    CHECK_EQ(nap_steps, 2);                     // stepped at its time, and waits again
+    idle(5);
+    CHECK_EQ(nap_steps, 2);
+    type("\x03");
+    CHECK_EQ(nap_cancels, 1);
+    CHECK(!sh.job.fn);
+}
+
+// Ctrl-C ends the wait at once, as input does; typeahead doesn't (the job doesn't read it).
+TEST(ctrl_c_ends_a_wait_and_typeahead_does_not) {
+    start(&io_plain);
+    pass_us = 5000;
+    nap_reset(100);
+    type("nap 10000\r");
+    idle(1);
+    CHECK_EQ(nap_steps, 1);
+    type("ls");                                 // kept for the prompt: no step
+    CHECK_EQ(nap_steps, 1);
+    type("\x03");                               // the cancel step, 10 s early
+    CHECK_EQ(nap_cancels, 1);
+    CHECK(!sh.job.fn);
+}
+
+// Ready beats a wait made in the same step: stepped every pass.
+TEST(ready_beats_a_wait) {
+    start(&io_plain);
+    pass_us = 5000;
+    nap_reset(6);
+    type("napr\r");
+    idle(8);
+    CHECK_EQ(nap_steps, 6);
+    CHECK(!sh.job.fn);
+}
+
+// An event wait ends with a wake of its class taken by a later pass, not one of another class,
+// and at its deadline at the latest (decision 2, decision 7).
+TEST(event_wait_ends_on_its_class_or_its_deadline) {
+    start(&io_plain);
+    pass_us = 5000;
+    nap_reset(100);
+    (void)loop_pass_begin();
+    type("napev\r");
+    idle(1);
+    CHECK_EQ(nap_steps, 1);
+    loop_wake(WAKE_CONSOLE);                    // another class
+    (void)loop_pass_begin();
+    idle(2);
+    CHECK_EQ(nap_steps, 1);
+    loop_wake(WAKE_CORE1);                      // came during the step's pass: the next takes it
+    idle(1);
+    CHECK_EQ(nap_steps, 1);                     // not taken yet
+    (void)loop_pass_begin();
+    idle(1);
+    CHECK_EQ(nap_steps, 2);                     // ended, and it waits again
+    (void)loop_pass_begin();
+    idle(150);                                  // 750 ms: no wake
+    CHECK_EQ(nap_steps, 2);
+    idle(60);                                   // past its 1 s
+    CHECK_EQ(nap_steps, 3);
+    type("\x03");
+    CHECK_EQ(nap_cancels, 1);
+}
+
+// A waiting background job takes no turn: the busy one beside it gets every pass.
+TEST(waiting_background_jobs_take_no_turns) {
+    start(&io_plain);
+    pass_us = 5000;
+    nap_reset(1000);
+    type("nap 500 &\r");
+    type("nap 500 &\r");
+    idle(2);                                    // each has had its first step: both wait
+    int naps = nap_steps;
+    CHECK_EQ(naps, 2);
+    job_steps = 40;
+    job_silent = 1000;
+    job_calls = 0;
+    type("job &\r");
+    idle(40);                                   // 200 ms: the naps are held throughout
+    CHECK_EQ(nap_steps, naps);
+    CHECK_EQ(job_calls, 40);                    // one step a pass
+    idle(70);                                   // past 500 ms: each nap steps once more
+    CHECK_EQ(nap_steps, naps + 2);
+    shell_end(&sh);
+    CHECK_EQ(nap_cancels, 2);                   // the session's end cancels them, waits or not
+    job_silent = 0;
+}
+
+// `kill` gets its cancel step to a waiting background job.
+TEST(kill_ends_a_waiting_background_job) {
+    start(&io_plain);
+    pass_us = 5000;
+    nap_reset(1000);
+    type("nap 10000 &\r");
+    idle(2);
+    type("kill %1\r");
+    CHECK_EQ(nap_cancels, 1);
+    idle(2);
+    shell_end(&sh);
+}
+
+// A pipeline waits while every command waits: one reading an empty ring waits on its writer.
+// One whose writer has work runs every pass.
+TEST(a_line_waits_only_while_every_command_waits) {
+    start(&io_plain);
+    pass_us = 5000;
+    nap_reset(1000);
+    type("nap 100 | rd\r");
+    idle(2);
+    CHECK(sh.job.chain != NULL);
+    int naps = nap_steps;
+    CHECK(sh.job.wait.at != 0);                 // the line waits as nap does
+    idle(15);
+    CHECK_EQ(nap_steps, naps);
+    idle(10);
+    CHECK_EQ(nap_steps, naps + 1);
+    type("\x03");
+    CHECK(!sh.job.fn);
+    // A reader that doesn't ask its ring for input (as Lua serving core 1 doesn't) isn't held by
+    // its writer's wait: the line is stepped every pass, as before.
+    start(&io_plain);
+    pass_us = 5000;
+    nap_reset(1000);
+    type("nap 100 | rdstuck\r");
+    idle(2);
+    CHECK(sh.job.chain != NULL);
+    CHECK_EQ(sh.job.wait.at, 0);
+    type("\x03");
+    CHECK(!sh.job.fn);
+    // Nor is one offered no room for its output: held for room, it is stepped every pass (room
+    // waits are phase 3's). With room, the same reader waits on its writer.
+    for (int room = 0; room < 2; room++) {
+        start(&io_space);
+        fake_space = room ? 4096 : 0;
+        pass_us = 5000;
+        nap_reset(1000);
+        type("nap 100 | rdroom\r");
+        idle(2);
+        CHECK(sh.job.chain != NULL);
+        CHECK(room ? sh.job.wait.at != 0 : sh.job.wait.at == 0);
+        type("\x03");
+        CHECK(!sh.job.fn);
+    }
+    fake_space = -1;
+    start(&io_plain);
+    type("src 20000 | rd\r");
+    for (int i = 0; i < 200 && sh.job.fn; i++) {
+        CHECK_EQ(sh.job.wait.at, 0);            // never a wait
+        type("");
+    }
+    CHECK_EQ(rd_len, 20000);
+}
+
+// A script's line passes its wait on to the script, in the foreground and the background.
+TEST(a_scripts_line_waits_as_the_script) {
+    for (int bg = 0; bg < 2; bg++) {
+        start(&io_plain);
+        pass_us = 5000;
+        ff_reset();
+        ff_put("/s", "nap 100\n");
+        nap_reset(3);
+        if (bg)
+            type("sh /s &\r");
+        else
+            type("sh /s\r");
+        for (int i = 0; i < 10 && !nap_steps; i++)
+            idle(1);
+        CHECK_EQ(nap_steps, 1);
+        idle(15);                               // 75 ms
+        CHECK_EQ(nap_steps, 1);
+        idle(10);
+        CHECK_EQ(nap_steps, 2);
+        idle(25);
+        CHECK_EQ(nap_steps, 3);                 // the line ended
+        idle(5);
+        CHECK(!sh.job.fn && !sh.jobs.tab[0].job.fn);
+        shell_end(&sh);
+    }
+}
+
+// A raw-mode job: every key ends its wait.
+TEST(a_key_ends_a_raw_jobs_wait) {
+    start(&io_plain);
+    pass_us = 5000;
+    nap_reset(100);
+    type("rawnap\r");
+    idle(1);
+    CHECK_EQ(nap_steps, 1);
+    idle(5);
+    CHECK_EQ(nap_steps, 1);
+    type("x");
+    CHECK_EQ(rawnap_keys, 1);
+    CHECK_EQ(nap_steps, 2);
+    shell_raw_key(&sh, KEY_RESIZED);            // a resize, delivered from outside
+    idle(1);
+    CHECK_EQ(nap_steps, 3);
+    shell_end(&sh);
+}
+
+// A background line with a file stage waits half a second at most: its tick (the file's sync)
+// runs only in its steps.
+TEST(a_waiting_line_with_a_file_still_ticks) {
+    start(&io_plain);
+    pass_us = 5000;
+    nap_reset(1000);
+    type("nap 10000 > /f &\r");
+    idle(2);
+    CHECK(sh.jobs.tab[0].job.fn != NULL);
+    uint64_t at = sh.jobs.tab[0].job.wait.at;
+    CHECK(at != 0 && at <= fake_now_us + 500000);
+    int naps = nap_steps;
+    idle(90);                                   // 450 ms: still held
+    CHECK_EQ(nap_steps, naps);
+    idle(20);                                   // past 500 ms: stepped (and ticked), not at 10 s
+    CHECK_EQ(nap_steps, naps + 1);
+    shell_end(&sh);
+}
+
+// Phase 3: a job's next step tells the loop when it is due. A job that said nothing is due within
+// 5 ms (the old sleep); a waiting one at its time; a new one at once.
+TEST(a_jobs_next_step_is_the_loops_due_time) {
+    start(&io_plain);
+    pass_us = 0;
+    fake_now_us = 1000000;
+    job_steps = 3;
+    job_silent = 1000;
+    (void)loop_pass_begin();
+    type("job\r");
+    CHECK_EQ(loop_due_at(), 0);                 // its first step: the next pass
+    (void)loop_pass_begin();
+    feed("");                                   // a step that says nothing
+    CHECK_EQ(loop_due_at(), fake_now_us + 5000);
+    for (int i = 0; i < 10 && sh.job.fn; i++)
+        type("");
+    job_silent = 0;
+    nap_reset(3);
+    type("nap 100\r");
+    (void)loop_pass_begin();
+    feed("");
+    CHECK_EQ(loop_due_at(), fake_now_us + 100000);
+    (void)loop_pass_begin();
+    feed("");                                   // held: still its time
+    CHECK_EQ(loop_due_at(), fake_now_us + 100000);
+    type("\x03");
+}
+
+// Room on an SSH channel comes with its room class: a job short of room waits for it, not for
+// input, and for 1 s at the latest.
+TEST(a_job_short_of_room_waits_for_its_channels_room_wake) {
+    start(&io_room);
+    pass_us = 5000;
+    fake_space = 0;
+    (void)loop_pass_begin();
+    type("roomjob\r");
+    idle(1);
+    CHECK_EQ(room_steps, 1);
+    CHECK_EQ(sh.job.wait.on, WAKE_SSH_ROOM(0));
+    idle(10);
+    CHECK_EQ(room_steps, 1);                    // held
+    loop_wake(WAKE_SSH_IN(0));                  // input is not room
+    (void)loop_pass_begin();
+    idle(2);
+    CHECK_EQ(room_steps, 1);
+    loop_wake(WAKE_SSH_ROOM(0));
+    (void)loop_pass_begin();
+    idle(1);
+    CHECK_EQ(room_steps, 2);                    // woken: still no room, waits again
+    idle(210);                                  // past 1 s without a wake
+    CHECK_EQ(room_steps, 3);
+    fake_space = 1000;
+    loop_wake(WAKE_SSH_ROOM(0));
+    (void)loop_pass_begin();
+    idle(1);
+    CHECK_EQ(room_steps, 4);
+    CHECK(!sh.job.fn);
+    fake_space = -1;
+}
+
+// A channel with no room wake (the console) waits SHELL_ROOM_WAIT_US.
+TEST(a_job_short_of_room_without_a_room_wake_waits_a_short_time) {
+    start(&io_space);
+    pass_us = 500;
+    fake_space = 0;
+    type("roomjob\r");
+    idle(1);
+    CHECK_EQ(room_steps, 1);
+    CHECK_EQ(sh.job.wait.on, 0u);
+    CHECK(sh.job.wait.at <= fake_now_us + SHELL_ROOM_WAIT_US);
+    idle(1);
+    CHECK_EQ(room_steps, 1);                    // 0.5 ms on: held
+    idle(2);
+    CHECK_EQ(room_steps, 2);                    // past 1 ms
+    type("\x03");
+    fake_space = -1;
+}
+
 // --- lines of several commands (docs/design/binary-pipes.md) -------------------------------
 
 // Step the line until it ends (at most `max` passes).
@@ -2334,6 +2755,54 @@ TEST(chain_passes_the_bytes_exactly_and_paces_the_writer) {
     CHECK_OUT("src 20000 | rd\nrd: 20000 bytes\nsos> ");
     CHECK(sh.job.chain == NULL && !sh.job.fn && !piped_now());
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// wake-on-event.md §3.1: passes after which the loop skips its sleep, stepping the line until it
+// ends or `max` passes, as the main loop takes the flag.
+static int chain_hurries(int max) {
+    (void)hurry_take();
+    int n = 0;
+    for (int i = 0; i < max && sh.job.fn; i++) {
+        type("");
+        n += hurry_take();
+    }
+    return n;
+}
+
+// A reader that keeps up: its writer always has room, and nothing hurries the line.
+TEST(chain_with_room_to_spare_sleeps_between_passes) {
+    start(&io_space);
+    fake_space = 100000;
+    type("src 20000 | rd\r");
+    CHECK_EQ(chain_hurries(200), 0);
+    CHECK_EQ(rd_len, 20000);
+}
+
+// A reader slower than its writer: once the writer is offered under half the ring, every step in
+// which the reader drains it hurries, so the writer's room comes back without a sleep.
+TEST(chain_reader_draining_a_short_ring_hurries) {
+    start(&io_space);
+    fake_space = 100000;
+    type("src 40000 | rdslow\r");
+    int hurried = chain_hurries(400);
+    CHECK(!sh.job.fn);
+    CHECK_EQ(rd_len, 40000);
+    CHECK(hurried > 0);
+    // Not before the ring passed half full: the writer runs about 57 steps (700 bytes each), and
+    // gains 100 bytes a step on the reader, so about 20 of them come first.
+    CHECK(hurried < 45);
+}
+
+// A reader that takes nothing: the writer's ring stays full, and with no bytes moved the line
+// doesn't hurry, however short the writer's room.
+TEST(chain_with_a_stuck_reader_does_not_hurry) {
+    start(&io_space);
+    fake_space = 100000;
+    type("src 40000 | rdstuck\r");
+    CHECK_EQ(chain_hurries(50), 0);
+    CHECK(sh.job.fn != NULL);
+    type("\x03");
+    CHECK(!sh.job.fn);
 }
 
 // A producer that isn't a job writes everything at once: the ring takes it (up to 32 KB).
@@ -3536,8 +4005,6 @@ TEST(a_capture_short_of_memory_asks_the_directory_tables) {
     sram_done();
 }
 
-static void idle(int passes);
-
 // watch's line from several words (shell_args_line()): quoted again where typed quoted, so a
 // bare pattern is a pattern again at each run and a quoted one stays text; an expanded word
 // (here, as a SHELL_GLOB command gets it) is a name; outside a handler's start every word is
@@ -3908,6 +4375,24 @@ TEST(busy_while_job_or_type_ahead) {
     CHECK(!shell_busy(&sh));
 }
 
+// Input typed during a job that ends in this pass runs in the next pass at once: nothing else
+// wakes the loop for it (it has been read), and the console's prompt brings no ACK.
+TEST(a_line_typed_during_a_job_that_ends_is_due_at_once) {
+    start(&io_plain);
+    job_steps = 2;
+    job_partial = false;
+    feed("job\rls\r");
+    (void)hurry_take();
+    while (shell_job_running(&sh)) {
+        CHECK(sh.ahead.len > 0);
+        feed("");
+    }
+    CHECK(sh.ahead.len > 0);                    // the job ended; "ls" still to run
+    CHECK(hurry_take());
+    feed("");                                   // "ls" runs
+    CHECK(!shell_busy(&sh));
+}
+
 TEST(full_type_ahead_leaves_input_unread) {
     static char lots[SHELL_LINE_MAX + 100];
     start(&io_plain);
@@ -4072,20 +4557,20 @@ TEST(raw_job_gets_rest_of_command_read) {
 // pass's (taking it clears it).
 TEST(hurry_is_cleared_by_taking_it) {
     start(&io_plain);
-    (void)shell_hurry_take();
-    CHECK(!shell_hurry_take());
-    shell_hurry(&sh);
-    CHECK(shell_hurry_take());
-    CHECK(!shell_hurry_take());                         // the next pass sleeps again
+    (void)hurry_take();
+    CHECK(!hurry_take());
+    shell_job_ready(&sh);
+    CHECK(hurry_take());
+    CHECK(!hurry_take());                         // the next pass sleeps again
 }
 
 // Polls until the job ends, taking the flag after each pass as the main loop does: how many
 // passes asked for no sleep.
 static int hurried_passes(void) {
-    int hurried = shell_hurry_take();                   // the pass that started it
+    int hurried = hurry_take();                   // the pass that started it
     for (int i = 0; i < 20 && shell_job_running(&sh); i++) {
         feed("");
-        hurried += shell_hurry_take();
+        hurried += hurry_take();
     }
     CHECK(!shell_job_running(&sh));
     return hurried;
@@ -4093,17 +4578,17 @@ static int hurried_passes(void) {
 
 TEST(a_job_with_items_ready_hurries_until_its_last_step) {
     start(&io_plain);
-    (void)shell_hurry_take();
+    (void)hurry_take();
     type("hurryjob\r");
-    CHECK_EQ(hurried_passes(), 2);                      // three items: no sleep after 1 and 2
-    CHECK(!shell_hurry_take());                         // the job has ended: sleep again
+    CHECK_EQ(hurried_passes(), 3);          // its first step, then three items: none after 3
+    CHECK(!hurry_take());                         // the job has ended: sleep again
 }
 
-TEST(a_waiting_job_never_hurries) {
+TEST(a_waiting_job_hurries_only_for_its_first_step) {
     start(&io_plain);
-    (void)shell_hurry_take();
+    (void)hurry_take();
     type("waitjob\r");
-    CHECK_EQ(hurried_passes(), 0);
+    CHECK_EQ(hurried_passes(), 1);                      // only for its first step
 }
 
 TEST(raw_input_is_bounded_per_pass) {
@@ -7557,7 +8042,7 @@ TEST(a_script_is_checked_before_anything_runs) {
 }
 
 // Reviewer's point 1: every line has the rights of the shell that runs the script. On a shell
-// that isn't the console, an admin-only command or word is refused when the file is checked,
+// that isn't the console, a console-only command or word is refused when the file is checked,
 // with its line; a command that checks the rights itself refuses at run time and stops it.
 TEST(a_script_has_the_rights_of_its_shell) {
     script_run(&io_noterm, "say a\nadmincmd x\n");
@@ -7578,6 +8063,94 @@ TEST(a_script_has_the_rights_of_its_shell) {
     CHECK_HAS("<timectl sync sntp>");
     CHECK_HAS("changed");
     CHECK_LACKS("sh: ");
+    shell_end(&sh);
+}
+
+// Who the shell is (docs/design/users.md §6): the console is root, and over SSH a shell is its
+// login's user. A root shell over SSH has no more rights than an ordinary user's: what a script
+// may run, what Tab offers and what the shell says it is are the same for both, and differ from
+// the console's.
+static void start_as(const shell_io_t *io, uint16_t uid, const char *user) {
+    start(io);
+    shell_set_user(&sh, uid, user);
+}
+
+static void script_as(const shell_io_t *io, uint16_t uid, const char *user, const char *text) {
+    start_as(io, uid, user);
+    ff_reset();
+    ff_put("/x.sh", text);
+    job_steps = 3;
+    job_partial = false;
+    job_ask_step = 0;
+    type("sh x.sh\r");
+    idle(60);
+}
+
+TEST(a_shell_knows_its_user_and_where_it_is) {
+    start(&io_admin);
+    CHECK_EQ(sh.uid, SHELL_UID_ROOT);               // the console is root
+    CHECK(!strcmp(sh.user, "root"));
+    CHECK(shell_is_root(&sh) && shell_is_console(&sh));
+    CHECK_EQ(shell_rights(&sh), SHELL_ROOT | SHELL_CONSOLE);
+    shell_end(&sh);
+    start(&io_noterm);                              // any other channel: nobody, until told
+    CHECK_EQ(sh.uid, SHELL_UID_NOBODY);
+    CHECK(sh.user[0] == '\0');
+    CHECK(!shell_is_root(&sh) && !shell_is_console(&sh) && shell_rights(&sh) == 0);
+    shell_end(&sh);
+    start_as(&io_noterm, 0, "root");                // root over SSH
+    CHECK(!shell_is_root(&sh) && !shell_is_console(&sh) && shell_rights(&sh) == 0);
+    shell_end(&sh);
+    start_as(&io_noterm, 1000, "a-name-that-is-far-too-long-for-the-field");
+    CHECK_EQ(strlen(sh.user), SHELL_USER_MAX);      // cut, terminated
+    shell_end(&sh);
+}
+
+TEST(a_script_of_a_root_shell_over_ssh_is_refused_what_an_ordinary_users_is) {
+    static const struct {
+        const char *line, *refusal;
+    } gated[] = {
+        {"admincmd x", "sh: x.sh:2: admincmd: only on the serial console; nothing ran"},
+        {"consolecmd x", "sh: x.sh:2: consolecmd: only on the serial console; nothing ran"},
+        {"timectl sync sntp",
+         "sh: x.sh:2: timectl sync sntp: only on the serial console; nothing ran"},
+    };
+    for (unsigned i = 0; i < sizeof(gated) / sizeof(gated[0]); i++) {
+        char text[96];
+        snprintf(text, sizeof(text), "say a\n%s\n", gated[i].line);
+        script_as(&io_noterm, 0, "root", text);             // root over SSH
+        CHECK_HAS(gated[i].refusal);
+        CHECK_EQ(n_executed, 0);
+        shell_end(&sh);
+        script_as(&io_noterm, 1000, "alice", text);         // an ordinary user
+        CHECK_HAS(gated[i].refusal);
+        CHECK_EQ(n_executed, 0);
+        shell_end(&sh);
+        script_as(&io_admin, 0, "root", text);              // the console runs it
+        CHECK_LACKS("only on the serial console");
+        CHECK_HAS(gated[i].line);
+        shell_end(&sh);
+    }
+}
+
+TEST(tab_offers_a_root_shell_over_ssh_what_it_offers_an_ordinary_user) {
+    static const struct {
+        uint16_t uid;
+        const char *user;
+    } over_ssh[] = {{0, "root"}, {1000, "alice"}};
+    for (unsigned i = 0; i < 2; i++) {
+        start_as(&io_noterm, over_ssh[i].uid, over_ssh[i].user);
+        type("se\t");
+        CHECK(!line_is("setup "));                  // setup is the console's
+        shell_end(&sh);
+        start_as(&io_noterm, over_ssh[i].uid, over_ssh[i].user);
+        type("timectl sync \t");
+        CHECK(line_is("timectl sync "));            // sntp is root's, on the console
+        shell_end(&sh);
+    }
+    start_as(&io_admin, 0, "root");
+    type("se\t");
+    CHECK(line_is("setup "));
     shell_end(&sh);
 }
 
@@ -7615,6 +8188,7 @@ TEST(a_script_changed_while_running_stops) {
     type("sh x.sh\r");
     idle(10);
     CHECK_EQ(ff_reads, 4 + 4);                  // check: 3 lines and the end; run: the same
+    CHECK(ff_read_sh == &sh);                   // read as the shell it runs in (files_cred())
     shell_end(&sh);
 }
 
@@ -8588,12 +9162,29 @@ TEST_MAIN(
     RUN(ctrl_c_cancels_job);
     RUN(piped_commands_run_in_order);
     RUN(busy_while_job_or_type_ahead);
+    RUN(a_line_typed_during_a_job_that_ends_is_due_at_once);
     RUN(full_type_ahead_leaves_input_unread);
     RUN(shell_end_cancels_job);
     RUN(init_resets_job_and_cwd);
     RUN(redraw_during_job_keeps_output);
     RUN(write_space);
     RUN(chain_passes_the_bytes_exactly_and_paces_the_writer);
+    RUN(chain_with_room_to_spare_sleeps_between_passes);
+    RUN(chain_reader_draining_a_short_ring_hurries);
+    RUN(chain_with_a_stuck_reader_does_not_hurry);
+    RUN(wait_until_holds_a_foreground_job_until_its_time);
+    RUN(ctrl_c_ends_a_wait_and_typeahead_does_not);
+    RUN(ready_beats_a_wait);
+    RUN(event_wait_ends_on_its_class_or_its_deadline);
+    RUN(waiting_background_jobs_take_no_turns);
+    RUN(kill_ends_a_waiting_background_job);
+    RUN(a_line_waits_only_while_every_command_waits);
+    RUN(a_scripts_line_waits_as_the_script);
+    RUN(a_key_ends_a_raw_jobs_wait);
+    RUN(a_waiting_line_with_a_file_still_ticks);
+    RUN(a_jobs_next_step_is_the_loops_due_time);
+    RUN(a_job_short_of_room_waits_for_its_channels_room_wake);
+    RUN(a_job_short_of_room_without_a_room_wake_waits_a_short_time);
     RUN(chain_takes_a_command_that_is_not_a_job);
     RUN(chain_ring_over_32_kb_is_a_failure);
     RUN(chain_messages_skip_the_pipe);
@@ -8619,7 +9210,7 @@ TEST_MAIN(
     RUN(raw_job_gets_rest_of_command_read);
     RUN(hurry_is_cleared_by_taking_it);
     RUN(a_job_with_items_ready_hurries_until_its_last_step);
-    RUN(a_waiting_job_never_hurries);
+    RUN(a_waiting_job_hurries_only_for_its_first_step);
     RUN(raw_input_is_bounded_per_pass);
     RUN(shell_end_cancels_raw_job);
     RUN(raw_mode_and_redraw);
@@ -8760,6 +9351,9 @@ TEST_MAIN(
     RUN(a_script_is_checked_before_anything_runs);
     RUN(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch);
     RUN(a_script_has_the_rights_of_its_shell);
+    RUN(a_shell_knows_its_user_and_where_it_is);
+    RUN(a_script_of_a_root_shell_over_ssh_is_refused_what_an_ordinary_users_is);
+    RUN(tab_offers_a_root_shell_over_ssh_what_it_offers_an_ordinary_user);
     RUN(a_script_changed_while_running_stops);
     RUN(scripts_nest_four_deep_at_most);
     RUN(ctrl_c_and_kill_stop_a_script_at_its_line);

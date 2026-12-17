@@ -13,7 +13,7 @@ mount FAT32, the code that exists only for it is deleted.
 ## 1. Why
 
 - **8.3 aliases.** On FAT32 every long name has a short alias (`INDEX~1.HTM`), and FatFs opens a
-  file by either name (`dir_find()` in `lib/sdcard/src/ff15/source/ff.c`). That has to be
+  file by either name (`dir_find()` in `lib/fatfs/source/ff.c`). That has to be
   handled everywhere a path is checked or compared:
   - `path_is_protected()` folds names the way the alias table does, so that an alias can't reach
     `/sys` or `/var/conf` (`src/files/path.c:68`);
@@ -96,7 +96,7 @@ search for FAT32, 8.3, `altname` and `FS_FAT`. Each has to be confirmed when it'
 | `src/files/samepath.c`, `.h` | Identity by `altname` | Identity by the long name, folded, which is already the exFAT branch |
 | `src/files/fsck.c` | The FAT32 boot-sector checks (`st_bpb()` from the FAT32 checks on, `st_backup()`, `st_fsinfo()`, `st_fat01()`, `st_fatcmp()`) and the FAT32 directory walk (long-name/8.3 entry handling, dot entries: roughly `pick_lfn()` to `wk_filechain()`). About 900–1,100 lines; exFAT shares some helpers (chain walking, path building, the name filter), which stay. | `check_fs()`'s FAT32 recognition for the refusal; GPT/MBR finding; the exFAT walk |
 | `src/files/fsck_repair.c`, `fsck.h` | FSInfo writes, the second FAT copy, `FSCK_KIND_FAT32` | exFAT repairs |
-| `src/files/freecount.c`, `.h`, `files.h:94`, `src/lua/lua_health.c:388` | Counting free space by reading a whole FAT32 FAT, the watchdog feeding during that, and the "can take a moment on FAT32" wording | The exFAT bitmap count |
+| `src/fs/fat/freecount.c`, `.h`, `files.h:94`, `src/lua/lua_health.c:388` | Counting free space by reading a whole FAT32 FAT, the watchdog feeding during that, and the "can take a moment on FAT32" wording | The exFAT bitmap count |
 | `src/files/du.c` | Counting a directory's 32-byte slots (FAT32 directories record no size) | exFAT's recorded size |
 | `src/files/tar.c` | `FAT32_MAX` and "too large for FAT32" | |
 | `src/files/sdcard.c`, `sdcard.h` | `sdcard_exfat()` (both callers above go); FAT12/16/32 in `fs_type()` except for naming a refused card | |

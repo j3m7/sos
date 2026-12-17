@@ -68,7 +68,7 @@ The log's messages also go to the SD card, one file per facility in `/sys/log` (
 - **No card, a failed write:** with no card mounted the entries wait in the history and the
   drops are counted; the next mount writes them, with a `[log: N messages lost ...]` line in
   every file. A failed write stops the writer (one line in the history, which can't loop since
-  it's stopped) until `sdcard_generation()` says the card was mounted again. A failure the
+  it's stopped) until `files_card_last()` says the card was mounted again. A failure the
   `temporary` hook calls passing (FR_NOT_ENOUGH_CORE: FatFs's long-name buffer is on the heap) is
   tried again after `LOGFILE_RETRY_TEMP_MS` (5 s) with no mount, and repeats aren't logged: one
   warning when it pauses, one notice when writing works again (#194).
@@ -91,7 +91,13 @@ The log's messages also go to the SD card, one file per facility in `/sys/log` (
   rotation happens before new messages are taken, so they go to the new files; `log rotate`
   (by hand) takes everything logged so far into the old ones first. A failed rename stops the
   files like a failed write.
-- **Host tested** with the real `log.c` and a fake card (`tests/test_logfile.c`).
+- **The card side** (`logfile_fat.c`: append, rotate, `.rotated`) goes through the file layer
+  (`src/fs`) as `FS_SYSTEM`: SOS's own files at fixed paths in the protected `/sys/log`. Its
+  results are worded by `fs_strerror()`. The layer never writes the log, so the
+  writer never runs inside a layer call. The readers' rule stays in `fs/fat/logreaders.c`'s wraps
+  until FatFs goes (docs/design/ext4.md, decision 17): the backend's FatFs calls go through them.
+- **Host tested** with the real `log.c` and a fake card (`tests/test_logfile.c`), and over the
+  layer's FatFs backend on real FatFs (`tests/test_logfile_fat.c`).
 
 ## Heap (`heap.c`)
 
@@ -120,6 +126,21 @@ holds now and its peak; `mem` lists them. Notes:
   SDK, the SD card and Wi-Fi drivers) plus malloc's bookkeeping per block.
 - **New code** should allocate through a tag, adding one to `heap_tag_t` if none fits.
 
+## The core 1 runner (`core1.c`)
+
+Core 1's one owner, whatever it runs (docs/design/card-jobs.md §3): Lua (`lua/lua_core1.c`'s
+`lua_kind`) and `psram test` today, card jobs next. A task kind is a `core1_kind_t` (a name, an
+entry that runs on core 1, the stack it needs, whether it may be reset); `core1_start()` launches
+core 1 on its 32 KB stack (`HEAP_CORE1`) if it is parked, waits for it to accept flash lockouts,
+and hands it the task. Core 1 runs the entry from the runner's loop; when it returns, the task is
+`CORE1_DONE` and core 0's loop is woken; the client collects it and calls `core1_end()`. One task
+at a time: `core1_start()` refuses with "core 1 is running <name>". The stop flag, the heartbeat
+and the wait marks are `core1_task`'s, shared by every kind. `core1_poll()`, from the main loop,
+parks core 1 (held in reset, the stack given back) 30 s after the last task ended. Core 1 is
+reset only while idle in the runner's loop, or in a task whose kind says `resettable` (it holds
+no lock): a reset elsewhere could leave malloc's or the SD driver's mutex held (§3.1). The
+`core1` health check's reads are here too.
+
 ## Crypto heap (`cryptoheap.c`)
 
 Every allocation wolfSSL, wolfCrypt and wolfSSH make goes through counting allocators
@@ -137,10 +158,14 @@ connection's peak with it.
 Two layers:
 
 - **`config.c`, the record format (pure C, host tested).** `sos_config_t` holds the
-  settings: up to 5 Wi-Fi networks (`wifi[0]` first), hostname, up to 8 trusted keys, the NTS
-  settings, the approved root-certificate hash, the console password's verifier, the time zone,
+  settings: up to 5 Wi-Fi networks (`wifi[0]` first), hostname, the users (root, uid 0, is
+  implicit; up to 7 others with uids from 1000 that are never reused, `next_uid`), up to 8
+  trusted keys each listed for one or more users, the NTS settings, the approved root-certificate hash, the console password's verifier, the time zone,
   the calibrations, and so on. It also has the checks and parsers for each field, such as
-  `config_key_parse()` for an `authorized_keys` line.
+  `config_key_parse()` for an `authorized_keys` line, `config_user_add()`/`config_user_remove()`
+  and `config_key_add()`/`config_key_remove_user()` for the users and the keys' lists of them,
+  and `config_key_listed()` for "is this key listed for this user". A stored user or key that
+  breaks a rule is dropped by itself (`config_load_dropped()` counts them for the boot log).
   - **A/B slots:** a record goes into one of two flash slots, with a sequence number and a CRC.
     Each save goes to the slot that doesn't hold the current record, so a power cut mid-save
     leaves the previous version.
@@ -177,7 +202,7 @@ Two layers:
     use there, and with both slots newer it is refused (`config_newer_present()` says why).
     The upgrade save at boot is skipped when the other slot is newer, since it would replace
     the only copy older images can read. Test builds with `-DSOS_TEST_CONFIG_SCHEMA_BUMP=ON`
-    write schema 13 (min 13), to put a board in this state without an older image (#372).
+    write schema 14 (min 14), to put a board in this state without an older image (#372).
   - **Sealed or plain:** the header's `FLAG_SEALED`. A sealed payload is a nonce, the
     ciphertext and a tag. `config.c` seals through `sealer_t` (`sealer.h`) and has no
     cryptography in it: the device plugs in AES-256-GCM (`seal.c`), the tests a fake, the
@@ -244,7 +269,7 @@ Two layers:
   - **Flash writes** go through `flashop_run()` (see "Flash writes" below), which pauses
     core 1 (Lua) and holds interrupts off while flash is busy.
 
-Only the console may change the configuration; see `require_admin()` in `shell/shell.c`.
+Only the console may change the configuration; see `shell_require_root()` in `shell/shell.c`.
 
 ## Root secret and key provider (`rootsecret.c`, `rootflash.c`, `keyprov.c`)
 
@@ -553,6 +578,11 @@ timeout, then starts the hardware watchdog. The main loop calls `wdog_feed()` on
 If a pass takes longer than `SOS_WATCHDOG_MS` (default 8000; `0` disables it), the chip
 resets. After such a reset, `uptime` and the boot log say so.
 
+`wdog_reboot()` (`reboot`, Lua's `sos.reboot()`) flushes the log files, commits what the card's
+file system holds back (`fs_sync_all()`: over ext4, the open group of writes) and resets.
+`wdog_halt()` is `poweroff --halt`'s end: core 0 stays in it, feeding the watchdog and blinking
+the LED five times a second, until a reset or a power cycle.
+
 ## Fault record (`fault.c`)
 
 A hard fault or an SDK panic stores a record in the watchdog's scratch registers 0-3 (they
@@ -665,7 +695,7 @@ host's wolfCrypt by `tests/test_selftest.c`).
   `/var/conf/tls` and `/var/conf/tls/roots.pem` (2 KB per step, under `files_hold()`), yielding to `sd check`,
   a format, a card unmounted by hand and open files (`sdcard_health_state()`, `files_busy()`).
 - **The background tier** (phase 4, docs/design/health.md §9.5), judged in `bgcheck.c`
-  (`tests/test_bgcheck.c`) and read in `bgcheck_board.c` (`core1` in `lua/lua_check.c`); none
+  (`tests/test_bgcheck.c`) and read in `bgcheck_board.c` (`core1` in `core/core1.c`); none
   holds a gate:
   - `resets` (boot) uses `resetwhy.c`'s one decoding of the last reset (fault record, watchdog
     REASON, POWMAN CHIP_RESET: power-on, reboot, reset pin, brownout, watchdog timeout, fault,
@@ -674,9 +704,9 @@ host's wolfCrypt by `tests/test_selftest.c`).
     detector). It also judges the reset history (`history.c`, below): WARN on three short runs
     in a row (under 180 s, none a reboot asked for).
   - `supply` WARNs if the brownout detector's register isn't its default (on, 0.946 V).
-  - `core1` (every 10 s): the heartbeat `lua_core1.c` keeps in `lua_beat` (the hook and the
-    wait loops count; requests, output and the prompt set `waiting`). WARN after 30 s without a
-    beat, FAIL 10 s after an ignored stop.
+  - `core1` (every 10 s): the heartbeat the task on core 1 keeps in the runner's `core1_task`
+    (`core1.c`; Lua's hook and wait loops count, its requests, output and prompt set `waiting`).
+    WARN after 30 s without a beat, FAIL 10 s after an ignored stop.
   - `heap-sum` (every 5 min): `heap_snapshot()` (mallinfo and sbrk(0) under the heap's lock)
     against the tags' sum, the arena and the stack guard (MSPLIM).
   - `rtc-drift` (every 10 min): `timesync_drift()`, what the last sync measured
@@ -746,3 +776,14 @@ host's wolfCrypt by `tests/test_selftest.c`).
 `stackmon_paint()`, the first call in `main()`, fills the unused part of the core 0 stack with
 a pattern. `stackmon_peak()` finds the deepest point that has been overwritten since, and `mem`
 shows it. Interrupt handlers use the same 8 KB stack.
+
+With `-DSOS_STACK_TRACE=ON` (test builds), the image is compiled with `-finstrument-functions`,
+and the hooks here (`__cyg_profile_func_enter`/`_exit`) keep the list of calls open on core 0.
+Whenever an entry is deeper than any before it, they copy the list. A second copy is kept for
+entries made with no interrupt active (IPSR 0). `mem stack trace` prints both chains. The hooks are in RAM and call nothing, because they also run while flash is off. They do
+nothing before `stackmon_paint()`, on core 1, or on another stack (the fault handler's).
+GCC often calls the exit hook after the function's epilogue, where the stack pointer is the
+caller's, so an exit pops the function's most recent entry at or below its stack pointer.
+wolfSSL's Thumb-2 assembly files are built without the hooks: their assembly calls helpers that
+must keep registers a hooked call doesn't.
+See docs/development.md, "Test build: who reached the stack peak".

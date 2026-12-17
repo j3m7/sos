@@ -1,35 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// See bounce.h.
+// Card sectors through an SRAM buffer (files/bounce.h).
 
 #include "files/bounce.h"
 
-#include <stdint.h>
 #include <string.h>
 
-#include "core/heaptag.h"
-
-// Out of line, so only a read into the pool puts the chunk on the stack (core 0's is 8 KB).
-static __attribute__((noinline)) FRESULT read_chunked(FIL *fp, uint8_t *dst, UINT btr, UINT *br) {
-    _Alignas(4) uint8_t chunk[BOUNCE_CHUNK];    // word-aligned, as SDIO's DMA prefers
-    while (*br < btr) {
-        UINT want = btr - *br < sizeof(chunk) ? btr - *br : (UINT)sizeof(chunk);
-        UINT got = 0;
-        FRESULT fr = f_read(fp, chunk, want, &got);
-        memcpy(dst + *br, chunk, got);          // what an error left read too: the file is past it
-        *br += got;
-        if (fr != FR_OK)
-            return fr;
-        if (got < want)
-            break;                              // the file's end
+bool bounce_read(uint8_t *dst, uint32_t sector, uint32_t count, uint8_t *sram,
+                 uint32_t sram_sectors, bounce_read_t read, void *ctx) {
+    if (!sram_sectors)
+        return false;
+    while (count) {
+        uint32_t n = count < sram_sectors ? count : sram_sectors;
+        if (!read(ctx, sram, sector, n))
+            return false;
+        memcpy(dst, sram, (size_t)n * BOUNCE_SECTOR);
+        dst += (size_t)n * BOUNCE_SECTOR;
+        sector += n;
+        count -= n;
     }
-    return FR_OK;
+    return true;
 }
 
-FRESULT bounce_read(FIL *fp, void *dst, UINT btr, UINT *br) {
-    if (heap_pool_of(dst) != HEAP_POOL_PSRAM)
-        return f_read(fp, dst, btr, br);
-    *br = 0;
-    return read_chunked(fp, dst, btr, br);
+bool bounce_write(const uint8_t *src, uint32_t sector, uint32_t count, uint8_t *sram,
+                  uint32_t sram_sectors, bounce_write_t write, void *ctx) {
+    if (!sram_sectors)
+        return false;
+    while (count) {
+        uint32_t n = count < sram_sectors ? count : sram_sectors;
+        memcpy(sram, src, (size_t)n * BOUNCE_SECTOR);
+        if (!write(ctx, sram, sector, n))
+            return false;
+        src += (size_t)n * BOUNCE_SECTOR;
+        sector += n;
+        count -= n;
+    }
+    return true;
 }

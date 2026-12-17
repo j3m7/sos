@@ -1,5 +1,5 @@
 NAME
-    sd - the SD card: information, speed, unmounting, checks, benchmark, format
+    sd - the SD card: info, speed, unmounting, check, scan, probe, test, format
 
 SYNOPSIS
     sd
@@ -9,9 +9,15 @@ SYNOPSIS
     sd mount                              (console only)
     sd check                              (console only)
     sd check fix                          (console only)
+    sd scan [<from> [<count>]]            (console only)
+    sd probe [full]                       (console only)
     sd test [<KB> [keep]]                 (console only)
     sd format [plain]                     (console only)
     sd detect [<gpio> | off]              (change: console only)
+    sd group                              (ext4 cards)
+    sd group mode off | close | sync      (console only)
+    sd group size <KB> | age <ms> | blocks <n>   (console only)
+    sd group default                      (console only)
 
 DESCRIPTION
     'sd' (or 'sd info') shows the card and volume information, the SPI clock,
@@ -127,6 +133,51 @@ DESCRIPTION
     console only, runs only on an unmounted card, and nothing else uses the
     card until it ends, the question included.
 
+    'sd scan' reads every sector of the unmounted card, raw (no decryption,
+    so it works the same on a plain card, an encrypted one, a locked one or
+    another board's), and reports what didn't read well, as it finds it:
+    sectors that failed after the driver's retries, reads that needed
+    retries (the driver's, or a failed read whose sectors then read one by
+    one), and reads over 10 times slower than the median. It ends with the
+    totals and the read speed, and the summary is logged. Nothing is
+    written. 'sd scan <from> [<count>]' scans that range of sectors; Ctrl-C
+    stops a scan and says how to go on from the first sector not yet read
+    ('sd scan <that sector>', with the rest of the count when a range was
+    given). At about 2 MB/s a whole card takes about an hour for 8 GB. It
+    runs on core 1, so the board stays usable: 'sd' shows its progress,
+    other card users are told "the card is in use by sd scan", and 'sd scan
+    ... &' runs it in the background ('jobs', 'kill'). A Lua script can't
+    run meanwhile (core 1 is busy), and a scan refuses to start while one
+    runs. After 8 failed reads in a row it stops: the card stopped
+    answering. Afterwards the card stays unmounted until 'sd mount'. Cards
+    remap worn sectors inside themselves, so a scan shows what reads badly
+    today, not every worn sector; it writes nothing, to add no wear.
+
+    'sd probe' finds a counterfeit card: one that says it holds more than it
+    does, and puts writes past its real size over earlier sectors, or
+    nowhere. It writes test data over up to about 4,100 sectors spread
+    across the whole card (every power of two, up to 4,096 spaced by a power
+    of two, the first and the last), then reads them all back: a sector that
+    holds another sector's data, or lost what was written, gives the card
+    away, and the real size it seems to have is shown ('the card is smaller
+    than it says: it seems to hold about 8.0 GB, not 128 GB'). A card that
+    errors past its real end stops the probe there ('the card stopped
+    answering while writing, at sector ...'), and the size it seems to have
+    is shown too, 'unless it was taken out'. The samples are spaced for a
+    card that wraps at a power of two; one that wraps elsewhere may pass, or
+    show a size that is only an upper bound ('at most about'), and 'sd probe
+    full' finds it and its size. It takes minutes (3 to 5 on an 8 GB card):
+    sectors spread across a card are slow to write one at a time. 'sd probe
+    full' writes and reads every sector instead: hours (about 9 for 64 GB,
+    plus the reading). It erases the card, its encryption header too, so it
+    asks for 'yes' first, naming the card, and it's meant for a new card
+    before 'sd format': the last line says 'format the card next: 'sd
+    format''. Like 'sd scan' it runs on core 1, unmounted, console only, in
+    the background with '&'; Ctrl-C stops it, and a stopped probe starts
+    again from the start. Problems are listed as found, consecutive samples
+    of one kind on one line ('sectors A-B (n sampled)'), and the summary is
+    logged.
+
     'sd test [<KB> [keep]]' is a write and read benchmark: 4 to 65536 KB,
     default 256; everything else waits until it finishes. 'keep' leaves
     /sys/tmp/sd-test on the card until it is next mounted (the staging
@@ -138,13 +189,21 @@ DESCRIPTION
     is given; a PC sees an encrypted card as unformatted. When an encrypted
     format finishes it shows the card's id and data key, ONCE: store the key
     offline, it is the only way to read the card if the board is lost or its
-    configuration erased (tools/host/sdcrypt.c, or cryptsetup). It can't be
+    configuration erased (see REPAIRS AND RECOVERY). It can't be
     shown again later. Old files on the card aren't erased: what was written
     unencrypted before stays readable until overwritten. The new card gets
     the directories SOS keeps its data in, /sys and /var (/sys/log, /sys/man,
     /sys/tz, /var/conf/tls, /var/conf/mail, /var/mail, /var/lua/lib,
     /var/inbox and the staging directories). SSH sessions pause until the
-    format finishes.
+    format finishes (but see below for an ext4 card).
+
+    In an image whose card is ext4 (SOS_FS_EXT4), the format runs on core 1
+    like 'sd scan': SSH and the console keep going, 'sd' shows its progress
+    (an estimate of what it writes), and a Lua script can't run meanwhile.
+    An encrypted card's id and data key are shown as the format starts,
+    before the long part. A format can't be stopped part way: Ctrl-C gives
+    the prompt back, the format goes on, and when it ends the card is
+    mounted and gets its directories (the log says how it went).
 
     An encrypted card's key is stored on the card, wrapped with a key made
     from the board's root secret and the owner secret in its configuration,
@@ -182,5 +241,94 @@ CARD TAKEN OUT
     after sd unmount: mounted' with the card's name and serial number,
     which may be another card's than the one unmounted.
 
+WRITE GROUPING
+    On an ext4 card every change goes through the file system's journal,
+    and a commit of the journal costs about ten card writes whatever the
+    change's size. So calls that write share a commit: a group. A file's
+    data goes to the card as it is written; what waits for the commit is
+    the bookkeeping (sizes, names, which blocks are used). A group is
+    committed when it reaches a limit, at a sync ('sync', or a program's
+    own), when a call that can't join comes (a rename over an existing
+    file, a truncation, a change of mode or owner), and at 'sd unmount',
+    'poweroff' and 'reboot'. After a power cut or a reset the card is as
+    its last commit left it: consistent, and missing at most what the
+    limits allow.
+
+    'sd group' shows the four settings and the commits since the mount.
+    They are saved in the board's configuration, changed on the console,
+    and in force at once:
+
+        sd group mode sync    calls share a commit; closing a file doesn't
+                              commit, a sync does (the default)
+        sd group mode close   calls share a commit; closing a written file
+                              commits
+        sd group mode off     every call is committed by itself: slowest,
+                              and nothing waits
+        sd group size <KB>    commit after this much file data, 16 to 4096
+                              (default 256)
+        sd group age <ms>     commit a group this old, 100 to 30000
+                              (default 1000)
+        sd group blocks <n>   commit when this many changed blocks are held
+                              in memory, 4 to 64 (default 16 on the Pico
+                              Plus 2 W, 8 on the Pico 2 W)
+        sd group default      all four back to the defaults
+
+    'default' as a value puts one setting back. With the default mode a
+    4 KB append costs about a tenth of what it does with 'off', and many
+    small files are stored several times faster; a file is on the card
+    for sure within a second of its last write, or at once after 'sync'.
+    Larger sizes and ages gain little more and put more at risk. If the
+    card fails while a group is open, the card goes read-only as after any
+    failed write, and the log says how much was not saved ('sd: not saved:
+    the last <n> KB written and <m> other changes').
+
+REPAIRS AND RECOVERY
+    'sd check fix' leaves some damage alone (cross-linked files, broken
+    chains, damaged directory entries), and a board that is lost or whose
+    configuration was erased can't open its cards at all. For either, take
+    the card to a Linux PC: 'sd unmount' first, or power the board off. You
+    need cryptsetup and exfatprogs (fsck.exfat) on the PC. An encrypted card
+    also needs the data key 'sd format' showed: without it, the card can't
+    be opened anywhere.
+
+    Find the card's device with 'lsblk' (here /dev/sdX: check it, a wrong
+    device is someone else's disk). A plain card is checked directly:
+
+        sudo fsck.exfat -n /dev/sdX1      check only, change nothing
+        sudo fsck.exfat /dev/sdX1         repair, asking before each fix
+
+    An encrypted card is opened with cryptsetup's plain mode, which
+    decrypts as the board does: XTS-AES-128, 512-byte sectors, the volume
+    from sector 8192. 'sdcrypt info /dev/sdX' (tools/host/sdcrypt.c) reads
+    the card's header and prints the same line. Put the 64 hex digits in a
+    file only you can read, then:
+
+        xxd -r -p key.txt > key.bin
+        sudo cryptsetup open --type plain --cipher aes-xts-plain64 \
+            --key-size 256 --offset 8192 --key-file key.bin /dev/sdX sos
+        sudo losetup -f --show -P /dev/mapper/sos
+
+    losetup prints a loop device, say /dev/loop0; the card's partition is
+    then /dev/loop0p1. Plain mode doesn't check the key: a wrong one opens
+    too and reads as noise, so losetup finds no partition and fsck.exfat
+    finds no file system. Check that the key file holds the key 'sd
+    format' printed for this card (its card id says which).
+
+        sudo fsck.exfat -n /dev/loop0p1   check only, change nothing
+        sudo fsck.exfat /dev/loop0p1      repair, asking before each fix
+
+    Repairs go through the mapping, so the card stays encrypted as the
+    board expects. To copy files off instead, mount it read-only:
+    'sudo mount -o ro /dev/loop0p1 /mnt', then 'sudo umount /mnt'. When
+    done, in this order:
+
+        sudo losetup -d /dev/loop0
+        sudo cryptsetup close sos
+        shred -u key.bin key.txt          if the key is kept elsewhere
+
+    Put the card back and 'sd mount' (or reset the board), then 'sd check'
+    to see what is left. A card from a lost board can't go back into
+    another board: copy its files off, then 'sd format' it there.
+
 SEE ALSO
-    ls, config, rootsecret
+    ls, sync, poweroff, config, rootsecret

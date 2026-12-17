@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/sensors.h"
 
 static health_entry_t entries[HEALTH_MAX];
@@ -319,12 +320,25 @@ static void cancel(unsigned i) {
     states[i] = NULL;
 }
 
+// The loop's next pass by the next background check (or at once: one is due, or a check's next
+// step waits).
+static void poll_due(void) {
+    if (busy >= 0) {
+        loop_due_now();
+        return;
+    }
+    for (unsigned i = 0; i < count; i++)
+        if (entries[i].check->tier == HEALTH_BACKGROUND)
+            loop_due(due_us[i]);
+}
+
 void health_poll(void) {
     if (job.active)
-        return;
+        return;                         // `health run`: its job's steps; then the checks again
     if (busy >= 0) {
         if (step_once((unsigned)busy))
             busy = -1;
+        poll_due();
         return;
     }
     uint64_t now = now_us();
@@ -337,6 +351,7 @@ void health_poll(void) {
     }
     if (pick >= 0 && !step_once((unsigned)pick))
         busy = pick;
+    poll_due();
 }
 
 const char *health_run_now(const char *name) {
@@ -416,8 +431,8 @@ bool health_job_step(uint32_t budget_us, bool cancelled) {
             if (job.done)
                 job.done(i, job.arg);
         }
-        if (now_us() - t0 >= budget_us)
-            return true;
+        if (!loop_step_more(t0, now_us(), budget_us, 1))
+            return true;                // the budget, or someone typing (wake-on-event.md §3.5)
     }
 }
 
@@ -506,9 +521,20 @@ void health_judge_heap(size_t free_bytes, health_status_t was, health_result_t *
 }
 
 void health_judge_load(unsigned core0_pct, unsigned core1_pct, uint32_t max_pass_us,
-                       health_result_t *out) {
-    snprintf(out->text, sizeof(out->text), "core 0 %u %%, core 1 %u %%, pass max %lu ms",
-             core0_pct, core1_pct, (unsigned long)(max_pass_us / 1000));
+                       uint32_t passes_per_s, uint32_t peer_passes_per_s, health_result_t *out) {
+    // Held to what fits HEALTH_TEXT_MAX (a percentage is at most 100); the status uses them whole.
+    unsigned c0 = core0_pct > 999 ? 999 : core0_pct, c1 = core1_pct > 999 ? 999 : core1_pct;
+    unsigned long pps = passes_per_s > 99999 ? 99999 : passes_per_s;
+    unsigned long peer = peer_passes_per_s > 99999 ? 99999 : peer_passes_per_s;
+    if (peer_passes_per_s > HEALTH_PEER_PASSES_WARN) {
+        snprintf(out->text, sizeof(out->text),
+                 "SSH not logged in drives %lu of %lu passes/s; core 0 %u %%", peer, pps, c0);
+        out->status = HEALTH_WARN;
+        return;
+    }
+    snprintf(out->text, sizeof(out->text),
+             "core 0 %u %%, core 1 %u %%, pass max %lu ms, %lu passes/s", c0, c1,
+             (unsigned long)(max_pass_us / 1000), pps);
     out->status = core0_pct > HEALTH_LOAD_WARN_PCT ? HEALTH_WARN : HEALTH_PASS;
 }
 

@@ -22,7 +22,8 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   `mem`), allocated by core 0 when a script starts and freed when it has ended. Core 0 sets the
   pointers before it starts the job and clears them only after core 1 has reported it done, so
   core 1 never sees them change. With no script running they cost nothing.
-- **A cancel flag** that core 0 sets on Ctrl-C, or when the session ends.
+- **The stop** that core 0 asks on Ctrl-C, or when the session ends, is the core 1 runner's
+  (`core1_stop()`, `core1_stop_asked()` in `core/core1.h`).
 - **Hand-over:** one side writes the data, then sets the flag after a memory barrier
   (`__dmb`); the other side sees the flag, then reads the data. `__sev`/`__wfe` wake the
   waiting core.
@@ -64,12 +65,15 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
     can't be interrupted until it returns.
 - **Memory:** the heap is shared with core 0 (malloc is mutex-protected). A custom allocator
   caps a script at 128 KB.
-- **Core 1's stack:** 32 KB, allocated from the heap when the first script runs (the SDK's
-  4 KB core 1 stack would be too small for Lua, and the scratch banks are core 0's stack).
-  Each script paints the unused part first, so `lua_core1_stack_peak()` (shown by `mem`)
-  reports how deep that script went.
-- **Flash writes:** `flash_safe_execute_core_init()` lets core 0 pause core 1 while it writes
-  flash.
+- **Core 1 itself is the runner's** (`core/core1.c`, docs/design/card-jobs.md §3), not Lua's:
+  Lua is one task kind (`lua_kind`, `lua_core1.h`). The runner launches core 1 on its 32 KB
+  stack from the heap (the SDK's 4 KB core 1 stack would be too small for Lua, and the scratch
+  banks are core 0's stack), paints the stack before each task so `core1_stack_peak()` (shown by
+  `mem`) reports how deep it went, lets core 0 pause core 1 for flash writes
+  (`flash_safe_execute_core_init()`), keeps core 1 warm between scripts and parks it 30 s after
+  the last. Whether a script runs, the stop asked of it and its heartbeat are the runner's
+  (`core1_task`); Lua's own state with core 0 (the request mailbox, the output ring, the job's
+  settings) stays in `lua_bridge.h`.
 
 ## `lua_host.c`: core 0's side
 
@@ -153,14 +157,21 @@ changed, so a write never continues on a card put back in its place (#446; the h
 service, not a Lua permission, #415). `sos.sd.info` is a health table (`LH_SD`) from
 `sdcard_info()`.
 
+Core 0 answers these requests through the file layer (`src/fs`, docs/design/ext4.md §8, phase
+2) as `FS_USER`, whoever started the script; nothing on core 1 calls it. Results are worded by
+`fs_strerror()`.
+
 `sos.list` and `sos.dir` (#990) are built by **`lua_dir.c`** (pure Lua C API, tested on the host
 over `lua_held.c` on a FatFs image: `tests/test_lua_dir.c`) on a page function `lua_core1.c`
-gives it: one `LR_LIST` each. A page goes on from a *place* in the directory (where the last
-entry's set sits, `lua_held_list()`), carried by core 1 with the directory's identity, so a loop
-that removes entries skips none and nested loops each keep their own. A directory opened again
-(after idle, another request, the other loop of a nested pair) goes to its place with
-`ffx_dir_seek()` (`src/files/patches/fatfs-dir-seek.patch`, #1036): by the cluster chain, or the
-directory table's map, not by reading every entry before it. `sos.dir`'s iterator is
+gives it: one `LR_LIST` each. A page goes on from a *place* in the directory (`fs_dir_tell()`
+after the last entry, `lua_held_list()`), carried by core 1 with the directory's identity
+(`fs_dir_id()`), so a loop that removes entries skips none and nested loops each keep their own. A
+directory opened again (after idle, another request, the other loop of a nested pair) goes to
+its place with `fs_dir_seek()` (over FatFs `ffx_dir_seek()`, SOS's change to
+`lib/fatfs/source/ff.c`, #1036): by the cluster chain, or the directory table's map, not by
+reading every entry before it. The place goes back to the layer as it came out of it, all 64
+bits of `fs_dir_tell()` in the request (over ext4 it is a hash key, docs/design/ext4.md §15), and
+one the layer refuses ends the listing. `sos.dir`'s iterator is
 the `for`'s to-be-closed value: a loop ended early sends `LR_DIR_CLOSE`, which closes core 0's
 directory if it is that one. Core 0 keeps the directory open across an `LR_REMOVE` of one of its
 entries (`lua_held_is_child()`).
@@ -241,19 +252,14 @@ the host in `tests/test_health.c`). It only reads results; no check is run for a
 that fit with `next` and `more`, and core 1 asks again while `more` is set and joins the lists
 (a full registry with long texts is more than 4 KB; `tests/test_health_page.c`).
 
-## The `core1` health check: `lua_check.c`
+## The `core1` health check
 
-`lua_check_core1_step()` is the `core1` health check's step (docs/design/health.md §9.5;
-`core/health_board.c` lists it, only with `SOS_HAVE_LUA`, every 10 s; moved here from `core/` by
-#287). It reads, and `core/bgcheck.c` (`bgcheck_judge_core1()`) judges. The reads are the job's
-state (`lua_job`: running or not, `cancel`, the script's name, how long it has run) and the
-heartbeat in `lua_bridge.h` (`lua_beat`): core 1 adds one to `beats` each time its
+The check is the runner's (`core/core1.c`, `core1_check_step()`; docs/design/health.md §9.5).
+Lua feeds its heartbeat (`core1_task`): core 1 adds one to `beats` each time its
 instruction-count hook runs and in its own wait loops (`sos.sleep`, the timers), and sets
 `waiting` while it waits for core 0's answer, room in the output ring, or the prompt's next line
-(`LUA_WAIT_*`, asserted equal to `BGCHECK_WAIT_*`). A script that neither beats nor waits is
-inside one long C call: WARN after 30 s, FAIL when a stop was asked and nothing moved for 10 s
-(no new script can start until it returns); SKIP with no script running. In test builds
-`lua_check_dump()` gives `health state-dump` the line it reads.
+(`CORE1_WAIT_*`). The check names a script by `lua_kind`'s `detail()`: the file's name, `lua -e`
+or `lua prompt`.
 
 ## Dates: `lua_date.c`
 
@@ -280,7 +286,8 @@ formatted or unmounted under it), then each request reads and hashes 4 KB pieces
 left unfinished keeps its file open until the next begin, the end of the prompt line, or the
 end of the script (`lua_hash_drop()`). Hex and base64 (`lua_codec.c`) are pure C on core 1. Tested on the
 host: `tests/test_lua_hash.c` (FIPS 180, RFC 2202 and RFC 4231 vectors, with the host wolfCrypt;
-the file step over a card in memory: pieces, the time budget, errors, the file released)
+the file step over a card in memory, through the file layer: pieces, the time budget, errors,
+the file released)
 and `tests/test_lua_codec.c`.
 
 ## JSON: `lua_json.c`

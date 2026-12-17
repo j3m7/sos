@@ -9,12 +9,12 @@
 
 #include <stdio.h>
 
-#include "ff.h"
 #include "pico/stdlib.h"
 #include "core/heaptag.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
 
 #define GLOB_PATH_LEN 256       // as the file commands: FatFs long names are up to 255 characters
 // A line's reading stops past this, well inside the 8 s watchdog: GLOB_SCAN_MAX bounds the
@@ -25,15 +25,15 @@ typedef struct {
     glob_fs_t fs;               // first: the expander's pointer is this one's
     shell_t *sh;
     bool open;
-    DIR dir;
-    FILINFO fi;
+    fs_dir_t dir;               // where the DIR was, its fs_stat_t where the FILINFO was
+    fs_stat_t st;
     char path[GLOB_PATH_LEN];
     uint64_t start_us;
     char why[64 + GLOB_PATH_LEN];
 } reader_t;
 
 // The reader a glob_fs_t pointer came from (its first member): through void *, since reader_t
-// is the more aligned (its DIR), and every glob_fs_t here is one of glob_fs_begin()'s.
+// is the more aligned (its fs_dir_t), and every glob_fs_t here is one of glob_fs_begin()'s.
 static reader_t *reader_of(glob_fs_t *fs) {
     return (reader_t *)(void *)fs;
 }
@@ -56,48 +56,61 @@ static bool too_slow(reader_t *r) {
     return true;
 }
 
-static glob_open_t fs_open(glob_fs_t *fs, const char *path) {
+// Whether `path` holds a ':' or a control character, which the layer refuses as FS_INVAL.
+static bool odd_name(const char *path) {
+    for (const unsigned char *p = (const unsigned char *)path; *p; p++)
+        if (*p < 0x20 || *p == ':')
+            return true;
+    return false;
+}
+
+static glob_open_t dir_open(glob_fs_t *fs, const char *path) {
     reader_t *r = reader_of(fs);
     if (!resolve(r, path))
         return GLOB_OPEN_NONE;              // too long to be a name anything could open
     if (too_slow(r))
         return GLOB_OPEN_FAILED;
-    FRESULT fr = f_opendir(&r->dir, r->path);
-    r->open = fr == FR_OK;
-    if (fr == FR_OK)
+    // Read as the shell: the cred says whose handle it is (§4.6 rule 4); reading needs no right.
+    fs_err_t err = fs_opendir(&r->dir, files_cred(r->sh), r->path);
+    r->open = err == FS_OK;
+    if (err == FS_OK)
         return GLOB_OPEN_OK;
-    if (fr == FR_NO_PATH || fr == FR_NO_FILE || fr == FR_INVALID_NAME)
-        return GLOB_OPEN_NONE;              // not there, or a file
-    failed(r, files_error(fr));
+    // A ':' (FatFs's drive prefix, FR_INVALID_DRIVE) or a control character (where FatFs cut the
+    // path) refused the line, and still does, in decision 25's words (ext4.md §12): "invalid name".
+    if (err == FS_INVAL && odd_name(r->path)) {
+        failed(r, fs_strerror(err));
+        return GLOB_OPEN_FAILED;
+    }
+    // Not there, or a file: FatFs's FR_NO_PATH, FR_NO_FILE and FR_INVALID_NAME, the last now
+    // FS_INVAL or FS_NAMETOOLONG; over ext4 a file, itself or on the way, is FS_NOTDIR.
+    if (err == FS_NOPATH || err == FS_NOTDIR || err == FS_NOENT || err == FS_INVAL ||
+        err == FS_NAMETOOLONG)
+        return GLOB_OPEN_NONE;
+    failed(r, fs_strerror(err));
     return GLOB_OPEN_FAILED;
 }
 
-// Long names only (fname, never altname: §3.2).
-static const char *fs_next(glob_fs_t *fs, bool *dir) {
+// Long names only: over FatFs the layer's name is the FILINFO's fname, never altname (§3.2).
+static const char *dir_next(glob_fs_t *fs, bool *dir) {
     reader_t *r = reader_of(fs);
     if (too_slow(r))
         return NULL;
-    FRESULT fr = f_readdir(&r->dir, &r->fi);
-    if (fr != FR_OK) {
-        failed(r, files_error(fr));
+    fs_err_t err = fs_readdir(&r->dir, &r->st);
+    if (err != FS_OK) {
+        failed(r, fs_strerror(err));
         return NULL;
     }
-    if (!r->fi.fname[0])
+    if (!r->st.name[0])
         return NULL;
-    *dir = (r->fi.fattrib & AM_DIR) != 0;
-    return r->fi.fname;
+    *dir = r->st.kind == FS_KIND_DIR;
+    return r->st.name;
 }
 
-static void fs_close(glob_fs_t *fs) {
+static void dir_close(glob_fs_t *fs) {
     reader_t *r = reader_of(fs);
     if (r->open)
-        f_closedir(&r->dir);
+        fs_closedir(&r->dir);
     r->open = false;
-}
-
-// Case folded as FatFs folds when it opens a name (§3.2).
-static uint32_t fold(uint32_t c) {
-    return c > 0xffff ? c : (uint32_t)ff_wtoupper((DWORD)c);
 }
 
 glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
@@ -112,7 +125,9 @@ glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
         return NULL;
     }
     memset(r, 0, sizeof(*r));
-    r->fs = (glob_fs_t){fs_open, fs_next, fs_close, fold, NULL};
+    // Case folded as the card folds when it opens a name (§3.2): fs_name_fold(), over FatFs
+    // its ff_wtoupper(), until phase 4 deletes the folding (ext4.md §6).
+    r->fs = (glob_fs_t){dir_open, dir_next, dir_close, fs_name_fold, NULL};
     r->sh = sh;
     r->start_us = time_us_64();
     return &r->fs;
@@ -120,7 +135,7 @@ glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
 
 void glob_fs_end(glob_fs_t *fs) {
     if (fs) {
-        fs_close(fs);
+        dir_close(fs);
         heap_release(HEAP_FILES, fs);
     }
 }

@@ -36,7 +36,7 @@ static void cmd_time_auto(shell_t *sh, const char *value) {
         show_ntp_sync_hours(sh);
         return;
     }
-    if (!shell_require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     unsigned long hours = 0;
     if (strcmp(value, "off")) {
@@ -70,7 +70,7 @@ static void cmd_time_cal(shell_t *sh, const char *value) {
         shell_printf(sh, "rtc calibration: %s\n", cal);
         return;
     }
-    if (!shell_require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     int32_t mppm = 0;
     int steps = 0;
@@ -109,7 +109,7 @@ static void cmd_time_server(shell_t *sh, const char *value) {
         show_ntp_server(sh);
         return;
     }
-    if (!shell_require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     sos_config_t *c = settings();
     if (!strcmp(value, "default")) {
@@ -142,7 +142,7 @@ static void cmd_time_set(shell_t *sh, const char *value) {
         shell_job_failed(sh);
         return;
     }
-    if (!shell_require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     int64_t t;
     if (!timetrust_parse(value, &t)) {
@@ -182,7 +182,7 @@ static void cmd_time_set(shell_t *sh, const char *value) {
 static void cmd_time_rtc_set(shell_t *sh, const char *value) {
     while (*value == ' ')
         value++;
-    if (!shell_require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     int64_t t;
     if (!timetrust_parse(value, &t)) {
@@ -208,7 +208,7 @@ static void cmd_time_load(shell_t *sh, const char *value) {
     while (*value == ' ')
         value++;
     if (*value) {
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
         uint8_t want = !strcmp(value, "7") ? RTC_LOAD_7PF
                        : !strcmp(value, "12.5") ? RTC_LOAD_12_5PF : 0;
@@ -244,7 +244,7 @@ void timectl_command(shell_t *sh, char *args) {
     else if (!strcmp(args, "sync sntp")) {
         // Unauthenticated: whoever answers sets the clock, which TLS checks certificate dates
         // against. So only on the console, like the configuration.
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
         if (!board_radio_ok()) {
             shell_eprintf(sh, "sntp: no network: the Wi-Fi chip didn't start at boot\n");
@@ -309,7 +309,7 @@ void nts_command(shell_t *sh, char *args) {
         host++;
     // Another host makes the device connect out to it: console only. A session may run the
     // exchange with the build-time default server (SOS_NTS_SERVER).
-    if (*host && !shell_require_admin(sh))
+    if (*host && !shell_require_root(sh))
         return;
     if (*host && config_check_ntp_server(host)) {
         shell_eprintf(sh, "bad host name: %s\n", config_check_ntp_server(host));
@@ -331,12 +331,12 @@ void time_nts_servers(shell_value_fn fn, void *arg) {
 
 // `nts ke <host>` and `timectl server <name>`: those servers; console only, as another host is.
 static void tab_nts_hosts(shell_t *sh, shell_value_fn fn, void *arg) {
-    if (sh->io->admin)
+    if (shell_is_root(sh))
         time_nts_servers(fn, arg);
 }
 
 static void tab_time_server(shell_t *sh, shell_value_fn fn, void *arg) {
-    if (!sh->io->admin)
+    if (!shell_is_root(sh))
         return;
     fn("default", NULL, arg);
     time_nts_servers(fn, arg);
@@ -350,15 +350,15 @@ static const shell_values_t time_zones = SHELL_VALUES_INIT(tzzone_tab);
 #define END {0}
 #define W(name) {name, NULL, 0}
 const shell_word_t timectl_words[] = {
-    {"sync", (const shell_word_t[]){{"sntp", NULL, SHELL_ADMIN}, END}, 0},
-    {"set", NULL, SHELL_ADMIN},
-    {"auto", (const shell_word_t[]){{"off", NULL, SHELL_ADMIN}, END}, 0},
+    {"sync", (const shell_word_t[]){{"sntp", NULL, SHELL_ROOT}, END}, 0},
+    {"set", NULL, SHELL_ROOT},
+    {"auto", (const shell_word_t[]){{"off", NULL, SHELL_ROOT}, END}, 0},
     {"server", SHELL_VALUES_OF(time_servers), 0},
-    {"cal", (const shell_word_t[]){{"off", NULL, SHELL_ADMIN}, END}, 0},
+    {"cal", (const shell_word_t[]){{"off", NULL, SHELL_ROOT}, END}, 0},
     {"zone", SHELL_VALUES_OF(time_zones), 0},
 #ifdef SOS_TEST_COMMANDS
-    {"load", (const shell_word_t[]){W("7"), W("12.5"), END}, SHELL_ADMIN | SHELL_HIDDEN},
-    {"rtc-set", NULL, SHELL_ADMIN | SHELL_HIDDEN},
+    {"load", (const shell_word_t[]){W("7"), W("12.5"), END}, SHELL_ROOT | SHELL_HIDDEN},
+    {"rtc-set", NULL, SHELL_ROOT | SHELL_HIDDEN},
 #endif
     END};
 const shell_word_t nts_words[] = {{"ke", SHELL_VALUES_OF(nts_hosts), 0}, W("query"), END};

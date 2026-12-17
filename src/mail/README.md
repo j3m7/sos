@@ -35,9 +35,29 @@ the accounts and says when a password no longer opens, never showing it; `mail r
 only) deletes the file. One mail session runs at a time on the board (a TLS connection and
 `HEAP_MAIL`).
 
+`store.c`, `change.c`, `answered.c`, `mail_read.c`, `mime_view.c`, `mail_save.c`, `outbox.c`,
+`mail_send.c`, `sync.c` and `mail_cmd.c` go through the file layer (`src/fs`, docs/design/ext4.md §8, #1197); only `folder.c` still includes FatFs's header, for `ff_wtoupper()`. The account files are the console's, in the protected
+`/var/conf`. Writes come only from console-only commands (`mail add`, `mail remove`,
+`mail sent`) and go as the shell (`files_cred()`, a `who` argument to `mail_store_add()`,
+`_set_sent()` and `_remove()`); reads are SOS's own, of its settings for any shell's mail, and go
+as `FS_SYSTEM` (as tls reads its roots). `change.c` and `answered.c` work under `/var/mail` as the cred of the shell that
+started the mail work (`files_cred()`): `mail_change_t.who`, and a `who` argument to
+`mail_targets_add()` and the `mail_answered_*()` calls. Results are worded by `fs_strerror()`. `mail_read.c` (`mail list`, `mail read` and the other commands' message
+lookup), `mime_view.c` (the render and its view file in `/var/tmp`) and `mail_save.c` go through
+the layer as the shell that runs the command (`files_cred()`), taken once when the job starts.
+`mail_send.c` (`mail compose`, `mail drafts`, `mail send`, `mail reply`) does the same: `mail send`
+keeps its shell's cred with the question (`pending_t.who`) for the build, the send that follows
+and the settle, and passes it to every `outbox_*()` call that touches the card (a `who`
+argument). `sync.c` goes as `mail sync`'s shell (cron's runner shell for a cron job), whose cred
+`mail_cmd.c` takes once when the command starts and gives every folder's sync
+(`mail_sync_opts_t.who`), and with which it reads the account's move targets file. `mail_cmd.c`'s
+own calls: `mail add`'s claim of the sync state (the owner stamp, the old mailbox's states
+removed) goes as the shell (an admin shell's: `FS_CONSOLE`); Tab's account names list the
+accounts directory as `FS_SYSTEM`, as `store.c` reads it.
+
 ## `sync.c`, `state.c`, `maildir.c`: copying a folder to the card (2c)
 
-`sync.c` syncs one folder over a logged-in session and FatFs, read-only on the server in 2c
+`sync.c` syncs one folder over a logged-in session and the file layer, read-only on the server in 2c
 (`EXAMINE`): the Maildir and the state's directory made, leftovers in `tmp/` deleted, the state
 read (a file that doesn't parse is no state), a new UIDVALIDITY empties the local copy, `FETCH
 <from>:* (UID FLAGS RFC822.SIZE)` lists the newest `cap`, what left the list is deleted, and
@@ -85,7 +105,7 @@ them (`name_flags`) to find the file.
 ## `change.c` and the push: changes made here (2d)
 
 `mail flag|delete|move` and `mail read`'s `\\Seen` go through `change.c` (host-buildable; a
-step hook lets `test_mail_change` and `fuzz_mail_sync` cut before every card step): a flag is
+step hook lets `test_mail_change` and `fuzz_mail_push` cut before every card step): a flag is
 saved as a change in `pending` first, then the file renamed, then its name saved; a delete or
 move saves the record as DELETE or MOVE (no longer STORED), then deletes the file. So a cut never
 loses a change or leaves a STORED record without its file; the reconcile pass adopts a renamed
@@ -215,11 +235,11 @@ One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, 
 
 ## `outbox.c`, `mail_send.c`: mail compose, drafts, send (phase 4b)
 
-- **`outbox.c`** (pure C over FatFs and wolfCrypt; `test_mail_outbox` on a RAM card with the fake
-  SMTP server) builds `/var/mail/_out/<account>/<id>.eml` from a draft in bounded steps.
+- **`outbox.c`** (pure C over the file layer and wolfCrypt; `test_mail_outbox` on a RAM card with
+  the fake SMTP server) builds `/var/mail/_out/<account>/<id>.eml` from a draft in bounded steps.
   - One `draft_t` serves both parses, and a SHA-256 digest compares their shape and envelope.
-  - The draft is held open for the whole build, so FatFs's lock refuses anyone writing it
-    meanwhile.
+  - The draft is held open for the whole build, so the layer's open-file table (and FatFs's lock
+    beneath it) refuses anyone writing it meanwhile.
   - The build leaves an `outbox_env_t`: what the confirmation shows and what `RCPT TO` uses,
     plus the `.eml`'s size and SHA-256.
   - The SMTP body source hashes the file again on the way, and its check refuses the final dot

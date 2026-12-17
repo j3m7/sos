@@ -79,11 +79,23 @@
    - The public key a login was signed with is kept in ssh_session_t (auth_key), recorded by a
      user-auth result callback (after wolfSSH has verified the signature), so the application
      can tell which of its trusted keys a session uses.
+   - That callback asks the application once more (auth_verified_cb), with the request's login
+     name and key, and can refuse the login: wolfSSH gives it the name with a length and no
+     terminator, and the key's check on the offer (auth_cb) comes before the signature's. The
+     user the application names is kept beside the key (auth_user). A key too long for
+     auth_key makes the login fail, where it was once logged in with no key recorded. Without
+     auth_verified_cb every login fails, as without auth_cb.
+   - The login name in the auth log lines is cut and made printable, as wolfSSH's name has no
+     terminator and is the client's text; a key not listed for the name is logged as that.
    - An SFTP request wolfSSH fails without a reply ends the session instead of being retried
      forever (a stale WS_CHAN_RXD is cleared before each wolfSSH_SFTP_read()).
    - An SFTP session waiting on the client (its window, the rest of a request) or on TCP room
      isn't retried on every main-loop pass; one stuck sending isn't retried for buffered input
-     either: the recv and sent callbacks and the poll wake it.
+     either: the recv and sent callbacks (and the poll, for a stalled send) wake it.
+   - The 500 ms poll flags a session for work only while its last send was refused with nothing
+     of the session queued in TCP (send_blocked: lwIP's heap short, so no sent callback will
+     come), instead of every session every time: an idle session, or a client that stopped
+     reading, costs no wolfSSH call and doesn't wake the main loop (#1225).
 */
 
 #include <stdint.h>
@@ -102,6 +114,7 @@
 #include <wolfssh/internal.h>	/* ssh->error: see ssh_session_sftp() */
 
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "core/stackmon.h"
 #include "pico-sshd.h"
 #include "pico-sshd/log.h"
@@ -153,6 +166,9 @@
 #define SSH_STACK_INPUT 3096
 #define SSH_STACK_SEND 1952
 #define SSH_STACK_IRQ_RESERVE 2048
+/* A shell session's input: more wolfSSH_worker() calls in a pass while input waits, for up to
+   this long (ssh_session_service()). */
+#define SSH_INPUT_MORE_US 1000
 /* Connections that have not logged in within this time are dropped (like sshd LoginGraceTime),
    so idle or stalled clients cannot hold every session slot. */
 #define SSH_LOGIN_GRACE_US (30 * 1000 * 1000)
@@ -297,6 +313,29 @@ ssh_session_t *ssh_server_session(ssh_server_t *st, unsigned index)
 
 /* --- lwIP side (interrupt context): buffer input and flag work, nothing else ------------ */
 
+/* Input or a closed connection for the session: wake the main loop (wake-on-event.md §3.3). A
+   connection that hasn't logged in gets the class whose passes are spaced (decision 5); an SFTP
+   session one that isn't typing (decision 8). */
+static void session_wake(const ssh_session_t *ss)
+{
+	uint32_t cls = WAKE_SSH_PRE;
+	if (ss->cstate == CS_CONNECT)
+		cls = ss->sftp ? WAKE_SSH_SFTP :
+		      ss->index < WAKE_SSH_SLOTS ? WAKE_SSH_IN(ss->index) : WAKE_SSH_PRE;
+	loop_wake(cls);
+}
+
+/* Output room for the session (an ACK, or the poll's retry of a refused send): its own class
+   for a logged-in shell, so a job waiting for input isn't woken by every ACK of a transfer. */
+static void session_wake_room(const ssh_session_t *ss)
+{
+	uint32_t cls = WAKE_SSH_PRE;
+	if (ss->cstate == CS_CONNECT)
+		cls = ss->sftp ? WAKE_SSH_SFTP :
+		      ss->index < WAKE_SSH_SLOTS ? WAKE_SSH_ROOM(ss->index) : WAKE_SSH_PRE;
+	loop_wake(cls);
+}
+
 static err_t ssh_server_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
 {
 	ssh_session_t *ss = (ssh_session_t*)arg;
@@ -306,6 +345,7 @@ static err_t ssh_server_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
 	if (ss) {
 		ss->work_pending = true;	/* send buffer space freed: retry pending output */
 		ss->output_taken = true;	/* the client is reading (#902) */
+		session_wake_room(ss);
 	}
 	return ERR_OK;
 }
@@ -329,6 +369,7 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH client closed connection from %s:%u",
 			IP_STR(&pcb->remote_ip), pcb->remote_port);
 		ss->peer_closed = true;
+		session_wake(ss);
 		return ERR_OK;
 	}
 	if (err != ERR_OK) {
@@ -337,6 +378,7 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 		LOG_MSG(LOG_WARNING, "ssh_server_recv: error received: %d", err);
 		pbuf_free(p);
 		ss->peer_closed = true;
+		session_wake(ss);
 		return ERR_OK;
 	}
 
@@ -350,6 +392,7 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 		else
 			ss->rx_held = p;
 		ss->work_pending = true;
+		session_wake(ss);
 		return ERR_OK;
 	}
 
@@ -366,6 +409,7 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 	pbuf_free(p);
 
 	ss->work_pending = true;
+	session_wake(ss);
 	return ERR_OK;
 }
 
@@ -375,8 +419,14 @@ static err_t ssh_server_poll(void *arg, struct tcp_pcb *pcb)
 	ssh_session_t *ss = (ssh_session_t*)arg;
 
 	(void)pcb;
-	if (ss)
-		ss->work_pending = true;	/* periodic retry (e.g. after WS_WANT_WRITE) */
+	/* Only a send refused with nothing of the session queued in TCP needs the retry: no ACK
+	   will come for it. A send refused with data queued is restarted by the sent callback, input
+	   by the recv callback, and the deadlines are checked every pass; an idle session is left
+	   alone (#1225). See send_cb(). */
+	if (ss && ss->send_blocked) {
+		ss->work_pending = true;
+		session_wake_room(ss);
+	}
 	return ERR_OK;
 }
 
@@ -393,6 +443,7 @@ static void ssh_server_err(void *arg, err_t err)
 	   wolfSSH session, which may be in use by thread context right now. */
 	ss->client = NULL;
 	ss->peer_closed = true;
+	session_wake(ss);
 
 	if (err == ERR_RST) {
 		LOG_MSG(LOG_ERR,"SSH client disconnected: connection reset");
@@ -519,12 +570,14 @@ static err_t ssh_close_session(ssh_session_t *ss)
 	ss->cstate = CS_NONE;
 	ss->login[0] = 0;
 	ss->auth_key_len = 0;
+	ss->auth_user = SSH_AUTH_USER_NONE;
 	ss->work_pending = false;
 	ss->peer_closed = false;
 	ss->setup_pending = false;
 	ss->eof_received = false;
 	ss->exit_sent = false;
 	ss->output_stalled = false;
+	ss->send_blocked = false;
 	if (ss->client) {
 		err = close_client_connection(ss->client);
 		ss->client = NULL;
@@ -789,11 +842,13 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	ss->auth_tries = 0;
 	ss->login[0] = 0;
 	ss->auth_key_len = 0;
+	ss->auth_user = SSH_AUTH_USER_NONE;
 	ss->session_id = 0;
 	ss->handshake_us = 0;
 	ss->accept_start_us = time_us_64();
 	ss->busy_at_accept = st->rejected_busy;
 	ss->peer_closed = false;
+	ss->send_blocked = false;
 	ss->work_pending = true;
 	ss->cstate = CS_ACCEPT;
 	tcp_arg(pcb, ss);
@@ -801,6 +856,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	tcp_recv(pcb, ssh_server_recv);
 	tcp_poll(pcb, ssh_server_poll, SSH_CLIENT_POLL_TIME);
 	tcp_err(pcb, ssh_server_err);
+	loop_wake(WAKE_SSH_PRE);	/* its handshake starts in the next pass */
 	/* Like TCP_NODELAY in other SSH servers. With Nagle, a packet smaller than the MSS waits
 	   for the previous one to be ACKed, and clients delay ACKs (~40 ms): output written in
 	   small pieces (a shell job printing a file) then crawled at ~1 KB per round trip. */
@@ -879,13 +935,22 @@ static int send_cb(WOLFSSH* ssh, void* buf, word32 buf_len, void *ctx)
 	if (len > buf_len)
 		len = buf_len;
 	err = len > 0 ? tcp_write(ss->client, buf, (u16_t)len, TCP_WRITE_FLAG_COPY) : ERR_MEM;
-	if (err == ERR_OK)
+	/* Read by the poll callback, in interrupt context: set and cleared under the lock. Only
+	   with nothing queued: then no ACK, and so no sent callback, will restart the send. */
+	ss->send_blocked = err != ERR_OK && tcp_sndqueuelen(ss->client) == 0;
+	if (err == ERR_OK) {
 		tcp_output(ss->client);
+		ss->sent += len;
+	}
 	cyw43_arch_lwip_end();
 
 	/* I/O callbacks report WS_CBIO_ERR_* codes. WS_WANT_WRITE is not one: wolfSSH treated it
 	   as a socket error, killing the session (and duplicating the unsent packet) whenever the
-	   TCP send buffer filled. The sent callback retries once lwIP has room. */
+	   TCP send buffer filled. What restarts the send: the sent callback, once the client ACKs
+	   what is queued (lwIP's own timers send it on, probing a zero window too). With nothing
+	   queued (tcp_write() short of lwIP's heap, which other connections hold) no ACK comes, so
+	   send_blocked has the poll retry it every SSH_CLIENT_POLL_TIME until a send goes through
+	   (#1225). A client that stops reading thus costs no poll work. */
 	return err == ERR_OK ? (int)len : WS_CBIO_ERR_WANT_WRITE;
 }
 
@@ -908,43 +973,76 @@ static int user_auth_types_cb(WOLFSSH *ssh, void *ctx)
 }
 
 
+/* A login name for the log. wolfSSH hands it over with a length and no terminator, and it is the
+   client's text: it is cut to fit and anything but printable ASCII becomes '?'. */
+#define AUTH_NAME_MAX 40
+static void auth_name(char *out, size_t size, const byte *name, word32 len)
+{
+	size_t n = 0;
+
+	for (; name && n < len && n + 1 < size; n++)
+		out[n] = (name[n] >= 0x20 && name[n] < 0x7f) ? (char)name[n] : '?';
+	out[n] = 0;
+}
+
+
 /* Called by wolfSSH after it has checked the signature of a public key request (user_auth_cb
    runs before that, so it can't tell a good signature from a junk one), with the outcome: the
-   one place a login can be logged as accepted (#522, audit F095). Records the key the login is
-   made with, so the application can tell which of its keys a session uses. */
+   one place a login can be logged as accepted (#522, audit F095). Asks the application once
+   more, with the verified request's name and key (auth_verified_cb): its answer can refuse the
+   login (a non-zero return makes wolfSSH fail the request), and names the user, which is
+   recorded with the key the login is made with, so the application can tell which of its keys
+   and users a session is. A key that doesn't fit the record fails the login: it could not be
+   found again, to see that it is still listed. */
 static int user_auth_result_cb(byte result, WS_UserAuthData *auth_data, void *ctx)
 {
 	ssh_session_t *ss = ctx;
 	ssh_server_t *st = ss ? ss->server : NULL;	/* LOG_MSG's */
+	int ret = WS_SUCCESS;
 
 	if (!ss || !auth_data)
 		return WS_SUCCESS;
 	ss->auth_key_len = 0;
+	ss->auth_user = SSH_AUTH_USER_NONE;
 	if (auth_data->type == WOLFSSH_USERAUTH_PUBLICKEY) {
 		char hash[64] = "?";
 		char ip[IPADDR_STRLEN_MAX];
+		char name[AUTH_NAME_MAX];
+		const char *refused = NULL;
+		word32 klen = auth_data->sf.publicKey.publicKeySz;
+		uint16_t user = SSH_AUTH_USER_NONE;	/* a callback that names no one logs in no one */
 
-		ssh_server_get_pubkey_hash(auth_data->sf.publicKey.publicKey,
-					auth_data->sf.publicKey.publicKeySz, hash, sizeof(hash));
+		auth_name(name, sizeof(name), auth_data->username, auth_data->usernameSz);
+		ssh_server_get_pubkey_hash(auth_data->sf.publicKey.publicKey, klen, hash, sizeof(hash));
 		ipaddr_ntoa_r(&ss->remote_ip, ip, sizeof(ip));
 		if (result == WOLFSSH_USERAUTH_SUCCESS) {
+			if (klen > sizeof(ss->auth_key))
+				refused = "the key is too long to record";
+			else if (!st || !st->auth_verified_cb ||
+				 !st->auth_verified_cb(st->auth_cb_ctx, auth_data->username,
+						auth_data->usernameSz,
+						auth_data->sf.publicKey.publicKey, klen, &user))
+				refused = "no such user, or the key is not listed for that user";
+		}
+		if (refused) {
+			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH publickey refused for %s"
+				" (SHA256:%s) from %s (session %u): %s",
+				name, hash, ip, ss->index + 1, refused);
+			ret = WS_USER_AUTH_E;
+		} else if (result == WOLFSSH_USERAUTH_SUCCESS) {
 			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH accepted publickey for %s"
 				" (SHA256:%s) from %s (session %u)",
-				auth_data->username, hash, ip, ss->index + 1);
+				name, hash, ip, ss->index + 1);
+			memcpy(ss->auth_key, auth_data->sf.publicKey.publicKey, klen);
+			ss->auth_key_len = (uint16_t)klen;
+			ss->auth_user = user;
 		} else {
 			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH publickey signature failed for %s"
 				" (SHA256:%s) from %s (session %u)",
-				auth_data->username, hash, ip, ss->index + 1);
+				name, hash, ip, ss->index + 1);
 		}
 	}
-	if (result == WOLFSSH_USERAUTH_SUCCESS && auth_data->type == WOLFSSH_USERAUTH_PUBLICKEY) {
-		word32 klen = auth_data->sf.publicKey.publicKeySz;
-		if (klen <= sizeof(ss->auth_key)) {
-			memcpy(ss->auth_key, auth_data->sf.publicKey.publicKey, klen);
-			ss->auth_key_len = (uint16_t)klen;
-		}
-	}
-	return WS_SUCCESS;
+	return ret;
 }
 
 
@@ -976,18 +1074,26 @@ static int user_auth_cb(byte auth_type, WS_UserAuthData* auth_data, void *ctx)
 		ipaddr_ntoa_r(&ss->remote_ip, ip, sizeof(ip));
 		/* A trusted key isn't logged here: its signature isn't checked yet, and anyone can
 		   offer a public key; user_auth_result_cb() logs the outcome (F095). */
+		char name[AUTH_NAME_MAX];
+		auth_name(name, sizeof(name), auth_data->username, auth_data->usernameSz);
+		/* Which it was goes to the log only: the client gets the same answer for both. */
 		if (ret == WOLFSSH_USERAUTH_INVALID_USER) {
 			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for invalid user"
-				" %s (SHA256:%s) from %s", auth_data->username, hash, ip);
+				" %s (SHA256:%s) from %s", name, hash, ip);
+		} else if (ret == WOLFSSH_USERAUTH_INVALID_PUBLICKEY) {
+			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for user"
+				" %s, key not listed for that user (SHA256:%s) from %s", name, hash, ip);
 		} else if (ret != WOLFSSH_USERAUTH_SUCCESS) {
 			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for user"
-				" %s (SHA256:%s) from %s", auth_data->username, hash, ip);
+				" %s (SHA256:%s) from %s", name, hash, ip);
 		}
 	}
 	else if (auth_type == WOLFSSH_USERAUTH_NONE && !st->auth_enabled) {
+		char name[AUTH_NAME_MAX];
+		auth_name(name, sizeof(name), auth_data->username, auth_data->usernameSz);
 		ret = WOLFSSH_USERAUTH_SUCCESS;
 		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH unauthenticated connection accepted for user %s",
-			auth_data->username);
+			name);
 	}
 	else {
 		ret = WOLFSSH_USERAUTH_INVALID_AUTHTYPE;
@@ -998,8 +1104,10 @@ static int user_auth_cb(byte auth_type, WS_UserAuthData* auth_data, void *ctx)
 	if (ret != WOLFSSH_USERAUTH_SUCCESS && ret != WOLFSSH_USERAUTH_INVALID_AUTHTYPE) {
 		ss->auth_tries++;
 		if (st->max_auth_tries > 0 && ss->auth_tries >= st->max_auth_tries) {
+			char name[AUTH_NAME_MAX];
+			auth_name(name, sizeof(name), auth_data->username, auth_data->usernameSz);
 			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH too many failed authentication attempts for %s",
-				auth_data->username);
+				name);
 			ret = WOLFSSH_USERAUTH_REJECTED;
 		}
 	}
@@ -1257,7 +1365,8 @@ static void ssh_session_finish(ssh_session_t *ss)
 	    wolfSSH_RekeyPending(ss->ssh) ||
 	    !ssh_session_tcp_room(ss, SSH_EXIT_MSGS_ROOM, SSH_EXIT_MSGS_QUEUE) ||
 	    !ssh_session_tcp_acked(ss))
-		return;	/* the sent callback or poll tick brings us back */
+		return;	/* checked every pass; the recv or sent callback (or the poll, while a
+			   send is stalled) runs the worker */
 
 	if ((res = wolfSSH_stream_exit(ss->ssh, 0)) != WS_SUCCESS)
 		LOG_MSG(LOG_NOTICE, "SSH session %u: sending exit status failed: %d",
@@ -1265,6 +1374,13 @@ static void ssh_session_finish(ssh_session_t *ss)
 	/* Second phase: wait for the client to close. From here interrupt context may reclaim
 	   the slot, so exit_sent is set last and the session is not touched again here. */
 	ss->closing_deadline_us = time_us_64() + SSH_CLOSING_TIMEOUT_US;
+	/* The exit messages are sent once. Should lwIP's heap run short part way (the room and ACK
+	   checks above leave only that), any of them that didn't go out stay unsent and the
+	   session closes at the timeout without them: nothing retries sends from here on, so the
+	   poll has nothing to do (#1225). */
+	cyw43_arch_lwip_begin();
+	ss->send_blocked = false;
+	cyw43_arch_lwip_end();
 	ss->exit_sent = true;
 }
 
@@ -1273,8 +1389,8 @@ static void ssh_session_finish(ssh_session_t *ss)
    (WS_WANT_READ, WS_WINDOW_FULL), or for room in TCP (WS_WANT_WRITE). A reply it holds or input
    it has taken in isn't a reason to retry every pass: the recv callback flags the session when
    input arrives, the sent callback when the client ACKs, and the poll every
-   SSH_CLIENT_POLL_TIME. Retrying would spin the main loop on a client that keeps its window
-   shut (#296, sshd_tcp). */
+   SSH_CLIENT_POLL_TIME while a send is stalled (send_cb(), #1225).
+   Retrying would spin the main loop on a client that keeps its window shut (#296, sshd_tcp). */
 static bool sftp_waiting(int res, int err)
 {
 	return res < 0 && (err == WS_WANT_READ || err == WS_WINDOW_FULL || err == WS_WANT_WRITE);
@@ -1602,9 +1718,23 @@ static void ssh_session_service(ssh_session_t *ss)
 	if (ss->cstate == CS_CONNECT && ss->sftp) {
 		ssh_session_sftp(ss);
 	} else if (ss->cstate == CS_CONNECT) {
-		ssh_session_process_input(ss);
-		if (ss->cstate == CS_CONNECT)
+		/* wolfSSH_worker() handles one packet a call, so a keystroke behind a window
+		   adjust, a keepalive or a client's keystroke-timing chaff would wait a pass. Go on
+		   while input waits and goes in, within SSH_INPUT_MORE_US, so it reaches rb_in in
+		   the pass it came in (wake-on-event.md §3.5). */
+		uint64_t t0 = time_us_64();
+		for (;;) {
+			size_t before = ssh_ringbuffer_used(&ss->rb_tcp_in);
+			ssh_session_process_input(ss);
+			if (ss->cstate != CS_CONNECT)
+				break;
 			ssh_session_flush(ss);
+			size_t left = ssh_ringbuffer_used(&ss->rb_tcp_in);
+			if (ss->cstate != CS_CONNECT || !left || left >= before ||
+			    ssh_ringbuffer_free(&ss->rb_in) == 0 ||
+			    time_us_64() - t0 >= SSH_INPUT_MORE_US)
+				break;
+		}
 	}
 
 	/* wolfSSH may process only part of the buffered input per call: come back for the rest.
@@ -1628,8 +1758,12 @@ static void ssh_busy_log_service(ssh_server_t *st)
 
 	/* The usual case, without the lock: nothing refused since the last line (a count that
 	   changes just now is seen on the next pass). */
-	if (st->rejected_busy == st->busy_logged || now < st->busy_log_next_us)
+	if (st->rejected_busy == st->busy_logged)
 		return;
+	if (now < st->busy_log_next_us) {
+		loop_due(st->busy_log_next_us);
+		return;
+	}
 	cyw43_arch_lwip_begin();
 	count = st->rejected_busy - st->busy_logged;
 	st->busy_logged = st->rejected_busy;
@@ -1649,13 +1783,83 @@ static void ssh_busy_log_service(ssh_server_t *st)
 }
 
 
+/* What a session's service moves: its state, its buffers, what it sent. */
+typedef struct {
+	int cstate;
+	size_t tcp_in, in, out;
+	uint32_t sent;
+} session_progress_t;
+
+static session_progress_t session_progress(const ssh_session_t *ss)
+{
+	return (session_progress_t){
+		.cstate = (int)ss->cstate,
+		.tcp_in = ss->rb_tcp_in.buf ? ssh_ringbuffer_used(&ss->rb_tcp_in) : 0,
+		.in = ss->rb_in.buf ? ssh_ringbuffer_used(&ss->rb_in) : 0,
+		.out = ss->rb_out.buf ? ssh_ringbuffer_used(&ss->rb_out) : 0,
+		.sent = ss->sent,
+	};
+}
+
+/* The session's deadlines, for the loop's sleep (wake-on-event.md §2.1): the login's grace, and
+   the drain's limits while closing. Its events wake the loop; these don't. */
+static void session_due(const ssh_session_t *ss)
+{
+	if (ss->cstate == CS_ACCEPT) {
+		bool full = ss->server->rejected_busy != ss->busy_at_accept;
+		loop_due(ss->accept_start_us +
+			 (full ? SSH_LOGIN_GRACE_BUSY_US : SSH_LOGIN_GRACE_US) + 1);
+	} else if (ss->cstate == CS_CLOSING) {
+		loop_due(ss->closing_deadline_us + 1);
+		loop_due(ss->closing_start_us + SSH_DRAIN_MAX_US + 1);
+	}
+}
+
+static bool session_moved(const session_progress_t *was, const ssh_session_t *ss)
+{
+	session_progress_t now = session_progress(ss);
+	return now.cstate != was->cstate || now.tcp_in != was->tcp_in || now.in != was->in ||
+	       now.out != was->out || now.sent != was->sent;
+}
+
+bool ssh_session_input_ready(const ssh_session_t *ss)
+{
+	return ss && ss->cstate == CS_CONNECT && !ss->sftp && ss->ssh && ss->rb_in.buf &&
+	       ssh_ringbuffer_free(&ss->rb_in) > 0 &&
+	       (wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) > 0 ||
+		ssh_ringbuffer_used(&ss->rb_tcp_in) > 0);
+}
+
+
 void ssh_server_service(ssh_server_t *st)
 {
 	if (!st)
 		return;
 	ssh_busy_log_service(st);
-	for (unsigned i = 0; i < st->max_sessions; i++)
-		ssh_session_service(&st->sessions[i]);
+	for (unsigned i = 0; i < st->max_sessions; i++) {
+		ssh_session_t *ss = &st->sessions[i];
+		session_progress_t before = session_progress(ss);
+		ssh_session_service(ss);
+		/* Work the service left for the next pass (more input to decrypt, a reply to send)
+		   has no event behind it: the next pass comes at once, but only after progress in
+		   this one, so work that can't move (the shell's input full, the client's window
+		   shut) doesn't keep the loop awake. What unblocks it wakes the loop itself: an ACK,
+		   input, or the shell reading (sshd.c, ssh_session_input_ready()). wake-on-event.md §3.3. */
+		/* Before the login it is that session's own wake instead, so decision 5's gap holds a
+		   client that streams packets before logging in as it holds its input. */
+		if (ss->work_pending && ss->cstate != CS_NONE && session_moved(&before, ss)) {
+			if (ss->cstate == CS_ACCEPT)
+				loop_wake(WAKE_SSH_PRE);
+			else
+				loop_due_now();
+		}
+		/* rb_out handed output on (the client's window opened, or wolfSSH had room): room
+		   the shell's job may wait for, which no ACK will report if nothing was in flight. */
+		if (ss->cstate == CS_CONNECT && ss->rb_out.buf &&
+		    ssh_ringbuffer_used(&ss->rb_out) < before.out)
+			session_wake_room(ss);
+		session_due(ss);
+	}
 	free_dead_all(st);
 }
 
@@ -1857,6 +2061,17 @@ int ssh_session_write_space(ssh_session_t *ss)
 	return (int)ssh_ringbuffer_free(&ss->rb_out);
 }
 
+bool ssh_session_input_waiting(const ssh_session_t *ss, bool decrypted_only)
+{
+	if (!ss || ss->cstate != CS_CONNECT || ss->sftp || !ss->rb_out.buf)
+		return false;
+	/* What ssh_session_read() holds back: the shell can't take it yet (output flow control). */
+	if (ssh_ringbuffer_free(&ss->rb_out) < ss->rb_out.size / SSH_OUTPUT_RESERVE_DIV)
+		return false;
+	return ssh_ringbuffer_used(&ss->rb_in) > 0 ||
+	       (!decrypted_only && ssh_ringbuffer_used(&ss->rb_tcp_in) > 0);
+}
+
 bool ssh_session_output_backlog(ssh_session_t *ss)
 {
 	return ss && ss->cstate == CS_CONNECT && ss->rb_out.buf && !ss->output_stalled &&
@@ -1955,6 +2170,7 @@ int ssh_session_read(ssh_session_t *ss, char *buf, int length)
 
 	/* rb_in is filled by ssh_session_process_input(), also in thread context. */
 	ssh_ringbuffer_read(&ss->rb_in, (uint8_t*)buf, len);
+	ss->taken += (uint32_t)len;
 
 	return (int)len;
 }

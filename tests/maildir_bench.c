@@ -22,7 +22,7 @@
 
 #include "ff.h"
 #include "files/dirtable.h"
-#include "files/dirtable_ff.h"
+#include "fs/fat/dirtable_ff.h"
 #include "fsck_disk.h"
 
 #define DISK_SECTORS (8ull << 20)       // 4 GiB: 32 KB clusters, as on dev-1's card

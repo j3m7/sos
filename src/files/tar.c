@@ -16,15 +16,16 @@
 // tar_name_clean() (leading '/' removed and said once; "..", FAT's forbidden names and lengths
 // refused), the joined path checked to stay under the target, files_write_allowed() on every
 // create, never the archive itself. FAT ignores case: a name that differs only in case from one
-// written in this run is refused, found by asking FatFs for the name it has stored (a stat per
-// component, only when the path already exists) and looking that up among hashes of the paths
-// this run created. The same name twice: the later one wins, as Unix tar. An existing file not
-// made by this run is not replaced without -f (files_install_part() moves the old one aside).
+// written in this run is refused, found by asking the card for the name it has stored (a stat
+// per component, only when the path already exists) and looking that up among hashes of the
+// paths this run created. The same name twice: the later one wins, as Unix tar. An existing
+// file not made by this run is not replaced without -f (files_install_part() moves the old one
+// aside).
 //
 // Lookups (#681): FatFs has no directory index, so each name lookup reads the directory from its
 // start, and a large directory's extraction grows with the square of its size. A new file costs
 // three: its .part's create, and the rename's two (the .part, then the free name). The rename
-// refuses a name that exists (FR_EXIST), so a file in a directory this run made isn't looked up
+// refuses a name that exists (FS_EXIST), so a file in a directory this run made isn't looked up
 // before it's written (anything in its way was made by this run, or turns up at the rename);
 // elsewhere it is, so that an existing file is skipped before its data is written. Directories
 // this run made aren't asked about again (make_parents()).
@@ -35,16 +36,31 @@
 // pipe), the rate and the current entry's directory. Every message clears it first.
 //
 // Dates: the card keeps UTC (time/README.md), as the header does, so the date is stored as it
-// is. A file gets it as its .part closes (fattime.h: no lookup), a directory through f_utime()
-// (FatFs built with FF_USE_CHMOD 1, config/fatfs/ffconf.h).
+// is. A file gets it as its .part closes (fs_close_at(): no lookup). A directory is dated after
+// the last entry (fs_set_times()), as GNU tar does: over ext4 every entry made in a directory
+// stamps it (ext4.md §4.4), so a date set as it is made would not last. A directory this run
+// made gets the date of its directory entry, also one that comes after the directory was made
+// (by make_parents() for an earlier name, find -depth's order), and the later one of an entry
+// listed twice, as GNU tar does; one that was there before the run keeps its own, as does one
+// made on the way that has no entry of its own. The run keeps the first DIR_DATES of them (path
+// and date) in the job; past that one is dated as its entry comes and the log says so once, so
+// over ext4 the rest keep the extraction's date. Over FatFs nothing dates a directory afterwards
+// (§12, decision 21), so there a date set at the end is the same as one set as the entry comes.
+// A stopped run sets the dates it kept too, unless the card changed (its paths are another
+// card's).
 //
-// Memory: the job (two FatFs files, the parser with its name and pax buffers, two 4 KB buffers,
-// paths: ~22 KB) and, for a gzipped archive, zlib's ~40 KB, refused at the start when that would
-// leave less than HEAP_KEEP free; one at a time across the shells (files/bigjob.h). Then the
-// hashes of the paths created: 8 bytes each, in 4 KB blocks as needed, up to 4096 (32 KB; a test
-// build's `mem limit tar` sets another count), in the PSRAM pool on a board with one. A block
-// that would leave less than HEAP_KEEP free in SRAM isn't taken, and the run says it can't
-// remember more paths: on a busy heap that can come before 4096 (#687).
+// The card through the file layer (src/fs/fs.h), as the shell (files_cred()): every name comes
+// from the archive or the command line, so a protected path is the console's alone, as
+// files_write_allowed() says first. Results are worded by fs_strerror().
+//
+// Memory: the job (two file handles, the parser with its name and pax buffers, two 4 KB buffers,
+// paths, the DIR_DATES directories' paths and dates: ~26 KB) and, for a gzipped archive, zlib's
+// ~40 KB, refused at the start when that would leave less than HEAP_KEEP free; one at a time
+// across the shells (files/bigjob.h). Then the hashes of the paths created: 8 bytes each, in
+// 4 KB blocks as needed, up to 4096 (32 KB; a test build's `mem limit tar` sets another count),
+// in the PSRAM pool on a board with one. A block that would leave less than HEAP_KEEP free in
+// SRAM isn't taken, and the run says it can't remember more paths: on a busy heap that can come
+// before 4096 (#687).
 
 #include "files/tar.h"
 
@@ -55,28 +71,21 @@
 
 #include "pico/stdlib.h"
 
-#include "ff.h"
-
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "files/bigjob.h"
-#include "files/fattime.h"
 #include "files/files.h"
 #include "files/gz.h"
 #include "files/partname.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/tar_parse.h"
+#include "fs/fs.h"
 #include "shell/progline.h"
-#include "time/timeconv.h"
 #include "time/tzshow.h"
-
-// f_utime() and FILINFO's layout depend on FF_USE_CHMOD: a target built without config/fatfs ahead
-// of the SD library's include directory would see 0 here and a different FILINFO than ff.c.
-_Static_assert(FF_USE_CHMOD == 1,
-               "FatFs must be built with config/fatfs/ffconf.h (FF_USE_CHMOD 1)");
 
 #define PATH_LEN    256             // FatFs long names are up to 255 characters
 #define STEP_US     20000           // work per job step before letting the main loop run
@@ -95,7 +104,17 @@ _Static_assert(FF_USE_CHMOD == 1,
 #define SEEN_BLOCKS (MEMLIMIT_TAR_PATHS_DEFAULT / SEEN_BLOCK)
 #endif
 #define LINE_MAX    (2 * TAR_NAME_MAX + 96)
+// Directories dated after the last entry: 16 paths and dates, 264 bytes each (4.2 KB of the job,
+// in SRAM with the rest of it). Past them, a directory is dated as it is made.
+#define DIR_DATES   16
+// Logged once when a run makes more directories than it can date at its end.
+#define DIR_DATES_PAST "tar: over %u directories: the rest may not keep the archive's dates"
 #define PART        ".part"
+
+typedef struct {
+    int64_t mtime;
+    char path[PATH_LEN];
+} dir_date_t;
 
 typedef struct {
     bool list, force, verbose;
@@ -109,7 +128,9 @@ typedef struct {
     bool out_open;                  // the current entry's .part is open
     bool replace;                   // and it may replace an existing file at its end
     bool said_strip, said_seen;     // "removing leading /" and the hashes' limit said once
-    FIL in, out;
+    bool said_dates;                // DIR_DATES passed, logged once
+    bool said_undated;              // an entry with no readable date extracted, said once
+    fs_file_t in, out;              // the archive (not from a pipe), the current .part
     char arc[PATH_LEN];             // the archive, absolute
     char target[PATH_LEN];          // -C, or the working directory
     char dest[PATH_LEN];            // the current entry's path
@@ -118,6 +139,7 @@ typedef struct {
     char rel[TAR_NAME_MAX];         // the current entry's name, cleaned (tar_name_clean())
     char work[PATH_LEN];            // start_entry(): j->dest resolved, then as the card spells it
     int64_t mtime;                  // the current entry's date
+    bool dated;                     // and whether the header gave one (tar_entry_t.dated)
     unsigned files, dirs, skipped;
     uint64_t start_us;              // when the job started, for the summary's time and rate
     uint64_t bytes;                 // xf: file data written; tf: the sizes listed
@@ -127,6 +149,8 @@ typedef struct {
     size_t seen_blocks;             // the most this run takes (`mem limit tar`, at its start)
     size_t seen_n;                  // hashes kept, the last block's filling first
     uint64_t synced_at;
+    dir_date_t dates[DIR_DATES];    // directories made from an entry, dated after the last one
+    size_t dates_n;
     const uint8_t *cur;             // tar bytes not yet given to the parser
     size_t cur_len;
     size_t in_pos, in_len;          // gzipped: in_buf[in_pos..in_len) read, not yet decoded
@@ -265,18 +289,38 @@ static void seen_add(shell_t *sh, tarjob_t *j, const char *path) {
     j->seen_n++;
 }
 
-// The name FatFs has stored for the existing `path` (under the target), in `out`: each component
-// below the target as the card spells it.
-static void stored_name(const tarjob_t *j, const char *path, char *out) {
+// --- lookups -----------------------------------------------------------------------------------
+// Each in a frame of its own, so that the fs_stat_t (288 bytes) is on the stack only while the
+// layer is asked, not under the calls made after (ext4.md §10).
+
+// The kind of what is at `path`, asked as `who`: FS_OK and *kind, or why not.
+static __attribute__((noinline)) fs_err_t kind_at(const fs_cred_t *who, const char *path,
+                                                  uint8_t *kind) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    *kind = err == FS_OK ? st.kind : FS_KIND_OTHER;
+    return err;
+}
+
+// The last component of `path` (`len` bytes at `at`) as the card spells it, written over it when
+// the card has it under a name of that length.
+static __attribute__((noinline)) void stored_component(const fs_cred_t *who, char *path,
+                                                       size_t at, size_t len) {
+    fs_stat_t st;
+    if (fs_stat(who, path, &st) == FS_OK && strlen(st.name) == len)
+        memcpy(path + at, st.name, len);
+}
+
+// The name the card has stored for the existing `path` (under the target), in `out`: each
+// component below the target as the card spells it.
+static void stored_name(const fs_cred_t *who, const tarjob_t *j, const char *path, char *out) {
     size_t base = strcmp(j->target, "/") ? strlen(j->target) : 0;
     strcpy(out, path);
     for (size_t i = base + 1; out[i - 1];) {
         size_t len = strcspn(out + i, "/");
         char save = out[i + len];
         out[i + len] = '\0';
-        FILINFO fi;
-        if (f_stat(out, &fi) == FR_OK && strlen(fi.fname) == len)
-            memcpy(out + i, fi.fname, len);
+        stored_component(who, out, i, len);
         out[i + len] = save;
         i += len + (save ? 1 : 0);
         if (!save)
@@ -284,21 +328,75 @@ static void stored_name(const tarjob_t *j, const char *path, char *out) {
     }
 }
 
-// --- dates -------------------------------------------------------------------------------------
+// --- directories' dates ------------------------------------------------------------------------
 
-// The entry's date on `path` (UTC, as the card keeps it). Dates FAT can't hold are left as the
-// extraction time. Directories only: a file gets its date as its .part is closed (end_file()).
-static void set_date(const char *path, int64_t t) {
-    FILINFO fi;
-    memset(&fi, 0, sizeof(fi));
-    if (timeconv_to_fat(t, &fi.fdate, &fi.ftime))
-        f_utime(path, &fi);
+// The directory j->dest, made by this run, has an entry dated `mtime`: kept, to be dated after
+// the last entry. One already kept takes the later entry's date, as GNU tar gives it; past
+// DIR_DATES, dated now (and the log says so once). A date the card can't hold is refused
+// (FS_INVAL) and the directory keeps the extraction's, as any failure here leaves it: the result
+// is not looked at.
+static void date_dir(tarjob_t *j, const fs_cred_t *who, int64_t mtime) {
+    for (size_t i = 0; i < j->dates_n; i++) {
+        if (!strcmp(j->dates[i].path, j->dest)) {
+            j->dates[i].mtime = mtime;
+            return;
+        }
+    }
+    if (j->dates_n < DIR_DATES) {
+        dir_date_t *d = &j->dates[j->dates_n++];
+        d->mtime = mtime;
+        strcpy(d->path, j->dest);
+        return;
+    }
+    if (!j->said_dates)
+        log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_DATES_PAST, (unsigned)DIR_DATES);
+    j->said_dates = true;
+    fs_set_times(who, j->dest, mtime);
+}
+
+// An entry with no date the parser could read (tar_entry_t.dated) was extracted: it has the
+// time of extraction, as anything else written to the card has, not the 0 the parser gives,
+// which over ext4 is 1970. Said once an archive (#1330).
+static void say_undated(shell_t *sh, tarjob_t *j) {
+    if (j->said_undated)
+        return;
+    progline_clear(&j->prog, sh);
+    shell_eprintf(sh, "tar: an entry's date can't be read: such entries get the time of "
+                      "extraction\n");
+    j->said_undated = true;
+}
+
+// The directory j->dest, made by this run, has the entry `e`: its date kept for the end
+// (date_dir()). With no date in the entry the directory keeps the extraction's: one kept for it
+// from an earlier entry is dropped, the later entry deciding here too (one already set past
+// DIR_DATES stays).
+static void date_dir_from(shell_t *sh, tarjob_t *j, const fs_cred_t *who, const tar_entry_t *e) {
+    if (e->dated) {
+        date_dir(j, who, e->mtime);
+        return;
+    }
+    for (size_t i = 0; i < j->dates_n; i++) {
+        if (!strcmp(j->dates[i].path, j->dest)) {
+            j->dates[i] = j->dates[--j->dates_n];
+            break;
+        }
+    }
+    say_undated(sh, j);
+}
+
+// After the last entry, or a stop: the kept directories dated. Not on another card.
+static void date_dirs(shell_t *sh, tarjob_t *j) {
+    if (!files_card_changed(j->hold))
+        for (size_t i = 0; i < j->dates_n; i++)
+            fs_set_times(files_cred(sh), j->dates[i].path, j->dates[i].mtime);
+    j->dates_n = 0;
 }
 
 // --- extracting --------------------------------------------------------------------------------
 
 // The directories above j->dest, created where missing. False after saying why (skipped).
 static bool make_parents(shell_t *sh, tarjob_t *j, const char *name) {
+    const fs_cred_t *who = files_cred(sh);
     char dir[PATH_LEN];
     strcpy(dir, j->dest);
     char *slash = strrchr(dir, '/');
@@ -317,20 +415,20 @@ static bool make_parents(shell_t *sh, tarjob_t *j, const char *name) {
                 break;
             continue;
         }
-        FILINFO fi;
-        FRESULT fr = f_stat(dir, &fi);
-        if (fr == FR_OK && !(fi.fattrib & AM_DIR)) {
+        uint8_t kind;
+        fs_err_t err = kind_at(who, dir, &kind);
+        if (err == FS_OK && kind != FS_KIND_DIR) {
             skip(sh, j, name, "a file is in the way of its directory");
             return false;
         }
-        if (fr != FR_OK) {
+        if (err != FS_OK) {
             if (!files_write_allowed(sh, dir)) {
                 skip(sh, j, name, "not allowed to change this path");
                 return false;
             }
-            fr = f_mkdir(dir);
-            if (fr != FR_OK) {
-                skip(sh, j, name, files_error_at(fr, FILES_CREATE, dir));
+            err = fs_mkdir(who, dir);
+            if (err != FS_OK) {
+                skip(sh, j, name, fs_strerror(err));
                 return false;
             }
             seen_add(sh, j, dir);
@@ -347,6 +445,7 @@ static bool make_parents(shell_t *sh, tarjob_t *j, const char *name) {
 typedef enum {
     WAY_CLEAR,                      // nothing at j->dest
     WAY_SKIP,                       // skipped and said why, or a directory merged into
+    WAY_OURS,                       // a directory entry for a directory this run made: merged
     WAY_REPLACE,                    // a file this run made, or -f: replace it (j->replace set)
 } way_t;
 
@@ -355,16 +454,17 @@ static way_t in_the_way(shell_t *sh, tarjob_t *j) {
     const char *name = j->tar.entry.name;
     bool dir = j->tar.entry.kind == TAR_DIR;
     size_t tlen = strlen(j->target);
-    FILINFO fi;
-    FRESULT fr = f_stat(j->dest, &fi);
-    if (fr == FR_NO_FILE)
+    const fs_cred_t *who = files_cred(sh);
+    uint8_t kind;
+    fs_err_t err = kind_at(who, j->dest, &kind);
+    if (err == FS_NOENT)
         return WAY_CLEAR;
-    if (fr != FR_OK) {
-        skip(sh, j, name, files_error(fr));
+    if (err != FS_OK) {
+        skip(sh, j, name, fs_strerror(err));
         return WAY_SKIP;
     }
     char *stored = j->work;
-    stored_name(j, j->dest, stored);
+    stored_name(who, j, j->dest, stored);
     // Made by this run: as spelled here, or as the card spells it (a directory on the way may
     // have had another case already).
     bool ours = seen_has(j, j->dest) || seen_has(j, stored);
@@ -374,11 +474,11 @@ static way_t in_the_way(shell_t *sh, tarjob_t *j) {
         skip(sh, j, name, msg);
         return WAY_SKIP;
     }
-    bool is_dir = (fi.fattrib & AM_DIR) != 0;
+    bool is_dir = kind == FS_KIND_DIR;
     if (dir) {
         if (!is_dir)
             skip(sh, j, name, "a file is in the way");
-        return WAY_SKIP;                       // an existing directory: merged
+        return is_dir && ours ? WAY_OURS : WAY_SKIP;   // an existing directory: merged
     }
     if (is_dir) {
         skip(sh, j, name, "is a directory");
@@ -457,19 +557,23 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     // A file in a directory this run made can only be in the way if this run put it there:
     // then its name is among the paths created, and nothing needs looking up before writing.
     // Elsewhere the card is asked first, so that an existing file is skipped before its data is
-    // written (#681). Either way the rename at the end refuses a name that exists (FR_EXIST)
+    // written (#681). Either way the rename at the end refuses a name that exists (FS_EXIST)
     // and the decision is made then (end_file()).
+    const fs_cred_t *who = files_cred(sh);
     j->replace = false;
     if (dir) {
-        FRESULT fr = f_mkdir(j->dest);
-        if (fr == FR_EXIST && in_the_way(sh, j) != WAY_CLEAR)
+        fs_err_t err = fs_mkdir(who, j->dest);
+        way_t way = err == FS_EXIST ? in_the_way(sh, j) : WAY_CLEAR;
+        if (way == WAY_OURS)                // made earlier in this run (make_parents(), or an
+            date_dir_from(sh, j, who, e);   // earlier entry): this entry's date, as GNU tar
+        if (way != WAY_CLEAR)
             return;                         // merged, or skipped
-        if (fr != FR_OK) {
-            skip(sh, j, name, files_error_at(fr, FILES_CREATE, j->dest));
+        if (err != FS_OK) {
+            skip(sh, j, name, fs_strerror(err));
             return;
         }
         seen_add(sh, j, j->dest);
-        set_date(j->dest, e->mtime);
+        date_dir_from(sh, j, who, e);       // the entry's date (UTC, as the card keeps it)
         j->dirs++;
         if (j->verbose)
             say(sh, j, j->rel, "directory");
@@ -477,47 +581,36 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     }
     if ((seen_has(j, j->dest) || !parent_made(j)) && in_the_way(sh, j) == WAY_SKIP)
         return;
-    // FA_CREATE_NEW: never someone's .part (#556).
-    FRESULT fr = f_open(&j->out, j->part, FA_WRITE | FA_CREATE_NEW);
-    if (fr != FR_OK) {
-        if (fr == FR_EXIST) {               // named, whole (#886): a long name's is cut (partname.h)
+    // FS_O_EXCL: never someone's .part (#556).
+    fs_err_t err = fs_open(&j->out, who, j->part, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+    if (err != FS_OK) {
+        if (err == FS_EXIST) {              // named, whole (#886): a long name's is cut (partname.h)
             say_with(sh, j, name[0] ? name : "(a name too long to show)", path_basename(j->part),
                      "exists (move or remove it)");
             j->skipped++;
         } else {
-            skip(sh, j, name, files_error_at(fr, FILES_CREATE, j->part));
+            skip(sh, j, name, fs_strerror(err));
         }
         return;
     }
     j->out_open = true;
     j->mtime = e->mtime;
+    j->dated = e->dated;
     j->synced_at = time_us_64();
-}
-
-// The .part has all its data: close it with the entry's date, then rename it to its name.
-static FRESULT close_dated(tarjob_t *j) {
-    uint16_t fdate, ftime;
-    if (!timeconv_to_fat(j->mtime, &fdate, &ftime))
-        return f_close(&j->out);            // a date FAT can't hold: the extraction's
-    // f_close() writes the directory entry, and the date with it, only for a file changed
-    // since its last sync (files_sync_if_due() may have just synced it): a write of nothing
-    // marks it changed.
-    UINT bw;
-    f_write(&j->out, "", 0, &bw);
-    fattime_pin((uint32_t)fdate << 16 | ftime);
-    FRESULT fr = f_close(&j->out);
-    fattime_pin(0);
-    return fr;
 }
 
 // The current file's data has all been written: close it, dated, and put it in place.
 static void end_file(shell_t *sh, tarjob_t *j) {
     const char *entry = j->tar.entry.name;
+    const fs_cred_t *who = files_cred(sh);
     j->out_open = false;
-    FRESULT fr = close_dated(j);
-    if (fr != FR_OK) {
-        f_unlink(j->part);
-        skip(sh, j, entry, files_error(fr));
+    // Closed with the entry's date, in the close's own write of the directory entry (#681): no
+    // lookup of the name afterwards. A date FAT can't hold closes plainly, and the file keeps
+    // the extraction's; so does an entry with no date, closed plainly here.
+    fs_err_t err = j->dated ? fs_close_at(&j->out, j->mtime) : fs_close(&j->out);
+    if (err != FS_OK) {
+        fs_remove(who, j->part);
+        skip(sh, j, entry, fs_strerror(err));
         return;
     }
     const char *why = NULL;
@@ -525,27 +618,29 @@ static void end_file(shell_t *sh, tarjob_t *j) {
     if (!j->replace) {
         // Nothing was in the way when the entry started (or it wasn't asked, see start_entry()):
         // the rename alone, which refuses a name that exists.
-        fr = f_rename(j->part, j->dest);
-        way_t way = fr == FR_EXIST ? in_the_way(sh, j) : WAY_CLEAR;
+        err = fs_rename(who, j->part, j->dest, 0);
+        way_t way = err == FS_EXIST ? in_the_way(sh, j) : WAY_CLEAR;
         if (way == WAY_SKIP) {
-            f_unlink(j->part);
+            fs_remove(who, j->part);
             return;                         // skipped, and said why
         }
-        if (fr != FR_OK && way != WAY_REPLACE) {
+        if (err != FS_OK && way != WAY_REPLACE) {
             r = FILES_NOT_INSTALLED;
-            why = files_error(fr);
+            why = fs_strerror(err);
         }
     }
     if (j->replace)
         r = files_install_part(sh, "tar", "file", j->part, j->dest, true, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
-            f_unlink(j->part);
+            fs_remove(who, j->part);
         skip(sh, j, entry, why);
         return;
     }
     seen_add(sh, j, j->dest);
     j->files++;
+    if (!j->dated)
+        say_undated(sh, j);
     if (j->verbose) {
         size_t len = 0;
         add(j, &len, j->rel, true);
@@ -562,7 +657,10 @@ static void list_entry(tarjob_t *j) {
     const tar_entry_t *e = &j->tar.entry;
     static const char kinds[] = {'-', 'd', 'h', 'l', 'c', 'b', 'p', '?'};
     char date[TZSHOW_LEN];
-    tzshow(e->mtime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
+    if (e->dated)
+        tzshow(e->mtime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
+    else                                    // xf gives it the time of extraction
+        snprintf(date, sizeof(date), "%-*s", TZSHOW_DATE_TIME_WIDTH, "(date unreadable)");
     size_t len = (size_t)snprintf(j->line, sizeof(j->line), "%c %12llu  %s  ", kinds[e->kind],
                                   (unsigned long long)e->size, date);
     if (len >= sizeof(j->line))
@@ -598,7 +696,7 @@ static void list_entry(tarjob_t *j) {
 // Print the waiting line when the channel has room for it. False while it waits.
 static bool flush_line(shell_t *sh, tarjob_t *j) {
     size_t need = j->line_len + 1 < 1024 ? j->line_len + 1 : 1024;   // "\n" becomes "\r\n"
-    if ((size_t)shell_write_space(sh) < need)
+    if (!shell_job_room(sh, (int)need))
         return false;
     shell_write(sh, j->line, j->line_len);
     j->line_len = 0;
@@ -611,7 +709,7 @@ static bool job_end(shell_t *sh, tarjob_t *j) {
     if (j->gz)
         gz_end(&j->gzs);
     if (!j->from_pipe)
-        f_close(&j->in);
+        fs_close(&j->in);
     bigjob_end(j->big);             // the owner from its start, not now's
     (void)sh;
     files_release(j->hold);
@@ -652,11 +750,12 @@ static void summary(shell_t *sh, tarjob_t *j, const char *why) {
 // The end, cleanly or not (`why`): the .part deleted, the summary.
 static bool finish(shell_t *sh, tarjob_t *j, const char *why) {
     if (j->out_open) {
-        f_close(&j->out);
+        fs_close(&j->out);
         if (!files_card_changed(j->hold))   // else the name is on another card now (#446)
-            f_unlink(j->part);
+            fs_remove(files_cred(sh), j->part);
         j->out_open = false;
     }
+    date_dirs(sh, j);
     summary(sh, j, why);
     if (why) {
         shell_eprintf(sh, "stopped: %s\n", why);
@@ -731,7 +830,7 @@ static bool refill(shell_t *sh, tarjob_t *j) {
             return bad_header(sh, j);
         return finish(sh, j, NULL);         // one zero block and the end (GNU accepts it)
     }
-    UINT br;
+    size_t br;
     if (j->from_pipe) {
         if (!j->sniffed)
             return sniff(sh, j);
@@ -742,12 +841,12 @@ static bool refill(shell_t *sh, tarjob_t *j) {
         }
         if (n < 0 && n != SHELL_IN_END)     // SHELL_IN_FAILED
             return finish(sh, j, "input failed");
-        br = n > 0 ? (UINT)n : 0;
+        br = n > 0 ? (size_t)n : 0;
         j->arc_read += br;
     } else {
-        FRESULT fr = f_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
-        if (fr != FR_OK)
-            return finish(sh, j, files_error(fr));
+        fs_err_t err = fs_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
+        if (err != FS_OK)
+            return finish(sh, j, fs_strerror(err));
         j->arc_read += br;
     }
     j->eof = br == 0;
@@ -783,15 +882,15 @@ static bool advance(shell_t *sh, tarjob_t *j) {
         return true;
     case TAR_DATA:
         if (j->out_open) {
-            UINT bw;
-            FRESULT fr = f_write(&j->out, j->tar.data, (UINT)j->tar.data_len, &bw);
+            size_t bw;
+            fs_err_t err = fs_write(&j->out, j->tar.data, j->tar.data_len, &bw);
             j->bytes += bw;
-            if (fr == FR_OK && bw != j->tar.data_len)
+            if (err == FS_NOSPC)            // a short write: FatFs's FR_OK with fewer bytes
                 return finish(sh, j, "card full");
-            if (fr == FR_OK)
-                fr = files_sync_if_due(&j->out, &j->synced_at);
-            if (fr != FR_OK)
-                return finish(sh, j, files_error(fr));
+            if (err == FS_OK)
+                err = files_sync_if_due(&j->out, &j->synced_at);
+            if (err != FS_OK)
+                return finish(sh, j, fs_strerror(err));
             if (tar_entry_done(&j->tar))
                 end_file(sh, j);
         }
@@ -849,9 +948,9 @@ static bool tar_step(shell_t *sh, void *arg, bool cancel) {
             draw(sh, j);
             return true;
         }
-    } while (time_us_64() - t0 < STEP_US);
+    } while (loop_step_more(t0, time_us_64(), STEP_US, 1));
     draw(sh, j);
-    shell_hurry(sh);                        // the step's time is up, work isn't: no sleep (#1079)
+    shell_job_ready(sh);                    // the step's time is up, work isn't: no sleep (#1079)
     return true;
 }
 
@@ -949,8 +1048,10 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     }
     if (!sdcard_mount(sh))
         return;
-    FILINFO fi;
-    if (!list && (f_stat(target, &fi) != FR_OK || !(fi.fattrib & AM_DIR)) && strcmp(target, "/")) {
+    const fs_cred_t *who = files_cred(sh);
+    uint8_t kind;
+    if (!list && strcmp(target, "/") && (kind_at(who, target, &kind) != FS_OK ||
+                                         kind != FS_KIND_DIR)) {
         shell_eprintf(sh, "tar: %s: no such directory\n", dir ? dir : target);
         shell_job_failed(sh);
         return;
@@ -972,7 +1073,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: its handles embed FatFs's FIL (psram.md §3.2)
     tarjob_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         bigjob_end(shell_job_owner(sh));
@@ -993,12 +1094,12 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         start(sh, j);
         return;
     }
-    FRESULT fr = f_open(&j->in, arc, FA_READ);
-    UINT br = 0;
-    if (fr == FR_OK && (fr = f_read(&j->in, j->in_buf, sizeof(j->in_buf), &br)) != FR_OK)
-        f_close(&j->in);
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "tar: %s: %s\n", argv[2], files_error(fr));
+    fs_err_t err = fs_open(&j->in, who, arc, FS_O_READ);
+    size_t br = 0;
+    if (err == FS_OK && (err = fs_read(&j->in, j->in_buf, sizeof(j->in_buf), &br)) != FS_OK)
+        fs_close(&j->in);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "tar: %s: %s\n", argv[2], fs_strerror(err));
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         bigjob_end(shell_job_owner(sh));
@@ -1014,7 +1115,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
                      (unsigned)(free_now / 1024));
         shell_job_failed(sh);
         gz_end(&j->gzs);
-        f_close(&j->in);
+        fs_close(&j->in);
         heap_release(HEAP_FILES, j);
         bigjob_end(shell_job_owner(sh));
         return;
@@ -1030,7 +1131,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     j->force = force;
     j->verbose = verbose;
     j->arc_read = br;
-    j->arc_size = f_size(&j->in);
+    j->arc_size = fs_size(&j->in);
     strcpy(j->arc, arc);
     strcpy(j->target, target);
     tar_init(&j->tar);

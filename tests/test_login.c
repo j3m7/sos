@@ -45,7 +45,7 @@ static shell_t sh;
 static void f_logout(void *ctx) { (void)ctx; login_lock(&sh); }
 
 static const shell_io_t console_io = {
-    .name = "console", .read = f_read, .write = f_write, .logout = f_logout, .admin = true,
+    .name = "console", .read = f_read, .write = f_write, .logout = f_logout, .console = true,
 };
 
 // --- fake password check ----------------------------------------------------------------------------
@@ -61,6 +61,8 @@ static int steps_left;
 static const char *begun_with;          // the buffer check_begin was given (to see it wiped)
 
 static uint64_t h_now(void) { return now; }
+// The shell's clock is the same fake one (a held password wait is a job wait on it).
+uint64_t shell_now_us(void) { return now * 1000; }
 static bool h_has(void) { return password != NULL; }
 static bool h_begin(const char *pw) {
     begins++;
@@ -237,12 +239,12 @@ static const shell_cmd_t commands[] = {
     {"sh", NULL, NULL, NULL, SHELL_HIDDEN},
     {"fgx", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},     // stands for fg and jobs
     {"say", NULL, NULL, NULL, SHELL_HIDDEN},
-    {"passwd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN},
+    {"passwd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN},
     {0}};
 static const shell_cmd_t *const tables[] = {commands, NULL};
 
 const shell_cmd_t *const *shell_command_tables(const shell_t *s) {   // as shell.c does
-    return s->io->admin && login_locked() ? NULL : tables;
+    return s->io->console && login_locked() ? NULL : tables;
 }
 
 const shell_cmd_t *const *shell_all_tables(void) {      // as shell.c does: whatever the lock
@@ -1819,7 +1821,8 @@ static const struct {
     const char *name;
     unsigned flag;
 } flag_names[] = {
-    {"SHELL_ADMIN", SHELL_ADMIN}, {"SHELL_HIDDEN", SHELL_HIDDEN}, {"SHELL_PATH", SHELL_PATH},
+    {"SHELL_ROOT", SHELL_ROOT}, {"SHELL_CONSOLE", SHELL_CONSOLE}, {"SHELL_HIDDEN", SHELL_HIDDEN},
+    {"SHELL_PATH", SHELL_PATH},
     {"SHELL_DIR", SHELL_DIR}, {"SHELL_STDIN", SHELL_STDIN}, {"SHELL_NOSPACE", SHELL_NOSPACE},
     {"SHELL_VALUES", SHELL_VALUES}, {"SHELL_SCREEN", SHELL_SCREEN},
 };

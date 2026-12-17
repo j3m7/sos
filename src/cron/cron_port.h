@@ -16,6 +16,8 @@
 bool cron_port_clock_checked(void);
 // The time, UTC seconds since 1970.
 int64_t cron_port_now(void);
+// When the next UTC minute starts, on the main loop's clock (time_us_64()): its tick's pass.
+uint64_t cron_port_next_minute_us(void);
 // The saved zone's offset at t (seconds east of UTC): local = t + offset. 0 without a zone.
 int32_t cron_port_offset(int64_t t);
 // t (UTC) as shown to a person, "2026-12-03 03:15 CET", into buf.
@@ -24,7 +26,7 @@ void cron_port_show(int64_t t, char *buf, unsigned len);
 // reset`): a new rule restarts the tick (cron_tick()), as a clock step does.
 uint32_t cron_port_zone(void);
 
-// The mounted card's generation (sdcard_generation()); 0 with no card mounted.
+// The mounted card's id (fs_card_id()); 0 with no card mounted.
 uint32_t cron_port_card(void);
 
 // Files on the card, for /var/conf/cron.tab and its .part and .old (cron.c writes the table

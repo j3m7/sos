@@ -24,11 +24,13 @@
 #include "core/config.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/settings.h"
 #if SOS_HAVE_FILES
 #include "files/sdcard.h"
 #endif
 #include "ssh/detach.h"
+#include "ssh/ssh_login.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_host.h"
 #endif
@@ -43,6 +45,12 @@
 #endif
 
 _Static_assert(SOS_SSH_MAX_SESSIONS + 1 <= CHAT_MAX_PEERS, "chat: a peer for every shell");
+// One size for a login's key wherever it is kept, and room for every key the configuration can
+// list: a longer one would be refused at login as too long to record (ssh_login_check()).
+_Static_assert(SSH_LOGIN_KEY_MAX == SSH_AUTH_KEY_MAX, "the login check knows a session's record");
+_Static_assert(SSH_KEY_BLOB_MAX == SSH_AUTH_KEY_MAX, "a shell keeps the whole of its login's key");
+_Static_assert(CONFIG_KEY_BLOB_MAX <= SSH_AUTH_KEY_MAX, "every key that can be listed can log in");
+_Static_assert(SHELL_USER_MAX == CONFIG_USER_NAME_MAX, "a shell holds the whole of a user's name");
 _Static_assert(3 + SOS_SSH_MAX_SESSIONS + SOS_SSH_MAX_DETACHED <= SHELL_MAX_SHELLS,
                "shell_nth(): the console (and its password shell while a command is held, "
                "shell/console_hold.h), cron's runner (cron/cron.c) and every SSH shell, live or "
@@ -54,15 +62,19 @@ static ssh_server_t *server;
 // burst of piped commands can't hold up the USB console and the other sessions for seconds.
 #define SESSION_POLL_OUTPUT_BUDGET 2048
 static uint32_t session_poll_output[SOS_SSH_MAX_SESSIONS];
+// The budget, not the session's output buffer, gave a job less room in this pass, once more than
+// half of it was used: the room is back at the next pass (session_ready()).
+static bool session_budget_cut[SOS_SSH_MAX_SESSIONS];
 static char hostkey_fingerprint[64];
 
 static const char banner[] = "\r\nSOS - Small/Secure OS\r\n\r\n";
 
 // --- helpers ---------------------------------------------------------------
 
-// The user name a client gave, for display: any name logs in (the keys decide), so it's the
-// client's text and may hold escape sequences. Only printable ASCII is kept; other bytes
-// become '?'. out has room for strlen(in) + 1.
+// The user name a client gave, for display: it's the client's text and may hold escape
+// sequences (it is a user's name only once a login has been accepted; it is shown for refused
+// ones too). Only printable ASCII is
+// kept; other bytes become '?'. out has room for strlen(in) + 1.
 static void printable_name(char *out, const char *in) {
     for (; *in; in++)
         *out++ = (*in >= 0x20 && *in < 0x7f) ? *in : '?';
@@ -128,26 +140,61 @@ static __attribute__((format(printf, 2, 3))) void log_cb(int priority, const cha
     va_end(ap);
 }
 
-// Public key only: the key must be in the configured trusted list (checked at each login, so
-// changes apply immediately). Any user name is accepted: there's one user, and the keys are what
-// decide who gets in; the name a client gives is only shown (`ssh`, `who`, the log). wolfSSH
-// verifies the client's signature itself once this returns success.
+// Public key only. The login name selects the user and the key must be listed for that user
+// (ssh_login_check(), checked at each login, so changes apply immediately; docs/design/users.md
+// §5.1). An unknown name and an unlisted key get the same answer to the client; the auth log
+// says which it was (pico-sshd logs INVALID_USER and INVALID_PUBLICKEY differently). This only
+// tells the client which key to sign with: wolfSSH verifies the signature itself once it returns
+// success, and verified_cb() decides.
 static int auth_cb(void *ctx, const byte *login, word32 login_len,
                    const byte *auth, word32 auth_len, int auth_type) {
     (void)ctx;
-    (void)login;
-    (void)login_len;
-    const sos_config_t *cfg = settings();
     if (auth_type != WOLFSSH_USERAUTH_PUBLICKEY || !auth)
         return WOLFSSH_USERAUTH_FAILURE;
-    if (!config_key_find(cfg, auth, auth_len))
+    switch (ssh_login_check(settings(), login, login_len, auth, auth_len, NULL)) {
+    case SSH_LOGIN_OK:
+        return WOLFSSH_USERAUTH_SUCCESS;
+    case SSH_LOGIN_NO_USER:
+        return WOLFSSH_USERAUTH_INVALID_USER;
+    default:
         return WOLFSSH_USERAUTH_INVALID_PUBLICKEY;
-    return WOLFSSH_USERAUTH_SUCCESS;
+    }
+}
+
+// The decision, made again where the signature has been verified (pico-sshd's
+// user_auth_result_cb()): the same check on the verified request's name and key, and the user it
+// finds is recorded beside the key. Refusing here stops a login the offer let through.
+static bool verified_cb(void *ctx, const byte *login, word32 login_len, const byte *key,
+                        word32 key_len, uint16_t *user) {
+    (void)ctx;
+    ssh_login_result_t r = ssh_login_check(settings(), login, login_len, key, key_len, user);
+    if (r == SSH_LOGIN_OK)
+        return true;
+    // The offer let it through and this did not: the users or keys changed in between. pico-sshd
+    // logs the refusal with the name and the key; this says which reason it was.
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a verified login refused: %s", ssh_login_why(r));
+    return false;
 }
 
 // --- public API --------------------------------------------------------------
 
 static void free_shell(ssh_shell_t *s, const char *reason);
+
+_Static_assert(SOS_SSH_MAX_SESSIONS <= WAKE_SSH_SLOTS, "a wake bit for each SSH slot");
+
+// Typing waits (wake-on-event.md §3.5): a logged-in shell session has input that its shell can
+// read now and hasn't (ssh_session_input_waiting(); SFTP isn't typing). For the stepping session
+// itself only decrypted input counts: its TCP buffer fills with the client's window adjusts for
+// the job's own output, which would end every step. A batch job step asks through
+// loop_step_more(), so it gives way to the keystroke.
+static bool typing_waits(uint32_t own) {
+    if (!server)
+        return false;
+    for (unsigned i = 0; i < server->max_sessions; i++)
+        if (ssh_session_input_waiting(ssh_server_session(server, i), own == WAKE_SSH_IN(i)))
+            return true;
+    return false;
+}
 
 bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
     if (server)
@@ -161,6 +208,7 @@ bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
     }
     server->auth_enabled = true;
     server->auth_cb = auth_cb;
+    server->auth_verified_cb = verified_cb;
     server->auth_cb_ctx = NULL;
     server->log_cb = log_cb;
     server->banner = banner;
@@ -180,6 +228,7 @@ bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
         server = NULL;
         return false;
     }
+    loop_typing_check(LOOP_TYPING_SSH, typing_waits);
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
             "sshd: listening on port %u (up to %u sessions), host key %s %s",
             server->port, server->max_sessions, SSH_KEY_TYPE, hostkey_fingerprint);
@@ -218,7 +267,26 @@ static int session_write_space(void *ctx) {
     int space = ssh_session_write_space(ss);
     if (left < 0)
         left = 0;
+    if (left < space && left < SESSION_POLL_OUTPUT_BUDGET / 2)
+        session_budget_cut[ss->index] = true;
     return space < left ? space : left;
+}
+
+// After the pass's output was sent: the shell stopped at this pass's budget (a job was offered
+// less room than the buffer had, or the shell's output reached the budget, so its input waits),
+// and the next pass gives it room again, so it should come at once, not after the loop's sleep
+// (wake-on-event.md §3.1). Only after more than half the budget went out in this pass, so it
+// can't run on without progress, and a job that prints a little on every step still sleeps; not
+// when the buffer itself is short, as the job then waits for the client (the backlog hold).
+static bool session_ready(ssh_session_t *ss, unsigned i) {
+    bool stopped = session_budget_cut[i] || session_poll_output[i] >= SESSION_POLL_OUTPUT_BUDGET;
+    return stopped && !ssh_session_output_backlog(ss) && ssh_session_write_space(ss) > 0;
+}
+
+// The session's room comes with its client's ACKs (pico-sshd's sent callback), and with the next
+// pass when the budget cut it (sshd_poll()).
+static uint32_t session_room_wake(void *ctx) {
+    return WAKE_SSH_ROOM(((ssh_session_t *)ctx)->index);
 }
 
 // The shell steps its foreground job only once this clears (shell_io_t.out_backlog).
@@ -243,9 +311,10 @@ static const shell_io_t session_io = {
     .write = session_write,
     .logout = session_logout,
     .crlf = true,               // raw channel: no stdio CRLF translation
-    .admin = false,             // configuration changes only on the console
+    .console = false,           // configuration changes only on the console
     .write_space = session_write_space,
     .out_backlog = session_out_backlog,
+    .room_wake = session_room_wake,
     .columns = session_columns,
 };
 
@@ -277,27 +346,36 @@ static void client_address(ssh_session_t *ss, char *out, size_t len) {
         ipaddr_ntoa_r(&ip, out, (int)len);
 }
 
-// Who a session is, for wall/chat/who and the listings: the comment of the trusted key it logged
-// in with ("key <n>" without one), or the slot if that key has been removed since.
-static void key_name(ssh_session_t *ss, char *out, size_t len) {
+// The label of a trusted key, as `key list` shows it: its comment ("laptop"), or "key <n>" without
+// one. Empty if the key is no longer trusted. (The comment names the key, not the person: the
+// user does, docs/design/users.md §4.2.)
+static void key_label(const uint8_t *key, size_t key_len, char *out, size_t len) {
     const sos_config_t *cfg = settings();
-    snprintf(out, len, "ssh%u", ss->index + 1);
-    for (unsigned k = 0; k < cfg->key_count && ss->auth_key_len; k++) {
-        const config_key_t *key = &cfg->keys[k];
-        if (key->len == ss->auth_key_len && !memcmp(key->blob, ss->auth_key, key->len)) {
-            if (key->comment[0])
-                snprintf(out, len, "%s", key->comment);
+    out[0] = '\0';
+    for (unsigned k = 0; k < cfg->key_count && key_len; k++) {
+        const config_key_t *c = &cfg->keys[k];
+        if (c->len == key_len && !memcmp(c->blob, key, key_len)) {
+            if (c->comment[0])
+                snprintf(out, len, "%s", c->comment);
             else
                 snprintf(out, len, "key %u", k + 1);
-            break;
+            return;
         }
     }
 }
 
+// Who a session is, for the listings and the log: its user with its slot ("alice/2" is alice on
+// session 2), as messages show it. Set at each login, and again when the shell takes another slot.
+// A detached shell has no slot and is the user alone ("alice"), session_dropped().
+static void set_who(ssh_shell_t *s, unsigned slot) {
+    snprintf(s->who, sizeof(s->who), "%s/%u", s->sh.user, slot + 1);
+}
+
+// The chat knows the user; messages add the slot.
 static void session_register(ssh_shell_t *s, unsigned slot) {
     char from[64];
     snprintf(from, sizeof(from), "ssh %s", s->from);
-    if (!chat_register(&s->sh, slot + 1, s->who, from))
+    if (!chat_register(&s->sh, slot + 1, s->sh.user, from))
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "chat: no room to register session %u", slot + 1);
 }
 
@@ -354,9 +432,12 @@ static void session_dropped(unsigned i) {
         const char *why;
         if (detach_shell(s, time_us_64(), &why)) {
             // The state only: `dmesg` is open to every key, and the command line is shown
-            // only to its own key and the console (sshd_status(); #522, audit F109).
+            // only to its own user and key and the console (sshd_status(); #522, audit F109).
             log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: session %u detached (%s, %s)",
                     i + 1, s->who, detach_state(s));
+            // It has no slot now, and its old one will be someone else's: the user alone, until
+            // it is attached (session_attach() names it again).
+            snprintf(s->who, sizeof(s->who), "%s", s->sh.user);
             return;
         }
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sshd: session %u not detached (%s): ended",
@@ -365,13 +446,13 @@ static void session_dropped(unsigned i) {
     free_shell(s, NULL);
 }
 
-// One line per detached shell of this key, for the login notice and `attach`.
+// One line per detached shell of this user and key, for the login notice and `attach`.
 static unsigned list_detached(shell_t *sh, const ssh_shell_t *self, const char *prefix) {
     unsigned shown = 0;
     uint64_t now = time_us_64();
     for (unsigned n = 0; n < SOS_SSH_MAX_DETACHED; n++) {
         const ssh_shell_t *d = detach_get(n);
-        if (!d || !detach_key_matches(d, self->key, self->key_len))
+        if (!d || !detach_login_matches(d, self->uid, self->key, self->key_len))
             continue;
         char ago[16];
         duration(ago, sizeof(ago), now - d->detached_us);
@@ -382,9 +463,25 @@ static unsigned list_detached(shell_t *sh, const ssh_shell_t *self, const char *
     return shown;
 }
 
+// The login a session was made with, checked once more where the session starts (shell or SFTP;
+// docs/design/users.md §5.2): a key and a user were recorded, and the key is still listed for
+// that user. If not, the session is ended before it gets a shell or serves a file.
+static bool session_login_ok(unsigned i, ssh_session_t *ss) {
+    if (ssh_login_valid(settings(), ss->auth_user, ss->auth_key, ss->auth_key_len))
+        return true;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
+            "sshd: session %u has no login that is still valid (no key recorded, or it is no "
+            "longer listed for its user): ended", i + 1);
+    ssh_session_disconnect(ss);
+    ss->busy = false;
+    return false;
+}
+
 // A new shell login on slot i: allocate its shell and start it. If there is no memory for it,
 // say so and end the session.
 static void session_start(unsigned i, ssh_session_t *ss) {
+    if (!session_login_ok(i, ss))
+        return;
     // a shell: secret (psram.md §3.3)
     ssh_shell_t *s = heap_zalloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(*s));
     if (!s) {
@@ -399,11 +496,22 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     size_t key_len = ss->auth_key_len < sizeof(s->key) ? ss->auth_key_len : sizeof(s->key);
     memcpy(s->key, ss->auth_key, key_len);
     s->key_len = (uint16_t)key_len;
-    key_name(ss, s->who, sizeof(s->who));
+    s->uid = ss->auth_user;
     client_address(ss, s->from, sizeof(s->from));
     s->slot = (int)i;
     slot_shell[i] = s;
-    shell_init(&s->sh, &session_io, ss);
+    // The login was valid a moment ago (session_login_ok()): its user is in the configuration.
+    const char *user = config_user_name(settings(), ss->auth_user);
+    shell_bind(&s->sh, &session_io, ss);
+    shell_set_user(&s->sh, ss->auth_user, user ? user : "");
+    set_who(s, i);
+    // "(key laptop)" with a comment, "(key 2)" without one: the label is already "key 2" then.
+    char label[CONFIG_KEY_COMMENT_MAX + 16];
+    key_label(s->key, s->key_len, label, sizeof(label));
+    shell_greet(&s->sh);
+    shell_printf(&s->sh, "logged in as %s (%s%s)\n", s->sh.user,
+                 strncmp(label, "key ", 4) ? "key " : "", label);
+    shell_show_input(&s->sh);
     session_register(s, i);
     if (detach_count()) {
         shell_hide_input(&s->sh);
@@ -429,7 +537,7 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
         if (t && !detach_wanted(t))
             t = NULL;
     }
-    if (!t || !detach_key_matches(t, self->key, self->key_len)) {
+    if (!t || !detach_login_matches(t, self->uid, self->key, self->key_len)) {
         shell_hide_input(&self->sh);
         shell_printf(&self->sh, "attach: it has gone in the meantime\n");
         shell_show_input(&self->sh);
@@ -457,6 +565,7 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
     ssh_session_write(ss, erase, (int)sizeof(erase) - 1);
     snprintf(t->from, sizeof(t->from), "%s", addr);
     slot_shell[i] = t;
+    set_who(t, i);
     if (req > 0) {
         detach_attach(t, &session_io, ss, (int)i, time_us_64());
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: session %u attached to d%d (%s)", i + 1,
@@ -477,8 +586,10 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
     session_register(t, i);
 }
 
-static bool key_trusted(const uint8_t *key, size_t len) {
-    return config_key_find(settings(), key, len);
+// Whether this key is still listed for this user: what a login stays valid for (a session's, a
+// detached shell's). `key del`, `key del <n> <user>`, `user del` and `config reset` all end it.
+static bool login_listed(uint16_t uid, const uint8_t *key, size_t len) {
+    return ssh_login_valid(settings(), uid, key, len);
 }
 
 void sshd_stop(void) {
@@ -491,6 +602,7 @@ void sshd_stop(void) {
     }
     ssh_server_destroy(server);         // closes the connections and the listener
     server = NULL;
+    loop_typing_check(LOOP_TYPING_SSH, NULL);
     hostkey_fingerprint[0] = '\0';
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: stopped");
 }
@@ -507,16 +619,18 @@ void sshd_poll(void) {
             session_ids[i] = 0;
             continue;
         }
-        if (ss->auth_key_len && !key_trusted(ss->auth_key, ss->auth_key_len)) {
-            // Its key was removed (`key del`): the session ends now, shell or SFTP, and the
-            // shell is freed, not detached: a key that's gone has nothing to come back to, as
-            // detach_poll() rules for detached ones (#497, audit F120; the user's decision).
+        if (ss->auth_key_len && !login_listed(ss->auth_user, ss->auth_key, ss->auth_key_len)) {
+            // Its key is no longer listed for its user (`key del`, `key del <n> <user>`, `user
+            // del`, `config reset`): the session ends now, shell or SFTP, and the shell is freed,
+            // not detached: a login that's gone has nothing to come back to, as detach_poll()
+            // rules for detached ones (#497, audit F120; the user's decision). A user taken off
+            // a key that stays listed for another one leaves the other's sessions alone.
             char name[CONFIG_KEY_COMMENT_MAX + 16];
             snprintf(name, sizeof(name), "%s", slot_shell[i] ? slot_shell[i]->who : "");
             if (!name[0])
                 snprintf(name, sizeof(name), "%s session %u", ss->sftp ? "SFTP" : "SSH", i + 1);
-            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: key removed, ending %s (session %u)",
-                    name, i + 1);
+            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
+                    "sshd: key no longer listed for its user, ending %s (session %u)", name, i + 1);
             session_end(i);
             ssh_session_disconnect(ss);
             ss->busy = false;
@@ -526,6 +640,8 @@ void sshd_poll(void) {
             if (session_ids[i] != ss->session_id) {
                 session_end(i);             // the slot's earlier login, if it had a shell
                 session_ids[i] = ss->session_id;
+                if (!session_login_ok(i, ss))
+                    continue;
 #if SOS_HAVE_FILES
                 sdcard_mount(NULL);         // SFTP works on the SD card
 #endif
@@ -545,7 +661,13 @@ void sshd_poll(void) {
         }
         if (s) {
             session_poll_output[i] = 0;
+            session_budget_cut[i] = false;
+            uint32_t taken = ss->taken;
+            loop_step_own(WAKE_SSH_IN(i));  // its own wakes don't end its steps
             shell_poll(&s->sh);
+            loop_step_own(0);
+            if (ss->taken != taken && ssh_session_input_ready(ss))
+                loop_due_now();             // room for the input waiting behind what it read
             if (attach_request[i])
                 session_attach(i, ss);
             s = slot_shell[i];
@@ -557,8 +679,10 @@ void sshd_poll(void) {
         chat_deliver(&s->sh);               // messages from the others, as far as they fit
         ss->busy = shell_fg_busy(&s->sh);   // a client's EOF waits for the foreground command
         ssh_session_send_output(ss);        // everything the shell wrote, in as few packets as fit
+        if (session_ready(ss, i))           // not a job's: the session's, after its poll; the
+            loop_wake(WAKE_SSH_ROOM(i));    // room is back next pass, for a job that waits for it
     }
-    detach_poll(time_us_64(), key_trusted);
+    detach_poll(time_us_64(), login_listed);
 }
 
 // --- attach ------------------------------------------------------------------------------------
@@ -584,7 +708,7 @@ void sshd_attach(shell_t *sh, const char *arg) {
         for (unsigned k = 0; k < SOS_SSH_MAX_SESSIONS; k++) {
             const ssh_shell_t *t = slot_shell[k];
             if (!t || t == self || !detach_wanted(t) ||
-                !detach_key_matches(t, self->key, self->key_len))
+                !detach_login_matches(t, self->uid, self->key, self->key_len))
                 continue;
             shell_printf(sh, "%-3u %-36s on session %u from %s, %s\n", k + 1,
                          shell_last_command(&t->sh), k + 1, t->from, detach_state(t));
@@ -599,7 +723,7 @@ void sshd_attach(shell_t *sh, const char *arg) {
         unsigned long n = strtoul(arg + 1, &end, 10);
         const ssh_shell_t *t = n >= 1 && n <= SOS_SSH_MAX_DETACHED && !*end && arg[1]
                                    ? detach_get((unsigned)n - 1) : NULL;
-        if (!t || !detach_key_matches(t, self->key, self->key_len)) {
+        if (!t || !detach_login_matches(t, self->uid, self->key, self->key_len)) {
             shell_eprintf(sh, "attach: no detached shell %s of yours ('attach' lists them)\n", arg);
             shell_job_failed(sh);
             return;
@@ -614,7 +738,7 @@ void sshd_attach(shell_t *sh, const char *arg) {
     if (t == self) {
         shell_eprintf(sh, "attach: that is this session\n");
         shell_job_failed(sh);
-    } else if (!t || !detach_key_matches(t, self->key, self->key_len)) {
+    } else if (!t || !detach_login_matches(t, self->uid, self->key, self->key_len)) {
         shell_eprintf(sh, "attach: '%s' is neither d<n> nor a session of yours ('attach' lists "
                           "them)\n", arg);
         shell_job_failed(sh);
@@ -633,14 +757,15 @@ void sshd_attach_values(shell_t *sh, shell_value_fn fn, void *arg) {
     char label[8];
     for (unsigned n = 0; n < SOS_SSH_MAX_DETACHED; n++) {
         const ssh_shell_t *d = detach_get(n);
-        if (d && detach_key_matches(d, self->key, self->key_len)) {
+        if (d && detach_login_matches(d, self->uid, self->key, self->key_len)) {
             snprintf(label, sizeof(label), "d%u", n + 1);
             fn(label, shell_last_command(&d->sh), arg);
         }
     }
     for (unsigned k = 0; k < SOS_SSH_MAX_SESSIONS; k++) {
         const ssh_shell_t *t = slot_shell[k];
-        if (t && t != self && detach_wanted(t) && detach_key_matches(t, self->key, self->key_len)) {
+        if (t && t != self && detach_wanted(t) &&
+            detach_login_matches(t, self->uid, self->key, self->key_len)) {
             snprintf(label, sizeof(label), "%u", k + 1);
             fn(label, shell_last_command(&t->sh), arg);
         }
@@ -703,17 +828,20 @@ void sshd_status(shell_t *sh) {
                      secs / 60, secs % 60);
     }
 
-    // Detached shells: what they run only to the console and to their own key.
+    // Detached shells: what they run only to the console and to the same user with the same key.
     const ssh_shell_t *self = shell_of(sh);
     uint64_t now = time_us_64();
     for (unsigned n = 0; n < SOS_SSH_MAX_DETACHED; n++) {
         const ssh_shell_t *d = detach_get(n);
         if (!d)
             continue;
-        char t[16];
+        char t[16], label[CONFIG_KEY_COMMENT_MAX + 16], name[sizeof(d->who) + sizeof(label) + 4];
         duration(t, sizeof(t), now - d->detached_us);
-        bool mine = sh->io->admin || (self && detach_key_matches(d, self->key, self->key_len));
-        shell_printf(sh, "    d%u %-36s %-10s %-5s %s%s%s\n", n + 1, d->who, "detached", t,
+        key_label(d->key, d->key_len, label, sizeof(label));
+        snprintf(name, sizeof(name), "%s (%s)", d->who, label);     // the user, the key's label
+        bool mine = shell_is_root(sh) ||
+                    (self && detach_login_matches(d, self->uid, self->key, self->key_len));
+        shell_printf(sh, "    d%u %-36s %-10s %-5s %s%s%s\n", n + 1, name, "detached", t,
                      detach_state(d), mine ? "  " : "", mine ? shell_last_command(&d->sh) : "");
     }
 }

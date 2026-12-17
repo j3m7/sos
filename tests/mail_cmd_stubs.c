@@ -20,11 +20,11 @@
 #include "core/random.h"
 #include "core/settings.h"
 #include "edit/edit.h"
-#include "ff.h"
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/sdcard.h"
-#include "fsck_disk.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "mail/account.h"
 #include "mail/mail_cmd.h"
 #include "mail/mailkey.h"
@@ -32,7 +32,7 @@
 #include "tls/tls.h"
 
 stub_world_t W;
-static fsck_disk_t *disk;
+static bool card_in;                // the card in memory (fs_mem.h), mounted
 static unsigned reads_this_step;
 static size_t written_this_step;
 static uint64_t clock_us = 1000000;
@@ -123,7 +123,7 @@ void shell_job_failed(shell_t *sh) {
     W.failed++;
 }
 
-void shell_hurry(shell_t *sh) {         // the main loop's sleep (#1079): counted
+void shell_job_ready(shell_t *sh) {     // the main loop's sleep (#1079): counted
     (void)sh;
     W.hurries++;
 }
@@ -215,8 +215,8 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
     return false;
 }
 
-static const shell_io_t console_io = {.name = "console", .admin = true};
-static const shell_io_t ssh_io = {.name = "ssh", .admin = false};
+static const shell_io_t console_io = {.name = "console", .console = true};
+static const shell_io_t ssh_io = {.name = "ssh", .console = false};
 
 static bool run(unsigned max_steps, unsigned cancel_at, int argc, const char *const *argv) {
     W.sh.io = W.console ? &console_io : &ssh_io;
@@ -308,30 +308,27 @@ void stub_reset(void) {
     fake_imap_free(&W.imap);
     fake_imap_init(&W.imap);
     fake_smtp_init(&W.smtp);
-    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    if (disk)
-        fsck_disk_mount(disk);
+    fs_mem_reset();
+    fs_mem_set_capacity(32u << 20);
+    fs_init(fs_mem_own_lock(false));    // stage.c's calls go through the layer to this card
+    card_in = true;
 }
 
 void stub_done(void) {
-    if (disk) {
-        fsck_disk_unmount();
-        fsck_disk_free(disk);
-        disk = NULL;
-    }
+    card_in = false;
 }
 
 bool sdcard_mount(shell_t *sh) {
     (void)sh;
-    return disk != NULL;
+    return card_in;
 }
 
 bool sdcard_mounted(void) {
-    return disk != NULL;
+    return card_in;
 }
 
 uint32_t sdcard_generation(void) {
-    return disk ? W.gen : 0;
+    return card_in ? W.gen : 0;
 }
 
 files_card_t files_card(void) {
@@ -340,6 +337,14 @@ files_card_t files_card(void) {
 
 bool files_card_changed(files_card_t card) {
     return card != sdcard_generation();
+}
+
+// As the layer's fs_card_last(): the card mounted last, kept while none is.
+files_card_t files_card_last(void) {
+    static files_card_t last;
+    if (sdcard_generation())
+        last = sdcard_generation();
+    return last;
 }
 
 // The files holds (files/holds.h): counted as files.c does, per card (#849).
@@ -366,20 +371,21 @@ void files_release(files_hold_t hold) {
         stub_bad_releases++;
 }
 
-const char *files_error(FRESULT fr) {
-    static char buf[32];
-    snprintf(buf, sizeof(buf), "FatFs error %d", fr);
-    return fr == FR_NO_FILE || fr == FR_NO_PATH ? "no such file" : buf;
+// files.c's rule: the console's cred for the console, else a user's.
+const fs_cred_t *files_cred(const shell_t *sh) {
+    return sh && sh->io && sh->io->console ? &FS_CONSOLE : &FS_USER;
 }
 
-FRESULT files_make_dirs(const char *path, bool self) {
+// As files.c's, made as FS_SYSTEM: the caller's write check doesn't apply here.
+fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
+    (void)who;
     char p[256];
     snprintf(p, sizeof(p), "%s", path);
     size_t n = strlen(p);
     if (!self) {
         char *slash = strrchr(p, '/');
         if (!slash || slash == p)
-            return FR_OK;
+            return FS_OK;
         *slash = '\0';
         n = strlen(p);
     }
@@ -387,25 +393,25 @@ FRESULT files_make_dirs(const char *path, bool self) {
         if (p[i] == '/' || p[i] == '\0') {
             char c = p[i];
             p[i] = '\0';
-            FRESULT fr = f_mkdir(p);
+            fs_err_t err = fs_mkdir(&FS_SYSTEM, p);
             p[i] = c;
-            if (fr != FR_OK && fr != FR_EXIST)
-                return fr;
+            if (err != FS_OK && err != FS_EXIST)
+                return err;
         }
     }
-    return FR_OK;
+    return FS_OK;
 }
 
 void files_cat(shell_t *sh, const char *who, const char *arg) {
     (void)who;
-    FIL f;
-    if (f_open(&f, arg, FA_READ) != FR_OK)
+    fs_file_t f;
+    if (fs_open(&f, &FS_SYSTEM, arg, FS_O_READ) != FS_OK)
         return;
     char buf[512];
-    UINT got;
-    while (f_read(&f, buf, sizeof(buf), &got) == FR_OK && got)
+    size_t got;
+    while (fs_read(&f, buf, sizeof(buf), &got) == FS_OK && got)
         shell_write(sh, buf, got);
-    f_close(&f);
+    fs_close(&f);
 }
 
 const char *bigjob_try_begin(const char *name, const void *owner) {

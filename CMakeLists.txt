@@ -92,69 +92,51 @@ foreach(check "WOLFSSL_ROOT;wolfssl/ssl.h" "WOLFSSH_ROOT;wolfssh/ssh.h")
     endif()
 endforeach()
 
-# microSD driver + FatFs (carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico), lib/sdcard by default.
-if (NOT DEFINED SDCARD_ROOT)
-    set(SDCARD_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/lib/sdcard" CACHE PATH "SD card library source")
-endif()
-if (NOT EXISTS "${SDCARD_ROOT}/src/CMakeLists.txt")
-    message(FATAL_ERROR "SDCARD_ROOT (${SDCARD_ROOT}) is empty or missing. "
-        "Run 'git submodule update --init', or point SDCARD_ROOT at a checkout in local.cmake.")
-endif()
-# The library's own CMakeLists.txt builds everything it has. SOS's slot is on SPI (src/files/
-# sdcard.c), so only what that needs is listed here: not the SDIO driver and its PIO program
-# (about 8 KB, with interrupt handlers that were never used), and not the library's crash
-# handler (src/core/fault.c takes the fault vector itself). The few names the SPI side still
-# refers to are in src/files/sd_stubs.c. When the library is updated, compare this list with
-# its src/CMakeLists.txt.
-# ff.c is SOS's patched copy (cmake/fatfs_patch.cmake).
-include(cmake/fatfs_patch.cmake)
-sos_fatfs_patched(${SDCARD_ROOT})
-# sd_card_spi.c is SOS's patched copy (cmake/sdcard_patch.cmake).
-include(cmake/sdcard_patch.cmake)
-sos_sdcard_spi_patched(${SDCARD_ROOT})
+# microSD driver (lib/sdcard) and FatFs (lib/fatfs): copies of the parts of
+# carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico that SOS builds, with SOS's changes made in place
+# (docs/design/sd-vendor.md; each copy's UPSTREAM and SOS-CHANGES.md). SOS's slot is on SPI
+# (src/files/sdcard.c), so only what that needs is here: not the SDIO driver and its PIO
+# program, and not the library's crash handler (src/core/fault.c takes the fault vector
+# itself). The one name the rest still refers to is in src/files/sd_stubs.c.
+set(SDCARD_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/sdcard)
+set(FATFS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/fatfs/source)
 add_library(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE)
 target_compile_definitions(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     PICO_MAX_SHARED_IRQ_HANDLERS=8u
 )
+set(SDCARD_SPI_C ${SDCARD_DIR}/sd_driver/SPI/sd_card_spi.c)
 set(SDCARD_SOURCES
-    ${SOS_FATFS_FF_C}
-    ${SDCARD_ROOT}/src/ff15/source/ffsystem.c
-    ${SDCARD_ROOT}/src/ff15/source/ffunicode.c
-    ${SDCARD_ROOT}/src/sd_driver/dma_interrupts.c
-    ${SDCARD_ROOT}/src/sd_driver/sd_card.c
-    ${SDCARD_ROOT}/src/sd_driver/sd_timeouts.c
-    ${SDCARD_ROOT}/src/sd_driver/SPI/my_spi.c
-    ${SOS_SDCARD_SPI_C}
-    ${SDCARD_ROOT}/src/sd_driver/SPI/sd_spi.c
-    ${SDCARD_ROOT}/src/src/crc.c
-    ${SDCARD_ROOT}/src/src/f_util.c
-    ${SDCARD_ROOT}/src/src/ff_stdio.c
-    ${SDCARD_ROOT}/src/src/file_stream.c
-    ${SDCARD_ROOT}/src/src/glue.c
-    ${SDCARD_ROOT}/src/src/my_debug.c
-    ${SDCARD_ROOT}/src/src/my_rtc.c
-    ${SDCARD_ROOT}/src/src/util.c
+    ${FATFS_DIR}/ff.c
+    ${FATFS_DIR}/ffsystem.c
+    ${FATFS_DIR}/ffunicode.c
+    ${SDCARD_DIR}/sd_driver/sd_card.c
+    ${SDCARD_DIR}/sd_driver/sd_timeouts.c
+    ${SDCARD_DIR}/sd_driver/SPI/my_spi.c
+    ${SDCARD_SPI_C}
+    ${SDCARD_DIR}/sd_driver/SPI/sd_spi.c
+    ${SDCARD_DIR}/src/crc.c
+    ${SDCARD_DIR}/src/f_util.c
+    ${SDCARD_DIR}/src/glue.c
+    ${SDCARD_DIR}/src/my_debug.c
+    ${SDCARD_DIR}/src/my_rtc.c
+    ${SDCARD_DIR}/src/util.c
 )
 target_sources(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE ${SDCARD_SOURCES})
-# SYSTEM: third-party headers, kept out of SOS's warnings (cmake/warnings.cmake).
-# config/fatfs first: its ffconf.h wraps the library's (in src/include) with FF_USE_CHMOD 1 for
-# f_utime() (tar's dates). The library's sources are compiled in the sos target with this same
-# path, so FatFs and SOS see one configuration.
+# SYSTEM: third-party headers, kept out of SOS's warnings (cmake/warnings.cmake). FatFs's
+# configuration is its own ffconf.h, beside ff.h, with SOS's setting in it. The library's
+# sources are compiled in the sos target with this same path, so FatFs and SOS see one
+# configuration.
 target_include_directories(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico SYSTEM INTERFACE
-    ${CMAKE_CURRENT_SOURCE_DIR}/config/fatfs
-    ${SDCARD_ROOT}/src/ff15/source
-    ${SDCARD_ROOT}/src/sd_driver
-    ${SDCARD_ROOT}/src/include
+    ${FATFS_DIR}
+    ${SDCARD_DIR}/sd_driver
+    ${SDCARD_DIR}/include
 )
 # The `sd-bus` health check counts the driver's retried errors (docs/design/health.md §9.9): its
 # debug lines are compiled in for sd_card_spi.c alone, so no other library file starts printing,
 # and src/files/sdstat.c's debug_message_printf() counts each by the function it comes from and
 # prints nothing.
-set_property(SOURCE ${SOS_SDCARD_SPI_C} APPEND PROPERTY
+set_property(SOURCE ${SDCARD_SPI_C} APPEND PROPERTY
     COMPILE_DEFINITIONS USE_DBG_PRINTF=1)
-# The patched copy includes headers from beside the library's file.
-set_property(SOURCE ${SOS_SDCARD_SPI_C} APPEND PROPERTY
-    INCLUDE_DIRECTORIES ${SDCARD_ROOT}/src/sd_driver/SPI)
 target_link_libraries(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     hardware_dma
     hardware_pio
@@ -265,7 +247,10 @@ if (NOT PICO_CYW43_DRIVER_PATH)
     set(PICO_CYW43_DRIVER_PATH ${PICO_SDK_PATH}/lib/cyw43-driver)
 endif()
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/core/countcheck_names.h sos_count_names)
-file(READ ${SOS_SDCARD_SPI_C} sos_sd_spi)                 # the patched copy, as compiled
+file(READ ${SDCARD_SPI_C} sos_sd_spi)
+# A change to the file runs CMake again, so these checks see it (sos_patch_copy did this for the
+# patched copy).
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SDCARD_SPI_C})
 function(sos_count_guard what names source where)
     string(REGEX MATCHALL "${what}\\(\"[a-z0-9_]+\"" found "${names}")
     if (NOT found)
@@ -281,7 +266,7 @@ function(sos_count_guard what names source where)
         endif()
     endforeach()
 endfunction()
-sos_count_guard(SD_FN "${sos_count_names}" "${sos_sd_spi}" "${SOS_SDCARD_SPI_C}")
+sos_count_guard(SD_FN "${sos_count_names}" "${sos_sd_spi}" "${SDCARD_SPI_C}")
 string(REGEX MATCHALL "DBG_PRINTF\\(" sos_dbg_calls "${sos_sd_spi}")
 list(LENGTH sos_dbg_calls sos_dbg_count)
 string(REGEX MATCH "COUNTCHECK_SD_DBG_PRINTF_CALLS ([0-9]+)" _ "${sos_count_names}")
@@ -326,6 +311,7 @@ set(SOS_SOURCES
     src/core/random.c
     src/core/wdog.c
     src/core/load.c
+    src/core/loopwake.c
     src/core/fault.c
     src/core/stackmon.c
     src/core/stackguard.c
@@ -355,6 +341,7 @@ set(SOS_SOURCES
     src/core/statecheck_board.c
     src/core/bgcheck.c
     src/core/bgcheck_board.c
+    src/core/core1.c
     src/core/fullcheck.c
     src/core/fullcheck_board.c
     src/core/countcheck.c
@@ -375,6 +362,7 @@ set(SOS_SOURCES
     src/shell/keys.c
     src/shell/lineedit.c
     src/shell/shell_core.c
+    src/shell/rights.c
     src/shell/fileform.c
     src/shell/pipe.c
     src/shell/words.c
@@ -408,6 +396,8 @@ set(SOS_SOURCES
     src/net/dns_stats.c
     src/net/ping_msg.c
     src/tls/tls.c
+    src/tls/tls_errtext.c
+    src/tls/tls_versions.c
     src/tls/tls_cmd.c
     src/tls/tls_admit.c
     src/tls/tls_roots.c
@@ -421,13 +411,18 @@ set(SOS_SOURCES
     src/time/nts_ntp.c
     src/ssh/sshd.c
     src/ssh/detach.c
+    src/ssh/ssh_login.c
     src/ssh/ssh_cmd.c
     src/ssh/hostkey.c
     src/ssh/hostkey_check.c
     src/ssh/hostkey_record.c
     src/chat/chat.c
+    src/edit/fshost.c
+    src/edit/fslist.c
     src/edit/fsterm.c
+    src/edit/list.c
     src/edit/pager.c
+    src/edit/prompt.c
     src/edit/screen.c
     src/edit/view.c
     src/edit/watch.c
@@ -442,20 +437,32 @@ set(SOS_SOURCES_FILES
     src/shell/script.c
     src/files/sd_stubs.c
     src/files/sdcard.c
-    src/files/cardfs.c
-    src/files/fclose_wrap.c
-    src/files/logreaders.c
-    src/files/fattime.c
+    src/files/card_job.c            # the card-job frame on core 1 (card-jobs.md §5)
+    src/files/scan.c                #   sd scan's reading and judging, and its command:
+    src/files/sd_scan.c
+    src/files/probe.c               #   sd probe's writing, reading and judging, and its command:
+    src/files/sd_probe.c
+    src/fs/fat/cardfs.c
+    src/fs/fat/fclose_wrap.c
+    src/fs/fat/logreaders.c
+    src/fs/fat/fattime.c
+    src/fs/fs.c                     # the file layer over its FatFs backend (src/fs/README.md):
+    src/fs/fs_table.c               #   files.h's helpers and samepath on it so far (#1196)
+    src/fs/fs_fat.c
+    src/fs/fs_fat_fold.c            #   its case fold for names (fs_name_fold())
+    src/fs/fs_fat_vol.c             #   its volume: mount, format, the space (fs_vol.h)
+    src/fs/fs_gets.c
+    src/fs/fat/disk_ioctl.c         #   FatFs's CTRL_SYNC with the driver's answer (#494)
     src/files/sdstat.c
     src/files/card_check.c
     src/files/files.c
-    src/files/freecount.c
+    src/fs/fat/freecount.c
     src/files/readahead.c
-    src/files/bounce.c              # reads into the PSRAM pool through SRAM (psram.md §3.2)
     src/files/script_fs.c
     src/cron/cron.c
     src/cron/cron_sched.c
     src/cron/cron_board.c
+    src/cron/cron_file.c
     src/files/rm.c
     src/files/rm_cwd.c
     src/files/du.c
@@ -474,6 +481,7 @@ set(SOS_SOURCES_FILES
     src/tls/certadd.c
     src/ssh/sftp_fs.c
     src/edit/edit.c
+    src/edit/fsedit.c
     src/man/man.c
     src/man/man_topic.c
     src/files/fsck.c
@@ -513,7 +521,6 @@ set(SOS_SOURCES_LUA
     src/lua/lua_guard.c
     src/lua/lua_hash.c
     src/lua/lua_health.c
-    src/lua/lua_check.c
     src/lua/lua_health_table.c
     src/lua/lua_info.c
     src/lua/lua_input.c
@@ -532,8 +539,8 @@ set(SOS_SOURCES_LUA
 # hooks themselves are in the patched ff.c, #if SOS_HAVE_DIRTABLE) and SOS's side of it.
 set(SOS_SOURCES_DIRTABLE
     src/files/dirtable.c
-    src/files/dirtable_board.c
-    src/files/dirtable_ff.c
+    src/fs/fat/dirtable_board.c
+    src/fs/fat/dirtable_ff.c
 )
 # MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
 set(SOS_SOURCES_MAIL
@@ -613,7 +620,7 @@ sos_board_apply(sos)
 # The directory tables' self-check in Debug images (docs/design/dir-table.md §9.4, §12 decision
 # 10): every table answer repeated with a scan. Release images are the fast ones.
 if (SOS_FEATURE_DIRTABLE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set_property(SOURCE src/files/dirtable_ff.c src/files/dirtable_board.c APPEND PROPERTY
+    set_property(SOURCE src/fs/fat/dirtable_ff.c src/fs/fat/dirtable_board.c APPEND PROPERTY
         COMPILE_DEFINITIONS SOS_DIRTABLE_VERIFY=1)
 endif()
 # wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
@@ -635,8 +642,8 @@ target_sources(sos PRIVATE ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC})
 
 # Warnings for our own code only (third-party sources are compiled into this target too).
 # -Wstack-usage: any one function's frame over 1.5K, or unbounded (alloca), against an 8K core 0
-# stack shared with interrupt handlers (core 1 gets LUA_CORE1_STACK bytes from the heap, in
-# src/lua/lua_core1.h). The largest today are ~1K: two
+# stack shared with interrupt handlers (core 1 gets CORE1_STACK bytes from the heap, in
+# src/core/core1.h). The largest today are ~1K: two
 # 512-byte path copies (path_is_protected), a FatFs FIL with its sector buffer (sd test).
 include(cmake/warnings.cmake)
 set(SOS_FIRMWARE_WARNINGS ${SOS_WARNINGS} -Wstack-usage=1536)
@@ -754,17 +761,17 @@ endif()
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
 if (SOS_HAVE_FILES)
-    # FatFs's CTRL_SYNC returns the SD driver's answer (src/files/sdcard.c; the library's glue
-    # drops it, #494).
+    # FatFs's CTRL_SYNC returns the SD driver's answer (src/fs/fat/disk_ioctl.c; the library's
+    # glue drops it, #494).
     target_link_options(sos PRIVATE -Wl,--wrap=disk_ioctl)
     # ...and f_close() releases the file's lock slot even when that sync fails
-    # (src/files/fclose_wrap.c).
+    # (src/fs/fat/fclose_wrap.c).
     target_link_options(sos PRIVATE -Wl,--wrap=f_close)
     # ...and a log file's readers hold no lock slot, so the log writer appends while they read;
-    # what would free the file under them revokes them first (src/files/logreaders.c).
+    # what would free the file under them revokes them first (src/fs/fat/logreaders.c).
     target_link_options(sos PRIVATE -Wl,--wrap=f_open -Wl,--wrap=f_unlink -Wl,--wrap=f_rename
         -Wl,--wrap=f_truncate -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
-    # ...and get_fattime() answers a date pinned for one call (src/files/fattime.c): tar dates a
+    # ...and get_fattime() answers a date pinned for one call (src/fs/fat/fattime.c): tar dates a
     # file as it closes, without looking its name up again (#681).
     target_link_options(sos PRIVATE -Wl,--wrap=get_fattime)
 endif()
@@ -795,9 +802,9 @@ endif()
 # lwIP's init.c and tcp_in.c with SOS's patches (src/net/patches; the reasons are in each)
 include(cmake/lwip_patch.cmake)
 sos_lwip_patched()
-if (SOS_FEATURE_LUA)
-    target_link_libraries(sos pico_multicore)  # Lua on core 1 (also makes malloc mutex-protected)
-endif()
+# The core 1 runner (src/core/core1.c), built whatever runs on core 1: Lua, the card jobs, `psram
+# test`. Also makes malloc mutex-protected, which a task on core 1 needs.
+target_link_libraries(sos pico_multicore)
 
 pico_set_program_name(sos "SOS")
 pico_set_program_description(sos "Small/Secure OS")
@@ -890,6 +897,19 @@ if (SOS_PSRAM_TEST)
     endif()
 endif()
 
+# Test builds only: -DSOS_EXT4_TEST=ON adds `ext4`, phase 1's lwext4 measurements on the card
+# (docs/design/ext4.md §9; fs/ext4_test_board.h). It reformats the card: not for a board in use.
+# It holds the card the ext4 backend would mount, so its image is a FatFs one (below).
+option(SOS_EXT4_TEST "TEST ONLY: add the ext4 measurements command (reformats the card)" OFF)
+if (SOS_EXT4_TEST)
+    if (NOT SOS_TEST_COMMANDS)
+        message(FATAL_ERROR "SOS_EXT4_TEST needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    if (NOT SOS_HAVE_FILES)
+        message(FATAL_ERROR "SOS_EXT4_TEST needs the card (SOS_HAVE_FILES)")
+    endif()
+endif()
+
 # Test builds only (#546): -DSOS_TEST_CYW43_INIT_FAIL=ON doesn't start the Wi-Fi chip's driver,
 # as if its init had failed, so the board run can see SOS boot on without the network.
 option(SOS_TEST_CYW43_INIT_FAIL "TEST ONLY: the Wi-Fi chip's driver doesn't start" OFF)
@@ -917,11 +937,11 @@ if (SOS_TEST_WIFI_STA_FAIL)
     message(WARNING "SOS: TEST BUILD: the first Wi-Fi bring-up is skipped (SOS_TEST_WIFI_STA_FAIL)")
 endif()
 # Test builds only (#372): -DSOS_TEST_CONFIG_SCHEMA_BUMP=ON makes the image read and write
-# configuration schema 13 / min_schema 13 (core/config.h), so that every normal image keeps its
+# configuration schema 14 / min_schema 14 (core/config.h), so that every normal image keeps its
 # records as a newer firmware's: the downgrade-guard state, for board runs, without flashing an
 # image below the board floor. Refused without SOS_TEST_COMMANDS and in release builds; the
 # image says so at boot and in `version`. Back up the config sectors before flashing it.
-option(SOS_TEST_CONFIG_SCHEMA_BUMP "TEST ONLY: write config schema 13 (guard-state board runs)" OFF)
+option(SOS_TEST_CONFIG_SCHEMA_BUMP "TEST ONLY: write config schema 14 (guard-state board runs)" OFF)
 if (SOS_TEST_CONFIG_SCHEMA_BUMP)
     if (NOT SOS_TEST_COMMANDS)
         message(FATAL_ERROR "SOS_TEST_CONFIG_SCHEMA_BUMP needs SOS_TEST_COMMANDS=ON (test builds only)")
@@ -930,20 +950,24 @@ if (SOS_TEST_CONFIG_SCHEMA_BUMP)
         message(FATAL_ERROR "SOS_TEST_CONFIG_SCHEMA_BUMP is refused in ${CMAKE_BUILD_TYPE} builds")
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_CONFIG_SCHEMA_BUMP=1)
-    message(WARNING "SOS: TEST BUILD: this image writes config schema 13 (SOS_TEST_CONFIG_SCHEMA_BUMP); "
+    message(WARNING "SOS: TEST BUILD: this image writes config schema 14 (SOS_TEST_CONFIG_SCHEMA_BUMP); "
                     "normal images will keep its records and not load them")
 endif()
 
 # Test commands (issue #188): -DSOS_TEST_COMMANDS=ON adds `mem hold` and `mem release` on the
 # console, which take heap memory and keep it so the out-of-memory paths can be made to happen
 # on a board, `sd fault` (#213), which fails a card write or resets the board before one, and
-# `health trng-dump` (#936), raw TRNG samples for measuring their entropy on the host, and
-# `mem limit` (docs/design/psram.md §7), memory limits changed in RAM for an experiment.
+# `health trng-dump` (#936), raw TRNG samples for measuring their entropy on the host,
+# `mem limit` (docs/design/psram.md §7), memory limits changed in RAM for an experiment,
+# `load polls`, the main loop's time per section (core/polltime.h), and `listdemo`, the list
+# view on made-up rows (edit/listdemo.c, #966).
 # Off by default; not for a board in use.
 option(SOS_TEST_COMMANDS "Add console commands for testing (mem hold, mem release, mem limit, sd fault)" OFF)
 if (SOS_TEST_COMMANDS)
-    target_sources(sos PRIVATE src/core/memhold.c src/core/memlimit.c src/core/trng_dump.c)
+    target_sources(sos PRIVATE src/core/memhold.c src/core/memlimit.c src/core/trng_dump.c
+        src/core/polltime.c src/edit/listdemo.c)
     set_source_files_properties(src/core/memhold.c src/core/memlimit.c src/core/trng_dump.c
+        src/core/polltime.c src/edit/listdemo.c
         PROPERTIES
         COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     if (SOS_HAVE_FILES)         # `sd fault`
@@ -957,13 +981,102 @@ if (SOS_TEST_COMMANDS)
         target_sources(sos PRIVATE src/core/psramtest.c src/core/psramtest_board.c)
         set_source_files_properties(src/core/psramtest.c src/core/psramtest_board.c PROPERTIES
             COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
-        target_link_libraries(sos pico_multicore)   # core 1 even without Lua
         target_compile_definitions(sos PRIVATE SOS_PSRAM_TEST=1)
         message(STATUS "SOS: this image has `psram`, the PSRAM measurements (SOS_PSRAM_TEST)")
+    endif()
+    # `ext4` (docs/design/ext4.md §9, phase 1), with -DSOS_EXT4_TEST=ON: lwext4 and SOS's code
+    # over it, built into this image only. lwext4's files without SOS's warning set, as the other
+    # copies; its asserts reach SOS's fatal path (CONFIG_HAVE_OWN_ASSERT, fs/ext4_board.c).
+    if (SOS_EXT4_TEST)
+        include(${CMAKE_CURRENT_LIST_DIR}/cmake/lwext4.cmake)
+        set(SOS_EXT4_BOARD_SOURCES ${SOS_EXT4_SOURCES} src/fs/ext4_board.c
+            src/fs/ext4_mem_board.c src/fs/ext4_test_board.c)
+        target_sources(sos PRIVATE ${LWEXT4_SOURCES} ${SOS_EXT4_BOARD_SOURCES})
+        set_source_files_properties(${SOS_EXT4_BOARD_SOURCES} PROPERTIES
+            COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+        target_include_directories(sos SYSTEM PRIVATE ${LWEXT4_INCLUDES})
+        target_link_libraries(sos pico_rand)
+        target_compile_definitions(sos PRIVATE SOS_EXT4_TEST=1 CONFIG_HAVE_OWN_ASSERT=1)
+        message(STATUS "SOS: this image has `ext4`, the lwext4 measurements (SOS_EXT4_TEST)")
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
+
+# The card's file system (docs/design/ext4.md §17, step 1; #1347): ext4, with lwext4's backend
+# (fs/fs_ext4.h) under the file layer and over the card layer (fs/ext4_card.h), in every image
+# with a card. -DSOS_FS_FATFS=ON builds the card as exFAT through FatFs instead, as every image
+# was before, until phase 4 deletes that backend and this option with it (step 5). The `ext4`
+# test command's image (SOS_EXT4_TEST) is a FatFs one too: the command holds the card the ext4
+# backend would mount. FatFs's code is linked either way (`sd check`'s exFAT checker and the
+# commands that reach it) until phase 4 takes it out; in an ext4 image nothing mounts the card
+# with it. The C code still sees SOS_FS_EXT4, defined in an ext4 image.
+#
+# The option is a new name, not the old SOS_FS_EXT4 with its default turned: a build directory
+# configured while that was off holds the OFF in its cache, which a changed default can't tell
+# from a choice. The old entry is dropped, so such a directory builds ext4 from its next
+# configure, and a -DSOS_FS_EXT4 on a command line chooses nothing. Off, in the cache or on
+# the command line, it is answered with a warning: the image is not the one it used to give.
+option(SOS_FS_FATFS "The card as exFAT through FatFs, not ext4 (until ext4 phase 4 removes it)" OFF)
+if (DEFINED SOS_FS_EXT4 AND NOT SOS_FS_EXT4 AND SOS_HAVE_FILES AND NOT SOS_FS_FATFS
+        AND NOT SOS_EXT4_TEST)
+    message(WARNING "SOS_FS_EXT4 is no longer an option, and it was off here: this directory "
+        "builds ext4 from now on. -DSOS_FS_FATFS=ON builds FatFs.")
+endif()
+unset(SOS_FS_EXT4 CACHE)
+if (SOS_HAVE_FILES AND NOT SOS_FS_FATFS AND NOT SOS_EXT4_TEST)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/lwext4.cmake)
+    set(SOS_FS_EXT4_SOURCES ${SOS_EXT4_SOURCES} src/fs/fs_ext4.c src/fs/ext4_card.c
+        src/fs/ext4_mem_board.c src/files/bounce.c)
+    target_sources(sos PRIVATE ${LWEXT4_SOURCES} ${SOS_FS_EXT4_SOURCES})
+    set_source_files_properties(${SOS_FS_EXT4_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+    target_include_directories(sos SYSTEM PRIVATE ${LWEXT4_INCLUDES})
+    target_link_libraries(sos pico_rand)
+    target_compile_definitions(sos PRIVATE SOS_FS_EXT4=1 CONFIG_HAVE_OWN_ASSERT=1)
+    message(STATUS "SOS: the card is ext4 in this image")
+elseif (SOS_HAVE_FILES AND SOS_EXT4_TEST)
+    message(STATUS "SOS: the card is exFAT through FatFs in this image (SOS_EXT4_TEST)")
+elseif (SOS_HAVE_FILES)
+    message(STATUS "SOS: the card is exFAT through FatFs in this image (SOS_FS_FATFS)")
+endif()
+# Attribution of core 0's stack peak (src/core/stackmon.h): every C file is compiled with
+# -finstrument-functions, and `mem stack trace` prints the chain of calls at the deepest point an
+# instrumented function reached; tools/stack-attrib.py names it. TEST ONLY: every call is slower,
+# frames are a little larger and the image grows, so this build explains a peak; the figures held
+# to a limit (docs/design/ext4.md §9.3) come from an image without it.
+option(SOS_STACK_TRACE "TEST ONLY: record the call chain at core 0's stack peak (needs SOS_TEST_COMMANDS)" OFF)
+if (SOS_STACK_TRACE)
+    if (NOT SOS_TEST_COMMANDS)
+        message(FATAL_ERROR "SOS_STACK_TRACE needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    target_compile_options(sos PRIVATE $<$<COMPILE_LANGUAGE:C>:-finstrument-functions>)
+    # Not wolfSSL's Thumb-2 assembly in C files: their assembly calls the helpers in them
+    # (AES_encrypt_block, the field operations) with BL and expects registers the C convention
+    # lets a call change to come back as they were, which the hooks' call doesn't keep. Built
+    # with the hooks, AES-GCM gave wrong results: the boot's crypto check failed and the sealed
+    # configuration didn't open. Their functions are leaves with small frames; the trace shows
+    # them as code without hooks.
+    set_property(SOURCE ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC} APPEND PROPERTY
+        COMPILE_OPTIONS -fno-instrument-functions)
+    # Nor the SDK's files with naked functions: GCC puts the entry hook's call in a naked
+    # function too, ahead of its assembly, and it overwrote the stack word core1_trampoline
+    # hands on (core 1's stack limit). SOS's own (hardfault_entry) is marked
+    # no_instrument_function.
+    set_property(SOURCE ${PICO_SDK_PATH}/src/rp2_common/pico_multicore/multicore.c
+        ${PICO_SDK_PATH}/src/rp2_common/pico_thread_local/thread_local.c APPEND PROPERTY
+        COMPILE_OPTIONS -fno-instrument-functions)
+    target_compile_definitions(sos PRIVATE SOS_STACK_TRACE=1)
+    message(STATUS "SOS: this image records the call chain at the stack peak (SOS_STACK_TRACE)")
+endif()
+# GCC's frame size of every function, in a .su file beside each object: tools/stack-attrib.py
+# --release reads a build without SOS_STACK_TRACE made with it, and the traced build's own (which
+# always has them). The code is the same with or without it.
+option(SOS_STACK_USAGE "Write each function's frame size (.su files) beside the objects" OFF)
+if (SOS_STACK_USAGE OR SOS_STACK_TRACE)
+    target_compile_options(sos PRIVATE $<$<COMPILE_LANGUAGE:C>:-fstack-usage>)
+endif()
+
 # The FatFs removal trace (src/files/fsops.h), for the directory tables' soak: every removal is
 # recorded with the name it looked up, the set it clears and the command behind it, to
 # /sys/log/fsops.log and `sd fsops`; a removal of another set than the one looked up (a MISMATCH)
@@ -978,8 +1091,8 @@ if (SOS_FSOPS_LOG)
         message(FATAL_ERROR "SOS_FSOPS_LOG=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
             "none: configure with -DSOS_FSOPS_LOG=OFF (docs/design/build-targets.md §4)")
     endif()
-    target_sources(sos PRIVATE src/files/fsops.c src/files/fsops_ff.c)
-    set_source_files_properties(src/files/fsops.c src/files/fsops_ff.c
+    target_sources(sos PRIVATE src/fs/fat/fsops.c src/fs/fat/fsops_ff.c)
+    set_source_files_properties(src/fs/fat/fsops.c src/fs/fat/fsops_ff.c
         PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     target_compile_definitions(sos PRIVATE SOS_HAVE_FSOPS=1)
     message(WARNING "SOS: TEST BUILD: this image traces FatFs removals (SOS_FSOPS_LOG)")
@@ -1069,7 +1182,7 @@ if (SOS_STACK_PROTECTOR)
         src/core/memhold.c src/core/memlimit.c                  # SOS_TEST_COMMANDS
         src/core/trng_dump.c                                    # SOS_TEST_COMMANDS
         src/files/sdfault.c                                     # SOS_TEST_COMMANDS
-        src/files/fsops.c src/files/fsops_ff.c                  # SOS_FSOPS_LOG
+        src/fs/fat/fsops.c src/fs/fat/fsops_ff.c                  # SOS_FSOPS_LOG
         src/core/rootburn.c src/core/rootburn_board.c           # SOS_BURN_IMAGE
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c

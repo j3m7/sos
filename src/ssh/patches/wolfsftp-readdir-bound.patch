@@ -1,6 +1,6 @@
 wolfSSH commit eba60204c0ec9e523eca7f6b489404014e9f8b9a, "sftp: bound READDIR replies and
 report errors" (upstream master, 2026-10-29; not in a release after v1.6.0-stable, which SOS
-pins), carried as a patch to src/wolfsftp.c. Applied after wolfsftp-fatfs-setstat.patch, by
+pins), carried as a patch to src/wolfsftp.c. Applied after wolfsftp-dirs-full.patch, by
 cmake/wolfssh_patch.cmake. Drop it when wolfSSH is updated to a release that has the commit.
 
 What it changes, as upstream describes it:

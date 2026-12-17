@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// CPU load accounting (#655). Core 0 runs the main loop, which ends a pass with a 5 ms sleep unless
-// a job step hurried it (shell_hurry, #1079): its load is the share of wall time outside that
-// sleep, so a hurried pass counts as busy throughout. Core 1 runs Lua and is sampled once per
-// pass: busy when a script runs and isn't waiting for core 0, output, a line or a sleep. Both are
+// CPU load accounting (#655). Core 0 runs the main loop, which ends a pass with loop_sleep()
+// (core/loopwake.h): up to 5 ms, ended early by a wake, skipped when work is ready. Its load is
+// the share of wall time outside that sleep, so a pass that skips it counts as busy throughout.
+// Core 1 runs Lua and is sampled once per pass: busy when a script runs and isn't waiting for
+// core 0, output, a line or a sleep. Both are
 // kept as exponentially weighted averages over 1, 5 and 15 minutes, updated once a second, and
 // the passes' work time is kept as an average and a maximum per minute: the longest pass is
 // what makes SSH lag or trips the watchdog, whatever the average says. Pure C, no floats, host
@@ -20,6 +21,7 @@ typedef struct {
     uint32_t passes;
     uint64_t work_us;                   // sum of the passes' work time
     uint32_t max_us;                    // the longest pass's work time
+    uint32_t peer_passes;               // passes only an SSH peer not logged in woke (load_pass_peer)
 } load_minute_t;
 
 typedef struct {
@@ -41,9 +43,15 @@ extern load_t sos_load;
 void load_init(load_t *l, uint64_t now_us);
 // At the top of a pass, before any work.
 void load_pass_begin(load_t *l, uint64_t now_us);
+// After load_pass_begin(): only an SSH connection that hasn't logged in woke this pass
+// (WAKE_SSH_PRE, core/loopwake.h). health's load check warns when they drive the loop.
+void load_pass_peer(load_t *l);
 // Just before the pass's sleep. `core1_busy`: core 1 runs a script and isn't waiting (sampled
-// now, weighed by this pass's wall time).
+// now, weighed by this pass's wall time). The board passes false and gives core 1's time with
+// load_core1_add(), sampled on a timer of its own: passes are too far apart to weigh by.
 void load_pass_end(load_t *l, uint64_t now_us, bool core1_busy);
+// Before load_pass_end(): core 1 was busy for `us` since the last call (its own sampling).
+void load_core1_add(load_t *l, uint32_t us);
 
 // A Q16 average as a whole percentage, rounded.
 unsigned load_percent(uint32_t q16);

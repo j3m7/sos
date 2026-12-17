@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/files/cardfs.c over real FatFs (#969, docs/design/exfat-only.md): SOS uses exFAT cards only.
+// src/fs/fat/cardfs.c over real FatFs (#969, docs/design/exfat-only.md): SOS uses exFAT cards only.
 // A FAT32 card (and FAT16) mounts in FatFs but is refused by the rule mount() applies, with the
 // sentence of the design's §7, 3, and mounting it to find that out writes nothing. `sd format`'s
 // parameters then make an exFAT card of it, with a partition table, which the rule accepts.
@@ -11,7 +11,7 @@
 
 #include "ff.h"
 
-#include "files/cardfs.h"
+#include "fs/fat/cardfs.h"
 #include "fsck_disk.h"
 #include "test.h"
 

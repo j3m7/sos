@@ -5,7 +5,9 @@
 // warnings are off, as for the sshd harness targets: the firmware build checks them) so its two static
 // wolfSSH callbacks run as wolfSSH calls them. user_auth_cb() runs before the client's
 // signature is checked, so it must not log a trusted key as accepted; user_auth_result_cb(),
-// called with the checked outcome, logs exactly one "accepted" or "signature failed" line.
+// called with the checked outcome, logs exactly one "accepted" or "signature failed" line, asks
+// the application once more (auth_verified_cb), which can refuse the login and names the user kept
+// beside the key (docs/design/users.md §5.2). The login name has a length and no terminator.
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wconversion"
@@ -45,13 +47,35 @@ static void log_cb(int priority, const char *fmt, ...) {
 
 static const byte trusted_key[] = "trusted-key-blob";
 
+static bool is_alice(const byte *login, word32 login_len) {
+    return login_len == 5 && !memcmp(login, "alice", 5);
+}
+
+// The application as sshd.c is: the name must be a user's (here alice) and the key listed for it.
 static int app_auth(void *ctx, const byte *login, word32 login_len, const byte *auth,
                     word32 auth_len, int type) {
-    (void)ctx; (void)login; (void)login_len;
-    return type == WOLFSSH_USERAUTH_PUBLICKEY && auth && auth_len == sizeof(trusted_key) &&
-                   !memcmp(auth, trusted_key, auth_len)
+    (void)ctx;
+    if (type != WOLFSSH_USERAUTH_PUBLICKEY || !auth)
+        return WOLFSSH_USERAUTH_FAILURE;
+    if (!is_alice(login, login_len))
+        return WOLFSSH_USERAUTH_INVALID_USER;
+    return auth_len == sizeof(trusted_key) && !memcmp(auth, trusted_key, auth_len)
                ? WOLFSSH_USERAUTH_SUCCESS
-               : WOLFSSH_USERAUTH_FAILURE;
+               : WOLFSSH_USERAUTH_INVALID_PUBLICKEY;
+}
+
+static unsigned verified_calls;
+static bool verified_refuses;
+
+static bool app_verified(void *ctx, const byte *login, word32 login_len, const byte *key,
+                         word32 key_len, uint16_t *user) {
+    (void)ctx;
+    verified_calls++;
+    if (verified_refuses || !is_alice(login, login_len) || key_len != sizeof(trusted_key) ||
+        memcmp(key, trusted_key, key_len))
+        return false;
+    *user = 1000;
+    return true;
 }
 
 static ssh_server_t srv;
@@ -64,6 +88,9 @@ static void setup(const byte *key, word32 len) {
     memset(&req, 0, sizeof(req));
     srv.log_cb = log_cb;
     srv.auth_cb = app_auth;
+    srv.auth_verified_cb = app_verified;
+    verified_calls = 0;
+    verified_refuses = false;
     srv.auth_enabled = true;
     sess.server = &srv;
     sess.index = 0;
@@ -98,6 +125,99 @@ TEST(good_signature_logs_one_accepted) {
     CHECK(strstr(logged, "SHA256:?") == NULL);  // the fingerprint, not the placeholder
     CHECK_EQ(lines, 1);
     CHECK_EQ(sess.auth_key_len, sizeof(trusted_key));
+    CHECK_EQ(sess.auth_user, 1000);             // the user is recorded beside the key
+}
+
+TEST(a_failed_signature_asks_nothing_and_records_nothing) {
+    setup(trusted_key, sizeof(trusted_key));
+    sess.auth_user = 7;
+    user_auth_result_cb(WOLFSSH_USERAUTH_FAILURE, &req, &sess);
+    CHECK_EQ(verified_calls, 0);
+    CHECK_EQ(sess.auth_user, SSH_AUTH_USER_NONE);
+}
+
+TEST(the_application_can_refuse_a_verified_login) {
+    setup(trusted_key, sizeof(trusted_key));
+    verified_refuses = true;
+    CHECK(user_auth_result_cb(WOLFSSH_USERAUTH_SUCCESS, &req, &sess) != WS_SUCCESS);
+    CHECK_EQ(verified_calls, 1);
+    CHECK(strstr(logged, "SSH publickey refused for alice (SHA256:") != NULL);
+    CHECK(strstr(logged, "not listed for that user") != NULL);
+    CHECK(strstr(logged, "accepted") == NULL);
+    CHECK_EQ(lines, 1);
+    CHECK_EQ(sess.auth_key_len, 0);             // nothing recorded: no session can start from it
+    CHECK_EQ(sess.auth_user, SSH_AUTH_USER_NONE);
+}
+
+TEST(the_verified_check_is_made_on_the_verified_request) {
+    // The offer was for alice; the request the signature was checked on is for someone else.
+    setup(trusted_key, sizeof(trusted_key));
+    CHECK_EQ(user_auth_cb(WOLFSSH_USERAUTH_PUBLICKEY, &req, &sess), WOLFSSH_USERAUTH_SUCCESS);
+    req.username = (const byte *)"root";
+    req.usernameSz = 4;
+    CHECK(user_auth_result_cb(WOLFSSH_USERAUTH_SUCCESS, &req, &sess) != WS_SUCCESS);
+    CHECK_EQ(sess.auth_key_len, 0);
+}
+
+TEST(no_verified_callback_fails_every_login) {
+    setup(trusted_key, sizeof(trusted_key));
+    srv.auth_verified_cb = NULL;
+    CHECK(user_auth_result_cb(WOLFSSH_USERAUTH_SUCCESS, &req, &sess) != WS_SUCCESS);
+    CHECK_EQ(sess.auth_key_len, 0);
+}
+
+TEST(a_key_too_long_for_the_record_fails_the_login) {
+    byte big[SSH_AUTH_KEY_MAX + 1];
+    memset(big, 0x55, sizeof(big));
+    setup(big, sizeof(big));
+    CHECK(user_auth_result_cb(WOLFSSH_USERAUTH_SUCCESS, &req, &sess) != WS_SUCCESS);
+    CHECK_EQ(verified_calls, 0);                // never asked: it can't be recorded
+    CHECK(strstr(logged, "too long to record") != NULL);
+    CHECK(strstr(logged, "accepted") == NULL);
+    CHECK_EQ(sess.auth_key_len, 0);
+    // One that just fits is a login like any other (the application here refuses it as unknown).
+    byte fits[SSH_AUTH_KEY_MAX];
+    memset(fits, 0x55, sizeof(fits));
+    setup(fits, sizeof(fits));
+    CHECK(user_auth_result_cb(WOLFSSH_USERAUTH_SUCCESS, &req, &sess) != WS_SUCCESS);
+    CHECK_EQ(verified_calls, 1);
+}
+
+TEST(the_login_name_has_a_length_and_no_terminator) {
+    // As wolfSSH gives it: a reference into the packet, followed by the next field, not a NUL.
+    static const byte packet[] = {'a', 'l', 'i', 'c', 'e', 'X', 'Y', 'Z'};
+    setup(trusted_key, sizeof(trusted_key));
+    req.username = packet;
+    req.usernameSz = 5;
+    CHECK_EQ(user_auth_cb(WOLFSSH_USERAUTH_PUBLICKEY, &req, &sess), WOLFSSH_USERAUTH_SUCCESS);
+    CHECK_EQ(lines, 0);
+    user_auth_result_cb(WOLFSSH_USERAUTH_SUCCESS, &req, &sess);
+    CHECK(strstr(logged, "accepted publickey for alice (SHA256:") != NULL);
+    CHECK(strstr(logged, "aliceX") == NULL);
+    // A name that is no one's, with the key trusted: refused, and the log names it as it was
+    // typed, cut and made printable; the client's answer is the one an unlisted key gets.
+    static const byte hostile[] = "ali\x1b[2Jce is at it again and again, a very long name";
+    setup(trusted_key, sizeof(trusted_key));
+    req.username = hostile;
+    req.usernameSz = sizeof(hostile) - 1;
+    int r = user_auth_cb(WOLFSSH_USERAUTH_PUBLICKEY, &req, &sess);
+    CHECK_EQ(r, WOLFSSH_USERAUTH_INVALID_USER);
+    CHECK(strstr(logged, "for invalid user ali?[2Jce is") != NULL);
+    CHECK(strchr(logged, '\x1b') == NULL);
+    CHECK(strlen(logged) < 200);
+}
+
+TEST(the_log_says_no_such_user_or_key_not_listed) {
+    static const byte other[] = "someone-else";
+    setup(trusted_key, sizeof(trusted_key));
+    req.username = (const byte *)"carol";
+    req.usernameSz = 5;
+    CHECK_EQ(user_auth_cb(WOLFSSH_USERAUTH_PUBLICKEY, &req, &sess), WOLFSSH_USERAUTH_INVALID_USER);
+    CHECK(strstr(logged, "for invalid user carol (SHA256:") != NULL);
+    setup(other, sizeof(other));
+    CHECK_EQ(user_auth_cb(WOLFSSH_USERAUTH_PUBLICKEY, &req, &sess),
+             WOLFSSH_USERAUTH_INVALID_PUBLICKEY);
+    CHECK(strstr(logged, "for user alice, key not listed for that user (SHA256:") != NULL);
 }
 
 TEST(untrusted_key_logged_at_the_offer) {
@@ -112,6 +232,13 @@ TEST(untrusted_key_logged_at_the_offer) {
 int main(void) {
     RUN(bad_signature_logs_failure_only);
     RUN(good_signature_logs_one_accepted);
+    RUN(a_failed_signature_asks_nothing_and_records_nothing);
+    RUN(the_application_can_refuse_a_verified_login);
+    RUN(the_verified_check_is_made_on_the_verified_request);
+    RUN(no_verified_callback_fails_every_login);
+    RUN(a_key_too_long_for_the_record_fails_the_login);
+    RUN(the_login_name_has_a_length_and_no_terminator);
+    RUN(the_log_says_no_such_user_or_key_not_listed);
     RUN(untrusted_key_logged_at_the_offer);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;

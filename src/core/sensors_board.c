@@ -30,6 +30,7 @@
 #include "pico/stdlib.h"
 
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/settings.h"
 
 static sensors_stats_t temp_stats, vsys_stats;
@@ -135,9 +136,12 @@ void sensors_init(void) {
 
 void sensors_poll(void) {
     uint64_t now = time_us_64();
-    if (now < next_sample_us)
+    if (now < next_sample_us) {
+        loop_due(next_sample_us);
         return;
+    }
     next_sample_us = now + SENSORS_SAMPLE_S * 1000000ull;
+    loop_due(next_sample_us);
     int t = sensors_read_temp(), mv = sensors_read_vsys();
     uint32_t up = uptime_s();
     if (!sensors_log_due(&logged, t, mv, usb, up))

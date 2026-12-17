@@ -8,13 +8,17 @@
 - [wolfSSL](https://github.com/wolfSSL/wolfssl) 5.9.4 and [wolfSSH](https://github.com/wolfSSL/wolfssh) 1.6.0
   for cryptography, TLS and the SSH protocol
 - [no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)
-  for the SD card driver and FatFs
+  for the SD card driver and FatFs, copied into `lib/sdcard` and `lib/fatfs` with SOS's changes
+  ([design/sd-vendor.md](design/sd-vendor.md))
+- [lwext4](https://github.com/gkostka/lwext4) for the card's file system, ext4, copied into
+  `lib/lwext4` with SOS's changes ([design/ext4.md](design/ext4.md))
 - [Lua](https://www.lua.org) 5.5 for scripts
 - lwIP and the CYW43 Wi-Fi driver, from the Pico SDK
 - SSH server glue in `src/ssh/`, derived from [pico-sshd](https://github.com/tjko/pico-sshd)
   (see [`THIRD_PARTY.md`](../THIRD_PARTY.md))
 
-wolfSSL, wolfSSH, the SD card library and Lua are git submodules in `lib/`. The source layout
+wolfSSL, wolfSSH, Lua and zlib are git submodules in `lib/`; the SD card driver, FatFs and
+lwext4 are copies in `lib/sdcard`, `lib/fatfs` and `lib/lwext4`. The source layout
 is described in [`src/README.md`](../src/README.md); datasheets and SDK manuals are listed in
 [docs/README.md](README.md).
 
@@ -187,6 +191,14 @@ password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), th
 commands, `who`/`wall`/`chat`, the pager, the editor, `man`, `sd check`, and `gzip`/`tar`.
 Nothing needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
+
+The card's file system is ext4 in every image with a card, the release images included
+([design/ext4.md](design/ext4.md) §17). Configure prints `SOS: the card is ext4 in this image`.
+Until the FatFs backend is deleted, `-DSOS_FS_FATFS=ON` builds the card as exFAT through FatFs
+instead, as every image was before: an image mounts only its own kind of card, and `sd format`
+makes it. The earlier option `SOS_FS_EXT4` is gone: a build directory configured with it, on
+or off, builds ext4 from its next configure, and `-DSOS_FS_EXT4=...` chooses nothing. Where it
+was off, configure warns that the directory builds ext4 now.
 
 Presets besides `debug`, `release` and `minsize`, each in its own build directory:
 
@@ -383,11 +395,13 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
   (`sdcrypt`, cross-checked against `tools/host/sdcrypt.c`; needs the wolfSSL source and
   OpenSSL's development files, and is skipped with a warning without them), card faults
   (`sdfault`), and `sd check` and its repairs (`fsck`, `fsck_exfat`, `fsck_plan`, `fsck_faults`,
-  `fsck_repair` on generated damage).
+  `fsck_repair` on generated damage), and lwext4 under SOS's format parameters and shape check
+  (`ext4`, docs/design/ext4.md §9; needs e2fsprogs' `e2fsck` and `mkfs.ext4`, and is skipped
+  with a warning without them).
 - **Configuration and security:** the configuration store (`config`, with a fake flash that can
   fail or lose power mid-write, golden records of every older format from
   `tools/make-config-fixtures.py`; `config_bump` for the downgrade guard), the provisioning tool
-  (`mkconfig`), sealing (`seal`), the console password verifier (`pwverify`), the wrong-password
+  (`mkconfig`), the `user` and `key` commands (`user_cmd`), sealing (`seal`), the console password verifier (`pwverify`), the wrong-password
   count (`failcount`), the key provider and root secret (`keyprov`, `roototp`, `rootburn`), the
   console-only marker (`consoleonly`) and the boot key check (`bootkey`).
 - **Health and system:** the checks and their judges (`health`, `hwtest`, `selftest`,
@@ -431,8 +445,8 @@ tools/test/sftp-hw-test.sh -u <user> <device-ip>    # needs a formatted SD card
 ```
 
 `tools/test/ssh-hw-test.sh` checks the SSH server. It covers login and logout, authentication
-(only public key; unknown key and password refused; any user name accepted, shown without
-control characters), concurrent sessions kept
+(only public key; unknown key and password refused; an unknown or non-ASCII user name refused
+like an unlisted key; the real user still logs in), concurrent sessions kept
 separate, the "too many connections" message, slot reuse, a large input burst, clients that
 disappear, back-to-back logins, and heap use before and after. It exits with the number of failed checks. It uses every session slot for a few seconds,
 so run it while nobody else is using the board; it warns if the device rebooted mid-run.

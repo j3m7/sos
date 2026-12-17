@@ -1,8 +1,9 @@
 # Globbing: design note
 
-Status (2026-12-06): phases 1 (#1020: the split's marks, the matcher, the `words_t` capacity)
+Status (2026-12-16): phases 1 (#1020: the split's marks, the matcher, the `words_t` capacity)
 and 2 (the expander and its wiring, §7.1, #1049) are built, after the multi-file change they
-wait on (#986, PR #1026). #987 adds the commands that change the card (§4.7). Issue #970. The
+wait on (#986, PR #1026). The commands that change the card (§4.7) followed in #987 (PR
+#1053). Issue #970, closed. The
 user made the decisions in §8 on 2026-12-04 and 2026-12-05; every rule below that depends on one
 is marked with its number. Nothing is open (§9).
 
@@ -23,9 +24,9 @@ change, and §7 orders the two.
 | A line runs from three places: the prompt (`run_line()`), `watch`'s capture (`shell_capture_start()`) and a script's or cron task's line (`shell_sub_start()`; cron runs its tasks through it, `cron.c:546`). The splits in `cron.c` (`add_check()`), `watch.c` (`check_line()`) and the inner-line check (`shell_sub_check_as()`) only check a line | `src/shell/shell_core.c`: `run_line()`, `shell_capture_start()`, `shell_sub_start()` | Expansion needs one helper called from each of the three, between `words_split()` and `fileform_rewrite()`. The checks don't expand (§5). |
 | `SHELL_PATH`: "the words after it are paths": Tab completes them | `src/shell/shell.h:59` | Close to "these words may be globbed", but not exact. `fetch` (URLs with `?`), `lua` (`-e` code), `sh` (script arguments) and `grep` (its text word) carry it too. See §3.1. |
 | `*` and `?` can't be in a FAT name | `path_name_check()`, `src/files/path.h` | **An unquoted wildcard can never be a file's literal name.** So a pattern passed on unexpanded (§3.4) can't name an existing file by accident. |
-| FatFs `f_findfirst()`/`f_findnext()` (`FF_USE_FIND 1`) | `lib/sdcard/src/ff15/source/ff.c:4740-4742` | **Not usable.** A name matches if either its long name or its 8.3 alias does, so `*.htm` matches `index.html` (alias `INDEX~1.HTM`), and `rm *.htm` would delete it. The design uses its own matcher over `f_readdir()`. Only FAT32 has aliases, and since [exfat-only.md](exfat-only.md) SOS mounts no FAT32 card, so this no longer applies; the matcher reads long names only anyway. |
+| FatFs `f_findfirst()`/`f_findnext()` (`FF_USE_FIND 1`) | `ff.c:4740-4742` (v3.6.2's, now `lib/fatfs/source/ff.c`) | **Not usable.** A name matches if either its long name or its 8.3 alias does, so `*.htm` matches `index.html` (alias `INDEX~1.HTM`), and `rm *.htm` would delete it. The design uses its own matcher over `f_readdir()`. Only FAT32 has aliases, and since [exfat-only.md](exfat-only.md) SOS mounts no FAT32 card, so this no longer applies; the matcher reads long names only anyway. |
 | Tab reads a directory synchronously, capped at `TAB_DIR_MAX` entries ("it blocks the main loop") | `shell_list_dir()`, `src/files/files.c:750` | There is already a precedent for a bounded, blocking directory read while a line is handled. |
-| Names are UTF-8 (`FF_LFN_UNICODE 2`); look-ups ignore case (`cat README` opens `readme`) | `config/fatfs/ffconf.h` wrapping `lib/sdcard/src/include/ffconf.h` | `?` matches one character, not one byte. Matching ignores case (§8, 3). |
+| Names are UTF-8 (`FF_LFN_UNICODE 2`); look-ups ignore case (`cat README` opens `readme`) | `lib/fatfs/source/ffconf.h` | `?` matches one character, not one byte. Matching ignores case (§8, 3). |
 | `ls` lists in directory order; nothing in `src/files` sorts | `src/files/files.c` | Glob results are sorted by the expander itself. |
 | Commands may keep pointers into the line's buffer (`shell_sub_t.line`'s comment) | `src/shell/shell.h:675` | Expanded words need to live as long as the line's buffer does: until the line ends, including when its job is sent to the background (§4.4). |
 
@@ -179,7 +180,8 @@ function is a parameter, so the host tests use a plain ASCII fold and the board 
 
 The expander is pure C over a directory reader, `glob_fs_t` (open, next, close and the fold;
 a read error refuses the line, §4.5). `src/files/glob_fs.c` is the card's: it mounts, resolves paths against `sh->cwd`, reads
-with `f_readdir()` (long names) and folds with `ff_wtoupper()`. The host tests give a fake
+through the file layer's `fs_readdir()` as the shell (`files_cred()`; over FatFs, `f_readdir()`'s
+long names) and folds with `ff_wtoupper()`. The host tests give a fake
 (`tests/stub_glob_fs.c`), so the expander runs through the real line runner there, and
 `tests/test_glob_fatfs.c` runs the two together on an exFAT RAM image. In `shell_core.c`,
 `line_expand()` runs after `words_split()` and before `fileform_rewrite()`, at the three places
@@ -190,7 +192,7 @@ a line runs:
    that may expand has `WORD_GLOB`, it returns at once, reading and allocating nothing. This is the common case, and nothing else about the line changes.
 2. Otherwise it mounts the card and, for each pattern word, walks its components. A component
    without wildcards is joined on. A component with wildcards opens the directory built so far
-   (`path_resolve()` against `sh->cwd`), reads it with `f_readdir()`, and keeps the names
+   (`path_resolve()` against `sh->cwd`), reads it with `fs_readdir()`, and keeps the names
    `glob_match()` accepts. Each result is written as in §3.3 into one growing heap block.
 3. It sorts each pattern's matches, then builds a new word array: the words before, the
    matches, the words after, with the operators kept in place.
@@ -258,8 +260,8 @@ counts. The bound is the reader's (`glob_fs.c`): a line whose reading passes 2 s
 inside the 8 s watchdog, with `too slow reading <dir> for the patterns`. `GLOB_SCAN_MAX` keeps
 the ordinary case predictable and is what the board timing checks.
 
-A directory that can't be read (an `f_opendir()` error other than "no such path", or an
-`f_readdir()` error part way) refuses the line, `can't read <dir>: <why>`: a partial list, or a
+A directory that can't be read (an `fs_opendir()` error other than "no such path", or an
+`fs_readdir()` error part way) refuses the line, `can't read <dir>: <why>`: a partial list, or a
 pattern passed on as if it had matched nothing, could make a command act on the wrong files.
 
 ### 4.6 What a command sees

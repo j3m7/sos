@@ -16,6 +16,8 @@
 
 #include "test.h"
 
+#include "fs_fold_fat.h"
+
 static size_t utf8(uint32_t c, char *out) {
     if (c < 0x80) {
         out[0] = (char)c;
@@ -97,6 +99,7 @@ TEST(case_pairs_match_fatfs_on_exfat) {
 }
 
 int main(void) {
+    fs_fold_fat_init();                         // mail_folder_same() folds as the board's FatFs
     RUN(case_pairs_match_fatfs_on_exfat);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;

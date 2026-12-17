@@ -3,12 +3,16 @@
 //
 // The log writer (src/core/logfile.c) over its FatFs side (src/core/logfile_fat.c) on real FatFs
 // (ff.c built for the host, FF_FS_LOCK 16 as on the board), on a RAM disk (#493), with FatFs's
-// calls wrapped as in the firmware (files/logreaders.c, fclose_wrap.c). Failures that go away by
+// calls wrapped as in the firmware (fs/fat/logreaders.c, fclose_wrap.c). Failures that go away by
 // themselves pause the files instead of stopping them until a remount: every lock entry held
-// (FR_TOO_MANY_OPEN_FILES), a full card (FR_DENIED). Each resumes once the cause is gone, and the
+// (FS_NFILE), a full card (FS_NOSPC). Each resumes once the cause is gone, and the
 // line waiting reaches the file. A file that reaches LOGFILE_SIZE_MAX goes to <name>.1 with no
 // clock set (F182). Readers of the log files hold no lock slot: the files are written while they
 // read, and a rotation goes ahead, ending the readers of what it moves or removes.
+//
+// The writer goes through the file layer (src/fs) over its FatFs backend, as on the board, while
+// the readers here open with f_open() as the modules not on the layer yet do: logreaders.c's wraps
+// still see the writer's FatFs calls under the layer, and a reader on the layer gets the same rule.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -22,18 +26,15 @@
 #include "core/logfile_fat.h"
 #include "core/logger.h"
 #include "files/files.h"
-#include "files/fresult.h"
-#include "files/logreaders.h"
+#include "fs/fat/fresult.h"
+#include "fs/fat/logreaders.h"
+#include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 #include "test.h"
 
 // --- what logfile_fat.c uses besides FatFs ---------------------------------------------------------
-
-const char *files_error(FRESULT fr) {
-    static char text[32];
-    snprintf(text, sizeof(text), "FatFs error %d", fr);
-    return text;
-}
 
 // --- fake platform (the writer's other hooks) --------------------------------------------------------
 
@@ -55,6 +56,11 @@ static uint32_t f_generation(void) { return 1; }               // never mounted 
 static void f_boot(char *buf, size_t len) { snprintf(buf, len, "SOS test"); }
 static void f_retry(void) {}
 
+// The layer's card id (fs_fat.c's): every mount moves it on, as sdcard.c's mount count does.
+static uint32_t card_mounts;
+
+uint32_t sdcard_generation(void) { return card_mounts; }
+
 static const logfile_hooks_t file_hooks = {
     f_now, f_wall, f_ready, f_generation, logfile_fat_append, f_boot, f_retry,
     logfile_fat_rotate_file, logfile_fat_load_rotated, logfile_fat_save_rotated, NULL,
@@ -65,10 +71,16 @@ static const logfile_hooks_t file_hooks = {
 
 static fsck_disk_t *disk;
 
+static void mount_card(void) {
+    CHECK(fsck_disk_mount(disk));
+    card_mounts++;
+}
+
 static void start(BYTE fmt, uint64_t sectors) {
     disk = fsck_disk_format(sectors, fmt, 1, 0);
     CHECK(disk != NULL);
-    CHECK(fsck_disk_mount(disk));
+    mount_card();
+    fs_init(&fs_fat_backend);
     now = 1000000;
     log_init(&log_hooks);
     log_set_deferred(true);
@@ -374,7 +386,7 @@ static void readers_table_full_and_remount(BYTE fmt) {
     settle();
     CHECK_EQ(state(NULL), LOGFILE_WRITING);
     fsck_disk_unmount();                        // the readers are never closed
-    CHECK(fsck_disk_mount(disk));
+    mount_card();
     CHECK_EQ(logreaders_count(), 0);
     CHECK(file_has(auth_log, "written all the same"));
     for (int i = 0; i < LOGREADERS_MAX; i++)
@@ -518,6 +530,89 @@ static void flood(bool through_logger) {
     finish();
 }
 
+// A reader on the file layer (a module moved already) has auth.log open: the writer's append
+// lets it read on, and the rotation ends it (FS_REVOKED) and goes ahead. With the reader's file in
+// the layer's table, the writer's open, remove and rename look the file up for the log's rule
+// (src/fs/fs.c) before FatFs's wraps do (logreaders.c).
+static void layer_reader(BYTE fmt) {
+    start(fmt, SECTORS);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "before");
+    settle();
+    static fs_file_t r;
+    CHECK_EQ(fs_open(&r, &FS_USER, auth_log, FS_O_READ), FS_OK);
+    CHECK_EQ(logreaders_holding(), 1);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "while read");
+    settle();
+    CHECK_EQ(state(NULL), LOGFILE_WRITING);
+    CHECK(file_has(auth_log, "while read"));
+    CHECK_EQ(logreaders_holding(), 0);          // it gave its slot back
+    char buf[16];
+    size_t got = 0;
+    CHECK_EQ(fs_read(&r, buf, sizeof(buf), &got), FS_OK);
+    CHECK(got > 0);
+    const char *why = NULL;
+    CHECK(logfile_fat_rotate_file(auth_log, &why));
+    CHECK(file_has(LOGFILE_DIR "/auth.log.1", "while read"));
+    CHECK_EQ(fs_read(&r, buf, sizeof(buf), &got), FS_REVOKED);
+    CHECK_EQ(got, 0);
+    CHECK_EQ(fs_close(&r), FS_OK);
+    CHECK_EQ(logreaders_count(), 0);
+    finish();
+}
+
+// /sys/log is protected: the writer changes it as the firmware (FS_SYSTEM), which the layer lets
+// through; a user's cred is refused there.
+static void writes_as_the_system(void) {
+    start(FM_EXFAT, SECTORS);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "as the system");
+    settle();
+    CHECK_EQ(state(NULL), LOGFILE_WRITING);
+    CHECK(file_has(auth_log, "as the system"));
+    static fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, auth_log, FS_O_WRITE | FS_O_CREATE | FS_O_APPEND), FS_ACCES);
+    CHECK_EQ(fs_rename(&FS_USER, auth_log, LOGFILE_DIR "/auth.log.1", 0), FS_ACCES);
+    const char *why = NULL;
+    CHECK(logfile_fat_rotate_file(auth_log, &why));
+    CHECK(file_has(LOGFILE_DIR "/auth.log.1", "as the system"));
+    finish();
+}
+
+// The time of the last rotation (/sys/log/.rotated): none at first, kept and read back, replaced
+// by a shorter one, and a damaged file read as none. The first save makes the directories.
+static void rotation_time_kept(void) {
+    start(FM_EXFAT, SECTORS);
+    int64_t t = 0;
+    CHECK(!logfile_fat_load_rotated(&t));
+    const char *why = NULL;
+    CHECK(logfile_fat_save_rotated(1765500000, &why));
+    CHECK(logfile_fat_load_rotated(&t));
+    CHECK_EQ(t, 1765500000);
+    CHECK(logfile_fat_save_rotated(42, &why));
+    CHECK(logfile_fat_load_rotated(&t));
+    CHECK_EQ(t, 42);
+    FIL f;
+    UINT w;
+    CHECK(f_open(&f, LOGFILE_DIR "/.rotated", FA_CREATE_ALWAYS | FA_WRITE) == FR_OK);
+    CHECK(f_write(&f, "12ab\n", 5, &w) == FR_OK && w == 5);
+    CHECK(f_close(&f) == FR_OK);
+    t = 7;
+    CHECK(!logfile_fat_load_rotated(&t));
+    CHECK_EQ(t, 7);
+    finish();
+}
+
+TEST(a_reader_on_the_layer_reads_on_and_a_rotation_ends_it) {
+    layer_reader(FM_EXFAT);
+}
+
+TEST(the_writer_changes_the_protected_log_directory_as_the_system) {
+    writes_as_the_system();
+}
+
+TEST(the_rotation_time_is_kept_on_the_card) {
+    rotation_time_kept();
+}
+
 TEST(a_logger_flood_from_three_shells_keeps_the_login) {
     flood(false);                               // the premise
     flood(true);
@@ -580,4 +675,7 @@ TEST_MAIN(
     RUN(a_full_card_pauses_the_files);
     RUN(a_file_at_the_size_cap_goes_to_dot_one);
     RUN(a_logger_flood_from_three_shells_keeps_the_login);
+    RUN(a_reader_on_the_layer_reads_on_and_a_rotation_ends_it);
+    RUN(the_writer_changes_the_protected_log_directory_as_the_system);
+    RUN(the_rotation_time_is_kept_on_the_card);
 )

@@ -146,8 +146,11 @@ runs and isn't waiting for core 0, output, a prompt line, `sos.sleep` or a timer
 in a pass. The `pass` line keeps the average and the longest pass of the last whole minute and of
 the one in progress: the longest pass is what makes SSH lag and, past the watchdog's 8 s, resets
 the board. The `load` health check warns when core 0's 1-minute figure is over 80 %
-(`HEALTH_LOAD_WARN_PCT`); a threshold on the longest pass waits for board numbers (#655). The
-code is src/core/load.c, pure C with host tests.
+(`HEALTH_LOAD_WARN_PCT`), or when SSH connections that haven't logged in woke more than 200 passes
+a second over the last minute (`HEALTH_PEER_PASSES_WARN`; wake-on-event.md decision 5). Its text
+gives the pass rate too, which only says how busy the loop was: Lua and transfers raise it for
+good reason. A threshold on the longest pass waits for board numbers (#655). The code is
+src/core/load.c, pure C with host tests.
 
 ## Chip temperature calibration
 

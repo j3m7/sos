@@ -13,6 +13,11 @@
 //      the server's refusal), or "may have been sent: check Sent before sending again".
 // The mail lock is held while the card or the connection is in use, not while the question
 // waits: a question that is never answered holds nothing but its own block, freed by the next.
+//
+// Every file call goes through the file layer (src/fs) as the shell that started the work
+// (files_cred()), taken once when it starts and kept with it: in the question (pending_t) and
+// the send that follows for mail send, in the job for mail reply. Drafts, their marks and the
+// outbox are mail data in /var/mail (stage.h's /var/tmp for the staged writes).
 
 #include "mail/mail_send.h"
 
@@ -31,11 +36,11 @@
 #include "core/keyprov.h"
 #include "core/log.h"
 #include "core/random.h"
-#include "ff.h"
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
+#include "fs/fs.h"
 #include "mail/account.h"
 #include "mail/answered.h"
 #include "mail/change.h"
@@ -124,23 +129,59 @@ static bool draft_file(const char *account, const char *draft, char *out, size_t
     return n > 0 && (size_t)n < cap;
 }
 
-static FRESULT make_dirs(const char *p) {
+// Whether `path` is there. The stat on its own frame (noinline), off its callers'.
+static __attribute__((noinline)) bool there(const fs_cred_t *who, const char *path) {
+    fs_stat_t st;
+    return fs_stat(who, path, &st) == FS_OK;
+}
+
+// Each directory of p that isn't there, made as `who`. A name that is there already is passed
+// (FS_EXIST): the layer refuses a protected one (/var) to `who` before it looks (FS_ACCES), so
+// that refusal counts as "there" when the name is. (files_make_dirs()'s
+// rule, but a file in the way passes here as it did: the draft's write then fails on it.)
+static fs_err_t make_dirs(const fs_cred_t *who, const char *p) {
     char buf[OUTBOX_PATH_MAX];
     size_t n = strlen(p);
     if (n >= sizeof(buf))
-        return FR_INVALID_NAME;
+        return FS_INVAL;
     memcpy(buf, p, n + 1);
     for (size_t i = 1; i <= n; i++) {
         if (buf[i] != '/' && buf[i] != '\0')
             continue;
         char c = buf[i];
         buf[i] = '\0';
-        FRESULT fr = f_mkdir(buf);
+        fs_err_t err = fs_mkdir(who, buf);
+        if (err == FS_ACCES && there(who, buf))
+            err = FS_EXIST;
         buf[i] = c;
-        if (fr != FR_OK && fr != FR_EXIST)
-            return fr;
+        if (err != FS_OK && err != FS_EXIST)
+            return err;
     }
-    return FR_OK;
+    return FS_OK;
+}
+
+// Up to `cap` bytes from the start of `path` into buf (*got), read as `who`. False if it can't be
+// opened; else *read_err is the read's result. The handle on its own frame (noinline), off its
+// callers'.
+static __attribute__((noinline)) bool read_start(const fs_cred_t *who, const char *path, void *buf,
+                                                 size_t cap, size_t *got, fs_err_t *read_err) {
+    fs_file_t f;
+    *got = 0;
+    if (fs_open(&f, who, path, FS_O_READ) != FS_OK)
+        return false;
+    *read_err = fs_read(&f, buf, cap, got);
+    fs_close(&f);
+    return true;
+}
+
+// `path` made as a new empty file (FS_O_EXCL), as `who`: false if it exists or can't be made. The
+// handle on its own frame (noinline).
+static __attribute__((noinline)) bool made_new(const fs_cred_t *who, const char *path) {
+    fs_file_t f;
+    if (fs_open(&f, who, path, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL) != FS_OK)
+        return false;
+    fs_close(&f);
+    return true;
 }
 
 // The account `name`, checked: NULL and *a, or why not (said already).
@@ -183,14 +224,14 @@ static bool mark_of(const char *draft_path, char *out, size_t cap) {
 }
 
 // The first free "draft-<k>" (k 1-99) of the account, into name; false after saying so. With
-// `reserve`, the name is taken at once with an empty file (FA_CREATE_NEW): a draft written over
+// `reserve`, the name is taken at once with an empty file (FS_O_EXCL): a draft written over
 // several steps (mail reply) can't meet another shell's `mail compose` picking the same name.
 // An empty draft-<k> already there is such a placeholder that a reset left (#526, F031), and is
 // taken again: mail reply holds the mail lock, so no other reply is filling it.
-static bool new_draft_name(shell_t *sh, const char *cmd, const char *account,
-                           char name[MAIL_DRAFT_NAME_MAX + 1], bool reserve) {
-    FILINFO *fi = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*fi));    // off the stack
-    if (!fi) {
+static bool new_draft_name(shell_t *sh, const fs_cred_t *who, const char *cmd,
+                           const char *account, char name[MAIL_DRAFT_NAME_MAX + 1], bool reserve) {
+    fs_stat_t *st = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*st));  // off the stack
+    if (!st) {
         name[0] = '\0';
         fail(sh, cmd, account, "out of memory");
         return false;
@@ -202,18 +243,16 @@ static bool new_draft_name(shell_t *sh, const char *cmd, const char *account,
         if (!draft_file(account, name, path, sizeof(path)))
             continue;
         if (!reserve) {
-            found = f_stat(path, fi) != FR_OK;
+            found = fs_stat(who, path, st) != FS_OK;
             continue;
         }
-        FIL f;
-        if (f_open(&f, path, FA_WRITE | FA_CREATE_NEW) == FR_OK) {
-            f_close(&f);
+        if (made_new(who, path))
             found = true;
-        } else {
-            found = f_stat(path, fi) == FR_OK && fi->fsize == 0 && !(fi->fattrib & AM_DIR);
-        }
+        else
+            found = fs_stat(who, path, st) == FS_OK && st->size == 0 &&
+                    st->kind != FS_KIND_DIR;
     }
-    heap_release(HEAP_MAIL, fi);
+    heap_release(HEAP_MAIL, st);
     if (found)
         return true;
     name[0] = '\0';
@@ -226,7 +265,7 @@ static bool new_draft_name(shell_t *sh, const char *cmd, const char *account,
 static const char draft_template[] = "To: \nCc: \nBcc: \nSubject: \n\n";
 
 typedef struct {
-    FILINFO fi;
+    fs_stat_t fi;
     stage_t st;
 } compose_work_t;
 
@@ -237,34 +276,36 @@ static bool compose_draft(shell_t *sh, const char *account, const char *draft,
         fail(sh, "mail compose", account, "the path is too long");
         return false;
     }
+    const fs_cred_t *who = files_cred(sh);
     if (draft)
         snprintf(name, sizeof(name), "%s", draft);
-    else if (!new_draft_name(sh, "mail compose", account, name, false))
+    else if (!new_draft_name(sh, who, "mail compose", account, name, false))
         return false;
     if (!draft_file(account, name, path, OUTBOX_PATH_MAX)) {
         fail(sh, "mail compose", name, "the path is too long");
         return false;
     }
-    if (f_stat(path, &w->fi) != FR_OK) {
+    if (fs_stat(who, path, &w->fi) != FS_OK) {
         char mark[OUTBOX_PATH_MAX + 4];
-        if (mark_of(path, mark, sizeof(mark)) && f_unlink(mark) == FR_OK)  // a removed draft's
+        // A removed draft's.
+        if (mark_of(path, mark, sizeof(mark)) && fs_remove(who, mark) == FS_OK)
             log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
                     "mail compose: %s: a reply mark left by a draft no longer there was removed "
                     "(its message isn't marked \\Answered)", name);
-        FRESULT fr = make_dirs(dir);
-        if (fr == FR_OK)
-            fr = stage_open(&w->st, path);
-        if (fr == FR_OK) {
-            UINT wr = 0;
-            fr = f_write(&w->st.f, draft_template, sizeof(draft_template) - 1, &wr);
-            if (fr == FR_OK && wr != sizeof(draft_template) - 1)
-                fr = FILES_FULL;
-            if (fr == FR_OK)
-                fr = stage_commit(&w->st);
+        fs_err_t err = make_dirs(who, dir);
+        if (err == FS_OK)
+            err = stage_open(&w->st, who, path);
+        if (err == FS_OK) {
+            size_t wr = 0;
+            err = fs_write(&w->st.f, draft_template, sizeof(draft_template) - 1, &wr);
+            if (err == FS_OK && wr != sizeof(draft_template) - 1)
+                err = FS_NOSPC;
+            if (err == FS_OK)
+                err = stage_commit(&w->st);
             else
                 stage_abort(&w->st);
         }
-        if (fr != FR_OK) {
+        if (err != FS_OK) {
             fail(sh, "mail compose", name, "the draft can't be written");
             return false;
         }
@@ -284,7 +325,7 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
     }
     if (!account_there(sh, "mail compose", account))
         return;
-    // Off the stack; a DMA target: embeds a FIL (psram.md §3.2).
+    // Off the stack; a DMA target: embeds a file handle (psram.md §3.2).
     compose_work_t *w = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w) {
         fail(sh, "mail compose", account, "out of memory");
@@ -308,28 +349,31 @@ typedef struct {
     char path[OUTBOX_PATH_MAX];
 } drafts_work_t;
 
-// One draft's line: name, size, first recipient, subject (or why it can't be sent).
-static void draft_line(shell_t *sh, drafts_work_t *w, const char *account, const FILINFO *fi) {
-    if (!draft_file(account, fi->fname, w->path, sizeof(w->path)))
+// One draft's line: name, size, first recipient, subject (or why it can't be sent). On its own
+// frame (noinline), with the draft's handle: off mail_drafts_cmd()'s.
+static __attribute__((noinline)) void draft_line(shell_t *sh, drafts_work_t *w,
+                                                 const fs_cred_t *who, const char *account,
+                                                 const fs_stat_t *fi) {
+    if (!draft_file(account, fi->name, w->path, sizeof(w->path)))
         return;
-    FIL f;
+    fs_file_t f;
     draft_init(&w->d, NULL, NULL);
-    bool ok = f_open(&f, w->path, FA_READ) == FR_OK;
+    bool ok = fs_open(&f, who, w->path, FS_O_READ) == FS_OK;
     if (ok) {
-        UINT got = 0;
+        size_t got = 0;
         // The header block is all this shows: 4 KB at most, then the parse stops at the body.
-        while (f_read(&f, w->buf, sizeof(w->buf), &got) == FR_OK && got &&
+        while (fs_read(&f, w->buf, sizeof(w->buf), &got) == FS_OK && got &&
                draft_feed(&w->d, w->buf, got) && !w->d.in_body) {
         }
-        f_close(&f);
+        fs_close(&f);
         ok = !w->d.failed && w->d.in_body;
         if (ok && w->d.nrcpt == 0) {
             ok = false;
             snprintf(w->d.error, sizeof(w->d.error), "no recipient yet");
         }
     }
-    shell_printf(sh, "%-12s %6lu  ", fi->fname, (unsigned long)fi->fsize);
-    if (fi->fsize == 0) {                   // a reply's placeholder a reset left (#526)
+    shell_printf(sh, "%-12s %6lu  ", fi->name, (unsigned long)fi->size);
+    if (fi->size == 0) {                    // a reply's placeholder a reset left (#526)
         shell_printf(sh, "(empty: the next mail reply reuses it)");
     } else if (!ok) {
         shell_printf(sh, "(not sendable: ");
@@ -344,7 +388,7 @@ static void draft_line(shell_t *sh, drafts_work_t *w, const char *account, const
         shell_printf(sh, "  ");
         put_text(sh, w->d.subject[0] ? w->d.subject : "(no subject)");
     }
-    if (outbox_maybe_sent(w->path))
+    if (outbox_maybe_sent(who, w->path))
         shell_printf(sh, "  [may have been sent]");
     shell_printf(sh, "\n");
 }
@@ -356,28 +400,29 @@ void mail_drafts_cmd(shell_t *sh, const char *account) {
     }
     if (!account_there(sh, "mail drafts", account))
         return;
+    const fs_cred_t *who = files_cred(sh);
     char dir[OUTBOX_PATH_MAX];
-    DIR d;
-    if (!draft_dir(account, dir, sizeof(dir)) || f_opendir(&d, dir) != FR_OK) {
+    fs_dir_t d;
+    if (!draft_dir(account, dir, sizeof(dir)) || fs_opendir(&d, who, dir) != FS_OK) {
         shell_printf(sh, "no drafts (mail compose %s)\n", account);
         return;
     }
     // DMA target: f_read's buffer (psram.md §3.2); wiped (§3.3)
     drafts_work_t *w = heap_alloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w) {
-        f_closedir(&d);
+        fs_closedir(&d);
         fail(sh, "mail drafts", NULL, "out of memory");
         return;
     }
-    FILINFO fi;
+    fs_stat_t fi;
     unsigned n = 0;
-    while (n < DRAFTS_LISTED && f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
-        if ((fi.fattrib & AM_DIR) || !mail_draft_name_ok(fi.fname))
+    while (n < DRAFTS_LISTED && fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
+        if (fi.kind == FS_KIND_DIR || !mail_draft_name_ok(fi.name))
             continue;                       // a ".maybe" mark, or someone else's file
-        draft_line(sh, w, account, &fi);
+        draft_line(sh, w, who, account, &fi);
         n++;
     }
-    f_closedir(&d);
+    fs_closedir(&d);
     keyprov_wipe(w, sizeof(*w));
     heap_release(HEAP_MAIL, w);
     if (n == 0)
@@ -393,7 +438,9 @@ typedef struct {
     outbox_env_t env;
     uint32_t seq;                       // which question this is (the answer must name it)
     const shell_t *sh;                  // the shell it was asked in
-    uint32_t gen;                       // sdcard_generation() at the build: the card it's on
+    const fs_cred_t *who;               // its files_cred(), from the build: every file call of
+                                        //   the build, the question and the send that follows
+    fs_card_t gen;                      // fs_card_id() at the build: the card it's on
 } pending_t;
 
 static pending_t *pending;              // the one question waiting (HEAP_MAIL), or NULL
@@ -401,7 +448,8 @@ static uint32_t pending_seq;            // the last question's number
 
 // Whether p's files are on the card now in (not another card, nor the same one mounted again).
 static bool same_card(const pending_t *p) {
-    return sdcard_mounted() && sdcard_generation() == p->gen;
+    fs_card_t now = fs_card_id();           // 0: none mounted
+    return now && now == p->gen;
 }
 
 // A question replaced or never answered: its .eml is the record of nothing sent.
@@ -409,7 +457,7 @@ static void drop_pending(void) {
     if (!pending)
         return;
     if (same_card(pending))
-        f_unlink(pending->env.eml);
+        (void)fs_remove(pending->who, pending->env.eml);
     keyprov_wipe(pending, sizeof(*pending));
     heap_release(HEAP_MAIL, pending);
     pending = NULL;
@@ -578,8 +626,8 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
     send_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
     if (j) {
         j->p = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->p));    // secret (psram.md §3.3)
-        // Zeroed: job_free() before outbox_build_start() is safe. A DMA target: embeds a FIL
-        // (psram.md §3.2).
+        // Zeroed: job_free() before outbox_build_start() is safe. A DMA target: embeds a file
+        // handle (psram.md §3.2).
         j->b = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_build_size());
     }
     if (!j || !j->p || !j->b) {
@@ -594,7 +642,8 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
         job_free(j);
         return;
     }
-    j->p->gen = sdcard_generation();
+    j->p->gen = fs_card_id();
+    j->p->who = files_cred(sh);
     char out_dir[OUTBOX_PATH_MAX];
     if (!draft_file(account, draft, j->p->draft_path, sizeof(j->p->draft_path)) ||
         snprintf(out_dir, sizeof(out_dir), "%s/%s", CARD_MAIL_OUT, account) >=
@@ -610,7 +659,7 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
         job_free(j);
         return;
     }
-    if (!outbox_build_start(j->b, j->p->draft_path, out_dir, &o, &j->p->env)) {
+    if (!outbox_build_start(j->b, j->p->who, j->p->draft_path, out_dir, &o, &j->p->env)) {
         fail(sh, "mail send", draft, outbox_build_error(j->b));
         job_free(j);
         return;
@@ -649,22 +698,21 @@ static const char *from_domain(const char *from) {
 static void answered(shell_t *sh, send_job_t *j) {
     const pending_t *p = j->p;
     char mark[OUTBOX_PATH_MAX + 4];
-    FIL f;
-    if (!mark_of(p->draft_path, mark, sizeof(mark)) || f_open(&f, mark, FA_READ) != FR_OK)
+    size_t got = 0;
+    fs_err_t err = FS_OK;
+    if (!mark_of(p->draft_path, mark, sizeof(mark)) ||
+        !read_start(p->who, mark, j->ans_text, sizeof(j->ans_text), &got, &err))
         return;
-    UINT got = 0;
-    FRESULT fr = f_read(&f, j->ans_text, sizeof(j->ans_text), &got);
-    f_close(&f);
     mail_reply_mark_t *m = &j->ans_mark;
     const char *why;
-    if (fr != FR_OK || got > MAIL_REPLY_MARK_MAX || !mail_reply_mark_parse(j->ans_text, got, m)) {
+    if (err != FS_OK || got > MAIL_REPLY_MARK_MAX || !mail_reply_mark_parse(j->ans_text, got, m)) {
         why = "the draft's reply mark isn't valid";
     } else if (strcmp(m->message_id, p->env.in_reply_to) != 0) {
         why = "the draft's In-Reply-To isn't the message it was made for";
     } else {
-        why = mail_answered_apply(p->a.name, m);
+        why = mail_answered_apply(p->who, p->a.name, m);
         if (why && !mail_answered_final(why)) {
-            const char *lost = mail_answered_keep(p->a.name, mark, m, &j->ans_keep);
+            const char *lost = mail_answered_keep(p->who, p->a.name, mark, m, &j->ans_keep);
             if (!lost) {
                 shell_eprintf(sh, "mail send: the message answered isn't marked so yet: %s (the "
                                   "next mail sync marks it)\n", why);
@@ -678,7 +726,7 @@ static void answered(shell_t *sh, send_job_t *j) {
             return;
         }
     }
-    f_unlink(mark);
+    (void)fs_remove(p->who, mark);
     if (why)
         shell_eprintf(sh, "mail send: the message answered isn't marked so: %s\n", why);
 }
@@ -720,9 +768,9 @@ static void report(shell_t *sh, send_job_t *j) {
     smtp_outcome_t out = j->m ? smtp_outcome(j->m) : SMTP_NOT_SENT;
     bool keep = out == SMTP_SENT && p->a.sent_append;
     if (j->src)
-        outbox_source_close(j->src);        // FF_FS_LOCK: settling can't remove an open .eml
+        outbox_source_close(j->src);        // settling can't remove an open .eml (FS_BUSY)
     // Another card (or the same one mounted again) holds other files under these names.
-    const char *left = same_card(p) ? outbox_settle(&p->env, p->draft_path, out, keep)
+    const char *left = same_card(p) ? outbox_settle(p->who, &p->env, p->draft_path, out, keep)
                                     : "the card changed meanwhile: its files weren't touched";
     switch (out) {
     case SMTP_SENT:
@@ -816,7 +864,7 @@ static bool append_begin(shell_t *sh, send_job_t *j) {
     j->imap = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->imap));
     // Zeroed: a failure before outbox_source_open() (in append_step) ends in job_free(), whose
     // outbox_source_close() reads the open flags (#481).
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds a file handle (psram.md §3.2)
     j->src = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_source_size());
     if (j->imap && j->src)
         j->tls = tls_open(j->p->a.host, j->p->a.port, NULL, CONNECT_TIMEOUT_MS, TLS_USER);
@@ -882,7 +930,7 @@ static bool append_step(shell_t *sh, send_job_t *j, bool cancel) {
             return append_failed(sh, j, "the account has no folder marked as Sent");
         // A fresh pass over the file, hashed again: the copy is the confirmed message too.
         mail_source_t src;
-        bool ok = same_card(j->p) && outbox_source_open(j->src, &j->p->env);
+        bool ok = same_card(j->p) && outbox_source_open(j->src, j->p->who, &j->p->env);
         if (ok)
             src = outbox_source_literal(j->src);
         j->read_by_ms = now_ms() + send_limit_ms();
@@ -899,9 +947,9 @@ static bool append_step(shell_t *sh, send_job_t *j, bool cancel) {
             const char *t = mail_session_text(j->imap);
             return append_failed(sh, j, t[0] ? t : "the server refused it");
         }
-        outbox_source_close(j->src);        // FF_FS_LOCK: an open file can't be removed
+        outbox_source_close(j->src);        // an open file can't be removed (FS_BUSY)
         if (same_card(j->p))                // the APPEND took seconds: settle on this card only
-            f_unlink(j->p->env.eml);
+            (void)fs_remove(j->p->who, j->p->env.eml);
         shell_printf(sh, "mail send: a copy is in ");
         put_text(sh, j->sent_box);
         shell_printf(sh, "\n");
@@ -960,7 +1008,7 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
     smtp_state_t st = smtp_step(j->m, now_ms());
     if (st == SMTP_S_READY && !j->sending) {
         j->sending = true;
-        // as in append_begin(); DMA target: embeds a FIL (psram.md §3.2)
+        // as in append_begin(); DMA target: embeds a file handle (psram.md §3.2)
         j->src = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_source_size());
         // On this frame: smtp_send() copies the pointers (the addresses stay in j->p).
         const char *rcpt[DRAFT_RCPT_MAX];
@@ -969,14 +1017,14 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
         smtp_envelope_t e = {.from = j->p->env.from, .rcpt = rcpt, .nrcpt = j->p->env.nrcpt,
                              .size = j->p->env.size};
         smtp_body_t body;
-        bool ok = j->src && outbox_source_open(j->src, &j->p->env);
+        bool ok = j->src && outbox_source_open(j->src, j->p->who, &j->p->env);
         if (ok)
             body = outbox_source_body(j->src);
         j->read_by_ms = now_ms() + send_limit_ms();
         // The "maybe sent" mark before anything goes out (#526): a reset while the server's
         // answer is awaited (it can take minutes) leaves the warning on the draft. Settled
         // with the outcome. Not sent without it.
-        bool marked = ok && outbox_mark_inflight(&j->p->env, j->p->draft_path);
+        bool marked = ok && outbox_mark_inflight(j->p->who, &j->p->env, j->p->draft_path);
         if (!marked || !smtp_send(j->m, &e, &body, now_ms())) {
             j->why = !ok       ? "the message can't be read from the card"
                      : !marked ? "the draft can't be marked while it is sent"
@@ -1093,7 +1141,7 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
     pending = NULL;
     if (!big_take(sh, j)) {
         shell_eprintf(sh, "mail send: not sent\n");
-        outbox_settle(&j->p->env, j->p->draft_path, SMTP_NOT_SENT, false);
+        outbox_settle(j->p->who, &j->p->env, j->p->draft_path, SMTP_NOT_SENT, false);
         job_free(j);
         return;
     }
@@ -1120,6 +1168,8 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
 #define REPLY_STEP_BYTES 4096              // of the view file quoted per step (as 3b, 3c)
 
 typedef struct {
+    const fs_cred_t *who;                   // the command's shell's (files_cred()), for every
+                                            //   file call of the reply
     char account[MAIL_NAME_MAX + 1];
     char head[MAIL_REPLY_HEAD_MAX];
     size_t head_len;
@@ -1127,17 +1177,17 @@ typedef struct {
     mail_reply_mark_t mark;
     bool header_only, no_text;
     bool reserved;                          // j->path is our empty placeholder until committed
-    uint32_t gen;                           // sdcard_generation() when it was made (#526, F052)
+    fs_card_t gen;                          // fs_card_id() when it was made (#526, F052)
     // The draft being written (the quote step's state).
     char name[MAIL_DRAFT_NAME_MAX + 1];
     char path[OUTBOX_PATH_MAX], markp[OUTBOX_PATH_MAX + 4];
     stage_t st;                             // the draft, staged
     bool st_open;
-    FIL view;                               // the render's text
+    fs_file_t view;                         // the render's text
     bool view_open;
     files_hold_t view_hold;                 // the files hold while view is open (#849)
     mail_quote_t q;
-    FRESULT fr;                             // the first write error
+    fs_err_t err;                           // the first write error
     char out[512];
     size_t out_len;
     char in[REPLY_STEP_BYTES];
@@ -1159,13 +1209,9 @@ static bool reply_head(shell_t *sh, reply_job_t *j, const char *path, const mail
         fail(sh, "mail reply", NULL, "out of memory");
         return false;
     }
-    FIL in;
-    UINT got = 0;
-    bool ok = f_open(&in, path, FA_READ) == FR_OK;
-    if (ok) {
-        ok = f_read(&in, f->hdr, sizeof(f->hdr), &got) == FR_OK;
-        f_close(&in);
-    }
+    size_t got = 0;
+    fs_err_t err = FS_OK;
+    bool ok = read_start(j->who, path, f->hdr, sizeof(f->hdr), &got, &err) && err == FS_OK;
     if (!ok) {
         heap_release(HEAP_MAIL, f);
         fail(sh, "mail reply", NULL, "the message can't be read from the card");
@@ -1207,11 +1253,11 @@ static bool reply_head(shell_t *sh, reply_job_t *j, const char *path, const mail
 }
 
 static void reply_flush(reply_job_t *j) {
-    if (j->fr == FR_OK && j->out_len) {
-        UINT w = 0;
-        j->fr = f_write(&j->st.f, j->out, (UINT)j->out_len, &w);
-        if (j->fr == FR_OK && w != j->out_len)
-            j->fr = FILES_FULL;             // card full
+    if (j->err == FS_OK && j->out_len) {
+        size_t w = 0;
+        j->err = fs_write(&j->st.f, j->out, j->out_len, &w);
+        if (j->err == FS_OK && w != j->out_len)
+            j->err = FS_NOSPC;              // card full
     }
     j->out_len = 0;
 }
@@ -1230,34 +1276,34 @@ static void reply_write(void *ctx, const char *data, size_t n) {
 }
 
 // NULL, or why the mark isn't written.
-static const char *write_mark(const reply_job_t *j) {
+static const char *write_mark(const fs_cred_t *who, const reply_job_t *j) {
     char text[MAIL_REPLY_MARK_MAX];
     size_t n = mail_reply_mark_format(&j->mark, text, sizeof(text));
     if (!n)
         return "the mark can't be written";
-    // Off the stack; a DMA target: embeds a FIL (psram.md §3.2).
+    // Off the stack; a DMA target: embeds a file handle (psram.md §3.2).
     stage_t *st = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*st));
     if (!st)
         return "out of memory";
-    FRESULT fr = stage_open(st, j->markp);
-    UINT w = 0;
-    if (fr == FR_OK)
-        fr = f_write(&st->f, text, (UINT)n, &w);
-    if (fr == FR_OK && w != n)
-        fr = FILES_FULL;
-    if (fr == FR_OK)
-        fr = stage_commit(st);
+    fs_err_t err = stage_open(st, who, j->markp);
+    size_t w = 0;
+    if (err == FS_OK)
+        err = fs_write(&st->f, text, n, &w);
+    if (err == FS_OK && w != n)
+        err = FS_NOSPC;
+    if (err == FS_OK)
+        err = stage_commit(st);
     else
         stage_abort(st);
     heap_release(HEAP_MAIL, st);
-    return fr == FR_OK ? NULL : "the mark can't be written";
+    return err == FS_OK ? NULL : "the mark can't be written";
 }
 
 // Close the render's text, if open, and give back its files hold (once).
 static void view_close(reply_job_t *j) {
     if (!j->view_open)
         return;
-    f_close(&j->view);
+    fs_close(&j->view);
     j->view_open = false;
     files_release(j->view_hold);
 }
@@ -1268,8 +1314,8 @@ static void reply_free(reply_job_t *j) {
         stage_abort(&j->st);                // not committed: the draft never appears
     // The placeholder new_draft_name() made, on the card it was made on: after a card swap the
     // name is another card's file (F052).
-    if (j->reserved && sdcard_mounted() && sdcard_generation() == j->gen)
-        f_unlink(j->path);
+    if (j->reserved && fs_card_id() && fs_card_id() == j->gen)
+        (void)fs_remove(j->who, j->path);
     heap_release(HEAP_MAIL, j);
 }
 
@@ -1279,7 +1325,7 @@ static void reply_free(reply_job_t *j) {
 static bool reply_finish(shell_t *sh, reply_job_t *j, bool cut) {
     const char *unmarked = j->info.no_id ? "it has no Message-ID"
                            : !j->mark.uid ? "its place on the card isn't known"
-                                         : write_mark(j);
+                                         : write_mark(j->who, j);
     shell_printf(sh, "draft %s: %s\n", j->name, j->path);
     if (j->info.left_out) {
         shell_eprintf(sh, "mail reply: %u address%s left out (not one mail send takes, or past "
@@ -1318,11 +1364,11 @@ static bool reply_step(shell_t *sh, void *arg, bool cancel) {
         reply_free(j);
         return false;
     }
-    UINT got = 0;
-    FRESULT fr = FR_OK;
-    if (j->view_open && j->fr == FR_OK && !j->q.cut) {
-        fr = f_read(&j->view, j->in, sizeof(j->in), &got);
-        if (fr == FR_OK && got) {
+    size_t got = 0;
+    fs_err_t err = FS_OK;
+    if (j->view_open && j->err == FS_OK && !j->q.cut) {
+        err = fs_read(&j->view, j->in, sizeof(j->in), &got);
+        if (err == FS_OK && got) {
             mail_quote_feed(&j->q, j->in, got);
             return true;                    // the next piece next step
         }
@@ -1330,18 +1376,17 @@ static bool reply_step(shell_t *sh, void *arg, bool cancel) {
     bool cut = j->view_open && mail_quote_end(&j->q);
     view_close(j);
     reply_flush(j);
-    if (j->fr == FR_OK && fr != FR_OK)
-        j->fr = fr;
-    if (j->fr == FR_OK)
-        j->fr = stage_commit(&j->st);       // replaces the placeholder
+    if (j->err == FS_OK && err != FS_OK)
+        j->err = err;
+    if (j->err == FS_OK)
+        j->err = stage_commit(&j->st);      // replaces the placeholder
     else
         stage_abort(&j->st);
     j->st_open = false;
-    if (j->fr == FR_OK)
+    if (j->err == FS_OK)
         j->reserved = false;                // the draft now: not ours to remove
-    if (j->fr != FR_OK) {
-        fail(sh, "mail reply", j->name,
-             files_error(j->fr));
+    if (j->err != FS_OK) {
+        fail(sh, "mail reply", j->name, fs_strerror(j->err));
         reply_free(j);
         return false;
     }
@@ -1362,34 +1407,34 @@ static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *o
         reply_free(j);
         return;
     }
-    if (!draft_dir(j->account, dir, sizeof(dir)) || make_dirs(dir) != FR_OK) {
+    if (!draft_dir(j->account, dir, sizeof(dir)) || make_dirs(j->who, dir) != FS_OK) {
         fail(sh, "mail reply", NULL, "the drafts directory can't be made");
         reply_free(j);
         return;
     }
-    if (!new_draft_name(sh, "mail reply", j->account, j->name, true)) {
+    if (!new_draft_name(sh, j->who, "mail reply", j->account, j->name, true)) {
         reply_free(j);
         return;
     }
     j->reserved = true;
-    j->gen = sdcard_generation();
+    j->gen = fs_card_id();
     if (!draft_file(j->account, j->name, j->path, sizeof(j->path)) ||
         !mark_of(j->path, j->markp, sizeof(j->markp))) {
         fail(sh, "mail reply", NULL, "the path is too long");
         reply_free(j);
         return;
     }
-    f_unlink(j->markp);                     // a removed draft's: not this one's
-    j->fr = stage_open(&j->st, j->path);
-    if (j->fr != FR_OK) {
-        fail(sh, "mail reply", j->name, files_error(j->fr));
+    (void)fs_remove(j->who, j->markp);      // a removed draft's: not this one's
+    j->err = stage_open(&j->st, j->who, j->path);
+    if (j->err != FS_OK) {
+        fail(sh, "mail reply", j->name, fs_strerror(j->err));
         reply_free(j);
         return;
     }
     j->st_open = true;
     reply_write(j, j->head, j->head_len);
     j->no_text = status == MIME_VIEW_NO_TEXT;
-    if (status == MIME_VIEW_DONE && f_open(&j->view, out_path, FA_READ) == FR_OK) {
+    if (status == MIME_VIEW_DONE && fs_open(&j->view, j->who, out_path, FS_O_READ) == FS_OK) {
         j->view_open = true;
         j->view_hold = files_hold();
         mail_quote_init(&j->q, REPLY_QUOTE_MAX, reply_write, j);
@@ -1418,13 +1463,14 @@ void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const 
         return;
     }
     keyprov_wipe(a->sealed, sizeof(a->sealed));     // only the addresses are needed
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds a file handle (psram.md §3.2)
     reply_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         account_give(a);
         fail(sh, "mail reply", NULL, "out of memory");
         return;
     }
+    j->who = files_cred(sh);
     snprintf(j->account, sizeof(j->account), "%s", account);
     if (!mail_lock_take()) {
         account_give(a);

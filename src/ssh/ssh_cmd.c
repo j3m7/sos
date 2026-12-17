@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 
-// The `key` and `ssh` commands (moved from shell/shell.c, docs/design/build-features.md §4.1).
+// The `key`, `user` and `ssh` commands (moved from shell/shell.c, docs/design/build-features.md
+// §4.1; users and the keys listed for them: docs/design/users.md §4, §9).
+//
+// The login name selects the user and the key must be listed for it (ssh_login.c, users.md §5):
+// what `key add`, `key del` and `user del` change here decides who logs in, and a session whose
+// key is no longer listed for its user ends at sshd's next pass.
 
 #include "ssh/ssh_cmd.h"
 
@@ -14,51 +19,295 @@
 #include "core/settings.h"
 #include "ssh/sshd.h"
 
+// --- users ---------------------------------------------------------------------------------------
+
+// The names of a key's users, as `key add` takes them: root and the others, comma-separated, in
+// the order the key lists them. Cut at buflen (a key holds at most 8: 8 x 17 bytes fit).
+static void users_text(const sos_config_t *c, const config_key_t *k, char *buf, size_t buflen) {
+    size_t n = 0;
+    buf[0] = '\0';
+    for (unsigned i = 0; i < k->uid_count && n + 1 < buflen; i++) {
+        const char *name = config_user_name(c, k->uids[i]);
+        n += (size_t)snprintf(buf + n, buflen - n, "%s%s", i ? "," : "", name ? name : "?");
+        if (n >= buflen)
+            n = buflen - 1;
+    }
+}
+
+// Room for the names of every user a key can list.
+#define USERS_TEXT_MAX (CONFIG_KEY_USERS_MAX * (CONFIG_USER_NAME_MAX + 1) + 1)
+
+// The uids of a comma-separated list of names ("root,alice") into uids[CONFIG_KEY_USERS_MAX], each
+// once: *n of them. NULL, or why not (an unknown name, an empty one).
+static const char *parse_users(const sos_config_t *c, const char *list, uint16_t *uids,
+                               unsigned *n, char *why, size_t whylen) {
+    *n = 0;
+    if (!*list)
+        return "no users given";
+    while (*list) {
+        size_t len = strcspn(list, ",");
+        char name[CONFIG_USER_NAME_MAX + 1];
+        if (!len) {
+            return "an empty name in the list of users";
+        }
+        int uid = -1;
+        if (len <= CONFIG_USER_NAME_MAX) {
+            memcpy(name, list, len);
+            name[len] = '\0';
+            uid = config_user_find(c, name);
+        }
+        if (uid < 0) {
+            snprintf(why, whylen, "no user %.*s (make one with 'user add')",
+                     (int)(len > CONFIG_USER_NAME_MAX ? CONFIG_USER_NAME_MAX : len), list);
+            return why;
+        }
+        bool seen = false;
+        for (unsigned i = 0; i < *n; i++)
+            seen = seen || uids[i] == uid;
+        if (!seen && *n < CONFIG_KEY_USERS_MAX)
+            uids[(*n)++] = (uint16_t)uid;
+        list += len;
+        if (*list == ',') {
+            list++;
+            if (!*list)
+                return "an empty name in the list of users";
+        }
+    }
+    return NULL;
+}
+
+static void user_list(shell_t *sh) {
+    const sos_config_t *c = settings();
+    shell_printf(sh, "%-16s %5s  %s\n", "user", "uid", "keys");
+    shell_printf(sh, "%-16s %5u  %u\n", "root", CONFIG_UID_ROOT, config_user_key_count(c, 0));
+    for (unsigned i = 0; i < c->user_count; i++)
+        shell_printf(sh, "%-16s %5u  %u\n", c->users[i].name, (unsigned)c->users[i].uid,
+                     config_user_key_count(c, c->users[i].uid));
+}
+
+static void user_add(shell_t *sh, const char *name) {
+    uint16_t uid;
+    const char *err = config_user_add(settings(), name, &uid);
+    if (err) {
+        shell_eprintf(sh, "not added: %s\n", err);
+        shell_job_failed(sh);
+        return;
+    }
+    shell_save_settings(sh);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: user added (%s, uid %u)", name, (unsigned)uid);
+    shell_eprintf(sh, "added user %s (uid %u); 'key add %s <key>' trusts a key for it\n", name,
+                  (unsigned)uid, name);
+}
+
+static void user_del(shell_t *sh, const char *name) {
+    unsigned keys;
+    const char *err = config_user_remove(settings(), name, &keys);
+    if (err) {
+        shell_eprintf(sh, "not removed: %s\n", err);
+        shell_job_failed(sh);
+        return;
+    }
+    shell_save_settings(sh);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: user removed (%s), %u key%s with it", name,
+            keys, keys == 1 ? "" : "s");
+    shell_eprintf(sh, "removed user %s", name);
+    if (keys)
+        shell_eprintf(sh, " and %u key%s listed for no one else", keys, keys == 1 ? "" : "s");
+    shell_eprintf(sh, "\n");
+    if (keys && !settings()->key_count)
+        shell_eprintf(sh, "warning: no trusted keys left; SSH logins are no longer possible\n");
+}
+
+void user_command(shell_t *sh, char *args) {
+    char *sub = args ? strtok(args, " ") : NULL;
+    char *name = sub ? strtok(NULL, " ") : NULL;
+    bool extra = name && strtok(NULL, " ");
+    if (!sub || !strcmp(sub, "list")) {
+        if (name) {
+            shell_eprintf(sh, "usage: user | user add <name> | user del <name>\n");
+            shell_job_failed(sh);
+            return;
+        }
+        user_list(sh);
+    } else if ((!strcmp(sub, "add") || !strcmp(sub, "del")) && name && !extra) {
+        if (!shell_require_root(sh))
+            return;
+        if (!strcmp(sub, "add"))
+            user_add(sh, name);
+        else
+            user_del(sh, name);
+    } else {
+        shell_eprintf(sh, "usage: user | user add <name> | user del <name>\n");
+        shell_job_failed(sh);
+    }
+}
+
 // --- keys ----------------------------------------------------------------------------------------
 
 static void print_key(shell_t *sh, unsigned index, const config_key_t *k) {
-    char type[32], fp[64];
+    char type[32], fp[64], users[USERS_TEXT_MAX];
     sshd_fingerprint(k->blob, k->len, fp, sizeof(fp));
-    shell_printf(sh, "%2u  %-20s %s  %s\n", index + 1, config_key_type(k, type, sizeof(type)), fp,
-                 k->comment);
+    users_text(settings(), k, users, sizeof(users));
+    shell_printf(sh, "%2u  %-20s %s  %s  %s\n", index + 1, config_key_type(k, type, sizeof(type)),
+                 fp, users, k->comment);
 }
 
 static void key_list(shell_t *sh) {
     const sos_config_t *c = settings();
     if (!c->key_count) {
-        shell_printf(sh, "no trusted keys: SSH logins are not possible%s\n",
-                     sh->io->admin ? " (add one with 'key add')" : "");
+        shell_printf(sh, "no trusted keys: SSH logins are not possible\n");
         return;
     }
     for (unsigned i = 0; i < c->key_count; i++)
         print_key(sh, i, &c->keys[i]);
 }
 
-// Parse and add one authorized_keys line. Returns true if the key was added.
-bool key_add_line(shell_t *sh, const char *line) {
+// Parse and add one authorized_keys line for the users in `users` (names, comma-separated; root
+// among them). A key already trusted gains the users. Returns true if the key was added or
+// gained a user.
+bool key_add_line(shell_t *sh, const char *line, const char *users) {
+    const sos_config_t *c = settings();
     config_key_t key;
-    const char *err = config_key_parse(line, &key);
+    uint16_t uids[CONFIG_KEY_USERS_MAX];
+    unsigned n = 0;
+    char why[64];
+    const char *err = parse_users(c, users, uids, &n, why, sizeof(why));
     if (!err)
+        err = config_key_parse(line, &key);
+    int had = err ? -1 : config_key_index(c, key.blob, key.len);
+    config_key_t gained = {0};          // only its uids are used: the users the key didn't have
+    for (unsigned i = 0; !err && i < n; i++)
+        if (had < 0 || !config_key_has_user(&c->keys[had], uids[i]))
+            gained.uids[gained.uid_count++] = uids[i];
+    if (!err) {
+        memcpy(key.uids, uids, n * sizeof(uids[0]));
+        key.uid_count = (uint8_t)n;
         err = config_key_add(settings(), &key);
+    }
     if (err) {
         shell_eprintf(sh, "not added: %s\n", err);
         shell_job_failed(sh);
         return false;
     }
+    int at = config_key_index(settings(), key.blob, key.len);
+    if (!gained.uid_count) {
+        shell_eprintf(sh, "already trusted for these users; nothing changed\n");
+        return true;
+    }
     shell_save_settings(sh);
-    shell_eprintf(sh, "trusted:\n");
-    print_key(sh, settings()->key_count - 1, &key);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-            "config: trusted key added (%s)", key.comment[0] ? key.comment : "no comment");
+    shell_eprintf(sh, had >= 0 ? "already trusted, now listed for these users:\n" : "trusted:\n");
+    print_key(sh, (unsigned)at, &settings()->keys[at]);
+    // The log says whom the change concerned: the users this line gave the key.
+    char names[USERS_TEXT_MAX];
+    users_text(settings(), &gained, names, sizeof(names));
+    const char *comment = settings()->keys[at].comment;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: trusted key %s (%s) for %s",
+            had >= 0 ? "also listed" : "added", comment[0] ? comment : "no comment", names);
     return true;
 }
+
+// `key add <users>` with no line: the users wait for the key that is pasted at the question. Only
+// the console asks (a change needs it), one question at a time.
+static char ask_users[USERS_TEXT_MAX];
 
 static void on_key_line(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (answer && *answer)
-        key_add_line(sh, answer);
+        key_add_line(sh, answer, ask_users);
     else if (answer)
         shell_eprintf(sh, "nothing added\n");
+}
+
+#define KEY_ADD_USAGE "usage: key add <users> [<line>], the users first: key add root,alice " \
+                      "ssh-ed25519 AAAA... laptop\n"
+
+static void key_add(shell_t *sh, char *rest) {
+    const sos_config_t *c = settings();
+    if (!rest) {
+        shell_eprintf(sh, "%s", KEY_ADD_USAGE);
+        shell_job_failed(sh);
+        return;
+    }
+    const char *users = rest;
+    while (*users == ' ')
+        users++;
+    size_t wl = strcspn(users, " ");
+    const char *line = users + wl;
+    while (*line == ' ')
+        line++;
+    // A key's type first: the `key add <line>` of before users. No user's name starts like one.
+    if (!wl || config_key_type_word(users)) {
+        shell_eprintf(sh, "%s", KEY_ADD_USAGE);
+        shell_job_failed(sh);
+        return;
+    }
+    if (wl >= sizeof(ask_users)) {      // longer than a list of 8 names
+        shell_eprintf(sh, "not added: too many users\n");
+        shell_job_failed(sh);
+        return;
+    }
+    char list[USERS_TEXT_MAX];
+    memcpy(list, users, wl);
+    list[wl] = '\0';
+    if (*line) {
+        key_add_line(sh, line, list);
+        return;
+    }
+    // Check the users before asking for a key to paste: a typo there is cheaper to find first.
+    uint16_t uids[CONFIG_KEY_USERS_MAX];
+    unsigned n;
+    char why[64];
+    const char *err = parse_users(c, list, uids, &n, why, sizeof(why));
+    if (err) {
+        shell_eprintf(sh, "not added: %s\n", err);
+        shell_job_failed(sh);
+        return;
+    }
+    memcpy(ask_users, list, wl + 1);
+    shell_ask(sh, "Paste the public key (e.g. ~/.ssh/id_ed25519.pub): ", false, on_key_line, NULL);
+}
+
+static void key_del(shell_t *sh, char *rest) {
+    char *num = rest ? strtok(rest, " ") : NULL;
+    char *user = num ? strtok(NULL, " ") : NULL;
+    char *end = NULL;
+    long n = num ? strtol(num, &end, 10) : 0;
+    bool extra = user && strtok(NULL, " ");
+    if (!num || *end || n < 1 || n > settings()->key_count || extra) {
+        shell_eprintf(sh, "usage: key del <n> [<user>], n as shown by 'key list'\n");
+        shell_job_failed(sh);
+        return;
+    }
+    sos_config_t *c = settings();
+    unsigned index = (unsigned)(n - 1);
+    char comment[CONFIG_KEY_COMMENT_MAX + 1];
+    snprintf(comment, sizeof(comment), "%s", c->keys[index].comment);
+    if (!user) {
+        char names[USERS_TEXT_MAX];
+        users_text(c, &c->keys[index], names, sizeof(names));
+        config_key_remove(c, index);
+        shell_save_settings(sh);
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: trusted key %ld (%s) removed (it was for %s)",
+                n, comment[0] ? comment : "no comment", names);
+        shell_eprintf(sh, "removed key %ld\n", n);
+    } else {
+        int uid = config_user_find(c, user);
+        bool gone = false;
+        if (uid < 0 || !config_key_remove_user(c, index, (uint16_t)uid, &gone)) {
+            shell_eprintf(sh, "key %ld is not listed for %s\n", n, user);
+            shell_job_failed(sh);
+            return;
+        }
+        shell_save_settings(sh);
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: trusted key %ld (%s) not listed for %s%s",
+                n, comment[0] ? comment : "no comment", user, gone ? ", removed" : "");
+        shell_eprintf(sh, "key %ld is no longer listed for %s%s\n", n, user,
+                      gone ? ", and was removed (no user was left)" : "");
+        if (!gone)
+            return;
+    }
+    if (!c->key_count)
+        shell_eprintf(sh, "warning: no trusted keys left; SSH logins are no longer possible\n");
 }
 
 void key_command(shell_t *sh, char *args) {
@@ -67,29 +316,15 @@ void key_command(shell_t *sh, char *args) {
     if (!sub || !strcmp(sub, "list")) {
         key_list(sh);
     } else if (!strcmp(sub, "add")) {
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
-        if (rest && *rest)
-            key_add_line(sh, rest);
-        else
-            shell_ask(sh, "Paste the public key (e.g. ~/.ssh/id_ed25519.pub): ", false, on_key_line, NULL);
+        key_add(sh, rest);
     } else if (!strcmp(sub, "del")) {
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
-        char *end;
-        long n = rest ? strtol(rest, &end, 10) : 0;
-        if (!rest || *end || n < 1 || !config_key_remove(settings(), (unsigned)(n - 1))) {
-            shell_eprintf(sh, "usage: key del <n>, n as shown by 'key list'\n");
-            shell_job_failed(sh);
-            return;
-        }
-        shell_save_settings(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: trusted key %ld removed", n);
-        shell_eprintf(sh, "removed key %ld\n", n);
-        if (!settings()->key_count)
-            shell_eprintf(sh, "warning: no trusted keys left; SSH logins are no longer possible\n");
+        key_del(sh, rest);
     } else {
-        shell_eprintf(sh, "usage: key [list] | key add [line] | key del <n>\n");
+        shell_eprintf(sh, "usage: key [list] | key add <users> [line] | key del <n> [user]\n");
         shell_job_failed(sh);
     }
 }
@@ -118,13 +353,41 @@ static void tab_key_numbers(shell_t *sh, shell_value_fn fn, void *arg) {
     }
 }
 
+// `key add <users>`, `user del <name>`: the users, root first (one name: Tab can't build a list).
+static void tab_user_names(shell_t *sh, shell_value_fn fn, void *arg) {
+    (void)sh;
+    const sos_config_t *c = settings();
+    char note[16];
+    snprintf(note, sizeof(note), "uid 0");
+    fn("root", note, arg);
+    for (unsigned i = 0; i < c->user_count; i++) {
+        snprintf(note, sizeof(note), "uid %u", (unsigned)c->users[i].uid);
+        fn(c->users[i].name, note, arg);
+    }
+}
+
+// `user del <name>`: the users besides root.
+static void tab_other_users(shell_t *sh, shell_value_fn fn, void *arg) {
+    (void)sh;
+    const sos_config_t *c = settings();
+    char note[16];
+    for (unsigned i = 0; i < c->user_count; i++) {
+        snprintf(note, sizeof(note), "uid %u", (unsigned)c->users[i].uid);
+        fn(c->users[i].name, note, arg);
+    }
+}
+
 static const shell_values_t key_numbers = SHELL_VALUES_INIT(tab_key_numbers);
+static const shell_values_t user_names = SHELL_VALUES_INIT(tab_user_names);
+static const shell_values_t other_users = SHELL_VALUES_INIT(tab_other_users);
 
 // The words Tab offers (shell.h).
 #define END {0}
 #define W(name) {name, NULL, 0}
 const shell_word_t key_words[] = {
-    W("list"), {"add", NULL, SHELL_ADMIN}, {"del", SHELL_VALUES_OF(key_numbers), SHELL_ADMIN},
-    END};
+    W("list"), {"add", SHELL_VALUES_OF(user_names), SHELL_ROOT},
+    {"del", SHELL_VALUES_OF(key_numbers), SHELL_ROOT}, END};
+const shell_word_t user_words[] = {
+    W("list"), {"add", NULL, SHELL_ROOT}, {"del", SHELL_VALUES_OF(other_users), SHELL_ROOT}, END};
 #undef W
 #undef END

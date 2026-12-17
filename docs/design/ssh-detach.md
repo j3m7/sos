@@ -2,6 +2,8 @@
 
 Decision: **an SSH shell outlives its connection when the connection drops while the shell
 has something worth keeping. You get it back with `attach` from a new login with the same key.**
+(Since users, docs/design/users.md §5.3: a new login of the same user with the same key, and
+`who` below holds the user, not the key's comment. The rest of this note is as it was written.)
 Shells are allocated from the heap at login, not kept in a static array per slot. A dropped
 connection that leaves something worth keeping hands its shell to a small set of detached
 shells instead of calling `shell_end()`. While detached, the shell writes into a ring of recent
@@ -28,7 +30,7 @@ are the reference, and §12 lists the differences.
   drops the pipe capture and any open question, and wipes the history.
 - All shell I/O goes through `sh->io` / `sh->ctx` (`shell_io_t`). The session's
   `ssh_session_t *` is the `ctx`. Nothing outside sshd.c reaches the SSH session through a
-  shell. `sh->io->admin` and `sh->io->name` are read in many places, but only as values.
+  shell. `sh->io->console` and `sh->io->name` are read in many places, but only as values.
 - Jobs are stepped by `shell_poll()` from the main loop, whatever the network is doing. A job
   that writes sizes its output by `shell_write_space()`. SSH's `session_write_space()` is the
   ring's room, capped by the 2 KB per-pass budget (`SESSION_POLL_OUTPUT_BUDGET`).

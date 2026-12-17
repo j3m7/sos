@@ -6,7 +6,7 @@
 
 // Detached SSH shells (docs/design/ssh-detach.md): a shell whose connection dropped while it had
 // something worth keeping goes on running here, writing into a ring, until a new login with the
-// same key attaches to it. No pico-sdk or wolfSSH in here: sshd.c does the session side, and
+// same user with the same key attaches to it. No pico-sdk or wolfSSH in here: sshd.c does the session side, and
 // tests/test_ssh_detach.c drives this on the host. Time is passed in, in microseconds.
 
 #include <stdbool.h>
@@ -27,9 +27,10 @@
 // HEAP_SHELL, zeroed. Never moved while allocated: Lua, chat and the pipe keep &sh.
 typedef struct {
     shell_t sh;                     // first
-    uint8_t key[SSH_KEY_BLOB_MAX];  // the login key (SSH wire format): only it may attach
+    uint8_t key[SSH_KEY_BLOB_MAX];  // the login key (SSH wire format): only it may attach...
     uint16_t key_len;
-    char who[48];                   // the key's comment ("key <n>" without one), for listings
+    uint16_t uid;                   // ...and only as this user (the login name), docs/design/users.md §5.4
+    char who[48];                   // the user with its slot ("alice/2"), for listings and the log
     char from[48];                  // the address of the last connection, "192.168.1.79"
     int slot;                       // the session slot serving it; -1 = detached
     uint64_t detached_us;           // when it was detached
@@ -47,8 +48,9 @@ typedef struct {
 typedef void (*ssh_shell_free_fn)(ssh_shell_t *s, const char *reason);
 void detach_set_free(ssh_shell_free_fn fn);
 
-// Whether this login key is s's.
-bool detach_key_matches(const ssh_shell_t *s, const uint8_t *key, size_t len);
+// Whether this login is s's: the same user and the same key. A key listed for two users
+// attaches to neither's shells but its own user's (docs/design/users.md §5.4).
+bool detach_login_matches(const ssh_shell_t *s, uint16_t uid, const uint8_t *key, size_t len);
 
 // The shell is worth keeping when its connection drops (design §2): a job runs (a full-screen
 // program included), input typed ahead waits, or a question is open.
@@ -75,8 +77,9 @@ unsigned detach_count(void);
 void detach_attach(ssh_shell_t *s, const shell_io_t *io, void *ctx, int slot, uint64_t now);
 
 // Once a pass: step each detached shell (its output budget reset first), then free those that
-// ran logout, those whose key `trusted` no longer accepts, and those idle for SSH_DETACH_KEEP_US.
-void detach_poll(uint64_t now, bool (*trusted)(const uint8_t *key, size_t len));
+// ran logout, those whose key `listed` no longer accepts for their user (the key was deleted, or
+// taken off that user, or the user was), and those idle for SSH_DETACH_KEEP_US.
+void detach_poll(uint64_t now, bool (*listed)(uint16_t uid, const uint8_t *key, size_t len));
 
 // Free every detached shell (sshd_stop()).
 void detach_free_all(const char *reason);

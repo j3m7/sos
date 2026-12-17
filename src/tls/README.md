@@ -1,4 +1,4 @@
-# tls: TLS 1.3 client and trusted roots
+# tls: TLS client and trusted roots
 
 A small, non-blocking TLS client over lwIP's raw TCP API, built on wolfSSL. Its users are NTS
 key exchange (`time/nts.c`) and the HTTP client (`net/http.c`), which also opens plain TCP
@@ -17,6 +17,33 @@ rather than failing halfway, or making SSH sessions, Lua or the editor fail to a
 refused connection fails at once (`tls_poll()` returns `TLS_FAILED`, `tls_error()` says why); there
 is no queue, so the caller reports it and the person tries again. Plain connections take the same
 slots; they need only `TLS_PLAIN_HEAP_NEEDED` (32 KB) and don't count as handshakes to come.
+
+## `tls_errtext.c`: what a failed handshake says (pure C, host tested)
+
+`tls_error_format()` turns a wolfSSL error into the connection's error text (`tls_error()`):
+words for the errors a person meets, the number for the rest. When the server ended the
+handshake with a fatal alert, `tls.c` passes the alert wolfSSL kept
+(`wolfSSL_get_alert_history()`): `protocol_version` is a server with neither TLS 1.3 nor 1.2
+(for a connection opened with `tls13_only`: without TLS 1.3) and says so, `handshake_failure`
+and `unrecognized_name` have words too, and any other alert is shown by its number. wolfSSL's
+own refusals of a TLS 1.2 server have words as well: no extended master secret, no
+`renegotiation_info` answer, a version not offered or a downgrade. The text must fit
+`TLS_ERROR_MAX`; `tests/test_tls_yield.c` checks that, and the errors real OpenSSL servers of
+each kind give.
+
+## `tls_versions.c`: which TLS versions (host tested)
+
+`tls_versions_ctx_new(tls13_only)` makes a connection's wolfSSL context: TLS 1.3, and TLS 1.2
+for a server that has no 1.3 (#1326), with the extended master secret required; or, for
+`tls_opts_t.tls13_only`, TLS 1.3 alone with only TLS 1.3 suites in the hello. NTS-KE sets
+`tls13_only` (RFC 8915, section 3); nothing else does. What TLS 1.2 may use is the build's
+(`config/user_settings.h`), and [docs/tls.md](../../docs/tls.md#tls-versions) has the whole of
+it beside RFC 9325. It's apart from `tls.c` so that `tests/test_tls_yield.c` makes its
+handshakes with the context the firmware uses: against OpenSSL servers with TLS 1.3 only, 1.2
+only, both, 1.1 only, 1.2 without the extended master secret, with a forged downgrade, a
+forged TLS 1.1 answer and a key exchange on a curve not offered
+(`patches/wolfssl-internal-tls12-curve.patch`); it also reads both hellos and holds them to exact lists of suites, groups, signature algorithms
+and extensions.
 
 ## `tls.c`: connections
 
@@ -45,7 +72,7 @@ timings and heap use.
 
 When wolfSSL reports an error, `tls_error()` gives SOS's own wording for the ones a person
 meets and can act on (an untrusted or expired certificate, a wrong host name, a fatal alert from
-the server, a failed or closed connection, no TLS 1.3, no memory), followed by wolfSSL's number; any other error is
+the server, a failed or closed connection, no TLS version in common, no memory), followed by wolfSSL's number; any other error is
 "wolfSSL error N". wolfSSL's own table of error texts is not built (`NO_ERROR_STRINGS`),
 which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
 
@@ -54,7 +81,9 @@ which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
   when it next reads or in the warning when wolfSSL next fails.
   wolfSSL's custom I/O callbacks (`io_recv`, `io_send`) read and write it from the main loop.
 - **Handshake:**
-  - TLS 1.3 only, with SNI, ALPN when given, and host-name verification.
+  - TLS 1.3, or TLS 1.2 with a server that has no 1.3 (`tls_versions.c`), with SNI, ALPN when
+    given, and host-name verification. `stats.tls12` says which, and each TLS 1.2 connection
+    is logged at info.
   - Key exchange groups are restricted to X25519 and P-256, with an X25519 key share. P-521
     took about 1.4 s per operation on the RP2350, long enough for Cloudflare to close the
     connection.
@@ -114,11 +143,12 @@ Each connection's context loads two sets of roots:
     the file (up to 64 KB), compares its hash with the pin, and loads each certificate. A file
     that's missing, changed or unreadable means built-in roots only; the change of state is
     logged once, not per connection.
-  - **Memory:** the file's buffer is `HEAP_BULK` (docs/design/psram.md §5): in the PSRAM pool
-    on a Plus 2 W, read through SRAM (`files/bounce.h`), and then not counted against SRAM by
-    the connection's admission (`certstore_setup_cost()`). So are `certchain.c`'s DER,
-    `certbundle.c`'s base64, and `certadd.c`'s job and question; `tls roots add`'s stage and new
-    file, which FatFs writes from, stay internal.
+  - **Memory:** `certchain.c`'s DER, `certbundle.c`'s base64, and `certadd.c`'s job and
+    question are `HEAP_BULK` (docs/design/psram.md §5): in the PSRAM pool on a Plus 2 W. The
+    file's buffer, and `tls roots add`'s stage and new file, are too where the file layer takes
+    PSRAM buffers (`FS_BUFFERS_IN_PSRAM` in `fs/fs.h`: ext4, whose card layer sends them through
+    SRAM); over FatFs, which hands them to the card's DMA, they stay internal (§3.2). A file in
+    the pool isn't counted against SRAM by the connection's admission (`certstore_setup_cost()`).
   - **`tls roots approve`** (console) lists each certificate (name, key, CA flag, expiry,
     fingerprint) and test-loads it. After `yes` it pins the hash of exactly the bytes it listed.
     `tls roots forget` clears the pin.

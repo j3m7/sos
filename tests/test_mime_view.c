@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_view.c: the render job over real FatFs on a card in RAM (fsck_disk.c), with the
-// fixtures of tests/data/mime/ and messages made here: what the view file says, the part chosen
-// (D3), the part list, TEXT_ONLY and HEADER_ONLY, the lock handed over and released on every
-// path, `done` last, Ctrl-C, a failed open, a view file held open elsewhere (FR_LOCKED).
+// src/mail/mime_view.c: the render job through the file layer over its card in memory
+// (src/fs/fs_mem.c; over ext4 as its twin), with the fixtures of tests/data/mime/ and messages
+// made here: what the view file says, the part chosen (D3), the part list, TEXT_ONLY and
+// HEADER_ONLY, the lock handed over and released on every path, `done` last, Ctrl-C, a failed
+// open, a view file held open elsewhere (FS_BUSY), the shell's cred for the view file.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -13,8 +14,9 @@
 
 #include "core/heaptag.h"
 #include "edit/edit.h"
-#include "ff.h"
-#include "fsck_disk.h"
+#include "files/files.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "mail/mail_cmd.h"
 #include "mail/mime_view.h"
 #include "test.h"
@@ -56,6 +58,11 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
 void shell_job_failed(shell_t *sh) {
     (void)sh;
     failed_calls++;
+}
+
+// files.c's rule: the console's cred for the console, else a user's.
+const fs_cred_t *files_cred(const shell_t *sh) {
+    return sh && sh->io && sh->io->console ? &FS_CONSOLE : &FS_USER;
 }
 
 // The command's output, for MIME_VIEW_OUTPUT: what shell_write() got, and how much it takes a
@@ -115,7 +122,7 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
 }
 static int chain_tag;
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     if (as_chain) {
@@ -158,36 +165,32 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
 
 // --- a card and a render --------------------------------------------------------------------------
 
-static fsck_disk_t *disk;
+static bool card_made;
 static shell_t sh;
 
 static void card(void) {
-    if (!disk) {
-        disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk != NULL);
-        CHECK(fsck_disk_mount(disk));
-        CHECK(f_mkdir("/var") == FR_OK);
-        CHECK(f_mkdir("/var/tmp") == FR_OK);
+    if (!card_made) {
+        card_made = true;
+        fs_mem_reset();
+        fs_mem_set_capacity(16u << 20);
+        fs_init(fs_mem_own_lock(false));    // mime_view.c's calls go through the layer to it
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/tmp"), FS_OK);
     }
 }
 
 static void put_file(const char *path, const void *data, size_t n) {
-    FIL f;
-    UINT w;
-    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, data, (UINT)n, &w) == FR_OK && w == n);
-    CHECK(f_close(&f) == FR_OK);
+    CHECK_EQ(fs_mem_put(path, data, n), FS_OK);
 }
 
 static char *slurp(const char *path, size_t *len) {
-    FIL f;
-    if (f_open(&f, path, FA_READ) != FR_OK)
+    size_t n = 0;
+    char probe;
+    if (fs_mem_get(path, &probe, 0, &n) != FS_OK)       // the size alone
         return NULL;
-    size_t n = (size_t)f_size(&f);
     char *b = malloc(n + 1);
-    UINT got = 0;
-    CHECK(f_read(&f, b, (UINT)n, &got) == FR_OK && got == n);
-    f_close(&f);
+    size_t got = 0;
+    CHECK(fs_mem_get(path, b, n, &got) == FS_OK && got == n);
     b[n] = '\0';
     if (len)
         *len = n;
@@ -486,15 +489,15 @@ TEST(failures_release_the_lock) {
     CHECK_EQ(failed_calls, 1);
     CHECK(strstr(said, "mail read: the message isn't on the card") != NULL);
     CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
-    // The view file held open by another reader (another session's pager): FR_LOCKED.
+    // The view file held open by another reader (another session's pager): FS_BUSY.
     static const char m[] = "Subject: s\r\n\r\nx\r\n";
     put_file(OUT, "old", 3);
-    FIL held;
-    CHECK(f_open(&held, OUT, FA_READ) == FR_OK);
+    fs_file_t held;
+    CHECK_EQ(fs_open(&held, &FS_SYSTEM, OUT, FS_O_READ), FS_OK);
     CHECK_EQ(render(m, sizeof(m) - 1, 0), MIME_VIEW_FAILED);
     CHECK(strstr(said, "being read in another session") != NULL);
     CHECK_EQ(failed_calls, 1);
-    f_close(&held);
+    fs_close(&held);
 }
 
 TEST(done_may_start_the_pager) {
@@ -528,15 +531,15 @@ TEST(in_a_line_with_stages) {
         memset(&done, 0, sizeof(done));
         done.start_job = false; // the rule (mime_view.h): no job from done in a line
         CHECK(mail_lock_take());
-        FIL held;
+        fs_file_t held;
         if (c == 2) {
             put_file(OUT, "old", 3);
-            CHECK(f_open(&held, OUT, FA_READ) == FR_OK);
+            CHECK_EQ(fs_open(&held, &FS_SYSTEM, OUT, FS_O_READ), FS_OK);
         }
         mime_view_render(&sh, "mail read", c == 1 ? "/var/none.eml" : MSG, OUT,
                          MIME_VIEW_OUTPUT, on_done, &done);
         if (c == 2)
-            f_close(&held);
+            fs_close(&held);
         CHECK(!locked);
         CHECK_EQ(done.calls, 1);
         CHECK(chain_cmd == NULL);               // ended, and not stepped after
@@ -631,16 +634,16 @@ TEST(view_slots_are_given_back_not_taken) {
     CHECK(got >= 2 && got < 9);                         // others' slots (earlier tests) count
     CHECK(!path[got][0]);                               // refused: nothing to write to
     put_file(path[1], "another session's view", 22);
-    FIL open_view;
-    CHECK(f_open(&open_view, path[1], FA_READ) == FR_OK);   // its pager has it open
+    fs_file_t open_view;
+    CHECK_EQ(fs_open(&open_view, &FS_SYSTEM, path[1], FS_O_READ), FS_OK);   // its pager has it open
     put_file(path[0], "the first's view", 16);
     mime_view_forget(&shells[0]);                       // the first session ended
-    FILINFO fi;
-    CHECK(f_stat(path[0], &fi) == FR_NO_FILE);          // its text isn't left behind
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, path[0], &st), FS_NOENT);     // its text isn't left behind
     char again[MIME_VIEW_PATH_MAX];
     CHECK(mime_view_path(&shells[got], again));
     CHECK(!strcmp(again, path[0]) && strcmp(again, path[1]) != 0);
-    f_close(&open_view);
+    fs_close(&open_view);
     for (unsigned i = 1; i <= got; i++)
         mime_view_forget(&shells[i]);
 }
@@ -663,6 +666,48 @@ TEST(an_attached_multipart_is_not_the_text) {
     CHECK_EQ(render(with_text, sizeof(with_text) - 1, MIME_VIEW_TEXT_ONLY), MIME_VIEW_DONE);
     HAS("Sibling text");
     LACKS("Attached text");
+}
+
+// The render's calls go as its shell (files_cred()): a view file where only the console may
+// write (the protected /var/conf, never a slot's path) is refused to an SSH shell's render and
+// made for the console's. The slots' /var/tmp takes either.
+TEST(the_view_file_goes_as_the_shell) {
+    card();
+    static const char m[] = "Subject: s\r\n\r\nthe text\r\n";
+    static const char conf_out[] = "/var/conf/mail-view-x.txt";
+    fs_stat_t st;
+    if (fs_stat(&FS_SYSTEM, "/var/conf", &st) != FS_OK)
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/conf"), FS_OK);
+    put_file(MSG, m, sizeof(m) - 1);
+    static const shell_io_t console_io = {.name = "console", .console = true};
+    shell_t user = {0}, console = {.io = &console_io};
+    shell_t *as[2] = {&user, &console};
+    for (int k = 0; k < 2; k++) {
+        memset(&done, 0, sizeof(done));
+        said[0] = '\0';
+        failed_calls = 0;
+        CHECK(mail_lock_take());
+        mime_view_render(as[k], "mail read", MSG, conf_out, 0, on_done, &done);
+        no_holds_left();
+        CHECK(!locked);
+        CHECK_EQ(done.calls, 1);
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        char *text = slurp(conf_out, NULL);
+        if (k == 0) {
+            CHECK_EQ(done.st, MIME_VIEW_FAILED);
+            CHECK(strstr(said, "mail read: the view file can't be written") != NULL);
+            CHECK_EQ(failed_calls, 1);
+            CHECK(text == NULL);
+        } else {
+            CHECK_EQ(done.st, MIME_VIEW_DONE);
+            CHECK_EQ(failed_calls, 0);
+            CHECK(text && strstr(text, "the text") != NULL);
+        }
+        free(text);
+    }
+    CHECK_EQ(fs_remove(&FS_SYSTEM, conf_out), FS_OK);
+    CHECK_EQ(render(m, sizeof(m) - 1, 0), MIME_VIEW_DONE);     // an SSH shell's, in /var/tmp
+    HAS("the text");
 }
 
 TEST_MAIN(
@@ -688,4 +733,5 @@ TEST_MAIN(
     RUN(a_view_file_per_shell);
     RUN(view_slots_are_given_back_not_taken);
     RUN(an_attached_multipart_is_not_the_text);
+    RUN(the_view_file_goes_as_the_shell);
 )

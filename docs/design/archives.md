@@ -1,5 +1,11 @@
 # Download, checksums, gzip and tar: design note
 
+Status (2026-12-16): built and merged, every phase of §9 (#265): checksums (PR #269), `fetch` over
+https (#270) and plain http (#272), zlib with `gunzip` and `zcat` (#271), `tar tf`/`tar xf`
+(#274), `gzip` (#273), `tar cf`/`tar czf` (#277), and the follow-ups of phase 8, the SHA-256
+block (#281) and Lua's `sos.hashfile` (#283). Pipes carry binary data since
+[binary-pipes.md](binary-pipes.md) (#320).
+
 Decision (the user's, 2026-11-27): **SOS gets enough file tooling to download a file, verify it
 and unpack it on the board, and to make archives:** `fetch`, `sha1sum`/`sha256sum`/`sha512sum`,
 `gzip`/`gunzip`/`zcat`, and `tar`. The commands use the Unix names. They were first built for
@@ -343,7 +349,7 @@ tar czf <archive> [-C <dir>] <path>...
 |---|---|---|
 | `0`, `\0`, `7` (file) | extracted | yes |
 | `5` (directory) | created | yes |
-| `1` (hard link), `2` (symlink) | skipped: `<name>: link skipped (FAT has no links)` | no |
+| `1` (hard link), `2` (symlink) | skipped: `<name>: link skipped (SOS makes no links)` | no |
 | `3`, `4`, `6` (devices, FIFO) | skipped: `<name>: <type> skipped` | no |
 | `L`, `K`, `x`, `g` | used as §6.1 | `x` for long names |
 | anything else | skipped with its type letter | no |
@@ -428,9 +434,12 @@ continues.
   stub; the host-compiled FatFs (`fatfs_host` in `tests/CMakeLists.txt`) has `config/fatfs`
   first as the firmware does, and `test_tar_fatfs` checks there that `tar xf` dates files and
   directories through the real `f_utime()` on exFAT (#557; on FAT32 too until exfat-only.md).
+- **Since the copy in the tree (sd-vendor.md, #1187):** the setting is made in FatFs's own
+  `ffconf.h`, in `lib/fatfs/source` beside `ff.h`, and `config/fatfs` with its wrapper is gone.
+  There is still one configuration, found the same way by FatFs and SOS.
 - **Since #681 a file is dated as its `.part` closes, not with `f_utime()`**, which looked the
   name up again: a full scan of the directory, FatFs having no index. FatFs writes a file's
-  directory entry, with the date from `get_fattime()`, when it closes it; `src/files/fattime.c`
+  directory entry, with the date from `get_fattime()`, when it closes it; `src/fs/fat/fattime.c`
   wraps `get_fattime()` (`-Wl,--wrap`) so that tar can pin the entry's date around that one
   `f_close()`. A write of nothing first marks the file changed, so that the close writes the
   entry even right after a periodic sync. Directories still get theirs through `f_utime()`.
@@ -441,6 +450,15 @@ continues.
   in the billions of years back into FAT's range (#557). Directories made from
   a directory entry get its date; directories made because a file's path needed them get the
   extraction time.
+- A date field that can't be read (not a number, or a base-256 one over 2^63) doesn't refuse
+  the entry: the parser marks it as having no date (`tar_entry_t.dated`), `xf` leaves it the
+  extraction time (the file closed plainly, a directory not dated) and says once an archive
+  `tar: an entry's date can't be read: such entries get the time of extraction`, and `tf` shows
+  `(date unreadable)` in the date's place (#1330). A directory given twice, dated and then
+  not, keeps the extraction time too (the later entry decides, as with dates), unless it is
+  past the 16 dated at the end: that one was dated as it was made and keeps that date. Before,
+  the parser's 0 was used, which FAT can't hold but ext4 shows as 1970. A field that reads as 0
+  is the date 0, as an archive made with `tar --mtime=@0` has: kept where the card holds it.
 - Modes, owners and groups are ignored. The FAT read-only attribute isn't set from the mode.
 
 ### 6.6 Listing (`tf`)

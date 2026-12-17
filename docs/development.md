@@ -11,7 +11,7 @@ all at one file with `SOS_PROVISION_FILE` in the environment.
 
 ## Dependencies outside the repository
 
-wolfSSL and wolfSSH are about 220 MB checked out (the SD card library is about 5 MB). To share one copy between projects, or keep
+wolfSSL and wolfSSH are about 220 MB checked out. To share one copy between projects, or keep
 large trees out of the source directory, clone them anywhere at the versions pinned by the
 submodules and point the build at them in `local.cmake`:
 
@@ -20,7 +20,6 @@ cd <deps-dir>
 git clone --depth 1 -b 2.3.1 --recurse-submodules --shallow-submodules https://github.com/raspberrypi/pico-sdk.git
 git clone --depth 1 -b v5.9.4-stable https://github.com/wolfSSL/wolfssl.git
 git clone --depth 1 -b v1.6.0-stable https://github.com/wolfSSL/wolfssh.git
-git clone --depth 1 -b v3.6.2 https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico.git
 git clone --depth 1 -b v5.5.1 https://github.com/lua/lua.git
 git clone https://github.com/madler/zlib.git      # then check out the commit the submodule pins
 ```
@@ -29,7 +28,6 @@ git clone https://github.com/madler/zlib.git      # then check out the commit th
 # local.cmake
 set(WOLFSSL_ROOT "<deps-dir>/wolfssl")
 set(WOLFSSH_ROOT "<deps-dir>/wolfssh")
-set(SDCARD_ROOT  "<deps-dir>/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico")
 set(LUA_ROOT     "<deps-dir>/lua")
 set(ZLIB_ROOT    "<deps-dir>/zlib")
 ```
@@ -38,6 +36,22 @@ set(ZLIB_ROOT    "<deps-dir>/zlib")
 # shell profile (or set(PICO_SDK_PATH "<deps-dir>/pico-sdk") in local.cmake, which wins)
 export PICO_SDK_PATH="<deps-dir>/pico-sdk"
 ```
+
+The SD card driver and FatFs aren't submodules: they are copies in the repository
+(`lib/sdcard`, `lib/fatfs`; [design/sd-vendor.md](design/sd-vendor.md)), so there's nothing to
+clone or point at for them. An `SDCARD_ROOT` left in an older `local.cmake` is ignored.
+
+**A checkout made before the copies (`lib/sdcard` was a submodule until #1187).** If
+`lib/sdcard` is populated there, git refuses to check out, pull or merge a commit that has the
+copy ("untracked working tree files would be overwritten"). Clear the submodule first:
+
+```sh
+git submodule deinit -f lib/sdcard && rm -rf lib/sdcard
+```
+
+Going back to a commit from before the copy (when bisecting, for example) leaves the submodule
+empty there: run `git submodule update --init lib/sdcard` on that side. Fresh clones are not
+affected.
 
 The submodules can then stay uninitialized. zlib isn't optional, though: with `lib/zlib` empty,
 `ZLIB_ROOT` must point at a checkout, or the build stops with an error (`cmake/zlib.cmake`). `git submodule status` shows the pinned commits; when they change, check out the
@@ -102,7 +116,7 @@ just drop-worktree my-branch         # after the merge: builds, worktree, local 
 ```
 
 - `new-worktree` copies the main checkout's `local.cmake` and adds the local copies' paths at its
-  end (`PICO_SDK_PATH`, `WOLFSSL_ROOT`, `WOLFSSH_ROOT`, `SDCARD_ROOT`, `LUA_ROOT`), so they win.
+  end (`PICO_SDK_PATH`, `WOLFSSL_ROOT`, `WOLFSSH_ROOT`, `LUA_ROOT`), so they win.
   It also initializes `lib/zlib`. `local.cmake` is read before the SDK is imported, so
   `PICO_SDK_PATH` there works without changing the shell profile.
 - `drop-worktree` refuses a branch that isn't merged into `origin/main`, and a worktree with
@@ -681,6 +695,10 @@ A command the board refuses up front for want of memory (`not enough free memory
 KB needed, 142 KB free)`, as under a big `tar x` with 3 SSH sessions) is neither a pass nor a fail:
 the script prints `REFUSED  mail sync: <reason>`, skips the steps that need it, runs the rest, and
 exits 3 when nothing failed (0 all passed, 1 a step failed, 2 it couldn't run) (#712).
+`--sync-stack` with `--sync`, on a `SOS_TEST_COMMANDS` image, gives the run's `mail sync` a
+`mem stack sync` first and reports that sync's own stack peak, from the end of its login. The 4 KB it
+compares with was decision 27's, retired 2026-12-14 ([ext4.md §9.4](design/ext4.md#94-how-a-stack-figure-is-taken-2026-12-14)): read
+the figure, don't hold it to that line.
 With `--sync` the account's mail stays in `/var/mail/t1` (`rm` isn't recursive), and the next run
 goes on from it.
 ## Directory tables soak
@@ -735,7 +753,9 @@ adds a `held:` line.
 | `mem release` | Frees all of it, in both pools. |
 | `mem largest` | The largest free block as `mem` reads it from malloc's lists (`heap_largest_free()`, #687) and how long that took, beside the largest block a search with real `malloc` calls finds. The first must never be more than the second. |
 | `mem release first [<seconds>]` | Frees the block held first, now or that many seconds later: memory comes back while a command waits for an answer (the console can't take `mem release` then). |
-| `mem stack reset` | Not about the heap: paints core 0's unused stack again, as at boot, so `mem`'s `stack:` peak counts from now (#918: one peak per scenario, without a reboot). Prints the peak before. |
+| `mem stack reset` | Not about the heap: paints core 0's unused stack again, as at boot, so `mem`'s `stack:` peak counts from now (#918: one peak per scenario, without a reboot). Prints the peak before. In a `-DSOS_STACK_TRACE=ON` image it clears the trace too. |
+| `mem stack sync` | Not about the heap: the next `mail sync` paints the stack again once its login is done, and prints `mail sync: stack: peak <n> of <size> bytes from its login's end` when its work ends: the sync's own peak, without the TLS login's (docs/design/ext4.md §12, decision 27, retired; `tools/board/mail-test.py --sync-stack`). One sync only; one stopped with Ctrl-C or whose connection drops prints nothing. |
+| `mem stack trace` | `-DSOS_STACK_TRACE=ON` images only: the chain of calls at the deepest point since the last reset, as addresses for `tools/stack-attrib.py` ([who reached the stack peak](#test-build-who-reached-the-stack-peak)). |
 | `mem limit [<name> <value> \| <name> default \| reset]` | Not a hold: the memory limits phase 2 of docs/design/psram.md raises by experiment (`core/memlimit.h`). Without arguments, lists them; `<value>` is a number with an optional `K` or `M`. In RAM only: never saved, back to the defaults at the next boot. |
 
 The limits `mem limit` sets, each between a floor and a ceiling:
@@ -770,6 +790,36 @@ With the heap held down, other parts of the system fail too (a new SSH session, 
 connection, the log writer's card retry), so run these from the console and release before
 handing the board on. Don't leave such an image on a board in use.
 
+## Test commands: the main loop's time per section
+
+`load polls` (test builds) splits the main loop's pass time by section (`core/polltime.h`). It
+shows which poll an idle board spends its time in, and which one made the longest pass, which
+`load` reports only as a maximum. Each section runs from its mark in `main.c` (`LOOP_SECTION`,
+the removal trace's names, plus `POLL_MARK` for stretches the trace doesn't name) to the next
+mark, or to the pass's end. The counts start at boot; `load polls reset` starts them again, so
+one scenario can be measured without a reboot. Both run on the serial console only.
+
+Reading the table disturbs it: printing it is a long pass of its own (about 150 ms on the USB
+console), counted in `console` from then on, so after a first read the `longest` column mostly
+shows that print. Measure one scenario per reset: `load polls reset`, run the scenario, then read
+`load polls` once.
+
+| Column | What it is |
+|---|---|
+| first line | seconds counted, passes, the passes' average and longest work time, and how long ago the longest pass ended |
+| `between passes` | the time from one pass's end to the next one's start: the sleep (100 ms at most, shorter when a wake or a due time ends it), or almost nothing after a hurried pass |
+| `sleeps` | what ended each pass's sleep (`core/loopwake.h`): `ready` (no sleep: a step had work), `woken` (a wake: core 1, the console, SSH, the network or the loop's own work), `due` (a time a poll or job asked for), `cap` (the 100 ms); the waits made (more than the sleeps: a wait can return early); the longest run of passes without a sleep; and the passes that took core 1's wake |
+| `wakes` | the passes that took the console's wake, a logged-in SSH shell session's input (all slots) and output room (`ssh room`), an SFTP session's, and one from a connection not logged in yet; the waits held to decision 5's 1 ms gap for those; the network's (TLS, NTS, SNTP, DNS, `ping`, Wi-Fi) and the loop's own (`loop`: a ring drained, held output shown, a chat post, a log message); and the batch steps that `loop_step_more()` ended because someone typed |
+| `runs` | passes the section ran in |
+| `avg us`, `max us` | its time per run, average and longest |
+| `slow` | its runs of 1 ms or more |
+| `share` | its part of all passes' work time |
+| `longest` | its part of the longest pass: the row that is large there is the poll that made it |
+
+The timing itself costs one `time_us_64()` read per section, a few microseconds per pass, and
+1.1 KB of RAM. The `sleeps` counters are kept in every build (a few words); only test builds show
+them. Interrupt time is counted in whichever section it lands in, as `load` counts it.
+
 ## Test commands: PSRAM measurements (Plus 2 W)
 
 A Plus 2 W test image built with `-DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON` on a `plus2w`
@@ -802,6 +852,40 @@ the other holds a newer firmware's record), against the flash's 100,000 cycles p
   16 when the sector is compacted;
 - logs about 60 `config: saved` lines;
 - adds its operations to `uptime`'s flash figures (the count and the longest) until the next boot.
+
+## Test commands: ext4 measurements
+
+A test image built with `-DSOS_TEST_COMMANDS=ON -DSOS_EXT4_TEST=ON` has `ext4`, phase 1's
+board measurements of lwext4 ([ext4.md §9](design/ext4.md#9-phase-1-measurements)). The command
+holds the card the ext4 backend would mount, so this image's own file system is FatFs. It
+formats the
+card's first partition as ext4 through the card layer (encrypted on an encrypted card), so
+afterwards SOS's own mount refuses the card until `sd format`. Console only; `sd unmount` first.
+Not for a board in use. The full list of words is in `src/fs/ext4_test_board.h`.
+
+| Command | What it does |
+|---|---|
+| `ext4 format [1k]` | E1: format with 4 KB blocks (or 1 KB), one blocking call. |
+| `ext4 mount`, `ext4 umount` | E2: the shape check, mount, recovery and journal start, each timed; the card stays held until `umount`. |
+| `ext4 files <n>`, `write <MB>`, `small <n>`, `fill <percent>` | E3 to E6: directories, one large file, small files, a full card. |
+| `ext4 load [next]`, `ext4 verify` | E7: a write load to arm `sd fault reboot <n>` against, and the check after the reset. |
+| `ext4 set cache <n>\|wb on\|off\|budget <KB>\|sram on\|off` | lwext4's cache threshold (unmounted), its write-back cache, the allocator's budget, big blocks forced into SRAM. |
+
+Each phase prints one line: calls, time, the longest call, the allocator's peak, the cache's
+high-water mark, and the card's reads and writes.
+
+## Test command: a list to try the list view
+
+An image configured with `-DSOS_TEST_COMMANDS=ON` has `listdemo [<rows>]`: the list view
+(`src/edit/fslist.h`) on made-up items, 2000 without a number, up to 20,000. It runs on the
+console and over SSH and touches nothing on the board: no card, no settings. Use it to see a
+long list scroll and search on a real terminal, rows coming and going under the cursor, and
+views opened on top of one another. Besides the list's own keys (j, k, Space, b, g, G, a number
+then Enter, `/`, n, q): Enter opens an item's details on top, and Enter there opens them again
+until the host's stack is full; `d` in the details deletes the item; `t` tags a row, `d`
+deletes it, `;d` deletes the tagged rows; `a` brings three new items in at the top; `s` adds two
+every 300 ms, ten times, while you use the list. Not in `help`. The code is the short example
+of a list's client (`src/edit/listdemo.c`).
 
 ## Test commands: SD card write faults
 
@@ -876,6 +960,128 @@ built outside the repository. The `trng` check and the seed assume 0.5 bit per s
 seed counts 0.25 (`ENTROPY_SCALE_FACTOR` 4, [health §9.11](design/health.md)); a result under 0.5
 changes the check's cutoffs and the factor.
 
+## Measuring core 0's stack
+
+`mem`'s `stack:` peak is a command's own deepest path (its floor) plus whatever interrupt
+happened to land on it: the Wi-Fi receive path can add about 1,040 bytes, the alarm pool about
+500. One reading measures where the interrupts landed, so don't compare single readings. The
+method and the figures behind it are in [ext4.md §9.4](design/ext4.md#94-how-a-stack-figure-is-taken-2026-12-14).
+
+Before you measure, check the board:
+
+- `/sys/man` holds the 77 pages. After `sd format` it is empty; run `man install` (the image's
+  commit must be on GitHub), or `tar` archives nothing.
+- For the mail step, the card trusts both Gmail roots, GTS Root R1 and R4:
+  `tls roots add imap.gmail.com:993 http://i.pki.goog/r1.crt`, and `r4.crt`. Each only works
+  while the server serves that chain, so a run that fails on the certificate needs the other one.
+
+Measure the worst case once a phase, at its end, or when interrupt code (Wi-Fi, lwIP, the
+alarm pool) changes. It is held to 6 KB (6,144 bytes):
+
+The scenarios are `tools/board/stack-measure.py`'s and the mail step
+(`tools/board/mail-test.py --sync`).
+
+1. Build Release with `-DSOS_TEST_COMMANDS=ON` and flash it.
+2. Take each scenario's floor: run it 5 times over SSH with no other traffic, with `mem stack
+   reset` before each run and `mem` after it, and keep the minimum. The mail step has no
+   form without traffic (its TLS sessions are the traffic): take the minimum of its normal
+   runs.
+3. Flash the [stack-trace build](#test-build-who-reached-the-stack-peak) and run the scenarios
+   10 times with full traffic (SFTP uploads and pings over SSH, as `stack-measure.py` runs
+   them). Add the deepest interrupt chain to the floor: the `any` chain less its `thread`
+   part, in Release frames.
+4. Report the floor, the sum and the number of runs.
+
+Pull requests aren't measured on the board unless one puts a large buffer on core 0's stack or
+adds a deep path. For those, alternate main's image and the PR's on one board, 5 runs each, and
+compare the minima.
+
+## Test build: who reached the stack peak
+
+`mem`'s `stack:` line says how deep core 0's stack went, not what took it there.
+`-DSOS_STACK_TRACE=ON` (with `-DSOS_TEST_COMMANDS=ON`; off by default) answers the second
+question. Every C file is compiled with `-finstrument-functions`: SOS's own, the SDK's, wolfSSL,
+wolfSSH, lwIP, the SD driver and zlib. Each time a function is entered deeper than any before
+it, the chain of calls open at that moment is kept
+([src/core/stackmon.h](../src/core/stackmon.h)). Two chains are kept:
+
+- **any:** the deepest entry, interrupt handlers included. A handler sits in the chain on top of
+  the code it landed on.
+- **thread:** the deepest entry with no interrupt active.
+
+If the two differ, the deepest point was an interrupt landing on a path, and the thread chain is
+that path's own deepest point. If they are the same, the path got there by itself.
+
+To find what caused a peak:
+
+1. Build the traced image in a directory of its own, so that you keep the ELF that matches it:
+   `just build-in build-trace -DCMAKE_BUILD_TYPE=Release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_TRACE=ON`.
+   Flash it.
+2. For depths as Release has them, build the same commit without the option as well, with
+   GCC's frame sizes:
+   `just build-in build-release-su -DCMAKE_BUILD_TYPE=Release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_USAGE=ON`.
+   You don't flash this one.
+3. On the console, `mem stack reset`: it clears both chains with the paint. `mem stack sync`
+   clears them too, so the next `mail sync`'s own peak can be traced.
+4. Run the scenario.
+5. `mem stack trace`, and save its output to a file.
+6. `tools/stack-attrib.py --release build-release-su build-trace/sos.elf < that-file`. For each
+   call, outermost first, it prints:
+   - the stack in use once the call was entered;
+   - what its frame added, in the traced build and in Release;
+   - its name, and where it was called from.
+
+   Below each chain, it prints the chain's depth as Release builds it, and the functions without
+   the hooks that the innermost call calls. For the Release figure, the Release image decides,
+   for each call, whether the callee is out of line there: the Release function the code is in
+   calls it, or a clone of it (`foo.constprop.0`), directly. The decision is per caller, not per
+   call site: a function that calls the callee out of line in one place and inlines it in
+   another counts as calling it. If the callee is out of line, its frame comes from Release's
+   `.su` files. A tail call takes its caller's frame's place. If it isn't, it was inlined and
+   adds nothing. The tool lists the calls each way. A frame it can't settle is kept as traced and
+   marked `?`: no `.su` figure, a caller it couldn't place, or several Release functions that
+   could be the one. The two builds may be in different checkouts of the same commit: paths are
+   compared from each one's source tree.
+
+**Reading the result:**
+
+- **The trace sees only instrumented code.** newlib, libgcc, the boot ROM and assembly have no
+  hooks. The paint peak can be deeper than the trace's deepest point by what that code used, and
+  by the hooks' own frames. `printf` and its kin are the SDK's (`__wrap_vsnprintf`), built from
+  source, so they are traced; what isn't is mostly newlib's string functions (`memcpy`,
+  `strlen`), with small frames, and libgcc's arithmetic.
+  The tool names the uninstrumented functions the innermost call calls; `tools/stack-depth.py`
+  gives their frames.
+- **Name paths with this build; measure them without it.** The hooks make every call slower, so
+  interrupts land at other moments than in Release. A single run here is one sample, not the
+  spread. The hooks also turn every leaf function into a non-leaf, so frames grow unevenly: a
+  long chain of small frames grows more than a short one of big frames. On a near tie, this build
+  can find another chain deepest than Release would. The tool's Release column corrects the
+  chain it was given, but it can't find a chain this build didn't pick. The figures held to a
+  limit ([ext4.md §9.4](design/ext4.md#94-how-a-stack-figure-is-taken-2026-12-14)) come from an image without the option, taken as in
+  [measuring core 0's stack](#measuring-core-0s-stack).
+- **wolfSSL's Thumb-2 assembly files have no hooks.** The assembly in `thumb2-aes-asm_c.c`
+  and `thumb2-curve25519_c.c` calls their helpers expecting registers a hooked call doesn't
+  keep. With the hooks, AES-GCM gave wrong results: the boot's crypto check failed, the sealed
+  configuration didn't open, and the board asked for first-boot setup. If a traced image boots
+  into setup, don't answer it: flash an image without the option, and the configuration is
+  there again. The AES and field helpers show as code without the hooks.
+- **Calls that are over can be left in the list.** An exit hook that never runs (a handler
+  that leaves another way) leaves its call open. The hooks drop such entries when a later exit
+  or entry shows they're over. The tool drops the rest: a call's call site names its caller, so
+  rows between a call and its caller are listed as `left out`. A call site in code without the
+  hooks (newlib's `malloc`, the SDK's chain of shared interrupt handlers) says nothing about the
+  rows before it, so they're kept. A few calls inlined into `main` can still appear at the start
+  of a chain, adding 0 bytes. Two rare cases the hooks can't tell apart: a function calling
+  itself, with an interrupt in the few instructions of the inner call's exit, can lose the outer
+  call from the chain; a call past the list's 96 whose exit never runs leaves stale rows until a
+  shallower entry clears them.
+- **Naked functions have no hooks.** GCC puts the entry hook's call even in a naked function,
+  ahead of its assembly. SOS's `hardfault_entry` is marked `no_instrument_function`, and the
+  SDK's `multicore.c` and `thread_local.c` are built without the hooks.
+- **The list keeps 96 calls.** A deeper chain is marked `the innermost missing`.
+- **The image is about 570 KB bigger** than without the option.
+
 ## Test build: FatFs removal trace
 
 `-DSOS_FSOPS_LOG=ON` (with `-DSOS_TEST_COMMANDS=ON`; off by default) adds a trace of every removal
@@ -934,7 +1140,7 @@ large-directory numbers). It only reads, and works on the console only.
 | Command | What it does |
 |---|---|
 | `sd rbench [N]` | Reads N sectors (a multiple of 64 up to 4096; default 256) from the root directory's start, 1 to 64 sectors per card command, and prints ms per sector on the card alone and decrypted, then decryption alone. The decrypted row reads past the read-ahead (#1007), so it measures the card and decryption only. |
-| `sd rbench dir <path>` | Times two full lookup scans of `<path>` (an `f_stat` of a name that isn't there): sectors read, card reads, ms. This goes through FatFs and the read-ahead, as a real lookup does. |
+| `sd rbench dir <path>` | Times two full lookup scans of `<path>` (an `fs_stat()` of a name that isn't there; `<path>` resolved against the working directory): sectors read, card reads, ms. This goes through the file layer, FatFs and the read-ahead, as a real lookup does. |
 
 A scan is one FatFs call that can't feed the watchdog, so `<path>` must be small enough to
 scan within `SOS_WATCHDOG_MS`: a few thousand entries is fine, a maildir near #357's limit
@@ -1100,6 +1306,21 @@ stage's usage, refused while the line is parsed and before the pipeline opens. R
 reason of every new entry. An entry that no longer matches anything fails the check too. The
 `lint_messages` ctest runs it.
 
+And `tools/lint-fs-headers.py`: outside `src/fs`, nothing includes FatFs's headers (`ff.h`,
+`ffx.h`, `diskio.h`, `ffconf.h`) or lwext4's (`ext4*.h`), so the card is reached through the
+file layer alone ([ext4.md](design/ext4.md) §8 and §4.6, rule 1; #1198). It checks every
+`#include` in the `*.c` and `*.h` files of `src/` and `tools/`, whatever path comes before the
+name; the layer's own `fs/ext4_*.h` pass. `lib/`, `src/fs` and `tests/` aren't checked: the host
+tests drive the backends from below and go with them. There are no exceptions. The
+`lint_fs_headers` ctest runs it on the tree, and `lint_fs_headers_check` on planted files.
+
+And `tools/lint-sd-log.py`: the card's code that a card job runs on core 1 (`sdcard.c`,
+`sdcrypt.c`, `readahead.c`, `sdstat.c`, `sdfault.c`) calls none of the log's own functions
+(`log_msg()`, `log_vmsg()`, ...) outside `sd_log()`, which sends core 1's lines to the job's sink
+instead: `log_msg()` isn't safe from core 1 ([card-jobs.md](design/card-jobs.md) §5.4). Comments
+and strings don't count. The `lint_sd_log` ctest runs it on the tree, and `lint_sd_log_check` on
+planted files.
+
 And `tools/lint-printf.py`: `shell_printf()` and `shell_eprintf()` format into 256 bytes, so a
 longer message is cut (it still ends in a newline, and the first cut from each format is logged
 at debug level: `log history debug`, then `dmesg`). It flags a format over 200 bytes in either
@@ -1178,6 +1399,21 @@ warns about a few things GCC doesn't.
 `main` (01:41 UTC), on GitHub-hosted runners, in an `archlinux` container. Arch has the same
 compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that
 fails here fails locally too. Its jobs, side by side:
+
+- **what the PR changes:** a few seconds; the two host jobs wait for it, the others don't. On a
+  pull request whose every file is under `docs/`, the host job runs `just lint` but not
+  `just test`, and the Fortify job is skipped (a skipped job satisfies a required check): such
+  a PR finishes in about two minutes rather than fifteen. Lint still runs because
+  `tools/lint-keys.sh` checks every file, `docs/` included, behind a pre-commit hook that
+  `--no-verify` skips. The exception is `docs/commands.md`, which is generated from `man/` and
+  checked by the host test `man-bundle`. A file anywhere else, including a top-level or `src/`
+  `README.md`, runs everything. Every other event (a push to `main` or `release/**`, the
+  nightly run, a manual dispatch) runs everything, so the release gate never sees a skip. If
+  this job fails, the host tests run.
+  The features and clang-tidy shards aren't skipped: a matrix job skipped by `if:` reports
+  under its unexpanded name (`features ${{ matrix.shard }}/6`), so the required `features 1/6`
+  would never report. On a docs PR they take about a minute and a half each (ccache, and no
+  changed sources for clang-tidy).
 
 - **host tests and lint:** `just test` and `just lint`. A host suite skipped for a missing
   dependency (a CMake warning locally) fails the job, and so does any compiler warning
@@ -1359,8 +1595,10 @@ directory).
 Six targets cover what an SSH client sends (issue #296). `sshd_auth`: the login name and the
 keys a client offers, through the authentication callback `src/ssh/sshd.c` gives the server,
 then a login's session as `ssh`, `who` and chat show it. The target includes `sshd.c` behind
-stand-ins for pico-sshd's functions, lwIP and wolfSSH's header (`tests/stubs/sshd/`). It must
-accept exactly the trusted keys, byte for byte. `sftp_fs`: what a logged-in SFTP client asks
+stand-ins for pico-sshd's functions, lwIP and wolfSSH's header (`tests/stubs/sshd/`). Its input
+holds users and keys listed for them; it must accept exactly a public-key request whose name is
+a user's and whose key is listed for that user, byte for byte, and tell an unknown name from an
+unlisted key. `sftp_fs`: what a logged-in SFTP client asks
 of the card (paths, open flags, handles, offsets, lengths), over a card in memory. Nothing that
 changes the card may reach FatFs with a protected path. The target checks that with its own
 model of how FatFs reads a path (`tests/fuzz/fat_model.h`), written apart from

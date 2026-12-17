@@ -24,8 +24,9 @@
 #include "files/sdcard.h"
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
-#include "files/dirtable_ff.h"
+#include "fs/fat/dirtable_ff.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "test.h"
 
 // --- what files.c and sftp_fs.c use besides FatFs -----------------------------------------------
@@ -89,7 +90,7 @@ void shell_job_failed(shell_t *sh) {
 
 int shell_write_space(shell_t *sh) { (void)sh; return 1024; }
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (int steps = 1; step(sh, arg, false); steps++)
@@ -103,7 +104,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 #define SECTORS (1u << 18)      // 128 MB
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
+static const shell_io_t io_console = {.name = "console", .console = true};
 static shell_t sh;
 
 static bool exists(const char *path) {
@@ -266,19 +267,20 @@ static void sftp_rename(BYTE fmt) {
 }
 
 // samepath_move_stat() answers as samepath_move() does, and what it hands back is what f_stat()
-// says (#1011): the caller may use it instead of looking the path up again.
+// says (#1011): the caller may use it instead of looking the path up again. It holds the
+// layer's fs_stat_t, whose kind is all it keeps of the attributes.
 static void stat_as_lookup(const char *path, const samepath_stat_t *st) {
     if (!strcmp(path, "/")) {
-        CHECK(st->found && (st->fi.fattrib & AM_DIR));
+        CHECK(st->found && st->st.kind == FS_KIND_DIR);
         return;
     }
     FILINFO fi;
     bool there = f_stat(path, &fi) == FR_OK;
     CHECK_EQ(st->found, there);
     if (there && st->found) {
-        CHECK(!strcmp(st->fi.fname, fi.fname));
-        CHECK_EQ(st->fi.fattrib, fi.fattrib);
-        CHECK(st->fi.fsize == fi.fsize);
+        CHECK(!strcmp(st->st.name, fi.fname));
+        CHECK_EQ(st->st.kind == FS_KIND_DIR, (fi.fattrib & AM_DIR) != 0);
+        CHECK(st->st.size == fi.fsize);
     }
 }
 
@@ -409,6 +411,7 @@ TEST(sftp_rename_refuses_into_itself) {
 }
 
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(fatfs_itself_loses_the_tree);
     RUN(paths_compared_as_stored);
     RUN(mv_and_cp);

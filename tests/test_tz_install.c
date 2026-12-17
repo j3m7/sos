@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `timectl zone install` (src/time/tzzone.c) on real FatFs, with a scripted HTTP client in place of
+// `timectl zone install` (src/time/tzzone.c) through the file layer over its card in memory
+// (src/fs/fs_mem.c; over ext4 as its twin), with a scripted HTTP client in place of
 // src/net/http.c (#994): the download is tz/zones.bundle.gz at the firmware's own commit, taken
 // whole into memory (at most TZZONE_GZ_MAX), checked against the SHA-256 the firmware embeds
 // (cmake/bundle_hashes.cmake), then inflated into /sys/tmp and put in place as a plain bundle,
@@ -21,7 +22,6 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
-#include "ff.h"
 #include "pico/stdlib.h"
 
 #include "core/cardpaths.h"
@@ -37,7 +37,7 @@
 #include "shell/shell.h"
 #include "time/timesync.h"
 #include "time/tzzone.h"
-#include "fsck_disk.h"
+#include "fs/fs_mem.h"
 #include "test.h"
 #include "zlib.h"
 
@@ -49,7 +49,7 @@
 static char version[32] = "0123456789ab";
 const char *const sos_version = version;
 
-// --- what tzzone.c uses besides FatFs -------------------------------------------------------------
+// --- what tzzone.c uses besides the card -----------------------------------------------------------
 
 static char out[8192];
 static size_t out_len;
@@ -100,7 +100,7 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
 void shell_job_failed(shell_t *sh) {
     (void)sh;
     failed_calls++;
-    fsck_disk_reads_left = -1;          // a card that failed a read answers again for the cleanup
+    fs_mem_fail(FS_MEM_READ, 0, FS_OK); // a card that failed a read answers again for the cleanup
 }
 
 #define SHELL_PIPE_STUB_OWN_MESSAGES
@@ -117,7 +117,7 @@ size_t heap_free(void) { return heap_free_now; }
 static int cancel_at, steps_run;
 static void (*before_step)(int step);
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps_run = 1;
@@ -133,7 +133,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 static sos_config_t config;
 sos_config_t *settings(void) { return &config; }
-bool shell_require_admin(shell_t *sh) { return sh->io->admin; }
+bool shell_require_root(shell_t *sh) { return sh->io->console; }
 void shell_save_settings(shell_t *sh) { (void)sh; }
 void log_msg(int priority, const char *fmt, ...) { (void)priority, (void)fmt; }
 bool timesync_clock_set(void) { return false; }
@@ -142,29 +142,33 @@ bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
 uint32_t sdcard_generation(void) { return 1; }
 
-const char *files_error(FRESULT fr) {
-    static char text[32];
-    snprintf(text, sizeof(text), "FatFs error %d", fr);
-    return text;
+// files.c's rule: the console's shell is FS_CONSOLE, any other FS_USER. Counted: the --from
+// file is the person's, read and removed as their shell.
+static int creds_asked;
+const fs_cred_t *files_cred(const shell_t *s) {
+    creds_asked++;
+    return s && s->io && s->io->console ? &FS_CONSOLE : &FS_USER;
 }
+
 static int holds;                       // files_hold()s not yet given back
 files_hold_t files_hold(void) { holds++; return (files_hold_t){0}; }
 void files_release(files_hold_t hold) { (void)hold; holds--; }
 bool files_card_changed(files_hold_t hold) { (void)hold; return false; }
 
-FRESULT files_make_dirs(const char *path, bool self) {
+fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
+    (void)who;
     char p[256];
     snprintf(p, sizeof(p), "%s", path);
     char *end = self ? p + strlen(p) : strrchr(p, '/');
     for (char *s = p + 1; s && s <= end && *s; s++)
         if (*s == '/') {
             *s = '\0';
-            f_mkdir(p);
+            (void)fs_mkdir(&FS_SYSTEM, p);
             *s = '/';
         }
     if (self)
-        f_mkdir(p);
-    return FR_OK;
+        (void)fs_mkdir(&FS_SYSTEM, p);
+    return FS_OK;
 }
 
 // --- a scripted HTTP client (net/http.h) -------------------------------------------------------
@@ -223,16 +227,13 @@ const uint8_t *tzzone_bundle_sha256(void) { return expected_sha; }
 
 // --- helpers -------------------------------------------------------------------------------------
 
-#define SECTORS (1u << 18)
-
 typedef struct {
     uint8_t *data;
     size_t len;
 } blob_t;
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
+static const shell_io_t io_console = {.name = "console", .console = true};
 static shell_t sh;
-static fsck_disk_t *disk;
 static blob_t bundle, bundle_gz;        // the committed tz/zones.bundle and its .gz
 
 static blob_t read_host(const char *path) {
@@ -288,16 +289,16 @@ static void serve(const void *data, size_t len) {
 }
 
 static void start(void) {
-    disk = fsck_disk_format(SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk != NULL);
-    CHECK(fsck_disk_mount(disk));
-    files_make_dirs(CARD_INBOX, true);
+    fs_mem_reset();
+    fs_init(fs_mem_own_lock(false));           // stage.c's calls go through the layer to this card
+    files_make_dirs(&FS_SYSTEM, CARD_INBOX, true);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
     out_len = 0;
     out[0] = '\0';
     failed_calls = 0;
+    creds_asked = 0;
     http_starts = 0;
     last_url[0] = '\0';
     answer_status = 200;
@@ -312,14 +313,14 @@ static void start(void) {
 }
 
 static int staged_left(void) {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    fs_stat_t st;
     int n = 0;
-    if (f_opendir(&d, CARD_SYS "/tmp") != FR_OK)
+    if (fs_opendir(&d, &FS_SYSTEM, CARD_SYS "/tmp") != FS_OK)
         return 0;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
         n++;
-    f_closedir(&d);
+    fs_closedir(&d);
     return n;
 }
 
@@ -328,9 +329,7 @@ static void finish(void) {
     CHECK_EQ(heap_tag_used(HEAP_FILES), 0);              // every block given back
     CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
     CHECK_EQ(holds, 0);                                 // every files hold given back
-    fsck_disk_reads_left = -1;
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    fs_mem_fail(FS_MEM_READ, 0, FS_OK);
 }
 
 static void tz(const char *args) {
@@ -340,33 +339,22 @@ static void tz(const char *args) {
 }
 
 static void write_file(const char *path, const void *data, size_t len) {
-    FIL f;
-    UINT wrote;
-    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, data, (UINT)len, &wrote) == FR_OK && wrote == len);
-    f_close(&f);
+    CHECK_EQ(fs_mem_put(path, data, len), FS_OK);
 }
 
 static bool exists(const char *path) {
-    FILINFO fi;
-    return f_stat(path, &fi) == FR_OK;
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
 }
 
 // Whether the card's bundle is the committed one, byte for byte.
 static bool installed(void) {
-    FIL f;
-    if (f_open(&f, TZZONE_BUNDLE, FA_READ) != FR_OK)
-        return false;
-    bool same = f_size(&f) == bundle.len;
-    uint8_t buf[1024];
-    size_t at = 0;
-    UINT got;
-    while (same && f_read(&f, buf, sizeof(buf), &got) == FR_OK && got) {
-        same = !memcmp(buf, bundle.data + at, got);
-        at += got;
-    }
-    f_close(&f);
-    return same && at == bundle.len;
+    uint8_t *buf = malloc(bundle.len + 1);
+    size_t n = 0;
+    bool same = buf && fs_mem_get(TZZONE_BUNDLE, buf, bundle.len + 1, &n) == FS_OK &&
+                n == bundle.len && !memcmp(buf, bundle.data, n);
+    free(buf);
+    return same;
 }
 
 // Nothing installed, nothing staged; said why (want), and failed once.
@@ -505,13 +493,13 @@ TEST(ctrl_c_during_the_download_installs_nothing) {
 
 TEST(an_install_replaces_the_cards_bundle) {
     start();
-    files_make_dirs(TZZONE_DIR, true);
+    files_make_dirs(&FS_SYSTEM, TZZONE_DIR, true);
     write_file(TZZONE_BUNDLE, "old\n", 4);
     tz("install");
     CHECK(installed());
     finish();
     start();                                            // and a failed one leaves it as it was
-    files_make_dirs(TZZONE_DIR, true);
+    files_make_dirs(&FS_SYSTEM, TZZONE_DIR, true);
     write_file(TZZONE_BUNDLE, bundle.data, bundle.len);
     expected_sha[0] ^= 1;
     tz("install");
@@ -536,6 +524,82 @@ TEST(from_a_plain_or_gzipped_file) {
     CHECK(installed());
     CHECK(!exists(CARD_INBOX "/zones.bundle.gz"));
     CHECK_EQ(failed_calls, 0);
+    finish();
+}
+
+// The file given is the console's to read and remove (files_cred()): one in /sys, where only the
+// console (or SOS) may change anything, is removed once the bundle is in place. The bundle itself
+// is read and written as FS_SYSTEM, whichever shell asks.
+TEST(from_a_file_read_and_removed_as_the_consoles) {
+    start();
+    files_make_dirs(&FS_SYSTEM, CARD_SYS "/x", true);
+    write_file(CARD_SYS "/x/zones.bundle", bundle.data, bundle.len);
+    tz("install --from " CARD_SYS "/x/zones.bundle");
+    CHECK(installed());
+    CHECK(!exists(CARD_SYS "/x/zones.bundle"));
+    CHECK(strstr(out, "removed " CARD_SYS "/x/zones.bundle") != NULL);
+    CHECK(creds_asked >= 2);                            // the stat and open, and the remove
+    CHECK_EQ(failed_calls, 0);
+    finish();
+    start();                                            // the download asks for no shell's cred
+    tz("install");
+    CHECK(installed());
+    CHECK_EQ(creds_asked, 0);
+    finish();
+}
+
+// The root, which FatFs read no entry for, in f_stat()'s words; a ':', FatFs's drive prefix
+// (FR_INVALID_DRIVE then), is an invalid name through the layer (decision 25); a directory is no
+// such file.
+TEST(from_the_root_a_colon_or_a_directory_is_refused) {
+    char want[96];
+    start();
+    tz("install --from /");
+    snprintf(want, sizeof(want), "timectl zone install: /: invalid name\n");
+    CHECK(strstr(out, want) != NULL);
+    CHECK_EQ(failed_calls, 1);
+    finish();
+    start();
+    tz("install --from " CARD_INBOX "/a:b");
+    snprintf(want, sizeof(want), "timectl zone install: " CARD_INBOX "/a:b: invalid name\n");
+    CHECK(strstr(out, want) != NULL);
+    CHECK_EQ(failed_calls, 1);
+    finish();
+    start();                                            // a directory: no such file
+    tz("install --from " CARD_INBOX);
+    snprintf(want, sizeof(want), "timectl zone install: " CARD_INBOX ": no such file\n");
+    CHECK(strstr(out, want) != NULL);
+    finish();
+}
+
+// Lines come as FatFs's f_gets() gave them on the board (fs_gets()): at most 4 bytes short of
+// the 160-byte buffer (TZBUNDLE_READ_MAX), so a header of 155 characters and its newline is read
+// whole, and one of 156 is a long line, which no bundle starts with. A longer line is skipped
+// whole: one line, not one per piece.
+static void install_text(const char *text) {
+    write_file(CARD_INBOX "/t.bundle", text, strlen(text));
+    tz("install --from " CARD_INBOX "/t.bundle");
+}
+
+TEST(lines_are_read_as_f_gets_read_them) {
+    static char text[1024];
+    for (int len = 155; len <= 156; len++) {
+        start();
+        int head = snprintf(text, sizeof(text), "# tzdata 2026f: ");
+        snprintf(text + head, sizeof(text) - (size_t)head, "%0*d\nUTC UTC0\n", len - head, 0);
+        install_text(text);
+        if (len == 155) {
+            CHECK(strstr(out, "tzdata 2026f, 1 zones, in " TZZONE_BUNDLE "\n") != NULL);
+            CHECK_EQ(failed_calls, 0);
+        } else {
+            nothing_installed("what came isn't a zone bundle (0 zones, 0 other lines)");
+        }
+        finish();
+    }
+    start();
+    snprintf(text, sizeof(text), "# tzdata 2026f: x\n%0*d Fake/Zone UTC0\nUTC UTC0\n", 400, 0);
+    install_text(text);
+    nothing_installed("what came isn't a zone bundle (1 zones, 1 other lines)");
     finish();
 }
 
@@ -624,8 +688,8 @@ TEST(a_64_kb_bundle_installs_in_steps) {
     char want[96];
     snprintf(want, sizeof(want), "tzdata 2099z, %u zones, in " TZZONE_BUNDLE "\n", zones);
     CHECK(strstr(out, want) != NULL);
-    FILINFO fi;
-    CHECK(f_stat(TZZONE_BUNDLE, &fi) == FR_OK && fi.fsize == n);
+    fs_stat_t st;
+    CHECK(fs_stat(&FS_SYSTEM, TZZONE_BUNDLE, &st) == FS_OK && st.size == n);
     CHECK(steps_run > 3);
     CHECK_EQ(failed_calls, 0);
     finish();
@@ -668,7 +732,7 @@ static void ctrl_c_at_every_step(bool from) {
 static int fail_reads_at;
 static void fail_reads(int step) {
     if (step == fail_reads_at)
-        fsck_disk_reads_left = 0;
+        fs_mem_fail_from(FS_MEM_READ, 1, FS_IO);
 }
 
 TEST(a_read_error_during_the_check_installs_nothing) {
@@ -689,7 +753,8 @@ TEST(a_read_error_during_the_check_installs_nothing) {
         fail_reads_at = total - 8;                      // inside the scan: it ends 3 steps early
         before_step = fail_reads;
         tz(from ? "install --from " CARD_INBOX "/zones.bundle" : "install");
-        nothing_installed("reading the staged bundle: FatFs error 1; the card's is unchanged");
+        nothing_installed("reading the staged bundle: the card failed a read or write (sd shows "
+                          "the counts); the card's is unchanged");
         if (from)
             CHECK(exists(CARD_INBOX "/zones.bundle"));
         finish();
@@ -700,20 +765,20 @@ TEST(a_read_error_during_the_check_installs_nothing) {
 // it): said, the card's bundle as it was, nothing staged.
 TEST(a_refused_commit_installs_nothing) {
     start();
-    files_make_dirs(TZZONE_DIR, true);
+    files_make_dirs(&FS_SYSTEM, TZZONE_DIR, true);
     write_file(TZZONE_BUNDLE, "old\n", 4);
-    FIL busy;
-    CHECK(f_open(&busy, TZZONE_BUNDLE, FA_READ) == FR_OK);
+    fs_file_t busy;
+    CHECK_EQ(fs_open(&busy, &FS_SYSTEM, TZZONE_BUNDLE, FS_O_READ), FS_OK);
     write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
     tz("install --from " CARD_INBOX "/zones.bundle");
     char want[64];
-    snprintf(want, sizeof(want), TZZONE_BUNDLE ": FatFs error %d", FR_LOCKED);
+    snprintf(want, sizeof(want), TZZONE_BUNDLE ": in use by another command");
     CHECK(strstr(out, want) != NULL);
     CHECK_EQ(failed_calls, 1);
     CHECK(strstr(out, "zones, in") == NULL);
-    f_close(&busy);
-    FILINFO fi;
-    CHECK(f_stat(TZZONE_BUNDLE, &fi) == FR_OK && fi.fsize == 4);
+    fs_close(&busy);
+    fs_stat_t st;
+    CHECK(fs_stat(&FS_SYSTEM, TZZONE_BUNDLE, &st) == FS_OK && st.size == 4);
     CHECK(exists(CARD_INBOX "/zones.bundle"));
     finish();
 }
@@ -787,6 +852,9 @@ TEST_MAIN(
     RUN(ctrl_c_during_the_download_installs_nothing);
     RUN(an_install_replaces_the_cards_bundle);
     RUN(from_a_plain_or_gzipped_file);
+    RUN(from_a_file_read_and_removed_as_the_consoles);
+    RUN(from_the_root_a_colon_or_a_directory_is_refused);
+    RUN(lines_are_read_as_f_gets_read_them);
     RUN(from_a_bad_gzipped_file_installs_nothing_and_keeps_it);
     RUN(from_a_file_that_is_not_a_bundle_installs_nothing);
     RUN(the_check_reads_a_bounded_number_of_lines_per_step);

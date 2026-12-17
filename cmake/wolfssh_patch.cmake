@@ -2,12 +2,11 @@
 #
 # src/wolfsftp.c, the SFTP server (SOS_WOLFSFTP_C; the firmware and the host tests compile it
 # through src/ssh/sftp_wolf.c, which includes that file):
-#   1. wolfsftp-fatfs-setstat.patch: SETSTAT and FSETSTAT are compiled out for FatFs upstream
-#      (wolfSSH 1.6.0), so every attribute change failed, and every scp upload printed "remote
-#      fsetstat: Failure" (#676). It adds WOLFSSH_FATFS_SETSTAT, which brings them back for a
-#      FatFs port that supplies the functions (src/ssh/sftp_wolf.c). It also lets a port add its
-#      own limit to OPENDIR's handle cap (WOLFSSH_SFTP_DIRS_FULL, 0 upstream), so a directory over
-#      SOS's limits is refused with the same FAILURE status as wolfSSH's own cap.
+#   1. wolfsftp-dirs-full.patch: a port's own limit on OPENDIR's directory-handle cap
+#      (WOLFSSH_SFTP_DIRS_FULL, 0 upstream), so a directory over SOS's limits is refused with the
+#      same FAILURE status as wolfSSH's own cap. Until #1196 it was wolfsftp-fatfs-setstat.patch,
+#      which also brought SETSTAT and FSETSTAT back under wolfSSH's FatFs port (#676); under the
+#      user file system SOS builds now, upstream compiles them.
 #   2. wolfsftp-readdir-bound.patch: upstream commit eba6020 (READDIR replies of at most
 #      WOLFSSH_MAX_SFTP_READDIR entries), not in a release yet.
 # src/internal.c (SOS_WOLFSSH_INTERNAL_C; it takes the place of upstream's in the wolfSSH sources
@@ -36,7 +35,7 @@ endfunction()
 # Sets SOS_WOLFSFTP_C (in the caller's scope) to the patched copy of ${root}/src/wolfsftp.c.
 function(sos_wolfsftp_patched root)
     sos_wolfssh_patch_file(${root} wolfsftp.c ${SOS_WOLFSFTP_UPSTREAM_SHA256} out
-        ${SOS_WOLFSSH_PATCHES}/wolfsftp-fatfs-setstat.patch
+        ${SOS_WOLFSSH_PATCHES}/wolfsftp-dirs-full.patch
         ${SOS_WOLFSSH_PATCHES}/wolfsftp-readdir-bound.patch)
     set(SOS_WOLFSFTP_C ${out} PARENT_SCOPE)
 endfunction()

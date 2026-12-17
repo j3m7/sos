@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/loopwake.h"
+
 // History: a byte ring of entries "<priority byte><text>\n", where the priority byte is 0x80 |
 // facility | level. Text is printable ASCII only, so that byte is never '\n' or text. Positions
 // are absolute byte counts; the byte at position p lives at hist[p % LOG_HISTORY_SIZE].
@@ -172,6 +174,9 @@ void log_vmsg_prefixed(int priority, const char *prefix, const char *fmt, va_lis
     uint32_t saved = hooks->lock();
     append(priority & SOS_LOG_FACILITY_MASK, level, line, len);
     hooks->unlock(saved);
+    // For its readers: the console's flush, the log files, `dmesg -w` (WAKE_LOOP). From
+    // interrupt context it is the only thing that brings the loop to it before the ring fills.
+    loop_wake(WAKE_LOOP);
 
     if (!deferred && !hooks->in_irq())
         log_flush();

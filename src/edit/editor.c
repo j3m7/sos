@@ -206,7 +206,7 @@ static void changed(editor_t *ed) {
 }
 
 void editor_message(editor_t *ed, const char *msg) {
-    utf8_copy(ed->msg, sizeof(ed->msg), msg);     // a long name's message: whole characters
+    prompt_message(&ed->prompt, msg);
     changed(ed);
 }
 
@@ -227,7 +227,7 @@ char *editor_open(editor_t *ed, const char *name, size_t len, size_t limit) {
     if (len > ed->limit)
         return NULL;
     size_t cap = ed->limit;                 // all of it at once: see reserve()
-    // DMA target: f_read fills it on open (edit.c), so a move to PSRAM (#1162) needs a bounce
+    // DMA target: fs_read() fills it on open (edit.c), so a move to PSRAM (#1162) needs a bounce
     // buffer first (psram.md §3.2).
     ed->buf = heap_alloc_in(HEAP_EDIT, HEAP_INTERNAL, cap ? cap : 1);
     if (!ed->buf)
@@ -256,8 +256,8 @@ void editor_opened(editor_t *ed) {
                 t[o++] = t[i];
         ed->gap = o;
     }
-    snprintf(ed->msg, sizeof(ed->msg),
-             "Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-R replace, Ctrl-L redraw");
+    prompt_message(&ed->prompt,
+                   "Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-R replace, Ctrl-L redraw");
     editor_invalidate(ed);
 }
 
@@ -569,7 +569,7 @@ static void word_left(editor_t *ed) {
 }
 
 static void find_next(editor_t *ed) {
-    const char *q = ed->find_len ? ed->find : ed->last_find;
+    const char *q = ed->prompt.len ? ed->prompt.text : ed->last_find;
     size_t qn = strlen(q), len = editor_len(ed);
     if (!qn) {
         editor_message(ed, "");
@@ -593,52 +593,8 @@ static void find_next(editor_t *ed) {
     editor_message(ed, "not found");
 }
 
-typedef enum { PROMPT_TYPING, PROMPT_ENTER, PROMPT_CANCEL } prompt_t;
-
-// The bytes a UTF-8 character starting with `lead` takes (1 for ASCII and for a stray byte).
-static size_t utf8_need(unsigned char lead) {
-    return lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
-}
-
-// Does the prompt's text end in a character still missing bytes?
-static bool prompt_incomplete(const editor_t *ed) {
-    size_t i = ed->find_len, cont = 0;
-    while (i && cont < 3 && ((unsigned char)ed->find[i - 1] & 0xc0) == 0x80)
-        i--, cont++;
-    if (!i || ((unsigned char)ed->find[i - 1] & 0xc0) != 0xc0)
-        return false;
-    return utf8_need((unsigned char)ed->find[i - 1]) > cont + 1;
-}
-
-// A key at a prompt on the message line (search, replace, with): the text is ed->find. Enter
-// ends it, Ctrl-C, Ctrl-Q, Ctrl-G (or `also`) cancels, Backspace takes a whole UTF-8 character.
-static prompt_t prompt_key(editor_t *ed, int key, int also) {
-    if (key == '\r')
-        return PROMPT_ENTER;
-    if (key == CTRL('C') || key == CTRL('Q') || key == CTRL('G') || key == also)
-        return PROMPT_CANCEL;
-    if (key == 0x7f || key == '\b') {
-        while (ed->find_len && ((unsigned char)ed->find[ed->find_len - 1] & 0xc0) == 0x80)
-            ed->find_len--;                 // a whole UTF-8 character
-        if (ed->find_len)
-            ed->find_len--;
-        ed->find[ed->find_len] = '\0';
-    } else if (key >= 0x20 && key <= 0xff && key != 0x7f) {
-        // Whole characters only: a lead byte whose character doesn't fit is refused, and so are
-        // the bytes after it (a byte of a character goes in only after its start), so a full
-        // prompt never ends in a cut character that a replacement would put in the text.
-        size_t need = (key & 0xc0) == 0x80 ? (prompt_incomplete(ed) ? 1 : 0)
-                                           : utf8_need((unsigned char)key);
-        if (need && ed->find_len + need <= EDITOR_FIND_MAX) {
-            ed->find[ed->find_len++] = (char)key;
-            ed->find[ed->find_len] = '\0';
-        }
-    }
-    return PROMPT_TYPING;
-}
-
 static editor_action_t find_key(editor_t *ed, int key) {
-    prompt_t p = prompt_key(ed, key, CTRL('F'));
+    prompt_result_t p = prompt_key(&ed->prompt, key);
     if (p == PROMPT_ENTER) {
         ed->finding = false;
         find_next(ed);
@@ -652,6 +608,7 @@ static editor_action_t find_key(editor_t *ed, int key) {
 // --- find and replace (#959) ---------------------------------------------------------------------
 
 #define REP_QUESTION "replace? Y yes, N no, A all, Ctrl-C stop"
+#define REP_KEYS     "yna"
 
 static bool match_at(const editor_t *ed, size_t p, const char *q, size_t qn) {
     for (size_t i = 0; i < qn; i++)
@@ -684,7 +641,7 @@ static void rep_finish(editor_t *ed, const char *why) {
     ed->replacing = EDITOR_REP_NONE;
     ed->cursor = ed->rep_done ? ed->rep_last : ed->rep_start_cursor;
     ed->want_col = col_of(ed, ed->cursor);
-    char counts[48], m[160];
+    char counts[48], m[PROMPT_MSG_MAX + 56];    // why, " (", counts, ")": whole
     if (!ed->rep_skipped)
         snprintf(counts, sizeof(counts), "replaced %u", ed->rep_done);
     else
@@ -714,7 +671,7 @@ static void rep_advance(editor_t *ed) {
     ed->mark = p;
     ed->cursor = p + strlen(ed->last_find);
     ed->replacing = EDITOR_REP_EACH;
-    editor_message(ed, REP_QUESTION);
+    prompt_choose(&ed->prompt, REP_QUESTION, REP_KEYS);
 }
 
 // Replace the match at rep_at. False, after saying why, if the text can't grow by the difference.
@@ -758,39 +715,40 @@ static void rep_begin(editor_t *ed) {
 static editor_action_t replace_key(editor_t *ed, int key) {
     switch (ed->replacing) {
     case EDITOR_REP_WHAT: {
-        prompt_t p = prompt_key(ed, key, CTRL('R'));
-        if (p == PROMPT_CANCEL || (p == PROMPT_ENTER && !ed->find_len)) {
+        prompt_result_t p = prompt_key(&ed->prompt, key);
+        if (p == PROMPT_CANCEL || (p == PROMPT_ENTER && !ed->prompt.len)) {
             ed->replacing = EDITOR_REP_NONE;
             editor_message(ed, "");
         } else if (p == PROMPT_ENTER) {
-            memcpy(ed->last_find, ed->find, ed->find_len + 1);
-            ed->find_len = 0;
-            ed->find[0] = '\0';
+            memcpy(ed->last_find, ed->prompt.text, ed->prompt.len + 1);
             ed->replacing = EDITOR_REP_WITH;
+            prompt_ask(&ed->prompt, "With: ", NULL, EDITOR_FIND_MAX, CTRL('R'));
         }
         break;
     }
     case EDITOR_REP_WITH: {
-        prompt_t p = prompt_key(ed, key, CTRL('R'));
+        prompt_result_t p = prompt_key(&ed->prompt, key);
         if (p == PROMPT_CANCEL) {
             ed->replacing = EDITOR_REP_NONE;
             editor_message(ed, "");
         } else if (p == PROMPT_ENTER) {     // empty: the matches are deleted
-            memcpy(ed->with, ed->find, ed->find_len + 1);
-            ed->with_len = ed->find_len;
-            ed->find_len = 0;
-            ed->find[0] = '\0';
+            memcpy(ed->with, ed->prompt.text, ed->prompt.len + 1);
+            ed->with_len = ed->prompt.len;
+            ed->prompt.len = 0;             // the search is last_find now, not the prompt's text
+            ed->prompt.text[0] = '\0';
             rep_begin(ed);
         }
         break;
     }
-    case EDITOR_REP_EACH:
-        if (key == 'y' || key == 'Y') {
+    case EDITOR_REP_EACH: {
+        prompt_result_t r = prompt_key(&ed->prompt, key);
+        int c = r == PROMPT_CHOSE ? prompt_choice(&ed->prompt) : 0;
+        if (c == 'y') {
             size_t p = ed->rep_at;
             sel_clear(ed);
             if (!rep_one(ed)) {
-                char why[sizeof(ed->msg)];
-                memcpy(why, ed->msg, sizeof(why));
+                char why[sizeof(ed->prompt.msg)];
+                memcpy(why, ed->prompt.msg, sizeof(why));
                 rep_finish(ed, why);
                 break;
             }
@@ -801,12 +759,12 @@ static editor_action_t replace_key(editor_t *ed, int key) {
             memcpy(ed->undo_old, ed->last_find, sizeof(ed->undo_old));
             memcpy(ed->undo_new, ed->with, sizeof(ed->undo_new));
             rep_advance(ed);
-        } else if (key == 'n' || key == 'N') {
+        } else if (c == 'n') {
             sel_clear(ed);
             ed->rep_skipped++;
             ed->rep_from = ed->rep_at + strlen(ed->last_find);
             rep_advance(ed);
-        } else if (key == 'a' || key == 'A') {
+        } else if (c == 'a') {
             size_t n = rep_count(ed), qn = strlen(ed->last_find), wn = ed->with_len;
             if (wn > qn && n > (ed->gap_end - ed->gap) / (wn - qn)) {
                 char m[128], l[24];
@@ -819,17 +777,17 @@ static editor_action_t replace_key(editor_t *ed, int key) {
             ed->replacing = EDITOR_REP_ALL;
             char m[96];
             snprintf(m, sizeof(m), "replace all %zu? It can't be undone. Y/N", n);
-            editor_message(ed, m);
-        } else if (key == CTRL('C') || key == CTRL('G') || key == CTRL('Q')) {
+            prompt_choose(&ed->prompt, m, "yn");
+        } else if (r == PROMPT_CANCEL) {
             rep_finish(ed, ed->rep_done || ed->rep_skipped ? NULL : "nothing replaced");
-        } else {
-            editor_message(ed, REP_QUESTION);
-        }
+        }                                   // any other key: the question stays
         break;
-    case EDITOR_REP_ALL:
+    }
+    case EDITOR_REP_ALL: {
         // All in this one key: each replacement moves the gap (O(len) memmove in all) and the
         // matches are scanned twice (rep_count, then here), O(len * qn) each.
-        if (key == 'y' || key == 'Y') {
+        prompt_result_t r = prompt_key(&ed->prompt, key);
+        if (r == PROMPT_CHOSE && prompt_choice(&ed->prompt) == 'y') {
             sel_clear(ed);
             ed->undo_kind = EDITOR_UNDO_NONE;       // replace-all can't be undone
             for (;;) {
@@ -840,12 +798,12 @@ static editor_action_t replace_key(editor_t *ed, int key) {
                 ed->rep_at = p;
             }
             rep_finish(ed, NULL);
-        } else if (key == 'n' || key == 'N' || key == CTRL('C') || key == CTRL('G') ||
-                   key == CTRL('Q')) {
+        } else if (r == PROMPT_CHOSE || r == PROMPT_CANCEL) {
             ed->replacing = EDITOR_REP_EACH;        // back to this match's question
-            editor_message(ed, REP_QUESTION);
+            prompt_choose(&ed->prompt, REP_QUESTION, REP_KEYS);
         }
         break;
+    }
     }
     return EDITOR_NONE;
 }
@@ -858,7 +816,7 @@ editor_action_t editor_key(editor_t *ed, int key) {
         return replace_key(ed, key);
     bool armed = ed->quit_armed;
     ed->quit_armed = false;
-    ed->msg[0] = '\0';
+    prompt_message(&ed->prompt, "");
     bool keep_col = false;
     size_t len = editor_len(ed);
 
@@ -919,14 +877,12 @@ editor_action_t editor_key(editor_t *ed, int key) {
     case CTRL('R'):
         sel_clear(ed);
         ed->replacing = EDITOR_REP_WHAT;            // the last search, kept with Enter
-        memcpy(ed->find, ed->last_find, sizeof(ed->find));
-        ed->find_len = strlen(ed->find);
+        prompt_ask(&ed->prompt, "Replace: ", ed->last_find, EDITOR_FIND_MAX, CTRL('R'));
         return EDITOR_NONE;
     case CTRL('F'):
     case CTRL('W'):
         ed->finding = true;
-        ed->find_len = 0;
-        ed->find[0] = '\0';
+        prompt_ask(&ed->prompt, "Search: ", NULL, EDITOR_FIND_MAX, CTRL('F'));
         return EDITOR_NONE;
     case CTRL('L'):
         editor_invalidate(ed);
@@ -1093,25 +1049,8 @@ static size_t status_row(const editor_t *ed, char *out, size_t n) {
     return screen_put(out, n, "\x1b[m", 3);
 }
 
-// The message line's prompt, when it is one: "Search: ", "Replace: ", "With: "; else NULL.
-static const char *prompt_label(const editor_t *ed) {
-    if (ed->finding)
-        return "Search: ";
-    if (ed->replacing == EDITOR_REP_WHAT)
-        return "Replace: ";
-    if (ed->replacing == EDITOR_REP_WITH)
-        return "With: ";
-    return NULL;
-}
-
 static size_t message_row(const editor_t *ed, char *out, size_t n) {
-    const char *label = prompt_label(ed);
-    if (label) {
-        size_t ln = strlen(label);
-        n = screen_put(out, n, label, ln);
-        return screen_put_text(out, n, ed->find, (size_t)ed->scr.cols - ln, NULL);
-    }
-    return screen_put_text(out, n, ed->msg, (size_t)ed->scr.cols, NULL);
+    return prompt_row(&ed->prompt, out, n, (size_t)ed->scr.cols);
 }
 
 // Screen row r (0-based): a text row (walking the lines from the top as the rows go), the status
@@ -1145,14 +1084,8 @@ static size_t render_row(void *ctx, int r, char *out) {
 static void cursor_at(void *ctx, int *row, int *col, bool *shown) {
     editor_t *ed = ctx;
     *shown = true;
-    const char *label = prompt_label(ed);
-    if (label) {
-        size_t used, ln = strlen(label);
-        screen_put_text(NULL, 0, ed->find, (size_t)ed->scr.cols - ln, &used);
+    if (prompt_cursor(&ed->prompt, (size_t)ed->scr.cols, col)) {
         *row = ed->scr.rows;
-        *col = (int)(ln + 1 + used);
-        if (*col > ed->scr.cols)
-            *col = ed->scr.cols;
     } else {
         *row = (int)count_lines(ed, ed->top, ed->cursor) + 1;
         *col = (int)(col_of(ed, ed->cursor) - ed->col_off) + 1;

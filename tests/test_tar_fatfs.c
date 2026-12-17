@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// tar xf on real FatFs (#557, F077): the host-compiled ff.c, built with config/fatfs/ffconf.h as
+// tar xf on real FatFs (#557, F077): the host-compiled ff.c, built with lib/fatfs's ffconf.h as
 // the firmware is (FF_USE_CHMOD 1), over an exFAT RAM disk (tests/fsck_disk.c). The
 // extracted directories carry the archive's dates through f_utime(), the files through the date
-// pinned as their .part closes (src/files/fattime.c, #681), and the gzipped archive's trailer is
+// pinned as their .part closes (src/fs/fat/fattime.c, #681), and the gzipped archive's trailer is
 // checked on the way. tests/test_tar.c covers the rest of tar on
-// the in-memory card of tests/stubs; here only what a stub can't show: FatFs's own dates.
+// the layer's backend in memory (fs_mem.c); here only what it can't show: FatFs's own dates.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -25,6 +25,7 @@
 #include "files/sdcard.h"
 #include "files/tar.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "shell/shell.h"
 #include "test.h"
 
@@ -170,7 +171,7 @@ int shell_write_space(shell_t *sh) {
     return 4096;
 }
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (int steps = 0; step(sh, arg, false); steps++)
@@ -180,7 +181,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         }
 }
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
+static const shell_io_t io_console = {.name = "console", .console = true};
 static shell_t sh;
 
 static void run(const char *line) {
@@ -405,6 +406,7 @@ TEST(tar_cf_refuses_an_archive_with_no_room_for_its_temporary) {
 }
 
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(a_254_character_name_round_trips_through_tar);
     RUN(tar_cf_refuses_an_archive_with_no_room_for_its_temporary);
     RUN(xf_dates_files_and_directories_on_exfat);

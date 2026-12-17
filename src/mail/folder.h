@@ -57,9 +57,10 @@ typedef struct {
 void mail_folder_pick(const mail_list_entry_t *list, unsigned n, const char *const *wanted,
                       unsigned nwanted, int *trash, bool *trash_marked, int *targets);
 
-// Would FAT see the two mapped names as one (the same apart from case)? Folds every character
-// with FatFs's own ff_wtoupper(), so the answer is FatFs's (test_mail_folder_fatfs creates both
-// directories on an exFAT image to check).
+// Would the card see the two mapped names as one (the same apart from case)? Folds every
+// character with fs_name_fold(), the mounted backend's fold: over FatFs its own ff_wtoupper(),
+// so the answer is FatFs's (test_mail_folder_fatfs creates both directories on an exFAT image
+// to check).
 bool mail_folder_same(const char *a, const char *b);
 
 #endif

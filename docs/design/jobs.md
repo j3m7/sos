@@ -1,16 +1,18 @@
 # Jobs in the shell: design note (#652)
 
-Status (2026-12-02): **building.** The user lifted the hold on 2026-12-02; the phases are
-issues #715 (phase 0), #716 (phase 1) and #717 (phase 2). Reviewed on 2026-12-01 (the Reviewer's
-six additions are folded in: §3.1 question state and the `SHELL_SCREEN` flag, §3.2 one background
-step per shell per pass, §3.3 the hide/show-input change, §3.5 what stays the terminal's, §3.6 heap
-tag and bigjob, §4.2 settled from the code). The user's intent: `tail -f` and `watch` on the
-board, and proper job management (`&`, `jobs`, `fg`, `bg`, Ctrl-Z, `kill`) for the long commands.
-The user decided §8 on 2026-12-01: background output is **held** until `fg` or the done notice
-(decision 1, against the recommendation: §3.3 is written for that); caps 4/6 with one background
-step per shell per pass; Ctrl-Z never stops a full-screen program; `dmesg -w`; file forms for all
-four filters; phase 0 first. After the memory costing (#652, 2026-12-02) the user added two more
-(§8, 7 and 8): stopped jobs and finished jobs with output not yet shown count toward the caps,
+Status (2026-12-16): built and merged: phase 0 (#715, PR #721), phase 1 (#716, PR #722), phase 2
+(#717, PR #724), phase 3, `watch` (#718, PR #723), and phase 4 (#719: PR #738, `bigjob`'s owner
+through Ctrl-Z, `bg` and `fg`, and PR #739, `attach` replays the jobs' held output). #652 is closed.
+Where the code differs from this note, the code is the reference. Reviewed on 2026-12-01 (the
+Reviewer's six additions are folded in: §3.1 question state and the `SHELL_SCREEN` flag, §3.2 one
+background step per shell per pass, §3.3 the hide/show-input change, §3.5 what stays the terminal's,
+§3.6 heap tag and bigjob, §4.2 settled from the code). The user's intent: `tail -f` and `watch` on
+the board, and proper job management (`&`, `jobs`, `fg`, `bg`, Ctrl-Z, `kill`) for the long
+commands. The user decided §8 on 2026-12-01: background output is **held** until `fg` or the done
+notice (decision 1, against the recommendation: §3.3 is written for that); caps 4/6 with one
+background step per shell per pass; Ctrl-Z never stops a full-screen program; `dmesg -w`; file forms
+for all four filters; phase 0 first. After the memory costing (#652, 2026-12-02) the user added two
+more (§8, 7 and 8): stopped jobs and finished jobs with output not yet shown count toward the caps,
 and held output has a board-wide limit of 16 KB, at which jobs pause and nothing is dropped.
 
 ## 1. The problem
@@ -97,7 +99,7 @@ or a background job runs", which is what the SSH server and detach ask, and
 A command that starts without `&` takes the foreground slot: behaviour as today. With `&`
 (§3.4) it starts in the background. A line is refused with `&` when it would run a raw-mode
 program: those own the screen. Commands turn raw at run time, so the refusal needs a static
-marker: a `SHELL_SCREEN` flag on `shell_cmd_t` beside `SHELL_ADMIN` and `SHELL_HIDDEN`
+marker: a `SHELL_SCREEN` flag on `shell_cmd_t` beside `SHELL_ROOT` and `SHELL_HIDDEN`
 (shell.h:48), set on `edit`, `more`, `man` and `watch`, plus the check for a `| more` sink.
 A command that turns raw without the flag is caught at run time by §3.4's stop rule.
 
@@ -321,7 +323,7 @@ can open it. The constraint runs the other way: with `FF_FS_LOCK` (16, the SD li
 ffconf.h) FatFs refuses the writer's append-open while any `FIL` has the file open for reading
 (#493's `FR_LOCKED`, which once stopped card logging). So `tail -f` **opens, reads the new bytes
 and closes on every poll, and never holds the `FIL` between polls.** Rotation (`FA_CREATE_ALWAYS`
-on the rotated path) is the "shrunk: start over" case above. Since files/logreaders.c, no reader
+on the rotated path) is the "shrunk: start over" case above. Since fs/fat/logreaders.c, no reader
 holds the writer off (`cat`, SFTP, a script's held file): when the writer needs a file in
 `/sys/log`, its readers, found by the file's directory entry, give their lock slots back and read
 on while it appends, and a rotation ends them with "the log file was rotated: open it again"; `tail -f` keeps its open-read-close polling, which follows a rotation.

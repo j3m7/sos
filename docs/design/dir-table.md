@@ -1,7 +1,9 @@
 # Directory table: design note for an in-RAM index of large exFAT directories
 
-Status (2026-12-05): phase 2 (the module, `src/files/dirtable.c`, §11) in review; nothing in FatFs yet. Issue #1008 (#357 option 2). It assumes the
-read-ahead change #1007 (#357 option 1) lands first; §7 and §8 give figures with and without it.
+Status (2026-12-16): built and on by default (phase 5, #1078); #1008 is closed, and so is the
+read-ahead change #1007 (#357 option 1) it assumed; §7 and §8 give figures with and without it.
+The tables go when FatFs does: ext4 phase 4 removes them (ext4.md §6, #1350), and this note then
+becomes history (#1355).
 The open questions were answered by the user on 2026-12-05; §12 records the decisions.
 
 Goal: in a large directory, a lookup, create, rename or delete reads a few sectors instead of
@@ -22,7 +24,7 @@ Terms used below:
   On dev-1 the 2,000-file test directory has S = 638.
 - **NameHash:** the 16-bit name hash exFAT stores in each stream entry (`XDIR_NameHash`).
 - Line numbers are in FatFs as SOS builds it: the library's ff.c with
-  `src/files/patches/fatfs-mount-checks.patch` applied (`build/fatfs_patched/ff.c`).
+  the mount checks applied (then `build/fatfs_patched/ff.c`; now `lib/fatfs/source/ff.c`).
 
 ## 1. What exists today
 
@@ -36,7 +38,7 @@ Terms used below:
 | `f_unlink()` (:4964), `f_mkdir()` (:5058), `f_open()` with a create flag (:3719), `f_stat()`, `f_opendir()`, `f_chdir()` | ff.c | All reach `dir_find()` through `follow_path()` (:3052), once per path component. |
 | `fs->id`: a mount ID, `++Fsid` at every successful `mount_volume()` | ff.c:3592 (`static WORD Fsid`, :466) | Changes at every mount, including FatFs's own remount when the drive reports `STA_NOINIT` (after `sd speed`, for one). |
 | `FF_FS_LOCK 16`: open files are keyed by (directory start cluster, `dptr`); open files can't be renamed or deleted (`chk_share(dp, 2)`) | ff.c:946; library `ffconf.h` | The table's hit path must leave `dptr` exactly where the scan would (§4.2). |
-| Configuration: exFAT, `FF_USE_LFN 3` (name buffers on the heap), `FF_MAX_LFN 255`, `FF_FS_RPATH 2`, `FF_FS_REENTRANT 0`, `FF_FS_TINY 0` | `config/fatfs/ffconf.h` over the library's | One volume; FatFs runs on core 0 only (core 1's Lua asks core 0, `lua_host.c`). No locking needed. |
+| Configuration: exFAT, `FF_USE_LFN 3` (name buffers on the heap), `FF_MAX_LFN 255`, `FF_FS_RPATH 2`, `FF_FS_REENTRANT 0`, `FF_FS_TINY 0` | `lib/fatfs/source/ffconf.h` | One volume; FatFs runs on core 0 only (core 1's Lua asks core 0, `lua_host.c`). No locking needed. |
 | SOS's paths that remount or rewrite the card: `drop_card()`, `forget_card()`, `format_answered()` (`f_mkfs`), `check_begin()`/`check_finish()` (`sd check`, `sd check fix`) | `src/files/sdcard.c` | Every one calls `f_unmount()` first. `sd check fix` writes the card through the layer, outside FatFs, but only while unmounted ([sd-check.md](sd-check.md) §2). |
 | Host FatFs: `fatfs_host` compiles the same patched ff.c over a RAM disk (`tests/fsck_disk.c`: read hook, read and write fault counters) | `tests/CMakeLists.txt:1104` | The prototype and tests run there first (§9). |
 | `tests/maildir_bench.c` (#342, closed; commit 75802742): sector counts per Maildir operation up to 5,000 files | `git show 75802742:tests/maildir_bench.c` | Revived as the prototype's yardstick (§9.2). |
@@ -251,7 +253,7 @@ something else fails:
   rest of SOS at 32 KB of heap, taken only while 16 KB more than the reserve stays free, and
   given back as soon as anything else is short. §12, decision 5.
 - **On a board with a PSRAM pool (the Pico Plus 2 W) the tables are all in it** (psram.md §7,
-  phase 2b; `src/files/dirtable_board.c` picks the pool once, at `dirtable_board_init()`). The
+  phase 2b; `src/fs/fat/dirtable_board.c` picks the pool once, at `dirtable_board_init()`). The
   rules above hold against that pool: a block is taken only while its largest free block keeps
   16 KB after it (the pool has no reserve), from that pool only (`heap_alloc_from()`, no fallback
   to SRAM: a table it can't hold isn't made, as when SRAM is short). SRAM's pressure and
@@ -262,7 +264,7 @@ something else fails:
 ## 4. Hooks in ff.c
 
 The data structure lives in SOS's own module, `src/files/dirtable.c` (pure C, no FatFs types beyond
-integers, host tested on its own). The FatFs patch, `src/files/patches/fatfs-dir-table.patch`, adds
+integers, host tested on its own). The FatFs patch (now SOS's change to `lib/fatfs/source/ff.c`, `lib/fatfs/SOS-CHANGES.md`) adds
 calls at the points below, each inside `#if SOS_HAVE_DIRTABLE`. The candidate loop that reads
 entries (§4.2) has to be in ff.c, because it uses ff.c's static functions (`dir_sdi()`,
 `dir_read()`); the module only hands out positions. Estimated size: ~80 changed lines in ff.c.
@@ -286,7 +288,7 @@ Two rules hold for every hook:
 | 8 | `LEAVE_FF` (:245), plus a per-call "wrote" flag set where FatFs changes metadata (§5.4) | An error that can follow a change drops all tables (§5.4) |
 | 9 | `dir_sdi()`, before it follows the chain; `dir_next()`, after a stretch's `dir_clear()` | Jump to a cluster from the table's cluster map; extend the map by the new cluster (§4.7) |
 
-Hook 9's jump also serves `ffx_dir_seek()` (`fatfs-dir-seek.patch`, #1036), which is `dir_sdi()`
+Hook 9's jump also serves `ffx_dir_seek()` (`fatfs-dir-seek.patch` then, now a change in `lib/fatfs/source/ff.c`; #1036), which is `dir_sdi()`
 behind a public call: Lua listings reopen a directory at their place with it.
 
 ### 4.1 Which table

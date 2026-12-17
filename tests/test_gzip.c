@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for src/files/gzip.c: gunzip, zcat and gzip as the shell runs them, over a card in
-// memory that stands in for FatFs (tests/stubs/ff.h), with the real files.c, gz.c, gzw.c,
+// Unit tests for src/files/gzip.c: gunzip, zcat and gzip as the shell runs them, over the file
+// layer's backend in memory (src/fs/fs_mem.c), with the real files.c, gz.c, gzw.c,
 // bigjob.c and zlib, on the files of tests/data/archives/. The output name, -k and -f, the .part
 // renamed only on success and deleted on an error, Ctrl-C and a full card; trailing zeros;
 // zcat's output paced by the terminal's space; gzip's levels, its refusals (.gz names,
@@ -13,8 +13,6 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#include "ff.h"
-#include "f_util.h"
 #include "pico/stdlib.h"
 
 #include "core/heap.h"
@@ -25,6 +23,7 @@
 #include "files/gzw.h"
 #include "files/gzip.h"
 #include "files/sdcard.h"
+#include "fs/fs_mem.h"
 #include "shell/complete.h"
 #include "shell/shell.h"
 #include "test.h"
@@ -33,54 +32,23 @@
 #error "ARCHIVES_DIR: tests/data/archives"
 #endif
 
-// --- a card in memory -------------------------------------------------------------------------
+// --- the card: the file layer's backend in memory (src/fs/fs_mem.c) ----------------------------
 
-#define CARD_FILES 16
+#define CARD_ROOM (64u << 20)   // the card's size unless a test fills it (fs_mem_set_capacity())
 
-static struct {
-    char path[256];             // absolute; "" for a free slot
-    bool dir;
-    uint8_t *data;
-    size_t len;
-} card[CARD_FILES];
-static size_t card_room;        // bytes the card holds in all (a full card: writes stop short)
-static int syncs;
-
+// Bytes the card's files hold now.
 static size_t card_used(void) {
-    size_t n = 0;
-    for (int i = 0; i < CARD_FILES; i++)
-        if (card[i].path[0])
-            n += card[i].len;
-    return n;
+    uint64_t total = 0, free_bytes = 0;
+    CHECK_EQ(fs_space(&total, &free_bytes), FS_OK);
+    return (size_t)(total - free_bytes);
 }
 
-static void card_clear(void) {
-    for (int i = 0; i < CARD_FILES; i++)
-        free(card[i].data);
-    memset(card, 0, sizeof(card));
-    card_room = 64u << 20;
-    syncs = 0;
-}
-
-static int card_find(const char *path) {
-    for (int i = 0; i < CARD_FILES; i++)
-        if (card[i].path[0] && !strcmp(card[i].path, path))
-            return i;
-    return -1;
-}
-
-static int card_add(const char *path, bool dir, const void *data, size_t len) {
-    for (int i = 0; i < CARD_FILES; i++)
-        if (!card[i].path[0]) {
-            snprintf(card[i].path, sizeof(card[i].path), "%s", path);
-            card[i].dir = dir;
-            free(card[i].data);
-            card[i].data = malloc(len ? len : 1);
-            memcpy(card[i].data, data, len);
-            card[i].len = len;
-            return i;
-        }
-    return -1;
+// A file (or with `dir`, a directory) put on the card.
+static void card_add(const char *path, bool dir, const void *data, size_t len) {
+    if (dir)
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+    else
+        CHECK_EQ(fs_mem_put(path, data, len), FS_OK);
 }
 
 // A file of tests/data/archives/ put on the card as `path`.
@@ -95,7 +63,20 @@ static void card_put(const char *path, const char *fixture) {
     static uint8_t buf[1 << 20];
     size_t n = fread(buf, 1, sizeof(buf), f);
     fclose(f);
-    CHECK(card_add(path, false, buf, n) >= 0);
+    card_add(path, false, buf, n);
+}
+
+// Is `path` on the card, a file or a directory?
+static bool card_has(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
+}
+
+// The size of the file at `path` (0 if there is none).
+static size_t card_len(const char *path) {
+    uint8_t one;
+    size_t n = 0;
+    return fs_mem_get(path, &one, 0, &n) == FS_OK ? n : 0;
 }
 
 // Does the card's `path` hold what the fixture holds?
@@ -105,11 +86,11 @@ static bool card_is(const char *path, const char *fixture) {
     FILE *f = fopen(name, "rb");
     if (!f)
         return false;
-    static uint8_t buf[1 << 20];
+    static uint8_t buf[1 << 20], got[1 << 20];
     size_t n = fread(buf, 1, sizeof(buf), f);
     fclose(f);
-    int i = card_find(path);
-    return i >= 0 && card[i].len == n && !memcmp(card[i].data, buf, n);
+    size_t len = 0;
+    return fs_mem_get(path, got, sizeof(got), &len) == FS_OK && len == n && !memcmp(got, buf, n);
 }
 
 static uint64_t now, tick;      // the clock moves `tick` on each reading
@@ -118,113 +99,24 @@ uint64_t time_us_64(void) {
     return now += tick;
 }
 
-FSIZE_t test_f_size(const FIL *fp) {
-    return card[fp->slot].len;
-}
-
-FRESULT f_open(FIL *fp, const char *path, uint8_t mode) {
-    int i = card_find(path);
-    if (i >= 0 && card[i].dir)
-        return FR_DENIED;
-    if (i >= 0 && (mode & FA_CREATE_NEW) == FA_CREATE_NEW)
-        return FR_EXIST;
-    if (mode & FA_WRITE) {
-        if (i < 0)
-            i = card_add(path, false, "", 0);
-        if (i < 0)
-            return FR_DENIED;
-        card[i].len = 0;
-    } else if (i < 0) {
-        return FR_NO_FILE;
-    }
-    fp->slot = i;
-    fp->mode = mode;
-    fp->pos = 0;
-    return FR_OK;
-}
-
-FRESULT f_close(FIL *fp) {
-    (void)fp;
-    return FR_OK;
-}
-
-FRESULT f_sync(FIL *fp) {
-    (void)fp;
-    syncs++;
-    return FR_OK;
-}
-
-FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
-    size_t left = card[fp->slot].len - fp->pos;
-    *br = btr < left ? btr : (UINT)left;
-    memcpy(buf, card[fp->slot].data + fp->pos, *br);
-    fp->pos += *br;
-    return FR_OK;
-}
-
-FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
-    size_t used = card_used();
-    size_t room = card_room > used ? card_room - used : 0;
-    *bw = btw < room ? btw : (UINT)room;
-    size_t end = fp->pos + *bw;
-    card[fp->slot].data = realloc(card[fp->slot].data, end ? end : 1);
-    memcpy(card[fp->slot].data + fp->pos, buf, *bw);
-    fp->pos = end;
-    if (end > card[fp->slot].len)
-        card[fp->slot].len = end;
-    return FR_OK;
-}
-
-FRESULT f_stat(const char *path, FILINFO *fno) {
-    int i = card_find(path);
-    if (i < 0)
-        return FR_NO_FILE;
-    memset(fno, 0, sizeof(*fno));
-    fno->fsize = card[i].len;
-    fno->fattrib = card[i].dir ? AM_DIR : 0;
-    return FR_OK;
-}
-
 // swap_after: the card is pulled and one put back after that many steps (#446); deletes after it
-// are counted in unlinks_after_swap (there must be none: the names are the new card's).
+// must be none (the names are the new card's): unlinks_after_swap() counts them.
 static int steps;
-static int swap_after, unlinks_after_swap;
+static int swap_after;
+static bool swapped;
+static unsigned removes_at_swap;
 
-FRESULT f_unlink(const char *path) {
-    if (swap_after && steps > swap_after)
-        unlinks_after_swap++;
-    int i = card_find(path);
-    if (i < 0)
-        return FR_NO_FILE;
-    card[i].path[0] = '\0';
-    return FR_OK;
+static unsigned unlinks_after_swap(void) {
+    return swapped ? fs_mem_calls(FS_MEM_REMOVE) - removes_at_swap : 0;
 }
 
 // low_after_rename: heap_free() says this from the next rename on (a file done), 0: never.
 static size_t heap_free_now, low_after_rename;
+static unsigned renames_before_low;
 
-FRESULT f_rename(const char *path_old, const char *path_new) {
-    if (low_after_rename)
-        heap_free_now = low_after_rename;
-    int i = card_find(path_old);
-    if (i < 0)
-        return FR_NO_FILE;
-    if (card_find(path_new) >= 0)
-        return FR_EXIST;
-    snprintf(card[i].path, sizeof(card[i].path), "%s", path_new);
-    return FR_OK;
-}
-
-// files.c's other commands aren't run here.
-FRESULT f_lseek(FIL *fp, FSIZE_t ofs) { fp->pos = ofs; return FR_OK; }
-FRESULT f_opendir(DIR *dp, const char *path) { (void)dp; (void)path; return FR_NO_PATH; }
-FRESULT f_readdir(DIR *dp, FILINFO *fno) { (void)dp; fno->fname[0] = '\0'; return FR_OK; }
-FRESULT f_closedir(DIR *dp) { (void)dp; return FR_OK; }
-FRESULT f_mkdir(const char *path) { (void)path; return FR_DENIED; }
-
-const char *FRESULT_str(FRESULT i) {
-    (void)i;
-    return "error";
+static void low_from_the_next_rename(size_t bytes) {
+    low_after_rename = bytes;
+    renames_before_low = fs_mem_calls(FS_MEM_RENAME);
 }
 
 bool sdcard_mount(shell_t *sh) {
@@ -236,15 +128,11 @@ bool sdcard_mounted(void) {
     return true;
 }
 
-// The mounted card (#446): a test bumps it to act out a card pulled and put back mid-job.
-static uint32_t card_gen = 1;
-uint32_t sdcard_generation(void) {
-    return card_gen;
-}
-
 // heap_free_now (above): what heap_free() says
 
 size_t heap_free(void) {
+    if (low_after_rename && fs_mem_calls(FS_MEM_RENAME) > renames_before_low)
+        heap_free_now = low_after_rename;
     return heap_free_now;
 }
 
@@ -392,7 +280,7 @@ int shell_write_space(shell_t *sh) {
 
 static size_t zlib_at_start;     // HEAP_ZLIB held when the command handed over its job
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     zlib_at_start = heap_tag_used(HEAP_ZLIB);
@@ -402,8 +290,11 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             CHECK(!step(sh, arg, true));
             return;
         }
-        if (swap_after && steps == swap_after)
-            card_gen++;
+        if (swap_after && steps == swap_after) {
+            removes_at_swap = fs_mem_calls(FS_MEM_REMOVE);
+            swapped = true;
+            fs_mem_card_change(true);
+        }
         if (cd_after && steps == cd_after)
             strcpy(sh->cwd, cd_to);
         steps++;
@@ -416,8 +307,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     }
 }
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
-static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+static const shell_io_t io_console = {.name = "console", .console = true};
+static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 static shell_t sh;
 
 static void out_clear(void) {
@@ -446,14 +337,16 @@ static void run(const char *line) {
 }
 
 static void setup(void) {
-    card_clear();
+    fs_mem_reset();
+    fs_mem_set_capacity(CARD_ROOM);
+    fs_init(fs_mem_own_lock(true));     // FatFs's lock, as the firmware's backend has it
     heap_free_now = 300 * 1024;
     low_after_rename = 0;
     zlib_at_start = 0;
     write_space = 4096;
     cancel_after = cd_after = 0;
-    swap_after = unlinks_after_swap = 0;
-    card_gen = 1;
+    swap_after = 0;
+    swapped = false;
     tick = 1000;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
@@ -486,8 +379,8 @@ TEST(gunzip_replaces_x_gz_with_x) {
     card_put("/text.txt.gz", "text.txt.gz");
     run("gunzip text.txt.gz");
     CHECK(card_is("/text.txt", "text.txt"));
-    CHECK(card_find("/text.txt.gz") < 0);
-    CHECK(card_find("/text.txt.part") < 0);
+    CHECK(!card_has("/text.txt.gz"));
+    CHECK(!card_has("/text.txt.part"));
     CHECK_HAS("text.txt: 28893 bytes in ");
     CHECK(steps > 1);                       // in steps, not all at once
     check_released();
@@ -509,10 +402,10 @@ TEST(gunzip_stops_when_the_card_changes_and_deletes_nothing) {
         swap_after = k;
         run("gunzip text.txt.gz");
         CHECK_HAS("gunzip: stopped: the card changed\n");
-        CHECK_EQ(unlinks_after_swap, 0);
-        CHECK(card_find("/text.txt.gz") >= 0);  // the input stays
-        CHECK(card_find("/text.txt") < 0);
-        CHECK(card_find("/text.txt.part") >= 0);
+        CHECK_EQ(unlinks_after_swap(), 0);
+        CHECK(card_has("/text.txt.gz"));  // the input stays
+        CHECK(!card_has("/text.txt"));
+        CHECK(card_has("/text.txt.part"));
         check_released();
     }
 }
@@ -522,7 +415,7 @@ TEST(gunzip_k_keeps_the_input_and_tgz_gives_tar) {
     card_put("/d.tgz", "multi.gz");
     run("gunzip -k /d.tgz");
     CHECK(card_is("/d.tar", "text.txt"));
-    CHECK(card_find("/d.tgz") >= 0);
+    CHECK(card_has("/d.tgz"));
     check_released();
 }
 
@@ -532,11 +425,11 @@ TEST(gunzip_does_not_replace_without_f) {
     card_add("/a", false, "old", 3);
     run("gunzip a.gz");
     CHECK_HAS("gunzip: a: already exists (-f replaces it)");
-    CHECK(card_find("/a.gz") >= 0);
-    CHECK_EQ(card[card_find("/a")].len, 3);
+    CHECK(card_has("/a.gz"));
+    CHECK_EQ(card_len("/a"), 3);
     run("gunzip -f a.gz");
     CHECK(card_is("/a", "text.txt"));
-    CHECK(card_find("/a.gz") < 0);
+    CHECK(!card_has("/a.gz"));
     card_put("/c.gz", "text.txt.gz");       // -f never overwrites a .old: both kept
     card_add("/c", false, "old", 3);
     card_add("/c.old", false, "older", 5);
@@ -544,9 +437,9 @@ TEST(gunzip_does_not_replace_without_f) {
     CHECK_HAS("gunzip: /c: can't move it aside to /c.old: already exists\n"
               "gunzip: the output is in /c.part\ngunzip: /c: not replaced\n");
     CHECK(card_is("/c.part", "text.txt"));
-    CHECK_EQ(card[card_find("/c")].len, 3);
-    CHECK_EQ(card[card_find("/c.old")].len, 5);
-    CHECK(card_find("/c.gz") >= 0);
+    CHECK_EQ(card_len("/c"), 3);
+    CHECK_EQ(card_len("/c.old"), 5);
+    CHECK(card_has("/c.gz"));
     card_put("/b.gz", "text.txt.gz");
     card_add("/b", true, "", 0);
     run("gunzip -kf b.gz");
@@ -561,10 +454,13 @@ TEST(gunzip_never_overwrites_a_part) {
     card_add("/a.part", false, "mine", 4);
     run("gunzip a.gz");
     CHECK_HAS("gunzip: a.part: exists (move or remove it)\n");
-    CHECK_EQ(card[card_find("/a.part")].len, 4);
-    CHECK(!memcmp(card[card_find("/a.part")].data, "mine", 4));
-    CHECK(card_find("/a") < 0);
-    CHECK(card_find("/a.gz") >= 0);
+    CHECK_EQ(card_len("/a.part"), 4);
+    char mine[8];
+    size_t n = 0;
+    CHECK(fs_mem_get("/a.part", mine, sizeof(mine), &n) == FS_OK && n == 4 &&
+          !memcmp(mine, "mine", 4));
+    CHECK(!card_has("/a"));
+    CHECK(card_has("/a.gz"));
     check_released();
 }
 
@@ -577,8 +473,8 @@ TEST(gunzip_goes_on_after_a_bad_file) {
     CHECK_HAS("gunzip: x.zip: unknown suffix (.gz or .tgz)\n");
     CHECK_HAS("gunzip: bad.gz: CRC error: the data is corrupt\n");
     CHECK_HAS("gunzip: missing.gz: no such file\n");
-    CHECK(card_find("/bad") < 0 && card_find("/bad.part") < 0);
-    CHECK(card_find("/bad.gz") >= 0);       // a failed input is kept
+    CHECK(!card_has("/bad") && !card_has("/bad.part"));
+    CHECK(card_has("/bad.gz"));       // a failed input is kept
     CHECK(card_is("/good", "text.txt"));
     check_released();
 }
@@ -615,8 +511,8 @@ TEST(gunzip_errors_delete_the_output) {
         card_put("/f.gz", bad[i]);
         run("gunzip f.gz");
         CHECK_HAS("gunzip: f.gz: ");
-        CHECK(card_find("/f") < 0 && card_find("/f.part") < 0);
-        CHECK(card_find("/f.gz") >= 0);
+        CHECK(!card_has("/f") && !card_has("/f.part"));
+        CHECK(card_has("/f.gz"));
         check_released();
     }
 }
@@ -636,21 +532,21 @@ TEST(ctrl_c_leaves_no_part) {
     cancel_after = 3;
     run("gunzip big.gz");
     CHECK_HAS("gunzip: stopped; big.part removed\n");
-    CHECK(card_find("/big.part") < 0 && card_find("/big") < 0);
-    CHECK(card_find("/big.gz") >= 0);
+    CHECK(!card_has("/big.part") && !card_has("/big"));
+    CHECK(card_has("/big.gz"));
     check_released();
 }
 
 TEST(a_full_card_stops_with_card_full) {
     setup();
     card_put("/big.gz", "zeros1m.gz");
-    card_room = card_used() + 300000;
+    fs_mem_set_capacity(card_used() + 300000);
     tick = 10000;                           // two readings a step: a second in ~30 writes
     run("gunzip big.gz");
     CHECK_HAS("gunzip: big.gz: card full\n");
-    CHECK(card_find("/big.part") < 0 && card_find("/big") < 0);
-    CHECK(card_find("/big.gz") >= 0);
-    CHECK(syncs > 0);                       // synced once a second meanwhile
+    CHECK(!card_has("/big.part") && !card_has("/big"));
+    CHECK(card_has("/big.gz"));
+    CHECK(fs_mem_calls(FS_MEM_SYNC) > 0);   // synced once a second meanwhile
     check_released();
 }
 
@@ -659,8 +555,8 @@ TEST(zcat_prints_paced_by_the_terminal) {
     card_put("/m.gz", "multi.gz");
     write_space = 300;                      // 150 bytes a write ("\n" -> "\r\n")
     run("zcat m.gz");
-    CHECK(card_find("/m.gz") >= 0);
-    CHECK(card_find("/m") < 0);
+    CHECK(card_has("/m.gz"));
+    CHECK(!card_has("/m"));
     char name[512];
     snprintf(name, sizeof(name), "%s/text.txt", ARCHIVES_DIR);
     FILE *f = fopen(name, "rb");
@@ -701,11 +597,11 @@ TEST(zlib_heap_is_taken_at_the_start) {
     // The check is made again for each later file: each file's coder is freed at its end.
     card_put("/x.gz", "text.txt.gz");
     card_put("/y.gz", "text.txt.gz");
-    low_after_rename = 100 * 1024;              // after x is in place: too little for y.gz
+    low_from_the_next_rename(100 * 1024);       // after x is in place: too little for y.gz
     run("gunzip x.gz y.gz");
-    CHECK(card_find("/x") >= 0 && card_find("/x.gz") < 0);
+    CHECK(card_has("/x") && !card_has("/x.gz"));
     CHECK_HAS("gunzip: y.gz: not enough memory: needs 40 KB and keeps 64 KB free; 100 KB free\n");
-    CHECK(card_find("/y.gz") >= 0 && card_find("/y") < 0 && card_find("/y.part") < 0);
+    CHECK(card_has("/y.gz") && !card_has("/y") && !card_has("/y.part"));
     check_released();
     // A first file that never starts leaves the coder for the next.
     low_after_rename = 0;
@@ -713,7 +609,7 @@ TEST(zlib_heap_is_taken_at_the_start) {
     card_put("/c.gz", "text.txt.gz");
     run("gunzip missing.gz c.gz");
     CHECK_HAS("gunzip: missing.gz: no such file\n");
-    CHECK(card_find("/c") >= 0);
+    CHECK(card_has("/c"));
     check_released();
 }
 
@@ -723,7 +619,7 @@ TEST(memory_and_one_at_a_time) {
     heap_free_now = 100 * 1024;
     run("gunzip a.gz");
     CHECK_HAS("gunzip: not enough memory: needs ");
-    CHECK(card_find("/a.gz") >= 0 && card_find("/a") < 0);
+    CHECK(card_has("/a.gz") && !card_has("/a"));
     heap_free_now = 300 * 1024;
     CHECK(bigjob_try_begin("fetch", NULL) == NULL);
     run("zcat a.gz");
@@ -731,7 +627,7 @@ TEST(memory_and_one_at_a_time) {
     run("gunzip a.gz");
     CHECK_HAS("busy: fetch is running in another shell\n");
     bigjob_end(NULL);
-    CHECK(card_find("/a.gz") >= 0 && card_find("/a") < 0);
+    CHECK(card_has("/a.gz") && !card_has("/a"));
     check_released();
 }
 
@@ -786,9 +682,8 @@ static bool gunzips_to(const char *path, const char *fixture) {
     char back[256];
     snprintf(back, sizeof(back), "%.*s", (int)len, path);
     bool same = card_is(back, fixture);
-    int i = card_find(back);
-    if (i >= 0)
-        card[i].path[0] = '\0';
+    if (card_has(back))
+        CHECK_EQ(fs_remove(&FS_SYSTEM, back), FS_OK);
     return same;
 }
 
@@ -798,9 +693,9 @@ TEST(gzip_replaces_x_with_x_gz) {
     run("gzip text.txt");
     CHECK_HAS("text.txt.gz: ");
     CHECK_HAS(" bytes from 28893 (");
-    CHECK(card_find("/text.txt") < 0);
-    CHECK(card_find("/text.txt.gz.part") < 0);
-    CHECK(card_find("/text.txt.gz") >= 0);
+    CHECK(!card_has("/text.txt"));
+    CHECK(!card_has("/text.txt.gz.part"));
+    CHECK(card_has("/text.txt.gz"));
     CHECK(steps > 1);                       // in steps, not all at once
     check_released();
     CHECK(gunzips_to("/text.txt.gz", "text.txt"));
@@ -817,13 +712,12 @@ TEST(gzip_levels_and_k) {
         card_put("/t", "text.txt");
         run(lines[i]);
         CHECK(card_is("/t", "text.txt"));   // kept
-        int g = card_find("/t.gz");
-        CHECK(g >= 0);
-        if (g < 0)
+        CHECK(card_has("/t.gz"));
+        if (!card_has("/t.gz"))
             continue;
         if (size[levels[i]])
-            CHECK_EQ(card[g].len, size[levels[i]]);     // the last level given counts
-        size[levels[i]] = card[g].len;
+            CHECK_EQ(card_len("/t.gz"), size[levels[i]]);   // the last level given counts
+        size[levels[i]] = card_len("/t.gz");
         CHECK(gunzips_to("/t.gz", "text.txt"));
         check_released();
     }
@@ -844,9 +738,9 @@ TEST(gunzip_many_files_keep_the_starting_directory) {
     cd_after = 2;
     cd_to = "/b";
     run("gunzip x.txt.gz y.txt.gz");
-    CHECK(card_find("/a/x.txt") >= 0 && card_find("/a/y.txt") >= 0);
-    CHECK(card_find("/a/y.txt.gz") < 0);
-    CHECK(card_find("/b/y.txt.gz") >= 0 && card_find("/b/y.txt") < 0);
+    CHECK(card_has("/a/x.txt") && card_has("/a/y.txt"));
+    CHECK(!card_has("/a/y.txt.gz"));
+    CHECK(card_has("/b/y.txt.gz") && !card_has("/b/y.txt"));
     CHECK(!strcmp(sh.cwd, "/b"));
     check_released();
 }
@@ -862,9 +756,9 @@ TEST(gzip_empty_and_many_files) {
     CHECK_HAS("gzip: b.gz: already has a .gz suffix\n");
     CHECK_HAS("gzip: dir: is a directory\n");
     CHECK_HAS("gzip: missing: no such file\n");
-    CHECK(card_find("/e") < 0 && card[card_find("/e.gz")].len == 20);
-    CHECK(card_find("/a") < 0 && card_find("/a.gz") >= 0);
-    CHECK(card_find("/b.gz.gz") < 0 && card_find("/b.gz") >= 0);
+    CHECK(!card_has("/e") && card_len("/e.gz") == 20);
+    CHECK(!card_has("/a") && card_has("/a.gz"));
+    CHECK(!card_has("/b.gz.gz") && card_has("/b.gz"));
     check_released();
     CHECK(gunzips_to("/a.gz", "text.txt"));
     run("gzip X.TGZ");
@@ -879,10 +773,10 @@ TEST(gzip_does_not_replace_without_f) {
     run("gzip a");
     CHECK_HAS("gzip: a.gz: already exists (-f replaces it)\n");
     CHECK(card_is("/a", "text.txt"));
-    CHECK_EQ(card[card_find("/a.gz")].len, 3);
+    CHECK_EQ(card_len("/a.gz"), 3);
     run("gzip -f a");
-    CHECK(card_find("/a") < 0);
-    CHECK(card[card_find("/a.gz")].len > 3);
+    CHECK(!card_has("/a"));
+    CHECK(card_len("/a.gz") > 3);
     CHECK(gunzips_to("/a.gz", "text.txt"));
     card_put("/b", "text.txt");
     card_add("/b.gz", true, "", 0);
@@ -906,16 +800,16 @@ TEST(gzip_ctrl_c_and_card_full_leave_no_part) {
     cancel_after = 3;
     run("gzip big");
     CHECK_HAS("gzip: stopped; big.gz.part removed\n");
-    CHECK(card_find("/big.gz.part") < 0 && card_find("/big.gz") < 0);
-    CHECK(card_find("/big") >= 0);
+    CHECK(!card_has("/big.gz.part") && !card_has("/big.gz"));
+    CHECK(card_has("/big"));
     check_released();
 
     cancel_after = 0;
-    card_room = card_used() + 50000;
+    fs_mem_set_capacity(card_used() + 50000);
     run("gzip big");
     CHECK_HAS("gzip: big: card full\n");
-    CHECK(card_find("/big.gz.part") < 0 && card_find("/big.gz") < 0);
-    CHECK(card_find("/big") >= 0 && card[card_find("/big")].len == sizeof(big));
+    CHECK(!card_has("/big.gz.part") && !card_has("/big.gz"));
+    CHECK(card_has("/big") && card_len("/big") == sizeof(big));
     check_released();
 }
 
@@ -926,22 +820,22 @@ TEST(gzip_memory_protection_and_usage) {
     reclaims = 0;
     run("gzip a");
     CHECK_HAS("gzip: not enough memory: needs ");
-    CHECK(card_find("/a") >= 0 && card_find("/a.gz") < 0);
+    CHECK(card_has("/a") && !card_has("/a.gz"));
     CHECK(reclaims > 0);                    // the directory tables were asked first (#1008)
     // With the tables' 32 KB the same gzip fits: given back, it runs.
     heap_free_now = 120 * 1024;
     reclaimable = 300 * 1024 - 120 * 1024;
     run("gzip a");
-    CHECK(card_find("/a.gz") >= 0);
+    CHECK(card_has("/a.gz"));
     run("gunzip a.gz");
-    CHECK(card_find("/a") >= 0 && card_find("/a.gz") < 0);
+    CHECK(card_has("/a") && !card_has("/a.gz"));
     reclaimable = 0;
     heap_free_now = 300 * 1024;
     CHECK(bigjob_try_begin("tar", NULL) == NULL);
     run("gzip a");
     CHECK_HAS("busy: tar is running in another shell\n");
     bigjob_end(NULL);
-    CHECK(card_find("/a") >= 0 && card_find("/a.gz") < 0);
+    CHECK(card_has("/a") && !card_has("/a.gz"));
     card_put("/sys/r", "text.txt");
     sh.io = &io_ssh;
     run("gzip /sys/r");
@@ -959,7 +853,45 @@ TEST(gzip_memory_protection_and_usage) {
     CHECK_HAS("usage: gunzip");
     card_put("/-k", "text.txt");
     run("gzip -- -k");
-    CHECK(card_find("/-k.gz") >= 0 && card_find("/-k") < 0);
+    CHECK(card_has("/-k.gz") && !card_has("/-k"));
+    check_released();
+}
+
+// The file layer is asked as the shell (files_cred()): the console writes, renames and deletes
+// under /sys, where the layer would refuse an SSH shell's cred.
+TEST(gunzip_and_gzip_change_a_protected_path_as_the_console) {
+    setup();
+    card_put("/sys/r.gz", "text.txt.gz");
+    run("gunzip /sys/r.gz");
+    CHECK(card_is("/sys/r", "text.txt"));
+    CHECK(!card_has("/sys/r.gz"));
+    run("gzip /sys/r");
+    CHECK(card_has("/sys/r.gz") && !card_has("/sys/r"));
+    CHECK(gunzips_to("/sys/r.gz", "text.txt"));
+    check_released();
+}
+
+// Decision 25 (docs/design/ext4.md §12): a path with ':' (FatFs's drive prefix) or a control
+// character (where FatFs ended the path) is an invalid name, refused before the card is asked.
+TEST(a_colon_or_a_control_character_is_an_invalid_name) {
+    setup();
+    run("gunzip a:b.gz");
+    CHECK_HAS("gunzip: a:b.gz: invalid name\n");
+    run("zcat a\001.gz");
+    CHECK_HAS("zcat: a\001.gz: invalid name\n");
+    run("gzip a:b");
+    CHECK_HAS("gzip: a:b: invalid name\n");
+    check_released();
+}
+
+// The root is not looked up for gzip's directory check, as f_stat() refused it (FatFs reads no
+// entry for it): gzip goes on to the output's name as before, where the layer's stat would have
+// called the root a directory.
+TEST(gzip_of_the_root_says_what_it_said) {
+    setup();
+    run("gzip /");
+    CHECK_HAS("gzip: /: path too long\n");
+    CHECK(!strstr(out, "is a directory"));
     check_released();
 }
 
@@ -1006,7 +938,7 @@ TEST(gunzip_and_zcat_decode_a_pipe_to_their_output) {
         CHECK_EQ(in_pos, zlen);
         CHECK_EQ(failed_calls, 0);
         CHECK_EQ(messages, 0);
-        CHECK(card_find("/-") < 0 && card_find("/-.part") < 0);
+        CHECK(!card_has("/-") && !card_has("/-.part"));
         check_released();
     }
     pipe_reset();
@@ -1081,14 +1013,14 @@ TEST(gzip_encodes_a_pipe_and_c_a_file) {
     out_piped = true;
     run("gzip -c t");
     CHECK(gunzips_back((const uint8_t *)out, out_len, text, tlen));
-    CHECK(card_find("/t") >= 0 && card_find("/t.gz") < 0 && card_find("/t.gz.part") < 0);
+    CHECK(card_has("/t") && !card_has("/t.gz") && !card_has("/t.gz.part"));
     check_released();
 
     setup();
     card_put("/t.gz", "text.txt.gz");
     run("gunzip -c t.gz");                  // to the output; the input stays
     CHECK_EQ(out_len, tlen);
-    CHECK(card_find("/t.gz") >= 0 && card_find("/t") < 0);
+    CHECK(card_has("/t.gz") && !card_has("/t"));
     check_released();
     pipe_reset();
 }
@@ -1187,7 +1119,10 @@ TEST_MAIN(
     RUN(gunzip_many_files_keep_the_starting_directory);
     RUN(gzip_does_not_replace_without_f);
     RUN(gzip_ctrl_c_and_card_full_leave_no_part);
+    RUN(gunzip_and_gzip_change_a_protected_path_as_the_console);
+    RUN(a_colon_or_a_control_character_is_an_invalid_name);
+    RUN(gzip_of_the_root_says_what_it_said);
     RUN(gzip_memory_protection_and_usage);
-    card_clear();
+    fs_mem_reset();
     free(out);
 )

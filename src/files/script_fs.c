@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `sh <file>` on the SD card: the FatFs side of shell scripts (shell/script.h).
+// `sh <file>` on the SD card: the card's side of shell scripts (shell/script.h), through the file
+// layer.
 
 #include "files/script_fs.h"
 
-#include "ff.h"
-
 #include "core/heaptag.h"
 #include "files/files.h"
+#include "files/holds.h"
 #include "files/path.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
 #include "shell/script.h"
 
 static bool script_resolve(shell_t *sh, const char *name, char *path, size_t size) {
@@ -21,46 +22,74 @@ static bool script_resolve(shell_t *sh, const char *name, char *path, size_t siz
     return sdcard_mount(sh);
 }
 
-// Open, read, close: no FIL is held between two lines (FF_FS_LOCK, script.h).
-static int script_read_at(const char *path, uint32_t off, char *buf, size_t len, script_id_t *id,
-                          const char **why) {
-    FILINFO fi;
-    FRESULT fr = f_stat(path, &fi);
-    if (fr == FR_OK && (fi.fattrib & AM_DIR)) {
+// What `path` is: FS_OK and whether it is a directory and its time, or why not. The fs_stat_t
+// (288 bytes) is this frame's alone, not under the open and the read that follow.
+static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const char *path,
+                                                  bool *dir, int64_t *mtime) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    if (err != FS_OK)
+        return err;
+    // A directory named by itself, which after path_resolve() is the root alone: FatFs's f_stat()
+    // reads no entry for it and said FR_INVALID_NAME ("invalid name", not "is a directory"),
+    // where the layer gives an unnamed directory.
+    if (st.kind == FS_KIND_DIR && !st.name[0])
+        return FS_INVAL;
+    *dir = st.kind == FS_KIND_DIR;
+    *mtime = st.mtime;
+    return FS_OK;
+}
+
+// Open, read, close: no handle is held between two lines (FF_FS_LOCK, script.h). Read as the
+// shell the script runs in (files_cred()): the cred says whose handle it is; reading needs no
+// right.
+static int script_read_at(const shell_t *sh, const char *path, uint32_t off, char *buf,
+                          size_t len, script_id_t *id, const char **why) {
+    const fs_cred_t *who = files_cred(sh);
+    bool dir = false;
+    int64_t mtime = 0;
+    fs_err_t err = stat_at(who, path, &dir, &mtime);
+    if (err == FS_OK && dir) {
         *why = "is a directory";
         return -1;
     }
-    FIL *f = NULL;
-    if (fr == FR_OK) {
-        // DMA target: a FIL (psram.md §3.2)
-        f = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*f));
-        if (!f) {
-            *why = "out of memory";
-            return -1;
-        }
-        fr = f_open(f, path, FA_READ);
+    if (err != FS_OK) {
+        *why = fs_strerror(err);
+        return -1;
     }
-    if (fr != FR_OK) {
-        *why = files_error(fr);
+    // DMA target: the FIL inside the handle (psram.md §3.2)
+    fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*f));
+    if (!f) {
+        *why = "out of memory";
+        return -1;
+    }
+    err = fs_open(f, who, path, FS_O_READ);
+    if (err != FS_OK) {
+        *why = fs_strerror(err);
         heap_release(HEAP_FILES, f);
         return -1;
     }
+    // The identity (decision 23): over FatFs the first data cluster, 0 for an empty file, and
+    // gen 0; with the size and the time, which FatFs keeps to 2 s.
+    fs_id_t fid;
+    fs_file_id(f, &fid);
     id->card = files_card();
-    id->cluster = (uint32_t)f->obj.sclust;
-    FSIZE_t size = f_size(f);                   // 64-bit on exFAT: past 4 GiB, said as
+    id->ino = fid.ino;
+    id->gen = fid.gen;
+    uint64_t size = fs_size(f);                 // 64-bit on exFAT: past 4 GiB, said as
     id->size = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;    // the most (over the cap)
-    id->date = (uint32_t)fi.fdate << 16 | fi.ftime;
-    UINT br = 0;
-    fr = f_lseek(f, off);
-    if (fr == FR_OK)
-        fr = f_read(f, buf, (UINT)len, &br);
-    f_close(f);
+    id->mtime = mtime;
+    size_t got = 0;
+    err = fs_seek(f, off);
+    if (err == FS_OK)
+        err = fs_read(f, buf, len, &got);
+    fs_close(f);
     heap_release(HEAP_FILES, f);
-    if (fr != FR_OK) {
-        *why = files_error(fr);
+    if (err != FS_OK) {
+        *why = fs_strerror(err);
         return -1;
     }
-    return (int)br;
+    return (int)got;
 }
 
 static const script_fs_t script_fs = {script_resolve, script_read_at};

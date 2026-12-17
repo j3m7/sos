@@ -3,8 +3,9 @@
 //
 // Syncing one folder to the card (docs/design/email-sync.md §5), phase 2c: read-only on the
 // server (EXAMINE; local changes are pushed from phase 2d on). Over a logged-in session
-// (mail/session.h) and FatFs, so the host tests run it against a scripted server on a RAM-disk
-// card; the paths come from the caller (core/cardpaths.h on the board).
+// (mail/session.h) and the file layer (src/fs), so the host tests run it against a scripted
+// server on a RAM-disk card; the paths come from the caller (core/cardpaths.h on the board), and
+// so does the cred every file call goes as (opts.who).
 //
 //   1. The Maildir <maildir>/{tmp,new,cur} and the state's directory are made if missing; files
 //      left in tmp/ by a cut sync are deleted. The folder's state is read (a file that doesn't
@@ -39,7 +40,7 @@
 //      far stays valid, and the next sync goes on (the reconcile pass then waits for a sync that
 //      completes).
 //
-// Every step is bounded: one FatFs call or one session step at a time.
+// Every step is bounded: one file call or one session step at a time.
 
 #ifndef SOS_MAIL_SYNC_H
 #define SOS_MAIL_SYNC_H
@@ -48,7 +49,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "ff.h"
+#include "fs/fs.h"
 #include "mail/session.h"
 #include "mail/state.h"
 
@@ -86,6 +87,10 @@
 typedef enum { MAIL_SYNC_RUNNING, MAIL_SYNC_DONE, MAIL_SYNC_FAILED } mail_sync_result_t;
 
 typedef struct {
+    // Who asks (docs/design/ext4.md §4.6 rule 9): the shell that started the sync (mail_cmd.c:
+    // files_cred() of `mail sync`'s shell, cron's runner included), for every file call of the
+    // sync, its stages too. Never NULL (mail_sync_start() refuses it).
+    const fs_cred_t *who;
     const char *folder;             // the server's name (as LIST gave it)
     size_t folder_len;
     const char *maildir;            // where the folder's Maildir goes ("/var/mail/work/.Sent")
@@ -100,9 +105,9 @@ typedef struct {
     // on at or past deadline_ms, on the clock mail_sync_step() is given (now_ms).
     bool deadline;
     uint32_t deadline_ms;
-    // The card the sync began on: card_gen() (sdcard_generation()) must still say gen before
-    // each step, else the sync fails at once and writes nothing more: another card (or the same
-    // one mounted again) is not where its open files and its state belong. NULL: not checked.
+    // The card the sync began on: card_gen() (files_card_last()) must still say gen before each
+    // step, else the sync fails at once and writes nothing more: another card (or the same one
+    // mounted again) is not where its open files and its state belong. NULL: not checked.
     uint32_t (*card_gen)(void);
     uint32_t gen;
     // Pushing local changes (2d, email-sync.md §6a). Names as LIST gave them; the caller passes

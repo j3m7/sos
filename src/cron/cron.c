@@ -11,6 +11,7 @@
 
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "cron/cron_port.h"
 #include "cron/cron_sched.h"
 #include "files/fsops.h"
@@ -46,7 +47,7 @@ typedef struct {
 } entry_t;
 
 typedef struct {
-    shell_t sh;                     // the runner: bound to cron_io, admin = false
+    shell_t sh;                     // the runner: bound to cron_io, console = false
     shell_sub_t sub;                // the entry's line, an inner line (#685)
     char what[SHELL_LINE_MAX + 1];  // the line, for messages (sub.line is split into words)
     bool lua;                       // a Lua task (`lua <file>`): no shell, a script on core 1
@@ -411,7 +412,7 @@ static const shell_io_t cron_io = {
     .write = cron_write,
     .logout = NULL,
     .crlf = false,
-    .admin = false,
+    .console = false,
     .write_space = cron_space,
     .columns = cron_columns,
 };
@@ -506,11 +507,12 @@ static void latch_marker(void) {
 // Starts entry n now; a refusal (no memory, a Lua script that can't start) is logged.
 static void task_start(unsigned n) {
     latch_marker();
+    loop_due_now();                 // its first step, or the next in the queue
     entry_t *e = &tab[n - 1];
     char shown[WHAT_SHOWN + 1];
     what_shown(e->what, shown, sizeof(shown));
     // Bulk (docs/design/psram.md §5), though it embeds a shell (§3.3 keeps shells internal): this
-    // one is never typed into (cron_io reads nothing, admin false), its line is the table's from
+    // one is never typed into (cron_io reads nothing, console false), its line is the table's from
     // the card, and its output goes to the log through out[], so nothing secret enters it:
     // shell_end()'s wipe is every shell's teardown, here of buffers nothing typed into. No member
     // is a file's buffer (§3.2), and it is used on the main loop only, a Lua task's script on
@@ -607,9 +609,12 @@ static void task_step(void) {
         return;
     }
     FSOPS_LINE(run->what);
+    run->sh.job.wait = (shell_wait_t){0};
     shell_sub_result_t res = shell_sub_step(&run->sh, &run->sub, false);
     if (res != SHELL_SUB_RUNS)
         task_end(res);
+    else
+        shell_job_due(&run->sh);        // stepped every pass; the passes come as its wait says
 }
 
 // Entry n is skipped while cron is off: said once per entry in an off period.
@@ -688,6 +693,18 @@ static void check_marker(void) {
             n, crash, n, n, why ? "; not saved: " : "", why ? why : "");
 }
 
+// The loop's next pass by cron's next time but the minute (wake-on-event.md §2.1): the table's
+// retry, the task's limit, a Lua task's stop grace. A Lua task's end wakes the loop (core 1).
+static void poll_due(void) {
+    if (st.unread)
+        loop_due(st.unread_us + CRON_RETRY_US);
+    if (!run)
+        return;
+    loop_due(run->start_us + (uint64_t)run->limit * 60u * 1000000u);
+    if (run->lua && run->stop[0])
+        loop_due(run->stop_us + CRON_LUA_GRACE_S * 1000000ull);
+}
+
 void cron_poll(void) {
     latch_marker();
     uint32_t card = cron_port_card();
@@ -713,11 +730,13 @@ void cron_poll(void) {
     if (!cron_port_off())
         for (int i = 0; i < CRON_MAX; i++)
             tab[i].off_said = false;
+    poll_due();
     if (!cron_port_clock_checked()) {
         st.clock.set = false;
         st.minute = -1;
         return;
     }
+    loop_due(cron_port_next_minute_us());   // the next minute's tick
     int64_t now = cron_port_now();
     int64_t minute = now >= 0 ? now / 60 : -1 - (-1 - now) / 60;
     if (minute == st.minute)
@@ -975,7 +994,7 @@ static const char *add_check(const char *what, char *why, size_t size) {
                 return why;
             }
     }
-    const char *bad = shell_sub_check_as(false, what, why, size);
+    const char *bad = shell_sub_check_as(0, what, why, size);
     if (bad)
         return bad;
     snprintf(text, sizeof(text), "%s", what);
@@ -1196,7 +1215,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
                           "on | off]  (man cron)\n");
         return;
     }
-    if (!shell_require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     if (!strcmp(sub, "add")) {
         add(sh, argc, argv);
@@ -1260,9 +1279,9 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
 }
 
 static const shell_word_t cron_words[] = {
-    {"status", NULL, 0}, {"stop", NULL, 0},     {"add", NULL, SHELL_ADMIN},
-    {"del", NULL, SHELL_ADMIN}, {"run", NULL, SHELL_ADMIN}, {"enable", NULL, SHELL_ADMIN},
-    {"disable", NULL, SHELL_ADMIN}, {"on", NULL, SHELL_ADMIN}, {"off", NULL, SHELL_ADMIN},
+    {"status", NULL, 0}, {"stop", NULL, 0},     {"add", NULL, SHELL_ROOT},
+    {"del", NULL, SHELL_ROOT}, {"run", NULL, SHELL_ROOT}, {"enable", NULL, SHELL_ROOT},
+    {"disable", NULL, SHELL_ROOT}, {"on", NULL, SHELL_ROOT}, {"off", NULL, SHELL_ROOT},
     {NULL, NULL, 0},
 };
 

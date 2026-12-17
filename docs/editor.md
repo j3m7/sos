@@ -43,6 +43,46 @@ Ctrl-L. UTF-8 is fine, wide characters take two columns, and CRLF line ends are 
 The keys and details are in the manual page [man/edit.txt](../man/edit.txt) and
 [`src/edit/`](../src/edit/README.md).
 
+### Opening the editor from a program
+
+For developers: a command or a full-screen view can open the editor on text of its own (a mail
+draft, a note) and get the text back, through `src/edit/fsedit.h`. The program supplies two
+callbacks and the editor does the rest: keys, the screen, the message line, search and replace,
+the clipboard.
+
+```c
+static void draft_save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
+    size_t pos = 0, n;                      // Ctrl-S: the text, a piece at a time
+    while ((n = editor_export(fsedit_editor(v), &pos, buf, cap)) > 0)
+        my_store(arg, buf, n);
+    fsedit_saved(v, true, "draft saved");   // or false and why: the text stays "modified"
+}
+
+static void draft_closed(void *arg, int ended, bool cancelled) {
+    // ended: FSEDIT_SAVED and FSEDIT_DISCARDED flags; neither when nothing was changed
+    my_free(arg);
+}
+
+static const fsedit_client_t draft_client = {.save = draft_save, .closed = draft_closed};
+
+// From a view's key handler, over that view:
+fsedit_why_t why;
+fsedit_t *v = fsedit_new(&draft_client, my_state);
+if (v && fsedit_open_text(v, "draft", text, len, MY_MOST_BYTES, &why) && fsedit_show(v, h))
+    return;                                 // the host owns it now; `closed` comes later
+fsedit_discard(v);                          // not shown: still ours; say fsedit_why_text()
+```
+
+- **A command** (not yet full screen) takes the host first, `fshost_new()`, then does the same
+  and ends with `fsedit_run(v, h, sh)`: that is `edit` (`src/edit/edit.c`), whose `save` writes
+  the file.
+- **A view that opened it** also gets the `ended` flags as its `result` from the host, after
+  `closed`, and is redrawn.
+- **Memory:** the text plus up to 32 KB of typing room, all taken at once when it opens, and
+  never from the 64 KB the heap keeps for TLS. A refusal carries the sizes (`fsedit_why_t`).
+- **A file too big for a buffer** in the program: `fsedit_open()` returns the editor's own
+  buffer to read into, then `fsedit_opened()`.
+
 ## Pager
 
 `more <file>` reads a file of any size a screen at a time (a 16 KB window of it is in memory),

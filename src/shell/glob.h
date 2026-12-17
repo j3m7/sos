@@ -11,15 +11,16 @@
 // - `*` matches any run of characters, including none; `?` matches one character. A character
 //   is a UTF-8 code point; a byte that doesn't start or continue a valid sequence counts as one
 //   character of its own.
-// - Every other character matches itself, compared through `fold`: the board folds with FatFs's
-//   ff_wtoupper(), so a pattern matches exactly the names that opening it would find.
+// - Every other character matches itself, compared through `fold`: the board folds with the
+//   file layer's fs_name_fold() (over FatFs, its ff_wtoupper()), so a pattern matches exactly
+//   the names that opening it would find.
 // - A name starting with `.` matches only a pattern starting with `.` (POSIX), so `*` never
 //   matches `.profile`. `/` gets no special treatment: callers pass one component.
 
 #include <stdbool.h>
 #include <stdint.h>
 
-// A code point's case-folded form (ff_wtoupper() on the board; any fold on the host).
+// A code point's case-folded form (fs_name_fold() on the board; any fold on the host).
 typedef uint32_t (*glob_fold_fn)(uint32_t c);
 
 // Does `name` match `pattern`?

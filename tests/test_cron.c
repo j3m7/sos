@@ -122,6 +122,9 @@ bool cron_port_clock_checked(void) {
 int64_t cron_port_now(void) {
     return now_t;
 }
+uint64_t cron_port_next_minute_us(void) {
+    return 0;
+}
 static int64_t dst_at;               // non-zero: dst_step more from then on (a DST change)
 static int32_t dst_step = 3600;
 int32_t cron_port_offset(int64_t t) {
@@ -281,7 +284,7 @@ const char *cron_port_crash(void) {
     return crash;
 }
 const char *cron_port_session(const shell_t *s) {
-    return s->io->admin ? "console" : "ssh test";
+    return s->io->console ? "console" : "ssh test";
 }
 // Lua tasks: what was started, its state, stops asked for.
 static const char *lua_refuse;
@@ -346,15 +349,15 @@ static int chan_none(void *ctx) {
 }
 
 static const shell_io_t io_console = {.name = "console", .read = chan_read, .write = chan_write,
-                                      .admin = true, .columns = chan_none};
+                                      .console = true, .columns = chan_none};
 static const shell_io_t io_ssh = {.name = "ssh", .read = chan_read, .write = chan_write,
                                   .columns = chan_none};
 
 static chan_t con_chan, ssh_chan;
 static shell_t con, ssh;
 
-bool shell_require_admin(shell_t *s) {
-    if (s->io->admin)
+bool shell_require_root(shell_t *s) {
+    if (s->io->console)
         return true;
     shell_eprintf(s, "only on the serial console\n");
     return false;
@@ -427,7 +430,7 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         return true;
     }
     if (!strcmp(argv[0], "pwdx")) {
-        shell_printf(s, "cwd %s admin %d\n", s->cwd, s->io->admin);
+        shell_printf(s, "cwd %s admin %d\n", s->cwd, s->io->console);
         return true;
     }
     if (!strcmp(argv[0], "admincmd") || !strcmp(argv[0], "screen")) {
@@ -437,12 +440,12 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
     return false;
 }
 
-static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_ADMIN}, {"show", NULL, 0},
+static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_ROOT}, {"show", NULL, 0},
                                          {NULL, NULL, 0}};
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_cmds[] = {
     H("sh"), H("say"), H("reboot"), H("fails"), H("slow"), H("ask"), H("flood"), H("pwdx"),
-    {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN},
+    {"admincmd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN},
     {"conf", NULL, NULL, adm_words, SHELL_HIDDEN},
     {"screen", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_cmds, cron_commands, NULL};
@@ -684,7 +687,7 @@ TEST(add_checks) {
     CHECK_EQ(tab_writes, 0);
     CHECK(says(&con, &con_chan, "cron", "cron: no entries"));
     // The console's own shell keeps its rights after a refused add.
-    CHECK(con.io == &io_console && con.io->admin);
+    CHECK(con.io == &io_console && con.io->console);
     CHECK(says(&con, &con_chan, "cron add every 1m -- sh /var/conf/ok.sh", "entry 1 added"));
     CHECK(says(&con, &con_chan, "cron add every 1m -- conf show", "entry 2 added"));
 

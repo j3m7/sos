@@ -31,14 +31,15 @@
 #include <wolfssl/wolfcrypt/sha256.h>
 
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "files/bigjob.h"
 #include "files/sha256hw.h"
 #if SOS_HAVE_FILES                  // with no card, only `fetch <url> -`
-#include "ff.h"
 #include "files/files.h"
 #include "files/partname.h"
 #include "files/path.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
 #endif
 #include "net/fetchline.h"
 #include "net/http.h"
@@ -50,10 +51,13 @@
 #define BUF_SIZE      4096          // body bytes gathered before each write
 #define STEP_US       20000         // work per job step, as the file commands
 #define WAIT_SAY_US   2000000       // nothing yet after this long: say what it waits for
+// Waiting for the network: at the latest after this, for the progress line and the timeouts
+// (http.c): data, room and the end wake the loop, those don't.
+#define NET_WAIT_US   500000
 #define TYPE_MAX      64            // a longer Content-Type isn't shown in the status line
 #define ERROR_BODY    256           // body bytes shown after a status that isn't 2xx
 #if SOS_HAVE_FILES
-#define NAME_MAX_UTF8 (FF_MAX_LFN * 3 + 1)
+#define NAME_MAX_UTF8 (PARTNAME_UNITS * 3 + 1)    // the longest name, 3 bytes a UTF-16 unit
 #endif
 #define PLAIN_WARNING "http: not encrypted; check its hash\n"
 
@@ -73,7 +77,8 @@ typedef struct {
     bool open;                      // f is open
     bool created;                   // this job created the .part (and still owns it)
     bool kept;                      // install() kept the .part and said where it is
-    FIL f;
+    fs_file_t f;                    // the .part, through the file layer as `who`
+    const fs_cred_t *who;           // files_cred() of the shell it started from, for the job
     char path[PATH_LEN];
     char part[PATH_LEN];
     files_hold_t hold;              // the files hold (files.h), given back at the end
@@ -207,16 +212,15 @@ static void put_out(shell_t *sh, fetch_job_t *j, size_t n) {
 }
 
 #if SOS_HAVE_FILES
-// Write the gathered body to the .part, hashing it. FR_OK, or why not.
-static FRESULT flush(fetch_job_t *j) {
+// Write the gathered body to the .part, hashing it. FS_OK, or why not: a short write is
+// FS_NOSPC, the card full.
+static fs_err_t flush(fetch_job_t *j) {
     if (!j->buf_len)
-        return FR_OK;
-    UINT bw;
-    FRESULT fr = f_write(&j->f, j->u.buf, (UINT)j->buf_len, &bw);
-    if (fr == FR_OK && bw != j->buf_len)
-        fr = FILES_FULL;                        // card full
-    if (fr != FR_OK)
-        return fr;
+        return FS_OK;
+    size_t put;
+    fs_err_t err = fs_write(&j->f, j->u.buf, j->buf_len, &put);
+    if (err != FS_OK)
+        return err;
     hash(j, j->u.buf, j->buf_len);
     j->written += j->buf_len;
     j->buf_len = 0;
@@ -281,12 +285,12 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
         print_summary(sh, j);
 #if SOS_HAVE_FILES
     } else if (how == END_DONE) {
-        FRESULT fr = flush(j);
-        FRESULT cr = f_close(&j->f);
+        fs_err_t err = flush(j);
+        fs_err_t cr = fs_close(&j->f);
         j->open = false;
-        if (fr == FR_OK)
-            fr = cr;
-        why = fr == FR_OK ? install(sh, j) : files_error(fr);
+        if (err == FS_OK)
+            err = cr;
+        why = err == FS_OK ? install(sh, j) : fs_strerror(err);
         if (why) {
             how = END_FAILED;
             shell_eprintf(sh, "fetch: %s: %s\n", j->path, why);
@@ -301,11 +305,11 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
     }
 #if SOS_HAVE_FILES
     if (j->open) {
-        f_close(&j->f);
+        fs_close(&j->f);                        // on a changed card: FS_STALE, nothing to do
         j->open = false;
     }
     if (how != END_DONE && j->created && !files_card_changed(j->hold))
-        f_unlink(j->part);                      // a cut download never looks finished (unless
+        fs_remove(j->who, j->part);             // a cut download never looks finished (unless
                                                 // the name is on another card now, #446)
     bool kept = j->kept;
 #else
@@ -350,13 +354,12 @@ static bool headers_in(shell_t *sh, fetch_job_t *j) {
     if (!j->to_out) {
         // A new file only: a .part already there is someone's file, not ours to truncate or
         // remove (#556).
-        FRESULT fr = f_open(&j->f, j->part, FA_WRITE | FA_CREATE_NEW);
-        if (fr != FR_OK) {
-            if (fr == FR_EXIST)
+        fs_err_t err = fs_open(&j->f, j->who, j->part, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+        if (err != FS_OK) {
+            if (err == FS_EXIST)
                 files_part_exists(sh, "fetch", j->part);
             else
-                shell_eprintf(sh, "fetch: %s: %s\n", j->part,
-                              files_error_at(fr, FILES_CREATE, j->part));
+                shell_eprintf(sh, "fetch: %s: %s\n", j->part, fs_strerror(err));
             return false;
         }
         j->open = j->created = true;
@@ -412,7 +415,8 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
         return finish(sh, j, END_FAILED, FILES_CARD_CHANGED);
 #endif
     uint64_t t0 = time_us_64();
-    while (time_us_64() - t0 < STEP_US) {
+    enum { NEXT_NOW, NEXT_ROOM, NEXT_NET } next = NEXT_NOW;   // what ended the step's rounds
+    for (unsigned round = 0; loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
         if (j->phase == F_HEADERS) {
             http_state_t s = http_poll(j->req);
             report_hops(sh, j);
@@ -420,6 +424,7 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
                 return finish(sh, j, END_FAILED, http_error(j->req));
             if (s < HTTP_BODY) {
                 say_waiting(sh, j, s);
+                shell_job_wait_event(sh, WAKE_NET, time_us_64() + NET_WAIT_US);
                 return true;
             }
             if (!headers_in(sh, j))
@@ -432,8 +437,10 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
             int space = shell_write_space(sh);
             if (!shell_output_piped(sh))
                 space /= 2;                     // the terminal: room for "\n" -> "\r\n"
-            if (space <= 0)
+            if (space <= 0) {
+                next = NEXT_ROOM;
                 break;
+            }
             if ((size_t)space < want)
                 want = (size_t)space;
         }
@@ -443,8 +450,10 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
                 return finish(sh, j, END_FAILED, http_error(j->req));
             return finish(sh, j, END_DONE, NULL);
         }
-        if (n == 0)
+        if (n == 0) {
+            next = NEXT_NET;
             break;
+        }
         j->received += (size_t)n;
         if (j->to_out) {
             put_out(sh, j, (size_t)n);
@@ -453,13 +462,20 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
 #if SOS_HAVE_FILES
         j->buf_len += (size_t)n;
         if (j->buf_len == sizeof(j->u.buf)) {
-            FRESULT fr = flush(j);
-            if (fr != FR_OK)
-                return finish(sh, j, END_FAILED, files_error(fr));
+            fs_err_t err = flush(j);
+            if (err != FS_OK)
+                return finish(sh, j, END_FAILED, fs_strerror(err));
         }
 #endif
     }
     draw_progress(sh, j);
+    // Data, room and the server's end wake the loop; the timeouts and the progress line don't.
+    if (next == NEXT_ROOM)
+        shell_job_wait_room(sh, time_us_64() + SHELL_WAIT_MAX_US);
+    else if (next == NEXT_NET)
+        shell_job_wait_event(sh, WAKE_NET, time_us_64() + NET_WAIT_US);
+    else
+        shell_job_ready(sh);                    // the budget ran out, or someone typed
     return true;
 }
 
@@ -474,6 +490,16 @@ static void usage(shell_t *sh) {
 }
 
 #if SOS_HAVE_FILES
+// What is at `path`, as `who` sees it: FS_OK and its kind, or why not. Not inlined: the
+// fs_stat_t (288 bytes) is in this frame only, not in fetch_command()'s under the job's start.
+static __attribute__((noinline)) fs_err_t kind_at(const fs_cred_t *who, const char *path,
+                                                  uint8_t *kind) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    *kind = err == FS_OK ? st.kind : FS_KIND_OTHER;
+    return err;
+}
+
 // Where the body goes: <file>, the URL's name inside <file> if it's a directory, or the URL's
 // name in the working directory. Fills j->path and j->part; false after saying why.
 static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
@@ -487,17 +513,21 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
     }
     if (!sdcard_mount(sh))
         return false;
-    FILINFO fi;
-    bool dir = !strcmp(j->path, "/") || (f_stat(j->path, &fi) == FR_OK && (fi.fattrib & AM_DIR));
+    // The shell's cred, kept for the job's steps: the same whatever becomes of the session.
+    j->who = files_cred(sh);
+    uint8_t kind;
+    bool dir = !strcmp(j->path, "/") || (kind_at(j->who, j->path, &kind) == FS_OK &&
+                                         kind == FS_KIND_DIR);
     if (dir) {
         if (bad) {
             shell_eprintf(sh, "fetch: no file name from the URL (%s): give one after the URL\n",
                          bad);
             return false;
         }
-        char d[PATH_LEN];
-        strcpy(d, j->path);
-        if (!path_join(d, name, j->path, PATH_LEN)) {
+        // The directory's path, copied into j->part (part_name() fills it below): no second
+        // PATH_LEN buffer in this frame, which inlines into fetch_command()'s above kind_at().
+        strcpy(j->part, j->path);
+        if (!path_join(j->part, name, j->path, PATH_LEN)) {
             shell_eprintf(sh, "fetch: path too long\n");
             return false;
         }
@@ -510,8 +540,8 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
         shell_eprintf(sh, "fetch: %s: not allowed to change this path\n", j->path);
         return false;
     }
-    if (f_stat(j->path, &fi) == FR_OK) {
-        if (fi.fattrib & AM_DIR) {
+    if (kind_at(j->who, j->path, &kind) == FS_OK) {
+        if (kind == FS_KIND_DIR) {
             shell_eprintf(sh, "fetch: %s: is a directory\n", j->path);
             return false;
         }
@@ -557,7 +587,7 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
-    // DMA target: embeds a FIL (psram.md §3.2)
+    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
     fetch_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "fetch: out of memory\n");

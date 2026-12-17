@@ -82,6 +82,19 @@ static int auth_cb(void *ctx, const byte *login, word32 login_len, const byte *a
     return WOLFSSH_USERAUTH_INVALID_PUBLICKEY;
 }
 
+// The decision again where the signature has been verified (sshd.c's verified_cb): the login name
+// doesn't select a user here, every trusted key is root's.
+static bool verified_cb(void *ctx, const byte *login, word32 login_len, const byte *key,
+                        word32 key_len, uint16_t *user) {
+    (void)ctx; (void)login; (void)login_len;
+    for (size_t i = 0; i < NTRUSTED; i++)
+        if (key_len == trusted_len[i] && !memcmp(key, trusted[i], key_len)) {
+            *user = 0;
+            return true;
+        }
+    return false;
+}
+
 // server.c's log lines go to stderr with SSHD_TCP_LOG set (to see what a seed reaches).
 __attribute__((format(printf, 2, 3))) static void log_cb(int priority, const char *format, ...);
 static void log_cb(int priority, const char *format, ...) {
@@ -224,6 +237,7 @@ static void server_up(void) {
         abort();
     st->auth_enabled = true;
     st->auth_cb = auth_cb;
+    st->auth_verified_cb = verified_cb;
     st->log_cb = log_cb;
     st->allow_connect_cb = allow_connect_cb;
     st->banner = banner;

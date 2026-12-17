@@ -9,7 +9,8 @@
 // rounded up to whole clusters, plus each directory's own clusters). The second is what `sd`'s
 // free space goes by: with 32 KB clusters, thousands of small files take far more than their
 // bytes. A directory's own space is its recorded size (exFAT records one), rounded up to
-// clusters. The root directory's own space isn't counted.
+// clusters. The root directory's own space isn't counted. The walk reads the card through the
+// file layer as the shell (files_cred()).
 
 #include "files/du.h"
 
@@ -18,13 +19,13 @@
 
 #include "pico/stdlib.h"
 
-#include "ff.h"
-
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/walk.h"
+#include "fs/fs.h"
 #include "shell/progline.h"
 
 #define PATH_LEN  WALK_PATH_LEN
@@ -51,6 +52,7 @@ typedef struct {
     uint32_t cluster;
     unsigned files, dirs, unread;   // this argument's
     files_hold_t hold;
+    const fs_cred_t *who;       // the shell's (files_cred()): every walk is made as it
 } du_job_t;
 
 static uint64_t round_up(uint64_t n, uint32_t cluster) {
@@ -118,7 +120,7 @@ static bool next_arg(du_job_t *j) {
     if (++j->cur >= j->nargs)
         return false;
     memset(&j->walk, 0, sizeof(j->walk));
-    walk_start(&j->walk, j->path[j->cur]);  // fits: path_resolve() kept it under PATH_LEN
+    walk_start(&j->walk, j->who, j->path[j->cur]);  // fits: path_resolve() kept it under PATH_LEN
     j->files = j->dirs = j->unread = 0;
     j->shown = false;
     return true;
@@ -144,14 +146,14 @@ static bool du_end(shell_t *sh, du_job_t *j, const char *stopped) {
     return false;
 }
 
-static void on_file(du_job_t *j, const FILINFO *fi) {
+static void on_file(du_job_t *j, const fs_stat_t *st) {
     int d = walk_depth(&j->walk);
     j->files++;
     if (d == 0)                             // the argument is a file
         return;
     du_level_t *l = &j->level[d - 1];
-    l->bytes += fi->fsize;
-    l->used += round_up(fi->fsize, j->cluster);
+    l->bytes += st->size;
+    l->used += round_up(st->size, j->cluster);
 }
 
 static void on_enter(du_job_t *j) {
@@ -159,7 +161,7 @@ static void on_enter(du_job_t *j) {
     j->dirs++;
     du_level_t *l = &j->level[d - 1];
     memset(l, 0, sizeof(*l));
-    l->own = walk_dir_size(&j->walk);      // FILINFO's is 0 for a directory
+    l->own = walk_dir_size(&j->walk);      // fs_stat_t's is 0 for a directory over FatFs
 }
 
 // The directory just left (level d, now off the walk): its line, and its sums into its parent's.
@@ -201,20 +203,20 @@ static bool du_step(shell_t *sh, void *arg, bool cancel) {
     if (files_card_changed(j->hold))
         return du_end(sh, j, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();
-    for (int n = 0; n < STEP_MAX && time_us_64() - t0 < STEP_US; n++) {
-        if (shell_write_space(sh) < LINE_MAX)
+    for (int n = 0; n < STEP_MAX && loop_step_more(t0, time_us_64(), STEP_US, (unsigned)n); n++) {
+        if (!shell_job_room(sh, LINE_MAX))
             return true;                    // wait for the client to read
-        FILINFO fi;
+        fs_stat_t st;
         int err;
         int before = walk_depth(&j->walk);
-        walk_event_t e = walk_next(&j->walk, &fi, &err);
+        walk_event_t e = walk_next(&j->walk, &st, &err);
         switch (e) {
         case WALK_FILE:
-            on_file(j, &fi);
+            on_file(j, &st);
             if (walk_depth(&j->walk) == 0) {
                 char c[128];
                 counts(j, c, sizeof(c), NULL);
-                line(sh, j, fi.fsize, round_up(fi.fsize, j->cluster), j->arg[j->cur], c);
+                line(sh, j, st.size, round_up(st.size, j->cluster), j->arg[j->cur], c);
                 j->shown = true;
             }
             break;
@@ -226,12 +228,14 @@ static bool du_step(shell_t *sh, void *arg, bool cancel) {
             break;
         case WALK_ERROR:
             if (walk_depth(&j->walk) == 0 && !j->dirs && !j->files) {
-                say_error(sh, j->arg[j->cur], NULL, files_error(err));     // the argument
+                say_error(sh, j->arg[j->cur], NULL,                         // the argument
+                          fs_strerror((fs_err_t)err));
                 j->failed = true;
                 break;
             }
-            say_error(sh, walk_path(&j->walk), err == WALK_TOO_LONG ? fi.fname : NULL,
-                      err == WALK_TOO_LONG ? "path too long" : files_error(err));
+            say_error(sh, walk_path(&j->walk), err == WALK_TOO_LONG ? st.name : NULL,
+                      err == WALK_TOO_LONG ? "path too long"
+                                           : fs_strerror((fs_err_t)err));
             j->unread++;
             if (walk_depth(&j->walk) < before && walk_depth(&j->walk) > 0) {
                 // A directory that failed part way is off the walk without a WALK_LEAVE: what
@@ -250,7 +254,7 @@ static bool du_step(shell_t *sh, void *arg, bool cancel) {
             break;
         }
     }
-    shell_hurry(sh);                        // the walk goes on: no sleep (#1079)
+    shell_job_ready(sh);                    // the walk goes on: no sleep (#1079)
     return true;
 }
 
@@ -303,9 +307,12 @@ static void run_du(shell_t *sh, int argc, char **argv) {
     }
     j->summary = summary;
     j->exact = exact;
-    j->cluster = sdcard_cluster_bytes();
+    fs_volume_t vol;
+    fs_volume(&vol, 0, NULL);               // its unit stays 0 if the card went meanwhile
+    j->cluster = vol.unit;
     j->cur = 0;
-    walk_start(&j->walk, j->path[0]);
+    j->who = files_cred(sh);
+    walk_start(&j->walk, j->who, j->path[0]);
     j->hold = files_hold();
     shell_run_job(sh, du_step, j);
 }

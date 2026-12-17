@@ -5,8 +5,9 @@
 #define SOS_GLOB_FS_H
 
 // The SD card's directory reader for the shell's pattern expansion (shell/globexp.h,
-// docs/design/globbing.md §4.3): FatFs f_readdir() over long names, paths resolved against the
-// shell's working directory, case folded with ff_wtoupper().
+// docs/design/globbing.md §4.3): the file layer's fs_readdir() as the shell (files_cred()), over
+// FatFs its long names, paths resolved against the shell's working directory, case folded as
+// the card folds (fs_name_fold(): over FatFs, its ff_wtoupper()).
 
 #include "shell/globexp.h"
 #include "shell/shell.h"

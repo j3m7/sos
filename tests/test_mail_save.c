@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mail_save.c: `mail save` over real FatFs on a card in RAM (fsck_disk.c) with the
-// real staging helper: the bytes saved (base64, quoted-printable, as sent), the name (hostile
-// ones made one safe component in the account's directory), numbered names and -f, a forwarded
-// message whole, refusals, Ctrl-C leaving nothing, the lock released on every path.
+// src/mail/mail_save.c: `mail save` through the file layer over its card in memory
+// (src/fs/fs_mem.c; over ext4 as its twin) with the real staging helper: the bytes saved (base64, quoted-printable, as
+// sent), the name (hostile ones made one safe component in the account's directory), numbered
+// names and -f, a forwarded message whole, refusals, Ctrl-C leaving nothing, the lock released
+// on every path, the shell's cred.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -12,11 +13,11 @@
 #include <string.h>
 
 #include "core/heaptag.h"
-#include "ff.h"
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
-#include "fsck_disk.h"
+#include "fs/fs_backend.h"
+#include "fs/fs_mem.h"
 #include "mail/mail_cmd.h"
 #include "mail/mail_read.h"
 #include "mail/mail_save.h"
@@ -71,6 +72,10 @@ files_card_t files_card(void) {
 bool files_card_changed(files_card_t card) {
     return card != card_gen;
 }
+// files.c's rule: the console's cred for the console, else a user's.
+const fs_cred_t *files_cred(const shell_t *sh) {
+    return sh && sh->io && sh->io->console ? &FS_CONSOLE : &FS_USER;
+}
 // The files holds (tests/stub_sdcard_gen.c) count on sdcard_generation(): with holds_see_swap
 // they see the change too, as on the board; without, only the save's own releases (#849).
 extern int stub_holders, stub_bad_releases;
@@ -84,7 +89,7 @@ static int steps, cancel_at;
 static int make_at;                     // make make_path at this step (0: never)
 static const char *make_path;
 static void put_file(const char *path, const void *data, size_t n);
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
@@ -122,37 +127,43 @@ bool mail_msg_path(shell_t *sh, const char *cmd, const char *account, const char
 
 // --- a card ---------------------------------------------------------------------------------------
 
-static fsck_disk_t *disk;
+static bool card_made;
 static shell_t sh;
 
+// The layer's backend with the card it has: it is never mounted again here, so a swap the test
+// acts out (card_gen) is seen by mail_save.c and the holds, as before, while the layer still
+// sees the one mount (on the board both would see a new mount).
+static fs_card_t one_mount(void) {
+    return 1;
+}
+static fs_backend_t layer_backend;
+
 static void card(void) {
-    if (!disk) {
-        disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        CHECK(disk != NULL);
-        CHECK(fsck_disk_mount(disk));
-        CHECK(stage_make_layout(NULL) == FR_OK);
-        CHECK(f_mkdir("/var/mail/a") == FR_OK);
-        CHECK(f_mkdir("/var/mail/a/cur") == FR_OK);
+    if (!card_made) {
+        card_made = true;
+        fs_mem_reset();
+        fs_mem_set_capacity(4u << 20);
+        layer_backend = *fs_mem_own_lock(false);
+        layer_backend.card_id = one_mount;
+        fs_init(&layer_backend);            // stage.c's calls go through the layer to this card
+        CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/a"), FS_OK);
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/a/cur"), FS_OK);
     }
 }
 
 static void put_file(const char *path, const void *data, size_t n) {
-    FIL f;
-    UINT w;
-    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, data, (UINT)n, &w) == FR_OK && w == n);
-    CHECK(f_close(&f) == FR_OK);
+    CHECK_EQ(fs_mem_put(path, data, n), FS_OK);
 }
 
 static char *slurp(const char *path, size_t *len) {
-    FIL f;
-    if (f_open(&f, path, FA_READ) != FR_OK)
+    size_t n = 0;
+    char probe;
+    if (fs_mem_get(path, &probe, 0, &n) != FS_OK)       // the size alone
         return NULL;
-    size_t n = (size_t)f_size(&f);
     char *b = malloc(n + 1);
-    UINT got = 0;
-    CHECK(f_read(&f, b, (UINT)n, &got) == FR_OK && got == n);
-    f_close(&f);
+    size_t got = 0;
+    CHECK(fs_mem_get(path, b, n, &got) == FS_OK && got == n);
     b[n] = '\0';
     if (len)
         *len = n;
@@ -160,32 +171,32 @@ static char *slurp(const char *path, size_t *len) {
 }
 
 static unsigned count_dir(const char *dir) {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    static fs_stat_t st;
     unsigned n = 0;
-    if (f_opendir(&d, dir) != FR_OK)
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
         return 0;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
         n++;
-    f_closedir(&d);
+    fs_closedir(&d);
     return n;
 }
 
 static void clear_dir(const char *dir) {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    static fs_stat_t st;
     char path[300];
     for (bool more = true; more;) {
         more = false;
-        if (f_opendir(&d, dir) != FR_OK)
+        if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
             return;
-        if (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
-            snprintf(path, sizeof(path), "%s/%s", dir, fi.fname);
+        if (fs_readdir(&d, &st) == FS_OK && st.name[0]) {
+            snprintf(path, sizeof(path), "%s/%s", dir, st.name);
             more = true;
         }
-        f_closedir(&d);
+        fs_closedir(&d);
         if (more)
-            CHECK(f_unlink(path) == FR_OK);
+            CHECK_EQ(fs_remove(&FS_SYSTEM, path), FS_OK);
     }
 }
 
@@ -263,8 +274,8 @@ TEST(hostile_name_stays_in_the_directory) {
     char *b = slurp(SAVED "evil", NULL);
     CHECK(b && !strcmp(b, "raw bytes"));
     free(b);
-    FILINFO fi;
-    CHECK(f_stat("/sys/evil", &fi) != FR_OK);
+    fs_stat_t fi;
+    CHECK(fs_stat(&FS_SYSTEM, "/sys/evil", &fi) != FS_OK);
 }
 
 TEST(no_name_and_rfc822) {
@@ -283,13 +294,13 @@ TEST(existing_names_are_numbered_and_f_replaces) {
     CHECK(save(mixed, "2", false));
     CHECK(save(mixed, "2", false));
     CHECK(save(mixed, "2", false));
-    FILINFO fi;
-    CHECK(f_stat(SAVED "report-2.pdf", &fi) == FR_OK);
-    CHECK(f_stat(SAVED "report-3.pdf", &fi) == FR_OK);
+    fs_stat_t fi;
+    CHECK(fs_stat(&FS_SYSTEM, SAVED "report-2.pdf", &fi) == FS_OK);
+    CHECK(fs_stat(&FS_SYSTEM, SAVED "report-3.pdf", &fi) == FS_OK);
     put_file(SAVED "report.pdf", "old", 3);
     CHECK(save(mixed, "2", true));
-    CHECK_EQ(f_stat(SAVED "report.pdf", &fi), FR_OK);
-    CHECK_EQ(fi.fsize, 13u);
+    CHECK_EQ(fs_stat(&FS_SYSTEM, SAVED "report.pdf", &fi), FS_OK);
+    CHECK_EQ(fi.size, 13u);
     CHECK_EQ(count_dir("/var/mail/_saved/a"), 3u);
     // Every number taken: refused, nothing written.
     for (unsigned k = 4; k <= 99; k++) {
@@ -363,13 +374,13 @@ TEST(ctrl_c_leaves_nothing) {
         cancel_at = at[i];
         CHECK(!save(m, "1", false));
         cancel_at = 0;
-        FILINFO fi;
-        CHECK(f_stat(SAVED "big.bin", &fi) != FR_OK);
+        fs_stat_t fi;
+        CHECK(fs_stat(&FS_SYSTEM, SAVED "big.bin", &fi) != FS_OK);
         CHECK_EQ(count_dir("/var/mail/_saved/a"), 0u);
     }
     CHECK(save(m, "1", false));
-    FILINFO fi;
-    CHECK(f_stat(SAVED "big.bin", &fi) == FR_OK && fi.fsize == n);
+    fs_stat_t fi;
+    CHECK(fs_stat(&FS_SYSTEM, SAVED "big.bin", &fi) == FS_OK && fi.size == n);
     clear_dir("/var/mail/_saved/a");
     free(m);
 }
@@ -391,8 +402,8 @@ TEST(a_name_taken_during_the_save_is_kept) {
     CHECK_EQ(count_dir("/var/mail/_saved/a"), 1u);
     CHECK(save(m, "1", true));              // -f replaces it
     make_at = 0;
-    FILINFO fi;
-    CHECK(f_stat(SAVED "big.bin", &fi) == FR_OK && fi.fsize == 200 * 1024);
+    fs_stat_t fi;
+    CHECK(fs_stat(&FS_SYSTEM, SAVED "big.bin", &fi) == FS_OK && fi.size == 200 * 1024);
     CHECK_EQ(count_dir("/var/mail/_saved/a"), 1u);
     clear_dir("/var/mail/_saved/a");
     free(m);
@@ -404,18 +415,16 @@ TEST(card_full) {
     char *m = big_message(200 * 1024, &len);
     card();
     put_file(msg_for_lookup, m, len);
-    DWORD free_cl;
-    FATFS *fs;
-    CHECK(f_getfree("", &free_cl, &fs) == FR_OK);
-    uint64_t room = (uint64_t)free_cl * fs->csize * 512;
-    FIL f;
-    CHECK(f_open(&f, "/filler", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_lseek(&f, (FSIZE_t)(room - 64 * 1024)) == FR_OK);  // 64 KB left: not enough
-    CHECK(f_close(&f) == FR_OK);
+    uint64_t total, room;
+    CHECK_EQ(fs_space(&total, &room), FS_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/filler", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_seek(&f, room - 64 * 1024), FS_OK);    // 64 KB left: not enough
+    CHECK_EQ(fs_close(&f), FS_OK);
     CHECK(!save(m, "1", false));
     CHECK(strstr(said, "can't write on the card") != NULL);
     CHECK_EQ(count_dir("/var/mail/_saved/a"), 0u);
-    CHECK(f_unlink("/filler") == FR_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/filler"), FS_OK);
     free(m);
 }
 
@@ -441,6 +450,39 @@ TEST(opaque_and_unknown_encoding) {
     CHECK(b && !strcmp(b, "begin 644 u"));
     free(b);
     clear_dir("/var/mail/_saved/a");
+}
+
+// The save's calls go as its shell (files_cred()): into a directory only the console may change
+// (the protected /var/conf, never mail save's own /var/mail/_saved), an SSH shell's save makes
+// nothing and the console's writes the part, through /var/conf's own staging directory.
+TEST(a_save_goes_as_its_shell) {
+    card();
+    put_file(msg_for_lookup, mixed, strlen(mixed));
+    static const shell_io_t console_io = {.name = "console", .console = true};
+    shell_t user = {0}, console = {.io = &console_io};
+    shell_t *as[2] = {&user, &console};
+    for (int k = 0; k < 2; k++) {
+        said[0] = '\0';
+        failed_calls = 0;
+        CHECK(mail_lock_take());
+        mail_save_start(as[k], msg_for_lookup, "2", false, "/var/conf/saved");
+        CHECK(!locked);
+        CHECK_EQ(stub_holders, 0);
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        fs_stat_t fi;
+        if (k == 0) {
+            CHECK_EQ(failed_calls, 1);
+            CHECK(strstr(said, "mail save: can't make the directory for saved parts") != NULL);
+            CHECK(fs_stat(&FS_SYSTEM, "/var/conf/saved", &fi) != FS_OK);
+        } else {
+            CHECK_EQ(failed_calls, 0);
+            CHECK(strstr(said, "written to /var/conf/saved/report.pdf") != NULL);
+            CHECK(fs_stat(&FS_SYSTEM, "/var/conf/saved/report.pdf", &fi) == FS_OK && fi.size == 13);
+        }
+    }
+    CHECK_EQ(count_dir("/var/conf/tmp"), 0u);   // nothing left in its stage
+    clear_dir("/var/conf/saved");
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/var/conf/saved"), FS_OK);
 }
 
 // A card pulled and put back during a save: it stops with the reason, nothing written.
@@ -474,4 +516,5 @@ TEST_MAIN(
     RUN(card_full);
     RUN(card_changed);
     RUN(opaque_and_unknown_encoding);
+    RUN(a_save_goes_as_its_shell);
 )

@@ -7,7 +7,6 @@
 
 #include <string.h>
 
-#include "files/ffx.h"
 #include "files/holds.h"
 
 // The handle is open: hold the files layer until it closes (#849).
@@ -21,9 +20,9 @@ static void close_open(lua_held_t *h) {
     if (!h->open)
         return;
     if (h->kind == LUA_HELD_FILE)
-        f_close(&h->f);
+        fs_close(&h->f);
     else if (h->kind == LUA_HELD_DIR)
-        f_closedir(&h->d);
+        fs_closedir(&h->d);
     h->open = false;
     files_release(h->hold);
 }
@@ -89,7 +88,7 @@ static name_match_t name_match(const char *name, const char *fname) {
 void lua_held_removed(lua_held_t *h, const char *path) {
     if (!h->has_carry || !lua_held_is_child(h, path))
         return;
-    switch (name_match(strrchr(path, '/') + 1, h->carry.fname)) {
+    switch (name_match(strrchr(path, '/') + 1, h->carry.name)) {
     case NAME_OTHER:                    // the next page still starts with it
         break;
     case NAME_SAME:                     // gone: the open directory is already past it
@@ -102,8 +101,8 @@ void lua_held_removed(lua_held_t *h, const char *path) {
 }
 
 // Is `path` held as `kind`, on `card`? A held path on another card is let go: LUA_HELD_CARD_CHANGED.
-static FRESULT same(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t card,
-                    bool *held) {
+static int same(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t card,
+                bool *held) {
     *held = h->kind == kind && !strcmp(h->path, path);
     if (*held && h->card != card) {
         lua_held_release(h);
@@ -112,7 +111,7 @@ static FRESULT same(lua_held_t *h, lua_held_kind_t kind, const char *path, uint3
     }
     if (!*held)
         lua_held_release(h);
-    return FR_OK;
+    return FS_OK;
 }
 
 static void take(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t card) {
@@ -125,134 +124,167 @@ static void take(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t
     h->path[sizeof(h->path) - 1] = '\0';
 }
 
-FRESULT lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
-                      uint64_t now_us, void *buf, UINT cap, UINT *got) {
-    uint32_t id;
-    return lua_held_read_id(h, path, offset, card, now_us, 0, buf, cap, got, &id);
+int lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
+                  uint64_t now_us, void *buf, size_t cap, size_t *got) {
+    lua_file_mark_t mark;
+    return lua_held_read_id(h, path, offset, card, now_us, NULL, buf, cap, got, &mark);
 }
 
-FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
-                         uint64_t now_us, uint32_t expect, void *buf, UINT cap, UINT *got,
-                         uint32_t *id) {
+// `path`'s modification time, its halves xored (lua_file_mark_t), into *mtime. The fs_stat_t
+// (288 bytes) is this frame's alone, not under the open file's reads.
+static __attribute__((noinline)) fs_err_t mark_time(const char *path, uint32_t *mtime) {
+    fs_stat_t st;
+    *mtime = 0;
+    fs_err_t err = fs_stat(&FS_USER, path, &st);
+    if (err != FS_OK)
+        return err;
+    uint64_t t = (uint64_t)st.mtime;
+    *mtime = (uint32_t)(t ^ (t >> 32));
+    return FS_OK;
+}
+
+// Is the file as `now` found it not the one `was` (the previous chunk's mark) came from, for a
+// read at `offset` of a file `size` bytes long? (lua_held_read_id())
+static bool file_changed(const lua_file_mark_t *was, const lua_file_mark_t *now,
+                         uint64_t offset, uint64_t size) {
+    static const lua_file_mark_t none;
+    if (!was || !memcmp(was, &none, sizeof(none)))
+        return false;                           // nothing to compare (sos.read, require)
+    return was->ino != now->ino || was->gen != now->gen     // replaced
+           || offset > size                                  // cut below the place
+           || now->size < was->size                          // cut: no append shrinks it
+           || (now->size == was->size && now->mtime != was->mtime);    // rewritten in place
+}
+
+int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
+                     uint64_t now_us, const lua_file_mark_t *expect, void *buf, size_t cap,
+                     size_t *got, lua_file_mark_t *mark) {
     *got = 0;
-    *id = 0;
     bool held;
-    FRESULT fr = same(h, LUA_HELD_FILE, path, card, &held);
-    if (fr != FR_OK)
-        return fr;
+    int r = same(h, LUA_HELD_FILE, path, card, &held);
+    if (r != FS_OK)
+        return r;
     h->used_us = now_us;
     if (held && h->ended && offset == h->pos) {
-        *id = h->id;                            // the end, already reached: nothing more
-        return expect && h->id != expect ? LUA_HELD_FILE_CHANGED : FR_OK;
+        if (file_changed(expect, &h->mark, 0, 0))     // the end, already reached: nothing more
+            return LUA_HELD_FILE_CHANGED;
+        *mark = h->mark;
+        return FS_OK;
     }
     if (!held || !h->open) {                    // new, or closed (its end, or idle): open
         lua_held_release(h);
         take(h, LUA_HELD_FILE, path, card);
         h->used_us = now_us;
         h->opens++;
-        fr = f_open(&h->f, path, FA_READ);
-        if (fr != FR_OK) {
+        fs_err_t err = fs_open(&h->f, &FS_USER, path, FS_O_READ);
+        if (err != FS_OK) {
             h->kind = LUA_HELD_NONE;
-            return fr;
+            return err;
         }
         opened(h);
-        // The identity: the first cluster. An empty file has none (0), which reads as "no
-        // check" next time; harmless, as a loop over it ends at the end with its first chunk.
-        // A rewrite in place (`>` on the same name) that gets the same first cluster back goes
-        // unnoticed: FatFs's next-free hint makes that unlikely, not impossible.
-        h->id = h->f.obj.sclust;
+        // The mark (lua_file_mark_t). The time is read with the file open: nobody can open it
+        // to write meanwhile (FS_BUSY), so it is this open's.
+        fs_id_t fid = {0, 0};
+        fs_file_id(&h->f, &fid);
+        uint64_t size = fs_size(&h->f);
+        h->mark.ino = fid.ino;
+        h->mark.gen = fid.gen;
+        h->mark.size = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;
+        err = mark_time(path, &h->mark.mtime);
+        if (err != FS_OK) {
+            lua_held_release(h);
+            return err;
+        }
     }
-    if (expect && (h->id != expect || offset > f_size(&h->f))) {
+    if (file_changed(expect, &h->mark, offset, fs_size(&h->f))) {
         lua_held_release(h);                    // not the file the earlier chunks came from
         return LUA_HELD_FILE_CHANGED;
     }
-    *id = h->id;
+    fs_err_t err = FS_OK;
     if (offset != h->pos) {
-        fr = f_lseek(&h->f, offset);
-        if (fr == FR_OK)
+        err = fs_seek(&h->f, offset);       // past the end of a file open to read: at the end
+        if (err == FS_OK)
             h->pos = offset;
     }
-    if (fr == FR_OK)
-        fr = f_read(&h->f, buf, cap, got);
-    if (fr != FR_OK) {
+    if (err == FS_OK)
+        err = fs_read(&h->f, buf, cap, got);
+    if (err != FS_OK) {
         lua_held_release(h);
-        return fr;
+        return err;
     }
+    *mark = h->mark;
     h->pos += *got;
     if (*got < cap) {                           // the end: let go of the file, keep the place
         close_open(h);
         h->ended = true;
     }
-    return FR_OK;
+    return FS_OK;
 }
 
 // Pack one entry; false if it doesn't fit.
-static bool pack(const FILINFO *fi, uint8_t *buf, uint32_t cap, uint32_t *used) {
-    size_t need = 5 + strlen(fi->fname) + 1;
+static bool pack(const fs_stat_t *st, uint8_t *buf, uint32_t cap, uint32_t *used) {
+    size_t need = 5 + strlen(st->name) + 1;
     if (*used + need > cap)
         return false;
-    uint32_t size = fi->fsize > 0xffffffffu ? 0xffffffffu : (uint32_t)fi->fsize;
+    uint32_t size = st->size > 0xffffffffu ? 0xffffffffu : (uint32_t)st->size;
     memcpy(buf + *used, &size, 4);
-    buf[*used + 4] = (fi->fattrib & AM_DIR) ? 1 : 0;
-    memcpy(buf + *used + 5, fi->fname, need - 5);
+    buf[*used + 4] = st->kind == FS_KIND_DIR ? 1 : 0;
+    memcpy(buf + *used + 5, st->name, need - 5);
     *used += (uint32_t)need;
     return true;
 }
 
-// Where the entry f_readdir() just returned sits in its directory: the offset of its entry set,
-// which exFAT's dir_read() leaves in blk_ofs (SOS mounts exFAT only, #969). FatFs frees a deleted
-// entry's slots in place and never moves the sets after them, so a place kept as "after this
-// entry" stays right whatever the script deletes (#990). Entries made between two pages: one in
-// a slot after the place is seen, one in a freed slot before it isn't (tests/test_lua_held.c).
-// That holds because a request that can make an entry in the held directory lets go of it first
-// (lua_host.c serve()): an open DIR doesn't see its directory grow past the size it opened with.
-#if !FF_FS_EXFAT
-#error "lua_held.c needs exFAT: entry_place() is blk_ofs, which only exFAT's dir_read() sets"
-#endif
-static uint32_t entry_place(const DIR *d) {
-    return d->blk_ofs;
+// The place after the entry fs_readdir() just returned: fs_dir_tell(), over FatFs the offset just
+// past the entry's set (or its last slot, when the set ends the directory's space; a seek there
+// lands on a secondary entry, which FatFs's dir_read() skips). FatFs frees a deleted entry's
+// slots in place and never moves the sets after them, so a place kept as "after this entry"
+// stays right whatever the script deletes (#990). Entries made between two pages: one in a slot
+// after the place is seen, one in a freed slot before it isn't (tests/test_lua_held.c). That
+// holds because a request that can make an entry in the held directory lets go of it first
+// (lua_host.c serve()): an open FatFs DIR doesn't see its directory grow past the size it opened
+// with. Over ext4 the place is the entry's hash key (listings go in hash order): an entry made or
+// deleted anywhere leaves the others' keys, so the rule holds there too, whatever moves.
+static uint64_t entry_place(const lua_held_t *h) {
+    return fs_dir_tell(&h->d);
 }
 
-// A directory just opened again, moved to the start of the last entry set handed out (the place
-// is that set's offset + 1), so the skip loop after it reads one set or a few, not every set
-// before the place (#1036). ffx_dir_seek() gets there by the cluster chain (the directory
-// table's map when there is one), not by reading the entries. The set found there may be gone
-// (freed, or overlapped by a newer set that starts earlier: dir_read() then skips its secondary
-// entries to the next 0x85), which the skip loop's `at >= resume` already handles. FR_INT_ERR:
-// the directory is now shorter than the place (one removed and made again with the same first
-// cluster, which the identity check misses): rewind and read up to the place as before, so
-// such a directory lists as it always did.
-static FRESULT seek_place(lua_held_t *h, uint32_t resume) {
-    FRESULT fr = ffx_dir_seek(&h->d, (resume - 1) & ~(uint32_t)31);
-    if (fr == FR_INT_ERR) {
-        h->seek_fallbacks++;
-        fr = f_rewinddir(&h->d);
-    }
-    return fr;
+// A directory just opened again, moved to the place (#1036): fs_dir_seek() gets there by the
+// cluster chain over FatFs (the directory table's map when there is one), not by reading the
+// entries before it. The set found there may be gone (freed, or overlapped by a newer set that
+// starts earlier: FatFs's dir_read() then skips its secondary entries to the next set), which
+// leaves the next entry after the place first. A place at or past the directory's end (one
+// removed and made again with the same identity, shorter) reads as the end. A place is the
+// backend's own (fs_dir_tell() after an entry), passed back unchanged: over ext4 it is no
+// multiple of FatFs's 32-byte entries. One the backend refuses (FS_INVAL: not a place it gave,
+// which only a damaged iterator on core 1 could send) ends the listing, as a place past the end
+// does, rather than reading as "invalid name".
+static fs_err_t seek_place(lua_held_t *h, uint64_t resume) {
+    return fs_dir_seek(&h->d, resume);
 }
 
 // lua_held_list(); `retried`: this is the one retry by place after a kept directory failed, so
 // any error now is raised.
-static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
-                         uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
-                         uint32_t *used, int64_t *count, bool retried) {
+static int list_page(lua_held_t *h, const char *path, uint64_t *resume, uint32_t *id,
+                     uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
+                     uint32_t *used, int64_t *count, bool retried) {
     *used = 0;
     *count = 0;
     uint32_t expect = *id;
     bool held;
-    FRESULT fr = same(h, LUA_HELD_DIR, path, card, &held);
-    if (fr != FR_OK)
-        return fr;
+    int r = same(h, LUA_HELD_DIR, path, card, &held);
+    if (r != FS_OK)
+        return r;
     h->used_us = now_us;
     if (held && (*resume != h->pos || (expect && expect != h->id)))
         lua_held_release(h), held = false;      // another place: open it again and find it
     if (held && h->ended) {
         *id = h->id;
-        return FR_OK;                           // the end, already reached
+        return FS_OK;                           // the end, already reached
     }
     // Kept open from the last page: another writer (a shell, SFTP) may have grown the directory
-    // past the size the DIR opened with, which FatFs then reads as damage (FR_INT_ERR,
-    // FR_NO_FILE). Such an error closes it and reads on by place, once, before it is believed.
+    // past the size the FatFs DIR opened with, which FatFs then reads as damage (FS_CORRUPT or
+    // FS_NOENT through the layer). Such an error closes it and reads on
+    // by place, once, before it is believed.
     // Decided before the block below opens it: a directory opened for this page isn't kept.
     bool kept = held && h->open && !retried;
     if (!held || !h->open) {                    // new, or closed while idle: open, find the place
@@ -260,79 +292,68 @@ static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint
         take(h, LUA_HELD_DIR, path, card);
         h->used_us = now_us;
         h->opens++;
-        fr = f_opendir(&h->d, path);
-        if (fr != FR_OK) {
+        fs_err_t err = fs_opendir(&h->d, &FS_USER, path);
+        if (err != FS_OK) {
             h->kind = LUA_HELD_NONE;
-            return fr;
+            return err;
         }
         opened(h);
-        // The identity: the first cluster (0 for the root). It stays when a directory grows (a
-        // contiguous one turned into a FAT chain keeps its first cluster). One removed and made
-        // again between pages may get the same first cluster back and go unnoticed, as a file
-        // rewritten in place can for sos.lines.
-        h->id = h->d.obj.sclust;
+        // The identity (fs_dir_id()): over FatFs the first cluster (0 for the root). It stays
+        // when a directory grows (a contiguous one turned into a FAT chain keeps its first
+        // cluster). One removed and made again between pages may get the same first cluster
+        // back and go unnoticed, as a file rewritten in place can for sos.lines.
+        fs_id_t fid = {0, 0};
+        fs_dir_id(&h->d, &fid);
+        h->id = fid.ino;
         if (expect && h->id != expect) {
             lua_held_release(h);                // not the directory the earlier pages came from
             return LUA_HELD_FILE_CHANGED;
         }
+        // At the place, the next entry is the first after what was handed out; an entry made
+        // since in a slot before the place is missed, as a listing that reopens a directory
+        // would miss it anyway.
         h->pos = *resume;
         if (*resume) {
-            fr = seek_place(h, *resume);
-            if (fr != FR_OK) {
-                lua_held_release(h);
-                return fr;
-            }
-        }
-        // Skip what was handed out: every entry at or before the place (resume - 1). The first
-        // after it is the next one; an entry made since in a slot before the place is missed,
-        // as a listing that reopens a directory would miss it anyway.
-        while (*resume) {
-            fr = f_readdir(&h->d, &h->carry);
-            if (fr != FR_OK) {
-                lua_held_release(h);
-                return fr;
-            }
-            if (!h->carry.fname[0]) {
+            err = seek_place(h, *resume);
+            if (err == FS_INVAL) {              // not a place: the end (above)
                 close_open(h);
                 h->ended = true;
                 *id = h->id;
-                return FR_OK;
+                return FS_OK;
             }
-            uint32_t at = entry_place(&h->d);
-            if (at >= *resume) {
-                h->has_carry = true;
-                h->carry_place = at;
-                break;
+            if (err != FS_OK) {
+                lua_held_release(h);
+                return err;
             }
         }
     }
     *id = h->id;
-    uint32_t last = 0;                          // the place of the last entry packed
+    uint64_t last = 0;                          // the place after the last entry packed
     if (h->has_carry) {
         if (!pack(&h->carry, buf, cap, used))
-            return FR_OK;                       // can't happen: one entry fits a page
+            return FS_OK;                       // can't happen: one entry fits a page
         h->has_carry = false;
         last = h->carry_place;
         (*count)++;
     }
     for (;;) {
-        fr = f_readdir(&h->d, &h->carry);
-        if (fr != FR_OK && kept) {
+        fs_err_t err = fs_readdir(&h->d, &h->carry);
+        if (err != FS_OK && kept) {
             lua_held_suspend(h);                // the next request opens it again by place
             if (*count)
                 break;
             return list_page(h, path, resume, id, card, now_us, buf, cap, used, count, true);
         }
-        if (fr != FR_OK) {
+        if (err != FS_OK) {
             lua_held_release(h);
-            return fr;
+            return err;
         }
-        if (!h->carry.fname[0]) {               // the end: let go of the directory
+        if (!h->carry.name[0]) {                // the end: let go of the directory
             close_open(h);
             h->ended = true;
             break;
         }
-        uint32_t at = entry_place(&h->d);
+        uint64_t at = entry_place(h);
         if (!pack(&h->carry, buf, cap, used)) {
             h->has_carry = true;                // the first of the next page
             h->carry_place = at;
@@ -342,14 +363,14 @@ static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint
         (*count)++;
     }
     if (*count) {
-        h->pos = last + 1;
-        *resume = (uint32_t)h->pos;
+        h->pos = last;
+        *resume = last;
     }
-    return FR_OK;
+    return FS_OK;
 }
 
-FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
-                      uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
-                      uint32_t *used, int64_t *count) {
+int lua_held_list(lua_held_t *h, const char *path, uint64_t *resume, uint32_t *id,
+                  uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
+                  uint32_t *used, int64_t *count) {
     return list_page(h, path, resume, id, card, now_us, buf, cap, used, count, false);
 }

@@ -246,14 +246,14 @@ void bgcheck_judge_core1(bgcheck_core1_state_t *st, const bgcheck_core1_in_t *in
                          health_result_t *out) {
     if (!in->running) {
         if (st->troubled)
-            set(out, HEALTH_PASS, "core 1 free again: script ended after %lu s",
+            set(out, HEALTH_PASS, "core 1 free again: task ended after %lu s",
                 (unsigned long)st->run_s);
         else
-            set(out, HEALTH_SKIP, "no script running");
+            set(out, HEALTH_SKIP, "no task running");
         memset(st, 0, sizeof(*st));
         return;
     }
-    const char *name = in->name ? in->name : "script";
+    const char *name = in->name ? in->name : "task";
     if (!st->tracking) {
         memset(st, 0, sizeof(*st));
         st->tracking = true;
@@ -276,7 +276,7 @@ void bgcheck_judge_core1(bgcheck_core1_state_t *st, const bgcheck_core1_in_t *in
     if (in->cancel && in->now_us - st->stop_us >= BGCHECK_CORE1_STOP_US &&
         still >= BGCHECK_CORE1_STOP_US) {
         st->troubled = true;
-        set(out, HEALTH_FAIL, "core 1 ignored stop for %lu s: no new script until it returns",
+        set(out, HEALTH_FAIL, "core 1 ignored stop for %lu s: no new task until it returns",
             (unsigned long)((in->now_us - st->stop_us) / 1000000));
     } else if (!in->cancel && still >= BGCHECK_CORE1_WARN_US) {
         st->troubled = true;
@@ -288,8 +288,8 @@ void bgcheck_judge_core1(bgcheck_core1_state_t *st, const bgcheck_core1_in_t *in
         set(out, HEALTH_PASS, "%.16s waiting for %s, running %lu s", name,
             what[in->waiting <= BGCHECK_WAIT_SLEEP ? in->waiting : 0], (unsigned long)in->run_s);
     } else if (dt && delta) {
-        set(out, HEALTH_PASS, "%.16s running %lu s, %lu hooks/s", name, (unsigned long)in->run_s,
-            (unsigned long)((uint64_t)delta * 1000000 / dt));
+        set(out, HEALTH_PASS, "%.16s running %lu s, %lu %.8s/s", name, (unsigned long)in->run_s,
+            (unsigned long)((uint64_t)delta * 1000000 / dt), in->beat ? in->beat : "beats");
     } else {
         set(out, HEALTH_PASS, "%.16s running %lu s", name, (unsigned long)in->run_s);
     }

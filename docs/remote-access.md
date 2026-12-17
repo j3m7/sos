@@ -17,9 +17,20 @@ client prints on first connection, then log in:
 ssh <device-ip>
 ```
 
-- Only public-key login is accepted, with one of the trusted keys. The user name doesn't
-  matter: any name logs in with a trusted key, and the name is only shown (`ssh`, `who`, the
-  log). The keys are what decide who gets in.
+- Only public-key login is accepted, with one of the trusted keys, and **the login name selects
+  the user**: `ssh alice@<device-ip>` logs in as alice if alice is `root` or a user (`user`
+  lists them, `user add` makes one) and the key is listed for her. Each key is listed for one
+  or more users (`key list` shows them; `key add <users>` trusts a key for them, `key del <n>
+  <user>` stops listing it for one). A name that is no user and a key that is not listed for
+  the name are refused with the same `Permission denied`, so a client learns nothing about
+  which users exist; the auth log says which it was. `ssh` with no name uses your local
+  account's, so the board needs a user of that name (or a `User` line in your ssh config).
+  The greeting says who you are (`logged in as alice (key laptop)`). The user decides who a
+  session is, and what it is called (`alice/2` in `who`, `wall`, `chat`, `ssh` and the log); it
+  does not yet decide what the session may do: root over SSH has what any SSH session has, and
+  configuration changes stay on the console ([design/users.md](design/users.md), later steps).
+  A session ends at once when its key is no longer listed for its user (`key del`, `key del <n>
+  <user>`, `user del`, `config reset`).
 - The Ed25519 host key is generated on the device when it is first set up and stored sealed,
   in two copies: in the last 4 KB flash sector (the key sector) and in a sector of its own, so
   a power cut while it's written leaves one whole copy. It survives reflashing. The private
@@ -99,7 +110,7 @@ detached: d2  lua                                    40m ago, question open
 attach with 'attach d<n>'
 ```
 
-At login, the greeting lists the detached shells that belong to your key, as above. `attach`
+At login, the greeting lists the detached shells that belong to you (your user, your key), as above. `attach`
 gets one back:
 
 - `attach` alone lists your detached shells (`d1`, `d2`) and your other live sessions that are
@@ -120,19 +131,24 @@ gets one back:
 
 Rules:
 
-- Only a login with **the same key** that started a shell can see it or attach to it. Other
-  keys see nothing at login, and their `attach` lists nothing of yours.
+- Only a login of **the same user with the same key** that started a shell can see it or attach
+  to it. Another key, or another user logging in with the same key, sees nothing at login, and
+  its `attach` lists nothing of yours.
 - At most 2 detached shells. If both hold shells that are still running, a third drop ends its
   shell as before and the log says so. An idle detached shell is freed to make room.
 - A detached shell is freed when it has been idle (nothing running; a background job paused
   for room to hold its output counts as idle) for 30 minutes, when it runs
-  `exit` or `logout` that you typed ahead before the drop, when its key is removed with `key
-  del`, when the SSH server stops, and at reboot. Nothing survives a reboot.
-- `key del` also ends that key's live sessions, shells and SFTP, at once: their clients are
-  disconnected and their shells ended, not detached (`sshd: key removed, ending <name>` in the
+  `exit` or `logout` that you typed ahead before the drop, when its key is no longer listed for
+  its user (`key del`, `key del <n> <user>`, `user del`, `config reset`), when the SSH server
+  stops, and at reboot. Nothing survives a reboot.
+- Taking a key away from a user also ends that user's live sessions on it, shells and SFTP, at
+  once (`key del <n>`: every user's on that key; `key del <n> <user>` and `user del <name>`: that
+  user's, and the other users of the same key go on): their clients are disconnected and their
+  shells ended, not detached (`sshd: key no longer listed for its user, ending <name>` in the
   log).
-- `ssh` lists detached shells under the sessions (`  d1 laptop  detached  12m  running  fetch
-  https://...`), and `who` shows them as `  d1 <name>  (detached 12m)`. In Lua,
+- `ssh` lists detached shells under the sessions (`  d1 alice (laptop)  detached  12m
+  running  fetch https://...`, the command only to the console and to the same user with the same
+  key), and `who` shows them as `  d1 <user>  (detached 12m)`. In Lua,
   `sos.ssh.status()` has a `detached` field with their number.
 - Each login's shell takes about 4.2 KB of heap, shown as the `shell` line of `mem`. A detached
   shell adds its 4 KB of kept output there.
@@ -166,9 +182,9 @@ The people logged in (the console and each SSH shell) can message each other:
   `/who` lists the room; `/quit`, Ctrl-C, or Ctrl-D on an empty line leaves.
 - `who` lists each shell: slot, name, where it's connected from, whether it's in the chat.
 
-Each person is named after the comment of the trusted key they logged in with (`alice@laptop`;
-`key <n>` without one), the console is `console`, and a second login with the same key gets its
-slot added (`alice@laptop/2`). A message arrives between keystrokes: the line being typed is
+Each person is named after the user they logged in as (`alice`), the console is `console`, and
+messages add the slot (`alice/2`), so two logins of one user are told apart. The key's comment is
+the key's label (`key list`), not a name. A message arrives between keystrokes: the line being typed is
 redrawn after it, and a full-screen `edit` holds messages until it quits. Messages are kept only
 in memory (the last 16), never in the log or on the card. A client that stops reading holds
 a sender up for at most 2 seconds; after that it misses messages, and is told how many. See

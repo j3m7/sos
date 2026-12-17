@@ -40,15 +40,29 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
 ## `sshd.c`: SOS's side
 
 - **`sshd_start()`** creates the server once Wi-Fi is up and at least one key is trusted. Login
-  needs one of the trusted keys from the settings; any user name is accepted.
+  needs one of the trusted keys from the settings. The login name selects the user: it must be
+  root or a user in the settings, and the key must be listed for that user
+  (`config_key_listed()`). `ssh_login.c`'s `ssh_login_check()` decides (pure C, host tested): the
+  name is compared by its length, since wolfSSH hands it over unterminated; an unknown name and an
+  unlisted key are told apart only in the auth log, never to the client. pico-sshd asks again, once
+  the signature has been verified (`auth_verified_cb`, `verified_cb()` here) and can refuse; the
+  user it names is recorded with the key (`ssh_session_t.auth_user`). A key too long for the
+  session's record fails the login. `session_start()` and the SFTP start check the recorded
+  login once more (`session_login_ok()`).
 - **`sshd_poll()`** calls `ssh_server_service()` and serves each session. A new login gets a
   fresh shell (an `ssh_shell_t` from `detach.h`, allocated under `HEAP_SHELL` at login and freed
-  when the session ends) whose `shell_io_t` reads and writes the session channel (`admin` is
-  false).
-  The shell is registered with `chat/` under the comment of the trusted key the login was
-  signed with (pico-sshd keeps that key in `ssh_session_t.auth_key`), or `key <n>` if the
-  key has no comment; after each `shell_poll()`, `chat_deliver()` prints messages from the
-  others.
+  when the session ends) whose `shell_io_t` reads and writes the session channel (`console` is
+  false). The shell is bound with the session's user (`shell_set_user()`) and greets with
+  "logged in as <user> (key <label>)", the label being the key's comment (`key <n>` if it has
+  none).
+  The shell is registered with `chat/` under the user's name (`chat` adds the slot: "alice/2");
+  `ssh_shell_t.who` holds that same "alice/2" for the log, and the user alone ("alice") while the
+  shell is detached and has no slot, for `ssh`'s and `who`'s lists.
+  After each `shell_poll()`, `chat_deliver()` prints messages from the others.
+  A session ends, shell or SFTP, once its key is no longer listed for its user (`key del`,
+  `key del <n> <user>`, `user del`, `config reset`): `sshd_poll()` asks `ssh_login_valid()`
+  each pass, and the shell is freed, not detached. Taking one user off a key leaves the
+  sessions of the key's other users alone.
   An SFTP session gets no shell: wolfSSH serves it directly.
 - **Output** is batched into few packets (`ssh_session_send_output()`). `write_space()` lets
   long jobs such as `cat` slow down for a slow client instead of losing output.
@@ -101,11 +115,15 @@ session side.
   session (`SSH_DETACH_BUDGET`), so a detached job can't hold up the main loop. A full-screen
   program draws nothing while detached.
 - **Freed by `detach_poll()`,** once a pass: a shell that ran `exit` or `logout`, one whose key
-  is no longer trusted, and one idle (no job, nothing typed ahead) for `SSH_DETACH_KEEP_US`
+  is no longer listed for its user, and one idle (no job, nothing typed ahead) for `SSH_DETACH_KEEP_US`
   (30 minutes). `sshd_stop()` frees them all. Each is logged with the reason.
-- **Only the same key attaches.** The shell keeps the public key its login was signed with
-  (`ssh_shell_t.key`); `detach_key_matches()` compares it. A new login with that key is told
-  which detached shells it has (`d1`, `d2`: the last command, how long ago, its state).
+- **Only the same user with the same key attaches.** The shell keeps the user and the public key
+  its login was signed with (`ssh_shell_t.uid`, `.key`); `detach_login_matches()` compares both,
+  at every place that lists, names or takes a shell: the login greeting, `attach`'s lists,
+  `attach d<n>`, `attach <n>`, the words Tab offers after it, the check when a request runs,
+  and what `ssh` shows of a command. A key listed for two users shows neither the other's shells.
+  A new login is told which detached shells it has (`d1`, `d2`: the last command, how long ago,
+  its state).
 - **`attach`** (`ssh_cmd.c`'s `attach_command()`, then `sshd_attach()`): with no argument it
   lists the caller's detached shells, and its other sessions that have something worth keeping.
   `attach d<n>` takes detached shell n; `attach <n>` takes over session n's shell (a session whose
@@ -116,8 +134,8 @@ session side.
   history stay. The ring is replayed from its first whole line, after a `[... N bytes not shown
   ...]` note when its start was overwritten, then the input line is drawn again. A full-screen
   program gets `KEY_ATTACHED` instead and redraws itself; its ring is dropped unread.
-- **Listings:** `ssh` lists detached shells, naming their last command only to the console and
-  to their own key; `who` lists them too (`sshd_who_detached()`).
+- **Listings:** `ssh` lists detached shells, naming their last command only to the console
+  and to the same user with the same key; `who` lists them too (`sshd_who_detached()`).
 
 ## Key exchange, and what the post-quantum part costs
 
@@ -176,13 +194,24 @@ private key never leaves the device. The flash write goes through `flash_safe_ex
 
 ## SFTP (`sftp_wolf.c`, `sftp_fs.c`)
 
-wolfSSH's SFTP server (`wolfsftp.c`) is compiled through `sftp_wolf.c`, so its file functions
-can be replaced without patching wolfSSH. Its FatFs port ignores the request's file offset,
-can't overwrite a file, and reports failed removes and renames as successes.
+wolfSSH's SFTP server (`wolfsftp.c`) is compiled through `sftp_wolf.c`, with wolfSSH's user file
+system (`WOLFSSH_USER_FILESYSTEM`): `sftp_wolf.c` defines every file macro `wolfsftp.c` uses. Its
+FatFs port, used until #1196, ignored the request's file offset, couldn't overwrite a file, and
+reported failed removes and renames as successes.
 
-- **`sftp_fs.c`** provides the replacements: positioned reads and writes (so resumed transfers
-  work), overwriting, and correct error codes. Uploads are synced about once a second while they
-  run (`files_sync_if_due()`, as `tee` and `cp` do), so `ls` shows their size meanwhile.
+- **Directories and attributes** go through the file layer (`fs/`), as `FS_USER`: listings
+  (`fs_opendir()`, `fs_readdir()`; an open directory is a heap block, since wolfSSH copies its
+  handles and a layer handle must stay where it was opened) and STAT, LSTAT, FSTAT
+  (`fs_stat()`). What a client sees is what the FatFs port showed: sizes' low 32 bits, every
+  directory `drwxr-xr-x`, the port's special names. Two things changed on the user's decision of
+  2026-12-12: every file is `-rwxr-xr-x` (the port said `----------` or `-r--r--r--` for one
+  without FAT's archive bit), and a date of 0 lists as 1979-11-30 00:00, whatever the time.
+
+- **`sftp_fs.c`** provides the file functions, through the file layer as `FS_USER` too:
+  positioned reads and writes (so resumed transfers work), overwriting, and correct error codes.
+  Uploads are synced about once a second while they run (`files_sync_if_due()`, as `tee` and
+  `cp` do), so `ls` shows their size meanwhile. Each open file is a heap block holding the layer's
+  `fs_file_t` (680 bytes on the board).
 - **Write check:** every change passes `files_write_allowed()` (`files/`), so SFTP can't write
   `/sys`, `/var` itself or `/var/conf`.
 - **Open files:** files a transfer has open count as in use (`files_hold()`/`files_release()`),
@@ -209,7 +238,7 @@ at most `WOLFSSH_MAX_SFTP_RW` bytes of file data. Its rules for when to come bac
 
 ## Commands
 
-`ssh_cmd.c` holds the `key`, `ssh` and `attach` commands (`key_command()`, `ssh_command()`,
-`attach_command()`, and their Tab words; `attach` offers the caller's `d<n>` and session
-numbers). `setup` adds a key with `key_add_line()`. `shell/shell.c` lists them in its command
+`ssh_cmd.c` holds the `user`, `key`, `ssh` and `attach` commands (`user_command()`,
+`key_command()`, `ssh_command()`, `attach_command()`, and their Tab words; `attach` offers the
+caller's `d<n>` and session numbers). `setup` adds a key for root with `key_add_line()`. `shell/shell.c` lists them in its command
 table (docs/design/build-features.md §4.1).

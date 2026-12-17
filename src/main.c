@@ -29,6 +29,7 @@
 #include "core/rngkeys.h"
 #include "core/rootsource.h"
 #include "core/consoleonly.h"
+#include "core/core1.h"
 #include "core/cryptoheap.h"
 #if SOS_BOARD_PLUS2
 #include "core/psheap.h"
@@ -40,21 +41,29 @@
 #include "core/stackmon.h"
 #include "core/wdog.h"
 #include "core/load.h"
+#include "core/loopwake.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
+#include "core/polltime.h"
 #endif
 #include "files/fsops.h"
 #if SOS_HAVE_FILES
 #include "cron/cron.h"
 #include "core/logfile.h"
+#include "files/card_job.h"
 #include "files/cardkey.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs/fs_fat.h"
+#ifdef SOS_FS_EXT4
+#include "fs/fs_ext4.h"
+#endif
 #endif
 #if SOS_HAVE_MAIL
 #include "mail/mailkey.h"
 #endif
 #if SOS_HAVE_LUA
-#include "lua/lua_bridge.h"
+#include "lua/lua_core1.h"
 #include "lua/lua_host.h"
 #endif
 #include "net/netrand.h"
@@ -70,11 +79,24 @@
 #include "time/tzshow.h"
 #include "tls/tls.h"
 
+// A section of the main loop starts: named for the removal trace (files/fsops.h) and, in test
+// builds, timed (core/polltime.h, `load polls`). POLL_MARK times a stretch the trace doesn't name.
+#ifdef SOS_TEST_COMMANDS
+#define POLL_MARK(name) polltime_mark(&sos_polltime, name, time_us_64())
+#else
+#define POLL_MARK(name) ((void)0)
+#endif
+#define LOOP_SECTION(name) do { FSOPS_OWNER(name); POLL_MARK(name); } while (0)
+
 // Minutes without a key typed after which an open console locks itself. 0: never. A CMake
 // setting (-DSOS_CONSOLE_IDLE_LOCK_MIN=..., or local.cmake).
 #ifndef SOS_CONSOLE_IDLE_LOCK_MIN
 #define SOS_CONSOLE_IDLE_LOCK_MIN 10
 #endif
+
+// How often the USB terminal's line state (DTR) is looked at while the console is logged in: it
+// has no interrupt, and a terminal gone for LOGIN_DISCONNECT_MS locks the console.
+#define CONSOLE_LINE_POLL_US 100000u
 
 // --- console -------------------------------------------------------------------------------------
 
@@ -121,7 +143,7 @@ static const shell_io_t console_io = {
     .write = console_write,
     .logout = console_logout,   // locks the console again (shell/login.h)
     .crlf = false,
-    .admin = true,              // physical access: may change the configuration
+    .console = true,            // physical access: the channel of a root shell (shell_is_root())
 };
 
 static shell_t console_shell;   // io is NULL until shell_bind(): the log won't redraw before that
@@ -206,13 +228,78 @@ static void log_last_reset(void) {
 // SDK's stdio_usb defines neither). A pulled cable isn't seen by itself (VBUS detection is forced
 // on), but the next host's enumeration is: the main loop locks an open console on each change.
 static volatile uint32_t usb_link_events;
-void tud_mount_cb(void) { usb_link_events++; }
-void tud_umount_cb(void) { usb_link_events++; }
+void tud_mount_cb(void) { usb_link_events++; loop_wake(WAKE_CONSOLE); }
+void tud_umount_cb(void) { usb_link_events++; loop_wake(WAKE_CONSOLE); }
+
+// The main loop's sleep (core/loopwake.h): the SDK's clock, and one wait for an event or until
+// the time. The first wait of a sleep adds an alarm, whose interrupt ends with __sev(), so it can
+// return early; loop_sleep() checks again. With the alarm pool full it busy-waits, as sleep_ms().
+static uint64_t loop_clock(void) {
+    return time_us_64();
+}
+
+static void loop_wait(uint64_t until_us) {
+    (void)best_effort_wfe_or_timeout(from_us_since_boot(until_us));
+}
+
+// `load`'s core 1 figure (core/load.h): sampled on a timer of its own while a task runs, every
+// CORE1_SAMPLE_US, not once a pass: the loop sleeps far longer than a pass now, and a pass's
+// sample would weigh the whole sleep (wake-on-event.md §7, phase 3). Its alarm wakes the loop's
+// wait, which finds no wake bits and waits again.
+#define CORE1_SAMPLE_US 10000
+static repeating_timer_t core1_timer;
+static bool core1_timing;
+static volatile uint32_t core1_busy_us;     // added by the timer, taken by the pass
+
+static bool core1_sample(repeating_timer_t *t) {
+    (void)t;
+    if (core1_task.state == CORE1_RUNNING && core1_task.waiting == CORE1_WAIT_NONE)
+        core1_busy_us += CORE1_SAMPLE_US;   // nothing interrupts this: the pass's take retries
+    return true;
+}
+
+// Core 1's busy time since the last call; the timer runs while a task may.
+static uint32_t core1_take(void) {
+    bool running = core1_running();
+    if (running && !core1_timing) {
+        core1_timing = add_repeating_timer_us(-CORE1_SAMPLE_US, core1_sample, NULL, &core1_timer);
+    } else if (!running && core1_timing) {
+        cancel_repeating_timer(&core1_timer);
+        core1_timing = false;
+    }
+    return __atomic_exchange_n(&core1_busy_us, 0, __ATOMIC_RELAXED);
+}
+
+// Console input arrived (USB: the stdio worker interrupt, while unread input waits; UART: the RX
+// interrupt, off until the console reads). Wakes the loop, and ends a batch step in favour of the
+// typing (wake-on-event.md §3.3, §3.5).
+static void console_input(void *param) {
+    (void)param;
+    loop_wake(WAKE_CONSOLE);
+}
+
+// Console input that the console hasn't read yet, for loop_step_more(): a keystroke that came
+// before a batch step began still ends it, until the console's poll reads it. The counts are read
+// without the stdio lock: a hint. USB input counts only with a terminal attached (DTR): stdio
+// reads it only then, and bytes a host left without DTR would otherwise hold every batch step on
+// the board to a round a pass until a terminal came.
+static bool console_typing(uint32_t own) {
+    (void)own;                          // the console's own input counts too: it may be a Ctrl-C
+    if (stdio_usb_connected() && tud_cdc_available())
+        return true;
+#ifdef uart_default
+    if (uart_is_readable(uart_default))
+        return true;
+#endif
+    return false;
+}
 
 int main(void) {
     stackmon_paint();
     glitchdet_boot();                   // why we last reset, before anything else changes it
     stdio_init_all();
+    stdio_set_chars_available_callback(console_input, NULL);
+    loop_typing_check(LOOP_TYPING_CONSOLE, console_typing);
     console_gate_set(true);             // the console is locked until shell/login.c says otherwise
 
     // Give a USB serial console a moment to attach so boot messages aren't lost.
@@ -277,6 +364,11 @@ int main(void) {
     timesync_apply_cal();               // the RTC's calibration is a setting
 #if SOS_HAVE_FILES
     sdcard_detect_setup((int)settings()->sd_card_detect - 1);   // #191: -1 when not wired
+#ifdef SOS_FS_EXT4
+    fs_init(&fs_ext4_backend);          // the file layer over ext4 (docs/design/ext4.md §8, 3)
+#else
+    fs_init(&fs_fat_backend);           // the file layer, before anything can use the card
+#endif
 #endif
     const uint8_t *hostkey;
     uint32_t hostkey_len;
@@ -339,9 +431,17 @@ int main(void) {
     load_init(&sos_load, time_us_64());
     for (;;) {
         wdog_feed();
+        // The wakes before this pass: its polls find their work.
+        uint32_t woke = loop_pass_begin();
         load_pass_begin(&sos_load, time_us_64());
-        FSOPS_OWNER("wifi");
+        if (woke == WAKE_SSH_PRE)       // a peer not logged in drives the loop (decision 5)
+            load_pass_peer(&sos_load);
+#ifdef SOS_TEST_COMMANDS
+        polltime_pass_begin(&sos_polltime, time_us_64());
+#endif
+        LOOP_SECTION("wifi");
         wifi_poll();
+        POLL_MARK("sshd-start");
         // Serve SSH once there's a network and someone to let in (keys may be added later).
         if (!sshd_running() && wifi_up() && settings()->key_count &&
             time_reached(sshd_retry_at)) {
@@ -358,27 +458,35 @@ int main(void) {
                 sshd_retry_ms = 0;
             }
         }
+        // Only a retry still to come: with no host key (no root secret, the keys gate shut)
+        // sshd_retry_at stays as it was, and a time passed would keep the loop awake.
+        if (!sshd_running() && wifi_up() && settings()->key_count &&
+            !time_reached(sshd_retry_at))
+            loop_due(to_us_since_boot(sshd_retry_at));
+        POLL_MARK("timesync-start");
         // Without the Wi-Fi chip or a network to join, no boot check of the RTC will come.
         timesync_network_possible(board_radio_ok() && settings()->wifi[0].ssid[0] != '\0');
         if (wifi_up())
             timesync_network_up();      // starts an NTS sync when one is due (SNTP: on request only)
-        FSOPS_OWNER("sensors");
+        LOOP_SECTION("sensors");
         sensors_poll();                 // before glitchdet_poll, which keeps the latest readings
-        FSOPS_OWNER("health");
+        LOOP_SECTION("health");
         health_poll();                  // one step of a background check, when one is due
-        FSOPS_OWNER("rngkeys");
+        LOOP_SECTION("rngkeys");
         rngkeys_poll();                 // the master DRBG's hourly reseed (and trng after it)
-        FSOPS_OWNER("glitchdet");
+        LOOP_SECTION("glitchdet");
         glitchdet_poll();
-        FSOPS_OWNER("timesync");
+        LOOP_SECTION("timesync");
         timesync_poll();
-        FSOPS_OWNER("nts");
+        LOOP_SECTION("nts");
         nts_poll();
+        POLL_MARK("tls-tick");
         tls_tick();                     // connections still opening, for the heap's reserve
-        FSOPS_OWNER("console");
+        LOOP_SECTION("console");
         shell_poll(&console_shell);
-        FSOPS_OWNER("console-hold");
+        LOOP_SECTION("console-hold");
         console_hold_poll();            // the password shell, while a command is held (#701)
+        POLL_MARK("usb-state");
         // The console locks itself when the USB terminal goes away (for a second: shorter drops
         // happen around a port being reopened, #153), and when nothing was typed for
         // SOS_CONSOLE_IDLE_LOCK_MIN minutes. (The UART has no connection signal: for it there is
@@ -398,42 +506,54 @@ int main(void) {
             log_msg(SOS_LOG_AUTH | SOS_LOG_DEBUG, "console: terminal %s",
                     usb ? "connected" : "disconnected");
         }
-        FSOPS_OWNER("login");
+        LOOP_SECTION("login");
         login_poll(&console_shell, usb, SOS_CONSOLE_IDLE_LOCK_MIN * 60000u);
+        // The terminal's line state has no interrupt: looked at this often while logged in,
+        // so a terminal that goes away locks the console about on time (login.h).
+        if (!login_locked())
+            loop_due(time_us_64() + CONSOLE_LINE_POLL_US);
         console_gate_set(login_locked());   // follows a login, a logout or a lock in this pass
         if (login_locked() && !locked_was)
             pin_release_all();          // pins `pin` drove: back to input, no pull (#442)
         locked_was = login_locked();
-        FSOPS_OWNER("chat");
+        LOOP_SECTION("chat");
         if (!login_locked())            // a locked console shows nothing
             chat_deliver(&console_shell);   // wall and chat messages from SSH sessions
         chat_poll();                    // the message ring back to the heap once it's unused
-        FSOPS_OWNER("sshd");
+        LOOP_SECTION("sshd");
         sshd_poll();
 #if SOS_HAVE_LUA
-        FSOPS_OWNER("lua");
+        LOOP_SECTION("lua");
         lua_host_poll(true);            // requests from a Lua script on core 1
 #endif
 #if SOS_HAVE_FILES
-        FSOPS_OWNER("cron");
+        LOOP_SECTION("card job");
+        card_job_poll();                // a card job its shell let go of (files/card_job.h)
+#endif
+        LOOP_SECTION("core1");
+        core1_poll();                   // core 1 parked once idle CORE1_PARK_S (core/core1.h)
+#if SOS_HAVE_FILES
+        LOOP_SECTION("cron");
         cron_poll();                    // scheduled tasks: the minute's tick, the running task
 #endif
-        FSOPS_OWNER("log");
+        LOOP_SECTION("log");
         log_flush();                    // messages logged in interrupt context
 #if SOS_HAVE_FILES
-        FSOPS_OWNER("sdcard");
+        LOOP_SECTION("sdcard");
         sdcard_poll();                  // a card taken out or put in, or one that stopped answering
-        FSOPS_OWNER("logfile");
+        LOOP_SECTION("logfile");
         logfile_poll();                 // new messages to the log files
 #endif
 #if SOS_HAVE_FSOPS
+        POLL_MARK("fsops");
         fsops_poll();                   // the removal trace's records to /sys/log/fsops.log
         FSOPS_OWNER("main");            // whatever runs next in the pass, until named
 #endif
 #ifdef SOS_TEST_COMMANDS
-        FSOPS_OWNER("memhold");
+        LOOP_SECTION("memhold");
         memhold_poll();                 // a delayed `mem release first <s>`
 #endif
+        POLL_MARK("led");
         // The LED: the heartbeat, or the most important thing wrong (core/ledpat.h, #709). Here,
         // after the pass's work, as the heartbeat always was: one change per step at most.
         if (time_reached(next_blink)) {
@@ -448,7 +568,7 @@ int main(void) {
                 .clock_ok = timesync_clock_checked(),
             };
 #if SOS_HAVE_LUA
-            st.lua_running = lua_job.state == LJ_START || lua_job.state == LJ_RUNNING;
+            st.lua_running = core1_running() && core1_kind() == &lua_kind;
 #endif
             ledpat_t was = led_player.pat;
             uint32_t ms = ledpat_step(&led_player, &st, &on);
@@ -461,17 +581,18 @@ int main(void) {
             }
             next_blink = make_timeout_time_ms(ms);
         }
+        loop_due(to_us_since_boot(next_blink));
         // The pass's work ends here; the sleep is core 0's idle time (core/load.h). Core 1 is
-        // sampled: a script that runs and isn't waiting for anything is busy.
-        bool core1_busy = false;
-#if SOS_HAVE_LUA
-        core1_busy = lua_job.state == LJ_RUNNING && lua_beat.waiting == LUA_WAIT_NONE;
+        // sampled on its own timer: a task that runs and isn't waiting for anything is busy.
+        load_core1_add(&sos_load, core1_take());
+        load_pass_end(&sos_load, time_us_64(), false);
+#ifdef SOS_TEST_COMMANDS
+        polltime_pass_end(&sos_polltime, time_us_64());
 #endif
-        load_pass_end(&sos_load, time_us_64(), core1_busy);
-        // No sleep after a pass in which a job step had more card or CPU work ready
-        // (shell_hurry, #1079): the next pass runs at once, every poll above in its turn. An idle
-        // board, or one whose jobs only wait, still sleeps.
-        if (!shell_hurry_take())
-            sleep_ms(5);
+        // No sleep after a pass in which work was found ready (a job's shell_job_ready(),
+        // #1079): the next pass runs at once, every poll above in its turn. Otherwise the loop
+        // sleeps until a wake (core 1, the console, SSH input: core/loopwake.h) or for at most
+        // LOOP_SLEEP_MAX_US, as sleep_ms(5) did.
+        loop_sleep(loop_clock, loop_wait);
     }
 }

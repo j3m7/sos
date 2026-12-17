@@ -14,6 +14,7 @@
 
 #include "core/heap.h"
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "pico/time.h"           // time_us_64
 
 static void *blocks[MEMHOLD_MAX_BLOCKS];
@@ -193,6 +194,8 @@ void memhold_poll(void) {
         first_due_us = 0;
         free_first();
     }
+    if (first_due_us)
+        loop_due(first_due_us);
 }
 
 size_t memhold_bytes_in(heap_pool_t pool) {

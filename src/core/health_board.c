@@ -32,6 +32,8 @@
 
 #include "core/bgcheck.h"
 #include "core/bgcheck_board.h"
+#include "core/core1.h"
+#include "core/core1_check.h"
 #include "core/countcheck_board.h"
 #include "core/fullcheck_board.h"
 #include "core/glitchdet.h"
@@ -57,14 +59,8 @@
 #include "files/card_check.h"
 #include "files/fsck_check.h"
 #endif
-#if SOS_HAVE_LUA
-#include "lua/lua_check.h"
-#endif
 #include "net/net_check.h"
 #include "ssh/hostkey_check.h"
-#if SOS_HAVE_LUA
-#include "lua/lua_core1.h"
-#endif
 
 #define SEED_PERIOD_S 60                // the background seed checks: once a minute
 
@@ -80,12 +76,8 @@ static health_step_t check_glitch(void **state, bool cancel, health_result_t *ou
 static health_step_t check_stack(void **state, bool cancel, health_result_t *out) {
     (void)state;
     if (!cancel)
-#if SOS_HAVE_LUA
-        health_judge_stack(stackmon_peak(), stackmon_size(), lua_core1_stack_peak(),
-                           LUA_CORE1_STACK, out);
-#else
-        health_judge_stack(stackmon_peak(), stackmon_size(), 0, 0, out);   // core 0 alone
-#endif
+        health_judge_stack(stackmon_peak(), stackmon_size(), core1_stack_peak(), CORE1_STACK,
+                           out);
     return HEALTH_DONE;
 }
 
@@ -104,7 +96,8 @@ static health_step_t check_load(void **state, bool cancel, health_result_t *out)
     (void)state;
     if (!cancel)
         health_judge_load(load_percent(sos_load.core0[0]), load_percent(sos_load.core1[0]),
-                          sos_load.last.max_us, out);
+                          sos_load.last.max_us, sos_load.last.passes / 60,
+                          sos_load.last.peer_passes / 60, out);
     return HEALTH_DONE;
 }
 
@@ -371,9 +364,7 @@ static const health_check_t checks[] = {
 #if SOS_HAVE_FILES
     {"card", HEALTH_BACKGROUND, CARD_PERIOD_S, 90, 0, card_check_step},
 #endif
-#if SOS_HAVE_LUA
-    {"core1", HEALTH_BACKGROUND, CORE1_PERIOD_S, CORE1_PERIOD_S, 0, lua_check_core1_step},
-#endif
+    {"core1", HEALTH_BACKGROUND, CORE1_PERIOD_S, CORE1_PERIOD_S, 0, core1_check_step},
     {"heap-sum", HEALTH_BACKGROUND, HEAPSUM_PERIOD_S, 70, 0, bgcheck_heap_step},
     {"rtc-drift", HEALTH_BACKGROUND, DRIFT_PERIOD_S, 100, 0, bgcheck_drift_step},
     {"wifi", HEALTH_BACKGROUND, COUNT_PERIOD_S, 110, 0, wifi_check_step},

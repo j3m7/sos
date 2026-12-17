@@ -29,8 +29,49 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Whether a pull request changes anything but documentation: a PR whose every file is under
+  # docs/ skips the host tests (`just test`, and the Fortify job), the only work that costs wall
+  # time on such a PR. `just lint` still runs: lint-keys checks every file, docs/ included. The
+  # exception is docs/commands.md, generated from man/ and checked by the host test man-bundle.
+  # A skipped job satisfies a required check; any event but a pull request tests everything.
+  # If this job fails, its output is empty and the host tests run (they skip only on "false").
+  changes:
+    name: what the PR changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.paths.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2      # a PR's merge commit and its first parent, the base
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [[ $EVENT == pull_request ]]; then
+            # --no-renames: a file moved from src/ into docs/ lists both paths.
+            mapfile -t files < <(git diff --no-renames --name-only HEAD^1 HEAD)
+            code=false
+            ((${#files[@]})) || code=true
+            for f in "${files[@]}"; do
+              if [[ $f != docs/* || $f == docs/commands.md ]]; then
+                echo "not documentation: $f"
+                code=true
+                break
+              fi
+            done
+            echo "${#files[@]} file(s) changed"
+          fi
+          echo "code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   host:
     name: host tests and lint
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 30
@@ -46,6 +87,7 @@ jobs:
         with:
           ccache-key: host
       - name: just test
+        if: needs.changes.outputs.code != 'false'
         run: |
           set -o pipefail
           just test 2>&1 | tee test.log
@@ -74,6 +116,8 @@ jobs:
   # ASan (tests/CMakeLists.txt, SOS_TEST_FORTIFY). The suite "fortify" checks the build itself.
   fortify:
     name: host tests (Fortify)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 30

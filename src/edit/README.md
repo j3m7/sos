@@ -25,6 +25,36 @@ text in RAM (`edit_view()`).
   restarts the frame if something changes in between (a row cut short goes out to its end first,
   so the terminal never sees a cut sequence). Typing a character in the editor sends one text
   row, the status bar and the cursor.
+- **The row scratch** a row is rendered into and sent from (`SCREEN_ROW_BYTES`) is the caller's
+  (`screen_set_row()`): the full-screen host gives every view's screen its one buffer, as only
+  the top view draws. `screen_finish_row()` hands over the rest of a row cut short, to send before
+  another screen draws with the same buffer.
+
+## `prompt.c`: a view's bottom line (pure C, host tested, #964)
+
+One `prompt_t` a view embeds, so no view handles UTF-8 Backspace, the length cap, the cancel
+keys or the line's drawing by itself. The editor's "Search: ", "Replace: " and "With: ", its
+replace questions, and the pager's "Search: " all go through it.
+
+- **A text prompt** (`prompt_ask()`): a label, a text to start from (the last search, for
+  "Replace: "), a cap of at most 64 bytes, and the key that opened it. Enter answers; Ctrl-C,
+  Ctrl-G, Ctrl-Q and the opening key cancel. Backspace takes a whole character, and only whole
+  characters go in: one that doesn't fit at the cap is refused, so an answer never ends in half
+  a character.
+- **A choice** (`prompt_choose()`): a question and the letters that answer it ("yna"), in either
+  case. The same three keys cancel; any other key leaves the question open.
+- **A message** (`prompt_message()`): until the next key, cut to 127 bytes on a character's
+  boundary. `prompt_progress()` stays over keys until it is replaced or cleared (for a line
+  that follows something, such as a sync). A message that arrives under an open text prompt
+  shows when the prompt closes.
+- **Keys:** the view gives `prompt_key()` each key first, and acts on what it returns: not the
+  prompt's (nothing was asked; a message is gone with the key), still typing, entered, chosen,
+  or cancelled. The view keeps only which question is open (`finding`, `replacing`).
+- **Drawing:** `prompt_row()` renders the line and `prompt_cursor()` places the cursor after a
+  text prompt's text, both through `screen_put_text()`, so the layout rules are screen.c's. A
+  view whose bottom line is also its status row (the pager) asks `prompt_shown()` first.
+- **The host** puts what it has to say (an open refused, what a view above said as it closed)
+  straight into the view's `prompt_t`, which the view hands over when it starts.
 
 ## `editor.c`: the editor's text and keys (pure C, host tested)
 
@@ -51,9 +81,103 @@ text in RAM (`edit_view()`).
   and the arrows as in the editor. One status row: name, `lines a-b[/total]` and a percentage or
   `END`; it shows the search prompt or a message instead.
 
+## `list.c`: a list of rows (pure C, host tested, #966)
+
+Rows of text with a cursor row, scrolled and searched: the mail reader's messages and folders,
+and whatever else a program has many of. The list never holds its rows. It asks a **source**
+(`list_source_t`) for the ones on screen, a row at a time, so a list of 20,000 rows costs what a
+screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated.
+
+- **The source:** `count()`, asked when the list starts and at `list_changed()` only; `row(i)`,
+  the row as plain text into the list's one buffer (`LIST_TEXT_MAX`, 512 bytes); `attr(i)`, bold,
+  dim or underline (unread, deleted); and `window(first, n)`: the rows asked for next, told
+  before every frame (the rows on screen) and before every step of a search (up to 64 rows). No
+  row is asked for outside the last window told (a search step waits while a frame is part
+  out), so a source that reads fixed-size records from the card (the mail index, #961) reads
+  each window in one go and keeps it. It should: every frame asks for every row on screen (the
+  frame driver then sends only the rows whose content changed).
+- **Rows are text, not terminal output.** The list lays a row out with `screen_put_text()`, as
+  the editor and the pager do: what a terminal could act on shows as `?`, and the row ends
+  before a wide character the edge would cut. So a sender's name or a subject can't reach the
+  terminal, and one function decides it for every list. `list_cell()` builds columns that line
+  up by the same measure (a name with CJK or combining characters takes the columns it shows
+  in). The list cuts the row to the width; a source that leaves its last column (a subject)
+  uncut lets the search find what is past the screen's edge.
+- **The screen:** the list's rows, the cursor's in reverse video across the whole width (the
+  terminal's own cursor is hidden), and one bottom row. That row is the status (the title, the
+  program's own words, the console's held log count, the position `12/480`; on a narrow screen
+  the position is kept whole, then the words, then the title), or the prompt of a search or a
+  row number (`prompt.c`), or a message until the next key.
+- **Keys** (mutt's and `more`'s): `j` `k` and the arrows, PgDn or Space, PgUp or `b`, `g` or
+  Home, `G` or End, a number then Enter (that row), `/` (also Ctrl-F and Ctrl-W) to search and `n`
+  to search again, Ctrl-L to redraw, `q` (also Ctrl-Q and Ctrl-X) to leave. Enter and the keys
+  the program names at `list_init()` are the program's: `list_key()` answers `LIST_OPEN` or
+  `LIST_KEY`, and the program reads the cursor's row. A program's keys are printable ASCII
+  characters; it can't yet take Tab, the left and right arrows or control keys, nor ask a
+  question of its own in the bottom row (#1364).
+- **Tags** are the program's to keep, by whatever names its rows (a message's UID), since the
+  list only knows indexes and those move. What the list does for them: `;` before one of the
+  program's keys hands that key over as "for the tagged rows" (`list_for_tagged()`), as in mutt.
+  A program shows a tag in the row's text or its attributes.
+- **Search** looks in the rows' text, from the row after the cursor on, wrapping once
+  ("search wrapped around"); without a capital letter in what is searched for, ASCII case is
+  ignored. It reads `LIST_SCAN_ROWS` (64) rows per step, the first step with the key and the
+  rest one per pass (`list_step()` while `list_busy()`), so a long list on the card doesn't hold
+  the main loop. Meanwhile the status row counts the rows, once a second; Ctrl-C stops it, `q`
+  leaves, and other keys are dropped.
+- **Rows changing underneath** (a sync, a delete): the program calls `list_changed(l, cursor)`.
+  The count is asked again and everything drawn again. `cursor` is where the cursor's item is
+  now, if the program can say (it noted `list_cursor()`'s item before the change); `LIST_KEEP`
+  keeps the index. Either way the cursor is clamped to the rows there are and stays on the same
+  row of the screen where it can, so new mail coming in above doesn't move what the user is
+  looking at. It follows that `cursor` is not a way to move: "delete, then on to the next row"
+  is `list_changed()` and then `list_goto()`, which moves the bar. A search under way is
+  stopped, with a message.
+- **Rows that only show something else** (a tag, a flag): `list_redraw()`. The count isn't
+  asked and a search goes on.
+- **The setters** (`list_set_status()`, `list_message()`, `list_set_empty()`,
+  `list_set_log_waiting()`) start a frame only when what is shown changes, so a program can set
+  its words at every step without the screen's rows being read again.
+
+## `fshost.c`: the full-screen host (#963)
+
+One raw-mode shell job (`shell_run_raw()`) that holds a stack of up to 4 views, so one
+full-screen program can open another (the pager on a message, the editor on a draft) and get
+back to where it was. `edit`, `more`, `man`, the pipe pager and `watch` are one-view users of it;
+the mail reader (#967) will be the first command to stack them.
+
+- **A view** is the program's own state, its screen, its bottom line (`prompt_t`, where the
+  host's messages go), and callbacks (`fsview_ops_t`): a key; a step once a pass while on top,
+  which returns when it next has work without a key (now, a time, or none); a resize; the held
+  log count for its status row; the result of the view above it; stop (end what it runs: the
+  pager's command, `watch`'s run, while its screen is still shown); free.
+- **Keys** go to the top view, after the host has taken the terminal's own: a new terminal
+  (`KEY_ATTACHED`, the top view redrawn whole), a window change and the size answer. A new size
+  goes to every view, so one uncovered later is already laid out for it. Ctrl-L stays a view's
+  key: it asks the host for the size (`fshost_ask_size()`).
+- **Each pass** the host steps the top view, counts the console's held log messages for it, and
+  sends as much of its frame as the channel takes. With the frame out and no work now, it makes
+  the job's one wait (wake-on-event.md §3.4): the earliest of the view's own time, the terminal's
+  (`fsterm_due()`) and 1 s. Views below the top aren't stepped. The editor has no time of its
+  own, so between keys it waits too (it was stepped every pass before the host).
+- **Closing** (`fshost_close()`, from a view's key or step) happens in the next step: the view is
+  stopped, a row of its cut short goes out to its end, and it is freed. The view under it gets
+  the result and is redrawn whole. If it was the last, the terminal is given back first, and
+  what the view said as it closed (`fshost_say()`, such as `watch`'s refused run) is printed to
+  the shell after it; on a view above another, it goes to the next one's message line. The
+  session's end (the job's cancel) stops every view from the top down, gives the screen back
+  once, and frees them, silently.
+- **Opening** a view on top (`fshost_open()`) first sends a row the current view has cut short
+  to its end. A full stack refuses with a message on the current view. A view that can't get
+  its own memory is the opener's to refuse; the view under it stays.
+- **Memory:** about 9 KB while it runs: the row scratch (6.4 KB), the terminal buffer (2 KB),
+  and a closing view's message; zeroed when it is given back (it held what the views showed,
+  and the editor's saves go through the terminal buffer). A view's own screen keeps only its row
+  hashes and frame state (about 1 KB).
+
 ## `fsterm.c`: the terminal side of a full-screen job
 
-Shared by `edit.c` and `view.c`: the alternate screen with autowrap off (so a wide character
+Held by the host, one per job: the alternate screen with autowrap off (so a wide character
 can't push a row onto the next one; rows are erased before they're drawn, so a full row keeps its
 last character); the size query on start and Ctrl-L (the cursor is moved to row and column 999
 and asked where it is, `ESC [ 6 n`; the answer is the size, and the first frame waits up to 0.5 s
@@ -61,17 +185,82 @@ for it); sending each frame as the channel's free space allows (`shell_write_spa
 console, counting the log messages held while the job runs (`shell_raw_mode()`, `log_pending()`),
 once a second, for the status bar; and giving the screen back at the end.
 
+## `fsedit.c`: the editor as a view (#965)
+
+The editor (`editor.c`) as a view of the host, for any program: the view's callbacks (a key, a
+new size, the held log count, free) and how much memory the text gets. What the text is and
+where Ctrl-S puts it belong to its **client**, through two callbacks (`fsedit_client_t`):
+
+- **`save`**, on Ctrl-S: the client reads the text with `editor_export()` into the host's
+  terminal buffer (lent for the call), a piece at a time, stores it where it likes, and answers
+  with `fsedit_saved(ok, message)`. A failed save leaves the text "modified", so quitting warns
+  and Ctrl-S tries again.
+- **`closed`**, once, after the view and its memory are gone: how it ended, as two flags.
+  `FSEDIT_SAVED`: a save went through at least once. `FSEDIT_DISCARDED`: changes made since the
+  last save were dropped (Ctrl-Q twice, or the session went away, which `cancelled` tells
+  apart). Neither: nothing was changed. The same flags are the host's result for the view
+  underneath, which gets them after `closed`.
+
+A client makes the view (`fsedit_new()`), gives it its text (`fsedit_open()` returns the buffer
+to fill, so a file is read straight in with no second copy, then `fsedit_opened()`; or
+`fsedit_open_text()` for text already in RAM), and shows it: `fsedit_run()` as a command's first
+view, or `fsedit_show()` over the view on top now. Until it is shown the view is the client's to
+give back (`fsedit_discard()`), and `closed` isn't called.
+
+- **Memory:** the text's buffer is allocated whole when it is opened, for the text plus 32 KB
+  of typing room, so it never has to grow while typing (a realloc would hold the old and the new
+  block together) and a small text costs little while an editor sits open. The room is less when
+  the heap has less to spare: 64 KB stays free (`HEAP_RESERVE`, what a TLS handshake needs), and
+  if no block of that size can be had the room is halved, down to 1 KB. Typing past the room
+  says so; save and open again for more. A text that leaves less than 1 KB of room in the heap,
+  or is over its limit, is refused, with the sizes in `fsedit_why_t` and one wording for every
+  client (`fsedit_why_text()`).
+- **The limit** is `EDITOR_MAX_TEXT` (128 KB), or less if the client says so (the most a mail
+  body may be, say). A text with under 1 KB left to its limit opens with what is left.
+- The view's block and the text's are zeroed when given back; a command takes the host's memory
+  first (`fshost_new()`), so the text is sized with it gone.
+
+## `fslist.c`: the list as a view (#966)
+
+The list (`list.c`) as a view of the host, for any program: keys go to the list, a search is
+stepped once a pass (the view asks to be stepped again at once while one runs), and what is the
+program's goes to its **client** (`fslist_client_t`, every callback optional):
+
+- **`open`**: Enter on a row. Typically the client opens a view on top (`fshost_open()`, the
+  pager, `fsedit_show()`).
+- **`key`**: one of the program's keys, with the cursor's row and whether `;` came before it.
+- **`step`**: once a pass while the list is on top, for work without a key (a sync it follows,
+  then `list_changed()`); it returns when it next has such work, as a view's step does. The host
+  steps only the top view: under a message being read, neither the client's step nor a search
+  runs.
+- **`result`**: the view opened on top closed, with its result (a message was deleted from the
+  reader, a draft saved). The list is drawn again whole after it.
+- **`closed`**, once, after the view and its memory are gone: free the program's own state.
+  Called before the view under the list gets its result.
+
+A client makes the view (`fslist_new()`, with its source, title and keys) and shows it:
+`fslist_run()` as a command's first view, or `fslist_show()` over the view on top now. `q`
+closes it with result 0; the client can close it with another (`fshost_close()`), and changes it
+through `fslist_list()`. The view is one block of about 2 KB, zeroed when given back (it holds
+what was searched for and the last row read).
+
+**`listdemo [<rows>]`** (`listdemo.c`, test builds only: `-DSOS_TEST_COMMANDS=ON`) is a list of
+made-up items, 2000 without a number: the list on a board before a program uses it, and the
+short example of a client. Its items keep a number of their own, as messages keep their UID.
+Enter opens an item's details (a list on top; Enter there opens them once more, to fill the
+host's stack; `d` there deletes the item), `t` tags, `d` deletes the row and `;d` the tagged
+rows, `a` brings three new items in at the top, `s` runs a "sync" that adds two every 300 ms
+while the list is used.
+
 ## `edit.c`: the `edit` command
 
-- Reads the file whole, straight into the editor's buffer (`editor_open()`, so there's never a
-  second copy), then runs the editor as a raw-mode shell job (`shell_run_raw()`).
-- **Memory:** the buffer is allocated whole when the file is opened, for the file plus 32 KB of
-  typing room (`GROWTH`), so it never has to grow while typing (a realloc would hold the old and
-  the new block together) and a small file costs little while an editor sits open. The room is
-  less when the heap has less to spare: 64 KB stays free (`HEAP_RESERVE`, what a TLS handshake
-  needs), and if no block of that size can be had the room is halved, down to 1 KB. Typing past
-  the room says so; save and open again for more. A file that leaves less than 1 KB of room, or
-  more than `EDITOR_MAX_TEXT`, is refused with the sizes.
+The file client of `fsedit.c`: the path, the read, what a leftover `<file>.~edit` means, and the
+save.
+
+- Reads the file whole, straight into the editor's buffer (`fsedit_open()`, so there's never a
+  second copy), then runs the editor as the host's first view (`fsedit_run()`).
+- **The card** is reached through the file layer (`src/fs`) as the shell that runs the command
+  (`files_cred(sh)`): the stats, the read, and the save's writes, removes and rename alike.
 - **Saving:** through `files_write_allowed()` (so `/sys` and `/var/conf` are console-only), into `<file>.~edit`,
   then the old file is removed and the new one renamed into place. The file isn't held open
   between saves. If the rename fails the text stays "modified", so quitting warns and Ctrl-S
@@ -82,11 +271,12 @@ once a second, for the status bar; and giving the screen back at the end.
 ## `view.c`: the `more` command and `edit_view()`
 
 - `more <file>` keeps the file open for as long as the pager runs (`files_hold()`, so the card
-  can't be unmounted under it) and reads it through `f_lseek()`/`f_read()` as the window moves.
+  can't be unmounted under it) and reads it through `fs_seek()`/`fs_read()` as the window moves,
+  as the shell that asked (`files_cred(sh)`; `man` and `mail read` pass their shell too).
   Reads happen inside the job's step, so a search through a large file holds the main loop for
   as long as the card takes (about a second per megabyte, measured 0.4 s for 414 KB on dev-1).
 - **Memory:** about 25 KB while it runs, whatever the file's size (the 16 KB window, the
-  screen's row scratch, the terminal buffer, the file handle); small enough that it doesn't apply
+  host's row scratch and terminal buffer, the file handle); small enough that it doesn't apply
   the editor's heap reserve check. `edit_view()` holds the copy of the text besides.
 - **Long lines:** a line longer than the window is read again from the card for every row it
   is on in every frame (the next line is found by scanning it). A file without newlines, such as
@@ -107,7 +297,7 @@ once a second, for the status bar; and giving the screen back at the end.
 
 ## `watch.c`, `watch_frame.c`: `watch [-n <seconds>] <line>` (#718)
 
-A raw-mode job on fsterm.c and screen.c, like the pager. Every interval (0.5 to 60 s, 2 s by
+A view of the host on screen.c, like the pager. Every interval (0.5 to 60 s, 2 s by
 default) it runs the line through `shell_capture_start()` (shell_core.c): the line is split and
 run as typed, stages included, with the pipeline's sink set to `PIPE_SINK_CAPTURE`, a fixed
 block of rows × (cols + 1) bytes (16 KB at most). `paging` and `capturing` are set as the pager
@@ -118,6 +308,6 @@ starts a full-screen program or asks a question is ended at once and watch leave
 `| more` and stages that don't parse are refused by the command before the screen is taken (a
 throwaway `pipe_open()`). A run still going at the interval is left to finish (`slow` in the
 header). The frame (`watch_frame.c`, pure, host tested) is the header row, then the output's
-lines, cut at the edge, laid out by screen.c. Memory: the job's state (about 9 KB: the screen's
-row scratch and the terminal buffer) plus the frame shown and the run under way: two captures,
+lines, cut at the edge, laid out by screen.c. Memory: the host (about 9 KB: the row scratch and
+the terminal buffer) plus the frame shown and the run under way: two captures,
 so up to 2 × rows × (cols + 1), 32 KB at most.

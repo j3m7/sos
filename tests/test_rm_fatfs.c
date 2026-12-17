@@ -10,9 +10,10 @@
 // a full lock table) keeping their parents, a card change, a slow client, Ctrl-C and a session
 // that ends. Output is cut at 256 bytes per printf and log lines at LOG_LINE_MAX, as on the board.
 //
-// And FR_DENIED's causes told apart (#674, files_error_at()) where real FatFs gives them: rm of a
-// non-empty directory, a read-only file or directory; `>` onto a directory or a read-only file;
-// mkdir and cp on a full card; a new name in a full FAT16 root directory; mv onto a name taken.
+// And FR_DENIED's causes told apart (#674, the FatFs backend's look) where real FatFs gives
+// them: rm of a non-empty directory, a read-only file or directory; `>` onto a directory or a
+// read-only file; mkdir and cp on a full card; a new name in a full FAT16 root directory; mv onto
+// a name taken.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -24,7 +25,7 @@
 #include "f_util.h"
 #include "pico/stdlib.h"
 
-#include "files/dirtable_ff.h"
+#include "fs/fat/dirtable_ff.h"
 #include "files/files.h"
 #include "files/rm.h"
 #include "files/sdcard.h"
@@ -34,6 +35,7 @@
 #include "shell/script.h"
 #include "core/log.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "shell/shell.h"
 #include "test.h"
 
@@ -117,15 +119,19 @@ void shell_job_failed(shell_t *s) {
 static int asks;
 static void (*hook)(int ask);
 static int no_room_every;       // every n-th ask says no room (0: never)
+static bool no_room_now;        // set by the hook: this ask says no room, ending the step
 
 int shell_write_space(shell_t *sh) {
     (void)sh;
     asks++;
     blocked = false;
+    no_room_now = false;
     if (hook)
         hook(asks);
     blocked = no_room_every && asks % no_room_every == 0;
-    return blocked ? 0 : 4096;
+    // no_room_now ends the step but isn't a full terminal: the next step's stop message is
+    // written without asking, as at any stop.
+    return blocked || no_room_now ? 0 : 4096;
 }
 
 static char logged[LOG_LINE_MAX];   // cut there, as log.c does
@@ -144,7 +150,7 @@ static int steps;               // the last job's steps
 static int cancel_at;           // the step that gets Ctrl-C (0: none)
 static bool cancel_ends;        // and it's shell_end()'s, not a Ctrl-C
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (steps = 1;; steps++) {
@@ -167,8 +173,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 // --- the shell ------------------------------------------------------------------------------
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
-static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+static const shell_io_t io_console = {.name = "console", .console = true};
+static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 static shell_t sh;
 static shell_t *others[2];      // other shells in use (shell_nth()), besides sh
 
@@ -298,11 +304,11 @@ static void wide(const char *path, int n) {
 static void count(const char *path, int *files, int *dirs) {
     static walk_t w;                        // static: zeroed, and off the C stack
     *files = *dirs = 0;
-    CHECK(walk_start(&w, path));
+    CHECK(walk_start(&w, &FS_USER, path));
     for (int guard = 0; guard < 1000000; guard++) {
-        FILINFO fi;
+        fs_stat_t st;
         int err;
-        walk_event_t e = walk_next(&w, &fi, &err);
+        walk_event_t e = walk_next(&w, &st, &err);
         CHECK(e != WALK_ERROR);
         if (e == WALK_FILE)
             (*files)++;
@@ -441,6 +447,53 @@ static void refusals(BYTE fmt) {
     run("rm -r");                           // only options: still the usage (#987)
     CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
     card_end();
+}
+
+// The file layer (#1196): rm deletes as its shell (files_cred()). The console may change /sys,
+// and the layer's own write check lets it: as FS_USER it would refuse each entry.
+static void as_the_shell(BYTE fmt) {
+    card(fmt);
+    dir("/sys");
+    dir("/sys/d");
+    put("/sys/d/f");
+    put("/sys/g");
+    sh.io = &io_console;
+    run("rm /sys/g");
+    CHECK_OUT("");
+    CHECK(!exists("/sys/g"));
+    run("rm -r /sys/d");
+    CHECK_OUT("rm: /sys/d: 1 directory, 1 file deleted\n");
+    CHECK(!exists("/sys/d"));
+    CHECK_EQ(failed_calls, 0);
+    card_end();
+}
+
+TEST(rm_deletes_as_its_shell) {
+    as_the_shell(FM_EXFAT);
+}
+
+// Decision 25 (docs/design/ext4.md §12): a path with ':' or a control character is "invalid
+// name". FatFs read the ':' as a drive (FR_INVALID_DRIVE, refused in its own words), and cut the
+// path at the control character, so `rm f<^A>` deleted /f: now refused, and /f stays.
+static void odd_names(BYTE fmt) {
+    card(fmt);
+    put("/f");
+    dir("/d");
+    run("rm a:b");
+    CHECK_OUT("rm: a:b: invalid name\n");
+    CHECK_EQ(failed_calls, 1);
+    run("rm -r d/x:y");
+    CHECK_OUT("rm: d/x:y: invalid name\n");
+    CHECK_EQ(failed_calls, 1);
+    run("rm f\x01");
+    CHECK_OUT("rm: f\x01: invalid name\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/f") && exists("/d"));
+    card_end();
+}
+
+TEST(a_colon_or_a_control_character_is_an_invalid_name) {
+    odd_names(FM_EXFAT);
 }
 
 TEST(rm_r_refusals_delete_nothing) {
@@ -676,9 +729,16 @@ static void table_free(void) {
 
 // --- more tests ------------------------------------------------------------------------------
 
+// The card changed as the firmware sees it: between two steps (the main loop's card poll, a
+// command's mount), and only by a mount, which FatFs makes afresh (its lock table emptied, every
+// open DIR invalid). The ask says no room, so the step ends there.
 static void change_card(int ask) {
-    if (ask == 20)
-        gen = 2;                            // unmounted and mounted again
+    if (ask != 20)
+        return;
+    fsck_disk_unmount();
+    CHECK(fsck_disk_mount(disk));
+    gen = 2;                                // unmounted and mounted again
+    no_room_now = true;
 }
 
 static void card_changed(BYTE fmt) {
@@ -833,7 +893,7 @@ TEST(rm_r_refuses_a_running_scripts_working_directory) {
     CHECK_OUT("rm: /T: a running script's working directory is in it (console)\n");
     CHECK_EQ(failed_calls, 1);
     CHECK(exists("/t/d0/before"));
-    static const shell_io_t io_cron = {.name = "cron", .admin = false};
+    static const shell_io_t io_cron = {.name = "cron", .console = false};
     static shell_t runner;
     memset(&runner, 0, sizeof(runner));
     runner.io = &io_cron;
@@ -1340,10 +1400,10 @@ static void denied_causes(BYTE fmt) {
     run("rm /rodir");
     CHECK_OUT("rm: /rodir: read-only\n");
     const char *why = NULL;                 // `> path`
-    CHECK(pipe_file_open("/d", false, 1, &why) == NULL);
+    CHECK(pipe_file_open(&sh, "/d", false, 1, &why) == NULL);
     CHECK(why && !strcmp(why, "is a directory"));
     why = NULL;
-    CHECK(pipe_file_open("/ro", true, 1, &why) == NULL);
+    CHECK(pipe_file_open(&sh, "/ro", true, 1, &why) == NULL);
     CHECK(why && !strcmp(why, "read-only"));
     run("mkdir /d");
     CHECK_OUT("mkdir: /d: already exists\n");
@@ -1394,7 +1454,7 @@ static void card_full(BYTE fmt) {
     CHECK_HAS("cp: the card is full\n");
     CHECK(!exists("/copy") && !exists("/copy.part"));
     const char *why = NULL;
-    pipe_file_t *pf = pipe_file_open("/small", true, 1, &why);
+    pipe_file_t *pf = pipe_file_open(&sh, "/small", true, 1, &why);
     CHECK(pf != NULL);
     static char lots[1 << 16];
     why = pf ? pipe_file_write(pf, lots, sizeof(lots)) : NULL;
@@ -1409,8 +1469,8 @@ TEST(a_full_card_says_so) {
 }
 
 // FAT16's root directory has a fixed number of entries: one more name doesn't fit, with room on
-// the card. Not "the card is full".
-TEST(a_full_directory_says_so) {
+// the card. The layer says FS_NOSPC for both causes (ext4.md §12, decision 16): "the card is full".
+TEST(a_full_directory_says_the_card_is_full) {
     disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_FAT, 1, 0);
     CHECK(disk != NULL);
     if (!disk)
@@ -1433,7 +1493,7 @@ TEST(a_full_directory_says_so) {
     }
     CHECK(made > 100 && made < 2000);
     run("mkdir /one-more");
-    CHECK_OUT("mkdir: /one-more: its directory can't take another entry\n");
+    CHECK_OUT("mkdir: /one-more: the card is full\n");
     card_end();
 }
 
@@ -1533,37 +1593,17 @@ TEST(long_names_are_never_cut_from_a_line) {
     long_name_lines(FM_EXFAT);
 }
 
-// A refused create on a 64 GB card whose free count FatFs doesn't keep (exFAT after a mount): the
-// bitmap is short, so it is counted and the cause is named.
-static void unknown_count_is_not_scanned(BYTE fmt) {
-    fsck_disk_t *d = fsck_disk_format(64ull * 1024 * 1024 * 2, fmt, 1, 0);
-    CHECK(d != NULL);
-    if (!d)
-        return;
-    CHECK(fsck_disk_mount(d));
-    fsck_disk_reads_left = 1000000;
-    const char *why = files_error_at(FR_DENIED, FILES_CREATE, "/new");
-    int64_t reads = 1000000 - fsck_disk_reads_left;
-    fsck_disk_reads_left = -1;
-    CHECK(!strcmp(why, "its directory can't take another entry"));
-    CHECK(reads <= 1024);
-    fsck_disk_unmount();
-    fsck_disk_free(d);
-}
-
-TEST(a_refused_create_never_counts_a_whole_fat) {
-    unknown_count_is_not_scanned(FM_EXFAT);
-}
-
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(walk_visits_each_entry_once);
     RUN(rm_reads_a_large_directory_twice);
     RUN(cp_to_a_254_character_name);
     RUN(long_names_are_never_cut_from_a_line);
-    RUN(a_refused_create_never_counts_a_whole_fat);
     RUN(rm_r_deletes_a_tree);
     RUN(rm_r_a_directory_bigger_than_a_step);
     RUN(rm_r_refusals_delete_nothing);
+    RUN(rm_deletes_as_its_shell);
+    RUN(a_colon_or_a_control_character_is_an_invalid_name);
     RUN(plain_rm_says_why);
     RUN(rm_r_keeps_what_cannot_go_and_its_parents);
     RUN(rm_r_a_path_too_long_is_kept);
@@ -1594,5 +1634,5 @@ TEST_MAIN(
     RUN(rm_r_long_lines_are_whole);
     RUN(fr_denied_says_which_cause);
     RUN(a_full_card_says_so);
-    RUN(a_full_directory_says_so);
+    RUN(a_full_directory_says_the_card_is_full);
 )

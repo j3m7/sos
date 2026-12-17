@@ -15,9 +15,11 @@
 // /var/conf). Protection is by path prefix, so a tree whose top may be changed holds nothing
 // protected; each entry is checked again anyway on its way out.
 //
-// An entry that can't go (open by another command: FR_LOCKED; read-only) is reported with its
-// path and the reason, the rest is still deleted, the directories above it stay (not empty),
-// and the command fails with the count left. One log line per `rm -r`, not one per file.
+// An entry that can't go (open by another command: FS_BUSY; read-only) is
+// reported with its path and the reason, the rest is still deleted, the directories above it
+// stay (not empty), and the command fails with the count left. One log line per `rm -r`, not
+// one per file. Every lookup, open and delete goes through the file layer as the shell
+// (files_cred()), the results worded by fs_strerror().
 //
 // FatFs doesn't lock an open directory against removal (walk.h), so `rm -r` also refuses a tree
 // holding another shell's working directory, and one overlapping another `rm -r`'s. Other
@@ -31,15 +33,15 @@
 
 #include "pico/stdlib.h"
 
-#include "ff.h"
-
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/samepath.h"
 #include "files/sdcard.h"
 #include "files/walk.h"
+#include "fs/fs.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_host.h"
 #endif
@@ -141,16 +143,17 @@ static void left(shell_t *sh, rmr_job_t *j, const char *path, const char *name, 
     keep_parent(j);
 }
 
-// Delete the walk's current entry (a file, or a directory just left).
+// Delete the walk's current entry (a file, or a directory just left), as the shell
+// (files_cred()), the result worded by fs_strerror().
 static void delete_entry(shell_t *sh, rmr_job_t *j, bool dir) {
     const char *path = walk_path(&j->walk);
     if (!files_write_allowed(sh, path)) {
         left(sh, j, path, NULL, "not allowed to change this path");
         return;
     }
-    FRESULT fr = f_unlink(path);
-    if (fr != FR_OK) {
-        left(sh, j, path, NULL, files_error_at(fr, FILES_DELETE, path));
+    fs_err_t err = fs_remove(files_cred(sh), path);
+    if (err != FS_OK) {
+        left(sh, j, path, NULL, fs_strerror(err));
         return;
     }
     walk_removed(&j->walk);
@@ -166,12 +169,12 @@ static void delete_entry(shell_t *sh, rmr_job_t *j, bool dir) {
 // the client to read).
 static bool tree_step(shell_t *sh, rmr_job_t *j) {
     uint64_t t0 = time_us_64();
-    for (int n = 0; n < STEP_MAX && time_us_64() - t0 < STEP_US; n++) {
-        if (shell_write_space(sh) < LINE_MAX)
+    for (int n = 0; n < STEP_MAX && loop_step_more(t0, time_us_64(), STEP_US, (unsigned)n); n++) {
+        if (!shell_job_room(sh, LINE_MAX))
             return true;                    // wait for the client to read
-        FILINFO fi;
+        fs_stat_t st;
         int err;
-        walk_event_t e = walk_next(&j->walk, &fi, &err);
+        walk_event_t e = walk_next(&j->walk, &st, &err);
         switch (e) {
         case WALK_FILE:
             delete_entry(sh, j, false);
@@ -190,8 +193,9 @@ static bool tree_step(shell_t *sh, rmr_job_t *j) {
             break;
         }
         case WALK_ERROR:
-            left(sh, j, walk_path(&j->walk), err == WALK_TOO_LONG ? fi.fname : NULL,
-                 err == WALK_TOO_LONG ? "path too long" : files_error(err));
+            left(sh, j, walk_path(&j->walk), err == WALK_TOO_LONG ? st.name : NULL,
+                 err == WALK_TOO_LONG ? "path too long"
+                                      : fs_strerror((fs_err_t)err));
             break;
         case WALK_MORE:
             break;
@@ -200,7 +204,7 @@ static bool tree_step(shell_t *sh, rmr_job_t *j) {
             return false;
         }
     }
-    shell_hurry(sh);                        // the walk goes on: no sleep (#1079)
+    shell_job_ready(sh);                    // the walk goes on: no sleep (#1079)
     return true;
 }
 
@@ -229,6 +233,16 @@ static const char *refusal(shell_t *sh, const char *path, bool recursive, bool d
     return NULL;
 }
 
+// fs_stat() as `who`, and whether `path` is a directory. Not inlined: its fs_stat_t is on the
+// stack only while it runs, not beside rm_path()'s samepath_stat_t.
+static __attribute__((noinline)) fs_err_t stat_dir(const fs_cred_t *who, const char *path,
+                                                   bool *dir) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    *dir = err == FS_OK && st.kind == FS_KIND_DIR;
+    return err;
+}
+
 // One path: deleted now, or (-r, a directory) its tree started in j->tree.
 static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
     char path[PATH_LEN];
@@ -239,24 +253,23 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
     }
     // One look at the path answers both "is it the working directory or above it" and "what
     // is it" (#1011: in a large directory each lookup scans it). Not found (or too long to
-    // compare), f_stat() says why, as before.
+    // compare), fs_stat() says why, as f_stat() did.
     samepath_stat_t ps = {0};
     samepath_t in_cwd = strcmp(path, "/") ? samepath_move_stat(path, sh->cwd, &ps, NULL)
                                           : SAMEPATH_INSIDE;
-    FRESULT fr = FR_OK;
+    fs_err_t err = FS_OK;
+    bool dir = ps.found && ps.st.kind == FS_KIND_DIR;
     if (!ps.found)
-        fr = f_stat(path, &ps.fi);
-    const FILINFO *fi = &ps.fi;
+        err = stat_dir(files_cred(sh), path, &dir);
     const char *who;
-    const char *why = refusal(sh, path, rj->recursive, fr == FR_OK && (fi->fattrib & AM_DIR),
-                              in_cwd, &who);
+    const char *why = refusal(sh, path, rj->recursive, dir, in_cwd, &who);
     if (why) {
         say(sh, true, "rm: ", arg, ": ", why, who ? " (" : "", who ? who : "", who ? ")" : "",
             NULL);
         shell_job_failed(sh);
         return;
     }
-    if (fr == FR_OK && (fi->fattrib & AM_DIR) && rj->recursive) {
+    if (err == FS_OK && dir && rj->recursive) {
         int slot = -1;
         for (int i = 0; i < RM_RUNNING_MAX && slot < 0; i++)
             if (!running[i])
@@ -267,7 +280,8 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
             shell_job_failed(sh);
             return;
         }
-        walk_start(&j->walk, path);         // fits: path_resolve() kept it under PATH_LEN
+        walk_start(&j->walk, files_cred(sh), path); // fits: path_resolve() kept it under
+                                                    // PATH_LEN
         strcpy(j->top, path);
         snprintf(j->arg, sizeof(j->arg), "%s", arg);
         j->verbose = rj->verbose;
@@ -275,15 +289,15 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
         rj->tree = j;
         return;
     }
-    if (fr == FR_OK)
-        fr = f_unlink(path);
-    if (fr == FR_OK) {
+    if (err == FS_OK)
+        err = fs_remove(files_cred(sh), path);
+    if (err == FS_OK) {
         if (rj->verbose)
-            say(sh, false, "deleted ", path, fi->fattrib & AM_DIR ? "/" : "", NULL);
+            say(sh, false, "deleted ", path, dir ? "/" : "", NULL);
         return;
     }
-    why = files_error_at(fr, FILES_DELETE, path);
-    bool full = !strcmp(why, "directory not empty");
+    why = fs_strerror(err);
+    bool full = err == FS_NOTEMPTY;
     say(sh, true, "rm: ", arg, ": ", why, full ? " (rm -r deletes it and what's in it)" : "",
         NULL);
     shell_job_failed(sh);
@@ -320,13 +334,15 @@ static bool rm_step(shell_t *sh, void *arg, bool cancel) {
         return rm_stop(sh, j, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();             // paths until one starts a tree
     int k = 0;
-    for (; j->next < j->n && !j->tree && k < RM_STEP && time_us_64() - t0 < STEP_US; k++) {
-        if (shell_write_space(sh) < LINE_MAX)
+    for (; j->next < j->n && !j->tree && k < RM_STEP &&
+           loop_step_more(t0, time_us_64(), STEP_US, (unsigned)k);
+         k++) {
+        if (!shell_job_room(sh, LINE_MAX))
             return true;                    // wait for the client to read
         rm_path(sh, j, j->names[j->next++]);
     }
     if (j->tree && k > 1) {
-        shell_hurry(sh);                    // the tree starts next step: no sleep (#1079)
+        shell_job_ready(sh);                // the tree starts next step: no sleep (#1079)
         return true;                        // paths took this step: the tree starts next one
     }
     if (j->tree) {                          // the tree: a step's work, from its first step
@@ -335,7 +351,7 @@ static bool rm_step(shell_t *sh, void *arg, bool cancel) {
         j->tree = NULL;
     }
     if (j->next < j->n) {
-        shell_hurry(sh);                    // more paths ready: no sleep (#1079)
+        shell_job_ready(sh);                // more paths ready: no sleep (#1079)
         return true;
     }
     return rm_end(j);

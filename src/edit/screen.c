@@ -171,6 +171,19 @@ void screen_init(screen_t *s, screen_begin_fn begin, screen_row_fn render, scree
     screen_invalidate(s);
 }
 
+void screen_set_row(screen_t *s, char *row) {
+    s->row = row;
+}
+
+const char *screen_finish_row(screen_t *s, size_t *len) {
+    *len = s->row_len - s->row_sent;
+    if (!*len)
+        return NULL;
+    const char *rest = s->row + s->row_sent;
+    s->row_sent = s->row_len;
+    return rest;
+}
+
 void screen_changed(screen_t *s) {
     s->dirty = true;
     s->drawing = false;                     // restart the frame

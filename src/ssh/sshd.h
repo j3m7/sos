@@ -12,8 +12,9 @@
 // Start the SSH server on port 22 with the given host key (DER), accepting up to
 // SOS_SSH_MAX_SESSIONS concurrent sessions. Each session gets its own shell instance; sessions
 // are not part of the global stdio console. A shell whose connection drops while it has
-// something worth keeping is detached instead of ended (ssh/detach.h). Server messages go to the system log. Only
-// public-key login with a trusted key (settings) is accepted, under any user name.
+// something worth keeping is detached instead of ended (ssh/detach.h). Server messages go to the
+// system log. Only public-key login is accepted, and the login name selects the user: it must be
+// root or a user of the settings, with the key listed for it (ssh/ssh_login.h).
 // Does nothing if already running.
 bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len);
 

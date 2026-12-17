@@ -18,7 +18,7 @@ each feature's read steps live in that feature (#287, build features phase 2b).
 
 Since docs/design/build-features.md phase 2b (2026-11-28) the reads of the checks that belong to
 a feature live in that feature: `hostkey` in `ssh/hostkey_check.c`, `card` and `sd-bus` in
-`files/card_check.c`, `wifi` and `net-pools` in `net/net_check.c`, `core1` in `lua/lua_check.c`,
+`files/card_check.c`, `wifi` and `net-pools` in `net/net_check.c`, `core1` in `core/core1.c`,
 and `sd-check` (with its judging) in `files/fsck_check.c` and `files/fsck_check_board.c`. The
 sections below name the `*_board.c` files they were first written in.
 Tracking issue: #233. Revised after Reviewer's review
@@ -35,8 +35,8 @@ them instead of replacing them:
   the reset. Only the first two are logged at boot (`main.c`); `uptime` shows all three.
 - **Sensors:** `sensors_temp_stats()` and `sensors_vsys_stats()` (last, min, max and when),
   `sensors_usb_power()`. Read every 10 s by `sensors_poll()`.
-- **Memory:** `stackmon_peak()` for core 0 (painted at boot), `lua_core1_stack_peak()` for the
-  32 KB Lua stack on core 1 (painted when a script starts). Core 0's stack is also guarded:
+- **Memory:** `stackmon_peak()` for core 0 (painted at boot), `core1_stack_peak()` for the
+  32 KB stack of core 1's runner (painted when a task starts; card-jobs.md §3). Core 0's stack is also guarded:
   `PICO_USE_STACK_GUARDS` (MSPLIM), and `fault.c` reports a stack overflow. Heap:
   `heap_info()`, `heap_free()`, and use by feature from `heaptag.h`.
 - **Stored state:** the config records carry a CRC and are sealed (AES-GCM). `config.c` picks
@@ -258,7 +258,7 @@ boot checks: 41 ms
 
 Over SSH, `health run` and `health full` print
 `checks can only be run on the serial console` (`require_admin()`). The command goes in
-`commands[]` with `run` and `full` marked `SHELL_ADMIN`, and gets a line in `cmd_help()` and a
+`commands[]` with `run` and `full` marked `SHELL_ROOT`, and gets a line in `cmd_help()` and a
 man page (`man/health.txt`, System section of `man/index.txt`).
 
 ## 8. Lua
@@ -363,7 +363,7 @@ Where the build settled details this note left open, or differs from it:
   `inj-crypto`; `health full` runs them and they pass, which opens the gate again.
 - **Full tier:** phase 1 has none (`sd check` is phase 5). `health full` is `health run` plus
   any test-only checks.
-- **SSH refusal:** `health run` and `health full` check `io->admin` themselves, to print this
+- **SSH refusal:** `health run` and `health full` check `shell_is_root()` themselves, to print this
   note's message (`require_admin()` speaks of the configuration).
 - **Temperature figures:** 70 C and 85 C are as above. The RP2350 datasheet wasn't at hand
   when they were set; 85 C is taken as the top of the chip's rated ambient range, and the die
@@ -1397,6 +1397,11 @@ nothing. The pure part (`heapwalk.c`) is host tested over synthetic arenas.
 
 #### `core1`: a heartbeat while a script runs
 
+*Since card-jobs.md §3 (the core 1 runner):* the heartbeat, the stop flag and the running state
+are the runner's (`core/core1.c`), shared by every task kind on core 1, and the check's words say
+"task" where they said "script" ("no task running", "no new task until it returns"). A Lua
+script is named as before. What follows was written when core 1 ran only Lua.
+
 **What a stuck core 1 does to the board today** (Reviewer's question), from `lua_core1.c` and
 `lua_host.c`:
 
@@ -1434,7 +1439,7 @@ JSON, hashing a few hundred KB) is well under a second.
 
 | Status | When | Text (example) |
 |---|---|---|
-| PASS | a script runs and `beats` moved since the last run | `loop.lua running 42 s, 9800 hooks/s` |
+| PASS | a task runs and `beats` moved since the last run | `loop.lua running 42 s, 9800 hooks/s`; the word is the task kind's (`core1_kind_t.beat`): `sd scan running 6 s, 36 blocks/s`, `psram load running 6 s, 512 chunks/s` |
 | PASS | core 1 is waiting for core 0, the output or a line | `loop.lua waiting for core 0 (http) for 12 s` |
 | WARN | no beat for 30 s, not waiting, no stop asked | `loop.lua in one C call for 31 s: Ctrl-C waits for it` |
 | FAIL | a stop was asked 10 s ago or more, and no beat since and still running | `core 1 ignored stop for 40 s: no new script until it returns` (seen on dev-1: the stuck call returning frees core 1 again, and the check says so; a call that never returns needs a reboot; the pattern matcher, the one such call known, checks for a stop itself since #483 and beats while it runs, and resetting core 1 for any other is designed in docs/design/lua-stop.md, parked) |
@@ -1916,7 +1921,7 @@ and both wait for room in the shell's output. Phase 5 splits it:
 #969), so
 dev-1's encrypted exFAT card is checked as `sd check` checks it, through the decrypting layer.
 
-**The first step opens the card** (`card_open()`: `disk_initialize()`, the encrypted card's
+**The first step opens the card** (`card_open()`: `card_initialize()`, the encrypted card's
 header and key), as every mount and `sd check` already do in the main loop: up to hundreds of
 milliseconds once, an exception to the 10 ms rule for the same reason as theirs (it is one call
 into the driver), accepted on review like `crypto-ssh`'s 60 ms steps.
@@ -2264,7 +2269,7 @@ and `net` show it live, and `connected()` already logs it at each join. The join
 #### `sd-bus`: the card's SPI errors and clock
 
 **What the driver does with errors.** The SD card library (no-OS-FatFS-SD-SDIO-SPI-RPi-Pico
-3.6.2, the submodule `lib/sdcard`) checks CRCs both ways (`SD_CRC_ENABLED`, on by default):
+3.6.2, copied into `lib/sdcard`) checks CRCs both ways (`SD_CRC_ENABLED`, on by default):
 - **Reads:** a data block's CRC16 is checked (`chk_crc16()`), and the R1 response's CRC error
   bit (`sd_cmd()`, `CRC error CMD:%d`). `sd_read_blocks()` retries a failed read up to
   `sd_timeouts.sd_command_retries` times (3), and only the last failure is returned.
@@ -2616,8 +2621,8 @@ physical drive cannot work (3) after 4005 ms` and the board reset on the watchdo
 seconds later; main (f62c556) printed the same and carried on.
 
 **What reading the code shows.** A failed mount at 75 MHz costs about 4 s: `mount()` initialises
-the card twice (`card_open()`'s `disk_initialize()`, then `f_mount()`'s own), and each init dies in
-one of the driver's time-based waits (`sd_wait_ready()` or `sd_wait_token()`, `sd_command` 2000 ms)
+the card twice (`card_open()`'s `card_initialize()`, then `f_mount()`'s `disk_initialize()`), and
+each init dies in one of the driver's time-based waits (`sd_wait_ready()` or `sd_wait_token()`, `sd_command` 2000 ms)
 after `sd_spi_go_high_frequency()`. The command runs in `shell_poll()`, and in the same main-loop
 pass `logfile_poll()` (`main.c`) sees no card mounted and, a minute or more after its last
 retry, calls `retry_mount()` (`logfile.c`, the retry in `logfile_poll()`): `sdcard_mount_retry()`

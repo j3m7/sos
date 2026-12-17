@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `watch [-n <seconds>] <line>` (#718, docs/design/jobs.md §5): a full-screen job, like the
-// pager, that runs <line> every interval with its output captured (shell_capture_start()), and
-// shows the last run's output under a header. The line's command, if it becomes a job, is
-// stepped once a pass from here (shell_capture_feed()), as the pager steps its producer. The
-// terminal side is fsterm.c, the frame watch_frame.c.
+// `watch [-n <seconds>] <line>` (#718, docs/design/jobs.md §5): a view of the full-screen host
+// (fshost.c), like the pager, that runs <line> every interval with its output captured
+// (shell_capture_start()), and shows the last run's output under a header. The line's command,
+// if it becomes a job, is stepped once a pass from here (shell_capture_feed()), as the pager
+// steps its producer. The frame is watch_frame.c.
 
 #include "edit/watch.h"
 
@@ -16,7 +16,7 @@
 
 #include "core/decimal.h"
 #include "core/heaptag.h"
-#include "edit/fsterm.h"
+#include "edit/fshost.h"
 #include "edit/watch_frame.h"
 #include "shell/pipe.h"
 #include "shell/words.h"
@@ -25,13 +25,12 @@
 
 typedef struct {
     watch_frame_t f;
-    fsterm_t term;
     screen_t scr;
     char line[SHELL_LINE_MAX + 1];      // as it will be run (and shown)
     char run[SHELL_LINE_MAX + 1];       // a copy, split in place by each run
     char *text;                         // the last run's output (ours, HEAP_EDIT)
     bool running;                       // a run's command is a job, stepped here
-    bool quit, now;
+    bool now;
     uint64_t started;                   // when the run under way began
     uint64_t next;                      // when the next one starts
     const char *why;                    // a run refused: said once the screen is given back
@@ -53,29 +52,19 @@ static void cursor(void *ctx, int *row, int *col, bool *shown) {
     *shown = false;
 }
 
-static void watch_key(shell_t *sh, int key, void *arg) {
-    watch_t *w = arg;
-    int rows, cols;
-    if (w->quit)
-        return;
-    if (fsterm_attached(sh, &w->term, &w->scr, key) || fsterm_resized(&w->term, key))
-        return;
-    if (fsterm_size_key(sh, &w->term, key, &rows, &cols)) {
-        if (rows)
-            screen_resize(&w->scr, rows, cols);
-        return;
-    }
+static void watch_key(fshost_t *h, void *self, int key) {
+    watch_t *w = self;
     switch (key) {
     case 'q':
     case 0x03:                          // Ctrl-C
-        w->quit = true;
+        fshost_close(h, 0);
         break;
     case ' ':
         w->now = true;
         break;
     case 0x0c:                          // Ctrl-L
         screen_invalidate(&w->scr);
-        fsterm_ask_size(&w->term);
+        fshost_ask_size(h);
         break;
     default: {
         unsigned iv = watch_interval_key(w->f.interval, key);
@@ -145,33 +134,22 @@ static bool start(shell_t *sh, watch_t *w, uint64_t now) {
     return feed(sh, w);                     // done at once, unless the command is a job
 }
 
-static bool watch_step(shell_t *sh, void *arg, bool cancel) {
-    watch_t *w = arg;
-    if (w->running && (cancel || w->quit)) {
-        char *text;
-        size_t len;
-        bool failed;
-        const char *why;
-        shell_capture_feed(sh, true, &text, &len, &failed, &why);
-        w->running = false;
-    }
+// Once a pass: the run under way, the next run when it's time, the header. Between runs, nothing
+// to do before the next run or the header's next second (or a key).
+static uint64_t watch_step(fshost_t *h, void *self) {
+    watch_t *w = self;
+    shell_t *sh = fshost_shell(h);
     uint64_t now = time_us_64();
-    bool go_on = !cancel && !w->quit;
-    if (go_on && w->running)
+    bool go_on = true;
+    if (w->running)
         go_on = feed(sh, w);
     if (go_on && !w->running && (w->now || now >= w->next)) {
         w->now = false;
         go_on = start(sh, w, now);
     }
     if (!go_on) {
-        fsterm_leave(sh, &w->scr, cancel);
-        if (w->why && !cancel) {
-            shell_eprintf(sh, "watch: %s: %s\n", w->line, w->why);
-            shell_job_failed(sh);
-        }
-        heap_release(HEAP_EDIT, w->text);
-        heap_release(HEAP_EDIT, w);
-        return false;
+        fshost_close(h, 0);             // w->why says why, once the screen is given back
+        return FSHOST_NOW;
     }
     // The header: the uptime each second, and how late a slow run is.
     uint32_t up = (uint32_t)(now / 1000000);
@@ -181,11 +159,46 @@ static bool watch_step(shell_t *sh, void *arg, bool cancel) {
         w->f.slow = slow;
         screen_changed(&w->scr);
     }
-    int waiting = 0;
-    if (fsterm_step(sh, &w->term, &waiting))
-        fsterm_send(sh, &w->term, &w->scr);
-    return true;
+    if (w->running || w->now)
+        return FSHOST_NOW;
+    uint64_t tick = ((uint64_t)up + 1) * 1000000;
+    return w->next < tick ? w->next : tick;
 }
+
+// Closing: the run under way is ended, its output dropped; a refused run is said once the screen
+// is the shell's again.
+static void watch_stop(fshost_t *h, void *self, bool cancel) {
+    watch_t *w = self;
+    if (w->running) {
+        char *text;
+        size_t len;
+        bool failed;
+        const char *why;
+        shell_capture_feed(fshost_shell(h), true, &text, &len, &failed, &why);
+        w->running = false;
+    }
+    if (w->why && !cancel)
+        fshost_say(h, true, "watch: %s: %s", w->line, w->why);
+}
+
+static void watch_resize(void *self, int rows, int cols) {
+    screen_resize(&((watch_t *)self)->scr, rows, cols);
+}
+
+static void watch_free(void *self) {
+    watch_t *w = self;
+    heap_release(HEAP_EDIT, w->text);
+    heap_release(HEAP_EDIT, w);
+}
+
+// No held log count: watch's header has no room for it.
+static const fsview_ops_t watch_ops = {
+    .key = watch_key,
+    .step = watch_step,
+    .resize = watch_resize,
+    .stop = watch_stop,
+    .free = watch_free,
+};
 
 // The line to watch from the words after the options: one word is the line itself (quoted, it
 // may hold '|' and '>': watch 'dmesg | tail 5'); several are joined, each quoted again where it
@@ -277,7 +290,13 @@ void watch_command(shell_t *sh, int argc, char **argv) {
     w->f.line = w->line;
     w->f.interval = interval;
     w->now = true;                          // the first run at the first step
+    fshost_t *h = fshost_new();
+    if (!h) {
+        shell_eprintf(sh, "watch: out of memory\n");
+        shell_job_failed(sh);
+        heap_release(HEAP_EDIT, w);
+        return;
+    }
     screen_init(&w->scr, begin, render, cursor, w);
-    fsterm_enter(sh, &w->term);
-    shell_run_raw(sh, watch_step, watch_key, w);
+    fshost_run(h, sh, &watch_ops, w, &w->scr, NULL);     // no message line: watch's header
 }

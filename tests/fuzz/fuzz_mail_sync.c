@@ -39,6 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 #include "mail/imap.h"
 #include "mail/index.h"
@@ -432,6 +433,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     fsck_disk_t *disk = fsck_disk_copy(base);
     if (!disk || !fsck_disk_mount(disk))
         FAIL("the card copy doesn't mount");
+    fs_init(&fs_fat_backend);           // the sync's calls go through the layer to this card
+    f_mkdir("/var");                    // as sd format makes it: protected, not the sync's to make
 
     fake_imap_init(&srv);
     nrenamed = 0;
@@ -552,6 +555,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         if (!y)
             FAIL("out of memory");
         mail_sync_opts_t o = {
+            .who = &FS_USER,
             .folder = "INBOX", .folder_len = 5, .maildir = MAILDIR, .state_file = STATE,
             .cap = cap, .size_cap = size_cap, .bytes_cap = bytes_cap,
             .deadline = by_limit, .deadline_ms = now + (stop_at & 0x7fu) * 4u * 3u,

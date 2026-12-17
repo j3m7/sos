@@ -10,6 +10,10 @@
 // Kept marks: <MAIL_STATE_DIR>/<account>/answered/<uidvalidity>-<uid>-<folder hash>.re, each the
 // mark's own text (mail/reply.h). The name is made of numbers only (the folder's name is hashed,
 // never written into it), one file per message.
+//
+// Every card call goes through the file layer (src/fs) as `who`, the cred of the shell or job
+// that started the mail work (`mail send`'s, `mail sync`'s, `mail add`'s: files_cred()); the
+// files are under /var/mail, which isn't protected.
 
 #ifndef SOS_MAIL_ANSWERED_H
 #define SOS_MAIL_ANSWERED_H
@@ -17,7 +21,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "ff.h"
+#include "fs/fs.h"
 #include "mail/reply.h"
 #include "mail/sync.h"
 
@@ -26,23 +30,24 @@
 
 // \Answered on m's message, queued in its folder's pending changes (mail_change_flag(), with the
 // mark's UIDVALIDITY). NULL when done (or already so), else why not.
-const char *mail_answered_apply(const char *account, const mail_reply_mark_t *m);
+const char *mail_answered_apply(const fs_cred_t *who, const char *account,
+                                const mail_reply_mark_t *m);
 // Whether why (from mail_answered_apply()) is final: the mark can never apply.
 bool mail_answered_final(const char *why);
 
 // mail_answered_keep()'s working space: the caller's, taken before memory ran short (mail send's
 // job holds one), so keeping a mark never needs memory of its own.
 typedef struct {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    fs_stat_t st;
     char dir[MAIL_SYNC_PATH_MAX], to[MAIL_SYNC_PATH_MAX];
 } mail_answered_work_t;
 
 // Keeps the mark file at `mark` (already checked against its draft; m is its content) for the
 // next sync: moved into the account's directory. NULL when kept; else why it is lost, and the
 // file at `mark` is removed.
-const char *mail_answered_keep(const char *account, const char *mark, const mail_reply_mark_t *m,
-                               mail_answered_work_t *w);
+const char *mail_answered_keep(const fs_cred_t *who, const char *account, const char *mark,
+                               const mail_reply_mark_t *m, mail_answered_work_t *w);
 
 typedef struct {
     unsigned applied;       // \Answered queued; their files removed
@@ -54,10 +59,13 @@ typedef struct {
 // Each flush starts past the marks the last one left in place for a reason that may pass, so a few
 // such marks can't hold back the rest.
 // NULL, or why none could be looked at (r then says nothing was done).
-const char *mail_answered_flush(const char *account, mail_answered_result_t *r);
+const char *mail_answered_flush(const fs_cred_t *who, const char *account,
+                                mail_answered_result_t *r);
 
 // The account's mailbox changed (mail add found another one's sync state): its kept marks are
-// for the old one and go. The caller's work space: a DIR, a FILINFO and a path buffer.
-unsigned mail_answered_drop_all(const char *account, DIR *d, FILINFO *fi, char *path, size_t cap);
+// for the old one and go. The caller's work space: a directory handle, an fs_stat_t and a path
+// buffer.
+unsigned mail_answered_drop_all(const fs_cred_t *who, const char *account, fs_dir_t *d,
+                                fs_stat_t *st, char *path, size_t cap);
 
 #endif

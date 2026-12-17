@@ -14,7 +14,7 @@ subsystems is visible at the top of the file.
 | [`files/`](files/README.md) | SD card, FatFs file commands, path handling and the write check, checksums, gzip and tar, `sd check` and the card's health checks |
 | [`edit/`](edit/README.md) | Full-screen text editor (`edit`) |
 | [`time/`](time/README.md) | RTC, system clock, NTS (authenticated NTP) and SNTP, time zones |
-| [`tls/`](tls/README.md) | TLS 1.3 client, its trusted root certificates and adding one (`tls roots add`) |
+| [`tls/`](tls/README.md) | TLS client (1.3, and 1.2 for servers without it), its trusted root certificates and adding one (`tls roots add`) |
 | [`lua/`](lua/README.md) | Lua scripts on core 1 |
 | [`cron/`](cron/README.md) | Scheduled tasks: the `cron` table, its tick, the runner that runs one task at a time with its output in the log |
 | [`chat/`](chat/README.md) | Messages between the people logged in: `wall`, `chat`, `who` |
@@ -37,8 +37,24 @@ boot:  stack paint, stdio, log, watchdog, clock from RTC, wolfSSL/wolfSSH,
 loop:  wdog_feed        wifi_poll          sshd_start (once Wi-Fi and a trusted key exist)
        timesync_poll    nts_poll           shell_poll + chat_deliver (console)
        sshd_poll (SSH sessions, each: shell_poll + chat_deliver)
-       lua_host_poll    cron_poll          log_flush               LED blink    sleep 5 ms
+       lua_host_poll    cron_poll          log_flush               LED blink    loop_sleep
 ```
+
+`loop_sleep()` (`core/loopwake.h`) waits at most 100 ms, until the earliest time a poll asked for
+(`loop_due()`), and not at all when work was found ready (`loop_due_now()`, `shell_job_ready()`).
+Every poll with a timer reports it that way, so nothing timed waits for the cap. A wake ends the
+sleep early: core 1 handing core 0 a Lua request, output or a finished script; console input; SSH
+input and output room; the network (TLS, NTS, SNTP, DNS, `ping`, the Wi-Fi scan and link); and
+the loop's own work (a ring drained, held output shown, a chat post, a log message). Wakes from
+SSH connections that haven't logged in end a sleep at most once a millisecond
+(`docs/design/wake-on-event.md`, decision 5). Batch job steps loop on `loop_step_more()`, which
+ends a step early when someone types in a shell, so the keystroke is handled in the next pass
+rather than after the step's whole budget. A job step can say what its next step waits for
+(`shell_job_wait_until()`, `shell_job_wait_room()`, `shell_job_wait_event()`, `shell.h`): until
+then the shell doesn't step it, and a background job that waits takes no turn. A step that says
+nothing is stepped again within 5 ms, the old sleep. `tail -f`, `watch`, the idle pager, `ping`,
+`dmesg -w`, `fetch`, `http` and the commands that stop when their output has no room wait that
+way.
 
 ## Interrupt context
 
@@ -56,7 +72,8 @@ network, the log or the shells; it asks core 0 through a mailbox. Writing flash 
 
 ## Trust boundary
 
-The USB/UART console is the only *admin* channel (`shell_io_t.admin`). Only the console can
+The USB/UART console is the only channel that acts as root (`shell_io_t.console`, then
+`shell_is_root()`). Only the console can
 change the configuration, write `/sys` or `/var/conf` with file commands, format the card or approve root certificates. SSH
 sessions can view the configuration and use files, but can't change any of that. The console is
 also needed for what affects everyone or what TLS trusts: log levels, `timectl sync sntp`,

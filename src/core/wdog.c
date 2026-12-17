@@ -6,8 +6,10 @@
 #include "hardware/watchdog.h"
 #include "pico/stdlib.h"
 
+#include "core/board.h"
 #if SOS_HAVE_FILES
 #include "core/logfile.h"
+#include "fs/fs.h"
 #endif
 
 #if SOS_WATCHDOG_MS > 16777
@@ -38,9 +40,25 @@ bool wdog_caused_reset(void) {
 void wdog_reboot(void) {
 #if SOS_HAVE_FILES
     logfile_flush();                    // what the log files haven't written yet
+    // Those lines, and every write a group still holds back (docs/design/ext4.md §16): without
+    // this the reset would lose up to the group's limits of what calls had been told was
+    // written. A failure is the card's (read-only, or gone), which the reset is about to end.
+    (void)fs_sync_all();
 #endif
     sleep_ms(100);
     watchdog_reboot(0, 0, 0);
     for (;;)
         tight_loop_contents();          // until the watchdog resets the chip
+}
+
+#define HALT_BLINK_MS 100               // on and off: five blinks a second
+
+void wdog_halt(void) {
+    for (bool on = true;; on = !on) {
+        board_led_set(on);
+        for (unsigned ms = 0; ms < HALT_BLINK_MS; ms += 10) {
+            wdog_feed();
+            sleep_ms(10);
+        }
+    }
 }

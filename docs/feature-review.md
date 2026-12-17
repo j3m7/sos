@@ -165,7 +165,7 @@ All in **[console]**; each also works over SSH, except `pin` (rows 11-14: consol
 |---|---|---|
 | 1 | `version` | commit, board serial `F94525FD61D9A1CC`, chip revision A2, and how it is secured: secure boot, debug port, root secret, console-only setup (the key hash is `bootkey`'s, section 19) |
 | 2 | `uptime` | time since boot and the last reset's cause, then `load: core 0 N % N % N %, core 1 N % N % N % (1, 5, 15 min)` (#655) |
-| 2a | `load` | three lines (#655): `core 0:` and `core 1:` with each core's busy share over the last 1, 5 and 15 minutes (`(lua idle)` or `(lua running)` after core 1; an idle dev-1 shows core 0 under about 10 % and core 1 near 0), then `pass:` with the main loop's average and longest pass of the last complete minute and of the current one (`no complete minute yet` in the first minute after boot) |
+| 2a | `load` | three lines (#655): `core 0:` and `core 1:` with each core's busy share over the last 1, 5 and 15 minutes (`(idle)` or the task running, `(lua running)`, after core 1; an idle dev-1 shows core 0 under about 10 % and core 1 near 0), then `pass:` with the main loop's average and longest pass of the last complete minute and of the current one (`no complete minute yet` in the first minute after boot) |
 | 3 | `uptime history` | the recent resets, each with its cause and how long the board had been up, and RTC events such as `rtc set (no cal, 12.5 pF)` |
 | 4 | `temp` | chip temperature, lowest and highest since boot, then either `Calibrated ...` or `Uncalibrated:` |
 | 5 | `power` | supply voltage, and USB power present |
@@ -250,7 +250,7 @@ Write down any WARN or FAIL with its reason.
    You should see: the greeting and a prompt, without a password.
 4. **[ssh]** `ssh`, then `who`
    You should see: `ssh` lists your session as `<login>@<ip>:<port>`, marked `*`; `who` lists
-   it, named after your key's comment, and `console`.
+   it, named after your user (`root`, or the name you logged in as; `console` for the console).
 5. **[ssh]** `help`
    You should see: fewer commands than on the console (the console-only ones are missing).
 6. **[ssh]** `passwd`, then `hostname newname`
@@ -297,7 +297,7 @@ second trusted key (`ssh -i <other key> $B`); skip them if you have only one.
     You should see: no `detached:` lines in the greeting while `d1` of the first key exists
     (start one again as in step 9), and `attach` lists nothing.
 17. **[console]** `key del <n>` for the first key's number (`key list`), only if you can still
-    log in with the other key; add the first key back with `key add` afterwards.
+    log in with the other key; add the first key back with `key add root <line>` afterwards.
     You should see: `ssh` no longer lists its `d1`, and the log says why it was freed.
 18. **[host]** Start `ping 1.1.1.1 120` in one session and close it without logging out. Do the
     same in a second login, so `d1` and `d2` both run. Log in a third time, run
@@ -584,7 +584,7 @@ Keep one SSH session open beside the console.
     /review/bad.tar`, `put dmg.tgz /review/dmg.tgz`, `bye`.
 11. **[console]** `tar tf /review/pkg.tgz`
     You should see: one line per entry with its type (`d`, `-`, `l`), size, UTC date and name;
-    the link reads `pkg/link -> README  (link skipped (FAT has no links))`. The gzip is
+    the link reads `pkg/link -> README  (link skipped (SOS makes no links))`. The gzip is
     recognised without `z`.
 12. `tar tf /review/pkg.tgz | grep docs/`
     You should see: only the `pkg/docs/` and `pkg/docs/a.txt` lines.
@@ -1096,7 +1096,8 @@ USB ([docs/configuration.md](configuration.md#provisioning)). Loading one replac
 whole configuration, so here you only build and check the image.
 
 1. **[host]** In the repository, on current main: `cp provision.conf.example ~/sos-review/p.conf`,
-   and fill in `wifi_ssid`, `hostname`, `ssh_key` (your public key) and a `console_password`.
+   and fill in `wifi_ssid`, `hostname`, `ssh_key` (`root` and your public key's line, as
+   `ssh_key = root ssh-ed25519 AAAA...`) and a `console_password`.
    Add `tz = Europe/Madrid`.
 2. **[host]** `tools/provision.sh -n ~/sos-review/p.conf`
    You should see: the record built and checked, and nothing written to a board. A

@@ -13,18 +13,19 @@ checks read several subsystems' state), the boot sequence and main loop in `main
 couple of dozen direct calls from one subsystem into another. Once those go through a small
 number of seams, the CMake side is a list of options and a source list per feature.
 
-Status (2026-11-29): phases 1 to 5 built and merged: phase 1, commands in their subsystems
-(#282); phase 2a, seams (#286); phase 2b, health checks in their features (#287); phase 3,
-NET, TLS, HTTP, NTS, SSH and LUA as options (#289); phase 4, CHAT, PAGER, EDITOR, MAN, FSCK and
-ARCHIVE (#290); phase 5, the known answers following SSH and TLS (#291); then #300 (stripped
-builds' `help` and `mem`) and #382 (`just features` lock, `just features-fast`). Phases 6
-(FILES) and 7 (the app hook) are not started. The design was reviewed by Reviewer on #250 and
-refreshed against main e3acb48 (#279). Decided by the user: the security core stays fixed
-(decision 6), and the plain Pico 2, without the Wi-Fi chip, is a target (decision 9, §4.8).
-Where this note and the code differ in detail, the code is the reference.
-Superseded since 2026-12-06 by [build-targets.md](build-targets.md): the network is always built
-(its phase 3, #1065), and so are CHAT, PAGER, EDITOR, MAN, FSCK and ARCHIVE (its phase 4); only
-LUA, MAIL and DIRTABLE remain options, plain ON/OFF with no needs.
+Status (2026-11-29): phases 1 to 5 built and merged: phase 1, commands in their subsystems (#282);
+phase 2a, seams (#286); phase 2b, health checks in their features (#287); phase 3, NET, TLS, HTTP,
+NTS, SSH and LUA as options (#289); phase 4, CHAT, PAGER, EDITOR, MAN, FSCK and ARCHIVE (#290);
+phase 5, the known answers following SSH and TLS (#291); then #300 (stripped builds' `help` and
+`mem`) and #382 (`just features` lock, `just features-fast`). Phases 6 (FILES) and 7 (the app hook)
+were never built as written: build-targets.md (below) dropped phase 7, and phase 6 became FILES
+following the carrier (#1096). The design was reviewed by Reviewer on #250 and refreshed against
+main e3acb48 (#279). Decided by the user: the security core stays fixed (decision 6), and the plain
+Pico 2, without the Wi-Fi chip, is a target (decision 9, §4.8). Where this note and the code differ
+in detail, the code is the reference. Superseded since 2026-12-06 by
+[build-targets.md](build-targets.md): the network is always built (its phase 3, #1065), and so are
+CHAT, PAGER, EDITOR, MAN, FSCK and ARCHIVE (its phase 4); only LUA, MAIL and DIRTABLE remain
+options, plain ON/OFF with no needs.
 
 **Superseded in part (2026-12-06):** builds now target a board and a carrier, the network is
 always built, and only Lua and mail keep an option:
@@ -167,7 +168,7 @@ without the network stack, the SSH server and the TLS client cannot be reached o
 | Option | What it contains | Needs |
 |---|---|---|
 | `NET` | Wi-Fi (`net/wifi*`, `wifistat.c`), lwIP, CYW43, `net`, `wifi`, `ping`, SNTP; the `wifi` and `net-pools` checks | |
-| `TLS` | `tls/`: TLS 1.3 client, built-in roots, `tls` command | NET |
+| `TLS` | `tls/`: TLS client, built-in roots, `tls` command | NET |
 | `HTTP` | `net/http*`, `http` and `fetch` (`net/fetch.c`) | TLS (plain HTTP also goes through the TLS slots) |
 | `NTS` | `time/nts*`, `nts` command, `time server` | TLS |
 | `SSH` | `ssh/`, wolfSSH, host key, `ssh` command, SSH keys in `setup`; the `hostkey` and `crypto-ssh` checks | NET |
@@ -383,7 +384,7 @@ The list should stay short; each stand-in has an obvious "nothing" answer:
 | `chat_register()`, `chat_deliver()`, `chat_name()`, `chat_peers()`, `chat_wall_from()` | main loop, `shell.c`, `ssh/`, Lua | no-op, `""`, 0 |
 | `shell_page()`, `shell_page_growing()` (pager) | `shell_core.c` | print the text to the terminal, as without `\| more` |
 | `sshd_poll()`, `sshd_running()`, `sshd_info()` | main loop, `lua_health.c` | no-op, `false` |
-| `lua_host_poll()`, `lua_core1_stack_peak()`, the running job (`lua_job`) | main loop, `shell.c` (`mem`), `health_board.c`, `bgcheck_board.c` | no-op, 0, none |
+| `lua_host_poll()`, the running job (`lua_job`) | main loop, `shell.c` (`mem`), `health_board.c`, `bgcheck_board.c` | no-op, none |
 | `timesync_*` | `logfile_board.c`, `history_board.c`, `bgcheck_board.c`, `tls/`, Lua | stays: time is not optional |
 
 Anything larger than a stand-in belongs inside the feature. Two specific inversions:
@@ -421,7 +422,7 @@ src/<subsystem>/sources.cmake   that subsystem's source list, per feature
 
 ```cmake
 sos_feature(NET     "Wi-Fi, lwIP, ping, SNTP")
-sos_feature(TLS     "TLS 1.3 client" NEEDS NET)
+sos_feature(TLS     "TLS client" NEEDS NET)
 sos_feature(SSH     "SSH server" NEEDS NET)
 sos_feature(EDITOR  "Full-screen editor" NEEDS PAGER FILES)
 sos_feature(ARCHIVE "gzip, gunzip, zcat, tar" NEEDS FILES)
@@ -447,7 +448,7 @@ Libraries and settings follow their features:
 | SSH | wolfSSH, `sos-ssh`, SFTP (`sftp_wolf.c`) |
 | LUA | Lua's sources, `pico_multicore` |
 | ARCHIVE | zlib |
-| FILES | FatFs and the SD driver, `USE_DBG_PRINTF` on `sd_card_spi.c` with its check of the counted function names (`sd-bus`), `config/fatfs/ffconf.h` |
+| FILES | FatFs and the SD driver, `USE_DBG_PRINTF` on `sd_card_spi.c` with its check of the counted function names (`sd-bus`), `lib/fatfs/source/ffconf.h` |
 | always | wolfCrypt, `pico_hash_binary`, the signing step, the flash layout |
 
 Planned (#265 phase 8): `pico_sha256` for the RP2350's SHA-256 accelerator, with a wolfCrypt
@@ -619,7 +620,7 @@ Each phase leaves the default image the same and is useful on its own.
 
 | Work | Touches | Effect on this plan |
 |---|---|---|
-| #273 gzip, #274 tar tf/xf, #277 tar cf/czf (open) | `files/`, zlib, `config/fatfs/ffconf.h`, command tables | they fill in ARCHIVE; may add tables to `command_tables` |
+| #273 gzip, #274 tar tf/xf, #277 tar cf/czf (open) | `files/`, zlib, `lib/fatfs/source/ffconf.h`, command tables | they fill in ARCHIVE; may add tables to `command_tables` |
 | #278 pager search (open) | `edit/pager.c`, `screen.h` | none: no new links |
 | #265 phase 8 (planned) | `pico_sha256`; Lua `sos.hashfile`, redirects in `sos.http`, gunzip/untar from Lua | more LUA + FILES and LUA + ARCHIVE glue (§3) |
 | #275 RTC CAP_SEL (planned, waits for the user) | `time/rtc.c`, `timesync.c` | none: time is not optional |
@@ -669,7 +670,7 @@ other ranges; leave those out too.
    - **2b** (§4.3): the health checks' read steps moved to their features, cut between their
      own section markers: `hostkey` → `ssh/hostkey_check.c`; `card` and `sd-bus` →
      `files/card_check.c`; `wifi` and `net-pools` (and `health fault wifi`) →
-     `net/net_check.c`; `core1` → `lua/lua_check.c`; `sd-check`'s read step →
+     `net/net_check.c`; `core1` → `core/core1.c` (always built since the core 1 runner); `sd-check`'s read step →
      `files/fsck_check_board.c` and its judging (pure, still in `test_fullcheck`) →
      `files/fsck_check.c`, so `core/fullcheck.h` no longer includes `files/fsck.h`. The judging
      of the others stays in the core (`statecheck.c`, `countcheck.c`, `bgcheck.c`: pure, no

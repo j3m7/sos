@@ -65,6 +65,8 @@ static const char *const names[HEAP_TAGS] = {
     [HEAP_DIRTABLE] = "dirtable",
     [HEAP_CHAT] = "chat",
     [HEAP_CERTS] = "certs",
+    [HEAP_CORE1] = "core1",
+    [HEAP_EXT4] = "ext4",
 };
 
 // The tags whose only users are a feature's own files (CMakeLists.txt, SOS_SOURCES_<NAME>).
@@ -84,6 +86,10 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_DIRTABLE] = SOS_HAVE_DIRTABLE,
     [HEAP_CHAT] = true,
     [HEAP_CERTS] = true,                // TLS is always built (build-targets.md: NET always on)
+    [HEAP_CORE1] = true,                // the runner is always built (core/core1.c)
+#if defined(SOS_FS_EXT4) || defined(SOS_EXT4_TEST)
+    [HEAP_EXT4] = true,                 // lwext4's allocator (fs/ext4_mem_board.c)
+#endif
 };
 
 static void grew(heap_tag_t tag, heap_pool_t pool, size_t n) {

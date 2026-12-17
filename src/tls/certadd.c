@@ -34,12 +34,11 @@
 #include <wolfssl/wolfcrypt/hash.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
-#include "ff.h"
-
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "files/files.h"
 #include "files/stage.h"
+#include "fs/fs.h"
 #include "net/http.h"
 #include "time/timeconv.h"
 #include "time/timesync.h"
@@ -595,27 +594,38 @@ static bool add_step(shell_t *sh, void *arg, bool cancel) {
 
 // --- write and approve (§4.5) --------------------------------------------------------------------
 
+// A block a file call reaches: the stage, with its handle, and the new file's text, which
+// fs_write() reads. Bulk (docs/design/psram.md §5) where the file layer takes PSRAM
+// (FS_BUFFERS_IN_PSRAM: ext4), with no reserve kept as for the job (heap_alloc_bulk_unreserved());
+// else a DMA target, internal (§3.2).
+static void *file_alloc(size_t n) {
+#if FS_BUFFERS_IN_PSRAM
+    return heap_alloc_bulk_unreserved(HEAP_CERTS, n);
+#else
+    return heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, n);
+#endif
+}
+
 // The new file, staged and put in place: a power cut leaves the old file or the new one, and the
-// sweep at mount settles a cut commit (files/stage.h). The stage is on the heap: a FIL is too
-// big for this frame. FR_OK, or why not (the file is then as it was).
-static FRESULT write_file(const uint8_t *data, size_t len) {
-    // DMA target: embeds a FIL (psram.md §3.2)
-    stage_t *st = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, sizeof(*st));
+// sweep at mount settles a cut commit (files/stage.h). The stage is on the heap: its file handle
+// is too big for this frame. FS_OK, or why not (the file is then as it was).
+static fs_err_t write_file(const fs_cred_t *who, const uint8_t *data, size_t len) {
+    stage_t *st = file_alloc(sizeof(*st));      // its handle
     if (!st)
-        return FR_NOT_ENOUGH_CORE;
-    FRESULT fr = stage_open(st, CERTSTORE_FILE);
-    if (fr == FR_OK) {
-        UINT bw = 0;
-        fr = f_write(&st->f, data, (UINT)len, &bw);
-        if (fr == FR_OK && bw != len)
-            fr = FILES_FULL;                    // card full
-        if (fr == FR_OK)
-            fr = stage_commit(st);
+        return FS_NOMEM;
+    fs_err_t err = stage_open(st, who, CERTSTORE_FILE);
+    if (err == FS_OK) {
+        size_t bw = 0;
+        err = fs_write(&st->f, data, len, &bw);
+        if (err == FS_OK && bw != len)
+            err = FS_NOSPC;                     // card full
+        if (err == FS_OK)
+            err = stage_commit(st);
         else
             stage_abort(st);
     }
     heap_release(HEAP_CERTS, st);
-    return fr;
+    return err;
 }
 
 static void add_root(shell_t *sh, const add_pending_t *p) {
@@ -635,8 +645,7 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         text[0] = '\0';
     // A DER file is written again as PEM, about 1.37 times its size (#534, audit F136).
     size_t cap = certchain_append_cap(old, old_len, p->len);
-    // DMA target: f_write's buffer (psram.md §3.2)
-    out = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, cap);
+    out = file_alloc(cap);                      // fs_write()'s buffer
     if (!out) {
         shell_eprintf(sh, CMD ": out of memory\n");
         goto out;
@@ -646,15 +655,16 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         shell_eprintf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, why);
         goto out;
     }
-    FRESULT fr = files_make_dirs(CARD_TLS_DIR, true);
-    if (fr != FR_OK) {
-        shell_eprintf(sh, CMD ": " CARD_TLS_DIR ": %s\n", files_error(fr));
+    // The console's (certadd_start() refused any other shell): its cred lets it make /var/conf.
+    fs_err_t err = files_make_dirs(files_cred(sh), CARD_TLS_DIR, true);
+    if (err != FS_OK) {
+        shell_eprintf(sh, CMD ": " CARD_TLS_DIR ": %s\n", fs_strerror(err));
         goto out;
     }
-    fr = write_file(out, n);
-    if (fr != FR_OK) {
+    err = write_file(files_cred(sh), out, n);
+    if (err != FS_OK) {
         shell_eprintf(sh, CMD ": %s: %s; nothing approved\n", CERTSTORE_FILE,
-                      files_error(fr));
+                      fs_strerror(err));
         goto out;
     }
     uint8_t hash[WC_SHA256_DIGEST_SIZE];
@@ -716,7 +726,7 @@ static bool parse_target(const char *s, add_job_t *j) {
 
 // The command up to its job: false, after saying why, when it doesn't start.
 static bool certadd_start(shell_t *sh, char *args) {
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "trusted certificates can only be changed on the serial console\n");
         return false;                   // certadd_command() fails it: `&&` doesn't go on (#542)
     }

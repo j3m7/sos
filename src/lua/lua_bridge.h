@@ -7,8 +7,10 @@
 // core 0 drains into the shell that started the script.
 //
 // The request payload and the output ring (6 KB together) are allocated by core 0 when a script
-// starts and freed when it has ended: core 0 sets the two pointers before it sets LJ_START and
-// clears them only after core 1 has set LJ_DONE, so core 1 never sees them change.
+// starts and freed when it has ended: core 0 sets the two pointers before it starts the task
+// (core1_start(), core/core1.h) and clears them only after the runner has marked it over
+// (CORE1_DONE), so core 1 never sees them change. Whether a script runs, the stop asked of it
+// (Ctrl-C, `lua stop`) and its heartbeat are the runner's (core/core1.h).
 //
 // Hand-over is with flags plus memory barriers (__dmb) and events (__sev/__wfe): one side fills
 // the data, then sets the flag; the other side sees the flag, then reads the data.
@@ -35,12 +37,8 @@
 
 // --- one script at a time -------------------------------------------------------------------
 
-enum { LJ_IDLE, LJ_START, LJ_RUNNING, LJ_DONE };
-
 typedef struct {
-    volatile int state;             // core 0: IDLE -> START; core 1: START -> RUNNING -> DONE
-    volatile bool cancel;           // core 0 asks the script to stop (checked by a Lua hook)
-    // Set by core 0 before START:
+    // Set by core 0 before the start:
     const char *code;               // `lua -e` source (core 0 owns it), or NULL: run `path`
     size_t code_len;
     char path[LUA_PATH_MAX];        // script file (absolute)
@@ -70,7 +68,7 @@ typedef struct {
     bool repl_complete;
     uint32_t repl_names;
     uint32_t repl_names_len;
-    // Set by core 1 before DONE:
+    // Set by core 1 before its task ends:
     bool ok;
     char error[256];
     uint32_t mem_peak;
@@ -79,18 +77,6 @@ typedef struct {
 
 extern lua_job_t lua_job;
 
-// The heartbeat, for the `core1` health check (docs/design/health.md §9.5): core 1 adds one to
-// `beats` each time its instruction-count hook runs (every HOOK_EVERY Lua instructions, lua_core1.c, or
-// every instruction once a stop was asked) and in its own wait loops (sos.sleep, the timers),
-// and sets `waiting` while it waits for something else: core 0's answer to a request, room in
-// the output buffer, or the prompt's next line. A script inside one long C call does neither.
-enum { LUA_WAIT_NONE, LUA_WAIT_CORE0, LUA_WAIT_OUTPUT, LUA_WAIT_LINE, LUA_WAIT_SLEEP };
-typedef struct {
-    volatile uint32_t beats;
-    volatile uint8_t waiting;
-} lua_beat_t;
-
-extern lua_beat_t lua_beat;
 
 // --- requests: core 1 asks, core 0 answers ----------------------------------------------------
 
@@ -99,9 +85,9 @@ typedef enum {
     LR_TIME,                        // -> result: seconds since 1970 (0 if the clock isn't set)
     LR_READ,                        // path, offset -> data/len (len 0: end of file)
     LR_WRITE,                       // path, data/len, offset: LR_WRITE_* (below)
-    LR_LIST,                        // path, offset: the place to go on from (0: the start),
+    LR_LIST,                        // path, place: the place to go on from (0: the start),
                                     // arg: the directory's identity (0: none) -> data: entries,
-                                    // result: count, offset: the next place, arg: the identity
+                                    // result: count, place: the next place, arg: the identity
                                     // (lua_held_list(), #990)
     LR_DIR_CLOSE,                   // path: a sos.dir loop over it has ended: let go of it if
                                     // it is what core 0 holds (nothing else is let go)
@@ -162,15 +148,28 @@ typedef enum {
 #define LR_RENAME_REPLACE 1
 #define LR_RENAME_FINISH  2
 
+// A file as a chunked read's open found it (LR_READ, lua_held_read_id(), #698, #1270): the
+// next chunk, which may open the file again by name, compares it with this to see a file
+// replaced, cut or rewritten in place between the two. 16 bytes; all 0: nothing to compare.
+typedef struct {
+    uint32_t ino, gen;              // fs_file_id(): over ext4 the inode and generation; over
+                                    // FatFs the first cluster (0: empty) and 0
+    uint32_t size;                  // fs_size(), UINT32_MAX for 4 GiB or more (a chunked read
+                                    // stops there)
+    uint32_t mtime;                 // fs_stat()'s, its two halves xored: compared for equality
+} lua_file_mark_t;
+
 typedef struct {
     volatile bool pending;          // core 1 -> core 0: request ready
     volatile bool done;             // core 0 -> core 1: answer ready
     lua_req_type_t type;
     char path[LUA_PATH_MAX];
     uint32_t offset;
-    uint32_t arg;                   // LR_INFO: the table's argument. LR_READ: the identity an
-                                    // earlier chunk gave (0: none), answered with this one's
-                                    // (lua_held_read_id(), #698)
+    uint64_t place;                 // LR_LIST: the place to go on from, and the next (64 bits:
+                                    // fs_dir_tell(), over ext4 a hash key)
+    uint32_t arg;                   // LR_INFO: the table's argument
+    lua_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (all 0: none),
+                                    // answered with this one's (lua_held_read_id(), #698)
     uint32_t len;
     const void *opts;               // LR_HTTP_REQUEST: core 1's http_opts_t, and the strings it
                                     // points at, which core 0 reads while core 1 waits
@@ -189,15 +188,17 @@ extern lua_req_t lua_req;
 // Neither is at `to` now: a download keeps its .part (#519).
 #define LUA_REQ_RENAME_REMOVED (-3)
 
-// LR_STAT's answer. time: seconds since 1970 (the card's timestamps are UTC), 0 if unknown.
+// LR_STAT's answer. time: seconds since 1970 (the card's timestamps are UTC); dated: time is a
+// date (fs_dated(), decided on core 0: over FatFs a time of 0 is none, over ext4 it's 1970).
 typedef struct {
     uint64_t size;
     int64_t time;
     bool dir;
+    bool dated;
 } lua_stat_t;
 
 // LR_LIST packs entries into data as: uint32 size, uint8 is_dir, name, NUL; result = count,
-// len = bytes used. A listing that doesn't fit continues with the offset and arg the last answer
+// len = bytes used. A listing that doesn't fit continues with the place and arg the last answer
 // gave: a place in the directory, not a count, so deleting entries between pages skips none.
 
 // LR_HTTP_REQUEST packs the headers into data as http_resp_t stores them: "name:value\n" each,
@@ -212,6 +213,7 @@ typedef struct {
     uint32_t elapsed_ms;            // request started -> end of the body
     bool tls;                       // the rest is there (a TLS connection was made)
     bool dates_unchecked;           // certificate dates skipped: the clock wasn't set
+    bool tls12;                     // TLS 1.2: the server has no TLS 1.3 (tls_stats_t)
     uint32_t handshake_us;          // TCP connected -> TLS handshake done
     uint32_t longest_step_us;       // longest single wolfSSL call
     uint32_t heap_peak;             // most wolfSSL heap in use at once, in bytes

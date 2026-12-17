@@ -3,6 +3,7 @@
 
 #include "time/nts.h"
 #include "core/board.h"
+#include "core/loopwake.h"
 #include "net/resolve.h"
 
 #include <stdio.h>
@@ -207,7 +208,9 @@ static bool ke_begin(const char *host, bool relax_dates) {
     ke.request_len = nts_ke_build_request(ke.request, sizeof(ke.request));
     // cookies and keys: secret (psram.md §3.3)
     ke.response = heap_alloc_in(HEAP_TIME, HEAP_INTERNAL, NTS_KE_RESPONSE_MAX);
-    tls_opts_t o = {.alpn = NTS_KE_ALPN, .relax_dates = relax_dates};
+    // TLS 1.3 or nothing (RFC 8915, section 3: "Implementations MUST NOT negotiate TLS
+    // versions earlier than 1.3"), though the rest of SOS takes TLS 1.2 from a server without 1.3.
+    tls_opts_t o = {.alpn = NTS_KE_ALPN, .relax_dates = relax_dates, .tls13_only = true};
     ke.tls = tls_open_ex(ke.host, NTS_KE_PORT, &o, KE_TIMEOUT_MS, TLS_SYSTEM);
     if (!ke.response || !ke.tls) {
         fail("out of memory");
@@ -244,7 +247,7 @@ static void ke_poll(void) {
             return;
         }
         if (n == 0)
-            return;                             // try again next time round
+            return;                             // again once room wakes the loop (tls.c)
         ke.request_sent += (size_t)n;
     }
 
@@ -298,6 +301,7 @@ static void q_dns_found(const char *name, const ip_addr_t *addr, void *arg) {
         q.addr = *addr;
     q.dns_ok = addr != NULL;
     q.dns_done = true;
+    loop_wake(WAKE_NET);
 }
 
 // lwIP context: keep the first datagram from the server; the main loop checks it.
@@ -313,6 +317,7 @@ static void q_udp_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_
         q.rx_len = pbuf_copy_partial(p, q_rx, p->tot_len, 0);
         q.rx_boot_us = time_us_64();
         q.got = true;
+        loop_wake(WAKE_NET);
     }
     pbuf_free(p);
 }
@@ -658,7 +663,18 @@ nts_sync_state_t nts_sync_result(int64_t *offset_us, int64_t *delay_us, const ch
 void nts_poll(void) {
     ke_poll();
     q_poll();
+    int ke_was = ke.state, q_was = q.state;
+    bool sync_was = sy.active;
     sync_poll();
+    // The sync's next step started (its first poll), or it ended: timesync_poll(), earlier in the
+    // pass, takes the result in the next one.
+    if ((int)ke.state != ke_was || (int)q.state != q_was || sy.active != sync_was)
+        loop_due_now();
+    // Answers wake the loop (WAKE_NET); the timeouts don't.
+    if (ke.state == KE_RUNNING)
+        loop_due(ke.started_us + (uint64_t)KE_TIMEOUT_MS * 1000 + 1);
+    if (q.state == Q_RESOLVING || q.state == Q_WAITING)
+        loop_due(q.started_us + (uint64_t)QUERY_TIMEOUT_MS * 1000 + 1);
 }
 
 // --- status --------------------------------------------------------------------------------------

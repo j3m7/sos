@@ -3,11 +3,12 @@
 //
 // Unit tests for src/tls/certstore.c (`tls roots approve` and the approved /certs/roots.pem),
 // with wolfSSL built with the firmware's settings (tests/wolfssh_host), over the fixtures in
-// tests/data/certs (tools/make-cert-fixtures.sh). The card holds one file, in memory.
+// tests/data/certs (tools/make-cert-fixtures.sh). The card holds one file, on the file layer's
+// card in memory (src/fs/fs_mem.c).
 // #489: a certificate that isn't a CA is refused by approve, skipped by certstore_load(), and
 // never vouches for a leaf it signed. Built twice: as on a Pico 2 W (no PSRAM pool) and, as
 // test_certstore_psram, over a pool (core/psheap.c over a buffer, docs/design/psram.md §7 phase
-// 3, #1163), where the file's buffer is HEAP_BULK's and is read through SRAM (files/bounce.c).
+// 3, #1163), where the file's buffer is HEAP_BULK's, as over ext4 (FS_BUFFERS_IN_PSRAM).
 
 #include <stdarg.h>
 #include <stdbool.h>
@@ -21,14 +22,16 @@
 #include <wolfssl/error-ssl.h>
 #include <wolfssl/wolfcrypt/hash.h>
 
-#include "ff.h"
 #include "core/config.h"
+#include "core/heap.h"
 #include "core/heaptag.h"
 #ifdef SOS_CERTS_PSRAM
 #include "core/psheap.h"
 #endif
 #include "core/settings.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "shell/shell.h"
 #include "time/timesync.h"
 #include "tls/certadd.h"
@@ -39,10 +42,12 @@
 #include "cert_tags.h"
 
 // --- the card: CERTSTORE_FILE, or nothing ----------------------------------------------------
+// certstore.c reads it through the file layer, here over its card in memory (src/fs/fs_mem.c),
+// as the firmware's reads it through FatFs. card_file holds what was last put, for pin_as_is()
+// and load().
 
-static uint8_t card_file[65536];
+static uint8_t card_file[CERTSTORE_FILE_MAX + 1];
 static size_t card_len;
-static bool card_has_file;
 
 bool sdcard_mount(shell_t *sh) {
     (void)sh;
@@ -53,72 +58,55 @@ bool sdcard_mounted(void) {
     return true;
 }
 
-static uint32_t card_generation = 1;     // a card change: +1
-uint32_t sdcard_generation(void) {
-    return card_generation;
+// What a connection's admission counts in SRAM for a file of `len` bytes: none of it where the
+// pool will hold it (heap_bulk_sram()), all of it on a board without one.
+#if defined(SOS_CERTS_PSRAM) && FS_BUFFERS_IN_PSRAM
+#define SRAM_COST(len) ((void)(len), (size_t)0)
+#else
+#define SRAM_COST(len) (len)
+#endif
+
+// The opens of CERTSTORE_FILE that found it: certstore.c closes each before it returns, and a
+// failed open (no file) has nothing to close, so they are the backend's closes.
+static unsigned card_opens(void) {
+    return fs_mem_calls(FS_MEM_CLOSE);
 }
 
-static unsigned card_opens;              // f_open calls of CERTSTORE_FILE
-static uint16_t card_ftime;                  // the file's timestamp (a rewrite: another)
-
-FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
-    (void)mode;
-    if (!card_has_file || strcmp(path, CERTSTORE_FILE))
-        return FR_NO_FILE;
-    card_opens++;
-    memset(fp, 0, sizeof(*fp));
-    return FR_OK;
+// The card file's bytes: the first `len` of card_file.
+static void card_write(size_t len) {
+    card_len = len;
+    CHECK_EQ(fs_mem_put(CERTSTORE_FILE, card_file, card_len), FS_OK);
 }
 
-FSIZE_t test_f_size(const FIL *fp) {
-    (void)fp;
-    return card_len;
+static void card_remove(void) {
+    CHECK_EQ(fs_remove(&FS_CONSOLE, CERTSTORE_FILE), FS_OK);
 }
 
-// What the reads saw: how many, whether one was handed a pool buffer (a DMA target in PSRAM,
-// psram.md §3.2), and the most of HEAP_CERTS in the pool while the file was read.
+// What the reads saw: how many, and the most of HEAP_CERTS in the pool as one started (the
+// file's buffer is allocated before it is read).
 static unsigned card_reads;
-static bool read_into_pool;
 static size_t certs_in_pool;
 
-FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
+static void on_card_call(fs_mem_op_t op, fs_id_t id, uint64_t size) {
+    (void)id;
+    (void)size;
+    if (op != FS_MEM_READ)
+        return;
     card_reads++;
-    read_into_pool |= heap_pool_of(buf) == HEAP_POOL_PSRAM;
     size_t in_pool = heap_tag_used_in(HEAP_CERTS, HEAP_POOL_PSRAM);
     if (in_pool > certs_in_pool)
         certs_in_pool = in_pool;
-    size_t left = fp->pos < card_len ? card_len - (size_t)fp->pos : 0;
-    UINT n = btr < left ? btr : (UINT)left;
-    memcpy(buf, card_file + fp->pos, n);
-    fp->pos += n;
-    *br = n;
-    return FR_OK;
 }
 
 static void reads_reset(void) {
     card_reads = 0;
-    read_into_pool = false;
     certs_in_pool = 0;
-}
-
-FRESULT f_close(FIL *fp) {
-    (void)fp;
-    return FR_OK;
-}
-
-FRESULT f_stat(const char *path, FILINFO *fno) {
-    if (!card_has_file || strcmp(path, CERTSTORE_FILE))
-        return FR_NO_FILE;
-    memset(fno, 0, sizeof(*fno));
-    fno->fsize = card_len;
-    fno->fdate = 0x5b81;
-    fno->ftime = card_ftime;
-    return FR_OK;
+    fs_mem_watch(on_card_call);
 }
 
 // The card file: these fixtures' PEM, one after the other.
 static void card_put(const char *const *names) {
-    card_len = 0;
+    size_t len = 0;
     for (; *names; names++) {
         char path[512];
         snprintf(path, sizeof(path), "%s/%s.pem", CERTS_DIR, *names);
@@ -127,10 +115,10 @@ static void card_put(const char *const *names) {
             fprintf(stderr, "can't open %s\n", path);
             exit(1);
         }
-        card_len += fread(card_file + card_len, 1, sizeof(card_file) - card_len, f);
+        len += fread(card_file + len, 1, sizeof(card_file) - len, f);
         fclose(f);
     }
-    card_has_file = true;
+    card_write(len);
 }
 
 // --- the PSRAM pool ----------------------------------------------------------------------------
@@ -239,7 +227,7 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
     asked = answer;
 }
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
+static const shell_io_t io_console = {.name = "console", .console = true};
 static shell_t sh;
 
 // `tls roots approve`, answered "yes" if it asks.
@@ -277,7 +265,7 @@ typedef struct {
 static cert_t load(const char *name) {
     const char *names[] = {name, NULL};
     card_put(names);
-    card_has_file = false;
+    card_remove();
     static uint8_t der[16384];
     certbundle_cert_t certs[1];
     const char *why = NULL;
@@ -458,30 +446,31 @@ TEST(info_is_cached_until_something_changes) {
     CHECK(approved());
     clock_set = true;
     certstore_info_t first, again;
-    unsigned before = card_opens;
+    unsigned before = card_opens();
     certstore_info(&first);
     CHECK(first.used && first.count == 1 && first.why == NULL);
-    CHECK_EQ(card_opens, before + 1);
+    CHECK_EQ(card_opens(), before + 1);
     for (int i = 0; i < 10; i++)
         certstore_info(&again);
-    CHECK_EQ(card_opens, before + 1);                   // read once
+    CHECK_EQ(card_opens(), before + 1);                   // read once
     CHECK(!strcmp(again.state, first.state) && again.count == first.count && again.used);
     // Each change reads it again, once.
-    card_ftime = (uint16_t)(card_ftime + 1);   // rewritten in place, same size
+    int64_t mtime = 1735689600;                          // rewritten in place, same size
+    CHECK_EQ(fs_set_times(&FS_CONSOLE, CERTSTORE_FILE, mtime), FS_OK);
     certstore_info(&again);
     certstore_info(&again);
-    CHECK_EQ(card_opens, before + 2);
-    card_generation++;                                   // another card (or the same, again)
+    CHECK_EQ(card_opens(), before + 2);
+    fs_mem_card_change(true);                            // another card (or the same, again)
     certstore_info(&again);
     certstore_info(&again);
-    CHECK_EQ(card_opens, before + 3);
+    CHECK_EQ(card_opens(), before + 3);
     clock_set = false;                                   // the roots' dates stop counting
     certstore_info(&again);
     certstore_info(&again);
-    CHECK_EQ(card_opens, before + 4);
+    CHECK_EQ(card_opens(), before + 4);
     clock_set = true;
     certstore_info(&again);
-    CHECK_EQ(card_opens, before + 5);
+    CHECK_EQ(card_opens(), before + 5);
     // The file grows (another certificate appended) without a new approval: changed, and then
     // cached so.
     const char *two[] = {"root_a", "inter_a", NULL};
@@ -489,30 +478,76 @@ TEST(info_is_cached_until_something_changes) {
     certstore_info(&again);
     CHECK(!again.used && again.why && !strcmp(again.why, "SHA-256 differs; re-approve it on the console"));
     certstore_info(&again);
-    CHECK_EQ(card_opens, before + 6);
+    CHECK_EQ(card_opens(), before + 6);
     // Approved again: a new pinned hash, read again; then cached.
     approve();
-    before = card_opens;
+    before = card_opens();
     certstore_info(&again);
     CHECK(again.used && again.count == 2);
     certstore_info(&again);
-    CHECK_EQ(card_opens, before + 1);
+    CHECK_EQ(card_opens(), before + 1);
     // No file: nothing cached, nothing read.
-    card_has_file = false;
+    card_remove();
     certstore_info(&again);
     CHECK(!again.used);
-    CHECK_EQ(card_opens, before + 1);
-    card_has_file = true;
+    CHECK_EQ(card_opens(), before + 1);
+    card_write(card_len);
+}
+
+// The file is read through the file layer: each read gives its handle back on every way out, so
+// more reads than the layer has handle records (FS_HANDLES) still find the file and word it the
+// same way. A handle kept would make the last ones "can't open it (in use?)".
+TEST(reads_give_their_handles_back) {
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    card_write(0);
+    for (int i = 0; i <= FS_HANDLES; i++)
+        approve();
+    CHECK(job_failed);
+    CHECK(strstr(out, CERTSTORE_FILE ": empty\n") != NULL);
+    card_write(CERTSTORE_FILE_MAX + 1);                 // only its size is looked at
+    for (int i = 0; i <= FS_HANDLES; i++)
+        approve();
+    CHECK(job_failed);
+    CHECK(strstr(out, CERTSTORE_FILE ": larger than 64 KB\n") != NULL);
+    const char *names[] = {"root_a", NULL};
+    card_put(names);
+    for (int i = 0; i <= FS_HANDLES; i++)
+        approve();
+    CHECK(!job_failed);
+    CHECK(strstr(out, "approved: TLS uses these roots") != NULL);
+    for (int i = 0; i <= FS_HANDLES; i++)
+        CHECK_EQ(certstore_setup_cost(), SRAM_COST(card_len)); // a stat holds no handle either
+}
+
+// A file where the file's directory should be: no file, as a missing one (FatFs says FS_NOPATH,
+// ext4 FS_NOTDIR, #1268). Not approved, there are no extra roots, rather than a file that
+// isn't approved; approve says there is no file.
+TEST(a_file_on_the_way_is_no_file) {
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    card_write(0);
+    card_remove();
+    CHECK_EQ(fs_remove(&FS_CONSOLE, CARD_TLS_DIR), FS_OK);
+    CHECK_EQ(fs_mem_put(CARD_TLS_DIR, "x", 1), FS_OK);
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    const char *why = NULL;
+    CHECK_EQ(certstore_add_base(&buf, &len, &why), CERTSTORE_BASE_NONE);
+    CHECK(buf == NULL);
+    CHECK_EQ(certstore_setup_cost(), 0);
+    approve();
+    CHECK(job_failed);
+    CHECK(strstr(out, CERTSTORE_FILE ": no such file\n") != NULL);
+    CHECK_EQ(fs_remove(&FS_CONSOLE, CARD_TLS_DIR), FS_OK);
 }
 
 // `tls roots`'s figures from the file itself, not certstore_info()'s cache: as after a card change.
 static void info_now(certstore_info_t *info) {
-    card_generation++;
+    fs_mem_card_change(true);                           // as after a card change
     certstore_info(info);
 }
 
-// The file in one f_read() into the caller's buffer when it is in SRAM: the Pico 2 W's path, and
-// the Plus's when the pool is full (bounce.h).
+// The file in one read into a buffer in SRAM: the Pico 2 W's path, and the Plus's when the pool is
+// full.
 TEST(the_file_is_one_read_in_sram) {
 #ifdef SOS_CERTS_PSRAM
     fill_pool_but(0);
@@ -525,7 +560,7 @@ TEST(the_file_is_one_read_in_sram) {
     info_now(&info);
     CHECK(info.used && info.count == 2);
     CHECK_EQ(card_reads, 1);
-    CHECK(!read_into_pool);
+    CHECK_EQ(certs_in_pool, 0);
     CHECK_EQ(certstore_setup_cost(), card_len);         // all of it from SRAM
 #ifdef SOS_CERTS_PSRAM
     drain();
@@ -535,33 +570,32 @@ TEST(the_file_is_one_read_in_sram) {
 #ifdef SOS_CERTS_PSRAM
 // --- over a PSRAM pool (test_certstore_psram; psram.md §7 phase 3, #1163) ----------------------
 //
-// Every case above runs again over a pool. Then: that the file's buffer is in the pool, read a
-// sector at a time through SRAM, for `approve`, for a connection's roots and for `tls roots`;
-// that the connection's admission then counts no SRAM for it; and that a full pool sends it to
-// SRAM, counted as a fallback, read in one f_read() as before.
+// Every case above runs again over a pool, with the file layer taking PSRAM buffers as over ext4
+// (FS_BUFFERS_IN_PSRAM: its card layer sends them through SRAM, ext4.md §5.3). Then: that the
+// file's buffer is in the pool, one read, for `approve`, for a connection's roots and for `tls
+// roots`; that the connection's admission then counts no SRAM for it; and that a full pool sends
+// it to SRAM, counted as a fallback.
 
 TEST(the_file_is_read_into_the_pool) {
     const char *names[] = {"root_a", "root_b", NULL};
     card_put(names);
-    CHECK(card_len > 2 * 512);
     size_t fb = heap_bulk_fallbacks();
     memset(config.certs_hash, 0, sizeof(config.certs_hash));
     reads_reset();
     approve();
     CHECK(approved());
-    CHECK(card_reads > 2);                              // in sectors, through SRAM
-    CHECK(!read_into_pool);
+    CHECK_EQ(card_reads, 1);
     CHECK(certs_in_pool >= card_len);
     reads_reset();
     unsigned loaded = 0;
     CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
     CHECK_EQ(loaded, 2);
-    CHECK(!read_into_pool && certs_in_pool >= card_len);
+    CHECK(card_reads == 1 && certs_in_pool >= card_len);
     reads_reset();
     certstore_info_t info;
     info_now(&info);
     CHECK(info.used && info.count == 2);
-    CHECK(!read_into_pool && certs_in_pool >= card_len);
+    CHECK(card_reads == 1 && certs_in_pool >= card_len);
     CHECK_EQ(heap_bulk_fallbacks(), fb);
     CHECK_EQ(certstore_setup_cost(), 0);                // the pool holds it: no SRAM to admit
 }
@@ -617,6 +651,8 @@ int main(void) {
     psheap_reset_for_test();
     CHECK(psheap_init(region, POOL));
 #endif
+    fs_mem_reset();
+    fs_init(fs_mem_own_lock(false));    // the layer reaches this card
     sh.io = &io_console;
     root_a = load("root_a");
     inter_a = load("inter_a");
@@ -634,6 +670,8 @@ int main(void) {
     RUN(approve_clock_not_set);
     RUN(load_skips_expired);
     RUN(info_is_cached_until_something_changes);
+    RUN(reads_give_their_handles_back);
+    RUN(a_file_on_the_way_is_no_file);
     RUN(the_file_is_one_read_in_sram);
 #ifdef SOS_CERTS_PSRAM
     RUN(the_file_is_read_into_the_pool);

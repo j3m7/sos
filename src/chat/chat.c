@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "shell/charwidth.h"
 #include "shell/termtext.h"
 #include "ssh/sshd.h"
@@ -83,6 +84,16 @@ static peer_t *find(const shell_t *sh) {
 const char *chat_name(const shell_t *sh) {
     peer_t *p = find(sh);
     return p ? p->name : NULL;
+}
+
+void chat_who(const shell_t *sh, char *out, size_t len) {
+    const peer_t *p = find(sh);
+    if (!p)
+        snprintf(out, len, "%s", "");
+    else if (p->slot > 0)
+        snprintf(out, len, "%s/%u", p->name, p->slot);
+    else
+        snprintf(out, len, "%s", p->name);
 }
 
 // Outside text (a key comment, typed text) made safe for every terminal it's shown on, on one
@@ -170,10 +181,12 @@ void chat_poll(void) {
     if (clock && !idle) {
         idle = true;
         idle_since_us = now_us();
+    }
+    if (clock && now_us() - idle_since_us < (uint64_t)CHAT_KEEP_S * 1000000u) {
+        // The hook's clock is the loop's (time_us_64()).
+        loop_due(idle_since_us + (uint64_t)CHAT_KEEP_S * 1000000u);
         return;
     }
-    if (clock && now_us() - idle_since_us < (uint64_t)CHAT_KEEP_S * 1000000u)
-        return;
     heap_release(HEAP_CHAT, ring);      // no pointer into it is held between calls (chat.h)
     ring = NULL;
     idle = false;
@@ -207,6 +220,7 @@ static void post(peer_t *from, int kind, const char *text) {
     strcpy(m->name, from->name);
     m->slot = from->id ? (int)from->slot : -1;
     clean(m->text, SHELL_LINE_MAX, text ? text : "");
+    loop_wake(WAKE_LOOP);               // every other shell delivers it in the next pass
 }
 
 // Posting now would overwrite a message that someone hasn't had yet, and that message is recent.

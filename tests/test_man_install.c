@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `man install` (src/man/man.c) on real FatFs, with a scripted HTTP client in place of
+// `man install` (src/man/man.c) through the file layer over its card in memory (src/fs/fs_mem.c;
+// over ext4 as its twin), with a scripted HTTP client in place of
 // src/net/http.c (#498): the archive comes from the firmware's own commit and nothing else (no
 // second request to main on a 404, none at all for a build that isn't a commit); a download past
 // MAN_ARCHIVE_MAX stops with nothing installed (F177); a --from file that isn't a page archive
@@ -22,7 +23,6 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
-#include "ff.h"
 #include "pico/stdlib.h"
 
 #include "core/cardpaths.h"
@@ -40,7 +40,7 @@
 #include "net/http.h"
 #include "shell/complete.h"
 #include "shell/shell.h"
-#include "fsck_disk.h"
+#include "fs/fs_mem.h"
 #include "test.h"
 #include "zlib.h"
 
@@ -49,7 +49,7 @@
 static char version[32] = "0123456789ab";
 const char *const sos_version = version;
 
-// --- what man.c uses besides FatFs ----------------------------------------------------------------
+// --- what man.c uses besides the card --------------------------------------------------------------
 
 static char out[8192];
 static size_t out_len;
@@ -140,7 +140,7 @@ static bool stop_now(int steps) {
     return !cancel_by_card && said_long_enough();
 }
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (int steps = 1; step(sh, arg, stop_now(steps)); steps++)
@@ -173,11 +173,6 @@ bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
 uint32_t sdcard_generation(void) { return 1; }
 
-const char *files_error(FRESULT fr) {
-    static char text[32];
-    snprintf(text, sizeof(text), "FatFs error %d", fr);
-    return text;
-}
 files_hold_t files_hold(void) { return (files_hold_t){0}; }
 void files_release(files_hold_t hold) { (void)hold; }
 bool files_card_changed(files_hold_t hold) {
@@ -187,22 +182,31 @@ bool files_card_changed(files_hold_t hold) {
     return card_change_at && ++card_checks >= card_change_at;
 }
 bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh, (void)path; return true; }
+
+// A shell's cred, as files.c gives it: the console's for the console, else a user's. With
+// creds_as_user, the console's shell too is a user's (a test that man.c asks as the shell where
+// it should, and as the system where it should).
+static bool creds_as_user;
+const fs_cred_t *files_cred(const shell_t *sh) {
+    return sh->io->console && !creds_as_user ? &FS_CONSOLE : &FS_USER;
+}
 static char shown[256];                 // the page edit_view_file() was given
 void files_cat(shell_t *sh, const char *who, const char *arg) { (void)sh, (void)who, (void)arg; }
 
-FRESULT files_make_dirs(const char *path, bool self) {
+fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
+    (void)who;
     char p[256];
     snprintf(p, sizeof(p), "%s", path);
     char *end = self ? p + strlen(p) : strrchr(p, '/');
     for (char *s = p + 1; s && s <= end && *s; s++)
         if (*s == '/') {
             *s = '\0';
-            f_mkdir(p);
+            (void)fs_mkdir(&FS_SYSTEM, p);
             *s = '/';
         }
     if (self)
-        f_mkdir(p);
-    return FR_OK;
+        (void)fs_mkdir(&FS_SYSTEM, p);
+    return FS_OK;
 }
 
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
@@ -214,24 +218,24 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
 // (-1: none fail).
 static int kept_writes_ok = -1, kept_writes;
 
-FRESULT man_kept_write(FIL *f, const void *buf, UINT n, UINT *wrote) {
+fs_err_t man_kept_write(fs_file_t *f, const void *buf, size_t n, size_t *wrote) {
     if (kept_writes_ok >= 0 && kept_writes++ >= kept_writes_ok) {
         *wrote = 0;
-        return FR_DISK_ERR;
+        return FS_IO;
     }
-    return f_write(f, buf, n, wrote);
+    return fs_write(f, buf, n, wrote);
 }
 
 // The archive's reads (man.c's weak man_src_read()): once the write pass has started ("pages
 // checked" said), the src_reads_ok'th read and later fail (-1: none fail).
 static int src_reads_ok = -1, src_reads;
 
-FRESULT man_src_read(FIL *f, void *buf, UINT n, UINT *got) {
+fs_err_t man_src_read(fs_file_t *f, void *buf, size_t n, size_t *got) {
     if (src_reads_ok >= 0 && strstr(out, "pages checked") && src_reads++ >= src_reads_ok) {
         *got = 0;
-        return FR_DISK_ERR;
+        return FS_IO;
     }
-    return f_read(f, buf, n, got);
+    return fs_read(f, buf, n, got);
 }
 
 // --- a scripted HTTP client (net/http.h) -------------------------------------------------------------
@@ -282,17 +286,13 @@ void http_close(http_req_t *r) { (void)r; }
 
 // --- helpers -------------------------------------------------------------------------------------
 
-#define SECTORS (1u << 18)
-
-static const shell_io_t io_console = {.name = "console", .admin = true};
+static const shell_io_t io_console = {.name = "console", .console = true};
 static shell_t sh;
-static fsck_disk_t *disk;
 
 static void start(void) {
-    disk = fsck_disk_format(SECTORS, FM_EXFAT, 1, 0);
-    CHECK(disk != NULL);
-    CHECK(fsck_disk_mount(disk));
-    files_make_dirs(CARD_INBOX, true);
+    fs_mem_reset();
+    fs_init(fs_mem_own_lock(false));           // stage.c's calls go through the layer to this card
+    files_make_dirs(&FS_SYSTEM, CARD_INBOX, true);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -313,6 +313,7 @@ static void start(void) {
     kept_writes = 0;
     src_reads_ok = -1;
     src_reads = 0;
+    creds_as_user = false;
     ask_prompt = NULL;
     ask_fn = NULL;
     ask_arg = NULL;
@@ -324,8 +325,6 @@ static void start(void) {
 static void finish(void) {
     CHECK_EQ(heap_tag_used(HEAP_FILES), 0);              // every job's block given back
     CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
 }
 
 static void man(const char *args) {
@@ -337,16 +336,12 @@ static void man(const char *args) {
 }
 
 static bool exists(const char *path) {
-    FILINFO fi;
-    return f_stat(path, &fi) == FR_OK;
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
 }
 
 static void write_file(const char *path, const char *text) {
-    FIL f;
-    UINT w;
-    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, text, (UINT)strlen(text), &w) == FR_OK);
-    f_close(&f);
+    CHECK_EQ(fs_mem_put(path, text, strlen(text)), FS_OK);
 }
 
 // --- archives, made here as tools/man-bundle.sh makes them: ustar, gzipped ---------------------
@@ -467,40 +462,29 @@ static void serve(blob_t b) {
 }
 
 static void put_file(const char *path, blob_t b) {
-    FIL f;
-    UINT w;
-    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
-    CHECK(f_write(&f, b.data, (UINT)b.len, &w) == FR_OK && w == b.len);
-    f_close(&f);
+    CHECK_EQ(fs_mem_put(path, b.data, b.len), FS_OK);
 }
 
 // Whether the file at `path` holds exactly `b`.
 static bool file_is(const char *path, blob_t b) {
-    FIL f;
-    if (f_open(&f, path, FA_READ) != FR_OK)
-        return false;
-    bool same = f_size(&f) == b.len;
-    uint8_t buf[512];
-    for (size_t pos = 0; same && pos < b.len;) {
-        UINT got = 0;
-        f_read(&f, buf, sizeof(buf), &got);
-        same = got && !memcmp(buf, b.data + pos, got);
-        pos += got;
-    }
-    f_close(&f);
+    uint8_t *buf = malloc(b.len + 1);
+    size_t n = 0;
+    bool same = buf && fs_mem_get(path, buf, b.len + 1, &n) == FS_OK && n == b.len &&
+                !memcmp(buf, b.data, n);
+    free(buf);
     return same;
 }
 
 // Files left in the staging directory (none once a stage commits or aborts).
 static int staged_left(void) {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    fs_stat_t st;
     int n = 0;
-    if (f_opendir(&d, CARD_SYS "/tmp") != FR_OK)
+    if (fs_opendir(&d, &FS_SYSTEM, CARD_SYS "/tmp") != FS_OK)
         return 0;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
         n++;
-    f_closedir(&d);
+    fs_closedir(&d);
     return n;
 }
 
@@ -516,7 +500,7 @@ static char *noise(size_t len, unsigned seed) {
     return t;
 }
 
-static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 
 static void answer(const char *text) {
     out_len = 0;
@@ -535,12 +519,9 @@ static void answer(const char *text) {
 static const char *file_text(const char *path) {
     static char text[4096];
     text[0] = '\0';
-    FIL f;
-    UINT got = 0;
-    if (f_open(&f, path, FA_READ) == FR_OK) {
-        f_read(&f, text, sizeof(text) - 1, &got);
-        f_close(&f);
-    }
+    size_t got = 0;
+    if (fs_mem_get(path, text, sizeof(text) - 1, &got) != FS_OK || got > sizeof(text) - 1)
+        got = 0;
     text[got] = '\0';
     return text;
 }
@@ -657,14 +638,18 @@ TEST(from_a_file_that_is_not_an_archive) {
 // Old pages in /sys/man: two the archive doesn't have, and things that aren't pages; and a user
 // page in /var/man.
 static void old_pages(void) {
-    files_make_dirs(CARD_MAN_DIR, true);
+    files_make_dirs(&FS_SYSTEM, CARD_MAN_DIR, true);
     write_file(CARD_MAN_DIR "/zz-old.txt", "NAME\n    zz-old - gone\n");
     write_file(CARD_MAN_DIR "/renamed.txt", "NAME\n    renamed - gone\n");
     write_file(CARD_MAN_DIR "/notes.md", "mine\n");                  // not *.txt
     write_file(CARD_MAN_DIR "/my notes.txt", "mine\n");              // not a topic
-    f_mkdir(CARD_MAN_DIR "/sub.txt");                                 // a directory
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, CARD_MAN_DIR "/sub.txt"), FS_OK);   // a directory
+#ifdef SOS_EXT4_TWIN_TEST
+    write_file(CARD_MAN_DIR "/ls.txt", "old ls\n");                  // ext4 keeps case: the same
+#else
     write_file(CARD_MAN_DIR "/LS.txt", "old ls\n");                  // the archive's, any case
-    files_make_dirs(CARD_USER_MAN, true);
+#endif
+    files_make_dirs(&FS_SYSTEM, CARD_USER_MAN, true);
     write_file(CARD_USER_MAN "/mine.txt", "NAME\n    mine - my own page\n");
 }
 
@@ -688,7 +673,7 @@ static bool untouched(void) {
 // bundle kept before #991 (/sys/man.bundle) goes at the first complete install.
 TEST(an_install_keeps_the_archive) {
     start();
-    files_make_dirs(CARD_SYS, true);
+    files_make_dirs(&FS_SYSTEM, CARD_SYS, true);
     write_file(CARD_SYS "/man.bundle", "@@ ls\nNAME\n");
     serve(pages);
     man("install");
@@ -938,8 +923,8 @@ TEST(a_plain_install_removes_nothing) {
     CHECK(old_kept() && others_kept());
     CHECK_EQ(asks, 0);
     CHECK_EQ(failed_calls, 0);
-    f_unlink(CARD_MAN_DIR "/zz-old.txt");
-    f_unlink(CARD_MAN_DIR "/renamed.txt");
+    CHECK_EQ(fs_remove(&FS_SYSTEM, CARD_MAN_DIR "/zz-old.txt"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, CARD_MAN_DIR "/renamed.txt"), FS_OK);
     man("install");
     CHECK(strstr(out, "not in this archive") == NULL);
     finish();
@@ -1040,7 +1025,7 @@ TEST(clean_from_ssh_installs_without_it) {
 // removes those only, and the next --clean the rest.
 TEST(many_old_pages_over_two_questions) {
     start();
-    files_make_dirs(CARD_MAN_DIR, true);
+    files_make_dirs(&FS_SYSTEM, CARD_MAN_DIR, true);
     char path[64];
     for (int i = 0; i < 70; i++) {
         snprintf(path, sizeof(path), CARD_MAN_DIR "/old-page-%02d.txt", i);
@@ -1071,7 +1056,7 @@ TEST(many_old_pages_over_two_questions) {
 // have, and the list shows both, the user's under a heading of their own.
 TEST(user_pages_in_var_man) {
     start();
-    files_make_dirs(CARD_USER_MAN, true);
+    files_make_dirs(&FS_SYSTEM, CARD_USER_MAN, true);
     write_file(CARD_USER_MAN "/mine.txt", "NAME\n    mine - my own page\n");
     man("mine");                                        // only user pages: still found
     CHECK(!strcmp(shown, CARD_USER_MAN "/mine.txt"));
@@ -1096,6 +1081,41 @@ TEST(user_pages_in_var_man) {
     man("install --clean");                             // never looks in /var/man
     CHECK(strstr(out, "no old pages") != NULL);
     CHECK(exists(CARD_USER_MAN "/mine.txt") && exists(CARD_USER_MAN "/ls.txt"));
+    finish();
+}
+
+// Whose each call is (ext4.md §4.6 rule 9): the install writes /sys as the system from any
+// shell, and removes the bundle kept before #991 so; the pages and the archive are read, and
+// --clean's pages removed, as the shell. With the console's shell given a user's cred, the
+// install still completes and the old bundle goes, while the removal after 'yes' is refused page
+// by page (FS_ACCES); with the console's own cred it goes.
+TEST(the_calls_go_as_the_shell_or_the_system) {
+    start();
+    old_pages();
+    write_file(CARD_SYS "/man.bundle", "old bundle\n");
+    creds_as_user = true;
+    serve(pages);
+    man("install --clean");
+    CHECK(strstr(out, "2 pages installed") != NULL);
+    CHECK(strstr(out, "  zz-old\n") != NULL && strstr(out, "  renamed\n") != NULL);
+    CHECK(!exists(CARD_SYS "/man.bundle"));
+    answer("yes");
+    CHECK(strstr(out, "man install: " CARD_MAN_DIR "/zz-old.txt: old page not removed: "
+                      "read-only\n") != NULL);           // FS_ACCES
+    CHECK(strstr(out, "man install: removed") == NULL);
+    CHECK(old_kept() && others_kept());
+    man("ls");                                          // read as a user: shown
+    CHECK(!strcmp(shown, CARD_MAN_DIR "/ls.txt"));
+    man("");
+    CHECK(strstr(out, "  ls ") != NULL && strstr(out, "  cat ") != NULL);
+    put_file(CARD_INBOX "/man.tgz", pages);
+    man("install --from " CARD_INBOX "/man.tgz");       // console only, read as its cred
+    CHECK(strstr(out, "2 pages installed") != NULL);
+    creds_as_user = false;
+    man("install --clean");
+    answer("yes");
+    CHECK(strstr(out, "man install: removed 2 old pages: ") != NULL);
+    CHECK(!exists(CARD_MAN_DIR "/zz-old.txt") && !exists(CARD_MAN_DIR "/renamed.txt"));
     finish();
 }
 
@@ -1204,7 +1224,7 @@ TEST(a_card_error_while_the_pages_are_written) {
     serve(arc);
     src_reads_ok = 3;                                   // the write pass's 4th read fails
     man("install --clean");
-    CHECK(strstr(out, "FatFs error 1") != NULL);         // FR_DISK_ERR, named
+    CHECK(strstr(out, "the card failed a read or write") != NULL);     // FS_IO, named
     CHECK(strstr(out, "man install: 2 pages installed before it stopped") != NULL);
     CHECK(!strcmp(file_text(CARD_MAN_DIR "/ls.txt"), ls_page));
     CHECK(!exists(CARD_MAN_DIR "/long.txt"));
@@ -1262,7 +1282,7 @@ TEST(a_stop_or_card_change_stops_the_removal) {
     char path[64];
     for (int how = 0; how < 2; how++) {
         start();
-        files_make_dirs(CARD_MAN_DIR, true);
+        files_make_dirs(&FS_SYSTEM, CARD_MAN_DIR, true);
         for (int i = 0; i < 60; i++) {
             snprintf(path, sizeof(path), CARD_MAN_DIR "/old-page-%02d.txt", i);
             write_file(path, "x\n");
@@ -1329,5 +1349,6 @@ TEST_MAIN(
     RUN(many_refused_entries_are_counted);
     RUN(a_stop_or_card_change_stops_the_removal);
     RUN(user_pages_in_var_man);
+    RUN(the_calls_go_as_the_shell_or_the_system);
     free(pages.data);
 )

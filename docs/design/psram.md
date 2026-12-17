@@ -1,16 +1,19 @@
 # PSRAM on the Pico Plus 2 W: design note
 
-Status (2026-12-11): phases 0 to 2 are built and merged; phases 3 to 5 are issues. Built: the
-measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
+Status (2026-12-16): phases 0 to 2 and 3a to 3c are built and merged; the rest are issues. Built:
+the measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
 limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths (2a #1125), the
 directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the secrets and DMA
-targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1). Next: phase 3
-(#1161 mail, #1162 editor and pager, #1163 certificates, #1164 rings); phase 4 (#1165 the split
-pattern on tar and gzip, #1166 mail, #1167 editor, #1168 file commands); phase 5 (#1169 Lua's PSRAM
-limit, #1170 the directory tables' budget, #1171 tar's paths); and one measurement left open (#1172
-the uncached window). M2's second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads
-into it passed (§3.2). The design itself was #1111, phase 4 of the Plus 2 W port
-(docs/design/board-plus2w.md §7, §9). The user's answers to §10's questions are in §10.1 and §10.2.
+targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1). Phase 3 in part
+(as of 2026-12-16): mail (#1161, PR #1178), the rings (#1164, PR #1180), and the captures, pipe
+rings and glob lists (PR #1181). Open: phase 3's #1162 (editor and pager) and #1163 (certificates);
+phase 4 (#1165 the split pattern on tar and gzip, #1166 mail, #1167 editor, #1168 file commands),
+which waits for ext4 by the user's decision of 2026-12-11 (§7; ext4.md §12, 9); phase 5's #1169
+(Lua's PSRAM limit) and #1171 (tar's paths), with #1170 (the directory tables' budget) closed as not
+planned, since the tables go with FatFs; and one measurement (#1172, the uncached window). M2's
+second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads into it passed (§3.2). The
+design itself was #1111, phase 4 of the Plus 2 W port (docs/design/board-plus2w.md §7, §9). The
+user's answers to §10's questions are in §10.1 and §10.2.
 
 Goal: use the Plus 2 W's 8 MB of PSRAM for the large, long-held buffers that crowd the 378 KB
 SRAM heap today, so that SSH logins, TLS connections and `mail sync` stop being refused while
@@ -374,7 +377,7 @@ the source constants):
 | Shell, pager | `\| more`'s capture, `watch`'s capture, a chain's pipe rings (4 KB each), glob name lists | `\| more`'s and the rings grow with use to 32 KB; `watch`'s is fixed; the glob list's names reach 8 KB, plus its arrays | bulk (phase 3, #1162): copied in and out, never a file's buffer; on core 0's main loop only |
 | Editor, pager | the editor's text, the pager's window | up to the editor's and pager's limits | internal for now: `f_read` fills both (§3.2), so a move needs a bounce read first. The editor's text is wiped before it is freed, so §3.3 keeps it internal until #1167 adds its rule: bulk by path unless `path_is_protected()`, the wipe kept in both pools |
 | Editor | the clipboard | up to 32 KB | internal (§3.3): wiped before it is freed |
-| Editor, pager | the editor's state (`edit_t` 11 KB), the viewers (`edit/view.c`'s `view_t` 10.7 KB), `watch` (12 KB): each embeds a `FIL` | | after M2, or with the `FIL` split out |
+| Editor, pager | the editor's file state (`edit.c`'s `edit_t`, with its `FIL`; the editor itself is `fsedit.c`'s `fsedit_t` since #965), the viewers (`edit/view.c`'s `view_t` 10.7 KB), `watch` (12 KB): each embeds a `FIL` | | after M2, or with the `FIL` split out |
 | Shells | the console's and the SSH shells' structures | | internal (§3.3) |
 | Files | `cp` 7 KB, `du` 9 KB, checksums 10 KB, `tail` 4 KB, `man` unpack 10 KB, `fetch` 5 KB; `sd format`'s 32 KB work buffer; the time zone download 16 KB | | after M2; `sd test` and `sd rbench` buffers stay fast (they measure the card) |
 | Files | the read-ahead buffer (4 KB), the encrypted-card layer (7.5 KB) | | internal (§3.2, §3.3) |
@@ -554,7 +557,7 @@ survives that; this checks it with the real users).
   never touches SRAM's. Without it a script could be refused PSRAM held by the tables' cache.
   A script in PSRAM has no fallback, unlike every pool user before it, so `psram-march` (`health
   full`) now leaves the script's limit free and untested instead of taking the whole pool.
-- **Later, with the user (#1170):** the directory tables' budget on the Plus. Out of SRAM, the 32 KB
+- **Later, with the user (#1170, closed as not planned: the tables go with FatFs):** the directory tables' budget on the Plus. Out of SRAM, the 32 KB
   `DT_BUDGET` no longer has SRAM's reason; `mem limit dirtable` measures a larger one (phase 5).
 
 **Phase 3: mail (#1161); editor, pager, pipes and globs (#1162); certificates (#1163); chat and
@@ -564,7 +567,7 @@ embed a `FIL` or a read buffer wait for phase 4. #1160 (the secrets and DMA targ
 Board run: `mail sync` with `tar x` running; the editor and pager on a large file; `| more` on a
 large capture.
 
-- **3a, mail** (built, PR pending; the board run of #1161 owed): the folder list, the sync's
+- **3a, mail** (merged, PR #1178): the folder list, the sync's
   targets' choice, `mail move`'s block and the reply head's strings are `HEAP_BULK` (§5). The sync's
   admission asks SRAM for its work state, the folder's state, `TLS_HEAP_NEEDED`, `MAIL_HEAP_KEEP`
   and the opening connections' share, plus the two bulk blocks only when the pool's largest free
@@ -575,7 +578,7 @@ large capture.
   its targets file is read into it (§3.2), the split is #1166's. Host tests: `test_mail_cmd_psram`,
   the mail command tests over a pool.
 
-- **3b, rings** (built, PR pending; the board run of #1164 owed): the chat ring, the detached
+- **3b, rings** (merged, PR #1180): the chat ring, the detached
   shells' output rings and cron's task runner are `HEAP_BULK` (§5); `HEAP_SHELL` stays one tag
   (§4.5). The chat ring's fallback is `heap_alloc_or_reclaim()`'s, as before. The detach ring's
   fallback takes SRAM as `heap_alloc()` did, reserve or not (`heap_alloc_bulk_unreserved()` since
@@ -585,7 +588,7 @@ large capture.
   listed as refused (an unattended task has no claim on the room SSH and TLS count on). Host tests:
   `test_chat_psram`, `test_ssh_detach_psram` and `test_cron_psram`, those suites over a pool.
 
-- **3c, pipes, captures and globs** (built, PR pending; run on dev-3): `| more`'s
+- **3c, pipes, captures and globs** (merged, PR #1181): `| more`'s
   capture, `watch`'s, a chain's pipe rings and the glob name lists are `HEAP_BULK` (§5). Each starts
   with an `_in` request, so it starts in the pool, grows there and fails in place when the pool
   can't grow it (§4.2), with the message a full SRAM gives ("[out of memory: the output is cut
@@ -599,25 +602,32 @@ large capture.
 - **3d, certificates** (built, PR pending; run on dev-3): the stored roots' file, the DER
   `certchain.c` parses from an old file, a PEM bundle's base64, and `tls roots add`'s job and
   question are `HEAP_BULK` (§5); keys and the TLS connections stay `HEAP_NET`, and nothing private
-  was under `HEAP_CERTS`. The file is `f_read`'s, so it is read through a sector of SRAM on the
-  stack (`bounce_read()`, `files/bounce.h`, which #1167 reuses for the editor and the pager); into
-  SRAM, and on a Pico 2 W, it is one `f_read()` as before. Every TLS connection reads the file, so
-  this is paid per connection: with a 64 KB file (31 roots) on dev-3, session setup took 217 ms
-  against main's 180 ms, nearly all of it the hash, parse and load reading PSRAM (a 4 KB chunk saved
-  3 ms); a file of one root adds about 1 ms. A connection's admission counts the file only when it
-  will land in SRAM (`certstore_setup_cost()` through `heap_bulk_sram()`). So a pool that fills
-  between admission and setup would send the file into SRAM nothing counted for it; on main,
-  admission counted the file and `TLS_SETUP_MARGIN` beyond the other connections' share. With a
-  pool, the file's fallback therefore keeps the reserve (`heap_alloc_in()`): refused, that load
-  uses the built-in roots alone and logs it, as for an unreadable file. On a Pico 2 W, where
-  admission counts all of it, the file is a plain `heap_alloc()` as before. The other blocks took
-  no reserve before they moved and are not admitted, so a fallback still takes none:
-  `heap_alloc_bulk_unreserved()` is the pool, or else `heap_alloc()` with no pressure raised, and
-  on a Pico 2 W just `heap_alloc()`. `tls roots add`'s stage and new file stay internal (§3.2).
-  Host tests: `test_bounce`, the helper's cases in `test_heaptag` and `test_heaptag_psram`, and
-  `test_certstore_psram` (with the file's refusal beside the reserve),
-  `test_certchain_psram` and `test_certadd_psram` (a new suite, `test_certadd`, built both ways),
-  those suites over a pool.
+  was under `HEAP_CERTS`.
+  - **The file layer decides.** The roots file, and `tls roots add`'s stage and new file, are
+    bulk where the file layer takes PSRAM buffers (`FS_BUFFERS_IN_PSRAM`, `fs/fs.h`): over ext4,
+    whose card layer sends a PSRAM buffer through SRAM (ext4.md §5.3), the file is one
+    `fs_read()` into the pool. Over FatFs, which hands them to the card's DMA, they stay internal
+    as before (§3.2); that build goes with ext4 phase 4.
+  - **Cost.** Every TLS connection reads the file, so this is paid per connection. With a 64 KB
+    file (31 roots) on dev-3, session setup took 217 ms against main's 180 ms in the FatFs-era
+    build of this PR (read through a 512-byte chunk; a 4 KB chunk saved 3 ms), nearly all of it
+    the hash, parse and load reading PSRAM; a file of one root adds about 1 ms. To measure again
+    over ext4.
+  - **Admission.** A connection's admission counts the file only when it will land in SRAM
+    (`certstore_setup_cost()` through `heap_bulk_sram()`). So a pool that fills between admission
+    and setup would send the file into SRAM nothing counted for it; before, admission counted the
+    file and `TLS_SETUP_MARGIN` beyond the other connections' share. With a pool, the file's
+    fallback therefore keeps the reserve (`heap_alloc_in()`): refused, that load uses the
+    built-in roots alone and logs it, as for an unreadable file. On a Pico 2 W, where admission
+    counts all of it, the file is a plain `heap_alloc()` as before.
+  - **No reserve for the rest.** The other blocks took no reserve before they moved and are not
+    admitted, so a fallback still takes none: `heap_alloc_bulk_unreserved()` is the pool, or else
+    `heap_alloc()` with no pressure raised, and on a Pico 2 W just `heap_alloc()`. The stage and
+    new file use it too where they are bulk.
+  - **Host tests:** the helper's cases in `test_heaptag` and `test_heaptag_psram`;
+    `test_certstore_psram` (with the file's refusal beside the reserve), `test_certchain_psram`
+    and `test_certadd_psram` (a new suite, `test_certadd`, built both ways), those suites over a
+    pool, the certstore and certadd ones with the file layer as over ext4.
 
 **Phase 4: everything holding a `FIL` or a DMA buffer** (file jobs, tar's and gzip's jobs, the
 mail and editor structures §5 marks "after M2"). M2 failed (§8.1), so each one's `FIL` and DMA
@@ -625,8 +635,13 @@ buffer split out into a fast block and the rest moves. The read-ahead and encryp
 stay internal either way. The pattern is set on tar's and gzip's jobs first (#1165), then mail
 (#1166), the editor and `watch` (#1167) and the file commands (#1168).
 
+*Phase 4 waits for ext4* (the user, 2026-12-11; ext4.md §12, 9): the splits are not built.
+Under the ext4 design a file handle has no buffer and the block glue sends any PSRAM buffer
+through SRAM by its address (ext4.md §5.3), so these jobs move whole once the file layer and
+lwext4 are in. Until then they stay in SRAM, and #1165 to #1168 are not started.
+
 **Phase 5: raised limits**, one decision at a time (§5's list), each with the user: Lua's PSRAM
-limit (#1169), the directory tables' budget on the Plus (#1170), tar's remembered paths (#1171);
+limit (#1169), the directory tables' budget on the Plus (#1170, not planned), tar's remembered paths (#1171);
 the editor's, the pager's and the mail caps follow their phase 3 moves.
 
 Static data (`__uninitialized_psram`) is not planned: SOS's large static blocks are lwIP's pools

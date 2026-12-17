@@ -15,9 +15,9 @@ firmware, with its origin and license.
 
 | SOS path | Upstream path | SOS changes |
 |---|---|---|
-| `src/ssh/pico-sshd/server.c` | `src/server.c` | Restructured for multiple concurrent sessions (`ssh_session_t`), stdio driver replaced by a session API; password authentication removed, only public key advertised; the default authentication callback (a user name and key table) removed, so the application must set `auth_cb`; all wolfSSH work moved from lwIP callbacks to `ssh_server_service()` (thread context); graceful disconnect (exit status, channel close, `CS_CLOSING`); a session ends when the client closes its session channel; full-buffer input handled with `ERR_MEM` instead of being dropped; private key array bounds and buffer release fixed; refused connections get an SSH disconnect message ("too many connections") instead of a reset, and are reset if the client hasn't hung up 2 s later; session buffers allocated per connection instead of at startup; timing statistics; output batched into few packets (`ssh_session_send_output()`, `ssh_session_write_space()`); Nagle disabled; SFTP subsystem served (`ssh_session_sftp()`), default path `/`; the public key a login was signed with is kept in the session (`auth_key`, recorded by a user-auth result callback after the signature is verified); `tcp_poll()` intervals given in milliseconds (`SSH_POLL_TICKS`); connection and login messages marked with `LOG_AUTH`, and accepted and failed keys logged with the client's address; integer types made explicit (`size_t` where a length is held in an `int`, casts where a value is narrowed) so the file builds with SOS's warning set (`-Wconversion -Wsign-conversion`; no change in behaviour); a stale `WS_CHAN_RXD` is cleared before each `wolfSSH_SFTP_read()` (issue 7 below), through `<wolfssh/internal.h>`; an SFTP session waiting on the client's window, the rest of a request or TCP room waits for the recv or sent callback or the poll instead of being retried every pass |
+| `src/ssh/pico-sshd/server.c` | `src/server.c` | Restructured for multiple concurrent sessions (`ssh_session_t`), stdio driver replaced by a session API; password authentication removed, only public key advertised; the default authentication callback (a user name and key table) removed, so the application must set `auth_cb`; all wolfSSH work moved from lwIP callbacks to `ssh_server_service()` (thread context); graceful disconnect (exit status, channel close, `CS_CLOSING`); a session ends when the client closes its session channel; full-buffer input handled with `ERR_MEM` instead of being dropped; private key array bounds and buffer release fixed; refused connections get an SSH disconnect message ("too many connections") instead of a reset, and are reset if the client hasn't hung up 2 s later; session buffers allocated per connection instead of at startup; timing statistics; output batched into few packets (`ssh_session_send_output()`, `ssh_session_write_space()`); Nagle disabled; SFTP subsystem served (`ssh_session_sftp()`), default path `/`; the public key a login was signed with is kept in the session (`auth_key`, recorded by a user-auth result callback after the signature is verified), together with the user the application names for it (`auth_user`): the callback asks the application once more (`auth_verified_cb`, given the login name with its length) and can refuse the login, and a key too long for `auth_key` fails the login instead of going unrecorded; the login name in the auth log lines is cut and made printable (wolfSSH gives it no terminator), and a key not listed for the name is logged as that; `tcp_poll()` intervals given in milliseconds (`SSH_POLL_TICKS`); connection and login messages marked with `LOG_AUTH`, and accepted and failed keys logged with the client's address; integer types made explicit (`size_t` where a length is held in an `int`, casts where a value is narrowed) so the file builds with SOS's warning set (`-Wconversion -Wsign-conversion`; no change in behaviour); a stale `WS_CHAN_RXD` is cleared before each `wolfSSH_SFTP_read()` (issue 7 below), through `<wolfssh/internal.h>`; an SFTP session waiting on the client's window, the rest of a request or TCP room waits for the recv or sent callback (or the poll, while a send is stalled) instead of being retried every pass; the 500 ms `tcp_poll()` callback flags a session for work only while its last send was refused with nothing of the session queued in TCP (`send_blocked`), not every session every time, so an idle session costs no wolfSSH call (#1225) |
 | `src/ssh/pico-sshd/ringbuffer.c` | `src/ringbuffer.c` | none |
-| `src/ssh/pico-sshd/include/pico-sshd.h` | `include/pico-sshd.h` | `ssh_session_t` split out of `ssh_server_t`; session API; `ssh_server_service()`; `CS_CLOSING`; statistics; `ssh_session_send_output()`, `ssh_session_write_space()`; `sftp` session flag; `auth_key`/`auth_key_len`; `ssh_user_auth_entry_t` removed |
+| `src/ssh/pico-sshd/include/pico-sshd.h` | `include/pico-sshd.h` | `ssh_session_t` split out of `ssh_server_t`; session API; `ssh_server_service()`; `CS_CLOSING`; statistics; `ssh_session_send_output()`, `ssh_session_write_space()`; `sftp` session flag; `auth_key`/`auth_key_len`; `auth_user` and `auth_verified_cb`; `send_blocked` (#1225); `ssh_user_auth_entry_t` removed |
 | `src/ssh/pico-sshd/include/pico-sshd/ringbuffer.h` | `include/pico-sshd/ringbuffer.h` | none |
 | `src/ssh/pico-sshd/include/pico-sshd/log.h` | `include/pico-sshd/log.h` | `LOG_PRIMASK` and `LOG_AUTH` (syslog's facility) added |
 | `cmake/wolfssl_pico.cmake` | `cmake/wolfssl_pico.cmake` | SP assembly selection scoped to the `wolfssl` target |
@@ -133,9 +133,10 @@ same code path; it uses 4096, which avoids it).
 
 ### wolfSSH: issues found adding SFTP (FatFs)
 
-Found with wolfSSH 1.6.0 (`WOLFSSH_SFTP` + `WOLFSSH_FATFS`); SOS works around them in
-`src/ssh/sftp_wolf.c` / `src/ssh/sftp_fs.c`, and patch `wolfsftp.c` for item 10 only. Not
-reported upstream unless an item says so.
+Found with wolfSSH 1.6.0 (`WOLFSSH_SFTP` + `WOLFSSH_FATFS`); SOS worked around them in
+`src/ssh/sftp_wolf.c` / `src/ssh/sftp_fs.c`, and patched `wolfsftp.c` for item 10 only. Since
+#1196 SOS builds wolfSSH's user file system instead of the FatFs port, so items 1 to 4 no longer
+reach it. Not reported upstream unless an item says so.
 
 1. `wolfssh/port.h`, FatFs port: `WPREAD`/`WPWRITE` drop the offset argument
    (`ff_pread(fd,b,s)`), so reads and writes happen wherever the file position is: resumed or
@@ -196,12 +197,13 @@ reported upstream unless an item says so.
     with a failure, and every `scp` upload prints `scp: remote fsetstat: Failure` (OpenSSH sets
     the permissions after an upload, and the time too with `-p`). The port has no truncate,
     chown or time macros to give them, and its `ff_chmod()` would turn a mode of exactly 0444
-    into FAT's read-only flag. SOS applies `src/ssh/patches/wolfsftp-fatfs-setstat.patch` when
-    CMake runs (`cmake/wolfssh_patch.cmake`, checked against the file's SHA-256): a
-    `WOLFSSH_FATFS_SETSTAT` define brings both back, and `src/ssh/sftp_wolf.c` supplies the
-    functions (times with `f_utime()`, sizes with `f_lseek()` + `f_truncate()`, owner and
-    permissions accepted and ignored; #676). Not reported yet: it waits on the upstream-reports
-    queue. The same patch adds `WOLFSSH_SFTP_DIRS_FULL(ssh)` (0 upstream) to OPENDIR's check of
+    into FAT's read-only flag. SOS patched them back in until #1196, when it moved from the FatFs
+    port to wolfSSH's user file system (`WOLFSSH_USER_FILESYSTEM`), under which upstream compiles
+    them; `src/ssh/sftp_wolf.c` supplies the functions (sizes and times through
+    `src/ssh/sftp_fs.c`, owner and permissions accepted and ignored; #676). Not reported yet: it
+    waits on the upstream-reports queue. What remains patched
+    (`src/ssh/patches/wolfsftp-dirs-full.patch`, `cmake/wolfssh_patch.cmake`, checked against the
+    file's SHA-256) adds `WOLFSSH_SFTP_DIRS_FULL(ssh)` (0 upstream) to OPENDIR's check of
     wolfSSH's handle cap: `src/ssh/sftp_wolf.c` adds SOS's own directory limits there
     (`sftp_fs_dirs_full()`), so a refusal gets the same FAILURE status as wolfSSH's cap.
 11. Two upstream commits made after v1.6.0-stable, carried as patches until a wolfSSH release
@@ -217,7 +219,7 @@ reported upstream unless an item says so.
       build (`tests/test_wolfssh_host.c` fails each key allocation of an ECDH key exchange in
       turn).
 12. Two wolfSSL upstream commits made after v5.9.4-stable, carried as patches until a wolfSSL
-    release has them (`cmake/wolfssl_patch.cmake`, checked against each file's SHA-256; the
+    release has them, and one change of SOS's own (`cmake/wolfssl_patch.cmake`, checked against each file's SHA-256; the
     patched copies take the place of upstream's files in the firmware and the host tests; each
     patch's header names its commit and what it leaves out):
     - `src/tls/patches/wolfssl-tls13-keyupdate.patch` and `wolfssl-internal-keyupdate.patch`,
@@ -225,9 +227,81 @@ reported upstream unless an item says so.
       be sent, a TLS 1.3 KeyUpdate asking for one in return leaves a single response owed, which
       the next write sends ahead of its data (RFC 8446 Section 4.6.3), instead of queueing one
       response per request (`tests/test_tls_keyupdate.c`, against OpenSSL);
+    - `src/tls/patches/wolfssl-internal-tls12-curve.patch`, SOS's own and not an upstream
+      commit, applied to `internal.c` after the one above: a TLS 1.2 client refuses a
+      ServerKeyExchange on an ECDHE curve it didn't offer (`tests/test_tls_yield.c`);
     - `src/tls/patches/wolfssl-sp-sqr-carry.patch`, commit eee215bc: the
       Thumb-2 `sp_384_sqr_12()` and `sp_3072_sqr_12()` keep the carry of each doubled product
       column (8 instructions removed from each, as upstream).
+
+### SD card library (no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)
+
+- Upstream: <https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico>
+- Copied at v3.6.2, commit `6c644cfc3ab03c161fee2dd7be4877e5b832fa71` (`lib/sdcard/UPSTREAM`)
+- Copyright 2021 Carl John Kugler III
+- License: Apache-2.0 (`lib/sdcard/LICENSE`). `sd_driver/SPI/sd_card_spi.c` says it borrows
+  from Mbed's `SDBlockDevice` (Apache-2.0), and `src/crc.c` that it is partially derived from Mark Adler's
+  crcany (<https://github.com/madler/crcany>, zlib license). Files without a notice of their own
+  are under the library's `LICENSE`.
+
+`lib/sdcard` holds the SPI driver's files that SOS builds or includes, at upstream's paths below
+its `src/` (docs/design/sd-vendor.md). SOS's changes, with why and when to drop each, are in
+`lib/sdcard/SOS-CHANGES.md`:
+
+| SOS path | Upstream path | SOS changes |
+|---|---|---|
+| `lib/sdcard/sd_driver/SPI/sd_card_spi.c` | `src/sd_driver/SPI/sd_card_spi.c` | A failed multi-block write resumes where the card stopped (upstream PR #118) |
+| `lib/sdcard/sd_driver/sd_card.c`, `sd_card.h`, `sd_timeouts.c`, `include/sd_timeouts.h` | `src/sd_driver/...`, `src/include/sd_timeouts.h` | SPI only: the SDIO paths are cut, and the SDIO headers and `dma_interrupts.c` and `.h` deleted |
+| the rest of `lib/sdcard` | `src/...` | none |
+
+### FatFs
+
+- Upstream: the FatFs R0.15 w/patch1 that the SD card library carries (its `src/ff15`), at the
+  commit above (`lib/fatfs/UPSTREAM`); FatFs itself is <http://elm-chan.org/fsw/ff/>
+- Copyright (C) 2022, ChaN
+- License: FatFs's own, BSD-1-Clause style (`lib/fatfs/LICENSE.txt`)
+
+SOS's changes, with why and when to drop each, are in `lib/fatfs/SOS-CHANGES.md`:
+
+| SOS path | Upstream path | SOS changes |
+|---|---|---|
+| `lib/fatfs/source/ff.c` | `src/ff15/source/ff.c` | The mount checks of FatFs R0.16 patch 2; an exFAT directory's size after a stretch of two or more clusters (#1083); the directory tables' hooks (#1008, under `SOS_HAVE_DIRTABLE`); the removal trace's hooks (under `SOS_HAVE_FSOPS`, test builds); `ffx_dir_seek()` (#1036) |
+| `lib/fatfs/source/ffconf.h` | `src/include/ffconf.h` | `FF_USE_CHMOD 1` (`f_utime()`, for `tar`'s dates) |
+| `lib/fatfs/source/ff.h`, `diskio.h`, `ffsystem.c`, `ffunicode.c` | `src/ff15/source/...` | none |
+
+### lwext4
+
+- Upstream: <https://github.com/gkostka/lwext4>
+- Copied at commit `b2d8fe025940cf4091fc40334aedd64d56034cdc` (2026-11-21; `lib/lwext4/UPSTREAM`)
+- Copyright (c) 2012 Martin Sucha, Frantisek Princ; 2013-2017 Grzegorz Kostka; 2015-2017 Kaho
+  Ng; and others named in each file
+- License: BSD-3-Clause for every file but two, each under the notice in its header.
+  `src/ext4_extent.c` and `src/ext4_xattr.c` are GPL-2.0-or-later. `include/misc/queue.h`
+  (the University of California, BSD-3-Clause) and `tree.h` (Niels Provos, BSD-2-Clause) keep
+  their own notices. `src/ext4_hash.c` has FreeBSD's (Zheng Liu, Vyacheslav Matyushin) and is
+  derived from the RSA Data Security, Inc. MD4 Message-Digest Algorithm, under that notice.
+  Upstream's `LICENSE` is the GPL-2.0 text, prefaced by
+  "files with their own statement are under that"; it is in `lib/lwext4/LICENSE`.
+
+`lib/lwext4` holds upstream's `src/` and `include/`, without the MBR and partition code SOS
+doesn't use (`ext4_mbr.c`, `ext4_partition.c` and their headers). SOS's configuration is
+`config/lwext4/generated/ext4_config.h`, SOS's own file; with it extended attributes are compiled
+out and `ext4_xattr.c` isn't built. Every image with a card links it, the release images
+included (docs/design/ext4.md §17, step 1): the release's licence bundle has the notice of
+every file an image builds or includes, each under its path, and the GPL-2.0 text. SOS's
+changes, with why and
+when to drop each, are in `lib/lwext4/SOS-CHANGES.md`:
+
+| SOS path | Upstream path | SOS changes |
+|---|---|---|
+| `lib/lwext4/include/ext4_debug.h` | `include/ext4_debug.h` | A failed assert calls the user's `ext4_assert_failed()` (SOS's fatal path) instead of looping |
+| `lib/lwext4/src/ext4_fs.c` | `src/ext4_fs.c` | A hole where a block must be is `EIO`, not an assert or a read of block 0; a block group past the last is `EIO` (both found by fuzzing) |
+| `lib/lwext4/src/ext4_blockdev.c`, `src/ext4_balloc.c`, `src/ext4_ialloc.c` | `src/...` | Block 0 through the cache, a free outside the data area or of a free block or a structure's, an allocation of a structure's block, and a free of a free inode, are `EIO` (found by fuzzing) |
+| `lib/lwext4/src/ext4_extent.c` | `src/ext4_extent.c` | An extent outside the data area is `EIO` |
+| `lib/lwext4/src/ext4.c`, `src/ext4_fs.c`, `src/ext4_extent.c` | `src/...` | A truncation's steps start at the last mapped block, not the size (found by fuzzing) |
+| `lib/lwext4/src/ext4_dir.c` | `src/ext4_dir.c` | A hole in a directory is `EIO`, not skipped block by block; a linear walk past 64 blocks is `EIO` (both found by fuzzing) |
+| `lib/lwext4/src/ext4.c`, `include/ext4.h` | `src/ext4.c`, `include/ext4.h` | `ext4_frename_replace()`: replace on rename in one transaction, the old file displaced; a long truncation's steps written one at a time; a failed commit's error returned; a directory removal that doesn't clear its entry is `EIO` (found by fuzzing) |
+| the rest of `lib/lwext4` | `src/...`, `include/...` | none |
 
 ## Linked into the firmware (not copied)
 
@@ -235,7 +309,6 @@ reported upstream unless an item says so.
 |---|---|---|
 | wolfSSL / wolfCrypt 5.9.4 | `lib/wolfssl` (submodule) | GPL-3.0 (commercial license also available) |
 | wolfSSH 1.6.0 (`src/ssh/pico-sshd/server.c` and `src/ssh/sftp_wolf.c` use `<wolfssh/internal.h>`: check them on an update) | `lib/wolfssh` (submodule) | GPL-3.0 (commercial license also available) |
-| no-OS-FatFS-SD-SDIO-SPI-RPi-Pico 3.6.2 (SD card driver, includes FatFs R0.15) | `lib/sdcard` (submodule) | Apache-2.0; FatFs: BSD-1-Clause style |
 | Lua 5.5.1 (core and base/string/table/math/utf8/coroutine libraries) | `lib/lua` (submodule) | MIT |
 | zlib 1.4 (inflate, deflate, crc32, adler32; no gz* file functions; `Z_SOLO`) | `lib/zlib` (submodule) | zlib |
 | Raspberry Pi Pico SDK 2.3.1 | `PICO_SDK_PATH` | BSD-3-Clause |

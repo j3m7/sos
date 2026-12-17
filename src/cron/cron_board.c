@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// cron_port.h on the board: the clock and zone, FatFs for the table's files, the cron_off
-// setting, POWMAN scratch 5 for the crash marker, and the reset reason.
+// cron_port.h on the board: the clock and zone, the cron_off setting, POWMAN scratch 5 for the
+// crash marker, and the reset reason. The table's files are cron_file.c's.
 
 #include "cron/cron_port.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/time.h>
 #include <time.h>
 
 #include "chat/chat.h"
-#include "core/heaptag.h"
 #include "core/resetwhy.h"
 #include "core/settings.h"
-#include "ff.h"
 #include "files/sdcard.h"
+#include "fs/fs.h"
 #include "hardware/structs/powman.h"
+#include "pico/time.h"
 #include "time/timesync.h"
 #include "time/tzrule.h"
 #include "time/tzshow.h"
@@ -38,6 +39,13 @@ int64_t cron_port_now(void) {
     return (int64_t)time(NULL);
 }
 
+uint64_t cron_port_next_minute_us(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    uint64_t into = (uint64_t)(tv.tv_sec % 60) * 1000000u + (uint64_t)tv.tv_usec;
+    return time_us_64() + 60000000u - into;
+}
+
 int32_t cron_port_offset(int64_t t) {
     return tzrule_at(tzshow_rule(), t).offset;
 }
@@ -52,71 +60,7 @@ uint32_t cron_port_zone(void) {
 }
 
 uint32_t cron_port_card(void) {
-    return sdcard_mounted() ? sdcard_generation() : 0;
-}
-
-int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
-    // DMA target: a FIL (psram.md §3.2)
-    FIL *f = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(FIL));
-    if (!f) {
-        *why = "not enough memory";
-        return -1;
-    }
-    int n = -1;
-    FRESULT fr = f_open(f, path, FA_READ);
-    if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
-        n = CRON_FILE_NONE;
-    } else if (fr != FR_OK) {
-        *why = "can't be opened";
-    } else {
-        UINT got = 0;
-        if (f_size(f) > size)
-            *why = "too long";
-        else if (f_read(f, buf, (UINT)f_size(f), &got) != FR_OK || got != f_size(f))
-            *why = "can't be read";
-        else
-            n = (int)got;
-        f_close(f);
-    }
-    heap_release(HEAP_SHELL, f);
-    return n;
-}
-
-const char *cron_port_write(const char *path, const char *buf, size_t len) {
-    if (!sdcard_mounted())
-        return "no card";
-    FRESULT fr = f_mkdir("/var");
-    if (fr != FR_OK && fr != FR_EXIST)
-        return "/var can't be made";
-    fr = f_mkdir("/var/conf");
-    if (fr != FR_OK && fr != FR_EXIST)
-        return "/var/conf can't be made";
-    // DMA target: a FIL (psram.md §3.2)
-    FIL *f = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(FIL));
-    if (!f)
-        return "not enough memory";
-    const char *why = NULL;
-    UINT put = 0;
-    if (f_open(f, path, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) {
-        why = "can't be written";
-    } else {
-        if (f_write(f, buf, (UINT)len, &put) != FR_OK || put != len)
-            why = "the card is full or failed";
-        if (f_close(f) != FR_OK && !why)
-            why = "the card failed";
-    }
-    heap_release(HEAP_SHELL, f);
-    return why;
-}
-
-int cron_port_rename(const char *from, const char *to) {
-    FRESULT fr = f_rename(from, to);
-    return fr == FR_OK ? 0 : fr == FR_NO_FILE || fr == FR_NO_PATH ? CRON_FILE_NONE : -1;
-}
-
-int cron_port_unlink(const char *path) {
-    FRESULT fr = f_unlink(path);
-    return fr == FR_OK ? 0 : fr == FR_NO_FILE || fr == FR_NO_PATH ? CRON_FILE_NONE : -1;
+    return fs_card_id();                // 0 while none is mounted, as the port asks
 }
 
 bool cron_port_off(void) {
@@ -148,11 +92,12 @@ const char *cron_port_crash(void) {
 }
 
 const char *cron_port_session(const shell_t *sh) {
-    static char name[48];
-    if (sh->io && sh->io->admin)
+    static char name[CHAT_WHO_MAX + 8];
+    if (sh->io && sh->io->console)
         return "console";
-    const char *who = chat_name(sh);
-    snprintf(name, sizeof(name), "ssh %s", who ? who : "session");
+    char who[CHAT_WHO_MAX];
+    chat_who(sh, who, sizeof(who));
+    snprintf(name, sizeof(name), "ssh %s", who[0] ? who : "session");
     return name;
 }
 

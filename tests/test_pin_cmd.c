@@ -89,7 +89,7 @@ void shell_job_failed(shell_t *sh) {
     failed++;
 }
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     (void)sh;
@@ -97,8 +97,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     job = step;
 }
 
-static const shell_io_t console_io = {.name = "console", .admin = true};
-static const shell_io_t ssh_io = {.name = "ssh", .admin = false};
+static const shell_io_t console_io = {.name = "console", .console = true};
+static const shell_io_t ssh_io = {.name = "ssh", .console = false};
 static shell_t sh;
 
 static void start(pin_hw_t *hw) {

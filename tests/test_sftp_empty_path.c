@@ -21,6 +21,7 @@
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
 #include "fsck_disk.h"
+#include "fs/fs_fat.h"
 #include "test.h"
 
 // --- what files.c and sftp_fs.c use besides FatFs -----------------------------------------------
@@ -40,7 +41,7 @@ void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf
 void shell_printf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
 #include "shell_pipe_stub.h"
 int shell_write_space(shell_t *sh) { (void)sh; return 1024; }
-void shell_hurry(shell_t *sh) { (void)sh; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *sh) { (void)sh; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)step; (void)arg; }
 
@@ -121,6 +122,7 @@ TEST(exfat_empty_path_changes_nothing) { empty_path_changes_nothing(FM_EXFAT); }
 TEST(exfat_empty_card_root_stays) { empty_card(FM_EXFAT); }
 
 TEST_MAIN(
+    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(exfat_empty_path_changes_nothing);
     RUN(exfat_empty_card_root_stays);
 )

@@ -31,7 +31,7 @@
 // (0: none), as LR_LIST answers it (lua_bridge.h): *count entries packed in *data (*len bytes;
 // they stay there until the next request), and *resume, *id updated. NULL, or why it failed.
 // It may raise (Ctrl-C).
-typedef const char *(*lua_dir_page_fn)(lua_State *L, const char *path, uint32_t *resume,
+typedef const char *(*lua_dir_page_fn)(lua_State *L, const char *path, uint64_t *resume,
                                        uint32_t *id, const uint8_t **data, uint32_t *len,
                                        int64_t *count);
 

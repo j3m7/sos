@@ -447,20 +447,28 @@ TEST(heap_end_past_guard) {
 
 TEST(core1_paths) {
     bgcheck_core1_state_t st = {0};
-    bgcheck_core1_in_t in = {false, false, BGCHECK_WAIT_NONE, 0, S(10), 0, NULL};
+    bgcheck_core1_in_t in = {false, false, BGCHECK_WAIT_NONE, 0, S(10), 0, NULL, NULL};
     bgcheck_judge_core1(&st, &in, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);
-    CHECK(is("no script running"));
+    CHECK(is("no task running"));
 
-    in = (bgcheck_core1_in_t){true, false, BGCHECK_WAIT_NONE, 100, S(20), 2, "loop.lua"};
+    in = (bgcheck_core1_in_t){true, false, BGCHECK_WAIT_NONE, 100, S(20), 2, "loop.lua", NULL};
     bgcheck_judge_core1(&st, &in, &r);          // first sight
     CHECK_EQ(r.status, HEALTH_PASS);
     CHECK(is("loop.lua running 2 s"));
     in.beats = 98100;
     in.now_us = S(30);
     in.run_s = 12;
+    in.beat = "hooks";
     bgcheck_judge_core1(&st, &in, &r);
     CHECK(is("loop.lua running 12 s, 9800 hooks/s"));
+    in.beats = 108100;                          // a kind that doesn't name its beats
+    in.now_us = S(40);
+    in.run_s = 22;
+    in.beat = NULL;
+    bgcheck_judge_core1(&st, &in, &r);
+    CHECK(is("loop.lua running 22 s, 1000 beats/s"));
+    in.beat = "hooks";
 
     // Waiting for core 0 (sos.http) isn't a hang, however long.
     in.waiting = BGCHECK_WAIT_CORE0;
@@ -488,7 +496,7 @@ TEST(core1_paths) {
     in.now_us = S(175);
     bgcheck_judge_core1(&st, &in, &r);
     CHECK_EQ(r.status, HEALTH_FAIL);
-    CHECK(is("core 1 ignored stop for 40 s: no new script until it returns"));
+    CHECK(is("core 1 ignored stop for 40 s: no new task until it returns"));
 
     // It ends at last.
     in.running = false;
@@ -496,14 +504,14 @@ TEST(core1_paths) {
     st.run_s = 52;
     bgcheck_judge_core1(&st, &in, &r);
     CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(is("core 1 free again: script ended after 52 s"));
+    CHECK(is("core 1 free again: task ended after 52 s"));
     bgcheck_judge_core1(&st, &in, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);
 }
 
 TEST(core1_stop_obeyed) {
     bgcheck_core1_state_t st = {0};
-    bgcheck_core1_in_t in = {true, false, BGCHECK_WAIT_NONE, 1, S(0), 0, "x.lua"};
+    bgcheck_core1_in_t in = {true, false, BGCHECK_WAIT_NONE, 1, S(0), 0, "x.lua", NULL};
     bgcheck_judge_core1(&st, &in, &r);
     in.cancel = true;
     in.beats = 50;                              // the hook runs every instruction after a stop

@@ -1,27 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A file's bytes into a buffer that may be in the PSRAM pool (docs/design/psram.md §3.2). FatFs
-// hands the caller's buffer to the card's DMA for whole sectors, and no DMA target may be in
-// PSRAM, so a read into a pool block goes through a sector of SRAM on the stack, copied out.
-// A read into SRAM, and every read on a board without a pool (the Pico 2 W), is one f_read()
-// as before.
+// Card sectors through an SRAM buffer (docs/design/ext4.md §5.3). The card's transfers reach SRAM
+// only (psram.md §3.2), but lwext4 hands the card layer any buffer: its cache blocks, which are
+// in PSRAM on the Plus 2 W, and a caller's own pointer for whole blocks of file data. A buffer in
+// PSRAM goes through an SRAM buffer, a chunk at a time, in both directions; the caller decides by
+// the buffer's address and calls these only for one that needs it.
 //
-// Core 0's main loop, as every FatFs call (no lock here; the chunk is on the caller's stack).
+// No hardware here: the card is reached through the caller's functions (tests/test_bounce.c
+// drives them with a fake card).
 
-#ifndef SOS_FILES_BOUNCE_H
-#define SOS_FILES_BOUNCE_H
+#ifndef SOS_BOUNCE_H
+#define SOS_BOUNCE_H
 
-#include "ff.h"
+#include <stdbool.h>
+#include <stdint.h>
 
-// SRAM per step for a pool buffer: one sector, so each step is one whole-sector f_read() at a
-// sector-aligned offset when the file is read from its start.
-#define BOUNCE_CHUNK 512
+#define BOUNCE_SECTOR 512u
 
-// f_read(fp, dst, btr, br), for a dst in either pool. Through the chunk, *br counts the bytes
-// copied into dst, those a failing step read included, so the file's position is *br on from
-// where it was; it stops at the file's end (a short step, as f_read) or the first error, which
-// it returns.
-FRESULT bounce_read(FIL *fp, void *dst, UINT btr, UINT *br);
+// Read or write `count` sectors from `sector`, with the buffer the card reaches; false on any
+// error.
+typedef bool (*bounce_read_t)(void *ctx, uint8_t *buf, uint32_t sector, uint32_t count);
+typedef bool (*bounce_write_t)(void *ctx, const uint8_t *buf, uint32_t sector, uint32_t count);
+
+// `count` sectors from `sector` into `dst`, read into `sram` (`sram_sectors` of it) a chunk at a
+// time and copied out. Stops at the first chunk that fails: `dst` then holds the chunks before it.
+bool bounce_read(uint8_t *dst, uint32_t sector, uint32_t count, uint8_t *sram,
+                 uint32_t sram_sectors, bounce_read_t read, void *ctx);
+
+// `count` sectors from `src` to `sector`, copied into `sram` a chunk at a time and written from
+// there. Stops at the first chunk that fails: the card then holds the chunks before it.
+bool bounce_write(const uint8_t *src, uint32_t sector, uint32_t count, uint8_t *sram,
+                  uint32_t sram_sectors, bounce_write_t write, void *ctx);
 
 #endif

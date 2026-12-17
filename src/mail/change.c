@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Changes made on the board (see change.h).
+// Changes made on the board (see change.h), through the file layer (src/fs) as the cred the
+// caller gives (c->who, mail_targets_add()'s `who`: the shell or job that started the mail work).
+// The files are under /var/mail, which isn't protected.
 
 #include "mail/change.h"
 
@@ -9,8 +11,8 @@
 #include <string.h>
 
 #include "core/heaptag.h"
-#include "ff.h"
 #include "files/stage.h"
+#include "fs/fs.h"
 #include "mail/imap.h"
 #include "mail/maildir.h"
 #include "mail/state.h"
@@ -40,27 +42,28 @@ typedef struct {
     mail_rec_t recs[];
 } loaded_t;
 
-static loaded_t *load(const char *state_file, const char **why) {
-    FIL f;
-    FRESULT opened = f_open(&f, state_file, FA_READ);
-    if (opened != FR_OK) {      // only no file is final: the card's errors may pass (#915)
-        *why = opened == FR_NO_FILE || opened == FR_NO_PATH ? NOT_SYNCED : UNREADABLE;
+static loaded_t *load(const fs_cred_t *who, const char *state_file, const char **why) {
+    fs_file_t f;                // where the FIL was
+    fs_err_t opened = fs_open(&f, who, state_file, FS_O_READ);
+    if (opened != FS_OK) {      // only no file is final: the card's errors may pass (#915)
+        *why = opened == FS_NOENT || opened == FS_NOPATH || opened == FS_NOTDIR ? NOT_SYNCED
+                                                                               : UNREADABLE;
         return NULL;
     }
-    FSIZE_t size = f_size(&f);
+    uint64_t size = fs_size(&f);
     if (size > MAIL_STATE_FILE_MAX || size < MAIL_STATE_HEADER) {
-        f_close(&f);
+        fs_close(&f);
         *why = STATE_BAD;
         return NULL;
     }
     uint32_t n = (uint32_t)((size - MAIL_STATE_HEADER) / MAIL_STATE_RECORD);
     size_t need = sizeof(loaded_t) + n * sizeof(mail_rec_t) + (size_t)size;
-    // Leaves HEAP_RESERVE free; a DMA target: f_read's buffer (psram.md §3.2).
+    // Leaves HEAP_RESERVE free; a DMA target: fs_read's buffer (psram.md §3.2).
     loaded_t *l = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, need);
     if (l)
         memset(l, 0, need);
     else {
-        f_close(&f);
+        fs_close(&f);
         *why = "not enough free memory for the folder's state";
         return NULL;
     }
@@ -68,10 +71,10 @@ static loaded_t *load(const char *state_file, const char **why) {
     l->raw_cap = (size_t)size;
     l->st.r = l->recs;
     l->st.cap = n;
-    UINT got = 0;
-    FRESULT fr = f_read(&f, l->raw, (UINT)size, &got);
-    f_close(&f);
-    if (fr != FR_OK || mail_fstate_parse(l->raw, got, &l->st) != NULL) {
+    size_t got = 0;
+    fs_err_t err = fs_read(&f, l->raw, (size_t)size, &got);
+    fs_close(&f);
+    if (err != FS_OK || mail_fstate_parse(l->raw, got, &l->st) != NULL) {
         heap_release(HEAP_MAIL, l);
         *why = STATE_BAD;
         return NULL;
@@ -79,29 +82,31 @@ static loaded_t *load(const char *state_file, const char **why) {
     return l;
 }
 
-static const char *staged_write(const char *path, const void *data, size_t n) {
+static const char *staged_write(const fs_cred_t *who, const char *path, const void *data,
+                                size_t n) {
     // Off the stack; a DMA target: embeds a FIL (psram.md §3.2).
     stage_t *stage = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*stage));
     if (!stage)
         return "out of memory";
-    FRESULT fr = stage_open(stage, path);
-    if (fr == FR_OK) {
-        UINT wrote = 0;
-        fr = f_write(&stage->f, data, (UINT)n, &wrote);
-        if (fr == FR_OK && wrote != n)
-            fr = FILES_FULL;
-        if (fr == FR_OK)
-            fr = stage_commit(stage);
+    fs_err_t err = stage_open(stage, who, path);           // under /var/mail (change.h)
+    if (err == FS_OK) {
+        size_t wrote = 0;
+        err = fs_write(&stage->f, data, n, &wrote);
+        if (err == FS_OK && wrote != n)
+            err = FS_NOSPC;
+        if (err == FS_OK)
+            err = stage_commit(stage);
         else
             stage_abort(stage);
     }
     heap_release(HEAP_MAIL, stage);
-    return fr == FR_OK ? NULL : "the change can't be written to the card";
+    return err == FS_OK ? NULL : "the change can't be written to the card";
 }
 
 static const char *save(const mail_change_t *c, loaded_t *l) {
     size_t n = mail_fstate_write(&l->st, l->raw, l->raw_cap);
-    return n ? staged_write(c->state_file, l->raw, n) : "the folder's state can't be written";
+    return n ? staged_write(c->who, c->state_file, l->raw, n)
+             : "the folder's state can't be written";
 }
 
 static bool step(const mail_change_t *c, unsigned k) {
@@ -139,7 +144,7 @@ const char *mail_change_flag(const mail_change_t *c, uint32_t uid, unsigned flag
         bit++;
     if (bit == 5)
         return NOT_FLAG;
-    loaded_t *l = load(c->state_file, &why);
+    loaded_t *l = load(c->who, c->state_file, &why);
     mail_rec_t *r = l ? stored(l, uid, &why) : NULL;
     if (!r)
         goto out;
@@ -170,7 +175,7 @@ const char *mail_change_flag(const mail_change_t *c, uint32_t uid, unsigned flag
         why = "cut";
         goto out;
     }
-    if (f_rename(from, to) != FR_OK)
+    if (fs_rename(c->who, from, to, 0) != FS_OK)
         goto out;
     r->name_flags = (uint8_t)want;
     if (!step(c, 3)) {
@@ -187,7 +192,7 @@ out:
 static const char *take_away(const mail_change_t *c, uint32_t uid, uint8_t state,
                              unsigned target, uint32_t uidvalidity) {
     const char *why = NULL;
-    loaded_t *l = load(c->state_file, &why);
+    loaded_t *l = load(c->who, c->state_file, &why);
     mail_rec_t *r = l ? stored(l, uid, &why) : NULL;
     if (!r)
         goto out;
@@ -211,7 +216,7 @@ static const char *take_away(const mail_change_t *c, uint32_t uid, uint8_t state
         goto out;
     }
     if (have)
-        f_unlink(path);
+        fs_remove(c->who, path);
 out:
     heap_release(HEAP_MAIL, l);
     return why;
@@ -234,8 +239,8 @@ const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned targ
     return take_away(c, uid, MAIL_REC_MOVE, target, 0);
 }
 
-const char *mail_targets_add(const char *targets_file, const char *name, int *index,
-                             mail_change_hook_fn hook, void *hook_arg) {
+const char *mail_targets_add(const fs_cred_t *who, const char *targets_file, const char *name,
+                             int *index, mail_change_hook_fn hook, void *hook_arg) {
     size_t k = strlen(name);
     if (k == 0 || k > MAIL_TARGET_NAME_MAX || strpbrk(name, "\r\n"))
         return "not a folder name that can be a target";
@@ -246,30 +251,31 @@ const char *mail_targets_add(const char *targets_file, const char *name, int *in
     struct {
         char text[MAIL_TARGETS_FILE_MAX + 1], out[MAIL_TARGETS_FILE_MAX + 1];
         const char *names[MAIL_TARGETS_MAX];
-        FIL f;
+        fs_file_t f;
     } *w = heap_alloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w)
         return "out of memory";
     char *text = w->text, *out = w->out;
     const char **names = w->names;
-    FIL *f = &w->f;
+    fs_file_t *f = &w->f;
     const char *why = NULL;
     int n = 0;
     // Only a missing file means "no map yet": one that is there but can't be opened (a card
-    // error, FR_LOCKED, a directory in its place) must not be replaced by a fresh map, whose
-    // indexes the queued moves don't use (#528, F044).
-    FRESULT ofr = f_open(f, targets_file, FA_READ);
-    if (ofr != FR_OK && ofr != FR_NO_FILE && ofr != FR_NO_PATH) {
+    // error, FS_BUSY, a directory in its place) must not be replaced by a fresh map, whose
+    // indexes the queued moves don't use (#528, F044). A file on the way is missing as well
+    // (FS_NOPATH over FatFs, FS_NOTDIR over ext4).
+    fs_err_t ofr = fs_open(f, who, targets_file, FS_O_READ);
+    if (ofr != FS_OK && ofr != FS_NOENT && ofr != FS_NOPATH && ofr != FS_NOTDIR) {
         why = "the move targets file can't be read";
         goto out;
     }
-    if (ofr == FR_OK) {
-        FSIZE_t size = f_size(f);
-        UINT got = 0;
-        FRESULT fr = size <= MAIL_TARGETS_FILE_MAX ? f_read(f, text, (UINT)size, &got)
-                                                   : FR_DENIED;
-        f_close(f);
-        n = fr == FR_OK ? mail_targets_parse(text, got, names) : -1;
+    if (ofr == FS_OK) {
+        uint64_t size = fs_size(f);
+        size_t got = 0;
+        fs_err_t err = size <= MAIL_TARGETS_FILE_MAX ? fs_read(f, text, (size_t)size, &got)
+                                                     : FS_ACCES;
+        fs_close(f);
+        n = err == FS_OK ? mail_targets_parse(text, got, names) : -1;
     }
     if (n < 0) {
         why = "the move targets file isn't valid";
@@ -304,7 +310,7 @@ const char *mail_targets_add(const char *targets_file, const char *name, int *in
         why = "cut";
         goto out;
     }
-    if ((why = staged_write(targets_file, out, len)) == NULL)
+    if ((why = staged_write(who, targets_file, out, len)) == NULL)
         *index = n;
 out:
     heap_release(HEAP_MAIL, w);

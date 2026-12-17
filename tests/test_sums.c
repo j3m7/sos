@@ -2,21 +2,22 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Unit tests for src/files/sums.c: sha1sum, sha256sum and sha512sum run from typed lines the
-// way the shell runs them, with wolfCrypt built for the host, over a card in memory standing in
-// for FatFs (tests/stubs/ff.h). Digests against FIPS 180 vectors; -c with each result, names
-// relative to the list, --ignore-missing, waiting for output room, Ctrl-C, and the files
-// released at the end. The SHA-256 block (files/sha256hw.c over tests/fake_sha256.c) is taken
-// by "someone else" unless a test frees it, so most tests hash with wolfCrypt as before; the
-// block's own tests check sha256sum uses it when free, only for SHA-256, and releases it on
-// every end.
+// way the shell runs them, with wolfCrypt built for the host. sums.c reads through the file layer
+// (src/fs), here over its card in memory (src/fs/fs_mem.c, an exFAT card as the FatFs backend
+// shows it), opened to read only and never written, listed or changed. Digests against FIPS 180
+// vectors; -c with each result, names relative to the list, --ignore-missing, waiting for output
+// room, Ctrl-C, and the files released at the end. The SHA-256 block (files/sha256hw.c over
+// tests/fake_sha256.c) is taken by "someone else" unless a test frees it, so most tests hash
+// with wolfCrypt as before; the block's own tests check sha256sum uses it when free, only for
+// SHA-256, and releases it on every end.
 
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "core/loopwake.h"
 #include "fake_sha256.h"
 
-#include "ff.h"
 #include "pico/stdlib.h"
 
 #include "core/log.h"
@@ -24,55 +25,24 @@
 #include "files/sdcard.h"
 #include "files/sums.h"
 #include "files/sums_parse.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "shell/shell.h"
 #include "shell/words.h"
 #include "test.h"
 
-// --- a card in memory, read only -----------------------------------------------------------------
-
-#define CARD_FILES 16
-
-static struct {
-    char path[256];             // absolute; "" for a free slot
-    bool dir;
-    char *data;
-    size_t len;
-} card[CARD_FILES];
-
-static int open_files;
-static FRESULT read_result;     // what f_read() returns
-static int read_fail_after;     // f_read() fails after this many good reads (0: never)
-static int reads;
-
-static void card_clear(void) {
-    for (int i = 0; i < CARD_FILES; i++)
-        free(card[i].data);
-    memset(card, 0, sizeof(card));
-}
-
-static int card_find(const char *path) {
-    for (int i = 0; i < CARD_FILES; i++)
-        if (card[i].path[0] && !strcmp(card[i].path, path))
-            return i;
-    return -1;
-}
+// --- the layer's card in memory (src/fs/fs_mem.c) ------------------------------------------------
 
 static void card_put(const char *path, const char *data, size_t len) {
-    for (int i = 0; i < CARD_FILES; i++)
-        if (!card[i].path[0]) {
-            snprintf(card[i].path, sizeof(card[i].path), "%s", path);
-            card[i].dir = data == NULL;
-            card[i].data = malloc(len + 1);
-            if (data)
-                memcpy(card[i].data, data, len);
-            card[i].len = len;
-            return;
-        }
-    CHECK(!"card full");
+    CHECK_EQ(fs_mem_put(path, data, len), FS_OK);
 }
 
+// A file with `text`, or for NULL a directory.
 static void card_add(const char *path, const char *text) {
-    card_put(path, text, text ? strlen(text) : 0);
+    if (text)
+        card_put(path, text, strlen(text));
+    else
+        CHECK_EQ(fs_mkdir(&FS_CONSOLE, path), FS_OK);
 }
 
 static uint64_t now, tick = 1000;
@@ -81,56 +51,14 @@ uint64_t time_us_64(void) {
     return now += tick;
 }
 
-FSIZE_t test_f_size(const FIL *fp) {
-    return card[fp->slot].len;
-}
-
-FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
-    CHECK(mode == FA_READ);
-    int i = card_find(path);
-    if (i < 0 || card[i].dir) {         // FatFs: FR_NO_FILE for a directory too
-        char parent[256];
-        snprintf(parent, sizeof(parent), "%s", path);
-        char *slash = strrchr(parent, '/');
-        if (slash && slash != parent) {
-            *slash = '\0';
-            if (card_find(parent) < 0)
-                return FR_NO_PATH;
-        }
-        return FR_NO_FILE;
-    }
-    fp->slot = i;
-    fp->pos = 0;
-    fp->mode = mode;
-    open_files++;
-    return FR_OK;
-}
-
-FRESULT f_close(FIL *fp) {
-    (void)fp;
-    open_files--;
-    return FR_OK;
-}
-
-FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
-    if (read_fail_after && ++reads > read_fail_after)
-        return read_result;
-    size_t left = card[fp->slot].len - fp->pos;
-    *br = btr < left ? btr : (UINT)left;
-    memcpy(buf, card[fp->slot].data + fp->pos, *br);
-    fp->pos += *br;
-    return FR_OK;
-}
-
-FRESULT f_stat(const char *path, FILINFO *fno) {
-    int i = card_find(path);
-    if (i < 0)
-        return FR_NO_FILE;
-    memset(fno, 0, sizeof(*fno));
-    fno->fsize = card[i].len;
-    fno->fattrib = card[i].dir ? AM_DIR : 0;
-    return FR_OK;
-}
+// The card is read only to sums: what it never calls (a write, a listing, a change), and how
+// many times it called each before a command, so that run() sees none was made.
+static const fs_mem_op_t not_reached[] = {
+    FS_MEM_WRITE, FS_MEM_TRUNCATE, FS_MEM_SYNC, FS_MEM_OPENDIR, FS_MEM_READDIR, FS_MEM_CLOSEDIR,
+    FS_MEM_MKDIR, FS_MEM_REMOVE, FS_MEM_RENAME, FS_MEM_SET_TIMES, FS_MEM_SET_MODE,
+    FS_MEM_SET_OWNER,
+};
+#define NOT_REACHED (sizeof(not_reached) / sizeof(not_reached[0]))
 
 // --- what sums.c uses from files.c and sdcard.c --------------------------------------------------
 
@@ -146,13 +74,14 @@ void files_release(files_hold_t hold) {
     holders--;
 }
 
-const char *files_error(FRESULT fr) {
-    switch ((FRESULT)fr) {
-    case FR_NO_FILE: return "no such file";
-    case FR_NO_PATH: return "no such directory";
-    case FR_DISK_ERR: return "disk error";
-    default:         return "error";
-    }
+// files.c's rule (FS_CONSOLE for an admin shell, else FS_USER), and which shell asked last.
+static int cred_calls;
+static const shell_t *cred_shell;
+
+const fs_cred_t *files_cred(const shell_t *s) {
+    cred_calls++;
+    cred_shell = s;
+    return s && s->io && s->io->console ? &FS_CONSOLE : &FS_USER;
 }
 
 bool sdcard_mount(shell_t *sh) {
@@ -276,7 +205,7 @@ static void pipe_in(const char *data, size_t len, bool fails) {
     failed_calls = empty_reads = 0;
 }
 
-void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (steps = 1;; steps++) {
@@ -295,7 +224,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     }
 }
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
+static const shell_io_t io_console = {.name = "console", .console = true};
 static shell_t sh;
 
 static void run(const char *line) {
@@ -307,12 +236,18 @@ static void run(const char *line) {
     err_len = 0;
     err[0] = '\0';
     CHECK(words_split(buf, &w) == NULL);
+    unsigned before[NOT_REACHED];
+    for (size_t i = 0; i < NOT_REACHED; i++)
+        before[i] = fs_mem_calls(not_reached[i]);
     for (const shell_cmd_t *c = sums_commands; c->name; c++)
         if (!strcmp(w.v[0], c->name)) {
             c->runv(&sh, w.n, w.v);
             CHECK_EQ(holders, 0);           // released at the end
-            CHECK_EQ(open_files, 0);
+            CHECK_EQ(fs_mem_open_files(), 0);
             CHECK(!fake_sha256.locked);     // the block released too
+            CHECK_EQ(fs_mem_write_opens(), 0);          // every open to read only
+            for (size_t i = 0; i < NOT_REACHED; i++)    // nothing written, listed or changed
+                CHECK_EQ(fs_mem_calls(not_reached[i]), before[i]);
             return;
         }
     CHECK(!"no such command");
@@ -332,10 +267,11 @@ static void run(const char *line) {
 #define MILLION256 "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
 
 static void setup(void) {
-    card_clear();
-    open_files = holders = 0;
-    read_result = FR_OK;
-    read_fail_after = reads = 0;
+    fs_mem_reset();                     // an empty card, no failure set
+    fs_init(fs_mem_own_lock(false));    // the layer forgets every handle
+    cred_calls = 0;
+    cred_shell = NULL;
+    holders = 0;
     space = 1024;
     cancel_at = cd_at = 0;
     swap_at = 0;
@@ -417,8 +353,11 @@ TEST(names_are_printed_as_given_and_the_rest_continue) {
               ABC256 "  /abc\n");
     run("sha256sum /apps");
     CHECK_OUT("sha256sum: /apps: is a directory\n");
+    // The root is no name to open: FatFs's f_open() says FR_INVALID_NAME for it (NS_NONAME, ff.c)
+    // and the FatFs backend FS_INVAL (fs_fat.c), as fs_mem.c does; open_file()'s "/" case looks
+    // only at FS_NOENT.
     run("sha256sum /");
-    CHECK_OUT("sha256sum: /: is a directory\n");
+    CHECK_OUT("sha256sum: /: invalid name\n");
 }
 
 TEST(a_big_file_is_hashed_over_many_steps) {
@@ -429,6 +368,26 @@ TEST(a_big_file_is_hashed_over_many_steps) {
     run("sha256sum big");
     CHECK_OUT(MILLION256 "  big\n");
     CHECK(steps > 10);                  // 4 KB per read, 20 ms per step, 1 ms per clock read
+}
+
+// Someone typing the whole time (wake-on-event.md §3.5): every step gives way after one round,
+// but each still hashes, so the job ends, one read a step, not stalled.
+static bool always_typing(uint32_t own) {
+    (void)own;
+    return true;
+}
+
+TEST(a_hash_still_moves_while_someone_types) {
+    setup();
+    static char million[1000000];
+    memset(million, 'a', sizeof(million));
+    card_put("/big", million, sizeof(million));
+    loop_typing_check(LOOP_TYPING_SSH, always_typing);
+    run("sha256sum big");
+    loop_typing_check(LOOP_TYPING_SSH, NULL);
+    CHECK_OUT(MILLION256 "  big\n");
+    CHECK(steps >= 1000000 / 4096);     // a read a step
+    CHECK(steps < 1000000 / 4096 + 10);
 }
 
 // A '\\' separates like '/' (FatFs, path_resolve()), so the file 'a\\b' names is /a/b; the
@@ -465,15 +424,47 @@ TEST(setup_refusals_fail_the_command) {
     CHECK_EQ(failed_calls, 0);
 }
 
+// The file layer (#1196): every open is made as the shell (files_cred()), a file to hash and a
+// -c list alike, in an SSH shell (FS_USER) as on the console.
+static const shell_io_t io_ssh = {.name = "ssh", .console = false};
+
+TEST(files_are_opened_as_the_shell) {
+    setup();
+    sh.io = &io_ssh;
+    run("sha256sum abc empty");
+    CHECK_OUT(ABC256 "  abc\n" EMPTY256 "  empty\n");
+    CHECK_EQ(cred_calls, 2);
+    CHECK(cred_shell == &sh);
+    setup();
+    card_add("/SUMS", ABC256 "  abc\n");
+    run("sha256sum -c SUMS");
+    CHECK_OUT("abc: OK\n1 OK\n");
+    CHECK_EQ(cred_calls, 2);                // the list, then abc
+    CHECK(cred_shell == &sh);
+}
+
+// Decision 25 (docs/design/ext4.md §12): a name with ':' is "invalid name", where FatFs read a
+// drive prefix and said its own text (FR_INVALID_DRIVE). The outcome is the same: the name is
+// said and not hashed, not counted missing, and a -c list that doesn't open fails the command.
+TEST(a_name_with_a_colon_is_an_invalid_name) {
+    setup();
+    run("sha256sum a:b abc");
+    CHECK_OUT("sha256sum: a:b: invalid name\n" ABC256 "  abc\n");
+    setup();
+    failed_calls = 0;
+    run("sha256sum -c a:b");
+    CHECK_OUT("sha256sum: a:b: invalid name\n");
+    CHECK_EQ(failed_calls, 1);
+}
+
 TEST(a_read_error_is_said) {
     setup();
-    read_result = FR_DISK_ERR;
-    read_fail_after = 1;
+    fs_mem_fail_from(FS_MEM_READ, 2, FS_IO);    // one good read, then the card fails every one
     static char data[10000];
     memset(data, 'x', sizeof(data));
     card_put("/long", data, sizeof(data));
     run("sha256sum long abc");
-    CHECK_OUT("sha256sum: long: disk error\nsha256sum: abc: disk error\n");
+    CHECK_OUT("sha256sum: long: the card failed a read or write (sd shows the counts)\nsha256sum: abc: the card failed a read or write (sd shows the counts)\n");
 }
 
 TEST(output_waits_for_room) {
@@ -678,6 +669,12 @@ TEST(check_ignore_missing) {
     card_add("/NONE", ABC256 "  x\n" ABC256 "  y\n");
     run("sha256sum --ignore-missing -c NONE");
     CHECK_OUT("sha256sum: NONE: no file was verified (all missing)\n");
+    // A file on the way is missing too: FatFs says FS_NOPATH, ext4 FS_NOTDIR (#1268).
+    card_add("/UNDER", ABC256 "  abc/x\n");
+    run("sha256sum -c UNDER");
+    CHECK_OUT("abc/x: missing\n0 OK, 1 missing\n");
+    run("sha256sum --ignore-missing -c UNDER");
+    CHECK_OUT("sha256sum: UNDER: no file was verified (all missing)\n");
 }
 
 TEST(check_with_no_usable_line) {
@@ -744,10 +741,9 @@ TEST(check_read_error_of_a_listed_file) {
     static char data[10000];
     card_put("/long", data, sizeof(data));
     card_add("/SUMS", ABC256 "  long\n");
-    read_result = FR_DISK_ERR;
-    read_fail_after = 2;                // the list, then the file's first block
+    fs_mem_fail_from(FS_MEM_READ, 3, FS_IO);    // the list, then the file's first block
     run("sha256sum -c SUMS");
-    CHECK_OUT("long: disk error\nsha256sum: SUMS: disk error\n0 OK, 1 unreadable\n");
+    CHECK_OUT("long: the card failed a read or write (sd shows the counts)\nsha256sum: SUMS: the card failed a read or write (sd shows the counts)\n0 OK, 1 unreadable\n");
 }
 
 // --- the SHA-256 block --------------------------------------------------------------------------
@@ -812,10 +808,9 @@ TEST(a_read_error_releases_the_block) {
     fake_sha256.taken = false;
     static char data[10000];
     card_put("/long", data, sizeof(data));
-    read_result = FR_DISK_ERR;
-    read_fail_after = 1;
+    fs_mem_fail_from(FS_MEM_READ, 2, FS_IO);
     run("sha256sum long");
-    CHECK_OUT("sha256sum: long: disk error\n");
+    CHECK_OUT("sha256sum: long: the card failed a read or write (sd shows the counts)\n");
     CHECK_EQ(fake_sha256.abandoned, 1);
 }
 
@@ -830,8 +825,11 @@ TEST_MAIN(
     RUN(names_with_a_pipe_in_are_files);
     RUN(ctrl_c_stops_hashing_a_pipe);
     RUN(a_big_file_is_hashed_over_many_steps);
+    RUN(a_hash_still_moves_while_someone_types);
     RUN(names_with_backslash_are_escaped_and_control_characters_refused);
     RUN(a_read_error_is_said);
+    RUN(files_are_opened_as_the_shell);
+    RUN(a_name_with_a_colon_is_an_invalid_name);
     RUN(setup_refusals_fail_the_command);
     RUN(output_waits_for_room);
     RUN(ctrl_c_stops_a_hash);
@@ -854,5 +852,5 @@ TEST_MAIN(
     RUN(a_taken_block_means_wolfcrypt_with_the_same_answer);
     RUN(ctrl_c_releases_the_block);
     RUN(a_read_error_releases_the_block);
-    card_clear();
+    fs_mem_reset();
 )

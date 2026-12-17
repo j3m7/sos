@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fs/fs_fat.h"
 #include "fsck_disk.h"
 #include "mail/change.h"
 #include "mail/imap.h"
@@ -314,7 +315,7 @@ static bool tracked(const uint32_t *list, unsigned n, uint32_t uid) {
 static void local_changes(void) {
     if (!read_state() || !st.n)
         return;
-    mail_change_t c = {.maildir = MAILDIR, .state_file = STATE, .hook = hook};
+    mail_change_t c = {.who = &FS_USER, .maildir = MAILDIR, .state_file = STATE, .hook = hook};
     unsigned k = byte() % 5;
     for (unsigned i = 0; i < k; i++) {
         if (!read_state() || !st.n)
@@ -355,7 +356,8 @@ static void local_changes(void) {
                 // Trash. change.c can't know it's the same folder, so it may save the record; the
                 // sync must drop it (checked after each sync).
                 const char *name = t % 8 == 7 ? "INBOX" : srv.boxes[t % srv.nboxes].name;
-                const char *twhy = mail_targets_add(TARGETS, name, &index, hook, NULL);
+                const char *twhy = mail_targets_add(&FS_USER, TARGETS, name, &index, hook,
+                                                    NULL);
                 if (twhy && strcmp(twhy, "cut") &&
                     strcmp(twhy, "too many different move targets (255, never compacted): "
                                  "use a folder already moved to") &&
@@ -408,6 +410,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     fsck_disk_t *disk = fsck_disk_copy(base);
     if (!disk || !fsck_disk_mount(disk))
         FAIL("the card copy doesn't mount");
+    fs_init(&fs_fat_backend);           // the sync's calls go through the layer to this card
+    f_mkdir("/var");                    // as sd format makes it: protected, not the sync's to make
 
     fake_imap_init(&srv);
     srv.choose = choose;
@@ -496,6 +500,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         if (!y)
             FAIL("out of memory");
         mail_sync_opts_t o = {
+            .who = &FS_USER,
             .folder = folder, .folder_len = strlen(folder), .maildir = MAILDIR, .state_file = STATE,
             .cap = cap, .size_cap = 4096, .bytes_cap = 1u << 20,
             .trash = trash, .in_trash = in_trash, .targets = targets, .ntargets = ntargets,
