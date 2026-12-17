@@ -55,8 +55,8 @@ typedef struct {
 void chat_init(const chat_hooks_t *hooks);
 
 // A shell has started (after shell_init): `slot` is shown by `who` (0 = console, SSH sessions
-// from 1), `name` is who it is (a key comment; filtered for the terminal and shortened; messages
-// show it with the slot, "alice/2", #538), `from` where it's connected from.
+// from 1), `name` is who it is (a session's user; filtered for the terminal and shortened;
+// messages show it with the slot, "alice/2", #538), `from` where it's connected from.
 // False if the table is full.
 bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *from);
 // The shell's session has ended (call it next to shell_end), or its SSH connection dropped and
@@ -77,8 +77,13 @@ void chat_cmd_wall(shell_t *sh, char *args);
 void chat_cmd_chat(shell_t *sh, char *args);
 void chat_cmd_who(shell_t *sh, char *args);
 
-// For tests: the peer's display name, or NULL if not registered.
+// The peer's display name, or NULL if not registered.
 const char *chat_name(const shell_t *sh);
+// The peer as messages show it: the name with its slot ("alice/2", docs/design/users.md §6.3);
+// the console by name alone ("console"); empty for a shell that isn't registered. For the log
+// lines that say who did something. At most CHAT_WHO_MAX bytes with the terminator.
+#define CHAT_WHO_MAX (CHAT_NAME_MAX + 8)
+void chat_who(const shell_t *sh, char *out, size_t len);
 
 // A wall from something that isn't a shell (a Lua script): `name` is shown as the sender. It's
 // posted at once or not at all: -1 if the ring is full of messages someone hasn't had yet (try

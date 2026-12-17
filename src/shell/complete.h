@@ -41,7 +41,7 @@ complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn
 
 typedef struct {
     const shell_cmd_t *const *tables;   // NULL-terminated (shell_command_tables())
-    bool admin;                 // offer SHELL_ADMIN words
+    unsigned granted;           // the SHELL_ROOT and SHELL_CONSOLE words to offer (shell_rights())
     complete_dir_fn list_dir;   // file names; NULL for none
     shell_t *sh;                // passed to list_dir
 } complete_src_t;
@@ -72,12 +72,12 @@ typedef struct {
 // of ASCII letters, as FAT does; words exactly), and returns how many. The matches are given as
 // they are, unquoted: the caller spells them for the line, `at` saying how (shell_core.c: a
 // space, quote, backslash, '|' or '>' backslash-escaped outside quotes, raw inside the open
-// quote). Words: not SHELL_HIDDEN ones, nor SHELL_ADMIN ones unless `admin`. File names and
-// values: only those that can be shown as they are (valid UTF-8; no control characters, C1
+// quote). Words: not SHELL_HIDDEN ones, nor SHELL_ROOT or SHELL_CONSOLE ones unless `granted` has
+// the bit. File names and values: only those that can be shown as they are (valid UTF-8; no control characters, C1
 // controls, spaces other than U+0020, nor what termtext_hidden() names; U+0020 only between
 // other characters and one at a time, so that names in a list can't look alike) and fit on a
-// line (SHELL_LINE_MAX bytes at most). None when an earlier word isn't known, is offered only
-// to an admin channel and this isn't one, or takes nothing after it. *partial says the
+// line (SHELL_LINE_MAX bytes at most). None when an earlier word isn't known, needs rights
+// the shell lacks, or takes nothing after it. *partial says the
 // directory lister stopped early, so there may be more matches than were given.
 size_t complete_words(const complete_src_t *src, const char *line, size_t len, complete_at_t *at,
                       complete_fn fn, void *arg, bool *partial);

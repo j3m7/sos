@@ -258,7 +258,7 @@ boot checks: 41 ms
 
 Over SSH, `health run` and `health full` print
 `checks can only be run on the serial console` (`require_admin()`). The command goes in
-`commands[]` with `run` and `full` marked `SHELL_ADMIN`, and gets a line in `cmd_help()` and a
+`commands[]` with `run` and `full` marked `SHELL_ROOT`, and gets a line in `cmd_help()` and a
 man page (`man/health.txt`, System section of `man/index.txt`).
 
 ## 8. Lua
@@ -363,7 +363,7 @@ Where the build settled details this note left open, or differs from it:
   `inj-crypto`; `health full` runs them and they pass, which opens the gate again.
 - **Full tier:** phase 1 has none (`sd check` is phase 5). `health full` is `health run` plus
   any test-only checks.
-- **SSH refusal:** `health run` and `health full` check `io->admin` themselves, to print this
+- **SSH refusal:** `health run` and `health full` check `shell_is_root()` themselves, to print this
   note's message (`require_admin()` speaks of the configuration).
 - **Temperature figures:** 70 C and 85 C are as above. The RP2350 datasheet wasn't at hand
   when they were set; 85 C is taken as the top of the chip's rated ambient range, and the die

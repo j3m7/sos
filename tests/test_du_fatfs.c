@@ -166,7 +166,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 // --- the shell ------------------------------------------------------------------------------
 
-static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 static shell_t sh;
 
 static void run(const char *line) {

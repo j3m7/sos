@@ -164,7 +164,7 @@ static void show(shell_t *sh) {
 
 #if SOS_HAVE_FILES
 static void set(shell_t *sh, const char *name) {
-    if (!shell_require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     if (!sdcard_mount(sh)) {
         shell_eprintf(sh, "not changed: the zones are read from the card\n");
@@ -212,7 +212,7 @@ static void set(shell_t *sh, const char *name) {
 #endif
 
 static void clear(shell_t *sh) {
-    if (!shell_require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     sos_config_t *c = settings();
     c->tz_name[0] = '\0';
@@ -670,7 +670,7 @@ static __attribute__((noinline)) fs_err_t stat_given(const fs_cred_t *who, const
 // file isn't checked against the firmware's hash: it is whatever the console's user put there.
 // Not inlined: its path buffer would sit in tzzone_command()'s frame, under the bundle lookups.
 static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg) {
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "timectl zone install --from: console only (it names the source of the "
                           "bundle)\n");
         shell_job_failed(sh);
@@ -945,7 +945,7 @@ void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     fn("list", NULL, arg);
     fn("install", NULL, arg);
 #endif
-    if (!sh->io->admin)                     // setting a zone is console only
+    if (!shell_is_root(sh))                 // setting a zone is console only
         return;
     fn("utc", NULL, arg);
 #if SOS_HAVE_FILES

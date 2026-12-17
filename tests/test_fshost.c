@@ -152,7 +152,7 @@ static void out_write(void *ctx, const char *buf, int len) {
     }
 }
 static const shell_io_t io = {.name = "ssh", .write = out_write};
-static const shell_io_t console = {.name = "console", .write = out_write, .admin = true};
+static const shell_io_t console = {.name = "console", .write = out_write, .console = true};
 static shell_t sh;
 
 // --- the fake views ------------------------------------------------------------------------------

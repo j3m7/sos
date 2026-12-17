@@ -250,7 +250,7 @@ Write down any WARN or FAIL with its reason.
    You should see: the greeting and a prompt, without a password.
 4. **[ssh]** `ssh`, then `who`
    You should see: `ssh` lists your session as `<login>@<ip>:<port>`, marked `*`; `who` lists
-   it, named after your key's comment, and `console`.
+   it, named after your user (`root`, or the name you logged in as; `console` for the console).
 5. **[ssh]** `help`
    You should see: fewer commands than on the console (the console-only ones are missing).
 6. **[ssh]** `passwd`, then `hostname newname`

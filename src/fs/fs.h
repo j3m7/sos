@@ -74,7 +74,7 @@ typedef struct {
 #define FS_CRED_SYSTEM  0x02            // the firmware writing from fixed sources: the same
 #define FS_OWNER_CORE0  0
 
-extern const fs_cred_t FS_CONSOLE;      // the file commands in an admin shell (the console)
+extern const fs_cred_t FS_CONSOLE;      // the file commands on the console
 extern const fs_cred_t FS_USER;         // SSH shells, SFTP, Lua scripts
 extern const fs_cred_t FS_SYSTEM;       // the firmware writing from fixed sources
 

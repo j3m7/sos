@@ -137,8 +137,8 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
 ### How the configuration is applied and stored
 
 - **Changes only on the console.** SSH sessions can view the configuration but not change it,
-  so a remote session can't lock itself out. The console is the admin channel, behind its
-  password.
+  so a remote session can't lock itself out. The console is the one channel that may change it, behind its
+  password; a root login over SSH is refused the same changes for now.
 - Changes apply immediately: a new key works for the next login, `wifi set` reconnects.
 - Wi-Fi connects in the background, retries after failures (wrong password, network not
   found) and reconnects if the link drops; the console is usable throughout. The first
