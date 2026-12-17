@@ -5,7 +5,8 @@
 // (tests/fsck_disk.c) that doesn't link FatFs's calls through the firmware's wraps. fs_fat.c
 // calls logreaders.c and fattime.c, whose wrappers call FatFs through __real_f_open() and the
 // rest, which only -Wl,--wrap gives. Here each __real_ is the plain call, weak, so that a test
-// built with some of the wraps (test_logreaders_cmds) gets the linker's instead;
+// built with some of the wraps would get the linker's instead (none is since step 2's
+// test_logreaders_cmds moved to the card in memory);
 // their __wrap_ functions are then never called, and FatFs runs as the test had it before. A
 // close with a time is then dated by the clock, not the time asked: only fattime.c's wrap of
 // get_fattime() reads the pinned date.
