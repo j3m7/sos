@@ -241,6 +241,11 @@ WHERE ACCOUNTS ARE KEPT
 CONSOLE ONLY
     'mail add', 'mail sent' and 'mail remove'.
 
+    One question at a time: while another shell has a 'mail add' or 'mail
+    remove' question open, it says 'busy: <who> has a question open: try
+    again when it is answered' (<who> is 'console', or a login's
+    'name/slot') and asks nothing.
+
 ERRORS
     'login refused: ...' is the server's answer: a wrong or revoked app
     password, or IMAP turned off in the account's settings. A certificate

@@ -391,6 +391,7 @@ static void key_label(const uint8_t *key, size_t key_len, char *out, size_t len)
 // A detached shell has no slot and is the user alone ("alice"), session_dropped().
 static void set_who(ssh_shell_t *s, unsigned slot) {
     snprintf(s->who, sizeof(s->who), "%s/%u", s->sh.user, slot + 1);
+    s->sh.slot = (uint8_t)(slot + 1);       // shell_who() says the same
 }
 
 // The chat knows the user; messages add the slot.
@@ -460,6 +461,7 @@ static void session_dropped(unsigned i) {
             // It has no slot now, and its old one will be someone else's: the user alone, until
             // it is attached (session_attach() names it again).
             snprintf(s->who, sizeof(s->who), "%s", s->sh.user);
+            s->sh.slot = 0;
             return;
         }
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sshd: session %u not detached (%s): ended",

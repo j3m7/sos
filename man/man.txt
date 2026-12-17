@@ -66,8 +66,10 @@ DESCRIPTION
     change, an archive refused), and only /sys/man/<topic>.txt files are
     touched: other files and directories stay. Ctrl-C or a card change
     during the removal stops it and says which went; the next --clean
-    removes the rest. From SSH, --clean is refused and the install goes on
-    without it.
+    removes the rest. While another shell has a --clean question open, a
+    second --clean says 'busy: <who> has a question open' (<who> is
+    'console', or a login's 'name/slot') and does nothing. From SSH, --clean
+    is refused and the install goes on without it.
 
     'man install --from <file>' installs a page archive that is already on
     the card into /sys/man; the file stays. Console only: it names the

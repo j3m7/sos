@@ -446,14 +446,22 @@ static int wifi_number(shell_t *sh, const char *arg) {
     return (int)n - 1;
 }
 
+// The network being set or added is kept between its two questions, the SSID and the password,
+// in pending_ssid: one asker at a time (users.md §8.1), or a second `wifi set` or `wifi add`
+// would give the first's password to its own network.
+static bool ssid_question_taken(shell_t *sh, const char *cmd) {
+    static const shell_answer_fn steps[] = {on_wifi_ssid, on_wifi_password};
+    return shell_question_taken(sh, cmd, SHELL_QUESTIONS(steps));
+}
+
 void wifi_command(shell_t *sh, char *args) {
     if (!args || !*args) {
         wifi_show(sh);
     } else if (!strcmp(args, "set")) {
-        if (shell_require_root(sh))
+        if (shell_require_root(sh) && !ssid_question_taken(sh, "wifi set"))
             wifi_ask_ssid(sh, "SSID: ", on_wifi_ssid, NULL);
     } else if (!strcmp(args, "add")) {
-        if (shell_require_root(sh))
+        if (shell_require_root(sh) && !ssid_question_taken(sh, "wifi add"))
             wifi_ask_ssid(sh, "SSID: ", on_wifi_ssid, (void *)1);
     } else if (!strncmp(args, "remove ", 7)) {
         int i;

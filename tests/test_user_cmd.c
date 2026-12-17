@@ -22,6 +22,7 @@
 #include "ssh/ssh_cmd.h"
 #include "ssh/sshd.h"
 #include "test.h"
+#include "shell_nth_stub.h"
 
 #define KEY_A "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDj0pL9cW2vAC8YN5tBpXkS1x0rG0jB1q6VZ8kq2m3Yd laptop"
 #define KEY_B "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBJYwefdIfYjG5Vfsih2eq16zeCC4jakEGQKVYqHlpaPeH1gxQ8yWgi4r8BeoggJql5W6m/HevYH2MLYXoo94v8= desk"
@@ -68,9 +69,10 @@ void log_msg(int priority, const char *fmt, ...) {
 void shell_job_failed(shell_t *sh) { (void)sh; failed++; }
 void shell_save_settings(shell_t *sh) { (void)sh; saved++; }
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
-    (void)sh; (void)secret; (void)arg;
+    (void)secret; (void)arg;
     snprintf(asked, sizeof(asked), "%s", prompt);
     pending_answer = answer;
+    sh->ask.fn = answer;                // what shell_question_pending() sees (question.c)
 }
 void sshd_fingerprint(const uint8_t *blob, uint32_t len, char *o, size_t o_len) {
     (void)blob;
@@ -85,15 +87,29 @@ void sshd_attach_values(shell_t *sh, shell_value_fn fn, void *arg) { (void)sh; (
 static const shell_io_t console_io = {.name = "console", .console = true};
 static const shell_io_t ssh_io = {.name = "ssh", .console = false};
 // The console is root; over SSH a shell is whoever logged in: root, or an ordinary user.
-static shell_t console_sh, ssh_root_sh, ssh_user_sh;
+// A second console is a second root shell (shell_is_root()): what one question at a time is about.
+static shell_t console_sh, console2_sh, ssh_root_sh, ssh_user_sh;
 
 static void make_shells(void) {
     memset(&console_sh, 0, sizeof(console_sh));
     console_sh.io = &console_io;
     shell_set_user(&console_sh, SHELL_UID_ROOT, "root");
-    ssh_root_sh = ssh_user_sh = console_sh;
+    console2_sh = ssh_root_sh = ssh_user_sh = console_sh;
     ssh_root_sh.io = ssh_user_sh.io = &ssh_io;
     shell_set_user(&ssh_user_sh, 1000, "alice");
+    nth_clear();
+    nth_bind(&console_sh);
+    nth_bind(&console2_sh);
+    nth_bind(&ssh_root_sh);
+    nth_bind(&ssh_user_sh);
+}
+
+// The answer to the open question, as the shell gives it: the question is closed first.
+static void answer_question(char *line) {
+    shell_answer_fn fn = pending_answer;
+    console_sh.ask.fn = console2_sh.ask.fn = NULL;
+    pending_answer = NULL;
+    fn(NULL, line, NULL);
 }
 
 // How many times a command was refused for want of rights.
@@ -393,7 +409,7 @@ TEST(key_add_without_a_line_asks_for_it) {
     CHECK(strstr(asked, "Paste the public key"));
     CHECK_EQ(config.key_count, 0);
     char line[] = KEY_A;
-    pending_answer(NULL, line, NULL);
+    answer_question(line);
     CHECK_EQ(config.key_count, 1);
     CHECK_EQ(config.keys[0].uid_count, 2);
     CHECK_EQ(saved, 1);
@@ -406,14 +422,74 @@ TEST(key_add_without_a_line_asks_for_it) {
     CHECK(pending_answer != NULL);
     char empty[] = "";
     forget();
-    pending_answer(NULL, empty, NULL);
+    answer_question(empty);
     CHECK(said("nothing added"));
     CHECK_EQ(config.key_count, 1);
     run("key", "add root");
     forget();
-    pending_answer(NULL, NULL, NULL);
+    answer_question(NULL);
     CHECK_EQ(out[0], 0);
     CHECK_EQ(errs[0], 0);
+}
+
+// One question at a time (users.md §8.1): `key add <users>` keeps the users for the pasted key, so
+// while a root shell's question is open a second root shell's is refused, saying who has it, and
+// the first's key goes to the first's users. Answered or dropped, nothing is held.
+TEST(a_second_key_add_is_refused_while_the_first_is_asking) {
+    fresh(true);
+    run("user", "add alice");
+    run("user", "add bob");
+    run("key", "add alice");
+    CHECK(console_sh.ask.fn != NULL);
+    run_as(&console2_sh, "key", "add bob");
+    CHECK(said("key add: busy: console has a question open: try again when it is answered"));
+    CHECK_EQ(failed, 1);
+    CHECK(console2_sh.ask.fn == NULL);
+    CHECK_EQ(saved, 0);
+    char line[] = KEY_A;
+    answer_question(line);                          // the first's, to the first's user
+    CHECK_EQ(config.key_count, 1);
+    CHECK_EQ(config.keys[0].uid_count, 1);
+    CHECK_EQ(config.keys[0].uids[0], 1000);
+    run_as(&console2_sh, "key", "add bob");         // answered: held no more
+    CHECK(console2_sh.ask.fn != NULL && !said("busy"));
+    console2_sh.ask.fn = NULL;                      // dropped unanswered (Ctrl-C, session ended)
+    run("key", "add alice");
+    CHECK(console_sh.ask.fn != NULL && !said("busy"));
+    // The shell that holds it is told the question is its own, which only a stopped job can be.
+    run("key", "add alice");
+    CHECK(said("key add: busy: a question of this shell's is open in a stopped job"));
+    pending_answer = NULL;
+}
+
+// How the refusal names a shell (users.md §6.3): the console, a login's name and slot, a login
+// not yet attached to a slot by its name, anything else a script.
+TEST(a_shell_is_named_by_who_holds_it) {
+    make_shells();
+    char who[32];
+    shell_who(&console_sh, who, sizeof(who));
+    CHECK(!strcmp(who, "console"));
+    ssh_user_sh.slot = 2;
+    shell_who(&ssh_user_sh, who, sizeof(who));
+    CHECK(!strcmp(who, "alice/2"));
+    ssh_user_sh.slot = 0;
+    shell_who(&ssh_user_sh, who, sizeof(who));
+    CHECK(!strcmp(who, "alice"));
+    ssh_user_sh.user[0] = '\0';
+    shell_who(&ssh_user_sh, who, sizeof(who));
+    CHECK(!strcmp(who, "a script"));
+    char tiny[4];
+    shell_who(&console_sh, tiny, sizeof(tiny));     // cut, terminated
+    CHECK(!strcmp(tiny, "con"));
+    // The holder is the shell with the question open, whichever; nobody when none is.
+    shell_answer_fn fn = (shell_answer_fn)0x1;
+    CHECK(shell_question_holder(&fn, 1) == NULL);
+    ssh_root_sh.ask.fn = fn;
+    CHECK(shell_question_holder(&fn, 1) == &ssh_root_sh);
+    ssh_root_sh.slot = 3;
+    shell_who(shell_question_holder(&fn, 1), who, sizeof(who));
+    CHECK(!strcmp(who, "root/3"));
+    ssh_root_sh.ask.fn = NULL;
 }
 
 TEST(key_trusted_twice_gains_the_users) {
@@ -650,6 +726,8 @@ TEST_MAIN(
     RUN(key_add_for_a_user_named_like_a_key_type);
     RUN(key_add_refuses_unknown_users_and_bad_lines);
     RUN(key_add_without_a_line_asks_for_it);
+    RUN(a_second_key_add_is_refused_while_the_first_is_asking);
+    RUN(a_shell_is_named_by_who_holds_it);
     RUN(key_trusted_twice_gains_the_users);
     RUN(key_limits);
     RUN(key_del_removes_a_key);

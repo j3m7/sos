@@ -962,6 +962,7 @@ add_test(NAME mkconfig COMMAND test_mkconfig)
 # The `user` and `key` commands (src/ssh/ssh_cmd.c) over the real configuration code, in a
 # stand-in shell: forms, gates, refusals, the key lists (docs/design/users.md §9).
 add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c ${SOS_ROOT}/src/shell/rights.c
+    ${SOS_ROOT}/src/shell/question.c
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
     ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
     ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
@@ -1288,7 +1289,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
     # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489). The
     # file layer reaches its card in memory (src/fs/fs_mem.c, FS_MEM_SRC).
-    add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
+    add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c ${SOS_ROOT}/src/shell/question.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
@@ -1791,7 +1792,7 @@ foreach(f account answered change draft folder header imap_cmd imap_parse maildi
         index)
     list(APPEND MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/${f}.c)
 endforeach()
-add_executable(test_mail_cmd test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+add_executable(test_mail_cmd test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c
     mail_fake_server.c
     ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/files/stage.c
@@ -1807,7 +1808,7 @@ add_test(NAME mail_cmd COMMAND test_mail_cmd)
 # And over a PSRAM pool (core/psheap.c over a buffer, psram.md §7 phase 3, #1161): the same
 # cases with the mail commands' HEAP_BULK blocks in the pool, then which blocks those are, a
 # full pool's fallback and the sync's admission counting SRAM's part only.
-add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c
     mail_fake_server.c
     ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/files/stage.c
@@ -1824,7 +1825,7 @@ target_link_libraries(test_mail_cmd_psram PRIVATE wolfcrypt_host)
 add_test(NAME mail_cmd_psram COMMAND test_mail_cmd_psram)
 # The same as the Pico 2 W's build makes it (ext4, no SOS_BOARD_PLUS2): the blocks that hold file
 # handles (FS_HEAP_FILES, #1166) stay HEAP_INTERNAL, so the reserve a fallback keeps doesn't apply.
-add_executable(test_mail_cmd_psram_pico2 test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+add_executable(test_mail_cmd_psram_pico2 test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c
     mail_fake_server.c
     ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/files/stage.c
@@ -1948,6 +1949,7 @@ add_test(NAME sftp_setstat_fatfs COMMAND test_sftp_setstat_fatfs)
 if (TARGET wolfcrypt_host)
     # against the firmware's (#991). wolfCrypt hashes the download.
     add_executable(test_man_install ${SOS_ROOT}/src/core/loopwake.c test_man_install.c
+        ${SOS_ROOT}/src/shell/question.c
         ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c

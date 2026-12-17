@@ -368,7 +368,8 @@ static bool job_free(install_job_t *j) {
 }
 
 // The question `man install --clean` asks: the pages it listed, by topic hash (topic_hash());
-// the removal takes only those. The console's alone (--clean is console only), so one at a time.
+// the removal takes only those. One at a time: a --clean is refused while another shell's question
+// is open (install_begin()).
 // Static, not on the heap: a session that ends unanswered drops the question without calling it
 // (shell_core.c), and nothing is left to free.
 static struct {
@@ -917,6 +918,15 @@ static bool install_file_step(shell_t *sh, void *arg, bool cancel) {
 // Start the job: the archive slot (files/bigjob.h: one big job at a time across the shells), the
 // files hold, and an open question voided. False (and j freed) if another shell's job runs.
 static bool install_begin(shell_t *sh, install_job_t *j, bool clean) {
+    // A second --clean while a question of the first is open would void it (forget_question() just
+    // below), and the first's shell would learn it only when it answers: refused, saying who has
+    // it (users.md §8.1). Any install voids an open question, as it always has: that one stays
+    // safe, its answer then removes nothing.
+    static const shell_answer_fn asking[] = {on_clean_answer};
+    if (clean && shell_question_taken(sh, "man install --clean", SHELL_QUESTIONS(asking))) {
+        heap_release(HEAP_FILES, j);
+        return false;
+    }
     const char *other = bigjob_try_begin("man install", shell_job_owner(sh));
     if (other) {
         shell_bigjob_busy(sh, "man install: ", other);

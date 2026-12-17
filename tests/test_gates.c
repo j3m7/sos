@@ -147,6 +147,7 @@ static int visit(const char *path, const struct stat *st, int type, struct FTW *
 static const count_t expected[] = {
     // The helpers themselves.
     {"shell/rights.c", 1, 1, 1, 1, 0},
+    {"shell/question.c", 0, 0, 0, 0, 1},           // names the console in "who has the question"
     // shell.c: root gates (config, log, load, health, temp, mem test, crash...) and the
     // console's own (§8.2: setup, config reset, passwd, rootsecret forget and burn, poweroff
     // --halt: 3 require_console, 5 is_console with the help text and Tab's lines for them).

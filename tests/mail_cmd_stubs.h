@@ -25,6 +25,7 @@
 typedef struct {
     // The shell. out: everything printed (stdout and stderr together, in order); err: stderr only.
     shell_t sh;
+    shell_t other;                  // a second shell, always the console (stub_begin(true, ...))
     char out[STUB_OUT_MAX];
     size_t out_len;
     char err[STUB_OUT_MAX];
@@ -101,6 +102,9 @@ bool stub_mail(unsigned max_steps, int argc, const char *const *argv);
                             (const char *[]){__VA_ARGS__})
 #define MAIL_STEPS(n, ...) stub_mail(n, (int)(sizeof((const char *[]){__VA_ARGS__}) / sizeof(char *)), \
                                     (const char *[]){__VA_ARGS__})
+// Start a command and step nothing: its first question, if it asks one, stays open. On the
+// second shell (`other`, a console too: two root shells) or on `sh` (console or SSH as W.console).
+void stub_begin(bool other, int argc, const char *const *argv);
 // Go on stepping a command stub_mail() left running (it returned false), as stub_mail() does.
 bool stub_continue(unsigned max_steps);
 // The same with Ctrl-C after `steps` steps of the job.

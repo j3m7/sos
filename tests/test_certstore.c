@@ -32,6 +32,7 @@
 #include "tls/certstore.h"
 #include "tls/trust.h"
 #include "test.h"
+#include "shell_nth_stub.h"
 #include "cert_tags.h"
 
 // --- the card: CERTSTORE_FILE, or nothing ----------------------------------------------------
@@ -155,15 +156,15 @@ void shell_job_failed(shell_t *sh) {
 }
 
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
-    (void)sh;
     (void)prompt;
     (void)secret;
     (void)arg;
     asked = answer;
+    sh->ask.fn = answer;                // what shell_question_pending() sees (question.c)
 }
 
 static const shell_io_t io_console = {.name = "console", .console = true};
-static shell_t sh;
+static shell_t sh, sh2;                 // two root shells: two consoles
 
 // `tls roots approve`, answered "yes" if it asks.
 static void approve(void) {
@@ -174,6 +175,7 @@ static void approve(void) {
     certstore_command(&sh, args);
     if (asked) {
         char yes[] = "yes";
+        sh.ask.fn = NULL;               // the question is closed when it is answered
         asked(&sh, yes, NULL);
     }
 }
@@ -269,6 +271,45 @@ TEST(approve_ca_file) {
     unsigned loaded = 0;
     CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
     CHECK_EQ(loaded, 2);
+}
+
+// One question at a time (users.md §8.1): the hash of the file listed waits for the 'yes', so
+// while one root shell's question is open a second root shell's `approve` is refused, saying who
+// has it, and its answer approves the file the first listed.
+TEST(a_second_approve_is_refused_while_the_first_is_asking) {
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    const char *names[] = {"root_a", NULL};
+    card_put(names);
+    out[0] = '\0';
+    job_failed = false;
+    asked = NULL;
+    char args[] = "approve";
+    certstore_command(&sh, args);
+    CHECK(asked != NULL && sh.ask.fn == asked);
+    shell_answer_fn first = asked;
+    out[0] = '\0';
+    char args2[] = "approve";
+    certstore_command(&sh2, args2);
+    CHECK(strstr(out, "tls roots approve: busy: console has a question open: try again when it "
+                      "is answered\n") != NULL);
+    CHECK(job_failed);
+    CHECK(sh2.ask.fn == NULL && sh.ask.fn == first);
+    CHECK(!approved());
+    // Answered: nothing is held. Dropped unanswered (Ctrl-C, the session ended): nothing either.
+    char yes[] = "yes";
+    sh.ask.fn = NULL;
+    first(&sh, yes, NULL);
+    CHECK(approved());
+    job_failed = false;
+    out[0] = '\0';
+    certstore_command(&sh2, args2);
+    CHECK(!job_failed && strstr(out, "busy") == NULL);
+    sh2.ask.fn = NULL;
+    out[0] = '\0';
+    certstore_command(&sh, args);
+    CHECK(strstr(out, "busy") == NULL);
+    sh.ask.fn = NULL;
+    asked = NULL;
 }
 
 TEST(approve_refuses_device_cert) {
@@ -480,6 +521,9 @@ int main(void) {
     fs_mem_reset();
     fs_init(fs_mem_own_lock(false));    // the layer reaches this card
     sh.io = &io_console;
+    sh2.io = &io_console;
+    nth_bind(&sh);
+    nth_bind(&sh2);
     root_a = load("root_a");
     inter_a = load("inter_a");
     dev_n = load("dev_n");
@@ -488,6 +532,7 @@ int main(void) {
     RUN(is_ca);
     RUN(load_root_refuses_non_ca);
     RUN(approve_ca_file);
+    RUN(a_second_approve_is_refused_while_the_first_is_asking);
     RUN(approve_refuses_device_cert);
     RUN(approve_refuses_no_keycertsign);
     RUN(approve_serial_zero_root);

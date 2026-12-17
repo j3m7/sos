@@ -157,8 +157,19 @@ static shell_answer_fn ask_fn;
 static void *ask_arg;
 static int asks;
 
+// Whose question ask_fn is: the shells' list (shell_nth(), question.c's one question at a time).
+// A test that lets a question's session go (the answer arrives late, as if from a stopped job)
+// clears it.
+static const shell_t *ask_holder;
+#define NTH_OWN_PENDING
+#include "shell_nth_stub.h"
+bool shell_question_pending(const shell_t *s, shell_answer_fn fn) {
+    return ask_fn && ask_fn == fn && ask_holder == s;
+}
+
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn fn, void *arg) {
-    (void)sh, (void)secret;
+    (void)secret;
+    ask_holder = sh;
     ask_prompt = prompt;
     ask_fn = fn;
     ask_arg = arg;
@@ -318,7 +329,10 @@ static void start(void) {
     ask_prompt = NULL;
     ask_fn = NULL;
     ask_arg = NULL;
+    ask_holder = NULL;
     asks = 0;
+    nth_clear();
+    nth_bind(&sh);
     shown[0] = '\0';
     snprintf(version, sizeof(version), "0123456789ab");
 }
@@ -508,6 +522,7 @@ static void answer(const char *text) {
     out[0] = '\0';
     shell_answer_fn fn = ask_fn;
     ask_fn = NULL;
+    ask_holder = NULL;
     CHECK(fn != NULL);
     if (!fn)
         return;
@@ -978,6 +993,7 @@ TEST(clean_answers_only_its_own_question_on_its_card) {
     man("install --clean");
     shell_answer_fn first_fn = ask_fn;
     void *first_arg = ask_arg;
+    ask_holder = NULL;                                  // its session ended: it holds nothing
     man("install --clean");
     ask_fn = first_fn;                                  // the first question's answer, late
     ask_arg = first_arg;
@@ -988,6 +1004,7 @@ TEST(clean_answers_only_its_own_question_on_its_card) {
     sh.io = &io_ssh;
     shell_answer_fn fn = ask_fn;
     void *arg = ask_arg;
+    ask_holder = NULL;
     man("install");
     sh.io = &io_console;
     ask_fn = fn;
@@ -1000,6 +1017,50 @@ TEST(clean_answers_only_its_own_question_on_its_card) {
     answer("yes");
     CHECK(strstr(out, "the card changed: nothing removed") != NULL);
     CHECK(old_kept());
+    finish();
+}
+
+// One question at a time (users.md §8.1): while one shell's "Remove these?" is open, another
+// root shell's --clean is refused, saying who has it, and starts nothing (no download, no list);
+// the first's answer still removes. A question dropped without an answer holds nothing.
+TEST(a_second_clean_is_refused_while_the_first_question_is_open) {
+    start();
+    old_pages();
+    serve(pages);
+    man("install --clean");
+    CHECK(ask_fn != NULL && ask_holder == &sh);
+    static shell_t other;                               // a second root shell: another console
+    memset(&other, 0, sizeof(other));
+    other.io = &io_console;
+    strcpy(other.cwd, "/");
+    nth_bind(&other);
+    shell_answer_fn fn = ask_fn;
+    void *arg = ask_arg;
+    int starts = http_starts;
+    int fails = failed_calls;
+    out_len = 0;
+    out[0] = '\0';
+    man_command(&other, strcpy((char[32]){0}, "install --clean"));
+    CHECK(strstr(out, "man install --clean: busy: console has a question open: try again "
+                      "when it is answered\n") != NULL);
+    CHECK_EQ(http_starts, starts);
+    CHECK_EQ(failed_calls, fails + 1);
+    CHECK(ask_fn == fn && ask_arg == arg && ask_holder == &sh);   // the first's question stands
+    answer("yes");
+    CHECK(strstr(out, "man install: removed 2 old pages: ") != NULL);
+    CHECK(!exists(CARD_MAN_DIR "/zz-old.txt"));
+    // Dropped unanswered (its session ended): the next --clean asks its own.
+    write_file(CARD_MAN_DIR "/zz-old.txt", "NAME\n    zz-old - gone\n");
+    man("install --clean");
+    CHECK(ask_fn != NULL);
+    ask_holder = NULL;
+    out_len = 0;
+    out[0] = '\0';
+    man_command(&other, strcpy((char[32]){0}, "install --clean"));
+    CHECK(strstr(out, "busy") == NULL);
+    CHECK(ask_holder == &other);
+    // A plain install and a --from install ask nothing, so they are never refused for a question.
+    answer(NULL);
     finish();
 }
 
@@ -1406,6 +1467,7 @@ TEST_MAIN(
     RUN(a_plain_install_removes_nothing);
     RUN(clean_asks_then_removes_the_listed_pages);
     RUN(clean_answers_only_its_own_question_on_its_card);
+    RUN(a_second_clean_is_refused_while_the_first_question_is_open);
     RUN(clean_from_ssh_installs_without_it);
     RUN(from_takes_a_file_only_from_sys_or_var_conf);
     RUN(a_partial_install_never_cleans);

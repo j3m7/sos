@@ -116,6 +116,12 @@ typedef struct {
 static add_pending_t *pending;
 static uint32_t pending_seq;            // the last question's number
 
+// One question at a time across the shells (users.md §8.1): a second `add` is refused while
+// another's question is open, and one that reaches its question while another is open ends there,
+// since asking would void the open one. A question dropped unanswered holds nothing.
+static void on_answer(shell_t *sh, char *answer, void *arg);
+static const shell_answer_fn asking[] = {on_answer};
+
 static void drop_pending(void) {
     heap_release(HEAP_CERTS, pending);
     pending = NULL;
@@ -269,7 +275,6 @@ static bool capture_step(shell_t *sh, add_job_t *j) {
 
 // --- prove (§4.3) and ask (§4.4) -----------------------------------------------------------------
 
-static void on_answer(shell_t *sh, char *answer, void *arg);
 static bool show_and_ask(shell_t *sh, add_job_t *j);
 static bool start_twin(add_job_t *j);
 static bool start_fetch(shell_t *sh, add_job_t *j, const char *url);
@@ -337,6 +342,10 @@ static bool show_and_ask(shell_t *sh, add_job_t *j) {
         shell_eprintf(sh, " %s\n", j->twin_url);
     }
 
+    if (shell_question_taken(sh, CMD, SHELL_QUESTIONS(asking))) {
+        shell_eprintf(sh, CMD ": nothing added\n");
+        return finish(j);
+    }
     drop_pending();
     pending = heap_alloc(HEAP_CERTS, sizeof(*pending));
     if (!pending)
@@ -744,6 +753,8 @@ static bool certadd_start(shell_t *sh, char *args) {
         shell_eprintf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, base_why ? base_why : "can't be used");
         return false;
     }
+    if (shell_question_taken(sh, CMD, SHELL_QUESTIONS(asking)))
+        return false;
     drop_pending();                             // a question left unanswered by an earlier run
     add_job_t *j = heap_zalloc(HEAP_CERTS, sizeof(*j));
     if (!j) {
