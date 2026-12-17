@@ -461,7 +461,16 @@ void shell_term_ctl(shell_t *s, const char *seq) {
 static unsigned log_lines;
 static char log_first[LOG_LINE_MAX + 1], log_last[LOG_LINE_MAX + 1];
 
+static char record_last[LOG_LINE_MAX + 1];             // the record of a root shell's change
+
 void log_msg(int priority, const char *fmt, ...) {
+    if (priority == (SOS_LOG_AUTH | SOS_LOG_NOTICE)) {  // not tar's own line: users.md §8.4
+        va_list rp;
+        va_start(rp, fmt);
+        vsnprintf(record_last, sizeof(record_last), fmt, rp);
+        va_end(rp);
+        return;
+    }
     CHECK_EQ(priority, SOS_LOG_USER | SOS_LOG_INFO);
     va_list ap;
     va_start(ap, fmt);
@@ -562,6 +571,7 @@ static void setup(void) {
     log_first[0] = log_last[0] = '\0';
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
     strcpy(sh.cwd, "/");
 }
 
@@ -908,10 +918,12 @@ TEST(xf_safety_rules) {
     card_put("/e.tar", "tar/evil.tar");
     card_add("/sys", true, "", 0);
     sh.io = &io_ssh;
+    sh.uid = 1000;
     run("tar xf e.tar -C /sys");
-    CHECK_HAS("tar: certs/evil.pem: not allowed to change this path\n");
+    CHECK_HAS("tar: certs/evil.pem: not allowed to change this path (needs root)\n");
     CHECK(!card_has("/sys/certs"));
     sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
     run("tar xf e.tar -C /sys -f");         // the console may
     CHECK(card_text("/sys/certs/evil.pem", "not a certificate\n"));
     check_released();
@@ -1768,8 +1780,11 @@ TEST(x_and_c_change_a_protected_path_as_the_console) {
     n += end;
     card_add("/c.tar", false, a, n);
     card_mk("/sys", true, "", 0);
+    record_last[0] = '\0';
     run("tar xf /c.tar -C /sys");
     CHECK_HAS("1 files, 1 directories, 0 skipped: ");
+    CHECK(strstr(record_last, "a command: changing more protected paths in the same line (/sys/d), "
+                           "by root on the console") != NULL);   // /sys first, then more
     CHECK(card_dir("/sys/d"));
     CHECK(card_text("/sys/d/f.txt", "hi\n"));
     CHECK(card_fdate("/sys/d") == C_DATE && card_ftime("/sys/d") == C_TIME);
@@ -1836,9 +1851,11 @@ TEST(cf_stops) {
     CHECK_HAS("busy: gzip is running in another shell\n");
     bigjob_end(NULL);
     sh.io = &io_ssh;
+    sh.uid = 1000;
     run("tar cf /sys/x.tar t");
-    CHECK_HAS("tar: /sys/x.tar: not allowed to change this path\n");
+    CHECK_HAS("tar: /sys/x.tar: not allowed to change this path (needs root)\n");
     sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
     run("tar cf b.tar -C /nowhere t");
     CHECK_HAS("tar: /nowhere: no such directory\n");
     run("tar cf t t");

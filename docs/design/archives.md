@@ -1,5 +1,11 @@
 # Download, checksums, gzip and tar: design note
 
+> **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
+> serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
+> `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
+> console's alone. Where this note gives a reason that needed the console ("SSH can't
+> ..."), read it for an ordinary user's SSH session.
+
 Status (2026-12-16): built and merged, every phase of §9 (#265): checksums (PR #269), `fetch` over
 https (#270) and plain http (#272), zlib with `gunzip` and `zcat` (#271), `tar tf`/`tar xf`
 (#274), `gzip` (#273), `tar cf`/`tar czf` (#277), and the follow-ups of phase 8, the SHA-256

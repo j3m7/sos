@@ -7,7 +7,8 @@
 #
 # Usage: tools/test/ssh-hw-test.sh [options] HOST
 #   -u USER          SSH user: a user of the board, whose key is listed for it (default: $USER,
-#                    the name ssh picks itself; the board needs a user of that name)
+#                    the name ssh picks itself; the board needs a user of that name). Run it
+#                    as an ordinary user and again as root (-u root): the rights differ (§1b)
 #   -i KEY           private key authorized on the device (default: ssh's default identities)
 #   -k KNOWN_HOSTS   known_hosts file holding the device's host key (default: a temporary file,
 #                    filled from ssh-keyscan; the fingerprint is printed so it can be checked)
@@ -125,6 +126,20 @@ out=$(session -- uptime logout)
 check "command runs" 'grep -q "^up " <<<"$out"' "$(tail -3 <<<"$out")"
 check "logout exits with status 0" '[[ $(rc) == 0 ]]' "ssh exit status $(rc)"
 login_ms=$(( ($(date +%s%N) - start) / 1000000 ))
+
+# The login name is the user's rights (users.md §8.1): root over SSH is root, whose prompt is
+# "sos# " and who may write /var/conf; anyone else has "sos> " and is refused there. What stays
+# on the serial console (§8.2) is refused for both.
+echo "1b. the user's rights"
+out=$(session -- "mkdir /var/conf/ssh-hw-test-$$" "rm /var/conf/ssh-hw-test-$$" "config reset" logout)
+if [[ $user == root ]]; then
+    check "root's prompt is sos#" 'grep -q "sos# " <<<"$out" && ! grep -q "sos> " <<<"$out"' "$(head -3 <<<"$out")"
+    check "root may write /var/conf" '! grep -q "not allowed to change this path" <<<"$out"' "$out"
+else
+    check "the prompt is sos>" 'grep -q "sos> " <<<"$out" && ! grep -q "sos# " <<<"$out"' "$(head -3 <<<"$out")"
+    check "/var/conf is refused" 'grep -q "not allowed to change this path" <<<"$out"' "$out"
+fi
+check "config reset is console only, for root too" 'grep -q "only on the serial console" <<<"$out"' "$out"
 
 # --- 2. authentication ----------------------------------------------------------------------
 echo "2. authentication"

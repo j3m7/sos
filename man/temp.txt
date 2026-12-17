@@ -3,7 +3,7 @@ NAME
 
 SYNOPSIS
     temp
-    temp cal [<degrees> | off]          (change: console only)
+    temp cal [<degrees> | off]          (change: root)
 
 DESCRIPTION
     The RP2350's own temperature sensor, read every 10 s, with the lowest and

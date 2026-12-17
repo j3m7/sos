@@ -2,9 +2,9 @@ NAME
     psram - measure the Plus 2 W's PSRAM (test builds)
 
 SYNOPSIS
-    psram                                    (console only)
-    psram test m1 | m2 | m3 | m4 | all       (console only)
-    psram load stream | chase | off          (console only)
+    psram                                    (root)
+    psram test m1 | m2 | m3 | m4 | all       (root)
+    psram load stream | chase | off          (root)
 
 DESCRIPTION
     Testing only: in a Plus 2 W image built with SOS_TEST_COMMANDS and

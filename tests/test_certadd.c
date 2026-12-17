@@ -357,7 +357,10 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
 }
 
 static const shell_io_t io_console = {.name = "console", .console = true};
+static const shell_io_t io_ssh = {.name = "ssh"};
 static shell_t sh;
+// Root's second shell, over SSH, session 2 (users.md §8.1).
+static shell_t ssh_root = {.io = &io_ssh, .uid = 0, .user = "root", .slot = 2};
 
 // `tls roots add test.example` to its question, answered `answer`. True if it got there.
 static bool add(const char *answer) {
@@ -432,6 +435,29 @@ TEST(adds_to_the_approved_file) {
     base_pem = NULL;
 }
 
+// `tls roots add` is root's on any channel: an ordinary user's shell, over SSH or on the console's
+// channel, is refused before anything is fetched or asked, and nothing is written.
+TEST(add_is_refused_to_an_ordinary_user) {
+    base_pem = NULL;
+    pins = 0;
+    for (int on_console = 0; on_console < 2; on_console++) {
+        shell_t user = {.io = on_console ? &io_console : &io_ssh, .uid = 1000, .user = "alice"};
+        out[0] = '\0';
+        job_failed = false;
+        job = NULL;
+        asked = NULL;
+        seen_reset();
+        char args[] = " test.example";
+        certadd_command(&user, args);
+        CHECK(job == NULL && asked == NULL);
+        CHECK_EQ(seen.opens, 0);
+        CHECK_EQ(pins, 0);
+        CHECK(job_failed);
+        CHECK(strstr(out, "tls roots add: needs root: log in as root (ssh root@<host>) or use the "
+                          "serial console\n") != NULL);
+    }
+}
+
 TEST(no_writes_nothing) {
     base_pem = NULL;
     pins = 0;
@@ -487,50 +513,138 @@ TEST(a_full_pool_sends_them_to_sram) {
 }
 #endif
 
-// One question at a time (docs/design/users.md §8.1): while a shell's `tls roots add` question is
-// open, another shell's `tls roots add` is refused at its start, before anything is fetched and
-// with the first one's question as it was: its answer still ends it cleanly.
-static void a_second_add_is_refused_while_anothers_question_is_open(void) {
-    // A second root shell: until root logs in over SSH (step 5) the tests' is another console.
-    static shell_t other = {.io = &io_console};
+// `tls roots add test.example` started by `who`: what became of the job and the question.
+static void start_add(shell_t *who) {
     out[0] = '\0';
     job_failed = false;
     job = NULL;
     asked = NULL;
     seen_reset();
     char args[] = " test.example";
-    certadd_command(&sh, args);
+    certadd_command(who, args);
     for (int i = 0; job && i < 10; i++)
-        if (!job(&sh, job_arg, false))
+        if (!job(who, job_arg, false))
             job = NULL;
-    CHECK(!job && asked);
-    shell_answer_fn first = asked;
-    void *first_arg = asked_arg;
-    sh.ask.fn = first;                          // the stand-in shell_ask() keeps it in `asked`
-    nth_bind(&sh);
-    nth_bind(&other);
+}
 
-    out[0] = '\0';
-    job_failed = false;
-    asked = NULL;
-    char again[] = " test.example";
-    certadd_command(&other, again);
+// `holder` has its question open (the stand-in shell_ask() kept it in `asked`).
+static void open_question(shell_t *holder) {
+    start_add(holder);
+    CHECK(!job && asked);
+    holder->ask.fn = asked;
+    holder->ask.arg = asked_arg;
+    nth_clear();
+    nth_bind(&sh);
+    nth_bind(&ssh_root);
+}
+
+static void close_question(shell_t *holder) {
+    char no[] = "no";
+    if (holder->ask.fn) {
+        shell_answer_fn fn = holder->ask.fn;
+        void *arg = holder->ask.arg;
+        holder->ask.fn = NULL;
+        fn(holder, no, arg);
+    }
+    nth_clear();
+    CHECK(heap_tag_used(HEAP_CERTS) == 0);
+}
+
+// One question at a time (docs/design/users.md §8.1): while a shell's `tls roots add` question is
+// open, another shell's `tls roots add` is refused at its start, before anything is fetched and
+// with the first one's question as it was: its answer still ends it cleanly. The other root shell
+// is root over SSH, and the console's question is refused to it as its own is to the console.
+static void a_second_add_is_refused_while_anothers_question_is_open(void) {
+    nth_now_us = 0;
+    sh.last_input_us = ssh_root.last_input_us = 0;
+    open_question(&sh);
+    shell_answer_fn first = sh.ask.fn;
+
+    start_add(&ssh_root);
     CHECK(!job && !asked);                      // no fetch started, no question asked
     CHECK(job_failed);
     CHECK(strstr(out, "tls roots add: busy: console has a question open") != NULL);
 
     out[0] = '\0';
     job_failed = false;
+    char again[] = " test.example";
     certadd_command(&sh, again);                // the shell that has it: told so, nothing dropped
     CHECK(!job && !asked && job_failed);
     CHECK(strstr(out, "a question of this shell's is open") != NULL);
-
-    char no[] = "no";
-    first(&sh, no, first_arg);
-    sh.ask.fn = NULL;
-    nth_clear();
-    CHECK(heap_tag_used(HEAP_CERTS) == 0);
+    CHECK(sh.ask.fn == first);
+    close_question(&sh);
     CHECK(add("no"));                           // and afterwards the command asks again
+
+    // The other way: root over SSH holds it, the console is refused and told who.
+    open_question(&ssh_root);
+    start_add(&sh);
+    CHECK(!job && !asked && job_failed);
+    CHECK(strstr(out, "tls roots add: busy: root/2 has a question open") != NULL);
+    close_question(&ssh_root);
+
+    // An ordinary user is no holder to be taken from, nor does it take: not asked here, since the
+    // command refuses it first (the rights gate); a question only a root shell holds is all that
+    // is looked for.
+}
+
+// A question nobody has typed at for 5 minutes is taken over by another root shell asking for the
+// same thing (users.md §8.1): the holder's callback hears NULL as at Ctrl-C and its terminal is
+// told in one line who took it; before that the refusal says how long is left; typing at the
+// holder starts the 5 minutes over.
+static void an_idle_question_is_taken_over_by_another_root_shell(void) {
+    const uint64_t MIN = 60ull * 1000000;
+    nth_now_us = 100 * MIN;
+    sh.last_input_us = ssh_root.last_input_us = nth_now_us;
+    open_question(&sh);                         // the console's, posed now
+    shell_answer_fn first = sh.ask.fn;
+
+    nth_now_us += 4 * MIN + 59 * 1000000;       // 4:59 idle: refused, 0:01 left
+    nth_told[0] = '\0';
+    start_add(&ssh_root);
+    CHECK(!job && !asked && job_failed);
+    CHECK(strstr(out, "tls roots add: busy: console has a question open") != NULL);
+    CHECK(strstr(out, "in 0:01") != NULL);
+    CHECK(sh.ask.fn == first && !nth_told[0]);
+
+    sh.last_input_us = nth_now_us;              // a key at the console: the 5 minutes start over
+    nth_now_us += 4 * MIN;
+    start_add(&ssh_root);
+    CHECK(!job && !asked && job_failed && sh.ask.fn == first);
+    CHECK(strstr(out, "in 1:00") != NULL);
+
+    nth_now_us += MIN;                          // 5:00: taken
+    start_add(&ssh_root);
+    CHECK(!job_failed);
+    CHECK(asked != NULL);                       // its own question, asked
+    CHECK(sh.ask.fn == NULL);                   // the console's is gone, its callback told NULL
+    CHECK(strstr(out, "took over the question of console") != NULL);
+    CHECK(!strcmp(nth_told, "root/2 took over 'tls roots add': nothing typed here for 5 minutes; "
+                            "its question is dropped"));
+    ssh_root.ask.fn = asked;
+    ssh_root.ask.arg = asked_arg;
+    close_question(&ssh_root);
+
+    // The same the other way: the console takes root/2's idle question.
+    nth_now_us += 10 * MIN;
+    ssh_root.last_input_us = nth_now_us;
+    sh.last_input_us = nth_now_us;
+    open_question(&ssh_root);
+    nth_now_us += 5 * MIN;
+    nth_told[0] = '\0';
+    start_add(&sh);
+    CHECK(!job_failed && asked && ssh_root.ask.fn == NULL);
+    CHECK(strstr(nth_told, "console took over 'tls roots add'") != NULL);
+    sh.ask.fn = asked;
+    sh.ask.arg = asked_arg;
+    close_question(&sh);
+
+    // A shell's own question is never "taken": the message for it is the old one at any age.
+    nth_now_us += 30 * MIN;
+    open_question(&sh);
+    nth_now_us += 30 * MIN;
+    start_add(&sh);
+    CHECK(job_failed && strstr(out, "a question of this shell's is open") != NULL);
+    close_question(&sh);
 }
 
 int main(void) {
@@ -545,8 +659,10 @@ int main(void) {
 #endif
     RUN(adds_a_fetched_root);
     RUN(adds_to_the_approved_file);
+    RUN(add_is_refused_to_an_ordinary_user);
     RUN(no_writes_nothing);
     RUN(a_second_add_is_refused_while_anothers_question_is_open);
+    RUN(an_idle_question_is_taken_over_by_another_root_shell);
 #ifdef SOS_CERTS_PSRAM
     RUN(the_job_and_the_question_are_in_the_pool);
     RUN(a_full_pool_sends_them_to_sram);

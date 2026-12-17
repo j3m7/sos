@@ -140,8 +140,18 @@ TEST(a_session_knows_its_user_and_says_so) {
     CHECK(strstr(stub_printed, "logged in as root (key laptop)\n"));
     CHECK_EQ(stub_chat_slot, 2);                            // chat adds the slot to the name
     CHECK(!strcmp(stub_chat_name, "root"));
-    // Over SSH neither is the console's root: the rights are the same for both.
-    CHECK(!shell_is_root(&slot_shell[0]->sh) && !shell_is_root(&slot_shell[1]->sh));
+    // Over SSH root is root (users.md §8.1) and alice is not; neither is the console.
+    CHECK(!shell_is_root(&slot_shell[0]->sh) && shell_is_root(&slot_shell[1]->sh));
+    CHECK(!shell_is_console(&slot_shell[0]->sh) && !shell_is_console(&slot_shell[1]->sh));
+    CHECK(!strcmp(shell_prompt(&slot_shell[0]->sh), "sos> "));
+    CHECK(!strcmp(shell_prompt(&slot_shell[1]->sh), "sos# "));
+    // The record of changes names the login: its key (fingerprint, comment; never its number) and
+    // where from (users.md §8.4).
+    char who[160];
+    slot_shell[1]->sh.io->identity(&slot_shell[1]->sh, who, sizeof(who));
+    CHECK(!strncmp(who, "(SHA256:", 8));
+    CHECK(strstr(who, " laptop) from ") != NULL);
+    CHECK(!strstr(who, "key 1"));
 }
 
 // A key without a comment is named by its number, once: "(key 2)", not "(key key 2)".
@@ -325,6 +335,71 @@ TEST(an_sftp_step_names_its_user_and_whether_the_login_is_valid) {
     server->sftp_step_cb(server->auth_cb_ctx, NULL);
 }
 
+// The server's own auth_verified_cb (what pico-sshd calls once the signature is verified), by name
+// and key (users.md §5.1): the key must be listed for the name's own user. Key A is listed for
+// root and for alice, key B for root only, key C for nobody's name here (bob has none). A
+// refused login leaves the user it was given as the "none" value, so no session takes up a
+// user's rights from a refusal.
+TEST(the_verified_login_is_decided_by_name_and_key) {
+    reset();
+    uint16_t alice = 0, bob = 0;
+    CHECK(config_user_add(&cfg, "alice", &alice) == NULL);
+    CHECK(config_user_add(&cfg, "bob", &bob) == NULL);
+    cfg.keys[0].uids[cfg.keys[0].uid_count++] = alice;      // key A: root and alice (laptop)
+    // Key B: root only, key C: bob only.
+    static const uint8_t key_c[] = "key-c-blob";
+    config_key_t *kc = &cfg.keys[cfg.key_count++];
+    kc->len = sizeof(key_c);
+    memcpy(kc->blob, key_c, sizeof(key_c));
+    kc->uid_count = 1;
+    kc->uids[0] = bob;
+    static const struct {
+        const char *name;
+        const uint8_t *key;
+        size_t key_len;
+        bool ok;
+        int uid;                    // the user it is recorded as: -2 alice, -3 bob; -1 the none value
+    } rows[] = {
+        {"root", key_a, sizeof(key_a), true, 0},
+        {"alice", key_a, sizeof(key_a), true, -2},
+        {"root", key_b, sizeof(key_b), true, 0},
+        {"alice", key_b, sizeof(key_b), false, -1},         // another user with root's key
+        {"bob", key_a, sizeof(key_a), false, -1},           // a key listed only for others
+        {"bob", key_b, sizeof(key_b), false, -1},
+        {"root", key_c, sizeof(key_c), false, -1},          // root with a key listed for another
+        {"alice", key_c, sizeof(key_c), false, -1},
+        {"bob", key_c, sizeof(key_c), true, -3},
+        {"carol", key_a, sizeof(key_a), false, -1},         // an unknown name
+        {"Root", key_a, sizeof(key_a), false, -1},          // names are compared as typed
+        {"roo", key_a, sizeof(key_a), false, -1},
+        {"root ", key_a, sizeof(key_a), false, -1},
+        {"", key_a, sizeof(key_a), false, -1},              // an empty name
+        {"root", key_a, 0, false, -1},                      // no key
+    };
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        uint16_t user = SHELL_UID_NOBODY;                   // the none value
+        int want = rows[i].uid == -2 ? alice : rows[i].uid == -3 ? bob : rows[i].uid;
+        bool ok = server->auth_verified_cb(server->auth_cb_ctx, (const byte *)rows[i].name,
+                                           (word32)strlen(rows[i].name), rows[i].key,
+                                           (word32)rows[i].key_len, &user);
+        if (ok != rows[i].ok || (rows[i].ok ? (int)user != want : user != SHELL_UID_NOBODY))
+            printf("row %u: %s with key %.5s: %d, user %u\n", i, rows[i].name, (const char *)rows[i].key,
+                   ok, user);
+        CHECK_EQ(ok, rows[i].ok);
+        if (rows[i].ok)
+            CHECK_EQ((int)user, want);
+        else
+            CHECK_EQ(user, SHELL_UID_NOBODY);
+    }
+    // A name with an embedded NUL is not root's ("root\0x"), and a name over the limit is nobody's.
+    uint16_t user = SHELL_UID_NOBODY;
+    CHECK(!server->auth_verified_cb(server->auth_cb_ctx, (const byte *)"root\0x", 6, key_a,
+                                    sizeof(key_a), &user));
+    CHECK(!server->auth_verified_cb(server->auth_cb_ctx, (const byte *)"root", 0, key_a,
+                                    sizeof(key_a), &user));
+    CHECK_EQ(user, SHELL_UID_NOBODY);
+}
+
 int main(void) {
     RUN(an_sftp_step_names_its_user_and_whether_the_login_is_valid);
     RUN(key_del_ends_its_shell);
@@ -338,6 +413,7 @@ int main(void) {
     RUN(a_detached_shell_is_freed_when_its_key_is_no_longer_listed_for_its_user);
     RUN(a_session_with_no_valid_login_ends_where_it_starts);
     RUN(a_session_knows_its_user_and_says_so);
+    RUN(the_verified_login_is_decided_by_name_and_key);
     RUN(a_key_without_a_comment_is_greeted_by_its_number);
     RUN(trusted_sessions_untouched);
     sshd_stop();

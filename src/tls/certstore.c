@@ -173,7 +173,7 @@ static certs_state_t read_checked(uint8_t **buf, size_t *len, const char **why) 
     if (memcmp(h, settings()->certs_hash, sizeof(h))) {
         heap_release(HEAP_CERTS, *buf);
         *buf = NULL;
-        *why = "SHA-256 differs; re-approve it on the console";
+        *why = "SHA-256 differs; re-approve it as root";
         return ST_CHANGED;
     }
     return ST_OK;
@@ -353,7 +353,7 @@ static void on_approve(shell_t *sh, char *answer, void *arg) {
         return;
     }
     certstore_pin(sh, pending_hash);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s approved for TLS", CERTSTORE_FILE);
+    shell_log_change(sh, "config: %s approved for TLS", CERTSTORE_FILE);
     shell_eprintf(sh, "approved: TLS uses these roots from the next connection\n");
 }
 
@@ -525,7 +525,7 @@ static void cmd_status(shell_t *sh) {
     if (info.not_approved && info.missing)
         shell_printf(sh, "          nothing to approve: " HOW_TO_ADD);
     else if (info.not_approved)
-        shell_printf(sh, "          'tls roots approve' on the console trusts the file\n");
+        shell_printf(sh, "          'tls roots approve' as root trusts the file\n");
     else {
         shell_printf(sh, "pinned:   ");
         print_hex(sh, settings()->certs_hash, 8);
@@ -549,8 +549,7 @@ void certstore_command(shell_t *sh, char *args) {
         return;
     }
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "trusted certificates can only be changed on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "tls roots");
         return;
     }
     if (approve) {
@@ -565,6 +564,6 @@ void certstore_command(shell_t *sh, char *args) {
         else
             shell_eprintf(sh, "error: saving to flash failed; the change will be lost at reboot\n");
     }
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s no longer trusted", CERTSTORE_FILE);
+    shell_log_change(sh, "config: %s no longer trusted", CERTSTORE_FILE);
     shell_eprintf(sh, "forgotten: TLS uses the built-in roots only\n");
 }

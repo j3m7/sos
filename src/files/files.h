@@ -38,15 +38,27 @@ char **files_copy_names(int n, const char *const *names);
 // with its session's credential (sftp_fs.c).
 bool files_write_allowed(const shell_t *sh, const char *path);
 
+// files_write_allowed() for a command that goes on to change `path`: also records, when a root
+// shell changes a protected path (/sys, /var/conf), that it did (users.md §8.4), as SFTP's
+// changes there are recorded. The record states the intent: the change may still fail. Once per
+// command line: the first path, then "more" once if the line goes on to others. Only a shell
+// with root's credential gets one: a refusal, an ordinary user, cron's and Lua's writes (sh
+// NULL) log nothing; the firmware's own writers (FS_SYSTEM: the log files, config saves) do not
+// come here. A check that only asks (an editor opened read-only, rm's refusal) stays
+// files_write_allowed().
+bool files_change_allowed(shell_t *sh, const char *path);
+// The record alone, for a caller that asked files_write_allowed() earlier.
+void files_note_change(shell_t *sh, const char *path);
+
 // Who a shell is to the file layer (src/fs/fs.h, docs/design/users.md §7): its user's credential,
-// FS_ROOT for root where shell_user_is_root() says so (the console's, today), FS_USER ("nobody")
+// FS_ROOT for root, on any channel (shell_user_is_root()), FS_USER ("nobody")
 // for the shells of cron and Lua and for no shell. A fixed record: the pointer stays good for
 // as long as the board runs, so a job may keep it after its shell is gone.
 const fs_cred_t *files_cred(const shell_t *sh);
 
-// The same for a user who has no shell: SFTP's session (`console` is false there). A uid the
+// The same for a user who has no shell: SFTP's session. A uid the
 // fixed table of credentials has no room for gets FS_USER, never another user's.
-const fs_cred_t *files_cred_of(uint16_t uid, bool console);
+const fs_cred_t *files_cred_of(uint16_t uid);
 
 // FatFs writes a file's directory entry (its size and date) only at a sync or a close, so
 // until then `ls` sees a new file at size 0 and date zero, and a reset loses what was written

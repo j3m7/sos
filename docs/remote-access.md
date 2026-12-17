@@ -27,8 +27,9 @@ ssh <device-ip>
   account's, so the board needs a user of that name (or a `User` line in your ssh config).
   The greeting says who you are (`logged in as alice (key laptop)`). The user decides who a
   session is, and what it is called (`alice/2` in `who`, `wall`, `chat`, `ssh` and the log); it
-  does not yet decide what the session may do: root over SSH has what any SSH session has, and
-  configuration changes stay on the console ([design/users.md](design/users.md), later steps).
+  also decides what the session may do: root over SSH has root's rights, with the prompt `sos# `
+  (any other user has `sos> `), and the few things only someone at the device may do stay on
+  the serial console ([design/users.md](design/users.md) §8).
   A session ends at once when its key is no longer listed for its user (`key del`, `key del <n>
   <user>`, `user del`, `config reset`).
 - The Ed25519 host key is generated on the device when it is first set up and stored sealed,

@@ -182,7 +182,7 @@ static void file_put(const char *data, size_t len) {
 
 static void files(void) {
     int steps;
-    CHECK_EQ(fs_mkdir(&FS_CONSOLE, "/dir"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/dir"), FS_OK);
     static char as[1000000];
     memset(as, 'a', sizeof(as));
     file_put(as, sizeof(as));

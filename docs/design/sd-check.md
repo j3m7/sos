@@ -1,5 +1,11 @@
 # SD card checking: design note for `sd check`
 
+> **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
+> serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
+> `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
+> console's alone. Where this note gives a reason that needed the console ("SSH can't
+> ..."), read it for an ordinary user's SSH session.
+
 Decision (the user's, 2026-11-27): **SOS gets an on-device filesystem checker, `sd check`, that
 reads the FAT32 or exFAT structures itself, and it runs only while the card is unmounted.**
 Nothing else reaches the card while a check runs: no mount, no file command, no SFTP, no log
@@ -57,7 +63,7 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
   `unmounted_by_hand` is set, `mount()` refuses** (#766), so none of the callers above mounts
   the card, nor `sd`/`sd info`, `sd test` or the log writer's once-a-minute retry
   (`sdcard_mount_retry()`). With a shell it says `the card was unmounted by 'sd unmount':
-  'sd mount' on the serial console mounts it again` (`by 'sd check'` or `by 'sd check fix'` after
+  'sd mount' as root mounts it again` (`by 'sd check'` or `by 'sd check fix'` after
   a check); `sd` says `unmounted by hand`. Only an act
   on the card in the socket clears the flag: `sd mount` (console only), a card put in
   (card detect: out, then in), or a confirmed `sd format` (its question names the card by

@@ -320,7 +320,7 @@ save.
   second copy), then runs the editor as the host's first view (`fsedit_run()`).
 - **The card** is reached through the file layer (`src/fs`) as the shell that runs the command
   (`files_cred(sh)`): the stats, the read, and the save's writes, removes and rename alike.
-- **Saving:** through `files_write_allowed()` (so `/sys` and `/var/conf` are console-only), into `<file>.~edit`,
+- **Saving:** through `files_write_allowed()` (so `/sys` and `/var/conf` are root's), into `<file>.~edit`,
   then the old file is removed and the new one renamed into place. The file isn't held open
   between saves. If the rename fails the text stays "modified", so quitting warns and Ctrl-S
   tries again. Power lost between the two leaves only `<file>.~edit`: `edit <file>` then opens

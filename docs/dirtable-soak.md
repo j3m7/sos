@@ -136,8 +136,8 @@ across a fix.
 
    If `/tmp` is already there, `mkdir` says so; go on. The fetch needs `-f`: without it, every
    fetch after the first ends with `exists (-f replaces it)`. Cron runs a Lua task only as
-   `lua <file>`, with the file in a console-only path (`/var/conf` or `/sys`): it refuses
-   `lua -e`. Only the console writes there, so write the file at the console, not over SSH.
+   `lua <file>`, with the file in a root-only path (`/var/conf` or `/sys`): it refuses
+   `lua -e`. Only root writes there, so write the file as root (`ssh root@<host>`, or the console).
 
    The fetch is TLS traffic and heap use beside the tables. The Lua script uses core 1 and its
    heap. Both run while the loop runs.
@@ -293,7 +293,7 @@ across a fix.
     time rm -r /soak-over
     cron del <n>            # the two soak entries from step 5, the higher number first
     cron del <n>
-    rm /var/conf/soak-lua.lua  # at the console: /var/conf is console-only
+    rm /var/conf/soak-lua.lua  # as root: /var/conf is root's
     ```
 
 15. Post the result on #1008:

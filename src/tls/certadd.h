@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `tls roots add <host>[:port] [<root-url>]` (console only; docs/design/tls-roots-add.md): find
+// `tls roots add <host>[:port] [<root-url>]` (root's; docs/design/tls-roots-add.md): find
 // the root a server chains to, prove that it makes the server verify, show it, and on 'yes' add
 // it to /certs/roots.pem and approve the new file.
 
@@ -10,7 +10,7 @@
 
 #include "shell/shell.h"
 
-// `args`: what follows "add" ("<host>[:port] [<root-url>]"). Checks the console and the clock.
+// `args`: what follows "add" ("<host>[:port] [<root-url>]"). Checks root and the clock.
 void certadd_command(shell_t *sh, char *args);
 
 #endif

@@ -790,7 +790,7 @@ void timesync_status(shell_t *sh) {
     char buf[24];
     static const char *const names[] = {"not set", "from rtc, not verified since boot",
                                          "from nts, authenticated", "from sntp, unauthenticated",
-                                         "from console, not verified since boot"};
+                                         "set by hand, not verified since boot"};
     if (source == SRC_NONE) {
         shell_printf(sh, "time:   not set\n");
     } else {

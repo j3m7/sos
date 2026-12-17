@@ -1,5 +1,11 @@
 # SD card layout: /sys and /var — design note
 
+> **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
+> serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
+> `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
+> console's alone. Where this note gives a reason that needed the console ("SSH can't
+> ..."), read it for an ordinary user's SSH session.
+
 Decision (the user, 2026-11-29): **data SOS keeps on the card moves into two trees. `/sys`
 holds system data, which SOS manages: logs, manual pages, the time zone bundle. `/var` holds the
 owner's settings and data: trusted roots, mail accounts, mail, Lua scripts.** Everything else on
@@ -356,23 +362,18 @@ The PR that lands the move says so.
     second rebases.
 - `man install` and `time zone install` write `/sys` directly (§3.1).
 - **Tools:**
-  - **The host tools stay, through an inbox.** `tools/man-install.sh` and `tools/tz-install.sh`
-    serve boards without internet, or with a commit not yet pushed, so a route from the
-    development machine stays useful. `/sys` refuses SFTP, so the scripts change:
-    1. Upload the file over SFTP into `/var/inbox` (SSH-writable, made by the skeleton):
-       `man/pages.tar.gz` → `/var/inbox/man.tgz`, `tz/zones.bundle` →
-       `/var/inbox/zones.bundle`.
-    2. Print the file's SHA-256 and the console commands to finish, in this order: `mv
-       /var/inbox/man.tgz /var/conf/man.tgz`, `sha256sum /var/conf/man.tgz` (the same hash and the
-       name as typed, else `rm` it and upload again), `man install --from /var/conf/man.tgz`, `rm
-       /var/conf/man.tgz`; or `mv /var/inbox/zones.bundle /var/conf/`, `sha256sum
-       /var/conf/zones.bundle`, `timectl zone install --from /var/conf/zones.bundle`. The inbox is
-       writable by every shell, so `--from` refuses a file there (users.md §8.1). The move comes
-       first: afterwards no other user can change the file, so the hash is of what gets
-       installed. The hash check, not the place, is what excludes a file another user put in the
-       inbox, until root can upload straight into `/var/conf` (users.md §13, step 5).
+  - **The host tools stay, through `/var/conf`.** `tools/man-install.sh` and
+    `tools/tz-install.sh` serve boards without internet, or with a commit not yet pushed, so a
+    route from the development machine stays useful. `/sys` refuses SFTP, and so does everyone
+    but root: with a root login (`root@<host>`, users.md §8.1, built in step 5) the scripts
+    upload the file into `/var/conf` over SFTP (`man/pages.tar.gz` → `/var/conf/man.tgz`,
+    `tz/zones.bundle` → `/var/conf/zones.bundle`, written beside and renamed into place) and
+    run `man install --from ...` (and `rm` of the file) or `timectl zone install --from ...`
+    over `ssh -T`, checking what the board says. The inbox is writable by every shell, so
+    `--from` refuses a file there. (Before step 5 the scripts went through `/var/inbox` and a
+    hash compared by hand on the console; that workflow is gone.)
 
-    The `--from` forms are console-only (§3.1). They check the file exactly as a download is
+    The `--from` forms are root's (§3.1). They check the file exactly as a download is
     checked, install it through `/sys/tmp`, and delete the file (the `/var/conf` one). `/var/inbox` gets a
     line in §2's tree. Pages then always arrive as the one file (the gzipped tar since #991);
     `man-install.sh` no longer copies single `.txt` files. (Since #979 `man install --from`

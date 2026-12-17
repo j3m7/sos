@@ -80,8 +80,6 @@ typedef struct {
 extern const fs_cred_t FS_ROOT;         // root's: the file commands on the console
 extern const fs_cred_t FS_USER;         // SSH shells, SFTP, Lua scripts
 extern const fs_cred_t FS_SYSTEM;       // the firmware writing from fixed sources
-// FS_ROOT's old name, until the tests (and the branches in review) that still use it have moved.
-#define FS_CONSOLE FS_ROOT
 
 // May `who` change `path`: false for a protected path unless `who` has FS_CRED_ROOT or
 // FS_CRED_SYSTEM. The rule every changing call below checks itself; the file commands and SFTP

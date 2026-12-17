@@ -152,7 +152,7 @@ Each connection's context loads two sets of roots:
   - **`tls roots approve`** (console) lists each certificate (name, key, CA flag, expiry,
     fingerprint) and test-loads it. After `yes` it pins the hash of exactly the bytes it listed.
     `tls roots forget` clears the pin.
-  - **Console-only directory:** only the console can write `/var/conf`, which holds `tls/`
+  - **Root-only directory:** only root can write `/var/conf`, which holds `tls/`
     (`files/files_write_allowed()`). The path is `CARD_ROOTS_FILE` in `core/cardpaths.h`.
 - **`certbundle.c`** (pure C, host tested) turns a PEM bundle, or concatenated DER
   certificates, into DER for wolfSSL. Comment text between PEM blocks is allowed. Any other
@@ -169,7 +169,7 @@ Each connection's context loads two sets of roots:
   fuzzed) are `tls roots add`'s building blocks (docs/design/tls-roots-add.md): what a
   certificate says and whether one issued another (signature, dates, path length), and the new
   `/var/conf/tls/roots.pem` with one more root, read back before it's used.
-- **`certadd.c`** is the command, `tls roots add <host>[:port] [<root-url>]` (console only,
+- **`certadd.c`** is the command, `tls roots add <host>[:port] [<root-url>]` (root,
   docs/design/tls-roots-add.md). It refuses to start while the clock isn't set
   (the checks compare dates), or when the card file can't be built on (there but not approved,
   changed since, or no card: `certstore_add_base()`). Then a shell job, a step per pass:
