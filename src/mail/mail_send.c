@@ -858,6 +858,8 @@ static void report(shell_t *sh, send_job_t *j) {
     case SMTP_NOT_SENT: {
         shell_eprintf(sh, "mail send: not sent: ");
         smtp_state_t at = j->m ? smtp_refused_at(j->m) : SMTP_S_READY;
+        if (at < SMTP_S_MAIL)               // no message was put to the server: nothing refused
+            at = SMTP_S_READY;
         if (at == SMTP_S_RCPT && smtp_refused(j->m) >= 0) {
             shell_eprintf(sh, "the server refused %s (%u ", p->env.rcpt[smtp_refused(j->m)],
                           smtp_code(j->m));

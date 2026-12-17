@@ -181,6 +181,24 @@ TEST(send_not_confirmed) {
     stub_done();
 }
 
+// The server can't be reached (the connection fails before the session starts): the reason is the
+// connection's, not a refusal "(0 )" by a server that was never talked to.
+TEST(send_to_a_server_that_cannot_be_reached_says_the_connections_reason) {
+    world(false);
+    W.smtp_fail_connect = true;
+    write_file(DRAFTS "/hello", draft);
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK_EQ(W.failed, 1u);
+    CHECK(strstr(W.out, "mail send: not sent: connection refused (test)") != NULL);
+    CHECK(strstr(W.out, "refused the message") == NULL);
+    CHECK(strstr(W.out, "the draft is kept") != NULL);
+    CHECK_EQ(files_in(DRAFTS), 1u);
+    CHECK_EQ(files_in(OUTDIR), 0u);
+    stub_done();
+}
+
 // Ctrl-C at the question: the same.
 TEST(send_question_cancelled) {
     world(false);
@@ -2812,6 +2830,7 @@ TEST_MAIN(
     FREED(RUN(send_delivers_to_every_recipient));
     FREED(RUN(send_envelope_outlives_its_setup_step));
     FREED(RUN(send_not_confirmed));
+    FREED(RUN(send_to_a_server_that_cannot_be_reached_says_the_connections_reason));
     FREED(RUN(send_question_cancelled));
     FREED(RUN(send_dates_in_the_saved_zone));
     FREED(RUN(send_append_fails_before_list));
