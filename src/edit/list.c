@@ -18,6 +18,7 @@
 static void begin_frame(void *ctx);
 static size_t render_row(void *ctx, int r, char *out);
 static void cursor_at(void *ctx, int *row, int *col, bool *shown);
+static void scan_end(list_t *l, const char *msg);
 
 static void changed(list_t *l) {
     screen_changed(&l->scr);
@@ -41,6 +42,10 @@ void list_init(list_t *l, const char *title, list_source_t src, const char *keys
     prompt_init(&l->prompt);
     screen_init(&l->scr, begin_frame, render_row, cursor_at, l);
     l->count = src.count(src.ctx);
+}
+
+void list_bind(list_t *l, const int *codes) {
+    l->codes = codes;
 }
 
 void list_resize(list_t *l, int rows, int cols) {
@@ -101,6 +106,58 @@ bool list_busy(const list_t *l) {
     return l->scan.on;
 }
 
+// --- the program's questions ---------------------------------------------------------------------
+
+static bool row_free(const list_t *l) {
+    return !l->scan.on && !l->finding && !l->jumping && !l->asking;
+}
+
+static void asked(list_t *l, int id) {
+    l->asking = true;
+    l->ask_id = id;
+    l->semicolon = false;                   // a `;` waiting for its key is dropped
+    changed(l);
+}
+
+bool list_ask(list_t *l, int id, const char *label, const char *prefill, size_t cap) {
+    if (!row_free(l))
+        return false;
+    prompt_ask(&l->prompt, label, prefill, cap, 0);
+    asked(l, id);
+    return true;
+}
+
+bool list_choose(list_t *l, int id, const char *question, const char *keys) {
+    if (!row_free(l))
+        return false;
+    prompt_choose(&l->prompt, question, keys);
+    asked(l, id);
+    return true;
+}
+
+bool list_asking(const list_t *l) {
+    return l->asking;
+}
+
+const list_answer_t *list_answer(const list_t *l) {
+    return &l->answer;
+}
+
+// A key while the program's question is open: LIST_ANSWER once it is answered or cancelled.
+static list_action_t answer_key(list_t *l, int key) {
+    prompt_result_t r = prompt_key(&l->prompt, key);
+    if (r == PROMPT_TYPING || r == PROMPT_NOT_MINE)
+        return LIST_NONE;
+    l->asking = false;
+    prompt_message(&l->prompt, "");         // a choice's question leaves with it
+    l->answer = (list_answer_t){.id = l->ask_id, .cancelled = r == PROMPT_CANCEL};
+    if (r == PROMPT_ENTER)
+        l->answer.text = prompt_text(&l->prompt);
+    else if (r == PROMPT_CHOSE)
+        l->answer.choice = prompt_choice(&l->prompt);
+    return LIST_ANSWER;
+}
+
 void list_redraw(list_t *l) {
     changed(l);
 }
@@ -117,6 +174,82 @@ void list_changed(list_t *l, size_t cursor) {
     if (l->scan.on) {
         l->scan.on = false;
         prompt_message(&l->prompt, "search stopped: the list changed");
+    }
+    changed(l);
+}
+
+// Rows of [a, b) that are among the n circular rows from i of a list of `count`.
+static size_t overlap(size_t a, size_t b, size_t i, size_t n, size_t count) {
+    size_t got = 0, end = i + n > count ? count : i + n;
+    if (a < end && b > i)                               // [i, end)
+        got += (b < end ? b : end) - (a > i ? a : i);
+    if (i + n > count) {                                // and [0, i + n - count)
+        size_t e2 = i + n - count;
+        if (a < e2)
+            got += (b < e2 ? b : e2) - a;
+    }
+    return got;
+}
+
+// The search's rows still to look at, after one splice of a list of `count` rows (list.h):
+// they are the `left` rows from `i` on, round the end of the list. False if the splice
+// doesn't fit.
+typedef struct {
+    size_t count, cursor, i, left;
+} spliced_t;
+
+static bool splice_one(spliced_t *s, const list_splice_t *c, bool scanning) {
+    size_t at = c->at, r = c->removed, a = c->added, end = at + r;
+    if (at > s->count || r > s->count - at || a > SIZE_MAX - (s->count - r))
+        return false;
+    if (!s->count)
+        s->cursor = 0;                      // an empty list's cursor has no item to follow
+    else if (s->cursor >= end)
+        s->cursor = s->cursor - r + a;
+    else if (s->cursor >= at)
+        s->cursor = at;                     // its item went: the row now at its place
+    if (scanning) {
+        if (r == s->count) {                // every row went: the new ones are all to look at
+            s->i = 0;
+            s->left = a;
+        } else {
+            // The new rows stand before the row after the removed ones (the first, round the
+            // end): they are to look at if that row is, and it isn't the start of the rows
+            // already seen. If it is the search's next row, they come next.
+            size_t after = end == s->count ? 0 : end;
+            bool unseen = (after + s->count - s->i) % s->count < s->left;
+            size_t gone = overlap(at, end, s->i, s->left, s->count);
+            if ((s->i >= at && s->i < end) || s->i == after)
+                s->i = at;
+            else if (s->i > at)
+                s->i = s->i - r + a;
+            s->left = s->left - gone + (unseen ? a : 0);
+        }
+    }
+    s->count = s->count - r + a;
+    if (scanning && s->i >= s->count)
+        s->i = 0;                           // its next row went from the end: on from the first
+    return true;
+}
+
+void list_spliced(list_t *l, const list_splice_t *ch, size_t n) {
+    spliced_t s = {.count = l->count, .cursor = l->cursor, .i = l->scan.i, .left = l->scan.left};
+    bool ok = true;
+    for (size_t k = 0; ok && k < n; k++)
+        ok = splice_one(&s, &ch[k], l->scan.on);
+    if (!ok || l->src.count(l->src.ctx) != s.count) {
+        list_changed(l, LIST_KEEP);
+        return;
+    }
+    size_t on_screen = l->cursor >= l->top ? l->cursor - l->top : 0;
+    l->count = s.count;
+    l->cursor = s.cursor > last(l) ? last(l) : s.cursor;
+    l->top = l->cursor > on_screen ? l->cursor - on_screen : 0;
+    if (l->scan.on) {
+        l->scan.i = s.left ? s.i : 0;
+        l->scan.left = s.left;
+        if (!s.left)
+            scan_end(l, "not found");       // every row it had still to look at went
     }
     changed(l);
 }
@@ -231,7 +364,12 @@ static bool quits(int key) {
 }
 
 static bool program_key(const list_t *l, int key) {
-    return key > 0x20 && key < 0x7f && strchr(l->keys, key) != NULL;
+    if (key > 0x20 && key < 0x7f && strchr(l->keys, key) != NULL)
+        return true;
+    for (const int *c = l->codes; c && *c; c++)
+        if (*c == key)
+            return true;
+    return false;
 }
 
 // A key while the search or row-number prompt is open.
@@ -282,6 +420,8 @@ list_action_t list_key(list_t *l, int key) {
         }
         return LIST_NONE;
     }
+    if (l->asking)
+        return answer_key(l, key);
     if (l->finding || l->jumping) {
         prompt_keys(l, key);
         return LIST_NONE;
@@ -338,7 +478,7 @@ list_action_t list_key(list_t *l, int key) {
         find_next(l);
         break;
     case ';':
-        if (*l->keys) {
+        if (*l->keys || (l->codes && *l->codes)) {
             l->semicolon = true;
             prompt_message(&l->prompt, "; then a key: for the tagged rows");
         }

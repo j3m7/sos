@@ -1116,12 +1116,26 @@ TEST(random_keys_keep_invariants) {
         open_list(n, 6 + round * 4, 20 + round * 15, "dt");
         for (int i = 0; i < 3000; i++) {
             seed = seed * 1103515245u + 12345u;
-            unsigned pick = (seed >> 16) % (sizeof(ks) / sizeof(ks[0]) + 2);
-            if (pick == sizeof(ks) / sizeof(ks[0])) {
+            size_t nk = sizeof(ks) / sizeof(ks[0]);
+            unsigned pick = (unsigned)((seed >> 16) % (nk + 4));
+            if (pick == nk) {
                 source.n = (seed >> 8) % (n + 5);
                 list_changed(&ls, (seed & 1) ? LIST_KEEP : (seed >> 4) % (source.n + 3));
-            } else if (pick > sizeof(ks) / sizeof(ks[0])) {
+            } else if (pick == nk + 1) {
                 list_step(&ls, now += 300000);
+            } else if (pick == nk + 2) {            // rows in or out at a place, told so
+                size_t at = (seed >> 4) % (source.n + 1), r = (seed >> 9) % 3, a = (seed >> 11) % 3;
+                if (r > source.n - at)
+                    r = source.n - at;
+                source.n = source.n - r + a;
+                list_splice_t ch = {at, r, a};
+                list_spliced(&ls, &ch, 1);
+                CHECK(!ls.scan.on || (ls.scan.i < ls.count && ls.scan.left <= ls.count));
+            } else if (pick == nk + 3) {            // a question of the program's
+                if (seed & 0x100)
+                    list_ask(&ls, 1, "Q: ", "x", 8);
+                else
+                    list_choose(&ls, 2, "y/n?", "yn");
             } else {
                 list_key(&ls, ks[pick]);
             }
@@ -1130,10 +1144,379 @@ TEST(random_keys_keep_invariants) {
             if (i % 7 == 0) {
                 draw();
                 CHECK(!source.outside);
-                if (!list_busy(&ls) && !ls.finding && !ls.jumping && ls.count)
+                if (!list_busy(&ls) && !ls.finding && !ls.jumping && !ls.asking && ls.count)
                     CHECK(ls.cursor >= ls.top && ls.cursor < ls.top + (size_t)t_rows - 1);
             }
         }
+    }
+}
+
+// --- the program's questions, its key codes, rows spliced (#1364) ----------------------------------
+
+TEST(the_programs_text_question_is_answered) {
+    plain();
+    open_list(100, 10, 40, "m");
+    list_goto(&ls, 4);
+    CHECK(!list_asking(&ls));
+    CHECK(list_ask(&ls, 7, "Save to folder: ", "Arch", 20));
+    CHECK(list_asking(&ls));
+    draw();
+    CHECK(!strcmp(status(), "Save to folder: Arch"));
+    CHECK(t_cursor_on);
+    keys("ive jkq/");                               // the list's keys are text now
+    CHECK_EQ(ls.cursor, 4);
+    CHECK(!list_busy(&ls));
+    draw();
+    CHECK(!strcmp(status(), "Save to folder: Archive jkq/"));
+    CHECK_EQ(key(0x7f), LIST_NONE);
+    CHECK_EQ(key('\r'), LIST_ANSWER);
+    const list_answer_t *a = list_answer(&ls);
+    CHECK_EQ(a->id, 7);
+    CHECK(!a->cancelled);
+    CHECK(a->text && !strcmp(a->text, "Archive jkq"));
+    CHECK_EQ(a->choice, 0);
+    CHECK(!list_asking(&ls));
+    draw();
+    CHECK(strstr(status(), " 5/100") != NULL);      // the status row is back
+    CHECK(!t_cursor_on);
+    CHECK_EQ(key('j'), LIST_NONE);                  // and the keys are the list's again
+    CHECK_EQ(ls.cursor, 5);
+
+    CHECK(list_ask(&ls, 8, "Limit: ", NULL, 64));   // an empty answer is an answer
+    CHECK_EQ(key('\r'), LIST_ANSWER);
+    CHECK(!list_answer(&ls)->cancelled && !strcmp(list_answer(&ls)->text, ""));
+    for (int k = 0; k < 3; k++) {                   // the three cancel keys
+        static const int cancel[] = {CTRL_C, CTRL_G, CTRL_Q};
+        CHECK(list_ask(&ls, 9, "Limit: ", "x", 64));
+        CHECK_EQ(key(cancel[k]), LIST_ANSWER);
+        CHECK_EQ(list_answer(&ls)->id, 9);
+        CHECK(list_answer(&ls)->cancelled);
+        CHECK(list_answer(&ls)->text == NULL);
+    }
+    list_message(&ls, "cancelled");                 // the program's own words after it
+    draw();
+    CHECK(!strcmp(status(), "cancelled"));
+}
+
+TEST(the_programs_choice_is_answered) {
+    plain();
+    open_list(100, 10, 60, "d");
+    CHECK(list_choose(&ls, 3, "purge 3 deleted messages? (y/n)", "yn"));
+    draw();
+    CHECK(!strcmp(status(), "purge 3 deleted messages? (y/n)"));
+    CHECK_EQ(key('j'), LIST_NONE);                  // not an answer: ignored
+    CHECK_EQ(key('d'), LIST_NONE);
+    CHECK_EQ(ls.cursor, 0);
+    CHECK_EQ(key('Y'), LIST_ANSWER);                // either case
+    CHECK_EQ(list_answer(&ls)->id, 3);
+    CHECK_EQ(list_answer(&ls)->choice, 'y');
+    CHECK(list_answer(&ls)->text == NULL);
+    draw();
+    CHECK(strstr(status(), " 1/100") != NULL);      // the question left with the answer
+    CHECK(list_choose(&ls, 4, "really? (y/n)", "yn"));
+    CHECK_EQ(key(CTRL_C), LIST_ANSWER);
+    CHECK(list_answer(&ls)->cancelled);
+    CHECK_EQ(list_answer(&ls)->choice, 0);
+}
+
+TEST(a_question_waits_for_the_users_own_prompt) {
+    plain();
+    source.special = far_needle;
+    open_list(20000, 10, 40, "d");
+    keys("/far\r");                                 // a search running
+    CHECK(list_busy(&ls));
+    CHECK(!list_ask(&ls, 1, "Q: ", NULL, 10));
+    CHECK(!list_choose(&ls, 1, "q?", "yn"));
+    CHECK(!list_asking(&ls));
+    key(CTRL_C);
+    key('/');                                       // the search prompt open
+    CHECK(!list_ask(&ls, 1, "Q: ", NULL, 10));
+    key(CTRL_C);
+    key('5');                                       // the row-number prompt open
+    CHECK(!list_choose(&ls, 1, "q?", "yn"));
+    key(CTRL_C);
+    CHECK(list_choose(&ls, 1, "first? (y/n)", "yn"));
+    CHECK(!list_ask(&ls, 2, "second: ", NULL, 10)); // one at a time
+    CHECK_EQ(key('n'), LIST_ANSWER);
+    CHECK_EQ(list_answer(&ls)->id, 1);
+    key(';');                                       // a `;` waiting is dropped by a question
+    CHECK(list_ask(&ls, 2, "second: ", NULL, 10));
+    CHECK_EQ(key('\r'), LIST_ANSWER);
+    CHECK_EQ(key('d'), LIST_KEY);
+    CHECK(!list_for_tagged(&ls));
+    plain();
+}
+
+TEST(rows_change_while_a_question_is_open) {
+    plain();
+    gone = 0;
+    source.special = shifted;
+    open_list(100, 10, 40, "");
+    list_goto(&ls, 20);
+    CHECK(list_ask(&ls, 1, "Folder: ", NULL, 30));
+    keys("ab");
+    gone = 3;                                       // three rows before it went
+    source.n = 97;
+    list_splice_t ch = {.at = 0, .removed = 3};
+    list_spliced(&ls, &ch, 1);
+    CHECK(list_asking(&ls));
+    draw();
+    CHECK(!strcmp(status(), "Folder: ab"));
+    CHECK_EQ(ls.cursor, 17);
+    CHECK(!strcmp(t_line(bar()), "item 00021"));
+    CHECK_EQ(key('\r'), LIST_ANSWER);
+    CHECK(!strcmp(list_answer(&ls)->text, "ab"));
+    plain();
+}
+
+TEST(the_programs_key_codes_are_handed_over) {
+    plain();
+    static const int codes[] = {'\t', KEY_LEFT, KEY_RIGHT, KEY_DELETE, CTRL_C, 0x7f, KEY_UP,
+                                '\r', CTRL_L, 'j', 0};
+    open_list(100, 10, 40, "d");
+    list_bind(&ls, codes);
+    list_goto(&ls, 3);
+    static const int given[] = {'\t', KEY_LEFT, KEY_RIGHT, KEY_DELETE, CTRL_C, 0x7f};
+    for (size_t k = 0; k < sizeof(given) / sizeof(given[0]); k++) {
+        CHECK_EQ(key(given[k]), LIST_KEY);
+        CHECK_EQ(list_last_key(&ls), given[k]);
+        CHECK(!list_for_tagged(&ls));
+    }
+    CHECK_EQ(key(KEY_SHIFT_LEFT), LIST_KEY);        // Shift comes as the key without it
+    CHECK_EQ(list_last_key(&ls), KEY_LEFT);
+    CHECK_EQ(key(KEY_UP), LIST_NONE);               // the list's own stay the list's
+    CHECK_EQ(ls.cursor, 2);
+    CHECK_EQ(key('j'), LIST_NONE);
+    CHECK_EQ(ls.cursor, 3);
+    CHECK_EQ(key('\r'), LIST_OPEN);
+    CHECK_EQ(key(CTRL_L), LIST_RESIZE);
+    CHECK_EQ(key(';'), LIST_NONE);                  // `;` then a code: for the tagged rows
+    CHECK_EQ(key(KEY_DELETE), LIST_KEY);
+    CHECK(list_for_tagged(&ls));
+    CHECK_EQ(key('d'), LIST_KEY);                   // the printable ones still come
+    CHECK_EQ(key(KEY_PGUP), LIST_NONE);             // a code not bound: the list's or dropped
+    CHECK_EQ(key(KEY_INSERT), LIST_NONE);
+
+    source.special = far_needle;                    // while a search runs: Ctrl-C stops it
+    open_list(20000, 10, 40, "");
+    list_bind(&ls, codes);
+    keys("/far\r");
+    CHECK_EQ(key('\t'), LIST_NONE);
+    CHECK_EQ(key(CTRL_C), LIST_NONE);
+    CHECK(!list_busy(&ls));
+    CHECK_EQ(key(CTRL_C), LIST_KEY);                // and after it, it is the program's
+    CHECK_EQ(key(';'), LIST_NONE);                  // codes alone are enough for `;`
+    CHECK_EQ(key('\t'), LIST_KEY);
+    CHECK(list_for_tagged(&ls));
+    list_bind(&ls, NULL);                           // dropped
+    CHECK_EQ(key('\t'), LIST_NONE);
+    CHECK_EQ(key(';'), LIST_NONE);
+    draw();
+    CHECK(strstr(status(), " 1/20000") != NULL);
+    plain();
+}
+
+// --- splices ---
+
+// A source of rows with ids of their own that notes which ids a search looked at.
+#define IDS_MAX 6000
+static int ids[IDS_MAX];
+static int looked[2 * IDS_MAX + 100];
+static size_t nids;
+static int next_id;
+static int needle_id = -1;
+static long id_asks;
+
+static size_t ids_count(void *ctx) {
+    (void)ctx;
+    return nids;
+}
+
+static void ids_row(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
+    (void)ctx; (void)cols;
+    CHECK(i < nids);
+    if (i >= nids)
+        return;
+    if (i < source.win_first || i >= source.win_first + source.win_n)
+        source.outside = true;
+    looked[ids[i]]++;
+    id_asks++;
+    snprintf(out, cap, ids[i] == needle_id ? "row %d needle" : "row %d", ids[i]);
+}
+
+static void open_ids(size_t n, int rows) {
+    nids = n;
+    next_id = 0;
+    for (size_t i = 0; i < n; i++)
+        ids[i] = next_id++;
+    memset(looked, 0, sizeof(looked));
+    needle_id = -1;
+    source = (src_t){0};
+    list_source_t src = {.count = ids_count, .row = ids_row, .window = src_window, .ctx = &source};
+    list_init(&ls, "ids", src, "");
+    screen_set_row(&ls.scr, row_scratch);
+    t_reset(rows, 40);
+    list_resize(&ls, rows, 40);
+}
+
+// Splice the ids array and tell the list (one splice).
+static void splice(size_t at, size_t removed, size_t added) {
+    memmove(&ids[at + added], &ids[at + removed], (nids - at - removed) * sizeof(ids[0]));
+    for (size_t k = 0; k < added; k++)
+        ids[at + k] = next_id++;
+    nids = nids - removed + added;
+    list_splice_t ch = {at, removed, added};
+    list_spliced(&ls, &ch, 1);
+}
+
+TEST(the_cursor_follows_its_item_through_splices) {
+    open_ids(100, 10);
+    list_goto(&ls, 30);
+    draw();
+    int row = bar(), id = ids[30];
+    splice(0, 0, 5);                                // five in at the top
+    draw();
+    CHECK_EQ(ids[ls.cursor], id);
+    CHECK_EQ(bar(), row);                           // same item, same screen row
+    splice(10, 3, 0);                               // three gone above it
+    splice(ls.cursor + 1, 2, 1);                    // and below it
+    draw();
+    CHECK_EQ(ids[ls.cursor], id);
+    CHECK_EQ(bar(), row);
+    splice(ls.cursor, 0, 2);                        // two in right before it: it stays on its item
+    CHECK_EQ(ids[ls.cursor], id);
+    size_t at = ls.cursor;
+    splice(at - 1, 3, 0);                           // its own row goes: the row now at its place
+    CHECK_EQ(ls.cursor, at - 1);
+    splice(0, nids, 0);                             // all of them
+    CHECK_EQ(list_cursor(&ls), LIST_NO_ROW);
+    splice(0, 0, 4);
+    CHECK_EQ(ls.cursor, 0);
+    draw();
+    CHECK(strstr(status(), " 1/4") != NULL);
+    CHECK(!source.outside);
+}
+
+TEST(several_splices_at_once_and_a_wrong_one) {
+    open_ids(50, 10);
+    list_goto(&ls, 25);
+    int id = ids[25];
+    // From the last up: 40-41 go, 30 in, 10-12 go.
+    memmove(&ids[40], &ids[42], 8 * sizeof(ids[0]));
+    nids = 48;
+    memmove(&ids[31], &ids[30], 18 * sizeof(ids[0]));
+    ids[30] = next_id++;
+    nids = 49;
+    memmove(&ids[10], &ids[13], 36 * sizeof(ids[0]));
+    nids = 46;
+    list_splice_t ch[] = {{40, 2, 0}, {30, 0, 1}, {10, 3, 0}};
+    list_spliced(&ls, ch, 3);
+    CHECK_EQ(ls.count, 46);
+    CHECK_EQ(ids[ls.cursor], id);
+
+    needle_id = 100000;                             // a search: a wrong splice stops it, as
+    keys("/zzz\r");                                 // list_changed() does
+    CHECK(list_busy(&ls));
+    size_t cur = ls.cursor;
+    list_splice_t bad = {.at = 47, .added = 1};     // past the end
+    list_spliced(&ls, &bad, 1);
+    CHECK(!list_busy(&ls));
+    CHECK_EQ(ls.cursor, cur);
+    draw();
+    CHECK(!strcmp(status(), "search stopped: the list changed"));
+    keys("/zzz\r");
+    list_splice_t wrong = {.at = 0, .added = 2};    // the count says otherwise
+    list_spliced(&ls, &wrong, 1);
+    CHECK(!list_busy(&ls));
+    CHECK_EQ(ls.count, 46);
+    CHECK_EQ(ls.cursor, cur);
+}
+
+TEST(a_search_goes_on_over_rows_coming_in) {
+    open_ids(1000, 10);
+    list_goto(&ls, 500);
+    keys("/needle\r");                              // from row 501 on, round to 500
+    CHECK(list_busy(&ls));
+    list_step(&ls, clock_us += 1000);
+    // New rows where the search hasn't been: below it, and above the cursor (after the wrap).
+    splice(900, 0, 3);
+    needle_id = ids[901];
+    finish();
+    CHECK_EQ(ids[ls.cursor], needle_id);
+    draw();
+    CHECK(strstr(status(), " 902/1003") != NULL);   // found before the wrap: no message
+
+    open_ids(1000, 10);                             // rows in where it has been: not looked at
+    list_goto(&ls, 0);
+    keys("/needle\r");
+    for (int s = 0; s < 4; s++)
+        list_step(&ls, clock_us += 1000);           // past row 300
+    splice(100, 0, 1);
+    needle_id = ids[100];
+    finish();
+    CHECK_EQ(looked[needle_id], 0);
+    CHECK_EQ(ls.cursor, 0);
+    draw();
+    CHECK(!strcmp(status(), "not found"));
+
+    open_ids(1000, 10);                             // new mail at the top while searching on
+    list_goto(&ls, 10);                             // from the cursor: looked at after the wrap
+    keys("/needle\r");
+    splice(0, 0, 2);
+    needle_id = ids[0];
+    finish();
+    CHECK_EQ(ids[ls.cursor], needle_id);
+    draw();
+    CHECK(!strcmp(status(), "search wrapped around"));
+
+    open_ids(300, 10);                              // every row it had still to look at goes
+    list_goto(&ls, 0);
+    keys("/needle\r");
+    CHECK(list_busy(&ls));
+    splice(0, 300, 0);
+    CHECK(!list_busy(&ls));
+    draw();
+    CHECK(!strcmp(status(), "not found"));
+    CHECK_EQ(list_cursor(&ls), LIST_NO_ROW);
+}
+
+// Random splices under a search for what isn't there: every row there from the start to the
+// end is looked at once, no row twice, and no row is asked for outside the window told.
+TEST(random_splices_under_a_search_look_at_each_row_once) {
+    unsigned seed = 4242;
+    for (int round = 0; round < 300; round++) {
+        size_t n = 1 + (size_t)(round * 7) % 900;
+        open_ids(n, 8);
+        int first = next_id;                        // ids below it were there at the start
+        seed = seed * 1103515245u + 12345u;
+        list_goto(&ls, (seed >> 8) % n);
+        memset(looked, 0, sizeof(looked));
+        keys("/needle\r");
+        bool gone_ids[IDS_MAX] = {0};
+        int steps = 0;
+        while (list_busy(&ls) && steps++ < 2000) {
+            seed = seed * 1103515245u + 12345u;
+            if ((seed >> 12) % 3 == 0 && nids < IDS_MAX - 100) {
+                size_t at = (seed >> 4) % (nids + 1);
+                seed = seed * 1103515245u + 12345u;
+                size_t r = (seed >> 9) % 4 == 0 ? (seed >> 3) % (nids - at + 1) % 40 : 0;
+                size_t a = (seed >> 14) % 5;
+                for (size_t k = at; k < at + r; k++)
+                    if (ids[k] < IDS_MAX)
+                        gone_ids[ids[k]] = true;
+                splice(at, r, a);
+                CHECK(ls.scan.left <= ls.count);
+                CHECK(!ls.scan.on || ls.scan.i < ls.count);
+            } else {
+                list_step(&ls, clock_us += 1000);
+            }
+            CHECK(!source.outside);
+        }
+        CHECK(!list_busy(&ls));
+        for (int id = 0; id < first; id++)
+            CHECK_EQ(looked[id], gone_ids[id] ? looked[id] : 1);
+        for (int id = 0; id < next_id; id++)
+            CHECK(looked[id] <= 1);
     }
 }
 
@@ -1169,4 +1552,13 @@ TEST_MAIN(
     RUN(frames_in_small_pieces_show_the_same);
     RUN(a_new_size_keeps_the_cursor_on_screen);
     RUN(random_keys_keep_invariants);
+    RUN(the_programs_text_question_is_answered);
+    RUN(the_programs_choice_is_answered);
+    RUN(a_question_waits_for_the_users_own_prompt);
+    RUN(rows_change_while_a_question_is_open);
+    RUN(the_programs_key_codes_are_handed_over);
+    RUN(the_cursor_follows_its_item_through_splices);
+    RUN(several_splices_at_once_and_a_wrong_one);
+    RUN(a_search_goes_on_over_rows_coming_in);
+    RUN(random_splices_under_a_search_look_at_each_row_once);
 )
