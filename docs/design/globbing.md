@@ -181,7 +181,8 @@ function is a parameter, so the host tests use a plain ASCII fold and the board 
 The expander is pure C over a directory reader, `glob_fs_t` (open, next, close and the fold;
 a read error refuses the line, §4.5). `src/files/glob_fs.c` is the card's: it mounts, resolves paths against `sh->cwd`, reads
 through the file layer's `fs_readdir()` as the shell (`files_cred()`; over FatFs, `f_readdir()`'s
-long names) and folds with `ff_wtoupper()`. The host tests give a fake
+long names) and folds with `fs_name_fold()` (FatFs's `ff_wtoupper()` while FatFs is there; over ext4 a
+name is its bytes and nothing folds). The host tests give a fake
 (`tests/stub_glob_fs.c`), so the expander runs through the real line runner there, and
 `tests/test_glob_fs.c` runs the two together on the card in memory and on an ext4 image. In `shell_core.c`,
 `line_expand()` runs after `words_split()` and before `fileform_rewrite()`, at the three places

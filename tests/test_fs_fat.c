@@ -191,8 +191,6 @@ TEST(rotated_by_a_caller_off_the_layer) {
     CHECK_EQ(logreaders_count(), 0);
 }
 
-// An append without create opens what is there, at its end, and makes nothing; its readers read
-// on (the wrap tells an append by FA_OPEN_APPEND).
 // --- directories ----------------------------------------------------------------------------
 
 static int count_rest(fs_dir_t *d) {

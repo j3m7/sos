@@ -15,6 +15,7 @@
 #include "pico/stdlib.h"
 
 #include "files/files.h"
+#include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs_mem.h"
 #include "shell/shell.h"
@@ -59,6 +60,18 @@ static bool card_has(const char *path) {
 static int64_t card_mtime(const char *path) {
     fs_stat_t st;
     return fs_stat(&FS_SYSTEM, path, &st) == FS_OK ? st.mtime : -1;
+}
+
+// The calls that change the card, made since setup() (opens for writing among them).
+static unsigned card_changes(void) {
+    static const fs_mem_op_t ops[] = {
+        FS_MEM_WRITE, FS_MEM_TRUNCATE, FS_MEM_SYNC, FS_MEM_MKDIR, FS_MEM_REMOVE, FS_MEM_RENAME,
+        FS_MEM_SET_TIMES, FS_MEM_SET_MODE, FS_MEM_SET_OWNER, FS_MEM_FORMAT,
+    };
+    unsigned n = fs_mem_write_opens();
+    for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++)
+        n += fs_mem_calls(ops[i]);
+    return n;
 }
 
 // The syncs the layer asked of the card since setup().
@@ -581,18 +594,24 @@ static const char *root_text(void) {
 // fs_stat() answers it (a directory, unnamed). An SFTP RMDIR or REMOVE with an empty path comes
 // to this: wolfSSH resolves "" against the session's start path, "/" (test_wolfssh_host checks
 // that), where upstream wolfSSH on a POSIX file system removes its start directory (#296). What
-// was in the root is as it was, and so is the root; on a card with nothing on it too.
+// was in the root is as it was, and so is the root; on a card with nothing on it too. The SFTP
+// calls refuse it before the card (sftp_fs.c's entry_kind(): the root's stat has no name), so no
+// changing call reaches the card; the layer's own remove of it reaches the card, which refuses
+// it (a directory named by itself).
 TEST(the_root_is_no_entry_to_change) {
     setup();
+    CHECK(!path_is_protected("/"));         // not refused as a protected path: as no entry
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/empty"), FS_OK);
     const char *before = root_text();
     CHECK(strstr(before, "old ") != NULL && strstr(before, "empty ") != NULL);
     now += 3 * SECOND;                      // a change would carry another time
     fs_mem_set_time(1800000000);
+    unsigned changes = card_changes();
     CHECK_EQ(sftp_fs_setstat_check("/"), -1);
     CHECK_EQ(sftp_fs_settime("/", T_2025), -1);
     CHECK(sftp_fs_rmdir("/") != 0);         // RMDIR ""
     CHECK(sftp_fs_remove("/") != 0);        // REMOVE ""
+    CHECK_EQ(card_changes(), changes);
     CHECK_EQ(fs_mem_dirs_open(NULL), 0);
     CHECK_EQ(fs_remove(&FS_USER, "/"), FS_INVAL);  // the card's refusal: the root named by itself
     CHECK(!strcmp(root_text(), before));
@@ -605,9 +624,12 @@ TEST(the_root_is_no_entry_to_change) {
     // A card with nothing put on it: its root is no more removable for being empty.
     fs_mem_reset();
     fs_init(fs_mem_own_lock(false));
+    fs_mem_set_time(1800000000);            // a change would carry this time
     before = root_text();
+    changes = card_changes();
     CHECK(sftp_fs_rmdir("/") != 0);
     CHECK(sftp_fs_remove("/") != 0);
+    CHECK_EQ(card_changes(), changes);
     CHECK(!strcmp(root_text(), before));
     fs_dir_t d;
     CHECK_EQ(fs_opendir(&d, &FS_SYSTEM, "/"), FS_OK);

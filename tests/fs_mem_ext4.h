@@ -7,6 +7,7 @@
 //
 //   fs_mem_ext4_record();           // what is on the card now is the start
 //   ... the work under test ...
+//   fs_sync_all();                  // its last group written out: grouping holds it till then
 //   unsigned n = fs_mem_ext4_recorded();
 //   for (unsigned k = 0; k <= n; k++) {
 //       fs_mem_ext4_cut(k);         // the card as the power going after write k left it

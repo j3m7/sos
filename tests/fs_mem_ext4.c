@@ -560,6 +560,7 @@ static cut_write_t *record;
 static size_t record_n, record_cap;
 static bool recording;
 static uint8_t *record_start;                   // the image when the record began
+static bool record_held;                        // record_start is this record's (not dropped)
 
 static void on_write(void *ctx, uint64_t sector, uint32_t count, const void *buf) {
     (void)ctx;
@@ -583,6 +584,7 @@ static void record_drop(void) {
         free(record[i].data);
     record_n = 0;
     recording = false;
+    record_held = false;
 }
 
 void fs_mem_ext4_record(void) {
@@ -600,6 +602,7 @@ void fs_mem_ext4_record(void) {
     memcpy(record_start, rd.image, IMAGE_BYTES);
     rd.on_write = on_write;
     recording = true;
+    record_held = true;
 }
 
 unsigned fs_mem_ext4_recorded(void) {
@@ -642,7 +645,7 @@ static uint64_t bytes_under(const char *dir) {
 }
 
 void fs_mem_ext4_cut(unsigned k) {
-    if (!record_start || k > record_n) {
+    if (!record_held || k > record_n) {
         fprintf(stderr, "fs_mem_ext4: a cut after write %u of %u recorded\n", k,
                 (unsigned)record_n);
         exit(1);

@@ -18,6 +18,7 @@
 #include "fs/fs_mem.h"
 #ifdef SOS_EXT4_TWIN_TEST
 #include "files/stage.h"
+#include "fs/fs_ext4.h"
 #include "fs_mem_ext4.h"
 #endif
 #include "mail_fake_server.h"
@@ -1895,12 +1896,20 @@ static void ix_setup_stale_new(void) {
 // the volume is sound, whatever index is there is right, and the next sync leaves it right
 // and complete. The sync runs once and its writes are recorded; each cut is made of the record,
 // and the server is as that sync left it, which a sync doesn't change.
+//
+// Grouping is off for it: with it on, a whole stage commit lands in one transaction and no cut
+// falls between its steps (the clock here never moves, so a group ends only at a sync). The
+// sync's last writes are flushed before the record is counted, so the cuts reach the merged
+// index: the last cut has it complete.
 static void ix_power_cuts(void (*setup)(void), const char *name) {
+    fs_ext4_group_t group = fs_ext4_group_get();
+    fs_ext4_group_set(&(fs_ext4_group_t){ FS_EXT4_GROUP_OFF, group.kb, group.ms, group.blocks });
     setup();
     fs_mem_ext4_record();
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(fs_sync_all(), FS_OK);
     unsigned total = fs_mem_ext4_recorded();
-    CHECK(total > 20);
+    CHECK(total > 200);
     unsigned wrong = 0, wrong_next = 0, unsound = 0;
     skip_damaged = true;
     for (unsigned k = 0; k <= total; k++) {
@@ -1908,7 +1917,7 @@ static void ix_power_cuts(void (*setup)(void), const char *name) {
         if (!fs_mem_ext4_sound() && unsound++ < 3)
             printf("  %s: cut after write %u: e2fsck finds damage\n", name, k);
         stage_sweep(&FS_SYSTEM, NULL, NULL);
-        if (!index_check(-2) && wrong++ < 3)
+        if (!index_check(k == total ? -1 : -2) && wrong++ < 3)
             printf("  %s: cut after write %u: the index is wrong\n", name, k);
         // The next sync: the index right again, and complete when that sync is (one the cut's
         // damage fails leaves .idx.new for later, rightly).
@@ -1921,6 +1930,7 @@ static void ix_power_cuts(void (*setup)(void), const char *name) {
     CHECK_EQ(unsound, 0u);
     CHECK_EQ(wrong, 0u);
     CHECK_EQ(wrong_next, 0u);
+    fs_ext4_group_set(&group);
 }
 
 TEST(the_index_through_power_cuts) {
