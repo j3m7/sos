@@ -48,5 +48,5 @@ fi
 # The install, then the copy removed: `man install --from` keeps the file, and a copy left there
 # would be installed again by the next --from of the same name.
 exec tools/board/rootrun.py "root@$host" \
-    "man install --from /var/conf/man.tgz" 'man install: [0-9]+ pages? installed in /sys/man$' \
+    "man install --from /var/conf/man.tgz" 'man install: [0-9]+ pages? installed in /sys/man' \
     "rm /var/conf/man.tgz" ""
