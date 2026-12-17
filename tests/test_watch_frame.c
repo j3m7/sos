@@ -8,16 +8,17 @@
 #include <string.h>
 
 #include "edit/watch_frame.h"
+#include "rowscratch.h"
 #include "test.h"
 
-static char out[SCREEN_ROW_BYTES];
+static char out[SCREEN_ROW_BYTES + 1];
 
 // Row r's contents, without screen_row_start()'s positioning.
 static const char *row(const watch_frame_t *f, int r, int cols) {
     char start[32];
     size_t skip = screen_row_start(r, start);
-    size_t n = watch_frame_row(f, r, cols, out);
-    out[n] = '\0';
+    // into a block of exactly the bytes a screen that wide may use (rowscratch.h)
+    TIGHT_ROW(out, cols, watch_frame_row(f, r, cols, tight));
     return out + skip;
 }
 
@@ -88,7 +89,40 @@ TEST(interval_keys_stay_in_bounds) {
     CHECK_EQ(watch_interval_key(20, 'x'), 20);
 }
 
+// The row scratch is as big as the width in use needs, no more (#1332; rowscratch.h gives the
+// tests one of exactly that size): the header with the longest command line and every
+// note, and rows of the characters that take the most bytes a column (four bytes with two
+// four-byte marks each), fit at every width.
+TEST(worst_case_rows_fit_the_scratch_of_their_width) {
+    static const int widths[] = {20, 21, 33, 80, 132, 399, 400};
+    static char text[3 * (402 * 12 + 1) + 1], line[256];
+    size_t n = 0;
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 402; c++) {
+            memcpy(text + n, "\xf0\x9d\x90\x80\xf0\x9d\x85\xa7\xf0\x9d\x85\xa7", 12);
+            n += 12;
+        }
+        text[n++] = '\n';
+    }
+    text[n] = '\0';
+    for (size_t i = 0; i + 12 < sizeof(line); i += 12)
+        memcpy(line + i, "\xf0\x9d\x90\x80\xf0\x9d\x85\xa7\xf0\x9d\x85\xa7", 12);
+    frame(text);
+    f.line = line;
+    f.failed = true;
+    f.slow = 12345;
+    f.note = "not enough memory";
+    f.up = 359999999;
+    for (size_t w = 0; w < sizeof(widths) / sizeof(widths[0]); w++)
+        for (int r = 0; r < 4; r++)
+            row(&f, r, widths[w]);
+    f.up = 3;
+    for (size_t w = 0; w < sizeof(widths) / sizeof(widths[0]); w++)
+        row(&f, 0, widths[w]);
+}
+
 TEST_MAIN(
+    RUN(worst_case_rows_fit_the_scratch_of_their_width);
     RUN(header_has_the_interval_line_and_uptime);
     RUN(rows_are_the_output_lines_cut_not_wrapped);
     RUN(lines_past_the_screen_are_not_indexed);
