@@ -11,6 +11,7 @@
 // each card step (false: stop there, as a cut would):
 //   flag:          1 save the change in `pending`, 2 rename the file, 3 save the new name
 //   delete, move:  1 save the record as DELETE or MOVE, 2 delete the file
+//   undelete:      1 save the record with no state (the next sync downloads the message again)
 //   targets add:   1 the staged write of the targets file with the new name
 // A cut after flag step 1 still pushes the change (the file keeps its old name); after step 2
 // the next complete sync adopts the renamed file. A cut after delete/move step 1 leaves a file
@@ -33,8 +34,11 @@ typedef struct {
     const char *state_file;             // its state (in a staged tree, files/stage.h)
     mail_change_hook_fn hook;           // NULL: none
     void *hook_arg;
-    uint32_t uidvalidity;               // a flag change: 0, or the folder's it must still have
-                                        // (a later change from a mark, not a listed number)
+    uint32_t uidvalidity;               // 0 (the commands: the number was resolved a moment ago),
+                                        // or the folder's UIDVALIDITY when the message was
+                                        // chosen (a reader, a reply's mark): a flag change,
+                                        // delete, move or undelete is refused if the folder
+                                        // has been reset since (another shell's sync)
 } mail_change_t;
 
 // Each returns NULL, or why not. Expected refusals (anything else is a card error):
@@ -44,8 +48,9 @@ typedef struct {
 //   "the folder's state isn't valid; sync it again"
 //   "not a flag that can be changed"       flag isn't one IMAP_FLAG_* bit 0-4
 //   "no such move target"                  target >= MAIL_TARGETS_MAX
-//   "the folder was reset since"           a flag: c->uidvalidity set and not the folder's
+//   "the folder was reset since"           c->uidvalidity set and not the folder's
 //   "the folder changed since the question; nothing deleted"  (a permanent delete)
+//   "that message isn't marked deleted"    an undelete of a record with no DELETE mark
 // and for mail_targets_add(): "not a folder name that can be a target" (empty, too long, a
 // control byte), "the move targets file isn't valid", "too many different move targets
 // (255, never compacted): use a folder already moved to", "the move targets file is full (never
@@ -64,6 +69,12 @@ const char *mail_change_delete(const mail_change_t *c, uint32_t uid);
 // has changed, "the folder changed since the question; nothing deleted".
 const char *mail_change_delete_permanent(const mail_change_t *c, uint32_t uid,
                                          uint32_t uidvalidity);
+// Takes a delete back (also a confirmed permanent one, not yet pushed): the record's state goes
+// to 0, so the next sync downloads the message again, its flags as the server last had them. The
+// delete removed the file and cleared the message's pending flag changes (take_away()), and an
+// undelete does not bring either back: until the sync the message is not on the card. A message
+// the push has already moved to Trash has no record any more: "no such message here".
+const char *mail_change_undelete(const mail_change_t *c, uint32_t uid);
 const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned target);
 
 // The folder flags with a local change applied (what `mail list` shows).

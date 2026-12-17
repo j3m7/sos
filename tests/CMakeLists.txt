@@ -1817,6 +1817,19 @@ add_executable(test_mail_change test_mail_change.c mail_fake_server.c
 target_include_directories(test_mail_change PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mail_change PRIVATE FS_MEM_ENTRIES=1024)   # many moves
 add_test(NAME mail_change COMMAND test_mail_change)
+# src/mail/mailbox.c: the mail reader's rows, windows of summaries and row text (#967), over a
+# RAM card (and ext4 as its twin), with change.c making the changes it reloads.
+add_executable(test_mailbox test_mailbox.c
+    ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/state.c
+    ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/files/stage.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/namehash.c
+    ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES}
+    ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
+    ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
+target_include_directories(test_mailbox PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_mailbox PRIVATE FS_MEM_ENTRIES=1024)
+add_test(NAME mailbox COMMAND test_mailbox)
 # src/mail/outbox.c: mail send's build, send and settle on a RAM card, with the fake SMTP
 # server (docs/design/email-send.md §4, §5.2, §7).
 add_executable(test_mail_outbox test_mail_outbox.c smtp_fake_server.c
@@ -2802,6 +2815,7 @@ if (TARGET test_mail_outbox)
     sos_ext4_twin(test_mail_outbox)
 endif()
 sos_ext4_twin(test_mail_change)
+sos_ext4_twin(test_mailbox)
 if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
 endif()

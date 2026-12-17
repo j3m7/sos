@@ -21,6 +21,11 @@
 // Its length, or 0 if uid or uv is 0 or it doesn't fit.
 size_t mail_maildir_name(uint32_t uid, uint32_t uv, unsigned flags, char *out, size_t cap);
 
+// A message's path in its folder's Maildir: "<maildir>/cur/<name>", the name as above with the
+// flags in the record's name_flags. False if the name can't be made or the path doesn't fit.
+bool mail_maildir_path(const char *maildir, uint32_t uid, uint32_t uv, unsigned flags, char *out,
+                       size_t cap);
+
 // A file name back to its UID and UIDVALIDITY (the flags aren't needed: the state has them).
 // False if it isn't a name mail_maildir_name() makes.
 bool mail_maildir_parse(const char *name, uint32_t *uid, uint32_t *uv);
