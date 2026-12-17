@@ -6,7 +6,10 @@
 // - src/tls/certcheck.c: what a certificate says, and whether one issued another;
 // - src/tls/certchain.c: DER to PEM, and the new /certs/roots.pem;
 // - src/tls/trust.c: a connection's trust anchors, the extra root in its own context only.
-// Over the fixtures in tests/data/certs (tools/make-cert-fixtures.sh), valid until 2125.
+// Over the fixtures in tests/data/certs (tools/make-cert-fixtures.sh), valid until 2125. Built
+// twice: as on a Pico 2 W (no PSRAM pool) and, as test_certchain_psram, over a pool
+// (core/psheap.c over a buffer, docs/design/psram.md §7 phase 3, #1163), where the DER parsed from
+// an old file and a PEM bundle's base64 are HEAP_BULK's.
 
 #include <stdarg.h>
 #include <stdbool.h>
@@ -21,6 +24,10 @@
 #include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/hash.h>
 
+#include "core/heaptag.h"
+#ifdef SOS_CERTS_PSRAM
+#include "core/psheap.h"
+#endif
 #include "tls/certbundle.h"
 #include "tls/certchain.h"
 #include "tls/certcheck.h"
@@ -682,8 +689,72 @@ TEST(cert_dates) {
     CHECK(!certcheck_date(NULL, 13, &t));
 }
 
+#ifdef SOS_CERTS_PSRAM
+// --- over a PSRAM pool (test_certchain_psram; psram.md §7 phase 3, #1163) ----------------------
+//
+// Every case above runs again over a pool. Then: that the DER of an old file and a bundle's
+// base64 are taken from the pool (no HEAP_BULK request fell back, and the same calls with the pool
+// full count their fallbacks), with the same file made either way.
+
+#define POOL (256 * 1024)
+static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
+
+// Take all the pool will give but about `left` bytes, under HEAP_HEALTH; give it back with drain().
+static void *fill[64];
+static void fill_pool_but(size_t left) {
+    for (int i = 0; i < 64 && psheap_largest_free() > left; i++)
+        fill[i] = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free() - left);
+    CHECK(psheap_largest_free() <= left);
+}
+
+static void drain(void) {
+    for (int i = 0; i < 64; i++) {
+        heap_release(HEAP_HEALTH, fill[i]);
+        fill[i] = NULL;
+    }
+}
+
+// Root B as a PEM file, in the pool as certstore.c reads it; then root A appended.
+static size_t append_pem_old(void) {
+    char pem[4096];
+    size_t pn = certchain_pem(root_b.der, root_b.len, pem, sizeof(pem));
+    uint8_t *old = heap_alloc_in(HEAP_CERTS, HEAP_BULK, pn);
+    if (!old)
+        old = heap_alloc(HEAP_CERTS, pn);
+    memcpy(old, pem, pn);
+    const char *why = NULL;
+    size_t n = certchain_append(old, pn, root_a.der, root_a.len, "Root A", file_out,
+                                sizeof(file_out), &why);
+    heap_release(HEAP_CERTS, old);
+    const cert_t *want[] = {&root_b, &root_a};
+    CHECK(holds(file_out, n, want, 2));
+    return n;
+}
+
+TEST(the_der_and_base64_are_in_the_pool) {
+    size_t fb = heap_bulk_fallbacks();
+    CHECK(append_pem_old() > 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK_EQ(heap_tag_used_in(HEAP_CERTS, HEAP_POOL_PSRAM), 0);
+}
+
+TEST(a_full_pool_sends_the_der_and_base64_to_sram) {
+    fill_pool_but(0);
+    size_t fb = heap_bulk_fallbacks();
+    CHECK(append_pem_old() > 0);
+    // The old file's copy here; the DER and the base64 for the old file and for the check of the
+    // new one (certchain_append(), check_result()); the base64 for holds()'s own parse.
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 6);
+    drain();
+}
+#endif
+
 int main(void) {
     wolfSSL_Init();
+#ifdef SOS_CERTS_PSRAM
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+#endif
     load_all();
     RUN(info_root);
     RUN(info_aia);
@@ -717,6 +788,10 @@ int main(void) {
     RUN(serial_zero);
     RUN(append_to_der_with_the_computed_cap);
     RUN(cert_dates);
+#ifdef SOS_CERTS_PSRAM
+    RUN(the_der_and_base64_are_in_the_pool);
+    RUN(a_full_pool_sends_the_der_and_base64_to_sram);
+#endif
     wolfSSL_Cleanup();
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
