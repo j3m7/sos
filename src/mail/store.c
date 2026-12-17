@@ -4,7 +4,7 @@
 // The account files on the card (see store.h), through the file layer (src/fs). They are the
 // console's settings, in the protected /var/conf. Writes come only from console-only commands
 // (`mail add`, `mail remove`, `mail sent`: mail_cmd.c refuses them elsewhere) and go as the shell
-// that asked (`who`, its files_cred(): FS_CONSOLE). Reads are SOS's own, of its settings for the
+// that asked (`who`, its files_cred(): FS_ROOT). Reads are SOS's own, of its settings for the
 // mail service, whichever shell's or job's mail needs them (send, sync, check, list), so they go
 // as FS_SYSTEM, as tls reads its roots. The layer's results are worded by fs_strerror().
 

@@ -78,12 +78,12 @@ under 1 KB in all.
 
 Three kinds, told apart by the first word:
 
-- `sh <file>`: a shell script (#685). The file's path must be console-only
-  (`path_is_console_only()`: under /var/conf or /sys, #820) when added. Its contents are checked
+- `sh <file>`: a shell script (#685). The file's path must be root-only
+  (`path_is_root_only()`: under /var/conf or /sys, #820) when added. Its contents are checked
   when it runs, by the script's own check (`man sh`), on the runner's non-admin shell, so an
   admin-only line found then refuses the whole script before anything runs.
 - `lua <file>`: a Lua script, run as `lua -b` runs one (output to the log), but tracked to its
-  end (§6.2). The path must be console-only, as for `sh`.
+  end (§6.2). The path must be root-only, as for `sh`.
 - anything else: one command line, as typed at an SSH prompt. When added it gets the checks
   #685 gives a script's lines (`shell_sub_check()` on a non-admin shell): quotes, no `&`, a known
   command, not full-screen, no admin-only command or word. Pipes and `>` work. A `>` path is

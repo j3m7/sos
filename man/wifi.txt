@@ -62,5 +62,10 @@ DESCRIPTION
     stops the once-a-minute address announcement until reboot, for testing
     (see 'net').
 
+    One question at a time: while another shell has a 'wifi set' or 'wifi
+    add' question open, it says 'busy: <who> has a question open: try again
+    when it is answered' (<who> is 'console', or a login's 'name/slot') and
+    asks nothing.
+
 SEE ALSO
     net, setup, hostname, config, health

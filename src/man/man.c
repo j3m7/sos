@@ -81,12 +81,28 @@
 #define MAN_GONE_TEXT   160             // the names `removed N old pages:` lists
 #define MAN_CLEAN_MAX   64              // pages one `man install --clean` question lists
 
-#define MAN_FROM_INBOX                                                                         \
-    "tools/man-install.sh <host> puts the archive on the card from the repository, then\n"    \
-    "'man install --from " CARD_INBOX "/man.tgz' on the console installs it\n"
-#define MAN_HOW_TO_INSTALL                                                                     \
-    "no manual pages on the card: 'man install' downloads them from GitHub (the board needs\n" \
-    "the network); or " MAN_FROM_INBOX
+// How to install from a file when the board can't download: the archive goes in the inbox over
+// SFTP (every user writes it), and root moves it into /var/conf, where --from takes it from
+// (users.md §8.1). The move comes first: after it no other user can change the file, so its hash
+// is checked there, against what the tool printed on the host; the place alone excludes nothing,
+// since another user could have put a file of that name in the inbox. Not one call:
+// shell_eprintf() formats at most 255 bytes.
+static void from_hint(shell_t *sh) {
+    shell_eprintf(sh, "tools/man-install.sh <host> puts the archive on the card (in " CARD_INBOX
+                      ") and prints its SHA-256; then on the console, in this order:\n");
+    shell_eprintf(sh, "  mv " CARD_INBOX "/man.tgz " CARD_CONF "/man.tgz\n"
+                      "  sha256sum " CARD_CONF "/man.tgz\n");
+    shell_eprintf(sh, "the same hash as the tool printed? If not: rm " CARD_CONF "/man.tgz and "
+                      "upload again. If so:\n"
+                      "  man install --from " CARD_CONF "/man.tgz\n"
+                      "  rm " CARD_CONF "/man.tgz\n");
+}
+
+static void how_to_install(shell_t *sh) {
+    shell_eprintf(sh, "no manual pages on the card: 'man install' downloads them from GitHub (the "
+                      "board needs\nthe network); or ");
+    from_hint(sh);
+}
 
 
 static void page_path(char *out, size_t cap, const char *dir, const char *topic) {
@@ -230,7 +246,7 @@ static bool archive_url(char *url, size_t url_cap) {
 static void no_pages_for_this_build(shell_t *sh) {
     shell_eprintf(sh, "man install: no pages for this firmware (%s) on GitHub; build from a "
                       "pushed commit, or install from a file on the console:\n", sos_version);
-    shell_eprintf(sh, MAN_FROM_INBOX);
+    from_hint(sh);
     shell_job_failed(sh);
 }
 
@@ -358,7 +374,8 @@ static bool job_free(install_job_t *j) {
 }
 
 // The question `man install --clean` asks: the pages it listed, by topic hash (topic_hash());
-// the removal takes only those. The console's alone (--clean is console only), so one at a time.
+// the removal takes only those. One at a time: a --clean is refused while another shell's question
+// is open (install_begin()).
 // Static, not on the heap: a session that ends unanswered drops the question without calling it
 // (shell_core.c), and nothing is left to free.
 static struct {
@@ -907,6 +924,15 @@ static bool install_file_step(shell_t *sh, void *arg, bool cancel) {
 // Start the job: the archive slot (files/bigjob.h: one big job at a time across the shells), the
 // files hold, and an open question voided. False (and j freed) if another shell's job runs.
 static bool install_begin(shell_t *sh, install_job_t *j, bool clean) {
+    // A second --clean while a question of the first is open would void it (forget_question() just
+    // below), and the first's shell would learn it only when it answers: refused, saying who has
+    // it (users.md §8.1). Any install voids an open question, as it always has: that one stays
+    // safe, its answer then removes nothing.
+    static const shell_answer_fn asking[] = {on_clean_answer};
+    if (clean && shell_question_taken(sh, "man install --clean", SHELL_QUESTIONS(asking))) {
+        heap_release(HEAP_FILES, j);
+        return false;
+    }
     const char *other = bigjob_try_begin("man install", shell_job_owner(sh));
     if (other) {
         shell_bigjob_busy(sh, "man install: ", other);
@@ -931,6 +957,13 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     char src[sizeof(((install_job_t *)0)->src_path)];
     if (!*arg || !path_resolve(sh->cwd, arg, src, sizeof(src))) {
         shell_eprintf(sh, "usage: man install [--clean] --from <file>\n");
+        shell_job_failed(sh);
+        return;
+    }
+    // The file's pages go into /sys with nobody's say but the file's: it must be where only root
+    // writes (users.md §8.1), the resolved path as the file layer will read it.
+    if (!path_is_root_only(src)) {
+        shell_eprintf(sh, "man install --from: %.64s: " PATH_ROOT_ONLY_WHY "\n", arg);
         shell_job_failed(sh);
         return;
     }
@@ -1142,18 +1175,18 @@ static void on_install_answer(shell_t *sh, char *answer, void *arg) {
     if (answer && (!strcasecmp(answer, "y") || !strcasecmp(answer, "yes")))
         install(sh, false);
     else
-        shell_eprintf(sh, MAN_HOW_TO_INSTALL);
+        how_to_install(sh);
 }
 
 static void offer_install(shell_t *sh) {
     if (shell_output_piped(sh)) {           // `man x | head`: no question in a pipeline
-        shell_eprintf(sh, MAN_HOW_TO_INSTALL);
+        how_to_install(sh);
         shell_job_failed(sh);
         return;
     }
     char url[128];
     if (!archive_url(url, sizeof(url))) {    // nothing to download for this build
-        shell_eprintf(sh, MAN_HOW_TO_INSTALL);
+        how_to_install(sh);
         shell_job_failed(sh);
         return;
     }
@@ -1252,7 +1285,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
                     return true;            // then the user's own pages
                 }
                 if (!j->count) {            // (have_pages() saw some: gone meanwhile)
-                    shell_eprintf(sh, MAN_HOW_TO_INSTALL);
+                    how_to_install(sh);
                     return list_done(sh, j);
                 }
                 qsort(j->names, j->count, sizeof(j->names[0]), by_name);

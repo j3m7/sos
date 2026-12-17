@@ -24,7 +24,7 @@ mount FAT32, the code that exists only for it is deleted.
 
   exFAT has no short names, so this whole class of problem doesn't exist there.
 - **`..`** goes up on FAT32 and stays where it is on exFAT. `path_is_protected()` and
-  `path_is_console_only()` check both readings (`path.c:134`, `:185`). Only the exFAT reading
+  `path_is_root_only()` check both readings (`path.c:134`, `:185`). Only the exFAT reading
   would remain.
 - **Two formats in every file-system test.** About 160 `FM_FAT32`/`FM_EXFAT` uses in `tests/`
   run each case on both images. `sd check` has a FAT32 walk and an exFAT walk side by side in

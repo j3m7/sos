@@ -87,6 +87,9 @@
      auth_verified_cb every login fails, as without auth_cb.
    - The login name in the auth log lines is cut and made printable, as wolfSSH's name has no
      terminator and is the client's text; a key not listed for the name is logged as that.
+   - The application is told which session an SFTP step serves (sftp_step_cb, before the step
+     with the session and after it with NULL): wolfSSH's file calls carry no session, and SOS
+     answers them as that session's user.
    - An SFTP request wolfSSH fails without a reply ends the session instead of being retried
      forever (a stale WS_CHAN_RXD is cleared before each wolfSSH_SFTP_read()).
    - An SFTP session waiting on the client (its window, the rest of a request) or on TCP room
@@ -1716,7 +1719,14 @@ static void ssh_session_service(ssh_session_t *ss)
 		}
 	}
 	if (ss->cstate == CS_CONNECT && ss->sftp) {
+		/* wolfSSH's file calls carry no session: the application is told which one this step
+		   serves, and when it is done (sftp_step_cb). This is also the pass in which a session
+		   whose handshake has just finished serves what the client sent behind it. */
+		if (st->sftp_step_cb)
+			st->sftp_step_cb(st->auth_cb_ctx, ss);
 		ssh_session_sftp(ss);
+		if (st->sftp_step_cb)
+			st->sftp_step_cb(st->auth_cb_ctx, NULL);
 	} else if (ss->cstate == CS_CONNECT) {
 		/* wolfSSH_worker() handles one packet a call, so a keystroke behind a window
 		   adjust, a keepalive or a client's keystroke-timing chaff would wait a pass. Go on

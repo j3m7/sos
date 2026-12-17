@@ -48,7 +48,12 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
 - **The write check:** `fs_open()` with anything but `FS_O_READ`, `fs_remove()`, `fs_rename()`
   (both names), `fs_mkdir()`, `fs_set_times()`, `fs_set_mode()` and `fs_set_owner()` refuse a
   protected path (`path_is_protected()`) with `FS_ACCES` before anything else, unless the cred
-  says console or system: today's `files_write_allowed()`, which no caller can forget now.
+  has `FS_CRED_ROOT` or `FS_CRED_SYSTEM` (`fs_may_change()`; the flag, never the uid):
+  `files_write_allowed()` asks the same rule first, which no caller can forget now. Who has
+  which credential: `files_cred()` and `files_cred_of()` (`src/files`, docs/design/users.md §7).
+  `FS_ROOT` is root's, `FS_USER` is "nobody" (uid and gid 65534), every other user has a record of
+  their own with no flag. Nothing reads `uid` or `gid` yet, and the backends don't record them
+  on a file they make (FatFs shows 0; lwext4 makes every inode with uid 0, and `fs_set_owner()` is the only call that sets one).
 - **The table:** files, not directories. An open that the table refuses changes nothing: when
   files are open, the layer asks the backend for the path's key first (`key_of()`) and takes the
   open in the table before the backend creates or empties anything. With nothing open it skips

@@ -6,7 +6,9 @@
 // UIDVALIDITY, a lost or broken state file, a stop part way), and what each answer of the server
 // (tests/mail_fake_server.c) does wrong: bodies larger or shorter than announced, data for the
 // wrong message or section, no EXISTS or UIDVALIDITY, expunges mid-answer, NO, junk lines and
-// dropped connections. The card is a FatFs RAM disk, formatted once and copied per input.
+// dropped connections. The card is the file layer's card in memory (src/fs/fs_mem.c), as ext4
+// answers, emptied for each input; the card under ext4 itself (lwext4 on a RAM disk, e2fsck after
+// each write) is test_mail_sync's twin's, mail_sync_ext4: too slow to fuzz on.
 //
 // After each sync, abort() unless:
 // - every file in cur/ has a name the engine makes and is within what its message may be (its
@@ -29,7 +31,8 @@
 // - every file in cur/ holds exactly the body of an answer labelled with its UID (§5a: batches
 //   of messages per UID FETCH, each answer lying on its own: left out, wrong or no UID, the UID
 //   after the body, answers in reverse order, a short or long body for one of several);
-// - no step finishes more than one download (one rename a step, the session held meanwhile).
+// - no step finishes more than one download (one rename a step, the session held meanwhile);
+// - the card has bytes and entries to spare (check_room(): a full card is no lie of the server's).
 // Between syncs the input can also rename a message's file to other flags (it must be adopted)
 // or put a copy beside it under other flags (it must be cleaned).
 //
@@ -39,8 +42,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "fs/fs_fat.h"
-#include "fsck_disk.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "mail/imap.h"
 #include "mail/index.h"
 #include "mail/maildir.h"
@@ -55,6 +58,8 @@
 #define IDX     "/var/mail/_state/work/INBOX.idx"         // its summary index (#961)
 #define IDX_NEW "/var/mail/_state/work/INBOX.idx.new"
 #define CAP_MAX 24
+// Room for files' bytes: more than three syncs can write (FS_NOSPC is no lie of the server's).
+#define CARD_BYTES (16u << 20)
 
 // An invariant broken: say which (to find it in a crash), then abort for libFuzzer.
 #define FAIL(why)                                                                         \
@@ -101,11 +106,24 @@ static unsigned choose(void *arg, const char *cmd) {
 }
 
 static fake_imap_t srv;
-static fsck_disk_t *base;
 
 // --- what's on the card --------------------------------------------------------------------------
 
 static void check_tree(const char *dir, unsigned depth);
+
+// Entries check_tree() last saw: the card in memory holds FS_MEM_ENTRIES (fs_mem.h).
+static unsigned entries;
+
+// The card never runs out of room or entries here (its FS_NOSPC would be a failure the engine
+// reports, not one of the server's lies): stop rather than let an input go quiet on it. A sync
+// holds a few more at once than it leaves (a download in tmp/, a staged file, an index's .new).
+static void check_room(void) {
+    uint64_t total, free_bytes;
+    if (entries + 16 > FS_MEM_ENTRIES)
+        FAIL("the card in memory nearly out of entries (raise FS_MEM_ENTRIES)");
+    if (fs_space(&total, &free_bytes) != FS_OK || free_bytes < (4u << 20))
+        FAIL("the card in memory nearly full (raise CARD_BYTES)");
+}
 
 static bool under(const char *p, const char *prefix) {
     size_t n = strlen(prefix);
@@ -117,12 +135,12 @@ static bool under(const char *p, const char *prefix) {
 // checks.)
 static void check_index(void) {
     static uint8_t b[MAIL_INDEX_HEADER + MAIL_INDEX_RECORD * MAIL_STATE_MAX + 1];
-    FIL f;
-    UINT got = 0;
-    if (f_open(&f, IDX, FA_READ) != FR_OK)
+    fs_file_t f;
+    size_t got = 0;
+    if (fs_open(&f, &FS_SYSTEM, IDX, FS_O_READ) != FS_OK)
         return;
-    f_read(&f, b, sizeof(b), &got);
-    f_close(&f);
+    fs_read(&f, b, sizeof(b), &got);
+    fs_close(&f);
     uint32_t uv, n, last = 0;
     if (got < MAIL_INDEX_HEADER || mail_index_header_parse(b, &uv, &n) ||
         !mail_index_size_ok(got, n))
@@ -138,14 +156,15 @@ static void check_index(void) {
 
 // Everything on the card is the folder's, its state, or a directory leading to them.
 static void check_tree(const char *dir, unsigned depth) {
-    DIR d;
-    FILINFO fi;
-    if (depth > 8 || f_opendir(&d, dir) != FR_OK)
+    fs_dir_t d;
+    fs_stat_t fi;
+    if (depth > 8 || fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
         return;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
         char p[300];
-        snprintf(p, sizeof(p), "%s/%s", strcmp(dir, "/") ? dir : "", fi.fname);
-        if (fi.fattrib & AM_DIR) {
+        snprintf(p, sizeof(p), "%s/%s", strcmp(dir, "/") ? dir : "", fi.name);
+        entries++;
+        if (fi.kind == FS_KIND_DIR) {
             if (!under(p, MAILDIR) && !under(MAILDIR, p) && !under(STATE, p) &&
                 !under(p, "/var/tmp"))
                 FAIL("a directory nobody asked for");
@@ -159,18 +178,18 @@ static void check_tree(const char *dir, unsigned depth) {
             FAIL("a file outside the folder, its state and its index");
         }
     }
-    f_closedir(&d);
+    fs_closedir(&d);
 }
 
 static unsigned count(const char *dir) {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    fs_stat_t fi;
     unsigned n = 0;
-    if (f_opendir(&d, dir) != FR_OK)
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
         return 0;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0])
         n++;
-    f_closedir(&d);
+    fs_closedir(&d);
     return n;
 }
 
@@ -178,12 +197,12 @@ static unsigned count(const char *dir) {
 static long cur_file(uint32_t uid, uint32_t uv) {
     for (unsigned f = 0; f < 32; f++) {
         char name[MAIL_FILE_NAME_MAX + 1], p[128];
-        FILINFO fi;
+        fs_stat_t fi;
         if (!mail_maildir_name(uid, uv, f, name, sizeof(name)))
             return -1;
         snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
-        if (f_stat(p, &fi) == FR_OK)
-            return (long)fi.fsize;
+        if (fs_stat(&FS_SYSTEM, p, &fi) == FS_OK)
+            return (long)fi.size;
     }
     return -1;
 }
@@ -194,13 +213,13 @@ static mail_fstate_t st_now;            // the state file as last read (read_sta
 // The state file parsed into st_now: false if there's none or it doesn't parse.
 static bool read_state(void) {
     static uint8_t buf[MAIL_STATE_FILE_MAX + 1];
-    FIL f;
-    UINT got = 0;
+    fs_file_t f;
+    size_t got = 0;
     st_now = (mail_fstate_t){.cap = MAIL_STATE_MAX, .r = recs};
-    if (f_open(&f, STATE, FA_READ) != FR_OK)
+    if (fs_open(&f, &FS_SYSTEM, STATE, FS_O_READ) != FS_OK)
         return false;
-    f_read(&f, buf, sizeof(buf), &got);
-    f_close(&f);
+    fs_read(&f, buf, sizeof(buf), &got);
+    fs_close(&f);
     return mail_fstate_parse(buf, got, &st_now) == NULL;
 }
 
@@ -218,10 +237,10 @@ static bool was_renamed(uint32_t uid) {
 
 static void check_state(void) {
     if (!read_state()) {
-        FIL f;
-        if (f_open(&f, STATE, FA_READ) != FR_OK)
+        fs_file_t f;
+        if (fs_open(&f, &FS_SYSTEM, STATE, FS_O_READ) != FS_OK)
             return;                             // none yet (nothing saved)
-        f_close(&f);
+        fs_close(&f);
         FAIL("the engine wrote something it can't read");
     }
     for (uint32_t i = 0; i < st_now.n; i++) {
@@ -231,12 +250,12 @@ static void check_state(void) {
         if (st_now.uidnext && r->uid >= st_now.uidnext)
             FAIL("a record at or past UIDNEXT");
         char name[MAIL_FILE_NAME_MAX + 1], p[128];
-        FILINFO fi;
+        fs_stat_t fi;
         if (!(r->state & MAIL_REC_STORED))
             continue;
         mail_maildir_name(r->uid, st_now.uidvalidity, r->name_flags, name, sizeof(name));
         snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
-        if (f_stat(p, &fi) != FR_OK && !was_renamed(r->uid))
+        if (fs_stat(&FS_SYSTEM, p, &fi) != FS_OK && !was_renamed(r->uid))
             FAIL("a stored record without its file");
     }
 }
@@ -245,13 +264,13 @@ static void check_state(void) {
 // delete still has its file), at most `cap` of them; check_state() saw that every stored
 // record's file is there.
 static void check_exact(unsigned cap) {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    fs_stat_t fi;
     unsigned files = 0;
-    if (f_opendir(&d, MAILDIR "/cur") == FR_OK) {
-        while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+    if (fs_opendir(&d, &FS_SYSTEM, MAILDIR "/cur") == FS_OK) {
+        while (fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
             uint32_t uid, uv;
-            if (!mail_maildir_parse(fi.fname, &uid, &uv))
+            if (!mail_maildir_parse(fi.name, &uid, &uv))
                 continue;                       // not ours: left alone
             files++;
             bool named = false;
@@ -259,10 +278,10 @@ static void check_exact(unsigned cap) {
                 char name[MAIL_FILE_NAME_MAX + 1];
                 const mail_rec_t *r = &st_now.r[i];
                 named = mail_maildir_name(r->uid, st_now.uidvalidity, r->name_flags, name,
-                                          sizeof(name)) && !strcmp(name, fi.fname);
+                                          sizeof(name)) && !strcmp(name, fi.name);
             }
             if (!named) {
-                fprintf(stderr, "  stray: %s; state uv %u:", fi.fname, (unsigned)st_now.uidvalidity);
+                fprintf(stderr, "  stray: %s; state uv %u:", fi.name, (unsigned)st_now.uidvalidity);
                 for (uint32_t i = 0; i < st_now.n; i++)
                     fprintf(stderr, " %u/%#x/%#x", (unsigned)st_now.r[i].uid, st_now.r[i].state,
                             st_now.r[i].name_flags);
@@ -270,7 +289,7 @@ static void check_exact(unsigned cap) {
                 FAIL("a file in cur/ no record names after a complete sync");
             }
         }
-        f_closedir(&d);
+        fs_closedir(&d);
     }
     if (files > cap)
         FAIL("more messages kept than the cap");
@@ -289,24 +308,24 @@ static uint64_t limit_of(uint32_t size, uint32_t size_cap) {
 // for a UID here). Returns how many there are.
 static unsigned check_cur(uint32_t size_cap, const uint32_t *sizes_uid, const uint32_t *sizes,
                           unsigned nsizes) {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    fs_stat_t fi;
     unsigned n = 0;
-    if (f_opendir(&d, MAILDIR "/cur") != FR_OK)
+    if (fs_opendir(&d, &FS_SYSTEM, MAILDIR "/cur") != FS_OK)
         return 0;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
         uint32_t uid, uv;
-        if (!mail_maildir_parse(fi.fname, &uid, &uv))
+        if (!mail_maildir_parse(fi.name, &uid, &uv))
             FAIL("a file the engine didn't name");
         n++;
         uint64_t most = (uint64_t)size_cap + MAIL_SYNC_SLACK;
         for (unsigned i = 0; i < nsizes; i++)
             if (sizes_uid[i] == uid)
                 most = limit_of(sizes[i], size_cap);
-        if (fi.fsize > most)
+        if (fi.size > most)
             FAIL("more than the message may be");
     }
-    f_closedir(&d);
+    fs_closedir(&d);
     return n;
 }
 
@@ -316,26 +335,26 @@ static char cur_names[CUR_MAX][MAIL_FILE_NAME_MAX + 1];
 static unsigned ncur;
 
 static void snapshot_cur(void) {
-    DIR d;
-    FILINFO fi;
+    fs_dir_t d;
+    fs_stat_t fi;
     ncur = 0;
-    if (f_opendir(&d, MAILDIR "/cur") != FR_OK)
+    if (fs_opendir(&d, &FS_SYSTEM, MAILDIR "/cur") != FS_OK)
         return;
-    while (ncur < CUR_MAX && f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+    while (ncur < CUR_MAX && fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
         // Cut to the longest mail file name (a longer one is no message of ours anyway).
-        size_t n = strnlen(fi.fname, sizeof(cur_names[0]) - 1);
-        memcpy(cur_names[ncur], fi.fname, n);
+        size_t n = strnlen(fi.name, sizeof(cur_names[0]) - 1);
+        memcpy(cur_names[ncur], fi.name, n);
         cur_names[ncur++][n] = '\0';
     }
-    f_closedir(&d);
+    fs_closedir(&d);
 }
 
 static bool in_cur(const char *name) {
     char p[128];
-    FILINFO fi;
+    fs_stat_t fi;
     if ((size_t)snprintf(p, sizeof(p), MAILDIR "/cur/%s", name) >= sizeof(p))
-        return false;                   // longer than FatFs takes: not there
-    return f_stat(p, &fi) == FR_OK;
+        return false;                   // longer than any mail file's path: not there
+    return fs_stat(&FS_SYSTEM, p, &fi) == FS_OK;
 }
 
 // Between syncs: the k-th file of cur/ renamed to other flags (no canonical copy left), or a
@@ -355,21 +374,22 @@ static void touch_cur(unsigned k, unsigned flags, bool copy) {
     if (getenv("FMS_DEBUG"))
         fprintf(stderr, "  %s %s -> %s\n", copy ? "copy" : "rename", from, to);
     if (!copy) {
-        if (f_rename(pf, pt) == FR_OK && nrenamed < sizeof(renamed) / sizeof(renamed[0]))
+        if (fs_rename(&FS_SYSTEM, pf, pt, 0) == FS_OK &&
+            nrenamed < sizeof(renamed) / sizeof(renamed[0]))
             renamed[nrenamed++] = uid;
         return;
     }
-    FIL a, b;
-    if (f_open(&a, pf, FA_READ) != FR_OK)
+    fs_file_t a, b;
+    if (fs_open(&a, &FS_SYSTEM, pf, FS_O_READ) != FS_OK)
         return;
-    if (f_open(&b, pt, FA_WRITE | FA_CREATE_NEW) == FR_OK) {
+    if (fs_open(&b, &FS_SYSTEM, pt, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL) == FS_OK) {
         uint8_t buf[512];
-        UINT got, put;
-        while (f_read(&a, buf, sizeof(buf), &got) == FR_OK && got)
-            f_write(&b, buf, got, &put);
-        f_close(&b);
+        size_t got, put;
+        while (fs_read(&a, buf, sizeof(buf), &got) == FS_OK && got)
+            fs_write(&b, buf, got, &put);
+        fs_close(&b);
     }
-    f_close(&a);
+    fs_close(&a);
 }
 
 // --- one input -----------------------------------------------------------------------------------
@@ -382,27 +402,27 @@ static void touch_cur(unsigned k, unsigned flags, bool copy) {
 static void check_routing(void) {
     if (srv.nanswers >= FAKE_IMAP_ANSWERS_MAX)  // an input makes ~200 at most: never silent
         FAIL("the fake server's answer log overflowed (raise FAKE_IMAP_ANSWERS_MAX)");
-    DIR d;
-    FILINFO fi;
-    if (f_opendir(&d, MAILDIR "/cur") != FR_OK)
+    fs_dir_t d;
+    fs_stat_t fi;
+    if (fs_opendir(&d, &FS_SYSTEM, MAILDIR "/cur") != FS_OK)
         return;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
         uint32_t uid, uv;
-        if (!mail_maildir_parse(fi.fname, &uid, &uv))
+        if (!mail_maildir_parse(fi.name, &uid, &uv))
             continue;
         char p[300];
-        snprintf(p, sizeof(p), MAILDIR "/cur/%s", fi.fname);
-        FIL f;
-        if (f_open(&f, p, FA_READ) != FR_OK)
+        snprintf(p, sizeof(p), MAILDIR "/cur/%s", fi.name);
+        fs_file_t f;
+        if (fs_open(&f, &FS_SYSTEM, p, FS_O_READ) != FS_OK)
             FAIL("a file in cur/ can't be read");
         uint32_t h = FAKE_FNV_BASIS, len = 0;
         static uint8_t buf[4096];
-        UINT got;
-        while (f_read(&f, buf, sizeof(buf), &got) == FR_OK && got) {
+        size_t got;
+        while (fs_read(&f, buf, sizeof(buf), &got) == FS_OK && got) {
             h = fake_fnv(h, buf, got);
-            len += got;
+            len += (uint32_t)got;
         }
-        f_close(&f);
+        fs_close(&f);
         bool ok = false;
         for (unsigned a = 0; a < srv.nanswers && !ok; a++) {
             const fake_answer_t *an = &srv.answers[a];
@@ -410,7 +430,7 @@ static void check_routing(void) {
                  (!an->known || (an->hash == h && an->len == len));
         }
         if (!ok) {
-            fprintf(stderr, "  %s: %u bytes, no answer labelled %u sent that\n", fi.fname,
+            fprintf(stderr, "  %s: %u bytes, no answer labelled %u sent that\n", fi.name,
                     (unsigned)len, (unsigned)uid);
             for (unsigned a = 0; a < srv.nanswers; a++)
                 fprintf(stderr, "  answer %u: uv %u label %u len %u%s\n", a,
@@ -419,22 +439,18 @@ static void check_routing(void) {
             FAIL("a file holds a body its UID's answers never carried (misrouted)");
         }
     }
-    f_closedir(&d);
+    fs_closedir(&d);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     in = data;
     in_left = size;
-    if (!base) {
-        base = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-        if (!base)
-            FAIL("no card image");
-    }
-    fsck_disk_t *disk = fsck_disk_copy(base);
-    if (!disk || !fsck_disk_mount(disk))
-        FAIL("the card copy doesn't mount");
-    fs_init(&fs_fat_backend);           // the sync's calls go through the layer to this card
-    f_mkdir("/var");                    // as sd format makes it: protected, not the sync's to make
+    fs_mem_reset();                     // an empty card, as sd format leaves it
+    fs_mem_set_capacity(CARD_BYTES);
+    fs_init(fs_mem_own_lock(false));    // the sync's calls go through the layer to this card
+    // As sd format makes it: protected, not the sync's to make.
+    if (fs_mkdir(&FS_SYSTEM, "/var") != FS_OK)
+        FAIL("no /var on an empty card");
 
     fake_imap_init(&srv);
     nrenamed = 0;
@@ -479,18 +495,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             if (b & 4)
                 srv.uidvalidity++;
             if (b & 8) {
-                f_unlink(STATE);
+                fs_remove(&FS_SYSTEM, STATE);
                 broke_state = damaged = true;
             } else if (b & 16) {
-                FIL f;
-                if (f_open(&f, STATE, FA_WRITE | FA_OPEN_EXISTING) == FR_OK) {
-                    UINT w;
+                fs_file_t f;
+                if (fs_open(&f, &FS_SYSTEM, STATE, FS_O_WRITE) == FS_OK) {
+                    size_t w;
                     uint8_t junk[8];
                     for (unsigned i = 0; i < sizeof(junk); i++)
                         junk[i] = byte();
-                    f_lseek(&f, byte() % 64);
-                    f_write(&f, junk, sizeof(junk), &w);
-                    f_close(&f);
+                    fs_seek(&f, byte() % 64);
+                    fs_write(&f, junk, sizeof(junk), &w);
+                    fs_close(&f);
                     broke_state = damaged = true;
                 }
             }
@@ -606,7 +622,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         mail_sync_end(y);
         free(y);
 
+        entries = 0;
         check_tree("/", 0);
+        check_room();
         check_index();
         check_cur(size_cap, sz_uid, sz, nsz);
         check_routing();
@@ -646,7 +664,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
 
     fake_imap_free(&srv);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    fs_mem_reset();                     // the card's files back to the heap
     return 0;
 }
