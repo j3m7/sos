@@ -142,7 +142,9 @@ echo "4. files in use during a download"
 sleep 4
 client=$(pgrep -n -x sftp)
 out=$(shell "sd unmount" "rm /$d/big.bin")
-check "unmount refused during a download" 'grep -q "files are open" <<<"$out"' "$out"
+# Root is told the card's files are open; an ordinary login is told `sd unmount` needs root
+# before the card is looked at (the dispatch gate, docs/design/users.md §8).
+check "unmount refused during a download" 'grep -Eq "files are open|sd unmount: needs root" <<<"$out"' "$out"
 check "rm of the file being downloaded refused" 'grep -q "in use by another command" <<<"$out"' "$out"
 
 # Kill the client mid-transfer: the device notices once the requests it has queued are served
