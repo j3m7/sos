@@ -18,6 +18,15 @@
 # The archive is reproducible: names sorted, one date, owner and mode, so the same pages give
 # the same tar bytes. --check compares those tar bytes with the committed archive inflated, not
 # the gzip bytes: another gzip version may compress the same tar differently.
+#
+# The date is the archive's own: every entry carries the date of the commit the checkout was on
+# when the pages last changed (`git log -1 --format=%ct`, or $SOURCE_DATE_EPOCH when set), so a
+# page unpacked by hand (`tar xf`) is dated about when it was written, not 1970. It can't be the
+# date of the commit that holds the archive: that commit doesn't exist yet when the archive is
+# built, and the firmware is built with the archive's hash. While the pages are what the
+# archive holds, its date is kept and a rebuild changes nothing; --check reads the date from
+# the archive, needs no git (the pre-commit hook runs it on a copy of the staged files), and
+# refuses an archive with no date (0, as it was built before).
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -67,21 +76,63 @@ for name in sys.argv[1:]:
     status=1
 fi
 
-# The tar, the same bytes for the same pages (the names are already in byte order).
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0644 --format=ustar \
-    -cf "$tmp/pages.tar" -C man "${names[@]}"
+# The tar dated $1 (seconds since 1970), the same bytes for the same pages and date (the names
+# are already in byte order).
+build() {
+    tar --sort=name --mtime="@$1" --owner=0 --group=0 --numeric-owner --mode=0644 \
+        --format=ustar -cf "$tmp/pages.tar" -C man "${names[@]}"
+}
+
+# The date the committed archive carries: its first entry's (octal, bytes 136 to 147 of the
+# header), which every entry has. Nothing when there is no archive or it can't be read.
+archive_date() {
+    local field
+    field=$(gzip -dc man/pages.tar.gz 2>/dev/null | head -c 148 | tail -c 12 | tr -d '\0 ') || true
+    [[ $field =~ ^[0-7]+$ ]] && echo $((8#$field))
+    return 0
+}
+
+# The date for an archive whose pages changed: the commit the checkout is on.
+new_date() {
+    local d=${SOURCE_DATE_EPOCH:-}
+    [[ -n $d ]] || d=$(git log -1 --format=%ct HEAD 2>/dev/null) || d=
+    if [[ ! $d =~ ^[1-9][0-9]*$ ]]; then
+        echo "man-bundle: no date for the archive: not a git checkout with a commit, and" \
+             "SOURCE_DATE_EPOCH isn't set to seconds since 1970" >&2
+        return 1
+    fi
+    echo "$d"
+}
+
+day() { date -u -d "@$1" +%Y-%m-%d; }
+
+# Is the archive these pages, with a date?
+date=$(archive_date)
+current=false
+if ((n)) && [[ -n $date && $date -gt 0 ]]; then
+    build "$date"
+    gzip -dc man/pages.tar.gz 2>/dev/null | cmp -s - "$tmp/pages.tar" && current=true
+fi
 
 if $check; then
-    if [[ ! -e man/pages.tar.gz ]] || ! gzip -dc man/pages.tar.gz 2>/dev/null | cmp -s - "$tmp/pages.tar"; then
+    if [[ $date == 0 ]]; then
+        fail "man/pages.tar.gz has no date: run tools/man-bundle.sh and commit it"
+    elif ! $current; then
         fail "man/pages.tar.gz is out of date: run tools/man-bundle.sh and commit it"
     fi
-    [[ $status == 0 ]] && echo "man: $n pages, archive current"
+    [[ $status == 0 ]] && echo "man: $n pages, archive current (dated $(day "$date"))"
     python3 -I tools/man-docs.py --check || status=1
 else
     [[ $status == 0 ]] || { echo "not rebuilt: fix the pages first" >&2; exit 1; }
-    gzip -9n < "$tmp/pages.tar" > "$tmp/pages.tar.gz"
-    mv "$tmp/pages.tar.gz" man/pages.tar.gz
-    echo "man/pages.tar.gz: $n pages, $(wc -c < man/pages.tar.gz) bytes"
+    if $current; then
+        echo "man/pages.tar.gz: $n pages, unchanged (dated $(day "$date"))"
+    else
+        date=$(new_date) || exit 1
+        build "$date"
+        gzip -9n < "$tmp/pages.tar" > "$tmp/pages.tar.gz"
+        mv "$tmp/pages.tar.gz" man/pages.tar.gz
+        echo "man/pages.tar.gz: $n pages, $(wc -c < man/pages.tar.gz) bytes, dated $(day "$date")"
+    fi
     python3 -I tools/man-docs.py || status=1
 fi
 exit $status

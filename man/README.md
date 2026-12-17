@@ -48,6 +48,9 @@ SEE ALSO
   committed. The host tests (`just test`) fail while either is out of date or a page breaks a
   rule above. The archive is a reproducible gzipped ustar of the pages (`tar tzf` lists it); the
   check compares its tar, not its gzip bytes, so another gzip version doesn't make it fail.
+- Every page in the archive carries one date: that of the commit the checkout was on when the
+  pages last changed, so pages unpacked by hand (`tar xf`) are dated about when they were
+  written. A rebuild with no page changed keeps the archive and its date as they are.
 
 ## On the board
 

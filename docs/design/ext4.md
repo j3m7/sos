@@ -8,7 +8,8 @@ commit `b2d8fe0` (2026-11-21); every statement about it below is from that readi
 marked measured or estimated. Decisions 35 to 46 (2026-12-15) are on grouping writes into one
 transaction (#1324); §16 is their design, with what the implementation measured.
 Phase 3's code is merged and its validation on the boards is §9.5 (2026-12-16); the soak waits
-for phase 4 and the PSRAM work (decision 47, #1329).
+for phase 4 and the PSRAM work (decision 47, #1329). Phase 4 has a plan, §17 (2026-12-16),
+with its three questions answered (decisions 50 to 52) and its issues #1347 to #1356.
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -666,6 +667,10 @@ Phase 4 deletes; each row is confirmed when it is removed.
 | `readahead.c` | Nothing | All of it, under ext4 as under FatFs (decision §12, 49): lwext4 sends a file read 512 bytes at a time to the card a sector at a time, and read-ahead halves that (§9.5) |
 | `cardfs.c` | The exFAT rule | The same shape of rule for ext4 (§5.5) |
 | `fsops*.c` (the removal trace, test builds) | All: it traces `ff.c` | |
+| `namehash.c` | All: only the checker and the directory tables hash names with it | |
+| `heaptag.c`'s pressure and reclaim (`heap_pressure()`, `heap_reclaim()`, their forms for a pool) and the calls to them in `edit`, `lua` and `tls` | All: only the directory tables answer them | The tags, the limits and the admission checks |
+| `ls`'s and `tar c`'s "being written", and `sd test`'s file with no date (`fs_dated()`) | The rule: over ext4 a file has its date from the start and 0 is a date (the user, 2026-12-14) | Sizes and dates as the card has them |
+| The release tools (`tools/release/`: the licence bundle, the dependency table, the package) and THIRD_PARTY.md | FatFs's entries | lwext4's, added when the release image first links it (§17, step 1) |
 | `tests/` | `fsck` and `dirtable` tests and fuzzers, `fat_model.h`, the FatFs fake | Every behaviour test, on the layer |
 | `docs/` | exfat-only.md, sd-check.md and dir-table.md become history; files.md, fs-layout.md, `src/files/README.md`, the man pages for `sd` | |
 
@@ -740,7 +745,8 @@ both rewrite the FatFs paths in `tests/CMakeLists.txt` (sd-vendor.md §6).
    is run after phase 4 and the PSRAM work instead (decision §12, 47).
    The plan and its issues (#1266 to #1273): §15.
 4. **Switch and delete** (§6, §11). ext4 becomes the only backend; the boards' cards are
-   reformatted; the FatFs-only code and its tests go. *Done when:* §6's table is empty.
+   reformatted; the FatFs-only code and its tests go. *Done when:* §6's table is empty. The
+   plan: §17.
 5. **Permissions**: the user model's note. The layer starts checking `who` against modes.
 
 ## 9. Phase 1 measurements
@@ -1654,14 +1660,41 @@ On phase 3's validation (2026-12-16):
     reader that wants more than it gives (`cat`, with its 512-byte buffer) can still be given a
     block-sized buffer later.
 
+On phase 4's plan (§17, 2026-12-16):
+
+50. **Phase 4 doesn't wait for dev-1.** Steps 1 to 9 land with dev-3's runs. dev-1's switch,
+    with the Pico 2 W's half of the stack check, is step 10, done when the board is back and
+    after its upload fault (#1334) is fixed: from then on that board has no FatFs image to go
+    back to. The other way was to hold step 5, the first with no way back, until dev-1 had run
+    the default ext4 image. dev-1 has already run the ext4 build through the suite and the
+    stack check (§9.5), and until its switch it keeps its own FatFs image and exFAT card. The
+    cost: the Pico 2 W's part of steps 5 to 9 is checked on the host and by CI's builds alone
+    until then.
+51. **The in-memory backend stays and takes ext4's rules.** `fs_mem.c` remains the fast card
+    most host tests use, changed to behave as `fs_ext4.c` does and held to it by the
+    differential test (§17, step 2). The other way was to delete it and run every test on an
+    ext4 RAM disk through `tests/fs_mem_ext4.c`: one behaviour less to keep true, against a
+    96 MB image copied back and an `e2fsck` at every reset (the layer's own ext4 test has
+    taken 407 s on a slow CI runner) and lwext4 in every such test's build. The suites that have an ext4 run keep
+    it, and step 2 adds more.
+52. **Phase 1's `ext4` command goes in step 5**, with `SOS_EXT4_TEST`, `ext4_test_board.c`,
+    its manual page and its hold on the card (`sdcard_ext4_test_*`; card jobs have their own,
+    `sdcard_hold_*`). Its figures are in §9.2 and lwext4's host tests stay. The build already
+    refuses it together with the ext4 backend, since it holds the card that backend mounts,
+    and none of CI's configurations builds it: kept, it would have to be rewritten to share
+    the card with the mount. Lost with it: `ext4 set` (a cache size, a budget or write-back
+    tried without a rebuild) and `ext4 raw` (the card path timed with no file system); a later
+    measurement that wants one adds it as a setting of the backend.
+
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.
 
 ## 13. Questions for the user
 
 None open: phase 3's plan's questions are decisions §12, 29 to 34, the grouping's are 35
-to 46, and the validation's are 47 (when the soak runs), 48 (the health check's row) and
-49 (read-ahead).
+to 46, the validation's are 47 (when the soak runs), 48 (the health check's row) and
+49 (read-ahead), and phase 4's plan's are 50 (not waiting for dev-1), 51 (the in-memory
+backend) and 52 (phase 1's `ext4` command).
 
 ## 14. Risks
 
@@ -2014,3 +2047,159 @@ is the soak's part. The prototype's per-setting tables are in #1324.
 replace joining a group; anything for files whose removal goes to the background; the
 review's random workload as a test of the suite (it found both of the emptying open's
 faults; the suite has a fixed workload for each instead).
+
+## 17. Phase 4 plan (2026-12-16)
+
+§8's item 4 as steps, each one pull request or a few, with an issue each (#1347 to #1356, in
+the table below). Its three questions are answered: decisions §12, 50 to 52.
+
+**The goal.** ext4 is the only file system an image has. No build option chooses one, FatFs and
+everything that exists only for FatFs is gone from the firmware, the tests, CI, the tools and
+the documents, and both boards run on ext4 cards. *Done when:* §6's table is empty, the suite
+passes on the boards with the default Release image, and §9.4's stack check has been run on it.
+dev-1's part of that is the end of step 10 and may come well after the rest (decision §12, 50):
+the phase's code is complete when steps 1 to 9 have landed and dev-3 has passed, and the phase
+is done when dev-1 has too.
+
+**Where it starts** (main at 9fa03902, with the read-ahead change, decision §12, 49):
+
+- **The ext4 build** (`SOS_FS_EXT4`) is an option, off by default. It passes the suite on both
+  boards (§9.5). FatFs's code is still linked into it for `sd check`'s exFAT checker, and
+  nothing mounts a card with it.
+- **dev-3** (Plus 2 W) runs the ext4 build on an encrypted ext4 card, and is on the users record
+  ([users.md](users.md), schema 13). It needs no format for this phase.
+- **dev-1** (Pico 2 W) is away from the workstation. It was left on main as of 236d09d4 with an
+  encrypted exFAT card and the configuration record from before users.
+- **The validation's findings** are not this phase's work (the user, 2026-12-16): the uploads
+  that fail during a large removal on the Pico 2 W (#1334), its 8-block cache (#1331), the
+  cost of a listing in hash order (#1335). `tar x`'s 1970 date (#1330) has been fixed since.
+  One of them ties in: dev-1's switch, in step 10, waits for the upload fault's fix (decision
+  §12, 50). The soak (#1329) comes after this phase and the PSRAM work (decision §12, 47).
+
+**What there is to remove**, counted on that commit:
+
+| What | Size |
+|---|---|
+| `SOS_FS_EXT4` in the sources and the build | 67 lines in 19 files: 23 in `src/files/sdcard.c`, 10 in `CMakeLists.txt`, 5 in `src/shell/shell.c` |
+| FatFs-only firmware code: `src/fs/fs_fat*.c`, `src/fs/fat/`, `src/files/fsck*.c`, `src/files/dirtable.c` | about 6,700 lines |
+| `lib/fatfs` | 9 files, 2.3 MB |
+| `lib/sdcard`'s use of FatFs's headers | 7 files include `ff.h` or `diskio.h`; three of them (`glue.c`, `f_util.c`, `my_rtc.c`) are FatFs's glue and nothing else |
+| Tests that include FatFs's headers | 30 files in `tests/`; the checker's and the directory tables' tests alone are about 8,500 lines |
+| Fuzzers | `fuzz_fsck`, `fuzz_fsck_exfat`, `fuzz_dirtable`, with `fat_model.h`, `fsck_image.h`, `exfat_damage.h` |
+| CI's feature builds (`tools/features.sh`) | 22 configurations, 2 of them ext4 and 2 for `SOS_FEATURE_DIRTABLE` off |
+| Documents and manual pages that name exFAT, FAT32 or FatFs | 47 files; sd-check.md, dir-table.md and exfat-only.md are the largest |
+| Board tools that know exFAT | `smoke.py`, `smoke.d/pipes.py`, `stack-measure.py`; `dirtable-soak.py` exists only for the tables |
+| Release tools that name FatFs and not lwext4 | `tools/release/deps.sh`, `licenses.sh`, `package.sh`, `source.sh`, `tools/test/release-licenses-test.sh`; THIRD_PARTY.md says no release image links lwext4 |
+| What only the checker and the tables use | `src/files/namehash.c`; the heap's pressure and reclaim calls (`heap_pressure()`, `heap_reclaim()` and their forms for a pool), called from `edit`, `lua` and `tls` |
+
+**The steps.** Host work first, as in §15. A step's board work is on dev-3; what waits for
+dev-1 is step 10.
+
+| Order | Issue | What | On dev-3 |
+|---|---|---|---|
+| 1 | #1347 | **The default flips.** `SOS_FS_EXT4` defaults to on in an image with a card (7 of the 22 configurations have no carrier, and so no file system). Every configuration of `tools/features.sh` with a card builds ext4, with one FatFs configuration kept until step 5. The presets build ext4, the release ones (`release`, `minsize`, `plus2w-release`) with them. The release tools take lwext4 into the licence bundle and the dependency table, and THIRD_PARTY.md stops saying that no release image links it. docs/building.md says so | The default Release image flashed; the suite (smoke, mail-test, the validation's extra cases) |
+| 2 | #1348 | **The tests leave FatFs** (below): the in-memory backend takes ext4's rules, the differential test compares it with ext4, and every behaviour test that has only a FatFs run gets an ext4 one | None |
+| 3 | #1349 | **The checker goes:** `fsck*.c`, the health check's wiring to it (`fsck_check*.c`), `sd check fix`'s repair, their tests and fuzzers. `sd check` and the health row stay as §7 and decision §12, 48 have them; what `sd check` says in the FatFs configuration CI keeps until step 5, which no board runs, is settled in this step's pull request. `namehash.c` goes with this step or step 4, whichever lands second | Smoke; `sd check`; `health run card` |
+| 4 | #1350 | **The directory tables and the traces go:** `dirtable*.c`, `SOS_FEATURE_DIRTABLE`, the `dirtable` memory limit, `sd dirtable`, `fsops*.c` (the removal trace, with `SOS_FSOPS_LOG` and `sd fsops`), `tools/board/dirtable-soak.py`, their tests and fuzzer. The heap's pressure and reclaim calls go with them, with the calls to them in `edit`, `lua` and `tls`: only the tables answer them. #1170, the tables' budget in PSRAM, was closed unbuilt on 2026-12-15 | Smoke; `version`'s feature line; `mem limit` |
+| 5 | #1351 | **The FatFs backend and the card layer's FatFs half go:** `src/fs/fs_fat*.c`, `src/fs/fat/` (with the link-time wraps of `f_close`, the log readers, `get_fattime` and `disk_ioctl`), the `#else` side of every `SOS_FS_EXT4` in `sdcard.c`, `shell.c` and `main.c`, `sd format`'s exFAT. The option itself goes, and the last FatFs configuration with it; so does phase 1's `ext4` command (`SOS_EXT4_TEST`, decision §12, 52), with `ext4_board.c`, which only its image builds | The suite |
+| 6 | #1352 | **`lib/fatfs` goes**, and `lib/sdcard` stops needing it: `glue.c`, `f_util.c` and `my_rtc.c` are deleted from the copy, and the few names the driver takes from `diskio.h` (`STA_NOINIT` and the like) move into a header of its own, logged in `lib/sdcard/SOS-CHANGES.md`. THIRD_PARTY.md, the release tools (`tools/release/`, which stop at a tree without `lib/fatfs`), `tools/lint-fs-headers.py` and the tidy lists follow | Smoke; `sd unmount`, `sd mount`, `sd info` |
+| 7 | #1353 | **The layer's FAT rules go** (§6): the case fold (`fs_name_fold()` and the backends' `name_fold`), trailing dots and spaces, `\` as a separator, FAT's refused characters, FatFs's own lock (`own_lock`), and the folding in `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c` and tar's clash check. The "being written" rule goes too (`fs_dated()`, and what `ls`, `tar c` and their manual pages say of a file with no date): over ext4 a file has its date from the start. `fs_file_t`'s store shrinks from the 640 bytes `FIL` needed to what lwext4's handle needs | The suite; core 0's static depth before and after |
+| 8 | #1354 | **`stage.c` loses its record:** the `.dst` file, `.old` and the sweep's table, now that a rename replaces its target in one transaction (§5.2, patch 3). The cut tests of §10 are the judge: a replace cut anywhere leaves the old file or the new one | Smoke; a reboot with a replace's leftovers in the staging directory |
+| 9 | #1355 | **Documents, manual and tools** (below) | Smoke with the tools as changed |
+| 10 | #1356 | **The boards** (below): sizes, the end-of-phase stack check, dev-1's switch | Both |
+
+In the firmware steps 3 and 4 don't depend on each other or on 2: nothing in the FatFs backend
+calls the checker, and the tables' calls are under their own option. The tests tie them: the
+checker is the judge in `test_stage` and in `test_dirtable_diff`, and three of mail's FatFs
+targets list `fsck.c` in their sources. So step 4 lands before step 3, and step 3 after step 2
+has given `test_stage` its ext4 run. Step 5 needs 2, 3 and 4: after it nothing in the firmware
+can call FatFs. Steps 7 and 8 need 5.
+
+**Step 1 comes before any deletion** so that every feature combination CI builds (no Lua, no
+mail, no card, each board) has been compiled and linked over ext4 while going back is still
+one option. Today only two of the 22 configurations are ext4.
+
+**Step 2, the tests.** The rule: no test is deleted until what it checks is either FatFs's own
+subject or is checked over ext4.
+
+- **FatFs's own subject, deleted with its code** (steps 3 to 5): `test_fsck*`,
+  `test_dirtable*`, `test_fsops`, `test_freecount`, `test_fatfs_sync`, `test_cardfs`'s exFAT
+  rule, `test_logreaders_cmds`'s wraps, the layer's tests run over the FatFs backend
+  (`test_fs_fat.c`), and the FatFs RAM disk and helpers they share (`fsck_disk.c`,
+  `fs_fat_unwrapped.c`, `fs_layer_fat_hooks.h`, `fs_fat_board_stubs.c`, `dirtable_mismatch.c`,
+  `fsck_damage.*`, `fsck_faults.*`, `stubs/f_util.h`).
+- **Behaviour tests whose "real file system" run is FatFs:** `test_du_fatfs`,
+  `test_glob_fatfs`, `test_logfile_fat`, `test_mail_folder_fatfs`, `test_path_fatfs`,
+  `test_rm_fatfs`, `test_samepath_fatfs`, `test_sftp_empty_path`, `test_sftp_setstat_fatfs`,
+  `test_stage`, `test_tail_fatfs`, `test_tar_fatfs`, the FatFs runs of `test_lua_dir`,
+  `test_lua_held` and `test_mail_sync`, `maildir_bench`. 24 tests already have an ext4 twin
+  (#1268). The step's
+  first pull request is the table of these, file by file: the twin that covers it, or the
+  cases that move to an ext4 RAM disk, or the cases that are FAT's rules and go in step 7.
+- **What stays and leans on FatFs for its rules**, in the same table: `test_mail_folder`,
+  `fuzz_mail_folder` and `fuzz_mail_pick` take FatFs's case fold (`fs_fold_fat.h`);
+  `fuzz_mail_sync` and `fuzz_mail_push` run on the FatFs RAM disk; `fuzz_path`, `fuzz_sftp_fs`
+  and the fuzzers' card (`tests/fuzz/memcard.c`, which `test_sftp_readdir_wolfssh` uses too)
+  have `fat_model.h` as their oracle. The table says what each one's card and oracle become:
+  §6 deletes `fat_model.h`, and a fuzzer must not lose its judge with it.
+- **The in-memory backend** (`fs_mem.c`) is what most of the 286 tests run on, and it is
+  written to behave as an exFAT card does through FatFs: names matched without case, 96 bytes a
+  directory entry, exFAT's limits and its kind (`"exFAT"`). It takes ext4's rules as
+  `fs_ext4.c` shows them, and the tests that expected exFAT's change with it.
+- **The differential test** (`test_fs_diff`) compares FatFs with ext4 today. It compares the
+  in-memory backend with ext4 instead, which is what keeps the first honest once FatFs is gone.
+
+**Step 9, documents and tools.**
+
+- **History:** exfat-only.md, sd-check.md and dir-table.md get a line at their head saying what
+  replaced them and when, and are otherwise left as written.
+- **Rewritten for one file system:** files.md, fs-layout.md, development.md, building.md,
+  health.md's card rows, the top-level `README.md`, `src/files/README.md`, `src/fs/README.md`,
+  `man sd` and the pages that mention the card's format, with the bundle built again.
+  dirtable-soak.md goes with its tool (step 4). Comments in the sources that stay and still
+  speak of FatFs are corrected where a step touches the file, and swept here. sd-vendor.md's step 4 is marked done.
+- **This note:** §6's table emptied row by row as each step lands, the status paragraph, §8.
+- **Board tools:** `smoke.py` and `stack-measure.py` expect `volume: ext4`; the smoke steps that
+  branch on the file system keep their ext4 side.
+- **Issues closed as done or overtaken**, each on the user's word: the phase 2 and 3 issues
+  still open with their work merged (#1195, #1196, #1267, #1268, #1271, #1272, #1320), read-ahead
+  (#1333), the FatFs notes (#357). Mail on the file layer (#1197) is the user's to judge.
+
+**Step 10, the boards.**
+
+- **Sizes, before and after** (the default Release image of each board, main before step 1
+  against main after step 9): the image, the heap free at idle, and each heap tag FatFs's code
+  had. §6 expects the image about even; the ext4 build today still carries both.
+- **The end-of-phase stack check** (§9.4) on the final image: the floors and the traced `tar`
+  runs under full traffic, against 6 KB. Steps 5 and 7 change frames on every file call, so
+  §9.5's figures don't carry over.
+- **dev-3:** nothing to move. Its card was formatted by the ext4 build with the same parameters.
+- **dev-1**, when it is back and its upload fault (#1334) is fixed (decision §12, 50), in this
+  order:
+  1. Anything wanted from its exFAT card is copied off with the image it has (§11). No later
+     image can read that card.
+  2. The final image is flashed. This is also its first image with the users record: its
+     trusted keys are dropped, and one is added on the console (`user add`, `key add`).
+  3. `sd format`, then the manual, the time zones and the roots; the mail store syncs again.
+  4. The suite, the stack check's Pico 2 W half, and the read-ahead figures §9.5 left
+     unmeasured there.
+
+**Risks.**
+
+- **No way back on a board.** Until now a board with trouble over ext4 could be flashed with
+  the FatFs build. After step 5 it can't. The commit before step 5 is recorded here when it
+  lands, so that a FatFs image can still be built from it; a card formatted since would have
+  to be formatted again.
+- **The Pico 2 W's part lands unmeasured.** Steps 5 to 9 are compiled for it and tested on the
+  host only until dev-1 returns. The board itself is not switched before its known fault over
+  ext4 is fixed (#1334: uploads failing, and a card going read-only, during a large removal;
+  decision §12, 50), and until then it keeps its FatFs image and its exFAT card.
+- **Coverage lost with a deleted test.** Step 2's table is the guard, and it is reviewed before
+  any test goes.
+- **No check or repair on the board.** A card is repaired on a computer with `e2fsck`, an
+  encrypted one through cryptsetup with the key `sd format` showed (§7; `man sd`, REPAIRS AND
+  RECOVERY); with that key lost there is no repair path. The on-board check comes after this
+  phase ([card-jobs.md](card-jobs.md), its last stage).
+- **FatFs's habits that callers lean on without saying so.** `fs_gets()` already reproduces
+  `f_gets()`'s line rules in the layer's own code, and the differential test exists for the
+  rest; anything else found is listed in the step that finds it.
