@@ -2309,12 +2309,21 @@ change in that pull request and not in step 5 or 7:
 | `test_lua_held.c` (1) | Names matched without case |
 
 Where the in-memory card now gives ext4's answer, the FAT side and the `#ifdef` go. A branch
-stays only where the two cards differ for a reason that is no rule of ext4's: a directory's
-size, the longest path, and the listing's order if the in-memory card keeps the order of
-creation (settled in that pull request). `test_tar.c`'s count of calls differs only because the
-in-memory side asks for FatFs's lock, which the same pull request stops, so that branch goes
-too. `test_tar.c`'s `card_cased()` and `test_fs_layer.c` call `fs_name_fold()`, and are edited
-again in step 7 when it goes.
+stays only where the two cards differ for a reason that is no rule of ext4's. As that pull
+request settled it, two do. The in-memory card lists in the order of its slots, not ext4's hash
+order: the shared tests compare listings as sets, and one case in `test_tar.c`, which fails the
+fifth read of a directory and so depends on which entry comes fifth, keeps a branch. And an
+ext4 root has `lost+found` where the in-memory card starts empty: `test_files.c` keeps one
+macro for the counts and lines that differ by it. The longest path is the same on both now
+(511 bytes), and a directory's size is whole 4096-byte blocks on both, so those branches went
+(the differential test leaves a directory's size out: an ext4 directory keeps the blocks it
+grew to).
+`test_tar.c`'s count of calls differed only because the in-memory side asked for FatFs's lock,
+which the same pull request stopped, so that branch went too, and `card_cased()` with it:
+`test_fs_layer.c` alone still calls `fs_name_fold()`, and is edited again in step 7 when it
+goes. `test_lua_held.c` keeps its `LUA_TEST_FATFS` branches until its FatFs run moves (the
+small moves). With FatFs's lock asked for (`test_fs_layer_own_lock`, until step 7) the
+in-memory card has no replace on rename, as FatFs has none.
 
 ### 18.3 Helpers and fuzzers
 
@@ -2398,4 +2407,4 @@ and nothing else.
 To settle in the pull request that meets it: whether `du`'s figure equals the blocks an ext4
 card loses (extents and index blocks are the card's, not the file's); whether `tar xf -f` over
 ext4 still passes through an `.old` name; what refuses `rmdir /` over ext4 and what `tail /`
-says there; whether the in-memory card lists in an order of its own, as ext4 does.
+says there. (Settled in the second: the in-memory card lists in the order of its slots, above.)
