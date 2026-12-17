@@ -622,7 +622,7 @@ TEST(a_stopped_watch_can_be_taken_by_another_session) {
     out_len = 0;
     out[0] = '\0';
     CHECK(!stopped(&sh, NULL, false));                  // 'fg' at the console: its watch is over
-    CHECK(strstr(out, "pin: watch ended: another session took the watch") != NULL);
+    CHECK(strstr(err, "pin: watch ended: another session took the watch") != NULL);
     CHECK(!stopped(&sh, NULL, true));                   // and its end leaves the new watcher's
     runner = &sh;
     run("15 watch");
