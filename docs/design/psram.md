@@ -609,10 +609,11 @@ large capture.
     `fs_read()` into the pool. Over FatFs, which hands them to the card's DMA, they stay internal
     as before (§3.2); that build goes with ext4 phase 4.
   - **Cost.** Every TLS connection reads the file, so this is paid per connection. With a 64 KB
-    file (31 roots) on dev-3, session setup took 217 ms against main's 180 ms in the FatFs-era
-    build of this PR (read through a 512-byte chunk; a 4 KB chunk saved 3 ms), nearly all of it
-    the hash, parse and load reading PSRAM; a file of one root adds about 1 ms. To measure again
-    over ext4.
+    file (31 roots) on dev-3 over ext4 (2026-12-17), session setup took a median of 176.5 ms
+    against main's 144 ms (10 connections each; main 708c2059, this PR c205f05a): +32 ms, nearly
+    all of it the hash, parse and load reading PSRAM. The FatFs-era build of this PR, reading
+    through a 512-byte chunk, measured 217 ms against 180 ms; a file of one root added about
+    1 ms.
   - **Admission.** A connection's admission counts the file only when it will land in SRAM
     (`certstore_setup_cost()` through `heap_bulk_sram()`). So a pool that fills between admission
     and setup would send the file into SRAM nothing counted for it; before, admission counted the
