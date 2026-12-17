@@ -8,7 +8,8 @@ decided every question of §2 on 2026-12-16, the last after a review of the note
 (§3). Nothing is open.
 This note covers identity only: who a session is, and what root may do over SSH. Keeping
 ordinary users apart from each other (file owners and modes, mail, reading) is a later note,
-after ext4 is the only file system ([ext4.md](ext4.md) §8, step 5).
+after ext4 is the only file system ([ext4.md](ext4.md) §8, step 5): the draft is
+[permissions.md](permissions.md).
 
 ## 1. The problem
 
