@@ -393,7 +393,7 @@ static const imap_handler_t handler = {
 // --- the card ------------------------------------------------------------------------------------
 
 // The download's file and the directory being walked hold the files layer while open (#849):
-// `sd unmount`, `sd format` and `sd check` refuse meanwhile. Taken where they open, given back
+// `sd unmount` and `sd format` refuse meanwhile. Taken where they open, given back
 // where they close, once (the flag goes false).
 static void file_opened(mail_sync_t *y) {
     y->f_open = true;

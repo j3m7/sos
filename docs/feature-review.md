@@ -1068,15 +1068,15 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    with the count so far; run it again to finish. Then `sd`: the free space has grown by du's
    second figure from step 4 (to within a cluster or two of /review's own entry).
 6. `sd unmount`, then `sd check`
-   You should see: one line per pass, any problems or `note:` lines, then a summary
-   (`no problems`, or the counts), and `the card stays unmounted: 'sd mount' mounts it again`.
-   It only reads.
+   You should see: `sd check` saying `card:   unmounted by hand ('sd mount' mounts it again)`:
+   it doesn't mount a card unmounted by hand.
 7. `ls /`, then `sd`
-   You should see: `ls` refused with `the card was unmounted by 'sd check': 'sd mount' as
+   You should see: `ls` refused with `the card was unmounted by 'sd unmount': 'sd mount' as
    root mounts it again`, and `sd` saying `card:   unmounted by hand ('sd mount'
    mounts it again)`. Nothing in `dmesg` says `sd: mounted`.
-8. `sd mount`, then `ls /`
-   You should see: the card's information (as `sd` shows it), then the listing.
+8. `sd mount`, then `sd check`, then `ls /`
+   You should see: the card's information (as `sd` shows it), then `sd check: ext4, mounted
+   clean` and `sd check: writable`, then the listing.
 
 ## 17. Setup on a configured board
 
@@ -1160,7 +1160,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    the full image, 1.55 MB without Lua. It takes a while.
 2. **[host]** The reduced image, everything off that can be:
    `tools/build-dir.sh build-reduced && cmake --preset debug -B build-reduced
-   -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_DIRTABLE=OFF &&
+   -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_MAIL=OFF &&
    cmake --build build-reduced`, then
    `just flash-check build-reduced`
    You should see: the image built and signed with the dev key (`e2f7...0d51`). If it says
@@ -1171,13 +1171,13 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    Then `just flash build-reduced $SOS_FLASH_SERIAL`, answer `y`.
    You should see: the board flashed and restarted. Reopen picocom and log in.
 4. **[console]** `version`
-   You should see: `features: none (off: LUA MAIL DIRTABLE)`.
+   You should see: `features: none (off: LUA MAIL)`.
 5. `lua`, `mail`
    You should see: each answers `<command>: unknown command (try 'help')`.
-6. `ls /`, `dmesg | more` (then `q`), `sd unmount`, `sd check`, `sd mount`, `net`
-   You should see: the card's files, the pager, the checker's report ending in `the card stays
-   unmounted`, the card mounted again, and Wi-Fi connected: the file commands, the pager, the
-   checker and the network are in every image.
+6. `ls /`, `dmesg | more` (then `q`), `sd unmount`, `sd mount`, `sd check`, `net`
+   You should see: the card's files, the pager, the card mounted again, `sd check`'s report of
+   the mount (`sd check: ext4, mounted clean`, `sd check: writable`), and Wi-Fi connected: the
+   file commands, the pager, `sd check` and the network are in every image.
 7. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
    `just flash debug $SOS_FLASH_SERIAL`, and `rm -rf build-reduced`.
    You should see: after login, `version` shows a `features:` line with everything on and no
@@ -1201,9 +1201,6 @@ at a time, and tell the Reviewer before you start this section.
 - **Glitch detector:** `glitch trig` resets the board through the detector (it is armed).
   You should see: after login, `glitch` counts one more reset and names the detector. Note on
   issue #100 that this one was forced.
-- **Repair the card:** `sd unmount`, `sd check fix`. You should see: the plan, then a `yes`
-  question. Anything but `yes` ends with `not repaired`. Answer `yes` only on a card whose
-  contents you can lose. Then `sd mount`.
 - **Format the card: Stop and ask first.** `sd format` erases everything on dev-1's card
   (log files, man pages, the time zone bundle) and shows a new recovery key once.
 - **First-time setup: on a spare board, not dev-1.** It starts from an empty configuration,

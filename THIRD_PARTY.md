@@ -266,7 +266,7 @@ SOS's changes, with why and when to drop each, are in `lib/fatfs/SOS-CHANGES.md`
 
 | SOS path | Upstream path | SOS changes |
 |---|---|---|
-| `lib/fatfs/source/ff.c` | `src/ff15/source/ff.c` | The mount checks of FatFs R0.16 patch 2; an exFAT directory's size after a stretch of two or more clusters (#1083); the directory tables' hooks (#1008, under `SOS_HAVE_DIRTABLE`); the removal trace's hooks (under `SOS_HAVE_FSOPS`, test builds); `ffx_dir_seek()` (#1036) |
+| `lib/fatfs/source/ff.c` | `src/ff15/source/ff.c` | The mount checks of FatFs R0.16 patch 2; an exFAT directory's size after a stretch of two or more clusters (#1083); `ffx_dir_seek()` (#1036) |
 | `lib/fatfs/source/ffconf.h` | `src/include/ffconf.h` | `FF_USE_CHMOD 1` (`f_utime()`, for `tar`'s dates) |
 | `lib/fatfs/source/ff.h`, `diskio.h`, `ffsystem.c`, `ffunicode.c` | `src/ff15/source/...` | none |
 

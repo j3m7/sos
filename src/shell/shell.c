@@ -54,9 +54,6 @@
 #include "core/memhold.h"
 #include "core/memlimit.h"
 #include "core/polltime.h"
-#if SOS_HAVE_DIRTABLE
-#include "files/dirtable.h"
-#endif
 #ifdef SOS_PSRAM_TEST
 #include "core/psramtest_board.h"
 #endif
@@ -454,7 +451,7 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "                  offline\n");
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");
         shell_printf(sh, "sd mount          mount it again after sd unmount\n");
-        shell_printf(sh, "sd check          check the unmounted card's file system (reads only)\n");
+        shell_printf(sh, "sd check          report the card's file system state\n");
 #ifdef SOS_FS_EXT4
         shell_printf(sh, "sd group mode|size|age|blocks <value>  how writes share a commit "
                          "(sd group: shows)\n");
@@ -831,17 +828,6 @@ static void mem_psram_summary(shell_t *sh) {
                  memhold_count_in(HEAP_POOL_PSRAM), (unsigned)p.free, (unsigned)p.largest);
 }
 
-// The directory tables take a new budget at once (tables over it are freed); the others when
-// their next run starts.
-static void limit_apply(memlimit_t id) {
-#if SOS_HAVE_DIRTABLE
-    if (id == MEMLIMIT_DIRTABLE)
-        dirtable_set_budget(memlimit_get(MEMLIMIT_DIRTABLE));
-#else
-    (void)id;
-#endif
-}
-
 // `mem limit [<name> <value> | <name> default | reset]` (docs/design/psram.md §7): in RAM only,
 // back to the defaults at the next boot.
 static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, const char *extra) {
@@ -860,7 +846,6 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
     }
     if (!strcmp(name, "reset") && !value) {
         memlimit_reset();
-        limit_apply(MEMLIMIT_DIRTABLE);
         shell_printf(sh, "mem limit: all back to the defaults\n");
         return;
     }
@@ -887,14 +872,12 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
                           (unsigned)in->max, in->unit);
         else
             shell_eprintf(sh, "usage: mem limit [<name> <value>[K|M] | <name> default | reset]; "
-                              "the names: lua lua-psram dirtable tar gzip-window gzip-mem\n");
+                              "the names: lua lua-psram tar gzip-window gzip-mem\n");
         shell_job_failed(sh);
         return;
     }
-    limit_apply(id);
-    shell_printf(sh, "%s: %u %s (default %u)%s\n", name, (unsigned)memlimit_get(id), in->unit,
-                 (unsigned)in->def, id == MEMLIMIT_DIRTABLE ? ", now"
-                                                            : ", from the next start");
+    shell_printf(sh, "%s: %u %s (default %u), from the next start\n", name,
+                 (unsigned)memlimit_get(id), in->unit, (unsigned)in->def);
 }
 
 #ifdef SOS_STACK_TRACE
@@ -2375,9 +2358,10 @@ static void run_hostname(shell_t *sh, char *args) {
 // raising the brownout detector's threshold to 1.204 V, above the core supply's 1.1 V. The reset
 // puts the register back to its default (0.946 V), so the next boot is ordinary, and the boot
 // says `last reset: brownout`. Like a power dip it clears the POWMAN and watchdog scratch
-// registers. Refused while anything writes the card or flash: open files, sd check or a format, a
-// Lua script (it writes through core 0). Flash writes are synchronous on core 0 (flashop.h), so
-// none is in progress while a command runs; the log files are flushed first, as `reboot` does.
+// registers. Refused while anything writes the card or flash: open files, a card job or a
+// format, a Lua script (it writes through core 0). Flash writes are synchronous on core 0
+// (flashop.h), so none is in progress while a command runs; the log files are flushed first, as
+// `reboot` does.
 static void crash_brownout(shell_t *sh) {
 #if SOS_HAVE_FILES
     sdcard_health_t sd;
@@ -2540,7 +2524,7 @@ static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
 #if SOS_HAVE_FILES
-    const char *busy = sdcard_busy();   // a check, a format or a card job: not a matter of seconds
+    const char *busy = sdcard_busy();   // a format or a card job: not a matter of seconds
 #else
     const char *busy = NULL;
 #endif
@@ -2638,7 +2622,7 @@ static void run_poweroff(shell_t *sh, char *args) {
 
 // --- health: self-checks (core/health.h) ---
 
-#define HEALTH_JOB_STEP_US 20000        // work per job step, as sd check's CHECK_STEP_US
+#define HEALTH_JOB_STEP_US 20000        // work per job step, as files.c's STEP_US
 #define HEALTH_JOB_ROOM    256          // output room wanted before a step (a result line)
 
 static uint64_t health_job_t0;
@@ -2993,7 +2977,6 @@ static const shell_word_t mem_stack_words[] = {W("reset"), W("sync"), END};
 static const shell_word_t mem_limit_value_words[] = {W("default"), END};
 static const shell_word_t mem_limit_words[] = {
     {"lua", mem_limit_value_words, 0}, {"lua-psram", mem_limit_value_words, 0},
-    {"dirtable", mem_limit_value_words, 0},
     {"tar", mem_limit_value_words, 0}, {"gzip-window", mem_limit_value_words, 0},
     {"gzip-mem", mem_limit_value_words, 0}, W("reset"), END};
 static const shell_word_t mem_words[] = {

@@ -22,20 +22,6 @@
 #include <string.h>
 #include "ff.h"			/* Declarations of FatFs API */
 #include "diskio.h"		/* Declarations of device I/O functions */
-#if SOS_HAVE_DIRTABLE	/* SOS: directory tables, #1008 (lib/fatfs/SOS-CHANGES.md) */
-#include "fs/fat/dirtable_ff.h"
-#define SOS_DT(x)	x
-#else
-#define SOS_DT(x)
-#endif
-#if SOS_HAVE_FSOPS	/* SOS: the removal trace, test builds only (lib/fatfs/SOS-CHANGES.md) */
-#include "fs/fat/fsops_ff.h"
-#define SOS_FO(x)	x
-#define SOS_FO_LEAVE(res)	fsops_ff_leave(res)
-#else
-#define SOS_FO(x)
-#define SOS_FO_LEAVE(res)	(res)
-#endif
 
 
 /*--------------------------------------------------------------------------
@@ -256,11 +242,7 @@
 #endif
 #define LEAVE_FF(fs, res)	{ unlock_volume(fs, res); return res; }
 #else
-#if SOS_HAVE_DIRTABLE
-#define LEAVE_FF(fs, res)	return dirtable_ff_leave(SOS_FO_LEAVE(res))	/* SOS: hook 8, the end of every call */
-#else
-#define LEAVE_FF(fs, res)	return SOS_FO_LEAVE(res)	/* SOS: the trace's intent ends with the call */
-#endif
+#define LEAVE_FF(fs, res)	return res
 #endif
 
 
@@ -1266,7 +1248,6 @@ static FRESULT put_fat (	/* FR_OK(0):succeeded, !=0:error */
 	FRESULT res = FR_INT_ERR;
 
 
-	SOS_DT(dirtable_ff_wrote());	/* SOS: this call changes the volume (hook 8) */
 	if (clst >= 2 && clst < fs->n_fatent) {	/* Check if in valid range */
 		switch (fs->fs_type) {
 		case FS_FAT12:
@@ -1373,7 +1354,6 @@ static FRESULT change_bitmap (
 	LBA_t sect;
 
 
-	SOS_DT(dirtable_ff_wrote());	/* SOS: this call changes the volume (hook 8) */
 	clst -= 2;	/* The first bit corresponds to cluster #2 */
 	sect = fs->bitbase + clst / 8 / SS(fs);	/* Sector address */
 	i = clst / 8 % SS(fs);					/* Byte offset in the sector */
@@ -1464,10 +1444,6 @@ static FRESULT remove_chain (	/* FR_OK(0):succeeded, !=0:error */
 #endif
 
 	if (clst < 2 || clst >= fs->n_fatent) return FR_INT_ERR;	/* Check if in valid range */
-#if SOS_HAVE_FSOPS
-	res = fsops_ff_chain(obj, clst, pclst);	/* SOS: trace R2, the chain a removal frees */
-	if (res != FR_OK) return res;
-#endif
 
 	/* Mark the previous cluster 'EOC' on the FAT if it exists */
 	if (pclst != 0 && (!FF_FS_EXFAT || fs->fs_type != FS_EXFAT || obj->stat != 2)) {
@@ -1690,7 +1666,6 @@ static FRESULT dir_clear (	/* Returns FR_OK or FR_DISK_ERR */
 	BYTE *ibuf;
 
 
-	SOS_DT(dirtable_ff_wrote());	/* SOS: this call changes the volume (hook 8) */
 	if (sync_window(fs) != FR_OK) return FR_DISK_ERR;	/* Flush disk access window */
 	sect = clst2sect(fs, clst);		/* Top of the cluster */
 	fs->winsect = sect;				/* Set window to top of the cluster */
@@ -1745,7 +1720,6 @@ static FRESULT dir_sdi (	/* FR_OK(0):succeeded, !=0:error */
 
 	} else {			/* Dynamic table (sub-directory or root-directory on the FAT32/exFAT volume) */
 		csz = (DWORD)fs->csize * SS(fs);	/* Bytes per cluster */
-		SOS_DT(dirtable_ff_seek(dp, &clst, &ofs, csz));	/* SOS: hook 9, jump by the cluster map */
 		while (ofs >= csz) {				/* Follow cluster chain */
 			clst = get_fat(&dp->obj, clst);				/* Get next cluster */
 			if (clst == 0xFFFFFFFF) return FR_DISK_ERR;	/* Disk error */
@@ -1812,14 +1786,12 @@ static FRESULT dir_next (	/* FR_OK(0):succeeded, FR_NO_FILE:End of table, FR_DEN
 					if (clst == 0xFFFFFFFF) return FR_DISK_ERR;	/* Disk error */
 					if (dir_clear(fs, clst) != FR_OK) return FR_DISK_ERR;	/* Clean up the stretched table */
 					if (FF_FS_EXFAT) dp->obj.stat |= 4;			/* exFAT: The directory has been stretched */
-					SOS_DT(dirtable_ff_grew(dp, ofs, clst));	/* SOS: hook 9, the map gains the cluster */
 #else
 					if (!stretch) dp->sect = 0;					/* (this line is to suppress compiler warning) */
 					dp->sect = 0; return FR_NO_FILE;			/* Report EOT */
 #endif
 				}
 				dp->clust = clst;		/* Initialize data for new cluster */
-				SOS_DT(dirtable_ff_cluster(dp, ofs));	/* SOS: hook 9, a build's scan enters a cluster */
 				dp->sect = clst2sect(fs, clst);
 			}
 		}
@@ -1848,23 +1820,12 @@ static FRESULT dir_alloc (	/* FR_OK(0):succeeded, !=0:error */
 	FATFS *fs = dp->obj.fs;
 
 
-#if SOS_HAVE_DIRTABLE
-	res = dir_sdi(dp, dirtable_ff_alloc_start(dp, n_ent));	/* SOS: hook 3, start at the table's hint */
-	if (res != FR_OK && dp->dptr != 0) res = dir_sdi(dp, 0);
-#else
 	res = dir_sdi(dp, 0);
-#endif
 	if (res == FR_OK) {
 		n = 0;
 		do {
 			res = move_window(fs, dp->sect);
 			if (res != FR_OK) break;
-#if SOS_HAVE_DIRTABLE
-			if (!dirtable_ff_alloc_check(dp, fs->fs_type == FS_EXFAT && (dp->dir[XDIR_Type] & 0x80) == 0)) {	/* SOS: hook 3, the table disagreed */
-				res = dir_sdi(dp, 0); n = 0;	/* Start again from entry 0, as without the table */
-				continue;
-			}
-#endif
 #if FF_FS_EXFAT
 			if ((fs->fs_type == FS_EXFAT) ? (int)((dp->dir[XDIR_Type] & 0x80) == 0) : (int)(dp->dir[DIR_Name] == DDEM || dp->dir[DIR_Name] == 0)) {	/* Is the entry free? */
 #else
@@ -2279,8 +2240,6 @@ static FRESULT store_xdir (
 	UINT nent;
 	BYTE *dirb = dp->obj.fs->dirbuf;	/* Pointer to the directory entry block 85+C0+C1s */
 
-	SOS_DT(dirtable_ff_wrote());	/* SOS: this call changes the volume (hook 8) */
-
 	/* Create set sum */
 	st_word(dirb + XDIR_SetSum, xdir_sum(dirb));
 	nent = dirb[XDIR_NumSec] + 1;
@@ -2367,7 +2326,6 @@ static FRESULT dir_read (
 		res = move_window(fs, dp->sect);
 		if (res != FR_OK) break;
 		b = dp->dir[DIR_Name];	/* Test for the entry type */
-		SOS_DT(dirtable_ff_entry(dp, b));	/* SOS: hook 2, a build notes the entry */
 		if (b == 0) {
 			res = FR_NO_FILE; break; /* Reached to end of the directory */
 		}
@@ -2449,11 +2407,7 @@ static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
 		UINT di, ni;
 		WORD hash = xname_sum(fs->lfnbuf);		/* Hash value of the name to find */
 
-#if SOS_HAVE_DIRTABLE
-		if (dirtable_ff_find(dp, hash, &res)) return res;	/* SOS: hook 1, answered by the table */
-#endif
 		while ((res = DIR_READ_FILE(dp)) == FR_OK) {	/* Read an item */
-			SOS_DT(dirtable_ff_scan_set(dp));	/* SOS: hook 1, the scan feeds a build */
 #if FF_MAX_LFN < 255
 			if (fs->dirbuf[XDIR_NumName] > FF_MAX_LFN) continue;		/* Skip comparison if inaccessible object name */
 #endif
@@ -2464,9 +2418,6 @@ static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
 			}
 			if (nc == 0 && !fs->lfnbuf[ni]) break;	/* Name matched? */
 		}
-#if SOS_HAVE_DIRTABLE
-		res = dirtable_ff_scan_end(dp, res, hash);	/* SOS: hook 1, ends a build or carries it on */
-#endif
 		return res;
 	}
 #endif
@@ -2511,19 +2462,6 @@ static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
 }
 
 
-
-
-#if SOS_HAVE_DIRTABLE || SOS_HAVE_FSOPS	/* SOS: ff.c's internals for src/fs/fat/dirtable_ff.c and fsops_ff.c (lib/fatfs/SOS-CHANGES.md) */
-FRESULT ffx_dir_sdi (DIR* dp, DWORD ofs) { return dir_sdi(dp, ofs); }
-FRESULT ffx_dir_next (DIR* dp, int stretch) { return dir_next(dp, stretch); }
-FRESULT ffx_dir_read_file (DIR* dp) { return DIR_READ_FILE(dp); }
-FRESULT ffx_move_window (FATFS* fs, LBA_t sect) { return move_window(fs, sect); }
-WORD ffx_xname_sum (const WCHAR* name) { return xname_sum(name); }
-DWORD ffx_get_fat (FFOBJID* obj, DWORD clst) { return get_fat(obj, clst); }
-#endif
-#if SOS_HAVE_FSOPS	/* SOS: for src/fs/fat/fsops_ff.c (lib/fatfs/SOS-CHANGES.md) */
-FRESULT ffx_load_obj_xdir (DIR* dp, const FFOBJID* obj) { return load_obj_xdir(dp, obj); }
-#endif
 
 
 #if !FF_FS_READONLY
@@ -2573,7 +2511,6 @@ static FRESULT dir_register (	/* FR_OK:succeeded, FR_DENIED:no free entry or too
 		}
 
 		create_xdir(fs->dirbuf, fs->lfnbuf);	/* Create on-memory directory block to be written later */
-		SOS_DT(dirtable_ff_register(dp, n_ent));	/* SOS: hook 4, the new set */
 		return FR_OK;
 	}
 #endif
@@ -2648,9 +2585,6 @@ static FRESULT dir_remove (	/* FR_OK:Succeeded, FR_DISK_ERR:A disk error */
 	DWORD last = dp->dptr;
 
 	res = (dp->blk_ofs == 0xFFFFFFFF) ? FR_OK : dir_sdi(dp, dp->blk_ofs);	/* Goto top of the entry block if LFN is exist */
-#if SOS_HAVE_FSOPS
-	if (res == FR_OK) res = fsops_ff_remove(dp, last);	/* SOS: trace R1, the set on the card is the one looked up */
-#endif
 	if (res == FR_OK) {
 		do {
 			res = move_window(fs, dp->sect);
@@ -2665,7 +2599,6 @@ static FRESULT dir_remove (	/* FR_OK:Succeeded, FR_DISK_ERR:A disk error */
 			res = dir_next(dp, 0);	/* Next entry */
 		} while (res == FR_OK);
 		if (res == FR_NO_FILE) res = FR_INT_ERR;
-		if (res == FR_OK && FF_FS_EXFAT && fs->fs_type == FS_EXFAT) SOS_DT(dirtable_ff_remove(dp, dp->blk_ofs, last));	/* SOS: hook 5 */
 	}
 #else			/* Non LFN configuration */
 
@@ -3499,7 +3432,6 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 	/* Following code attempts to mount the volume. (find an FAT volume, analyze the BPB and initialize the filesystem object) */
 
 	fs->fs_type = 0;					/* Invalidate the filesystem object */
-	SOS_DT(dirtable_ff_reset());	/* SOS: hook 7, a mount */
 	stat = disk_initialize(fs->pdrv);	/* Initialize the volume hosting physical drive */
 	if (stat & STA_NOINIT) { 			/* Check if the initialization succeeded */
 		return FR_NOT_READY;			/* Failed to initialize due to no medium or hard error */
@@ -3745,7 +3677,6 @@ FRESULT f_mount (
 	/* Get volume ID (logical drive number) */
 	vol = get_ldnumber(&rp);
 	if (vol < 0) return FR_INVALID_DRIVE;
-	SOS_DT(dirtable_ff_reset());	/* SOS: hook 7, a mount or unmount */
 	cfs = FatFs[vol];			/* Pointer to the filesystem object of the volume */
 
 	if (cfs) {					/* Unregister current filesystem object if regsitered */
@@ -3853,7 +3784,6 @@ FRESULT f_open (
 					/* Get current allocation info */
 					fp->obj.fs = fs;
 					init_alloc_info(fs, &fp->obj);
-					SOS_FO(if (fp->obj.sclust != 0) fsops_ff_intend(FSOPS_TRUNC, &dj, path, 0));	/* SOS: trace R4, an existing chain to free (a new file has none) */
 					/* Set directory entry block initial state */
 					memset(fs->dirbuf + 2, 0, 30);	/* Clear 85 entry except for NumSec */
 					memset(fs->dirbuf + 38, 0, 26);	/* Clear C0 entry except for NumName and NameHash */
@@ -4819,7 +4749,7 @@ FRESULT ffx_dir_seek (	/* FR_INT_ERR: past the directory's clusters, the DIR the
 		if (ofs % SZDIRE) {
 			res = FR_INVALID_PARAMETER;
 		} else {
-			res = dir_sdi(dp, ofs);	/* Follows the chain (or the dir table's map), not the entries */
+			res = dir_sdi(dp, ofs);	/* Follows the chain, not the entries */
 		}
 	}
 	LEAVE_FF(fs, res);
@@ -5029,10 +4959,6 @@ FRESULT f_truncate (
 	if (!(fp->flag & FA_WRITE)) LEAVE_FF(fs, FR_DENIED);	/* Check access mode */
 
 	if (fp->fptr < fp->obj.objsize) {	/* Process when fptr is not on the eof */
-#if SOS_HAVE_FSOPS
-		res = fsops_ff_ftrunc(fp);	/* SOS: trace R2, the file's entry on the card names its chain */
-		if (res != FR_OK) LEAVE_FF(fs, res);
-#endif
 		if (fp->fptr == 0) {	/* When set file size to zero, remove entire cluster chain */
 			res = remove_chain(&fp->obj, fp->obj.sclust, 0);
 			fp->obj.sclust = 0;
@@ -5092,7 +5018,6 @@ FRESULT f_unlink (
 		if (FF_FS_RPATH && res == FR_OK && (dj.fn[NSFLAG] & NS_DOT)) {
 			res = FR_INVALID_NAME;			/* Cannot remove dot entry */
 		}
-		if (res == FR_OK && !(dj.fn[NSFLAG] & NS_NONAME)) SOS_FO(fsops_ff_intend(FSOPS_UNLINK, &dj, path, 0));	/* SOS: trace R3 */
 #if FF_FS_LOCK
 		if (res == FR_OK) res = chk_share(&dj, 2);	/* Check if it is an open object */
 #endif
@@ -5141,7 +5066,6 @@ FRESULT f_unlink (
 			}
 			if (res == FR_OK) {
 				res = dir_remove(&dj);			/* Remove the directory entry */
-				if (res == FR_OK && dclst != 0) SOS_DT(dirtable_ff_forget(fs, dclst));	/* SOS: hook 6 */
 				if (res == FR_OK && dclst != 0) {	/* Remove the cluster chain if exist */
 #if FF_FS_EXFAT
 					res = remove_chain(&obj, dclst, 0);
@@ -5189,7 +5113,6 @@ FRESULT f_mkdir (
 		if (res == FR_NO_FILE) {				/* It is clear to create a new directory */
 			sobj.fs = fs;						/* New object id to create a new chain */
 			dcl = create_chain(&sobj, 0);		/* Allocate a cluster for the new directory */
-			if (dcl >= 2 && dcl != 0xFFFFFFFF) SOS_DT(dirtable_ff_forget(fs, dcl));	/* SOS: hook 6 */
 			res = FR_OK;
 			if (dcl == 0) res = FR_DENIED;		/* No space to allocate a new cluster? */
 			if (dcl == 1) res = FR_INT_ERR;		/* Any insanity? */
@@ -5270,7 +5193,6 @@ FRESULT f_rename (
 		INIT_NAMBUF(fs);
 		res = follow_path(&djo, path_old);			/* Check old object */
 		if (res == FR_OK && (djo.fn[NSFLAG] & (NS_DOT | NS_NONAME))) res = FR_INVALID_NAME;	/* Check validity of name */
-		if (res == FR_OK) SOS_FO(fsops_ff_intend(FSOPS_RENAME, &djo, path_old, path_new));	/* SOS: trace R3 */
 #if FF_FS_LOCK
 		if (res == FR_OK) {
 			res = chk_share(&djo, 2);
@@ -6021,7 +5943,6 @@ FRESULT f_mkfs (
 	vol = get_ldnumber(&path);					/* Get target logical drive */
 	if (vol < 0) return FR_INVALID_DRIVE;
 	if (FatFs[vol]) FatFs[vol]->fs_type = 0;	/* Clear the fs object if mounted */
-	SOS_DT(dirtable_ff_reset());	/* SOS: hook 7, a format */
 	pdrv = LD2PD(vol);		/* Hosting physical drive */
 	ipart = LD2PT(vol);		/* Hosting partition (0:create as new, 1..:existing partition) */
 

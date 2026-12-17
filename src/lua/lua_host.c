@@ -1365,7 +1365,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     if (job_state() != CORE1_IDLE)
         return "a script is already running (one at a time; see 'lua ps')";
     // Room for core 1's stack (if parked), the block and a state, above the reserve (#710); a
-    // PSRAM script's state from the pool. The directory tables give way first (#1008).
+    // PSRAM script's state from the pool.
     const char *no_room = lua_mem_start_admit(core1_up(), psram);
     if (no_room)
         return no_room;
@@ -1445,7 +1445,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
 
 #define AUTORUN_PATH CARD_AUTORUN
 #define AUTORUN_DELAY_US 3000000
-// A card that answers but isn't ready at 3 s (slow, a passing driver error, `sd check` holding
+// A card that answers but isn't ready at 3 s (slow, a passing driver error, a card job holding
 // it) is tried again every AUTORUN_RETRY_US until AUTORUN_GIVE_UP_US; then the last try says why
 // (#519). No card at all ends it at once, silently: each try against an empty socket without a
 // detect pin runs the driver's init and its timeouts in the main loop.

@@ -89,7 +89,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   a prompt stopped while its shell waits for a line is closed from `lua_host_poll()`, which hands
   the shell back (`shell_cancel_question()`).
 - **Autorun:** `autorun_check()` runs from `lua_host_poll()` 3 s after boot. If the card won't
-  mount yet but a card answered (slow, a passing error, `sd check` holding it), it tries again
+  mount yet but a card answered (slow, a passing error, a card job holding it), it tries again
   every 2 s (quietly) until 13 s, and then logs `lua: /var/lua/autorun.lua not started: ...`. No
   card stops it at the first try, and no card or no file stay silent (#519). It starts
   `/var/lua/autorun.lua` if the card has one, unless the last reset was a fault (`fault_last()`) or the
@@ -168,8 +168,8 @@ after the last entry, `lua_held_list()`), carried by core 1 with the directory's
 (`fs_dir_id()`), so a loop that removes entries skips none and nested loops each keep their own. A
 directory opened again (after idle, another request, the other loop of a nested pair) goes to
 its place with `fs_dir_seek()` (over FatFs `ffx_dir_seek()`, SOS's change to
-`lib/fatfs/source/ff.c`, #1036): by the cluster chain, or the directory table's map, not by
-reading every entry before it. The place goes back to the layer as it came out of it, all 64
+`lib/fatfs/source/ff.c`, #1036): by the cluster chain, not by reading every entry before it.
+The place goes back to the layer as it came out of it, all 64
 bits of `fs_dir_tell()` in the request (over ext4 it is a hash key, docs/design/ext4.md §15), and
 one the layer refuses ends the listing. `sos.dir`'s iterator is
 the `for`'s to-be-closed value: a loop ended early sends `LR_DIR_CLOSE`, which closes core 0's

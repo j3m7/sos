@@ -43,7 +43,7 @@ DESCRIPTION
         a directory (with -r, a tree) holding another session's working
           directory or a running script's (sh or Lua), or overlapping
           another 'rm -r'.
-    And anything while 'sd check' has the card.
+    And anything while a format or a card job has the card.
 
 PATTERNS
     'rm *.tmp' deletes every match (man intro, PATTERNS) and doesn't ask.

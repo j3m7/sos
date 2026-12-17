@@ -5,8 +5,14 @@
 // SOS mounts (docs/design/exfat-only.md): every name FatFs reports for a protected directory is
 // protected, and no spelling with a non-ASCII letter opens one (FatFs compares exFAT names
 // through ff_wtoupper(), which folds nothing to ASCII), so path.c's ASCII comparison misses none.
+//
+// Also SOS's fix to FatFs's dir_next() (#1083, lib/fatfs/SOS-CHANGES.md): a name that stretches
+// an exFAT directory by two clusters, judged by the directory's size, its stat bit and its
+// chain's shape, and by FatFs making the name at all. (`sd check`'s exFAT checker judged it too,
+// until phase 4's step 3 removed it.) The case goes with this file in step 5.
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -120,9 +126,109 @@ TEST(no_non_ascii_spelling_opens_a_protected_directory) {
     fsck_disk_free(disk);
 }
 
+// ---------------------------------------------------------------- #1083: dir_next()'s stretch
+
+// #1083: with 512 B clusters (16 entries), a full directory and a 255-character name (an entry
+// set of 19) stretch the directory by two clusters. Unfixed FatFs (R0.15, and R0.16) failed in two
+// ways: a contiguous directory or the root gave FR_INT_ERR and lost a cluster (the root's chain
+// then reached a free cluster), and a fragmented one grew by one cluster, its set's last entries
+// past its size (a cut set). The size is the one f_opendir() loads from the directory's
+// entry in its parent, as other systems read it.
+static void long_name_in(const char *dir, unsigned clusters) {
+    char p[300];
+    size_t n = (size_t)snprintf(p, sizeof p, "%s/", dir);
+    for (unsigned i = 0; i < 255; i++) p[n + i] = (char)('a' + i % 26);
+    p[n + 255] = 0;
+    FIL f;
+    CHECK_EQ(f_open(&f, p, FA_CREATE_NEW | FA_WRITE), FR_OK);
+    f_close(&f);
+    FILINFO fi;
+    CHECK_EQ(f_stat(p, &fi), FR_OK);
+    if (clusters) {
+        DIR d;
+        CHECK_EQ(f_opendir(&d, dir), FR_OK);
+        CHECK_EQ(d.obj.objsize, clusters * 512);
+        CHECK_EQ(d.obj.stat & 4, 0);
+        f_closedir(&d);
+    }
+}
+
+// The shape of a directory's chain as its entry says: 2 contiguous (no FAT chain), 0 FAT chain.
+static int chain_shape(const char *dir) {
+    DIR d;
+    CHECK_EQ(f_opendir(&d, dir), FR_OK);
+    int st = d.obj.stat;
+    f_closedir(&d);
+    return st;
+}
+
+// 16 sets of 3 entries: three clusters, full.
+static void fill_three_clusters(const char *dir) {
+    char p[32];
+    for (unsigned i = 0; i < 16; i++) {
+        snprintf(p, sizeof p, "%s/f%02u", dir, i);
+        FIL f;
+        CHECK_EQ(f_open(&f, p, FA_CREATE_NEW | FA_WRITE), FR_OK);
+        f_close(&f);
+    }
+    DIR d;
+    CHECK_EQ(f_opendir(&d, dir), FR_OK);
+    CHECK_EQ(d.obj.objsize, 3 * 512);
+    f_closedir(&d);
+}
+
+TEST(a_name_that_stretches_a_directory_by_two_clusters) {
+    fsck_disk_t *dk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 512);
+    CHECK(dk != NULL);
+    CHECK(fsck_disk_mount(dk));
+    char p[32];
+    // Contiguous: nothing else was allocated while /d grew.
+    CHECK_EQ(f_mkdir("/d"), FR_OK);
+    fill_three_clusters("/d");
+    CHECK_EQ(chain_shape("/d"), 2);
+    long_name_in("/d", 5);                      // 48 + 19 entries: five clusters, not four
+    // Fragmented: a file's cluster after each of /e's.
+    CHECK_EQ(f_mkdir("/e"), FR_OK);
+    for (unsigned i = 0; i < 16; i++) {
+        snprintf(p, sizeof p, "/e/f%02u", i);
+        FIL f;
+        CHECK_EQ(f_open(&f, p, FA_CREATE_NEW | FA_WRITE), FR_OK);
+        f_close(&f);
+        if (i % 5 == 4) {                       // 15 of 16 used: the next set needs a cluster
+            snprintf(p, sizeof p, "/x%u", i);
+            UINT bw;
+            CHECK_EQ(f_open(&f, p, FA_CREATE_NEW | FA_WRITE), FR_OK);
+            CHECK_EQ(f_write(&f, p, 1, &bw), FR_OK);
+            f_close(&f);
+        }
+    }
+    CHECK_EQ(chain_shape("/e"), 0);
+    long_name_in("/e", 5);
+    // The root (no size of its own, one cluster when made): sets of 3 until 2 or fewer entries
+    // are free at the end of its last cluster, which a long name's 19 leave two clusters short of.
+    // The end is where f_readdir() stops: the first never-used entry.
+    for (unsigned i = 0;; i++) {
+        DIR d;
+        FILINFO fi;
+        CHECK_EQ(f_opendir(&d, "/"), FR_OK);
+        while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {}
+        unsigned at = d.dptr / 32 % 16;         // entries used in the last cluster
+        f_closedir(&d);
+        if (at == 0 || at >= 14) break;
+        snprintf(p, sizeof p, "/r%u", i);
+        FIL f;
+        CHECK_EQ(f_open(&f, p, FA_CREATE_NEW | FA_WRITE), FR_OK);
+        f_close(&f);
+    }
+    long_name_in("", 0);
+    fsck_disk_unmount();
+    fsck_disk_free(dk);
+}
+
 int main(void) {
     RUN(protected_directories_are_protected_by_the_names_fatfs_reports);
     RUN(no_non_ascii_spelling_opens_a_protected_directory);
+    RUN(a_name_that_stretches_a_directory_by_two_clusters);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }

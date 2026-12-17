@@ -15,7 +15,8 @@ DESCRIPTION
     brownout reset: it raises the brownout detector's threshold above the core
     supply, and the reset puts it back. It clears what a power dip clears (the
     glitch detector's counts, the uptime before the reset). Refused while
-    files are open, sd check or a format runs, or a Lua script runs.
+    files are open, a format or a card job has the card, the card is
+    unmounted by hand, or a Lua script runs.
 
     'crash canary', also only in test builds, overruns a buffer on the stack
     of a function built with a stack canary. The canary's check fails before

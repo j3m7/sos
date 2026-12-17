@@ -12,6 +12,7 @@ fun:cmp_lfn
 # FatFs again: on exFAT, get_fat() tests `obj->objsize != 0 && obj->sclust != 0` first, and a DIR on
 # the root directory (sclust 0) never has objsize set (dir_sdi() sets only stat = 0 for it). The
 # test can't change the outcome (sclust is 0), stat 0 then reads the FAT itself, and the clen
-# computed from objsize is used only for stat 2. Seen in the fsck repair tests (an exFAT root
-# directory longer than a cluster). Upstream code; draft report in #553's PR.
+# computed from objsize is used only for stat 2. Seen in the exFAT checker's repair tests (an
+# exFAT root directory longer than a cluster), gone since ext4.md §17's step 3. Upstream code;
+# draft report in #553's PR.
 fun:get_fat

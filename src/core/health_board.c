@@ -57,7 +57,6 @@
 #endif
 #if SOS_HAVE_FILES
 #include "files/card_check.h"
-#include "files/fsck_check.h"
 #endif
 #include "net/net_check.h"
 #include "ssh/hostkey_check.h"
@@ -379,7 +378,7 @@ static const health_check_t checks[] = {
     {"psram-march", HEALTH_FULL, 0, 0, 0, psramcheck_march_step},
 #endif
 #if SOS_HAVE_FILES
-    {"sd-check", HEALTH_FULL, 0, 0, 0, fsck_check_step},
+    {"sd-check", HEALTH_FULL, 0, 0, 0, fullcheck_sd_step},
 #endif
 };
 
