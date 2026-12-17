@@ -333,27 +333,35 @@ static void client_address(ssh_session_t *ss, char *out, size_t len) {
         ipaddr_ntoa_r(&ip, out, (int)len);
 }
 
-// Who a session is, for wall/chat/who and the listings: the comment of the trusted key it logged
-// in with ("key <n>" without one), or the slot if that key has been removed since.
-static void key_name(ssh_session_t *ss, char *out, size_t len) {
+// The label of a trusted key, as `key list` shows it: its comment ("laptop"), or "key <n>" without
+// one. Empty if the key is no longer trusted. (The comment names the key, not the person: the
+// user does, docs/design/users.md §4.2.)
+static void key_label(const uint8_t *key, size_t key_len, char *out, size_t len) {
     const sos_config_t *cfg = settings();
-    snprintf(out, len, "ssh%u", ss->index + 1);
-    for (unsigned k = 0; k < cfg->key_count && ss->auth_key_len; k++) {
-        const config_key_t *key = &cfg->keys[k];
-        if (key->len == ss->auth_key_len && !memcmp(key->blob, ss->auth_key, key->len)) {
-            if (key->comment[0])
-                snprintf(out, len, "%s", key->comment);
+    out[0] = '\0';
+    for (unsigned k = 0; k < cfg->key_count && key_len; k++) {
+        const config_key_t *c = &cfg->keys[k];
+        if (c->len == key_len && !memcmp(c->blob, key, key_len)) {
+            if (c->comment[0])
+                snprintf(out, len, "%s", c->comment);
             else
                 snprintf(out, len, "key %u", k + 1);
-            break;
+            return;
         }
     }
 }
 
+// Who a session is, for the listings and the log: its user with its slot ("alice/2" is alice on
+// session 2), as messages show it. Set at each login, and again when the shell takes another slot.
+static void set_who(ssh_shell_t *s, unsigned slot) {
+    snprintf(s->who, sizeof(s->who), "%s/%u", s->sh.user, slot + 1);
+}
+
+// The chat knows the user; messages add the slot.
 static void session_register(ssh_shell_t *s, unsigned slot) {
     char from[64];
     snprintf(from, sizeof(from), "ssh %s", s->from);
-    if (!chat_register(&s->sh, slot + 1, s->who, from))
+    if (!chat_register(&s->sh, slot + 1, s->sh.user, from))
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "chat: no room to register session %u", slot + 1);
 }
 
@@ -471,11 +479,19 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     size_t key_len = ss->auth_key_len < sizeof(s->key) ? ss->auth_key_len : sizeof(s->key);
     memcpy(s->key, ss->auth_key, key_len);
     s->key_len = (uint16_t)key_len;
-    key_name(ss, s->who, sizeof(s->who));
     client_address(ss, s->from, sizeof(s->from));
     s->slot = (int)i;
     slot_shell[i] = s;
-    shell_init(&s->sh, &session_io, ss);
+    // The login was valid a moment ago (session_login_ok()): its user is in the configuration.
+    const char *user = config_user_name(settings(), ss->auth_user);
+    shell_bind(&s->sh, &session_io, ss);
+    shell_set_user(&s->sh, ss->auth_user, user ? user : "");
+    set_who(s, i);
+    char label[CONFIG_KEY_COMMENT_MAX + 16];
+    key_label(s->key, s->key_len, label, sizeof(label));
+    shell_greet(&s->sh);
+    shell_printf(&s->sh, "logged in as %s (key %s)\n", s->sh.user, label);
+    shell_show_input(&s->sh);
     session_register(s, i);
     if (detach_count()) {
         shell_hide_input(&s->sh);
@@ -529,6 +545,7 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
     ssh_session_write(ss, erase, (int)sizeof(erase) - 1);
     snprintf(t->from, sizeof(t->from), "%s", addr);
     slot_shell[i] = t;
+    set_who(t, i);
     if (req > 0) {
         detach_attach(t, &session_io, ss, (int)i, time_us_64());
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: session %u attached to d%d (%s)", i + 1,
@@ -793,10 +810,12 @@ void sshd_status(shell_t *sh) {
         const ssh_shell_t *d = detach_get(n);
         if (!d)
             continue;
-        char t[16];
+        char t[16], label[CONFIG_KEY_COMMENT_MAX + 16], name[sizeof(d->who) + sizeof(label) + 4];
         duration(t, sizeof(t), now - d->detached_us);
+        key_label(d->key, d->key_len, label, sizeof(label));
+        snprintf(name, sizeof(name), "%s (%s)", d->who, label);     // the user, the key's label
         bool mine = shell_is_root(sh) || (self && detach_key_matches(d, self->key, self->key_len));
-        shell_printf(sh, "    d%u %-36s %-10s %-5s %s%s%s\n", n + 1, d->who, "detached", t,
+        shell_printf(sh, "    d%u %-36s %-10s %-5s %s%s%s\n", n + 1, name, "detached", t,
                      detach_state(d), mine ? "  " : "", mine ? shell_last_command(&d->sh) : "");
     }
 }

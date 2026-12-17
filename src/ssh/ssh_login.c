@@ -45,6 +45,6 @@ const char *ssh_login_why(ssh_login_result_t r) {
 }
 
 bool ssh_login_valid(const sos_config_t *cfg, uint16_t uid, const uint8_t *key, size_t key_len) {
-    return key && key_len > 0 && key_len <= SSH_LOGIN_KEY_MAX &&
+    return key && key_len > 0 && key_len <= SSH_LOGIN_KEY_MAX && config_user_name(cfg, uid) &&
            config_key_listed(cfg, key, key_len, uid);
 }

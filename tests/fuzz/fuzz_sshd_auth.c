@@ -56,6 +56,10 @@ static char stub_log[256];
 __attribute__((unused)) static unsigned stub_disconnects;
 static bool stub_disconnected[SOS_SSH_MAX_SESSIONS];
 static bool stub_worth_keeping;
+// What shells were told (shell_printf) and the last name and slot chat was given.
+__attribute__((unused)) static char stub_printed[1024];
+__attribute__((unused)) static char stub_chat_name[CONFIG_USER_NAME_MAX + 1];
+__attribute__((unused)) static unsigned stub_chat_slot;
 
 void log_msg(int priority, const char *fmt, ...) {
     (void)priority;
@@ -150,19 +154,26 @@ bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *fro
     (void)sh;
     if (slot < 1 || slot > SOS_SSH_MAX_SESSIONS)
         abort();
-    // (chat filters the name for the terminal itself: here it must just be a string that fits.)
-    if (strlen(name) >= CONFIG_KEY_COMMENT_MAX + 16 ||
+    // The name is the session's user, which has the rules of a user's name.
+    if (!name[0] || strlen(name) > CONFIG_USER_NAME_MAX ||
         strnlen(from, 48) >= 48)
         abort();
+    snprintf(stub_chat_name, sizeof(stub_chat_name), "%s", name);
+    stub_chat_slot = slot;
     return true;
 }
 void chat_unregister(shell_t *sh) { (void)sh; }
 void chat_deliver(shell_t *sh) { (void)sh; }
-void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
+void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     memset(sh, 0, sizeof(*sh));
     sh->io = io;
     sh->ctx = ctx;
 }
+void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
+    sh->uid = uid;
+    snprintf(sh->user, sizeof(sh->user), "%s", name);
+}
+void shell_greet(shell_t *sh) { (void)sh; }
 void shell_poll(shell_t *sh) { (void)sh; }
 void shell_job_ready(shell_t *sh) { (void)sh; }  // the main loop's sleep (#1079): none here
 bool shell_busy(const shell_t *sh) { (void)sh; return false; }
@@ -192,6 +203,8 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     check_text(line, sizeof(line) - 1);         // what `ssh` prints of a client's login name
+    size_t used = strlen(stub_printed);
+    snprintf(stub_printed + used, sizeof(stub_printed) - used, "%s", line);
 }
 void shell_eprintf(shell_t *sh, const char *fmt, ...) {     // attach's messages: checked alike
     (void)sh;
@@ -263,9 +276,9 @@ static void read_keys(const uint8_t **data, size_t *size) {
         config_user_t *u = &cfg.users[i];
         u->uid = (uint16_t)(CONFIG_UID_FIRST + i);
         unsigned nlen = 1 + fuzz_byte(data, size) % CONFIG_USER_NAME_MAX;
-        for (unsigned j = 0; j < nlen; j++) {
-            uint8_t c = fuzz_byte(data, size);
-            u->name[j] = c ? (char)c : 'x';                         // no NUL inside
+        for (unsigned j = 0; j < nlen; j++) {                       // as config_check_username()
+            static const char chars[] = "abcdefghijklmnopqrstuvwxyz0123456789_-";
+            u->name[j] = chars[fuzz_byte(data, size) % (sizeof(chars) - 1)];
         }
     }
     cfg.key_count = fuzz_byte(data, size) % (CONFIG_MAX_KEYS + 1);
@@ -275,8 +288,8 @@ static void read_keys(const uint8_t **data, size_t *size) {
         for (unsigned j = 0; j < k->len; j++)
             k->blob[j] = fuzz_byte(data, size);
         unsigned clen = fuzz_byte(data, size) % (CONFIG_KEY_COMMENT_MAX + 1);
-        for (unsigned j = 0; j < clen; j++)
-            k->comment[j] = (char)(fuzz_byte(data, size) | 1);     // no NUL inside
+        for (unsigned j = 0; j < clen; j++)                         // the greeting shows it
+            k->comment[j] = (char)(0x20 + fuzz_byte(data, size) % 0x5f);
         k->uid_count = (uint8_t)(1 + fuzz_byte(data, size) % CONFIG_KEY_USERS_MAX);
         for (unsigned j = 0; j < k->uid_count; j++) {
             unsigned pick = fuzz_byte(data, size) % (cfg.user_count + 1u);

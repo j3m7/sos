@@ -1892,6 +1892,17 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->ahead.lost = false;
     strcpy(sh->cwd, "/");
     shell_clear_history(sh);    // a new session doesn't see the last one's commands
+    // The console is root. Any other channel has no user until the one that binds it says whose
+    // it is (an SSH session's login); cron's and Lua's shells never do.
+    if (io->console)
+        shell_set_user(sh, SHELL_UID_ROOT, "root");
+    else
+        shell_set_user(sh, SHELL_UID_NOBODY, "");
+}
+
+void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
+    sh->uid = uid;
+    snprintf(sh->user, sizeof(sh->user), "%s", name);
 }
 
 void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {

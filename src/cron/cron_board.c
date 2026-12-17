@@ -92,11 +92,12 @@ const char *cron_port_crash(void) {
 }
 
 const char *cron_port_session(const shell_t *sh) {
-    static char name[48];
+    static char name[CHAT_WHO_MAX + 8];
     if (sh->io && sh->io->console)
         return "console";
-    const char *who = chat_name(sh);
-    snprintf(name, sizeof(name), "ssh %s", who ? who : "session");
+    char who[CHAT_WHO_MAX];
+    chat_who(sh, who, sizeof(who));
+    snprintf(name, sizeof(name), "ssh %s", who[0] ? who : "session");
     return name;
 }
 

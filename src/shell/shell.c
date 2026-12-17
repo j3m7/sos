@@ -123,24 +123,7 @@
 
 // --- helpers -------------------------------------------------------------------------------------
 
-// Configuration changes need a root shell, and for now only the console is one. (So the multi-step flows below, which keep their state in statics, only
-// ever run there.)
-bool shell_require_root(shell_t *sh) {
-    if (shell_is_root(sh))
-        return true;
-    shell_eprintf(sh, "configuration can only be changed on the serial console\n");
-    shell_job_failed(sh);
-    return false;
-}
-
-// The same refusal for what stays on the console whoever the user is (users.md §8.2).
-bool shell_require_console(shell_t *sh) {
-    if (shell_is_console(sh))
-        return true;
-    shell_eprintf(sh, "configuration can only be changed on the serial console\n");
-    shell_job_failed(sh);
-    return false;
-}
+// shell_require_root() and shell_require_console(): shell/rights.c.
 
 // A change that wasn't saved fails the command (#477): it lives only in RAM, and a script
 // checking the status must see that.
@@ -1197,8 +1180,10 @@ static void cmd_logger(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    // "console", or "ssh <name>" (the session's key comment, as `who` shows it).
-    if (!logger_line(level, sh->io->name, chat_name(sh), msg)) {
+    // "console", or "ssh <name>" (the session's user and slot, as messages show it).
+    char who[CHAT_WHO_MAX];
+    chat_who(sh, who, sizeof(who));
+    if (!logger_line(level, sh->io->name, who[0] ? who : NULL, msg)) {
         shell_eprintf(sh, "logger: more than %d messages a second; not logged\n", LOGGER_PER_SEC);
         shell_job_failed(sh);
     }
@@ -2483,10 +2468,11 @@ static void run_reboot(shell_t *sh, char *args) {
     }
 #endif
     shell_eprintf(sh, "rebooting...\n");
-    const char *who = chat_name(sh);
+    char who[CHAT_WHO_MAX];
+    chat_who(sh, who, sizeof(who));
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "reboot (from %s%s%s)", sh->io->name,
-            who && strcmp(who, sh->io->name) ? " " : "",
-            who && strcmp(who, sh->io->name) ? who : "");
+            who[0] && strcmp(who, sh->io->name) ? " " : "",
+            who[0] && strcmp(who, sh->io->name) ? who : "");
     wdog_reboot();
 }
 
@@ -2629,10 +2615,11 @@ static void run_poweroff(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    const char *who = chat_name(sh);
+    char who[CHAT_WHO_MAX];
+    chat_who(sh, who, sizeof(who));
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "poweroff%s (from %s%s%s)", halt ? " --halt" : "",
-            sh->io->name, who && strcmp(who, sh->io->name) ? " " : "",
-            who && strcmp(who, sh->io->name) ? who : "");
+            sh->io->name, who[0] && strcmp(who, sh->io->name) ? " " : "",
+            who[0] && strcmp(who, sh->io->name) ? who : "");
 #if SOS_HAVE_FILES
     // First of all, so that a power cut during the wait loses nothing written before it.
     logfile_flush();

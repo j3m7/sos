@@ -53,6 +53,12 @@ typedef struct {
 
 typedef struct shell shell_t;
 
+// A shell's user (docs/design/users.md §6.1): root is uid 0, a shell with no user (cron's and
+// Lua's) has SHELL_UID_NOBODY and no name. SHELL_USER_MAX is config.h's CONFIG_USER_NAME_MAX.
+#define SHELL_USER_MAX 16
+#define SHELL_UID_ROOT 0
+#define SHELL_UID_NOBODY 65534
+
 // --- commands --------------------------------------------------------------------------------
 // The command module keeps its commands in tables: shell_execute() looks a command up by name
 // there, and Tab completes the name and the subcommand words from them (shell/complete.h).
@@ -361,6 +367,11 @@ struct shell {
     // The session.
     char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
     unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
+    // Who the shell is (docs/design/users.md §6.1), set when it is bound: root on the console, the
+    // session's user over SSH (shell_set_user()), nobody for the shells of cron and Lua. It stays
+    // with the shell when it moves to another channel (shell_rebind()).
+    uint16_t uid;
+    char user[SHELL_USER_MAX + 1];
 };
 
 // Who may run what (docs/design/users.md §6.1). Two questions that were one bit: is this shell
@@ -375,7 +386,7 @@ static inline bool shell_is_console(const shell_t *sh) {
     return sh && sh->io && sh->io->console;
 }
 static inline bool shell_is_root(const shell_t *sh) {
-    return shell_is_console(sh);
+    return shell_is_console(sh) && sh->uid == SHELL_UID_ROOT;
 }
 // The SHELL_ROOT and SHELL_CONSOLE bits of the words this shell may run, for Tab and the
 // script check (complete_src_t.granted, shell_sub_check_as()).
@@ -394,6 +405,10 @@ void shell_init(shell_t *sh, const shell_io_t *io, void *ctx);
 // firmware version. Follow with shell_show_input() for the prompt.
 void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx);
 void shell_greet(shell_t *sh);
+
+// Who the bound shell is: an SSH session's user, after shell_bind() (which makes the console's
+// shell root and any other nobody). `name` is cut to SHELL_USER_MAX characters.
+void shell_set_user(shell_t *sh, uint16_t uid, const char *name);
 
 // Move a shell to another channel (a detached SSH shell, docs/design/ssh-detach.md): only the
 // old channel's input decoding is reset; the job, a question, typed-ahead input, the line being

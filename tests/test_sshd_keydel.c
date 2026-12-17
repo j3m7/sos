@@ -57,7 +57,7 @@ static void reset(void) {
     now = 1000000000;
     stub_disconnects = 0;
     memset(stub_disconnected, 0, sizeof(stub_disconnected));
-    stub_log[0] = '\0';
+    stub_log[0] = stub_printed[0] = stub_chat_name[0] = '\0';
     stub_worth_keeping = true;                  // a shell that would be detached on a drop
 }
 
@@ -76,7 +76,7 @@ TEST(key_del_ends_its_shell) {
     CHECK(slot_shell[0] == NULL);               // freed...
     CHECK(slot_shell[1] != NULL);
     CHECK_EQ(detached_count(), 0);              // ...not detached
-    CHECK(strstr(stub_log, "key removed, ending laptop (session 1)") != NULL);
+    CHECK(strstr(stub_log, "key removed, ending root/1 (session 1)") != NULL);
 
     // The connection then closes: nothing to detach, and the slot is free again.
     sessions[0].cstate = CS_CLOSING;
@@ -112,6 +112,35 @@ TEST(a_session_with_no_valid_login_ends_where_it_starts) {
     CHECK(strstr(stub_log, "no login that is still valid") != NULL);
 }
 
+// Two users on one key: the session says who it is by user and slot, and the key by its label.
+static void login_as(unsigned slot, const uint8_t *key, size_t len, uint16_t uid, uint32_t id) {
+    login(slot, key, len, false, id);
+    sessions[slot].auth_user = uid;
+}
+
+TEST(a_session_knows_its_user_and_says_so) {
+    reset();
+    uint16_t alice = 0;
+    CHECK(config_user_add(&cfg, "alice", &alice) == NULL);
+    cfg.keys[0].uids[cfg.keys[0].uid_count++] = alice;      // key A: root and alice
+    login_as(0, key_a, sizeof(key_a), alice, 11);
+    login_as(1, key_a, sizeof(key_a), 0, 12);
+    sshd_poll();
+    CHECK(slot_shell[0] && slot_shell[1]);
+    CHECK_EQ(slot_shell[0]->sh.uid, alice);
+    CHECK(!strcmp(slot_shell[0]->sh.user, "alice"));
+    CHECK_EQ(slot_shell[1]->sh.uid, 0);
+    CHECK(!strcmp(slot_shell[1]->sh.user, "root"));
+    CHECK(!strcmp(slot_shell[0]->who, "alice/1"));
+    CHECK(!strcmp(slot_shell[1]->who, "root/2"));
+    CHECK(strstr(stub_printed, "logged in as alice (key laptop)\n"));
+    CHECK(strstr(stub_printed, "logged in as root (key laptop)\n"));
+    CHECK_EQ(stub_chat_slot, 2);                            // chat adds the slot to the name
+    CHECK(!strcmp(stub_chat_name, "root"));
+    // Over SSH neither is the console's root: the rights are the same for both.
+    CHECK(!shell_is_root(&slot_shell[0]->sh) && !shell_is_root(&slot_shell[1]->sh));
+}
+
 TEST(trusted_sessions_untouched) {
     reset();
     login(0, key_a, sizeof(key_a), false, 4);
@@ -126,6 +155,7 @@ int main(void) {
     RUN(key_del_ends_its_shell);
     RUN(key_del_ends_its_sftp);
     RUN(a_session_with_no_valid_login_ends_where_it_starts);
+    RUN(a_session_knows_its_user_and_says_so);
     RUN(trusted_sessions_untouched);
     sshd_stop();
     printf("%d checks, %d failed\n", test_checks, test_failures);

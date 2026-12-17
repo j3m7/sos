@@ -362,6 +362,7 @@ set(SOS_SOURCES
     src/shell/keys.c
     src/shell/lineedit.c
     src/shell/shell_core.c
+    src/shell/rights.c
     src/shell/fileform.c
     src/shell/pipe.c
     src/shell/words.c

@@ -29,7 +29,7 @@ typedef struct {
     shell_t sh;                     // first
     uint8_t key[SSH_KEY_BLOB_MAX];  // the login key (SSH wire format): only it may attach
     uint16_t key_len;
-    char who[48];                   // the key's comment ("key <n>" without one), for listings
+    char who[48];                   // the user with its slot ("alice/2"), for listings and the log
     char from[48];                  // the address of the last connection, "192.168.1.79"
     int slot;                       // the session slot serving it; -1 = detached
     uint64_t detached_us;           // when it was detached
