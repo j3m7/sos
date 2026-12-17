@@ -1011,6 +1011,11 @@ endif()
 # from a choice. The old entry is dropped, so such a directory builds ext4 from its next
 # configure, and a -DSOS_FS_EXT4 on a command line does nothing.
 option(SOS_FS_FATFS "The card as exFAT through FatFs, not ext4 (until ext4 phase 4 removes it)" OFF)
+if (DEFINED SOS_FS_EXT4 AND NOT SOS_FS_EXT4 AND SOS_HAVE_FILES AND NOT SOS_FS_FATFS
+        AND NOT SOS_EXT4_TEST)
+    message(WARNING "SOS_FS_EXT4 is no longer an option, and it was off here: this directory "
+        "builds ext4 from now on. -DSOS_FS_FATFS=ON builds FatFs.")
+endif()
 unset(SOS_FS_EXT4 CACHE)
 if (SOS_HAVE_FILES AND NOT SOS_FS_FATFS AND NOT SOS_EXT4_TEST)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/lwext4.cmake)

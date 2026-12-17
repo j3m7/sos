@@ -25,6 +25,7 @@
 # written with a gap.
 
 set -euo pipefail
+export LC_ALL=C     # a glob's order is the locale's: the same bytes wherever this runs
 cd "$(dirname "$0")/../.."
 root=$PWD
 
@@ -94,7 +95,20 @@ for f in "$lwext4"/src/*.c "$lwext4"/include/*.h "$lwext4"/include/misc/*.h; do
     printf '==== lwext4: %s ====\n%s\n\n' "${f#"$lwext4"/}" "$notice" >> "$dir/licenses/lwext4.txt"
     lwext4_files=$((lwext4_files + 1))
 done
-((lwext4_files >= 40)) || { echo "licenses: only $lwext4_files files of lwext4 in $lwext4" >&2; exit 1; }
+# Every source the build lists (cmake/lwext4.cmake) is among them: a file added there under
+# another directory, or a built ext4_xattr.c, stops here instead of shipping without its notice.
+# shellcheck disable=SC2016  # ${LWEXT4_DIR} is CMake's text, matched as it stands
+built_list=$(sed -n 's|.*${LWEXT4_DIR}/\(src/[A-Za-z0-9_]*\.c\).*|\1|p' cmake/lwext4.cmake)
+built=0
+while read -r s; do
+    [[ -n $s ]] || continue
+    [[ $s == src/ext4_xattr.c ]] && continue
+    grep -qxF "==== lwext4: $s ====" "$dir/licenses/lwext4.txt" ||
+        { echo "licenses: cmake/lwext4.cmake builds $s, and its notice wasn't taken" >&2; exit 1; }
+    built=$((built + 1))
+done <<< "$built_list"
+((built >= 1)) || { echo "licenses: no lwext4 sources read from cmake/lwext4.cmake" >&2; exit 1; }
+((lwext4_files >= 19)) || { echo "licenses: only $lwext4_files files of lwext4 in $lwext4" >&2; exit 1; }
 take "$lwext4/LICENSE" lwext4-gpl-2.0
 take "$zlib/LICENSE" zlib
 take src/shell/UNICODE-LICENSE.txt unicode              # the column-width table's data
