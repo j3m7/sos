@@ -1102,8 +1102,9 @@ card was formatted for the run and then given the 79 man pages, the time zone bu
 mail servers' roots. The cards differ (dev-1's is 60.9 GB, dev-3's 7.7 GB), so a time compared
 between the boards includes the card, and a time from one run can be off by 20 % (`tar cf`
 below: 5.5 and 6.7 s). The soak wasn't run (decision §12, 47). Main has since taken the TLS 1.2
-fallback (#1327): dev-3's floors were taken again on it with the read-ahead change (below) and
-are the same, but for the pattern step's, which varies from run to run; dev-1's weren't.
+fallback (#1327): dev-3's floors were taken again on it, as the base for the read-ahead change
+(below), and are the same but for the pattern step's, which varies from run to run; dev-1's
+weren't.
 
 **The suite.** Every case passed on all three:
 
@@ -1282,25 +1283,27 @@ before the mount gives the read-ahead its buffer (the mount's own, `sd format`'s
 
 The table is the change's first form (47b9a989), which also sent the mount's single-sector reads
 through the read-ahead. The form merged, with the review's fixes and main's users record under
-it, read the same (`cat` 3.69 s, `sha256sum` 2.37 s, `ls` 0.62 s).
+it, read the same in two rounds: `cat` 3.69 and 3.71 s, `sha256sum` 2.37 and 2.38 s, `ls` 0.62
+and 0.64 s, `tar czf` 2.57 and 1.92 s (one run a round), `tar cf` 6.6 and 7.2 s.
 
 The suite passes with it on dev-3 (smoke 112 of 112, mail-test 111 of 111, the rest 10 of 10; on
 the form merged, smoke again: 112 of 112). The stack floors, 5 runs each on main's image and the
-first form's, are the same on every step (the mail step 4,880 on both) but the pattern step,
-which read 2,844 once against 3,224 and varies from run to run on both. A single-sector read of
-a mounted card passes through three more functions (`read_ahead()` 56 bytes, `readahead_read()`
-32 and `ra_fetch()` 16 by `-fstack-usage`), and no step's deepest path is such a read. The first
-form showed the cost on `sd unmount`, `sd mount`, `sd info`: its deepest path is the shape
-check's read of one sector during the mount, and it read 4,468 against 4,380. With the reads
-before the mount going straight to the card it reads 4,380 again (5 runs on the form merged,
-that step alone).
+first form's, are the same on every step (the mail step 4,880 on both) but two. The pattern step
+read 2,844 once against 3,224, and varies from run to run on both. `sd unmount`, `sd mount`,
+`sd info` read 4,468 against 4,380: its deepest path is the shape check's read of one sector
+during the mount, which the first form sent through the read-ahead's three functions
+(`read_ahead()`, `readahead_read()` and `ra_fetch()`: 88 bytes in all on that path). With the
+reads before the mount going straight to the card it reads 4,380 again (5 runs on the form
+merged, that step alone; the other steps weren't run again). A single-sector read of a mounted
+card still passes through the three, and no step's deepest path on dev-3 is such a read.
 
-A block read's frames are the same before and after in both boards' builds
-(`read_blocks_layer()` 24 bytes, `read_volume()` 16), and so is the FatFs build's
-`read_blocks_layer()` (48 bytes, the read-ahead part of it as before). dev-1's deepest paths end
-in a block read (the mail step's: `mail read` through `fs_stat()` to a directory's index block)
-or, on its mount step, in that shape-check read, so dev-1's figures above should stand; they
-weren't measured again, with dev-1 away.
+A block read's frames are the same before and after in both boards' builds (`-fstack-usage`:
+`read_blocks_layer()` 24 bytes, `read_volume()` 16), and so is the FatFs build's
+`read_blocks_layer()` (48 bytes, the read-ahead part of it as before). On dev-1 the card steps'
+deepest paths end in a block read (the mail step's: `mail read` through `fs_stat()` to a
+directory's index block) or, on its mount step, in that shape-check read, and the others' are in
+the SSH key exchange, so dev-1's figures above should stand; they weren't measured again, with
+dev-1 away.
 
 **Found on the way.** Beyond the suite:
 
