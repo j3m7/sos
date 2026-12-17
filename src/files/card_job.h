@@ -15,7 +15,8 @@
 // card_job_stop_asked() before each block. The driver's own log lines come through sd_log()'s
 // sink (files/sdcard.h) into the job's log ring. Before returning, run sets job->failed,
 // job->summary and maybe job->verdict. The frame prints and logs them, frees the memory, and
-// ends the hold, leaving the card unmounted by hand; ops->last is the last line.
+// ends the hold, leaving the card unmounted by hand; ops->last is the last line, or ops->after
+// does core 0's part (the format's mount).
 //
 // A cancel (Ctrl-C, `kill`, the session's end) asks the task to stop. If it hasn't within
 // CARD_JOB_STOP_WAIT_MS (one driver call on a card that stopped answering can take ~18 s),
@@ -55,6 +56,13 @@ typedef struct {
     const char *const *pass_names;      // "writing", "reading": the progress line's, per pass
     const char *last;                   // the last line; NULL: "the card stays unmounted: ..."
     void (*run)(card_job_t *job);       // on core 1
+    // A job that can't stop part way (`sd format`): a cancel says this line instead of asking
+    // the task to stop, and the job goes on with no shell watching; card_job_poll() finishes it.
+    // NULL: a cancel stops the job.
+    const char *no_stop;
+    // Core 0, after the hold has ended, in place of `last`: what the job leaves to core 0 (the
+    // format's mount). `sh` is NULL when no shell watches the end.
+    void (*after)(shell_t *sh, bool failed);
 } card_job_ops_t;
 
 typedef struct {
