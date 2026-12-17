@@ -380,13 +380,18 @@ struct shell {
 // own business (the console's lock, the log held for a full-screen program, logout with
 // background jobs, cron's session name) reads that field.
 //
-// Where a root shell may act is decided in shell_is_root() alone. For now it is true only for a
-// root shell on the console, so a root shell over SSH can do what any SSH shell can.
+// Where root may act is decided in shell_user_is_root() alone, for the shells' commands
+// (shell_is_root()) and for the file layer's credential (files_cred(), files_cred_of(): a shell's
+// and SFTP's, which has no shell). For now it is true only for root on the console, so a root
+// session over SSH, shell or SFTP, can do what any SSH session can (users.md §7, §13).
+static inline bool shell_user_is_root(uint16_t uid, bool console) {
+    return console && uid == SHELL_UID_ROOT;
+}
 static inline bool shell_is_console(const shell_t *sh) {
     return sh && sh->io && sh->io->console;
 }
 static inline bool shell_is_root(const shell_t *sh) {
-    return shell_is_console(sh) && sh->uid == SHELL_UID_ROOT;
+    return sh && sh->io && shell_user_is_root(sh->uid, sh->io->console);
 }
 // The SHELL_ROOT and SHELL_CONSOLE bits of the words this shell may run, for Tab and the
 // script check (complete_src_t.granted, shell_sub_check_as()).

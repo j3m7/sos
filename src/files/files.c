@@ -92,29 +92,57 @@ void files_release(files_hold_t hold) {
         holders--;
 }
 
-// The console. The file layer's rights are still the console's own (shell_is_console(), not
-// shell_is_root()): a root shell over SSH has no more rights over files than any SSH shell
-// until the file credential follows the user (docs/design/users.md §7).
-static bool is_console(const shell_t *sh) {
-    return shell_is_console(sh);
-}
-
 // Protected paths (path_is_protected(); docs/design/fs-layout.md §3): /sys holds system data
 // (the log files among it), /var/conf the owner's settings (the TLS trust anchors, the mail
-// accounts). Only the console (physical access, the same boundary as the configuration) may
-// change them with file commands. SSH shells, SFTP and Lua (sh NULL) may read them but not
-// change them: a session that gets in can't erase its own traces from the log. For the roots
-// file, TLS also checks the contents against a hash approved on the console, so this is a
-// second line.
+// accounts). They are changed only with root's credential (FS_CRED_ROOT), which today is the
+// console's root alone: SSH shells, SFTP and Lua (sh NULL) may read them but not change them, so
+// a session that gets in can't erase its own traces from the log. For the roots file, TLS also
+// checks the contents against a hash approved on the console, so this is a second line.
+// Whose credential is whose: files_cred() below.
 bool files_write_allowed(const shell_t *sh, const char *path) {
-    if (!path_is_protected(path))
-        return true;
-    return is_console(sh);
+    return fs_may_change(files_cred(sh), path);
 }
 
-// The same rule for the file layer, which checks it inside every change (fs.c's may_change()).
+// --- credentials (docs/design/users.md §7) --------------------------------------------------
+//
+// A credential is a user's uid and, by the rule shell_user_is_root(), the flag. They are fixed
+// records: jobs keep the pointer files_cred() gave them (a download, a mail sync, a tree walk)
+// and can outlive the shell that started them, so a pointer must never dangle or change
+// meaning. Root's flagged one (FS_ROOT) and the unprivileged one (FS_USER, "nobody") are the
+// layer's own. The others, one per uid that has asked, are made when first asked and kept to the
+// restart, in a table that never shrinks: a removed user's record stays, with no flag and so no
+// rights, and nothing gives it out again (uids are not reused while a configuration lives; one
+// reused after `config reset` has the same record, which carries nothing but the uid).
+//
+// A full table gives out FS_USER, to a uid it has no room for: it fails safe, never to another
+// user's record and never to root's. It takes more users than this ever to have logged in since
+// the board started (7 at a time, and a uid only comes back with `config reset`).
+//
+// Only core 0 asks (the shells, SFTP, cron); core 1's Lua uses FS_USER, which is const.
+#define CRED_TABLE_MAX 16
+
+static fs_cred_t cred_table[CRED_TABLE_MAX];
+static unsigned cred_used;
+
+const fs_cred_t *files_cred_of(uint16_t uid, bool console) {
+    if (shell_user_is_root(uid, console))
+        return &FS_ROOT;
+    if (uid == SHELL_UID_NOBODY)
+        return &FS_USER;
+    for (unsigned i = 0; i < cred_used; i++)
+        if (cred_table[i].uid == uid)
+            return &cred_table[i];
+    if (cred_used == CRED_TABLE_MAX)
+        return &FS_USER;
+    fs_cred_t *c = &cred_table[cred_used++];
+    // gid = uid: there are no groups (users.md §4.1). No flag: that is FS_ROOT's alone.
+    *c = (fs_cred_t){ .uid = uid, .gid = uid, .flags = 0, .owner = FS_OWNER_CORE0 };
+    return c;
+}
+
+// A shell's: its user's. No shell (Lua's reads, the firmware's own jobs) is nobody.
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return is_console(sh) ? &FS_ROOT : &FS_USER;
+    return sh ? files_cred_of(sh->uid, shell_is_console(sh)) : &FS_USER;
 }
 
 // For the commands: say so when a write is refused.

@@ -30,16 +30,23 @@ char **files_copy_names(int n, const char *const *names);
 
 // The card a job works on and the holds on open files: files/holds.h.
 
-// The single place deciding whether a path on the card may be changed: called with the
-// absolute path before every write, create, delete, rename (both names), mkdir and attribute
-// change, by the shell file commands (`sh`: the session's shell) and SFTP (`sh` NULL). /sys, /var
-// itself and /var/conf (path_is_protected()) may only be changed from the console.
+// The check before every write, create, delete, rename (both names), mkdir and attribute change,
+// with the absolute path, by the shell file commands (`sh`: the session's shell) and by Lua
+// (sh NULL): is the shell's credential (files_cred()) allowed to change it? /sys, /var itself
+// and /var/conf (path_is_protected()) only with root's credential. The same rule as the file
+// layer's own check, fs_may_change(), asked first so a refusal can say so. SFTP asks it
+// with its session's credential (sftp_fs.c).
 bool files_write_allowed(const shell_t *sh, const char *path);
 
-// Who a shell is to the file layer (src/fs/fs.h): FS_ROOT for the console,
-// FS_USER for any other and for no shell, so that the layer's write check refuses what
-// files_write_allowed() refuses for the same shell.
+// Who a shell is to the file layer (src/fs/fs.h, docs/design/users.md §7): its user's credential,
+// FS_ROOT for root where shell_user_is_root() says so (the console's, today), FS_USER ("nobody")
+// for the shells of cron and Lua and for no shell. A fixed record: the pointer stays good for
+// as long as the board runs, so a job may keep it after its shell is gone.
 const fs_cred_t *files_cred(const shell_t *sh);
+
+// The same for a user who has no shell: SFTP's session (`console` is false there). A uid the
+// fixed table of credentials has no room for gets FS_USER, never another user's.
+const fs_cred_t *files_cred_of(uint16_t uid, bool console);
 
 // FatFs writes a file's directory entry (its size and date) only at a sync or a close, so
 // until then `ls` sees a new file at size 0 and date zero, and a reset loses what was written

@@ -328,21 +328,30 @@ its own working directory (`shell_t.cwd`).
   file commands, SFTP (`ssh/sftp_fs.c`) and Lua's `sos.write` etc. Everything is allowed except
   changes under `/sys` (system data: the log files, the manual pages, the time zone bundle) and
   `/var/conf` (settings: TLS roots, mail accounts), and to `/var` itself (renaming it would
-  take `/var/conf` along), which need the console (`shell_is_console()`). SFTP and Lua pass no shell
-  (`NULL`), so they're refused there. The log writer, `man install` and `timectl zone install`
+  take `/var/conf` along), which need root's credential (`FS_CRED_ROOT`, held by the console's root alone for now:
+  `shell_user_is_root()`). Lua passes no shell (`NULL`) and SFTP asks the rule with its
+  session's credential (`fs_may_change()`), so both are refused there. The log writer, `man install` and `timectl zone install`
   write `/sys` through FatFs directly, from any shell, since their sources are fixed
   (docs/design/fs-layout.md §3.1). The card paths are in `core/cardpaths.h`.
-- **`files_cred(sh)`:** the same rule for the file layer (`src/fs`), which checks it inside every
-  change: `FS_ROOT` for the console, `FS_USER` for any other and for no shell. While
-  callers move onto the layer (#1196) they keep their own `files_write_allowed()` check first,
-  so their refusals say what they said.
+- **`files_cred(sh)`:** the shell's user's credential (docs/design/users.md §7), which the file
+  layer (`src/fs`) checks inside every change with the same rule (`fs_may_change()`, which
+  `files_write_allowed()` asks first, so a refusal can say so). `FS_ROOT` for a shell where
+  `shell_user_is_root()` says (the console's root, for now); `FS_USER` ("nobody", uid 65534)
+  for the shells of cron and Lua and for no shell; any other user a record of their own (uid
+  and gid, no flag). **`files_cred_of(uid, console)`** is the same without a shell (SFTP's
+  session). The records beyond those two are a fixed table of 16 (`files.c`), made when a uid
+  first asks and never freed or moved: a job keeps the pointer after its shell is gone, and
+  a removed user's record stays, with no flag, until the board restarts. A full table gives
+  out `FS_USER`, never another user's record or root's. Privilege is the flag, never `uid ==
+  0`: root over SSH has uid 0 and no flag. Nothing checks owners or modes yet, and no backend
+  records a credential's uid on the files it makes (lwext4 makes every inode with uid 0).
 - **`files_make_dirs(who, path, self)`** makes each missing directory on the way to `path` (and
   `path` itself when `self`) through the layer as `who`, as the installs and `tls roots add`
   need on a card that lacks `/sys` or `/var`. A directory already there passes, even one `who`
   may not change (`/var` for a user); one `who` may not make is `FS_ACCES`. `man install` and
   `timectl zone install` pass `FS_SYSTEM` (fixed sources), `tls roots add`, `sd test` and
   `psram` (console-only commands) their shell's cred, and `mail add`'s account store
-  `FS_ROOT`.
+  `FS_ROOT` (root's flagged credential).
 - **`files_install_part()`** and **`samepath`** look names up and rename them through the layer
   (`files_install_part()` with `files_cred(sh)`); `samepath_stat_t` holds an `fs_stat_t`.
 
