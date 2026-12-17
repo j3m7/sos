@@ -183,13 +183,31 @@ own name maps to; the first sync decides the real one (the server's delimiter), 
 pointed at it with `mailbox_retarget()`. `s` asks for a folder in the bottom row (`list_ask()`,
 the last answer to start from), then `mail_move_run()` with the message's UID and the folder's
 UIDVALIDITY as they were when `s` was pressed, so a list that changed meanwhile moves the right
-message or refuses. The pager's client closes with `s` as it does with `d`. `r g m` belong to a
-later phase; nothing here claims them.
+message or refuses. The pager's client closes with `s` as it does with `d`.
+
+`r`, `g` and `m` write. `r` and `g` (the list's, or the pager's, which closes first so the stack
+stays within four views) are `mail_reply_make()` by UID under the capture: its render hands over
+to the quote step, its `done` only tells the reader the draft's path, and the lock is the
+render's. `m` is `mail_compose_make()`, direct. Then `edit_file_show()` opens the editor over the
+list and the list's `result` says how it ended (`FSEDIT_*`; the reader knows the result is the
+editor's by its own `editing` flag): saved, `mail_send_make()` builds under the capture and its
+`ready` callback copies the summary (the envelope is valid only inside it) and the question's
+sequence number; the reader asks in the bottom row (`list_choose()`, from the step, retried while
+the row is taken by a search being typed): y runs `mail_send_answer()` under the capture, e and l
+drop it (`mail_send_drop()`; e reopens the editor), q drops it and leaves. Every way out of the
+reader drops a question still held (`drop_question()`: the stop, a cancelled answer, the card
+closing the reader), so no `.eml` is left built and the lock is free (the build released it at
+its end). A sent reply's `\Answered` is applied by `mail_send.c` and shows after the reader reads
+the state again; the lines the job printed (the report, a copy in Sent, a mark that couldn't be
+applied) are the message line, joined. Ctrl-C ends the draft's making, the build or the send by
+their own cancel paths; after the send's connection it says it may have been sent when the draft
+carries the maybe-sent mark (`outbox_maybe_sent()`).
 
 Tested by `test_mail_reader` (and its `_ext4` and `_psram` twins) in a real shell, with the real
 list, pager, mailbox, change, render, capture, `mail_cmd.c` and sync (against the fake IMAP server
-behind a stand-in for TLS, `tests/mail_reader_net.c`), and the terminal of `tests/termemu.h`; the
-account store, the card's presence and the clock are the test's own.
+behind a stand-in for TLS, `tests/mail_reader_net.c`, which also reaches the fake SMTP server), the
+real file editor, and the terminal of `tests/termemu.h`; the account store, the card's presence and
+the clock are the test's own.
 
 ## `answered.c`: reply marks kept for later (#915)
 

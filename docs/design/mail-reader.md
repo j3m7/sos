@@ -1,6 +1,6 @@
 # The mail reader, phase 1: a full-screen `mail` (design note, #967)
 
-Status (2026-12-17): **PR 1-6 built (the local reader); `$`, `s`, `r`, `g`, `m` and send are not.** The user's decisions of 2026-12-16 are §1; the rest is
+Status (2026-12-17): **PR 1-8 built: phase 1 is complete (the local reader, `$`, `s`, `r`, `g`, `m` and send).** The user's decisions of 2026-12-16 are §1; the rest is
 what the code allows, read from main (5b1344e7). It builds on the full-screen toolkit
 (`src/edit/README.md`: #963-#966, #1364), docs/design/email-sync.md (state, changes, sync),
 email-mime.md (render), email-send.md (drafts, send) and psram.md (heap classes). The heap figures
@@ -386,3 +386,20 @@ change later.
     refuses ("not enough free memory for its output"), before the sync's admission with its
     figures can say its own. While a job runs the list still moves (j, k, Home, End, search) and
     only the program's keys wait.
+11. **The send question names the subject and the first address**: `Send "<subject>" to <address>
+    +<more>? (y)es, (e)dit, (l)ater`, both cut to fit 80 columns, in the bottom row (the whole
+    summary `mail send` prints is not shown: `e` and `mail send` have it). The keys are `y`, `e`
+    and `l`; Ctrl-C and Ctrl-G cancel as `l`; **`q` answers "later" and leaves the reader**,
+    saying "draft <name> kept, not sent (mail drafts <account>)" as it goes. Any other key is
+    ignored. *Lost:* the preview of the text before sending (the editor just showed it).
+12. **Saving is what asks.** The editor closed after a save (Ctrl-S, Ctrl-Q) goes on to the send
+    question; closed with nothing saved (changed or not) sends nothing and says "draft <name>
+    kept, not sent" (with "changes dropped; " first if some were). A draft the build refuses
+    (the clock, the lock, no memory, a header that doesn't parse) says the command's sentence and
+    "draft <name> kept", and the question is never asked.
+13. **A reply's notes** (addresses left out, nothing quoted, no mark) are the editor's message
+    line when it opens, as the lines `mail reply` prints.
+14. **A send's words** are the lines the command printed, joined with "; " (the report, the copy
+    in Sent, a mark that couldn't be applied), cut to the message line; the progress lines are
+    left out. Ctrl-C during the send says "stopped; not sent" or, when the draft carries the
+    maybe-sent mark, "it may have been sent (check Sent)".

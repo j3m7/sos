@@ -194,19 +194,43 @@ THE READER
                        sent). The progress is in the status row. The list
                        can still be moved about but nothing opens until it
                        ends; Ctrl-C stops it, keeping what it fetched.
+        r              reply to the message: makes the draft as 'mail
+                       reply' does (the quote, the Re: subject), then opens
+                       the editor on it over the list
+        g              the same, to everyone it went to ('mail reply -a')
+        m              write a new message: a draft as 'mail compose'
+                       makes it, in the editor (also in an empty folder)
         Tab            the next unread message
-        q              leave the reader (it stops a sync or a move)
+        q              leave the reader (it stops a sync, a move or a
+                       reply's making)
+
+    Saving the draft (Ctrl-S) and leaving the editor (Ctrl-Q) asks what to
+    do with it, in the bottom row, as 'mail send' does after building the
+    message: 'Send "<subject>" to <first address> +<more>? (y)es, (e)dit,
+    (l)ater'. y sends it (the progress and the result are on the bottom
+    line, Ctrl-C stops it), e opens the editor again, l, Ctrl-C or q keeps
+    the draft (mail drafts shows it, mail send sends it later). Leaving the
+    editor without saving sends nothing and keeps the draft. The question
+    holds no lock and nothing half-sent: when it is given up, the built
+    message is removed, and so when the session ends or the card changes
+    while it is open. A refusal ('busy: a mail command is running in
+    another shell', 'not enough free memory to reply', 'not enough free
+    memory to send', the clock not set, no network, a recipient or the
+    message refused by the server) is on the bottom line and the draft
+    stays. A sent reply marks its message answered (A on its row), as
+    'mail send' does.
 
     In the message the pager's keys work (Space and b page, j and k scroll,
     / finds) except these, which are the reader's: Left goes back to the
-    list; d, N, F and s act on the message and return to the list; J and K
-    read the next and the previous message; h lists the keys that apply. A
+    list; d, N, F, s, r, g and m act on the message and return to the list
+    (r, g and m then open the editor, so the message is closed first); J
+    and K read the next and the previous message; h lists the keys that
+    apply. A
     key that can't act says why in the status row ('deleted: u undeletes',
     'not on the card: $ fetches it'), and nothing is printed; what a sync
     or a move says (its report, 'busy: a mail command is running in
     another shell', no network, 'not enough free memory for a sync') is on
-    the bottom line. Replying and writing aren't there yet: use the
-    commands above. With the card out the rows
+    the bottom line. With the card out the rows
     already shown stay and changes are refused ('the card isn't mounted
     (sd mount)'); with another card in, the reader closes ('mail: the card
     changed').
