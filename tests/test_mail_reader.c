@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/reader.c: the mail reader's list, a message read in the pager, and the keys that change
-// a message (docs/design/mail-reader.md §3 to §7), through the file layer over its card in memory
-// (src/fs/fs_mem.c; over ext4 as its twin). What is real: the full-screen host, the list and the
-// pager (src/edit), the mailbox, change.c, the render (mime_view.c) and the capture it runs under
-// (shell_core.c: a real shell, started on a fake channel and stepped with shell_poll(), with the
-// keys typed into it as a terminal sends them). What is the test's own: the terminal side of the
-// host (fsterm.c is the tiny terminal of termemu.h, so a test sees what is on the screen), the
-// mail lock, the accounts' store and the memory admission (mail_cmd.c and store.c need the board's
-// network and sealing), and the card's presence (so a card pulled out is a flag, and the card
-// layer's calls can be counted while it is "out").
+// src/mail/reader.c: the mail reader's list, a message read in the pager, the keys that change a
+// message, and `$` (a sync) and `s` (a move) (docs/design/mail-reader.md §3 to §7), through the
+// file layer over its card in memory (src/fs/fs_mem.c; over ext4 as its twin). What is real: the
+// full-screen host, the list and the pager (src/edit), the mailbox, change.c, the render
+// (mime_view.c), the capture they run under (shell_core.c: a real shell, started on a fake
+// channel and stepped with shell_poll(), with the keys typed into it as a terminal sends them),
+// and the commands' own code the reader runs: mail_cmd.c's sync and move, the sync engine and the
+// IMAP session, which reach the fake IMAP server (mail_fake_server.c) through a stand-in for TLS
+// (mail_reader_net.c). What is the test's own: the terminal side of the host (fsterm.c is the tiny
+// terminal of termemu.h, so a test sees what is on the screen), the accounts' store (the names the
+// test gives; mail_store_load() answers for the fake server), the card's presence (so a card
+// pulled out is a flag, and the card layer's calls can be counted while it is "out"), the clock,
+// and the memory (heap_free(): `low_memory` leaves the admission a few KB).
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -315,7 +318,7 @@ static void keys(const char *s) {
     settle();
 }
 
-#define ERASE "\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f"   // what a text prompt starts with, deleted
+#define ERASE "\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f"        // what a text prompt starts with
 #define LEFT  "\x1b[D"
 #define RIGHT "\x1b[C"
 #define CTRLC "\x03"
@@ -1511,7 +1514,7 @@ TEST(a_move_that_is_refused_says_so_and_the_row_stays) {
     folder(3);
     server(3);
     run_mail("mail");
-    keys("d" "k" "s");                                  // a marked row isn't moved, as for the other keys
+    keys("d" "k" "s");                                  // a marked row isn't moved either
     CHECK(says("deleted: u undeletes"));
     keys("j");
     keys("sNowhere\r");                                 // a folder the server doesn't list
@@ -1520,7 +1523,7 @@ TEST(a_move_that_is_refused_says_so_and_the_row_stays) {
     CHECK(shows(0, "Subject 3"));
     CHECK(!(state_rec(2)->state & MAIL_REC_MOVE));
     keys("s" ERASE "INBOX\r");                          // the folder it is in (the last answer is
-                                                        // there to edit: a typing mistake is mended)
+                                                        // there to mend a mistake in)
     job_ends();
     CHECK(says("that's the folder the message is in"));
     keys("s" ERASE "\r");                               // no name
