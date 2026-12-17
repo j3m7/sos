@@ -300,18 +300,18 @@ TEST(the_console_only_words_are_the_ones_the_design_lists) {
 // §8's gates, pinned to the function (or the form) that holds them. The counts per file above
 // would pass a gate swapped for another in the same file (`config reset` on the root helper and
 // `glitch` on the console's), or one removed here and added there. For the files whose commands
-// no host test runs (shell.c, sdcard.c, the card's dirtable and fsops code, wifi_cmd.c,
-// time_cmd.c, the PSRAM and ext4 test commands) every function holding a gate is listed with
-// how many of each helper it holds, and a command with several forms in one function
-// (`wifi`, `sd mount` and `sd unmount`) lists the form: the first helper after its words.
+// no host test runs (shell.c, sdcard.c, wifi_cmd.c, time_cmd.c, the PSRAM and ext4 test
+// commands) every function holding a gate is listed with how many of each helper it holds, and
+// a command with several forms in one function (`wifi`, `sd mount` and `sd unmount`) lists the
+// form: the first helper after its words.
 typedef struct {
     const char *file, *function;
     unsigned require_root, require_console, is_root, is_console;
 } fn_gate_t;
 
 static const char *const fn_files[] = {
-    "shell/shell.c", "files/sdcard.c", "fs/fat/dirtable_board.c", "fs/fat/fsops.c",
-    "net/wifi_cmd.c", "time/time_cmd.c", "core/psramtest_board.c", "fs/ext4_test_board.c",
+    "shell/shell.c", "files/sdcard.c", "net/wifi_cmd.c", "time/time_cmd.c",
+    "core/psramtest_board.c", "fs/ext4_test_board.c",
 };
 
 static const fn_gate_t fn_expected[] = {
@@ -328,8 +328,6 @@ static const fn_gate_t fn_expected[] = {
     {"files/sdcard.c", "cmd_test", 0, 0, 1, 0},
     {"files/sdcard.c", "sdcard_command", 0, 0, 2, 0},
     {"fs/ext4_test_board.c", "ext4_command", 1, 0, 0, 0},
-    {"fs/fat/dirtable_board.c", "dirtable_board_command", 0, 0, 1, 0},
-    {"fs/fat/fsops.c", "prealloc", 0, 0, 1, 0},
     {"net/wifi_cmd.c", "cmd_dns", 1, 0, 0, 0},
     {"net/wifi_cmd.c", "cmd_ip", 1, 0, 0, 0},
     {"net/wifi_cmd.c", "wifi_command", 10, 0, 0, 0},
@@ -529,9 +527,6 @@ static const record_row_t record_expected[] = {
     {"files/sdcard.c", "sd: scan asked", "sd_scan_command(sh"},
     {"files/sdcard.c", "sd: probe asked", "sd_probe_command(sh"},
     {"files/sdcard.c", "sd: rbench asked", "rbench_dir(sh, arg2)"},
-    {"fs/fat/dirtable_board.c", "sd: directory tables on", "dirtable_ff_enable(0, 1)"},
-    {"fs/fat/dirtable_board.c", "sd: directory tables off", "dirtable_ff_enable(0, 0)"},
-    {"fs/fat/fsops.c", "sd: fsops prealloc", "f_open(&fill, LOG_PATH"},
     {"net/wifi_cmd.c", "wifi: connect asked", "wifi_reconnect();"},
     {"net/wifi_cmd.c", "wifi: iovar", "wifi_iovar_set(name, v)"},
     {"time/time_cmd.c", "nts: key exchange with", "nts_ke_start("},
