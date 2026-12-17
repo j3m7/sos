@@ -312,6 +312,7 @@ class Ssh(_Channel):
     """A shell over `ssh -T`."""
 
     def __init__(self, host, user=None, extra=()):
+        self.host, self.user, self.extra = host, user, tuple(extra)
         target = f"{user}@{host}" if user else host
         self.proc = subprocess.Popen(
             ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *extra, target],
@@ -319,8 +320,34 @@ class Ssh(_Channel):
         super().__init__(self.proc.stdout.fileno())
         self.fd_out = self.proc.stdin.fileno()
 
+    def _login_name(self):
+        """The name ssh logs in with: the one given, or the one ssh picks itself (its config's
+        `User`, else the local account), as `ssh -G` says."""
+        if self.user:
+            return self.user
+        try:
+            out = subprocess.run(["ssh", "-G", *self.extra, self.host], capture_output=True,
+                                 text=True, timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return "(the name ssh picks)"
+        for line in out.splitlines():
+            if line.startswith("user "):
+                return line.split(" ", 1)[1].strip()
+        return "(the name ssh picks)"
+
     def login(self):
-        self.wait_for(re.escape(PROMPT) + r"$", 20)
+        # A board refuses a name that is no user, and a key not listed for it, with the same
+        # "Permission denied" (docs/design/users.md §5.1): say what to look at, not just that
+        # the prompt never came.
+        text = self.wait_for(r"(?:" + re.escape(PROMPT) + r"$|Permission denied[^\n]*)", 20)
+        if "Permission denied" in text:
+            name = self._login_name()
+            raise Error(
+                f"ssh login to {self.host} refused for the name {name!r}: the board has no such "
+                "user, or this machine's key is not listed for it (the board does not say which). "
+                f"Without --user, ssh logs in as {name!r}. Give --user <name> for a user the key is "
+                "listed for (the board's console: `user` lists the users, `key list` the keys), "
+                "or add one: `user add <name>`, `key add <name> <key>`.")
         self.drain(quiet=0.5, limit=3.0)
 
     def close(self):

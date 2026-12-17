@@ -459,7 +459,7 @@ def main():
                     "board)")
     ap.add_argument("--host", help="the board's SSH address (default: its `host` in boards.conf, "
                     "else sos when the file lists at most one board)")
-    ap.add_argument("--user", default=None, help="SSH user (default: ssh's own choice)")
+    ap.add_argument("--user", default=None, help="SSH user: a user of the board, with the key listed for it (default: ssh's own choice)")
     ap.add_argument("--port", help="the console's serial port (default: the board's, by its "
                     "serial in boards.conf)")
     ap.add_argument("--no-console", action="store_true", help="SSH steps only")

@@ -6,7 +6,8 @@
 # the network. Exits with the number of failed checks (0 = all passed).
 #
 # Usage: tools/test/ssh-hw-test.sh [options] HOST
-#   -u USER          SSH user (default: $USER)
+#   -u USER          SSH user: a user of the board, whose key is listed for it (default: $USER,
+#                    the name ssh picks itself; the board needs a user of that name)
 #   -i KEY           private key authorized on the device (default: ssh's default identities)
 #   -k KNOWN_HOSTS   known_hosts file holding the device's host key (default: a temporary file,
 #                    filled from ssh-keyscan; the fingerprint is printed so it can be checked)
@@ -102,7 +103,8 @@ echo "host key: $fp"
 
 status=$(session -- uptime ssh mem logout)
 if ! grep -q '^sessions:' <<<"$status"; then
-    echo "login failed or unexpected output; is the key authorized and SOS running?" >&2
+    echo "login failed or unexpected output; is SOS running, and is the key listed for the user '$user'" >&2
+    echo "(the board's console: 'user' lists users, 'key list' the keys; -u picks another name)?" >&2
     printf '%s\n' "$status" | tail -5 >&2
     exit 2
 fi
@@ -132,13 +134,19 @@ methods=$(timeout 20 ssh -v -T "${ssh_opts[@]}" -o PubkeyAuthentication=no "nobo
 check "only publickey offered" '[[ $methods == publickey ]]' "offered: '$methods'"
 out=$(timeout 20 ssh -T "${base_opts[@]}" -o IdentitiesOnly=yes -i "$work/other_key" "$user@$host" true 2>&1)
 check "unknown key refused" 'grep -q "Permission denied" <<<"$out"' "$out"
-# Any user name logs in with a trusted key. The name is the client's text, so `ssh` shows only
-# its printable ASCII, other bytes as '?'. (OpenSSH won't send control characters in a user
-# name, so a UTF-8 name stands in for them: the same filter turns its two bytes into "??".)
-out=$( { sleep 1.5; printf 'ssh\n'; sleep 1; printf 'logout\n'; sleep 1; } |
-      timeout 20 ssh -T "${ssh_opts[@]}" $'any-\xc3\xa9-user'"@$host" 2>&1 | tr -d '\r')
-check "any user name accepted" 'grep -q "^sessions:" <<<"$out"' "$(tail -3 <<<"$out")"
-check "user name shown as printable ASCII" 'grep -q "any-??-user@" <<<"$out"' "$(grep '@' <<<"$out")"
+# The login name selects the user (docs/design/users.md §5.1): a name that is no user is refused
+# like a key that is not listed for it, with the same words, so the client learns nothing about
+# which users exist. A name with bytes outside printable ASCII (OpenSSH won't send control
+# characters in a user name, so UTF-8 stands in) is just another unknown name: refused, and the
+# board goes on serving the real user.
+out=$(timeout 20 ssh -T "${ssh_opts[@]}" "no-such-user-$$@$host" true 2>&1)
+check "unknown user name refused" 'grep -q "Permission denied" <<<"$out"' "$out"
+out2=$(timeout 20 ssh -T "${ssh_opts[@]}" -o IdentitiesOnly=yes -i "$work/other_key" "$user@$host" true 2>&1)
+check "the same words for a key that is not listed" '[[ ${out#*: } == "${out2#*: }" ]]' "$out / $out2"
+out=$(timeout 20 ssh -T "${ssh_opts[@]}" $'any-\xc3\xa9-user'"@$host" true 2>&1)
+check "a non-ASCII user name refused" 'grep -q "Permission denied" <<<"$out"' "$out"
+out=$(session -- ssh logout)
+check "the real user still logs in" 'grep -q "^sessions:" <<<"$out"' "$(tail -3 <<<"$out")"
 out=$(timeout 20 ssh -T "${ssh_opts[@]}" -o PubkeyAuthentication=no -o PreferredAuthentications=password "$user@$host" true 2>&1)
 check "password login refused" 'grep -q "Permission denied" <<<"$out"' "$out"
 
