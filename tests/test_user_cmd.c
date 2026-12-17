@@ -64,7 +64,7 @@ void log_msg(int priority, const char *fmt, ...) {
     strncat(logged, "\n", sizeof(logged) - strlen(logged) - 1);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; failed++; }
-bool shell_require_admin(shell_t *sh) {
+bool shell_require_root(shell_t *sh) {
     (void)sh;
     if (!is_admin) {
         admin_refusals++;

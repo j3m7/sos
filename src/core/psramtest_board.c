@@ -878,7 +878,7 @@ void psram_command(shell_t *sh, char *args) {
         status(sh);
         return;
     }
-    if (!sh->io->admin) {                  // as pin: SHELL_ADMIN only hides it from Tab
+    if (!shell_is_root(sh)) {              // as pin: SHELL_ROOT only hides it from Tab
         shell_eprintf(sh, "psram: console only (it writes flash and holds core 1 and the main "
                       "loop)\n");
         shell_job_failed(sh);

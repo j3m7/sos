@@ -33,11 +33,10 @@ char **files_copy_names(int n, const char *const *names);
 // The single place deciding whether a path on the card may be changed: called with the
 // absolute path before every write, create, delete, rename (both names), mkdir and attribute
 // change, by the shell file commands (`sh`: the session's shell) and SFTP (`sh` NULL). /sys, /var
-// itself and /var/conf (path_is_protected()) may only be changed from an admin shell (the
-// console).
+// itself and /var/conf (path_is_protected()) may only be changed from the console.
 bool files_write_allowed(const shell_t *sh, const char *path);
 
-// Who a shell is to the file layer (src/fs/fs.h): FS_CONSOLE for an admin shell (the console),
+// Who a shell is to the file layer (src/fs/fs.h): FS_CONSOLE for the console,
 // FS_USER for any other and for no shell, so that the layer's write check refuses what
 // files_write_allowed() refuses for the same shell.
 const fs_cred_t *files_cred(const shell_t *sh);

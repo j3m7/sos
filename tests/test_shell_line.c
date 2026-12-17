@@ -109,7 +109,7 @@ static const shell_io_t io_user = {         // an SSH session without a pty, wit
 static const shell_io_t io_admin = {        // the console: its lock (login_gate below), and
                                             // Tab offers admin commands too
     .name = "console", .read = fake_read, .write = fake_write, .logout = NULL, .crlf = false,
-    .admin = true,
+    .console = true,
 };
 
 // --- fake command module ---------------------------------------------------------------------
@@ -821,7 +821,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         return true;
     }
     if (!strcmp(argv[0], "needadmin")) {    // checks the channel's rights itself, as shell.c's
-        if (!sh->io->admin) {               // configuration commands do (not flagged)
+        if (!sh->io->console) {               // configuration commands do (not flagged)
             shell_eprintf(sh, "configuration can only be changed on the serial console\n");
             shell_job_failed(sh);
         } else {
@@ -1067,7 +1067,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
 #define C(name) {name, NULL, NULL, NULL, 0}
 static const shell_word_t t_levels[] = {W("err"), W("warning"), {0}};
 static const shell_word_t t_time[] = {
-    {"sync", (const shell_word_t[]){{"sntp", NULL, SHELL_ADMIN}, {0}}, 0},
+    {"sync", (const shell_word_t[]){{"sntp", NULL, SHELL_ROOT}, {0}}, 0},
     {"server", (const shell_word_t[]){W("default"), {0}}, 0},
     {"secret", NULL, SHELL_HIDDEN},
     W("stats"),
@@ -1092,7 +1092,7 @@ static const shell_word_t t_key[] = {{"del", SHELL_VALUES_OF(t_keys), 0}, {0}};
 static const shell_word_t t_log[] = {{"console", t_levels, 0}, {"history", t_levels, 0}, {0}};
 static const shell_cmd_t t_commands[] = {
     C("help"), C("hostname"), {"timectl", NULL, NULL, t_time, 0},
-    {"setup", NULL, NULL, NULL, SHELL_ADMIN}, {"?", NULL, NULL, NULL, SHELL_HIDDEN},
+    {"setup", NULL, NULL, NULL, SHELL_ROOT}, {"?", NULL, NULL, NULL, SHELL_HIDDEN},
     {"web", NULL, NULL, t_http, 0},
     {"key", NULL, NULL, t_key, 0}, {0}};
 static const shell_word_t t_lua[] = {{"-b", NULL, SHELL_PATH}, W("ps"), {0}};
@@ -1133,7 +1133,7 @@ static const shell_cmd_t t_script[] = {
     H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"), H("nap"), H("napev"), H("napr"),
     H("rawnap"),
     {"time", NULL, NULL, NULL, SHELL_PREFIX | SHELL_HIDDEN},
-    {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN}, {0}};
+    {"admincmd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, t_script, NULL};
 static bool no_tables;          // as on a locked console
 

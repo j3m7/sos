@@ -84,7 +84,7 @@ add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
 find_program(PYTHON3_EXE python3)
 if (PYTHON3_EXE)
     add_test(NAME lint_messages COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-messages.py ${SOS_ROOT})
-    # tools/lint-console-only.py: a SHELL_ADMIN command's page marks it console only (#542).
+    # tools/lint-console-only.py: a SHELL_ROOT command's page marks it console only (#542).
     add_test(NAME lint_console_only COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-console-only.py ${SOS_ROOT})
     # tools/lint-fs-headers.py: FatFs's and lwext4's headers stay inside src/fs (#1198), on the
     # tree and on planted files.

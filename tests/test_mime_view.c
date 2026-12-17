@@ -60,9 +60,9 @@ void shell_job_failed(shell_t *sh) {
     failed_calls++;
 }
 
-// files.c's rule: the console's cred for an admin shell, else a user's.
+// files.c's rule: the console's cred for the console, else a user's.
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh && sh->io && sh->io->admin ? &FS_CONSOLE : &FS_USER;
+    return sh && sh->io && sh->io->console ? &FS_CONSOLE : &FS_USER;
 }
 
 // The command's output, for MIME_VIEW_OUTPUT: what shell_write() got, and how much it takes a
@@ -679,7 +679,7 @@ TEST(the_view_file_goes_as_the_shell) {
     if (fs_stat(&FS_SYSTEM, "/var/conf", &st) != FS_OK)
         CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/conf"), FS_OK);
     put_file(MSG, m, sizeof(m) - 1);
-    static const shell_io_t console_io = {.name = "console", .admin = true};
+    static const shell_io_t console_io = {.name = "console", .console = true};
     shell_t user = {0}, console = {.io = &console_io};
     shell_t *as[2] = {&user, &console};
     for (int k = 0; k < 2; k++) {

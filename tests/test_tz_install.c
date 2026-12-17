@@ -133,7 +133,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 static sos_config_t config;
 sos_config_t *settings(void) { return &config; }
-bool shell_require_admin(shell_t *sh) { return sh->io->admin; }
+bool shell_require_root(shell_t *sh) { return sh->io->console; }
 void shell_save_settings(shell_t *sh) { (void)sh; }
 void log_msg(int priority, const char *fmt, ...) { (void)priority, (void)fmt; }
 bool timesync_clock_set(void) { return false; }
@@ -147,7 +147,7 @@ uint32_t sdcard_generation(void) { return 1; }
 static int creds_asked;
 const fs_cred_t *files_cred(const shell_t *s) {
     creds_asked++;
-    return s && s->io && s->io->admin ? &FS_CONSOLE : &FS_USER;
+    return s && s->io && s->io->console ? &FS_CONSOLE : &FS_USER;
 }
 
 static int holds;                       // files_hold()s not yet given back
@@ -232,7 +232,7 @@ typedef struct {
     size_t len;
 } blob_t;
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
+static const shell_io_t io_console = {.name = "console", .console = true};
 static shell_t sh;
 static blob_t bundle, bundle_gz;        // the committed tz/zones.bundle and its .gz
 

@@ -93,7 +93,7 @@ const char *cron_port_crash(void) {
 
 const char *cron_port_session(const shell_t *sh) {
     static char name[48];
-    if (sh->io && sh->io->admin)
+    if (sh->io && sh->io->console)
         return "console";
     const char *who = chat_name(sh);
     snprintf(name, sizeof(name), "ssh %s", who ? who : "session");

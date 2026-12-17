@@ -143,7 +143,7 @@ static const shell_io_t console_io = {
     .write = console_write,
     .logout = console_logout,   // locks the console again (shell/login.h)
     .crlf = false,
-    .admin = true,              // physical access: may change the configuration
+    .console = true,            // physical access: the channel of a root shell (shell_is_root())
 };
 
 static shell_t console_shell;   // io is NULL until shell_bind(): the log won't redraw before that

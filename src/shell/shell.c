@@ -123,10 +123,19 @@
 
 // --- helpers -------------------------------------------------------------------------------------
 
-// Configuration changes need physical access: only the console channel is an admin channel.
-// (So the multi-step flows below, which keep their state in statics, only ever run there.)
-static bool require_admin(shell_t *sh) {
-    if (sh->io->admin)
+// Configuration changes need a root shell, and for now only the console is one. (So the multi-step flows below, which keep their state in statics, only
+// ever run there.)
+bool shell_require_root(shell_t *sh) {
+    if (shell_is_root(sh))
+        return true;
+    shell_eprintf(sh, "configuration can only be changed on the serial console\n");
+    shell_job_failed(sh);
+    return false;
+}
+
+// The same refusal for what stays on the console whoever the user is (users.md §8.2).
+bool shell_require_console(shell_t *sh) {
+    if (shell_is_console(sh))
         return true;
     shell_eprintf(sh, "configuration can only be changed on the serial console\n");
     shell_job_failed(sh);
@@ -144,10 +153,6 @@ static void save(shell_t *sh) {
     else
         shell_eprintf(sh, "error: saving to flash failed; the change will be lost at reboot\n");
     shell_job_failed(sh);
-}
-
-bool shell_require_admin(shell_t *sh) {
-    return require_admin(sh);
 }
 
 void shell_save_settings(shell_t *sh) {
@@ -423,9 +428,11 @@ static void cmd_help(shell_t *sh) {
 #else
     shell_printf(sh, "fetch <url> -     download into a pipe (Ctrl-C stops)\n");
 #endif
-    if (sh->io->admin) {
-        shell_printf(sh, "setup             guided configuration\n");
-        shell_printf(sh, "passwd            set or change the console password\n");
+    if (shell_is_root(sh)) {
+        if (shell_is_console(sh)) {         // what stays on the console, even for a root shell
+            shell_printf(sh, "setup             guided configuration\n");
+            shell_printf(sh, "passwd            set or change the console password\n");
+        }
         shell_printf(sh, "glitch watch|on <0-3>, glitch off|default  glitch detector: log triggers / reset on them (default: on 3)\n");
 #if SOS_HAVE_FILES
         shell_printf(sh, "log console|history|file <level>  set log levels (until reboot)\n");
@@ -452,7 +459,8 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "tls roots add <host>  find, check and trust a server's root\n");
 #endif
         shell_printf(sh, "pin [<n> [in [up|down|none] | out 0|1 | toggle | watch]]  read and set GPIO pins\n");
-        shell_printf(sh, "config reset      erase the configuration\n");
+        if (shell_is_console(sh))
+            shell_printf(sh, "config reset      erase the configuration\n");
         shell_printf(sh, "crash fault|stack|panic|hang  testing: stop the firmware that way\n");
 #if SOS_HAVE_FILES
         shell_printf(sh, "sd format [plain] erase and format the SD card as exFAT: encrypted\n");
@@ -642,7 +650,7 @@ static void cmd_temp_cal(shell_t *sh, const char *value) {
             shell_printf(sh, "chip temperature calibration: none (uncalibrated)\n");
         return;
     }
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     int ref = 0, raw = 0, offset = 0;
     if (strcmp(value, "off")) {
@@ -940,7 +948,7 @@ static void mem_stack_trace(shell_t *sh) {
 #endif
 
 static void cmd_mem_test(shell_t *sh, char *args) {
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     char *w1 = strtok(args, " "), *w2 = strtok(NULL, " "), *w3 = strtok(NULL, " ");
     char *w4 = strtok(NULL, " ");
@@ -1225,7 +1233,7 @@ static void show_rotation(shell_t *sh, const logfile_status_t *st) {
 // `log rotate [every <days>d | at <HH:MM>]`: rotate the log files now, or set when they rotate
 // (saved in the configuration). Console only: a rotation deletes the oldest files.
 static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     sos_config_t *cfg = settings();
     if (!what) {
@@ -1343,7 +1351,7 @@ static void cmd_log(shell_t *sh, char *args) {
     }
     // The log is the record of logins and configuration changes: a session can read it
     // (dmesg) but not turn it down.
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     // Logged before it applies: `log history err` would otherwise drop its own record.
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: log %s level %s (until reboot)", what, level);
@@ -1366,7 +1374,7 @@ static void set_field(shell_t *sh, const char *what, char *value, char *field, s
         shell_printf(sh, "%s: %s\n", what, field);
         return;
     }
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     const char *err = check(value);
     if (err) {
@@ -1464,7 +1472,7 @@ static void cmd_glitch(shell_t *sh, char *args) {
         glitch_status(sh);
         return;
     }
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     if (!strcmp(sub, "off") && !arg) {
         settings()->glitch_detector = CONFIG_GLITCH_DETECTOR_OFF;
@@ -1690,7 +1698,7 @@ static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
                                     "earlier run failed.)" : "");
         return;
     }
-    if (!require_admin(sh))
+    if (!shell_require_console(sh))
         return;
     if (burn_stopped) {
         shell_printf(sh, "An earlier run on this board ended in an error. Nothing more is "
@@ -1768,7 +1776,7 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
         shell_job_failed(sh);
         return;
     }
-    if (!sh->io->admin) {
+    if (!shell_is_console(sh)) {
         shell_eprintf(sh, "the root secret can only be cleared on the serial console\n");
         shell_job_failed(sh);
         return;
@@ -1791,7 +1799,7 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
 
 static void cmd_config(shell_t *sh, char *args) {
     if (args && !strcmp(args, "reset")) {
-        if (require_admin(sh)) {
+        if (shell_require_console(sh)) {
 #if SOS_HAVE_FILES
             shell_printf(sh, "This also destroys the owner secret that unlocks this board's "
                              "encrypted SD cards.\n");
@@ -2155,7 +2163,7 @@ static void on_current_password(shell_t *sh, char *answer, void *arg) {
 }
 
 static void cmd_passwd(shell_t *sh) {
-    if (!sh->io->admin) {
+    if (!shell_is_console(sh)) {
         shell_eprintf(sh, "the console password can only be changed on the serial console\n");
         shell_job_failed(sh);
         return;
@@ -2169,7 +2177,7 @@ static void cmd_passwd(shell_t *sh) {
 static void setup_network(shell_t *sh);
 
 static void cmd_setup(shell_t *sh) {
-    if (!require_admin(sh))
+    if (!shell_require_console(sh))
         return;
     shell_printf(sh, "SOS setup. Press Enter to keep the value in brackets, Ctrl-C to cancel.\n");
     // The console password comes first: a board isn't left set up with an open console.
@@ -2316,7 +2324,7 @@ static void run_load(shell_t *sh, char *args) {
     char *w2 = w1 ? strtok_r(NULL, " ", &save) : NULL;
     char *w3 = w2 ? strtok_r(NULL, " ", &save) : NULL;
     if (w1 && strcmp(w1, "polls") == 0 && !w3 && (!w2 || strcmp(w2, "reset") == 0) &&
-        !sh->io->admin) {
+        !shell_is_root(sh)) {
         // A reset would cut a measurement short, and each print is a long pass of its own.
         shell_eprintf(sh, "load polls: on the serial console only\n");
         shell_job_failed(sh);
@@ -2443,7 +2451,7 @@ static void crash_canary(shell_t *sh) {
 
 static void run_crash(shell_t *sh, char *args) {
     // Testing the fault record (core/fault.h): stops the firmware on purpose.
-    if (!require_admin(sh))
+    if (!shell_require_root(sh))
         return;
 #ifdef SOS_TEST_COMMANDS
     if (args && !strcmp(args, "brownout")) {
@@ -2610,7 +2618,7 @@ static void run_poweroff(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    if (halt && !sh->io->admin) {
+    if (halt && !shell_is_console(sh)) {
         shell_eprintf(sh, "poweroff --halt: on the serial console only ('poweroff' alone works "
                           "here: it unmounts the card and leaves the board running)\n");
         shell_job_failed(sh);
@@ -2792,7 +2800,7 @@ static void cmd_health(shell_t *sh, char *args) {
         return;
     }
     // They take the CPU for a while (and later phases' full checks, the card): console only.
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "checks can only be run on the serial console\n");
         shell_job_failed(sh);
         return;
@@ -2901,7 +2909,7 @@ static const shell_values_t man_topics = SHELL_VALUES_INIT(man_tab_topics);
 
 // `health run <name>`: the checks' names, with their latest status.
 static void tab_health_names(shell_t *sh, shell_value_fn fn, void *arg) {
-    if (!sh->io->admin)
+    if (!shell_is_root(sh))
         return;
     for (unsigned i = 0; i < health_count(); i++) {
         const health_entry_t *e = health_entry(i);
@@ -2919,7 +2927,7 @@ static const shell_word_t facilities[] = {
     W("none"), W("kern"), W("auth"), W("daemon"), W("user"), END};
 
 static const shell_word_t temp_words[] = {
-    {"cal", (const shell_word_t[]){{"off", NULL, SHELL_ADMIN}, END}, 0},
+    {"cal", (const shell_word_t[]){{"off", NULL, SHELL_ROOT}, END}, 0},
     END};
 static const shell_word_t dmesg_after_w[] = {{"-f", facilities, 0}, END};
 static const shell_word_t dmesg_words[] = {{"-f", facilities, 0}, {"-w", dmesg_after_w, 0}, END};
@@ -2928,46 +2936,46 @@ static const shell_word_t logger_words[] = {{"-p", levels, 0}, END};
 static const shell_word_t rotate_words[] = {W("every"), W("at"), END};
 #endif
 static const shell_word_t log_words[] = {
-    {"console", levels, SHELL_ADMIN}, {"history", levels, SHELL_ADMIN},
+    {"console", levels, SHELL_ROOT}, {"history", levels, SHELL_ROOT},
 #if SOS_HAVE_FILES
-    {"file", levels, SHELL_ADMIN}, {"rotate", rotate_words, SHELL_ADMIN},
+    {"file", levels, SHELL_ROOT}, {"rotate", rotate_words, SHELL_ROOT},
 #endif
     END};
-static const shell_word_t config_words[] = {{"reset", NULL, SHELL_ADMIN}, END};
+static const shell_word_t config_words[] = {{"reset", NULL, SHELL_CONSOLE}, END};
 static const shell_word_t sensitivities[] = {W("0"), W("1"), W("2"), W("3"), END};
 static const shell_word_t glitch_words[] = {
-    {"watch", sensitivities, SHELL_ADMIN}, {"on", sensitivities, SHELL_ADMIN},
-    {"off", NULL, SHELL_ADMIN},
-    {"default", NULL, SHELL_ADMIN}, {"trig", NULL, SHELL_ADMIN}, END};
+    {"watch", sensitivities, SHELL_ROOT}, {"on", sensitivities, SHELL_ROOT},
+    {"off", NULL, SHELL_ROOT},
+    {"default", NULL, SHELL_ROOT}, {"trig", NULL, SHELL_ROOT}, END};
 static const shell_word_t rootsecret_words[] = {
-    {"forget", NULL, SHELL_ADMIN},
-    {"burn", (const shell_word_t[]){W("plan"), W("rehearse"), END}, SHELL_ADMIN},
+    {"forget", NULL, SHELL_CONSOLE},
+    {"burn", (const shell_word_t[]){W("plan"), W("rehearse"), END}, SHELL_CONSOLE},
     END};
 #if SOS_HAVE_FILES
 #ifdef SOS_FS_EXT4
 static const shell_word_t sd_group_words[] = {
     {"mode", (const shell_word_t[]){W("off"), W("close"), W("sync"), W("default"), END},
-     SHELL_ADMIN},
-    {"size", (const shell_word_t[]){W("default"), END}, SHELL_ADMIN},
-    {"age", (const shell_word_t[]){W("default"), END}, SHELL_ADMIN},
-    {"blocks", (const shell_word_t[]){W("default"), END}, SHELL_ADMIN},
-    {"default", NULL, SHELL_ADMIN},
+     SHELL_ROOT},
+    {"size", (const shell_word_t[]){W("default"), END}, SHELL_ROOT},
+    {"age", (const shell_word_t[]){W("default"), END}, SHELL_ROOT},
+    {"blocks", (const shell_word_t[]){W("default"), END}, SHELL_ROOT},
+    {"default", NULL, SHELL_ROOT},
     END};
 #endif
 static const shell_word_t sd_words[] = {
     W("info"),
     W("speed"),
-    {"test", NULL, SHELL_ADMIN},
-    {"format", (const shell_word_t[]){W("plain"), END}, SHELL_ADMIN},
-    {"mount", NULL, SHELL_ADMIN},
-    {"unmount", NULL, SHELL_ADMIN},
-    {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ADMIN},
+    {"test", NULL, SHELL_ROOT},
+    {"format", (const shell_word_t[]){W("plain"), END}, SHELL_ROOT},
+    {"mount", NULL, SHELL_ROOT},
+    {"unmount", NULL, SHELL_ROOT},
+    {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ROOT},
 #ifdef SOS_FS_EXT4
     {"group", sd_group_words, 0},
 #endif
 #ifdef SOS_TEST_COMMANDS
     {"fault", (const shell_word_t[]){W("fail"), W("reboot"), W("read"), W("off"), END},
-     SHELL_ADMIN},
+     SHELL_ROOT},
 #endif
     END};
 #endif
@@ -2998,19 +3006,19 @@ static const shell_word_t mem_limit_words[] = {
     {"tar", mem_limit_value_words, 0}, {"gzip-window", mem_limit_value_words, 0},
     {"gzip-mem", mem_limit_value_words, 0}, W("reset"), END};
 static const shell_word_t mem_words[] = {
-    {"hold", mem_hold_words, SHELL_ADMIN}, {"release", mem_release_words, SHELL_ADMIN},
-    {"largest", NULL, SHELL_ADMIN}, {"stack", mem_stack_words, SHELL_ADMIN},
-    {"limit", mem_limit_words, SHELL_ADMIN}, END};
+    {"hold", mem_hold_words, SHELL_ROOT}, {"release", mem_release_words, SHELL_ROOT},
+    {"largest", NULL, SHELL_ROOT}, {"stack", mem_stack_words, SHELL_ROOT},
+    {"limit", mem_limit_words, SHELL_ROOT}, END};
 #endif
 static const shell_word_t health_words[] = {
-    {"run", SHELL_VALUES_OF(health_names), SHELL_ADMIN},
-    {"full", NULL, SHELL_ADMIN},
+    {"run", SHELL_VALUES_OF(health_names), SHELL_ROOT},
+    {"full", NULL, SHELL_ROOT},
 #ifdef SOS_TEST_COMMANDS
-    {"inject", NULL, SHELL_ADMIN | SHELL_HIDDEN},
+    {"inject", NULL, SHELL_ROOT | SHELL_HIDDEN},
     {"state-dump", NULL, SHELL_HIDDEN},
-    {"heap-walk", NULL, SHELL_ADMIN | SHELL_HIDDEN},
-    {"history-fill", NULL, SHELL_ADMIN | SHELL_HIDDEN},
-    {"trng-dump", NULL, SHELL_ADMIN | SHELL_HIDDEN},
+    {"heap-walk", NULL, SHELL_ROOT | SHELL_HIDDEN},
+    {"history-fill", NULL, SHELL_ROOT | SHELL_HIDDEN},
+    {"trng-dump", NULL, SHELL_ROOT | SHELL_HIDDEN},
 #endif
     END};
 static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W("hang"),
@@ -3019,11 +3027,11 @@ static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W
 #endif
                                            END};
 static const shell_word_t uptime_words[] = {W("history"), END};
-static const shell_word_t poweroff_words[] = {{"--halt", NULL, SHELL_ADMIN}, END};
+static const shell_word_t poweroff_words[] = {{"--halt", NULL, SHELL_CONSOLE}, END};
 #ifdef SOS_TEST_COMMANDS
 static const shell_word_t load_polls_words[] = {W("reset"), END};
 static const shell_word_t load_words[] = {
-    {"polls", load_polls_words, SHELL_ADMIN | SHELL_HIDDEN}, END};
+    {"polls", load_polls_words, SHELL_ROOT | SHELL_HIDDEN}, END};
 #define LOAD_WORDS load_words
 #else
 #define LOAD_WORDS NULL
@@ -3064,10 +3072,10 @@ static const shell_cmd_t commands[] = {
     {"glitch", cmd_glitch, NULL, glitch_words, 0},
     {"health", cmd_health, NULL, health_words, 0},
 #ifdef SOS_PSRAM_TEST
-    {"psram", psram_command, NULL, NULL, SHELL_ADMIN},     // docs/design/psram.md §8
+    {"psram", psram_command, NULL, NULL, SHELL_ROOT},     // docs/design/psram.md §8
 #endif
 #ifdef SOS_EXT4_TEST
-    {"ext4", ext4_command, NULL, NULL, SHELL_ADMIN},       // docs/design/ext4.md §9
+    {"ext4", ext4_command, NULL, NULL, SHELL_ROOT},       // docs/design/ext4.md §9
 #endif
     {"bootkey", run_bootkey, NULL, NULL, 0},
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},
@@ -3094,13 +3102,13 @@ static const shell_cmd_t commands[] = {
 #endif
     {"http", http_command, NULL, http_words, 0},
     {"fetch", NULL, fetch_command, NULL, SHELL_PATH},
-    {"passwd", run_passwd, NULL, NULL, SHELL_ADMIN},
-    {"pin", pin_command, NULL, NULL, SHELL_ADMIN},
-    {"setup", run_setup, NULL, NULL, SHELL_ADMIN},
+    {"passwd", run_passwd, NULL, NULL, SHELL_CONSOLE},
+    {"pin", pin_command, NULL, NULL, SHELL_ROOT},
+    {"setup", run_setup, NULL, NULL, SHELL_CONSOLE},
     {"logout", run_logout, NULL, NULL, SHELL_SCREEN},     // ends the session: the foreground's
     {"clear", clear_command, NULL, NULL, 0},
     {"exit", run_logout, NULL, NULL, SHELL_SCREEN},
-    {"crash", run_crash, NULL, crash_words, SHELL_ADMIN | SHELL_HIDDEN},
+    {"crash", run_crash, NULL, crash_words, SHELL_ROOT | SHELL_HIDDEN},
     {"grep", NULL, run_grep, NULL, SHELL_PATH | SHELL_GLOB},       // also stages: Tab offers them after "| "
     {"head", NULL, run_head, NULL, SHELL_PATH | SHELL_GLOB},
 #if SOS_HAVE_FILES
@@ -3146,7 +3154,7 @@ const shell_cmd_t *const *shell_all_tables(void) {
 }
 
 const shell_cmd_t *const *shell_command_tables(const shell_t *sh) {
-    if (sh->io->admin && login_locked())        // nothing to offer before the password
+    if (sh->io->console && login_locked())        // nothing to offer before the password
         return NULL;
     return command_tables;
 }

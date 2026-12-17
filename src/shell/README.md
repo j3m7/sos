@@ -3,7 +3,8 @@
 Every channel gets its own `shell_t`: the USB/UART console, and one per SSH session. Shells
 share nothing, each with its own line buffer, working directory and running job. The channel is
 a `shell_io_t`, with a non-blocking `read()`, a `write()`, an optional `logout()`, newline
-translation (`crlf`), and `admin` (true for the console only).
+translation (`crlf`), and `console` (true for the serial console only, a fact about the channel; what a shell may do
+is `shell_is_root()` and `shell_is_console()`).
 
 ## `shell_core.c`: line editing and control (pure C, host tested)
 
@@ -77,8 +78,8 @@ translation (`crlf`), and `admin` (true for the console only).
   C, host tested) walks the words before it, a command and then the words that may follow
   (`shell_word_t`), and offers the names that start with it. One match: the rest of it and a
   space. Several: as far as they agree; when they agree no further, a bell, and a second Tab in
-  a row lists them in columns and redraws the line. `SHELL_ADMIN` words are offered only on an
-  admin channel, `SHELL_HIDDEN` ones never. At a question, only if it has a completer
+  a row lists them in columns and redraws the line. `SHELL_ROOT` and `SHELL_CONSOLE` words are
+  offered only to a shell that may run them (`shell_rights()`), `SHELL_HIDDEN` ones never. At a question, only if it has a completer
   (`shell_ask_complete()`, refused for a secret one): the whole answer, spaces included, from
   that function (`complete_answer()`); the SSID questions use the names a scan hears.
   `shell_ask_complete_words()` completes only the last word instead (single-word values, a space

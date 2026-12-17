@@ -283,7 +283,7 @@ static const shell_io_t session_io = {
     .write = session_write,
     .logout = session_logout,
     .crlf = true,               // raw channel: no stdio CRLF translation
-    .admin = false,             // configuration changes only on the console
+    .console = false,           // configuration changes only on the console
     .write_space = session_write_space,
     .out_backlog = session_out_backlog,
     .room_wake = session_room_wake,
@@ -762,7 +762,7 @@ void sshd_status(shell_t *sh) {
             continue;
         char t[16];
         duration(t, sizeof(t), now - d->detached_us);
-        bool mine = sh->io->admin || (self && detach_key_matches(d, self->key, self->key_len));
+        bool mine = shell_is_root(sh) || (self && detach_key_matches(d, self->key, self->key_len));
         shell_printf(sh, "    d%u %-36s %-10s %-5s %s%s%s\n", n + 1, d->who, "detached", t,
                      detach_state(d), mine ? "  " : "", mine ? shell_last_command(&d->sh) : "");
     }

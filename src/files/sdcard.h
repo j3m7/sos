@@ -16,8 +16,8 @@
 #include "shell/shell.h"
 
 // `sd [info|test [KB [keep]]|speed [MHz]|format [plain]|mount|unmount|check [fix]|group ...]`;
-// test, speed <MHz>, format, mount, unmount, check and a change with group need an admin channel. While `sd check` or
-// `sd check fix` runs (docs/design/sd-check.md), its question included, the others refuse.
+// test, speed <MHz>, format, mount, unmount, check and a change with group need a root shell.
+// While `sd check` or `sd check fix` runs (docs/design/sd-check.md), its question included, the others refuse.
 void sdcard_command(shell_t *sh, char *args);
 
 // Mount the card if it isn't yet (initializing the driver first). Says why on failure: to `sh`,
