@@ -4,7 +4,8 @@
 // Writing a file SOS keeps (docs/design/fs-layout.md §4): staged in the staging directory of its
 // tree, then moved into place, so a power cut leaves either the old file or the new one, and a
 // sweep at mount settles whatever a cut left. Pure C over the file layer (src/fs/fs.h), host
-// tested over its FatFs backend with power cut at every sector write (tests/test_stage.c).
+// tested over its card in memory and, with power cut after every write, an ext4 RAM disk
+// (tests/test_stage.c and its twin).
 //
 // The staging directory has the protection of its target (a staged file can't be swapped by
 // someone who couldn't write the target):
