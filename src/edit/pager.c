@@ -793,8 +793,9 @@ static void begin_frame(void *ctx) {
 // through the window. The walk to col_off stays inside the line, so it reads at most 2L. A unit
 // cut by a split at end shows as the invalid bytes it then is (screen_unit()). The matches
 // of the last search are in reverse video: switched on and off only beside a unit that is shown
-// (so a row's escapes stay within SCREEN_ROW_BYTES however many matches are scrolled off to the
-// left), and always off at the row's end, so a match cut by the edge leaves nothing inverted.
+// (so a row's escapes stay within SCREEN_ROW_BYTES_FOR() its columns however many matches are
+// scrolled off to the left), and always off at the row's end, so a match cut by the edge leaves
+// nothing inverted.
 static size_t text_row(pager_t *p, size_t pos, size_t end, char *out, size_t n) {
     size_t col = 0, left = p->col_off, right = left + (size_t)p->scr.cols;
     size_t qn = strlen(p->last_find), lit_end = pos;   // matches cover [.., lit_end)

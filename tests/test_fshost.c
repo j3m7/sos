@@ -71,23 +71,76 @@ void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) 
     job_key = key;
     job_arg = arg;
 }
-static int host_blocks;                     // the host's block, while it is held
-static heap_class_t host_class = HEAP_FAST;
-void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
-    (void)tag;
+// The host's blocks (itself and its row scratch), each of exactly the bytes asked for, so the
+// sanitizer catches a row that outgrows the scratch.
+#define NBLOCK 8
+static struct {
+    void *p;
+    size_t n;
+} blocks[NBLOCK];
+static int host_blocks;                     // blocks held
+static int host_allocs;                     // blocks asked for, refused ones too
+static heap_class_t host_class = HEAP_FAST; // the class of the last one asked for
+static size_t refuse_over;                  // refuse a block bigger than this (0: none)
+static int refuse_nth;                      // refuse the nth block asked for from now (0: none)
+static int released_dirty;                  // blocks given back with something still in them
+static size_t last_released;                // the size of the last block given back
+static int reserved_allocs;                 // ... of them, those that keep the heap's reserve
+static void *take(heap_tag_t tag, heap_class_t cls, size_t n, int fill) {
+    CHECK_EQ(tag, HEAP_EDIT);
     host_class = cls;
-    host_blocks++;
-    return calloc(1, n);
+    host_allocs++;
+    if (refuse_over && n > refuse_over)
+        return NULL;
+    if (refuse_nth && !--refuse_nth)
+        return NULL;
+    for (int i = 0; i < NBLOCK; i++)
+        if (!blocks[i].p) {
+            blocks[i].p = malloc(n);
+            if (!blocks[i].p)
+                abort();
+            memset(blocks[i].p, fill, n);
+            blocks[i].n = n;
+            host_blocks++;
+            return blocks[i].p;
+        }
+    abort();
+}
+void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    return take(tag, cls, n, 0);
+}
+// Only from above the heap's reserve, on the board (heaptag.h); not zeroed.
+void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    reserved_allocs++;
+    return take(tag, cls, n, 0x5a);
 }
 void heap_release(heap_tag_t tag, void *p) {
-    (void)tag;
-    if (p)
-        host_blocks--;
-    free(p);
+    CHECK_EQ(tag, HEAP_EDIT);
+    for (int i = 0; i < NBLOCK; i++)
+        if (p && blocks[i].p == p) {
+            for (size_t k = 0; k < blocks[i].n; k++)
+                if (((const unsigned char *)p)[k]) {
+                    released_dirty++;
+                    break;
+                }
+            last_released = blocks[i].n;
+            blocks[i].p = NULL;
+            host_blocks--;
+            free(p);
+            return;
+        }
+    CHECK(!p);                              // only what was taken
+}
+// The size of the block at p (0: not one held).
+static size_t block_size(const void *p) {
+    for (int i = 0; i < NBLOCK; i++)
+        if (p && blocks[i].p == p)
+            return blocks[i].n;
+    return 0;
 }
 
 // The channel: everything written, and where the last frame left off.
-static char screen_out[1 << 16];
+static char screen_out[1 << 18];
 static size_t screen_len;
 static void out_write(void *ctx, const char *buf, int len) {
     (void)ctx;
@@ -110,6 +163,7 @@ typedef struct {
     char name[16];
     screen_t scr;
     char row_text[64];
+    bool fill;                          // its rows take every byte a row of its width may
     int rows, cols;                     // its last resize
     int result;                         // the last result from a view above (-1: none)
     prompt_t prompt;                    // its bottom line: the host's messages
@@ -117,6 +171,7 @@ typedef struct {
     int log_waiting;
     uint64_t due;                       // what its step returns
     int steps;
+    int frames;                         // frames started
     bool close_in_step, open_in_step;   // its next step closes it, or opens another
     int stops, cancelled;
     const char *say;                    // what it says as it closes
@@ -136,11 +191,15 @@ static int index_of(const fake_t *f) {
 }
 
 static void begin(void *ctx) {
-    (void)ctx;
+    ((fake_t *)ctx)->frames++;
 }
 static size_t render(void *ctx, int r, char *out) {
     fake_t *f = ctx;
     size_t n = screen_row_start(r, out);
+    if (f->fill) {
+        memset(out + n, 'x', SCREEN_ROW_BYTES_FOR(f->scr.cols) - n);
+        return SCREEN_ROW_BYTES_FOR(f->scr.cols);
+    }
     return screen_put(out, n, f->row_text, strlen(f->row_text));
 }
 static void cursor(void *ctx, int *row, int *col, bool *shown) {
@@ -273,7 +332,12 @@ static fake_t *start_on(const shell_io_t *on) {
     failed = false;
     pass_room = 4096;
     now = 1000 * MS;
-    host_blocks = 0;
+    CHECK_EQ(host_blocks, 0);               // the last test gave everything back
+    CHECK_EQ(released_dirty, 0);            // ... zeroed
+    host_allocs = 0;
+    reserved_allocs = 0;
+    refuse_over = 0;
+    refuse_nth = 0;
     fake_t *f = new_fake("base");
     fshost_t *h = fshost_new();
     CHECK(h != NULL);
@@ -572,6 +636,365 @@ TEST(the_terminal_time_can_come_first) {
     job(&sh, job_arg, true);
 }
 
+// --- the row scratch's size (#1332) --------------------------------------------------------------
+
+static void resize_to(unsigned short rows, unsigned short cols) {
+    key(KEY_RESIZED);
+    now += FSHOST_IDLE_US;
+    pass();                                 // the question again
+    answer_size(rows, cols);
+}
+
+// Passes until the top view's frame is out.
+static void draw_all(fake_t *f) {
+    for (int i = 0; i < 1000 && !screen_drawn(&f->scr); i++)
+        pass();
+    CHECK(screen_drawn(&f->scr));
+}
+
+static size_t count(char c) {
+    size_t n = 0;
+    for (size_t i = 0; i < screen_len; i++)
+        n += screen_out[i] == c;
+    return n;
+}
+
+// The host starts with a row scratch for 80 columns, a block of its own beside the host's, and
+// both go back zeroed. A view's rows may take every byte their width allows.
+TEST(the_row_scratch_starts_at_80_columns) {
+    fake_t *base = start();
+    fshost_t *h = host();
+    CHECK_EQ(host_blocks, 2);
+    CHECK_EQ(reserved_allocs, 0);           // taken before the views size their own memory
+    CHECK_EQ(h->row_cols, 80);
+    CHECK_EQ(block_size(h->row), SCREEN_ROW_BYTES_FOR(80));
+    CHECK_EQ(block_size(h->row), 1300u);
+    CHECK(block_size(h) < 4096);            // the host without its scratch
+    CHECK(base->scr.row == h->row);
+    CHECK_EQ(base->scr.row_cols, 80);
+    base->fill = true;
+    screen_changed(&base->scr);
+    screen_len = 0;
+    draw_all(base);
+    // every row whole, less its positioning (9 bytes on rows 1 to 9, 10 from there)
+    CHECK_EQ(count('x'), 24 * SCREEN_ROW_BYTES_FOR(80) - (9 * 9 + 15 * 10));
+    key('q');
+    CHECK(!pass());
+    CHECK_EQ(host_blocks, 0);
+    CHECK_EQ(released_dirty, 0);
+}
+
+// No block for the scratch: no host, and its own block is given back.
+TEST(a_host_without_a_row_scratch_is_not_made) {
+    start();
+    job(&sh, job_arg, true);
+    CHECK_EQ(host_blocks, 0);
+    host_allocs = 0;
+    refuse_nth = 2;                         // the host's own, then the scratch: refused
+    CHECK(fshost_new() == NULL);
+    CHECK_EQ(host_allocs, 2);
+    CHECK_EQ(host_blocks, 0);
+    CHECK_EQ(released_dirty, 0);
+    refuse_nth = 1;                         // not even the host's own
+    CHECK(fshost_new() == NULL);
+    CHECK_EQ(host_allocs, 3);
+    CHECK_EQ(host_blocks, 0);
+    fshost_t *h = fshost_new();             // and with both, one that is never run
+    CHECK(h != NULL);
+    CHECK_EQ(host_blocks, 2);
+    fshost_discard(h);
+    CHECK_EQ(host_blocks, 0);
+    CHECK_EQ(released_dirty, 0);
+}
+
+// A wider terminal: a bigger scratch for every view on the stack, the old one given back zeroed,
+// and rows of the new width fit.
+TEST(a_wider_terminal_gets_a_bigger_row_scratch) {
+    fake_t *base = start();
+    key('o');
+    fake_t *up = &fakes[1];
+    pass();
+    fshost_t *h = host();
+    last_released = 0;
+    resize_to(30, 200);
+    CHECK_EQ(h->row_cols, 200);
+    CHECK_EQ(block_size(h->row), SCREEN_ROW_BYTES_FOR(200));
+    CHECK_EQ(reserved_allocs, 1);           // after the views' own memory: above the reserve only
+    CHECK_EQ(host_class, HEAP_INTERNAL);
+    CHECK_EQ(last_released, SCREEN_ROW_BYTES_FOR(80));
+    CHECK_EQ(released_dirty, 0);
+    CHECK_EQ(host_blocks, 2);
+    CHECK_EQ(up->cols, 200);
+    CHECK_EQ(base->cols, 200);
+    CHECK_EQ(up->scr.cols, 200);
+    CHECK_EQ(base->scr.cols, 200);
+    CHECK(up->scr.row == h->row);
+    CHECK(base->scr.row == h->row);         // the covered view too: it draws when uncovered
+    CHECK_EQ(up->prompt.msg[0], '\0');
+    up->fill = base->fill = true;
+    screen_len = 0;
+    draw_all(up);
+    CHECK(count('x') > 30 * (SCREEN_ROW_BYTES_FOR(200) - 12));
+    key('q');
+    pass();                                 // the close
+    draw_all(base);                         // drawn whole at the new width
+    key('o');                               // a view opened now is as wide
+    CHECK_EQ(fakes[2].cols, 200);
+    CHECK(fakes[2].scr.row == h->row);
+    CHECK_EQ(fakes[2].scr.row_cols, 200);
+    job(&sh, job_arg, true);
+    CHECK_EQ(host_blocks, 0);
+    CHECK_EQ(released_dirty, 0);
+}
+
+// A terminal wider than a screen can be: the scratch of the widest screen, no more.
+TEST(the_row_scratch_stops_at_the_widest_screen) {
+    fake_t *base = start();
+    fshost_t *h = host();
+    resize_to(50, 1000);
+    CHECK_EQ(h->row_cols, SCREEN_COLS_MAX);
+    CHECK_EQ(block_size(h->row), SCREEN_ROW_BYTES);
+    CHECK_EQ(base->cols, SCREEN_COLS_MAX);
+    CHECK_EQ(base->prompt.msg[0], '\0');    // the screen's limit, not the heap's: nothing to say
+    base->fill = true;
+    draw_all(base);
+    job(&sh, job_arg, true);
+    CHECK_EQ(released_dirty, 0);
+}
+
+// The heap has no bigger block: the old scratch stays, the views get the new height at the old
+// width, the top one says why, and the screen still draws. The next size answer asks again.
+TEST(a_bigger_row_scratch_refused_keeps_the_old_width) {
+    fake_t *base = start();
+    key('o');
+    fake_t *up = &fakes[1];
+    pass();
+    fshost_t *h = host();
+    const char *row = h->row;
+    refuse_over = SCREEN_ROW_BYTES_FOR(80);
+    resize_to(30, 200);
+    CHECK(h->row == row);
+    CHECK_EQ(h->row_cols, 80);
+    CHECK_EQ(host_blocks, 2);
+    CHECK_EQ(up->rows, 30);
+    CHECK_EQ(up->cols, 80);
+    CHECK_EQ(base->rows, 30);
+    CHECK_EQ(base->cols, 80);
+    CHECK_EQ(reserved_allocs, 1);
+    CHECK_EQ(up->prompt.msg[0], '\0');      // said by the next step
+    CHECK_EQ(h->cols_refused, 200);
+    draw_all(up);
+    CHECK(!strcmp(up->prompt.msg, "not enough free memory to draw 200 columns: using 80"));
+    CHECK_EQ(base->prompt.msg[0], '\0');
+    CHECK_EQ(h->cols_refused, 0);           // once
+    up->fill = true;
+    screen_changed(&up->scr);
+    screen_len = 0;
+    draw_all(up);
+    CHECK(count('x') > 30 * (SCREEN_ROW_BYTES_FOR(80) - 12));
+    // A view opened meanwhile is as wide as the scratch, whatever the terminal.
+    key('o');
+    CHECK_EQ(fakes[2].rows, 30);
+    CHECK_EQ(fakes[2].cols, 80);
+    key('q');
+    pass();
+    pass();
+    // Asked again with the next size, and refused again: said again.
+    prompt_message(&up->prompt, "");
+    resize_to(30, 500);
+    CHECK_EQ(h->row_cols, 80);
+    pass();
+    CHECK(!strcmp(up->prompt.msg, "not enough free memory to draw 400 columns: using 80"));
+    // The heap has it now.
+    prompt_message(&up->prompt, "");
+    refuse_over = 0;
+    resize_to(30, 200);
+    CHECK_EQ(h->row_cols, 200);
+    CHECK_EQ(block_size(h->row), SCREEN_ROW_BYTES_FOR(200));
+    CHECK_EQ(up->cols, 200);
+    CHECK_EQ(base->cols, 200);
+    pass();
+    CHECK_EQ(up->prompt.msg[0], '\0');
+    draw_all(up);
+    job(&sh, job_arg, true);
+    CHECK_EQ(host_blocks, 0);
+    CHECK_EQ(released_dirty, 0);
+}
+
+// The refusal is said only once the top view's bottom line shows nothing else: under a question
+// or a text prompt it would wait unseen, and progress or a message just shown would be lost.
+TEST(a_refusal_waits_for_an_empty_bottom_line) {
+    fake_t *base = start();
+    fshost_t *h = host();
+    refuse_over = SCREEN_ROW_BYTES_FOR(80);
+    // A choice.
+    prompt_choose(&base->prompt, "Save changes? (y/n)", "yn");
+    resize_to(30, 200);
+    pass();
+    pass();
+    CHECK(!strcmp(base->prompt.question, "Save changes? (y/n)"));
+    CHECK_EQ(base->prompt.msg[0], '\0');    // not put under the question either
+    CHECK_EQ(base->prompt.mode, PROMPT_CHOICE);
+    CHECK_EQ(base->cols, 80);
+    CHECK_EQ(h->cols_refused, 200);
+    CHECK_EQ(prompt_key(&base->prompt, 'y'), PROMPT_CHOSE);
+    pass();                                 // answered: the line is empty
+    CHECK(!strcmp(base->prompt.msg, "not enough free memory to draw 200 columns: using 80"));
+    // A message just shown: until the key that clears it.
+    prompt_message(&base->prompt, "saved, 11 bytes");
+    resize_to(30, 250);
+    pass();
+    CHECK(!strcmp(base->prompt.msg, "saved, 11 bytes"));
+    CHECK_EQ(prompt_key(&base->prompt, 'x'), PROMPT_NOT_MINE);
+    pass();
+    CHECK(!strcmp(base->prompt.msg, "not enough free memory to draw 250 columns: using 80"));
+    // A text prompt, then progress.
+    prompt_message(&base->prompt, "");
+    prompt_ask(&base->prompt, "Search: ", NULL, PROMPT_TEXT_MAX, 0);
+    resize_to(30, 300);
+    pass();
+    CHECK_EQ(base->prompt.msg[0], '\0');
+    CHECK_EQ(base->prompt.mode, PROMPT_TEXT);
+    prompt_close(&base->prompt);
+    prompt_progress(&base->prompt, "syncing 3/10");
+    pass();
+    CHECK(!strcmp(base->prompt.msg, "syncing 3/10"));
+    CHECK(base->prompt.keep);
+    prompt_progress(&base->prompt, "");
+    draw_all(base);                         // its frame out: only the message can dirty it
+    int frames = base->frames;
+    pass();
+    CHECK(!strcmp(base->prompt.msg, "not enough free memory to draw 300 columns: using 80"));
+    CHECK_EQ(base->frames, frames + 1);     // and it is drawn, in the same pass
+    // A size that fits, or a bigger scratch after all, while it waits: nothing left to say.
+    prompt_message(&base->prompt, "");
+    prompt_choose(&base->prompt, "Replace? (y/n)", "yn");
+    resize_to(30, 200);
+    pass();
+    CHECK_EQ(h->cols_refused, 200);
+    resize_to(30, 70);
+    CHECK_EQ(h->cols_refused, 0);
+    resize_to(30, 200);
+    CHECK_EQ(h->cols_refused, 200);
+    refuse_over = 0;
+    resize_to(30, 200);
+    CHECK_EQ(h->cols_refused, 0);
+    CHECK_EQ(base->cols, 200);
+    prompt_key(&base->prompt, 'n');
+    prompt_key(&base->prompt, 'x');
+    pass();
+    CHECK_EQ(base->prompt.msg[0], '\0');
+    job(&sh, job_arg, true);
+}
+
+// A view without a bottom line (watch) draws at the width there is a scratch for, without a
+// word; the view under it doesn't get the message later.
+TEST(a_refusal_on_a_view_without_a_bottom_line_is_not_said) {
+    fake_t *base = start();
+    fshost_t *h = host();
+    fake_t *mute = new_fake("mute");
+    CHECK(fshost_open(h, &fake_ops, mute, &mute->scr, NULL));
+    pass();
+    refuse_over = SCREEN_ROW_BYTES_FOR(80);
+    resize_to(30, 200);
+    CHECK_EQ(h->cols_refused, 200);
+    pass();
+    CHECK_EQ(h->cols_refused, 0);
+    CHECK_EQ(mute->cols, 80);
+    CHECK_EQ(mute->rows, 30);
+    draw_all(mute);
+    CHECK(shows("<mute>"));
+    key('q');
+    pass();
+    pass();
+    CHECK_EQ(base->prompt.msg[0], '\0');
+    job(&sh, job_arg, true);
+    CHECK_EQ(host_blocks, 0);
+}
+
+// A narrower terminal keeps the scratch it has, and so does one made wider again within it:
+// nothing is asked of the heap.
+TEST(a_narrower_terminal_keeps_the_row_scratch) {
+    fake_t *base = start();
+    fshost_t *h = host();
+    resize_to(30, 200);
+    const char *row = h->row;
+    int allocs = host_allocs;
+    resize_to(30, 60);
+    CHECK_EQ(base->cols, 60);
+    CHECK_EQ(base->scr.cols, 60);
+    resize_to(30, 150);
+    CHECK_EQ(base->cols, 150);
+    CHECK_EQ(base->scr.cols, 150);
+    resize_to(30, 200);
+    CHECK_EQ(base->scr.cols, 200);
+    CHECK(h->row == row);
+    CHECK_EQ(h->row_cols, 200);
+    CHECK_EQ(host_allocs, allocs);
+    CHECK_EQ(base->prompt.msg[0], '\0');
+    job(&sh, job_arg, true);
+}
+
+// A row cut short is in the old scratch: it goes out to its end before the scratch is replaced,
+// and the new one starts with no row under way.
+TEST(a_row_cut_short_goes_out_whole_before_the_row_scratch_is_replaced) {
+    fake_t *base = start();
+    memset(base->row_text, 'b', 60);
+    base->row_text[60] = '\0';
+    screen_changed(&base->scr);
+    pass_room = 30;                         // less than a row
+    screen_len = 0;
+    pass();
+    CHECK(base->scr.row_sent < base->scr.row_len);  // cut part way
+    key(KEY_RESIZED);
+    now += FSTERM_RESIZE_SETTLE_US;
+    pass_room = 40;                         // room for the question; no frame until its answer
+    pass();
+    CHECK(base->scr.row_sent < base->scr.row_len);  // still cut
+    size_t cut = screen_len;
+    answer_size(24, 120);
+    CHECK_EQ(host()->row_cols, 120);
+    CHECK(screen_len > cut);
+    CHECK_EQ(count('b'), 60u);              // the whole row, from the old scratch
+    CHECK_EQ(base->scr.row_len, 0u);
+    CHECK_EQ(base->scr.row_sent, 0u);
+    CHECK_EQ(released_dirty, 0);
+    pass_room = 4096;
+    screen_len = 0;
+    draw_all(base);
+    CHECK_EQ(count('b'), 24u * 60);         // drawn whole again, from the new one
+    job(&sh, job_arg, true);
+    CHECK_EQ(host_blocks, 0);
+}
+
+// The screen itself keeps a row within its scratch: a size wider than the scratch is cut to it,
+// and a narrower scratch cuts a screen already wider.
+TEST(a_screen_is_never_wider_than_its_row_scratch) {
+    fake_t *f = new_fake("alone");
+    char *row = malloc(SCREEN_ROW_BYTES_FOR(100));
+    screen_set_row(&f->scr, row, 100);
+    CHECK_EQ(f->scr.cols, 80);              // narrower already: as it was
+    screen_resize(&f->scr, 30, 250);
+    CHECK_EQ(f->scr.rows, 30);
+    CHECK_EQ(f->scr.cols, 100);
+    screen_resize(&f->scr, 30, 90);
+    CHECK_EQ(f->scr.cols, 90);
+    char *narrow = malloc(SCREEN_ROW_BYTES_FOR(40));
+    static char out[65536];
+    while (!screen_drawn(&f->scr))
+        screen_draw(&f->scr, out, sizeof(out));
+    screen_set_row(&f->scr, narrow, 40);
+    CHECK_EQ(f->scr.cols, 40);
+    CHECK_EQ(f->scr.rows, 30);
+    CHECK(!screen_drawn(&f->scr));          // and drawn again at that width
+    f->fill = true;
+    while (!screen_drawn(&f->scr))
+        screen_draw(&f->scr, out, sizeof(out));
+    free(row);
+    free(narrow);
+    nopened = 0;
+}
+
 TEST_MAIN(
     RUN(a_view_opens_another_and_gets_its_result);
     RUN(a_new_size_reaches_every_view);
@@ -586,4 +1009,14 @@ TEST_MAIN(
     RUN(a_view_opened_from_a_step_is_stepped_next);
     RUN(a_row_cut_short_goes_out_whole_when_a_view_closes);
     RUN(the_terminal_time_can_come_first);
+    RUN(the_row_scratch_starts_at_80_columns);
+    RUN(a_host_without_a_row_scratch_is_not_made);
+    RUN(a_wider_terminal_gets_a_bigger_row_scratch);
+    RUN(the_row_scratch_stops_at_the_widest_screen);
+    RUN(a_bigger_row_scratch_refused_keeps_the_old_width);
+    RUN(a_refusal_waits_for_an_empty_bottom_line);
+    RUN(a_refusal_on_a_view_without_a_bottom_line_is_not_said);
+    RUN(a_narrower_terminal_keeps_the_row_scratch);
+    RUN(a_row_cut_short_goes_out_whole_before_the_row_scratch_is_replaced);
+    RUN(a_screen_is_never_wider_than_its_row_scratch);
 )
