@@ -1009,7 +1009,8 @@ endif()
 # The option is a new name, not the old SOS_FS_EXT4 with its default turned: a build directory
 # configured while that was off holds the OFF in its cache, which a changed default can't tell
 # from a choice. The old entry is dropped, so such a directory builds ext4 from its next
-# configure, and a -DSOS_FS_EXT4 on a command line does nothing.
+# configure, and a -DSOS_FS_EXT4 on a command line chooses nothing. Off, in the cache or on
+# the command line, it is answered with a warning: the image is not the one it used to give.
 option(SOS_FS_FATFS "The card as exFAT through FatFs, not ext4 (until ext4 phase 4 removes it)" OFF)
 if (DEFINED SOS_FS_EXT4 AND NOT SOS_FS_EXT4 AND SOS_HAVE_FILES AND NOT SOS_FS_FATFS
         AND NOT SOS_EXT4_TEST)

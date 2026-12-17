@@ -71,8 +71,12 @@ stand_in() {
 }
 
 # run <out dir>: licenses.sh on the stand-in trees; prints its output, returns its status.
+# Under a UTF-8 locale where there is one: its file order differs from C's, and the bundle's
+# must not (the lwext4 sections below).
+utf8=$(grep -i '^en_US\.utf-\?8$' <<< "$(locale -a 2>/dev/null)" | head -n 1 || true)
+utf8=${utf8:-C}
 run() {
-    PICO_SDK_PATH=$tmp/src/sdk NEWLIB_LICENSE=$tmp/src/newlib/COPYING.NEWLIB \
+    LC_ALL=$utf8 PICO_SDK_PATH=$tmp/src/sdk NEWLIB_LICENSE=$tmp/src/newlib/COPYING.NEWLIB \
         WOLFSSL_ROOT=$tmp/src/wolfssl WOLFSSH_ROOT=$tmp/src/wolfssh \
         LUA_ROOT=$tmp/src/lua ZLIB_ROOT=$tmp/src/zlib "$licenses" "$T" "$1" 2>&1
 }
@@ -131,6 +135,16 @@ if [[ $got == 0 && -s $tmp/out/$bundle ]]; then
     else
         fail "lwext4's notices: missing$missing, or code or ext4_xattr.c in $lw, or another GPL text"
     fi
+    # The sections are in the C locale's order whatever the caller's is, so the bundle's bytes
+    # are the same wherever it is made: ext4.c before ext4_balloc.c ('.' sorts before '_' in C,
+    # after it in en_US.UTF-8, which run() asks for where the machine has it).
+    sections=$(grep '^==== lwext4: ' "$lw")
+    if [[ $(grep -n 'src/ext4\.c ====' <<< "$sections" | cut -d: -f1) -lt \
+          $(grep -n 'src/ext4_balloc\.c ====' <<< "$sections" | cut -d: -f1) ]]; then
+        ok "lwext4.txt's sections are in the C locale's order"
+    else
+        fail "lwext4.txt's sections aren't in the C locale's order"; echo "$sections" | head -5
+    fi
     # The Wi-Fi driver's two licenses ship too: a text, not the driver (build-targets.md §6).
     if cmp -s "$d/cyw43-driver.txt" "$tmp/src/sdk/lib/cyw43-driver/LICENSE" &&
        cmp -s "$d/cyw43-driver-raspberry-pi.txt" "$tmp/src/sdk/lib/cyw43-driver/LICENSE.RP"; then
@@ -159,6 +173,33 @@ refused "printf.c header without a notice" "$tmp/out-nonotice"
 stand_in
 printf '#define LUA_VERSION 5\n' > "$tmp/src/lua/lua.h"
 refused "lua.h without its license comment" "$tmp/out-nolua"
+
+# lwext4's list (cmake/lwext4.cmake) against the notices taken: a built file whose notice the
+# script doesn't take is refused, wherever it is and however the list spells it.
+list=$tmp/lwext4.cmake
+with_list() {                           # <sed expression on the real list>
+    sed "$1" "$root/cmake/lwext4.cmake" > "$list"
+}
+stand_in
+# shellcheck disable=SC2016  # ${...} below is CMake's text
+{
+with_list 's|^set(LWEXT4_SOURCES$|&\n    ${LWEXT4_DIR}/blockdev/linux/file_dev.c|'
+LWEXT4_LIST=$list refused "lwext4: a built file in a directory that isn't read" "$tmp/out-lw-dir"
+with_list 's|^set(LWEXT4_SOURCES$|&\n    ${LWEXT4_DIR}/src/ext4_xattr.c|'
+LWEXT4_LIST=$list refused "lwext4: ext4_xattr.c among the built files" "$tmp/out-lw-xattr"
+with_list 's|^set(LWEXT4_SOURCES$|&\n    ${CMAKE_CURRENT_LIST_DIR}/../lib/lwext4/src/ext4_fs.c|'
+LWEXT4_LIST=$list refused "lwext4: a built file named another way" "$tmp/out-lw-spelt"
+with_list 's|${LWEXT4_DIR}/src/ext4_trans.c)|${LWEXT4_DIR}/src/ext4-new.c ${LWEXT4_DIR}/src/ext4_trans.c)|'
+LWEXT4_LIST=$list refused "lwext4: two files on a line, one without a notice" "$tmp/out-lw-two"
+with_list 's|^set(LWEXT4_SOURCES$|set(LWEXT4_FILES|'
+LWEXT4_LIST=$list refused "lwext4: no list read" "$tmp/out-lw-none"
+printf 'target_sources(sos PRIVATE ${LWEXT4_SOURCES} ${LWEXT4_XATTR_SOURCES})\n' > "$tmp/users.txt"
+LWEXT4_USERS=$tmp/users.txt refused "lwext4: the image builds ext4_xattr.c" "$tmp/out-lw-users"
+}
+with_list 's|^$||'
+out=$(LWEXT4_LIST=$list run "$tmp/out-lw-same"); got=$?
+if [[ $got == 0 ]]; then ok "lwext4: the list as it is, read from another file"
+else fail "lwext4: the real list refused: exit $got"; echo "$out" | sed 's/^/  /'; fi
 
 # package.sh refuses a bundle without each text it lists: the list is this bundle's, so a text
 # added to licenses.sh is required there too (#895).

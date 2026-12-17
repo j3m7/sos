@@ -197,7 +197,8 @@ The card's file system is ext4 in every image with a card, the release images in
 Until the FatFs backend is deleted, `-DSOS_FS_FATFS=ON` builds the card as exFAT through FatFs
 instead, as every image was before: an image mounts only its own kind of card, and `sd format`
 makes it. The earlier option `SOS_FS_EXT4` is gone: a build directory configured with it, on
-or off, builds ext4 from its next configure, and `-DSOS_FS_EXT4=...` does nothing.
+or off, builds ext4 from its next configure, and `-DSOS_FS_EXT4=...` chooses nothing. Where it
+was off, configure warns that the directory builds ext4 now.
 
 Presets besides `debug`, `release` and `minsize`, each in its own build directory:
 

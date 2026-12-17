@@ -40,6 +40,9 @@ wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
 sdcard=$root/lib/sdcard
 fatfs=$root/lib/fatfs
 lwext4=$root/lib/lwext4
+# What the build takes of lwext4. The two variables are the test's, for a list that is wrong.
+lwext4_list=${LWEXT4_LIST:-$root/cmake/lwext4.cmake}
+lwext4_users=${LWEXT4_USERS:-$root/CMakeLists.txt}
 lua=${LUA_ROOT:-$root/lib/lua}
 zlib=${ZLIB_ROOT:-$root/lib/zlib}
 newlib=${NEWLIB_LICENSE:-/usr/share/licenses/arm-none-eabi-newlib/COPYING.NEWLIB}
@@ -85,7 +88,6 @@ take "$fatfs/LICENSE.txt" fatfs
 # attributes are compiled out, cmake/lwext4.cmake) and every header. Upstream's LICENSE, the
 # GPL-2.0 text ext4_extent.c's notice refers to, goes beside it (THIRD_PARTY.md).
 : > "$dir/licenses/lwext4.txt"
-lwext4_files=0
 for f in "$lwext4"/src/*.c "$lwext4"/include/*.h "$lwext4"/include/misc/*.h; do
     [[ $f == */src/ext4_xattr.c ]] && continue
     [[ -s $f ]] || { echo "licenses: no $f" >&2; exit 1; }
@@ -93,22 +95,30 @@ for f in "$lwext4"/src/*.c "$lwext4"/include/*.h "$lwext4"/include/misc/*.h; do
     grep -qi 'copyright' <<<"$notice" ||
         { echo "licenses: no notice at the top of $f" >&2; exit 1; }
     printf '==== lwext4: %s ====\n%s\n\n' "${f#"$lwext4"/}" "$notice" >> "$dir/licenses/lwext4.txt"
-    lwext4_files=$((lwext4_files + 1))
 done
-# Every source the build lists (cmake/lwext4.cmake) is among them: a file added there under
-# another directory, or a built ext4_xattr.c, stops here instead of shipping without its notice.
+# Every file of LWEXT4_SOURCES (cmake/lwext4.cmake), the list an image builds, is among them:
+# one added there under a directory the loop above doesn't read stops here instead of shipping
+# without its notice. ext4_xattr.c is in a list of its own, which no image may use until this
+# script takes its notice too.
 # shellcheck disable=SC2016  # ${LWEXT4_DIR} is CMake's text, matched as it stands
-built_list=$(sed -n 's|.*${LWEXT4_DIR}/\(src/[A-Za-z0-9_]*\.c\).*|\1|p' cmake/lwext4.cmake)
+lwext4_var='${LWEXT4_DIR}/'
+built_list=$(awk '/^set\(LWEXT4_SOURCES/ { on = 1; sub(/^set\(LWEXT4_SOURCES/, "") }
+    on { end = sub(/\).*/, ""); for (i = 1; i <= NF; i++) print $i; if (end) exit }' \
+    "$lwext4_list")
 built=0
 while read -r s; do
     [[ -n $s ]] || continue
-    [[ $s == src/ext4_xattr.c ]] && continue
-    grep -qxF "==== lwext4: $s ====" "$dir/licenses/lwext4.txt" ||
+    [[ $s == "$lwext4_var"* ]] ||
+        { echo "licenses: cmake/lwext4.cmake builds $s, which isn't under lib/lwext4" >&2; exit 1; }
+    grep -qxF "==== lwext4: ${s#"$lwext4_var"} ====" "$dir/licenses/lwext4.txt" ||
         { echo "licenses: cmake/lwext4.cmake builds $s, and its notice wasn't taken" >&2; exit 1; }
     built=$((built + 1))
 done <<< "$built_list"
 ((built >= 1)) || { echo "licenses: no lwext4 sources read from cmake/lwext4.cmake" >&2; exit 1; }
-((lwext4_files >= 19)) || { echo "licenses: only $lwext4_files files of lwext4 in $lwext4" >&2; exit 1; }
+if grep -q 'LWEXT4_XATTR_SOURCES' "$lwext4_users"; then
+    echo "licenses: CMakeLists.txt uses LWEXT4_XATTR_SOURCES, and ext4_xattr.c's notice isn't taken" >&2
+    exit 1
+fi
 take "$lwext4/LICENSE" lwext4-gpl-2.0
 take "$zlib/LICENSE" zlib
 take src/shell/UNICODE-LICENSE.txt unicode              # the column-width table's data
