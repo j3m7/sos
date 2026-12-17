@@ -208,8 +208,8 @@ the mail reader (#967) will be the first command to stack them.
   wider than the scratch, the host takes a bigger block, sends a row cut short to its end from
   the old one, gives the old one back and hands the new one to every view on the stack. The
   bigger block comes after the views have sized their own memory from the heap's free space
-  (the editor's text), so it is taken only from above the heap's reserve, after the directory
-  tables have been asked for theirs (`heap_alloc_or_reclaim_in()`). If there is none, the old
+  (the editor's text), so it is taken only from above the heap's reserve
+  (`heap_alloc_or_reclaim_in()`). If there is none, the old
   one stays: the views get the new height at the width the scratch has room for, and the next
   size answer (a resize, Ctrl-L) asks again. The top view says "not enough free memory to draw
   N columns: using M" on its bottom line once that shows nothing else: under a question or a

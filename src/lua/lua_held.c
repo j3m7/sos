@@ -249,15 +249,14 @@ static uint64_t entry_place(const lua_held_t *h) {
 }
 
 // A directory just opened again, moved to the place (#1036): fs_dir_seek() gets there by the
-// cluster chain over FatFs (the directory table's map when there is one), not by reading the
-// entries before it. The set found there may be gone (freed, or overlapped by a newer set that
-// starts earlier: FatFs's dir_read() then skips its secondary entries to the next set), which
-// leaves the next entry after the place first. A place at or past the directory's end (one
-// removed and made again with the same identity, shorter) reads as the end. A place is the
-// backend's own (fs_dir_tell() after an entry), passed back unchanged: over ext4 it is no
-// multiple of FatFs's 32-byte entries. One the backend refuses (FS_INVAL: not a place it gave,
-// which only a damaged iterator on core 1 could send) ends the listing, as a place past the end
-// does, rather than reading as "invalid name".
+// cluster chain over FatFs, not by reading the entries before it. The set found there may be gone
+// (freed, or overlapped by a newer set that starts earlier: FatFs's dir_read() then skips its
+// secondary entries to the next set), which leaves the next entry after the place first. A place at
+// or past the directory's end (one removed and made again with the same identity, shorter) reads as
+// the end. A place is the backend's own (fs_dir_tell() after an entry), passed back unchanged: over
+// ext4 it is no multiple of FatFs's 32-byte entries. One the backend refuses (FS_INVAL: not a place
+// it gave, which only a damaged iterator on core 1 could send) ends the listing, as a place past
+// the end does, rather than reading as "invalid name".
 static fs_err_t seek_place(lua_held_t *h, uint64_t resume) {
     return fs_dir_seek(&h->d, resume);
 }

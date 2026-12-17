@@ -14,7 +14,6 @@
 #include "core/loopwake.h"
 #include "cron/cron_port.h"
 #include "cron/cron_sched.h"
-#include "files/fsops.h"
 #include "files/path.h"
 #include "shell/words.h"
 
@@ -556,7 +555,6 @@ static void task_start(unsigned n) {
     shell_bind(&r->sh, &cron_io, r);
     cron_port_set_marker(marker_of(n));
     log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron: entry %u '%s' started", n, shown);
-    FSOPS_LINE(r->what);                // the removal trace's context (test builds)
     shell_sub_result_t res = shell_sub_start(&r->sh, &r->sub, r->what);
     if (res != SHELL_SUB_RUNS)
         task_end(res);
@@ -608,7 +606,6 @@ static void task_step(void) {
         }
         return;
     }
-    FSOPS_LINE(run->what);
     run->sh.job.wait = (shell_wait_t){0};
     shell_sub_result_t res = shell_sub_step(&run->sh, &run->sub, false);
     if (res != SHELL_SUB_RUNS)

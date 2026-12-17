@@ -45,8 +45,8 @@ void lua_mem_begin(lua_mem_t *m, uint32_t limit, bool psram);
 // is counted at its whole new size, since realloc may hold the old and the new at once while it
 // moves it. Shrinking and freeing always succeed. Blocks are HEAP_LUA's.
 // In PSRAM (m->psram) every block comes from the PSRAM pool and stays there (one pool per
-// script, no fallback to SRAM: §4.3), growth is judged against the pool's free bytes (it has no
-// reserve), and a refusal raises the pool's pressure (heap_pressure_in()), not SRAM's.
+// script, no fallback to SRAM: §4.3), and growth is judged against the pool's free bytes (it has
+// no reserve).
 void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize);
 
 // Before a script starts: NULL if there's room, else LUA_START_REFUSED. Room is the request and
@@ -59,9 +59,7 @@ void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize);
 // stack and the block.
 const char *lua_mem_start_check(bool core1_up, size_t heap_free_now, size_t largest_free,
                                 bool psram, size_t pool_free);
-// lua_mem_start_check() on the heap as it is now; when it refuses, the directory tables give
-// their memory back (heap_reclaim(), or the pool's for PSRAM) and it looks again, so they are
-// never the reason a script can't start (#1008). Core 0's main loop.
+// lua_mem_start_check() on the heap as it is now. Core 0's main loop.
 const char *lua_mem_start_admit(bool core1_up, bool psram);
 
 #endif
