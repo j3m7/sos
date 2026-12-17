@@ -76,7 +76,7 @@ TEST(key_del_ends_its_shell) {
     CHECK(slot_shell[0] == NULL);               // freed...
     CHECK(slot_shell[1] != NULL);
     CHECK_EQ(detached_count(), 0);              // ...not detached
-    CHECK(strstr(stub_log, "key removed, ending root/1 (session 1)") != NULL);
+    CHECK(strstr(stub_log, "key no longer listed for its user, ending root/1 (session 1)") != NULL);
 
     // The connection then closes: nothing to detach, and the slot is free again.
     sessions[0].cstate = CS_CLOSING;
@@ -95,7 +95,7 @@ TEST(key_del_ends_its_sftp) {
     set_keys(false);
     sshd_poll();
     CHECK(stub_disconnected[2]);
-    CHECK(strstr(stub_log, "key removed, ending SFTP session 3 (session 3)") != NULL);
+    CHECK(strstr(stub_log, "key no longer listed for its user, ending SFTP session 3 (session 3)") != NULL);
 }
 
 TEST(a_session_with_no_valid_login_ends_where_it_starts) {
@@ -104,12 +104,15 @@ TEST(a_session_with_no_valid_login_ends_where_it_starts) {
     sessions[0].auth_key_len = 0;               // nothing recorded (the key was too long)
     login(1, key_a, sizeof(key_a), true, 7);
     sessions[1].auth_key_len = 0;               // the same for SFTP
+    sshd_poll();
+    CHECK(stub_disconnected[0] && stub_disconnected[1]);
+    CHECK(slot_shell[0] == NULL);
+    CHECK(strstr(stub_log, "no login that is still valid") != NULL);
     login(2, key_b, sizeof(key_b), false, 8);
     sessions[2].auth_user = 1000;               // a user the key isn't listed for
     sshd_poll();
-    CHECK(stub_disconnected[0] && stub_disconnected[1] && stub_disconnected[2]);
-    CHECK(slot_shell[0] == NULL && slot_shell[2] == NULL);
-    CHECK(strstr(stub_log, "no login that is still valid") != NULL);
+    CHECK(stub_disconnected[2] && slot_shell[2] == NULL);
+    CHECK(strstr(stub_log, "no longer listed for its user") != NULL);
 }
 
 // Two users on one key: the session says who it is by user and slot, and the key by its label.
@@ -141,6 +144,120 @@ TEST(a_session_knows_its_user_and_says_so) {
     CHECK(!shell_is_root(&slot_shell[0]->sh) && !shell_is_root(&slot_shell[1]->sh));
 }
 
+// --- the four ways a login stops being valid (docs/design/users.md §5.3) -----------------------
+
+enum { ALICE_A, BOB_A, THIRD, ALICE_B = THIRD, ROOT_A_SFTP = THIRD };   // the slots (3 at most)
+
+// Users alice and bob. Key A is listed for root, alice and bob; key B for alice alone. Alice and
+// bob are logged in on key A, and a third session is root's SFTP on key A, or (alice_on_b) alice
+// again on key B.
+static uint16_t alice_uid, bob_uid;
+static void shared_key_setup(bool alice_on_b) {
+    reset();
+    memset(&cfg, 0, sizeof(cfg));
+    CHECK(config_user_add(&cfg, "alice", &alice_uid) == NULL);
+    CHECK(config_user_add(&cfg, "bob", &bob_uid) == NULL);
+    config_key_t a = {.len = sizeof(key_a), .uid_count = 3};
+    memcpy(a.blob, key_a, sizeof(key_a));
+    snprintf(a.comment, sizeof(a.comment), "laptop");
+    a.uids[0] = 0;
+    a.uids[1] = alice_uid;
+    a.uids[2] = bob_uid;
+    CHECK(config_key_add(&cfg, &a) == NULL);
+    config_key_t b = {.len = sizeof(key_b), .uid_count = 1};
+    memcpy(b.blob, key_b, sizeof(key_b));
+    snprintf(b.comment, sizeof(b.comment), "desktop");
+    b.uids[0] = alice_uid;
+    CHECK(config_key_add(&cfg, &b) == NULL);
+    login_as(ALICE_A, key_a, sizeof(key_a), alice_uid, 21);
+    login_as(BOB_A, key_a, sizeof(key_a), bob_uid, 22);
+    if (alice_on_b)
+        login_as(ALICE_B, key_b, sizeof(key_b), alice_uid, 24);
+    else
+        login(ROOT_A_SFTP, key_a, sizeof(key_a), true, 23);
+    sshd_poll();
+    CHECK(slot_shell[ALICE_A] && slot_shell[BOB_A]);
+    CHECK_EQ(stub_disconnects, 0);
+}
+
+static bool ended(unsigned slot) { return stub_disconnected[slot]; }
+
+TEST(key_del_of_a_key_ends_every_users_sessions_on_it) {
+    shared_key_setup(false);
+    CHECK(config_key_remove(&cfg, 0));                      // `key del 1`
+    sshd_poll();
+    CHECK(ended(ALICE_A) && ended(BOB_A) && ended(ROOT_A_SFTP));
+    CHECK(slot_shell[ALICE_A] == NULL && slot_shell[BOB_A] == NULL);   // freed...
+    CHECK_EQ(detached_count(), 0);                          // ...not detached
+}
+
+TEST(key_del_of_a_key_leaves_the_same_users_other_key_alone) {
+    shared_key_setup(true);
+    CHECK(config_key_remove(&cfg, 0));                      // `key del 1`: key A
+    sshd_poll();
+    CHECK(ended(ALICE_A) && ended(BOB_A));
+    CHECK(!ended(ALICE_B) && slot_shell[ALICE_B] != NULL);  // alice on key B goes on
+}
+
+TEST(key_del_of_one_user_ends_that_users_sessions_and_not_the_others_on_the_key) {
+    shared_key_setup(false);
+    CHECK(config_key_remove_user(&cfg, 0, bob_uid, NULL));  // `key del 1 bob`
+    sshd_poll();
+    CHECK(ended(BOB_A));
+    CHECK(!ended(ALICE_A) && !ended(ROOT_A_SFTP));
+    CHECK(slot_shell[BOB_A] == NULL && slot_shell[ALICE_A] != NULL);
+    CHECK_EQ(detached_count(), 0);
+    CHECK(config_key_remove_user(&cfg, 0, 0, NULL));        // `key del 1 root`: the SFTP one
+    sshd_poll();
+    CHECK(ended(ROOT_A_SFTP) && !ended(ALICE_A));
+}
+
+TEST(user_del_ends_that_users_sessions_on_every_key) {
+    shared_key_setup(true);
+    unsigned keys = 0;
+    CHECK(config_user_remove(&cfg, "alice", &keys) == NULL);    // `user del alice`
+    CHECK_EQ(keys, 1);                                      // key B was hers alone
+    sshd_poll();
+    CHECK(ended(ALICE_A) && ended(ALICE_B));
+    CHECK(!ended(BOB_A));                                   // key A is still bob's
+    CHECK(slot_shell[ALICE_A] == NULL && slot_shell[ALICE_B] == NULL);
+    CHECK(slot_shell[BOB_A] != NULL);
+}
+
+TEST(user_del_of_another_user_on_the_key_ends_nothing_else) {
+    shared_key_setup(false);
+    CHECK(config_user_remove(&cfg, "bob", NULL) == NULL);
+    sshd_poll();
+    CHECK(ended(BOB_A));
+    CHECK(!ended(ALICE_A) && !ended(ROOT_A_SFTP));
+}
+
+TEST(config_reset_ends_every_session) {
+    shared_key_setup(false);
+    config_defaults(&cfg);                                  // `config reset`: no users, no keys
+    sshd_poll();
+    CHECK(ended(ALICE_A) && ended(BOB_A) && ended(ROOT_A_SFTP));
+    CHECK(slot_shell[ALICE_A] == NULL && slot_shell[BOB_A] == NULL);
+    CHECK_EQ(detached_count(), 0);
+}
+
+// A detached shell goes the same way: freed when its key is no longer listed for its user, and
+// left alone when another user is taken off the same key.
+TEST(a_detached_shell_is_freed_when_its_key_is_no_longer_listed_for_its_user) {
+    shared_key_setup(false);
+    sessions[BOB_A].cstate = CS_CLOSING;                    // bob's connection drops: detached
+    sessions[ALICE_A].cstate = CS_CLOSING;                  // so does alice's, on the same key
+    sshd_poll();
+    CHECK_EQ(detached_count(), 2);
+    CHECK(config_key_remove_user(&cfg, 0, bob_uid, NULL));
+    sshd_poll();
+    CHECK_EQ(detached_count(), 1);                          // bob's went, alice's stays
+    CHECK(!strcmp((detach_get(0) ? detach_get(0) : detach_get(1))->sh.user, "alice"));
+    CHECK(config_key_remove(&cfg, 0));
+    sshd_poll();
+    CHECK_EQ(detached_count(), 0);
+}
+
 TEST(trusted_sessions_untouched) {
     reset();
     login(0, key_a, sizeof(key_a), false, 4);
@@ -154,6 +271,13 @@ TEST(trusted_sessions_untouched) {
 int main(void) {
     RUN(key_del_ends_its_shell);
     RUN(key_del_ends_its_sftp);
+    RUN(key_del_of_a_key_ends_every_users_sessions_on_it);
+    RUN(key_del_of_one_user_ends_that_users_sessions_and_not_the_others_on_the_key);
+    RUN(user_del_ends_that_users_sessions_on_every_key);
+    RUN(key_del_of_a_key_leaves_the_same_users_other_key_alone);
+    RUN(user_del_of_another_user_on_the_key_ends_nothing_else);
+    RUN(config_reset_ends_every_session);
+    RUN(a_detached_shell_is_freed_when_its_key_is_no_longer_listed_for_its_user);
     RUN(a_session_with_no_valid_login_ends_where_it_starts);
     RUN(a_session_knows_its_user_and_says_so);
     RUN(trusted_sessions_untouched);

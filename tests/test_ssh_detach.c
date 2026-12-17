@@ -279,7 +279,12 @@ static bool was_freed(const char *who, const char *why) {
     return false;
 }
 
+static ssh_shell_t *new_shell_as(const char *who, fake_t *f, uint8_t key, uint16_t uid);
 static ssh_shell_t *new_shell(const char *who, fake_t *f, uint8_t key) {
+    return new_shell_as(who, f, key, 0);
+}
+
+static ssh_shell_t *new_shell_as(const char *who, fake_t *f, uint8_t key, uint16_t uid) {
     ssh_shell_t *s = heap_zalloc(HEAP_SHELL, sizeof(ssh_shell_t));
     CHECK(s != NULL);
     memset(f, 0, sizeof(*f));
@@ -289,6 +294,7 @@ static ssh_shell_t *new_shell(const char *who, fake_t *f, uint8_t key) {
     for (unsigned i = 0; i < 32; i++)
         s->key[i] = (uint8_t)(key + i);
     s->key_len = 32;
+    s->uid = uid;
     s->slot = 0;
     clear(f);
     return s;
@@ -331,9 +337,13 @@ static const char *ring_text(const ssh_shell_t *s) {
     return ring_out;
 }
 
-static uint8_t trusted_not;                 // the key whose first byte this is isn't trusted
-static bool trusted(const uint8_t *key, size_t len) {
-    return !(len && key[0] == trusted_not);
+// What is no longer listed: the key whose first byte is `gone_key`, for the user `gone_uid` (or
+// for every user, with ANY_USER). A login is listed unless it is that one.
+#define ANY_USER 0xffff
+static int gone_key = -1;
+static uint16_t gone_uid;
+static bool listed(uint16_t uid, const uint8_t *key, size_t len) {
+    return !(len && key[0] == gone_key && (gone_uid == ANY_USER || gone_uid == uid));
 }
 
 #define MIN_US (60ull * 1000000)
@@ -783,7 +793,7 @@ TEST(busy_shell_kept_and_idle_clock_restarts) {
     finish();
 }
 
-TEST(untrusted_key_frees) {
+TEST(a_key_no_longer_listed_for_its_user_frees) {
     setup();
     ssh_shell_t *a = new_shell("alice", &fk[0], 1);
     ssh_shell_t *b = new_shell("bob", &fk[1], 50);
@@ -793,18 +803,51 @@ TEST(untrusted_key_frees) {
     const char *why = NULL;
     CHECK(detach_shell(a, 0, &why));
     CHECK(detach_shell(b, 0, &why));
-    trusted_not = 0;
-    detach_poll(1, trusted);
+    gone_key = 0;
+    detach_poll(1, listed);
     CHECK_EQ(n_freed, 0);
-    trusted_not = 50;                               // bob's key is removed
-    detach_poll(2, trusted);
+    gone_key = 50;                                  // bob's key is removed
+    gone_uid = ANY_USER;
+    detach_poll(2, listed);
     CHECK_EQ(n_freed, 1);
-    CHECK(was_freed("bob", "its key is no longer trusted"));
+    CHECK(was_freed("bob", "its key is no longer listed for its user"));
     CHECK_EQ(jb.cancels, 1);                        // its job cancelled by shell_end()
     CHECK(detach_get(0) == a);
     CHECK(detach_get(1) == NULL);
     finish();
     CHECK(was_freed("alice", "end of test"));
+}
+
+// One key logged in as two users (docs/design/users.md §5.3): taking the key off one of them
+// frees that user's detached shell and leaves the other's alone; `user del` and `key del` do the
+// same through the one question the poll asks, "is this key still listed for this user".
+TEST(a_user_taken_off_a_shared_key_frees_only_its_shells) {
+    setup();
+    ssh_shell_t *a = new_shell_as("root", &fk[0], 7, 0);
+    ssh_shell_t *b = new_shell_as("bob", &fk[1], 7, 1001);      // the same key
+    job_t j[2] = {{.run = true}, {.run = true}};
+    shell_run_job(&a->sh, job_step, &j[0]);
+    shell_run_job(&b->sh, job_step, &j[1]);
+    const char *why = NULL;
+    CHECK(detach_shell(a, 0, &why) && detach_shell(b, 0, &why));
+    gone_key = 7;
+    gone_uid = 1001;                                // `key del 1 bob`, or `user del bob`
+    detach_poll(1, listed);
+    CHECK_EQ(n_freed, 1);
+    CHECK(was_freed("bob", "its key is no longer listed for its user"));
+    CHECK_EQ(j[0].cancels, 0);
+    CHECK_EQ(j[1].cancels, 1);
+    CHECK(detach_get(0) == a && detach_get(1) == NULL);
+    gone_uid = 1002;                                // a user that has no shell here
+    detach_poll(2, listed);
+    CHECK_EQ(n_freed, 1);
+    gone_uid = 0;                                   // then root's
+    detach_poll(3, listed);
+    CHECK_EQ(n_freed, 2);
+    CHECK(was_freed("root", "its key is no longer listed for its user"));
+    CHECK_EQ(detach_count(), 0);
+    gone_key = -1;
+    finish();
 }
 
 TEST(typed_ahead_logout_frees) {
@@ -1239,7 +1282,8 @@ TEST_MAIN(
     RUN(budget_used_hurries_the_next_pass);
     RUN(idle_shell_freed_after_keep_time);
     RUN(busy_shell_kept_and_idle_clock_restarts);
-    RUN(untrusted_key_frees);
+    RUN(a_key_no_longer_listed_for_its_user_frees);
+    RUN(a_user_taken_off_a_shared_key_frees_only_its_shells);
     RUN(typed_ahead_logout_frees);
     RUN(ctrl_d_and_direct_logout_free);
     RUN(pool_full_of_busy_shells_refuses);

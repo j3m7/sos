@@ -479,6 +479,7 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     size_t key_len = ss->auth_key_len < sizeof(s->key) ? ss->auth_key_len : sizeof(s->key);
     memcpy(s->key, ss->auth_key, key_len);
     s->key_len = (uint16_t)key_len;
+    s->uid = ss->auth_user;
     client_address(ss, s->from, sizeof(s->from));
     s->slot = (int)i;
     slot_shell[i] = s;
@@ -566,8 +567,10 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
     session_register(t, i);
 }
 
-static bool key_trusted(const uint8_t *key, size_t len) {
-    return config_key_find(settings(), key, len);
+// Whether this key is still listed for this user: what a login stays valid for (a session's, a
+// detached shell's). `key del`, `key del <n> <user>`, `user del` and `config reset` all end it.
+static bool login_listed(uint16_t uid, const uint8_t *key, size_t len) {
+    return ssh_login_valid(settings(), uid, key, len);
 }
 
 void sshd_stop(void) {
@@ -597,16 +600,18 @@ void sshd_poll(void) {
             session_ids[i] = 0;
             continue;
         }
-        if (ss->auth_key_len && !key_trusted(ss->auth_key, ss->auth_key_len)) {
-            // Its key was removed (`key del`): the session ends now, shell or SFTP, and the
-            // shell is freed, not detached: a key that's gone has nothing to come back to, as
-            // detach_poll() rules for detached ones (#497, audit F120; the user's decision).
+        if (ss->auth_key_len && !login_listed(ss->auth_user, ss->auth_key, ss->auth_key_len)) {
+            // Its key is no longer listed for its user (`key del`, `key del <n> <user>`, `user
+            // del`, `config reset`): the session ends now, shell or SFTP, and the shell is freed,
+            // not detached: a login that's gone has nothing to come back to, as detach_poll()
+            // rules for detached ones (#497, audit F120; the user's decision). A user taken off
+            // a key that stays listed for another one leaves the other's sessions alone.
             char name[CONFIG_KEY_COMMENT_MAX + 16];
             snprintf(name, sizeof(name), "%s", slot_shell[i] ? slot_shell[i]->who : "");
             if (!name[0])
                 snprintf(name, sizeof(name), "%s session %u", ss->sftp ? "SFTP" : "SSH", i + 1);
-            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: key removed, ending %s (session %u)",
-                    name, i + 1);
+            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
+                    "sshd: key no longer listed for its user, ending %s (session %u)", name, i + 1);
             session_end(i);
             ssh_session_disconnect(ss);
             ss->busy = false;
@@ -658,7 +663,7 @@ void sshd_poll(void) {
         if (session_ready(ss, i))           // not a job's: the session's, after its poll; the
             loop_wake(WAKE_SSH_ROOM(i));    // room is back next pass, for a job that waits for it
     }
-    detach_poll(time_us_64(), key_trusted);
+    detach_poll(time_us_64(), login_listed);
 }
 
 // --- attach ------------------------------------------------------------------------------------

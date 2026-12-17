@@ -250,7 +250,7 @@ void detach_attach(ssh_shell_t *s, const shell_io_t *io, void *ctx, int slot, ui
     shell_attached(&s->sh);
 }
 
-void detach_poll(uint64_t now, bool (*trusted)(const uint8_t *key, size_t len)) {
+void detach_poll(uint64_t now, bool (*listed)(uint16_t uid, const uint8_t *key, size_t len)) {
     for (unsigned i = 0; i < SOS_SSH_MAX_DETACHED; i++) {
         ssh_shell_t *s = detached[i];
         if (!s)
@@ -265,8 +265,8 @@ void detach_poll(uint64_t now, bool (*trusted)(const uint8_t *key, size_t len)) 
             loop_wake(WAKE_LOOP);           // the shell's, after its poll: room next pass
         if (s->logged_out) {
             release(i, "logged out");
-        } else if (trusted && !trusted(s->key, s->key_len)) {
-            release(i, "its key is no longer trusted");
+        } else if (listed && !listed(s->uid, s->key, s->key_len)) {
+            release(i, "its key is no longer listed for its user");
         } else if (shell_busy(&s->sh)) {
             s->idle_us = 0;
         } else if (!s->idle_us) {
