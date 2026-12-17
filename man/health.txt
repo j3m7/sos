@@ -120,8 +120,8 @@ DESCRIPTION
         card        /sys/log and /var/conf/tls on the mounted card, and the
                     approved TLS roots against /var/conf/tls/roots.pem (see
                     'tls'): WARN if it changed since approval. SKIP while
-                    anything else has the card: unmounted by hand, sd check,
-                    a format, open files
+                    anything else has the card: unmounted by hand, a
+                    format, open files
     The slow checks run only on 'health full' or 'health run <name>':
         ram         a march test (March C-, six data patterns) over free heap,
                     taken a 4 KB block at a time while about 96 KB stays

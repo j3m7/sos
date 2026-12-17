@@ -65,7 +65,7 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   `sdcard_ext4_test_*` (test builds), which ext4 folds into it.
 - **`sd` command:** card information, a benchmark, and, as root only, the SPI clock,
   formatting (encrypted unless `plain`; an encrypted format shows the card's key once, at the
-  end), unmounting, checking and repairing.
+  end), unmounting, and a report of the file system's state (`sd check`).
 - **File dates:** the library's `get_fattime()` and `time()` read the RP2350's always-on timer,
   which `time/timesync.c` keeps equal to the system clock.
 
@@ -593,7 +593,7 @@ result.
 ## `sdfault.c`: injected write and read faults (test builds only, host tested)
 
 `sd fault fail <N>`, `sd fault reboot <N>` and `sd fault read <N>`, in images built with `-DSOS_TEST_COMMANDS=ON`
-only, for testing repair on a board ([design §10.4](../../docs/design/sd-check.md#104-fault-injection),
+only, for testing how the card's writes fail on a board ([design §10.4](../../docs/design/sd-check.md#104-fault-injection),
 usage in [development.md](../../docs/development.md#test-commands-sd-card-write-faults)).
 `sdfault.c` counts writes and decides. `write_blocks_fed()` in `sdcard.c`, through which every
 card write reaches the driver (FatFs's, the layer's chunks, the header writes), asks it once per

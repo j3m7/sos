@@ -45,7 +45,7 @@ size. An entry set takes up to 19 entries (608 bytes), so with 512 B clusters (1
 name of 211 or more characters can need two new clusters. Two failures follow:
 
 - A fragmented directory: its size grows by one cluster, not two. The set's last entries lie
-  past it, so `sd check` reports the set as cut and its file's clusters as lost. FatFs itself
+  past it, so an exFAT check reports the set as cut and its file's clusters as lost. FatFs itself
   still finds them (it follows the chain to its end); other systems trust the size.
 - A contiguous directory (no FAT chain, `obj.stat` 2), or the root: entering the second new
   cluster calls `get_fat()` with `obj.stat` 6 (or 4), which it doesn't take as contiguous, and

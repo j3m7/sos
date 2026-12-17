@@ -20,8 +20,8 @@ DESCRIPTION
 
     If files are still open after 10 s it is refused, saying what holds
     them. What was written is on the card by then, and the card stays
-    mounted. It is refused at once while 'sd check', a format or a card job
-    ('sd scan', 'sd probe') has the card: nothing is unmounted, and power
+    mounted. It is refused at once while a format or a card job ('sd scan',
+    'sd probe') has the card: nothing is unmounted, and power
     should stay on until that ends.
 
     A card that went read-only after an error (see 'sd info') takes no

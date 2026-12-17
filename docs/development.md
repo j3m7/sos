@@ -883,7 +883,7 @@ of a list's client (`src/edit/listdemo.c`).
 
 ## Test commands: SD card write faults
 
-The same test image has `sd fault`, for testing card repair on a board
+The same test image has `sd fault`, for testing failed card writes on a board
 ([design §10.4](design/sd-check.md#104-fault-injection), #213). It makes one card write fail,
 or resets the board just before one, the nearest thing to a power cut that can be scripted.
 
