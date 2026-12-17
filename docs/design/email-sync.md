@@ -366,6 +366,17 @@ change is what the owner asked for. `name_flags` stays the flags in the file's n
 - *Move:* the same as delete with `MAIL_REC_MOVE` and `move_to`. The message reaches the target
   folder's Maildir when that folder syncs. Nothing is copied locally: the target's UID for it is
   the server's to give.
+- *Undelete* (the mail reader's `u`, `mail_change_undelete()`; no command): a DELETE record's
+  state goes back to 0 and the state is saved, one step. The delete removed the file and cleared
+  `pending`, so neither comes back: `file_due()` in sync.c reads a record with no state bit as a
+  message whose file is to be downloaded, and every sync path (the pruned listing, the one that
+  can't be trusted, the second pass after a lost file) does so, its flags the server's, and
+  pushes nothing for it. A message that has dropped out of the newest `cap` is pruned instead,
+  and one already pushed to Trash has no record: "no such message here". Also takes back a
+  confirmed permanent delete not yet pushed (the push expunges only DELETE|PERMANENT records). A
+  cut before the save leaves the delete as it was. A change that names the folder's UIDVALIDITY
+  (`mail_change_t.uidvalidity`: a delete, move, undelete or flag chosen from a list shown earlier)
+  is refused with "the folder was reset since" when another sync has reset the folder meanwhile.
 
 **Server flags vs. the file's name.** The listing updates a record's `flags` to the server's; a
 file isn't renamed for that (a rename per changed message would cost a sync seconds). So the
