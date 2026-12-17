@@ -4,13 +4,13 @@ Decision (the user, 2026-11-29): **option C, in the stages of §5**, with the re
 §7 for D1-D6. D7 changed the same day: **the legacy format 1/2 reader is removed once dev-1 has
 migrated** (stage 5). Work is tracked in #351.
 
-Status (2026-11-29): stages 0 to 4 done, tracked in #351: stage 0, golden fixtures (#354);
+Status (2026-11-29): stages 0 to 5 done, tracked in #351: stage 0, golden fixtures (#354);
 stage 1, the format 3 header, migration chain and downgrade guard (#358); stage 2, schema 11,
 the tag-length-value payload of §4.1 (`src/core/config_tlv.c`), min_schema honoured, unknown
 fields carried, per-field repair (D6) (#366); stage 3, schema 12, `wifi[]` in memory and
 `ssh_user` retired (#370); stage 4, the dev-1 runs, done in each of those PRs; stage 5, the
 format 1/2 reader (`src/core/config_legacy.c`) and the schema 10 reader removed, as §6.1 says
-(the user decided on 2026-11-29 that schema 10 goes too). Stage 1
+(the user decided on 2026-11-29 that schema 10 goes too; PR #418). Stage 1
 notes: a raw-struct reader keeps any newer schema whatever its `min_schema`, and checks unknown
 flag bits only on its own schemas; the D3 re-save at boot is skipped when it would go in place
 (Reviewer, #358).
